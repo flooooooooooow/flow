@@ -11,6 +11,67 @@ Format:
 
 ## Open Questions
 
+### 2026-11-28: How should MLIR lowering families share recursive emission?
+
+**Context:** Issue #1576 proposes moving operation-family lowerings out of
+`compiler/src/mlirgen.flow` behind a stable dispatch facade. Today the file
+owns `Mlg`, the recursive `mlg_emit_expr` dispatcher, and the helpers used by
+lowerers. Flow resolves imports into a dependency-first acyclic order
+(`flowc_resolve_topo`), so an operation module that imports the facade cannot
+be imported back by that facade. Copying helpers into each operation module
+would create multiple implementations of the same MLIR state and emission
+rules.
+
+**Options:**
+1. Move `Mlg` and a small, explicit builder API into a dependency-leaf module.
+   Keep recursive AST traversal in the facade. Operation lowerers receive
+   already-lowered child values and return emitted values plus type metadata.
+2. Pass typed callbacks or a visitor table through the lowering context, so
+   operation modules can request recursive expression emission without
+   importing the facade. First verify that Flow function values support the
+   required ABI and Stage-A bootstrap path.
+3. Keep recursive emission and operation dispatch together. Extract only
+   leaf lowering helpers whose inputs are already emitted values.
+
+**Recommendation:** Start with option 1 and prove it on one operation family.
+Keep the facade responsible for AST traversal. Require byte-identical MLIR
+for existing fixtures and corpus records, plus the C-versus-MLIR parity gate.
+Expand the shared builder API only when the first extraction demonstrates a
+need.
+
+**Answer:** (Pending)
+
+### 2026-11-28: Who owns generated bootstrap updates after compiler merges?
+
+**Context:** Issue #1576 proposes release-owned bootstrap regeneration so
+independent `compiler/src/` PRs can avoid conflicting edits to
+`compiler/bootstrap/flowc_stage_a.c` and its executable. The checked-in
+snapshot currently supports offline builds and is verified against a
+self-hosting fixed point. `compiler/scripts/roundtrip.flow` verifies that
+snapshot, including on merge-group CI. A merge-group workflow can test a
+regenerated artifact, but it cannot commit that artifact to `main`. Moving
+regeneration out of source PRs therefore needs an explicit rule for the
+follow-up commit, queue serialization, and the interval when source and
+snapshot differ.
+
+**Options:**
+1. Keep regeneration in every compiler source PR as a final commit. The merge
+   queue always sees source and snapshot together.
+2. Let an integration-owned workflow regenerate from a pinned, reproducible
+   seed after each compiler source merge, then commit the output before the
+   next compiler source PR is integrated. Preserve fixed-point, parity,
+   offline-build, and exact-head merge-group checks.
+3. Regenerate only during release preparation. This needs a separate policy
+   for building and testing `main` while its checked-in snapshot lags source.
+
+**Recommendation:** Evaluate option 2 first. Require a prototype that proves
+seed-to-stage1 compatibility, stage1/stage2 convergence, deterministic Linux
+and macOS output, offline builds, and merge-queue behavior before changing
+snapshot ownership. The seed's update authority and retention policy must be
+part of the same decision.
+
+**Answer:** (Pending)
+
 ### 2026-11-25: Integer `%` in `@gpu` kernels: lower it, or keep requiring branches?
 
 **Context:** Issue #1770. An `@gpu` kernel lowers `+ - * /` but refuses integer
