@@ -76,15 +76,26 @@ The owner is `lib/stdlib/science/sofia_ir.flow`. Nodes carry an operation tag, e
 | Boundary sampling and RHS | `sofia_ir_rhs_1d:281–297`, `sofia_ir_enforce_boundary:299–306` | Periodic wrapping, fixed Dirichlet endpoints with zero endpoint RHS; boundary test 30–39 preserves a linear steady field, 48–59 rejects invalid BC and NaN spacing/time |
 | Time integration | `sofia_ir_step_1d:311–354` | Euler, midpoint RK2, classical RK4; diffusion test 44–62 exercises Euler/RK4; boundary test 42–47, 83–96 rejects invalid step/method and duplicate buffers. Independent RK2 accuracy remains unverified here |
 
-Test paths in this table are under `tests/lang/`. The executable example `examples/science/sofia/symbolic_diffusion.flow:19–24` constructs the heat equation using the following actual API calls (inside the example's main, with caller-owned nodes already declared):
+Test paths in this table are under `tests/lang/`. The executable example `examples/science/sofia/symbolic_diffusion.flow:19–24` constructs the heat equation using the following API calls. This standalone program reproduces the graph construction and RHS validation, without the example's time integration:
 
 ```flow
-let mut equation: SofiaIrProgram = sofia_ir_new(nodes, 16)
-let u: i32 = sofia_ir_field(&equation, 0, 0, 1)
-let dxx: i32 = sofia_ir_laplacian_x(&equation, u)
-let alpha: i32 = sofia_ir_constant(&equation, 0.025, 2, -1, 0)
-let rhs: i32 = sofia_ir_mul(&equation, alpha, dxx)
-if sofia_ir_set_rhs(&equation, rhs) != 0 { return 1 }
+import "stdlib/science/sofia_ir.flow"
+
+function main() -> i32 {
+    let nodes: array<SofiaIrNode, 16> = [
+        SofiaIrNode {
+            kind: 0, a: -1, b: -1, value: 0.0,
+            length_dim: 0, time_dim: 0, quantity_dim: 0
+        }
+    ]
+    let mut equation: SofiaIrProgram = sofia_ir_new(nodes, 16)
+    let u: i32 = sofia_ir_field(&equation, 0, 0, 1)
+    let dxx: i32 = sofia_ir_laplacian_x(&equation, u)
+    let alpha: i32 = sofia_ir_constant(&equation, 0.025, 2, -1, 0)
+    let rhs: i32 = sofia_ir_mul(&equation, alpha, dxx)
+    if sofia_ir_set_rhs(&equation, rhs) != 0 { return 1 }
+    return 0
+}
 ```
 
 This graph represents the time derivative of u as diffusivity times the spatial Laplacian of u. The evaluator computes the numerical RHS at each grid location. It does not symbolically differentiate an arbitrary expression, infer discretizations, emit executable source or generate GPU kernels.
