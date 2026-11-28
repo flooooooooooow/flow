@@ -47,8 +47,12 @@ need.
 independent `compiler/src/` PRs can avoid conflicting edits to
 `compiler/bootstrap/flowc_stage_a.c` and its executable. The checked-in
 snapshot currently supports offline builds and is verified against a
-self-hosting fixed point. Moving regeneration out of source PRs changes when
-the main branch receives that snapshot and which workflow may write it.
+self-hosting fixed point. `compiler/scripts/roundtrip.flow` verifies that
+snapshot, including on merge-group CI. A merge-group workflow can test a
+regenerated artifact, but it cannot commit that artifact to `main`. Moving
+regeneration out of source PRs therefore needs an explicit rule for the
+follow-up commit, queue serialization, and the interval when source and
+snapshot differ.
 
 **Options:**
 1. Keep regeneration in every compiler source PR as a final commit. The merge
