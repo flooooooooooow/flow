@@ -119,6 +119,43 @@ overflow signed i32 return `-1` from expected-length helpers and `false` from
 validators. Variable spacing, geographic transforms, multi-block grids and
 mesh domains remain separate extensions.
 
+### 2026-11-29: Sofia D3Q19 precision API (#1652)
+
+**Context:** The Amsterdam issue requires deterministic f32 and f64 solver
+modes and a Taylor-Green viscosity check at both precisions. The current
+`sofia_lattice_boltzmann.flow` API stores populations and evaluates the solver
+in f64. Reinterpreting its buffers or silently narrowing values would make
+the precision contract unclear. The current Taylor-Green test is z-invariant.
+Published sources describe the closed-form exponentially decaying solution
+for the 2D vortex. The canonical 3D Taylor-Green flow is a separate
+time-dependent benchmark, so this project must not label the existing test a
+true 3D analytic viscosity check.
+
+**Decision:** Keep the existing f64 API and its signatures unchanged. Add a
+sibling f32 API with f32 population buffers, solver parameters, intermediate
+moments and arithmetic, including `sqrtf`. Keep i32 indexing. Preserve the
+same D3Q19 direction order, weights, opposite-direction table, pull streaming,
+BGK collision, bounce-back, Guo forcing and Smagorinsky equations. Name f32
+entry points explicitly so callers select precision at compile time. Do not
+convert through f64 inside the f32 step.
+
+The CPU implementations define the numerical reference. This decision does
+not promise bitwise CPU/GPU agreement; GPU qualification uses the issue's
+stated error and conservation tolerances. Boundary conditions, wind profiles,
+physical-to-lattice conversion and source-case parity remain separate stages.
+
+**Validation:** Keep an exact 2D Taylor-Green decay test for the 0.5% viscosity
+error limit in both precisions. Add a true 3D Taylor-Green test as a separate
+stability and convergence benchmark with a documented reference. Do not report
+its result as an analytic viscosity error. Preserve the existing f64 API and
+test while adding the f32 API and both precision tests in a separate #1652 PR.
+
+**Source:** [Toward learning Lattice Boltzmann collision operators, section
+4.2](https://link.springer.com/article/10.1140/epje/s10189-023-00267-w)
+states the analytic decay for the 2D periodic Taylor-Green initial condition.
+
+**Resolved:** 2026-11-29, by project direction.
+
 ### 2026-11-28: How should MLIR lowering families share recursive emission?
 
 **Context:** Issue #1576 proposes moving operation-family lowerings out of
