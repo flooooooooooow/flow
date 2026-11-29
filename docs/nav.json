@@ -989,6 +989,10 @@
           "path": "project/self-hosting.md"
         },
         {
+          "label": "Bootstrap Regeneration",
+          "path": "project/bootstrap-regeneration.md"
+        },
+        {
           "label": "Architecture",
           "path": "project/architecture-writeup.md"
         },

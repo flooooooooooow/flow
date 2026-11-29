@@ -157,16 +157,25 @@ need a C compiler and no Python.
 ## Bootstrap C regeneration workflow
 
 The checked-in `compiler/bootstrap/flowc_stage_a.c` must stay byte-identical to
-what flowc emits from `compiler/src/main.flow` in bundle mode. When you edit
-any file under `compiler/src/`, you must regenerate the bootstrap C before
-committing, or the `bootstrap_from_c.sh --verify` fixed-point check will fail.
+what flowc emits from `compiler/src/main.flow` in bundle mode. The pinned,
+offline seed is `compiler/bootstrap/flowc_seed.c`; its revision and checksum
+are recorded beside it. Compiler-source pull requests do not commit regenerated
+bootstrap artifacts. CI self-tests the edited sources, regenerates the
+snapshot from the seed, and tests that output. After a source merge, the
+integration workflow opens a pull request for the generated C and executable.
+The workflow requests the compiler CODEOWNER review, then queues the approved
+snapshot pull request ahead of compiler-source work. The main merge queue
+merges one pull request per group so the generated snapshot lands alone.
+Merge-group CI checks that the base snapshot is current before another
+compiler-source merge. See
+`docs/project/bootstrap-regeneration.md`.
 
 ### Regeneration steps
 
 flowc regenerates itself. There is no Python step: the binary built from the
-previous bootstrap C compiles your edited `compiler/src`, the result compiles
-it again, and the C stops changing (a fixed point, usually at the second
-generation). `self_host_full.flow` proves that fixed point on every run.
+pinned seed compiles `compiler/src`, the result compiles it again, and the C
+stops changing (a fixed point, usually at the second generation).
+`self_host_full.flow` proves that fixed point on every run.
 
 Link with `-lm`: the proof layer puts math calls into flowc, and Linux does
 not link libm by default.
@@ -177,9 +186,8 @@ not link libm by default.
 env -u FLOWC_IN -u FLOWC_OUT "$(./flow tool compiler/scripts/flowc_host.flow)"
 # Look for "flowc: PASS" at the end.
 
-# 2. Regenerate: self-emit from the previous bootstrap until the C reaches a
-#    fixed point, then rewrite compiler/bootstrap/flowc_stage_a.c and rebuild
-#    compiler/bootstrap/flowc_stage_a and compiler/build/flowc_bootstrap.
+# 2. Regenerate from the pinned seed until two generations reach a fixed
+#    point, then rewrite the snapshot and rebuild its executable.
 ./compiler/scripts/bootstrap_from_c.sh --regen
 
 # 3. Run the full verification
@@ -228,11 +236,11 @@ If multiple agents are editing `compiler/src/` simultaneously:
    env -u FLOWC_IN -u FLOWC_OUT "$(./flow tool compiler/scripts/flowc_host.flow)"
    # Look for "flowc: PASS" at the end
    ```
-3. **Commit bootstrap C in a separate commit** from source edits, with a
-   message like `fix: regenerate bootstrap C after <change>`, and make it
-   the last commit on the branch, after merging `main`. On a conflict in it,
-   take `main`'s copy and run `--regen` again; never hand-merge it. See
-   "Branches, pull requests and merge conflicts" below.
+3. Self-test compiler source edits before integration. Do not commit the
+   generated bootstrap C or executable in the source pull request. The
+   integration workflow regenerates and submits them after the source merge.
+   A seed rotation is a separate reviewed change. See "Branches, pull
+   requests and merge conflicts" below.
 4. **If the old bootstrap cannot compile your sources**, do not regenerate
    the bootstrap C. Fix the source first. flowc_host.flow prints the error.
 
@@ -335,7 +343,7 @@ they happen.
 
 | File | Why it conflicts | What to do |
 |---|---|---|
-| `compiler/bootstrap/flowc_stage_a.c`, `compiler/bootstrap/flowc_stage_a` | Generated from all of `compiler/src/` as one translation unit, plus the binary built from it | Never hand-merge. Take `main`'s copy, finish the merge, then regenerate with `./compiler/scripts/bootstrap_from_c.sh --regen` as the last commit. Commit it only when your branch changes `compiler/src/`. |
+| `compiler/bootstrap/flowc_stage_a.c`, `compiler/bootstrap/flowc_stage_a` | Generated from all of `compiler/src/` as one translation unit, plus the binary built from it | Never hand-merge or include them in a compiler-source pull request. The integration workflow opens a snapshot pull request after a source merge. |
 | `docs/demos/overview.md` | Generated from `docs/demos/catalog.json` by `./flow tool demo_overview` | Edit the catalog, never the page. After merging `main`, run `./flow tool demo_overview` and commit its output. A stale page is the most common CI failure (`demo_overview_is_derived_from_catalog` in `tests/scripts/demo_gallery_docs.flow`, run by `./flow test-scripts`). |
 | `docs/nav.json` | Its demo sections are generated from the catalog; the rest is edited by hand in many pull requests | After a catalog change run `./flow tool demo_nav`. Add hand entries in place, without re-sorting. Check with `./flow tool wiki_nav`. |
 | `docs/library/stdlib-api.md` | Generated from `lib/stdlib` | Regenerate with `./flow tool gen_stdlib_docs`; CI runs `--check`. |
@@ -344,20 +352,19 @@ they happen.
 
 ### Generated files: regenerate, never hand-merge
 
-1. Do not commit a regenerated artifact unless your change requires it.
-2. When it does, regenerate after merging `main` and make it the last
-   commit on the branch, so it is built from `main` plus your change.
+1. Do not commit regenerated bootstrap artifacts in a compiler-source pull
+   request. The integration workflow opens a separate snapshot pull request
+   after the source merge.
+2. The merge queue checks that its base snapshot matches the base compiler
+   sources before it merges another compiler-source change.
 3. On a conflict in a generated file, take `main`'s version and regenerate.
    Never edit conflict markers in generated output. While the merge is in
    progress:
 
    ```bash
-   # bootstrap C and binary
+   # bootstrap snapshot C and binary
    git checkout origin/main -- compiler/bootstrap/flowc_stage_a.c compiler/bootstrap/flowc_stage_a
-   # resolve the source files, then rebuild from the merged compiler/src:
-   ./compiler/scripts/bootstrap_from_c.sh --regen
-   ./compiler/scripts/bootstrap_from_c.sh --verify
-   git add compiler/bootstrap/flowc_stage_a.c compiler/bootstrap/flowc_stage_a
+   # Keep generated artifacts out of compiler-source pull requests.
 
    # demo overview and nav
    git checkout origin/main -- docs/demos/overview.md
@@ -368,8 +375,8 @@ they happen.
    git commit   # completes the merge commit
    ```
 
-   If the branch does not change `compiler/src/`, `main`'s bootstrap C is
-   already right: take it and do not regenerate.
+   The integration workflow regenerates the snapshot after a compiler-source
+   merge. A seed change follows the separate seed-rotation review process.
 
 ### Goldens
 
