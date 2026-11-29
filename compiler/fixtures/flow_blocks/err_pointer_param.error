@@ -1,0 +1,2 @@
+Error: param 'p' in flow 'Osc' has type 'ptr_f64'; a flow param is f64, f32, a fixed-width integer, or a declared unit at line 3
+use a fixed-width integer or declare the dimension with 'unit Angle' first
