@@ -79,6 +79,10 @@ import .mlir_core {
     mlg_raw_val, mlg_vty, mlg_set_vty, mlg_vuns, mlg_set_vuns, mlg_vllarr
 }
 import .mlir_cast { mlg_cast_scalar }
+import .mlir_complex {
+    mlg_complex_make, mlg_complex_part, mlg_complex_op, mlg_complex_binop,
+    mlg_complex_builtin_value, mlg_complex_zero
+}
 
 extern {
     function strlen(s: string) -> i64
@@ -885,67 +889,17 @@ function mlg_cplx_elem(m: ptr<Mlg>, t: i32) -> i32 {
 
 # A complex value of type t from parts re and im (already of its part type).
 function mlg_cplx_make(m: ptr<Mlg>, re: i32, im: i32, t: i32) -> i32 {
-    let u: i32 = mlg_new_val(m, t)
-    mlg_line(m)
-    mlg_v(m, u)
-    mlg_s(m, " = llvm.mlir.undef : ")
-    mlg_put_type(m, t)
-    mlg_nl(m)
-    let a: i32 = mlg_new_val(m, t)
-    mlg_line(m)
-    mlg_v(m, a)
-    mlg_s(m, " = llvm.insertvalue ")
-    mlg_v(m, re)
-    mlg_s(m, ", ")
-    mlg_v(m, u)
-    mlg_s(m, "[0] : ")
-    mlg_put_type(m, t)
-    mlg_nl(m)
-    let b: i32 = mlg_new_val(m, t)
-    mlg_line(m)
-    mlg_v(m, b)
-    mlg_s(m, " = llvm.insertvalue ")
-    mlg_v(m, im)
-    mlg_s(m, ", ")
-    mlg_v(m, a)
-    mlg_s(m, "[1] : ")
-    mlg_put_type(m, t)
-    mlg_nl(m)
-    return b
+    return mlg_complex_make(m, re, im, t, if mlg_cplx_kind(m, t) == 2 { 1 } else { 0 })
 }
 
 # Part idx (0 real, 1 imaginary) of complex value v of type t.
 function mlg_cplx_part(m: ptr<Mlg>, v: i32, t: i32, idx: i32) -> i32 {
-    let r: i32 = mlg_new_val(m, mlg_cplx_elem(m, t))
-    mlg_line(m)
-    mlg_v(m, r)
-    mlg_s(m, " = llvm.extractvalue ")
-    mlg_v(m, v)
-    mlg_s(m, "[")
-    mlg_i(m, idx)
-    mlg_s(m, "] : ")
-    mlg_put_type(m, t)
-    mlg_nl(m)
-    return r
+    return mlg_complex_part(m, v, t, idx, if mlg_cplx_kind(m, t) == 2 { 1 } else { 0 })
 }
 
 # %r = <op> a, b : t (or `<op> a : t` when b is V_NONE).
 function mlg_cplx_op(m: ptr<Mlg>, op: string, a: i32, b: i32, t: i32) -> i32 {
-    let r: i32 = mlg_new_val(m, t)
-    mlg_line(m)
-    mlg_v(m, r)
-    mlg_s(m, " = ")
-    mlg_s(m, op)
-    mlg_s(m, " ")
-    mlg_v(m, a)
-    if b != V_NONE {
-        mlg_s(m, ", ")
-        mlg_v(m, b)
-    }
-    mlg_s(m, " : ")
-    mlg_put_type(m, t)
-    mlg_nl(m)
-    return r
+    return mlg_complex_op(m, op, a, b, t)
 }
 
 # Value v of type from as complex type dst: a complex value with its parts
@@ -962,12 +916,7 @@ function mlg_cplx_conv(m: ptr<Mlg>, v: i32, from: i32, dst: i32) -> i32 {
         return mlg_cplx_make(m, re, im, dst)
     }
     let rv: i32 = mlg_cast(m, v, from, de)
-    let z: i32 = mlg_new_val(m, de)
-    mlg_line(m)
-    mlg_v(m, z)
-    mlg_s(m, " = arith.constant 0.0 : ")
-    mlg_put_type(m, de)
-    mlg_nl(m)
+    let z: i32 = mlg_complex_zero(m, de)
     return mlg_cplx_make(m, rv, z, dst)
 }
 
@@ -1036,7 +985,7 @@ function mlg_cplx_call_ft(m: ptr<Mlg>, e: i32) -> i32 {
 }
 
 function mlg_cplx_math(m: ptr<Mlg>, fname: string, a: i32, t: i32) -> i32 {
-    return mlg_cplx_op(m, fname, a, V_NONE, t)
+    return mlg_complex_op(m, fname, a, V_NONE, t)
 }
 
 # A complex builtin call (mlg_cplx_builtin code c).
@@ -1063,33 +1012,10 @@ function mlg_emit_cplx_call(m: ptr<Mlg>, e: i32, c: i32) -> i32 {
     let zv: i32 = mlg_cplx_conv(m, av, mlg_val_mt(m, av, a0), ct)
     let re2: i32 = mlg_cplx_part(m, zv, ct, 0)
     let im2: i32 = mlg_cplx_part(m, zv, ct, 1)
-    if c == 3 or c == 8 {
-        return mlg_cast(m, re2, el2, if c == 3 { MT_F64 } else { MT_F32 })
-    }
-    if c == 4 or c == 9 {
-        return mlg_cast(m, im2, el2, if c == 4 { MT_F64 } else { MT_F32 })
-    }
-    if c == 5 or c == 10 {
-        # hypot of the parts, computed in double: exact for float parts.
-        let rd: i32 = mlg_cast(m, re2, el2, MT_F64)
-        let id: i32 = mlg_cast(m, im2, el2, MT_F64)
-        let r2: i32 = mlg_cplx_op(m, "arith.mulf", rd, rd, MT_F64)
-        let i2: i32 = mlg_cplx_op(m, "arith.mulf", id, id, MT_F64)
-        let s: i32 = mlg_cplx_op(m, "arith.addf", r2, i2, MT_F64)
-        let q: i32 = mlg_cplx_math(m, "math.sqrt", s, MT_F64)
-        return mlg_cast(m, q, MT_F64, el2)
-    }
-    if c == 6 {
-        let ni: i32 = mlg_cplx_op(m, "arith.negf", im2, V_NONE, el2)
-        return mlg_cplx_make(m, re2, ni, ct)
-    }
-    # cexp(x + iy) = e^x (cos y + i sin y)
-    let ex: i32 = mlg_cplx_math(m, "math.exp", re2, el2)
-    let cy: i32 = mlg_cplx_math(m, "math.cos", im2, el2)
-    let sy: i32 = mlg_cplx_math(m, "math.sin", im2, el2)
-    let er: i32 = mlg_cplx_op(m, "arith.mulf", ex, cy, el2)
-    let ei: i32 = mlg_cplx_op(m, "arith.mulf", ex, sy, el2)
-    return mlg_cplx_make(m, er, ei, ct)
+    return mlg_complex_builtin_value(
+        m, c, re2, im2, ct,
+        if mlg_cplx_kind(m, ct) == 2 { 1 } else { 0 }, el2
+    )
 }
 
 # The result type of `l op r` when either side is complex: the complex
@@ -1133,119 +1059,10 @@ function mlg_emit_cplx_binop(m: ptr<Mlg>, e: i32, op: i32, lv: i32, lt: i32, rv:
     } else {
         c = mlg_cast(m, rv, rt, el)
     }
-    if op == TOK_EQEQ or op == TOK_NE {
-        let mut zb: i32 = b
-        let mut zd: i32 = d
-        if zb == V_NONE or zd == V_NONE {
-            let z0: i32 = mlg_new_val(m, el)
-            mlg_line(m)
-            mlg_v(m, z0)
-            mlg_s(m, " = arith.constant 0.0 : ")
-            mlg_put_type(m, el)
-            mlg_nl(m)
-            if zb == V_NONE { zb = z0 }
-            if zd == V_NONE { zd = z0 }
-        }
-        let pred: string = if op == TOK_EQEQ { "arith.cmpf oeq," } else { "arith.cmpf une," }
-        let e0: i32 = mlg_new_val(m, MT_I1)
-        mlg_line(m)
-        mlg_v(m, e0)
-        mlg_s(m, " = ")
-        mlg_s(m, pred)
-        mlg_s(m, " ")
-        mlg_v(m, a)
-        mlg_s(m, ", ")
-        mlg_v(m, c)
-        mlg_s(m, " : ")
-        mlg_put_type(m, el)
-        mlg_nl(m)
-        let e1: i32 = mlg_new_val(m, MT_I1)
-        mlg_line(m)
-        mlg_v(m, e1)
-        mlg_s(m, " = ")
-        mlg_s(m, pred)
-        mlg_s(m, " ")
-        mlg_v(m, zb)
-        mlg_s(m, ", ")
-        mlg_v(m, zd)
-        mlg_s(m, " : ")
-        mlg_put_type(m, el)
-        mlg_nl(m)
-        let join: string = if op == TOK_EQEQ { "arith.andi" } else { "arith.ori" }
-        return mlg_cplx_op(m, join, e0, e1, MT_I1)
-    }
-    let mut re: i32 = V_NONE
-    let mut im: i32 = V_NONE
-    if op == TOK_PLUS or op == TOK_MINUS {
-        let fop: string = if op == TOK_PLUS { "arith.addf" } else { "arith.subf" }
-        re = mlg_cplx_op(m, fop, a, c, el)
-        if b != V_NONE and d != V_NONE {
-            im = mlg_cplx_op(m, fop, b, d, el)
-        } elif b != V_NONE {
-            im = b
-        } elif op == TOK_PLUS {
-            im = d
-        } else {
-            im = mlg_cplx_op(m, "arith.negf", d, V_NONE, el)
-        }
-        return mlg_cplx_make(m, re, im, t)
-    }
-    if op == TOK_STAR {
-        # Each branch evaluates its parts in separate statements: two emitting
-        # calls in one call expression would let the C compiler pick the order
-        # the MLIR lines are written in.
-        if b == V_NONE {
-            # real * complex
-            re = mlg_cplx_op(m, "arith.mulf", a, c, el)
-            im = mlg_cplx_op(m, "arith.mulf", a, d, el)
-            return mlg_cplx_make(m, re, im, t)
-        }
-        if d == V_NONE {
-            re = mlg_cplx_op(m, "arith.mulf", a, c, el)
-            im = mlg_cplx_op(m, "arith.mulf", b, c, el)
-            return mlg_cplx_make(m, re, im, t)
-        }
-        # (a + bi)(c + di) = (ac - bd) + (ad + bc)i
-        let ac: i32 = mlg_cplx_op(m, "arith.mulf", a, c, el)
-        let bd: i32 = mlg_cplx_op(m, "arith.mulf", b, d, el)
-        let ad: i32 = mlg_cplx_op(m, "arith.mulf", a, d, el)
-        let bc: i32 = mlg_cplx_op(m, "arith.mulf", b, c, el)
-        re = mlg_cplx_op(m, "arith.subf", ac, bd, el)
-        im = mlg_cplx_op(m, "arith.addf", ad, bc, el)
-        return mlg_cplx_make(m, re, im, t)
-    }
-    if op == TOK_SLASH {
-        if d == V_NONE {
-            re = mlg_cplx_op(m, "arith.divf", a, c, el)
-            im = mlg_cplx_op(m, "arith.divf", b, c, el)
-            return mlg_cplx_make(m, re, im, t)
-        }
-        if b == V_NONE {
-            # a real dividend is a + 0i
-            let z1: i32 = mlg_new_val(m, el)
-            mlg_line(m)
-            mlg_v(m, z1)
-            mlg_s(m, " = arith.constant 0.0 : ")
-            mlg_put_type(m, el)
-            mlg_nl(m)
-            b = z1
-        }
-        # (a + bi)/(c + di) = ((ac + bd) + (bc - ad)i) / (c^2 + d^2)
-        let cc: i32 = mlg_cplx_op(m, "arith.mulf", c, c, el)
-        let dd: i32 = mlg_cplx_op(m, "arith.mulf", d, d, el)
-        let den: i32 = mlg_cplx_op(m, "arith.addf", cc, dd, el)
-        let ac2: i32 = mlg_cplx_op(m, "arith.mulf", a, c, el)
-        let bd2: i32 = mlg_cplx_op(m, "arith.mulf", b, d, el)
-        let bc2: i32 = mlg_cplx_op(m, "arith.mulf", b, c, el)
-        let ad2: i32 = mlg_cplx_op(m, "arith.mulf", a, d, el)
-        let rn: i32 = mlg_cplx_op(m, "arith.addf", ac2, bd2, el)
-        let inn: i32 = mlg_cplx_op(m, "arith.subf", bc2, ad2, el)
-        re = mlg_cplx_op(m, "arith.divf", rn, den, el)
-        im = mlg_cplx_op(m, "arith.divf", inn, den, el)
-        return mlg_cplx_make(m, re, im, t)
-    }
-    mlg_refuse(m, e, "operator on a complex value")
-    return V_NONE
+    return mlg_complex_binop(
+        m, op, a, b, c, d, t,
+        if mlg_cplx_kind(m, t) == 2 { 1 } else { 0 }, e
+    )
 }
 
 # `(A, B) -> R`: a Flow function value (Python fn_* types).
