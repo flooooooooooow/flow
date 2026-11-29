@@ -254,19 +254,6 @@ macOS would turn the Linux job red, so the four are left as they are on `main`.
   reordering of independent SSA ops, from any other cause, still changes a
   digest.
 
-### 2026-11-02: Sofia solver IR: DSL extension vs library builder API?
-
-**Context:** The Sofia-class engine (Issue #1650) requires a serializable high-level solver IR (Inputs, Outputs, Assignment, For, CodeBlock, staged RK1-RK4, time-dependent boundary updates and source terms). Should this IR be implemented as an extension to the `@physics` or `field` DSL in the language parser, or strictly as a library builder API via structs and functions in the standard library?
-
-**Options:**
-1. DSL extension: Add specialized syntax in the parser (like `evolves as`) to lower into the solver IR directly.
-2. Library builder API: Use standard Flow structs, arrays, and functions (e.g., `Builder::add_assignment(...)`) to construct the IR without changing the language.
-3. Hybrid: Build the core IR structure in the standard library first, then add lightweight syntactic sugar later if needed.
-
-Option 2, the library builder API, ships in #1703 as experimental (`sofia_ir`); the final syntax and DSL decision remains open.
-
-**Answer:** (Pending)
-
 ### 2026-10-08: Float literals in f32 arithmetic: f32 or f64?
 
 **Context:** #729 lists "unnecessary f32<->f64 promotion" as a codegen tax.
@@ -365,6 +352,24 @@ exists.
 ---
 
 ## Resolved Questions (Archive)
+
+### 2026-11-29: Sofia solver IR: library builder API, no parser syntax (#1650)
+
+**Context:** The Sofia-class engine needs a serializable solver IR for inputs,
+outputs, assignments, loops, code blocks, staged RK methods, time-dependent
+boundary updates and source terms. The `sofia_ir` library builder API shipped
+in #1703 as experimental.
+
+**Options considered:** Add dedicated parser syntax, keep the standard-library
+builder API, or ship the builder first and add syntax later.
+
+**Answer:** Keep the solver IR as the experimental `sofia_ir` library builder
+API. Do not add `@physics` or `field` parser syntax as part of #1650. Keep its
+names and behavior experimental while the physics and use cases are being
+validated. A future syntax proposal needs a separate design review backed by
+concrete repeated use cases and a specified grammar.
+
+**Resolved:** 2026-11-29, by project direction.
 
 ### 2026-10-10: Stores through unbounded pointer parameters
 
