@@ -22,9 +22,18 @@ no pip, no network:
 ./flow run examples/basics/fibonacci.flow  # exit 55
 ```
 
-`roundtrip.flow` runs `bootstrap_from_c.sh --verify`, which requires that file to
-be byte-for-byte what flowc emits from `compiler/src` today, so it cannot drift.
-After changing `compiler/src`, regenerate with `--regen`.
+`compiler/bootstrap/flowc_seed.c` is the pinned, offline C seed. Its source
+revision and SHA-256 are recorded in `compiler/bootstrap/flowc_seed.version`
+and `compiler/bootstrap/flowc_seed.sha256`. `--regen` builds the checked-in
+snapshot from that seed until two generations agree. `roundtrip.flow` runs
+`bootstrap_from_c.sh --verify`, which requires the snapshot to be byte-for-byte
+what flowc emits from `compiler/src` today.
+
+After changing `compiler/src`, self-test the sources and run `--regen` locally
+to prove the seed still supports them. Keep the generated C and executable out
+of the source pull request. After the source merge, the integration workflow
+opens a separate snapshot pull request. See
+[`docs/project/bootstrap-regeneration.md`](../docs/project/bootstrap-regeneration.md).
 
 ## flowc compiles flowc
 
@@ -38,9 +47,9 @@ binary is a complete flowc: run it bare and it executes the front-end
 self-tests (`flowc: PASS`); give it `FLOWC_IN`/`FLOWC_OUT` and it emits C. It
 then recompiles `compiler/src`, and so does its child:
 `gen1.c == gen2.c == gen3.c`, and `gen2.o == gen3.o`.
-gen0 is always the checked-in bootstrap C, built to
+gen0 is the checked-in generated snapshot, built to
 `compiler/build/flowc_bootstrap` and rebuilt when that binary is older, so
-`gen1.c == gen2.c` also proves the bootstrap C was regenerated.
+`gen1.c == gen2.c` proves the checked-in snapshot is current.
 `FLOWC_BOOTSTRAP=<path>` picks another gen0.
 
 ## Package it

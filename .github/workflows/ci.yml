@@ -194,19 +194,24 @@ jobs:
             flowfiles:
               - '**.flow'
 
+      # After a compiler-source merge, the integration workflow submits the
+      # regenerated snapshot as a separate pull request. Hold a later
+      # compiler-source merge until that snapshot has landed.
+      - name: Require a current bootstrap snapshot on the merge-queue base
+        if: github.event_name == 'merge_group' && steps.filter.outputs.src == 'true'
+        env:
+          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+        run: |
+          set -euo pipefail
+          base="$RUNNER_TEMP/flow-bootstrap-base"
+          mkdir -p "$base"
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          git archive "$BASE_SHA" | tar -x -C "$base"
+          chmod +x "$base/compiler/scripts/bootstrap_from_c.sh"
+          (cd "$base" && ./compiler/scripts/bootstrap_from_c.sh --verify)
+
       - id: bin
         uses: ./.github/actions/flow-bin-cache
-      - name: Build flowc, the flow CLI and the tool flowc
-        id: build
-        if: steps.bin.outputs.cache-hit != 'true'
-        continue-on-error: true
-        run: ./flow tool --path python_ratchet
-      - name: Save the build cache
-        if: steps.bin.outputs.cache-hit != 'true' && steps.build.outcome == 'success'
-        uses: actions/cache/save@v6
-        with:
-          path: ${{ steps.bin.outputs.paths }}
-          key: ${{ steps.bin.outputs.key }}
 
   # The small checks, one step each. The job's own result (the Doc links
   # check) covers the link, coverage, security and pygments steps; version,
@@ -463,6 +468,13 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/flow-bin-cache
 
+      - name: Regenerate the source snapshot from the pinned seed
+        run: |
+          chmod +x ./flow compiler/scripts/*.sh
+          ./compiler/scripts/bootstrap_from_c.sh
+          env -u FLOWC_IN -u FLOWC_OUT "$(./flow tool compiler/scripts/flowc_host.flow)"
+          ./compiler/scripts/bootstrap_from_c.sh --regen
+
       # No Python: the compiler host is flowc built from compiler/src by the
       # bootstrap binary (compiler/scripts/flowc_host.flow), and the per-module
       # headers come from the Flow tool scripts/tools/c_to_hdr.
@@ -532,6 +544,54 @@ jobs:
           test "$ec" -eq 0
           test "$out" = "55"
 
+  # The pinned seed must emit identical Stage-A C on Linux and macOS.
+  flowc-seed-repro:
+    name: Flow seed reproducibility · ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    needs: changes
+    if: |
+      needs.changes.outputs.compiler == 'true' ||
+      needs.changes.outputs.workflow == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Self-test compiler and regenerate from the pinned seed
+        run: |
+          chmod +x ./flow compiler/scripts/*.sh
+          ./compiler/scripts/bootstrap_from_c.sh
+          env -u FLOWC_IN -u FLOWC_OUT "$(./flow tool compiler/scripts/flowc_host.flow)"
+          ./compiler/scripts/bootstrap_from_c.sh --regen
+          shasum -a 256 compiler/bootstrap/flowc_stage_a.c > "$RUNNER_TEMP/bootstrap-sha-${{ matrix.os }}.txt"
+
+      - name: Verify snapshot-only merge groups contain the generated C
+        if: github.event_name == 'merge_group' && needs.changes.outputs.src != 'true'
+        run: git diff --exit-code -- compiler/bootstrap/flowc_stage_a.c
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bootstrap-sha-${{ matrix.os }}
+          path: ${{ runner.temp }}/bootstrap-sha-${{ matrix.os }}.txt
+          if-no-files-found: error
+
+  flowc-seed-compare:
+    name: Flow seed reproducibility
+    runs-on: ubuntu-24.04
+    needs: flowc-seed-repro
+    if: always() && needs.flowc-seed-repro.result == 'success'
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: bootstrap-sha-*
+          merge-multiple: true
+          path: bootstrap-sha
+
+      - name: Compare generated C checksums
+        run: cmp bootstrap-sha/bootstrap-sha-ubuntu-24.04.txt bootstrap-sha/bootstrap-sha-macos-15.txt
+
   # Phase D/E: a clean checkout must produce a working flowc with cc alone, and
   # three consecutive generations of flowc must agree byte for byte.
   # Deliberately no setup-python step. That is the point of this job.
@@ -549,6 +609,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/flow-bin-cache
+
+      - name: Regenerate the source snapshot from the pinned seed
+        run: |
+          chmod +x ./flow compiler/scripts/*.sh
+          ./compiler/scripts/bootstrap_from_c.sh
+          env -u FLOWC_IN -u FLOWC_OUT "$(./flow tool compiler/scripts/flowc_host.flow)"
+          ./compiler/scripts/bootstrap_from_c.sh --regen
 
       - name: Build flowc from the checked-in bootstrap C
         run: |
@@ -976,6 +1043,8 @@ jobs:
       - flow-tier2
       - flowc-bootstrap
       - flowc-selfhost
+      - flowc-seed-repro
+      - flowc-seed-compare
       - flowc-goldens
       - lang-tests
       - smoke
@@ -1021,6 +1090,7 @@ jobs:
           goldens='${{ needs.changes.outputs.goldens }}'
           tier_req=false;  if [ "$src" = "true" ] || [ "$tests" = "true" ] || [ "$examples" = "true" ] || [ "$libs" = "true" ] || [ "$runtime" = "true" ]; then tier_req=true; fi
           compiler_req=false; if [ "$compiler" = "true" ] || [ "$workflow" = "true" ]; then compiler_req=true; fi
+          bootstrap_req=false; if [ "$compiler" = "true" ] || [ "$workflow" = "true" ]; then bootstrap_req=true; fi
           gfx_req=false;   if [ "$runtime" = "true" ] || [ "$workflow" = "true" ]; then gfx_req=true; fi
           suite_req=false; if [ "$compiler" = "true" ] || [ "$libs" = "true" ] || [ "$runtime" = "true" ] || [ "$tests" = "true" ] || [ "$tools" = "true" ] || [ "$workflow" = "true" ]; then suite_req=true; fi
           smoke_req=false; if [ "$src" = "true" ] || [ "$tests" = "true" ] || [ "$examples" = "true" ] || [ "$plugins" = "true" ] || [ "$workflow" = "true" ]; then smoke_req=true; fi
@@ -1038,6 +1108,8 @@ jobs:
           add flow-tier2        '${{ needs.flow-tier2.result }}'        "$tier_req"
           add flowc-bootstrap   '${{ needs.flowc-bootstrap.result }}'   "$compiler_req"
           add flowc-selfhost    '${{ needs.flowc-selfhost.result }}'    "$compiler_req"
+          add flowc-seed-repro  '${{ needs.flowc-seed-repro.result }}'  "$bootstrap_req"
+          add flowc-seed-compare '${{ needs.flowc-seed-compare.result }}' "$bootstrap_req"
           add flowc-goldens     '${{ needs.flowc-goldens.result }}'     "$goldens_req"
           add lang-tests        '${{ needs.lang-tests.result }}'        "$suite_req"
           add runtime-tests     '${{ needs.lang-tests.outputs.runtime }}' "$suite_req"
