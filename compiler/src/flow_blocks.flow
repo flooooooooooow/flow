@@ -3292,7 +3292,8 @@ function fb_validate_members(c: ptr<Fb>, f: i32) -> i32 {
                     bb_puts(m2, "' may not start with '__' (reserved for compiler-generated fields)")
                     return 0 - 1
                 }
-                if fb_is_member_type(c, c[0].mm_type[i]) == 0 {
+                let ty: i32 = c[0].mm_type[i]
+                if fb_is_member_type(c, ty) == 0 and not (c[0].mm_kind[i] == MK_PARAM and fb_is_scalar_type(c, ty) == 1) {
                     let m3: ptr<ByteBuf> = fb_verr(c, c[0].mm_line[i])
                     bb_puts(m3, fb_kind_word(c[0].mm_kind[i]))
                     bb_puts(m3, " '")
@@ -3301,8 +3302,13 @@ function fb_validate_members(c: ptr<Fb>, f: i32) -> i32 {
                     fb_put_fname(m3, c, f)
                     bb_puts(m3, "' has type '")
                     bb_puts(m3, fb_s(c, c[0].mm_type[i]) as string)
-                    bb_puts(m3, "'; a flow member is f64, f32, or a declared unit")
-                    bb_puts(fb_err_hint(c), "declare the dimension with 'unit Angle' first")
+                    if c[0].mm_kind[i] == MK_PARAM {
+                        bb_puts(m3, "'; a flow param is f64, f32, a fixed-width integer, or a declared unit")
+                        bb_puts(fb_err_hint(c), "use a fixed-width integer or declare the dimension with 'unit Angle' first")
+                    } else {
+                        bb_puts(m3, "'; a flow member is f64, f32, or a declared unit")
+                        bb_puts(fb_err_hint(c), "declare the dimension with 'unit Angle' first")
+                    }
                     return 0 - 1
                 }
             }
@@ -3752,7 +3758,11 @@ function fb_validate_flow(c: ptr<Fb>, f: i32) -> i32 {
             bb_puts(h, fb_s(c, c[0].mm_name[i]) as string)
             bb_puts(h, " : ")
             bb_puts(h, fb_s(c, c[0].mm_type[i]) as string)
-            bb_puts(h, " = 1.0'")
+            if fb_is_scalar_type(c, c[0].mm_type[i]) == 1 and fb_is_member_type(c, c[0].mm_type[i]) == 0 {
+                bb_puts(h, " = 1'")
+            } else {
+                bb_puts(h, " = 1.0'")
+            }
             return 0 - 1
         }
         i = i + 1
@@ -4295,6 +4305,12 @@ function fb_put_zero(c: ptr<Fb>, b: ptr<ByteBuf>, ty: i32) {
     }
     if fb_is_float_type(c, ty) == 1 {
         bb_puts(b, "0.0")
+        return
+    }
+    if fb_is_scalar_type(c, ty) == 1 {
+        bb_puts(b, "(0 as ")
+        fb_put_name(c, b, ty)
+        bb_puts(b, ")")
         return
     }
     if fb_find_flow(c, ty) < 0 {
