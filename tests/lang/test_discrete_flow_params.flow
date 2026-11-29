@@ -1,0 +1,85 @@
+# Integer configuration is not continuous state. Exercise exact typed
+# defaults, Euler, all four RK stages and a named pipeline stage override.
+extern {
+    function fabs(x: f64) -> f64
+}
+
+function discrete_rate(choice: i32, key: u64) -> f64 {
+    let exact: u64 = 9007199254740993
+    if key != exact { return 99.0 }
+    if choice == -2 { return 3.0 }
+    if choice == 2 { return 2.0 }
+    if choice == -1 { return -1.0 }
+    return 99.0
+}
+
+flow DiscreteEuler {
+    state x: f64 = 0.0
+    param p8: i8 = (-8) as i8
+    param p16: i16 = (-160) as i16
+    param choice: i32 = -2
+    param p64: i64 = (-640) as i64
+    param q8: u8 = 250 as u8
+    param q16: u16 = 65000 as u16
+    param q32: u32 = 4000000000 as u32
+    param key: u64 = 9007199254740993 as u64
+
+    solver { dt 250 ms method euler }
+    x evolves as discrete_rate(choice, key)
+}
+
+flow DiscreteRK {
+    state x: f64 = 1.0
+    param choice: i32 = 2
+    param key: u64 = 9007199254740993 as u64
+    solver { dt 250 ms method rk4 }
+    x evolves as discrete_rate(choice, key) * x
+}
+
+flow DiscreteGain {
+    state x: f64 = 0.0
+    input signal: f64
+    output out: f64 = x
+    param choice: i32 = 1
+    x evolves as (choice as f64) * signal
+}
+
+flow DiscreteChain {
+    input signal: f64
+    output result: f64 = signal |> DiscreteGain { choice: 3 }
+}
+
+function main() -> i32 {
+    let exact: u64 = 9007199254740993
+    let mut e: DiscreteEuler = DiscreteEuler_new()
+    if e.p8 != ((-8) as i8) or e.p16 != ((-160) as i16) { return 1 }
+    if e.choice != -2 or e.p64 != ((-640) as i64) { return 2 }
+    if e.q8 != (250 as u8) or e.q16 != (65000 as u16) { return 3 }
+    if e.q32 != (4000000000 as u32) or e.key != exact { return 4 }
+    DiscreteEuler_step(&e, 0.25)
+    if e.x != 0.75 or e.choice != -2 or e.key != exact { return 5 }
+    e.choice = -1
+    DiscreteEuler_step(&e, 0.25)
+    if e.x != 0.5 or e.choice != -1 or e.key != exact { return 6 }
+
+    let mut rk: DiscreteRK = DiscreteRK_new()
+    if rk.choice != 2 or rk.key != exact { return 7 }
+    DiscreteRK_step(&rk, 0.25)
+    # For x'=a*x, one RK4 step multiplies x by
+    # 1+z+z^2/2+z^3/6+z^4/24, z=a*dt.
+    if fabs(rk.x - 1.6484375) > 1e-12 { return 8 }
+    if rk.choice != 2 or rk.key != exact { return 9 }
+    rk.choice = -1
+    DiscreteRK_step(&rk, 0.25)
+    if fabs(rk.x - 1.6484375 * 0.77880859375) > 1e-12 { return 10 }
+    if rk.choice != -1 or rk.key != exact { return 11 }
+
+    let mut c: DiscreteChain = DiscreteChain_new()
+    c.signal = 2.0
+    DiscreteChain_step(&c, 0.25)
+    DiscreteChain_step(&c, 0.25)
+    # Even if the initial sample is delayed one tick, the override must
+    # produce 1.5 or 3.0, never the default rate's 0.5 or 1.0.
+    if c.result != 1.5 and c.result != 3.0 { return 12 }
+    return 0
+}
