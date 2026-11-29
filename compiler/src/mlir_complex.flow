@@ -1,0 +1,237 @@
+# @module flowc.mlir_complex
+# Value-level emission for c64 and c128 operations. AST recognition,
+# expression typing, complex type synthesis, and operand conversion stay in
+# the mlirgen facade.
+
+import .mlir_core {
+    Mlg, MT_F32, MT_F64, MT_I1, V_NONE,
+    mlg_new_val, mlg_refuse, mlg_line, mlg_v, mlg_s, mlg_i, mlg_nl
+}
+import .mlir_cast { mlg_cast_scalar }
+import .token { TOK_EQEQ, TOK_NE, TOK_PLUS, TOK_MINUS, TOK_STAR, TOK_SLASH }
+
+function mlg_complex_scalar_type(m: ptr<Mlg>, t: i32) {
+    if t == MT_I1 { mlg_s(m, "i1") }
+    elif t == MT_F64 { mlg_s(m, "f64") }
+    else { mlg_s(m, "f32") }
+}
+
+function mlg_complex_cast(m: ptr<Mlg>, v: i32, from: i32, dst: i32) -> i32 {
+    if from == dst { return v }
+    return mlg_cast_scalar(m, v, from, dst)
+}
+
+function mlg_complex_struct_type(m: ptr<Mlg>, wide: i32) {
+    mlg_s(m, "!llvm.struct<(")
+    mlg_complex_scalar_type(m, if wide == 1 { MT_F64 } else { MT_F32 })
+    mlg_s(m, ", ")
+    mlg_complex_scalar_type(m, if wide == 1 { MT_F64 } else { MT_F32 })
+    mlg_s(m, ")>")
+}
+
+export function mlg_complex_zero(m: ptr<Mlg>, t: i32) -> i32 {
+    let z: i32 = mlg_new_val(m, t)
+    mlg_line(m)
+    mlg_v(m, z)
+    mlg_s(m, " = arith.constant 0.0 : ")
+    mlg_complex_scalar_type(m, t)
+    mlg_nl(m)
+    return z
+}
+
+export function mlg_complex_make(m: ptr<Mlg>, re: i32, im: i32, t: i32, wide: i32) -> i32 {
+    let u: i32 = mlg_new_val(m, t)
+    mlg_line(m)
+    mlg_v(m, u)
+    mlg_s(m, " = llvm.mlir.undef : ")
+    mlg_complex_struct_type(m, wide)
+    mlg_nl(m)
+    let a: i32 = mlg_new_val(m, t)
+    mlg_line(m)
+    mlg_v(m, a)
+    mlg_s(m, " = llvm.insertvalue ")
+    mlg_v(m, re)
+    mlg_s(m, ", ")
+    mlg_v(m, u)
+    mlg_s(m, "[0] : ")
+    mlg_complex_struct_type(m, wide)
+    mlg_nl(m)
+    let b: i32 = mlg_new_val(m, t)
+    mlg_line(m)
+    mlg_v(m, b)
+    mlg_s(m, " = llvm.insertvalue ")
+    mlg_v(m, im)
+    mlg_s(m, ", ")
+    mlg_v(m, a)
+    mlg_s(m, "[1] : ")
+    mlg_complex_struct_type(m, wide)
+    mlg_nl(m)
+    return b
+}
+
+export function mlg_complex_part(m: ptr<Mlg>, v: i32, t: i32, idx: i32, wide: i32) -> i32 {
+    let elem: i32 = if wide == 1 { MT_F64 } else { MT_F32 }
+    let r: i32 = mlg_new_val(m, elem)
+    mlg_line(m)
+    mlg_v(m, r)
+    mlg_s(m, " = llvm.extractvalue ")
+    mlg_v(m, v)
+    mlg_s(m, "[")
+    mlg_i(m, idx)
+    mlg_s(m, "] : ")
+    mlg_complex_struct_type(m, wide)
+    mlg_nl(m)
+    return r
+}
+
+export function mlg_complex_op(m: ptr<Mlg>, op: string, a: i32, b: i32, t: i32) -> i32 {
+    let r: i32 = mlg_new_val(m, t)
+    mlg_line(m)
+    mlg_v(m, r)
+    mlg_s(m, " = ")
+    mlg_s(m, op)
+    mlg_s(m, " ")
+    mlg_v(m, a)
+    if b != V_NONE {
+        mlg_s(m, ", ")
+        mlg_v(m, b)
+    }
+    mlg_s(m, " : ")
+    mlg_complex_scalar_type(m, t)
+    mlg_nl(m)
+    return r
+}
+
+export function mlg_complex_binop(
+    m: ptr<Mlg>, op: i32, a: i32, b: i32, c: i32, d: i32,
+    t: i32, wide: i32, at: i32
+) -> i32 {
+    let elem: i32 = if wide == 1 { MT_F64 } else { MT_F32 }
+    if op == TOK_EQEQ or op == TOK_NE {
+        let mut zb: i32 = b
+        let mut zd: i32 = d
+        if zb == V_NONE or zd == V_NONE {
+            let z0: i32 = mlg_complex_zero(m, elem)
+            if zb == V_NONE { zb = z0 }
+            if zd == V_NONE { zd = z0 }
+        }
+        let pred: string = if op == TOK_EQEQ { "arith.cmpf oeq," } else { "arith.cmpf une," }
+        let e0: i32 = mlg_new_val(m, MT_I1)
+        mlg_line(m)
+        mlg_v(m, e0)
+        mlg_s(m, " = ")
+        mlg_s(m, pred)
+        mlg_s(m, " ")
+        mlg_v(m, a)
+        mlg_s(m, ", ")
+        mlg_v(m, c)
+        mlg_s(m, " : ")
+        mlg_complex_scalar_type(m, elem)
+        mlg_nl(m)
+        let e1: i32 = mlg_new_val(m, MT_I1)
+        mlg_line(m)
+        mlg_v(m, e1)
+        mlg_s(m, " = ")
+        mlg_s(m, pred)
+        mlg_s(m, " ")
+        mlg_v(m, zb)
+        mlg_s(m, ", ")
+        mlg_v(m, zd)
+        mlg_s(m, " : ")
+        mlg_complex_scalar_type(m, elem)
+        mlg_nl(m)
+        return mlg_complex_op(m, if op == TOK_EQEQ { "arith.andi" } else { "arith.ori" }, e0, e1, MT_I1)
+    }
+    if op == TOK_PLUS or op == TOK_MINUS {
+        let fop: string = if op == TOK_PLUS { "arith.addf" } else { "arith.subf" }
+        let re: i32 = mlg_complex_op(m, fop, a, c, elem)
+        let imag: i32 = if b != V_NONE and d != V_NONE {
+            mlg_complex_op(m, fop, b, d, elem)
+        } else {
+            if b != V_NONE { b }
+            else {
+                if op == TOK_PLUS { d }
+                else { mlg_complex_op(m, "arith.negf", d, V_NONE, elem) }
+            }
+        }
+        return mlg_complex_make(m, re, imag, t, wide)
+    }
+    if op == TOK_STAR {
+        let mut re: i32 = V_NONE
+        let mut im: i32 = V_NONE
+        if b == V_NONE {
+            re = mlg_complex_op(m, "arith.mulf", a, c, elem)
+            im = mlg_complex_op(m, "arith.mulf", a, d, elem)
+            return mlg_complex_make(m, re, im, t, wide)
+        }
+        if d == V_NONE {
+            re = mlg_complex_op(m, "arith.mulf", a, c, elem)
+            im = mlg_complex_op(m, "arith.mulf", b, c, elem)
+            return mlg_complex_make(m, re, im, t, wide)
+        }
+        let ac: i32 = mlg_complex_op(m, "arith.mulf", a, c, elem)
+        let bd: i32 = mlg_complex_op(m, "arith.mulf", b, d, elem)
+        let ad: i32 = mlg_complex_op(m, "arith.mulf", a, d, elem)
+        let bc: i32 = mlg_complex_op(m, "arith.mulf", b, c, elem)
+        re = mlg_complex_op(m, "arith.subf", ac, bd, elem)
+        im = mlg_complex_op(m, "arith.addf", ad, bc, elem)
+        return mlg_complex_make(m, re, im, t, wide)
+    }
+    if op == TOK_SLASH {
+        if d == V_NONE {
+            let re: i32 = mlg_complex_op(m, "arith.divf", a, c, elem)
+            let im: i32 = mlg_complex_op(m, "arith.divf", b, c, elem)
+            return mlg_complex_make(m, re, im, t, wide)
+        }
+        let mut imag_b: i32 = b
+        if imag_b == V_NONE { imag_b = mlg_complex_zero(m, elem) }
+        let cc: i32 = mlg_complex_op(m, "arith.mulf", c, c, elem)
+        let dd: i32 = mlg_complex_op(m, "arith.mulf", d, d, elem)
+        let den: i32 = mlg_complex_op(m, "arith.addf", cc, dd, elem)
+        let ac: i32 = mlg_complex_op(m, "arith.mulf", a, c, elem)
+        let bd: i32 = mlg_complex_op(m, "arith.mulf", imag_b, d, elem)
+        let bc: i32 = mlg_complex_op(m, "arith.mulf", imag_b, c, elem)
+        let ad: i32 = mlg_complex_op(m, "arith.mulf", a, d, elem)
+        let rn: i32 = mlg_complex_op(m, "arith.addf", ac, bd, elem)
+        let inn: i32 = mlg_complex_op(m, "arith.subf", bc, ad, elem)
+        let re: i32 = mlg_complex_op(m, "arith.divf", rn, den, elem)
+        let im: i32 = mlg_complex_op(m, "arith.divf", inn, den, elem)
+        return mlg_complex_make(m, re, im, t, wide)
+    }
+    mlg_refuse(m, at, "operator on a complex value")
+    return V_NONE
+}
+
+export function mlg_complex_builtin_value(
+    m: ptr<Mlg>, c: i32, re: i32, im: i32, t: i32, wide: i32, elem: i32
+) -> i32 {
+    if c == 3 or c == 8 {
+        return mlg_complex_cast(m, re, elem, if c == 3 { MT_F64 } else { MT_F32 })
+    }
+    if c == 4 or c == 9 {
+        return mlg_complex_cast(m, im, elem, if c == 4 { MT_F64 } else { MT_F32 })
+    }
+    if c == 5 or c == 10 {
+        let rd: i32 = mlg_complex_cast(m, re, elem, MT_F64)
+        let id: i32 = mlg_complex_cast(m, im, elem, MT_F64)
+        let r2: i32 = mlg_complex_op(m, "arith.mulf", rd, rd, MT_F64)
+        let i2: i32 = mlg_complex_op(m, "arith.mulf", id, id, MT_F64)
+        let sum: i32 = mlg_complex_op(m, "arith.addf", r2, i2, MT_F64)
+        let root: i32 = mlg_complex_op(m, "math.sqrt", sum, V_NONE, MT_F64)
+        let result_type: i32 = if c == 5 { elem } else { MT_F32 }
+        return mlg_complex_cast(m, root, MT_F64, result_type)
+    }
+    if c == 6 {
+        let neg_im: i32 = mlg_complex_op(m, "arith.negf", im, V_NONE, elem)
+        return mlg_complex_make(m, re, neg_im, t, wide)
+    }
+    if c == 7 {
+        let ex: i32 = mlg_complex_op(m, "math.exp", re, V_NONE, elem)
+        let cy: i32 = mlg_complex_op(m, "math.cos", im, V_NONE, elem)
+        let sy: i32 = mlg_complex_op(m, "math.sin", im, V_NONE, elem)
+        let er: i32 = mlg_complex_op(m, "arith.mulf", ex, cy, elem)
+        let ei: i32 = mlg_complex_op(m, "arith.mulf", ex, sy, elem)
+        return mlg_complex_make(m, er, ei, t, wide)
+    }
+    return V_NONE
+}
