@@ -1344,6 +1344,7 @@ export function link_gfx_record_program(c_file: string, exe_file: string, progra
     if not mkdir_p(build_dir + "/runtime_flow") or flowc_emit_runtime_module(TC_ROOT + "/lib/runtime/gfx_record.flow", rec_c) != 0 {
         return 1
     }
+    success("FLOW → C: runtime_flow/gfx_record.c")
     concurrency_flags()
     let rtf: ptr<ProcStrs> = runtime_flow_sources()
     let native: ptr<ProcStrs> = flow_pkg_native_link_args(program, "clang")
