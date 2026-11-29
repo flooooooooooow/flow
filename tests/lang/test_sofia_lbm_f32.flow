@@ -1,0 +1,77 @@
+# f32 D3Q19 conservation, forcing, wall mask, and Smagorinsky response.
+import "stdlib/science/sofia_lattice_boltzmann.flow"
+
+function abs_f64(value: f64) -> f64 {
+    if value < 0.0 { return 0.0 - value }
+    return value
+}
+
+function main() -> i32 {
+    let nx: i32 = 8
+    let ny: i32 = 8
+    let nz: i32 = 8
+    let cells: i32 = nx * ny * nz
+    let distributions: i32 = cells * 19
+    let src: array<f32, 9728> = [0.0, 0.0, 0.0, 0.0]
+    let dst: array<f32, 9728> = [0.0, 0.0, 0.0, 0.0]
+    let masks: array<i32, 512> = [0, 0, 0, 0]
+    sofia_lbm_f32_initialise(src, nx, ny, nz, 1.0, 0.0, 0.0, 0.0)
+
+    let obstacle: i32 = sofia_lbm_index(4, 4, 4, nx, ny)
+    masks[obstacle] = 1
+    let fx: f32 = 1e-5
+    sofia_lbm_f32_d3q19_les_step(
+        src, dst, masks, nx, ny, nz, 1.0, 0.16, fx, 0.0, 0.0
+    )
+
+    let mut mass: f64 = 0.0
+    let mut momentum_x: f64 = 0.0
+    for cell in 0 to cells {
+        for q in 0 to 19 {
+            let value: f32 = dst[cell * 19 + q]
+            if value != value or abs_f64(value as f64) > 1.0 { return 1 }
+            mass = mass + (value as f64)
+            momentum_x = momentum_x + (value as f64) * (sofia_lbm_cx(q) as f64)
+        }
+    }
+    if abs_f64(mass - (cells as f64)) > 0.001 { return 2 }
+    let expected_impulse: f64 = ((cells - 1) as f64) * (fx as f64)
+    if abs_f64(momentum_x - expected_impulse) > 1e-5 { return 3 }
+
+    let shear_src: array<f32, 9728> = [0.0, 0.0, 0.0, 0.0]
+    let shear_bgk: array<f32, 9728> = [0.0, 0.0, 0.0, 0.0]
+    let shear_les: array<f32, 9728> = [0.0, 0.0, 0.0, 0.0]
+    masks[obstacle] = 0
+    for z in 0 to nz {
+        for y in 0 to ny {
+            for x in 0 to nx {
+                let cell: i32 = sofia_lbm_index(x, y, z, nx, ny)
+                let ux: f32 = 0.001 * ((y as f32) - 3.5)
+                for q in 0 to 19 {
+                    shear_src[cell * 19 + q] =
+                        sofia_lbm_f32_equilibrium(q, 1.0, ux, 0.0, 0.0)
+                }
+            }
+        }
+    }
+    sofia_lbm_f32_d3q19_les_step(
+        shear_src, shear_bgk, masks, nx, ny, nz, 1.0, 0.0,
+        0.0, 0.0, 0.0
+    )
+    sofia_lbm_f32_d3q19_les_step(
+        shear_src, shear_les, masks, nx, ny, nz, 1.0, 0.16,
+        0.0, 0.0, 0.0
+    )
+    let mut bgk_mass: f64 = 0.0
+    let mut les_mass: f64 = 0.0
+    let mut difference: f64 = 0.0
+    for i in 0 to distributions {
+        bgk_mass = bgk_mass + (shear_bgk[i] as f64)
+        les_mass = les_mass + (shear_les[i] as f64)
+        difference = difference + abs_f64((shear_bgk[i] - shear_les[i]) as f64)
+    }
+    if abs_f64(bgk_mass - (cells as f64)) > 0.001
+        or abs_f64(les_mass - (cells as f64)) > 0.001 { return 4 }
+    if difference < 1e-6 { return 5 }
+    return 0
+}
