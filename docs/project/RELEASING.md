@@ -42,8 +42,10 @@ Also run, before a final tag:
 
 `--mode full` on `qualify_release` adds the remaining hosted release gates
 (stability completeness, strict documentation examples, Stable conformance,
-bootstrap `--verify`). Use it when you are actually cutting an RC or final
-tag.
+bootstrap `--verify`). The tag workflows regenerate the Stage-A snapshot from
+the pinned offline seed on Linux and macOS before packaging it, then verify
+that it matches `compiler/src`. Use `--mode full` when you are actually cutting
+an RC or final tag.
 
 ## Tag only after review
 
