@@ -1,0 +1,518 @@
+# @module flowc.mlir_core
+# @means  Shared MLIR state, value tracking and textual emission primitives.
+#
+# This dependency-leaf module owns the emitter context and the small builder
+# API used by operation-family lowerers. It does not traverse the AST.
+
+import .ast { AstArena, AST_NONE }
+
+extern {
+    function strlen(s: string) -> i64
+}
+
+export const MT_NONE: i32 = 0
+export const MT_I1: i32 = 1
+export const MT_I8: i32 = 2
+export const MT_I16: i32 = 3
+export const MT_I32: i32 = 4
+export const MT_I64: i32 = 5
+export const MT_F32: i32 = 6
+export const MT_F64: i32 = 7
+export const MT_INDEX: i32 = 8
+export const MT_PTR: i32 = 9
+export const MT_VOID: i32 = 10
+# i128 / u128
+export const MT_I128: i32 = 11
+export const MT_STRUCT: i32 = 100
+export const MT_LLARR: i32 = 1000
+export const MT_MEMREF: i32 = 2000
+# vector<NxT> (Python's vecN<T>): table entries past MT_VECTOR
+export const MT_VECTOR: i32 = 3000
+# tensor<?xT> (Python's tensor_T names): MT_TENSOR + T's code
+export const MT_TENSOR: i32 = 4000
+
+# Flow type references: >= 0 is an AST_TYPE node; FT_NONE is unknown;
+# FT_STRUCT - k names struct k (a struct literal's type).
+export const FT_NONE: i32 = -1
+export const FT_STRUCT: i32 = -10
+# `let x = e` with no annotation: Python's Type("auto"), which it lowers to
+# memref<16xi8> (the fallback for a type name it does not know).
+export const FT_AUTO: i32 = -2
+
+# Values: v >= 0 prints as %v, v < 0 (above V_NONE) as %arg{-v-1}.
+export const V_NONE: i32 = -1000000
+
+# Struct type ids run from MT_STRUCT to MT_LLARR, so up to 900 fit. Flow
+# Drive declares 267, past the old 256.
+export const MLG_MAX_STRUCTS: i32 = 896
+export const MLG_MAX_ARRS: i32 = 256
+export const MLG_MAX_FNS: i32 = 8192
+export const MLG_MAX_LOCALS: i32 = 4096
+export const MLG_MAX_ARGS: i32 = 64
+export const MLG_MAX_LOOPS: i32 = 64
+export const MLG_MAX_STRS: i32 = 16384
+export const MLG_POOL_CAP: i32 = 1048576
+export const MLG_VAL_CAP: i32 = 8388608
+export const MLG_MAX_MERGE: i32 = 128
+export const MLG_MAX_DEFERS: i32 = 1024
+export const MLG_MAX_ENUMS: i32 = 256
+export const MLG_MAX_UK: i32 = 256
+# C type names resolved from the program's headers
+export const MLG_MAX_CTYPES: i32 = 64
+# Room after the source for synthesized names (enum layouts).
+export const MLG_XSRC_CAP: i32 = 65536
+# lifted lambdas and callback adapters
+export const MLG_SIDE_CAP: i32 = 4194304
+export const MLG_RAW_CAP: i32 = 1048576
+export struct Mlg {
+    arena: AstArena,
+    src: ptr<u8>,
+    out: ptr<u8>,
+    cap: i32,
+    len: i32,
+    err: i32,
+    why: string,
+    why_node: i32,
+    last_line: i32,
+    ind: i32,
+    # entry-block allocas of the function being emitted (mlg_alloca1)
+    h_out: ptr<u8>,
+    h_at: i32,
+    h_buf: ptr<u8>,
+    h_len: i32,
+    h_cap: i32,
+    # value types / unsigned flags
+    nval: i32,
+    vt: ptr<i32>,
+    vu: ptr<i32>,
+    at: ptr<i32>,
+    au: ptr<i32>,
+    nlabel: i32,
+    # interned strings (Python string_constants keys, quotes included)
+    pool: ptr<u8>,
+    pool_len: i32,
+    s_off: ptr<i32>,
+    s_len: ptr<i32>,
+    nstr: i32,
+    needs_printf: i32,
+    # structs: AST_STRUCT node per index
+    st_node: ptr<i32>,
+    nst: i32,
+    # operator sugar: -1 unknown, else 1 when a Dual or Tensor struct exists
+    sugar: i32,
+    # !llvm.array<N x E> and memref<NxE> tables
+    la_elem: ptr<i32>,
+    la_n: ptr<i32>,
+    nla: i32,
+    mr_elem: ptr<i32>,
+    mr_n: ptr<i32>,
+    nmr: i32,
+    # functions: AST_FN node, 1 when extern
+    fn_node: ptr<i32>,
+    fn_ext: ptr<i32>,
+    # 1 when the name has several definitions: the symbol is mangled
+    # name_T1_T2 as the C backend mangles overloads
+    fn_ovl: ptr<i32>,
+    nfn: i32,
+    declared: ptr<i32>,
+    # locals (innermost last)
+    l_ns: ptr<i32>,
+    l_ne: ptr<i32>,
+    l_mt: ptr<i32>,
+    l_ft: ptr<i32>,
+    l_ssa: ptr<i32>,
+    l_alloca: ptr<i32>,
+    l_llarr: ptr<i32>,
+    nloc: i32,
+    ret_mt: i32,
+    ret_ft: i32,
+    inside_scf_for: i32,
+    # loop stack
+    lp_region: ptr<i32>,
+    lp_header: ptr<i32>,
+    lp_end: ptr<i32>,
+    lp_iv: ptr<i32>,
+    lp_step: ptr<i32>,
+    # the pending-defer depth when each open loop began: break and continue
+    # run every defer above it
+    lp_df: ptr<i32>,
+    nlp: i32,
+    # the per-array-SSA !llvm.array tag (Python _llvm_array_types)
+    v_llarr: ptr<i32>,
+    a_llarr: ptr<i32>,
+    # module consts (AST_CONST nodes)
+    c_node: ptr<i32>,
+    nconst: i32,
+    # locals carried through each open loop (Python loop_carried_vars)
+    lp_carry: ptr<i32>,
+    lp_ncarry: ptr<i32>,
+    # pending defers (AST_DEFER nodes) and the start of each open block's
+    # defers (Python _defer_scopes)
+    df: ptr<i32>,
+    ndf: i32,
+    dscope: ptr<i32>,
+    ndscope: i32,
+    # defers owed by the next `return`, emitted before its value is computed
+    # and placed after it (Python _return_defer_lines)
+    rdf: ptr<u8>,
+    rdf_len: i32,
+    # enums: AST_ENUM node, and the synthesized struct index of each
+    en_node: ptr<i32>,
+    en_st: ptr<i32>,
+    nen: i32,
+    # 1 for a struct index synthesized from an enum
+    st_enum: ptr<i32>,
+    # synthesized names live in src[xsrc_start ..], nodes past the parse
+    xsrc: i32,
+    xsrc_end: i32,
+    # modules joined into src (mlir_bundle.flow): start offsets in emission
+    # order (the entry file last), plus the end; names for messages
+    mod_start: ptr<i32>,
+    nmods: i32,
+    mod_names: ptr<u8>,
+    mod_stride: i32,
+    # module statics: top-level `let mut` (AST_LET nodes)
+    sv_node: ptr<i32>,
+    nsv: i32,
+    # spans (Python !llvm.struct<(!llvm.ptr, i64)>): the synthesized struct
+    # index, or -1; synthesized span<T> type nodes by element type; an i64
+    # type node for `.len`
+    span_st: i32,
+    sp_elem: ptr<i32>,
+    sp_node: ptr<i32>,
+    nsp: i32,
+    i64_ft: i32,
+    # synthesized type nodes for literal and inferred types (SFT_*)
+    sft: ptr<i32>,
+    # closures (mlir_closure_parity.py): the synthesized {code, env} struct
+    # index or -1; lifted lambdas and callback adapters, written ahead of
+    # the declarations; the lambda counter; the env value of the lambda
+    # being emitted (-1 outside one); 1 when a capture env needs Python's
+    # own `llvm.func @malloc` declaration
+    clo_st: i32,
+    lam_buf: ptr<u8>,
+    lam_len: i32,
+    cb_buf: ptr<u8>,
+    cb_len: i32,
+    cb_fn: ptr<i32>,
+    ncb: i32,
+    nlambda: i32,
+    env_val: i32,
+    # libc functions (LC_*) and module helpers (HP_*) the emitter calls for
+    # its own lowerings; declared or defined once in the module header
+    # the declared length an array literal fills (the rest zeroed, as C
+    # does), or -1
+    lit_want: i32,
+    lc_need: i32,
+    hp_need: i32,
+    # 1 when FLOWC_CHECKS=1 asks for the C backend's runtime checks; -1
+    # before it is read
+    chk: i32,
+    # undeclared callees (mlg_emit_unknown_call): name, parameter types
+    # (16 per callee) and result
+    uk_ns: ptr<i32>,
+    uk_ne: ptr<i32>,
+    uk_np: ptr<i32>,
+    uk_rt: ptr<i32>,
+    uk_pt: ptr<i32>,
+    nuk: i32,
+    # algebraic effects: AST_EFFECT and AST_CAPABILITY nodes in declaration
+    # order, and the handle stack (effect index -> capability node, most
+    # recent last)
+    ef_node: ptr<i32>,
+    nef: i32,
+    cap_node: ptr<i32>,
+    ncap: i32,
+    hs_ef: ptr<i32>,
+    hs_cap: ptr<i32>,
+    nhs: i32,
+    # method calls already rewritten (call node -> plain call node)
+    mc_e: ptr<i32>,
+    mc_t: ptr<i32>,
+    nmc: i32,
+    # functions Python leaves out of the CPU module (@gpu, mode guards),
+    # and the @gpu ones among them
+    dropf: ptr<i32>,
+    ndropf: i32,
+    gpuf: ptr<i32>,
+    ngpuf: i32,
+    gpu_ssa: i32,
+    # type aliases and units (AST_TYPE_ALIAS)
+    al_node: ptr<i32>,
+    nal: i32,
+    al_depth: i32,
+    # values that print as raw text instead of %N (Python's
+    # `# Undefined variable: x` placeholders): offset + 1 into rawbuf
+    vraw: ptr<i32>,
+    rawbuf: ptr<u8>,
+    rawlen: i32,
+    # Python _tensor_field_extracts / _tensor_extract_origins: for a value
+    # extracted as a Tensor-typed struct field, the value it came from + 1
+    # and the field index
+    vtx: ptr<i32>,
+    vtxi: ptr<i32>,
+    # vector<NxT> table
+    vc_elem: ptr<i32>,
+    vc_n: ptr<i32>,
+    nvc: i32,
+    # the fork desugaring's program root and current module
+    fk_root: i32,
+    fk_mod: i32,
+    # 1 while emitting `__flowc_na_<name>` (#731 mixed-site clone).
+    na_clone: i32,
+    # C types from the program's headers (mlg_ctype_mt): name span and
+    # MLIR type, MT_NONE for a name the headers do not define
+    ct_ns: ptr<i32>,
+    ct_ne: ptr<i32>,
+    ct_mt: ptr<i32>,
+    nct: i32
+}
+export function mlg_refuse(m: ptr<Mlg>, node: i32, why: string) {
+    if m[0].err == 0 {
+        m[0].err = 2
+        m[0].why = why
+        m[0].why_node = node
+    }
+}
+
+# 1 under FLOWC_MLIR_SIZE_T=32: the ILP32 / wasm32 ABI of Python's
+# ---------------------------------------------------------------------------
+# Output
+# ---------------------------------------------------------------------------
+export function mlg_putc(m: ptr<Mlg>, c: i32) {
+    if m[0].len >= m[0].cap {
+        if m[0].err == 0 {
+            m[0].err = 1
+        }
+        return
+    }
+    m[0].out[m[0].len] = c
+    m[0].len = m[0].len + 1
+}
+
+export function mlg_s(m: ptr<Mlg>, s: string) {
+    let p: ptr<u8> = s
+    let n: i32 = strlen(s) as i32
+    let mut i: i32 = 0
+    while i < n {
+        mlg_putc(m, p[i])
+        i = i + 1
+    }
+}
+
+export function mlg_span(m: ptr<Mlg>, start: i32, end: i32) {
+    let mut i: i32 = start
+    while i < end {
+        mlg_putc(m, m[0].src[i])
+        i = i + 1
+    }
+}
+
+export function mlg_i(m: ptr<Mlg>, val: i32) {
+    mlg_i64(m, val as i64)
+}
+
+export function mlg_i64(m: ptr<Mlg>, val: i64) {
+    let mut v: i64 = val
+    if v == 0 - 9223372036854775807 - 1 {
+        mlg_s(m, "-9223372036854775808")
+        return
+    }
+    if v < 0 {
+        mlg_putc(m, 45)
+        v = 0 - v
+    }
+    if v == 0 {
+        mlg_putc(m, 48)
+        return
+    }
+    let mut digits: array<u8, 24> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    let mut n: i32 = 0
+    while v > 0 {
+        digits[n] = ((v % 10) + 48) as u8
+        v = v / 10
+        n = n + 1
+    }
+    while n > 0 {
+        n = n - 1
+        mlg_putc(m, digits[n])
+    }
+}
+
+# Start a new line at the current indentation.
+export function mlg_line(m: ptr<Mlg>) {
+    let mut i: i32 = 0
+    while i < m[0].ind {
+        mlg_s(m, "  ")
+        i = i + 1
+    }
+    m[0].last_line = m[0].len
+}
+
+export function mlg_nl(m: ptr<Mlg>) {
+    mlg_putc(m, 10)
+}
+
+export function mlg_v(m: ptr<Mlg>, v: i32) {
+    if v >= 0 and m[0].vraw[v] > 0 {
+        let mut i: i32 = m[0].vraw[v] - 1
+        while m[0].rawbuf[i] != 0 {
+            mlg_putc(m, m[0].rawbuf[i])
+            i = i + 1
+        }
+        return
+    }
+    if v >= 0 and v == m[0].env_val {
+        mlg_s(m, "%env")
+        return
+    }
+    if v >= 0 {
+        mlg_putc(m, 37)
+        mlg_i(m, v)
+        return
+    }
+    mlg_s(m, "%arg")
+    mlg_i(m, 0 - v - 1)
+}
+
+export function mlg_label(m: ptr<Mlg>, l: i32) {
+    mlg_s(m, "^bb")
+    mlg_i(m, l)
+}
+
+export function mlg_new_label(m: ptr<Mlg>) -> i32 {
+    let l: i32 = m[0].nlabel
+    m[0].nlabel = l + 1
+    return l
+}
+
+# Python _block_has_terminator on the text emitted since `mark`.
+function mlg_starts(m: ptr<Mlg>, pos: i32, lit: string) -> i32 {
+    let p: ptr<u8> = lit
+    let n: i32 = strlen(lit) as i32
+    if pos + n > m[0].len {
+        return 0
+    }
+    let mut i: i32 = 0
+    while i < n {
+        if m[0].out[pos + i] != p[i] {
+            return 0
+        }
+        i = i + 1
+    }
+    return 1
+}
+
+export function mlg_has_terminator(m: ptr<Mlg>, mark: i32) -> i32 {
+    if m[0].len == mark {
+        return 0
+    }
+    let pos: i32 = m[0].last_line
+    if pos < mark {
+        return 0
+    }
+    if mlg_starts(m, pos, "func.return") == 1 { return 1 }
+    if mlg_starts(m, pos, "cf.br") == 1 { return 1 }
+    if mlg_starts(m, pos, "cf.cond_br") == 1 { return 1 }
+    if mlg_starts(m, pos, "scf.yield") == 1 { return 1 }
+    if mlg_starts(m, pos, "return") == 1 { return 1 }
+    if mlg_starts(m, pos, "llvm.unreachable") == 1 { return 1 }
+    return 0
+}
+
+# ---------------------------------------------------------------------------
+# Values
+# ---------------------------------------------------------------------------
+export function mlg_new_val(m: ptr<Mlg>, t: i32) -> i32 {
+    let v: i32 = m[0].nval
+    if v >= MLG_VAL_CAP {
+        mlg_refuse(m, AST_NONE, "too many SSA values")
+        return 0
+    }
+    m[0].nval = v + 1
+    m[0].vt[v] = t
+    m[0].vu[v] = 0
+    m[0].vraw[v] = 0
+    m[0].vtx[v] = 0
+    m[0].v_llarr[v] = 0
+    return v
+}
+
+# A value printed as `<prefix><src[ns..ne]>` (Python's placeholder strings
+# such as `# Undefined variable: x`), typed t.
+export function mlg_raw_val(m: ptr<Mlg>, prefix: string, ns: i32, ne: i32, t: i32) -> i32 {
+    let v: i32 = mlg_new_val(m, t)
+    let pl: i32 = strlen(prefix) as i32
+    if m[0].rawlen + pl + (ne - ns) + 1 >= MLG_RAW_CAP {
+        mlg_refuse(m, AST_NONE, "too many placeholder values")
+        return v
+    }
+    let start: i32 = m[0].rawlen
+    let pp: ptr<u8> = prefix
+    let mut i: i32 = 0
+    while i < pl {
+        m[0].rawbuf[m[0].rawlen] = pp[i]
+        m[0].rawlen = m[0].rawlen + 1
+        i = i + 1
+    }
+    i = ns
+    while i < ne {
+        m[0].rawbuf[m[0].rawlen] = m[0].src[i]
+        m[0].rawlen = m[0].rawlen + 1
+        i = i + 1
+    }
+    m[0].rawbuf[m[0].rawlen] = 0
+    m[0].rawlen = m[0].rawlen + 1
+    m[0].vraw[v] = start + 1
+    return v
+}
+
+export function mlg_vty(m: ptr<Mlg>, v: i32) -> i32 {
+    if v >= 0 {
+        return m[0].vt[v]
+    }
+    if v > V_NONE {
+        return m[0].at[0 - v - 1]
+    }
+    return MT_NONE
+}
+
+export function mlg_set_vty(m: ptr<Mlg>, v: i32, t: i32) {
+    if v >= 0 {
+        m[0].vt[v] = t
+        return
+    }
+    if v > V_NONE {
+        m[0].at[0 - v - 1] = t
+    }
+}
+
+export function mlg_vuns(m: ptr<Mlg>, v: i32) -> i32 {
+    if v >= 0 {
+        return m[0].vu[v]
+    }
+    if v > V_NONE {
+        return m[0].au[0 - v - 1]
+    }
+    return 0
+}
+
+export function mlg_set_vuns(m: ptr<Mlg>, v: i32, u: i32) {
+    if v >= 0 {
+        m[0].vu[v] = u
+        return
+    }
+    if v > V_NONE {
+        m[0].au[0 - v - 1] = u
+    }
+}
+
+export function mlg_vllarr(m: ptr<Mlg>, v: i32) -> i32 {
+    if v >= 0 {
+        return m[0].v_llarr[v]
+    }
+    if v > V_NONE {
+        return m[0].a_llarr[0 - v - 1]
+    }
+    return 0
+}
