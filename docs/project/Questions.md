@@ -29,6 +29,94 @@ does not execute, interpolate fields, infer boundary conditions, or claim
 MLIR/GPU lowering. Reject every unsupported dimension, location, precision,
 stencil order, boundary, and backend explicitly.
 
+### 2026-11-29: Discrete parameters in flow blocks (#1792)
+
+**Context:** [Issue #1792](https://github.com/flooooooooooow/flow/issues/1792)
+asks for a semantic decision before implementation. At main revision
+`85bc444664c1033a91d954680b03c4d3dde04e8b`,
+`compiler/src/flow_blocks.flow` applies `fb_is_member_type` uniformly
+in `fb_validate_members`: only f32, f64 and declared dimensions pass.
+`fb_is_scalar_type` already recognizes the eight fixed-width integer
+types but is also used for elided-state classification; widening the
+common member predicate would accidentally admit integer states and
+ports. The existing `compiler/fixtures/flow_blocks/err_member_type.flow`
+explicitly rejects an i32 state.
+
+**Options:**
+1. Keep all flow-block members continuous; document the existing workaround.
+2. Admit fixed-width signed and unsigned integers only as parameters first;
+   retain continuous states and ports. Evaluate payload-free enum parameters
+   as a second, separately verified slice.
+3. Admit integers and enums as all member kinds and specify hybrid/discrete
+   state evolution, event and connection semantics simultaneously.
+
+**Recommendation:** Option 2. A discrete parameter is an ordinary typed
+configuration field, not a numerical state or a hidden floating-point
+encoding. Require an initializer of the declared type, subject to ordinary
+Flow type checking. Keep existing default initialization, named-stage
+parameter overrides and externally assigned configuration fields; apply
+exactly the ordinary type rules for the field. A parameter may select a
+derivative, output expression or guard through ordinary supported typed
+operations. It is not differentiated, interpolated, incremented by a solver
+or assigned by a state-transition clause. Its value must remain unchanged
+during a synchronous step; caller mutation is supported between steps only,
+with no new guarantee for concurrent mutation or aliases that write it from
+a derivative. Use the same value for Euler, all four RK4 evaluations and
+event/guard evaluations within that step. This contract must not silently
+promise event root localization or new hybrid-state semantics.
+
+Preserve the declared integer width and signedness through the generated
+struct, defaults, overrides and both C and MLIR lowerings. Do not introduce
+implicit conversions to floats. Existing floating/unit parameters, member
+ordering and generated API behavior remain unchanged.
+
+For the enum follow-up, propose ordinary named payload-free enums only,
+preserving their nominal type and existing representation; reject payload
+enums in this slice. Do not accept arbitrary named types by weakening
+validation. First establish how enum names reach the expansion stage and how
+typed enum initialization and matching work in both backends. No enum support
+is claimed here.
+
+**Implementation and evidence after approval:**
+
+- Restrict the validation change to `MK_PARAM` in `fb_validate_members`.
+  Preserve the existing state/input/output diagnostics and explicitly reject
+  unsupported parameter kinds. Audit the parameter-default diagnostic,
+  `fb_emit_struct`, `fb_put_zero` (currently uses a floating zero cast for
+  non-flow, non-float types other than i64), `fb_emit_init`, stage overrides,
+  derivative expression emission, and `fb_emit_rk4`. In particular, inspect
+  the generated initialization path before enabling enum types; a numeric
+  zero cast is not a general enum initializer.
+- Add a positive fixture for each integer width and signedness and negative
+  fixtures for integer state/input/output, missing defaults, incompatible
+  initializers/overrides, and attempted parameter transitions. Check diagnostics
+  using the existing expansion gate. Keep all existing continuous fixtures.
+- Run constant-rate models with integer modes selecting different rates, on
+  Euler and RK4, including a nested named-stage override. Assert the exact
+  parameter value before and after each step and compare state with the
+  analytical solution. Add a nonconstant-state RK4 case whose expected
+  value depends on every stage using the same mode. Include negative signed
+  selectors and a u64 selector greater than 2^53 (to detect a lossy f64
+  round trip). Check that changing the parameter between steps selects the
+  new rate. Compare independently executed C and MLIR results without
+  backend fallback.
+- Run `./flow tool compiler/scripts/parity_flow_blocks.flow`,
+  `./flow test-lang`, `./flow tool compiler/scripts/parity_mlir.flow`,
+  and the current compiler self-host/roundtrip gates. Follow the active
+  bootstrap ownership policy and record actual outputs rather than claiming
+  successful execution from source inspection.
+
+The existing `examples/evoleco/replicator_dynamics.flow` uses a floating
+game parameter and payoff interpolation. Keep that example's interpolation
+behavior unless a separate migration explicitly selects categorical regimes
+and demonstrates the original endpoint invariants.
+
+**Decision (2026-11-29):** Select option 2. Fixed-width signed and unsigned integers are supported for `param` members only. State, input and output members remain continuous, and this slice adds no enum support.
+
+Parameter storage preserves declared width and signedness through generated structs, defaults, overrides and C/MLIR lowering. Ordinary Flow type checking applies to initialization and named-stage overrides. The parameter value remains stable through one synchronous step, including every Euler or RK4 stage evaluation. Callers may change it between steps. This decision adds no solver transition, interpolation, concurrent-mutation guarantee or hybrid-state semantics.
+
+Implement the integer parameter slice in a separate PR with the positive and negative fixtures, analytical cases and C/MLIR checks listed above. Keep enum support as a separate decision after typed enum initialization and matching are verified in both backends.
+
 ### 2026-11-29: Sofia domain geometry and grid-field layout
 
 **Context:** Issue #1650 needs grid dimensions to distinguish array indices
