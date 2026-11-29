@@ -1,0 +1,150 @@
+# Headless runtime gate for the biological simulation examples.
+# The recorder executes the example's numerical checks and presents one frame.
+# pratibha2 loads external inference assets, so CI compiles that entrypoint.
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+let mut checked_total: i32 = 0
+let mut deterministic_total: i32 = 0
+
+function audit_row_count(audit: string) -> i32 {
+    let rows: ptr<ProcStrs> = s_lines(audit)
+    let mut count: i32 = 0
+    let mut i: i32 = 0
+    while i < sl_len(rows) {
+        if s_starts(sl_get(rows, i), "| `") { count = count + 1 }
+        i = i + 1
+    }
+    return count
+}
+
+function record_one(path: string, frames: string) -> bool {
+    let argv: ptr<ProcStrs> = sl_of3("./flow", "record", path)
+    sl_push2(argv, "--frames", "1")
+    sl_push2(argv, "--out", frames)
+    if t_run_argv(argv) != 0 {
+        t_cat(t_out())
+        t_cat(t_err())
+        return false
+    }
+    let record_output: string = read_text(t_out()) + read_text(t_err())
+    if not a_contains(record_output, "wrote 1 frame(s) of 1 presented") {
+        t_cat(t_out())
+        t_cat(t_err())
+        return false
+    }
+    return true
+}
+
+function check_group(dir: string, expected: i32, audit: string) -> bool {
+    let files: ptr<ProcStrs> = glob_suffix(dir, ".flow")
+    let mut checked: i32 = 0
+    let mut i: i32 = 0
+    while i < sl_len(files) {
+        let path: string = sl_get(files, i)
+        i = i + 1
+        if not a_contains(read_text(path), "function main(") {
+            continue
+        }
+        checked = checked + 1
+        let name: string = path_stem(path, ".flow")
+        if not s_contains(audit, "| `" + name + ".flow` |") {
+            outln(path + ": missing from biological simulation audit")
+            return false
+        }
+        let source: string = read_text(path)
+        if s_eq(name, "pratibha2") {
+            if t_run_argv(sl_of3("./flow", "compile", path)) != 0 {
+                outln(path + ": compile failed")
+                t_cat(t_out())
+                t_cat(t_err())
+                return false
+            }
+        } else {
+            let frames: string = t_tmp() + "/" + name
+            if not record_one(path, frames) {
+                outln(path + ": headless run failed")
+                return false
+            }
+            if s_contains(source, "rng_") or s_contains(source, "random") or s_contains(source, "rand(") {
+                let first_frames: ptr<ProcStrs> = glob_suffix(frames, ".ppm")
+                if sl_len(first_frames) != 1 {
+                    outln(path + ": expected one frame for deterministic replay")
+                    rm_rf(frames)
+                    return false
+                }
+                let saved: string = t_tmp() + "/" + name + ".ppm"
+                if not copy_file(sl_get(first_frames, 0), saved) {
+                    outln(path + ": could not save the first seeded frame")
+                    rm_rf(frames)
+                    return false
+                }
+                rm_rf(frames)
+                if not record_one(path, frames) {
+                    outln(path + ": repeated headless run failed")
+                    rm_rf(frames)
+                    rm_f(saved)
+                    return false
+                }
+                let second_frames: ptr<ProcStrs> = glob_suffix(frames, ".ppm")
+                let mut same_frame: bool = false
+                if sl_len(second_frames) == 1 {
+                    same_frame = same_bytes(saved, sl_get(second_frames, 0))
+                }
+                if not same_frame {
+                    outln(path + ": fixed-seed frames differ between runs")
+                    rm_rf(frames)
+                    rm_f(saved)
+                    return false
+                }
+                deterministic_total = deterministic_total + 1
+                rm_rf(frames)
+                rm_f(saved)
+            } else {
+                rm_rf(frames)
+            }
+        }
+    }
+    if checked != expected {
+        outln(dir + ": expected " + s_itoa(expected) + " entrypoints, found " + s_itoa(checked))
+        return false
+    }
+    checked_total = checked_total + checked
+    return true
+}
+
+function check_corpus() -> i32 {
+    let audit: string = read_text("docs/project/biological-simulation-audit.md")
+    if not check_group("examples/evoleco", 25, audit) {
+        return T_FAIL
+    }
+    if not check_group("examples/morphogenesis", 40, audit) {
+        return T_FAIL
+    }
+    if not check_group("examples/neuro", 16, audit) {
+        return T_FAIL
+    }
+    if checked_total != 81 {
+        outln("expected 81 biological entrypoints, checked " + s_itoa(checked_total))
+        return T_FAIL
+    }
+    if audit_row_count(audit) != checked_total {
+        outln("biological audit rows differ from entrypoints: " + s_itoa(audit_row_count(audit)) + " vs " + s_itoa(checked_total))
+        return T_FAIL
+    }
+    if deterministic_total == 0 {
+        outln("no seeded models received a repeat-frame check")
+        return T_FAIL
+    }
+    outln("checked 81 entrypoints: 80 headless frames, " + s_itoa(deterministic_total) + " seeded repeat checks, one checkpoint compile")
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("biology_corpus")
+    t_start()
+    t_end("headless_corpus", check_corpus())
+    t_done()
+    return 0
+}
