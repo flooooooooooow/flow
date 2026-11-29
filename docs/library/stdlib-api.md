@@ -2,7 +2,7 @@
 
 > Auto-generated from `lib/stdlib/` by `./flow tool gen_stdlib_docs`. Per-function docs come from `#` comments immediately above each `export function`.
 
-**141** modules scanned.
+**142** modules scanned.
 
 ## Modules
 
@@ -3506,6 +3506,38 @@ Native Flow D3Q19 BGK lattice Boltzmann, periodic 3D box. One fused pull-stream/
     fx: f64, fy: f64, fz: f64
 ) -> void` | Smagorinsky LES + forcing + bounce-back walls. masks: 1 for solid (bounce-back), 0 for fluid. omega0: bare relaxation frequency. c_smag: Smagorinsky constant (e.g. 0.16). fx, fy, fz: macroscopic force per unit mass in lattice units. |
 | `sofia_lbm_mass` | `(f: ptr<f64>, cells: i32) -> f64` | - |
+
+### `science/sofia_plan.flow`
+
+Descriptive lowering plan for the currently supported Sofia scalar IR. This records compatibility requirements. It does not execute the program or generate MLIR, C, or GPU code.
+
+**Structs:** `SofiaIrLoweringPlan`
+
+**Constants:**
+
+- `SOFIA_PLAN_OK: i32`
+- `SOFIA_PLAN_INVALID_IR: i32`
+- `SOFIA_PLAN_INVALID_GRID: i32`
+- `SOFIA_PLAN_UNSUPPORTED_BOUNDARY: i32`
+- `SOFIA_PLAN_UNSUPPORTED_LOCATION: i32`
+- `SOFIA_PLAN_UNSUPPORTED_ORDER: i32`
+- `SOFIA_PLAN_UNSUPPORTED_PRECISION: i32`
+- `SOFIA_PLAN_UNSUPPORTED_BACKEND: i32`
+- `SOFIA_PLAN_CELL_CENTER: i32`
+- `SOFIA_PLAN_FACE_X: i32`
+- `SOFIA_PLAN_F64: i32`
+- `SOFIA_PLAN_CPU_INTERPRETER: i32`
+- `SOFIA_PLAN_SECOND_ORDER: i32`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `sofia_ir_lowering_plan_1d` | `(
+    program: ptr<SofiaIrProgram>, cells_x: i32, spacing_x: f64,
+    boundary: i32, field_location: i32, stencil_order: i32,
+    precision_bits: i32, backend: i32
+) -> SofiaIrLoweringPlan` | Validate a request against the current interpreter and describe its grid, field type, stencil halo, precision and backend requirements. |
 
 ### `science/sofia_shallow_water.flow`
 

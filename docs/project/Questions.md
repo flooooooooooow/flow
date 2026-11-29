@@ -11,6 +11,24 @@ Format:
 
 ## Open Questions
 
+### 2026-11-29: First Sofia typed lowering-plan contract
+
+**Context:** Issue #1650 has an experimental scalar expression DAG and a CPU
+interpreter in `sofia_ir.flow`. The next planned slice adds a typed lowering
+plan before any MLIR or GPU code generation. The DSL-versus-library API
+question is still open in this document, but its answer controls the scope of
+this implementation.
+
+**Decision:** Keep `sofia_ir` as an experimental library builder API. Add no
+parser syntax and do not stabilize its public names yet. The first plan records
+only the behavior the current interpreter supports: a uniform 1D grid, one
+cell-centered scalar field, explicit periodic or Dirichlet boundaries,
+second-order centered derivatives, one stencil layer, `f64`, and the CPU
+interpreter backend. The plan is descriptive and validates compatibility; it
+does not execute, interpolate fields, infer boundary conditions, or claim
+MLIR/GPU lowering. Reject every unsupported dimension, location, precision,
+stencil order, boundary, and backend explicitly.
+
 ### 2026-11-29: Sofia domain geometry and grid-field layout
 
 **Context:** Issue #1650 needs grid dimensions to distinguish array indices
