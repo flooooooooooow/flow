@@ -207,7 +207,11 @@ flow blocks and the shader DSL, and it is now the only C compiler.
 
   The checked-in C cannot drift: `bootstrap_from_c.sh --verify` runs in
   roundtrip and requires it to be byte-for-byte what flowc emits from
-  `compiler/src` today. Regenerate with `--regen`.
+  `compiler/src` today. Regeneration starts from the pinned offline seed at
+  `compiler/bootstrap/flowc_seed.c`. Compiler-source CI proves the seed still
+  compiles edited sources, and the integration workflow submits generated
+  snapshot updates after source changes merge. See
+  [`bootstrap-regeneration.md`](bootstrap-regeneration.md).
 
 **What still uses Python** (none of it on the compile path):
 
