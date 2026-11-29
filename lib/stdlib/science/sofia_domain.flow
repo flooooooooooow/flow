@@ -6,12 +6,10 @@ export const DIM_1D: i32 = 1
 export const DIM_2D: i32 = 2
 export const DIM_3D: i32 = 3
 
-
 # Enumeration for explicit memory domains to track where a field resides.
 
 export const MEM_HOST: i32 = 1
 export const MEM_DEVICE: i32 = 2
-
 
 # Enumeration for grid staggering.
 
@@ -20,7 +18,6 @@ export const STAG_FACE_X: i32 = 2
 export const STAG_FACE_Y: i32 = 3
 export const STAG_FACE_Z: i32 = 4
 export const STAG_VERTEX: i32 = 5
-
 
 # Base domain trait/interface representation (marker struct in Flow).
 export struct SofiaDomain {
@@ -75,6 +72,158 @@ export struct SofiaField {
 export struct SofiaGridField {
     field: SofiaField,
     staggering: i32
+}
+
+# Geometry descriptors use uniform rectilinear grids. Cell counts describe
+# intervals, so the lower boundary is origin and spacing is extent / count.
+function sofia_domain_abs(value: f64) -> f64 {
+    if value < 0.0 { return 0.0 - value }
+    return value
+}
+
+function sofia_domain_finite(value: f64) -> bool {
+    return value <= 1.7976931348623157e308 and
+        value >= (0.0 - 1.7976931348623157e308)
+}
+
+function sofia_domain_spacing_matches(extent: f64, spacing: f64, cells: i32) -> bool {
+    if cells <= 0 or not sofia_domain_finite(extent) or
+        not sofia_domain_finite(spacing) or extent <= 0.0 or spacing <= 0.0 {
+            return false
+        }
+    let expected: f64 = extent / (cells as f64)
+    let tolerance: f64 = 1e-12 * sofia_domain_abs(expected)
+    return sofia_domain_abs(spacing - expected) <= tolerance
+}
+
+function sofia_domain_axis_valid(
+    origin: f64, extent: f64, spacing: f64, cells: i32
+) -> bool {
+    return sofia_domain_spacing_matches(extent, spacing, cells) and
+        sofia_domain_finite(origin) and sofia_domain_finite(origin + extent)
+}
+
+# Check that the uniform 1D geometry has finite boundaries and matching spacing.
+export function sofia_grid1d_valid(grid: SofiaGrid1D) -> bool {
+    return sofia_domain_axis_valid(grid.origin_x, grid.lx, grid.dx, grid.nx)
+}
+
+# Check that both uniform 2D axes have finite boundaries and matching spacing.
+export function sofia_grid2d_valid(grid: SofiaGrid2D) -> bool {
+    return sofia_domain_axis_valid(grid.origin_x, grid.lx, grid.dx, grid.nx) and
+        sofia_domain_axis_valid(grid.origin_y, grid.ly, grid.dy, grid.ny)
+}
+
+# Check that all uniform 3D axes have finite boundaries and matching spacing.
+export function sofia_grid3d_valid(grid: SofiaGrid3D) -> bool {
+    return sofia_domain_axis_valid(grid.origin_x, grid.lx, grid.dx, grid.nx) and
+        sofia_domain_axis_valid(grid.origin_y, grid.ly, grid.dy, grid.ny) and
+        sofia_domain_axis_valid(grid.origin_z, grid.lz, grid.dz, grid.nz)
+}
+
+function sofia_domain_extent_with_boundary(cells: i32) -> i32 {
+    if cells <= 0 or cells == 2147483647 { return -1 }
+    return cells + 1
+}
+
+function sofia_domain_product(a: i32, b: i32) -> i32 {
+    if a <= 0 or b <= 0 or a > 2147483647 / b { return -1 }
+    return a * b
+}
+
+# Return the number of contiguous values for a grid field, or -1 for an
+# invalid grid, staggering, or signed-i32 overflow.
+export function sofia_grid_field_expected_len_1d(grid: SofiaGrid1D, staggering: i32) -> i32 {
+    if not sofia_grid1d_valid(grid) { return -1 }
+    if staggering == STAG_CENTER { return grid.nx }
+    if staggering == STAG_FACE_X or staggering == STAG_VERTEX {
+        return sofia_domain_extent_with_boundary(grid.nx)
+    }
+    return -1
+}
+
+# Return the contiguous 2D value count, or -1 for invalid layout or overflow.
+export function sofia_grid_field_expected_len_2d(grid: SofiaGrid2D, staggering: i32) -> i32 {
+    if not sofia_grid2d_valid(grid) { return -1 }
+    let nx: i32 = grid.nx
+    let ny: i32 = grid.ny
+    if staggering == STAG_CENTER {
+        return sofia_domain_product(nx, ny)
+    }
+    if staggering == STAG_FACE_X {
+        return sofia_domain_product(sofia_domain_extent_with_boundary(nx), ny)
+    }
+    if staggering == STAG_FACE_Y {
+        return sofia_domain_product(nx, sofia_domain_extent_with_boundary(ny))
+    }
+    if staggering == STAG_VERTEX {
+        return sofia_domain_product(
+            sofia_domain_extent_with_boundary(nx),
+            sofia_domain_extent_with_boundary(ny)
+        )
+    }
+    return -1
+}
+
+# Return the contiguous 3D value count, or -1 for invalid layout or overflow.
+export function sofia_grid_field_expected_len_3d(grid: SofiaGrid3D, staggering: i32) -> i32 {
+    if not sofia_grid3d_valid(grid) { return -1 }
+    let nx: i32 = grid.nx
+    let ny: i32 = grid.ny
+    let nz: i32 = grid.nz
+    if staggering == STAG_CENTER {
+        return sofia_domain_product(sofia_domain_product(nx, ny), nz)
+    }
+    if staggering == STAG_FACE_X {
+        return sofia_domain_product(
+            sofia_domain_product(sofia_domain_extent_with_boundary(nx), ny), nz
+        )
+    }
+    if staggering == STAG_FACE_Y {
+        return sofia_domain_product(
+            sofia_domain_product(nx, sofia_domain_extent_with_boundary(ny)), nz
+        )
+    }
+    if staggering == STAG_FACE_Z {
+        return sofia_domain_product(
+            sofia_domain_product(nx, ny), sofia_domain_extent_with_boundary(nz)
+        )
+    }
+    if staggering == STAG_VERTEX {
+        return sofia_domain_product(
+            sofia_domain_product(
+                sofia_domain_extent_with_boundary(nx),
+                sofia_domain_extent_with_boundary(ny)
+            ),
+            sofia_domain_extent_with_boundary(nz)
+        )
+    }
+    return -1
+}
+
+function sofia_field_storage_valid(field: SofiaField, expected_len: i32) -> bool {
+    if expected_len <= 0 or field.len != expected_len or field.data == null {
+        return false
+    }
+    return field.mem == MEM_HOST or field.mem == MEM_DEVICE
+}
+
+# Validate a 1D field descriptor without reading its caller-owned data.
+export function sofia_grid_field_valid_1d(grid: SofiaGrid1D, field: SofiaGridField) -> bool {
+    let expected: i32 = sofia_grid_field_expected_len_1d(grid, field.staggering)
+    return sofia_field_storage_valid(field.field, expected)
+}
+
+# Validate a 2D field descriptor without reading its caller-owned data.
+export function sofia_grid_field_valid_2d(grid: SofiaGrid2D, field: SofiaGridField) -> bool {
+    let expected: i32 = sofia_grid_field_expected_len_2d(grid, field.staggering)
+    return sofia_field_storage_valid(field.field, expected)
+}
+
+# Validate a 3D field descriptor without reading its caller-owned data.
+export function sofia_grid_field_valid_3d(grid: SofiaGrid3D, field: SofiaGridField) -> bool {
+    let expected: i32 = sofia_grid_field_expected_len_3d(grid, field.staggering)
+    return sofia_field_storage_valid(field.field, expected)
 }
 
 # Coordinate transformations
