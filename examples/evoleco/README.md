@@ -6,6 +6,8 @@ epidemic seed) and ends somewhere the theory predicts, with a measured
 quantity gated against a closed form or a published number. They are
 regression tests that happen to draw pictures, with the same evidence standard as
 [`morphogenesis/`](../morphogenesis/README.md) and [`neuro/`](../neuro/README.md).
+The [corpus audit](../../docs/project/biological-simulation-audit.md) records
+each example's Flow lowering or retained update form.
 
 This is the biology half of Flow's founding claim in [VISION.md](../../VISION.md):
 a system that evolves through time is better written as a statement of how it
