@@ -93,7 +93,11 @@ game parameter and payoff interpolation. Keep that example's interpolation
 behavior unless a separate migration explicitly selects categorical regimes
 and demonstrates the original endpoint invariants.
 
-**Answer:** (Pending maintainer decision; recommendation only.)
+**Decision (2026-11-29):** Select option 2. Fixed-width signed and unsigned integers are supported for `param` members only. State, input and output members remain continuous, and this slice adds no enum support.
+
+Parameter storage preserves declared width and signedness through generated structs, defaults, overrides and C/MLIR lowering. Ordinary Flow type checking applies to initialization and named-stage overrides. The parameter value remains stable through one synchronous step, including every Euler or RK4 stage evaluation. Callers may change it between steps. This decision adds no solver transition, interpolation, concurrent-mutation guarantee or hybrid-state semantics.
+
+Implement the integer parameter slice in a separate PR with the positive and negative fixtures, analytical cases and C/MLIR checks listed above. Keep enum support as a separate decision after typed enum initialization and matching are verified in both backends.
 
 
 ### 2026-11-29: Sofia domain geometry and grid-field layout
