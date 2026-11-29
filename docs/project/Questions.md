@@ -39,7 +39,12 @@ for existing fixtures and corpus records, plus the C-versus-MLIR parity gate.
 Expand the shared builder API only when the first extraction demonstrates a
 need.
 
-**Answer:** (Pending)
+**Answer:** Option 1 selected on 2026-11-29. Move `Mlg` and a small,
+explicit builder API into a dependency-leaf module. Keep recursive AST traversal
+in the dispatch facade, and have operation lowerers consume already-lowered
+child values. The first extraction will establish the smallest usable builder
+API. Each operation family gets its own PR and must preserve emitted MLIR bytes
+and C-versus-MLIR behavior.
 
 ### 2026-11-28: Who owns generated bootstrap updates after compiler merges?
 
@@ -70,7 +75,13 @@ and macOS output, offline builds, and merge-queue behavior before changing
 snapshot ownership. The seed's update authority and retention policy must be
 part of the same decision.
 
-**Answer:** (Pending)
+**Answer:** Option 2 selected on 2026-11-29. A trusted integration workflow
+owns bootstrap regeneration after each compiler-source merge. It runs from a
+pinned local seed, proves seed-to-stage1 compatibility and stage convergence,
+then commits generated artifacts before another compiler-source PR enters the
+queue. The queue must serialize those steps. Merge-group checks, offline builds,
+fixed-point proof, Linux/macOS reproducibility, and current required checks stay
+mandatory. Seed rotation gets its own reviewed workflow and fixed-point proof.
 
 ### 2026-11-25: Integer `%` in `@gpu` kernels: lower it, or keep requiring branches?
 
