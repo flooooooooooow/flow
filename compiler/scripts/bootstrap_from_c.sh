@@ -3,17 +3,17 @@
 # Needs a C compiler and nothing else: no Python, no pip, no network.
 #
 #   ./compiler/scripts/bootstrap_from_c.sh           # build compiler/build/flowc_bootstrap
-#   ./compiler/scripts/bootstrap_from_c.sh --verify  # + check the C still matches compiler/src
-#   ./compiler/scripts/bootstrap_from_c.sh --regen   # rewrite the checked-in C from compiler/src
+#   ./compiler/scripts/bootstrap_from_c.sh --verify  # check the snapshot against compiler/src
+#   ./compiler/scripts/bootstrap_from_c.sh --regen   # regenerate the snapshot from the pinned seed
 #
-# --regen needs no Python. The binary built from the checked-in C compiles
+# --regen needs no Python. The binary built from the pinned seed compiles
 # compiler/src/main.flow; the result compiles it again, and so on until two
 # consecutive generations emit the same C (a fixed point, usually the second
-# generation). That C replaces the checked-in file, so --verify then holds.
+# generation). That C replaces the checked-in snapshot, so --verify then holds.
 #
-# compiler/bootstrap/flowc_stage_a.c is `main.flow` plus every module it
-# imports, emitted by flowc as one translation unit. It is how a user gets a
-# working compiler out of this repo without the Python host.
+# compiler/bootstrap/flowc_seed.c is the pinned compiler used to regenerate
+# flowc_stage_a.c. The generated snapshot is how a user gets a working
+# compiler out of this repo without Python or network access.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"
@@ -21,12 +21,25 @@ mkdir -p compiler/build
 
 BOOT_C=compiler/bootstrap/flowc_stage_a.c
 BOOT_BIN=compiler/build/flowc_bootstrap
+SEED_C=compiler/bootstrap/flowc_seed.c
+SEED_SHA_FILE=compiler/bootstrap/flowc_seed.sha256
 CC="${CC:-cc}"
 CFLAGS="${CFLAGS:--O2}"
 mode="${1:-}"
 
 if [[ ! -f "$BOOT_C" ]]; then
     echo "bootstrap_from_c: missing ${BOOT_C}" >&2
+    exit 1
+fi
+
+if [[ ! -f "$SEED_C" || ! -f "$SEED_SHA_FILE" ]]; then
+    echo "bootstrap_from_c: missing pinned seed or checksum" >&2
+    exit 1
+fi
+expected_seed_sha="$(cut -d ' ' -f 1 "$SEED_SHA_FILE")"
+actual_seed_sha="$(shasum -a 256 "$SEED_C" | cut -d ' ' -f 1)"
+if [[ "$expected_seed_sha" != "$actual_seed_sha" ]]; then
+    echo "FAIL bootstrap seed checksum: expected ${expected_seed_sha}, got ${actual_seed_sha}" >&2
     exit 1
 fi
 
@@ -58,7 +71,10 @@ emit_main() {
 }
 
 if [[ "$mode" == "--regen" ]]; then
-    emitter="$BOOT_BIN"
+    SEED_BIN=compiler/build/flowc_seed
+    echo "=== cc ${SEED_C} -> ${SEED_BIN} ==="
+    $CC $CFLAGS -w -o "$SEED_BIN" "$SEED_C" -lm
+    emitter="$SEED_BIN"
     prev=""
     gen=1
     while (( gen <= 4 )); do
