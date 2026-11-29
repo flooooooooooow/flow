@@ -1,0 +1,121 @@
+# ACTIONS-INTENDED: submit the generated Stage-A snapshot through the merge queue.
+name: Stage-A snapshot regeneration
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'compiler/src/**'
+  pull_request_review:
+    types: [submitted]
+
+permissions:
+  contents: read
+
+jobs:
+  regenerate:
+    name: Regenerate and queue Stage-A snapshot
+    # Keep the tracked bootstrap executable in the repository's macOS arm64
+    # format. C output is checked independently on Linux and macOS in CI.
+    runs-on: macos-15
+    if: github.event_name == 'push'
+    concurrency:
+      group: stage-a-snapshot-main
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Self-test compiler sources and regenerate the snapshot
+        run: |
+          chmod +x ./flow compiler/scripts/*.sh
+          ./compiler/scripts/bootstrap_from_c.sh
+          env -u FLOWC_IN -u FLOWC_OUT "$(./flow tool compiler/scripts/flowc_host.flow)"
+          ./compiler/scripts/bootstrap_from_c.sh --regen
+          ./compiler/scripts/bootstrap_from_c.sh --verify
+
+      - name: Open generated snapshot pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          branch="integration/bootstrap-snapshot-${GITHUB_SHA}"
+          pr_number="$(gh pr list --state open --head "$branch" --json number --jq '.[0].number // empty')"
+          if [[ -z "$pr_number" ]]; then
+            if git ls-remote --exit-code origin "refs/heads/$branch" >/dev/null 2>&1; then
+              git push origin --delete "$branch"
+            fi
+            git switch -c "$branch"
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git add compiler/bootstrap/flowc_stage_a.c compiler/bootstrap/flowc_stage_a
+            if git diff --cached --quiet; then
+              echo 'The generated snapshot already matches compiler/src.'
+              exit 0
+            fi
+            git commit -m 'build: regenerate Stage-A bootstrap snapshot'
+            git push origin "HEAD:$branch"
+            cat > "$RUNNER_TEMP/bootstrap-pr-body.md" <<'EOF'
+          Part of #1576.
+
+          This pull request contains the Stage-A C snapshot and executable
+          regenerated from the pinned offline seed after a compiler-source
+          merge. The seed checksum, self-host fixed point, and generated output
+          were verified by the workflow. The merge queue runs the repository
+          checks before this snapshot reaches main.
+          EOF
+            pr_number="$(gh pr create \
+              --base main \
+              --head "$branch" \
+              --reviewer godofecht \
+              --title 'build: regenerate Stage-A bootstrap snapshot' \
+              --body-file "$RUNNER_TEMP/bootstrap-pr-body.md" \
+              --json number --jq .number)"
+          fi
+          echo "Created snapshot pull request #$pr_number and requested its CODEOWNER review."
+
+  enqueue-reviewed-snapshot:
+    name: Queue approved Stage-A snapshot
+    runs-on: ubuntu-24.04
+    if: >-
+      github.event_name == 'pull_request_review' &&
+      github.event.review.state == 'approved' &&
+      github.event.review.user.login == 'godofecht' &&
+      startsWith(github.event.pull_request.head.ref, 'integration/bootstrap-snapshot-') &&
+      github.event.pull_request.base.ref == 'main'
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Verify snapshot scope and queue configuration
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        run: |
+          set -euo pipefail
+          pr_data="$(gh pr view "$PR_NUMBER" --json author,baseRefName,headRefName,files,id,headRefOid)"
+          test "$(jq -r .author.login <<<"$pr_data")" = 'github-actions[bot]'
+          test "$(jq -r .baseRefName <<<"$pr_data")" = 'main'
+          test "$(jq -r .headRefName <<<"$pr_data")" = "$PR_HEAD_REF"
+          jq -e '.files | length == 2 and any(.[]; .path == "compiler/bootstrap/flowc_stage_a.c") and any(.[]; .path == "compiler/bootstrap/flowc_stage_a")' <<<"$pr_data" >/dev/null
+          merge_limit="$(gh api graphql \
+            -f query='query($owner: String!, $repo: String!) { repository(owner: $owner, name: $repo) { mergeQueue { configuration { maximumEntriesToMerge } } } }' \
+            -F owner="$GITHUB_REPOSITORY_OWNER" \
+            -F repo="${GITHUB_REPOSITORY#*/}" \
+            --jq '.data.repository.mergeQueue.configuration.maximumEntriesToMerge')"
+          if [[ "$merge_limit" != 1 ]]; then
+            echo "::error::main merge queue must merge one pull request per group; current limit is $merge_limit"
+            exit 1
+          fi
+          pr_id="$(jq -r .id <<<"$pr_data")"
+          head_oid="$(jq -r .headRefOid <<<"$pr_data")"
+          gh api graphql \
+            -f query='mutation($id: ID!, $head: GitObjectID!) { enqueuePullRequest(input: {pullRequestId: $id, expectedHeadOid: $head, jump: true}) { mergeQueueEntry { position state jump solo } } }' \
+            -F id="$pr_id" \
+            -F head="$head_oid" \
+            --jq '.data.enqueuePullRequest.mergeQueueEntry | {position, state, jump, solo}'
