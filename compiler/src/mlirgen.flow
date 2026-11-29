@@ -78,6 +78,7 @@ import .mlir_core {
     mlg_v, mlg_label, mlg_new_label, mlg_has_terminator, mlg_new_val,
     mlg_raw_val, mlg_vty, mlg_set_vty, mlg_vuns, mlg_set_vuns, mlg_vllarr
 }
+import .mlir_cast { mlg_cast_scalar }
 
 extern {
     function strlen(s: string) -> i64
@@ -3821,73 +3822,12 @@ function mlg_cast(m: ptr<Mlg>, v: i32, from_in: i32, dst: i32) -> i32 {
         mlg_nl(m)
         return pv
     }
-    let mut op: string = ""
-    if from == MT_INDEX and mlg_starts_i(dst) == 1 {
-        op = "arith.index_cast"
-    } else {
-        if dst == MT_INDEX and mlg_starts_i(from) == 1 {
-            op = "arith.index_cast"
-        } else {
-            if mlg_starts_i(from) == 1 and mlg_starts_i(dst) == 1 {
-                if mlg_width(from) < mlg_width(dst) {
-                    if mlg_vuns(m, v) == 1 or from == MT_I1 {
-                        op = "arith.extui"
-                    } else {
-                        op = "arith.extsi"
-                    }
-                } else {
-                    op = "arith.trunci"
-                }
-            } else {
-                if mlg_is_float_mt(from) == 1 and mlg_is_float_mt(dst) == 1 {
-                    if from == MT_F32 {
-                        op = "arith.extf"
-                    } else {
-                        op = "arith.truncf"
-                    }
-                } else {
-                    if mlg_starts_i(from) == 1 and mlg_is_float_mt(dst) == 1 {
-                        # An unsigned value converts as unsigned, as in C.
-                        if mlg_vuns(m, v) == 1 or from == MT_I1 {
-                            op = "arith.uitofp"
-                        } else {
-                            op = "arith.sitofp"
-                        }
-                    } else {
-                        if mlg_is_float_mt(from) == 1 and mlg_starts_i(dst) == 1 {
-                            op = "arith.fptosi"
-                        } else {
-                            if from == MT_PTR and mlg_starts_i(dst) == 1 {
-                                op = "llvm.ptrtoint"
-                            } else {
-                                if dst == MT_PTR and mlg_starts_i(from) == 1 {
-                                    op = "llvm.inttoptr"
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    let scalar: i32 = mlg_cast_scalar(m, v, from, dst)
+    if scalar != V_NONE {
+        return scalar
     }
-    let p: ptr<u8> = op
-    if p[0] == 0 {
-        # Python falls back to returning the value unchanged.
-        return v
-    }
-    let c3: i32 = mlg_new_val(m, dst)
-    mlg_line(m)
-    mlg_v(m, c3)
-    mlg_s(m, " = ")
-    mlg_s(m, op)
-    mlg_s(m, " ")
-    mlg_v(m, v)
-    mlg_s(m, " : ")
-    mlg_put_type(m, from)
-    mlg_s(m, " to ")
-    mlg_put_type(m, dst)
-    mlg_nl(m)
-    return c3
+    # Python falls back to returning the value unchanged.
+    return v
 }
 
 # ---------------------------------------------------------------------------

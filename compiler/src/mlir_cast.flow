@@ -1,0 +1,110 @@
+# @module flowc.mlir_cast
+# Scalar MLIR cast lowering. Recursive AST traversal and aggregate casts stay
+# in mlirgen.flow.
+
+import .mlir_core {
+    Mlg, MT_I1, MT_I8, MT_I16, MT_I32, MT_I64, MT_I128,
+    MT_F32, MT_F64, MT_INDEX, MT_PTR, V_NONE,
+    mlg_new_val, mlg_line, mlg_v, mlg_s, mlg_nl, mlg_vuns
+}
+
+function mlg_cast_scalar_starts_i(t: i32) -> i32 {
+    if (t >= MT_I1 and t <= MT_I64) or t == MT_I128 or t == MT_INDEX {
+        return 1
+    }
+    return 0
+}
+
+function mlg_cast_scalar_float(t: i32) -> i32 {
+    if t == MT_F32 or t == MT_F64 { return 1 }
+    return 0
+}
+
+function mlg_cast_scalar_width(t: i32) -> i32 {
+    if t == MT_I1 { return 1 }
+    if t == MT_I8 { return 8 }
+    if t == MT_I16 { return 16 }
+    if t == MT_I32 { return 32 }
+    if t == MT_I64 { return 64 }
+    if t == MT_I128 { return 128 }
+    if t == MT_F32 { return 32 }
+    if t == MT_F64 { return 64 }
+    return 0
+}
+
+function mlg_cast_scalar_type(m: ptr<Mlg>, t: i32) {
+    if t == MT_I1 { mlg_s(m, "i1"); return }
+    if t == MT_I8 { mlg_s(m, "i8"); return }
+    if t == MT_I16 { mlg_s(m, "i16"); return }
+    if t == MT_I32 { mlg_s(m, "i32"); return }
+    if t == MT_I64 { mlg_s(m, "i64"); return }
+    if t == MT_I128 { mlg_s(m, "i128"); return }
+    if t == MT_F32 { mlg_s(m, "f32"); return }
+    if t == MT_F64 { mlg_s(m, "f64"); return }
+    if t == MT_INDEX { mlg_s(m, "index"); return }
+    if t == MT_PTR { mlg_s(m, "!llvm.ptr"); return }
+}
+
+# Returns V_NONE when this scalar module does not handle the conversion.
+function mlg_cast_scalar(m: ptr<Mlg>, v: i32, from: i32, dst: i32) -> i32 {
+    let mut op: string = ""
+    if from == MT_INDEX and mlg_cast_scalar_starts_i(dst) == 1 {
+        op = "arith.index_cast"
+    } else {
+        if dst == MT_INDEX and mlg_cast_scalar_starts_i(from) == 1 {
+            op = "arith.index_cast"
+        } else {
+            if mlg_cast_scalar_starts_i(from) == 1 and mlg_cast_scalar_starts_i(dst) == 1 {
+                if mlg_cast_scalar_width(from) < mlg_cast_scalar_width(dst) {
+                    if mlg_vuns(m, v) == 1 or from == MT_I1 {
+                        op = "arith.extui"
+                    } else {
+                        op = "arith.extsi"
+                    }
+                } else {
+                    op = "arith.trunci"
+                }
+            } else {
+                if mlg_cast_scalar_float(from) == 1 and mlg_cast_scalar_float(dst) == 1 {
+                    if from == MT_F32 { op = "arith.extf" }
+                    else { op = "arith.truncf" }
+                } else {
+                    if mlg_cast_scalar_starts_i(from) == 1 and mlg_cast_scalar_float(dst) == 1 {
+                        if mlg_vuns(m, v) == 1 or from == MT_I1 {
+                            op = "arith.uitofp"
+                        } else {
+                            op = "arith.sitofp"
+                        }
+                    } else {
+                        if mlg_cast_scalar_float(from) == 1 and mlg_cast_scalar_starts_i(dst) == 1 {
+                            op = "arith.fptosi"
+                        } else {
+                            if from == MT_PTR and mlg_cast_scalar_starts_i(dst) == 1 {
+                                op = "llvm.ptrtoint"
+                            } else {
+                                if dst == MT_PTR and mlg_cast_scalar_starts_i(from) == 1 {
+                                    op = "llvm.inttoptr"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let p: ptr<u8> = op
+    if p[0] == 0 { return V_NONE }
+    let c: i32 = mlg_new_val(m, dst)
+    mlg_line(m)
+    mlg_v(m, c)
+    mlg_s(m, " = ")
+    mlg_s(m, op)
+    mlg_s(m, " ")
+    mlg_v(m, v)
+    mlg_s(m, " : ")
+    mlg_cast_scalar_type(m, from)
+    mlg_s(m, " to ")
+    mlg_cast_scalar_type(m, dst)
+    mlg_nl(m)
+    return c
+}
