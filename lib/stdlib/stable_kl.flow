@@ -1,0 +1,114 @@
+# Initial scalar KL research implementation (Yang et al., arXiv:2611.30835).
+# Positive finite f32 rates/scales; finite f32 means. f64 value and gradients
+# refer to the exact supplied f32 parameters. No allocation or clamping.
+# Invalid input returns valid=false; numeric fields are then unspecified (zero).
+# This is a proposed API, not a certified correctly-rounded implementation.
+
+extern {
+    function log(x: f64) -> f64
+    function log1p(x: f64) -> f64
+}
+
+export struct StableKLScalar {
+    valid: bool,
+    value: f64,
+    dp: f64,
+    dq: f64
+}
+
+export struct StableKLNormal {
+    valid: bool,
+    value: f64,
+    d_mean_p: f64,
+    d_scale_p: f64,
+    d_mean_q: f64,
+    d_scale_q: f64
+}
+
+function skl_finite(x: f64) -> bool {
+    let limit: f64 = 3.4028234663852886e38
+    return x >= -limit && x <= limit
+}
+
+function skl_positive(x: f64) -> bool {
+    return x > 0.0 && skl_finite(x)
+}
+
+# For r = a/b, d = (a-b)/b. Compute d-log(r) without cancellation.
+# For |d| <= 1/8, sum d^2/2 - d^3/3 + ... through degree 24.
+# Away from unity use r independently: d may round to -1 for tiny r.
+function skl_log_residual(d: f64, r: f64) -> f64 {
+    if d >= -0.125 && d <= 0.125 {
+        let mut term: f64 = d * d
+        let mut sum: f64 = term / 2.0
+        for n in 3 to 25 {
+            term = -term * d
+            sum = sum + term / (n as f64)
+        }
+        return sum
+    }
+    return d - log(r)
+}
+
+# (1+d)log(1+d)-d = sum_{n>=2} (-1)^n d^n/(n(n-1)).
+function skl_poisson_residual(d: f64, r: f64) -> f64 {
+    if d >= -0.125 && d <= 0.125 {
+        let mut term: f64 = d * d
+        let mut sum: f64 = term / 2.0
+        for n in 3 to 25 {
+            term = -term * d
+            sum = sum + term / ((n as f64) * ((n - 1) as f64))
+        }
+        return sum
+    }
+    return r * log(r) - d
+}
+
+# D(Exp(rate_p) || Exp(rate_q)).
+export function stable_kl_exponential(rate_p: f32, rate_q: f32) -> StableKLScalar {
+    let p: f64 = rate_p as f64
+    let q: f64 = rate_q as f64
+    if !skl_positive(p) || !skl_positive(q) {
+        return StableKLScalar { valid: false, value: 0.0, dp: 0.0, dq: 0.0 }
+    }
+    let delta: f64 = q - p
+    let d: f64 = delta / p
+    let value: f64 = skl_log_residual(d, q / p)
+    return StableKLScalar { valid: true, value: value, dp: -delta / (p * p), dq: delta / (p * q) }
+}
+
+# D(Poisson(rate_p) || Poisson(rate_q)). Zero rates deferred to boundary API.
+export function stable_kl_poisson(rate_p: f32, rate_q: f32) -> StableKLScalar {
+    let p: f64 = rate_p as f64
+    let q: f64 = rate_q as f64
+    if !skl_positive(p) || !skl_positive(q) {
+        return StableKLScalar { valid: false, value: 0.0, dp: 0.0, dq: 0.0 }
+    }
+    let d: f64 = (p - q) / q
+    let r: f64 = p / q
+    let mut dp: f64 = log(r)
+    if d >= -0.125 && d <= 0.125 {
+        dp = log1p(d)
+    }
+    return StableKLScalar { valid: true, value: q * skl_poisson_residual(d, r), dp: dp, dq: -d }
+}
+
+# D(N(mean_p, scale_p^2) || N(mean_q, scale_q^2)).
+# Scale contribution = (r-1)^2/2 + (r-1)-log(r).
+export function stable_kl_normal(mean_p: f32, scale_p: f32, mean_q: f32, scale_q: f32) -> StableKLNormal {
+    let mp: f64 = mean_p as f64
+    let mq: f64 = mean_q as f64
+    let p: f64 = scale_p as f64
+    let q: f64 = scale_q as f64
+    if !skl_finite(mp) || !skl_finite(mq) || !skl_positive(p) || !skl_positive(q) {
+        return StableKLNormal { valid: false, value: 0.0, d_mean_p: 0.0, d_scale_p: 0.0, d_mean_q: 0.0, d_scale_q: 0.0 }
+    }
+    let delta: f64 = mp - mq
+    let sdelta: f64 = p - q
+    let d: f64 = sdelta / q
+    let m: f64 = delta / q
+    let value: f64 = 0.5 * m * m + 0.5 * d * d + skl_log_residual(d, p / q)
+    let q2: f64 = q * q
+    let sd: f64 = sdelta * (p + q)
+    return StableKLNormal { valid: true, value: value, d_mean_p: delta / q2, d_scale_p: sd / (p * q2), d_mean_q: -delta / q2, d_scale_q: -(sd + delta * delta) / (q2 * q) }
+}
