@@ -3509,9 +3509,19 @@ Native Flow D3Q19 BGK lattice Boltzmann, periodic 3D box. One fused pull-stream/
 
 ### `science/sofia_shallow_water.flow`
 
-Native Flow 2D shallow-water finite-volume kernel. Cell-centred conserved state (depth, x-momentum, y-momentum). Periodic boundaries; uniform cell size; hydrostatic bed, friction and
+Native Flow 2D shallow-water finite-volume kernel. Cell-centred conserved state on uniform cells. Supports periodic flow and bed-aware boundary steps.
 
-**Structs:** `SofiaSWState`
+**Structs:** `SofiaSWState`, `SofiaSWBoundary`
+
+**Constants:**
+
+- `SOFIA_SW_BOUNDARY_WALL: i32`
+- `SOFIA_SW_BOUNDARY_TRANSMISSIVE: i32`
+- `SOFIA_SW_BOUNDARY_STATE: i32`
+- `SOFIA_SW_STEP_OK: i32`
+- `SOFIA_SW_STEP_INVALID_GRID: i32`
+- `SOFIA_SW_STEP_INVALID_BOUNDARY: i32`
+- `SOFIA_SW_STEP_INVALID_BUFFER: i32`
 
 **Functions:**
 
@@ -3539,11 +3549,17 @@ Native Flow 2D shallow-water finite-volume kernel. Cell-centred conserved state 
 | `sofia_sw_manning_factor` | `(
     h: f64, mx: f64, my: f64, manning_n: f64, dt: f64, g: f64
 ) -> f64` | Calculate semi-implicit Manning friction factor (divide momentum by this) |
+| `sofia_sw_step_with_boundaries` | `(
+    h: ptr<f64>, mx: ptr<f64>, my: ptr<f64>, z: ptr<f64>,
+    h_next: ptr<f64>, mx_next: ptr<f64>, my_next: ptr<f64>,
+    nx: i32, ny: i32, dx: f64, dy: f64, dt: f64, g: f64, manning_n: f64,
+    west_boundary: SofiaSWBoundary, east_boundary: SofiaSWBoundary
+) -> i32` | Apply the bed-aware finite-volume step with explicit west/east states. The input arrays and the three output arrays must be distinct. West/east prescribed arrays have ny entries. South/north remain reflective walls. |
 | `sofia_sw_step_with_bed` | `(
     h: ptr<f64>, mx: ptr<f64>, my: ptr<f64>, z: ptr<f64>,
     h_next: ptr<f64>, mx_next: ptr<f64>, my_next: ptr<f64>,
     nx: i32, ny: i32, dx: f64, dy: f64, dt: f64, g: f64, manning_n: f64
-) -> void` | Non-periodic step with variable bed elevation and Manning friction. Outflow/inflow boundaries are zero-gradient (Neumann) for now, or wall. We will use wall boundaries (zero normal flux) at the edges. |
+) -> void` | Preserve the existing all-wall boundary behavior. |
 | `sofia_sw_step_periodic` | `(
     h: ptr<f64>, mx: ptr<f64>, my: ptr<f64>,
     h_next: ptr<f64>, mx_next: ptr<f64>, my_next: ptr<f64>,
