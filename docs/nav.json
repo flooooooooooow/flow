@@ -1192,6 +1192,10 @@
         {
           "label": "Compiler Optimization Research",
           "path": "research/compiler-optimization-2026.md"
+        },
+        {
+          "label": "Interaction Nets Research",
+          "path": "research/interaction-nets-2026.md"
         }
       ]
     },
