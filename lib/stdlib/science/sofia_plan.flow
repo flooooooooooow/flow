@@ -61,6 +61,9 @@ export function sofia_ir_lowering_plan_1d(
         or spacing_x > 1.7976931348623157e308 {
             return sofia_plan_failure(SOFIA_PLAN_INVALID_GRID)
         }
+    if spacing_x > 1.7976931348623157e308 / (cells_x as f64) {
+        return sofia_plan_failure(SOFIA_PLAN_INVALID_GRID)
+    }
     if boundary != SOFIA_BC_PERIODIC and boundary != SOFIA_BC_DIRICHLET {
         return sofia_plan_failure(SOFIA_PLAN_UNSUPPORTED_BOUNDARY)
     }

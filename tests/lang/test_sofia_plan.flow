@@ -64,6 +64,12 @@ function main() -> i32 {
         SOFIA_PLAN_CPU_INTERPRETER).status != SOFIA_PLAN_INVALID_GRID {
         return 17
     }
+    if sofia_ir_lowering_plan_1d(&program, 64, 1e308,
+        SOFIA_BC_PERIODIC, SOFIA_PLAN_CELL_CENTER,
+        SOFIA_PLAN_SECOND_ORDER, SOFIA_PLAN_F64,
+        SOFIA_PLAN_CPU_INTERPRETER).status != SOFIA_PLAN_INVALID_GRID {
+        return 18
+    }
     if sofia_ir_lowering_plan_1d(&program, 64, 1.0,
         99, SOFIA_PLAN_CELL_CENTER, SOFIA_PLAN_SECOND_ORDER,
         SOFIA_PLAN_F64, SOFIA_PLAN_CPU_INTERPRETER).status
