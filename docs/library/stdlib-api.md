@@ -2,7 +2,7 @@
 
 > Auto-generated from `lib/stdlib/` by `./flow tool gen_stdlib_docs`. Per-function docs come from `#` comments immediately above each `export function`.
 
-**141** modules scanned.
+**142** modules scanned.
 
 ## Modules
 
@@ -3713,6 +3713,20 @@ SPICE NETLIST FRONT END: a subset parser that builds stdlib/circuit.flow structu
 | `transform` | `(tx: f32, ty: f32, sx: f32, sy: f32, rot: f32) -> void` | - |
 | `end_transform` | `() -> void` | - |
 | `render` | `(filename: string, width: i32, height: i32) -> void` | - |
+
+### `stable_kl.flow`
+
+Initial scalar KL research implementation (Yang et al., arXiv:2611.30835). Positive finite f32 rates/scales; finite f32 means. f64 value and gradients refer to the exact supplied f32 parameters. No allocation or clamping.
+
+**Structs:** `StableKLScalar`, `StableKLNormal`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `stable_kl_exponential` | `(rate_p: f32, rate_q: f32) -> StableKLScalar` | D(Exp(rate_p) \|\| Exp(rate_q)). |
+| `stable_kl_poisson` | `(rate_p: f32, rate_q: f32) -> StableKLScalar` | D(Poisson(rate_p) \|\| Poisson(rate_q)). Zero rates deferred to boundary API. |
+| `stable_kl_normal` | `(mean_p: f32, scale_p: f32, mean_q: f32, scale_q: f32) -> StableKLNormal` | D(N(mean_p, scale_p^2) \|\| N(mean_q, scale_q^2)). Scale contribution = (r-1)^2/2 + (r-1)-log(r). |
 
 ### `string.flow`
 
