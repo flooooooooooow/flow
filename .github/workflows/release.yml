@@ -79,6 +79,14 @@ jobs:
       - name: Run permanent Stable conformance corpus
         run: ./flow tool tests/conformance/run.flow
 
+      - name: Self-test compiler sources and regenerate Stage-A from the pinned seed
+        run: |
+          chmod +x ./flow compiler/scripts/*.sh
+          ./compiler/scripts/bootstrap_from_c.sh
+          env -u FLOWC_IN -u FLOWC_OUT "$(./flow tool compiler/scripts/flowc_host.flow)"
+          ./compiler/scripts/bootstrap_from_c.sh --regen
+          ./compiler/scripts/bootstrap_from_c.sh --verify
+
       - name: Fuzz release compiler front end
         if: startsWith(steps.tag.outputs.name, 'v1.')
         env:
