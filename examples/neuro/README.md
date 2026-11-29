@@ -7,6 +7,9 @@ nonzero exit code if it does not. They are regression tests that happen to
 draw pictures. Recorded clips of all fifteen are in the
 [neuron gallery](../../docs/demos/neuro.md).
 
+The [corpus audit](../../docs/project/biological-simulation-audit.md) records
+each example's Flow lowering or retained update form.
+
 One more program in this directory is not a dynamics model: [`pratibha2.flow`](pratibha2.flow)
 runs the Pratibha-2 pretrained EEG encoder over a checkpoint in Flow, with no
 PyTorch or Transformers dependency. See [PRATIBHA2.md](PRATIBHA2.md) for the

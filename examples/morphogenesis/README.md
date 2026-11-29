@@ -5,6 +5,9 @@ something featureless (uniform noise, a single seed, a random mixture) and
 ends somewhere structured, with nothing in the source describing the
 structure. The rule is written down; the shape is what the rule does.
 
+The [corpus audit](../../docs/project/biological-simulation-audit.md) records
+each example's Flow lowering or retained update form.
+
 Recorded clips live in the
 [morphogenesis gallery](../../docs/demos/morphogenesis.md).
 
