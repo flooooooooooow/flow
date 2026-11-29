@@ -27,8 +27,8 @@ without an independently checked promotion boundary. Do not change that gate
 or bootstrap artifacts in VS-00.
 
 Cross-reference #1668 (compiler research), #1713 (idiom modernization),
-and #1714 (feature census). The feature census remains the owner of feature
-status; this snapshot is a historical design baseline, not a second registry.
+and #1714 (feature census). This snapshot records a historical design
+baseline. The feature census owns feature status.
 
 ## Proposed evidence contract v0 (for review, not serialization or API)
 
@@ -42,7 +42,7 @@ An evidence record binds that obligation to the actual checker/encoding
 version, input and output artifacts, resource limits, trust model and result.
 An artifact proof must be checked against the exact artifact and assumptions,
 not simply a producer-provided status or a matching filename. A content hash
-binds identity, not correctness. Guard evidence must identify the dominated
+binds artifact identity. Independent checking establishes correctness. Guard evidence must identify the dominated
 region, guard predicate and correct generic fallback.
 
 | Result | Meaning | Proposed authorization |
@@ -54,8 +54,8 @@ region, guard predicate and correct generic fallback.
 | Guarded | Verified specialized relation under an emitted guard with correct fallback | Only in that scope |
 | Proven | Independent checker establishes the stated obligation under recorded assumptions | Only for matching subject, context and scope |
 
-Solver-reported UNSAT without an independently checked certificate is a
-solver-trusted verdict, not proof-carrying code. A finite exhaustive result
+Solver-reported UNSAT without an independently checked certificate carries
+the solver's trust and provides no proof-carrying guarantee. A finite exhaustive result
 can establish the relation for that exact finite model only; it does not
 establish compiler/backend correctness. Unsupported or unmodeled features
 must remain explicit. Do not extend the existing fact enum or stable surface
@@ -93,8 +93,8 @@ termination, exceptions, logs, persistence and other observations.
 The new Flow-only test under `tests/lang/test_verified_synthesis_baseline.flow`
 uses deliberately tiny integer domains and separate simple reference
 implementations. It does not call a solver, compiler validator or production
-optimization gate. It is an independent *reference-case corpus* relative to
-future validators, not an independent interpreter of Flow semantics.
+optimization gate. Future validators can use it as a finite reference-case
+corpus. It does not independently interpret Flow semantics.
 
 | Case | Domain | Expected positive and negative controls |
 | --- | --- | --- |
@@ -128,7 +128,7 @@ cc --version
 
 Run the first and last existing gates at base and candidate; the new test
 exists only on the candidate. Exit zero means the expected positive and
-negative controls were observed, not that a new verifier is implemented.
+negative controls were observed. It makes no claim that a new verifier is implemented.
 Exit 1–4 identifies spec/non-vacuity, 5–9 composition, 10–12 relational
 output, 13–15 discrete invariant. For a test sensitivity check, temporarily
 replace the square mutant with the exact candidate: expected exit 2.
@@ -142,12 +142,18 @@ docs. Record exact commands, host/toolchain versions, logs and failures;
 distinguish test failure from compile failure and from unavailable tooling.
 A test passing at one SHA is not evidence for a different merge-group SHA.
 
-At drafting time, only remote source inspection was possible: the execution
-environment could not resolve GitHub for a checkout. No base/candidate
-compiler tests, mutation runs, platform qualification or documentation gates
-were executed. All expected results above are oracle expectations, not
-reported measurements. No bootstrap or compiler source changes are required
-by this slice.
+The initial draft had only remote source inspection. Local verification was
+later run on PR head `b74692d7c` on macOS arm64. The semantic-stack,
+dynamic-invariant, compiler-research and baseline tests all passed. The proof
+parity gate passed with 898/1,054 accepted forms, zero recorded accept/reject
+mismatches, one runtime case and 2,108 proof documents matching. The wiki
+navigation check and wiki build also passed after adding this page to the
+sidebar.
+
+Tests against base, the suggested mutation-sensitivity runs, and platform
+qualification were not run locally. The outcomes above are measured candidate
+results, not proof of a general verifier or compiler correctness. No bootstrap
+or compiler source changes are required by this slice.
 
 ## Next slice and open decisions
 
