@@ -142,6 +142,16 @@ function match_count(path: string, tracked: ptr<StrList>) -> i32 {
     return n
 }
 
+function resolution_status(path: string, matches: i32) -> string {
+    if ft_ends(path, "/") {
+        if matches > 0 { return "directory" }
+        return "missing"
+    }
+    if matches == 0 { return "missing" }
+    if matches == 1 { return "unique" }
+    return "ambiguous"
+}
+
 function emit_refs(refs: ptr<StrList>, tracked: ptr<StrList>, missing: bool) -> string {
     let out: ptr<StrList> = ft_list_new()
     let mut i: i32 = 0
@@ -332,6 +342,7 @@ function main(argc: i32, argv: ptr<string>) -> i32 {
                         let p: string = ft_list_get(refs, j)
                         let found: string = resolved(p, tracked)
                         let n: i32 = match_count(p, tracked)
+                        let status: string = resolution_status(p, n)
                         # A "*" pattern or a bare filename may name several
                         # tracked files. resolved() returns the first, so
                         # reporting it as resolved_path would let an arbitrary
@@ -340,7 +351,7 @@ function main(argc: i32, argv: ptr<string>) -> i32 {
                         # its own contract and reports the prefix.
                         let mut anchor: string = "null"
                         if ft_len(found) > 0 and (n == 1 or ft_ends(p, "/")) { anchor = json_quote(found) }
-                        ft_out("{\"path\":" + json_quote(p) + ",\"resolved_path\":" + anchor + ",\"matches\":" + ft_itoa(n) + ",\"tracked\":" + (if n > 0 { "true" } else { "false" }) + "}")
+                        ft_out("{\"path\":" + json_quote(p) + ",\"resolution\":" + json_quote(status) + ",\"resolved_path\":" + anchor + ",\"matches\":" + ft_itoa(n) + ",\"tracked\":" + (if n > 0 { "true" } else { "false" }) + "}")
                         j = j + 1
                     }
                     ft_out("],\"missing_references\":" + emit_refs(refs, tracked, true) + ",\"implementation_status\":\"unverified\"}")
