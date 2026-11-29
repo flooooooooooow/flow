@@ -2,9 +2,9 @@
 name: flowc release
 
 # Publishes the self-hosted Flow compiler as a downloadable archive.
-# Tag `flowc-v0.9.0` (or run manually) and each platform builds flowc from the
-# checked-in bootstrap C, proves three consecutive generation fixed-points,
-# then packages the binary together with the C it was built from.
+# Tag `flowc-v0.9.0` (or run manually) and each platform regenerates the
+# Stage-A snapshot from the pinned offline seed, proves three consecutive
+# generation fixed-points, then packages the binary together with the C.
 #
 # Nothing here installs Python. If a job needs pip, the release is wrong.
 
@@ -36,6 +36,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Self-test compiler sources and regenerate Stage-A from the pinned seed
+        run: |
+          chmod +x ./flow compiler/scripts/*.sh
+          ./compiler/scripts/bootstrap_from_c.sh
+          env -u FLOWC_IN -u FLOWC_OUT "$(./flow tool compiler/scripts/flowc_host.flow)"
+          ./compiler/scripts/bootstrap_from_c.sh --regen
+
       - name: Resolve version
         id: ver
         run: |
@@ -50,7 +57,7 @@ jobs:
           chmod +x ./flow compiler/scripts/*.sh
           ./compiler/scripts/bootstrap_from_c.sh
 
-      - name: Bootstrap C matches compiler/src
+      - name: Generated bootstrap snapshot matches compiler/src
         run: ./compiler/scripts/bootstrap_from_c.sh --verify
 
       - name: Every compiler/src module compiles under flowc
