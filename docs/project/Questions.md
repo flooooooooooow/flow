@@ -11,6 +11,25 @@ Format:
 
 ## Open Questions
 
+### 2026-11-29: Sofia domain geometry and grid-field layout
+
+**Context:** Issue #1650 needs grid dimensions to distinguish array indices
+from physical coordinates, and it needs field lengths to match their grid
+locations. `sofia_domain.flow` uses separate 1D, 2D and 3D uniform grids, but
+the existing descriptors have no common validity checks and `SofiaGridField`
+does not verify its storage length.
+
+**Decision:** Keep the dimension-specific rectilinear grid structs. `nx`, `ny`
+and `nz` count cells. `lx`, `ly` and `lz` are physical extents. Each spacing
+must agree with extent divided by cell count, and each origin is the lower
+physical boundary. A cell-centered axis has `N` values; a face-staggered axis
+and a vertex-staggered active axis have `N + 1`. Fields remain flat,
+caller-owned f64 buffers with an explicit host or device memory tag. Validation
+checks metadata and never reads field storage. Invalid layouts and lengths that
+overflow signed i32 return `-1` from expected-length helpers and `false` from
+validators. Variable spacing, geographic transforms, multi-block grids and
+mesh domains remain separate extensions.
+
 ### 2026-11-28: How should MLIR lowering families share recursive emission?
 
 **Context:** Issue #1576 proposes moving operation-family lowerings out of

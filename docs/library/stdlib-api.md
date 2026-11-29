@@ -3380,6 +3380,15 @@ Flow-native PDE/simulation framework Domain API.
 
 | Name | Signature | Docs |
 |------|-----------|------|
+| `sofia_grid1d_valid` | `(grid: SofiaGrid1D) -> bool` | Check that the uniform 1D geometry has finite boundaries and matching spacing. |
+| `sofia_grid2d_valid` | `(grid: SofiaGrid2D) -> bool` | Check that both uniform 2D axes have finite boundaries and matching spacing. |
+| `sofia_grid3d_valid` | `(grid: SofiaGrid3D) -> bool` | Check that all uniform 3D axes have finite boundaries and matching spacing. |
+| `sofia_grid_field_expected_len_1d` | `(grid: SofiaGrid1D, staggering: i32) -> i32` | Return the number of contiguous values for a grid field, or -1 for an invalid grid, staggering, or signed-i32 overflow. |
+| `sofia_grid_field_expected_len_2d` | `(grid: SofiaGrid2D, staggering: i32) -> i32` | Return the contiguous 2D value count, or -1 for invalid layout or overflow. |
+| `sofia_grid_field_expected_len_3d` | `(grid: SofiaGrid3D, staggering: i32) -> i32` | Return the contiguous 3D value count, or -1 for invalid layout or overflow. |
+| `sofia_grid_field_valid_1d` | `(grid: SofiaGrid1D, field: SofiaGridField) -> bool` | Validate a 1D field descriptor without reading its caller-owned data. |
+| `sofia_grid_field_valid_2d` | `(grid: SofiaGrid2D, field: SofiaGridField) -> bool` | Validate a 2D field descriptor without reading its caller-owned data. |
+| `sofia_grid_field_valid_3d` | `(grid: SofiaGrid3D, field: SofiaGridField) -> bool` | Validate a 3D field descriptor without reading its caller-owned data. |
 | `sofia_grid_offset_x` | `(stag: i32) -> f64` | Coordinate transformations |
 | `sofia_grid_offset_y` | `(stag: i32) -> f64` | - |
 | `sofia_grid_offset_z` | `(stag: i32) -> f64` | - |
