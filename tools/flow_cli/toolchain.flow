@@ -1322,12 +1322,58 @@ export function compile_program_flowc(program: string) -> i32 {
         return 1
     }
     success("FLOW → C: " + basename + ".c")
-    if flowc_link_c(build_dir + "/" + basename + ".c", build_dir + "/" + basename, program) != 0 {
+    let c_file: string = build_dir + "/" + basename + ".c"
+    let is_gfx: bool = s_contains(read_text(c_file), "flow_gfx_")
+    if s_eq(env("FLOW_GFX_HEADLESS"), "1") and is_gfx {
+        if link_gfx_record_program(c_file, build_dir + "/" + basename, program) != 0 {
+            error("C compilation/linking failed (headless graphics recorder)")
+            return 1
+        }
+    } elif flowc_link_c(c_file, build_dir + "/" + basename, program) != 0 {
         return 1
     }
     success("C → Executable: " + basename)
     success("🚀 Ready to run: " + build_dir + "/" + basename)
     return 0
+}
+
+# Link generated C against the deterministic recorder for headless tools and parity gates.
+export function link_gfx_record_program(c_file: string, exe_file: string, program: string) -> i32 {
+    let build_dir: string = path_dirname(c_file)
+    let rec_c: string = build_dir + "/runtime_flow/gfx_record.c"
+    if not mkdir_p(build_dir + "/runtime_flow") or flowc_emit_runtime_module(TC_ROOT + "/lib/runtime/gfx_record.flow", rec_c) != 0 {
+        return 1
+    }
+    concurrency_flags()
+    let rtf: ptr<ProcStrs> = runtime_flow_sources()
+    let native: ptr<ProcStrs> = flow_pkg_native_link_args(program, "clang")
+    if native == null { return 1 }
+    let audio_cflags: ptr<ProcStrs> = sl_new()
+    let audio_sources: ptr<ProcStrs> = sl_new()
+    if is_file(TC_ROOT + "/third_party/miniaudio.h") {
+        sl_push2(audio_cflags, "-I" + TC_ROOT + "/third_party", "-DFLOW_AUDIO_BACKEND_MINIAUDIO")
+        sl_push(audio_sources, TC_ROOT + "/runtime/audio_miniaudio.c")
+    }
+    let a: ptr<ProcStrs> = sl_of3("clang", "-O" + env_or("FLOW_OPT_LEVEL", "2"), "-fno-omit-frame-pointer")
+    sl_extend(a, CONC_CFLAGS)
+    sl_extend(a, audio_cflags)
+    sl_extend(a, py_cflags())
+    sl_push(a, "-Wno-error=implicit-function-declaration")
+    sl_push2(a, c_file, rec_c)
+    sl_push(a, TC_ROOT + "/runtime/gfx_record.c")
+    sl_extend(a, audio_sources)
+    sl_extend(a, CONC_SOURCES)
+    sl_extend(a, rtf)
+    sl_extend(a, py_ldflags())
+    sl_extend(a, CONC_LDFLAGS)
+    sl_extend(a, native)
+    if s_eq(uname_s(), "Darwin") {
+        sl_push2(a, "-framework", "CoreFoundation")
+        sl_extend(a, s_words("-framework Metal -framework Foundation -framework QuartzCore"))
+    }
+    sl_push2(a, "-o", exe_file)
+    sl_push(a, "-lm")
+    return run_argv(a)
 }
 
 export function compile_program(program: string) -> i32 {
@@ -1479,9 +1525,17 @@ export function flow_link_mlir_ll(ll: string, exe: string, embed: string, progra
     # A program that opens a window calls the gfx backend, which the runtime does not
     # hold: the link failed with every flow_gfx_* undefined.
     let gfx: bool = s_contains(read_text(ll), "@flow_gfx_")
+    let headless_gfx: bool = gfx and s_eq(env("FLOW_GFX_HEADLESS"), "1")
+    if headless_gfx {
+        let rec_c: string = path_dirname(exe) + "/runtime_flow/gfx_record.c"
+        if not mkdir_p(path_dirname(rec_c)) or flowc_emit_runtime_module(TC_ROOT + "/lib/runtime/gfx_record.flow", rec_c) != 0 {
+            return 1
+        }
+        sl_push2(a, rec_c, TC_ROOT + "/runtime/gfx_record.c")
+    }
     let objc: ptr<ProcStrs> = sl_new()
     sl_extend(objc, GPU_SOURCES)
-    if gfx {
+    if gfx and not headless_gfx {
         sl_extend(objc, gfx_backend_sources())
     }
     let gpu: ptr<ProcStrs> = objc_inputs(objc, exe, null)
@@ -1491,8 +1545,11 @@ export function flow_link_mlir_ll(ll: string, exe: string, embed: string, progra
     sl_extend(a, gpu)
     sl_extend(a, py_ldflags())
     sl_extend(a, native)
-    if gfx {
+    if gfx and not headless_gfx {
         sl_extend(a, gfx_backend_ldflags())
+    }
+    if headless_gfx and s_eq(uname_s(), "Darwin") {
+        sl_extend(a, s_words("-framework CoreFoundation -framework Metal -framework Foundation -framework QuartzCore"))
     }
     sl_extend(a, GPU_LDFLAGS)
     sl_extend(a, CONC_LDFLAGS)
