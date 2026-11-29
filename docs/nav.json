@@ -1021,6 +1021,10 @@
           "path": "project/example-atlas.md"
         },
         {
+          "label": "Biological Simulation Audit",
+          "path": "project/biological-simulation-audit.md"
+        },
+        {
           "label": "Pattern Adoption",
           "path": "project/pattern-adoption.md"
         },

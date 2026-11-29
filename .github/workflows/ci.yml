@@ -911,6 +911,10 @@ jobs:
           ./flow run examples/basics/hello_world.flow
           ./flow compile examples/basics/fibonacci.flow
 
+      - name: Biological simulation corpus
+        if: needs.changes.outputs.examples == 'true'
+        run: ./flow tool tests/scripts/biology_corpus.flow
+
       - name: Build and run Schur DSP correctness tests
         if: always() && (needs.changes.outputs.plugins == 'true' || needs.changes.outputs.workflow == 'true')
         run: |
