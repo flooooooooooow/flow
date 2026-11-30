@@ -1,0 +1,166 @@
+# @module tools.fir.representation_experiment
+# Bounded recurrence candidate-selection experiment for compiler research
+# tracker #1668. This tool does not modify production compiler IR.
+
+import "compiler/src/fir_analysis.flow"
+
+extern {
+    function malloc(size: i64) -> ptr<void>
+    function free(p: ptr<void>) -> void
+    function printf(fmt: string, ...) -> i32
+    function puts(s: string) -> i32
+}
+
+struct FibPair {
+    current: i32,
+    next: i32
+}
+
+function fib_linear(n: i32, op_count: ptr<i32>) -> i32 {
+    let mut a: i32 = 0
+    let mut b: i32 = 1
+    let mut i: i32 = 0
+    while i < n {
+        let next: i32 = a + b
+        op_count[0] = op_count[0] + 1
+        a = b
+        b = next
+        i = i + 1
+    }
+    return a
+}
+
+function fib_fast_pair(n: i32, op_count: ptr<i32>) -> FibPair {
+    if n == 0 {
+        return FibPair { current: 0, next: 1 }
+    }
+    let half: FibPair = fib_fast_pair(n / 2, op_count)
+    let twice_next: i32 = 2 * half.next
+    op_count[0] = op_count[0] + 1
+    let factor: i32 = twice_next - half.current
+    op_count[0] = op_count[0] + 1
+    let even_value: i32 = half.current * factor
+    op_count[0] = op_count[0] + 1
+    let current_square: i32 = half.current * half.current
+    op_count[0] = op_count[0] + 1
+    let next_square: i32 = half.next * half.next
+    op_count[0] = op_count[0] + 1
+    let odd_value: i32 = current_square + next_square
+    op_count[0] = op_count[0] + 1
+    if n % 2 == 0 {
+        return FibPair { current: even_value, next: odd_value }
+    }
+    let following: i32 = even_value + odd_value
+    op_count[0] = op_count[0] + 1
+    return FibPair { current: odd_value, next: following }
+}
+
+function fib_fast(n: i32, op_count: ptr<i32>) -> i32 {
+    return fib_fast_pair(n, op_count).current
+}
+
+function choose_fast(linear_ops: i32, fast_ops: i32) -> bool {
+    return fast_ops < linear_ops
+}
+
+function choose_effectful(effect_bits: i32, current_cost: i32, candidate_cost: i32) -> bool {
+    if flowc_is_pure(effect_bits) == 0 {
+        return false
+    }
+    return candidate_cost < current_cost
+}
+
+function f64_reassociation_delta() -> f64 {
+    let x: f64 = 1.0e20
+    let y: f64 = -1.0e20
+    let z: f64 = 3.14
+    let source_order: f64 = (x + y) + z
+    let reassociated: f64 = x + (y + z)
+    return source_order - reassociated
+}
+
+export function fir_recurrence_experiment() -> i32 {
+    let expected: [i32; 41] = [
+        0, 1, 1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233, 377,
+        610, 987, 1597, 2584, 4181, 6765, 10946, 17711, 28657,
+        46368, 75025, 121393, 196418, 317811, 514229, 832040,
+        1346269, 2178309, 3524578, 5702887, 9227465, 14930352,
+        24157817, 39088169, 63245986, 102334155
+    ]
+    let mut matches: i32 = 0
+    let mut n: i32 = 0
+    while n <= 40 {
+        let linear_ops: ptr<i32> = malloc(4) as ptr<i32>
+        let fast_ops: ptr<i32> = malloc(4) as ptr<i32>
+        linear_ops[0] = 0
+        fast_ops[0] = 0
+        let linear: i32 = fib_linear(n, linear_ops)
+        let fast: i32 = fib_fast(n, fast_ops)
+        if linear != expected[n] or fast != expected[n] {
+            puts("FAIL candidate differs from pinned Fibonacci values")
+            return 1
+        }
+        matches = matches + 1
+        free(linear_ops as ptr<void>)
+        free(fast_ops as ptr<void>)
+        n = n + 1
+    }
+
+    let small_linear_ops: ptr<i32> = malloc(4) as ptr<i32>
+    let small_fast_ops: ptr<i32> = malloc(4) as ptr<i32>
+    small_linear_ops[0] = 0
+    small_fast_ops[0] = 0
+    let _small_linear: i32 = fib_linear(10, small_linear_ops)
+    let _small_fast: i32 = fib_fast(10, small_fast_ops)
+    if choose_fast(small_linear_ops[0], small_fast_ops[0]) {
+        puts("FAIL cost selector did not choose the linear candidate at n=10")
+        return 2
+    }
+
+    let large_linear_ops: ptr<i32> = malloc(4) as ptr<i32>
+    let large_fast_ops: ptr<i32> = malloc(4) as ptr<i32>
+    large_linear_ops[0] = 0
+    large_fast_ops[0] = 0
+    let _large_linear: i32 = fib_linear(40, large_linear_ops)
+    let _large_fast: i32 = fib_fast(40, large_fast_ops)
+    if not choose_fast(large_linear_ops[0], large_fast_ops[0]) {
+        puts("FAIL cost selector did not choose the fast candidate at n=40")
+        return 3
+    }
+
+    # This candidate is metadata-only. The legality gate rejects it before
+    # its zero cost can make it eligible, so no effectful body is executed.
+    let effectful_low_cost: i32 = 0
+    if choose_effectful(FLOWC_EFF_IO, large_linear_ops[0], effectful_low_cost) {
+        puts("FAIL legality did not reject the lower-cost effectful candidate")
+        return 4
+    }
+
+    let reassociation_delta: f64 = f64_reassociation_delta()
+    if reassociation_delta == 0.0 {
+        puts("FAIL numeric negative control did not detect reassociation")
+        return 5
+    }
+
+    printf("domain: n=0..40, signed i32, pinned Fibonacci values\n")
+    printf("validation: %d/41 inputs match for both candidates\n", matches)
+    printf("cost model: recurrence-value integer ops, excluding control, not wall time\n")
+    printf("n=10: linear=%d fast=%d selected=linear\n", small_linear_ops[0], small_fast_ops[0])
+    printf("n=40: linear=%d fast=%d selected=fast_doubling\n", large_linear_ops[0], large_fast_ops[0])
+    printf("effect control: rejected IO candidate before cost selection\n")
+    printf("numeric control: rejected IEEE-754 reassociation, delta=%.2f\n", reassociation_delta)
+
+    free(small_linear_ops as ptr<void>)
+    free(small_fast_ops as ptr<void>)
+    free(large_linear_ops as ptr<void>)
+    free(large_fast_ops as ptr<void>)
+    return 0
+}
+
+function main(argc: i32, argv: ptr<ptr<u8>>) -> i32 {
+    if argc != 1 {
+        puts("usage: flow tool tools/fir/representation_experiment.flow")
+        return 64
+    }
+    return fir_recurrence_experiment()
+}
