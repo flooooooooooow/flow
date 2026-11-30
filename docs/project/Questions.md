@@ -11,6 +11,95 @@ Format:
 
 ## Open Questions
 
+### 2026-11-29: Discrete parameters in flow blocks (#1792)
+
+**Context:** [Issue #1792](https://github.com/flooooooooooow/flow/issues/1792)
+asks for a semantic decision before implementation. At main revision
+`85bc444664c1033a91d954680b03c4d3dde04e8b`,
+`compiler/src/flow_blocks.flow` applies `fb_is_member_type` uniformly
+in `fb_validate_members`: only f32, f64 and declared dimensions pass.
+`fb_is_scalar_type` already recognizes the eight fixed-width integer
+types but is also used for elided-state classification; widening the
+common member predicate would accidentally admit integer states and
+ports. The existing `compiler/fixtures/flow_blocks/err_member_type.flow`
+explicitly rejects an i32 state.
+
+**Options:**
+1. Keep all flow-block members continuous; document the existing workaround.
+2. Admit fixed-width signed and unsigned integers only as parameters first;
+   retain continuous states and ports. Evaluate payload-free enum parameters
+   as a second, separately verified slice.
+3. Admit integers and enums as all member kinds and specify hybrid/discrete
+   state evolution, event and connection semantics simultaneously.
+
+**Recommendation:** Option 2. A discrete parameter is an ordinary typed
+configuration field, not a numerical state or a hidden floating-point
+encoding. Require an initializer of the declared type, subject to ordinary
+Flow type checking. Keep existing default initialization, named-stage
+parameter overrides and externally assigned configuration fields; apply
+exactly the ordinary type rules for the field. A parameter may select a
+derivative, output expression or guard through ordinary supported typed
+operations. It is not differentiated, interpolated, incremented by a solver
+or assigned by a state-transition clause. Its value must remain unchanged
+during a synchronous step; caller mutation is supported between steps only,
+with no new guarantee for concurrent mutation or aliases that write it from
+a derivative. Use the same value for Euler, all four RK4 evaluations and
+event/guard evaluations within that step. This contract must not silently
+promise event root localization or new hybrid-state semantics.
+
+Preserve the declared integer width and signedness through the generated
+struct, defaults, overrides and both C and MLIR lowerings. Do not introduce
+implicit conversions to floats. Existing floating/unit parameters, member
+ordering and generated API behavior remain unchanged.
+
+For the enum follow-up, propose ordinary named payload-free enums only,
+preserving their nominal type and existing representation; reject payload
+enums in this slice. Do not accept arbitrary named types by weakening
+validation. First establish how enum names reach the expansion stage and how
+typed enum initialization and matching work in both backends. No enum support
+is claimed here.
+
+**Implementation and evidence after approval:**
+
+- Restrict the validation change to `MK_PARAM` in `fb_validate_members`.
+  Preserve the existing state/input/output diagnostics and explicitly reject
+  unsupported parameter kinds. Audit the parameter-default diagnostic,
+  `fb_emit_struct`, `fb_put_zero` (currently uses a floating zero cast for
+  non-flow, non-float types other than i64), `fb_emit_init`, stage overrides,
+  derivative expression emission, and `fb_emit_rk4`. In particular, inspect
+  the generated initialization path before enabling enum types; a numeric
+  zero cast is not a general enum initializer.
+- Add a positive fixture for each integer width and signedness and negative
+  fixtures for integer state/input/output, missing defaults, incompatible
+  initializers/overrides, and attempted parameter transitions. Check diagnostics
+  using the existing expansion gate. Keep all existing continuous fixtures.
+- Run constant-rate models with integer modes selecting different rates, on
+  Euler and RK4, including a nested named-stage override. Assert the exact
+  parameter value before and after each step and compare state with the
+  analytical solution. Add a nonconstant-state RK4 case whose expected
+  value depends on every stage using the same mode. Include negative signed
+  selectors and a u64 selector greater than 2^53 (to detect a lossy f64
+  round trip). Check that changing the parameter between steps selects the
+  new rate. Compare independently executed C and MLIR results without
+  backend fallback.
+- Run `./flow tool compiler/scripts/parity_flow_blocks.flow`,
+  `./flow test-lang`, `./flow tool compiler/scripts/parity_mlir.flow`,
+  and the current compiler self-host/roundtrip gates. Follow the active
+  bootstrap ownership policy and record actual outputs rather than claiming
+  successful execution from source inspection.
+
+The existing `examples/evoleco/replicator_dynamics.flow` uses a floating
+game parameter and payoff interpolation. Keep that example's interpolation
+behavior unless a separate migration explicitly selects categorical regimes
+and demonstrates the original endpoint invariants.
+
+**Decision (2026-11-29):** Select option 2. Fixed-width signed and unsigned integers are supported for `param` members only. State, input and output members remain continuous, and this slice adds no enum support.
+
+Parameter storage preserves declared width and signedness through generated structs, defaults, overrides and C/MLIR lowering. Ordinary Flow type checking applies to initialization and named-stage overrides. The parameter value remains stable through one synchronous step, including every Euler or RK4 stage evaluation. Callers may change it between steps. This decision adds no solver transition, interpolation, concurrent-mutation guarantee or hybrid-state semantics.
+
+Implement the integer parameter slice in a separate PR with the positive and negative fixtures, analytical cases and C/MLIR checks listed above. Keep enum support as a separate decision after typed enum initialization and matching are verified in both backends.
+
+
 ### 2026-11-29: Sofia domain geometry and grid-field layout
 
 **Context:** Issue #1650 needs grid dimensions to distinguish array indices
@@ -29,6 +118,43 @@ checks metadata and never reads field storage. Invalid layouts and lengths that
 overflow signed i32 return `-1` from expected-length helpers and `false` from
 validators. Variable spacing, geographic transforms, multi-block grids and
 mesh domains remain separate extensions.
+
+### 2026-11-29: Sofia D3Q19 precision API (#1652)
+
+**Context:** The Amsterdam issue requires deterministic f32 and f64 solver
+modes and a Taylor-Green viscosity check at both precisions. The current
+`sofia_lattice_boltzmann.flow` API stores populations and evaluates the solver
+in f64. Reinterpreting its buffers or silently narrowing values would make
+the precision contract unclear. The current Taylor-Green test is z-invariant.
+Published sources describe the closed-form exponentially decaying solution
+for the 2D vortex. The canonical 3D Taylor-Green flow is a separate
+time-dependent benchmark, so this project must not label the existing test a
+true 3D analytic viscosity check.
+
+**Decision:** Keep the existing f64 API and its signatures unchanged. Add a
+sibling f32 API with f32 population buffers, solver parameters, intermediate
+moments and arithmetic, including `sqrtf`. Keep i32 indexing. Preserve the
+same D3Q19 direction order, weights, opposite-direction table, pull streaming,
+BGK collision, bounce-back, Guo forcing and Smagorinsky equations. Name f32
+entry points explicitly so callers select precision at compile time. Do not
+convert through f64 inside the f32 step.
+
+The CPU implementations define the numerical reference. This decision does
+not promise bitwise CPU/GPU agreement; GPU qualification uses the issue's
+stated error and conservation tolerances. Boundary conditions, wind profiles,
+physical-to-lattice conversion and source-case parity remain separate stages.
+
+**Validation:** Keep an exact 2D Taylor-Green decay test for the 0.5% viscosity
+error limit in both precisions. Add a true 3D Taylor-Green test as a separate
+stability and convergence benchmark with a documented reference. Do not report
+its result as an analytic viscosity error. Preserve the existing f64 API and
+test while adding the f32 API and both precision tests in a separate #1652 PR.
+
+**Source:** [Toward learning Lattice Boltzmann collision operators, section
+4.2](https://link.springer.com/article/10.1140/epje/s10189-023-00267-w)
+states the analytic decay for the 2D periodic Taylor-Green initial condition.
+
+**Resolved:** 2026-11-29, by project direction.
 
 ### 2026-11-28: How should MLIR lowering families share recursive emission?
 
@@ -165,19 +291,6 @@ macOS would turn the Linux job red, so the four are left as they are on `main`.
   reordering of independent SSA ops, from any other cause, still changes a
   digest.
 
-### 2026-11-02: Sofia solver IR: DSL extension vs library builder API?
-
-**Context:** The Sofia-class engine (Issue #1650) requires a serializable high-level solver IR (Inputs, Outputs, Assignment, For, CodeBlock, staged RK1-RK4, time-dependent boundary updates and source terms). Should this IR be implemented as an extension to the `@physics` or `field` DSL in the language parser, or strictly as a library builder API via structs and functions in the standard library?
-
-**Options:**
-1. DSL extension: Add specialized syntax in the parser (like `evolves as`) to lower into the solver IR directly.
-2. Library builder API: Use standard Flow structs, arrays, and functions (e.g., `Builder::add_assignment(...)`) to construct the IR without changing the language.
-3. Hybrid: Build the core IR structure in the standard library first, then add lightweight syntactic sugar later if needed.
-
-Option 2, the library builder API, ships in #1703 as experimental (`sofia_ir`); the final syntax and DSL decision remains open.
-
-**Answer:** (Pending)
-
 ### 2026-10-08: Float literals in f32 arithmetic: f32 or f64?
 
 **Context:** #729 lists "unnecessary f32<->f64 promotion" as a codegen tax.
@@ -276,6 +389,24 @@ exists.
 ---
 
 ## Resolved Questions (Archive)
+
+### 2026-11-29: Sofia solver IR: library builder API, no parser syntax (#1650)
+
+**Context:** The Sofia-class engine needs a serializable solver IR for inputs,
+outputs, assignments, loops, code blocks, staged RK methods, time-dependent
+boundary updates and source terms. The `sofia_ir` library builder API shipped
+in #1703 as experimental.
+
+**Options considered:** Add dedicated parser syntax, keep the standard-library
+builder API, or ship the builder first and add syntax later.
+
+**Answer:** Keep the solver IR as the experimental `sofia_ir` library builder
+API. Do not add `@physics` or `field` parser syntax as part of #1650. Keep its
+names and behavior experimental while the physics and use cases are being
+validated. A future syntax proposal needs a separate design review backed by
+concrete repeated use cases and a specified grammar.
+
+**Resolved:** 2026-11-29, by project direction.
 
 ### 2026-10-10: Stores through unbounded pointer parameters
 

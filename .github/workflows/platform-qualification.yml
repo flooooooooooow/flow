@@ -49,6 +49,13 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-python
 
+      - name: Self-test compiler sources and regenerate the bootstrap snapshot
+        run: |
+          chmod +x ./flow compiler/scripts/*.sh
+          ./compiler/scripts/bootstrap_from_c.sh
+          env -u FLOWC_IN -u FLOWC_OUT "$(./flow tool compiler/scripts/flowc_host.flow)"
+          ./compiler/scripts/bootstrap_from_c.sh --regen
+
       - name: Qualify host C toolchain
         shell: bash
         run: |
