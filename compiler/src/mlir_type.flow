@@ -1,0 +1,151 @@
+# @module flowc.mlir_type
+# MLIR type IDs, aggregate interning, classification and primitive spelling.
+# Source AST resolution and recursive struct formatting stay in mlirgen.
+
+import .ast { AST_NONE }
+import .mlir_core {
+    Mlg,
+    MT_NONE, MT_I1, MT_I8, MT_I16, MT_I32, MT_I64, MT_F32, MT_F64, MT_INDEX,
+    MT_PTR, MT_VOID, MT_I128, MT_STRUCT, MT_LLARR, MT_MEMREF, MT_VECTOR,
+    MT_TENSOR, FT_NONE, FT_STRUCT, FT_AUTO, MLG_MAX_ARRS,
+    mlg_refuse, mlg_s, mlg_i
+}
+
+export function mlg_is_struct_mt(t: i32) -> i32 {
+    if t >= MT_STRUCT and t < MT_LLARR { return 1 }
+    return 0
+}
+
+export function mlg_is_llarr_mt(t: i32) -> i32 {
+    if t >= MT_LLARR and t < MT_MEMREF { return 1 }
+    return 0
+}
+
+export function mlg_is_memref_mt(t: i32) -> i32 {
+    if t >= MT_MEMREF and t < MT_VECTOR { return 1 }
+    return 0
+}
+
+export function mlg_is_vector_mt(t: i32) -> i32 {
+    if t >= MT_VECTOR and t < MT_TENSOR { return 1 }
+    return 0
+}
+
+export function mlg_vector_scalar_lanes(m: ptr<Mlg>, t: i32) -> i32 {
+    if mlg_is_vector_mt(t) == 0 { return 1 }
+    let outer: i32 = m[0].vc_n[t - MT_VECTOR]
+    let inner: i32 = mlg_vector_scalar_lanes(m, m[0].vc_elem[t - MT_VECTOR])
+    # Fail closed before multiplying nested tile dimensions (#666).
+    if outer <= 0 or inner <= 0 or outer > 2147483647 / inner {
+        return 0 - 1
+    }
+    return outer * inner
+}
+
+export function mlg_is_tensor_type_mt(t: i32) -> i32 {
+    if t >= MT_TENSOR { return 1 }
+    return 0
+}
+
+export function mlg_is_float_mt(t: i32) -> i32 {
+    if t == MT_F32 or t == MT_F64 { return 1 }
+    return 0
+}
+
+# Python `ty.startswith("i")`: i1..i64 and index.
+export function mlg_starts_i(t: i32) -> i32 {
+    if (t >= MT_I1 and t <= MT_I64) or t == MT_I128 { return 1 }
+    if t == MT_INDEX { return 1 }
+    return 0
+}
+
+export function mlg_is_int_mt(t: i32) -> i32 {
+    if (t >= MT_I1 and t <= MT_I64) or t == MT_I128 { return 1 }
+    return 0
+}
+
+# int(ty[1:]) with Python's failure value 0.
+export function mlg_width(t: i32) -> i32 {
+    if t == MT_I1 { return 1 }
+    if t == MT_I8 { return 8 }
+    if t == MT_I16 { return 16 }
+    if t == MT_I32 { return 32 }
+    if t == MT_I64 { return 64 }
+    if t == MT_I128 { return 128 }
+    if t == MT_F32 { return 32 }
+    if t == MT_F64 { return 64 }
+    return 0
+}
+
+export function mlg_llarr_of(m: ptr<Mlg>, elem: i32, n: i32) -> i32 {
+    let mut i: i32 = 0
+    while i < m[0].nla {
+        if m[0].la_elem[i] == elem and m[0].la_n[i] == n {
+            return MT_LLARR + i
+        }
+        i = i + 1
+    }
+    if m[0].nla >= MLG_MAX_ARRS {
+        mlg_refuse(m, AST_NONE, "too many array types")
+        return MT_NONE
+    }
+    let k: i32 = m[0].nla
+    m[0].la_elem[k] = elem
+    m[0].la_n[k] = n
+    m[0].nla = k + 1
+    return MT_LLARR + k
+}
+
+export function mlg_memref_of(m: ptr<Mlg>, elem: i32, n: i32) -> i32 {
+    let mut i: i32 = 0
+    while i < m[0].nmr {
+        if m[0].mr_elem[i] == elem and m[0].mr_n[i] == n {
+            return MT_MEMREF + i
+        }
+        i = i + 1
+    }
+    if m[0].nmr >= MLG_MAX_ARRS {
+        mlg_refuse(m, AST_NONE, "too many memref types")
+        return MT_NONE
+    }
+    let k: i32 = m[0].nmr
+    m[0].mr_elem[k] = elem
+    m[0].mr_n[k] = n
+    m[0].nmr = k + 1
+    return MT_MEMREF + k
+}
+
+export function mlg_vector_of(m: ptr<Mlg>, elem: i32, n: i32) -> i32 {
+    let mut i: i32 = 0
+    while i < m[0].nvc {
+        if m[0].vc_elem[i] == elem and m[0].vc_n[i] == n {
+            return MT_VECTOR + i
+        }
+        i = i + 1
+    }
+    if m[0].nvc >= MLG_MAX_ARRS {
+        mlg_refuse(m, AST_NONE, "too many vector types")
+        return MT_NONE
+    }
+    let k: i32 = m[0].nvc
+    m[0].vc_elem[k] = elem
+    m[0].vc_n[k] = n
+    m[0].nvc = k + 1
+    return MT_VECTOR + k
+}
+
+# Returns one when t was written, zero for a composite type.
+export function mlg_put_atom_type(m: ptr<Mlg>, t: i32) -> i32 {
+    if t == MT_I1 { mlg_s(m, "i1"); return 1 }
+    if t == MT_I8 { mlg_s(m, "i8"); return 1 }
+    if t == MT_I16 { mlg_s(m, "i16"); return 1 }
+    if t == MT_I32 { mlg_s(m, "i32"); return 1 }
+    if t == MT_I64 { mlg_s(m, "i64"); return 1 }
+    if t == MT_I128 { mlg_s(m, "i128"); return 1 }
+    if t == MT_F32 { mlg_s(m, "f32"); return 1 }
+    if t == MT_F64 { mlg_s(m, "f64"); return 1 }
+    if t == MT_INDEX { mlg_s(m, "index"); return 1 }
+    if t == MT_PTR { mlg_s(m, "!llvm.ptr"); return 1 }
+    if t == MT_VOID { mlg_s(m, "()"); return 1 }
+    return 0
+}
