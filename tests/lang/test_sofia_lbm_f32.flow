@@ -38,6 +38,18 @@ function main() -> i32 {
     let expected_impulse: f64 = ((cells - 1) as f64) * (fx as f64)
     if abs_f64(momentum_x - expected_impulse) > 1e-5 { return 3 }
 
+    let wall_src: array<f32, 9728> = [0.0, 0.0, 0.0, 0.0]
+    let wall_dst: array<f32, 9728> = [0.0, 0.0, 0.0, 0.0]
+    for i in 0 to distributions { wall_src[i] = src[i] }
+    let neighbor: i32 = sofia_lbm_index(3, 4, 4, nx, ny)
+    let incident: f32 = wall_src[neighbor * 19 + 1] + 0.125
+    wall_src[neighbor * 19 + 1] = incident
+    sofia_lbm_f32_d3q19_les_step(
+        wall_src, wall_dst, masks, nx, ny, nz, 1.0, 0.0,
+        0.0, 0.0, 0.0
+    )
+    if wall_dst[obstacle * 19 + sofia_lbm_opposite(1)] != incident { return 6 }
+
     let shear_src: array<f32, 9728> = [0.0, 0.0, 0.0, 0.0]
     let shear_bgk: array<f32, 9728> = [0.0, 0.0, 0.0, 0.0]
     let shear_les: array<f32, 9728> = [0.0, 0.0, 0.0, 0.0]
