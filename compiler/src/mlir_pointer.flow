@@ -1,0 +1,54 @@
+# @module flowc.mlir_pointer
+# Pointer/integer conversion operations. AST traversal and cast selection
+# stay in the facade and scalar cast dispatcher.
+
+import .mlir_core {
+    Mlg, MT_I1, MT_I8, MT_I16, MT_I32, MT_I64, MT_I128,
+    MT_INDEX, MT_PTR, V_NONE,
+    mlg_new_val, mlg_line, mlg_v, mlg_s, mlg_nl
+}
+
+function mlg_pointer_is_integer(t: i32) -> i32 {
+    if (t >= MT_I1 and t <= MT_I64) or t == MT_I128 or t == MT_INDEX {
+        return 1
+    }
+    return 0
+}
+
+function mlg_pointer_put_integer_type(m: ptr<Mlg>, t: i32) {
+    if t == MT_I1 { mlg_s(m, "i1"); return }
+    if t == MT_I8 { mlg_s(m, "i8"); return }
+    if t == MT_I16 { mlg_s(m, "i16"); return }
+    if t == MT_I32 { mlg_s(m, "i32"); return }
+    if t == MT_I64 { mlg_s(m, "i64"); return }
+    if t == MT_I128 { mlg_s(m, "i128"); return }
+    if t == MT_INDEX { mlg_s(m, "index"); return }
+    if t == MT_PTR { mlg_s(m, "!llvm.ptr"); return }
+}
+
+# Returns V_NONE when this module does not handle the conversion.
+export function mlg_pointer_cast_scalar(
+    m: ptr<Mlg>, v: i32, from: i32, dst: i32
+) -> i32 {
+    let mut op: string = ""
+    if from == MT_PTR and mlg_pointer_is_integer(dst) == 1 {
+        op = "llvm.ptrtoint"
+    } elif dst == MT_PTR and mlg_pointer_is_integer(from) == 1 {
+        op = "llvm.inttoptr"
+    } else {
+        return V_NONE
+    }
+    let c: i32 = mlg_new_val(m, dst)
+    mlg_line(m)
+    mlg_v(m, c)
+    mlg_s(m, " = ")
+    mlg_s(m, op)
+    mlg_s(m, " ")
+    mlg_v(m, v)
+    mlg_s(m, " : ")
+    mlg_pointer_put_integer_type(m, from)
+    mlg_s(m, " to ")
+    mlg_pointer_put_integer_type(m, dst)
+    mlg_nl(m)
+    return c
+}
