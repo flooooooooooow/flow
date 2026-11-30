@@ -1,13 +1,13 @@
 {
   "schema": "flow.census-revision.v1",
-  "revision": "9ee22385b3b2f146b60629d9f287eba58eb5fc26",
+  "revision": "021a00db702d4b50b6b93555b9942fa93394b40c",
   "worktree_clean": true,
   "toolchain": {
     "flow": "Flow 2.0.0",
     "flow_host": "flowc",
-    "uname_s": "Linux",
-    "uname_m": "x86_64",
-    "cc": "cc (Debian 14.2.0-19) 14.2.0",
+    "uname_s": "Darwin",
+    "uname_m": "arm64",
+    "cc": "Apple clang version 17.0.0 (clang-1700.6.3.2)",
     "mlir_opt": null
   },
   "selection": {
