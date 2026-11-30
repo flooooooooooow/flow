@@ -390,6 +390,30 @@ exists.
 
 ## Resolved Questions (Archive)
 
+### 2026-11-30: Contracts for compiler research experiments (#1668)
+
+**Context:** The research initiative needs explicit legality, effects,
+numerical, evidence, timing, resource, target, and report contracts before
+adding more optimizer experiments. The first work remains opt-in and does not
+change Flow semantics or production compiler defaults. See the
+[representation-aware design](../design/representation-aware.md#initial-experiment-contracts-1668).
+
+**Answer:** Use typed, interoperable projections with source identity and
+provenance. Start optimizer experiments on restricted typed FIR-G. Default to
+bit-exact observable behavior. Preserve effect order and treat incomplete
+effect summaries as unknown barriers. Require a named numerical model and
+error bounds for floating-point transformations. Keep proofs, empirical
+tests, cost estimates, measurements, and WCET claims as separate evidence
+types. Bound search and use deterministic source fallback. Keep report schema
+1 experimental until a separate public API review. Start equality saturation
+on pure FIR-G and ISA generation on a small virtual target. Treat external
+proposals as untrusted input and validate them before selection or execution.
+
+Production guarantees require implementation review by a human CODEOWNER and
+independent evidence for the stated domain and assumptions.
+
+**Resolved:** 2026-11-30, by project direction.
+
 ### 2026-11-29: Sofia solver IR: library builder API, no parser syntax (#1650)
 
 **Context:** The Sofia-class engine needs a serializable solver IR for inputs,
