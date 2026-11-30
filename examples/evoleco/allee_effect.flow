@@ -74,16 +74,43 @@ function integrate(n0: f64, steps: i32) -> f64 {
     return system.n
 }
 
-function preset_n0(p: i32) -> f64 {
-    if p == 1 { return 1.5 * A_THR }
-    if p == 2 { return 0.9 * K_CAP }
-    return 0.5 * A_THR
+enum AlleePreset {
+    BelowThreshold,
+    AboveThreshold,
+    NearCapacity
 }
 
-function preset_name(p: i32) -> string {
-    if p == 1 { return "ABOVE A" }
-    if p == 2 { return "NEAR K" }
-    return "BELOW A"
+function preset_n0(p: AlleePreset) -> f64 {
+    match p.tag {
+        AlleePreset_BelowThreshold => { return 0.5 * A_THR }
+        AlleePreset_AboveThreshold => { return 1.5 * A_THR }
+        AlleePreset_NearCapacity => { return 0.9 * K_CAP }
+    }
+    return 0.0
+}
+
+function preset_name(p: AlleePreset) -> string {
+    match p.tag {
+        AlleePreset_BelowThreshold => { return "BELOW A" }
+        AlleePreset_AboveThreshold => { return "ABOVE A" }
+        AlleePreset_NearCapacity => { return "NEAR K" }
+    }
+    return ""
+}
+
+function preset_next(p: AlleePreset) -> AlleePreset {
+    match p.tag {
+        AlleePreset_BelowThreshold => {
+            return AlleePreset { tag: AlleePreset_AboveThreshold }
+        }
+        AlleePreset_AboveThreshold => {
+            return AlleePreset { tag: AlleePreset_NearCapacity }
+        }
+        AlleePreset_NearCapacity => {
+            return AlleePreset { tag: AlleePreset_BelowThreshold }
+        }
+    }
+    return AlleePreset { tag: AlleePreset_BelowThreshold }
 }
 
 let mut hist: array<f64, 280> = [0.0, 0.0, 0.0, 0.0]
@@ -204,7 +231,7 @@ function draw_scene(g: Gfx, fb: ptr<u8>, cursor: i32) -> void {
     gfx_blit_rgb(g, 0, FIELD_Y, FB_W, FB_H, fb)
 }
 
-function draw_hud(g: Gfx, preset: i32, ncur: f64, paused: bool) -> void {
+function draw_hud(g: Gfx, preset: AlleePreset, ncur: f64, paused: bool) -> void {
     let t1: i32 = gfx_draw_text(g, 8, 8, "ALLEE EFFECT", 2, 238, 234, 246)
     let t2: i32 = gfx_draw_text(g, 200, 12, preset_name(preset), 1, 255, 198, 96)
     let t3: i32 = gfx_draw_text(g, 300, 12, "N", 1, 150, 146, 168)
@@ -275,7 +302,7 @@ function main() -> i32 {
     println("    PASS: below A goes extinct, above A approaches K, A is unstable")
     println("")
 
-    let mut preset: i32 = 0
+    let mut preset: AlleePreset = AlleePreset { tag: AlleePreset_BelowThreshold }
     fill_hist(preset_n0(preset))
     let gfx: Gfx = gfx_open(WIN_W, WIN_H, "Allee effect - Flow evoleco")
     let mut paused: bool = false
@@ -287,12 +314,22 @@ function main() -> i32 {
     while frame < MAX_FRAMES {
         if !gfx_frame_pump(gfx) { break }
 
-        let mut want: i32 = -1
-        if gfx_key_down(gfx, KEY_1) { want = 0 }
-        if gfx_key_down(gfx, KEY_2) { want = 1 }
-        if gfx_key_down(gfx, KEY_3) { want = 2 }
-        if want >= 0 and want != preset {
-            preset = want
+        let mut requested: AlleePreset = preset
+        let mut has_request: bool = false
+        if gfx_key_down(gfx, KEY_1) {
+            requested = AlleePreset { tag: AlleePreset_BelowThreshold }
+            has_request = true
+        }
+        if gfx_key_down(gfx, KEY_2) {
+            requested = AlleePreset { tag: AlleePreset_AboveThreshold }
+            has_request = true
+        }
+        if gfx_key_down(gfx, KEY_3) {
+            requested = AlleePreset { tag: AlleePreset_NearCapacity }
+            has_request = true
+        }
+        if has_request and requested.tag != preset.tag {
+            preset = requested
             fill_hist(preset_n0(preset))
             cursor = 0
         }
@@ -319,7 +356,7 @@ function main() -> i32 {
                 cursor = cursor + 3
                 if cursor >= hist_len { cursor = hist_len - 1 }
             } else {
-                preset = (preset + 1) % 3
+                preset = preset_next(preset)
                 fill_hist(preset_n0(preset))
                 cursor = 0
             }
