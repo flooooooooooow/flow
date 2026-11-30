@@ -540,7 +540,7 @@ function run_with_lldb(lldb: string, repo: string) -> i32 {
     pipe(from_lldb)
     let argv: ptr<string> = malloc(16) as ptr<string>
     argv[0] = lldb
-    argv[1] = null
+    argv[1] = null as string
     let child: i32 = fork()
     if child == 0 {
         dup2(to_lldb[0], 0)
