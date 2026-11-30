@@ -107,7 +107,7 @@ function res_new(b: ptr<Blk>, status: string, mode: string, detail: string, stag
     r.mode = mode
     r.detail = detail
     r.stage = stage
-    r.csource = null
+    r.csource = null as string
     return r
 }
 
@@ -230,7 +230,7 @@ function front_fail(stage: string, detail: string) -> ptr<Front> {
     f.ok = false
     f.stage = stage
     f.detail = detail
-    f.csource = null
+    f.csource = null as string
     return f
 }
 

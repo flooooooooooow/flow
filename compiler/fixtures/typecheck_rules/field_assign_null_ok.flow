@@ -1,0 +1,7 @@
+# expect: ok
+struct Box { value: string }
+function main() -> i32 {
+    let mut box: Box = Box { value: null as string }
+    box.value = null as string
+    return 0
+}
