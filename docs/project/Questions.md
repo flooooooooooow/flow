@@ -11,6 +11,76 @@ Format:
 
 ## Open Questions
 
+### 2026-11-30: Reverse-mode gradients for tensor loops and parameter trees (#1824)
+
+**Context:** [Issue #1824](https://github.com/flooooooooooow/flow/issues/1824)
+asks for reverse-mode gradients through loops over tensor inputs and for
+gradients that preserve the shape of trainable parameters. The existing
+`./flow tool grad flow` tool handles a small scalar expression subset and
+generates reverse-mode code by expanding that expression into a static tape.
+The seven-feature ridge failure is tracked separately in #1826.
+
+**Decision:** Extend the opt-in Flow code-generation tool. Add no source
+syntax and no compiler-wide autodiff pass in this slice. Preserve the current
+scalar generator behavior for its existing input subset.
+
+The new mode accepts a pure, deterministic scalar-loss function and an
+explicit `--wrt` argument naming one trainable parameter. That parameter is
+one `f32` or `f64` value, a fixed-size array of that value, or a recursively
+nested struct containing only that value and fixed-size arrays. The generated
+gradient has the same shape and field names. Other arguments are read-only
+data. The loss and every differentiable operation use one floating-point
+width per invocation.
+
+The generator instruments executed arithmetic on a runtime reverse tape. It
+preserves Flow `for` and `while` loops instead of expanding their bodies at
+generation time. Loop bounds and branch conditions may use integer or boolean
+values. They cannot depend on trainable values. The gradient is with respect
+to the executed arithmetic path. It does not differentiate shapes, indices,
+loop counts or branch selection. Writes are allowed to local arrays and
+structs owned by the function. Trainable arguments and read-only input data
+remain immutable, and pointer aliases cannot enter the differentiated
+function.
+
+The generated entry point takes a positive `max_tape_nodes` limit and returns
+the primal loss, shape-preserving gradient, status and tape-node count. A
+limit or allocation failure returns a non-success status. Callers must ignore
+the gradient on failure. A status failure invalidates all gradient fields.
+The first supported operations are the scalar primitives already handled by
+the gradient tool.
+The tool rejects recursion, FFI, external effects, pointer/span values,
+unsupported operations and writes through aliases before generating output.
+Generated Flow runs through C and MLIR. Backend results are compared with
+analytic fixtures and finite differences using per-type tolerances.
+
+**Compatibility:** Existing scalar invocations and generated modules retain
+their current API. Structured and looped objectives opt in with `--wrt` and a
+runtime tape limit. GPU execution, gradients through data-dependent control
+flow, dynamic or pointer-backed tensor shapes, mixed-precision trainable
+trees, higher-order differentiation and general compiler-pass integration
+remain later work.
+
+**Execution plan:**
+
+- [x] Keep the first slice opt-in, source-compatible and outside the compiler
+  pipeline.
+- [x] Use runtime tape records so loop bodies remain loops in generated Flow.
+- [x] Preserve the recursive fixed-array parameter shape in the gradient
+  result.
+- [x] Require an explicit tape-node budget and status; reject partial results.
+- [ ] Implement the `--wrt` parser, structure and array analysis, and runtime
+  tape code generation.
+- [ ] Add an analytic scalar-loop fixture, a matrix/sample-loop fixture, a
+  nested parameter-struct fixture, and negative fixtures for unsupported
+  effects, aliases, control dependencies, recursion and tape exhaustion.
+- [ ] Run exact C and MLIR executions without backend fallback. Check all
+  gradient leaves against independent analytic or finite-difference values.
+- [ ] Run formatter, language, CLI, self-host and backend parity gates on the
+  exact implementation head, then obtain human CODEOWNER review.
+
+The implementation of #1826 remains a separate PR. It must not be folded
+into the #1824 design or implementation changes.
+
 ### 2026-11-29: Discrete parameters in flow blocks (#1792)
 
 **Context:** [Issue #1792](https://github.com/flooooooooooow/flow/issues/1792)
