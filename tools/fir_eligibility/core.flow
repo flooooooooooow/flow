@@ -1,0 +1,386 @@
+# Read-only FIR-G eligibility facts for opt-in interaction-net conversion.
+# Execute through tests/lang/test_fir_eligibility.flow or
+# ./flow tool fir_eligibility.
+#
+# This module never mutates a FirG and does not change default `flow fir-g`
+# behaviour. It does not infer linear ownership from SSA use-def edges:
+# a unique use is not treated as a proof of unique ownership. Fan-out is
+# reported as ambiguous when a non-constant value is read more than once.
+# The current conversion, when allowed, is a wiring projection only: the
+# result is an existing parameter. The Lafont reference reducer has no
+# numeric agents, so arithmetic is rejected rather than rewritten.
+
+import "tools/fir/graph.flow"
+
+export const REJ_SIDE_EFFECT: i32 = 1
+export const REJ_UNKNOWN_EFFECT: i32 = 2
+export const REJ_ALIASED_MUTATION: i32 = 4
+export const REJ_FFI: i32 = 8
+export const REJ_UNSUPPORTED_ARITH: i32 = 16
+export const REJ_ESCAPED_LIFETIME: i32 = 32
+export const REJ_AMBIGUOUS_FANOUT: i32 = 64
+export const REJ_RT_SAFE: i32 = 128
+
+export const CONV_NONE: i32 = 0
+export const CONV_WIRING_PROJECTION: i32 = 1
+
+export struct RegionFacts {
+    effect_bits: i32,
+    is_extern: bool,
+    has_aliased_store: bool,
+    has_unsupported_arith: bool,
+    has_escaped_addr: bool,
+    has_ambiguous_fanout: bool,
+    has_rt_safe: bool,
+    is_wiring_projection: bool,
+    result_param: i32
+}
+
+export function empty_facts() -> RegionFacts {
+    return RegionFacts {
+        effect_bits: 0,
+        is_extern: false,
+        has_aliased_store: false,
+        has_unsupported_arith: false,
+        has_escaped_addr: false,
+        has_ambiguous_fanout: false,
+        has_rt_safe: false,
+        is_wiring_projection: false,
+        result_param: -1
+    }
+}
+
+export function eligibility_reject_mask(f: ptr<RegionFacts>) -> i32 {
+    let mut mask: i32 = 0
+    let dirty: i32 = EFF_WRITES_MEMORY | EFF_ALLOCATES | EFF_IO | EFF_GPU
+    if (f.effect_bits & dirty) != 0 {
+        mask = mask | REJ_SIDE_EFFECT
+    }
+    if (f.effect_bits & EFF_UNKNOWN) != 0 {
+        mask = mask | REJ_UNKNOWN_EFFECT
+    }
+    if f.has_aliased_store {
+        mask = mask | REJ_ALIASED_MUTATION
+    }
+    if f.is_extern or (f.effect_bits & EFF_FFI) != 0 {
+        mask = mask | REJ_FFI
+    }
+    if f.has_unsupported_arith {
+        mask = mask | REJ_UNSUPPORTED_ARITH
+    }
+    if f.has_escaped_addr {
+        mask = mask | REJ_ESCAPED_LIFETIME
+    }
+    if f.has_ambiguous_fanout {
+        mask = mask | REJ_AMBIGUOUS_FANOUT
+    }
+    if f.has_rt_safe {
+        mask = mask | REJ_RT_SAFE
+    }
+    return mask
+}
+
+export function conversion_kind(f: ptr<RegionFacts>, reject: i32) -> i32 {
+    if reject != 0 {
+        return CONV_NONE
+    }
+    if f.is_wiring_projection and f.result_param >= 0 {
+        return CONV_WIRING_PROJECTION
+    }
+    return CONV_NONE
+}
+
+export function rejection_name(bit: i32) -> string {
+    if bit == REJ_SIDE_EFFECT { return "side_effect" }
+    if bit == REJ_UNKNOWN_EFFECT { return "unknown_effect" }
+    if bit == REJ_ALIASED_MUTATION { return "aliased_mutation" }
+    if bit == REJ_FFI { return "ffi" }
+    if bit == REJ_UNSUPPORTED_ARITH { return "unsupported_arithmetic" }
+    if bit == REJ_ESCAPED_LIFETIME { return "escaped_lifetime" }
+    if bit == REJ_AMBIGUOUS_FANOUT { return "ambiguous_fan_out" }
+    if bit == REJ_RT_SAFE { return "rt_safe" }
+    return "unknown"
+}
+
+function value_use_count(g: ptr<FirG>, v: i32, fid: i32) -> i32 {
+    let mut uses: i32 = 0
+    let mut op: i32 = 0
+    while op < fg_num_ops(g) {
+        if iv_get(&g.op_function, op) == fid {
+            let mut e: i32 = 0
+            while e < fg_op_noperands(g, op) {
+                if fg_operand(g, op, e) == v {
+                    uses = uses + 1
+                }
+                e = e + 1
+            }
+        }
+        op = op + 1
+    }
+    return uses
+}
+
+function is_const_value(g: ptr<FirG>, v: i32) -> bool {
+    let def: i32 = fg_value_op(g, v)
+    if def < 0 { return false }
+    return iv_get(&g.op_opcode, def) == OP_CONST
+}
+
+function is_param_value(g: ptr<FirG>, v: i32) -> bool {
+    let def: i32 = fg_value_op(g, v)
+    if def < 0 { return false }
+    return iv_get(&g.op_opcode, def) == OP_PARAM
+}
+
+function param_index(g: ptr<FirG>, fid: i32, v: i32) -> i32 {
+    let mut idx: i32 = 0
+    let mut op: i32 = 0
+    while op < fg_num_ops(g) {
+        if iv_get(&g.op_function, op) == fid and iv_get(&g.op_opcode, op) == OP_PARAM {
+            if fg_result(g, op) == v {
+                return idx
+            }
+            idx = idx + 1
+        }
+        op = op + 1
+    }
+    return -1
+}
+
+function is_param_load_op(g: ptr<FirG>, op: i32) -> bool {
+    if iv_get(&g.op_opcode, op) != OP_LOAD {
+        return false
+    }
+    return fg_op_aux(g, op) >= AUX_PARAM_BASE
+}
+
+function param_index_of_value(g: ptr<FirG>, fid: i32, v: i32) -> i32 {
+    let def: i32 = fg_value_op(g, v)
+    if def < 0 {
+        return -1
+    }
+    if iv_get(&g.op_opcode, def) == OP_PARAM {
+        return param_index(g, fid, v)
+    }
+    if is_param_load_op(g, def) {
+        return fg_op_aux(g, def) - AUX_PARAM_BASE
+    }
+    return -1
+}
+
+# Observations of parameter `pidx`: SSA uses of the PARAM result, plus
+# uses of each graphify parameter-load of that index. Unique use is
+# still not treated as ownership; a count greater than one is fan-out.
+function param_observation_count(g: ptr<FirG>, fid: i32, pidx: i32) -> i32 {
+    let mut n: i32 = 0
+    let mut op: i32 = 0
+    while op < fg_num_ops(g) {
+        if iv_get(&g.op_function, op) == fid and iv_get(&g.op_opcode, op) == OP_PARAM {
+            if param_index(g, fid, fg_result(g, op)) == pidx {
+                n = n + value_use_count(g, fg_result(g, op), fid)
+            }
+        }
+        if iv_get(&g.op_function, op) == fid and is_param_load_op(g, op) {
+            if fg_op_aux(g, op) - AUX_PARAM_BASE == pidx {
+                n = n + value_use_count(g, fg_result(g, op), fid)
+            }
+        }
+        op = op + 1
+    }
+    return n
+}
+
+function is_local_alloca(g: ptr<FirG>, fid: i32, v: i32) -> bool {
+    let def: i32 = fg_value_op(g, v)
+    if def < 0 { return false }
+    if iv_get(&g.op_function, def) != fid { return false }
+    return iv_get(&g.op_opcode, def) == OP_ALLOCA
+}
+
+# Inspect one function. `rt_safe` is supplied by the caller (attribute or
+# fixture annotation). Unique SSA use is never treated as ownership.
+export function inspect_function(g: ptr<FirG>, fid: i32, rt_safe: bool) -> RegionFacts {
+    let mut f: RegionFacts = empty_facts()
+    f.effect_bits = iv_get(&g.func_effect_bits, fid)
+    f.is_extern = iv_get(&g.func_is_extern, fid) != 0
+    f.has_rt_safe = rt_safe
+
+    let mut saw_store: i32 = 0
+    let mut store_addr: i32 = -1
+    let mut ret_count: i32 = 0
+    let mut ret_value: i32 = -1
+    let mut other_result_ops: i32 = 0
+
+    let mut op: i32 = 0
+    while op < fg_num_ops(g) {
+        if iv_get(&g.op_function, op) == fid {
+            let code: i32 = iv_get(&g.op_opcode, op)
+            if code == OP_STORE {
+                saw_store = saw_store + 1
+                f.effect_bits = f.effect_bits | EFF_WRITES_MEMORY
+                let mut addr: i32 = -1
+                if fg_op_noperands(g, op) > 0 {
+                    addr = fg_operand(g, op, 0)
+                }
+                # A store through anything other than a local alloca, or a
+                # second store, is reported as aliased mutation. A single
+                # use of that alloca is not taken as an ownership proof;
+                # the test is only whether the address is an identified
+                # local allocation in this function.
+                if not is_local_alloca(g, fid, addr) {
+                    f.has_aliased_store = true
+                }
+                if store_addr >= 0 {
+                    f.has_aliased_store = true
+                }
+                store_addr = addr
+            } elif code == OP_ALLOCA {
+                f.effect_bits = f.effect_bits | EFF_ALLOCATES
+            } elif code == OP_LOAD {
+                if is_param_load_op(g, op) {
+                    # Parameter observation recorded below; not a memory effect.
+                    let _param_load: i32 = 0
+                } else {
+                    # Loads from non-local addresses are treated as aliasing
+                    # reads. Local alloca loads are still memory effects.
+                    f.effect_bits = f.effect_bits | EFF_WRITES_MEMORY
+                    let mut addr: i32 = -1
+                    if fg_op_noperands(g, op) > 0 {
+                        addr = fg_operand(g, op, 0)
+                    }
+                    if not is_local_alloca(g, fid, addr) {
+                        f.has_aliased_store = true
+                    }
+                }
+            } elif code == OP_BINOP or code == OP_UNOP {
+                f.has_unsupported_arith = true
+            } elif code == OP_EFFECT {
+                f.effect_bits = f.effect_bits | EFF_IO
+            } elif code == OP_CALL {
+                let cal: i32 = iv_get(&g.op_callee, op)
+                if cal >= 0 and cal < fg_num_funcs(g) {
+                    if iv_get(&g.func_is_extern, cal) != 0 {
+                        f.effect_bits = f.effect_bits | EFF_FFI
+                    }
+                    f.effect_bits = f.effect_bits | iv_get(&g.func_effect_bits, cal)
+                } else {
+                    f.effect_bits = f.effect_bits | EFF_UNKNOWN
+                }
+            } elif code == OP_RET {
+                ret_count = ret_count + 1
+                if fg_op_noperands(g, op) > 0 {
+                    ret_value = fg_operand(g, op, 0)
+                }
+                if fg_op_noperands(g, op) > 1 {
+                    # Multiple returned values of the same source are
+                    # handled by the fan-out walk below.
+                    let mut e: i32 = 0
+                    while e < fg_op_noperands(g, op) {
+                        e = e + 1
+                    }
+                }
+            } elif code == OP_PARAM or code == OP_CONST or code == OP_BR or code == OP_COND_BR {
+                # Structural ops. Fan-out and wiring are decided later.
+                let _ok: i32 = 0
+            } else {
+                f.has_unsupported_arith = true
+            }
+
+            if code != OP_PARAM and code != OP_CONST and code != OP_RET and code != OP_BR and code != OP_COND_BR {
+                if code != OP_STORE and not is_param_load_op(g, op) {
+                    other_result_ops = other_result_ops + 1
+                }
+            }
+        }
+        op = op + 1
+    }
+
+    # Escaped address: a local alloca is returned.
+    if ret_value >= 0 and is_local_alloca(g, fid, ret_value) {
+        f.has_escaped_addr = true
+    }
+
+    # Ambiguous fan-out: a non-constant value defined in this function
+    # is read more than once. This is a rejection, not an ownership grant.
+    op = 0
+    while op < fg_num_ops(g) {
+        if iv_get(&g.op_function, op) == fid {
+            let code: i32 = iv_get(&g.op_opcode, op)
+            if code == OP_PARAM or code == OP_CONST or code == OP_BINOP or code == OP_UNOP or code == OP_CALL or code == OP_LOAD or code == OP_ALLOCA {
+                let mut nres: i32 = 0
+                # Ops declare results through result_begin spacing; these
+                # constructors produce at most one result.
+                if code != OP_STORE and code != OP_RET and code != OP_BR and code != OP_COND_BR and code != OP_EFFECT {
+                    nres = 1
+                }
+                if nres == 1 {
+                    let v: i32 = fg_result(g, op)
+                    if not is_const_value(g, v) {
+                        if value_use_count(g, v, fid) > 1 {
+                            f.has_ambiguous_fanout = true
+                        }
+                    }
+                }
+            }
+        }
+        op = op + 1
+    }
+
+    # Parameter fan-out via separate graphify loads of the same index.
+    let mut pidx: i32 = 0
+    let mut nparams: i32 = 0
+    op = 0
+    while op < fg_num_ops(g) {
+        if iv_get(&g.op_function, op) == fid and iv_get(&g.op_opcode, op) == OP_PARAM {
+            nparams = nparams + 1
+        }
+        op = op + 1
+    }
+    pidx = 0
+    while pidx < nparams {
+        if param_observation_count(g, fid, pidx) > 1 {
+            f.has_ambiguous_fanout = true
+        }
+        pidx = pidx + 1
+    }
+
+    # Escaped address: returning an unop of a local (graphify form of `&x`).
+    if ret_value >= 0 {
+        let rdef: i32 = fg_value_op(g, ret_value)
+        if rdef >= 0 and iv_get(&g.op_opcode, rdef) == OP_UNOP and fg_op_aux(g, rdef) != AUX_NEG {
+            let mut has_alloca: bool = false
+            op = 0
+            while op < fg_num_ops(g) {
+                if iv_get(&g.op_function, op) == fid and iv_get(&g.op_opcode, op) == OP_ALLOCA {
+                    has_alloca = true
+                }
+                op = op + 1
+            }
+            if has_alloca {
+                f.has_escaped_addr = true
+            }
+        }
+    }
+
+    let mut ret_param: i32 = -1
+    if ret_value >= 0 {
+        ret_param = param_index_of_value(g, fid, ret_value)
+    }
+    if ret_count == 1 and ret_param >= 0 and not f.has_unsupported_arith and other_result_ops == 0 and saw_store == 0 {
+        if param_observation_count(g, fid, ret_param) == 1 {
+            f.is_wiring_projection = true
+            f.result_param = ret_param
+        }
+    }
+    return f
+}
+
+export function inspect_named(g: ptr<FirG>, name: string, rt_safe: bool) -> RegionFacts {
+    let fid: i32 = sm_get(&g.func_by_name, name)
+    if fid < 0 {
+        let mut missing: RegionFacts = empty_facts()
+        missing.effect_bits = EFF_UNKNOWN
+        return missing
+    }
+    return inspect_function(g, fid, rt_safe)
+}

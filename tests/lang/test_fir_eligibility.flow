@@ -1,0 +1,267 @@
+# FIR-G eligibility decision tests.
+# Execute: ./flow test-lang tests/lang/test_fir_eligibility.flow
+
+import "tools/fir/graph.flow"
+import "tools/fir_eligibility/core.flow"
+
+function add_param(g: ptr<FirG>, fid: i32, bid: i32) -> i32 {
+    return fg_add_op(g, OP_PARAM, fid, bid, 0, 1, -1)
+}
+
+function add_ret(g: ptr<FirG>, fid: i32, bid: i32, v: i32) -> i32 {
+    let r: i32 = fg_add_op(g, OP_RET, fid, bid, 0, 0, -1)
+    fg_add_operand(g, r, v)
+    return r
+}
+
+function test_identity_wiring() -> i32 {
+    let g: ptr<FirG> = fg_new()
+    let fid: i32 = fg_add_function(g, "id", false, 0)
+    let bid: i32 = fg_add_block(g, fid)
+    let p: i32 = add_param(g, fid, bid)
+    let _r: i32 = add_ret(g, fid, bid, fg_result(g, p))
+    let facts: RegionFacts = inspect_function(g, fid, false)
+    let mask: i32 = eligibility_reject_mask(&facts)
+    if mask != 0 { return 1 }
+    if conversion_kind(&facts, mask) != CONV_WIRING_PROJECTION { return 2 }
+    if facts.result_param != 0 { return 3 }
+    if not facts.is_wiring_projection { return 4 }
+    return 0
+}
+
+function test_projection_second_param() -> i32 {
+    let g: ptr<FirG> = fg_new()
+    let fid: i32 = fg_add_function(g, "snd", false, 0)
+    let bid: i32 = fg_add_block(g, fid)
+    let _a: i32 = add_param(g, fid, bid)
+    let b: i32 = add_param(g, fid, bid)
+    let _r: i32 = add_ret(g, fid, bid, fg_result(g, b))
+    let facts: RegionFacts = inspect_function(g, fid, false)
+    let mask: i32 = eligibility_reject_mask(&facts)
+    if mask != 0 { return 1 }
+    if conversion_kind(&facts, mask) != CONV_WIRING_PROJECTION { return 2 }
+    if facts.result_param != 1 { return 3 }
+    return 0
+}
+
+function test_side_effect() -> i32 {
+    let g: ptr<FirG> = fg_new()
+    let fid: i32 = fg_add_function(g, "speak", false, EFF_IO)
+    let bid: i32 = fg_add_block(g, fid)
+    let p: i32 = add_param(g, fid, bid)
+    let _r: i32 = add_ret(g, fid, bid, fg_result(g, p))
+    let facts: RegionFacts = inspect_function(g, fid, false)
+    let mask: i32 = eligibility_reject_mask(&facts)
+    if (mask & REJ_SIDE_EFFECT) == 0 { return 1 }
+    if conversion_kind(&facts, mask) != CONV_NONE { return 2 }
+    return 0
+}
+
+function test_unknown_effect() -> i32 {
+    let g: ptr<FirG> = fg_new()
+    let fid: i32 = fg_add_function(g, "unk", false, EFF_UNKNOWN)
+    let bid: i32 = fg_add_block(g, fid)
+    let p: i32 = add_param(g, fid, bid)
+    let _r: i32 = add_ret(g, fid, bid, fg_result(g, p))
+    let facts: RegionFacts = inspect_function(g, fid, false)
+    let mask: i32 = eligibility_reject_mask(&facts)
+    if (mask & REJ_UNKNOWN_EFFECT) == 0 { return 1 }
+    if conversion_kind(&facts, mask) != CONV_NONE { return 2 }
+    return 0
+}
+
+function test_ffi() -> i32 {
+    let g: ptr<FirG> = fg_new()
+    let fid: i32 = fg_add_function(g, "abs", true, EFF_FFI)
+    let bid: i32 = fg_add_block(g, fid)
+    let p: i32 = add_param(g, fid, bid)
+    let _r: i32 = add_ret(g, fid, bid, fg_result(g, p))
+    let facts: RegionFacts = inspect_function(g, fid, false)
+    let mask: i32 = eligibility_reject_mask(&facts)
+    if (mask & REJ_FFI) == 0 { return 1 }
+    if conversion_kind(&facts, mask) != CONV_NONE { return 2 }
+    return 0
+}
+
+function test_unsupported_arithmetic() -> i32 {
+    let g: ptr<FirG> = fg_new()
+    let fid: i32 = fg_add_function(g, "inc", false, 0)
+    let bid: i32 = fg_add_block(g, fid)
+    let p: i32 = add_param(g, fid, bid)
+    let c: i32 = fg_add_op(g, OP_CONST, fid, bid, 0, 1, -1)
+    fg_op_set_const(g, c, "1")
+    let add: i32 = fg_add_op(g, OP_BINOP, fid, bid, 0, 1, -1)
+    fg_op_set_aux(g, add, AUX_ADD)
+    fg_add_operand(g, add, fg_result(g, p))
+    fg_add_operand(g, add, fg_result(g, c))
+    let _r: i32 = add_ret(g, fid, bid, fg_result(g, add))
+    let facts: RegionFacts = inspect_function(g, fid, false)
+    let mask: i32 = eligibility_reject_mask(&facts)
+    if (mask & REJ_UNSUPPORTED_ARITH) == 0 { return 1 }
+    if conversion_kind(&facts, mask) != CONV_NONE { return 2 }
+    return 0
+}
+
+function test_ambiguous_fanout() -> i32 {
+    let g: ptr<FirG> = fg_new()
+    let fid: i32 = fg_add_function(g, "dup", false, 0)
+    let bid: i32 = fg_add_block(g, fid)
+    let p: i32 = add_param(g, fid, bid)
+    let r: i32 = fg_add_op(g, OP_RET, fid, bid, 0, 0, -1)
+    fg_add_operand(g, r, fg_result(g, p))
+    fg_add_operand(g, r, fg_result(g, p))
+    let facts: RegionFacts = inspect_function(g, fid, false)
+    let mask: i32 = eligibility_reject_mask(&facts)
+    if (mask & REJ_AMBIGUOUS_FANOUT) == 0 { return 1 }
+    if conversion_kind(&facts, mask) != CONV_NONE { return 2 }
+    return 0
+}
+
+function test_aliased_store() -> i32 {
+    let g: ptr<FirG> = fg_new()
+    let fid: i32 = fg_add_function(g, "write_cell", false, 0)
+    let bid: i32 = fg_add_block(g, fid)
+    let p: i32 = add_param(g, fid, bid)
+    let v: i32 = add_param(g, fid, bid)
+    let st: i32 = fg_add_op(g, OP_STORE, fid, bid, 0, 0, -1)
+    fg_add_operand(g, st, fg_result(g, p))
+    fg_add_operand(g, st, fg_result(g, v))
+    let _r: i32 = add_ret(g, fid, bid, fg_result(g, v))
+    let facts: RegionFacts = inspect_function(g, fid, false)
+    let mask: i32 = eligibility_reject_mask(&facts)
+    if (mask & REJ_ALIASED_MUTATION) == 0 { return 1 }
+    if (mask & REJ_SIDE_EFFECT) == 0 { return 2 }
+    if conversion_kind(&facts, mask) != CONV_NONE { return 3 }
+    return 0
+}
+
+function test_escaped_lifetime() -> i32 {
+    let g: ptr<FirG> = fg_new()
+    let fid: i32 = fg_add_function(g, "leak", false, 0)
+    let bid: i32 = fg_add_block(g, fid)
+    let a: i32 = fg_add_op(g, OP_ALLOCA, fid, bid, 0, 1, -1)
+    let _r: i32 = add_ret(g, fid, bid, fg_result(g, a))
+    let facts: RegionFacts = inspect_function(g, fid, false)
+    let mask: i32 = eligibility_reject_mask(&facts)
+    if (mask & REJ_ESCAPED_LIFETIME) == 0 { return 1 }
+    if (mask & REJ_SIDE_EFFECT) == 0 { return 2 }
+    if conversion_kind(&facts, mask) != CONV_NONE { return 3 }
+    return 0
+}
+
+function test_rt_safe_excluded() -> i32 {
+    let g: ptr<FirG> = fg_new()
+    let fid: i32 = fg_add_function(g, "id_rt", false, 0)
+    let bid: i32 = fg_add_block(g, fid)
+    let p: i32 = add_param(g, fid, bid)
+    let _r: i32 = add_ret(g, fid, bid, fg_result(g, p))
+    let facts: RegionFacts = inspect_function(g, fid, true)
+    let mask: i32 = eligibility_reject_mask(&facts)
+    if (mask & REJ_RT_SAFE) == 0 { return 1 }
+    if conversion_kind(&facts, mask) != CONV_NONE { return 2 }
+    return 0
+}
+
+
+# Graphify encodes `return x` as OP_LOAD aux=AUX_PARAM_BASE+index, then RET
+# of the load result, not a direct use of the PARAM value.
+function test_identity_param_load() -> i32 {
+    let g: ptr<FirG> = fg_new()
+    let fid: i32 = fg_add_function(g, "id", false, 0)
+    let bid: i32 = fg_add_block(g, fid)
+    let p: i32 = add_param(g, fid, bid)
+    let ld: i32 = fg_add_op(g, OP_LOAD, fid, bid, 0, 1, -1)
+    fg_op_set_aux(g, ld, AUX_PARAM_BASE + 0)
+    let _r: i32 = add_ret(g, fid, bid, fg_result(g, ld))
+    let facts: RegionFacts = inspect_function(g, fid, false)
+    let mask: i32 = eligibility_reject_mask(&facts)
+    if mask != 0 { return 1 }
+    if conversion_kind(&facts, mask) != CONV_WIRING_PROJECTION { return 2 }
+    if facts.result_param != 0 { return 3 }
+    let _keep: i32 = p
+    return 0
+}
+
+function test_projection_param_load() -> i32 {
+    let g: ptr<FirG> = fg_new()
+    let fid: i32 = fg_add_function(g, "snd", false, 0)
+    let bid: i32 = fg_add_block(g, fid)
+    let _a: i32 = add_param(g, fid, bid)
+    let _b: i32 = add_param(g, fid, bid)
+    let ld: i32 = fg_add_op(g, OP_LOAD, fid, bid, 0, 1, -1)
+    fg_op_set_aux(g, ld, AUX_PARAM_BASE + 1)
+    let _r: i32 = add_ret(g, fid, bid, fg_result(g, ld))
+    let facts: RegionFacts = inspect_function(g, fid, false)
+    let mask: i32 = eligibility_reject_mask(&facts)
+    if mask != 0 { return 1 }
+    if conversion_kind(&facts, mask) != CONV_WIRING_PROJECTION { return 2 }
+    if facts.result_param != 1 { return 3 }
+    return 0
+}
+
+function test_fanout_param_loads() -> i32 {
+    let g: ptr<FirG> = fg_new()
+    let fid: i32 = fg_add_function(g, "twice", false, 0)
+    let bid: i32 = fg_add_block(g, fid)
+    let _p: i32 = add_param(g, fid, bid)
+    let l0: i32 = fg_add_op(g, OP_LOAD, fid, bid, 0, 1, -1)
+    fg_op_set_aux(g, l0, AUX_PARAM_BASE + 0)
+    let l1: i32 = fg_add_op(g, OP_LOAD, fid, bid, 0, 1, -1)
+    fg_op_set_aux(g, l1, AUX_PARAM_BASE + 0)
+    let add: i32 = fg_add_op(g, OP_BINOP, fid, bid, 0, 1, -1)
+    fg_op_set_aux(g, add, AUX_ADD)
+    fg_add_operand(g, add, fg_result(g, l0))
+    fg_add_operand(g, add, fg_result(g, l1))
+    let _r: i32 = add_ret(g, fid, bid, fg_result(g, add))
+    let facts: RegionFacts = inspect_function(g, fid, false)
+    let mask: i32 = eligibility_reject_mask(&facts)
+    if (mask & REJ_AMBIGUOUS_FANOUT) == 0 { return 1 }
+    if (mask & REJ_UNSUPPORTED_ARITH) == 0 { return 2 }
+    if conversion_kind(&facts, mask) != CONV_NONE { return 3 }
+    return 0
+}
+
+function test_rejection_names() -> i32 {
+    if rejection_name(REJ_SIDE_EFFECT) != "side_effect" { return 1 }
+    if rejection_name(REJ_UNKNOWN_EFFECT) != "unknown_effect" { return 2 }
+    if rejection_name(REJ_ALIASED_MUTATION) != "aliased_mutation" { return 3 }
+    if rejection_name(REJ_FFI) != "ffi" { return 4 }
+    if rejection_name(REJ_UNSUPPORTED_ARITH) != "unsupported_arithmetic" { return 5 }
+    if rejection_name(REJ_ESCAPED_LIFETIME) != "escaped_lifetime" { return 6 }
+    if rejection_name(REJ_AMBIGUOUS_FANOUT) != "ambiguous_fan_out" { return 7 }
+    if rejection_name(REJ_RT_SAFE) != "rt_safe" { return 8 }
+    return 0
+}
+
+function main() -> i32 {
+    let mut rc: i32 = 0
+    rc = test_identity_wiring()
+    if rc != 0 { return 10 + rc }
+    rc = test_projection_second_param()
+    if rc != 0 { return 20 + rc }
+    rc = test_side_effect()
+    if rc != 0 { return 30 + rc }
+    rc = test_unknown_effect()
+    if rc != 0 { return 40 + rc }
+    rc = test_ffi()
+    if rc != 0 { return 50 + rc }
+    rc = test_unsupported_arithmetic()
+    if rc != 0 { return 60 + rc }
+    rc = test_ambiguous_fanout()
+    if rc != 0 { return 70 + rc }
+    rc = test_aliased_store()
+    if rc != 0 { return 80 + rc }
+    rc = test_escaped_lifetime()
+    if rc != 0 { return 90 + rc }
+    rc = test_rt_safe_excluded()
+    if rc != 0 { return 100 + rc }
+    rc = test_rejection_names()
+    if rc != 0 { return 110 + rc }
+    rc = test_identity_param_load()
+    if rc != 0 { return 120 + rc }
+    rc = test_projection_param_load()
+    if rc != 0 { return 130 + rc }
+    rc = test_fanout_param_loads()
+    if rc != 0 { return 140 + rc }
+    return 0
+}

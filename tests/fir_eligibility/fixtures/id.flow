@@ -1,0 +1,4 @@
+# Positive wiring-projection fixture for fir_eligibility.
+function id(x: i32) -> i32 {
+    return x
+}

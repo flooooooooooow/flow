@@ -1,0 +1,5 @@
+# Negative fixture: store through a caller pointer (alias-ambiguous).
+function write_cell(p: ptr<i32>, v: i32) -> i32 {
+    p[0] = v
+    return v
+}

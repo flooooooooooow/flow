@@ -1,0 +1,5 @@
+# Negative fixture: @rt_safe is excluded until timing bounds exist.
+@rt_safe
+function id_rt(x: i32) -> i32 {
+    return x
+}
