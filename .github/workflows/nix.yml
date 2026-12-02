@@ -38,7 +38,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
-      - uses: cachix/install-nix-action@v31
+      - uses: cachix/install-nix-action@v32
       - name: Flake metadata
         run: nix flake metadata --no-update-lock-file
       - name: Build the root flake (runs the install check)
