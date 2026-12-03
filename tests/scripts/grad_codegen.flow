@@ -1,0 +1,67 @@
+# Reverse-mode Flow generation must keep output proportional to the tape size.
+# A shared square chain has a linear-size tape and an exponential symbolic
+# adjoint if each contribution is embedded into downstream expression text.
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+function chain_source(depth: i32) -> string {
+    let mut src: string = "function chain(x: f32) -> f32 {\n"
+    let mut previous: string = "x"
+    let mut i: i32 = 1
+    while i <= depth {
+        let current: string = "a" + s_itoa(i)
+        src = src + "    let " + current + ": f32 = " + previous + " * " + previous + "\n"
+        previous = current
+        i = i + 1
+    }
+    src = src + "    return " + previous + "\n}\n"
+    return src
+}
+
+function check_bounded_codegen() -> i32 {
+    let source: string = t_tmp() + "/grad_chain.flow"
+    let _write: bool = write_text(source, chain_source(12))
+    let argv: ptr<ProcStrs> = sl_of3(t_root() + "/flow", "tool", "grad")
+    sl_push(argv, "flow")
+    sl_push(argv, source)
+    sl_push(argv, "chain")
+    let gen: ptr<ProcCmd> = cmd(argv)
+    cmd_cwd(gen, t_root())
+    if t_run(gen) != 0 {
+        outln("gradient generator failed")
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    let generated: string = read_text(t_out())
+    if s_len(generated) > 20000 {
+        outln("12-node shared square chain generated " + s_itoa(s_len(generated)) + " bytes, limit is 20000")
+        return T_FAIL
+    }
+    let runner: string = "\nfunction main() -> i32 {\n" +
+        "    let g: Grad_chain = grad_chain(1.0)\n" +
+        "    if g.value < 0.99 or g.value > 1.01 { return 1 }\n" +
+        "    if g.d_x < 4095.0 or g.d_x > 4097.0 { return 2 }\n" +
+        "    return 0\n}\n"
+    let program: string = t_tmp() + "/grad_chain_run.flow"
+    let _write2: bool = write_text(program, generated + runner)
+    let run: ptr<ProcCmd> = cmd(sl_of3(t_root() + "/flow", "run", program))
+    proc_arg(run, "--backend=c")
+    cmd_cwd(run, t_root())
+    if t_run(run) != 0 {
+        outln("generated gradient failed value or derivative check")
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("grad_codegen")
+    t_start()
+    t_end("bounded_shared_expression", check_bounded_codegen())
+    t_done()
+    return 0
+}
