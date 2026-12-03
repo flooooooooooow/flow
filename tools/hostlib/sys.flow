@@ -282,7 +282,7 @@ export function spawn(argv: ptr<TList>, dir: string, host: string, out_path: str
         args[a] = tl_get(argv, a)
         a = a + 1
     }
-    args[n] = null
+    args[n] = null as string
     # Create (and truncate) both files here so the child opens them with
     # O_WRONLY alone, whose value is the same on every libc.
     t_write_file(out_path, "")

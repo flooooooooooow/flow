@@ -1,8 +1,7 @@
 # Native Flow 2D shallow-water finite-volume kernel.
-# Cell-centred conserved state (depth, x-momentum, y-momentum).
-# Periodic boundaries; uniform cell size; hydrostatic bed, friction and
-# wetting/drying are intentionally not part of this reference kernel.
-# Use a CFL-safe dt and strictly positive initial depths.
+# Cell-centred conserved state on uniform cells. Supports periodic flow and
+# bed-aware boundary steps.
+# Use a CFL-safe dt.
 #
 # Equations: d_t U + d_x F(U) + d_y G(U) = 0.
 # Flux: local Lax-Friedrichs / Rusanov with characteristic speed |u|+sqrt(g*h).
@@ -16,6 +15,23 @@ export struct SofiaSWState {
     h: f64,
     mx: f64,
     my: f64
+}
+
+export const SOFIA_SW_BOUNDARY_WALL: i32 = 1
+export const SOFIA_SW_BOUNDARY_TRANSMISSIVE: i32 = 2
+export const SOFIA_SW_BOUNDARY_STATE: i32 = 3
+
+export const SOFIA_SW_STEP_OK: i32 = 0
+export const SOFIA_SW_STEP_INVALID_GRID: i32 = 1
+export const SOFIA_SW_STEP_INVALID_BOUNDARY: i32 = 2
+export const SOFIA_SW_STEP_INVALID_BUFFER: i32 = 3
+
+# A prescribed boundary supplies one exterior conserved state and bed value
+# per cell along that edge. Wall and transmissive modes ignore the pointers.
+export struct SofiaSWBoundary {
+    mode: i32,
+    states: ptr<SofiaSWState>,
+    bed: ptr<f64>
 }
 
 export function sofia_sw_abs(x: f64) -> f64 {
@@ -148,12 +164,11 @@ export function sofia_sw_manning_factor(
 }
 
 # Non-periodic step with variable bed elevation and Manning friction.
-# Outflow/inflow boundaries are zero-gradient (Neumann) for now, or wall.
-# We will use wall boundaries (zero normal flux) at the edges.
-export function sofia_sw_step_with_bed(
+function sofia_sw_step_with_boundary_modes(
     h: ptr<f64>, mx: ptr<f64>, my: ptr<f64>, z: ptr<f64>,
     h_next: ptr<f64>, mx_next: ptr<f64>, my_next: ptr<f64>,
-    nx: i32, ny: i32, dx: f64, dy: f64, dt: f64, g: f64, manning_n: f64
+    nx: i32, ny: i32, dx: f64, dy: f64, dt: f64, g: f64, manning_n: f64,
+    west_boundary: SofiaSWBoundary, east_boundary: SofiaSWBoundary
 ) -> void {
     let rx: f64 = dt / dx
     let ry: f64 = dt / dy
@@ -169,18 +184,32 @@ export function sofia_sw_step_with_bed(
             let mut xp: i32 = x + 1
             let mut wall_w: bool = false
             let mut wall_e: bool = false
-            if xm < 0 { xm = 0; wall_w = true }
-            if xp >= nx { xp = nx - 1; wall_e = true }
+            if xm < 0 {
+                xm = 0
+                wall_w = west_boundary.mode == SOFIA_SW_BOUNDARY_WALL
+            }
+            if xp >= nx {
+                xp = nx - 1
+                wall_e = east_boundary.mode == SOFIA_SW_BOUNDARY_WALL
+            }
 
             let i: i32 = y * nx + x
             let c: SofiaSWState = sofia_sw_cell(h, mx, my, i)
             let z_c: f64 = z[i]
 
-            let west: SofiaSWState = sofia_sw_cell(h, mx, my, y * nx + xm)
-            let z_w: f64 = z[y * nx + xm]
+            let mut west: SofiaSWState = sofia_sw_cell(h, mx, my, y * nx + xm)
+            let mut z_w: f64 = z[y * nx + xm]
+            if x == 0 and west_boundary.mode == SOFIA_SW_BOUNDARY_STATE {
+                west = west_boundary.states[y]
+                z_w = west_boundary.bed[y]
+            }
 
-            let east: SofiaSWState = sofia_sw_cell(h, mx, my, y * nx + xp)
-            let z_e: f64 = z[y * nx + xp]
+            let mut east: SofiaSWState = sofia_sw_cell(h, mx, my, y * nx + xp)
+            let mut z_e: f64 = z[y * nx + xp]
+            if x == nx - 1 and east_boundary.mode == SOFIA_SW_BOUNDARY_STATE {
+                east = east_boundary.states[y]
+                z_e = east_boundary.bed[y]
+            }
 
             let south: SofiaSWState = sofia_sw_cell(h, mx, my, ym * nx + x)
             let z_s: f64 = z[ym * nx + x]
@@ -262,6 +291,69 @@ export function sofia_sw_step_with_bed(
             }
         }
     }
+}
+
+function sofia_sw_boundary_valid(boundary: SofiaSWBoundary) -> bool {
+    if boundary.mode == SOFIA_SW_BOUNDARY_WALL
+        or boundary.mode == SOFIA_SW_BOUNDARY_TRANSMISSIVE { return true }
+    if boundary.mode == SOFIA_SW_BOUNDARY_STATE {
+        return boundary.states != null and boundary.bed != null
+    }
+    return false
+}
+
+function sofia_sw_finite(value: f64) -> bool {
+    return value <= 1.7976931348623157e308 and
+        value >= (0.0 - 1.7976931348623157e308)
+}
+
+# Apply the bed-aware finite-volume step with explicit west/east states.
+# The input arrays and the three output arrays must be distinct. West/east
+# prescribed arrays have ny entries. South/north remain reflective walls.
+export function sofia_sw_step_with_boundaries(
+    h: ptr<f64>, mx: ptr<f64>, my: ptr<f64>, z: ptr<f64>,
+    h_next: ptr<f64>, mx_next: ptr<f64>, my_next: ptr<f64>,
+    nx: i32, ny: i32, dx: f64, dy: f64, dt: f64, g: f64, manning_n: f64,
+    west_boundary: SofiaSWBoundary, east_boundary: SofiaSWBoundary
+) -> i32 {
+    if h == null or mx == null or my == null or z == null
+        or h_next == null or mx_next == null or my_next == null {
+            return SOFIA_SW_STEP_INVALID_BUFFER
+        }
+    if nx < 2 or ny < 2 { return SOFIA_SW_STEP_INVALID_GRID }
+    if nx > 2147483647 / ny { return SOFIA_SW_STEP_INVALID_GRID }
+    if not (dx > 0.0) or not (dy > 0.0)
+        or not (dt > 0.0) or not (g > 0.0) or manning_n < 0.0
+        or not sofia_sw_finite(dx) or not sofia_sw_finite(dy)
+        or not sofia_sw_finite(dt) or not sofia_sw_finite(g)
+        or not sofia_sw_finite(manning_n) {
+            return SOFIA_SW_STEP_INVALID_GRID
+        }
+    if not sofia_sw_boundary_valid(west_boundary)
+        or not sofia_sw_boundary_valid(east_boundary) {
+            return SOFIA_SW_STEP_INVALID_BOUNDARY
+        }
+    sofia_sw_step_with_boundary_modes(
+        h, mx, my, z, h_next, mx_next, my_next,
+        nx, ny, dx, dy, dt, g, manning_n, west_boundary, east_boundary
+    )
+    return SOFIA_SW_STEP_OK
+}
+
+# Preserve the existing all-wall boundary behavior.
+export function sofia_sw_step_with_bed(
+    h: ptr<f64>, mx: ptr<f64>, my: ptr<f64>, z: ptr<f64>,
+    h_next: ptr<f64>, mx_next: ptr<f64>, my_next: ptr<f64>,
+    nx: i32, ny: i32, dx: f64, dy: f64, dt: f64, g: f64, manning_n: f64
+) -> void {
+    let wall: SofiaSWBoundary = SofiaSWBoundary {
+        mode: SOFIA_SW_BOUNDARY_WALL, states: null, bed: null
+    }
+    let status: i32 = sofia_sw_step_with_boundaries(
+        h, mx, my, z, h_next, mx_next, my_next,
+        nx, ny, dx, dy, dt, g, manning_n, wall, wall
+    )
+    if status != SOFIA_SW_STEP_OK { return }
 }
 
 # No allocations. Input and output buffers must be distinct.

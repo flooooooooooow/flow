@@ -3506,12 +3506,40 @@ Native Flow D3Q19 BGK lattice Boltzmann, periodic 3D box. One fused pull-stream/
     fx: f64, fy: f64, fz: f64
 ) -> void` | Smagorinsky LES + forcing + bounce-back walls. masks: 1 for solid (bounce-back), 0 for fluid. omega0: bare relaxation frequency. c_smag: Smagorinsky constant (e.g. 0.16). fx, fy, fz: macroscopic force per unit mass in lattice units. |
 | `sofia_lbm_mass` | `(f: ptr<f64>, cells: i32) -> f64` | - |
+| `sofia_lbm_f32_weight` | `(q: i32) -> f32` | f32 D3Q19 API. All populations, parameters, moments and collision arithmetic stay in f32. Integer direction and index helpers are shared. |
+| `sofia_lbm_f32_equilibrium` | `(
+    q: i32, rho: f32, ux: f32, uy: f32, uz: f32
+) -> f32` | - |
+| `sofia_lbm_f32_initialise` | `(
+    f: ptr<f32>, nx: i32, ny: i32, nz: i32,
+    rho: f32, ux: f32, uy: f32, uz: f32
+) -> void` | - |
+| `sofia_lbm_f32_d3q19_step` | `(
+    src: ptr<f32>, dst: ptr<f32>,
+    nx: i32, ny: i32, nz: i32, omega: f32
+) -> void` | Pull-streaming followed by BGK collision. src and dst must not alias. nx,ny,nz >= 2. 0 < omega < 2. Distributions must represent rho > 0. |
+| `sofia_lbm_f32_d3q19_les_step` | `(
+    src: ptr<f32>, dst: ptr<f32>, masks: ptr<i32>,
+    nx: i32, ny: i32, nz: i32, omega0: f32, c_smag: f32,
+    fx: f32, fy: f32, fz: f32
+) -> void` | f32 Smagorinsky LES, Guo forcing and periodic bounce-back walls. masks: 1 for solid (bounce-back), 0 for fluid. omega0 must be in (0,2); distributions must represent rho > 0. |
+| `sofia_lbm_f32_mass` | `(f: ptr<f32>, cells: i32) -> f32` | - |
 
 ### `science/sofia_shallow_water.flow`
 
-Native Flow 2D shallow-water finite-volume kernel. Cell-centred conserved state (depth, x-momentum, y-momentum). Periodic boundaries; uniform cell size; hydrostatic bed, friction and
+Native Flow 2D shallow-water finite-volume kernel. Cell-centred conserved state on uniform cells. Supports periodic flow and bed-aware boundary steps.
 
-**Structs:** `SofiaSWState`
+**Structs:** `SofiaSWState`, `SofiaSWBoundary`
+
+**Constants:**
+
+- `SOFIA_SW_BOUNDARY_WALL: i32`
+- `SOFIA_SW_BOUNDARY_TRANSMISSIVE: i32`
+- `SOFIA_SW_BOUNDARY_STATE: i32`
+- `SOFIA_SW_STEP_OK: i32`
+- `SOFIA_SW_STEP_INVALID_GRID: i32`
+- `SOFIA_SW_STEP_INVALID_BOUNDARY: i32`
+- `SOFIA_SW_STEP_INVALID_BUFFER: i32`
 
 **Functions:**
 
@@ -3539,11 +3567,17 @@ Native Flow 2D shallow-water finite-volume kernel. Cell-centred conserved state 
 | `sofia_sw_manning_factor` | `(
     h: f64, mx: f64, my: f64, manning_n: f64, dt: f64, g: f64
 ) -> f64` | Calculate semi-implicit Manning friction factor (divide momentum by this) |
+| `sofia_sw_step_with_boundaries` | `(
+    h: ptr<f64>, mx: ptr<f64>, my: ptr<f64>, z: ptr<f64>,
+    h_next: ptr<f64>, mx_next: ptr<f64>, my_next: ptr<f64>,
+    nx: i32, ny: i32, dx: f64, dy: f64, dt: f64, g: f64, manning_n: f64,
+    west_boundary: SofiaSWBoundary, east_boundary: SofiaSWBoundary
+) -> i32` | Apply the bed-aware finite-volume step with explicit west/east states. The input arrays and the three output arrays must be distinct. West/east prescribed arrays have ny entries. South/north remain reflective walls. |
 | `sofia_sw_step_with_bed` | `(
     h: ptr<f64>, mx: ptr<f64>, my: ptr<f64>, z: ptr<f64>,
     h_next: ptr<f64>, mx_next: ptr<f64>, my_next: ptr<f64>,
     nx: i32, ny: i32, dx: f64, dy: f64, dt: f64, g: f64, manning_n: f64
-) -> void` | Non-periodic step with variable bed elevation and Manning friction. Outflow/inflow boundaries are zero-gradient (Neumann) for now, or wall. We will use wall boundaries (zero normal flux) at the edges. |
+) -> void` | Preserve the existing all-wall boundary behavior. |
 | `sofia_sw_step_periodic` | `(
     h: ptr<f64>, mx: ptr<f64>, my: ptr<f64>,
     h_next: ptr<f64>, mx_next: ptr<f64>, my_next: ptr<f64>,

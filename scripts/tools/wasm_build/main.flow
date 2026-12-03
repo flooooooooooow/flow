@@ -595,7 +595,7 @@ function build_new() -> ptr<Build> {
     b[0].extra_html = ""
     b[0].threads = false
     b[0].workers = 8
-    b[0].error = null
+    b[0].error = null as string
     b[0].gfx = false
     b[0].rel = ""
     b[0].wasm_bytes = 0
