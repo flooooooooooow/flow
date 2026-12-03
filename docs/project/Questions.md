@@ -119,6 +119,24 @@ overflow signed i32 return `-1` from expected-length helpers and `false` from
 validators. Variable spacing, geographic transforms, multi-block grids and
 mesh domains remain separate extensions.
 
+### 2026-11-29: Sofia shallow-water boundary input contract
+
+**Context:** Issue #1651 needs explicit river inlet and outlet behavior. The
+existing bed-aware shallow-water step uses reflective side walls on every
+edge. The published Waal case does not provide its complete boundary series,
+so the solver primitive can be added before its real input data is available.
+
+**Decision:** Keep `sofia_sw_step_with_bed` as the existing reflective-wall
+entry point. Add a separate boundary-aware entry point with west and east
+boundary descriptors. Each edge supports a reflective wall, a transmissive
+zero-gradient state copied from the adjacent cell, or caller-supplied ghost
+states and bed elevations, one per boundary cell. Prescribed ghost states
+pass through the same hydrostatic reconstruction and Rusanov flux as interior
+faces. South and north remain reflective walls in this slice. The API accepts
+conserved states directly. It does not infer stage, convert total discharge
+to a profile, interpolate data, or claim Waal benchmark parity. Callers own
+the boundary buffers and provide them at the grid's boundary-cell count.
+
 ### 2026-11-29: Sofia D3Q19 precision API (#1652)
 
 **Context:** The Amsterdam issue requires deterministic f32 and f64 solver
