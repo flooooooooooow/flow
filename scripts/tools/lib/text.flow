@@ -500,7 +500,7 @@ export function ft_set_new() -> ptr<StrSet> {
     let keys: ptr<string> = malloc(8 * 1024) as ptr<string>
     let mut i: i32 = 0
     while i < 1024 {
-        keys[i] = null
+        keys[i] = null as string
         i = i + 1
     }
     st[0].keys = keys
@@ -535,7 +535,7 @@ export function ft_set_add(st: ptr<StrSet>, s: string) -> void {
         let nk: ptr<string> = malloc((nc as i64) * 8) as ptr<string>
         let mut i: i32 = 0
         while i < nc {
-            nk[i] = null
+            nk[i] = null as string
             i = i + 1
         }
         i = 0
@@ -574,7 +574,7 @@ export function ft_map_new() -> ptr<StrMap> {
     let keys: ptr<string> = malloc(8 * 1024) as ptr<string>
     let mut i: i32 = 0
     while i < 1024 {
-        keys[i] = null
+        keys[i] = null as string
         i = i + 1
     }
     mp[0].keys = keys
@@ -603,7 +603,7 @@ export function ft_map_put(mp: ptr<StrMap>, s: string, v: i32) -> void {
         let nv: ptr<i32> = malloc((nc as i64) * 4) as ptr<i32>
         let mut i: i32 = 0
         while i < nc {
-            nk[i] = null
+            nk[i] = null as string
             i = i + 1
         }
         i = 0

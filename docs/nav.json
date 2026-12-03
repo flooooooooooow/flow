@@ -1196,6 +1196,10 @@
         {
           "label": "Compiler Optimization Research",
           "path": "research/compiler-optimization-2026.md"
+        },
+        {
+          "label": "Verified Synthesis Baseline",
+          "path": "research/verified-synthesis-baseline.md"
         }
       ]
     },
