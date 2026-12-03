@@ -1,7 +1,7 @@
 # Interaction-net execution: bounded Flow-native reference
 
-**Status:** isolated experiment (2026-11-27), not a Flow 1.0 feature, not a
-production FIR-G pass, not a parallel scheduler, and not a language proposal.
+**Status:** isolated experiment (2026-11-27). It sits outside Flow 1.0 and outside the
+production FIR-G pipeline. It makes no scheduler or language proposal.
 
 ## Motivation
 
@@ -54,13 +54,13 @@ The six implemented rules are:
 
 Gamma and delta annihilation **must not be conflated**: Lafont's numbering
 crosses gamma-gamma but not delta-delta. These rules are checked against the
-original diagram, not presumed equivalent from their informal names.
+original diagram. Equivalence is never presumed from informal names.
 
 ## Defined limits
 
 This implementation is a strict subset of valid interaction-net topologies.
 A reducible pair must have each auxiliary port connected to a distinct,
-external endpoint, not a dangling or internal-looping auxiliary. Such pairs
+external endpoint. A dangling or internal-looping auxiliary does not qualify. Such pairs
 return `INET_INVALID` without mutation. Net validation itself permits
 unattached ports, so construction can proceed incrementally.
 
@@ -115,7 +115,7 @@ deterministic failure semantics.
 For predictable-latency paths such as audio callbacks, conventional static
 lowering should remain the default unless WCET and allocation bounds can be
 established. A cost model must compare actual end-to-end execution including
-graph construction and reduction costs, not just count independent redexes.
+graph construction and reduction costs. Counting independent redexes is insufficient.
 
 No source syntax, public effect contract, ownership law, or backend default
 changes in this experiment.
