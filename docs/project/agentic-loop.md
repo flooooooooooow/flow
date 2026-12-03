@@ -57,8 +57,8 @@ GitHub checks for the exact proposed integration SHA.
 The first integration is **pull-based**: Orchestrator periodically queries
 Flow's GitHub API and runs read-only reconciliation, and its own CI validates
 that it can actually read the live Flow repository. Write operations need a
-separately configured, restricted `ORCHESTRATOR_GH_TOKEN` in Orchestrator,
-not a secret committed to this repository. The initial policy permits
+separately configured, restricted `ORCHESTRATOR_GH_TOKEN` in Orchestrator.
+No secret is committed to this repository. The initial policy permits
 auto-merge submission only for small, non-governance Markdown changes under
 `docs/`, after explicit, trusted and current CI checks pass. No generated
 compiler artifacts, language semantics, CI/security policies, release
@@ -150,7 +150,7 @@ the semantic modernization default in AGENTS.md. Explicit owner assignments,
 security, regressions and release blockers retain precedence. Existing
 acceptance trackers are the authoritative checklists: do not create a new issue,
 epic, checklist or design-only PR for an already tracked outcome. Append a
-verified acceptance result to its original item, not a competing plan. New
+verified acceptance result to its original item. Do not append a competing plan. New
 distinct bugs may still be recorded with a reproducer; never hide defects to
 improve metrics.
 
@@ -170,8 +170,8 @@ state their reason. Start no overlapping implementation without an explicit
 comparison experiment. Inspect drafts each cycle; if no evidence-bearing
 progress for 24 hours, explicitly resume, consolidate or park them with a
 reason and preserve the work. Age is a triage trigger, never permission to merge
-untested changes. Work on the oldest dependency-eligible acceptance item,
-not merely the oldest issue number.
+untested changes. Work on the oldest dependency-eligible acceptance item.
+That item can differ from the oldest issue number.
 
 Measure weekly issue arrivals, evidence-backed closures, PR merges, time to
 merge, draft age, CI failures/rework, conflict paths and acceptance criteria
@@ -199,7 +199,7 @@ a second policy or ledger.
 ### Library boundary
 
 The numerical Sofia-class ODE/PDE implementation and application benchmarks
-belong in flooooooooooow/flow-ODE-PDE-Schnizz. Existing #1650–#1653 acceptance
+belong in flooooooooooow/flow-ODE-PDE-Schnizz. Existing #1650 to #1653 acceptance
 trackers remain canonical until the extraction and downstream test parity
 are verified; do not open duplicate checklists. Preserve existing PRs and
 their evidence during migration. Core Flow retains generic compiler/runtime
