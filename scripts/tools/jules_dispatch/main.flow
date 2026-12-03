@@ -496,7 +496,7 @@ function open_issues(count: ptr<i32>) -> ptr<Issue> {
         if b >= 0 and json_kind(j, b) == json_kind_string() {
             arr[i].body = json_str(j, b)
         } else {
-            arr[i].body = null
+            arr[i].body = null as string
         }
         let mut labels: string = ""
         let ls: i32 = json_get(j, c, "labels")

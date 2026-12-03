@@ -7,6 +7,7 @@ import .mlir_core {
     MT_F32, MT_F64, MT_INDEX, MT_PTR, V_NONE,
     mlg_new_val, mlg_line, mlg_v, mlg_s, mlg_nl, mlg_vuns
 }
+import .mlir_pointer { mlg_pointer_cast_scalar }
 
 function mlg_cast_scalar_starts_i(t: i32) -> i32 {
     if (t >= MT_I1 and t <= MT_I64) or t == MT_I128 or t == MT_INDEX {
@@ -47,6 +48,8 @@ function mlg_cast_scalar_type(m: ptr<Mlg>, t: i32) {
 
 # Returns V_NONE when this scalar module does not handle the conversion.
 function mlg_cast_scalar(m: ptr<Mlg>, v: i32, from: i32, dst: i32) -> i32 {
+    let pc: i32 = mlg_pointer_cast_scalar(m, v, from, dst)
+    if pc != V_NONE { return pc }
     let mut op: string = ""
     if from == MT_INDEX and mlg_cast_scalar_starts_i(dst) == 1 {
         op = "arith.index_cast"
@@ -78,14 +81,6 @@ function mlg_cast_scalar(m: ptr<Mlg>, v: i32, from: i32, dst: i32) -> i32 {
                     } else {
                         if mlg_cast_scalar_float(from) == 1 and mlg_cast_scalar_starts_i(dst) == 1 {
                             op = "arith.fptosi"
-                        } else {
-                            if from == MT_PTR and mlg_cast_scalar_starts_i(dst) == 1 {
-                                op = "llvm.ptrtoint"
-                            } else {
-                                if dst == MT_PTR and mlg_cast_scalar_starts_i(from) == 1 {
-                                    op = "llvm.inttoptr"
-                                }
-                            }
                         }
                     }
                 }

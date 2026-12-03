@@ -6,6 +6,7 @@
 
 extern {
     function sqrt(x: f64) -> f64
+    function sqrtf(x: f32) -> f32
 }
 
 export function sofia_lbm_cx(q: i32) -> i32 {
@@ -290,6 +291,228 @@ export function sofia_lbm_d3q19_les_step(
 
 export function sofia_lbm_mass(f: ptr<f64>, cells: i32) -> f64 {
     let mut total: f64 = 0.0
+    for i in 0 to cells * 19 {
+        total = total + f[i]
+    }
+    return total
+}
+
+# f32 D3Q19 API. All populations, parameters, moments and collision
+# arithmetic stay in f32. Integer direction and index helpers are shared.
+export function sofia_lbm_f32_weight(q: i32) -> f32 {
+    if q == 0 { return 1.0 / 3.0 }
+    if q < 7 { return 1.0 / 18.0 }
+    return 1.0 / 36.0
+}
+
+export function sofia_lbm_f32_equilibrium(
+    q: i32, rho: f32, ux: f32, uy: f32, uz: f32
+) -> f32 {
+    let cu: f32 = (sofia_lbm_cx(q) as f32) * ux
+                + (sofia_lbm_cy(q) as f32) * uy
+                + (sofia_lbm_cz(q) as f32) * uz
+    let u2: f32 = ux * ux + uy * uy + uz * uz
+    return sofia_lbm_f32_weight(q) * rho
+           * (1.0 + 3.0 * cu + 4.5 * cu * cu - 1.5 * u2)
+}
+
+export function sofia_lbm_f32_initialise(
+    f: ptr<f32>, nx: i32, ny: i32, nz: i32,
+    rho: f32, ux: f32, uy: f32, uz: f32
+) -> void {
+    let n: i32 = nx * ny * nz
+    for i in 0 to n {
+        for q in 0 to 19 {
+            f[i * 19 + q] = sofia_lbm_f32_equilibrium(q, rho, ux, uy, uz)
+        }
+    }
+}
+
+# Pull-streaming followed by BGK collision. src and dst must not alias.
+# nx,ny,nz >= 2. 0 < omega < 2. Distributions must represent rho > 0.
+export function sofia_lbm_f32_d3q19_step(
+    src: ptr<f32>, dst: ptr<f32>,
+    nx: i32, ny: i32, nz: i32, omega: f32
+) -> void {
+    for z in 0 to nz {
+        for y in 0 to ny {
+            for x in 0 to nx {
+                let cell: i32 = sofia_lbm_index(x, y, z, nx, ny)
+                let mut rho: f32 = 0.0
+                let mut jx: f32 = 0.0
+                let mut jy: f32 = 0.0
+                let mut jz: f32 = 0.0
+                for q in 0 to 19 {
+                    let mut sx: i32 = x - sofia_lbm_cx(q)
+                    let mut sy: i32 = y - sofia_lbm_cy(q)
+                    let mut sz: i32 = z - sofia_lbm_cz(q)
+                    if sx < 0 { sx = sx + nx }
+                    if sx >= nx { sx = sx - nx }
+                    if sy < 0 { sy = sy + ny }
+                    if sy >= ny { sy = sy - ny }
+                    if sz < 0 { sz = sz + nz }
+                    if sz >= nz { sz = sz - nz }
+                    let source: i32 = sofia_lbm_index(sx, sy, sz, nx, ny)
+                    let fq: f32 = src[source * 19 + q]
+                    rho = rho + fq
+                    jx = jx + fq * (sofia_lbm_cx(q) as f32)
+                    jy = jy + fq * (sofia_lbm_cy(q) as f32)
+                    jz = jz + fq * (sofia_lbm_cz(q) as f32)
+                }
+                let ux: f32 = jx / rho
+                let uy: f32 = jy / rho
+                let uz: f32 = jz / rho
+                for q in 0 to 19 {
+                    let mut sx: i32 = x - sofia_lbm_cx(q)
+                    let mut sy: i32 = y - sofia_lbm_cy(q)
+                    let mut sz: i32 = z - sofia_lbm_cz(q)
+                    if sx < 0 { sx = sx + nx }
+                    if sx >= nx { sx = sx - nx }
+                    if sy < 0 { sy = sy + ny }
+                    if sy >= ny { sy = sy - ny }
+                    if sz < 0 { sz = sz + nz }
+                    if sz >= nz { sz = sz - nz }
+                    let source: i32 = sofia_lbm_index(sx, sy, sz, nx, ny)
+                    let streamed: f32 = src[source * 19 + q]
+                    dst[cell * 19 + q] = streamed + omega
+                        * (sofia_lbm_f32_equilibrium(q, rho, ux, uy, uz) - streamed)
+                }
+            }
+        }
+    }
+}
+
+# f32 Smagorinsky LES, Guo forcing and periodic bounce-back walls.
+# masks: 1 for solid (bounce-back), 0 for fluid.
+# omega0 must be in (0,2); distributions must represent rho > 0.
+export function sofia_lbm_f32_d3q19_les_step(
+    src: ptr<f32>, dst: ptr<f32>, masks: ptr<i32>,
+    nx: i32, ny: i32, nz: i32, omega0: f32, c_smag: f32,
+    fx: f32, fy: f32, fz: f32
+) -> void {
+    for z in 0 to nz {
+        for y in 0 to ny {
+            for x in 0 to nx {
+                let cell: i32 = sofia_lbm_index(x, y, z, nx, ny)
+                if masks[cell] == 1 {
+                    for q in 0 to 19 {
+                        let mut sx: i32 = x - sofia_lbm_cx(q)
+                        let mut sy: i32 = y - sofia_lbm_cy(q)
+                        let mut sz: i32 = z - sofia_lbm_cz(q)
+                        if sx < 0 { sx = sx + nx }
+                        if sx >= nx { sx = sx - nx }
+                        if sy < 0 { sy = sy + ny }
+                        if sy >= ny { sy = sy - ny }
+                        if sz < 0 { sz = sz + nz }
+                        if sz >= nz { sz = sz - nz }
+                        let source: i32 = sofia_lbm_index(sx, sy, sz, nx, ny)
+                        let streamed: f32 = src[source * 19 + q]
+                        dst[cell * 19 + sofia_lbm_opposite(q)] = streamed
+                    }
+                    continue
+                }
+
+                let mut rho: f32 = 0.0
+                let mut jx: f32 = 0.0
+                let mut jy: f32 = 0.0
+                let mut jz: f32 = 0.0
+                for q in 0 to 19 {
+                    let mut sx: i32 = x - sofia_lbm_cx(q)
+                    let mut sy: i32 = y - sofia_lbm_cy(q)
+                    let mut sz: i32 = z - sofia_lbm_cz(q)
+                    if sx < 0 { sx = sx + nx }
+                    if sx >= nx { sx = sx - nx }
+                    if sy < 0 { sy = sy + ny }
+                    if sy >= ny { sy = sy - ny }
+                    if sz < 0 { sz = sz + nz }
+                    if sz >= nz { sz = sz - nz }
+                    let source: i32 = sofia_lbm_index(sx, sy, sz, nx, ny)
+                    let fq: f32 = src[source * 19 + q]
+                    rho = rho + fq
+                    jx = jx + fq * (sofia_lbm_cx(q) as f32)
+                    jy = jy + fq * (sofia_lbm_cy(q) as f32)
+                    jz = jz + fq * (sofia_lbm_cz(q) as f32)
+                }
+
+                let ux: f32 = (jx + 0.5 * fx * rho) / rho
+                let uy: f32 = (jy + 0.5 * fy * rho) / rho
+                let uz: f32 = (jz + 0.5 * fz * rho) / rho
+                let mut pxx: f32 = 0.0
+                let mut pxy: f32 = 0.0
+                let mut pxz: f32 = 0.0
+                let mut pyy: f32 = 0.0
+                let mut pyz: f32 = 0.0
+                let mut pzz: f32 = 0.0
+
+                for q in 0 to 19 {
+                    let mut sx: i32 = x - sofia_lbm_cx(q)
+                    let mut sy: i32 = y - sofia_lbm_cy(q)
+                    let mut sz: i32 = z - sofia_lbm_cz(q)
+                    if sx < 0 { sx = sx + nx }
+                    if sx >= nx { sx = sx - nx }
+                    if sy < 0 { sy = sy + ny }
+                    if sy >= ny { sy = sy - ny }
+                    if sz < 0 { sz = sz + nz }
+                    if sz >= nz { sz = sz - nz }
+                    let source: i32 = sofia_lbm_index(sx, sy, sz, nx, ny)
+                    let streamed: f32 = src[source * 19 + q]
+                    let eq: f32 = sofia_lbm_f32_equilibrium(q, rho, ux, uy, uz)
+                    let neq: f32 = streamed - eq
+                    let cxq: f32 = sofia_lbm_cx(q) as f32
+                    let cyq: f32 = sofia_lbm_cy(q) as f32
+                    let czq: f32 = sofia_lbm_cz(q) as f32
+                    pxx = pxx + cxq * cxq * neq
+                    pxy = pxy + cxq * cyq * neq
+                    pxz = pxz + cxq * czq * neq
+                    pyy = pyy + cyq * cyq * neq
+                    pyz = pyz + cyq * czq * neq
+                    pzz = pzz + czq * czq * neq
+                }
+
+                let pi_sq: f32 = pxx * pxx + pyy * pyy + pzz * pzz
+                               + 2.0 * (pxy * pxy + pxz * pxz + pyz * pyz)
+                let tau0: f32 = 1.0 / omega0
+                let pi_norm: f32 = sqrtf(2.0 * pi_sq)
+                let c_smag_sq: f32 = c_smag * c_smag
+                let tau_total: f32 = 0.5 * (tau0 + sqrtf(
+                    tau0 * tau0 + 18.0 * c_smag_sq * pi_norm / rho
+                ))
+                let omega: f32 = 1.0 / tau_total
+
+                for q in 0 to 19 {
+                    let mut sx: i32 = x - sofia_lbm_cx(q)
+                    let mut sy: i32 = y - sofia_lbm_cy(q)
+                    let mut sz: i32 = z - sofia_lbm_cz(q)
+                    if sx < 0 { sx = sx + nx }
+                    if sx >= nx { sx = sx - nx }
+                    if sy < 0 { sy = sy + ny }
+                    if sy >= ny { sy = sy - ny }
+                    if sz < 0 { sz = sz + nz }
+                    if sz >= nz { sz = sz - nz }
+                    let source: i32 = sofia_lbm_index(sx, sy, sz, nx, ny)
+                    let streamed: f32 = src[source * 19 + q]
+                    let eq: f32 = sofia_lbm_f32_equilibrium(q, rho, ux, uy, uz)
+                    let wq: f32 = sofia_lbm_f32_weight(q)
+                    let cqx: f32 = sofia_lbm_cx(q) as f32
+                    let cqy: f32 = sofia_lbm_cy(q) as f32
+                    let cqz: f32 = sofia_lbm_cz(q) as f32
+                    let c_minus_u_x: f32 = cqx - ux
+                    let c_minus_u_y: f32 = cqy - uy
+                    let c_minus_u_z: f32 = cqz - uz
+                    let cu: f32 = cqx * ux + cqy * uy + cqz * uz
+                    let f_dot_c_minus_u: f32 = fx * c_minus_u_x + fy * c_minus_u_y + fz * c_minus_u_z
+                    let f_dot_c: f32 = fx * cqx + fy * cqy + fz * cqz
+                    let force_term: f32 = (1.0 - 0.5 * omega) * wq
+                        * (3.0 * f_dot_c_minus_u + 9.0 * cu * f_dot_c) * rho
+                    dst[cell * 19 + q] = streamed + omega * (eq - streamed) + force_term
+                }
+            }
+        }
+    }
+}
+
+export function sofia_lbm_f32_mass(f: ptr<f32>, cells: i32) -> f32 {
+    let mut total: f32 = 0.0
     for i in 0 to cells * 19 {
         total = total + f[i]
     }

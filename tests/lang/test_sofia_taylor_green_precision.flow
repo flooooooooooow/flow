@@ -1,0 +1,179 @@
+# Exact 2D periodic Taylor-Green viscosity check for the f32 and f64 APIs.
+import "stdlib/science/sofia_lattice_boltzmann.flow"
+
+extern {
+    function sin(x: f64) -> f64
+    function cos(x: f64) -> f64
+    function log(x: f64) -> f64
+    function sinf(x: f32) -> f32
+    function cosf(x: f32) -> f32
+    function logf(x: f32) -> f32
+}
+
+function abs64(value: f64) -> f64 {
+    if value < 0.0 { return 0.0 - value }
+    return value
+}
+
+function abs32(value: f32) -> f32 {
+    if value < 0.0 { return 0.0 - value }
+    return value
+}
+
+function tg_amplitude64(f: ptr<f64>, nx: i32, ny: i32, nz: i32) -> f64 {
+    let kx: f64 = 2.0 * (3.14159265358979323846) / (nx as f64)
+    let ky: f64 = 2.0 * (3.14159265358979323846) / (ny as f64)
+    let mut numerator: f64 = 0.0
+    let mut denominator: f64 = 0.0
+    for z in 0 to nz {
+        for y in 0 to ny {
+            for x in 0 to nx {
+                let cell: i32 = sofia_lbm_index(x, y, z, nx, ny)
+                let mut rho: f64 = 0.0
+                let mut jx: f64 = 0.0
+                let mut jy: f64 = 0.0
+                for q in 0 to 19 {
+                    let fq: f64 = f[cell * 19 + q]
+                    rho = rho + fq
+                    jx = jx + fq * (sofia_lbm_cx(q) as f64)
+                    jy = jy + fq * (sofia_lbm_cy(q) as f64)
+                }
+                let ux: f64 = jx / rho
+                let uy: f64 = jy / rho
+                let xx: f64 = (x as f64) + 0.5
+                let yy: f64 = (y as f64) + 0.5
+                let bx: f64 = cos(kx * xx) * sin(ky * yy)
+                let by: f64 = 0.0 - sin(kx * xx) * cos(ky * yy)
+                numerator = numerator + ux * bx + uy * by
+                denominator = denominator + bx * bx + by * by
+            }
+        }
+    }
+    return numerator / denominator
+}
+
+function tg_amplitude32(f: ptr<f32>, nx: i32, ny: i32, nz: i32) -> f32 {
+    let kx: f32 = 2.0 * 3.1415927 / (nx as f32)
+    let ky: f32 = 2.0 * 3.1415927 / (ny as f32)
+    let mut numerator: f32 = 0.0
+    let mut denominator: f32 = 0.0
+    for z in 0 to nz {
+        for y in 0 to ny {
+            for x in 0 to nx {
+                let cell: i32 = sofia_lbm_index(x, y, z, nx, ny)
+                let mut rho: f32 = 0.0
+                let mut jx: f32 = 0.0
+                let mut jy: f32 = 0.0
+                for q in 0 to 19 {
+                    let fq: f32 = f[cell * 19 + q]
+                    rho = rho + fq
+                    jx = jx + fq * (sofia_lbm_cx(q) as f32)
+                    jy = jy + fq * (sofia_lbm_cy(q) as f32)
+                }
+                let ux: f32 = jx / rho
+                let uy: f32 = jy / rho
+                let xx: f32 = (x as f32) + 0.5
+                let yy: f32 = (y as f32) + 0.5
+                let bx: f32 = cosf(kx * xx) * sinf(ky * yy)
+                let by: f32 = 0.0 - sinf(kx * xx) * cosf(ky * yy)
+                numerator = numerator + ux * bx + uy * by
+                denominator = denominator + bx * bx + by * by
+            }
+        }
+    }
+    return numerator / denominator
+}
+
+function run_f64() -> i32 {
+    let nx: i32 = 32
+    let ny: i32 = 32
+    let nz: i32 = 2
+    let cells: i32 = nx * ny * nz
+    let count: i32 = cells * 19
+    let f: array<f64, 38912> = [0.0, 0.0, 0.0, 0.0]
+    let next: array<f64, 38912> = [0.0, 0.0, 0.0, 0.0]
+    let rho0: f64 = 1.0
+    let u0: f64 = 0.01
+    let omega: f64 = 1.0
+    let nu: f64 = (1.0 / omega - 0.5) / 3.0
+    let kx: f64 = 2.0 * 3.14159265358979323846 / (nx as f64)
+    let ky: f64 = 2.0 * 3.14159265358979323846 / (ny as f64)
+    for z in 0 to nz {
+        for y in 0 to ny {
+            for x in 0 to nx {
+                let cell: i32 = sofia_lbm_index(x, y, z, nx, ny)
+                let xx: f64 = (x as f64) + 0.5
+                let yy: f64 = (y as f64) + 0.5
+                let ux: f64 = u0 * cos(kx * xx) * sin(ky * yy)
+                let uy: f64 = 0.0 - u0 * sin(kx * xx) * cos(ky * yy)
+                let pressure: f64 = rho0 / 3.0 - rho0 * u0 * u0 / 4.0
+                    * (cos(2.0 * kx * xx) + cos(2.0 * ky * yy))
+                let rho: f64 = pressure * 3.0
+                for q in 0 to 19 {
+                    f[cell * 19 + q] = sofia_lbm_equilibrium(q, rho, ux, uy, 0.0)
+                }
+            }
+        }
+    }
+    let initial: f64 = tg_amplitude64(f, nx, ny, nz)
+    let steps: i32 = 20
+    for t in 0 to steps {
+        sofia_lbm_d3q19_step(f, next, nx, ny, nz, omega)
+        for i in 0 to count { f[i] = next[i] }
+    }
+    let final: f64 = tg_amplitude64(f, nx, ny, nz)
+    let k2: f64 = kx * kx + ky * ky
+    let inferred: f64 = (0.0 - log(final / initial)) / (k2 * (steps as f64))
+    if abs64((inferred - nu) / nu) > 0.005 { return 1 }
+    return 0
+}
+
+function run_f32() -> i32 {
+    let nx: i32 = 32
+    let ny: i32 = 32
+    let nz: i32 = 2
+    let cells: i32 = nx * ny * nz
+    let count: i32 = cells * 19
+    let f: array<f32, 38912> = [0.0, 0.0, 0.0, 0.0]
+    let next: array<f32, 38912> = [0.0, 0.0, 0.0, 0.0]
+    let rho0: f32 = 1.0
+    let u0: f32 = 0.01
+    let omega: f32 = 1.0
+    let nu: f32 = (1.0 / omega - 0.5) / 3.0
+    let kx: f32 = 2.0 * 3.1415927 / (nx as f32)
+    let ky: f32 = 2.0 * 3.1415927 / (ny as f32)
+    for z in 0 to nz {
+        for y in 0 to ny {
+            for x in 0 to nx {
+                let cell: i32 = sofia_lbm_index(x, y, z, nx, ny)
+                let xx: f32 = (x as f32) + 0.5
+                let yy: f32 = (y as f32) + 0.5
+                let ux: f32 = u0 * cosf(kx * xx) * sinf(ky * yy)
+                let uy: f32 = 0.0 - u0 * sinf(kx * xx) * cosf(ky * yy)
+                let pressure: f32 = rho0 / 3.0 - rho0 * u0 * u0 / 4.0
+                    * (cosf(2.0 * kx * xx) + cosf(2.0 * ky * yy))
+                let rho: f32 = pressure * 3.0
+                for q in 0 to 19 {
+                    f[cell * 19 + q] = sofia_lbm_f32_equilibrium(q, rho, ux, uy, 0.0)
+                }
+            }
+        }
+    }
+    let initial: f32 = tg_amplitude32(f, nx, ny, nz)
+    let steps: i32 = 20
+    for t in 0 to steps {
+        sofia_lbm_f32_d3q19_step(f, next, nx, ny, nz, omega)
+        for i in 0 to count { f[i] = next[i] }
+    }
+    let final: f32 = tg_amplitude32(f, nx, ny, nz)
+    let k2: f32 = kx * kx + ky * ky
+    let inferred: f32 = (0.0 - logf(final / initial)) / (k2 * (steps as f32))
+    if abs32((inferred - nu) / nu) > 0.005 { return 2 }
+    return 0
+}
+
+function main() -> i32 {
+    let f64_result: i32 = run_f64()
+    if f64_result != 0 { return f64_result }
+    return run_f32()
+}

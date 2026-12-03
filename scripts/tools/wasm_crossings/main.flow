@@ -1070,8 +1070,8 @@ function write_index(out_dir: string) -> void {
 
 function fresh_opts() -> ptr<Opts> {
     let o: ptr<Opts> = malloc(128) as ptr<Opts>
-    o[0].program = null
-    o[0].out = null
+    o[0].program = null as string
+    o[0].out = null as string
     o[0].no_build = false
     o[0].workers = 8
     o[0].port = 9505
@@ -1079,7 +1079,7 @@ function fresh_opts() -> ptr<Opts> {
     o[0].preload = ft_list_new()
     o[0].export_name = "createFlowFs"
     o[0].count = 1048576
-    o[0].shader_name = null
+    o[0].shader_name = null as string
     o[0].size = "640x360"
     o[0].time = "0.0"
     return o
