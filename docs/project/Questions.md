@@ -11,6 +11,24 @@ Format:
 
 ## Open Questions
 
+### 2026-11-29: First Sofia typed lowering-plan contract
+
+**Context:** Issue #1650 has an experimental scalar expression DAG and a CPU
+interpreter in `sofia_ir.flow`. The next planned slice adds a typed lowering
+plan before any MLIR or GPU code generation. The DSL-versus-library API
+question is still open in this document, but its answer controls the scope of
+this implementation.
+
+**Decision:** Keep `sofia_ir` as an experimental library builder API. Add no
+parser syntax and do not stabilize its public names yet. The first plan records
+only the behavior the current interpreter supports: a uniform 1D grid, one
+cell-centered scalar field, explicit periodic or Dirichlet boundaries,
+second-order centered derivatives, one stencil layer, `f64`, and the CPU
+interpreter backend. The plan is descriptive and validates compatibility; it
+does not execute, interpolate fields, infer boundary conditions, or claim
+MLIR/GPU lowering. Reject every unsupported dimension, location, precision,
+stencil order, boundary, and backend explicitly.
+
 ### 2026-11-29: Discrete parameters in flow blocks (#1792)
 
 **Context:** [Issue #1792](https://github.com/flooooooooooow/flow/issues/1792)
@@ -98,7 +116,6 @@ and demonstrates the original endpoint invariants.
 Parameter storage preserves declared width and signedness through generated structs, defaults, overrides and C/MLIR lowering. Ordinary Flow type checking applies to initialization and named-stage overrides. The parameter value remains stable through one synchronous step, including every Euler or RK4 stage evaluation. Callers may change it between steps. This decision adds no solver transition, interpolation, concurrent-mutation guarantee or hybrid-state semantics.
 
 Implement the integer parameter slice in a separate PR with the positive and negative fixtures, analytical cases and C/MLIR checks listed above. Keep enum support as a separate decision after typed enum initialization and matching are verified in both backends.
-
 
 ### 2026-11-29: Sofia domain geometry and grid-field layout
 
