@@ -3534,10 +3534,10 @@ function sem_check_lambda(c: ptr<Sem>, e: i32) -> i32 {
     sem_push_scope(c)
     let mark: i32 = sem_sv_len(c.ls_name)
     c.current_function_name = cname
-    c.current_rt_safe_fn = null
+    c.current_rt_safe_fn = null as string
     c.rt_safe_from_domain = false
     let prev_rt_trait: string = c.current_rt_trait
-    c.current_rt_trait = null
+    c.current_rt_trait = null as string
     let f: i32 = sem_ty_mk(c.t, TK_FUNCTION)
     let mut p: i32 = sem_na(c, e)
     while p != AST_NONE {
@@ -4147,6 +4147,28 @@ function sem_check_assignment(c: ptr<Sem>, s: i32) -> i32 {
         let et: i32 = sem_check_expression(c, value)
         let tt: i32 = sem_infer_type_quiet(c, lhs)
         if tt >= 0 {
+            if et >= 0 and sem_tkind(c, et) != TK_UNKNOWN and
+                sem_tkind(c, tt) != TK_UNKNOWN and sem_tkind(c, tt) != TK_VOID and
+                sem_can_coerce(c, et, tt) == false {
+                let mut target: string = sem_nname(c, lhs)
+                let mut target_label: string = "target"
+                if sem_nk(c, lhs) == AST_FIELD_ACCESS {
+                    target_label = "field"
+                } elif sem_nk(c, lhs) == AST_INDEX {
+                    target = sem_borrow_root_name(c, lhs)
+                    if target as ptr<u8> == null {
+                        target = "indexed value"
+                    }
+                    target_label = "index target"
+                } elif sem_is_unary_op(c, lhs, TOK_STAR) {
+                    target = sem_borrow_root_name(c, lhs)
+                    if target as ptr<u8> == null {
+                        target = "pointer"
+                    }
+                    target_label = "dereferenced value"
+                }
+                sem_err(c, "Cannot assign " + sem_tstr(c, et) + " to " + target_label + " '" + target + "' of type " + sem_tstr(c, tt) + sem_location_suffix(c, s))
+            }
             let base: string = sem_borrow_root_name(c, lhs)
             let mut reported: bool = false
             if base as ptr<u8> != null and sem_sm_has(c.static_names, base) {
@@ -5013,7 +5035,7 @@ function sem_check_function(c: ptr<Sem>, fi: i32) {
     let actual: string = sem_sv_get(c.fi_mangled, fi)
     let prev_rt_trait: string = c.current_rt_trait
     let trait_contract: string = sem_impl_rt_contract(c, fi)
-    c.current_rt_trait = null
+    c.current_rt_trait = null as string
     if sem_fi_has_attr(c, fi, "rt_safe") {
         c.current_rt_safe_fn = actual
         c.rt_safe_from_domain = false
@@ -5025,13 +5047,13 @@ function sem_check_function(c: ptr<Sem>, fi: i32) {
         c.current_rt_safe_fn = actual
         c.rt_safe_from_domain = true
     } else {
-        c.current_rt_safe_fn = null
+        c.current_rt_safe_fn = null as string
         c.rt_safe_from_domain = false
     }
     if sem_fi_has_attr(c, fi, "safe") {
         c.current_safe_fn = actual
     } else {
-        c.current_safe_fn = null
+        c.current_safe_fn = null as string
     }
     c.current_function_name = actual
     let row: ptr<SemStrVec> = sem_sv_new()

@@ -92,7 +92,7 @@ function envelope(stdout: string, stderr: string, code: i32) -> ptr<Envelope> {
     e.transpile = "0"
     e.compile = "0"
     e.run = "0"
-    e.error = null
+    e.error = null as string
     return e
 }
 

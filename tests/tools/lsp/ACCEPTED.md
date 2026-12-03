@@ -134,6 +134,8 @@ lines. The files that are already laid out (ids 5, 6, 8) get no edit.
 A module added to `lib/stdlib` after the Python recording adds completion
 items that the recording lacks, such as the GPU modules for #811, #812 and
 #814.
+The f32 D3Q19 entry points in `lib/stdlib/science/sofia_lattice_boltzmann.flow`
+also add six public completion items in `completion` id 9.
 
 The Sofia plan module adds `sofia_ir_lowering_plan_1d` to completion id 9.
 The transcript records the catalog item and makes no execution-support claim.

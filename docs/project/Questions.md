@@ -136,6 +136,24 @@ overflow signed i32 return `-1` from expected-length helpers and `false` from
 validators. Variable spacing, geographic transforms, multi-block grids and
 mesh domains remain separate extensions.
 
+### 2026-11-29: Sofia shallow-water boundary input contract
+
+**Context:** Issue #1651 needs explicit river inlet and outlet behavior. The
+existing bed-aware shallow-water step uses reflective side walls on every
+edge. The published Waal case does not provide its complete boundary series,
+so the solver primitive can be added before its real input data is available.
+
+**Decision:** Keep `sofia_sw_step_with_bed` as the existing reflective-wall
+entry point. Add a separate boundary-aware entry point with west and east
+boundary descriptors. Each edge supports a reflective wall, a transmissive
+zero-gradient state copied from the adjacent cell, or caller-supplied ghost
+states and bed elevations, one per boundary cell. Prescribed ghost states
+pass through the same hydrostatic reconstruction and Rusanov flux as interior
+faces. South and north remain reflective walls in this slice. The API accepts
+conserved states directly. It does not infer stage, convert total discharge
+to a profile, interpolate data, or claim Waal benchmark parity. Callers own
+the boundary buffers and provide them at the grid's boundary-cell count.
+
 ### 2026-11-29: Sofia D3Q19 precision API (#1652)
 
 **Context:** The Amsterdam issue requires deterministic f32 and f64 solver
@@ -406,6 +424,30 @@ exists.
 ---
 
 ## Resolved Questions (Archive)
+
+### 2026-11-30: Contracts for compiler research experiments (#1668)
+
+**Context:** The research initiative needs explicit legality, effects,
+numerical, evidence, timing, resource, target, and report contracts before
+adding more optimizer experiments. The first work remains opt-in and does not
+change Flow semantics or production compiler defaults. See the
+[representation-aware design](../design/representation-aware.md#initial-experiment-contracts-1668).
+
+**Answer:** Use typed, interoperable projections with source identity and
+provenance. Start optimizer experiments on restricted typed FIR-G. Default to
+bit-exact observable behavior. Preserve effect order and treat incomplete
+effect summaries as unknown barriers. Require a named numerical model and
+error bounds for floating-point transformations. Keep proofs, empirical
+tests, cost estimates, measurements, and WCET claims as separate evidence
+types. Bound search and use deterministic source fallback. Keep report schema
+1 experimental until a separate public API review. Start equality saturation
+on pure FIR-G and ISA generation on a small virtual target. Treat external
+proposals as untrusted input and validate them before selection or execution.
+
+Production guarantees require implementation review by a human CODEOWNER and
+independent evidence for the stated domain and assumptions.
+
+**Resolved:** 2026-11-30, by project direction.
 
 ### 2026-11-29: Sofia solver IR: library builder API, no parser syntax (#1650)
 
