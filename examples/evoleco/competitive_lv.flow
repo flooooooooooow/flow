@@ -55,24 +55,54 @@ const KEY_1: i32 = 18
 const KEY_2: i32 = 19
 const KEY_3: i32 = 20
 
-function preset_a12(p: i32) -> f64 {
+enum CompetitiveLVPreset {
+    Coexist,
+    ExcludeX,
+    ExcludeY
+}
+
+function preset_a12(p: CompetitiveLVPreset) -> f64 {
     # a12 large: X feels strong competition from Y => X excluded.
-    if p == 1 { return 1.4 }
-    if p == 2 { return 0.5 }
+    match p.tag {
+        CompetitiveLVPreset_Coexist => { return 0.5 }
+        CompetitiveLVPreset_ExcludeX => { return 1.4 }
+        CompetitiveLVPreset_ExcludeY => { return 0.5 }
+    }
     return 0.5
 }
 
-function preset_a21(p: i32) -> f64 {
+function preset_a21(p: CompetitiveLVPreset) -> f64 {
     # a21 large: Y feels strong competition from X => Y excluded.
-    if p == 1 { return 0.5 }
-    if p == 2 { return 1.4 }
+    match p.tag {
+        CompetitiveLVPreset_Coexist => { return 0.5 }
+        CompetitiveLVPreset_ExcludeX => { return 0.5 }
+        CompetitiveLVPreset_ExcludeY => { return 1.4 }
+    }
     return 0.5
 }
 
-function preset_name(p: i32) -> string {
-    if p == 1 { return "EXCLUDE X" }
-    if p == 2 { return "EXCLUDE Y" }
+function preset_name(p: CompetitiveLVPreset) -> string {
+    match p.tag {
+        CompetitiveLVPreset_Coexist => { return "COEXIST" }
+        CompetitiveLVPreset_ExcludeX => { return "EXCLUDE X" }
+        CompetitiveLVPreset_ExcludeY => { return "EXCLUDE Y" }
+    }
     return "COEXIST"
+}
+
+function preset_next(p: CompetitiveLVPreset) -> CompetitiveLVPreset {
+    match p.tag {
+        CompetitiveLVPreset_Coexist => {
+            return CompetitiveLVPreset { tag: CompetitiveLVPreset_ExcludeX }
+        }
+        CompetitiveLVPreset_ExcludeX => {
+            return CompetitiveLVPreset { tag: CompetitiveLVPreset_ExcludeY }
+        }
+        CompetitiveLVPreset_ExcludeY => {
+            return CompetitiveLVPreset { tag: CompetitiveLVPreset_Coexist }
+        }
+    }
+    return CompetitiveLVPreset { tag: CompetitiveLVPreset_Coexist }
 }
 
 let mut next_y: f64 = 0.0
@@ -228,7 +258,7 @@ function draw_scene(g: Gfx, fb: ptr<u8>, a12: f64, a21: f64) -> void {
     gfx_blit_rgb(g, 0, FIELD_Y, FB_W, FB_H, fb)
 }
 
-function draw_hud(g: Gfx, preset: i32, a12: f64, a21: f64, paused: bool) -> void {
+function draw_hud(g: Gfx, preset: CompetitiveLVPreset, a12: f64, a21: f64, paused: bool) -> void {
     let t1: i32 = gfx_draw_text(g, 8, 8, "COMPETITIVE LV", 2, 238, 234, 246)
     let t2: i32 = gfx_draw_text(g, 240, 12, preset_name(preset), 1, 255, 198, 96)
     let t3: i32 = gfx_draw_text(g, 8, 28, "X", 1, 150, 146, 168)
@@ -327,7 +357,9 @@ function main() -> i32 {
     println("    PASS: coexistence eq matched; competitive exclusion when a>1")
     println("")
 
-    let mut preset: i32 = 0
+    let mut preset: CompetitiveLVPreset = CompetitiveLVPreset {
+        tag: CompetitiveLVPreset_Coexist
+    }
     let mut a12: f64 = preset_a12(preset)
     let mut a21: f64 = preset_a21(preset)
     seed_live(20.0, 30.0)
@@ -342,12 +374,22 @@ function main() -> i32 {
     while frame < MAX_FRAMES {
         if !gfx_frame_pump(gfx) { break }
 
-        let mut want: i32 = -1
-        if gfx_key_down(gfx, KEY_1) { want = 0 }
-        if gfx_key_down(gfx, KEY_2) { want = 1 }
-        if gfx_key_down(gfx, KEY_3) { want = 2 }
-        if want >= 0 and want != preset {
-            preset = want
+        let mut requested: CompetitiveLVPreset = preset
+        let mut has_request: bool = false
+        if gfx_key_down(gfx, KEY_1) {
+            requested = CompetitiveLVPreset { tag: CompetitiveLVPreset_Coexist }
+            has_request = true
+        }
+        if gfx_key_down(gfx, KEY_2) {
+            requested = CompetitiveLVPreset { tag: CompetitiveLVPreset_ExcludeX }
+            has_request = true
+        }
+        if gfx_key_down(gfx, KEY_3) {
+            requested = CompetitiveLVPreset { tag: CompetitiveLVPreset_ExcludeY }
+            has_request = true
+        }
+        if has_request and requested.tag != preset.tag {
+            preset = requested
             a12 = preset_a12(preset)
             a21 = preset_a21(preset)
             seed_live(20.0, 30.0)
@@ -377,7 +419,7 @@ function main() -> i32 {
             }
             since_cycle = since_cycle + 1
             if since_cycle >= CYCLE_FRAMES {
-                preset = (preset + 1) % 3
+                preset = preset_next(preset)
                 a12 = preset_a12(preset)
                 a21 = preset_a21(preset)
                 seed_live(20.0, 30.0)

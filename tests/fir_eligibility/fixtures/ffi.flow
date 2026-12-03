@@ -1,0 +1,8 @@
+# Negative fixture: FFI/extern function.
+extern {
+    function abs(x: i32) -> i32
+}
+
+function wrap(x: i32) -> i32 {
+    return abs(x)
+}

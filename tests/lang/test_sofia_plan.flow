@@ -1,0 +1,108 @@
+# The typed plan describes the currently supported scalar interpreter path.
+import "stdlib/science/sofia_ir.flow"
+import "stdlib/science/sofia_plan.flow"
+
+function main() -> i32 {
+    let nodes: array<SofiaIrNode, 8> = [
+        SofiaIrNode {
+            kind: 0, a: -1, b: -1, value: 0.0,
+            length_dim: 0, time_dim: 0, quantity_dim: 0
+        }
+    ]
+    let mut program: SofiaIrProgram = sofia_ir_new(nodes, 8)
+    let field: i32 = sofia_ir_field(&program, 0, 0, 1)
+    let laplacian: i32 = sofia_ir_laplacian_x(&program, field)
+    let diffusivity: i32 = sofia_ir_constant(&program, 0.25, 2, -1, 0)
+    let rhs: i32 = sofia_ir_mul(&program, diffusivity, laplacian)
+    if sofia_ir_set_rhs(&program, rhs) != 0 { return 1 }
+
+    let plan: SofiaIrLoweringPlan = sofia_ir_lowering_plan_1d(
+        &program, 64, 0.125, SOFIA_BC_PERIODIC,
+        SOFIA_PLAN_CELL_CENTER, SOFIA_PLAN_SECOND_ORDER,
+        SOFIA_PLAN_F64, SOFIA_PLAN_CPU_INTERPRETER
+    )
+    if plan.status != SOFIA_PLAN_OK { return 2 }
+    if plan.dimensions != 1 or plan.cells_x != 64 or plan.spacing_x != 0.125 {
+        return 3
+    }
+    if plan.boundary != SOFIA_BC_PERIODIC
+        or plan.field_location != SOFIA_PLAN_CELL_CENTER
+        or plan.stencil_order != SOFIA_PLAN_SECOND_ORDER
+        or plan.ghost_layers != 1 { return 4 }
+    if plan.precision_bits != SOFIA_PLAN_F64
+        or plan.backend != SOFIA_PLAN_CPU_INTERPRETER
+        or plan.field_node != field { return 5 }
+    if plan.length_dim != 0 or plan.time_dim != 0 or plan.quantity_dim != 1 {
+        return 6
+    }
+    let dirichlet: SofiaIrLoweringPlan = sofia_ir_lowering_plan_1d(
+        &program, 64, 0.125, SOFIA_BC_DIRICHLET,
+        SOFIA_PLAN_CELL_CENTER, SOFIA_PLAN_SECOND_ORDER,
+        SOFIA_PLAN_F64, SOFIA_PLAN_CPU_INTERPRETER
+    )
+    if dirichlet.status != SOFIA_PLAN_OK
+        or dirichlet.boundary != SOFIA_BC_DIRICHLET { return 16 }
+
+    if sofia_ir_lowering_plan_1d(&program, 2, 1.0,
+        SOFIA_BC_PERIODIC, SOFIA_PLAN_CELL_CENTER,
+        SOFIA_PLAN_SECOND_ORDER, SOFIA_PLAN_F64,
+        SOFIA_PLAN_CPU_INTERPRETER).status != SOFIA_PLAN_INVALID_GRID {
+        return 7
+    }
+    let zero: f64 = 0.0
+    let nan: f64 = zero / zero
+    if sofia_ir_lowering_plan_1d(&program, 64, nan,
+        SOFIA_BC_PERIODIC, SOFIA_PLAN_CELL_CENTER,
+        SOFIA_PLAN_SECOND_ORDER, SOFIA_PLAN_F64,
+        SOFIA_PLAN_CPU_INTERPRETER).status != SOFIA_PLAN_INVALID_GRID {
+        return 8
+    }
+    let infinity: f64 = 1e308 * 1e308
+    if sofia_ir_lowering_plan_1d(&program, 64, infinity,
+        SOFIA_BC_PERIODIC, SOFIA_PLAN_CELL_CENTER,
+        SOFIA_PLAN_SECOND_ORDER, SOFIA_PLAN_F64,
+        SOFIA_PLAN_CPU_INTERPRETER).status != SOFIA_PLAN_INVALID_GRID {
+        return 17
+    }
+    if sofia_ir_lowering_plan_1d(&program, 64, 1e308,
+        SOFIA_BC_PERIODIC, SOFIA_PLAN_CELL_CENTER,
+        SOFIA_PLAN_SECOND_ORDER, SOFIA_PLAN_F64,
+        SOFIA_PLAN_CPU_INTERPRETER).status != SOFIA_PLAN_INVALID_GRID {
+        return 18
+    }
+    if sofia_ir_lowering_plan_1d(&program, 64, 1.0,
+        99, SOFIA_PLAN_CELL_CENTER, SOFIA_PLAN_SECOND_ORDER,
+        SOFIA_PLAN_F64, SOFIA_PLAN_CPU_INTERPRETER).status
+    != SOFIA_PLAN_UNSUPPORTED_BOUNDARY { return 9 }
+    if sofia_ir_lowering_plan_1d(&program, 64, 1.0,
+        SOFIA_BC_PERIODIC, SOFIA_PLAN_FACE_X,
+        SOFIA_PLAN_SECOND_ORDER, SOFIA_PLAN_F64,
+        SOFIA_PLAN_CPU_INTERPRETER).status
+    != SOFIA_PLAN_UNSUPPORTED_LOCATION { return 10 }
+    if sofia_ir_lowering_plan_1d(&program, 64, 1.0,
+        SOFIA_BC_PERIODIC, SOFIA_PLAN_CELL_CENTER,
+        4, SOFIA_PLAN_F64, SOFIA_PLAN_CPU_INTERPRETER).status
+    != SOFIA_PLAN_UNSUPPORTED_ORDER { return 11 }
+    if sofia_ir_lowering_plan_1d(&program, 64, 1.0,
+        SOFIA_BC_PERIODIC, SOFIA_PLAN_CELL_CENTER,
+        SOFIA_PLAN_SECOND_ORDER, 32,
+        SOFIA_PLAN_CPU_INTERPRETER).status
+    != SOFIA_PLAN_UNSUPPORTED_PRECISION { return 12 }
+    if sofia_ir_lowering_plan_1d(&program, 64, 1.0,
+        SOFIA_BC_PERIODIC, SOFIA_PLAN_CELL_CENTER,
+        SOFIA_PLAN_SECOND_ORDER, SOFIA_PLAN_F64, 2).status
+    != SOFIA_PLAN_UNSUPPORTED_BACKEND { return 13 }
+
+    let mut invalid: SofiaIrProgram = sofia_ir_new(nodes, 8)
+    if sofia_ir_lowering_plan_1d(&invalid, 64, 1.0,
+        SOFIA_BC_PERIODIC, SOFIA_PLAN_CELL_CENTER,
+        SOFIA_PLAN_SECOND_ORDER, SOFIA_PLAN_F64,
+        SOFIA_PLAN_CPU_INTERPRETER).status
+    != SOFIA_PLAN_INVALID_IR { return 14 }
+    if sofia_ir_lowering_plan_1d(null, 64, 1.0,
+        SOFIA_BC_PERIODIC, SOFIA_PLAN_CELL_CENTER,
+        SOFIA_PLAN_SECOND_ORDER, SOFIA_PLAN_F64,
+        SOFIA_PLAN_CPU_INTERPRETER).status
+    != SOFIA_PLAN_INVALID_IR { return 15 }
+    return 0
+}
