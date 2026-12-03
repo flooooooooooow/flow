@@ -962,34 +962,7 @@ export function record_gfx_program(args: ptr<ProcStrs>) -> i32 {
         cli_exit(1)
     }
     success("FLOW → C: " + path_basename(c_file))
-    let rec_logic_c: string = build_dir + "/runtime_flow/gfx_record.c"
-    mkdir_p_or_exit(build_dir + "/runtime_flow")
-    sink_push(SINK_NULL, SINK_NULL)
-    let rrc: i32 = flowc_emit_runtime_module(root() + "/lib/runtime/gfx_record.flow", rec_logic_c)
-    let _s: string = sink_pop()
-    if rrc != 0 {
-        error("Flow runtime module failed: gfx_record.flow")
-        cli_exit(1)
-    }
-    success("FLOW → C: runtime_flow/gfx_record.c")
-    concurrency_flags()
-    let rtf: ptr<ProcStrs> = runtime_flow_sources()
-    let a: ptr<ProcStrs> = sl_of3("clang", "-O2", "-fno-omit-frame-pointer")
-    sl_push(a, "-Wno-error=implicit-function-declaration")
-    sl_extend(a, conc_cflags())
-    sl_push2(a, c_file, rec_logic_c)
-    sl_push(a, root() + "/runtime/gfx_record.c")
-    sl_extend(a, conc_sources())
-    sl_extend(a, rtf)
-    sl_extend(a, conc_ldflags())
-    if s_eq(uname_s(), "Darwin") {
-        sl_push2(a, "-framework", "CoreFoundation")
-        # The runtime archive carries the resident GPU host (stdlib/gpu_live.flow).
-        sl_extend(a, s_words("-framework Metal -framework Foundation -framework QuartzCore"))
-    }
-    sl_push2(a, "-o", exe_file)
-    sl_push(a, "-lm")
-    if run_argv(a) != 0 {
+    if link_gfx_record_program(c_file, exe_file, program) != 0 {
         error("Recorder build failed")
         cli_exit(1)
     }

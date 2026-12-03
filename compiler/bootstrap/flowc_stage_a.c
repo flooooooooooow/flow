@@ -15348,402 +15348,6 @@ int32_t mlg_vllarr(Mlg* m, int32_t v) {
 }
 
 
-int32_t mlg_cast_scalar_starts_i(int32_t t);
-int32_t mlg_cast_scalar_float(int32_t t);
-int32_t mlg_cast_scalar_width(int32_t t);
-void mlg_cast_scalar_type(Mlg* m, int32_t t);
-int32_t mlg_cast_scalar(Mlg* m, int32_t v, int32_t from, int32_t dst);
-int32_t mlg_cast_scalar_starts_i(int32_t t) {
-  if (t >= MT_I1 && t <= MT_I64 || t == MT_I128 || t == MT_INDEX) {
-  return 1;
-}
-  return 0;
-}
-
-int32_t mlg_cast_scalar_float(int32_t t) {
-  if (t == MT_F32 || t == MT_F64) {
-  return 1;
-}
-  return 0;
-}
-
-int32_t mlg_cast_scalar_width(int32_t t) {
-  if (t == MT_I1) {
-  return 1;
-}
-  if (t == MT_I8) {
-  return 8;
-}
-  if (t == MT_I16) {
-  return 16;
-}
-  if (t == MT_I32) {
-  return 32;
-}
-  if (t == MT_I64) {
-  return 64;
-}
-  if (t == MT_I128) {
-  return 128;
-}
-  if (t == MT_F32) {
-  return 32;
-}
-  if (t == MT_F64) {
-  return 64;
-}
-  return 0;
-}
-
-void mlg_cast_scalar_type(Mlg* m, int32_t t) {
-  if (t == MT_I1) {
-  mlg_s(m, "i1");
-  return;
-}
-  if (t == MT_I8) {
-  mlg_s(m, "i8");
-  return;
-}
-  if (t == MT_I16) {
-  mlg_s(m, "i16");
-  return;
-}
-  if (t == MT_I32) {
-  mlg_s(m, "i32");
-  return;
-}
-  if (t == MT_I64) {
-  mlg_s(m, "i64");
-  return;
-}
-  if (t == MT_I128) {
-  mlg_s(m, "i128");
-  return;
-}
-  if (t == MT_F32) {
-  mlg_s(m, "f32");
-  return;
-}
-  if (t == MT_F64) {
-  mlg_s(m, "f64");
-  return;
-}
-  if (t == MT_INDEX) {
-  mlg_s(m, "index");
-  return;
-}
-  if (t == MT_PTR) {
-  mlg_s(m, "!llvm.ptr");
-  return;
-}
-}
-
-int32_t mlg_cast_scalar(Mlg* m, int32_t v, int32_t from, int32_t dst) {
-  const char* op = "";
-  if (from == MT_INDEX && mlg_cast_scalar_starts_i(dst) == 1) {
-  op = "arith.index_cast";
-} else {
-  if (dst == MT_INDEX && mlg_cast_scalar_starts_i(from) == 1) {
-  op = "arith.index_cast";
-} else {
-  if (mlg_cast_scalar_starts_i(from) == 1 && mlg_cast_scalar_starts_i(dst) == 1) {
-  if (mlg_cast_scalar_width(from) < mlg_cast_scalar_width(dst)) {
-  if (mlg_vuns(m, v) == 1 || from == MT_I1) {
-  op = "arith.extui";
-} else {
-  op = "arith.extsi";
-}
-} else {
-  op = "arith.trunci";
-}
-} else {
-  if (mlg_cast_scalar_float(from) == 1 && mlg_cast_scalar_float(dst) == 1) {
-  if (from == MT_F32) {
-  op = "arith.extf";
-} else {
-  op = "arith.truncf";
-}
-} else {
-  if (mlg_cast_scalar_starts_i(from) == 1 && mlg_cast_scalar_float(dst) == 1) {
-  if (mlg_vuns(m, v) == 1 || from == MT_I1) {
-  op = "arith.uitofp";
-} else {
-  op = "arith.sitofp";
-}
-} else {
-  if (mlg_cast_scalar_float(from) == 1 && mlg_cast_scalar_starts_i(dst) == 1) {
-  op = "arith.fptosi";
-} else {
-  if (from == MT_PTR && mlg_cast_scalar_starts_i(dst) == 1) {
-  op = "llvm.ptrtoint";
-} else {
-  if (dst == MT_PTR && mlg_cast_scalar_starts_i(from) == 1) {
-  op = "llvm.inttoptr";
-}
-}
-}
-}
-}
-}
-}
-}
-  uint8_t* p = (uint8_t*)(op);
-  if (p[0] == 0) {
-  return V_NONE;
-}
-  int32_t c = mlg_new_val(m, dst);
-  mlg_line(m);
-  mlg_v(m, c);
-  mlg_s(m, " = ");
-  mlg_s(m, op);
-  mlg_s(m, " ");
-  mlg_v(m, v);
-  mlg_s(m, " : ");
-  mlg_cast_scalar_type(m, from);
-  mlg_s(m, " to ");
-  mlg_cast_scalar_type(m, dst);
-  mlg_nl(m);
-  return c;
-}
-
-
-void mlg_complex_scalar_type(Mlg* m, int32_t t);
-int32_t mlg_complex_cast(Mlg* m, int32_t v, int32_t from, int32_t dst);
-void mlg_complex_struct_type(Mlg* m, int32_t wide);
-int32_t mlg_complex_zero(Mlg* m, int32_t t);
-int32_t mlg_complex_make(Mlg* m, int32_t re, int32_t im, int32_t t, int32_t wide);
-int32_t mlg_complex_part(Mlg* m, int32_t v, int32_t t, int32_t idx, int32_t wide);
-int32_t mlg_complex_op(Mlg* m, const char* op, int32_t a, int32_t b, int32_t t);
-int32_t mlg_complex_binop(Mlg* m, int32_t op, int32_t a, int32_t b, int32_t c, int32_t d, int32_t t, int32_t wide, int32_t at);
-int32_t mlg_complex_builtin_value(Mlg* m, int32_t c, int32_t re, int32_t im, int32_t t, int32_t wide, int32_t elem);
-void mlg_complex_scalar_type(Mlg* m, int32_t t) {
-  if (t == MT_I1) {
-  mlg_s(m, "i1");
-} else {
-  if (t == MT_F64) {
-  mlg_s(m, "f64");
-} else {
-  mlg_s(m, "f32");
-}
-}
-}
-
-int32_t mlg_complex_cast(Mlg* m, int32_t v, int32_t from, int32_t dst) {
-  if (from == dst) {
-  return v;
-}
-  return mlg_cast_scalar(m, v, from, dst);
-}
-
-void mlg_complex_struct_type(Mlg* m, int32_t wide) {
-  mlg_s(m, "!llvm.struct<(");
-  mlg_complex_scalar_type(m, ((wide == 1) ? (MT_F64) : (MT_F32)));
-  mlg_s(m, ", ");
-  mlg_complex_scalar_type(m, ((wide == 1) ? (MT_F64) : (MT_F32)));
-  mlg_s(m, ")>");
-}
-
-int32_t mlg_complex_zero(Mlg* m, int32_t t) {
-  int32_t z = mlg_new_val(m, t);
-  mlg_line(m);
-  mlg_v(m, z);
-  mlg_s(m, " = arith.constant 0.0 : ");
-  mlg_complex_scalar_type(m, t);
-  mlg_nl(m);
-  return z;
-}
-
-int32_t mlg_complex_make(Mlg* m, int32_t re, int32_t im, int32_t t, int32_t wide) {
-  int32_t u = mlg_new_val(m, t);
-  mlg_line(m);
-  mlg_v(m, u);
-  mlg_s(m, " = llvm.mlir.undef : ");
-  mlg_complex_struct_type(m, wide);
-  mlg_nl(m);
-  int32_t a = mlg_new_val(m, t);
-  mlg_line(m);
-  mlg_v(m, a);
-  mlg_s(m, " = llvm.insertvalue ");
-  mlg_v(m, re);
-  mlg_s(m, ", ");
-  mlg_v(m, u);
-  mlg_s(m, "[0] : ");
-  mlg_complex_struct_type(m, wide);
-  mlg_nl(m);
-  int32_t b = mlg_new_val(m, t);
-  mlg_line(m);
-  mlg_v(m, b);
-  mlg_s(m, " = llvm.insertvalue ");
-  mlg_v(m, im);
-  mlg_s(m, ", ");
-  mlg_v(m, a);
-  mlg_s(m, "[1] : ");
-  mlg_complex_struct_type(m, wide);
-  mlg_nl(m);
-  return b;
-}
-
-int32_t mlg_complex_part(Mlg* m, int32_t v, int32_t t, int32_t idx, int32_t wide) {
-  int32_t elem = ((wide == 1) ? (MT_F64) : (MT_F32));
-  int32_t r = mlg_new_val(m, elem);
-  mlg_line(m);
-  mlg_v(m, r);
-  mlg_s(m, " = llvm.extractvalue ");
-  mlg_v(m, v);
-  mlg_s(m, "[");
-  mlg_i(m, idx);
-  mlg_s(m, "] : ");
-  mlg_complex_struct_type(m, wide);
-  mlg_nl(m);
-  return r;
-}
-
-int32_t mlg_complex_op(Mlg* m, const char* op, int32_t a, int32_t b, int32_t t) {
-  int32_t r = mlg_new_val(m, t);
-  mlg_line(m);
-  mlg_v(m, r);
-  mlg_s(m, " = ");
-  mlg_s(m, op);
-  mlg_s(m, " ");
-  mlg_v(m, a);
-  if (b != V_NONE) {
-  mlg_s(m, ", ");
-  mlg_v(m, b);
-}
-  mlg_s(m, " : ");
-  mlg_complex_scalar_type(m, t);
-  mlg_nl(m);
-  return r;
-}
-
-int32_t mlg_complex_binop(Mlg* m, int32_t op, int32_t a, int32_t b, int32_t c, int32_t d, int32_t t, int32_t wide, int32_t at) {
-  int32_t elem = ((wide == 1) ? (MT_F64) : (MT_F32));
-  if (op == TOK_EQEQ || op == TOK_NE) {
-  int32_t zb = b;
-  int32_t zd = d;
-  if (zb == V_NONE || zd == V_NONE) {
-  int32_t z0 = mlg_complex_zero(m, elem);
-  if (zb == V_NONE) {
-  zb = z0;
-}
-  if (zd == V_NONE) {
-  zd = z0;
-}
-}
-  const char* pred = ((op == TOK_EQEQ) ? ("arith.cmpf oeq,") : ("arith.cmpf une,"));
-  int32_t e0 = mlg_new_val(m, MT_I1);
-  mlg_line(m);
-  mlg_v(m, e0);
-  mlg_s(m, " = ");
-  mlg_s(m, pred);
-  mlg_s(m, " ");
-  mlg_v(m, a);
-  mlg_s(m, ", ");
-  mlg_v(m, c);
-  mlg_s(m, " : ");
-  mlg_complex_scalar_type(m, elem);
-  mlg_nl(m);
-  int32_t e1 = mlg_new_val(m, MT_I1);
-  mlg_line(m);
-  mlg_v(m, e1);
-  mlg_s(m, " = ");
-  mlg_s(m, pred);
-  mlg_s(m, " ");
-  mlg_v(m, zb);
-  mlg_s(m, ", ");
-  mlg_v(m, zd);
-  mlg_s(m, " : ");
-  mlg_complex_scalar_type(m, elem);
-  mlg_nl(m);
-  return mlg_complex_op(m, ((op == TOK_EQEQ) ? ("arith.andi") : ("arith.ori")), e0, e1, MT_I1);
-}
-  if (op == TOK_PLUS || op == TOK_MINUS) {
-  const char* fop = ((op == TOK_PLUS) ? ("arith.addf") : ("arith.subf"));
-  int32_t re = mlg_complex_op(m, fop, a, c, elem);
-  int32_t imag = ((b != V_NONE && d != V_NONE) ? (mlg_complex_op(m, fop, b, d, elem)) : (((b != V_NONE) ? (b) : (((op == TOK_PLUS) ? (d) : (mlg_complex_op(m, "arith.negf", d, V_NONE, elem)))))));
-  return mlg_complex_make(m, re, imag, t, wide);
-}
-  if (op == TOK_STAR) {
-  int32_t re = V_NONE;
-  int32_t im = V_NONE;
-  if (b == V_NONE) {
-  re = mlg_complex_op(m, "arith.mulf", a, c, elem);
-  im = mlg_complex_op(m, "arith.mulf", a, d, elem);
-  return mlg_complex_make(m, re, im, t, wide);
-}
-  if (d == V_NONE) {
-  re = mlg_complex_op(m, "arith.mulf", a, c, elem);
-  im = mlg_complex_op(m, "arith.mulf", b, c, elem);
-  return mlg_complex_make(m, re, im, t, wide);
-}
-  int32_t ac = mlg_complex_op(m, "arith.mulf", a, c, elem);
-  int32_t bd = mlg_complex_op(m, "arith.mulf", b, d, elem);
-  int32_t ad = mlg_complex_op(m, "arith.mulf", a, d, elem);
-  int32_t bc = mlg_complex_op(m, "arith.mulf", b, c, elem);
-  re = mlg_complex_op(m, "arith.subf", ac, bd, elem);
-  im = mlg_complex_op(m, "arith.addf", ad, bc, elem);
-  return mlg_complex_make(m, re, im, t, wide);
-}
-  if (op == TOK_SLASH) {
-  if (d == V_NONE) {
-  int32_t re = mlg_complex_op(m, "arith.divf", a, c, elem);
-  int32_t im = mlg_complex_op(m, "arith.divf", b, c, elem);
-  return mlg_complex_make(m, re, im, t, wide);
-}
-  int32_t imag_b = b;
-  if (imag_b == V_NONE) {
-  imag_b = mlg_complex_zero(m, elem);
-}
-  int32_t cc = mlg_complex_op(m, "arith.mulf", c, c, elem);
-  int32_t dd = mlg_complex_op(m, "arith.mulf", d, d, elem);
-  int32_t den = mlg_complex_op(m, "arith.addf", cc, dd, elem);
-  int32_t ac = mlg_complex_op(m, "arith.mulf", a, c, elem);
-  int32_t bd = mlg_complex_op(m, "arith.mulf", imag_b, d, elem);
-  int32_t bc = mlg_complex_op(m, "arith.mulf", imag_b, c, elem);
-  int32_t ad = mlg_complex_op(m, "arith.mulf", a, d, elem);
-  int32_t rn = mlg_complex_op(m, "arith.addf", ac, bd, elem);
-  int32_t inn = mlg_complex_op(m, "arith.subf", bc, ad, elem);
-  int32_t re = mlg_complex_op(m, "arith.divf", rn, den, elem);
-  int32_t im = mlg_complex_op(m, "arith.divf", inn, den, elem);
-  return mlg_complex_make(m, re, im, t, wide);
-}
-  mlg_refuse(m, at, "operator on a complex value");
-  return V_NONE;
-}
-
-int32_t mlg_complex_builtin_value(Mlg* m, int32_t c, int32_t re, int32_t im, int32_t t, int32_t wide, int32_t elem) {
-  if (c == 3 || c == 8) {
-  return mlg_complex_cast(m, re, elem, ((c == 3) ? (MT_F64) : (MT_F32)));
-}
-  if (c == 4 || c == 9) {
-  return mlg_complex_cast(m, im, elem, ((c == 4) ? (MT_F64) : (MT_F32)));
-}
-  if (c == 5 || c == 10) {
-  int32_t rd = mlg_complex_cast(m, re, elem, MT_F64);
-  int32_t id = mlg_complex_cast(m, im, elem, MT_F64);
-  int32_t r2 = mlg_complex_op(m, "arith.mulf", rd, rd, MT_F64);
-  int32_t i2 = mlg_complex_op(m, "arith.mulf", id, id, MT_F64);
-  int32_t sum = mlg_complex_op(m, "arith.addf", r2, i2, MT_F64);
-  int32_t root = mlg_complex_op(m, "math.sqrt", sum, V_NONE, MT_F64);
-  int32_t result_type = ((c == 5) ? (elem) : (MT_F32));
-  return mlg_complex_cast(m, root, MT_F64, result_type);
-}
-  if (c == 6) {
-  int32_t neg_im = mlg_complex_op(m, "arith.negf", im, V_NONE, elem);
-  return mlg_complex_make(m, re, neg_im, t, wide);
-}
-  if (c == 7) {
-  int32_t ex = mlg_complex_op(m, "math.exp", re, V_NONE, elem);
-  int32_t cy = mlg_complex_op(m, "math.cos", im, V_NONE, elem);
-  int32_t sy = mlg_complex_op(m, "math.sin", im, V_NONE, elem);
-  int32_t er = mlg_complex_op(m, "arith.mulf", ex, cy, elem);
-  int32_t ei = mlg_complex_op(m, "arith.mulf", ex, sy, elem);
-  return mlg_complex_make(m, er, ei, t, wide);
-}
-  return V_NONE;
-}
-
-
 int32_t flowc_streq_span(uint8_t* text, int32_t start, int32_t end, uint8_t* lit);
 int32_t flowc_streq(const char* s, uint8_t* lit);
 int32_t flowc_strlen(const char* s);
@@ -35107,6 +34711,78 @@ int32_t flowc_literal_covers_declared_size(int32_t declared_size, int32_t litera
 }
 
 
+int32_t mlg_pointer_is_integer(int32_t t);
+void mlg_pointer_put_integer_type(Mlg* m, int32_t t);
+int32_t mlg_pointer_cast_scalar(Mlg* m, int32_t v, int32_t from, int32_t dst);
+int32_t mlg_pointer_is_integer(int32_t t) {
+  if (t >= MT_I1 && t <= MT_I64 || t == MT_I128 || t == MT_INDEX) {
+  return 1;
+}
+  return 0;
+}
+
+void mlg_pointer_put_integer_type(Mlg* m, int32_t t) {
+  if (t == MT_I1) {
+  mlg_s(m, "i1");
+  return;
+}
+  if (t == MT_I8) {
+  mlg_s(m, "i8");
+  return;
+}
+  if (t == MT_I16) {
+  mlg_s(m, "i16");
+  return;
+}
+  if (t == MT_I32) {
+  mlg_s(m, "i32");
+  return;
+}
+  if (t == MT_I64) {
+  mlg_s(m, "i64");
+  return;
+}
+  if (t == MT_I128) {
+  mlg_s(m, "i128");
+  return;
+}
+  if (t == MT_INDEX) {
+  mlg_s(m, "index");
+  return;
+}
+  if (t == MT_PTR) {
+  mlg_s(m, "!llvm.ptr");
+  return;
+}
+}
+
+int32_t mlg_pointer_cast_scalar(Mlg* m, int32_t v, int32_t from, int32_t dst) {
+  const char* op = "";
+  if (from == MT_PTR && mlg_pointer_is_integer(dst) == 1) {
+  op = "llvm.ptrtoint";
+} else {
+  if (dst == MT_PTR && mlg_pointer_is_integer(from) == 1) {
+  op = "llvm.inttoptr";
+} else {
+  return V_NONE;
+}
+}
+  int32_t c = mlg_new_val(m, dst);
+  mlg_line(m);
+  mlg_v(m, c);
+  mlg_s(m, " = ");
+  mlg_s(m, op);
+  mlg_s(m, " ");
+  mlg_v(m, v);
+  mlg_s(m, " : ");
+  mlg_pointer_put_integer_type(m, from);
+  mlg_s(m, " to ");
+  mlg_pointer_put_integer_type(m, dst);
+  mlg_nl(m);
+  return c;
+}
+
+
 static const int32_t FLOWC_OVERLOAD_NO_MATCH = 0;
 static const int32_t FLOWC_OVERLOAD_COMPATIBLE = 1;
 static const int32_t FLOWC_OVERLOAD_LITERAL_WIDEN = 2;
@@ -47415,6 +47091,398 @@ int32_t flowc_sort_sites_hints(AstArena arena, uint8_t* src, int32_t* order, int
   flow_mem_free((uint8_t*)((s).mut_start));
   flow_mem_free((uint8_t*)((s).mut_end));
   return 0;
+}
+
+
+int32_t mlg_cast_scalar_starts_i(int32_t t);
+int32_t mlg_cast_scalar_float(int32_t t);
+int32_t mlg_cast_scalar_width(int32_t t);
+void mlg_cast_scalar_type(Mlg* m, int32_t t);
+int32_t mlg_cast_scalar(Mlg* m, int32_t v, int32_t from, int32_t dst);
+int32_t mlg_cast_scalar_starts_i(int32_t t) {
+  if (t >= MT_I1 && t <= MT_I64 || t == MT_I128 || t == MT_INDEX) {
+  return 1;
+}
+  return 0;
+}
+
+int32_t mlg_cast_scalar_float(int32_t t) {
+  if (t == MT_F32 || t == MT_F64) {
+  return 1;
+}
+  return 0;
+}
+
+int32_t mlg_cast_scalar_width(int32_t t) {
+  if (t == MT_I1) {
+  return 1;
+}
+  if (t == MT_I8) {
+  return 8;
+}
+  if (t == MT_I16) {
+  return 16;
+}
+  if (t == MT_I32) {
+  return 32;
+}
+  if (t == MT_I64) {
+  return 64;
+}
+  if (t == MT_I128) {
+  return 128;
+}
+  if (t == MT_F32) {
+  return 32;
+}
+  if (t == MT_F64) {
+  return 64;
+}
+  return 0;
+}
+
+void mlg_cast_scalar_type(Mlg* m, int32_t t) {
+  if (t == MT_I1) {
+  mlg_s(m, "i1");
+  return;
+}
+  if (t == MT_I8) {
+  mlg_s(m, "i8");
+  return;
+}
+  if (t == MT_I16) {
+  mlg_s(m, "i16");
+  return;
+}
+  if (t == MT_I32) {
+  mlg_s(m, "i32");
+  return;
+}
+  if (t == MT_I64) {
+  mlg_s(m, "i64");
+  return;
+}
+  if (t == MT_I128) {
+  mlg_s(m, "i128");
+  return;
+}
+  if (t == MT_F32) {
+  mlg_s(m, "f32");
+  return;
+}
+  if (t == MT_F64) {
+  mlg_s(m, "f64");
+  return;
+}
+  if (t == MT_INDEX) {
+  mlg_s(m, "index");
+  return;
+}
+  if (t == MT_PTR) {
+  mlg_s(m, "!llvm.ptr");
+  return;
+}
+}
+
+int32_t mlg_cast_scalar(Mlg* m, int32_t v, int32_t from, int32_t dst) {
+  int32_t pc = mlg_pointer_cast_scalar(m, v, from, dst);
+  if (pc != V_NONE) {
+  return pc;
+}
+  const char* op = "";
+  if (from == MT_INDEX && mlg_cast_scalar_starts_i(dst) == 1) {
+  op = "arith.index_cast";
+} else {
+  if (dst == MT_INDEX && mlg_cast_scalar_starts_i(from) == 1) {
+  op = "arith.index_cast";
+} else {
+  if (mlg_cast_scalar_starts_i(from) == 1 && mlg_cast_scalar_starts_i(dst) == 1) {
+  if (mlg_cast_scalar_width(from) < mlg_cast_scalar_width(dst)) {
+  if (mlg_vuns(m, v) == 1 || from == MT_I1) {
+  op = "arith.extui";
+} else {
+  op = "arith.extsi";
+}
+} else {
+  op = "arith.trunci";
+}
+} else {
+  if (mlg_cast_scalar_float(from) == 1 && mlg_cast_scalar_float(dst) == 1) {
+  if (from == MT_F32) {
+  op = "arith.extf";
+} else {
+  op = "arith.truncf";
+}
+} else {
+  if (mlg_cast_scalar_starts_i(from) == 1 && mlg_cast_scalar_float(dst) == 1) {
+  if (mlg_vuns(m, v) == 1 || from == MT_I1) {
+  op = "arith.uitofp";
+} else {
+  op = "arith.sitofp";
+}
+} else {
+  if (mlg_cast_scalar_float(from) == 1 && mlg_cast_scalar_starts_i(dst) == 1) {
+  op = "arith.fptosi";
+}
+}
+}
+}
+}
+}
+  uint8_t* p = (uint8_t*)(op);
+  if (p[0] == 0) {
+  return V_NONE;
+}
+  int32_t c = mlg_new_val(m, dst);
+  mlg_line(m);
+  mlg_v(m, c);
+  mlg_s(m, " = ");
+  mlg_s(m, op);
+  mlg_s(m, " ");
+  mlg_v(m, v);
+  mlg_s(m, " : ");
+  mlg_cast_scalar_type(m, from);
+  mlg_s(m, " to ");
+  mlg_cast_scalar_type(m, dst);
+  mlg_nl(m);
+  return c;
+}
+
+
+void mlg_complex_scalar_type(Mlg* m, int32_t t);
+int32_t mlg_complex_cast(Mlg* m, int32_t v, int32_t from, int32_t dst);
+void mlg_complex_struct_type(Mlg* m, int32_t wide);
+int32_t mlg_complex_zero(Mlg* m, int32_t t);
+int32_t mlg_complex_make(Mlg* m, int32_t re, int32_t im, int32_t t, int32_t wide);
+int32_t mlg_complex_part(Mlg* m, int32_t v, int32_t t, int32_t idx, int32_t wide);
+int32_t mlg_complex_op(Mlg* m, const char* op, int32_t a, int32_t b, int32_t t);
+int32_t mlg_complex_binop(Mlg* m, int32_t op, int32_t a, int32_t b, int32_t c, int32_t d, int32_t t, int32_t wide, int32_t at);
+int32_t mlg_complex_builtin_value(Mlg* m, int32_t c, int32_t re, int32_t im, int32_t t, int32_t wide, int32_t elem);
+void mlg_complex_scalar_type(Mlg* m, int32_t t) {
+  if (t == MT_I1) {
+  mlg_s(m, "i1");
+} else {
+  if (t == MT_F64) {
+  mlg_s(m, "f64");
+} else {
+  mlg_s(m, "f32");
+}
+}
+}
+
+int32_t mlg_complex_cast(Mlg* m, int32_t v, int32_t from, int32_t dst) {
+  if (from == dst) {
+  return v;
+}
+  return mlg_cast_scalar(m, v, from, dst);
+}
+
+void mlg_complex_struct_type(Mlg* m, int32_t wide) {
+  mlg_s(m, "!llvm.struct<(");
+  mlg_complex_scalar_type(m, ((wide == 1) ? (MT_F64) : (MT_F32)));
+  mlg_s(m, ", ");
+  mlg_complex_scalar_type(m, ((wide == 1) ? (MT_F64) : (MT_F32)));
+  mlg_s(m, ")>");
+}
+
+int32_t mlg_complex_zero(Mlg* m, int32_t t) {
+  int32_t z = mlg_new_val(m, t);
+  mlg_line(m);
+  mlg_v(m, z);
+  mlg_s(m, " = arith.constant 0.0 : ");
+  mlg_complex_scalar_type(m, t);
+  mlg_nl(m);
+  return z;
+}
+
+int32_t mlg_complex_make(Mlg* m, int32_t re, int32_t im, int32_t t, int32_t wide) {
+  int32_t u = mlg_new_val(m, t);
+  mlg_line(m);
+  mlg_v(m, u);
+  mlg_s(m, " = llvm.mlir.undef : ");
+  mlg_complex_struct_type(m, wide);
+  mlg_nl(m);
+  int32_t a = mlg_new_val(m, t);
+  mlg_line(m);
+  mlg_v(m, a);
+  mlg_s(m, " = llvm.insertvalue ");
+  mlg_v(m, re);
+  mlg_s(m, ", ");
+  mlg_v(m, u);
+  mlg_s(m, "[0] : ");
+  mlg_complex_struct_type(m, wide);
+  mlg_nl(m);
+  int32_t b = mlg_new_val(m, t);
+  mlg_line(m);
+  mlg_v(m, b);
+  mlg_s(m, " = llvm.insertvalue ");
+  mlg_v(m, im);
+  mlg_s(m, ", ");
+  mlg_v(m, a);
+  mlg_s(m, "[1] : ");
+  mlg_complex_struct_type(m, wide);
+  mlg_nl(m);
+  return b;
+}
+
+int32_t mlg_complex_part(Mlg* m, int32_t v, int32_t t, int32_t idx, int32_t wide) {
+  int32_t elem = ((wide == 1) ? (MT_F64) : (MT_F32));
+  int32_t r = mlg_new_val(m, elem);
+  mlg_line(m);
+  mlg_v(m, r);
+  mlg_s(m, " = llvm.extractvalue ");
+  mlg_v(m, v);
+  mlg_s(m, "[");
+  mlg_i(m, idx);
+  mlg_s(m, "] : ");
+  mlg_complex_struct_type(m, wide);
+  mlg_nl(m);
+  return r;
+}
+
+int32_t mlg_complex_op(Mlg* m, const char* op, int32_t a, int32_t b, int32_t t) {
+  int32_t r = mlg_new_val(m, t);
+  mlg_line(m);
+  mlg_v(m, r);
+  mlg_s(m, " = ");
+  mlg_s(m, op);
+  mlg_s(m, " ");
+  mlg_v(m, a);
+  if (b != V_NONE) {
+  mlg_s(m, ", ");
+  mlg_v(m, b);
+}
+  mlg_s(m, " : ");
+  mlg_complex_scalar_type(m, t);
+  mlg_nl(m);
+  return r;
+}
+
+int32_t mlg_complex_binop(Mlg* m, int32_t op, int32_t a, int32_t b, int32_t c, int32_t d, int32_t t, int32_t wide, int32_t at) {
+  int32_t elem = ((wide == 1) ? (MT_F64) : (MT_F32));
+  if (op == TOK_EQEQ || op == TOK_NE) {
+  int32_t zb = b;
+  int32_t zd = d;
+  if (zb == V_NONE || zd == V_NONE) {
+  int32_t z0 = mlg_complex_zero(m, elem);
+  if (zb == V_NONE) {
+  zb = z0;
+}
+  if (zd == V_NONE) {
+  zd = z0;
+}
+}
+  const char* pred = ((op == TOK_EQEQ) ? ("arith.cmpf oeq,") : ("arith.cmpf une,"));
+  int32_t e0 = mlg_new_val(m, MT_I1);
+  mlg_line(m);
+  mlg_v(m, e0);
+  mlg_s(m, " = ");
+  mlg_s(m, pred);
+  mlg_s(m, " ");
+  mlg_v(m, a);
+  mlg_s(m, ", ");
+  mlg_v(m, c);
+  mlg_s(m, " : ");
+  mlg_complex_scalar_type(m, elem);
+  mlg_nl(m);
+  int32_t e1 = mlg_new_val(m, MT_I1);
+  mlg_line(m);
+  mlg_v(m, e1);
+  mlg_s(m, " = ");
+  mlg_s(m, pred);
+  mlg_s(m, " ");
+  mlg_v(m, zb);
+  mlg_s(m, ", ");
+  mlg_v(m, zd);
+  mlg_s(m, " : ");
+  mlg_complex_scalar_type(m, elem);
+  mlg_nl(m);
+  return mlg_complex_op(m, ((op == TOK_EQEQ) ? ("arith.andi") : ("arith.ori")), e0, e1, MT_I1);
+}
+  if (op == TOK_PLUS || op == TOK_MINUS) {
+  const char* fop = ((op == TOK_PLUS) ? ("arith.addf") : ("arith.subf"));
+  int32_t re = mlg_complex_op(m, fop, a, c, elem);
+  int32_t imag = ((b != V_NONE && d != V_NONE) ? (mlg_complex_op(m, fop, b, d, elem)) : (((b != V_NONE) ? (b) : (((op == TOK_PLUS) ? (d) : (mlg_complex_op(m, "arith.negf", d, V_NONE, elem)))))));
+  return mlg_complex_make(m, re, imag, t, wide);
+}
+  if (op == TOK_STAR) {
+  int32_t re = V_NONE;
+  int32_t im = V_NONE;
+  if (b == V_NONE) {
+  re = mlg_complex_op(m, "arith.mulf", a, c, elem);
+  im = mlg_complex_op(m, "arith.mulf", a, d, elem);
+  return mlg_complex_make(m, re, im, t, wide);
+}
+  if (d == V_NONE) {
+  re = mlg_complex_op(m, "arith.mulf", a, c, elem);
+  im = mlg_complex_op(m, "arith.mulf", b, c, elem);
+  return mlg_complex_make(m, re, im, t, wide);
+}
+  int32_t ac = mlg_complex_op(m, "arith.mulf", a, c, elem);
+  int32_t bd = mlg_complex_op(m, "arith.mulf", b, d, elem);
+  int32_t ad = mlg_complex_op(m, "arith.mulf", a, d, elem);
+  int32_t bc = mlg_complex_op(m, "arith.mulf", b, c, elem);
+  re = mlg_complex_op(m, "arith.subf", ac, bd, elem);
+  im = mlg_complex_op(m, "arith.addf", ad, bc, elem);
+  return mlg_complex_make(m, re, im, t, wide);
+}
+  if (op == TOK_SLASH) {
+  if (d == V_NONE) {
+  int32_t re = mlg_complex_op(m, "arith.divf", a, c, elem);
+  int32_t im = mlg_complex_op(m, "arith.divf", b, c, elem);
+  return mlg_complex_make(m, re, im, t, wide);
+}
+  int32_t imag_b = b;
+  if (imag_b == V_NONE) {
+  imag_b = mlg_complex_zero(m, elem);
+}
+  int32_t cc = mlg_complex_op(m, "arith.mulf", c, c, elem);
+  int32_t dd = mlg_complex_op(m, "arith.mulf", d, d, elem);
+  int32_t den = mlg_complex_op(m, "arith.addf", cc, dd, elem);
+  int32_t ac = mlg_complex_op(m, "arith.mulf", a, c, elem);
+  int32_t bd = mlg_complex_op(m, "arith.mulf", imag_b, d, elem);
+  int32_t bc = mlg_complex_op(m, "arith.mulf", imag_b, c, elem);
+  int32_t ad = mlg_complex_op(m, "arith.mulf", a, d, elem);
+  int32_t rn = mlg_complex_op(m, "arith.addf", ac, bd, elem);
+  int32_t inn = mlg_complex_op(m, "arith.subf", bc, ad, elem);
+  int32_t re = mlg_complex_op(m, "arith.divf", rn, den, elem);
+  int32_t im = mlg_complex_op(m, "arith.divf", inn, den, elem);
+  return mlg_complex_make(m, re, im, t, wide);
+}
+  mlg_refuse(m, at, "operator on a complex value");
+  return V_NONE;
+}
+
+int32_t mlg_complex_builtin_value(Mlg* m, int32_t c, int32_t re, int32_t im, int32_t t, int32_t wide, int32_t elem) {
+  if (c == 3 || c == 8) {
+  return mlg_complex_cast(m, re, elem, ((c == 3) ? (MT_F64) : (MT_F32)));
+}
+  if (c == 4 || c == 9) {
+  return mlg_complex_cast(m, im, elem, ((c == 4) ? (MT_F64) : (MT_F32)));
+}
+  if (c == 5 || c == 10) {
+  int32_t rd = mlg_complex_cast(m, re, elem, MT_F64);
+  int32_t id = mlg_complex_cast(m, im, elem, MT_F64);
+  int32_t r2 = mlg_complex_op(m, "arith.mulf", rd, rd, MT_F64);
+  int32_t i2 = mlg_complex_op(m, "arith.mulf", id, id, MT_F64);
+  int32_t sum = mlg_complex_op(m, "arith.addf", r2, i2, MT_F64);
+  int32_t root = mlg_complex_op(m, "math.sqrt", sum, V_NONE, MT_F64);
+  int32_t result_type = ((c == 5) ? (elem) : (MT_F32));
+  return mlg_complex_cast(m, root, MT_F64, result_type);
+}
+  if (c == 6) {
+  int32_t neg_im = mlg_complex_op(m, "arith.negf", im, V_NONE, elem);
+  return mlg_complex_make(m, re, neg_im, t, wide);
+}
+  if (c == 7) {
+  int32_t ex = mlg_complex_op(m, "math.exp", re, V_NONE, elem);
+  int32_t cy = mlg_complex_op(m, "math.cos", im, V_NONE, elem);
+  int32_t sy = mlg_complex_op(m, "math.sin", im, V_NONE, elem);
+  int32_t er = mlg_complex_op(m, "arith.mulf", ex, cy, elem);
+  int32_t ei = mlg_complex_op(m, "arith.mulf", ex, sy, elem);
+  return mlg_complex_make(m, er, ei, t, wide);
+}
+  return V_NONE;
 }
 
 

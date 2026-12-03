@@ -143,6 +143,84 @@ The system must prefer finishing existing work over opening more work.
 Repeatedly refused sessions, repeated CI failures, or a growing review queue
 are backpressure signals. Respond by lowering concurrency.
 
+## Closure-first adaptive execution
+
+For trusted unassigned maintenance, this section governs queue selection before
+the semantic modernization default in AGENTS.md. Explicit owner assignments,
+security, regressions and release blockers retain precedence. Existing
+acceptance trackers are the authoritative checklists: do not create a new issue,
+epic, checklist or design-only PR for an already tracked outcome. Append a
+verified acceptance result to its original item, not a competing plan. New
+distinct bugs may still be recorded with a reproducer; never hide defects to
+improve metrics.
+
+On each cycle reconcile exact-head CI, merge eligibility, outstanding acceptance
+criteria and dependencies first. Prefer (1) finish an existing PR, (2) complete
+an eligible unmet acceptance criterion in an existing issue, (3) unblock a
+dependency, (4) only then admit new discretionary work. Use a single semantic
+slice with an executable test and a completion criterion. Documentation is
+part of that slice, unless independently necessary to fix a material defect,
+specification error or required design decision. Do not count a plan, draft,
+comment, or documentation update as completed implementation.
+
+Initial experimental WIP policy: at most three active implementation PRs per
+repository, including drafts, plus a generated integration PR when required.
+When above the cap, drain rather than open new work; urgent exceptions must
+state their reason. Start no overlapping implementation without an explicit
+comparison experiment. Inspect drafts each cycle; if no evidence-bearing
+progress for 24 hours, explicitly resume, consolidate or park them with a
+reason and preserve the work. Age is a triage trigger, never permission to merge
+untested changes. Work on the oldest dependency-eligible acceptance item,
+not merely the oldest issue number.
+
+Measure weekly issue arrivals, evidence-backed closures, PR merges, time to
+merge, draft age, CI failures/rework, conflict paths and acceptance criteria
+completed. Exclude duplicate/transfer closures from implementation throughput.
+If arrivals exceed completions or WIP is above cap, pause discretionary intake
+and reduce concurrency. Do not inflate closure numbers by splitting issues.
+Optimize verified outcome throughput, not PR count, checklist count or prose.
+
+### Conflict control
+
+Separate speculative execution from serialized integration. Before editing,
+claim the issue/acceptance ID, exact source paths, dependency interfaces,
+derived artifacts, base SHA, owner and expiry. Existing Orchestrator preflight
+is advisory until an atomic compare-and-swap lease is implemented; absent an
+enforced lease, serialize overlapping scopes through a single dispatcher.
+Renew or release claims; re-read main and open PRs immediately before push
+and merge. Use an actual merge-tree probe to distinguish overlap from conflict.
+Never hand-merge generated artifacts or weaken fixed-point or parity gates.
+Preserve the existing bootstrap contract until #1576's replacement lands
+and is validated. Prefer generated output owned by a single integration lane,
+per-topic decision records rather than a shared mutable append log, and
+generated indices over manually maintained central manifests. Do not introduce
+a second policy or ledger.
+
+### Library boundary
+
+The numerical Sofia-class ODE/PDE implementation and application benchmarks
+belong in flooooooooooow/flow-ODE-PDE-Schnizz. Existing #1650–#1653 acceptance
+trackers remain canonical until the extraction and downstream test parity
+are verified; do not open duplicate checklists. Preserve existing PRs and
+their evidence during migration. Core Flow retains generic compiler/runtime
+features and minimal language regressions only. Do not delete core numerical
+modules until a pinned downstream consumer and equivalent regression suite
+are independently verified. The destination is private at the time of the
+decision; do not publish its contents or private operational details without
+authorization.
+
+### Feedback
+
+After a verified merge, update the original acceptance item with exact SHA
+and test evidence, release the claim, and select the next eligible item.
+Record repeated failures as a causal explanation and a concrete prevention
+mechanism in the existing relevant discussion or tracker; if GitHub
+Discussions is unavailable, use the existing issue conversation, not a new
+issue. Report what actually shipped, what remains blocked, and the evidence.
+Do not use human approval for routine implementation when existing policy and
+independent checks suffice; retain explicit decisions and protected merge
+rules for policy-sensitive changes.
+
 ## Planning boundary
 
 Agents may autonomously implement a scoped bug fix, test, documentation repair,

@@ -1,0 +1,43 @@
+# A graphics example that both backends can build through the headless recorder.
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+function check_graphics_parity() -> i32 {
+    let tools: ptr<ProcCmd> = cmd(sl_of3(t_root() + "/flow", "mlir-lower", "--tools"))
+    if t_run(tools) != 0 {
+        return t_skip("requires mlir-opt and mlir-translate")
+    }
+    let table: string = t_tmp() + "/graphics.tsv"
+    let argv: ptr<ProcStrs> = sl_of3(t_root() + "/flow", "tool", "compiler/scripts/mlir_vs_c.flow")
+    sl_push(argv, "--only")
+    sl_push(argv, "examples/evoleco/allee_effect.flow")
+    sl_push(argv, "--jobs")
+    sl_push(argv, "1")
+    sl_push(argv, "--save")
+    sl_push(argv, table)
+    let run: ptr<ProcCmd> = cmd(argv)
+    cmd_cwd(run, t_root())
+    if t_run(run) != 0 {
+        out(read_text(t_out()))
+        out(read_text(t_err()))
+        return T_FAIL
+    }
+    let rows: ptr<ProcStrs> = s_lines(read_text(table))
+    if sl_len(rows) != 1 {
+        outln("expected one graphics corpus row, got " + s_itoa(sl_len(rows)))
+        return T_FAIL
+    }
+    if not a_contains(sl_get(rows, 0), "\tsame\t") {
+        outln("expected matching C and MLIR status, got: " + sl_get(rows, 0))
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("mlir_vs_c_graphics")
+    t_start()
+    t_end("headless_recorder_parity", check_graphics_parity())
+    t_done()
+    return 0
+}
