@@ -1198,6 +1198,14 @@
           "path": "research/compiler-optimization-2026.md"
         },
         {
+          "label": "Interaction Nets Research",
+          "path": "research/interaction-nets-2026.md"
+        },
+        {
+          "label": "FIR-G Eligibility Research",
+          "path": "research/fir-g-eligibility-2026.md"
+        },
+        {
           "label": "Verified Synthesis Baseline",
           "path": "research/verified-synthesis-baseline.md"
         }

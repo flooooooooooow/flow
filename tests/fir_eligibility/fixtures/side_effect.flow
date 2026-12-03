@@ -1,0 +1,9 @@
+# Negative fixture: IO side effect.
+extern {
+    function printf(fmt: string, ...) -> i32
+}
+
+function speak(x: i32) -> i32 {
+    printf("%d\n", x)
+    return x
+}
