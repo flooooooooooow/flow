@@ -30,7 +30,7 @@ export function wk_new() -> ptr<WkBlocks> {
     bl[0].sections = ft_list_new()
     bl[0].titles = ft_list_new()
     bl[0].paths = ft_list_new()
-    bl[0].error = null
+    bl[0].error = null as string
     return bl
 }
 
@@ -173,7 +173,7 @@ function wk_known_flag(flag: string) -> bool {
 # parse_info(): the language, or null with bl.error set.
 function wk_parse_info(bl: ptr<WkBlocks>, info: string) -> string {
     let err: ptr<string> = malloc(8) as ptr<string>
-    err[0] = null
+    err[0] = null as string
     let words: ptr<StrList> = wk_shlex(info, err)
     if words == null {
         bl[0].error = "InfoStringError: cannot parse info string " + ft_repr(info) + ": " + err[0]
