@@ -121,6 +121,10 @@ function issue(n: string, title: string) -> string {
     return "{\"number\":" + n + ",\"title\":\"" + title + "\",\"body\":\"repro\",\"labels\":[]}"
 }
 
+function issue_null_body(n: string, title: string) -> string {
+    return "{\"number\":" + n + ",\"title\":\"" + title + "\",\"body\":null,\"labels\":[]}"
+}
+
 function pr(n: string, title: string, body: string, head: string) -> string {
     return "{\"number\":" + n + ",\"title\":\"" + title + "\",\"body\":\"" + body + "\",\"headRefName\":\"" + head + "\",\"isDraft\":false}"
 }
@@ -179,6 +183,12 @@ function main() -> i32 {
     let issues: string = "[" + issue("41", "Cleanup unused imports") + "," + issue("42", "Fix CI regression in compiler") + "]"
     if run_case("red_main_ci", issues, "[]", sl_of1("FAKE_MAIN_CI_JSON=[{\"status\": \"completed\", \"conclusion\": \"failure\"}]")) {
         if check("backpressure message", has_out("Backpressure: main CI is red")) and check("repair session opened", opened()) and check("cleanup deferred", has_decision("\"issue\":41,\"decision\":\"deferred\"")) and check("pause reason", has_decision("main CI is red; low-priority work paused")) and check("repair dispatched", has_decision("\"issue\":42,\"decision\":\"dispatched\"")) {
+            done_case()
+        }
+    }
+
+    if run_case("null_issue_body", "[" + issue_null_body("43", fix) + "]", "[]", sl_new()) {
+        if check("session opened", opened()) and check("issue claimed", claimed()) {
             done_case()
         }
     }

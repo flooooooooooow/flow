@@ -768,13 +768,13 @@ function option_value(argc: i32, argv: ptr<ptr<u8>>, i: i32, name: string, v: pt
         return false
     }
     if i + 1 >= argc {
-        v.value = null
+        v.value = null as string
         v.used = 1
         return true
     }
     let next: string = argv[i + 1] as string
     if ft_starts(next, "-") and ft_len(next) > 1 {
-        v.value = null
+        v.value = null as string
         v.used = 1
         return true
     }
@@ -795,8 +795,8 @@ function main(argc: i32, argv: ptr<ptr<u8>>) -> i32 {
         return 2
     }
     let a: ptr<Args> = malloc(128) as ptr<Args>
-    a.input = null
-    a.output = null
+    a.input = null as string
+    a.output = null as string
     a.target = "bpfel"
     a.entry = ""
     a.section = ""

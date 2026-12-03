@@ -1,0 +1,16 @@
+# expect: Cannot assign string to field 'mode' of type f64 at line 13, column 114
+
+flow Gain {
+    state x: f64 = 0.0
+    input signal: f64
+    output value: f64 = x
+    param mode: f64 = 1.0
+    x evolves as signal
+}
+
+flow Parent {
+    input signal: f64
+    output result: f64 = signal |> Gain { mode: "bad" }
+}
+
+function main() -> i32 { return 0 }
