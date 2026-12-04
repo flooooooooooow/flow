@@ -282,7 +282,7 @@ export function nt_run_timed(argv: ptr<StrList>, cwd: string, timeout: f64, out_
         args[i] = ft_list_get(argv, i)
         i = i + 1
     }
-    args[n] = null
+    args[n] = null as string
     let pid: i32 = fork()
     if pid < 0 {
         return 127

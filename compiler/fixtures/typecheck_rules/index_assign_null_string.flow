@@ -1,0 +1,7 @@
+# expect: ok
+
+function store_null(args: ptr<string>) -> void {
+    args[0] = null as string
+}
+
+function main() -> i32 { return 0 }

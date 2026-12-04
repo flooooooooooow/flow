@@ -1,0 +1,11 @@
+# expect: Cannot assign string to field 'mode' of type f64 at line 5, column 69
+
+flow BadDefault {
+    state x: f64 = 0.0
+    input signal: f64
+    output result: f64 = x
+    param mode: f64 = "bad"
+    x evolves as signal
+}
+
+function main() -> i32 { return 0 }

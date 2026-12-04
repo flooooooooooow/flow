@@ -1,0 +1,52 @@
+# The #1668 P0 optimizer experiment keeps legality and cost evidence separate.
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+function check_experiment() -> i32 {
+    let argv: ptr<ProcStrs> = sl_of3(
+        t_root() + "/flow", "tool", "tools/fir/representation_experiment.flow"
+    )
+    let run: ptr<ProcCmd> = cmd(argv)
+    cmd_cwd(run, t_root())
+    if t_run(run) != 0 {
+        outln("representation experiment failed")
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    let output: string = read_text(t_out())
+    if not a_contains(output, "validation: 41/41 inputs match for both candidates") {
+        outln("both candidate representations must match the pinned domain")
+        return T_FAIL
+    }
+    if not a_contains(output, "cost model: recurrence-value integer ops, excluding control, not wall time") {
+        outln("cost evidence must be labeled separately from runtime performance")
+        return T_FAIL
+    }
+    if not a_contains(output, "n=10: linear=10 fast=26 selected=linear") {
+        outln("small recurrence should select the lower-cost linear candidate")
+        return T_FAIL
+    }
+    if not a_contains(output, "n=40: linear=40 fast=38 selected=fast_doubling") {
+        outln("large recurrence should select the lower-cost fast candidate")
+        return T_FAIL
+    }
+    if not a_contains(output, "effect control: rejected IO candidate before cost selection") {
+        outln("effect legality must reject a candidate before comparing its cost")
+        return T_FAIL
+    }
+    if not a_contains(output, "numeric control: rejected IEEE-754 reassociation, delta=3.14") {
+        outln("numeric validation must reject unsafe IEEE-754 reassociation")
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("fir_representation_experiment")
+    t_start()
+    t_end("bounded_recurrence_selection", check_experiment())
+    t_done()
+    return 0
+}
