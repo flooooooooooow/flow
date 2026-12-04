@@ -58,32 +58,62 @@ function rng_unit() -> f64 {
     return (bits as f64) / 65536.0
 }
 
-function preset_name(p: i32) -> string {
-    if p == 1 { return "DEFICIENT HET" }
-    if p == 2 { return "PURE HOM" }
-    return "EXCESS HET"
+enum HardyWeinbergPreset {
+    ExcessHeterozygotes,
+    DeficientHeterozygotes,
+    PureHomozygotes
 }
 
-# Starting genotype frequencies for each preset. All share the same p.
-# preset 0: excess heterozygotes  (f_Aa = 0.9, p = 0.5)
-# preset 1: deficient hets        (f_Aa = 0.1, p = 0.5)
-# preset 2: only homozygotes      (f_AA = 0.5, f_aa = 0.5, p = 0.5)
-function start_aa(p: i32) -> f64 {
-    if p == 1 { return 0.45 }
-    if p == 2 { return 0.5 }
-    return 0.05
+function preset_name(p: HardyWeinbergPreset) -> string {
+    match p.tag {
+        HardyWeinbergPreset_ExcessHeterozygotes => { return "EXCESS HET" }
+        HardyWeinbergPreset_DeficientHeterozygotes => { return "DEFICIENT HET" }
+        HardyWeinbergPreset_PureHomozygotes => { return "PURE HOM" }
+    }
+    return ""
 }
 
-function start_het(p: i32) -> f64 {
-    if p == 1 { return 0.10 }
-    if p == 2 { return 0.0 }
-    return 0.90
+function preset_next(p: HardyWeinbergPreset) -> HardyWeinbergPreset {
+    match p.tag {
+        HardyWeinbergPreset_ExcessHeterozygotes => {
+            return HardyWeinbergPreset { tag: HardyWeinbergPreset_DeficientHeterozygotes }
+        }
+        HardyWeinbergPreset_DeficientHeterozygotes => {
+            return HardyWeinbergPreset { tag: HardyWeinbergPreset_PureHomozygotes }
+        }
+        HardyWeinbergPreset_PureHomozygotes => {
+            return HardyWeinbergPreset { tag: HardyWeinbergPreset_ExcessHeterozygotes }
+        }
+    }
+    return HardyWeinbergPreset { tag: HardyWeinbergPreset_ExcessHeterozygotes }
 }
 
-function start_aa_m(p: i32) -> f64 {
-    if p == 1 { return 0.45 }
-    if p == 2 { return 0.5 }
-    return 0.05
+# Starting genotype frequencies for each preset. All share the same allele frequency.
+function start_aa(p: HardyWeinbergPreset) -> f64 {
+    match p.tag {
+        HardyWeinbergPreset_ExcessHeterozygotes => { return 0.05 }
+        HardyWeinbergPreset_DeficientHeterozygotes => { return 0.45 }
+        HardyWeinbergPreset_PureHomozygotes => { return 0.5 }
+    }
+    return 0.0
+}
+
+function start_het(p: HardyWeinbergPreset) -> f64 {
+    match p.tag {
+        HardyWeinbergPreset_ExcessHeterozygotes => { return 0.90 }
+        HardyWeinbergPreset_DeficientHeterozygotes => { return 0.10 }
+        HardyWeinbergPreset_PureHomozygotes => { return 0.0 }
+    }
+    return 0.0
+}
+
+function start_aa_m(p: HardyWeinbergPreset) -> f64 {
+    match p.tag {
+        HardyWeinbergPreset_ExcessHeterozygotes => { return 0.05 }
+        HardyWeinbergPreset_DeficientHeterozygotes => { return 0.45 }
+        HardyWeinbergPreset_PureHomozygotes => { return 0.5 }
+    }
+    return 0.0
 }
 
 function allele_p(faa: f64, fhet: f64) -> f64 {
@@ -155,14 +185,14 @@ function sample_chi(p_true: f64, n: i32) -> f64 {
 }
 
 function draw_bar(g: Gfx, x: i32, y_base: i32, h: i32, w: i32,
-                  r: i32, g2: i32, b: i32) -> void {
+    r: i32, g2: i32, b: i32) -> void {
     if h >= 1 {
         gfx_fill_rect(g, x, y_base - h, w, h, r, g2, b)
     }
 }
 
 function draw_scene(g: Gfx, faa: f64, fhet: f64, faa_m: f64, p: f64,
-                    after: bool) -> void {
+    after: bool) -> void {
     let q: f64 = 1.0 - p
     let base: i32 = 480
     let max_h: i32 = 280
@@ -204,8 +234,8 @@ function draw_scene(g: Gfx, faa: f64, fhet: f64, faa_m: f64, p: f64,
     }
 }
 
-function draw_hud(g: Gfx, preset: i32, p: f64, dev: f64, chi: f64,
-                  gen: i32, paused: bool) -> void {
+function draw_hud(g: Gfx, preset: HardyWeinbergPreset, p: f64, dev: f64, chi: f64,
+    gen: i32, paused: bool) -> void {
     let t1: i32 = gfx_draw_text(g, 8, 8, "HARDY-WEINBERG", 2, 238, 234, 246)
     let t2: i32 = gfx_draw_text(g, 220, 12, preset_name(preset), 1, 255, 198, 96)
     let t3: i32 = gfx_draw_text(g, 360, 12, "p", 1, 150, 146, 168)
@@ -232,7 +262,9 @@ function draw_hud(g: Gfx, preset: i32, p: f64, dev: f64, chi: f64,
 }
 
 function main() -> i32 {
-    let mut preset: i32 = 0
+    let mut preset: HardyWeinbergPreset = HardyWeinbergPreset {
+        tag: HardyWeinbergPreset_ExcessHeterozygotes
+    }
     let faa0: f64 = start_aa(preset)
     let fhet0: f64 = start_het(preset)
     let faa_m0: f64 = start_aa_m(preset)
@@ -318,12 +350,22 @@ function main() -> i32 {
     while frame < MAX_FRAMES {
         if !gfx_frame_pump(g) { break }
 
-        let mut want: i32 = -1
-        if gfx_key_down(g, KEY_1) { want = 0 }
-        if gfx_key_down(g, KEY_2) { want = 1 }
-        if gfx_key_down(g, KEY_3) { want = 2 }
-        if want >= 0 and want != preset {
-            preset = want
+        let mut requested: HardyWeinbergPreset = preset
+        let mut has_request: bool = false
+        if gfx_key_down(g, KEY_1) {
+            requested = HardyWeinbergPreset { tag: HardyWeinbergPreset_ExcessHeterozygotes }
+            has_request = true
+        }
+        if gfx_key_down(g, KEY_2) {
+            requested = HardyWeinbergPreset { tag: HardyWeinbergPreset_DeficientHeterozygotes }
+            has_request = true
+        }
+        if gfx_key_down(g, KEY_3) {
+            requested = HardyWeinbergPreset { tag: HardyWeinbergPreset_PureHomozygotes }
+            has_request = true
+        }
+        if has_request and requested.tag != preset.tag {
+            preset = requested
             faa = start_aa(preset)
             fhet = start_het(preset)
             faa_m = start_aa_m(preset)
@@ -373,7 +415,7 @@ function main() -> i32 {
                 live_chi = sample_chi(p, N_DIP)
             }
             if phase > 55 {
-                preset = (preset + 1) % 3
+                preset = preset_next(preset)
                 faa = start_aa(preset)
                 fhet = start_het(preset)
                 faa_m = start_aa_m(preset)

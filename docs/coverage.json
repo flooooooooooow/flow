@@ -266,6 +266,7 @@
     "stdlib:sofia_incompressible": "library/stdlib-api.md",
     "stdlib:sofia_ir": "library/stdlib-api.md",
     "stdlib:sofia_lattice_boltzmann": "library/stdlib-api.md",
+    "stdlib:sofia_plan": "library/stdlib-api.md",
     "stdlib:sofia_shallow_water": "library/stdlib-api.md",
     "stdlib:spice": "library/stdlib-api.md",
     "stdlib:srir": "library/stdlib-api.md",

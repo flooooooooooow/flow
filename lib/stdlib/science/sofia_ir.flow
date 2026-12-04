@@ -16,6 +16,8 @@ export const SOFIA_IR_SUB: i32 = 4
 export const SOFIA_IR_MUL: i32 = 5
 export const SOFIA_IR_GRAD_X: i32 = 6
 export const SOFIA_IR_LAPLACIAN_X: i32 = 7
+export const SOFIA_IR_GRAD_Y: i32 = 8
+export const SOFIA_IR_LAPLACIAN_Y: i32 = 9
 
 export const SOFIA_BC_PERIODIC: i32 = 1
 export const SOFIA_BC_DIRICHLET: i32 = 2
@@ -169,6 +171,36 @@ export function sofia_ir_laplacian_x(p: ptr<SofiaIrProgram>, field: i32) -> i32 
     return sofia_ir_push(p, n)
 }
 
+# Second-order centered first derivative in y for the 2D periodic evaluator.
+export function sofia_ir_gradient_y(p: ptr<SofiaIrProgram>, field: i32) -> i32 {
+    if field != p[0].field or not sofia_ir_operand_ok(p, field) {
+        p[0].error = 5
+        return -1
+    }
+    let child: SofiaIrNode = p[0].nodes[field]
+    let n: SofiaIrNode = SofiaIrNode {
+        kind: SOFIA_IR_GRAD_Y, a: field, b: -1, value: 0.0,
+        length_dim: child.length_dim - 1,
+        time_dim: child.time_dim, quantity_dim: child.quantity_dim
+    }
+    return sofia_ir_push(p, n)
+}
+
+# Second-order three-point Laplacian in y for the 2D periodic evaluator.
+export function sofia_ir_laplacian_y(p: ptr<SofiaIrProgram>, field: i32) -> i32 {
+    if field != p[0].field or not sofia_ir_operand_ok(p, field) {
+        p[0].error = 5
+        return -1
+    }
+    let child: SofiaIrNode = p[0].nodes[field]
+    let n: SofiaIrNode = SofiaIrNode {
+        kind: SOFIA_IR_LAPLACIAN_Y, a: field, b: -1, value: 0.0,
+        length_dim: child.length_dim - 2,
+        time_dim: child.time_dim, quantity_dim: child.quantity_dim
+    }
+    return sofia_ir_push(p, n)
+}
+
 # A PDE right-hand side must have field units / time.
 export function sofia_ir_set_rhs(p: ptr<SofiaIrProgram>, rhs: i32) -> i32 {
     if p[0].field < 0 or not sofia_ir_operand_ok(p, rhs) {
@@ -211,11 +243,14 @@ export function sofia_ir_validate(p: ptr<SofiaIrProgram>) -> i32 {
                     or n.length_dim != a.length_dim or n.time_dim != a.time_dim
                     or n.quantity_dim != a.quantity_dim { return 20 }
             }
-        } elif n.kind == SOFIA_IR_GRAD_X or n.kind == SOFIA_IR_LAPLACIAN_X {
+        } elif n.kind == SOFIA_IR_GRAD_X or n.kind == SOFIA_IR_LAPLACIAN_X
+            or n.kind == SOFIA_IR_GRAD_Y or n.kind == SOFIA_IR_LAPLACIAN_Y {
             if n.a != p[0].field or n.a >= i { return 12 }
             let child: SofiaIrNode = p[0].nodes[n.a]
             let mut order: i32 = 1
-            if n.kind == SOFIA_IR_LAPLACIAN_X { order = 2 }
+            if n.kind == SOFIA_IR_LAPLACIAN_X or n.kind == SOFIA_IR_LAPLACIAN_Y {
+                order = 2
+            }
             if n.length_dim != child.length_dim - order
                 or n.time_dim != child.time_dim
                 or n.quantity_dim != child.quantity_dim { return 20 }
@@ -277,6 +312,14 @@ function sofia_ir_eval(
     return a * b
 }
 
+function sofia_ir_has_y_operator(p: ptr<SofiaIrProgram>) -> bool {
+    for i in 0 to p[0].count {
+        let kind: i32 = p[0].nodes[i].kind
+        if kind == SOFIA_IR_GRAD_Y or kind == SOFIA_IR_LAPLACIAN_Y { return true }
+    }
+    return false
+}
+
 # Evaluate all RHS values without mutating the source field.
 export function sofia_ir_rhs_1d(
     p: ptr<SofiaIrProgram>, u: ptr<f64>, out: ptr<f64>,
@@ -284,6 +327,7 @@ export function sofia_ir_rhs_1d(
 ) -> i32 {
     let status: i32 = sofia_ir_validate(p)
     if status != 0 { return status }
+    if sofia_ir_has_y_operator(p) { return 22 }
     if u == null or out == null or u == out or n < 3 or not (dx > 0.0) { return 15 }
     if bc != SOFIA_BC_PERIODIC and bc != SOFIA_BC_DIRICHLET { return 16 }
     for i in 0 to n {
@@ -291,6 +335,70 @@ export function sofia_ir_rhs_1d(
             out[i] = 0.0
         } else {
             out[i] = sofia_ir_eval(p, p[0].rhs, u, i, n, dx, bc, left, right)
+        }
+    }
+    return 0
+}
+
+function sofia_ir_sample_2d(u: ptr<f64>, i: i32, j: i32, nx: i32, ny: i32) -> f64 {
+    let mut x: i32 = i
+    let mut y: i32 = j
+    if x < 0 { x = nx - 1 }
+    elif x >= nx { x = 0 }
+    if y < 0 { y = ny - 1 }
+    elif y >= ny { y = 0 }
+    return u[y * nx + x]
+}
+
+function sofia_ir_eval_2d(
+    p: ptr<SofiaIrProgram>, node_index: i32, u: ptr<f64>, i: i32, j: i32,
+    nx: i32, ny: i32, dx: f64, dy: f64
+) -> f64 {
+    let node: SofiaIrNode = p[0].nodes[node_index]
+    if node.kind == SOFIA_IR_FIELD { return sofia_ir_sample_2d(u, i, j, nx, ny) }
+    if node.kind == SOFIA_IR_CONSTANT { return node.value }
+    if node.kind == SOFIA_IR_GRAD_X {
+        return (sofia_ir_sample_2d(u, i + 1, j, nx, ny)
+              - sofia_ir_sample_2d(u, i - 1, j, nx, ny)) / (2.0 * dx)
+    }
+    if node.kind == SOFIA_IR_GRAD_Y {
+        return (sofia_ir_sample_2d(u, i, j + 1, nx, ny)
+              - sofia_ir_sample_2d(u, i, j - 1, nx, ny)) / (2.0 * dy)
+    }
+    if node.kind == SOFIA_IR_LAPLACIAN_X {
+        return (sofia_ir_sample_2d(u, i - 1, j, nx, ny)
+                - 2.0 * sofia_ir_sample_2d(u, i, j, nx, ny)
+                + sofia_ir_sample_2d(u, i + 1, j, nx, ny)) / (dx * dx)
+    }
+    if node.kind == SOFIA_IR_LAPLACIAN_Y {
+        return (sofia_ir_sample_2d(u, i, j - 1, nx, ny)
+                - 2.0 * sofia_ir_sample_2d(u, i, j, nx, ny)
+                + sofia_ir_sample_2d(u, i, j + 1, nx, ny)) / (dy * dy)
+    }
+    let a: f64 = sofia_ir_eval_2d(p, node.a, u, i, j, nx, ny, dx, dy)
+    let b: f64 = sofia_ir_eval_2d(p, node.b, u, i, j, nx, ny, dx, dy)
+    if node.kind == SOFIA_IR_ADD { return a + b }
+    if node.kind == SOFIA_IR_SUB { return a - b }
+    return a * b
+}
+
+# Evaluate a validated scalar RHS on a rectangular, cell-centered grid.
+# This stage accepts periodic boundaries on both axes. Samples are row-major:
+# index = j * nx + i. Both dimensions use separate spacing.
+export function sofia_ir_rhs_2d(
+    p: ptr<SofiaIrProgram>, u: ptr<f64>, out: ptr<f64>,
+    nx: i32, ny: i32, dx: f64, dy: f64, bc_x: i32, bc_y: i32
+) -> i32 {
+    let status: i32 = sofia_ir_validate(p)
+    if status != 0 { return status }
+    if u == null or out == null or u == out or nx < 3 or ny < 3
+        or (nx as i64) * (ny as i64) > 2147483647
+        or not (dx > 0.0) or not (dy > 0.0) { return 15 }
+    if bc_x != SOFIA_BC_PERIODIC or bc_y != SOFIA_BC_PERIODIC { return 16 }
+    for j in 0 to ny {
+        for i in 0 to nx {
+            let index: i32 = j * nx + i
+            out[index] = sofia_ir_eval_2d(p, p[0].rhs, u, i, j, nx, ny, dx, dy)
         }
     }
     return 0

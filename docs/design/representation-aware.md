@@ -36,15 +36,143 @@ For each, compare multiple legal lowering and optimization paths while measuring
 
 Start with a small contract and a machine-readable transformation report. Establish baseline equivalence first; do not claim formal guarantees without proofs or appropriately scoped validation.
 
-### Questions for maintainers and contributors
+### Initial experiment contracts (#1668)
 
-What should be Flow's canonical semantic representation: a transition system, a denotational account of SSA, a hybrid dynamical system, or a set of interoperable representations?
+Decision recorded 2026-11-30 for the bounded experiments tracked by
+[#1668](https://github.com/flooooooooooow/flow/issues/1668). These contracts
+govern opt-in research tools and reports. Flow language semantics, production
+compiler defaults, and public optimizer APIs keep their existing contracts.
+Each implementation remains a separate reviewed slice.
 
-Which properties are worth preserving across lowering, and which should intentionally be erased?
+#### Semantic representation
 
-Can effects, timing constraints and memory-safety obligations share the same verification framework without making ordinary code impractical?
+Use interoperable typed projections with retained source identity and
+provenance. Flow source semantics remain authoritative. FIR-G is the first
+optimization input for control and recurrence experiments. Denotational IR
+carries structured evolution behavior where that structure matters. MLIR
+records target lowering decisions. A projection states its source revision,
+semantic unit, assumptions, and transformations that produced it.
 
-What is the smallest end-to-end example that would make this direction measurably better than a conventional C/C++ or Python-to-native workflow?
+Each rewrite gets authority from a rule checker over its declared input
+domain. The checker proves or validates that rule's preconditions.
+
+#### Equivalence and numerical behavior
+
+The default equivalence contract is bit-exact observable behavior, including returned values, memory writes, I/O, exceptions, panic behavior, atomics, and externally visible ordering.
+
+Integer rewrites respect the source integer width, signedness, overflow behavior, and casts. Algebraic identities are enabled only when the checker establishes those conditions.
+
+Floating-point reassociation, contraction, reciprocal substitution, and
+transformations involving NaNs or signed zero require a named numerical model
+and explicit error bounds. A measured tolerance establishes only the tested
+empirical result. Missing numerical assumptions produce `unverified` and
+cannot authorize candidate selection.
+
+#### Effects and ordering
+
+Effectful operations carry an ordered dependency in the experimental
+representation. The order covers state reads and writes, I/O, panic or
+exception, atomics, concurrency, and foreign calls. Unknown effects form a
+barrier across which rewrites preserve operation order.
+
+Reordering and elimination are legal only when the checker proves that affected operations are pure under the recorded effect model. An incomplete effect summary is treated as unknown. A diagnostic or report records the rejected rule and the missing or conflicting effect fact.
+
+#### Legality, evidence, and authority
+
+Legality and profitability are separate results. A schema checker, proof, or
+translation validator may establish legality for its stated input domain.
+Differential tests and numerical comparisons provide empirical evidence for
+their tested inputs and tolerances. Timing samples describe measured runs.
+Cost estimates rank candidates after the legality gate passes.
+
+The result states one of `proven`, `rejected`, or `unverified`, together with
+the evidence kind and scope. `proven` is reserved for a machine-checked result
+whose assumptions and input domain are recorded. Tests and measurements are
+labeled as empirical. An absent proof or validator result stays `unverified`.
+
+The project maintainer can promote an experimental result into a production
+compiler guarantee after human CODEOWNER review. Review covers the
+implementation, assumptions, negative cases, and independent verification
+evidence.
+
+#### Timing, resources, and search
+
+Measured latency, estimated cost, and formal WCET bounds are distinct fields.
+Repeated runs and observed maxima provide measured latency. A WCET claim
+requires a separately reviewed machine model and a sound analysis for it.
+
+Every search has explicit limits for candidate count, iteration count, scratch
+memory, and wall time. Candidate order and tie-breaking are deterministic. On
+budget exhaustion, the source representation remains the fallback and the
+report records the exhausted limit.
+
+Resource estimates and measured peak use name the target, compiler revision, allocator or runtime, and measurement method. An estimate is never represented as a measured bound.
+
+#### Target order and untrusted proposals
+
+Start equality-saturation work on the restricted typed FIR-G pure subset.
+Preserve a scalar fallback and validate end-to-end behavior before connecting
+another compiler stage. MLIR equality saturation follows after that gate and
+keeps MLIR verification and backend parity as separate evidence.
+
+ISA generation begins with a small virtual target described by a versioned
+instruction and resource table. The first experiment checks deterministic
+acceptance and rejection plus differential execution against the Flow
+reference. Vendor hardware claims require a separate validation stage.
+
+AI or external tools may propose candidates. Proposals are untrusted data. A
+deterministic checker accepts or rejects them before candidate selection.
+Execution requires the repository's existing OS containment and an
+independent runtime validation path. Ordinary builds remain offline and
+model-free.
+
+#### Experimental report
+
+The runner may emit deterministic JSON with an explicit schema version. Schema
+1 stays experimental. A public library or FlowStudio contract requires its
+own design and compatibility review.
+
+Research reports record, when applicable:
+
+- source revision, program digest, semantic unit, source span, and projection provenance;
+- candidate identifier, rewrite rule, preconditions, and input/output representation digests;
+- effect-order result and preserved properties;
+- numeric model, assumptions, and error bounds;
+- target triple, compiler version, cost-model version, seed, and search limits;
+- estimated cost, measured latency with repetitions and variance, measured
+  resource use, and any formal bound as separately typed evidence;
+- validation result, evidence kind, scope, rejection reason, and fallback choice.
+
+Unavailable fields are explicit as `unknown` or `unverified`. Cost scores
+provide no evidence of proof, timing guarantees, or benchmark parity.
+
+#### Negative cases
+
+Each optimizer slice adds tests that reject an invalid identity, an
+effect-order violation, an unsupported numerical rewrite, and a malformed or
+out-of-domain proposal. Resource-limited search demonstrates deterministic
+fallback. Tests exercise the changed checker path and fail if the relevant
+guard is removed.
+
+The current `compiler_research` tool checks a small set of exact i32
+identities. Its `estimated_cost` is a ranking input. Runtime measurements and
+WCET bounds require separately typed evidence. This decision sets the
+contract for later slices; the current report implements only a subset of the
+fields above.
+
+### Remaining research questions
+
+Which source properties should every typed projection preserve, and how
+should the compiler detect their loss across a sequence of transformations?
+
+Which proof obligations and independent checks are sufficient before a
+research projection can enter production compiler paths?
+
+How can effect order, timing constraints, and memory-safety obligations share
+verification machinery while keeping ordinary compilation practical?
+
+Which end-to-end workload can compare representation retention, output
+behavior, runtime, and memory against a stable compiler baseline?
 
 This is a design discussion. It does not claim that all these capabilities are implemented. The stable production compiler and experimental research surfaces remain clearly distinguished.
 

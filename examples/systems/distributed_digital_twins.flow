@@ -133,11 +133,14 @@ function main() -> i32 {
     }
 
     # Spawn nodes
+    channel_i64_bind(&state.chan_meas)
+
     let t_plant: Thread = thread_spawn(plant_node as ptr<i8>, &state as ptr<i8>)
     let t_twin: Thread = thread_spawn(twin_node as ptr<i8>, &state as ptr<i8>)
 
     thread_join(&t_plant)
     thread_join(&t_twin)
+    channel_i64_destroy(&state.chan_meas)
 
     let pos_err_end: f64 = fabs(state.plant.pos - state.twin.pos)
     let vel_err_end: f64 = fabs(state.plant.vel - state.twin.vel)
