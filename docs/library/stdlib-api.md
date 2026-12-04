@@ -3439,6 +3439,8 @@ Experimental Flow-native scalar PDE expression IR and time integrators. This is 
 - `SOFIA_IR_MUL: i32`
 - `SOFIA_IR_GRAD_X: i32`
 - `SOFIA_IR_LAPLACIAN_X: i32`
+- `SOFIA_IR_GRAD_Y: i32`
+- `SOFIA_IR_LAPLACIAN_Y: i32`
 - `SOFIA_BC_PERIODIC: i32`
 - `SOFIA_BC_DIRICHLET: i32`
 - `SOFIA_RK_EULER: i32`
@@ -3462,12 +3464,18 @@ Experimental Flow-native scalar PDE expression IR and time integrators. This is 
 | `sofia_ir_mul` | `(p: ptr<SofiaIrProgram>, a: i32, b: i32) -> i32` | - |
 | `sofia_ir_gradient_x` | `(p: ptr<SofiaIrProgram>, field: i32) -> i32` | Second-order centered first derivative; only a direct field is accepted. |
 | `sofia_ir_laplacian_x` | `(p: ptr<SofiaIrProgram>, field: i32) -> i32` | Second-order three-point Laplacian; only a direct field is accepted. |
+| `sofia_ir_gradient_y` | `(p: ptr<SofiaIrProgram>, field: i32) -> i32` | Second-order centered first derivative in y for the 2D periodic evaluator. |
+| `sofia_ir_laplacian_y` | `(p: ptr<SofiaIrProgram>, field: i32) -> i32` | Second-order three-point Laplacian in y for the 2D periodic evaluator. |
 | `sofia_ir_set_rhs` | `(p: ptr<SofiaIrProgram>, rhs: i32) -> i32` | A PDE right-hand side must have field units / time. |
 | `sofia_ir_validate` | `(p: ptr<SofiaIrProgram>) -> i32` | Validate the ordered expression DAG without executing it. |
 | `sofia_ir_rhs_1d` | `(
     p: ptr<SofiaIrProgram>, u: ptr<f64>, out: ptr<f64>,
     n: i32, dx: f64, bc: i32, left: f64, right: f64
 ) -> i32` | Evaluate all RHS values without mutating the source field. |
+| `sofia_ir_rhs_2d` | `(
+    p: ptr<SofiaIrProgram>, u: ptr<f64>, out: ptr<f64>,
+    nx: i32, ny: i32, dx: f64, dy: f64, bc_x: i32, bc_y: i32
+) -> i32` | Evaluate a validated scalar RHS on a rectangular, cell-centered grid. This stage accepts periodic boundaries on both axes. Samples are row-major: index = j * nx + i. Both dimensions use separate spacing. |
 | `sofia_ir_step_1d` | `(
     p: ptr<SofiaIrProgram>, u: ptr<f64>, out: ptr<f64>,
     k1: ptr<f64>, k2: ptr<f64>, k3: ptr<f64>, k4: ptr<f64>, tmp: ptr<f64>,
