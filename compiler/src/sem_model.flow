@@ -401,13 +401,13 @@ export function sem_new(strict: bool) -> ptr<Sem> {
     c.reason_pool = sem_sv_new()
     c.rt_unsafe_reason = sem_sm_new()
     c.heap_unsafe_reason = sem_sm_new()
-    c.current_rt_safe_fn = null
-    c.current_safe_fn = null
+    c.current_rt_safe_fn = null as string
+    c.current_safe_fn = null as string
     c.rt_safe_from_domain = false
-    c.current_rt_trait = null
+    c.current_rt_trait = null as string
     c.handler_stack = sem_pv_new()
     sem_pv_push(c.handler_stack, sem_sv_new() as ptr<void>)
-    c.current_function_name = null
+    c.current_function_name = null as string
     c.function_effects = sem_sm_new()
     c.function_effect_lists = sem_pv_new()
     c.function_decls = sem_sm_new()

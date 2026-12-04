@@ -1,15 +1,15 @@
-# Sofia-class scientific computing in Flow — initial native kernels
+# Sofia-class scientific computing in Flow: initial native kernels
 
-This directory begins an **independent Flow-native implementation** of the
-scientific-computing capabilities demonstrated by Fermioniq's Sofia. It is
-**not Fermioniq Sofia**, does not include their engine's source, and does not
-claim to reproduce their three showcase movies or results yet.
+This directory contains an independent Flow-native implementation of
+scientific-computing capabilities demonstrated by Fermioniq's Sofia. It uses
+no source from their engine and has not reproduced the three published movies
+or numerical results.
 
 Sources and targets:
-- [Sofia docs (public)](https://github.com/fermioniq/sofia-docs) — documented
+- [Sofia docs (public)](https://github.com/fermioniq/sofia-docs). They describe
   domains, fields, symbolic PDEs, discretisation, IR, time integrators and code generation.
-- [Sofia showcase](https://fermioniq.github.io/sofia-showcase-page/) — three
-  independent numerical reference cases (8 October 2026).
+- [Sofia published cases](https://fermioniq.github.io/sofia-showcase-page/).
+  This page describes three numerical reference cases (8 October 2026).
 - Existing Flow scientific syntax: `examples/evolution/heat_diffusion.flow`,
   `docs/language/physics-dsl.md`, and `lib/stdlib/dynamics/pde.flow`.
 
@@ -41,10 +41,10 @@ divergence reduction. Run with:
 
 Run these contracts with `./flow test-lang` (or pass individual test paths).
 Read the actual check results for the revision being evaluated. Numerical
-smoke tests are not independent benchmark validation. The Taylor–Green test
-checks short, small-grid kinetic-energy decay in `f64`; it does not establish
-the showcase's viscosity-error target in both precisions, long-run stability,
-or GPU performance.
+smoke tests are not independent benchmark validation. The Taylor-Green test
+checks short, small-grid kinetic-energy decay in `f64`. Its results leave the
+published viscosity-error target in both precisions, long-run stability and
+GPU performance untested.
 
 ## Relationship to Fermioniq's three reference cases
 
@@ -68,15 +68,14 @@ obtained reference at the stated resolution.
 ### Amsterdam Science Park / `lattice_boltzmann`
 
 The published case uses D3Q19 LES on roughly 80 M cells, 2 m spacing,
-3D BAG building heights, and an NVIDIA GH200, validated with Taylor–Green
+3D BAG building heights, and an NVIDIA GH200, validated with Taylor-Green
 viscosity within 0.5%, reported peak Mach 0.12 and mass drift 9e-5.
 Flow supplies the periodic BGK conservation core and
 `sofia_lbm_d3q19_les_step` with solid-mask bounce-back, Smagorinsky relaxation
-and Guo forcing. Those code paths do not by themselves validate obstacle
-flow or turbulence. It does *not* yet supply the showcase's inlet/outlet
-and wall model, multi-relaxation-time collision, GH200 dispatch or 3D BAG import.
-Those are nontrivial accuracy and performance dependencies, not rendering
-details.
+and Guo forcing. Obstacle flow and turbulence still need validation. The
+published case's inlet/outlet and wall model, multi-relaxation-time collision,
+GH200 dispatch and 3D BAG import remain unimplemented. These affect numerical
+accuracy and performance.
 
 To reproduce: load obstacle masks at native physical coordinates, validate
 nonzero LES/forcing and wall paths against channel/obstacle references, add
@@ -88,8 +87,8 @@ and establish GPU lowering, long-run mass/Mach and convergence gates.
 The published case uses 56 M cells, 4 mm near-body resolution, wall-modelled
 LES, a 61° AhmedML rear slant, and reported mean drag coefficient 0.231
 versus reference 0.238. Flow supplies periodic momentum advection/diffusion
-and a pressure-Poisson projection. This is not the AhmedML wall-modelled LES
-configuration. There are no solid-body boundaries, wall-modelled LES,
+and a pressure-Poisson projection. The current implementation has no
+AhmedML wall-modelled LES configuration, solid-body boundaries,
 boundary-layer mesh grading or drag integration; the Poisson solver is a
 small-grid Jacobi baseline.
 
@@ -101,10 +100,9 @@ and convergence studies with the AhmedML geometry and reference conditions.
 
 `lib/stdlib/science/sofia_ir.flow` is the first self-contained **library
 builder API** for expressing PDEs as a typed, ordered operation DAG. It does
-not add language syntax or resolve the open parser/API design decision in
-`docs/project/Questions.md`. The experimental API is intentionally kept
-separate from `sofia_domain.flow` and should not be frozen until its
-staggered-grid and solver-IR semantics are reviewed.
+not add language syntax. The experimental API is intentionally kept separate
+from `sofia_domain.flow` and should not be frozen until its staggered-grid and
+solver-IR semantics are reviewed.
 
 Supported nodes are a scalar field, explicitly dimensioned constants,
 addition/subtraction/multiplication, centered first derivative, and a
@@ -121,30 +119,38 @@ node only. It does not yet implement field-to-field interpolation, mixed
 derivatives, generic boundary stencils, spatially varying coefficients
 inside derivative operators, implicit integrators, or GPU code generation.
 
+`lib/stdlib/science/sofia_plan.flow` validates requests against the current
+interpreter path and records its requirements: a uniform 1D grid, one
+cell-centered scalar field, periodic or Dirichlet boundaries, second-order
+stencils, one ghost layer, `f64`, and the CPU interpreter. The plan does not
+execute the equation or emit backend code. Unsupported locations, precision,
+and backends return explicit status codes. The API remains experimental.
+
 Run the prototype and its physically meaningful tests:
 
 ```text
 ./flow run examples/science/sofia/symbolic_diffusion.flow
 ./flow run tests/lang/test_sofia_ir_diffusion.flow
 ./flow run tests/lang/test_sofia_ir_boundary_units.flow
+./flow run tests/lang/test_sofia_plan.flow
 ```
 
-The Fourier-mode regression compares both Euler and RK4 against the **exact
-semi-discrete Fourier eigenvalue** of the central-difference Laplacian, not
-just against a visually plausible animation. Separate tests reject
-dimensionally invalid PDEs and check a linear steady Dirichlet solution.
+The Fourier-mode regression compares Euler and RK4 against the exact
+semi-discrete Fourier eigenvalue of the central-difference Laplacian. Separate
+tests report numerical error, reject dimensionally invalid PDEs, and check a
+linear steady Dirichlet solution.
 All numerical methods still require a caller-selected stable timestep.
 
-The intended next slice separates this high-level expression graph from
-a typed lowering plan that records grid locations, units, ghost layers,
-the chosen discretization order and backend. Only then should execution
-be lowered to Flow's MLIR/GPU infrastructure. CPU interpreter correctness
-is not evidence of the reference Sofia GPU performance.
+The lowering plan is the first separation between this high-level expression
+graph and future execution backends. Later slices can add staggered locations,
+nonuniform grids, higher-order discretizations, and backend lowering after
+their semantics are specified. CPU interpreter correctness is not evidence of
+the reference Sofia GPU performance.
 
 ## From this numerical core to a full Flow-native Sofia equivalent
 
-The intended public library should own the **entire** computational path
-in Flow, not shell out to Python: typed domain and coordinates (structured
+The intended public library should own the entire computational path in Flow.
+It should avoid Python dependencies and provide typed domains and coordinates (structured
 and particle), symbolic fields and staggering, field algebra and
 dimension/unit checking, discrete differential operators and
 interpolation, explicit/implicit time integration, boundary-condition IR,
@@ -153,16 +159,16 @@ composition, a non-Python staging/optimisation IR, MLIR/LLVM and GPU codegen,
 runtime memory ownership and scheduling, deterministic output/checkpoint
 formats, and scientific validation.
 
-The domain/field descriptors and coordinate helpers are a foundation, not a
-symbolic field system: memory and staggering are integer metadata, and the
-API does not enforce unit/location compatibility or perform host/device
-transfers. A typed Flow expression/solver IR and its semantic contracts
-remain separate work under #1650.
+The domain/field descriptors and coordinate helpers form the foundation for a
+symbolic field system. Memory and staggering are integer metadata. The current
+API leaves unit/location compatibility and host/device transfers to the
+caller. A typed Flow expression/solver IR and its semantic contracts remain
+separate work under #1650.
 
 Important semantic decisions: define discrete conservation and boundary
-operators before syntax sugar; reject inconsistent locations/units rather
-than silently interpolating; keep solver state distinct from render state;
-force explicit tolerances, precision and timestep constraints; attach
+operators before syntax sugar; reject inconsistent locations/units; keep
+solver state distinct from render state; force explicit tolerances, precision
+and timestep constraints; attach
 machine-readable conservation and convergence tests to each reference case.
 
 ### Acceptance gates

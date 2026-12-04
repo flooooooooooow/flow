@@ -455,7 +455,7 @@ export function browser_main(env: ptr<Env>, lessons: ptr<BlkList>, filter: strin
                 sn.title = b.title
             }
             sn.code = b.code
-            sn.stage = null
+            sn.stage = null as string
             sn.br = -1
             snips[n] = sn
             n = n + 1

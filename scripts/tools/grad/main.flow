@@ -1307,19 +1307,6 @@ function op_name(op: i32) -> string {
     return "sqrt"
 }
 
-function join_plus(l: ptr<StrList>) -> string {
-    if ft_list_len(l) == 0 {
-        return "0.0"
-    }
-    let mut out: string = ft_list_get(l, 0)
-    let mut i: i32 = 1
-    while i < ft_list_len(l) {
-        out = out + " + " + ft_list_get(l, i)
-        i = i + 1
-    }
-    return out
-}
-
 function gen_flow(t: ptr<Tape>, fname: string, out_idx: i32) -> string {
     let params: ptr<StrList> = t[0].params
     let ops: ptr<i32> = t[0].op
@@ -1355,49 +1342,22 @@ function gen_flow(t: ptr<Tape>, fname: string, out_idx: i32) -> string {
         i = i + 1
     }
 
-    # Reverse-mode adjoints: contributions per node, propagated high to low.
-    let contrib: ptr<ptr<StrList>> = malloc(((n + 1) as i64) * 8) as ptr<ptr<StrList>>
+    # Mark nodes that can reach the output so unused operations do not evaluate
+    # invalid derivatives such as 0.0 / 0.0.
+    let active: ptr<i32> = new_i32(n + 1)
     i = 0
     while i < n {
-        contrib[i] = ft_list_new()
+        active[i] = 0
         i = i + 1
     }
-    ft_list_push(contrib[out_idx], "1.0")
-    i = n - 1
+    active[out_idx] = 1
+    i = out_idx
     while i >= 0 {
         let op2: i32 = ops[i]
-        let ai: string = join_plus(contrib[i])
-        let skip: bool = ft_eq(ai, "0.0") or op2 == OP_CONST or op2 >= OP_VAR
-        if skip == false {
-            let a: i32 = aa[i]
-            let b: i32 = bb[i]
-            let pa: string = "(" + ai + ")"
-            if op2 == OP_ADD {
-                ft_list_push(contrib[a], pa)
-                ft_list_push(contrib[b], pa)
-            } elif op2 == OP_SUB {
-                ft_list_push(contrib[a], pa)
-                ft_list_push(contrib[b], "(-1.0 * " + pa + ")")
-            } elif op2 == OP_MUL {
-                ft_list_push(contrib[a], pa + " * " + tv(b))
-                ft_list_push(contrib[b], pa + " * " + tv(a))
-            } elif op2 == OP_DIV {
-                ft_list_push(contrib[a], pa + " * (1.0 / " + tv(b) + ")")
-                ft_list_push(contrib[b], pa + " * (-1.0 * " + tv(a) + " / (" + tv(b) + " * " + tv(b) + "))")
-            } elif op2 == OP_NEG {
-                ft_list_push(contrib[a], "(-1.0 * " + pa + ")")
-            } elif op2 == OP_SIN {
-                ft_list_push(contrib[a], pa + " * cos(" + tv(a) + ")")
-            } elif op2 == OP_COS {
-                ft_list_push(contrib[a], pa + " * (-1.0 * sin(" + tv(a) + "))")
-            } elif op2 == OP_EXP {
-                ft_list_push(contrib[a], pa + " * exp(" + tv(a) + ")")
-            } elif op2 == OP_LOG {
-                ft_list_push(contrib[a], pa + " * (1.0 / " + tv(a) + ")")
-            } elif op2 == OP_SQRT {
-                ft_list_push(contrib[a], pa + " * (0.5 / sqrt(" + tv(a) + "))")
-            } elif op2 == OP_SIGMOID {
-                ft_list_push(contrib[a], pa + " * (" + tv(i) + " * (1.0 - " + tv(i) + "))")
+        if active[i] != 0 and op2 != OP_CONST and op2 < OP_VAR {
+            active[aa[i]] = 1
+            if op2 != OP_NEG and op2 != OP_SIN and op2 != OP_COS and op2 != OP_EXP and op2 != OP_LOG and op2 != OP_SQRT and op2 != OP_SIGMOID {
+                active[bb[i]] = 1
             }
         }
         i = i - 1
@@ -1430,9 +1390,47 @@ function gen_flow(t: ptr<Tape>, fname: string, out_idx: i32) -> string {
         i = i + 1
     }
     out = out + "\n    # reverse-mode adjoints\n"
+    i = 0
+    while i < n {
+        out = out + "    let mut adj" + ft_itoa(i) + ": f32 = 0.0\n"
+        i = i + 1
+    }
+    out = out + "    adj" + ft_itoa(out_idx) + " = 1.0\n"
     i = n - 1
     while i >= 0 {
-        out = out + "    let adj" + ft_itoa(i) + ": f32 = " + join_plus(contrib[i]) + "\n"
+        let op2: i32 = ops[i]
+        if active[i] != 0 and op2 != OP_CONST and op2 < OP_VAR {
+            let a: i32 = aa[i]
+            let b: i32 = bb[i]
+            let adj: string = "adj" + ft_itoa(i)
+            if op2 == OP_ADD {
+                out = out + "    adj" + ft_itoa(a) + " = adj" + ft_itoa(a) + " + " + adj + "\n"
+                out = out + "    adj" + ft_itoa(b) + " = adj" + ft_itoa(b) + " + " + adj + "\n"
+            } elif op2 == OP_SUB {
+                out = out + "    adj" + ft_itoa(a) + " = adj" + ft_itoa(a) + " + " + adj + "\n"
+                out = out + "    adj" + ft_itoa(b) + " = adj" + ft_itoa(b) + " - " + adj + "\n"
+            } elif op2 == OP_MUL {
+                out = out + "    adj" + ft_itoa(a) + " = adj" + ft_itoa(a) + " + " + adj + " * " + tv(b) + "\n"
+                out = out + "    adj" + ft_itoa(b) + " = adj" + ft_itoa(b) + " + " + adj + " * " + tv(a) + "\n"
+            } elif op2 == OP_DIV {
+                out = out + "    adj" + ft_itoa(a) + " = adj" + ft_itoa(a) + " + " + adj + " * (1.0 / " + tv(b) + ")\n"
+                out = out + "    adj" + ft_itoa(b) + " = adj" + ft_itoa(b) + " + " + adj + " * (-1.0 * " + tv(a) + " / (" + tv(b) + " * " + tv(b) + "))\n"
+            } elif op2 == OP_NEG {
+                out = out + "    adj" + ft_itoa(a) + " = adj" + ft_itoa(a) + " - " + adj + "\n"
+            } elif op2 == OP_SIN {
+                out = out + "    adj" + ft_itoa(a) + " = adj" + ft_itoa(a) + " + " + adj + " * cos(" + tv(a) + ")\n"
+            } elif op2 == OP_COS {
+                out = out + "    adj" + ft_itoa(a) + " = adj" + ft_itoa(a) + " - " + adj + " * sin(" + tv(a) + ")\n"
+            } elif op2 == OP_EXP {
+                out = out + "    adj" + ft_itoa(a) + " = adj" + ft_itoa(a) + " + " + adj + " * exp(" + tv(a) + ")\n"
+            } elif op2 == OP_LOG {
+                out = out + "    adj" + ft_itoa(a) + " = adj" + ft_itoa(a) + " + " + adj + " * (1.0 / " + tv(a) + ")\n"
+            } elif op2 == OP_SQRT {
+                out = out + "    adj" + ft_itoa(a) + " = adj" + ft_itoa(a) + " + " + adj + " * (0.5 / sqrt(" + tv(a) + "))\n"
+            } elif op2 == OP_SIGMOID {
+                out = out + "    adj" + ft_itoa(a) + " = adj" + ft_itoa(a) + " + " + adj + " * (" + tv(i) + " * (1.0 - " + tv(i) + "))\n"
+            }
+        }
         i = i - 1
     }
     out = out + "\n"

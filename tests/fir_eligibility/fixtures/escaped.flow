@@ -1,0 +1,5 @@
+# Negative fixture: address of a local escapes through the return.
+function leak() -> ptr<i32> {
+    let mut x: i32 = 0
+    return &x
+}

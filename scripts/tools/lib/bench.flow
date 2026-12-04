@@ -233,7 +233,7 @@ export function bn_run(argv: ptr<StrList>) -> ptr<BenchRun> {
         args[a] = ft_list_get(argv, a)
         a = a + 1
     }
-    args[n] = null
+    args[n] = null as string
     let fds: ptr<i32> = malloc(8) as ptr<i32>
     let _p: i32 = pipe(fds)
     let cap: i32 = 4194304
@@ -276,7 +276,7 @@ export function bn_run(argv: ptr<StrList>) -> ptr<BenchRun> {
         r[0].code = (st >> 8) & 255
     }
     r[0].out = buf as string
-    r[0].result = null
+    r[0].result = null as string
     r[0].seconds = 0.0
     r[0].has_seconds = false
     let lines: ptr<StrList> = ft_split_lines(r[0].out)

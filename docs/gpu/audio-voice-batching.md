@@ -82,6 +82,10 @@ a portable lowering/parity target, pending verification on GPU hardware.
 
 This test is deliberately **not** a real-time instrument yet.
 
+The proposed ownership, lifetime, reset, state handoff, callback, queue, and
+fallback contract is recorded in the [runtime ADR proposal](#runtime-adr-proposal).
+It must receive review before a public runtime API is stabilized.
+
 A production implementation needs a Flow-native, typed voice/parameter
 description and a lowering path that specialises a single voice into
 batched GPU kernels. The current GPU emitter subset has limited math
@@ -136,3 +140,141 @@ effects. Both compile through the existing `gpu-lower` harness; neither
 is yet a dispatchable callback-based audio library. Native
 `audio/gpu.flow` contains other experimental Metal routines and should
 not be conflated with this execution model.
+
+## Runtime ADR proposal
+
+Status: **proposal for review**. This section defines the runtime contract
+that must be accepted before a public GPU audio API is stabilized. It records
+no shipped API or real-time guarantee.
+
+### Context
+
+The GPU voice examples prove compiler lowering and CPU parity for stateful
+kernels. They allocate through the test runner and read results back for each
+dispatch. They do not provide a resident audio engine.
+
+An audio callback cannot wait for GPU work. A dispatch that finishes after its
+audio deadline cannot be repaired by blocking the callback. The runtime needs
+a separate producer that owns device work and supplies completed blocks
+through bounded storage.
+
+### Proposed decisions
+
+#### Ownership and lifetime
+
+- An engine handle owns its device context, queue, pipelines, GPU buffers,
+  worker threads, event storage, CPU fallback state, and audio block queues.
+- Creation and destruction happen on a control thread. The engine is fully
+  prepared before an audio callback can access it.
+- The callback borrows its output buffer only for that call. The engine does
+  not retain caller-owned pointers. Control updates copy data into bounded,
+  engine-owned storage before the update call returns.
+- Destruction first detaches the callback, then stops and joins workers, then
+  releases device resources. Destruction from the callback is invalid.
+- No API may expose an owning GPU buffer whose lifetime depends on a callback
+  invocation or a temporary host mapping.
+
+#### Audio callback
+
+The callback only reads a completed block from a bounded, lock-free
+single-producer, single-consumer ring and copies samples to the supplied
+output. It performs no GPU submission or wait, compilation, allocation, lock
+acquisition, file or device I/O, logging, or host synchronization.
+
+If the next block is unavailable, the callback writes silence and increments
+an atomic underrun counter. It does not repeat an old block because stale
+audio can conceal a scheduling failure and violate the frame timeline. The
+callback never waits for a fallback block.
+
+The callback consumes blocks in monotonically increasing frame order. Each
+block carries a frame start, frame count, channel count, and reset generation.
+Blocks with a stale generation or unexpected frame start are discarded and
+counted as underruns. The consumer retains a cursor when a callback consumes
+only part of a block. If a callback spans blocks, it copies each contiguous
+part in order and writes silence for any missing frames.
+
+#### Producer and queues
+
+- One producer owns each engine's mutable synthesis state and writes the
+  output ring. One audio callback consumes it.
+- Ring capacity is fixed at engine creation. Audio processing allocates no
+  memory. Queue-full behavior rejects or defers control updates; it never
+  overwrites unread audio.
+- Engine creation verifies that the callback's queue indices and counters use
+  lock-free atomics on the target. A target without them cannot claim the
+  real-time callback contract.
+- The producer submits work far enough ahead to cover measured wake-up and
+  device jitter. It bounds the amount of queued future audio so event changes
+  do not acquire unbounded latency.
+- Timestamped note and parameter events enter a bounded control queue. The
+  producer applies them at their declared sample frame. Once a block is
+  published, its samples and state transition are immutable.
+- A queue overflow is reported to the control side. The engine does not
+  silently drop, reorder, or partially apply a multi-event update.
+
+#### State handoff and reset
+
+The producer is the only writer of voice state. It associates every state
+transition and rendered block with a frame interval and generation. GPU
+state checkpoints copy through a preallocated readback ring. The producer
+observes transfer completion asynchronously. It retains bounded input and
+event history from the latest available checkpoint through the current frame.
+The producer can wait for a GPU fence while collecting a checkpoint; the audio
+callback cannot.
+
+The CPU fallback starts from the latest completed checkpoint and replays the
+same Flow DSP, input, and event stream to the next uncommitted frame. The
+producer publishes fallback audio only at that frame. If it cannot meet that
+frame, the callback emits silence until a correctly ordered block is ready.
+It never splices stale or out-of-order audio into the stream.
+
+A reset request enters the bounded control queue. The producer increments the
+generation and schedules a defined initial state at a frame boundary. It
+discards queued blocks from earlier generations and renders from the reset
+state. The callback outputs silence while waiting for the first block of the
+new generation.
+
+#### Device failure and overload
+
+Device errors, queue stalls, missed deadlines, fallback transitions, queue
+depth, and underruns are observable counters or records read outside the
+callback. A device failure disables submissions to that backend for the
+engine instance. The producer attempts CPU rendering from the latest valid
+checkpoint. Recovery requires device reinitialization on the control thread,
+then resumes at a later frame boundary with an explicit state transfer and
+generation change.
+
+The runtime does not claim hard real-time safety from average kernel time or
+from a host-side mock. If neither backend can supply a block on time, the
+callback writes silence and records the miss.
+
+### Alternatives rejected for this proposal
+
+- Synchronous GPU work in the audio callback. Device wake-up and fence waits
+  have unbounded callback latency.
+- Per-block runner construction or device-buffer allocation. Both add
+  unpredictable work and break resident execution.
+- Repeating the previous audio block on underrun. This hides missed frames
+  and changes the intended signal timeline.
+- CPU fallback inside the callback. It makes callback cost depend on the
+  entire synthesis graph and can allocate or block.
+- A raw GPU buffer handle exposed to application code. Its device mapping and
+  lifetime would outlive the synchronization contract.
+
+### Required evidence before API stabilization
+
+- Tests for callback silence, queue underrun and overflow, frame order,
+  generation changes, reset, worker shutdown, device loss, and CPU fallback.
+- A runtime audit showing the callback path performs only bounded ring reads,
+  sample copies, and atomic counter updates.
+- CPU and GPU output parity across supported voice programs, variable blocks,
+  event updates, resets, and state handoff.
+- At least 60 seconds of end-to-end runs for each claimed target. Record
+  p50, p99 and p99.9 scheduling time, device latency, dropouts, queue depth,
+  fallback count, power, and machine details at the issue's listed block and
+  voice counts.
+- Real-device evidence for each supported GPU backend. Generated PTX, SPIR-V,
+  Metal source, or a host reference alone does not establish device execution.
+
+Until these decisions receive human review and the evidence gates pass, the
+existing voice batch programs remain compiler and parity tests only.
