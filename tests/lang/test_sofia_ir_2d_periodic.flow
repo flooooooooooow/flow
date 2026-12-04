@@ -1,0 +1,92 @@
+# Check the row-major 2D periodic scalar evaluator on a discrete Fourier mode.
+import "stdlib/science/sofia_ir.flow"
+import "stdlib/math.flow"
+
+function ir2d_abs(x: f64) -> f64 {
+    if x < 0.0 { return 0.0 - x }
+    return x
+}
+
+function main() -> i32 {
+    let nodes: array<SofiaIrNode, 24> = [
+        SofiaIrNode {
+            kind: 0, a: -1, b: -1, value: 0.0,
+            length_dim: 0, time_dim: 0, quantity_dim: 0
+        }
+    ]
+    let mut p: SofiaIrProgram = sofia_ir_new(nodes, 24)
+    let field: i32 = sofia_ir_field(&p, 0, 0, 1)
+    let gx: i32 = sofia_ir_gradient_x(&p, field)
+    let gy: i32 = sofia_ir_gradient_y(&p, field)
+    let lx: i32 = sofia_ir_laplacian_x(&p, field)
+    let ly: i32 = sofia_ir_laplacian_y(&p, field)
+    let alpha: i32 = sofia_ir_constant(&p, 0.2, 2, -1, 0)
+    let vx: i32 = sofia_ir_constant(&p, 0.3, 1, -1, 0)
+    let vy: i32 = sofia_ir_constant(&p, -0.15, 1, -1, 0)
+    let diffusion_x: i32 = sofia_ir_mul(&p, alpha, lx)
+    let diffusion_y: i32 = sofia_ir_mul(&p, alpha, ly)
+    let transport_x: i32 = sofia_ir_mul(&p, vx, gx)
+    let transport_y: i32 = sofia_ir_mul(&p, vy, gy)
+    let diffusion: i32 = sofia_ir_add(&p, diffusion_x, diffusion_y)
+    let transport: i32 = sofia_ir_add(&p, transport_x, transport_y)
+    let rhs: i32 = sofia_ir_add(&p, diffusion, transport)
+    if sofia_ir_set_rhs(&p, rhs) != 0 or sofia_ir_validate(&p) != 0 { return 1 }
+
+    let u: array<f64, 30> = [0.0]
+    let out: array<f64, 30> = [0.0]
+    let nx: i32 = 5
+    let ny: i32 = 6
+    let dx: f64 = 0.4
+    let dy: f64 = 0.7
+    for j in 0 to ny {
+        for i in 0 to nx {
+            let xmode: f64 = cos(2.0 * PI * (i as f64) / (nx as f64))
+            let ymode: f64 = 0.5 * cos(2.0 * PI * (j as f64) / (ny as f64))
+            u[j * nx + i] = xmode + ymode
+        }
+    }
+    if sofia_ir_rhs_2d(&p, u, out, nx, ny, dx, dy,
+                       SOFIA_BC_PERIODIC, SOFIA_BC_PERIODIC) != 0 { return 2 }
+
+    let theta_x: f64 = 2.0 * PI / (nx as f64)
+    let theta_y: f64 = 2.0 * PI / (ny as f64)
+    for j in 0 to ny {
+        for i in 0 to nx {
+            let xmode: f64 = cos(theta_x * (i as f64))
+            let ymode: f64 = 0.5 * cos(theta_y * (j as f64))
+            let lapx: f64 = 2.0 * (cos(theta_x) - 1.0) * xmode / (dx * dx)
+            let lapy: f64 = 2.0 * (cos(theta_y) - 1.0) * ymode / (dy * dy)
+            let gradx: f64 = -sin(theta_x) * sin(theta_x * (i as f64)) / dx
+            let grady: f64 = -0.5 * sin(theta_y) * sin(theta_y * (j as f64)) / dy
+            let expected: f64 = 0.2 * (lapx + lapy) + 0.3 * gradx - 0.15 * grady
+            if ir2d_abs(out[j * nx + i] - expected) > 1e-6 { return 3 }
+        }
+    }
+
+    if sofia_ir_rhs_2d(&p, u, out, 2, ny, dx, dy,
+                       SOFIA_BC_PERIODIC, SOFIA_BC_PERIODIC) != 15 { return 4 }
+    if sofia_ir_rhs_2d(&p, u, out, nx, 2, dx, dy,
+                       SOFIA_BC_PERIODIC, SOFIA_BC_PERIODIC) != 15 { return 5 }
+    if sofia_ir_rhs_2d(&p, u, out, nx, ny, 0.0, dy,
+                       SOFIA_BC_PERIODIC, SOFIA_BC_PERIODIC) != 15 { return 6 }
+    if sofia_ir_rhs_2d(&p, u, out, nx, ny, dx, -1.0,
+                       SOFIA_BC_PERIODIC, SOFIA_BC_PERIODIC) != 15 { return 7 }
+    if sofia_ir_rhs_2d(&p, u, out, nx, ny, dx, dy,
+                       SOFIA_BC_DIRICHLET, SOFIA_BC_PERIODIC) != 16 { return 8 }
+    if sofia_ir_rhs_2d(&p, u, u, nx, ny, dx, dy,
+                       SOFIA_BC_PERIODIC, SOFIA_BC_PERIODIC) != 15 { return 9 }
+    if sofia_ir_rhs_2d(&p, u, out, 1073741824, 3, dx, dy,
+                       SOFIA_BC_PERIODIC, SOFIA_BC_PERIODIC) != 15 { return 10 }
+
+    # A y derivative cannot be evaluated through the 1D API.
+    let mut p1: SofiaIrProgram = sofia_ir_new(nodes, 24)
+    let f1: i32 = sofia_ir_field(&p1, 0, 0, 1)
+    let gy1: i32 = sofia_ir_gradient_y(&p1, f1)
+    let vy1: i32 = sofia_ir_constant(&p1, 1.0, 1, -1, 0)
+    let rhs1: i32 = sofia_ir_mul(&p1, vy1, gy1)
+    if sofia_ir_set_rhs(&p1, rhs1) != 0 or sofia_ir_validate(&p1) != 0 { return 11 }
+    if sofia_ir_rhs_1d(&p1, u, out, 30, dx, SOFIA_BC_PERIODIC, 0.0, 0.0) != 22 {
+        return 12
+    }
+    return 0
+}

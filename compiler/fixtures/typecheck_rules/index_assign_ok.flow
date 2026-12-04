@@ -1,0 +1,6 @@
+# expect: ok
+function main() -> i32 {
+    let mut items: array<i32, 2> = [1, 2]
+    items[0] = 3
+    return 0
+}

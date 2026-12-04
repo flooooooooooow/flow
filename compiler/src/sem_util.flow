@@ -340,7 +340,7 @@ export function sem_sm_new() -> ptr<SemStrMap> {
     m.vals = malloc(64 * 4) as ptr<i32>
     let mut i: i32 = 0
     while i < 64 {
-        m.keys[i] = null
+        m.keys[i] = null as string
         i = i + 1
     }
     return m
@@ -377,7 +377,7 @@ function sem_sm_grow(m: ptr<SemStrMap>) {
     m.vals = malloc((m.cap as i64) * 4) as ptr<i32>
     let mut i: i32 = 0
     while i < m.cap {
-        m.keys[i] = null
+        m.keys[i] = null as string
         i = i + 1
     }
     i = 0

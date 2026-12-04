@@ -78,6 +78,12 @@ import .mlir_core {
     mlg_v, mlg_label, mlg_new_label, mlg_has_terminator, mlg_new_val,
     mlg_raw_val, mlg_vty, mlg_set_vty, mlg_vuns, mlg_set_vuns, mlg_vllarr
 }
+import .mlir_type {
+    mlg_is_struct_mt, mlg_is_llarr_mt, mlg_is_memref_mt, mlg_is_vector_mt,
+    mlg_vector_scalar_lanes, mlg_is_tensor_type_mt, mlg_is_float_mt,
+    mlg_starts_i, mlg_is_int_mt, mlg_width, mlg_llarr_of, mlg_memref_of,
+    mlg_vector_of, mlg_put_atom_type
+}
 import .mlir_cast { mlg_cast_scalar }
 import .mlir_vector { mlg_vector_from_values, mlg_vector_cast }
 import .mlir_complex {
@@ -240,57 +246,6 @@ function mlg_kind(m: ptr<Mlg>, id: i32) -> i32 {
     return m[0].arena.nodes[id].kind
 }
 
-# ---------------------------------------------------------------------------
-# Type tables
-# ---------------------------------------------------------------------------
-function mlg_is_struct_mt(t: i32) -> i32 {
-    if t >= MT_STRUCT and t < MT_LLARR {
-        return 1
-    }
-    return 0
-}
-
-function mlg_is_llarr_mt(t: i32) -> i32 {
-    if t >= MT_LLARR and t < MT_MEMREF {
-        return 1
-    }
-    return 0
-}
-
-function mlg_is_memref_mt(t: i32) -> i32 {
-    if t >= MT_MEMREF and t < MT_VECTOR {
-        return 1
-    }
-    return 0
-}
-
-function mlg_is_vector_mt(t: i32) -> i32 {
-    if t >= MT_VECTOR and t < MT_TENSOR {
-        return 1
-    }
-    return 0
-}
-
-function mlg_vector_scalar_lanes(m: ptr<Mlg>, t: i32) -> i32 {
-    if mlg_is_vector_mt(t) == 0 {
-        return 1
-    }
-    let outer: i32 = m[0].vc_n[t - MT_VECTOR]
-    let inner: i32 = mlg_vector_scalar_lanes(m, m[0].vc_elem[t - MT_VECTOR])
-    # Fail closed before multiplying nested tile dimensions (#666).
-    if outer <= 0 or inner <= 0 or outer > 2147483647 / inner {
-        return 0 - 1
-    }
-    return outer * inner
-}
-
-function mlg_is_tensor_type_mt(t: i32) -> i32 {
-    if t >= MT_TENSOR {
-        return 1
-    }
-    return 0
-}
-
 # 1 when a local of type `mt` is stored through llvm.alloca. Tensor dialect
 # values are never alloca-backed: they keep value semantics so a mutable
 # binding can be an scf.for iter_arg and One-Shot Bufferization can choose
@@ -308,150 +263,12 @@ function mlg_uses_alloca_storage(m: ptr<Mlg>, mt: i32, is_mut: i32) -> i32 {
     return 0
 }
 
-function mlg_is_float_mt(t: i32) -> i32 {
-    if t == MT_F32 or t == MT_F64 {
-        return 1
-    }
-    return 0
-}
-
-# Python `ty.startswith("i")`: i1..i64 and index.
-function mlg_starts_i(t: i32) -> i32 {
-    if (t >= MT_I1 and t <= MT_I64) or t == MT_I128 {
-        return 1
-    }
-    if t == MT_INDEX {
-        return 1
-    }
-    return 0
-}
-
-function mlg_is_int_mt(t: i32) -> i32 {
-    if (t >= MT_I1 and t <= MT_I64) or t == MT_I128 {
-        return 1
-    }
-    return 0
-}
-
-# int(ty[1:]) with Python's failure value 0.
-function mlg_width(t: i32) -> i32 {
-    if t == MT_I1 { return 1 }
-    if t == MT_I8 { return 8 }
-    if t == MT_I16 { return 16 }
-    if t == MT_I32 { return 32 }
-    if t == MT_I64 { return 64 }
-    if t == MT_I128 { return 128 }
-    if t == MT_F32 { return 32 }
-    if t == MT_F64 { return 64 }
-    return 0
-}
-
-function mlg_llarr_of(m: ptr<Mlg>, elem: i32, n: i32) -> i32 {
-    let mut i: i32 = 0
-    while i < m[0].nla {
-        if m[0].la_elem[i] == elem and m[0].la_n[i] == n {
-            return MT_LLARR + i
-        }
-        i = i + 1
-    }
-    if m[0].nla >= MLG_MAX_ARRS {
-        mlg_refuse(m, AST_NONE, "too many array types")
-        return MT_NONE
-    }
-    let k: i32 = m[0].nla
-    m[0].la_elem[k] = elem
-    m[0].la_n[k] = n
-    m[0].nla = k + 1
-    return MT_LLARR + k
-}
-
-function mlg_memref_of(m: ptr<Mlg>, elem: i32, n: i32) -> i32 {
-    let mut i: i32 = 0
-    while i < m[0].nmr {
-        if m[0].mr_elem[i] == elem and m[0].mr_n[i] == n {
-            return MT_MEMREF + i
-        }
-        i = i + 1
-    }
-    if m[0].nmr >= MLG_MAX_ARRS {
-        mlg_refuse(m, AST_NONE, "too many memref types")
-        return MT_NONE
-    }
-    let k: i32 = m[0].nmr
-    m[0].mr_elem[k] = elem
-    m[0].mr_n[k] = n
-    m[0].nmr = k + 1
-    return MT_MEMREF + k
-}
-
 function mlg_put_type(m: ptr<Mlg>, t: i32)
 
 function mlg_put_struct_type(m: ptr<Mlg>, k: i32)
 
-function mlg_vector_of(m: ptr<Mlg>, elem: i32, n: i32) -> i32 {
-    let mut i: i32 = 0
-    while i < m[0].nvc {
-        if m[0].vc_elem[i] == elem and m[0].vc_n[i] == n {
-            return MT_VECTOR + i
-        }
-        i = i + 1
-    }
-    if m[0].nvc >= MLG_MAX_ARRS {
-        mlg_refuse(m, AST_NONE, "too many vector types")
-        return MT_NONE
-    }
-    let k: i32 = m[0].nvc
-    m[0].vc_elem[k] = elem
-    m[0].vc_n[k] = n
-    m[0].nvc = k + 1
-    return MT_VECTOR + k
-}
-
 function mlg_put_type(m: ptr<Mlg>, t: i32) {
-    if t == MT_I1 {
-        mlg_s(m, "i1")
-        return
-    }
-    if t == MT_I8 {
-        mlg_s(m, "i8")
-        return
-    }
-    if t == MT_I16 {
-        mlg_s(m, "i16")
-        return
-    }
-    if t == MT_I32 {
-        mlg_s(m, "i32")
-        return
-    }
-    if t == MT_I64 {
-        mlg_s(m, "i64")
-        return
-    }
-    if t == MT_I128 {
-        mlg_s(m, "i128")
-        return
-    }
-    if t == MT_F32 {
-        mlg_s(m, "f32")
-        return
-    }
-    if t == MT_F64 {
-        mlg_s(m, "f64")
-        return
-    }
-    if t == MT_INDEX {
-        mlg_s(m, "index")
-        return
-    }
-    if t == MT_PTR {
-        mlg_s(m, "!llvm.ptr")
-        return
-    }
-    if t == MT_VOID {
-        mlg_s(m, "()")
-        return
-    }
+    if mlg_put_atom_type(m, t) == 1 { return }
     if mlg_is_struct_mt(t) == 1 {
         mlg_put_struct_type(m, t - MT_STRUCT)
         return
