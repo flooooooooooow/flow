@@ -11,6 +11,43 @@ Format:
 
 ## Open Questions
 
+### 2026-12-05: Zero-rate Poisson KL contract (#1806)
+
+**Context:** `stable_kl_poisson` in `lib/stdlib/stable_kl.flow` returns
+`valid=false` for any rate that is not positive and finite. The divergence
+D(Poisson(p) || Poisson(q)) = p log(p/q) - p + q has defined limits at the
+boundary. With p = 0 and q > 0 the value is q, the gradient with respect to q
+is 1, and the gradient with respect to p diverges to negative infinity. With
+q = 0 and p > 0 the divergence is infinite. With both rates zero it is 0.
+
+**Options:**
+1. Keep `valid=false` for every zero rate.
+2. Return the limit values with a flag for an infinite gradient or infinite value.
+3. Add a separate boundary function and keep `stable_kl_poisson` unchanged.
+
+**Recommendation:** Option 3. It leaves the shipped contract untouched and
+gives the boundary cases their own documented result type.
+
+**Status:** Open. Awaiting a human decision before the next #1806 slice.
+
+### 2026-12-05: Implicit float-to-int conversion (#1792)
+
+**Context:** flowc accepts implicit f64-to-integer conversion in every
+position, including `let k: i32 = 1.5` under default flags. The integer
+parameter work in #1819 therefore cannot reject `param k: i32 = 1.5` or a
+named-stage override of the same kind. The integer-specific negative cases on
+#1792 depend on this rule.
+
+**Options:**
+1. Reject implicit float-to-int conversion everywhere, behind a strict flag first.
+2. Reject it only for flow `param` defaults and named-stage overrides.
+3. Keep the current rule and document it.
+
+**Recommendation:** Option 1 behind an opt-in flag, then make it the default
+after the corpus passes. It fixes the general cause and covers the #1792 cases.
+
+**Status:** Open. Awaiting a human decision. This is a compatibility change.
+
 ### 2026-11-30: Reverse-mode gradients for tensor loops and parameter trees (#1824)
 
 **Context:** [Issue #1824](https://github.com/flooooooooooow/flow/issues/1824)
