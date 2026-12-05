@@ -1,0 +1,8 @@
+flow Osc {
+    state x : f64 = 0.0
+    param k : i32 = 1
+    x evolves as 1.0
+    when x reaches 1.0 {
+        k becomes 2
+    }
+}

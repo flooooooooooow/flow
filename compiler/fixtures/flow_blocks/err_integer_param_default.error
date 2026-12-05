@@ -1,0 +1,2 @@
+Error: param 'k' in flow 'Osc' needs a default value at line 3
+write 'param k : i32 = 1'
