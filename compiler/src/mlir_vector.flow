@@ -1,0 +1,112 @@
+# @module flowc.mlir_vector
+# Value-level construction and conversion for fixed-width MLIR vectors.
+# AST recognition, lane expression emission and type inference stay in
+# mlirgen.flow.
+
+import .mlir_core {
+    Mlg, MT_I1, MT_I8, MT_I16, MT_I32, MT_I64, MT_I128,
+    MT_F32, MT_F64, MT_VECTOR, MT_TENSOR, V_NONE,
+    mlg_new_val, mlg_line, mlg_v, mlg_s, mlg_i, mlg_nl
+}
+
+function mlg_vector_is_int(t: i32) -> i32 {
+    if (t >= MT_I1 and t <= MT_I64) or t == MT_I128 { return 1 }
+    return 0
+}
+
+function mlg_vector_is_float(t: i32) -> i32 {
+    if t == MT_F32 or t == MT_F64 { return 1 }
+    return 0
+}
+
+function mlg_vector_width(t: i32) -> i32 {
+    if t == MT_I1 { return 1 }
+    if t == MT_I8 { return 8 }
+    if t == MT_I16 { return 16 }
+    if t == MT_I32 { return 32 }
+    if t == MT_I64 { return 64 }
+    if t == MT_I128 { return 128 }
+    if t == MT_F32 { return 32 }
+    if t == MT_F64 { return 64 }
+    return 0
+}
+
+function mlg_vector_put_scalar_type(m: ptr<Mlg>, t: i32) {
+    if t == MT_I1 { mlg_s(m, "i1"); return }
+    if t == MT_I8 { mlg_s(m, "i8"); return }
+    if t == MT_I16 { mlg_s(m, "i16"); return }
+    if t == MT_I32 { mlg_s(m, "i32"); return }
+    if t == MT_I64 { mlg_s(m, "i64"); return }
+    if t == MT_I128 { mlg_s(m, "i128"); return }
+    if t == MT_F32 { mlg_s(m, "f32"); return }
+    if t == MT_F64 { mlg_s(m, "f64"); return }
+}
+
+function mlg_vector_put_type(m: ptr<Mlg>, t: i32) {
+    if t >= MT_VECTOR and t < MT_TENSOR {
+        let k: i32 = t - MT_VECTOR
+        mlg_s(m, "vector<")
+        mlg_i(m, m[0].vc_n[k])
+        mlg_s(m, "x")
+        mlg_vector_put_scalar_type(m, m[0].vc_elem[k])
+        mlg_s(m, ">")
+        return
+    }
+    mlg_vector_put_scalar_type(m, t)
+}
+
+# The facade evaluates each AST lane and determines its vector type. This
+# leaf emitter owns only the MLIR operation and result value.
+export function mlg_vector_from_values(
+    m: ptr<Mlg>, vals: ptr<i32>, n: i32, vt: i32
+) -> i32 {
+    let r: i32 = mlg_new_val(m, vt)
+    mlg_line(m)
+    mlg_v(m, r)
+    mlg_s(m, " = vector.from_elements ")
+    let mut i: i32 = 0
+    while i < n {
+        if i > 0 { mlg_s(m, ", ") }
+        mlg_v(m, vals[i])
+        i = i + 1
+    }
+    mlg_s(m, " : ")
+    mlg_vector_put_type(m, vt)
+    mlg_nl(m)
+    return r
+}
+
+# Elementwise conversion between equal-length numeric vectors. V_NONE means
+# the caller should keep handling the conversion.
+export function mlg_vector_cast(m: ptr<Mlg>, v: i32, from: i32, dst: i32) -> i32 {
+    let fk: i32 = from - MT_VECTOR
+    let dk: i32 = dst - MT_VECTOR
+    if m[0].vc_n[fk] != m[0].vc_n[dk] { return V_NONE }
+    let fe: i32 = m[0].vc_elem[fk]
+    let de: i32 = m[0].vc_elem[dk]
+    let mut op: string = ""
+    if mlg_vector_is_float(fe) == 1 and mlg_vector_is_float(de) == 1 {
+        op = if fe == MT_F32 { "arith.extf" } else { "arith.truncf" }
+    } elif mlg_vector_is_int(fe) == 1 and mlg_vector_is_float(de) == 1 {
+        op = "arith.sitofp"
+    } elif mlg_vector_is_float(fe) == 1 and mlg_vector_is_int(de) == 1 {
+        op = "arith.fptosi"
+    } elif mlg_vector_is_int(fe) == 1 and mlg_vector_is_int(de) == 1 {
+        op = if mlg_vector_width(fe) < mlg_vector_width(de) { "arith.extsi" } else { "arith.trunci" }
+    } else {
+        return V_NONE
+    }
+    let c: i32 = mlg_new_val(m, dst)
+    mlg_line(m)
+    mlg_v(m, c)
+    mlg_s(m, " = ")
+    mlg_s(m, op)
+    mlg_s(m, " ")
+    mlg_v(m, v)
+    mlg_s(m, " : ")
+    mlg_vector_put_type(m, from)
+    mlg_s(m, " to ")
+    mlg_vector_put_type(m, dst)
+    mlg_nl(m)
+    return c
+}
