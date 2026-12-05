@@ -270,6 +270,7 @@
     "stdlib:sofia_shallow_water": "library/stdlib-api.md",
     "stdlib:spice": "library/stdlib-api.md",
     "stdlib:srir": "library/stdlib-api.md",
+    "stdlib:stable_kl": "library/stdlib-api.md",
     "stdlib:state_space": "library/dynamics.md",
     "stdlib:string": "library/stdlib-api.md",
     "stdlib:synth": "library/stdlib-api.md",

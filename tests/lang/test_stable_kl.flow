@@ -1,0 +1,43 @@
+# References calculated from exact binary inputs with 75 decimal digits.
+import "stdlib/stable_kl.flow"
+
+function skl_test_close(actual: f64, expected: f64, tol: f64) -> bool {
+    let error: f64 = actual - expected
+    return error >= -tol && error <= tol
+}
+
+function main() -> i32 {
+    let r: f32 = 1.00000095367431640625
+    let e: StableKLScalar = stable_kl_exponential(1.0, r)
+    if !e.valid || !skl_test_close(e.value, 4.547470617660916e-13, 1.0e-19) { return 1 }
+    if !skl_test_close(e.dp, -9.5367431640625e-7, 1.0e-13) { return 2 }
+    if !skl_test_close(e.dq, 9.536734069124156e-7, 1.0e-13) { return 3 }
+    let p: StableKLScalar = stable_kl_poisson(r, 1.0)
+    if !p.valid || !skl_test_close(p.value, 4.547472063262434e-13, 1.0e-19) { return 4 }
+    if !skl_test_close(p.dp, 9.536738616591883e-7, 1.0e-13) { return 5 }
+    if !skl_test_close(p.dq, -9.5367431640625e-7, 1.0e-13) { return 6 }
+    let n: StableKLNormal = stable_kl_normal(0.0, r, 0.0, 1.0)
+    if !n.valid || !skl_test_close(n.value, 9.094944126525557e-13, 1.0e-19) { return 7 }
+    if !skl_test_close(n.d_scale_p, 1.907347723318666e-6, 1.0e-13) { return 8 }
+    if !skl_test_close(n.d_scale_q, -1.907349542307202e-6, 1.0e-13) { return 9 }
+    let m: StableKLNormal = stable_kl_normal(0.0, 1.0, 0.00000095367431640625, 1.0)
+    if !m.valid || !skl_test_close(m.value, 4.547473508864641e-13, 1.0e-19) { return 10 }
+    if m.d_mean_p >= 0.0 || m.d_mean_q <= 0.0 || m.d_scale_q >= 0.0 { return 11 }
+    let same_e: StableKLScalar = stable_kl_exponential(r, r)
+    let same_p: StableKLScalar = stable_kl_poisson(r, r)
+    let same_n: StableKLNormal = stable_kl_normal(r, r, r, r)
+    if !same_e.valid || same_e.value != 0.0 || same_e.dp != 0.0 || same_e.dq != 0.0 { return 12 }
+    if !same_p.valid || same_p.value != 0.0 || same_p.dp != 0.0 || same_p.dq != 0.0 { return 13 }
+    if !same_n.valid || same_n.value != 0.0 || same_n.d_mean_p != 0.0 || same_n.d_scale_p != 0.0 || same_n.d_mean_q != 0.0 || same_n.d_scale_q != 0.0 { return 14 }
+    let far_e: StableKLScalar = stable_kl_exponential(2.0, 1.0)
+    let far_p: StableKLScalar = stable_kl_poisson(2.0, 1.0)
+    if !far_e.valid || !skl_test_close(far_e.value, 0.1931471805599453, 1.0e-7) { return 15 }
+    if !far_p.valid || !skl_test_close(far_p.value, 0.3862943611198906, 1.0e-7) { return 16 }
+    let tiny: StableKLScalar = stable_kl_exponential(1.0e20, 1.0e-20)
+    if !tiny.valid || !(tiny.value > 90.0 && tiny.value < 92.0) { return 17 }
+    let invalid_e: StableKLScalar = stable_kl_exponential(0.0, 1.0)
+    let invalid_p: StableKLScalar = stable_kl_poisson(1.0, -1.0)
+    let invalid_n: StableKLNormal = stable_kl_normal(0.0, -1.0, 0.0, 1.0)
+    if invalid_e.valid || invalid_p.valid || invalid_n.valid { return 18 }
+    return 0
+}
