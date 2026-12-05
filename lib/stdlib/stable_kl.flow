@@ -112,3 +112,36 @@ export function stable_kl_normal(mean_p: f32, scale_p: f32, mean_q: f32, scale_q
     let sd: f64 = sdelta * (p + q)
     return StableKLNormal { valid: true, value: value, d_mean_p: delta / q2, d_scale_p: sd / (p * q2), d_mean_q: -delta / q2, d_scale_q: -(sd + delta * delta) / (q2 * q) }
 }
+
+# Poisson divergence with zero rates. Rates are finite and non-negative.
+# p > 0, q > 0 follows stable_kl_poisson. p = 0, q > 0 gives value q and
+# dq = 1, and dp diverges to negative infinity (dp_diverges, dp = 0).
+# p > 0, q = 0 gives an infinite divergence (infinite, value = 0).
+# p = 0, q = 0 gives value 0 and zero gradients.
+export struct StableKLPoissonBoundary {
+    valid: bool,
+    infinite: bool,
+    dp_diverges: bool,
+    value: f64,
+    dp: f64,
+    dq: f64
+}
+
+export function stable_kl_poisson_boundary(rate_p: f32, rate_q: f32) -> StableKLPoissonBoundary {
+    let p: f64 = rate_p as f64
+    let q: f64 = rate_q as f64
+    if !skl_finite(p) || !skl_finite(q) || p < 0.0 || q < 0.0 {
+        return StableKLPoissonBoundary { valid: false, infinite: false, dp_diverges: false, value: 0.0, dp: 0.0, dq: 0.0 }
+    }
+    if p > 0.0 && q > 0.0 {
+        let s: StableKLScalar = stable_kl_poisson(rate_p, rate_q)
+        return StableKLPoissonBoundary { valid: s.valid, infinite: false, dp_diverges: false, value: s.value, dp: s.dp, dq: s.dq }
+    }
+    if p > 0.0 {
+        return StableKLPoissonBoundary { valid: true, infinite: true, dp_diverges: false, value: 0.0, dp: 0.0, dq: 0.0 }
+    }
+    if q > 0.0 {
+        return StableKLPoissonBoundary { valid: true, infinite: false, dp_diverges: true, value: q, dp: 0.0, dq: 1.0 }
+    }
+    return StableKLPoissonBoundary { valid: true, infinite: false, dp_diverges: false, value: 0.0, dp: 0.0, dq: 0.0 }
+}
