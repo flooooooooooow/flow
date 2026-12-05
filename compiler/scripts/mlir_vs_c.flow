@@ -41,6 +41,8 @@
 #
 # Needs mlir-opt and mlir-translate (LLVM 22; Homebrew llvm on macOS). The
 # floor is kept per OS (`uname -s`).
+# Graphics programs use the headless recorder for both builds and render one
+# frame into the worker's temporary directory.
 #
 # Env: FLOWC_BIN=<path> tests that binary; by default the checked-in
 # bootstrap C is compiled to compiler/build/flowc_bootstrap.
@@ -105,6 +107,7 @@ function pick_cause(log: string, stage: string, root: string) -> string {
 function build(backend: string, file: string, dir: string) -> string {
     let base: string = path_stem(file, ".flow")
     env_set("FLOW_BUILD_ROOT", dir)
+    env_set("FLOW_GFX_RECORD_DIR", dir + "/frames")
     let argv: ptr<ProcStrs> = sl_of2("./flow", "compile")
     if s_eq(backend, "mlir") {
         sl_push(argv, "--backend=mlir")
@@ -131,7 +134,8 @@ function build(backend: string, file: string, dir: string) -> string {
 }
 
 # Run once; the exit code ("timeout" on a timeout).
-function run_one(exe: string, out: string) -> string {
+function run_one(exe: string, out: string, frames: string) -> string {
+    env_set("FLOW_GFX_RECORD_DIR", frames)
     let ec: i32 = gl_run_file(sl_of1(exe), out, GL_ERR_NULL, SECS)
     if ec == 124 or ec == 137 {
         return "timeout"
@@ -183,8 +187,8 @@ function worker(file: string, work: string, nondet: ptr<GlMap>, root: string) ->
         rm_rf(dir)
         return rec2
     }
-    let ce: string = run_one(dir + "/c/" + base, dir + "/c.out")
-    let me: string = run_one(dir + "/m/" + base, dir + "/m.out")
+    let ce: string = run_one(dir + "/c/" + base, dir + "/c.out", dir + "/c/frames")
+    let me: string = run_one(dir + "/m/" + base, dir + "/m.out", dir + "/m/frames")
     let mut st: string = ""
     let mut why: string = "-"
     if s_eq(me, "timeout") and not s_eq(ce, "timeout") {
@@ -198,8 +202,8 @@ function worker(file: string, work: string, nondet: ptr<GlMap>, root: string) ->
     } else {
         # A second run of each: output that changes from run to run is
         # not comparable.
-        let _c2: string = run_one(dir + "/c/" + base, dir + "/c.out2")
-        let _m2: string = run_one(dir + "/m/" + base, dir + "/m.out2")
+        let _c2: string = run_one(dir + "/c/" + base, dir + "/c.out2", dir + "/c/frames")
+        let _m2: string = run_one(dir + "/m/" + base, dir + "/m.out2", dir + "/m/frames")
         if not same_bytes(dir + "/c.out", dir + "/c.out2") or not same_bytes(dir + "/m.out", dir + "/m.out2") {
             st = "nondet"
         } else {
@@ -219,6 +223,9 @@ function worker_main(args: ptr<ProcStrs>, root: string) -> i32 {
     let work: string = sl_get(args, 1)
     SECS = s_atoi(sl_get(args, 2), 10)
     BUILD_SECS = s_atoi(sl_get(args, 3), 300)
+    env_set("FLOW_GFX_HEADLESS", "1")
+    env_set("FLOW_GFX_RECORD_FRAMES", "1")
+    env_set("FLOW_GFX_RECORD_SKIP", "0")
     let files: ptr<ProcStrs> = gl_file_lines(sl_get(args, 4))
     let nondet: ptr<GlMap> = gl_set_of(gl_file_lines(work + "/nondet"))
     let results: string = work + "/results." + s_itoa(pid())

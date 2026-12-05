@@ -1,0 +1,4 @@
+# Positive wiring-projection fixture: the result is the second parameter.
+function snd(a: i32, b: i32) -> i32 {
+    return b
+}

@@ -1,0 +1,207 @@
+# Opt-in FIR-G eligibility report for interaction-net conversion.
+# Execute: ./flow tool fir_eligibility [--json] PROGRAM.flow
+#
+# Default `flow fir-g` output is unchanged. This tool is read-only: it
+# lowers the program with the existing FIR-G graphifier, classifies each
+# function, and records a wiring-projection construction measurement when
+# that conversion is allowed. It does not attach an interaction net to
+# production flowc.
+
+import "tools/fir/lower.flow"
+import "tools/fir/graph.flow"
+import "tools/fir_eligibility/core.flow"
+import "tools/interaction_nets/core.flow"
+import "tools/hostlib/text.flow"
+
+extern {
+    function malloc(size: i64) -> ptr<void>
+    function free(p: ptr<void>)
+    function gettimeofday(tv: ptr<i64>, tz: ptr<void>) -> i32
+    function printf(fmt: string, ...) -> i32
+    function exit(code: i32)
+}
+
+function now_ms() -> f64 {
+    let tv: ptr<i64> = malloc(16) as ptr<i64>
+    let _rc: i32 = gettimeofday(tv, null)
+    let time: f64 = (tv[0] as f64) * 1000.0 + (tv[1] as f64) / 1000.0
+    free(tv as ptr<void>)
+    return time
+}
+
+function jq(s: string) -> string {
+    return t_cat3("\"", s, "\"")
+}
+
+function function_is_rt_safe(src: string, name: string) -> bool {
+    let key: string = t_cat("function ", name)
+    let pos: i32 = t_find(src, key)
+    if pos < 0 {
+        return false
+    }
+    let mut start: i32 = pos - 80
+    if start < 0 {
+        start = 0
+    }
+    return t_contains(t_sub(src, start, pos), "@rt_safe")
+}
+
+function bool_text(v: bool) -> string {
+    if v {
+        return "true"
+    }
+    return "false"
+}
+
+function print_rejections(mask: i32) {
+    let mut first: bool = true
+    let mut bit: i32 = 1
+    while bit <= REJ_RT_SAFE {
+        if (mask & bit) != 0 {
+            if not first {
+                printf(",")
+            }
+            first = false
+            printf("%s", jq(rejection_name(bit)))
+        }
+        bit = bit * 2
+    }
+}
+
+function measure_wiring() -> f64 {
+    # A wiring projection is two boundary agents joined at their
+    # principal ports. There is no redex. This measures construction
+    # cost of the representation.
+    let storage: ptr<InetNode> = malloc((4 as i64) * sizeof<InetNode>()) as ptr<InetNode>
+    if storage == null {
+        return -1.0
+    }
+    let mut net: InetNet = inet_new(storage, 4)
+    let start: f64 = now_ms()
+    let a: i32 = inet_add(&net, INET_BOUNDARY)
+    let b: i32 = inet_add(&net, INET_BOUNDARY)
+    if a < 0 or b < 0 or not inet_connect(&net, a * 3, b * 3) {
+        free(storage as ptr<void>)
+        return -1.0
+    }
+    let result: InetRun = inet_run(&net, 0)
+    let mut elapsed: f64 = now_ms() - start
+    if result.status != INET_DONE and result.status != INET_LIMIT {
+        elapsed = -1.0
+    }
+    let _live: i32 = inet_live_nodes(&net)
+    free(storage as ptr<void>)
+    return elapsed
+}
+
+export function main(argc: i32, argp: ptr<ptr<u8>>) -> i32 {
+    let mut json: bool = false
+    let mut program: string = ""
+    let mut i: i32 = 1
+    while i < argc {
+        let s: string = argp[i] as string
+        i = i + 1
+        if t_eq(s, "--json") {
+            json = true
+        } elif t_eq(s, "-h") or t_eq(s, "--help") {
+            printf("usage: flow tool fir_eligibility [--json] PROGRAM.flow\n")
+            printf("Read-only FIR-G eligibility report. Does not change flow fir-g.\n")
+            return 0
+        } elif t_starts_with(s, "-") {
+            printf("unrecognized argument: %s\n", s)
+            return 2
+        } elif t_eq(program, "") {
+            program = s
+        } else {
+            printf("unrecognized argument: %s\n", s)
+            return 2
+        }
+    }
+    if t_eq(program, "") {
+        printf("usage: flow tool fir_eligibility [--json] PROGRAM.flow\n")
+        return 2
+    }
+    if not t_file_exists(program) {
+        printf("error: no such file: %s\n", program)
+        return 1
+    }
+
+    let flow_root: string = t_env("FLOW_ROOT", ".")
+    let ld: ptr<Loader> = load_program(program, flow_root)
+    if not t_eq(ld.err, "") {
+        printf("error: failed to load %s: %s\n", program, ld.err)
+        return 1
+    }
+    let g: ptr<FirG> = graphify(ld)
+    fg_propagate_effects(g)
+    let src: string = t_read_file(program)
+
+    if json {
+        printf("{\"schema\":1,\"tool\":\"fir_eligibility\",\"opt_in\":true,\"program\":%s,\"functions\":[", jq(program))
+    } else {
+        printf("FIR-G eligibility (opt-in, read-only)\n")
+        printf("program: %s\n", program)
+    }
+
+    let mut first: bool = true
+    let mut f: i32 = 0
+    let mut measure_ms: f64 = -1.0
+    while f < fg_num_funcs(g) {
+        let name: string = fg_func_name(g, f)
+        let rt: bool = function_is_rt_safe(src, name)
+        let facts: RegionFacts = inspect_function(g, f, rt)
+        let mask: i32 = eligibility_reject_mask(&facts)
+        let kind: i32 = conversion_kind(&facts, mask)
+        if kind == CONV_WIRING_PROJECTION and measure_ms < 0.0 {
+            measure_ms = measure_wiring()
+        }
+        if json {
+            if not first {
+                printf(",")
+            }
+            first = false
+            printf("{\"name\":%s,\"eligible\":%s,\"rejections\":[", jq(name), bool_text(mask == 0))
+            print_rejections(mask)
+            if kind == CONV_WIRING_PROJECTION {
+                printf("],\"conversion\":{\"supported\":true,\"kind\":\"wiring_projection\",\"result_param\":%d}", facts.result_param)
+            } else {
+                printf("],\"conversion\":{\"supported\":false,\"kind\":\"none\",\"result_param\":-1}")
+            }
+            printf(",\"effect_bits\":%d}", facts.effect_bits)
+        } else {
+            printf("  %s: ", name)
+            if mask == 0 {
+                printf("eligible")
+            } else {
+                printf("rejected")
+                let mut bit: i32 = 1
+                while bit <= REJ_RT_SAFE {
+                    if (mask & bit) != 0 {
+                        printf(" %s", rejection_name(bit))
+                    }
+                    bit = bit * 2
+                }
+            }
+            if kind == CONV_WIRING_PROJECTION {
+                printf(" conversion=wiring_projection param=%d", facts.result_param)
+            } else {
+                printf(" conversion=none")
+            }
+            printf("\n")
+        }
+        f = f + 1
+    }
+
+    if json {
+        if measure_ms >= 0.0 {
+            printf("],\"wiring_construction_ms\":%.3f}\n", measure_ms)
+        } else {
+            printf("]}\n")
+        }
+    } else {
+        if measure_ms >= 0.0 {
+            printf("wiring construction: %.3f ms\n", measure_ms)
+        }
+    }
+    return 0
+}

@@ -70,7 +70,7 @@ function reports_directory_anchor_as_prefix() -> i32 {
     if not a_true("populated directory is not a gap", not a_contains(out, "GAP\tSynthetic family\tsemantics_or_negative")) { return T_FAIL }
     if not a_eq_int(t_run_argv(tool_argv("", map)), 0, "json exit") { return T_FAIL }
     let js: string = read_text(t_out())
-    if not a_true("json reports the prefix", a_contains(js, "\"path\":\"tests/lang/\",\"resolved_path\":\"tests/lang/\"")) { return T_FAIL }
+    if not a_true("json reports the prefix", a_contains(js, "\"path\":\"tests/lang/\",\"resolution\":\"directory\",\"resolved_path\":\"tests/lang/\"")) { return T_FAIL }
     let empty: string = write_map("dir_empty.md", "| Synthetic family | `compiler/src/parser.flow` | `tests/absent_dir_xyz/` | `docs/grammar.ebnf` |\n")
     if s_len(empty) == 0 { return T_FAIL }
     if not a_eq_int(t_run_argv(tool_argv("--roles", empty)), 0, "roles exit") { return T_FAIL }
@@ -84,6 +84,18 @@ function reports_selected_map_source() -> i32 {
     if not a_eq_int(t_run_argv(tool_argv("", map)), 0, "json exit") { return T_FAIL }
     let out: string = read_text(t_out())
     if not a_true("selected map provenance", a_contains(out, "\"source\":\"" + map + "\"")) { return T_FAIL }
+    return T_PASS
+}
+
+function labels_ambiguous_unique_and_missing_references() -> i32 {
+    let map: string = write_map("resolution_status.md", "| Synthetic family | `main.flow` `overload*.flow` | `compiler/src/sem_check.flow` | `flow_missing_reference_8174.flow` |\n")
+    if s_len(map) == 0 { return T_FAIL }
+    if not a_eq_int(t_run_argv(tool_argv("", map)), 0, "json exit") { return T_FAIL }
+    let js: string = read_text(t_out())
+    if not a_true("ambiguous bare filename is labeled", a_contains(js, "\"path\":\"main.flow\",\"resolution\":\"ambiguous\",\"resolved_path\":null")) { return T_FAIL }
+    if not a_true("ambiguous wildcard is labeled", a_contains(js, "\"path\":\"overload*.flow\",\"resolution\":\"ambiguous\",\"resolved_path\":null")) { return T_FAIL }
+    if not a_true("unique exact path is labeled", a_contains(js, "\"path\":\"compiler/src/sem_check.flow\",\"resolution\":\"unique\",\"resolved_path\":\"compiler/src/sem_check.flow\"")) { return T_FAIL }
+    if not a_true("missing path is labeled", a_contains(js, "\"path\":\"flow_missing_reference_8174.flow\",\"resolution\":\"missing\",\"resolved_path\":null")) { return T_FAIL }
     return T_PASS
 }
 
@@ -103,6 +115,8 @@ function main() -> i32 {
     t_end("reports_directory_anchor_as_prefix", reports_directory_anchor_as_prefix())
     t_start()
     t_end("reports_selected_map_source", reports_selected_map_source())
+    t_start()
+    t_end("labels_ambiguous_unique_and_missing_references", labels_ambiguous_unique_and_missing_references())
     t_done()
     return 0
 }

@@ -421,7 +421,7 @@ function rendered() -> string {
     cat[0].ids = ft_list_new()
     let nodes: ptr<i32> = malloc((json_len(cj, coll) as i64) * 4 + 4) as ptr<i32>
     cat[0].nodes = nodes
-    cat[0].err = null
+    cat[0].err = null as string
     let mut c: i32 = json_first(cj, coll)
     while c >= 0 {
         let idn: i32 = json_get(cj, c, "id")
