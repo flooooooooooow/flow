@@ -1,0 +1,17 @@
+# Zero-rate Poisson boundary cases. Closed forms: D = q when p = 0 and q > 0.
+import "stdlib/stable_kl.flow"
+
+function main() -> i32 {
+    let a: StableKLPoissonBoundary = stable_kl_poisson_boundary(0.0, 2.5)
+    if !a.valid || a.infinite || !a.dp_diverges || a.value != 2.5 || a.dq != 1.0 { return 1 }
+    let b: StableKLPoissonBoundary = stable_kl_poisson_boundary(2.5, 0.0)
+    if !b.valid || !b.infinite || b.dp_diverges { return 2 }
+    let c: StableKLPoissonBoundary = stable_kl_poisson_boundary(0.0, 0.0)
+    if !c.valid || c.infinite || c.dp_diverges || c.value != 0.0 || c.dp != 0.0 || c.dq != 0.0 { return 3 }
+    let d: StableKLPoissonBoundary = stable_kl_poisson_boundary(2.0, 1.0)
+    let ref: StableKLScalar = stable_kl_poisson(2.0, 1.0)
+    if !d.valid || d.infinite || d.dp_diverges || d.value != ref.value || d.dp != ref.dp || d.dq != ref.dq { return 4 }
+    if stable_kl_poisson_boundary(-1.0, 1.0).valid { return 5 }
+    if stable_kl_poisson_boundary(1.0, -0.5).valid { return 6 }
+    return 0
+}
