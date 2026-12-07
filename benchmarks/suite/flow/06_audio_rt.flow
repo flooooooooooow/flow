@@ -103,7 +103,7 @@ function process_voice_sample(
     smooth_coeff: f64
 ) -> f64 {
     # Oscillator - wavetable lookup
-    let phase_idx: i32 = voice[0].osc.phase * WAVETABLE_SIZE
+    let phase_idx: i32 = (voice[0].osc.phase * WAVETABLE_SIZE) as i32
     let idx: i32 = phase_idx % WAVETABLE_SIZE
     let osc_out: f64 = wavetable[idx] * voice[0].osc.amplitude
     

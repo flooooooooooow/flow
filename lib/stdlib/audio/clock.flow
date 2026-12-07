@@ -104,57 +104,57 @@ export function time_sig_7_8() -> TimeSignature {
 
 # Get samples per beat
 export function samples_per_beat(clock: Clock) -> i64 {
-    return clock.beat_samples
+    return clock.beat_samples as i64
 }
 
 # Get samples per bar
 export function samples_per_bar(clock: Clock) -> i64 {
-    return clock.bar_samples
+    return (clock.bar_samples) as i64
 }
 
 # Get samples per measure (alias for bar)
 export function samples_per_measure(clock: Clock) -> i64 {
-    return clock.bar_samples
+    return (clock.bar_samples) as i64
 }
 
 # Get samples per whole note (4 beats in 4/4)
 export function samples_per_whole(clock: Clock) -> i64 {
-    return clock.beat_samples * 4.0
+    return (clock.beat_samples * 4.0) as i64
 }
 
 # Get samples per half note (2 beats)
 export function samples_per_half(clock: Clock) -> i64 {
-    return clock.beat_samples * 2.0
+    return (clock.beat_samples * 2.0) as i64
 }
 
 # Get samples per quarter note (1 beat in 4/4)
 export function samples_per_quarter(clock: Clock) -> i64 {
-    return clock.beat_samples
+    return (clock.beat_samples) as i64
 }
 
 # Get samples per eighth note (half beat)
 export function samples_per_eighth(clock: Clock) -> i64 {
-    return clock.beat_samples / 2.0
+    return (clock.beat_samples / 2.0) as i64
 }
 
 # Get samples per sixteenth note
 export function samples_per_sixteenth(clock: Clock) -> i64 {
-    return clock.sixteenth_samples
+    return (clock.sixteenth_samples) as i64
 }
 
 # Get samples per thirty-second note
 export function samples_per_thirtysecond(clock: Clock) -> i64 {
-    return clock.sixteenth_samples / 2.0
+    return (clock.sixteenth_samples / 2.0) as i64
 }
 
 # Get samples per dotted quarter (1.5 beats)
 export function samples_per_quarter_dotted(clock: Clock) -> i64 {
-    return clock.beat_samples * 1.5
+    return (clock.beat_samples * 1.5) as i64
 }
 
 # Get samples per triplet quarter (2/3 beat)
 export function samples_per_quarter_triplet(clock: Clock) -> i64 {
-    return clock.beat_samples * 0.666666
+    return (clock.beat_samples * 0.666666) as i64
 }
 
 # =============================================================================
@@ -163,7 +163,7 @@ export function samples_per_quarter_triplet(clock: Clock) -> i64 {
 
 # Check if we're on a beat boundary (within tolerance)
 export function clock_on_beat(clock: Clock, sample_pos: i64) -> bool {
-    let beat_samples: i64 = clock.beat_samples
+    let beat_samples: i64 = clock.beat_samples as i64
     let remainder: i64 = sample_pos % beat_samples
     # Within 1 sample of beat boundary
     return remainder < 2 or remainder > beat_samples - 2
@@ -171,38 +171,38 @@ export function clock_on_beat(clock: Clock, sample_pos: i64) -> bool {
 
 # Check if we're on a bar boundary
 export function clock_on_bar(clock: Clock, sample_pos: i64) -> bool {
-    let bar_samples: i64 = clock.bar_samples
+    let bar_samples: i64 = clock.bar_samples as i64
     let remainder: i64 = sample_pos % bar_samples
     return remainder < 2 or remainder > bar_samples - 2
 }
 
 # Check if we're on a sixteenth note
 export function clock_on_sixteenth(clock: Clock, sample_pos: i64) -> bool {
-    let sixteenth_samples: i64 = clock.sixteenth_samples
+    let sixteenth_samples: i64 = clock.sixteenth_samples as i64
     let remainder: i64 = sample_pos % sixteenth_samples
     return remainder < 2 or remainder > sixteenth_samples - 2
 }
 
 # Get current beat number (0-indexed)
 export function clock_current_beat(clock: Clock, sample_pos: i64) -> i64 {
-    return sample_pos / clock.beat_samples
+    return (sample_pos / clock.beat_samples) as i64
 }
 
 # Get current bar number (0-indexed)
 export function clock_current_bar(clock: Clock, sample_pos: i64) -> i64 {
-    return sample_pos / clock.bar_samples
+    return (sample_pos / clock.bar_samples) as i64
 }
 
 # Get beat within current bar (0-3 for 4/4)
 export function clock_beat_in_bar(clock: Clock, sample_pos: i64) -> i32 {
-    let bar_pos: i64 = sample_pos % clock.bar_samples
-    return bar_pos / clock.beat_samples
+    let bar_pos: i64 = (sample_pos % clock.bar_samples) as i64
+    return (bar_pos / clock.beat_samples) as i32
 }
 
 # Get sixteenth note number within current beat (0-3)
 export function clock_sixteenth_in_beat(clock: Clock, sample_pos: i64) -> i32 {
-    let beat_pos: i64 = sample_pos % clock.beat_samples
-    return beat_pos / clock.sixteenth_samples
+    let beat_pos: i64 = (sample_pos % clock.beat_samples) as i64
+    return (beat_pos / clock.sixteenth_samples) as i32
 }
 
 # =============================================================================
@@ -287,7 +287,7 @@ export function beats_per_second(clock: Clock) -> f64 {
 # Calculate delay time in samples for a note value
 # note_value: 1.0 = whole, 0.5 = half, 0.25 = quarter, etc.
 export function delay_time_samples(clock: Clock, note_value: f64) -> i64 {
-    return clock.beat_samples * note_value * 4.0  # 4 beats per whole note
+    return (clock.beat_samples * note_value * 4.0) as i64  # 4 beats per whole note
 }
 
 # Dotted note value (multiply by 1.5)
