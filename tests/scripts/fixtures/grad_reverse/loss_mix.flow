@@ -1,0 +1,22 @@
+# Scalar trainable argument, an integer data argument, nested control on
+# integers and every scalar primitive.
+# `sigmoid` is a primitive of the generator; the original program defines it.
+function sigmoid(v: f64) -> f64 {
+    return 1.0 / (1.0 + exp(-1.0 * v))
+}
+
+function loss_mix(a: f64, x: array<f64, 3>, n: i32) -> f64 {
+    let mut acc: f64 = 0.0
+    for i in 0 to n {
+        let t: f64 = a * x[i] + 0.5
+        if i == 1 {
+            acc = acc + sin(t) * cos(a) + sigmoid(t)
+        } elif i > 1 {
+            acc = acc + exp(-t * 0.1) / (1.5 + sqrt(t * t + 1.0))
+        } else {
+            acc = acc + log(t * t + 2.0) - t / 3.0
+        }
+    }
+    let k: f64 = n as f64
+    return acc * k
+}

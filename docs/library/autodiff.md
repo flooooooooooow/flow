@@ -50,6 +50,25 @@ The generated code can be imported and used for NN training:
 - Training demo (tourist): `examples/ml/models/mlp_xor.flow`
 - Hand-backprop twin: `examples/ml/models/mlp_xor_from_scratch.flow`
 
+### 3. Loops over fixed-size arrays (`--wrt` and `--max-tape`)
+
+```bash
+./flow tool grad flow loss.flow loss --wrt w --max-tape > loss_grad.flow
+```
+
+The generated module keeps `for i in 0 to N` loops as loops and records the
+arithmetic on a runtime tape. `rev_grad_loss(..., max_tape_nodes: i32)` returns
+`RevGrad_loss { value, grad, status, tape_nodes }`. `grad` has the shape of the
+trainable argument (one `f32` or `f64`, or `array<T, N>`). A status other than
+0 means the tape was too small, the limit was not positive, allocation failed
+or an index left the array. Ignore every other field in that case.
+
+The tool refuses recursion, extern calls, pointers, array aliases, writes to
+arguments, `while` loops and any loop bound or branch condition that uses a
+floating-point value. The accepted subset is listed at the top of
+`scripts/tools/grad/reverse.flow`. Tests are in `tests/scripts/grad_reverse.flow`
+and run the generated code through the C and MLIR backends.
+
 ## NN stdlib (`lib/stdlib/nn.flow`)
 
 Provides fixed-shape MLP structs with manual backprop:

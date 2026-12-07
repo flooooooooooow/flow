@@ -1,0 +1,76 @@
+
+# Driver appended after loss_sq.flow and its generated module. Returns 0 when
+# the generated gradient matches the analytic gradient and central finite
+# differences, and the tape limits behave. A nonzero result is the check number.
+
+function fd_sq(w: array<f64, 4>, x: array<f64, 4>, y: array<f64, 4>, k: i32) -> f64 {
+    let h: f64 = 1.0e-6
+    let mut up: array<f64, 4> = [0.0, 0.0, 0.0, 0.0]
+    let mut dn: array<f64, 4> = [0.0, 0.0, 0.0, 0.0]
+    for j in 0 to 4 {
+        up[j] = w[j]
+        dn[j] = w[j]
+    }
+    up[k] = w[k] + h
+    dn[k] = w[k] - h
+    return (loss_sq(up, x, y) - loss_sq(dn, x, y)) / (2.0 * h)
+}
+
+function main() -> i32 {
+    let w: array<f64, 4> = [1.0, 2.0, 3.0, 4.0]
+    let x: array<f64, 4> = [0.5, -1.0, 2.0, 0.25]
+    let y: array<f64, 4> = [1.0, 0.0, 5.0, -1.0]
+    let r: RevGrad_loss_sq = rev_grad_loss_sq(w, x, y, 100)
+    if r.status != REV_loss_sq_OK {
+        return 1
+    }
+    # 4 leaves, 1 initial constant, 6 nodes per iteration.
+    if r.tape_nodes != 29 {
+        return 2
+    }
+    let primal: f64 = loss_sq(w, x, y)
+    let dv: f64 = r.value - primal
+    if dv > 1.0e-12 or dv < -1.0e-12 {
+        return 3
+    }
+    for k in 0 to 4 {
+        let analytic: f64 = 2.0 * (w[k] * x[k] - y[k]) * x[k]
+        let da: f64 = r.grad[k] - analytic
+        if da > 1.0e-12 or da < -1.0e-12 {
+            return 10 + k
+        }
+        let df: f64 = r.grad[k] - fd_sq(w, x, y, k)
+        if df > 1.0e-6 or df < -1.0e-6 {
+            return 20 + k
+        }
+        printf("grad %d %.9e\n", k, r.grad[k])
+    }
+    printf("value %.9e nodes %d\n", r.value, r.tape_nodes)
+
+    # The limit is exact: 29 nodes fit, 28 do not.
+    let fit: RevGrad_loss_sq = rev_grad_loss_sq(w, x, y, 29)
+    if fit.status != REV_loss_sq_OK {
+        return 30
+    }
+    let full: RevGrad_loss_sq = rev_grad_loss_sq(w, x, y, 28)
+    if full.status != REV_loss_sq_TAPE_FULL {
+        return 31
+    }
+    if full.tape_nodes != 28 {
+        return 32
+    }
+    let tiny: RevGrad_loss_sq = rev_grad_loss_sq(w, x, y, 3)
+    if tiny.status != REV_loss_sq_TAPE_FULL {
+        return 33
+    }
+    let none: RevGrad_loss_sq = rev_grad_loss_sq(w, x, y, 0)
+    if none.status != REV_loss_sq_BAD_LIMIT {
+        return 34
+    }
+    let neg: RevGrad_loss_sq = rev_grad_loss_sq(w, x, y, -5)
+    if neg.status != REV_loss_sq_BAD_LIMIT {
+        return 35
+    }
+    printf("status full %d tiny %d none %d\n", full.status, tiny.status, none.status)
+    return 0
+}

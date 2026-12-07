@@ -1,0 +1,45 @@
+
+# Driver appended after loss_f32.flow and its generated module. Single
+# precision tolerances: 1e-5 against the analytic gradient, 5e-3 against
+# central finite differences with step 1e-2.
+
+function main() -> i32 {
+    let w: array<f32, 3> = [0.5, -1.5, 2.0]
+    let c: f32 = 0.75
+    let r: RevGrad_loss_f32 = rev_grad_loss_f32(w, c, 200)
+    if r.status != REV_loss_f32_OK {
+        return 1
+    }
+    let dv: f32 = r.value - loss_f32(w, c)
+    if dv > 1.0e-5 or dv < -1.0e-5 {
+        return 2
+    }
+    let h: f32 = 1.0e-2
+    for k in 0 to 3 {
+        let s: f32 = sigmoid(w[k] * c)
+        let analytic: f32 = w[k] / sqrt(w[k] * w[k] + 1.0) + c * s * (1.0 - s)
+        let da: f32 = r.grad[k] - analytic
+        if da > 1.0e-5 or da < -1.0e-5 {
+            return 10 + k
+        }
+        let mut up: array<f32, 3> = [0.0, 0.0, 0.0]
+        let mut dn: array<f32, 3> = [0.0, 0.0, 0.0]
+        for j in 0 to 3 {
+            up[j] = w[j]
+            dn[j] = w[j]
+        }
+        up[k] = w[k] + h
+        dn[k] = w[k] - h
+        let fd: f32 = (loss_f32(up, c) - loss_f32(dn, c)) / (2.0 * h)
+        let df: f32 = r.grad[k] - fd
+        if df > 5.0e-3 or df < -5.0e-3 {
+            return 20 + k
+        }
+        printf("grad %d %.5e\n", k, r.grad[k])
+    }
+    let tight: RevGrad_loss_f32 = rev_grad_loss_f32(w, c, 4)
+    if tight.status != REV_loss_f32_TAPE_FULL {
+        return 30
+    }
+    return 0
+}

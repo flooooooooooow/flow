@@ -1,0 +1,192 @@
+# Loop-capable reverse mode of `flow tool grad` (issue #1824, first slice).
+#
+#   ./flow tool grad flow FILE FUNCTION --wrt NAME --max-tape
+#
+# Each positive case generates a module from a fixture in
+# tests/scripts/fixtures/grad_reverse, appends the fixture's own source and a
+# driver, and runs the program through the C backend and the MLIR backend.
+# The driver returns 0 when the gradient leaves match the analytic values and
+# central finite differences within a per-type tolerance (f64 1e-12 analytic
+# and 1e-6 finite difference, f32 1e-5 and 5e-3) and when the tape limit
+# behaves. The lines the driver prints must be identical on both backends.
+# Each negative case must fail before any output is written.
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+function fixture(name: string) -> string {
+    return t_root() + "/tests/scripts/fixtures/grad_reverse/" + name
+}
+
+function grad_cmd(file: string, fn_name: string, wrt: string) -> ptr<ProcCmd> {
+    let argv: ptr<ProcStrs> = sl_of3(t_root() + "/flow", "tool", "grad")
+    sl_push(argv, "flow")
+    sl_push(argv, file)
+    sl_push(argv, fn_name)
+    sl_push(argv, "--wrt")
+    sl_push(argv, wrt)
+    sl_push(argv, "--max-tape")
+    let c: ptr<ProcCmd> = cmd(argv)
+    cmd_cwd(c, t_root())
+    return c
+}
+
+# Keep the lines a driver prints on purpose; the compiler banners differ.
+function driver_lines(text: string) -> string {
+    let lines: ptr<ProcStrs> = s_lines(text)
+    let mut kept: string = ""
+    let mut i: i32 = 0
+    while i < sl_len(lines) {
+        let l: string = sl_get(lines, i)
+        if s_starts(l, "grad") or s_starts(l, "value") or s_starts(l, "status") {
+            kept = kept + l + "\n"
+        }
+        i = i + 1
+    }
+    return kept
+}
+
+function run_backend(program: string, backend: string) -> i32 {
+    let run: ptr<ProcCmd> = cmd(sl_of3(t_root() + "/flow", "run", program))
+    proc_arg(run, "--backend=" + backend)
+    cmd_cwd(run, t_root())
+    return t_run(run)
+}
+
+function check_case(loss: string, fn_name: string, wrt: string, driver: string) -> i32 {
+    let gen: ptr<ProcCmd> = grad_cmd(fixture(loss), fn_name, wrt)
+    if t_run(gen) != 0 {
+        outln("generator failed for " + fn_name)
+        t_cat(t_err())
+        return T_FAIL
+    }
+    let generated: string = read_text(t_out())
+    let program: string = t_tmp() + "/" + fn_name + "_run.flow"
+    let source: string = read_text(fixture(loss)) + "\n" + generated + read_text(fixture(driver))
+    let _w: bool = write_text(program, source)
+
+    if run_backend(program, "c") != 0 {
+        outln("C backend: driver failed (exit " + s_itoa(t_rc()) + ")")
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    let c_lines: string = driver_lines(read_text(t_out()))
+    if run_backend(program, "mlir") != 0 {
+        outln("MLIR backend: driver failed (exit " + s_itoa(t_rc()) + ")")
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    let mlir_lines: string = driver_lines(read_text(t_out()))
+    if s_len(c_lines) == 0 {
+        outln("driver printed no result lines")
+        return T_FAIL
+    }
+    if a_eq(mlir_lines, c_lines, "MLIR driver lines against C driver lines") == false {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function reject(fn_name: string, wrt: string, needle: string) -> i32 {
+    let gen: ptr<ProcCmd> = grad_cmd(fixture("rejects.flow"), fn_name, wrt)
+    let rc: i32 = t_run(gen)
+    if rc != 1 {
+        outln(fn_name + ": expected exit 1, got " + s_itoa(rc))
+        return T_FAIL
+    }
+    if a_eq(read_text(t_out()), "", fn_name + " must write no module") == false {
+        return T_FAIL
+    }
+    if a_contains(read_text(t_err()), needle) == false {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function check_rejects() -> i32 {
+    let mut bad: i32 = 0
+    if reject("ctrl_branch", "w", "a comparison depends on a trainable value") != T_PASS {
+        bad = bad + 1
+    }
+    if reject("ctrl_bound", "w", "depends on a trainable value") != T_PASS {
+        bad = bad + 1
+    }
+    if reject("uses_extern", "w", "extern (FFI) function ext_scale") != T_PASS {
+        bad = bad + 1
+    }
+    if reject("recurses", "w", "recursion") != T_PASS {
+        bad = bad + 1
+    }
+    if reject("takes_pointer", "w", "pointer, span and string values are not supported") != T_PASS {
+        bad = bad + 1
+    }
+    if reject("writes_arg", "w", "write through indexing") != T_PASS {
+        bad = bad + 1
+    }
+    if reject("aliases_arg", "w", "used as a value") != T_PASS {
+        bad = bad + 1
+    }
+    if reject("uses_while", "w", "while loops are not supported") != T_PASS {
+        bad = bad + 1
+    }
+    if reject("unsupported_op", "w", "unsupported call to pow") != T_PASS {
+        bad = bad + 1
+    }
+    if reject("mixed_precision", "w", "mixed precision") != T_PASS {
+        bad = bad + 1
+    }
+    if reject("wrt_is_int", "n", "is an integer") != T_PASS {
+        bad = bad + 1
+    }
+    if reject("wrt_is_int", "missing", "does not name a float") != T_PASS {
+        bad = bad + 1
+    }
+    if bad != 0 {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+# The scalar generator keeps its behaviour, and the new flags need each other.
+function check_compat() -> i32 {
+    let old: ptr<ProcStrs> = sl_of3(t_root() + "/flow", "tool", "grad")
+    sl_push(old, "flow")
+    sl_push(old, t_root() + "/scripts/tools/grad/demo.flow")
+    sl_push(old, "f")
+    let c: ptr<ProcCmd> = cmd(old)
+    cmd_cwd(c, t_root())
+    if t_run(c) != 0 {
+        outln("scalar mode failed")
+        t_cat(t_err())
+        return T_FAIL
+    }
+    if a_contains(read_text(t_out()), "struct Grad_f {") == false {
+        return T_FAIL
+    }
+    let half: ptr<ProcStrs> = sl_of3(t_root() + "/flow", "tool", "grad")
+    sl_push(half, "flow")
+    sl_push(half, fixture("loss_sq.flow"))
+    sl_push(half, "loss_sq")
+    sl_push(half, "--max-tape")
+    let h: ptr<ProcCmd> = cmd(half)
+    cmd_cwd(h, t_root())
+    if t_run(h) != 2 {
+        outln("--max-tape without --wrt must exit 2")
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("grad_reverse")
+    t_start()
+    t_end("analytic_array_loop_c_and_mlir", check_case("loss_sq.flow", "loss_sq", "w", "driver_sq.flow"))
+    t_end("scalar_wrt_primitives_c_and_mlir", check_case("loss_mix.flow", "loss_mix", "a", "driver_mix.flow"))
+    t_end("f32_c_and_mlir", check_case("loss_f32.flow", "loss_f32", "w", "driver_f32.flow"))
+    t_end("rejections", check_rejects())
+    t_end("scalar_mode_unchanged", check_compat())
+    t_done()
+    return 0
+}
