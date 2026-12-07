@@ -101,7 +101,11 @@ function main() -> i32 {
         outln("tests/scripts: failures in " + sl_join(failed, " "))
         cli_exit(1)
     }
-    outln("tests/scripts: all files passed (" + s_itoa(ran) + " run, shard " + s_itoa(shard) + " of " + s_itoa(shards) + ")")
+    if shards > 1 {
+        outln("tests/scripts: all files passed (" + s_itoa(ran) + " run, shard " + s_itoa(shard) + " of " + s_itoa(shards) + ")")
+    } else {
+        outln("tests/scripts: all files passed")
+    }
     cli_exit(0)
     return 0
 }
