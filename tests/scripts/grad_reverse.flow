@@ -72,6 +72,13 @@ function check_case(loss: string, fn_name: string, wrt: string, driver: string) 
         return T_FAIL
     }
     let c_lines: string = driver_lines(read_text(t_out()))
+    if s_len(c_lines) == 0 {
+        outln("driver printed no result lines")
+        return T_FAIL
+    }
+    if t_run_argv(sl_of3("./flow", "mlir-lower", "--tools")) != 0 {
+        return t_skip("MLIR comparison requires mlir-opt and mlir-translate")
+    }
     if run_backend(program, "mlir") != 0 {
         outln("MLIR backend: driver failed (exit " + s_itoa(t_rc()) + ")")
         t_cat(t_out())
@@ -79,10 +86,6 @@ function check_case(loss: string, fn_name: string, wrt: string, driver: string) 
         return T_FAIL
     }
     let mlir_lines: string = driver_lines(read_text(t_out()))
-    if s_len(c_lines) == 0 {
-        outln("driver printed no result lines")
-        return T_FAIL
-    }
     if a_eq(mlir_lines, c_lines, "MLIR driver lines against C driver lines") == false {
         return T_FAIL
     }
