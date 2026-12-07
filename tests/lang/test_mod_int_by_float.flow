@@ -9,7 +9,7 @@ struct Clock {
 function main() -> i32 {
     let c: Clock = Clock { bar_samples: 4.0 }
     let pos: i64 = 10
-    let r: i64 = pos % c.bar_samples
+    let r: i64 = (pos % c.bar_samples) as i64
     if r != 2 {
         return 1
     }

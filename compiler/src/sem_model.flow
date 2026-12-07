@@ -1751,6 +1751,9 @@ export function sem_can_coerce(c: ptr<Sem>, actual: i32, expected: i32) -> bool 
     if ad != null or ed != null {
         return false
     }
+    if c.strict and sem_tk_is_float(ka) and sem_tk_is_int(ke) {
+        return false
+    }
     if sem_tk_is_numeric(ka) and sem_tk_is_numeric(ke) {
         return true
     }

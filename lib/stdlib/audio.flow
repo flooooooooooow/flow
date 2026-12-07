@@ -81,7 +81,7 @@ export function samples_to_seconds(s: Samples, rate: SampleRate) -> Seconds {
 export function seconds_to_samples(t: Seconds, rate: SampleRate) -> Samples {
     let mut count: f64 = t.value * rate.hz
     # Round to nearest sample
-    let rounded: i64 = count + 0.5
+    let rounded: i64 = (count + 0.5) as i64
     return Samples { count: rounded }
 }
 
@@ -93,7 +93,7 @@ export function samples_per_ms(rate: SampleRate) -> f64 {
 # Convert milliseconds to samples
 export function ms_to_samples(ms: f64, rate: SampleRate) -> Samples {
     let mut count: f64 = ms * rate.hz / 1000.0
-    let rounded: i64 = count + 0.5
+    let rounded: i64 = (count + 0.5) as i64
     return Samples { count: rounded }
 }
 

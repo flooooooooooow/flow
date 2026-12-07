@@ -1,0 +1,5 @@
+# expect: Variable 'k' initialized with f32 but annotated as i32
+function main() -> i32 {
+    let k: i32 = 1.5
+    return k
+}

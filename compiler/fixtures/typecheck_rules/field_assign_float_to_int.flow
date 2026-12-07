@@ -1,0 +1,7 @@
+# expect: Cannot assign f32 to field 'value' of type i32 at line 5, column 5
+struct Box { value: i32 }
+function main() -> i32 {
+    let mut box: Box = Box { value: 0 }
+    box.value = 2.0
+    return 0
+}
