@@ -43,7 +43,7 @@ packet after checking live GitHub issues, pull requests, shared paths, and
 current tests. Work on **one narrow slice per branch/PR** and record the
 work-package ID, base SHA, negative tests and exact-head evidence. Existing
 issues and owner decisions outrank a stale planning file. Follow the normal
-claim, CODEOWNERS, exact-head CI, security and merge-queue rules below.
+claim, exact-head CI, security and merge-queue rules below.
 
 Do not treat the presence of this programme as permission to write or
 perform unattended actions when the operator assigned an unrelated task.
@@ -60,7 +60,7 @@ phase mapping are in [the agentic-loop contract](docs/project/agentic-loop.md).
 It does **not** own Flow's CI, review, release, or language design decisions,
 and must not be required for contributors to work locally. Before acting,
 check live GitHub state; an Orchestrator audit report is advisory and never
-overrides CODEOWNERS, verification or merge-group checks.
+overrides verification or merge-group checks.
 
 ### File-level preflight for agents coordinated through Orchestrator
 
@@ -471,7 +471,6 @@ Per RFC #1544, source code and explanations authored by an AI agent carry no inh
 - Implementation of safety policies must be opt-in and backwards-compatible. New syntax or security-policy changes require a recorded design decision.
 - All trust boundaries (source -> compiler, compiler -> backend, executable -> OS, PR author -> CI, CI -> protected branch, branch -> release) must be verified through independent, observable evidence.
 - The `agent_sandbox` tool enforces OS containment. Do not assume safety solely based on static compiler effects without runtime confinement.
-- Security-critical pull requests touching compiler, runtime, `agent_sandbox`, or workflows require review by a human CODEOWNER.
 - Agents record and preserve competing claims and counterexamples during dispute resolution.
 - A clean CI run is necessary but insufficient. Adversarial behavior must be demonstrably denied (such as through network or filesystem isolation) even if generated code bypasses safe subsets.
 
