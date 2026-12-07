@@ -1,0 +1,8 @@
+# expect: Cannot assign f32 to field 'k' of type i32 at line 4, column 55
+flow Osc {
+    state x : f64 = 1.0
+    param k : i32 = 1.5
+    solver { dt 250 ms method euler }
+    x evolves as k * 1.0
+}
+function main() -> i32 { return 0 }
