@@ -842,11 +842,6 @@ jobs:
           chmod +x ./flow compiler/scripts/*.sh
           ./flow tool tests/tools/run.flow
 
-      # Checks print SKIP when mlir-opt or emcc is missing, as on this runner.
-      # The runner (tests/scripts/run.flow) stubs python and python3 itself.
-      - name: Flow tests (tests/scripts)
-        run: ./flow test-scripts
-
       # The benchmark publisher's harness builds and runs each published
       # program and checks its result (scripts/tools/bench_publish).
       - name: Benchmark publisher check
@@ -857,6 +852,33 @@ jobs:
       # stderr, exit code and files written for every subcommand, per OS.
       - name: CLI goldens (tests/cli)
         run: ./flow tool tests/cli/run.flow
+
+  # The Flow tests in tests/scripts, split across three jobs by file position.
+  # The runner (tests/scripts/run.flow) stubs python and python3 itself, and
+  # checks print SKIP when mlir-opt or emcc is missing, as on this runner.
+  script-tests:
+    name: Script tests (shard ${{ matrix.shard }} of 3)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    needs: changes
+    if: |
+      needs.changes.outputs.tools == 'true' ||
+      needs.changes.outputs.compiler == 'true' ||
+      needs.changes.outputs.tests == 'true' ||
+      needs.changes.outputs.libs == 'true' ||
+      needs.changes.outputs.runtime == 'true' ||
+      needs.changes.outputs.workflow == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/flow-bin-cache
+      - name: Flow tests (tests/scripts)
+        run: |
+          chmod +x ./flow compiler/scripts/*.sh
+          ./flow test-scripts --shards 3 --shard ${{ matrix.shard }}
 
   # Non-regression gates for the Flow ports. Each runs in golden mode against
   # outputs recorded from the Python reference, so it needs only a C
@@ -1092,6 +1114,7 @@ jobs:
       - flowc-goldens
       - mlir-vs-c
       - mlir-vs-c-floor
+      - script-tests
       - lang-tests
       - smoke
       - windows-gfx-stub
@@ -1159,6 +1182,7 @@ jobs:
           add flowc-goldens     '${{ needs.flowc-goldens.result }}'     "$goldens_req"
           add mlir-vs-c        '${{ needs.mlir-vs-c.result }}'        "$goldens_req"
           add mlir-vs-c-floor   '${{ needs.mlir-vs-c-floor.result }}'   "$goldens_req"
+          add script-tests      '${{ needs.script-tests.result }}'      "$suite_req"
           add lang-tests        '${{ needs.lang-tests.result }}'        "$suite_req"
           add runtime-tests     '${{ needs.lang-tests.outputs.runtime }}' "$suite_req"
           add smoke             '${{ needs.smoke.result }}'             "$smoke_req"

@@ -7,8 +7,11 @@
 #
 # python and python3 are stubbed out on PATH: nothing here may need them.
 #
-# Usage: ./flow test-scripts [name...]
-#        ./flow tool tests/scripts/run.flow [name...]
+# Usage: ./flow test-scripts [--shards N --shard I] [name...]
+#        ./flow tool tests/scripts/run.flow [--shards N --shard I] [name...]
+#
+# --shards N --shard I runs the files whose position mod N is I (I from 0),
+# so CI can split the directory across jobs.
 
 import "tools/flow_cli/sys.flow"
 import std.process { ProcStrs, proc_args, proc_chdir }
@@ -24,7 +27,28 @@ function main() -> i32 {
     let root: string = env_or("FLOW_REPO_ROOT", cwd_logical())
     let _cd: bool = proc_chdir(root)
     env_set("PWD", root)
-    let only: ptr<ProcStrs> = proc_args()
+    let args: ptr<ProcStrs> = proc_args()
+    let only: ptr<ProcStrs> = sl_new()
+    let mut shards: i32 = 1
+    let mut shard: i32 = 0
+    let mut a: i32 = 0
+    while a < sl_len(args) {
+        let arg: string = sl_get(args, a)
+        if s_eq(arg, "--shards") and a + 1 < sl_len(args) {
+            a = a + 1
+            shards = s_atoi(sl_get(args, a), 1)
+        } elif s_eq(arg, "--shard") and a + 1 < sl_len(args) {
+            a = a + 1
+            shard = s_atoi(sl_get(args, a), 0)
+        } else {
+            sl_push(only, arg)
+        }
+        a = a + 1
+    }
+    if shards < 1 or shard < 0 or shard >= shards {
+        errln("tests/scripts: --shard I needs 0 <= I < --shards N")
+        return 2
+    }
 
     let dir: string = mktemp_dir(env_or("TMPDIR", "/tmp") + "/flow-script-tests-nopy.XXXXXX")
     if s_len(dir) == 0 {
@@ -39,6 +63,8 @@ function main() -> i32 {
     let failed: ptr<ProcStrs> = sl_new()
     let tests: ptr<ProcStrs> = glob_suffix("tests/scripts", ".flow")
     let mut i: i32 = 0
+    let mut position: i32 = 0
+    let mut ran: i32 = 0
     while i < sl_len(tests) {
         let prog: string = sl_get(tests, i)
         i = i + 1
@@ -49,6 +75,11 @@ function main() -> i32 {
         if sl_len(only) > 0 and not sl_has(only, name) {
             continue
         }
+        position = position + 1
+        if (position - 1) % shards != shard {
+            continue
+        }
+        ran = ran + 1
         if run_argv(sl_of3("./flow", "tool", prog)) != 0 {
             sl_push(failed, name)
         }
@@ -70,7 +101,7 @@ function main() -> i32 {
         outln("tests/scripts: failures in " + sl_join(failed, " "))
         cli_exit(1)
     }
-    outln("tests/scripts: all files passed")
+    outln("tests/scripts: all files passed (" + s_itoa(ran) + " run, shard " + s_itoa(shard) + " of " + s_itoa(shards) + ")")
     cli_exit(0)
     return 0
 }
