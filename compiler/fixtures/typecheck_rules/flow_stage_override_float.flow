@@ -1,0 +1,15 @@
+# expect: Cannot assign f32 to field 'choice' of type i32 at line 12, column 112
+flow Gain {
+    state x: f64 = 0.0
+    input signal: f64
+    output out: f64 = x
+    param choice: i32 = 1
+    x evolves as (choice as f64) * signal
+}
+
+flow Chain {
+    input signal: f64
+    output result: f64 = signal |> Gain { choice: 2.5 }
+}
+
+function main() -> i32 { return 0 }
