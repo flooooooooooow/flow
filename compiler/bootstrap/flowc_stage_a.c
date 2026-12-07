@@ -21779,6 +21779,9 @@ bool sem_can_coerce(Sem* c, int32_t actual, int32_t expected) {
   if (ad != NULL || ed != NULL) {
   return 0;
 }
+  if (c->strict && sem_tk_is_float(ka) && sem_tk_is_int(ke)) {
+  return 0;
+}
   if (sem_tk_is_numeric(ka) && sem_tk_is_numeric(ke)) {
   return 1;
 }
