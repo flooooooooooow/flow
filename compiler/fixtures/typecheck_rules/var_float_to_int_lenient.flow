@@ -1,0 +1,6 @@
+# expect: ok
+# env: FLOWC_LENIENT=1
+function main() -> i32 {
+    let k: i32 = 1.5
+    return k - 1
+}

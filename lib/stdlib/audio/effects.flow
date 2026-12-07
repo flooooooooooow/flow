@@ -63,7 +63,7 @@ export function delay_eighth_note(clock: Clock) -> Delay {
 
 # Create a delay synced to clock (dotted eighth - classic dub delay)
 export function delay_dotted_eighth(clock: Clock) -> Delay {
-    let time: i32 = samples_per_eighth(clock) * 1.5
+    let time: i32 = (samples_per_eighth(clock) * 1.5) as i32
     return delay_new(time, 0.65, 0.4)
 }
 

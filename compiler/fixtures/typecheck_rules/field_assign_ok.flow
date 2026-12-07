@@ -2,6 +2,6 @@
 struct Box { value: i32 }
 function main() -> i32 {
     let mut box: Box = Box { value: 0 }
-    box.value = 2.0
+    box.value = 2
     return 0
 }
