@@ -745,9 +745,6 @@ jobs:
           PATH="/tmp/nopy-mlir:$PATH" FLOW_HOST=flowc \
             ./flow run --backend=mlir compiler/fixtures/mlir/control.flow
 
-      - name: MLIR vs C parity check
-        run: timeout 90m ./flow tool compiler/scripts/mlir_vs_c.flow --check --jobs 8
-
       # flow mlir (with --optimize, --llvm, --mlir-gpu, --emit-spirv and the
       # pass pipelines), mlir-run, jit, ml, test-mlir, test-matmul and
       # compile-audio --mlir against the goldens recorded from the Python
@@ -765,6 +762,53 @@ jobs:
       # silicon.
       - name: GPU lowering pipeline (flow gpu-lower)
         run: ./flow tool tests/gpu_lower/run.flow --require ptx,hsaco
+
+  # The MLIR backend against the C backend, program by program. One shard job
+  # per slice of the corpus; each saves its table. mlir-vs-c-floor merges the
+  # tables and applies the recorded floor, so the gate checks the whole corpus.
+  mlir-vs-c:
+    name: MLIR vs C parity (shard ${{ matrix.shard }} of 4)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    needs: changes
+    if: needs.changes.outputs.goldens == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    env:
+      FLOW_GATE_JOBS: '4'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/flow-bin-cache
+      - uses: ./.github/actions/install-toolchain
+        with:
+          mlir: 'true'
+      - name: MLIR vs C parity shard
+        run: |
+          mkdir -p build
+          timeout 90m ./flow tool compiler/scripts/mlir_vs_c.flow --check --jobs 8 \
+            --shards 4 --shard ${{ matrix.shard }} --save build/mlir_vs_c_rows.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mlir-vs-c-rows-${{ matrix.shard }}
+          path: build/mlir_vs_c_rows.txt
+
+  mlir-vs-c-floor:
+    name: MLIR vs C parity floor
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    needs: [changes, mlir-vs-c]
+    if: needs.changes.outputs.goldens == 'true'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/flow-bin-cache
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: mlir-vs-c-rows-*
+          path: build/mlir-vs-c-rows
+      - name: Merge the shard tables and check the floor
+        run: ./flow tool compiler/scripts/mlir_vs_c.flow --aggregate build/mlir-vs-c-rows/*/mlir_vs_c_rows.txt --check
 
   # Host tools written in Flow (flow repl) run their stdin transcripts with
   # python and python3 removed from PATH, so a Python fallback cannot hide.
@@ -1046,6 +1090,8 @@ jobs:
       - flowc-seed-repro
       - flowc-seed-compare
       - flowc-goldens
+      - mlir-vs-c
+      - mlir-vs-c-floor
       - lang-tests
       - smoke
       - windows-gfx-stub
@@ -1111,6 +1157,8 @@ jobs:
           add flowc-seed-repro  '${{ needs.flowc-seed-repro.result }}'  "$bootstrap_req"
           add flowc-seed-compare '${{ needs.flowc-seed-compare.result }}' "$bootstrap_req"
           add flowc-goldens     '${{ needs.flowc-goldens.result }}'     "$goldens_req"
+          add mlir-vs-c        '${{ needs.mlir-vs-c.result }}'        "$goldens_req"
+          add mlir-vs-c-floor   '${{ needs.mlir-vs-c-floor.result }}'   "$goldens_req"
           add lang-tests        '${{ needs.lang-tests.result }}'        "$suite_req"
           add runtime-tests     '${{ needs.lang-tests.outputs.runtime }}' "$suite_req"
           add smoke             '${{ needs.smoke.result }}'             "$smoke_req"
