@@ -18,6 +18,10 @@
 #   --build-timeout S  seconds per build, either backend (default 300)
 #   --only REGEX     restrict the corpus to paths matching REGEX
 #   --save PATH      also write the per-program table to PATH
+#   --shards N --shard I  run only programs whose index mod N is I (I from 0).
+#                    The floor is not checked on a shard.
+#   --aggregate FILE...  run nothing; merge the tables written by --save on
+#                    each shard, print the report and apply --check
 #
 # Statuses, for programs the C backend builds:
 #   same          same exit code and stdout
@@ -237,6 +241,19 @@ function worker_main(args: ptr<ProcStrs>, root: string) -> i32 {
     return 0
 }
 
+# Every program whose position mod `shards` is `shard`, in corpus order.
+function shard_slice(files: ptr<ProcStrs>, shards: i32, shard: i32) -> ptr<ProcStrs> {
+    let kept: ptr<ProcStrs> = sl_new()
+    let mut k: i32 = 0
+    while k < sl_len(files) {
+        if k % shards == shard {
+            sl_push(kept, sl_get(files, k))
+        }
+        k = k + 1
+    }
+    return kept
+}
+
 function count_status(rows: ptr<ProcStrs>, st: string) -> i32 {
     let mut n: i32 = 0
     let mut i: i32 = 0
@@ -286,10 +303,14 @@ function main() -> i32 {
     let mut only: string = ""
     let mut save: string = ""
     let mut jobs: i32 = cl_default_jobs()
+    let mut shards: i32 = 1
+    let mut shard: i32 = 0
+    let mut aggregate: bool = false
+    let agg_files: ptr<ProcStrs> = sl_new()
     let mut i: i32 = 0
     while i < sl_len(args) {
         let a: string = sl_get(args, i)
-        let needs_value: bool = s_eq(a, "--jobs") or s_eq(a, "--timeout") or s_eq(a, "--build-timeout") or s_eq(a, "--only") or s_eq(a, "--save")
+        let needs_value: bool = s_eq(a, "--jobs") or s_eq(a, "--timeout") or s_eq(a, "--build-timeout") or s_eq(a, "--only") or s_eq(a, "--save") or s_eq(a, "--shards") or s_eq(a, "--shard")
         if needs_value and i + 1 >= sl_len(args) {
             errln("mlir_vs_c: " + a + " needs a value")
             return 1
@@ -315,6 +336,16 @@ function main() -> i32 {
         } elif s_eq(a, "--save") {
             i = i + 1
             save = sl_get(args, i)
+        } elif s_eq(a, "--shards") {
+            i = i + 1
+            shards = s_atoi(sl_get(args, i), 1)
+        } elif s_eq(a, "--shard") {
+            i = i + 1
+            shard = s_atoi(sl_get(args, i), 0)
+        } elif s_eq(a, "--aggregate") {
+            aggregate = true
+        } elif aggregate and not s_starts(a, "-") {
+            sl_push(agg_files, a)
         } elif s_eq(a, "-h") or s_eq(a, "--help") {
             out(help_text(root))
             return 0
@@ -327,36 +358,65 @@ function main() -> i32 {
     if jobs < 1 {
         jobs = 1
     }
-
-    let tools: ptr<ProcStrs> = sl_of3("./flow", "mlir-lower", "--tools")
-    if gl_run_file(tools, "", GL_ERR_NULL, 0) != 0 {
-        errln("mlir_vs_c: mlir-opt / mlir-translate not found (brew install llvm, or set LLVM_PATH)")
+    if shards < 1 or shard < 0 or shard >= shards {
+        errln("mlir_vs_c: --shard I needs 0 <= I < --shards N")
         return 2
     }
-
-    let flowc: string = gl_flowc_cached("FLOWC_BIN", root)
-    env_set("FLOWC_BIN", flowc)
+    if aggregate and sl_len(agg_files) == 0 {
+        errln("mlir_vs_c: --aggregate needs the table files written by --save")
+        return 2
+    }
 
     mkdir_p_or_exit(root + "/build")
     let work: string = mktemp_dir(root + "/build/mlir_vs_c.XXXXXX")
     on_exit_remove(work)
 
-    let mut files: ptr<ProcStrs> = cl_corpus("")
-    if not s_empty(only) {
-        files = cl_grep(files, only)
+    let mut joined: ptr<ProcStrs> = sl_new()
+    if aggregate {
+        let mut f: i32 = 0
+        while f < sl_len(agg_files) {
+            let rows: ptr<ProcStrs> = gl_file_lines(sl_get(agg_files, f))
+            let mut r: i32 = 0
+            while r < sl_len(rows) {
+                if not s_empty(sl_get(rows, r)) {
+                    sl_push(joined, sl_get(rows, r))
+                }
+                r = r + 1
+            }
+            f = f + 1
+        }
+        gl_sort(joined)
+        errln("mlir_vs_c: merged " + s_itoa(sl_len(joined)) + " rows from " + s_itoa(sl_len(agg_files)) + " files")
+    } else {
+        let tools: ptr<ProcStrs> = sl_of3("./flow", "mlir-lower", "--tools")
+        if gl_run_file(tools, "", GL_ERR_NULL, 0) != 0 {
+            errln("mlir_vs_c: mlir-opt / mlir-translate not found (brew install llvm, or set LLVM_PATH)")
+            return 2
+        }
+
+        let flowc: string = gl_flowc_cached("FLOWC_BIN", root)
+        env_set("FLOWC_BIN", flowc)
+
+        let mut files: ptr<ProcStrs> = cl_corpus("")
+        if not s_empty(only) {
+            files = cl_grep(files, only)
+        }
+        if shards > 1 {
+            files = shard_slice(files, shards, shard)
+        }
+        let _n: bool = write_text(work + "/nondet", gl_join_lines(gl_list_file(DATA + "/nondet.txt")))
+        let before: ptr<ProcStrs> = cl_untracked()
+        errln("mlir_vs_c: " + s_itoa(sl_len(files)) + " programs, jobs: " + s_itoa(jobs) + ", timeout: " + s_itoa(SECS) + "s")
+
+        let wargs: ptr<ProcStrs> = sl_of3("--worker", work, s_itoa(SECS))
+        sl_push(wargs, s_itoa(BUILD_SECS))
+        cl_run_workers(files, jobs, work, wargs)
+
+        joined = cl_collect(work, "results.")
+        gl_sort(joined)
+        cl_report_left_behind("mlir_vs_c", before)
     }
-    let _n: bool = write_text(work + "/nondet", gl_join_lines(gl_list_file(DATA + "/nondet.txt")))
-    let total: i32 = sl_len(files)
-    let before: ptr<ProcStrs> = cl_untracked()
-    errln("mlir_vs_c: " + s_itoa(total) + " programs, jobs: " + s_itoa(jobs) + ", timeout: " + s_itoa(SECS) + "s")
-
-    let wargs: ptr<ProcStrs> = sl_of3("--worker", work, s_itoa(SECS))
-    sl_push(wargs, s_itoa(BUILD_SECS))
-    cl_run_workers(files, jobs, work, wargs)
-
-    let joined: ptr<ProcStrs> = cl_collect(work, "results.")
-    gl_sort(joined)
-    cl_report_left_behind("mlir_vs_c", before)
+    let total: i32 = sl_len(joined)
 
     let same: i32 = count_status(joined, "same")
     let nondet: i32 = count_status(joined, "nondet")
@@ -458,7 +518,9 @@ function main() -> i32 {
             q = q + 1
         }
         outln("")
-        if not s_empty(only) {
+        if shards > 1 and not aggregate {
+            outln("mlir_vs_c: shard " + s_itoa(shard) + " of " + s_itoa(shards) + " runs part of the corpus; --aggregate checks the floor")
+        } elif not s_empty(only) {
             outln("mlir_vs_c: --only runs part of the corpus; the floor is not checked")
         } elif s_empty(floor) {
             outln("mlir_vs_c: no floor recorded for " + os + "; " + s_itoa(same) + " same (not gated)")
