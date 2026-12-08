@@ -1,0 +1,20 @@
+# Arrays and structs that the function owns. The function writes to them with
+# = and compound assignment, through indexes and fields. The trainable array
+# and the data array stay read-only. A local matrix is built from literals.
+struct Acc {
+    sum: f64,
+    sq: f64,
+}
+
+function loss_local(w: array<f64, 3>, x: array<f64, 3>) -> f64 {
+    let mut h: array<f64, 3> = [0.0; 3]
+    let mut a: Acc = Acc { sum: 0.0, sq: 1.0 }
+    for i in 0 to 3 {
+        h[i] = sin(w[i]) * x[i]
+        h[i] += w[i]
+        a.sum = a.sum + h[i]
+        a.sq *= 1.0 + h[i] * h[i]
+    }
+    let g: array<array<f64, 2>, 2> = [[w[0], w[1]], [w[2], 1.0]]
+    return a.sum * a.sq + g[1][0] * g[0][1]
+}

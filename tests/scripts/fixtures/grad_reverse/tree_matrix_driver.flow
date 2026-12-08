@@ -1,0 +1,62 @@
+# Driver appended after tree_matrix.flow and its generated module. The gradient
+# of the matrix keeps its shape: grad[o].v[f]. Each of the six leaves is
+# checked against 0.5 * sum_n r[n][o] x[n][f] and against central finite
+# differences. A nonzero result is the check number.
+
+function fd_lin(wm: array<array<f64, 3>, 2>, xs: array<array<f64, 3>, 4>, ys: array<array<f64, 2>, 4>, o: i32, f: i32) -> f64 {
+    let h: f64 = 1.0e-6
+    let mut up: array<array<f64, 3>, 2> = [[0.0, 0.0, 0.0], [0.0, 0.0, 0.0]]
+    let mut dn: array<array<f64, 3>, 2> = [[0.0, 0.0, 0.0], [0.0, 0.0, 0.0]]
+    for i in 0 to 2 {
+        for j in 0 to 3 {
+            up[i][j] = wm[i][j]
+            dn[i][j] = wm[i][j]
+        }
+    }
+    up[o][f] = wm[o][f] + h
+    dn[o][f] = wm[o][f] - h
+    return (loss_lin(up, xs, ys) - loss_lin(dn, xs, ys)) / (2.0 * h)
+}
+
+function main() -> i32 {
+    let wm: array<array<f64, 3>, 2> = [[0.5, -1.0, 0.25], [1.5, 0.75, -0.5]]
+    let xs: array<array<f64, 3>, 4> = [[1.0, 2.0, -1.0], [0.5, -0.5, 1.5], [-2.0, 1.0, 0.0], [0.25, 0.75, 2.0]]
+    let ys: array<array<f64, 2>, 4> = [[0.5, 1.0], [-1.0, 0.0], [2.0, -0.5], [0.0, 1.5]]
+    let r: RevGrad_loss_lin = rev_grad_loss_lin(wm, xs, ys, 2000)
+    if r.status != REV_loss_lin_OK {
+        return 1
+    }
+    let dv: f64 = r.value - loss_lin(wm, xs, ys)
+    if dv > 1.0e-12 or dv < -1.0e-12 {
+        return 2
+    }
+    for o in 0 to 2 {
+        for f in 0 to 3 {
+            let mut an: f64 = 0.0
+            for n in 0 to 4 {
+                let mut pred: f64 = 0.0
+                for j in 0 to 3 {
+                    pred = pred + wm[o][j] * xs[n][j]
+                }
+                an = an + 0.5 * (pred - ys[n][o]) * xs[n][f]
+            }
+            let got: f64 = r.grad[o].v[f]
+            let da: f64 = got - an
+            if da > 1.0e-12 or da < -1.0e-12 {
+                return 10 + o * 3 + f
+            }
+            let df: f64 = got - fd_lin(wm, xs, ys, o, f)
+            if df > 1.0e-6 or df < -1.0e-6 {
+                return 30 + o * 3 + f
+            }
+            printf("grad %d %d %.9e\n", o, f, got)
+        }
+    }
+    printf("value %.9e nodes %d\n", r.value, r.tape_nodes)
+    let full: RevGrad_loss_lin = rev_grad_loss_lin(wm, xs, ys, r.tape_nodes - 1)
+    if full.status != REV_loss_lin_TAPE_FULL {
+        return 50
+    }
+    printf("status full %d\n", full.status)
+    return 0
+}

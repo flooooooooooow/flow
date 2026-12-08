@@ -1,0 +1,61 @@
+# Driver appended after tree_local.flow and its generated module. With
+# h_i = sin(w_i) x_i + w_i, S = sum h_i and Q = product (1 + h_i^2), the loss
+# is S Q + w_2 w_1. The gradient is checked against the analytic formula and
+# central finite differences. A nonzero result is the check number.
+
+function fd_local(w: array<f64, 3>, x: array<f64, 3>, k: i32) -> f64 {
+    let h: f64 = 1.0e-6
+    let mut up: array<f64, 3> = [w[0], w[1], w[2]]
+    let mut dn: array<f64, 3> = [w[0], w[1], w[2]]
+    up[k] = w[k] + h
+    dn[k] = w[k] - h
+    return (loss_local(up, x) - loss_local(dn, x)) / (2.0 * h)
+}
+
+function main() -> i32 {
+    let w: array<f64, 3> = [0.4, -0.9, 1.3]
+    let x: array<f64, 3> = [1.2, 0.7, -0.6]
+    let r: RevGrad_loss_local = rev_grad_loss_local(w, x, 1000)
+    if r.status != REV_loss_local_OK {
+        return 1
+    }
+    let dv: f64 = r.value - loss_local(w, x)
+    if dv > 1.0e-12 or dv < -1.0e-12 {
+        return 2
+    }
+    let mut hv: array<f64, 3> = [0.0; 3]
+    let mut s: f64 = 0.0
+    let mut q: f64 = 1.0
+    for i in 0 to 3 {
+        hv[i] = sin(w[i]) * x[i] + w[i]
+        s = s + hv[i]
+        q = q * (1.0 + hv[i] * hv[i])
+    }
+    for k in 0 to 3 {
+        let dq: f64 = q / (1.0 + hv[k] * hv[k]) * 2.0 * hv[k]
+        let dh: f64 = cos(w[k]) * x[k] + 1.0
+        let mut an: f64 = (q + s * dq) * dh
+        if k == 1 {
+            an = an + w[2]
+        }
+        if k == 2 {
+            an = an + w[1]
+        }
+        let da: f64 = r.grad[k] - an
+        if da > 1.0e-12 or da < -1.0e-12 {
+            return 10 + k
+        }
+        let df: f64 = r.grad[k] - fd_local(w, x, k)
+        if df > 1.0e-6 or df < -1.0e-6 {
+            return 20 + k
+        }
+        printf("grad %d %.9e\n", k, r.grad[k])
+    }
+    printf("value %.9e nodes %d\n", r.value, r.tape_nodes)
+    let full: RevGrad_loss_local = rev_grad_loss_local(w, x, r.tape_nodes - 1)
+    if full.status != REV_loss_local_TAPE_FULL {
+        return 40
+    }
+    printf("status full %d\n", full.status)
+    return 0
+}

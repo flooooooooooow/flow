@@ -1,0 +1,221 @@
+# Structured parameters for the loop-capable reverse mode of `flow tool grad`
+# (issue #1824, second slice): nested parameter structs, matrices with a
+# sample loop, arrays and structs owned by the function, and the tape
+# allocation ceiling.
+#
+#   ./flow tool grad flow FILE FUNCTION --wrt NAME --max-tape [--max-alloc-nodes N]
+#
+# Each positive case generates a module from a fixture in
+# tests/scripts/fixtures/grad_reverse, appends the fixture's own source and a
+# driver, and runs the program through the C backend and the MLIR backend.
+# The driver returns 0 when every gradient leaf matches an analytic value and
+# central finite differences (f64 1e-12 and 1e-6), and when the tape limits
+# behave. The lines the driver prints must be identical on both backends.
+# Each negative case must fail before any output is written.
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+function fixture(name: string) -> string {
+    return t_root() + "/tests/scripts/fixtures/grad_reverse/" + name
+}
+
+function grad_cmd(file: string, fn_name: string, wrt: string, alloc: string) -> ptr<ProcCmd> {
+    let argv: ptr<ProcStrs> = sl_of3(t_root() + "/flow", "tool", "grad")
+    sl_push(argv, "flow")
+    sl_push(argv, file)
+    sl_push(argv, fn_name)
+    sl_push(argv, "--wrt")
+    sl_push(argv, wrt)
+    sl_push(argv, "--max-tape")
+    if s_len(alloc) > 0 {
+        sl_push(argv, "--max-alloc-nodes")
+        sl_push(argv, alloc)
+    }
+    let c: ptr<ProcCmd> = cmd(argv)
+    cmd_cwd(c, t_root())
+    return c
+}
+
+# Keep the lines a driver prints on purpose; the compiler banners differ.
+function driver_lines(text: string) -> string {
+    let lines: ptr<ProcStrs> = s_lines(text)
+    let mut kept: string = ""
+    let mut i: i32 = 0
+    while i < sl_len(lines) {
+        let l: string = sl_get(lines, i)
+        if s_starts(l, "grad") or s_starts(l, "value") or s_starts(l, "status") {
+            kept = kept + l + "\n"
+        }
+        i = i + 1
+    }
+    return kept
+}
+
+function run_backend(program: string, backend: string) -> i32 {
+    let run: ptr<ProcCmd> = cmd(sl_of3(t_root() + "/flow", "run", program))
+    proc_arg(run, "--backend=" + backend)
+    cmd_cwd(run, t_root())
+    return t_run(run)
+}
+
+function check_case(loss: string, fn_name: string, wrt: string, alloc: string, driver: string, min_lines: i32) -> i32 {
+    let gen: ptr<ProcCmd> = grad_cmd(fixture(loss), fn_name, wrt, alloc)
+    if t_run(gen) != 0 {
+        outln("generator failed for " + fn_name)
+        t_cat(t_err())
+        return T_FAIL
+    }
+    let generated: string = read_text(t_out())
+    let program: string = t_tmp() + "/" + fn_name + "_run.flow"
+    let source: string = read_text(fixture(loss)) + "\n" + generated + read_text(fixture(driver))
+    let _w: bool = write_text(program, source)
+
+    if run_backend(program, "c") != 0 {
+        outln("C backend: driver failed (exit " + s_itoa(t_rc()) + ")")
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    let c_lines: string = driver_lines(read_text(t_out()))
+    if sl_len(s_lines(c_lines)) < min_lines {
+        outln("driver printed too few result lines")
+        outln(c_lines)
+        return T_FAIL
+    }
+    if t_run_argv(sl_of3("./flow", "mlir-lower", "--tools")) != 0 {
+        return t_skip("MLIR comparison requires mlir-opt and mlir-translate")
+    }
+    if run_backend(program, "mlir") != 0 {
+        outln("MLIR backend: driver failed (exit " + s_itoa(t_rc()) + ")")
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    let mlir_lines: string = driver_lines(read_text(t_out()))
+    if a_eq(mlir_lines, c_lines, "MLIR driver lines against C driver lines") == false {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function reject(fn_name: string, wrt: string, needle: string) -> i32 {
+    let gen: ptr<ProcCmd> = grad_cmd(fixture("tree_rejects.flow"), fn_name, wrt, "")
+    let rc: i32 = t_run(gen)
+    if rc != 1 {
+        outln(fn_name + ": expected exit 1, got " + s_itoa(rc))
+        return T_FAIL
+    }
+    if a_eq(read_text(t_out()), "", fn_name + " must write no module") == false {
+        return T_FAIL
+    }
+    if a_contains(read_text(t_err()), needle) == false {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function check_rejects() -> i32 {
+    let mut bad: i32 = 0
+    if reject("writes_field", "p", "write through indexing") != T_PASS {
+        bad = bad + 1
+    }
+    if reject("writes_data_matrix", "w", "write through indexing") != T_PASS {
+        bad = bad + 1
+    }
+    if reject("writes_data_struct", "w", "write through indexing") != T_PASS {
+        bad = bad + 1
+    }
+    if reject("aliases_field", "p", "used as a value") != T_PASS {
+        bad = bad + 1
+    }
+    if reject("whole_struct_value", "p", "used as a value") != T_PASS {
+        bad = bad + 1
+    }
+    if reject("recursive_struct", "p", "recursive struct RecNode") != T_PASS {
+        bad = bad + 1
+    }
+    if reject("integer_field", "p", "field n of struct IntField is an integer") != T_PASS {
+        bad = bad + 1
+    }
+    if reject("mixed_width_struct", "p", "mixed precision") != T_PASS {
+        bad = bad + 1
+    }
+    if reject("matrix_in_struct", "p", "is an array of arrays") != T_PASS {
+        bad = bad + 1
+    }
+    if reject("too_deep", "t", "nested deeper") != T_PASS {
+        bad = bad + 1
+    }
+    if reject("missing_field", "p", "has no field zzz") != T_PASS {
+        bad = bad + 1
+    }
+    if reject("branch_on_struct", "p", "a comparison depends on a trainable value") != T_PASS {
+        bad = bad + 1
+    }
+    if reject("branch_on_local", "w", "a comparison depends on a trainable value") != T_PASS {
+        bad = bad + 1
+    }
+    if reject("bound_from_local", "w", "depends on a trainable value") != T_PASS {
+        bad = bad + 1
+    }
+    if reject("local_missing_field", "w", "must give every field") != T_PASS {
+        bad = bad + 1
+    }
+    if reject("local_whole_assign", "w", "assignment of the whole aggregate") != T_PASS {
+        bad = bad + 1
+    }
+    if reject("local_alias", "w", "used as a value") != T_PASS {
+        bad = bad + 1
+    }
+    if reject("local_bad_repeat", "w", "repeat count") != T_PASS {
+        bad = bad + 1
+    }
+    if bad != 0 {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+# --max-alloc-nodes takes a positive i32 and nothing else.
+function check_alloc_flag() -> i32 {
+    let bad: ptr<ProcCmd> = grad_cmd(fixture("loss_sq.flow"), "loss_sq", "w", "0")
+    if t_run(bad) != 2 {
+        outln("--max-alloc-nodes 0 must exit 2")
+        return T_FAIL
+    }
+    let text: ptr<ProcCmd> = grad_cmd(fixture("loss_sq.flow"), "loss_sq", "w", "many")
+    if t_run(text) != 2 {
+        outln("--max-alloc-nodes many must exit 2")
+        return T_FAIL
+    }
+    let ok: ptr<ProcCmd> = grad_cmd(fixture("loss_sq.flow"), "loss_sq", "w", "40")
+    if t_run(ok) != 0 {
+        outln("--max-alloc-nodes 40 must be accepted")
+        return T_FAIL
+    }
+    if a_contains(read_text(t_out()), "const REV_loss_sq_MAX_ALLOC_NODES: i32 = 40") == false {
+        return T_FAIL
+    }
+    let dflt: ptr<ProcCmd> = grad_cmd(fixture("loss_sq.flow"), "loss_sq", "w", "")
+    if t_run(dflt) != 0 {
+        return T_FAIL
+    }
+    if a_contains(read_text(t_out()), "const REV_loss_sq_MAX_ALLOC_NODES: i32 = 2147483647") == false {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("grad_reverse_tree")
+    t_start()
+    t_end("nested_struct_c_and_mlir", check_case("tree_net.flow", "loss_net", "p", "", "tree_net_driver.flow", 10))
+    t_end("matrix_sample_loop_c_and_mlir", check_case("tree_matrix.flow", "loss_lin", "wm", "", "tree_matrix_driver.flow", 7))
+    t_end("local_aggregates_c_and_mlir", check_case("tree_local.flow", "loss_local", "w", "", "tree_local_driver.flow", 5))
+    t_end("alloc_failure_status_c_and_mlir", check_case("loss_sq.flow", "loss_sq", "w", "40", "driver_alloc.flow", 2))
+    t_end("alloc_flag", check_alloc_flag())
+    t_end("rejections", check_rejects())
+    t_done()
+    return 0
+}

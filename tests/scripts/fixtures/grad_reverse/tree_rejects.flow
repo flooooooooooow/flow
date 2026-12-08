@@ -1,0 +1,125 @@
+# Structured inputs the reverse mode must refuse. Each one breaks one rule.
+struct Pair {
+    a: f64,
+    b: f64,
+}
+
+struct Outer {
+    inner: Pair,
+    v: array<f64, 2>,
+}
+
+struct RecNode {
+    a: f64,
+    next: RecNode,
+}
+
+struct IntField {
+    n: i32,
+    a: f64,
+}
+
+struct MixedWidth {
+    a: f32,
+    b: f64,
+}
+
+struct MatrixField {
+    m: array<array<f64, 2>, 2>,
+}
+
+function writes_field(p: Outer) -> f64 {
+    p.inner.a = 1.0
+    return p.inner.a + p.v[0]
+}
+
+function writes_data_matrix(w: array<f64, 2>, m: array<array<f64, 2>, 2>) -> f64 {
+    m[0][1] = 2.0
+    return w[0] + m[1][1]
+}
+
+function writes_data_struct(w: array<f64, 2>, d: Pair) -> f64 {
+    d.a = 2.0
+    return w[0] + d.b
+}
+
+function aliases_field(p: Outer) -> f64 {
+    let q = p.inner
+    return q.a + p.v[0]
+}
+
+function whole_struct_value(p: Outer) -> f64 {
+    let s: f64 = p.inner
+    return s
+}
+
+function recursive_struct(p: RecNode) -> f64 {
+    return p.a
+}
+
+function integer_field(p: IntField) -> f64 {
+    return p.a
+}
+
+function mixed_width_struct(p: MixedWidth) -> f64 {
+    return p.b
+}
+
+function matrix_in_struct(p: MatrixField) -> f64 {
+    return p.m[0][0]
+}
+
+function too_deep(t: array<array<array<f64, 2>, 2>, 2>) -> f64 {
+    return t[0][0][0]
+}
+
+function missing_field(p: Outer) -> f64 {
+    return p.inner.zzz
+}
+
+function branch_on_struct(p: Outer) -> f64 {
+    let mut s: f64 = 0.0
+    if p.inner.a > 0.0 {
+        s = p.v[0]
+    }
+    return s
+}
+
+function branch_on_local(w: array<f64, 2>) -> f64 {
+    let mut t: array<f64, 2> = [0.0; 2]
+    t[0] = w[0] * 2.0
+    let mut s: f64 = 0.0
+    if t[0] > 1.0 {
+        s = w[1]
+    }
+    return s
+}
+
+function bound_from_local(w: array<f64, 2>) -> f64 {
+    let t: array<f64, 2> = [w[0], w[1]]
+    let n: i32 = t[0] as i32
+    return w[1]
+}
+
+function local_missing_field(w: array<f64, 2>) -> f64 {
+    let p: Pair = Pair { a: w[0] }
+    return p.a
+}
+
+function local_whole_assign(w: array<f64, 2>) -> f64 {
+    let mut t: array<f64, 2> = [0.0; 2]
+    let u: array<f64, 2> = [w[0], w[1]]
+    t = u
+    return t[0]
+}
+
+function local_alias(w: array<f64, 2>) -> f64 {
+    let t: array<f64, 2> = [w[0], w[1]]
+    let u = t
+    return u[0]
+}
+
+function local_bad_repeat(w: array<f64, 2>) -> f64 {
+    let t: array<f64, 3> = [w[0]; 2]
+    return t[0]
+}
