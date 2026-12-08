@@ -58,8 +58,11 @@ joined at the principal ports and report construction time. There is no
 redex in that net, and no claim is made that a numeric Flow program is
 equivalent to a combinator gadget.
 
-Arithmetic, even integer addition, is not converted. The reducer cannot
-represent the observable numeric result, so conversion is refused.
+The eligibility tool does not convert arithmetic: the reducer has no numeric
+agents, so it refuses. A separate opt-in tool, `./flow tool fir_net`, encodes
+positive integers as Church numerals and translates a small addition and
+multiplication subset. It is described in
+[fir-g-net-translation-2026.md](fir-g-net-translation-2026.md).
 
 ## Commands
 
