@@ -1,0 +1,13 @@
+# Single precision: loss = sum_i sqrt(w[i]^2 + 1) + sigmoid(w[i] * c).
+# `sigmoid` is a primitive of the generator; the original program defines it.
+function sigmoid(v: f32) -> f32 {
+    return 1.0 / (1.0 + exp(-1.0 * v))
+}
+
+function loss_f32(w: array<f32, 3>, c: f32) -> f32 {
+    let mut s: f32 = 0.0
+    for i in 0 to 3 {
+        s += sqrt(w[i] * w[i] + 1.0) + sigmoid(w[i] * c)
+    }
+    return s
+}

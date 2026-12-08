@@ -1,0 +1,1394 @@
+# Loop-capable reverse mode for scripts/tools/grad (issue #1824, first slice).
+#
+#   flow tool grad flow FILE FUNCTION --wrt NAME --max-tape
+#
+# Generates a Flow module for a pure scalar-loss function. Loops stay loops.
+# Arithmetic on floating-point values is recorded on a runtime reverse tape
+# whose size is chosen by the caller. `--max-tape` selects this mode and is
+# required together with `--wrt`. `--wrt=NAME` is accepted as well.
+#
+# Generated entry point:
+#
+#   rev_grad_<f>(<the original parameters>, max_tape_nodes: i32) -> RevGrad_<f>
+#
+#   struct RevGrad_<f> { value, grad, status: i32, tape_nodes: i32 }
+#
+# `grad` has the shape of the trainable argument. `status` is 0 on success,
+# 1 for a non-positive limit, 2 when the tape is full, 3 for an allocation
+# failure and 4 for an index outside the trainable array. On any status other
+# than 0 every field but `status` is invalid. `tape_nodes` is the number of
+# nodes recorded, which equals the limit when the tape is full.
+#
+# Accepted input: a function returning f32 or f64 (one width per function).
+# The trainable argument (--wrt) is one float or one fixed-size float array,
+# for example array<f64, 4>. Other arguments are read-only floats, fixed
+# float arrays or integers. The body may use let and let mut of floats and
+# integers, assignment and compound assignment of locals, `for i in A to B`
+# with integer bounds, `if` / `elif` / `else` on integer conditions, indexing,
+# + - * /, unary minus, `as f32` / `as f64` on integers and the primitives
+# sin cos exp log sqrt sigmoid. The function ends with one `return`.
+#
+# Rejected before any output, with exit status 1: recursion, extern (FFI)
+# calls, pointer and span values, array aliases, writes to arguments or
+# through indexing, loop bounds and branch conditions that use floating-point
+# values (control dependence on trainable data), and every other construct.
+#
+# The gradient is taken along the executed arithmetic path. Loop counts and
+# branch choices are not differentiated. A node with an exactly zero adjoint
+# is skipped in the reverse sweep.
+
+import .text { ft_out, ft_errln, ft_eq, ft_len, ft_itoa, ft_read_file, ft_replace, ft_starts, ft_slice, ft_list_new, ft_list_push, ft_list_has, StrList }
+import "reverse_rt.flow"
+
+extern {
+    function malloc(size: i64) -> ptr<void>
+    function strlen(s: string) -> i64
+}
+
+const RT_EOF: i32 = 0
+const RT_ID: i32 = 1
+const RT_NUM: i32 = 2
+const RT_PUNCT: i32 = 3
+const RT_STR: i32 = 4
+
+# Expression kinds. A float is a tape node: its code is an i32 node index.
+const K_BAD: i32 = 0
+const K_INT: i32 = 1
+const K_FLT: i32 = 2
+const K_BOOL: i32 = 3
+
+# Variable kinds in the environment.
+const V_INT: i32 = 1
+const V_FLT: i32 = 2
+const V_TSCAL: i32 = 3
+const V_TARR: i32 = 4
+const V_DSCAL: i32 = 5
+const V_DARR: i32 = 6
+
+# Type classes returned by rg_parse_type.
+const TY_BAD: i32 = 0
+const TY_FLT: i32 = 1
+const TY_INT: i32 = 2
+const TY_ARR: i32 = 3
+
+struct Ex {
+    kind: i32,
+    code: string,
+    dep: i32,
+}
+
+struct Gen {
+    tkind: ptr<i32>,
+    ttext: ptr<string>,
+    tnl: ptr<i32>,
+    nt: i32,
+    pos: i32,
+    paren: i32,
+    err: string,
+    vname: ptr<string>,
+    vkind: ptr<i32>,
+    vdep: ptr<i32>,
+    vlen: ptr<i32>,
+    vtype: ptr<string>,
+    nv: i32,
+    ftype: string,
+    fname: string,
+    pre: string,
+    externs: ptr<StrList>,
+    body: string,
+    ind: i32,
+    ret: string,
+    has_ret: i32,
+    ty_text: string,
+    ty_len: i32,
+}
+
+# ---------------------------------------------------------------------------
+# Lexer
+# ---------------------------------------------------------------------------
+
+function rg_ident_start(c: i32) -> bool {
+    return (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or c == 95 or c >= 128
+}
+
+function rg_digit(c: i32) -> bool {
+    return c >= 48 and c <= 57
+}
+
+function rg_slice(src: ptr<u8>, start: i32, end: i32) -> string {
+    let n: i32 = end - start
+    let out: ptr<u8> = malloc((n + 1) as i64) as ptr<u8>
+    let mut i: i32 = 0
+    while i < n {
+        out[i] = src[start + i]
+        i = i + 1
+    }
+    out[n] = 0
+    return out as string
+}
+
+function rg_add_token(g: ptr<Gen>, kind: i32, text: string, nl: bool) -> void {
+    let k: ptr<i32> = g[0].tkind
+    let t: ptr<string> = g[0].ttext
+    let l: ptr<i32> = g[0].tnl
+    k[g[0].nt] = kind
+    t[g[0].nt] = text
+    if nl {
+        l[g[0].nt] = 1
+    } else {
+        l[g[0].nt] = 0
+    }
+    g[0].nt = g[0].nt + 1
+}
+
+function rg_lex(g: ptr<Gen>, text: string) -> void {
+    let p: ptr<u8> = text as ptr<u8>
+    let n: i32 = strlen(text) as i32
+    let mut i: i32 = 0
+    let mut nl: bool = true
+    while i < n {
+        let c: i32 = p[i] as i32
+        if c == 10 {
+            nl = true
+            i = i + 1
+        } elif c == 32 or c == 9 or c == 13 {
+            i = i + 1
+        } elif c == 35 {
+            while i < n and p[i] != 10 {
+                i = i + 1
+            }
+        } elif c == 34 {
+            let start: i32 = i
+            i = i + 1
+            while i < n and p[i] != 34 {
+                if p[i] == 92 {
+                    i = i + 1
+                }
+                i = i + 1
+            }
+            i = i + 1
+            rg_add_token(g, RT_STR, rg_slice(p, start, i), nl)
+            nl = false
+        } elif rg_digit(c) or (c == 46 and i + 1 < n and rg_digit(p[i + 1] as i32)) {
+            let start2: i32 = i
+            while i < n and (rg_digit(p[i] as i32) or p[i] == 46 or p[i] == 95) {
+                if p[i] == 46 and i + 1 < n and p[i + 1] == 46 {
+                    break
+                }
+                i = i + 1
+            }
+            if i < n and (p[i] == 101 or p[i] == 69) {
+                let mut j: i32 = i + 1
+                if j < n and (p[j] == 43 or p[j] == 45) {
+                    j = j + 1
+                }
+                if j < n and rg_digit(p[j] as i32) {
+                    i = j
+                    while i < n and rg_digit(p[i] as i32) {
+                        i = i + 1
+                    }
+                }
+            }
+            rg_add_token(g, RT_NUM, rg_slice(p, start2, i), nl)
+            nl = false
+        } elif rg_ident_start(c) {
+            let start3: i32 = i
+            while i < n and (rg_ident_start(p[i] as i32) or rg_digit(p[i] as i32)) {
+                i = i + 1
+            }
+            rg_add_token(g, RT_ID, rg_slice(p, start3, i), nl)
+            nl = false
+        } else {
+            let mut len: i32 = 1
+            if i + 1 < n {
+                let d: i32 = p[i + 1] as i32
+                if (c == 45 and d == 62) or (c == 61 and d == 61) or (c == 33 and d == 61) or (c == 60 and d == 61) or (c == 62 and d == 61) or (c == 38 and d == 38) or (c == 124 and d == 124) or (c == 46 and d == 46) or (c == 43 and d == 61) or (c == 45 and d == 61) or (c == 42 and d == 61) or (c == 47 and d == 61) {
+                    len = 2
+                }
+            }
+            rg_add_token(g, RT_PUNCT, rg_slice(p, i, i + len), nl)
+            nl = false
+            i = i + len
+        }
+    }
+    rg_add_token(g, RT_EOF, "", true)
+}
+
+# ---------------------------------------------------------------------------
+# Token helpers
+# ---------------------------------------------------------------------------
+
+function tk(g: ptr<Gen>) -> i32 {
+    let k: ptr<i32> = g[0].tkind
+    return k[g[0].pos]
+}
+
+function tt(g: ptr<Gen>) -> string {
+    let t: ptr<string> = g[0].ttext
+    return t[g[0].pos]
+}
+
+function tt_at(g: ptr<Gen>, at: i32) -> string {
+    let t: ptr<string> = g[0].ttext
+    let k: ptr<i32> = g[0].tkind
+    if at >= g[0].nt {
+        return ""
+    }
+    return t[at]
+}
+
+function tnl(g: ptr<Gen>) -> bool {
+    let l: ptr<i32> = g[0].tnl
+    return l[g[0].pos] != 0
+}
+
+function is_p(g: ptr<Gen>, text: string) -> bool {
+    return tk(g) == RT_PUNCT and ft_eq(tt(g), text)
+}
+
+function is_w(g: ptr<Gen>, text: string) -> bool {
+    return tk(g) == RT_ID and ft_eq(tt(g), text)
+}
+
+function adv(g: ptr<Gen>) -> void {
+    if tk(g) != RT_EOF {
+        g[0].pos = g[0].pos + 1
+    }
+}
+
+function failed(g: ptr<Gen>) -> bool {
+    return ft_len(g[0].err) > 0
+}
+
+function rg_fail(g: ptr<Gen>, msg: string) -> void {
+    if ft_len(g[0].err) == 0 {
+        g[0].err = msg
+    }
+}
+
+function ex_bad(g: ptr<Gen>, msg: string) -> Ex {
+    rg_fail(g, msg)
+    return Ex { kind: K_BAD, code: "", dep: 0 }
+}
+
+function expect_p(g: ptr<Gen>, text: string) -> void {
+    if is_p(g, text) {
+        adv(g)
+    } else {
+        rg_fail(g, "expected " + text + " but found " + tt(g))
+    }
+}
+
+function is_float_lit(text: string) -> bool {
+    let p: ptr<u8> = text as ptr<u8>
+    let n: i32 = ft_len(text)
+    let mut i: i32 = 0
+    while i < n {
+        if p[i] == 46 or p[i] == 101 or p[i] == 69 {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+# ---------------------------------------------------------------------------
+# Environment
+# ---------------------------------------------------------------------------
+
+function env_find(g: ptr<Gen>, name: string) -> i32 {
+    let names: ptr<string> = g[0].vname
+    let mut i: i32 = g[0].nv - 1
+    while i >= 0 {
+        if ft_eq(names[i], name) {
+            return i
+        }
+        i = i - 1
+    }
+    return -1
+}
+
+function env_push(g: ptr<Gen>, name: string, kind: i32, dep: i32, len: i32, ty: string) -> void {
+    if ft_starts(name, "rv_") or ft_eq(name, "max_tape_nodes") {
+        rg_fail(g, "name " + name + " is reserved by the generated code")
+        return
+    }
+    let prev: i32 = env_find(g, name)
+    if prev >= 0 {
+        let kinds: ptr<i32> = g[0].vkind
+        if kinds[prev] != V_INT and kinds[prev] != V_FLT {
+            rg_fail(g, "name " + name + " shadows an argument")
+            return
+        }
+    }
+    if g[0].nv >= 512 {
+        rg_fail(g, "too many names in one function")
+        return
+    }
+    let names: ptr<string> = g[0].vname
+    let kinds2: ptr<i32> = g[0].vkind
+    let deps: ptr<i32> = g[0].vdep
+    let lens: ptr<i32> = g[0].vlen
+    let types: ptr<string> = g[0].vtype
+    names[g[0].nv] = name
+    kinds2[g[0].nv] = kind
+    deps[g[0].nv] = dep
+    lens[g[0].nv] = len
+    types[g[0].nv] = ty
+    g[0].nv = g[0].nv + 1
+}
+
+# ---------------------------------------------------------------------------
+# Expression parser. Float expressions become runtime tape calls.
+# ---------------------------------------------------------------------------
+
+function tape_call1(g: ptr<Gen>, op: string, a: string) -> string {
+    return g[0].pre + op + "(rv_tp, " + a + ")"
+}
+
+function tape_call2(g: ptr<Gen>, op: string, a: string, b: string) -> string {
+    return g[0].pre + op + "(rv_tp, " + a + ", " + b + ")"
+}
+
+function is_primitive(name: string) -> bool {
+    return ft_eq(name, "sin") or ft_eq(name, "cos") or ft_eq(name, "exp") or ft_eq(name, "log") or ft_eq(name, "sqrt") or ft_eq(name, "sigmoid")
+}
+
+function ctrl_err(g: ptr<Gen>, dep: i32, what: string) -> Ex {
+    if dep != 0 {
+        return ex_bad(g, what + " depends on a trainable value (control dependence is not differentiated)")
+    }
+    return ex_bad(g, what + " uses a floating-point value; only integer and boolean control is supported")
+}
+
+# Type at the cursor. Sets ty_text (element or scalar type) and ty_len.
+function rg_parse_type(g: ptr<Gen>) -> i32 {
+    g[0].ty_len = 0
+    if tk(g) != RT_ID {
+        rg_fail(g, "expected a type but found " + tt(g))
+        return TY_BAD
+    }
+    let word: string = tt(g)
+    if ft_eq(word, "f32") or ft_eq(word, "f64") {
+        g[0].ty_text = word
+        adv(g)
+        return TY_FLT
+    }
+    if ft_eq(word, "i32") or ft_eq(word, "i64") {
+        g[0].ty_text = word
+        adv(g)
+        return TY_INT
+    }
+    if ft_eq(word, "array") {
+        adv(g)
+        if is_p(g, "<") == false {
+            rg_fail(g, "expected < after array")
+            return TY_BAD
+        }
+        adv(g)
+        let elem: string = tt(g)
+        if ft_eq(elem, "f32") == false and ft_eq(elem, "f64") == false {
+            rg_fail(g, "unsupported array element type " + elem + "; only f32 and f64 arrays are supported")
+            return TY_BAD
+        }
+        adv(g)
+        if is_p(g, ",") == false {
+            rg_fail(g, "array arguments need a fixed size, as in array<f64, 4>")
+            return TY_BAD
+        }
+        adv(g)
+        if tk(g) != RT_NUM or is_float_lit(tt(g)) {
+            rg_fail(g, "array size must be an integer literal")
+            return TY_BAD
+        }
+        let szt: string = tt(g)
+        adv(g)
+        if is_p(g, ">") == false {
+            rg_fail(g, "expected > after the array size")
+            return TY_BAD
+        }
+        adv(g)
+        g[0].ty_text = elem
+        g[0].ty_len = rg_atoi(szt)
+        if g[0].ty_len <= 0 {
+            rg_fail(g, "array size must be positive")
+            return TY_BAD
+        }
+        return TY_ARR
+    }
+    if ft_eq(word, "ptr") or ft_eq(word, "span") or ft_eq(word, "slice") or ft_eq(word, "string") {
+        rg_fail(g, "pointer, span and string values are not supported (type " + word + ")")
+        return TY_BAD
+    }
+    rg_fail(g, "unsupported type " + word)
+    return TY_BAD
+}
+
+function rg_atoi(s: string) -> i32 {
+    let p: ptr<u8> = s as ptr<u8>
+    let n: i32 = ft_len(s)
+    let mut v: i32 = 0
+    let mut i: i32 = 0
+    while i < n {
+        let c: i32 = p[i] as i32
+        if c >= 48 and c <= 57 {
+            v = v * 10 + (c - 48)
+        }
+        i = i + 1
+    }
+    return v
+}
+
+function parse_call(g: ptr<Gen>, name: string) -> Ex {
+    if ft_eq(name, g[0].fname) {
+        return ex_bad(g, "recursion: " + name + " calls itself")
+    }
+    if ft_list_has(g[0].externs, name) {
+        return ex_bad(g, "call to extern (FFI) function " + name + " is not supported")
+    }
+    if is_primitive(name) == false {
+        return ex_bad(g, "unsupported call to " + name + "; only sin cos exp log sqrt sigmoid are supported")
+    }
+    adv(g)
+    g[0].paren = g[0].paren + 1
+    let a: Ex = parse_or(g)
+    if failed(g) {
+        return a
+    }
+    if a.kind != K_FLT {
+        return ex_bad(g, name + " expects a floating-point argument")
+    }
+    if is_p(g, ")") == false {
+        return ex_bad(g, name + " takes exactly one argument")
+    }
+    adv(g)
+    g[0].paren = g[0].paren - 1
+    return Ex { kind: K_FLT, code: tape_call1(g, name, a.code), dep: a.dep }
+}
+
+function parse_primary(g: ptr<Gen>) -> Ex {
+    if failed(g) {
+        return Ex { kind: K_BAD, code: "", dep: 0 }
+    }
+    if tk(g) == RT_NUM {
+        let lit: string = tt(g)
+        adv(g)
+        if is_float_lit(lit) {
+            return Ex { kind: K_FLT, code: tape_call1(g, "const", lit), dep: 0 }
+        }
+        return Ex { kind: K_INT, code: lit, dep: 0 }
+    }
+    if is_p(g, "(") {
+        adv(g)
+        g[0].paren = g[0].paren + 1
+        let e: Ex = parse_or(g)
+        if failed(g) {
+            return e
+        }
+        if is_p(g, ")") == false {
+            return ex_bad(g, "expected )")
+        }
+        adv(g)
+        g[0].paren = g[0].paren - 1
+        if e.kind == K_FLT {
+            return e
+        }
+        return Ex { kind: e.kind, code: "(" + e.code + ")", dep: e.dep }
+    }
+    if tk(g) == RT_STR {
+        return ex_bad(g, "string values are not supported")
+    }
+    if tk(g) != RT_ID {
+        return ex_bad(g, "unexpected token " + tt(g))
+    }
+    let name: string = tt(g)
+    if ft_eq(name, "true") or ft_eq(name, "false") {
+        adv(g)
+        return Ex { kind: K_BOOL, code: name, dep: 0 }
+    }
+    adv(g)
+    if is_p(g, "(") and tnl(g) == false {
+        return parse_call(g, name)
+    }
+    let vi: i32 = env_find(g, name)
+    if vi < 0 {
+        return ex_bad(g, "unknown name " + name)
+    }
+    let kinds: ptr<i32> = g[0].vkind
+    let deps: ptr<i32> = g[0].vdep
+    let lens: ptr<i32> = g[0].vlen
+    let k: i32 = kinds[vi]
+    if is_p(g, ".") {
+        return ex_bad(g, "field access on " + name + " is not supported (nested structs are out of scope)")
+    }
+    if k == V_INT {
+        if is_p(g, "[") {
+            return ex_bad(g, "indexing the integer " + name)
+        }
+        return Ex { kind: K_INT, code: name, dep: 0 }
+    }
+    if k == V_FLT {
+        return Ex { kind: K_FLT, code: name, dep: deps[vi] }
+    }
+    if k == V_TSCAL {
+        return Ex { kind: K_FLT, code: "0", dep: 1 }
+    }
+    if k == V_DSCAL {
+        return Ex { kind: K_FLT, code: tape_call1(g, "const", name), dep: 0 }
+    }
+    # array arguments: only element reads
+    if is_p(g, "[") == false {
+        return ex_bad(g, "array " + name + " used as a value; only indexing is supported (aliases and whole-array values are rejected)")
+    }
+    adv(g)
+    g[0].paren = g[0].paren + 1
+    let idx: Ex = parse_or(g)
+    if failed(g) {
+        return idx
+    }
+    if idx.kind != K_INT {
+        return ex_bad(g, "index of " + name + " must be an integer")
+    }
+    if is_p(g, "]") == false {
+        return ex_bad(g, "expected ]")
+    }
+    adv(g)
+    g[0].paren = g[0].paren - 1
+    if is_p(g, "[") {
+        return ex_bad(g, "multi-dimensional indexing is not supported")
+    }
+    if k == V_TARR {
+        return Ex { kind: K_FLT, code: g[0].pre + "idx(rv_tp, " + idx.code + ", " + ft_itoa(lens[vi]) + ")", dep: 1 }
+    }
+    return Ex { kind: K_FLT, code: tape_call1(g, "const", name + "[" + idx.code + "]"), dep: 0 }
+}
+
+function parse_unary(g: ptr<Gen>) -> Ex {
+    if failed(g) {
+        return Ex { kind: K_BAD, code: "", dep: 0 }
+    }
+    if is_p(g, "-") {
+        adv(g)
+        let e: Ex = parse_unary(g)
+        if failed(g) {
+            return e
+        }
+        if e.kind == K_INT {
+            return Ex { kind: K_INT, code: "(-" + e.code + ")", dep: 0 }
+        }
+        if e.kind == K_FLT {
+            return Ex { kind: K_FLT, code: tape_call1(g, "neg", e.code), dep: e.dep }
+        }
+        return ex_bad(g, "unary minus on a boolean")
+    }
+    if is_p(g, "!") or is_w(g, "not") {
+        adv(g)
+        let b: Ex = parse_unary(g)
+        if failed(g) {
+            return b
+        }
+        if b.kind != K_BOOL {
+            return ex_bad(g, "! needs a boolean")
+        }
+        return Ex { kind: K_BOOL, code: "(!" + b.code + ")", dep: 0 }
+    }
+    if is_p(g, "&") {
+        return ex_bad(g, "pointer values (&) are not supported")
+    }
+    if is_p(g, "*") {
+        return ex_bad(g, "pointer dereference is not supported")
+    }
+    let e2: Ex = parse_primary(g)
+    if failed(g) {
+        return e2
+    }
+    if is_w(g, "as") {
+        adv(g)
+        let ty: string = tt(g)
+        adv(g)
+        if e2.kind == K_FLT {
+            return ctrl_err(g, e2.dep, "a cast of a floating-point value to " + ty + " (it would feed control)")
+        }
+        if e2.kind != K_INT {
+            return ex_bad(g, "unsupported cast")
+        }
+        if ft_eq(ty, "f32") or ft_eq(ty, "f64") {
+            if ft_eq(ty, g[0].ftype) == false {
+                return ex_bad(g, "mixed precision: cast to " + ty + " in a " + g[0].ftype + " function")
+            }
+            return Ex { kind: K_FLT, code: tape_call1(g, "const", e2.code + " as " + ty), dep: 0 }
+        }
+        if ft_eq(ty, "i32") or ft_eq(ty, "i64") {
+            return Ex { kind: K_INT, code: "(" + e2.code + " as " + ty + ")", dep: 0 }
+        }
+        return ex_bad(g, "unsupported cast to " + ty)
+    }
+    return e2
+}
+
+function arith(g: ptr<Gen>, op: string, a: Ex, b: Ex) -> Ex {
+    if a.kind == K_INT and b.kind == K_INT {
+        return Ex { kind: K_INT, code: "(" + a.code + " " + op + " " + b.code + ")", dep: 0 }
+    }
+    if a.kind == K_FLT and b.kind == K_FLT {
+        let mut name: string = ""
+        if ft_eq(op, "+") {
+            name = "add"
+        } elif ft_eq(op, "-") {
+            name = "sub"
+        } elif ft_eq(op, "*") {
+            name = "mul"
+        } elif ft_eq(op, "/") {
+            name = "div"
+        } else {
+            return ex_bad(g, "operator " + op + " is not supported on floating-point values")
+        }
+        let d: i32 = 0
+        let mut dd: i32 = d
+        if a.dep != 0 or b.dep != 0 {
+            dd = 1
+        }
+        return Ex { kind: K_FLT, code: tape_call2(g, name, a.code, b.code), dep: dd }
+    }
+    return ex_bad(g, "operator " + op + " needs two integers or two floats (mixed or boolean operands)")
+}
+
+function at_op_boundary(g: ptr<Gen>) -> bool {
+    # An operator that starts a new line ends the expression outside parens.
+    return tnl(g) and g[0].paren == 0
+}
+
+function parse_mul(g: ptr<Gen>) -> Ex {
+    let mut left: Ex = parse_unary(g)
+    while failed(g) == false and (is_p(g, "*") or is_p(g, "/") or is_p(g, "%")) and at_op_boundary(g) == false {
+        let op: string = tt(g)
+        adv(g)
+        let right: Ex = parse_unary(g)
+        if failed(g) {
+            return right
+        }
+        left = arith(g, op, left, right)
+    }
+    return left
+}
+
+function parse_add(g: ptr<Gen>) -> Ex {
+    let mut left: Ex = parse_mul(g)
+    while failed(g) == false and (is_p(g, "+") or is_p(g, "-")) and at_op_boundary(g) == false {
+        let op: string = tt(g)
+        adv(g)
+        let right: Ex = parse_mul(g)
+        if failed(g) {
+            return right
+        }
+        left = arith(g, op, left, right)
+    }
+    return left
+}
+
+function is_cmp(g: ptr<Gen>) -> bool {
+    return is_p(g, "==") or is_p(g, "!=") or is_p(g, "<") or is_p(g, ">") or is_p(g, "<=") or is_p(g, ">=")
+}
+
+function parse_cmp(g: ptr<Gen>) -> Ex {
+    let left: Ex = parse_add(g)
+    if failed(g) == false and is_cmp(g) and at_op_boundary(g) == false {
+        let op: string = tt(g)
+        adv(g)
+        let right: Ex = parse_add(g)
+        if failed(g) {
+            return right
+        }
+        if left.kind == K_FLT or right.kind == K_FLT {
+            let mut dd: i32 = 0
+            if left.dep != 0 or right.dep != 0 {
+                dd = 1
+            }
+            return ctrl_err(g, dd, "a comparison")
+        }
+        if left.kind != K_INT or right.kind != K_INT {
+            return ex_bad(g, "comparison needs two integers")
+        }
+        return Ex { kind: K_BOOL, code: "(" + left.code + " " + op + " " + right.code + ")", dep: 0 }
+    }
+    return left
+}
+
+function parse_and(g: ptr<Gen>) -> Ex {
+    let mut left: Ex = parse_cmp(g)
+    while failed(g) == false and (is_p(g, "&&") or is_w(g, "and")) and at_op_boundary(g) == false {
+        adv(g)
+        let right: Ex = parse_cmp(g)
+        if failed(g) {
+            return right
+        }
+        if left.kind != K_BOOL or right.kind != K_BOOL {
+            return ex_bad(g, "and needs two booleans")
+        }
+        left = Ex { kind: K_BOOL, code: "(" + left.code + " and " + right.code + ")", dep: 0 }
+    }
+    return left
+}
+
+function parse_or(g: ptr<Gen>) -> Ex {
+    let mut left: Ex = parse_and(g)
+    while failed(g) == false and (is_p(g, "||") or is_w(g, "or")) and at_op_boundary(g) == false {
+        adv(g)
+        let right: Ex = parse_and(g)
+        if failed(g) {
+            return right
+        }
+        if left.kind != K_BOOL or right.kind != K_BOOL {
+            return ex_bad(g, "or needs two booleans")
+        }
+        left = Ex { kind: K_BOOL, code: "(" + left.code + " or " + right.code + ")", dep: 0 }
+    }
+    return left
+}
+
+# ---------------------------------------------------------------------------
+# Statements
+# ---------------------------------------------------------------------------
+
+function indent_str(g: ptr<Gen>) -> string {
+    let mut s: string = ""
+    let mut i: i32 = 0
+    while i < g[0].ind {
+        s = s + "    "
+        i = i + 1
+    }
+    return s
+}
+
+function emit(g: ptr<Gen>, line: string) -> void {
+    g[0].body = g[0].body + indent_str(g) + line + "\n"
+}
+
+function parse_let(g: ptr<Gen>) -> void {
+    adv(g)
+    let mut mut_kw: string = ""
+    if is_w(g, "mut") {
+        mut_kw = "mut "
+        adv(g)
+    }
+    let name: string = tt(g)
+    if tk(g) != RT_ID {
+        rg_fail(g, "expected a name after let")
+        return
+    }
+    adv(g)
+    let mut declared: i32 = TY_BAD
+    let mut ty_name: string = ""
+    if is_p(g, ":") {
+        adv(g)
+        declared = rg_parse_type(g)
+        if failed(g) {
+            return
+        }
+        if declared == TY_ARR {
+            rg_fail(g, "local arrays are not supported in this slice")
+            return
+        }
+        ty_name = g[0].ty_text
+    }
+    if is_p(g, "=") == false {
+        rg_fail(g, "let " + name + " needs an initial value")
+        return
+    }
+    adv(g)
+    let e: Ex = parse_or(g)
+    if failed(g) {
+        return
+    }
+    if e.kind == K_FLT {
+        if declared == TY_INT {
+            rg_fail(g, "let " + name + ": integer type with a floating-point value")
+            return
+        }
+        if declared == TY_FLT and ft_eq(ty_name, g[0].ftype) == false {
+            rg_fail(g, "mixed precision: " + name + " is " + ty_name + " in a " + g[0].ftype + " function")
+            return
+        }
+        emit(g, "let " + mut_kw + name + ": i32 = " + e.code)
+        env_push(g, name, V_FLT, e.dep, 0, "")
+        return
+    }
+    if e.kind == K_INT {
+        if declared == TY_FLT {
+            rg_fail(g, "let " + name + ": floating-point type with an integer value")
+            return
+        }
+        if declared == TY_INT {
+            emit(g, "let " + mut_kw + name + ": " + ty_name + " = " + e.code)
+            env_push(g, name, V_INT, 0, 0, ty_name)
+        } else {
+            emit(g, "let " + mut_kw + name + ": i32 = " + e.code)
+            env_push(g, name, V_INT, 0, 0, "i32")
+        }
+        return
+    }
+    rg_fail(g, "let " + name + ": boolean locals are not supported")
+}
+
+function parse_assign(g: ptr<Gen>) -> void {
+    let name: string = tt(g)
+    adv(g)
+    let vi: i32 = env_find(g, name)
+    if vi < 0 {
+        rg_fail(g, "assignment to unknown name " + name)
+        return
+    }
+    let kinds: ptr<i32> = g[0].vkind
+    let k: i32 = kinds[vi]
+    if k == V_TSCAL or k == V_TARR or k == V_DSCAL or k == V_DARR {
+        rg_fail(g, "write to argument " + name + ": trainable and data arguments are read-only")
+        return
+    }
+    let op: string = tt(g)
+    adv(g)
+    let rhs: Ex = parse_or(g)
+    if failed(g) {
+        return
+    }
+    let mut code: string = rhs.code
+    if k == V_INT {
+        if rhs.kind != K_INT {
+            rg_fail(g, "assignment to integer " + name + " needs an integer value")
+            return
+        }
+        if ft_eq(op, "+=") {
+            code = "(" + name + " + " + rhs.code + ")"
+        } elif ft_eq(op, "-=") {
+            code = "(" + name + " - " + rhs.code + ")"
+        } elif ft_eq(op, "*=") {
+            code = "(" + name + " * " + rhs.code + ")"
+        } elif ft_eq(op, "/=") {
+            code = "(" + name + " / " + rhs.code + ")"
+        }
+        emit(g, name + " = " + code)
+        return
+    }
+    if rhs.kind != K_FLT {
+        rg_fail(g, "assignment to float " + name + " needs a floating-point value")
+        return
+    }
+    if ft_eq(op, "+=") {
+        code = tape_call2(g, "add", name, rhs.code)
+    } elif ft_eq(op, "-=") {
+        code = tape_call2(g, "sub", name, rhs.code)
+    } elif ft_eq(op, "*=") {
+        code = tape_call2(g, "mul", name, rhs.code)
+    } elif ft_eq(op, "/=") {
+        code = tape_call2(g, "div", name, rhs.code)
+    }
+    let deps: ptr<i32> = g[0].vdep
+    if rhs.dep != 0 {
+        deps[vi] = 1
+    }
+    emit(g, name + " = " + code)
+}
+
+function parse_cond(g: ptr<Gen>, what: string) -> string {
+    let c: Ex = parse_or(g)
+    if failed(g) {
+        return ""
+    }
+    if c.kind == K_FLT {
+        let e2: Ex = ctrl_err(g, c.dep, what)
+        return ""
+    }
+    if c.kind != K_BOOL {
+        rg_fail(g, what + " must be a boolean")
+        return ""
+    }
+    return c.code
+}
+
+function parse_if(g: ptr<Gen>) -> void {
+    adv(g)
+    let cond: string = parse_cond(g, "a branch condition")
+    if failed(g) {
+        return
+    }
+    expect_p(g, "{")
+    if failed(g) {
+        return
+    }
+    emit(g, "if " + cond + " {")
+    parse_block(g, 0)
+    let mut more: bool = true
+    while more and failed(g) == false {
+        if is_w(g, "elif") or (is_w(g, "else") and ft_eq(tt_at(g, g[0].pos + 1), "if")) {
+            if is_w(g, "else") {
+                adv(g)
+            }
+            adv(g)
+            let c2: string = parse_cond(g, "a branch condition")
+            if failed(g) {
+                return
+            }
+            expect_p(g, "{")
+            emit(g, "} elif " + c2 + " {")
+            parse_block(g, 0)
+        } elif is_w(g, "else") {
+            adv(g)
+            expect_p(g, "{")
+            emit(g, "} else {")
+            parse_block(g, 0)
+            more = false
+        } else {
+            more = false
+        }
+    }
+    emit(g, "}")
+}
+
+function parse_for(g: ptr<Gen>) -> void {
+    adv(g)
+    let name: string = tt(g)
+    if tk(g) != RT_ID {
+        rg_fail(g, "expected a loop variable")
+        return
+    }
+    adv(g)
+    if is_w(g, "in") == false {
+        rg_fail(g, "expected in")
+        return
+    }
+    adv(g)
+    let lo: Ex = parse_loop_bound(g)
+    if failed(g) {
+        return
+    }
+    if is_w(g, "to") or is_p(g, "..") {
+        adv(g)
+    } else {
+        rg_fail(g, "expected to in the for loop")
+        return
+    }
+    let hi: Ex = parse_loop_bound(g)
+    if failed(g) {
+        return
+    }
+    if is_w(g, "step") {
+        rg_fail(g, "for loops with step are not supported in this slice")
+        return
+    }
+    expect_p(g, "{")
+    if failed(g) {
+        return
+    }
+    emit(g, "for " + name + " in " + lo.code + " to " + hi.code + " {")
+    let save: i32 = g[0].nv
+    env_push(g, name, V_INT, 0, 0, "i32")
+    if failed(g) {
+        return
+    }
+    parse_block(g, 0)
+    g[0].nv = save
+    emit(g, "}")
+}
+
+function parse_loop_bound(g: ptr<Gen>) -> Ex {
+    let e: Ex = parse_add(g)
+    if failed(g) {
+        return e
+    }
+    if e.kind == K_FLT {
+        return ctrl_err(g, e.dep, "a loop bound")
+    }
+    if e.kind != K_INT {
+        return ex_bad(g, "a loop bound must be an integer")
+    }
+    return e
+}
+
+function parse_return(g: ptr<Gen>, top: i32) -> void {
+    if top == 0 {
+        rg_fail(g, "return inside a loop or branch is not supported; end the function with one return")
+        return
+    }
+    adv(g)
+    let e: Ex = parse_or(g)
+    if failed(g) {
+        return
+    }
+    if e.kind != K_FLT {
+        rg_fail(g, "the function must return a floating-point value")
+        return
+    }
+    g[0].ret = e.code
+    g[0].has_ret = 1
+    if is_p(g, "}") == false {
+        rg_fail(g, "statements after return are not supported")
+    }
+}
+
+function parse_stmt(g: ptr<Gen>, top: i32) -> void {
+    if tk(g) != RT_ID {
+        rg_fail(g, "unsupported statement starting with " + tt(g))
+        return
+    }
+    let w: string = tt(g)
+    if ft_eq(w, "let") {
+        parse_let(g)
+    } elif ft_eq(w, "for") {
+        parse_for(g)
+    } elif ft_eq(w, "if") {
+        parse_if(g)
+    } elif ft_eq(w, "return") {
+        parse_return(g, top)
+    } elif ft_eq(w, "while") or ft_eq(w, "loop") {
+        rg_fail(g, "while loops are not supported in this slice; use for i in A to B")
+    } elif ft_eq(w, "break") or ft_eq(w, "continue") or ft_eq(w, "match") or ft_eq(w, "defer") or ft_eq(w, "unsafe") or ft_eq(w, "var") or ft_eq(w, "const") {
+        rg_fail(g, "unsupported statement " + w)
+    } else {
+        let next: string = tt_at(g, g[0].pos + 1)
+        if ft_eq(next, "(") {
+            let e: Ex = parse_or(g)
+            if failed(g) == false {
+                rg_fail(g, "expression statements are not supported")
+            }
+        } elif ft_eq(next, "[") {
+            rg_fail(g, "write through indexing (" + w + "[...] = ...) is not supported; arguments are read-only and local arrays are out of scope")
+        } elif ft_eq(next, "=") or ft_eq(next, "+=") or ft_eq(next, "-=") or ft_eq(next, "*=") or ft_eq(next, "/=") {
+            parse_assign(g)
+        } else {
+            rg_fail(g, "unsupported statement starting with " + w)
+        }
+    }
+}
+
+# The cursor is after `{`. Consumes the closing `}` but emits nothing for it.
+function parse_block(g: ptr<Gen>, top: i32) -> void {
+    let save: i32 = g[0].nv
+    g[0].ind = g[0].ind + 1
+    while failed(g) == false and tk(g) != RT_EOF and is_p(g, "}") == false {
+        parse_stmt(g, top)
+    }
+    g[0].ind = g[0].ind - 1
+    if failed(g) == false {
+        if is_p(g, "}") {
+            adv(g)
+        } else {
+            rg_fail(g, "unterminated block")
+        }
+    }
+    g[0].nv = save
+}
+
+# ---------------------------------------------------------------------------
+# Function header
+# ---------------------------------------------------------------------------
+
+struct Sig {
+    text: string,
+    wrt_kind: i32,
+    wrt_len: i32,
+}
+
+# Parses the parameter list, the cursor is after `(`. Fills the environment.
+function parse_params(g: ptr<Gen>, wrt: string) -> Sig {
+    let mut sig: string = ""
+    let mut found: i32 = 0
+    let mut wk: i32 = 0
+    let mut wl: i32 = 0
+    while failed(g) == false and tk(g) != RT_EOF and is_p(g, ")") == false {
+        if is_w(g, "mut") {
+            rg_fail(g, "mutable arguments are not supported")
+            break
+        }
+        let name: string = tt(g)
+        adv(g)
+        expect_p(g, ":")
+        let cls: i32 = rg_parse_type(g)
+        if failed(g) {
+            break
+        }
+        let ty: string = g[0].ty_text
+        let ln: i32 = g[0].ty_len
+        let is_wrt: bool = ft_eq(name, wrt)
+        let mut decl: string = ty
+        if cls == TY_ARR {
+            decl = "array<" + ty + ", " + ft_itoa(ln) + ">"
+        }
+        if ft_len(sig) > 0 {
+            sig = sig + ", "
+        }
+        sig = sig + name + ": " + decl
+        if cls == TY_INT {
+            if is_wrt {
+                rg_fail(g, "--wrt " + wrt + " is an integer; the trainable argument must be f32 or f64")
+                break
+            }
+            env_push(g, name, V_INT, 0, 0, ty)
+        } elif cls == TY_FLT {
+            if is_wrt {
+                found = 1
+                wk = V_TSCAL
+                env_push(g, name, V_TSCAL, 1, 1, ty)
+            } else {
+                env_push(g, name, V_DSCAL, 0, 1, ty)
+            }
+        } elif cls == TY_ARR {
+            if is_wrt {
+                found = 1
+                wk = V_TARR
+                wl = ln
+                env_push(g, name, V_TARR, 1, ln, ty)
+            } else {
+                env_push(g, name, V_DARR, 0, ln, ty)
+            }
+        }
+        if cls == TY_FLT or cls == TY_ARR {
+            if ft_len(g[0].ftype) == 0 {
+                g[0].ftype = ty
+            } elif ft_eq(g[0].ftype, ty) == false {
+                rg_fail(g, "mixed precision: " + name + " is " + ty + " but the function uses " + g[0].ftype)
+                break
+            }
+        }
+        if is_p(g, ",") {
+            adv(g)
+        } elif is_p(g, ")") == false {
+            rg_fail(g, "expected , or ) in the parameter list")
+            break
+        }
+    }
+    if failed(g) == false {
+        expect_p(g, ")")
+    }
+    if failed(g) == false and found == 0 {
+        rg_fail(g, "--wrt " + wrt + " does not name a float or fixed-size float array argument")
+    }
+    return Sig { text: sig, wrt_kind: wk, wrt_len: wl }
+}
+
+function collect_externs(g: ptr<Gen>) -> void {
+    let kinds: ptr<i32> = g[0].tkind
+    let texts: ptr<string> = g[0].ttext
+    let mut i: i32 = 0
+    while i < g[0].nt {
+        if kinds[i] == RT_ID and ft_eq(texts[i], "extern") {
+            let mut j: i32 = i + 1
+            while j < g[0].nt and ft_eq(texts[j], "{") == false {
+                j = j + 1
+            }
+            let mut depth: i32 = 0
+            while j < g[0].nt {
+                if ft_eq(texts[j], "{") {
+                    depth = depth + 1
+                } elif ft_eq(texts[j], "}") {
+                    depth = depth - 1
+                    if depth == 0 {
+                        break
+                    }
+                } elif kinds[j] == RT_ID and ft_eq(texts[j], "function") and j + 1 < g[0].nt {
+                    ft_list_push(g[0].externs, texts[j + 1])
+                }
+                j = j + 1
+            }
+            i = j
+        }
+        i = i + 1
+    }
+}
+
+# Index of the token `function` that declares `name` at brace depth 0, or -1.
+function find_function_token(g: ptr<Gen>, name: string) -> i32 {
+    let kinds: ptr<i32> = g[0].tkind
+    let texts: ptr<string> = g[0].ttext
+    let mut depth: i32 = 0
+    let mut found: i32 = -1
+    let mut i: i32 = 0
+    while i < g[0].nt {
+        if kinds[i] == RT_PUNCT and ft_eq(texts[i], "{") {
+            depth = depth + 1
+        } elif kinds[i] == RT_PUNCT and ft_eq(texts[i], "}") {
+            depth = depth - 1
+        } elif depth == 0 and kinds[i] == RT_ID and ft_eq(texts[i], "function") and i + 1 < g[0].nt and ft_eq(texts[i + 1], name) {
+            found = i
+        }
+        i = i + 1
+    }
+    return found
+}
+
+function zero_list(n: i32) -> string {
+    let mut s: string = "["
+    let mut i: i32 = 0
+    while i < n {
+        if i > 0 {
+            s = s + ", "
+        }
+        s = s + "0.0"
+        i = i + 1
+    }
+    return s + "]"
+}
+
+# Assembles the module once the whole function validated.
+function assemble(g: ptr<Gen>, file: string, sig: Sig, wrt: string) -> string {
+    let f: string = g[0].fname
+    let ty: string = g[0].ftype
+    let mut out: string = "# Generated by `flow tool grad flow " + file + " " + f + " --wrt " + wrt + " --max-tape`.\n"
+    out = out + "# Reverse-mode gradient of " + f + " with respect to " + wrt + ". Loops are preserved and\n"
+    out = out + "# arithmetic is recorded on a runtime tape of at most max_tape_nodes nodes.\n"
+    out = out + "# Call rev_grad_" + f + " and read the gradient only when status is REV_" + f + "_OK.\n\n"
+    let mut rt: string = rg_runtime_template()
+    rt = ft_replace(rt, "@F@", f)
+    rt = ft_replace(rt, "@P@", g[0].pre)
+    rt = ft_replace(rt, "@T@", ty)
+    out = out + rt + "\n"
+    let mut gradty: string = ty
+    let mut zero: string = "0.0"
+    if sig.wrt_kind == V_TARR {
+        gradty = "array<" + ty + ", " + ft_itoa(sig.wrt_len) + ">"
+        zero = zero_list(sig.wrt_len)
+    }
+    out = out + "struct RevGrad_" + f + " {\n"
+    out = out + "    value: " + ty + ",\n"
+    out = out + "    grad: " + gradty + ",\n"
+    out = out + "    status: i32,\n"
+    out = out + "    tape_nodes: i32,\n"
+    out = out + "}\n\n"
+    out = out + "function rev_grad_" + f + "(" + sig.text + ", max_tape_nodes: i32) -> RevGrad_" + f + " {\n"
+    out = out + "    let mut rv_res: RevGrad_" + f + " = RevGrad_" + f + " { value: 0.0, grad: " + zero + ", status: 0, tape_nodes: 0 }\n"
+    out = out + "    if max_tape_nodes <= 0 {\n        rv_res.status = 1\n        return rv_res\n    }\n"
+    out = out + "    let rv_tp: ptr<RvTape_" + f + "> = " + g[0].pre + "open(max_tape_nodes)\n"
+    out = out + "    if rv_tp == null {\n        rv_res.status = 3\n        return rv_res\n    }\n"
+    if sig.wrt_kind == V_TARR {
+        out = out + "    let mut rv_k: i32 = 0\n"
+        out = out + "    while rv_k < " + ft_itoa(sig.wrt_len) + " {\n"
+        out = out + "        let _rv_leaf: i32 = " + g[0].pre + "leaf(rv_tp, " + wrt + "[rv_k])\n"
+        out = out + "        rv_k = rv_k + 1\n    }\n"
+    } else {
+        out = out + "    let _rv_leaf: i32 = " + g[0].pre + "leaf(rv_tp, " + wrt + ")\n"
+    }
+    out = out + g[0].body
+    out = out + "    let rv_out: i32 = " + g[0].ret + "\n"
+    out = out + "    rv_res.status = rv_tp[0].status\n"
+    out = out + "    rv_res.tape_nodes = rv_tp[0].n\n"
+    out = out + "    if rv_res.status == 0 {\n"
+    out = out + "        " + g[0].pre + "backward(rv_tp, rv_out)\n"
+    out = out + "        let rv_val: ptr<" + ty + "> = rv_tp[0].val\n"
+    out = out + "        let rv_adj: ptr<" + ty + "> = rv_tp[0].adj\n"
+    out = out + "        rv_res.value = rv_val[rv_out]\n"
+    if sig.wrt_kind == V_TARR {
+        out = out + "        let mut rv_q: i32 = 0\n"
+        out = out + "        while rv_q < " + ft_itoa(sig.wrt_len) + " {\n"
+        out = out + "            rv_res.grad[rv_q] = rv_adj[rv_q]\n"
+        out = out + "            rv_q = rv_q + 1\n        }\n"
+    } else {
+        out = out + "        rv_res.grad = rv_adj[0]\n"
+    }
+    out = out + "    }\n"
+    out = out + "    " + g[0].pre + "close(rv_tp)\n"
+    out = out + "    return rv_res\n}\n"
+    return out
+}
+
+function rg_die(msg: string) -> i32 {
+    ft_errln(msg)
+    return 1
+}
+
+# Entry for `flow tool grad flow FILE FUNCTION --wrt NAME --max-tape`.
+# argv[1] is the mode, argv[2] the file, argv[3] the function; the rest are flags.
+export function rg_main(argc: i32, argv: ptr<ptr<u8>>) -> i32 {
+    let usage: string = "usage: flow tool grad flow <file.flow> <function> --wrt <name> --max-tape"
+    if ft_eq(argv[1] as string, "flow") == false {
+        ft_errln("grad: --wrt and --max-tape need the flow mode")
+        return 2
+    }
+    let mut wrt: string = ""
+    let mut tape: bool = false
+    let mut i: i32 = 4
+    while i < argc {
+        let a: string = argv[i] as string
+        if ft_eq(a, "--max-tape") {
+            tape = true
+        } elif ft_eq(a, "--wrt") and i + 1 < argc {
+            wrt = argv[i + 1] as string
+            i = i + 1
+        } elif ft_starts(a, "--wrt=") {
+            wrt = ft_slice(a, 6, ft_len(a))
+        } else {
+            ft_errln(usage)
+            return 2
+        }
+        i = i + 1
+    }
+    if ft_len(wrt) == 0 or tape == false {
+        ft_errln(usage)
+        return 2
+    }
+    let path: string = argv[2] as string
+    let fn_name: string = argv[3] as string
+    let text: string = ft_read_file(path)
+    if text as ptr<u8> == null {
+        return rg_die("cannot read " + path)
+    }
+    let g: ptr<Gen> = malloc(1024) as ptr<Gen>
+    let cap: i32 = ft_len(text) + 16
+    g[0].tkind = malloc((cap as i64) * 4) as ptr<i32>
+    g[0].ttext = malloc((cap as i64) * 8) as ptr<string>
+    g[0].tnl = malloc((cap as i64) * 4) as ptr<i32>
+    g[0].nt = 0
+    g[0].pos = 0
+    g[0].paren = 0
+    g[0].err = ""
+    g[0].vname = malloc(512 * 8) as ptr<string>
+    g[0].vkind = malloc(512 * 4) as ptr<i32>
+    g[0].vdep = malloc(512 * 4) as ptr<i32>
+    g[0].vlen = malloc(512 * 4) as ptr<i32>
+    g[0].vtype = malloc(512 * 8) as ptr<string>
+    g[0].nv = 0
+    g[0].ftype = ""
+    g[0].fname = fn_name
+    g[0].pre = "rv_" + fn_name + "_"
+    g[0].externs = ft_list_new()
+    g[0].body = ""
+    g[0].ind = 0
+    g[0].ret = ""
+    g[0].has_ret = 0
+    g[0].ty_text = ""
+    g[0].ty_len = 0
+    rg_lex(g, text)
+    collect_externs(g)
+    let at: i32 = find_function_token(g, fn_name)
+    if at < 0 {
+        return rg_die("Function " + fn_name + " not found")
+    }
+    g[0].pos = at + 2
+    if is_p(g, "<") {
+        return rg_die("grad: " + path + ": " + fn_name + ": generic functions are not supported")
+    }
+    expect_p(g, "(")
+    let sig: Sig = parse_params(g, wrt)
+    if failed(g) == false {
+        if is_p(g, "->") {
+            adv(g)
+            let cls: i32 = rg_parse_type(g)
+            if failed(g) == false and (cls != TY_FLT or ft_eq(g[0].ty_text, g[0].ftype) == false) {
+                rg_fail(g, "the function must return " + g[0].ftype)
+            }
+        } else {
+            rg_fail(g, "the function must return a floating-point value")
+        }
+    }
+    if failed(g) == false {
+        expect_p(g, "{")
+    }
+    if failed(g) == false {
+        parse_block(g, 1)
+    }
+    if failed(g) == false and g[0].has_ret == 0 {
+        rg_fail(g, "the function has no return")
+    }
+    if failed(g) {
+        return rg_die("grad: " + path + ": " + fn_name + ": " + g[0].err)
+    }
+    ft_out(assemble(g, path, sig, wrt))
+    return 0
+}

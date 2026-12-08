@@ -1,0 +1,9 @@
+# loss = sum_i (w[i] * x[i] - y[i])^2. The gradient is 2 (w[i] x[i] - y[i]) x[i].
+function loss_sq(w: array<f64, 4>, x: array<f64, 4>, y: array<f64, 4>) -> f64 {
+    let mut s: f64 = 0.0
+    for i in 0 to 4 {
+        let r: f64 = w[i] * x[i] - y[i]
+        s = s + r * r
+    }
+    return s
+}

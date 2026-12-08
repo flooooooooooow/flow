@@ -1,0 +1,67 @@
+# Functions the reverse mode must refuse. Each one breaks one rule.
+extern {
+    function ext_scale(x: f64) -> f64
+}
+
+function ctrl_branch(w: array<f64, 2>) -> f64 {
+    let mut s: f64 = 0.0
+    for i in 0 to 2 {
+        if w[i] > 0.0 {
+            s = s + w[i]
+        }
+    }
+    return s
+}
+
+function ctrl_bound(w: array<f64, 2>) -> f64 {
+    let n: i32 = w[0] as i32
+    let mut s: f64 = 0.0
+    for i in 0 to n {
+        s = s + w[1]
+    }
+    return s
+}
+
+function uses_extern(w: array<f64, 2>) -> f64 {
+    return ext_scale(w[0]) + w[1]
+}
+
+function recurses(w: array<f64, 2>) -> f64 {
+    return recurses(w) + w[0]
+}
+
+function takes_pointer(w: array<f64, 2>, p: ptr<f64>) -> f64 {
+    return w[0]
+}
+
+function writes_arg(w: array<f64, 2>) -> f64 {
+    w[0] = 1.0
+    return w[0] + w[1]
+}
+
+function aliases_arg(w: array<f64, 2>) -> f64 {
+    let v = w
+    return v[0] + w[1]
+}
+
+function uses_while(w: array<f64, 2>) -> f64 {
+    let mut i: i32 = 0
+    let mut s: f64 = 0.0
+    while i < 2 {
+        s = s + w[i]
+        i = i + 1
+    }
+    return s
+}
+
+function unsupported_op(w: array<f64, 2>) -> f64 {
+    return pow(w[0], 2.0)
+}
+
+function mixed_precision(w: array<f64, 2>, c: f32) -> f64 {
+    return w[0]
+}
+
+function wrt_is_int(w: array<f64, 2>, n: i32) -> f64 {
+    return w[0]
+}
