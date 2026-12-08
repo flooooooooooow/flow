@@ -58010,6 +58010,31 @@ int32_t flowc_cgen_is_proven_span_index(CgenBuf* w, AstArena arena, uint8_t* src
 void flowc_cgen_emit_checked_index(CgenBuf* w, AstArena arena, uint8_t* src, int32_t id, int32_t size) {
   int32_t base = ((arena).nodes[id]).a;
   int32_t idx = ((arena).nodes[id]).b;
+  if (flowc_cgen_may_call(arena, idx) == 1 || size == 0 && flowc_cgen_may_call(arena, base) == 1) {
+  flowc_cgen_puts(w, "(__extension__ ({ __typeof__(");
+  flowc_cgen_emit_expr(w, arena, src, idx);
+  flowc_cgen_puts(w, ") __flowc_ci = (");
+  flowc_cgen_emit_expr(w, arena, src, idx);
+  flowc_cgen_puts(w, "); ");
+  if (size > 0) {
+  flowc_cgen_puts(w, "(((unsigned)(__flowc_ci) < ");
+  flowc_cgen_put_i32(w, size);
+  flowc_cgen_puts(w, ") ? ");
+  flowc_cgen_emit_expr(w, arena, src, base);
+  flowc_cgen_puts(w, "[__flowc_ci] : (fprintf(stderr, \"array index %d out of bounds (size %d)\\n\", (int)(__flowc_ci), ");
+  flowc_cgen_put_i32(w, size);
+  flowc_cgen_puts(w, "), flow_fault_handler(\"array index out of bounds\"), ");
+  flowc_cgen_emit_expr(w, arena, src, base);
+  flowc_cgen_puts(w, "[0])); }))");
+  return;
+}
+  flowc_cgen_puts(w, "__typeof__(");
+  flowc_cgen_emit_expr(w, arena, src, base);
+  flowc_cgen_puts(w, ") __flowc_cb = (");
+  flowc_cgen_emit_expr(w, arena, src, base);
+  flowc_cgen_puts(w, "); ((int64_t)(__flowc_ci) < __flowc_cb.len ? __flowc_cb.data[__flowc_ci] : (fprintf(stderr, \"span index %lld out of bounds (len %lld)\\n\", (long long)(__flowc_ci), (long long)__flowc_cb.len), flow_fault_handler(\"span index out of bounds\"), __flowc_cb.data[0])); }))");
+  return;
+}
   if (size > 0) {
   flowc_cgen_puts(w, "(((unsigned)(");
   flowc_cgen_emit_expr(w, arena, src, idx);
