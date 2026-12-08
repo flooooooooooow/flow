@@ -49,6 +49,23 @@ is too small to reduce it, and a rewrite limit that is too small each report a
 status and no value. `tests/lang/test_fir_net.flow` holds the unit checks and
 the refusal reasons.
 
+`tests/scripts/fir_net_differential.flow` adds a generated comparison. A fixed
+seed produces 40 expressions over + and * on up to three parameters and
+literals 1 to 6, with at most 1500 as the expected value. Each product has one
+leaf factor. The test writes the functions to a scratch file and compares four
+values per case: the generator's own evaluation, the decoded net value, the C
+backend value and, where `./flow mlir-lower --tools` works, the MLIR value. All
+40 agree, so this run found no disagreement. The same test checks that a
+literal of 4097, a product by zero and two products of computed factors exit 3
+with the reasons `literal_too_large`, `zero_not_representable` and
+`mul_without_leaf_factor`. The input 4096 times 4096 builds more than the
+default 200000 nodes, so the tool exits 4 with status `build_capacity` and no
+value, while the direct computation is 16777216.
+
+Replacing the product unrolling bound `j < k` with `j < k - 1` in
+`tools/fir_net/translate.flow` turned the generated test red. The edit was
+reverted.
+
 The checks can fail. Changing the decoder to count two per cell turned both
 test programs red. Changing the gamma-gamma rule in the reducer from crossed to
 straight turned `test_fir_net.flow`, `test_interaction_nets.flow` and the
