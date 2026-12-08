@@ -5566,6 +5566,11 @@ function mlg_emit_call(m: ptr<Mlg>, e: i32, want_value: i32) -> i32 {
         let iv: i32 = mlg_emit_expr(m, m[0].arena.nodes[e].a)
         return mlg_cast(m, iv, mlg_val_mt(m, iv, m[0].arena.nodes[e].a), MT_F32)
     }
+    if mlg_span_is(m, ns, ne, "gpu_thread_id") == 1 and m[0].arena.nodes[e].a == AST_NONE and k < 0 {
+        # gpu_thread_id() with no Flow definition, in an @gpu function kept
+        # on the CPU: thread 0, as the C backend emits it.
+        return mlg_const_int(m, 0, MT_I32)
+    }
     if mlg_span_is(m, ns, ne, "ui_layout_bind") == 1 and mlg_chain_len(m, m[0].arena.nodes[e].a) == 1 and (k < 0 or m[0].fn_ext[k] == 1) {
         # Binds the implicit layout state, as the C backend does.
         let ba: i32 = m[0].arena.nodes[e].a
@@ -15813,6 +15818,33 @@ function mlg_gpu_fns(m: ptr<Mlg>, count: ptr<i32>) -> ptr<i32> {
 }
 
 # 2 when the item is an @gpu function (it leaves the CPU module), else 0.
+# 1 when a call to the @gpu function d appears outside every @gpu
+# function's body, that is, when host code calls the kernel directly.
+function mlg_host_calls(m: ptr<Mlg>, gpu_fns: ptr<i32>, ngpu: i32, d: i32) -> i32 {
+    let ns: i32 = mlg_ns(m, d)
+    let ne: i32 = mlg_ne(m, d)
+    let mut i: i32 = 0
+    while i < m[0].arena.len {
+        if m[0].arena.nodes[i].kind == AST_CALL and mlg_span_eq(m, mlg_ns(m, i), mlg_ne(m, i), ns, ne) == 1 {
+            let at: i32 = m[0].arena.nodes[i].name_start
+            let mut inside: i32 = 0
+            let mut j: i32 = 0
+            while j < ngpu {
+                let g: i32 = gpu_fns[j]
+                if at >= m[0].arena.nodes[g].start and at < m[0].arena.nodes[g].end {
+                    inside = 1
+                }
+                j = j + 1
+            }
+            if inside == 0 {
+                return 1
+            }
+        }
+        i = i + 1
+    }
+    return 0
+}
+
 function mlg_check_attrs(m: ptr<Mlg>, gpu_fns: ptr<i32>, ngpu: i32, item: i32) -> i32 {
     let d: i32 = mlg_unwrap(m, item)
     if mlg_kind(m, d) != AST_FN {
@@ -20353,10 +20385,12 @@ function mlg_collect(m: ptr<Mlg>, root: i32) {
     while item != AST_NONE {
         let mut off_cpu: i32 = mlg_check_attrs(m, gpu_fns, ngpu, item)
         # Without a kernel module (FLOWC_MLIR_GPU unset) an @gpu function
-        # stays an ordinary CPU function, as in the C backend. A kernel
-        # file's main() calls it once per thread id as the CPU build, and
-        # dropping it left that call undefined at link time.
-        if off_cpu == 2 and mlg_want_gpu() == 0 {
+        # that host code calls stays an ordinary CPU function, as in the C
+        # backend. A kernel file's main() calls it once per thread id as
+        # the CPU build, and dropping it left that call undefined at link
+        # time. A kernel no host code calls is still dropped: it may use
+        # device-only types or builtins.
+        if off_cpu == 2 and mlg_want_gpu() == 0 and mlg_host_calls(m, gpu_fns, ngpu, mlg_unwrap(m, item)) == 1 {
             off_cpu = 0
         }
         if off_cpu != 0 {
