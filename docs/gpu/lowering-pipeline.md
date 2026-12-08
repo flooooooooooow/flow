@@ -58,18 +58,37 @@ takes it from the SPIR-V.
 Issue #1885 adds two attributes.
 
 ```flow
+import std.gpu_cpu
+
 @gpu
 @workgroup_size(64)
 function group_sums(x: ptr<f32>, sums: ptr<f32>, n: i32) {
     @shared let mut part: [f32; 64]
     let l = gpu_local_id_x()
-    part[l] = x[gpu_thread_id()]
+    let g = gpu_thread_id()
+    let mut v: f32 = 0.0
+    if g < n {
+        v = x[g]
+    }
+    part[l] = v
     gpu_barrier()
     if l < 32 { part[l] = part[l] + part[l + 32] }
     gpu_barrier()
-    ...
+    if l < 16 { part[l] = part[l] + part[l + 16] }
+    gpu_barrier()
+    if l < 8 { part[l] = part[l] + part[l + 8] }
+    gpu_barrier()
+    if l < 4 { part[l] = part[l] + part[l + 4] }
+    gpu_barrier()
+    if l < 2 { part[l] = part[l] + part[l + 2] }
+    gpu_barrier()
+    if l == 0 {
+        sums[gpu_block_id_x()] = part[0] + part[1]
+    }
 }
 ```
+
+The full test, with its CPU launch, is `tests/gpu_lower/kernels/shared_reduce.flow`.
 
 `@workgroup_size(X[, Y[, Z]])` sets the kernel's workgroup size. Missing
 dimensions are 1, and X * Y * Z must be at most 1024. Without it a kernel
