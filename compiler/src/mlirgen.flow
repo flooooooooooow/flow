@@ -16266,12 +16266,10 @@ function mlg_static_expr(m: ptr<Mlg>, e: i32, t: i32) -> i32 {
         let mut acc: i32 = mlg_llvm_zero(m, t)
         let mut el: i32 = m[0].arena.nodes[e].a
         let mut i: i32 = 0
-        while i < n and m[0].err == 0 {
-            let mut val: i32 = mlg_llvm_zero(m, et)
-            if el != AST_NONE {
-                val = mlg_static_expr(m, el, et)
-                el = m[0].arena.nodes[el].next
-            }
+        # Padding past the last listed element stays in the zero base value.
+        while i < n and el != AST_NONE and m[0].err == 0 {
+            let val: i32 = mlg_static_expr(m, el, et)
+            el = m[0].arena.nodes[el].next
             let nx: i32 = mlg_new_val(m, t)
             mlg_line(m)
             mlg_v(m, nx)
@@ -16436,7 +16434,10 @@ function mlg_emit_static(m: ptr<Mlg>, d: i32) {
             let n: i32 = m[0].la_n[la - MT_LLARR]
             let mut i: i32 = 0
             let mut el: i32 = elems
-            while i < n and m[0].err == 0 {
+            # Only the elements the literal lists get an insertvalue. The
+            # llvm.mlir.zero base already holds the zero padding, so the
+            # output does not grow with the array length (#1866).
+            while i < n and el != AST_NONE and m[0].err == 0 {
                 let val: i32 = mlg_static_expr(m, el, et)
                 let nx: i32 = mlg_new_val(m, la)
                 mlg_line(m)
