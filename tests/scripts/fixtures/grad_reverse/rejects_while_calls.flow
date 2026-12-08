@@ -1,0 +1,26 @@
+# Functions the reverse mode must refuse in the while and helper-call slice.
+function while_on_trainable(w: array<f64, 2>) -> f64 {
+    let mut s: f64 = 0.0
+    while w[0] > s {
+        s = s + 1.0
+    }
+    return s
+}
+
+function while_on_derived(w: array<f64, 2>) -> f64 {
+    let mut s: f64 = w[0]
+    let mut i: i32 = 0
+    while s < 10.0 {
+        s = s * 2.0
+        i = i + 1
+    }
+    return s
+}
+
+function while_float_cond(w: array<f64, 2>, x: f64) -> f64 {
+    let mut s: f64 = 0.0
+    while x < 3.0 {
+        s = s + w[0]
+    }
+    return s
+}

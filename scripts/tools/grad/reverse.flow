@@ -1609,6 +1609,28 @@ function parse_for(g: ptr<Gen>) -> void {
     emit(g, "}")
 }
 
+# while COND { ... } with an integer or boolean condition. Each executed
+# iteration records one tick node, and the condition also stops once the tape
+# has failed, so max_tape_nodes bounds the loop and a runaway loop ends with
+# status 2.
+function parse_while(g: ptr<Gen>) -> void {
+    adv(g)
+    let cond: string = parse_cond(g, "a while condition")
+    if failed(g) {
+        return
+    }
+    expect_p(g, "{")
+    if failed(g) {
+        return
+    }
+    emit(g, "while " + g[0].pre + "ok(rv_tp) and " + cond + " {")
+    g[0].ind = g[0].ind + 1
+    emit(g, g[0].pre + "tick(rv_tp)")
+    g[0].ind = g[0].ind - 1
+    parse_block(g, 0)
+    emit(g, "}")
+}
+
 function parse_loop_bound(g: ptr<Gen>) -> Ex {
     let e: Ex = parse_add(g)
     if failed(g) {
@@ -1658,8 +1680,10 @@ function parse_stmt(g: ptr<Gen>, top: i32) -> void {
         parse_if(g)
     } elif ft_eq(w, "return") {
         parse_return(g, top)
-    } elif ft_eq(w, "while") or ft_eq(w, "loop") {
-        rg_fail(g, "while loops are not supported in this slice; use for i in A to B")
+    } elif ft_eq(w, "while") {
+        parse_while(g)
+    } elif ft_eq(w, "loop") {
+        rg_fail(g, "loop statements are not supported; use while with an integer condition or for i in A to B")
     } elif ft_eq(w, "break") or ft_eq(w, "continue") or ft_eq(w, "match") or ft_eq(w, "defer") or ft_eq(w, "unsafe") or ft_eq(w, "var") or ft_eq(w, "const") {
         rg_fail(g, "unsupported statement " + w)
     } else {

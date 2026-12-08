@@ -44,12 +44,10 @@ function aliases_arg(w: array<f64, 2>) -> f64 {
     return v[0] + w[1]
 }
 
-function uses_while(w: array<f64, 2>) -> f64 {
-    let mut i: i32 = 0
+function uses_loop(w: array<f64, 2>) -> f64 {
     let mut s: f64 = 0.0
-    while i < 2 {
-        s = s + w[i]
-        i = i + 1
+    loop {
+        s = s + w[0]
     }
     return s
 }

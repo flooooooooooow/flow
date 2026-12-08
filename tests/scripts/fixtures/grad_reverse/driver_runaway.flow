@@ -1,0 +1,14 @@
+# Driver appended after loss_runaway.flow and its generated module. The
+# generated gradient must stop with status 2 instead of hanging.
+function main() -> i32 {
+    let w: array<f64, 2> = [1.0, 2.0]
+    let r: RevGrad_loss_runaway = rev_grad_loss_runaway(w, 1000)
+    if r.status != REV_loss_runaway_TAPE_FULL {
+        return 1
+    }
+    if r.tape_nodes != 1000 {
+        return 2
+    }
+    printf("status runaway %d nodes %d\n", r.status, r.tape_nodes)
+    return 0
+}
