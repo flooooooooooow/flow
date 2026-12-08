@@ -225,6 +225,17 @@ export struct AstNode {
     aux_id: i32
 }
 
+# aux_id of an AST_LET declared `@shared let mut NAME: [T; N]`: one array
+# per GPU workgroup (#1885). No other pass sets aux_id on a let.
+export const AST_AUX_SHARED: i32 = 0 - 2
+
+export function flowc_ast_let_is_shared(n: AstNode) -> i32 {
+    if n.kind == AST_LET and n.aux_id == AST_AUX_SHARED {
+        return 1
+    }
+    return 0
+}
+
 # Byte size of AstNode. The parse cache stores and keys this so a layout
 # change cannot reuse records written for a different node shape.
 export const FLOWC_AST_NODE_SIZE: i32 = 44

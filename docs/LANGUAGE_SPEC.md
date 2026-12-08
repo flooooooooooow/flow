@@ -507,6 +507,8 @@ function dot4(a: ptr<f32>, b: ptr<f32>) -> f32 { ... }
 | `@rt_safe` | ✅ | Real-time safety annotation; see [rt-safety.md](library/rt-safety.md) |
 | `@flow_api` | ✅ | Keep the plain, unmangled name for a stable C ABI |
 | `@gpu` | ✅ | Device code generation |
+| `@workgroup_size(X[, Y[, Z]])` | ✅ | On an `@gpu` function: threads per workgroup, at most 1024 in all; default 64 x 1 x 1 (#1885). See [lowering-pipeline.md](gpu/lowering-pipeline.md#workgroups-and-workgroup-memory) |
+| `@shared` | ✅ | On `let mut NAME: [T; N]` at the top of an `@gpu` function: one array per workgroup, no initializer, 16 KiB in all (#1885). On the CPU, import `std.gpu_cpu` |
 | `@inline` | ✅ | Inline hint (below) |
 | `@noinline` | ✅ | Inline barrier (below) |
 | `@always_inline` | ✅ | Forced inline (below) |

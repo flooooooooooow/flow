@@ -1,0 +1,140 @@
+# std.gpu_cpu (#1885): workgroups, barriers and @shared memory on the CPU.
+# Exit 0 when every check holds; otherwise the number of the first check
+# that failed. Run on both CPU backends:
+#
+#   ./flow run tests/stdlib/test_gpu_cpu.flow
+#   ./flow run --backend=mlir tests/stdlib/test_gpu_cpu.flow
+
+import std.gpu_cpu
+
+extern {
+    function calloc(n: i64, size: i64) -> ptr<void>
+    function setenv(name: string, value: string, overwrite: i32) -> i32
+    function unsetenv(name: string) -> i32
+}
+
+struct Env {
+    out: ptr<i32>,
+    n: i32
+}
+
+# Check 1: every work-item of a 3 x 2 grid of 4 x 2 groups runs once with
+# the ids a GPU would give it.
+function ids(env: ptr<i8>) -> void {
+    let e: ptr<Env> = env as ptr<Env>
+    let gx: i32 = gpu_thread_id_x()
+    let gy: i32 = gpu_thread_id_y()
+    let slot: i32 = gy * 12 + gx
+    let want_gx: i32 = gpu_block_id_x() * gpu_block_size_x() + gpu_local_id_x()
+    let want_gy: i32 = gpu_block_id_y() * gpu_block_size_y() + gpu_local_id_y()
+    if gx == want_gx and gy == want_gy and gpu_grid_size_x() == 3 and gpu_grid_size_y() == 2 and gpu_block_size_x() == 4 and gpu_block_size_y() == 2 {
+        e[0].out[slot] = e[0].out[slot] + 1
+    }
+}
+
+# Check 2: a value written to @shared memory before a barrier is seen by
+# another work-item after it. Each of 16 items stores its id, then reads
+# its mirror's.
+function mirror(env: ptr<i8>) -> void {
+    let e: ptr<Env> = env as ptr<Env>
+    @shared let mut buf: [i32; 16]
+    let l: i32 = gpu_local_id_x()
+    buf[l] = gpu_thread_id_x() * 10
+    gpu_barrier()
+    e[0].out[gpu_thread_id_x()] = buf[15 - l]
+}
+
+# Check 3: the same exchange without the barrier is a race. Each item runs
+# to its end before the next starts, so an item sees its mirror's write of
+# this launch only when the mirror ran first. Run n writes n * 1000 + l.
+function racy(env: ptr<i8>) -> void {
+    let e: ptr<Env> = env as ptr<Env>
+    @shared let mut buf: [i32; 16]
+    let l: i32 = gpu_local_id_x()
+    buf[l] = e[0].n * 1000 + l
+    e[0].out[l] = buf[15 - l]
+}
+
+# Check 4: half the items reach a barrier the other half skip.
+function divergent(env: ptr<i8>) -> void {
+    if gpu_local_id_x() < 8 {
+        gpu_barrier()
+    }
+}
+
+# Check 5: a barrier in a loop, reached the same number of times by all.
+function looped(env: ptr<i8>) -> void {
+    let e: ptr<Env> = env as ptr<Env>
+    @shared let mut acc: [i32; 8]
+    let l: i32 = gpu_local_id_x()
+    acc[l] = l
+    gpu_barrier()
+    for r in 0 to e[0].n {
+        let v: i32 = acc[(l + 1) % 8]
+        gpu_barrier()
+        acc[l] = v
+        gpu_barrier()
+    }
+    e[0].out[gpu_block_id_x() * 8 + l] = acc[l]
+}
+
+function main() -> i32 {
+    let OUT: ptr<i32> = calloc(64, 4) as ptr<i32>
+    let mut env: Env = Env { out: OUT, n: 0 }
+    for i in 0 to 64 { OUT[i] = 0 }
+    if gpu_cpu_launch(ids as ptr<void>, &env as ptr<void>, 3, 2, 1, 4, 2, 1) != 0 { return 1 }
+    for i in 0 to 48 {
+        if OUT[i] != 1 { return 1 }
+    }
+
+    if gpu_cpu_launch(mirror as ptr<void>, &env as ptr<void>, 2, 1, 1, 16, 1, 1) != 0 { return 2 }
+    for g in 0 to 2 {
+        for l in 0 to 16 {
+            if OUT[g * 16 + l] != (g * 16 + 15 - l) * 10 { return 2 }
+        }
+    }
+    # The reverse order gives the same answer: the barrier orders the
+    # exchange.
+    let _s: i32 = setenv("FLOW_GPU_CPU_ORDER", "reverse", 1)
+    for i in 0 to 64 { OUT[i] = 0 }
+    if gpu_cpu_launch(mirror as ptr<void>, &env as ptr<void>, 2, 1, 1, 16, 1, 1) != 0 { return 2 }
+    for l in 0 to 16 {
+        if OUT[l] != (15 - l) * 10 { return 2 }
+    }
+
+    # Forward: item 15 sees item 0's write of this run, item 0 sees item
+    # 15's write of the run before. Reverse: the other way round.
+    let _u: i32 = unsetenv("FLOW_GPU_CPU_ORDER")
+    env.n = 1
+    if gpu_cpu_launch(racy as ptr<void>, &env as ptr<void>, 1, 1, 1, 16, 1, 1) != 0 { return 3 }
+    if OUT[15] != 1000 { return 3 }
+    env.n = 2
+    if gpu_cpu_launch(racy as ptr<void>, &env as ptr<void>, 1, 1, 1, 16, 1, 1) != 0 { return 3 }
+    if OUT[0] != 1015 or OUT[15] != 2000 { return 3 }
+    let _s2: i32 = setenv("FLOW_GPU_CPU_ORDER", "reverse", 1)
+    env.n = 3
+    if gpu_cpu_launch(racy as ptr<void>, &env as ptr<void>, 1, 1, 1, 16, 1, 1) != 0 { return 3 }
+    if OUT[0] != 3015 or OUT[15] != 2000 { return 3 }
+    let _u2: i32 = unsetenv("FLOW_GPU_CPU_ORDER")
+
+    # A launch whose barrier only half the group reaches stops with 2.
+    if gpu_cpu_launch(divergent as ptr<void>, &env as ptr<void>, 1, 1, 1, 16, 1, 1) != 2 { return 4 }
+
+    # Rotation by n through a looped barrier: item l ends with (l + n) % 8.
+    env.n = 3
+    for i in 0 to 64 { OUT[i] = 0 }
+    if gpu_cpu_launch(looped as ptr<void>, &env as ptr<void>, 2, 1, 1, 8, 1, 1) != 0 { return 5 }
+    for g in 0 to 2 {
+        for l in 0 to 8 {
+            if OUT[g * 8 + l] != (l + 3) % 8 { return 5 }
+        }
+    }
+
+    # Bad sizes are refused; outside a launch the ids are 0.
+    if gpu_cpu_launch(looped as ptr<void>, &env as ptr<void>, 1, 1, 1, 64, 32, 1) != 1 { return 6 }
+    if gpu_cpu_launch(looped as ptr<void>, &env as ptr<void>, 1, 1, 1, 0, 1, 1) != 1 { return 6 }
+    if gpu_thread_id_x() != 0 or gpu_local_id_x() != 0 { return 6 }
+    gpu_barrier()
+    print("gpu_cpu: ok")
+    return 0
+}

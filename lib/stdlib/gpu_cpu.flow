@@ -1,0 +1,117 @@
+# std.gpu_cpu: run @gpu kernels on the CPU with workgroups, barriers and
+# workgroup memory (#1885).
+#
+#   import std.gpu_cpu
+#
+#   @gpu
+#   @workgroup_size(64)
+#   function k(...) { ... gpu_barrier() ... }
+#
+#   function run_k(env: ptr<i8>) -> void {
+#       let a: ptr<Args> = env as ptr<Args>
+#       k(a.x, a.out, a.n)
+#   }
+#
+#   gpu_cpu_launch(run_k as ptr<void>, &args as ptr<void>, groups, 1, 1, 64, 1, 1)
+#
+# gpu_cpu_launch runs the groups one after another, in x, then y, then z
+# order. The work-items of one group are fibers on the calling thread: each
+# runs until gpu_barrier() or its end, in a fixed order, and a barrier lets
+# the next phase start only when every work-item of the group has reached
+# it. That is the semantics of a GPU workgroup, and the order is fixed, so
+# a kernel without races gives the same bits on every run.
+#
+# One workgroup runs at a time, so a `@shared let mut a: [T; N]` is static
+# storage on the CPU (the C and MLIR backends emit it that way): every
+# work-item of the running group reaches the same array. Its contents carry
+# over from the group before, as a GPU leaves them unspecified. Do not call
+# gpu_cpu_launch from two threads at once.
+#
+# FLOW_GPU_CPU_ORDER=reverse runs each phase's work-items last to first. A
+# kernel that reads workgroup memory another work-item writes, without a
+# barrier between the two, then gives different results; a forward run, like
+# most GPUs, tends to hide the race.
+#
+# A launch stops with status 2 and a message when some work-items of a group
+# wait at a barrier that others finish without reaching: the kernel's
+# barrier is under control flow that differs between its threads.
+#
+# Inside a launch the gpu_* builtins below return the current work-item's
+# ids. Outside one they return 0 and gpu_barrier() does nothing.
+
+@cEmbed("#include <stdint.h>")
+@cEmbed("#include <stdio.h>")
+@cEmbed("#include <stdlib.h>")
+@cEmbed("#include <string.h>")
+@cEmbed("#include <signal.h>")
+@cEmbed("#if defined(__APPLE__)")
+@cEmbed("#include <sys/ucontext.h>")
+@cEmbed("int getcontext(ucontext_t *); void makecontext(ucontext_t *, void (*)(void), int, ...); int swapcontext(ucontext_t *, const ucontext_t *);")
+@cEmbed("typedef struct { ucontext_t uc; _STRUCT_MCONTEXT mc; } flow_gpu_cpu_ctx;")
+@cEmbed("#else")
+@cEmbed("#include <ucontext.h>")
+@cEmbed("typedef struct { ucontext_t uc; } flow_gpu_cpu_ctx;")
+@cEmbed("#endif")
+@cEmbed("static int32_t flow_gpu_cpu_l[3], flow_gpu_cpu_g[3], flow_gpu_cpu_gid[3], flow_gpu_cpu_n, flow_gpu_cpu_cur, flow_gpu_cpu_active;")
+@cEmbed("static int32_t *flow_gpu_cpu_state; static flow_gpu_cpu_ctx *flow_gpu_cpu_fib; static flow_gpu_cpu_ctx flow_gpu_cpu_sched;")
+@cEmbed("static void (*flow_gpu_cpu_body)(void *); static void *flow_gpu_cpu_env;")
+@cEmbed("static void flow_gpu_cpu_entry(void) { flow_gpu_cpu_body(flow_gpu_cpu_env); flow_gpu_cpu_state[flow_gpu_cpu_cur] = 2; }")
+@cEmbed("int32_t flow_gpu_cpu_id(int32_t which) { if (!flow_gpu_cpu_active) return 0; int32_t c = flow_gpu_cpu_cur; int32_t loc[3] = { c % flow_gpu_cpu_l[0], (c / flow_gpu_cpu_l[0]) % flow_gpu_cpu_l[1], c / (flow_gpu_cpu_l[0] * flow_gpu_cpu_l[1]) }; int32_t a = which % 3; switch (which / 3) { case 0: return loc[a]; case 1: return flow_gpu_cpu_gid[a]; case 2: return flow_gpu_cpu_l[a]; case 3: return flow_gpu_cpu_g[a]; default: return flow_gpu_cpu_gid[a] * flow_gpu_cpu_l[a] + loc[a]; } }")
+@cEmbed("void flow_gpu_cpu_barrier(void) { if (!flow_gpu_cpu_active) return; flow_gpu_cpu_state[flow_gpu_cpu_cur] = 1; swapcontext(&flow_gpu_cpu_fib[flow_gpu_cpu_cur].uc, &flow_gpu_cpu_sched.uc); }")
+@cEmbed("int32_t flow_gpu_cpu_launch(void *body, void *env, int32_t gx, int32_t gy, int32_t gz, int32_t lx, int32_t ly, int32_t lz) {")
+@cEmbed("    int32_t n = lx * ly * lz; if (flow_gpu_cpu_active || lx < 1 || ly < 1 || lz < 1 || n > 1024 || gx < 0 || gy < 0 || gz < 0) return 1;")
+@cEmbed("    const char *ord = getenv(\"FLOW_GPU_CPU_ORDER\"); int reverse = ord && strcmp(ord, \"reverse\") == 0; size_t stack = 256 * 1024;")
+@cEmbed("    flow_gpu_cpu_fib = (flow_gpu_cpu_ctx *)calloc((size_t)n, sizeof(flow_gpu_cpu_ctx)); flow_gpu_cpu_state = (int32_t *)calloc((size_t)n, sizeof(int32_t)); char *stacks = (char *)malloc((size_t)n * stack);")
+@cEmbed("    if (!flow_gpu_cpu_fib || !flow_gpu_cpu_state || !stacks) { free(flow_gpu_cpu_fib); free(flow_gpu_cpu_state); free(stacks); return 1; }")
+@cEmbed("    flow_gpu_cpu_l[0] = lx; flow_gpu_cpu_l[1] = ly; flow_gpu_cpu_l[2] = lz; flow_gpu_cpu_g[0] = gx; flow_gpu_cpu_g[1] = gy; flow_gpu_cpu_g[2] = gz; flow_gpu_cpu_n = n;")
+@cEmbed("    flow_gpu_cpu_body = (void (*)(void *))body; flow_gpu_cpu_env = env; flow_gpu_cpu_active = 1; int32_t rc = 0;")
+@cEmbed("    for (int32_t z = 0; z < gz && rc == 0; z++) for (int32_t y = 0; y < gy && rc == 0; y++) for (int32_t x = 0; x < gx && rc == 0; x++) {")
+@cEmbed("        flow_gpu_cpu_gid[0] = x; flow_gpu_cpu_gid[1] = y; flow_gpu_cpu_gid[2] = z;")
+@cEmbed("        for (int32_t i = 0; i < n; i++) { getcontext(&flow_gpu_cpu_fib[i].uc); flow_gpu_cpu_fib[i].uc.uc_stack.ss_sp = stacks + (size_t)i * stack; flow_gpu_cpu_fib[i].uc.uc_stack.ss_size = stack; flow_gpu_cpu_fib[i].uc.uc_link = &flow_gpu_cpu_sched.uc; makecontext(&flow_gpu_cpu_fib[i].uc, flow_gpu_cpu_entry, 0); flow_gpu_cpu_state[i] = 0; }")
+@cEmbed("        for (;;) {")
+@cEmbed("            for (int32_t k = 0; k < n; k++) { int32_t i = reverse ? n - 1 - k : k; if (flow_gpu_cpu_state[i] == 0) { flow_gpu_cpu_cur = i; swapcontext(&flow_gpu_cpu_sched.uc, &flow_gpu_cpu_fib[i].uc); } }")
+@cEmbed("            int32_t waiting = 0, done = 0; for (int32_t i = 0; i < n; i++) { if (flow_gpu_cpu_state[i] == 1) waiting++; if (flow_gpu_cpu_state[i] == 2) done++; }")
+@cEmbed("            if (done == n) break;")
+@cEmbed("            if (done > 0) { fprintf(stderr, \"gpu_cpu_launch: in workgroup (%d, %d, %d), %d of %d work-items wait at gpu_barrier() and %d finished without reaching it\\n\", x, y, z, waiting, n, done); rc = 2; break; }")
+@cEmbed("            for (int32_t i = 0; i < n; i++) flow_gpu_cpu_state[i] = 0;")
+@cEmbed("        }")
+@cEmbed("    }")
+@cEmbed("    flow_gpu_cpu_active = 0; free(flow_gpu_cpu_fib); free(flow_gpu_cpu_state); free(stacks); flow_gpu_cpu_fib = 0; flow_gpu_cpu_state = 0; return rc;")
+@cEmbed("}")
+
+extern {
+    function flow_gpu_cpu_launch(body: ptr<void>, env: ptr<void>, gx: i32, gy: i32, gz: i32, lx: i32, ly: i32, lz: i32) -> i32
+    function flow_gpu_cpu_id(which: i32) -> i32
+    function flow_gpu_cpu_barrier() -> void
+}
+
+# Run `body(env)` once per work-item of a groups_x x groups_y x groups_z grid
+# of local_x x local_y x local_z workgroups. Returns 0, 1 for a bad size
+# (above 1024 work-items a group) or a nested launch, 2 for a barrier that
+# not every work-item of a group reached.
+export function gpu_cpu_launch(body: ptr<void>, env: ptr<void>, groups_x: i32, groups_y: i32, groups_z: i32,
+                               local_x: i32, local_y: i32, local_z: i32) -> i32 {
+    return flow_gpu_cpu_launch(body, env, groups_x, groups_y, groups_z, local_x, local_y, local_z)
+}
+
+export function gpu_local_id() -> i32 { return flow_gpu_cpu_id(0) }
+export function gpu_local_id_x() -> i32 { return flow_gpu_cpu_id(0) }
+export function gpu_local_id_y() -> i32 { return flow_gpu_cpu_id(1) }
+export function gpu_local_id_z() -> i32 { return flow_gpu_cpu_id(2) }
+export function gpu_block_id() -> i32 { return flow_gpu_cpu_id(3) }
+export function gpu_block_id_x() -> i32 { return flow_gpu_cpu_id(3) }
+export function gpu_block_id_y() -> i32 { return flow_gpu_cpu_id(4) }
+export function gpu_block_id_z() -> i32 { return flow_gpu_cpu_id(5) }
+export function gpu_block_size() -> i32 { return flow_gpu_cpu_id(6) }
+export function gpu_block_size_x() -> i32 { return flow_gpu_cpu_id(6) }
+export function gpu_block_size_y() -> i32 { return flow_gpu_cpu_id(7) }
+export function gpu_block_size_z() -> i32 { return flow_gpu_cpu_id(8) }
+export function gpu_grid_size() -> i32 { return flow_gpu_cpu_id(9) }
+export function gpu_grid_size_x() -> i32 { return flow_gpu_cpu_id(9) }
+export function gpu_grid_size_y() -> i32 { return flow_gpu_cpu_id(10) }
+export function gpu_grid_size_z() -> i32 { return flow_gpu_cpu_id(11) }
+export function gpu_thread_id() -> i32 { return flow_gpu_cpu_id(12) }
+export function gpu_thread_id_x() -> i32 { return flow_gpu_cpu_id(12) }
+export function gpu_thread_id_y() -> i32 { return flow_gpu_cpu_id(13) }
+export function gpu_thread_id_z() -> i32 { return flow_gpu_cpu_id(14) }
+export function gpu_barrier() -> void { flow_gpu_cpu_barrier() }

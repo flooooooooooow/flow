@@ -17,6 +17,10 @@
 # which turns the kernel's first arith.addf into arith.subf before
 # lowering. That run must exit 1 with a FAIL line.
 #
+# Before any of that, every kernel in tests/gpu_lower/refuse must fail to
+# lower with the message its `# expect: TEXT` first line names: the checks
+# on @shared, @workgroup_size and gpu_barrier() (#1885).
+#
 # Usage: ./flow tool tests/gpu_lower/run.flow [--require T,T,...] [--only PROGRAM]
 # Status 0 when nothing failed, 1 otherwise.
 
@@ -87,6 +91,27 @@ function main() -> i32 {
             return 2
         }
         i = i + 1
+    }
+    let refuse: ptr<ProcStrs> = glob_suffix("tests/gpu_lower/refuse", ".flow")
+    let mut f: i32 = 0
+    while f < sl_len(refuse) {
+        let prog: string = sl_get(refuse, f)
+        f = f + 1
+        if s_len(only) > 0 and not s_contains(prog, only) {
+            continue
+        }
+        let first: string = sl_get(s_lines(read_text(prog)), 0)
+        if not s_starts(first, "# expect: ") {
+            report("FAIL", "refuse", prog, "no `# expect: TEXT` first line")
+            continue
+        }
+        let want: string = s_from(first, 10)
+        let r: ptr<ProcResult> = gpu_lower(root, sl_of3(prog, "--target", "spirv"), false)
+        if r.exit_code != 0 and s_contains(r.stderr, want) {
+            report("PASS", "refuse", prog, tr_last_line(s_chomp_all(r.stderr)))
+        } else {
+            report("FAIL", "refuse", prog, "exit " + s_itoa(r.exit_code) + ", wanted an error naming `" + want + "`: " + tr_last_line(s_chomp_all(r.stderr)))
+        }
     }
     let cases: ptr<ProcStrs> = s_lines(read_text("tests/gpu_lower/cases.txt"))
     let run_targets: ptr<ProcStrs> = s_words("spirv metal mlx")

@@ -49,7 +49,7 @@ import .token {
     TOK_TILDE, TOK_IN, KW_DBG, KW_EXPECT
 }
 import .ast {
-    AstArena, AST_NONE,
+    AstArena, AST_NONE, flowc_ast_let_is_shared,
     AST_PROGRAM, AST_FN, AST_PARAM, AST_BLOCK, AST_LET, AST_RETURN,
     AST_IF, AST_WHILE, AST_BINOP, AST_UNARY, AST_CALL, AST_IDENT, AST_INT,
     AST_TYPE, AST_ASSIGN, AST_EXPR_STMT, AST_BOOL, AST_FOR, AST_STRUCT,
@@ -10846,7 +10846,49 @@ function mlg_fn_of_node(m: ptr<Mlg>, id: i32) -> i32 {
 
 # Python generate_var_decl without an initializer: an undefined SSA value,
 # never an alloca (even for `let mut`), so assignments rebind it.
+# Storage for every @shared array on the CPU (#1885). std/gpu_cpu runs one
+# workgroup at a time on one OS thread, so one array per declaration is
+# the workgroup's: each of its work-items reaches the same memory.
+function mlg_emit_shared_globals(m: ptr<Mlg>) {
+    let mut i: i32 = 0
+    while i < m[0].arena.len and m[0].err == 0 {
+        if flowc_ast_let_is_shared(m[0].arena.nodes[i]) == 1 {
+            let ty: i32 = m[0].arena.nodes[i].a
+            if mlg_ft_is_array(m, ty) == 1 {
+                let amt: i32 = mlg_ft_to_mt(m, ty, i)
+                if mlg_is_memref_mt(amt) == 1 {
+                    mlg_line(m)
+                    mlg_s(m, "memref.global \"private\" @__flow_shared_")
+                    mlg_i(m, i)
+                    mlg_s(m, " : ")
+                    mlg_put_type(m, amt)
+                    mlg_s(m, " = uninitialized")
+                    mlg_nl(m)
+                }
+            }
+        }
+        i = i + 1
+    }
+}
+
 function mlg_emit_let_uninit(m: ptr<Mlg>, st: i32, ty: i32) {
+    if flowc_ast_let_is_shared(m[0].arena.nodes[st]) == 1 {
+        let smt: i32 = mlg_ft_to_mt(m, ty, st)
+        if mlg_ft_is_array(m, ty) == 0 or mlg_is_memref_mt(smt) == 0 {
+            mlg_refuse(m, st, "@shared declaration that is not a fixed array [T; N]")
+            return
+        }
+        let sv: i32 = mlg_new_val(m, smt)
+        mlg_line(m)
+        mlg_v(m, sv)
+        mlg_s(m, " = memref.get_global @__flow_shared_")
+        mlg_i(m, st)
+        mlg_s(m, " : ")
+        mlg_put_type(m, smt)
+        mlg_nl(m)
+        mlg_add_local(m, mlg_ns(m, st), mlg_ne(m, st), smt, ty, sv)
+        return
+    }
     if mlg_ft_is_array(m, ty) == 1 {
         # A memref of the array type (Python spelled the element by its Flow
         # name, `memref<16xu8>`, which is no MLIR type).
@@ -20507,6 +20549,214 @@ function mlg_gpu_type_of(m: ptr<Mlg>, ft: i32) -> i32 {
     return GT_I32
 }
 
+# ---------------------------------------------------------------------------
+# Workgroup memory and workgroup size (#1885)
+#
+#   @gpu
+#   @workgroup_size(16, 16)
+#   function k(...) {
+#       @shared let mut tile: [f32; 256]
+#       ...
+#       gpu_barrier()
+#   }
+#
+# A @shared array is one per workgroup. It is a workgroup attribution of the
+# gpu.func, memref<NxT, #gpu.address_space<workgroup>>, which NVVM and
+# ROCDL lower to shared memory; `flow gpu-lower` turns it into a
+# memref.alloc for SPIR-V, which does not lower attributions. The
+# workgroup size goes to spirv.entry_point_abi and known_block_size.
+# ---------------------------------------------------------------------------
+
+# Workgroup memory per kernel: the Vulkan and WebGPU minimum.
+const MLG_WG_MAX_BYTES: i32 = 16384
+
+function mlg_gpu_is_wg(m: ptr<Mlg>, ft: i32) -> i32 {
+    let mut i: i32 = 0
+    while i < m[0].ngpu_wg {
+        if m[0].gpu_wg_ft[i] == ft {
+            return 1
+        }
+        i = i + 1
+    }
+    return 0
+}
+
+function mlg_gpu_is_wg_let(m: ptr<Mlg>, st: i32) -> i32 {
+    let mut i: i32 = 0
+    while i < m[0].ngpu_wg {
+        if m[0].gpu_wg_st[i] == st {
+            return 1
+        }
+        i = i + 1
+    }
+    return 0
+}
+
+function mlg_gpu_wg_elem_bytes(m: ptr<Mlg>, el: i32) -> i32 {
+    if el == AST_NONE {
+        return 0
+    }
+    if mlg_ft_name_is(m, el, "f32") == 1 or mlg_ft_name_is(m, el, "i32") == 1 {
+        return 4
+    }
+    if mlg_ft_name_is(m, el, "f64") == 1 {
+        return 8
+    }
+    return 0
+}
+
+# Check and record the @shared lets at the top level of kernel body `b`.
+function mlg_gpu_collect_shared(m: ptr<Mlg>, b: i32) {
+    m[0].ngpu_wg = 0
+    if b == AST_NONE {
+        return
+    }
+    let mut bytes: i32 = 0
+    let mut st: i32 = m[0].arena.nodes[b].a
+    while st != AST_NONE and m[0].err == 0 {
+        if flowc_ast_let_is_shared(m[0].arena.nodes[st]) == 1 {
+            let ft: i32 = m[0].arena.nodes[st].a
+            if m[0].arena.nodes[st].ival != 1 {
+                mlg_refuse(m, st, "@shared array that is not `let mut`")
+                return
+            }
+            if m[0].arena.nodes[st].b != AST_NONE {
+                mlg_refuse(m, st, "@shared array with an initializer (its contents start unspecified)")
+                return
+            }
+            if mlg_ft_is_fixed(m, ft) == 0 or m[0].arena.nodes[ft].ival <= 0 {
+                mlg_refuse(m, st, "@shared declaration that is not a fixed array [T; N]")
+                return
+            }
+            let eb: i32 = mlg_gpu_wg_elem_bytes(m, m[0].arena.nodes[ft].a)
+            if eb == 0 {
+                mlg_refuse(m, st, "@shared array of an element type other than f32, f64 or i32")
+                return
+            }
+            bytes = bytes + eb * m[0].arena.nodes[ft].ival
+            if bytes > MLG_WG_MAX_BYTES {
+                mlg_refuse(m, st, "workgroup memory above 16384 bytes in one @gpu kernel")
+                return
+            }
+            m[0].gpu_wg_st[m[0].ngpu_wg] = st
+            m[0].gpu_wg_ft[m[0].ngpu_wg] = ft
+            m[0].ngpu_wg = m[0].ngpu_wg + 1
+        }
+        st = m[0].arena.nodes[st].next
+    }
+}
+
+# The integers of an attribute's argument text, up to three, into out[0..2].
+# Returns how many there were, or -1 when the text holds anything else.
+function mlg_attr_ints(m: ptr<Mlg>, start: i32, end: i32, out: ptr<i32>) -> i32 {
+    let mut n: i32 = 0
+    let mut i: i32 = start
+    while i < end {
+        let c: i32 = m[0].src[i]
+        if c >= 48 and c <= 57 {
+            let mut v: i32 = 0
+            while i < end and m[0].src[i] >= 48 and m[0].src[i] <= 57 {
+                v = v * 10 + (m[0].src[i] - 48)
+                i = i + 1
+            }
+            if n >= 3 {
+                return 0 - 1
+            }
+            out[n] = v
+            n = n + 1
+        } else {
+            if c != 44 and c != 32 and c != 9 and c != 10 and c != 13 {
+                return 0 - 1
+            }
+            i = i + 1
+        }
+    }
+    return n
+}
+
+# A kernel's @workgroup_size(X[, Y[, Z]]) into wg[0..2]; 64 x 1 x 1 when it
+# has none. Returns 1 when the attribute is present.
+function mlg_gpu_workgroup_size(m: ptr<Mlg>, f: i32, wg: ptr<i32>) -> i32 {
+    wg[0] = 64
+    wg[1] = 1
+    wg[2] = 1
+    let mut i: i32 = 0
+    while i < m[0].arena.len {
+        if m[0].arena.nodes[i].kind == AST_ATTR and m[0].arena.nodes[i].b == f and mlg_span_is(m, m[0].arena.nodes[i].name_start, m[0].arena.nodes[i].name_end, "workgroup_size") == 1 {
+            let v: ptr<i32> = mlg_alloc_i32(3)
+            let n: i32 = mlg_attr_ints(m, m[0].arena.nodes[i].start, m[0].arena.nodes[i].end, v)
+            if n < 1 or v[0] < 1 or (n > 1 and v[1] < 1) or (n > 2 and v[2] < 1) {
+                mlg_free_i32(v)
+                mlg_refuse(m, i, "@workgroup_size that is not one to three positive integers")
+                return 0
+            }
+            wg[0] = v[0]
+            if n > 1 { wg[1] = v[1] }
+            if n > 2 { wg[2] = v[2] }
+            mlg_free_i32(v)
+            if wg[0] * wg[1] * wg[2] > 1024 {
+                mlg_refuse(m, i, "@workgroup_size above 1024 threads")
+                return 0
+            }
+            return 1
+        }
+        i = i + 1
+    }
+    return 0
+}
+
+# 1 when expression `e` has the same value on every thread of a workgroup:
+# literals, constants, scalar kernel parameters, gpu_block_id_*,
+# gpu_block_size_*, gpu_grid_size_*, and immutable locals built from those.
+# Thread ids, memory loads and `let mut` locals are not. This is WGSL's
+# uniformity rule, which decides where gpu_barrier() may stand.
+function mlg_gpu_uniform(m: ptr<Mlg>, e: i32) -> i32 {
+    if e == AST_NONE {
+        return 1
+    }
+    let k: i32 = mlg_kind(m, e)
+    if k == AST_INT or k == AST_FLOAT or k == AST_BOOL {
+        return 1
+    }
+    if k == AST_IDENT {
+        let l: i32 = mlg_find_local(m, mlg_ns(m, e), mlg_ne(m, e))
+        if l < 0 {
+            # Not a local: a module constant.
+            return 1
+        }
+        return m[0].gpu_luni[l]
+    }
+    if k == AST_BINOP {
+        if mlg_gpu_uniform(m, m[0].arena.nodes[e].a) == 1 and mlg_gpu_uniform(m, m[0].arena.nodes[e].b) == 1 {
+            return 1
+        }
+        return 0
+    }
+    if k == AST_UNARY or k == AST_CAST {
+        return mlg_gpu_uniform(m, m[0].arena.nodes[e].a)
+    }
+    if k == AST_CALL {
+        let ns: i32 = mlg_ns(m, e)
+        let ne: i32 = mlg_ne(m, e)
+        if mlg_span_prefix(m, ns, ne, "gpu_block_id") == 1 or mlg_span_prefix(m, ns, ne, "gpu_block_size") == 1 or mlg_span_prefix(m, ns, ne, "gpu_grid_size") == 1 {
+            return 1
+        }
+        if mlg_span_prefix(m, ns, ne, "gpu_") == 1 {
+            return 0
+        }
+        # A pure function of uniform arguments, such as sqrt.
+        let mut a: i32 = m[0].arena.nodes[e].a
+        while a != AST_NONE {
+            if mlg_gpu_uniform(m, a) == 0 {
+                return 0
+            }
+            a = m[0].arena.nodes[a].next
+        }
+        return 1
+    }
+    return 0
+}
+
 function mlg_gpu_put_type(m: ptr<Mlg>, t: i32) {
     if t >= GT_MEM {
         let ft: i32 = t - GT_MEM
@@ -20533,6 +20783,9 @@ function mlg_gpu_put_type(m: ptr<Mlg>, t: i32) {
         }
         mlg_s(m, "x")
         mlg_span(m, mlg_ns(m, el), mlg_ne(m, el))
+        if mlg_gpu_is_wg(m, ft) == 1 {
+            mlg_s(m, ", #gpu.address_space<workgroup>")
+        }
         mlg_s(m, ">")
         return
     }
@@ -21052,8 +21305,15 @@ function mlg_gpu_for(m: ptr<Mlg>, st: i32) {
     mlg_s(m, " : index to i32")
     mlg_nl(m)
     let outer: i32 = m[0].nloc
-    mlg_add_local(m, mlg_ns(m, st), mlg_ne(m, st), GT_I32, FT_NONE, ivi)
+    let mut bounds_uni: i32 = 0
+    if mlg_gpu_uniform(m, m[0].arena.nodes[st].a) == 1 and mlg_gpu_uniform(m, m[0].arena.nodes[st].b) == 1 {
+        bounds_uni = 1
+    }
+    let lv: i32 = mlg_add_local(m, mlg_ns(m, st), mlg_ne(m, st), GT_I32, FT_NONE, ivi)
+    m[0].gpu_luni[lv] = bounds_uni
+    m[0].gpu_diverge = m[0].gpu_diverge + (1 - bounds_uni)
     mlg_gpu_stmts(m, body)
+    m[0].gpu_diverge = m[0].gpu_diverge - (1 - bounds_uni)
     # The induction variable is the loop body's, like its locals.
     m[0].nloc = outer
     if nc > 0 {
@@ -21121,6 +21381,13 @@ function mlg_gpu_yield(m: ptr<Mlg>, locs: ptr<i32>, n: i32) {
 function mlg_gpu_stmt(m: ptr<Mlg>, st: i32) {
     let k: i32 = mlg_kind(m, st)
     if k == AST_LET {
+        if flowc_ast_let_is_shared(m[0].arena.nodes[st]) == 1 {
+            # Declared with the kernel as a workgroup attribution.
+            if mlg_gpu_is_wg_let(m, st) == 0 {
+                mlg_refuse(m, st, "@shared array below the top level of an @gpu kernel")
+            }
+            return
+        }
         let init: i32 = m[0].arena.nodes[st].b
         if init == AST_NONE {
             mlg_refuse(m, st, "uninitialized local in an @gpu kernel")
@@ -21128,7 +21395,12 @@ function mlg_gpu_stmt(m: ptr<Mlg>, st: i32) {
         }
         let mut t: i32 = 0
         let v: i32 = mlg_gpu_expr(m, init, &t)
-        mlg_add_local(m, mlg_ns(m, st), mlg_ne(m, st), t, m[0].arena.nodes[st].a, v)
+        let mut uni: i32 = 0
+        if m[0].arena.nodes[st].ival == 0 {
+            uni = mlg_gpu_uniform(m, init)
+        }
+        let l: i32 = mlg_add_local(m, mlg_ns(m, st), mlg_ne(m, st), t, m[0].arena.nodes[st].a, v)
+        m[0].gpu_luni[l] = uni
         return
     }
     if k == AST_ASSIGN {
@@ -21192,6 +21464,11 @@ function mlg_gpu_stmt(m: ptr<Mlg>, st: i32) {
         }
         let mut ct: i32 = 0
         let cv: i32 = mlg_gpu_expr(m, m[0].arena.nodes[st].a, &ct)
+        let mut diverges: i32 = 0
+        if mlg_gpu_uniform(m, m[0].arena.nodes[st].a) == 0 {
+            diverges = 1
+        }
+        m[0].gpu_diverge = m[0].gpu_diverge + diverges
         mlg_line(m)
         if nc > 0 {
             i = 0
@@ -21246,6 +21523,7 @@ function mlg_gpu_stmt(m: ptr<Mlg>, st: i32) {
             }
             m[0].ind = m[0].ind - 1
         }
+        m[0].gpu_diverge = m[0].gpu_diverge - diverges
         mlg_line(m)
         mlg_s(m, "}")
         mlg_nl(m)
@@ -21272,6 +21550,10 @@ function mlg_gpu_stmt(m: ptr<Mlg>, st: i32) {
     if k == AST_EXPR_STMT and mlg_kind(m, m[0].arena.nodes[st].a) == AST_CALL {
         let c: i32 = m[0].arena.nodes[st].a
         if mlg_span_is(m, mlg_ns(m, c), mlg_ne(m, c), "gpu_barrier") == 1 or mlg_span_is(m, mlg_ns(m, c), mlg_ne(m, c), "gpu_sync") == 1 {
+            if m[0].gpu_diverge > 0 {
+                mlg_refuse(m, st, "gpu_barrier() under a branch or loop whose condition differs between the threads of a workgroup")
+                return
+            }
             mlg_line(m)
             mlg_s(m, "gpu.barrier")
             mlg_nl(m)
@@ -21295,6 +21577,10 @@ function mlg_emit_gpu_module(m: ptr<Mlg>) {
         let f: i32 = m[0].gpuf[g]
         m[0].nloc = 0
         m[0].gpu_ssa = 0
+        m[0].gpu_diverge = 0
+        let wg: ptr<i32> = mlg_alloc_i32(3)
+        let wg_set: i32 = mlg_gpu_workgroup_size(m, f, wg)
+        mlg_gpu_collect_shared(m, m[0].arena.nodes[f].c)
         mlg_line(m)
         mlg_s(m, "gpu.func @")
         mlg_span(m, mlg_ns(m, f), mlg_ne(m, f))
@@ -21310,11 +21596,52 @@ function mlg_emit_gpu_module(m: ptr<Mlg>) {
             mlg_i(m, i)
             mlg_s(m, ": ")
             mlg_gpu_put_type(m, pt)
-            mlg_add_local(m, mlg_ns(m, p), mlg_ne(m, p), pt, m[0].arena.nodes[p].a, 0 - 1 - i)
+            let pl: i32 = mlg_add_local(m, mlg_ns(m, p), mlg_ne(m, p), pt, m[0].arena.nodes[p].a, 0 - 1 - i)
+            m[0].gpu_luni[pl] = 0
+            if pt < GT_MEM {
+                m[0].gpu_luni[pl] = 1
+            }
             i = i + 1
             p = m[0].arena.nodes[p].next
         }
-        mlg_s(m, ") kernel attributes {spirv.entry_point_abi = #spirv.entry_point_abi<workgroup_size = [64, 1, 1]>} {")
+        mlg_s(m, ")")
+        if m[0].ngpu_wg > 0 {
+            mlg_s(m, " workgroup(")
+            let mut w: i32 = 0
+            while w < m[0].ngpu_wg {
+                let wst: i32 = m[0].gpu_wg_st[w]
+                let wft: i32 = m[0].gpu_wg_ft[w]
+                let wv: i32 = mlg_gpu_new(m)
+                if w > 0 {
+                    mlg_s(m, ", ")
+                }
+                mlg_gpu_v(m, wv)
+                mlg_s(m, ": ")
+                mlg_gpu_put_type(m, GT_MEM + wft)
+                let wl: i32 = mlg_add_local(m, mlg_ns(m, wst), mlg_ne(m, wst), GT_MEM + wft, wft, wv)
+                m[0].gpu_luni[wl] = 0
+                w = w + 1
+            }
+            mlg_s(m, ")")
+        }
+        mlg_s(m, " kernel attributes {spirv.entry_point_abi = #spirv.entry_point_abi<workgroup_size = [")
+        mlg_i(m, wg[0])
+        mlg_s(m, ", ")
+        mlg_i(m, wg[1])
+        mlg_s(m, ", ")
+        mlg_i(m, wg[2])
+        mlg_s(m, "]>")
+        if wg_set == 1 {
+            mlg_s(m, ", known_block_size = array<i32: ")
+            mlg_i(m, wg[0])
+            mlg_s(m, ", ")
+            mlg_i(m, wg[1])
+            mlg_s(m, ", ")
+            mlg_i(m, wg[2])
+            mlg_s(m, ">")
+        }
+        mlg_free_i32(wg)
+        mlg_s(m, "} {")
         mlg_nl(m)
         m[0].ind = m[0].ind + 1
         mlg_gpu_stmts(m, m[0].arena.nodes[f].c)
@@ -21379,6 +21706,7 @@ function mlg_emit_decls(m: ptr<Mlg>, root: i32) {
         }
         j = j + 1
     }
+    mlg_emit_shared_globals(m)
     let mut item: i32 = m[0].arena.nodes[root].a
     while item != AST_NONE and m[0].err == 0 {
         let d: i32 = mlg_unwrap(m, item)
@@ -22314,6 +22642,8 @@ export function flowc_mlirgen_emit_modules(arena: AstArena, root: i32, src: ptr<
         mc_e: mlg_alloc_i32(MLG_MAX_LOCALS), mc_t: mlg_alloc_i32(MLG_MAX_LOCALS), nmc: 0,
         dropf: mlg_alloc_i32(MLG_MAX_FNS), ndropf: 0,
         gpuf: mlg_alloc_i32(MLG_MAX_FNS), ngpuf: 0, gpu_ssa: 0,
+        gpu_wg_st: mlg_alloc_i32(MLG_MAX_LOCALS), gpu_wg_ft: mlg_alloc_i32(MLG_MAX_LOCALS), ngpu_wg: 0,
+        gpu_luni: mlg_alloc_i32(MLG_MAX_LOCALS), gpu_diverge: 0,
         al_node: mlg_alloc_i32(MLG_MAX_FNS), nal: 0, al_depth: 0,
         vraw: mlg_alloc_i32(MLG_VAL_CAP), rawbuf: malloc(MLG_RAW_CAP as i64), rawlen: 0,
         vtx: mlg_alloc_i32(MLG_VAL_CAP), vtxi: mlg_alloc_i32(MLG_VAL_CAP),

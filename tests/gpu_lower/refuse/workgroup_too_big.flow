@@ -1,0 +1,7 @@
+# expect: @workgroup_size above 1024 threads
+import std.gpu_cpu
+@gpu
+@workgroup_size(64, 32)
+function k(x: ptr<f32>, n: i32) {
+    x[gpu_thread_id()] = 1.0
+}
