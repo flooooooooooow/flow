@@ -46,12 +46,12 @@ in stages 1 to 12 runs up to that line.
 
 | Architecture | Status |
 | --- | --- |
-| x86-64 | DONE. Coveraged by CI on Linux and macOS. |
-| ARM64 (Apple Silicon) | DONE. Native and CI-covered on macOS. |
+| x86-64 | DONE. Covered by CI on Linux and by local runs on macOS. |
+| ARM64 (Apple Silicon) | DONE. Native, and checked on a maintainer Mac. GitHub Actions does not run macOS. |
 | ARM64 (Linux) | PARTIAL. Supported in the toolchain but not systematically covered. |
 
-CI builds and exercises FLOW on `ubuntu-latest`, `macos-15` and a
-`windows-latest` gfx-stub smoke job. The self-hosted `flowc` toolchain is
+CI builds and exercises FLOW on `ubuntu-latest` and a
+`windows-latest` gfx-stub smoke job. macOS runs on a maintainer Mac, and release tags still build there. The self-hosted `flowc` toolchain is
 built on Linux and macOS. Toolchain version is 0.11. spec version is 0.11.0.
 
 ## Stage by stage
