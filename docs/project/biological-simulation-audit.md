@@ -41,10 +41,10 @@ CPU time per stage, measured with `time` and `/usr/bin/time -p`:
 
 | Stage | CPU |
 |---|---|
-| `flow flow-to-mlir` (emit) | 0.05 s |
-| `mlir-opt` conversion pipeline | 0.2 s |
-| `mlir-translate --mlir-to-llvmir` | 0.05 s |
-| `clang -O2 -c` on the `.ll` | 0.15 s |
+| Emit (`flow flow-to-mlir`) | 0.05 s |
+| Conversion pipeline (`mlir-opt`) | 0.2 s |
+| LLVM IR (`mlir-translate --mlir-to-llvmir`) | 0.05 s |
+| Object code (`clang -O2 -c` on the `.ll`) | 0.15 s |
 | whole `flow compile --backend=mlir`, including the runtime link | 5.5 s |
 
 The same build took 90 s of wall time on a host at load average 323, and one
