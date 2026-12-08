@@ -1,0 +1,38 @@
+# Driver appended after loss_sq.flow and a module generated with
+# --max-alloc-nodes 40. A tape of at most 40 nodes is allocated. A larger limit
+# returns status 3 before any work, the status of a failed calloc. A nonzero
+# result is the check number.
+
+function main() -> i32 {
+    let w: array<f64, 4> = [1.0, 2.0, 3.0, 4.0]
+    let x: array<f64, 4> = [0.5, -1.0, 2.0, 0.25]
+    let y: array<f64, 4> = [1.0, 0.0, 5.0, -1.0]
+    # The run needs 29 nodes. A limit of 40 is allocated and succeeds.
+    let ok: RevGrad_loss_sq = rev_grad_loss_sq(w, x, y, 40)
+    if ok.status != REV_loss_sq_OK {
+        return 1
+    }
+    if ok.tape_nodes != 29 {
+        return 2
+    }
+    if REV_loss_sq_MAX_ALLOC_NODES != 40 {
+        return 3
+    }
+    # One node above the ceiling is refused with the allocation status.
+    let big: RevGrad_loss_sq = rev_grad_loss_sq(w, x, y, 41)
+    if big.status != REV_loss_sq_ALLOC {
+        return 4
+    }
+    let huge: RevGrad_loss_sq = rev_grad_loss_sq(w, x, y, 1000000)
+    if huge.status != REV_loss_sq_ALLOC {
+        return 5
+    }
+    # A small limit under the ceiling still reports a full tape.
+    let full: RevGrad_loss_sq = rev_grad_loss_sq(w, x, y, 28)
+    if full.status != REV_loss_sq_TAPE_FULL {
+        return 6
+    }
+    printf("status ok %d big %d huge %d full %d\n", ok.status, big.status, huge.status, full.status)
+    printf("value %.9e\n", ok.value)
+    return 0
+}

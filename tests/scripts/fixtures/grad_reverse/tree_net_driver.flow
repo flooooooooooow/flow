@@ -1,0 +1,117 @@
+# Driver appended after tree_net.flow and its generated module. The nine
+# gradient leaves of Net, in declaration order (enc.w[0..2], enc.b, units[0].k,
+# units[0].c, units[1].k, units[1].c, gain), are checked against analytic
+# values and central finite differences. A nonzero result is the check number.
+
+function leaf_of(p: Net, k: i32) -> f64 {
+    if k == 0 {
+        return p.enc.w[0]
+    } elif k == 1 {
+        return p.enc.w[1]
+    } elif k == 2 {
+        return p.enc.w[2]
+    } elif k == 3 {
+        return p.enc.b
+    } elif k == 4 {
+        return p.units[0].k
+    } elif k == 5 {
+        return p.units[0].c
+    } elif k == 6 {
+        return p.units[1].k
+    } elif k == 7 {
+        return p.units[1].c
+    }
+    return p.gain
+}
+
+function bump(p: Net, k: i32, h: f64) -> Net {
+    let mut q: Net = p
+    if k == 0 {
+        q.enc.w[0] = q.enc.w[0] + h
+    } elif k == 1 {
+        q.enc.w[1] = q.enc.w[1] + h
+    } elif k == 2 {
+        q.enc.w[2] = q.enc.w[2] + h
+    } elif k == 3 {
+        q.enc.b = q.enc.b + h
+    } elif k == 4 {
+        q.units[0].k = q.units[0].k + h
+    } elif k == 5 {
+        q.units[0].c = q.units[0].c + h
+    } elif k == 6 {
+        q.units[1].k = q.units[1].k + h
+    } elif k == 7 {
+        q.units[1].c = q.units[1].c + h
+    } else {
+        q.gain = q.gain + h
+    }
+    return q
+}
+
+function main() -> i32 {
+    let p: Net = Net { enc: Layer { w: [0.3, -0.7, 1.1], b: 0.2 }, units: [Unit { k: 0.5, c: -0.1 }, Unit { k: -1.2, c: 0.4 }], gain: 0.9 }
+    let x: array<f64, 3> = [0.6, -1.4, 0.8]
+    let t: f64 = 0.35
+    let r: RevGrad_loss_net = rev_grad_loss_net(p, x, t, 1000)
+    if r.status != REV_loss_net_OK {
+        return 1
+    }
+    let primal: f64 = loss_net(p, x, t)
+    let dv: f64 = r.value - primal
+    if dv > 1.0e-12 or dv < -1.0e-12 {
+        return 2
+    }
+
+    # Analytic gradient. h = b + sum w x, a = sigmoid(h), o = a (k0 + k1) + c0 + c1,
+    # d = gain o - t, loss = d d.
+    let h: f64 = p.enc.b + p.enc.w[0] * x[0] + p.enc.w[1] * x[1] + p.enc.w[2] * x[2]
+    let a: f64 = 1.0 / (1.0 + exp(-1.0 * h))
+    let ksum: f64 = p.units[0].k + p.units[1].k
+    let o: f64 = a * ksum + p.units[0].c + p.units[1].c
+    let d: f64 = p.gain * o - t
+    let go: f64 = 2.0 * d * p.gain
+    let dh: f64 = go * ksum * a * (1.0 - a)
+    let mut an: array<f64, 9> = [0.0; 9]
+    an[0] = dh * x[0]
+    an[1] = dh * x[1]
+    an[2] = dh * x[2]
+    an[3] = dh
+    an[4] = go * a
+    an[5] = go
+    an[6] = go * a
+    an[7] = go
+    an[8] = 2.0 * d * o
+
+    let hh: f64 = 1.0e-6
+    for k in 0 to 9 {
+        let got: f64 = leaf_of(r.grad, k)
+        let da: f64 = got - an[k]
+        if da > 1.0e-12 or da < -1.0e-12 {
+            return 10 + k
+        }
+        let fd: f64 = (loss_net(bump(p, k, hh), x, t) - loss_net(bump(p, k, -1.0 * hh), x, t)) / (2.0 * hh)
+        let df: f64 = got - fd
+        if df > 1.0e-6 or df < -1.0e-6 {
+            return 30 + k
+        }
+        printf("grad %d %.9e\n", k, got)
+    }
+    printf("value %.9e nodes %d\n", r.value, r.tape_nodes)
+
+    # The limit is exact.
+    let fit: RevGrad_loss_net = rev_grad_loss_net(p, x, t, r.tape_nodes)
+    if fit.status != REV_loss_net_OK {
+        return 50
+    }
+    let full: RevGrad_loss_net = rev_grad_loss_net(p, x, t, r.tape_nodes - 1)
+    if full.status != REV_loss_net_TAPE_FULL {
+        return 51
+    }
+    # Fewer nodes than leaves still ends in a status, not in a bad access.
+    let tiny: RevGrad_loss_net = rev_grad_loss_net(p, x, t, 4)
+    if tiny.status != REV_loss_net_TAPE_FULL {
+        return 52
+    }
+    printf("status full %d tiny %d\n", full.status, tiny.status)
+    return 0
+}

@@ -1,0 +1,17 @@
+# Linear model over samples with a squared loss. The trainable argument is a
+# matrix of weights (one row per output). The samples and the targets are
+# read-only matrices. Three nested loops index a matrix twice.
+function loss_lin(wm: array<array<f64, 3>, 2>, xs: array<array<f64, 3>, 4>, ys: array<array<f64, 2>, 4>) -> f64 {
+    let mut s: f64 = 0.0
+    for n in 0 to 4 {
+        for o in 0 to 2 {
+            let mut pred: f64 = 0.0
+            for f in 0 to 3 {
+                pred = pred + wm[o][f] * xs[n][f]
+            }
+            let r: f64 = pred - ys[n][o]
+            s = s + r * r
+        }
+    }
+    return s * 0.25
+}

@@ -61,15 +61,23 @@ const K_BOOL: i32 = 3
 const V_INT: i32 = 1
 const V_FLT: i32 = 2
 const V_TSCAL: i32 = 3
-const V_TARR: i32 = 4
+const V_TAGG: i32 = 4
 const V_DSCAL: i32 = 5
-const V_DARR: i32 = 6
+const V_DAGG: i32 = 6
+const V_LAGG: i32 = 7
 
-# Type classes returned by rg_parse_type.
+# Type classes returned by rg_parse_type. TY_AGG is an array or a struct; its
+# type id is in Gen.ty_id.
 const TY_BAD: i32 = 0
 const TY_FLT: i32 = 1
 const TY_INT: i32 = 2
-const TY_ARR: i32 = 3
+const TY_AGG: i32 = 3
+
+# Kinds in the type table.
+const TK_FLT: i32 = 1
+const TK_INT: i32 = 2
+const TK_ARR: i32 = 3
+const TK_STR: i32 = 4
 
 struct Ex {
     kind: i32,
@@ -101,6 +109,33 @@ struct Gen {
     has_ret: i32,
     ty_text: string,
     ty_len: i32,
+    ty_id: i32,
+    uniq: i32,
+    init_dep: i32,
+    max_alloc: string,
+    tyk: ptr<i32>,
+    tyname: ptr<string>,
+    tyelem: ptr<i32>,
+    tylen: ptr<i32>,
+    tysize: ptr<i32>,
+    tywidth: ptr<string>,
+    tybusy: ptr<i32>,
+    nty: i32,
+    flown: ptr<i32>,
+    flname: ptr<string>,
+    flty: ptr<i32>,
+    floff: ptr<i32>,
+    nfl: i32,
+}
+
+# Result of reading an access path such as p.layers[i].w[j].
+#   ty   the type reached
+#   off  integer code of the leaf offset inside a flattened aggregate
+#   src  source text of the same access, with every index checked
+struct Pth {
+    ty: i32,
+    off: string,
+    src: string,
 }
 
 # ---------------------------------------------------------------------------
@@ -361,67 +396,349 @@ function ctrl_err(g: ptr<Gen>, dep: i32, what: string) -> Ex {
     return ex_bad(g, what + " uses a floating-point value; only integer and boolean control is supported")
 }
 
-# Type at the cursor. Sets ty_text (element or scalar type) and ty_len.
-function rg_parse_type(g: ptr<Gen>) -> i32 {
-    g[0].ty_len = 0
+# ---------------------------------------------------------------------------
+# Types. The table holds floats, integers, fixed arrays and structs. A struct
+# is read from its declaration in the same file. Aggregates hold floats of one
+# width, fixed arrays of them and structs of them. An array of float arrays
+# (a matrix) is accepted as an argument or a local, not as a struct field,
+# because the backends do not lay that field out yet.
+# ---------------------------------------------------------------------------
+
+function ty_new(g: ptr<Gen>, kind: i32, name: string, elem: i32, len: i32, size: i32, width: string) -> i32 {
+    if g[0].nty >= 256 {
+        rg_fail(g, "too many types in one function")
+        return -1
+    }
+    let id: i32 = g[0].nty
+    let kinds: ptr<i32> = g[0].tyk
+    let names: ptr<string> = g[0].tyname
+    let elems: ptr<i32> = g[0].tyelem
+    let lens: ptr<i32> = g[0].tylen
+    let sizes: ptr<i32> = g[0].tysize
+    let widths: ptr<string> = g[0].tywidth
+    let busy: ptr<i32> = g[0].tybusy
+    kinds[id] = kind
+    names[id] = name
+    elems[id] = elem
+    lens[id] = len
+    sizes[id] = size
+    widths[id] = width
+    busy[id] = 0
+    g[0].nty = id + 1
+    return id
+}
+
+function ty_kind(g: ptr<Gen>, t: i32) -> i32 {
+    let kinds: ptr<i32> = g[0].tyk
+    return kinds[t]
+}
+
+function ty_elem(g: ptr<Gen>, t: i32) -> i32 {
+    let elems: ptr<i32> = g[0].tyelem
+    return elems[t]
+}
+
+function ty_len_of(g: ptr<Gen>, t: i32) -> i32 {
+    let lens: ptr<i32> = g[0].tylen
+    return lens[t]
+}
+
+function ty_size(g: ptr<Gen>, t: i32) -> i32 {
+    let sizes: ptr<i32> = g[0].tysize
+    return sizes[t]
+}
+
+function ty_width(g: ptr<Gen>, t: i32) -> string {
+    let widths: ptr<string> = g[0].tywidth
+    return widths[t]
+}
+
+function ty_name(g: ptr<Gen>, t: i32) -> string {
+    let names: ptr<string> = g[0].tyname
+    return names[t]
+}
+
+# True when t is an array whose element is itself an array.
+function ty_is_matrix(g: ptr<Gen>, t: i32) -> bool {
+    return ty_kind(g, t) == TK_ARR and ty_kind(g, ty_elem(g, t)) == TK_ARR
+}
+
+# Source text of a type, as it is written in a parameter list.
+function ty_decl(g: ptr<Gen>, t: i32) -> string {
+    let k: i32 = ty_kind(g, t)
+    if k == TK_ARR {
+        return "array<" + ty_decl(g, ty_elem(g, t)) + ", " + ft_itoa(ty_len_of(g, t)) + ">"
+    }
+    return ty_name(g, t)
+}
+
+# Index in the field table of the n-th field of struct s, or -1.
+function fld_nth(g: ptr<Gen>, s: i32, n: i32) -> i32 {
+    let owner: ptr<i32> = g[0].flown
+    let mut seen: i32 = 0
+    let mut i: i32 = 0
+    while i < g[0].nfl {
+        if owner[i] == s {
+            if seen == n {
+                return i
+            }
+            seen = seen + 1
+        }
+        i = i + 1
+    }
+    return -1
+}
+
+function fld_count(g: ptr<Gen>, s: i32) -> i32 {
+    let owner: ptr<i32> = g[0].flown
+    let mut n: i32 = 0
+    let mut i: i32 = 0
+    while i < g[0].nfl {
+        if owner[i] == s {
+            n = n + 1
+        }
+        i = i + 1
+    }
+    return n
+}
+
+function fld_find(g: ptr<Gen>, s: i32, name: string) -> i32 {
+    let owner: ptr<i32> = g[0].flown
+    let names: ptr<string> = g[0].flname
+    let mut i: i32 = 0
+    while i < g[0].nfl {
+        if owner[i] == s and ft_eq(names[i], name) {
+            return i
+        }
+        i = i + 1
+    }
+    return -1
+}
+
+function fld_name(g: ptr<Gen>, f: i32) -> string {
+    let names: ptr<string> = g[0].flname
+    return names[f]
+}
+
+function fld_ty(g: ptr<Gen>, f: i32) -> i32 {
+    let tys: ptr<i32> = g[0].flty
+    return tys[f]
+}
+
+function fld_off(g: ptr<Gen>, f: i32) -> i32 {
+    let offs: ptr<i32> = g[0].floff
+    return offs[f]
+}
+
+# Index of the token `struct` that declares `name` at brace depth 0, or -1.
+function find_struct_token(g: ptr<Gen>, name: string) -> i32 {
+    let kinds: ptr<i32> = g[0].tkind
+    let texts: ptr<string> = g[0].ttext
+    let mut depth: i32 = 0
+    let mut i: i32 = 0
+    while i < g[0].nt {
+        if kinds[i] == RT_PUNCT and ft_eq(texts[i], "{") {
+            depth = depth + 1
+        } elif kinds[i] == RT_PUNCT and ft_eq(texts[i], "}") {
+            depth = depth - 1
+        } elif depth == 0 and kinds[i] == RT_ID and ft_eq(texts[i], "struct") and i + 1 < g[0].nt and ft_eq(texts[i + 1], name) {
+            return i
+        }
+        i = i + 1
+    }
+    return -1
+}
+
+# Reads the struct `name` from its declaration. Moves the cursor and puts it
+# back. Returns the type id, or -1 after a failure.
+function ty_struct(g: ptr<Gen>, name: string) -> i32 {
+    let kinds: ptr<i32> = g[0].tyk
+    let names: ptr<string> = g[0].tyname
+    let busy: ptr<i32> = g[0].tybusy
+    let mut i: i32 = 0
+    while i < g[0].nty {
+        if kinds[i] == TK_STR and ft_eq(names[i], name) {
+            if busy[i] == 1 {
+                rg_fail(g, "recursive struct " + name + " is not supported")
+                return -1
+            }
+            return i
+        }
+        i = i + 1
+    }
+    let at: i32 = find_struct_token(g, name)
+    if at < 0 {
+        rg_fail(g, "unsupported type " + name)
+        return -1
+    }
+    let id: i32 = ty_new(g, TK_STR, name, -1, 0, 0, "")
+    if id < 0 {
+        return -1
+    }
+    busy[id] = 1
+    let save: i32 = g[0].pos
+    g[0].pos = at + 2
+    if is_p(g, "<") {
+        rg_fail(g, "generic struct " + name + " is not supported")
+        return -1
+    }
+    expect_p(g, "{")
+    let mut off: i32 = 0
+    let mut width: string = ""
+    while failed(g) == false and tk(g) != RT_EOF and is_p(g, "}") == false {
+        if tk(g) != RT_ID {
+            rg_fail(g, "unexpected token " + tt(g) + " in struct " + name)
+            return -1
+        }
+        let fname: string = tt(g)
+        adv(g)
+        expect_p(g, ":")
+        if failed(g) {
+            return -1
+        }
+        let ft: i32 = ty_parse(g)
+        if failed(g) {
+            return -1
+        }
+        let fk: i32 = ty_kind(g, ft)
+        if fk == TK_INT {
+            rg_fail(g, "field " + fname + " of struct " + name + " is an integer; only f32 and f64 fields are supported")
+            return -1
+        }
+        if ty_is_matrix(g, ft) {
+            rg_fail(g, "field " + fname + " of struct " + name + " is an array of arrays; the backends do not support that field yet")
+            return -1
+        }
+        if ft_len(width) == 0 {
+            width = ty_width(g, ft)
+        } elif ft_eq(width, ty_width(g, ft)) == false {
+            rg_fail(g, "mixed precision: struct " + name + " holds " + width + " and " + ty_width(g, ft))
+            return -1
+        }
+        if g[0].nfl >= 512 {
+            rg_fail(g, "too many struct fields in one function")
+            return -1
+        }
+        let owner: ptr<i32> = g[0].flown
+        let fnames: ptr<string> = g[0].flname
+        let ftys: ptr<i32> = g[0].flty
+        let foffs: ptr<i32> = g[0].floff
+        owner[g[0].nfl] = id
+        fnames[g[0].nfl] = fname
+        ftys[g[0].nfl] = ft
+        foffs[g[0].nfl] = off
+        g[0].nfl = g[0].nfl + 1
+        off = off + ty_size(g, ft)
+        if is_p(g, ",") {
+            adv(g)
+        }
+    }
+    expect_p(g, "}")
+    if failed(g) {
+        return -1
+    }
+    if off == 0 {
+        rg_fail(g, "struct " + name + " has no fields")
+        return -1
+    }
+    let sizes: ptr<i32> = g[0].tysize
+    let widths: ptr<string> = g[0].tywidth
+    sizes[id] = off
+    widths[id] = width
+    busy[id] = 2
+    g[0].pos = save
+    return id
+}
+
+# Type at the cursor, as a type id, or -1 after a failure.
+function ty_parse(g: ptr<Gen>) -> i32 {
     if tk(g) != RT_ID {
         rg_fail(g, "expected a type but found " + tt(g))
-        return TY_BAD
+        return -1
     }
     let word: string = tt(g)
     if ft_eq(word, "f32") or ft_eq(word, "f64") {
-        g[0].ty_text = word
         adv(g)
-        return TY_FLT
+        return ty_new(g, TK_FLT, word, -1, 0, 1, word)
     }
     if ft_eq(word, "i32") or ft_eq(word, "i64") {
-        g[0].ty_text = word
         adv(g)
-        return TY_INT
+        return ty_new(g, TK_INT, word, -1, 0, 0, "")
     }
     if ft_eq(word, "array") {
         adv(g)
         if is_p(g, "<") == false {
             rg_fail(g, "expected < after array")
-            return TY_BAD
+            return -1
         }
         adv(g)
-        let elem: string = tt(g)
-        if ft_eq(elem, "f32") == false and ft_eq(elem, "f64") == false {
-            rg_fail(g, "unsupported array element type " + elem + "; only f32 and f64 arrays are supported")
-            return TY_BAD
+        let elem: i32 = ty_parse(g)
+        if failed(g) {
+            return -1
         }
-        adv(g)
+        if ty_kind(g, elem) == TK_INT {
+            rg_fail(g, "unsupported array element type " + ty_name(g, elem) + "; only f32 and f64 arrays are supported")
+            return -1
+        }
+        if ty_kind(g, elem) == TK_ARR and ty_kind(g, ty_elem(g, elem)) != TK_FLT {
+            rg_fail(g, "arrays nested deeper than array<array<f64, N>, M> are not supported")
+            return -1
+        }
         if is_p(g, ",") == false {
             rg_fail(g, "array arguments need a fixed size, as in array<f64, 4>")
-            return TY_BAD
+            return -1
         }
         adv(g)
         if tk(g) != RT_NUM or is_float_lit(tt(g)) {
             rg_fail(g, "array size must be an integer literal")
-            return TY_BAD
+            return -1
         }
         let szt: string = tt(g)
         adv(g)
         if is_p(g, ">") == false {
             rg_fail(g, "expected > after the array size")
-            return TY_BAD
+            return -1
         }
         adv(g)
-        g[0].ty_text = elem
-        g[0].ty_len = rg_atoi(szt)
-        if g[0].ty_len <= 0 {
+        let n: i32 = rg_atoi(szt)
+        if n <= 0 {
             rg_fail(g, "array size must be positive")
-            return TY_BAD
+            return -1
         }
-        return TY_ARR
+        if ty_size(g, elem) > 0 and n > 1000000 / ty_size(g, elem) {
+            rg_fail(g, "aggregate is too large (over 1000000 floats)")
+            return -1
+        }
+        return ty_new(g, TK_ARR, "", elem, n, n * ty_size(g, elem), ty_width(g, elem))
     }
     if ft_eq(word, "ptr") or ft_eq(word, "span") or ft_eq(word, "slice") or ft_eq(word, "string") {
         rg_fail(g, "pointer, span and string values are not supported (type " + word + ")")
+        return -1
+    }
+    adv(g)
+    return ty_struct(g, word)
+}
+
+# Type at the cursor for a scalar or an aggregate. Sets ty_id, and ty_text to
+# the width of a float or the name of an integer type. Returns a TY_ class.
+function rg_parse_type(g: ptr<Gen>) -> i32 {
+    g[0].ty_len = 0
+    let t: i32 = ty_parse(g)
+    if t < 0 or failed(g) {
         return TY_BAD
     }
-    rg_fail(g, "unsupported type " + word)
-    return TY_BAD
+    g[0].ty_id = t
+    let k: i32 = ty_kind(g, t)
+    if k == TK_FLT {
+        g[0].ty_text = ty_name(g, t)
+        return TY_FLT
+    }
+    if k == TK_INT {
+        g[0].ty_text = ty_name(g, t)
+        return TY_INT
+    }
+    g[0].ty_text = ty_width(g, t)
+    return TY_AGG
 }
 
 function rg_atoi(s: string) -> i32 {
@@ -464,6 +781,86 @@ function parse_call(g: ptr<Gen>, name: string) -> Ex {
     adv(g)
     g[0].paren = g[0].paren - 1
     return Ex { kind: K_FLT, code: tape_call1(g, name, a.code), dep: a.dep }
+}
+
+# Offset code: the sum of the dynamic terms and the constant base.
+function off_code(terms: string, base: i32) -> string {
+    if ft_len(terms) == 0 {
+        return ft_itoa(base)
+    }
+    if base == 0 {
+        return terms
+    }
+    return terms + " + " + ft_itoa(base)
+}
+
+# Reads `.field` and `[index]` steps after the name of an aggregate. The
+# leaf offset follows the flattened order: fields in declaration order and
+# arrays in row-major order. Every index is bounds checked at run time and a
+# failure sets status 4.
+function parse_path(g: ptr<Gen>, vi: i32, name: string) -> Pth {
+    let lens: ptr<i32> = g[0].vlen
+    let mut t: i32 = lens[vi]
+    let mut base: i32 = 0
+    let mut terms: string = ""
+    let mut src: string = name
+    while failed(g) == false and (is_p(g, "[") or is_p(g, ".")) {
+        if is_p(g, ".") {
+            adv(g)
+            if ty_kind(g, t) != TK_STR {
+                rg_fail(g, "field access on " + name + " where the value is not a struct")
+                break
+            }
+            let fname: string = tt(g)
+            if tk(g) != RT_ID {
+                rg_fail(g, "expected a field name after .")
+                break
+            }
+            adv(g)
+            let f: i32 = fld_find(g, t, fname)
+            if f < 0 {
+                rg_fail(g, "struct " + ty_name(g, t) + " has no field " + fname)
+                break
+            }
+            base = base + fld_off(g, f)
+            t = fld_ty(g, f)
+            src = src + "." + fname
+        } else {
+            adv(g)
+            if ty_kind(g, t) != TK_ARR {
+                rg_fail(g, "indexing " + name + " where the value is not an array")
+                break
+            }
+            g[0].paren = g[0].paren + 1
+            let idx: Ex = parse_or(g)
+            if failed(g) {
+                break
+            }
+            if idx.kind != K_INT {
+                rg_fail(g, "index of " + name + " must be an integer")
+                break
+            }
+            if is_p(g, "]") == false {
+                rg_fail(g, "expected ]")
+                break
+            }
+            adv(g)
+            g[0].paren = g[0].paren - 1
+            let chk: string = g[0].pre + "idx(rv_tp, " + idx.code + ", " + ft_itoa(ty_len_of(g, t)) + ")"
+            let stride: i32 = ty_size(g, ty_elem(g, t))
+            let mut term: string = chk
+            if stride != 1 {
+                term = chk + " * " + ft_itoa(stride)
+            }
+            if ft_len(terms) > 0 {
+                terms = terms + " + "
+            }
+            terms = terms + term
+            t = ty_elem(g, t)
+            src = src + "[" + chk + "]"
+        }
+    }
+    return Pth { ty: t, off: off_code(terms, base), src: src }
 }
 
 function parse_primary(g: ptr<Gen>) -> Ex {
@@ -516,15 +913,16 @@ function parse_primary(g: ptr<Gen>) -> Ex {
     }
     let kinds: ptr<i32> = g[0].vkind
     let deps: ptr<i32> = g[0].vdep
-    let lens: ptr<i32> = g[0].vlen
     let k: i32 = kinds[vi]
-    if is_p(g, ".") {
-        return ex_bad(g, "field access on " + name + " is not supported (nested structs are out of scope)")
+    if k == V_INT or k == V_FLT or k == V_TSCAL or k == V_DSCAL {
+        if is_p(g, ".") {
+            return ex_bad(g, "field access on " + name + ", which is not a struct")
+        }
+        if is_p(g, "[") {
+            return ex_bad(g, "indexing " + name + ", which is not an array")
+        }
     }
     if k == V_INT {
-        if is_p(g, "[") {
-            return ex_bad(g, "indexing the integer " + name)
-        }
         return Ex { kind: K_INT, code: name, dep: 0 }
     }
     if k == V_FLT {
@@ -536,31 +934,21 @@ function parse_primary(g: ptr<Gen>) -> Ex {
     if k == V_DSCAL {
         return Ex { kind: K_FLT, code: tape_call1(g, "const", name), dep: 0 }
     }
-    # array arguments: only element reads
-    if is_p(g, "[") == false {
-        return ex_bad(g, "array " + name + " used as a value; only indexing is supported (aliases and whole-array values are rejected)")
-    }
-    adv(g)
-    g[0].paren = g[0].paren + 1
-    let idx: Ex = parse_or(g)
+    # aggregates: only reads of one float leaf
+    let p: Pth = parse_path(g, vi, name)
     if failed(g) {
-        return idx
+        return Ex { kind: K_BAD, code: "", dep: 0 }
     }
-    if idx.kind != K_INT {
-        return ex_bad(g, "index of " + name + " must be an integer")
+    if ty_kind(g, p.ty) != TK_FLT {
+        return ex_bad(g, "aggregate " + name + " used as a value; only element reads of floats are supported (aliases and whole-aggregate values are rejected)")
     }
-    if is_p(g, "]") == false {
-        return ex_bad(g, "expected ]")
+    if k == V_TAGG {
+        return Ex { kind: K_FLT, code: p.off, dep: 1 }
     }
-    adv(g)
-    g[0].paren = g[0].paren - 1
-    if is_p(g, "[") {
-        return ex_bad(g, "multi-dimensional indexing is not supported")
+    if k == V_LAGG {
+        return Ex { kind: K_FLT, code: name + "[" + p.off + "]", dep: deps[vi] }
     }
-    if k == V_TARR {
-        return Ex { kind: K_FLT, code: g[0].pre + "idx(rv_tp, " + idx.code + ", " + ft_itoa(lens[vi]) + ")", dep: 1 }
-    }
-    return Ex { kind: K_FLT, code: tape_call1(g, "const", name + "[" + idx.code + "]"), dep: 0 }
+    return Ex { kind: K_FLT, code: tape_call1(g, "const", p.src), dep: 0 }
 }
 
 function parse_unary(g: ptr<Gen>) -> Ex {
@@ -778,24 +1166,28 @@ function parse_let(g: ptr<Gen>) -> void {
     }
     adv(g)
     let mut declared: i32 = TY_BAD
-    let mut ty_name: string = ""
+    let mut tyn: string = ""
+    let mut agg: i32 = -1
     if is_p(g, ":") {
         adv(g)
         declared = rg_parse_type(g)
         if failed(g) {
             return
         }
-        if declared == TY_ARR {
-            rg_fail(g, "local arrays are not supported in this slice")
-            return
+        if declared == TY_AGG {
+            agg = g[0].ty_id
         }
-        ty_name = g[0].ty_text
+        tyn = g[0].ty_text
     }
     if is_p(g, "=") == false {
         rg_fail(g, "let " + name + " needs an initial value")
         return
     }
     adv(g)
+    if agg >= 0 {
+        parse_local_agg(g, name, agg)
+        return
+    }
     let e: Ex = parse_or(g)
     if failed(g) {
         return
@@ -805,8 +1197,8 @@ function parse_let(g: ptr<Gen>) -> void {
             rg_fail(g, "let " + name + ": integer type with a floating-point value")
             return
         }
-        if declared == TY_FLT and ft_eq(ty_name, g[0].ftype) == false {
-            rg_fail(g, "mixed precision: " + name + " is " + ty_name + " in a " + g[0].ftype + " function")
+        if declared == TY_FLT and ft_eq(tyn, g[0].ftype) == false {
+            rg_fail(g, "mixed precision: " + name + " is " + tyn + " in a " + g[0].ftype + " function")
             return
         }
         emit(g, "let " + mut_kw + name + ": i32 = " + e.code)
@@ -819,8 +1211,8 @@ function parse_let(g: ptr<Gen>) -> void {
             return
         }
         if declared == TY_INT {
-            emit(g, "let " + mut_kw + name + ": " + ty_name + " = " + e.code)
-            env_push(g, name, V_INT, 0, 0, ty_name)
+            emit(g, "let " + mut_kw + name + ": " + tyn + " = " + e.code)
+            env_push(g, name, V_INT, 0, 0, tyn)
         } else {
             emit(g, "let " + mut_kw + name + ": i32 = " + e.code)
             env_push(g, name, V_INT, 0, 0, "i32")
@@ -828,6 +1220,218 @@ function parse_let(g: ptr<Gen>) -> void {
         return
     }
     rg_fail(g, "let " + name + ": boolean locals are not supported")
+}
+
+# Initial value of the aggregate local `name` of type t, whose first float is
+# slot `base`. An array is [a, b, c] or [x; N] for float elements. A struct is
+# Name { field: value, ... } with every field present. Each float element
+# becomes one statement `name[slot] = node`, in source order.
+function parse_init(g: ptr<Gen>, name: string, t: i32, base: i32) -> void {
+    if failed(g) {
+        return
+    }
+    let k: i32 = ty_kind(g, t)
+    if k == TK_FLT {
+        let e: Ex = parse_or(g)
+        if failed(g) {
+            return
+        }
+        if e.kind != K_FLT {
+            rg_fail(g, "an element of " + name + " needs a floating-point initial value")
+            return
+        }
+        if e.dep != 0 {
+            g[0].init_dep = 1
+        }
+        emit(g, name + "[" + ft_itoa(base) + "] = " + e.code)
+        return
+    }
+    if k == TK_ARR {
+        expect_p(g, "[")
+        if failed(g) {
+            return
+        }
+        g[0].paren = g[0].paren + 1
+        let elem: i32 = ty_elem(g, t)
+        let n: i32 = ty_len_of(g, t)
+        let stride: i32 = ty_size(g, elem)
+        let mut i: i32 = 0
+        while i < n and failed(g) == false {
+            if i > 0 {
+                expect_p(g, ",")
+                if failed(g) {
+                    return
+                }
+            }
+            if i == 0 and ty_kind(g, elem) == TK_FLT {
+                let e0: Ex = parse_or(g)
+                if failed(g) {
+                    return
+                }
+                if e0.kind != K_FLT {
+                    rg_fail(g, "an element of " + name + " needs a floating-point initial value")
+                    return
+                }
+                if e0.dep != 0 {
+                    g[0].init_dep = 1
+                }
+                if is_p(g, ";") {
+                    adv(g)
+                    if tk(g) != RT_NUM or rg_atoi(tt(g)) != n {
+                        rg_fail(g, "the repeat count in the initial value of " + name + " must be " + ft_itoa(n))
+                        return
+                    }
+                    adv(g)
+                    emit(g, "for rv_ri in 0 to " + ft_itoa(n) + " {")
+                    g[0].ind = g[0].ind + 1
+                    emit(g, name + "[" + off_code("rv_ri", base) + "] = " + e0.code)
+                    g[0].ind = g[0].ind - 1
+                    emit(g, "}")
+                    i = n
+                } else {
+                    emit(g, name + "[" + ft_itoa(base) + "] = " + e0.code)
+                    i = i + 1
+                }
+            } else {
+                parse_init(g, name, elem, base + i * stride)
+                i = i + 1
+            }
+        }
+        if failed(g) {
+            return
+        }
+        if is_p(g, ",") {
+            adv(g)
+        }
+        expect_p(g, "]")
+        g[0].paren = g[0].paren - 1
+        return
+    }
+    # struct
+    if tk(g) != RT_ID or ft_eq(tt(g), ty_name(g, t)) == false {
+        rg_fail(g, "the initial value of " + name + " must be written as " + ty_name(g, t) + " { ... }")
+        return
+    }
+    adv(g)
+    expect_p(g, "{")
+    if failed(g) {
+        return
+    }
+    g[0].paren = g[0].paren + 1
+    let seen: ptr<StrList> = ft_list_new()
+    let mut count: i32 = 0
+    while failed(g) == false and tk(g) != RT_EOF and is_p(g, "}") == false {
+        let fname: string = tt(g)
+        if tk(g) != RT_ID {
+            rg_fail(g, "unexpected token " + fname + " in a struct value")
+            return
+        }
+        adv(g)
+        expect_p(g, ":")
+        if failed(g) {
+            return
+        }
+        let f: i32 = fld_find(g, t, fname)
+        if f < 0 {
+            rg_fail(g, "struct " + ty_name(g, t) + " has no field " + fname)
+            return
+        }
+        if ft_list_has(seen, fname) {
+            rg_fail(g, "field " + fname + " is given twice")
+            return
+        }
+        ft_list_push(seen, fname)
+        count = count + 1
+        parse_init(g, name, fld_ty(g, f), base + fld_off(g, f))
+        if failed(g) {
+            return
+        }
+        if is_p(g, ",") {
+            adv(g)
+        }
+    }
+    expect_p(g, "}")
+    g[0].paren = g[0].paren - 1
+    if failed(g) == false and count != fld_count(g, t) {
+        rg_fail(g, "the value of struct " + ty_name(g, t) + " must give every field")
+    }
+}
+
+# `let [mut] name: Type = value` for an array or struct that the function
+# owns. Its floats live as tape node indices in `array<i32, N>`, in the
+# flattened order, so elements can be written later.
+function parse_local_agg(g: ptr<Gen>, name: string, t: i32) -> void {
+    if ft_len(g[0].ftype) > 0 and ft_eq(ty_width(g, t), g[0].ftype) == false {
+        rg_fail(g, "mixed precision: " + name + " holds " + ty_width(g, t) + " in a " + g[0].ftype + " function")
+        return
+    }
+    let size: i32 = ty_size(g, t)
+    emit(g, "let mut " + name + ": array<i32, " + ft_itoa(size) + "> = [0; " + ft_itoa(size) + "]")
+    g[0].init_dep = 0
+    parse_init(g, name, t, 0)
+    if failed(g) {
+        return
+    }
+    env_push(g, name, V_LAGG, g[0].init_dep, t, "")
+}
+
+# `name[i].field = value` and the compound forms, for a local aggregate only.
+function parse_agg_assign(g: ptr<Gen>) -> void {
+    let name: string = tt(g)
+    adv(g)
+    let vi: i32 = env_find(g, name)
+    if vi < 0 {
+        rg_fail(g, "assignment to unknown name " + name)
+        return
+    }
+    let kinds: ptr<i32> = g[0].vkind
+    let k: i32 = kinds[vi]
+    if k != V_LAGG {
+        if k == V_TAGG or k == V_DAGG {
+            rg_fail(g, "write through indexing (" + name + "[...] = ... or " + name + ".field = ...) is not supported; trainable and data arguments are read-only")
+        } else {
+            rg_fail(g, "indexing or field access on " + name + ", which is not an array or struct")
+        }
+        return
+    }
+    let p: Pth = parse_path(g, vi, name)
+    if failed(g) {
+        return
+    }
+    if ty_kind(g, p.ty) != TK_FLT {
+        rg_fail(g, "assignment to a whole array or struct inside " + name + " is not supported; assign float elements")
+        return
+    }
+    let op: string = tt(g)
+    if ft_eq(op, "=") == false and ft_eq(op, "+=") == false and ft_eq(op, "-=") == false and ft_eq(op, "*=") == false and ft_eq(op, "/=") == false {
+        rg_fail(g, "unsupported statement starting with " + name)
+        return
+    }
+    adv(g)
+    let rhs: Ex = parse_or(g)
+    if failed(g) {
+        return
+    }
+    if rhs.kind != K_FLT {
+        rg_fail(g, "assignment to a float element of " + name + " needs a floating-point value")
+        return
+    }
+    let cur: string = name + "[" + p.off + "]"
+    let mut code: string = rhs.code
+    if ft_eq(op, "+=") {
+        code = tape_call2(g, "add", cur, rhs.code)
+    } elif ft_eq(op, "-=") {
+        code = tape_call2(g, "sub", cur, rhs.code)
+    } elif ft_eq(op, "*=") {
+        code = tape_call2(g, "mul", cur, rhs.code)
+    } elif ft_eq(op, "/=") {
+        code = tape_call2(g, "div", cur, rhs.code)
+    }
+    let deps: ptr<i32> = g[0].vdep
+    if rhs.dep != 0 {
+        deps[vi] = 1
+    }
+    emit(g, cur + " = " + code)
 }
 
 function parse_assign(g: ptr<Gen>) -> void {
@@ -840,8 +1444,12 @@ function parse_assign(g: ptr<Gen>) -> void {
     }
     let kinds: ptr<i32> = g[0].vkind
     let k: i32 = kinds[vi]
-    if k == V_TSCAL or k == V_TARR or k == V_DSCAL or k == V_DARR {
+    if k == V_TSCAL or k == V_TAGG or k == V_DSCAL or k == V_DAGG {
         rg_fail(g, "write to argument " + name + ": trainable and data arguments are read-only")
+        return
+    }
+    if k == V_LAGG {
+        rg_fail(g, "assignment of the whole aggregate " + name + " is not supported; assign its float elements")
         return
     }
     let op: string = tt(g)
@@ -1049,8 +1657,8 @@ function parse_stmt(g: ptr<Gen>, top: i32) -> void {
             if failed(g) == false {
                 rg_fail(g, "expression statements are not supported")
             }
-        } elif ft_eq(next, "[") {
-            rg_fail(g, "write through indexing (" + w + "[...] = ...) is not supported; arguments are read-only and local arrays are out of scope")
+        } elif ft_eq(next, "[") or ft_eq(next, ".") {
+            parse_agg_assign(g)
         } elif ft_eq(next, "=") or ft_eq(next, "+=") or ft_eq(next, "-=") or ft_eq(next, "*=") or ft_eq(next, "/=") {
             parse_assign(g)
         } else {
@@ -1084,7 +1692,7 @@ function parse_block(g: ptr<Gen>, top: i32) -> void {
 struct Sig {
     text: string,
     wrt_kind: i32,
-    wrt_len: i32,
+    wrt_ty: i32,
 }
 
 # Parses the parameter list, the cursor is after `(`. Fills the environment.
@@ -1092,7 +1700,7 @@ function parse_params(g: ptr<Gen>, wrt: string) -> Sig {
     let mut sig: string = ""
     let mut found: i32 = 0
     let mut wk: i32 = 0
-    let mut wl: i32 = 0
+    let mut wt: i32 = -1
     while failed(g) == false and tk(g) != RT_EOF and is_p(g, ")") == false {
         if is_w(g, "mut") {
             rg_fail(g, "mutable arguments are not supported")
@@ -1106,16 +1714,12 @@ function parse_params(g: ptr<Gen>, wrt: string) -> Sig {
             break
         }
         let ty: string = g[0].ty_text
-        let ln: i32 = g[0].ty_len
+        let tid: i32 = g[0].ty_id
         let is_wrt: bool = ft_eq(name, wrt)
-        let mut decl: string = ty
-        if cls == TY_ARR {
-            decl = "array<" + ty + ", " + ft_itoa(ln) + ">"
-        }
         if ft_len(sig) > 0 {
             sig = sig + ", "
         }
-        sig = sig + name + ": " + decl
+        sig = sig + name + ": " + ty_decl(g, tid)
         if cls == TY_INT {
             if is_wrt {
                 rg_fail(g, "--wrt " + wrt + " is an integer; the trainable argument must be f32 or f64")
@@ -1126,21 +1730,22 @@ function parse_params(g: ptr<Gen>, wrt: string) -> Sig {
             if is_wrt {
                 found = 1
                 wk = V_TSCAL
+                wt = tid
                 env_push(g, name, V_TSCAL, 1, 1, ty)
             } else {
                 env_push(g, name, V_DSCAL, 0, 1, ty)
             }
-        } elif cls == TY_ARR {
+        } elif cls == TY_AGG {
             if is_wrt {
                 found = 1
-                wk = V_TARR
-                wl = ln
-                env_push(g, name, V_TARR, 1, ln, ty)
+                wk = V_TAGG
+                wt = tid
+                env_push(g, name, V_TAGG, 1, tid, ty)
             } else {
-                env_push(g, name, V_DARR, 0, ln, ty)
+                env_push(g, name, V_DAGG, 0, tid, ty)
             }
         }
-        if cls == TY_FLT or cls == TY_ARR {
+        if cls == TY_FLT or cls == TY_AGG {
             if ft_len(g[0].ftype) == 0 {
                 g[0].ftype = ty
             } elif ft_eq(g[0].ftype, ty) == false {
@@ -1159,9 +1764,9 @@ function parse_params(g: ptr<Gen>, wrt: string) -> Sig {
         expect_p(g, ")")
     }
     if failed(g) == false and found == 0 {
-        rg_fail(g, "--wrt " + wrt + " does not name a float or fixed-size float array argument")
+        rg_fail(g, "--wrt " + wrt + " does not name a float, an array or a struct of floats argument")
     }
-    return Sig { text: sig, wrt_kind: wk, wrt_len: wl }
+    return Sig { text: sig, wrt_kind: wk, wrt_ty: wt }
 }
 
 function collect_externs(g: ptr<Gen>) -> void {
@@ -1227,10 +1832,131 @@ function zero_list(n: i32) -> string {
     return s + "]"
 }
 
+# Type of the gradient for a trainable of type t. An array of float arrays is
+# returned as an array of RevRow_<f> structs, because the backends do not lay
+# out an array of arrays as a struct field.
+function grad_decl(g: ptr<Gen>, t: i32) -> string {
+    let k: i32 = ty_kind(g, t)
+    if k == TK_ARR {
+        let e: i32 = ty_elem(g, t)
+        if ty_kind(g, e) == TK_ARR {
+            return "array<RevRow_" + g[0].fname + ", " + ft_itoa(ty_len_of(g, t)) + ">"
+        }
+        return "array<" + grad_decl(g, e) + ", " + ft_itoa(ty_len_of(g, t)) + ">"
+    }
+    return ty_name(g, t)
+}
+
+# Zero value of the gradient type.
+function zero_lit(g: ptr<Gen>, t: i32) -> string {
+    let k: i32 = ty_kind(g, t)
+    if k == TK_FLT {
+        return "0.0"
+    }
+    if k == TK_ARR {
+        let e: i32 = ty_elem(g, t)
+        let ek: i32 = ty_kind(g, e)
+        if ek == TK_FLT {
+            return zero_list(ty_len_of(g, t))
+        }
+        if ek == TK_ARR {
+            let row: string = "RevRow_" + g[0].fname + " { v: " + zero_list(ty_len_of(g, e)) + " }"
+            let mut s: string = "["
+            let mut i: i32 = 0
+            while i < ty_len_of(g, t) {
+                if i > 0 {
+                    s = s + ", "
+                }
+                s = s + row
+                i = i + 1
+            }
+            return s + "]"
+        }
+        return "[" + zero_lit(g, e) + "; " + ft_itoa(ty_len_of(g, t)) + "]"
+    }
+    let mut s2: string = ty_name(g, t) + " { "
+    let nf: i32 = fld_count(g, t)
+    let mut i2: i32 = 0
+    while i2 < nf {
+        let f: i32 = fld_nth(g, t, i2)
+        if i2 > 0 {
+            s2 = s2 + ", "
+        }
+        s2 = s2 + fld_name(g, f) + ": " + zero_lit(g, fld_ty(g, f))
+        i2 = i2 + 1
+    }
+    return s2 + " }"
+}
+
+# Statements that push one leaf node per float of the trainable `path`, in
+# flattened order: fields in declaration order, arrays in row-major order.
+function gen_leaves(g: ptr<Gen>, t: i32, path: string, ind: string) -> string {
+    let k: i32 = ty_kind(g, t)
+    if k == TK_FLT {
+        g[0].uniq = g[0].uniq + 1
+        return ind + "let _rv_leaf" + ft_itoa(g[0].uniq) + ": i32 = " + g[0].pre + "leaf(rv_tp, " + path + ")\n"
+    }
+    if k == TK_ARR {
+        g[0].uniq = g[0].uniq + 1
+        let v: string = "rv_q" + ft_itoa(g[0].uniq)
+        let mut s: string = ind + "for " + v + " in 0 to " + ft_itoa(ty_len_of(g, t)) + " {\n"
+        s = s + gen_leaves(g, ty_elem(g, t), path + "[" + v + "]", ind + "    ")
+        return s + ind + "}\n"
+    }
+    let mut out: string = ""
+    let nf: i32 = fld_count(g, t)
+    let mut i: i32 = 0
+    while i < nf {
+        let f: i32 = fld_nth(g, t, i)
+        out = out + gen_leaves(g, fld_ty(g, f), path + "." + fld_name(g, f), ind)
+        i = i + 1
+    }
+    return out
+}
+
+# Statements that copy the adjoint of each leaf into the gradient value.
+function gen_grad_out(g: ptr<Gen>, t: i32, gpath: string, terms: string, base: i32, ind: string) -> string {
+    let k: i32 = ty_kind(g, t)
+    if k == TK_FLT {
+        return ind + "rv_res.grad" + gpath + " = rv_adj[" + off_code(terms, base) + "]\n"
+    }
+    if k == TK_ARR {
+        g[0].uniq = g[0].uniq + 1
+        let v: string = "rv_q" + ft_itoa(g[0].uniq)
+        let e: i32 = ty_elem(g, t)
+        let stride: i32 = ty_size(g, e)
+        let mut term: string = v
+        if stride != 1 {
+            term = v + " * " + ft_itoa(stride)
+        }
+        let mut nt: string = term
+        if ft_len(terms) > 0 {
+            nt = terms + " + " + term
+        }
+        let mut np: string = gpath + "[" + v + "]"
+        if ty_kind(g, e) == TK_ARR {
+            np = np + ".v"
+        }
+        let mut s: string = ind + "for " + v + " in 0 to " + ft_itoa(ty_len_of(g, t)) + " {\n"
+        s = s + gen_grad_out(g, e, np, nt, base, ind + "    ")
+        return s + ind + "}\n"
+    }
+    let mut out: string = ""
+    let nf: i32 = fld_count(g, t)
+    let mut i: i32 = 0
+    while i < nf {
+        let f: i32 = fld_nth(g, t, i)
+        out = out + gen_grad_out(g, fld_ty(g, f), gpath + "." + fld_name(g, f), terms, base + fld_off(g, f), ind)
+        i = i + 1
+    }
+    return out
+}
+
 # Assembles the module once the whole function validated.
 function assemble(g: ptr<Gen>, file: string, sig: Sig, wrt: string) -> string {
     let f: string = g[0].fname
     let ty: string = g[0].ftype
+    let wt: i32 = sig.wrt_ty
     let mut out: string = "# Generated by `flow tool grad flow " + file + " " + f + " --wrt " + wrt + " --max-tape`.\n"
     out = out + "# Reverse-mode gradient of " + f + " with respect to " + wrt + ". Loops are preserved and\n"
     out = out + "# arithmetic is recorded on a runtime tape of at most max_tape_nodes nodes.\n"
@@ -1239,32 +1965,27 @@ function assemble(g: ptr<Gen>, file: string, sig: Sig, wrt: string) -> string {
     rt = ft_replace(rt, "@F@", f)
     rt = ft_replace(rt, "@P@", g[0].pre)
     rt = ft_replace(rt, "@T@", ty)
+    rt = ft_replace(rt, "@MAXALLOC@", g[0].max_alloc)
     out = out + rt + "\n"
-    let mut gradty: string = ty
-    let mut zero: string = "0.0"
-    if sig.wrt_kind == V_TARR {
-        gradty = "array<" + ty + ", " + ft_itoa(sig.wrt_len) + ">"
-        zero = zero_list(sig.wrt_len)
+    if ty_is_matrix(g, wt) {
+        out = out + "# One row of the gradient of the matrix " + wrt + ".\n"
+        out = out + "struct RevRow_" + f + " {\n"
+        out = out + "    v: " + grad_decl(g, ty_elem(g, wt)) + ",\n"
+        out = out + "}\n\n"
     }
     out = out + "struct RevGrad_" + f + " {\n"
     out = out + "    value: " + ty + ",\n"
-    out = out + "    grad: " + gradty + ",\n"
+    out = out + "    grad: " + grad_decl(g, wt) + ",\n"
     out = out + "    status: i32,\n"
     out = out + "    tape_nodes: i32,\n"
     out = out + "}\n\n"
     out = out + "function rev_grad_" + f + "(" + sig.text + ", max_tape_nodes: i32) -> RevGrad_" + f + " {\n"
-    out = out + "    let mut rv_res: RevGrad_" + f + " = RevGrad_" + f + " { value: 0.0, grad: " + zero + ", status: 0, tape_nodes: 0 }\n"
+    out = out + "    let mut rv_res: RevGrad_" + f + " = RevGrad_" + f + " { value: 0.0, grad: " + zero_lit(g, wt) + ", status: 0, tape_nodes: 0 }\n"
     out = out + "    if max_tape_nodes <= 0 {\n        rv_res.status = 1\n        return rv_res\n    }\n"
     out = out + "    let rv_tp: ptr<RvTape_" + f + "> = " + g[0].pre + "open(max_tape_nodes)\n"
     out = out + "    if rv_tp == null {\n        rv_res.status = 3\n        return rv_res\n    }\n"
-    if sig.wrt_kind == V_TARR {
-        out = out + "    let mut rv_k: i32 = 0\n"
-        out = out + "    while rv_k < " + ft_itoa(sig.wrt_len) + " {\n"
-        out = out + "        let _rv_leaf: i32 = " + g[0].pre + "leaf(rv_tp, " + wrt + "[rv_k])\n"
-        out = out + "        rv_k = rv_k + 1\n    }\n"
-    } else {
-        out = out + "    let _rv_leaf: i32 = " + g[0].pre + "leaf(rv_tp, " + wrt + ")\n"
-    }
+    g[0].uniq = 0
+    out = out + gen_leaves(g, wt, wrt, "    ")
     out = out + g[0].body
     out = out + "    let rv_out: i32 = " + g[0].ret + "\n"
     out = out + "    rv_res.status = rv_tp[0].status\n"
@@ -1274,18 +1995,32 @@ function assemble(g: ptr<Gen>, file: string, sig: Sig, wrt: string) -> string {
     out = out + "        let rv_val: ptr<" + ty + "> = rv_tp[0].val\n"
     out = out + "        let rv_adj: ptr<" + ty + "> = rv_tp[0].adj\n"
     out = out + "        rv_res.value = rv_val[rv_out]\n"
-    if sig.wrt_kind == V_TARR {
-        out = out + "        let mut rv_q: i32 = 0\n"
-        out = out + "        while rv_q < " + ft_itoa(sig.wrt_len) + " {\n"
-        out = out + "            rv_res.grad[rv_q] = rv_adj[rv_q]\n"
-        out = out + "            rv_q = rv_q + 1\n        }\n"
-    } else {
-        out = out + "        rv_res.grad = rv_adj[0]\n"
-    }
+    g[0].uniq = 100
+    out = out + gen_grad_out(g, wt, "", "", 0, "        ")
     out = out + "    }\n"
     out = out + "    " + g[0].pre + "close(rv_tp)\n"
     out = out + "    return rv_res\n}\n"
     return out
+}
+
+# True for a positive decimal integer that fits an i32.
+function rg_is_count(s: string) -> bool {
+    let p: ptr<u8> = s as ptr<u8>
+    let n: i32 = ft_len(s)
+    if n == 0 or n > 10 {
+        return false
+    }
+    let mut v: i64 = 0
+    let mut i: i32 = 0
+    while i < n {
+        let c: i32 = p[i] as i32
+        if c < 48 or c > 57 {
+            return false
+        }
+        v = v * 10 + ((c - 48) as i64)
+        i = i + 1
+    }
+    return v > 0 and v <= 2147483647
 }
 
 function rg_die(msg: string) -> i32 {
@@ -1303,6 +2038,7 @@ export function rg_main(argc: i32, argv: ptr<ptr<u8>>) -> i32 {
     }
     let mut wrt: string = ""
     let mut tape: bool = false
+    let mut max_alloc: string = "2147483647"
     let mut i: i32 = 4
     while i < argc {
         let a: string = argv[i] as string
@@ -1313,6 +2049,9 @@ export function rg_main(argc: i32, argv: ptr<ptr<u8>>) -> i32 {
             i = i + 1
         } elif ft_starts(a, "--wrt=") {
             wrt = ft_slice(a, 6, ft_len(a))
+        } elif ft_eq(a, "--max-alloc-nodes") and i + 1 < argc {
+            max_alloc = argv[i + 1] as string
+            i = i + 1
         } else {
             ft_errln(usage)
             return 2
@@ -1323,13 +2062,17 @@ export function rg_main(argc: i32, argv: ptr<ptr<u8>>) -> i32 {
         ft_errln(usage)
         return 2
     }
+    if rg_is_count(max_alloc) == false {
+        ft_errln("grad: --max-alloc-nodes needs a positive integer below 2147483648")
+        return 2
+    }
     let path: string = argv[2] as string
     let fn_name: string = argv[3] as string
     let text: string = ft_read_file(path)
     if text as ptr<u8> == null {
         return rg_die("cannot read " + path)
     }
-    let g: ptr<Gen> = malloc(1024) as ptr<Gen>
+    let g: ptr<Gen> = malloc(2048) as ptr<Gen>
     let cap: i32 = ft_len(text) + 16
     g[0].tkind = malloc((cap as i64) * 4) as ptr<i32>
     g[0].ttext = malloc((cap as i64) * 8) as ptr<string>
@@ -1354,6 +2097,23 @@ export function rg_main(argc: i32, argv: ptr<ptr<u8>>) -> i32 {
     g[0].has_ret = 0
     g[0].ty_text = ""
     g[0].ty_len = 0
+    g[0].ty_id = -1
+    g[0].uniq = 0
+    g[0].init_dep = 0
+    g[0].max_alloc = max_alloc
+    g[0].tyk = malloc(256 * 4) as ptr<i32>
+    g[0].tyname = malloc(256 * 8) as ptr<string>
+    g[0].tyelem = malloc(256 * 4) as ptr<i32>
+    g[0].tylen = malloc(256 * 4) as ptr<i32>
+    g[0].tysize = malloc(256 * 4) as ptr<i32>
+    g[0].tywidth = malloc(256 * 8) as ptr<string>
+    g[0].tybusy = malloc(256 * 4) as ptr<i32>
+    g[0].nty = 0
+    g[0].flown = malloc(512 * 4) as ptr<i32>
+    g[0].flname = malloc(512 * 8) as ptr<string>
+    g[0].flty = malloc(512 * 4) as ptr<i32>
+    g[0].floff = malloc(512 * 4) as ptr<i32>
+    g[0].nfl = 0
     rg_lex(g, text)
     collect_externs(g)
     let at: i32 = find_function_token(g, fn_name)
