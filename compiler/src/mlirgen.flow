@@ -20868,15 +20868,22 @@ function mlg_gpu_expr(m: ptr<Mlg>, e: i32, t: ptr<i32>) -> i32 {
 
 function mlg_gpu_stmt(m: ptr<Mlg>, st: i32)
 
+# A block is a scope: the locals it declares are dropped when it ends. A
+# name left bound past its block would make a later block's assignment to a
+# new local of the same name look like an assignment to the dead one, and
+# the enclosing scf.if or scf.for would yield an SSA value defined in a
+# region that has closed.
 function mlg_gpu_stmts(m: ptr<Mlg>, b: i32) {
     if b == AST_NONE {
         return
     }
+    let saved: i32 = m[0].nloc
     let mut s: i32 = m[0].arena.nodes[b].a
     while s != AST_NONE and m[0].err == 0 {
         mlg_gpu_stmt(m, s)
         s = m[0].arena.nodes[s].next
     }
+    m[0].nloc = saved
 }
 
 # Python _assigned_locals and _collect_declared_vars_from_block of the
@@ -21044,8 +21051,11 @@ function mlg_gpu_for(m: ptr<Mlg>, st: i32) {
     mlg_gpu_v(m, iv)
     mlg_s(m, " : index to i32")
     mlg_nl(m)
+    let outer: i32 = m[0].nloc
     mlg_add_local(m, mlg_ns(m, st), mlg_ne(m, st), GT_I32, FT_NONE, ivi)
     mlg_gpu_stmts(m, body)
+    # The induction variable is the loop body's, like its locals.
+    m[0].nloc = outer
     if nc > 0 {
         mlg_line(m)
         mlg_s(m, "scf.yield ")
@@ -21106,8 +21116,8 @@ function mlg_gpu_yield(m: ptr<Mlg>, locs: ptr<i32>, n: i32) {
     mlg_nl(m)
 }
 
-# MLIRGpuGenerator.generate_statement. Locals are not scoped: a name bound
-# in a branch stays bound, as in Python's flat symbol table.
+# MLIRGpuGenerator.generate_statement. Locals are scoped by block: see
+# mlg_gpu_stmts.
 function mlg_gpu_stmt(m: ptr<Mlg>, st: i32) {
     let k: i32 = mlg_kind(m, st)
     if k == AST_LET {

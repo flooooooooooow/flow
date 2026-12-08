@@ -20,3 +20,4 @@ tests/gpu_lower/kernels/voice_topology.flow 0
 tests/gpu_lower/kernels/voice_edges.flow 0
 tests/gpu_lower/kernels/remainder.flow 0
 tests/gpu_lower/kernels/voice_invalid.flow 0
+tests/gpu_lower/kernels/block_scope.flow 0
