@@ -1,0 +1,206 @@
+# @module tools.fir_net.translate
+# @means Translate an extracted expression tree plus concrete positive
+#        arguments into a Church numeral net, normalize it, decode it and
+#        record costs. Opt-in and read-only; see tools/fir_net/net.flow for
+#        the representation.
+#
+# Translation, for argument values a_i:
+#   literal c        -> numeral c
+#   parameter i      -> a fresh numeral a_i (every read is instantiated again)
+#   x + y            -> add (T x) (T y)
+#   x * y            -> add of k copies of T(other) when one factor is a
+#                       leaf of value k. No other product is translated.
+# The source value is never computed by the translator to produce the
+# result. ft_eval is a separate plain evaluation used for the cost baseline.
+
+import "tools/fir_net/expr.flow"
+import "tools/fir_net/net.flow"
+
+extern {
+    function malloc(size: i64) -> ptr<void>
+    function free(p: ptr<void>)
+}
+
+export const FT_OK: i32 = 0
+export const FT_BUILD_CAPACITY: i32 = 1
+export const FT_STEP_LIMIT: i32 = 2
+export const FT_REDUCE_CAPACITY: i32 = 3
+export const FT_REDUCER_INVALID: i32 = 4
+export const FT_BAD_DECODE: i32 = 5
+export const FT_BAD_SHAPE: i32 = 6
+
+export const FT_MAX_ARG: i32 = 4096
+export const FT_MAX_RESULT: i32 = 2147483647
+
+export struct FtResult {
+    status: i32,
+    value: i32,
+    cost: NetCost,
+    canon_matches_chain: bool,
+    serial_agrees: bool,
+    reachable_nodes: i32,
+    direct_binops: i32,
+    direct_increments: i64,
+    direct_value: i64
+}
+
+export function ft_status_name(s: i32) -> string {
+    if s == FT_OK { return "ok" }
+    if s == FT_BUILD_CAPACITY { return "build_capacity" }
+    if s == FT_STEP_LIMIT { return "step_limit" }
+    if s == FT_REDUCE_CAPACITY { return "reduce_capacity" }
+    if s == FT_REDUCER_INVALID { return "reducer_invalid" }
+    if s == FT_BAD_DECODE { return "bad_decode" }
+    return "bad_shape"
+}
+
+function ft_term(nb: ptr<NetBuild>, e: ptr<FnExpr>, args: ptr<i32>, i: i32) -> i32 {
+    if nb.err != NB_OK { return 0 }
+    let kind: i32 = iv_get(&e.kind, i)
+    if kind == FX_CONST { return nb_numeral(nb, iv_get(&e.val, i)) }
+    if kind == FX_PARAM { return nb_numeral(nb, args[iv_get(&e.val, i)]) }
+    if kind == FX_ADD {
+        let l: i32 = ft_term(nb, e, args, iv_get(&e.a, i))
+        let r: i32 = ft_term(nb, e, args, iv_get(&e.b, i))
+        return nb_add(nb, l, r)
+    }
+    if kind == FX_MUL {
+        let mut other: i32 = iv_get(&e.a, i)
+        let mut leaf: i32 = iv_get(&e.b, i)
+        if not fx_is_leaf(e, leaf) {
+            other = iv_get(&e.b, i)
+            leaf = iv_get(&e.a, i)
+        }
+        let k: i32 = fx_leaf_value(e, leaf, args)
+        let mut acc: i32 = ft_term(nb, e, args, other)
+        let mut j: i32 = 1
+        while j < k {
+            let next: i32 = ft_term(nb, e, args, other)
+            acc = nb_add(nb, acc, next)
+            j = j + 1
+        }
+        return acc
+    }
+    nb.err = NB_BAD_SHAPE
+    return 0
+}
+
+# Plain evaluation with the work a unary counter would do (add costs the
+# right operand, mul the product). Writes the increments through `work`.
+export function ft_eval(e: ptr<FnExpr>, args: ptr<i32>, i: i32, work: ptr<i64>) -> i64 {
+    let kind: i32 = iv_get(&e.kind, i)
+    if kind == FX_CONST or kind == FX_PARAM {
+        return fx_leaf_value(e, i, args) as i64
+    }
+    let l: i64 = ft_eval(e, args, iv_get(&e.a, i), work)
+    let r: i64 = ft_eval(e, args, iv_get(&e.b, i), work)
+    if kind == FX_ADD {
+        work[0] = work[0] + r
+        return l + r
+    }
+    work[0] = work[0] + l * r
+    return l * r
+}
+
+function ft_alloc(cap: i32) -> ptr<NetBuild> {
+    let storage: ptr<InetNode> = malloc((cap as i64) * sizeof<InetNode>()) as ptr<InetNode>
+    let net: ptr<InetNet> = malloc(sizeof<InetNet>()) as ptr<InetNet>
+    net[0] = inet_new(storage, cap)
+    let nb: ptr<NetBuild> = malloc(sizeof<NetBuild>()) as ptr<NetBuild>
+    nb[0] = NetBuild { net: net, err: NB_OK }
+    return nb
+}
+
+function ft_release(nb: ptr<NetBuild>) {
+    free(nb.net.nodes as ptr<void>)
+    free(nb.net as ptr<void>)
+    free(nb as ptr<void>)
+}
+
+function ft_build(e: ptr<FnExpr>, args: ptr<i32>, cap: i32, out: ptr<i32>) -> ptr<NetBuild> {
+    let nb: ptr<NetBuild> = ft_alloc(cap)
+    let root: i32 = ft_term(nb, e, args, e.root)
+    if nb.err == NB_OK {
+        out[0] = nb_readback(nb, root)
+    }
+    return nb
+}
+
+# Build, normalize and decode. `capacity` bounds the node count and
+# `max_steps` the rewrites; either limit reports a status and no value.
+export function ft_run(e: ptr<FnExpr>, args: ptr<i32>, capacity: i32, max_steps: i32) -> FtResult {
+    let mut res: FtResult = FtResult {
+        status: FT_OK, value: -1, cost: nc_new(), canon_matches_chain: false,
+        serial_agrees: false, reachable_nodes: 0, direct_binops: e.binops,
+        direct_increments: 0, direct_value: 0
+    }
+    let mut work: i64 = 0
+    let direct: i64 = ft_eval(e, args, e.root, &work)
+    res.direct_value = direct
+    res.direct_increments = work
+
+    let out: ptr<i32> = malloc(8) as ptr<i32>
+    out[0] = -1
+    let t0: f64 = nb_now_ms()
+    let nb: ptr<NetBuild> = ft_build(e, args, capacity, out)
+    res.cost.build_ms = nb_now_ms() - t0
+    res.cost.built_nodes = nb.net.count
+    if nb.err == NB_BUILD_CAPACITY {
+        res.status = FT_BUILD_CAPACITY
+        free(out as ptr<void>)
+        ft_release(nb)
+        return res
+    }
+    if nb.err != NB_OK {
+        res.status = FT_BAD_SHAPE
+        free(out as ptr<void>)
+        ft_release(nb)
+        return res
+    }
+    let boundary: i32 = out[0]
+    free(out as ptr<void>)
+
+    let t1: f64 = nb_now_ms()
+    let st: i32 = nb_normalize(nb.net, max_steps, &res.cost)
+    res.cost.reduce_ms = nb_now_ms() - t1
+    if st == INET_LIMIT { res.status = FT_STEP_LIMIT }
+    if st == INET_CAPACITY { res.status = FT_REDUCE_CAPACITY }
+    if st == INET_INVALID { res.status = FT_REDUCER_INVALID }
+    if st != INET_DONE {
+        ft_release(nb)
+        return res
+    }
+    let v: i32 = nb_decode(nb.net, boundary)
+    if v < 1 {
+        res.status = FT_BAD_DECODE
+        ft_release(nb)
+        return res
+    }
+    res.value = v
+    res.reachable_nodes = nb_reachable(nb.net, boundary)
+
+    # Independent expected shape: a chain of v cells built directly.
+    let want: ptr<NetBuild> = ft_alloc(2 * v + 8)
+    let want_out: i32 = nb_expected_chain(want, v)
+    let canon: string = nb_canonical(nb.net, boundary)
+    res.canon_matches_chain = t_eq(canon, nb_canonical(want.net, want_out))
+    ft_release(want)
+
+    # A second reduction order (the reducer's own serial first-pair loop)
+    # must reach an isomorphic normal form.
+    let out2: ptr<i32> = malloc(8) as ptr<i32>
+    let nb2: ptr<NetBuild> = ft_build(e, args, capacity, out2)
+    let b2: i32 = out2[0]
+    free(out2 as ptr<void>)
+    if nb2.err == NB_OK {
+        let run: InetRun = inet_run(nb2.net, max_steps)
+        if run.status == INET_DONE {
+            if nb_decode(nb2.net, b2) == v {
+                res.serial_agrees = t_eq(nb_canonical(nb2.net, b2), canon)
+            }
+        }
+    }
+    ft_release(nb2)
+    ft_release(nb)
+    return res
+}

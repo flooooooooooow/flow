@@ -1,0 +1,291 @@
+# Church numeral nets and the FIR-G expression extraction for #1796
+# (tools/fir_net). Execute: ./flow test-lang tests/lang/test_fir_net.flow
+
+import "tools/fir_net/net.flow"
+import "tools/fir_net/translate.flow"
+
+extern {
+    function malloc(size: i64) -> ptr<void>
+    function free(p: ptr<void>)
+}
+
+function fresh(cap: i32) -> ptr<NetBuild> {
+    let storage: ptr<InetNode> = malloc((cap as i64) * sizeof<InetNode>()) as ptr<InetNode>
+    let net: ptr<InetNet> = malloc(sizeof<InetNet>()) as ptr<InetNet>
+    net[0] = inet_new(storage, cap)
+    let nb: ptr<NetBuild> = malloc(sizeof<NetBuild>()) as ptr<NetBuild>
+    nb[0] = NetBuild { net: net, err: 0 }
+    return nb
+}
+
+# Read back a numeral. Returns the decoded value, or a negative status.
+function read_numeral(n: i32) -> i32 {
+    let nb: ptr<NetBuild> = fresh(4000)
+    let root: i32 = nb_numeral(nb, n)
+    let out: i32 = nb_readback(nb, root)
+    if nb.err != 0 { return -100 }
+    let mut cost: NetCost = nc_new()
+    let st: i32 = nb_normalize(nb.net, 100000, &cost)
+    if st != INET_DONE { return -200 + st }
+    return nb_decode(nb.net, out)
+}
+
+function test_numeral_readback() -> i32 {
+    let mut n: i32 = 1
+    while n <= 12 {
+        if read_numeral(n) != n { return n }
+        n = n + 1
+    }
+    return 0
+}
+
+function read_sum(a: i32, b: i32) -> i32 {
+    let nb: ptr<NetBuild> = fresh(8000)
+    let ra: i32 = nb_numeral(nb, a)
+    let rb: i32 = nb_numeral(nb, b)
+    let root: i32 = nb_add(nb, ra, rb)
+    let out: i32 = nb_readback(nb, root)
+    if nb.err != 0 { return -100 }
+    let mut cost: NetCost = nc_new()
+    let st: i32 = nb_normalize(nb.net, 100000, &cost)
+    if st != INET_DONE { return -200 + st }
+    return nb_decode(nb.net, out)
+}
+
+function test_add() -> i32 {
+    let mut a: i32 = 1
+    while a <= 7 {
+        let mut b: i32 = 1
+        while b <= 7 {
+            if read_sum(a, b) != a + b { return a * 10 + b }
+            b = b + 1
+        }
+        a = a + 1
+    }
+    return 0
+}
+
+# Church zero is \f.\x.x: its body is its own variable, an internally looped
+# auxiliary. The reference reducer rejects the rewrite, so zero is outside the
+# subset and must surface as INET_INVALID, never as a value.
+function test_zero_is_refused_by_reducer() -> i32 {
+    let nb: ptr<NetBuild> = fresh(200)
+    let l1: i32 = inet_add(nb.net, INET_GAMMA)
+    let l2: i32 = inet_add(nb.net, INET_GAMMA)
+    let e: i32 = inet_add(nb.net, INET_EPSILON)
+    if not inet_connect(nb.net, l1 * 3 + 2, l2 * 3) { return 1 }
+    if not inet_connect(nb.net, l1 * 3 + 1, e * 3) { return 2 }
+    if not inet_connect(nb.net, l2 * 3 + 1, l2 * 3 + 2) { return 3 }
+    let out: i32 = nb_readback(nb, l1 * 3)
+    let mut cost: NetCost = nc_new()
+    let st: i32 = nb_normalize(nb.net, 1000, &cost)
+    if st != INET_INVALID { return 4 }
+    if nb_decode(nb.net, out) >= 0 { return 5 }
+    return 0
+}
+
+function test_decode_rejects_other_shapes() -> i32 {
+    let nb: ptr<NetBuild> = fresh(100)
+    let out: i32 = nb_expected_chain(nb, 3)
+    if nb_decode(nb.net, out) != 3 { return 1 }
+    let lone: i32 = inet_add(nb.net, INET_BOUNDARY)
+    if nb_decode(nb.net, lone) >= 0 { return 2 }
+    let g: i32 = inet_add(nb.net, INET_GAMMA)
+    let b2: i32 = inet_add(nb.net, INET_BOUNDARY)
+    if not inet_connect(nb.net, g * 3, b2 * 3) { return 3 }
+    if nb_decode(nb.net, b2) >= 0 { return 4 }
+    return 0
+}
+
+# FIR-G builders for a function `return EXPR`.
+function add_param(g: ptr<FirG>, fid: i32, bid: i32) -> i32 {
+    return fg_add_op(g, OP_PARAM, fid, bid, 0, 1, -1)
+}
+
+function load_param(g: ptr<FirG>, fid: i32, bid: i32, idx: i32) -> i32 {
+    let o: i32 = fg_add_op(g, OP_LOAD, fid, bid, 0, 1, -1)
+    fg_op_set_aux(g, o, AUX_PARAM_BASE + idx)
+    return fg_result(g, o)
+}
+
+function lit(g: ptr<FirG>, fid: i32, bid: i32, text: string) -> i32 {
+    let o: i32 = fg_add_op(g, OP_CONST, fid, bid, 0, 1, -1)
+    fg_op_set_const(g, o, text)
+    return fg_result(g, o)
+}
+
+function bin(g: ptr<FirG>, fid: i32, bid: i32, aux: i32, l: i32, r: i32) -> i32 {
+    let o: i32 = fg_add_op(g, OP_BINOP, fid, bid, 2, 1, -1)
+    fg_op_set_aux(g, o, aux)
+    fg_add_operand(g, o, l)
+    fg_add_operand(g, o, r)
+    return fg_result(g, o)
+}
+
+function ret(g: ptr<FirG>, fid: i32, bid: i32, v: i32) {
+    let r: i32 = fg_add_op(g, OP_RET, fid, bid, 0, 0, -1)
+    fg_add_operand(g, r, v)
+}
+
+# (a * b) + a + 2, the `mixed` fixture.
+function mixed_graph() -> ptr<FirG> {
+    let g: ptr<FirG> = fg_new()
+    let fid: i32 = fg_add_function(g, "mixed", false, 0)
+    let bid: i32 = fg_add_block(g, fid)
+    let _p0: i32 = add_param(g, fid, bid)
+    let _p1: i32 = add_param(g, fid, bid)
+    let a1: i32 = load_param(g, fid, bid, 0)
+    let b: i32 = load_param(g, fid, bid, 1)
+    let m: i32 = bin(g, fid, bid, AUX_MUL, a1, b)
+    let a2: i32 = load_param(g, fid, bid, 0)
+    let s: i32 = bin(g, fid, bid, AUX_ADD, m, a2)
+    let two: i32 = lit(g, fid, bid, "2")
+    let t: i32 = bin(g, fid, bid, AUX_ADD, s, two)
+    ret(g, fid, bid, t)
+    return g
+}
+
+function run_mixed(a: i32, b: i32, capacity: i32, max_steps: i32) -> FtResult {
+    let g: ptr<FirG> = mixed_graph()
+    let mut e: FnExpr = fx_extract(g, 0)
+    let args: ptr<i32> = malloc(16) as ptr<i32>
+    args[0] = a
+    args[1] = b
+    return ft_run(&e, args, capacity, max_steps)
+}
+
+function test_extract_and_run_grid() -> i32 {
+    let mut a: i32 = 1
+    while a <= 5 {
+        let mut b: i32 = 1
+        while b <= 5 {
+            let r: FtResult = run_mixed(a, b, 100000, 1000000)
+            if r.status != FT_OK { return 1 }
+            if r.value != a * b + a + 2 { return 10 + a * 10 + b }
+            if not r.canon_matches_chain { return 2 }
+            if not r.serial_agrees { return 3 }
+            if r.cost.rewrites < 1 or r.cost.rounds < 1 { return 4 }
+            b = b + 1
+        }
+        a = a + 1
+    }
+    return 0
+}
+
+function test_limits_report_no_value() -> i32 {
+    let ok: FtResult = run_mixed(3, 4, 100000, 1000000)
+    if ok.status != FT_OK { return 1 }
+    # Too few nodes to build the net.
+    let small: FtResult = run_mixed(3, 4, 20, 1000000)
+    if small.status != FT_BUILD_CAPACITY or small.value != -1 { return 2 }
+    # Enough to build, not enough for the rewrites that allocate.
+    let tight: FtResult = run_mixed(3, 4, ok.cost.built_nodes + 2, 1000000)
+    if tight.status != FT_REDUCE_CAPACITY or tight.value != -1 { return 3 }
+    # Too few rewrites.
+    let slow: FtResult = run_mixed(3, 4, 100000, 5)
+    if slow.status != FT_STEP_LIMIT or slow.value != -1 { return 4 }
+    return 0
+}
+
+function expr_reason(g: ptr<FirG>) -> string {
+    let e: FnExpr = fx_extract(g, 0)
+    return e.reason
+}
+
+function one_op_graph(aux: i32, rhs: string) -> ptr<FirG> {
+    let g: ptr<FirG> = fg_new()
+    let fid: i32 = fg_add_function(g, "f", false, 0)
+    let bid: i32 = fg_add_block(g, fid)
+    let _p: i32 = add_param(g, fid, bid)
+    let a: i32 = load_param(g, fid, bid, 0)
+    let c: i32 = lit(g, fid, bid, rhs)
+    let r: i32 = bin(g, fid, bid, aux, a, c)
+    ret(g, fid, bid, r)
+    return g
+}
+
+function test_extract_refusals() -> i32 {
+    if not t_eq(expr_reason(one_op_graph(AUX_ADD, "1")), "") { return 1 }
+    if not t_eq(expr_reason(one_op_graph(AUX_SUB, "1")), "arithmetic_op_not_add_or_mul") { return 2 }
+    if not t_eq(expr_reason(one_op_graph(AUX_DIV, "1")), "arithmetic_op_not_add_or_mul") { return 3 }
+    if not t_eq(expr_reason(one_op_graph(AUX_LT, "1")), "arithmetic_op_not_add_or_mul") { return 4 }
+    if not t_eq(expr_reason(one_op_graph(AUX_ADD, "0")), "zero_not_representable") { return 5 }
+    if not t_eq(expr_reason(one_op_graph(AUX_ADD, "0x10")), "non_integer_constant") { return 6 }
+    if not t_eq(expr_reason(one_op_graph(AUX_ADD, "1.5")), "non_integer_constant") { return 7 }
+    if not t_eq(expr_reason(one_op_graph(AUX_ADD, "99999")), "literal_too_large") { return 8 }
+    if fx_parse_literal("12") != 12 { return 9 }
+    if fx_parse_literal("") != -1 { return 10 }
+    return 0
+}
+
+function test_extract_structure_refusals() -> i32 {
+    # A value read twice is a shared intermediate, not a parameter fan-out.
+    let g: ptr<FirG> = fg_new()
+    let fid: i32 = fg_add_function(g, "f", false, 0)
+    let bid: i32 = fg_add_block(g, fid)
+    let _p: i32 = add_param(g, fid, bid)
+    let a: i32 = load_param(g, fid, bid, 0)
+    let one: i32 = lit(g, fid, bid, "1")
+    let s: i32 = bin(g, fid, bid, AUX_ADD, a, one)
+    let t: i32 = bin(g, fid, bid, AUX_ADD, s, s)
+    ret(g, fid, bid, t)
+    if not t_eq(expr_reason(g), "shared_intermediate") { return 1 }
+
+    # An unused literal is dead code.
+    let h: ptr<FirG> = fg_new()
+    let hf: i32 = fg_add_function(h, "f", false, 0)
+    let hb: i32 = fg_add_block(h, hf)
+    let _hp: i32 = add_param(h, hf, hb)
+    let x: i32 = load_param(h, hf, hb, 0)
+    let _dead: i32 = lit(h, hf, hb, "9")
+    ret(h, hf, hb, x)
+    if not t_eq(expr_reason(h), "dead_code") { return 2 }
+
+    # A memory store is local state.
+    let k: ptr<FirG> = fg_new()
+    let kf: i32 = fg_add_function(k, "f", false, 0)
+    let kb: i32 = fg_add_block(k, kf)
+    let _kp: i32 = add_param(k, kf, kb)
+    let y: i32 = load_param(k, kf, kb, 0)
+    let st: i32 = fg_add_op(k, OP_STORE, kf, kb, 0, 0, -1)
+    fg_add_operand(k, st, y)
+    ret(k, kf, kb, y)
+    if not t_eq(expr_reason(k), "local_state") { return 3 }
+
+    # A product of two computed factors needs a copy of a net with deltas.
+    let m: ptr<FirG> = fg_new()
+    let mf: i32 = fg_add_function(m, "f", false, 0)
+    let mb: i32 = fg_add_block(m, mf)
+    let _m0: i32 = add_param(m, mf, mb)
+    let _m1: i32 = add_param(m, mf, mb)
+    let p0: i32 = load_param(m, mf, mb, 0)
+    let c1: i32 = lit(m, mf, mb, "1")
+    let l: i32 = bin(m, mf, mb, AUX_ADD, p0, c1)
+    let p1: i32 = load_param(m, mf, mb, 1)
+    let c2: i32 = lit(m, mf, mb, "2")
+    let r: i32 = bin(m, mf, mb, AUX_ADD, p1, c2)
+    let prod: i32 = bin(m, mf, mb, AUX_MUL, l, r)
+    ret(m, mf, mb, prod)
+    if not t_eq(expr_reason(m), "mul_without_leaf_factor") { return 4 }
+    return 0
+}
+
+function main() -> i32 {
+    let r1: i32 = test_numeral_readback()
+    if r1 != 0 { return 10 + r1 }
+    let r2: i32 = test_add()
+    if r2 != 0 { return 100 + r2 }
+    let r3: i32 = test_zero_is_refused_by_reducer()
+    if r3 != 0 { return 200 + r3 }
+    let r4: i32 = test_decode_rejects_other_shapes()
+    if r4 != 0 { return 210 + r4 }
+    let r5: i32 = test_extract_and_run_grid()
+    if r5 != 0 { return 300 + r5 }
+    let r6: i32 = test_limits_report_no_value()
+    if r6 != 0 { return 400 + r6 }
+    let r7: i32 = test_extract_refusals()
+    if r7 != 0 { return 500 + r7 }
+    let r8: i32 = test_extract_structure_refusals()
+    if r8 != 0 { return 600 + r8 }
+    return 0
+}
