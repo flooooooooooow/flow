@@ -105,15 +105,22 @@ remain later work.
 - [x] Preserve the recursive fixed-array parameter shape in the gradient
   result.
 - [x] Require an explicit tape-node budget and status; reject partial results.
-- [ ] Implement the `--wrt` parser, structure and array analysis, and runtime
+- [x] Implement the `--wrt` parser, structure and array analysis, and runtime
   tape code generation.
-- [ ] Add an analytic scalar-loop fixture, a matrix/sample-loop fixture, a
+- [x] Add an analytic scalar-loop fixture, a matrix/sample-loop fixture, a
   nested parameter-struct fixture, and negative fixtures for unsupported
   effects, aliases, control dependencies, recursion and tape exhaustion.
-- [ ] Run exact C and MLIR executions without backend fallback. Check all
+- [x] Run exact C and MLIR executions without backend fallback. Check all
   gradient leaves against independent analytic or finite-difference values.
-- [ ] Run formatter, language, CLI, self-host and backend parity gates on the
-  exact implementation head, then obtain human CODEOWNER review.
+- [x] Run formatter, language, CLI, self-host and backend parity gates on the
+  exact implementation head. The merge queue ran them for PRs #1859, #1860
+  and #1862. The CODEOWNER review step no longer exists (#1854).
+
+**Follow-ups, not part of this issue:** pass a trainable aggregate whole to a
+helper function, type check integer helper arguments, `loop`/`break`/`continue`,
+mixed precision, GPU lowering and compiler integration. A matrix gradient is
+`array<RevRow_f, M>` until struct fields of type array of arrays work on both
+backends (#1861).
 
 The implementation of #1826 remains a separate PR. It must not be folded
 into the #1824 design or implementation changes.
