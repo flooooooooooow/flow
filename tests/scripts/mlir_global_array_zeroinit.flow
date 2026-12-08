@@ -1,0 +1,60 @@
+# A global array whose literal is shorter than the array pads with zeros and
+# the emitted MLIR does not grow with the array length (issue #1866).
+#
+# N = 786432 used to give a 102 MB .mlir that mlir-translate never finished.
+#
+# The size check emits MLIR with `flow flow-to-mlir` and bounds the file. The
+# run check builds the same program through the MLIR backend and reads the
+# elements back after writes. The run check skips when mlir-opt or
+# mlir-translate is missing.
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+function fixture(name: string) -> string {
+    return t_root() + "/tests/scripts/fixtures/mlir_global_array/" + name
+}
+
+function check_size() -> i32 {
+    let out: string = t_tmp() + "/big_prefix.mlir"
+    let c: ptr<ProcCmd> = cmd(sl_of3(t_root() + "/flow", "flow-to-mlir", "--lenient"))
+    proc_arg(c, fixture("big_prefix.flow"))
+    proc_arg(c, out)
+    cmd_cwd(c, t_root())
+    if t_run(c) != 0 {
+        outln("flow-to-mlir failed")
+        t_cat(t_err())
+        return T_FAIL
+    }
+    let size: i64 = file_size(out)
+    outln("emitted MLIR bytes: " + s_itoa(size as i32))
+    if a_true("MLIR for six global arrays stays under 200000 bytes", size < 200000 as i64) == false {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function check_run() -> i32 {
+    if t_run_argv(sl_of3("./flow", "mlir-lower", "--tools")) != 0 {
+        return t_skip("MLIR run requires mlir-opt and mlir-translate")
+    }
+    let run: ptr<ProcCmd> = cmd(sl_of3(t_root() + "/flow", "run", fixture("big_prefix.flow")))
+    proc_arg(run, "--backend=mlir")
+    cmd_cwd(run, t_root())
+    let rc: i32 = t_run(run)
+    if rc != 0 {
+        outln("MLIR run exit status " + s_itoa(rc) + " (the failing check number)")
+        t_cat(t_err())
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("mlir_global_array_zeroinit")
+    t_start()
+    t_end("emitted_mlir_size_is_bounded", check_size())
+    t_end("padded_global_arrays_read_back_on_mlir", check_run())
+    t_done()
+    return 0
+}
