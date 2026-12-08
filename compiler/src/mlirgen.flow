@@ -20344,12 +20344,21 @@ function mlg_item_dropped(m: ptr<Mlg>, item: i32) -> i32 {
     return 0
 }
 
+function mlg_want_gpu() -> i32
+
 function mlg_collect(m: ptr<Mlg>, root: i32) {
     let mut item: i32 = m[0].arena.nodes[root].a
     let mut ngpu: i32 = 0
     let gpu_fns: ptr<i32> = mlg_gpu_fns(m, &ngpu)
     while item != AST_NONE {
-        let off_cpu: i32 = mlg_check_attrs(m, gpu_fns, ngpu, item)
+        let mut off_cpu: i32 = mlg_check_attrs(m, gpu_fns, ngpu, item)
+        # Without a kernel module (FLOWC_MLIR_GPU unset) an @gpu function
+        # stays an ordinary CPU function, as in the C backend. A kernel
+        # file's main() calls it once per thread id as the CPU build, and
+        # dropping it left that call undefined at link time.
+        if off_cpu == 2 and mlg_want_gpu() == 0 {
+            off_cpu = 0
+        }
         if off_cpu != 0 {
             if m[0].ndropf < MLG_MAX_FNS {
                 m[0].dropf[m[0].ndropf] = item
@@ -20651,6 +20660,98 @@ function mlg_gpu_global_id(m: ptr<Mlg>, axis: string) -> i32 {
 }
 
 # MLIRGpuGenerator.generate_expression: the value, its type in *t.
+# A kernel condition as i1: an integer tests != 0, as the host reads it.
+function mlg_gpu_as_i1(m: ptr<Mlg>, v: i32, t: i32) -> i32 {
+    if t == GT_I1 {
+        return v
+    }
+    let z: i32 = mlg_gpu_new(m)
+    mlg_line(m)
+    mlg_gpu_v(m, z)
+    mlg_s(m, " = arith.constant 0 : ")
+    mlg_gpu_put_type(m, t)
+    mlg_nl(m)
+    let r: i32 = mlg_gpu_new(m)
+    mlg_line(m)
+    mlg_gpu_v(m, r)
+    mlg_s(m, " = arith.cmpi ne, ")
+    mlg_gpu_v(m, v)
+    mlg_s(m, ", ")
+    mlg_gpu_v(m, z)
+    mlg_s(m, " : ")
+    mlg_gpu_put_type(m, t)
+    mlg_nl(m)
+    return r
+}
+
+# `a and b`, `a or b` in a kernel, short-circuit as on the host
+# (mlg_emit_logic): b is evaluated inside an scf.if only when it decides the
+# result, so `i < n and x[i] > 0.0` never loads x[n].
+function mlg_gpu_logic(m: ptr<Mlg>, e: i32, is_or: i32, t: ptr<i32>) -> i32 {
+    let mut lt: i32 = 0
+    let lv: i32 = mlg_gpu_expr(m, m[0].arena.nodes[e].a, &lt)
+    if m[0].err != 0 {
+        return 0
+    }
+    let li: i32 = mlg_gpu_as_i1(m, lv, lt)
+    let res: i32 = mlg_gpu_new(m)
+    mlg_line(m)
+    mlg_gpu_v(m, res)
+    mlg_s(m, " = scf.if ")
+    mlg_gpu_v(m, li)
+    mlg_s(m, " -> (i1) {")
+    mlg_nl(m)
+    m[0].ind = m[0].ind + 1
+    let mut arm: i32 = 0
+    while arm < 2 {
+        # The arm that needs b: else for `or`, then for `and`.
+        let mut take_b: i32 = 0
+        if arm == 0 and is_or == 0 {
+            take_b = 1
+        }
+        if arm == 1 and is_or == 1 {
+            take_b = 1
+        }
+        let mut yv: i32 = 0
+        if take_b == 1 {
+            let mut rt: i32 = 0
+            let rv: i32 = mlg_gpu_expr(m, m[0].arena.nodes[e].b, &rt)
+            if m[0].err != 0 {
+                return 0
+            }
+            yv = mlg_gpu_as_i1(m, rv, rt)
+        } else {
+            yv = mlg_gpu_new(m)
+            mlg_line(m)
+            mlg_gpu_v(m, yv)
+            if is_or == 1 {
+                mlg_s(m, " = arith.constant true")
+            } else {
+                mlg_s(m, " = arith.constant false")
+            }
+            mlg_nl(m)
+        }
+        mlg_line(m)
+        mlg_s(m, "scf.yield ")
+        mlg_gpu_v(m, yv)
+        mlg_s(m, " : i1")
+        mlg_nl(m)
+        m[0].ind = m[0].ind - 1
+        mlg_line(m)
+        if arm == 0 {
+            mlg_s(m, "} else {")
+            mlg_nl(m)
+            m[0].ind = m[0].ind + 1
+        } else {
+            mlg_s(m, "}")
+            mlg_nl(m)
+        }
+        arm = arm + 1
+    }
+    t[0] = GT_I1
+    return res
+}
+
 function mlg_gpu_expr(m: ptr<Mlg>, e: i32, t: ptr<i32>) -> i32 {
     if m[0].err != 0 {
         return 0
@@ -20789,6 +20890,12 @@ function mlg_gpu_expr(m: ptr<Mlg>, e: i32, t: ptr<i32>) -> i32 {
     }
     if k == AST_BINOP {
         let op2: i32 = m[0].arena.nodes[e].ival
+        if op2 == TOK_AMPAMP {
+            return mlg_gpu_logic(m, e, 0, t)
+        }
+        if op2 == TOK_BARBAR {
+            return mlg_gpu_logic(m, e, 1, t)
+        }
         let mut lt: i32 = 0
         let mut rt: i32 = 0
         let lv: i32 = mlg_gpu_expr(m, m[0].arena.nodes[e].a, &lt)

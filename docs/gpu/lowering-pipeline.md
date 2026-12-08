@@ -355,8 +355,10 @@ is wrong in its source is wrong on both sides and passes.
   loops, loads, stores and `gpu_barrier()`. Integer `%` is the host's
   truncating remainder (the sign follows the dividend), lowered to
   `arith.remsi` on signed scalars (#1770); float and unsigned `%` are
-  refused by name. It has no casts, no `and` or `or`, no math
-  functions such as `sqrt`, and no workgroup memory. A local assigned
+  refused by name. `and` and `or` short-circuit as on the host: the
+  right side is evaluated inside an `scf.if` only when it decides the
+  result, so `i < n and x[i] > 0.0` never loads `x[n]`. It has no casts,
+  no math functions such as `sqrt`, and no workgroup memory. A local assigned
   inside an `if` is not merged after it. The test kernels stay inside this
   subset: the Lennard-Jones kernel needs no `sqrt`, and splits its pair
   loop at `i` to skip the self pair without a branch.
