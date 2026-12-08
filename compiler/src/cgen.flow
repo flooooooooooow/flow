@@ -14542,6 +14542,28 @@ function flowc_cgen_emit_type_subst(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
 }
 
 # Emit a specialized struct: Name_type1_type2 { fields with substitution }
+# The element type under every array<..., N> layer of a field type. An
+# array of arrays is one contiguous C object, so a field keeps all its
+# dimensions after the name and the C element type is the innermost one.
+function flowc_cgen_array_elem_innermost(arena: AstArena, src: ptr<u8>, t: i32) -> i32 {
+    let mut e: i32 = t
+    while e != AST_NONE and arena.nodes[e].kind == AST_TYPE and arena.nodes[e].a != AST_NONE and arena.nodes[e].ival > 0 and flowc_cgen_ty_is_array(arena, src, e) == 1 {
+        e = arena.nodes[e].a
+    }
+    return e
+}
+
+# `[N][M]...` for each array layer of field type t, outermost first.
+function flowc_cgen_put_array_dims(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, t: i32) {
+    let mut e: i32 = t
+    while e != AST_NONE and arena.nodes[e].kind == AST_TYPE and arena.nodes[e].a != AST_NONE and arena.nodes[e].ival > 0 and flowc_cgen_ty_is_array(arena, src, e) == 1 {
+        flowc_cgen_putc(w, 91)
+        flowc_cgen_put_i32(w, arena.nodes[e].ival)
+        flowc_cgen_putc(w, 93)
+        e = arena.nodes[e].a
+    }
+}
+
 function flowc_cgen_emit_struct_mono(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32, tp_starts: ptr<i32>, tp_ends: ptr<i32>, tp_concrete: ptr<i32>, ntp: i32) {
     flowc_cgen_puts(w, "typedef struct ")
     flowc_cgen_put_span(w, src, arena.nodes[id].name_start, arena.nodes[id].name_end)
@@ -14564,7 +14586,7 @@ function flowc_cgen_emit_struct_mono(w: ptr<CgenBuf>, arena: AstArena, src: ptr<
             if arena.nodes[fty].a != AST_NONE and arena.nodes[fty].ival > 0 {
                 if flowc_cgen_ty_is_array(arena, src, fty) == 1 {
                     arr_n = arena.nodes[fty].ival
-                    arr_inner = arena.nodes[fty].a
+                    arr_inner = flowc_cgen_array_elem_innermost(arena, src, fty)
                 }
             }
         }
@@ -14576,9 +14598,7 @@ function flowc_cgen_emit_struct_mono(w: ptr<CgenBuf>, arena: AstArena, src: ptr<
         flowc_cgen_putc(w, 32)
         flowc_cgen_put_span(w, src, arena.nodes[field].name_start, arena.nodes[field].name_end)
         if arr_n > 0 {
-            flowc_cgen_putc(w, 91)
-            flowc_cgen_put_i32(w, arr_n)
-            flowc_cgen_putc(w, 93)
+            flowc_cgen_put_array_dims(w, arena, src, fty)
         }
         flowc_cgen_puts(w, ";\n")
         field = arena.nodes[field].next
@@ -14637,7 +14657,7 @@ function flowc_cgen_emit_struct(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, 
             if arena.nodes[fty].a != AST_NONE and arena.nodes[fty].ival > 0 {
                 if flowc_cgen_ty_is_array(arena, src, fty) == 1 {
                     arr_n = arena.nodes[fty].ival
-                    arr_inner = arena.nodes[fty].a
+                    arr_inner = flowc_cgen_array_elem_innermost(arena, src, fty)
                 }
             }
         }
@@ -14696,9 +14716,7 @@ function flowc_cgen_emit_struct(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, 
         flowc_cgen_putc(w, 32)
         flowc_cgen_put_span(w, src, arena.nodes[field].name_start, arena.nodes[field].name_end)
         if arr_n > 0 {
-            flowc_cgen_putc(w, 91)
-            flowc_cgen_put_i32(w, arr_n)
-            flowc_cgen_putc(w, 93)
+            flowc_cgen_put_array_dims(w, arena, src, fty)
         }
         flowc_cgen_puts(w, ";\n")
         field = arena.nodes[field].next
