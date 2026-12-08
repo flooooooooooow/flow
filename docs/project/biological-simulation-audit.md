@@ -13,27 +13,36 @@ inference assets. The remaining 80 programs draw a frame.
   inference requires model and input assets.
 - RNG-backed graphical examples produced byte-identical first frames on two
   recorder runs with their in-source seeds.
-- The full MLIR parity corpus passed with 2,836 programs. A focused
-  C-versus-MLIR run covered all 81 entrypoints: MLIR built 76, the C backend
-  built one, and both backends produced the same result for that one program.
-  Five programs failed to build with either backend. This run does not establish
-  C-versus-MLIR runtime parity for the 75 MLIR-only programs.
-- Re-measured on main at b6a8a952c with
-  `./flow tool compiler/scripts/mlir_vs_c.flow --only 'examples/(evoleco|morphogenesis|neuro)/' --jobs 4`:
-  the C backend builds all 81, MLIR builds 76 of 81, and 72 of 81 run with the
-  same exit code and stdout. The five that MLIR does not build are
+- Current measurement, on main at 489a55044 (Apple M4 Max, 14 cores, 36 GiB,
+  macOS; load average 8 to 11 during the runs), with
+  `./flow tool compiler/scripts/mlir_vs_c.flow --only 'examples/(evoleco|morphogenesis|neuro)/' --jobs 4`
+  (build limit 300 s, run limit 10 s):
+
+  | Measure | Count of 81 |
+  |---|---|
+  | Built with the C backend | 81 |
+  | Built with MLIR | 81 |
+  | Same exit code and stdout | 81 (second run), 80 (first run) |
+  | Differing stdout or exit code | 0 |
+  | Timeout | 0 (second run), 1 (first run) |
+
+  Nothing was nondeterministic. The first run reported one `run-timeout` (the
+  MLIR program passed the 10 s run limit while the host was at load average 11)
+  and the repeat on the same tree reported none, so the timeout is host load
+  and not a defect. The per-program table of the first run was not saved, so
+  the program is not named.
+- Earlier measurements are superseded. The first run of this audit built 76 of
+  81 with MLIR and matched C on 72. The five that did not build were
   `hamilton_rule`, `metapopulation`, `rock_paper_scissors`, `sir_spatial` and
-  `spatial_pd` (status `mlir-slow`: the MLIR build exceeds the 300 s limit).
-  After the #1866 fix these five build with MLIR and run the same as the C
-  backend (see the section below).
-  Four further entries were not `same` and are outside the five: `breeders_equation`
-  (stdout differs at line 5), `bone_remodelling` (line 23), `reservoir`
-  (line 17) and `flocking_patterns` (MLIR build timeout).
+  `spatial_pd` (status `mlir-slow`, the build passed 300 s). The #1866 and #1868
+  emitter fixes removed that (see below). Four further entries were not
+  `same`: `breeders_equation` (stdout differs at line 5), `bone_remodelling`
+  (line 23), `reservoir` (line 17) and `flocking_patterns` (build timeout).
   The first three are resolved (#1871). `breeders_equation` differed because
   the C backend evaluated `selected[(rng_next() % n) as i32]` with three calls
   of `rng_next()`; a call in a checked index is now evaluated once. The other
   two differed in the last digits of residuals near 1e-14 and now print the
-  word `roundoff` below their gate.
+  word `roundoff` below their gate. `flocking_patterns` is host load (#1872).
 
 ## flocking_patterns MLIR build time (#1872)
 
@@ -72,7 +81,8 @@ included: about 117 bytes per element, a 102 MB `.mlir` for 786432 elements,
 and an `mlir-translate` run that did not finish. Issue #1866 is fixed in
 `compiler/src/mlirgen.flow`: only the elements the literal lists get an
 `insertvalue`, and the `llvm.mlir.zero` base value holds the padding. The same
-program now emits 2.5 KB of MLIR in under 2 s for either array length. The
+program now emits 2.5 KB of MLIR in under 2 s for either array length. PR #1868
+removed the same per-element cost for zero-padded global array elements. The
 regression test is `tests/scripts/mlir_global_array_zeroinit.flow`.
 
 Re-measured after the fix with
@@ -183,6 +193,11 @@ builds with the C backend, and all five pass.
 | `wta_circuit.flow` | `flow WtaUnit` | `WtaUnit_step`; rate-unit equation |
 
 ## Remaining measurements
+
+C-versus-MLIR runtime parity is now measured for all 81 entrypoints (see the
+verification record). Remaining open work under #1783 is the per-domain
+migration slices, allocation and timing measurements, and the standalone
+repositories.
 
 The gate proves compilation, numerical assertions, headless rendering, and
 repeatability for seeded examples. The first memory profile exposed 20,801
