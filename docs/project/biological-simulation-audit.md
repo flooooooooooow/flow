@@ -24,42 +24,35 @@ inference assets. The remaining 80 programs draw a frame.
   same exit code and stdout. The five that MLIR does not build are
   `hamilton_rule`, `metapopulation`, `rock_paper_scissors`, `sir_spatial` and
   `spatial_pd` (status `mlir-slow`: the MLIR build exceeds the 300 s limit).
+  After the #1866 fix these five build with MLIR and run the same as the C
+  backend (see the section below).
   Four further entries are not `same` and are outside the five: `breeders_equation`
   (stdout differs at line 5), `bone_remodelling` (line 23), `reservoir`
   (line 17) and `flocking_patterns` (MLIR build timeout).
 
-## Open compiler gap: large global array initialiser in the MLIR backend
+## Fixed compiler gap: large global array initialiser in the MLIR backend
 
 The five programs above each declare a global framebuffer
 `let mut fb: array<u8, 786432> = [0, 0, 0, 0]` (512 x 512 x 3). They are the
 only entrypoints in the corpus that do so. Seven others hold the framebuffer
 as `ptr<u8>` and `calloc` it in `main`, and `wright_fisher` keeps a local
-array. The source is valid and the C backend builds it. The cause is in the
-MLIR backend, so the examples are left unchanged.
+array. The source is valid and the C backend always built it.
 
-Minimal reproduction, a complete program:
+The MLIR emitter used to write one `llvm.insertvalue` per array element, padding
+included: about 117 bytes per element, a 102 MB `.mlir` for 786432 elements,
+and an `mlir-translate` run that did not finish. Issue #1866 is fixed in
+`compiler/src/mlirgen.flow`: only the elements the literal lists get an
+`insertvalue`, and the `llvm.mlir.zero` base value holds the padding. The same
+program now emits 2.5 KB of MLIR in under 2 s for either array length. The
+regression test is `tests/scripts/mlir_global_array_zeroinit.flow`.
 
-```flow
-let mut fb: array<u8, 786432> = [0, 0, 0, 0]
+Re-measured after the fix with
+`./flow tool compiler/scripts/mlir_vs_c.flow --only 'examples/evoleco/(hamilton_rule|metapopulation|rock_paper_scissors|sir_spatial|spatial_pd)'`:
+all five build with MLIR and run with the same exit code and stdout as the C
+backend.
 
-function main() -> i32 {
-    fb[5] = 7
-    return fb[5] as i32
-}
-```
-
-`./flow compile --backend=mlir big.flow` writes `big.mlir` of 102 MB (about
-117 bytes per element: the zero-filled initialiser is emitted element by
-element), lowers it to a 62 MB `big.lowered.mlir`, and `mlir-translate
---mlir-to-llvmir` does not finish within 100 s. The same program with
-`array<u8, 4096>` produces a 478 KB `small.mlir` and builds in 2 s. Both
-sizes were measured on this machine. The expected output is a zero-initialised
-global emitted as a `zeroinitializer` aggregate whose size does not grow with
-the element count. The compiler issue is #1866. Once it is
-fixed, the five programs need no source change.
-
-The corpus gate `tests/scripts/biology_corpus.flow` is unaffected: it runs
-the recorder, which builds with the C backend, and all five pass.
+The corpus gate `tests/scripts/biology_corpus.flow` runs the recorder, which
+builds with the C backend, and all five pass.
 - `multicompartment.flow` originally failed C compilation because a fixed
   global array was passed directly to a span parameter. PR #1797 changes the
   call sites to pass explicit slices.
