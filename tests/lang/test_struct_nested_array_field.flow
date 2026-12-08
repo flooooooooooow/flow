@@ -1,0 +1,64 @@
+# A struct field of type array<array<T, N>, M> (#1861). The C backend gave
+# the field the element type `double*`, and the MLIR backend refused it. The
+# field is one contiguous M x N block, read and written as m.a[i][j], and it
+# is copied with the struct.
+
+struct Mat {
+    a: array<array<f64, 3>, 2>
+    n: i32
+}
+
+struct Grid {
+    cells: [[i32; 2]; 3]
+}
+
+function scaled(m: Mat, k: f64) -> Mat {
+    let mut r: Mat = m
+    let mut i: i32 = 0
+    while i < 2 {
+        let mut j: i32 = 0
+        while j < 3 {
+            r.a[i][j] = m.a[i][j] * k
+            j = j + 1
+        }
+        i = i + 1
+    }
+    return r
+}
+
+function main() -> i32 {
+    let mut m: Mat = Mat { a: [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]], n: 7 }
+    if m.a[0][0] != 1.0 { return 1 }
+    if m.a[0][2] != 3.0 { return 2 }
+    if m.a[1][0] != 4.0 { return 3 }
+    if m.a[1][2] != 6.0 { return 4 }
+    if m.n != 7 { return 5 }
+
+    m.a[1][2] = 9.0
+    if m.a[1][2] != 9.0 { return 6 }
+    if m.a[1][1] != 5.0 { return 7 }
+    if m.a[0][2] != 3.0 { return 8 }
+
+    let s: Mat = scaled(m, 2.0)
+    if s.a[1][2] != 18.0 { return 9 }
+    if s.a[0][1] != 4.0 { return 10 }
+    if s.n != 7 { return 11 }
+    if m.a[1][2] != 9.0 { return 12 }
+
+    let mut g: Grid = Grid { cells: [[1, 2], [3, 4], [5, 6]] }
+    let mut sum: i32 = 0
+    let mut r: i32 = 0
+    while r < 3 {
+        let mut c: i32 = 0
+        while c < 2 {
+            sum = sum + g.cells[r][c]
+            c = c + 1
+        }
+        r = r + 1
+    }
+    if sum != 21 { return 13 }
+    g.cells[2][0] = 50
+    if g.cells[2][0] != 50 { return 14 }
+    if g.cells[1][1] != 4 { return 15 }
+    return 0
+}
