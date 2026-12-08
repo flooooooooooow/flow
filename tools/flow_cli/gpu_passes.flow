@@ -279,10 +279,20 @@ export function gp_prepare(host_mlir: string, kmod_out: string) -> i32 {
     }
     let mut kk: string = k
     # Test hook: break the kernel on purpose so a parity check can be seen
-    # to fail. addf-subf turns the first arith.addf into arith.subf.
+    # to fail. addf-subf turns the first addition into a subtraction: the
+    # first arith.addf, or the first math.fma when that comes earlier (a
+    # contracted a * b + c has no arith.addf), which becomes
+    # `arith.subf %a, %b`.
     if s_eq(env("FLOW_GPU_LOWER_MUTATE"), "addf-subf") {
         let i: i32 = s_find(kk, "arith.addf", 0)
-        if i >= 0 {
+        let f: i32 = s_find(kk, "math.fma ", 0)
+        if f >= 0 and (i < 0 or f < i) {
+            let c1: i32 = s_find(kk, ", ", f + 9)
+            let c2: i32 = s_find(kk, ", ", c1 + 2)
+            let ty: i32 = s_find(kk, " : ", c2)
+            kk = s_slice(kk, 0, f) + "arith.subf " + s_slice(kk, f + 9, c2) + s_from(kk, ty)
+            errln("gpu-lower: FLOW_GPU_LOWER_MUTATE=addf-subf: the first math.fma is now arith.subf of its factors")
+        } elif i >= 0 {
             kk = s_slice(kk, 0, i) + "arith.subf" + s_from(kk, i + 10)
             errln("gpu-lower: FLOW_GPU_LOWER_MUTATE=addf-subf: the first arith.addf is now arith.subf")
         }
