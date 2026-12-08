@@ -79,6 +79,63 @@ read-only and opt-in, adds no syntax, does not touch `compiler/src` and keeps
 closes. Details and measured costs are in
 [fir-g-net-translation-2026.md](../research/fir-g-net-translation-2026.md).
 
+### 2026-12-08: Categorical KL from raw logits (#1806)
+
+**Context:** Issue #1806 asks for stable categorical KL with shifted logits,
+compensated reductions and analytic gradients, and asks that raw logits,
+normalised probabilities and elementwise log-target KL stay distinct. The next
+slice adds f64 functions to `lib/stdlib/stable_kl.flow`.
+
+**Decision:** The three inputs are three different functions of different
+inputs. This slice implements the first only.
+
+1. Raw logits. `stable_kl_logits(p, q)` takes unnormalised logits and defines
+   P = softmax(p) and Q = softmax(q). The result is
+   KL(P || Q) = sum_i P_i (log P_i - log Q_i). Adding one constant to every
+   entry of p, or of q, changes nothing.
+2. Normalised probabilities are left for a later function. A probability
+   vector is a different input from a logit vector, and taking the log of a
+   probability first loses the stability this API exists for.
+3. Elementwise log-target KL, P_i (log P_i - log Q_i) per entry with no
+   normalisation, is also left out. Normalised KL is a different quantity and
+   the two must not share a name.
+
+Choices made for the logits functions:
+
+- Element type f64, one shared length. Inputs are `span<f64>`. Unequal lengths
+  are invalid and nothing is truncated. Empty input is invalid, because no
+  distribution has zero outcomes. Length 1 is valid and gives 0.
+- Invalid input returns `valid=false` with value 0, following the scalar
+  functions. Invalid means NaN, +infinity, an unequal or zero length, or a
+  vector whose entries are all -infinity (no distribution). Huge finite
+  logits are valid.
+- A logit of -infinity is allowed and gives probability exactly 0.
+  P_i = 0 contributes 0 to the sum, whatever Q_i is (0 log 0 = 0). A logit
+  of -infinity in q with P_i > 0 makes the divergence infinite. That returns
+  `valid=true, infinite=true, value=0`, as `stable_kl_poisson_boundary` does.
+  A logit of -infinity in both contributes nothing.
+- Reductions use max-shifted exponentials and Neumaier compensated sums.
+  The result is never clamped. A tiny negative value from rounding would be
+  reported as is.
+- Value path. Let a = p - max(p), b = q - max(q), w = a - b. When every
+  P_i > 0 and |w_i| <= 1/2, the value is sum_i P_i k(w_i) minus
+  (m - log1p(m)) with m = sum_i P_i expm1(-w_i) and k(w) = expm1(-w) + w, all
+  from series, so it keeps relative accuracy as P approaches Q. Otherwise the
+  value is sum_i P_i w_i + log(S_q / S_p) with S the shifted exponential sums.
+  Identical inputs give exactly 0.
+- Gradients are analytic and written to caller-supplied `span<mut f64>`
+  outputs of the same length. With respect to q: softmax(q) - softmax(p).
+  With respect to p: P_i (w_i - E_P[w]), which is 0 where P_i = 0. When the
+  result is invalid or infinite the outputs are filled with 0. An output span
+  of the wrong length makes the call invalid and writes nothing.
+- Accuracy: absolute error of order eps times the largest |w| in general, and
+  relative accuracy near identity. No correct-rounding claim is made.
+- f32 is out of this slice. The scalar functions take f32 inputs and widen
+  them. A logits function over f32 spans can widen each entry the same way if
+  a caller needs it.
+
+**Status:** Decided under delegation. Open for maintainer review.
+
 ### 2026-12-05: Zero-rate Poisson KL contract (#1806)
 
 **Context:** `stable_kl_poisson` in `lib/stdlib/stable_kl.flow` returns

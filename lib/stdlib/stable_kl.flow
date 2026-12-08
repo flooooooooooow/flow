@@ -7,6 +7,7 @@
 extern {
     function log(x: f64) -> f64
     function log1p(x: f64) -> f64
+    function exp(x: f64) -> f64
 }
 
 export struct StableKLScalar {
@@ -144,4 +145,220 @@ export function stable_kl_poisson_boundary(rate_p: f32, rate_q: f32) -> StableKL
         return StableKLPoissonBoundary { valid: true, infinite: false, dp_diverges: true, value: q, dp: 0.0, dq: 1.0 }
     }
     return StableKLPoissonBoundary { valid: true, infinite: false, dp_diverges: false, value: 0.0, dp: 0.0, dq: 0.0 }
+}
+
+# Categorical KL from raw logits, f64. See docs/project/Questions.md,
+# "Categorical KL from raw logits". P = softmax(p), Q = softmax(q), and the
+# result is KL(P || Q). A logit of -infinity is probability 0. Invalid input
+# (NaN, +infinity, unequal or zero length, all -infinity) gives valid=false.
+# A finite P_i with q_i = -infinity gives valid=true, infinite=true, value=0.
+export struct StableKLCategorical {
+    valid: bool,
+    infinite: bool,
+    value: f64
+}
+
+struct SklCatStats {
+    valid: bool,
+    infinite: bool,
+    value: f64,
+    mp: f64,
+    mq: f64,
+    sp: f64
+}
+
+struct SklMax {
+    ok: bool,
+    m: f64
+}
+
+function skl_neg_inf(x: f64) -> bool {
+    return x < -1.7976931348623157e308
+}
+
+# Neumaier correction for the sum s + x that rounded to t.
+function skl_comp(s: f64, x: f64, t: f64) -> f64 {
+    let abs_s: f64 = if s < 0.0 { -s } else { s }
+    let ax: f64 = if x < 0.0 { -x } else { x }
+    if abs_s >= ax {
+        return (s - t) + x
+    }
+    return (x - t) + s
+}
+
+# Largest entry. ok=false on NaN, +infinity, or when every entry is -infinity.
+function skl_logit_max(x: span<f64>) -> SklMax {
+    let mut m: f64 = x[0]
+    for i in 0 to x.len {
+        let v: f64 = x[i]
+        if v != v || v > 1.7976931348623157e308 {
+            return SklMax { ok: false, m: 0.0 }
+        }
+        if v > m {
+            m = v
+        }
+    }
+    if skl_neg_inf(m) {
+        return SklMax { ok: false, m: 0.0 }
+    }
+    return SklMax { ok: true, m: m }
+}
+
+# sum_{n>=1} (-w)^n/n!, |w| <= 1/2.
+function skl_expm1_neg(w: f64) -> f64 {
+    let mut term: f64 = 1.0
+    let mut sum: f64 = 0.0
+    for n in 1 to 25 {
+        term = term * (-w) / (n as f64)
+        sum = sum + term
+    }
+    return sum
+}
+
+# sum_{n>=2} (-w)^n/n! = expm1(-w) + w, |w| <= 1/2.
+function skl_expm1_neg_rest(w: f64) -> f64 {
+    let mut term: f64 = -w
+    let mut sum: f64 = 0.0
+    for n in 2 to 25 {
+        term = term * (-w) / (n as f64)
+        sum = sum + term
+    }
+    return sum
+}
+
+function skl_cat_stats(p: span<f64>, q: span<f64>) -> SklCatStats {
+    let bad: SklCatStats = SklCatStats { valid: false, infinite: false, value: 0.0, mp: 0.0, mq: 0.0, sp: 1.0 }
+    if p.len != q.len || p.len == 0 {
+        return bad
+    }
+    let xp: SklMax = skl_logit_max(p)
+    let xq: SklMax = skl_logit_max(q)
+    if !xp.ok || !xq.ok {
+        return bad
+    }
+    let mp: f64 = xp.m
+    let mq: f64 = xq.m
+    let mut sp: f64 = 0.0
+    let mut cp: f64 = 0.0
+    let mut sq: f64 = 0.0
+    let mut cq: f64 = 0.0
+    for i in 0 to p.len {
+        let ea: f64 = exp(p[i] - mp)
+        let eb: f64 = exp(q[i] - mq)
+        let tp: f64 = sp + ea
+        cp = cp + skl_comp(sp, ea, tp)
+        sp = tp
+        let tq: f64 = sq + eb
+        cq = cq + skl_comp(sq, eb, tq)
+        sq = tq
+    }
+    sp = sp + cp
+    sq = sq + cq
+    # Pass two: expectation of w = a - b over the support of P.
+    let mut sw: f64 = 0.0
+    let mut cw: f64 = 0.0
+    let mut near: bool = true
+    for i in 0 to p.len {
+        let a: f64 = p[i] - mp
+        let ea: f64 = exp(a)
+        if ea > 0.0 {
+            let b: f64 = q[i] - mq
+            if skl_neg_inf(q[i]) || skl_neg_inf(b) {
+                return SklCatStats { valid: true, infinite: true, value: 0.0, mp: mp, mq: mq, sp: sp }
+            }
+            let w: f64 = a - b
+            if w > 0.5 || w < -0.5 {
+                near = false
+            }
+            let term: f64 = ea * w
+            let t: f64 = sw + term
+            cw = cw + skl_comp(sw, term, t)
+            sw = t
+        } else {
+            near = false
+        }
+    }
+    let ew: f64 = (sw + cw) / sp
+    if !near {
+        return SklCatStats { valid: true, infinite: false, value: ew + log(sq / sp), mp: mp, mq: mq, sp: sp }
+    }
+    # Near identity: every P_i > 0 and |w_i| <= 1/2. Series keep relative accuracy.
+    let mut sk: f64 = 0.0
+    let mut ck: f64 = 0.0
+    let mut sm: f64 = 0.0
+    let mut cm: f64 = 0.0
+    for i in 0 to p.len {
+        let a: f64 = p[i] - mp
+        let w: f64 = a - (q[i] - mq)
+        let pi: f64 = exp(a) / sp
+        let k: f64 = pi * skl_expm1_neg_rest(w)
+        let h: f64 = pi * skl_expm1_neg(w)
+        let tk: f64 = sk + k
+        ck = ck + skl_comp(sk, k, tk)
+        sk = tk
+        let tm: f64 = sm + h
+        cm = cm + skl_comp(sm, h, tm)
+        sm = tm
+    }
+    let m: f64 = sm + cm
+    return SklCatStats { valid: true, infinite: false, value: (sk + ck) - skl_log_residual(m, 1.0 + m), mp: mp, mq: mq, sp: sp }
+}
+
+# KL(softmax(p) || softmax(q)) for raw logits.
+export function stable_kl_logits(p: span<f64>, q: span<f64>) -> StableKLCategorical {
+    let s: SklCatStats = skl_cat_stats(p, q)
+    return StableKLCategorical { valid: s.valid, infinite: s.infinite, value: s.value }
+}
+
+# KL(softmax(p) || softmax(q)) with analytic gradients in grad_p and grad_q.
+# grad_q = softmax(q) - softmax(p). grad_p[i] = P_i (w_i - E_P[w]) with
+# w = log P - log Q. Outputs have the length of p. They are zeroed when the
+# result is invalid or infinite, and untouched when their length is wrong.
+export function stable_kl_logits_grad(p: span<f64>, q: span<f64>, grad_p: span<mut f64>, grad_q: span<mut f64>) -> StableKLCategorical {
+    let s: SklCatStats = skl_cat_stats(p, q)
+    if grad_p.len != p.len || grad_q.len != p.len {
+        return StableKLCategorical { valid: false, infinite: false, value: 0.0 }
+    }
+    if !s.valid || s.infinite {
+        for i in 0 to p.len {
+            grad_p[i] = 0.0
+            grad_q[i] = 0.0
+        }
+        return StableKLCategorical { valid: s.valid, infinite: s.infinite, value: 0.0 }
+    }
+    let mut sq: f64 = 0.0
+    let mut cq: f64 = 0.0
+    for i in 0 to p.len {
+        let eb: f64 = exp(q[i] - s.mq)
+        let t: f64 = sq + eb
+        cq = cq + skl_comp(sq, eb, t)
+        sq = t
+    }
+    sq = sq + cq
+    let mut sw: f64 = 0.0
+    let mut cw: f64 = 0.0
+    for i in 0 to p.len {
+        let a: f64 = p[i] - s.mp
+        let ea: f64 = exp(a)
+        let pi: f64 = ea / s.sp
+        let qi: f64 = exp(q[i] - s.mq) / sq
+        grad_q[i] = qi - pi
+        if ea > 0.0 {
+            let term: f64 = pi * (a - (q[i] - s.mq))
+            let t: f64 = sw + term
+            cw = cw + skl_comp(sw, term, t)
+            sw = t
+        }
+    }
+    let ew: f64 = sw + cw
+    for i in 0 to p.len {
+        let a: f64 = p[i] - s.mp
+        let ea: f64 = exp(a)
+        if ea > 0.0 {
+            grad_p[i] = (ea / s.sp) * ((a - (q[i] - s.mq)) - ew)
+        } else {
+            grad_p[i] = 0.0
+        }
+    }
+    return StableKLCategorical { valid: true, infinite: false, value: s.value }
 }

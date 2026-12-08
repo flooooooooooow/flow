@@ -1,0 +1,230 @@
+# Categorical KL from raw logits (f64). References are mpmath values at 60
+# digits for the exact binary inputs. Returned numbers identify the failed check.
+import "stdlib/stable_kl.flow"
+
+extern {
+    function exp(x: f64) -> f64
+    function log(x: f64) -> f64
+}
+
+function ckl_inf() -> f64 {
+    let zero: f64 = 0.0
+    return 1.0 / zero
+}
+
+function ckl_nan() -> f64 {
+    let inf: f64 = ckl_inf()
+    return inf - inf
+}
+
+function ckl_rel(actual: f64, expected: f64, tol: f64) -> bool {
+    let e: f64 = actual - expected
+    let d: f64 = if e < 0.0 { -e } else { e }
+    let s: f64 = if expected < 0.0 { -expected } else { expected }
+    return d <= tol * s
+}
+
+function ckl_abs_close(actual: f64, expected: f64, tol: f64) -> bool {
+    let e: f64 = actual - expected
+    return e >= -tol && e <= tol
+}
+
+# Same formula as the library, with a plain left to right sum.
+function ckl_naive_uniform_q(p: span<f64>) -> f64 {
+    let mut sp: f64 = 0.0
+    for i in 0 to p.len {
+        sp = sp + exp(p[i])
+    }
+    let sq: f64 = p.len as f64
+    let mut sw: f64 = 0.0
+    for i in 0 to p.len {
+        sw = sw + exp(p[i]) * p[i]
+    }
+    return sw / sp + log(sq / sp)
+}
+
+function ckl_sum_abs(x: span<f64>) -> f64 {
+    let mut s: f64 = 0.0
+    for i in 0 to x.len {
+        s = s + (if x[i] < 0.0 { -x[i] } else { x[i] })
+    }
+    return s
+}
+
+function main() -> i32 {
+    let inf: f64 = ckl_inf()
+    let nan: f64 = ckl_nan()
+
+    # Hand and mpmath references.
+    let p1: array<f64, 6> = [0.25, -1.5, 2.0, 0.75, -0.5, 1.25]
+    let q1: array<f64, 6> = [1.0, 0.5, -0.25, 0.0, 1.5, -2.0]
+    let r1: StableKLCategorical = stable_kl_logits(p1, q1)
+    if !r1.valid || r1.infinite || !ckl_rel(r1.value, 1.443280490321808593172876, 1.0e-15) { return 1 }
+    let mut gp1: array<f64, 6> = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let mut gq1: array<f64, 6> = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let g1: StableKLCategorical = stable_kl_logits_grad(p1, q1, gp1, gq1)
+    if !g1.valid || g1.value != r1.value { return 2 }
+    if !ckl_rel(gq1[0], 0.16758399863149280773, 1.0e-14) { return 3 }
+    if !ckl_rel(gq1[2], -0.41665461460635717916, 1.0e-14) { return 4 }
+    if !ckl_rel(gq1[5], -0.21841993543667425058, 1.0e-14) { return 5 }
+    let mut gsum: f64 = 0.0
+    let mut psum: f64 = 0.0
+    for i in 0 to 6 {
+        gsum = gsum + gq1[i]
+        psum = psum + gp1[i]
+    }
+    if !ckl_abs_close(gsum, 0.0, 1.0e-15) || !ckl_abs_close(psum, 0.0, 1.0e-15) { return 7 }
+
+    # Logit ranges that overflow a naive softmax (exp(1000) is infinite).
+    let p2: array<f64, 3> = [1000.0, 0.0, -1000.0]
+    let q2: array<f64, 3> = [-1000.0, 0.0, 1000.0]
+    let r2: StableKLCategorical = stable_kl_logits(p2, q2)
+    if !r2.valid || r2.infinite || !ckl_rel(r2.value, 2000.0, 1.0e-15) { return 8 }
+    let mut gp2: array<f64, 3> = [0.0, 0.0, 0.0]
+    let mut gq2: array<f64, 3> = [0.0, 0.0, 0.0]
+    let g2: StableKLCategorical = stable_kl_logits_grad(p2, q2, gp2, gq2)
+    if !g2.valid || gq2[0] != -1.0 || gq2[1] != 0.0 || gq2[2] != 1.0 { return 9 }
+    if gp2[0] != gp2[0] || gp2[2] != gp2[2] { return 10 }
+
+    # -infinity logits: P_i = 0 contributes nothing.
+    let p3: array<f64, 4> = [0.5, -inf, 1.5, -2.0]
+    let q3: array<f64, 4> = [1.0, 0.0, -0.5, 0.25]
+    let r3: StableKLCategorical = stable_kl_logits(p3, q3)
+    if !r3.valid || r3.infinite || !ckl_rel(r3.value, 1.139617992236497796828511, 1.0e-15) { return 11 }
+    let mut gp3: array<f64, 4> = [9.0, 9.0, 9.0, 9.0]
+    let mut gq3: array<f64, 4> = [9.0, 9.0, 9.0, 9.0]
+    let g3: StableKLCategorical = stable_kl_logits_grad(p3, q3, gp3, gq3)
+    if !g3.valid || gp3[1] != 0.0 { return 12 }
+    if !ckl_rel(gq3[1], 0.17829005169388363523, 1.0e-14) || !ckl_rel(gq3[2], -0.60712989329534317991, 1.0e-14) { return 13 }
+    let both: array<f64, 3> = [-inf, 0.0, 1.0]
+    let both_q: array<f64, 3> = [-inf, 1.0, 0.0]
+    let r3b: StableKLCategorical = stable_kl_logits(both, both_q)
+    if !r3b.valid || r3b.infinite || r3b.value <= 0.0 { return 14 }
+    # q = -infinity where P > 0: infinite divergence, gradients zeroed.
+    let q3i: array<f64, 4> = [1.0, 0.0, -inf, 0.25]
+    let r3i: StableKLCategorical = stable_kl_logits(p3, q3i)
+    if !r3i.valid || !r3i.infinite || r3i.value != 0.0 { return 15 }
+    let mut gp3i: array<f64, 4> = [9.0, 9.0, 9.0, 9.0]
+    let mut gq3i: array<f64, 4> = [9.0, 9.0, 9.0, 9.0]
+    let g3i: StableKLCategorical = stable_kl_logits_grad(p3, q3i, gp3i, gq3i)
+    if !g3i.valid || !g3i.infinite || gp3i[0] != 0.0 || gq3i[3] != 0.0 { return 16 }
+
+    # Identical logits: exactly 0 value and 0 gradient, also under huge shifts.
+    let x4: array<f64, 5> = [1.2, -0.4, 0.3, 2.0, -1.1]
+    let big4: array<f64, 5> = [1.2 + 1.0e4, -0.4 + 1.0e4, 0.3 + 1.0e4, 2.0 + 1.0e4, -1.1 + 1.0e4]
+    let huge4: array<f64, 5> = [1.0e300, 1.0e300, 1.0e300, 1.0e300, 1.0e300]
+    let mut gp4: array<f64, 5> = [9.0, 9.0, 9.0, 9.0, 9.0]
+    let mut gq4: array<f64, 5> = [9.0, 9.0, 9.0, 9.0, 9.0]
+    let same: StableKLCategorical = stable_kl_logits_grad(x4, x4, gp4, gq4)
+    if !same.valid || same.value != 0.0 { return 17 }
+    for i in 0 to 5 {
+        if gp4[i] != 0.0 || gq4[i] != 0.0 { return 18 }
+    }
+    let same_big: StableKLCategorical = stable_kl_logits_grad(big4, big4, gp4, gq4)
+    if !same_big.valid || same_big.value != 0.0 { return 19 }
+    let same_huge: StableKLCategorical = stable_kl_logits_grad(huge4, huge4, gp4, gq4)
+    if !same_huge.valid || same_huge.value != 0.0 { return 20 }
+    for i in 0 to 5 {
+        if gp4[i] != 0.0 || gq4[i] != 0.0 { return 21 }
+    }
+    # Shift invariance. These logits and the shift are exact binary values.
+    let d4: array<f64, 5> = [0.5, -0.25, 1.0, -1.5, 0.125]
+    let d4_big: array<f64, 5> = [0.5 + 1.0e4, -0.25 + 1.0e4, 1.0 + 1.0e4, -1.5 + 1.0e4, 0.125 + 1.0e4]
+    let x4_b: array<f64, 5> = [1.2, -0.4, 0.3, 2.0, -1.1]
+    let a_plain: StableKLCategorical = stable_kl_logits(d4, x4_b)
+    let a_p_shift: StableKLCategorical = stable_kl_logits(d4_big, x4_b)
+    if !a_plain.valid || a_plain.value != a_p_shift.value { return 22 }
+    let q4_big: array<f64, 5> = [1.2 + 1.0e4, -0.4 + 1.0e4, 0.3 + 1.0e4, 2.0 + 1.0e4, -1.1 + 1.0e4]
+    let a_q_shift: StableKLCategorical = stable_kl_logits(d4, q4_big)
+    if !ckl_rel(a_q_shift.value, a_plain.value, 1.0e-11) { return 23 }
+
+    # Near identity keeps relative accuracy (R4 value 1.329e-7, R6 value 1.2e-19).
+    let p5: array<f64, 4> = [0.5, -1.0, 2.0, 0.25]
+    let q5: array<f64, 4> = [0.5 + 0.0009765625, -1.0 - 0.001953125, 2.0 + 0.00048828125, 0.25]
+    let r5: StableKLCategorical = stable_kl_logits(p5, q5)
+    if !r5.valid || !ckl_rel(r5.value, 0.0000001329259396802930371694622, 1.0e-12) { return 24 }
+    let q6: array<f64, 4> = [0.5 + 9.313225746154785e-10, -1.0 - 1.862645149230957e-9, 2.0 + 4.656612873077393e-10, 0.25]
+    let r6: StableKLCategorical = stable_kl_logits(p5, q6)
+    if !r6.valid || !ckl_rel(r6.value, 1.209625190773911432380058e-19, 1.0e-7) { return 25 }
+
+    # Finite differences of the value against the analytic gradients.
+    let h: f64 = 1.0e-6
+    for i in 0 to 6 {
+        let mut qa: array<f64, 6> = [1.0, 0.5, -0.25, 0.0, 1.5, -2.0]
+        let mut qb: array<f64, 6> = [1.0, 0.5, -0.25, 0.0, 1.5, -2.0]
+        qa[i] = qa[i] + h
+        qb[i] = qb[i] - h
+        let fq: f64 = (stable_kl_logits(p1, qa).value - stable_kl_logits(p1, qb).value) / (2.0 * h)
+        if !ckl_abs_close(fq, gq1[i], 1.0e-8) { return 26 }
+        let mut pa: array<f64, 6> = [0.25, -1.5, 2.0, 0.75, -0.5, 1.25]
+        let mut pb: array<f64, 6> = [0.25, -1.5, 2.0, 0.75, -0.5, 1.25]
+        pa[i] = pa[i] + h
+        pb[i] = pb[i] - h
+        let fp: f64 = (stable_kl_logits(pa, q1).value - stable_kl_logits(pb, q1).value) / (2.0 * h)
+        if !ckl_abs_close(fp, gp1[i], 1.0e-8) { return 27 }
+    }
+
+    # Compensated sum against a naive sum. P = [1, 1000 entries of e^-37], each
+    # small term is below half an ulp of 1, so a plain sum drops all of them.
+    let mut big: array<f64, 1001> = [0.0]
+    for i in 1 to 1001 {
+        big[i] = -37.0
+    }
+    let mut zeros: array<f64, 1001> = [0.0]
+    let comp: StableKLCategorical = stable_kl_logits(big, zeros)
+    let naive: f64 = ckl_naive_uniform_q(big)
+    if !comp.valid || !ckl_rel(comp.value, 6.908754779311978027123001, 1.0e-14) { return 28 }
+    if ckl_rel(naive, 6.908754779311978027123001, 1.0e-14) { return 29 }
+
+    # Distillation from an identical start. Equal logits stay at exactly 0.
+    let teacher: array<f64, 5> = [1.2, -0.4, 0.3, 2.0, -1.1]
+    let mut student: array<f64, 5> = [1.2, -0.4, 0.3, 2.0, -1.1]
+    let mut gt: array<f64, 5> = [0.0, 0.0, 0.0, 0.0, 0.0]
+    let mut gs: array<f64, 5> = [0.0, 0.0, 0.0, 0.0, 0.0]
+    for step in 0 to 5 {
+        let r: StableKLCategorical = stable_kl_logits_grad(teacher, student, gt, gs)
+        if !r.valid || r.value != 0.0 { return 30 }
+        for i in 0 to 5 {
+            if gs[i] != 0.0 || gt[i] != 0.0 { return 31 }
+            student[i] = student[i] - 0.5 * gs[i]
+        }
+    }
+    # A tiny perturbation: loss and gradient stay finite, non-negative, and the
+    # loss does not increase.
+    let mut s2: array<f64, 5> = [1.2 + 1.0e-6, -0.4 - 1.0e-6, 0.3 + 5.0e-7, 2.0 - 5.0e-7, -1.1 + 2.5e-7]
+    let mut prev: f64 = 1.0e300
+    for step in 0 to 6 {
+        let r: StableKLCategorical = stable_kl_logits_grad(teacher, s2, gt, gs)
+        if !r.valid || r.infinite { return 32 }
+        if !(r.value >= 0.0) || !(r.value <= prev) || r.value > 1.0e-9 { return 33 }
+        for i in 0 to 5 {
+            if gs[i] != gs[i] || gs[i] > 1.0 || gs[i] < -1.0 { return 34 }
+            s2[i] = s2[i] - 0.5 * gs[i]
+        }
+        prev = r.value
+    }
+
+    # Invalid input.
+    let n1: array<f64, 1> = [3.0]
+    let n1q: array<f64, 1> = [-7.0]
+    let one: StableKLCategorical = stable_kl_logits(n1, n1q)
+    if !one.valid || one.infinite || one.value != 0.0 { return 36 }
+    let nan_p: array<f64, 3> = [0.0, nan, 1.0]
+    let ok3: array<f64, 3> = [0.0, 1.0, 2.0]
+    if stable_kl_logits(nan_p, ok3).valid || stable_kl_logits(ok3, nan_p).valid { return 37 }
+    let inf_p: array<f64, 3> = [0.0, inf, 1.0]
+    if stable_kl_logits(inf_p, ok3).valid || stable_kl_logits(ok3, inf_p).valid { return 38 }
+    let ninf: array<f64, 3> = [-inf, -inf, -inf]
+    if stable_kl_logits(ninf, ok3).valid || stable_kl_logits(ok3, ninf).valid { return 39 }
+    let short: array<f64, 2> = [0.0, 1.0]
+    let mism: StableKLCategorical = stable_kl_logits(short, ok3)
+    if mism.valid || mism.infinite || mism.value != 0.0 { return 40 }
+    let mut o2: array<f64, 2> = [9.0, 9.0]
+    let mut o3: array<f64, 3> = [9.0, 9.0, 9.0]
+    if stable_kl_logits_grad(ok3, ok3, o2, o3).valid { return 41 }
+    if o2[0] != 9.0 || o3[0] != 9.0 { return 42 }
+    let mut z3: array<f64, 3> = [9.0, 9.0, 9.0]
+    if stable_kl_logits_grad(nan_p, ok3, o3, z3).valid { return 43 }
+    if o3[1] != 0.0 || z3[2] != 0.0 { return 44 }
+    return 0
+}
