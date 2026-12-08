@@ -1043,6 +1043,8 @@ function mlg_named_ft(m: ptr<Mlg>, slot: i32, name: string) -> i32 {
 # _struct_llvm_type): arrays become !llvm.array.
 function mlg_llarr_from_ft(m: ptr<Mlg>, ft: i32, at: i32) -> i32
 
+function mlg_llarr_from_field_ft(m: ptr<Mlg>, ft: i32, at: i32) -> i32
+
 function mlg_put_struct_type(m: ptr<Mlg>, k: i32) {
     let s: i32 = m[0].st_node[k]
     mlg_s(m, "!llvm.struct<(")
@@ -1056,7 +1058,7 @@ function mlg_put_struct_type(m: ptr<Mlg>, k: i32) {
         let fty: i32 = m[0].arena.nodes[f].a
         let mut t: i32 = MT_NONE
         if mlg_ft_is_array(m, fty) == 1 {
-            t = mlg_llarr_from_ft(m, fty, f)
+            t = mlg_llarr_from_field_ft(m, fty, f)
         } else {
             t = mlg_ft_to_mt(m, fty, f)
         }
@@ -1115,7 +1117,7 @@ function mlg_check_struct(m: ptr<Mlg>, k: i32, depth: i32) {
     while f != AST_NONE {
         let fty: i32 = m[0].arena.nodes[f].a
         if mlg_ft_is_array(m, fty) == 1 {
-            let la: i32 = mlg_llarr_from_ft(m, fty, f)
+            let la: i32 = mlg_llarr_from_field_ft(m, fty, f)
             if la == MT_NONE {
                 mlg_refuse(m, f, "array field of this element type")
             }
@@ -1563,6 +1565,24 @@ function mlg_llarr_from_ft(m: ptr<Mlg>, ft: i32, at: i32) -> i32 {
     return mlg_llarr_of(m, e, m[0].arena.nodes[ft].ival)
 }
 
+# The !llvm.array of a struct field's array type. Unlike a local or a
+# parameter, a field may hold an array of arrays: one contiguous
+# !llvm.array<M x !llvm.array<N x T>> (#1861).
+function mlg_llarr_from_field_ft(m: ptr<Mlg>, ft: i32, at: i32) -> i32 {
+    if mlg_ft_is_array(m, ft) == 0 or mlg_ft_is_span(m, ft) == 1 {
+        return MT_NONE
+    }
+    let inner: i32 = m[0].arena.nodes[ft].a
+    if mlg_ft_is_array(m, inner) == 1 and mlg_ft_is_span(m, inner) == 0 {
+        let e: i32 = mlg_llarr_from_field_ft(m, inner, at)
+        if e == MT_NONE {
+            return MT_NONE
+        }
+        return mlg_llarr_of(m, e, m[0].arena.nodes[ft].ival)
+    }
+    return mlg_llarr_from_ft(m, ft, at)
+}
+
 # Python _param_mlir_type.
 function mlg_param_mt(m: ptr<Mlg>, ft: i32, at: i32) -> i32 {
     let la: i32 = mlg_llarr_from_ft(m, ft, at)
@@ -1617,7 +1637,7 @@ function mlg_struct_field_at(m: ptr<Mlg>, k: i32, idx: i32) -> i32 {
 function mlg_field_member_mt(m: ptr<Mlg>, f: i32) -> i32 {
     let fty: i32 = m[0].arena.nodes[f].a
     if mlg_ft_is_array(m, fty) == 1 {
-        return mlg_llarr_from_ft(m, fty, f)
+        return mlg_llarr_from_field_ft(m, fty, f)
     }
     return mlg_ft_to_mt(m, fty, f)
 }
@@ -7189,6 +7209,12 @@ function mlg_emit_index(m: ptr<Mlg>, e: i32) -> i32 {
             et = mlg_ft_to_mt(m, ef, e)
         }
         let g: i32 = mlg_llarr_gep(m, av, iv, it, la)
+        if mlg_is_llarr_mt(m[0].la_elem[la - MT_LLARR]) == 1 {
+            # One row of an array of arrays: its address, tagged so that
+            # the next index reads an element (#1861).
+            m[0].v_llarr[g] = m[0].la_elem[la - MT_LLARR]
+            return g
+        }
         let r: i32 = mlg_load(m, g, et)
         if mlg_ft_unsigned(m, ef) == 1 {
             mlg_set_vuns(m, r, 1)
@@ -7344,7 +7370,7 @@ function mlg_emit_field_n(m: ptr<Mlg>, e: i32, obj: i32, fs: i32, fe: i32) -> i3
         if f2 != AST_NONE {
             let g: i32 = mlg_struct_gep(m, base, sk, idx2)
             if mlg_ft_is_array(m, fty) == 1 {
-                let la: i32 = mlg_llarr_from_ft(m, fty, e)
+                let la: i32 = mlg_llarr_from_field_ft(m, fty, e)
                 if la != MT_NONE {
                     m[0].v_llarr[g] = la
                 }
@@ -7445,8 +7471,16 @@ function mlg_emit_llarr_aggregate(m: ptr<Mlg>, lit: i32, la: i32) -> i32 {
     let mut el: i32 = m[0].arena.nodes[lit].a
     let mut i: i32 = 0
     while el != AST_NONE and m[0].err == 0 {
-        let mut v: i32 = mlg_emit_expr(m, el)
-        let vt: i32 = mlg_expr_mt(m, el)
+        let mut v: i32 = V_NONE
+        let mut vt: i32 = MT_NONE
+        if mlg_is_llarr_mt(et) == 1 and mlg_kind(m, el) == AST_ARRAY_LIT and m[0].arena.nodes[el].b == AST_NONE {
+            # A row of an array of arrays (#1861).
+            v = mlg_emit_llarr_aggregate(m, el, et)
+            vt = et
+        } else {
+            v = mlg_emit_expr(m, el)
+            vt = mlg_expr_mt(m, el)
+        }
         if vt != et {
             v = mlg_cast(m, v, vt, et)
         }
@@ -8570,7 +8604,7 @@ function mlg_addr_lvalue(m: ptr<Mlg>, e: i32) -> i32 {
         let g: i32 = mlg_struct_gep(m, pp, psk, idx)
         let fty: i32 = m[0].arena.nodes[f].a
         if mlg_ft_is_array(m, fty) == 1 {
-            let la: i32 = mlg_llarr_from_ft(m, fty, e)
+            let la: i32 = mlg_llarr_from_field_ft(m, fty, e)
             if la != MT_NONE {
                 m[0].v_llarr[g] = la
             }
