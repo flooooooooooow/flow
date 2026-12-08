@@ -30,6 +30,30 @@ inference assets. The remaining 80 programs draw a frame.
   (stdout differs at line 5), `bone_remodelling` (line 23), `reservoir`
   (line 17) and `flocking_patterns` (MLIR build timeout).
 
+## flocking_patterns MLIR build time (#1872)
+
+The `flocking_patterns` timeout is host load. The program builds with MLIR and
+runs the same as the C backend (`mlir_vs_c.flow --only
+'examples/morphogenesis/flocking_patterns'`: status `same`). Its MLIR is 302 KB
+and the lowered LLVM IR is 135 KB, which is ordinary for a 621 line program.
+
+CPU time per stage, measured with `time` and `/usr/bin/time -p`:
+
+| Stage | CPU |
+|---|---|
+| Emit (`flow flow-to-mlir`) | 0.05 s |
+| Conversion pipeline (`mlir-opt`) | 0.2 s |
+| LLVM IR (`mlir-translate --mlir-to-llvmir`) | 0.05 s |
+| Object code (`clang -O2 -c` on the `.ll`) | 0.15 s |
+| whole `flow compile --backend=mlir`, including the runtime link | 5.5 s |
+
+The same build took 90 s of wall time on a host at load average 323, and one
+run did not finish within six minutes. A gate that sets a wall-clock limit
+reports `mlir-slow` on such a host. No stage has a cost that grows with the
+program. `tests/scripts/mlir_flocking_patterns_size.flow` bounds the emitted
+MLIR (1 MB) and the lowered LLVM IR (600 KB), so a real regression in emitted
+size fails there.
+
 ## Fixed compiler gap: large global array initialiser in the MLIR backend
 
 The five programs above each declare a global framebuffer
