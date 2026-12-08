@@ -362,3 +362,43 @@ export function stable_kl_logits_grad(p: span<f64>, q: span<f64>, grad_p: span<m
     }
     return StableKLCategorical { valid: true, infinite: false, value: s.value }
 }
+
+# f32 logit vectors. Each entry is widened to f64 exactly and the f64 routines
+# above run on the widened values, so the value is the f64 result for the exact
+# f32 inputs. The caller supplies f64 scratch because the library does not
+# allocate. stable_kl_logits_f32 needs scratch.len >= 2 * p.len. The gradient
+# form needs scratch.len >= 4 * p.len. Gradients are computed in f64 and
+# rounded once to f32, a relative error of at most 2^-24 per entry. A short
+# scratch, or unequal lengths, gives valid=false and writes nothing.
+function skl_widen(src: span<f32>, dst: span<mut f64>, offset: i32) {
+    for i in 0 to src.len {
+        dst[offset + i] = src[i] as f64
+    }
+}
+
+export function stable_kl_logits_f32(p: span<f32>, q: span<f32>, scratch: span<mut f64>) -> StableKLCategorical {
+    let n: i32 = p.len
+    if q.len != n || n == 0 || scratch.len < 2 * n {
+        return StableKLCategorical { valid: false, infinite: false, value: 0.0 }
+    }
+    skl_widen(p, scratch, 0)
+    skl_widen(q, scratch, n)
+    return stable_kl_logits(scratch[0..n], scratch[n..2 * n])
+}
+
+export function stable_kl_logits_grad_f32(p: span<f32>, q: span<f32>, grad_p: span<mut f32>, grad_q: span<mut f32>, scratch: span<mut f64>) -> StableKLCategorical {
+    let n: i32 = p.len
+    if q.len != n || n == 0 || grad_p.len != n || grad_q.len != n || scratch.len < 4 * n {
+        return StableKLCategorical { valid: false, infinite: false, value: 0.0 }
+    }
+    skl_widen(p, scratch, 0)
+    skl_widen(q, scratch, n)
+    let r: StableKLCategorical = stable_kl_logits_grad(scratch[0..n], scratch[n..2 * n], scratch[2 * n..3 * n], scratch[3 * n..4 * n])
+    if r.valid {
+        for i in 0 to n {
+            grad_p[i] = scratch[2 * n + i] as f32
+            grad_q[i] = scratch[3 * n + i] as f32
+        }
+    }
+    return r
+}

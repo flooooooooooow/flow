@@ -79,6 +79,32 @@ read-only and opt-in, adds no syntax, does not touch `compiler/src` and keeps
 closes. Details and measured costs are in
 [fir-g-net-translation-2026.md](../research/fir-g-net-translation-2026.md).
 
+### 2026-12-08: f32 logit vectors for categorical KL (#1806)
+
+**Context:** The scalar functions in `lib/stdlib/stable_kl.flow` already take
+f32 inputs and widen them. The logits functions take `span<f64>`. Issue #1806
+lists f32 as a remaining stage.
+
+**Decision:** Add `stable_kl_logits_f32` and `stable_kl_logits_grad_f32`.
+
+- Each f32 entry is widened to f64 exactly and the f64 routines run on the
+  widened values. The value is therefore bit-identical to the f64 value for
+  the same inputs. The arithmetic is f64, as in the scalar functions. A
+  native f32 accumulation would lose the compensated-sum and series accuracy
+  that the f64 path provides, and is not offered.
+- The library does not allocate, so the caller passes `scratch: span<mut f64>`.
+  The value function needs `scratch.len >= 2n` and the gradient function
+  `>= 4n`, with n the logit count.
+- Gradients are computed in f64 and rounded once to f32. The tolerance is a
+  relative error of at most 2^-24 per entry against the f64 gradient.
+- Unequal lengths, n = 0, a wrong gradient length or short scratch give
+  `valid=false` and write nothing. Invalid logits, `-inf` handling and the
+  infinite flag follow the f64 contract. Gradients are zeroed as in f64 when
+  the result is invalid or infinite.
+- f16 and bf16 are not covered.
+
+**Status:** Decided under delegation. Open for maintainer review.
+
 ### 2026-12-08: Categorical KL from raw logits (#1806)
 
 **Context:** Issue #1806 asks for stable categorical KL with shifted logits,
@@ -130,9 +156,7 @@ Choices made for the logits functions:
   of the wrong length makes the call invalid and writes nothing.
 - Accuracy: absolute error of order eps times the largest |w| in general, and
   relative accuracy near identity. No correct-rounding claim is made.
-- f32 is out of this slice. The scalar functions take f32 inputs and widen
-  them. A logits function over f32 spans can widen each entry the same way if
-  a caller needs it.
+- f32 is out of this slice. It is covered by the f32 entry below.
 
 **Status:** Decided under delegation. Open for maintainer review.
 
