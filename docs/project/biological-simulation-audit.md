@@ -55,7 +55,7 @@ element), lowers it to a 62 MB `big.lowered.mlir`, and `mlir-translate
 `array<u8, 4096>` produces a 478 KB `small.mlir` and builds in 2 s. Both
 sizes were measured on this machine. The expected output is a zero-initialised
 global emitted as a `zeroinitializer` aggregate whose size does not grow with
-the element count. The compiler issue is #1866. Once it is Filed as #1866.
+the element count. The compiler issue is #1866. Once it is
 fixed, the five programs need no source change.
 
 The corpus gate `tests/scripts/biology_corpus.flow` is unaffected: it runs
