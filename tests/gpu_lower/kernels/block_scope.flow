@@ -1,0 +1,92 @@
+# block_scope: a name declared in one block and again in a later block.
+#
+# Each `if` and `for` body is a scope. Both branches below declare their
+# own `v` and change it in a nested if. The second `v` is a new local, so
+# the outer scf.if of the second block carries nothing out. When the first
+# block's `v` stayed bound after its block, the second block yielded that
+# dead SSA value and mlir-opt refused the kernel ("use of undeclared SSA
+# value name"). The loop's `k` is reused the same way.
+#
+# main() is the CPU build of the same kernel: it runs it once per thread id
+# and writes the launch spec, the inputs and the CPU result for the parity
+# check.
+
+extern {
+    function calloc(n: i64, s: i64) -> ptr<void>
+    function fopen(path: string, mode: string) -> ptr<void>
+    function fwrite(buf: ptr<void>, size: i64, count: i64, fp: ptr<void>) -> i64
+    function fputs(s: string, fp: ptr<void>) -> i32
+    function fclose(fp: ptr<void>) -> i32
+    function getenv(name: string) -> string
+}
+
+let mut cpu_tid_x: i32 = 0
+
+function gpu_thread_id() -> i32 {
+    return cpu_tid_x
+}
+
+@gpu
+function block_scope(x: ptr<f32>, out: ptr<f32>, n: i32) {
+    let i = gpu_thread_id()
+    let mut acc: f32 = 0.0
+    if i < n {
+        let mut v: f32 = x[i]
+        if v < 0.0 {
+            v = 0.0 - v
+        }
+        acc = acc + v
+    }
+    if i < n {
+        let mut v: f32 = x[i] * 0.5
+        if v > 1.0 {
+            v = 1.0
+        }
+        acc = acc + v
+    }
+    for k in 0 to 3 {
+        let mut v: f32 = acc * 0.25
+        if v > 2.0 {
+            v = 2.0
+        }
+        acc = acc + v
+    }
+    for k in 0 to 2 {
+        acc = acc + 1.0
+    }
+    if i < n {
+        out[i] = acc
+    }
+}
+
+function dump(dir: string, name: string, p: ptr<void>, bytes: i64) {
+    let fp: ptr<void> = fopen(dir + "/" + name, "wb")
+    let _w: i64 = fwrite(p, 1, bytes, fp)
+    let _c: i32 = fclose(fp)
+}
+
+function main() -> i32 {
+    let dir: string = getenv("FLOW_GPU_LOWER_DATA")
+    let n: i32 = 1000
+    let x: ptr<f32> = calloc(n as i64, 4) as ptr<f32>
+    let out: ptr<f32> = calloc(n as i64, 4) as ptr<f32>
+    let nn: ptr<i32> = calloc(1, 4) as ptr<i32>
+    nn[0] = n
+    let mut s: i32 = 12345
+    for i in 0 to n {
+        s = (s * 1103 + 12345) % 65536
+        x[i] = (s as f32) / 4096.0 - 8.0
+    }
+    dump(dir, "in_0.bin", x as ptr<void>, (n * 4) as i64)
+    dump(dir, "in_1.bin", out as ptr<void>, (n * 4) as i64)
+    dump(dir, "in_2.bin", nn as ptr<void>, 4)
+    for t in 0 to 1024 {
+        cpu_tid_x = t
+        block_scope(x, out, n)
+    }
+    dump(dir, "out_1.bin", out as ptr<void>, (n * 4) as i64)
+    let fp: ptr<void> = fopen(dir + "/launch.txt", "w")
+    let _a: i32 = fputs("buffer 0 f32 1000 in\nbuffer 1 f32 1000 out\nbuffer 2 i32 1 scalar\ndispatch block_scope 16 1 1 0 1 2\n", fp)
+    let _c: i32 = fclose(fp)
+    return 0
+}

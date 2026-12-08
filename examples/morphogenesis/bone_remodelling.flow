@@ -655,17 +655,27 @@ function report_case(load: i32) -> void {
     printf("%8.4f", mean_deviation(load))
     println(" degrees")
     print("       adaptive volume error     ")
-    printf("%12.3e", res_mass)
+    # A value at roundoff level depends on the order the backend sums in, so
+    # it is printed as a word and the digits appear only above the gate.
+    if res_mass < MASS_TOL {
+        print("    roundoff")
+    } else {
+        printf("%12.3e", res_mass)
+    }
     print("   gate < ")
     printf("%.0e", MASS_TOL)
     println("")
     print("       energy identity error     ")
-    printf("%12.3e", res_ident)
+    if res_ident < IDENT_TOL {
+        print("    roundoff")
+    } else {
+        printf("%12.3e", res_ident)
+    }
     print("   gate < ")
     printf("%.0e", IDENT_TOL)
     println("")
     print("       CG iterations per step    ")
-    printf("%12.1f", res_cgavg)
+    printf("%12.0f", res_cgavg)
     print("   worst residual ")
     printf("%.2e", res_res)
     println("")

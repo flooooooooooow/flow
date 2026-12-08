@@ -1,0 +1,22 @@
+# Categorical KL(softmax(p) || softmax(q)) written as a smooth expression for
+# the reverse-mode generator. The generator refuses a comparison on a trainable
+# value, so the max shift cannot be computed inside. The caller passes the
+# shifts mp and mq as data, which is the same maximum the library subtracts.
+# log P_i = (p_i - mp) - log(sum_j exp(p_j - mp)), and likewise for Q.
+function kl_logits(p: array<f64, 4>, q: array<f64, 4>, mp: f64, mq: f64) -> f64 {
+    let mut sp: f64 = 0.0
+    let mut sq: f64 = 0.0
+    for i in 0 to 4 {
+        sp = sp + exp(p[i] - mp)
+        sq = sq + exp(q[i] - mq)
+    }
+    let lsp: f64 = log(sp)
+    let lsq: f64 = log(sq)
+    let mut acc: f64 = 0.0
+    for i in 0 to 4 {
+        let lp: f64 = (p[i] - mp) - lsp
+        let lq: f64 = (q[i] - mq) - lsq
+        acc = acc + exp(lp) * (lp - lq)
+    }
+    return acc
+}

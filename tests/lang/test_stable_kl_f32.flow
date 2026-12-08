@@ -1,0 +1,76 @@
+# f32 logit wrappers. Inputs are exact binary values, so the f64 routines on the
+# widened inputs are the reference. Returned numbers identify the failed check.
+import "stdlib/stable_kl.flow"
+
+function kf_rel(actual: f64, expected: f64, tol: f64) -> bool {
+    let e: f64 = actual - expected
+    let d: f64 = if e < 0.0 { -e } else { e }
+    let s: f64 = if expected < 0.0 { -expected } else { expected }
+    return d <= tol * s
+}
+
+function main() -> i32 {
+    let p: array<f32, 6> = [0.25, -1.5, 2.0, 0.75, -0.5, 1.25]
+    let q: array<f32, 6> = [1.0, 0.5, -0.25, 0.0, 1.5, -2.0]
+    let pd: array<f64, 6> = [0.25, -1.5, 2.0, 0.75, -0.5, 1.25]
+    let qd: array<f64, 6> = [1.0, 0.5, -0.25, 0.0, 1.5, -2.0]
+    let mut scratch: array<f64, 24> = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+
+    # Value equals the f64 value on the same inputs, bit for bit.
+    let r: StableKLCategorical = stable_kl_logits_f32(p, q, scratch)
+    let ref: StableKLCategorical = stable_kl_logits(pd, qd)
+    if !r.valid || r.infinite || r.value != ref.value { return 1 }
+    if !kf_rel(r.value, 1.443280490321808593172876, 1.0e-15) { return 2 }
+
+    # Gradients are the f64 gradients rounded once to f32.
+    let mut gp: array<f32, 6> = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let mut gq: array<f32, 6> = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let g: StableKLCategorical = stable_kl_logits_grad_f32(p, q, gp, gq, scratch)
+    if !g.valid || g.value != ref.value { return 3 }
+    let mut rp: array<f64, 6> = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let mut rq: array<f64, 6> = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let gr: StableKLCategorical = stable_kl_logits_grad(pd, qd, rp, rq)
+    if !gr.valid { return 4 }
+    for i in 0 to 6 {
+        if gp[i] as f64 != (rp[i] as f32) as f64 { return 5 }
+        if gq[i] as f64 != (rq[i] as f32) as f64 { return 6 }
+        if !kf_rel(gq[i] as f64, rq[i], 1.2e-7) { return 7 }
+    }
+    if !kf_rel(gq[0] as f64, 0.16758399863149280773, 1.2e-7) { return 8 }
+
+    # Logits of 1000 overflow a naive f32 or f64 exp.
+    let p2: array<f32, 3> = [1000.0, 0.0, -1000.0]
+    let q2: array<f32, 3> = [-1000.0, 0.0, 1000.0]
+    let r2: StableKLCategorical = stable_kl_logits_f32(p2, q2, scratch)
+    if !r2.valid || r2.infinite || !kf_rel(r2.value, 2000.0, 1.0e-15) { return 9 }
+
+    # Identical vectors give exactly zero value and gradient.
+    let mut gp3: array<f32, 6> = [9.0, 9.0, 9.0, 9.0, 9.0, 9.0]
+    let mut gq3: array<f32, 6> = [9.0, 9.0, 9.0, 9.0, 9.0, 9.0]
+    let same: StableKLCategorical = stable_kl_logits_grad_f32(p, p, gp3, gq3, scratch)
+    if !same.valid || same.value != 0.0 { return 10 }
+    for i in 0 to 6 {
+        if gp3[i] != 0.0 || gq3[i] != 0.0 { return 11 }
+    }
+
+    # Invalid input and short scratch write nothing.
+    let mut gp4: array<f32, 6> = [7.0, 7.0, 7.0, 7.0, 7.0, 7.0]
+    let mut gq4: array<f32, 6> = [7.0, 7.0, 7.0, 7.0, 7.0, 7.0]
+    let mut small: array<f64, 23> = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    if stable_kl_logits_grad_f32(p, q, gp4, gq4, small).valid { return 12 }
+    if gp4[0] != 7.0 || gq4[5] != 7.0 { return 13 }
+    let mut tiny: array<f64, 11> = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    if stable_kl_logits_f32(p, q, tiny).valid { return 14 }
+    let short: array<f32, 5> = [0.0, 0.0, 0.0, 0.0, 0.0]
+    if stable_kl_logits_f32(p, short, scratch).valid { return 15 }
+    let mut gshort: array<f32, 5> = [7.0, 7.0, 7.0, 7.0, 7.0]
+    if stable_kl_logits_grad_f32(p, q, gshort, gq4, scratch).valid { return 16 }
+    if gshort[0] != 7.0 { return 17 }
+    let ok3: array<f32, 3> = [1.0, 2.0, 3.0]
+    let zero3: array<f32, 3> = [0.0, 0.0, 0.0]
+    let nanv: f32 = (0.0 as f32) / (0.0 as f32)
+    let badn: array<f32, 3> = [1.0, nanv, 3.0]
+    if stable_kl_logits_f32(badn, ok3, scratch).valid { return 18 }
+    if !stable_kl_logits_f32(ok3, zero3, scratch).valid { return 19 }
+    return 0
+}

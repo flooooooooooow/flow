@@ -3804,6 +3804,8 @@ Initial scalar KL research implementation (Yang et al., arXiv:2611.30835). Posit
 | `stable_kl_poisson_boundary` | `(rate_p: f32, rate_q: f32) -> StableKLPoissonBoundary` | - |
 | `stable_kl_logits` | `(p: span<f64>, q: span<f64>) -> StableKLCategorical` | KL(softmax(p) \|\| softmax(q)) for raw logits. |
 | `stable_kl_logits_grad` | `(p: span<f64>, q: span<f64>, grad_p: span<mut f64>, grad_q: span<mut f64>) -> StableKLCategorical` | KL(softmax(p) \|\| softmax(q)) with analytic gradients in grad_p and grad_q. grad_q = softmax(q) - softmax(p). grad_p[i] = P_i (w_i - E_P[w]) with w = log P - log Q. Outputs have the length of p. They are zeroed when the result is invalid or infinite, and untouched when their length is wrong. |
+| `stable_kl_logits_f32` | `(p: span<f32>, q: span<f32>, scratch: span<mut f64>) -> StableKLCategorical` | - |
+| `stable_kl_logits_grad_f32` | `(p: span<f32>, q: span<f32>, grad_p: span<mut f32>, grad_q: span<mut f32>, scratch: span<mut f64>) -> StableKLCategorical` | - |
 
 ### `string.flow`
 
