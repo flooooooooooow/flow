@@ -26,9 +26,14 @@ inference assets. The remaining 80 programs draw a frame.
   `spatial_pd` (status `mlir-slow`: the MLIR build exceeds the 300 s limit).
   After the #1866 fix these five build with MLIR and run the same as the C
   backend (see the section below).
-  Four further entries are not `same` and are outside the five: `breeders_equation`
+  Four further entries were not `same` and are outside the five: `breeders_equation`
   (stdout differs at line 5), `bone_remodelling` (line 23), `reservoir`
   (line 17) and `flocking_patterns` (MLIR build timeout).
+  The first three are resolved (#1871). `breeders_equation` differed because
+  the C backend evaluated `selected[(rng_next() % n) as i32]` with three calls
+  of `rng_next()`; a call in a checked index is now evaluated once. The other
+  two differed in the last digits of residuals near 1e-14 and now print the
+  word `roundoff` below their gate.
 
 ## flocking_patterns MLIR build time (#1872)
 

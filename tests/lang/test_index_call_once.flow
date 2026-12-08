@@ -1,0 +1,40 @@
+# An index expression that calls a function is evaluated once (#1871).
+# The checked read of `a[next() % n]` named the index in the bounds test,
+# in the access and in the error message, so the C backend called next()
+# up to three times.
+
+let mut calls: i32 = 0
+let mut state: u32 = 7
+
+function next() -> u32 {
+    calls = calls + 1
+    state = state * 1664525 + 1013904223
+    return state
+}
+
+function pick(s: span<i32>) -> i32 {
+    return s[(next() % 4) as i32]
+}
+
+function main() -> i32 {
+    let tab: array<i32, 4> = [10, 20, 30, 40]
+    let a: i32 = tab[(next() % 4) as i32]
+    if calls != 1 {
+        return 1
+    }
+    let mut sum: i32 = 0
+    for k in 0 to 5 {
+        sum = sum + tab[(next() % 4) as i32]
+    }
+    if calls != 6 {
+        return 2
+    }
+    let b: i32 = pick(tab)
+    if calls != 7 {
+        return 3
+    }
+    if a < 10 or b < 10 or sum < 50 {
+        return 4
+    }
+    return 0
+}
