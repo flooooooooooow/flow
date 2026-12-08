@@ -310,11 +310,10 @@ export function stable_kl_logits(p: span<f64>, q: span<f64>) -> StableKLCategori
     return StableKLCategorical { valid: s.valid, infinite: s.infinite, value: s.value }
 }
 
-# As stable_kl_logits, and writes the analytic gradients. grad_q[i] =
-# softmax(q)[i] - softmax(p)[i]. grad_p[i] = P_i (w_i - E_P[w]) with
-# w = log P - log Q, and 0 where P_i = 0. The outputs must have the length of
-# p. They are zeroed when the result is invalid (a wrong length writes nothing)
-# or infinite.
+# KL(softmax(p) || softmax(q)) with analytic gradients in grad_p and grad_q.
+# grad_q = softmax(q) - softmax(p). grad_p[i] = P_i (w_i - E_P[w]) with
+# w = log P - log Q. Outputs have the length of p. They are zeroed when the
+# result is invalid or infinite, and untouched when their length is wrong.
 export function stable_kl_logits_grad(p: span<f64>, q: span<f64>, grad_p: span<mut f64>, grad_q: span<mut f64>) -> StableKLCategorical {
     let s: SklCatStats = skl_cat_stats(p, q)
     if grad_p.len != p.len || grad_q.len != p.len {

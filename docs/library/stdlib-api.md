@@ -3792,7 +3792,7 @@ SPICE NETLIST FRONT END: a subset parser that builds stdlib/circuit.flow structu
 
 Initial scalar KL research implementation (Yang et al., arXiv:2611.30835). Positive finite f32 rates/scales; finite f32 means. f64 value and gradients refer to the exact supplied f32 parameters. No allocation or clamping.
 
-**Structs:** `StableKLScalar`, `StableKLNormal`, `StableKLPoissonBoundary`
+**Structs:** `StableKLScalar`, `StableKLNormal`, `StableKLPoissonBoundary`, `StableKLCategorical`
 
 **Functions:**
 
@@ -3802,6 +3802,8 @@ Initial scalar KL research implementation (Yang et al., arXiv:2611.30835). Posit
 | `stable_kl_poisson` | `(rate_p: f32, rate_q: f32) -> StableKLScalar` | D(Poisson(rate_p) \|\| Poisson(rate_q)). Zero rates deferred to boundary API. |
 | `stable_kl_normal` | `(mean_p: f32, scale_p: f32, mean_q: f32, scale_q: f32) -> StableKLNormal` | D(N(mean_p, scale_p^2) \|\| N(mean_q, scale_q^2)). Scale contribution = (r-1)^2/2 + (r-1)-log(r). |
 | `stable_kl_poisson_boundary` | `(rate_p: f32, rate_q: f32) -> StableKLPoissonBoundary` | - |
+| `stable_kl_logits` | `(p: span<f64>, q: span<f64>) -> StableKLCategorical` | KL(softmax(p) \|\| softmax(q)) for raw logits. |
+| `stable_kl_logits_grad` | `(p: span<f64>, q: span<f64>, grad_p: span<mut f64>, grad_q: span<mut f64>) -> StableKLCategorical` | KL(softmax(p) \|\| softmax(q)) with analytic gradients in grad_p and grad_q. grad_q = softmax(q) - softmax(p). grad_p[i] = P_i (w_i - E_P[w]) with w = log P - log Q. Outputs have the length of p. They are zeroed when the result is invalid or infinite, and untouched when their length is wrong. |
 
 ### `string.flow`
 
