@@ -68,6 +68,8 @@ int main(int argc, char **argv) {
             if ([t[0] isEqualToString:@"buffer"] && t.count >= 5) {
                 int idx = t[1].intValue;
                 if (idx < 0 || idx >= MAX_BUFS) {
+                    fprintf(stderr, "metal_run: launch.txt declares buffer %d; the runner holds buffers 0 to %d, scalars included\n",
+                            idx, MAX_BUFS - 1);
                     return 1;
                 }
                 bytes[idx] = (long)t[3].longLongValue * 4;
