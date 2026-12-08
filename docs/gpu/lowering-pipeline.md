@@ -59,6 +59,7 @@ All MLIR passes run in `mlir-opt` from LLVM 22.
 builtin.module(
   gpu.module(scf-for-to-while),
   spirv-attach-target{ver=v1.0 caps=Shader exts=SPV_KHR_storage_buffer_storage_class},
+  convert-math-to-spirv,
   convert-gpu-to-spirv,
   spirv.module(spirv-lower-abi-attrs, spirv-update-vce))
 ```
@@ -115,8 +116,14 @@ build/mlx-venv/bin/pip install mlx numpy
 ### PTX and cubin
 
 ```text
+--convert-math-to-llvm
 --gpu-lower-to-nvvm-pipeline=cubin-chip=sm_80 cubin-features=+ptx70 cubin-format=isa
 ```
+
+`--convert-math-to-llvm` runs first so a kernel's `math.fma` becomes
+`llvm.intr.fma` and then `fma.rn.f32`. Inside the pipeline,
+`convert-gpu-to-nvvm` would turn it into a call to libdevice's
+`__nv_fmaf`, and nothing here links libdevice.
 
 `mlir-opt --dump-pass-pipeline` expands it to:
 
@@ -142,8 +149,13 @@ The PTX is checked twice. Each kernel must be a `.visible .entry` with the
 parameters of the MLIR memref calling convention: five per 1-D memref
 (allocated and aligned pointer, offset, size, stride) and one per scalar.
 The same pipeline with `cubin-format=llvm` gives the NVVM IR, which `llc
--mtriple=nvptx64-nvidia-cuda` turns into a second PTX; the two must match
-instruction for instruction. LLVM has no PTX assembler, so nothing here
+-mtriple=nvptx64-nvidia-cuda` turns into a second PTX. The two normally
+match instruction for instruction. `llc` can schedule a block's
+instructions in another order than the MLIR serializer: in
+`complex_muladd.flow` it sets up two induction variables the other way
+round. A difference of that kind passes with a note, when every basic block
+holds the same instructions by opcode. Any other difference fails.
+`tests/gpu_lower/ptx_block_ops.flow` tests the comparison. LLVM has no PTX assembler, so nothing here
 assembles the PTX.
 
 `--target cubin` uses `cubin-format=bin`, which runs `ptxas`. Without
@@ -153,6 +165,7 @@ assembles the PTX.
 
 ```text
 builtin.module(
+  gpu.module(convert-math-to-llvm),
   rocdl-attach-target{chip=gfx90a},
   convert-scf-to-cf,
   gpu.module(convert-gpu-to-rocdl{chipset=gfx90a}),
@@ -197,7 +210,13 @@ The CPU build is `clang -O2 -ffp-model=strict -ffp-contract=on`, or
 whether bit for bit is possible:
 
 - The Metal compiler fuses `a * b + c` into one fused multiply-add.
-  `-ffp-contract=on` makes clang do the same within an expression. With
+  `-ffp-contract=on` makes clang do the same within an expression. The
+  kernel itself carries the same contraction: `mlg_gpu_muladd` emits
+  `a * b + c`, `a * b - c` and `c - a * b` as `math.fma`, the left
+  product first, as `mlg_try_fma` does for the host. Every target then
+  fuses the same operations. Before it, the PTX rounded each product, and
+  `complex_muladd.flow` differed from the CPU build in 2847 of 5766 floats,
+  by up to 1152 ulp. `tests/gpu_lower/fma_contract.flow` checks the PTX. With
   `-ffp-contract=off`, saxpy differed in 198 of 1000 elements, by up to
   122 ulp where `a * x` and `y` nearly cancel.
 - flowc marks a reduction loop `#pragma clang loop vectorize(enable)`, and

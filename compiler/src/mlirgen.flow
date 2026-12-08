@@ -20617,6 +20617,123 @@ function mlg_gpu_global_id(m: ptr<Mlg>, axis: string) -> i32 {
 }
 
 # MLIRGpuGenerator.generate_expression: the value, its type in *t.
+function mlg_gpu_expr(m: ptr<Mlg>, e: i32, t: ptr<i32>) -> i32
+
+function mlg_gpu_is_mul(m: ptr<Mlg>, x: i32) -> i32 {
+    if mlg_kind(m, x) == AST_BINOP and m[0].arena.nodes[x].ival == TOK_STAR {
+        return 1
+    }
+    return 0
+}
+
+# One arith op on two values of type `t`: `fop` for floats, `iop` otherwise.
+function mlg_gpu_arith(m: ptr<Mlg>, fop: string, iop: string, a: i32, b: i32, t: i32) -> i32 {
+    let s: i32 = mlg_gpu_new(m)
+    mlg_line(m)
+    mlg_gpu_v(m, s)
+    if mlg_gpu_is_float(t) == 1 {
+        mlg_s(m, " = " + fop + " ")
+    } else {
+        mlg_s(m, " = " + iop + " ")
+    }
+    mlg_gpu_v(m, a)
+    mlg_s(m, ", ")
+    mlg_gpu_v(m, b)
+    mlg_s(m, " : ")
+    mlg_gpu_put_type(m, t)
+    mlg_nl(m)
+    return s
+}
+
+function mlg_gpu_negf(m: ptr<Mlg>, v: i32, t: i32) -> i32 {
+    let s: i32 = mlg_gpu_new(m)
+    mlg_line(m)
+    mlg_gpu_v(m, s)
+    mlg_s(m, " = arith.negf ")
+    mlg_gpu_v(m, v)
+    mlg_s(m, " : ")
+    mlg_gpu_put_type(m, t)
+    mlg_nl(m)
+    return s
+}
+
+# a * b + c and its mirror images in a kernel, contracted the way the host
+# build contracts them (mlg_try_fma, clang's -ffp-contract=on): the left
+# product is tried first, a * b - c negates the addend and c - a * b the
+# product's first factor. Without this a kernel rounds the product on its own
+# and the same Flow expression means one function on the CPU and Metal and
+# another under NVVM. math.fma is a fused multiply-add on every target:
+# fma.rn under NVVM, Fma under SPIR-V, fma() in MSL. Integer and mixed-type
+# sums keep the separate operations.
+function mlg_gpu_muladd(m: ptr<Mlg>, e: i32, t: ptr<i32>) -> i32 {
+    let op: i32 = m[0].arena.nodes[e].ival
+    let l: i32 = m[0].arena.nodes[e].a
+    let r: i32 = m[0].arena.nodes[e].b
+    let mut mul: i32 = r
+    let mut other: i32 = l
+    let mut mul_left: i32 = 0
+    if mlg_gpu_is_mul(m, l) == 1 {
+        mul = l
+        other = r
+        mul_left = 1
+    }
+    let mut at: i32 = 0
+    let mut bt: i32 = 0
+    let mut ct: i32 = 0
+    let mut av: i32 = 0
+    let mut bv: i32 = 0
+    let mut cv: i32 = 0
+    if mul_left == 1 {
+        av = mlg_gpu_expr(m, m[0].arena.nodes[mul].a, &at)
+        bv = mlg_gpu_expr(m, m[0].arena.nodes[mul].b, &bt)
+        cv = mlg_gpu_expr(m, other, &ct)
+    } else {
+        cv = mlg_gpu_expr(m, other, &ct)
+        av = mlg_gpu_expr(m, m[0].arena.nodes[mul].a, &at)
+        bv = mlg_gpu_expr(m, m[0].arena.nodes[mul].b, &bt)
+    }
+    if m[0].err != 0 {
+        return 0
+    }
+    let mut sub: string = "arith.subf"
+    let mut isub: string = "arith.subi"
+    if op == TOK_PLUS {
+        sub = "arith.addf"
+        isub = "arith.addi"
+    }
+    if mlg_gpu_is_float(at) == 0 or at != bt or at != ct {
+        # No contraction: the product, then the sum, in source order.
+        let pv: i32 = mlg_gpu_arith(m, "arith.mulf", "arith.muli", av, bv, at)
+        if mul_left == 1 {
+            t[0] = at
+            return mlg_gpu_arith(m, sub, isub, pv, cv, at)
+        }
+        t[0] = ct
+        return mlg_gpu_arith(m, sub, isub, cv, pv, ct)
+    }
+    if op == TOK_MINUS {
+        if mul_left == 1 {
+            cv = mlg_gpu_negf(m, cv, at)
+        } else {
+            av = mlg_gpu_negf(m, av, at)
+        }
+    }
+    let s: i32 = mlg_gpu_new(m)
+    mlg_line(m)
+    mlg_gpu_v(m, s)
+    mlg_s(m, " = math.fma ")
+    mlg_gpu_v(m, av)
+    mlg_s(m, ", ")
+    mlg_gpu_v(m, bv)
+    mlg_s(m, ", ")
+    mlg_gpu_v(m, cv)
+    mlg_s(m, " : ")
+    mlg_gpu_put_type(m, at)
+    mlg_nl(m)
+    t[0] = at
+    return s
+}
+
 function mlg_gpu_expr(m: ptr<Mlg>, e: i32, t: ptr<i32>) -> i32 {
     if m[0].err != 0 {
         return 0
@@ -20755,6 +20872,11 @@ function mlg_gpu_expr(m: ptr<Mlg>, e: i32, t: ptr<i32>) -> i32 {
     }
     if k == AST_BINOP {
         let op2: i32 = m[0].arena.nodes[e].ival
+        if op2 == TOK_PLUS or op2 == TOK_MINUS {
+            if mlg_gpu_is_mul(m, m[0].arena.nodes[e].a) == 1 or mlg_gpu_is_mul(m, m[0].arena.nodes[e].b) == 1 {
+                return mlg_gpu_muladd(m, e, t)
+            }
+        }
         let mut lt: i32 = 0
         let mut rt: i32 = 0
         let lv: i32 = mlg_gpu_expr(m, m[0].arena.nodes[e].a, &lt)

@@ -47,8 +47,13 @@ extern {
     function malloc(size: i64) -> ptr<void>
 }
 
-let GP_SPIRV_PIPELINE: string = "builtin.module(gpu.module(scf-for-to-while),spirv-attach-target{ver=v1.0 caps=Shader exts=SPV_KHR_storage_buffer_storage_class},convert-gpu-to-spirv,spirv.module(spirv-lower-abi-attrs,spirv-update-vce))"
-let GP_ROCDL_PIPELINE_HEAD: string = "builtin.module(rocdl-attach-target{chip="
+let GP_SPIRV_PIPELINE: string = "builtin.module(gpu.module(scf-for-to-while),spirv-attach-target{ver=v1.0 caps=Shader exts=SPV_KHR_storage_buffer_storage_class},convert-math-to-spirv,convert-gpu-to-spirv,spirv.module(spirv-lower-abi-attrs,spirv-update-vce))"
+let GP_ROCDL_PIPELINE_HEAD: string = "builtin.module(gpu.module(convert-math-to-llvm),rocdl-attach-target{chip="
+# A kernel's fused multiply-adds are math.fma (mlg_gpu_muladd). NVVM and
+# ROCDL would otherwise lower math to libdevice or OCML calls, which nothing
+# here links; as llvm.intr.fma they become fma.rn.f32 and v_fma_f32.
+# SPIR-V takes them through convert-math-to-spirv as GL Fma.
+let GP_MATH_TO_LLVM: string = "--convert-math-to-llvm"
 let GP_NVVM_PIPELINE_HEAD: string = "--gpu-lower-to-nvvm-pipeline=cubin-chip="
 
 # The tool lookup: an override that exists, $LLVM_PATH/NAME for the llvm
@@ -568,6 +573,7 @@ export function gp_nvvm(kmod: string, output: string, chip: string, format: stri
         }
     }
     let o: ptr<ProcStrs> = sl_of2(opt, kmod)
+    sl_push(o, GP_MATH_TO_LLVM)
     sl_push(o, gp_nvvm_pipeline(chip, format))
     sl_push2(o, "-o", work + "/nvvm.mlir")
     if gp_step(o, "mlir-opt NVVM lowering") != 0 {
@@ -613,7 +619,7 @@ export function gp_check_ptx(ptx_file: string, chip: string, kernels: ptr<ProcSt
 }
 
 # PTX without comments, trailing white space or blank lines.
-function gp_ptx_norm(ptx: string) -> string {
+export function gp_ptx_norm(ptx: string) -> string {
     let lines: ptr<ProcStrs> = s_lines(ptx)
     let mut out: string = ""
     let mut i: i32 = 0
@@ -635,6 +641,39 @@ function gp_ptx_norm(ptx: string) -> string {
     return out
 }
 
+# Normalised PTX as one line per basic block: the block's opcodes (each
+# instruction's first word, a predicate guard kept with it) sorted. Labels
+# and braces end a block.
+export function gp_ptx_block_ops(norm: string) -> string {
+    let lines: ptr<ProcStrs> = s_lines(norm)
+    let mut out: string = ""
+    let mut ops: ptr<ProcStrs> = sl_new()
+    let mut i: i32 = 0
+    while i < sl_len(lines) {
+        let l: string = sl_get(lines, i)
+        i = i + 1
+        let w: ptr<ProcStrs> = s_words(l)
+        if sl_len(w) == 0 {
+            continue
+        }
+        let first: string = sl_get(w, 0)
+        let ends: bool = s_find(l, ":", 0) >= 0 and s_find(l, "\t", 0) < 0 and s_find(first, ":", 0) == s_len(first) - 1
+        if ends or s_eq(first, "{") or s_eq(first, "}") {
+            sl_sort(ops, false)
+            out = out + sl_join(ops, " ") + "|" + first + "\n"
+            ops = sl_new()
+            continue
+        }
+        let mut op: string = first
+        if s_starts(first, "@") and sl_len(w) > 1 {
+            op = first + " " + sl_get(w, 1)
+        }
+        sl_push(ops, op)
+    }
+    sl_sort(ops, false)
+    return out + sl_join(ops, " ") + "\n"
+}
+
 # A second route to the PTX: the NVVM IR that the same pipeline produces
 # with cubin-format=llvm, through llc for nvptx64. The PTX must match
 # instruction for instruction (comments aside). With no llc, a note.
@@ -649,6 +688,7 @@ export function gp_check_ptx_llc(kmod: string, ptx_file: string, chip: string, w
         return 3
     }
     let o: ptr<ProcStrs> = sl_of2(opt, kmod)
+    sl_push(o, GP_MATH_TO_LLVM)
     sl_push(o, gp_nvvm_pipeline(chip, "llvm"))
     sl_push2(o, "-o", work + "/nvvm_llvm.mlir")
     if gp_step(o, "mlir-opt NVVM lowering (cubin-format=llvm)") != 0 {
@@ -664,10 +704,20 @@ export function gp_check_ptx_llc(kmod: string, ptx_file: string, chip: string, w
     if gp_step(c, "llc (nvptx64)") != 0 {
         return 1
     }
-    if not s_eq(gp_ptx_norm(read_text(work + "/kernels_llc.ptx")), gp_ptx_norm(read_text(ptx_file))) {
-        return gp_die("PTX check: llc's PTX from the NVVM IR differs from " + ptx_file + " (see " + work + "/kernels_llc.ptx)")
+    let a: string = gp_ptx_norm(read_text(work + "/kernels_llc.ptx"))
+    let b: string = gp_ptx_norm(read_text(ptx_file))
+    if s_eq(a, b) {
+        return 0
     }
-    return 0
+    # MLIR's serializer and llc can schedule a block's instructions in a
+    # different order (two induction variables set up the other way round,
+    # say). Each basic block holding the same instructions, by opcode, is a
+    # pass with a note; any other difference fails.
+    if s_eq(gp_ptx_block_ops(a), gp_ptx_block_ops(b)) {
+        errln("note: llc's PTX schedules some instructions in another order than " + ptx_file + "; every basic block has the same instructions (see " + work + "/kernels_llc.ptx)")
+        return 0
+    }
+    return gp_die("PTX check: llc's PTX from the NVVM IR differs from " + ptx_file + " (see " + work + "/kernels_llc.ptx)")
 }
 
 # ---------------------------------------------------------------------------

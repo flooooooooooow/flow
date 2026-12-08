@@ -1,0 +1,99 @@
+# complex_muladd: out[b] = d * I + coef * (x[b] @ p[b]) over a batch of
+# complex64 matrices stored (re, im) as f32. The inner loop is
+# re + (xr * pr - xi * pi), so the kernel holds both a * b - c * d and
+# c + a * b: the host build fuses them (clang -ffp-contract=on), and every
+# GPU target must fuse them the same way to stay bit for bit.
+# From diffFlow's matrix exponential.
+
+extern {
+    function calloc(n: i64, s: i64) -> ptr<void>
+    function fopen(path: string, mode: string) -> ptr<void>
+    function fwrite(buf: ptr<void>, size: i64, count: i64, fp: ptr<void>) -> i64
+    function fputs(s: string, fp: ptr<void>) -> i32
+    function fclose(fp: ptr<void>) -> i32
+    function getenv(name: string) -> string
+}
+
+let mut cpu_tid_x: i32 = 0
+
+function gpu_thread_id() -> i32 {
+    return cpu_tid_x
+}
+
+@gpu
+function cgemm_affine(x: ptr<f32>, p: ptr<f32>, out: ptr<f32>, d: f32, coef: f32,
+                      n: i32, count: i32) {
+    let t = gpu_thread_id()
+    let nn = n * n
+    if t < nn * count {
+        let b = t / nn
+        let r = t - b * nn
+        let i = r / n
+        let j = r - i * n
+        let xb = b * nn * 2 + i * n * 2
+        let pb = b * nn * 2 + j * 2
+        let mut re: f32 = 0.0
+        let mut im: f32 = 0.0
+        for k in 0 to n {
+            let xr = x[xb + k * 2]
+            let xi = x[xb + k * 2 + 1]
+            let pr = p[pb + k * n * 2]
+            let pi = p[pb + k * n * 2 + 1]
+            re = re + (xr * pr - xi * pi)
+            im = im + (xr * pi + xi * pr)
+        }
+        let mut diag: f32 = 0.0
+        if i == j {
+            diag = d
+        }
+        out[t * 2] = diag + coef * re
+        out[t * 2 + 1] = coef * im
+    }
+}
+
+function dump(dir: string, name: string, p: ptr<void>, bytes: i64) {
+    let fp: ptr<void> = fopen(dir + "/" + name, "wb")
+    let _w: i64 = fwrite(p, 1, bytes, fp)
+    let _c: i32 = fclose(fp)
+}
+
+function main() -> i32 {
+    let dir: string = getenv("FLOW_GPU_LOWER_DATA")
+    let n: i32 = 31
+    let count: i32 = 3
+    let len: i32 = n * n * count * 2
+    let x: ptr<f32> = calloc(len as i64, 4) as ptr<f32>
+    let p: ptr<f32> = calloc(len as i64, 4) as ptr<f32>
+    let out: ptr<f32> = calloc(len as i64, 4) as ptr<f32>
+    let dd: ptr<f32> = calloc(1, 4) as ptr<f32>
+    let cc: ptr<f32> = calloc(1, 4) as ptr<f32>
+    let nb: ptr<i32> = calloc(1, 4) as ptr<i32>
+    let cb: ptr<i32> = calloc(1, 4) as ptr<i32>
+    dd[0] = 1.0
+    cc[0] = 0.25
+    nb[0] = n
+    cb[0] = count
+    let mut s: i32 = 12345
+    for i in 0 to len {
+        s = (s * 1103 + 12345) % 65536
+        x[i] = (s as f32) / 32768.0 - 1.0
+        s = (s * 1103 + 12345) % 65536
+        p[i] = (s as f32) / 32768.0 - 1.0
+    }
+    dump(dir, "in_0.bin", x as ptr<void>, (len * 4) as i64)
+    dump(dir, "in_1.bin", p as ptr<void>, (len * 4) as i64)
+    dump(dir, "in_2.bin", out as ptr<void>, (len * 4) as i64)
+    dump(dir, "in_3.bin", dd as ptr<void>, 4)
+    dump(dir, "in_4.bin", cc as ptr<void>, 4)
+    dump(dir, "in_5.bin", nb as ptr<void>, 4)
+    dump(dir, "in_6.bin", cb as ptr<void>, 4)
+    for t in 0 to n * n * count {
+        cpu_tid_x = t
+        cgemm_affine(x, p, out, dd[0], cc[0], n, count)
+    }
+    dump(dir, "out_2.bin", out as ptr<void>, (len * 4) as i64)
+    let fp: ptr<void> = fopen(dir + "/launch.txt", "w")
+    let _a: i32 = fputs("buffer 0 f32 5766 in\nbuffer 1 f32 5766 in\nbuffer 2 f32 5766 out\nbuffer 3 f32 1 scalar\nbuffer 4 f32 1 scalar\nbuffer 5 i32 1 scalar\nbuffer 6 i32 1 scalar\ndispatch cgemm_affine 46 1 1 0 1 2 3 4 5 6\n", fp)
+    let _c: i32 = fclose(fp)
+    return 0
+}
