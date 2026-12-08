@@ -57,7 +57,7 @@ takes it from the SPIR-V.
 
 Issue #1885 adds two attributes.
 
-```flow
+```flow ignore="the checked-in bootstrap C predates @workgroup_size until it is regenerated; tests/gpu_lower/kernels/shared_reduce.flow compiles the same kernel"
 import std.gpu_cpu
 
 @gpu
