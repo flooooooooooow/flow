@@ -32,6 +32,16 @@
 # + - * /, unary minus, `as f32` / `as f64` on integers and the primitives
 # sin cos exp log sqrt sigmoid. The function ends with one `return`.
 #
+# `while COND { ... }` is accepted when COND uses only integers and booleans.
+# Each executed iteration records one tick node and the loop also stops once
+# the tape has failed, so max_tape_nodes bounds it (status 2 when exceeded).
+#
+# Calls to functions of the same file are accepted when they take floats,
+# integers and read-only data aggregates, return a float of the same width and
+# obey the same rules. Each is generated once as rv_<f>_fn_<name>, which records
+# on the shared tape. Trainable aggregates cannot be passed whole. Direct and
+# mutual recursion is rejected with the cycle in the message.
+#
 # Locals that are arrays or structs are allowed, with a type annotation and a
 # value for every element ([a, b], [x; N], Name { f: v }). Their float
 # elements can be written. Arguments cannot.

@@ -93,9 +93,26 @@ The function can write their float elements with `=`, `+=`, `-=`, `*=` and
 as a list, a `[x; N]` repeat of a float, or a struct literal naming every
 field. Whole-aggregate assignment and copies are refused.
 
-The tool refuses recursion, extern calls, pointers, aliases of arrays or
-structs, writes to arguments (including `p.field = x` and `w[i] = x`),
-`while` loops and any loop bound or branch condition that uses a
+`while COND { ... }` loops are accepted when the condition uses only integers
+and booleans. Every executed iteration records one tick node on the tape, and
+the loop also stops once the tape has failed. The `max_tape_nodes` budget
+therefore bounds the work, and a loop that never ends returns status 2
+instead of hanging. A loop count is not differentiated, as with `for`.
+
+A function of the same file can be called from the differentiated function
+when it takes floats, integers and read-only data arrays or structs and
+returns a float of the same width. The generator emits it as a helper that
+records on the same tape, so the gradient flows through it. Helpers can call
+other helpers and run inside loops. A float argument is any float expression,
+for example `p.a` or `p.b[i]`. A data aggregate is passed by its name. A
+trainable aggregate cannot be passed whole, so pass its float elements. The
+helper body follows the same rules as the differentiated function.
+
+The tool refuses direct and mutual recursion (the message names the cycle,
+such as `recursion: ping -> pong -> ping`), extern calls, pointers, aliases of
+arrays or structs, writes to arguments (including `p.field = x` and
+`w[i] = x`), `loop` statements, calls to functions that are not in the file,
+and any loop bound, `while` condition or branch condition that uses a
 floating-point value or a local derived from the trainable argument. The
 accepted subset is listed at the top of `scripts/tools/grad/reverse.flow`.
 
@@ -109,8 +126,9 @@ status 3 without exhausting memory. This exercises the status mapping and the
 caller handling of the allocation failure path. The `calloc` failure branch
 itself shares that return path.
 
-Tests are in `tests/scripts/grad_reverse.flow` and
-`tests/scripts/grad_reverse_tree.flow`. They run the generated code through the
+Tests are in `tests/scripts/grad_reverse.flow`,
+`tests/scripts/grad_reverse_tree.flow` and
+`tests/scripts/grad_reverse_while_calls.flow`. They run the generated code through the
 C and MLIR backends and compare each gradient leaf with analytic values and
 finite differences.
 
