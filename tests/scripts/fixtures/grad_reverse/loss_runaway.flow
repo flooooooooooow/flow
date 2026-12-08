@@ -1,0 +1,9 @@
+# A loop that never ends on its own. Its condition is always true and the
+# body does no float work. The tape budget ends it.
+function loss_runaway(w: array<f64, 2>) -> f64 {
+    let mut k: i32 = 0
+    while true {
+        k = k + 1
+    }
+    return w[0]
+}

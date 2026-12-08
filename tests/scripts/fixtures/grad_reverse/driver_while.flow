@@ -1,0 +1,91 @@
+# Driver appended after loss_while.flow and its generated module. Returns 0
+# when the gradient matches a forward-mode recurrence and central finite
+# differences, and the tape limits behave on a while loop.
+
+function fd_while(w: array<f64, 2>, x0: f64, n: i32, m: i32, k: i32) -> f64 {
+    let h: f64 = 1.0e-6
+    let mut up: array<f64, 2> = [w[0], w[1]]
+    let mut dn: array<f64, 2> = [w[0], w[1]]
+    up[k] = w[k] + h
+    dn[k] = w[k] - h
+    return (loss_while(up, x0, n, m) - loss_while(dn, x0, n, m)) / (2.0 * h)
+}
+
+# Forward-mode derivative of the same recurrence, independent of the tape.
+function fwd_while(w: array<f64, 2>, x0: f64, n: i32, m: i32, k: i32) -> f64 {
+    let mut s: f64 = x0
+    let mut d: f64 = 0.0
+    let mut i: i32 = 0
+    while i < n {
+        let mut inc: f64 = 1.0
+        if k == 0 {
+            inc = s
+        }
+        d = d * w[0] + inc
+        s = s * w[0] + w[1]
+        i = i + 1
+    }
+    let mut q: i32 = m
+    while q > 1 {
+        let mut inc2: f64 = 0.0
+        if k == 0 {
+            inc2 = s
+        }
+        d = d * w[0] + inc2
+        s = s * w[0]
+        q = q / 2
+    }
+    return d
+}
+
+function main() -> i32 {
+    let w: array<f64, 2> = [1.1, 0.5]
+    let x0: f64 = 2.0
+    let r: RevGrad_loss_while = rev_grad_loss_while(w, x0, 5, 8, 1000)
+    if r.status != REV_loss_while_OK {
+        return 1
+    }
+    let primal: f64 = loss_while(w, x0, 5, 8)
+    let dv: f64 = r.value - primal
+    if dv > 1.0e-12 or dv < -1.0e-12 {
+        return 3
+    }
+    for k in 0 to 2 {
+        let da: f64 = r.grad[k] - fwd_while(w, x0, 5, 8, k)
+        if da > 1.0e-10 or da < -1.0e-10 {
+            return 10 + k
+        }
+        let df: f64 = r.grad[k] - fd_while(w, x0, 5, 8, k)
+        if df > 1.0e-5 or df < -1.0e-5 {
+            return 20 + k
+        }
+        printf("grad %d %.9e\n", k, r.grad[k])
+    }
+    printf("value %.9e nodes %d\n", r.value, r.tape_nodes)
+
+    # Zero iterations: the loss is x0 and the gradient is zero.
+    let z: RevGrad_loss_while = rev_grad_loss_while(w, x0, 0, 1, 1000)
+    if z.status != REV_loss_while_OK {
+        return 30
+    }
+    if z.grad[0] != 0.0 or z.grad[1] != 0.0 {
+        return 31
+    }
+    # The budget is exact: the node count fits and one less does not.
+    let need: i32 = r.tape_nodes
+    let fit: RevGrad_loss_while = rev_grad_loss_while(w, x0, 5, 8, need)
+    if fit.status != REV_loss_while_OK {
+        return 32
+    }
+    let full: RevGrad_loss_while = rev_grad_loss_while(w, x0, 5, 8, need - 1)
+    if full.status != REV_loss_while_TAPE_FULL {
+        return 33
+    }
+    # A trip count far above the budget ends with status 2.
+    let big: RevGrad_loss_while = rev_grad_loss_while(w, x0, 1000000000, 8, 500)
+    if big.status != REV_loss_while_TAPE_FULL {
+        return 34
+    }
+    printf("status full %d big %d\n", full.status, big.status)
+    return 0
+}

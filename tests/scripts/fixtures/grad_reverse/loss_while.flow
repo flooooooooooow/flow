@@ -1,0 +1,17 @@
+# s_{k+1} = s_k * w[0] + w[1] for as many steps as the integer n says, then
+# a halving loop whose trip count comes from the integer m. Only integers
+# decide how often each loop runs.
+function loss_while(w: array<f64, 2>, x0: f64, n: i32, m: i32) -> f64 {
+    let mut s: f64 = x0
+    let mut k: i32 = 0
+    while k < n {
+        s = s * w[0] + w[1]
+        k = k + 1
+    }
+    let mut q: i32 = m
+    while q > 1 {
+        s = s * w[0]
+        q = q / 2
+    }
+    return s
+}

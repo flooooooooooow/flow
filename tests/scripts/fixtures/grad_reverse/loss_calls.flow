@@ -1,0 +1,18 @@
+# Helpers called in a loop. act(z, a) = a z / (1 + z^2) and its derivative in z
+# is a (1 - z^2) / (1 + z^2)^2. sq is called from act and from the loss.
+# loss = sum_i sq(act(w[i], x[i]) - y[i]).
+function sq(r: f64) -> f64 {
+    return r * r
+}
+
+function act(z: f64, a: f64) -> f64 {
+    return a * z / (1.0 + sq(z))
+}
+
+function loss_calls(w: array<f64, 4>, x: array<f64, 4>, y: array<f64, 4>) -> f64 {
+    let mut s: f64 = 0.0
+    for i in 0 to 4 {
+        s = s + sq(act(w[i], x[i]) - y[i])
+    }
+    return s
+}

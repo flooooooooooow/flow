@@ -32,6 +32,16 @@
 # + - * /, unary minus, `as f32` / `as f64` on integers and the primitives
 # sin cos exp log sqrt sigmoid. The function ends with one `return`.
 #
+# `while COND { ... }` is accepted when COND uses only integers and booleans.
+# Each executed iteration records one tick node and the loop also stops once
+# the tape has failed, so max_tape_nodes bounds it (status 2 when exceeded).
+#
+# Calls to functions of the same file are accepted when they take floats,
+# integers and read-only data aggregates, return a float of the same width and
+# obey the same rules. Each is generated once as rv_<f>_fn_<name>, which records
+# on the shared tape. Trainable aggregates cannot be passed whole. Direct and
+# mutual recursion is rejected with the cycle in the message.
+#
 # Locals that are arrays or structs are allowed, with a type annotation and a
 # value for every element ([a, b], [x; N], Name { f: v }). Their float
 # elements can be written. Arguments cannot.
@@ -49,7 +59,7 @@
 # branch choices are not differentiated. A node with an exactly zero adjoint
 # is skipped in the reverse sweep.
 
-import .text { ft_out, ft_errln, ft_eq, ft_len, ft_itoa, ft_read_file, ft_replace, ft_starts, ft_slice, ft_list_new, ft_list_push, ft_list_has, StrList }
+import .text { ft_out, ft_errln, ft_eq, ft_len, ft_itoa, ft_read_file, ft_replace, ft_starts, ft_slice, ft_list_new, ft_list_push, ft_list_has, ft_list_len, ft_list_get, StrList }
 import "reverse_rt.flow"
 
 extern {
@@ -138,6 +148,15 @@ struct Gen {
     flty: ptr<i32>,
     floff: ptr<i32>,
     nfl: i32,
+    vbase: i32,
+    cstack: ptr<StrList>,
+    cdone: ptr<StrList>,
+    cfuncs: string,
+    ckind: ptr<i32>,
+    cty: ptr<string>,
+    cstart: ptr<i32>,
+    ccount: ptr<i32>,
+    ncp: i32,
 }
 
 # Result of reading an access path such as p.layers[i].w[j].
@@ -346,7 +365,7 @@ function is_float_lit(text: string) -> bool {
 function env_find(g: ptr<Gen>, name: string) -> i32 {
     let names: ptr<string> = g[0].vname
     let mut i: i32 = g[0].nv - 1
-    while i >= 0 {
+    while i >= g[0].vbase {
         if ft_eq(names[i], name) {
             return i
         }
@@ -768,6 +787,253 @@ function rg_atoi(s: string) -> i32 {
     return v
 }
 
+# ---------------------------------------------------------------------------
+# Helper functions. A pure function of the same file, called from the
+# differentiated one, becomes a generated function rv_<f>_fn_<name> that takes
+# the tape, the float arguments as node indices, integers and read-only data
+# aggregates by value, and returns a node index. Its body goes through the same
+# parser with a fresh environment, so the same rules hold inside it.
+# ---------------------------------------------------------------------------
+
+function callee_index(g: ptr<Gen>, name: string) -> i32 {
+    let mut i: i32 = 0
+    while i < ft_list_len(g[0].cdone) {
+        if ft_eq(ft_list_get(g[0].cdone, i), name) {
+            return i
+        }
+        i = i + 1
+    }
+    return -1
+}
+
+function recursion_path(g: ptr<Gen>, name: string) -> string {
+    let mut path: string = ""
+    let mut on: bool = false
+    let mut i: i32 = 0
+    while i < ft_list_len(g[0].cstack) {
+        let n: string = ft_list_get(g[0].cstack, i)
+        if ft_eq(n, name) {
+            on = true
+        }
+        if on {
+            path = path + n + " -> "
+        }
+        i = i + 1
+    }
+    return path + name
+}
+
+# Generates the helper `name` once and returns its index, or -1 after failing.
+function gen_callee(g: ptr<Gen>, name: string) -> i32 {
+    let done: i32 = callee_index(g, name)
+    if done >= 0 {
+        return done
+    }
+    if ft_list_has(g[0].cstack, name) {
+        rg_fail(g, "recursion: " + recursion_path(g, name))
+        return -1
+    }
+    let at: i32 = find_function_token(g, name)
+    if at < 0 {
+        rg_fail(g, "unsupported call to " + name + "; only sin cos exp log sqrt sigmoid and functions of the same file are supported")
+        return -1
+    }
+    if ft_list_len(g[0].cdone) >= 64 or g[0].ncp >= 480 {
+        rg_fail(g, "too many helper functions")
+        return -1
+    }
+    let s_pos: i32 = g[0].pos
+    let s_paren: i32 = g[0].paren
+    let s_nv: i32 = g[0].nv
+    let s_vbase: i32 = g[0].vbase
+    let s_body: string = g[0].body
+    let s_ind: i32 = g[0].ind
+    let s_ret: string = g[0].ret
+    let s_has: i32 = g[0].has_ret
+    ft_list_push(g[0].cstack, name)
+    g[0].pos = at + 2
+    g[0].paren = 0
+    g[0].vbase = g[0].nv
+    g[0].body = ""
+    g[0].ind = 0
+    g[0].ret = ""
+    g[0].has_ret = 0
+    let first: i32 = g[0].ncp
+    let mut count: i32 = 0
+    let mut sig: string = "rv_tp: ptr<RvTape_" + g[0].fname + ">"
+    if is_p(g, "<") {
+        rg_fail(g, "helper " + name + " is generic; generic functions are not supported")
+    }
+    expect_p(g, "(")
+    while failed(g) == false and tk(g) != RT_EOF and is_p(g, ")") == false {
+        if is_w(g, "mut") {
+            rg_fail(g, "helper " + name + " has a mutable argument")
+            break
+        }
+        let pname: string = tt(g)
+        adv(g)
+        expect_p(g, ":")
+        let cls: i32 = rg_parse_type(g)
+        if failed(g) {
+            break
+        }
+        let ty: string = g[0].ty_text
+        let tid: i32 = g[0].ty_id
+        let ck: ptr<i32> = g[0].ckind
+        let ct: ptr<string> = g[0].cty
+        if cls == TY_FLT {
+            if ft_eq(ty, g[0].ftype) == false {
+                rg_fail(g, "mixed precision: helper argument " + pname + " is " + ty + " in a " + g[0].ftype + " function")
+                break
+            }
+            sig = sig + ", " + pname + ": i32"
+            env_push(g, pname, V_FLT, 1, 0, "")
+            ck[g[0].ncp] = 1
+            ct[g[0].ncp] = ty
+        } elif cls == TY_INT {
+            sig = sig + ", " + pname + ": " + ty
+            env_push(g, pname, V_INT, 0, 0, ty)
+            ck[g[0].ncp] = 2
+            ct[g[0].ncp] = ty
+        } elif cls == TY_AGG {
+            if ft_eq(ty, g[0].ftype) == false {
+                rg_fail(g, "mixed precision: helper argument " + pname + " is " + ty + " in a " + g[0].ftype + " function")
+                break
+            }
+            sig = sig + ", " + pname + ": " + ty_decl(g, tid)
+            env_push(g, pname, V_DAGG, 0, tid, ty)
+            ck[g[0].ncp] = 3
+            ct[g[0].ncp] = ty_decl(g, tid)
+        } else {
+            rg_fail(g, "helper argument " + pname + " has an unsupported type")
+            break
+        }
+        g[0].ncp = g[0].ncp + 1
+        count = count + 1
+        if is_p(g, ",") {
+            adv(g)
+        } elif is_p(g, ")") == false {
+            rg_fail(g, "expected , or ) in the parameter list of " + name)
+            break
+        }
+    }
+    if failed(g) == false {
+        expect_p(g, ")")
+    }
+    if failed(g) == false {
+        if is_p(g, "->") {
+            adv(g)
+            let rc: i32 = rg_parse_type(g)
+            if failed(g) == false and (rc != TY_FLT or ft_eq(g[0].ty_text, g[0].ftype) == false) {
+                rg_fail(g, "helper " + name + " must return " + g[0].ftype)
+            }
+        } else {
+            rg_fail(g, "helper " + name + " must return a floating-point value")
+        }
+    }
+    if failed(g) == false {
+        expect_p(g, "{")
+    }
+    if failed(g) == false {
+        parse_block(g, 1)
+    }
+    if failed(g) == false and g[0].has_ret == 0 {
+        rg_fail(g, "helper " + name + " has no return")
+    }
+    let text: string = "function " + g[0].pre + "fn_" + name + "(" + sig + ") -> i32 {\n" + g[0].body + "    return " + g[0].ret + "\n}\n\n"
+    let ok: bool = failed(g) == false
+    g[0].pos = s_pos
+    g[0].paren = s_paren
+    g[0].nv = s_nv
+    g[0].vbase = s_vbase
+    g[0].body = s_body
+    g[0].ind = s_ind
+    g[0].ret = s_ret
+    g[0].has_ret = s_has
+    g[0].cstack[0].len = g[0].cstack[0].len - 1
+    if ok == false {
+        return -1
+    }
+    let idx: i32 = ft_list_len(g[0].cdone)
+    ft_list_push(g[0].cdone, name)
+    let cs: ptr<i32> = g[0].cstart
+    let cc: ptr<i32> = g[0].ccount
+    cs[idx] = first
+    cc[idx] = count
+    g[0].cfuncs = g[0].cfuncs + text
+    return idx
+}
+
+# The cursor is on the `(` of a call to the helper `name`.
+function parse_user_call(g: ptr<Gen>, name: string) -> Ex {
+    let ci: i32 = gen_callee(g, name)
+    if failed(g) or ci < 0 {
+        return Ex { kind: K_BAD, code: "", dep: 0 }
+    }
+    let cs: ptr<i32> = g[0].cstart
+    let cc: ptr<i32> = g[0].ccount
+    let ck: ptr<i32> = g[0].ckind
+    let ct: ptr<string> = g[0].cty
+    let start: i32 = cs[ci]
+    let cnt: i32 = cc[ci]
+    adv(g)
+    g[0].paren = g[0].paren + 1
+    let mut args: string = "rv_tp"
+    let mut dep: i32 = 0
+    let mut a: i32 = 0
+    while a < cnt {
+        if a > 0 {
+            if is_p(g, ",") == false {
+                return ex_bad(g, name + " expects " + ft_itoa(cnt) + " arguments")
+            }
+            adv(g)
+        }
+        let kind: i32 = ck[start + a]
+        if kind == 3 {
+            if tk(g) != RT_ID {
+                return ex_bad(g, "argument " + ft_itoa(a + 1) + " of " + name + " must be the name of a read-only data aggregate")
+            }
+            let an: string = tt(g)
+            let vi: i32 = env_find(g, an)
+            if vi < 0 {
+                return ex_bad(g, "unknown name " + an)
+            }
+            let kinds: ptr<i32> = g[0].vkind
+            if kinds[vi] != V_DAGG {
+                return ex_bad(g, "argument " + ft_itoa(a + 1) + " of " + name + " must be a read-only data aggregate; a trainable or local aggregate cannot be passed whole, pass its float elements")
+            }
+            let lens: ptr<i32> = g[0].vlen
+            if ft_eq(ty_decl(g, lens[vi]), ct[start + a]) == false {
+                return ex_bad(g, "argument " + ft_itoa(a + 1) + " of " + name + " has type " + ty_decl(g, lens[vi]) + ", expected " + ct[start + a])
+            }
+            adv(g)
+            args = args + ", " + an
+        } else {
+            let e: Ex = parse_or(g)
+            if failed(g) {
+                return e
+            }
+            if kind == 1 and e.kind != K_FLT {
+                return ex_bad(g, "argument " + ft_itoa(a + 1) + " of " + name + " must be a floating-point value")
+            }
+            if kind == 2 and e.kind != K_INT {
+                return ex_bad(g, "argument " + ft_itoa(a + 1) + " of " + name + " must be an integer")
+            }
+            if e.dep != 0 {
+                dep = 1
+            }
+            args = args + ", " + e.code
+        }
+        a = a + 1
+    }
+    if is_p(g, ")") == false {
+        return ex_bad(g, name + " expects " + ft_itoa(cnt) + " arguments")
+    }
+    adv(g)
+    g[0].paren = g[0].paren - 1
+    return Ex { kind: K_FLT, code: g[0].pre + "fn_" + name + "(" + args + ")", dep: dep }
+}
+
 function parse_call(g: ptr<Gen>, name: string) -> Ex {
     if ft_eq(name, g[0].fname) {
         return ex_bad(g, "recursion: " + name + " calls itself")
@@ -776,7 +1042,7 @@ function parse_call(g: ptr<Gen>, name: string) -> Ex {
         return ex_bad(g, "call to extern (FFI) function " + name + " is not supported")
     }
     if is_primitive(name) == false {
-        return ex_bad(g, "unsupported call to " + name + "; only sin cos exp log sqrt sigmoid are supported")
+        return parse_user_call(g, name)
     }
     adv(g)
     g[0].paren = g[0].paren + 1
@@ -1609,6 +1875,28 @@ function parse_for(g: ptr<Gen>) -> void {
     emit(g, "}")
 }
 
+# while COND { ... } with an integer or boolean condition. Each executed
+# iteration records one tick node, and the condition also stops once the tape
+# has failed, so max_tape_nodes bounds the loop and a runaway loop ends with
+# status 2.
+function parse_while(g: ptr<Gen>) -> void {
+    adv(g)
+    let cond: string = parse_cond(g, "a while condition")
+    if failed(g) {
+        return
+    }
+    expect_p(g, "{")
+    if failed(g) {
+        return
+    }
+    emit(g, "while " + g[0].pre + "ok(rv_tp) and " + cond + " {")
+    g[0].ind = g[0].ind + 1
+    emit(g, g[0].pre + "tick(rv_tp)")
+    g[0].ind = g[0].ind - 1
+    parse_block(g, 0)
+    emit(g, "}")
+}
+
 function parse_loop_bound(g: ptr<Gen>) -> Ex {
     let e: Ex = parse_add(g)
     if failed(g) {
@@ -1658,8 +1946,10 @@ function parse_stmt(g: ptr<Gen>, top: i32) -> void {
         parse_if(g)
     } elif ft_eq(w, "return") {
         parse_return(g, top)
-    } elif ft_eq(w, "while") or ft_eq(w, "loop") {
-        rg_fail(g, "while loops are not supported in this slice; use for i in A to B")
+    } elif ft_eq(w, "while") {
+        parse_while(g)
+    } elif ft_eq(w, "loop") {
+        rg_fail(g, "loop statements are not supported; use while with an integer condition or for i in A to B")
     } elif ft_eq(w, "break") or ft_eq(w, "continue") or ft_eq(w, "match") or ft_eq(w, "defer") or ft_eq(w, "unsafe") or ft_eq(w, "var") or ft_eq(w, "const") {
         rg_fail(g, "unsupported statement " + w)
     } else {
@@ -1979,6 +2269,7 @@ function assemble(g: ptr<Gen>, file: string, sig: Sig, wrt: string) -> string {
     rt = ft_replace(rt, "@T@", ty)
     rt = ft_replace(rt, "@MAXALLOC@", g[0].max_alloc)
     out = out + rt + "\n"
+    out = out + g[0].cfuncs
     if ty_is_matrix(g, wt) {
         out = out + "# One row of the gradient of the matrix " + wrt + ".\n"
         out = out + "struct RevRow_" + f + " {\n"
@@ -2126,6 +2417,16 @@ export function rg_main(argc: i32, argv: ptr<ptr<u8>>) -> i32 {
     g[0].flty = malloc(512 * 4) as ptr<i32>
     g[0].floff = malloc(512 * 4) as ptr<i32>
     g[0].nfl = 0
+    g[0].vbase = 0
+    g[0].cstack = ft_list_new()
+    g[0].cdone = ft_list_new()
+    ft_list_push(g[0].cstack, fn_name)
+    g[0].cfuncs = ""
+    g[0].ckind = malloc(512 * 4) as ptr<i32>
+    g[0].cty = malloc(512 * 8) as ptr<string>
+    g[0].cstart = malloc(64 * 4) as ptr<i32>
+    g[0].ccount = malloc(64 * 4) as ptr<i32>
+    g[0].ncp = 0
     rg_lex(g, text)
     collect_externs(g)
     let at: i32 = find_function_token(g, fn_name)

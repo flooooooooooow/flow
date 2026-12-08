@@ -131,7 +131,7 @@ function check_rejects() -> i32 {
     if reject("aliases_arg", "w", "used as a value") != T_PASS {
         bad = bad + 1
     }
-    if reject("uses_while", "w", "while loops are not supported") != T_PASS {
+    if reject("uses_loop", "w", "loop statements are not supported") != T_PASS {
         bad = bad + 1
     }
     if reject("unsupported_op", "w", "unsupported call to pow") != T_PASS {
