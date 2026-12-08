@@ -59,15 +59,60 @@ The generated code can be imported and used for NN training:
 The generated module keeps `for i in 0 to N` loops as loops and records the
 arithmetic on a runtime tape. `rev_grad_loss(..., max_tape_nodes: i32)` returns
 `RevGrad_loss { value, grad, status, tape_nodes }`. `grad` has the shape of the
-trainable argument (one `f32` or `f64`, or `array<T, N>`). A status other than
-0 means the tape was too small, the limit was not positive, allocation failed
-or an index left the array. Ignore every other field in that case.
+trainable argument. A status other than 0 means the tape was too small, the
+limit was not positive, allocation failed or an index left the array. Ignore
+every other field in that case.
 
-The tool refuses recursion, extern calls, pointers, array aliases, writes to
-arguments, `while` loops and any loop bound or branch condition that uses a
-floating-point value. The accepted subset is listed at the top of
-`scripts/tools/grad/reverse.flow`. Tests are in `tests/scripts/grad_reverse.flow`
-and run the generated code through the C and MLIR backends.
+The trainable argument (`--wrt NAME`) can be:
+
+- one `f32` or `f64`;
+- a fixed array `array<T, N>`;
+- a matrix `array<array<T, N>, M>`;
+- a struct whose fields are any of these, or arrays of structs, nested to any
+  depth. The struct is read from its declaration in the same file.
+
+All floats in one function share one width. The loss body reads leaves with
+field access and indexing in any order, as in `p.layers[i].w[j]` or `wm[o][f]`.
+Every index is bounds checked at run time and a bad index gives status 4.
+
+`grad` has the same shape as the trainable argument. A struct gradient is the
+same struct type with the same field names. A matrix gradient is an array of
+`RevRow_<f>` structs with one field `v`, so `grad[o].v[f]` is the derivative
+for `wm[o][f]`. The backends do not lay out an array of arrays as a struct
+field, which is why the row has its own struct. For the same reason a struct
+field cannot itself be an array of arrays, and nesting deeper than a matrix is
+refused.
+
+The other arguments are read-only data. They can be floats, integers, arrays,
+matrices and structs of floats.
+
+Arrays and structs that the function owns are allowed as locals, for example
+`let mut h: array<f64, 8> = [0.0; 8]` or `let mut a: Acc = Acc { sum: 0.0, sq: 1.0 }`.
+The function can write their float elements with `=`, `+=`, `-=`, `*=` and
+`/=`. A local needs a type annotation and a value for every element, written
+as a list, a `[x; N]` repeat of a float, or a struct literal naming every
+field. Whole-aggregate assignment and copies are refused.
+
+The tool refuses recursion, extern calls, pointers, aliases of arrays or
+structs, writes to arguments (including `p.field = x` and `w[i] = x`),
+`while` loops and any loop bound or branch condition that uses a
+floating-point value or a local derived from the trainable argument. The
+accepted subset is listed at the top of `scripts/tools/grad/reverse.flow`.
+
+### Tape allocation ceiling
+
+Each generated module carries `REV_<f>_MAX_ALLOC_NODES`. A call with a larger
+`max_tape_nodes` returns status 3, the same status a failed `calloc` returns.
+The default is the largest `i32`, so it never triggers. `--max-alloc-nodes N`
+sets a lower ceiling when the module is generated. The tests use it to reach
+status 3 without exhausting memory. This exercises the status mapping and the
+caller handling of the allocation failure path. The `calloc` failure branch
+itself shares that return path.
+
+Tests are in `tests/scripts/grad_reverse.flow` and
+`tests/scripts/grad_reverse_tree.flow`. They run the generated code through the
+C and MLIR backends and compare each gradient leaf with analytic values and
+finite differences.
 
 ## NN stdlib (`lib/stdlib/nn.flow`)
 

@@ -20,13 +20,25 @@
 # nodes recorded, which equals the limit when the tape is full.
 #
 # Accepted input: a function returning f32 or f64 (one width per function).
-# The trainable argument (--wrt) is one float or one fixed-size float array,
-# for example array<f64, 4>. Other arguments are read-only floats, fixed
-# float arrays or integers. The body may use let and let mut of floats and
-# integers, assignment and compound assignment of locals, `for i in A to B`
-# with integer bounds, `if` / `elif` / `else` on integer conditions, indexing,
+# The trainable argument (--wrt) is one float, a fixed-size float array such
+# as array<f64, 4>, a matrix array<array<f64, N>, M>, or a struct whose fields
+# are those, arrays of structs and nested structs. Structs are read from their
+# declarations in the same file. The gradient has the same shape; a matrix
+# gradient is an array of RevRow_<f> { v } rows. Other arguments are read-only
+# floats, arrays, matrices, structs of floats or integers. The body may use
+# let and let mut of floats and integers, assignment and compound assignment
+# of locals, `for i in A to B` with integer bounds, `if` / `elif` / `else` on
+# integer conditions, access paths such as p.layers[i].w[j] or m[i][j],
 # + - * /, unary minus, `as f32` / `as f64` on integers and the primitives
 # sin cos exp log sqrt sigmoid. The function ends with one `return`.
+#
+# Locals that are arrays or structs are allowed, with a type annotation and a
+# value for every element ([a, b], [x; N], Name { f: v }). Their float
+# elements can be written. Arguments cannot.
+#
+# `--max-alloc-nodes N` lowers the ceiling REV_<f>_MAX_ALLOC_NODES of the
+# generated module; a larger max_tape_nodes then returns status 3, as a failed
+# calloc does. Tests use it to reach status 3.
 #
 # Rejected before any output, with exit status 1: recursion, extern (FFI)
 # calls, pointer and span values, array aliases, writes to arguments or
