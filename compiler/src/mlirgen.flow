@@ -21618,6 +21618,9 @@ function mlg_emit_gpu_module(m: ptr<Mlg>) {
                 mlg_gpu_v(m, wv)
                 mlg_s(m, ": ")
                 mlg_gpu_put_type(m, GT_MEM + wft)
+                # 16-byte aligned, so adjacent loads can become one 128-bit
+                # load: NVPTX's load-store vectorizer needs the alignment.
+                mlg_s(m, " {llvm.align = 16 : i64}")
                 let wl: i32 = mlg_add_local(m, mlg_ns(m, wst), mlg_ne(m, wst), GT_MEM + wft, wft, wv)
                 m[0].gpu_luni[wl] = 0
                 w = w + 1

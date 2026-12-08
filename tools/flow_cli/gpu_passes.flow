@@ -293,7 +293,9 @@ export function gp_spirv_workgroup(kmod: string) -> string {
         let list: string = s_slice(kmod, at + 12, close)
         let eol: i32 = s_find_byte(kmod, 10, close)
         out = out + s_slice(kmod, pos, at + 1) + s_slice(kmod, close + 1, eol + 1)
-        # One `%N: memref<...>` per attribution, separated by ", %".
+        # One `%N: memref<...> {attrs}` per attribution, separated by ", %".
+        # The attributes (llvm.align) are for NVVM and ROCDL; an alloc in
+        # SPIR-V's workgroup storage class takes none.
         let mut p: i32 = 0
         while p < s_len(list) {
             let colon: i32 = s_find(list, ": ", p)
@@ -301,6 +303,9 @@ export function gp_spirv_workgroup(kmod: string) -> string {
             stop = stop + 2
             out = out + "      " + s_slice(list, p, colon) + " = memref.alloc() : " + s_slice(list, colon + 2, stop) + "\n"
             p = stop
+            if s_starts(s_from(list, p), " {") {
+                p = s_find(list, "}", p) + 1
+            }
             if p < s_len(list) {
                 p = p + 2
             }
