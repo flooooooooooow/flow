@@ -1,0 +1,45 @@
+# Positive fixtures for `flow tool fir_net`: a single return of + and *
+# over i32 parameters and positive literals.
+function add2(a: i32, b: i32) -> i32 {
+    return a + b
+}
+
+function add3(a: i32, b: i32, c: i32) -> i32 {
+    return a + b + c
+}
+
+function lit_add(a: i32) -> i32 {
+    return a + 7
+}
+
+function fan_add(a: i32) -> i32 {
+    return a + a + a
+}
+
+function mul_param(a: i32, b: i32) -> i32 {
+    return a * b
+}
+
+function square(a: i32) -> i32 {
+    return a * a
+}
+
+function mul_lit(a: i32) -> i32 {
+    return 3 * a
+}
+
+function mixed(a: i32, b: i32) -> i32 {
+    return a * b + a + 2
+}
+
+function sum_scaled(a: i32, b: i32, c: i32) -> i32 {
+    return (a + b) * c + b
+}
+
+function nested(a: i32, b: i32) -> i32 {
+    return (a + 1) * (b + 2)
+}
+
+function only_const() -> i32 {
+    return 2 + 3 * 4
+}

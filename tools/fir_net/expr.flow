@@ -1,0 +1,248 @@
+# @module tools.fir_net.expr
+# @means Reads one FIR-G function as an expression tree over parameters and
+#        positive integer literals, or refuses with a reason. Read-only: it
+#        never mutates the FirG.
+#
+# FIR-G keeps an operand edge only for a parameter read, a literal and an
+# arithmetic result. A read of a `let` local lowers to an operandless load,
+# so a region with locals cannot be reconstructed and is refused. The only
+# accepted shape is a single `return EXPR` where EXPR is built from `+`, `*`,
+# parameters and decimal literals. Every other op is refused by name.
+
+import "tools/fir/graph.flow"
+import "tools/hostlib/text.flow"
+
+export const FX_CONST: i32 = 1
+export const FX_PARAM: i32 = 2
+export const FX_ADD: i32 = 3
+export const FX_MUL: i32 = 4
+
+export const FX_MAX_NODES: i32 = 128
+export const FX_MAX_LITERAL: i32 = 4096
+
+export struct FnExpr {
+    kind: IVec,
+    a: IVec,
+    b: IVec,
+    val: IVec,
+    root: i32,
+    nparams: i32,
+    binops: i32,
+    reason: string
+}
+
+export function fx_new() -> FnExpr {
+    return FnExpr {
+        kind: iv_new(), a: iv_new(), b: iv_new(), val: iv_new(),
+        root: -1, nparams: 0, binops: 0, reason: ""
+    }
+}
+
+function fx_refuse(e: ptr<FnExpr>, why: string) {
+    if t_eq(e.reason, "") {
+        e.reason = why
+    }
+}
+
+function fx_push(e: ptr<FnExpr>, kind: i32, a: i32, b: i32, val: i32) -> i32 {
+    if e.kind.len >= FX_MAX_NODES {
+        fx_refuse(e, "too_many_nodes")
+        return -1
+    }
+    iv_push(&e.kind, kind)
+    iv_push(&e.a, a)
+    iv_push(&e.b, b)
+    iv_push(&e.val, val)
+    return e.kind.len - 1
+}
+
+# Decimal literal text to a value, or -1 when it is not a plain decimal
+# integer (hex, float, character, negative, empty or too long).
+export function fx_parse_literal(text: string) -> i32 {
+    let n: i32 = t_len(text)
+    if n == 0 or n > 5 { return -1 }
+    let mut v: i32 = 0
+    let mut i: i32 = 0
+    while i < n {
+        let c: i32 = t_at(text, i)
+        if not t_is_digit(c) { return -1 }
+        v = v * 10 + (c - 48)
+        i = i + 1
+    }
+    return v
+}
+
+function fx_use_count(g: ptr<FirG>, fid: i32, v: i32) -> i32 {
+    let mut uses: i32 = 0
+    let mut op: i32 = 0
+    while op < fg_num_ops(g) {
+        if iv_get(&g.op_function, op) == fid {
+            let mut k: i32 = 0
+            while k < fg_op_noperands(g, op) {
+                if fg_operand(g, op, k) == v { uses = uses + 1 }
+                k = k + 1
+            }
+        }
+        op = op + 1
+    }
+    return uses
+}
+
+function fx_build(g: ptr<FirG>, fid: i32, e: ptr<FnExpr>, v: i32, depth: i32) -> i32 {
+    if depth > 64 {
+        fx_refuse(e, "too_deep")
+        return -1
+    }
+    let def: i32 = fg_value_op(g, v)
+    if def < 0 {
+        fx_refuse(e, "unknown_value")
+        return -1
+    }
+    let code: i32 = iv_get(&g.op_opcode, def)
+    if code == OP_CONST {
+        let lit: i32 = fx_parse_literal(fg_op_const_text(g, def))
+        if lit < 0 {
+            fx_refuse(e, "non_integer_constant")
+            return -1
+        }
+        if lit == 0 {
+            fx_refuse(e, "zero_not_representable")
+            return -1
+        }
+        if lit > FX_MAX_LITERAL {
+            fx_refuse(e, "literal_too_large")
+            return -1
+        }
+        return fx_push(e, FX_CONST, -1, -1, lit)
+    }
+    if code == OP_LOAD {
+        if fg_op_aux(g, def) < AUX_PARAM_BASE {
+            fx_refuse(e, "local_read_without_edge")
+            return -1
+        }
+        return fx_push(e, FX_PARAM, -1, -1, fg_op_aux(g, def) - AUX_PARAM_BASE)
+    }
+    if code == OP_PARAM {
+        fx_refuse(e, "bare_param_op")
+        return -1
+    }
+    if code == OP_BINOP {
+        let aux: i32 = fg_op_aux(g, def)
+        let mut kind: i32 = 0
+        if aux == AUX_ADD { kind = FX_ADD }
+        if aux == AUX_MUL { kind = FX_MUL }
+        if kind == 0 {
+            fx_refuse(e, "arithmetic_op_not_add_or_mul")
+            return -1
+        }
+        if fg_op_noperands(g, def) != 2 {
+            fx_refuse(e, "malformed_binop")
+            return -1
+        }
+        if fx_use_count(g, fid, v) != 1 {
+            fx_refuse(e, "shared_intermediate")
+            return -1
+        }
+        e.binops = e.binops + 1
+        let l: i32 = fx_build(g, fid, e, fg_operand(g, def, 0), depth + 1)
+        let r: i32 = fx_build(g, fid, e, fg_operand(g, def, 1), depth + 1)
+        if l < 0 or r < 0 { return -1 }
+        return fx_push(e, kind, l, r, 0)
+    }
+    fx_refuse(e, "unsupported_op")
+    return -1
+}
+
+# Extract function `fid`. On refusal e.reason is non-empty and e.root is -1.
+export function fx_extract(g: ptr<FirG>, fid: i32) -> FnExpr {
+    let mut e: FnExpr = fx_new()
+    let mut rets: i32 = 0
+    let mut ret_op: i32 = -1
+    let mut consumed_free: i32 = 0
+    let mut op: i32 = 0
+    while op < fg_num_ops(g) {
+        if iv_get(&g.op_function, op) == fid {
+            let code: i32 = iv_get(&g.op_opcode, op)
+            if code == OP_PARAM {
+                e.nparams = e.nparams + 1
+            } elif code == OP_RET {
+                rets = rets + 1
+                ret_op = op
+            } elif code == OP_CONST or code == OP_BINOP {
+                consumed_free = consumed_free + 1
+            } elif code == OP_LOAD {
+                if fg_op_aux(g, op) < AUX_PARAM_BASE {
+                    fx_refuse(&e, "local_read_without_edge")
+                }
+            } elif code == OP_BR or code == OP_COND_BR {
+                fx_refuse(&e, "control_flow")
+            } elif code == OP_STORE or code == OP_ALLOCA {
+                fx_refuse(&e, "local_state")
+            } elif code == OP_CALL {
+                fx_refuse(&e, "call")
+            } else {
+                fx_refuse(&e, "unsupported_op")
+            }
+        }
+        op = op + 1
+    }
+    if not t_eq(e.reason, "") { return e }
+    if rets != 1 {
+        fx_refuse(&e, "not_single_return")
+        return e
+    }
+    if fg_op_noperands(g, ret_op) != 1 {
+        fx_refuse(&e, "no_return_value")
+        return e
+    }
+    let root: i32 = fx_build(g, fid, &e, fg_operand(g, ret_op, 0), 0)
+    if not t_eq(e.reason, "") { return e }
+    # Every literal and arithmetic op must be part of the returned tree.
+    let mut tree_ops: i32 = 0
+    let mut i: i32 = 0
+    while i < e.kind.len {
+        if iv_get(&e.kind, i) != FX_PARAM { tree_ops = tree_ops + 1 }
+        i = i + 1
+    }
+    if tree_ops != consumed_free {
+        fx_refuse(&e, "dead_code")
+        return e
+    }
+    i = 0
+    while i < e.kind.len {
+        if iv_get(&e.kind, i) == FX_PARAM and iv_get(&e.val, i) >= e.nparams {
+            fx_refuse(&e, "unknown_parameter")
+        }
+        i = i + 1
+    }
+    fx_check_mul(&e)
+    if not t_eq(e.reason, "") { return e }
+    e.root = root
+    return e
+}
+
+# Value of node i for the arguments. Plain integer evaluation, used only for
+# unrolling counts of a leaf factor and for the expected-value cross check.
+export function fx_leaf_value(e: ptr<FnExpr>, i: i32, args: ptr<i32>) -> i32 {
+    if iv_get(&e.kind, i) == FX_CONST { return iv_get(&e.val, i) }
+    if iv_get(&e.kind, i) == FX_PARAM { return args[iv_get(&e.val, i)] }
+    return -1
+}
+
+export function fx_is_leaf(e: ptr<FnExpr>, i: i32) -> bool {
+    return iv_get(&e.kind, i) == FX_CONST or iv_get(&e.kind, i) == FX_PARAM
+}
+
+# Multiplication is translated by unrolling a leaf factor into repeated
+# addition, so one operand of every product must be a literal or a parameter.
+export function fx_check_mul(e: ptr<FnExpr>) {
+    let mut i: i32 = 0
+    while i < e.kind.len {
+        if iv_get(&e.kind, i) == FX_MUL {
+            if not fx_is_leaf(e, iv_get(&e.a, i)) and not fx_is_leaf(e, iv_get(&e.b, i)) {
+                fx_refuse(e, "mul_without_leaf_factor")
+            }
+        }
+        i = i + 1
+    }
+}

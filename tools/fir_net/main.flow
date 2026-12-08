@@ -1,0 +1,278 @@
+# Opt-in FIR-G to interaction-net translation for #1796.
+# Execute: ./flow tool fir_net [--json] [--args A,B] [--capacity N]
+#                              [--max-steps N] PROGRAM.flow FUNCTION
+#
+# Read-only. Without --args it reports whether FUNCTION is inside the
+# translated subset. With --args it also builds the net, normalizes it with
+# the reference reducer, decodes the result and prints the cost record. It
+# does not attach a net to production flowc and does not change `flow fir-g`.
+# Exit codes: 0 translated or in subset, 1 error, 2 usage, 3 refused,
+# 4 a limit was reached (no value is reported).
+
+import "tools/fir/lower.flow"
+import "tools/fir/graph.flow"
+import "tools/fir_eligibility/core.flow"
+import "tools/fir_net/expr.flow"
+import "tools/fir_net/translate.flow"
+import "tools/hostlib/text.flow"
+
+extern {
+    function malloc(size: i64) -> ptr<void>
+    function printf(fmt: string, ...) -> i32
+}
+
+const USAGE: string = "usage: flow tool fir_net [--json] [--args A,B] [--capacity N] [--max-steps N] PROGRAM.flow FUNCTION\n"
+
+function jq(s: string) -> string {
+    return t_cat3("\"", s, "\"")
+}
+
+function bool_text(v: bool) -> string {
+    if v { return "true" }
+    return "false"
+}
+
+function parse_int(s: string) -> i32 {
+    let n: i32 = t_len(s)
+    if n == 0 or n > 9 { return -1 }
+    let mut v: i32 = 0
+    let mut i: i32 = 0
+    while i < n {
+        let c: i32 = t_at(s, i)
+        if not t_is_digit(c) { return -1 }
+        v = v * 10 + (c - 48)
+        i = i + 1
+    }
+    return v
+}
+
+function function_is_rt_safe(src: string, name: string) -> bool {
+    let pos: i32 = t_find(src, t_cat("function ", name))
+    if pos < 0 { return false }
+    let mut start: i32 = pos - 80
+    if start < 0 { start = 0 }
+    return t_contains(t_sub(src, start, pos), "@rt_safe")
+}
+
+# The FIR-G graph does not record parameter or return types. Read them from
+# the declaration text: every parameter and the result must be exactly i32.
+# Returns "" when the signature is accepted, else the refusal reason.
+function signature_reason(src: string, name: string) -> string {
+    let head: i32 = t_find(src, t_cat3("function ", name, "("))
+    if head < 0 { return "signature_not_found" }
+    let open: i32 = t_find_from(src, "(", head)
+    let close: i32 = t_find_from(src, ")", open)
+    let brace: i32 = t_find_from(src, "{", close)
+    if open < 0 or close < 0 or brace < 0 { return "signature_not_found" }
+    let params: string = t_strip(t_sub(src, open + 1, close))
+    if t_len(params) > 0 {
+        let mut rest: string = params
+        let mut more: bool = true
+        while more {
+            let comma: i32 = t_find_char(rest, 44)
+            let mut piece: string = rest
+            if comma >= 0 {
+                piece = t_sub(rest, 0, comma)
+                rest = t_from(rest, comma + 1)
+            } else {
+                more = false
+            }
+            let colon: i32 = t_find_char(piece, 58)
+            if colon < 0 { return "signature_not_i32" }
+            if not t_eq(t_strip(t_from(piece, colon + 1)), "i32") { return "signature_not_i32" }
+        }
+    }
+    let tail: string = t_strip(t_sub(src, close + 1, brace))
+    if not t_eq(tail, "-> i32") { return "signature_not_i32" }
+    return ""
+}
+
+function print_mask_names(mask: i32) {
+    let mut first: bool = true
+    let mut bit: i32 = 1
+    while bit <= REJ_RT_SAFE {
+        if (mask & bit) != 0 {
+            if not first { printf(",") }
+            first = false
+            printf("%s", jq(rejection_name(bit)))
+        }
+        bit = bit * 2
+    }
+}
+
+function refuse(json: bool, program: string, fname: string, mask: i32, reason: string) -> i32 {
+    if json {
+        printf("{\"schema\":1,\"tool\":\"fir_net\",\"opt_in\":true,\"program\":%s,\"function\":%s,\"translated\":false,\"refused\":true,\"eligibility_rejections\":[",
+            jq(program), jq(fname))
+        print_mask_names(mask)
+        printf("],\"reason\":%s}\n", jq(reason))
+    } else {
+        printf("fir_net: refused %s: %s\n", fname, reason)
+    }
+    return 3
+}
+
+# Parse "3,4" into n values. Returns the count, or -1 on a malformed list.
+function parse_args(text: string, out: ptr<i32>, max: i32) -> i32 {
+    let mut n: i32 = 0
+    let mut rest: string = text
+    let mut more: bool = true
+    while more {
+        let comma: i32 = t_find_char(rest, 44)
+        let mut piece: string = rest
+        if comma >= 0 {
+            piece = t_sub(rest, 0, comma)
+            rest = t_from(rest, comma + 1)
+        } else {
+            more = false
+        }
+        let v: i32 = parse_int(t_strip(piece))
+        if v < 0 or n >= max { return -1 }
+        out[n] = v
+        n = n + 1
+    }
+    return n
+}
+
+export function main(argc: i32, argp: ptr<ptr<u8>>) -> i32 {
+    let mut json: bool = false
+    let mut program: string = ""
+    let mut fname: string = ""
+    let mut args_text: string = ""
+    let mut capacity: i32 = 200000
+    let mut max_steps: i32 = 2000000
+    let mut i: i32 = 1
+    while i < argc {
+        let s: string = argp[i] as string
+        i = i + 1
+        if t_eq(s, "--json") {
+            json = true
+        } elif t_eq(s, "-h") or t_eq(s, "--help") {
+            printf("%s", USAGE)
+            printf("Opt-in translation of a pure integer FIR-G region to an interaction net.\n")
+            return 0
+        } elif t_eq(s, "--args") or t_eq(s, "--capacity") or t_eq(s, "--max-steps") {
+            if i >= argc {
+                printf("%s needs a value\n", s)
+                return 2
+            }
+            let v: string = argp[i] as string
+            i = i + 1
+            if t_eq(s, "--args") {
+                args_text = v
+            } else {
+                let n: i32 = parse_int(v)
+                if n < 1 {
+                    printf("%s needs a positive integer\n", s)
+                    return 2
+                }
+                if t_eq(s, "--capacity") { capacity = n } else { max_steps = n }
+            }
+        } elif t_starts_with(s, "-") {
+            printf("unrecognized argument: %s\n", s)
+            return 2
+        } elif t_eq(program, "") {
+            program = s
+        } elif t_eq(fname, "") {
+            fname = s
+        } else {
+            printf("unrecognized argument: %s\n", s)
+            return 2
+        }
+    }
+    if t_eq(program, "") or t_eq(fname, "") {
+        printf("%s", USAGE)
+        return 2
+    }
+    if not t_file_exists(program) {
+        printf("error: no such file: %s\n", program)
+        return 1
+    }
+
+    let flow_root: string = t_env("FLOW_ROOT", ".")
+    let ld: ptr<Loader> = load_program(program, flow_root)
+    if not t_eq(ld.err, "") {
+        printf("error: failed to load %s: %s\n", program, ld.err)
+        return 1
+    }
+    let g: ptr<FirG> = graphify(ld)
+    fg_propagate_effects(g)
+    let src: string = t_read_file(program)
+    let fid: i32 = sm_get(&g.func_by_name, fname)
+    if fid < 0 {
+        printf("error: no function %s in %s\n", fname, program)
+        return 1
+    }
+
+    # The eligibility report decides first. Arithmetic and parameter fan-out
+    # are the two reasons this translator can lift; every other rejection
+    # stands.
+    let facts: RegionFacts = inspect_function(g, fid, function_is_rt_safe(src, fname))
+    let mask: i32 = eligibility_reject_mask(&facts)
+    let blocking: i32 = REJ_SIDE_EFFECT | REJ_UNKNOWN_EFFECT | REJ_ALIASED_MUTATION | REJ_FFI | REJ_ESCAPED_LIFETIME | REJ_RT_SAFE
+    if (mask & blocking) != 0 {
+        return refuse(json, program, fname, mask, "ineligible_region")
+    }
+    let sig: string = signature_reason(src, fname)
+    if not t_eq(sig, "") {
+        return refuse(json, program, fname, mask, sig)
+    }
+    let mut ex: FnExpr = fx_extract(g, fid)
+    if not t_eq(ex.reason, "") {
+        return refuse(json, program, fname, mask, ex.reason)
+    }
+
+    let argv: ptr<i32> = malloc(256) as ptr<i32>
+    let mut nargs: i32 = 0
+    if not t_eq(args_text, "") {
+        nargs = parse_args(args_text, argv, 32)
+        if nargs < 0 {
+            printf("error: --args must be comma separated non-negative integers\n")
+            return 2
+        }
+    }
+    if t_eq(args_text, "") and ex.nparams > 0 {
+        if json {
+            printf("{\"schema\":1,\"tool\":\"fir_net\",\"opt_in\":true,\"program\":%s,\"function\":%s,\"translated\":false,\"refused\":false,\"in_subset\":true,\"params\":%d,\"binops\":%d}\n",
+                jq(program), jq(fname), ex.nparams, ex.binops)
+        } else {
+            printf("fir_net: %s is in the translated subset (%d params, %d arithmetic ops); pass --args to translate\n", fname, ex.nparams, ex.binops)
+        }
+        return 0
+    }
+    if nargs != ex.nparams {
+        return refuse(json, program, fname, mask, "argument_count_mismatch")
+    }
+    let mut k: i32 = 0
+    while k < nargs {
+        if argv[k] < 1 { return refuse(json, program, fname, mask, "zero_not_representable") }
+        if argv[k] > FT_MAX_ARG { return refuse(json, program, fname, mask, "argument_too_large") }
+        k = k + 1
+    }
+
+    let r: FtResult = ft_run(&ex, argv, capacity, max_steps)
+    let ok: bool = r.status == FT_OK
+    if json {
+        printf("{\"schema\":1,\"tool\":\"fir_net\",\"opt_in\":true,\"program\":%s,\"function\":%s,\"translated\":true,\"refused\":false,", jq(program), jq(fname))
+        printf("\"representation\":\"church_numeral_lafont\",\"decode\":\"apply to S and Z, count cells of the chain\",")
+        printf("\"status\":%s,", jq(ft_status_name(r.status)))
+        if ok {
+            printf("\"value\":%d,", r.value)
+        } else {
+            printf("\"value\":null,")
+        }
+        printf("\"canonical_matches_chain\":%s,\"serial_order_agrees\":%s,", bool_text(r.canon_matches_chain), bool_text(r.serial_agrees))
+        printf("\"cost\":{\"built_nodes\":%d,\"allocated_nodes\":%d,\"rewrites\":%d,\"rounds\":%d,\"max_round_width\":%d,\"peak_live_nodes\":%d,\"final_live_nodes\":%d,\"reachable_nodes\":%d,",
+            r.cost.built_nodes, r.cost.allocated_nodes, r.cost.rewrites, r.cost.rounds, r.cost.max_round_width, r.cost.peak_live, r.cost.final_live, r.reachable_nodes)
+        printf("\"build_ms\":%.3f,\"reduce_ms\":%.3f},", r.cost.build_ms, r.cost.reduce_ms)
+        printf("\"direct\":{\"binops\":%d,\"unary_increments\":%lld,\"value\":%lld}}\n", r.direct_binops, r.direct_increments, r.direct_value)
+    } else {
+        printf("fir_net %s status=%s", fname, ft_status_name(r.status))
+        if ok { printf(" value=%d", r.value) }
+        printf("\n  nodes built=%d allocated=%d peak_live=%d final_live=%d\n", r.cost.built_nodes, r.cost.allocated_nodes, r.cost.peak_live, r.cost.final_live)
+        printf("  rewrites=%d rounds=%d max_round_width=%d\n", r.cost.rewrites, r.cost.rounds, r.cost.max_round_width)
+        printf("  direct binops=%d unary_increments=%lld\n", r.direct_binops, r.direct_increments)
+    }
+    if ok { return 0 }
+    return 4
+}

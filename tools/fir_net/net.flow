@@ -1,0 +1,344 @@
+# @module tools.fir_net.net
+# @means Opt-in, read-only translation target for #1796: Church numerals for
+#        positive integers built as Lafont interaction-combinator nets, the
+#        addition gadget, a readback gadget, a round-based normalizer with
+#        cost counters, a decoder and a canonical form of the normal form.
+#        Not wired into flowc or production FIR-G lowering.
+#
+# Representation (docs/project/Questions.md, 2026-12-08 entry):
+#   gamma is both lambda and application, delta is the duplicator and
+#   epsilon is the eraser, as in tools/interaction_nets/core.flow.
+#   lambda  : principal = the term, aux1 = bound variable, aux2 = body.
+#   apply   : principal = function, aux1 = result, aux2 = argument.
+#   Beta is the gamma-gamma rule: variable meets argument, body meets result.
+#   A positive integer n is the Church numeral \f.\x. f^n x. The k uses of f
+#   hang off a chain of k-1 deltas. Zero is not representable: its body is its
+#   own variable, an internally looped auxiliary that the reference reducer
+#   rejects.
+#   Delta never copies a net that contains a delta. Unlabelled deltas
+#   annihilate where such a copy needs a commutation, so a computed value is
+#   never fanned out. Only the delta free successor gadget below is copied.
+#
+# Readback applies the numeral to S and Z. S is \k. cell(k), where cell is a
+# gamma whose principal is the value, aux1 the rest and aux2 an epsilon. Z is
+# an epsilon. The normal form is a chain of n cells that ends in Z, hanging
+# off an inert boundary. The decoder counts the cells and fails closed on any
+# other shape.
+
+import "tools/interaction_nets/core.flow"
+import "tools/hostlib/text.flow"
+
+extern {
+    function malloc(size: i64) -> ptr<void>
+    function free(p: ptr<void>)
+    function gettimeofday(tv: ptr<i64>, tz: ptr<void>) -> i32
+}
+
+export const NB_OK: i32 = 0
+export const NB_BUILD_CAPACITY: i32 = -10
+export const NB_BAD_SHAPE: i32 = -11
+
+export struct NetBuild {
+    net: ptr<InetNet>,
+    err: i32
+}
+
+export struct NetCost {
+    built_nodes: i32,
+    allocated_nodes: i32,
+    rewrites: i32,
+    rounds: i32,
+    max_round_width: i32,
+    peak_live: i32,
+    final_live: i32,
+    build_ms: f64,
+    reduce_ms: f64
+}
+
+export function nc_new() -> NetCost {
+    return NetCost {
+        built_nodes: 0, allocated_nodes: 0, rewrites: 0, rounds: 0,
+        max_round_width: 0, peak_live: 0, final_live: 0,
+        build_ms: 0.0, reduce_ms: 0.0
+    }
+}
+
+export function nb_now_ms() -> f64 {
+    let tv: ptr<i64> = malloc(16) as ptr<i64>
+    let _rc: i32 = gettimeofday(tv, null)
+    let time: f64 = (tv[0] as f64) * 1000.0 + (tv[1] as f64) / 1000.0
+    free(tv as ptr<void>)
+    return time
+}
+
+function nb_node(nb: ptr<NetBuild>, kind: i32) -> i32 {
+    let id: i32 = inet_add(nb.net, kind)
+    if id < 0 {
+        nb.err = NB_BUILD_CAPACITY
+        return 0
+    }
+    return id
+}
+
+function nb_wire(nb: ptr<NetBuild>, a: i32, b: i32) {
+    if nb.err != NB_OK { return }
+    if not inet_connect(nb.net, a, b) {
+        nb.err = NB_BAD_SHAPE
+    }
+}
+
+# Use ports for k copies of the value on port `source`. The first use of a
+# single-use value is the source itself. Writes the ports to out[0..k-1].
+function nb_fan(nb: ptr<NetBuild>, source: i32, k: i32, out: ptr<i32>) {
+    if k == 1 {
+        out[0] = source
+        return
+    }
+    let mut feed: i32 = source
+    let mut i: i32 = 0
+    while i < k - 1 {
+        let d: i32 = nb_node(nb, INET_DELTA)
+        nb_wire(nb, d * 3, feed)
+        out[i] = d * 3 + 1
+        feed = d * 3 + 2
+        i = i + 1
+    }
+    out[k - 1] = feed
+}
+
+# Church numeral n >= 1. Returns the root port (principal of the outer lambda).
+export function nb_numeral(nb: ptr<NetBuild>, n: i32) -> i32 {
+    if n < 1 {
+        nb.err = NB_BAD_SHAPE
+        return 0
+    }
+    let l1: i32 = nb_node(nb, INET_GAMMA)
+    let l2: i32 = nb_node(nb, INET_GAMMA)
+    nb_wire(nb, l1 * 3 + 2, l2 * 3)
+    let uses: ptr<i32> = malloc(((n + 1) as i64) * 4) as ptr<i32>
+    nb_fan(nb, l1 * 3 + 1, n, uses)
+    let mut arg: i32 = l2 * 3 + 1
+    let mut k: i32 = 0
+    while k < n {
+        let a: i32 = nb_node(nb, INET_GAMMA)
+        nb_wire(nb, a * 3, uses[k])
+        nb_wire(nb, a * 3 + 2, arg)
+        arg = a * 3 + 1
+        k = k + 1
+    }
+    nb_wire(nb, arg, l2 * 3 + 2)
+    free(uses as ptr<void>)
+    return l1 * 3
+}
+
+# add m n = \f.\x. m f ((n f) x). Returns the root port.
+export function nb_add(nb: ptr<NetBuild>, m_root: i32, n_root: i32) -> i32 {
+    let l1: i32 = nb_node(nb, INET_GAMMA)
+    let l2: i32 = nb_node(nb, INET_GAMMA)
+    nb_wire(nb, l1 * 3 + 2, l2 * 3)
+    let uses: ptr<i32> = malloc(16) as ptr<i32>
+    nb_fan(nb, l1 * 3 + 1, 2, uses)
+    let a1: i32 = nb_node(nb, INET_GAMMA)
+    let a2: i32 = nb_node(nb, INET_GAMMA)
+    let a3: i32 = nb_node(nb, INET_GAMMA)
+    let a4: i32 = nb_node(nb, INET_GAMMA)
+    nb_wire(nb, a1 * 3, m_root)
+    nb_wire(nb, a1 * 3 + 2, uses[0])
+    nb_wire(nb, a2 * 3, n_root)
+    nb_wire(nb, a2 * 3 + 2, uses[1])
+    nb_wire(nb, a3 * 3, a2 * 3 + 1)
+    nb_wire(nb, a3 * 3 + 2, l2 * 3 + 1)
+    nb_wire(nb, a4 * 3, a1 * 3 + 1)
+    nb_wire(nb, a4 * 3 + 2, a3 * 3 + 1)
+    nb_wire(nb, a4 * 3 + 1, l2 * 3 + 2)
+    free(uses as ptr<void>)
+    return l1 * 3
+}
+
+# Readback: boundary <- ((root S) Z). Returns the boundary node id.
+export function nb_readback(nb: ptr<NetBuild>, root: i32) -> i32 {
+    let ls: i32 = nb_node(nb, INET_GAMMA)
+    let cell: i32 = nb_node(nb, INET_GAMMA)
+    let stop: i32 = nb_node(nb, INET_EPSILON)
+    nb_wire(nb, ls * 3 + 1, cell * 3 + 1)
+    nb_wire(nb, ls * 3 + 2, cell * 3)
+    nb_wire(nb, cell * 3 + 2, stop * 3)
+    let a1: i32 = nb_node(nb, INET_GAMMA)
+    let a2: i32 = nb_node(nb, INET_GAMMA)
+    let z: i32 = nb_node(nb, INET_EPSILON)
+    let out: i32 = nb_node(nb, INET_BOUNDARY)
+    nb_wire(nb, a1 * 3, root)
+    nb_wire(nb, a1 * 3 + 2, ls * 3)
+    nb_wire(nb, a2 * 3, a1 * 3 + 1)
+    nb_wire(nb, a2 * 3 + 2, z * 3)
+    nb_wire(nb, a2 * 3 + 1, out * 3)
+    return out
+}
+
+# The net a chain of n cells should normalize to, built directly. Used as an
+# independent expected shape for the canonical comparison.
+export function nb_expected_chain(nb: ptr<NetBuild>, n: i32) -> i32 {
+    let out: i32 = nb_node(nb, INET_BOUNDARY)
+    let mut feed: i32 = out * 3
+    let mut k: i32 = 0
+    while k < n {
+        let cell: i32 = nb_node(nb, INET_GAMMA)
+        let stop: i32 = nb_node(nb, INET_EPSILON)
+        nb_wire(nb, cell * 3, feed)
+        nb_wire(nb, cell * 3 + 2, stop * 3)
+        feed = cell * 3 + 1
+        k = k + 1
+    }
+    let end: i32 = nb_node(nb, INET_EPSILON)
+    nb_wire(nb, end * 3, feed)
+    return out
+}
+
+# Count the cells of the chain behind the boundary, or -1 for any other shape.
+export function nb_decode(net: ptr<InetNet>, out: i32) -> i32 {
+    if not inet_validate(net) { return -1 }
+    if out < 0 or out >= net.count { return -1 }
+    if net.nodes[out].alive != 1 or net.nodes[out].kind != INET_BOUNDARY { return -1 }
+    let mut p: i32 = inet_peer(net, out * 3)
+    let mut count: i32 = 0
+    while count <= net.count {
+        if p < 0 or p % 3 != 0 { return -1 }
+        let node: i32 = p / 3
+        let kind: i32 = net.nodes[node].kind
+        if kind == INET_EPSILON { return count }
+        if kind != INET_GAMMA { return -1 }
+        let q: i32 = inet_peer(net, node * 3 + 2)
+        if q < 0 or q % 3 != 0 or net.nodes[q / 3].kind != INET_EPSILON { return -1 }
+        count = count + 1
+        p = inet_peer(net, node * 3 + 1)
+    }
+    return -1
+}
+
+# Collect every active non-boundary pair into out (a, b interleaved). Returns
+# the pair count.
+function nb_active(net: ptr<InetNet>, out: ptr<i32>) -> i32 {
+    let mut n: i32 = 0
+    let mut i: i32 = 0
+    while i < net.count {
+        if net.nodes[i].alive == 1 and net.nodes[i].kind != INET_BOUNDARY {
+            let peer: i32 = inet_peer(net, i * 3)
+            if peer >= 0 and peer % 3 == 0 and peer / 3 > i {
+                let other: i32 = peer / 3
+                if net.nodes[other].kind != INET_BOUNDARY {
+                    out[n * 2] = i
+                    out[n * 2 + 1] = other
+                    n = n + 1
+                }
+            }
+        }
+        i = i + 1
+    }
+    return n
+}
+
+# Reduce in rounds. A round fires every active pair present at its start;
+# the pairs are node disjoint, so the round count is a critical-path proxy
+# (the depth of an idealised parallel schedule). Returns INET_DONE when no
+# active pair is left, INET_LIMIT when max_steps rewrites were not enough,
+# INET_CAPACITY or INET_INVALID from the reducer otherwise.
+export function nb_normalize(net: ptr<InetNet>, max_steps: i32, cost: ptr<NetCost>) -> i32 {
+    let pairs: ptr<i32> = malloc(((net.capacity + 1) as i64) * 8) as ptr<i32>
+    cost.peak_live = inet_live_nodes(net)
+    let mut status: i32 = INET_DONE
+    let mut busy: bool = true
+    while busy {
+        let n: i32 = nb_active(net, pairs)
+        if n == 0 {
+            busy = false
+        } else {
+            cost.rounds = cost.rounds + 1
+            if n > cost.max_round_width { cost.max_round_width = n }
+            let mut i: i32 = 0
+            while i < n and busy {
+                if cost.rewrites >= max_steps {
+                    status = INET_LIMIT
+                    busy = false
+                } else {
+                    let r: i32 = inet_reduce_pair(net, pairs[i * 2], pairs[i * 2 + 1])
+                    if r != INET_REDUCED {
+                        status = r
+                        busy = false
+                    } else {
+                        cost.rewrites = cost.rewrites + 1
+                        let live: i32 = inet_live_nodes(net)
+                        if live > cost.peak_live { cost.peak_live = live }
+                    }
+                }
+                i = i + 1
+            }
+        }
+    }
+    free(pairs as ptr<void>)
+    cost.allocated_nodes = net.count
+    cost.final_live = inet_live_nodes(net)
+    return status
+}
+
+# Canonical form of the part of the net reachable from the boundary `root`:
+# nodes are numbered in discovery order (ports visited in port order), and
+# each node prints its kind and the (number, port) of every peer. Equal text
+# means the two nets are isomorphic modulo node ids.
+export function nb_canonical(net: ptr<InetNet>, root: i32) -> string {
+    let order: ptr<i32> = malloc(((net.count + 1) as i64) * 4) as ptr<i32>
+    let seen: ptr<i32> = malloc(((net.count + 1) as i64) * 4) as ptr<i32>
+    let mut i: i32 = 0
+    while i < net.count {
+        seen[i] = -1
+        i = i + 1
+    }
+    let mut n: i32 = 0
+    order[0] = root
+    seen[root] = 0
+    n = 1
+    let mut at: i32 = 0
+    let mut tb: TBuf = tb_new()
+    while at < n {
+        let node: i32 = order[at]
+        let kind: i32 = net.nodes[node].kind
+        tb_puts(&tb, t_int(kind))
+        tb_puts(&tb, "[")
+        let mut port: i32 = 0
+        let arity: i32 = 2
+        while port <= arity {
+            let id: i32 = node * 3 + port
+            let mut live_port: bool = true
+            if kind == INET_EPSILON or kind == INET_BOUNDARY {
+                if port > 0 { live_port = false }
+            }
+            if live_port {
+                let peer: i32 = inet_peer(net, id)
+                if peer < 0 {
+                    tb_puts(&tb, "-")
+                } else {
+                    let pn: i32 = peer / 3
+                    if seen[pn] < 0 {
+                        seen[pn] = n
+                        order[n] = pn
+                        n = n + 1
+                    }
+                    tb_puts(&tb, t_int(seen[pn]))
+                    tb_puts(&tb, ".")
+                    tb_puts(&tb, t_int(peer % 3))
+                }
+                tb_puts(&tb, ",")
+            }
+            port = port + 1
+        }
+        tb_puts(&tb, "]")
+        at = at + 1
+    }
+    free(order as ptr<void>)
+    free(seen as ptr<void>)
+    return tb_str(&tb)
+}
+
+export function nb_reachable(net: ptr<InetNet>, root: i32) -> i32 {
+    let canon: string = nb_canonical(net, root)
+    return t_count_char(canon, 91)
+}

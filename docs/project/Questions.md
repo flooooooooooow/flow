@@ -11,6 +11,74 @@ Format:
 
 ## Open Questions
 
+### 2026-12-08: Smallest FIR-G to interaction-net translation (#1796, acceptance items 3 to 5)
+
+**Context:** The eligibility report and the reference reducer (#1794) are on
+main. The maintainer delegated the choice of representation, result decoding
+and supported subset for the first translation. The translation stays
+read-only and opt-in, adds no syntax, does not touch `compiler/src` and keeps
+`@rt_safe` regions excluded.
+
+**Answer (decided under that delegation, review requested):**
+
+- Representation: Church numerals as Lafont interaction combinators.
+  `gamma` is both lambda and application, `delta` is the duplicator and
+  `epsilon` the eraser, using the node kinds of
+  `tools/interaction_nets/core.flow` unchanged. A lambda has the term on its
+  principal port, the variable on aux1 and the body on aux2. An application
+  has the function on the principal port, the result on aux1 and the argument
+  on aux2, so beta is the existing gamma-gamma rule. A positive integer n is
+  `\f.\x. f^n x`, with the n uses of `f` on a chain of n-1 deltas. Addition is
+  `\m.\n.\f.\x. m f ((n f) x)`.
+- Result decoding: the root numeral is applied to S and Z. S is
+  `\k. cell(k)`, where `cell` is a gamma with the value on its principal port,
+  the rest on aux1 and an epsilon on aux2. Z is an epsilon. The normal form is
+  a chain of n cells that ends in Z, attached to an inert boundary. The decoder
+  counts cells and fails closed on any other shape. The tool also checks that
+  the canonical form of the normal form equals a chain of the decoded length
+  built directly, and that a second reduction order reaches the same canonical
+  form (isomorphism modulo node ids).
+- Supported subset: a function whose body is one `return EXPR`, with
+  `(i32, ..., i32) -> i32` signature text, where EXPR is built from `+`, `*`,
+  parameters and decimal literals from 1 to 4096. Arguments are concrete
+  integers from 1 to 4096. Each parameter read instantiates a fresh numeral.
+  A product is translated by unrolling a leaf factor (a literal or a
+  parameter) into repeated addition, so one factor of every `*` must be a
+  leaf. Nets are bounded by a node capacity and a rewrite limit. Reaching
+  either reports a status and no value.
+- Rejected, with the reason the tool prints: everything the eligibility report
+  rejects other than unsupported arithmetic and parameter fan-out
+  (`ineligible_region`); `-`, `/`, `%`, comparisons and unary operators;
+  zero literals and zero arguments (`zero_not_representable`); non-decimal or
+  float literals; locals, stores, calls, branches and loops; any signature
+  with a type other than `i32`; a product with no leaf factor
+  (`mul_without_leaf_factor`); shared intermediates; dead code.
+- Why zero is out: Church zero is `\f.\x.x`. Its body is its own variable, an
+  internally looped auxiliary, and the reference reducer rejects that rewrite
+  by design. The test suite records that zero surfaces as `INET_INVALID`.
+- Why fan-out is not a delta copy of a value: the two reads of a parameter
+  are two fresh numerals. The only net that a delta copies is the successor
+  gadget S, which contains no delta. The reducer has one unlabelled delta, so
+  a delta that copies a net containing deltas has no soundness argument here.
+  An experiment with a Church multiplication gadget gave correct values for all
+  64 pairs from 1 to 8, but a passing grid is not a soundness argument, so the
+  translator does not use it.
+- Why locals are out: FIR-G keeps an operand edge for parameter reads,
+  literals and arithmetic results. A read of a `let` local lowers to a load with
+  no operand, so the region cannot be rebuilt from FIR-G.
+- Integer semantics: the net computes the mathematical sum and product of
+  positive integers. Flow `i32` wraps at 2^31. The node capacity bounds the
+  result far below that, and the tool refuses arguments above 4096. No claim is
+  made for wrapped values.
+- Claim: for the subset above and the tested arguments, the decoded net value
+  equals the value the C backend, and the MLIR backend where available,
+  returns. This is differential evidence. It is not a proof of equivalence for
+  every program in the subset.
+
+**Status:** Decided under delegation. Open for maintainer review before #1796
+closes. Details and measured costs are in
+[fir-g-net-translation-2026.md](../research/fir-g-net-translation-2026.md).
+
 ### 2026-12-05: Zero-rate Poisson KL contract (#1806)
 
 **Context:** `stable_kl_poisson` in `lib/stdlib/stable_kl.flow` returns

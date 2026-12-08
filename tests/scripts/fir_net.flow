@@ -1,0 +1,309 @@
+# Differential tests for the opt-in FIR-G to interaction-net translation
+# (`./flow tool fir_net`, issue #1796).
+#
+# The fixtures in tests/scripts/fixtures/fir_net are ordinary Flow functions.
+# For every case the tool builds a Church numeral net from the function's
+# FIR-G region and the arguments, normalizes it with the reference reducer
+# and decodes the result. The same fixture plus a driver is compiled by the C
+# backend, and by the MLIR backend where `./flow mlir-lower --tools` works.
+# Every decoded net value must equal the C value, and the MLIR value must
+# equal the C value. Limits must report a status and no value. Every refused
+# function must be refused for the reason named here.
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+function fixture(name: string) -> string {
+    return t_root() + "/tests/scripts/fixtures/fir_net/" + name
+}
+
+# One case per line: FUNCTION ARGS. ARGS is empty for no parameters.
+function cases() -> string {
+    let mut c: string = ""
+    c = c + "add2 1,1\nadd2 1,9\nadd2 9,1\nadd2 3,4\nadd2 12,12\nadd2 30,25\n"
+    c = c + "add3 1,1,1\nadd3 2,3,4\nadd3 5,1,7\nadd3 9,9,9\n"
+    c = c + "lit_add 1\nlit_add 5\nlit_add 20\n"
+    c = c + "fan_add 1\nfan_add 4\nfan_add 11\n"
+    c = c + "mul_param 1,1\nmul_param 3,4\nmul_param 4,3\nmul_param 7,6\nmul_param 9,9\n"
+    c = c + "square 1\nsquare 2\nsquare 6\nsquare 11\n"
+    c = c + "mul_lit 1\nmul_lit 5\nmul_lit 9\n"
+    c = c + "mixed 1,1\nmixed 3,4\nmixed 6,2\nmixed 5,5\n"
+    c = c + "sum_scaled 1,1,1\nsum_scaled 2,3,4\nsum_scaled 4,1,5\n"
+    c = c + "only_const \n"
+    return c
+}
+
+function case_fn(line: string) -> string {
+    let sp: i32 = s_find_byte(line, 32, 0)
+    return s_slice(line, 0, sp)
+}
+
+function case_args(line: string) -> string {
+    let sp: i32 = s_find_byte(line, 32, 0)
+    return s_from(line, sp + 1)
+}
+
+# The text of a JSON scalar after "key": up to the next comma or brace.
+function json_scalar(text: string, key: string) -> string {
+    let at: i32 = s_find(text, "\"" + key + "\":", 0)
+    if at < 0 {
+        return ""
+    }
+    let start: i32 = at + s_len(key) + 3
+    let mut end: i32 = start
+    while end < s_len(text) and s_byte(text, end) != 44 and s_byte(text, end) != 125 {
+        end = end + 1
+    }
+    return s_slice(text, start, end)
+}
+
+function tool_cmd(file: string, fn_name: string, args: string) -> ptr<ProcCmd> {
+    let argv: ptr<ProcStrs> = sl_of3(t_root() + "/flow", "tool", "fir_net")
+    sl_push(argv, "--json")
+    sl_push(argv, file)
+    sl_push(argv, fn_name)
+    if s_len(args) > 0 {
+        sl_push(argv, "--args")
+        sl_push(argv, args)
+    }
+    let c: ptr<ProcCmd> = cmd(argv)
+    cmd_cwd(c, t_root())
+    return c
+}
+
+# The driver program: the fixture, then a main that prints one line per case.
+function driver_source() -> string {
+    let mut src: string = read_text(fixture("accept.flow")) + "\nfunction main() -> i32 {\n"
+    let lines: ptr<ProcStrs> = s_lines(cases())
+    let mut i: i32 = 0
+    while i < sl_len(lines) {
+        let line: string = sl_get(lines, i)
+        if s_len(line) > 0 {
+            let f: string = case_fn(line)
+            let a: string = s_replace(s_strip_all_space(case_args(line)), ",", ", ")
+            src = src + "    printf(\"fnet " + f + " " + s_strip_all_space(case_args(line)) + " %d\\n\", " + f + "(" + a + "))\n"
+        }
+        i = i + 1
+    }
+    return src + "    return 0\n}\n"
+}
+
+function net_lines() -> string {
+    let mut text: string = ""
+    let lines: ptr<ProcStrs> = s_lines(cases())
+    let mut i: i32 = 0
+    while i < sl_len(lines) {
+        let line: string = sl_get(lines, i)
+        if s_len(line) > 0 {
+            let f: string = case_fn(line)
+            let a: string = s_strip_all_space(case_args(line))
+            if t_run(tool_cmd(fixture("accept.flow"), f, a)) != 0 {
+                outln("tool failed for " + line + " (exit " + s_itoa(t_rc()) + ")")
+                t_cat(t_out())
+                t_cat(t_err())
+                return "FAILED"
+            }
+            let json: string = read_text(t_out())
+            if not s_eq(json_scalar(json, "status"), "\"ok\"") {
+                outln(line + ": status " + json_scalar(json, "status"))
+                return "FAILED"
+            }
+            if not s_eq(json_scalar(json, "canonical_matches_chain"), "true") {
+                outln(line + ": normal form is not the chain of the decoded value")
+                return "FAILED"
+            }
+            if not s_eq(json_scalar(json, "serial_order_agrees"), "true") {
+                outln(line + ": the serial reduction order reached a different normal form")
+                return "FAILED"
+            }
+            text = text + "fnet " + f + " " + a + " " + json_scalar(json, "value") + "\n"
+        }
+        i = i + 1
+    }
+    return text
+}
+
+function driver_lines(text: string) -> string {
+    let lines: ptr<ProcStrs> = s_lines(text)
+    let mut kept: string = ""
+    let mut i: i32 = 0
+    while i < sl_len(lines) {
+        let l: string = sl_get(lines, i)
+        if s_starts(l, "fnet ") {
+            kept = kept + l + "\n"
+        }
+        i = i + 1
+    }
+    return kept
+}
+
+function run_backend(program: string, backend: string) -> i32 {
+    let run: ptr<ProcCmd> = cmd(sl_of3(t_root() + "/flow", "run", program))
+    proc_arg(run, "--backend=" + backend)
+    cmd_cwd(run, t_root())
+    return t_run(run)
+}
+
+function check_differential() -> i32 {
+    let net: string = net_lines()
+    if s_eq(net, "FAILED") {
+        return T_FAIL
+    }
+    let program: string = t_tmp() + "/fir_net_driver.flow"
+    let _w: bool = write_text(program, driver_source())
+    if run_backend(program, "c") != 0 {
+        outln("C backend: driver failed (exit " + s_itoa(t_rc()) + ")")
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    let c_lines: string = driver_lines(read_text(t_out()))
+    if s_len(c_lines) == 0 {
+        outln("driver printed no result lines")
+        return T_FAIL
+    }
+    if a_eq(net, c_lines, "decoded net values against C backend values") == false {
+        return T_FAIL
+    }
+    if t_run_argv(sl_of3("./flow", "mlir-lower", "--tools")) != 0 {
+        return t_skip("MLIR comparison requires mlir-opt and mlir-translate")
+    }
+    if run_backend(program, "mlir") != 0 {
+        outln("MLIR backend: driver failed (exit " + s_itoa(t_rc()) + ")")
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    let mlir_lines: string = driver_lines(read_text(t_out()))
+    if a_eq(mlir_lines, c_lines, "MLIR driver lines against C driver lines") == false {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+# A limit must report a status, exit 4 and no value.
+function limit_case(extra1: string, extra2: string, status: string) -> i32 {
+    let c: ptr<ProcCmd> = tool_cmd(fixture("accept.flow"), "mixed", "3,4")
+    proc_arg(c, extra1)
+    proc_arg(c, extra2)
+    if t_run(c) != 4 {
+        outln("expected exit 4 for " + extra1 + " " + extra2 + ", got " + s_itoa(t_rc()))
+        t_cat(t_out())
+        return T_FAIL
+    }
+    let json: string = read_text(t_out())
+    if not s_eq(json_scalar(json, "status"), "\"" + status + "\"") {
+        outln("expected status " + status + ", got " + json_scalar(json, "status"))
+        return T_FAIL
+    }
+    if not s_eq(json_scalar(json, "value"), "null") {
+        outln("a limit must not report a value: " + json_scalar(json, "value"))
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function check_limits() -> i32 {
+    let mut bad: i32 = 0
+    if limit_case("--capacity", "20", "build_capacity") != T_PASS {
+        bad = bad + 1
+    }
+    if limit_case("--max-steps", "5", "step_limit") != T_PASS {
+        bad = bad + 1
+    }
+    if limit_case("--capacity", "90", "reduce_capacity") != T_PASS {
+        bad = bad + 1
+    }
+    if bad != 0 {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function refused(fn_name: string, args: string, reason: string, accept_file: bool) -> i32 {
+    let mut file: string = fixture("reject.flow")
+    if accept_file {
+        file = fixture("accept.flow")
+    }
+    let rc: i32 = t_run(tool_cmd(file, fn_name, args))
+    if rc != 3 {
+        outln(fn_name + ": expected exit 3, got " + s_itoa(rc))
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    let json: string = read_text(t_out())
+    if not s_eq(json_scalar(json, "reason"), "\"" + reason + "\"") {
+        outln(fn_name + ": expected reason " + reason + ", got " + json_scalar(json, "reason"))
+        return T_FAIL
+    }
+    if not s_eq(json_scalar(json, "translated"), "false") {
+        outln(fn_name + ": a refused region must not be translated")
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function check_refusals() -> i32 {
+    let mut bad: i32 = 0
+    if refused("sub2", "3,4", "arithmetic_op_not_add_or_mul", false) != T_PASS { bad = bad + 1 }
+    if refused("div2", "3,4", "arithmetic_op_not_add_or_mul", false) != T_PASS { bad = bad + 1 }
+    if refused("mod2", "3,4", "arithmetic_op_not_add_or_mul", false) != T_PASS { bad = bad + 1 }
+    if refused("less", "3,4", "arithmetic_op_not_add_or_mul", false) != T_PASS { bad = bad + 1 }
+    if refused("neg", "3", "unsupported_op", false) != T_PASS { bad = bad + 1 }
+    if refused("add_zero", "3", "zero_not_representable", false) != T_PASS { bad = bad + 1 }
+    if refused("add_hex", "3", "non_integer_constant", false) != T_PASS { bad = bad + 1 }
+    if refused("float_lit", "3", "non_integer_constant", false) != T_PASS { bad = bad + 1 }
+    if refused("mul_trees", "3,4", "mul_without_leaf_factor", false) != T_PASS { bad = bad + 1 }
+    if refused("with_local", "3", "ineligible_region", false) != T_PASS { bad = bad + 1 }
+    if refused("branch", "3", "control_flow", false) != T_PASS { bad = bad + 1 }
+    if refused("calls", "3", "call", false) != T_PASS { bad = bad + 1 }
+    if refused("calls_ffi", "3", "ineligible_region", false) != T_PASS { bad = bad + 1 }
+    if refused("wide", "3,4", "signature_not_i32", false) != T_PASS { bad = bad + 1 }
+    if refused("floaty", "3", "signature_not_i32", false) != T_PASS { bad = bad + 1 }
+    if refused("rt", "3,4", "ineligible_region", false) != T_PASS { bad = bad + 1 }
+    if refused("nothing", "3", "no_return_value", false) != T_PASS { bad = bad + 1 }
+    # Value dependent refusals on an accepted function.
+    if refused("add2", "0,4", "zero_not_representable", true) != T_PASS { bad = bad + 1 }
+    if refused("add2", "3", "argument_count_mismatch", true) != T_PASS { bad = bad + 1 }
+    if refused("add2", "3,5000", "argument_too_large", true) != T_PASS { bad = bad + 1 }
+    if bad != 0 {
+        outln(s_itoa(bad) + " refusals did not match")
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+# The subset check without --args and the default FIR-G CLI stay as before.
+function check_subset_and_default_cli() -> i32 {
+    let rc: i32 = t_run(tool_cmd(fixture("accept.flow"), "mixed", ""))
+    if rc != 0 {
+        outln("subset check failed")
+        t_cat(t_out())
+        return T_FAIL
+    }
+    if a_contains(read_text(t_out()), "\"in_subset\":true") == false {
+        return T_FAIL
+    }
+    let fir: ptr<ProcCmd> = cmd(sl_of3(t_root() + "/flow", "fir-g", fixture("accept.flow")))
+    cmd_cwd(fir, t_root())
+    if t_run(fir) != 0 {
+        outln("flow fir-g changed behaviour")
+        return T_FAIL
+    }
+    if a_contains(read_text(t_out()), "FIR-G:") == false {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("fir_net")
+    t_start()
+    t_end("net_values_match_c_and_mlir", check_differential())
+    t_end("limits_report_no_value", check_limits())
+    t_end("refusals", check_refusals())
+    t_end("subset_check_and_default_cli", check_subset_and_default_cli())
+    t_done()
+    return 0
+}

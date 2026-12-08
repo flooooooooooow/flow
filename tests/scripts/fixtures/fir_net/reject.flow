@@ -1,0 +1,96 @@
+# Negative fixtures for `flow tool fir_net`. Each function is refused for the
+# one reason named in its comment.
+
+extern {
+    function abs(x: i32) -> i32
+}
+
+# arithmetic_op_not_add_or_mul
+function sub2(a: i32, b: i32) -> i32 {
+    return a - b
+}
+
+function div2(a: i32, b: i32) -> i32 {
+    return a / b
+}
+
+function mod2(a: i32, b: i32) -> i32 {
+    return a % b
+}
+
+function less(a: i32, b: i32) -> i32 {
+    return a < b
+}
+
+# unsupported_op (unary minus)
+function neg(a: i32) -> i32 {
+    return -a
+}
+
+# zero_not_representable
+function add_zero(a: i32) -> i32 {
+    return a + 0
+}
+
+# non_integer_constant
+function add_hex(a: i32) -> i32 {
+    return a + 0x10
+}
+
+# mul_without_leaf_factor
+function mul_trees(a: i32, b: i32) -> i32 {
+    return (a + 1) * (b + 2)
+}
+
+# local_state / ineligible_region: a let local allocates and stores
+function with_local(a: i32) -> i32 {
+    let t: i32 = a + 1
+    return t + 1
+}
+
+# control_flow
+function branch(a: i32) -> i32 {
+    if a > 1 {
+        return a
+    }
+    return a + 1
+}
+
+# call
+function helper(a: i32) -> i32 {
+    return a
+}
+
+function calls(a: i32) -> i32 {
+    return helper(a) + 1
+}
+
+# ffi (eligibility)
+function calls_ffi(a: i32) -> i32 {
+    return abs(a)
+}
+
+# signature_not_i32
+function wide(a: i64, b: i64) -> i64 {
+    return a + b
+}
+
+function floaty(a: f64) -> f64 {
+    return a + 1.5
+}
+
+# non_integer_constant
+function float_lit(a: i32) -> i32 {
+    return a + 1.5
+}
+
+# ineligible_region (rt_safe)
+@rt_safe
+function rt(a: i32, b: i32) -> i32 {
+    return a + b
+}
+
+# no return value
+function nothing(a: i32) -> i32 {
+    return
+}

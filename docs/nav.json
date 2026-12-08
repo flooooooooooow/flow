@@ -1206,6 +1206,10 @@
           "path": "research/fir-g-eligibility-2026.md"
         },
         {
+          "label": "FIR-G Net Translation Research",
+          "path": "research/fir-g-net-translation-2026.md"
+        },
+        {
           "label": "Verified Synthesis Baseline",
           "path": "research/verified-synthesis-baseline.md"
         }
