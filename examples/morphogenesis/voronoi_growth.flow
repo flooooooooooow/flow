@@ -123,10 +123,25 @@ function rng_below(n: i32) -> i32 {
     return ((rng_next() >> 11) % (n as u32)) as i32
 }
 
-function preset_name(p: i32) -> string {
-    if p == 1 { return "CONTINUOUS" }
-    if p == 2 { return "FEW" }
-    if p == 3 { return "MANY" }
+enum Regime {
+    SiteSat,
+    Continuous
+}
+
+enum Preset {
+    SiteSat,
+    Continuous,
+    Few,
+    Many
+}
+
+function preset_name(p: Preset) -> string {
+    match p.tag {
+        Preset_SiteSat => { return "SITE-SAT" }
+        Preset_Continuous => { return "CONTINUOUS" }
+        Preset_Few => { return "FEW" }
+        Preset_Many => { return "MANY" }
+    }
     return "SITE-SAT"
 }
 
@@ -375,14 +390,22 @@ function fit_avrami() -> void {
     }
 }
 
-function run_regime(kind: i32, n: i32, seed: u32) -> void {
-    if kind == 1 {
-        seed_continuous(n, seed)
-    } else {
-        seed_site_sat(n, seed)
+function run_regime(kind: Regime, n: i32, seed: u32) -> void {
+    match kind.tag {
+        Regime_SiteSat => { seed_site_sat(n, seed) }
+        Regime_Continuous => { seed_continuous(n, seed) }
     }
     chamfer()
     fit_avrami()
+}
+
+function run_preset(p: Preset, seed: u32) -> void {
+    match p.tag {
+        Preset_SiteSat => { run_regime(Regime { tag: Regime_SiteSat }, N_SITE, seed) }
+        Preset_Continuous => { run_regime(Regime { tag: Regime_Continuous }, N_CONT, seed) }
+        Preset_Few => { run_regime(Regime { tag: Regime_SiteSat }, N_FEW, seed) }
+        Preset_Many => { run_regime(Regime { tag: Regime_SiteSat }, N_MANY, seed) }
+    }
 }
 
 function paint_cell(buf: ptr<u8>, x: i32, y: i32, r: i32, g2: i32, b: i32) -> void {
@@ -450,7 +473,7 @@ function draw_field(g: Gfx, tnow: f64) -> void {
     gfx_blit_rgb(g, 0, FIELD_Y, FB_W, FB_H, fb)
 }
 
-function draw_hud(g: Gfx, preset: i32, tnow: f64, xfrac: f64, nexp: f64,
+function draw_hud(g: Gfx, preset: Preset, tnow: f64, xfrac: f64, nexp: f64,
                   r2: f64, paused: bool) -> void {
     let t1: i32 = gfx_draw_text(g, 8, 8, "VORONOI GROWTH  JOHNSON-MEHL", 2,
                                 236, 232, 244)
@@ -498,7 +521,7 @@ function main() -> i32 {
     println("    on a 128 x 128 periodic lattice; arrival times by chamfer DT.")
     println("")
 
-    run_regime(0, N_SITE, 1901194261)
+    run_regime(Regime { tag: Regime_SiteSat }, N_SITE, 1901194261)
     let n_site: f64 = fit_n
     let r2_site: f64 = fit_r2
     let nuc_site: i32 = nnuc
@@ -522,7 +545,7 @@ function main() -> i32 {
     println("")
     println("")
 
-    run_regime(1, N_CONT, 1901194261)
+    run_regime(Regime { tag: Regime_Continuous }, N_CONT, 1901194261)
     let n_cont: f64 = fit_n
     let r2_cont: f64 = fit_r2
     let nuc_cont: i32 = nnuc
@@ -574,8 +597,8 @@ function main() -> i32 {
     println("          gives n near 3, and both Avrami lines are straight")
     println("")
 
-    let mut preset: i32 = 0
-    run_regime(0, N_SITE, 1901194261)
+    let mut preset: Preset = Preset { tag: Preset_SiteSat }
+    run_preset(preset, 1901194261)
     let mut t_end: f64 = sorted[CELLS - 1]
     let mut tnow: f64 = 0.0
     let mut nexp: f64 = fit_n
@@ -591,17 +614,27 @@ function main() -> i32 {
     while frame < MAX_FRAMES {
         if !gfx_frame_pump(g) { break }
 
-        let mut want: i32 = -1
-        if gfx_key_down(g, KEY_1) { want = 0 }
-        if gfx_key_down(g, KEY_2) { want = 1 }
-        if gfx_key_down(g, KEY_3) { want = 2 }
-        if gfx_key_down(g, KEY_4) { want = 3 }
-        if want >= 0 and want != preset {
-            preset = want
-            if preset == 0 { run_regime(0, N_SITE, 1901194261) }
-            if preset == 1 { run_regime(1, N_CONT, 1901194261) }
-            if preset == 2 { run_regime(0, N_FEW, 1901194261) }
-            if preset == 3 { run_regime(0, N_MANY, 1901194261) }
+        let mut requested: Preset = preset
+        let mut has_request: bool = false
+        if gfx_key_down(g, KEY_1) {
+            requested = Preset { tag: Preset_SiteSat }
+            has_request = true
+        }
+        if gfx_key_down(g, KEY_2) {
+            requested = Preset { tag: Preset_Continuous }
+            has_request = true
+        }
+        if gfx_key_down(g, KEY_3) {
+            requested = Preset { tag: Preset_Few }
+            has_request = true
+        }
+        if gfx_key_down(g, KEY_4) {
+            requested = Preset { tag: Preset_Many }
+            has_request = true
+        }
+        if has_request and requested.tag != preset.tag {
+            preset = requested
+            run_preset(preset, 1901194261)
             t_end = sorted[CELLS - 1]
             tnow = 0.0
             nexp = fit_n
@@ -611,10 +644,7 @@ function main() -> i32 {
         if gfx_key_down(g, KEY_R) {
             if !reseed_held {
                 let seed: u32 = rng_next()
-                if preset == 0 { run_regime(0, N_SITE, seed) }
-                if preset == 1 { run_regime(1, N_CONT, seed) }
-                if preset == 2 { run_regime(0, N_FEW, seed) }
-                if preset == 3 { run_regime(0, N_MANY, seed) }
+                run_preset(preset, seed)
                 t_end = sorted[CELLS - 1]
                 tnow = 0.0
                 nexp = fit_n
