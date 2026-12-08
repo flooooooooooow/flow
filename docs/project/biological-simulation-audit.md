@@ -111,7 +111,7 @@ builds with the C backend, and all five pass.
 | `hawk_dove.flow` | `flow HawkDove` | `HawkDove_step`, RK4; ESS and invasion gates pass |
 | `hitchhiking.flow` | Finite-population selective sweep | Allele counts and recombination are generation updates |
 | `island_migration.flow` | Island population model | Migration and drift operate on finite demes by generation |
-| `lotka_volterra_gfx.flow` | `flow LotkaVolterra` | `LotkaVolterra_step`; predator-prey first integral is checked |
+| `lotka_volterra_gfx.flow` | `flow LotkaVolterra`, `enum OrbitPreset` | `LotkaVolterra_step`; predator-prey first integral is checked; orbit presets are an enum with exhaustive matches (#1783) |
 | `metapopulation.flow` | `flow Levins` | `Levins_step`, RK4; ODE equilibrium agrees with the seeded lattice |
 | `moran_process.flow` | Moran birth-death process | Each transition replaces one individual |
 | `mullers_ratchet.flow` | Finite asexual population | Mutation and click events are population updates |
