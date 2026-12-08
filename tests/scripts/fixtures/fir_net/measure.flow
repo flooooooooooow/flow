@@ -1,0 +1,26 @@
+# Measurement fixtures for the cost table in
+# docs/research/fir-g-net-translation-2026.md. Each function is inside the
+# translated subset of `flow tool fir_net`.
+function chain4(a: i32, b: i32, c: i32, d: i32) -> i32 {
+    return a + b + c + d
+}
+
+function big_leaf(a: i32) -> i32 {
+    return a * 4096
+}
+
+function mid_leaf(a: i32) -> i32 {
+    return a * 1000
+}
+
+function nested(a: i32, b: i32, c: i32) -> i32 {
+    return a * (b + c)
+}
+
+function square(a: i32) -> i32 {
+    return a * a
+}
+
+function prod2(a: i32, b: i32) -> i32 {
+    return a * b
+}
