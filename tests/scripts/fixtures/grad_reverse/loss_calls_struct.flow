@@ -1,0 +1,24 @@
+# A helper that takes a struct field of the trainable argument, an element of
+# a field array, a whole read-only data struct and an integer.
+# term(a, b, d, k) = a b d.k + d.c k, summed over the two elements of p.b.
+struct Params {
+    a: f64,
+    b: array<f64, 2>,
+}
+
+struct Coef {
+    k: f64,
+    c: f64,
+}
+
+function term(a: f64, b: f64, d: Coef, k: i32) -> f64 {
+    return a * b * d.k + d.c * (k as f64)
+}
+
+function loss_calls_struct(p: Params, d: Coef) -> f64 {
+    let mut s: f64 = 0.0
+    for i in 0 to 2 {
+        s = s + term(p.a, p.b[i], d, i)
+    }
+    return s
+}

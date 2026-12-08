@@ -24,3 +24,93 @@ function while_float_cond(w: array<f64, 2>, x: f64) -> f64 {
     }
     return s
 }
+
+# Helper calls the reverse mode must refuse.
+extern {
+    function ext_h(x: f64) -> f64
+}
+
+function self_rec(x: f64, n: i32) -> f64 {
+    return self_rec(x, n) * x
+}
+
+function call_self_rec(w: array<f64, 2>) -> f64 {
+    return self_rec(w[0], 3)
+}
+
+function ping(x: f64) -> f64 {
+    return pong(x) + x
+}
+
+function pong(x: f64) -> f64 {
+    return ping(x) * x
+}
+
+function call_mutual(w: array<f64, 2>) -> f64 {
+    return ping(w[0])
+}
+
+function h_extern(x: f64) -> f64 {
+    return ext_h(x)
+}
+
+function call_extern_helper(w: array<f64, 2>) -> f64 {
+    return h_extern(w[0])
+}
+
+function h_writes(d: array<f64, 2>) -> f64 {
+    d[0] = 1.0
+    return d[0]
+}
+
+function call_writing_helper(w: array<f64, 2>, d: array<f64, 2>) -> f64 {
+    return h_writes(d) * w[0]
+}
+
+function h_alias(d: array<f64, 2>) -> f64 {
+    let v = d
+    return v[0]
+}
+
+function call_alias_helper(w: array<f64, 2>, d: array<f64, 2>) -> f64 {
+    return h_alias(d) * w[0]
+}
+
+function h_arr(d: array<f64, 2>) -> f64 {
+    return d[0] + d[1]
+}
+
+function call_whole_trainable(w: array<f64, 2>) -> f64 {
+    return h_arr(w)
+}
+
+function h_ptr(p: ptr<f64>) -> f64 {
+    return 1.0
+}
+
+function call_pointer_helper(w: array<f64, 2>) -> f64 {
+    return h_ptr(w) * w[0]
+}
+
+function h_branch(x: f64) -> f64 {
+    if x > 0.0 {
+        return x
+    }
+    return 0.0
+}
+
+function call_branching_helper(w: array<f64, 2>) -> f64 {
+    return h_branch(w[0])
+}
+
+function h_two(x: f64, y: f64) -> f64 {
+    return x * y
+}
+
+function call_wrong_arity(w: array<f64, 2>) -> f64 {
+    return h_two(w[0])
+}
+
+function call_unknown(w: array<f64, 2>) -> f64 {
+    return nowhere(w[0])
+}

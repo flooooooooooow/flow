@@ -1,0 +1,59 @@
+# Driver appended after loss_calls.flow and its generated module. Returns 0
+# when the gradient matches the analytic gradient and central finite
+# differences, and the tape limits behave through helper calls.
+
+function fd_calls(w: array<f64, 4>, x: array<f64, 4>, y: array<f64, 4>, k: i32) -> f64 {
+    let h: f64 = 1.0e-6
+    let mut up: array<f64, 4> = [0.0, 0.0, 0.0, 0.0]
+    let mut dn: array<f64, 4> = [0.0, 0.0, 0.0, 0.0]
+    for j in 0 to 4 {
+        up[j] = w[j]
+        dn[j] = w[j]
+    }
+    up[k] = w[k] + h
+    dn[k] = w[k] - h
+    return (loss_calls(up, x, y) - loss_calls(dn, x, y)) / (2.0 * h)
+}
+
+function main() -> i32 {
+    let w: array<f64, 4> = [0.5, -1.0, 2.0, 0.25]
+    let x: array<f64, 4> = [1.5, -0.5, 2.0, 1.0]
+    let y: array<f64, 4> = [0.3, 0.0, 1.0, -0.2]
+    let r: RevGrad_loss_calls = rev_grad_loss_calls(w, x, y, 1000)
+    if r.status != REV_loss_calls_OK {
+        return 1
+    }
+    let primal: f64 = loss_calls(w, x, y)
+    let dv: f64 = r.value - primal
+    if dv > 1.0e-12 or dv < -1.0e-12 {
+        return 3
+    }
+    for k in 0 to 4 {
+        let z: f64 = w[k]
+        let den: f64 = 1.0 + z * z
+        let act: f64 = x[k] * z / den
+        let dact: f64 = x[k] * (1.0 - z * z) / (den * den)
+        let analytic: f64 = 2.0 * (act - y[k]) * dact
+        let da: f64 = r.grad[k] - analytic
+        if da > 1.0e-12 or da < -1.0e-12 {
+            return 10 + k
+        }
+        let df: f64 = r.grad[k] - fd_calls(w, x, y, k)
+        if df > 1.0e-6 or df < -1.0e-6 {
+            return 20 + k
+        }
+        printf("grad %d %.9e\n", k, r.grad[k])
+    }
+    printf("value %.9e nodes %d\n", r.value, r.tape_nodes)
+
+    let fit: RevGrad_loss_calls = rev_grad_loss_calls(w, x, y, r.tape_nodes)
+    if fit.status != REV_loss_calls_OK {
+        return 30
+    }
+    let full: RevGrad_loss_calls = rev_grad_loss_calls(w, x, y, r.tape_nodes - 1)
+    if full.status != REV_loss_calls_TAPE_FULL {
+        return 31
+    }
+    printf("status full %d\n", full.status)
+    return 0
+}

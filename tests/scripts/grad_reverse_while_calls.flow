@@ -121,6 +121,36 @@ function check_rejects() -> i32 {
     if reject(f, "while_float_cond", "w", "a comparison uses a floating-point value") != T_PASS {
         bad = bad + 1
     }
+    if reject(f, "call_self_rec", "w", "recursion: self_rec -> self_rec") != T_PASS {
+        bad = bad + 1
+    }
+    if reject(f, "call_mutual", "w", "recursion: ping -> pong -> ping") != T_PASS {
+        bad = bad + 1
+    }
+    if reject(f, "call_extern_helper", "w", "extern (FFI) function ext_h") != T_PASS {
+        bad = bad + 1
+    }
+    if reject(f, "call_writing_helper", "w", "write through indexing") != T_PASS {
+        bad = bad + 1
+    }
+    if reject(f, "call_alias_helper", "w", "used as a value") != T_PASS {
+        bad = bad + 1
+    }
+    if reject(f, "call_whole_trainable", "w", "must be a read-only data aggregate") != T_PASS {
+        bad = bad + 1
+    }
+    if reject(f, "call_pointer_helper", "w", "pointer, span and string values are not supported") != T_PASS {
+        bad = bad + 1
+    }
+    if reject(f, "call_branching_helper", "w", "a comparison depends on a trainable value") != T_PASS {
+        bad = bad + 1
+    }
+    if reject(f, "call_wrong_arity", "w", "h_two expects 2 arguments") != T_PASS {
+        bad = bad + 1
+    }
+    if reject(f, "call_unknown", "w", "unsupported call to nowhere") != T_PASS {
+        bad = bad + 1
+    }
     if bad != 0 {
         return T_FAIL
     }
@@ -132,6 +162,8 @@ function main() -> i32 {
     t_start()
     t_end("while_recurrence_c_and_mlir", check_case("loss_while.flow", "loss_while", "w", "driver_while.flow"))
     t_end("while_runaway_status_2_c_and_mlir", check_case("loss_runaway.flow", "loss_runaway", "w", "driver_runaway.flow"))
+    t_end("helper_in_loop_c_and_mlir", check_case("loss_calls.flow", "loss_calls", "w", "driver_calls.flow"))
+    t_end("helper_struct_field_c_and_mlir", check_case("loss_calls_struct.flow", "loss_calls_struct", "p", "driver_calls_struct.flow"))
     t_end("rejections", check_rejects())
     t_done()
     return 0

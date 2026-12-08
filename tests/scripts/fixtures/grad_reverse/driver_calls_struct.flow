@@ -1,0 +1,58 @@
+# Driver appended after loss_calls_struct.flow and its generated module. The
+# gradient has the shape of Params: d/da = d.k (b0 + b1) and d/db[i] = a d.k.
+
+function fd_calls_struct(p: Params, d: Coef, leaf: i32) -> f64 {
+    let h: f64 = 1.0e-6
+    let mut up: Params = Params { a: p.a, b: [p.b[0], p.b[1]] }
+    let mut dn: Params = Params { a: p.a, b: [p.b[0], p.b[1]] }
+    if leaf == 0 {
+        up.a = p.a + h
+        dn.a = p.a - h
+    } elif leaf == 1 {
+        up.b[0] = p.b[0] + h
+        dn.b[0] = p.b[0] - h
+    } else {
+        up.b[1] = p.b[1] + h
+        dn.b[1] = p.b[1] - h
+    }
+    return (loss_calls_struct(up, d) - loss_calls_struct(dn, d)) / (2.0 * h)
+}
+
+function main() -> i32 {
+    let p: Params = Params { a: 1.5, b: [0.5, -2.0] }
+    let d: Coef = Coef { k: 3.0, c: 0.25 }
+    let r: RevGrad_loss_calls_struct = rev_grad_loss_calls_struct(p, d, 1000)
+    if r.status != REV_loss_calls_struct_OK {
+        return 1
+    }
+    let primal: f64 = loss_calls_struct(p, d)
+    let dv: f64 = r.value - primal
+    if dv > 1.0e-12 or dv < -1.0e-12 {
+        return 2
+    }
+    let ga: f64 = d.k * (p.b[0] + p.b[1])
+    let gb: f64 = p.a * d.k
+    if r.grad.a - ga > 1.0e-12 or r.grad.a - ga < -1.0e-12 {
+        return 10
+    }
+    if r.grad.b[0] - gb > 1.0e-12 or r.grad.b[0] - gb < -1.0e-12 {
+        return 11
+    }
+    if r.grad.b[1] - gb > 1.0e-12 or r.grad.b[1] - gb < -1.0e-12 {
+        return 12
+    }
+    let f0: f64 = r.grad.a - fd_calls_struct(p, d, 0)
+    let f1: f64 = r.grad.b[0] - fd_calls_struct(p, d, 1)
+    let f2: f64 = r.grad.b[1] - fd_calls_struct(p, d, 2)
+    if f0 > 1.0e-6 or f0 < -1.0e-6 or f1 > 1.0e-6 or f1 < -1.0e-6 or f2 > 1.0e-6 or f2 < -1.0e-6 {
+        return 20
+    }
+    printf("grad a %.9e b0 %.9e b1 %.9e\n", r.grad.a, r.grad.b[0], r.grad.b[1])
+    printf("value %.9e nodes %d\n", r.value, r.tape_nodes)
+    let full: RevGrad_loss_calls_struct = rev_grad_loss_calls_struct(p, d, r.tape_nodes - 1)
+    if full.status != REV_loss_calls_struct_TAPE_FULL {
+        return 30
+    }
+    printf("status full %d\n", full.status)
+    return 0
+}
