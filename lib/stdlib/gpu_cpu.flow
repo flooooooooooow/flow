@@ -58,6 +58,15 @@
 @cEmbed("static void flow_gpu_cpu_entry(void) { flow_gpu_cpu_body(flow_gpu_cpu_env); flow_gpu_cpu_state[flow_gpu_cpu_cur] = 2; }")
 @cEmbed("int32_t flow_gpu_cpu_id(int32_t which) { if (!flow_gpu_cpu_active) return 0; int32_t c = flow_gpu_cpu_cur; int32_t loc[3] = { c % flow_gpu_cpu_l[0], (c / flow_gpu_cpu_l[0]) % flow_gpu_cpu_l[1], c / (flow_gpu_cpu_l[0] * flow_gpu_cpu_l[1]) }; int32_t a = which % 3; switch (which / 3) { case 0: return loc[a]; case 1: return flow_gpu_cpu_gid[a]; case 2: return flow_gpu_cpu_l[a]; case 3: return flow_gpu_cpu_g[a]; default: return flow_gpu_cpu_gid[a] * flow_gpu_cpu_l[a] + loc[a]; } }")
 @cEmbed("void flow_gpu_cpu_barrier(void) { if (!flow_gpu_cpu_active) return; flow_gpu_cpu_state[flow_gpu_cpu_cur] = 1; swapcontext(&flow_gpu_cpu_fib[flow_gpu_cpu_cur].uc, &flow_gpu_cpu_sched.uc); }")
+@cEmbed("static int32_t flow_gpu_cpu_frag[2048];")
+@cEmbed("int32_t flow_gpu_cpu_mma_s8(int32_t a, int32_t b, int32_t c0, int32_t c1, int32_t j) {")
+@cEmbed("    if (!flow_gpu_cpu_active || flow_gpu_cpu_n % 32 != 0) { fprintf(stderr, \"gpu_mma_m8n8k16_s8: needs a workgroup of whole warps (a multiple of 32 work-items)\\n\"); abort(); }")
+@cEmbed("    int32_t l = flow_gpu_cpu_cur, w = l - l % 32, lane = l % 32, g = lane >> 2, col = (lane & 3) * 2 + (j ? 1 : 0);")
+@cEmbed("    flow_gpu_cpu_frag[2 * l] = a; flow_gpu_cpu_frag[2 * l + 1] = b; flow_gpu_cpu_barrier();")
+@cEmbed("    uint32_t acc = (uint32_t)(j ? c1 : c0);")
+@cEmbed("    for (int32_t k = 0; k < 16; k++) { int8_t av = (int8_t)((uint32_t)flow_gpu_cpu_frag[2 * (w + g * 4 + k / 4)] >> (8 * (k % 4))); int8_t bv = (int8_t)((uint32_t)flow_gpu_cpu_frag[2 * (w + col * 4 + k / 4) + 1] >> (8 * (k % 4))); acc += (uint32_t)((int32_t)av * (int32_t)bv); }")
+@cEmbed("    flow_gpu_cpu_barrier(); return (int32_t)acc;")
+@cEmbed("}")
 @cEmbed("int32_t flow_gpu_cpu_launch(void *body, void *env, int32_t gx, int32_t gy, int32_t gz, int32_t lx, int32_t ly, int32_t lz) {")
 @cEmbed("    int32_t n = lx * ly * lz; if (flow_gpu_cpu_active || lx < 1 || ly < 1 || lz < 1 || n > 1024 || gx < 0 || gy < 0 || gz < 0) return 1;")
 @cEmbed("    const char *ord = getenv(\"FLOW_GPU_CPU_ORDER\"); int reverse = ord && strcmp(ord, \"reverse\") == 0; size_t stack = 256 * 1024;")
@@ -83,6 +92,7 @@ extern {
     function flow_gpu_cpu_launch(body: ptr<void>, env: ptr<void>, gx: i32, gy: i32, gz: i32, lx: i32, ly: i32, lz: i32) -> i32
     function flow_gpu_cpu_id(which: i32) -> i32
     function flow_gpu_cpu_barrier() -> void
+    function flow_gpu_cpu_mma_s8(a: i32, b: i32, c0: i32, c1: i32, j: i32) -> i32
 }
 
 # Run `body(env)` once per work-item of a groups_x x groups_y x groups_z grid
@@ -94,6 +104,11 @@ export function gpu_cpu_launch(body: ptr<void>, env: ptr<void>, groups_x: i32, g
     return flow_gpu_cpu_launch(body, env, groups_x, groups_y, groups_z, local_x, local_y, local_z)
 }
 
+# One warp's mma.sync m8n8k16 s8 (see gpu_mma_m8n8k16_s8 in
+# compiler/src/mlirgen.flow): each lane posts its A and B fragments, waits
+# for the workgroup, computes its D element j from the warp's fragments in
+# PTX's layout, and waits again so the next call cannot overwrite them first.
+export function gpu_mma_m8n8k16_s8(a: i32, b: i32, c0: i32, c1: i32, j: i32) -> i32 { return flow_gpu_cpu_mma_s8(a, b, c0, c1, j) }
 export function gpu_local_id() -> i32 { return flow_gpu_cpu_id(0) }
 export function gpu_local_id_x() -> i32 { return flow_gpu_cpu_id(0) }
 export function gpu_local_id_y() -> i32 { return flow_gpu_cpu_id(1) }

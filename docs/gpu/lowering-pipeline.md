@@ -463,6 +463,28 @@ The CPU build and the GPU kernel come from the same source, so the check
 finds faults in lowering, code generation and the runtimes. A kernel that
 is wrong in its source is wrong on both sides and passes.
 
+## INT8 tensor cores
+
+`gpu_mma_m8n8k16_s8(a, b, c0, c1, j)` is one warp's
+`mma.sync.aligned.m8n8k16.row.col.s32.s8.s8.s32`: D = A B + C, A 8 x 16 and
+B 16 x 8 in signed bytes, i32 sums that wrap. Each lane passes its fragments
+in PTX's layout (a and b pack four bytes, c0 and c1 are its two C elements),
+and `j`, a literal 0 or 1, picks which of its two D elements the call returns.
+The two calls that read d0 and d1 of the same operands become one
+instruction. It lowers only through NVVM (`--target ptx`, `cubin`).
+
+`std.gpu_cpu` runs it as the hardware does: each lane posts its fragments,
+the workgroup meets at a barrier, each lane computes its element from the
+warp's fragments, and a second barrier keeps the next call from overwriting
+them. So every lane of the workgroup must reach the call, and the workgroup
+must hold whole warps.
+
+`tests/gpu_lower/nvvm/mma_s8.flow` multiplies four warps' random matrices,
+with C near +-2^31 so some sums wrap, and checks every lane against D
+computed directly. A wrong A layout, B layout or byte order each fail it. On
+a Tesla T4 the kernel's output had the CPU build's sha256. It is not in
+`cases.txt`, which runs every case on SPIR-V and Metal.
+
 ## Known gaps
 
 - The `@gpu` emitter in `compiler/src/mlirgen.flow` accepts thread and
