@@ -2,7 +2,7 @@
 
 The CI workflow (`.github/workflows/ci.yml`) runs on two pools.
 
-- **ubuntu-latest**, GitHub-hosted. The heavy jobs: self-host, roundtrip,
+- **ubuntu-24.04**, GitHub-hosted. The heavy jobs: self-host, roundtrip,
   goldens and MLIR, parity gates, corpus parity, native tools, tier-2 and
   the Windows smoke. The free plan allows 20 of these at a
   time for the whole repository.
@@ -10,7 +10,7 @@ The CI workflow (`.github/workflows/ci.yml`) runs on two pools.
   `x64` and `flow-vps`. The light jobs: Detect changes, the checks job (Doc
   links), the small report jobs that carry required check names, Doc
   examples, Smoke and CI, and Language tests (with Runtime tests), which
-  measured faster here: about 50 s against 80 s on ubuntu-latest. The long
+  measured faster here: about 50 s against 80 s on the hosted pool. The long
   jobs stay hosted so they never hold up the two VPS runners that every run
   needs for Detect changes and CI.
 
@@ -20,11 +20,11 @@ Every routed job takes its `runs-on` from the `&flow-runner` anchor on the
 `changes` job. It picks the VPS when all of these hold:
 
 - the repository variable `FLOW_VPS_RUNNERS` is not `off`;
-- the event is a push to `main`, a merge queue batch, or a pull request
-  whose head branch is in this repository.
+- the event is a push to `main` or a merge queue batch.
 
-Anything else, a pull request from a fork included, runs on ubuntu-latest.
-Code from outside the repository never runs on the VPS.
+Every pull request runs on ubuntu-24.04, whether its head branch is in this
+repository or in a fork. Code that has not passed the pull request checks
+never runs on the VPS.
 
 ## When the VPS is down
 
@@ -75,9 +75,12 @@ VPS, as systemd services `flow-runner@flow-vps-1` and
   (the versions `.github/actions/install-toolchain` pins), shellcheck,
   python3 with venv, jq and zstd.
 - **Build cache.** The runners set `ImageOS=ubuntu24`. The VPS has the same
-  Ubuntu release and the same `cc` as ubuntu-latest, so
+  Ubuntu release and the same `cc` as ubuntu-24.04, so
   `.github/actions/flow-bin-cache` computes the same key on both pools and
-  either one can restore binaries the other built.
+  either one can restore binaries the other built. Every hosted job in
+  `ci.yml` names `ubuntu-24.04` for this reason. The key holds the image and
+  the `cc` version, so a job on `ubuntu-latest` (Ubuntu 26 today)
+  computes a second key and the binaries are built and stored twice.
 
 To add or replace a runner, take a registration token from
 `gh api -X POST repos/flooooooooooow/flow/actions/runners/registration-token`
