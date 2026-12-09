@@ -535,17 +535,47 @@ export function sl_tail(l: ptr<ProcStrs>, from: i32) -> ptr<ProcStrs> {
 }
 
 # "${arr[*]}": the elements joined with single spaces.
+# One allocation of the final size. Joining with `out = out + piece` copied
+# the whole result at every step and kept every copy, so n pieces of length
+# L took about n^2 L / 2 bytes: 4000 lines of 61 bytes reached 1 GB.
 export function sl_join(l: ptr<ProcStrs>, sep: string) -> string {
-    let mut out: string = ""
+    let n: i32 = proc_strs_len(l)
+    let ns: i32 = s_len(sep)
+    let mut total: i64 = 0
     let mut i: i32 = 0
-    while i < proc_strs_len(l) {
-        if i > 0 {
-            out = out + sep
-        }
-        out = out + proc_strs_get(l, i)
+    while i < n {
+        total = total + (s_len(proc_strs_get(l, i)) as i64)
         i = i + 1
     }
-    return out
+    if n > 1 {
+        total = total + ((ns * (n - 1)) as i64)
+    }
+    let out: ptr<u8> = malloc(total + 1) as ptr<u8>
+    let sp: ptr<u8> = sep as ptr<u8>
+    let mut at: i64 = 0
+    i = 0
+    while i < n {
+        if i > 0 {
+            let mut k: i32 = 0
+            while k < ns {
+                out[at] = sp[k]
+                at = at + 1
+                k = k + 1
+            }
+        }
+        let piece: string = proc_strs_get(l, i)
+        let pp: ptr<u8> = piece as ptr<u8>
+        let m: i32 = s_len(piece)
+        let mut k: i32 = 0
+        while k < m {
+            out[at] = pp[k]
+            at = at + 1
+            k = k + 1
+        }
+        i = i + 1
+    }
+    out[at] = 0
+    return out as string
 }
 
 export function sl_has(l: ptr<ProcStrs>, s: string) -> bool {
