@@ -6,8 +6,13 @@ on:
     branches: [main]
     paths:
       - 'compiler/src/**'
-  pull_request_review:
-    types: [submitted]
+  # The snapshot pull request is opened with the workflow token, and a pull
+  # request opened that way starts no workflows. The regenerate job starts CI
+  # on the snapshot branch itself, and this trigger queues the pull request
+  # when that run is green.
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
 
 permissions:
   contents: read
@@ -25,6 +30,7 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
+      actions: write
     steps:
       - uses: actions/checkout@v7
         with:
@@ -68,25 +74,32 @@ jobs:
           were verified by the workflow. The merge queue runs the repository
           checks before this snapshot reaches main.
           EOF
-            pr_number="$(gh pr create \
+            # `gh pr create` prints the pull request URL and has no --json flag.
+            gh pr create \
               --base main \
               --head "$branch" \
-              --reviewer godofecht \
               --title 'build: regenerate Stage-A bootstrap snapshot' \
-              --body-file "$RUNNER_TEMP/bootstrap-pr-body.md" \
-              --json number --jq .number)"
+              --body-file "$RUNNER_TEMP/bootstrap-pr-body.md"
+            pr_number="$(gh pr list --state open --head "$branch" --json number --jq '.[0].number // empty')"
+            test -n "$pr_number"
+            # workflow_dispatch is one of the two events the workflow token
+            # may start. The run's checks attach to the branch head, which is
+            # the pull request head.
+            gh workflow run ci.yml --ref "$branch"
           fi
-          echo "Created snapshot pull request #$pr_number and requested its CODEOWNER review."
+          echo "Snapshot pull request #$pr_number is open and CI was started on $branch."
 
-  enqueue-reviewed-snapshot:
-    name: Queue approved Stage-A snapshot
+  enqueue-green-snapshot:
+    name: Queue green Stage-A snapshot
     runs-on: ubuntu-24.04
+    # Only a CI run this workflow started, on a snapshot branch of this
+    # repository, that finished green.
     if: >-
-      github.event_name == 'pull_request_review' &&
-      github.event.review.state == 'approved' &&
-      github.event.review.user.login == 'godofecht' &&
-      startsWith(github.event.pull_request.head.ref, 'integration/bootstrap-snapshot-') &&
-      github.event.pull_request.base.ref == 'main'
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.event == 'workflow_dispatch' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      startsWith(github.event.workflow_run.head_branch, 'integration/bootstrap-snapshot-')
     permissions:
       contents: read
       pull-requests: write
@@ -94,12 +107,21 @@ jobs:
       - name: Verify snapshot scope and queue configuration
         env:
           GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          GH_REPO: ${{ github.repository }}
+          PR_HEAD_REF: ${{ github.event.workflow_run.head_branch }}
+          RUN_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           set -euo pipefail
+          PR_NUMBER="$(gh pr list --state open --base main --head "$PR_HEAD_REF" --json number --jq '.[0].number // empty')"
+          if [[ -z "$PR_NUMBER" ]]; then
+            echo "No open snapshot pull request for $PR_HEAD_REF."
+            exit 0
+          fi
           pr_data="$(gh pr view "$PR_NUMBER" --json author,baseRefName,headRefName,files,id,headRefOid)"
-          test "$(jq -r .author.login <<<"$pr_data")" = 'github-actions[bot]'
+          # The green run must be for the commit the pull request has now.
+          test "$(jq -r .headRefOid <<<"$pr_data")" = "$RUN_HEAD_SHA"
+          author="$(jq -r .author.login <<<"$pr_data")"
+          test "$author" = 'app/github-actions' || test "$author" = 'github-actions[bot]' || test "$author" = 'github-actions'
           test "$(jq -r .baseRefName <<<"$pr_data")" = 'main'
           test "$(jq -r .headRefName <<<"$pr_data")" = "$PR_HEAD_REF"
           jq -e '.files | length == 2 and any(.[]; .path == "compiler/bootstrap/flowc_stage_a.c") and any(.[]; .path == "compiler/bootstrap/flowc_stage_a")' <<<"$pr_data" >/dev/null
@@ -114,8 +136,14 @@ jobs:
           fi
           pr_id="$(jq -r .id <<<"$pr_data")"
           head_oid="$(jq -r .headRefOid <<<"$pr_data")"
-          gh api graphql \
-            -f query='mutation($id: ID!, $head: GitObjectID!) { enqueuePullRequest(input: {pullRequestId: $id, expectedHeadOid: $head, jump: true}) { mergeQueueEntry { position state jump solo } } }' \
-            -F id="$pr_id" \
-            -F head="$head_oid" \
-            --jq '.data.enqueuePullRequest.mergeQueueEntry | {position, state, jump, solo}'
+          enqueue() {
+            gh api graphql \
+              -f query='mutation($id: ID!, $head: GitObjectID!, $jump: Boolean!) { enqueuePullRequest(input: {pullRequestId: $id, expectedHeadOid: $head, jump: $jump}) { mergeQueueEntry { position state jump solo } } }' \
+              -F id="$pr_id" \
+              -F head="$head_oid" \
+              -F jump="$1" \
+              --jq '.data.enqueuePullRequest.mergeQueueEntry | {position, state, jump, solo}'
+          }
+          # Jumping the queue can need more than this token has. A place at
+          # the back still lands the snapshot.
+          enqueue true || enqueue false

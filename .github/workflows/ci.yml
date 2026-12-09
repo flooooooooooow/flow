@@ -43,6 +43,10 @@ on:
   # base, so every required check reports on it.
   merge_group:
     types: [checks_requested]
+  # Started by bootstrap-regeneration.yml on its snapshot branch. That pull
+  # request is opened with the workflow token, so the pull_request event
+  # above does not fire for it.
+  workflow_dispatch:
 
 # A new push to a pull request cancels the run on its previous head. Pushes
 # to main and merge queue batches are grouped by commit, so each one gets a
