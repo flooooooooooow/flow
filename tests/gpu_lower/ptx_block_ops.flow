@@ -1,0 +1,39 @@
+# The PTX cross-check's comparison (gp_ptx_block_ops in
+# tools/flow_cli/gpu_passes.flow) accepts a block whose instructions are
+# scheduled in another order and rejects one whose instructions differ.
+#
+# Usage: ./flow tool tests/gpu_lower/ptx_block_ops.flow
+# Status 0 when every case holds.
+
+import "tools/flow_cli/sys.flow"
+import "tools/flow_cli/gpu_passes.flow"
+
+let mut FAILS: i32 = 0
+
+function same(a: string, b: string) -> bool {
+    return s_eq(gp_ptx_block_ops(gp_ptx_norm(a)), gp_ptx_block_ops(gp_ptx_norm(b)))
+}
+
+function check_case(name: string, got: bool, want: bool) {
+    if got == want {
+        outln("PASS " + name)
+    } else {
+        outln("FAIL " + name)
+        FAILS = FAILS + 1
+    }
+}
+
+function main() -> i32 {
+    let base: string = ".visible .entry k(\n)\n{\n\tadd.s32 \t%r1, %r2, %r3;\n\tsub.s32 \t%r4, %r5, %r6;\n$L__BB0_1:\n\tfma.rn.f32 \t%r7, %r8, %r9, %r10;\n\t@%p1 bra \t$L__BB0_1;\n\tret;\n}\n"
+    let reordered: string = ".visible .entry k(\n)\n{\n\tsub.s32 \t%r4, %r5, %r6;\n\tadd.s32 \t%r1, %r2, %r3;   // a comment\n$L__BB0_1:\n\tfma.rn.f32 \t%r7, %r8, %r9, %r10;\n\t@%p1 bra \t$L__BB0_1;\n\tret;\n}\n"
+    let unfused: string = ".visible .entry k(\n)\n{\n\tadd.s32 \t%r1, %r2, %r3;\n\tsub.s32 \t%r4, %r5, %r6;\n$L__BB0_1:\n\tmul.rn.f32 \t%r11, %r8, %r9;\n\tadd.rn.f32 \t%r7, %r11, %r10;\n\t@%p1 bra \t$L__BB0_1;\n\tret;\n}\n"
+    let moved: string = ".visible .entry k(\n)\n{\n\tadd.s32 \t%r1, %r2, %r3;\n$L__BB0_1:\n\tsub.s32 \t%r4, %r5, %r6;\n\tfma.rn.f32 \t%r7, %r8, %r9, %r10;\n\t@%p1 bra \t$L__BB0_1;\n\tret;\n}\n"
+    check_case("identical PTX", same(base, base), true)
+    check_case("reordered within a block", same(base, reordered), true)
+    check_case("fma against mul and add", same(base, unfused), false)
+    check_case("instruction moved across a label", same(base, moved), false)
+    if FAILS > 0 {
+        return 1
+    }
+    return 0
+}
