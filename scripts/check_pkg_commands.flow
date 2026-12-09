@@ -112,7 +112,7 @@ function normalize(text: string) -> string {
         if last and s_len(ln) == 0 {
             break
         }
-        if not s_starts(ln, "ensure_flowc: compiler/src has local edits") {
+        if not s_starts(ln, "ensure_flowc: compiler/src differs from the Stage-A snapshot") {
             out = out + normalize_line(ln)
             if not last {
                 out = out + "\n"

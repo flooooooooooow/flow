@@ -149,6 +149,9 @@ function emit_flowc() -> string {
     if s_len(fb) > 0 and is_exec(fb) {
         return fb
     }
+    if flowc_snapshot_lags(root()) {
+        return flowc_host(root())
+    }
     let boot_c: string = root() + "/compiler/bootstrap/flowc_stage_a.c"
     let flowc: string = root() + "/compiler/build/flowc_bootstrap"
     if is_exec(flowc) and not newer(boot_c, flowc) {
