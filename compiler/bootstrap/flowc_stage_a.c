@@ -67993,6 +67993,10 @@ void mlg_gpu_v(Mlg* m, int32_t s);
 int32_t mlg_gpu_index(Mlg* m, int32_t s, int32_t t);
 int32_t mlg_gpu_dim(Mlg* m, const char* kind, const char* axis);
 int32_t mlg_gpu_global_id(Mlg* m, const char* axis);
+int32_t mlg_gpu_is_mul(Mlg* m, int32_t x);
+int32_t mlg_gpu_arith(Mlg* m, const char* fop, const char* iop, int32_t a, int32_t b, int32_t t);
+int32_t mlg_gpu_negf(Mlg* m, int32_t v, int32_t t);
+int32_t mlg_gpu_muladd(Mlg* m, int32_t e, int32_t* t);
 int32_t mlg_gpu_expr(Mlg* m, int32_t e, int32_t* t);
 void mlg_gpu_stmts(Mlg* m, int32_t b);
 int32_t mlg_gpu_assigned(Mlg* m, int32_t b, int32_t* buf, int32_t n0);
@@ -88167,6 +88171,112 @@ int32_t mlg_gpu_global_id(Mlg* m, const char* axis) {
   return add;
 }
 
+int32_t mlg_gpu_expr(Mlg* m, int32_t e, int32_t* t);
+int32_t mlg_gpu_is_mul(Mlg* m, int32_t x) {
+  if (mlg_kind(m, x) == AST_BINOP && (((m[0]).arena).nodes[x]).ival == TOK_STAR) {
+  return 1;
+}
+  return 0;
+}
+
+int32_t mlg_gpu_arith(Mlg* m, const char* fop, const char* iop, int32_t a, int32_t b, int32_t t) {
+  int32_t s = mlg_gpu_new(m);
+  mlg_line(m);
+  mlg_gpu_v(m, s);
+  if (mlg_gpu_is_float(t) == 1) {
+  mlg_s(m, __flowc_str_concatn(3, " = ", fop, " "));
+} else {
+  mlg_s(m, __flowc_str_concatn(3, " = ", iop, " "));
+}
+  mlg_gpu_v(m, a);
+  mlg_s(m, ", ");
+  mlg_gpu_v(m, b);
+  mlg_s(m, " : ");
+  mlg_gpu_put_type(m, t);
+  mlg_nl(m);
+  return s;
+}
+
+int32_t mlg_gpu_negf(Mlg* m, int32_t v, int32_t t) {
+  int32_t s = mlg_gpu_new(m);
+  mlg_line(m);
+  mlg_gpu_v(m, s);
+  mlg_s(m, " = arith.negf ");
+  mlg_gpu_v(m, v);
+  mlg_s(m, " : ");
+  mlg_gpu_put_type(m, t);
+  mlg_nl(m);
+  return s;
+}
+
+int32_t mlg_gpu_muladd(Mlg* m, int32_t e, int32_t* t) {
+  int32_t op = (((m[0]).arena).nodes[e]).ival;
+  int32_t l = (((m[0]).arena).nodes[e]).a;
+  int32_t r = (((m[0]).arena).nodes[e]).b;
+  int32_t mul = r;
+  int32_t other = l;
+  int32_t mul_left = 0;
+  if (mlg_gpu_is_mul(m, l) == 1) {
+  mul = l;
+  other = r;
+  mul_left = 1;
+}
+  int32_t at = 0;
+  int32_t bt = 0;
+  int32_t ct = 0;
+  int32_t av = 0;
+  int32_t bv = 0;
+  int32_t cv = 0;
+  if (mul_left == 1) {
+  av = mlg_gpu_expr(m, (((m[0]).arena).nodes[mul]).a, (&at));
+  bv = mlg_gpu_expr(m, (((m[0]).arena).nodes[mul]).b, (&bt));
+  cv = mlg_gpu_expr(m, other, (&ct));
+} else {
+  cv = mlg_gpu_expr(m, other, (&ct));
+  av = mlg_gpu_expr(m, (((m[0]).arena).nodes[mul]).a, (&at));
+  bv = mlg_gpu_expr(m, (((m[0]).arena).nodes[mul]).b, (&bt));
+}
+  if ((m[0]).err != 0) {
+  return 0;
+}
+  const char* sub = "arith.subf";
+  const char* isub = "arith.subi";
+  if (op == TOK_PLUS) {
+  sub = "arith.addf";
+  isub = "arith.addi";
+}
+  if (mlg_gpu_is_float(at) == 0 || at != bt || at != ct) {
+  int32_t pv = mlg_gpu_arith(m, "arith.mulf", "arith.muli", av, bv, at);
+  if (mul_left == 1) {
+  t[0] = at;
+  return mlg_gpu_arith(m, sub, isub, pv, cv, at);
+}
+  t[0] = ct;
+  return mlg_gpu_arith(m, sub, isub, cv, pv, ct);
+}
+  if (op == TOK_MINUS) {
+  if (mul_left == 1) {
+  cv = mlg_gpu_negf(m, cv, at);
+} else {
+  av = mlg_gpu_negf(m, av, at);
+}
+}
+  int32_t s = mlg_gpu_new(m);
+  mlg_line(m);
+  mlg_gpu_v(m, s);
+  mlg_s(m, " = math.fma ");
+  mlg_gpu_v(m, av);
+  mlg_s(m, ", ");
+  mlg_gpu_v(m, bv);
+  mlg_s(m, ", ");
+  mlg_gpu_v(m, cv);
+  mlg_s(m, " : ");
+  mlg_gpu_put_type(m, at);
+  mlg_nl(m);
+  t[0] = at;
+  return s;
+}
+
 int32_t mlg_gpu_expr(Mlg* m, int32_t e, int32_t* t) {
   if ((m[0]).err != 0) {
   return 0;
@@ -88329,11 +88439,16 @@ int32_t mlg_gpu_expr(Mlg* m, int32_t e, int32_t* t) {
   mlg_s(m, "] : ");
   mlg_gpu_put_type(m, at);
   mlg_nl(m);
-  { __typeof__(t[0]) __flowc_st97844 = mlg_gpu_elem(m, at); t[0] = __flowc_st97844; }
+  { __typeof__(t[0]) __flowc_st98318 = mlg_gpu_elem(m, at); t[0] = __flowc_st98318; }
   return s3;
 }
   if (k == AST_BINOP) {
   int32_t op2 = (((m[0]).arena).nodes[e]).ival;
+  if (op2 == TOK_PLUS || op2 == TOK_MINUS) {
+  if (mlg_gpu_is_mul(m, (((m[0]).arena).nodes[e]).a) == 1 || mlg_gpu_is_mul(m, (((m[0]).arena).nodes[e]).b) == 1) {
+  return mlg_gpu_muladd(m, e, t);
+}
+}
   int32_t lt = 0;
   int32_t rt = 0;
   int32_t lv = mlg_gpu_expr(m, (((m[0]).arena).nodes[e]).a, (&lt));
@@ -88557,11 +88672,11 @@ void mlg_gpu_for(Mlg* m, int32_t st) {
   int32_t* res = (int32_t*)(mlg_alloc_i32((nc + 1)));
   int32_t i = 0;
   for (; i < (nc); i = i + 1) {
-  { __typeof__(its[i]) __flowc_st98866 = mlg_gpu_new(m); its[i] = __flowc_st98866; }
+  { __typeof__(its[i]) __flowc_st99381 = mlg_gpu_new(m); its[i] = __flowc_st99381; }
 }
   i = 0;
   for (; i < (nc); i = i + 1) {
-  { __typeof__(res[i]) __flowc_st98887 = mlg_gpu_new(m); res[i] = __flowc_st98887; }
+  { __typeof__(res[i]) __flowc_st99402 = mlg_gpu_new(m); res[i] = __flowc_st99402; }
 }
   mlg_line(m);
   if (nc > 0) {
@@ -88746,7 +88861,7 @@ void mlg_gpu_stmt(Mlg* m, int32_t st) {
   int32_t i = 0;
   for (; i < (nc); i = i + 1) {
   old[i] = (m[0]).l_ssa[locs[i]];
-  { __typeof__(res[i]) __flowc_st99776 = mlg_gpu_new(m); res[i] = __flowc_st99776; }
+  { __typeof__(res[i]) __flowc_st100291 = mlg_gpu_new(m); res[i] = __flowc_st100291; }
 }
   int32_t ct = 0;
   int32_t cv = mlg_gpu_expr(m, (((m[0]).arena).nodes[st]).a, (&ct));
