@@ -1,0 +1,57 @@
+# ACTIONS-INTENDED: public repository; runs the merge queue keeper on the hosted pool.
+name: Queue keeper
+
+# Runs ./flow tool queue_keeper (docs/project/queue-keeper.md). It reads the
+# open pull requests and decides what the merge queue should do with each.
+#
+# The run changes nothing unless the repository variable QUEUE_KEEPER is
+# `on`. Without it the keeper prints its decisions to the job summary only:
+#   gh variable set QUEUE_KEEPER --body on -R flooooooooooow/flow
+#   gh variable delete QUEUE_KEEPER -R flooooooooooow/flow
+#
+# Every trigger below runs the workflow from the default branch, so the
+# keeper that runs is always the one on main. It never checks out or runs
+# pull request code.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: queue-keeper
+  cancel-in-progress: false
+
+jobs:
+  keep:
+    name: Keep the merge queue
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+
+      - uses: ./.github/actions/flow-bin-cache
+
+      - name: Decide and act
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEEPER_MODE: ${{ vars.QUEUE_KEEPER }}
+        run: |
+          set -euo pipefail
+          chmod +x ./flow
+          if [[ "$KEEPER_MODE" == 'on' ]]; then
+            ./flow tool queue_keeper --repo "$GITHUB_REPOSITORY" --status-issue
+          else
+            ./flow tool queue_keeper --repo "$GITHUB_REPOSITORY" --dry-run
+          fi

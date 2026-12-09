@@ -107,6 +107,21 @@ matches goes to the front of the queue once its checks pass. One that has
 the branch name alone falls through to the ordinary rules, including the
 guarded paths.
 
+## In CI
+
+`.github/workflows/queue-keeper.yml` runs the keeper when a CI run finishes
+and four times an hour. It always runs the keeper from `main` and never
+checks out pull request code.
+
+The workflow only prints decisions until the repository variable
+`QUEUE_KEEPER` is `on`. With the variable set it acts and keeps the
+`Loop status` issue current.
+
+```
+gh variable set QUEUE_KEEPER --body on -R flooooooooooow/flow
+gh variable delete QUEUE_KEEPER -R flooooooooooow/flow
+```
+
 ## Tests
 
 `tests/scripts/queue_keeper.flow` has one check per rule. It runs the tool
