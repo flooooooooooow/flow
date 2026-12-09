@@ -1,0 +1,135 @@
+# Every kernel file in tests/gpu_lower/cases.txt builds and runs through
+# both CPU backends, with the same bits.
+#
+# A kernel file's main() is the CPU build of its @gpu functions: it calls
+# each one once per thread id. The MLIR backend split @gpu functions off the
+# CPU module even when it emitted no kernel module, so main()'s calls were
+# undefined at link time ("Undefined symbols: _saxpy"). This builds each
+# program with `flow compile --backend=c` and `--backend=mlir`, runs both,
+# and requires every out_*.bin the two write to match byte for byte.
+#
+# The C build uses the reference float model of `flow gpu-lower --run`,
+# -ffp-model=strict -ffp-contract=on. At the default -O2 clang changes
+# lj_forces.flow's results in a way -frounding-math forbids, so the default
+# C build is not the reference; the MLIR build matches the strict one.
+#
+# Usage: ./flow tool tests/gpu_lower/mlir_host.flow [--only PROGRAM]
+# Status 0 when every program matches, 1 otherwise.
+
+import "tools/flow_cli/sys.flow"
+import "scripts/tools/lib/testrun.flow"
+import std.process { ProcCmd, ProcResult, ProcStrs }
+
+let mut FAILS: i32 = 0
+
+function fail(prog: string, detail: string) {
+    outln("FAIL mlir_host " + prog + ": " + detail)
+    FAILS = FAILS + 1
+}
+
+function quiet(argv: ptr<ProcStrs>) -> ptr<ProcResult> {
+    let c: ptr<ProcCmd> = cmd(argv)
+    cmd_no_stdin(c)
+    cmd_capture_out(c)
+    cmd_capture_err(c)
+    return run_result(c)
+}
+
+# Builds prog with one backend and runs its main() into dir/data. The
+# binary is copied out of build/ first, since both backends write there.
+function build_and_run(root: string, prog: string, backend: string, dir: string) -> string {
+    let argv: ptr<ProcStrs> = sl_of3(root + "/flow", "compile", "--backend=" + backend)
+    sl_push(argv, prog)
+    let c: ptr<ProcCmd> = cmd(argv)
+    cmd_env(c, "FLOW_OPT_LEVEL", "3")
+    if s_eq(backend, "c") {
+        cmd_env(c, "FLOW_CFLAGS", "-ffp-model=strict -ffp-contract=on")
+    }
+    cmd_no_stdin(c)
+    cmd_capture_out(c)
+    cmd_capture_err(c)
+    let r: ptr<ProcResult> = run_result(c)
+    let name: string = path_basename(prog)
+    let stem: string = s_slice(name, 0, s_len(name) - 5)
+    let built: string = root + "/build/" + stem
+    if r.exit_code != 0 or not is_file(built) {
+        return "flow compile --backend=" + backend + " exited " + s_itoa(r.exit_code) + ": " + tr_nl_to_space(tr_tail(r.stdout + r.stderr, 3))
+    }
+    let bin: string = dir + "/" + stem
+    let _cp: ptr<ProcResult> = quiet(sl_of3("cp", built, bin))
+    let data: string = dir + "/data"
+    mkdir_p_or_exit(data)
+    let rc: ptr<ProcCmd> = cmd(sl_of1(bin))
+    cmd_env(rc, "FLOW_GPU_LOWER_DATA", data)
+    cmd_no_stdin(rc)
+    cmd_capture_out(rc)
+    cmd_capture_err(rc)
+    let rr: ptr<ProcResult> = run_result(rc)
+    if rr.exit_code != 0 {
+        return backend + " build of main() exited " + s_itoa(rr.exit_code)
+    }
+    return ""
+}
+
+function main() -> i32 {
+    let root: string = tr_enter_root()
+    let args: ptr<ProcStrs> = tr_args()
+    let mut only: string = ""
+    if sl_len(args) == 2 and s_eq(sl_get(args, 0), "--only") {
+        only = sl_get(args, 1)
+    }
+    let work: string = tr_workdir("mlir_host")
+    let cases: ptr<ProcStrs> = s_lines(read_text("tests/gpu_lower/cases.txt"))
+    let mut c: i32 = 0
+    while c < sl_len(cases) {
+        let w: ptr<ProcStrs> = s_words(sl_get(cases, c))
+        c = c + 1
+        if sl_len(w) < 2 or s_starts(sl_get(w, 0), "#") {
+            continue
+        }
+        let prog: string = sl_get(w, 0)
+        if s_len(only) > 0 and not s_contains(prog, only) {
+            continue
+        }
+        let dc: string = work + "/c_" + s_itoa(c)
+        let dm: string = work + "/mlir_" + s_itoa(c)
+        mkdir_p_or_exit(dc)
+        mkdir_p_or_exit(dm)
+        let ec: string = build_and_run(root, prog, "c", dc)
+        if s_len(ec) > 0 {
+            fail(prog, ec)
+            continue
+        }
+        let em: string = build_and_run(root, prog, "mlir", dm)
+        if s_len(em) > 0 {
+            fail(prog, em)
+            continue
+        }
+        let files: ptr<ProcStrs> = list_dir(dc + "/data")
+        let mut outs: i32 = 0
+        let mut bad: string = ""
+        let mut f: i32 = 0
+        while f < sl_len(files) {
+            let fname: string = sl_get(files, f)
+            f = f + 1
+            if not s_starts(fname, "out_") {
+                continue
+            }
+            outs = outs + 1
+            if not tr_same(dc + "/data/" + fname, dm + "/data/" + fname) {
+                bad = bad + " " + fname
+            }
+        }
+        if outs == 0 {
+            fail(prog, "the C build wrote no out_*.bin")
+        } elif s_len(bad) > 0 {
+            fail(prog, "C and MLIR builds differ in" + bad)
+        } else {
+            outln("PASS mlir_host " + prog + ": " + s_itoa(outs) + " output buffers bit-identical")
+        }
+    }
+    if FAILS > 0 {
+        return 1
+    }
+    return 0
+}

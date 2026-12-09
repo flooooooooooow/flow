@@ -23,6 +23,10 @@ ownership and lifetime rules, effect semantics, release policy and security
 policy need an explicit design decision first. Record open ones in
 `docs/project/Questions.md`.
 
+Decisions the owner has already made, such as who merges and what to do when
+blocked, are in `docs/project/standing-decisions.md`. Act on them without
+asking again.
+
 Keep one semantic purpose per pull request. Establish the baseline before
 blaming a failure on your change, run the narrow proof for what you changed,
 then the gate for the touched surface. A new regression test must fail on
