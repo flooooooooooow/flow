@@ -49707,7 +49707,6 @@ int32_t flowc_cgen_expr_type_node(CgenBuf* w, AstArena arena, uint8_t* src, int3
 int32_t flowc_cgen_is_num_lit(AstArena arena, int32_t id);
 int32_t flowc_cgen_binop_is_arith(int32_t op);
 int32_t flowc_cgen_lit_fits(AstArena arena, uint8_t* src, int32_t ty, int32_t lit);
-int32_t flowc_cgen_is_float_math_call(AstArena arena, uint8_t* src, int32_t id);
 int32_t flowc_cgen_infer_value_type(CgenBuf* w, AstArena arena, uint8_t* src, int32_t id, int32_t depth);
 int32_t flowc_cgen_base_is_ptr(CgenBuf* w, AstArena arena, uint8_t* src, int32_t id);
 int32_t flowc_cgen_expr_is_ptr(CgenBuf* w, AstArena arena, uint8_t* src, int32_t id);
@@ -53537,14 +53536,7 @@ int32_t flowc_cgen_write_lit_type(CgenBuf* w, AstArena arena, uint8_t* src, int3
   if (((arena).nodes[init]).b != AST_NONE && flowc_cgen_write_generic_ret(w, arena, src, init) == 1) {
   return 1;
 }
-  if (flowc_cgen_write_sig_type(w, arena, src, init) == 1) {
-  return 1;
-}
-  if (flowc_cgen_is_float_math_call(arena, src, init) == 1) {
-  flowc_cgen_puts(w, "double");
-  return 1;
-}
-  return 0;
+  return flowc_cgen_write_sig_type(w, arena, src, init);
 }
   return 0;
 }
@@ -53942,32 +53934,6 @@ int32_t flowc_cgen_lit_fits(AstArena arena, uint8_t* src, int32_t ty, int32_t li
   return ty;
 }
 
-int32_t flowc_cgen_is_float_math_call(AstArena arena, uint8_t* src, int32_t id) {
-  if (((arena).nodes[id]).kind != AST_CALL || ((arena).nodes[id]).start != ((arena).nodes[id]).name_start) {
-  return 0;
-}
-  int32_t ns = ((arena).nodes[id]).name_start;
-  int32_t ne = ((arena).nodes[id]).name_end;
-  if (flowc_cgen_find_fn(arena, src, ns, ne) != AST_NONE || flowc_cgen_is_libc_fn(arena, src, id) == 0) {
-  return 0;
-}
-  const char* names = "|sqrt|sin|cos|tan|asin|acos|atan|atan2|exp|exp2|log|log2|log10|sinh|cosh|tanh|cbrt|floor|ceil|round|trunc|fabs|fmod|fmin|fmax|pow|hypot|";
-  int32_t nl = (int32_t)(strlen(names));
-  int32_t i = 0;
-  for (; i < (nl); i = i + 1) {
-  if (names[i] == 124) {
-  int32_t j = 0;
-  while ((ns + j) < ne && ((i + 1) + j) < nl && names[((i + 1) + j)] == src[(ns + j)]) {
-  j = (j + 1);
-}
-  if ((ns + j) == ne && ((i + 1) + j) < nl && names[((i + 1) + j)] == 124) {
-  return 1;
-}
-}
-}
-  return 0;
-}
-
 int32_t flowc_cgen_infer_value_type(CgenBuf* w, AstArena arena, uint8_t* src, int32_t id, int32_t depth) {
   if (id == AST_NONE || depth > 32) {
   return AST_NONE;
@@ -53987,12 +53953,6 @@ int32_t flowc_cgen_infer_value_type(CgenBuf* w, AstArena arena, uint8_t* src, in
 } else {
   if (kind == AST_FIELD_ACCESS || kind == AST_INDEX || kind == AST_CAST || kind == AST_CALL) {
   ty = flowc_cgen_expr_type_node(w, arena, src, id);
-  if (ty == AST_NONE && kind == AST_CALL && flowc_cgen_is_float_math_call(arena, src, id) == 1) {
-  int32_t at = flowc_cgen_infer_value_type(w, arena, src, ((arena).nodes[id]).a, (depth + 1));
-  if (at != AST_NONE && flowc_cgen_ty_is_float_name(arena, src, at) == 1) {
-  ty = at;
-}
-}
 } else {
   if (kind == AST_UNARY) {
   int32_t op = ((arena).nodes[id]).ival;
@@ -56536,11 +56496,11 @@ void flowc_cgen_plan_init(CgenBuf* w, AstArena arena, uint8_t* src) {
   return;
 }
   int32_t n = (arena).len;
-  { __typeof__((w[0]).plan_order) __flowc_st30309 = (int32_t*)(flow_mem_malloc_at((n * 4), "compiler/src/cgen.flow")); (w[0]).plan_order = __flowc_st30309; }
-  { __typeof__((w[0]).plan_has) __flowc_st30321 = (int32_t*)(flow_mem_malloc_at((n * 4), "compiler/src/cgen.flow")); (w[0]).plan_has = __flowc_st30321; }
-  { __typeof__((w[0]).plan_seen) __flowc_st30333 = (int32_t*)(flow_mem_malloc_at((n * 4), "compiler/src/cgen.flow")); (w[0]).plan_seen = __flowc_st30333; }
-  { __typeof__((w[0]).plan_lo) __flowc_st30345 = (int64_t*)(flow_mem_malloc_at((n * 8), "compiler/src/cgen.flow")); (w[0]).plan_lo = __flowc_st30345; }
-  { __typeof__((w[0]).plan_hi) __flowc_st30357 = (int64_t*)(flow_mem_malloc_at((n * 8), "compiler/src/cgen.flow")); (w[0]).plan_hi = __flowc_st30357; }
+  { __typeof__((w[0]).plan_order) __flowc_st30075 = (int32_t*)(flow_mem_malloc_at((n * 4), "compiler/src/cgen.flow")); (w[0]).plan_order = __flowc_st30075; }
+  { __typeof__((w[0]).plan_has) __flowc_st30087 = (int32_t*)(flow_mem_malloc_at((n * 4), "compiler/src/cgen.flow")); (w[0]).plan_has = __flowc_st30087; }
+  { __typeof__((w[0]).plan_seen) __flowc_st30099 = (int32_t*)(flow_mem_malloc_at((n * 4), "compiler/src/cgen.flow")); (w[0]).plan_seen = __flowc_st30099; }
+  { __typeof__((w[0]).plan_lo) __flowc_st30111 = (int64_t*)(flow_mem_malloc_at((n * 8), "compiler/src/cgen.flow")); (w[0]).plan_lo = __flowc_st30111; }
+  { __typeof__((w[0]).plan_hi) __flowc_st30123 = (int64_t*)(flow_mem_malloc_at((n * 8), "compiler/src/cgen.flow")); (w[0]).plan_hi = __flowc_st30123; }
   if ((w[0]).plan_order == NULL || (w[0]).plan_has == NULL || (w[0]).plan_seen == NULL || (w[0]).plan_lo == NULL || (w[0]).plan_hi == NULL) {
   (w[0]).plan_order = NULL;
   (w[0]).plan_has = NULL;
@@ -59376,9 +59336,6 @@ void flowc_cgen_emit_expr_inner(CgenBuf* w, AstArena arena, uint8_t* src, int32_
 }
   if (first_arg != AST_NONE) {
   int32_t arg_ty = flowc_cgen_expr_type_node(w, arena, src, first_arg);
-  if (arg_ty == AST_NONE) {
-  arg_ty = flowc_cgen_infer_value_type(w, arena, src, first_arg, 0);
-}
   if (arg_ty != AST_NONE) {
   if (flowc_cgen_span_is(src, ((arena).nodes[arg_ty]).name_start, ((arena).nodes[arg_ty]).name_end, "f32") == 1) {
   is_f32_math = 1;

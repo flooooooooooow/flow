@@ -237,6 +237,15 @@ export struct Mlg {
     gpuf: ptr<i32>,
     ngpuf: i32,
     gpu_ssa: i32,
+    # Workgroup memory and size in the kernel being emitted (#1885): its
+    # @shared lets, their array types, and per local whether its value is
+    # the same on every thread of the workgroup. gpu_diverge counts the
+    # enclosing branches and loops whose condition is not.
+    gpu_wg_st: ptr<i32>,
+    gpu_wg_ft: ptr<i32>,
+    ngpu_wg: i32,
+    gpu_luni: ptr<i32>,
+    gpu_diverge: i32,
     # type aliases and units (AST_TYPE_ALIAS)
     al_node: ptr<i32>,
     nal: i32,

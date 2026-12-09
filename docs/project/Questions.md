@@ -11,6 +11,31 @@ Format:
 
 ## Open Questions
 
+### 2026-12-08: Workgroup memory and workgroup size in @gpu kernels (#1885)
+
+**Context:** `flow gpu-lower` kernels had a fixed 64 x 1 x 1 workgroup and
+no workgroup memory, so a tiled GEMM or a tree reduction could not be
+written. #1885 proposed `@workgroup_size(X[, Y[, Z]])` and
+`@shared let mut NAME: [T; N]`, and asked for objections before the PR.
+
+**Answer (decided in the PR, review requested):**
+
+- CPU model: each workgroup's threads are ucontext fibers that switch at
+  `gpu_barrier()` (`std.gpu_cpu`). KernelAbstractions.jl and pocl split
+  the kernel into loops at each barrier instead, which needs the compiler
+  to spill every value live across a barrier. Fibers need no compiler work
+  and keep the C and MLIR CPU builds identical.
+- `@shared` on the CPU is static storage, because one workgroup runs at a
+  time. `gpu_cpu_launch` is therefore not reentrant, and the header says
+  so.
+- Barrier placement follows WGSL's uniformity rule, written conservatively:
+  only literals, constants, scalar parameters, block ids and sizes, grid
+  sizes and immutable locals built from those count as uniform.
+- Element types are f32, f64 and i32 for now. i64 and u32 were in the RFC;
+  they need the matching gpu-dialect loads and are left for a follow-up.
+- `flow gpu` (the direct Metal and WGSL emitter) refuses both attributes
+  by name and points at `flow gpu-lower`.
+
 ### 2026-12-08: Smallest FIR-G to interaction-net translation (#1796, acceptance items 3 to 5)
 
 **Context:** The eligibility report and the reference reducer (#1794) are on
