@@ -495,9 +495,10 @@ is wrong in its source is wrong on both sides and passes.
   without a branch.
 - A kernel may call `exp`, `exp2`, `log`, `log2`, `sqrt`, `sin`, `cos`,
   `tanh`, `fabs`, `floor` and `ceil` on a float, each one `math` dialect op
-  of the operand's type. SPIR-V, Metal and MLX lower them. On Apple M4 Max,
-  Metal's results are within 2 ulp of the CPU build's libm in
-  `math_ops.flow` (8128 of 11000 bit for bit), which `cases.txt` limits to
+  of the operand's type. `exp2(x)` is `math.powf` of 2 and x, because LLVM
+  22 has no SPIR-V lowering for `math.exp2`. SPIR-V, Metal and MLX lower
+  them. On Apple M4 Max, Metal's results are within 2 ulp of the CPU build's
+  libm in `math_ops.flow` (8071 of 11000 bit for bit), which `cases.txt` limits to
   those three targets with `targets=spirv,metal,mlx`. NVVM and ROCDL lower
   these ops to libdevice and OCML calls, which nothing here links, so
   `--target ptx`, `cubin` and `hsaco` refuse such a kernel by name (exit 4).

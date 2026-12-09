@@ -21191,6 +21191,28 @@ function mlg_gpu_math(m: ptr<Mlg>, e: i32, t: ptr<i32>, op: string) -> i32 {
         mlg_refuse(m, e, "math call on an integer in an @gpu kernel")
         return 0
     }
+    if op == "math.exp2" {
+        # exp2(x) as powf(2, x): LLVM 22 has no SPIR-V lowering for
+        # math.exp2 (23 does), and every target lowers powf.
+        let two: i32 = mlg_gpu_new(m)
+        mlg_line(m)
+        mlg_gpu_v(m, two)
+        mlg_s(m, " = arith.constant 2.0 : ")
+        mlg_gpu_put_type(m, at)
+        mlg_nl(m)
+        let p: i32 = mlg_gpu_new(m)
+        mlg_line(m)
+        mlg_gpu_v(m, p)
+        mlg_s(m, " = math.powf ")
+        mlg_gpu_v(m, two)
+        mlg_s(m, ", ")
+        mlg_gpu_v(m, v)
+        mlg_s(m, " : ")
+        mlg_gpu_put_type(m, at)
+        mlg_nl(m)
+        t[0] = at
+        return p
+    }
     let r: i32 = mlg_gpu_new(m)
     mlg_line(m)
     mlg_gpu_v(m, r)
