@@ -74,17 +74,17 @@ permissions:
 # self-hosted runners, flow-vps-1 and flow-vps-2 (labels self-hosted and
 # flow-vps), to take load off the hosted pool. Language tests is there
 # because it measured faster on the VPS (about 50 s against 80 s). The long
-# jobs stay on ubuntu-latest, where they do not hold up the two VPS runners
+# jobs stay on ubuntu-24.04, where they do not hold up the two VPS runners
 # that every run needs for Detect changes and CI.
 #
 # Every routed job uses the `&flow-runner` anchor on `changes`, which picks
 # the VPS only for trusted events: a push to main, and a merge queue batch.
 # Pull requests, including those from branches of this repository, run exclusively
-# on ubuntu-latest to ensure untrusted code never executes on privileged self-hosted runners.
+# on ubuntu-24.04 to ensure untrusted code never executes on privileged self-hosted runners.
 #
 # If the VPS runners are down, routed jobs wait in the queue for them.
 # Set the repository variable FLOW_VPS_RUNNERS to `off` to send every job
-# back to ubuntu-latest:
+# back to the hosted pool:
 #   gh variable set FLOW_VPS_RUNNERS --body off -R flooooooooooow/flow
 # A run reads the variable when it starts and when it is re-run, so cancel
 # the runs that are waiting and re-run them. Delete the variable (or set it
@@ -105,7 +105,7 @@ jobs:
   # them again and report the error where it matters.
   changes:
     name: Detect changes
-    runs-on: &flow-runner ${{ vars.FLOW_VPS_RUNNERS != 'off' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'merge_group') && fromJSON('["self-hosted","flow-vps"]') || 'ubuntu-latest' }}
+    runs-on: &flow-runner ${{ vars.FLOW_VPS_RUNNERS != 'off' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'merge_group') && fromJSON('["self-hosted","flow-vps"]') || 'ubuntu-24.04' }}
     timeout-minutes: 15
     outputs:
       src: ${{ steps.filter.outcome == 'success' && steps.filter.outputs.src || 'true' }}
@@ -450,7 +450,7 @@ jobs:
 
   flowc-bootstrap:
     name: flowc self-host roundtrip
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: changes
     if: |
       needs.changes.outputs.compiler == 'true' ||
@@ -582,7 +582,7 @@ jobs:
   # Deliberately no setup-python step. That is the point of this job.
   flowc-selfhost:
     name: flowc self-host (no Python)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: changes
     if: |
       needs.changes.outputs.compiler == 'true' ||
@@ -873,7 +873,7 @@ jobs:
   # tracked .flow file, so any .flow change runs this job.
   flowc-parity-gates:
     name: flowc parity gates (golden)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: changes
     if: |
       needs.changes.outputs.compiler == 'true' ||
@@ -932,7 +932,7 @@ jobs:
   # with no Python golden are reported without being built.
   flowc-corpus-parity:
     name: flowc corpus parity
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: changes
     if: |
       needs.changes.outputs.compiler == 'true' ||
@@ -1068,7 +1068,7 @@ jobs:
 
   benchmarks:
     name: Benchmarks (informational)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     continue-on-error: true
     steps:
