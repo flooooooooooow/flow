@@ -176,7 +176,7 @@ jobs:
               - 'third_party/integrations/pygments-flow/**'
               - '.github/**'
             # Everything the goldens and MLIR job reads: the compiler, the
-            # MLIR corpus (compiler/fixtures/mlir/corpus.txt names programs
+            # MLIR corpus (compiler/fixtures/mlir/corpus.d names programs
             # under examples, tests, lib, compiler and benchmarks), the
             # runtime, the GPU tools and the wasm crossing assets.
             # `./flow tool ci_gating` (in the Doc links job) fails when a
