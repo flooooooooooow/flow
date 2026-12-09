@@ -752,7 +752,7 @@ jobs:
   # per slice of the corpus; each saves its table. mlir-vs-c-floor merges the
   # tables and applies the recorded floor, so the gate checks the whole corpus.
   mlir-vs-c:
-    name: MLIR vs C parity (shard ${{ matrix.shard }} of 4)
+    name: MLIR vs C parity (shard ${{ matrix.shard }} of 6)
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     needs: changes
@@ -760,7 +760,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3]
+        shard: [0, 1, 2, 3, 4, 5]
     env:
       FLOW_GATE_JOBS: '4'
     steps:
@@ -773,7 +773,7 @@ jobs:
         run: |
           mkdir -p build
           timeout 90m ./flow tool compiler/scripts/mlir_vs_c.flow --check --jobs 8 \
-            --shards 4 --shard ${{ matrix.shard }} --save build/mlir_vs_c_rows.txt
+            --shards 6 --shard ${{ matrix.shard }} --save build/mlir_vs_c_rows.txt
       - uses: actions/upload-artifact@v4
         with:
           name: mlir-vs-c-rows-${{ matrix.shard }}
