@@ -689,6 +689,26 @@ export function gp_write_attr_string(text: string, key: string, output: string) 
     return 0
 }
 
+# The first math dialect op in a kernel module other than math.fma, "" when
+# there is none. NVVM and ROCDL lower exp, sin and the rest to libdevice and
+# OCML calls, which `flow gpu-lower` does not link, so those targets refuse
+# such a kernel; SPIR-V, Metal and MLX lower them natively.
+export function gp_libm_op(text: string) -> string {
+    let mut at: i32 = s_find(text, "math.", 0)
+    while at >= 0 {
+        let mut e: i32 = at + 5
+        while e < s_len(text) and ((s_byte(text, e) >= 97 and s_byte(text, e) <= 122) or (s_byte(text, e) >= 48 and s_byte(text, e) <= 57)) {
+            e = e + 1
+        }
+        let name: string = s_slice(text, at, e)
+        if not s_eq(name, "math.fma") {
+            return name
+        }
+        at = s_find(text, "math.", e)
+    }
+    return ""
+}
+
 # Kernel module -> PTX (format "isa") or a cubin (format "bin", which
 # needs ptxas) for `chip`.
 export function gp_nvvm(kmod: string, output: string, chip: string, format: string, work: string) -> i32 {

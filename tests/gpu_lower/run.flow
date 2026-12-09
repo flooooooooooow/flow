@@ -127,6 +127,12 @@ function main() -> i32 {
         }
         let prog: string = sl_get(w, 0)
         let ulp: string = sl_get(w, 1)
+        # An optional third word, targets=T,T,..., limits the case to those
+        # targets; the others are reported as skipped with the reason.
+        let mut only_targets: string = ""
+        if sl_len(w) > 2 and s_starts(sl_get(w, 2), "targets=") {
+            only_targets = "," + s_from(sl_get(w, 2), 8) + ","
+        }
         if s_len(only) > 0 and not s_contains(prog, only) {
             continue
         }
@@ -140,6 +146,10 @@ function main() -> i32 {
                 target = sl_get(gen_targets, t - sl_len(run_targets))
             }
             t = t + 1
+            if s_len(only_targets) > 0 and not s_contains(only_targets, "," + target + ",") {
+                report("SKIP", target, prog, "the case covers " + s_slice(only_targets, 1, s_len(only_targets) - 1) + " only")
+                continue
+            }
             let a: ptr<ProcStrs> = sl_of3(prog, "--target", target)
             if do_run {
                 sl_push(a, "--run")

@@ -21156,6 +21156,55 @@ function mlg_gpu_logic(m: ptr<Mlg>, e: i32, is_or: i32, t: ptr<i32>) -> i32 {
     return res
 }
 
+# The math dialect op of a one-argument C math function a kernel may call,
+# "" for any other name. Every target lowers these: SPIR-V through
+# convert-math-to-spirv (GLSL.std.450), NVVM and ROCDL through
+# convert-math-to-llvm.
+function mlg_gpu_math_op(m: ptr<Mlg>, ns: i32, ne: i32) -> string {
+    if mlg_span_is(m, ns, ne, "exp") == 1 { return "math.exp" }
+    if mlg_span_is(m, ns, ne, "exp2") == 1 { return "math.exp2" }
+    if mlg_span_is(m, ns, ne, "log") == 1 { return "math.log" }
+    if mlg_span_is(m, ns, ne, "log2") == 1 { return "math.log2" }
+    if mlg_span_is(m, ns, ne, "sqrt") == 1 { return "math.sqrt" }
+    if mlg_span_is(m, ns, ne, "sin") == 1 { return "math.sin" }
+    if mlg_span_is(m, ns, ne, "cos") == 1 { return "math.cos" }
+    if mlg_span_is(m, ns, ne, "tanh") == 1 { return "math.tanh" }
+    if mlg_span_is(m, ns, ne, "fabs") == 1 { return "math.absf" }
+    if mlg_span_is(m, ns, ne, "floor") == 1 { return "math.floor" }
+    if mlg_span_is(m, ns, ne, "ceil") == 1 { return "math.ceil" }
+    return ""
+}
+
+# `exp(x)` and the rest on a float operand: one math op of the operand's type.
+function mlg_gpu_math(m: ptr<Mlg>, e: i32, t: ptr<i32>, op: string) -> i32 {
+    let args: i32 = m[0].arena.nodes[e].a
+    if mlg_chain_len(m, args) != 1 {
+        mlg_refuse(m, e, "math call with more than one argument in an @gpu kernel")
+        return 0
+    }
+    let mut at: i32 = 0
+    let v: i32 = mlg_gpu_expr(m, mlg_chain_at(m, args, 0), &at)
+    if m[0].err != 0 {
+        return 0
+    }
+    if mlg_gpu_is_float(at) == 0 {
+        mlg_refuse(m, e, "math call on an integer in an @gpu kernel")
+        return 0
+    }
+    let r: i32 = mlg_gpu_new(m)
+    mlg_line(m)
+    mlg_gpu_v(m, r)
+    mlg_s(m, " = ")
+    mlg_s(m, op)
+    mlg_s(m, " ")
+    mlg_gpu_v(m, v)
+    mlg_s(m, " : ")
+    mlg_gpu_put_type(m, at)
+    mlg_nl(m)
+    t[0] = at
+    return r
+}
+
 function mlg_gpu_expr(m: ptr<Mlg>, e: i32, t: ptr<i32>) -> i32 {
     if m[0].err != 0 {
         return 0
@@ -21212,6 +21261,10 @@ function mlg_gpu_expr(m: ptr<Mlg>, e: i32, t: ptr<i32>) -> i32 {
         if mlg_span_is(m, ns, ne, "gpu_grid_size") == 1 or mlg_span_is(m, ns, ne, "gpu_grid_size_x") == 1 { return mlg_gpu_dim(m, "grid_dim", "x") }
         if mlg_span_is(m, ns, ne, "gpu_grid_size_y") == 1 { return mlg_gpu_dim(m, "grid_dim", "y") }
         if mlg_span_is(m, ns, ne, "gpu_grid_size_z") == 1 { return mlg_gpu_dim(m, "grid_dim", "z") }
+        let mop: string = mlg_gpu_math_op(m, ns, ne)
+        if strlen(mop) > 0 {
+            return mlg_gpu_math(m, e, t, mop)
+        }
         mlg_refuse(m, e, "call in an @gpu kernel")
         return 0
     }

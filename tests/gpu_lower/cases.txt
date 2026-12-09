@@ -25,3 +25,6 @@ tests/gpu_lower/kernels/block_scope.flow 0
 tests/gpu_lower/kernels/shared_reduce.flow 0
 tests/gpu_lower/kernels/logic_ops.flow 0
 tests/gpu_lower/kernels/voice_independence.flow 0
+# exp, sin and the rest: Metal's precise functions against libm's, within
+# 2 ulp on Apple M4 Max. NVVM and ROCDL would need libdevice and OCML.
+tests/gpu_lower/kernels/math_ops.flow 2 targets=spirv,metal,mlx

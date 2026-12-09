@@ -432,6 +432,13 @@ function gl_build(target: string, kmod: string, program: string, output: string,
     if s_eq(target, "mlx") {
         return gl_mlx(kmod, program, output, kernels, tw)
     }
+    if s_eq(target, "ptx") or s_eq(target, "cubin") or s_eq(target, "hsaco") {
+        let mop: string = gp_libm_op(read_text(kmod))
+        if s_len(mop) > 0 {
+            errln("gpu-lower: a kernel uses " + mop + ", which --target " + target + " does not lower: NVVM and ROCDL need libdevice or OCML, which flow does not link. spirv, metal and mlx lower it.")
+            return 4
+        }
+    }
     if s_eq(target, "ptx") {
         let rc3: i32 = gp_nvvm(kmod, output, chip, "isa", tw)
         if rc3 != 0 {
