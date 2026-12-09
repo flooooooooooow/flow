@@ -1,0 +1,79 @@
+# logic_ops: `and` and `or` in a kernel, short-circuit as on the host.
+#
+# `i < n and x[i] > 0.0` must not load x[n] or past it: the right side is
+# evaluated only when the left side leaves the result open. Threads past n
+# read nothing. Before the @gpu emitter
+# lowered `and` and `or`, flowc refused them as "binary operator in an @gpu
+# kernel".
+#
+# main() is the CPU build of the same kernel: it runs it once per thread id
+# and writes the launch spec, the inputs and the CPU result for the parity
+# check.
+
+extern {
+    function calloc(n: i64, s: i64) -> ptr<void>
+    function fopen(path: string, mode: string) -> ptr<void>
+    function fwrite(buf: ptr<void>, size: i64, count: i64, fp: ptr<void>) -> i64
+    function fputs(s: string, fp: ptr<void>) -> i32
+    function fclose(fp: ptr<void>) -> i32
+    function getenv(name: string) -> string
+}
+
+let mut cpu_tid_x: i32 = 0
+
+function gpu_thread_id() -> i32 {
+    return cpu_tid_x
+}
+
+@gpu
+function logic_ops(x: ptr<f32>, out: ptr<f32>, n: i32) {
+    let i = gpu_thread_id()
+    let mut v: f32 = 0.0
+    if i < n and x[i] > 0.0 {
+        v = 1.0
+    }
+    if i >= n or x[i] < -4.0 {
+        v = v + 2.0
+    }
+    let flag: i32 = i - (i / 3) * 3
+    if flag != 0 and not (i > 900 and i < 950) {
+        v = v + 4.0
+    }
+    if i < n {
+        out[i] = v
+    }
+}
+
+function dump(dir: string, name: string, p: ptr<void>, bytes: i64) {
+    let fp: ptr<void> = fopen(dir + "/" + name, "wb")
+    let _w: i64 = fwrite(p, 1, bytes, fp)
+    let _c: i32 = fclose(fp)
+}
+
+function main() -> i32 {
+    let dir: string = getenv("FLOW_GPU_LOWER_DATA")
+    let n: i32 = 1000
+    let x: ptr<f32> = calloc(n as i64, 4) as ptr<f32>
+    let out: ptr<f32> = calloc(n as i64, 4) as ptr<f32>
+    let mut s: i32 = 12345
+    for i in 0 to n {
+        s = (s * 1103 + 12345) % 65536
+        x[i] = (s as f32) / 4096.0 - 8.0
+    }
+    dump(dir, "in_0.bin", x as ptr<void>, (n * 4) as i64)
+    dump(dir, "in_1.bin", out as ptr<void>, (n * 4) as i64)
+    let nn: ptr<i32> = calloc(1, 4) as ptr<i32>
+    nn[0] = n
+    dump(dir, "in_2.bin", nn as ptr<void>, 4)
+    # All 1024 threads of the dispatch, so the host build also runs the
+    # threads past n that the short circuit protects.
+    for t in 0 to 1024 {
+        cpu_tid_x = t
+        logic_ops(x, out, n)
+    }
+    dump(dir, "out_1.bin", out as ptr<void>, (n * 4) as i64)
+    let fp: ptr<void> = fopen(dir + "/launch.txt", "w")
+    let _a: i32 = fputs("buffer 0 f32 1000 in\nbuffer 1 f32 1000 out\nbuffer 2 i32 1 scalar\ndispatch logic_ops 16 1 1 0 1 2\n", fp)
+    let _c: i32 = fclose(fp)
+    return 0
+}
