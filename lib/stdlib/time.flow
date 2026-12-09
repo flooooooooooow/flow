@@ -1,3 +1,5 @@
+# The monotonic clock. The UTC calendar clock is `std.utc`.
+
 extern "jit" {
     function jit_time() -> f64
 }

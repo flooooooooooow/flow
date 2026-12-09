@@ -2,7 +2,7 @@
 
 > Auto-generated from `lib/stdlib/` by `./flow tool gen_stdlib_docs`. Per-function docs come from `#` comments immediately above each `export function`.
 
-**144** modules scanned.
+**145** modules scanned.
 
 ## Modules
 
@@ -3910,6 +3910,8 @@ Text drawing for the gfx backends: blits stdlib/font.flow glyphs as rects.  Game
 
 ### `time.flow`
 
+The monotonic clock. The UTC calendar clock is `std.utc`.
+
 **Functions:**
 
 | Name | Signature | Docs |
@@ -3993,6 +3995,16 @@ Simple UI layout helpers for DSL blocks
 SI Units Module - Base dimensions and SI-prefixed units  Provides base SI dimensions and common derived units with SI prefixes.
 
 *No `export` items found (internal / extern-only module).*
+
+### `utc.flow`
+
+Flow stdlib: the UTC calendar clock, for tools as well as programs.
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `utc_now_iso8601` | `() -> string` | The current UTC calendar time as `YYYY-MM-DDTHH:MM:SSZ`, seconds resolution, for example `2026-12-09T13:20:00Z`. Always UTC with the `Z` suffix, so values of this shape sort in time order as strings. "" when the system clock or the formatting fails. |
 
 ### `vec.flow`
 

@@ -1,0 +1,131 @@
+# `std.utc.utc_now_iso8601` (issue #1904) returns the current UTC calendar
+# time in ISO 8601 with seconds resolution, without running `date`.
+#
+# It is a script test rather than a language test because the module is
+# meant to link into a `./flow tool` program, which test-lang does not
+# build; this runs the same C link the tool in #1903 would use.
+#
+# The epoch is recomputed from the parsed fields with days_from_civil and
+# compared against time(2), so a wrong month length or leap-year rule shows
+# up as a skew instead of agreeing with the code that produced the string.
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+import std.utc { utc_now_iso8601 }
+
+extern {
+    function time(t: ptr<u64>) -> u64
+}
+
+# Value of the `n` ASCII digits starting at `at`, or -1 when any of them is
+# not a digit or runs past the end of the string.
+function num_at(s: string, at: i32, n: i32) -> i32 {
+    let mut v: i32 = 0
+    let mut i: i32 = 0
+    while i < n {
+        if at + i >= s_len(s) {
+            return -1
+        }
+        let c: i32 = s_byte(s, at + i)
+        if c < 48 or c > 57 {
+            return -1
+        }
+        v = v * 10 + (c - 48)
+        i = i + 1
+    }
+    return v
+}
+
+# days_from_civil (Hinnant): a Gregorian civil date as days since 1970-01-01,
+# written here independently of the C helper.
+function days_from_civil(y: i32, mo: i32, d: i32) -> i64 {
+    let mut yy: i64 = y as i64
+    if mo <= 2 {
+        yy = yy - 1
+    }
+    let era: i64 = yy / 400
+    let yoe: i64 = yy - era * 400
+    let mut mp: i64 = mo as i64 + 9
+    if mo > 2 {
+        mp = mo as i64 - 3
+    }
+    let doy: i64 = (153 * mp + 2) / 5 + (d as i64) - 1
+    let doe: i64 = yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe - 719468
+}
+
+function check_iso8601() -> i32 {
+    let t0: u64 = time(null as ptr<u64>)
+    let s: string = utc_now_iso8601()
+    let t1: u64 = time(null as ptr<u64>)
+
+    if s_len(s) != 20 {
+        outln("length is " + s_itoa(s_len(s)) + ", want 20: " + s)
+        return T_FAIL
+    }
+    if s_byte(s, 4) != 45 or s_byte(s, 7) != 45 {
+        outln("date separators are wrong: " + s)
+        return T_FAIL
+    }
+    if s_byte(s, 10) != 84 or s_byte(s, 19) != 90 {
+        outln("missing T or Z: " + s)
+        return T_FAIL
+    }
+    if s_byte(s, 13) != 58 or s_byte(s, 16) != 58 {
+        outln("time separators are wrong: " + s)
+        return T_FAIL
+    }
+
+    let y: i32 = num_at(s, 0, 4)
+    let mo: i32 = num_at(s, 5, 2)
+    let d: i32 = num_at(s, 8, 2)
+    let h: i32 = num_at(s, 11, 2)
+    let mi: i32 = num_at(s, 14, 2)
+    let se: i32 = num_at(s, 17, 2)
+    if y < 0 or mo < 0 or d < 0 or h < 0 or mi < 0 or se < 0 {
+        outln("a field is not a number: " + s)
+        return T_FAIL
+    }
+    if y < 2020 or y > 2100 {
+        outln("year " + s_itoa(y) + " is not the current decade: " + s)
+        return T_FAIL
+    }
+    if mo < 1 or mo > 12 or d < 1 or d > 31 or h > 23 or mi > 59 or se > 60 {
+        outln("a field is out of range: " + s)
+        return T_FAIL
+    }
+
+    let days: i64 = days_from_civil(y, mo, d)
+    let epoch: i64 = days * 86400 + (h as i64) * 3600 + (mi as i64) * 60 + (se as i64)
+    if epoch < (t0 as i64) - 1 or epoch > (t1 as i64) + 1 {
+        outln("parsed " + s + " as epoch " + s_itoa(epoch as i32) + ", time(2) says " + s_itoa(t0 as i32))
+        return T_FAIL
+    }
+
+    # Two values of this shape sort in time order as strings.
+    let again: string = utc_now_iso8601()
+    if s_len(again) != 20 or s_len(s) != 20 {
+        outln("a later call changed shape: " + again)
+        return T_FAIL
+    }
+    let mut i: i32 = 0
+    while i < 20 {
+        if s_byte(again, i) < s_byte(s, i) {
+            outln("time went backwards: " + s + " then " + again)
+            return T_FAIL
+        }
+        if s_byte(again, i) > s_byte(s, i) {
+            break
+        }
+        i = i + 1
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("stdlib_time_utc")
+    t_start()
+    t_end("iso8601_utc", check_iso8601())
+    t_done()
+    return 0
+}
