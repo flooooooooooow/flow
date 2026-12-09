@@ -92,8 +92,6 @@ if [[ "$mode" == "--regen" ]]; then
             src_hash > "$STAMP"
             echo "FIXED POINT at gen${gen}"
             echo "REGEN ${BOOT_C} ($(wc -c <"$BOOT_C") bytes)"
-            # The checked-in binary beside it, and the local build.
-            $CC $CFLAGS -w -o compiler/bootstrap/flowc_stage_a "$BOOT_C" -lm
             $CC $CFLAGS -w -o "$BOOT_BIN" "$BOOT_C" -lm
             exit 0
         fi

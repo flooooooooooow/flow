@@ -51,8 +51,7 @@ The first rule that matches wins.
 | 9 | Checks failed (`FAILURE` or `ERROR`) | `NEEDS_AGENT` | add label `needs-agent` |
 | 10 | Checks not finished (`PENDING`, `EXPECTED`, none) | `WAIT` | |
 | 11 | Ejected for failed checks twice since the last commit | `NEEDS_AGENT` | add label `needs-agent` |
-| 12 | Touches `compiler/src/` while main's snapshot is stale | `WAIT` | |
-| 13 | Otherwise | `ENQUEUE` | enqueue |
+| 12 | Otherwise | `ENQUEUE` | enqueue |
 
 Enqueueing names the head commit the decision was made on, so GitHub
 refuses it when the branch has moved since. When GitHub refuses to put a
@@ -90,9 +89,10 @@ guarded.
 ### The Stage-A snapshot
 
 A change to `compiler/src/` is followed by a pull request that regenerates
-`compiler/bootstrap/flowc_stage_a.c` and its executable (see
+`compiler/bootstrap/flowc_stage_a.c` and its source stamp (see
 [bootstrap regeneration](bootstrap-regeneration.md)). Until that lands,
-main's snapshot is stale, and other compiler changes wait behind it.
+main's snapshot is stale. The keeper reports that in its summary line and
+holds nothing back for it.
 
 The snapshot is stale when the newest commit on `main` under `compiler/src`
 is newer than the newest commit to `compiler/bootstrap/flowc_stage_a.c`. It
@@ -102,8 +102,8 @@ cannot read the history, it assumes stale.
 
 Rule 7 applies only when all three hold: the branch starts with
 `integration/bootstrap-snapshot-`, the author is the GitHub Actions account,
-and the files are exactly the two snapshot files, with or without the source
-hash stamp `compiler/bootstrap/flowc_stage_a.srchash`. A pull request that
+and the files are the generated C, with or without its source hash stamp
+`compiler/bootstrap/flowc_stage_a.srchash`. A pull request that
 matches goes to the front of the queue once its checks pass. One that has
 the branch name alone falls through to the ordinary rules, including the
 guarded paths.

@@ -166,12 +166,13 @@ offline seed is `compiler/bootstrap/flowc_seed.c`; its revision and checksum
 are recorded beside it. Compiler-source pull requests do not commit regenerated
 bootstrap artifacts. CI self-tests the edited sources, regenerates the
 snapshot from the seed, and tests that output. After a source merge, the
-integration workflow opens a pull request for the generated C and executable.
-The workflow starts CI on the snapshot branch and, when that run is green,
-queues the snapshot pull request ahead of compiler-source work. The main merge queue
-merges one pull request per group so the generated snapshot lands alone.
-Merge-group CI checks that the base snapshot is current before another
-compiler-source merge. See
+integration workflow opens a pull request for the generated C and its source
+stamp, `compiler/bootstrap/flowc_stage_a.srchash`. The workflow starts CI on
+the snapshot branch and, when that run is green, queues the pull request. It
+is the only author of those two files: CI fails any other pull request that
+changes them. The snapshot on `main` may lag `compiler/src` by a few merges.
+The `flow` command compares the stamp with the sources and builds the current
+compiler when they differ, so nothing waits on the snapshot. See
 `docs/project/bootstrap-regeneration.md`.
 
 ### Regeneration steps
@@ -191,7 +192,7 @@ env -u FLOWC_IN -u FLOWC_OUT "$(./flow tool compiler/scripts/flowc_host.flow)"
 # Look for "flowc: PASS" at the end.
 
 # 2. Regenerate from the pinned seed until two generations reach a fixed
-#    point, then rewrite the snapshot and rebuild its executable.
+#    point, then rewrite the snapshot and its stamp. Do not commit them.
 ./compiler/scripts/bootstrap_from_c.sh --regen
 
 # 3. Run the full verification
@@ -212,7 +213,6 @@ FLOWC_BUNDLE=1 FLOWC_DIR=compiler/src FLOWC_IN=compiler/src/main.flow \
 cmp -s compiler/build/gen1.c compiler/build/gen2.c \
   && echo "FIXED POINT OK" || echo "not yet: build gen2 and emit gen3"
 cp compiler/build/gen2.c compiler/bootstrap/flowc_stage_a.c
-cc -O2 -o compiler/bootstrap/flowc_stage_a compiler/bootstrap/flowc_stage_a.c -lm
 ```
 
 gen1.c and gen2.c differ only when your edit changes the C that flowc writes
@@ -347,7 +347,7 @@ they happen.
 
 | File | Why it conflicts | What to do |
 |---|---|---|
-| `compiler/bootstrap/flowc_stage_a.c`, `compiler/bootstrap/flowc_stage_a` | Generated from all of `compiler/src/` as one translation unit, plus the binary built from it | Never hand-merge or include them in a compiler-source pull request. The integration workflow opens a snapshot pull request after a source merge. |
+| `compiler/bootstrap/flowc_stage_a.c`, `compiler/bootstrap/flowc_stage_a.srchash` | Generated from all of `compiler/src/` as one translation unit, plus the hash of those sources | Never hand-merge or include them in a compiler-source pull request. The integration workflow opens a snapshot pull request after a source merge. |
 | `docs/demos/overview.md` | Generated from `docs/demos/catalog.json` by `./flow tool demo_overview` | Edit the catalog, never the page. After merging `main`, run `./flow tool demo_overview` and commit its output. A stale page is the most common CI failure (`demo_overview_is_derived_from_catalog` in `tests/scripts/demo_gallery_docs.flow`, run by `./flow test-scripts`). |
 | `docs/nav.json` | Its demo sections are generated from the catalog; the rest is edited by hand in many pull requests | After a catalog change run `./flow tool demo_nav`. Add hand entries in place, without re-sorting. Check with `./flow tool wiki_nav`. |
 | `docs/library/stdlib-api.md` | Generated from `lib/stdlib` | Regenerate with `./flow tool gen_stdlib_docs`; CI runs `--check`. |
@@ -359,15 +359,15 @@ they happen.
 1. Do not commit regenerated bootstrap artifacts in a compiler-source pull
    request. The integration workflow opens a separate snapshot pull request
    after the source merge.
-2. The merge queue checks that its base snapshot matches the base compiler
-   sources before it merges another compiler-source change.
+2. CI fails a pull request that changes the snapshot or its stamp. If your
+   branch carries either file, restore `main`'s copy as shown below.
 3. On a conflict in a generated file, take `main`'s version and regenerate.
    Never edit conflict markers in generated output. While the merge is in
    progress:
 
    ```bash
-   # bootstrap snapshot C and binary
-   git checkout origin/main -- compiler/bootstrap/flowc_stage_a.c compiler/bootstrap/flowc_stage_a
+   # bootstrap snapshot C and its stamp
+   git checkout origin/main -- compiler/bootstrap/flowc_stage_a.c compiler/bootstrap/flowc_stage_a.srchash
    # Keep generated artifacts out of compiler-source pull requests.
 
    # demo overview and nav

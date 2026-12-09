@@ -22,24 +22,35 @@ Compiler source changes follow this sequence:
 1. CI builds the current compiler host, self-tests the edited sources, and
    regenerates the snapshot in its checkout from the pinned seed.
 2. The merge queue runs the compiler gates against that regenerated snapshot.
-   Before it merges another compiler-source change, CI verifies that the
-   queue base already has a snapshot matching its compiler sources.
-3. After a compiler-source merge, a trusted macOS arm64 workflow regenerates
-   the snapshot and opens a pull request containing only the generated C and
-   the macOS arm64 executable. A pull request opened with the workflow token
+   The snapshot checked in on `main` plays no part, so compiler-source
+   changes merge one after another, or several in one group.
+3. After a compiler-source merge, a trusted Linux workflow regenerates the
+   snapshot and opens a pull request containing only the generated C and its
+   source stamp. A newer merge cancels a run still in progress, and the
+   workflow closes any older snapshot pull request before it opens a new one:
+   the latest sources win. A pull request opened with the workflow token
    starts no workflows, so the same job starts CI on the snapshot branch with
    `workflow_dispatch`. When that run is green, the workflow checks that the
-   pull request holds exactly those two files, was opened by the workflow,
-   and still has the commit CI tested. It then enqueues the snapshot pull
-   request at the front of the merge queue, or at the back when the token
-   may not jump. No review is requested (#1854). The main queue is
-   configured to merge one pull request per group, so the generated snapshot
-   passes its checks and merges by itself.
-4. The base check then allows the next compiler-source change to merge.
+   pull request holds only those files, was opened by the workflow, and still
+   has the commit CI tested. It then enqueues the pull request at the back of
+   the merge queue. No review is requested (#1854).
+4. CI fails any other pull request that changes the snapshot or its stamp.
+   The label `changes-snapshot`, set by the owner, lifts that check for a
+   snapshot made by hand while the workflow is broken.
 
-This keeps generated files out of compiler-source pull requests while keeping
-the checked-in snapshot current on `main`. Merge-group checks remain required.
-The workflow does not push directly to `main`.
+Between steps 2 and 3 the snapshot on `main` is older than `compiler/src`.
+The source hash stamp below makes that safe. Lean 4 keeps its `stage0`
+sources the same way: checked in, refreshed by CI on the main branch, and
+closed to ordinary pull requests.
+
+Until December 2026 the merge queue held every compiler-source change until
+the snapshot on its base was current, and merged one pull request per group.
+A stale snapshot then ejected compiler and workflow changes alike. On
+2026-12-09, 13 of 21 merge-queue runs failed, most of them for that reason.
+The decision to drop that gate is recorded in `Questions.md`.
+
+Merge-group checks remain required. The workflow does not push directly to
+`main`.
 
 ## The source hash stamp
 
@@ -63,8 +74,9 @@ and Linux, in a clone, a tarball or a copied tree. `flowc_src_hash` in
 
 `bootstrap_from_c.sh --regen` writes the stamp when it rewrites the snapshot.
 `--verify` fails when the stamp is not the hash of the current `compiler/src`.
-The snapshot pull request carries the stamp with the generated C and the
-executable.
+The snapshot pull request carries the stamp with the generated C. The
+executable `compiler/bootstrap/flowc_stage_a` is no longer tracked. Nothing
+read it, and it changed in 66 of 300 merges.
 
 The `flow` command compares the hash of `compiler/src` with the stamp each
 time it needs a compiler:
@@ -118,9 +130,9 @@ tag-only release workflows still build on macOS.
       byte convergence.
 - [ ] Regenerate the snapshot in compiler-source CI before building cached
       compiler tools.
-- [ ] Gate compiler-source merge groups on the base snapshot being current.
+- [x] Record the compiler sources a snapshot was built from, and build the
+      current compiler when the snapshot lags.
 - [ ] Open a generated-snapshot pull request after each compiler-source merge.
-- [ ] Configure the main merge queue to merge one pull request per group.
 - [ ] Prove two independent compiler-source pull requests can pass through the
       queue without generated-file edits or hand conflict resolution.
 - [ ] Compare regenerated output on Linux and macOS.
