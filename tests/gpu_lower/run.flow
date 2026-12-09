@@ -21,6 +21,10 @@
 # lower with the message its `# expect: TEXT` first line names: the checks
 # on @shared, @workgroup_size and gpu_barrier() (#1885).
 #
+# Then the programs in tests/gpu_lower/lower.txt must lower, and the artifact
+# `flow gpu-lower` reports writing must hold the string their line names: the
+# lowering-only checks, for programs no runnable target can execute (#1909).
+#
 # Usage: ./flow tool tests/gpu_lower/run.flow [--require T,T,...] [--only PROGRAM]
 # Status 0 when nothing failed, 1 otherwise.
 
