@@ -26,9 +26,13 @@ Compiler source changes follow this sequence:
    queue base already has a snapshot matching its compiler sources.
 3. After a compiler-source merge, a trusted macOS arm64 workflow regenerates
    the snapshot and opens a pull request containing only the generated C and
-   the macOS arm64 executable. It requests the compiler CODEOWNER review.
-   After approval, it enqueues the
-   snapshot pull request at the front of the merge queue. The main queue is
+   the macOS arm64 executable. A pull request opened with the workflow token
+   starts no workflows, so the same job starts CI on the snapshot branch with
+   `workflow_dispatch`. When that run is green, the workflow checks that the
+   pull request holds exactly those two files, was opened by the workflow,
+   and still has the commit CI tested. It then enqueues the snapshot pull
+   request at the front of the merge queue, or at the back when the token
+   may not jump. No review is requested (#1854). The main queue is
    configured to merge one pull request per group, so the generated snapshot
    passes its checks and merges by itself.
 4. The base check then allows the next compiler-source change to merge.

@@ -167,8 +167,8 @@ are recorded beside it. Compiler-source pull requests do not commit regenerated
 bootstrap artifacts. CI self-tests the edited sources, regenerates the
 snapshot from the seed, and tests that output. After a source merge, the
 integration workflow opens a pull request for the generated C and executable.
-The workflow requests the compiler CODEOWNER review, then queues the approved
-snapshot pull request ahead of compiler-source work. The main merge queue
+The workflow starts CI on the snapshot branch and, when that run is green,
+queues the snapshot pull request ahead of compiler-source work. The main merge queue
 merges one pull request per group so the generated snapshot lands alone.
 Merge-group CI checks that the base snapshot is current before another
 compiler-source merge. See
