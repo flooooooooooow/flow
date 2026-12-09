@@ -1001,6 +1001,10 @@
           "path": "project/agentic-loop.md"
         },
         {
+          "label": "Queue Keeper",
+          "path": "project/queue-keeper.md"
+        },
+        {
           "label": "Agent Trust Boundaries",
           "path": "project/agent-trust-boundaries.md"
         },
