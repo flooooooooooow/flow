@@ -489,6 +489,7 @@ is wrong in its source is wrong on both sides and passes.
   float constants in typed locals to avoid them:
   - an unannotated `let v = p[i]` with `p: ptr<f32>` is `int32_t` in C;
   - a float literal next to an f32 operand is a C `double`, where the gpu
-    dialect keeps it f32;
+    dialect keeps it f32 unless the `let` annotation or the assigned local
+    is f64, which the literal takes (#1909);
   - the `vectorize(enable)` pragma on reductions lets clang reorder float
     additions.
