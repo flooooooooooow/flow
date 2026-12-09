@@ -489,8 +489,11 @@ is wrong in its source is wrong on both sides and passes.
   `arith.remsi` on signed scalars (#1770); float and unsigned `%` are
   refused by name. `and` and `or` short-circuit as on the host: the
   right side is evaluated inside an `scf.if` only when it decides the
-  result, so `i < n and x[i] > 0.0` never loads `x[n]`. It has no casts
-  and no math functions such as `sqrt`. A local assigned
+  result, so `i < n and x[i] > 0.0` never loads `x[n]`. A cast between
+  two scalar types is the arith conversion the host's C cast performs
+  (`arith.sitofp` and `fptosi`, `extf` and `truncf`, `extsi` and
+  `trunci`); a cast to or from a pointer, bool or unsigned type is refused
+  by name. It has no math functions such as `sqrt`. A local assigned
   inside an `if` is not merged after it. The test kernels stay inside this
   subset: the Lennard-Jones kernel needs no `sqrt`, and splits its pair
   loop at `i` to skip the self pair without a branch.

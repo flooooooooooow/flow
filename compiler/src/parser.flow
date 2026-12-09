@@ -674,7 +674,7 @@ function flowc_parse_quantity(p: ptr<Parser>, lit: i32, lit_end: i32) -> i32 {
     p[0].arena.nodes[ty].name_start = us
     p[0].arena.nodes[ty].name_end = ue
     flowc_parser_advance(p)
-    let id: i32 = flowc_ast_alloc(&p[0].arena, AST_CAST, 0, 0)
+    let id: i32 = flowc_ast_alloc(&p[0].arena, AST_CAST, p[0].arena.nodes[lit].start, ue)
     if id == AST_NONE {
         flowc_parser_fail(p)
         return AST_NONE
@@ -1600,7 +1600,9 @@ function flowc_parse_cast_nested(p: ptr<Parser>) -> i32 {
         if ty == AST_NONE {
             return AST_NONE
         }
-        let id: i32 = flowc_ast_alloc(&p[0].arena, AST_CAST, 0, 0)
+        # The cast's span is the expression it converts, up to the type it
+        # names, so a diagnostic about a cast points at the cast.
+        let id: i32 = flowc_ast_alloc(&p[0].arena, AST_CAST, p[0].arena.nodes[base].start, p[0].arena.nodes[ty].end)
         if id == AST_NONE {
             flowc_parser_fail(p)
             return AST_NONE
