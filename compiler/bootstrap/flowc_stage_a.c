@@ -14995,7 +14995,6 @@ typedef struct Mlg {
   int32_t* gpuf;
   int32_t ngpuf;
   int32_t gpu_ssa;
-  int32_t gpu_want;
   int32_t* gpu_wg_st;
   int32_t* gpu_wg_ft;
   int32_t ngpu_wg;
@@ -88699,14 +88698,8 @@ int32_t mlg_gpu_expr(Mlg* m, int32_t e, int32_t* t) {
   t[0] = GT_I32;
 }
   if (k == AST_FLOAT) {
-  if ((m[0]).gpu_want == GT_F64) {
-  mlg_put_float_text(m, e, MT_F64, 0);
-  t[0] = GT_F64;
-} else {
   mlg_put_float_text(m, e, MT_F32, 0);
   t[0] = GT_F32;
-}
-  (m[0]).gpu_want = 0;
 }
   mlg_s(m, " : ");
   mlg_gpu_put_type(m, t[0]);
@@ -88847,7 +88840,7 @@ int32_t mlg_gpu_expr(Mlg* m, int32_t e, int32_t* t) {
   mlg_s(m, "] : ");
   mlg_gpu_put_type(m, at);
   mlg_nl(m);
-  { __typeof__(t[0]) __flowc_st99980 = mlg_gpu_elem(m, at); t[0] = __flowc_st99980; }
+  { __typeof__(t[0]) __flowc_st99954 = mlg_gpu_elem(m, at); t[0] = __flowc_st99954; }
   return s3;
 }
   if (k == AST_BINOP) {
@@ -89086,11 +89079,11 @@ void mlg_gpu_for(Mlg* m, int32_t st) {
   int32_t* res = (int32_t*)(mlg_alloc_i32((nc + 1)));
   int32_t i = 0;
   for (; i < (nc); i = i + 1) {
-  { __typeof__(its[i]) __flowc_st101065 = mlg_gpu_new(m); its[i] = __flowc_st101065; }
+  { __typeof__(its[i]) __flowc_st101039 = mlg_gpu_new(m); its[i] = __flowc_st101039; }
 }
   i = 0;
   for (; i < (nc); i = i + 1) {
-  { __typeof__(res[i]) __flowc_st101086 = mlg_gpu_new(m); res[i] = __flowc_st101086; }
+  { __typeof__(res[i]) __flowc_st101060 = mlg_gpu_new(m); res[i] = __flowc_st101060; }
 }
   mlg_line(m);
   if (nc > 0) {
@@ -89231,21 +89224,8 @@ void mlg_gpu_stmt(Mlg* m, int32_t st) {
   mlg_refuse(m, st, "uninitialized local in an @gpu kernel");
   return;
 }
-  int32_t anno = (((m[0]).arena).nodes[st]).a;
-  int32_t dt = 0;
-  if (mlg_kind(m, anno) == AST_TYPE) {
-  dt = mlg_gpu_type_of(m, anno);
-} else {
-  if (mlg_span_is(m, mlg_ns(m, anno), mlg_ne(m, anno), "f64") == 1) {
-  dt = GT_F64;
-}
-}
-  if (mlg_gpu_is_float(dt) == 1) {
-  (m[0]).gpu_want = dt;
-}
   int32_t t = 0;
   int32_t v = mlg_gpu_expr(m, init, (&t));
-  (m[0]).gpu_want = 0;
   int32_t uni = 0;
   if ((((m[0]).arena).nodes[st]).ival == 0) {
   uni = mlg_gpu_uniform(m, init);
@@ -89255,16 +89235,8 @@ void mlg_gpu_stmt(Mlg* m, int32_t st) {
   return;
 }
   if (k == AST_ASSIGN) {
-  int32_t tg0 = (((m[0]).arena).nodes[st]).a;
-  if (mlg_kind(m, tg0) == AST_IDENT) {
-  int32_t l0 = mlg_find_local(m, mlg_ns(m, tg0), mlg_ne(m, tg0));
-  if (l0 >= 0 && mlg_gpu_is_float((m[0]).l_mt[l0]) == 1) {
-  (m[0]).gpu_want = (m[0]).l_mt[l0];
-}
-}
   int32_t vt = 0;
   int32_t v2 = mlg_gpu_expr(m, (((m[0]).arena).nodes[st]).b, (&vt));
-  (m[0]).gpu_want = 0;
   int32_t tg = (((m[0]).arena).nodes[st]).a;
   if (mlg_kind(m, tg) == AST_INDEX && (((m[0]).arena).nodes[tg]).ival == 0) {
   int32_t at = 0;
@@ -89314,7 +89286,7 @@ void mlg_gpu_stmt(Mlg* m, int32_t st) {
   int32_t i = 0;
   for (; i < (nc); i = i + 1) {
   old[i] = (m[0]).l_ssa[locs[i]];
-  { __typeof__(res[i]) __flowc_st102216 = mlg_gpu_new(m); res[i] = __flowc_st102216; }
+  { __typeof__(res[i]) __flowc_st102071 = mlg_gpu_new(m); res[i] = __flowc_st102071; }
 }
   int32_t ct = 0;
   int32_t cv = mlg_gpu_expr(m, (((m[0]).arena).nodes[st]).a, (&ct));
@@ -90397,7 +90369,7 @@ int32_t flowc_mlirgen_emit_modules(AstArena arena, int32_t root, uint8_t* src, i
 }
 }
   uint8_t* body = (uint8_t*)(flow_mem_malloc_at((int64_t)(out_cap), "compiler/src/mlirgen.flow"));
-  Mlg mg = (Mlg){ .arena = arena, .src = src, .out = body, .cap = out_cap, .len = 0, .err = 0, .why = "", .why_node = AST_NONE, .last_line = 0, .ind = 1, .nval = 0, .vt = mlg_alloc_i32(MLG_VAL_CAP), .vu = mlg_alloc_i32(MLG_VAL_CAP), .at = mlg_alloc_i32(MLG_MAX_ARGS), .au = mlg_alloc_i32(MLG_MAX_ARGS), .nlabel = 0, .pool = flow_mem_malloc_at((int64_t)(MLG_POOL_CAP), "compiler/src/mlirgen.flow"), .pool_len = 0, .s_off = mlg_alloc_i32(MLG_MAX_STRS), .s_len = mlg_alloc_i32(MLG_MAX_STRS), .nstr = 0, .needs_printf = 0, .st_node = mlg_alloc_i32(MLG_MAX_STRUCTS), .nst = 0, .sugar = (0 - 1), .la_elem = mlg_alloc_i32(MLG_MAX_ARRS), .la_n = mlg_alloc_i32(MLG_MAX_ARRS), .nla = 0, .mr_elem = mlg_alloc_i32(MLG_MAX_ARRS), .mr_n = mlg_alloc_i32(MLG_MAX_ARRS), .nmr = 0, .fn_node = mlg_alloc_i32(MLG_MAX_FNS), .fn_ext = mlg_alloc_i32(MLG_MAX_FNS), .fn_ovl = mlg_alloc_i32(MLG_MAX_FNS), .nfn = 0, .declared = mlg_alloc_i32(MLG_MAX_FNS), .l_ns = mlg_alloc_i32(MLG_MAX_LOCALS), .l_ne = mlg_alloc_i32(MLG_MAX_LOCALS), .l_mt = mlg_alloc_i32(MLG_MAX_LOCALS), .l_ft = mlg_alloc_i32(MLG_MAX_LOCALS), .l_ssa = mlg_alloc_i32(MLG_MAX_LOCALS), .l_alloca = mlg_alloc_i32(MLG_MAX_LOCALS), .l_llarr = mlg_alloc_i32(MLG_MAX_LOCALS), .nloc = 0, .ret_mt = MT_VOID, .ret_ft = AST_NONE, .inside_scf_for = 0, .lp_region = mlg_alloc_i32(MLG_MAX_LOOPS), .lp_header = mlg_alloc_i32(MLG_MAX_LOOPS), .lp_end = mlg_alloc_i32(MLG_MAX_LOOPS), .lp_iv = mlg_alloc_i32(MLG_MAX_LOOPS), .lp_step = mlg_alloc_i32(MLG_MAX_LOOPS), .lp_df = mlg_alloc_i32(MLG_MAX_LOOPS), .nlp = 0, .v_llarr = mlg_alloc_i32(MLG_VAL_CAP), .a_llarr = mlg_alloc_i32(MLG_MAX_ARGS), .c_node = mlg_alloc_i32(MLG_MAX_FNS), .nconst = 0, .lp_carry = mlg_alloc_i32((MLG_MAX_LOOPS * MLG_MAX_MERGE)), .lp_ncarry = mlg_alloc_i32(MLG_MAX_LOOPS), .df = mlg_alloc_i32(MLG_MAX_DEFERS), .ndf = 0, .dscope = mlg_alloc_i32(MLG_MAX_DEFERS), .ndscope = 0, .rdf = NULL, .rdf_len = 0, .en_node = mlg_alloc_i32(MLG_MAX_ENUMS), .en_st = mlg_alloc_i32(MLG_MAX_ENUMS), .nen = 0, .st_enum = mlg_alloc_i32(MLG_MAX_STRUCTS), .xsrc = (src_len + 1), .xsrc_end = src_cap, .mod_start = mod_start, .nmods = nmods, .mod_names = mod_names, .mod_stride = mod_stride, .sv_node = mlg_alloc_i32(MLG_MAX_FNS), .nsv = 0, .span_st = (0 - 1), .sp_elem = mlg_alloc_i32(MLG_MAX_FNS), .sp_node = mlg_alloc_i32(MLG_MAX_FNS), .nsp = 0, .i64_ft = AST_NONE, .sft = mlg_alloc_i32(8), .clo_st = (0 - 1), .lam_buf = flow_mem_malloc_at((int64_t)(MLG_SIDE_CAP), "compiler/src/mlirgen.flow"), .lam_len = 0, .cb_buf = flow_mem_malloc_at((int64_t)(MLG_SIDE_CAP), "compiler/src/mlirgen.flow"), .cb_len = 0, .cb_fn = mlg_alloc_i32(MLG_MAX_FNS), .ncb = 0, .nlambda = 0, .h_out = NULL, .h_at = 0, .h_buf = NULL, .h_len = 0, .h_cap = 0, .env_val = (0 - 1), .lc_need = 0, .hp_need = 0, .chk = (0 - 1), .lit_want = (0 - 1), .uk_ns = mlg_alloc_i32(MLG_MAX_UK), .uk_ne = mlg_alloc_i32(MLG_MAX_UK), .uk_np = mlg_alloc_i32(MLG_MAX_UK), .uk_rt = mlg_alloc_i32(MLG_MAX_UK), .uk_pt = mlg_alloc_i32((MLG_MAX_UK * 16)), .nuk = 0, .ef_node = mlg_alloc_i32(MLG_MAX_ENUMS), .nef = 0, .cap_node = mlg_alloc_i32(MLG_MAX_ENUMS), .ncap = 0, .hs_ef = mlg_alloc_i32(MLG_MAX_DEFERS), .hs_cap = mlg_alloc_i32(MLG_MAX_DEFERS), .nhs = 0, .mc_e = mlg_alloc_i32(MLG_MAX_LOCALS), .mc_t = mlg_alloc_i32(MLG_MAX_LOCALS), .nmc = 0, .dropf = mlg_alloc_i32(MLG_MAX_FNS), .ndropf = 0, .gpuf = mlg_alloc_i32(MLG_MAX_FNS), .ngpuf = 0, .gpu_ssa = 0, .gpu_want = 0, .gpu_wg_st = mlg_alloc_i32(MLG_MAX_LOCALS), .gpu_wg_ft = mlg_alloc_i32(MLG_MAX_LOCALS), .ngpu_wg = 0, .gpu_luni = mlg_alloc_i32(MLG_MAX_LOCALS), .gpu_diverge = 0, .al_node = mlg_alloc_i32(MLG_MAX_FNS), .nal = 0, .al_depth = 0, .vraw = mlg_alloc_i32(MLG_VAL_CAP), .rawbuf = flow_mem_malloc_at((int64_t)(MLG_RAW_CAP), "compiler/src/mlirgen.flow"), .rawlen = 0, .vtx = mlg_alloc_i32(MLG_VAL_CAP), .vtxi = mlg_alloc_i32(MLG_VAL_CAP), .vc_elem = mlg_alloc_i32(MLG_MAX_ARRS), .vc_n = mlg_alloc_i32(MLG_MAX_ARRS), .nvc = 0, .fk_root = AST_NONE, .fk_mod = 0, .na_clone = 0, .ct_ns = mlg_alloc_i32(MLG_MAX_CTYPES), .ct_ne = mlg_alloc_i32(MLG_MAX_CTYPES), .ct_mt = mlg_alloc_i32(MLG_MAX_CTYPES), .nct = 0 };
+  Mlg mg = (Mlg){ .arena = arena, .src = src, .out = body, .cap = out_cap, .len = 0, .err = 0, .why = "", .why_node = AST_NONE, .last_line = 0, .ind = 1, .nval = 0, .vt = mlg_alloc_i32(MLG_VAL_CAP), .vu = mlg_alloc_i32(MLG_VAL_CAP), .at = mlg_alloc_i32(MLG_MAX_ARGS), .au = mlg_alloc_i32(MLG_MAX_ARGS), .nlabel = 0, .pool = flow_mem_malloc_at((int64_t)(MLG_POOL_CAP), "compiler/src/mlirgen.flow"), .pool_len = 0, .s_off = mlg_alloc_i32(MLG_MAX_STRS), .s_len = mlg_alloc_i32(MLG_MAX_STRS), .nstr = 0, .needs_printf = 0, .st_node = mlg_alloc_i32(MLG_MAX_STRUCTS), .nst = 0, .sugar = (0 - 1), .la_elem = mlg_alloc_i32(MLG_MAX_ARRS), .la_n = mlg_alloc_i32(MLG_MAX_ARRS), .nla = 0, .mr_elem = mlg_alloc_i32(MLG_MAX_ARRS), .mr_n = mlg_alloc_i32(MLG_MAX_ARRS), .nmr = 0, .fn_node = mlg_alloc_i32(MLG_MAX_FNS), .fn_ext = mlg_alloc_i32(MLG_MAX_FNS), .fn_ovl = mlg_alloc_i32(MLG_MAX_FNS), .nfn = 0, .declared = mlg_alloc_i32(MLG_MAX_FNS), .l_ns = mlg_alloc_i32(MLG_MAX_LOCALS), .l_ne = mlg_alloc_i32(MLG_MAX_LOCALS), .l_mt = mlg_alloc_i32(MLG_MAX_LOCALS), .l_ft = mlg_alloc_i32(MLG_MAX_LOCALS), .l_ssa = mlg_alloc_i32(MLG_MAX_LOCALS), .l_alloca = mlg_alloc_i32(MLG_MAX_LOCALS), .l_llarr = mlg_alloc_i32(MLG_MAX_LOCALS), .nloc = 0, .ret_mt = MT_VOID, .ret_ft = AST_NONE, .inside_scf_for = 0, .lp_region = mlg_alloc_i32(MLG_MAX_LOOPS), .lp_header = mlg_alloc_i32(MLG_MAX_LOOPS), .lp_end = mlg_alloc_i32(MLG_MAX_LOOPS), .lp_iv = mlg_alloc_i32(MLG_MAX_LOOPS), .lp_step = mlg_alloc_i32(MLG_MAX_LOOPS), .lp_df = mlg_alloc_i32(MLG_MAX_LOOPS), .nlp = 0, .v_llarr = mlg_alloc_i32(MLG_VAL_CAP), .a_llarr = mlg_alloc_i32(MLG_MAX_ARGS), .c_node = mlg_alloc_i32(MLG_MAX_FNS), .nconst = 0, .lp_carry = mlg_alloc_i32((MLG_MAX_LOOPS * MLG_MAX_MERGE)), .lp_ncarry = mlg_alloc_i32(MLG_MAX_LOOPS), .df = mlg_alloc_i32(MLG_MAX_DEFERS), .ndf = 0, .dscope = mlg_alloc_i32(MLG_MAX_DEFERS), .ndscope = 0, .rdf = NULL, .rdf_len = 0, .en_node = mlg_alloc_i32(MLG_MAX_ENUMS), .en_st = mlg_alloc_i32(MLG_MAX_ENUMS), .nen = 0, .st_enum = mlg_alloc_i32(MLG_MAX_STRUCTS), .xsrc = (src_len + 1), .xsrc_end = src_cap, .mod_start = mod_start, .nmods = nmods, .mod_names = mod_names, .mod_stride = mod_stride, .sv_node = mlg_alloc_i32(MLG_MAX_FNS), .nsv = 0, .span_st = (0 - 1), .sp_elem = mlg_alloc_i32(MLG_MAX_FNS), .sp_node = mlg_alloc_i32(MLG_MAX_FNS), .nsp = 0, .i64_ft = AST_NONE, .sft = mlg_alloc_i32(8), .clo_st = (0 - 1), .lam_buf = flow_mem_malloc_at((int64_t)(MLG_SIDE_CAP), "compiler/src/mlirgen.flow"), .lam_len = 0, .cb_buf = flow_mem_malloc_at((int64_t)(MLG_SIDE_CAP), "compiler/src/mlirgen.flow"), .cb_len = 0, .cb_fn = mlg_alloc_i32(MLG_MAX_FNS), .ncb = 0, .nlambda = 0, .h_out = NULL, .h_at = 0, .h_buf = NULL, .h_len = 0, .h_cap = 0, .env_val = (0 - 1), .lc_need = 0, .hp_need = 0, .chk = (0 - 1), .lit_want = (0 - 1), .uk_ns = mlg_alloc_i32(MLG_MAX_UK), .uk_ne = mlg_alloc_i32(MLG_MAX_UK), .uk_np = mlg_alloc_i32(MLG_MAX_UK), .uk_rt = mlg_alloc_i32(MLG_MAX_UK), .uk_pt = mlg_alloc_i32((MLG_MAX_UK * 16)), .nuk = 0, .ef_node = mlg_alloc_i32(MLG_MAX_ENUMS), .nef = 0, .cap_node = mlg_alloc_i32(MLG_MAX_ENUMS), .ncap = 0, .hs_ef = mlg_alloc_i32(MLG_MAX_DEFERS), .hs_cap = mlg_alloc_i32(MLG_MAX_DEFERS), .nhs = 0, .mc_e = mlg_alloc_i32(MLG_MAX_LOCALS), .mc_t = mlg_alloc_i32(MLG_MAX_LOCALS), .nmc = 0, .dropf = mlg_alloc_i32(MLG_MAX_FNS), .ndropf = 0, .gpuf = mlg_alloc_i32(MLG_MAX_FNS), .ngpuf = 0, .gpu_ssa = 0, .gpu_wg_st = mlg_alloc_i32(MLG_MAX_LOCALS), .gpu_wg_ft = mlg_alloc_i32(MLG_MAX_LOCALS), .ngpu_wg = 0, .gpu_luni = mlg_alloc_i32(MLG_MAX_LOCALS), .gpu_diverge = 0, .al_node = mlg_alloc_i32(MLG_MAX_FNS), .nal = 0, .al_depth = 0, .vraw = mlg_alloc_i32(MLG_VAL_CAP), .rawbuf = flow_mem_malloc_at((int64_t)(MLG_RAW_CAP), "compiler/src/mlirgen.flow"), .rawlen = 0, .vtx = mlg_alloc_i32(MLG_VAL_CAP), .vtxi = mlg_alloc_i32(MLG_VAL_CAP), .vc_elem = mlg_alloc_i32(MLG_MAX_ARRS), .vc_n = mlg_alloc_i32(MLG_MAX_ARRS), .nvc = 0, .fk_root = AST_NONE, .fk_mod = 0, .na_clone = 0, .ct_ns = mlg_alloc_i32(MLG_MAX_CTYPES), .ct_ne = mlg_alloc_i32(MLG_MAX_CTYPES), .ct_mt = mlg_alloc_i32(MLG_MAX_CTYPES), .nct = 0 };
   Mlg* m = (Mlg*)((&mg));
   mlg_mark_pipe_calls(m);
   mlg_desugar_forks(m, root);
