@@ -342,6 +342,7 @@ Apple M4 Max, macOS 26.2, Homebrew LLVM 22.1.7, MoltenVK 1.4.0 (Vulkan
 | `voice_edges.flow` | 64, then 16, then 0 voices, then a reset block, over the wrapped phase loop; sentinel out buffers | 8/8 buffers bit-identical | 8/8 | pending (no MLX here) |
 | `remainder.flow` | integer `%`: a stride-3 ring wrap and negative dividends and divisor, 64 threads | pending device re-measure | pending | pending |
 | `voice_invalid.flow` | -7 voices, then 100 voices against a 64-thread launch | 4/4 buffers bit-identical | 4/4 | pending (no MLX here) |
+| `voice_independence.flow` | 64 one-pole voices, voice 17's gain halved between two dispatches; independent CPU AoS reference, sentinel guards | 4/4 buffers bit-identical | pending | pending (no MLX here) |
 
 `modal_bank.flow` is registered in `tests/gpu_lower/cases.txt` at 0 ulp and
 is covered by the CPU cross-block harness plus PTX/HSACO generation checks.
@@ -436,6 +437,22 @@ the block it meant to render, and cannot reach memory outside the buffer the
 launch addresses. Which counts to accept is the host's decision, so the case
 documents the kernel side only. Registered at 0 ulp in
 `tests/gpu_lower/cases.txt`.
+
+`voice_independence.flow` is the case for the claim the other voice cases
+assume: one voice cannot disturb another voice's bytes. Two dispatches of one
+64-voice one-pole bank differ in exactly one parameter, voice 17's gain, so
+every other voice's samples and state must come out bit-identical between the
+two dispatches while voice 17 must change; a kernel that mixed voices or shared
+a recurrence fails even when both dispatches agree with the CPU build of the
+kernel itself. It also carries the reference here that never sees the SoA
+argument list: `main()` keeps one `Voice` struct per voice and replays each
+voice on its own into the same output layout. `damping` is 0.5, so the
+recurrence's multiply is exact and a build that fuses it with the add and one
+that does not agree bit for bit. Four sentinel slots past the region a
+64 x 32 dispatch may write cover bounds. Overlapping in and out buffers cannot
+be expressed through gpu-lower, which gives every kernel argument its own
+buffer, so aliasing stays untested here. The Vulkan cell was 4/4 buffers
+bit-identical on the reference host; Metal and MLX were not measured here.
 
 Every established case above is bit for bit, so `tests/gpu_lower/cases.txt`
 sets a tolerance of 0 ulp for all of them. `msl` runs the same MSL as
