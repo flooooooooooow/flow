@@ -1,0 +1,9 @@
+# A snapshot branch is open, so main counts as stale whatever the flag says.
+201	PR_node201	false	false	main	integration/bootstrap-snapshot-1886	0000000000000000000000000000000000000201	github-actions[bot]		MERGEABLE	false	SUCCESS	2	compiler/bootstrap/flowc_stage_a|compiler/bootstrap/flowc_stage_a.c	0
+202	PR_node202	false	false	main	integration/bootstrap-snapshot-1887	0000000000000000000000000000000000000202	github-actions		MERGEABLE	false	PENDING	2	compiler/bootstrap/flowc_stage_a|compiler/bootstrap/flowc_stage_a.c	0
+203	PR_node203	false	false	main	integration/bootstrap-snapshot-evil	0000000000000000000000000000000000000203	mallory		MERGEABLE	false	SUCCESS	3	compiler/bootstrap/flowc_stage_a|compiler/bootstrap/flowc_stage_a.c|.github/workflows/ci.yml	0
+204	PR_node204	false	false	main	integration/bootstrap-snapshot-1888	0000000000000000000000000000000000000204	github-actions[bot]		MERGEABLE	false	SUCCESS	3	compiler/bootstrap/flowc_stage_a|compiler/bootstrap/flowc_stage_a.c|.github/workflows/ci.yml	0
+205	PR_node205	false	false	main	fix/compiler	0000000000000000000000000000000000000205	alice		MERGEABLE	false	SUCCESS	1	compiler/src/cgen.flow	0
+206	PR_node206	false	false	main	integration/bootstrap-snapshot-by-hand	0000000000000000000000000000000000000206	alice		MERGEABLE	false	SUCCESS	2	compiler/bootstrap/flowc_stage_a|compiler/bootstrap/flowc_stage_a.c	0
+207	PR_node207	false	false	main	integration/bootstrap-snapshot-1889	0000000000000000000000000000000000000207	app/github-actions		MERGEABLE	false	SUCCESS	2	compiler/bootstrap/flowc_stage_a|compiler/bootstrap/flowc_stage_a.c	0
+208	PR_node208	false	false	main	integration/bootstrap-snapshot-1890	0000000000000000000000000000000000000208	github-actions[bot]		CONFLICTING	false	SUCCESS	2	compiler/bootstrap/flowc_stage_a|compiler/bootstrap/flowc_stage_a.c	0

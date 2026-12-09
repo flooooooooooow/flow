@@ -1,0 +1,396 @@
+# `./flow tool queue_keeper` decides what the merge queue does with each
+# open pull request (docs/project/queue-keeper.md).
+#
+# The rule checks run the tool with --from-file on the rows under
+# tests/scripts/fixtures/queue_keeper and read the decision it prints for
+# each pull request number. The action checks put a fake gh first on PATH.
+# It prints the fixture rows for the query and logs every call, so the
+# checks can read which changes the keeper asked GitHub for. No check
+# reaches the network.
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+const FIX: string = "tests/scripts/fixtures/queue_keeper/"
+
+# Run the keeper. GITHUB_STEP_SUMMARY always points into the check's scratch
+# directory, so a run in CI does not write to the job's own summary.
+function keeper(extra: ptr<ProcStrs>, path_first: string) -> i32 {
+    let argv: ptr<ProcStrs> = sl_of3("./flow", "tool", "queue_keeper")
+    sl_extend(argv, extra)
+    let c: ptr<ProcCmd> = cmd(argv)
+    cmd_env(c, "GITHUB_STEP_SUMMARY", t_tmp() + "/summary.md")
+    if s_len(path_first) > 0 {
+        cmd_env(c, "PATH", path_first + ":" + env("PATH"))
+        cmd_env(c, "FAKE_GH_LOG", path_first + "/calls.log")
+        cmd_env(c, "FAKE_GH_BODY", path_first + "/body.md")
+        cmd_env(c, "FAKE_GH_ROWS", t_root() + "/" + FIX + "act.tsv")
+    }
+    return t_run(c)
+}
+
+# The keeper's table for a fixture; "" when the run failed.
+function table(fixture: string, stale: string) -> string {
+    let extra: ptr<ProcStrs> = sl_of2("--from-file", FIX + fixture)
+    sl_push2(extra, "--snapshot-stale", stale)
+    if keeper(extra, "") != 0 {
+        outln("queue_keeper exited " + s_itoa(t_rc()))
+        outln(read_text(t_err()))
+        return ""
+    }
+    return read_text(t_out())
+}
+
+# The table row of pull request `number`, or "".
+function row_of(text: string, number: string) -> string {
+    let lines: ptr<ProcStrs> = s_lines(text)
+    let mut i: i32 = 0
+    while i < sl_len(lines) {
+        let w: ptr<ProcStrs> = s_words(sl_get(lines, i))
+        if sl_len(w) >= 2 and s_eq(sl_get(w, 0), number) {
+            return sl_get(lines, i)
+        }
+        i = i + 1
+    }
+    return ""
+}
+
+# Pull request `number` got decision `want`, and its row contains `detail`.
+function a_row(text: string, number: string, want: string, detail: string) -> bool {
+    let row: string = row_of(text, number)
+    if s_len(row) == 0 {
+        outln("no row for pull request " + number + " in:")
+        outln(text)
+        return false
+    }
+    if not a_eq(sl_get(s_words(row), 1), want, "the decision for " + number) {
+        outln(row)
+        return false
+    }
+    return a_contains(row, detail)
+}
+
+function check_green_enqueues() -> i32 {
+    let t: string = table("rules.tsv", "false")
+    if not a_row(t, "101", "ENQUEUE", "enqueue") { return T_FAIL }
+    if not a_row(t, "118", "ENQUEUE", "feat/ejected-once") { return T_FAIL }
+    if not a_row(t, "127", "ENQUEUE", "feat/unknown-mergeable") { return T_FAIL }
+    if not a_contains(t, "queue_keeper: 27 open: ENQUEUE 6, QUEUED 1, WAIT 2, NEEDS_AGENT 5, NEEDS_OWNER 7, STACKED 2, SKIP 4; Stage-A snapshot current") { return T_FAIL }
+    return T_PASS
+}
+
+function check_draft_skipped() -> i32 {
+    let t: string = table("rules.tsv", "false")
+    if not a_row(t, "102", "SKIP", "draft") { return T_FAIL }
+    if not a_not_contains(row_of(t, "102"), "enqueue") { return T_FAIL }
+    return T_PASS
+}
+
+function check_fork_skipped() -> i32 {
+    let t: string = table("rules.tsv", "false")
+    if not a_row(t, "103", "SKIP", "fork") { return T_FAIL }
+    return T_PASS
+}
+
+function check_hold_skipped() -> i32 {
+    let t: string = table("rules.tsv", "false")
+    if not a_row(t, "104", "SKIP", "hold label") { return T_FAIL }
+    # A held pull request that touches a workflow stays held. The keeper
+    # drops its own stale label and leaves `hold` alone.
+    if not a_row(t, "119", "SKIP", "-needs-owner") { return T_FAIL }
+    if not a_not_contains(t, "-hold") { return T_FAIL }
+    if not a_not_contains(t, "+hold") { return T_FAIL }
+    return T_PASS
+}
+
+function check_stacked() -> i32 {
+    let t: string = table("rules.tsv", "false")
+    if not a_row(t, "105", "STACKED", "+stacked") { return T_FAIL }
+    if not a_row(t, "123", "STACKED", "base is feat/ordinary") { return T_FAIL }
+    return T_PASS
+}
+
+function check_queued() -> i32 {
+    let t: string = table("rules.tsv", "false")
+    if not a_row(t, "113", "QUEUED", "in the merge queue") { return T_FAIL }
+    return T_PASS
+}
+
+function check_conflicting() -> i32 {
+    let t: string = table("rules.tsv", "false")
+    if not a_row(t, "106", "NEEDS_AGENT", "conflicts with main") { return T_FAIL }
+    if not a_contains(row_of(t, "106"), "+needs-agent") { return T_FAIL }
+    return T_PASS
+}
+
+function check_failed_checks() -> i32 {
+    let t: string = table("rules.tsv", "false")
+    if not a_row(t, "107", "NEEDS_AGENT", "checks failed") { return T_FAIL }
+    if not a_row(t, "116", "NEEDS_AGENT", "checks failed") { return T_FAIL }
+    # 115 already carries the label, so there is nothing to add.
+    if not a_row(t, "115", "NEEDS_AGENT", "checks failed") { return T_FAIL }
+    if not a_not_contains(row_of(t, "115"), "+needs-agent") { return T_FAIL }
+    return T_PASS
+}
+
+function check_pending_waits() -> i32 {
+    let t: string = table("rules.tsv", "false")
+    if not a_row(t, "108", "WAIT", "checks PENDING") { return T_FAIL }
+    if not a_row(t, "117", "WAIT", "checks NONE") { return T_FAIL }
+    return T_PASS
+}
+
+function check_guarded_path() -> i32 {
+    let t: string = table("rules.tsv", "false")
+    if not a_row(t, "109", "NEEDS_OWNER", "touches guarded path .github/workflows/ci.yml") { return T_FAIL }
+    if not a_contains(row_of(t, "109"), "+needs-owner") { return T_FAIL }
+    if not a_row(t, "120", "NEEDS_OWNER", "tests/scripts/queue_keeper.flow") { return T_FAIL }
+    if not a_row(t, "121", "NEEDS_OWNER", "tools/queue_keeper/decide.flow") { return T_FAIL }
+    if not a_row(t, "126", "NEEDS_OWNER", "scripts/tools/prepare_release/main.flow") { return T_FAIL }
+    # tools/hooksy/ and queue_keeper.flow.md only look like guarded names.
+    if not a_row(t, "122", "ENQUEUE", "feat/near-miss") { return T_FAIL }
+    return T_PASS
+}
+
+function check_too_many_files() -> i32 {
+    let t: string = table("rules.tsv", "false")
+    if not a_row(t, "110", "NEEDS_OWNER", "101 files") { return T_FAIL }
+    if not a_row(t, "124", "NEEDS_OWNER", "the file list is unavailable") { return T_FAIL }
+    if not a_row(t, "125", "NEEDS_OWNER", "the file list is incomplete") { return T_FAIL }
+    return T_PASS
+}
+
+function check_ejected_twice() -> i32 {
+    let t: string = table("rules.tsv", "false")
+    if not a_row(t, "111", "NEEDS_AGENT", "ejected twice on this head") { return T_FAIL }
+    return T_PASS
+}
+
+function check_compiler_waits_for_snapshot() -> i32 {
+    let fresh: string = table("rules.tsv", "false")
+    if not a_row(fresh, "112", "ENQUEUE", "fix/compiler") { return T_FAIL }
+    let stale: string = table("rules.tsv", "true")
+    if not a_row(stale, "112", "WAIT", "main's Stage-A snapshot is stale") { return T_FAIL }
+    if not a_contains(stale, "Stage-A snapshot stale") { return T_FAIL }
+    # A pull request outside compiler/src does not wait.
+    if not a_row(stale, "101", "ENQUEUE", "enqueue") { return T_FAIL }
+    return T_PASS
+}
+
+function check_snapshot_jumps() -> i32 {
+    let t: string = table("snapshot.tsv", "false")
+    if not a_row(t, "201", "ENQUEUE_JUMP", "enqueue-jump") { return T_FAIL }
+    if not a_row(t, "207", "ENQUEUE_JUMP", "enqueue-jump") { return T_FAIL }
+    if not a_row(t, "202", "WAIT", "checks PENDING") { return T_FAIL }
+    if not a_row(t, "208", "NEEDS_AGENT", "conflicts with main") { return T_FAIL }
+    # An open snapshot branch makes main stale whatever the flag says.
+    if not a_row(t, "205", "WAIT", "main's Stage-A snapshot is stale") { return T_FAIL }
+    return T_PASS
+}
+
+function check_snapshot_name_is_not_enough() -> i32 {
+    let t: string = table("snapshot.tsv", "false")
+    # The branch name, with another author and a workflow edit.
+    if not a_row(t, "203", "NEEDS_OWNER", "touches guarded path .github/workflows/ci.yml") { return T_FAIL }
+    # The workflow's own account, with a third file.
+    if not a_row(t, "204", "NEEDS_OWNER", "touches guarded path .github/workflows/ci.yml") { return T_FAIL }
+    # The two snapshot files from a person: an ordinary pull request.
+    if not a_row(t, "206", "ENQUEUE", "integration/bootstrap-snapshot-by-hand") { return T_FAIL }
+    if not a_not_contains(row_of(t, "206"), "enqueue-jump") { return T_FAIL }
+    return T_PASS
+}
+
+function check_stale_labels_removed() -> i32 {
+    let t: string = table("rules.tsv", "false")
+    if not a_row(t, "114", "ENQUEUE", "-needs-agent -stacked") { return T_FAIL }
+    return T_PASS
+}
+
+function check_summary_and_usage() -> i32 {
+    let t: string = table("rules.tsv", "false")
+    if s_len(t) == 0 { return T_FAIL }
+    if not a_file_contains(t_tmp() + "/summary.md", "| #101 | ENQUEUE | checks passed | `feat/ordinary` | enqueue |") { return T_FAIL }
+    if keeper(sl_of2("--from-file", FIX + "malformed.tsv"), "") != 2 {
+        outln("expected exit 2 for a malformed row, got " + s_itoa(t_rc()))
+        return T_FAIL
+    }
+    if not a_contains(read_text(t_err()), "bad row 1: expected 15 fields, got 3") { return T_FAIL }
+    if keeper(sl_of1("--no-such-flag"), "") != 2 {
+        outln("expected exit 2 for an unknown flag, got " + s_itoa(t_rc()))
+        return T_FAIL
+    }
+    if keeper(sl_of2("--repo", "not-a-repository"), "") != 2 {
+        outln("expected exit 2 for a bad --repo, got " + s_itoa(t_rc()))
+        return T_FAIL
+    }
+    if keeper(sl_of1("--help"), "") != 0 { return T_FAIL }
+    if not a_contains(read_text(t_out()), "--from-file PATH") { return T_FAIL }
+    return T_PASS
+}
+
+# A gh that answers from the fixture and logs its arguments, one call per
+# line. It refuses every enqueue with jump, and every enqueue of 302. The
+# file is written at run time into the scratch directory.
+function fake_gh(issue_number: string) -> string {
+    let dir: string = t_tmp() + "/bin"
+    let _m: bool = mkdir_p(dir)
+    let mut body: string = "#!/bin/sh\n"
+    body = body + "echo \"$*\" >> \"$FAKE_GH_LOG\"\n"
+    body = body + "case \"$*\" in\n"
+    body = body + "  *'pullRequests(states:OPEN'*) cat \"$FAKE_GH_ROWS\"; exit 0 ;;\n"
+    body = body + "  *'commits?path=compiler/src'*) echo 2026-01-02T00:00:00Z; exit 0 ;;\n"
+    body = body + "  *'commits?path=compiler/bootstrap'*) echo 2026-01-03T00:00:00Z; exit 0 ;;\n"
+    body = body + "  *enqueuePullRequest*jump=true*) echo 'gh: jump refused' >&2; exit 1 ;;\n"
+    body = body + "  *enqueuePullRequest*id=PR_node302*) echo 'gh: not mergeable' >&2; exit 1 ;;\n"
+    body = body + "  'issue list'*) echo '" + issue_number + "'; exit 0 ;;\n"
+    body = body + "  'issue create'*|'issue edit'*) cat > \"$FAKE_GH_BODY\"; exit 0 ;;\n"
+    body = body + "esac\n"
+    body = body + "exit 0\n"
+    let _w: bool = write_text(dir + "/gh", body)
+    let _x: bool = set_mode(dir + "/gh", 493)
+    return dir
+}
+
+function check_acts_through_gh() -> i32 {
+    let dir: string = fake_gh("")
+    let extra: ptr<ProcStrs> = sl_of2("--repo", "octo/flow")
+    # 302 is refused, so the run exits 1 after finishing the other rows.
+    if keeper(extra, dir) != 1 {
+        outln("expected exit 1, got " + s_itoa(t_rc()))
+        outln(read_text(t_err()))
+        return T_FAIL
+    }
+    let t: string = read_text(t_out())
+    let log: string = read_text(dir + "/calls.log")
+    if not a_contains(log, "-f owner=octo -f name=flow") { return T_FAIL }
+    if not a_row(t, "301", "ENQUEUE", "enqueue: ok") { return T_FAIL }
+    if not a_contains(log, "-f id=PR_node301 -f head=0000000000000000000000000000000000000301 -F jump=false") { return T_FAIL }
+    if not a_row(t, "302", "ENQUEUE", "enqueue: FAILED") { return T_FAIL }
+    if not a_contains(read_text(t_err()), "cannot enqueue #302: gh: not mergeable") { return T_FAIL }
+    if not a_row(t, "303", "NEEDS_AGENT", "+needs-agent: ok") { return T_FAIL }
+    if not a_contains(log, "pr edit 303 --repo octo/flow --add-label needs-agent") { return T_FAIL }
+    if not a_row(t, "304", "ENQUEUE", "-stacked: ok") { return T_FAIL }
+    if not a_contains(log, "pr edit 304 --repo octo/flow --remove-label stacked") { return T_FAIL }
+    # The snapshot jumps the queue; when GitHub refuses, it joins the end.
+    if not a_row(t, "305", "ENQUEUE_JUMP", "enqueue (jump refused): ok") { return T_FAIL }
+    if not a_contains(log, "-f id=PR_node305 -f head=0000000000000000000000000000000000000305 -F jump=true") { return T_FAIL }
+    if not a_contains(log, "-f id=PR_node305 -f head=0000000000000000000000000000000000000305 -F jump=false") { return T_FAIL }
+    if not a_row(t, "306", "SKIP", "hold label") { return T_FAIL }
+    if not a_not_contains(log, "PR_node306") { return T_FAIL }
+    if not a_not_contains(log, "pr edit 306") { return T_FAIL }
+    if not a_row(t, "307", "WAIT", "checks PENDING") { return T_FAIL }
+    if not a_not_contains(log, "PR_node307") { return T_FAIL }
+    if not a_contains(log, "label create needs-agent --repo octo/flow") { return T_FAIL }
+    if not a_not_contains(log, "issue ") { return T_FAIL }
+    return T_PASS
+}
+
+function check_dry_run_changes_nothing() -> i32 {
+    let dir: string = fake_gh("")
+    let extra: ptr<ProcStrs> = sl_of3("--repo", "octo/flow", "--dry-run")
+    sl_push(extra, "--status-issue")
+    if keeper(extra, dir) != 0 {
+        outln("expected exit 0, got " + s_itoa(t_rc()))
+        outln(read_text(t_err()))
+        return T_FAIL
+    }
+    let t: string = read_text(t_out())
+    let log: string = read_text(dir + "/calls.log")
+    if not a_row(t, "301", "ENQUEUE", "enqueue") { return T_FAIL }
+    if not a_row(t, "303", "NEEDS_AGENT", "+needs-agent") { return T_FAIL }
+    if not a_contains(log, "pullRequests(states:OPEN") { return T_FAIL }
+    if not a_not_contains(log, "enqueuePullRequest") { return T_FAIL }
+    if not a_not_contains(log, "pr edit") { return T_FAIL }
+    if not a_not_contains(log, "label create") { return T_FAIL }
+    if not a_not_contains(log, "issue ") { return T_FAIL }
+    return T_PASS
+}
+
+function check_status_issue() -> i32 {
+    # No issue yet: the keeper creates one.
+    let dir: string = fake_gh("")
+    let extra: ptr<ProcStrs> = sl_of3("--repo", "octo/flow", "--status-issue")
+    let _a: i32 = keeper(extra, dir)
+    let log: string = read_text(dir + "/calls.log")
+    if not a_contains(log, "issue create --repo octo/flow --title Loop status --body-file -") { return T_FAIL }
+    if not a_file_contains(dir + "/body.md", "| #303 | NEEDS_AGENT | checks failed | `feat/red` | +needs-agent: ok |") { return T_FAIL }
+    if not a_file_contains(dir + "/body.md", "(UTC)") { return T_FAIL }
+    # Issue 42 is open: the keeper replaces its body.
+    let dir2: string = fake_gh("42")
+    rm_f(dir2 + "/calls.log")
+    let _b: i32 = keeper(extra, dir2)
+    let log2: string = read_text(dir2 + "/calls.log")
+    if not a_contains(log2, "issue edit 42 --repo octo/flow --body-file -") { return T_FAIL }
+    if not a_not_contains(log2, "issue create") { return T_FAIL }
+    return T_PASS
+}
+
+function check_gh_missing() -> i32 {
+    # Run the built program with a PATH that holds no gh.
+    let argv: ptr<ProcStrs> = sl_of3("./flow", "tool", "--path")
+    sl_push(argv, "queue_keeper")
+    if t_run_argv(argv) != 0 {
+        outln(read_text(t_err()))
+        return T_FAIL
+    }
+    let bin: string = s_trim(read_text(t_out()))
+    let empty: string = t_tmp() + "/empty"
+    let _m: bool = mkdir_p(empty)
+    let c: ptr<ProcCmd> = cmd(sl_of3(bin, "--repo", "octo/flow"))
+    cmd_env(c, "PATH", empty)
+    cmd_env(c, "GITHUB_STEP_SUMMARY", t_tmp() + "/summary.md")
+    if t_run(c) != 2 {
+        outln("expected exit 2 without gh, got " + s_itoa(t_rc()))
+        return T_FAIL
+    }
+    if not a_contains(read_text(t_err()), "gh is not on PATH") { return T_FAIL }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("queue_keeper")
+    t_start()
+    t_end("green_enqueues", check_green_enqueues())
+    t_start()
+    t_end("draft_skipped", check_draft_skipped())
+    t_start()
+    t_end("fork_skipped", check_fork_skipped())
+    t_start()
+    t_end("hold_skipped", check_hold_skipped())
+    t_start()
+    t_end("stacked", check_stacked())
+    t_start()
+    t_end("queued", check_queued())
+    t_start()
+    t_end("conflicting", check_conflicting())
+    t_start()
+    t_end("failed_checks", check_failed_checks())
+    t_start()
+    t_end("pending_waits", check_pending_waits())
+    t_start()
+    t_end("guarded_path", check_guarded_path())
+    t_start()
+    t_end("too_many_files", check_too_many_files())
+    t_start()
+    t_end("ejected_twice", check_ejected_twice())
+    t_start()
+    t_end("compiler_waits_for_snapshot", check_compiler_waits_for_snapshot())
+    t_start()
+    t_end("snapshot_jumps", check_snapshot_jumps())
+    t_start()
+    t_end("snapshot_name_is_not_enough", check_snapshot_name_is_not_enough())
+    t_start()
+    t_end("stale_labels_removed", check_stale_labels_removed())
+    t_start()
+    t_end("summary_and_usage", check_summary_and_usage())
+    t_start()
+    t_end("acts_through_gh", check_acts_through_gh())
+    t_start()
+    t_end("dry_run_changes_nothing", check_dry_run_changes_nothing())
+    t_start()
+    t_end("status_issue", check_status_issue())
+    t_start()
+    t_end("gh_missing", check_gh_missing())
+    t_done()
+    return 0
+}
