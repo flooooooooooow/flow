@@ -37,6 +37,23 @@ This keeps generated files out of compiler-source pull requests while keeping
 the checked-in snapshot current on `main`. Merge-group checks remain required.
 The workflow does not push directly to `main`.
 
+## macOS check on a local Mac
+
+GitHub Actions no longer runs macOS jobs for pull requests or the merge queue.
+Linux CI regenerates the Stage-A C from the pinned seed and uploads its
+checksum as the `bootstrap-sha-ubuntu-24.04` artifact. The macOS check runs on
+a Mac that belongs to the maintainers:
+
+```bash
+./compiler/scripts/bootstrap_from_c.sh
+env -u FLOWC_IN -u FLOWC_OUT "$(./flow tool compiler/scripts/flowc_host.flow)"
+./compiler/scripts/bootstrap_from_c.sh --regen
+shasum -a 256 compiler/bootstrap/flowc_stage_a.c
+```
+
+The checksum must equal the one in the Linux artifact for the same commit. The
+tag-only release workflows still build on macOS.
+
 ## Work plan for issue #1576
 
 - [x] Pin a local seed and record its revision and checksum.

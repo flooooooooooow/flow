@@ -88454,11 +88454,13 @@ void mlg_gpu_stmts(Mlg* m, int32_t b) {
   if (b == AST_NONE) {
   return;
 }
+  int32_t saved = (m[0]).nloc;
   int32_t s = (((m[0]).arena).nodes[b]).a;
   while (s != AST_NONE && (m[0]).err == 0) {
   mlg_gpu_stmt(m, s);
   s = (((m[0]).arena).nodes[s]).next;
 }
+  (m[0]).nloc = saved;
 }
 
 int32_t mlg_gpu_assigned(Mlg* m, int32_t b, int32_t* buf, int32_t n0) {
@@ -88555,11 +88557,11 @@ void mlg_gpu_for(Mlg* m, int32_t st) {
   int32_t* res = (int32_t*)(mlg_alloc_i32((nc + 1)));
   int32_t i = 0;
   for (; i < (nc); i = i + 1) {
-  { __typeof__(its[i]) __flowc_st98854 = mlg_gpu_new(m); its[i] = __flowc_st98854; }
+  { __typeof__(its[i]) __flowc_st98866 = mlg_gpu_new(m); its[i] = __flowc_st98866; }
 }
   i = 0;
   for (; i < (nc); i = i + 1) {
-  { __typeof__(res[i]) __flowc_st98875 = mlg_gpu_new(m); res[i] = __flowc_st98875; }
+  { __typeof__(res[i]) __flowc_st98887 = mlg_gpu_new(m); res[i] = __flowc_st98887; }
 }
   mlg_line(m);
   if (nc > 0) {
@@ -88618,8 +88620,10 @@ void mlg_gpu_for(Mlg* m, int32_t st) {
   mlg_gpu_v(m, iv);
   mlg_s(m, " : index to i32");
   mlg_nl(m);
+  int32_t outer = (m[0]).nloc;
   mlg_add_local(m, mlg_ns(m, st), mlg_ne(m, st), GT_I32, FT_NONE, ivi);
   mlg_gpu_stmts(m, body);
+  (m[0]).nloc = outer;
   if (nc > 0) {
   mlg_line(m);
   mlg_s(m, "scf.yield ");
@@ -88742,7 +88746,7 @@ void mlg_gpu_stmt(Mlg* m, int32_t st) {
   int32_t i = 0;
   for (; i < (nc); i = i + 1) {
   old[i] = (m[0]).l_ssa[locs[i]];
-  { __typeof__(res[i]) __flowc_st99752 = mlg_gpu_new(m); res[i] = __flowc_st99752; }
+  { __typeof__(res[i]) __flowc_st99776 = mlg_gpu_new(m); res[i] = __flowc_st99776; }
 }
   int32_t ct = 0;
   int32_t cv = mlg_gpu_expr(m, (((m[0]).arena).nodes[st]).a, (&ct));

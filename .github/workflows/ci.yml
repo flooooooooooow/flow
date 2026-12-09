@@ -544,7 +544,7 @@ jobs:
           test "$ec" -eq 0
           test "$out" = "55"
 
-  # The pinned seed must emit identical Stage-A C on Linux and macOS.
+  # The pinned seed must regenerate the Stage-A C on Linux. The macOS check runs on a local Mac (docs/project/bootstrap-regeneration.md).
   flowc-seed-repro:
     name: Flow seed reproducibility · ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
@@ -555,7 +555,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15]
+        os: [ubuntu-24.04]
     steps:
       - uses: actions/checkout@v7
 
@@ -576,21 +576,6 @@ jobs:
           name: bootstrap-sha-${{ matrix.os }}
           path: ${{ runner.temp }}/bootstrap-sha-${{ matrix.os }}.txt
           if-no-files-found: error
-
-  flowc-seed-compare:
-    name: Flow seed reproducibility
-    runs-on: ubuntu-24.04
-    needs: flowc-seed-repro
-    if: always() && needs.flowc-seed-repro.result == 'success'
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: bootstrap-sha-*
-          merge-multiple: true
-          path: bootstrap-sha
-
-      - name: Compare generated C checksums
-        run: cmp bootstrap-sha/bootstrap-sha-ubuntu-24.04.txt bootstrap-sha/bootstrap-sha-macos-15.txt
 
   # Phase D/E: a clean checkout must produce a working flowc with cc alone, and
   # three consecutive generations of flowc must agree byte for byte.
@@ -1110,7 +1095,6 @@ jobs:
       - flowc-bootstrap
       - flowc-selfhost
       - flowc-seed-repro
-      - flowc-seed-compare
       - flowc-goldens
       - mlir-vs-c
       - mlir-vs-c-floor
@@ -1178,7 +1162,6 @@ jobs:
           add flowc-bootstrap   '${{ needs.flowc-bootstrap.result }}'   "$compiler_req"
           add flowc-selfhost    '${{ needs.flowc-selfhost.result }}'    "$compiler_req"
           add flowc-seed-repro  '${{ needs.flowc-seed-repro.result }}'  "$bootstrap_req"
-          add flowc-seed-compare '${{ needs.flowc-seed-compare.result }}' "$bootstrap_req"
           add flowc-goldens     '${{ needs.flowc-goldens.result }}'     "$goldens_req"
           add mlir-vs-c        '${{ needs.mlir-vs-c.result }}'        "$goldens_req"
           add mlir-vs-c-floor   '${{ needs.mlir-vs-c-floor.result }}'   "$goldens_req"
