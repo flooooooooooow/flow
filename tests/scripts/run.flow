@@ -59,6 +59,8 @@ function main() -> i32 {
     stub(dir, "python")
     stub(dir, "python3")
     env_set("PATH", dir + ":" + env("PATH"))
+    env_set("FLOW_SHARDS", s_itoa(shards))
+    env_set("FLOW_SHARD", s_itoa(shard))
 
     let failed: ptr<ProcStrs> = sl_new()
     let tests: ptr<ProcStrs> = glob_suffix("tests/scripts", ".flow")
@@ -75,9 +77,14 @@ function main() -> i32 {
         if sl_len(only) > 0 and not sl_has(only, name) {
             continue
         }
-        position = position + 1
-        if (position - 1) % shards != shard {
-            continue
+        # A test that splits its own work runs on every shard and reads its
+        # slice from FLOW_SHARD and FLOW_SHARDS. It takes no position, so
+        # the other files keep their assignment.
+        if not s_eq(name, "biology_corpus") {
+            position = position + 1
+            if (position - 1) % shards != shard {
+                continue
+            }
         }
         ran = ran + 1
         if run_argv(sl_of3("./flow", "tool", prog)) != 0 {
