@@ -7,7 +7,7 @@
 # The buffers are now sized from the file, as flowc_expand_only_mode
 # already did.
 #
-# The test writes a program of about 1.5 MiB whose `main` comes after the
+# The test writes a program of about 2 MiB whose `main` comes after the
 # first MiB, in two forms: alone, and importing a small module so the
 # bundle readers are used. Each must emit C and MLIR containing `main`.
 
@@ -15,8 +15,9 @@ import "tools/flow_cli/sys.flow"
 import "tests/scripts/harness.flow"
 import std.process { ProcCmd, proc_env }
 
-# Lines of padding: 24000 lines of about 64 bytes is about 1.5 MiB.
-const PAD_LINES: i32 = 24000
+# The padding doubles one comment line 15 times: 65 x 2^15 bytes, about 2 MiB,
+# built in 15 joins so the test itself stays small in memory.
+const PAD_DOUBLINGS: i32 = 15
 
 function host_bin() -> string {
     let c: ptr<ProcCmd> = t_cmd(sl_of3("./flow", "tool", "compiler/scripts/flowc_host.flow"))
@@ -32,11 +33,13 @@ function big_source(with_import: bool) -> string {
     if with_import {
         sl_push(lines, "import .large_source_helper")
     }
+    let mut pad: string = "# padding that takes the file past one MiB, one line of 64 bytes\n"
     let mut k: i32 = 0
-    while k < PAD_LINES {
-        sl_push(lines, "# padding line, long enough to make the file pass one MiB: " + s_itoa(k % 10))
+    while k < PAD_DOUBLINGS {
+        pad = pad + pad
         k = k + 1
     }
+    sl_push(lines, pad)
     sl_push(lines, "function main() -> i32 {")
     if with_import {
         sl_push(lines, "    return helper_value() - 42")
