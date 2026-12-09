@@ -344,17 +344,20 @@ export function s_replace(s: string, old: string, new: string) -> string {
     if m == 0 {
         return s
     }
-    let mut out: string = ""
+    # The pieces are gathered and joined once; appending each one to a
+    # string copied the result so far at every match.
+    let parts: ptr<ProcStrs> = sl_new()
     let mut pos: i32 = 0
     while true {
         let at: i32 = s_find(s, old, pos)
         if at < 0 {
             break
         }
-        out = out + s_slice(s, pos, at) + new
+        sl_push(parts, s_slice(s, pos, at))
         pos = at + m
     }
-    return out + s_from(s, pos)
+    sl_push(parts, s_from(s, pos))
+    return sl_join(parts, new)
 }
 
 export function s_is_space(c: i32) -> bool {
