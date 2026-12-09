@@ -1749,9 +1749,9 @@ L accept
 w @target("x\\")) __attribute__((constructor") component 'x\\")) __attribute__((constructor' is not a valid target feature; expected forms are 'avx2', '+avx2', '-sse', 'no-sse', 'arch=haswell' or 'tune=native' (on function 'evil')
 @ compiler/fixtures/typecheck_parity/unit/test_attributes_002.flow	0be7d2505c3bae80e96c9f81a7abfd24520bba43
 S reject
-s Unknown attribute '@fastcall' on function 'f'. Known attributes: @always_inline, @c, @compile, @flow_api, @gpu, @guard, @hot, @inline, @interp, @jit, @libm, @lifetime, @mlir, @monomorphized, @noinline, @only, @python, @rt_safe, @safe, @target, @test, @unsafe
+s Unknown attribute '@fastcall' on function 'f'. Known attributes: @always_inline, @c, @compile, @flow_api, @gpu, @guard, @hot, @inline, @interp, @jit, @libm, @lifetime, @mlir, @monomorphized, @noinline, @only, @python, @rt_safe, @safe, @target, @test, @unsafe, @workgroup_size
 L accept
-w Unknown attribute '@fastcall' on function 'f'. Known attributes: @always_inline, @c, @compile, @flow_api, @gpu, @guard, @hot, @inline, @interp, @jit, @libm, @lifetime, @mlir, @monomorphized, @noinline, @only, @python, @rt_safe, @safe, @target, @test, @unsafe
+w Unknown attribute '@fastcall' on function 'f'. Known attributes: @always_inline, @c, @compile, @flow_api, @gpu, @guard, @hot, @inline, @interp, @jit, @libm, @lifetime, @mlir, @monomorphized, @noinline, @only, @python, @rt_safe, @safe, @target, @test, @unsafe, @workgroup_size
 @ compiler/fixtures/typecheck_parity/unit/test_attributes_003.flow	36420069baf97356a465aa6cc0fd98991b0ca7b1
 S reject
 s expect condition must be a bool, got i32
@@ -2425,9 +2425,9 @@ L accept
 w 'f' declares more than one '@lifetime' domain; a declaration lives in exactly one domain
 @ compiler/fixtures/typecheck_rules/attr_unknown.flow	7ce54d98c26b947e489fbdabd7b942c35c973ccb
 S reject
-s Unknown attribute '@fast' on function 'f'. Known attributes: @always_inline, @c, @compile, @flow_api, @gpu, @guard, @hot, @inline, @interp, @jit, @libm, @lifetime, @mlir, @monomorphized, @noinline, @only, @python, @rt_safe, @safe, @target, @test, @unsafe
+s Unknown attribute '@fast' on function 'f'. Known attributes: @always_inline, @c, @compile, @flow_api, @gpu, @guard, @hot, @inline, @interp, @jit, @libm, @lifetime, @mlir, @monomorphized, @noinline, @only, @python, @rt_safe, @safe, @target, @test, @unsafe, @workgroup_size
 L accept
-w Unknown attribute '@fast' on function 'f'. Known attributes: @always_inline, @c, @compile, @flow_api, @gpu, @guard, @hot, @inline, @interp, @jit, @libm, @lifetime, @mlir, @monomorphized, @noinline, @only, @python, @rt_safe, @safe, @target, @test, @unsafe
+w Unknown attribute '@fast' on function 'f'. Known attributes: @always_inline, @c, @compile, @flow_api, @gpu, @guard, @hot, @inline, @interp, @jit, @libm, @lifetime, @mlir, @monomorphized, @noinline, @only, @python, @rt_safe, @safe, @target, @test, @unsafe, @workgroup_size
 @ compiler/fixtures/typecheck_rules/binary_mismatch.flow	12f8a68a0697e81c00cda1a169291389cbd02e40
 S reject
 s Binary operator '==' requires matching types, got string and i32
@@ -9258,10 +9258,10 @@ S accept
 L accept
 @ tests/cgen/attributes_not_spliced.flow	e43b9f4cd73c7a2d0660910a800397b81ff42187
 S reject
-s Unknown attribute '@fastcall' on function 'f'. Known attributes: @always_inline, @c, @compile, @flow_api, @gpu, @guard, @hot, @inline, @interp, @jit, @libm, @lifetime, @mlir, @monomorphized, @noinline, @only, @python, @rt_safe, @safe, @target, @test, @unsafe
+s Unknown attribute '@fastcall' on function 'f'. Known attributes: @always_inline, @c, @compile, @flow_api, @gpu, @guard, @hot, @inline, @interp, @jit, @libm, @lifetime, @mlir, @monomorphized, @noinline, @only, @python, @rt_safe, @safe, @target, @test, @unsafe, @workgroup_size
 s @target("x\\")) __attribute__((constructor") component 'x\\")) __attribute__((constructor' is not a valid target feature; expected forms are 'avx2', '+avx2', '-sse', 'no-sse', 'arch=haswell' or 'tune=native' (on function 'evil')
 L accept
-w Unknown attribute '@fastcall' on function 'f'. Known attributes: @always_inline, @c, @compile, @flow_api, @gpu, @guard, @hot, @inline, @interp, @jit, @libm, @lifetime, @mlir, @monomorphized, @noinline, @only, @python, @rt_safe, @safe, @target, @test, @unsafe
+w Unknown attribute '@fastcall' on function 'f'. Known attributes: @always_inline, @c, @compile, @flow_api, @gpu, @guard, @hot, @inline, @interp, @jit, @libm, @lifetime, @mlir, @monomorphized, @noinline, @only, @python, @rt_safe, @safe, @target, @test, @unsafe, @workgroup_size
 w @target("x\\")) __attribute__((constructor") component 'x\\")) __attribute__((constructor' is not a valid target feature; expected forms are 'avx2', '+avx2', '-sse', 'no-sse', 'arch=haswell' or 'tune=native' (on function 'evil')
 @ tests/cgen/c_abi_callback_adapter.flow	c7fb4f13e68f9f0da981f77a41e0b40786d8a02f
 S accept

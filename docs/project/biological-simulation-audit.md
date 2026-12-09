@@ -13,22 +13,60 @@ inference assets. The remaining 80 programs draw a frame.
   inference requires model and input assets.
 - RNG-backed graphical examples produced byte-identical first frames on two
   recorder runs with their in-source seeds.
-- The full MLIR parity corpus passed with 2,836 programs. A focused
-  C-versus-MLIR run covered all 81 entrypoints: MLIR built 76, the C backend
-  built one, and both backends produced the same result for that one program.
-  Five programs failed to build with either backend. This run does not establish
-  C-versus-MLIR runtime parity for the 75 MLIR-only programs.
-- Re-measured on main at b6a8a952c with
-  `./flow tool compiler/scripts/mlir_vs_c.flow --only 'examples/(evoleco|morphogenesis|neuro)/' --jobs 4`:
-  the C backend builds all 81, MLIR builds 76 of 81, and 72 of 81 run with the
-  same exit code and stdout. The five that MLIR does not build are
+- Current measurement, on main at 489a55044 (Apple M4 Max, 14 cores, 36 GiB,
+  macOS; load average 8 to 11 during the runs), with
+  `./flow tool compiler/scripts/mlir_vs_c.flow --only 'examples/(evoleco|morphogenesis|neuro)/' --jobs 4`
+  (build limit 300 s, run limit 10 s):
+
+  | Measure | Count of 81 |
+  |---|---|
+  | Built with the C backend | 81 |
+  | Built with MLIR | 81 |
+  | Same exit code and stdout | 81 (second run), 80 (first run) |
+  | Differing stdout or exit code | 0 |
+  | Timeout | 0 (second run), 1 (first run) |
+
+  Nothing was nondeterministic. The first run reported one `run-timeout` (the
+  MLIR program passed the 10 s run limit while the host was at load average 11)
+  and the repeat on the same tree reported none, so the timeout is host load
+  and not a defect. The per-program table of the first run was not saved, so
+  the program is not named.
+- Earlier measurements are superseded. The first run of this audit built 76 of
+  81 with MLIR and matched C on 72. The five that did not build were
   `hamilton_rule`, `metapopulation`, `rock_paper_scissors`, `sir_spatial` and
-  `spatial_pd` (status `mlir-slow`: the MLIR build exceeds the 300 s limit).
-  After the #1866 fix these five build with MLIR and run the same as the C
-  backend (see the section below).
-  Four further entries are not `same` and are outside the five: `breeders_equation`
-  (stdout differs at line 5), `bone_remodelling` (line 23), `reservoir`
-  (line 17) and `flocking_patterns` (MLIR build timeout).
+  `spatial_pd` (status `mlir-slow`, the build passed 300 s). The #1866 and #1868
+  emitter fixes removed that (see below). Four further entries were not
+  `same`: `breeders_equation` (stdout differs at line 5), `bone_remodelling`
+  (line 23), `reservoir` (line 17) and `flocking_patterns` (build timeout).
+  The first three are resolved (#1871). `breeders_equation` differed because
+  the C backend evaluated `selected[(rng_next() % n) as i32]` with three calls
+  of `rng_next()`; a call in a checked index is now evaluated once. The other
+  two differed in the last digits of residuals near 1e-14 and now print the
+  word `roundoff` below their gate. `flocking_patterns` is host load (#1872).
+
+## flocking_patterns MLIR build time (#1872)
+
+The `flocking_patterns` timeout is host load. The program builds with MLIR and
+runs the same as the C backend (`mlir_vs_c.flow --only
+'examples/morphogenesis/flocking_patterns'`: status `same`). Its MLIR is 302 KB
+and the lowered LLVM IR is 135 KB, which is ordinary for a 621 line program.
+
+CPU time per stage, measured with `time` and `/usr/bin/time -p`:
+
+| Stage | CPU |
+|---|---|
+| Emit (`flow flow-to-mlir`) | 0.05 s |
+| Conversion pipeline (`mlir-opt`) | 0.2 s |
+| LLVM IR (`mlir-translate --mlir-to-llvmir`) | 0.05 s |
+| Object code (`clang -O2 -c` on the `.ll`) | 0.15 s |
+| whole `flow compile --backend=mlir`, including the runtime link | 5.5 s |
+
+The same build took 90 s of wall time on a host at load average 323, and one
+run did not finish within six minutes. A gate that sets a wall-clock limit
+reports `mlir-slow` on such a host. No stage has a cost that grows with the
+program. `tests/scripts/mlir_flocking_patterns_size.flow` bounds the emitted
+MLIR (1 MB) and the lowered LLVM IR (600 KB), so a real regression in emitted
+size fails there.
 
 ## Fixed compiler gap: large global array initialiser in the MLIR backend
 
@@ -43,7 +81,8 @@ included: about 117 bytes per element, a 102 MB `.mlir` for 786432 elements,
 and an `mlir-translate` run that did not finish. Issue #1866 is fixed in
 `compiler/src/mlirgen.flow`: only the elements the literal lists get an
 `insertvalue`, and the `llvm.mlir.zero` base value holds the padding. The same
-program now emits 2.5 KB of MLIR in under 2 s for either array length. The
+program now emits 2.5 KB of MLIR in under 2 s for either array length. PR #1868
+removed the same per-element cost for zero-padded global array elements. The
 regression test is `tests/scripts/mlir_global_array_zeroinit.flow`.
 
 Re-measured after the fix with
@@ -72,7 +111,7 @@ builds with the C backend, and all five pass.
 | `hawk_dove.flow` | `flow HawkDove` | `HawkDove_step`, RK4; ESS and invasion gates pass |
 | `hitchhiking.flow` | Finite-population selective sweep | Allele counts and recombination are generation updates |
 | `island_migration.flow` | Island population model | Migration and drift operate on finite demes by generation |
-| `lotka_volterra_gfx.flow` | `flow LotkaVolterra` | `LotkaVolterra_step`; predator-prey first integral is checked |
+| `lotka_volterra_gfx.flow` | `flow LotkaVolterra`, `enum OrbitPreset` | `LotkaVolterra_step`; predator-prey first integral is checked; orbit presets are an enum with exhaustive matches (#1783) |
 | `metapopulation.flow` | `flow Levins` | `Levins_step`, RK4; ODE equilibrium agrees with the seeded lattice |
 | `moran_process.flow` | Moran birth-death process | Each transition replaces one individual |
 | `mullers_ratchet.flow` | Finite asexual population | Mutation and click events are population updates |
@@ -129,7 +168,7 @@ builds with the C backend, and all five pass.
 | `turing_spots.flow` | `flow TuringCell` | `TuringCell_step`; local reaction-diffusion PDE |
 | `turing_stripes.flow` | `flow StripeCell` | `StripeCell_step`; local reaction-diffusion PDE |
 | `viscous_fingering.flow` | SOR pressure solve and front growth | The harmonic potential is solved globally before discrete perimeter growth |
-| `voronoi_growth.flow` | Johnson-Mehl nucleation | Nucleation and cell capture occur at discrete events |
+| `voronoi_growth.flow` | Johnson-Mehl nucleation, `enum Regime`, `enum Preset` | Nucleation and cell capture occur at discrete events; regime and preset selectors are enums with exhaustive matches (#1783) |
 | `wfc_growth.flow` | Wave function collapse | Constraint propagation and tile collapse are discrete decisions |
 
 ## Neuro
@@ -154,6 +193,11 @@ builds with the C backend, and all five pass.
 | `wta_circuit.flow` | `flow WtaUnit` | `WtaUnit_step`; rate-unit equation |
 
 ## Remaining measurements
+
+C-versus-MLIR runtime parity is now measured for all 81 entrypoints (see the
+verification record). Remaining open work under #1783 is the per-domain
+migration slices, allocation and timing measurements, and the standalone
+repositories.
 
 The gate proves compilation, numerical assertions, headless rendering, and
 repeatability for seeded examples. The first memory profile exposed 20,801

@@ -132,6 +132,13 @@ Tests are in `tests/scripts/grad_reverse.flow`,
 C and MLIR backends and compare each gradient leaf with analytic values and
 finite differences.
 
+`tests/scripts/stable_kl_grad_crosscheck.flow` applies the generator to a
+smooth restatement of the categorical logits KL (the max shifts are data
+arguments, because a comparison on a trainable value is refused). It compares
+the tape gradient with `stable_kl_logits_grad` from `lib/stdlib/stable_kl.flow`
+and with central finite differences of `stable_kl_logits`, for both logit
+vectors, on shifted logits.
+
 ## NN stdlib (`lib/stdlib/nn.flow`)
 
 Provides fixed-shape MLP structs with manual backprop:

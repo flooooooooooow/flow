@@ -1,0 +1,130 @@
+# Cross-check of the analytic categorical KL gradient (issue #1806).
+#
+# lib/stdlib/stable_kl.flow computes stable_kl_logits_grad with a hand-written
+# backward pass. This test compares it with two independent references on one
+# fixed input (n = 4, p shifted by about 1000 and q by about 2000):
+#
+#   1. The reverse-mode tape from `./flow tool grad flow FILE FN --wrt NAME
+#      --max-tape`, applied to a smooth restatement of the KL
+#      (fixtures/stable_kl_grad/loss_kl.flow). The generator cannot take the
+#      max shift of a trainable vector, so the shifts are data arguments. The
+#      library is not assumed to equal generic AD of its own piecewise code.
+#   2. Central finite differences of stable_kl_logits, step 1e-6.
+#
+# Tolerances: tape against analytic 1e-12 absolute plus 1e-12 relative, tape
+# against finite difference 1e-7, value 1e-12. The gradients with respect to p
+# and to q are each generated and checked. The C backend case always runs. The
+# MLIR case runs the same program and requires identical driver lines, and is
+# skipped when `./flow mlir-lower --tools` fails (no MLIR toolchain).
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+function fixture(name: string) -> string {
+    return t_root() + "/tests/scripts/fixtures/stable_kl_grad/" + name
+}
+
+function grad_cmd(wrt: string) -> ptr<ProcCmd> {
+    let argv: ptr<ProcStrs> = sl_of3(t_root() + "/flow", "tool", "grad")
+    sl_push(argv, "flow")
+    sl_push(argv, fixture("loss_kl.flow"))
+    sl_push(argv, "kl_logits")
+    sl_push(argv, "--wrt")
+    sl_push(argv, wrt)
+    sl_push(argv, "--max-tape")
+    let c: ptr<ProcCmd> = cmd(argv)
+    cmd_cwd(c, t_root())
+    return c
+}
+
+function driver_lines(text: string) -> string {
+    let lines: ptr<ProcStrs> = s_lines(text)
+    let mut kept: string = ""
+    let mut i: i32 = 0
+    while i < sl_len(lines) {
+        let l: string = sl_get(lines, i)
+        if s_starts(l, "grad") or s_starts(l, "value") or s_starts(l, "status") {
+            kept = kept + l + "\n"
+        }
+        i = i + 1
+    }
+    return kept
+}
+
+function run_backend(program: string, backend: string) -> i32 {
+    let run: ptr<ProcCmd> = cmd(sl_of3(t_root() + "/flow", "run", program))
+    proc_arg(run, "--backend=" + backend)
+    cmd_cwd(run, t_root())
+    return t_run(run)
+}
+
+# Generate the module for `wrt` and write the full program. Returns its path,
+# or "" after printing the failure.
+function build_program(wrt: string, which: i32) -> string {
+    if t_run(grad_cmd(wrt)) != 0 {
+        outln("generator failed for --wrt " + wrt)
+        t_cat(t_err())
+        return ""
+    }
+    let generated: string = read_text(t_out())
+    let program: string = t_tmp() + "/kl_" + wrt + "_run.flow"
+    let source: string = "import \"stdlib/stable_kl.flow\"\n\n" + read_text(fixture("loss_kl.flow")) + "\n" + generated + "\nfunction kd_wrt() -> i32 {\n    return " + s_itoa(which) + "\n}\n" + read_text(fixture("driver_kl.flow"))
+    let _w: bool = write_text(program, source)
+    return program
+}
+
+function run_c(wrt: string, which: i32) -> i32 {
+    let program: string = build_program(wrt, which)
+    if s_len(program) == 0 {
+        return T_FAIL
+    }
+    if run_backend(program, "c") != 0 {
+        outln("C backend: driver failed for --wrt " + wrt + " (exit " + s_itoa(t_rc()) + ")")
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    if s_len(driver_lines(read_text(t_out()))) == 0 {
+        outln("driver printed no result lines")
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function run_mlir(wrt: string, which: i32) -> i32 {
+    if t_run_argv(sl_of3("./flow", "mlir-lower", "--tools")) != 0 {
+        return t_skip("MLIR comparison requires mlir-opt and mlir-translate")
+    }
+    let program: string = build_program(wrt, which)
+    if s_len(program) == 0 {
+        return T_FAIL
+    }
+    if run_backend(program, "c") != 0 {
+        outln("C backend: driver failed for --wrt " + wrt)
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    let c_lines: string = driver_lines(read_text(t_out()))
+    if run_backend(program, "mlir") != 0 {
+        outln("MLIR backend: driver failed for --wrt " + wrt + " (exit " + s_itoa(t_rc()) + ")")
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    if a_eq(driver_lines(read_text(t_out())), c_lines, "MLIR driver lines against C driver lines") == false {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("stable_kl_grad_crosscheck")
+    t_start()
+    t_end("tape_and_fd_match_analytic_wrt_p_c", run_c("p", 0))
+    t_end("tape_and_fd_match_analytic_wrt_q_c", run_c("q", 1))
+    t_end("wrt_p_c_and_mlir", run_mlir("p", 0))
+    t_end("wrt_q_c_and_mlir", run_mlir("q", 1))
+    t_done()
+    return 0
+}

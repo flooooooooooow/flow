@@ -1,0 +1,8 @@
+# expect: workgroup memory above 16384 bytes
+import std.gpu_cpu
+@gpu
+function k(x: ptr<f32>, n: i32) {
+    @shared let mut a: [f32; 4097]
+    a[gpu_local_id_x()] = 1.0
+    x[gpu_thread_id()] = 1.0
+}

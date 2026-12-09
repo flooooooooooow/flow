@@ -544,7 +544,7 @@ jobs:
           test "$ec" -eq 0
           test "$out" = "55"
 
-  # The pinned seed must emit identical Stage-A C on Linux and macOS.
+  # The pinned seed must regenerate the Stage-A C on Linux. The macOS check runs on a local Mac (docs/project/bootstrap-regeneration.md).
   flowc-seed-repro:
     name: Flow seed reproducibility · ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
@@ -555,7 +555,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15]
+        os: [ubuntu-24.04]
     steps:
       - uses: actions/checkout@v7
 
@@ -576,21 +576,6 @@ jobs:
           name: bootstrap-sha-${{ matrix.os }}
           path: ${{ runner.temp }}/bootstrap-sha-${{ matrix.os }}.txt
           if-no-files-found: error
-
-  flowc-seed-compare:
-    name: Flow seed reproducibility
-    runs-on: ubuntu-24.04
-    needs: flowc-seed-repro
-    if: always() && needs.flowc-seed-repro.result == 'success'
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: bootstrap-sha-*
-          merge-multiple: true
-          path: bootstrap-sha
-
-      - name: Compare generated C checksums
-        run: cmp bootstrap-sha/bootstrap-sha-ubuntu-24.04.txt bootstrap-sha/bootstrap-sha-macos-15.txt
 
   # Phase D/E: a clean checkout must produce a working flowc with cc alone, and
   # three consecutive generations of flowc must agree byte for byte.
@@ -767,7 +752,7 @@ jobs:
   # per slice of the corpus; each saves its table. mlir-vs-c-floor merges the
   # tables and applies the recorded floor, so the gate checks the whole corpus.
   mlir-vs-c:
-    name: MLIR vs C parity (shard ${{ matrix.shard }} of 4)
+    name: MLIR vs C parity (shard ${{ matrix.shard }} of 6)
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     needs: changes
@@ -775,7 +760,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3]
+        shard: [0, 1, 2, 3, 4, 5]
     env:
       FLOW_GATE_JOBS: '4'
     steps:
@@ -788,7 +773,7 @@ jobs:
         run: |
           mkdir -p build
           timeout 90m ./flow tool compiler/scripts/mlir_vs_c.flow --check --jobs 8 \
-            --shards 4 --shard ${{ matrix.shard }} --save build/mlir_vs_c_rows.txt
+            --shards 6 --shard ${{ matrix.shard }} --save build/mlir_vs_c_rows.txt
       - uses: actions/upload-artifact@v4
         with:
           name: mlir-vs-c-rows-${{ matrix.shard }}
@@ -857,7 +842,7 @@ jobs:
   # The runner (tests/scripts/run.flow) stubs python and python3 itself, and
   # checks print SKIP when mlir-opt or emcc is missing, as on this runner.
   script-tests:
-    name: Script tests (shard ${{ matrix.shard }} of 3)
+    name: Script tests (shard ${{ matrix.shard }} of 4)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     needs: changes
@@ -871,14 +856,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2]
+        shard: [0, 1, 2, 3]
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/flow-bin-cache
       - name: Flow tests (tests/scripts)
         run: |
           chmod +x ./flow compiler/scripts/*.sh
-          ./flow test-scripts --shards 3 --shard ${{ matrix.shard }}
+          ./flow test-scripts --shards 4 --shard ${{ matrix.shard }}
 
   # Non-regression gates for the Flow ports. Each runs in golden mode against
   # outputs recorded from the Python reference, so it needs only a C
@@ -1110,7 +1095,6 @@ jobs:
       - flowc-bootstrap
       - flowc-selfhost
       - flowc-seed-repro
-      - flowc-seed-compare
       - flowc-goldens
       - mlir-vs-c
       - mlir-vs-c-floor
@@ -1178,7 +1162,6 @@ jobs:
           add flowc-bootstrap   '${{ needs.flowc-bootstrap.result }}'   "$compiler_req"
           add flowc-selfhost    '${{ needs.flowc-selfhost.result }}'    "$compiler_req"
           add flowc-seed-repro  '${{ needs.flowc-seed-repro.result }}'  "$bootstrap_req"
-          add flowc-seed-compare '${{ needs.flowc-seed-compare.result }}' "$bootstrap_req"
           add flowc-goldens     '${{ needs.flowc-goldens.result }}'     "$goldens_req"
           add mlir-vs-c        '${{ needs.mlir-vs-c.result }}'        "$goldens_req"
           add mlir-vs-c-floor   '${{ needs.mlir-vs-c-floor.result }}'   "$goldens_req"

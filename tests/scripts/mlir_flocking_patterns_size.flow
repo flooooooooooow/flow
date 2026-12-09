@@ -1,0 +1,83 @@
+# The MLIR for examples/morphogenesis/flocking_patterns.flow stays small
+# (issue #1872).
+#
+# The audit in docs/project/biological-simulation-audit.md recorded an MLIR
+# build timeout for this program. Timing each stage showed about 5 s of CPU for
+# the whole MLIR build (emit 0.05 s, mlir-opt 0.2 s, mlir-translate 0.05 s,
+# clang 1 s on the .ll, then the runtime link). The timeouts came from a host
+# at load average above 300. This test bounds the deterministic part: the size
+# of the emitted MLIR and the size of the lowered LLVM IR. A change that makes
+# the program's MLIR grow by an order of magnitude fails here before it shows
+# up as a wall-clock timeout in mlir_vs_c.flow.
+#
+# The lowering check skips when mlir-opt or mlir-translate is missing.
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+function program() -> string {
+    return t_root() + "/examples/morphogenesis/flocking_patterns.flow"
+}
+
+function emit() -> string {
+    let out: string = t_tmp() + "/flocking_patterns.mlir"
+    let c: ptr<ProcCmd> = cmd(sl_of3(t_root() + "/flow", "flow-to-mlir", "--lenient"))
+    proc_arg(c, program())
+    proc_arg(c, out)
+    cmd_cwd(c, t_root())
+    if t_run(c) != 0 {
+        outln("flow-to-mlir failed")
+        t_cat(t_err())
+        return ""
+    }
+    return out
+}
+
+function check_size() -> i32 {
+    let out: string = emit()
+    if s_len(out) == 0 {
+        return T_FAIL
+    }
+    let size: i64 = file_size(out)
+    outln("emitted MLIR bytes: " + s_itoa(size as i32))
+    # 302339 bytes when measured; the bound leaves room for emitter changes.
+    if a_true("MLIR for flocking_patterns stays under 1000000 bytes", size < 1000000 as i64) == false {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function check_lowered_size() -> i32 {
+    if t_run_argv(sl_of3("./flow", "mlir-lower", "--tools")) != 0 {
+        return t_skip("MLIR lowering requires mlir-opt and mlir-translate")
+    }
+    let out: string = emit()
+    if s_len(out) == 0 {
+        return T_FAIL
+    }
+    let ll: string = t_tmp() + "/flocking_patterns.ll"
+    let c: ptr<ProcCmd> = cmd(sl_of3(t_root() + "/flow", "mlir-lower", out))
+    proc_arg(c, ll)
+    cmd_cwd(c, t_root())
+    if t_run(c) != 0 {
+        outln("mlir-lower failed")
+        t_cat(t_err())
+        return T_FAIL
+    }
+    let size: i64 = file_size(ll)
+    outln("lowered LLVM IR bytes: " + s_itoa(size as i32))
+    # 134762 bytes when measured.
+    if a_true("LLVM IR for flocking_patterns stays under 600000 bytes", size < 600000 as i64) == false {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("mlir_flocking_patterns_size")
+    t_start()
+    t_end("emitted_mlir_size_is_bounded", check_size())
+    t_end("lowered_llvm_ir_size_is_bounded", check_lowered_size())
+    t_done()
+    return 0
+}

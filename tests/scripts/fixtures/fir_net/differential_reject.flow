@@ -1,0 +1,27 @@
+# Refusal fixtures for tests/scripts/fir_net_differential.flow. Each function
+# is refused for the one reason named in its comment.
+
+# literal_too_large (the largest accepted literal is 4096)
+function big_literal(a: i32) -> i32 {
+    return a + 4097
+}
+
+# zero_not_representable
+function zero_literal(a: i32) -> i32 {
+    return a * 0
+}
+
+# mul_without_leaf_factor
+function computed_factors(a: i32, b: i32) -> i32 {
+    return (a + 1) * (b + 2)
+}
+
+# A product whose factors are both sums of computed products is also refused.
+function nested_factors(a: i32, b: i32) -> i32 {
+    return (a * 2 + b) * (b * 3 + a)
+}
+
+# Accepted at the largest literal, used for the limit statuses.
+function max_literal(a: i32) -> i32 {
+    return a * 4096
+}

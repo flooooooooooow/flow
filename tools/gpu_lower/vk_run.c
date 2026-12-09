@@ -93,6 +93,12 @@ static int parse_launch(const char *dir) {
             char *ty = strtok(NULL, " \t\r\n");
             long count = atol(strtok(NULL, " \t\r\n"));
             if (idx < 0 || idx >= MAX_BUFS || !ty) {
+                if (idx < 0 || idx >= MAX_BUFS) {
+                    fprintf(stderr, "vk_run: launch.txt declares buffer %d; the runner holds buffers 0 to %d, scalars included\n",
+                            idx, MAX_BUFS - 1);
+                } else {
+                    fprintf(stderr, "vk_run: buffer %d has no element type\n", idx);
+                }
                 fclose(f);
                 return 1;
             }

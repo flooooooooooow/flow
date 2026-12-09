@@ -1,0 +1,11 @@
+# expect: @shared array below the top level of an @gpu kernel
+import std.gpu_cpu
+@gpu
+function k(x: ptr<f32>, n: i32) {
+    let t = gpu_thread_id()
+    if n > 0 {
+        @shared let mut a: [f32; 64]
+        a[0] = 1.0
+    }
+    x[t] = 1.0
+}

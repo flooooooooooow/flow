@@ -1,0 +1,327 @@
+# Generated differential test for the opt-in FIR-G to interaction-net
+# translation (`./flow tool fir_net`, issue #1796).
+#
+# A fixed seed produces 40 small expressions over + and * on i32 parameters
+# and literals. Every expression is compiled by the C backend, and by the MLIR
+# backend where `./flow mlir-lower --tools` works. The same function is
+# translated to an interaction net and normalized. The value the generator
+# computes by itself, the C value, the MLIR value and the decoded net value
+# must all agree. A disagreement is a finding for the issue and this test must
+# stay red until the translation is fixed. The refusals of
+# fixtures/fir_net/differential_reject.flow must exit 3 with the documented
+# reason, and an input beyond the default capacity must exit 4 with a status
+# and no value.
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+const CASES: i32 = 40
+const MAX_VALUE: i32 = 1500
+
+function fixture(name: string) -> string {
+    return t_root() + "/tests/scripts/fixtures/fir_net/" + name
+}
+
+# Lehmer step, small enough for i32 arithmetic.
+function next(s: i32) -> i32 {
+    return (s * 75) % 65537
+}
+
+function child(s: i32, k: i32) -> i32 {
+    return next(next(s + 977 * k) + k)
+}
+
+function is_leaf(s: i32, depth: i32) -> bool {
+    return depth <= 0 or (next(s) % 4) == 0
+}
+
+function leaf_is_param(s: i32) -> bool {
+    return (next(next(s)) % 3) != 0
+}
+
+function param_name(i: i32) -> string {
+    if i == 0 { return "a" }
+    if i == 1 { return "b" }
+    return "c"
+}
+
+function leaf_param(s: i32, np: i32) -> i32 {
+    return (next(next(next(s))) / 7) % np
+}
+
+function leaf_lit(s: i32) -> i32 {
+    return 1 + (next(next(next(s))) / 5) % 6
+}
+
+# Operator of an inner node: 1 is addition, 2 is a product whose left factor
+# is a leaf, 3 is a product whose right factor is a leaf.
+function node_op(s: i32) -> i32 {
+    return 1 + (next(next(s)) / 3) % 3
+}
+
+function gen_text(s: i32, depth: i32, np: i32) -> string {
+    if is_leaf(s, depth) {
+        if leaf_is_param(s) { return param_name(leaf_param(s, np)) }
+        return s_itoa(leaf_lit(s))
+    }
+    let op: i32 = node_op(s)
+    let mut dl: i32 = depth - 1
+    let mut dr: i32 = depth - 1
+    let mut sym: string = " + "
+    if op == 2 { dl = 0 }
+    if op == 3 { dr = 0 }
+    if op != 1 { sym = " * " }
+    return "(" + gen_text(child(s, 1), dl, np) + sym + gen_text(child(s, 2), dr, np) + ")"
+}
+
+function gen_value(s: i32, depth: i32, np: i32, a: i32, b: i32, c: i32) -> i32 {
+    if is_leaf(s, depth) {
+        if leaf_is_param(s) {
+            let p: i32 = leaf_param(s, np)
+            if p == 0 { return a }
+            if p == 1 { return b }
+            return c
+        }
+        return leaf_lit(s)
+    }
+    let op: i32 = node_op(s)
+    let mut dl: i32 = depth - 1
+    let mut dr: i32 = depth - 1
+    if op == 2 { dl = 0 }
+    if op == 3 { dr = 0 }
+    let l: i32 = gen_value(child(s, 1), dl, np, a, b, c)
+    let r: i32 = gen_value(child(s, 2), dr, np, a, b, c)
+    if op == 1 { return l + r }
+    return l * r
+}
+
+function arg_at(s: i32, k: i32) -> i32 {
+    return 1 + (next(next(s + 31 * k)) / 11) % 9
+}
+
+# Parallel lists: NAME, ARGS, EXPECTED and the function text of every case.
+struct Gen {
+    names: ptr<ProcStrs>
+    args: ptr<ProcStrs>
+    values: ptr<ProcStrs>
+    texts: ptr<ProcStrs>
+}
+
+function make_cases() -> Gen {
+    let g: Gen = Gen { names: sl_new(), args: sl_new(), values: sl_new(), texts: sl_new() }
+    let mut seed: i32 = 20261208 % 65537
+    let mut made: i32 = 0
+    let mut tries: i32 = 0
+    while made < CASES and tries < 4000 {
+        seed = next(seed + tries)
+        tries = tries + 1
+        let np: i32 = 1 + (next(seed) / 13) % 3
+        let depth: i32 = 2 + (next(next(seed)) / 17) % 3
+        let a: i32 = arg_at(seed, 1)
+        let b: i32 = arg_at(seed, 2)
+        let c: i32 = arg_at(seed, 3)
+        let v: i32 = gen_value(seed, depth, np, a, b, c)
+        if v <= MAX_VALUE {
+            let mut params: string = "a: i32"
+            let mut args: string = s_itoa(a)
+            if np > 1 {
+                params = params + ", b: i32"
+                args = args + "," + s_itoa(b)
+            }
+            if np > 2 {
+                params = params + ", c: i32"
+                args = args + "," + s_itoa(c)
+            }
+            let name: string = "g" + s_itoa(made)
+            sl_push(g.names, name)
+            sl_push(g.args, args)
+            sl_push(g.values, s_itoa(v))
+            sl_push(g.texts, "function " + name + "(" + params + ") -> i32 {\n    return " + gen_text(seed, depth, np) + "\n}\n")
+            made = made + 1
+        }
+    }
+    return g
+}
+
+function json_scalar(text: string, key: string) -> string {
+    let at: i32 = s_find(text, "\"" + key + "\":", 0)
+    if at < 0 { return "" }
+    let start: i32 = at + s_len(key) + 3
+    let mut end: i32 = start
+    while end < s_len(text) and s_byte(text, end) != 44 and s_byte(text, end) != 125 {
+        end = end + 1
+    }
+    return s_slice(text, start, end)
+}
+
+function tool_cmd(file: string, fn_name: string, args: string) -> ptr<ProcCmd> {
+    let argv: ptr<ProcStrs> = sl_of3(t_root() + "/flow", "tool", "fir_net")
+    sl_push(argv, "--json")
+    sl_push(argv, file)
+    sl_push(argv, fn_name)
+    if s_len(args) > 0 {
+        sl_push(argv, "--args")
+        sl_push(argv, args)
+    }
+    let c: ptr<ProcCmd> = cmd(argv)
+    cmd_cwd(c, t_root())
+    return c
+}
+
+# The whole generated program: every function, then a main printing one line
+# per case in the same format the net values are compared in.
+function program_source(g: Gen) -> string {
+    let mut src: string = ""
+    let mut main_body: string = ""
+    let mut i: i32 = 0
+    while i < sl_len(g.names) {
+        let name: string = sl_get(g.names, i)
+        let args: string = sl_get(g.args, i)
+        src = src + sl_get(g.texts, i) + "\n"
+        main_body = main_body + "    printf(\"gnet " + name + " " + args + " %d\\n\", " + name + "(" + s_replace(args, ",", ", ") + "))\n"
+        i = i + 1
+    }
+    return src + "function main() -> i32 {\n" + main_body + "    return 0\n}\n"
+}
+
+function keep_lines(text: string) -> string {
+    let lines: ptr<ProcStrs> = s_lines(text)
+    let mut kept: string = ""
+    let mut i: i32 = 0
+    while i < sl_len(lines) {
+        if s_starts(sl_get(lines, i), "gnet ") {
+            kept = kept + sl_get(lines, i) + "\n"
+        }
+        i = i + 1
+    }
+    return kept
+}
+
+function run_backend(program: string, backend: string) -> i32 {
+    let run: ptr<ProcCmd> = cmd(sl_of3(t_root() + "/flow", "run", program))
+    proc_arg(run, "--backend=" + backend)
+    cmd_cwd(run, t_root())
+    return t_run(run)
+}
+
+function check_generated() -> i32 {
+    let g: Gen = make_cases()
+    if sl_len(g.names) < 30 {
+        outln("generator produced only " + s_itoa(sl_len(g.names)) + " cases")
+        return T_FAIL
+    }
+    let program: string = t_tmp() + "/fir_net_generated.flow"
+    let _w: bool = write_text(program, program_source(g))
+    let mut expected: string = ""
+    let mut net: string = ""
+    let mut i: i32 = 0
+    while i < sl_len(g.names) {
+        let name: string = sl_get(g.names, i)
+        let args: string = sl_get(g.args, i)
+        expected = expected + "gnet " + name + " " + args + " " + sl_get(g.values, i) + "\n"
+        if t_run(tool_cmd(program, name, args)) != 0 {
+            outln(name + ": tool exit " + s_itoa(t_rc()))
+            t_cat(t_out())
+            t_cat(t_err())
+            return T_FAIL
+        }
+        let json: string = read_text(t_out())
+        if not s_eq(json_scalar(json, "status"), "\"ok\"") {
+            outln(name + " " + args + ": status " + json_scalar(json, "status"))
+            return T_FAIL
+        }
+        if not s_eq(json_scalar(json, "canonical_matches_chain"), "true") or not s_eq(json_scalar(json, "serial_order_agrees"), "true") {
+            outln(name + " " + args + ": normal form checks failed")
+            return T_FAIL
+        }
+        net = net + "gnet " + name + " " + args + " " + json_scalar(json, "value") + "\n"
+        i = i + 1
+    }
+    if a_eq(net, expected, "net values against the generator's own values") == false {
+        return T_FAIL
+    }
+    if run_backend(program, "c") != 0 {
+        outln("C backend failed (exit " + s_itoa(t_rc()) + ")")
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    let c_lines: string = keep_lines(read_text(t_out()))
+    if a_eq(c_lines, expected, "C backend values against the generator's values") == false {
+        return T_FAIL
+    }
+    if t_run_argv(sl_of3("./flow", "mlir-lower", "--tools")) != 0 {
+        return t_skip("MLIR comparison requires mlir-opt and mlir-translate")
+    }
+    if run_backend(program, "mlir") != 0 {
+        outln("MLIR backend failed (exit " + s_itoa(t_rc()) + ")")
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    if a_eq(keep_lines(read_text(t_out())), c_lines, "MLIR values against C values") == false {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function refused(fn_name: string, args: string, reason: string) -> i32 {
+    let rc: i32 = t_run(tool_cmd(fixture("differential_reject.flow"), fn_name, args))
+    if rc != 3 {
+        outln(fn_name + ": expected exit 3, got " + s_itoa(rc))
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    let json: string = read_text(t_out())
+    if not s_eq(json_scalar(json, "reason"), "\"" + reason + "\"") {
+        outln(fn_name + ": expected reason " + reason + ", got " + json_scalar(json, "reason"))
+        return T_FAIL
+    }
+    if not s_eq(json_scalar(json, "translated"), "false") {
+        outln(fn_name + ": a refused region must not be translated")
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function check_refusals() -> i32 {
+    let mut bad: i32 = 0
+    if refused("big_literal", "3", "literal_too_large") != T_PASS { bad = bad + 1 }
+    if refused("zero_literal", "3", "zero_not_representable") != T_PASS { bad = bad + 1 }
+    if refused("computed_factors", "3,4", "mul_without_leaf_factor") != T_PASS { bad = bad + 1 }
+    if refused("nested_factors", "3,4", "mul_without_leaf_factor") != T_PASS { bad = bad + 1 }
+    if bad != 0 { return T_FAIL }
+    return T_PASS
+}
+
+# 4096 * 4096 needs more nodes than the default capacity. The tool must report
+# a limit status, exit 4 and no value.
+function check_default_limit() -> i32 {
+    let rc: i32 = t_run(tool_cmd(fixture("differential_reject.flow"), "max_literal", "4096"))
+    if rc != 4 {
+        outln("expected exit 4, got " + s_itoa(rc))
+        t_cat(t_out())
+        return T_FAIL
+    }
+    let json: string = read_text(t_out())
+    if not s_eq(json_scalar(json, "status"), "\"build_capacity\"") {
+        outln("expected build_capacity, got " + json_scalar(json, "status"))
+        return T_FAIL
+    }
+    if not s_eq(json_scalar(json, "value"), "null") {
+        outln("a limit must not report a value: " + json_scalar(json, "value"))
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("fir_net_differential")
+    t_start()
+    t_end("generated_values_match_c_and_mlir", check_generated())
+    t_end("refusals_exit_3", check_refusals())
+    t_end("default_limit_exit_4", check_default_limit())
+    t_done()
+    return 0
+}

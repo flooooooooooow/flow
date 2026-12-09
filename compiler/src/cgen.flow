@@ -7,7 +7,7 @@ import .token {
     TOK_AMPAMP, TOK_BARBAR, TOK_TILDE, TOK_BAR, TOK_CARET, TOK_SHL, TOK_SHR, TOK_IN
 }
 import .ast {
-    AstArena, AST_NONE,
+    AstArena, AST_NONE, flowc_ast_let_is_shared,
     AST_PROGRAM, AST_FN, AST_PARAM, AST_BLOCK, AST_LET, AST_RETURN,
     AST_IF, AST_BINOP, AST_CALL, AST_IDENT, AST_INT, AST_BOOL, AST_STRING,
     AST_STRUCT, AST_FIELD_ACCESS, AST_STRUCT_LIT, AST_TYPE, AST_INDEX,
@@ -8156,6 +8156,34 @@ function flowc_cgen_is_proven_span_index(w: ptr<CgenBuf>, arena: AstArena, src: 
 function flowc_cgen_emit_checked_index(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32, size: i32) {
     let base: i32 = arena.nodes[id].a
     let idx: i32 = arena.nodes[id].b
+    # An index or span base that calls a function is evaluated once, in a
+    # temporary: the check, the access and the message each name it
+    # otherwise, and `a[rng_next() % n]` would draw three times (#1871).
+    if flowc_cgen_may_call(arena, idx) == 1 or (size == 0 and flowc_cgen_may_call(arena, base) == 1) {
+        flowc_cgen_puts(w, "(__extension__ ({ __typeof__(")
+        flowc_cgen_emit_expr(w, arena, src, idx)
+        flowc_cgen_puts(w, ") __flowc_ci = (")
+        flowc_cgen_emit_expr(w, arena, src, idx)
+        flowc_cgen_puts(w, "); ")
+        if size > 0 {
+            flowc_cgen_puts(w, "(((unsigned)(__flowc_ci) < ")
+            flowc_cgen_put_i32(w, size)
+            flowc_cgen_puts(w, ") ? ")
+            flowc_cgen_emit_expr(w, arena, src, base)
+            flowc_cgen_puts(w, "[__flowc_ci] : (fprintf(stderr, \"array index %d out of bounds (size %d)\\n\", (int)(__flowc_ci), ")
+            flowc_cgen_put_i32(w, size)
+            flowc_cgen_puts(w, "), flow_fault_handler(\"array index out of bounds\"), ")
+            flowc_cgen_emit_expr(w, arena, src, base)
+            flowc_cgen_puts(w, "[0])); }))")
+            return
+        }
+        flowc_cgen_puts(w, "__typeof__(")
+        flowc_cgen_emit_expr(w, arena, src, base)
+        flowc_cgen_puts(w, ") __flowc_cb = (")
+        flowc_cgen_emit_expr(w, arena, src, base)
+        flowc_cgen_puts(w, "); ((int64_t)(__flowc_ci) < __flowc_cb.len ? __flowc_cb.data[__flowc_ci] : (fprintf(stderr, \"span index %lld out of bounds (len %lld)\\n\", (long long)(__flowc_ci), (long long)__flowc_cb.len), flow_fault_handler(\"span index out of bounds\"), __flowc_cb.data[0])); }))")
+        return
+    }
     if size > 0 {
         flowc_cgen_puts(w, "(((unsigned)(")
         flowc_cgen_emit_expr(w, arena, src, idx)
@@ -12715,6 +12743,18 @@ function flowc_cgen_emit_stmt(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id
                 flowc_cgen_emit_note_stack_ident(w, src, arena.nodes[id].name_start, arena.nodes[id].name_end)
                 return
             }
+        }
+        if arr_n > 0 and flowc_ast_let_is_shared(arena.nodes[id]) == 1 {
+            # @shared (#1885): one array per GPU workgroup. std/gpu_cpu runs
+            # one workgroup at a time on one OS thread, so static storage is
+            # the workgroup's: each of its work-items reaches the same array.
+            flowc_cgen_puts(w, "static ")
+            flowc_cgen_emit_type(w, arena, src, flowc_cgen_array_base(arena, src, ty))
+            flowc_cgen_putc(w, 32)
+            flowc_cgen_put_ident(w, src, arena.nodes[id].name_start, arena.nodes[id].name_end)
+            flowc_cgen_emit_array_dims(w, arena, src, ty)
+            flowc_cgen_puts(w, ";\n")
+            return
         }
         if arr_n > 0 {
             flowc_cgen_emit_type(w, arena, src, flowc_cgen_array_base(arena, src, ty))

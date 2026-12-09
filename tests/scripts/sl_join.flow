@@ -1,0 +1,85 @@
+# sl_join returns the pieces joined by the separator, in one allocation.
+#
+# It used to build the result with `out = out + piece`, copying the whole
+# result at every step and keeping every copy, so n pieces of length L took
+# about n^2 L / 2 bytes. 2000 lines of 61 bytes took 261 MB; a test that
+# joined 24000 lines reached 49 GB and stopped the machine. The check below
+# joins 2000 lines and requires the process's peak memory to stay under
+# 64 MB, which the old code exceeds fourfold. It is small on purpose.
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+@cEmbed("#include <sys/resource.h>
+static int64_t sl_join_test_peak_mb(void) {
+  struct rusage ru;
+  if (getrusage(RUSAGE_SELF, &ru) != 0) { return -1; }
+#ifdef __APPLE__
+  return (int64_t)ru.ru_maxrss / 1048576;
+#else
+  return (int64_t)ru.ru_maxrss / 1024;
+#endif
+}")
+
+extern {
+    function sl_join_test_peak_mb() -> i64
+}
+
+const LINES: i32 = 2000
+const PEAK_MB: i64 = 64
+
+function joined(parts: ptr<ProcStrs>, sep: string, want: string) -> i32 {
+    let got: string = sl_join(parts, sep)
+    if s_eq(got, want) {
+        return 0
+    }
+    outln("sl_join(" + s_itoa(sl_len(parts)) + " pieces, '" + sep + "') = '" + got + "', want '" + want + "'")
+    return 1
+}
+
+function check_values() -> i32 {
+    let mut bad: i32 = 0
+    let none: ptr<ProcStrs> = sl_new()
+    bad = bad + joined(none, ", ", "")
+    let one: ptr<ProcStrs> = sl_of1("a")
+    bad = bad + joined(one, ", ", "a")
+    let three: ptr<ProcStrs> = sl_of3("a", "", "ccc")
+    bad = bad + joined(three, ", ", "a, , ccc")
+    bad = bad + joined(three, "", "accc")
+    bad = bad + joined(sl_of2("", ""), "-", "-")
+    if bad > 0 {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function check_memory() -> i32 {
+    let lines: ptr<ProcStrs> = sl_new()
+    let mut k: i32 = 0
+    while k < LINES {
+        sl_push(lines, "# padding line, long enough to make the file pass one MiB: " + s_itoa(k % 10))
+        k = k + 1
+    }
+    let text: string = sl_join(lines, "\n")
+    let want: i32 = LINES * 61 - 1
+    if s_len(text) != want {
+        outln("joined " + s_itoa(s_len(text)) + " bytes, want " + s_itoa(want))
+        return T_FAIL
+    }
+    # Peak resident memory of this process (getrusage; bytes on macOS, KiB on Linux).
+    let peak: i64 = sl_join_test_peak_mb()
+    outln("peak " + s_itoa(peak as i32) + " MB after joining " + s_itoa(LINES) + " lines")
+    if peak > PEAK_MB {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("sl_join")
+    t_start()
+    t_end("values", check_values())
+    t_end("memory", check_memory())
+    t_done()
+    return 0
+}

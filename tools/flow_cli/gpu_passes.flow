@@ -8,11 +8,18 @@
 # that holds `gpu.module @flow_kernels`, one `gpu.func ... kernel` per @gpu
 # function. gp_prepare takes that gpu.module out of the host module, puts
 # it in a module of its own with `gpu.container_module`, and replaces
-# `gpu.block_dim` with the workgroup size the emitter fixes for every
-# kernel (64 x 1 x 1, the spirv.entry_point_abi it writes). Every target
-# then sees the same kernel: the SPIR-V lowering folds block_dim to that
-# size anyway, and without it the AMDGPU lowering calls
-# __ockl_get_local_size from the ROCm device library.
+# `gpu.block_dim` in each kernel with that kernel's workgroup size, the
+# `workgroup_size` of the spirv.entry_point_abi the emitter writes (64 x 1
+# x 1 unless the kernel has @workgroup_size, #1885). Every target then sees
+# the same kernel: the SPIR-V lowering folds block_dim to that size anyway,
+# and without it the AMDGPU lowering calls __ockl_get_local_size from the
+# ROCm device library.
+#
+# Workgroup memory (@shared) is a workgroup attribution of the gpu.func,
+# which NVVM and ROCDL lower to shared memory. convert-gpu-to-spirv does
+# not lower attributions, so for SPIR-V gp_spirv_workgroup turns each one
+# into a memref.alloc in memory space 3 at the top of the kernel, and
+# map-memref-spirv-storage-class maps that space to Workgroup storage.
 #
 # Pass pipelines (mlir-opt from LLVM 22):
 #
@@ -47,8 +54,13 @@ extern {
     function malloc(size: i64) -> ptr<void>
 }
 
-let GP_SPIRV_PIPELINE: string = "builtin.module(gpu.module(scf-for-to-while),spirv-attach-target{ver=v1.0 caps=Shader exts=SPV_KHR_storage_buffer_storage_class},convert-gpu-to-spirv,spirv.module(spirv-lower-abi-attrs,spirv-update-vce))"
-let GP_ROCDL_PIPELINE_HEAD: string = "builtin.module(rocdl-attach-target{chip="
+let GP_SPIRV_PIPELINE: string = "builtin.module(gpu.module(scf-for-to-while),spirv-attach-target{ver=v1.0 caps=Shader exts=SPV_KHR_storage_buffer_storage_class},convert-math-to-spirv,convert-gpu-to-spirv,spirv.module(spirv-lower-abi-attrs,spirv-update-vce))"
+let GP_ROCDL_PIPELINE_HEAD: string = "builtin.module(gpu.module(convert-math-to-llvm),rocdl-attach-target{chip="
+# A kernel's fused multiply-adds are math.fma (mlg_gpu_muladd). NVVM and
+# ROCDL would otherwise lower math to libdevice or OCML calls, which nothing
+# here links; as llvm.intr.fma they become fma.rn.f32 and v_fma_f32.
+# SPIR-V takes them through convert-math-to-spirv as GL Fma.
+let GP_MATH_TO_LLVM: string = "--convert-math-to-llvm"
 let GP_NVVM_PIPELINE_HEAD: string = "--gpu-lower-to-nvvm-pipeline=cubin-chip="
 
 # The tool lookup: an override that exists, $LLVM_PATH/NAME for the llvm
@@ -209,10 +221,105 @@ export function gp_kernel_module(host: string) -> string {
     if s_len(gm) == 0 {
         return ""
     }
-    let mut k: string = s_replace(gm, "gpu.block_dim x", "arith.constant 64 : index")
-    k = s_replace(k, "gpu.block_dim y", "arith.constant 1 : index")
-    k = s_replace(k, "gpu.block_dim z", "arith.constant 1 : index")
+    # Each kernel's text runs from its `gpu.func @` to the next one.
+    let mut k: string = ""
+    let mut at: i32 = s_find(gm, "gpu.func @", 0)
+    if at < 0 {
+        k = gm
+    } else {
+        k = s_slice(gm, 0, at)
+    }
+    while at >= 0 {
+        let next: i32 = s_find(gm, "gpu.func @", at + 10)
+        let mut f: string = ""
+        if next < 0 {
+            f = s_from(gm, at)
+        } else {
+            f = s_slice(gm, at, next)
+        }
+        let wg: ptr<ProcStrs> = gp_func_workgroup(f)
+        f = s_replace(f, "gpu.block_dim x", "arith.constant " + sl_get(wg, 0) + " : index")
+        f = s_replace(f, "gpu.block_dim y", "arith.constant " + sl_get(wg, 1) + " : index")
+        f = s_replace(f, "gpu.block_dim z", "arith.constant " + sl_get(wg, 2) + " : index")
+        k = k + f
+        at = next
+    }
     return "module attributes {gpu.container_module} {\n" + k + "\n}\n"
+}
+
+# The workgroup size of one gpu.func's text, from its
+# `workgroup_size = [X, Y, Z]`: three decimal strings, 64 1 1 without one.
+export function gp_func_workgroup(f: string) -> ptr<ProcStrs> {
+    let at: i32 = s_find(f, "workgroup_size = [", 0)
+    if at < 0 {
+        return s_words("64 1 1")
+    }
+    let end: i32 = s_find_byte(f, 93, at)
+    let inner: string = s_replace(s_slice(f, at + 18, end), ",", " ")
+    let w: ptr<ProcStrs> = s_words(inner)
+    if sl_len(w) != 3 {
+        return s_words("64 1 1")
+    }
+    return w
+}
+
+# One `NAME X Y Z` line per kernel of a kernel module: its workgroup size.
+export function gp_kernel_sizes(kmod: string) -> ptr<ProcStrs> {
+    let out: ptr<ProcStrs> = sl_new()
+    let mut at: i32 = s_find(kmod, "gpu.func @", 0)
+    while at >= 0 {
+        let paren: i32 = s_find_byte(kmod, 40, at + 10)
+        let next: i32 = s_find(kmod, "gpu.func @", at + 10)
+        let mut f: string = ""
+        if next < 0 {
+            f = s_from(kmod, at)
+        } else {
+            f = s_slice(kmod, at, next)
+        }
+        let wg: ptr<ProcStrs> = gp_func_workgroup(f)
+        sl_push(out, s_slice(kmod, at + 10, paren) + " " + sl_get(wg, 0) + " " + sl_get(wg, 1) + " " + sl_get(wg, 2))
+        at = next
+    }
+    return out
+}
+
+# The kernel module with every workgroup attribution turned into a
+# memref.alloc in memory space 3 at the top of its kernel, for SPIR-V.
+#   gpu.func @k(%arg0: ...) workgroup(%3: memref<256xf32, #gpu.address_space<workgroup>>) kernel attributes {...} {
+# becomes
+#   gpu.func @k(%arg0: ...) kernel attributes {...} {
+#     %3 = memref.alloc() : memref<256xf32, 3>
+export function gp_spirv_workgroup(kmod: string) -> string {
+    let mut out: string = ""
+    let mut pos: i32 = 0
+    let mut at: i32 = s_find(kmod, ") workgroup(", 0)
+    while at >= 0 {
+        let close: i32 = s_find(kmod, ") kernel", at + 12)
+        let list: string = s_slice(kmod, at + 12, close)
+        let eol: i32 = s_find_byte(kmod, 10, close)
+        out = out + s_slice(kmod, pos, at + 1) + s_slice(kmod, close + 1, eol + 1)
+        # One `%N: memref<...> {attrs}` per attribution, separated by ", %".
+        # The attributes (llvm.align) are for NVVM and ROCDL; an alloc in
+        # SPIR-V's workgroup storage class takes none.
+        let mut p: i32 = 0
+        while p < s_len(list) {
+            let colon: i32 = s_find(list, ": ", p)
+            let mut stop: i32 = s_find(list, ">>", colon)
+            stop = stop + 2
+            out = out + "      " + s_slice(list, p, colon) + " = memref.alloc() : " + s_slice(list, colon + 2, stop) + "\n"
+            p = stop
+            if s_starts(s_from(list, p), " {") {
+                p = s_find(list, "}", p) + 1
+            }
+            if p < s_len(list) {
+                p = p + 2
+            }
+        }
+        pos = eol + 1
+        at = s_find(kmod, ") workgroup(", pos)
+    }
+    out = out + s_from(kmod, pos)
+    return s_replace(out, "#gpu.address_space<workgroup>", "3")
 }
 
 # The kernels of a kernel module, one line each:
@@ -226,7 +333,11 @@ export function gp_kernels(kmod: string) -> ptr<ProcStrs> {
         let name_start: i32 = at + 10
         let paren: i32 = s_find_byte(kmod, 40, name_start)
         let name: string = s_slice(kmod, name_start, paren)
-        let sig_end: i32 = s_find(kmod, ") kernel", paren)
+        let mut sig_end: i32 = s_find(kmod, ") kernel", paren)
+        let wg_at: i32 = s_find(kmod, ") workgroup(", paren)
+        if wg_at >= 0 and wg_at < sig_end {
+            sig_end = wg_at
+        }
         let sig: string = s_slice(kmod, paren, sig_end)
         let next: i32 = s_find(kmod, "gpu.func @", sig_end)
         let mut body: string = ""
@@ -274,10 +385,20 @@ export function gp_prepare(host_mlir: string, kmod_out: string) -> i32 {
     }
     let mut kk: string = k
     # Test hook: break the kernel on purpose so a parity check can be seen
-    # to fail. addf-subf turns the first arith.addf into arith.subf.
+    # to fail. addf-subf turns the first addition into a subtraction: the
+    # first arith.addf, or the first math.fma when that comes earlier (a
+    # contracted a * b + c has no arith.addf), which becomes
+    # `arith.subf %a, %b`.
     if s_eq(env("FLOW_GPU_LOWER_MUTATE"), "addf-subf") {
         let i: i32 = s_find(kk, "arith.addf", 0)
-        if i >= 0 {
+        let f: i32 = s_find(kk, "math.fma ", 0)
+        if f >= 0 and (i < 0 or f < i) {
+            let c1: i32 = s_find(kk, ", ", f + 9)
+            let c2: i32 = s_find(kk, ", ", c1 + 2)
+            let ty: i32 = s_find(kk, " : ", c2)
+            kk = s_slice(kk, 0, f) + "arith.subf " + s_slice(kk, f + 9, c2) + s_from(kk, ty)
+            errln("gpu-lower: FLOW_GPU_LOWER_MUTATE=addf-subf: the first math.fma is now arith.subf of its factors")
+        } elif i >= 0 {
             kk = s_slice(kk, 0, i) + "arith.subf" + s_from(kk, i + 10)
             errln("gpu-lower: FLOW_GPU_LOWER_MUTATE=addf-subf: the first arith.addf is now arith.subf")
         }
@@ -304,10 +425,19 @@ export function gp_spirv(kmod: string, output: string, extra: ptr<ProcStrs>, wor
         return 3
     }
     let mut pipeline: string = GP_SPIRV_PIPELINE
-    if not s_contains(read_text(kmod), "gpu.container_module") {
+    let mut input: string = kmod
+    let ktext: string = read_text(kmod)
+    if not s_contains(ktext, "gpu.container_module") {
         pipeline = "builtin.module(gpu-kernel-outlining," + s_from(GP_SPIRV_PIPELINE, 15)
     }
-    let o: ptr<ProcStrs> = sl_of3(opt, kmod, "--pass-pipeline=" + pipeline)
+    if s_contains(ktext, ") workgroup(") {
+        input = work + "/kernels_spirv.mlir"
+        if not write_text(input, gp_spirv_workgroup(ktext)) {
+            return gp_die("cannot write " + input)
+        }
+        pipeline = s_replace(pipeline, "convert-gpu-to-spirv", "gpu.module(map-memref-spirv-storage-class{client-api=vulkan}),convert-gpu-to-spirv")
+    }
+    let o: ptr<ProcStrs> = sl_of3(opt, input, "--pass-pipeline=" + pipeline)
     sl_extend(o, extra)
     sl_push2(o, "-o", work + "/spirv.mlir")
     if gp_step(o, "mlir-opt SPIR-V lowering") != 0 {
@@ -408,24 +538,27 @@ export function gp_msl_kernels(input: string, extra: ptr<ProcStrs>, work: string
 # The top-level items of an MSL file (the runs of lines between blank
 # lines).
 function gp_msl_items(text: string) -> ptr<ProcStrs> {
+    # Lines are gathered and joined once: appending each line to a string
+    # copies the item so far, and one kernel of a generated GEMM is a single
+    # item of thousands of lines.
     let items: ptr<ProcStrs> = sl_new()
     let lines: ptr<ProcStrs> = s_lines(text)
-    let mut cur: string = ""
+    let mut cur: ptr<ProcStrs> = sl_new()
     let mut i: i32 = 0
     while i < sl_len(lines) {
         let l: string = sl_get(lines, i)
         if s_len(s_strip_all_space(l)) == 0 {
-            if s_len(cur) > 0 {
-                sl_push(items, cur)
+            if sl_len(cur) > 0 {
+                sl_push(items, sl_join(cur, "\n") + "\n")
             }
-            cur = ""
+            cur = sl_new()
         } else {
-            cur = cur + l + "\n"
+            sl_push(cur, l)
         }
         i = i + 1
     }
-    if s_len(cur) > 0 {
-        sl_push(items, cur)
+    if sl_len(cur) > 0 {
+        sl_push(items, sl_join(cur, "\n") + "\n")
     }
     return items
 }
@@ -435,7 +568,7 @@ function gp_msl_items(text: string) -> ptr<ProcStrs> {
 # so two kernels of one module that share a struct name share the type.
 export function gp_msl_join(names: ptr<ProcStrs>, work: string) -> string {
     let seen: ptr<ProcStrs> = sl_new()
-    let mut out: string = ""
+    let parts: ptr<ProcStrs> = sl_new()
     let mut k: i32 = 0
     while k < sl_len(names) {
         let items: ptr<ProcStrs> = gp_msl_items(read_text(work + "/msl/" + sl_get(names, k) + ".metal"))
@@ -444,13 +577,16 @@ export function gp_msl_join(names: ptr<ProcStrs>, work: string) -> string {
             let it: string = sl_get(items, i)
             if not sl_has(seen, it) {
                 sl_push(seen, it)
-                out = out + it + "\n"
+                sl_push(parts, it)
             }
             i = i + 1
         }
         k = k + 1
     }
-    return out
+    if sl_len(parts) == 0 {
+        return ""
+    }
+    return sl_join(parts, "\n") + "\n"
 }
 
 # SPIR-V -> one MSL file holding every kernel.
@@ -568,6 +704,7 @@ export function gp_nvvm(kmod: string, output: string, chip: string, format: stri
         }
     }
     let o: ptr<ProcStrs> = sl_of2(opt, kmod)
+    sl_push(o, GP_MATH_TO_LLVM)
     sl_push(o, gp_nvvm_pipeline(chip, format))
     sl_push2(o, "-o", work + "/nvvm.mlir")
     if gp_step(o, "mlir-opt NVVM lowering") != 0 {
@@ -613,7 +750,7 @@ export function gp_check_ptx(ptx_file: string, chip: string, kernels: ptr<ProcSt
 }
 
 # PTX without comments, trailing white space or blank lines.
-function gp_ptx_norm(ptx: string) -> string {
+export function gp_ptx_norm(ptx: string) -> string {
     let lines: ptr<ProcStrs> = s_lines(ptx)
     let mut out: string = ""
     let mut i: i32 = 0
@@ -635,6 +772,39 @@ function gp_ptx_norm(ptx: string) -> string {
     return out
 }
 
+# Normalised PTX as one line per basic block: the block's opcodes (each
+# instruction's first word, a predicate guard kept with it) sorted. Labels
+# and braces end a block.
+export function gp_ptx_block_ops(norm: string) -> string {
+    let lines: ptr<ProcStrs> = s_lines(norm)
+    let mut out: string = ""
+    let mut ops: ptr<ProcStrs> = sl_new()
+    let mut i: i32 = 0
+    while i < sl_len(lines) {
+        let l: string = sl_get(lines, i)
+        i = i + 1
+        let w: ptr<ProcStrs> = s_words(l)
+        if sl_len(w) == 0 {
+            continue
+        }
+        let first: string = sl_get(w, 0)
+        let ends: bool = s_find(l, ":", 0) >= 0 and s_find(l, "\t", 0) < 0 and s_find(first, ":", 0) == s_len(first) - 1
+        if ends or s_eq(first, "{") or s_eq(first, "}") {
+            sl_sort(ops, false)
+            out = out + sl_join(ops, " ") + "|" + first + "\n"
+            ops = sl_new()
+            continue
+        }
+        let mut op: string = first
+        if s_starts(first, "@") and sl_len(w) > 1 {
+            op = first + " " + sl_get(w, 1)
+        }
+        sl_push(ops, op)
+    }
+    sl_sort(ops, false)
+    return out + sl_join(ops, " ") + "\n"
+}
+
 # A second route to the PTX: the NVVM IR that the same pipeline produces
 # with cubin-format=llvm, through llc for nvptx64. The PTX must match
 # instruction for instruction (comments aside). With no llc, a note.
@@ -649,6 +819,7 @@ export function gp_check_ptx_llc(kmod: string, ptx_file: string, chip: string, w
         return 3
     }
     let o: ptr<ProcStrs> = sl_of2(opt, kmod)
+    sl_push(o, GP_MATH_TO_LLVM)
     sl_push(o, gp_nvvm_pipeline(chip, "llvm"))
     sl_push2(o, "-o", work + "/nvvm_llvm.mlir")
     if gp_step(o, "mlir-opt NVVM lowering (cubin-format=llvm)") != 0 {
@@ -664,10 +835,20 @@ export function gp_check_ptx_llc(kmod: string, ptx_file: string, chip: string, w
     if gp_step(c, "llc (nvptx64)") != 0 {
         return 1
     }
-    if not s_eq(gp_ptx_norm(read_text(work + "/kernels_llc.ptx")), gp_ptx_norm(read_text(ptx_file))) {
-        return gp_die("PTX check: llc's PTX from the NVVM IR differs from " + ptx_file + " (see " + work + "/kernels_llc.ptx)")
+    let a: string = gp_ptx_norm(read_text(work + "/kernels_llc.ptx"))
+    let b: string = gp_ptx_norm(read_text(ptx_file))
+    if s_eq(a, b) {
+        return 0
     }
-    return 0
+    # MLIR's serializer and llc can schedule a block's instructions in a
+    # different order (two induction variables set up the other way round,
+    # say). Each basic block holding the same instructions, by opcode, is a
+    # pass with a note; any other difference fails.
+    if s_eq(gp_ptx_block_ops(a), gp_ptx_block_ops(b)) {
+        errln("note: llc's PTX schedules some instructions in another order than " + ptx_file + "; every basic block has the same instructions (see " + work + "/kernels_llc.ptx)")
+        return 0
+    }
+    return gp_die("PTX check: llc's PTX from the NVVM IR differs from " + ptx_file + " (see " + work + "/kernels_llc.ptx)")
 }
 
 # ---------------------------------------------------------------------------

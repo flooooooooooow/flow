@@ -2,7 +2,7 @@
 
 > Auto-generated from `lib/stdlib/` by `./flow tool gen_stdlib_docs`. Per-function docs come from `#` comments immediately above each `export function`.
 
-**143** modules scanned.
+**144** modules scanned.
 
 ## Modules
 
@@ -1768,6 +1768,38 @@ GIF89a animated encoder, pure Flow. Writes an infinite-loop animation with a fix
 | `gif_begin_palette` | `(path: string, width: i32, height: i32, pal: ptr<u8>, ncolors: i32) -> i32` | Opens `path` and writes the header, a global colour table from `pal` (`ncolors` RGB triples, 1..256, padded with black to a power of two) and a NETSCAPE2.0 infinite-loop extension. Frames then go through gif_add_frame_indexed. Returns 0 on success. |
 | `gif_add_frame_indexed` | `(idx: ptr<u8>, width: i32, height: i32, x: i32, y: i32, fw: i32, fh: i32, delay_cs: i32, disposal: i32, transparent: i32) -> i32` | Adds one frame from `idx`: palette indices for the whole canvas, row-major. Only the fw x fh rectangle at (x, y) is stored. Delay in centiseconds; disposal is the GIF method (0..3); `transparent` is an index or -1. Returns 0 on success. |
 | `gif_end` | `() -> i32` | Writes the trailer and closes the file. Returns 0 on success. |
+
+### `gpu_cpu.flow`
+
+std.gpu_cpu: run @gpu kernels on the CPU with workgroups, barriers and workgroup memory (#1885).
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `gpu_cpu_launch` | `(body: ptr<void>, env: ptr<void>, groups_x: i32, groups_y: i32, groups_z: i32,
+                               local_x: i32, local_y: i32, local_z: i32) -> i32` | Run `body(env)` once per work-item of a groups_x x groups_y x groups_z grid of local_x x local_y x local_z workgroups. Returns 0, 1 for a bad size (above 1024 work-items a group) or a nested launch, 2 for a barrier that not every work-item of a group reached. |
+| `gpu_local_id` | `() -> i32` | - |
+| `gpu_local_id_x` | `() -> i32` | - |
+| `gpu_local_id_y` | `() -> i32` | - |
+| `gpu_local_id_z` | `() -> i32` | - |
+| `gpu_block_id` | `() -> i32` | - |
+| `gpu_block_id_x` | `() -> i32` | - |
+| `gpu_block_id_y` | `() -> i32` | - |
+| `gpu_block_id_z` | `() -> i32` | - |
+| `gpu_block_size` | `() -> i32` | - |
+| `gpu_block_size_x` | `() -> i32` | - |
+| `gpu_block_size_y` | `() -> i32` | - |
+| `gpu_block_size_z` | `() -> i32` | - |
+| `gpu_grid_size` | `() -> i32` | - |
+| `gpu_grid_size_x` | `() -> i32` | - |
+| `gpu_grid_size_y` | `() -> i32` | - |
+| `gpu_grid_size_z` | `() -> i32` | - |
+| `gpu_thread_id` | `() -> i32` | - |
+| `gpu_thread_id_x` | `() -> i32` | - |
+| `gpu_thread_id_y` | `() -> i32` | - |
+| `gpu_thread_id_z` | `() -> i32` | - |
+| `gpu_barrier` | `() -> void` | - |
 
 ### `gpu_gradients.flow`
 

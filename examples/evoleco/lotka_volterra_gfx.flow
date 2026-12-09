@@ -67,15 +67,27 @@ let mut hist_len: i32 = 0
 let mut v0_live: f64 = 0.0
 let mut v_drift_live: f64 = 0.0
 
-function preset_x0(p: i32) -> f64 {
-    if p == 1 { return 35.0 }
-    if p == 2 { return 55.0 }
+enum OrbitPreset {
+    Small,
+    Medium,
+    Large
+}
+
+function preset_x0(p: OrbitPreset) -> f64 {
+    match p.tag {
+        OrbitPreset_Small => { return 27.5 }
+        OrbitPreset_Medium => { return 35.0 }
+        OrbitPreset_Large => { return 55.0 }
+    }
     return 27.5
 }
 
-function preset_name(p: i32) -> string {
-    if p == 1 { return "MEDIUM" }
-    if p == 2 { return "LARGE" }
+function preset_name(p: OrbitPreset) -> string {
+    match p.tag {
+        OrbitPreset_Small => { return "SMALL" }
+        OrbitPreset_Medium => { return "MEDIUM" }
+        OrbitPreset_Large => { return "LARGE" }
+    }
     return "SMALL"
 }
 
@@ -134,7 +146,7 @@ function measure_drift(x0: f64, cycles: i32) -> f64 {
     return drift
 }
 
-function draw_hud(g: Gfx, preset: i32, drift: f64, x: f64, y: f64,
+function draw_hud(g: Gfx, preset: OrbitPreset, drift: f64, x: f64, y: f64,
                   paused: bool) -> void {
     let t1: i32 = gfx_draw_text(g, 8, 8, "LOTKA VOLTERRA  FIRST INTEGRAL", 2, 238, 234, 246)
     let t2: i32 = gfx_draw_text(g, 8, 28, "MODE", 1, 150, 146, 168)
@@ -251,7 +263,7 @@ function main() -> i32 {
     println("          eight periods at three amplitudes")
     println("")
 
-    let mut preset: i32 = 0
+    let mut preset: OrbitPreset = OrbitPreset { tag: OrbitPreset_Small }
     fill_orbit(preset_x0(preset))
 
     let gfx: Gfx = gfx_open(WIN_W, WIN_H, "Lotka-Volterra - Flow evoleco")
@@ -264,12 +276,22 @@ function main() -> i32 {
     while frame < MAX_FRAMES {
         if !gfx_frame_pump(gfx) { break }
 
-        let mut want: i32 = -1
-        if gfx_key_down(gfx, KEY_1) { want = 0 }
-        if gfx_key_down(gfx, KEY_2) { want = 1 }
-        if gfx_key_down(gfx, KEY_3) { want = 2 }
-        if want >= 0 and want != preset {
-            preset = want
+        let mut requested: OrbitPreset = preset
+        let mut has_request: bool = false
+        if gfx_key_down(gfx, KEY_1) {
+            requested = OrbitPreset { tag: OrbitPreset_Small }
+            has_request = true
+        }
+        if gfx_key_down(gfx, KEY_2) {
+            requested = OrbitPreset { tag: OrbitPreset_Medium }
+            has_request = true
+        }
+        if gfx_key_down(gfx, KEY_3) {
+            requested = OrbitPreset { tag: OrbitPreset_Large }
+            has_request = true
+        }
+        if has_request and requested.tag != preset.tag {
+            preset = requested
             fill_orbit(preset_x0(preset))
             cursor = 0
         }

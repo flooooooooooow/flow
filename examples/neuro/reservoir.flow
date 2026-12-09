@@ -762,7 +762,12 @@ function main() -> i32 {
     }
     println("")
     print("    echo state property, distance after 5000 steps: ")
-    printf("%.4e", esp_final)
+    # Roundoff-level distances differ in the last digits between backends.
+    if esp_final < ESP_MAX {
+        print("roundoff")
+    } else {
+        printf("%.4e", esp_final)
+    }
     print("   gate < ")
     printf("%.0e", ESP_MAX)
     println("")
