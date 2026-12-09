@@ -423,24 +423,27 @@ export function gp_msl_kernels(input: string, extra: ptr<ProcStrs>, work: string
 # The top-level items of an MSL file (the runs of lines between blank
 # lines).
 function gp_msl_items(text: string) -> ptr<ProcStrs> {
+    # Lines are gathered and joined once: appending each line to a string
+    # copies the item so far, and one kernel of a generated GEMM is a single
+    # item of thousands of lines.
     let items: ptr<ProcStrs> = sl_new()
     let lines: ptr<ProcStrs> = s_lines(text)
-    let mut cur: string = ""
+    let mut cur: ptr<ProcStrs> = sl_new()
     let mut i: i32 = 0
     while i < sl_len(lines) {
         let l: string = sl_get(lines, i)
         if s_len(s_strip_all_space(l)) == 0 {
-            if s_len(cur) > 0 {
-                sl_push(items, cur)
+            if sl_len(cur) > 0 {
+                sl_push(items, sl_join(cur, "\n") + "\n")
             }
-            cur = ""
+            cur = sl_new()
         } else {
-            cur = cur + l + "\n"
+            sl_push(cur, l)
         }
         i = i + 1
     }
-    if s_len(cur) > 0 {
-        sl_push(items, cur)
+    if sl_len(cur) > 0 {
+        sl_push(items, sl_join(cur, "\n") + "\n")
     }
     return items
 }
@@ -450,7 +453,7 @@ function gp_msl_items(text: string) -> ptr<ProcStrs> {
 # so two kernels of one module that share a struct name share the type.
 export function gp_msl_join(names: ptr<ProcStrs>, work: string) -> string {
     let seen: ptr<ProcStrs> = sl_new()
-    let mut out: string = ""
+    let parts: ptr<ProcStrs> = sl_new()
     let mut k: i32 = 0
     while k < sl_len(names) {
         let items: ptr<ProcStrs> = gp_msl_items(read_text(work + "/msl/" + sl_get(names, k) + ".metal"))
@@ -459,13 +462,16 @@ export function gp_msl_join(names: ptr<ProcStrs>, work: string) -> string {
             let it: string = sl_get(items, i)
             if not sl_has(seen, it) {
                 sl_push(seen, it)
-                out = out + it + "\n"
+                sl_push(parts, it)
             }
             i = i + 1
         }
         k = k + 1
     }
-    return out
+    if sl_len(parts) == 0 {
+        return ""
+    }
+    return sl_join(parts, "\n") + "\n"
 }
 
 # SPIR-V -> one MSL file holding every kernel.
