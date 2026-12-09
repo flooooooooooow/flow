@@ -1,0 +1,7 @@
+# expect: @shared array that is not `let mut`
+import std.gpu_cpu
+@gpu
+function k(x: ptr<f32>, n: i32) {
+    @shared let a: [f32; 64]
+    x[gpu_thread_id()] = 1.0
+}

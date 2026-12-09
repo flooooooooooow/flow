@@ -523,6 +523,10 @@ function is_void_ident(g: ptr<Gen>, v: i32) -> bool {
 function stmt(g: ptr<Gen>, s: i32, tb: ptr<TBuf>) {
     let k: i32 = kind_of(g, s)
     if k == AST_LET {
+        if flowc_ast_let_is_shared(g.m.arena.nodes[s]) == 1 {
+            unsupported(g, "@shared workgroup memory needs `flow gpu-lower`")
+            return
+        }
         let name: string = name_text(g, s)
         let t: ptr<PType> = type_of(g, node_a(g, s))
         let init: i32 = node_b(g, s)
@@ -745,7 +749,24 @@ function fn_body(g: ptr<Gen>, f: i32) -> i32 {
     return node_c(g, f)
 }
 
+# @workgroup_size and @shared (#1885) are lowered by `flow gpu-lower`
+# through the gpu dialect. This emitter keeps the fixed 64 x 1 x 1 group
+# and has no workgroup memory, so it refuses both by name.
+function refuse_workgroup_attrs(g: ptr<Gen>, f: i32) {
+    let mut i: i32 = 0
+    while i < g.m.arena.len {
+        if g.m.arena.nodes[i].kind == AST_ATTR and g.m.arena.nodes[i].b == f {
+            let an: string = t_span(g.m.src, g.m.arena.nodes[i].name_start, g.m.arena.nodes[i].name_end)
+            if t_eq(an, "workgroup_size") {
+                unsupported(g, "@workgroup_size needs `flow gpu-lower`; `flow gpu` launches 64 x 1 x 1 groups")
+            }
+        }
+        i = i + 1
+    }
+}
+
 function metal_kernel(g: ptr<Gen>, f: i32, name: string) -> string {
+    refuse_workgroup_attrs(g, f)
     let mut tb: TBuf = tb_new()
     tb_puts(&tb, "#include <metal_stdlib>\nusing namespace metal;\n\n")
     tb_puts(&tb, "kernel void ")
@@ -900,6 +921,7 @@ function host_code(g: ptr<Gen>, f: i32, name: string, shader_path: string) -> st
 }
 
 function wgsl_kernel(g: ptr<Gen>, f: i32, name: string) -> string {
+    refuse_workgroup_attrs(g, f)
     # Buffers first, for the write analysis.
     let mut p: i32 = fn_params(g, f)
     while p != AST_NONE {

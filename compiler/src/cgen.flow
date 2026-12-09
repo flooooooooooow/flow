@@ -7,7 +7,7 @@ import .token {
     TOK_AMPAMP, TOK_BARBAR, TOK_TILDE, TOK_BAR, TOK_CARET, TOK_SHL, TOK_SHR, TOK_IN
 }
 import .ast {
-    AstArena, AST_NONE,
+    AstArena, AST_NONE, flowc_ast_let_is_shared,
     AST_PROGRAM, AST_FN, AST_PARAM, AST_BLOCK, AST_LET, AST_RETURN,
     AST_IF, AST_BINOP, AST_CALL, AST_IDENT, AST_INT, AST_BOOL, AST_STRING,
     AST_STRUCT, AST_FIELD_ACCESS, AST_STRUCT_LIT, AST_TYPE, AST_INDEX,
@@ -12743,6 +12743,18 @@ function flowc_cgen_emit_stmt(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id
                 flowc_cgen_emit_note_stack_ident(w, src, arena.nodes[id].name_start, arena.nodes[id].name_end)
                 return
             }
+        }
+        if arr_n > 0 and flowc_ast_let_is_shared(arena.nodes[id]) == 1 {
+            # @shared (#1885): one array per GPU workgroup. std/gpu_cpu runs
+            # one workgroup at a time on one OS thread, so static storage is
+            # the workgroup's: each of its work-items reaches the same array.
+            flowc_cgen_puts(w, "static ")
+            flowc_cgen_emit_type(w, arena, src, flowc_cgen_array_base(arena, src, ty))
+            flowc_cgen_putc(w, 32)
+            flowc_cgen_put_ident(w, src, arena.nodes[id].name_start, arena.nodes[id].name_end)
+            flowc_cgen_emit_array_dims(w, arena, src, ty)
+            flowc_cgen_puts(w, ";\n")
+            return
         }
         if arr_n > 0 {
             flowc_cgen_emit_type(w, arena, src, flowc_cgen_array_base(arena, src, ty))

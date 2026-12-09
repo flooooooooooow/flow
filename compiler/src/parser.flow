@@ -18,7 +18,7 @@ import .token {
 }
 import .lexer { flowc_lexer_new, flowc_lexer_next, flowc_token_is_kw }
 import .ast {
-    AstArena, AstNode, AST_NONE,
+    AstArena, AstNode, AST_NONE, AST_AUX_SHARED,
     AST_PROGRAM, AST_FN, AST_PARAM, AST_BLOCK, AST_LET, AST_RETURN,
     AST_IF, AST_WHILE, AST_FOR, AST_STRUCT, AST_FIELD, AST_EXTERN,
     AST_IMPORT, AST_EXPORT, AST_FIELD_ACCESS, AST_INDEX, AST_STRUCT_LIT,
@@ -2159,12 +2159,18 @@ function flowc_parse_if_chain(p: ptr<Parser>, start: i32) -> i32 {
 # `while` is kept as the loop node's ival (#940); the rest are skipped.
 function flowc_parse_stmt(p: ptr<Parser>) -> i32 {
     let mut max_iter: i32 = 0
+    let mut shared: i32 = 0
+    let mut shared_tok: Token = p[0].cur
     while flowc_parser_check(p[0], TOK_AT) == 1 {
         flowc_parser_advance(p)
         let mut is_bound: i32 = 0
         if flowc_parser_check(p[0], TOK_IDENT) == 1 {
             if flowc_parser_span_is(p[0], p[0].cur.start, p[0].cur.end, "max_iterations") == 1 {
                 is_bound = 1
+            }
+            if flowc_parser_span_is(p[0], p[0].cur.start, p[0].cur.end, "shared") == 1 {
+                shared = 1
+                shared_tok = p[0].cur
             }
             flowc_parser_advance(p)
         }
@@ -2184,6 +2190,18 @@ function flowc_parse_stmt(p: ptr<Parser>) -> i32 {
         }
     }
     let st: i32 = flowc_parse_stmt_inner(p)
+    # @shared marks workgroup memory and binds only to a `let` (#1885).
+    if shared == 1 and st != AST_NONE {
+        if p[0].arena.nodes[st].kind != AST_LET {
+            # The error names the attribute: `unexpected identifier 'shared'`.
+            if p[0].err == 0 {
+                p[0].err_tok = shared_tok
+                p[0].err = 1
+            }
+            return AST_NONE
+        }
+        p[0].arena.nodes[st].aux_id = AST_AUX_SHARED
+    }
     if st != AST_NONE and max_iter > 0 {
         if p[0].arena.nodes[st].kind == AST_WHILE {
             p[0].arena.nodes[st].ival = max_iter
