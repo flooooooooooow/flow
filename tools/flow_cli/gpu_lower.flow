@@ -251,7 +251,7 @@ function gl_mlx_kernel(name: string, kline: string, work: string) -> string {
     # reference.
     let mut body: string = s_from(msl, pe)
     let blines: ptr<ProcStrs> = s_lines(body)
-    let mut kept: string = ""
+    let kept_l: ptr<ProcStrs> = sl_new()
     let mut b: i32 = 0
     while b < sl_len(blines) {
         let ln: string = sl_get(blines, b)
@@ -268,11 +268,14 @@ function gl_mlx_kernel(name: string, kline: string, work: string) -> string {
             sig = sig + "threadgroup " + wty + "& " + wname
             plist = plist + "('w', '" + wty + "', '" + wname + "'), "
         } else {
-            kept = kept + ln + "\n"
+            sl_push(kept_l, ln)
         }
         b = b + 1
     }
-    body = kept
+    body = sl_join(kept_l, "\n")
+    if sl_len(kept_l) > 0 {
+        body = body + "\n"
+    }
     let mut header: string = s_slice(msl, 0, ks) + "static inline void " + name + "_flow(" + sig + body
     header = s_replace(header, "#include <metal_stdlib>\n", "")
     header = s_replace(header, "#include <simd/simd.h>\n", "")
