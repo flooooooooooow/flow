@@ -8,6 +8,13 @@ import "tests/scripts/harness.flow"
 let mut checked_total: i32 = 0
 let mut deterministic_total: i32 = 0
 
+# tests/scripts/run.flow sets FLOW_SHARDS and FLOW_SHARD so that each CI shard
+# runs its own slice of the examples. Every shard still counts and audits all
+# 81 entrypoints. Without the variables one process runs the whole corpus.
+let mut example_index: i32 = 0
+let mut bio_shards: i32 = 1
+let mut bio_shard: i32 = 0
+
 function audit_row_count(audit: string) -> i32 {
     let rows: ptr<ProcStrs> = s_lines(audit)
     let mut count: i32 = 0
@@ -52,6 +59,11 @@ function check_group(dir: string, expected: i32, audit: string) -> bool {
         if not s_contains(audit, "| `" + name + ".flow` |") {
             outln(path + ": missing from biological simulation audit")
             return false
+        }
+        let mine: bool = example_index % bio_shards == bio_shard
+        example_index = example_index + 1
+        if not mine {
+            continue
         }
         let source: string = read_text(path)
         if s_eq(name, "pratibha2") {
@@ -116,6 +128,12 @@ function check_group(dir: string, expected: i32, audit: string) -> bool {
 
 function check_corpus() -> i32 {
     let audit: string = read_text("docs/project/biological-simulation-audit.md")
+    bio_shards = s_atoi(env("FLOW_SHARDS"), 1)
+    bio_shard = s_atoi(env("FLOW_SHARD"), 0)
+    if bio_shards < 1 or bio_shard < 0 or bio_shard >= bio_shards {
+        outln("FLOW_SHARD needs 0 <= FLOW_SHARD < FLOW_SHARDS")
+        return T_FAIL
+    }
     if not check_group("examples/evoleco", 25, audit) {
         return T_FAIL
     }
@@ -132,6 +150,10 @@ function check_corpus() -> i32 {
     if audit_row_count(audit) != checked_total {
         outln("biological audit rows differ from entrypoints: " + s_itoa(audit_row_count(audit)) + " vs " + s_itoa(checked_total))
         return T_FAIL
+    }
+    if bio_shards > 1 {
+        outln("audited 81 entrypoints, ran slice " + s_itoa(bio_shard) + " of " + s_itoa(bio_shards) + " with " + s_itoa(deterministic_total) + " seeded repeat checks")
+        return T_PASS
     }
     if deterministic_total == 0 {
         outln("no seeded models received a repeat-frame check")
