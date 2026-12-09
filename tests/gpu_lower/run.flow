@@ -41,6 +41,20 @@ function report(status: string, target: string, prog: string, detail: string) {
     }
 }
 
+# The last `n` lines of a failed run's stderr, indented under its FAIL
+# line: the error itself, which the one-line detail does not hold.
+function show_tail(text: string, n: i32) {
+    let lines: ptr<ProcStrs> = s_lines(text)
+    let mut i: i32 = sl_len(lines) - n
+    if i < 0 {
+        i = 0
+    }
+    while i < sl_len(lines) {
+        outln("    " + sl_get(lines, i))
+        i = i + 1
+    }
+}
+
 # ./flow gpu-lower ARGS with captured output.
 function gpu_lower(root: string, args: ptr<ProcStrs>, mutate: bool) -> ptr<ProcResult> {
     let argv: ptr<ProcStrs> = sl_of2(root + "/flow", "gpu-lower")
@@ -175,6 +189,7 @@ function main() -> i32 {
                 }
             } else {
                 report("FAIL", target, prog, buffer_lines(r.stdout) + " " + tr_last_line(why))
+                show_tail(why, 30)
             }
         }
     }
