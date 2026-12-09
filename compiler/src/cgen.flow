@@ -3693,7 +3693,14 @@ function flowc_cgen_write_lit_type(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8
         if arena.nodes[init].b != AST_NONE and flowc_cgen_write_generic_ret(w, arena, src, init) == 1 {
             return 1
         }
-        return flowc_cgen_write_sig_type(w, arena, src, init)
+        if flowc_cgen_write_sig_type(w, arena, src, init) == 1 {
+            return 1
+        }
+        if flowc_cgen_is_float_math_call(arena, src, init) == 1 {
+            flowc_cgen_puts(w, "double")
+            return 1
+        }
+        return 0
     }
     return 0
 }
@@ -4170,6 +4177,36 @@ function flowc_cgen_lit_fits(arena: AstArena, src: ptr<u8>, ty: i32, lit: i32) -
 # beside a float literal stays unknown. Comparisons, logic and string `+`
 # stay unknown here. Only scalar, struct and ptr<...> types are returned,
 # so arrays, spans and function values keep their own paths.
+# 1 for a C library floating-point math function that this module does not
+# declare: its value has the type of its first argument, f32 through the
+# f-suffixed variant the call emits, anything else as double.
+function flowc_cgen_is_float_math_call(arena: AstArena, src: ptr<u8>, id: i32) -> i32 {
+    if arena.nodes[id].kind != AST_CALL or arena.nodes[id].start != arena.nodes[id].name_start {
+        return 0
+    }
+    let ns: i32 = arena.nodes[id].name_start
+    let ne: i32 = arena.nodes[id].name_end
+    if flowc_cgen_find_fn(arena, src, ns, ne) != AST_NONE or flowc_cgen_is_libc_fn(arena, src, id) == 0 {
+        return 0
+    }
+    let names: string = "|sqrt|sin|cos|tan|asin|acos|atan|atan2|exp|exp2|log|log2|log10|sinh|cosh|tanh|cbrt|floor|ceil|round|trunc|fabs|fmod|fmin|fmax|pow|hypot|"
+    let nl: i32 = strlen(names) as i32
+    let mut i: i32 = 0
+    while i < nl {
+        if names[i] == 124 {
+            let mut j: i32 = 0
+            while ns + j < ne and i + 1 + j < nl and names[i + 1 + j] == src[ns + j] {
+                j = j + 1
+            }
+            if ns + j == ne and i + 1 + j < nl and names[i + 1 + j] == 124 {
+                return 1
+            }
+        }
+        i = i + 1
+    }
+    return 0
+}
+
 function flowc_cgen_infer_value_type(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32, depth: i32) -> i32 {
     if id == AST_NONE or depth > 32 {
         return AST_NONE
@@ -4188,6 +4225,12 @@ function flowc_cgen_infer_value_type(w: ptr<CgenBuf>, arena: AstArena, src: ptr<
         }
     } elif kind == AST_FIELD_ACCESS or kind == AST_INDEX or kind == AST_CAST or kind == AST_CALL {
         ty = flowc_cgen_expr_type_node(w, arena, src, id)
+        if ty == AST_NONE and kind == AST_CALL and flowc_cgen_is_float_math_call(arena, src, id) == 1 {
+            let at: i32 = flowc_cgen_infer_value_type(w, arena, src, arena.nodes[id].a, depth + 1)
+            if at != AST_NONE and flowc_cgen_ty_is_float_name(arena, src, at) == 1 {
+                ty = at
+            }
+        }
     } elif kind == AST_UNARY {
         let op: i32 = arena.nodes[id].ival
         if op == TOK_MINUS or op == TOK_TILDE {
@@ -9594,7 +9637,10 @@ function flowc_cgen_emit_expr_inner(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
                         first_arg = arena.nodes[first_arg].a
                     }
                     if first_arg != AST_NONE {
-                        let arg_ty: i32 = flowc_cgen_expr_type_node(w, arena, src, first_arg)
+                        let mut arg_ty: i32 = flowc_cgen_expr_type_node(w, arena, src, first_arg)
+                        if arg_ty == AST_NONE {
+                            arg_ty = flowc_cgen_infer_value_type(w, arena, src, first_arg, 0)
+                        }
                         if arg_ty != AST_NONE {
                             if flowc_cgen_span_is(src, arena.nodes[arg_ty].name_start, arena.nodes[arg_ty].name_end, "f32") == 1 {
                                 is_f32_math = 1
