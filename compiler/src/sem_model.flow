@@ -2237,11 +2237,12 @@ function sem_known_attributes() -> ptr<SemStrVec> {
     sem_sv_push(v, "target")
     sem_sv_push(v, "test")
     sem_sv_push(v, "unsafe")
+    sem_sv_push(v, "workgroup_size")
     return v
 }
 
 function sem_takes_args(n: string) -> bool {
-    return sem_s_eq(n, "only") or sem_s_eq(n, "guard") or sem_s_eq(n, "target") or sem_s_eq(n, "lifetime") or sem_s_eq(n, "python")
+    return sem_s_eq(n, "only") or sem_s_eq(n, "guard") or sem_s_eq(n, "target") or sem_s_eq(n, "lifetime") or sem_s_eq(n, "python") or sem_s_eq(n, "workgroup_size")
 }
 
 function sem_target_item_ok(item: string) -> bool {

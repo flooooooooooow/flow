@@ -1,0 +1,57 @@
+# A kernel's a * b + c reaches the PTX fused, as the host build fuses it.
+#
+# kernels/complex_muladd.flow has three contractible sums: re + fma(xr, pr,
+# -(xi * pi)), im + fma(xr, pi, xi * pr) and fma(coef, re, d). Before
+# mlg_gpu_muladd the @gpu emitter rounded every product, so the PTX had
+# mul.rn and sub.rn where the CPU build and Metal have one fused operation,
+# and the same program computed a different function under NVVM (2847 of
+# 5766 floats differ, by up to 1152 ulp). The PTX must hold exactly three
+# fma.rn.f32 and no libdevice call, since nothing links libdevice.
+#
+# Needs mlir-opt with the NVVM target; status 3 (SKIP) without it.
+# Usage: ./flow tool tests/gpu_lower/fma_contract.flow
+# Status 0 when the PTX is fused, 1 when it is not.
+
+import "tools/flow_cli/sys.flow"
+import "scripts/tools/lib/testrun.flow"
+import std.process { ProcCmd, ProcResult, ProcStrs }
+
+function count(hay: string, needle: string) -> i32 {
+    let mut n: i32 = 0
+    let mut at: i32 = s_find(hay, needle, 0)
+    while at >= 0 {
+        n = n + 1
+        at = s_find(hay, needle, at + s_len(needle))
+    }
+    return n
+}
+
+function main() -> i32 {
+    let root: string = tr_enter_root()
+    let out: string = root + "/build/gpu-lower/fma_contract.ptx"
+    let argv: ptr<ProcStrs> = sl_of2(root + "/flow", "gpu-lower")
+    sl_extend(argv, s_words("tests/gpu_lower/kernels/complex_muladd.flow --target ptx -o " + out))
+    let c: ptr<ProcCmd> = cmd(argv)
+    cmd_no_stdin(c)
+    cmd_capture_out(c)
+    cmd_capture_err(c)
+    let r: ptr<ProcResult> = run_result(c)
+    if r.exit_code == 3 {
+        outln("SKIP fma_contract: mlir-opt with the NVVM target is missing")
+        return 0
+    }
+    if r.exit_code != 0 {
+        outln("FAIL fma_contract: gpu-lower --target ptx exited " + s_itoa(r.exit_code))
+        errln(r.stderr)
+        return 1
+    }
+    let ptx: string = read_text(out)
+    let fma: i32 = count(ptx, "fma.rn.f32")
+    let libdevice: i32 = count(ptx, "__nv_")
+    if fma != 3 or libdevice != 0 {
+        outln("FAIL fma_contract: " + s_itoa(fma) + " fma.rn.f32 (want 3), " + s_itoa(libdevice) + " libdevice calls (want 0)")
+        return 1
+    }
+    outln("PASS fma_contract: 3 fma.rn.f32, no libdevice calls")
+    return 0
+}

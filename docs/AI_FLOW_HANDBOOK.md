@@ -1836,7 +1836,7 @@ The list covers the keyword families in the specification.
 |---|---|---|
 | Build mode | `@only(...)`, `@guard(...)`, `@compile`, `@jit`, `@hot`, `@interp`, `@mlir`, `@c` | Include a function only in selected compiler modes. |
 | Native codegen | `@inline`, `@noinline`, `@always_inline`, `@target(...)` | Guide the C compiler; target validity is finally decided by the native compiler. |
-| GPU | `@gpu`, supported `@workgroup_size(...)`, shader `@binding` and `@builtin` forms | Select device/shader behavior on the relevant GPU path. |
+| GPU | `@gpu`, `@workgroup_size(X[, Y[, Z]])`, `@shared let mut a: [T; N]`, shader `@binding` and `@builtin` forms | Select device/shader behavior on the relevant GPU path. `@workgroup_size` and `@shared` are lowered by `flow gpu-lower`; `gpu_barrier()` must sit outside control flow that differs between a group's threads (#1885). |
 | Real-time | `@rt_safe` | Reject direct or transitive calls to the currently forbidden allocation set. |
 | Safety boundary | `@safe`, `@unsafe` | Mark certified versus escaped operations; safety-profile extern use requires explicit care. |
 | Stable ABI | `@flow_api` | Preserve a plain exported C name. |

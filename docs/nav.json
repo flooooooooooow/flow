@@ -1001,8 +1001,16 @@
           "path": "project/agentic-loop.md"
         },
         {
+          "label": "Queue Keeper",
+          "path": "project/queue-keeper.md"
+        },
+        {
           "label": "Agent Trust Boundaries",
           "path": "project/agent-trust-boundaries.md"
+        },
+        {
+          "label": "Standing Decisions",
+          "path": "project/standing-decisions.md"
         },
         {
           "label": "AI Safety Architecture",

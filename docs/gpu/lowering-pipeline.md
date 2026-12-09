@@ -41,13 +41,109 @@ usage. 3 when a tool, or the hardware for `--run`, is missing.
 `flow flow-to-mlir --gpu` writes the host program with one `gpu.module
 @flow_kernels` that holds a `gpu.func ... kernel` per `@gpu` function. The
 pipeline first moves that gpu.module into a module of its own with
-`gpu.container_module`, and replaces `gpu.block_dim` with the workgroup
-size the emitter gives every kernel, 64 x 1 x 1 (its
-`spirv.entry_point_abi`). The SPIR-V lowering would fold `gpu.block_dim`
-to that size anyway. The AMDGPU lowering otherwise calls
-`__ockl_get_local_size` from the ROCm device library.
+`gpu.container_module`, and replaces `gpu.block_dim` in each kernel with
+that kernel's workgroup size, the `workgroup_size` of its
+`spirv.entry_point_abi`: 64 x 1 x 1, or what `@workgroup_size` gives. The
+SPIR-V lowering would fold `gpu.block_dim` to that size anyway. The AMDGPU
+lowering otherwise calls `__ockl_get_local_size` from the ROCm device
+library.
 
-A launch is a count of workgroups of 64 x 1 x 1 threads in x, y and z.
+A launch is a count of workgroups in x, y and z. `--run` writes each
+kernel's workgroup size to `local.txt` (`NAME X Y Z`) beside `launch.txt`,
+and the Metal and MLX runners launch threadgroups of that size. Vulkan
+takes it from the SPIR-V.
+
+## Workgroups and workgroup memory
+
+Issue #1885 adds two attributes.
+
+```flow
+import std.gpu_cpu
+
+@gpu
+@workgroup_size(64)
+function group_sums(x: ptr<f32>, sums: ptr<f32>, n: i32) {
+    @shared let mut part: [f32; 64]
+    let l = gpu_local_id_x()
+    let g = gpu_thread_id()
+    let mut v: f32 = 0.0
+    if g < n {
+        v = x[g]
+    }
+    part[l] = v
+    gpu_barrier()
+    if l < 32 { part[l] = part[l] + part[l + 32] }
+    gpu_barrier()
+    if l < 16 { part[l] = part[l] + part[l + 16] }
+    gpu_barrier()
+    if l < 8 { part[l] = part[l] + part[l + 8] }
+    gpu_barrier()
+    if l < 4 { part[l] = part[l] + part[l + 4] }
+    gpu_barrier()
+    if l < 2 { part[l] = part[l] + part[l + 2] }
+    gpu_barrier()
+    if l == 0 {
+        sums[gpu_block_id_x()] = part[0] + part[1]
+    }
+}
+```
+
+The full test, with its CPU launch, is `tests/gpu_lower/kernels/shared_reduce.flow`.
+
+`@workgroup_size(X[, Y[, Z]])` sets the kernel's workgroup size. Missing
+dimensions are 1, and X * Y * Z must be at most 1024. Without it a kernel
+keeps 64 x 1 x 1. The emitter writes the size into
+`spirv.entry_point_abi` and, when the attribute is given, into
+`known_block_size`, which NVVM and ROCDL read.
+
+`@shared let mut NAME: [T; N]` at the top level of a kernel is one array
+for each workgroup, which every thread of the group reads and writes. T is
+f32, f64 or i32. It takes no initializer, its contents start unspecified,
+and a kernel's @shared arrays together hold at most 16384 bytes, the
+minimum WebGPU guarantees. The emitter makes each one a workgroup
+attribution of the `gpu.func`:
+
+```text
+gpu.func @group_sums(...) workgroup(%3: memref<64xf32, #gpu.address_space<workgroup>>) kernel
+```
+
+NVVM lowers that to a `.shared` global and ROCDL to LDS. The SPIR-V
+lowering does not handle attributions, so for SPIR-V the pipeline moves
+each into a `memref.alloc() : memref<64xf32, 3>` at the top of its kernel
+and runs `map-memref-spirv-storage-class{client-api=vulkan}` first, which
+gives a `spirv.GlobalVariable` in Workgroup storage. MSL and MLX come from
+that SPIR-V through SPIRV-Cross and get `threadgroup` arrays.
+
+`gpu_barrier()` must be reached by every thread of a workgroup or by none.
+The emitter refuses one inside an `if` or `for` whose condition or bounds
+can differ between those threads. A condition is uniform when it is built
+from literals, constants, scalar kernel parameters, `gpu_block_id*`,
+`gpu_block_size*`, `gpu_grid_size*`, and immutable locals or loop
+variables built from those. Thread ids and loads are not. WGSL makes the
+same rule part of the language; CUDA and Metal leave it undefined.
+
+### On the CPU
+
+The CPU build of a kernel with barriers imports `std.gpu_cpu` and launches
+it with `gpu_cpu_launch(body, env, gx, gy, gz, lx, ly, lz)`. That runs
+workgroups one after another. The threads of one group are fibers on the
+calling thread: each runs until `gpu_barrier()` or its end, in a fixed
+order, and the next phase starts when every thread has reached the
+barrier. Inside a launch the `gpu_*` builtins return the current thread's
+ids. A `@shared` array is static storage on both CPU backends, so all the
+threads of the running group share it.
+
+The order is fixed, so a kernel without races gives the same bits every
+run. `FLOW_GPU_CPU_ORDER=reverse` runs each phase's threads last to first,
+which changes the result of a kernel that reads workgroup memory another
+thread writes without a barrier in between. A launch stops with status 2
+when some threads of a group wait at a barrier that others finish without
+reaching.
+
+KernelAbstractions.jl and pocl split a kernel into loops at each barrier
+instead. That needs the compiler to carry every value live across a
+barrier through per-thread storage; fibers keep each thread's stack as it
+is, at the cost of one context switch per thread per barrier.
 
 ## Passes per target
 
@@ -59,6 +155,7 @@ All MLIR passes run in `mlir-opt` from LLVM 22.
 builtin.module(
   gpu.module(scf-for-to-while),
   spirv-attach-target{ver=v1.0 caps=Shader exts=SPV_KHR_storage_buffer_storage_class},
+  convert-math-to-spirv,
   convert-gpu-to-spirv,
   spirv.module(spirv-lower-abi-attrs, spirv-update-vce))
 ```
@@ -115,8 +212,14 @@ build/mlx-venv/bin/pip install mlx numpy
 ### PTX and cubin
 
 ```text
+--convert-math-to-llvm
 --gpu-lower-to-nvvm-pipeline=cubin-chip=sm_80 cubin-features=+ptx70 cubin-format=isa
 ```
+
+`--convert-math-to-llvm` runs first so a kernel's `math.fma` becomes
+`llvm.intr.fma` and then `fma.rn.f32`. Inside the pipeline,
+`convert-gpu-to-nvvm` would turn it into a call to libdevice's
+`__nv_fmaf`, and nothing here links libdevice.
 
 `mlir-opt --dump-pass-pipeline` expands it to:
 
@@ -142,8 +245,13 @@ The PTX is checked twice. Each kernel must be a `.visible .entry` with the
 parameters of the MLIR memref calling convention: five per 1-D memref
 (allocated and aligned pointer, offset, size, stride) and one per scalar.
 The same pipeline with `cubin-format=llvm` gives the NVVM IR, which `llc
--mtriple=nvptx64-nvidia-cuda` turns into a second PTX; the two must match
-instruction for instruction. LLVM has no PTX assembler, so nothing here
+-mtriple=nvptx64-nvidia-cuda` turns into a second PTX. The two normally
+match instruction for instruction. `llc` can schedule a block's
+instructions in another order than the MLIR serializer: in
+`complex_muladd.flow` it sets up two induction variables the other way
+round. A difference of that kind passes with a note, when every basic block
+holds the same instructions by opcode. Any other difference fails.
+`tests/gpu_lower/ptx_block_ops.flow` tests the comparison. LLVM has no PTX assembler, so nothing here
 assembles the PTX.
 
 `--target cubin` uses `cubin-format=bin`, which runs `ptxas`. Without
@@ -153,6 +261,7 @@ assembles the PTX.
 
 ```text
 builtin.module(
+  gpu.module(convert-math-to-llvm),
   rocdl-attach-target{chip=gfx90a},
   convert-scf-to-cf,
   gpu.module(convert-gpu-to-rocdl{chipset=gfx90a}),
@@ -197,7 +306,13 @@ The CPU build is `clang -O2 -ffp-model=strict -ffp-contract=on`, or
 whether bit for bit is possible:
 
 - The Metal compiler fuses `a * b + c` into one fused multiply-add.
-  `-ffp-contract=on` makes clang do the same within an expression. With
+  `-ffp-contract=on` makes clang do the same within an expression. The
+  kernel itself carries the same contraction: `mlg_gpu_muladd` emits
+  `a * b + c`, `a * b - c` and `c - a * b` as `math.fma`, the left
+  product first, as `mlg_try_fma` does for the host. Every target then
+  fuses the same operations. Before it, the PTX rounded each product, and
+  `complex_muladd.flow` differed from the CPU build in 2847 of 5766 floats,
+  by up to 1152 ulp. `tests/gpu_lower/fma_contract.flow` checks the PTX. With
   `-ffp-contract=off`, saxpy differed in 198 of 1000 elements, by up to
   122 ulp where `a * x` and `y` nearly cancel.
 - flowc marks a reduction loop `#pragma clang loop vectorize(enable)`, and
@@ -355,16 +470,18 @@ is wrong in its source is wrong on both sides and passes.
   loops, loads, stores and `gpu_barrier()`. Integer `%` is the host's
   truncating remainder (the sign follows the dividend), lowered to
   `arith.remsi` on signed scalars (#1770); float and unsigned `%` are
-  refused by name. It has no casts, no `and` or `or`, no math
-  functions such as `sqrt`, and no workgroup memory. A local assigned
+  refused by name. `and` and `or` short-circuit as on the host: the
+  right side is evaluated inside an `scf.if` only when it decides the
+  result, so `i < n and x[i] > 0.0` never loads `x[n]`. It has no casts
+  and no math functions such as `sqrt`. A local assigned
   inside an `if` is not merged after it. The test kernels stay inside this
   subset: the Lennard-Jones kernel needs no `sqrt`, and splits its pair
   loop at `i` to skip the self pair without a branch.
-- The workgroup size is fixed at 64 x 1 x 1.
+- `@shared` arrays are one-dimensional, of f32, f64 or i32.
 - The cubin path has not run, because `ptxas` is not installed here.
 - PTX and the AMDGPU code object are generated and checked but have not
   run. A host that launches the PTX must pass each memref as the five
-  descriptor fields and use blocks of 64 threads.
+  descriptor fields and use blocks of the kernel's workgroup size.
 - An MLX output starts at zero, so the MLX target cannot run a kernel that
   updates a buffer in place.
 - Three differences between flowc's C backend and the gpu dialect turned

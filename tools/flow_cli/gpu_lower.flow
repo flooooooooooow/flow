@@ -244,7 +244,39 @@ function gl_mlx_kernel(name: string, kline: string, work: string) -> string {
         }
         i = i + 1
     }
-    let mut header: string = s_slice(msl, 0, ks) + "static inline void " + name + "_flow(" + sig + s_from(msl, pe)
+    # Metal allows threadgroup variables only in a kernel function, and MLX
+    # calls the kernel's body as a helper. SPIRV-Cross declares workgroup
+    # memory (@shared, #1885) as `threadgroup T NAME;` lines at the top of
+    # the body: they move to MLX's kernel source and reach the helper by
+    # reference.
+    let mut body: string = s_from(msl, pe)
+    let blines: ptr<ProcStrs> = s_lines(body)
+    let kept_l: ptr<ProcStrs> = sl_new()
+    let mut b: i32 = 0
+    while b < sl_len(blines) {
+        let ln: string = sl_get(blines, b)
+        let tl: string = s_strip_all_space(ln)
+        let ti: i32 = s_find(ln, "threadgroup ", 0)
+        if s_starts(tl, "threadgroup") and s_ends(ln, ";") and not s_contains(ln, "(") and not s_contains(ln, "=") and ti >= 0 {
+            let decl: string = s_slice(ln, ti + 12, s_len(ln) - 1)
+            let sp: i32 = s_rfind_byte(decl, 32)
+            let wty: string = s_slice(decl, 0, sp)
+            let wname: string = s_from(decl, sp + 1)
+            if s_len(sig) > 0 {
+                sig = sig + ", "
+            }
+            sig = sig + "threadgroup " + wty + "& " + wname
+            plist = plist + "('w', '" + wty + "', '" + wname + "'), "
+        } else {
+            sl_push(kept_l, ln)
+        }
+        b = b + 1
+    }
+    body = sl_join(kept_l, "\n")
+    if sl_len(kept_l) > 0 {
+        body = body + "\n"
+    }
+    let mut header: string = s_slice(msl, 0, ks) + "static inline void " + name + "_flow(" + sig + body
     header = s_replace(header, "#include <metal_stdlib>\n", "")
     header = s_replace(header, "#include <simd/simd.h>\n", "")
     header = s_replace(header, "using namespace metal;\n", "")
@@ -274,14 +306,25 @@ def main():
             cur[b] = np.fromfile(data + '/in_%d.bin' % b, dtype=dt[b])
         elif t[0] == 'dispatch':
             disp.append((t[1], [int(v) for v in t[2:5]], [int(v) for v in t[5:]]))
+    local = {}
+    if os.path.exists(data + '/local.txt'):
+        for line in open(data + '/local.txt').read().splitlines():
+            t = line.split()
+            if len(t) == 4:
+                local[t[0]] = tuple(int(v) for v in t[1:])
     print('mlx_run: device %s, mlx %s' % (mx.default_device(), mx.__version__), file=sys.stderr)
     for name, g, args in disp:
+        lx, ly, lz = local.get(name, (64, 1, 1))
         hexhead, params, writes = KERNELS[name]
         header = bytes.fromhex(hexhead).decode()
-        ins, outs, call = [], [], []
+        ins, outs, call, pre = [], [], [], []
         for p in params:
             if p[0] == 'v':
                 call.append(p[1])
+                continue
+            if p[0] == 'w':
+                pre.append('threadgroup %s %s;' % (p[1], p[2]))
+                call.append(p[2])
                 continue
             i, s = p[1], p[2]
             b = args[i]
@@ -303,12 +346,12 @@ def main():
             name='flow_' + name,
             input_names=['b%d' % b for b in ins],
             output_names=['o%d' % b for b in outs],
-            source='%s_flow(%s);' % (name, ', '.join(call)),
+            source='%s%s_flow(%s);' % (''.join(pre), name, ', '.join(call)),
             header=header)
         res = kernel(
             inputs=[mx.array(cur[b]) for b in ins],
-            grid=(g[0] * 64, g[1], g[2]),
-            threadgroup=(64, 1, 1),
+            grid=(g[0] * lx, g[1] * ly, g[2] * lz),
+            threadgroup=(lx, ly, lz),
             output_shapes=[cur[b].shape for b in outs],
             output_dtypes=[mx.float32 if dt[b] == np.float32 else mx.int32 for b in outs],
             init_value=0)
@@ -353,7 +396,7 @@ function gl_mlx(kmod: string, program: string, output: string, kernels: ptr<Proc
     py = py + "# the gpu dialect; each kernel runs as mx.fast.metal_kernel, whose body\n"
     py = py + "# calls the kernel function. DATA_DIR holds launch.txt and in_IDX.bin;\n"
     py = py + "# OUT_DIR gets gpu_IDX.bin. Usage: python SCRIPT DATA_DIR OUT_DIR\n"
-    py = py + "import sys\n\nimport mlx.core as mx\nimport numpy as np\n\nKERNELS = {\n" + table + "}\n" + GL_MLX_MAIN
+    py = py + "import os\nimport sys\n\nimport mlx.core as mx\nimport numpy as np\n\nKERNELS = {\n" + table + "}\n" + GL_MLX_MAIN
     let _m: bool = mkdir_p(path_dirname(output))
     if not write_text(output, py) {
         return gp_die("cannot write " + output)
@@ -614,6 +657,10 @@ function gl_run(target: string, artefact: string, program: string, ulp: i32, wor
             return crc
         }
     }
+    # Each kernel's workgroup size, for the runners that launch threadgroups
+    # (Metal, MLX); Vulkan takes it from the SPIR-V.
+    let sizes: ptr<ProcStrs> = gp_kernel_sizes(read_text(work + "/kernels.mlir"))
+    let _l: bool = write_text(data + "/local.txt", sl_join(sizes, "\n") + "\n")
     rm_rf(gpu)
     let _m: bool = mkdir_p(gpu)
     sl_push(argv, gpu)

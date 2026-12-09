@@ -23,6 +23,10 @@ ownership and lifetime rules, effect semantics, release policy and security
 policy need an explicit design decision first. Record open ones in
 `docs/project/Questions.md`.
 
+Decisions the owner has already made, such as who merges and what to do when
+blocked, are in `docs/project/standing-decisions.md`. Act on them without
+asking again.
+
 Keep one semantic purpose per pull request. Establish the baseline before
 blaming a failure on your change, run the narrow proof for what you changed,
 then the gate for the touched surface. A new regression test must fail on
@@ -163,8 +167,8 @@ are recorded beside it. Compiler-source pull requests do not commit regenerated
 bootstrap artifacts. CI self-tests the edited sources, regenerates the
 snapshot from the seed, and tests that output. After a source merge, the
 integration workflow opens a pull request for the generated C and executable.
-The workflow requests the compiler CODEOWNER review, then queues the approved
-snapshot pull request ahead of compiler-source work. The main merge queue
+The workflow starts CI on the snapshot branch and, when that run is green,
+queues the snapshot pull request ahead of compiler-source work. The main merge queue
 merges one pull request per group so the generated snapshot lands alone.
 Merge-group CI checks that the base snapshot is current before another
 compiler-source merge. See

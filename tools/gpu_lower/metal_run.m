@@ -6,8 +6,10 @@
  * DATA_DIR/launch.txt has the format vk_run.c reads. The MSL comes from
  * SPIRV-Cross with --msl-decoration-binding, so kernel argument I (SPIR-V
  * set 0, binding I) is [[buffer(I)]]. Each dispatch runs GX*GY*GZ
- * threadgroups of 64x1x1 threads, the workgroup size the Flow emitter
- * gives every @gpu kernel, and completes before the next is encoded.
+ * threadgroups of the kernel's workgroup size, from the `NAME X Y Z` lines
+ * of DATA_DIR/local.txt that `flow gpu-lower` writes (64x1x1, the default
+ * of every @gpu kernel, when a kernel has no line), and completes before
+ * the next is encoded.
  * After the last one every buffer is written to OUT_DIR/gpu_IDX.bin.
  *
  * Status: 0 ran, 1 a Metal or file error, 2 usage, 3 no Metal device.
@@ -66,6 +68,8 @@ int main(int argc, char **argv) {
             if ([t[0] isEqualToString:@"buffer"] && t.count >= 5) {
                 int idx = t[1].intValue;
                 if (idx < 0 || idx >= MAX_BUFS) {
+                    fprintf(stderr, "metal_run: launch.txt declares buffer %d; the runner holds buffers 0 to %d, scalars included\n",
+                            idx, MAX_BUFS - 1);
                     return 1;
                 }
                 bytes[idx] = (long)t[3].longLongValue * 4;
@@ -104,7 +108,21 @@ int main(int argc, char **argv) {
                     [enc setBuffer:bufs[b] offset:0 atIndex:i - 5];
                 }
                 MTLSize groups = MTLSizeMake((NSUInteger)t[2].integerValue, (NSUInteger)t[3].integerValue, (NSUInteger)t[4].integerValue);
-                [enc dispatchThreadgroups:groups threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
+                MTLSize local = MTLSizeMake(64, 1, 1);
+                NSString *lp = [NSString stringWithFormat:@"%s/local.txt", argv[2]];
+                NSString *ltext = [NSString stringWithContentsOfFile:lp encoding:NSUTF8StringEncoding error:nil];
+                for (NSString *ll in [ltext componentsSeparatedByString:@"\n"]) {
+                    NSArray<NSString *> *lw = [ll componentsSeparatedByCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+                    if (lw.count == 4 && [lw[0] isEqualToString:name]) {
+                        local = MTLSizeMake((NSUInteger)lw[1].integerValue, (NSUInteger)lw[2].integerValue, (NSUInteger)lw[3].integerValue);
+                    }
+                }
+                if (local.width * local.height * local.depth > pso.maxTotalThreadsPerThreadgroup) {
+                    fprintf(stderr, "metal_run: %s wants %lu threads a group, the pipeline allows %lu\n", name.UTF8String,
+                            (unsigned long)(local.width * local.height * local.depth), (unsigned long)pso.maxTotalThreadsPerThreadgroup);
+                    return 1;
+                }
+                [enc dispatchThreadgroups:groups threadsPerThreadgroup:local];
                 [enc endEncoding];
                 [cb commit];
                 [cb waitUntilCompleted];

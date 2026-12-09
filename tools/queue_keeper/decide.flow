@@ -1,0 +1,277 @@
+# @module tools.queue_keeper.decide
+# @means  The merge queue keeper's decision for one open pull request.
+#
+# This file holds the rules. It runs no command and reads
+# no file. tools/queue_keeper/main.flow fetches the facts and carries out
+# the decision; tests/scripts/queue_keeper.flow checks each rule.
+#
+# A pull request is one row of tab-separated fields, in this order:
+#
+#    0 number              7 author login       12 files totalCount (-1 unknown)
+#    1 node id             8 labels, joined ,   13 paths, joined |
+#    2 isDraft             9 mergeable          14 ejections for failed checks
+#    3 isCrossRepository  10 isInMergeQueue        since the last commit
+#    4 baseRefName        11 check rollup state
+#    5 headRefName
+#    6 headRefOid
+#
+# Rules, first match wins:
+#
+#    1 base is not main                          STACKED       label stacked
+#    2 draft                                     SKIP
+#    3 from a fork                               SKIP
+#    4 label hold                                SKIP
+#    5 already in the merge queue                QUEUED
+#    6 conflicts with main                       NEEDS_AGENT   label needs-agent
+#    7 Stage-A snapshot from the workflow        ENQUEUE_JUMP when green, else WAIT
+#    8 touches a guarded path, or too many files NEEDS_OWNER   label needs-owner
+#    9 checks failed                             NEEDS_AGENT
+#   10 checks not finished                       WAIT
+#   11 ejected twice on this head                NEEDS_AGENT
+#   12 touches compiler/src, snapshot is stale   WAIT
+#   13 otherwise                                 ENQUEUE
+
+import "tools/flow_cli/sys.flow"
+import std.process { ProcStrs }
+
+export const QK_FIELDS: i32 = 15
+
+export const QK_NUMBER: i32 = 0
+export const QK_ID: i32 = 1
+export const QK_DRAFT: i32 = 2
+export const QK_FORK: i32 = 3
+export const QK_BASE: i32 = 4
+export const QK_HEAD: i32 = 5
+export const QK_OID: i32 = 6
+export const QK_AUTHOR: i32 = 7
+export const QK_LABELS: i32 = 8
+export const QK_MERGEABLE: i32 = 9
+export const QK_QUEUED: i32 = 10
+export const QK_ROLLUP: i32 = 11
+export const QK_TOTAL: i32 = 12
+export const QK_PATHS: i32 = 13
+export const QK_EJECTIONS: i32 = 14
+
+# The query returns at most this many paths per pull request.
+export const QK_MAX_FILES: i32 = 100
+
+# A pull request touching one of these is left for the owner, so that no
+# author can merge a change to the gate that judges it. This is the only
+# copy of the list. A name ending in / is a directory prefix; any other
+# name is one exact file.
+const GUARDED: string = ".github/ tools/queue_keeper/ tools/agent_sandbox/ tools/hooks/ scripts/tools/prepare_release/ scripts/tools/qualify_release/ tests/scripts/queue_keeper.flow"
+
+const SNAPSHOT_C: string = "compiler/bootstrap/flowc_stage_a.c"
+const SNAPSHOT_BIN: string = "compiler/bootstrap/flowc_stage_a"
+const SNAPSHOT_BRANCH: string = "integration/bootstrap-snapshot-"
+const REGEN_BRANCH: string = "fix/regen-bootstrap"
+const SNAPSHOT_AUTHORS: string = "github-actions[bot] app/github-actions github-actions"
+const COMPILER_SRC: string = "compiler/src/"
+
+# The labels the keeper adds and removes. `hold` is set by a person and is
+# only ever read.
+export const QK_MANAGED_LABELS: string = "needs-agent needs-owner stacked"
+
+export struct Decision {
+    action: string,
+    reason: string,
+    add_label: string,
+    drop_labels: string
+}
+
+export function qk_guarded_path(path: string) -> bool {
+    let names: ptr<ProcStrs> = s_words(GUARDED)
+    let mut i: i32 = 0
+    while i < sl_len(names) {
+        let name: string = sl_get(names, i)
+        if s_ends(name, "/") {
+            if s_starts(path, name) {
+                return true
+            }
+        } elif s_eq(path, name) {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+# A head branch that carries a regenerated Stage-A snapshot. While one is
+# open, main's snapshot is behind its compiler sources.
+export function qk_snapshot_branch(head: string) -> bool {
+    return s_starts(head, SNAPSHOT_BRANCH) or s_starts(head, REGEN_BRANCH)
+}
+
+function is_bool(s: string) -> bool {
+    return s_eq(s, "true") or s_eq(s, "false")
+}
+
+# "" when the row is well formed, otherwise what is wrong with it.
+export function qk_row_error(f: ptr<ProcStrs>) -> string {
+    if sl_len(f) != QK_FIELDS {
+        return "expected " + s_itoa(QK_FIELDS) + " fields, got " + s_itoa(sl_len(f))
+    }
+    if not s_is_digits(sl_get(f, QK_NUMBER)) {
+        return "the number is not numeric"
+    }
+    if not is_bool(sl_get(f, QK_DRAFT)) or not is_bool(sl_get(f, QK_FORK)) or not is_bool(sl_get(f, QK_QUEUED)) {
+        return "isDraft, isCrossRepository and isInMergeQueue must be true or false"
+    }
+    let total: string = sl_get(f, QK_TOTAL)
+    if not s_is_digits(total) and not s_eq(total, "-1") {
+        return "the file count is not numeric"
+    }
+    if not s_is_digits(sl_get(f, QK_EJECTIONS)) {
+        return "the ejection count is not numeric"
+    }
+    if s_len(sl_get(f, QK_ID)) == 0 or s_len(sl_get(f, QK_OID)) == 0 or s_len(sl_get(f, QK_HEAD)) == 0 {
+        return "the node id, head commit or head branch is empty"
+    }
+    return ""
+}
+
+function list_of(joined: string, sep: i32) -> ptr<ProcStrs> {
+    if s_len(joined) == 0 {
+        return sl_new()
+    }
+    return s_split(joined, sep)
+}
+
+# The first guarded path among `paths`, or "".
+function first_guarded(paths: ptr<ProcStrs>) -> string {
+    let mut i: i32 = 0
+    while i < sl_len(paths) {
+        if qk_guarded_path(sl_get(paths, i)) {
+            return sl_get(paths, i)
+        }
+        i = i + 1
+    }
+    return ""
+}
+
+function touches_prefix(paths: ptr<ProcStrs>, prefix: string) -> bool {
+    let mut i: i32 = 0
+    while i < sl_len(paths) {
+        if s_starts(sl_get(paths, i), prefix) {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+# The snapshot pull request the integration workflow opens: its branch, its
+# author, and a change set of exactly the two generated files.
+function is_workflow_snapshot(f: ptr<ProcStrs>, paths: ptr<ProcStrs>) -> bool {
+    if not s_starts(sl_get(f, QK_HEAD), SNAPSHOT_BRANCH) {
+        return false
+    }
+    if not sl_has(s_words(SNAPSHOT_AUTHORS), sl_get(f, QK_AUTHOR)) {
+        return false
+    }
+    if not s_eq(sl_get(f, QK_TOTAL), "2") or sl_len(paths) != 2 {
+        return false
+    }
+    return sl_has(paths, SNAPSHOT_C) and sl_has(paths, SNAPSHOT_BIN)
+}
+
+function verdict(action: string, reason: string) -> Decision {
+    return Decision { action: action, reason: reason, add_label: "", drop_labels: "" }
+}
+
+function rule(f: ptr<ProcStrs>, snapshot_stale: bool) -> Decision {
+    let labels: ptr<ProcStrs> = list_of(sl_get(f, QK_LABELS), 44)
+    let paths: ptr<ProcStrs> = list_of(sl_get(f, QK_PATHS), 124)
+    let rollup: string = sl_get(f, QK_ROLLUP)
+    let total: i32 = s_atoi(sl_get(f, QK_TOTAL), -1)
+
+    if not s_eq(sl_get(f, QK_BASE), "main") {
+        return verdict("STACKED", "base is " + sl_get(f, QK_BASE))
+    }
+    if s_eq(sl_get(f, QK_DRAFT), "true") {
+        return verdict("SKIP", "draft")
+    }
+    if s_eq(sl_get(f, QK_FORK), "true") {
+        return verdict("SKIP", "fork")
+    }
+    if sl_has(labels, "hold") {
+        return verdict("SKIP", "hold label")
+    }
+    if s_eq(sl_get(f, QK_QUEUED), "true") {
+        return verdict("QUEUED", "in the merge queue")
+    }
+    if s_eq(sl_get(f, QK_MERGEABLE), "CONFLICTING") {
+        return verdict("NEEDS_AGENT", "conflicts with main")
+    }
+    if is_workflow_snapshot(f, paths) {
+        if s_eq(rollup, "SUCCESS") {
+            return verdict("ENQUEUE_JUMP", "Stage-A snapshot from the workflow")
+        }
+        return verdict("WAIT", "checks " + rollup)
+    }
+    if total < 0 {
+        return verdict("NEEDS_OWNER", "the file list is unavailable")
+    }
+    if total > QK_MAX_FILES {
+        return verdict("NEEDS_OWNER", s_itoa(total) + " files, more than the " + s_itoa(QK_MAX_FILES) + " the keeper can read")
+    }
+    if sl_len(paths) != total {
+        return verdict("NEEDS_OWNER", "the file list is incomplete")
+    }
+    let guarded: string = first_guarded(paths)
+    if s_len(guarded) > 0 {
+        return verdict("NEEDS_OWNER", "touches guarded path " + guarded)
+    }
+    if s_eq(rollup, "FAILURE") or s_eq(rollup, "ERROR") {
+        return verdict("NEEDS_AGENT", "checks failed")
+    }
+    if not s_eq(rollup, "SUCCESS") {
+        return verdict("WAIT", "checks " + rollup)
+    }
+    if s_atoi(sl_get(f, QK_EJECTIONS), 0) >= 2 {
+        return verdict("NEEDS_AGENT", "ejected twice on this head")
+    }
+    if snapshot_stale and touches_prefix(paths, COMPILER_SRC) {
+        return verdict("WAIT", "main's Stage-A snapshot is stale")
+    }
+    return verdict("ENQUEUE", "checks passed")
+}
+
+# The label a decision puts on the pull request, or "".
+export function qk_label_for(action: string) -> string {
+    if s_eq(action, "NEEDS_AGENT") {
+        return "needs-agent"
+    }
+    if s_eq(action, "NEEDS_OWNER") {
+        return "needs-owner"
+    }
+    if s_eq(action, "STACKED") {
+        return "stacked"
+    }
+    return ""
+}
+
+# The decision for one well-formed row (see qk_row_error). add_label is the
+# label to add, or "" when the decision has none or the pull request already
+# carries it. drop_labels lists, separated by spaces, the managed labels an
+# earlier run left behind that no longer describe the pull request.
+export function qk_decide(f: ptr<ProcStrs>, snapshot_stale: bool) -> Decision {
+    let d: Decision = rule(f, snapshot_stale)
+    let labels: ptr<ProcStrs> = list_of(sl_get(f, QK_LABELS), 44)
+    let want: string = qk_label_for(d.action)
+    let mut add: string = ""
+    if s_len(want) > 0 and not sl_has(labels, want) {
+        add = want
+    }
+    let stale: ptr<ProcStrs> = sl_new()
+    let managed: ptr<ProcStrs> = s_words(QK_MANAGED_LABELS)
+    let mut i: i32 = 0
+    while i < sl_len(managed) {
+        let name: string = sl_get(managed, i)
+        if sl_has(labels, name) and not s_eq(name, want) {
+            sl_push(stale, name)
+        }
+        i = i + 1
+    }
+    return Decision { action: d.action, reason: d.reason, add_label: add, drop_labels: sl_join(stale, " ") }
+}

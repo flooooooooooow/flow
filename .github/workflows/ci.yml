@@ -43,6 +43,10 @@ on:
   # base, so every required check reports on it.
   merge_group:
     types: [checks_requested]
+  # Started by bootstrap-regeneration.yml on its snapshot branch. That pull
+  # request is opened with the workflow token, so the pull_request event
+  # above does not fire for it.
+  workflow_dispatch:
 
 # A new push to a pull request cancels the run on its previous head. Pushes
 # to main and merge queue batches are grouped by commit, so each one gets a
@@ -74,17 +78,17 @@ permissions:
 # self-hosted runners, flow-vps-1 and flow-vps-2 (labels self-hosted and
 # flow-vps), to take load off the hosted pool. Language tests is there
 # because it measured faster on the VPS (about 50 s against 80 s). The long
-# jobs stay on ubuntu-latest, where they do not hold up the two VPS runners
+# jobs stay on ubuntu-24.04, where they do not hold up the two VPS runners
 # that every run needs for Detect changes and CI.
 #
 # Every routed job uses the `&flow-runner` anchor on `changes`, which picks
 # the VPS only for trusted events: a push to main, and a merge queue batch.
 # Pull requests, including those from branches of this repository, run exclusively
-# on ubuntu-latest to ensure untrusted code never executes on privileged self-hosted runners.
+# on ubuntu-24.04 to ensure untrusted code never executes on privileged self-hosted runners.
 #
 # If the VPS runners are down, routed jobs wait in the queue for them.
 # Set the repository variable FLOW_VPS_RUNNERS to `off` to send every job
-# back to ubuntu-latest:
+# back to the hosted pool:
 #   gh variable set FLOW_VPS_RUNNERS --body off -R flooooooooooow/flow
 # A run reads the variable when it starts and when it is re-run, so cancel
 # the runs that are waiting and re-run them. Delete the variable (or set it
@@ -105,7 +109,7 @@ jobs:
   # them again and report the error where it matters.
   changes:
     name: Detect changes
-    runs-on: &flow-runner ${{ vars.FLOW_VPS_RUNNERS != 'off' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'merge_group') && fromJSON('["self-hosted","flow-vps"]') || 'ubuntu-latest' }}
+    runs-on: &flow-runner ${{ vars.FLOW_VPS_RUNNERS != 'off' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'merge_group') && fromJSON('["self-hosted","flow-vps"]') || 'ubuntu-24.04' }}
     timeout-minutes: 15
     outputs:
       src: ${{ steps.filter.outcome == 'success' && steps.filter.outputs.src || 'true' }}
@@ -450,7 +454,7 @@ jobs:
 
   flowc-bootstrap:
     name: flowc self-host roundtrip
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: changes
     if: |
       needs.changes.outputs.compiler == 'true' ||
@@ -582,7 +586,7 @@ jobs:
   # Deliberately no setup-python step. That is the point of this job.
   flowc-selfhost:
     name: flowc self-host (no Python)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: changes
     if: |
       needs.changes.outputs.compiler == 'true' ||
@@ -752,7 +756,7 @@ jobs:
   # per slice of the corpus; each saves its table. mlir-vs-c-floor merges the
   # tables and applies the recorded floor, so the gate checks the whole corpus.
   mlir-vs-c:
-    name: MLIR vs C parity (shard ${{ matrix.shard }} of 4)
+    name: MLIR vs C parity (shard ${{ matrix.shard }} of 6)
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     needs: changes
@@ -760,7 +764,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3]
+        shard: [0, 1, 2, 3, 4, 5]
     env:
       FLOW_GATE_JOBS: '4'
     steps:
@@ -773,7 +777,7 @@ jobs:
         run: |
           mkdir -p build
           timeout 90m ./flow tool compiler/scripts/mlir_vs_c.flow --check --jobs 8 \
-            --shards 4 --shard ${{ matrix.shard }} --save build/mlir_vs_c_rows.txt
+            --shards 6 --shard ${{ matrix.shard }} --save build/mlir_vs_c_rows.txt
       - uses: actions/upload-artifact@v4
         with:
           name: mlir-vs-c-rows-${{ matrix.shard }}
@@ -842,7 +846,7 @@ jobs:
   # The runner (tests/scripts/run.flow) stubs python and python3 itself, and
   # checks print SKIP when mlir-opt or emcc is missing, as on this runner.
   script-tests:
-    name: Script tests (shard ${{ matrix.shard }} of 3)
+    name: Script tests (shard ${{ matrix.shard }} of 4)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     needs: changes
@@ -856,14 +860,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2]
+        shard: [0, 1, 2, 3]
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/flow-bin-cache
       - name: Flow tests (tests/scripts)
         run: |
           chmod +x ./flow compiler/scripts/*.sh
-          ./flow test-scripts --shards 3 --shard ${{ matrix.shard }}
+          ./flow test-scripts --shards 4 --shard ${{ matrix.shard }}
 
   # Non-regression gates for the Flow ports. Each runs in golden mode against
   # outputs recorded from the Python reference, so it needs only a C
@@ -873,7 +877,7 @@ jobs:
   # tracked .flow file, so any .flow change runs this job.
   flowc-parity-gates:
     name: flowc parity gates (golden)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: changes
     if: |
       needs.changes.outputs.compiler == 'true' ||
@@ -932,7 +936,7 @@ jobs:
   # with no Python golden are reported without being built.
   flowc-corpus-parity:
     name: flowc corpus parity
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: changes
     if: |
       needs.changes.outputs.compiler == 'true' ||
@@ -1068,7 +1072,7 @@ jobs:
 
   benchmarks:
     name: Benchmarks (informational)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     continue-on-error: true
     steps:

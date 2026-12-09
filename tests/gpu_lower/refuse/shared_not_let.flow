@@ -1,0 +1,6 @@
+# expect: unexpected identifier 'shared'
+import std.gpu_cpu
+@gpu
+function k(x: ptr<f32>, n: i32) {
+    @shared x[0] = 1.0
+}

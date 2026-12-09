@@ -168,7 +168,7 @@ builds with the C backend, and all five pass.
 | `turing_spots.flow` | `flow TuringCell` | `TuringCell_step`; local reaction-diffusion PDE |
 | `turing_stripes.flow` | `flow StripeCell` | `StripeCell_step`; local reaction-diffusion PDE |
 | `viscous_fingering.flow` | SOR pressure solve and front growth | The harmonic potential is solved globally before discrete perimeter growth |
-| `voronoi_growth.flow` | Johnson-Mehl nucleation | Nucleation and cell capture occur at discrete events |
+| `voronoi_growth.flow` | Johnson-Mehl nucleation, `enum Regime`, `enum Preset` | Nucleation and cell capture occur at discrete events; regime and preset selectors are enums with exhaustive matches (#1783) |
 | `wfc_growth.flow` | Wave function collapse | Constraint propagation and tile collapse are discrete decisions |
 
 ## Neuro

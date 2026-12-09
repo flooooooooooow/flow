@@ -81,14 +81,13 @@ scf.for %v46 = %v43 to %v44 step %v45 {
 %v62 = arith.addi %v61, %v47 : i32
 %v63 = arith.index_cast %v62 : i32 to index
 %v64 = memref.load %arg1[%v63] : memref<?xf32>
-%v65 = arith.mulf %v60, %v64 : f32
-%v66 = arith.addf %v55, %v65 : f32
-scf.yield %v66 : f32
+%v65 = math.fma %v60, %v64, %v55 : f32
+scf.yield %v65 : f32
 }
-%v67 = arith.muli %v40, %arg5 : i32
-%v68 = arith.addi %v67, %v47 : i32
-%v69 = arith.index_cast %v68 : i32 to index
-memref.store %v53, %arg2[%v69] : memref<?xf32>
+%v66 = arith.muli %v40, %arg5 : i32
+%v67 = arith.addi %v66, %v47 : i32
+%v68 = arith.index_cast %v67 : i32 to index
+memref.store %v53, %arg2[%v68] : memref<?xf32>
 }
 }
 gpu.return
