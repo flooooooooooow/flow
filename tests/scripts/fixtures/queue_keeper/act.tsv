@@ -1,0 +1,8 @@
+# Rows the fake gh in tests/scripts/queue_keeper.flow prints.
+301	PR_node301	false	false	main	feat/ordinary	0000000000000000000000000000000000000301	alice		MERGEABLE	false	SUCCESS	1	lib/stdlib/text.flow	0
+302	PR_node302	false	false	main	feat/refused	0000000000000000000000000000000000000302	alice		MERGEABLE	false	SUCCESS	1	lib/stdlib/text.flow	0
+303	PR_node303	false	false	main	feat/red	0000000000000000000000000000000000000303	alice		MERGEABLE	false	FAILURE	1	lib/stdlib/text.flow	0
+304	PR_node304	false	false	main	feat/recovered	0000000000000000000000000000000000000304	alice	stacked	MERGEABLE	false	SUCCESS	1	lib/stdlib/text.flow	0
+305	PR_node305	false	false	main	integration/bootstrap-snapshot-1886	0000000000000000000000000000000000000305	github-actions[bot]		MERGEABLE	false	SUCCESS	2	compiler/bootstrap/flowc_stage_a|compiler/bootstrap/flowc_stage_a.c	0
+306	PR_node306	false	false	main	feat/held	0000000000000000000000000000000000000306	alice	hold	MERGEABLE	false	SUCCESS	1	lib/stdlib/text.flow	0
+307	PR_node307	false	false	main	fix/compiler	0000000000000000000000000000000000000307	alice		MERGEABLE	false	PENDING	1	compiler/src/cgen.flow	0
