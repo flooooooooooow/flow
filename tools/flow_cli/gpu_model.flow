@@ -1,0 +1,367 @@
+# @module tools.flow_cli.gpu_model
+# @means  The machine model of `flow gpu-report`: a table of GPUs, this
+#         Mac's GPU read from system_profiler, a chip file for any other,
+#         and the time each dispatch's soft-run counts imply on one.
+#
+# A chip is a list of `key value` lines (the --chip-file format):
+#   name          short name, e.g. t4
+#   label         what the report prints, e.g. NVIDIA T4
+#   units         streaming multiprocessors or GPU cores
+#   clock_ghz     the clock the model assumes, usually the boost clock
+#   fp32 fp64 int sfu ldst
+#                 lanes a unit retires per clock, by instruction class;
+#                 fp64 0 means the chip has no FP64
+#   issue         warp instructions a unit issues per clock
+#   dram_gbs      DRAM bandwidth, GB/s
+#   l2_mb         last-level cache, MiB
+#   shared_kb     workgroup memory a unit holds, KiB
+#   threads       threads resident on a unit
+#   groups        workgroups resident on a unit
+#   launch_us     the fixed cost of one dispatch, microseconds
+#   source        where the numbers come from
+#
+# The model, per dispatch, with the counts scaled to every workgroup
+# when --sample ran only some:
+#   compute  each class's warp instructions times 32 over its lanes per
+#            clock, or the issue limit if higher, per workgroup; times the
+#            workgroups the busiest unit runs; over the clock
+#   memory   DRAM bytes over bandwidth: the distinct bytes the dispatch
+#            reads and writes when they fit in L2, else every 32-byte
+#            sector its warps touch
+#   shared   the wavefronts the shared accesses need, one a clock a unit
+# The prediction is launch_us plus the largest of the three, which names
+# the bound. Registers do not enter the occupancy figure: the MLIR does
+# not fix them, and the report says so.
+
+import "tools/flow_cli/sys.flow"
+import "tools/flow_cli/gpu_sim.flow"
+import std.process { ProcCmd, ProcStrs }
+
+extern {
+    function calloc(n: i64, size: i64) -> ptr<void>
+    function strtod(s: string, end: ptr<void>) -> f64
+    function ceil(x: f64) -> f64
+    function floor(x: f64) -> f64
+}
+
+export struct GmChip {
+    name: string,
+    label: string,
+    source: string,
+    units: f64,
+    clock_ghz: f64,
+    fp32: f64,
+    fp64: f64,
+    integer: f64,
+    sfu: f64,
+    ldst: f64,
+    issue: f64,
+    dram_gbs: f64,
+    l2_mb: f64,
+    shared_kb: f64,
+    threads: f64,
+    groups: f64,
+    launch_us: f64
+}
+
+export function gm_trim(s: string) -> string {
+    let mut a: i32 = 0
+    let mut b: i32 = s_len(s)
+    while a < b and s_is_space(s_byte(s, a)) { a = a + 1 }
+    while b > a and s_is_space(s_byte(s, b - 1)) { b = b - 1 }
+    return s_slice(s, a, b)
+}
+
+function gm_set(c: ptr<GmChip>, key: string, v: string) -> bool {
+    let x: f64 = strtod(v, 0 as ptr<void>)
+    if s_eq(key, "name") { c[0].name = v }
+    elif s_eq(key, "label") { c[0].label = v }
+    elif s_eq(key, "source") { c[0].source = v }
+    elif s_eq(key, "units") { c[0].units = x }
+    elif s_eq(key, "clock_ghz") { c[0].clock_ghz = x }
+    elif s_eq(key, "fp32") { c[0].fp32 = x }
+    elif s_eq(key, "fp64") { c[0].fp64 = x }
+    elif s_eq(key, "int") { c[0].integer = x }
+    elif s_eq(key, "sfu") { c[0].sfu = x }
+    elif s_eq(key, "ldst") { c[0].ldst = x }
+    elif s_eq(key, "issue") { c[0].issue = x }
+    elif s_eq(key, "dram_gbs") { c[0].dram_gbs = x }
+    elif s_eq(key, "l2_mb") { c[0].l2_mb = x }
+    elif s_eq(key, "shared_kb") { c[0].shared_kb = x }
+    elif s_eq(key, "threads") { c[0].threads = x }
+    elif s_eq(key, "groups") { c[0].groups = x }
+    elif s_eq(key, "launch_us") { c[0].launch_us = x }
+    else { return false }
+    return true
+}
+
+# A chip from `key value` lines; label "" and an error line in `source`
+# when a line is not understood or a number is missing.
+export function gm_parse(text: string) -> ptr<GmChip> {
+    let c: ptr<GmChip> = calloc(1, sizeof<GmChip>()) as ptr<GmChip>
+    c[0].name = ""
+    c[0].label = ""
+    c[0].source = ""
+    let lines: ptr<ProcStrs> = s_lines(text)
+    let mut i: i32 = 0
+    while i < sl_len(lines) {
+        let ln: string = sl_get(lines, i)
+        i = i + 1
+        let w: ptr<ProcStrs> = s_words(ln)
+        if sl_len(w) == 0 or s_starts(sl_get(w, 0), "#") { continue }
+        let key: string = sl_get(w, 0)
+        let sp: i32 = s_find(ln, key, 0) + s_len(key)
+        let v: string = gm_trim(s_from(ln, sp))
+        if not gm_set(c, key, v) {
+            c[0].label = ""
+            c[0].source = "unknown key " + key
+            return c
+        }
+    }
+    if c[0].units <= 0.0 or c[0].clock_ghz <= 0.0 or c[0].fp32 <= 0.0 or c[0].integer <= 0.0 or c[0].sfu <= 0.0 or c[0].ldst <= 0.0 or c[0].issue <= 0.0 or c[0].dram_gbs <= 0.0 or c[0].threads <= 0.0 or c[0].groups <= 0.0 {
+        c[0].label = ""
+        c[0].source = "a chip needs units, clock_ghz, fp32, int, sfu, ldst, issue, dram_gbs, threads and groups above 0"
+    }
+    if s_len(c[0].name) == 0 { c[0].name = "custom" }
+    return c
+}
+
+# The built-in table. NVIDIA figures are from each part's datasheet and
+# the CUDA C Programming Guide's tables of compute capabilities
+# (throughput of native arithmetic instructions, per SM per clock).
+export function gm_table_text(name: string) -> string {
+    if s_eq(name, "t4") {
+        return "name t4\nlabel NVIDIA T4 (sm_75)\nunits 40\nclock_ghz 1.59\nfp32 64\nfp64 2\nint 64\nsfu 16\nldst 16\nissue 4\ndram_gbs 320\nl2_mb 4\nshared_kb 64\nthreads 1024\ngroups 16\nlaunch_us 3\nsource NVIDIA T4 datasheet; CUDA C Programming Guide, compute capability 7.5\n"
+    }
+    if s_eq(name, "a100") {
+        return "name a100\nlabel NVIDIA A100 SXM4 40GB (sm_80)\nunits 108\nclock_ghz 1.41\nfp32 64\nfp64 32\nint 64\nsfu 16\nldst 32\nissue 4\ndram_gbs 1555\nl2_mb 40\nshared_kb 164\nthreads 2048\ngroups 32\nlaunch_us 3\nsource NVIDIA A100 datasheet; CUDA C Programming Guide, compute capability 8.0\n"
+    }
+    if s_eq(name, "h100") {
+        return "name h100\nlabel NVIDIA H100 SXM5 (sm_90)\nunits 132\nclock_ghz 1.98\nfp32 128\nfp64 64\nint 64\nsfu 16\nldst 32\nissue 4\ndram_gbs 3350\nl2_mb 50\nshared_kb 228\nthreads 2048\ngroups 32\nlaunch_us 3\nsource NVIDIA H100 datasheet; CUDA C Programming Guide, compute capability 9.0\n"
+    }
+    if s_eq(name, "rtx4090") {
+        return "name rtx4090\nlabel NVIDIA GeForce RTX 4090 (sm_89)\nunits 128\nclock_ghz 2.52\nfp32 128\nfp64 2\nint 64\nsfu 16\nldst 32\nissue 4\ndram_gbs 1008\nl2_mb 72\nshared_kb 100\nthreads 1536\ngroups 24\nlaunch_us 3\nsource NVIDIA Ada GPU architecture whitepaper; CUDA C Programming Guide, compute capability 8.9\n"
+    }
+    return ""
+}
+
+export function gm_table_names() -> string {
+    return "t4 a100 h100 rtx4090 local"
+}
+
+# DRAM bandwidth (GB/s) and GPU clock (GHz) of an Apple chip by its name
+# and GPU core count, from Apple's published specifications; the clock is
+# the commonly reported peak and approximate.
+function gm_apple_dram(chip: string, cores: i32) -> f64 {
+    if s_contains(chip, "M4 Max") { if cores <= 32 { return 410.0 } return 546.0 }
+    if s_contains(chip, "M4 Pro") { return 273.0 }
+    if s_contains(chip, "M4") { return 120.0 }
+    if s_contains(chip, "M3 Ultra") { return 819.0 }
+    if s_contains(chip, "M3 Max") { if cores <= 30 { return 300.0 } return 400.0 }
+    if s_contains(chip, "M3 Pro") { return 150.0 }
+    if s_contains(chip, "M3") { return 100.0 }
+    if s_contains(chip, "M2 Ultra") { return 800.0 }
+    if s_contains(chip, "M2 Max") { return 400.0 }
+    if s_contains(chip, "M2 Pro") { return 200.0 }
+    if s_contains(chip, "M2") { return 100.0 }
+    if s_contains(chip, "M1 Ultra") { return 800.0 }
+    if s_contains(chip, "M1 Max") { return 400.0 }
+    if s_contains(chip, "M1 Pro") { return 200.0 }
+    return 68.0
+}
+
+function gm_apple_clock(chip: string) -> f64 {
+    if s_contains(chip, "M4") { return 1.58 }
+    if s_contains(chip, "M3") { return 1.40 }
+    if s_contains(chip, "M2") { return 1.40 }
+    return 1.28
+}
+
+# This Mac's GPU, or "" when this is not Apple silicon.
+export function gm_local_text() -> string {
+    if not s_eq(uname_s(), "Darwin") { return "" }
+    let c: ptr<ProcCmd> = cmd(sl_of2("system_profiler", "SPDisplaysDataType"))
+    cmd_quiet_err(c)
+    let out: string = capture(c)
+    let lines: ptr<ProcStrs> = s_lines(out)
+    let mut chip: string = ""
+    let mut cores: i32 = 0
+    let mut i: i32 = 0
+    while i < sl_len(lines) {
+        let t: string = gm_trim(sl_get(lines, i))
+        i = i + 1
+        if s_starts(t, "Chipset Model: ") and s_len(chip) == 0 { chip = s_from(t, 15) }
+        if s_starts(t, "Total Number of Cores: ") and cores == 0 { cores = s_atoi(s_from(t, 23), 0) }
+    }
+    if not s_starts(chip, "Apple") or cores <= 0 { return "" }
+    let mut s: string = "name local\nlabel " + chip + " (" + s_itoa(cores) + "-core GPU)\n"
+    s = s + "units " + s_itoa(cores) + "\nclock_ghz " + gm_fmt(gm_apple_clock(chip)) + "\n"
+    s = s + "fp32 128\nfp64 0\nint 128\nsfu 32\nldst 32\nissue 4\n"
+    s = s + "dram_gbs " + gm_fmt(gm_apple_dram(chip, cores)) + "\nl2_mb 32\nshared_kb 32\nthreads 1024\ngroups 8\nlaunch_us 5\n"
+    s = s + "source system_profiler for the core count; Apple's specifications for bandwidth; clock and per-core rates approximate, check with --measure\n"
+    return s
+}
+
+extern {
+    function snprintf(buf: ptr<u8>, n: i64, fmt: string, ...) -> i32
+    function malloc(size: i64) -> ptr<void>
+}
+
+export function gm_fmt(v: f64) -> string {
+    let buf: ptr<u8> = malloc(48) as ptr<u8>
+    snprintf(buf, 48, "%.6g", v)
+    return buf as string
+}
+
+export function gm_fmt_n(v: f64, digits: i32) -> string {
+    let buf: ptr<u8> = malloc(48) as ptr<u8>
+    snprintf(buf, 48, "%.*f", digits, v)
+    return buf as string
+}
+
+# ---------------------------------------------------------------------------
+# The model
+# ---------------------------------------------------------------------------
+
+export struct GmPred {
+    scale: f64,
+    resident: f64,
+    occupancy: f64,
+    limiter: string,
+    busiest: f64,
+    compute_s: f64,
+    memory_s: f64,
+    shared_s: f64,
+    launch_s: f64,
+    total_s: f64,
+    bound: string,
+    dram_bytes: f64,
+    flops: f64,
+    class_s: ptr<f64>
+}
+
+function gm_lanes_of(c: ptr<GmChip>, cls: i32) -> f64 {
+    if cls == GS_FP32 or cls == GS_FMA32 { return c[0].fp32 }
+    if cls == GS_FP64 or cls == GS_FMA64 { return c[0].fp64 }
+    if cls == GS_SFU { return c[0].sfu }
+    if cls == GS_INT or cls == GS_CONV { return c[0].integer }
+    # An integer division is a sequence on every GPU: about 20 int ops.
+    if cls == GS_IDIV { return c[0].integer / 20.0 }
+    if cls == GS_BAR { return 32.0 }
+    return c[0].ldst
+}
+
+# The prediction for one dispatch's counters `ctr` of a kernel whose
+# workgroups have `lanes` threads and `shared_bytes` of workgroup memory.
+export function gm_predict(c: ptr<GmChip>, ctr: ptr<i64>, lanes: i32, shared_bytes: i64) -> ptr<GmPred> {
+    let p: ptr<GmPred> = calloc(1, sizeof<GmPred>()) as ptr<GmPred>
+    p[0].class_s = calloc(GS_NCLASS as i64, 8) as ptr<f64>
+    let groups: f64 = ctr[GX_GROUPS] as f64
+    let ran: f64 = ctr[GX_GROUPS_RUN] as f64
+    p[0].scale = 1.0
+    if ran > 0.0 { p[0].scale = groups / ran }
+    let warps_per_group: f64 = ceil((lanes as f64) / 32.0)
+    # Occupancy: workgroups resident on a unit.
+    let mut res: f64 = c[0].groups
+    p[0].limiter = "workgroups"
+    let by_threads: f64 = floor(c[0].threads / (warps_per_group * 32.0))
+    if by_threads < res {
+        res = by_threads
+        p[0].limiter = "threads"
+    }
+    if shared_bytes > 0 {
+        let by_shared: f64 = floor(c[0].shared_kb * 1024.0 / (shared_bytes as f64))
+        if by_shared < res {
+            res = by_shared
+            p[0].limiter = "workgroup memory"
+        }
+    }
+    p[0].resident = res
+    p[0].occupancy = res * warps_per_group * 32.0 / c[0].threads
+    # Compute: clocks of one unit for all the work, then per workgroup.
+    let mut issue_cycles: f64 = 0.0
+    let mut class_cycles: f64 = 0.0
+    let mut k: i32 = 0
+    while k < GS_NCLASS {
+        let w: f64 = (ctr[k] as f64) * p[0].scale
+        issue_cycles = issue_cycles + w / c[0].issue
+        let lanes_of: f64 = gm_lanes_of(c, k)
+        let mut cyc: f64 = 0.0
+        if w > 0.0 {
+            if lanes_of <= 0.0 {
+                # FP64 on a chip without it: emulated, about 30 times slower
+                # than FP32 at best.
+                cyc = w * 32.0 / (c[0].fp32 / 30.0)
+            } else {
+                cyc = w * 32.0 / lanes_of
+            }
+        }
+        p[0].class_s[k] = cyc
+        class_cycles = class_cycles + cyc
+        k = k + 1
+    }
+    let mut cycles: f64 = class_cycles
+    if issue_cycles > cycles { cycles = issue_cycles }
+    let mut active: f64 = c[0].units
+    if groups < active { active = groups }
+    let mut busiest: f64 = 0.0
+    if groups > 0.0 { busiest = ceil(groups / active) }
+    p[0].busiest = busiest
+    let hz: f64 = c[0].clock_ghz * 1000000000.0
+    if groups > 0.0 {
+        p[0].compute_s = cycles / groups * busiest / hz
+        k = 0
+        while k < GS_NCLASS {
+            p[0].class_s[k] = p[0].class_s[k] / groups * busiest / hz
+            k = k + 1
+        }
+    }
+    # Memory.
+    let uniq: f64 = ((ctr[GX_UNIQ_RD] + ctr[GX_UNIQ_WR]) as f64) * p[0].scale
+    let sect: f64 = ((ctr[GX_LDG_SECT] + ctr[GX_STG_SECT]) as f64) * 32.0 * p[0].scale
+    if uniq <= c[0].l2_mb * 1048576.0 {
+        p[0].dram_bytes = uniq
+    } else {
+        p[0].dram_bytes = sect
+    }
+    p[0].memory_s = p[0].dram_bytes / (c[0].dram_gbs * 1000000000.0)
+    # Shared.
+    let waves: f64 = ((ctr[GX_LDS_WAVES] + ctr[GX_STS_WAVES]) as f64) * p[0].scale
+    if groups > 0.0 {
+        p[0].shared_s = waves / groups * busiest / hz
+    }
+    p[0].flops = ((ctr[GX_FLOP32] + ctr[GX_FLOP64]) as f64) * p[0].scale
+    p[0].launch_s = c[0].launch_us / 1000000.0
+    p[0].bound = "compute"
+    let mut top: f64 = p[0].compute_s
+    if p[0].memory_s > top {
+        top = p[0].memory_s
+        p[0].bound = "memory"
+    }
+    if p[0].shared_s > top {
+        top = p[0].shared_s
+        p[0].bound = "shared"
+    }
+    if p[0].launch_s > top {
+        p[0].bound = "launch"
+    }
+    p[0].total_s = p[0].launch_s + top
+    return p
+}
+
+# Peak FP32 FLOP/s of a chip, counting an FMA as 2.
+export function gm_peak_flops(c: ptr<GmChip>) -> f64 {
+    return c[0].units * c[0].fp32 * 2.0 * c[0].clock_ghz * 1000000000.0
+}
+
+# A chip as `key value` lines, the --chip-file format.
+export function gm_text(c: ptr<GmChip>) -> string {
+    let mut s: string = "name " + c[0].name + "\nlabel " + c[0].label + "\n"
+    s = s + "units " + gm_fmt(c[0].units) + "\nclock_ghz " + gm_fmt(c[0].clock_ghz) + "\n"
+    s = s + "fp32 " + gm_fmt(c[0].fp32) + "\nfp64 " + gm_fmt(c[0].fp64) + "\nint " + gm_fmt(c[0].integer) + "\n"
+    s = s + "sfu " + gm_fmt(c[0].sfu) + "\nldst " + gm_fmt(c[0].ldst) + "\nissue " + gm_fmt(c[0].issue) + "\n"
+    s = s + "dram_gbs " + gm_fmt(c[0].dram_gbs) + "\nl2_mb " + gm_fmt(c[0].l2_mb) + "\nshared_kb " + gm_fmt(c[0].shared_kb) + "\n"
+    s = s + "threads " + gm_fmt(c[0].threads) + "\ngroups " + gm_fmt(c[0].groups) + "\nlaunch_us " + gm_fmt(c[0].launch_us) + "\n"
+    s = s + "source " + c[0].source + "\n"
+    return s
+}
