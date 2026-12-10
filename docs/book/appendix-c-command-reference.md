@@ -149,6 +149,7 @@ a single step.
 | `flow mlir-optimize [FLAGS] [--opt-report] IN.mlir OUT.mlir` | run the `--optimize` pass pipeline; `--print-pass-pipeline` prints it |
 | `flow mlir-spirv spirv\|msl\|metallib\|mlir-msl\|mlir-metallib IN OUT` | lower a GPU module to SPIR-V, Metal Shading Language or a .metallib |
 | `flow gpu-lower PROGRAM.flow --target spirv\|msl\|metal\|mlx\|ptx\|cubin\|hsaco\|all [-o OUT] [--run]` | lower `@gpu` kernels through the gpu dialect to each GPU target; `--run` compares the GPU results with the CPU build ([GPU lowering pipeline](../gpu/lowering-pipeline.md)) |
+| `flow gpu-report PROGRAM.flow [--chip NAME \| --chip-file F] [--sample N] [--measure] [-o DIR]` | soft-run the `@gpu` dispatches warp by warp, model their time on a chip, and with `--measure` time them through Metal; writes JSON, a Chrome trace and an HTML report ([GPU report](../gpu/gpu-report.md)) |
 
 The tools are found through `MLIR_OPT`, `MLIR_TRANSLATE`, `SPIRV_CROSS` and
 `XCRUN`, then `LLVM_PATH`, `PATH` and Homebrew. `FLOWC_BIN` picks the flowc.
