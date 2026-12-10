@@ -15,7 +15,7 @@ both a headless mechanics suite and a full graphical client.
 
 ## Acceptance checklist
 
-- [x] Piece mapping (tetromino → chess piece) covered in `chetris_test.flow`
+- [x] Piece mapping (tetromino → chess piece) covered in [`chetris_test.flow`](../../examples/games/chetris_test.flow)
 - [x] King detection / board indexing covered
 - [x] Line clear + gravity covered
 - [x] `./flow run examples/games/chetris_test.flow` exits 0 ("All tests passed")

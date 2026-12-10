@@ -276,6 +276,115 @@ function check_wiki_shell_loads_gallery_presentation_assets() -> i32 {
     return T_PASS
 }
 
+# Every project in external_projects has a card. A project with no preview
+# (a library or a tool with only a repository) renders without an image.
+function check_showcase_lists_every_external_project() -> i32 {
+    let text: string = read_text(t_root() + "/docs/demos/overview.md")
+    let j: ptr<Json> = tj_load(catalog_path())
+    let list: i32 = tj_path(j, "external_projects")
+    let n: i32 = tj_len(j, list)
+    if not a_true("more than ten external projects (" + s_itoa(n) + ")", n > 10) {
+        return T_FAIL
+    }
+    let mut bare: i32 = 0
+    let mut item: i32 = tj_first(j, list)
+    while item >= 0 {
+        let id: string = json_str(j, tj_get(j, item, "id"))
+        let head: string = "<h3><a href=\"" + json_str(j, tj_get(j, item, "page")) + "\">"
+        let at: i32 = s_find(text, head, 0)
+        if not a_true("card for " + id, at >= 0) {
+            return T_FAIL
+        }
+        if tj_get(j, item, "preview") < 0 {
+            bare = bare + 1
+            # The card opens at the last <article before its heading.
+            let mut start: i32 = 0
+            let mut next: i32 = s_find(text, "<article", 0)
+            while next >= 0 and next < at {
+                start = next
+                next = s_find(text, "<article", next + 1)
+            }
+            if not a_not_contains(s_slice(text, start, at), "<img") {
+                return T_FAIL
+            }
+        }
+        item = tj_next(j, item)
+    }
+    if not a_true("some projects have no preview (" + s_itoa(bare) + ")", bare > 0) {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+# The code span that ends at `end`: the text after the backtick before it.
+function span_before(line: string, end: i32) -> string {
+    let mut start: i32 = 0
+    let mut tick: i32 = s_find_byte(line, 96, 0)
+    while tick >= 0 and tick < end {
+        start = tick + 1
+        tick = s_find_byte(line, 96, tick + 1)
+    }
+    return s_slice(line, start, end)
+}
+
+# A demo page that names a program links to its source. Outside a code
+# fence, a `name.flow` span is the text of a link into examples/.
+function check_demo_pages_link_to_source() -> i32 {
+    let pages: ptr<ProcStrs> = sl_new()
+    sl_push(pages, "games.md")
+    sl_push(pages, "morphogenesis.md")
+    sl_push(pages, "neuro.md")
+    sl_push(pages, "threed.md")
+    sl_push(pages, "planet.md")
+    sl_push(pages, "procgen.md")
+    sl_push(pages, "evoleco.md")
+    sl_push(pages, "social.md")
+    sl_push(pages, "evolution.md")
+    let mut linked: i32 = 0
+    let mut p: i32 = 0
+    while p < sl_len(pages) {
+        let name: string = sl_get(pages, p)
+        let lines: ptr<ProcStrs> = s_lines(read_text(t_root() + "/docs/demos/" + name))
+        let mut fence: bool = false
+        let mut i: i32 = 0
+        while i < sl_len(lines) {
+            let line: string = sl_get(lines, i)
+            if s_starts(s_strip_all_space(line), "```") {
+                fence = not fence
+            }
+            if not fence {
+                # Each ".flow`" closes a code span. The span is a link text
+                # when "](../../examples/" follows it.
+                let mut at: i32 = s_find(line, ".flow`", 0)
+                while at >= 0 {
+                    let after: string = s_slice(line, at + 6, at + 23)
+                    if s_starts(after, "](../../examples/") {
+                        linked = linked + 1
+                    } elif s_byte(line, at + 6) != 93 and not s_contains(span_before(line, at), "/") {
+                        if not a_true(name + ":" + s_itoa(i + 1) + " names a program without a source link", false) {
+                            return T_FAIL
+                        }
+                    }
+                    at = s_find(line, ".flow`", at + 1)
+                }
+            }
+            i = i + 1
+        }
+        p = p + 1
+    }
+    if not a_true("source links on the demo pages (" + s_itoa(linked) + ")", linked > 150) {
+        return T_FAIL
+    }
+    # Every collection card on the showcase carries a Source link.
+    let j: ptr<Json> = tj_load(catalog_path())
+    let collections: i32 = tj_len(j, tj_path(j, "collections"))
+    let sources: i32 = count_of(read_text(t_root() + "/docs/demos/overview.md"), "class=\"demo-collection-source\"")
+    if not a_true("Source links (" + s_itoa(sources) + ") >= collections (" + s_itoa(collections) + ")", sources >= collections) {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
 function main() -> i32 {
     t_begin("demo_gallery_docs")
     t_start()
@@ -288,6 +397,10 @@ function main() -> i32 {
     t_end("demo_navigation_is_synced_with_catalog", check_demo_navigation_is_synced_with_catalog())
     t_start()
     t_end("wiki_shell_loads_gallery_presentation_assets", check_wiki_shell_loads_gallery_presentation_assets())
+    t_start()
+    t_end("showcase_lists_every_external_project", check_showcase_lists_every_external_project())
+    t_start()
+    t_end("demo_pages_link_to_source", check_demo_pages_link_to_source())
     t_done()
     return 0
 }
