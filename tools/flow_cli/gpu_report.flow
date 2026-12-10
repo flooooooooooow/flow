@@ -68,7 +68,7 @@ function gr_calibration() -> string {
 }
 
 # The chip to model: a file, a table name, or this Mac's GPU.
-function gr_chip(name: string, file: string) -> ptr<GmChip> {
+export function gr_chip(name: string, file: string) -> ptr<GmChip> {
     let mut text: string = ""
     if s_len(file) > 0 {
         if not is_file(file) {
@@ -179,7 +179,7 @@ function gr_measure(r: ptr<GrRep>, kmod: string, kernels: ptr<ProcStrs>, out_dir
 
 # Steps 1 to 5 for one program; the report, or null after printing why,
 # with the status in `status[0]`.
-function gr_make(program: string, chip: ptr<GmChip>, sample: i32, ulp: i32, measure: bool, repeat: i32, out_dir: string, status: ptr<i32>) -> ptr<GrRep> {
+export function gr_make(program: string, chip: ptr<GmChip>, sample: i32, ulp: i32, measure: bool, repeat: i32, out_dir: string, status: ptr<i32>) -> ptr<GrRep> {
     let none: ptr<GrRep> = 0 as ptr<GrRep>
     status[0] = 1
     let work: string = out_dir + "/work"
@@ -257,7 +257,7 @@ function gr_make(program: string, chip: ptr<GmChip>, sample: i32, ulp: i32, meas
 }
 
 # report.json, trace.json and report.html, and a summary on stdout.
-function gr_write(r: ptr<GrRep>, out_dir: string) {
+export function gr_write(r: ptr<GrRep>, out_dir: string) {
     let run: ptr<GsRun> = r[0].run
     let chip: ptr<GmChip> = r[0].chip
     let _j: bool = write_text(out_dir + "/report.json", gr_json(r))

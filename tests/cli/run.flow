@@ -212,6 +212,25 @@ function norm_runtime_key(s: string) -> string {
     return out + s_from(s, pos)
 }
 
+# s#\([0-9][0-9]*\) ms$#N ms#: the JIT's timing lines change every run.
+function norm_ms(s: string) -> string {
+    let mut out: string = ""
+    let mut pos: i32 = 0
+    let mut i: i32 = s_find(s, " ms\n", 0)
+    while i >= 0 {
+        let mut k: i32 = i
+        while k > pos and is_digit(s_byte(s, k - 1)) {
+            k = k - 1
+        }
+        if k < i {
+            out = out + s_slice(s, pos, k) + "N"
+            pos = i
+        }
+        i = s_find(s, " ms\n", i + 1)
+    }
+    return out + s_from(s, pos)
+}
+
 # s#\("[a-z_]*_s": \)[0-9.]*#\1N#g
 function norm_seconds(s: string) -> string {
     let n: i32 = s_len(s)
@@ -252,6 +271,7 @@ function normalize(text: string) -> string {
     s = norm_mktemp_tmp(s)
     s = norm_object(s)
     s = norm_runtime_key(s)
+    s = norm_ms(s)
     return norm_seconds(s)
 }
 
@@ -418,7 +438,7 @@ function run_case(words: ptr<ProcStrs>) {
     proc_env(fc, "PWD", path_norm_abs(dir))
     let mut k: i32 = 0
     while k < sl_len(envs) {
-        let kv: string = sl_get(envs, k)
+        let kv: string = s_replace(sl_get(envs, k), "@WORK", c.work)
         let eq: i32 = s_find_byte(kv, 61, 0)
         proc_env(fc, s_slice(kv, 0, eq), s_from(kv, eq + 1))
         k = k + 1

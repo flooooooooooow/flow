@@ -42,6 +42,9 @@ the checked-in C in `compiler/bootstrap/`. See
   soft-runs the same kernels warp by warp, models their time on a chip,
   and times them through Metal with `--measure`:
   [GPU report](gpu/gpu-report.md)
+- **GPU tuner**: `flow gpu-tune` (tools/flow_cli/gpu_tune.flow) ranks the
+  variants of a kernel template by that model or by Metal time:
+  [GPU tuner](gpu/gpu-tune.md)
 - Design and parity record: [MLIR in Flow](design/mlir-in-flow.md)
 
 #### WebAssembly Target (`flow wasm32`, `scripts/tools/llvm_target`)

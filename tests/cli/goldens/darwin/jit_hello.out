@@ -2,3 +2,9 @@
 🔥 JIT compiling hello.flow...
 hello from the cli goldens
 ✅ JIT finished with exit code: 0
+== timings ==
+  emit:     N ms
+  optimize: N ms
+  lower:    N ms
+  link:     N ms
+  run:      N ms

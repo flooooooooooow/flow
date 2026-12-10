@@ -1,0 +1,139 @@
+# `flow gpu-tune`: variants, ranking, failures and the cache.
+#
+# A spec over tools/gpu_tune/scale.flow.in with WG 64 2048, ITEMS 1 16 and
+# STRIDED 0 1 gives eight variants on t4:
+#   - the four with WG=2048 fail: a workgroup holds at most 1024 threads
+#   - of the rest, STRIDED=0 with ITEMS=16 spreads each warp's accesses
+#     over 32 sectors instead of 4, and the 8 MiB it moves exceed the T4's
+#     4 MiB L2, so it predicts 8 times the DRAM time of the others
+#     (212.72 us against 29.21 us) and ranks last
+#   - best.flow is the first passing variant in spec order, since the
+#     others tie
+# A second run takes every variant from the cache. A template naming a
+# parameter the spec does not give is reported for each variant, and a
+# spec with no params is a usage error.
+#
+# Usage: ./flow tool tests/gpu_tune/run.flow
+# Status 0 when nothing failed, 1 otherwise.
+
+import "tools/flow_cli/sys.flow"
+import "scripts/tools/lib/testrun.flow"
+import std.process { ProcCmd, ProcResult, ProcStrs }
+
+let mut FAILS: i32 = 0
+
+function report(status: string, what: string, detail: string) {
+    let mut line: string = status + " " + what
+    if s_len(detail) > 0 {
+        line = line + ": " + detail
+    }
+    outln(line)
+    if s_eq(status, "FAIL") {
+        FAILS = FAILS + 1
+    }
+}
+
+function tune(root: string, args: ptr<ProcStrs>) -> ptr<ProcResult> {
+    let argv: ptr<ProcStrs> = sl_of2(root + "/flow", "gpu-tune")
+    sl_extend(argv, args)
+    let c: ptr<ProcCmd> = cmd(argv)
+    cmd_no_stdin(c)
+    cmd_capture_out(c)
+    cmd_capture_err(c)
+    return run_result(c)
+}
+
+function count(text: string, what: string) -> i32 {
+    let mut n: i32 = 0
+    let mut at: i32 = s_find(text, what, 0)
+    while at >= 0 {
+        n = n + 1
+        at = s_find(text, what, at + s_len(what))
+    }
+    return n
+}
+
+function main() -> i32 {
+    let root: string = tr_enter_root()
+    let work: string = tr_workdir("gpu-tune")
+    let spec: string = work + "/scale.spec"
+    let _s: bool = write_text(spec, "template " + root + "/tools/gpu_tune/scale.flow.in\nparam WG 64 2048\nparam ITEMS 1 16\nparam STRIDED 0 1\n")
+    let out: string = work + "/out"
+    let args: ptr<ProcStrs> = sl_of3(spec, "--chip", "t4")
+    sl_push2(args, "--fresh", "-o")
+    sl_push(args, out)
+    let r: ptr<ProcResult> = tune(root, args)
+    if r.exit_code != 0 {
+        report("FAIL", "tune", "exit " + s_itoa(r.exit_code) + ": " + tr_last_line(s_chomp_all(r.stderr + r.stdout)))
+        cli_exit(1)
+    }
+    let j: string = read_text(out + "/tune.json")
+    let want: ptr<ProcStrs> = s_lines("\"schema\": \"flow.gpu-tune/1\"\n\"ranked_by\": \"predicted\"\n\"best\": \"WG=64 ITEMS=1 STRIDED=0\"\n{\"params\": \"WG=64 ITEMS=16 STRIDED=0\", \"ok\": true, \"predicted_s\": 0.000212715, \"bound\": \"memory\"}\n{\"params\": \"WG=64 ITEMS=1 STRIDED=0\", \"ok\": true, \"predicted_s\": 2.92144e-05, \"bound\": \"memory\"}")
+    let mut miss: string = ""
+    let mut i: i32 = 0
+    while i < sl_len(want) {
+        if not s_contains(j, sl_get(want, i)) { miss = miss + " " + sl_get(want, i) }
+        i = i + 1
+    }
+    if s_len(miss) == 0 {
+        report("PASS", "ranking and tune.json", "")
+    } else {
+        report("FAIL", "ranking and tune.json", "missing" + miss)
+    }
+    if count(j, "\"ok\": false") == 4 and count(j, "\"params\": \"WG=2048") == 4 and count(j, "\"ok\": true") == 4 {
+        report("PASS", "the four WG=2048 variants fail", "")
+    } else {
+        report("FAIL", "the four WG=2048 variants fail", tr_nl_to_space(j))
+    }
+    let lines: ptr<ProcStrs> = s_lines(r.stdout)
+    let mut last_rank: string = ""
+    i = 0
+    while i < sl_len(lines) {
+        if s_starts(sl_get(lines, i), "  4. ") { last_rank = sl_get(lines, i) }
+        i = i + 1
+    }
+    if s_contains(last_rank, "WG=64 ITEMS=16 STRIDED=0") {
+        report("PASS", "the scattered variant ranks last", "")
+    } else {
+        report("FAIL", "the scattered variant ranks last", "rank 4 is `" + last_rank + "`")
+    }
+    let best: string = read_text(out + "/best.flow")
+    if s_contains(best, "@workgroup_size(64)") and s_contains(best, "for k in 0 to 1 {") and not s_contains(best, "${") {
+        report("PASS", "best.flow is the substituted winner", "")
+    } else {
+        report("FAIL", "best.flow is the substituted winner", "")
+    }
+    # The cache.
+    let args2: ptr<ProcStrs> = sl_of3(spec, "--chip", "t4")
+    sl_push2(args2, "-o", out)
+    let r2: ptr<ProcResult> = tune(root, args2)
+    if r2.exit_code == 0 and count(r2.stdout, "(cached)") == 8 {
+        report("PASS", "a second run is all cached", "")
+    } else {
+        report("FAIL", "a second run is all cached", "exit " + s_itoa(r2.exit_code) + ", " + s_itoa(count(r2.stdout, "(cached)")) + " cached")
+    }
+    # A placeholder the spec does not give.
+    let spec3: string = work + "/missing.spec"
+    let _m: bool = write_text(spec3, "template " + root + "/tools/gpu_tune/scale.flow.in\nparam WG 64\nparam ITEMS 1\n")
+    let r3: ptr<ProcResult> = tune(root, sl_of3(spec3, "--chip", "t4"))
+    if r3.exit_code == 1 and s_contains(r3.stdout, "the template names a parameter the spec does not give") {
+        report("PASS", "an unset placeholder fails the variant", "")
+    } else {
+        report("FAIL", "an unset placeholder fails the variant", "exit " + s_itoa(r3.exit_code) + ": " + tr_nl_to_space(s_chomp_all(r3.stdout)))
+    }
+    let spec4: string = work + "/noparams.spec"
+    let _n: bool = write_text(spec4, "template " + root + "/tools/gpu_tune/scale.flow.in\n")
+    let r4: ptr<ProcResult> = tune(root, sl_of3(spec4, "--chip", "t4"))
+    if r4.exit_code == 2 and s_contains(r4.stderr, "no `param NAME V...` line") {
+        report("PASS", "a spec without params is a usage error", "")
+    } else {
+        report("FAIL", "a spec without params is a usage error", "exit " + s_itoa(r4.exit_code))
+    }
+    if FAILS > 0 {
+        outln(s_itoa(FAILS) + " failed")
+        cli_exit(1)
+    }
+    outln("all passed")
+    cli_exit(0)
+    return 0
+}

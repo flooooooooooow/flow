@@ -887,6 +887,10 @@
         {
           "label": "GPU report",
           "path": "gpu/gpu-report.md"
+        },
+        {
+          "label": "GPU tuner",
+          "path": "gpu/gpu-tune.md"
         }
       ]
     },

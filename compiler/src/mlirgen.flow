@@ -91,6 +91,11 @@ import .mlir_effects {
     mlg_add_capability, mlg_intern_eff_op, mlg_emit_unhandled_call,
     mlg_put_unhandled_effect
 }
+import .mlir_pointer {
+    mlg_pointer_load, mlg_pointer_store, mlg_pointer_field,
+    mlg_pointer_index_i64, mlg_pointer_array_elem, mlg_pointer_offset,
+    mlg_pointer_span_data, mlg_pointer_from_memref
+}
 import .mlir_vector { mlg_vector_from_values, mlg_vector_cast }
 import .mlir_complex {
     mlg_complex_make, mlg_complex_part, mlg_complex_op, mlg_complex_binop,
@@ -3355,30 +3360,8 @@ function mlg_cast(m: ptr<Mlg>, v: i32, from_in: i32, dst: i32) -> i32 {
     }
     if dst == MT_PTR and mlg_is_memref_mt(from) == 1 {
         # A memref decays to its aligned base pointer.
-        let ix: i32 = mlg_new_val(m, MT_INDEX)
-        let i64v: i32 = mlg_new_val(m, MT_I64)
-        let pv: i32 = mlg_new_val(m, MT_PTR)
-        mlg_line(m)
-        mlg_v(m, ix)
-        mlg_s(m, " = memref.extract_aligned_pointer_as_index ")
-        mlg_v(m, v)
-        mlg_s(m, " : ")
-        mlg_put_type(m, from)
-        mlg_s(m, " -> index")
-        mlg_nl(m)
-        mlg_line(m)
-        mlg_v(m, i64v)
-        mlg_s(m, " = arith.index_cast ")
-        mlg_v(m, ix)
-        mlg_s(m, " : index to i64")
-        mlg_nl(m)
-        mlg_line(m)
-        mlg_v(m, pv)
-        mlg_s(m, " = llvm.inttoptr ")
-        mlg_v(m, i64v)
-        mlg_s(m, " : i64 to !llvm.ptr")
-        mlg_nl(m)
-        return pv
+        mlg_type_prepare(m, from)
+        return mlg_pointer_from_memref(m, v, from)
     }
     let scalar: i32 = mlg_cast_scalar(m, v, from, dst)
     if scalar != V_NONE {
@@ -3506,27 +3489,13 @@ function mlg_alloca_store(m: ptr<Mlg>, v: i32, t: i32) -> i32 {
 }
 
 function mlg_load(m: ptr<Mlg>, p: i32, t: i32) -> i32 {
-    let v: i32 = mlg_new_val(m, t)
-    mlg_line(m)
-    mlg_v(m, v)
-    mlg_s(m, " = llvm.load ")
-    mlg_v(m, p)
-    mlg_s(m, " : !llvm.ptr -> ")
-    mlg_put_type(m, t)
-    mlg_nl(m)
-    return v
+    mlg_type_prepare(m, t)
+    return mlg_pointer_load(m, p, t)
 }
 
 function mlg_store(m: ptr<Mlg>, v: i32, p: i32, t: i32) {
-    mlg_line(m)
-    mlg_s(m, "llvm.store ")
-    mlg_v(m, v)
-    mlg_s(m, ", ")
-    mlg_v(m, p)
-    mlg_s(m, " : ")
-    mlg_put_type(m, t)
-    mlg_s(m, ", !llvm.ptr")
-    mlg_nl(m)
+    mlg_type_prepare(m, t)
+    mlg_pointer_store(m, v, p, t)
 }
 
 # Python _materialize_struct_value: field-by-field copy.
@@ -6066,70 +6035,23 @@ function mlg_struct_addr0(m: ptr<Mlg>, e: i32, sk: ptr<i32>) -> i32 {
 
 # %g = llvm.getelementptr %p[0, idx] : (!llvm.ptr) -> !llvm.ptr, <struct>
 function mlg_struct_gep(m: ptr<Mlg>, p: i32, k: i32, idx: i32) -> i32 {
-    let g: i32 = mlg_new_val(m, MT_PTR)
-    mlg_line(m)
-    mlg_v(m, g)
-    mlg_s(m, " = llvm.getelementptr ")
-    mlg_v(m, p)
-    mlg_s(m, "[0, ")
-    mlg_i(m, idx)
-    mlg_s(m, "] : (!llvm.ptr) -> !llvm.ptr, ")
-    mlg_put_type(m, MT_STRUCT + k)
-    mlg_nl(m)
-    return g
+    mlg_type_prepare(m, MT_STRUCT + k)
+    return mlg_pointer_field(m, p, MT_STRUCT + k, idx)
 }
 
 # Python _index_to_i64.
 function mlg_index_i64(m: ptr<Mlg>, iv: i32, it: i32) -> i32 {
-    if it == MT_I64 {
-        return iv
-    }
-    let c: i32 = mlg_new_val(m, MT_I64)
-    mlg_line(m)
-    mlg_v(m, c)
-    if it == MT_INDEX {
-        mlg_s(m, " = arith.index_cast ")
-        mlg_v(m, iv)
-        mlg_s(m, " : index to i64")
-    } else {
-        mlg_s(m, " = arith.extsi ")
-        mlg_v(m, iv)
-        mlg_s(m, " : ")
-        mlg_put_type(m, it)
-        mlg_s(m, " to i64")
-    }
-    mlg_nl(m)
-    return c
+    return mlg_pointer_index_i64(m, iv, it)
 }
 
 function mlg_llarr_gep(m: ptr<Mlg>, p: i32, iv: i32, it: i32, la: i32) -> i32 {
-    let i64v: i32 = mlg_index_i64(m, iv, it)
-    let g: i32 = mlg_new_val(m, MT_PTR)
-    mlg_line(m)
-    mlg_v(m, g)
-    mlg_s(m, " = llvm.getelementptr ")
-    mlg_v(m, p)
-    mlg_s(m, "[0, ")
-    mlg_v(m, i64v)
-    mlg_s(m, "] : (!llvm.ptr, i64) -> !llvm.ptr, ")
-    mlg_put_type(m, la)
-    mlg_nl(m)
-    return g
+    mlg_type_prepare(m, la)
+    return mlg_pointer_array_elem(m, p, iv, it, la)
 }
 
 function mlg_ptr_gep(m: ptr<Mlg>, p: i32, iv: i32, it: i32, et: i32) -> i32 {
-    let i64v: i32 = mlg_index_i64(m, iv, it)
-    let g: i32 = mlg_new_val(m, MT_PTR)
-    mlg_line(m)
-    mlg_v(m, g)
-    mlg_s(m, " = llvm.getelementptr ")
-    mlg_v(m, p)
-    mlg_s(m, "[")
-    mlg_v(m, i64v)
-    mlg_s(m, "] : (!llvm.ptr, i64) -> !llvm.ptr, ")
-    mlg_put_type(m, et)
-    mlg_nl(m)
-    return g
+    mlg_type_prepare(m, et)
+    return mlg_pointer_offset(m, p, iv, it, et)
 }
 
 
@@ -6197,15 +6119,9 @@ function mlg_index_type(m: ptr<Mlg>, ie: i32, iv: i32) -> i32 {
 
 # A span's data pointer: extractvalue [0].
 function mlg_span_data(m: ptr<Mlg>, sv: i32, at: i32) -> i32 {
-    let dp: i32 = mlg_new_val(m, MT_PTR)
-    mlg_line(m)
-    mlg_v(m, dp)
-    mlg_s(m, " = llvm.extractvalue ")
-    mlg_v(m, sv)
-    mlg_s(m, "[0] : ")
-    mlg_put_type(m, mlg_span_mt(m, at))
-    mlg_nl(m)
-    return dp
+    let st: i32 = mlg_span_mt(m, at)
+    mlg_type_prepare(m, st)
+    return mlg_pointer_span_data(m, sv, st)
 }
 
 # Python _build_span_value.

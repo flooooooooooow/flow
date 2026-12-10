@@ -42,6 +42,9 @@ Options:
   gpu-report <program> [--chip t4|a100|h100|rtx4090|local | --chip-file F] [--sample N] [--measure] [-o DIR]
                     Soft-run @gpu kernels warp by warp and model their time on a
                     chip; --measure times them through Metal
+  gpu-tune <spec> [--chip NAME] [--measure] [--top K] [--fresh] [-o DIR]
+                    Try every combination of a kernel template's parameters
+                    and rank the variants that match their CPU build
   shader <program>   Run fill-shader demo (Metal; macOS)
   explain <program>  Print the compilation plan for every declarative
                     construct: implementations considered, their costs,

@@ -11,6 +11,12 @@ All notable changes to FLOW will be documented in this file.
   error. The MLIR backend now links a program's `flow.toml` `[native]` sources, libraries
   and frameworks, as the C backend does, and honours `FLOW_OPT_LEVEL` in its link step,
   which a hardcoded `-O2` overrode. Covered by `tests/scripts/run_program_args.flow`.
+- GPU: `flow gpu-tune SPEC` expands a `.flow.in` kernel template over
+  every combination of its `param` values, soft-runs each variant against
+  its own CPU build, ranks the passing ones by the `flow gpu-report` model,
+  and with `--measure` times the best few through Metal. Results are
+  cached by variant source and chip. Example: `tools/gpu_tune/scale.spec`.
+  Checked by `./flow tool tests/gpu_tune/run.flow`. See docs/gpu/gpu-tune.md.
 - GPU: `flow gpu-report PROGRAM` runs the kernel module `flow gpu-lower`
   builds in a SIMT interpreter, checks its buffers against the CPU build,
   counts each dispatch's warp instructions, FLOPs, global sectors, shared
