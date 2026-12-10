@@ -1,0 +1,66 @@
+# stream: a memory-bound kernel for `flow gpu-report`.
+#
+# 2^22 threads each read one f32 and write its double: 32 MiB of traffic
+# for 2^22 FLOPs, so the model calls it memory bound on every chip in its
+# table. Every warp's loads and stores cover whole 32-byte sectors.
+#
+# main() is the CPU build: std.gpu_cpu runs each workgroup's threads and
+# writes the launch spec, the inputs and the result to
+# $FLOW_GPU_LOWER_DATA.
+
+import std.gpu_cpu
+
+extern {
+    function calloc(n: i64, s: i64) -> ptr<void>
+    function fopen(path: string, mode: string) -> ptr<void>
+    function fwrite(buf: ptr<void>, size: i64, count: i64, fp: ptr<void>) -> i64
+    function fputs(s: string, fp: ptr<void>) -> i32
+    function fclose(fp: ptr<void>) -> i32
+    function getenv(name: string) -> string
+}
+
+@gpu
+@workgroup_size(256)
+function stream(x: ptr<f32>, out: ptr<f32>) {
+    let g = gpu_thread_id()
+    out[g] = x[g] * 2.0
+}
+
+struct Args {
+    x: ptr<f32>,
+    out: ptr<f32>
+}
+
+function run_stream(env: ptr<i8>) -> void {
+    let a: ptr<Args> = env as ptr<Args>
+    stream(a[0].x, a[0].out)
+}
+
+function dump(dir: string, name: string, p: ptr<void>, bytes: i64) {
+    let fp: ptr<void> = fopen(dir + "/" + name, "wb")
+    let _w: i64 = fwrite(p, 1, bytes, fp)
+    let _c: i32 = fclose(fp)
+}
+
+function main() -> i32 {
+    let dir: string = getenv("FLOW_GPU_LOWER_DATA")
+    let n: i32 = 4194304
+    let x: ptr<f32> = calloc(n as i64, 4) as ptr<f32>
+    let out: ptr<f32> = calloc(n as i64, 4) as ptr<f32>
+    let mut s: i32 = 4321
+    for i in 0 to n {
+        s = (s * 1103 + 12345) % 65536
+        x[i] = (s as f32) / 4096.0 - 8.0
+    }
+    dump(dir, "in_0.bin", x as ptr<void>, (n as i64) * 4)
+    dump(dir, "in_1.bin", out as ptr<void>, (n as i64) * 4)
+    let mut args: Args = Args { x: x, out: out }
+    if gpu_cpu_launch(run_stream as ptr<void>, &args as ptr<void>, 16384, 1, 1, 256, 1, 1) != 0 {
+        return 1
+    }
+    dump(dir, "out_1.bin", out as ptr<void>, (n as i64) * 4)
+    let fp: ptr<void> = fopen(dir + "/launch.txt", "w")
+    let _a: i32 = fputs("buffer 0 f32 4194304 in\nbuffer 1 f32 4194304 out\ndispatch stream 16384 1 1 0 1\n", fp)
+    let _c: i32 = fclose(fp)
+    return 0
+}

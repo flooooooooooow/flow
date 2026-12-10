@@ -1,0 +1,78 @@
+# banks: workgroup-memory bank conflicts and a divergent branch, with
+# counts small enough to derive by hand (docs/gpu/gpu-report.md).
+#
+# One workgroup of 64 threads, two warps. Each thread stores two values
+# to a 128-element @shared array, contiguous across a warp, so each store
+# is one wavefront. After the barrier each thread reads s[2l]: a warp's
+# 32 reads touch words 0, 2, ..., 62 (or 64, ..., 126), two words in each
+# even bank, so each read takes two wavefronts. The even threads then read
+# s[l]: 16 words a warp in 16 banks, one wavefront each.
+#
+# main() is the CPU build: std.gpu_cpu runs the workgroup's threads as
+# fibers that meet at gpu_barrier(), and writes the launch spec, the
+# inputs and the result to $FLOW_GPU_LOWER_DATA.
+
+import std.gpu_cpu
+
+extern {
+    function calloc(n: i64, s: i64) -> ptr<void>
+    function fopen(path: string, mode: string) -> ptr<void>
+    function fwrite(buf: ptr<void>, size: i64, count: i64, fp: ptr<void>) -> i64
+    function fputs(s: string, fp: ptr<void>) -> i32
+    function fclose(fp: ptr<void>) -> i32
+    function getenv(name: string) -> string
+}
+
+@gpu
+@workgroup_size(64)
+function banks(x: ptr<f32>, out: ptr<f32>) {
+    @shared let mut s: [f32; 128]
+    let l = gpu_local_id_x()
+    s[l] = x[l]
+    s[l + 64] = x[l + 64]
+    gpu_barrier()
+    let a: f32 = s[l * 2]
+    let mut b: f32 = 0.0
+    if l % 2 == 0 {
+        b = s[l]
+    }
+    out[l] = a + b
+}
+
+struct Args {
+    x: ptr<f32>,
+    out: ptr<f32>
+}
+
+function run_banks(env: ptr<i8>) -> void {
+    let a: ptr<Args> = env as ptr<Args>
+    banks(a[0].x, a[0].out)
+}
+
+function dump(dir: string, name: string, p: ptr<void>, bytes: i64) {
+    let fp: ptr<void> = fopen(dir + "/" + name, "wb")
+    let _w: i64 = fwrite(p, 1, bytes, fp)
+    let _c: i32 = fclose(fp)
+}
+
+function main() -> i32 {
+    let dir: string = getenv("FLOW_GPU_LOWER_DATA")
+    let x: ptr<f32> = calloc(128, 4) as ptr<f32>
+    let out: ptr<f32> = calloc(64, 4) as ptr<f32>
+    let mut s: i32 = 4321
+    for i in 0 to 128 {
+        s = (s * 1103 + 12345) % 65536
+        x[i] = (s as f32) / 4096.0 - 8.0
+    }
+    dump(dir, "in_0.bin", x as ptr<void>, 512)
+    dump(dir, "in_1.bin", out as ptr<void>, 256)
+    let mut args: Args = Args { x: x, out: out }
+    if gpu_cpu_launch(run_banks as ptr<void>, &args as ptr<void>, 1, 1, 1, 64, 1, 1) != 0 {
+        return 1
+    }
+    dump(dir, "out_1.bin", out as ptr<void>, 256)
+    let fp: ptr<void> = fopen(dir + "/launch.txt", "w")
+    let _a: i32 = fputs("buffer 0 f32 128 in\nbuffer 1 f32 64 out\ndispatch banks 1 1 1 0 1\n", fp)
+    let _c: i32 = fclose(fp)
+    return 0
+}

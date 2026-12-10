@@ -104,7 +104,7 @@ function gl_vulkan_prefix() -> string {
 
 # The runner binary for `name` (vk_run or metal_run), built from
 # tools/gpu_lower/ when missing or older than its source. "" on failure.
-function gl_runner(name: string) -> string {
+export function gl_runner(name: string) -> string {
     let bin_dir: string = build_root() + "/gpu-lower/bin"
     let _m: bool = mkdir_p(bin_dir)
     let bin: string = bin_dir + "/" + name
@@ -408,7 +408,7 @@ function gl_mlx(kmod: string, program: string, output: string, kernels: ptr<Proc
 # Build one target
 # ---------------------------------------------------------------------------
 
-function gl_build(target: string, kmod: string, program: string, output: string, kernels: ptr<ProcStrs>, chip: string, amd_chip: string, sdk: string, work: string) -> i32 {
+export function gl_build(target: string, kmod: string, program: string, output: string, kernels: ptr<ProcStrs>, chip: string, amd_chip: string, sdk: string, work: string) -> i32 {
     let tw: string = work + "/" + target
     rm_rf(tw)
     let _m: bool = mkdir_p(tw)
@@ -481,7 +481,7 @@ function gl_cpu_cc() -> string {
 }
 
 # The CPU build of `program` run with its data directory `data`.
-function gl_cpu_run(program: string, data: string, work: string) -> i32 {
+export function gl_cpu_run(program: string, data: string, work: string) -> i32 {
     rm_rf(data)
     let _m: bool = mkdir_p(data)
     sink_push(SINK_NULL, SINK_SAME)
@@ -539,7 +539,7 @@ function gl_ulp(a: i32, b: i32) -> i64 {
 
 # Compare every out_IDX.bin of the CPU run with the GPU's gpu_IDX.bin.
 # Prints one line per buffer; 0 when all are within `ulp`.
-function gl_compare(target: string, data: string, gpu: string, ulp: i32) -> i32 {
+export function gl_compare(target: string, data: string, gpu: string, ulp: i32) -> i32 {
     let lines: ptr<ProcStrs> = s_lines(read_text(data + "/launch.txt"))
     let mut bad: i32 = 0
     let mut checked: i32 = 0
