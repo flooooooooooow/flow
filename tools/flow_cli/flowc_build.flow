@@ -278,7 +278,11 @@ export function flowc_ensure(root: string, cc_only: bool) -> string {
         return ""
     }
     if not cc_only and flowc_snapshot_lags(root) {
-        errln("ensure_flowc: compiler/src differs from the Stage-A snapshot; building flowc from it")
+        # Quiet by default: callers compare a compiled program's stderr with a
+        # golden, and this line would land in it.
+        if s_len(env("FLOW_VERBOSE")) > 0 {
+            errln("ensure_flowc: compiler/src differs from the Stage-A snapshot; building flowc from it")
+        }
         return flowc_host(root)
     }
     if build_bootstrap(root) {
