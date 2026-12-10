@@ -6,6 +6,8 @@ on:
     branches: [main]
     paths:
       - 'compiler/src/**'
+  # For recovery: regenerate from the current main when a run was lost.
+  workflow_dispatch:
 # The snapshot pull request is opened with the workflow token. GitHub holds
 # the workflow runs of such a pull request until someone with write access
 # approves them. This job approves them itself: it made the branch, and the
@@ -25,6 +27,7 @@ jobs:
     # snapshot of the newest compiler sources is worth landing.
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    if: github.ref == 'refs/heads/main'
     concurrency:
       group: stage-a-snapshot-main
       cancel-in-progress: true
