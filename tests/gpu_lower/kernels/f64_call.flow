@@ -1,0 +1,38 @@
+# f64_call: float literals across a call to another @gpu function (#1908
+# with #1909).
+#
+# A call is a context of its own. `scale64` is an f64 helper: its literal
+# argument 1.5 takes the f64 of the parameter it is bound to, and the 0.25 in
+# its returned expression takes the f64 of its return type. `triple32` is an
+# f32 helper called from a statement that assigns an f64 local: the width
+# that statement wants must stop at the call, so its 3.0 stays f32.
+#
+# Without the call boundary the caller's f64 reached the first literal it
+# met, in an argument or in the callee, and the rest stayed f32. mlir-opt
+# then rejected the module for mixing f32 and f64 in one arith op.
+#
+# Checked by tests/gpu_lower/lower.txt through tests/gpu_lower/run.flow.
+
+import std.gpu_cpu
+
+@gpu
+function scale64(v: f64, k: f64) -> f64 {
+    return v * k + 0.25
+}
+
+@gpu
+function triple32(v: f32) -> f32 {
+    return v * 3.0
+}
+
+@gpu
+@workgroup_size(64, 1)
+export function k64c(x: ptr<f64>, w: ptr<f32>, y: ptr<f64>, n: i32) {
+    let i = gpu_thread_id_x()
+    let mut v: f64 = 0.0
+    if i < n {
+        v = scale64(x[i], 1.5)
+        v = (triple32(w[i]) as f64) + v
+    }
+    y[i] = v
+}

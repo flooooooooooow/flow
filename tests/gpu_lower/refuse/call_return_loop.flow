@@ -1,0 +1,16 @@
+# expect: return under a loop of an @gpu function
+import std.gpu_cpu
+@gpu
+function first_positive(v: f32, n: i32) -> f32 {
+    for i in 0 to n {
+        if v > 0.0 {
+            return v
+        }
+    }
+    return 0.0
+}
+@gpu
+function k(x: ptr<f32>) {
+    let t = gpu_thread_id()
+    x[t] = first_positive(x[t], 4)
+}

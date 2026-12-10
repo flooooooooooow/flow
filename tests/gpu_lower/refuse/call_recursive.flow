@@ -1,0 +1,11 @@
+# expect: recursive call to an @gpu function
+import std.gpu_cpu
+@gpu
+function down(v: f32, n: i32) -> f32 {
+    return down(v, n - 1) + v
+}
+@gpu
+function k(x: ptr<f32>) {
+    let t = gpu_thread_id()
+    x[t] = down(1.0, 4)
+}

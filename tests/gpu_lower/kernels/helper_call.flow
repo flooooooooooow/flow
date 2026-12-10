@@ -1,0 +1,111 @@
+# helper_call: a kernel calls other @gpu functions (#1908). `store_at` is the
+# epilogue a register-blocked kernel would otherwise repeat per tile: it takes
+# the output pointer, and `affine` calls `twice` in turn, so the call chain is
+# two deep and the inlined body carries an `if` of its own.
+#
+# main() is the CPU build of the same kernel: it runs it per thread id, checks
+# the results against the helper functions called directly, and writes the
+# launch spec, the inputs and the CPU result to $FLOW_GPU_LOWER_DATA for
+# `flow gpu-lower --run`.
+
+extern {
+    function calloc(n: i64, s: i64) -> ptr<void>
+    function fopen(path: string, mode: string) -> ptr<void>
+    function fwrite(buf: ptr<void>, size: i64, count: i64, fp: ptr<void>) -> i64
+    function fputs(s: string, fp: ptr<void>) -> i32
+    function fclose(fp: ptr<void>) -> i32
+    function getenv(name: string) -> string
+}
+
+let mut cpu_tid_x: i32 = 0
+
+function gpu_thread_id() -> i32 {
+    return cpu_tid_x
+}
+
+@gpu
+function twice(v: f32) -> f32 {
+    let two: f32 = 2.0
+    return v * two
+}
+
+@gpu
+function affine(v: f32, k: f32) -> f32 {
+    return twice(v) + k
+}
+
+@gpu
+function store_at(dst: ptr<f32>, i: i32, v: f32) {
+    let hi: f32 = 100.0
+    if v > hi {
+        dst[i] = hi
+    } else {
+        dst[i] = twice(v)
+    }
+}
+
+@gpu
+@workgroup_size(64, 1)
+function helper_call(x: ptr<f32>, y: ptr<f32>, n: i32) {
+    let t: i32 = gpu_thread_id()
+    if t < n {
+        store_at(y, t, affine(x[t], 1.5))
+    }
+}
+
+function dump(dir: string, name: string, p: ptr<void>, bytes: i64) {
+    let fp: ptr<void> = fopen(dir + "/" + name, "wb")
+    let _w: i64 = fwrite(p, 1, bytes, fp)
+    let _c: i32 = fclose(fp)
+}
+
+function main() -> i32 {
+    let dir: string = getenv("FLOW_GPU_LOWER_DATA")
+    let threads: i32 = 64
+    let n: i32 = 48
+    let x: ptr<f32> = calloc(64, 4) as ptr<f32>
+    let y: ptr<f32> = calloc(64, 4) as ptr<f32>
+    let nn: ptr<i32> = calloc(1, 4) as ptr<i32>
+    nn[0] = n
+    for i in 0 to threads {
+        x[i] = ((i - 8) * 8) as f32
+    }
+    dump(dir, "in_0.bin", x as ptr<void>, 256)
+    dump(dir, "in_1.bin", y as ptr<void>, 256)
+    dump(dir, "in_2.bin", nn as ptr<void>, 4)
+    for t in 0 to threads {
+        cpu_tid_x = t
+        helper_call(x, y, n)
+    }
+
+    # Threads past n write nothing: y started at zero.
+    for i in n to threads {
+        if y[i] != 0.0 { return 2 }
+    }
+    for i in 0 to n {
+        let v: f32 = affine(x[i], 1.5)
+        if v > 100.0 {
+            if y[i] != 100.0 { return 3 }
+        } else {
+            if y[i] != twice(v) { return 4 }
+        }
+    }
+    # x[0] = -64, so 2 * -64 + 1.5 = -126.5 and twice that is -253.
+    if y[0] != 0.0 - 253.0 { return 5 }
+    # x[14] = 48: 97.5 unclamped, 195 stored.
+    if y[14] != 195.0 { return 6 }
+    # x[15] = 56: 113.5 clamps to the 100 the callee stores.
+    if y[15] != 100.0 { return 7 }
+
+    dump(dir, "out_1.bin", y as ptr<void>, 256)
+    let fp: ptr<void> = fopen(dir + "/launch.txt", "w")
+    let _a: i32 = fputs(
+        "buffer 0 f32 64 in\n" +
+        "buffer 1 f32 64 out\n" +
+        "buffer 2 i32 1 scalar\n" +
+        "dispatch helper_call 1 1 1 0 1 2\n",
+        fp
+    )
+    let _c: i32 = fclose(fp)
+    return 0
+}

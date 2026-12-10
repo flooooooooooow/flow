@@ -53,6 +53,79 @@ kernel's workgroup size to `local.txt` (`NAME X Y Z`) beside `launch.txt`,
 and the Metal and MLX runners launch threadgroups of that size. Vulkan
 takes it from the SPIR-V.
 
+### Calls to another `@gpu` function
+
+A kernel may call a function that also carries `@gpu`, and the emitter
+inlines it. So a register-blocked kernel keeps one copy of its epilogue
+instead of repeating the store code per tile:
+
+```flow
+@gpu
+function store_at(dst: ptr<f32>, i: i32, v: f32) {
+    if v > 100.0 {
+        dst[i] = 100.0
+    } else {
+        dst[i] = v
+    }
+}
+
+@gpu
+@workgroup_size(64, 1)
+function k(x: ptr<f32>, y: ptr<f32>, n: i32) {
+    let t: i32 = gpu_thread_id()
+    if t < n {
+        store_at(y, t, x[t])
+    }
+}
+```
+
+The arguments are evaluated once, in the caller's scope, and bound to the
+callee's parameters; the callee's statements then run in place. Nothing
+becomes a device function, so the callee has no ABI of its own and takes
+the caller's memrefs as they are.
+
+A `return` under an `if` is an early return, which is how most helpers are
+written:
+
+```flow
+@gpu
+function clamp_pos(v: f32) -> f32 {
+    if v > 0.0 {
+        return v
+    }
+    return 0.0
+}
+```
+
+The emitter drops a kernel's `return`, so an inlined return cannot end the
+caller's block. The branch that returns yields its value out of a
+value-carrying `scf.if` instead, and the rest of the callee runs in the else
+region, so those statements still only run on the path that reaches them:
+
+```mlir
+%v1 = scf.if %v0 -> (f32) {
+  scf.yield %v : f32
+} else {
+  ... the return at the callee's top level ...
+  scf.yield %c0 : f32
+}
+```
+
+An `else` that returns too is the same shape, and when both arms return, the
+statements after the `if` are dead and are dropped. A helper that returns
+nothing carries its early return the same way, in an `scf.if` with no
+result. A return under a loop is still refused by name, since the emitter
+has no way to carry a value out of a loop, as is a return before the last
+statement of its block. Recursion is refused too, by depth, since inlining
+does not terminate on it. A call is never assumed uniform: the callee may
+read a thread id through its parameters, so a `gpu_barrier()` under a
+condition built from an inlined call is refused.
+
+A call is a context of its own for float literals (#1909). A literal
+argument takes the width of the parameter it is bound to, and a literal in
+the returned expression takes the width of the declared return type. The
+width the calling statement wants does not reach into the callee.
+
 ## Workgroups and workgroup memory
 
 Issue #1885 adds two attributes.
@@ -546,7 +619,9 @@ and the rest were 1 ulp away; the round trips matched all 256.
   `i < n and x[i] > 0.0` never loads `x[n]`. A cast between two scalar
   types is the arith conversion the host's C cast performs (`arith.sitofp`
   and `fptosi`, `extf` and `truncf`, `extsi` and `trunci`); a cast to or
-  from a pointer, bool or unsigned type is refused by name. A local
+  from a pointer, bool or unsigned type is refused by name. It inlines
+  a call to another `@gpu` function (see "Calls to another `@gpu`
+  function"), which does reach the callee's statements. A local
   assigned inside an `if` is not merged after it. The Lennard-Jones kernel
   splits its pair loop at `i` to skip the self pair without a branch.
 - A kernel may call `exp`, `exp2`, `log`, `log2`, `sqrt`, `sin`, `cos`,

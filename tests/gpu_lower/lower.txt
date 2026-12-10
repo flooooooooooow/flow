@@ -12,3 +12,10 @@
 # 0f3FC00000 as f32 in the PTX, so both kernels are checked in one program.
 tests/gpu_lower/kernels/f64_literals.flow ptx 0d3FF8000000000000
 tests/gpu_lower/kernels/f64_literals.flow ptx 0f3FC00000
+#
+# f64_call: a call to another @gpu function is a context of its own for
+# float literals (#1908 with #1909). k64c's f64 helper adds the literal 0.25
+# (0d3FD0000000000000) to its f64 product, and its f32 helper, called from a
+# statement that assigns an f64 local, keeps its 3.0 f32 (0f40400000).
+tests/gpu_lower/kernels/f64_call.flow ptx 0d3FD0000000000000
+tests/gpu_lower/kernels/f64_call.flow ptx 0f40400000
