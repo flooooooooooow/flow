@@ -3,8 +3,9 @@
 # Fields are split on spaces. cwd=proj runs in a fresh copy of
 # tests/cli/fixtures/proj, cwd=empty in a fresh empty directory; the
 # default is the repository root. @ROOT in an argument is the repository
-# root. files= lists paths, relative to the case's directory, whose state
-# is recorded after the run. stdin= is a file relative to the root.
+# root; @WORK in an env value is the run's scratch directory. files=
+# lists paths, relative to the case's directory, whose state is
+# recorded after the run. stdin= is a file relative to the root.
 
 # Help, version, unknown commands
 help -- help
@@ -84,7 +85,7 @@ mlir_gpu_retired -- mlir tests/cli/fixtures/hello.flow --gpu
 mlir_print_pipeline -- mlir tests/cli/fixtures/hello.flow --print-pass-pipeline
 mlir_run_noargs -- mlir-run
 jit_noargs -- jit
-jit_hello -- jit tests/cli/fixtures/hello.flow
+jit_hello env=XDG_CACHE_HOME=@WORK/jit_hello_cache -- jit tests/cli/fixtures/hello.flow
 gpu_noargs -- gpu
 gpu_hello -- gpu tests/cli/fixtures/hello.flow
 shader_noargs -- shader
