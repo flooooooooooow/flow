@@ -1,0 +1,157 @@
+# `flow gpu-report`: the soft run's counts, its parity with the CPU build,
+# the model, the outputs and the Metal timing.
+#
+#   1. saxpy on t4 and tools/gpu_report/banks.flow give the counts and
+#      times derived by hand in docs/gpu/gpu-report.md, to the digit
+#   2. every program in tests/gpu_lower/cases.txt soft-runs to the CPU
+#      build's buffers within its tolerance
+#   3. the parity check can fail: reduce with FLOW_GPU_LOWER_MUTATE=addf-subf
+#      (one arith.addf turned into arith.subf) must exit 1 with a FAIL line
+#   4. --sample runs the workgroups it says, and the model scales them
+#   5. --chip-file: a chip without launch cost makes saxpy memory bound;
+#      an unknown key is a usage error
+#   6. trace.json and report.html hold their events and plots
+#   7. on macOS, --measure records a Metal time; elsewhere SKIP
+#
+# Usage: ./flow tool tests/gpu_report/run.flow
+# Status 0 when nothing failed, 1 otherwise.
+
+import "tools/flow_cli/sys.flow"
+import "scripts/tools/lib/testrun.flow"
+import std.process { ProcCmd, ProcResult, ProcStrs }
+
+let mut FAILS: i32 = 0
+
+function report(status: string, what: string, detail: string) {
+    let mut line: string = status + " " + what
+    if s_len(detail) > 0 {
+        line = line + ": " + detail
+    }
+    outln(line)
+    if s_eq(status, "FAIL") {
+        FAILS = FAILS + 1
+    }
+}
+
+function gpu_report(root: string, args: ptr<ProcStrs>, mutate: bool) -> ptr<ProcResult> {
+    let argv: ptr<ProcStrs> = sl_of2(root + "/flow", "gpu-report")
+    sl_extend(argv, args)
+    let c: ptr<ProcCmd> = cmd(argv)
+    if mutate {
+        cmd_env(c, "FLOW_GPU_LOWER_MUTATE", "addf-subf")
+    }
+    cmd_no_stdin(c)
+    cmd_capture_out(c)
+    cmd_capture_err(c)
+    return run_result(c)
+}
+
+# Every string of `want` (one a line) must be in `text`; the missing ones.
+function missing(text: string, want: string) -> string {
+    let w: ptr<ProcStrs> = s_lines(want)
+    let mut out: string = ""
+    let mut i: i32 = 0
+    while i < sl_len(w) {
+        let s: string = sl_get(w, i)
+        i = i + 1
+        if s_len(s) > 0 and not s_contains(text, s) {
+            if s_len(out) > 0 { out = out + " " }
+            out = out + s
+        }
+    }
+    return out
+}
+
+function check_report(root: string, what: string, args: ptr<ProcStrs>, file: string, want: string) {
+    let r: ptr<ProcResult> = gpu_report(root, args, false)
+    if r.exit_code != 0 {
+        report("FAIL", what, "exit " + s_itoa(r.exit_code) + ": " + tr_last_line(s_chomp_all(r.stderr + r.stdout)))
+        return
+    }
+    let m: string = missing(read_text(file), want)
+    if s_len(m) > 0 {
+        report("FAIL", what, "missing " + m)
+    } else {
+        report("PASS", what, "")
+    }
+}
+
+function main() -> i32 {
+    let root: string = tr_enter_root()
+    let work: string = tr_workdir("gpu-report")
+    # 1. Counts derived by hand.
+    let sax: string = work + "/saxpy"
+    check_report(root, "saxpy counts on t4", s_words("tests/gpu_lower/kernels/saxpy.flow --chip t4 -o " + sax), sax + "/report.json",
+        "\"schema\": \"flow.gpu-report/1\"\n\"fma32\": 32,\n\"int\": 96,\n\"load_global\": 64,\n\"store_global\": 32,\n\"flop32\": 2000,\n\"load_global_bytes\": 8000,\n\"load_global_sectors\": 250,\n\"store_global_sectors\": 125,\n\"read_bytes\": 8000,\n\"written_bytes\": 4000}\n\"simt_efficiency\": 0.986607,\n\"compute_s\": 1.00629e-08,\n\"memory_s\": 3.75e-08,\n\"latency_s\": 1.76101e-08,\n\"predicted_s\": 3.0375e-06,\n\"bound\": \"launch\"\n\"buffer 2: 1000/1000 bit-identical\"")
+    let bk: string = work + "/banks"
+    check_report(root, "banks counts on t4", s_words("tools/gpu_report/banks.flow --chip t4 -o " + bk), bk + "/report.json",
+        "\"shared_bytes\": 512,\n\"load_shared\": 4,\n\"store_shared\": 4,\n\"barrier\": 2}\n\"load_shared_wavefronts\": 6,\n\"store_shared_wavefronts\": 4,\n\"load_shared_bytes\": 384,\n\"shared_wavefronts_per_access\": 1.25,\n\"load_global_sectors\": 16,\n\"store_global_sectors\": 8,\n\"flop32\": 64,\n\"occupancy\": 1,")
+    # 2. Parity with the CPU build.
+    let cases: ptr<ProcStrs> = s_lines(read_text("tests/gpu_lower/cases.txt"))
+    let mut i: i32 = 0
+    while i < sl_len(cases) {
+        let w: ptr<ProcStrs> = s_words(sl_get(cases, i))
+        i = i + 1
+        if sl_len(w) < 2 or s_starts(sl_get(w, 0), "#") { continue }
+        let prog: string = sl_get(w, 0)
+        let args: ptr<ProcStrs> = sl_of3(prog, "--chip", "t4")
+        sl_push2(args, "--ulp", sl_get(w, 1))
+        sl_push2(args, "-o", work + "/case")
+        let r: ptr<ProcResult> = gpu_report(root, args, false)
+        if r.exit_code == 0 and not s_contains(r.stdout, "out of tolerance") {
+            report("PASS", "parity " + prog, "")
+        } else {
+            report("FAIL", "parity " + prog, "exit " + s_itoa(r.exit_code) + ": " + tr_nl_to_space(s_chomp_all(r.stdout + r.stderr)))
+        }
+    }
+    # 3. The check can fail.
+    let mr: ptr<ProcResult> = gpu_report(root, s_words("tests/gpu_lower/kernels/reduce.flow --chip t4 -o " + work + "/mutate"), true)
+    if mr.exit_code == 1 and s_contains(mr.stdout, "FAIL") and s_contains(mr.stdout, "out of tolerance") {
+        report("PASS", "mutated reduce fails parity", "")
+    } else {
+        report("FAIL", "mutated reduce fails parity", "exit " + s_itoa(mr.exit_code) + ": " + tr_nl_to_space(s_chomp_all(mr.stdout)))
+    }
+    # 4. Sampling.
+    let fl: string = work + "/fma"
+    check_report(root, "fma_loop --sample 4", s_words("tools/gpu_report/fma_loop.flow --chip t4 --sample 4 -o " + fl), fl + "/report.json",
+        "\"sample\": 4,\n\"groups\": 256, \"groups_run\": 4\n\"bound\": \"compute\"\nNot compared with the CPU build")
+    # 5. Chip files.
+    let chip: string = work + "/nolaunch.txt"
+    let _c: bool = write_text(chip, "name nolaunch\nlabel T4 without launch cost\nunits 40\nclock_ghz 1.59\nfp32 64\nfp64 2\nint 64\nsfu 16\nldst 16\nissue 4\ndram_gbs 320\nl2_mb 4\nshared_kb 64\nthreads 1024\ngroups 16\nlaunch_us 0\nsource test\n")
+    let cf: string = work + "/chipfile"
+    check_report(root, "--chip-file", s_words("tests/gpu_lower/kernels/saxpy.flow --chip-file " + chip + " -o " + cf), cf + "/report.json",
+        "\"name\": \"nolaunch\"\n\"predicted_s\": 3.75e-08,\n\"bound\": \"memory\"")
+    let bad: string = work + "/bad.txt"
+    let _b: bool = write_text(bad, "name bad\nwarp_size 32\n")
+    let br: ptr<ProcResult> = gpu_report(root, s_words("tests/gpu_lower/kernels/saxpy.flow --chip-file " + bad), false)
+    if br.exit_code == 2 and s_contains(br.stderr, "unknown key warp_size") {
+        report("PASS", "--chip-file with an unknown key", "")
+    } else {
+        report("FAIL", "--chip-file with an unknown key", "exit " + s_itoa(br.exit_code) + ": " + tr_last_line(s_chomp_all(br.stderr)))
+    }
+    # 6. The other outputs.
+    let tm: string = missing(read_text(sax + "/trace.json"), "\"traceEvents\"\n\"name\": \"saxpy\", \"ph\": \"X\"\n\"dur\": 3.0375,")
+    let hm: string = missing(read_text(sax + "/report.html"), "<!DOCTYPE html>\naria-label=\"Time per dispatch\"\naria-label=\"Roofline\"\naria-label=\"Issue time by instruction group\"\n<table>")
+    if s_len(tm) == 0 and s_len(hm) == 0 {
+        report("PASS", "trace.json and report.html", "")
+    } else {
+        report("FAIL", "trace.json and report.html", "missing " + tm + " " + hm)
+    }
+    # 7. Metal timing.
+    let ms: string = work + "/measure"
+    let me: ptr<ProcResult> = gpu_report(root, s_words("tools/gpu_report/banks.flow --chip t4 --measure --repeat 3 -o " + ms), false)
+    if me.exit_code == 3 {
+        report("SKIP", "--measure", tr_last_line(s_chomp_all(me.stderr)))
+    } elif me.exit_code == 0 and s_contains(read_text(ms + "/report.json"), "\"measured\": {\"first_s\": ") {
+        report("PASS", "--measure", "")
+    } else {
+        report("FAIL", "--measure", "exit " + s_itoa(me.exit_code) + ": " + tr_last_line(s_chomp_all(me.stderr + me.stdout)))
+    }
+    if FAILS > 0 {
+        outln(s_itoa(FAILS) + " failed")
+        cli_exit(1)
+    }
+    outln("all passed")
+    cli_exit(0)
+    return 0
+}
