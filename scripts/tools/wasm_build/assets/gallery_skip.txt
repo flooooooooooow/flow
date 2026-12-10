@@ -6,3 +6,8 @@ hashmap_i64_smoke	regression probe for the i64 hash map
 simple_for	prints a PPM header and nothing else
 know_demo	compiler-internal check of claim fingerprints
 graphics	a module of types with no program to watch
+distributed_digital_twins	does not link for the browser yet: flow_thread_spawn is undefined
+hmac_sha256	does not link for the browser yet: flow_hmac_sha256 is undefined
+mouse_probe	a pointer calibration probe
+softmax_fp32_regression	regression probe for f32 softmax
+know_index_demo	compiler-internal check of the claim index

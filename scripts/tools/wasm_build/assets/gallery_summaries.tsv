@@ -42,3 +42,12 @@ memory_pool	Fixed-size block allocator with O(1) allocation and deallocation
 ring_buffer	A single-producer, single-consumer lock-free queue
 sha256	SHA-256 in pure Flow
 cyclic_ca	Spirals out of pure noise in a cyclic cellular automaton
+checkers_gfx	Two-player hotseat checkers
+hanoi_gfx	The classic disk puzzle
+icy_tower_gfx	A momentum platformer: running speed sets jump height
+jumper_gfx	A vertical platformer with moving and crumbling platforms
+lane_racer_gfx	A top-down four-lane racing game
+maze_chase_gfx	A maze game with pellets and three ghost styles
+ga_flappy	Neuroevolution on a headless flappy game
+policy_pong	REINFORCE policy gradient on headless pong
+q_snake	Tabular Q-learning on headless snake

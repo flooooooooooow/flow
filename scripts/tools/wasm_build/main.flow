@@ -2144,7 +2144,7 @@ function gallery_one(argc: i32, argv: ptr<string>) -> i32 {
     rec = rec + "status\tok\ngfx\t" + json_bool(b[0].gfx) + "\nwasm_bytes\t" + ft_itoa(b[0].wasm_bytes) + "\njs_bytes\t" + ft_itoa(b[0].js_bytes) + "\ntotal_bytes\t" + ft_itoa(total) + "\npage\t" + name + "/index.html\n"
     let mut mlir_note: string = ""
     if with_mlir {
-        rec = rec + gallery_mlir(name, title, relp, out_dir, opt, timeout)
+        rec = rec + gallery_mlir(name, title, relp, out_dir, opt, timeout, keep_c)
         mlir_note = "  mlir " + rec_get(md_splitlines(rec), "mlir")
     }
     let _w2: bool = ft_write_file(argv[2] + ".rec", rec)
@@ -2155,7 +2155,7 @@ function gallery_one(argc: i32, argv: ptr<string>) -> i32 {
 # The same program through the MLIR backend, into OUT_DIR/mlir. Returns the
 # record lines: mlir ok with its page and size, or mlir failed with the
 # reason. A failure here leaves the C build as it was.
-function gallery_mlir(name: string, title: string, relp: string, out_dir: string, opt: string, timeout: i32) -> string {
+function gallery_mlir(name: string, title: string, relp: string, out_dir: string, opt: string, timeout: i32, keep: bool) -> string {
     let m: ptr<Build> = build_new()
     let _n: string = apply_extras(m, name)
     if m[0].threads {
@@ -2168,6 +2168,10 @@ function gallery_mlir(name: string, title: string, relp: string, out_dir: string
     m[0].opt = opt
     m[0].timeout = timeout
     m[0].backend = "mlir"
+    let base: string = out_dir + "/mlir/" + name
+    if keep and ft_exists(out_dir + "/mlir/index.html") and ft_exists(base + ".js") and ft_exists(base + ".wasm") {
+        return "mlir\tok\nmlir_page\t" + name + "/mlir/index.html\nmlir_bytes\t" + ft_itoa(file_size(base + ".js") + file_size(base + ".wasm")) + "\n"
+    }
     if build(m) == false {
         let _r: i32 = pr_run("rm -rf " + pr_quote(out_dir + "/mlir"))
         return "mlir\tfailed\nmlir_error\t" + ft_replace(ft_replace(m[0].error, "\n", " "), "\t", " ") + "\n"

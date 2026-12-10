@@ -1,8 +1,10 @@
 # WebAssembly Gallery
 
-162 Flow examples compiled to WebAssembly, every one of them runnable in a
+161 Flow examples compiled to WebAssembly, every one of them runnable in a
 browser. Every one is the unedited source from this repository, put through
-Flow → C → `emcc`.
+Flow → C → `emcc`. 142 of them are also published through the MLIR backend,
+Flow → MLIR → LLVM → `emcc`. The gallery has a switch between the two, and a
+card whose program does not build through MLIR says why.
 
 **[Open the searchable live gallery](../wasm/index.html)**. Individual examples have shareable URLs, including [Gray Scott](../wasm/index.html#gray_scott), [Snake](../wasm/index.html#snake_gfx) and [2048](../wasm/index.html#2048_gfx). The pages below only run
 there. This page describes the examples; the interactive runners live in the separate static gallery under `/wasm/`.
@@ -18,6 +20,13 @@ Build the whole thing:
 python3 -m http.server 8000 --directory site
 # open http://localhost:8000/wasm/
 ```
+
+`--keep-c` leaves the C builds already in `site/wasm` as they are and adds
+only what is missing, such as the MLIR build in `NAME/mlir/`. `--backends c`
+skips MLIR. The card text comes from the header comment of each source, or
+from `scripts/tools/wasm_build/assets/gallery_summaries.tsv` when that has a
+line for the program. `gallery_skip.txt` beside it lists the programs the
+gallery leaves out, each with its reason.
 
 Build one program:
 
