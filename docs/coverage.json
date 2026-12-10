@@ -284,6 +284,7 @@
     "stdlib:ui_layout": "library/stdlib-api.md",
     "stdlib:ui2d": "library/stdlib-api.md",
     "stdlib:units_si": "language/types.md",
+    "stdlib:utc": "library/stdlib-api.md",
     "stdlib:vec": "library/stdlib-api.md",
     "stdlib:verify": "language/mathlib-equivalence-toc.md",
     "stdlib:vulkan": "book/appendix-c-command-reference.md",

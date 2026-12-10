@@ -161,33 +161,7 @@ export function pl_jobs() -> i32 {
 # and stderr merged into the file logs[i] (`cmd > LOG 2>&1`). Returns the
 # shell status of each command, by index.
 export function pl_run_pool(cmds: ptr<ptr<ProcCmd>>, logs: ptr<ProcStrs>, jobs: i32) -> ptr<i32> {
-    let n: i32 = sl_len(logs)
-    let status: ptr<i32> = malloc(((n + 1) * 4) as i64) as ptr<i32>
-    let slots: ptr<ptr<ProcHandle>> = malloc(((jobs + 1) * 8) as i64) as ptr<ptr<ProcHandle>>
-    let owner: ptr<i32> = malloc(((jobs + 1) * 4) as i64) as ptr<i32>
-    let at: ptr<i32> = malloc(4) as ptr<i32>
-    let mut next: i32 = 0
-    let mut active: i32 = 0
-    while next < n or active > 0 {
-        while active < jobs and next < n {
-            let c: ptr<ProcCmd> = cmds[next]
-            proc_stdout(c, PROC_CAPTURE)
-            proc_stderr(c, PROC_MERGE)
-            slots[active] = proc_spawn(c)
-            owner[active] = next
-            active = active + 1
-            next = next + 1
-        }
-        let r: ptr<ProcResult> = proc_wait_any(slots, active, at)
-        let k: i32 = at[0]
-        let i: i32 = owner[k]
-        status[i] = shell_status(cmds[i], r)
-        let _w: bool = write_text(sl_get(logs, i), r.stdout)
-        active = active - 1
-        slots[k] = slots[active]
-        owner[k] = owner[active]
-    }
-    return status
+    return run_pool(cmds, logs, jobs)
 }
 
 # Write (PATH) or append (+PATH) text.

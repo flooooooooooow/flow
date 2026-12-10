@@ -7,11 +7,14 @@
 #
 # python and python3 are stubbed out on PATH: nothing here may need them.
 #
-# Usage: ./flow test-scripts [--shards N --shard I] [name...]
-#        ./flow tool tests/scripts/run.flow [--shards N --shard I] [name...]
+# Usage: ./flow test-scripts [--list] [--shards N --shard I] [name...]
+#        ./flow tool tests/scripts/run.flow [--list] [--shards N --shard I] [name...]
 #
 # --shards N --shard I runs the files whose position mod N is I (I from 0),
 # so CI can split the directory across jobs.
+#
+# --list prints the names the run would take, one per line, and runs none.
+# tests/scripts/script_shards.flow checks the shard rule through it.
 
 import "tools/flow_cli/sys.flow"
 import std.process { ProcStrs, proc_args, proc_chdir }
@@ -31,6 +34,7 @@ function main() -> i32 {
     let only: ptr<ProcStrs> = sl_new()
     let mut shards: i32 = 1
     let mut shard: i32 = 0
+    let mut list_only: bool = false
     let mut a: i32 = 0
     while a < sl_len(args) {
         let arg: string = sl_get(args, a)
@@ -40,6 +44,8 @@ function main() -> i32 {
         } elif s_eq(arg, "--shard") and a + 1 < sl_len(args) {
             a = a + 1
             shard = s_atoi(sl_get(args, a), 0)
+        } elif s_eq(arg, "--list") {
+            list_only = true
         } else {
             sl_push(only, arg)
         }
@@ -86,10 +92,18 @@ function main() -> i32 {
                 continue
             }
         }
+        if list_only {
+            outln(name)
+            continue
+        }
         ran = ran + 1
         if run_argv(sl_of3("./flow", "tool", prog)) != 0 {
             sl_push(failed, name)
         }
+    }
+
+    if list_only {
+        cli_exit(0)
     }
 
     let calls: string = read_text(dir + "/python-calls.log")

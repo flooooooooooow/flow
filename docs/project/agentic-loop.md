@@ -199,9 +199,9 @@ a second policy or ledger.
 ### Library boundary
 
 The numerical Sofia-class ODE/PDE implementation and application benchmarks
-belong in flooooooooooow/flow-ODE-PDE-Schnizz. Existing #1650 to #1653 acceptance
-trackers remain canonical until the extraction and downstream test parity
-are verified; do not open duplicate checklists. Preserve existing PRs and
+belong in flooooooooooow/flow-ODE-PDE-Schnizz. Issues #1650 to #1653 closed on
+2026-12-09 and their remaining work is tracked in that repository; do not
+open duplicate checklists here. Preserve existing PRs and
 their evidence during migration. Core Flow retains generic compiler/runtime
 features and minimal language regressions only. Do not delete core numerical
 modules until a pinned downstream consumer and equivalent regression suite
