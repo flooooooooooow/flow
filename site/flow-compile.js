@@ -3105,19 +3105,8 @@
     }
   }
 
-  var C_NOTICE =
-    '// The browser interpreter executes Flow directly. It does not generate C.\n' +
-    '// Nothing is shown here rather than a plausible-looking fake.\n' +
-    '//\n' +
-    '// For the real C the native backend emits:\n' +
-    '//     ./flow transpile yourfile.flow --c -o yourfile.c\n';
-
-  var MLIR_NOTICE =
-    '// The browser interpreter executes Flow directly. It does not lower to MLIR.\n' +
-    '// Nothing is shown here rather than a plausible-looking fake.\n' +
-    '//\n' +
-    '// For real MLIR from the native backend:\n' +
-    '//     ./flow transpile yourfile.flow --mlir -o yourfile.mlir\n';
+  // The interpreter runs the program. The C and the MLIR of a program come
+  // from flowc itself (site/flowc-wasm.js), so both fields are empty here.
 
   /* ==================================================================== *
    * Public API
@@ -3222,8 +3211,8 @@
       exitCode: run.exitCode,
       steps: run.steps,
       ast: astText(run.prog),
-      c: C_NOTICE,
-      mlir: MLIR_NOTICE,
+      c: '',
+      mlir: '',
       error: null
     };
   }
