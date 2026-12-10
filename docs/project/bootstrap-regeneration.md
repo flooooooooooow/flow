@@ -136,9 +136,7 @@ time it needs a compiler:
 
 - When they are equal, it uses `compiler/build/flowc_bootstrap`, built with
   `cc` from the snapshot.
-- When they differ, it prints
-  `ensure_flowc: compiler/src differs from the Stage-A snapshot; building flowc from it`,
-  builds a compiler from the current `compiler/src` with the snapshot
+- When they differ, it builds a compiler from the current `compiler/src` with the snapshot
   compiler, and uses that. The build is cached in
   `compiler/build/flowc_host/<key>/flowc`, so it runs once for each state of
   the sources.
