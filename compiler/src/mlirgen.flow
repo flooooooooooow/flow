@@ -21239,8 +21239,17 @@ function mlg_gpu_expr(m: ptr<Mlg>, e: i32, t: ptr<i32>) -> i32 {
             t[0] = GT_I32
         }
         if k == AST_FLOAT {
-            mlg_put_float_text(m, e, MT_F32, 0)
-            t[0] = GT_F32
+            # A literal takes the float type its context needs (#1909): the
+            # annotation or assigned local that reaches it. Otherwise f32,
+            # as before.
+            if m[0].gpu_want == GT_F64 {
+                mlg_put_float_text(m, e, MT_F64, 0)
+                t[0] = GT_F64
+            } else {
+                mlg_put_float_text(m, e, MT_F32, 0)
+                t[0] = GT_F32
+            }
+            m[0].gpu_want = 0
         }
         mlg_s(m, " : ")
         mlg_gpu_put_type(m, t[0])
@@ -21805,8 +21814,20 @@ function mlg_gpu_stmt(m: ptr<Mlg>, st: i32) {
             mlg_refuse(m, st, "uninitialized local in an @gpu kernel")
             return
         }
+        # The annotation decides a float literal's width (#1909).
+        let anno: i32 = m[0].arena.nodes[st].a
+        let mut dt: i32 = 0
+        if mlg_kind(m, anno) == AST_TYPE {
+            dt = mlg_gpu_type_of(m, anno)
+        } elif mlg_span_is(m, mlg_ns(m, anno), mlg_ne(m, anno), "f64") == 1 {
+            dt = GT_F64
+        }
+        if mlg_gpu_is_float(dt) == 1 {
+            m[0].gpu_want = dt
+        }
         let mut t: i32 = 0
         let v: i32 = mlg_gpu_expr(m, init, &t)
+        m[0].gpu_want = 0
         let mut uni: i32 = 0
         if m[0].arena.nodes[st].ival == 0 {
             uni = mlg_gpu_uniform(m, init)
@@ -21816,8 +21837,17 @@ function mlg_gpu_stmt(m: ptr<Mlg>, st: i32) {
         return
     }
     if k == AST_ASSIGN {
+        # Assigning to a float local gives its literals its width (#1909).
+        let tg0: i32 = m[0].arena.nodes[st].a
+        if mlg_kind(m, tg0) == AST_IDENT {
+            let l0: i32 = mlg_find_local(m, mlg_ns(m, tg0), mlg_ne(m, tg0))
+            if l0 >= 0 and mlg_gpu_is_float(m[0].l_mt[l0]) == 1 {
+                m[0].gpu_want = m[0].l_mt[l0]
+            }
+        }
         let mut vt: i32 = 0
         let v2: i32 = mlg_gpu_expr(m, m[0].arena.nodes[st].b, &vt)
+        m[0].gpu_want = 0
         let tg: i32 = m[0].arena.nodes[st].a
         if mlg_kind(m, tg) == AST_INDEX and m[0].arena.nodes[tg].ival == 0 {
             let mut at: i32 = 0
@@ -23056,7 +23086,7 @@ export function flowc_mlirgen_emit_modules(arena: AstArena, root: i32, src: ptr<
         hs_ef: mlg_alloc_i32(MLG_MAX_DEFERS), hs_cap: mlg_alloc_i32(MLG_MAX_DEFERS), nhs: 0,
         mc_e: mlg_alloc_i32(MLG_MAX_LOCALS), mc_t: mlg_alloc_i32(MLG_MAX_LOCALS), nmc: 0,
         dropf: mlg_alloc_i32(MLG_MAX_FNS), ndropf: 0,
-        gpuf: mlg_alloc_i32(MLG_MAX_FNS), ngpuf: 0, gpu_ssa: 0,
+        gpuf: mlg_alloc_i32(MLG_MAX_FNS), ngpuf: 0, gpu_ssa: 0, gpu_want: 0,
         gpu_wg_st: mlg_alloc_i32(MLG_MAX_LOCALS), gpu_wg_ft: mlg_alloc_i32(MLG_MAX_LOCALS), ngpu_wg: 0,
         gpu_luni: mlg_alloc_i32(MLG_MAX_LOCALS), gpu_diverge: 0,
         al_node: mlg_alloc_i32(MLG_MAX_FNS), nal: 0, al_depth: 0,

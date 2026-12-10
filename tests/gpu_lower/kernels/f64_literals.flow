@@ -1,0 +1,36 @@
+# f64_literals: a float literal takes the width its context needs (#1909).
+#
+# k64 declares its local f64 and adds a literal to an f64 product, so the
+# constant 0.0, the constant 1.5, the product, the sum and the scf.if yield
+# must all be f64. k32 is the control: an f32 local keeps every literal f32.
+#
+# Before #1909 the literal was always f32, so k64's MLIR said
+# `arith.constant 1.5 : f32` inside an f64 sum and mlir-opt rejected it:
+#   use of value '%16' expects different type than prior uses: 'f64' vs 'f32'
+#
+# Needs mlir-opt; `flow gpu-lower --target spirv` lowers both kernels.
+# Checked by tests/gpu_lower/lower.txt through tests/gpu_lower/run.flow.
+
+import std.gpu_cpu
+
+@gpu
+@workgroup_size(64, 1)
+export function k64(x: ptr<f64>, y: ptr<f64>, n: i32) {
+    let i = gpu_thread_id_x()
+    let mut v: f64 = 0.0
+    if i < n {
+        v = x[i] * x[i] + 1.5
+    }
+    y[i] = v
+}
+
+@gpu
+@workgroup_size(64, 1)
+export function k32(x: ptr<f32>, y: ptr<f32>, n: i32) {
+    let i = gpu_thread_id_x()
+    let mut v: f32 = 0.0
+    if i < n {
+        v = x[i] * x[i] + 1.5
+    }
+    y[i] = v
+}
