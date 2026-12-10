@@ -21218,6 +21218,8 @@ function mlg_gpu_cast(m: ptr<Mlg>, e: i32, t: ptr<i32>) -> i32 {
 }
 
 function mlg_gpu_mma_s8(m: ptr<Mlg>, e: i32, t: ptr<i32>) -> i32
+function mlg_gpu_mma_f16(m: ptr<Mlg>, e: i32, t: ptr<i32>) -> i32
+function mlg_gpu_f16_call(m: ptr<Mlg>, e: i32, t: ptr<i32>, pack: i32) -> i32
 
 function mlg_gpu_expr(m: ptr<Mlg>, e: i32, t: ptr<i32>) -> i32 {
     if m[0].err != 0 {
@@ -21286,6 +21288,15 @@ function mlg_gpu_expr(m: ptr<Mlg>, e: i32, t: ptr<i32>) -> i32 {
         if mlg_span_is(m, ns, ne, "gpu_grid_size_z") == 1 { return mlg_gpu_dim(m, "grid_dim", "z") }
         if mlg_span_is(m, ns, ne, "gpu_mma_m8n8k16_s8") == 1 {
             return mlg_gpu_mma_s8(m, e, t)
+        }
+        if mlg_span_is(m, ns, ne, "gpu_mma_m16n8k8_f16") == 1 {
+            return mlg_gpu_mma_f16(m, e, t)
+        }
+        if mlg_span_is(m, ns, ne, "gpu_f16x2") == 1 {
+            return mlg_gpu_f16_call(m, e, t, 1)
+        }
+        if mlg_span_is(m, ns, ne, "gpu_f16") == 1 {
+            return mlg_gpu_f16_call(m, e, t, 0)
         }
         mlg_refuse(m, e, "call in an @gpu kernel")
         return 0
@@ -23136,4 +23147,247 @@ export function flowc_mlirgen_emit_modules(arena: AstArena, root: i32, src: ptr<
     free(body)
     free(mg.pool)
     return n
+}
+
+# The number of arguments of a call.
+function mlg_gpu_nargs(m: ptr<Mlg>, e: i32) -> i32 {
+    let mut n: i32 = 0
+    let mut a: i32 = m[0].arena.nodes[e].a
+    while a != AST_NONE {
+        n = n + 1
+        a = m[0].arena.nodes[a].next
+    }
+    return n
+}
+
+# Argument i of a call (0-based); the caller has checked the count.
+function mlg_gpu_arg_at(m: ptr<Mlg>, e: i32, i: i32) -> i32 {
+    let mut a: i32 = m[0].arena.nodes[e].a
+    for _q in 0 to i {
+        a = m[0].arena.nodes[a].next
+    }
+    return a
+}
+
+# One f32 rounded to f16 and widened to i32 (its bits in the low half).
+function mlg_gpu_f16_bits(m: ptr<Mlg>, src: i32) -> i32 {
+    let h: i32 = mlg_gpu_new(m)
+    mlg_line(m)
+    mlg_gpu_v(m, h)
+    mlg_s(m, " = arith.truncf ")
+    mlg_gpu_v(m, src)
+    mlg_s(m, " : f32 to f16")
+    mlg_nl(m)
+    let hb: i32 = mlg_gpu_new(m)
+    mlg_line(m)
+    mlg_gpu_v(m, hb)
+    mlg_s(m, " = arith.bitcast ")
+    mlg_gpu_v(m, h)
+    mlg_s(m, " : f16 to i16")
+    mlg_nl(m)
+    let hw: i32 = mlg_gpu_new(m)
+    mlg_line(m)
+    mlg_gpu_v(m, hw)
+    mlg_s(m, " = arith.extui ")
+    mlg_gpu_v(m, hb)
+    mlg_s(m, " : i16 to i32")
+    mlg_nl(m)
+    return hw
+}
+
+# An i32 fragment register reinterpreted as two f16.
+function mlg_gpu_as_f16x2(m: ptr<Mlg>, v: i32) -> i32 {
+    let r: i32 = mlg_gpu_new(m)
+    mlg_line(m)
+    mlg_gpu_v(m, r)
+    mlg_s(m, " = llvm.bitcast ")
+    mlg_gpu_v(m, v)
+    mlg_s(m, " : i32 to vector<2xf16>")
+    mlg_nl(m)
+    return r
+}
+
+# A kernel operand that must have type `want`; refused by name otherwise.
+function mlg_gpu_typed_arg(m: ptr<Mlg>, x: i32, want: i32, what: string) -> i32 {
+    if m[0].err != 0 {
+        return 0
+    }
+    let mut at: i32 = 0
+    let v: i32 = mlg_gpu_expr(m, x, &at)
+    if m[0].err == 0 and at != want {
+        mlg_refuse(m, x, what)
+    }
+    return v
+}
+
+# A literal selector in [0, hi]; -1 when the argument is anything else.
+function mlg_gpu_lit_sel(m: ptr<Mlg>, x: i32, hi: i64) -> i64 {
+    let mut ok: i32 = 1
+    if m[0].arena.nodes[x].kind != AST_INT {
+        return 0 - 1
+    }
+    let j: i64 = mlg_int_value(m, x, &ok)
+    if j < 0 or j > hi {
+        return 0 - 1
+    }
+    return j
+}
+
+# gpu_f16x2(lo, hi) -> i32: both rounded to f16 and packed, lo in the low
+# half. gpu_f16(v, j) -> f32: half j of v widened. Plain integer and float
+# ops, so every target lowers them.
+function mlg_gpu_f16_call(m: ptr<Mlg>, e: i32, t: ptr<i32>, pack: i32) -> i32 {
+    if mlg_gpu_nargs(m, e) != 2 {
+        if pack == 1 {
+            mlg_refuse(m, e, "gpu_f16x2 takes 2 arguments (lo, hi)")
+        } else {
+            mlg_refuse(m, e, "gpu_f16 takes 2 arguments (v, j)")
+        }
+        return 0
+    }
+    if pack == 1 {
+        let lo: i32 = mlg_gpu_typed_arg(m, mlg_gpu_arg_at(m, e, 0), GT_F32, "gpu_f16x2 operand that is not an f32")
+        let hi: i32 = mlg_gpu_typed_arg(m, mlg_gpu_arg_at(m, e, 1), GT_F32, "gpu_f16x2 operand that is not an f32")
+        if m[0].err != 0 {
+            return 0
+        }
+        let w0: i32 = mlg_gpu_f16_bits(m, lo)
+        let w1: i32 = mlg_gpu_f16_bits(m, hi)
+        let c16: i32 = mlg_gpu_new(m)
+        mlg_line(m)
+        mlg_gpu_v(m, c16)
+        mlg_s(m, " = arith.constant 16 : i32")
+        mlg_nl(m)
+        let sh: i32 = mlg_gpu_new(m)
+        mlg_line(m)
+        mlg_gpu_v(m, sh)
+        mlg_s(m, " = arith.shli ")
+        mlg_gpu_v(m, w1)
+        mlg_s(m, ", ")
+        mlg_gpu_v(m, c16)
+        mlg_s(m, " : i32")
+        mlg_nl(m)
+        let r: i32 = mlg_gpu_new(m)
+        mlg_line(m)
+        mlg_gpu_v(m, r)
+        mlg_s(m, " = arith.ori ")
+        mlg_gpu_v(m, sh)
+        mlg_s(m, ", ")
+        mlg_gpu_v(m, w0)
+        mlg_s(m, " : i32")
+        mlg_nl(m)
+        t[0] = GT_I32
+        return r
+    }
+    let j: i64 = mlg_gpu_lit_sel(m, mlg_gpu_arg_at(m, e, 1), 1)
+    if j < 0 {
+        mlg_refuse(m, e, "gpu_f16: j must be the literal 0 or 1")
+        return 0
+    }
+    let v: i32 = mlg_gpu_typed_arg(m, mlg_gpu_arg_at(m, e, 0), GT_I32, "gpu_f16 operand that is not an i32")
+    if m[0].err != 0 {
+        return 0
+    }
+    let mut src2: i32 = v
+    if j == 1 {
+        let c16b: i32 = mlg_gpu_new(m)
+        mlg_line(m)
+        mlg_gpu_v(m, c16b)
+        mlg_s(m, " = arith.constant 16 : i32")
+        mlg_nl(m)
+        src2 = mlg_gpu_new(m)
+        mlg_line(m)
+        mlg_gpu_v(m, src2)
+        mlg_s(m, " = arith.shrui ")
+        mlg_gpu_v(m, v)
+        mlg_s(m, ", ")
+        mlg_gpu_v(m, c16b)
+        mlg_s(m, " : i32")
+        mlg_nl(m)
+    }
+    let tb: i32 = mlg_gpu_new(m)
+    mlg_line(m)
+    mlg_gpu_v(m, tb)
+    mlg_s(m, " = arith.trunci ")
+    mlg_gpu_v(m, src2)
+    mlg_s(m, " : i32 to i16")
+    mlg_nl(m)
+    let th: i32 = mlg_gpu_new(m)
+    mlg_line(m)
+    mlg_gpu_v(m, th)
+    mlg_s(m, " = arith.bitcast ")
+    mlg_gpu_v(m, tb)
+    mlg_s(m, " : i16 to f16")
+    mlg_nl(m)
+    let r2: i32 = mlg_gpu_new(m)
+    mlg_line(m)
+    mlg_gpu_v(m, r2)
+    mlg_s(m, " = arith.extf ")
+    mlg_gpu_v(m, th)
+    mlg_s(m, " : f16 to f32")
+    mlg_nl(m)
+    t[0] = GT_F32
+    return r2
+}
+
+# gpu_mma_m16n8k8_f16(a0, a1, b, c0, c1, c2, c3, j) -> f32: one warp's
+# mma.sync m16n8k8 with f16 A (row) and B (col) and f32 C and D, D element j
+# of this lane. a0, a1 and b are f16x2 registers (gpu_f16x2); j is a literal
+# 0..3. NVVM only. Calls on the same operands with j = 0..3 are one mma after
+# CSE.
+function mlg_gpu_mma_f16(m: ptr<Mlg>, e: i32, t: ptr<i32>) -> i32 {
+    if mlg_gpu_nargs(m, e) != 8 {
+        mlg_refuse(m, e, "gpu_mma_m16n8k8_f16 takes 8 arguments (a0, a1, b, c0, c1, c2, c3, j)")
+        return 0
+    }
+    let j: i64 = mlg_gpu_lit_sel(m, mlg_gpu_arg_at(m, e, 7), 3)
+    if j < 0 {
+        mlg_refuse(m, e, "gpu_mma_m16n8k8_f16: j must be a literal 0, 1, 2 or 3")
+        return 0
+    }
+    let frag: string = "gpu_mma_m16n8k8_f16 fragment that is not an i32 (gpu_f16x2)"
+    let accm: string = "gpu_mma_m16n8k8_f16 accumulator that is not an f32"
+    let a0: i32 = mlg_gpu_typed_arg(m, mlg_gpu_arg_at(m, e, 0), GT_I32, frag)
+    let a1: i32 = mlg_gpu_typed_arg(m, mlg_gpu_arg_at(m, e, 1), GT_I32, frag)
+    let b0: i32 = mlg_gpu_typed_arg(m, mlg_gpu_arg_at(m, e, 2), GT_I32, frag)
+    let c0: i32 = mlg_gpu_typed_arg(m, mlg_gpu_arg_at(m, e, 3), GT_F32, accm)
+    let c1: i32 = mlg_gpu_typed_arg(m, mlg_gpu_arg_at(m, e, 4), GT_F32, accm)
+    let c2: i32 = mlg_gpu_typed_arg(m, mlg_gpu_arg_at(m, e, 5), GT_F32, accm)
+    let c3: i32 = mlg_gpu_typed_arg(m, mlg_gpu_arg_at(m, e, 6), GT_F32, accm)
+    if m[0].err != 0 {
+        return 0
+    }
+    let h0: i32 = mlg_gpu_as_f16x2(m, a0)
+    let h1: i32 = mlg_gpu_as_f16x2(m, a1)
+    let h2: i32 = mlg_gpu_as_f16x2(m, b0)
+    let d: i32 = mlg_gpu_new(m)
+    mlg_line(m)
+    mlg_gpu_v(m, d)
+    mlg_s(m, " = nvvm.mma.sync A[")
+    mlg_gpu_v(m, h0)
+    mlg_s(m, ", ")
+    mlg_gpu_v(m, h1)
+    mlg_s(m, "] B[")
+    mlg_gpu_v(m, h2)
+    mlg_s(m, "] C[")
+    mlg_gpu_v(m, c0)
+    mlg_s(m, ", ")
+    mlg_gpu_v(m, c1)
+    mlg_s(m, ", ")
+    mlg_gpu_v(m, c2)
+    mlg_s(m, ", ")
+    mlg_gpu_v(m, c3)
+    mlg_s(m, "] {layoutA = #nvvm.mma_layout<row>, layoutB = #nvvm.mma_layout<col>, shape = #nvvm.shape<m = 16, n = 8, k = 8>} : (vector<2xf16>, vector<2xf16>, f32) -> !llvm.struct<(f32, f32, f32, f32)>")
+    mlg_nl(m)
+    let r: i32 = mlg_gpu_new(m)
+    mlg_line(m)
+    mlg_gpu_v(m, r)
+    mlg_s(m, " = llvm.extractvalue ")
+    mlg_gpu_v(m, d)
+    mlg_s(m, "[")
+    mlg_i64(m, j)
+    mlg_s(m, "] : !llvm.struct<(f32, f32, f32, f32)>")
+    mlg_nl(m)
+    t[0] = GT_F32
+    return r
 }
