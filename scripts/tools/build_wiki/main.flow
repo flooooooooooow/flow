@@ -1347,6 +1347,11 @@ function copy_site_shell(b: ptr<WBuf>) -> void {
     if ft_exists("site/wasm") {
         add_copy_tree(b, "site/wasm", OUT + "/wasm")
     }
+    # The crossing demos were never copied, so the published site had no
+    # page for the menu to open.
+    if ft_exists("site/wasm-crossings") {
+        add_copy_tree(b, "site/wasm-crossings", OUT + "/wasm-crossings")
+    }
     if ft_exists("site/tutorials") {
         add_mkdir(b, OUT + "/tutorials")
         let items: ptr<StrList> = wu_lines_of("find site/tutorials -mindepth 1 -maxdepth 1 2>/dev/null")
