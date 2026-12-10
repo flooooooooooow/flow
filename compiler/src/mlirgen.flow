@@ -21156,6 +21156,67 @@ function mlg_gpu_logic(m: ptr<Mlg>, e: i32, is_or: i32, t: ptr<i32>) -> i32 {
     return res
 }
 
+function mlg_gpu_bits(t: i32) -> i32 {
+    if t == GT_I64 {
+        return 64
+    }
+    if t == GT_I1 {
+        return 1
+    }
+    return 32
+}
+
+# `v as T` in a kernel: the arith conversion between two scalar types, the
+# one the host's C cast performs. A cast to the value's own type is the value
+# itself; a pointer, bool or unsigned target has no agreed kernel meaning and
+# is refused by name. The node carries the expression's span, so a refusal
+# names the kernel rather than the first imported module.
+function mlg_gpu_cast(m: ptr<Mlg>, e: i32, t: ptr<i32>) -> i32 {
+    let mut at: i32 = 0
+    let av: i32 = mlg_gpu_expr(m, m[0].arena.nodes[e].a, &at)
+    if m[0].err != 0 {
+        return 0
+    }
+    let tt: i32 = mlg_gpu_type_of(m, m[0].arena.nodes[e].b)
+    t[0] = tt
+    if tt == at {
+        return av
+    }
+    if tt >= GT_MEM or at >= GT_MEM or tt == GT_I1 or at == GT_I1 or tt == GT_U32 or tt == GT_U64 or at == GT_U32 or at == GT_U64 {
+        mlg_refuse(m, e, "cast in an @gpu kernel that no kernel conversion carries")
+        return 0
+    }
+    let mut op: string = "arith.sitofp"
+    if mlg_gpu_is_float(at) == 1 and mlg_gpu_is_float(tt) == 1 {
+        if tt == GT_F64 {
+            op = "arith.extf"
+        } else {
+            op = "arith.truncf"
+        }
+    } elif mlg_gpu_is_float(at) == 0 and mlg_gpu_is_float(tt) == 0 {
+        if mlg_gpu_bits(tt) > mlg_gpu_bits(at) {
+            op = "arith.extsi"
+        } else {
+            op = "arith.trunci"
+        }
+    } elif mlg_gpu_is_float(tt) == 1 {
+        op = "arith.sitofp"
+    } else {
+        op = "arith.fptosi"
+    }
+    let s: i32 = mlg_gpu_new(m)
+    mlg_line(m)
+    mlg_gpu_v(m, s)
+    mlg_s(m, " = " + op + " ")
+    mlg_gpu_v(m, av)
+    mlg_s(m, " : ")
+    mlg_gpu_put_type(m, at)
+    mlg_s(m, " to ")
+    mlg_gpu_put_type(m, tt)
+    mlg_nl(m)
+    return s
+}
+
 function mlg_gpu_mma_s8(m: ptr<Mlg>, e: i32, t: ptr<i32>) -> i32
 
 function mlg_gpu_expr(m: ptr<Mlg>, e: i32, t: ptr<i32>) -> i32 {
@@ -21277,6 +21338,9 @@ function mlg_gpu_expr(m: ptr<Mlg>, e: i32, t: ptr<i32>) -> i32 {
         mlg_gpu_put_type(m, ot)
         mlg_nl(m)
         return s3
+    }
+    if k == AST_CAST {
+        return mlg_gpu_cast(m, e, t)
     }
     if k == AST_INDEX and m[0].arena.nodes[e].ival == 0 {
         let mut at: i32 = 0
