@@ -1,0 +1,258 @@
+# Voice independence, checked against an independent CPU AoS reference.
+#
+# Gate 1 of #1748 asks for an independent AoS reference and proof that voices
+# cannot disturb each other or memory outside their own slice. The other voice
+# cases compare a GPU dispatch with a CPU run of the *same* SoA kernel. This one
+# also carries a reference that never sees the SoA argument list: main() keeps
+# one `Voice` struct per voice and renders each voice on its own, from a copy of
+# its own state, into the same output layout.
+#
+# Two dispatches of one kernel, differing in exactly one parameter:
+#
+#   dispatch 0   parameters A   -> state_a, y_a
+#   dispatch 1   parameters B   -> state_b, y_b
+#
+# B is A with voice 17's gain halved. Every other voice's output and state must
+# therefore come out bit-identical between the two dispatches, and voice 17 must
+# change. A kernel that mixed voices, shared one recurrence between threads or
+# stored past its own column fails that check even when both dispatches agree
+# with the CPU build of the kernel itself.
+#
+# Bounds: `y` is filled with 7.0 past frames x voices and both state buffers
+# past `voices`, so a thread that stores outside its own voice or frame range
+# changes a sentinel and fails.
+#
+# Aliasing limit: gpu-lower gives every kernel argument its own buffer, so this
+# case cannot pass one allocation twice. Overlapping buffers stay untested here;
+# the kernel only reads its own slot of each input and writes only its own slot,
+# which is what would make adding them safe later.
+
+extern {
+    function calloc(n: i64, s: i64) -> ptr<void>
+    function fopen(path: string, mode: string) -> ptr<void>
+    function fwrite(buf: ptr<void>, size: i64, count: i64, fp: ptr<void>) -> i64
+    function fputs(s: string, fp: ptr<void>) -> i32
+    function fclose(fp: ptr<void>) -> i32
+    function getenv(name: string) -> string
+}
+
+let mut cpu_tid_x: i32 = 0
+
+function gpu_thread_id() -> i32 {
+    return cpu_tid_x
+}
+
+# One block of a one-pole voice: y = damping * prev + freq * gain, state kept
+# in a per-voice local and returned through state_out. `damping` is 0.5, a
+# power of two, so `damping * prev` is exact: a build that fuses the multiply
+# and the add and a build that does not round identically.
+@gpu
+function render_voices(
+    freq: ptr<f32>, gain: ptr<f32>, damping: ptr<f32>,
+    state_in: ptr<f32>, state_out: ptr<f32>, y: ptr<f32>,
+    voices: i32, frames: i32
+) {
+    let voice: i32 = gpu_thread_id()
+    if voice < voices {
+        let d: f32 = damping[voice]
+        let drive: f32 = freq[voice] * gain[voice]
+        let mut prev: f32 = state_in[voice]
+        for frame in 0 to frames {
+            let damped: f32 = d * prev
+            let next: f32 = damped + drive
+            y[frame * voices + voice] = next
+            prev = next
+        }
+        state_out[voice] = prev
+    }
+}
+
+# The AoS reference: one struct per voice, rendered voice by voice.
+struct Voice {
+    freq: f32
+    gain: f32
+    damping: f32
+    state: f32
+}
+
+# Render the whole bank from the per-voice structs. This shares no code with
+# the kernel: each voice is replayed on its own from its own struct.
+function replay_aos(bank: ptr<Voice>, n: i32, frames: i32, y: ptr<f32>) {
+    for voice in 0 to n {
+        let d: f32 = bank[voice].damping
+        let drive: f32 = bank[voice].freq * bank[voice].gain
+        let mut prev: f32 = bank[voice].state
+        for frame in 0 to frames {
+            let damped: f32 = d * prev
+            let next: f32 = damped + drive
+            y[frame * n + voice] = next
+            prev = next
+        }
+        bank[voice].state = prev
+    }
+}
+
+function dump(dir: string, name: string, p: ptr<void>, bytes: i64) {
+    let fp: ptr<void> = fopen(dir + "/" + name, "wb")
+    let _w: i64 = fwrite(p, 1, bytes, fp)
+    let _c: i32 = fclose(fp)
+}
+
+function fill(p: ptr<f32>, n: i32, v: f32) {
+    for i in 0 to n {
+        p[i] = v
+    }
+}
+
+function main() -> i32 {
+    let dir: string = getenv("FLOW_GPU_LOWER_DATA")
+    let n: i32 = 64
+    let frames: i32 = 32
+    let guard: i32 = 4
+    let signal: i32 = n * frames
+    let voice_bytes: i64 = (n * 4) as i64
+    let state_bytes: i64 = ((n + guard) * 4) as i64
+    let signal_bytes: i64 = ((signal + guard) * 4) as i64
+
+    let freq: ptr<f32> = calloc(n as i64, 4) as ptr<f32>
+    let damping: ptr<f32> = calloc(n as i64, 4) as ptr<f32>
+    let gain_a: ptr<f32> = calloc(n as i64, 4) as ptr<f32>
+    let gain_b: ptr<f32> = calloc(n as i64, 4) as ptr<f32>
+    let state_a_in: ptr<f32> = calloc(n as i64, 4) as ptr<f32>
+    let state_b_in: ptr<f32> = calloc(n as i64, 4) as ptr<f32>
+    let state_a: ptr<f32> = calloc((n + guard) as i64, 4) as ptr<f32>
+    let state_b: ptr<f32> = calloc((n + guard) as i64, 4) as ptr<f32>
+    let ya: ptr<f32> = calloc((signal + guard) as i64, 4) as ptr<f32>
+    let yb: ptr<f32> = calloc((signal + guard) as i64, 4) as ptr<f32>
+    let ref_a: ptr<f32> = calloc((signal + guard) as i64, 4) as ptr<f32>
+    let ref_b: ptr<f32> = calloc((signal + guard) as i64, 4) as ptr<f32>
+    let bank_a: ptr<Voice> = calloc(n as i64, 16) as ptr<Voice>
+    let bank_b: ptr<Voice> = calloc(n as i64, 16) as ptr<Voice>
+    let voices_arg: ptr<i32> = calloc(1, 4) as ptr<i32>
+    let frames_arg: ptr<i32> = calloc(1, 4) as ptr<i32>
+    voices_arg[0] = n
+    frames_arg[0] = frames
+
+    for voice in 0 to n {
+        freq[voice] = 0.5 + ((voice % 3) as f32) * 0.25
+        damping[voice] = 0.5
+        gain_a[voice] = 0.25 + ((voice % 5) as f32) * 0.125
+        gain_b[voice] = gain_a[voice]
+        state_a_in[voice] = 0.125 + ((voice % 4) as f32) * 0.0625
+        state_b_in[voice] = state_a_in[voice]
+    }
+    # One parameter changes, and it changes in one voice only.
+    gain_b[17] = gain_a[17] * 0.5
+
+    # The AoS banks carry the same parameters and the same seed state.
+    for voice in 0 to n {
+        bank_a[voice].freq = freq[voice]
+        bank_a[voice].gain = gain_a[voice]
+        bank_a[voice].damping = damping[voice]
+        bank_a[voice].state = state_a_in[voice]
+        bank_b[voice].freq = freq[voice]
+        bank_b[voice].gain = gain_b[voice]
+        bank_b[voice].damping = damping[voice]
+        bank_b[voice].state = state_b_in[voice]
+    }
+
+    # Anything a dispatch may not write stays 7.0; a stray store shows up.
+    fill(state_a, n + guard, 7.0)
+    fill(state_b, n + guard, 7.0)
+    fill(ya, signal + guard, 7.0)
+    fill(yb, signal + guard, 7.0)
+    fill(ref_a, signal + guard, 7.0)
+    fill(ref_b, signal + guard, 7.0)
+
+    dump(dir, "in_0.bin", freq as ptr<void>, voice_bytes)
+    dump(dir, "in_1.bin", gain_a as ptr<void>, voice_bytes)
+    dump(dir, "in_2.bin", damping as ptr<void>, voice_bytes)
+    dump(dir, "in_3.bin", state_a_in as ptr<void>, voice_bytes)
+    dump(dir, "in_4.bin", state_a as ptr<void>, state_bytes)
+    dump(dir, "in_5.bin", ya as ptr<void>, signal_bytes)
+    dump(dir, "in_6.bin", gain_b as ptr<void>, voice_bytes)
+    dump(dir, "in_7.bin", state_b_in as ptr<void>, voice_bytes)
+    dump(dir, "in_8.bin", state_b as ptr<void>, state_bytes)
+    dump(dir, "in_9.bin", yb as ptr<void>, signal_bytes)
+    dump(dir, "in_10.bin", voices_arg as ptr<void>, 4)
+    dump(dir, "in_11.bin", frames_arg as ptr<void>, 4)
+
+    for t in 0 to n {
+        cpu_tid_x = t
+        render_voices(freq, gain_a, damping, state_a_in, state_a, ya, n, frames)
+    }
+    for t in 0 to n {
+        cpu_tid_x = t
+        render_voices(freq, gain_b, damping, state_b_in, state_b, yb, n, frames)
+    }
+    replay_aos(bank_a, n, frames, ref_a)
+    replay_aos(bank_b, n, frames, ref_b)
+
+    # The CPU build of the kernel agrees with the AoS reference, dispatch 0.
+    for i in 0 to signal {
+        if ya[i] != ref_a[i] { return 1 }
+    }
+    for voice in 0 to n {
+        if state_a[voice] != bank_a[voice].state { return 2 }
+    }
+    # The same for dispatch 1.
+    for i in 0 to signal {
+        if yb[i] != ref_b[i] { return 3 }
+    }
+    for voice in 0 to n {
+        if state_b[voice] != bank_b[voice].state { return 4 }
+    }
+
+    # Independence: one voice's gain moved, so no other voice may have moved.
+    for voice in 0 to n {
+        if voice != 17 {
+            for frame in 0 to frames {
+                if ya[frame * n + voice] != yb[frame * n + voice] { return 5 }
+            }
+            if state_a[voice] != state_b[voice] { return 6 }
+        }
+    }
+    # And voice 17 must actually have changed, or the check above is vacuous.
+    let mut moved: i32 = 0
+    for frame in 0 to frames {
+        if ya[frame * n + 17] != yb[frame * n + 17] { moved = 1 }
+    }
+    if state_a[17] != state_b[17] { moved = 1 }
+    if moved == 0 { return 7 }
+
+    # Bounds: nothing past the region a 64 x 32 dispatch may write changed.
+    for i in signal to signal + guard {
+        if ya[i] != 7.0 { return 8 }
+        if yb[i] != 7.0 { return 9 }
+    }
+    for voice in n to n + guard {
+        if state_a[voice] != 7.0 { return 10 }
+        if state_b[voice] != 7.0 { return 11 }
+    }
+
+    dump(dir, "out_4.bin", state_a as ptr<void>, state_bytes)
+    dump(dir, "out_5.bin", ya as ptr<void>, signal_bytes)
+    dump(dir, "out_8.bin", state_b as ptr<void>, state_bytes)
+    dump(dir, "out_9.bin", yb as ptr<void>, signal_bytes)
+
+    let fp: ptr<void> = fopen(dir + "/launch.txt", "w")
+    let _w: i32 = fputs(
+        "buffer 0 f32 64 in\n" +
+        "buffer 1 f32 64 in\n" +
+        "buffer 2 f32 64 in\n" +
+        "buffer 3 f32 64 in\n" +
+        "buffer 4 f32 68 out\n" +
+        "buffer 5 f32 2052 out\n" +
+        "buffer 6 f32 64 in\n" +
+        "buffer 7 f32 64 in\n" +
+        "buffer 8 f32 68 out\n" +
+        "buffer 9 f32 2052 out\n" +
+        "buffer 10 i32 1 scalar\n" +
+        "buffer 11 i32 1 scalar\n" +
+        "dispatch render_voices 1 1 1 0 1 2 3 4 5 10 11\n" +
+        "dispatch render_voices 1 1 1 0 6 2 7 8 9 10 11\n",
+        fp
+    )
+    let _c: i32 = fclose(fp)
+    return 0
+}

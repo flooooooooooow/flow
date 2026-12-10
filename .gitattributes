@@ -22,3 +22,5 @@ examples/verify/** linguist-documentation
 compiler/bootstrap/flowc_stage_a.c linguist-generated
 docs/demos/overview.md linguist-generated
 docs/library/stdlib-api.md linguist-generated
+tests/tools/lsp/*.expected linguist-generated
+tests/tools/lsp/*.accepted.diff linguist-generated

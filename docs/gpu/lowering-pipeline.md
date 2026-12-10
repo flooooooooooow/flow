@@ -342,6 +342,7 @@ Apple M4 Max, macOS 26.2, Homebrew LLVM 22.1.7, MoltenVK 1.4.0 (Vulkan
 | `voice_edges.flow` | 64, then 16, then 0 voices, then a reset block, over the wrapped phase loop; sentinel out buffers | 8/8 buffers bit-identical | 8/8 | pending (no MLX here) |
 | `remainder.flow` | integer `%`: a stride-3 ring wrap and negative dividends and divisor, 64 threads | pending device re-measure | pending | pending |
 | `voice_invalid.flow` | -7 voices, then 100 voices against a 64-thread launch | 4/4 buffers bit-identical | 4/4 | pending (no MLX here) |
+| `voice_independence.flow` | 64 one-pole voices, voice 17's gain halved between two dispatches; independent CPU AoS reference, sentinel guards | 4/4 buffers bit-identical | pending | pending (no MLX here) |
 
 `modal_bank.flow` is registered in `tests/gpu_lower/cases.txt` at 0 ulp and
 is covered by the CPU cross-block harness plus PTX/HSACO generation checks.
@@ -437,6 +438,22 @@ launch addresses. Which counts to accept is the host's decision, so the case
 documents the kernel side only. Registered at 0 ulp in
 `tests/gpu_lower/cases.txt`.
 
+`voice_independence.flow` is the case for the claim the other voice cases
+assume: one voice cannot disturb another voice's bytes. Two dispatches of one
+64-voice one-pole bank differ in exactly one parameter, voice 17's gain, so
+every other voice's samples and state must come out bit-identical between the
+two dispatches while voice 17 must change; a kernel that mixed voices or shared
+a recurrence fails even when both dispatches agree with the CPU build of the
+kernel itself. It also carries the reference here that never sees the SoA
+argument list: `main()` keeps one `Voice` struct per voice and replays each
+voice on its own into the same output layout. `damping` is 0.5, so the
+recurrence's multiply is exact and a build that fuses it with the add and one
+that does not agree bit for bit. Four sentinel slots past the region a
+64 x 32 dispatch may write cover bounds. Overlapping in and out buffers cannot
+be expressed through gpu-lower, which gives every kernel argument its own
+buffer, so aliasing stays untested here. The Vulkan cell was 4/4 buffers
+bit-identical on the reference host; Metal and MLX were not measured here.
+
 Every established case above is bit for bit, so `tests/gpu_lower/cases.txt`
 sets a tolerance of 0 ulp for all of them. `msl` runs the same MSL as
 `metal` and gives the same results. PTX, the cubin and the code object were
@@ -462,6 +479,28 @@ and a FAIL line. For saxpy that run reports 0/1000 bit-identical.
 The CPU build and the GPU kernel come from the same source, so the check
 finds faults in lowering, code generation and the runtimes. A kernel that
 is wrong in its source is wrong on both sides and passes.
+
+## INT8 tensor cores
+
+`gpu_mma_m8n8k16_s8(a, b, c0, c1, j)` is one warp's
+`mma.sync.aligned.m8n8k16.row.col.s32.s8.s8.s32`: D = A B + C, A 8 x 16 and
+B 16 x 8 in signed bytes, i32 sums that wrap. Each lane passes its fragments
+in PTX's layout (a and b pack four bytes, c0 and c1 are its two C elements),
+and `j`, a literal 0 or 1, picks which of its two D elements the call returns.
+The two calls that read d0 and d1 of the same operands become one
+instruction. It lowers only through NVVM (`--target ptx`, `cubin`).
+
+`std.gpu_cpu` runs it as the hardware does: each lane posts its fragments,
+the workgroup meets at a barrier, each lane computes its element from the
+warp's fragments, and a second barrier keeps the next call from overwriting
+them. So every lane of the workgroup must reach the call, and the workgroup
+must hold whole warps.
+
+`tests/gpu_lower/nvvm/mma_s8.flow` multiplies four warps' random matrices,
+with C near +-2^31 so some sums wrap, and checks every lane against D
+computed directly. A wrong A layout, B layout or byte order each fail it. On
+a Tesla T4 the kernel's output had the CPU build's sha256. It is not in
+`cases.txt`, which runs every case on SPIR-V and Metal.
 
 ## Known gaps
 

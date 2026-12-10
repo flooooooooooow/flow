@@ -560,21 +560,87 @@ function diff_u(a: string, b: string, out_file: string) -> i32 {
     return run_to_file(c, out_file, true)
 }
 
+# The tests run at once: FLOW_GATE_JOBS, the worker cap the gates share.
+# 1 when it is unset, so the tests run one at a time.
+function lang_jobs() -> i32 {
+    let n: i32 = s_atoi(env("FLOW_GATE_JOBS"), 1)
+    if n < 1 {
+        return 1
+    }
+    return n
+}
+
+# The DIR of `--worker-dir=DIR`, or "". A worker is one test of a parallel
+# run: it builds in DIR, prints the test's lines without the header and
+# the summary, and writes its "Failed files" entry to DIR/failed.
+function lang_worker_dir(args: ptr<ProcStrs>) -> string {
+    let mut i: i32 = 0
+    while i < sl_len(args) {
+        if s_starts(sl_get(args, i), "--worker-dir=") {
+            return s_from(sl_get(args, i), 13)
+        }
+        i = i + 1
+    }
+    return ""
+}
+
+# Start one worker for each program whose imports_concurrent answer is
+# `conc`, at most `jobs` at a time (run_pool). The worker of programs[k]
+# builds in build_dir/wK, its output goes to build_dir/wK/log and its
+# exit status to status[k].
+function lang_pool(programs: ptr<ProcStrs>, conc: bool, build_dir: string, opts: ptr<ProcStrs>, jobs: i32, status: ptr<i32>) {
+    let n: i32 = sl_len(programs)
+    let cmds: ptr<ptr<ProcCmd>> = malloc(((n + 1) * 8) as i64) as ptr<ptr<ProcCmd>>
+    let which: ptr<i32> = malloc(((n + 1) * 4) as i64) as ptr<i32>
+    let logs: ptr<ProcStrs> = sl_new()
+    let mut k: i32 = 0
+    while k < n {
+        let program: string = sl_get(programs, k)
+        if s_len(program) > 0 and imports_concurrent(program) == conc {
+            let dir: string = build_dir + "/w" + s_itoa(k)
+            let _m: bool = mkdir_p(dir)
+            let argv: ptr<ProcStrs> = sl_of3(root() + "/flow", "test-lang", "--worker-dir=" + dir)
+            sl_extend(argv, opts)
+            sl_push(argv, program)
+            which[sl_len(logs)] = k
+            cmds[sl_len(logs)] = cmd(argv)
+            sl_push(logs, dir + "/log")
+        }
+        k = k + 1
+    }
+    let rcs: ptr<i32> = run_pool(cmds, logs, jobs)
+    let mut j: i32 = 0
+    while j < sl_len(logs) {
+        status[which[j]] = rcs[j]
+        j = j + 1
+    }
+}
+
 export function run_lang_tests(args: ptr<ProcStrs>) -> i32 {
-    info("Running FLOW language tests (tests/lang/, strict)...")
+    let worker_dir: string = lang_worker_dir(args)
+    let worker: bool = s_len(worker_dir) > 0
+    if not worker {
+        info("Running FLOW language tests (tests/lang/, strict)...")
+    }
     let lang_dir: string = root() + "/tests/lang"
-    let build_dir: string = mktemp_dir_default()
+    let mut build_dir: string = worker_dir
+    if not worker {
+        build_dir = mktemp_dir_default()
+    }
     let mut verbose: bool = false
     let mut limit_ms: i32 = test_timeout_default(false)
     let targets: ptr<ProcStrs> = sl_new()
+    let opts: ptr<ProcStrs> = sl_new()
     let mut i: i32 = 0
     while i < sl_len(args) {
         let a: string = sl_get(args, i)
         if s_eq(a, "--verbose") or s_eq(a, "-v") {
             verbose = true
+            sl_push(opts, a)
         } elif s_starts(a, "--timeout=") {
             limit_ms = test_timeout_arg(a)
-        } else {
+            sl_push(opts, a)
+        } elif not s_starts(a, "--worker-dir=") {
             sl_push(targets, a)
         }
         i = i + 1
@@ -584,7 +650,9 @@ export function run_lang_tests(args: ptr<ProcStrs>) -> i32 {
     if s_len(lang_flowc) == 0 {
         cli_exit(1)
     }
-    info("flowc: " + lang_flowc)
+    if not worker {
+        info("flowc: " + lang_flowc)
+    }
     if not is_dir(lang_dir) {
         error("No language tests directory found at " + lang_dir)
         cli_exit(1)
@@ -599,6 +667,38 @@ export function run_lang_tests(args: ptr<ProcStrs>) -> i32 {
     let mut failed: i32 = 0
     let mut failed_files: string = ""
     let mut k: i32 = 0
+    let jobs: i32 = lang_jobs()
+    if jobs > 1 and not worker and sl_len(programs) > 1 {
+        # One worker per test, FLOW_GATE_JOBS at a time. A test that imports
+        # `concurrent` waits for the second pool and runs alone: its link
+        # probes OpenSSL and OpenMP through fixed file names in build/ and
+        # builds the runtime archive there. The results print in input
+        # order once every worker has finished.
+        let status: ptr<i32> = malloc(((sl_len(programs) + 1) * 4) as i64) as ptr<i32>
+        lang_pool(programs, false, build_dir, opts, jobs, status)
+        lang_pool(programs, true, build_dir, opts, 1, status)
+        while k < sl_len(programs) {
+            let program: string = sl_get(programs, k)
+            k = k + 1
+            if s_len(program) == 0 {
+                continue
+            }
+            total = total + 1
+            let dir: string = build_dir + "/w" + s_itoa(k - 1)
+            out(read_text(dir + "/log"))
+            if status[k - 1] == 0 {
+                passed = passed + 1
+                continue
+            }
+            failed = failed + 1
+            let mut why: string = read_text(dir + "/failed")
+            if s_len(why) == 0 {
+                error("✗ " + strip_root(program) + " (worker exit " + s_itoa(status[k - 1]) + ")")
+                why = "\n  - " + strip_root(program) + " (worker exit " + s_itoa(status[k - 1]) + ")"
+            }
+            failed_files = failed_files + why
+        }
+    }
     while k < sl_len(programs) {
         let program: string = sl_get(programs, k)
         k = k + 1
@@ -747,6 +847,13 @@ export function run_lang_tests(args: ptr<ProcStrs>) -> i32 {
             failed = failed + 1
             failed_files = failed_files + "\n  - " + rel_path + " (exit=" + s_itoa(exit_code) + " want=" + want_exit + ")"
         }
+    }
+    if worker {
+        let _wf: bool = write_text(worker_dir + "/failed", failed_files)
+        if failed > 0 {
+            cli_exit(1)
+        }
+        return 0
     }
     rm_rf(build_dir)
     outln("----------------------------------------")

@@ -978,6 +978,10 @@ jobs:
         run: ./flow test-runtime
 
       - name: Language tests (tests/lang)
+        env:
+          # test-lang runs four tests at a time on the four-CPU runner and
+          # prints them in input order.
+          FLOW_GATE_JOBS: '4'
         run: ./flow test-lang
 
   runtime-tests:

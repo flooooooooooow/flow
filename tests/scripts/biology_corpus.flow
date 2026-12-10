@@ -15,6 +15,11 @@ let mut example_index: i32 = 0
 let mut bio_shards: i32 = 1
 let mut bio_shard: i32 = 0
 
+# FLOW_BIO_LIST=FILE appends the path of each example in this slice to FILE
+# and runs none of them. tests/scripts/script_shards.flow reads the file to
+# check that the slices cover the corpus once.
+let mut bio_list: string = ""
+
 function audit_row_count(audit: string) -> i32 {
     let rows: ptr<ProcStrs> = s_lines(audit)
     let mut count: i32 = 0
@@ -63,6 +68,10 @@ function check_group(dir: string, expected: i32, audit: string) -> bool {
         let mine: bool = example_index % bio_shards == bio_shard
         example_index = example_index + 1
         if not mine {
+            continue
+        }
+        if s_len(bio_list) > 0 {
+            let _a: bool = append_text(bio_list, path + "\n")
             continue
         }
         let source: string = read_text(path)
@@ -130,6 +139,7 @@ function check_corpus() -> i32 {
     let audit: string = read_text("docs/project/biological-simulation-audit.md")
     bio_shards = s_atoi(env("FLOW_SHARDS"), 1)
     bio_shard = s_atoi(env("FLOW_SHARD"), 0)
+    bio_list = env("FLOW_BIO_LIST")
     if bio_shards < 1 or bio_shard < 0 or bio_shard >= bio_shards {
         outln("FLOW_SHARD needs 0 <= FLOW_SHARD < FLOW_SHARDS")
         return T_FAIL
@@ -150,6 +160,10 @@ function check_corpus() -> i32 {
     if audit_row_count(audit) != checked_total {
         outln("biological audit rows differ from entrypoints: " + s_itoa(audit_row_count(audit)) + " vs " + s_itoa(checked_total))
         return T_FAIL
+    }
+    if s_len(bio_list) > 0 {
+        outln("listed slice " + s_itoa(bio_shard) + " of " + s_itoa(bio_shards) + " in " + bio_list)
+        return T_PASS
     }
     if bio_shards > 1 {
         outln("audited 81 entrypoints, ran slice " + s_itoa(bio_shard) + " of " + s_itoa(bio_shards) + " with " + s_itoa(deterministic_total) + " seeded repeat checks")
