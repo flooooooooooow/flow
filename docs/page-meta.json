@@ -26,9 +26,9 @@
     "security/": { "kind": "guide", "status": "unreviewed" },
     "third-party/": { "kind": "research", "status": "unreviewed" },
     "formal/": { "kind": "research", "status": "unreviewed" },
-    "design/": { "kind": "design", "status": "proposed" },
+    "design/": { "kind": "design", "status": "unreviewed" },
     "vision/": { "kind": "design", "status": "proposed" },
-    "research/": { "kind": "research", "status": "proposed" },
+    "research/": { "kind": "research", "status": "unreviewed" },
     "project/": { "kind": "guide", "status": "unreviewed" },
     "project/archive/": { "kind": "guide", "status": "archived" },
     "project/idiom-modernization/": { "kind": "design", "status": "proposed" }
@@ -38,6 +38,10 @@
     "start-here.md": { "kind": "tutorial" },
     "getting-started.md": { "kind": "tutorial" },
     "project/Questions.md": { "kind": "design", "status": "proposed" },
+    "design/denotational-mlir.md": { "status": "proposed" },
+    "design/gpu-cute-layout.md": { "status": "proposed" },
+    "design/representation-aware.md": { "status": "proposed" },
+    "design/mlir-in-flow.md": { "status": "shipping" },
     "language/wasm.md": { "targets": ["wasm"] }
   }
 }

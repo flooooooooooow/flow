@@ -447,7 +447,15 @@ function check_the_longest_directory_prefix_wins() -> i32 {
 
 function check_shipped_design_pages_are_marked_proposed() -> i32 {
     let args: ptr<ProcStrs> = sl_of2("--meta-of", "design/denotational-mlir.md")
-    if not a_eq(sl_get(lines(args), 0), "design proposed ", "design pages are proposals until reviewed") {
+    if not a_eq(sl_get(lines(args), 0), "design proposed ", "AGENTS.md says nobody is working on the denotational MLIR design") {
+        return T_FAIL
+    }
+    let done: ptr<ProcStrs> = sl_of2("--meta-of", "design/mlir-in-flow.md")
+    if not a_eq(sl_get(lines(done), 0), "design shipping ", "the page records a finished port") {
+        return T_FAIL
+    }
+    let other: ptr<ProcStrs> = sl_of2("--meta-of", "design/gpu-cute-layout.md")
+    if not a_eq(sl_get(lines(other), 0), "design proposed ", "the page calls itself a research proposal") {
         return T_FAIL
     }
     return T_PASS
