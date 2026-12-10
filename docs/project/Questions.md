@@ -11,6 +11,28 @@ Format:
 
 ## Open Questions
 
+### 2026-12-10: Tunable parameters in @gpu kernels
+
+**Context:** `flow gpu-tune` tries every combination of a kernel's
+parameters. Today the parameters are `${NAME}` placeholders in a
+`.flow.in` template, substituted as text, so the template is not a Flow
+program and nothing type-checks it until a variant is built. Workgroup
+size, items a thread, tile shape and register blocking all want to be
+parameters, and the last two want compile-time arrays sized by them.
+
+**Options:**
+
+1. Keep templates. No language change; the spec file is the interface.
+2. A `@tune(NAME: v1 | v2 | ...)` attribute on a `const` in a `@gpu`
+   function's module. The program stays valid Flow with the first value;
+   `flow gpu-tune PROGRAM.flow` enumerates the rest. Needs `const` usable
+   in `@workgroup_size` and array lengths.
+3. Compile-time function parameters (`comptime` in Zig, const generics in
+   Rust), with the tuner choosing the arguments.
+
+**Answer:** open. `flow gpu-tune` ships with option 1 and does not
+implement the others.
+
 ### 2026-12-09: Should the merge queue wait for a current Stage-A snapshot? (#1576)
 
 **Context:** #1576 kept the generated snapshot out of compiler-source pull
