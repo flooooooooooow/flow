@@ -82,7 +82,7 @@ function main() -> i32 {
     # 1. Counts derived by hand.
     let sax: string = work + "/saxpy"
     check_report(root, "saxpy counts on t4", s_words("tests/gpu_lower/kernels/saxpy.flow --chip t4 -o " + sax), sax + "/report.json",
-        "\"schema\": \"flow.gpu-report/1\"\n\"fma32\": 32,\n\"int\": 96,\n\"load_global\": 64,\n\"store_global\": 32,\n\"flop32\": 2000,\n\"load_global_bytes\": 8000,\n\"load_global_sectors\": 250,\n\"store_global_sectors\": 125,\n\"read_bytes\": 8000,\n\"written_bytes\": 4000}\n\"simt_efficiency\": 0.986607,\n\"compute_s\": 1.00629e-08,\n\"memory_s\": 3.75e-08,\n\"predicted_s\": 3.0375e-06,\n\"bound\": \"launch\"\n\"buffer 2: 1000/1000 bit-identical\"")
+        "\"schema\": \"flow.gpu-report/1\"\n\"fma32\": 32,\n\"int\": 96,\n\"load_global\": 64,\n\"store_global\": 32,\n\"flop32\": 2000,\n\"load_global_bytes\": 8000,\n\"load_global_sectors\": 250,\n\"store_global_sectors\": 125,\n\"read_bytes\": 8000,\n\"written_bytes\": 4000}\n\"simt_efficiency\": 0.986607,\n\"compute_s\": 1.00629e-08,\n\"memory_s\": 3.75e-08,\n\"latency_s\": 1.76101e-08,\n\"predicted_s\": 3.0375e-06,\n\"bound\": \"launch\"\n\"buffer 2: 1000/1000 bit-identical\"")
     let bk: string = work + "/banks"
     check_report(root, "banks counts on t4", s_words("tools/gpu_report/banks.flow --chip t4 -o " + bk), bk + "/report.json",
         "\"shared_bytes\": 512,\n\"load_shared\": 4,\n\"store_shared\": 4,\n\"barrier\": 2}\n\"load_shared_wavefronts\": 6,\n\"store_shared_wavefronts\": 4,\n\"load_shared_bytes\": 384,\n\"shared_wavefronts_per_access\": 1.25,\n\"load_global_sectors\": 16,\n\"store_global_sectors\": 8,\n\"flop32\": 64,\n\"occupancy\": 1,")

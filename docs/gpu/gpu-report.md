@@ -86,7 +86,10 @@ For each dispatch, with the counts scaled to every workgroup when
   fits in L2, else every sector touched
 - shared: wavefronts per workgroup, times the busiest unit's workgroups,
   one a clock
-- predicted time: the chip's launch cost plus the largest of the three,
+- latency: the average warp's instructions at one per `latency` clocks
+  (default 4), times the waves of resident workgroups the busiest unit
+  runs. A dispatch with too few warps to hide latency cannot beat it
+- predicted time: the chip's launch cost plus the largest of the four,
   which names the bound
 
 Occupancy is workgroups resident on a unit, from its thread, workgroup
@@ -106,14 +109,14 @@ approximations and `--calibrate` replaces them.
 | Program | What it fixes |
 |---|---|
 | `banks.flow`, one workgroup of 64 | `launch_us`, the fastest time of a dispatch that does almost nothing |
-| `fma_loop.flow`, 2^28 FLOPs on 512 KiB | `clock_ghz`, so the modelled compute time matches |
+| `fma_loop.flow`, 2^28 FLOPs on 512 KiB | the per-clock rates (fp32, fp64, int, sfu, ldst, issue), scaled together so the modelled compute time matches at the nominal clock |
 | `stream.flow`, 32 MiB in and out | `dram_gbs`, so the modelled memory time matches |
 
 It writes `build/gpu-report/chip-local.txt`, which `--chip local` reads
-from then on. The fitted `clock_ghz` is the rate fma_loop reached, written
-as a clock at the assumed lanes a core. It is lower than the hardware
-clock when the loop does not unroll or the GPU is shared. Calibrate on an
-idle GPU; a busy machine gives a slower chip.
+from then on. The clock stays at its nominal value so the latency bound
+counts real clocks; the scaled rates absorb what fma_loop could not reach,
+from loops that do not unroll to a GPU other programs are using.
+Calibrate on an idle GPU; a busy machine gives a slower chip.
 
 ## Counts derived by hand
 
@@ -133,6 +136,7 @@ of 64, so 32 warps, the last with 8 of 32 lanes in bounds.
 | SIMT efficiency | 0.986607 | 7072 active lanes over 224 x 32 |
 | t4 compute | 10.06 ns | 256 unit clocks over 16 workgroups at 1.59 GHz |
 | t4 memory | 37.5 ns | 12000 distinct bytes at 320 GB/s |
+| t4 latency | 17.6 ns | 7 warp instructions a warp at 4 clocks, one wave |
 | t4 predicted | 3.0375 us, launch bound | 3 us launch plus 37.5 ns |
 
 banks (`tools/gpu_report/banks.flow`): one workgroup of 64, two warps.
@@ -147,8 +151,8 @@ banks (`tools/gpu_report/banks.flow`): one workgroup of 64, two warps.
 ## Limits
 
 - The model is first order. It has no caches beyond the L2 footprint
-  test, no instruction latency, and no overlap between the bounds beyond
-  taking the largest.
+  test, one latency for every instruction (a global load waits far
+  longer), and no overlap between the bounds beyond taking the largest.
 - Loop overhead assumes the GPU compiler does not unroll.
 - The soft run interprets every lane, about a second per million lane
   instructions; use `--sample` on large grids.

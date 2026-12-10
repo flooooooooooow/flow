@@ -875,6 +875,10 @@
           "path": "gpu/lowering-pipeline.md"
         },
         {
+          "label": "GPU report",
+          "path": "gpu/gpu-report.md"
+        },
+        {
           "label": "GPU audio voice batching (experimental)",
           "path": "gpu/audio-voice-batching.md"
         },

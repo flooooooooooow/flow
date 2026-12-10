@@ -18,6 +18,8 @@
 #   threads       threads resident on a unit
 #   groups        workgroups resident on a unit
 #   launch_us     the fixed cost of one dispatch, microseconds
+#   latency       clocks between dependent instructions of one warp
+#                 (default 4)
 #   source        where the numbers come from
 #
 # The model, per dispatch, with the counts scaled to every workgroup
@@ -29,7 +31,10 @@
 #            reads and writes when they fit in L2, else every 32-byte
 #            sector its warps touch
 #   shared   the wavefronts the shared accesses need, one a clock a unit
-# The prediction is launch_us plus the largest of the three, which names
+#   latency  one warp's instructions at one per `latency` clocks, times
+#            the waves of resident workgroups on the busiest unit: what a
+#            dispatch with too few warps to hide latency cannot beat
+# The prediction is launch_us plus the largest of the four, which names
 # the bound. Registers do not enter the occupancy figure: the MLIR does
 # not fix them, and the report says so.
 
@@ -61,7 +66,8 @@ export struct GmChip {
     shared_kb: f64,
     threads: f64,
     groups: f64,
-    launch_us: f64
+    launch_us: f64,
+    latency: f64
 }
 
 export function gm_trim(s: string) -> string {
@@ -91,6 +97,7 @@ function gm_set(c: ptr<GmChip>, key: string, v: string) -> bool {
     elif s_eq(key, "threads") { c[0].threads = x }
     elif s_eq(key, "groups") { c[0].groups = x }
     elif s_eq(key, "launch_us") { c[0].launch_us = x }
+    elif s_eq(key, "latency") { c[0].latency = x }
     else { return false }
     return true
 }
@@ -102,6 +109,7 @@ export function gm_parse(text: string) -> ptr<GmChip> {
     c[0].name = ""
     c[0].label = ""
     c[0].source = ""
+    c[0].latency = 4.0
     let lines: ptr<ProcStrs> = s_lines(text)
     let mut i: i32 = 0
     while i < sl_len(lines) {
@@ -232,6 +240,7 @@ export struct GmPred {
     compute_s: f64,
     memory_s: f64,
     shared_s: f64,
+    latency_s: f64,
     launch_s: f64,
     total_s: f64,
     bound: string,
@@ -316,6 +325,17 @@ export function gm_predict(c: ptr<GmChip>, ctr: ptr<i64>, lanes: i32, shared_byt
             k = k + 1
         }
     }
+    # Latency: the average warp's instructions back to back.
+    let warps_run: f64 = (ctr[GX_GROUPS_RUN] as f64) * warps_per_group
+    if warps_run > 0.0 and res > 0.0 {
+        let mut wi: f64 = 0.0
+        k = 0
+        while k < GS_NCLASS {
+            wi = wi + ctr[k] as f64
+            k = k + 1
+        }
+        p[0].latency_s = wi / warps_run * c[0].latency * ceil(busiest / res) / hz
+    }
     # Memory.
     let uniq: f64 = ((ctr[GX_UNIQ_RD] + ctr[GX_UNIQ_WR]) as f64) * p[0].scale
     let sect: f64 = ((ctr[GX_LDG_SECT] + ctr[GX_STG_SECT]) as f64) * 32.0 * p[0].scale
@@ -342,6 +362,10 @@ export function gm_predict(c: ptr<GmChip>, ctr: ptr<i64>, lanes: i32, shared_byt
         top = p[0].shared_s
         p[0].bound = "shared"
     }
+    if p[0].latency_s > top {
+        top = p[0].latency_s
+        p[0].bound = "latency"
+    }
     if p[0].launch_s > top {
         p[0].bound = "launch"
     }
@@ -361,7 +385,7 @@ export function gm_text(c: ptr<GmChip>) -> string {
     s = s + "fp32 " + gm_fmt(c[0].fp32) + "\nfp64 " + gm_fmt(c[0].fp64) + "\nint " + gm_fmt(c[0].integer) + "\n"
     s = s + "sfu " + gm_fmt(c[0].sfu) + "\nldst " + gm_fmt(c[0].ldst) + "\nissue " + gm_fmt(c[0].issue) + "\n"
     s = s + "dram_gbs " + gm_fmt(c[0].dram_gbs) + "\nl2_mb " + gm_fmt(c[0].l2_mb) + "\nshared_kb " + gm_fmt(c[0].shared_kb) + "\n"
-    s = s + "threads " + gm_fmt(c[0].threads) + "\ngroups " + gm_fmt(c[0].groups) + "\nlaunch_us " + gm_fmt(c[0].launch_us) + "\n"
+    s = s + "threads " + gm_fmt(c[0].threads) + "\ngroups " + gm_fmt(c[0].groups) + "\nlaunch_us " + gm_fmt(c[0].launch_us) + "\nlatency " + gm_fmt(c[0].latency) + "\n"
     s = s + "source " + c[0].source + "\n"
     return s
 }

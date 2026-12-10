@@ -11,6 +11,14 @@ All notable changes to FLOW will be documented in this file.
   error. The MLIR backend now links a program's `flow.toml` `[native]` sources, libraries
   and frameworks, as the C backend does, and honours `FLOW_OPT_LEVEL` in its link step,
   which a hardcoded `-O2` overrode. Covered by `tests/scripts/run_program_args.flow`.
+- GPU: `flow gpu-report PROGRAM` runs the kernel module `flow gpu-lower`
+  builds in a SIMT interpreter, checks its buffers against the CPU build,
+  counts each dispatch's warp instructions, FLOPs, global sectors, shared
+  wavefronts and footprint, and models the time on a T4, A100, H100,
+  RTX 4090 or this Mac. `--measure` times the Metal build, `--calibrate`
+  fits this Mac's chip, and the report is JSON (`flow.gpu-report/1`), a
+  Chrome trace and an HTML page with plots. Checked by
+  `./flow tool tests/gpu_report/run.flow`. See docs/gpu/gpu-report.md.
 - GPU: `flow gpu-lower PROGRAM --target spirv|msl|metal|mlx|ptx|cubin|hsaco|all`
   lowers `@gpu` kernels from the MLIR gpu dialect to every GPU target, and
   `--run` compares each result buffer with the CPU build of the same

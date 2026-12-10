@@ -17,7 +17,7 @@
 #     derived {simt_efficiency load_efficiency store_efficiency
 #              shared_wavefronts_per_access arithmetic_intensity}
 #     model {resident_groups occupancy occupancy_limit busiest_unit_groups
-#            compute_s memory_s shared_s launch_s predicted_s bound
+#            compute_s memory_s shared_s latency_s launch_s predicted_s bound
 #            dram_bytes class_s {CLASS: s}}
 #     measured {first_s min_s} when --measure ran
 # Counts are for the workgroups the soft run ran; the model scales them
@@ -202,7 +202,7 @@ export function gr_json(r: ptr<GrRep>) -> string {
         s = s + ",\n     \"model\": {\"resident_groups\": " + gm_fmt(p[0].resident) + ", \"occupancy\": " + gm_fmt(p[0].occupancy)
         s = s + ", \"occupancy_limit\": " + gr_q(p[0].limiter) + ", \"busiest_unit_groups\": " + gm_fmt(p[0].busiest)
         s = s + ", \"compute_s\": " + gm_fmt(p[0].compute_s) + ", \"memory_s\": " + gm_fmt(p[0].memory_s) + ", \"shared_s\": " + gm_fmt(p[0].shared_s)
-        s = s + ", \"launch_s\": " + gm_fmt(p[0].launch_s) + ", \"predicted_s\": " + gm_fmt(p[0].total_s) + ", \"bound\": " + gr_q(p[0].bound)
+        s = s + ", \"latency_s\": " + gm_fmt(p[0].latency_s) + ", \"launch_s\": " + gm_fmt(p[0].launch_s) + ", \"predicted_s\": " + gm_fmt(p[0].total_s) + ", \"bound\": " + gr_q(p[0].bound)
         s = s + ", \"dram_bytes\": " + gm_fmt(p[0].dram_bytes) + ", \"class_s\": {"
         cl = 0
         while cl < GS_NCLASS {
@@ -244,7 +244,7 @@ export function gr_trace(r: ptr<GrRep>) -> string {
         let k: ptr<GsKern> = gr_kern(r, d)
         let p: ptr<GmPred> = r[0].pred[d]
         let us: f64 = p[0].total_s * 1000000.0
-        let args: string = "\"bound\": " + gr_q(p[0].bound) + ", \"compute_us\": " + gm_fmt(p[0].compute_s * 1000000.0) + ", \"memory_us\": " + gm_fmt(p[0].memory_s * 1000000.0) + ", \"shared_us\": " + gm_fmt(p[0].shared_s * 1000000.0) + ", \"flops\": " + gm_fmt(p[0].flops) + ", \"dram_bytes\": " + gm_fmt(p[0].dram_bytes)
+        let args: string = "\"bound\": " + gr_q(p[0].bound) + ", \"compute_us\": " + gm_fmt(p[0].compute_s * 1000000.0) + ", \"memory_us\": " + gm_fmt(p[0].memory_s * 1000000.0) + ", \"shared_us\": " + gm_fmt(p[0].shared_s * 1000000.0) + ", \"latency_us\": " + gm_fmt(p[0].latency_s * 1000000.0) + ", \"flops\": " + gm_fmt(p[0].flops) + ", \"dram_bytes\": " + gm_fmt(p[0].dram_bytes)
         s = s + ",\n" + gr_event(k[0].name, 1, tp, us, args)
         tp = tp + us
         if r[0].measured {
@@ -316,6 +316,15 @@ function gr_dlabel(r: ptr<GrRep>, d: i32) -> string {
     return "#" + s_itoa(d) + " " + k[0].name
 }
 
+# A tick step of 1, 2 or 5 times a power of ten giving at most 6 ticks.
+function gr_nice_step(mx: f64) -> f64 {
+    let base: f64 = pow(10.0, floor(log10(mx / 5.0)))
+    if base * 1.0 * 5.0 >= mx { return base }
+    if base * 2.0 * 5.0 >= mx { return base * 2.0 }
+    if base * 5.0 * 5.0 >= mx { return base * 5.0 }
+    return base * 10.0
+}
+
 # Predicted time per dispatch as bars, measured as a marker on the same row.
 function gr_svg_time(r: ptr<GrRep>) -> string {
     let run: ptr<GsRun> = r[0].run
@@ -329,16 +338,19 @@ function gr_svg_time(r: ptr<GrRep>) -> string {
         d = d + 1
     }
     if mx <= 0.0 { mx = 1.0 }
+    let step: f64 = gr_nice_step(mx)
+    let nt: i32 = ceil(mx / step) as i32
+    mx = step * (nt as f64)
     let left: f64 = 180.0
     let w: f64 = 520.0
     let row: f64 = 28.0
     let h: f64 = (n as f64) * row + 30.0
     let mut s: string = "<svg viewBox=\"0 0 760 " + gm_fmt(h) + "\" role=\"img\" aria-label=\"Time per dispatch\">"
     let mut t: i32 = 0
-    while t <= 4 {
-        let x: f64 = left + w * (t as f64) / 4.0
+    while t <= nt {
+        let x: f64 = left + w * (t as f64) / (nt as f64)
         s = s + "<line x1=\"" + gm_fmt(x) + "\" x2=\"" + gm_fmt(x) + "\" y1=\"0\" y2=\"" + gm_fmt(h - 24.0) + "\" stroke=\"var(--grid)\"/>"
-        s = s + "<text x=\"" + gm_fmt(x) + "\" y=\"" + gm_fmt(h - 8.0) + "\" text-anchor=\"middle\">" + gr_time(mx * (t as f64) / 4.0) + "</text>"
+        s = s + "<text x=\"" + gm_fmt(x) + "\" y=\"" + gm_fmt(h - 8.0) + "\" text-anchor=\"middle\">" + gr_time(step * (t as f64)) + "</text>"
         t = t + 1
     }
     d = 0
@@ -484,7 +496,12 @@ function gr_svg_roof(r: ptr<GrRep>) -> string {
     pts = gm_fmt(px) + "," + gm_fmt(py) + " " + gm_fmt(rx) + "," + gm_fmt(ry) + " " + gm_fmt(x0 + w) + "," + gm_fmt(ry)
     s = s + "<polyline points=\"" + pts + "\" fill=\"none\" stroke=\"var(--text-secondary)\" stroke-width=\"2\"/>"
     s = s + "<text x=\"" + gm_fmt(x0 + w - 4.0) + "\" y=\"" + gm_fmt(ry - 8.0) + "\" text-anchor=\"end\">FP32 peak " + gm_fmt_n(peak / 1000000000000.0, 2) + " TFLOP/s</text>"
-    s = s + "<text x=\"" + gm_fmt(rx - 8.0) + "\" y=\"" + gm_fmt(ry + 16.0) + "\" text-anchor=\"end\">DRAM " + gm_fmt(c[0].dram_gbs) + " GB/s</text>"
+    s = s + "<text x=\"" + gm_fmt(rx + 8.0) + "\" y=\"" + gm_fmt(ry + 20.0) + "\" text-anchor=\"start\">ridge at " + gm_fmt_n(ridge, 1) + " FLOP/byte, DRAM " + gm_fmt(c[0].dram_gbs) + " GB/s</text>"
+    let nl: i32 = run[0].ndisp
+    let lx: ptr<f64> = calloc(nl as i64 + 1, 8) as ptr<f64>
+    let ly2: ptr<f64> = calloc(nl as i64 + 1, 8) as ptr<f64>
+    let lt: ptr<string> = calloc(nl as i64 + 1, 8) as ptr<string>
+    let mut nlab: i32 = 0
     d = 0
     while d < run[0].ndisp {
         let p: ptr<GmPred> = r[0].pred[d]
@@ -504,9 +521,33 @@ function gr_svg_roof(r: ptr<GrRep>) -> string {
                 let my: f64 = y0 - hh * (lm - ylo) / (yhi - ylo)
                 s = s + "<circle cx=\"" + gm_fmt(x) + "\" cy=\"" + gm_fmt(my) + "\" r=\"5\" fill=\"var(--s2)\" stroke=\"var(--surface-1)\" stroke-width=\"2\"><title>" + gr_h(gr_dlabel(r, d) + ": measured " + gm_fmt_n(mr / 1000000000.0, 2) + " GFLOP/s") + "</title></circle>"
             }
-            s = s + "<text class=\"lab\" x=\"" + gm_fmt(x + 9.0) + "\" y=\"" + gm_fmt(y + 4.0) + "\">" + gr_h(gr_dlabel(r, d)) + "</text></g>"
+            s = s + "</g>"
+            # One label for points that would print on top of each other.
+            let mut q: i32 = 0
+            let mut merged: bool = false
+            while q < nlab {
+                let dx: f64 = lx[q] - x
+                let dy: f64 = ly2[q] - y
+                if dx > 0.0 - 60.0 and dx < 60.0 and dy > 0.0 - 12.0 and dy < 12.0 {
+                    lt[q] = lt[q] + ", " + gr_dlabel(r, d)
+                    merged = true
+                    break
+                }
+                q = q + 1
+            }
+            if not merged {
+                lx[nlab] = x
+                ly2[nlab] = y
+                lt[nlab] = gr_dlabel(r, d)
+                nlab = nlab + 1
+            }
         }
         d = d + 1
+    }
+    let mut q2: i32 = 0
+    while q2 < nlab {
+        s = s + "<text class=\"lab\" x=\"" + gm_fmt(lx[q2] + 9.0) + "\" y=\"" + gm_fmt(ly2[q2] + 4.0) + "\">" + gr_h(lt[q2]) + "</text>"
+        q2 = q2 + 1
     }
     return s + "</svg>"
 }
@@ -548,7 +589,7 @@ export function gr_html(r: ptr<GrRep>) -> string {
     s = s + "<h2>Roofline</h2><p class=\"sub\">Each dispatch at its arithmetic intensity, under the chip's FP32 and DRAM roofs.</p>\n<div class=\"legend\"><span><i style=\"background:var(--s1);border-radius:50%\"></i>predicted</span>"
     if r[0].measured { s = s + "<span><i style=\"background:var(--s2);border-radius:50%\"></i>measured</span>" }
     s = s + "</div>" + gr_svg_roof(r) + "\n"
-    s = s + "<h2>Dispatches</h2><div class=\"wrap\"><table><thead><tr><th>dispatch</th><th>grid</th><th>group</th><th>warp instr</th><th>FLOPs</th><th>SIMT</th><th>load eff</th><th>store eff</th><th>bank waves</th><th>occupancy</th><th>compute</th><th>memory</th><th>shared</th><th>predicted</th>"
+    s = s + "<h2>Dispatches</h2><div class=\"wrap\"><table><thead><tr><th>dispatch</th><th>grid</th><th>group</th><th>warp instr</th><th>FLOPs</th><th>SIMT</th><th>load eff</th><th>store eff</th><th>bank waves</th><th>occupancy</th><th>compute</th><th>memory</th><th>shared</th><th>latency</th><th>predicted</th>"
     if r[0].measured { s = s + "<th>measured</th>" }
     s = s + "</tr></thead><tbody>\n"
     d = 0
@@ -563,7 +604,7 @@ export function gr_html(r: ptr<GrRep>) -> string {
         s = s + "<td>" + s_itoa(k[0].wx) + "x" + s_itoa(k[0].wy) + "x" + s_itoa(k[0].wz) + "</td><td>" + gr_i(wi) + "</td><td>" + gm_fmt(p[0].flops) + "</td>"
         s = s + "<td>" + gr_pct(gr_simt(x)) + "</td><td>" + gr_pct(gr_ratio(x[GX_LDG_BYTES], x[GX_LDG_SECT] * 32)) + "</td><td>" + gr_pct(gr_ratio(x[GX_STG_BYTES], x[GX_STG_SECT] * 32)) + "</td>"
         s = s + "<td>" + gm_fmt_n(gr_ratio(x[GX_LDS_WAVES] + x[GX_STS_WAVES], x[GS_LDS] + x[GS_STS]), 2) + "</td><td>" + gr_pct(p[0].occupancy) + " (" + gr_h(p[0].limiter) + ")</td>"
-        s = s + "<td>" + gr_time(p[0].compute_s) + "</td><td>" + gr_time(p[0].memory_s) + "</td><td>" + gr_time(p[0].shared_s) + "</td><td>" + gr_time(p[0].total_s) + "</td>"
+        s = s + "<td>" + gr_time(p[0].compute_s) + "</td><td>" + gr_time(p[0].memory_s) + "</td><td>" + gr_time(p[0].shared_s) + "</td><td>" + gr_time(p[0].latency_s) + "</td><td>" + gr_time(p[0].total_s) + "</td>"
         if r[0].measured { s = s + "<td>" + gr_time(r[0].m_min[d]) + "</td>" }
         s = s + "</tr>\n"
         d = d + 1

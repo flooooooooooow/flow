@@ -30,7 +30,8 @@
 # --calibrate times the three programs in tools/gpu_report/ through Metal
 # on this Mac: banks (one small workgroup) for the cost of a dispatch,
 # fma_loop for the FP32 rate and stream for DRAM bandwidth. It fits the
-# local chip's launch_us, clock_ghz and dram_gbs to them and writes
+# local chip's launch_us, the rates a core retires a clock (fp32 fp64 int
+# sfu ldst issue, scaled together) and dram_gbs to them, and writes
 # build/gpu-report/chip-local.txt, which --chip local then reads.
 #
 # DIR (default build/gpu-report/STEM) gets report.json (schema
@@ -327,14 +328,20 @@ function gr_calibrate(repeat: i32) -> i32 {
     }
     let c: ptr<GmChip> = gm_parse(text)
     c[0].launch_us = launch * 1000000.0
-    c[0].clock_ghz = base[0].clock_ghz * pf[0].compute_s / tc
+    let scale: f64 = pf[0].compute_s / tc
+    c[0].fp32 = base[0].fp32 * scale
+    c[0].fp64 = base[0].fp64 * scale
+    c[0].integer = base[0].integer * scale
+    c[0].sfu = base[0].sfu * scale
+    c[0].ldst = base[0].ldst * scale
+    c[0].issue = base[0].issue * scale
     c[0].dram_gbs = ps[0].dram_bytes / tm / 1000000000.0
-    c[0].source = "calibrated by flow gpu-report --calibrate on " + reps[0][0].device + ": launch_us from banks, clock_ghz from fma_loop at " + gm_fmt(c[0].fp32) + " FP32 lanes a core, dram_gbs from stream; core count from system_profiler"
+    c[0].source = "calibrated by flow gpu-report --calibrate on " + reps[0][0].device + ": launch_us from banks, per-clock rates scaled by " + gm_fmt(scale) + " to fit fma_loop at the nominal clock, dram_gbs from stream; core count from system_profiler"
     let _m: bool = mkdir_p(build_root() + "/gpu-report")
     if not write_text(gr_calibration(), gm_text(c)) {
         return gp_die("gpu-report: cannot write " + gr_calibration())
     }
-    outln("launch_us " + gm_fmt(c[0].launch_us) + ", clock_ghz " + gm_fmt(c[0].clock_ghz) + " (FP32 " + gm_fmt_n(gm_peak_flops(c) / 1000000000000.0, 2) + " TFLOP/s), dram_gbs " + gm_fmt(c[0].dram_gbs))
+    outln("launch_us " + gm_fmt(c[0].launch_us) + ", rates x" + gm_fmt(scale) + " (FP32 " + gm_fmt_n(gm_peak_flops(c) / 1000000000000.0, 2) + " TFLOP/s), dram_gbs " + gm_fmt(c[0].dram_gbs))
     outln("wrote " + gr_calibration() + "; --chip local reads it")
     return 0
 }
