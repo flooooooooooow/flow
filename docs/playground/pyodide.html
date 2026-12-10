@@ -27,18 +27,18 @@
   <header>
     <div class="bar">
       <a href="./">Playground</a>
-      <strong>Browser interpreter preview</strong>
+      <strong>Compiler output</strong>
       <button id="run" type="button" disabled>Run &amp; preview</button>
       <label for="view">View</label>
       <select id="view">
-        <option value="c">C preview</option>
-        <option value="mlir">MLIR preview</option>
+        <option value="c">C</option>
+        <option value="mlir">MLIR</option>
         <option value="ast">AST</option>
         <option value="output">Program output</option>
       </select>
       <span class="muted" id="status" role="status">Loading interpreter…</span>
     </div>
-    <p class="muted">Uses the shipped <code>FlowCompile</code> browser interpreter. C, MLIR and AST are interpreter-generated previews, not authoritative compiler output. Use <code>./flow run</code> or the local Flow compiler for native results. No Pyodide or deleted Python transpiler is required.</p>
+    <p class="muted">C and MLIR are what <code>flowc</code> emits for this source: the compiler itself runs in this page as WebAssembly. Program output and the AST come from the browser interpreter, which runs a subset of the language.</p>
   </header>
   <main>
     <textarea id="src" aria-label="Flow source code" spellcheck="false">function main() -> i32 {
@@ -49,6 +49,7 @@
     <pre id="out" aria-live="polite">Run the program to inspect its representation.</pre>
   </main>
   <script src="../flow-compile.js"></script>
+  <script src="../flowc-wasm.js"></script>
   <script>
     (function () {
       'use strict';
@@ -65,7 +66,19 @@
         status.textContent = 'Could not decode shared source';
       }
 
+      // C and MLIR come from flowc, whether or not the interpreter can run
+      // the program.
+      function renderEmitted(kind) {
+        if (!window.FlowcWasm) {
+          out.textContent = 'Could not load ../flowc-wasm.js. Open this page through the built Flow documentation site.';
+          return;
+        }
+        window.FlowcWasm.fill(out, document.getElementById('src').value, kind).catch(function () {});
+      }
+
       function render() {
+        if (view.value === 'c' || view.value === 'mlir') { renderEmitted(view.value); return; }
+        out.__flowcTicket = (out.__flowcTicket || 0) + 1;
         if (!result) return;
         if (result.unsupported || !result.ok) {
           out.textContent = result.error || 'Cannot evaluate this program in the browser interpreter.';

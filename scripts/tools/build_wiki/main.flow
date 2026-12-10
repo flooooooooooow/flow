@@ -1327,6 +1327,7 @@ function copy_site_shell(b: ptr<WBuf>) -> void {
     ft_list_push(names, "wiki.js")
     ft_list_push(names, "grammar-viewer.js")
     ft_list_push(names, "flow-compile.js")
+    ft_list_push(names, "flowc-wasm.js")
     ft_list_push(names, "flow-lang.js")
     ft_list_push(names, "flow-editor.js")
     ft_list_push(names, "tutorial-runner.js")
@@ -1342,6 +1343,10 @@ function copy_site_shell(b: ptr<WBuf>) -> void {
     }
     if ft_exists("site/vendor") {
         add_copy_tree(b, "site/vendor", OUT + "/vendor")
+    }
+    # flowc as WebAssembly, for the C and MLIR panes (./flow tool flowc_wasm).
+    if ft_exists("site/flowc") {
+        add_copy_tree(b, "site/flowc", OUT + "/flowc")
     }
     if ft_exists("site/wasm") {
         add_copy_tree(b, "site/wasm", OUT + "/wasm")

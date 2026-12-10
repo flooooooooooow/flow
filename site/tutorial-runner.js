@@ -2,12 +2,22 @@
 
 const TUTORIAL_PROGRESS_KEY = 'flow-tutorial-progress';
 
+// The C and MLIR panes need flowc (site/flowc-wasm.js). It sits beside this
+// script, and loading it here means no page has to list it.
+(function () {
+    if (window.FlowcWasm || typeof document === 'undefined') return;
+    const here = (document.currentScript && document.currentScript.src) || '';
+    const tag = document.createElement('script');
+    tag.src = here.replace(/[^/]*$/, '') + 'flowc-wasm.js';
+    document.head.appendChild(tag);
+})();
+
 function createFlowRunner(source, options = {}) {
     const wrap = document.createElement('div');
     wrap.className = 'flow-runner';
     wrap.innerHTML = `
         <div class="flow-runner-header">
-            <span class="flow-runner-title">${options.title || 'Try it — runs in your browser'}</span>
+            <span class="flow-runner-title">${options.title || 'Try it: runs in your browser'}</span>
             <div class="flow-runner-actions">
                 <span class="flow-runner-status">
                     <span class="flow-runner-dot" data-dot></span>
@@ -32,7 +42,7 @@ function createFlowRunner(source, options = {}) {
                 <pre class="flow-runner-pane" data-pane="mlir" hidden></pre>
             </div>
         </div>
-        <div class="flow-runner-hint">Browser interpreter · <kbd>⌘</kbd>+<kbd>Enter</kbd> to run · not the native compiler</div>
+        <div class="flow-runner-hint"><kbd>⌘</kbd>+<kbd>Enter</kbd> to run · Output is the browser interpreter · C and MLIR are flowc, compiled to WebAssembly</div>
     `;
 
     const original = source.trim();
@@ -51,7 +61,24 @@ function createFlowRunner(source, options = {}) {
 
     let activeTab = 'output';
 
+    // The C and MLIR panes hold what flowc emits for the source in the
+    // editor. The compiler loads on the first visit to either pane.
+    const emitted = { c: null, mlir: null };
+
+    function showEmitted(name) {
+        if (name !== 'c' && name !== 'mlir') return;
+        const code = textarea.value;
+        if (emitted[name] === code) return;
+        emitted[name] = code;
+        if (!window.FlowcWasm) {
+            panes[name].textContent = 'The compiler is not published beside this page.';
+            return;
+        }
+        window.FlowcWasm.fill(panes[name], code, name).catch(() => { emitted[name] = null; });
+    }
+
     function setTab(name) {
+        showEmitted(name);
         activeTab = name;
         wrap.querySelectorAll('.flow-runner-tab').forEach((t) => {
             t.classList.toggle('active', t.dataset.tab === name);
@@ -87,8 +114,7 @@ function createFlowRunner(source, options = {}) {
                 panes.output.textContent = result.error;
                 panes.output.className = 'flow-runner-pane idle';
                 panes.ast.textContent = result.ast || '';
-                panes.c.textContent = '';
-                panes.mlir.textContent = '';
+                showEmitted(activeTab);
                 setState('', 'Native only');
                 setTab('output');
                 if (typeof options.onResult === 'function') options.onResult(result, code);
@@ -98,8 +124,7 @@ function createFlowRunner(source, options = {}) {
                 panes.output.textContent = `Error: ${result.error}`;
                 panes.output.className = 'flow-runner-pane error';
                 panes.ast.textContent = result.ast || '';
-                panes.c.textContent = '';
-                panes.mlir.textContent = '';
+                showEmitted(activeTab);
                 setState('err', 'Error');
                 setTab('output');
                 if (typeof options.onResult === 'function') options.onResult(result, code);
@@ -109,12 +134,11 @@ function createFlowRunner(source, options = {}) {
             panes.output.textContent = result.output;
             panes.output.className = 'flow-runner-pane success';
             panes.ast.textContent = result.ast;
-            panes.c.textContent = result.c;
-            panes.mlir.textContent = result.mlir;
+            showEmitted(activeTab);
             setState('ok', result.exitCode === 0
                 ? 'Exited 0'
                 : `Exited ${result.exitCode}`);
-            if (activeTab === 'output' || !panes[activeTab].textContent) {
+            if (activeTab === 'ast' && !panes.ast.textContent) {
                 setTab('output');
             }
             if (typeof options.onResult === 'function') options.onResult(result, code);
@@ -129,6 +153,8 @@ function createFlowRunner(source, options = {}) {
         panes.ast.textContent = '';
         panes.c.textContent = '';
         panes.mlir.textContent = '';
+        emitted.c = null;
+        emitted.mlir = null;
         setState('', 'Ready');
         setTab('output');
     });
@@ -211,7 +237,7 @@ function renderWalkthrough(container, code, runner) {
     }
     container.hidden = false;
 
-    const lineWord = (s, e) => (s === e ? `line ${s}` : `lines ${s}–${e}`);
+    const lineWord = (s, e) => (s === e ? `line ${s}` : `lines ${s} to ${e}`);
 
     container.innerHTML = `
         <div class="walk-head">
@@ -447,7 +473,7 @@ function initTutorialsApp(root) {
                         if (!result.ok) {
                             check.hidden = false;
                             check.className = 'tutorials-check fail';
-                            check.textContent = 'Compile/run failed — fix the error and try again.';
+                            check.textContent = 'Compile or run failed. Fix the error and try again.';
                             return;
                         }
                         const got = normalizeOutput(result.output);
@@ -455,7 +481,7 @@ function initTutorialsApp(root) {
                         check.hidden = false;
                         if (matched) {
                             check.className = 'tutorials-check pass';
-                            check.textContent = 'Nice — output looks good. Lesson marked complete.';
+                            check.textContent = 'Output looks good. Lesson marked complete.';
                             markComplete(lesson.id);
                         } else {
                             check.className = 'tutorials-check hint';

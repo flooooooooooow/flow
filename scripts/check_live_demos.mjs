@@ -691,10 +691,17 @@ async function docsBrowserCheck(wikiRoot, opts) {
             if (!(await page.locator('#out').innerText()).includes('hello from Flow')) {
                 throw new Error('Browser preview did not run the supplied code');
             }
+            // C and MLIR are flowc's own output, from the compiler running
+            // in the page.
             await page.locator('#view').selectOption('c');
-            if (!(await page.locator('#out').innerText()).trim()) {
-                throw new Error('C preview is empty');
-            }
+            await page.waitForFunction(() => {
+                const text = document.getElementById('out')?.textContent || '';
+                return text.includes('hello from Flow') && /\bmain\s*\(/.test(text);
+            }, null, { timeout: opts.timeout });
+            await page.locator('#view').selectOption('mlir');
+            await page.waitForFunction(() =>
+                (document.getElementById('out')?.textContent || '').includes('func.func @main'),
+            null, { timeout: opts.timeout });
         });
 
         await check('interactive tutorials', async page => {
@@ -738,6 +745,54 @@ async function docsBrowserCheck(wikiRoot, opts) {
     if (failures.length) throw new Error(failures.join('\n'));
 }
 
+// site/flowc is flowc compiled to WebAssembly. Run it here, as the pages do,
+// and require real C and real MLIR for a small program.
+async function flowcCheck() {
+    const dir = join(root, 'site/flowc');
+    for (const name of ['flowc.js', 'flowc.wasm', 'flowc.data', 'flowc.json']) {
+        if (!existsSync(join(dir, name))) throw new Error('site/flowc/' + name + ' is missing');
+    }
+    const shell = readFileSync(join(root, 'site/flow-compile.js'), 'utf8');
+    if (/does not (generate C|lower to MLIR)/.test(shell)) {
+        throw new Error('site/flow-compile.js still carries a placeholder for C or MLIR');
+    }
+    const { createRequire } = await import('node:module');
+    const createFlowc = createRequire(import.meta.url)(join(dir, 'flowc.js'));
+    const source = 'import "stdlib/math.flow"\n\nfunction main() -> i32 {\n' +
+        '    printf("hello from Flow\\n")\n    return 0\n}\n';
+    const wants = { c: /\bmain\s*\(/, mlir: /func\.func @main/ };
+    for (const kind of ['c', 'mlir']) {
+        const log = [];
+        const flowc = await createFlowc({
+            locateFile: name => join(dir, name),
+            print: line => log.push(line),
+            printErr: line => log.push(line),
+            preRun: [m => {
+                m.FS.mkdirTree('/work');
+                m.FS.writeFile('/work/main.flow', source);
+                m.ENV.FLOWC_IN = '/work/main.flow';
+                m.ENV.FLOWC_OUT = '/work/out';
+                if (kind === 'mlir') {
+                    m.ENV.FLOWC_EMIT = 'mlir';
+                    m.ENV.FLOWC_ROOT = '/flow';
+                } else {
+                    m.ENV.FLOWC_BUNDLE = '1';
+                    m.ENV.FLOWC_DIR = '/flow';
+                    m.ENV.FLOWC_LENIENT = '1';
+                }
+            }],
+        });
+        const status = flowc.callMain([]);
+        let text = '';
+        try { text = flowc.FS.readFile('/work/out', { encoding: 'utf8' }); } catch (_) {}
+        if (status !== 0 || !wants[kind].test(text) || !text.includes('hello from Flow')) {
+            throw new Error('flowc.wasm did not emit ' + kind + ' (status ' + status + '): ' +
+                log.slice(-3).join(' | '));
+        }
+        console.log('flowc.wasm ' + kind + ': ' + text.length + ' bytes');
+    }
+}
+
 async function main() {
     const opts = { browser: false, docsBrowser: false, wiki: null, shardIndex: 0, shardCount: 1, names: new Set(), requireCompletion: new Set(), timeout: 25000 };
     const args = process.argv.slice(2);
@@ -757,6 +812,7 @@ async function main() {
         !Number.isInteger(opts.shardIndex) || opts.shardIndex < 0 ||
         opts.shardIndex >= opts.shardCount) throw new Error('Invalid browser shard');
     const entries = staticCheck(opts.wiki);
+    await flowcCheck();
     if (opts.browser) await browserCheck(entries, opts);
     if (opts.docsBrowser) await docsBrowserCheck(opts.wiki, opts);
 }
