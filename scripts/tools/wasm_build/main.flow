@@ -2011,7 +2011,9 @@ function gallery_summary(name: string, src: string) -> string {
         }
         k = k + 1
     }
-    return one_line_summary(src)
+    # A header comment often reads "Name, dash, what it does". The card
+    # sets the two apart with a colon.
+    return ft_replace(one_line_summary(src), " " + mdash() + " ", ": ")
 }
 
 # The recorded GIF of an example, as the gallery page links it:
