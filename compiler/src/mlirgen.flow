@@ -21241,6 +21241,7 @@ function mlg_gpu_cast(m: ptr<Mlg>, e: i32, t: ptr<i32>) -> i32 {
 function mlg_gpu_mma_s8(m: ptr<Mlg>, e: i32, t: ptr<i32>) -> i32
 function mlg_gpu_mma_f16(m: ptr<Mlg>, e: i32, t: ptr<i32>) -> i32
 function mlg_gpu_f16_call(m: ptr<Mlg>, e: i32, t: ptr<i32>, pack: i32) -> i32
+function mlg_gpu_inl_if(m: ptr<Mlg>, st: i32, rt: i32, ret: ptr<i32>, cb: i32, cn: i32, depth: i32)
 
 function mlg_gpu_expr(m: ptr<Mlg>, e: i32, t: ptr<i32>) -> i32 {
     if m[0].err != 0 {
@@ -21609,14 +21610,21 @@ function mlg_gpu_mma_s8(m: ptr<Mlg>, e: i32, t: ptr<i32>) -> i32 {
 # copy of its store code instead of repeating it per tile, and nothing needs a
 # device-function ABI: the callee takes the caller's memrefs as they are.
 #
-# The body must name its value at its own top level. A return under a branch
-# or loop is refused, because the emitter drops a kernel's return (`// return
-# ignored in gpu kernel`): inlined, the caller would run past it. Recursion is
-# refused by depth, since inlining does not terminate on it.
+# The emitter drops a kernel's `return` (`// return ignored in gpu kernel`),
+# so an inlined return cannot end the caller's block. A return at the callee's
+# top level names the value. A return under an `if` becomes a value-carrying
+# `scf.if` whose other arm holds the rest of the callee, so an early return
+# still keeps the statements after it on the other path. A return under a loop,
+# and a return before the last statement of its block, are refused. Recursion
+# is refused by depth, since inlining does not terminate on it.
 # ---------------------------------------------------------------------------
 
 # A call chain deeper than this is recursion, or too deep to read.
 const MLG_GPU_IDEPTH: i32 = 8
+
+# Early returns nested deeper than this inside one inlined call are refused:
+# each one copies the rest of the callee into another region.
+const MLG_GPU_IRET: i32 = 4
 
 # 1 when block b holds a return; with nested set, only under an if or loop.
 # The emitter cannot carry a return out of a branch, so inlining refuses one.
@@ -21710,6 +21718,223 @@ function mlg_gpu_bind(m: ptr<Mlg>, e: i32, f: i32) -> i32 {
     return saved
 }
 
+# 1 when a return of block b sits under a for or while (#1908). The emitter
+# cannot carry a value out of a loop, so such a return is still refused.
+function mlg_gpu_ret_in_loop(m: ptr<Mlg>, b: i32) -> i32 {
+    if b == AST_NONE or mlg_kind(m, b) != AST_BLOCK {
+        return 0
+    }
+    let mut s: i32 = m[0].arena.nodes[b].a
+    while s != AST_NONE {
+        let k: i32 = mlg_kind(m, s)
+        if k == AST_FOR or k == AST_WHILE {
+            if mlg_gpu_has_ret(m, m[0].arena.nodes[s].b, 0) == 1 {
+                return 1
+            }
+            if mlg_gpu_has_ret(m, m[0].arena.nodes[s].c, 0) == 1 {
+                return 1
+            }
+        }
+        if k == AST_IF {
+            if mlg_gpu_ret_in_loop(m, m[0].arena.nodes[s].b) == 1 {
+                return 1
+            }
+            if mlg_gpu_ret_in_loop(m, m[0].arena.nodes[s].c) == 1 {
+                return 1
+            }
+        }
+        s = m[0].arena.nodes[s].next
+    }
+    return 0
+}
+
+# 1 when the then or the else block of an if holds a return.
+function mlg_gpu_if_has_ret(m: ptr<Mlg>, st: i32) -> i32 {
+    if mlg_gpu_has_ret(m, m[0].arena.nodes[st].b, 0) == 1 {
+        return 1
+    }
+    return mlg_gpu_has_ret(m, m[0].arena.nodes[st].c, 0)
+}
+
+# The first statement of a block, or AST_NONE for a block that is absent.
+function mlg_gpu_first(m: ptr<Mlg>, b: i32) -> i32 {
+    if b == AST_NONE {
+        return AST_NONE
+    }
+    return m[0].arena.nodes[b].a
+}
+
+# Save the local count and the SSA names bound so far across a region: a value
+# defined inside a closed region is not visible after it, and a local declared
+# inside one dies with it. buf[0] holds the count.
+function mlg_gpu_region_begin(m: ptr<Mlg>) -> ptr<i32> {
+    let n: i32 = m[0].nloc
+    let buf: ptr<i32> = mlg_alloc_i32(n + 1)
+    buf[0] = n
+    let mut i: i32 = 0
+    while i < n {
+        buf[i + 1] = m[0].l_ssa[i]
+        i = i + 1
+    }
+    return buf
+}
+
+function mlg_gpu_region_end(m: ptr<Mlg>, buf: ptr<i32>) {
+    let n: i32 = buf[0]
+    let mut i: i32 = 0
+    while i < n {
+        m[0].l_ssa[i] = buf[i + 1]
+        i = i + 1
+    }
+    m[0].nloc = n
+    mlg_free_i32(buf)
+}
+
+# `scf.yield v : T`: the value a returning branch carries out of its scf.if.
+function mlg_gpu_yield1(m: ptr<Mlg>, v: i32, t: i32) {
+    mlg_line(m)
+    mlg_s(m, "scf.yield ")
+    mlg_gpu_v(m, v)
+    mlg_s(m, " : ")
+    mlg_gpu_put_type(m, t)
+    mlg_nl(m)
+}
+
+# The statements of an inlined call, from node s of block b (#1908). A return
+# sets ret[0] and ends the region. When the statements run out, the rest of the
+# callee follows from node cn of block cb, or the region ends when cb is
+# AST_NONE. rt is the callee's declared return type, 0 when it returns nothing.
+function mlg_gpu_inl_seq(m: ptr<Mlg>, b: i32, s: i32, rt: i32, ret: ptr<i32>, cb: i32, cn: i32, depth: i32) {
+    let mut cur: i32 = s
+    let mut kb: i32 = cb
+    let mut kn: i32 = cn
+    while cur != AST_NONE and m[0].err == 0 {
+        let next: i32 = m[0].arena.nodes[cur].next
+        let k: i32 = mlg_kind(m, cur)
+        if k == AST_RETURN {
+            if next != AST_NONE {
+                mlg_refuse(m, cur, "return before the end of an @gpu function")
+                return
+            }
+            if m[0].arena.nodes[cur].a != AST_NONE {
+                # The declared return type is the context of a float literal
+                # in the returned expression (#1909).
+                if rt != 0 and mlg_gpu_is_float(rt) == 1 {
+                    m[0].gpu_want = rt
+                }
+                let mut vt: i32 = 0
+                ret[0] = mlg_gpu_expr(m, m[0].arena.nodes[cur].a, &vt)
+                m[0].gpu_want = 0
+            }
+            return
+        }
+        if k == AST_IF and mlg_gpu_if_has_ret(m, cur) == 1 {
+            # The branch that runs on continues with the statement after the
+            # if, or with the continuation when the if ends its block.
+            if next != AST_NONE {
+                mlg_gpu_inl_if(m, cur, rt, ret, b, next, depth)
+            } else {
+                mlg_gpu_inl_if(m, cur, rt, ret, kb, kn, depth)
+            }
+            return
+        }
+        mlg_gpu_stmt(m, cur)
+        if next != AST_NONE {
+            cur = next
+        } elif kb != AST_NONE {
+            cur = kn
+            kb = AST_NONE
+            kn = AST_NONE
+        } else {
+            cur = AST_NONE
+        }
+    }
+}
+
+# A return under an if of an inlined call (#1908). The branch that returns
+# yields its value out of a value-carrying scf.if, and the rest of the callee
+# runs in the else region, so it still only runs on the other path.
+function mlg_gpu_inl_if(m: ptr<Mlg>, st: i32, rt: i32, ret: ptr<i32>, cb: i32, cn: i32, depth: i32) {
+    if depth >= MLG_GPU_IRET {
+        mlg_refuse(m, st, "more than 4 returns under branches of an @gpu function")
+        return
+    }
+    let mut ct: i32 = 0
+    let cv: i32 = mlg_gpu_expr(m, m[0].arena.nodes[st].a, &ct)
+    if m[0].err != 0 {
+        return
+    }
+    let mut diverges: i32 = 0
+    if mlg_gpu_uniform(m, m[0].arena.nodes[st].a) == 0 {
+        diverges = 1
+    }
+    m[0].gpu_diverge = m[0].gpu_diverge + diverges
+    let mut rv: i32 = V_NONE
+    mlg_line(m)
+    if rt != 0 {
+        rv = mlg_gpu_new(m)
+        mlg_gpu_v(m, rv)
+        mlg_s(m, " = ")
+    }
+    mlg_s(m, "scf.if ")
+    mlg_gpu_v(m, cv)
+    if rt != 0 {
+        mlg_s(m, " -> (")
+        mlg_gpu_put_type(m, rt)
+        mlg_s(m, ")")
+    }
+    mlg_s(m, " {")
+    mlg_nl(m)
+    m[0].ind = m[0].ind + 1
+    let tbuf: ptr<i32> = mlg_gpu_region_begin(m)
+    ret[0] = V_NONE
+    let tb: i32 = m[0].arena.nodes[st].b
+    mlg_gpu_inl_seq(m, tb, mlg_gpu_first(m, tb), rt, ret, cb, cn, depth + 1)
+    let tv: i32 = ret[0]
+    mlg_gpu_region_end(m, tbuf)
+    if m[0].err == 0 and rt != 0 and tv == V_NONE {
+        mlg_refuse(m, st, "no return on every path of an @gpu function")
+    }
+    if m[0].err != 0 {
+        m[0].gpu_diverge = m[0].gpu_diverge - diverges
+        return
+    }
+    if rt != 0 {
+        mlg_gpu_yield1(m, tv, rt)
+    }
+    m[0].ind = m[0].ind - 1
+    mlg_line(m)
+    mlg_s(m, "} else {")
+    mlg_nl(m)
+    m[0].ind = m[0].ind + 1
+    let ebuf: ptr<i32> = mlg_gpu_region_begin(m)
+    ret[0] = V_NONE
+    let eb: i32 = m[0].arena.nodes[st].c
+    if eb != AST_NONE {
+        mlg_gpu_inl_seq(m, eb, mlg_gpu_first(m, eb), rt, ret, cb, cn, depth + 1)
+    } else {
+        mlg_gpu_inl_seq(m, cb, cn, rt, ret, AST_NONE, AST_NONE, depth + 1)
+    }
+    let ev: i32 = ret[0]
+    mlg_gpu_region_end(m, ebuf)
+    if m[0].err == 0 and rt != 0 and ev == V_NONE {
+        mlg_refuse(m, st, "no return on every path of an @gpu function")
+    }
+    if m[0].err != 0 {
+        m[0].gpu_diverge = m[0].gpu_diverge - diverges
+        return
+    }
+    if rt != 0 {
+        mlg_gpu_yield1(m, ev, rt)
+    }
+    m[0].ind = m[0].ind - 1
+    m[0].gpu_diverge = m[0].gpu_diverge - diverges
+    mlg_line(m)
+    mlg_s(m, "}")
+    mlg_nl(m)
+    ret[0] = rv
+}
+
 function mlg_gpu_inline(m: ptr<Mlg>, e: i32, f: i32, t: ptr<i32>) -> i32 {
     m[0].gpu_idepth = m[0].gpu_idepth + 1
     if m[0].gpu_idepth > MLG_GPU_IDEPTH {
@@ -21718,14 +21943,31 @@ function mlg_gpu_inline(m: ptr<Mlg>, e: i32, f: i32, t: ptr<i32>) -> i32 {
         return 0
     }
     let body: i32 = m[0].arena.nodes[f].c
-    if mlg_gpu_has_ret(m, body, 1) == 1 {
-        mlg_refuse(m, e, "return under a branch or loop of an @gpu function")
+    if mlg_gpu_ret_in_loop(m, body) == 1 {
+        m[0].gpu_idepth = m[0].gpu_idepth - 1
+        mlg_refuse(m, e, "return under a loop of an @gpu function")
+        return 0
     }
     let saved: i32 = m[0].nloc
     let mut ret: i32 = V_NONE
     let mut rt: i32 = 0
     let _bound: i32 = mlg_gpu_bind(m, e, f)
-    if m[0].err == 0 {
+    if m[0].err == 0 and mlg_gpu_has_ret(m, body, 1) == 1 {
+        # A return under an if leaves through a value-carrying scf.if, so the
+        # callee's declared return type names the value of the call.
+        let rn: i32 = m[0].arena.nodes[f].b
+        if rn != AST_NONE {
+            rt = mlg_gpu_type_of(m, rn)
+        }
+        let slot: ptr<i32> = mlg_alloc_i32(1)
+        slot[0] = V_NONE
+        mlg_gpu_inl_seq(m, body, mlg_gpu_first(m, body), rt, slot, AST_NONE, AST_NONE, 0)
+        ret = slot[0]
+        mlg_free_i32(slot)
+        if m[0].err == 0 and rt != 0 and ret == V_NONE {
+            mlg_refuse(m, e, "no return on every path of an @gpu function")
+        }
+    } elif m[0].err == 0 {
         let mut s: i32 = m[0].arena.nodes[body].a
         while s != AST_NONE and m[0].err == 0 {
             let next: i32 = m[0].arena.nodes[s].next

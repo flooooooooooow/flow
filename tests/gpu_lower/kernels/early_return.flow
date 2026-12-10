@@ -1,0 +1,137 @@
+# early_return: a call to another @gpu function whose return sits under an
+# `if` (#1908). `clamp_pos` returns early and falls through to its tail,
+# `clamp_range` has two early returns in a row, `scaled` returns in both arms
+# (so the return after it never runs), and `store_positive` returns nothing
+# early.
+#
+# main() is the CPU build of the same kernel: it runs it per thread id, checks
+# the results against the helper functions called directly, and writes the
+# launch spec, the inputs and the CPU result to $FLOW_GPU_LOWER_DATA for
+# `flow gpu-lower --run`.
+
+extern {
+    function calloc(n: i64, s: i64) -> ptr<void>
+    function fopen(path: string, mode: string) -> ptr<void>
+    function fwrite(buf: ptr<void>, size: i64, count: i64, fp: ptr<void>) -> i64
+    function fputs(s: string, fp: ptr<void>) -> i32
+    function fclose(fp: ptr<void>) -> i32
+    function getenv(name: string) -> string
+}
+
+let mut cpu_tid_x: i32 = 0
+
+function gpu_thread_id() -> i32 {
+    return cpu_tid_x
+}
+
+@gpu
+function clamp_pos(v: f32) -> f32 {
+    if v > 0.0 {
+        return v
+    }
+    return 0.0
+}
+
+@gpu
+function clamp_range(v: f32, lo: f32, hi: f32) -> f32 {
+    if v < lo {
+        return lo
+    }
+    if v > hi {
+        return hi
+    }
+    return v
+}
+
+@gpu
+function scaled(v: f32) -> f32 {
+    if v > 0.0 {
+        return v * 3.0
+    } else {
+        return v * 5.0
+    }
+    return 1000.0
+}
+
+@gpu
+function store_positive(dst: ptr<f32>, i: i32, v: f32) {
+    if v <= 0.0 {
+        return
+    }
+    dst[i] = v
+}
+
+@gpu
+@workgroup_size(64, 1)
+function early_return(x: ptr<f32>, y: ptr<f32>, n: i32) {
+    let t: i32 = gpu_thread_id()
+    let half: f32 = 0.5
+    if t < n {
+        store_positive(y, t, clamp_range(clamp_pos(x[t]) * half + scaled(x[t]), 0.0 - 20.0, 20.0))
+    }
+}
+
+function dump(dir: string, name: string, p: ptr<void>, bytes: i64) {
+    let fp: ptr<void> = fopen(dir + "/" + name, "wb")
+    let _w: i64 = fwrite(p, 1, bytes, fp)
+    let _c: i32 = fclose(fp)
+}
+
+function main() -> i32 {
+    let dir: string = getenv("FLOW_GPU_LOWER_DATA")
+    let threads: i32 = 64
+    let n: i32 = 48
+    let x: ptr<f32> = calloc(64, 4) as ptr<f32>
+    let y: ptr<f32> = calloc(64, 4) as ptr<f32>
+    let nn: ptr<i32> = calloc(1, 4) as ptr<i32>
+    nn[0] = n
+    for i in 0 to threads {
+        x[i] = (i - 8) as f32
+    }
+    dump(dir, "in_0.bin", x as ptr<void>, 256)
+    dump(dir, "in_1.bin", y as ptr<void>, 256)
+    dump(dir, "in_2.bin", nn as ptr<void>, 4)
+    for t in 0 to threads {
+        cpu_tid_x = t
+        early_return(x, y, n)
+    }
+
+    let half: f32 = 0.5
+    for i in 0 to threads {
+        let v: f32 = clamp_range(clamp_pos(x[i]) * half + scaled(x[i]), 0.0 - 20.0, 20.0)
+        if i < n {
+            if v > 0.0 {
+                if y[i] != v { return 2 }
+            } else {
+                if y[i] != 0.0 { return 3 }
+            }
+        } else {
+            # Threads past n write nothing, so the 0 of a negative or zero
+            # value and of an untouched slot are the same here.
+            if y[i] != 0.0 { return 4 }
+        }
+    }
+    # x[8] = 0: 5 * 0 clamps to 0, which the void helper does not store.
+    if y[8] != 0.0 { return 5 }
+    # x[9] = 1: 0.5 + 3 = 3.5, and `clamp_range` falls through to its tail.
+    if y[9] != 3.5 { return 6 }
+    # x[15] = 7: 3.5 + 21 = 24.5 clamps to the 20 of the early return.
+    if y[15] != 20.0 { return 7 }
+    # x[3] = -5: 5 * -5 = -25 clamps to the -20 of the other early return,
+    # and the void helper does not store it.
+    if y[3] != 0.0 { return 8 }
+    # x[47] = 39: 19.5 + 117 = 136.5 also clamps to 20.
+    if y[47] != 20.0 { return 9 }
+
+    dump(dir, "out_1.bin", y as ptr<void>, 256)
+    let fp: ptr<void> = fopen(dir + "/launch.txt", "w")
+    let _a: i32 = fputs(
+        "buffer 0 f32 64 in\n" +
+        "buffer 1 f32 64 out\n" +
+        "buffer 2 i32 1 scalar\n" +
+        "dispatch early_return 1 1 1 0 1 2\n",
+        fp
+    )
+    let _c: i32 = fclose(fp)
+    return 0
+}

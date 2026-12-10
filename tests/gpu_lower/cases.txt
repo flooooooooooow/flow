@@ -28,3 +28,4 @@ tests/gpu_lower/kernels/voice_independence.flow 0
 tests/gpu_lower/kernels/helper_call.flow 0
 tests/gpu_lower/kernels/int_float_cast.flow 0
 tests/gpu_lower/kernels/bit_ops.flow 0
+tests/gpu_lower/kernels/early_return.flow 0

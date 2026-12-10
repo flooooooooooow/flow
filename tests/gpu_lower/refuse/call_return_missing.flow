@@ -1,0 +1,13 @@
+# expect: no return on every path of an @gpu function
+import std.gpu_cpu
+@gpu
+function half_when_positive(v: f32) -> f32 {
+    if v > 0.0 {
+        return v
+    }
+}
+@gpu
+function k(x: ptr<f32>) {
+    let t = gpu_thread_id()
+    x[t] = half_when_positive(x[t])
+}

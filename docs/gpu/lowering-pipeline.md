@@ -82,13 +82,44 @@ function k(x: ptr<f32>, y: ptr<f32>, n: i32) {
 The arguments are evaluated once, in the caller's scope, and bound to the
 callee's parameters; the callee's statements then run in place. Nothing
 becomes a device function, so the callee has no ABI of its own and takes
-the caller's memrefs as they are. The callee's value is the expression its
-`return` names, which must stand at the callee's top level: the emitter
-drops a kernel's `return`, so a return under a branch or loop, and a return
-before the last statement, are refused by name. Recursion is refused too,
-by depth, since inlining does not terminate on it. A call is never assumed
-uniform: the callee may read a thread id through its parameters, so a
-`gpu_barrier()` under a condition built from an inlined call is refused.
+the caller's memrefs as they are.
+
+A `return` under an `if` is an early return, which is how most helpers are
+written:
+
+```flow
+@gpu
+function clamp_pos(v: f32) -> f32 {
+    if v > 0.0 {
+        return v
+    }
+    return 0.0
+}
+```
+
+The emitter drops a kernel's `return`, so an inlined return cannot end the
+caller's block. The branch that returns yields its value out of a
+value-carrying `scf.if` instead, and the rest of the callee runs in the else
+region, so those statements still only run on the path that reaches them:
+
+```mlir
+%v1 = scf.if %v0 -> (f32) {
+  scf.yield %v : f32
+} else {
+  ... the return at the callee's top level ...
+  scf.yield %c0 : f32
+}
+```
+
+An `else` that returns too is the same shape, and when both arms return, the
+statements after the `if` are dead and are dropped. A helper that returns
+nothing carries its early return the same way, in an `scf.if` with no
+result. A return under a loop is still refused by name, since the emitter
+has no way to carry a value out of a loop, as is a return before the last
+statement of its block. Recursion is refused too, by depth, since inlining
+does not terminate on it. A call is never assumed uniform: the callee may
+read a thread id through its parameters, so a `gpu_barrier()` under a
+condition built from an inlined call is refused.
 
 A call is a context of its own for float literals (#1909). A literal
 argument takes the width of the parameter it is bound to, and a literal in
