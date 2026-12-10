@@ -1,0 +1,47 @@
+{
+  "_note": [
+    "Kind, status and targets for every page under docs/.",
+    "A page resolves each field from its own entry in \"pages\", then from the",
+    "longest matching prefix in \"defaults\" (\"\" matches top-level pages).",
+    "./flow tool wiki_nav fails when a page resolves no kind or status, or when",
+    "a value falls outside the lists below. ./flow tool build_wiki copies the",
+    "result into search-index.json for the badge and the search filters.",
+    "\"unreviewed\" means nobody has checked the page against the compiler yet.",
+    "Move a page to \"shipping\" only after checking it against the tests."
+  ],
+  "kinds": ["tutorial", "guide", "reference", "design", "research"],
+  "statuses": ["shipping", "experimental", "proposed", "archived", "unreviewed"],
+  "targets": ["c", "mlir", "wasm", "gpu"],
+  "defaults": {
+    "": { "kind": "guide", "status": "unreviewed" },
+    "language/": { "kind": "reference", "status": "unreviewed" },
+    "library/": { "kind": "reference", "status": "unreviewed" },
+    "book/": { "kind": "tutorial", "status": "unreviewed" },
+    "tutorials/": { "kind": "tutorial", "status": "unreviewed" },
+    "demos/": { "kind": "guide", "status": "unreviewed" },
+    "comparisons/": { "kind": "guide", "status": "unreviewed" },
+    "gpu/": { "kind": "guide", "status": "unreviewed", "targets": ["gpu"] },
+    "certification/": { "kind": "guide", "status": "unreviewed" },
+    "community/": { "kind": "guide", "status": "unreviewed" },
+    "security/": { "kind": "guide", "status": "unreviewed" },
+    "third-party/": { "kind": "research", "status": "unreviewed" },
+    "formal/": { "kind": "research", "status": "unreviewed" },
+    "design/": { "kind": "design", "status": "unreviewed" },
+    "vision/": { "kind": "design", "status": "proposed" },
+    "research/": { "kind": "research", "status": "unreviewed" },
+    "project/": { "kind": "guide", "status": "unreviewed" },
+    "project/archive/": { "kind": "guide", "status": "archived" },
+    "project/idiom-modernization/": { "kind": "design", "status": "proposed" }
+  },
+  "pages": {
+    "LANGUAGE_SPEC.md": { "kind": "reference" },
+    "start-here.md": { "kind": "tutorial" },
+    "getting-started.md": { "kind": "tutorial" },
+    "project/Questions.md": { "kind": "design", "status": "proposed" },
+    "design/denotational-mlir.md": { "status": "proposed" },
+    "design/gpu-cute-layout.md": { "status": "proposed" },
+    "design/representation-aware.md": { "status": "proposed" },
+    "design/mlir-in-flow.md": { "status": "shipping" },
+    "language/wasm.md": { "targets": ["wasm"] }
+  }
+}

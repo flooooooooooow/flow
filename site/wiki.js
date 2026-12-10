@@ -661,6 +661,7 @@ async function loadDoc(path) {
         else if (/^language\/(verification|epistemology|claim-coordinates|math-proof-book|mathlib-equivalence-toc)\.md$/.test(path)) {
             addBadge(titleEl, 'LIBRARY', 'proof-badge');
         }
+        addStatusBadges(titleEl, path);
 
         if (!path.endsWith('.ebnf')) {
             const firstP = content.querySelector('blockquote, p');
@@ -939,6 +940,29 @@ function addBadge(parent, label, className) {
     badge.className = className;
     badge.textContent = label;
     parent.appendChild(badge);
+}
+
+// Status badges come from docs/page-meta.json through search-index.json. Only
+// statuses that change how a reader should take the page get a badge:
+// "unreviewed" is the default and "shipping" needs no warning.
+const STATUS_BADGES = {
+    proposed: 'PROPOSED',
+    experimental: 'EXPERIMENTAL',
+    archived: 'ARCHIVED',
+};
+
+function pageMeta(path) {
+    return searchIndex.find((entry) => entry.path === path) || null;
+}
+
+function addStatusBadges(titleEl, path) {
+    const meta = pageMeta(path);
+    if (!meta) return;
+    const label = STATUS_BADGES[meta.status];
+    if (label) addBadge(titleEl, label, `status-badge status-${meta.status}`);
+    if (meta.targets) {
+        meta.targets.split(',').forEach((target) => addBadge(titleEl, target.toUpperCase(), 'status-badge status-target'));
+    }
 }
 
 function annotateChangelogHeadings(container) {
