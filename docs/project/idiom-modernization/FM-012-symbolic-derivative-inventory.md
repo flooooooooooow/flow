@@ -63,6 +63,8 @@ Evidence for #1789 at `f5ea0f9a917efefbde71a3d9acbefefda6b5fcba`. This follow-up
 
 ### Sofia IR: typed library expressions
 
+The Sofia modules, tests and examples named in this slice moved to the package repository `flow-ODE-PDE-Schnizz` on 2026-12-10. The paths and line numbers below describe core Flow at the pinned commit. The decision is recorded in `docs/project/Questions.md` under "2026-11-30: Where does the Sofia PDE work live?".
+
 The owner is `lib/stdlib/science/sofia_ir.flow`. Nodes carry an operation tag, earlier node indices, a literal value and three integer unit exponents (length, time and dependent quantity; lines 12–44). These are ordinary Flow structs, constructed and validated at runtime; they are not the compiler's typed expression AST or MLIR dialect.
 
 | Facility | Exact source anchor | Positive or negative evidence |
@@ -78,7 +80,7 @@ The owner is `lib/stdlib/science/sofia_ir.flow`. Nodes carry an operation tag, e
 
 Test paths in this table are under `tests/lang/`. The executable example `examples/science/sofia/symbolic_diffusion.flow:19–24` constructs the heat equation using the following API calls. This standalone program reproduces the graph construction and RHS validation, without the example's time integration:
 
-```flow
+```flow ignore="sofia_ir moved to the package repository flow-ODE-PDE-Schnizz"
 import "stdlib/science/sofia_ir.flow"
 
 function main() -> i32 {
@@ -115,13 +117,13 @@ The separate field DSL in slice 2 emits a fixed heat-kernel call from source syn
 | Geometry LaTeX | `flowc_geometry_expr_to_latex:1085–1091` | Normalizes geometry vocabulary; demo 71–80 |
 | Analysis LaTeX | `flowc_analysis_expr_to_latex:1198–1207` | Recognizes a limited analysis vocabulary, formats Taylor/sine/near-zero phrases; returns empty string for unrecognized analysis input at 1199; demo 66–69 |
 
-The demo is `examples/compilers/math_prose_expr_demo.flow`. It supplies quoted strings, not executable mathematical declarations. In particular, derivative-looking identifiers such as `sin_prime_at_zero` are text inputs in the demo, not differentiation operators.
+The demo is `examples/compilers/math_prose_expr_demo.flow`. It supplies quoted strings. They are text and declare no executable mathematics. In particular, derivative-looking identifiers such as `sin_prime_at_zero` are text inputs in the demo. They perform no differentiation.
 
-The actual consumers include `compiler/src/proof_doc.flow:2007,2021–2022,3208–3209` (proof document lines) and `compiler/src/know.flow:300–302` (knowledge presentation). Their calls demonstrate the direction of transformation: existing claim text becomes prose or LaTeX, not the reverse. A complete malformed-input/escaping contract is unverified; the rendering demo is not a parser rejection test.
+The actual consumers include `compiler/src/proof_doc.flow:2007,2021–2022,3208–3209` (proof document lines) and `compiler/src/know.flow:300–302` (knowledge presentation). Their calls demonstrate the direction of transformation: existing claim text becomes prose or LaTeX. Nothing transforms in the other direction. A complete malformed-input/escaping contract is unverified; the rendering demo is not a parser rejection test.
 
 ### Verification and scope
 
-The original merged #1703 reported passing both new IR tests and 329/329 language tests at its initial head. That is historical CI evidence, not a current-revision result. The pinned sources include subsequent validation regressions. No new execution was possible in this workspace; the exact commands for reviewers are:
+The original merged #1703 reported passing both new IR tests and 329/329 language tests at its initial head. That is historical CI evidence. It says nothing about the current revision. The pinned sources include subsequent validation regressions. No new execution was possible in this workspace; the exact commands for reviewers are below. The three Sofia commands now run from a checkout of the package repository.
 
 ```sh
 ./flow run tests/lang/test_sofia_ir_diffusion.flow

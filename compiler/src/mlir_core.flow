@@ -53,7 +53,9 @@ export const MLG_MAX_LOOPS: i32 = 64
 export const MLG_MAX_STRS: i32 = 16384
 export const MLG_POOL_CAP: i32 = 1048576
 export const MLG_VAL_CAP: i32 = 8388608
-export const MLG_MAX_MERGE: i32 = 128
+# Locals one merge or loop may carry. A register-tiled GEMM kernel carries
+# one accumulator per output element: 128 for 8 mma tiles, plus its prefetch.
+export const MLG_MAX_MERGE: i32 = 512
 export const MLG_MAX_DEFERS: i32 = 1024
 export const MLG_MAX_ENUMS: i32 = 256
 export const MLG_MAX_UK: i32 = 256

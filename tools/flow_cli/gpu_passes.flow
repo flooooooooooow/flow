@@ -770,9 +770,12 @@ export function gp_check_ptx(ptx_file: string, chip: string, kernels: ptr<ProcSt
 }
 
 # PTX without comments, trailing white space or blank lines.
-export function gp_ptx_norm(ptx: string) -> string {
+# The PTX's lines without comments, trailing space or blank lines. Built as a
+# list: appending each line to one string copies the whole text every time,
+# which for a large kernel set reached gigabytes.
+function gp_ptx_lines(ptx: string) -> ptr<ProcStrs> {
     let lines: ptr<ProcStrs> = s_lines(ptx)
-    let mut out: string = ""
+    let out: ptr<ProcStrs> = sl_new()
     let mut i: i32 = 0
     while i < sl_len(lines) {
         let mut l: string = sl_get(lines, i)
@@ -785,11 +788,20 @@ export function gp_ptx_norm(ptx: string) -> string {
             e = e - 1
         }
         if e > 0 {
-            out = out + s_slice(l, 0, e) + "\n"
+            sl_push(out, s_slice(l, 0, e))
         }
         i = i + 1
     }
     return out
+}
+
+# PTX without comments, trailing white space or blank lines, as one text.
+export function gp_ptx_norm(ptx: string) -> string {
+    let lines: ptr<ProcStrs> = gp_ptx_lines(ptx)
+    if sl_len(lines) == 0 {
+        return ""
+    }
+    return sl_join(lines, "\n") + "\n"
 }
 
 # Normalised PTX as one line per basic block: the block's opcodes (each
@@ -825,6 +837,84 @@ export function gp_ptx_block_ops(norm: string) -> string {
     return out + sl_join(ops, " ") + "\n"
 }
 
+function gp_sl_equal(a: ptr<ProcStrs>, b: ptr<ProcStrs>) -> bool {
+    if sl_len(a) != sl_len(b) {
+        return false
+    }
+    let mut i: i32 = 0
+    while i < sl_len(a) {
+        if not s_eq(sl_get(a, i), sl_get(b, i)) {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+function gp_is_lower(c: i32) -> bool {
+    return c >= 97 and c <= 122
+}
+
+function gp_is_digit(c: i32) -> bool {
+    return c >= 48 and c <= 57
+}
+
+# A PTX line with register numbers erased: %r103 and %rd7 become %r and %rd.
+function gp_ptx_unnumber(l: string) -> string {
+    let mut out: string = ""
+    let mut from: i32 = 0
+    let mut i: i32 = 0
+    let n: i32 = s_len(l)
+    while i < n {
+        if s_byte(l, i) == 37 {
+            let mut j: i32 = i + 1
+            while j < n and gp_is_lower(s_byte(l, j)) {
+                j = j + 1
+            }
+            let mut k: i32 = j
+            while k < n and gp_is_digit(s_byte(l, k)) {
+                k = k + 1
+            }
+            if k > j {
+                out = out + s_slice(l, from, j)
+                from = k
+            }
+            i = k
+        } else {
+            i = i + 1
+        }
+    }
+    return out + s_slice(l, from, n)
+}
+
+# n >= 0 in decimal.
+function gp_decimal(n: i32) -> string {
+    let d: string = "0123456789"
+    if n < 10 {
+        return s_slice(d, n, n + 1)
+    }
+    return gp_decimal(n / 10) + s_slice(d, n % 10, n % 10 + 1)
+}
+
+# Each kernel's instructions as a sorted list with register numbers erased,
+# each line tagged with its kernel's index. Two PTX texts with equal keys
+# hold the same instructions per kernel, in some order.
+function gp_ptx_order_key(lines: ptr<ProcStrs>) -> ptr<ProcStrs> {
+    let out: ptr<ProcStrs> = sl_new()
+    let mut kernel: i32 = 0
+    let mut i: i32 = 0
+    while i < sl_len(lines) {
+        let l: string = sl_get(lines, i)
+        if s_find(l, ".entry ", 0) >= 0 {
+            kernel = kernel + 1
+        }
+        sl_push(out, gp_decimal(kernel) + "|" + gp_ptx_unnumber(l))
+        i = i + 1
+    }
+    sl_sort(out, false)
+    return out
+}
+
 # A second route to the PTX: the NVVM IR that the same pipeline produces
 # with cubin-format=llvm, through llc for nvptx64. The PTX must match
 # instruction for instruction (comments aside). With no llc, a note.
@@ -855,17 +945,20 @@ export function gp_check_ptx_llc(kmod: string, ptx_file: string, chip: string, w
     if gp_step(c, "llc (nvptx64)") != 0 {
         return 1
     }
-    let a: string = gp_ptx_norm(read_text(work + "/kernels_llc.ptx"))
-    let b: string = gp_ptx_norm(read_text(ptx_file))
-    if s_eq(a, b) {
+    let a: ptr<ProcStrs> = gp_ptx_lines(read_text(work + "/kernels_llc.ptx"))
+    let b: ptr<ProcStrs> = gp_ptx_lines(read_text(ptx_file))
+    if gp_sl_equal(a, b) {
         return 0
     }
     # MLIR's serializer and llc can schedule a block's instructions in a
     # different order (two induction variables set up the other way round,
-    # say). Each basic block holding the same instructions, by opcode, is a
-    # pass with a note; any other difference fails.
-    if s_eq(gp_ptx_block_ops(a), gp_ptx_block_ops(b)) {
-        errln("note: llc's PTX schedules some instructions in another order than " + ptx_file + "; every basic block has the same instructions (see " + work + "/kernels_llc.ptx)")
+    # say), and bitcode does not keep the in-memory use-list order, so llc can
+    # also number registers differently. Accept a difference only when every
+    # basic block holds the same opcodes and every kernel the same
+    # instructions, register numbers aside.
+    let same_blocks: bool = s_eq(gp_ptx_block_ops(sl_join(a, "\n") + "\n"), gp_ptx_block_ops(sl_join(b, "\n") + "\n"))
+    if same_blocks and gp_sl_equal(gp_ptx_order_key(a), gp_ptx_order_key(b)) {
+        errln("note: llc's PTX orders some instructions differently from " + ptx_file + "; every basic block has the same opcodes and every kernel the same instructions (see " + work + "/kernels_llc.ptx)")
         return 0
     }
     return gp_die("PTX check: llc's PTX from the NVVM IR differs from " + ptx_file + " (see " + work + "/kernels_llc.ptx)")

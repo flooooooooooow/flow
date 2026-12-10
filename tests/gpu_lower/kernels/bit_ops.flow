@@ -1,0 +1,92 @@
+# bit_ops: integer &, |, ^, << and >> in a kernel. Each thread combines two
+# inputs that span the whole i32 range, half of them negative. >> on an i32
+# must be the host's arithmetic shift (the sign fills from the left), so a
+# logical shift fails on every negative input. Shift counts stay below 32,
+# where the host and arith agree. The kernel lowers these to arith.andi,
+# ori, xori, shli and shrsi.
+#
+# main() is the CPU build of the same kernel: it checks hand-written values,
+# runs the kernel per thread id, and writes the launch spec, the inputs and
+# the CPU result to $FLOW_GPU_LOWER_DATA for `flow gpu-lower --run`.
+
+extern {
+    function calloc(n: i64, s: i64) -> ptr<void>
+    function fopen(path: string, mode: string) -> ptr<void>
+    function fwrite(buf: ptr<void>, size: i64, count: i64, fp: ptr<void>) -> i64
+    function fputs(s: string, fp: ptr<void>) -> i32
+    function fclose(fp: ptr<void>) -> i32
+    function getenv(name: string) -> string
+}
+
+let mut cpu_tid_x: i32 = 0
+
+function gpu_thread_id() -> i32 {
+    return cpu_tid_x
+}
+
+@gpu
+function bit_ops(x: ptr<i32>, out: ptr<i32>, n: i32) {
+    let t = gpu_thread_id()
+    if t < n {
+        let a = x[t]
+        let b = x[(t * 7 + 3) % n]
+        let o = t * 5
+        out[o] = a & b
+        out[o + 1] = a | b
+        out[o + 2] = a ^ b
+        out[o + 3] = (a & 65535) << (t % 16)
+        out[o + 4] = a >> (t % 32)
+    }
+}
+
+function dump(dir: string, name: string, p: ptr<void>, bytes: i64) {
+    let fp: ptr<void> = fopen(dir + "/" + name, "wb")
+    let _w: i64 = fwrite(p, 1, bytes, fp)
+    let _c: i32 = fclose(fp)
+}
+
+function main() -> i32 {
+    let m8: i32 = 0 - 8
+    let m1: i32 = 0 - 1
+    if (m8 >> 1) != 0 - 4 or (m1 >> 31) != 0 - 1 or (3855 & 255) != 15 or (5 ^ 3) != 6 or (1 << 15) != 32768 or (m8 | 3) != 0 - 5 {
+        return 1
+    }
+    let dir: string = getenv("FLOW_GPU_LOWER_DATA")
+    let n: i32 = 1000
+    let x: ptr<i32> = calloc(n as i64, 4) as ptr<i32>
+    let out: ptr<i32> = calloc((n * 5) as i64, 4) as ptr<i32>
+    let nn: ptr<i32> = calloc(1, 4) as ptr<i32>
+    nn[0] = n
+    let mut s: i32 = 4242
+    for i in 0 to n {
+        s = (s * 1103 + 12345) % 65536
+        let hi: i32 = s - 32768
+        s = (s * 1103 + 12345) % 65536
+        x[i] = hi * 65536 + s
+    }
+    dump(dir, "in_0.bin", x as ptr<void>, (n * 4) as i64)
+    dump(dir, "in_1.bin", out as ptr<void>, (n * 5 * 4) as i64)
+    dump(dir, "in_2.bin", nn as ptr<void>, 4)
+    let mut negs: i32 = 0
+    for t in 0 to 1024 {
+        cpu_tid_x = t
+        bit_ops(x, out, n)
+    }
+    for i in 0 to n {
+        if x[i] < 0 {
+            negs = negs + 1
+            # An arithmetic shift keeps the sign.
+            if i % 32 != 0 and out[i * 5 + 4] >= 0 {
+                return 1
+            }
+        }
+    }
+    if negs < 400 {
+        return 1
+    }
+    dump(dir, "out_1.bin", out as ptr<void>, (n * 5 * 4) as i64)
+    let fp: ptr<void> = fopen(dir + "/launch.txt", "w")
+    let _a: i32 = fputs("buffer 0 i32 1000 in\nbuffer 1 i32 5000 out\nbuffer 2 i32 1 scalar\ndispatch bit_ops 16 1 1 0 1 2\n", fp)
+    let _c: i32 = fclose(fp)
+    return 0
+}

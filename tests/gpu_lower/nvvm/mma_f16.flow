@@ -1,0 +1,167 @@
+# mma_f16: gpu_mma_m16n8k8_f16, the FP16 tensor-core multiply of one warp,
+# D = A B + C with A 16 x 8 and B 8 x 8 in f16 and C and D in f32, and the
+# conversions gpu_f16x2 (two f32 rounded to f16 and packed) and gpu_f16 (one
+# half widened back).
+#
+# Four warps each multiply their own A, B and C. A and B are multiples of
+# 1/256 in [-4, 4), exact in f16, so every product is exact and D is the
+# double sum rounded once; C is any f32. main() lays A, B and C out as PTX's
+# m16n8k8 fragments (a lane holds A's rows lane / 4 and lane / 4 + 8 at
+# columns 2 (lane % 4) and +1; B's column lane / 4 at the same rows of k; C
+# and D as A's rows at columns 2 (lane % 4) and +1), runs the kernel through
+# std.gpu_cpu, and requires every D element to equal that rounded sum. The
+# kernel also round-trips arbitrary f32 pairs through f16, which must stay
+# within half an f16 step. It then writes the launch for `flow gpu-lower
+# --target ptx`. On a T4, out_5 matches bit for bit and out_3 within 1 ulp
+# (466 of 512 bit-identical): the tensor core rounds its partial sums.
+# The multiply lowers only through NVVM, so this case is not in cases.txt.
+
+import std.gpu_cpu
+
+extern {
+    function calloc(n: i64, s: i64) -> ptr<void>
+    function fopen(path: string, mode: string) -> ptr<void>
+    function fwrite(buf: ptr<void>, size: i64, count: i64, fp: ptr<void>) -> i64
+    function fputs(s: string, fp: ptr<void>) -> i32
+    function fclose(fp: ptr<void>) -> i32
+    function getenv(name: string) -> string
+    function fabs(x: f64) -> f64
+}
+
+@gpu
+@workgroup_size(64, 1)
+function mma_f16(a: ptr<f32>, b: ptr<f32>, c: ptr<f32>, d: ptr<f32>, x: ptr<f32>, e: ptr<f32>) {
+    let t = gpu_block_id_x() * 64 + gpu_local_id_x()
+    let a0 = gpu_f16x2(a[t * 4], a[t * 4 + 1])
+    let a1 = gpu_f16x2(a[t * 4 + 2], a[t * 4 + 3])
+    let b0 = gpu_f16x2(b[t * 2], b[t * 2 + 1])
+    let c0 = c[t * 4]
+    let c1 = c[t * 4 + 1]
+    let c2 = c[t * 4 + 2]
+    let c3 = c[t * 4 + 3]
+    d[t * 4] = gpu_mma_m16n8k8_f16(a0, a1, b0, c0, c1, c2, c3, 0)
+    d[t * 4 + 1] = gpu_mma_m16n8k8_f16(a0, a1, b0, c0, c1, c2, c3, 1)
+    d[t * 4 + 2] = gpu_mma_m16n8k8_f16(a0, a1, b0, c0, c1, c2, c3, 2)
+    d[t * 4 + 3] = gpu_mma_m16n8k8_f16(a0, a1, b0, c0, c1, c2, c3, 3)
+    let h = gpu_f16x2(x[t * 2], x[t * 2 + 1])
+    e[t * 2] = gpu_f16(h, 0)
+    e[t * 2 + 1] = gpu_f16(h, 1)
+}
+
+struct L {
+    a: ptr<f32>,
+    b: ptr<f32>,
+    c: ptr<f32>,
+    d: ptr<f32>,
+    x: ptr<f32>,
+    e: ptr<f32>
+}
+
+function run_mma_f16(env: ptr<i8>) -> void {
+    let l: ptr<L> = env as ptr<L>
+    mma_f16(l[0].a, l[0].b, l[0].c, l[0].d, l[0].x, l[0].e)
+}
+
+function dump(dir: string, name: string, p: ptr<void>, bytes: i64) {
+    let fp: ptr<void> = fopen(dir + "/" + name, "wb")
+    let _w: i64 = fwrite(p, 1, bytes, fp)
+    let _c: i32 = fclose(fp)
+}
+
+struct Rng {
+    st: i64
+}
+
+function next(g: ptr<Rng>) -> i64 {
+    g[0].st = (g[0].st * 1103515245 + 12345) % 2147483648
+    return g[0].st / 64
+}
+
+function main() -> i32 {
+    let warps: i32 = 4
+    let lanes: i32 = warps * 32
+    let mut rng: Rng = Rng { st: 1607 }
+    let g: ptr<Rng> = &rng
+    # Logical matrices: A row-major 16 x 8, B column-major (column j holds
+    # k = 0..7), C row-major 16 x 8.
+    let am: ptr<f32> = calloc((warps * 128) as i64, 4) as ptr<f32>
+    let bm: ptr<f32> = calloc((warps * 64) as i64, 4) as ptr<f32>
+    let cm: ptr<f32> = calloc((warps * 128) as i64, 4) as ptr<f32>
+    let step: f32 = 0.00390625
+    for i in 0 to warps * 128 {
+        am[i] = ((next(g) % 2048) as f32 - 1024.0) * step
+        cm[i] = ((next(g) % 16777216) as f32) / 1048576.0 - 8.0
+    }
+    for i in 0 to warps * 64 {
+        bm[i] = ((next(g) % 2048) as f32 - 1024.0) * step
+    }
+    let a: ptr<f32> = calloc((lanes * 4) as i64, 4) as ptr<f32>
+    let b: ptr<f32> = calloc((lanes * 2) as i64, 4) as ptr<f32>
+    let c: ptr<f32> = calloc((lanes * 4) as i64, 4) as ptr<f32>
+    let d: ptr<f32> = calloc((lanes * 4) as i64, 4) as ptr<f32>
+    let x: ptr<f32> = calloc((lanes * 2) as i64, 4) as ptr<f32>
+    let e: ptr<f32> = calloc((lanes * 2) as i64, 4) as ptr<f32>
+    for w in 0 to warps {
+        for lane in 0 to 32 {
+            let t: i32 = w * 32 + lane
+            let r: i32 = lane / 4
+            let q: i32 = (lane % 4) * 2
+            a[t * 4] = am[w * 128 + r * 8 + q]
+            a[t * 4 + 1] = am[w * 128 + r * 8 + q + 1]
+            a[t * 4 + 2] = am[w * 128 + (r + 8) * 8 + q]
+            a[t * 4 + 3] = am[w * 128 + (r + 8) * 8 + q + 1]
+            b[t * 2] = bm[w * 64 + r * 8 + q]
+            b[t * 2 + 1] = bm[w * 64 + r * 8 + q + 1]
+            c[t * 4] = cm[w * 128 + r * 8 + q]
+            c[t * 4 + 1] = cm[w * 128 + r * 8 + q + 1]
+            c[t * 4 + 2] = cm[w * 128 + (r + 8) * 8 + q]
+            c[t * 4 + 3] = cm[w * 128 + (r + 8) * 8 + q + 1]
+            x[t * 2] = ((next(g) % 16777216) as f32) / 65536.0 - 128.0
+            x[t * 2 + 1] = ((next(g) % 16777216) as f32) / 16777216.0 - 0.5
+        }
+    }
+    let dir: string = getenv("FLOW_GPU_LOWER_DATA")
+    dump(dir, "in_0.bin", a as ptr<void>, (lanes * 16) as i64)
+    dump(dir, "in_1.bin", b as ptr<void>, (lanes * 8) as i64)
+    dump(dir, "in_2.bin", c as ptr<void>, (lanes * 16) as i64)
+    dump(dir, "in_3.bin", d as ptr<void>, (lanes * 16) as i64)
+    dump(dir, "in_4.bin", x as ptr<void>, (lanes * 8) as i64)
+    dump(dir, "in_5.bin", e as ptr<void>, (lanes * 8) as i64)
+    let mut l: L = L { a: a, b: b, c: c, d: d, x: x, e: e }
+    if gpu_cpu_launch(run_mma_f16 as ptr<void>, &l as ptr<void>, warps / 2, 1, 1, 64, 1, 1) != 0 {
+        return 1
+    }
+    for w in 0 to warps {
+        for r in 0 to 16 {
+            for col in 0 to 8 {
+                let mut s: f64 = cm[w * 128 + r * 8 + col] as f64
+                for k in 0 to 8 {
+                    s = s + (am[w * 128 + r * 8 + k] as f64) * (bm[w * 64 + col * 8 + k] as f64)
+                }
+                let want: f32 = s as f32
+                let lane: i32 = (r % 8) * 4 + col / 2
+                let mut j: i32 = col % 2
+                if r >= 8 {
+                    j = j + 2
+                }
+                if d[(w * 32 + lane) * 4 + j] != want {
+                    return 2
+                }
+            }
+        }
+    }
+    # f16 has 11 significant bits: a round trip moves a value by at most 2^-11
+    # of its size, and the value 2^-11 below 0.5 shows it rounds.
+    for i in 0 to lanes * 2 {
+        let xv: f64 = x[i] as f64
+        if fabs((e[i] as f64) - xv) > fabs(xv) * 0.00048828125 + 0.0000001 {
+            return 3
+        }
+    }
+    dump(dir, "out_3.bin", d as ptr<void>, (lanes * 16) as i64)
+    dump(dir, "out_5.bin", e as ptr<void>, (lanes * 8) as i64)
+    let fp: ptr<void> = fopen(dir + "/launch.txt", "w")
+    let _a: i32 = fputs("buffer 0 f32 512 in\nbuffer 1 f32 256 in\nbuffer 2 f32 512 in\nbuffer 3 f32 512 out\nbuffer 4 f32 256 in\nbuffer 5 f32 256 out\ndispatch mma_f16 2 1 1 0 1 2 3 4 5\n", fp)
+    let _c: i32 = fclose(fp)
+    return 0
+}

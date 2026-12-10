@@ -203,9 +203,11 @@ belong in flooooooooooow/flow-ODE-PDE-Schnizz. Issues #1650 to #1653 closed on
 2026-12-09 and their remaining work is tracked in that repository; do not
 open duplicate checklists here. Preserve existing PRs and
 their evidence during migration. Core Flow retains generic compiler/runtime
-features and minimal language regressions only. Do not delete core numerical
-modules until a pinned downstream consumer and equivalent regression suite
-are independently verified. The destination is private at the time of the
+features and minimal language regressions only. The package repository now
+holds every Sofia module, test, example and note, and its regression suite
+passes against a pinned compiler. The core copies under `lib/stdlib/science`,
+`apps/sofia`, `examples/science/sofia` and `tests/lang` were removed after
+that check. The destination is private at the time of the
 decision; do not publish its contents or private operational details without
 authorization.
 

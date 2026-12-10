@@ -67,6 +67,17 @@
 @cEmbed("    for (int32_t k = 0; k < 16; k++) { int8_t av = (int8_t)((uint32_t)flow_gpu_cpu_frag[2 * (w + g * 4 + k / 4)] >> (8 * (k % 4))); int8_t bv = (int8_t)((uint32_t)flow_gpu_cpu_frag[2 * (w + col * 4 + k / 4) + 1] >> (8 * (k % 4))); acc += (uint32_t)((int32_t)av * (int32_t)bv); }")
 @cEmbed("    flow_gpu_cpu_barrier(); return (int32_t)acc;")
 @cEmbed("}")
+@cEmbed("static int32_t flow_gpu_cpu_frag3[3072];")
+@cEmbed("int32_t flow_gpu_cpu_f16x2(float lo, float hi) { _Float16 a = (_Float16)lo, b = (_Float16)hi; uint16_t ua, ub; memcpy(&ua, &a, 2); memcpy(&ub, &b, 2); return (int32_t)((uint32_t)ua | ((uint32_t)ub << 16)); }")
+@cEmbed("float flow_gpu_cpu_f16(int32_t v, int32_t j) { uint16_t h = (uint16_t)((uint32_t)v >> (j ? 16 : 0)); _Float16 f; memcpy(&f, &h, 2); return (float)f; }")
+@cEmbed("float flow_gpu_cpu_mma_f16(int32_t a0, int32_t a1, int32_t b, float c0, float c1, float c2, float c3, int32_t j) {")
+@cEmbed("    if (!flow_gpu_cpu_active || flow_gpu_cpu_n % 32 != 0) { fprintf(stderr, \"gpu_mma_m16n8k8_f16: needs a workgroup of whole warps (a multiple of 32 work-items)\\n\"); abort(); }")
+@cEmbed("    int32_t l = flow_gpu_cpu_cur, w = l - l % 32, lane = l % 32, row = (lane >> 2) + (j >= 2 ? 8 : 0), col = (lane & 3) * 2 + (j & 1);")
+@cEmbed("    flow_gpu_cpu_frag3[3 * l] = a0; flow_gpu_cpu_frag3[3 * l + 1] = a1; flow_gpu_cpu_frag3[3 * l + 2] = b; flow_gpu_cpu_barrier();")
+@cEmbed("    double acc = (double)(j == 0 ? c0 : j == 1 ? c1 : j == 2 ? c2 : c3);")
+@cEmbed("    for (int32_t k = 0; k < 8; k++) { int32_t la = w + (row % 8) * 4 + k / 2, lb = w + col * 4 + k / 2; acc += (double)flow_gpu_cpu_f16(flow_gpu_cpu_frag3[3 * la + (row >= 8 ? 1 : 0)], k % 2) * (double)flow_gpu_cpu_f16(flow_gpu_cpu_frag3[3 * lb + 2], k % 2); }")
+@cEmbed("    flow_gpu_cpu_barrier(); return (float)acc;")
+@cEmbed("}")
 @cEmbed("int32_t flow_gpu_cpu_launch(void *body, void *env, int32_t gx, int32_t gy, int32_t gz, int32_t lx, int32_t ly, int32_t lz) {")
 @cEmbed("    int32_t n = lx * ly * lz; if (flow_gpu_cpu_active || lx < 1 || ly < 1 || lz < 1 || n > 1024 || gx < 0 || gy < 0 || gz < 0) return 1;")
 @cEmbed("    const char *ord = getenv(\"FLOW_GPU_CPU_ORDER\"); int reverse = ord && strcmp(ord, \"reverse\") == 0; size_t stack = 256 * 1024;")
@@ -93,6 +104,9 @@ extern {
     function flow_gpu_cpu_id(which: i32) -> i32
     function flow_gpu_cpu_barrier() -> void
     function flow_gpu_cpu_mma_s8(a: i32, b: i32, c0: i32, c1: i32, j: i32) -> i32
+    function flow_gpu_cpu_f16x2(lo: f32, hi: f32) -> i32
+    function flow_gpu_cpu_f16(v: i32, j: i32) -> f32
+    function flow_gpu_cpu_mma_f16(a0: i32, a1: i32, b: i32, c0: f32, c1: f32, c2: f32, c3: f32, j: i32) -> f32
 }
 
 # Run `body(env)` once per work-item of a groups_x x groups_y x groups_z grid
@@ -109,6 +123,21 @@ export function gpu_cpu_launch(body: ptr<void>, env: ptr<void>, groups_x: i32, g
 # for the workgroup, computes its D element j from the warp's fragments in
 # PTX's layout, and waits again so the next call cannot overwrite them first.
 export function gpu_mma_m8n8k16_s8(a: i32, b: i32, c0: i32, c1: i32, j: i32) -> i32 { return flow_gpu_cpu_mma_s8(a, b, c0, c1, j) }
+
+# lo and hi rounded to f16 (to nearest, ties to even), packed with lo in the
+# low 16 bits: one register of an f16 mma fragment.
+export function gpu_f16x2(lo: f32, hi: f32) -> i32 { return flow_gpu_cpu_f16x2(lo, hi) }
+
+# The f16 in half j of v (0 low, 1 high), widened to f32 exactly.
+export function gpu_f16(v: i32, j: i32) -> f32 { return flow_gpu_cpu_f16(v, j) }
+
+# One warp's mma.sync m16n8k8 f32.f16.f16.f32 (see gpu_mma_m16n8k8_f16 in
+# compiler/src/mlirgen.flow): D element j of this lane. The eight products
+# are exact in f32; here they and c are summed in double and rounded once.
+# A T4 rounds its partial sums, so its D can be 1 ulp from this one.
+export function gpu_mma_m16n8k8_f16(a0: i32, a1: i32, b: i32, c0: f32, c1: f32, c2: f32, c3: f32, j: i32) -> f32 {
+    return flow_gpu_cpu_mma_f16(a0, a1, b, c0, c1, c2, c3, j)
+}
 export function gpu_local_id() -> i32 { return flow_gpu_cpu_id(0) }
 export function gpu_local_id_x() -> i32 { return flow_gpu_cpu_id(0) }
 export function gpu_local_id_y() -> i32 { return flow_gpu_cpu_id(1) }
