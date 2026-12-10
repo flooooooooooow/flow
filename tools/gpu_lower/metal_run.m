@@ -12,6 +12,13 @@
  * the next is encoded.
  * After the last one every buffer is written to OUT_DIR/gpu_IDX.bin.
  *
+ * With $METAL_RUN_REPEAT set to N > 0 the whole launch sequence then runs
+ * N more times on the same buffers, after the results are written, and
+ * OUT_DIR/time.txt gets one line a dispatch:
+ *   INDEX NAME FIRST_SECONDS MIN_SECONDS
+ * from the command buffer's GPUStartTime and GPUEndTime, the first run's
+ * and the fastest of all N + 1. `flow gpu-report --measure` reads it.
+ *
  * Status: 0 ran, 1 a Metal or file error, 2 usage, 3 no Metal device.
  */
 #import <Foundation/Foundation.h>
@@ -23,6 +30,7 @@
 
 #define MAX_BUFS 256
 #define MAX_ARGS 16
+#define MAX_DISPATCH 4096
 
 int main(int argc, char **argv) {
     @autoreleasepool {
@@ -55,6 +63,14 @@ int main(int argc, char **argv) {
             return 1;
         }
         NSCharacterSet *ws = [NSCharacterSet whitespaceCharacterSet];
+        /* Every dispatch, kept to replay for timing. */
+        NSMutableArray<id<MTLComputePipelineState>> *d_pso = [NSMutableArray array];
+        NSMutableArray<NSString *> *d_name = [NSMutableArray array];
+        static int d_buf[MAX_DISPATCH][MAX_ARGS];
+        static int d_nbuf[MAX_DISPATCH];
+        static MTLSize d_groups[MAX_DISPATCH], d_local[MAX_DISPATCH];
+        static double d_first[MAX_DISPATCH], d_min[MAX_DISPATCH];
+        int nd = 0;
         for (NSString *raw in [launch componentsSeparatedByString:@"\n"]) {
             NSMutableArray<NSString *> *t = [NSMutableArray array];
             for (NSString *w in [raw componentsSeparatedByCharactersInSet:ws]) {
@@ -130,6 +146,19 @@ int main(int argc, char **argv) {
                     fprintf(stderr, "metal_run: %s did not complete: %s\n", name.UTF8String, cb.error.localizedDescription.UTF8String);
                     return 1;
                 }
+                if (nd < MAX_DISPATCH) {
+                    [d_pso addObject:pso];
+                    [d_name addObject:name];
+                    d_nbuf[nd] = 0;
+                    for (NSUInteger i = 5; i < t.count && i - 5 < MAX_ARGS; i++) {
+                        d_buf[nd][d_nbuf[nd]++] = t[i].intValue;
+                    }
+                    d_groups[nd] = groups;
+                    d_local[nd] = local;
+                    d_first[nd] = cb.GPUEndTime - cb.GPUStartTime;
+                    d_min[nd] = d_first[nd];
+                    nd++;
+                }
             }
         }
         for (int b = 0; b < MAX_BUFS; b++) {
@@ -142,6 +171,38 @@ int main(int argc, char **argv) {
                 fprintf(stderr, "metal_run: cannot write %s\n", p.UTF8String);
                 return 1;
             }
+        }
+        const char *rep = getenv("METAL_RUN_REPEAT");
+        int repeat = rep ? atoi(rep) : 0;
+        if (repeat > 0) {
+            for (int r = 0; r < repeat; r++) {
+                for (int k = 0; k < nd; k++) {
+                    id<MTLCommandBuffer> cb = [q commandBuffer];
+                    id<MTLComputeCommandEncoder> enc = [cb computeCommandEncoder];
+                    [enc setComputePipelineState:d_pso[k]];
+                    for (int i = 0; i < d_nbuf[k]; i++) {
+                        [enc setBuffer:bufs[d_buf[k][i]] offset:0 atIndex:i];
+                    }
+                    [enc dispatchThreadgroups:d_groups[k] threadsPerThreadgroup:d_local[k]];
+                    [enc endEncoding];
+                    [cb commit];
+                    [cb waitUntilCompleted];
+                    double s = cb.GPUEndTime - cb.GPUStartTime;
+                    if (s < d_min[k]) {
+                        d_min[k] = s;
+                    }
+                }
+            }
+            NSString *tp = [NSString stringWithFormat:@"%s/time.txt", argv[3]];
+            FILE *tf = fopen(tp.UTF8String, "w");
+            if (!tf) {
+                fprintf(stderr, "metal_run: cannot write %s\n", tp.UTF8String);
+                return 1;
+            }
+            for (int k = 0; k < nd; k++) {
+                fprintf(tf, "%d %s %.9e %.9e\n", k, d_name[k].UTF8String, d_first[k], d_min[k]);
+            }
+            fclose(tf);
         }
     }
     return 0;
