@@ -64,6 +64,7 @@
     "cli:gpu": "library/gpu-tensor.md",
     "cli:gpu-lower": "gpu/lowering-pipeline.md",
     "cli:gpu-report": "gpu/gpu-report.md",
+    "cli:gpu-tune": "gpu/gpu-tune.md",
     "cli:help": "AI_FLOW_HANDBOOK.md",
     "cli:info": "project/package-registry.md",
     "cli:init": "project/package-registry.md",

@@ -26,6 +26,7 @@ import "tools/flow_cli/tool.flow"
 import "tools/flow_cli/mlir_tools.flow"
 import "tools/flow_cli/gpu_lower.flow"
 import "tools/flow_cli/gpu_report.flow"
+import "tools/flow_cli/gpu_tune.flow"
 import std.process { ProcCmd, ProcStrs, proc_args, proc_argv }
 
 # The root: $FLOW_CLI_ROOT from the stub, else found by walking up from this
@@ -436,6 +437,8 @@ function dispatch(c: string, args: ptr<ProcStrs>) -> i32 {
         return gpu_lower(args)
     } elif is(c, "gpu-report") {
         return gpu_report(args)
+    } elif is(c, "gpu-tune") {
+        return gpu_tune(args)
     } elif is(c, "help") {
         show_help()
         return 0

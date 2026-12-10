@@ -1,0 +1,497 @@
+# @module tools.flow_cli.gpu_tune
+# @means  `flow gpu-tune`: try every combination of a kernel's parameters,
+#         keep the variants whose soft run matches their CPU build, rank
+#         them by the `flow gpu-report` model, and with --measure time the
+#         best few through Metal.
+#
+#   flow gpu-tune SPEC [--chip NAME | --chip-file FILE] [--measure]
+#                 [--top K] [--repeat N] [--sample N] [--fresh] [-o DIR]
+#
+# SPEC is a list of lines:
+#   template PATH        a Flow program with ${NAME} where a parameter
+#                        goes; a relative PATH is from the spec's directory. Name it
+#                        .flow.in so nothing compiles it unsubstituted.
+#   param NAME V1 V2 ... the values NAME takes
+#   ulp N                f32 tolerance against the CPU build (default 0)
+#   # ...                a comment
+# Every combination of the params is a variant: the template with each
+# ${NAME} replaced. A variant's main() is its own CPU build, so a variant
+# that changes the launch (workgroup size, grid) still checks itself.
+#
+# Each variant runs `flow gpu-report` in its own process: MLIR, the CPU
+# build, the soft run (parity with the CPU build, to `ulp`), and the model
+# on the chip, passed as a chip file. A variant that fails to build, fails parity or stops the soft run
+# is listed with the reason and left out of the ranking. The rest are
+# ranked by predicted time, the sum over their dispatches. With
+# --measure the K best by prediction (--top K or all, default 3) are timed
+# through Metal, fastest of N + 1 runs (--repeat, default 20), and ranked
+# by that.
+#
+# Results are cached in build/gpu-tune/cache/ under a hash of the
+# variant's source, the chip and the mode; --fresh ignores the cache.
+# DIR (default build/gpu-tune/STEM) gets tune.json (schema
+# flow.gpu-tune/1), best.flow (the winning variant), chip.txt, and a
+# directory per variant evaluated (vN, and mN when timed) with its
+# gpu-report output and report.log.
+#
+# Status 0; 1 when no variant passes; 2 for usage; 3 when --measure
+# finds no Metal.
+
+import "tools/flow_cli/sys.flow"
+import "tools/flow_cli/toolchain.flow"
+import "tools/flow_cli/gpu_passes.flow"
+import "tools/flow_cli/gpu_sim.flow"
+import "tools/flow_cli/gpu_model.flow"
+import "tools/flow_cli/gpu_report_out.flow"
+import "tools/flow_cli/gpu_report.flow"
+import std.process { ProcCmd, ProcStrs }
+
+extern {
+    function calloc(n: i64, size: i64) -> ptr<void>
+    function malloc(size: i64) -> ptr<void>
+    function snprintf(buf: ptr<u8>, n: i64, fmt: string, ...) -> i32
+    function strtod(s: string, end: ptr<void>) -> f64
+}
+
+function gt_usage() -> i32 {
+    errln("usage: flow gpu-tune SPEC [--chip NAME | --chip-file FILE] [--measure] [--top K|all] [--repeat N] [--sample N] [--fresh] [-o DIR]")
+    return 2
+}
+
+# FNV-1a, 64 bits, as 16 hex digits.
+export function gt_hash(s: string) -> string {
+    let n: i32 = s_len(s)
+    let p: ptr<u8> = s as ptr<u8>
+    let mut h: u64 = 14695981039346656037
+    let mut i: i32 = 0
+    while i < n {
+        h = h ^ (p[i] as u64)
+        h = h * 1099511628211
+        i = i + 1
+    }
+    let buf: ptr<u8> = malloc(24) as ptr<u8>
+    snprintf(buf, 24, "%016llx", h)
+    return buf as string
+}
+
+struct GtVar {
+    label: string,
+    source: string,
+    ok: bool,
+    why: string,
+    predicted: f64,
+    measured: f64,
+    bound: string,
+    cached: bool
+}
+
+# The spec's params as parallel lists: names, and each one's values.
+struct GtSpec {
+    template: string,
+    ulp: i32,
+    names: ptr<ProcStrs>,
+    values: ptr<ptr<ProcStrs>>,
+    err: string
+}
+
+function gt_spec(path: string) -> ptr<GtSpec> {
+    let sp: ptr<GtSpec> = calloc(1, sizeof<GtSpec>()) as ptr<GtSpec>
+    sp[0].template = ""
+    sp[0].err = ""
+    sp[0].names = sl_new()
+    sp[0].values = calloc(64, 8) as ptr<ptr<ProcStrs>>
+    let dir: string = path_dirname(path)
+    let lines: ptr<ProcStrs> = s_lines(read_text(path))
+    let mut i: i32 = 0
+    while i < sl_len(lines) {
+        let w: ptr<ProcStrs> = s_words(sl_get(lines, i))
+        i = i + 1
+        if sl_len(w) == 0 or s_starts(sl_get(w, 0), "#") { continue }
+        let key: string = sl_get(w, 0)
+        if s_eq(key, "template") and sl_len(w) == 2 {
+            if s_starts(sl_get(w, 1), "/") {
+                sp[0].template = sl_get(w, 1)
+            } else {
+                sp[0].template = dir + "/" + sl_get(w, 1)
+            }
+        } elif s_eq(key, "ulp") and sl_len(w) == 2 {
+            sp[0].ulp = s_atoi(sl_get(w, 1), 0 - 1)
+        } elif s_eq(key, "param") and sl_len(w) >= 3 and sl_len(sp[0].names) < 64 {
+            let vals: ptr<ProcStrs> = sl_new()
+            let mut j: i32 = 2
+            while j < sl_len(w) {
+                sl_push(vals, sl_get(w, j))
+                j = j + 1
+            }
+            sp[0].values[sl_len(sp[0].names)] = vals
+            sl_push(sp[0].names, sl_get(w, 1))
+        } else {
+            sp[0].err = path + ": cannot read line " + s_itoa(i) + ": " + sl_get(lines, i - 1)
+            return sp
+        }
+    }
+    if s_len(sp[0].template) == 0 {
+        sp[0].err = path + ": no `template PATH` line"
+    } elif not is_file(sp[0].template) {
+        sp[0].err = path + ": no such template: " + sp[0].template
+    } elif sl_len(sp[0].names) == 0 {
+        sp[0].err = path + ": no `param NAME V...` line"
+    } elif sp[0].ulp < 0 {
+        sp[0].err = path + ": ulp must be 0 or more"
+    }
+    return sp
+}
+
+# A variant's cached line: `ok PREDICTED MEASURED BOUND` or `fail WHY`.
+function gt_cache_get(file: string, v: ptr<GtVar>) -> bool {
+    if not is_file(file) { return false }
+    let t: string = s_chomp_all(read_text(file))
+    let w: ptr<ProcStrs> = s_words(t)
+    if sl_len(w) >= 4 and s_eq(sl_get(w, 0), "ok") {
+        v[0].ok = true
+        v[0].predicted = strtod(sl_get(w, 1), 0 as ptr<void>)
+        v[0].measured = strtod(sl_get(w, 2), 0 as ptr<void>)
+        v[0].bound = sl_get(w, 3)
+        v[0].cached = true
+        return true
+    }
+    if sl_len(w) >= 1 and s_eq(sl_get(w, 0), "fail") {
+        v[0].ok = false
+        v[0].why = s_from(t, 5)
+        v[0].cached = true
+        return true
+    }
+    return false
+}
+
+function gt_cache_put(file: string, v: ptr<GtVar>) {
+    if v[0].ok {
+        let _w: bool = write_text(file, "ok " + gm_fmt(v[0].predicted) + " " + gm_fmt(v[0].measured) + " " + v[0].bound + "\n")
+    } else {
+        let _f: bool = write_text(file, "fail " + v[0].why + "\n")
+    }
+}
+
+# The last non-empty line of `text`.
+function gt_last(text: string) -> string {
+    let l: ptr<ProcStrs> = s_lines(text)
+    let mut i: i32 = sl_len(l) - 1
+    while i >= 0 {
+        if s_len(s_strip_all_space(sl_get(l, i))) > 0 { return sl_get(l, i) }
+        i = i - 1
+    }
+    return ""
+}
+
+# The numbers after every `"KEY": ` in `json`, summed.
+function gt_sum(json: string, key: string) -> f64 {
+    let pat: string = "\"" + key + "\": "
+    let mut total: f64 = 0.0
+    let mut at: i32 = s_find(json, pat, 0)
+    while at >= 0 {
+        total = total + strtod(s_from(json, at + s_len(pat)), 0 as ptr<void>)
+        at = s_find(json, pat, at + s_len(pat))
+    }
+    return total
+}
+
+# Build and soft-run (and with `measure` time) one variant, as a
+# `flow gpu-report` child process, so each variant's memory goes back to
+# the system when it ends.
+function gt_eval(v: ptr<GtVar>, chip_file: string, ulp: i32, sample: i32, measure: bool, repeat: i32, dir: string) {
+    rm_rf(dir)
+    let _d: bool = mkdir_p(dir)
+    let prog: string = dir + "/variant.flow"
+    let _w: bool = write_text(prog, v[0].source)
+    let argv: ptr<ProcStrs> = sl_of3(root() + "/flow", "gpu-report", prog)
+    sl_push2(argv, "--chip-file", chip_file)
+    sl_push2(argv, "--ulp", s_itoa(ulp))
+    sl_push2(argv, "-o", dir)
+    if sample > 0 {
+        sl_push2(argv, "--sample", s_itoa(sample))
+    }
+    if measure {
+        sl_push(argv, "--measure")
+        sl_push2(argv, "--repeat", s_itoa(repeat))
+    }
+    let c: ptr<ProcCmd> = cmd(argv)
+    cmd_no_stdin(c)
+    let log: string = capture_merged(c)
+    let rc: i32 = last_status()
+    let _l: bool = write_text(dir + "/report.log", log + "\n")
+    if rc != 0 {
+        v[0].ok = false
+        if s_contains(log, "disagrees with the CPU build") {
+            v[0].why = "disagrees with its CPU build"
+        } else {
+            v[0].why = gt_last(log)
+        }
+        if s_len(v[0].why) == 0 { v[0].why = "gpu-report exited " + s_itoa(rc) }
+        if rc == 3 { v[0].why = "no Metal: " + v[0].why }
+        return
+    }
+    let json: string = read_text(dir + "/report.json")
+    v[0].predicted = gt_sum(json, "predicted_s")
+    v[0].measured = gt_sum(json, "min_s")
+    # The bound of the slowest dispatch.
+    v[0].bound = "launch"
+    let mut worst: f64 = 0.0 - 1.0
+    let pat: string = "\"predicted_s\": "
+    let mut at: i32 = s_find(json, pat, 0)
+    while at >= 0 {
+        let t: f64 = strtod(s_from(json, at + s_len(pat)), 0 as ptr<void>)
+        let bq: i32 = s_find(json, "\"bound\": \"", at)
+        if t > worst and bq >= 0 {
+            worst = t
+            let q0: i32 = bq + 10
+            v[0].bound = s_slice(json, q0, s_find_byte(json, 34, q0))
+        }
+        at = s_find(json, pat, at + s_len(pat))
+    }
+    v[0].ok = true
+}
+
+# Indices of the passing variants, by `key` (0 predicted, 1 measured).
+function gt_order(vs: ptr<ptr<GtVar>>, n: i32, measured: bool) -> ptr<i32> {
+    let o: ptr<i32> = calloc(n as i64 + 1, 4) as ptr<i32>
+    let mut m: i32 = 0
+    let mut i: i32 = 0
+    while i < n {
+        let v: ptr<GtVar> = vs[i]
+        if v[0].ok and (not measured or v[0].measured > 0.0) {
+            o[m] = i
+            m = m + 1
+        }
+        i = i + 1
+    }
+    # Insertion sort, stable, so ties keep the spec's order.
+    let mut a: i32 = 1
+    while a < m {
+        let x: i32 = o[a]
+        let vx: ptr<GtVar> = vs[x]
+        let mut b: i32 = a - 1
+        while b >= 0 {
+            let vb: ptr<GtVar> = vs[o[b]]
+            let mut later: bool = vb[0].predicted > vx[0].predicted
+            if measured { later = vb[0].measured > vx[0].measured }
+            if not later { break }
+            o[b + 1] = o[b]
+            b = b - 1
+        }
+        o[b + 1] = x
+        a = a + 1
+    }
+    o[n] = m
+    return o
+}
+
+export function gpu_tune(args: ptr<ProcStrs>) -> i32 {
+    let mut spec_path: string = ""
+    let mut chip_name: string = ""
+    let mut chip_file: string = ""
+    let mut output: string = ""
+    let mut measure: bool = false
+    let mut fresh: bool = false
+    let mut top: i32 = 3
+    let mut repeat: i32 = 20
+    let mut sample: i32 = 0
+    let mut i: i32 = 0
+    while i < sl_len(args) {
+        let a: string = sl_get(args, i)
+        if s_eq(a, "--chip") {
+            chip_name = sl_get(args, i + 1)
+            i = i + 1
+        } elif s_eq(a, "--chip-file") {
+            chip_file = sl_get(args, i + 1)
+            i = i + 1
+        } elif s_eq(a, "--top") {
+            top = s_atoi(sl_get(args, i + 1), 0 - 1)
+            if s_eq(sl_get(args, i + 1), "all") { top = 4096 }
+            i = i + 1
+        } elif s_eq(a, "--repeat") {
+            repeat = s_atoi(sl_get(args, i + 1), 0 - 1)
+            i = i + 1
+        } elif s_eq(a, "--sample") {
+            sample = s_atoi(sl_get(args, i + 1), 0 - 1)
+            i = i + 1
+        } elif s_eq(a, "--measure") {
+            measure = true
+        } elif s_eq(a, "--fresh") {
+            fresh = true
+        } elif s_eq(a, "-o") or s_eq(a, "--output") {
+            output = sl_get(args, i + 1)
+            i = i + 1
+        } elif s_starts(a, "-") or s_len(spec_path) > 0 {
+            return gt_usage()
+        } else {
+            spec_path = a
+        }
+        i = i + 1
+    }
+    if s_len(spec_path) == 0 or top < 1 or repeat < 1 or sample < 0 {
+        return gt_usage()
+    }
+    if not is_file(spec_path) {
+        return gp_die("gpu-tune: no such spec: " + spec_path)
+    }
+    let sp: ptr<GtSpec> = gt_spec(spec_path)
+    if s_len(sp[0].err) > 0 {
+        errln("gpu-tune: " + sp[0].err)
+        return 2
+    }
+    let chip: ptr<GmChip> = gr_chip(chip_name, chip_file)
+    if chip == 0 as ptr<GmChip> {
+        return 2
+    }
+    if measure and not s_eq(uname_s(), "Darwin") {
+        errln("gpu-tune: --measure times the variants through Metal, which needs macOS")
+        return 3
+    }
+    let stem: string = path_stem(path_stem(spec_path, ".spec"), ".txt")
+    let mut out_dir: string = output
+    if s_len(out_dir) == 0 {
+        out_dir = build_root() + "/gpu-tune/" + stem
+    }
+    let cache: string = build_root() + "/gpu-tune/cache"
+    let _c: bool = mkdir_p(cache)
+    let _o: bool = mkdir_p(out_dir)
+    let template: string = read_text(sp[0].template)
+    # Every combination, the first param varying slowest.
+    let np: i32 = sl_len(sp[0].names)
+    let mut total: i32 = 1
+    let mut k: i32 = 0
+    while k < np {
+        total = total * sl_len(sp[0].values[k])
+        k = k + 1
+    }
+    if total > 4096 {
+        errln("gpu-tune: " + s_itoa(total) + " variants; the limit is 4096")
+        return 2
+    }
+    let vs: ptr<ptr<GtVar>> = calloc(total as i64 + 1, 8) as ptr<ptr<GtVar>>
+    let chip_key: string = gm_text(chip)
+    let chip_txt: string = out_dir + "/chip.txt"
+    let _cf: bool = write_text(chip_txt, chip_key)
+    let mut mode: string = "predict"
+    if sample > 0 { mode = "sample " + s_itoa(sample) }
+    let mut c: i32 = 0
+    while c < total {
+        let v: ptr<GtVar> = calloc(1, sizeof<GtVar>()) as ptr<GtVar>
+        v[0].label = ""
+        v[0].why = ""
+        v[0].bound = ""
+        let mut src: string = template
+        let mut rest: i32 = c
+        let mut q: i32 = np - 1
+        while q >= 0 {
+            let vals: ptr<ProcStrs> = sp[0].values[q]
+            let val: string = sl_get(vals, rest % sl_len(vals))
+            rest = rest / sl_len(vals)
+            src = s_replace(src, "${" + sl_get(sp[0].names, q) + "}", val)
+            let mut sep: string = ""
+            if s_len(v[0].label) > 0 { sep = " " }
+            v[0].label = sl_get(sp[0].names, q) + "=" + val + sep + v[0].label
+            q = q - 1
+        }
+        v[0].source = src
+        vs[c] = v
+        if s_contains(src, "${") {
+            v[0].ok = false
+            v[0].why = "the template names a parameter the spec does not give"
+            outln("  " + v[0].label + "  FAIL " + v[0].why)
+            c = c + 1
+            continue
+        }
+        let key: string = gt_hash(src + "\n" + chip_key + "\n" + mode + "\nulp " + s_itoa(sp[0].ulp))
+        let cf: string = cache + "/" + key
+        if fresh or not gt_cache_get(cf, v) {
+            gt_eval(v, chip_txt, sp[0].ulp, sample, false, repeat, out_dir + "/v" + s_itoa(c))
+            gt_cache_put(cf, v)
+        }
+        let mut tag: string = ""
+        if v[0].cached { tag = " (cached)" }
+        if v[0].ok {
+            outln("  " + v[0].label + "  predicted " + gr_time(v[0].predicted) + " (" + v[0].bound + ")" + tag)
+        } else {
+            outln("  " + v[0].label + "  FAIL " + v[0].why + tag)
+        }
+        c = c + 1
+    }
+    let order: ptr<i32> = gt_order(vs, total, false)
+    let npass: i32 = order[total]
+    if npass == 0 {
+        outln("FAIL no variant of " + sp[0].template + " passes")
+        return 1
+    }
+    # Time the best few by prediction.
+    if measure {
+        let mut t: i32 = 0
+        while t < npass and t < top {
+            let v: ptr<GtVar> = vs[order[t]]
+            let key: string = gt_hash(v[0].source + "\n" + chip_key + "\nmeasure " + s_itoa(repeat) + "\nulp " + s_itoa(sp[0].ulp))
+            let cf: string = cache + "/" + key
+            let mv: ptr<GtVar> = calloc(1, sizeof<GtVar>()) as ptr<GtVar>
+            mv[0].source = v[0].source
+            mv[0].why = ""
+            mv[0].bound = ""
+            if fresh or not gt_cache_get(cf, mv) {
+                gt_eval(mv, chip_txt, sp[0].ulp, 0, true, repeat, out_dir + "/m" + s_itoa(order[t]))
+                if mv[0].ok or not s_starts(mv[0].why, "no Metal") {
+                    gt_cache_put(cf, mv)
+                }
+            }
+            if mv[0].ok {
+                v[0].measured = mv[0].measured
+                outln("  " + v[0].label + "  measured " + gr_time(v[0].measured))
+            } else {
+                outln("  " + v[0].label + "  measure FAIL " + mv[0].why)
+            }
+            t = t + 1
+        }
+    }
+    let mut rank: ptr<i32> = gt_order(vs, total, measure)
+    let mut nrank: i32 = rank[total]
+    let mut by: string = "predicted"
+    if measure and nrank > 0 {
+        by = "measured"
+    } else {
+        rank = order
+        nrank = npass
+    }
+    let best: ptr<GtVar> = vs[rank[0]]
+    let _b: bool = write_text(out_dir + "/best.flow", best[0].source)
+    # tune.json
+    let mut j: string = "{\n  \"schema\": \"flow.gpu-tune/1\",\n  \"spec\": " + gt_q(spec_path) + ",\n  \"template\": " + gt_q(sp[0].template)
+    j = j + ",\n  \"chip\": " + gt_q(chip[0].name) + ",\n  \"ranked_by\": " + gt_q(by) + ",\n  \"best\": " + gt_q(best[0].label) + ",\n  \"variants\": ["
+    c = 0
+    while c < total {
+        let v: ptr<GtVar> = vs[c]
+        if c > 0 { j = j + "," }
+        j = j + "\n    {\"params\": " + gt_q(v[0].label)
+        if v[0].ok {
+            j = j + ", \"ok\": true, \"predicted_s\": " + gm_fmt(v[0].predicted) + ", \"bound\": " + gt_q(v[0].bound)
+            if v[0].measured > 0.0 { j = j + ", \"measured_s\": " + gm_fmt(v[0].measured) }
+        } else {
+            j = j + ", \"ok\": false, \"why\": " + gt_q(v[0].why)
+        }
+        j = j + "}"
+        c = c + 1
+    }
+    j = j + "\n  ]\n}\n"
+    let _t: bool = write_text(out_dir + "/tune.json", j)
+    outln("ranked by " + by + " on " + chip[0].label + ":")
+    let mut r: i32 = 0
+    while r < nrank and r < 10 {
+        let v: ptr<GtVar> = vs[rank[r]]
+        let mut ln: string = "  " + s_itoa(r + 1) + ". " + v[0].label + "  predicted " + gr_time(v[0].predicted)
+        if v[0].measured > 0.0 { ln = ln + "  measured " + gr_time(v[0].measured) }
+        outln(ln)
+        r = r + 1
+    }
+    outln("best " + best[0].label + "; wrote " + out_dir + "/best.flow and tune.json")
+    return 0
+}
+
+function gt_q(s: string) -> string {
+    return "\"" + s_replace(s_replace(s, "\\", "\\\\"), "\"", "\\\"") + "\""
+}

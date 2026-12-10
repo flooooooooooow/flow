@@ -1675,6 +1675,7 @@ export function gs_run(kmod: string, data: string, sample: i32) -> ptr<GsRun> {
                 let mut n: i64 = inp.len
                 if n > b[0].count * es { n = b[0].count * es }
                 let _c: ptr<void> = memcpy(b[0].data as ptr<void>, inp.data as ptr<void>, n)
+                free(inp.data as ptr<void>)
             }
             if r[0].nbuf < 256 {
                 r[0].buf[r[0].nbuf] = b
@@ -1852,6 +1853,7 @@ export function gs_compare(r: ptr<GsRun>, data: string, ulp: i32, lines: ptr<Pro
             if d > (ulp as i64) { over = over + 1 }
             e = e + 1
         }
+        free(x.data as ptr<void>)
         let mut msg: string = "buffer " + s_itoa(b[0].idx) + ": " + s_itoa(same as i32) + "/" + s_itoa(n as i32) + " bit-identical"
         if b[0].ty == T_F32 and worst > 0 and worst < 2147483648 {
             msg = msg + ", max " + s_itoa(worst as i32) + " ulp"
