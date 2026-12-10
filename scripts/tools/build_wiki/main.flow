@@ -1332,6 +1332,7 @@ function copy_site_shell(b: ptr<WBuf>) -> void {
     ft_list_push(names, "tutorial-runner.js")
     ft_list_push(names, "tutorial-runner.css")
     ft_list_push(names, "proof-graph.html")
+    ft_list_push(names, "site-menu.js")
     let mut i: i32 = 0
     while i < ft_list_len(names) {
         let name: string = ft_list_get(names, i)
