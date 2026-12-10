@@ -70,6 +70,12 @@ emit_main() {
     [[ -s "$2" ]]
 }
 
+# The hash of compiler/src that the stamp beside the snapshot records. The
+# flow command computes the same value (flowc_src_hash) and builds flowc
+# from compiler/src when the two differ.
+STAMP=compiler/bootstrap/flowc_stage_a.srchash
+src_hash() { (cd compiler/src && LC_ALL=C && cksum *.flow) | cksum; }
+
 if [[ "$mode" == "--regen" ]]; then
     SEED_BIN=compiler/build/flowc_seed
     echo "=== cc ${SEED_C} -> ${SEED_BIN} ==="
@@ -83,10 +89,9 @@ if [[ "$mode" == "--regen" ]]; then
         emit_main "$emitter" "$out"
         if [[ -n "$prev" ]] && cmp -s "$prev" "$out"; then
             cp "$out" "$BOOT_C"
+            src_hash > "$STAMP"
             echo "FIXED POINT at gen${gen}"
             echo "REGEN ${BOOT_C} ($(wc -c <"$BOOT_C") bytes)"
-            # The checked-in binary beside it, and the local build.
-            $CC $CFLAGS -w -o compiler/bootstrap/flowc_stage_a "$BOOT_C" -lm
             $CC $CFLAGS -w -o "$BOOT_BIN" "$BOOT_C" -lm
             exit 0
         fi
@@ -105,6 +110,11 @@ if [[ "$mode" == "--verify" ]]; then
     emit_main "$emitter" compiler/build/bootstrap_regen.c
     if ! cmp -s "$BOOT_C" compiler/build/bootstrap_regen.c; then
         echo "FAIL bootstrap drift: ${BOOT_C} != flowc emit of compiler/src" >&2
+        echo "  regenerate with: ./compiler/scripts/bootstrap_from_c.sh --regen" >&2
+        exit 1
+    fi
+    if [[ "$(cat "$STAMP" 2>/dev/null)" != "$(src_hash)" ]]; then
+        echo "FAIL bootstrap stamp: ${STAMP} is not the hash of compiler/src" >&2
         echo "  regenerate with: ./compiler/scripts/bootstrap_from_c.sh --regen" >&2
         exit 1
     fi

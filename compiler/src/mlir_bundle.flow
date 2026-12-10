@@ -15,7 +15,7 @@ import .ast { AstArena, AST_NONE, AST_IMPORT, AST_PROGRAM }
 import .parser {
     flowc_parser_new, flowc_parser_free, flowc_parse_program, flowc_parser_print_error, Parser
 }
-import .fileio { flowc_read_file }
+import .fileio { flowc_read_file, flowc_src_cap, flowc_ast_cap }
 import .resolve {
     flowc_expand_for_mlir_in_place, flowc_resolve_project_root, flowc_resolve_dirname,
     flowc_resolve_module_import
@@ -262,9 +262,10 @@ function mb_visit(b: ptr<MlirBundle>, k: i32) {
     }
     b[0].state[k] = 1
     let path: string = (b[0].paths + k * MB_PATH) as string
-    let src: ptr<u8> = malloc(MB_SRC_CAP as i64)
-    mb_zero(src, MB_SRC_CAP)
-    let mut n: i32 = flowc_read_file(path, src, MB_SRC_CAP - 1)
+    let cap: i32 = flowc_src_cap(path, MB_SRC_CAP)
+    let src: ptr<u8> = malloc(cap as i64)
+    mb_zero(src, cap)
+    let mut n: i32 = flowc_read_file(path, src, cap - 1)
     if n <= 0 {
         printf("flowc mlir: cannot read %s\n", path)
         b[0].err = 1
@@ -272,13 +273,13 @@ function mb_visit(b: ptr<MlirBundle>, k: i32) {
         return
     }
     src[n] = 0
-    n = flowc_expand_for_mlir_in_place(src, n, MB_SRC_CAP)
+    n = flowc_expand_for_mlir_in_place(src, n, cap)
     if n < 0 {
         b[0].err = 1
         free(src)
         return
     }
-    let mut p: Parser = flowc_parser_new(src, n, MB_AST_CAP)
+    let mut p: Parser = flowc_parser_new(src, n, flowc_ast_cap(n, MB_AST_CAP))
     let root: i32 = flowc_parse_program(&p)
     if root < 0 or p.err != 0 {
         puts("flowc emit: parse failed")
@@ -349,20 +350,21 @@ function mb_visit(b: ptr<MlirBundle>, k: i32) {
 # 1 when the program at in_path has a top-level import (0 when it does not
 # read or parse; the single-file path reports that).
 export function flowc_mlir_wants_modules(in_path: string) -> i32 {
-    let src: ptr<u8> = malloc(MB_SRC_CAP as i64)
-    mb_zero(src, MB_SRC_CAP)
-    let mut n: i32 = flowc_read_file(in_path, src, MB_SRC_CAP - 1)
+    let cap: i32 = flowc_src_cap(in_path, MB_SRC_CAP)
+    let src: ptr<u8> = malloc(cap as i64)
+    mb_zero(src, cap)
+    let mut n: i32 = flowc_read_file(in_path, src, cap - 1)
     if n <= 0 {
         free(src)
         return 0
     }
     src[n] = 0
-    n = flowc_expand_for_mlir_in_place(src, n, MB_SRC_CAP)
+    n = flowc_expand_for_mlir_in_place(src, n, cap)
     if n < 0 {
         free(src)
         return 0
     }
-    let mut p: Parser = flowc_parser_new(src, n, MB_AST_CAP)
+    let mut p: Parser = flowc_parser_new(src, n, flowc_ast_cap(n, MB_AST_CAP))
     let root: i32 = flowc_parse_program(&p)
     let mut found: i32 = 0
     if root >= 0 and p.err == 0 {
@@ -390,16 +392,25 @@ function mb_typecheck(b: ptr<MlirBundle>, fatal_out: ptr<i32>) -> i32 {
     if ctx.ns == null {
         return 1
     }
-    let src: ptr<u8> = malloc(MB_SRC_CAP as i64)
+    # Room for the largest module.
+    let mut cap: i32 = MB_SRC_CAP
+    let mut q: i32 = 0
+    while q < b[0].norder {
+        if b[0].starts[q + 1] - b[0].starts[q] + 1 > cap {
+            cap = b[0].starts[q + 1] - b[0].starts[q] + 1
+        }
+        q = q + 1
+    }
+    let src: ptr<u8> = malloc(cap as i64)
     let mut total: i32 = 0
     let mut i: i32 = 0
     while i < b[0].norder {
         let s: i32 = b[0].starts[i]
         let n: i32 = b[0].starts[i + 1] - s
-        mb_zero(src, MB_SRC_CAP)
-        mb_put(src, 0, MB_SRC_CAP, b[0].all + s, n)
+        mb_zero(src, cap)
+        mb_put(src, 0, cap, b[0].all + s, n)
         let mpath: string = (b[0].paths + b[0].order[i] * MB_PATH) as string
-        let mut p: Parser = flowc_parser_new(src, n, MB_AST_CAP)
+        let mut p: Parser = flowc_parser_new(src, n, flowc_ast_cap(n, MB_AST_CAP))
         let root: i32 = flowc_parse_program(&p)
         if root < 0 or p.err != 0 {
             flowc_parser_print_error(p, mpath)
@@ -480,7 +491,7 @@ export function flowc_mlir_emit_program(in_path: string, out: ptr<u8>, out_cap: 
             return 0 - 1
         }
     }
-    let mut p: Parser = flowc_parser_new(mb.all, mb.all_len, MB_AST_CAP * 4)
+    let mut p: Parser = flowc_parser_new(mb.all, mb.all_len, flowc_ast_cap(mb.all_len, MB_AST_CAP * 4))
     let root: i32 = flowc_parse_program(&p)
     if root < 0 or p.err != 0 {
         puts("flowc emit: parse failed")

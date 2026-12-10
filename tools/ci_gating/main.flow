@@ -6,8 +6,8 @@
 # file the goldens read is outside it, a pull request that edits the file
 # skips the job and the change lands untested. This program fails when:
 #
-#   - a program in compiler/fixtures/mlir/corpus.txt (the MLIR emitter's
-#     recorded corpus) does not match a `goldens` glob;
+#   - a program with a digest file under compiler/fixtures/mlir/corpus.d
+#     (the MLIR emitter's recorded corpus) does not match a `goldens` glob;
 #   - one of the surfaces the goldens job reads (compiler, lib, runtime,
 #     examples, tests, tools, scripts, wasm crossing assets, benchmarks) does
 #     not match one;
@@ -25,7 +25,8 @@ import "tools/flow_cli/sys.flow"
 import std.process { ProcStrs }
 
 const CI: string = ".github/workflows/ci.yml"
-const CORPUS: string = "compiler/fixtures/mlir/corpus.txt"
+const CORPUS: string = "compiler/fixtures/mlir/corpus.d"
+const DIGEST_EXT: string = ".sha256"
 const JOB_NAME: string = "    name: flowc goldens and MLIR (no Python)"
 
 # True when `path` from byte `pi` matches `pat` from byte `qi`.
@@ -71,6 +72,23 @@ function covered(globs: ptr<ProcStrs>, path: string) -> bool {
         i = i + 1
     }
     return false
+}
+
+# The corpus programs: `<dir>/<path>.sha256` is the digest file of `<path>`.
+# `rel` is the path below the digest directory so far.
+function corpus_programs(dir: string, rel: string, out: ptr<ProcStrs>) {
+    let names: ptr<ProcStrs> = list_dir(dir)
+    let mut i: i32 = 0
+    while i < sl_len(names) {
+        let name: string = sl_get(names, i)
+        let p: string = dir + "/" + name
+        if is_dir(p) and not is_link(p) {
+            corpus_programs(p, rel + name + "/", out)
+        } elif s_ends(name, DIGEST_EXT) {
+            sl_push(out, rel + s_slice(name, 0, s_len(name) - s_len(DIGEST_EXT)))
+        }
+        i = i + 1
+    }
 }
 
 # Leading spaces in `line`.
@@ -129,7 +147,7 @@ function main() -> i32 {
     if s_len(root) == 0 {
         root = cwd_physical()
     }
-    if not is_file(root + "/" + CI) or not is_file(root + "/" + CORPUS) {
+    if not is_file(root + "/" + CI) or not is_dir(root + "/" + CORPUS) {
         errln("ci_gating: missing " + CI + " or " + CORPUS)
         return 2
     }
@@ -147,17 +165,10 @@ function main() -> i32 {
     }
 
     let paths: ptr<ProcStrs> = sl_new()
-    let corpus: ptr<ProcStrs> = s_lines(read_text(root + "/" + CORPUS))
-    let mut i: i32 = 0
-    while i < sl_len(corpus) {
-        let row: string = sl_get(corpus, i)
-        if s_len(row) > 0 and not s_starts(row, "#") {
-            let w: ptr<ProcStrs> = s_words(row)
-            if sl_len(w) >= 2 {
-                sl_push(paths, sl_get(w, 1))
-            }
-        }
-        i = i + 1
+    corpus_programs(root + "/" + CORPUS, "", paths)
+    if sl_len(paths) == 0 {
+        errln("ci_gating: no digest files under " + CORPUS)
+        return 2
     }
     # The surfaces the goldens job reads besides the MLIR corpus.
     let fixed: ptr<ProcStrs> = s_words("compiler/src/main.flow compiler/fixtures/mlir/control.flow lib/stdlib/gpu_sim.flow runtime/flow_runtime.c examples/gpu/flow_gpu_vector_add.flow tests/core/test_gpu_sim.flow tests/runtime/x.flow tests/cgen/run.flow tests/mlir_commands/run.flow tests/gpu/crossing.flow tools/gpu/main.flow tools/flow_cli/main.flow scripts/tools/wasm_crossings/main.flow wasm/crossing_assets/webgpu-host.js benchmarks/aosoa.flow flow")

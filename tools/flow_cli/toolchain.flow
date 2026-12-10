@@ -326,12 +326,16 @@ export function flow_sync_program(program: string) -> i32 {
 }
 
 # A main.flow flowc for the FLOWC_* modes (FLOWC_SHADER, FLOWC_EXPLAIN):
-# FLOWC_BIN, else the checked-in bootstrap C built with cc. "" on failure,
+# FLOWC_BIN, else the checked-in bootstrap C built with cc, or the host
+# flowc when that C lags compiler/src. "" on failure,
 # after printing why (to stdout: the driver's `$(...)` swallowed it).
 export function flow_flowc_main() -> string {
     let fb: string = env("FLOWC_BIN")
     if s_len(fb) > 0 and is_exec(fb) {
         return fb
+    }
+    if flowc_snapshot_lags(TC_ROOT) {
+        return flowc_host(TC_ROOT)
     }
     let boot_c: string = TC_ROOT + "/compiler/bootstrap/flowc_stage_a.c"
     let bin: string = TC_ROOT + "/compiler/build/flowc_bootstrap"

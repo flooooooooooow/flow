@@ -511,8 +511,11 @@ a Tesla T4 the kernel's output had the CPU build's sha256. It is not in
   `arith.remsi` on signed scalars (#1770); float and unsigned `%` are
   refused by name. `and` and `or` short-circuit as on the host: the
   right side is evaluated inside an `scf.if` only when it decides the
-  result, so `i < n and x[i] > 0.0` never loads `x[n]`. It has no casts.
-  A local assigned inside an `if` is not merged after it. The
+  result, so `i < n and x[i] > 0.0` never loads `x[n]`. A cast between
+  two scalar types is the arith conversion the host's C cast performs
+  (`arith.sitofp` and `fptosi`, `extf` and `truncf`, `extsi` and
+  `trunci`); a cast to or from a pointer, bool or unsigned type is refused
+  by name. A local assigned inside an `if` is not merged after it. The
   Lennard-Jones kernel splits its pair loop at `i` to skip the self pair
   without a branch.
 - A kernel may call `exp`, `exp2`, `log`, `log2`, `sqrt`, `sin`, `cos`,
@@ -536,6 +539,7 @@ a Tesla T4 the kernel's output had the CPU build's sha256. It is not in
   float constants in typed locals to avoid them:
   - an unannotated `let v = p[i]` with `p: ptr<f32>` is `int32_t` in C;
   - a float literal next to an f32 operand is a C `double`, where the gpu
-    dialect keeps it f32;
+    dialect keeps it f32 unless the `let` annotation or the assigned local
+    is f64, which the literal takes (#1909);
   - the `vectorize(enable)` pragma on reductions lets clang reorder float
     additions.

@@ -21,6 +21,10 @@
 # lower with the message its `# expect: TEXT` first line names: the checks
 # on @shared, @workgroup_size and gpu_barrier() (#1885).
 #
+# Then the programs in tests/gpu_lower/lower.txt must lower, and the artifact
+# `flow gpu-lower` reports writing must hold the string their line names: the
+# lowering-only checks, for programs no runnable target can execute (#1909).
+#
 # Usage: ./flow tool tests/gpu_lower/run.flow [--require T,T,...] [--only PROGRAM]
 # Status 0 when nothing failed, 1 otherwise.
 
@@ -125,6 +129,56 @@ function main() -> i32 {
             report("PASS", "refuse", prog, tr_last_line(s_chomp_all(r.stderr)))
         } else {
             report("FAIL", "refuse", prog, "exit " + s_itoa(r.exit_code) + ", wanted an error naming `" + want + "`: " + tr_last_line(s_chomp_all(r.stderr)))
+        }
+    }
+    # Programs that must lower, and a string the generated artifact must
+    # hold (#1909). Each line: PROGRAM TARGET TEXT.
+    let lower: ptr<ProcStrs> = s_lines(read_text("tests/gpu_lower/lower.txt"))
+    let mut q: i32 = 0
+    while q < sl_len(lower) {
+        let line: string = sl_get(lower, q)
+        q = q + 1
+        if s_len(line) == 0 or s_starts(line, "#") {
+            continue
+        }
+        let lw: ptr<ProcStrs> = s_words(line)
+        if sl_len(lw) < 3 {
+            report("FAIL", "lower", line, "wanted PROGRAM TARGET TEXT")
+            continue
+        }
+        let lprog: string = sl_get(lw, 0)
+        let ltarget: string = sl_get(lw, 1)
+        let want: string = s_from(line, s_len(lprog) + s_len(ltarget) + 2)
+        if s_len(only) > 0 and not s_contains(lprog, only) {
+            continue
+        }
+        let lr: ptr<ProcResult> = gpu_lower(root, sl_of3(lprog, "--target", ltarget), false)
+        if lr.exit_code == 3 {
+            if sl_has(require, ltarget) {
+                report("FAIL", "lower", lprog, "required but missing: " + tr_last_line(s_chomp_all(lr.stderr)))
+            } else {
+                report("SKIP", "lower", lprog, tr_last_line(s_chomp_all(lr.stderr)))
+            }
+            continue
+        }
+        if lr.exit_code != 0 {
+            report("FAIL", "lower", lprog, tr_last_line(s_chomp_all(lr.stderr)))
+            continue
+        }
+        # The artifact path is what `flow gpu-lower` reported writing.
+        let mut lout: string = ""
+        let olines: ptr<ProcStrs> = s_lines(s_chomp_all(lr.stdout))
+        let mut oi: i32 = 0
+        while oi < sl_len(olines) {
+            if s_starts(sl_get(olines, oi), "wrote ") {
+                lout = s_from(sl_get(olines, oi), 6)
+            }
+            oi = oi + 1
+        }
+        if s_len(lout) == 0 or not s_contains(read_text(lout), want) {
+            report("FAIL", "lower", lprog, ltarget + " code does not hold `" + want + "`")
+        } else {
+            report("PASS", "lower", lprog, ltarget + " holds `" + want + "`")
         }
     }
     let cases: ptr<ProcStrs> = s_lines(read_text("tests/gpu_lower/cases.txt"))

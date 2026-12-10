@@ -27,8 +27,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define MAX_BUFS 32
-#define MAX_DISPATCH 32
+#define MAX_BUFS 256
+#define MAX_DISPATCH 1024
 #define MAX_ARGS 16
 
 typedef struct {
@@ -106,6 +106,7 @@ static int parse_launch(const char *dir) {
             bufs[idx].bytes = (int64_t)count * 4;
         } else if (strcmp(tok, "dispatch") == 0) {
             if (ndisp >= MAX_DISPATCH) {
+                fprintf(stderr, "vk_run: launch.txt has more than %d dispatches\n", MAX_DISPATCH);
                 fclose(f);
                 return 1;
             }

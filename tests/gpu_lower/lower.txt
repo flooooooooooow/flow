@@ -1,0 +1,14 @@
+# Programs that must lower through `flow gpu-lower`, one
+# `PROGRAM TARGET TEXT` per line. The target must generate its artifact and
+# the artifact must hold TEXT. Run by tests/gpu_lower/run.flow after the
+# kernels in refuse/ are shown to be refused. A target whose tools are
+# missing is SKIP, unless --require names it.
+#
+# These are lowering checks, not parity checks: a program whose arithmetic a
+# runnable target cannot execute still proves what the emitter wrote.
+#
+# f64_literals: a float literal takes the width of the annotation or the
+# assigned local around it (#1909). 1.5 is 0d3FF8000000000000 as f64 and
+# 0f3FC00000 as f32 in the PTX, so both kernels are checked in one program.
+tests/gpu_lower/kernels/f64_literals.flow ptx 0d3FF8000000000000
+tests/gpu_lower/kernels/f64_literals.flow ptx 0f3FC00000
