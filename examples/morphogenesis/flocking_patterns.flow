@@ -362,19 +362,43 @@ function draw_particles(g: Gfx, n: i32) -> void {
     gfx_blit_rgb(g, 0, FIELD_Y, FB_W, FB_H, fb)
 }
 
-function preset_name(p: i32) -> string {
-    if p == 1 { return "CRITICAL" }
-    if p == 2 { return "DISORDERED" }
-    if p == 3 { return "SPARSE" }
-    return "ORDERED"
+enum Preset {
+    Ordered,
+    Critical,
+    Disordered,
+    Sparse
 }
 
-function preset_n(p: i32) -> i32 {
-    if p == 3 { return N_SPARSE }
-    return N_MAIN
+function preset_name(p: Preset) -> string {
+    match p.tag {
+        Preset_Ordered => { return "ORDERED" }
+        Preset_Critical => { return "CRITICAL" }
+        Preset_Disordered => { return "DISORDERED" }
+        Preset_Sparse => { return "SPARSE" }
+    }
 }
 
-function draw_hud(g: Gfx, preset: i32, eta: f64, phi: f64, n: i32,
+function preset_n(p: Preset) -> i32 {
+    match p.tag {
+        Preset_Ordered => { return N_MAIN }
+        Preset_Critical => { return N_MAIN }
+        Preset_Disordered => { return N_MAIN }
+        Preset_Sparse => { return N_SPARSE }
+    }
+}
+
+# The noise each preset starts at. The critical preset starts at the eta_c
+# the sweep measured.
+function preset_eta(p: Preset, eta_c: f64) -> f64 {
+    match p.tag {
+        Preset_Ordered => { return 0.5 }
+        Preset_Critical => { return eta_c }
+        Preset_Disordered => { return 5.5 }
+        Preset_Sparse => { return 1.0 }
+    }
+}
+
+function draw_hud(g: Gfx, preset: Preset, eta: f64, phi: f64, n: i32,
                   eta_c: f64, paused: bool) -> void {
     let rho: f64 = (n as f64) / (BOX * BOX)
     let t1: i32 = gfx_draw_text(g, 8, 8, "VICSEK FLOCKING", 2, 238, 240, 248)
@@ -554,7 +578,7 @@ function main() -> i32 {
     println("")
 
     # -- live view -----------------------------------------------------------
-    let mut preset: i32 = 0
+    let mut preset: Preset = Preset { tag: Preset_Ordered }
     let mut n: i32 = preset_n(preset)
     let mut eta: f64 = 0.5
     seed_particles(n, 2463534242)
@@ -569,18 +593,28 @@ function main() -> i32 {
     while frame < MAX_FRAMES {
         if !gfx_frame_pump(g) { break }
 
-        let mut want: i32 = -1
-        if gfx_key_down(g, KEY_1) { want = 0 }
-        if gfx_key_down(g, KEY_2) { want = 1 }
-        if gfx_key_down(g, KEY_3) { want = 2 }
-        if gfx_key_down(g, KEY_4) { want = 3 }
-        if want >= 0 and want != preset {
-            preset = want
+        let mut requested: Preset = preset
+        let mut has_request: bool = false
+        if gfx_key_down(g, KEY_1) {
+            requested = Preset { tag: Preset_Ordered }
+            has_request = true
+        }
+        if gfx_key_down(g, KEY_2) {
+            requested = Preset { tag: Preset_Critical }
+            has_request = true
+        }
+        if gfx_key_down(g, KEY_3) {
+            requested = Preset { tag: Preset_Disordered }
+            has_request = true
+        }
+        if gfx_key_down(g, KEY_4) {
+            requested = Preset { tag: Preset_Sparse }
+            has_request = true
+        }
+        if has_request and requested.tag != preset.tag {
+            preset = requested
             n = preset_n(preset)
-            if preset == 1 { eta = eta_c }
-            if preset == 2 { eta = 5.5 }
-            if preset == 3 { eta = 1.0 }
-            if preset == 0 { eta = 0.5 }
+            eta = preset_eta(preset, eta_c)
             seed_particles(n, 2463534242)
         }
 

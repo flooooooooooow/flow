@@ -145,7 +145,7 @@ builds with the C backend, and all five pass.
 | `dla.flow` | Diffusion-limited aggregation | Random walkers stick through discrete events |
 | `eden_growth.flow` | Eden cluster growth | One boundary cell is added per growth event |
 | `fitzhugh_waves.flow` | `flow FhnWaveCell` | `FhnWaveCell_step`; local excitable reaction-diffusion system |
-| `flocking_patterns.flow` | Vicsek flocking map | Heading and position update synchronously per tick |
+| `flocking_patterns.flow` | Vicsek flocking map, `enum Preset` | Heading and position update synchronously per tick; the four presets are an enum with exhaustive matches for name, particle count and starting noise (#1783) |
 | `gierer_meinhardt.flow` | `flow GMCell` | `GMCell_step`; two-field reaction-diffusion PDE |
 | `gray_scott.flow` | `flow GrayScottCell` | `GrayScottCell_step`; two-field reaction-diffusion PDE |
 | `heat_morph.flow` | `flow HeatCell` | `HeatCell_step`; nonlinear local diffusion equation |
