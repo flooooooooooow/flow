@@ -2,7 +2,7 @@
 
 > Auto-generated from `lib/stdlib/` by `./flow tool gen_stdlib_docs`. Per-function docs come from `#` comments immediately above each `export function`.
 
-**144** modules scanned.
+**145** modules scanned.
 
 ## Modules
 
@@ -1779,6 +1779,7 @@ std.gpu_cpu: run @gpu kernels on the CPU with workgroups, barriers and workgroup
 |------|-----------|------|
 | `gpu_cpu_launch` | `(body: ptr<void>, env: ptr<void>, groups_x: i32, groups_y: i32, groups_z: i32,
                                local_x: i32, local_y: i32, local_z: i32) -> i32` | Run `body(env)` once per work-item of a groups_x x groups_y x groups_z grid of local_x x local_y x local_z workgroups. Returns 0, 1 for a bad size (above 1024 work-items a group) or a nested launch, 2 for a barrier that not every work-item of a group reached. |
+| `gpu_mma_m8n8k16_s8` | `(a: i32, b: i32, c0: i32, c1: i32, j: i32) -> i32` | One warp's mma.sync m8n8k16 s8 (see gpu_mma_m8n8k16_s8 in compiler/src/mlirgen.flow): each lane posts its A and B fragments, waits for the workgroup, computes its D element j from the warp's fragments in PTX's layout, and waits again so the next call cannot overwrite them first. |
 | `gpu_local_id` | `() -> i32` | - |
 | `gpu_local_id_x` | `() -> i32` | - |
 | `gpu_local_id_y` | `() -> i32` | - |
@@ -3910,6 +3911,8 @@ Text drawing for the gfx backends: blits stdlib/font.flow glyphs as rects.  Game
 
 ### `time.flow`
 
+The monotonic clock. The UTC calendar clock is `std.utc`.
+
 **Functions:**
 
 | Name | Signature | Docs |
@@ -3993,6 +3996,16 @@ Simple UI layout helpers for DSL blocks
 SI Units Module - Base dimensions and SI-prefixed units  Provides base SI dimensions and common derived units with SI prefixes.
 
 *No `export` items found (internal / extern-only module).*
+
+### `utc.flow`
+
+Flow stdlib: the UTC calendar clock, for tools as well as programs.
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `utc_now_iso8601` | `() -> string` | The current UTC calendar time as `YYYY-MM-DDTHH:MM:SSZ`, seconds resolution, for example `2026-12-09T13:20:00Z`. Always UTC with the `Z` suffix, so values of this shape sort in time order as strings. "" when the system clock or the formatting fails. |
 
 ### `vec.flow`
 

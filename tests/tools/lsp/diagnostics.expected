@@ -4,7 +4,9 @@
 {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": "file:///test/main.flow", "diagnostics": []}}
 {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": "file:///test/main.flow", "diagnostics": []}}
 {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": "file:///test/idiom.flow", "diagnostics": [{"range": {"start": {"line": 1, "character": 4}, "end": {"line": 1, "character": 11}}, "severity": 4, "source": "flow-idiom", "code": "FIDIOM001", "message": "Unnecessary 'mut' declaration\nVariable 'x' is declared 'mut' but is never reassigned. Remove 'mut' to make it immutable.", "data": {"replacement": "let x", "rule_id": "FIDIOM001"}}]}}
-{"jsonrpc": "2.0", "id": 2, "result": [{"title": "Apply fix for FIDIOM001", "kind": "quickfix", "diagnostics": [{"range": {"start": {"line": 1, "character": 4}, "end": {"line": 1, "character": 11}}, "severity": 4, "source": "flow-idiom", "code": "FIDIOM001", "message": "m", "data": {"replacement": "let x", "rule_id": "FIDIOM001"}}], "edit": {"changes": {"file:///test/idiom.flow": [{"range": {"start": {"line": 1, "character": 4}, "end": {"line": 1, "character": 11}}, "newText": "let x"}]}}}]}
+{"jsonrpc": "2.0", "id": 2, "result": [
+2 item {"title": "Apply fix for FIDIOM001", "kind": "quickfix", "diagnostics": [{"range": {"start": {"line": 1, "character": 4}, "end": {"line": 1, "character": 11}}, "severity": 4, "source": "flow-idiom", "code": "FIDIOM001", "message": "m", "data": {"replacement": "let x", "rule_id": "FIDIOM001"}}], "edit": {"changes": {"file:///test/idiom.flow": [{"range": {"start": {"line": 1, "character": 4}, "end": {"line": 1, "character": 11}}, "newText": "let x"}]}}}
+2 end ]}
 {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": "file:///test/idiom_allow.flow", "diagnostics": []}}
 {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": "file:///test/typed_local.flow", "diagnostics": []}}
 {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": "file:///test/const_effect.flow", "diagnostics": []}}

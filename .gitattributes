@@ -27,3 +27,5 @@ docs/library/stdlib-api.md linguist-generated
 # and --record-case. Two branches conflict here only when both moved the
 # same program; then take main's file and run --record-case on that program.
 compiler/fixtures/mlir/corpus.d/** linguist-generated
+tests/tools/lsp/*.expected linguist-generated
+tests/tools/lsp/*.accepted.diff linguist-generated

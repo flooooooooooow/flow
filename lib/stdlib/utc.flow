@@ -1,0 +1,41 @@
+# Flow stdlib: the UTC calendar clock, for tools as well as programs.
+
+# Why this is not in std.time: that module's `get_time` calls the runtime's
+# `jit_time`, which only `./flow run` links, so a `./flow tool` program that
+# imported std.time would fail to link. This module has no such dependency.
+
+# Formats UTC civil time as ISO 8601 with seconds resolution. malloc'ed, so
+# the string belongs to Flow, and empty (not null) when the clock or
+# strftime fails; only a failed malloc returns null, which the Flow wrapper
+# turns into "".
+@cEmbed("#include <stdlib.h>
+#include <time.h>
+static const char flow_std_utc_iso_fmt[] = {'%', 'Y', '-', '%', 'm', '-', '%', 'd', 'T', '%', 'H', ':', '%', 'M', ':', '%', 'S', 'Z', 0};
+static char *flow_std_utc_now_iso8601_c(void) {
+  char *b = (char *)malloc(21);
+  time_t t;
+  struct tm tmv;
+  if (b == 0) { return 0; }
+  b[0] = 0;
+  t = time(0);
+  if (t == (time_t)-1 || gmtime_r(&t, &tmv) == 0) { return b; }
+  if (strftime(b, 21, flow_std_utc_iso_fmt, &tmv) != 20) { b[0] = 0; }
+  return b;
+}
+")
+
+extern {
+    function flow_std_utc_now_iso8601_c() -> string
+}
+
+# The current UTC calendar time as `YYYY-MM-DDTHH:MM:SSZ`, seconds
+# resolution, for example `2026-12-09T13:20:00Z`. Always UTC with the `Z`
+# suffix, so values of this shape sort in time order as strings. "" when the
+# system clock or the formatting fails.
+export function utc_now_iso8601() -> string {
+    let s: string = flow_std_utc_now_iso8601_c()
+    if (s as ptr<u8>) == null {
+        return ""
+    }
+    return s
+}
