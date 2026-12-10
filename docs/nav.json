@@ -1013,6 +1013,10 @@
           "path": "project/standing-decisions.md"
         },
         {
+          "label": "Research Backlog",
+          "path": "project/research-backlog.md"
+        },
+        {
           "label": "AI Safety Architecture",
           "path": "security/ai-safety-architecture.md"
         },
