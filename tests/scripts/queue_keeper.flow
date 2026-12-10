@@ -181,6 +181,8 @@ function check_snapshot_jumps() -> i32 {
     let t: string = table("snapshot.tsv", "false")
     if not a_row(t, "201", "ENQUEUE_JUMP", "enqueue-jump") { return T_FAIL }
     if not a_row(t, "207", "ENQUEUE_JUMP", "enqueue-jump") { return T_FAIL }
+    # The two files and the source hash stamp regenerated with them.
+    if not a_row(t, "209", "ENQUEUE_JUMP", "enqueue-jump") { return T_FAIL }
     if not a_row(t, "202", "WAIT", "checks PENDING") { return T_FAIL }
     if not a_row(t, "208", "NEEDS_AGENT", "conflicts with main") { return T_FAIL }
     # An open snapshot branch makes main stale whatever the flag says.

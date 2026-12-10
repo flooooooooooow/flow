@@ -55,7 +55,7 @@ function compile_patterns() {
     sl_push(RX_DROP, "^✅ (Generated|FLOW|MLIR|LLVM|Built|C →|🎧|🚀)")
     sl_push(RX_DROP, "^⚠️ +flowc MLIR emitter")
     sl_push(RX_DROP, "^(Resolving modules|Parsed [0-9]+ functions|Generated (MLIR|LLVM IR|SPIR-V)|Type warnings|  ⚠ |  \\.\\.\\. and |Input file:)")
-    sl_push(RX_DROP, "^ensure_flowc: compiler/src has local edits; building flowc from them$")
+    sl_push(RX_DROP, "^ensure_flowc: compiler/src differs from the Stage-A snapshot; building flowc from it$")
     sl_push(RX_DROP, "^(real|user|sys) +[0-9.]+$")
     sl_push(RX_DROP, "^-{20,}$")
     sl_push(RX_DROP, "overriding the module target triple|^[0-9]+ warnings? generated\\.$")
