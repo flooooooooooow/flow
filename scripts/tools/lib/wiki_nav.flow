@@ -14,7 +14,7 @@ import .wiki_util { wb_add, wu_dump, wu_pad, wu_truthy, wu_sort, wu_lines_of, WB
 
 # Top-level directories under docs/ that are not sidebar-indexed pages.
 function wn_skip_dir(name: string) -> bool {
-    return ft_eq(name, "formal") or ft_eq(name, "playground") or ft_eq(name, "assets") or ft_eq(name, "stylesheets") or ft_eq(name, "generated") or ft_eq(name, "demos") or ft_eq(name, "comparisons")
+    return ft_eq(name, "playground") or ft_eq(name, "assets") or ft_eq(name, "stylesheets") or ft_eq(name, "generated")
 }
 
 # Pages written into build/wiki from sources outside docs/.
@@ -326,15 +326,16 @@ export function wn_category_for(j: ptr<Json>, path: string) -> string {
             while it >= 0 {
                 let pid: i32 = json_get(j, it, "path")
                 if pid >= 0 and json_kind(j, pid) == 4 and ft_eq(json_str(j, pid), path) {
+                    # A section may name its own search category. Otherwise the
+                    # tab decides: reference pages and proofs have their own
+                    # filter, and everything else is a guide.
+                    let own: string = wn_sget(j, s, "category")
+                    if ft_len(own) > 0 {
+                        return own
+                    }
                     let tab: string = wn_text(j, json_get(j, s, "tab"))
-                    if ft_eq(tab, "tutorials") {
-                        return "tutorial"
-                    }
-                    if ft_eq(tab, "lang") or ft_eq(tab, "stdlib") {
+                    if ft_eq(tab, "reference") {
                         return "reference"
-                    }
-                    if ft_eq(tab, "tooling") {
-                        return "tooling"
                     }
                     if ft_eq(tab, "thirdparty") {
                         return "proof"

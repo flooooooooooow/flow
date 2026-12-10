@@ -7,35 +7,53 @@
 <style>@@css@@</style>
 </head>
 <body>
+<script src="../site-menu.js" data-base="../" data-current="wasm/index.html" defer></script>
 <div class="wrap">
   <nav class="gallery-nav" aria-label="Documentation navigation"><a href="../index.html#demos/overview.md">Showcase</a><a href="../index.html#demos/wasm.md">WASM guide</a><a href="../index.html">Documentation</a></nav>
   <h1>Flow in the browser</h1>
-  <p class="lede">@@total_ok@@ Flow examples compiled to WebAssembly and running
-  live on this page. Each one is the unedited source from the repository, put
-  through Flow &rarr; C &rarr; <code>emcc</code>. Graphics programs link
-  <code>runtime/gfx_wasm.c</code>, a canvas backend for the same gfx API that
-  drives the native window and the headless GIF recorder, so nothing in the
-  games or the field simulations had to change.</p>
-  <p class="lede">Click Run, then click inside the frame so it takes the
+  <p class="lede">@@total_ok@@ Flow programs compiled to WebAssembly, running
+  on this page. Each is the unedited source from the repository. Pick a
+  backend: Flow &rarr; C &rarr; <code>emcc</code>, or Flow &rarr; MLIR &rarr;
+  LLVM &rarr; <code>emcc</code>. Graphics programs draw through
+  <code>runtime/gfx_wasm.c</code>, a canvas backend for the gfx API that
+  also drives the native window and the GIF recorder.</p>
+  <p class="lede">Press Run, then click inside the frame so it takes the
   keyboard. Esc closes the frame.</p>
 
-  <div class="demo-search"><label for="demoSearch">Find a demo</label><input id="demoSearch" type="search" placeholder="Search by name or description (press /)" autocomplete="off"><output id="matchCount" aria-live="polite"></output></div>
+  <div class="toolbar">
+    <div class="toolbar-row">
+      <div class="demo-search"><label for="demoSearch">Find a demo</label><input id="demoSearch" type="search" placeholder="Search by name or description (press /)" autocomplete="off"><output id="matchCount" aria-live="polite"></output></div>
+      <div class="backend" role="group" aria-label="Compiler backend">
+        <span class="backend-label">Backend</span>
+        <div class="seg">
+          <button type="button" data-backend="c" aria-pressed="true">C</button>
+          <button type="button" data-backend="mlir" aria-pressed="false">MLIR</button>
+        </div>
+        <span class="backend-note" id="backendNote"></span>
+      </div>
+    </div>
+    <div class="chips" role="group" aria-label="Category">
+@@chips@@
+    </div>
+  </div>
 
 @@sections@@
+  <p class="empty" id="emptyNote" hidden>No demo matches.</p>
 
   <h2>What runs, and what is still being crossed</h2>
   <p class="blurb">Rows marked "runs" are verified in a browser. The
   threads row needs the card opened in a tab (an iframe cannot become
   cross-origin isolated on its own). The rest name the mechanism and say
   plainly that it is not built here yet.</p>
-  <table class="status">
+  <div class="table-wrap"><table class="status">
     <tr><th>Capability</th><th>State</th><th>Route</th></tr>
 @@status@@
-  </table>
+  </table></div>
 
   <footer>
     Built by <code>./flow tool wasm_build gallery</code>.
-    Total payload @@total_kb@@ across @@total_ok@@ examples.
+    Total payload @@total_kb@@ across @@total_ok@@ examples on the C backend.
+    @@mlir_ok@@ also build through MLIR.
     Machine-readable index: <a href="manifest.json">manifest.json</a>.
   </footer>
 </div>
@@ -43,7 +61,8 @@
 <div id="modal">
   <div class="bar">
     <strong id="label"></strong>
-    <a id="open" href="#" target="_blank" style="color:#6b7ca8">open in a tab</a>
+    <span id="via"></span>
+    <a id="open" href="#" target="_blank">open in a tab</a>
     <button id="share" type="button">Copy link</button>
     <button id="close" type="button">Close</button>
   </div>

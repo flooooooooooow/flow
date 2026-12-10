@@ -14,36 +14,28 @@
       "label": "Start"
     },
     {
+      "id": "learn",
+      "label": "Learn"
+    },
+    {
       "id": "gallery",
       "label": "Demos"
     },
     {
-      "id": "book",
-      "label": "Book"
+      "id": "reference",
+      "label": "Reference"
     },
     {
-      "id": "tutorials",
-      "label": "Tutorials"
-    },
-    {
-      "id": "lang",
-      "label": "Language"
-    },
-    {
-      "id": "stdlib",
-      "label": "Library"
-    },
-    {
-      "id": "tooling",
-      "label": "Tooling"
-    },
-    {
-      "id": "project",
-      "label": "Project"
+      "id": "guides",
+      "label": "Guides"
     },
     {
       "id": "thirdparty",
       "label": "Proofs"
+    },
+    {
+      "id": "project",
+      "label": "Project"
     }
   ],
   "sections": [
@@ -65,6 +57,14 @@
           "path": "getting-started.md"
         },
         {
+          "label": "Your first window",
+          "path": "tutorials/first-window.md"
+        },
+        {
+          "label": "Documentation Guide",
+          "path": "README.md"
+        },
+        {
           "label": "Vision",
           "path": "vision.md"
         },
@@ -73,8 +73,8 @@
           "path": "vision/north-star.md"
         },
         {
-          "label": "Comparison",
-          "path": "comparison.md"
+          "label": "What's Next",
+          "path": "NEXT.md"
         },
         {
           "label": "The Flow Book",
@@ -89,10 +89,6 @@
           "label": "Playground",
           "path": "playground/index.html",
           "external": true
-        },
-        {
-          "label": "Documentation Guide",
-          "path": "README.md"
         }
       ]
     },
@@ -125,97 +121,8 @@
       ]
     },
     {
-      "id": "gallery-showcase",
-      "tab": "gallery",
-      "title": "Showcase",
-      "items": [
-        {
-          "label": "Demo Showcase",
-          "path": "demos/overview.md"
-        },
-        {
-          "label": "Solve It the Flow Way",
-          "path": "examples/flow_way/README.md"
-        }
-      ]
-    },
-    {
-      "id": "gallery-rendering",
-      "tab": "gallery",
-      "title": "Rendering & generation",
-      "items": [
-        {
-          "label": "Photoreal FSL",
-          "path": "demos/shaders.md"
-        },
-        {
-          "label": "3D",
-          "path": "demos/threed.md"
-        },
-        {
-          "label": "Planets",
-          "path": "demos/planet.md"
-        },
-        {
-          "label": "Procedural Generation",
-          "path": "demos/procgen.md"
-        }
-      ]
-    },
-    {
-      "id": "gallery-systems",
-      "tab": "gallery",
-      "title": "Systems through time",
-      "items": [
-        {
-          "label": "Morphogenesis",
-          "path": "demos/morphogenesis.md"
-        },
-        {
-          "label": "Neurons & Networks",
-          "path": "demos/neuro.md"
-        },
-        {
-          "label": "Opinion Dynamics",
-          "path": "demos/social.md"
-        },
-        {
-          "label": "Evolutionary Biology",
-          "path": "demos/evoleco.md"
-        },
-        {
-          "label": "Evolution Suite",
-          "path": "demos/evolution.md"
-        },
-        {
-          "label": "Numerical Methods",
-          "path": "demos/numerical.md"
-        }
-      ]
-    },
-    {
-      "id": "gallery-interactive",
-      "tab": "gallery",
-      "title": "Interactive",
-      "items": [
-        {
-          "label": "Games",
-          "path": "demos/games.md"
-        },
-        {
-          "label": "WebAssembly",
-          "path": "demos/wasm.md"
-        },
-        {
-          "label": "Live WASM demos",
-          "path": "wasm/index.html",
-          "external": true
-        }
-      ]
-    },
-    {
       "id": "book",
-      "tab": "book",
+      "tab": "learn",
       "title": "The Flow Book",
       "items": [
         {
@@ -302,7 +209,7 @@
     },
     {
       "id": "book-appendix",
-      "tab": "book",
+      "tab": "learn",
       "title": "Appendices",
       "items": [
         {
@@ -325,25 +232,22 @@
     },
     {
       "id": "tutorials-core",
-      "tab": "tutorials",
-      "title": "Core language",
+      "tab": "learn",
+      "title": "Tutorials: core language",
+      "category": "tutorial",
       "items": [
         {
           "label": "Tutorials Index",
           "path": "tutorials/README.md"
         },
         {
-          "label": "Flow in One Hour",
-          "path": "tutorials/flow-in-one-hour.md"
-        },
-        {
-          "label": "Idiomatic Flow modernization",
-          "path": "idiomatic-flow.md"
-        },
-        {
-          "label": "Interactive App",
+          "label": "Interactive app",
           "path": "tutorials/index.html",
           "external": true
+        },
+        {
+          "label": "Flow in One Hour",
+          "path": "tutorials/flow-in-one-hour.md"
         },
         {
           "label": "Beginner",
@@ -388,13 +292,18 @@
         {
           "label": "Mini Projects",
           "path": "tutorials/projects.md"
+        },
+        {
+          "label": "Idiomatic Flow",
+          "path": "idiomatic-flow.md"
         }
       ]
     },
     {
       "id": "tutorials-systems",
-      "tab": "tutorials",
-      "title": "Systems",
+      "tab": "learn",
+      "title": "Tutorials: systems",
+      "category": "tutorial",
       "items": [
         {
           "label": "Pointers",
@@ -436,8 +345,9 @@
     },
     {
       "id": "tutorials-vision",
-      "tab": "tutorials",
-      "title": "Vision features",
+      "tab": "learn",
+      "title": "Tutorials: vision features",
+      "category": "tutorial",
       "items": [
         {
           "label": "Effects Basics",
@@ -467,8 +377,9 @@
     },
     {
       "id": "tutorials-applied",
-      "tab": "tutorials",
-      "title": "Applied",
+      "tab": "learn",
+      "title": "Tutorials: applied",
+      "category": "tutorial",
       "items": [
         {
           "label": "ML on MacBook",
@@ -485,9 +396,133 @@
       ]
     },
     {
+      "id": "gallery-run",
+      "tab": "gallery",
+      "title": "Run in the browser",
+      "items": [
+        {
+          "label": "Playground",
+          "path": "playground/index.html",
+          "external": true
+        },
+        {
+          "label": "Interactive tutorials",
+          "path": "tutorials/index.html",
+          "external": true
+        },
+        {
+          "label": "Live WASM demos",
+          "path": "wasm/index.html",
+          "external": true
+        },
+        {
+          "label": "WASM crossings",
+          "path": "wasm-crossings/index.html",
+          "external": true
+        }
+      ]
+    },
+    {
+      "id": "gallery-showcase",
+      "tab": "gallery",
+      "title": "Showcase",
+      "items": [
+        {
+          "label": "Demo Showcase",
+          "path": "demos/overview.md"
+        },
+        {
+          "label": "Solve It the Flow Way",
+          "path": "examples/flow_way/README.md"
+        },
+        {
+          "label": "Chetris",
+          "path": "demos/chetris.md"
+        },
+        {
+          "label": "How the recordings are made",
+          "path": "demos/README.md"
+        }
+      ]
+    },
+    {
+      "id": "gallery-rendering",
+      "tab": "gallery",
+      "title": "Rendering & generation",
+      "items": [
+        {
+          "label": "Photoreal FSL",
+          "path": "demos/shaders.md"
+        },
+        {
+          "label": "3D",
+          "path": "demos/threed.md"
+        },
+        {
+          "label": "Planets",
+          "path": "demos/planet.md"
+        },
+        {
+          "label": "Procedural Generation",
+          "path": "demos/procgen.md"
+        }
+      ]
+    },
+    {
+      "id": "gallery-systems",
+      "tab": "gallery",
+      "title": "Systems through time",
+      "items": [
+        {
+          "label": "Morphogenesis",
+          "path": "demos/morphogenesis.md"
+        },
+        {
+          "label": "Neurons & Networks",
+          "path": "demos/neuro.md"
+        },
+        {
+          "label": "Opinion Dynamics",
+          "path": "demos/social.md"
+        },
+        {
+          "label": "Evolutionary Biology",
+          "path": "demos/evoleco.md"
+        },
+        {
+          "label": "Evolution Suite",
+          "path": "demos/evolution.md"
+        },
+        {
+          "label": "Numerical Methods",
+          "path": "demos/numerical.md"
+        }
+      ]
+    },
+    {
+      "id": "gallery-interactive",
+      "tab": "gallery",
+      "title": "Interactive",
+      "items": [
+        {
+          "label": "Games",
+          "path": "demos/games.md"
+        },
+        {
+          "label": "WebAssembly",
+          "path": "demos/wasm.md"
+        },
+        {
+          "label": "Live WASM demos",
+          "path": "wasm/index.html",
+          "external": true
+        }
+      ]
+    },
+    {
       "id": "lang-ref",
-      "tab": "lang",
-      "title": "Reference",
+      "tab": "reference",
+      "title": "Language reference",
       "items": [
         {
           "label": "Index",
@@ -549,7 +584,7 @@
     },
     {
       "id": "lang-features",
-      "tab": "lang",
+      "tab": "reference",
       "title": "Language features",
       "items": [
         {
@@ -632,7 +667,7 @@
     },
     {
       "id": "lang-dsl",
-      "tab": "lang",
+      "tab": "reference",
       "title": "Domain surfaces",
       "items": [
         {
@@ -658,78 +693,8 @@
       ]
     },
     {
-      "id": "lang-targets",
-      "tab": "lang",
-      "title": "Targets & interop",
-      "items": [
-        {
-          "label": "WebAssembly",
-          "path": "language/wasm.md"
-        },
-        {
-          "label": "eBPF",
-          "path": "language/bpf.md"
-        },
-        {
-          "label": "WASM Crossings",
-          "path": "language/wasm-crossings.md"
-        },
-        {
-          "label": "MLIR Opt Flags",
-          "path": "language/mlir-opt-flags.md"
-        },
-        {
-          "label": "MLIR Autotuning",
-          "path": "language/mlir-autotuning.md"
-        },
-        {
-          "label": "C SIMD Loops",
-          "path": "language/c-simd-loops.md"
-        },
-        {
-          "label": "MLIR Value Semantics",
-          "path": "language/mlir-value-semantics.md"
-        },
-        {
-          "label": "Export ABI",
-          "path": "language/export-abi.md"
-        },
-        {
-          "label": "FFI Buffer ABI",
-          "path": "language/ffi-buffer.md"
-        },
-        {
-          "label": "FFI Boundary Audit",
-          "path": "language/ffi-boundary-audit.md"
-        },
-        {
-          "label": "Copy Elision",
-          "path": "language/copy-elision.md"
-        },
-        {
-          "label": "C Function Pointers",
-          "path": "language/c-fnptr-call.md"
-        }
-      ]
-    },
-    {
-      "id": "lang-compare",
-      "tab": "lang",
-      "title": "Comparisons",
-      "items": [
-        {
-          "label": "Concurrency vs Go",
-          "path": "language/concurrency-vs-go.md"
-        },
-        {
-          "label": "Replacing Go",
-          "path": "language/replace-go.md"
-        }
-      ]
-    },
-    {
       "id": "stdlib",
-      "tab": "stdlib",
+      "tab": "reference",
       "title": "Standard library",
       "items": [
         {
@@ -804,7 +769,7 @@
     },
     {
       "id": "stdlib-domains",
-      "tab": "stdlib",
+      "tab": "reference",
       "title": "Domain libraries",
       "items": [
         {
@@ -851,40 +816,13 @@
     },
     {
       "id": "tooling",
-      "tab": "tooling",
-      "title": "Tooling & targets",
+      "tab": "guides",
+      "title": "Tooling & CLI",
+      "category": "tooling",
       "items": [
         {
           "label": "Development / CLI",
           "path": "DEVELOPMENT.md"
-        },
-        {
-          "label": "vgpu conformance",
-          "path": "gpu/vgpu-conformance.md"
-        },
-        {
-          "label": "GPU descriptor errors",
-          "path": "gpu/descriptor-errors.md"
-        },
-        {
-          "label": "WebGPU persistent compute",
-          "path": "gpu/persistent-compute.md"
-        },
-        {
-          "label": "GPU lowering pipeline",
-          "path": "gpu/lowering-pipeline.md"
-        },
-        {
-          "label": "GPU report",
-          "path": "gpu/gpu-report.md"
-        },
-        {
-          "label": "GPU audio voice batching (experimental)",
-          "path": "gpu/audio-voice-batching.md"
-        },
-        {
-          "label": "Resident Metal GPU host",
-          "path": "gpu-host.md"
         },
         {
           "label": "Running Flow",
@@ -909,17 +847,156 @@
         {
           "label": "Working with AI on Flow",
           "path": "AI_FLOW_HANDBOOK.md"
+        }
+      ]
+    },
+    {
+      "id": "guides-gpu",
+      "tab": "guides",
+      "title": "GPU",
+      "category": "tooling",
+      "items": [
+        {
+          "label": "vgpu conformance",
+          "path": "gpu/vgpu-conformance.md"
         },
         {
-          "label": "What's Next",
-          "path": "NEXT.md"
+          "label": "GPU descriptor errors",
+          "path": "gpu/descriptor-errors.md"
+        },
+        {
+          "label": "WebGPU persistent compute",
+          "path": "gpu/persistent-compute.md"
+        },
+        {
+          "label": "GPU lowering pipeline",
+          "path": "gpu/lowering-pipeline.md"
+        },
+        {
+          "label": "GPU audio voice batching (experimental)",
+          "path": "gpu/audio-voice-batching.md"
+        },
+        {
+          "label": "Resident Metal GPU host",
+          "path": "gpu-host.md"
+        },
+        {
+          "label": "GPU report",
+          "path": "gpu/gpu-report.md"
+        }
+      ]
+    },
+    {
+      "id": "lang-targets",
+      "tab": "guides",
+      "title": "Targets & interop",
+      "items": [
+        {
+          "label": "WebAssembly",
+          "path": "language/wasm.md"
+        },
+        {
+          "label": "eBPF",
+          "path": "language/bpf.md"
+        },
+        {
+          "label": "WASM Crossings",
+          "path": "language/wasm-crossings.md"
+        },
+        {
+          "label": "MLIR Opt Flags",
+          "path": "language/mlir-opt-flags.md"
+        },
+        {
+          "label": "MLIR Autotuning",
+          "path": "language/mlir-autotuning.md"
+        },
+        {
+          "label": "C SIMD Loops",
+          "path": "language/c-simd-loops.md"
+        },
+        {
+          "label": "MLIR Value Semantics",
+          "path": "language/mlir-value-semantics.md"
+        },
+        {
+          "label": "Export ABI",
+          "path": "language/export-abi.md"
+        },
+        {
+          "label": "FFI Buffer ABI",
+          "path": "language/ffi-buffer.md"
+        },
+        {
+          "label": "FFI Boundary Audit",
+          "path": "language/ffi-boundary-audit.md"
+        },
+        {
+          "label": "Copy Elision",
+          "path": "language/copy-elision.md"
+        },
+        {
+          "label": "C Function Pointers",
+          "path": "language/c-fnptr-call.md"
+        }
+      ]
+    },
+    {
+      "id": "lang-compare",
+      "tab": "guides",
+      "title": "Comparisons",
+      "items": [
+        {
+          "label": "Overview",
+          "path": "comparison.md"
+        },
+        {
+          "label": "Flow vs C",
+          "path": "comparisons/c.md"
+        },
+        {
+          "label": "Flow vs C++",
+          "path": "comparisons/cpp.md"
+        },
+        {
+          "label": "Flow vs Rust",
+          "path": "comparisons/rust.md"
+        },
+        {
+          "label": "Flow vs Zig",
+          "path": "comparisons/zig.md"
+        },
+        {
+          "label": "Flow vs Go",
+          "path": "comparisons/go.md"
+        },
+        {
+          "label": "Flow vs Python",
+          "path": "comparisons/python.md"
+        },
+        {
+          "label": "Flow vs Julia",
+          "path": "comparisons/julia.md"
+        },
+        {
+          "label": "Flow vs Mojo",
+          "path": "comparisons/mojo.md"
+        },
+        {
+          "label": "Concurrency vs Go",
+          "path": "language/concurrency-vs-go.md"
+        },
+        {
+          "label": "Replacing Go",
+          "path": "language/replace-go.md"
         }
       ]
     },
     {
       "id": "tooling-cert",
-      "tab": "tooling",
+      "tab": "guides",
       "title": "Certification & compliance",
+      "category": "tooling",
       "items": [
         {
           "label": "Overview",
@@ -944,9 +1021,86 @@
       ]
     },
     {
-      "id": "project",
+      "id": "thirdparty",
+      "tab": "thirdparty",
+      "title": "flow-verify (optional)",
+      "items": [
+        {
+          "label": "Overview",
+          "path": "third-party/README.md"
+        },
+        {
+          "label": "flow-verify",
+          "path": "third-party/flow-verify.md"
+        },
+        {
+          "label": "Proof Catalog",
+          "path": "third-party/flow-verify-catalog.md"
+        },
+        {
+          "label": "Proof Dependency Graph",
+          "path": "third-party/proof-graph.md"
+        },
+        {
+          "label": "Interactive proof graph",
+          "path": "proof-graph.html",
+          "external": true
+        },
+        {
+          "label": "Parser Status",
+          "path": "third-party/flow-verify-parser-status.md"
+        },
+        {
+          "label": "Schur lattice all-pass (Lean)",
+          "path": "formal/SchurLatticeAllpass/README.md"
+        }
+      ]
+    },
+    {
+      "id": "verify-docs",
+      "tab": "thirdparty",
+      "title": "Verification design",
+      "items": [
+        {
+          "label": "Verification Spec",
+          "path": "language/verification.md"
+        },
+        {
+          "label": "Claim Paths",
+          "path": "language/epistemology.md"
+        },
+        {
+          "label": "Coordinates",
+          "path": "language/claim-coordinates.md"
+        },
+        {
+          "label": "Proof Book",
+          "path": "language/math-proof-book.md"
+        },
+        {
+          "label": "Mathlib Roadmap",
+          "path": "language/mathlib-equivalence-toc.md"
+        }
+      ]
+    },
+    {
+      "id": "proofs-euclid",
+      "tab": "thirdparty",
+      "title": "Euclid corpus",
+      "collapsed": true,
+      "generated": "euclid"
+    },
+    {
+      "id": "proofs-corpus",
+      "tab": "thirdparty",
+      "title": "Proof corpus",
+      "collapsed": true,
+      "generated": "proofs"
+    },
+    {
+      "id": "project-releases",
       "tab": "project",
-      "title": "Project",
+      "title": "Releases & roadmap",
       "items": [
         {
           "label": "Changelog",
@@ -956,6 +1110,115 @@
           "label": "Release History",
           "path": "releases.md"
         },
+        {
+          "label": "Language Roadmap",
+          "path": "project/language-roadmap.md"
+        },
+        {
+          "label": "Maturity",
+          "path": "project/maturity.md"
+        },
+        {
+          "label": "Open Questions",
+          "path": "project/Questions.md"
+        },
+        {
+          "label": "Standing Decisions",
+          "path": "project/standing-decisions.md"
+        },
+        {
+          "label": "Issues Checklist",
+          "path": "project/issues-checklist.md"
+        },
+        {
+          "label": "Example Atlas",
+          "path": "project/example-atlas.md"
+        },
+        {
+          "label": "Example status",
+          "path": "project/example-status.md"
+        }
+      ]
+    },
+    {
+      "id": "project-contributing",
+      "tab": "project",
+      "title": "Contributing",
+      "items": [
+        {
+          "label": "Contributing",
+          "path": "project/CONTRIBUTING.md"
+        },
+        {
+          "label": "Repository Structure",
+          "path": "project/repository-structure.md"
+        },
+        {
+          "label": "Release Process",
+          "path": "project/RELEASING.md"
+        },
+        {
+          "label": "Release Qualification",
+          "path": "project/release-qualification.md"
+        },
+        {
+          "label": "Package Registry",
+          "path": "project/package-registry.md"
+        },
+        {
+          "label": "Linguist Registration",
+          "path": "project/linguist.md"
+        },
+        {
+          "label": "Ecosystem Recognition",
+          "path": "project/ecosystem-recognition.md"
+        }
+      ]
+    },
+    {
+      "id": "project-compiler",
+      "tab": "project",
+      "title": "Compiler & self-hosting",
+      "items": [
+        {
+          "label": "Self-Hosting",
+          "path": "project/self-hosting.md"
+        },
+        {
+          "label": "Bootstrap Regeneration",
+          "path": "project/bootstrap-regeneration.md"
+        },
+        {
+          "label": "Architecture",
+          "path": "project/architecture-writeup.md"
+        },
+        {
+          "label": "FIR-G",
+          "path": "project/fir-g.md"
+        },
+        {
+          "label": "Python in Flow",
+          "path": "project/python-in-flow.md"
+        },
+        {
+          "label": "MLIR in Flow",
+          "path": "design/mlir-in-flow.md"
+        },
+        {
+          "label": "Tests in Flow",
+          "path": "project/tests-in-flow.md"
+        },
+        {
+          "label": "Runtime in Flow",
+          "path": "project/runtime-in-flow.md"
+        }
+      ]
+    },
+    {
+      "id": "project-perf",
+      "tab": "project",
+      "title": "Performance",
+      "items": [
         {
           "label": "Benchmarks",
           "path": "project/benchmark-results.md"
@@ -971,35 +1234,14 @@
         {
           "label": "Runtime Primitive Attribution",
           "path": "project/runtime-primitive-attribution.md"
-        },
-        {
-          "label": "Contributing",
-          "path": "project/CONTRIBUTING.md"
-        },
-        {
-          "label": "Release Process",
-          "path": "project/RELEASING.md"
-        },
-        {
-          "label": "Release Qualification",
-          "path": "project/release-qualification.md"
-        },
-        {
-          "label": "Package Registry",
-          "path": "project/package-registry.md"
-        },
-        {
-          "label": "Self-Hosting",
-          "path": "project/self-hosting.md"
-        },
-        {
-          "label": "Bootstrap Regeneration",
-          "path": "project/bootstrap-regeneration.md"
-        },
-        {
-          "label": "Architecture",
-          "path": "project/architecture-writeup.md"
-        },
+        }
+      ]
+    },
+    {
+      "id": "project-agents",
+      "tab": "project",
+      "title": "Agents & process",
+      "items": [
         {
           "label": "Agentic Loop",
           "path": "project/agentic-loop.md"
@@ -1013,101 +1255,28 @@
           "path": "project/agent-trust-boundaries.md"
         },
         {
-          "label": "Standing Decisions",
-          "path": "project/standing-decisions.md"
+          "label": "AI Safety Architecture",
+          "path": "security/ai-safety-architecture.md"
         },
         {
           "label": "Research Backlog",
           "path": "project/research-backlog.md"
         },
         {
-          "label": "AI Safety Architecture",
-          "path": "security/ai-safety-architecture.md"
-        },
-        {
-          "label": "Repository Structure",
-          "path": "project/repository-structure.md"
-        },
-        {
-          "label": "Maturity",
-          "path": "project/maturity.md"
-        },
-        {
-          "label": "Open Questions",
-          "path": "project/Questions.md"
-        },
-        {
-          "label": "Example Atlas",
-          "path": "project/example-atlas.md"
-        },
-        {
-          "label": "Biological Simulation Audit",
-          "path": "project/biological-simulation-audit.md"
-        },
-        {
           "label": "Pattern Adoption",
           "path": "project/pattern-adoption.md"
         },
         {
-          "label": "Semantic Modernization Programme",
-          "path": "project/idiom-modernization-program.md"
-        },
-        {
-          "label": "Modernization: Start Here",
-          "path": "project/idiom-modernization/START-HERE.md"
-        },
-        {
-          "label": "Modernization: Feature Surfaces",
-          "path": "project/idiom-modernization/FEATURE-SURFACES.md"
-        },
-        {
-          "label": "Modernization: Verification",
-          "path": "project/idiom-modernization/VERIFICATION.md"
-        },
-        {
-          "label": "Modernization: Census Revision",
-          "path": "project/idiom-modernization/CENSUS-REVISION.md"
-        },
-        {
-          "label": "Modernization: Agent Evaluation",
-          "path": "project/idiom-modernization/AGENT-EVAL.md"
-        },
-        {
-          "label": "Modernization: Evolution Syntax Inventory",
-          "path": "project/idiom-modernization/FM-012-flow-evolution-inventory.md"
-        },
-        {
-          "label": "Modernization: Dynamics and Field Inventory",
-          "path": "project/idiom-modernization/FM-012-dynamics-field-inventory.md"
-        },
-        {
-          "label": "Modernization: Symbolic Derivative Inventory",
-          "path": "project/idiom-modernization/FM-012-symbolic-derivative-inventory.md"
-        },
-        {
-          "label": "Modernization: Algebraic DAE and MNA Inventory",
-          "path": "project/idiom-modernization/FM-012-algebraic-dae-mna-inventory.md"
-        },
-        {
-          "label": "Modernization: Range Sum Inventory",
-          "path": "project/idiom-modernization/FM-012-range-sum-inventory.md"
-        },
-        {
-          "label": "FIR-G",
-          "path": "project/fir-g.md"
-        },
-        {
-          "label": "Issues Checklist",
-          "path": "project/issues-checklist.md"
-        },
-        {
-          "label": "Python in Flow",
-          "path": "project/python-in-flow.md"
-        },
-        {
-          "label": "MLIR in Flow",
-          "path": "design/mlir-in-flow.md"
-        },
+          "label": "Biological Simulation Audit",
+          "path": "project/biological-simulation-audit.md"
+        }
+      ]
+    },
+    {
+      "id": "project-design",
+      "tab": "project",
+      "title": "Design proposals",
+      "items": [
         {
           "label": "Denotational MLIR",
           "path": "design/denotational-mlir.md"
@@ -1119,68 +1288,58 @@
         {
           "label": "Representation Aware",
           "path": "design/representation-aware.md"
-        },
-        {
-          "label": "Tests in Flow",
-          "path": "project/tests-in-flow.md"
-        },
-        {
-          "label": "Runtime in Flow",
-          "path": "project/runtime-in-flow.md"
-        },
-        {
-          "label": "Ecosystem Recognition",
-          "path": "project/ecosystem-recognition.md"
-        },
-        {
-          "label": "Linguist Registration",
-          "path": "project/linguist.md"
         }
       ]
     },
     {
-      "id": "community-recognition",
+      "id": "project-modernization",
       "tab": "project",
-      "title": "Community & recognition",
+      "title": "Semantic modernization",
+      "collapsed": true,
       "items": [
         {
-          "label": "Rosetta Code",
-          "path": "community/rosetta-code.md"
+          "label": "Semantic Modernization Programme",
+          "path": "project/idiom-modernization-program.md"
         },
         {
-          "label": "Independent Tutorial Author Kit",
-          "path": "community/tutorial-author-kit.md"
+          "label": "Start Here",
+          "path": "project/idiom-modernization/START-HERE.md"
         },
         {
-          "label": "Community Projects",
-          "path": "community/projects.md"
+          "label": "Feature Surfaces",
+          "path": "project/idiom-modernization/FEATURE-SURFACES.md"
         },
         {
-          "label": "Launch and Outreach Kit",
-          "path": "community/launch-kit.md"
-        }
-      ]
-    },
-    {
-      "id": "wiki-meta",
-      "tab": "project",
-      "title": "Docs meta",
-      "items": [
-        {
-          "label": "Example status",
-          "path": "project/example-status.md"
+          "label": "Verification",
+          "path": "project/idiom-modernization/VERIFICATION.md"
         },
         {
-          "label": "Wiki Strategy",
-          "path": "wiki-strategy.md"
+          "label": "Census Revision",
+          "path": "project/idiom-modernization/CENSUS-REVISION.md"
         },
         {
-          "label": "Wiki Roadmap",
-          "path": "wiki-roadmap.md"
+          "label": "Agent Evaluation",
+          "path": "project/idiom-modernization/AGENT-EVAL.md"
         },
         {
-          "label": "Language Roadmap",
-          "path": "project/language-roadmap.md"
+          "label": "Evolution Syntax Inventory",
+          "path": "project/idiom-modernization/FM-012-flow-evolution-inventory.md"
+        },
+        {
+          "label": "Dynamics and Field Inventory",
+          "path": "project/idiom-modernization/FM-012-dynamics-field-inventory.md"
+        },
+        {
+          "label": "Symbolic Derivative Inventory",
+          "path": "project/idiom-modernization/FM-012-symbolic-derivative-inventory.md"
+        },
+        {
+          "label": "Algebraic DAE and MNA Inventory",
+          "path": "project/idiom-modernization/FM-012-algebraic-dae-mna-inventory.md"
+        },
+        {
+          "label": "Range Sum Inventory",
+          "path": "project/idiom-modernization/FM-012-range-sum-inventory.md"
         }
       ]
     },
@@ -1232,72 +1391,42 @@
       ]
     },
     {
-      "id": "thirdparty",
-      "tab": "thirdparty",
-      "title": "flow-verify (optional)",
+      "id": "community-recognition",
+      "tab": "project",
+      "title": "Community & recognition",
       "items": [
         {
-          "label": "Overview",
-          "path": "third-party/README.md"
+          "label": "Rosetta Code",
+          "path": "community/rosetta-code.md"
         },
         {
-          "label": "flow-verify",
-          "path": "third-party/flow-verify.md"
+          "label": "Independent Tutorial Author Kit",
+          "path": "community/tutorial-author-kit.md"
         },
         {
-          "label": "Proof Catalog",
-          "path": "third-party/flow-verify-catalog.md"
+          "label": "Community Projects",
+          "path": "community/projects.md"
         },
         {
-          "label": "Proof Dependency Graph",
-          "path": "third-party/proof-graph.md"
-        },
-        {
-          "label": "Parser Status",
-          "path": "third-party/flow-verify-parser-status.md"
+          "label": "Launch and Outreach Kit",
+          "path": "community/launch-kit.md"
         }
       ]
     },
     {
-      "id": "verify-docs",
-      "tab": "thirdparty",
-      "title": "Verification design",
+      "id": "wiki-meta",
+      "tab": "project",
+      "title": "Docs meta",
       "items": [
         {
-          "label": "Verification Spec",
-          "path": "language/verification.md"
+          "label": "Wiki Strategy",
+          "path": "wiki-strategy.md"
         },
         {
-          "label": "Claim Paths",
-          "path": "language/epistemology.md"
-        },
-        {
-          "label": "Coordinates",
-          "path": "language/claim-coordinates.md"
-        },
-        {
-          "label": "Proof Book",
-          "path": "language/math-proof-book.md"
-        },
-        {
-          "label": "Mathlib Roadmap",
-          "path": "language/mathlib-equivalence-toc.md"
+          "label": "Wiki Roadmap",
+          "path": "wiki-roadmap.md"
         }
       ]
-    },
-    {
-      "id": "proofs-euclid",
-      "tab": "thirdparty",
-      "title": "Euclid corpus",
-      "collapsed": true,
-      "generated": "euclid"
-    },
-    {
-      "id": "proofs-corpus",
-      "tab": "thirdparty",
-      "title": "Proof corpus",
-      "collapsed": true,
-      "generated": "proofs"
     }
   ],
   "unlisted": {

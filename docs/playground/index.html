@@ -438,6 +438,7 @@
     </style>
 </head>
 <body>
+<script src="../site-menu.js" data-base="../" data-current="playground/index.html" defer></script>
     <header>
         <a href="../" class="logo">
             <img src="../assets/flow-logo-alone.png" alt="Flow logo" class="logo-icon" width="32" height="32">
@@ -471,7 +472,7 @@
         <strong>Run (native local)</strong> talks to a loopback compile API
         (<code>./flow tool playground_server</code>, or <code>./flow playground</code>) that uses the real Flow→C toolchain (#132).
         <strong>WASM hello</strong> runs a precompiled Flow program from the published gallery.
-        <strong>Browser preview</strong> shows the browser interpreter’s AST, C and MLIR views.
+        <strong>Compiler output</strong> shows the C and the MLIR that <code>flowc</code> emits for the source, from the compiler running in the page as WebAssembly.
         Full native Flow compilation in the browser remains deferred (#121).
         Tutorials:
         <a href="../tutorials/index.html" style="color: var(--accent)">Interactive Tutorials</a>;
@@ -530,8 +531,8 @@
                 <button class="btn" onclick="openWasmHello()" title="Run the published Flow WebAssembly Hello World example">
                     WASM hello
                 </button>
-                <button class="btn" onclick="openBrowserPreview()" title="Inspect interpreter-generated C, MLIR, AST and output">
-                    Browser preview
+                <button class="btn" onclick="openBrowserPreview()" title="The C and MLIR flowc emits for this source, plus the AST and output">
+                    Compiler output
                 </button>
             </div>
         </div>

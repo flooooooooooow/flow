@@ -36,6 +36,7 @@ example, plus native-only tracks for gfx / shaders / `flow` blocks / `@rt_safe`.
 | [wasm.md](wasm.md) | Same source → WASM / crossings |
 | [evolution.md](evolution.md) | `flow` / `evolves` / hybrid / `field` |
 | [dynamics.md](dynamics.md) | Integrators, `dsys`, sense, GA / LQR |
+| [first-window.md](first-window.md) | From an empty folder to a window with a moving square |
 | [gfx-basics.md](gfx-basics.md) | Native windows, games, `flow record` |
 | [shaders.md](shaders.md) | FSL fill shaders (`./flow shader`) |
 | [game-ai.md](game-ai.md) | Q-learning, GA, policy gradients |
@@ -44,12 +45,12 @@ example, plus native-only tracks for gfx / shaders / `flow` blocks / `@rt_safe`.
 
 ## Learning paths
 
-1. **New to Flow:** flow-in-one-hour → beginner → control → functions → pipelines → structs → arrays → spans → projects  
-2. **Systems / C background:** pointers → **memory** → systems → algorithms → spans → rt-audio  
-3. **ML / DSP:** autodiff-basics → [ml-on-macbook](ml-on-macbook.md) → audio-basics → rt-audio  
-4. **Vision / control:** pipelines → **evolution** → dynamics → effects-basics → autodiff-basics  
-5. **Graphics:** gfx-basics → evolution (Lorenz) → shaders → domains (morphogenesis)  
-6. **Web / portable:** wasm → systems → concurrency (native next steps)
+1. **New to Flow:** [flow-in-one-hour](flow-in-one-hour.md) → [beginner](beginner.md) → [control](control.md) → [functions](functions.md) → [pipelines](pipelines.md) → [structs](structs.md) → [arrays](arrays.md) → [spans](spans.md) → [projects](projects.md)  
+2. **Systems / C background:** [pointers](pointers.md) → [memory](memory.md) → [systems](systems.md) → [algorithms](algorithms.md) → [spans](spans.md) → [rt-audio](rt-audio.md)  
+3. **ML / DSP:** [autodiff-basics](autodiff-basics.md) → [ml-on-macbook](ml-on-macbook.md) → [audio-basics](audio-basics.md) → [rt-audio](rt-audio.md)  
+4. **Vision / control:** [pipelines](pipelines.md) → [evolution](evolution.md) → [dynamics](dynamics.md) → [effects-basics](effects-basics.md) → [autodiff-basics](autodiff-basics.md)  
+5. **Graphics:** [first-window](first-window.md) → [gfx-basics](gfx-basics.md) → [evolution](evolution.md) (Lorenz) → [shaders](shaders.md) → [domains](domains.md) (morphogenesis)  
+6. **Web / portable:** [wasm](wasm.md) → [systems](systems.md) → [concurrency](concurrency.md) (native next steps)
 
 ## Manual memory (native)
 

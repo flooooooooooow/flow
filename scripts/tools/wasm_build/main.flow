@@ -1984,6 +1984,53 @@ function glob_sorted(folder: string, pattern: string) -> ptr<StrList> {
 }
 
 # Targets as "category\tname\ttitle\trelpath" rows.
+# assets/gallery_skip.txt names programs the globs match that are not
+# demos: regression probes and library modules with nothing to watch.
+function gallery_skipped(stem: string) -> bool {
+    let lines: ptr<StrList> = md_splitlines(asset("gallery_skip.txt"))
+    let mut k: i32 = 0
+    while k < ft_list_len(lines) {
+        let line: string = ft_list_get(lines, k)
+        if ft_starts(line, "#") == false and ft_eq(field(line, 0), stem) {
+            return true
+        }
+        k = k + 1
+    }
+    return false
+}
+
+# The card text for `name`: the line in assets/gallery_summaries.tsv when
+# there is one, else the first prose line of the source's header comment.
+function gallery_summary(name: string, src: string) -> string {
+    let lines: ptr<StrList> = md_splitlines(asset("gallery_summaries.tsv"))
+    let mut k: i32 = 0
+    while k < ft_list_len(lines) {
+        let line: string = ft_list_get(lines, k)
+        if ft_starts(line, name + "\t") {
+            return ft_from(line, ft_len(name) + 1)
+        }
+        k = k + 1
+    }
+    # A header comment often reads "Name, dash, what it does". The card
+    # sets the two apart with a colon.
+    return ft_replace(one_line_summary(src), " " + mdash() + " ", ": ")
+}
+
+# The recorded GIF of an example, as the gallery page links it:
+# examples/games/tetris_gfx.flow has docs/demos/games/tetris.gif. Empty
+# when there is no recording.
+function gallery_thumb(relp: string) -> string {
+    let parts: ptr<StrList> = split_on(relp, 47)
+    if ft_list_len(parts) < 3 {
+        return ""
+    }
+    let rel: string = ft_list_get(parts, 1) + "/" + ft_replace(path_stem(relp), "_gfx", "") + ".gif"
+    if ft_exists(root() + "/docs/demos/" + rel) {
+        return "../demos/" + rel
+    }
+    return ""
+}
+
 function collect(cats: ptr<StrList>) -> ptr<StrList> {
     let targets: ptr<StrList> = ft_list_new()
     let mut ci: i32 = 0
@@ -2015,7 +2062,9 @@ function collect(cats: ptr<StrList>) -> ptr<StrList> {
         while pi < ft_list_len(paths) {
             let relp: string = ft_list_get(paths, pi)
             let stem: string = path_stem(relp)
-            ft_list_push(targets, cat + "\t" + stem + "\t" + pretty_title(stem) + "\t" + relp)
+            if gallery_skipped(stem) == false {
+                ft_list_push(targets, cat + "\t" + stem + "\t" + pretty_title(stem) + "\t" + relp)
+            }
             pi = pi + 1
         }
         ci = ci + 1
@@ -2048,6 +2097,8 @@ function gallery_one(argc: i32, argv: ptr<string>) -> i32 {
     let okp: ptr<i32> = malloc(4) as ptr<i32>
     let timeout: i32 = py_int(ft_list_get(jl, 2), okp)
     let row: string = ft_list_get(jl, 3)
+    let with_mlir: bool = ft_list_len(jl) > 4 and ft_eq(ft_list_get(jl, 4), "both")
+    let keep_c: bool = ft_list_len(jl) > 5 and ft_eq(ft_list_get(jl, 5), "keep")
     let cat: string = field(row, 0)
     let name: string = field(row, 1)
     let title: string = field(row, 2)
@@ -2056,8 +2107,12 @@ function gallery_one(argc: i32, argv: ptr<string>) -> i32 {
     let b: ptr<Build> = build_new()
     let note: string = apply_extras(b, name)
     let mut rec: string = "name\t" + name + "\ntitle\t" + title + "\ncategory\t" + cat + "\nsource\t" + relp + "\n"
-    let summary: string = one_line_summary(ft_read_file(root() + "/" + relp))
+    let summary: string = gallery_summary(name, ft_read_file(root() + "/" + relp))
     rec = rec + "summary\t" + ft_replace(summary, "\n", " ") + "\n"
+    let thumb: string = gallery_thumb(relp)
+    if ft_len(thumb) > 0 {
+        rec = rec + "thumb\t" + thumb + "\n"
+    }
     if b[0].threads {
         rec = rec + "threads\ttrue\n"
     }
@@ -2071,7 +2126,16 @@ function gallery_one(argc: i32, argv: ptr<string>) -> i32 {
     b[0].title = title
     b[0].opt = opt
     b[0].timeout = timeout
-    if build(b) == false {
+    # --keep-c: a C build already published in OUT stays as it is, byte for
+    # byte, and only the record is read back from its files.
+    let kept_page: string = out_dir + "/index.html"
+    let kept: bool = keep_c and ft_exists(kept_page) and ft_exists(out_dir + "/" + name + ".js") and ft_exists(out_dir + "/" + name + ".wasm")
+    if kept {
+        b[0].gfx = ft_contains(ft_read_file(kept_page), "gfx canvas backend")
+        b[0].wasm_bytes = file_size(out_dir + "/" + name + ".wasm")
+        b[0].js_bytes = file_size(out_dir + "/" + name + ".js")
+    }
+    if kept == false and build(b) == false {
         let _r: i32 = pr_run("rm -rf " + pr_quote(out_dir))
         rec = rec + "status\tfailed\nerror\t" + b[0].error + "\n"
         let _w: bool = ft_write_file(argv[2] + ".rec", rec)
@@ -2080,9 +2144,45 @@ function gallery_one(argc: i32, argv: ptr<string>) -> i32 {
     }
     let total: i32 = b[0].wasm_bytes + b[0].js_bytes
     rec = rec + "status\tok\ngfx\t" + json_bool(b[0].gfx) + "\nwasm_bytes\t" + ft_itoa(b[0].wasm_bytes) + "\njs_bytes\t" + ft_itoa(b[0].js_bytes) + "\ntotal_bytes\t" + ft_itoa(total) + "\npage\t" + name + "/index.html\n"
+    let mut mlir_note: string = ""
+    if with_mlir {
+        rec = rec + gallery_mlir(name, title, relp, out_dir, opt, timeout, keep_c)
+        mlir_note = "  mlir " + rec_get(md_splitlines(rec), "mlir")
+    }
     let _w2: bool = ft_write_file(argv[2] + ".rec", rec)
-    ft_outln("  ok    " + pad_right(name, 24) + " " + pad_left(kb(total), 8))
+    ft_outln("  ok    " + pad_right(name, 24) + " " + pad_left(kb(total), 8) + mlir_note)
     return 0
+}
+
+# The same program through the MLIR backend, into OUT_DIR/mlir. Returns the
+# record lines: mlir ok with its page and size, or mlir failed with the
+# reason. A failure here leaves the C build as it was.
+function gallery_mlir(name: string, title: string, relp: string, out_dir: string, opt: string, timeout: i32, keep: bool) -> string {
+    let m: ptr<Build> = build_new()
+    let _n: string = apply_extras(m, name)
+    if m[0].threads {
+        return "mlir\tfailed\nmlir_error\tthreads mode requires the C backend\n"
+    }
+    m[0].program = root() + "/" + relp
+    m[0].out_dir = out_dir + "/mlir"
+    m[0].name = name
+    m[0].title = title
+    m[0].opt = opt
+    m[0].timeout = timeout
+    m[0].backend = "mlir"
+    let base: string = out_dir + "/mlir/" + name
+    if keep and ft_exists(out_dir + "/mlir/index.html") and ft_exists(base + ".js") and ft_exists(base + ".wasm") {
+        return "mlir\tok\nmlir_page\t" + name + "/mlir/index.html\nmlir_bytes\t" + ft_itoa(file_size(base + ".js") + file_size(base + ".wasm")) + "\n"
+    }
+    if build(m) == false {
+        let _r: i32 = pr_run("rm -rf " + pr_quote(out_dir + "/mlir"))
+        return "mlir\tfailed\nmlir_error\t" + ft_replace(ft_replace(m[0].error, "\n", " "), "\t", " ") + "\n"
+    }
+    # The page sits one directory deeper than the C one.
+    let page: string = out_dir + "/mlir/index.html"
+    let _w: bool = ft_write_file(page, ft_replace(ft_read_file(page), "href=\"../index.html\"", "href=\"../../index.html\""))
+    let bytes: i32 = m[0].wasm_bytes + m[0].js_bytes
+    return "mlir\tok\nmlir_page\t" + name + "/mlir/index.html\nmlir_bytes\t" + ft_itoa(bytes) + "\n"
 }
 
 function rec_get(rec: ptr<StrList>, key: string) -> string {
@@ -2110,7 +2210,7 @@ function is_ok(rec: ptr<StrList>) -> bool {
 }
 
 function record_json(rec: ptr<StrList>) -> string {
-    let ints: string = "|wasm_bytes|js_bytes|total_bytes|"
+    let ints: string = "|wasm_bytes|js_bytes|total_bytes|mlir_bytes|"
     let mut js: string = "    {\n"
     let mut k: i32 = 0
     while k < ft_list_len(rec) {
@@ -2159,6 +2259,7 @@ function rec_sort_key(rec: ptr<StrList>) -> string {
 function render_gallery(recs: ptr<StrList>, out_path: string) -> void {
     let ids: ptr<StrList> = category_ids()
     let sections: ptr<StrList> = ft_list_new()
+    let chips: ptr<StrList> = ft_list_new()
     let mut ci: i32 = 0
     while ci < ft_list_len(ids) {
         let cat: string = ft_list_get(ids, ci)
@@ -2195,11 +2296,13 @@ function render_gallery(recs: ptr<StrList>, out_path: string) -> void {
                 ft_list_push(cards, card_html(rec2))
                 k = k + 1
             }
-            let mut sec: string = "    <h2>" + html_escape(category_title(cat)) + "\n"
+            let mut sec: string = "    <section class=\"cat\" id=\"cat-" + cat + "\">\n"
+            sec = sec + "    <h2>" + html_escape(category_title(cat)) + "\n"
             sec = sec + "      <span class=\"count\">" + ft_itoa(ok_count) + " of " + ft_itoa(rows) + " running</span></h2>\n"
             sec = sec + "    <p class=\"blurb\">" + html_escape(category_blurb(cat)) + "</p>\n"
-            sec = sec + "    <div class=\"grid\">\n" + join_with(cards, "\n") + "\n    </div>"
+            sec = sec + "    <div class=\"grid\">\n" + join_with(cards, "\n") + "\n    </div>\n    </section>"
             ft_list_push(sections, sec)
+            ft_list_push(chips, "      <button class=\"chip\" type=\"button\" data-cat=\"" + cat + "\" aria-pressed=\"false\">" + html_escape(category_title(cat)) + "<span>" + ft_itoa(ok_count) + "</span></button>")
         }
         ci = ci + 1
     }
@@ -2216,15 +2319,20 @@ function render_gallery(recs: ptr<StrList>, out_path: string) -> void {
     }
     let mut total_ok: i32 = 0
     let mut total_bytes: i32 = 0
+    let mut mlir_ok: i32 = 0
     let mut r: i32 = 0
     while r < ft_list_len(recs) {
         let rec3: ptr<StrList> = md_splitlines(ft_list_get(recs, r))
         if is_ok(rec3) {
             total_ok = total_ok + 1
             total_bytes = total_bytes + rec_int(rec3, "total_bytes")
+            if ft_eq(rec_get(rec3, "mlir"), "ok") {
+                mlir_ok = mlir_ok + 1
+            }
         }
         r = r + 1
     }
+    let all_chip: string = "      <button class=\"chip\" type=\"button\" data-cat=\"all\" aria-pressed=\"true\">All<span>" + ft_itoa(total_ok) + "</span></button>\n"
     let tkeys: ptr<StrList> = ft_list_new()
     let tvals: ptr<StrList> = ft_list_new()
     ft_list_push(tkeys, "css")
@@ -2233,6 +2341,10 @@ function render_gallery(recs: ptr<StrList>, out_path: string) -> void {
     ft_list_push(tvals, ft_itoa(total_ok))
     ft_list_push(tkeys, "sections")
     ft_list_push(tvals, join_with(sections, "\n"))
+    ft_list_push(tkeys, "chips")
+    ft_list_push(tvals, all_chip + join_with(chips, "\n"))
+    ft_list_push(tkeys, "mlir_ok")
+    ft_list_push(tvals, ft_itoa(mlir_ok))
     ft_list_push(tkeys, "status")
     ft_list_push(tvals, join_with(status, "\n"))
     ft_list_push(tkeys, "total_kb")
@@ -2246,6 +2358,7 @@ function card_html(rec: ptr<StrList>) -> string {
     let src: string = "https://github.com/flooooooooooow/flow/blob/main/" + rec_get(rec, "source")
     let title: string = html_escape(rec_get(rec, "title"))
     let summary: string = html_escape(rec_get(rec, "summary"))
+    let cat: string = html_escape(rec_get(rec, "category"))
     if is_ok(rec) {
         let mut kind: string = "console"
         if ft_eq(rec_get(rec, "gfx"), "true") {
@@ -2257,25 +2370,43 @@ function card_html(rec: ptr<StrList>) -> string {
         }
         let mut note: string = ""
         if rec_get(rec, "note") as ptr<u8> != null {
-            note = "<div class=\"degrade\">" + html_escape(rec_get(rec, "note")) + "</div>"
+            note = "          <div class=\"degrade\">" + html_escape(rec_get(rec, "note")) + "</div>\n"
         }
-        let mut c: string = "      <div class=\"card\">\n"
-        c = c + "        <h3>" + title + "</h3>\n"
-        c = c + "        <p>" + summary + "</p>\n"
-        c = c + "        " + note + "\n"
-        c = c + "        <div class=\"row\">\n"
-        c = c + "          <button data-run=\"" + html_escape(rec_get(rec, "page")) + "\" data-title=\"" + title + "\">Run</button>\n"
-        c = c + "          " + tags + "\n"
-        c = c + "          <span>" + kb(rec_int(rec, "total_bytes")) + "</span>\n"
-        c = c + "          <a href=\"" + html_escape(src) + "\">source</a>\n"
+        # MLIR: the second page when it built, else why it did not.
+        let size_c: string = kb(rec_int(rec, "total_bytes"))
+        let mut run_mlir: string = ""
+        let mut size_mlir: string = size_c
+        let mut why: string = ""
+        if ft_eq(rec_get(rec, "mlir"), "ok") {
+            run_mlir = " data-run-mlir=\"" + html_escape(rec_get(rec, "mlir_page")) + "\""
+            size_mlir = kb(rec_int(rec, "mlir_bytes"))
+        } elif rec_get(rec, "mlir_error") as ptr<u8> != null {
+            why = "          <div class=\"why why-mlir\" hidden>MLIR: " + html_escape(rec_get(rec, "mlir_error")) + "</div>\n"
+        }
+        let mut c: string = "      <div class=\"card\" data-cat=\"" + cat + "\">\n"
+        if rec_get(rec, "thumb") as ptr<u8> != null {
+            c = c + "        <button class=\"thumb\" type=\"button\" aria-label=\"Run " + title + "\"><img src=\"" + html_escape(rec_get(rec, "thumb")) + "\" alt=\"\" loading=\"lazy\"></button>\n"
+        }
+        c = c + "        <div class=\"card-body\">\n"
+        c = c + "          <h3>" + title + "</h3>\n"
+        c = c + "          <p>" + summary + "</p>\n"
+        c = c + note + why
+        c = c + "          <div class=\"row\">\n"
+        c = c + "            <button class=\"run\" data-run=\"" + html_escape(rec_get(rec, "page")) + "\"" + run_mlir + " data-title=\"" + title + "\">Run</button>\n"
+        c = c + "            " + tags + "\n"
+        c = c + "            <span data-size-c=\"" + size_c + "\" data-size-mlir=\"" + size_mlir + "\">" + size_c + "</span>\n"
+        c = c + "            <a href=\"" + html_escape(src) + "\">source</a>\n"
+        c = c + "          </div>\n"
         c = c + "        </div>\n"
         return c + "      </div>"
     }
-    let mut f: string = "      <div class=\"card failed\">\n"
-    f = f + "        <h3>" + title + "</h3>\n"
-    f = f + "        <p>" + summary + "</p>\n"
-    f = f + "        <div class=\"why\">does not build: " + html_escape(rec_get(rec, "error")) + "</div>\n"
-    f = f + "        <div class=\"row\"><a href=\"" + html_escape(src) + "\">source</a></div>\n"
+    let mut f: string = "      <div class=\"card failed\" data-cat=\"" + cat + "\">\n"
+    f = f + "        <div class=\"card-body\">\n"
+    f = f + "          <h3>" + title + "</h3>\n"
+    f = f + "          <p>" + summary + "</p>\n"
+    f = f + "          <div class=\"why\">does not build: " + html_escape(rec_get(rec, "error")) + "</div>\n"
+    f = f + "          <div class=\"row\"><a href=\"" + html_escape(src) + "\">source</a></div>\n"
+    f = f + "        </div>\n"
     return f + "      </div>"
 }
 
@@ -2297,7 +2428,11 @@ function gallery_main(argc: i32, argv: ptr<string>) -> i32 {
     ft_list_push(opts, "--list")
     ft_list_push(opts, "--jobs")
     ft_list_push(opts, "--timeout")
+    ft_list_push(opts, "--backends")
+    ft_list_push(opts, "--keep-c")
 
+    let mut backends: string = "both"
+    let mut keep_c: string = "build"
     let mut out_arg: string = root() + "/site/wasm"
     let cats_wanted: ptr<StrList> = ft_list_new()
     let mut only: ptr<StrList> = ft_list_new()
@@ -2344,6 +2479,14 @@ function gallery_main(argc: i32, argv: ptr<string>) -> i32 {
         }
         if ft_len(name) == 0 {
             ft_list_push(extras, arg)
+            i = i + 1
+            continue
+        }
+        if ft_eq(name, "--keep-c") {
+            if value as ptr<u8> != null {
+                return gallery_error("argument --keep-c: ignored explicit argument " + ft_repr(value))
+            }
+            keep_c = "keep"
             i = i + 1
             continue
         }
@@ -2399,6 +2542,11 @@ function gallery_main(argc: i32, argv: ptr<string>) -> i32 {
             }
         } elif ft_eq(name, "-O") {
             opt = value
+        } elif ft_eq(name, "--backends") {
+            if ft_eq(value, "c") == false and ft_eq(value, "both") == false {
+                return gallery_error("argument --backends: invalid choice: " + ft_repr(value) + " (choose from c, both)")
+            }
+            backends = value
         } elif ft_eq(name, "--timeout") {
             timeout = py_int(value, okp)
             if okp[0] == 0 {
@@ -2483,7 +2631,7 @@ function gallery_main(argc: i32, argv: ptr<string>) -> i32 {
             jn = "0" + jn
         }
         let job_path: string = work + "/job" + jn
-        let _jw: bool = ft_write_file(job_path, out_root + "\n" + opt + "\n" + ft_itoa(timeout) + "\n" + ft_list_get(targets, k) + "\n")
+        let _jw: bool = ft_write_file(job_path, out_root + "\n" + opt + "\n" + ft_itoa(timeout) + "\n" + ft_list_get(targets, k) + "\n" + backends + "\n" + keep_c + "\n")
         ft_list_push(job_list, job_path)
         k = k + 1
     }

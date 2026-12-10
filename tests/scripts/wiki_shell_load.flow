@@ -1,0 +1,97 @@
+# What the docs shell downloads before it can draw a page.
+#
+# The shell once waited for search-index.json (about 5 MB) and ran 600 KB of
+# scripts that most pages never use. These checks read site/index.html and
+# site/wiki.js, so they fail when a blocking script or an eager fetch comes
+# back.
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+function shell() -> string {
+    return read_text(t_root() + "/site/index.html")
+}
+
+function wiki_js() -> string {
+    return read_text(t_root() + "/site/wiki.js")
+}
+
+# How many times NEEDLE occurs in HAY.
+function count_of(hay: string, needle: string) -> i32 {
+    let mut n: i32 = 0
+    let mut at: i32 = s_find(hay, needle, 0)
+    while at >= 0 {
+        n = n + 1
+        at = s_find(hay, needle, at + s_len(needle))
+    }
+    return n
+}
+
+function check_every_external_script_is_deferred() -> i32 {
+    let html: string = shell()
+    let all: i32 = count_of(html, "<script src=")
+    let deferred: i32 = count_of(html, " defer></script>")
+    if all == 0 {
+        outln("site/index.html has no external scripts, so this check reads nothing")
+        return T_FAIL
+    }
+    if not a_eq_int(deferred, all, "external scripts with defer") {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function check_optional_libraries_are_not_in_the_shell() -> i32 {
+    let html: string = shell()
+    if not a_not_contains(html, "katex") {
+        return T_FAIL
+    }
+    if not a_not_contains(html, "flow-compile.js") {
+        return T_FAIL
+    }
+    if not a_not_contains(html, "tutorial-runner.js") {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function check_the_search_index_is_fetched_only_on_demand() -> i32 {
+    let js: string = wiki_js()
+    if not a_eq_int(count_of(js, "fetch('search-index.json'"), 1, "fetches of search-index.json") {
+        return T_FAIL
+    }
+    let init_at: i32 = s_find(js, "async function init() {", 0)
+    let init_end: i32 = s_find(js, "\n}\n", init_at)
+    if init_at < 0 or init_end < 0 {
+        outln("could not find init() in site/wiki.js")
+        return T_FAIL
+    }
+    if not a_not_contains(s_slice(js, init_at, init_end), "search-index.json'") {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function check_the_header_logo_is_the_small_file() -> i32 {
+    if not a_not_contains(shell(), "flow-logo-alone.png") {
+        return T_FAIL
+    }
+    if not a_file_contains(t_root() + "/site/index.html", "assets/flow-logo-96.png") {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("wiki_shell_load")
+    t_start()
+    t_end("every_external_script_is_deferred", check_every_external_script_is_deferred())
+    t_start()
+    t_end("optional_libraries_are_not_in_the_shell", check_optional_libraries_are_not_in_the_shell())
+    t_start()
+    t_end("the_search_index_is_fetched_only_on_demand", check_the_search_index_is_fetched_only_on_demand())
+    t_start()
+    t_end("the_header_logo_is_the_small_file", check_the_header_logo_is_the_small_file())
+    t_done()
+    return 0
+}
