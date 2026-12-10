@@ -6,16 +6,36 @@
 # pipes them into the server, splits the reply stream back into one JSON
 # body per line and compares it with:
 #
-#   <case>.expected      the native server's output (exact bytes)
+#   <case>.expected      the native server's output, in the golden layout below
 #   <case>.python        what the retired Python server (src/flow/lsp_server.py)
 #                        answered to the same session, recorded before it was
-#                        deleted
+#                        deleted: one JSON body per line
 #   <case>.accepted.diff `diff` of the two after the normalization below; every
 #                        hunk is explained in tests/tools/lsp/ACCEPTED.md
 #
 # A case passes when the native output equals <case>.expected and the diff
 # against the Python recording equals <case>.accepted.diff, so the native
 # server can only differ from the Python one in the ways that were reviewed.
+#
+# Golden layout. A reply whose result is a non-empty array takes one line
+# per element, in the order the server sent them:
+#
+#   {"jsonrpc": "2.0", "id": 9, "result": [
+#   9 item {"label": "sin", "kind": 3, ...}
+#   9 item {"label": "sinh", "kind": 3, ...}
+#   9 end ]}
+#
+# The head line is the reply up to the opening bracket. Each item line is
+# the request id and one element as the server wrote it. The end line holds
+# the rest of the reply. Joining the item texts with ", " between the head
+# and the rest gives the reply back byte for byte, so the golden asserts
+# the same bytes and the same element order as one reply per line did.
+# Every other message stays on one line. The Python recording is laid out
+# the same way before the diff, and each hunk header of the diff is written
+# as "@@": the line numbers `diff` prints there move whenever an earlier
+# line is added, and the request id on every item line already says which
+# reply the line belongs to. With this layout two changes that add
+# different completion items touch different lines of both goldens.
 #
 # Session syntax, one item per line:
 #   # comment                       ignored
@@ -186,6 +206,113 @@ function request_id(body: string) -> string {
         return id
     }
     return ""
+}
+
+# Index of the `,` or closing bracket that ends the JSON value starting at
+# `i` inside an array.
+function value_end(s: string, i: i32) -> i32 {
+    let n: i32 = s_len(s)
+    let mut k: i32 = i
+    let mut depth: i32 = 0
+    while k < n {
+        let c: i32 = s_byte(s, k)
+        if c == 34 {
+            k = skip_string(s, k)
+            continue
+        }
+        if c == 123 or c == 91 {
+            depth = depth + 1
+        } elif c == 125 or c == 93 {
+            if depth == 0 {
+                return k
+            }
+            depth = depth - 1
+        } elif c == 44 and depth == 0 {
+            return k
+        }
+        k = k + 1
+    }
+    return n
+}
+
+# ---------------------------------------------------------------------------
+# Golden layout
+# ---------------------------------------------------------------------------
+
+const REPLY_HEAD: string = "{\"jsonrpc\": \"2.0\", \"id\": "
+const RESULT_OPEN: string = ", \"result\": ["
+
+# Append one transcript line to `lines` in the golden layout: a reply whose
+# result is a non-empty array becomes a head line, one "<id> item" line per
+# element and an "<id> end" line. Any other line is appended as it is.
+function push_golden_lines(lines: ptr<ProcStrs>, line: string) {
+    let n: i32 = s_len(line)
+    let id_at: i32 = s_len(REPLY_HEAD)
+    let mut open: i32 = 0 - 1
+    let mut id: string = ""
+    if s_starts(line, REPLY_HEAD) {
+        let at: i32 = s_find(line, RESULT_OPEN, id_at)
+        if at > id_at {
+            id = s_slice(line, id_at, at)
+            open = at + s_len(RESULT_OPEN)
+        }
+    }
+    if open < 0 or open >= n or not s_is_digits(id) or s_byte(line, open) == 93 {
+        sl_push(lines, line)
+        return
+    }
+    sl_push(lines, s_slice(line, 0, open))
+    let mut i: i32 = open
+    while i < n and s_byte(line, i) != 93 {
+        let e: i32 = value_end(line, i)
+        sl_push(lines, id + " item " + s_slice(line, i, e))
+        i = e
+        if i < n and s_byte(line, i) == 44 {
+            i = i + 1
+        }
+        while i < n and s_byte(line, i) == 32 {
+            i = i + 1
+        }
+    }
+    sl_push(lines, id + " end " + s_from(line, i))
+}
+
+# `lines` joined into a file's text, each line ending in a newline.
+function lines_text(lines: ptr<ProcStrs>) -> string {
+    if sl_len(lines) == 0 {
+        return ""
+    }
+    return sl_join(lines, "\n") + "\n"
+}
+
+# A transcript (one JSON body per line) in the golden layout.
+function golden_layout(transcript: string) -> string {
+    let src: ptr<ProcStrs> = s_lines(transcript)
+    let lines: ptr<ProcStrs> = sl_new()
+    let mut i: i32 = 0
+    while i < sl_len(src) {
+        push_golden_lines(lines, sl_get(src, i))
+        i = i + 1
+    }
+    return lines_text(lines)
+}
+
+# `diff` output with each hunk header ("14c14", "3a4,9") written as "@@".
+# A header is the only line of the output that starts with a digit.
+function without_line_numbers(diff_out: string) -> string {
+    let src: ptr<ProcStrs> = s_lines(diff_out)
+    let lines: ptr<ProcStrs> = sl_new()
+    let mut i: i32 = 0
+    while i < sl_len(src) {
+        let line: string = sl_get(src, i)
+        i = i + 1
+        if s_len(line) > 0 and s_byte(line, 0) >= 48 and s_byte(line, 0) <= 57 {
+            sl_push(lines, "@@")
+        } else {
+            sl_push(lines, line)
+        }
+    }
+    return lines_text(lines)
 }
 
 # ---------------------------------------------------------------------------
@@ -460,17 +587,19 @@ function main() -> i32 {
             outln("recorded " + name + "." + suffix)
             continue
         }
+        let golden: string = work + "/" + name + ".golden"
+        let _g: bool = write_text(golden, golden_layout(read_text(out_path)))
         # Python wrote U+2014 in its hover prose; the Flow catalogs use a plain
         # hyphen. Normalize that one spelling before diffing (ACCEPTED.md).
         let accepted: string = work + "/" + name + ".accepted"
         let has_py: bool = is_file(base + ".python")
         if has_py {
             let py: string = s_replace(s_replace(read_text(base + ".python"), " \\u2014 ", " - "), "\\u2014", "-")
-            let _p: bool = write_text(work + "/" + name + ".py", py)
-            let _a: bool = write_text(accepted, diff_text(work + "/" + name + ".py", out_path))
+            let _p: bool = write_text(work + "/" + name + ".py", golden_layout(py))
+            let _a: bool = write_text(accepted, without_line_numbers(diff_text(work + "/" + name + ".py", golden)))
         }
         if s_eq(mode, "update") {
-            let _u1: bool = copy_file(out_path, base + ".expected")
+            let _u1: bool = copy_file(golden, base + ".expected")
             if has_py {
                 let _u2: bool = copy_file(accepted, base + ".accepted.diff")
             }
@@ -479,9 +608,9 @@ function main() -> i32 {
             continue
         }
         let mut ok: bool = true
-        if not same_bytes(base + ".expected", out_path) {
+        if not same_bytes(base + ".expected", golden) {
             outln("FAIL " + name + ": output differs from " + name + ".expected")
-            out(first_lines(diff_text(base + ".expected", out_path), 40))
+            out(first_lines(diff_text(base + ".expected", golden), 40))
             out(first_lines(read_text(out_path + ".err"), 20))
             ok = false
         }

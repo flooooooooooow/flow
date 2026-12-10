@@ -137,6 +137,9 @@ jobs:
           filters: |
             src:
               - 'compiler/src/**'
+            snapshot:
+              - 'compiler/bootstrap/flowc_stage_a.c'
+              - 'compiler/bootstrap/flowc_stage_a.srchash'
             compiler:
               - 'compiler/**'
               - 'tests/cgen/**'
@@ -176,7 +179,7 @@ jobs:
               - 'third_party/integrations/pygments-flow/**'
               - '.github/**'
             # Everything the goldens and MLIR job reads: the compiler, the
-            # MLIR corpus (compiler/fixtures/mlir/corpus.txt names programs
+            # MLIR corpus (compiler/fixtures/mlir/corpus.d names programs
             # under examples, tests, lib, compiler and benchmarks), the
             # runtime, the GPU tools and the wasm crossing assets.
             # `./flow tool ci_gating` (in the Doc links job) fails when a
@@ -198,21 +201,19 @@ jobs:
             flowfiles:
               - '**.flow'
 
-      # After a compiler-source merge, the integration workflow submits the
-      # regenerated snapshot as a separate pull request. Hold a later
-      # compiler-source merge until that snapshot has landed.
-      - name: Require a current bootstrap snapshot on the merge-queue base
-        if: github.event_name == 'merge_group' && steps.filter.outputs.src == 'true'
-        env:
-          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+      # The Stage-A snapshot is written by bootstrap-regeneration.yml after a
+      # compiler-source merge, and by nobody else. A pull request opened with
+      # the workflow token starts no pull_request run, so this step never sees
+      # the workflow's own snapshot. The label is for a snapshot made by hand
+      # while the workflow is broken.
+      - name: Keep the Stage-A snapshot out of pull requests
+        if: >-
+          github.event_name == 'pull_request' &&
+          steps.filter.outputs.snapshot == 'true' &&
+          !contains(github.event.pull_request.labels.*.name, 'changes-snapshot')
         run: |
-          set -euo pipefail
-          base="$RUNNER_TEMP/flow-bootstrap-base"
-          mkdir -p "$base"
-          git fetch --no-tags --depth=1 origin "$BASE_SHA"
-          git archive "$BASE_SHA" | tar -x -C "$base"
-          chmod +x "$base/compiler/scripts/bootstrap_from_c.sh"
-          (cd "$base" && ./compiler/scripts/bootstrap_from_c.sh --verify)
+          echo "::error::This pull request changes the Stage-A snapshot (compiler/bootstrap/flowc_stage_a.c or its .srchash stamp). Take both files from main and push again. See docs/project/bootstrap-regeneration.md."
+          exit 1
 
       - id: bin
         uses: ./.github/actions/flow-bin-cache
@@ -570,10 +571,6 @@ jobs:
           env -u FLOWC_IN -u FLOWC_OUT "$(./flow tool compiler/scripts/flowc_host.flow)"
           ./compiler/scripts/bootstrap_from_c.sh --regen
           shasum -a 256 compiler/bootstrap/flowc_stage_a.c > "$RUNNER_TEMP/bootstrap-sha-${{ matrix.os }}.txt"
-
-      - name: Verify snapshot-only merge groups contain the generated C
-        if: github.event_name == 'merge_group' && needs.changes.outputs.src != 'true'
-        run: git diff --exit-code -- compiler/bootstrap/flowc_stage_a.c
 
       - uses: actions/upload-artifact@v4
         with:
@@ -981,6 +978,10 @@ jobs:
         run: ./flow test-runtime
 
       - name: Language tests (tests/lang)
+        env:
+          # test-lang runs four tests at a time on the four-CPU runner and
+          # prints them in input order.
+          FLOW_GATE_JOBS: '4'
         run: ./flow test-lang
 
   runtime-tests:

@@ -166,12 +166,13 @@ offline seed is `compiler/bootstrap/flowc_seed.c`; its revision and checksum
 are recorded beside it. Compiler-source pull requests do not commit regenerated
 bootstrap artifacts. CI self-tests the edited sources, regenerates the
 snapshot from the seed, and tests that output. After a source merge, the
-integration workflow opens a pull request for the generated C and executable.
-The workflow starts CI on the snapshot branch and, when that run is green,
-queues the snapshot pull request ahead of compiler-source work. The main merge queue
-merges one pull request per group so the generated snapshot lands alone.
-Merge-group CI checks that the base snapshot is current before another
-compiler-source merge. See
+integration workflow opens a pull request for the generated C and its source
+stamp, `compiler/bootstrap/flowc_stage_a.srchash`. The workflow starts CI on
+the snapshot branch and, when that run is green, queues the pull request. It
+is the only author of those two files: CI fails any other pull request that
+changes them. The snapshot on `main` may lag `compiler/src` by a few merges.
+The `flow` command compares the stamp with the sources and builds the current
+compiler when they differ, so nothing waits on the snapshot. See
 `docs/project/bootstrap-regeneration.md`.
 
 ### Regeneration steps
@@ -191,7 +192,7 @@ env -u FLOWC_IN -u FLOWC_OUT "$(./flow tool compiler/scripts/flowc_host.flow)"
 # Look for "flowc: PASS" at the end.
 
 # 2. Regenerate from the pinned seed until two generations reach a fixed
-#    point, then rewrite the snapshot and rebuild its executable.
+#    point, then rewrite the snapshot and its stamp. Do not commit them.
 ./compiler/scripts/bootstrap_from_c.sh --regen
 
 # 3. Run the full verification
@@ -212,7 +213,6 @@ FLOWC_BUNDLE=1 FLOWC_DIR=compiler/src FLOWC_IN=compiler/src/main.flow \
 cmp -s compiler/build/gen1.c compiler/build/gen2.c \
   && echo "FIXED POINT OK" || echo "not yet: build gen2 and emit gen3"
 cp compiler/build/gen2.c compiler/bootstrap/flowc_stage_a.c
-cc -O2 -o compiler/bootstrap/flowc_stage_a compiler/bootstrap/flowc_stage_a.c -lm
 ```
 
 gen1.c and gen2.c differ only when your edit changes the C that flowc writes
@@ -347,11 +347,12 @@ they happen.
 
 | File | Why it conflicts | What to do |
 |---|---|---|
-| `compiler/bootstrap/flowc_stage_a.c`, `compiler/bootstrap/flowc_stage_a` | Generated from all of `compiler/src/` as one translation unit, plus the binary built from it | Never hand-merge or include them in a compiler-source pull request. The integration workflow opens a snapshot pull request after a source merge. |
+| `compiler/bootstrap/flowc_stage_a.c`, `compiler/bootstrap/flowc_stage_a.srchash` | Generated from all of `compiler/src/` as one translation unit, plus the hash of those sources | Never hand-merge or include them in a compiler-source pull request. The integration workflow opens a snapshot pull request after a source merge. |
 | `docs/demos/overview.md` | Generated from `docs/demos/catalog.json` by `./flow tool demo_overview` | Edit the catalog, never the page. After merging `main`, run `./flow tool demo_overview` and commit its output. A stale page is the most common CI failure (`demo_overview_is_derived_from_catalog` in `tests/scripts/demo_gallery_docs.flow`, run by `./flow test-scripts`). |
 | `docs/nav.json` | Its demo sections are generated from the catalog; the rest is edited by hand in many pull requests | After a catalog change run `./flow tool demo_nav`. Add hand entries in place, without re-sorting. Check with `./flow tool wiki_nav`. |
 | `docs/library/stdlib-api.md` | Generated from `lib/stdlib` | Regenerate with `./flow tool gen_stdlib_docs`; CI runs `--check`. |
-| `compiler/fixtures/mlir/corpus.txt`, the fixture goldens beside it (`*.mlir`, `*.gpu.mlir`, `*.w32.mlir`, `*.out`) and other golden files | One shared manifest of digests; most MLIR changes move some of its lines | Change only the entries for programs your change affects. See "Goldens" below. |
+| `tests/tools/lsp/completion.expected`, `tests/tools/lsp/completion.accepted.diff` | Generated from the language server's replies; every `lib/stdlib` export adds a completion item | One item per line, so different items merge cleanly. Regenerate with `./flow tool tests/tools/lsp/run.flow --update`. On a conflict take `main`'s copy and run `--update` again. |
+| The fixture goldens in `compiler/fixtures/mlir/` (`*.mlir`, `*.gpu.mlir`, `*.w32.mlir`, `*.out`), the digest files under `compiler/fixtures/mlir/corpus.d/` and other golden files | Most MLIR changes move some goldens. Each corpus program has its own digest file, so two pull requests conflict only when both move the same program | Change only the goldens for programs your change affects. On a conflict in a digest file, take `main`'s copy and record that program again with `--record-case`. See "Goldens" below. |
 | `compiler/src/mlirgen.flow`, `compiler/src/mlir_bundle.flow`, `compiler/src/resolve.flow` | Central compiler files that most MLIR and front-end fixes edit | Keep the edit inside the function you are fixing. Do not move, reorder or reformat the code around it. Land it quickly. |
 
 ### Generated files: regenerate, never hand-merge
@@ -359,15 +360,15 @@ they happen.
 1. Do not commit regenerated bootstrap artifacts in a compiler-source pull
    request. The integration workflow opens a separate snapshot pull request
    after the source merge.
-2. The merge queue checks that its base snapshot matches the base compiler
-   sources before it merges another compiler-source change.
+2. CI fails a pull request that changes the snapshot or its stamp. If your
+   branch carries either file, restore `main`'s copy as shown below.
 3. On a conflict in a generated file, take `main`'s version and regenerate.
    Never edit conflict markers in generated output. While the merge is in
    progress:
 
    ```bash
-   # bootstrap snapshot C and binary
-   git checkout origin/main -- compiler/bootstrap/flowc_stage_a.c compiler/bootstrap/flowc_stage_a
+   # bootstrap snapshot C and its stamp
+   git checkout origin/main -- compiler/bootstrap/flowc_stage_a.c compiler/bootstrap/flowc_stage_a.srchash
    # Keep generated artifacts out of compiler-source pull requests.
 
    # demo overview and nav
@@ -384,33 +385,47 @@ they happen.
 
 ### Goldens
 
-`compiler/scripts/parity_mlir.flow` has one recording mode, `--record`. It
-rewrites every fixture golden and the whole of `corpus.txt`, and it ignores
-any further arguments: `--record --only <pattern>` is not a filter and still
-records everything. A full record takes longer than most agent sandboxes
-allow (CI gives the whole gate 20 minutes).
+The MLIR corpus digests are one file per program:
+`compiler/fixtures/mlir/corpus.d/<program path>.sha256` holds the SHA-256 of
+that program's normalized MLIR. There is no shared manifest. A tracked
+program with no digest file is outside the corpus.
+`./flow tool compiler/scripts/parity_mlir.flow --list` prints every digest
+with its program.
+
+`compiler/scripts/parity_mlir.flow` has two recording modes.
+`--record-case <path.flow>` writes the digest file of one program and
+touches nothing else. `--record` rewrites every fixture golden and every
+digest file, removes the digest file of a program that is gone or that
+flowc refuses, and ignores any further arguments: `--record --only <pattern>`
+is not a filter and still records everything. A full record takes longer
+than most agent sandboxes allow (CI gives the whole gate 20 minutes).
 
 1. Run the gate: `./flow tool compiler/scripts/parity_mlir.flow`. Each
    affected corpus program fails with `FAIL corpus <path>: MLIR changed since
-   the golden was recorded`.
+   the golden was recorded`. `--corpus-only` runs the digest check without
+   the fixtures.
 2. Check that the list is what your change should affect. Many unrelated
    failures mean the change is wider than intended, or the branch is behind
    `main`. Merge `main` first.
-3. Record on a machine with the time to do it, then keep only the entries
-   your change explains and drop the rest:
+3. Record each program your change explains, then run the gate again:
 
    ```bash
-   ./flow tool compiler/scripts/parity_mlir.flow --record
-   git add -p compiler/fixtures/mlir     # stage only the affected entries
-   git checkout -- compiler/fixtures/mlir   # drop every other rewrite
+   ./flow tool compiler/scripts/parity_mlir.flow --record-case benchmarks/aosoa.flow
    ./flow tool compiler/scripts/parity_mlir.flow
    ```
 
+   Use `--record` only when the fixture goldens (`*.mlir`, `*.out`) move as
+   well, on a machine with the time to do it. Stage the files your change
+   explains and restore the rest.
+
 4. Name the fix behind each changed golden in the pull request body.
 
-After merging `main`, re-run the gate rather than trusting either side's
-`corpus.txt`: a conflict there usually means both sides moved the same
-program's digest.
+After merging `main`, re-run the gate. A conflict in a digest file means
+both sides moved the same program: take `main`'s copy, then run
+`--record-case` on that program. A branch that still carries the retired
+`compiler/fixtures/mlir/corpus.txt` conflicts with its deletion: delete the
+file (`git rm`), then run `--record-case` on each program the branch
+changed.
 
 ### Keep your branch current
 

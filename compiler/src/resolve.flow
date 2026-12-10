@@ -18,7 +18,7 @@ import .token { TOK_MINUS }
 import .parser {
     flowc_parser_new, flowc_parser_free, flowc_parse_program, flowc_parser_print_error, Parser
 }
-import .fileio { flowc_read_file, flowc_write_file, flowc_io_exists, flowc_io_mkdir, flowc_io_fopen, flowc_io_fread, flowc_io_fwrite, flowc_io_fclose }
+import .fileio { flowc_read_file, flowc_write_file, flowc_src_cap, flowc_ast_cap, flowc_io_exists, flowc_io_mkdir, flowc_io_fopen, flowc_io_fread, flowc_io_fwrite, flowc_io_fclose }
 import .denotation { flowc_den_hash_bytes, flowc_den_mix }
 import .version { FLOWC_VERSION_MAJOR, FLOWC_VERSION_MINOR, FLOWC_VERSION_PATCH }
 import .field_dsl { flowc_field_expand_in_place }
@@ -199,7 +199,10 @@ function flowc_resolve_unsafe_import_error(mpath: string, src: ptr<u8>, s: i32, 
 
 const FLOWC_RESOLVE_MAX_MODS: i32 = 128
 const FLOWC_RESOLVE_PATH_CAP: i32 = 256
-const FLOWC_RESOLVE_SRC_CAP: i32 = 1048576
+# The source buffers' size: 1 MiB, or more when the entry file needs it
+# (flowc_resolve_size_for, called by each bundle entry point).
+const FLOWC_RESOLVE_SRC_FLOOR: i32 = 1048576
+let mut flowc_resolve_src_cap: i32 = 1048576
 const FLOWC_RESOLVE_AST_CAP: i32 = 262144
 const FLOWC_RESOLVE_SIG_CAP: i32 = 1048576
 const FLOWC_RESOLVE_FNS_CAP: i32 = 262144
@@ -2291,7 +2294,7 @@ function flowc_resolve_gather(
         return 0 - 1
     }
 
-    let src: ptr<u8> = malloc(FLOWC_RESOLVE_SRC_CAP as i64)
+    let src: ptr<u8> = malloc(flowc_resolve_src_cap as i64)
     let imp_path: ptr<u8> = malloc(FLOWC_RESOLVE_PATH_CAP as i64)
     let mod_dir: ptr<u8> = malloc(FLOWC_RESOLVE_PATH_CAP as i64)
     if src == null or imp_path == null or mod_dir == null {
@@ -2313,11 +2316,11 @@ function flowc_resolve_gather(
         let mpath: string = slot as string
 
         let mut zi: i32 = 0
-        while zi < FLOWC_RESOLVE_SRC_CAP {
+        while zi < flowc_resolve_src_cap {
             src[zi] = 0
             zi = zi + 1
         }
-        let nsrc: i32 = flowc_resolve_read_source(mpath, src, FLOWC_RESOLVE_SRC_CAP - 1)
+        let nsrc: i32 = flowc_resolve_read_source(mpath, src, flowc_resolve_src_cap - 1)
         if nsrc <= 0 {
             puts("flowc gather: read failed")
             free(mod_dir)
@@ -2333,7 +2336,7 @@ function flowc_resolve_gather(
             mod_search = mod_dir as string
         }
 
-        let mut p: Parser = flowc_parser_new(src, nsrc, FLOWC_RESOLVE_AST_CAP)
+        let mut p: Parser = flowc_parser_new(src, nsrc, flowc_ast_cap(nsrc, FLOWC_RESOLVE_AST_CAP))
         let root: i32 = flowc_parse_cached(&p, src, nsrc)
         if root < 0 or p.err != 0 {
             flowc_parser_print_error(p, mpath)
@@ -2398,11 +2401,11 @@ function flowc_resolve_deps_ready(
     imp_path: ptr<u8>
 ) -> i32 {
     let mut zi: i32 = 0
-    while zi < FLOWC_RESOLVE_SRC_CAP {
+    while zi < flowc_resolve_src_cap {
         src[zi] = 0
         zi = zi + 1
     }
-    let nsrc: i32 = flowc_resolve_read_source(path, src, FLOWC_RESOLVE_SRC_CAP - 1)
+    let nsrc: i32 = flowc_resolve_read_source(path, src, flowc_resolve_src_cap - 1)
     if nsrc <= 0 {
         return 0
     }
@@ -2415,7 +2418,7 @@ function flowc_resolve_deps_ready(
         mod_search = &mod_dir_buf[0] as string
     }
 
-    let mut p: Parser = flowc_parser_new(src, nsrc, FLOWC_RESOLVE_AST_CAP)
+    let mut p: Parser = flowc_parser_new(src, nsrc, flowc_ast_cap(nsrc, FLOWC_RESOLVE_AST_CAP))
     let root: i32 = flowc_parse_cached(&p, src, nsrc)
     if root < 0 or p.err != 0 {
         flowc_parser_free(p)
@@ -2740,7 +2743,7 @@ function flowc_resolve_topo(
     project_root: string,
     out_store: ptr<u8>
 ) -> i32 {
-    let src: ptr<u8> = malloc(FLOWC_RESOLVE_SRC_CAP as i64)
+    let src: ptr<u8> = malloc(flowc_resolve_src_cap as i64)
     let imp_path: ptr<u8> = malloc(FLOWC_RESOLVE_PATH_CAP as i64)
     let placed: ptr<u8> = malloc(FLOWC_RESOLVE_MAX_MODS as i64)
     if src == null or imp_path == null or placed == null {
@@ -2915,17 +2918,17 @@ function flowc_resolve_emit_one(
     decl_cap: i32,
     decl_len: ptr<i32>
 ) -> i32 {
-    let src: ptr<u8> = malloc(FLOWC_RESOLVE_SRC_CAP as i64)
+    let src: ptr<u8> = malloc(flowc_resolve_src_cap as i64)
     if src == null {
         return 0 - 1
     }
     let mut zi: i32 = 0
-    while zi < FLOWC_RESOLVE_SRC_CAP {
+    while zi < flowc_resolve_src_cap {
         src[zi] = 0
         zi = zi + 1
     }
     let t_read: i64 = flowc_prof_span_begin()
-    let own: i32 = flowc_resolve_read_source(path, src, FLOWC_RESOLVE_SRC_CAP - 1)
+    let own: i32 = flowc_resolve_read_source(path, src, flowc_resolve_src_cap - 1)
     flowc_prof_span_end(FLOWC_PROF_SOURCE_READ, t_read)
     if own <= 0 {
         free(src)
@@ -2933,7 +2936,7 @@ function flowc_resolve_emit_one(
     }
     let mut nsrc: i32 = own
     # Earlier modules' generic templates, for this module's instantiations.
-    if tpl != null and tpl_len[0] > 0 and nsrc + tpl_len[0] < FLOWC_RESOLVE_SRC_CAP - 1 {
+    if tpl != null and tpl_len[0] > 0 and nsrc + tpl_len[0] < flowc_resolve_src_cap - 1 {
         let mut ti: i32 = 0
         while ti < tpl_len[0] {
             src[nsrc + ti] = tpl[ti]
@@ -2943,7 +2946,7 @@ function flowc_resolve_emit_one(
     }
     # Earlier modules' plain structs, so field chains through them type.
     let ext0: i32 = nsrc
-    if decl != null and decl_len[0] > 0 and nsrc + decl_len[0] < FLOWC_RESOLVE_SRC_CAP - 1 {
+    if decl != null and decl_len[0] > 0 and nsrc + decl_len[0] < flowc_resolve_src_cap - 1 {
         let mut di: i32 = 0
         while di < decl_len[0] {
             src[nsrc + di] = decl[di]
@@ -2954,7 +2957,7 @@ function flowc_resolve_emit_one(
     src[nsrc] = 0
 
     let t_parse: i64 = flowc_prof_span_begin()
-    let mut p: Parser = flowc_parser_new(src, nsrc, FLOWC_RESOLVE_AST_CAP)
+    let mut p: Parser = flowc_parser_new(src, nsrc, flowc_ast_cap(nsrc, FLOWC_RESOLVE_AST_CAP))
     flowc_prof_span_end(FLOWC_PROF_PARSE, t_parse)
     let root: i32 = flowc_parse_cached(&p, src, nsrc)
     if root < 0 or p.err != 0 {
@@ -3004,22 +3007,22 @@ function flowc_resolve_emit_one(
 # Append top-level function definitions of the module at `path`. Returns
 # the new length, or -1 on a read or parse failure.
 function flowc_resolve_list_fns(path: string, mi: i32, buf: ptr<u8>, cap: i32, len: i32) -> i32 {
-    let src: ptr<u8> = malloc(FLOWC_RESOLVE_SRC_CAP as i64)
+    let src: ptr<u8> = malloc(flowc_resolve_src_cap as i64)
     if src == null {
         return 0 - 1
     }
     let mut zi: i32 = 0
-    while zi < FLOWC_RESOLVE_SRC_CAP {
+    while zi < flowc_resolve_src_cap {
         src[zi] = 0
         zi = zi + 1
     }
-    let nsrc: i32 = flowc_read_file(path, src, FLOWC_RESOLVE_SRC_CAP - 1)
+    let nsrc: i32 = flowc_read_file(path, src, flowc_resolve_src_cap - 1)
     if nsrc <= 0 {
         free(src)
         return 0 - 1
     }
     src[nsrc] = 0
-    let mut p: Parser = flowc_parser_new(src, nsrc, FLOWC_RESOLVE_AST_CAP)
+    let mut p: Parser = flowc_parser_new(src, nsrc, flowc_ast_cap(nsrc, FLOWC_RESOLVE_AST_CAP))
     let root: i32 = flowc_parse_cached(&p, src, nsrc)
     if root < 0 or p.err != 0 {
         flowc_parser_free(p)
@@ -3239,18 +3242,18 @@ function flowc_bundle_semcheck(
     let ndeps: ptr<i32> = malloc((all_n * 4) as i64) as ptr<i32>
     let state: ptr<i32> = malloc((all_n * 4) as i64) as ptr<i32>
     let order: ptr<i32> = malloc((all_n * 4) as i64) as ptr<i32>
-    let tmp: ptr<u8> = malloc(FLOWC_RESOLVE_SRC_CAP as i64)
+    let tmp: ptr<u8> = malloc(flowc_resolve_src_cap as i64)
     let imp_path: ptr<u8> = malloc(FLOWC_RESOLVE_PATH_CAP as i64)
     let mod_dir: ptr<u8> = malloc(FLOWC_RESOLVE_PATH_CAP as i64)
     let mut i: i32 = 0
     while i < all_n {
         let mpath: string = (all_store + (i * FLOWC_RESOLVE_PATH_CAP)) as string
         let mut zi: i32 = 0
-        while zi < FLOWC_RESOLVE_SRC_CAP {
+        while zi < flowc_resolve_src_cap {
             tmp[zi] = 0
             zi = zi + 1
         }
-        let nsrc: i32 = flowc_resolve_read_source(mpath, tmp, FLOWC_RESOLVE_SRC_CAP - 1)
+        let nsrc: i32 = flowc_resolve_read_source(mpath, tmp, flowc_resolve_src_cap - 1)
         if nsrc < 0 {
             return 1
         }
@@ -3323,6 +3326,11 @@ function flowc_resolve_strict() -> bool {
     return true
 }
 
+# Size the source buffers for the program at entry_path.
+function flowc_resolve_size_for(entry_path: string) {
+    flowc_resolve_src_cap = flowc_src_cap(entry_path, FLOWC_RESOLVE_SRC_FLOOR)
+}
+
 export function flowc_bundle_typecheck(entry_path: string, search_dir: string) -> i32 {
     let fatal: array<i32, 1> = [0]
     return flowc_bundle_typecheck_fatal(entry_path, search_dir, &fatal[0] as ptr<i32>)
@@ -3332,6 +3340,7 @@ export function flowc_bundle_typecheck(entry_path: string, search_dir: string) -
 # errors under lenient checking (TcCtx.fatal, or a module that does not
 # read or parse) to fatal_out[0].
 export function flowc_bundle_typecheck_fatal(entry_path: string, search_dir: string, fatal_out: ptr<i32>) -> i32 {
+    flowc_resolve_size_for(entry_path)
     fatal_out[0] = 1
     let path_store: ptr<u8> = malloc((FLOWC_RESOLVE_MAX_MODS * FLOWC_RESOLVE_PATH_CAP) as i64)
     if path_store == null {
@@ -3388,7 +3397,7 @@ export function flowc_bundle_typecheck_fatal(entry_path: string, search_dir: str
         return 1
     }
 
-    let src: ptr<u8> = malloc(FLOWC_RESOLVE_SRC_CAP as i64)
+    let src: ptr<u8> = malloc(flowc_resolve_src_cap as i64)
     if src == null {
         flowc_tc_free(&ctx)
         free(order_store)
@@ -3405,12 +3414,12 @@ export function flowc_bundle_typecheck_fatal(entry_path: string, search_dir: str
         let mpath: string = slot as string
 
         zi = 0
-        while zi < FLOWC_RESOLVE_SRC_CAP {
+        while zi < flowc_resolve_src_cap {
             src[zi] = 0
             zi = zi + 1
         }
         let t_read: i64 = flowc_prof_span_begin()
-        let nsrc: i32 = flowc_resolve_read_source(mpath, src, FLOWC_RESOLVE_SRC_CAP - 1)
+        let nsrc: i32 = flowc_resolve_read_source(mpath, src, flowc_resolve_src_cap - 1)
         flowc_prof_span_end(FLOWC_PROF_SOURCE_READ, t_read)
         if nsrc <= 0 {
             puts("flowc bundle tc: read failed")
@@ -3423,7 +3432,7 @@ export function flowc_bundle_typecheck_fatal(entry_path: string, search_dir: str
         src[nsrc] = 0
 
         let t_parse: i64 = flowc_prof_span_begin()
-        let mut p: Parser = flowc_parser_new(src, nsrc, FLOWC_RESOLVE_AST_CAP)
+        let mut p: Parser = flowc_parser_new(src, nsrc, flowc_ast_cap(nsrc, FLOWC_RESOLVE_AST_CAP))
         let root: i32 = flowc_parse_cached(&p, src, nsrc)
         flowc_prof_span_end(FLOWC_PROF_PARSE, t_parse)
         if root < 0 or p.err != 0 {
@@ -3482,6 +3491,7 @@ export function flowc_bundle_typecheck_fatal(entry_path: string, search_dir: str
 # counts[1] = the errors that stop the compile. Returns 1 when the imports
 # do not resolve; the caller then checks the module alone.
 export function flowc_semcheck_imports(entry_path: string, counts: ptr<i32>) -> i32 {
+    flowc_resolve_size_for(entry_path)
     let psz: i32 = FLOWC_RESOLVE_MAX_MODS * FLOWC_RESOLVE_PATH_CAP
     let path_store: ptr<u8> = calloc(psz as i64, 1)
     let dir_buf: ptr<u8> = calloc(FLOWC_RESOLVE_PATH_CAP as i64, 1)
@@ -3518,6 +3528,7 @@ export function flowc_bundle_emit(
     out: ptr<u8>,
     out_cap: i32
 ) -> i32 {
+    flowc_resolve_size_for(entry_path)
     let path_store: ptr<u8> = malloc((FLOWC_RESOLVE_MAX_MODS * FLOWC_RESOLVE_PATH_CAP) as i64)
     if path_store == null {
         return 0 - 1

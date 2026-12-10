@@ -1,0 +1,133 @@
+# The shard rule of tests/scripts/run.flow. With --shards N, the shards
+# 0..N-1 together take every test file once. biology_corpus is the one
+# file on every shard: it splits its 81 examples by FLOW_SHARD and
+# FLOW_SHARDS, and its slices together take every example once.
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+# How many items of `l` equal `s`.
+function times(l: ptr<ProcStrs>, s: string) -> i32 {
+    let mut n: i32 = 0
+    let mut i: i32 = 0
+    while i < sl_len(l) {
+        if s_eq(sl_get(l, i), s) {
+            n = n + 1
+        }
+        i = i + 1
+    }
+    return n
+}
+
+# The names `run.flow --list` prints for one shard, or null when it fails.
+function listed(shards: i32, shard: i32) -> ptr<ProcStrs> {
+    let argv: ptr<ProcStrs> = sl_of3("./flow", "tool", "tests/scripts/run.flow")
+    sl_push(argv, "--list")
+    sl_push2(argv, "--shards", s_itoa(shards))
+    sl_push2(argv, "--shard", s_itoa(shard))
+    if t_run_argv(argv) != 0 {
+        outln("run.flow --list failed for shard " + s_itoa(shard) + " of " + s_itoa(shards))
+        t_cat(t_out())
+        t_cat(t_err())
+        return null
+    }
+    return s_lines(read_text(t_out()))
+}
+
+# Every file is on one shard, and biology_corpus is on all of them.
+function shards_take_each_file_once(shards: i32) -> bool {
+    let all: ptr<ProcStrs> = sl_new()
+    let mut shard: i32 = 0
+    while shard < shards {
+        let names: ptr<ProcStrs> = listed(shards, shard)
+        if names == null {
+            return false
+        }
+        if times(names, "biology_corpus") != 1 {
+            outln("shard " + s_itoa(shard) + " of " + s_itoa(shards) + " lists biology_corpus " + s_itoa(times(names, "biology_corpus")) + " times, expected 1")
+            return false
+        }
+        sl_extend(all, names)
+        shard = shard + 1
+    }
+    let files: ptr<ProcStrs> = glob_suffix("tests/scripts", ".flow")
+    let mut expected: i32 = 0
+    let mut ok: bool = true
+    let mut i: i32 = 0
+    while i < sl_len(files) {
+        let name: string = path_stem(sl_get(files, i), ".flow")
+        i = i + 1
+        if s_eq(name, "run") or s_eq(name, "harness") {
+            continue
+        }
+        let mut want: i32 = 1
+        if s_eq(name, "biology_corpus") {
+            want = shards
+        }
+        expected = expected + want
+        if times(all, name) != want {
+            outln(name + " is listed " + s_itoa(times(all, name)) + " times across " + s_itoa(shards) + " shards, expected " + s_itoa(want))
+            ok = false
+        }
+    }
+    if sl_len(all) != expected {
+        outln(s_itoa(shards) + " shards list " + s_itoa(sl_len(all)) + " names, expected " + s_itoa(expected))
+        ok = false
+    }
+    return ok
+}
+
+function check_each_file_runs_on_one_shard() -> i32 {
+    if not shards_take_each_file_once(1) {
+        return T_FAIL
+    }
+    if not shards_take_each_file_once(3) {
+        return T_FAIL
+    }
+    if not shards_take_each_file_once(4) {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+# The four slices of biology_corpus list 81 examples, each of them once.
+function check_biology_slices_cover_the_corpus() -> i32 {
+    let list: string = t_tmp() + "/examples.txt"
+    let mut shard: i32 = 0
+    while shard < 4 {
+        let c: ptr<ProcCmd> = t_cmd(sl_of3("./flow", "tool", "tests/scripts/biology_corpus.flow"))
+        cmd_env(c, "FLOW_SHARDS", "4")
+        cmd_env(c, "FLOW_SHARD", s_itoa(shard))
+        cmd_env(c, "FLOW_BIO_LIST", list)
+        if t_run(c) != 0 or not a_contains(read_text(t_out()), "PASS biology_corpus/headless_corpus") {
+            outln("biology_corpus could not list slice " + s_itoa(shard) + " of 4")
+            t_cat(t_out())
+            t_cat(t_err())
+            return T_FAIL
+        }
+        shard = shard + 1
+    }
+    let examples: ptr<ProcStrs> = s_lines(read_text(list))
+    if not a_eq_int(sl_len(examples), 81, "examples listed by the four slices") {
+        return T_FAIL
+    }
+    let mut i: i32 = 0
+    while i < sl_len(examples) {
+        if times(examples, sl_get(examples, i)) != 1 {
+            outln(sl_get(examples, i) + " is in more than one slice")
+            return T_FAIL
+        }
+        i = i + 1
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("script_shards")
+    t_start()
+    t_end("each_file_runs_on_one_shard", check_each_file_runs_on_one_shard())
+    t_start()
+    t_end("biology_slices_cover_the_corpus", check_biology_slices_cover_the_corpus())
+    t_done()
+    return 0
+}

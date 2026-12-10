@@ -20,6 +20,11 @@ examples/verify/** linguist-documentation
 # No merge=ours or merge=union here: either would silently keep a stale or
 # duplicated generated file.
 compiler/bootstrap/flowc_stage_a.c linguist-generated
-compiler/bootstrap/flowc_stage_a linguist-generated
 docs/demos/overview.md linguist-generated
 docs/library/stdlib-api.md linguist-generated
+# One digest per MLIR corpus program, written by parity_mlir.flow --record
+# and --record-case. Two branches conflict here only when both moved the
+# same program; then take main's file and run --record-case on that program.
+compiler/fixtures/mlir/corpus.d/** linguist-generated
+tests/tools/lsp/*.expected linguist-generated
+tests/tools/lsp/*.accepted.diff linguist-generated

@@ -6,10 +6,12 @@
 #         the same names.
 #
 # ensure: compiler/build/flowc_bootstrap, built with cc from the checked-in
-#   bootstrap C, unless compiler/src has local edits the checked-in C cannot
-#   reflect; for those, the host below. "Local edits" means uncommitted
-#   changes under compiler/src in a git work tree. Outside one (a release
-#   tarball) a source newer than the bootstrap C counts. The Stage-A
+#   bootstrap C, unless compiler/src differs from the tree that C was
+#   generated from; then the host below. compiler/bootstrap/
+#   flowc_stage_a.srchash records that tree's hash (flowc_src_hash), which
+#   bootstrap_from_c.sh --regen writes beside the C. A checkout without
+#   the stamp falls back to uncommitted changes under compiler/src in a
+#   git work tree, and outside one to file times. The Stage-A
 #   driver.flow binaries that roundtrip leaves in compiler/build are test
 #   artifacts with a smaller feature set and are never picked.
 #
@@ -48,6 +50,7 @@ extern {
 
 const BOOT_C: string = "compiler/bootstrap/flowc_stage_a.c"
 const BOOT_BIN: string = "compiler/build/flowc_bootstrap"
+const BOOT_STAMP: string = "compiler/bootstrap/flowc_stage_a.srchash"
 
 # ---------------------------------------------------------------------------
 # Small helpers
@@ -136,6 +139,44 @@ export function cksum_key(files: ptr<ProcStrs>) -> string {
     return i64_text(crc) + "-" + i64_text(total)
 }
 
+# "CRC LEN", the two numbers cksum prints for the `len` bytes at `d`.
+function cksum_mem(t: ptr<i64>, d: ptr<u8>, len: i64) -> string {
+    let mut crc: i64 = 0
+    let mut i: i64 = 0
+    while i < len {
+        crc = crc_byte(t, crc, d[i] as i64)
+        i = i + 1
+    }
+    let mut n: i64 = len
+    while n > 0 {
+        crc = crc_byte(t, crc, n & 255)
+        n = n >> 8
+    }
+    return i64_text((crc ^ CRC_MASK) & CRC_MASK) + " " + i64_text(len)
+}
+
+# The hash of the compiler/src tree, as the stamp records it:
+#   (cd compiler/src && LC_ALL=C && cksum *.flow) | cksum
+# One "CRC LEN NAME" line for each compiler/src/*.flow in byte order of
+# the names, then the "CRC LEN" of those lines. It reads file content
+# only, so it is the same in a clone, a tarball and a copied tree. ""
+# when a file is unreadable.
+export function flowc_src_hash(root: string) -> string {
+    let t: ptr<i64> = crc_table()
+    let files: ptr<ProcStrs> = glob_suffix(root + "/compiler/src", ".flow")
+    let mut lines: string = ""
+    let mut f: i32 = 0
+    while f < sl_len(files) {
+        let d: Bytes = read_bytes(sl_get(files, f))
+        if d.len < 0 {
+            return ""
+        }
+        lines = lines + cksum_mem(t, d.data, d.len) + " " + path_basename(sl_get(files, f)) + "\n"
+        f = f + 1
+    }
+    return cksum_mem(t, lines as ptr<u8>, s_len(lines) as i64)
+}
+
 function i64_text(v: i64) -> string {
     if v == 0 {
         return "0"
@@ -156,8 +197,14 @@ function i64_text(v: i64) -> string {
 # ---------------------------------------------------------------------------
 
 # True when compiler/src differs from what the checked-in bootstrap C was
-# generated from.
-function sources_edited(root: string) -> bool {
+# generated from: its hash is not the one in the stamp. That covers local
+# edits and a snapshot on main that lags compiler/src.
+export function flowc_snapshot_lags(root: string) -> bool {
+    let stamp: string = s_chomp_all(read_text(root + "/" + BOOT_STAMP))
+    if s_len(stamp) > 0 {
+        return not s_eq(stamp, flowc_src_hash(root))
+    }
+    # No stamp (a checkout from before it existed): uncommitted changes.
     if have("git") {
         let probe: ptr<ProcCmd> = cmd(sl_of2("git", "rev-parse"))
         proc_arg(probe, "--is-inside-work-tree")
@@ -230,8 +277,12 @@ export function flowc_ensure(root: string, cc_only: bool) -> string {
         errln("ensure_flowc: no flowc driver available (need cc and " + BOOT_C + ")")
         return ""
     }
-    if not cc_only and sources_edited(root) {
-        errln("ensure_flowc: compiler/src has local edits; building flowc from them")
+    if not cc_only and flowc_snapshot_lags(root) {
+        # Quiet by default: callers compare a compiled program's stderr with a
+        # golden, and this line would land in it.
+        if s_len(env("FLOW_VERBOSE")) > 0 {
+            errln("ensure_flowc: compiler/src differs from the Stage-A snapshot; building flowc from it")
+        }
         return flowc_host(root)
     }
     if build_bootstrap(root) {

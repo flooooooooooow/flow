@@ -200,11 +200,20 @@ export function deps_newer(src: string, lib: string, bin: string) -> bool {
     return false
 }
 
-# The Stage-A flowc built from the checked-in bootstrap C, or "".
+# The Stage-A flowc built from the checked-in bootstrap C, or "". When
+# that C lags compiler/src, the host flowc built from the current sources;
+# when those do not build, flowc_host has said why and the bootstrap C is
+# used, so the tools that repair the tree still run.
 function tool_flowc() -> string {
     let fb: string = env("FLOW_TOOL_FLOWC")
     if s_len(fb) > 0 and is_exec(fb) {
         return fb
+    }
+    if flowc_snapshot_lags(root()) {
+        let host: string = flowc_host(root())
+        if s_len(host) > 0 {
+            return host
+        }
     }
     let dir: string = cache_dir("flow-tools")
     if s_len(dir) == 0 {
