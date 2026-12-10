@@ -1,5 +1,5 @@
 {
   "generated_by": "./flow tool flowc_wasm",
   "bootstrap": "compiler/bootstrap/flowc_stage_a.c",
-  "bootstrap_blob": "0bfb875e9292e6ef7e0d6190d16542615a3eade1"
+  "bootstrap_blob": "afa59e9067fc892dd080e7ba5525f0faf7bf06ae"
 }
