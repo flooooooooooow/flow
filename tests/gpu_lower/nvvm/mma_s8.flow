@@ -1,0 +1,145 @@
+# mma_s8: gpu_mma_m8n8k16_s8, the INT8 tensor-core multiply of one warp,
+# D = A B + C with A 8 x 16 and B 16 x 8 in signed bytes and i32 sums that
+# wrap. Four warps each multiply their own random A, B and C; C sits near
+# +-2^31 so some sums wrap. The bytes come from a full-period 31-bit LCG:
+# a short-period one made every row of A the same and hid a wrong B layout.
+#
+# main() builds the matrices, computes D directly, cuts A, B and C into each
+# lane's fragments in PTX's m8n8k16 layout (a lane holds A's row lane / 4,
+# bytes 4 (lane % 4) .. +3; B's column lane / 4, the same bytes of k; C and
+# D's row lane / 4, columns 2 (lane % 4) and +1), runs the kernel through
+# std.gpu_cpu, and requires every lane's two D elements. It then writes the
+# launch for `flow gpu-lower --target ptx`; a CUDA run must reproduce out_3.
+# The builtin lowers only through NVVM, so this case is not in cases.txt.
+
+import std.gpu_cpu
+
+extern {
+    function calloc(n: i64, s: i64) -> ptr<void>
+    function fopen(path: string, mode: string) -> ptr<void>
+    function fwrite(buf: ptr<void>, size: i64, count: i64, fp: ptr<void>) -> i64
+    function fputs(s: string, fp: ptr<void>) -> i32
+    function fclose(fp: ptr<void>) -> i32
+    function getenv(name: string) -> string
+}
+
+@gpu
+@workgroup_size(64, 1)
+function mma_s8(a: ptr<i32>, b: ptr<i32>, c: ptr<i32>, d: ptr<i32>) {
+    let t = gpu_block_id_x() * 64 + gpu_local_id_x()
+    let av = a[t]
+    let bv = b[t]
+    let c0 = c[t * 2]
+    let c1 = c[t * 2 + 1]
+    d[t * 2] = gpu_mma_m8n8k16_s8(av, bv, c0, c1, 0)
+    d[t * 2 + 1] = gpu_mma_m8n8k16_s8(av, bv, c0, c1, 1)
+}
+
+struct L {
+    a: ptr<i32>,
+    b: ptr<i32>,
+    c: ptr<i32>,
+    d: ptr<i32>
+}
+
+function run_mma_s8(env: ptr<i8>) -> void {
+    let l: ptr<L> = env as ptr<L>
+    mma_s8(l[0].a, l[0].b, l[0].c, l[0].d)
+}
+
+function dump(dir: string, name: string, p: ptr<void>, bytes: i64) {
+    let fp: ptr<void> = fopen(dir + "/" + name, "wb")
+    let _w: i64 = fwrite(p, 1, bytes, fp)
+    let _c: i32 = fclose(fp)
+}
+
+# Four signed bytes, the first lowest.
+function pack(b0: i32, b1: i32, b2: i32, b3: i32) -> i32 {
+    return b3 * 16777216 + (b2 & 255) * 65536 + (b1 & 255) * 256 + (b0 & 255)
+}
+
+function wrap32(v: i64) -> i32 {
+    let m: i64 = 4294967296
+    let mut r: i64 = (v + 2147483648) % m
+    if r < 0 {
+        r = r + m
+    }
+    return (r - 2147483648) as i32
+}
+
+function main() -> i32 {
+    let warps: i32 = 4
+    let lanes: i32 = warps * 32
+    let am: ptr<i32> = calloc((warps * 128) as i64, 4) as ptr<i32>
+    let bm: ptr<i32> = calloc((warps * 128) as i64, 4) as ptr<i32>
+    let cm: ptr<i32> = calloc((warps * 64) as i64, 4) as ptr<i32>
+    let mut st: i64 = 2024
+    for i in 0 to warps * 128 {
+        st = (st * 1103515245 + 12345) % 2147483648
+        am[i] = ((st / 65536) % 256) as i32 - 128
+        st = (st * 1103515245 + 12345) % 2147483648
+        bm[i] = ((st / 65536) % 256) as i32 - 128
+    }
+    for i in 0 to warps * 64 {
+        st = (st * 1103515245 + 12345) % 2147483648
+        let r: i32 = ((st / 65536) % 65536) as i32
+        if i % 2 == 0 {
+            cm[i] = 2147483647 - r * 4
+        } else {
+            cm[i] = 0 - 2147483647 + r * 4
+        }
+    }
+    let a: ptr<i32> = calloc(lanes as i64, 4) as ptr<i32>
+    let b: ptr<i32> = calloc(lanes as i64, 4) as ptr<i32>
+    let c: ptr<i32> = calloc((lanes * 2) as i64, 4) as ptr<i32>
+    let d: ptr<i32> = calloc((lanes * 2) as i64, 4) as ptr<i32>
+    for w in 0 to warps {
+        for lane in 0 to 32 {
+            let t: i32 = w * 32 + lane
+            let g: i32 = lane / 4
+            let q: i32 = (lane % 4) * 4
+            # A row-major 8 x 16, B column-major (column g holds k = 0..15).
+            let ab: i32 = w * 128 + g * 16 + q
+            a[t] = pack(am[ab], am[ab + 1], am[ab + 2], am[ab + 3])
+            b[t] = pack(bm[ab], bm[ab + 1], bm[ab + 2], bm[ab + 3])
+            let cc: i32 = w * 64 + g * 8 + (lane % 4) * 2
+            c[t * 2] = cm[cc]
+            c[t * 2 + 1] = cm[cc + 1]
+        }
+    }
+    let dir: string = getenv("FLOW_GPU_LOWER_DATA")
+    dump(dir, "in_0.bin", a as ptr<void>, (lanes * 4) as i64)
+    dump(dir, "in_1.bin", b as ptr<void>, (lanes * 4) as i64)
+    dump(dir, "in_2.bin", c as ptr<void>, (lanes * 8) as i64)
+    dump(dir, "in_3.bin", d as ptr<void>, (lanes * 8) as i64)
+    let mut l: L = L { a: a, b: b, c: c, d: d }
+    if gpu_cpu_launch(run_mma_s8 as ptr<void>, &l as ptr<void>, warps / 2, 1, 1, 64, 1, 1) != 0 {
+        return 1
+    }
+    let mut wrapped: i32 = 0
+    for w in 0 to warps {
+        for r in 0 to 8 {
+            for col in 0 to 8 {
+                let mut s: i64 = cm[w * 64 + r * 8 + col] as i64
+                for k in 0 to 16 {
+                    s = s + ((am[w * 128 + r * 16 + k] * bm[w * 128 + col * 16 + k]) as i64)
+                }
+                if s > 2147483647 or s < 0 - 2147483648 {
+                    wrapped = wrapped + 1
+                }
+                let lane: i32 = r * 4 + col / 2
+                if d[(w * 32 + lane) * 2 + col % 2] != wrap32(s) {
+                    return 1
+                }
+            }
+        }
+    }
+    if wrapped == 0 {
+        return 1
+    }
+    dump(dir, "out_3.bin", d as ptr<void>, (lanes * 8) as i64)
+    let fp: ptr<void> = fopen(dir + "/launch.txt", "w")
+    let _a: i32 = fputs("buffer 0 i32 128 in\nbuffer 1 i32 128 in\nbuffer 2 i32 256 in\nbuffer 3 i32 256 out\ndispatch mma_s8 2 1 1 0 1 2 3\n", fp)
+    let _c: i32 = fclose(fp)
+    return 0
+}
