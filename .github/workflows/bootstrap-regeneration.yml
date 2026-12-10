@@ -20,13 +20,15 @@ permissions:
 jobs:
   regenerate:
     name: Regenerate and queue Stage-A snapshot
-    # Keep the tracked bootstrap executable in the repository's macOS arm64
-    # format. C output is checked independently on Linux and macOS in CI.
-    runs-on: macos-15
+    # The snapshot is C text and its source stamp, the same on every
+    # platform. A newer push replaces a run still in progress: only the
+    # snapshot of the newest compiler sources is worth landing.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     if: github.event_name == 'push'
     concurrency:
       group: stage-a-snapshot-main
-      cancel-in-progress: false
+      cancel-in-progress: true
     permissions:
       contents: write
       pull-requests: write
@@ -52,13 +54,20 @@ jobs:
           branch="integration/bootstrap-snapshot-${GITHUB_SHA}"
           pr_number="$(gh pr list --state open --head "$branch" --json number --jq '.[0].number // empty')"
           if [[ -z "$pr_number" ]]; then
+            # Latest wins. An older snapshot that has not merged yet is
+            # behind these sources, so close it and remove its branch.
+            gh pr list --state open --base main --json number,headRefName,author \
+              --jq '.[] | select(.headRefName | startswith("integration/bootstrap-snapshot-")) | select(.author.login == "app/github-actions" or .author.login == "github-actions[bot]" or .author.login == "github-actions") | .number' |
+              while read -r old; do
+                gh pr close "$old" --delete-branch --comment "Superseded by the snapshot of ${GITHUB_SHA}."
+              done
             if git ls-remote --exit-code origin "refs/heads/$branch" >/dev/null 2>&1; then
               git push origin --delete "$branch"
             fi
             git switch -c "$branch"
             git config user.name 'github-actions[bot]'
             git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-            git add compiler/bootstrap/flowc_stage_a.c compiler/bootstrap/flowc_stage_a compiler/bootstrap/flowc_stage_a.srchash
+            git add compiler/bootstrap/flowc_stage_a.c compiler/bootstrap/flowc_stage_a.srchash
             if git diff --cached --quiet; then
               echo 'The generated snapshot already matches compiler/src.'
               exit 0
@@ -68,11 +77,11 @@ jobs:
             cat > "$RUNNER_TEMP/bootstrap-pr-body.md" <<'EOF'
           Part of #1576.
 
-          This pull request contains the Stage-A C snapshot and executable
-          regenerated from the pinned offline seed after a compiler-source
-          merge. The seed checksum, self-host fixed point, and generated output
-          were verified by the workflow. The merge queue runs the repository
-          checks before this snapshot reaches main.
+          This pull request contains the Stage-A C snapshot and its source
+          stamp, regenerated from the pinned offline seed after a
+          compiler-source merge. The seed checksum, self-host fixed point, and
+          generated output were verified by the workflow. The merge queue runs
+          the repository checks before this snapshot reaches main.
           EOF
             # `gh pr create` prints the pull request URL and has no --json flag.
             gh pr create \
@@ -124,26 +133,16 @@ jobs:
           test "$author" = 'app/github-actions' || test "$author" = 'github-actions[bot]' || test "$author" = 'github-actions'
           test "$(jq -r .baseRefName <<<"$pr_data")" = 'main'
           test "$(jq -r .headRefName <<<"$pr_data")" = "$PR_HEAD_REF"
-          jq -e '[.files[].path] | (. - ["compiler/bootstrap/flowc_stage_a.srchash"] | sort) == ["compiler/bootstrap/flowc_stage_a", "compiler/bootstrap/flowc_stage_a.c"]' <<<"$pr_data" >/dev/null
-          merge_limit="$(gh api graphql \
-            -f query='query($owner: String!, $repo: String!) { repository(owner: $owner, name: $repo) { mergeQueue { configuration { maximumEntriesToMerge } } } }' \
-            -F owner="$GITHUB_REPOSITORY_OWNER" \
-            -F repo="${GITHUB_REPOSITORY#*/}" \
-            --jq '.data.repository.mergeQueue.configuration.maximumEntriesToMerge')"
-          if [[ "$merge_limit" != 1 ]]; then
-            echo "::error::main merge queue must merge one pull request per group; current limit is $merge_limit"
-            exit 1
-          fi
+          jq -e '[.files[].path] | (. - ["compiler/bootstrap/flowc_stage_a.srchash"]) == ["compiler/bootstrap/flowc_stage_a.c"]' <<<"$pr_data" >/dev/null
           pr_id="$(jq -r .id <<<"$pr_data")"
           head_oid="$(jq -r .headRefOid <<<"$pr_data")"
           enqueue() {
             gh api graphql \
-              -f query='mutation($id: ID!, $head: GitObjectID!, $jump: Boolean!) { enqueuePullRequest(input: {pullRequestId: $id, expectedHeadOid: $head, jump: $jump}) { mergeQueueEntry { position state jump solo } } }' \
+              -f query='mutation($id: ID!, $head: GitObjectID!) { enqueuePullRequest(input: {pullRequestId: $id, expectedHeadOid: $head}) { mergeQueueEntry { position state } } }' \
               -F id="$pr_id" \
               -F head="$head_oid" \
-              -F jump="$1" \
-              --jq '.data.enqueuePullRequest.mergeQueueEntry | {position, state, jump, solo}'
+              --jq '.data.enqueuePullRequest.mergeQueueEntry | {position, state}'
           }
-          # Jumping the queue can need more than this token has. A place at
-          # the back still lands the snapshot.
-          enqueue true || enqueue false
+          # The snapshot takes its turn. A clone whose snapshot lags builds
+          # the current compiler from the stamp, so nothing waits on this.
+          enqueue

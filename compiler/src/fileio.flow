@@ -119,6 +119,30 @@ export function flowc_io_file_size(path: string) -> i64 {
     return size
 }
 
+# Bytes to allocate for the source at path: room to expand it in place and
+# for the names the emitters synthesize, as flowc_expand_only_mode sizes its
+# buffer, and never less than `floor`.
+export function flowc_src_cap(path: string, floor: i32) -> i32 {
+    let size: i64 = flowc_io_file_size(path)
+    if size < 0 {
+        return floor
+    }
+    let want: i64 = size * 4 + 65536
+    if want > (floor as i64) {
+        return want as i32
+    }
+    return floor
+}
+
+# AST nodes for `n` bytes of source, never less than `floor`. A node takes
+# at least two bytes of source.
+export function flowc_ast_cap(n: i32, floor: i32) -> i32 {
+    if n / 2 > floor {
+        return n / 2
+    }
+    return floor
+}
+
 # Run a shell command and capture stdout into buf.
 # Returns bytes read, or -1 on error.
 # Caller should NUL-terminate the buffer if needed.
