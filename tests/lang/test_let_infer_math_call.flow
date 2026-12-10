@@ -1,0 +1,55 @@
+# Flow-native language test: an unannotated `let` bound to a C math call
+# (`exp`, `sqrt`, `cos`, ...) takes the type of the call's argument. flowc
+# declared every such local `int32_t`, so `let d = exp(a * b)` with
+# a * b = 0.75 held 2, and a later `let s = d + e` was an integer too. An f32
+# argument written as an expression also called the double function, where a
+# plain f32 name called the f-suffixed one.
+# Exit 0 on success; a nonzero exit identifies the failing check.
+
+function exp64(a: f64, b: f64) -> f64 {
+    let d = exp(a * b)
+    return d
+}
+
+function exp32(a: f32, b: f32) -> f32 {
+    let d = exp(a * b)
+    return d
+}
+
+function main() -> i32 {
+    # f64: exp(0.75) = 2.117000016612675.
+    let x = exp64(0.5, 1.5)
+    if x < 2.1169 or x > 2.1171 {
+        return 1
+    }
+    # f32 through an expression argument: expf, as the f32 name gives.
+    let y = exp32(0.5, 1.5)
+    let yr: f32 = 2.117000103
+    if y != yr {
+        return 2
+    }
+    # The local keeps its type through later untyped lets.
+    let a: f64 = 0.25
+    let s = sqrt(a) + cos(a * 0.0)
+    if s != 1.5 {
+        return 3
+    }
+    let t = s * 2.0
+    if t != 3.0 {
+        return 4
+    }
+    # f32 names and sums.
+    let p: f32 = 2.25
+    let q = sqrt(p + 0.0)
+    let half: f32 = 0.5
+    let r = q * half
+    if r != 0.75 {
+        return 5
+    }
+    # An argument of no declared type: the C double result.
+    let u = sqrt(2.25)
+    if u != 1.5 {
+        return 6
+    }
+    return 0
+}

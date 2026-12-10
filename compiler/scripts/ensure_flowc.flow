@@ -3,8 +3,9 @@
 #   ./flow tool compiler/scripts/ensure_flowc.flow [--cc-only]
 #
 # compiler/build/flowc_bootstrap, built with cc from the checked-in
-# bootstrap C, unless compiler/src has local edits the checked-in C cannot
-# reflect; for those, a flowc the bootstrap binary compiles from the current
+# bootstrap C, unless compiler/src differs from the tree that C was
+# generated from (compiler/bootstrap/flowc_stage_a.srchash records its
+# hash); then a flowc the bootstrap binary compiles from the current
 # compiler/src (compiler/scripts/flowc_host.flow). --cc-only always takes
 # the bootstrap binary. The logic is tools/flow_cli/flowc_build.flow, which
 # the flow command uses directly.

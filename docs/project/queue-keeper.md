@@ -102,7 +102,8 @@ cannot read the history, it assumes stale.
 
 Rule 7 applies only when all three hold: the branch starts with
 `integration/bootstrap-snapshot-`, the author is the GitHub Actions account,
-and the files are exactly the two snapshot files. A pull request that
+and the files are exactly the two snapshot files, with or without the source
+hash stamp `compiler/bootstrap/flowc_stage_a.srchash`. A pull request that
 matches goes to the front of the queue once its checks pass. One that has
 the branch name alone falls through to the ordinary rules, including the
 guarded paths.

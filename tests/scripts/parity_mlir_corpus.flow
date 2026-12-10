@@ -1,0 +1,137 @@
+# The MLIR corpus digests are one file per program:
+# compiler/fixtures/mlir/corpus.d/<program path>.sha256. They replaced the
+# shared corpus.txt manifest, which unrelated pull requests kept
+# conflicting on.
+#
+# Each check points compiler/scripts/parity_mlir.flow at its own empty
+# digest directory with PARITY_MLIR_CORPUS_DIR, records two small tracked
+# programs with --record-case and runs the digest check with --corpus-only.
+# The checked-in digests are never written.
+#
+# The gate clears compiler/build/parity_mlir when it starts. Do not run this
+# file while a parity_mlir run is using the same checkout.
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+const GATE: string = "compiler/scripts/parity_mlir.flow"
+const PROG_A: string = "examples/basics/fibonacci.flow"
+const PROG_B: string = "examples/basics/gcd.flow"
+const ZEROS: string = "0000000000000000000000000000000000000000000000000000000000000000"
+
+# Run the gate on the digest directory `store`; the status.
+function gate(store: string, mode: string, arg: string) -> i32 {
+    let argv: ptr<ProcStrs> = sl_of3("./flow", "tool", GATE)
+    sl_push(argv, mode)
+    if s_len(arg) > 0 {
+        sl_push(argv, arg)
+    }
+    let c: ptr<ProcCmd> = t_cmd(argv)
+    cmd_env(c, "PARITY_MLIR_CORPUS_DIR", store)
+    return t_run(c)
+}
+
+function digest_file(store: string, prog: string) -> string {
+    return store + "/" + prog + ".sha256"
+}
+
+# Every regular file under `dir`, as paths below it.
+function files_under(dir: string, rel: string, out: ptr<ProcStrs>) {
+    let names: ptr<ProcStrs> = list_dir(dir)
+    let mut i: i32 = 0
+    while i < sl_len(names) {
+        let name: string = sl_get(names, i)
+        if is_dir(dir + "/" + name) {
+            files_under(dir + "/" + name, rel + name + "/", out)
+        } else {
+            sl_push(out, rel + name)
+        }
+        i = i + 1
+    }
+}
+
+# A digest directory holding the recorded digests of both programs, or ""
+# when recording failed.
+function store_of_two() -> string {
+    let store: string = t_tmp() + "/corpus.d"
+    if gate(store, "--record-case", PROG_A) != 0 or gate(store, "--record-case", PROG_B) != 0 {
+        outln("--record-case exited with " + s_itoa(t_rc()))
+        outln(read_text(t_err()))
+        return ""
+    }
+    return store
+}
+
+function check_record_case_writes_one_file() -> i32 {
+    let store: string = t_tmp() + "/corpus.d"
+    let checked_in: string = read_text(digest_file("compiler/fixtures/mlir/corpus.d", PROG_A))
+    if gate(store, "--record-case", PROG_A) != 0 {
+        outln(read_text(t_err()))
+        return T_FAIL
+    }
+    let found: ptr<ProcStrs> = sl_new()
+    files_under(store, "", found)
+    if not a_eq(sl_join(found, " "), PROG_A + ".sha256", "files written") { return T_FAIL }
+    let text: string = read_text(digest_file(store, PROG_A))
+    if not a_eq_int(s_len(text), 65, "bytes in the digest file") { return T_FAIL }
+    if not a_eq_int(s_byte(text, 64), 10, "last byte") { return T_FAIL }
+    if not a_contains(read_text(t_out()), "record-case: wrote " + digest_file(store, PROG_A)) { return T_FAIL }
+    if not a_eq(read_text(digest_file("compiler/fixtures/mlir/corpus.d", PROG_A)), checked_in, "checked-in digest") { return T_FAIL }
+    return T_PASS
+}
+
+function check_gate_reads_per_program_files() -> i32 {
+    let store: string = store_of_two()
+    if s_len(store) == 0 { return T_FAIL }
+    if gate(store, "--corpus-only", "") != 0 {
+        outln(read_text(t_err()))
+        return T_FAIL
+    }
+    if not a_contains(read_text(t_out()), "corpus (recorded): programs=2 fail=0") { return T_FAIL }
+    if gate(store, "--list", "") != 0 { return T_FAIL }
+    let want: string = s_chomp_all(read_text(digest_file(store, PROG_A))) + " " + PROG_A + "\n" + s_chomp_all(read_text(digest_file(store, PROG_B))) + " " + PROG_B + "\n"
+    if not a_eq(read_text(t_out()), want, "--list") { return T_FAIL }
+    return T_PASS
+}
+
+function check_changed_digest_fails_that_program_only() -> i32 {
+    let store: string = store_of_two()
+    if s_len(store) == 0 { return T_FAIL }
+    let _w: bool = write_text(digest_file(store, PROG_B), ZEROS + "\n")
+    if not a_eq_int(gate(store, "--corpus-only", ""), 1, "gate status") { return T_FAIL }
+    let err: string = read_text(t_err())
+    if not a_contains(err, "FAIL corpus " + PROG_B + ": MLIR changed since the golden was recorded (expected " + ZEROS) { return T_FAIL }
+    if not a_not_contains(err, "FAIL corpus " + PROG_A) { return T_FAIL }
+    if not a_contains(read_text(t_out()), "corpus (recorded): programs=2 fail=1") { return T_FAIL }
+    return T_PASS
+}
+
+function check_bad_digest_files_fail() -> i32 {
+    let store: string = store_of_two()
+    if s_len(store) == 0 { return T_FAIL }
+    let _w: bool = write_text(digest_file(store, PROG_B), "abc\n")
+    let _m: bool = mkdir_p(store + "/examples/basics")
+    let _s: bool = write_text(digest_file(store, "examples/basics/no_such_program.flow"), ZEROS + "\n")
+    if not a_eq_int(gate(store, "--corpus-only", ""), 1, "gate status") { return T_FAIL }
+    let err: string = read_text(t_err())
+    if not a_contains(err, "FAIL corpus " + PROG_B + ": malformed digest file") { return T_FAIL }
+    if not a_contains(err, "FAIL corpus examples/basics/no_such_program.flow: ") { return T_FAIL }
+    if not a_contains(err, "names a program outside the tracked corpus") { return T_FAIL }
+    if not a_contains(read_text(t_out()), "corpus (recorded): programs=1 fail=2") { return T_FAIL }
+    if not a_eq_int(gate(store, "--list", ""), 1, "--list status") { return T_FAIL }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("parity_mlir_corpus")
+    t_start()
+    t_end("record_case_writes_one_file", check_record_case_writes_one_file())
+    t_start()
+    t_end("gate_reads_per_program_files", check_gate_reads_per_program_files())
+    t_start()
+    t_end("changed_digest_fails_that_program_only", check_changed_digest_fails_that_program_only())
+    t_start()
+    t_end("bad_digest_files_fail", check_bad_digest_files_fail())
+    t_done()
+    return 0
+}

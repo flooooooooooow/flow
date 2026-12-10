@@ -10,8 +10,8 @@
 #   ./flow tool compiler/scripts/parity_mlir.flow
 #       Golden mode, no Python. Each fixture in compiler/fixtures/mlir/ must
 #       emit MLIR equal to its `<name>.mlir` golden after normalization, and
-#       every program listed in compiler/fixtures/mlir/corpus.txt must still
-#       be accepted and match its recorded digest. When mlir-opt is
+#       every program with a digest file under compiler/fixtures/mlir/corpus.d
+#       must still be accepted and match its recorded digest. When mlir-opt is
 #       installed, each fixture is also lowered (compiler/scripts/
 #       flow mlir-lower), linked with clang and run; stdout plus exit code must
 #       equal `<name>.out`.
@@ -26,22 +26,32 @@
 #       agree. Needs python3 and git.
 #
 #   ./flow tool compiler/scripts/parity_mlir.flow --write-golden <rev>
-#       Rewrite the fixture goldens and corpus.txt from the Python generator
-#       at <rev>. Only tracked standalone programs whose flowc output already
-#       equals Python's
-#       are recorded in corpus.txt.
+#       Rewrite the fixture goldens and the corpus digest files from the
+#       Python generator at <rev>. Only tracked standalone programs whose
+#       flowc output already equals Python's keep a digest file.
 #
 #   ./flow tool compiler/scripts/parity_mlir.flow --record
 #       Rewrite the goldens from flowc: fixture text (GPU and wasm32 text
-#       too), run output where mlir-opt is installed, and the digest of every
-#       tracked corpus program flowc accepts. Review the diff before committing it.
+#       too), run output where mlir-opt is installed, and the digest file of
+#       every tracked corpus program flowc accepts. A digest file whose
+#       program is gone or refused is removed. Review the diff before
+#       committing it.
 #
 #   ./flow tool compiler/scripts/parity_mlir.flow --record-case <tracked-path.flow>
 #       Record one tracked program in corpus.d/<tracked-path.flow>.sha256
-#       without rewriting the shared corpus.txt. The parity gate uses the
-#       scoped digest in preference to an old entry, or as a new corpus entry.
-#       Intended for independent backend fixes; --record still refreshes
-#       the legacy corpus and full fixture goldens.
+#       and touch nothing else. A program with no digest file yet joins the
+#       corpus this way. Intended for independent backend fixes.
+#
+#   ./flow tool compiler/scripts/parity_mlir.flow --corpus-only
+#       Golden mode for the corpus digests alone, without the fixtures.
+#
+#   ./flow tool compiler/scripts/parity_mlir.flow --list
+#       Print `<digest> <path>` for every digest file, byte-sorted by path,
+#       without starting a compiler.
+#
+# The corpus digests live in compiler/fixtures/mlir/corpus.d, one file per
+# program, so pull requests that move different programs do not conflict.
+# A tracked program with no digest file is outside the corpus.
 #
 # GPU mode: a fixture named gpu_*.flow is also emitted with FLOWC_MLIR_GPU=1
 # and compared with its `<name>.gpu.mlir` golden (Python --mlir-gpu), text
@@ -284,37 +294,53 @@ function stem(f: string) -> string {
     return path_stem(f, ".flow")
 }
 
-function write_corpus(header2: string, rows: string) {
-    let _w: bool = write_text(FIX + "/corpus.txt", "# Corpus programs the Flow MLIR emitter " + header2 + rows)
+# The digest store holds one file per corpus program, at
+# <store>/<program path>.sha256: the SHA-256 of the program's normalized
+# MLIR and a newline. The directories mirror the source tree, so two pull
+# requests that change different programs change different files.
+# PARITY_MLIR_CORPUS_DIR names another store, for
+# tests/scripts/parity_mlir_corpus.flow.
+function corpus_dir() -> string {
+    return env_or("PARITY_MLIR_CORPUS_DIR", FIX + "/corpus.d")
 }
 
-# The corpus line `want path`, as `read -r want f` splits it.
-function corpus_line_parts(line: string) -> ptr<ProcStrs> {
-    let p: ptr<u8> = line as ptr<u8>
-    let n: i32 = s_len(line)
+function corpus_digest_path(f: string) -> string {
+    return corpus_dir() + "/" + f + ".sha256"
+}
+
+# The programs that have a digest file, byte-sorted.
+function corpus_recorded() -> ptr<ProcStrs> {
+    let dir: string = corpus_dir()
+    let found: ptr<ProcStrs> = sl_new()
+    gl_find_files(dir, ".sha256", found)
+    let out: ptr<ProcStrs> = sl_new()
     let mut i: i32 = 0
-    while i < n and (p[i] == 32 or p[i] == 9) {
+    while i < sl_len(found) {
+        let p: string = sl_get(found, i)
+        sl_push(out, s_slice(p, s_len(dir) + 1, s_len(p) - s_len(".sha256")))
         i = i + 1
     }
-    let ws: i32 = i
-    while i < n and p[i] != 32 and p[i] != 9 {
-        i = i + 1
-    }
-    let want: string = s_slice(line, ws, i)
-    while i < n and (p[i] == 32 or p[i] == 9) {
-        i = i + 1
-    }
-    let mut e: i32 = n
-    while e > i and (p[e - 1] == 32 or p[e - 1] == 9) {
-        e = e - 1
-    }
-    return sl_of2(want, s_slice(line, i, e))
+    gl_sort(out)
+    return out
 }
 
-# A source-path-scoped override avoids touching the central corpus.txt.
-# The mirrored directory structure prevents name collisions.
-function corpus_override_path(f: string) -> string {
-    return FIX + "/corpus.d/" + f + ".sha256"
+# True when the byte-sorted list holds `s`.
+function sorted_has(l: ptr<ProcStrs>, s: string) -> bool {
+    let mut lo: i32 = 0
+    let mut hi: i32 = sl_len(l)
+    while lo < hi {
+        let mid: i32 = lo + (hi - lo) / 2
+        let c: i32 = gl_cmp(sl_get(l, mid), s, false)
+        if c == 0 {
+            return true
+        }
+        if c < 0 {
+            lo = mid + 1
+        } else {
+            hi = mid
+        }
+    }
+    return false
 }
 
 # A SHA-256 checksum must be exactly 64 lowercase hex digits; otherwise a
@@ -332,6 +358,91 @@ function corpus_digest_valid(digest: string) -> bool {
         i = i + 1
     }
     return true
+}
+
+# The recorded digest of `f`, or "" when its file is anything other than one
+# line of 64 lowercase hex digits.
+function corpus_read_digest(f: string) -> string {
+    let lines: ptr<ProcStrs> = gl_file_lines(corpus_digest_path(f))
+    if sl_len(lines) != 1 or not corpus_digest_valid(sl_get(lines, 0)) {
+        return ""
+    }
+    return sl_get(lines, 0)
+}
+
+# Why the digest file of `f` cannot be checked, or "" when it can. `eligible`
+# is corpus_files().
+function corpus_entry_problem(f: string, eligible: ptr<ProcStrs>) -> string {
+    if s_empty(corpus_read_digest(f)) {
+        return "malformed digest file " + corpus_digest_path(f)
+    }
+    if not sorted_has(eligible, f) or not is_file(f) {
+        return corpus_digest_path(f) + " names a program outside the tracked corpus"
+    }
+    return ""
+}
+
+# Write the digest file of each program in the byte-sorted `files` and remove
+# the file of every other program, so a program that was deleted, left the
+# corpus directories or is refused by flowc loses its digest. A fixture under
+# compiler/fixtures/mlir keeps a file written by --record-case while it stays
+# eligible: the full recordings cover fixtures with their own goldens and
+# pass none of them here. Returns the number of files removed.
+function corpus_write_all(files: ptr<ProcStrs>, digests: ptr<ProcStrs>, eligible: ptr<ProcStrs>) -> i32 {
+    let mut i: i32 = 0
+    while i < sl_len(files) {
+        let dest: string = corpus_digest_path(sl_get(files, i))
+        let text: string = sl_get(digests, i) + "\n"
+        if not s_eq(read_text(dest), text) {
+            mkdir_p_or_exit(path_dirname(dest))
+            if not write_text(dest, text) {
+                errln("parity_mlir: could not write " + dest)
+                cli_exit(1)
+            }
+        }
+        i = i + 1
+    }
+    let old: ptr<ProcStrs> = corpus_recorded()
+    let mut removed: i32 = 0
+    let mut k: i32 = 0
+    while k < sl_len(old) {
+        let f: string = sl_get(old, k)
+        k = k + 1
+        if sorted_has(files, f) {
+            continue
+        }
+        if s_starts(f, FIX + "/") and sorted_has(eligible, f) and is_file(f) {
+            continue
+        }
+        rm_f(corpus_digest_path(f))
+        removed = removed + 1
+    }
+    return removed
+}
+
+# --list: `<digest> <path>` for every digest file, byte-sorted by path. It
+# starts no compiler. Exit 1 when a file is malformed or names a program
+# outside the tracked corpus.
+function mode_list() -> i32 {
+    let recorded: ptr<ProcStrs> = corpus_recorded()
+    let eligible: ptr<ProcStrs> = corpus_files()
+    let mut bad: i32 = 0
+    let mut i: i32 = 0
+    while i < sl_len(recorded) {
+        let f: string = sl_get(recorded, i)
+        i = i + 1
+        let problem: string = corpus_entry_problem(f, eligible)
+        if not s_empty(problem) {
+            bad = bad + 1
+            errln("FAIL corpus " + f + ": " + problem)
+            continue
+        }
+        outln(corpus_read_digest(f) + " " + f)
+    }
+    if bad != 0 {
+        return 1
+    }
+    return 0
 }
 
 function mode_record_case(f: string) -> i32 {
@@ -355,7 +466,7 @@ function mode_record_case(f: string) -> i32 {
     }
     let normalized: string = WORK + "/flowc/" + key_of(f) + ".norm"
     norm_to(output, normalized)
-    let dest: string = corpus_override_path(f)
+    let dest: string = corpus_digest_path(f)
     mkdir_p_or_exit(path_dirname(dest))
     if not write_text(dest, digest_of(normalized) + "\n") {
         errln("record-case: could not write " + dest)
@@ -393,6 +504,7 @@ function mode_write_golden(fixtures: ptr<ProcStrs>, rev: string) -> i32 {
     }
     let all: ptr<ProcStrs> = corpus_files()
     let rows: ptr<ProcStrs> = sl_new()
+    let digests: ptr<ProcStrs> = sl_new()
     let mut k: i32 = 0
     while k < sl_len(all) {
         let f: string = sl_get(all, k)
@@ -412,10 +524,11 @@ function mode_write_golden(fixtures: ptr<ProcStrs>, rev: string) -> i32 {
         norm_to(fl + ".mlir", fl + ".norm")
         norm_to(py + ".mlir", py + ".norm")
         if same_bytes(fl + ".norm", py + ".norm") {
-            sl_push(rows, digest_of(fl + ".norm") + " " + f)
+            sl_push(rows, f)
+            sl_push(digests, digest_of(fl + ".norm"))
         }
     }
-    write_corpus("covers, with the digest of\n# their normalized MLIR. Written by parity_mlir.flow --write-golden " + rev + ".\n", gl_join_lines(rows))
+    let _r: i32 = corpus_write_all(rows, digests, all)
     outln("wrote goldens for " + s_itoa(sl_len(fixtures)) + " fixtures and " + s_itoa(sl_len(rows)) + " corpus programs from " + rev)
     return 0
 }
@@ -456,6 +569,7 @@ function mode_record(fixtures: ptr<ProcStrs>) -> i32 {
     }
     let all: ptr<ProcStrs> = corpus_files()
     let rows: ptr<ProcStrs> = sl_new()
+    let digests: ptr<ProcStrs> = sl_new()
     let mut k: i32 = 0
     while k < sl_len(all) {
         let f: string = sl_get(all, k)
@@ -468,9 +582,13 @@ function mode_record(fixtures: ptr<ProcStrs>) -> i32 {
             continue
         }
         norm_to(fl + ".mlir", fl + ".norm")
-        sl_push(rows, digest_of(fl + ".norm") + " " + f)
+        sl_push(rows, f)
+        sl_push(digests, digest_of(fl + ".norm"))
     }
-    write_corpus("accepts, with the digest of\n# their normalized MLIR. Written by parity_mlir.flow --record.\n", gl_join_lines(rows))
+    let removed: i32 = corpus_write_all(rows, digests, all)
+    if removed != 0 {
+        outln("removed " + s_itoa(removed) + " digest files of programs that left the corpus")
+    }
     outln("recorded goldens for " + s_itoa(sl_len(fixtures)) + " fixtures and " + s_itoa(sl_len(rows)) + " corpus programs from flowc")
     return 0
 }
@@ -613,18 +731,82 @@ function live_python(fixtures: ptr<ProcStrs>, rev: string) -> i32 {
     return text_fail + gpu_fail + w32_fail + run_fail
 }
 
+# 3. Recorded corpus: every program with a digest file is still accepted and
+# emits the same MLIR. Prints the summary line and returns the failures.
+function check_corpus() -> i32 {
+    let mut corpus_n: i32 = 0
+    let mut corpus_fail: i32 = 0
+    let recorded: ptr<ProcStrs> = corpus_recorded()
+    let eligible: ptr<ProcStrs> = corpus_files()
+    let files: ptr<ProcStrs> = sl_new()
+    let wants: ptr<ProcStrs> = sl_new()
+    let cmds: ptr<ptr<ProcCmd>> = malloc(((sl_len(recorded) + 1) * 8) as i64) as ptr<ptr<ProcCmd>>
+    let logs: ptr<ProcStrs> = sl_new()
+
+    let mut k: i32 = 0
+    while k < sl_len(recorded) {
+        let f: string = sl_get(recorded, k)
+        k = k + 1
+        let problem: string = corpus_entry_problem(f, eligible)
+        if not s_empty(problem) {
+            corpus_fail = corpus_fail + 1
+            errln("FAIL corpus " + f + ": " + problem)
+            continue
+        }
+        let fl: string = WORK + "/flowc/" + key_of(f)
+        rm_f(fl + ".mlir")
+        let c: ptr<ProcCmd> = gl_cmd(sl_of1(flowc_bin()))
+        proc_env(c, "FLOWC_LENIENT", "1")
+        proc_env(c, "FLOWC_EMIT", "mlir")
+        proc_env(c, "FLOWC_IN", f)
+        proc_env(c, "FLOWC_OUT", fl + ".mlir")
+        cmds[corpus_n] = c
+        sl_push(logs, fl + ".mlir.log")
+        sl_push(files, f)
+        sl_push(wants, corpus_read_digest(f))
+        corpus_n = corpus_n + 1
+    }
+
+    let rcs: ptr<i32> = pl_run_pool(cmds, logs, pl_jobs())
+
+    let mut ci: i32 = 0
+    while ci < corpus_n {
+        let f: string = sl_get(files, ci)
+        let want: string = sl_get(wants, ci)
+        let fl: string = WORK + "/flowc/" + key_of(f)
+        if rcs[ci] != 0 {
+            corpus_fail = corpus_fail + 1
+            errln("FAIL corpus " + f + ": no longer accepted: " + gl_first_line(fl + ".mlir.log"))
+        } else {
+            norm_to(fl + ".mlir", fl + ".norm")
+            let got: string = digest_of(fl + ".norm")
+            if not s_eq(got, want) {
+                corpus_fail = corpus_fail + 1
+                errln("FAIL corpus " + f + ": MLIR changed since the golden was recorded (expected " + want + ", observed " + got + ")")
+            }
+        }
+        ci = ci + 1
+    }
+    outln("corpus (recorded): programs=" + s_itoa(corpus_n) + " fail=" + s_itoa(corpus_fail))
+    return corpus_fail
+}
+
 function main() -> i32 {
     ROOT_P = gl_enter_root() as ptr<u8>
     let args: ptr<ProcStrs> = proc_args()
     let mode: string = sl_get(args, 0)
     let rev: string = sl_get(args, 1)
-    if not (s_empty(mode) or s_eq(mode, "--python") or s_eq(mode, "--write-golden") or s_eq(mode, "--record") or s_eq(mode, "--record-case")) {
-        errln("usage: " + USAGE_NAME + " [--python <rev> | --write-golden <rev> | --record | --record-case <path.flow>]")
+    let bare: bool = s_eq(mode, "--record") or s_eq(mode, "--list") or s_eq(mode, "--corpus-only")
+    if not (s_empty(mode) or bare or s_eq(mode, "--python") or s_eq(mode, "--write-golden") or s_eq(mode, "--record-case")) {
+        errln("usage: " + USAGE_NAME + " [--python <rev> | --write-golden <rev> | --record | --record-case <path.flow> | --corpus-only | --list]")
         return 2
     }
-    if not s_empty(mode) and not s_eq(mode, "--record") and s_empty(rev) {
+    if not s_empty(mode) and not bare and s_empty(rev) {
         errln("usage: " + USAGE_NAME + " " + mode + " <rev>")
         return 2
+    }
+    if s_eq(mode, "--list") {
+        return mode_list()
     }
     rm_rf(WORK)
     mkdir_p_or_exit(WORK + "/flowc")
@@ -675,6 +857,14 @@ function main() -> i32 {
     }
     if s_eq(mode, "--record-case") {
         return mode_record_case(rev)
+    }
+    if s_eq(mode, "--corpus-only") {
+        if check_corpus() != 0 {
+            outln("parity_mlir: FAIL")
+            return 1
+        }
+        outln("parity_mlir: PASS")
+        return 0
     }
 
     let mut fail: i32 = 0
@@ -757,111 +947,7 @@ function main() -> i32 {
         outln("fixtures (run): skipped, mlir-opt not found (brew install llvm)")
     }
 
-    # 3. Recorded corpus: still accepted, same MLIR.
-    let mut corpus_n: i32 = 0
-    let mut corpus_fail: i32 = 0
-    let lines: ptr<ProcStrs> = gl_file_lines(FIX + "/corpus.txt")
-    let total_lines: i32 = sl_len(lines)
-    # Independent tracked per-program digests supplement/override the
-    # historical list. Reserve capacity for new programs from the shards.
-    let shards: ptr<ProcStrs> = sl_new()
-    gl_find_files(FIX + "/corpus.d", ".sha256", shards)
-    gl_sort(shards)
-    let eligible: ptr<ProcStrs> = corpus_files()
-    let files: ptr<ProcStrs> = sl_new()
-    let wants: ptr<ProcStrs> = sl_new()
-    let cmds: ptr<ptr<ProcCmd>> = malloc(((total_lines + sl_len(shards) + 1) * 8) as i64) as ptr<ptr<ProcCmd>>
-    let logs: ptr<ProcStrs> = sl_new()
-
-    let mut k: i32 = 0
-    while k < total_lines {
-        let line: string = sl_get(lines, k)
-        k = k + 1
-        if s_starts(line, "#") {
-            continue
-        }
-        let parts: ptr<ProcStrs> = corpus_line_parts(line)
-        let mut want: string = sl_get(parts, 0)
-        let f: string = sl_get(parts, 1)
-        if s_empty(want) or s_eq(want, "#") {
-            continue
-        }
-        let override_path: string = corpus_override_path(f)
-        if is_file(override_path) {
-            let override_lines: ptr<ProcStrs> = gl_file_lines(override_path)
-            if sl_len(override_lines) != 1 or not corpus_digest_valid(sl_get(override_lines, 0)) {
-                corpus_fail = corpus_fail + 1
-                errln("FAIL corpus " + f + ": malformed override " + override_path)
-                continue
-            }
-            want = sl_get(override_lines, 0)
-        }
-        let fl: string = WORK + "/flowc/" + key_of(f)
-        rm_f(fl + ".mlir")
-        let c: ptr<ProcCmd> = gl_cmd(sl_of1(flowc_bin()))
-        proc_env(c, "FLOWC_LENIENT", "1")
-        proc_env(c, "FLOWC_EMIT", "mlir")
-        proc_env(c, "FLOWC_IN", f)
-        proc_env(c, "FLOWC_OUT", fl + ".mlir")
-        cmds[corpus_n] = c
-        sl_push(logs, fl + ".mlir.log")
-        sl_push(files, f)
-        sl_push(wants, want)
-        corpus_n = corpus_n + 1
-    }
-
-    # A scoped golden for a program absent from corpus.txt is a new corpus
-    # entry. Existing programs are already queued with their override hash.
-    let mut si: i32 = 0
-    while si < sl_len(shards) {
-        let shard: string = sl_get(shards, si)
-        si = si + 1
-        let f: string = s_slice(shard, s_len(FIX + "/corpus.d/"), s_len(shard) - s_len(".sha256"))
-        if sl_has(files, f) {
-            continue
-        }
-        let digest_lines: ptr<ProcStrs> = gl_file_lines(shard)
-        if sl_len(digest_lines) != 1 or not corpus_digest_valid(sl_get(digest_lines, 0)) or not sl_has(eligible, f) or not is_file(f) {
-            corpus_fail = corpus_fail + 1
-            errln("FAIL corpus: invalid scoped entry " + shard)
-            continue
-        }
-        let fl: string = WORK + "/flowc/" + key_of(f)
-        rm_f(fl + ".mlir")
-        let c: ptr<ProcCmd> = gl_cmd(sl_of1(flowc_bin()))
-        proc_env(c, "FLOWC_LENIENT", "1")
-        proc_env(c, "FLOWC_EMIT", "mlir")
-        proc_env(c, "FLOWC_IN", f)
-        proc_env(c, "FLOWC_OUT", fl + ".mlir")
-        cmds[corpus_n] = c
-        sl_push(logs, fl + ".mlir.log")
-        sl_push(files, f)
-        sl_push(wants, sl_get(digest_lines, 0))
-        corpus_n = corpus_n + 1
-    }
-
-    let rcs: ptr<i32> = pl_run_pool(cmds, logs, pl_jobs())
-
-    let mut ci: i32 = 0
-    while ci < corpus_n {
-        let f: string = sl_get(files, ci)
-        let want: string = sl_get(wants, ci)
-        let fl: string = WORK + "/flowc/" + key_of(f)
-        if rcs[ci] != 0 {
-            corpus_fail = corpus_fail + 1
-            errln("FAIL corpus " + f + ": no longer accepted: " + gl_first_line(fl + ".mlir.log"))
-        } else {
-            norm_to(fl + ".mlir", fl + ".norm")
-            let got: string = digest_of(fl + ".norm")
-            if not s_eq(got, want) {
-                corpus_fail = corpus_fail + 1
-                errln("FAIL corpus " + f + ": MLIR changed since the golden was recorded (expected " + want + ", observed " + got + ")")
-            }
-        }
-        ci = ci + 1
-    }
-    outln("corpus (recorded): programs=" + s_itoa(corpus_n) + " fail=" + s_itoa(corpus_fail))
-    fail = fail + corpus_fail
+    fail = fail + check_corpus()
 
     if s_eq(mode, "--python") {
         fail = fail + live_python(fixtures, rev)

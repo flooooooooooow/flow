@@ -10,6 +10,35 @@ Before diffing, `run.flow` rewrites U+2014 in the Python recording as a
 hyphen. The hover and completion prose in `tools/lsp/catalog.flow` is the
 Python text with that one character changed.
 
+## Layout of the goldens
+
+`<case>.expected` and both sides of the diff use one layout. A reply whose
+result is a non-empty array takes one line per element, in the order the
+server sent them:
+
+```
+{"jsonrpc": "2.0", "id": 9, "result": [
+9 item {"label": "sin", "kind": 3, ...}
+9 item {"label": "sinh", "kind": 3, ...}
+9 end ]}
+```
+
+The number on an item line is the request id. Every other message stays on
+one line. In `<case>.accepted.diff` each hunk header is written as `@@`,
+because the line numbers `diff` prints there move whenever an earlier line
+is added. A new completion item is one added line in `completion.expected`
+and one in `completion.accepted.diff`, so two pull requests that add
+different items merge without a conflict in these files.
+
+Refresh the goldens with `./flow tool tests/tools/lsp/run.flow --update`
+and review the diff. On a merge conflict in a golden, take `main`'s copy
+and run `--update` again:
+
+```bash
+git checkout origin/main -- tests/tools/lsp/completion.expected tests/tools/lsp/completion.accepted.diff
+./flow tool tests/tools/lsp/run.flow --update
+```
+
 ## 1. Capabilities (`initialize` in every case)
 
 The native server advertises `codeActionProvider: true` and reports

@@ -47,10 +47,13 @@ runs:
     # A restored file keeps the mtime it had when it was saved, which is
     # older than this checkout, so the stub and `flow tool` would rebuild
     # it. The key matched the content of every input, so it is current.
+    # The restored flowc_bootstrap was regenerated from this compiler/src,
+    # so the stamp says so and the flow command takes that binary.
     - if: steps.restore.outputs.cache-hit == 'true'
       shell: bash
       run: |
         touch compiler/build/flowc_bootstrap build/cli/flow build/flow-tools/flowc
+        (cd compiler/src && LC_ALL=C && cksum *.flow) | cksum > compiler/bootstrap/flowc_stage_a.srchash
         echo "flow build cache: restored flowc_bootstrap, the flow CLI and the tool flowc"
 
     - if: steps.restore.outputs.cache-hit != 'true'

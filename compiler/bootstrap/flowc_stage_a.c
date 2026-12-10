@@ -49745,6 +49745,7 @@ int32_t flowc_cgen_expr_type_node(CgenBuf* w, AstArena arena, uint8_t* src, int3
 int32_t flowc_cgen_is_num_lit(AstArena arena, int32_t id);
 int32_t flowc_cgen_binop_is_arith(int32_t op);
 int32_t flowc_cgen_lit_fits(AstArena arena, uint8_t* src, int32_t ty, int32_t lit);
+int32_t flowc_cgen_is_float_math_call(AstArena arena, uint8_t* src, int32_t id);
 int32_t flowc_cgen_infer_value_type(CgenBuf* w, AstArena arena, uint8_t* src, int32_t id, int32_t depth);
 int32_t flowc_cgen_base_is_ptr(CgenBuf* w, AstArena arena, uint8_t* src, int32_t id);
 int32_t flowc_cgen_expr_is_ptr(CgenBuf* w, AstArena arena, uint8_t* src, int32_t id);
@@ -53574,7 +53575,14 @@ int32_t flowc_cgen_write_lit_type(CgenBuf* w, AstArena arena, uint8_t* src, int3
   if (((arena).nodes[init]).b != AST_NONE && flowc_cgen_write_generic_ret(w, arena, src, init) == 1) {
   return 1;
 }
-  return flowc_cgen_write_sig_type(w, arena, src, init);
+  if (flowc_cgen_write_sig_type(w, arena, src, init) == 1) {
+  return 1;
+}
+  if (flowc_cgen_is_float_math_call(arena, src, init) == 1) {
+  flowc_cgen_puts(w, "double");
+  return 1;
+}
+  return 0;
 }
   return 0;
 }
@@ -53972,6 +53980,32 @@ int32_t flowc_cgen_lit_fits(AstArena arena, uint8_t* src, int32_t ty, int32_t li
   return ty;
 }
 
+int32_t flowc_cgen_is_float_math_call(AstArena arena, uint8_t* src, int32_t id) {
+  if (((arena).nodes[id]).kind != AST_CALL || ((arena).nodes[id]).start != ((arena).nodes[id]).name_start) {
+  return 0;
+}
+  int32_t ns = ((arena).nodes[id]).name_start;
+  int32_t ne = ((arena).nodes[id]).name_end;
+  if (flowc_cgen_find_fn(arena, src, ns, ne) != AST_NONE || flowc_cgen_is_libc_fn(arena, src, id) == 0) {
+  return 0;
+}
+  const char* names = "|sqrt|sin|cos|tan|asin|acos|atan|atan2|exp|exp2|log|log2|log10|sinh|cosh|tanh|cbrt|floor|ceil|round|trunc|fabs|fmod|fmin|fmax|pow|hypot|";
+  int32_t nl = (int32_t)(strlen(names));
+  int32_t i = 0;
+  for (; i < (nl); i = i + 1) {
+  if (names[i] == 124) {
+  int32_t j = 0;
+  while ((ns + j) < ne && ((i + 1) + j) < nl && names[((i + 1) + j)] == src[(ns + j)]) {
+  j = (j + 1);
+}
+  if ((ns + j) == ne && ((i + 1) + j) < nl && names[((i + 1) + j)] == 124) {
+  return 1;
+}
+}
+}
+  return 0;
+}
+
 int32_t flowc_cgen_infer_value_type(CgenBuf* w, AstArena arena, uint8_t* src, int32_t id, int32_t depth) {
   if (id == AST_NONE || depth > 32) {
   return AST_NONE;
@@ -53991,6 +54025,12 @@ int32_t flowc_cgen_infer_value_type(CgenBuf* w, AstArena arena, uint8_t* src, in
 } else {
   if (kind == AST_FIELD_ACCESS || kind == AST_INDEX || kind == AST_CAST || kind == AST_CALL) {
   ty = flowc_cgen_expr_type_node(w, arena, src, id);
+  if (ty == AST_NONE && kind == AST_CALL && flowc_cgen_is_float_math_call(arena, src, id) == 1) {
+  int32_t at = flowc_cgen_infer_value_type(w, arena, src, ((arena).nodes[id]).a, (depth + 1));
+  if (at != AST_NONE && flowc_cgen_ty_is_float_name(arena, src, at) == 1) {
+  ty = at;
+}
+}
 } else {
   if (kind == AST_UNARY) {
   int32_t op = ((arena).nodes[id]).ival;
@@ -56534,11 +56574,11 @@ void flowc_cgen_plan_init(CgenBuf* w, AstArena arena, uint8_t* src) {
   return;
 }
   int32_t n = (arena).len;
-  { __typeof__((w[0]).plan_order) __flowc_st30076 = (int32_t*)(flow_mem_malloc_at((n * 4), "compiler/src/cgen.flow")); (w[0]).plan_order = __flowc_st30076; }
-  { __typeof__((w[0]).plan_has) __flowc_st30088 = (int32_t*)(flow_mem_malloc_at((n * 4), "compiler/src/cgen.flow")); (w[0]).plan_has = __flowc_st30088; }
-  { __typeof__((w[0]).plan_seen) __flowc_st30100 = (int32_t*)(flow_mem_malloc_at((n * 4), "compiler/src/cgen.flow")); (w[0]).plan_seen = __flowc_st30100; }
-  { __typeof__((w[0]).plan_lo) __flowc_st30112 = (int64_t*)(flow_mem_malloc_at((n * 8), "compiler/src/cgen.flow")); (w[0]).plan_lo = __flowc_st30112; }
-  { __typeof__((w[0]).plan_hi) __flowc_st30124 = (int64_t*)(flow_mem_malloc_at((n * 8), "compiler/src/cgen.flow")); (w[0]).plan_hi = __flowc_st30124; }
+  { __typeof__((w[0]).plan_order) __flowc_st30310 = (int32_t*)(flow_mem_malloc_at((n * 4), "compiler/src/cgen.flow")); (w[0]).plan_order = __flowc_st30310; }
+  { __typeof__((w[0]).plan_has) __flowc_st30322 = (int32_t*)(flow_mem_malloc_at((n * 4), "compiler/src/cgen.flow")); (w[0]).plan_has = __flowc_st30322; }
+  { __typeof__((w[0]).plan_seen) __flowc_st30334 = (int32_t*)(flow_mem_malloc_at((n * 4), "compiler/src/cgen.flow")); (w[0]).plan_seen = __flowc_st30334; }
+  { __typeof__((w[0]).plan_lo) __flowc_st30346 = (int64_t*)(flow_mem_malloc_at((n * 8), "compiler/src/cgen.flow")); (w[0]).plan_lo = __flowc_st30346; }
+  { __typeof__((w[0]).plan_hi) __flowc_st30358 = (int64_t*)(flow_mem_malloc_at((n * 8), "compiler/src/cgen.flow")); (w[0]).plan_hi = __flowc_st30358; }
   if ((w[0]).plan_order == NULL || (w[0]).plan_has == NULL || (w[0]).plan_seen == NULL || (w[0]).plan_lo == NULL || (w[0]).plan_hi == NULL) {
   (w[0]).plan_order = NULL;
   (w[0]).plan_has = NULL;
@@ -59374,6 +59414,9 @@ void flowc_cgen_emit_expr_inner(CgenBuf* w, AstArena arena, uint8_t* src, int32_
 }
   if (first_arg != AST_NONE) {
   int32_t arg_ty = flowc_cgen_expr_type_node(w, arena, src, first_arg);
+  if (arg_ty == AST_NONE) {
+  arg_ty = flowc_cgen_infer_value_type(w, arena, src, first_arg, 0);
+}
   if (arg_ty != AST_NONE) {
   if (flowc_cgen_span_is(src, ((arena).nodes[arg_ty]).name_start, ((arena).nodes[arg_ty]).name_end, "f32") == 1) {
   is_f32_math = 1;
@@ -68058,6 +68101,8 @@ int32_t mlg_gpu_muladd(Mlg* m, int32_t e, int32_t* t);
 int32_t mlg_gpu_as_i1(Mlg* m, int32_t v, int32_t t);
 int32_t mlg_gpu_logic(Mlg* m, int32_t e, int32_t is_or, int32_t* t);
 int32_t mlg_gpu_expr(Mlg* m, int32_t e, int32_t* t);
+int32_t mlg_gpu_mma_arg(Mlg* m, int32_t x);
+int32_t mlg_gpu_mma_s8(Mlg* m, int32_t e, int32_t* t);
 void mlg_gpu_stmts(Mlg* m, int32_t b);
 int32_t mlg_gpu_assigned(Mlg* m, int32_t b, int32_t* buf, int32_t n0);
 int32_t mlg_gpu_declares(Mlg* m, int32_t b, int32_t ns, int32_t ne);
@@ -88678,6 +88723,7 @@ int32_t mlg_gpu_logic(Mlg* m, int32_t e, int32_t is_or, int32_t* t) {
   return res;
 }
 
+int32_t mlg_gpu_mma_s8(Mlg* m, int32_t e, int32_t* t);
 int32_t mlg_gpu_expr(Mlg* m, int32_t e, int32_t* t) {
   if ((m[0]).err != 0) {
   return 0;
@@ -88764,6 +88810,9 @@ int32_t mlg_gpu_expr(Mlg* m, int32_t e, int32_t* t) {
   if (mlg_span_is(m, ns, ne, "gpu_grid_size_z") == 1) {
   return mlg_gpu_dim(m, "grid_dim", "z");
 }
+  if (mlg_span_is(m, ns, ne, "gpu_mma_m8n8k16_s8") == 1) {
+  return mlg_gpu_mma_s8(m, e, t);
+}
   mlg_refuse(m, e, "call in an @gpu kernel");
   return 0;
 }
@@ -88840,7 +88889,7 @@ int32_t mlg_gpu_expr(Mlg* m, int32_t e, int32_t* t) {
   mlg_s(m, "] : ");
   mlg_gpu_put_type(m, at);
   mlg_nl(m);
-  { __typeof__(t[0]) __flowc_st99954 = mlg_gpu_elem(m, at); t[0] = __flowc_st99954; }
+  { __typeof__(t[0]) __flowc_st99978 = mlg_gpu_elem(m, at); t[0] = __flowc_st99978; }
   return s3;
 }
   if (k == AST_BINOP) {
@@ -88972,6 +89021,76 @@ int32_t mlg_gpu_expr(Mlg* m, int32_t e, int32_t* t) {
 }
 
 void mlg_gpu_stmt(Mlg* m, int32_t st);
+int32_t mlg_gpu_mma_arg(Mlg* m, int32_t x) {
+  if ((m[0]).err != 0) {
+  return 0;
+}
+  int32_t at = 0;
+  int32_t v = mlg_gpu_expr(m, x, (&at));
+  if ((m[0]).err == 0 && at != GT_I32) {
+  mlg_refuse(m, x, "gpu_mma_m8n8k16_s8 operand that is not an i32");
+}
+  return v;
+}
+
+int32_t mlg_gpu_mma_s8(Mlg* m, int32_t e, int32_t* t) {
+  int32_t a0 = (((m[0]).arena).nodes[e]).a;
+  int32_t na = 0;
+  int32_t a = a0;
+  while (a != AST_NONE) {
+  na = (na + 1);
+  a = (((m[0]).arena).nodes[a]).next;
+}
+  if (na != 5) {
+  mlg_refuse(m, e, "gpu_mma_m8n8k16_s8 takes 5 arguments (a, b, c0, c1, j)");
+  return 0;
+}
+  int32_t a1 = (((m[0]).arena).nodes[a0]).next;
+  int32_t a2 = (((m[0]).arena).nodes[a1]).next;
+  int32_t a3 = (((m[0]).arena).nodes[a2]).next;
+  int32_t a4 = (((m[0]).arena).nodes[a3]).next;
+  int32_t ok = 1;
+  int64_t j = (0 - 1);
+  if ((((m[0]).arena).nodes[a4]).kind == AST_INT) {
+  j = mlg_int_value(m, a4, (&ok));
+}
+  if (j != 0 && j != 1) {
+  mlg_refuse(m, e, "gpu_mma_m8n8k16_s8: j must be the literal 0 or 1");
+  return 0;
+}
+  int32_t v0 = mlg_gpu_mma_arg(m, a0);
+  int32_t v1 = mlg_gpu_mma_arg(m, a1);
+  int32_t v2 = mlg_gpu_mma_arg(m, a2);
+  int32_t v3 = mlg_gpu_mma_arg(m, a3);
+  if ((m[0]).err != 0) {
+  return 0;
+}
+  int32_t d = mlg_gpu_new(m);
+  mlg_line(m);
+  mlg_gpu_v(m, d);
+  mlg_s(m, " = nvvm.mma.sync A[");
+  mlg_gpu_v(m, v0);
+  mlg_s(m, "] B[");
+  mlg_gpu_v(m, v1);
+  mlg_s(m, "] C[");
+  mlg_gpu_v(m, v2);
+  mlg_s(m, ", ");
+  mlg_gpu_v(m, v3);
+  mlg_s(m, "] {layoutA = #nvvm.mma_layout<row>, layoutB = #nvvm.mma_layout<col>, shape = #nvvm.shape<m = 8, n = 8, k = 16>, multiplicandAPtxType = #nvvm.mma_type<s8>, multiplicandBPtxType = #nvvm.mma_type<s8>, intOverflowBehavior = #nvvm.mma_int_overflow<wrapped>} : (i32, i32, i32) -> !llvm.struct<(i32, i32)>");
+  mlg_nl(m);
+  int32_t r = mlg_gpu_new(m);
+  mlg_line(m);
+  mlg_gpu_v(m, r);
+  mlg_s(m, " = llvm.extractvalue ");
+  mlg_gpu_v(m, d);
+  mlg_s(m, "[");
+  mlg_i64(m, j);
+  mlg_s(m, "] : !llvm.struct<(i32, i32)>");
+  mlg_nl(m);
+  t[0] = GT_I32;
+  return r;
+}
+
 void mlg_gpu_stmts(Mlg* m, int32_t b) {
   if (b == AST_NONE) {
   return;
@@ -89079,11 +89198,11 @@ void mlg_gpu_for(Mlg* m, int32_t st) {
   int32_t* res = (int32_t*)(mlg_alloc_i32((nc + 1)));
   int32_t i = 0;
   for (; i < (nc); i = i + 1) {
-  { __typeof__(its[i]) __flowc_st101039 = mlg_gpu_new(m); its[i] = __flowc_st101039; }
+  { __typeof__(its[i]) __flowc_st101373 = mlg_gpu_new(m); its[i] = __flowc_st101373; }
 }
   i = 0;
   for (; i < (nc); i = i + 1) {
-  { __typeof__(res[i]) __flowc_st101060 = mlg_gpu_new(m); res[i] = __flowc_st101060; }
+  { __typeof__(res[i]) __flowc_st101394 = mlg_gpu_new(m); res[i] = __flowc_st101394; }
 }
   mlg_line(m);
   if (nc > 0) {
@@ -89286,7 +89405,7 @@ void mlg_gpu_stmt(Mlg* m, int32_t st) {
   int32_t i = 0;
   for (; i < (nc); i = i + 1) {
   old[i] = (m[0]).l_ssa[locs[i]];
-  { __typeof__(res[i]) __flowc_st102071 = mlg_gpu_new(m); res[i] = __flowc_st102071; }
+  { __typeof__(res[i]) __flowc_st102405 = mlg_gpu_new(m); res[i] = __flowc_st102405; }
 }
   int32_t ct = 0;
   int32_t cv = mlg_gpu_expr(m, (((m[0]).arena).nodes[st]).a, (&ct));
