@@ -303,26 +303,53 @@ function renderSidebar() {
     }
 }
 
+// Where a page sits in the menu: its tab, section and label. A page the Start
+// tab repeats as a shortcut reports its topical home, as tabForPath does.
+function navPlace(path) {
+    if (!navData || !navData.sections) return null;
+    let startHit = null;
+    for (const section of navData.sections) {
+        const item = section.items.find((it) => it.path === path);
+        if (!item) continue;
+        const tab = navData.tabs.find((t) => t.id === section.tab);
+        const place = { tab, section, item };
+        if (section.tab !== 'start') return place;
+        startHit = startHit || place;
+    }
+    return startHit;
+}
+
 function setBreadcrumb(path) {
     const el = document.getElementById('breadcrumb');
-    const parts = path.split('/');
-    const crumbs = [];
+    const crumbs = [`<a href="#" data-crumb="home">Docs</a>`];
+    const place = navPlace(path);
 
-    crumbs.push(`<a href="#" data-crumb="wiki-home.md">Docs</a>`);
-
-    let acc = '';
-    for (let i = 0; i < parts.length - 1; i++) {
-        acc += (acc ? '/' : '') + parts[i];
-        const label = parts[i].replace(/-/g, ' ');
-        crumbs.push(`<span class="sep">/</span><span>${label}</span>`);
+    if (place && place.tab) {
+        crumbs.push(`<span class="sep">/</span><a href="#" data-crumb="tab">${escapeHtml(place.tab.label)}</a>`);
+        crumbs.push(`<span class="sep">/</span><span>${escapeHtml(place.section.title)}</span>`);
+        crumbs.push(`<span class="sep">/</span><span>${escapeHtml(place.item.label)}</span>`);
+    } else {
+        // A page outside the menu (a proof, an unlisted page): show its path.
+        const parts = path.split('/');
+        for (let i = 0; i < parts.length - 1; i++) {
+            crumbs.push(`<span class="sep">/</span><span>${escapeHtml(parts[i].replace(/-/g, ' '))}</span>`);
+        }
+        const file = parts[parts.length - 1].replace(/\.(md|ebnf)$/, '');
+        crumbs.push(`<span class="sep">/</span><span>${escapeHtml(file)}</span>`);
     }
-    const file = parts[parts.length - 1].replace(/\.(md|ebnf)$/, '');
-    crumbs.push(`<span class="sep">/</span><span>${file}</span>`);
 
     el.innerHTML = crumbs.join(' ');
-    el.querySelector('[data-crumb]')?.addEventListener('click', (e) => {
+    el.querySelector('[data-crumb="home"]')?.addEventListener('click', (e) => {
         e.preventDefault();
         loadDoc(navData.default || 'wiki-home.md');
+    });
+    el.querySelector('[data-crumb="tab"]')?.addEventListener('click', (e) => {
+        e.preventDefault();
+        const first = navData.sections
+            .filter((section) => section.tab === place.tab.id)
+            .flatMap((section) => section.items)
+            .find((item) => !item.external);
+        if (first) loadDoc(first.path);
     });
 }
 
