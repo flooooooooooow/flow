@@ -1,8 +1,10 @@
 # WebAssembly Gallery
 
-162 Flow examples compiled to WebAssembly, every one of them runnable in a
+161 Flow examples compiled to WebAssembly, every one of them runnable in a
 browser. Every one is the unedited source from this repository, put through
-Flow → C → `emcc`.
+Flow → C → `emcc`. 142 of them are also published through the MLIR backend,
+Flow → MLIR → LLVM → `emcc`. The gallery has a switch between the two, and a
+card whose program does not build through MLIR says why.
 
 **[Open the searchable live gallery](../wasm/index.html)**. Individual examples have shareable URLs, including [Gray Scott](../wasm/index.html#gray_scott), [Snake](../wasm/index.html#snake_gfx) and [2048](../wasm/index.html#2048_gfx). The pages below only run
 there. This page describes the examples; the interactive runners live in the separate static gallery under `/wasm/`.
@@ -18,6 +20,13 @@ Build the whole thing:
 python3 -m http.server 8000 --directory site
 # open http://localhost:8000/wasm/
 ```
+
+`--keep-c` leaves the C builds already in `site/wasm` as they are and adds
+only what is missing, such as the MLIR build in `NAME/mlir/`. `--backends c`
+skips MLIR. The card text comes from the header comment of each source, or
+from `scripts/tools/wasm_build/assets/gallery_summaries.tsv` when that has a
+line for the program. `gallery_skip.txt` beside it lists the programs the
+gallery leaves out, each with its reason.
 
 Build one program:
 
@@ -114,7 +123,7 @@ they are not built here.
 
 ## Every example builds
 
-The last holdout was `digits_mlp_metal.flow`: its Metal API has no browser
+The last holdout was [`digits_mlp_metal.flow`](../../examples/ml/digits_mlp_metal.flow): its Metal API has no browser
 counterpart, so `flow_gpu_*` are CPU-emulated on wasm (unified buffers become
 plain `malloc`'d memory, `flow_gpu_mul_f32` an elementwise CPU loop). The
 example's correctness gate still runs (the relu backward `dh = da · mask`
@@ -123,21 +132,21 @@ verifies `GPU == CPU`), and its card carries a `.degrade` note saying the
 
 Nine examples used to fail and now build:
 
-- `arena_frame.flow` and `manual_memory.flow` hit a real C-backend bug: the
+- [`arena_frame.flow`](../../examples/systems/arena_frame.flow) and [`manual_memory.flow`](../../examples/systems/manual_memory.flow) hit a real C-backend bug: the
   monomorphizer synthesized a second `sizeof_i32` next to the stdlib's concrete
   one, so the generated C redefined the symbol. The monomorphizer now resolves
   a generic specialization to an existing concrete declaration instead of
   synthesizing a twin.
-- `digits_mlp.flow` now links `runtime/flow_rt_support.c` for the monotonic
+- [`digits_mlp.flow`](../../examples/ml/digits_mlp.flow) now links `runtime/flow_rt_support.c` for the monotonic
   clock, like `tiny_pointers` does.
-- `system_info.flow` gets browser stubs for its host-only externs: the OS and
+- [`system_info.flow`](../../examples/systems/system_info.flow) gets browser stubs for its host-only externs: the OS and
   core count are read from the browser tab itself (`navigator.platform` /
   `navigator.hardwareConcurrency`), CPU feature flags degrade to `false`, and
   `print_kv_*` map to `printf`.
-- `graphics.flow` was library-shaped (no `main`); it now carries a demo entry
+- [`graphics.flow`](../../examples/graphics/graphics.flow) was library-shaped (no `main`); it now carries a demo entry
   point that exercises the constructors, conversions and clamps and gates its
   exit code on a self-check.
-- `digits_mlp_parallel.flow` now builds on real pthreads: Flow's parallel-for
+- [`digits_mlp_parallel.flow`](../../examples/ml/digits_mlp_parallel.flow) now builds on real pthreads: Flow's parallel-for
   orchestration (`lib/runtime/concurrency_parallel.flow`) compiles as a library
   and lands on `pthread_create` over SharedArrayBuffer and Web Workers
   (`-pthread -sPROXY_TO_PTHREAD`, one pre-spawned worker per shard plus one
@@ -146,25 +155,25 @@ Nine examples used to fail and now build:
   explains that it must be opened in a tab. Its batch size was raised 250 →
   1000 so each spawn carries enough work to beat the ~1 ms proxied spawn
   cost; the measured in-browser speedup is ~1.9×.
-- `parallel_sum.flow` (previously only in the `wasm-crossings` build) joins the
+- [`parallel_sum.flow`](../../examples/wasm/parallel_sum.flow) (previously only in the `wasm-crossings` build) joins the
   gallery as the second threaded card. Its 12,000,000-iteration shards are the
   textbook coarse grain, so it is the more dramatic of the two: ~6.1–6.5× in
   Chrome, with a measured ~0.4 ms floor for 8 empty spawn+join round trips.
-- `tape_mul.flow` runs the real reverse-mode AD tape: `lib/runtime/tape.flow`
+- [`tape_mul.flow`](../../examples/ml/tape_mul.flow) runs the real reverse-mode AD tape: `lib/runtime/tape.flow`
   (pure Flow, replacing the deleted `runtime/flow_tape.c`) compiles in as a
   library TU via the new `extra_flow_runtime` build option, the wasm analogue
   of the native launcher's `flow_runtime_flow_sources()`. It was previously
   mislabelled a "native runtime module"; the fix is a module-resolution
   plumbing fix, not a stub, and the page computes `dz/dx = 4`, `dz/dy = 3`
   with zero console errors.
-- `ga_flappy.flow` exposed a real compiler bug: its `fly()` call sites passed
+- [`ga_flappy.flow`](../../examples/ai/ga_flappy.flow) exposed a real compiler bug: its `fly()` call sites passed
   an int literal for a `u32` parameter plus an untyped constant, and the
   sole-overload fallback in `resolve_call` `break`-ed on the literal mismatch
   before discovering the unknown-typed argument, so the call was emitted
   unmangled while the definition was mangled (`undefined symbol fly`). The
   fallback now discovers unknown arg types up front; the example was broken
   natively too and now runs everywhere with its own PASS gate.
-- `blas_demo.flow` and `lu_decomposition.flow` get `runtime/blas_wasm.c`, a
+- [`blas_demo.flow`](../../examples/linalg/blas_demo.flow) and [`lu_decomposition.flow`](../../examples/linalg/lu_decomposition.flow) get `runtime/blas_wasm.c`, a
   plain, numerically correct shim for exactly the routines the stdlib calls
   (daxpy/dcopy/ddot/dnrm2/dscal/dgemv/dgemm + dgesv_/dgetrf_, linked via
   `extra_c`), matching Accelerate's semantics including column-major LAPACK.
@@ -172,19 +181,19 @@ Nine examples used to fail and now build:
   `max |Ax-b| = 0.00e+00`, `blas_demo` benchmarks 0.7→2.1 GFLOPS gemms and
   natively-identical solves. These two were also broken under `./flow run`
   (the launcher never linked a BLAS).
-- The `clock()` externs in `blas_demo.flow`, `falling_sand_gfx.flow`,
+- The `clock()` externs in [`blas_demo.flow`](../../examples/linalg/blas_demo.flow), [`falling_sand_gfx.flow`](../../examples/games/falling_sand_gfx.flow),
   `render3d.flow`, `fmm2d.flow` and `planet.flow` declared `-> i64`, but
   emscripten's `clock_t` is `i32`, so the import got a `signature_mismatch`
   stub that threw `unreachable` the first time a page timed something
   (blas_demo's first benchmark, falling_sand's FPS loop, ...). They now
   declare `-> i32`; µs-scale values fit i32 on both platforms.
-- `parallel_scaling.flow` is the third threaded card: one build, one page, and
+- [`parallel_scaling.flow`](../../examples/wasm/parallel_scaling.flow) is the third threaded card: one build, one page, and
   the program itself times the same Monte Carlo pi work partitioned over 2, 4
   and 8 workers, each worker count timed against its own serial baseline
   (different shard counts are different random samples). The measured curve in
   Chrome is ~3.8× → ~7.5× → ~15×, roughly linear scaling, monotone by the
   example's own PASS gate.
-- `async_primitives.flow` was the last "host-bound" failure that wasn't. The
+- [`async_primitives.flow`](../../examples/effects/async_primitives.flow) was the last "host-bound" failure that wasn't. The
   fiber runtime is pure Flow + portable C; only the context switch was native
   assembly. The wasm page gets `runtime/fiber_wasm.c`, the `flow_fiber_*`
   API on the Emscripten fiber API (Asyncify stack switching; wasm cannot
@@ -198,7 +207,7 @@ Nine examples used to fail and now build:
   externs like `usleep` were never declared because the generated C did not
   include `<unistd.h>`, which the transpiler now does when such an extern is
   present (async_primitives was the first program to call one).
-- `runtime_sha256.flow` was a stub candidate until it turned out that
+- [`runtime_sha256.flow`](../../examples/crypto/runtime_sha256.flow) was a stub candidate until it turned out that
   `lib/runtime/crypto.flow` is pure Flow, SHA-256 included, with no externs.
   The page links it as a library TU, so Flow's own hashing implementation runs
   in the browser and verifies the known empty-string digest. The only
@@ -207,7 +216,7 @@ Nine examples used to fail and now build:
   (a real CSPRNG), and the card carries a `.degrade` note saying so. Gallery
   cards for built-but-different examples can now carry such a note via the
   `note` field in `PAGE_EXTRAS`.
-- `digits_mlp_metal.flow` was the last non-builder. Its Metal runtime is
+- [`digits_mlp_metal.flow`](../../examples/ml/digits_mlp_metal.flow) was the last non-builder. Its Metal runtime is
   genuinely Apple-only, so `flow_gpu_*` are CPU-emulated in `EXTERN_STUBS`:
   `flow_gpu_alloc` returns `malloc`'d memory (unified-buffer semantics),
   `flow_gpu_host_ptr` is the identity, `flow_gpu_mul_f32` runs the

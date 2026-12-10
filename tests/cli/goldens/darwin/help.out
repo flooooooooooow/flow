@@ -39,6 +39,9 @@ Options:
   gpu-lower <program> --target spirv|msl|metal|mlx|ptx|cubin|hsaco|all [-o OUT] [--run]
                     Lower @gpu kernels through the MLIR gpu dialect; --run checks
                     them against the CPU build
+  gpu-report <program> [--chip t4|a100|h100|rtx4090|local | --chip-file F] [--sample N] [--measure] [-o DIR]
+                    Soft-run @gpu kernels warp by warp and model their time on a
+                    chip; --measure times them through Metal
   shader <program>   Run fill-shader demo (Metal; macOS)
   explain <program>  Print the compilation plan for every declarative
                     construct: implementations considered, their costs,

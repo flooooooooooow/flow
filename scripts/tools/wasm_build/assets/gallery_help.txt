@@ -1,6 +1,7 @@
 usage: flow tool wasm_build gallery [-h] [--out OUT] [--category CATEGORY]
                                     [--only [ONLY ...]] [--list] [-j JOBS] [-O OPT]
-                                    [--timeout TIMEOUT]
+                                    [--timeout TIMEOUT] [--backends {c,both}]
+                                    [--keep-c]
 
 Compile a list of Flow examples to WebAssembly and build the gallery.
 
@@ -13,3 +14,7 @@ options:
   -j JOBS, --jobs JOBS
   -O OPT
   --timeout TIMEOUT
+  --backends {c,both}   both (default) also builds each example through MLIR
+                        into NAME/mlir; c builds the C backend only
+  --keep-c              leave a C build already in OUT untouched and add
+                        only what is missing beside it

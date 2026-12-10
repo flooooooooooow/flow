@@ -1,0 +1,1896 @@
+# @module tools.flow_cli.gpu_sim
+# @means  The soft run of `flow gpu-report`: an interpreter for the kernel
+#         module `flow gpu-lower` builds (gpu.func with arith, math, scf
+#         and memref ops), run on the CPU build's launch spec and inputs,
+#         that counts what each warp of 32 lanes issues.
+#
+# A workgroup runs as one SIMT group: every instruction executes for the
+# lanes of its active mask, an scf.if narrows the mask for each side and
+# an scf.for keeps each lane until its own bound. A program that keeps
+# its barriers under uniform control flow (as @gpu requires) gets the
+# same result from this schedule as from any other, so the run can be
+# checked against the CPU build's out_IDX.bin.
+#
+# What it counts, per dispatch, for each warp of 32 consecutive lanes
+# with at least one active lane:
+#   warp instructions and active lanes per instruction class
+#   (gs_class_name); each scf.for trip adds two integer instructions, the
+#   increment and the compare
+#   FLOPs: an add, subtract, multiply or divide is 1, an fma 2
+#   global loads and stores: bytes asked for and distinct 32-byte sectors
+#   workgroup (shared) loads and stores: bytes, and the wavefronts the
+#   32 banks of 4 bytes need (1 without a bank conflict)
+#   barriers, and each buffer's distinct bytes read and written
+# It stops with a message on an index outside a buffer or a shared
+# array, and notes a shared read of an element no lane of the group has
+# written and a barrier under divergent control flow.
+
+import "tools/flow_cli/sys.flow"
+import "tools/flow_cli/gpu_passes.flow"
+import std.process { ProcStrs }
+
+extern {
+    function calloc(n: i64, size: i64) -> ptr<void>
+    function free(p: ptr<void>)
+    function memcpy(dst: ptr<void>, src: ptr<void>, n: i64) -> ptr<void>
+    function memset(dst: ptr<void>, c: i32, n: i64) -> ptr<void>
+    function strtod(s: string, end: ptr<void>) -> f64
+    function strtof(s: string, end: ptr<void>) -> f32
+    function strtoll(s: string, end: ptr<void>, base: i32) -> i64
+    function fmaf(a: f32, b: f32, c: f32) -> f32
+    function fma(a: f64, b: f64, c: f64) -> f64
+    function sqrtf(x: f32) -> f32
+    function expf(x: f32) -> f32
+    function exp2f(x: f32) -> f32
+    function logf(x: f32) -> f32
+    function log2f(x: f32) -> f32
+    function sinf(x: f32) -> f32
+    function cosf(x: f32) -> f32
+    function tanhf(x: f32) -> f32
+    function fabsf(x: f32) -> f32
+    function floorf(x: f32) -> f32
+    function ceilf(x: f32) -> f32
+    function powf(x: f32, y: f32) -> f32
+    function fmodf(x: f32, y: f32) -> f32
+    function sqrt(x: f64) -> f64
+    function exp(x: f64) -> f64
+    function exp2(x: f64) -> f64
+    function log(x: f64) -> f64
+    function log2(x: f64) -> f64
+    function sin(x: f64) -> f64
+    function cos(x: f64) -> f64
+    function tanh(x: f64) -> f64
+    function fabs(x: f64) -> f64
+    function floor(x: f64) -> f64
+    function ceil(x: f64) -> f64
+    function pow(x: f64, y: f64) -> f64
+    function fmod(x: f64, y: f64) -> f64
+}
+
+# ---------------------------------------------------------------------------
+# Codes
+# ---------------------------------------------------------------------------
+
+const T_I1: i32 = 1
+const T_I8: i32 = 2
+const T_I16: i32 = 3
+const T_I32: i32 = 4
+const T_I64: i32 = 5
+const T_IDX: i32 = 6
+const T_F32: i32 = 7
+const T_F64: i32 = 8
+
+const K_CONST: i32 = 1
+const K_ID: i32 = 2
+const K_IBIN: i32 = 3
+const K_FBIN: i32 = 4
+const K_FUN1: i32 = 5
+const K_FMA: i32 = 6
+const K_CMPI: i32 = 7
+const K_CMPF: i32 = 8
+const K_SELECT: i32 = 9
+const K_CAST: i32 = 10
+const K_LOAD: i32 = 11
+const K_STORE: i32 = 12
+const K_FOR: i32 = 13
+const K_IF: i32 = 14
+const K_ELSE: i32 = 15
+const K_END: i32 = 16
+const K_YIELD: i32 = 17
+const K_BARRIER: i32 = 18
+const K_RETURN: i32 = 19
+
+# Instruction classes. A constant, an index_cast, an id read and the
+# structured control flow are free: they are folded or become branches
+# this model does not price.
+export const GS_FP32: i32 = 0
+export const GS_FMA32: i32 = 1
+export const GS_FP64: i32 = 2
+export const GS_FMA64: i32 = 3
+export const GS_SFU: i32 = 4
+export const GS_INT: i32 = 5
+export const GS_IDIV: i32 = 6
+export const GS_CONV: i32 = 7
+export const GS_LDG: i32 = 8
+export const GS_STG: i32 = 9
+export const GS_LDS: i32 = 10
+export const GS_STS: i32 = 11
+export const GS_BAR: i32 = 12
+export const GS_NCLASS: i32 = 13
+
+# Counter vector of one dispatch: warp instructions per class, then active
+# lanes per class, then these.
+export const GX_FLOP32: i32 = 26
+export const GX_FLOP64: i32 = 27
+export const GX_LDG_BYTES: i32 = 28
+export const GX_STG_BYTES: i32 = 29
+export const GX_LDG_SECT: i32 = 30
+export const GX_STG_SECT: i32 = 31
+export const GX_LDS_BYTES: i32 = 32
+export const GX_STS_BYTES: i32 = 33
+export const GX_LDS_WAVES: i32 = 34
+export const GX_STS_WAVES: i32 = 35
+export const GX_GROUPS: i32 = 36
+export const GX_WARPS: i32 = 37
+export const GX_GROUPS_RUN: i32 = 38
+export const GX_UNIQ_RD: i32 = 39
+export const GX_UNIQ_WR: i32 = 40
+export const GX_N: i32 = 42
+
+export const GS_WARP: i32 = 32
+
+export function gs_class_name(c: i32) -> string {
+    if c == GS_FP32 { return "fp32" }
+    if c == GS_FMA32 { return "fma32" }
+    if c == GS_FP64 { return "fp64" }
+    if c == GS_FMA64 { return "fma64" }
+    if c == GS_SFU { return "sfu" }
+    if c == GS_INT { return "int" }
+    if c == GS_IDIV { return "idiv" }
+    if c == GS_CONV { return "conv" }
+    if c == GS_LDG { return "load_global" }
+    if c == GS_STG { return "store_global" }
+    if c == GS_LDS { return "load_shared" }
+    if c == GS_STS { return "store_shared" }
+    return "barrier"
+}
+
+# ---------------------------------------------------------------------------
+# The parsed kernel
+# ---------------------------------------------------------------------------
+
+export struct GsKern {
+    name: string,
+    wx: i32,
+    wy: i32,
+    wz: i32,
+    n: i32,
+    kind: ptr<i32>,
+    sub: ptr<i32>,
+    ty: ptr<i32>,
+    ty2: ptr<i32>,
+    cls: ptr<i32>,
+    res0: ptr<i32>,
+    nres: ptr<i32>,
+    op0: ptr<i32>,
+    nops: ptr<i32>,
+    blk0: ptr<i32>,
+    nblk: ptr<i32>,
+    ci: ptr<i64>,
+    cf: ptr<f64>,
+    jump: ptr<i32>,
+    line: ptr<i32>,
+    pool: ptr<i32>,
+    npool: i32,
+    nslots: i32,
+    argbase: i32,
+    nargs: i32,
+    arg_ty: ptr<i32>,
+    arg_mem: ptr<i32>,
+    nwg: i32,
+    wg_len: ptr<i32>,
+    wg_ty: ptr<i32>,
+    memof: ptr<i32>,
+    err: string
+}
+
+function gs_type(t: string) -> i32 {
+    let s: string = s_strip_all_space(t)
+    if s_eq(s, "f32") { return T_F32 }
+    if s_eq(s, "f64") { return T_F64 }
+    if s_eq(s, "i32") { return T_I32 }
+    if s_eq(s, "i64") { return T_I64 }
+    if s_eq(s, "index") { return T_IDX }
+    if s_eq(s, "i1") { return T_I1 }
+    if s_eq(s, "i8") { return T_I8 }
+    if s_eq(s, "i16") { return T_I16 }
+    return 0
+}
+
+export function gs_type_bytes(t: i32) -> i32 {
+    if t == T_F64 or t == T_I64 or t == T_IDX { return 8 }
+    if t == T_I16 { return 2 }
+    if t == T_I8 or t == T_I1 { return 1 }
+    return 4
+}
+
+function gs_is_float(t: i32) -> bool {
+    return t == T_F32 or t == T_F64
+}
+
+# The element type of a `memref<...xT...>` text.
+function gs_memref_elem(m: string) -> i32 {
+    let lt: i32 = s_find(m, "memref<", 0)
+    if lt < 0 { return 0 }
+    let mut end: i32 = s_find_byte(m, 44, lt)
+    let gt: i32 = s_find_byte(m, 62, lt)
+    if end < 0 or (gt >= 0 and gt < end) { end = gt }
+    let inner: string = s_slice(m, lt + 7, end)
+    let x: i32 = s_rfind_byte(inner, 120)
+    return gs_type(s_from(inner, x + 1))
+}
+
+# The leading element count of `memref<64xf32...>`, 0 for `?`.
+function gs_memref_len(m: string) -> i32 {
+    let lt: i32 = s_find(m, "memref<", 0)
+    if lt < 0 { return 0 }
+    let x: i32 = s_find_byte(m, 120, lt)
+    return s_atoi(s_slice(m, lt + 7, x), 0)
+}
+
+function gs_is_name_byte(c: i32) -> bool {
+    return (c >= 48 and c <= 57) or (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or c == 95
+}
+
+# Every `%name` of `s`, in order.
+function gs_names(s: string) -> ptr<ProcStrs> {
+    let out: ptr<ProcStrs> = sl_new()
+    let n: i32 = s_len(s)
+    let mut i: i32 = 0
+    while i < n {
+        if s_byte(s, i) == 37 {
+            let mut j: i32 = i + 1
+            while j < n and gs_is_name_byte(s_byte(s, j)) {
+                j = j + 1
+            }
+            sl_push(out, s_slice(s, i, j))
+            i = j
+        } else {
+            i = i + 1
+        }
+    }
+    return out
+}
+
+function gs_slot(k: ptr<GsKern>, name: string) -> i32 {
+    if s_starts(name, "%arg") {
+        return k[0].argbase + s_atoi(s_from(name, 4), 0)
+    }
+    return s_atoi(s_from(name, 1), 0 - 1)
+}
+
+function gs_push(k: ptr<GsKern>, v: i32) {
+    k[0].pool[k[0].npool] = v
+    k[0].npool = k[0].npool + 1
+}
+
+# Largest `%N` in a kernel's text.
+function gs_max_value(text: string) -> i32 {
+    let n: i32 = s_len(text)
+    let mut best: i32 = 0
+    let mut i: i32 = 0
+    while i < n {
+        if s_byte(text, i) == 37 {
+            let mut j: i32 = i + 1
+            let mut v: i32 = 0
+            while j < n and s_byte(text, j) >= 48 and s_byte(text, j) <= 57 {
+                v = v * 10 + s_byte(text, j) - 48
+                j = j + 1
+            }
+            if j > i + 1 and v > best { best = v }
+            i = j
+        } else {
+            i = i + 1
+        }
+    }
+    return best
+}
+
+function gs_ibin(op: string) -> i32 {
+    if s_eq(op, "arith.addi") { return 0 }
+    if s_eq(op, "arith.subi") { return 1 }
+    if s_eq(op, "arith.muli") { return 2 }
+    if s_eq(op, "arith.divsi") { return 3 }
+    if s_eq(op, "arith.divui") { return 4 }
+    if s_eq(op, "arith.remsi") { return 5 }
+    if s_eq(op, "arith.remui") { return 6 }
+    if s_eq(op, "arith.andi") { return 7 }
+    if s_eq(op, "arith.ori") { return 8 }
+    if s_eq(op, "arith.xori") { return 9 }
+    if s_eq(op, "arith.shli") { return 10 }
+    if s_eq(op, "arith.shrsi") { return 11 }
+    if s_eq(op, "arith.shrui") { return 12 }
+    if s_eq(op, "arith.maxsi") { return 13 }
+    if s_eq(op, "arith.minsi") { return 14 }
+    if s_eq(op, "arith.maxui") { return 15 }
+    if s_eq(op, "arith.minui") { return 16 }
+    return 0 - 1
+}
+
+function gs_fbin(op: string) -> i32 {
+    if s_eq(op, "arith.addf") { return 0 }
+    if s_eq(op, "arith.subf") { return 1 }
+    if s_eq(op, "arith.mulf") { return 2 }
+    if s_eq(op, "arith.divf") { return 3 }
+    if s_eq(op, "arith.maximumf") { return 4 }
+    if s_eq(op, "arith.minimumf") { return 5 }
+    if s_eq(op, "arith.remf") { return 6 }
+    if s_eq(op, "math.powf") { return 7 }
+    if s_eq(op, "arith.maxnumf") { return 8 }
+    if s_eq(op, "arith.minnumf") { return 9 }
+    return 0 - 1
+}
+
+function gs_fun1(op: string) -> i32 {
+    if s_eq(op, "arith.negf") { return 0 }
+    if s_eq(op, "math.sqrt") { return 1 }
+    if s_eq(op, "math.exp") { return 2 }
+    if s_eq(op, "math.exp2") { return 3 }
+    if s_eq(op, "math.log") { return 4 }
+    if s_eq(op, "math.log2") { return 5 }
+    if s_eq(op, "math.sin") { return 6 }
+    if s_eq(op, "math.cos") { return 7 }
+    if s_eq(op, "math.tanh") { return 8 }
+    if s_eq(op, "math.absf") { return 9 }
+    if s_eq(op, "math.floor") { return 10 }
+    if s_eq(op, "math.ceil") { return 11 }
+    return 0 - 1
+}
+
+function gs_cast(op: string) -> i32 {
+    if s_eq(op, "arith.index_cast") { return 0 }
+    if s_eq(op, "arith.sitofp") { return 1 }
+    if s_eq(op, "arith.uitofp") { return 2 }
+    if s_eq(op, "arith.fptosi") { return 3 }
+    if s_eq(op, "arith.fptoui") { return 4 }
+    if s_eq(op, "arith.extf") { return 5 }
+    if s_eq(op, "arith.truncf") { return 6 }
+    if s_eq(op, "arith.extsi") { return 7 }
+    if s_eq(op, "arith.extui") { return 8 }
+    if s_eq(op, "arith.trunci") { return 9 }
+    if s_eq(op, "arith.bitcast") { return 10 }
+    if s_eq(op, "arith.index_castui") { return 11 }
+    return 0 - 1
+}
+
+function gs_cmpi(p: string) -> i32 {
+    let w: ptr<ProcStrs> = s_words("eq ne slt sle sgt sge ult ule ugt uge")
+    let mut i: i32 = 0
+    while i < sl_len(w) {
+        if s_eq(sl_get(w, i), p) { return i }
+        i = i + 1
+    }
+    return 0 - 1
+}
+
+function gs_cmpf(p: string) -> i32 {
+    let w: ptr<ProcStrs> = s_words("false oeq ogt oge olt ole one ord ueq ugt uge ult ule une uno true")
+    let mut i: i32 = 0
+    while i < sl_len(w) {
+        if s_eq(sl_get(w, i), p) { return i }
+        i = i + 1
+    }
+    return 0 - 1
+}
+
+function gs_alloc_i32(n: i32) -> ptr<i32> {
+    return calloc(n as i64 + 1, 4) as ptr<i32>
+}
+
+# The type after the last " : " of an op's text; for a cast, the type
+# after " to ".
+function gs_result_type(rest: string) -> i32 {
+    let to: i32 = s_find(rest, " to ", 0)
+    if to >= 0 {
+        return gs_type(s_from(rest, to + 4))
+    }
+    let mut c: i32 = s_find(rest, " : ", 0)
+    let mut last: i32 = c
+    while c >= 0 {
+        last = c
+        c = s_find(rest, " : ", c + 3)
+    }
+    if last < 0 { return 0 }
+    let t: string = s_from(rest, last + 3)
+    # scf.yield and multi-result ops list several types: take the first.
+    let comma: i32 = s_find_byte(t, 44, 0)
+    if comma >= 0 {
+        return gs_type(s_slice(t, 0, comma))
+    }
+    return gs_type(t)
+}
+
+# The text before the type, where an op's operands are.
+function gs_operand_text(rest: string) -> string {
+    let c: i32 = s_find(rest, " : ", 0)
+    if c < 0 { return rest }
+    return s_slice(rest, 0, c)
+}
+
+# Parse one kernel, the text from `gpu.func @` to its end.
+export function gs_parse(text: string) -> ptr<GsKern> {
+    let k: ptr<GsKern> = calloc(1, sizeof<GsKern>()) as ptr<GsKern>
+    k[0].err = ""
+    let lines: ptr<ProcStrs> = s_lines(text)
+    let nl: i32 = sl_len(lines)
+    let head: string = sl_get(lines, 0)
+    let at: i32 = s_find(head, "gpu.func @", 0)
+    let paren: i32 = s_find_byte(head, 40, at)
+    k[0].name = s_slice(head, at + 10, paren)
+    let wg: ptr<ProcStrs> = gp_func_workgroup(head)
+    k[0].wx = s_atoi(sl_get(wg, 0), 1)
+    k[0].wy = s_atoi(sl_get(wg, 1), 1)
+    k[0].wz = s_atoi(sl_get(wg, 2), 1)
+    let maxv: i32 = gs_max_value(text)
+    let mut nargs: i32 = 0
+    while s_contains(head, "%arg" + s_itoa(nargs) + ":") {
+        nargs = nargs + 1
+    }
+    k[0].nargs = nargs
+    k[0].argbase = maxv + 1
+    k[0].nslots = maxv + 1 + nargs
+    k[0].arg_ty = gs_alloc_i32(nargs)
+    k[0].arg_mem = gs_alloc_i32(nargs)
+    k[0].memof = gs_alloc_i32(k[0].nslots)
+    let mut s: i32 = 0
+    while s < k[0].nslots {
+        k[0].memof[s] = 0 - 1
+        s = s + 1
+    }
+    # Arguments: `%argN: memref<?xT>` or `%argN: T`.
+    let mut a: i32 = 0
+    while a < nargs {
+        let key: string = "%arg" + s_itoa(a) + ": "
+        let p: i32 = s_find(head, key, 0)
+        let tail: string = s_from(head, p + s_len(key))
+        if s_starts(tail, "memref<") {
+            k[0].arg_ty[a] = gs_memref_elem(tail)
+            k[0].arg_mem[a] = 1
+            k[0].memof[k[0].argbase + a] = a
+        } else {
+            let mut e: i32 = s_find_byte(tail, 44, 0)
+            let close: i32 = s_find_byte(tail, 41, 0)
+            if e < 0 or (close >= 0 and close < e) { e = close }
+            k[0].arg_ty[a] = gs_type(s_slice(tail, 0, e))
+        }
+        a = a + 1
+    }
+    # Workgroup attributions: `workgroup(%1: memref<64xf32, ...> {...}, %2: ...)`.
+    k[0].wg_len = gs_alloc_i32(16)
+    k[0].wg_ty = gs_alloc_i32(16)
+    let wat: i32 = s_find(head, ") workgroup(", 0)
+    if wat >= 0 {
+        let wend: i32 = s_find(head, ") kernel", wat + 12)
+        let list: string = s_slice(head, wat + 12, wend)
+        let mut p: i32 = s_find_byte(list, 37, 0)
+        while p >= 0 {
+            let colon: i32 = s_find(list, ": memref<", p)
+            if colon < 0 { break }
+            let name: string = s_slice(list, p, colon)
+            let j: i32 = k[0].nwg
+            k[0].wg_len[j] = gs_memref_len(s_from(list, colon + 2))
+            k[0].wg_ty[j] = gs_memref_elem(s_from(list, colon + 2))
+            k[0].memof[gs_slot(k, name)] = 1000 + j
+            k[0].nwg = j + 1
+            let close: i32 = s_find(list, ">>", colon)
+            p = s_find(list, ", %", close)
+            if p >= 0 { p = p + 2 }
+        }
+    }
+    let cap: i32 = nl + 4
+    k[0].kind = gs_alloc_i32(cap)
+    k[0].sub = gs_alloc_i32(cap)
+    k[0].ty = gs_alloc_i32(cap)
+    k[0].ty2 = gs_alloc_i32(cap)
+    k[0].cls = gs_alloc_i32(cap)
+    k[0].res0 = gs_alloc_i32(cap)
+    k[0].nres = gs_alloc_i32(cap)
+    k[0].op0 = gs_alloc_i32(cap)
+    k[0].nops = gs_alloc_i32(cap)
+    k[0].blk0 = gs_alloc_i32(cap)
+    k[0].nblk = gs_alloc_i32(cap)
+    k[0].jump = gs_alloc_i32(cap)
+    k[0].line = gs_alloc_i32(cap)
+    k[0].ci = calloc(cap as i64, 8) as ptr<i64>
+    k[0].cf = calloc(cap as i64, 8) as ptr<f64>
+    k[0].pool = gs_alloc_i32(cap * 12 + 64)
+    # Open regions: the index of each scf.for / scf.if, innermost last.
+    let stack: ptr<i32> = gs_alloc_i32(cap)
+    let mut depth: i32 = 0
+    let mut li: i32 = 1
+    while li < nl {
+        let ln: string = s_chomp_all(sl_get(lines, li))
+        let t: string = s_strip_lead(ln)
+        li = li + 1
+        if s_len(t) == 0 { continue }
+        let i: i32 = k[0].n
+        k[0].line[i] = li - 1
+        k[0].cls[i] = 0 - 1
+        if s_eq(t, "}") {
+            if depth == 0 {
+                # The end of the gpu.func.
+                break
+            }
+            depth = depth - 1
+            let open: i32 = stack[depth]
+            k[0].kind[i] = K_END
+            k[0].jump[i] = open
+            if k[0].kind[open] == K_IF and k[0].jump[open] > 0 {
+                # An scf.if with an else: the else points at this end.
+                k[0].jump[k[0].jump[open]] = i
+            } else {
+                k[0].jump[open] = i
+            }
+            k[0].n = i + 1
+            continue
+        }
+        if s_starts(t, "} else {") {
+            let open2: i32 = stack[depth - 1]
+            k[0].kind[i] = K_ELSE
+            k[0].jump[open2] = i
+            k[0].n = i + 1
+            continue
+        }
+        let mut results: string = ""
+        let mut rest: string = t
+        let eq: i32 = s_find(t, " = ", 0)
+        if s_starts(t, "%") and eq > 0 {
+            results = s_slice(t, 0, eq)
+            rest = s_from(t, eq + 3)
+        }
+        let sp: i32 = s_find_byte(rest, 32, 0)
+        let mut op: string = rest
+        let mut args: string = ""
+        if sp >= 0 {
+            op = s_slice(rest, 0, sp)
+            args = s_from(rest, sp + 1)
+        }
+        let rnames: ptr<ProcStrs> = gs_names(results)
+        k[0].res0[i] = k[0].npool
+        k[0].nres[i] = sl_len(rnames)
+        let mut r: i32 = 0
+        while r < sl_len(rnames) {
+            gs_push(k, gs_slot(k, sl_get(rnames, r)))
+            r = r + 1
+        }
+        k[0].ty[i] = gs_result_type(rest)
+        let ib: i32 = gs_ibin(op)
+        let fb: i32 = gs_fbin(op)
+        let f1: i32 = gs_fun1(op)
+        let cv: i32 = gs_cast(op)
+        let mut onames: ptr<ProcStrs> = gs_names(gs_operand_text(args))
+        if s_eq(op, "arith.constant") {
+            k[0].kind[i] = K_CONST
+            # `arith.constant true` and `false` carry no type: they are i1.
+            let colon: i32 = s_find(args, " : ", 0)
+            let mut v: string = s_strip_all_space(args)
+            if colon >= 0 {
+                v = s_slice(args, 0, colon)
+            } else {
+                k[0].ty[i] = T_I1
+            }
+            let ty: i32 = k[0].ty[i]
+            if s_eq(v, "true") {
+                k[0].ci[i] = 1
+            } elif s_eq(v, "false") {
+                k[0].ci[i] = 0
+            } elif gs_is_float(ty) {
+                if s_starts(v, "0x") {
+                    let bits: i64 = strtoll(s_from(v, 2), 0 as ptr<void>, 16)
+                    let cell: ptr<i64> = calloc(1, 8) as ptr<i64>
+                    if ty == T_F32 {
+                        let c32: ptr<i32> = cell as ptr<i32>
+                        c32[0] = bits as i32
+                        let f: ptr<f32> = cell as ptr<f32>
+                        k[0].cf[i] = f[0] as f64
+                    } else {
+                        cell[0] = bits
+                        let d: ptr<f64> = cell as ptr<f64>
+                        k[0].cf[i] = d[0]
+                    }
+                } elif ty == T_F32 {
+                    k[0].cf[i] = strtof(v, 0 as ptr<void>) as f64
+                } else {
+                    k[0].cf[i] = strtod(v, 0 as ptr<void>)
+                }
+            } else {
+                k[0].ci[i] = strtoll(v, 0 as ptr<void>, 10)
+            }
+        } elif s_eq(op, "gpu.thread_id") or s_eq(op, "gpu.block_id") or s_eq(op, "gpu.grid_dim") or s_eq(op, "gpu.block_dim") {
+            k[0].kind[i] = K_ID
+            k[0].ty[i] = T_IDX
+            let mut which: i32 = 0
+            if s_eq(op, "gpu.block_id") { which = 1 }
+            if s_eq(op, "gpu.grid_dim") { which = 2 }
+            if s_eq(op, "gpu.block_dim") { which = 3 }
+            let dim: string = s_strip_all_space(args)
+            let mut dd: i32 = 0
+            if s_eq(dim, "y") { dd = 1 }
+            if s_eq(dim, "z") { dd = 2 }
+            k[0].sub[i] = which * 3 + dd
+        } elif ib >= 0 {
+            k[0].kind[i] = K_IBIN
+            k[0].sub[i] = ib
+            if ib >= 3 and ib <= 6 {
+                k[0].cls[i] = GS_IDIV
+            } else {
+                k[0].cls[i] = GS_INT
+            }
+        } elif fb >= 0 {
+            k[0].kind[i] = K_FBIN
+            k[0].sub[i] = fb
+            if fb == 3 or fb == 6 or fb == 7 {
+                k[0].cls[i] = GS_SFU
+            } elif k[0].ty[i] == T_F64 {
+                k[0].cls[i] = GS_FP64
+            } else {
+                k[0].cls[i] = GS_FP32
+            }
+        } elif f1 >= 0 {
+            k[0].kind[i] = K_FUN1
+            k[0].sub[i] = f1
+            if f1 == 0 or f1 == 9 {
+                if k[0].ty[i] == T_F64 {
+                    k[0].cls[i] = GS_FP64
+                } else {
+                    k[0].cls[i] = GS_FP32
+                }
+            } else {
+                k[0].cls[i] = GS_SFU
+            }
+        } elif s_eq(op, "math.fma") {
+            k[0].kind[i] = K_FMA
+            if k[0].ty[i] == T_F64 {
+                k[0].cls[i] = GS_FMA64
+            } else {
+                k[0].cls[i] = GS_FMA32
+            }
+        } elif s_eq(op, "arith.cmpi") or s_eq(op, "arith.cmpf") {
+            let comma: i32 = s_find_byte(args, 44, 0)
+            let pred: string = s_slice(args, 0, comma)
+            onames = gs_names(gs_operand_text(s_from(args, comma + 1)))
+            let cty: i32 = gs_result_type(rest)
+            k[0].ty2[i] = cty
+            k[0].ty[i] = T_I1
+            if s_eq(op, "arith.cmpi") {
+                k[0].kind[i] = K_CMPI
+                k[0].sub[i] = gs_cmpi(pred)
+                k[0].cls[i] = GS_INT
+            } else {
+                k[0].kind[i] = K_CMPF
+                k[0].sub[i] = gs_cmpf(pred)
+                if cty == T_F64 {
+                    k[0].cls[i] = GS_FP64
+                } else {
+                    k[0].cls[i] = GS_FP32
+                }
+            }
+            if k[0].sub[i] < 0 {
+                k[0].err = "unknown predicate " + pred
+            }
+        } elif s_eq(op, "arith.select") {
+            k[0].kind[i] = K_SELECT
+            k[0].cls[i] = GS_INT
+        } elif cv >= 0 {
+            k[0].kind[i] = K_CAST
+            k[0].sub[i] = cv
+            let c2: i32 = s_find(args, " : ", 0)
+            let to2: i32 = s_find(args, " to ", c2)
+            k[0].ty2[i] = gs_type(s_slice(args, c2 + 3, to2))
+            if cv != 0 and cv != 11 and cv != 10 {
+                k[0].cls[i] = GS_CONV
+            }
+        } elif s_eq(op, "memref.load") or s_eq(op, "memref.store") {
+            let mem: i32 = k[0].memof[gs_slot(k, sl_get(onames, sl_len(onames) - 2))]
+            if mem < 0 {
+                k[0].err = "a memref that is neither an argument nor a workgroup array: " + t
+            }
+            k[0].sub[i] = mem
+            if mem >= 1000 {
+                k[0].ty[i] = k[0].wg_ty[mem - 1000]
+            } else {
+                k[0].ty[i] = k[0].arg_ty[mem]
+            }
+            if s_eq(op, "memref.load") {
+                k[0].kind[i] = K_LOAD
+                if mem >= 1000 { k[0].cls[i] = GS_LDS } else { k[0].cls[i] = GS_LDG }
+            } else {
+                k[0].kind[i] = K_STORE
+                if mem >= 1000 { k[0].cls[i] = GS_STS } else { k[0].cls[i] = GS_STG }
+            }
+        } elif s_eq(op, "scf.for") {
+            k[0].kind[i] = K_FOR
+            # %iv = %lb to %ub step %st [iter_args(%a = %x, ...) -> (...)] {
+            let all: ptr<ProcStrs> = gs_names(args)
+            onames = sl_new()
+            sl_push(onames, sl_get(all, 1))
+            sl_push(onames, sl_get(all, 2))
+            sl_push(onames, sl_get(all, 3))
+            k[0].blk0[i] = k[0].npool
+            gs_push(k, gs_slot(k, sl_get(all, 0)))
+            let mut q: i32 = 4
+            while q + 1 < sl_len(all) {
+                sl_push(onames, sl_get(all, q + 1))
+                q = q + 2
+            }
+            let mut q2: i32 = 4
+            while q2 + 1 < sl_len(all) {
+                gs_push(k, gs_slot(k, sl_get(all, q2)))
+                q2 = q2 + 2
+            }
+            k[0].nblk[i] = 1 + (sl_len(all) - 4) / 2
+            stack[depth] = i
+            depth = depth + 1
+        } elif s_eq(op, "scf.if") {
+            k[0].kind[i] = K_IF
+            onames = sl_new()
+            sl_push(onames, sl_get(gs_names(args), 0))
+            stack[depth] = i
+            depth = depth + 1
+        } elif s_eq(op, "scf.yield") {
+            k[0].kind[i] = K_YIELD
+            k[0].jump[i] = stack[depth - 1]
+        } elif s_eq(op, "gpu.barrier") {
+            k[0].kind[i] = K_BARRIER
+            k[0].cls[i] = GS_BAR
+        } elif s_eq(op, "gpu.return") {
+            k[0].kind[i] = K_RETURN
+        } else {
+            k[0].err = "the soft run does not model " + op + " (" + k[0].name + ", line " + s_itoa(li - 1) + ")"
+            return k
+        }
+        k[0].op0[i] = k[0].npool
+        k[0].nops[i] = sl_len(onames)
+        let mut o: i32 = 0
+        while o < sl_len(onames) {
+            gs_push(k, gs_slot(k, sl_get(onames, o)))
+            o = o + 1
+        }
+        k[0].n = i + 1
+    }
+    return k
+}
+
+function s_strip_lead(s: string) -> string {
+    let mut i: i32 = 0
+    while i < s_len(s) and s_is_space(s_byte(s, i)) {
+        i = i + 1
+    }
+    return s_from(s, i)
+}
+
+# ---------------------------------------------------------------------------
+# Buffers
+# ---------------------------------------------------------------------------
+
+export struct GsBuf {
+    idx: i32,
+    ty: i32,
+    count: i64,
+    role: string,
+    data: ptr<u8>,
+    rd: ptr<u8>,
+    wr: ptr<u8>
+}
+
+# ---------------------------------------------------------------------------
+# The run
+# ---------------------------------------------------------------------------
+
+export struct GsRun {
+    nkern: i32,
+    kern: ptr<ptr<GsKern>>,
+    nbuf: i32,
+    buf: ptr<ptr<GsBuf>>,
+    ndisp: i32,
+    disp_kern: ptr<i32>,
+    disp_gx: ptr<i32>,
+    disp_gy: ptr<i32>,
+    disp_gz: ptr<i32>,
+    disp_ctr: ptr<i64>,
+    sample: i32,
+    notes: ptr<ProcStrs>,
+    err: string,
+    # Working state of the current group.
+    lanes: i32,
+    vals: ptr<i64>,
+    vf: ptr<f64>,
+    mask: ptr<u8>,
+    wact: ptr<i32>,
+    nwarp: i32,
+    tid: ptr<i64>,
+    bid0: i64,
+    bid1: i64,
+    bid2: i64,
+    grid0: i64,
+    grid1: i64,
+    grid2: i64,
+    bind: ptr<i32>,
+    wg: ptr<ptr<u8>>,
+    wginit: ptr<ptr<u8>>,
+    ctr: ptr<i64>,
+    tmp: ptr<i64>,
+    addr: ptr<i64>,
+    uninit_noted: bool,
+    div_bar_noted: bool
+}
+
+function gs_fail(r: ptr<GsRun>, msg: string) -> i32 {
+    if s_len(r[0].err) == 0 {
+        r[0].err = msg
+    }
+    return 1
+}
+
+# Count instruction class `cls` for every warp with an active lane at mask
+# level d.
+function gs_count(r: ptr<GsRun>, cls: i32, d: i32) {
+    let nw: i32 = r[0].nwarp
+    let mut w: i32 = 0
+    while w < nw {
+        let a: i32 = r[0].wact[d * nw + w]
+        if a > 0 {
+            r[0].ctr[cls] = r[0].ctr[cls] + 1
+            r[0].ctr[GS_NCLASS + cls] = r[0].ctr[GS_NCLASS + cls] + (a as i64)
+        }
+        w = w + 1
+    }
+}
+
+# Recompute the active lanes per warp of mask level d; true when any.
+function gs_set_active(r: ptr<GsRun>, d: i32) -> bool {
+    let nw: i32 = r[0].nwarp
+    let l: i32 = r[0].lanes
+    let base: i32 = d * l
+    let mut any: bool = false
+    let mut w: i32 = 0
+    while w < nw {
+        let mut a: i32 = 0
+        let mut j: i32 = w * GS_WARP
+        let mut stop: i32 = j + GS_WARP
+        if stop > l { stop = l }
+        while j < stop {
+            if r[0].mask[base + j] != 0 { a = a + 1 }
+            j = j + 1
+        }
+        r[0].wact[d * nw + w] = a
+        if a > 0 { any = true }
+        w = w + 1
+    }
+    return any
+}
+
+function gs_norm(v: i64, ty: i32) -> i64 {
+    if ty == T_I32 { return (v as i32) as i64 }
+    if ty == T_I1 { return v & 1 }
+    if ty == T_I8 {
+        let b: i64 = v & 255
+        if b >= 128 { return b - 256 }
+        return b
+    }
+    if ty == T_I16 {
+        let h: i64 = v & 65535
+        if h >= 32768 { return h - 65536 }
+        return h
+    }
+    return v
+}
+
+function gs_unsigned(v: i64, ty: i32) -> i64 {
+    if ty == T_I32 { return v & 4294967295 }
+    if ty == T_I16 { return v & 65535 }
+    if ty == T_I8 { return v & 255 }
+    if ty == T_I1 { return v & 1 }
+    return v
+}
+
+function gs_round(x: f64, ty: i32) -> f64 {
+    if ty == T_F32 { return (x as f32) as f64 }
+    return x
+}
+
+function gs_isnan(x: f64) -> bool {
+    return x != x
+}
+
+# Load from buffer b element e as the run's value representation.
+function gs_buf_get(b: ptr<GsBuf>, e: i64, ty: i32, cell_f: ptr<f64>) -> i64 {
+    if ty == T_F32 {
+        let p: ptr<f32> = b[0].data as ptr<f32>
+        cell_f[0] = p[e] as f64
+        let ci: ptr<i64> = cell_f as ptr<i64>
+        return ci[0]
+    }
+    if ty == T_F64 or ty == T_I64 or ty == T_IDX {
+        let p64: ptr<i64> = b[0].data as ptr<i64>
+        return p64[e]
+    }
+    if ty == T_I32 {
+        let p32: ptr<i32> = b[0].data as ptr<i32>
+        return p32[e] as i64
+    }
+    let p8: ptr<u8> = b[0].data
+    return gs_norm(p8[e] as i64, ty)
+}
+
+function gs_buf_put(b: ptr<GsBuf>, e: i64, ty: i32, v: i64, cell: ptr<i64>) {
+    if ty == T_F32 {
+        cell[0] = v
+        let df: ptr<f64> = cell as ptr<f64>
+        let p: ptr<f32> = b[0].data as ptr<f32>
+        p[e] = df[0] as f32
+        return
+    }
+    if ty == T_F64 or ty == T_I64 or ty == T_IDX {
+        let p64: ptr<i64> = b[0].data as ptr<i64>
+        p64[e] = v
+        return
+    }
+    if ty == T_I32 {
+        let p32: ptr<i32> = b[0].data as ptr<i32>
+        p32[e] = v as i32
+        return
+    }
+    let p8: ptr<u8> = b[0].data
+    p8[e] = (v & 255) as u8
+}
+
+# Distinct values among the active lanes of one warp, in addr[0..n).
+function gs_distinct(addr: ptr<i64>, n: i32) -> i32 {
+    let mut c: i32 = 0
+    let mut i: i32 = 0
+    while i < n {
+        let mut seen: bool = false
+        let mut j: i32 = 0
+        while j < i {
+            if addr[j] == addr[i] {
+                seen = true
+                break
+            }
+            j = j + 1
+        }
+        if not seen { c = c + 1 }
+        i = i + 1
+    }
+    return c
+}
+
+# Wavefronts for one warp's shared access: the most distinct 4-byte words
+# that fall in one of the 32 banks. addr holds byte addresses.
+function gs_waves(addr: ptr<i64>, n: i32) -> i32 {
+    if n == 0 { return 0 }
+    let per: ptr<i32> = calloc(32, 4) as ptr<i32>
+    let mut i: i32 = 0
+    while i < n {
+        let w: i64 = addr[i] >> 2
+        let mut seen: bool = false
+        let mut j: i32 = 0
+        while j < i {
+            if (addr[j] >> 2) == w {
+                seen = true
+                break
+            }
+            j = j + 1
+        }
+        if not seen {
+            let bank: i32 = (w & 31) as i32
+            per[bank] = per[bank] + 1
+        }
+        i = i + 1
+    }
+    let mut best: i32 = 0
+    let mut b: i32 = 0
+    while b < 32 {
+        if per[b] > best { best = per[b] }
+        b = b + 1
+    }
+    free(per as ptr<void>)
+    return best
+}
+
+# Execute instructions [from, to) of k for the lanes of mask level d.
+function gs_exec(r: ptr<GsRun>, k: ptr<GsKern>, from: i32, to: i32, d: i32) -> i32 {
+    let l: i32 = r[0].lanes
+    let mbase: i32 = d * l
+    let mut i: i32 = from
+    while i < to {
+        let kind: i32 = k[0].kind[i]
+        let ty: i32 = k[0].ty[i]
+        let op: i32 = k[0].op0[i]
+        let res: i32 = k[0].pool[k[0].res0[i]]
+        if k[0].cls[i] >= 0 and kind != K_LOAD and kind != K_STORE and kind != K_BARRIER {
+            gs_count(r, k[0].cls[i], d)
+        }
+        if kind == K_CONST {
+            let mut j: i32 = 0
+            while j < l {
+                if r[0].mask[mbase + j] != 0 {
+                    if gs_is_float(ty) {
+                        r[0].vf[res * l + j] = k[0].cf[i]
+                    } else {
+                        r[0].vals[res * l + j] = k[0].ci[i]
+                    }
+                }
+                j = j + 1
+            }
+        } elif kind == K_ID {
+            let which: i32 = k[0].sub[i] / 3
+            let dim: i32 = k[0].sub[i] - which * 3
+            let mut j: i32 = 0
+            while j < l {
+                if r[0].mask[mbase + j] != 0 {
+                    let mut v: i64 = 0
+                    if which == 0 {
+                        v = r[0].tid[j * 3 + dim]
+                    } elif which == 1 {
+                        if dim == 0 { v = r[0].bid0 } elif dim == 1 { v = r[0].bid1 } else { v = r[0].bid2 }
+                    } elif which == 2 {
+                        if dim == 0 { v = r[0].grid0 } elif dim == 1 { v = r[0].grid1 } else { v = r[0].grid2 }
+                    } else {
+                        if dim == 0 { v = k[0].wx as i64 } elif dim == 1 { v = k[0].wy as i64 } else { v = k[0].wz as i64 }
+                    }
+                    r[0].vals[res * l + j] = v
+                }
+                j = j + 1
+            }
+        } elif kind == K_IBIN {
+            let a: i32 = k[0].pool[op]
+            let b: i32 = k[0].pool[op + 1]
+            let sub: i32 = k[0].sub[i]
+            let mut j: i32 = 0
+            while j < l {
+                if r[0].mask[mbase + j] != 0 {
+                    let x: i64 = r[0].vals[a * l + j]
+                    let y: i64 = r[0].vals[b * l + j]
+                    let mut v: i64 = 0
+                    if sub == 0 { v = x + y }
+                    elif sub == 1 { v = x - y }
+                    elif sub == 2 { v = x * y }
+                    elif sub == 3 or sub == 5 {
+                        if y == 0 {
+                            return gs_fail(r, k[0].name + ": integer division by zero (line " + s_itoa(k[0].line[i]) + ")")
+                        }
+                        if sub == 3 { v = x / y } else { v = x % y }
+                    } elif sub == 4 or sub == 6 {
+                        let ux: i64 = gs_unsigned(x, ty)
+                        let uy: i64 = gs_unsigned(y, ty)
+                        if uy == 0 {
+                            return gs_fail(r, k[0].name + ": integer division by zero (line " + s_itoa(k[0].line[i]) + ")")
+                        }
+                        if sub == 4 { v = ux / uy } else { v = ux % uy }
+                    } elif sub == 7 { v = x & y }
+                    elif sub == 8 { v = x | y }
+                    elif sub == 9 { v = x ^ y }
+                    elif sub == 10 {
+                        if y < 0 or y >= (gs_type_bytes(ty) * 8) as i64 { v = 0 } else { v = x << y }
+                    } elif sub == 11 {
+                        if y < 0 or y >= (gs_type_bytes(ty) * 8) as i64 { v = 0 } else { v = x >> y }
+                    } elif sub == 12 {
+                        if y < 0 or y >= (gs_type_bytes(ty) * 8) as i64 { v = 0 } else { v = gs_unsigned(x, ty) >> y }
+                    } elif sub == 13 { if x > y { v = x } else { v = y } }
+                    elif sub == 14 { if x < y { v = x } else { v = y } }
+                    elif sub == 15 { if gs_unsigned(x, ty) > gs_unsigned(y, ty) { v = x } else { v = y } }
+                    else { if gs_unsigned(x, ty) < gs_unsigned(y, ty) { v = x } else { v = y } }
+                    r[0].vals[res * l + j] = gs_norm(v, ty)
+                }
+                j = j + 1
+            }
+        } elif kind == K_FBIN {
+            let a: i32 = k[0].pool[op]
+            let b: i32 = k[0].pool[op + 1]
+            let sub: i32 = k[0].sub[i]
+            let mut lanes: i64 = 0
+            let mut j: i32 = 0
+            while j < l {
+                if r[0].mask[mbase + j] != 0 {
+                    lanes = lanes + 1
+                    let x: f64 = r[0].vf[a * l + j]
+                    let y: f64 = r[0].vf[b * l + j]
+                    let mut v: f64 = 0.0
+                    if ty == T_F32 {
+                        let x32: f32 = x as f32
+                        let y32: f32 = y as f32
+                        let mut v32: f32 = 0.0
+                        if sub == 0 { v32 = x32 + y32 }
+                        elif sub == 1 { v32 = x32 - y32 }
+                        elif sub == 2 { v32 = x32 * y32 }
+                        elif sub == 3 { v32 = x32 / y32 }
+                        elif sub == 6 { v32 = fmodf(x32, y32) }
+                        elif sub == 7 { v32 = powf(x32, y32) }
+                        elif sub == 4 or sub == 8 {
+                            if gs_isnan(x) and sub == 4 { v32 = x32 } elif gs_isnan(y) and sub == 4 { v32 = y32 } elif gs_isnan(x) { v32 = y32 } elif gs_isnan(y) { v32 = x32 } elif x32 > y32 { v32 = x32 } else { v32 = y32 }
+                        } else {
+                            if gs_isnan(x) and sub == 5 { v32 = x32 } elif gs_isnan(y) and sub == 5 { v32 = y32 } elif gs_isnan(x) { v32 = y32 } elif gs_isnan(y) { v32 = x32 } elif x32 < y32 { v32 = x32 } else { v32 = y32 }
+                        }
+                        v = v32 as f64
+                    } else {
+                        if sub == 0 { v = x + y }
+                        elif sub == 1 { v = x - y }
+                        elif sub == 2 { v = x * y }
+                        elif sub == 3 { v = x / y }
+                        elif sub == 6 { v = fmod(x, y) }
+                        elif sub == 7 { v = pow(x, y) }
+                        elif sub == 4 or sub == 8 {
+                            if gs_isnan(x) and sub == 4 { v = x } elif gs_isnan(y) and sub == 4 { v = y } elif gs_isnan(x) { v = y } elif gs_isnan(y) { v = x } elif x > y { v = x } else { v = y }
+                        } else {
+                            if gs_isnan(x) and sub == 5 { v = x } elif gs_isnan(y) and sub == 5 { v = y } elif gs_isnan(x) { v = y } elif gs_isnan(y) { v = x } elif x < y { v = x } else { v = y }
+                        }
+                    }
+                    r[0].vf[res * l + j] = v
+                }
+                j = j + 1
+            }
+            if sub <= 3 {
+                if ty == T_F64 {
+                    r[0].ctr[GX_FLOP64] = r[0].ctr[GX_FLOP64] + lanes
+                } else {
+                    r[0].ctr[GX_FLOP32] = r[0].ctr[GX_FLOP32] + lanes
+                }
+            }
+        } elif kind == K_FUN1 {
+            let a: i32 = k[0].pool[op]
+            let sub: i32 = k[0].sub[i]
+            let mut j: i32 = 0
+            while j < l {
+                if r[0].mask[mbase + j] != 0 {
+                    let x: f64 = r[0].vf[a * l + j]
+                    let mut v: f64 = 0.0
+                    if ty == T_F32 {
+                        let x32: f32 = x as f32
+                        let mut v32: f32 = 0.0
+                        if sub == 0 { v32 = 0.0 - x32 }
+                        elif sub == 1 { v32 = sqrtf(x32) }
+                        elif sub == 2 { v32 = expf(x32) }
+                        elif sub == 3 { v32 = exp2f(x32) }
+                        elif sub == 4 { v32 = logf(x32) }
+                        elif sub == 5 { v32 = log2f(x32) }
+                        elif sub == 6 { v32 = sinf(x32) }
+                        elif sub == 7 { v32 = cosf(x32) }
+                        elif sub == 8 { v32 = tanhf(x32) }
+                        elif sub == 9 { v32 = fabsf(x32) }
+                        elif sub == 10 { v32 = floorf(x32) }
+                        else { v32 = ceilf(x32) }
+                        v = v32 as f64
+                    } else {
+                        if sub == 0 { v = 0.0 - x }
+                        elif sub == 1 { v = sqrt(x) }
+                        elif sub == 2 { v = exp(x) }
+                        elif sub == 3 { v = exp2(x) }
+                        elif sub == 4 { v = log(x) }
+                        elif sub == 5 { v = log2(x) }
+                        elif sub == 6 { v = sin(x) }
+                        elif sub == 7 { v = cos(x) }
+                        elif sub == 8 { v = tanh(x) }
+                        elif sub == 9 { v = fabs(x) }
+                        elif sub == 10 { v = floor(x) }
+                        else { v = ceil(x) }
+                    }
+                    r[0].vf[res * l + j] = v
+                }
+                j = j + 1
+            }
+        } elif kind == K_FMA {
+            let a: i32 = k[0].pool[op]
+            let b: i32 = k[0].pool[op + 1]
+            let c: i32 = k[0].pool[op + 2]
+            let mut lanes: i64 = 0
+            let mut j: i32 = 0
+            while j < l {
+                if r[0].mask[mbase + j] != 0 {
+                    lanes = lanes + 1
+                    let x: f64 = r[0].vf[a * l + j]
+                    let y: f64 = r[0].vf[b * l + j]
+                    let z: f64 = r[0].vf[c * l + j]
+                    if ty == T_F32 {
+                        r[0].vf[res * l + j] = fmaf(x as f32, y as f32, z as f32) as f64
+                    } else {
+                        r[0].vf[res * l + j] = fma(x, y, z)
+                    }
+                }
+                j = j + 1
+            }
+            if ty == T_F64 {
+                r[0].ctr[GX_FLOP64] = r[0].ctr[GX_FLOP64] + 2 * lanes
+            } else {
+                r[0].ctr[GX_FLOP32] = r[0].ctr[GX_FLOP32] + 2 * lanes
+            }
+        } elif kind == K_CMPI {
+            let a: i32 = k[0].pool[op]
+            let b: i32 = k[0].pool[op + 1]
+            let p: i32 = k[0].sub[i]
+            let ct: i32 = k[0].ty2[i]
+            let mut j: i32 = 0
+            while j < l {
+                if r[0].mask[mbase + j] != 0 {
+                    let x: i64 = r[0].vals[a * l + j]
+                    let y: i64 = r[0].vals[b * l + j]
+                    let ux: i64 = gs_unsigned(x, ct)
+                    let uy: i64 = gs_unsigned(y, ct)
+                    let mut v: bool = false
+                    if p == 0 { v = x == y }
+                    elif p == 1 { v = x != y }
+                    elif p == 2 { v = x < y }
+                    elif p == 3 { v = x <= y }
+                    elif p == 4 { v = x > y }
+                    elif p == 5 { v = x >= y }
+                    elif p == 6 { v = ux < uy }
+                    elif p == 7 { v = ux <= uy }
+                    elif p == 8 { v = ux > uy }
+                    else { v = ux >= uy }
+                    if v { r[0].vals[res * l + j] = 1 } else { r[0].vals[res * l + j] = 0 }
+                }
+                j = j + 1
+            }
+        } elif kind == K_CMPF {
+            let a: i32 = k[0].pool[op]
+            let b: i32 = k[0].pool[op + 1]
+            let p: i32 = k[0].sub[i]
+            let mut j: i32 = 0
+            while j < l {
+                if r[0].mask[mbase + j] != 0 {
+                    let x: f64 = r[0].vf[a * l + j]
+                    let y: f64 = r[0].vf[b * l + j]
+                    let un: bool = gs_isnan(x) or gs_isnan(y)
+                    let mut v: bool = false
+                    # false oeq ogt oge olt ole one ord ueq ugt uge ult ule une uno true
+                    if p == 0 { v = false }
+                    elif p == 1 { v = not un and x == y }
+                    elif p == 2 { v = not un and x > y }
+                    elif p == 3 { v = not un and x >= y }
+                    elif p == 4 { v = not un and x < y }
+                    elif p == 5 { v = not un and x <= y }
+                    elif p == 6 { v = not un and x != y }
+                    elif p == 7 { v = not un }
+                    elif p == 8 { v = un or x == y }
+                    elif p == 9 { v = un or x > y }
+                    elif p == 10 { v = un or x >= y }
+                    elif p == 11 { v = un or x < y }
+                    elif p == 12 { v = un or x <= y }
+                    elif p == 13 { v = un or x != y }
+                    elif p == 14 { v = un }
+                    else { v = true }
+                    if v { r[0].vals[res * l + j] = 1 } else { r[0].vals[res * l + j] = 0 }
+                }
+                j = j + 1
+            }
+        } elif kind == K_SELECT {
+            let c: i32 = k[0].pool[op]
+            let a: i32 = k[0].pool[op + 1]
+            let b: i32 = k[0].pool[op + 2]
+            let mut j: i32 = 0
+            while j < l {
+                if r[0].mask[mbase + j] != 0 {
+                    if r[0].vals[c * l + j] != 0 {
+                        r[0].vals[res * l + j] = r[0].vals[a * l + j]
+                    } else {
+                        r[0].vals[res * l + j] = r[0].vals[b * l + j]
+                    }
+                }
+                j = j + 1
+            }
+        } elif kind == K_CAST {
+            let a: i32 = k[0].pool[op]
+            let sub: i32 = k[0].sub[i]
+            let from_ty: i32 = k[0].ty2[i]
+            let mut j: i32 = 0
+            while j < l {
+                if r[0].mask[mbase + j] != 0 {
+                    if sub == 0 or sub == 7 or sub == 9 {
+                        r[0].vals[res * l + j] = gs_norm(r[0].vals[a * l + j], ty)
+                    } elif sub == 8 or sub == 11 {
+                        r[0].vals[res * l + j] = gs_norm(gs_unsigned(r[0].vals[a * l + j], from_ty), ty)
+                    } elif sub == 1 {
+                        r[0].vf[res * l + j] = gs_round(r[0].vals[a * l + j] as f64, ty)
+                    } elif sub == 2 {
+                        r[0].vf[res * l + j] = gs_round(gs_unsigned(r[0].vals[a * l + j], from_ty) as f64, ty)
+                    } elif sub == 3 or sub == 4 {
+                        let x: f64 = r[0].vf[a * l + j]
+                        if gs_isnan(x) or x >= 9223372036854775807.0 or x <= 0.0 - 9223372036854775807.0 {
+                            return gs_fail(r, k[0].name + ": a float to integer cast out of range (line " + s_itoa(k[0].line[i]) + ")")
+                        }
+                        r[0].vals[res * l + j] = gs_norm(x as i64, ty)
+                    } elif sub == 5 or sub == 6 {
+                        r[0].vf[res * l + j] = gs_round(r[0].vf[a * l + j], ty)
+                    } else {
+                        return gs_fail(r, k[0].name + ": the soft run does not model arith.bitcast (line " + s_itoa(k[0].line[i]) + ")")
+                    }
+                }
+                j = j + 1
+            }
+        } elif kind == K_LOAD or kind == K_STORE {
+            let rc: i32 = gs_mem(r, k, i, d)
+            if rc != 0 { return rc }
+        } elif kind == K_IF {
+            let rc2: i32 = gs_if(r, k, i, d)
+            if rc2 != 0 { return rc2 }
+            let e: i32 = k[0].jump[i]
+            if k[0].kind[e] == K_ELSE {
+                i = k[0].jump[e]
+            } else {
+                i = e
+            }
+        } elif kind == K_FOR {
+            let rc3: i32 = gs_for(r, k, i, d)
+            if rc3 != 0 { return rc3 }
+            i = k[0].jump[i]
+        } elif kind == K_YIELD {
+            gs_yield(r, k, i, d)
+        } elif kind == K_BARRIER {
+            let mut full: bool = true
+            let mut j: i32 = 0
+            while j < l {
+                if r[0].mask[mbase + j] == 0 and r[0].mask[j] != 0 {
+                    full = false
+                }
+                j = j + 1
+            }
+            if not full and not r[0].div_bar_noted {
+                sl_push(r[0].notes, k[0].name + ": a barrier under divergent control flow (line " + s_itoa(k[0].line[i]) + ")")
+                r[0].div_bar_noted = true
+            }
+            gs_count(r, GS_BAR, d)
+        }
+        i = i + 1
+    }
+    return 0
+}
+
+function gs_yield(r: ptr<GsRun>, k: ptr<GsKern>, i: i32, d: i32) {
+    let l: i32 = r[0].lanes
+    let mbase: i32 = d * l
+    let owner: i32 = k[0].jump[i]
+    let n: i32 = k[0].nops[i]
+    let mut dst0: i32 = k[0].res0[owner]
+    if k[0].kind[owner] == K_FOR {
+        # The iteration's values become the loop's block arguments.
+        dst0 = k[0].blk0[owner] + 1
+    }
+    # Through tmp, so `scf.yield %b, %a` swaps.
+    let mut q: i32 = 0
+    while q < n {
+        let src: i32 = k[0].pool[k[0].op0[i] + q]
+        let mut j: i32 = 0
+        while j < l {
+            r[0].tmp[q * l + j] = r[0].vals[src * l + j]
+            j = j + 1
+        }
+        q = q + 1
+    }
+    q = 0
+    while q < n {
+        let dst: i32 = k[0].pool[dst0 + q]
+        let mut j: i32 = 0
+        while j < l {
+            if r[0].mask[mbase + j] != 0 {
+                r[0].vals[dst * l + j] = r[0].tmp[q * l + j]
+            }
+            j = j + 1
+        }
+        q = q + 1
+    }
+}
+
+function gs_if(r: ptr<GsRun>, k: ptr<GsKern>, i: i32, d: i32) -> i32 {
+    let l: i32 = r[0].lanes
+    let c: i32 = k[0].pool[k[0].op0[i]]
+    let e: i32 = k[0].jump[i]
+    let mut stop: i32 = e
+    if k[0].kind[e] == K_ELSE { stop = e }
+    let mut j: i32 = 0
+    while j < l {
+        let on: bool = r[0].mask[d * l + j] != 0 and r[0].vals[c * l + j] != 0
+        if on { r[0].mask[(d + 1) * l + j] = 1 } else { r[0].mask[(d + 1) * l + j] = 0 }
+        j = j + 1
+    }
+    if gs_set_active(r, d + 1) {
+        let rc: i32 = gs_exec(r, k, i + 1, stop, d + 1)
+        if rc != 0 { return rc }
+    }
+    if k[0].kind[e] == K_ELSE {
+        j = 0
+        while j < l {
+            let off: bool = r[0].mask[d * l + j] != 0 and r[0].vals[c * l + j] == 0
+            if off { r[0].mask[(d + 1) * l + j] = 1 } else { r[0].mask[(d + 1) * l + j] = 0 }
+            j = j + 1
+        }
+        if gs_set_active(r, d + 1) {
+            let rc2: i32 = gs_exec(r, k, e + 1, k[0].jump[e], d + 1)
+            if rc2 != 0 { return rc2 }
+        }
+    }
+    return 0
+}
+
+function gs_for(r: ptr<GsRun>, k: ptr<GsKern>, i: i32, d: i32) -> i32 {
+    let l: i32 = r[0].lanes
+    let op: i32 = k[0].op0[i]
+    let lb: i32 = k[0].pool[op]
+    let ub: i32 = k[0].pool[op + 1]
+    let st: i32 = k[0].pool[op + 2]
+    let blk: i32 = k[0].blk0[i]
+    let iv: i32 = k[0].pool[blk]
+    let niter: i32 = k[0].nblk[i] - 1
+    let end: i32 = k[0].jump[i]
+    let mut j: i32 = 0
+    while j < l {
+        if r[0].mask[d * l + j] != 0 {
+            r[0].vals[iv * l + j] = r[0].vals[lb * l + j]
+            let mut q: i32 = 0
+            while q < niter {
+                let dst: i32 = k[0].pool[blk + 1 + q]
+                let src: i32 = k[0].pool[op + 3 + q]
+                r[0].vals[dst * l + j] = r[0].vals[src * l + j]
+                q = q + 1
+            }
+            if r[0].vals[st * l + j] <= 0 {
+                return gs_fail(r, k[0].name + ": an scf.for with a step that is not positive (line " + s_itoa(k[0].line[i]) + ")")
+            }
+        }
+        j = j + 1
+    }
+    let mut trips: i64 = 0
+    while true {
+        j = 0
+        while j < l {
+            let on: bool = r[0].mask[d * l + j] != 0 and r[0].vals[iv * l + j] < r[0].vals[ub * l + j]
+            if on { r[0].mask[(d + 1) * l + j] = 1 } else { r[0].mask[(d + 1) * l + j] = 0 }
+            j = j + 1
+        }
+        if not gs_set_active(r, d + 1) { break }
+        # A trip's increment and compare: a GPU compiler that does not
+        # unroll the loop issues both.
+        gs_count(r, GS_INT, d + 1)
+        gs_count(r, GS_INT, d + 1)
+        let rc: i32 = gs_exec(r, k, i + 1, end, d + 1)
+        if rc != 0 { return rc }
+        j = 0
+        while j < l {
+            if r[0].mask[(d + 1) * l + j] != 0 {
+                r[0].vals[iv * l + j] = r[0].vals[iv * l + j] + r[0].vals[st * l + j]
+            }
+            j = j + 1
+        }
+        trips = trips + 1
+    }
+    # The loop's results are the last values of its block arguments.
+    let mut q: i32 = 0
+    while q < niter {
+        let dst: i32 = k[0].pool[k[0].res0[i] + q]
+        let src: i32 = k[0].pool[blk + 1 + q]
+        j = 0
+        while j < l {
+            if r[0].mask[d * l + j] != 0 {
+                r[0].vals[dst * l + j] = r[0].vals[src * l + j]
+            }
+            j = j + 1
+        }
+        q = q + 1
+    }
+    return 0
+}
+
+# memref.load / memref.store at instruction i, mask level d.
+function gs_mem(r: ptr<GsRun>, k: ptr<GsKern>, i: i32, d: i32) -> i32 {
+    let l: i32 = r[0].lanes
+    let mbase: i32 = d * l
+    let kind: i32 = k[0].kind[i]
+    let ty: i32 = k[0].ty[i]
+    let mem: i32 = k[0].sub[i]
+    let op: i32 = k[0].op0[i]
+    let n: i32 = k[0].nops[i]
+    let idx: i32 = k[0].pool[op + n - 1]
+    let mut val: i32 = 0
+    if kind == K_STORE { val = k[0].pool[op] }
+    let es: i64 = gs_type_bytes(ty) as i64
+    let shared: bool = mem >= 1000
+    let mut count: i64 = 0
+    let mut b: ptr<GsBuf> = 0 as ptr<GsBuf>
+    let mut wg: ptr<u8> = 0 as ptr<u8>
+    let mut wgi: ptr<u8> = 0 as ptr<u8>
+    if shared {
+        count = k[0].wg_len[mem - 1000] as i64
+        wg = r[0].wg[mem - 1000]
+        wgi = r[0].wginit[mem - 1000]
+    } else {
+        let bi: i32 = r[0].bind[mem]
+        b = r[0].buf[bi]
+        count = b[0].count
+    }
+    let cell: ptr<i64> = r[0].tmp
+    let cellf: ptr<f64> = cell as ptr<f64>
+    let nw: i32 = r[0].nwarp
+    let mut w: i32 = 0
+    while w < nw {
+        if r[0].wact[d * nw + w] == 0 {
+            w = w + 1
+            continue
+        }
+        let mut na: i32 = 0
+        let mut j: i32 = w * GS_WARP
+        let mut stop: i32 = j + GS_WARP
+        if stop > l { stop = l }
+        while j < stop {
+            if r[0].mask[mbase + j] != 0 {
+                let e: i64 = r[0].vals[idx * l + j]
+                if e < 0 or e >= count {
+                    let mut what: string = "buffer argument " + s_itoa(mem)
+                    if shared { what = "workgroup array " + s_itoa(mem - 1000) }
+                    return gs_fail(r, k[0].name + ": index " + s_itoa(e as i32) + " outside " + what + " of " + s_itoa(count as i32) + " elements (line " + s_itoa(k[0].line[i]) + ", lane " + s_itoa(j) + ")")
+                }
+                r[0].addr[na] = e * es
+                na = na + 1
+                if shared {
+                    let sp: ptr<i64> = wg as ptr<i64>
+                    if kind == K_LOAD {
+                        if wgi[e] == 0 and not r[0].uninit_noted {
+                            sl_push(r[0].notes, k[0].name + ": a workgroup array read before any lane wrote it (line " + s_itoa(k[0].line[i]) + ", element " + s_itoa(e as i32) + ")")
+                            r[0].uninit_noted = true
+                        }
+                        r[0].vals[k[0].pool[k[0].res0[i]] * l + j] = sp[e]
+                    } else {
+                        sp[e] = r[0].vals[val * l + j]
+                        wgi[e] = 1
+                    }
+                } else {
+                    if kind == K_LOAD {
+                        b[0].rd[e] = 1
+                        r[0].vals[k[0].pool[k[0].res0[i]] * l + j] = gs_buf_get(b, e, ty, cellf)
+                    } else {
+                        b[0].wr[e] = 1
+                        gs_buf_put(b, e, ty, r[0].vals[val * l + j], cell)
+                    }
+                }
+            }
+            j = j + 1
+        }
+        let bytes: i64 = (na as i64) * es
+        if shared {
+            let waves: i64 = gs_waves(r[0].addr, na) as i64
+            if kind == K_LOAD {
+                r[0].ctr[GS_LDS] = r[0].ctr[GS_LDS] + 1
+                r[0].ctr[GS_NCLASS + GS_LDS] = r[0].ctr[GS_NCLASS + GS_LDS] + (na as i64)
+                r[0].ctr[GX_LDS_BYTES] = r[0].ctr[GX_LDS_BYTES] + bytes
+                r[0].ctr[GX_LDS_WAVES] = r[0].ctr[GX_LDS_WAVES] + waves
+            } else {
+                r[0].ctr[GS_STS] = r[0].ctr[GS_STS] + 1
+                r[0].ctr[GS_NCLASS + GS_STS] = r[0].ctr[GS_NCLASS + GS_STS] + (na as i64)
+                r[0].ctr[GX_STS_BYTES] = r[0].ctr[GX_STS_BYTES] + bytes
+                r[0].ctr[GX_STS_WAVES] = r[0].ctr[GX_STS_WAVES] + waves
+            }
+        } else {
+            # Sectors: each element's first and last byte, for elements
+            # wider than a sector's alignment would allow to straddle.
+            let mut q: i32 = 0
+            while q < na {
+                r[0].addr[q] = r[0].addr[q] >> 5
+                q = q + 1
+            }
+            let sect: i64 = gs_distinct(r[0].addr, na) as i64
+            if kind == K_LOAD {
+                r[0].ctr[GS_LDG] = r[0].ctr[GS_LDG] + 1
+                r[0].ctr[GS_NCLASS + GS_LDG] = r[0].ctr[GS_NCLASS + GS_LDG] + (na as i64)
+                r[0].ctr[GX_LDG_BYTES] = r[0].ctr[GX_LDG_BYTES] + bytes
+                r[0].ctr[GX_LDG_SECT] = r[0].ctr[GX_LDG_SECT] + sect
+            } else {
+                r[0].ctr[GS_STG] = r[0].ctr[GS_STG] + 1
+                r[0].ctr[GS_NCLASS + GS_STG] = r[0].ctr[GS_NCLASS + GS_STG] + (na as i64)
+                r[0].ctr[GX_STG_BYTES] = r[0].ctr[GX_STG_BYTES] + bytes
+                r[0].ctr[GX_STG_SECT] = r[0].ctr[GX_STG_SECT] + sect
+            }
+        }
+        w = w + 1
+    }
+    return 0
+}
+
+# ---------------------------------------------------------------------------
+# Loading and running a launch
+# ---------------------------------------------------------------------------
+
+function gs_kernel_index(r: ptr<GsRun>, name: string) -> i32 {
+    let mut i: i32 = 0
+    while i < r[0].nkern {
+        let k: ptr<GsKern> = r[0].kern[i]
+        if s_eq(k[0].name, name) { return i }
+        i = i + 1
+    }
+    return 0 - 1
+}
+
+function gs_buf_index(r: ptr<GsRun>, idx: i32) -> i32 {
+    let mut i: i32 = 0
+    while i < r[0].nbuf {
+        let b: ptr<GsBuf> = r[0].buf[i]
+        if b[0].idx == idx { return i }
+        i = i + 1
+    }
+    return 0 - 1
+}
+
+# Parse every kernel of a kernel module.
+function gs_load_kernels(r: ptr<GsRun>, kmod: string) -> i32 {
+    r[0].kern = calloc(256, 8) as ptr<ptr<GsKern>>
+    let mut at: i32 = s_find(kmod, "gpu.func @", 0)
+    while at >= 0 {
+        let next: i32 = s_find(kmod, "gpu.func @", at + 10)
+        let mut text: string = ""
+        if next < 0 { text = s_from(kmod, at) } else { text = s_slice(kmod, at, next) }
+        let k: ptr<GsKern> = gs_parse(text)
+        if r[0].nkern < 256 {
+            r[0].kern[r[0].nkern] = k
+            r[0].nkern = r[0].nkern + 1
+        }
+        at = next
+    }
+    return 0
+}
+
+# Run every dispatch of `data/launch.txt` over the kernels of `kmod`.
+# `sample` > 0 runs at most that many workgroups of each dispatch, spread
+# evenly, and scales nothing: the report scales the counts.
+export function gs_run(kmod: string, data: string, sample: i32) -> ptr<GsRun> {
+    let r: ptr<GsRun> = calloc(1, sizeof<GsRun>()) as ptr<GsRun>
+    r[0].err = ""
+    r[0].notes = sl_new()
+    r[0].sample = sample
+    let _k: i32 = gs_load_kernels(r, read_text(kmod))
+    let lines: ptr<ProcStrs> = s_lines(read_text(data + "/launch.txt"))
+    r[0].buf = calloc(256, 8) as ptr<ptr<GsBuf>>
+    let nd_cap: i32 = sl_len(lines) + 1
+    r[0].disp_kern = gs_alloc_i32(nd_cap)
+    r[0].disp_gx = gs_alloc_i32(nd_cap)
+    r[0].disp_gy = gs_alloc_i32(nd_cap)
+    r[0].disp_gz = gs_alloc_i32(nd_cap)
+    r[0].disp_ctr = calloc((nd_cap * GX_N) as i64, 8) as ptr<i64>
+    r[0].tmp = calloc(64 * 1024, 8) as ptr<i64>
+    r[0].addr = calloc(64, 8) as ptr<i64>
+    r[0].bind = gs_alloc_i32(64)
+    let mut li: i32 = 0
+    while li < sl_len(lines) {
+        let w: ptr<ProcStrs> = s_words(sl_get(lines, li))
+        li = li + 1
+        if sl_len(w) == 0 { continue }
+        if s_eq(sl_get(w, 0), "buffer") {
+            let b: ptr<GsBuf> = calloc(1, sizeof<GsBuf>()) as ptr<GsBuf>
+            b[0].idx = s_atoi(sl_get(w, 1), 0)
+            b[0].ty = gs_type(sl_get(w, 2))
+            b[0].count = s_atoi(sl_get(w, 3), 0) as i64
+            b[0].role = sl_get(w, 4)
+            let es: i64 = gs_type_bytes(b[0].ty) as i64
+            b[0].data = calloc(b[0].count + 1, es) as ptr<u8>
+            b[0].rd = calloc(b[0].count + 1, 1) as ptr<u8>
+            b[0].wr = calloc(b[0].count + 1, 1) as ptr<u8>
+            let inp: Bytes = read_bytes(data + "/in_" + sl_get(w, 1) + ".bin")
+            if inp.len > 0 {
+                let mut n: i64 = inp.len
+                if n > b[0].count * es { n = b[0].count * es }
+                let _c: ptr<void> = memcpy(b[0].data as ptr<void>, inp.data as ptr<void>, n)
+            }
+            if r[0].nbuf < 256 {
+                r[0].buf[r[0].nbuf] = b
+                r[0].nbuf = r[0].nbuf + 1
+            }
+        } elif s_eq(sl_get(w, 0), "dispatch") {
+            let ki: i32 = gs_kernel_index(r, sl_get(w, 1))
+            if ki < 0 {
+                r[0].err = "launch.txt dispatches " + sl_get(w, 1) + ", which the kernel module does not define"
+                return r
+            }
+            let k: ptr<GsKern> = r[0].kern[ki]
+            if s_len(k[0].err) > 0 {
+                r[0].err = k[0].err
+                return r
+            }
+            let nd: i32 = r[0].ndisp
+            r[0].disp_kern[nd] = ki
+            r[0].disp_gx[nd] = s_atoi(sl_get(w, 2), 1)
+            r[0].disp_gy[nd] = s_atoi(sl_get(w, 3), 1)
+            r[0].disp_gz[nd] = s_atoi(sl_get(w, 4), 1)
+            if sl_len(w) - 5 != k[0].nargs {
+                r[0].err = "launch.txt passes " + s_itoa(sl_len(w) - 5) + " buffers to " + k[0].name + ", which takes " + s_itoa(k[0].nargs) + " arguments"
+                return r
+            }
+            let mut a: i32 = 0
+            while a < k[0].nargs {
+                let bi: i32 = gs_buf_index(r, s_atoi(sl_get(w, 5 + a), 0))
+                if bi < 0 {
+                    r[0].err = "launch.txt names buffer " + sl_get(w, 5 + a) + " without declaring it"
+                    return r
+                }
+                r[0].bind[a] = bi
+                a = a + 1
+            }
+            r[0].ctr = r[0].disp_ctr + (nd * GX_N)
+            r[0].ndisp = nd + 1
+            let rc: i32 = gs_dispatch(r, k, nd)
+            if rc != 0 { return r }
+        }
+    }
+    return r
+}
+
+function gs_dispatch(r: ptr<GsRun>, k: ptr<GsKern>, nd: i32) -> i32 {
+    let l: i32 = k[0].wx * k[0].wy * k[0].wz
+    r[0].lanes = l
+    r[0].nwarp = (l + GS_WARP - 1) / GS_WARP
+    # Mask levels: one per nesting depth, bounded by the instruction count.
+    let levels: i32 = 2 + k[0].n / 2
+    r[0].mask = calloc((levels * l) as i64, 1) as ptr<u8>
+    r[0].wact = gs_alloc_i32(levels * r[0].nwarp)
+    r[0].vals = calloc((k[0].nslots as i64) * (l as i64) + 1, 8) as ptr<i64>
+    r[0].vf = r[0].vals as ptr<f64>
+    if (k[0].nops[0] + 4) * l > 64 * 1024 {
+        r[0].tmp = calloc((k[0].n as i64 + 4) * (l as i64), 8) as ptr<i64>
+    }
+    r[0].tid = calloc((l * 3) as i64, 8) as ptr<i64>
+    let mut j: i32 = 0
+    while j < l {
+        r[0].tid[j * 3] = (j % k[0].wx) as i64
+        r[0].tid[j * 3 + 1] = ((j / k[0].wx) % k[0].wy) as i64
+        r[0].tid[j * 3 + 2] = (j / (k[0].wx * k[0].wy)) as i64
+        j = j + 1
+    }
+    r[0].wg = calloc(16, 8) as ptr<ptr<u8>>
+    r[0].wginit = calloc(16, 8) as ptr<ptr<u8>>
+    let mut g: i32 = 0
+    while g < k[0].nwg {
+        r[0].wg[g] = calloc(k[0].wg_len[g] as i64 + 1, 8) as ptr<u8>
+        r[0].wginit[g] = calloc(k[0].wg_len[g] as i64 + 1, 1) as ptr<u8>
+        g = g + 1
+    }
+    # Scalar arguments: the same value in every lane.
+    let cell: ptr<f64> = calloc(1, 8) as ptr<f64>
+    let mut a: i32 = 0
+    while a < k[0].nargs {
+        if k[0].arg_mem[a] == 0 {
+            let b: ptr<GsBuf> = r[0].buf[r[0].bind[a]]
+            let v: i64 = gs_buf_get(b, 0, k[0].arg_ty[a], cell)
+            let s: i32 = k[0].argbase + a
+            j = 0
+            while j < l {
+                r[0].vals[s * l + j] = v
+                j = j + 1
+            }
+        }
+        a = a + 1
+    }
+    let gx: i32 = r[0].disp_gx[nd]
+    let gy: i32 = r[0].disp_gy[nd]
+    let gz: i32 = r[0].disp_gz[nd]
+    r[0].grid0 = gx as i64
+    r[0].grid1 = gy as i64
+    r[0].grid2 = gz as i64
+    let total: i64 = (gx as i64) * (gy as i64) * (gz as i64)
+    let mut stride: i64 = 1
+    if r[0].sample > 0 and total > (r[0].sample as i64) {
+        stride = (total + (r[0].sample as i64) - 1) / (r[0].sample as i64)
+    }
+    r[0].ctr[GX_GROUPS] = total
+    r[0].ctr[GX_WARPS] = total * (r[0].nwarp as i64)
+    let mut lin: i64 = 0
+    while lin < total {
+        r[0].bid0 = lin % (gx as i64)
+        r[0].bid1 = (lin / (gx as i64)) % (gy as i64)
+        r[0].bid2 = lin / ((gx as i64) * (gy as i64))
+        g = 0
+        while g < k[0].nwg {
+            let _z: ptr<void> = memset(r[0].wginit[g] as ptr<void>, 0, k[0].wg_len[g] as i64 + 1)
+            g = g + 1
+        }
+        j = 0
+        while j < l {
+            r[0].mask[j] = 1
+            j = j + 1
+        }
+        let _a: bool = gs_set_active(r, 0)
+        let rc: i32 = gs_exec(r, k, 0, k[0].n, 0)
+        if rc != 0 { return rc }
+        r[0].ctr[GX_GROUPS_RUN] = r[0].ctr[GX_GROUPS_RUN] + 1
+        lin = lin + stride
+    }
+    # This dispatch's distinct bytes, then clear the marks for the next.
+    let mut bi: i32 = 0
+    while bi < r[0].nbuf {
+        r[0].ctr[GX_UNIQ_RD] = r[0].ctr[GX_UNIQ_RD] + gs_footprint(r, bi, false)
+        r[0].ctr[GX_UNIQ_WR] = r[0].ctr[GX_UNIQ_WR] + gs_footprint(r, bi, true)
+        let b: ptr<GsBuf> = r[0].buf[bi]
+        let _r: ptr<void> = memset(b[0].rd as ptr<void>, 0, b[0].count + 1)
+        let _w: ptr<void> = memset(b[0].wr as ptr<void>, 0, b[0].count + 1)
+        bi = bi + 1
+    }
+    return 0
+}
+
+# Compare every buffer the CPU run wrote (out_IDX.bin) with the soft run's,
+# to `ulp` units in the last place for f32. One line per buffer into
+# `lines`; the number of buffers out of tolerance.
+export function gs_compare(r: ptr<GsRun>, data: string, ulp: i32, lines: ptr<ProcStrs>) -> i32 {
+    let mut bad: i32 = 0
+    let mut i: i32 = 0
+    while i < r[0].nbuf {
+        let b: ptr<GsBuf> = r[0].buf[i]
+        i = i + 1
+        let want: string = data + "/out_" + s_itoa(b[0].idx) + ".bin"
+        if not is_file(want) { continue }
+        let x: Bytes = read_bytes(want)
+        let es: i64 = gs_type_bytes(b[0].ty) as i64
+        let n: i64 = x.len / es
+        if n != b[0].count {
+            sl_push(lines, "buffer " + s_itoa(b[0].idx) + ": the CPU run wrote " + s_itoa(x.len as i32) + " bytes for " + s_itoa(b[0].count as i32) + " elements")
+            bad = bad + 1
+            continue
+        }
+        let mut same: i64 = 0
+        let mut worst: i64 = 0
+        let mut over: i64 = 0
+        let mut e: i64 = 0
+        while e < n {
+            let mut d: i64 = 0
+            if b[0].ty == T_F32 {
+                let pa: ptr<i32> = x.data as ptr<i32>
+                let pb: ptr<i32> = b[0].data as ptr<i32>
+                d = gs_ulp32(pa[e], pb[e])
+            } else {
+                let mut k: i64 = 0
+                while k < es {
+                    if x.data[e * es + k] != b[0].data[e * es + k] { d = 2147483648 }
+                    k = k + 1
+                }
+            }
+            if d == 0 { same = same + 1 }
+            if d > worst { worst = d }
+            if d > (ulp as i64) { over = over + 1 }
+            e = e + 1
+        }
+        let mut msg: string = "buffer " + s_itoa(b[0].idx) + ": " + s_itoa(same as i32) + "/" + s_itoa(n as i32) + " bit-identical"
+        if b[0].ty == T_F32 and worst > 0 and worst < 2147483648 {
+            msg = msg + ", max " + s_itoa(worst as i32) + " ulp"
+        }
+        if over > 0 {
+            msg = msg + ", " + s_itoa(over as i32) + " out of tolerance"
+            bad = bad + 1
+        }
+        sl_push(lines, msg)
+    }
+    return bad
+}
+
+function gs_ulp32(a: i32, b: i32) -> i64 {
+    if a == b { return 0 }
+    let ma: i64 = (a as i64) & 2147483647
+    let mb: i64 = (b as i64) & 2147483647
+    if ma > 2139095040 or mb > 2139095040 { return 2147483648 }
+    let mut oa: i64 = ma
+    let mut ob: i64 = mb
+    if a < 0 { oa = 0 - ma }
+    if b < 0 { ob = 0 - mb }
+    let d: i64 = oa - ob
+    if d < 0 { return 0 - d }
+    return d
+}
+
+# Distinct bytes of buffer slot i the run read (wr false) or wrote.
+export function gs_footprint(r: ptr<GsRun>, i: i32, wr: bool) -> i64 {
+    let b: ptr<GsBuf> = r[0].buf[i]
+    let mut n: i64 = 0
+    let mut e: i64 = 0
+    while e < b[0].count {
+        if wr {
+            if b[0].wr[e] != 0 { n = n + 1 }
+        } elif b[0].rd[e] != 0 {
+            n = n + 1
+        }
+        e = e + 1
+    }
+    return n * (gs_type_bytes(b[0].ty) as i64)
+}

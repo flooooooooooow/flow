@@ -1232,6 +1232,30 @@ function meta_fragment(meta: ptr<Json>, wiki_path: string) -> string {
     return out
 }
 
+# One member of page-status.json for a page whose title carries a badge: a
+# status other than "unreviewed" or "shipping", or a target list. The shell
+# reads this file at startup, so it holds only the pages that need it and
+# the 5 MB search index can wait until search opens.
+function status_entry(out: ptr<WBuf>, meta: ptr<Json>, wiki_path: string) -> void {
+    if meta == null {
+        return
+    }
+    let st: string = wm_resolve(meta, wiki_path, "status")
+    let targets: string = wm_resolve(meta, wiki_path, "targets")
+    let badge: bool = ft_eq(st, "proposed") or ft_eq(st, "experimental") or ft_eq(st, "archived")
+    if badge == false and ft_len(targets) == 0 {
+        return
+    }
+    if wb_len(out) > 0 {
+        wb_add(out, ",")
+    }
+    wb_add(out, "\n  " + json_quote(wiki_path) + ": {\"status\": " + json_quote(st))
+    if ft_len(targets) > 0 {
+        wb_add(out, ", \"targets\": " + json_quote(targets))
+    }
+    wb_add(out, "}")
+}
+
 function build_search_index(manifest: ptr<Json>, lib: ptr<Rows>, ex: ptr<Rows>) -> void {
     let meta: ptr<Json> = wn_load("docs/page-meta.json")
     let entries: ptr<StrList> = wu_lines_of("find " + OUT)
@@ -1247,6 +1271,7 @@ function build_search_index(manifest: ptr<Json>, lib: ptr<Rows>, ex: ptr<Rows>) 
     let paths: ptr<string> = t[0].paths
     let names: ptr<string> = t[0].names
     let b: ptr<WBuf> = wb_new()
+    let status: ptr<WBuf> = wb_new()
     let mut count: i32 = 0
     let root_abs: string = pr_cwd() + "/" + OUT
     let mut k: i32 = 0
@@ -1276,6 +1301,7 @@ function build_search_index(manifest: ptr<Json>, lib: ptr<Rows>, ex: ptr<Rows>) 
             let body: string = wu_cp_prefix(md_collapse_ws(blank_marks(text)), 6000)
             search_entry(b, count, wiki_path, title, body, page_category(manifest, wiki_path), meta_fragment(meta, wiki_path))
             count = count + 1
+            status_entry(status, meta, wiki_path)
         }
         k = k + 1
     }
@@ -1305,6 +1331,11 @@ function build_search_index(manifest: ptr<Json>, lib: ptr<Rows>, ex: ptr<Rows>) 
         }
         pass = pass + 1
     }
+    let status_file: ptr<WBuf> = wb_new()
+    wb_add(status_file, "{")
+    wb_add(status_file, wb_str(status))
+    wb_add(status_file, "\n}\n")
+    let _s: bool = wb_write(OUT + "/page-status.json", status_file)
     let whole: ptr<WBuf> = wb_new()
     if count == 0 {
         wb_add(whole, "[]")
@@ -1333,6 +1364,7 @@ function copy_site_shell(b: ptr<WBuf>) -> void {
     ft_list_push(names, "tutorial-runner.js")
     ft_list_push(names, "tutorial-runner.css")
     ft_list_push(names, "proof-graph.html")
+    ft_list_push(names, "site-menu.js")
     let mut i: i32 = 0
     while i < ft_list_len(names) {
         let name: string = ft_list_get(names, i)
@@ -1350,6 +1382,11 @@ function copy_site_shell(b: ptr<WBuf>) -> void {
     }
     if ft_exists("site/wasm") {
         add_copy_tree(b, "site/wasm", OUT + "/wasm")
+    }
+    # The crossing demos were never copied, so the published site had no
+    # page for the menu to open.
+    if ft_exists("site/wasm-crossings") {
+        add_copy_tree(b, "site/wasm-crossings", OUT + "/wasm-crossings")
     }
     if ft_exists("site/tutorials") {
         add_mkdir(b, OUT + "/tutorials")
