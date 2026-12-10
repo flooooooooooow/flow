@@ -16,7 +16,8 @@
       "count_label": "shaders",
       "runtime": "FSL → Metal",
       "featured": true,
-      "description": "Ray-marched scenes and a procedural PBR-style material library: metals, glass, stone, coatings, soft materials, industrial surfaces and emissive studies."
+      "description": "Ray-marched scenes and a procedural PBR-style material library: metals, glass, stone, coatings, soft materials, industrial surfaces and emissive studies.",
+      "source": "../../examples/gpu"
     },
     {
       "id": "games",
@@ -28,7 +29,8 @@
       "count_label": "games",
       "runtime": "gfx · native + WASM",
       "featured": true,
-      "description": "Complete playable games from arcade staples through puzzle, board and sandbox examples."
+      "description": "Complete playable games from arcade staples through puzzle, board and sandbox examples.",
+      "source": "../../examples/games"
     },
     {
       "id": "morphogenesis",
@@ -40,7 +42,8 @@
       "count_label": "simulations",
       "runtime": "gfx · recorded",
       "featured": true,
-      "description": "Reaction-diffusion, Turing patterns, aggregation, L-systems, Physarum, cellular automata and biological growth."
+      "description": "Reaction-diffusion, Turing patterns, aggregation, L-systems, Physarum, cellular automata and biological growth.",
+      "source": "../../examples/morphogenesis"
     },
     {
       "id": "neuro",
@@ -52,7 +55,8 @@
       "count_label": "simulations",
       "runtime": "gfx · recorded",
       "featured": true,
-      "description": "Single neurons, cable models, plasticity, balanced networks, attractors and central pattern generators with quantitative gates."
+      "description": "Single neurons, cable models, plasticity, balanced networks, attractors and central pattern generators with quantitative gates.",
+      "source": "../../examples/neuro"
     },
     {
       "id": "threed",
@@ -64,7 +68,8 @@
       "count_label": "demos",
       "runtime": "software rasterizer",
       "featured": true,
-      "description": "A software rasterizer written in Flow: solids, voxels, terrain, particles, cameras, ray picking and rigid-body motion."
+      "description": "A software rasterizer written in Flow: solids, voxels, terrain, particles, cameras, ray picking and rigid-body motion.",
+      "source": "../../examples/threed"
     },
     {
       "id": "planet",
@@ -76,7 +81,8 @@
       "count_label": "stages",
       "runtime": "gfx · recorded",
       "featured": true,
-      "description": "A cubesphere world pipeline from tectonics through elevation, erosion, climate, biomes and a rotating final globe."
+      "description": "A cubesphere world pipeline from tectonics through elevation, erosion, climate, biomes and a rotating final globe.",
+      "source": "../../examples/planet"
     },
     {
       "id": "procgen",
@@ -88,7 +94,8 @@
       "count_label": "demos",
       "runtime": "gfx · recorded",
       "featured": false,
-      "description": "Noise atlases, heightmaps, domain warping, caves, Voronoi, islands, biomes and wave-function collapse."
+      "description": "Noise atlases, heightmaps, domain warping, caves, Voronoi, islands, biomes and wave-function collapse.",
+      "source": "../../examples/procgen"
     },
     {
       "id": "evoleco",
@@ -100,7 +107,8 @@
       "count_label": "simulations",
       "runtime": "gfx · recorded",
       "featured": false,
-      "description": "Population genetics, evolutionary games, ecology, selection, drift, sweeps, Red Queen dynamics and spatial models."
+      "description": "Population genetics, evolutionary games, ecology, selection, drift, sweeps, Red Queen dynamics and spatial models.",
+      "source": "../../examples/evoleco"
     },
     {
       "id": "social",
@@ -112,7 +120,8 @@
       "count_label": "models",
       "runtime": "gfx · recorded",
       "featured": false,
-      "description": "Voter, Sznajd, majority-rule and bounded-confidence models with their conserved quantities or closed-form checks."
+      "description": "Voter, Sznajd, majority-rule and bounded-confidence models with their conserved quantities or closed-form checks.",
+      "source": "../../examples/social"
     },
     {
       "id": "evolution",
@@ -124,7 +133,8 @@
       "count_label": "programs",
       "runtime": "C + MLIR",
       "featured": false,
-      "description": "The language thesis directly: continuous, hybrid, population and control systems declared with Flow's evolution syntax."
+      "description": "The language thesis directly: continuous, hybrid, population and control systems declared with Flow's evolution syntax.",
+      "source": "../../examples/evolution"
     },
     {
       "id": "numerical",
@@ -136,7 +146,8 @@
       "count_label": "recorded proof",
       "runtime": "gfx · gated",
       "featured": false,
-      "description": "Numerical algorithms that both visualize their state and gate correctness and performance, beginning with adaptive FMM."
+      "description": "Numerical algorithms that both visualize their state and gate correctness and performance, beginning with adaptive FMM.",
+      "source": "../../examples/numerical"
     },
     {
       "id": "wasm",
@@ -148,7 +159,8 @@
       "count_label": "live collection",
       "runtime": "browser · live",
       "featured": false,
-      "description": "The same games and graphics programs compiled for the browser so the gallery becomes something you can play and manipulate."
+      "description": "The same games and graphics programs compiled for the browser so the gallery becomes something you can play and manipulate.",
+      "source": "../../examples/wasm"
     }
   ],
   "external_projects": [
@@ -164,6 +176,254 @@
       "aria_label": "Open L-System Ecosystem in the browser",
       "cta": "Play in the browser →",
       "description": "Plants grown from L-systems, the insects that pollinate them, and the creatures that eat their fruit, whose bodies are grown from L-systems too. Each lives, breeds and dies, and passes its genes on with small changes."
+    },
+    {
+      "id": "doom-flow",
+      "title": "Doom in Flow",
+      "page": "https://godofecht.github.io/doom-flow/",
+      "preview": "projects/doom-flow.jpg",
+      "section": "Games",
+      "count": "playable",
+      "runtime": "MLIR → WASM",
+      "alt": "The DOOM.FLOW title screen with a Boot Doom button",
+      "aria_label": "Open Doom in Flow",
+      "cta": "Play in the browser →",
+      "description": "The Doom engine ported to the Flow programming language. Compiled from Flow source through MLIR to WebAssembly.",
+      "repo": "https://github.com/godofecht/doom-flow"
+    },
+    {
+      "id": "flowrat",
+      "title": "flowrat",
+      "page": "https://godofecht.github.io/flowrat/",
+      "preview": "projects/flowrat.jpg",
+      "section": "Systems through time",
+      "count": "live simulator",
+      "runtime": "Flow → C → WASM",
+      "alt": "The flowrat navigation lab with its 2D simulator tab",
+      "aria_label": "Open flowrat",
+      "cta": "Open in the browser →",
+      "description": "A real-time simulator of rat navigation and hippocampal dynamics, written in Flow. The arena is editable while it runs.",
+      "repo": "https://github.com/godofecht/flowrat"
+    },
+    {
+      "id": "flow-gun",
+      "title": "Flow Garden",
+      "page": "https://godofecht.github.io/flow-gun/",
+      "preview": "projects/flow-gun.jpg",
+      "section": "Systems through time",
+      "count": "2D and 3D",
+      "runtime": "Flow → WASM",
+      "alt": "A top-down garden map with a pond, beside climate and species controls",
+      "aria_label": "Open Flow Garden",
+      "cta": "Play in the browser →",
+      "description": "A tiny living world grown by Flow. Soil, moisture, light, resources and neighbouring plants determine what grows.",
+      "repo": "https://github.com/godofecht/flow-gun"
+    },
+    {
+      "id": "lsystem-garden",
+      "title": "L-System Garden",
+      "page": "https://godofecht.github.io/lsystem-garden/",
+      "preview": "projects/lsystem-garden.jpg",
+      "section": "Systems through time",
+      "count": "map or planet",
+      "runtime": "Flow → WASM",
+      "alt": "The L-System Garden entry screen",
+      "aria_label": "Open L-System Garden",
+      "cta": "Play in the browser →",
+      "description": "Plants grown from L-systems that live, seed and evolve on a map or a small planet. Written in Flow, running in WebAssembly.",
+      "repo": "https://github.com/godofecht/lsystem-garden"
+    },
+    {
+      "id": "genomic-world",
+      "title": "Genomic World",
+      "page": "https://godofecht.github.io/genomic-world/",
+      "preview": "projects/genomic-world.jpg",
+      "section": "Systems through time",
+      "count": "models",
+      "runtime": "Flow → WASM",
+      "alt": "Organisms built from coloured cells on a dark field",
+      "aria_label": "Open Genomic World",
+      "cta": "Open in the browser →",
+      "description": "Life World and the Genomic World: organisms that grow from their genomes and evolve, written in Flow.",
+      "repo": "https://github.com/godofecht/genomic-world"
+    },
+    {
+      "id": "embryo-maker-flow",
+      "title": "EmbryoMaker Flow",
+      "page": "https://godofecht.github.io/embryo-maker-flow/",
+      "preview": "projects/embryo-maker-flow.jpg",
+      "section": "Systems through time",
+      "count": "simulation + Studio",
+      "runtime": "native + browser",
+      "alt": "The EmbryoMaker Flow page with a hexagonal cell sheet in the Studio",
+      "aria_label": "Open EmbryoMaker Flow",
+      "cta": "Open in the browser →",
+      "description": "EmbryoMaker Flow simulation and browser Studio.",
+      "repo": "https://github.com/godofecht/embryo-maker-flow"
+    },
+    {
+      "id": "herbie",
+      "title": "Herbie",
+      "page": "https://flooooooooooow.github.io/herbie/",
+      "preview": "projects/herbie.jpg",
+      "section": "Engineering",
+      "count": "workbench",
+      "runtime": "browser solver",
+      "alt": "A vehicle engineering workbench with a 3D car and suspension readouts",
+      "aria_label": "Open Herbie",
+      "cta": "Open in the browser →",
+      "description": "Herbie is a Flow-native automotive engineering library.",
+      "repo": "https://github.com/flooooooooooow/herbie"
+    },
+    {
+      "id": "flowstudio",
+      "title": "FlowStudio",
+      "page": "https://godofecht.github.io/FlowStudio/",
+      "preview": "projects/flowstudio.jpg",
+      "section": "Tools",
+      "count": "developer preview",
+      "runtime": "browser + native",
+      "alt": "An IDE with a file explorer, an editor and a console",
+      "aria_label": "Open FlowStudio",
+      "cta": "Open in the browser →",
+      "description": "A Flow-first scientific IDE. Flow is the application and session language; R and Python are supported as external language runtimes.",
+      "repo": "https://github.com/godofecht/FlowStudio"
+    },
+    {
+      "id": "flow-scikit",
+      "title": "flow-scikit",
+      "page": "https://godofecht.github.io/flow-scikit",
+      "preview": "projects/flow-scikit.jpg",
+      "section": "Machine learning",
+      "count": "library",
+      "runtime": "native",
+      "alt": "The flow-scikit site",
+      "aria_label": "Open flow-scikit",
+      "cta": "Open the site →",
+      "description": "scikit-learn reimplemented in Flow. Compiles to a 1.4 MB native binary with no Python runtime.",
+      "repo": "https://github.com/godofecht/flow-scikit"
+    },
+    {
+      "id": "hlb-cifar-flow",
+      "title": "HLB CIFAR-10",
+      "page": "https://godofecht.github.io/hlb-cifar-flow/",
+      "preview": "projects/hlb-cifar-flow.jpg",
+      "section": "Machine learning",
+      "count": "trains in the tab",
+      "runtime": "Flow → C → WASM",
+      "alt": "A training page with experiment setup and telemetry panels",
+      "aria_label": "Open HLB CIFAR-10",
+      "cta": "Open in the browser →",
+      "description": "Native Flow reimplementation of a CIFAR-10 convolutional classifier and training pipeline.",
+      "repo": "https://github.com/godofecht/hlb-cifar-flow"
+    },
+    {
+      "id": "sfa-flow",
+      "title": "SFA in Flow",
+      "page": "https://godofecht.github.io/SFA-flow/",
+      "preview": "projects/sfa-flow.jpg",
+      "section": "Machine learning",
+      "count": "research notebook",
+      "runtime": "native + browser",
+      "alt": "The SFA / Flow page with a waveform",
+      "aria_label": "Open SFA in Flow",
+      "cta": "Open in the browser →",
+      "description": "Native Flow rewrite of the original Stone and Bray Slow Feature Analysis implementation.",
+      "repo": "https://github.com/godofecht/SFA-flow"
+    },
+    {
+      "id": "flow-euler",
+      "title": "Flow x Project Euler",
+      "page": "https://godofecht.github.io/flow-euler/",
+      "preview": "projects/flow-euler.jpg",
+      "section": "Numerics",
+      "count": "1002 passed",
+      "runtime": "C + MLIR",
+      "alt": "A table of Project Euler problems, each marked PASS",
+      "aria_label": "Open Flow x Project Euler",
+      "cta": "Open the results →",
+      "description": "Project Euler solutions in Flow, used as a compiler test suite.",
+      "repo": "https://github.com/godofecht/flow-euler"
+    },
+    {
+      "id": "doom-flow-rl",
+      "title": "doom-flow-rl",
+      "page": "https://github.com/godofecht/doom-flow-rl",
+      "section": "Machine learning",
+      "count": "repository",
+      "runtime": "native",
+      "cta": "View the source →",
+      "description": "A Flow reinforcement-learning agent for a Doom-like arena. Companion to doom-flow."
+    },
+    {
+      "id": "flow-chimera",
+      "title": "flow-chimera",
+      "page": "https://github.com/godofecht/flow-chimera",
+      "section": "Tools",
+      "count": "repository",
+      "runtime": "native",
+      "cta": "View the source →",
+      "description": "A Flow 2.x native port of the orchestration and metacognitive components of Project Chimera."
+    },
+    {
+      "id": "twinwrap",
+      "title": "twinwrap",
+      "page": "https://github.com/godofecht/twinwrap",
+      "section": "Tools",
+      "count": "repository",
+      "runtime": "PyPI + npm",
+      "cta": "View the source →",
+      "description": "Wrap a Rust or Flow library for PyPI and npm from one function list."
+    },
+    {
+      "id": "flow-idiomatics",
+      "title": "Flow Idiomatics",
+      "page": "https://github.com/flooooooooooow/flow-idiomatics",
+      "section": "Language",
+      "count": "repository",
+      "runtime": "for humans and agents",
+      "cta": "View the source →",
+      "description": "What Flow looks like when the problem is hard enough that the language starts paying rent."
+    },
+    {
+      "id": "flow-kernel",
+      "title": "flow-kernel",
+      "page": "https://github.com/flooooooooooow/flow-kernel",
+      "section": "Systems",
+      "count": "repository",
+      "runtime": "Linux + eBPF",
+      "cta": "View the source →",
+      "description": "Flow systems integration on a tiny Linux base. Tiny Core CorePure64 gives Flow the kernel, drivers, cgroups and eBPF."
+    },
+    {
+      "id": "flow-skills",
+      "title": "flow-skills",
+      "page": "https://github.com/flooooooooooow/flow-skills",
+      "section": "Tools",
+      "count": "repository",
+      "runtime": "CLI",
+      "cta": "View the source →",
+      "description": "Skills, references and command-line tools for working on the Flow language with an AI coding assistant."
+    },
+    {
+      "id": "tree-sitter-flow",
+      "title": "tree-sitter-flow",
+      "page": "https://github.com/flooooooooooow/tree-sitter-flow",
+      "section": "Editor support",
+      "count": "repository",
+      "runtime": "grammar",
+      "cta": "View the source →",
+      "description": "Tree-sitter grammar for the Flow programming language."
+    },
+    {
+      "id": "flow-tmLanguage",
+      "title": "flow-tmLanguage",
+      "page": "https://github.com/flooooooooooow/flow-tmLanguage",
+      "section": "Editor support",
+      "count": "repository",
+      "runtime": "grammar",
+      "cta": "View the source →",
+      "description": "TextMate grammar for the Flow programming language (source.flow)."
     }
   ]
 }

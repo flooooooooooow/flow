@@ -231,12 +231,31 @@ function catalog_section(cat: ptr<Catalog>, sid: string, title: string, ids: ptr
     return render_obj(keys, vals, level)
 }
 
-# The four Demos-tab sections at `level`, or null with cat.err set.
+# The five Demos-tab sections at `level`, or null with cat.err set.
 function build_sections(cat: ptr<Catalog>, level: i32) -> ptr<StrList> {
     let out: ptr<StrList> = ft_list_new()
+    let run: ptr<StrList> = ft_list_new()
+    ft_list_push(run, link("Playground", "playground/index.html", true, level + 2))
+    ft_list_push(run, link("Interactive tutorials", "tutorials/index.html", true, level + 2))
+    ft_list_push(run, link("Live WASM demos", "wasm/index.html", true, level + 2))
+    ft_list_push(run, link("WASM crossings", "wasm-crossings/index.html", true, level + 2))
+    let kr: ptr<StrList> = ft_list_new()
+    let vr: ptr<StrList> = ft_list_new()
+    ft_list_push(kr, "id")
+    ft_list_push(vr, dg_json_quote("gallery-run"))
+    ft_list_push(kr, "tab")
+    ft_list_push(vr, dg_json_quote("gallery"))
+    ft_list_push(kr, "title")
+    ft_list_push(vr, dg_json_quote("Run in the browser"))
+    ft_list_push(kr, "items")
+    ft_list_push(vr, render_arr(run, level + 1))
+    ft_list_push(out, render_obj(kr, vr, level))
+
     let show: ptr<StrList> = ft_list_new()
     ft_list_push(show, link("Demo Showcase", "demos/overview.md", false, level + 2))
     ft_list_push(show, link("Solve It the Flow Way", "examples/flow_way/README.md", false, level + 2))
+    ft_list_push(show, link("Chetris", "demos/chetris.md", false, level + 2))
+    ft_list_push(show, link("How the recordings are made", "demos/README.md", false, level + 2))
     let k0: ptr<StrList> = ft_list_new()
     let v0: ptr<StrList> = ft_list_new()
     ft_list_push(k0, "id")

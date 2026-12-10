@@ -8,8 +8,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="vendor/katex.min.css">
-    <link rel="icon" type="image/png" href="assets/flow-logo-alone.png">
+    <link rel="icon" type="image/png" href="assets/flow-logo-96.png">
     <meta property="og:title" content="Flow · Systems through time">
     <meta property="og:description" content="A language for systems that evolve through time. Self-hosted compiler, portable C and MLIR backends, algebraic effects, and dynamics.">
     <meta property="og:image" content="https://raw.githubusercontent.com/flooooooooooow/flow/main/docs/assets/flow-logo-with-text.png">
@@ -20,6 +19,7 @@
     <meta name="twitter:description" content="A language for systems that evolve through time. Self-hosted compiler, portable C and MLIR backends, algebraic effects, and dynamics.">
     <meta name="twitter:image" content="https://raw.githubusercontent.com/flooooooooooow/flow/main/docs/assets/flow-logo-with-text.png">
     <!-- Syntax colours live in wiki.css so they follow the light/dark theme. -->
+    <link rel="preload" href="wiki-nav.json" as="fetch" crossorigin="anonymous">
     <link rel="stylesheet" href="wiki.css">
     <link rel="stylesheet" href="assets/demo-gallery.css">
     <link rel="stylesheet" href="tutorial-runner.css">
@@ -39,13 +39,23 @@
     <header class="site-header">
         <div class="header-inner">
             <a href="#wiki-home.md" class="brand">
-                <img src="assets/flow-logo-alone.png" alt="Flow logo" class="brand-mark" width="30" height="30">
+                <img src="assets/flow-logo-96.png" alt="Flow logo" class="brand-mark" width="30" height="30">
                 <span class="brand-name">Flow</span>
                 <span class="brand-tag">docs</span>
             </a>
             <div class="version-picker" id="versionPicker">
-                <label class="sr-only" for="versionSelect">Documentation version</label>
-                <select id="versionSelect" class="version-select" aria-label="Documentation version"></select>
+                <button type="button" class="version-trigger" id="versionButton" aria-haspopup="listbox" aria-expanded="false" aria-controls="versionMenu" aria-label="Documentation version" hidden>
+                    <span class="version-current" id="versionCurrent"></span>
+                    <span class="version-chip" id="versionChip" hidden></span>
+                    <svg class="version-chevron" viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4.5L6 8l3.5-3.5"/></svg>
+                </button>
+                <div class="version-menu" id="versionMenu" hidden>
+                    <ul class="version-list" id="versionList" role="listbox" aria-label="Documentation version"></ul>
+                    <div class="version-links">
+                        <a href="#project/CHANGELOG.md" data-version-link="project/CHANGELOG.md">Changelog</a>
+                        <a href="#releases.md" data-version-link="releases.md">Release history</a>
+                    </div>
+                </div>
             </div>
             <div class="header-tools">
                 <button type="button" class="search-trigger" id="searchTrigger" aria-label="Search (⌘K)">
@@ -130,16 +140,14 @@
         <a href="https://abhishek-shivakumar.com/">abhishek-shivakumar.com</a>
     </footer>
 
-    <script src="vendor/marked.min.js"></script>
-    <script src="vendor/katex.min.js"></script>
-    <script src="vendor/auto-render.min.js"></script>
-    <script src="vendor/highlight.min.js"></script>
-    <script src="flow-lang.js"></script>
-    <script src="flow-editor.js"></script>
-    <script src="flow-compile.js"></script>
-    <script src="tutorial-runner.js"></script>
-    <script src="grammar-viewer.js"></script>
-    <script src="wiki.js"></script>
-    <script src="assets/gallery-enhance.js"></script>
+    <!-- Deferred, so the shell paints before any script runs. KaTeX and the
+         tutorial runner are not here: wiki.js loads them on the first page
+         that needs them. -->
+    <script src="vendor/marked.min.js" defer></script>
+    <script src="vendor/highlight.min.js" defer></script>
+    <script src="flow-lang.js" defer></script>
+    <script src="grammar-viewer.js" defer></script>
+    <script src="wiki.js" defer></script>
+    <script src="assets/gallery-enhance.js" defer></script>
 </body>
 </html>

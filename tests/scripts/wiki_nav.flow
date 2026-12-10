@@ -461,6 +461,78 @@ function check_shipped_design_pages_are_marked_proposed() -> i32 {
     return T_PASS
 }
 
+# The menu reaches everything. Demo and comparison pages used to sit outside
+# the reachability check, and eight comparison pages had no menu entry.
+function check_every_comparison_page_is_reachable_from_the_sidebar() -> i32 {
+    return check_reachable("comparisons/")
+}
+
+function check_every_demo_page_is_reachable_from_the_sidebar() -> i32 {
+    return check_reachable("demos/")
+}
+
+# The pages that live outside the wiki shell: each has a menu entry, and each
+# loads the shared menu so a reader can get back.
+function check_standalone_pages_are_in_the_menu_and_carry_it() -> i32 {
+    let entries: ptr<ProcStrs> = sl_of3("playground/index.html", "tutorials/index.html", "wasm/index.html")
+    sl_push2(entries, "wasm-crossings/index.html", "proof-graph.html")
+    let files: ptr<ProcStrs> = sl_of3("docs/playground/index.html", "site/tutorials/index.html", "site/wasm/index.html")
+    sl_push2(files, "site/wasm-crossings/index.html", "site/proof-graph.html")
+    let mut i: i32 = 0
+    while i < sl_len(entries) {
+        if not a_file_contains(nav_path(), "\"path\": \"" + sl_get(entries, i) + "\"") {
+            return T_FAIL
+        }
+        if not a_file_contains(t_root() + "/" + sl_get(files, i), "site-menu.js\" data-base=") {
+            return T_FAIL
+        }
+        if not a_file_contains(t_root() + "/" + sl_get(files, i), "data-current=\"" + sl_get(entries, i) + "\"") {
+            return T_FAIL
+        }
+        i = i + 1
+    }
+    # The gallery page is generated: its template must carry the menu too.
+    if not a_file_contains(t_root() + "/scripts/tools/wasm_build/assets/gallery.html", "site-menu.js\" data-base=") {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+# One section once held 47 pages. A section that long is a list nobody reads.
+function check_no_section_holds_more_than_twenty_pages() -> i32 {
+    let j: ptr<Json> = tj_load(nav_path())
+    let long: ptr<ProcStrs> = sl_new()
+    let mut s: i32 = tj_first(j, tj_path(j, "sections"))
+    while s >= 0 {
+        if tj_len(j, tj_get(j, s, "items")) > 20 {
+            sl_push(long, tj_raw(j, tj_get(j, s, "id")))
+        }
+        s = tj_next(j, s)
+    }
+    if sl_len(long) > 0 {
+        outln("sections with more than 20 pages: " + sl_join(long, ", "))
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function check_a_section_category_overrides_its_tab() -> i32 {
+    let tmp: string = t_tmp()
+    let manifest: string = "{\"default\": \"home.md\", \"tabs\": [{\"id\": \"reference\", \"label\": \"Reference\"}], \"sections\": [{\"id\": \"a\", \"tab\": \"reference\", \"title\": \"A\", \"items\": [{\"label\": \"Home\", \"path\": \"home.md\"}]}, {\"id\": \"b\", \"tab\": \"reference\", \"title\": \"B\", \"category\": \"tutorial\", \"items\": [{\"label\": \"T\", \"path\": \"t.md\"}]}], \"unlisted\": {}}\n"
+    let _n: bool = write_text(tmp + "/nav.json", manifest)
+    let plain: ptr<ProcStrs> = sl_of2("--manifest", tmp + "/nav.json")
+    sl_push2(plain, "--category", "home.md")
+    let own: ptr<ProcStrs> = sl_of2("--manifest", tmp + "/nav.json")
+    sl_push2(own, "--category", "t.md")
+    if not a_eq(sl_get(lines(plain), 0), "reference", "a section with no category takes its tab's") {
+        return T_FAIL
+    }
+    if not a_eq(sl_get(lines(own), 0), "tutorial", "a section's own category wins") {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
 function main() -> i32 {
     t_begin("wiki_nav")
     t_start()
@@ -511,6 +583,16 @@ function main() -> i32 {
     t_end("the_longest_directory_prefix_wins", check_the_longest_directory_prefix_wins())
     t_start()
     t_end("shipped_design_pages_are_marked_proposed", check_shipped_design_pages_are_marked_proposed())
+    t_start()
+    t_end("every_comparison_page_is_reachable_from_the_sidebar", check_every_comparison_page_is_reachable_from_the_sidebar())
+    t_start()
+    t_end("every_demo_page_is_reachable_from_the_sidebar", check_every_demo_page_is_reachable_from_the_sidebar())
+    t_start()
+    t_end("standalone_pages_are_in_the_menu_and_carry_it", check_standalone_pages_are_in_the_menu_and_carry_it())
+    t_start()
+    t_end("no_section_holds_more_than_twenty_pages", check_no_section_holds_more_than_twenty_pages())
+    t_start()
+    t_end("a_section_category_overrides_its_tab", check_a_section_category_overrides_its_tab())
     t_done()
     return 0
 }
