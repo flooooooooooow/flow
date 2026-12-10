@@ -1,0 +1,184 @@
+# Page metadata for the wiki: kind, status and targets.
+#
+# docs/page-meta.json holds directory defaults and per-page overrides. A page
+# resolves each field from its own entry first, then from the longest matching
+# directory prefix in "defaults". The wiki build copies the result into
+# search-index.json, and `flow tool wiki_nav` fails when a page resolves no
+# kind or status, or when the file names a value or page that does not exist.
+
+import .text { ft_eq, ft_len, ft_starts, ft_find_byte, ft_repr, ft_list_new, ft_list_push, ft_list_len, ft_list_get, ft_set_new, ft_set_add, ft_set_has, StrList, StrSet }
+import .json { json_kind, json_str, json_key, json_first, json_next, json_get, Json }
+
+# Resolution order of the fields, and the words each one accepts.
+function wm_field_ok(field: string) -> bool {
+    return ft_eq(field, "kind") or ft_eq(field, "status") or ft_eq(field, "targets")
+}
+
+# The strings of an array value, as a set.
+function wm_set_of(j: ptr<Json>, id: i32) -> ptr<StrSet> {
+    let s: ptr<StrSet> = ft_set_new()
+    if id < 0 {
+        return s
+    }
+    let mut e: i32 = json_first(j, id)
+    while e >= 0 {
+        if json_kind(j, e) == 4 {
+            ft_set_add(s, json_str(j, e))
+        }
+        e = json_next(j, e)
+    }
+    return s
+}
+
+# The object id of the defaults entry with the longest prefix of `page`,
+# or -1. The empty prefix matches every top-level page.
+function wm_default_for(j: ptr<Json>, page: string) -> i32 {
+    let defaults: i32 = json_get(j, 0, "defaults")
+    let mut best: i32 = -1
+    let mut best_len: i32 = -1
+    if defaults < 0 {
+        return -1
+    }
+    let mut d: i32 = json_first(j, defaults)
+    while d >= 0 {
+        let prefix: string = json_key(j, d)
+        let plen: i32 = ft_len(prefix)
+        if ft_starts(page, prefix) and plen > best_len {
+            if plen > 0 or wm_is_top_level(page) {
+                best = d
+                best_len = plen
+            }
+        }
+        d = json_next(j, d)
+    }
+    return best
+}
+
+function wm_is_top_level(page: string) -> bool {
+    return ft_find_byte(page, 47, 0) < 0
+}
+
+# One resolved field of a page: the page's own entry, then its directory
+# default, then "". For "targets" the value is the array joined with commas.
+export function wm_resolve(j: ptr<Json>, page: string, field: string) -> string {
+    let pages: i32 = json_get(j, 0, "pages")
+    if pages >= 0 {
+        let own: i32 = json_get(j, pages, page)
+        if own >= 0 {
+            let v: string = wm_value(j, own, field)
+            if ft_len(v) > 0 {
+                return v
+            }
+        }
+    }
+    let d: i32 = wm_default_for(j, page)
+    if d >= 0 {
+        return wm_value(j, d, field)
+    }
+    return ""
+}
+
+function wm_value(j: ptr<Json>, obj: i32, field: string) -> string {
+    let id: i32 = json_get(j, obj, field)
+    if id < 0 {
+        return ""
+    }
+    if json_kind(j, id) == 4 {
+        return json_str(j, id)
+    }
+    if json_kind(j, id) == 5 {
+        let mut out: string = ""
+        let mut e: i32 = json_first(j, id)
+        while e >= 0 {
+            if json_kind(j, e) == 4 {
+                if ft_len(out) > 0 {
+                    out = out + ","
+                }
+                out = out + json_str(j, e)
+            }
+            e = json_next(j, e)
+        }
+        return out
+    }
+    return ""
+}
+
+# Problems with the metadata file, one line each. `pages` is every doc page
+# (wn_doc_pages) so a page that resolves nothing is reported by name.
+export function wm_validate(j: ptr<Json>, pages: ptr<StrList>) -> ptr<StrList> {
+    let problems: ptr<StrList> = ft_list_new()
+    let kinds: ptr<StrSet> = wm_set_of(j, json_get(j, 0, "kinds"))
+    let statuses: ptr<StrSet> = wm_set_of(j, json_get(j, 0, "statuses"))
+    let targets: ptr<StrSet> = wm_set_of(j, json_get(j, 0, "targets"))
+    let known: ptr<StrSet> = ft_set_new()
+    let mut i: i32 = 0
+    while i < ft_list_len(pages) {
+        ft_set_add(known, ft_list_get(pages, i))
+        i = i + 1
+    }
+
+    let defaults: i32 = json_get(j, 0, "defaults")
+    if defaults >= 0 {
+        let mut d: i32 = json_first(j, defaults)
+        while d >= 0 {
+            wm_check_entry(j, d, "defaults " + ft_repr(json_key(j, d)), kinds, statuses, targets, problems)
+            d = json_next(j, d)
+        }
+    }
+    let own: i32 = json_get(j, 0, "pages")
+    if own >= 0 {
+        let mut p: i32 = json_first(j, own)
+        while p >= 0 {
+            let name: string = json_key(j, p)
+            if ft_set_has(known, name) == false {
+                ft_list_push(problems, "page-meta entry " + ft_repr(name) + " names a page that does not exist")
+            }
+            wm_check_entry(j, p, "page " + ft_repr(name), kinds, statuses, targets, problems)
+            p = json_next(j, p)
+        }
+    }
+
+    i = 0
+    while i < ft_list_len(pages) {
+        let page: string = ft_list_get(pages, i)
+        if ft_len(wm_resolve(j, page, "kind")) == 0 {
+            ft_list_push(problems, ft_repr(page) + " resolves no kind from docs/page-meta.json")
+        }
+        if ft_len(wm_resolve(j, page, "status")) == 0 {
+            ft_list_push(problems, ft_repr(page) + " resolves no status from docs/page-meta.json")
+        }
+        i = i + 1
+    }
+    return problems
+}
+
+function wm_check_entry(j: ptr<Json>, obj: i32, label: string, kinds: ptr<StrSet>, statuses: ptr<StrSet>, targets: ptr<StrSet>, problems: ptr<StrList>) -> void {
+    let mut f: i32 = json_first(j, obj)
+    while f >= 0 {
+        let key: string = json_key(j, f)
+        if wm_field_ok(key) == false {
+            ft_list_push(problems, label + " has unknown field " + ft_repr(key))
+        } elif ft_eq(key, "kind") {
+            if json_kind(j, f) != 4 or ft_set_has(kinds, json_str(j, f)) == false {
+                ft_list_push(problems, label + " has a kind outside the \"kinds\" list")
+            }
+        } elif ft_eq(key, "status") {
+            if json_kind(j, f) != 4 or ft_set_has(statuses, json_str(j, f)) == false {
+                ft_list_push(problems, label + " has a status outside the \"statuses\" list")
+            }
+        } else {
+            if json_kind(j, f) != 5 {
+                ft_list_push(problems, label + " needs targets as an array")
+            } else {
+                let mut e: i32 = json_first(j, f)
+                while e >= 0 {
+                    if json_kind(j, e) != 4 or ft_set_has(targets, json_str(j, e)) == false {
+                        ft_list_push(problems, label + " names a target outside the \"targets\" list")
+                    }
+                    e = json_next(j, e)
+                }
+            }
+        }
+        f = json_next(j, f)
+    }
+}

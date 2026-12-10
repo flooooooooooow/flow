@@ -342,6 +342,117 @@ function check_the_shipped_manifest_is_valid_json() -> i32 {
     return T_PASS
 }
 
+# Page metadata (docs/page-meta.json). Each check writes its own metadata
+# file and a one-page docs tree, then runs the checker against them.
+const META_HEAD: string = "\"kinds\": [\"guide\", \"design\"], \"statuses\": [\"shipping\", \"proposed\", \"unreviewed\"], \"targets\": [\"c\", \"wasm\"]"
+const META_DEFAULTS: string = "\"defaults\": {\"\": {\"kind\": \"guide\", \"status\": \"unreviewed\"}, \"a/\": {\"kind\": \"design\", \"status\": \"proposed\"}}"
+
+# Problem lines for the metadata META (JSON object text) over a docs tree
+# holding home.md plus PAGES.
+function meta_problems(meta: string, pages: ptr<ProcStrs>) -> string {
+    let tmp: string = t_tmp()
+    let docs: string = tmp + "/docs"
+    let _m: bool = mkdir_p(docs)
+    let _h: bool = write_text(docs + "/home.md", "# home")
+    let mut i: i32 = 0
+    while i < sl_len(pages) {
+        let page: string = sl_get(pages, i)
+        let _d: bool = mkdir_p(tmp + "/docs/" + dirname_of(page))
+        let _p: bool = write_text(docs + "/" + page, "# page")
+        i = i + 1
+    }
+    let manifest: string = "{\"default\": \"home.md\", \"tabs\": [{\"id\": \"start\", \"label\": \"Start\"}], \"sections\": " + all_pages_section(pages) + ", \"unlisted\": {}}\n"
+    let _n: bool = write_text(tmp + "/nav.json", manifest)
+    let _t: bool = write_text(tmp + "/meta.json", meta)
+    let args: ptr<ProcStrs> = sl_of2("--manifest", tmp + "/nav.json")
+    sl_push2(args, "--docs", docs)
+    sl_push2(args, "--meta", tmp + "/meta.json")
+    sl_push(args, "--problems")
+    let path: string = tmp + "/problems"
+    write_lines(path, lines(args))
+    return path
+}
+
+function dirname_of(page: string) -> string {
+    let mut last: i32 = -1
+    let mut i: i32 = 0
+    while i < s_len(page) {
+        if s_eq(s_slice(page, i, i + 1), "/") {
+            last = i
+        }
+        i = i + 1
+    }
+    if last < 0 {
+        return "."
+    }
+    return s_slice(page, 0, last)
+}
+
+function all_pages_section(pages: ptr<ProcStrs>) -> string {
+    let mut items: string = "{\"label\": \"Home\", \"path\": \"home.md\"}"
+    let mut i: i32 = 0
+    while i < sl_len(pages) {
+        items = items + ", {\"label\": \"P\", \"path\": \"" + sl_get(pages, i) + "\"}"
+        i = i + 1
+    }
+    return "[{\"id\": \"s\", \"tab\": \"start\", \"title\": \"S\", \"items\": [" + items + "]}]"
+}
+
+function check_valid_page_metadata_is_accepted() -> i32 {
+    let p: string = meta_problems("{" + META_HEAD + ", " + META_DEFAULTS + ", \"pages\": {\"a/b.md\": {\"status\": \"shipping\", \"targets\": [\"wasm\"]}}}", sl_of1("a/b.md"))
+    return no_problems(p)
+}
+
+function check_a_status_outside_the_list_is_a_failure() -> i32 {
+    let p: string = meta_problems("{" + META_HEAD + ", \"defaults\": {\"\": {\"kind\": \"guide\", \"status\": \"finished\"}}}", sl_new())
+    return expect_problem(p, "status outside")
+}
+
+function check_a_page_with_no_default_kind_is_a_failure() -> i32 {
+    let p: string = meta_problems("{" + META_HEAD + ", \"defaults\": {\"a/\": {\"kind\": \"guide\", \"status\": \"unreviewed\"}}}", sl_new())
+    return expect_problem(p, "resolves no kind")
+}
+
+function check_an_override_for_a_missing_page_is_a_failure() -> i32 {
+    let p: string = meta_problems("{" + META_HEAD + ", " + META_DEFAULTS + ", \"pages\": {\"ghost.md\": {\"status\": \"shipping\"}}}", sl_new())
+    return expect_problem(p, "ghost.md")
+}
+
+function check_a_target_outside_the_list_is_a_failure() -> i32 {
+    let p: string = meta_problems("{" + META_HEAD + ", \"defaults\": {\"\": {\"kind\": \"guide\", \"status\": \"unreviewed\", \"targets\": [\"fortran\"]}}}", sl_new())
+    return expect_problem(p, "target outside")
+}
+
+function check_the_longest_directory_prefix_wins() -> i32 {
+    let tmp: string = t_tmp()
+    let _t: bool = write_text(tmp + "/meta.json", "{" + META_HEAD + ", " + META_DEFAULTS + ", \"pages\": {\"a/own.md\": {\"status\": \"shipping\"}}}")
+    let nav: string = nav_path()
+    let top: ptr<ProcStrs> = sl_of2("--meta", tmp + "/meta.json")
+    sl_push2(top, "--meta-of", "home.md")
+    let inner: ptr<ProcStrs> = sl_of2("--meta", tmp + "/meta.json")
+    sl_push2(inner, "--meta-of", "a/deep.md")
+    let own: ptr<ProcStrs> = sl_of2("--meta", tmp + "/meta.json")
+    sl_push2(own, "--meta-of", "a/own.md")
+    if not a_eq(sl_get(lines(top), 0), "guide unreviewed ", "a top-level page takes the empty prefix") {
+        return T_FAIL
+    }
+    if not a_eq(sl_get(lines(inner), 0), "design proposed ", "a nested page takes the longer prefix") {
+        return T_FAIL
+    }
+    if not a_eq(sl_get(lines(own), 0), "design shipping ", "a page entry overrides one field only") {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function check_shipped_design_pages_are_marked_proposed() -> i32 {
+    let args: ptr<ProcStrs> = sl_of2("--meta-of", "design/denotational-mlir.md")
+    if not a_eq(sl_get(lines(args), 0), "design proposed ", "design pages are proposals until reviewed") {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
 function main() -> i32 {
     t_begin("wiki_nav")
     t_start()
@@ -378,6 +489,20 @@ function main() -> i32 {
     t_end("an_unknown_page_falls_back_to_guide", check_an_unknown_page_falls_back_to_guide())
     t_start()
     t_end("the_shipped_manifest_is_valid_json", check_the_shipped_manifest_is_valid_json())
+    t_start()
+    t_end("valid_page_metadata_is_accepted", check_valid_page_metadata_is_accepted())
+    t_start()
+    t_end("a_status_outside_the_list_is_a_failure", check_a_status_outside_the_list_is_a_failure())
+    t_start()
+    t_end("a_page_with_no_default_kind_is_a_failure", check_a_page_with_no_default_kind_is_a_failure())
+    t_start()
+    t_end("an_override_for_a_missing_page_is_a_failure", check_an_override_for_a_missing_page_is_a_failure())
+    t_start()
+    t_end("a_target_outside_the_list_is_a_failure", check_a_target_outside_the_list_is_a_failure())
+    t_start()
+    t_end("the_longest_directory_prefix_wins", check_the_longest_directory_prefix_wins())
+    t_start()
+    t_end("shipped_design_pages_are_marked_proposed", check_shipped_design_pages_are_marked_proposed())
     t_done()
     return 0
 }

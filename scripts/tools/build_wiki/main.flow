@@ -30,6 +30,7 @@ import .mdtext { md_collapse_ws }
 import .proc { pr_quote, pr_run, pr_cwd, pr_mkdir_p, pr_is_dir, pr_is_file }
 import .wiki_util { wb_new, wb_add, wb_line, wb_str, wb_len, wb_write, wu_dash, wu_arrow, wu_dot, wu_ellipsis, wu_read_text, wu_splitlines, wu_cp_prefix, wu_cp_count, wu_strip_set, wu_title, wu_stem, wu_sort, wu_lines_of, wu_today, wu_dump, wu_pad, wu_truthy, WBuf }
 import .wiki_nav { wn_load, wn_validate, wn_dump_sections, wn_category_for }
+import .wiki_meta { wm_resolve }
 import .wiki_stdlib { wsd_generate }
 import .wiki_blocks { wk_new, wk_count, wk_code, wk_section, wk_title, wk_path, wk_error, wk_collect_file, WkBlocks }
 import .repo { rp_enter_root }
@@ -1196,7 +1197,7 @@ function blank_marks(text: string) -> string {
     return out as string
 }
 
-function search_entry(b: ptr<WBuf>, count: i32, path: string, title: string, text: string, category: string) -> void {
+function search_entry(b: ptr<WBuf>, count: i32, path: string, title: string, text: string, category: string, extra: string) -> void {
     if count > 0 {
         wb_add(b, ",\n")
     }
@@ -1208,10 +1209,31 @@ function search_entry(b: ptr<WBuf>, count: i32, path: string, title: string, tex
     wb_add(b, json_quote(text))
     wb_add(b, ",\n    \"category\": ")
     wb_add(b, json_quote(category))
+    wb_add(b, extra)
     wb_add(b, "\n  }")
 }
 
+# The kind, status and targets of a docs page as JSON members for
+# search-index.json, or "" when there is no metadata file or the page
+# resolves nothing.
+function meta_fragment(meta: ptr<Json>, wiki_path: string) -> string {
+    if meta == null {
+        return ""
+    }
+    let kind: string = wm_resolve(meta, wiki_path, "kind")
+    if ft_len(kind) == 0 {
+        return ""
+    }
+    let mut out: string = ",\n    \"kind\": " + json_quote(kind) + ",\n    \"status\": " + json_quote(wm_resolve(meta, wiki_path, "status"))
+    let targets: string = wm_resolve(meta, wiki_path, "targets")
+    if ft_len(targets) > 0 {
+        out = out + ",\n    \"targets\": " + json_quote(targets)
+    }
+    return out
+}
+
 function build_search_index(manifest: ptr<Json>, lib: ptr<Rows>, ex: ptr<Rows>) -> void {
+    let meta: ptr<Json> = wn_load("docs/page-meta.json")
     let entries: ptr<StrList> = wu_lines_of("find " + OUT)
     let dir_list: ptr<StrList> = wu_lines_of("find " + OUT + " -type d")
     let dirs: ptr<StrSet> = ft_set_new()
@@ -1252,7 +1274,7 @@ function build_search_index(manifest: ptr<Json>, lib: ptr<Rows>, ex: ptr<Rows>) 
                 title = wu_stem(wiki_path)
             }
             let body: string = wu_cp_prefix(md_collapse_ws(blank_marks(text)), 6000)
-            search_entry(b, count, wiki_path, title, body, page_category(manifest, wiki_path))
+            search_entry(b, count, wiki_path, title, body, page_category(manifest, wiki_path), meta_fragment(meta, wiki_path))
             count = count + 1
         }
         k = k + 1
@@ -1260,7 +1282,7 @@ function build_search_index(manifest: ptr<Json>, lib: ptr<Rows>, ex: ptr<Rows>) 
     # No markdown file can be named tutorials/index.html, so the entry is
     # added whenever the page exists.
     if ft_exists(OUT + "/tutorials/index.html") {
-        search_entry(b, count, "tutorials/index.html", "Interactive Tutorials", "Interactive browser tutorials concurrency memory arrays strings structs pointers functions control errors algorithms audio autodiff effects systems projects", "tutorial")
+        search_entry(b, count, "tutorials/index.html", "Interactive Tutorials", "Interactive browser tutorials concurrency memory arrays strings structs pointers functions control errors algorithms audio autodiff effects systems projects", "tutorial", "")
         count = count + 1
     }
     let mut pass: i32 = 0
@@ -1276,7 +1298,7 @@ function build_search_index(manifest: ptr<Json>, lib: ptr<Rows>, ex: ptr<Rows>) 
             if ft_exists(ppath) {
                 let ptext: string = wu_read_text(ppath)
                 let joined: string = ft_list_get(rows[0].summary, r) + " " + wu_cp_prefix(ptext, 1500)
-                search_entry(b, count, wp, ft_list_get(rows[0].title, r), uc_strip(joined), "proof")
+                search_entry(b, count, wp, ft_list_get(rows[0].title, r), uc_strip(joined), "proof", "")
                 count = count + 1
             }
             r = r + 1

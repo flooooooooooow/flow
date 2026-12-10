@@ -864,7 +864,8 @@ kbd.key {
 
 .proof-badge,
 .grammar-badge,
-.spec-badge {
+.spec-badge,
+.status-badge {
     display: inline-block;
     margin-left: 0.6rem;
     vertical-align: 0.35em;
@@ -878,6 +879,10 @@ kbd.key {
 .proof-badge { background: var(--purple-soft); color: var(--purple); border: 1px solid color-mix(in srgb, var(--purple) 30%, transparent); }
 .grammar-badge { background: var(--green-soft); color: var(--green); border: 1px solid color-mix(in srgb, var(--green) 30%, transparent); }
 .spec-badge { background: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-line); }
+.status-proposed,
+.status-experimental { background: var(--warn-soft); color: var(--warn); border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent); }
+.status-archived,
+.status-target { background: transparent; color: var(--text-muted); border: 1px solid var(--accent-line); }
 
 /* ── Version banner ──────────────────────────────────────────────────────── */
 
