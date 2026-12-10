@@ -167,8 +167,9 @@ are recorded beside it. Compiler-source pull requests do not commit regenerated
 bootstrap artifacts. CI self-tests the edited sources, regenerates the
 snapshot from the seed, and tests that output. After a source merge, the
 integration workflow opens a pull request for the generated C and its source
-stamp, `compiler/bootstrap/flowc_stage_a.srchash`. The workflow starts CI on
-the snapshot branch and, when that run is green, queues the pull request. It
+stamp, `compiler/bootstrap/flowc_stage_a.srchash`. The workflow approves the
+held CI runs of that pull request, and the queue keeper queues it when they
+are green. It
 is the only author of those two files: CI fails any other pull request that
 changes them. The snapshot on `main` may lag `compiler/src` by a few merges.
 The `flow` command compares the stamp with the sources and builds the current

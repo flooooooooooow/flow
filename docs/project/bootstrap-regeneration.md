@@ -28,12 +28,12 @@ Compiler source changes follow this sequence:
    snapshot and opens a pull request containing only the generated C and its
    source stamp. A newer merge cancels a run still in progress, and the
    workflow closes any older snapshot pull request before it opens a new one:
-   the latest sources win. A pull request opened with the workflow token
-   starts no workflows, so the same job starts CI on the snapshot branch with
-   `workflow_dispatch`. When that run is green, the workflow checks that the
-   pull request holds only those files, was opened by the workflow, and still
-   has the commit CI tested. It then enqueues the pull request at the back of
-   the merge queue. No review is requested (#1854).
+   the latest sources win. GitHub holds the workflow runs of a pull request
+   opened with the workflow token until someone with write access approves
+   them, so the same job approves the runs of the pull request it has just
+   opened. The queue keeper queues the pull request when its checks are
+   green, after checking that it was opened by the workflow from a snapshot
+   branch and holds only those files. No review is requested (#1854).
 4. CI fails any other pull request that changes the snapshot or its stamp.
    The label `changes-snapshot`, set by the owner, lifts that check for a
    snapshot made by hand while the workflow is broken.
