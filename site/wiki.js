@@ -76,21 +76,85 @@ async function tryInitPagefind() {
 
 async function init() {
     initTheme();
-    const [navRes, searchRes, verRes] = await Promise.all([
-        fetch('wiki-nav.json', { cache: 'no-cache' }),
-        fetch('search-index.json', { cache: 'no-cache' }),
-        fetch('versions.json', { cache: 'no-cache' }),
-    ]);
+    // Only the menu blocks the first paint. The version list, the status
+    // badges and both search indexes arrive afterwards: search-index.json is
+    // about 5 MB and is fetched the first time search opens.
+    const navRes = await fetch('wiki-nav.json', { cache: 'no-cache' });
     navData = await navRes.json();
-    searchIndex = await searchRes.json();
-    versionsData = await verRes.json();
-    await tryInitPagefind();
     buildFlatNav();
-    renderVersionPicker();
     renderTabs();
     renderSidebar();
     bindEvents();
     routeFromHash();
+
+    fetch('versions.json', { cache: 'no-cache' })
+        .then((res) => res.json())
+        .then((data) => { versionsData = data; renderVersionPicker(); })
+        .catch(() => { /* the picker stays empty */ });
+    fetch('page-status.json', { cache: 'no-cache' })
+        .then((res) => (res.ok ? res.json() : {}))
+        .then((data) => { pageStatus = data; refreshStatusBadges(); })
+        .catch(() => { /* no badges */ });
+    tryInitPagefind();
+}
+
+// Scripts and stylesheets a page may need, loaded once on first use.
+const lazyAssets = new Map();
+
+function loadScript(src) {
+    if (!lazyAssets.has(src)) {
+        lazyAssets.set(src, new Promise((resolve, reject) => {
+            const el = document.createElement('script');
+            el.src = src;
+            el.onload = resolve;
+            el.onerror = () => reject(new Error(`could not load ${src}`));
+            document.head.appendChild(el);
+        }));
+    }
+    return lazyAssets.get(src);
+}
+
+function loadStyle(href) {
+    if (lazyAssets.has(href)) return;
+    lazyAssets.set(href, true);
+    const el = document.createElement('link');
+    el.rel = 'stylesheet';
+    el.href = href;
+    document.head.appendChild(el);
+}
+
+async function ensureRunner() {
+    await loadScript('flow-editor.js');
+    await loadScript('flow-compile.js');
+    await loadScript('tutorial-runner.js');
+}
+
+let searchIndexLoading = null;
+
+function ensureSearchIndex() {
+    if (!searchIndexLoading) {
+        searchIndexLoading = fetch('search-index.json', { cache: 'no-cache' })
+            .then((res) => res.json())
+            .then((data) => { searchIndex = data; })
+            .catch(() => { searchIndexLoading = null; });
+    }
+    return searchIndexLoading;
+}
+
+// Page text, kept for the session. The sidebar asks for a page when the
+// pointer reaches its link, so the click usually finds the text waiting.
+const pageTexts = new Map();
+
+function fetchPageText(path) {
+    if (!pageTexts.has(path)) {
+        const pending = fetch(path, { cache: 'no-cache' }).then(async (response) => {
+            if (!response.ok) throw new Error(`Not found (${response.status})`);
+            return response.text();
+        });
+        pending.catch(() => pageTexts.delete(path));
+        pageTexts.set(path, pending);
+    }
+    return pageTexts.get(path);
 }
 
 function versionSlug(id) {
@@ -105,37 +169,9 @@ function getSelectedVersion() {
 }
 
 function renderVersionPicker() {
-    const select = document.getElementById('versionSelect');
-    if (!select || !versionsData) return;
-
-    select.innerHTML = '';
-    const group = document.createElement('optgroup');
-    group.label = 'Documentation';
-
-    for (const v of versionsData.versions) {
-        const opt = document.createElement('option');
-        opt.value = v.id;
-        const tag = v.latest ? ' (latest)' : v.archived ? '' : ' (snapshot TBD)';
-        opt.textContent = `${v.label}${tag}`;
-        group.appendChild(opt);
-    }
-    select.appendChild(group);
-
-    const changelogOpt = document.createElement('option');
-    changelogOpt.value = '__changelog__';
-    changelogOpt.textContent = '── Changelog ──';
-    changelogOpt.disabled = true;
-    select.appendChild(changelogOpt);
-
-    const viewLog = document.createElement('option');
-    viewLog.value = '__view_changelog__';
-    viewLog.textContent = 'View full changelog';
-    select.appendChild(viewLog);
-
-    const releases = document.createElement('option');
-    releases.value = '__view_releases__';
-    releases.textContent = 'Release history';
-    select.appendChild(releases);
+    const button = document.getElementById('versionButton');
+    const list = document.getElementById('versionList');
+    if (!button || !list || !versionsData) return;
 
     const fromUrl = new URLSearchParams(window.location.search).get('v');
     const stored = localStorage.getItem(VERSION_STORAGE_KEY);
@@ -143,8 +179,108 @@ function renderVersionPicker() {
     if (!versionsData.versions.some((v) => v.id === selectedVersion)) {
         selectedVersion = versionsData.current;
     }
-    select.value = selectedVersion;
+
+    list.innerHTML = '';
+    for (const v of versionsData.versions) {
+        const li = document.createElement('li');
+        li.setAttribute('role', 'option');
+        li.tabIndex = -1;
+        li.dataset.version = v.id;
+        // Only the latest version has full docs here. The others open their
+        // release notes, and the row says so.
+        const note = v.latest ? 'latest' : 'release notes';
+        li.innerHTML = `<span class="version-row-label">${escapeHtml(v.label)}</span>`
+            + `<span class="version-row-date">${escapeHtml(v.date || '')}</span>`
+            + `<span class="version-row-note${v.latest ? ' is-latest' : ''}">${note}</span>`;
+        li.addEventListener('click', () => { setVersion(v.id); closeVersionMenu(true); });
+        list.appendChild(li);
+    }
+    button.hidden = false;
+    syncVersionPicker();
     updateVersionBanner();
+}
+
+function syncVersionPicker() {
+    const current = getSelectedVersion();
+    if (!current) return;
+    document.getElementById('versionCurrent').textContent = current.label;
+    const chip = document.getElementById('versionChip');
+    chip.hidden = !current.latest;
+    chip.textContent = current.latest ? 'latest' : '';
+    document.querySelectorAll('#versionList [role="option"]').forEach((li) => {
+        li.setAttribute('aria-selected', li.dataset.version === current.id ? 'true' : 'false');
+    });
+}
+
+function versionMenuOpen() {
+    return !document.getElementById('versionMenu').hidden;
+}
+
+function openVersionMenu() {
+    document.getElementById('versionMenu').hidden = false;
+    document.getElementById('versionButton').setAttribute('aria-expanded', 'true');
+    const selected = document.querySelector('#versionList [aria-selected="true"]')
+        || document.querySelector('#versionList [role="option"]');
+    selected?.focus();
+}
+
+function closeVersionMenu(returnFocus) {
+    const menu = document.getElementById('versionMenu');
+    if (menu.hidden) return;
+    menu.hidden = true;
+    const button = document.getElementById('versionButton');
+    button.setAttribute('aria-expanded', 'false');
+    if (returnFocus) button.focus();
+}
+
+function bindVersionPicker() {
+    const button = document.getElementById('versionButton');
+    const picker = document.getElementById('versionPicker');
+    const list = document.getElementById('versionList');
+    if (!button || !picker || !list) return;
+
+    button.addEventListener('click', () => {
+        if (versionMenuOpen()) closeVersionMenu(false);
+        else openVersionMenu();
+    });
+    button.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowDown' && !versionMenuOpen()) {
+            e.preventDefault();
+            openVersionMenu();
+        }
+    });
+    list.addEventListener('keydown', (e) => {
+        const options = [...list.querySelectorAll('[role="option"]')];
+        const at = options.indexOf(document.activeElement);
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+            e.preventDefault();
+            const step = e.key === 'ArrowDown' ? 1 : -1;
+            options[(at + step + options.length) % options.length]?.focus();
+        } else if (e.key === 'Home' || e.key === 'End') {
+            e.preventDefault();
+            options[e.key === 'Home' ? 0 : options.length - 1]?.focus();
+        } else if ((e.key === 'Enter' || e.key === ' ') && at >= 0) {
+            e.preventDefault();
+            setVersion(options[at].dataset.version);
+            closeVersionMenu(true);
+        }
+    });
+    picker.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && versionMenuOpen()) {
+            e.stopPropagation();
+            closeVersionMenu(true);
+        }
+    });
+    document.addEventListener('pointerdown', (e) => {
+        if (!picker.contains(e.target)) closeVersionMenu(false);
+    });
+    picker.querySelectorAll('[data-version-link]').forEach((a) => {
+        a.addEventListener('click', (e) => {
+            e.preventDefault();
+            closeVersionMenu(false);
+            loadDoc(a.dataset.versionLink);
+        });
+    });
 }
 
 function updateVersionBanner() {
@@ -180,8 +316,7 @@ function updateVersionBanner() {
 function setVersion(versionId) {
     selectedVersion = versionId;
     localStorage.setItem(VERSION_STORAGE_KEY, versionId);
-    const select = document.getElementById('versionSelect');
-    if (select) select.value = versionId;
+    syncVersionPicker();
 
     const url = new URL(window.location.href);
     if (versionId === versionsData.current) {
@@ -293,6 +428,9 @@ function renderSidebar() {
                     loadDoc(item.path);
                     closeMobileSidebar();
                 });
+                if (!item.path.endsWith('.html')) {
+                    a.addEventListener('pointerenter', () => { fetchPageText(item.path).catch(() => {}); }, { passive: true });
+                }
             }
             li.appendChild(a);
             ul.appendChild(li);
@@ -507,16 +645,24 @@ function updateReadProgress() {
     bar.style.transform = `scaleX(${ratio})`;
 }
 
+// KaTeX is 300 KB and most pages have no math, so it loads when a page
+// contains a dollar sign. The math appears a moment after the text.
 function renderMath(el) {
-    if (typeof renderMathInElement === 'function') {
-        renderMathInElement(el, {
-            delimiters: [
-                { left: '$$', right: '$$', display: true },
-                { left: '$', right: '$', display: false },
-            ],
-            throwOnError: false,
-        });
-    }
+    if (!el.textContent.includes('$')) return;
+    loadStyle('vendor/katex.min.css');
+    loadScript('vendor/katex.min.js')
+        .then(() => loadScript('vendor/auto-render.min.js'))
+        .then(() => {
+            if (!el.isConnected) return;
+            renderMathInElement(el, {
+                delimiters: [
+                    { left: '$$', right: '$$', display: true },
+                    { left: '$', right: '$', display: false },
+                ],
+                throwOnError: false,
+            });
+        })
+        .catch(() => { /* the page stays readable with raw TeX */ });
 }
 
 function highlightCode(el) {
@@ -630,9 +776,9 @@ async function loadDoc(path) {
     try {
         // Revalidate against the server (304 when unchanged) so a fresh deploy
         // is visible immediately instead of after the Pages max-age window.
-        const response = await fetch(path, { cache: 'no-cache' });
-        if (!response.ok) throw new Error(`Not found (${response.status})`);
-        const text = await response.text();
+        const text = await fetchPageText(path);
+        // A slower earlier request must not overwrite the page asked for since.
+        if (path !== currentPath) return;
         // nginx try_files falls back to index.html with HTTP 200. Never render that as a doc.
         if (looksLikeHtmlDocument(text)) {
             throw new Error('Not found (got site shell HTML instead of the document)');
@@ -656,6 +802,8 @@ async function loadDoc(path) {
             renderMath(content);
             highlightCode(content);
             if (isRunnablePage(path)) {
+                await ensureRunner();
+                if (path !== currentPath) return;
                 initTutorialRunners(content, { autoMain: true });
             }
             // After the runners claim their blocks, so interactive embeds keep
@@ -969,7 +1117,7 @@ function addBadge(parent, label, className) {
     parent.appendChild(badge);
 }
 
-// Status badges come from docs/page-meta.json through search-index.json. Only
+// Status badges come from docs/page-meta.json through page-status.json. Only
 // statuses that change how a reader should take the page get a badge:
 // "unreviewed" is the default and "shipping" needs no warning.
 const STATUS_BADGES = {
@@ -978,8 +1126,17 @@ const STATUS_BADGES = {
     archived: 'ARCHIVED',
 };
 
+let pageStatus = null;
+
 function pageMeta(path) {
-    return searchIndex.find((entry) => entry.path === path) || null;
+    return (pageStatus && pageStatus[path]) || null;
+}
+
+// page-status.json can arrive after the first page has rendered.
+function refreshStatusBadges() {
+    const titleEl = document.getElementById('docTitle');
+    if (!titleEl || !currentPath || titleEl.querySelector('.status-badge')) return;
+    if (titleEl.textContent) addStatusBadges(titleEl, currentPath);
 }
 
 function addStatusBadges(titleEl, path) {
@@ -1021,6 +1178,7 @@ function openSearch() {
     if (pagefindApi && typeof pagefindApi.init === 'function') {
         try { pagefindApi.init(); } catch (_) { /* already inited */ }
     }
+    ensureSearchIndex();
     renderSearchFilters();
     renderSearchResults('');
 }
@@ -1201,6 +1359,8 @@ async function renderSearchResults(query) {
         }
     }
     if (token !== searchRenderToken) return;
+    await ensureSearchIndex();
+    if (token !== searchRenderToken) return;
     renderSearchHitList(localSearchHits(q));
 }
 
@@ -1248,20 +1408,7 @@ function updateEditLink(path) {
 }
 
 function bindEvents() {
-    document.getElementById('versionSelect')?.addEventListener('change', (e) => {
-        const val = e.target.value;
-        if (val === '__view_changelog__') {
-            e.target.value = selectedVersion;
-            loadDoc('project/CHANGELOG.md');
-            return;
-        }
-        if (val === '__view_releases__') {
-            e.target.value = selectedVersion;
-            loadDoc('releases.md');
-            return;
-        }
-        setVersion(val);
-    });
+    bindVersionPicker();
 
     document.getElementById('searchTrigger').addEventListener('click', openSearch);
     document.getElementById('searchOverlay').addEventListener('click', (e) => {
