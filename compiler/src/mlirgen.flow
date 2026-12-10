@@ -21466,8 +21466,17 @@ function mlg_gpu_expr(m: ptr<Mlg>, e: i32, t: ptr<i32>) -> i32 {
             mlg_s(m, ",")
             t[0] = GT_I1
         } else {
-            if op2 != TOK_PLUS and op2 != TOK_MINUS and op2 != TOK_STAR and op2 != TOK_SLASH and op2 != TOK_PERCENT {
+            let bitop: bool = op2 == TOK_AMP or op2 == TOK_BAR or op2 == TOK_CARET or op2 == TOK_SHL or op2 == TOK_SHR
+            if op2 != TOK_PLUS and op2 != TOK_MINUS and op2 != TOK_STAR and op2 != TOK_SLASH and op2 != TOK_PERCENT and not bitop {
                 mlg_refuse(m, e, "binary operator in an @gpu kernel")
+                return 0
+            }
+            # Integer bit operations are the host's: >> is arithmetic on a
+            # signed operand and logical on an unsigned one, as in C. A shift
+            # by the operand's width or more is undefined on the host, and
+            # poison in arith, so kernels keep shift counts in range.
+            if bitop and is_f > 0 {
+                mlg_refuse(m, e, "bit operation on a float in an @gpu kernel")
                 return 0
             }
             if is_f > 0 {
@@ -21481,6 +21490,17 @@ function mlg_gpu_expr(m: ptr<Mlg>, e: i32, t: ptr<i32>) -> i32 {
                 if op2 == TOK_STAR { mlg_s(m, " = arith.muli") }
                 if op2 == TOK_SLASH { mlg_s(m, " = arith.divsi") }
                 if op2 == TOK_PERCENT { mlg_s(m, " = arith.remsi") }
+                if op2 == TOK_AMP { mlg_s(m, " = arith.andi") }
+                if op2 == TOK_BAR { mlg_s(m, " = arith.ori") }
+                if op2 == TOK_CARET { mlg_s(m, " = arith.xori") }
+                if op2 == TOK_SHL { mlg_s(m, " = arith.shli") }
+                if op2 == TOK_SHR {
+                    if lt == GT_U32 or lt == GT_U64 {
+                        mlg_s(m, " = arith.shrui")
+                    } else {
+                        mlg_s(m, " = arith.shrsi")
+                    }
+                }
             }
             t[0] = lt
         }
