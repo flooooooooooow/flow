@@ -1,12 +1,17 @@
 # @module flowc.mlir_pointer
-# Pointer/integer conversion operations. AST traversal and cast selection
-# stay in the facade and scalar cast dispatcher.
+# Value-level pointer operations: pointer/integer conversion, loads and
+# stores, element and field addresses, a span's data pointer and the decay
+# of a memref to a pointer. Each takes resolved SSA values and machine
+# types. AST traversal, type inference, bounds checks and cast selection
+# stay in the facade and the scalar cast dispatcher. The facade stores the
+# spelling of every struct type it passes here (mlg_type_prepare).
 
 import .mlir_core {
     Mlg, MT_I1, MT_I8, MT_I16, MT_I32, MT_I64, MT_I128,
     MT_INDEX, MT_PTR, V_NONE,
-    mlg_new_val, mlg_line, mlg_v, mlg_s, mlg_nl
+    mlg_new_val, mlg_line, mlg_v, mlg_s, mlg_i, mlg_nl
 }
+import .mlir_type { mlg_type_put }
 
 function mlg_pointer_is_integer(t: i32) -> i32 {
     if (t >= MT_I1 and t <= MT_I64) or t == MT_I128 or t == MT_INDEX {
@@ -51,4 +56,142 @@ export function mlg_pointer_cast_scalar(
     mlg_pointer_put_integer_type(m, dst)
     mlg_nl(m)
     return c
+}
+
+# %v = llvm.load %p : !llvm.ptr -> t
+export function mlg_pointer_load(m: ptr<Mlg>, p: i32, t: i32) -> i32 {
+    let v: i32 = mlg_new_val(m, t)
+    mlg_line(m)
+    mlg_v(m, v)
+    mlg_s(m, " = llvm.load ")
+    mlg_v(m, p)
+    mlg_s(m, " : !llvm.ptr -> ")
+    mlg_type_put(m, t)
+    mlg_nl(m)
+    return v
+}
+
+# llvm.store %v, %p : t, !llvm.ptr
+export function mlg_pointer_store(m: ptr<Mlg>, v: i32, p: i32, t: i32) {
+    mlg_line(m)
+    mlg_s(m, "llvm.store ")
+    mlg_v(m, v)
+    mlg_s(m, ", ")
+    mlg_v(m, p)
+    mlg_s(m, " : ")
+    mlg_type_put(m, t)
+    mlg_s(m, ", !llvm.ptr")
+    mlg_nl(m)
+}
+
+# The address of field idx of the struct of type st at p.
+# %g = llvm.getelementptr %p[0, idx] : (!llvm.ptr) -> !llvm.ptr, <struct>
+export function mlg_pointer_field(m: ptr<Mlg>, p: i32, st: i32, idx: i32) -> i32 {
+    let g: i32 = mlg_new_val(m, MT_PTR)
+    mlg_line(m)
+    mlg_v(m, g)
+    mlg_s(m, " = llvm.getelementptr ")
+    mlg_v(m, p)
+    mlg_s(m, "[0, ")
+    mlg_i(m, idx)
+    mlg_s(m, "] : (!llvm.ptr) -> !llvm.ptr, ")
+    mlg_type_put(m, st)
+    mlg_nl(m)
+    return g
+}
+
+# An index value of type it as i64.
+export function mlg_pointer_index_i64(m: ptr<Mlg>, iv: i32, it: i32) -> i32 {
+    if it == MT_I64 {
+        return iv
+    }
+    let c: i32 = mlg_new_val(m, MT_I64)
+    mlg_line(m)
+    mlg_v(m, c)
+    if it == MT_INDEX {
+        mlg_s(m, " = arith.index_cast ")
+        mlg_v(m, iv)
+        mlg_s(m, " : index to i64")
+    } else {
+        mlg_s(m, " = arith.extsi ")
+        mlg_v(m, iv)
+        mlg_s(m, " : ")
+        mlg_type_put(m, it)
+        mlg_s(m, " to i64")
+    }
+    mlg_nl(m)
+    return c
+}
+
+# The address of element iv of the !llvm.array of type la at p.
+export function mlg_pointer_array_elem(m: ptr<Mlg>, p: i32, iv: i32, it: i32, la: i32) -> i32 {
+    let i64v: i32 = mlg_pointer_index_i64(m, iv, it)
+    let g: i32 = mlg_new_val(m, MT_PTR)
+    mlg_line(m)
+    mlg_v(m, g)
+    mlg_s(m, " = llvm.getelementptr ")
+    mlg_v(m, p)
+    mlg_s(m, "[0, ")
+    mlg_v(m, i64v)
+    mlg_s(m, "] : (!llvm.ptr, i64) -> !llvm.ptr, ")
+    mlg_type_put(m, la)
+    mlg_nl(m)
+    return g
+}
+
+# p advanced by iv elements of type et.
+export function mlg_pointer_offset(m: ptr<Mlg>, p: i32, iv: i32, it: i32, et: i32) -> i32 {
+    let i64v: i32 = mlg_pointer_index_i64(m, iv, it)
+    let g: i32 = mlg_new_val(m, MT_PTR)
+    mlg_line(m)
+    mlg_v(m, g)
+    mlg_s(m, " = llvm.getelementptr ")
+    mlg_v(m, p)
+    mlg_s(m, "[")
+    mlg_v(m, i64v)
+    mlg_s(m, "] : (!llvm.ptr, i64) -> !llvm.ptr, ")
+    mlg_type_put(m, et)
+    mlg_nl(m)
+    return g
+}
+
+# A span's data pointer: field 0 of the span aggregate of type st.
+export function mlg_pointer_span_data(m: ptr<Mlg>, sv: i32, st: i32) -> i32 {
+    let dp: i32 = mlg_new_val(m, MT_PTR)
+    mlg_line(m)
+    mlg_v(m, dp)
+    mlg_s(m, " = llvm.extractvalue ")
+    mlg_v(m, sv)
+    mlg_s(m, "[0] : ")
+    mlg_type_put(m, st)
+    mlg_nl(m)
+    return dp
+}
+
+# A memref of type from decays to its aligned base pointer.
+export function mlg_pointer_from_memref(m: ptr<Mlg>, v: i32, from: i32) -> i32 {
+    let ix: i32 = mlg_new_val(m, MT_INDEX)
+    let i64v: i32 = mlg_new_val(m, MT_I64)
+    let pv: i32 = mlg_new_val(m, MT_PTR)
+    mlg_line(m)
+    mlg_v(m, ix)
+    mlg_s(m, " = memref.extract_aligned_pointer_as_index ")
+    mlg_v(m, v)
+    mlg_s(m, " : ")
+    mlg_type_put(m, from)
+    mlg_s(m, " -> index")
+    mlg_nl(m)
+    mlg_line(m)
+    mlg_v(m, i64v)
+    mlg_s(m, " = arith.index_cast ")
+    mlg_v(m, ix)
+    mlg_s(m, " : index to i64")
+    mlg_nl(m)
+    mlg_line(m)
+    mlg_v(m, pv)
+    mlg_s(m, " = llvm.inttoptr ")
+    mlg_v(m, i64v)
+    mlg_s(m, " : i64 to !llvm.ptr")
+    mlg_nl(m)
+    return pv
 }
