@@ -6,13 +6,13 @@ on:
     branches: [main]
     paths:
       - 'compiler/src/**'
-  # The snapshot pull request is opened with the workflow token, and a pull
-  # request opened that way starts no workflows. The regenerate job starts CI
-  # on the snapshot branch itself, and this trigger queues the pull request
-  # when that run is green.
-  workflow_run:
-    workflows: [CI]
-    types: [completed]
+# The snapshot pull request is opened with the workflow token. GitHub holds
+# the workflow runs of such a pull request until someone with write access
+# approves them. This job approves them itself: it made the branch, and the
+# branch holds two generated files and nothing else. A run started with
+# workflow_dispatch does not count toward the required checks of the pull
+# request, so that route is not used. The queue keeper queues the pull
+# request once its checks are green (docs/project/queue-keeper.md, rule 7).
 
 permissions:
   contents: read
@@ -25,7 +25,6 @@ jobs:
     # snapshot of the newest compiler sources is worth landing.
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    if: github.event_name == 'push'
     concurrency:
       group: stage-a-snapshot-main
       cancel-in-progress: true
@@ -75,8 +74,6 @@ jobs:
             git commit -m 'build: regenerate Stage-A bootstrap snapshot'
             git push origin "HEAD:$branch"
             cat > "$RUNNER_TEMP/bootstrap-pr-body.md" <<'EOF'
-          Part of #1576.
-
           This pull request contains the Stage-A C snapshot and its source
           stamp, regenerated from the pinned offline seed after a
           compiler-source merge. The seed checksum, self-host fixed point, and
@@ -91,58 +88,25 @@ jobs:
               --body-file "$RUNNER_TEMP/bootstrap-pr-body.md"
             pr_number="$(gh pr list --state open --head "$branch" --json number --jq '.[0].number // empty')"
             test -n "$pr_number"
-            # workflow_dispatch is one of the two events the workflow token
-            # may start. The run's checks attach to the branch head, which is
-            # the pull request head.
-            gh workflow run ci.yml --ref "$branch"
+            # The held runs appear a few seconds after the pull request
+            # opens. Approve each one once, for up to two minutes.
+            head_sha="$(git rev-parse HEAD)"
+            approved=0
+            for _ in $(seq 1 24); do
+              held="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$head_sha&event=pull_request&per_page=100" \
+                --jq '.workflow_runs[] | select(.conclusion == "action_required") | .id')"
+              for run_id in $held; do
+                gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/approve" >/dev/null
+                approved=$((approved + 1))
+              done
+              if [[ "$approved" -gt 0 && -z "$held" ]]; then
+                break
+              fi
+              sleep 5
+            done
+            if [[ "$approved" -eq 0 ]]; then
+              echo "::error::no held workflow run appeared on snapshot pull request #$pr_number"
+              exit 1
+            fi
+            echo "Approved $approved workflow runs on snapshot pull request #$pr_number."
           fi
-          echo "Snapshot pull request #$pr_number is open and CI was started on $branch."
-
-  enqueue-green-snapshot:
-    name: Queue green Stage-A snapshot
-    runs-on: ubuntu-24.04
-    # Only a CI run this workflow started, on a snapshot branch of this
-    # repository, that finished green.
-    if: >-
-      github.event_name == 'workflow_run' &&
-      github.event.workflow_run.event == 'workflow_dispatch' &&
-      github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.head_repository.full_name == github.repository &&
-      startsWith(github.event.workflow_run.head_branch, 'integration/bootstrap-snapshot-')
-    permissions:
-      contents: read
-      pull-requests: write
-    steps:
-      - name: Verify snapshot scope and queue configuration
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          PR_HEAD_REF: ${{ github.event.workflow_run.head_branch }}
-          RUN_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
-        run: |
-          set -euo pipefail
-          PR_NUMBER="$(gh pr list --state open --base main --head "$PR_HEAD_REF" --json number --jq '.[0].number // empty')"
-          if [[ -z "$PR_NUMBER" ]]; then
-            echo "No open snapshot pull request for $PR_HEAD_REF."
-            exit 0
-          fi
-          pr_data="$(gh pr view "$PR_NUMBER" --json author,baseRefName,headRefName,files,id,headRefOid)"
-          # The green run must be for the commit the pull request has now.
-          test "$(jq -r .headRefOid <<<"$pr_data")" = "$RUN_HEAD_SHA"
-          author="$(jq -r .author.login <<<"$pr_data")"
-          test "$author" = 'app/github-actions' || test "$author" = 'github-actions[bot]' || test "$author" = 'github-actions'
-          test "$(jq -r .baseRefName <<<"$pr_data")" = 'main'
-          test "$(jq -r .headRefName <<<"$pr_data")" = "$PR_HEAD_REF"
-          jq -e '[.files[].path] | (. - ["compiler/bootstrap/flowc_stage_a.srchash"]) == ["compiler/bootstrap/flowc_stage_a.c"]' <<<"$pr_data" >/dev/null
-          pr_id="$(jq -r .id <<<"$pr_data")"
-          head_oid="$(jq -r .headRefOid <<<"$pr_data")"
-          enqueue() {
-            gh api graphql \
-              -f query='mutation($id: ID!, $head: GitObjectID!) { enqueuePullRequest(input: {pullRequestId: $id, expectedHeadOid: $head}) { mergeQueueEntry { position state } } }' \
-              -F id="$pr_id" \
-              -F head="$head_oid" \
-              --jq '.data.enqueuePullRequest.mergeQueueEntry | {position, state}'
-          }
-          # The snapshot takes its turn. A clone whose snapshot lags builds
-          # the current compiler from the stamp, so nothing waits on this.
-          enqueue

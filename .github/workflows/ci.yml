@@ -202,15 +202,18 @@ jobs:
               - '**.flow'
 
       # The Stage-A snapshot is written by bootstrap-regeneration.yml after a
-      # compiler-source merge, and by nobody else. A pull request opened with
-      # the workflow token starts no pull_request run, so this step never sees
-      # the workflow's own snapshot. The label is for a snapshot made by hand
-      # while the workflow is broken.
+      # compiler-source merge, and by nobody else. The workflow's own pull
+      # request is let through: it is opened by the GitHub Actions account
+      # from a snapshot branch of this repository. The label is for a
+      # snapshot made by hand while the workflow is broken.
       - name: Keep the Stage-A snapshot out of pull requests
         if: >-
           github.event_name == 'pull_request' &&
           steps.filter.outputs.snapshot == 'true' &&
-          !contains(github.event.pull_request.labels.*.name, 'changes-snapshot')
+          !contains(github.event.pull_request.labels.*.name, 'changes-snapshot') &&
+          !(github.event.pull_request.user.login == 'github-actions[bot]' &&
+            github.event.pull_request.head.repo.full_name == github.repository &&
+            startsWith(github.head_ref, 'integration/bootstrap-snapshot-'))
         run: |
           echo "::error::This pull request changes the Stage-A snapshot (compiler/bootstrap/flowc_stage_a.c or its .srchash stamp). Take both files from main and push again. See docs/project/bootstrap-regeneration.md."
           exit 1
