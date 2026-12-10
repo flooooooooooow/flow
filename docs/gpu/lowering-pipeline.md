@@ -341,6 +341,7 @@ Apple M4 Max, macOS 26.2, Homebrew LLVM 22.1.7, MoltenVK 1.4.0 (Vulkan
 | `voice_topology.flow` | 40 voices, then 64 with 24 activating, then 24 with the rest freezing | 6/6 buffers bit-identical | 6/6 | pending (no MLX here) |
 | `voice_edges.flow` | 64, then 16, then 0 voices, then a reset block, over the wrapped phase loop; sentinel out buffers | 8/8 buffers bit-identical | 8/8 | pending (no MLX here) |
 | `remainder.flow` | integer `%`: a stride-3 ring wrap and negative dividends and divisor, 64 threads | pending device re-measure | pending | pending |
+| `bit_ops.flow` | integer `& \| ^ << >>` over the whole i32 range, 1000 threads | 1/1 buffer bit-identical | 1/1 | pending (no MLX here) |
 | `voice_invalid.flow` | -7 voices, then 100 voices against a 64-thread launch | 4/4 buffers bit-identical | 4/4 | pending (no MLX here) |
 | `voice_independence.flow` | 64 one-pole voices, voice 17's gain halved between two dispatches; independent CPU AoS reference, sentinel guards | 4/4 buffers bit-identical | pending | pending (no MLX here) |
 
@@ -418,6 +419,13 @@ It also shows why a kernel name has to avoid MSL builtins: a kernel named
 `step` lowered to SPIR-V but never appeared in the Metal metallib, so the
 kernel is `render_step`. Registered at 0 ulp in
 `tests/gpu_lower/cases.txt`.
+
+`bit_ops.flow` checks integer `&`, `|`, `^`, `<<` and `>>` in a kernel. The
+inputs span the whole i32 range and over 400 of the 1000 are negative, so
+`>>` must be the host's arithmetic shift: lowered as a logical shift, 489 of
+the 5000 outputs differed on Metal. Shift counts stay below 32, where the
+host and `arith` agree. It was bit-identical through Metal and MoltenVK on
+Apple M4 Max.
 
 `remainder.flow` checks integer `%` in a kernel (#1770): `(idx[t] + 3) % n`
 for a ring index advanced by more than one, plus a negative dividend and a
@@ -529,13 +537,17 @@ and the rest were 1 ulp away; the round trips matched all 256.
   loops, loads, stores and `gpu_barrier()`. Integer `%` is the host's
   truncating remainder (the sign follows the dividend), lowered to
   `arith.remsi` on signed scalars (#1770); float and unsigned `%` are
-  refused by name. `and` and `or` short-circuit as on the host: the
-  right side is evaluated inside an `scf.if` only when it decides the
-  result, so `i < n and x[i] > 0.0` never loads `x[n]`. A cast between
-  two scalar types is the arith conversion the host's C cast performs
-  (`arith.sitofp` and `fptosi`, `extf` and `truncf`, `extsi` and
-  `trunci`); a cast to or from a pointer, bool or unsigned type is refused
-  by name. It has no math functions such as `sqrt`. A local assigned
+  refused by name. Integer `& | ^ << >>` lower to `arith.andi`, `ori`,
+  `xori`, `shli`, and `shrsi` (`shrui` on an unsigned operand), as the
+  host computes them; on a float they are refused. A shift by the
+  operand's width or more is undefined on the host and poison in `arith`.
+  `and` and `or` short-circuit as on the host: the right side is
+  evaluated inside an `scf.if` only when it decides the result, so
+  `i < n and x[i] > 0.0` never loads `x[n]`. A cast between two scalar
+  types is the arith conversion the host's C cast performs (`arith.sitofp`
+  and `fptosi`, `extf` and `truncf`, `extsi` and `trunci`); a cast to or
+  from a pointer, bool or unsigned type is refused by name. It has no math
+  functions such as `sqrt`. A local assigned
   inside an `if` is not merged after it. The test kernels stay inside this
   subset: the Lennard-Jones kernel needs no `sqrt`, and splits its pair
   loop at `i` to skip the self pair without a branch.

@@ -26,3 +26,4 @@ tests/gpu_lower/kernels/shared_reduce.flow 0
 tests/gpu_lower/kernels/logic_ops.flow 0
 tests/gpu_lower/kernels/voice_independence.flow 0
 tests/gpu_lower/kernels/int_float_cast.flow 0
+tests/gpu_lower/kernels/bit_ops.flow 0
