@@ -283,7 +283,7 @@ crashes are `./flow tool tests/fuzz/run.flow` and the Stable corpus is
 
 ### Bootstrap suite
 
-The bootstrap suite is every `.flow` file under `tests/lang/` (254 files)
+The bootstrap suite is every `.flow` file under `tests/lang/` (347 files)
 compiled by the Stage-A compiler (`compiler/build/flowc_bootstrap`, built
 from the checked-in bootstrap C) in bundle mode, linked, and run. Its entry
 point is `./flow test-lang`:
@@ -299,7 +299,7 @@ test_c_import and test_extern_type, links the concurrency runtime
 the exit code and any `.expected` output. Pass file paths to run a subset.
 Run it from the repository root.
 
-Current on main (2026-10-01, macOS arm64): 254 pass, 0 fail.
+Current on main (2026-12-10, macOS arm64): 347 pass, 0 fail.
 
 An older version of this section was a hand-written loop over
 `FLOWC_IN`/`FLOWC_OUT` and `cc ... -lm`. It linked no runtime, so

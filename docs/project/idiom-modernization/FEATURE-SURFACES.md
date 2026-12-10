@@ -13,7 +13,6 @@ This map tells agents where to look. It does not certify that every named constr
 | Nested flow and typed `connect` | `compiler/src/flow_blocks.flow` | `compiler/fixtures/flow_blocks/err_connect_*.flow` | `examples/evolution/robot_connect.flow`, `flow-idiomatics` |
 | State-space control, `dsys`, `sense`, `analyze`, `represent` | `compiler/src/dynamics_dsl.flow` | `compiler/fixtures/dynamics_dsl/`, `compiler/scripts/parity_dynamics_dsl.flow` | `lib/stdlib/dynamics/`, `examples/evolution/pendulum_represent_linear.flow` |
 | Fields, `laplacian`, boundary and spatial solver | `compiler/src/field_dsl.flow`, `field_dsl_core.flow` | `compiler/fixtures/field_dsl/`, `tests/lang/test_field_dsl_core.flow` | `examples/evolution/heat_diffusion.flow`, `lib/stdlib/dynamics/pde.flow` |
-| Typed science/PDE DAG, Sofia-class solver | `lib/stdlib/science/`; PR #1703 experimental builder | `tests/lang/test_sofia_*.flow` as available; validate PR state | `examples/science/sofia/`, `docs/project/Questions.md` |
 | Physics and geometry DSL | `compiler/src/physics_dsl.flow`, geometry modules | `tests/lang/test_physics_dsl_port.flow` | `docs/language/physics-dsl.md`, examples |
 | Equation expressions and math prose | `compiler/src/parser.flow`, `expr_type.flow`, `math_prose.flow` | `compiler/scripts/smoke_math_prose.flow`, `tests/lang/test_math_prose_coord.flow` | `docs/language/functions.md`, `examples/compilers/math_prose_expr_demo.flow` |
 | Dual/Tensor and autodiff | `compiler/src/expr_type.flow`, C lowering and `lib/stdlib/autodiff*.flow` | `tests/cgen/dual_ops_sugar.flow`, grad-check examples | `examples/ml/autodiff/`, `docs/library/autodiff-guide.md` |
@@ -27,6 +26,8 @@ This map tells agents where to look. It does not certify that every named constr
 | Format, LSP, code actions, idiom diagnostics | `compiler/src/fmt.flow`, `lsp_*.flow`, `tools/check/main.flow`, `tools/lsp/` | `tests/check/`, `tests/tools/lsp/` | `docs/DEVELOPMENT.md`, `docs/idiomatic-flow.md`, external editor grammars |
 | Docs, visualization, browser and lesson routing | `tools/doc_examples/`, `scripts/tools/build_wiki/`, `site/` | `tests/doc_examples/`, `scripts/check_live_demos.mjs` | `docs/tutorials/`, `docs/book/`, `docs/playground/` |
 | Recognitional/verification and proof-specific notation | `compiler/src/recognition*.flow`, `proof_*.flow`, `lib/verify/` | `examples/verify/`, `tests/`, distinct proof parser contract | `docs/language/verification.md`, proof book (not ordinary source adoption) |
+
+The typed science/PDE DAG and the Sofia-class solver left this map when their code moved to the package repository `flow-ODE-PDE-Schnizz`. The decision is recorded in `docs/project/Questions.md`.
 
 ## Audit dimensions for EACH feature
 
