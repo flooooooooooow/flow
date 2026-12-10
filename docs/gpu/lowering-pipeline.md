@@ -619,13 +619,20 @@ and the rest were 1 ulp away; the round trips matched all 256.
   `i < n and x[i] > 0.0` never loads `x[n]`. A cast between two scalar
   types is the arith conversion the host's C cast performs (`arith.sitofp`
   and `fptosi`, `extf` and `truncf`, `extsi` and `trunci`); a cast to or
-  from a pointer, bool or unsigned type is refused by name. It has no math
-  functions such as `sqrt`. It inlines a call to another `@gpu` function
-  (see "Calls to another `@gpu` function"), which does reach the callee's
-  statements. A local assigned
-  inside an `if` is not merged after it. The test kernels stay inside this
-  subset: the Lennard-Jones kernel needs no `sqrt`, and splits its pair
-  loop at `i` to skip the self pair without a branch.
+  from a pointer, bool or unsigned type is refused by name. It inlines
+  a call to another `@gpu` function (see "Calls to another `@gpu`
+  function"), which does reach the callee's statements. A local
+  assigned inside an `if` is not merged after it. The Lennard-Jones kernel
+  splits its pair loop at `i` to skip the self pair without a branch.
+- A kernel may call `exp`, `exp2`, `log`, `log2`, `sqrt`, `sin`, `cos`,
+  `tanh`, `fabs`, `floor` and `ceil` on a float, each one `math` dialect op
+  of the operand's type. `exp2(x)` is `math.powf` of 2 and x, because LLVM
+  22 has no SPIR-V lowering for `math.exp2`. SPIR-V, Metal and MLX lower
+  them. On Apple M4 Max, Metal's results are within 2 ulp of the CPU build's
+  libm in `math_ops.flow` (8071 of 11000 bit for bit), which `cases.txt` limits to
+  those three targets with `targets=spirv,metal,mlx`. NVVM and ROCDL lower
+  these ops to libdevice and OCML calls, which nothing here links, so
+  `--target ptx`, `cubin` and `hsaco` refuse such a kernel by name (exit 4).
 - `@shared` arrays are one-dimensional, of f32, f64 or i32.
 - The cubin path has not run, because `ptxas` is not installed here.
 - PTX and the AMDGPU code object are generated and checked but have not
