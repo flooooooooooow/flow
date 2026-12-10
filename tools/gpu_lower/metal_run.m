@@ -21,7 +21,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define MAX_BUFS 32
+#define MAX_BUFS 256
 #define MAX_ARGS 16
 
 int main(int argc, char **argv) {
