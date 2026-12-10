@@ -90,6 +90,11 @@ by depth, since inlining does not terminate on it. A call is never assumed
 uniform: the callee may read a thread id through its parameters, so a
 `gpu_barrier()` under a condition built from an inlined call is refused.
 
+A call is a context of its own for float literals (#1909). A literal
+argument takes the width of the parameter it is bound to, and a literal in
+the returned expression takes the width of the declared return type. The
+width the calling statement wants does not reach into the callee.
+
 ## Workgroups and workgroup memory
 
 Issue #1885 adds two attributes.
@@ -548,10 +553,13 @@ a Tesla T4 the kernel's output had the CPU build's sha256. It is not in
   `arith.remsi` on signed scalars (#1770); float and unsigned `%` are
   refused by name. `and` and `or` short-circuit as on the host: the
   right side is evaluated inside an `scf.if` only when it decides the
-  result, so `i < n and x[i] > 0.0` never loads `x[n]`. It has no casts
-  and no math functions such as `sqrt`. It inlines a call to another
-  `@gpu` function (see "Calls to another `@gpu` function"), which is not a
-  cast but does reach the callee's statements. A local assigned
+  result, so `i < n and x[i] > 0.0` never loads `x[n]`. A cast between
+  two scalar types is the arith conversion the host's C cast performs
+  (`arith.sitofp` and `fptosi`, `extf` and `truncf`, `extsi` and
+  `trunci`); a cast to or from a pointer, bool or unsigned type is refused
+  by name. It has no math functions such as `sqrt`. It inlines a call to
+  another `@gpu` function (see "Calls to another `@gpu` function"). A
+  local assigned
   inside an `if` is not merged after it. The test kernels stay inside this
   subset: the Lennard-Jones kernel needs no `sqrt`, and splits its pair
   loop at `i` to skip the self pair without a branch.
@@ -567,6 +575,7 @@ a Tesla T4 the kernel's output had the CPU build's sha256. It is not in
   float constants in typed locals to avoid them:
   - an unannotated `let v = p[i]` with `p: ptr<f32>` is `int32_t` in C;
   - a float literal next to an f32 operand is a C `double`, where the gpu
-    dialect keeps it f32;
+    dialect keeps it f32 unless the `let` annotation or the assigned local
+    is f64, which the literal takes (#1909);
   - the `vectorize(enable)` pragma on reductions lets clang reorder float
     additions.

@@ -1,0 +1,130 @@
+# flowc_ensure picks the compiler by content. The stamp
+# compiler/bootstrap/flowc_stage_a.srchash records the hash of the
+# compiler/src tree the Stage-A snapshot was generated from. When the hash
+# of the current compiler/src equals the stamp, the bootstrap binary is the
+# compiler. When it differs, the snapshot lags and the host flowc built
+# from compiler/src is the compiler.
+#
+# Before the stamp the decision read `git status`, so a clean clone whose
+# snapshot lagged compiler/src ran the old compiler and said nothing.
+#
+# Each check builds a small tree outside any git work tree: a few files in
+# compiler/src and a one-line C program as the bootstrap C. FLOWC_HOST_BIN
+# names the host flowc, so no compiler is built.
+import "tools/flow_cli/sys.flow"
+import "tools/flow_cli/flowc_build.flow"
+import "tests/scripts/harness.flow"
+import std.process { ProcCmd, ProcStrs }
+
+const HOST: string = "/nonexistent/host-flowc"
+const BOOT: string = "compiler/build/flowc_bootstrap"
+const STAMP: string = "/compiler/bootstrap/flowc_stage_a.srchash"
+
+# The hash pipeline of bootstrap_from_c.sh: the body of its src_hash.
+function script_pipeline() -> string {
+    let lines: ptr<ProcStrs> = s_lines(read_text(t_root() + "/compiler/scripts/bootstrap_from_c.sh"))
+    let mut i: i32 = 0
+    while i < sl_len(lines) {
+        let ln: string = sl_get(lines, i)
+        if s_starts(ln, "src_hash() { ") and s_ends(ln, "; }") {
+            return s_slice(ln, 13, s_len(ln) - 3)
+        }
+        i = i + 1
+    }
+    return ""
+}
+
+# A tree with compiler/src and a bootstrap C that cc builds at once. The
+# names sort differently by byte and by locale.
+function fixture() -> string {
+    let root: string = t_tmp() + "/tree"
+    let _a: bool = mkdir_p(root + "/compiler/src")
+    let _b: bool = mkdir_p(root + "/compiler/bootstrap")
+    let _c: bool = write_text(root + "/compiler/src/main.flow", "function main() -> i32 { return 0 }\n")
+    let _d: bool = write_text(root + "/compiler/src/Zeta.flow", "# zeta\n")
+    let _e: bool = write_text(root + "/compiler/src/a_b.flow", "")
+    let _f: bool = write_text(root + "/compiler/src/a.flow", "# a\n")
+    let _g: bool = write_text(root + "/compiler/src/notes.txt", "not a source\n")
+    return root
+}
+
+# Written last, so no source is newer than the bootstrap C.
+function write_boot_c(root: string) {
+    let _w: bool = write_text(root + "/compiler/bootstrap/flowc_stage_a.c", "int main(void) { return 0; }\n")
+}
+
+function check_hash_is_the_script_pipeline() -> i32 {
+    let root: string = fixture()
+    let pipe: string = script_pipeline()
+    if not a_true("bootstrap_from_c.sh defines src_hash on one line", s_len(pipe) > 0) { return T_FAIL }
+    let c: ptr<ProcCmd> = cmd(sl_of3("bash", "-c", pipe))
+    cmd_cwd(c, root)
+    if not a_eq_int(t_run(c), 0, "src_hash pipeline exit") { return T_FAIL }
+    let want: string = s_chomp_all(read_text(t_out()))
+    if not a_true("the pipeline printed a hash", s_len(want) > 0) { return T_FAIL }
+    if not a_eq(flowc_src_hash(root), want, "flowc_src_hash against the script") { return T_FAIL }
+    # Another locale gives the same hash.
+    let u: ptr<ProcCmd> = cmd(sl_of3("bash", "-c", pipe))
+    cmd_cwd(u, root)
+    cmd_env(u, "LC_ALL", "en_US.UTF-8")
+    if not a_eq_int(t_run(u), 0, "src_hash pipeline exit in en_US.UTF-8") { return T_FAIL }
+    if not a_eq(s_chomp_all(read_text(t_out())), want, "hash in en_US.UTF-8") { return T_FAIL }
+    return T_PASS
+}
+
+function check_hash_covers_content_and_names() -> i32 {
+    let root: string = fixture()
+    let h0: string = flowc_src_hash(root)
+    let _n: bool = write_text(root + "/compiler/src/notes.txt", "changed\n")
+    if not a_eq(flowc_src_hash(root), h0, "a file that is not .flow") { return T_FAIL }
+    let _c: bool = write_text(root + "/compiler/src/a.flow", "# b\n")
+    let h1: string = flowc_src_hash(root)
+    if not a_true("an edit of the same length changes the hash", not s_eq(h1, h0)) { return T_FAIL }
+    if not move_file(root + "/compiler/src/a.flow", root + "/compiler/src/c.flow") { return T_FAIL }
+    if not a_true("a rename changes the hash", not s_eq(flowc_src_hash(root), h1)) { return T_FAIL }
+    return T_PASS
+}
+
+function check_matching_stamp_picks_bootstrap() -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS { return need }
+    let root: string = fixture()
+    let _s: bool = write_text(root + STAMP, flowc_src_hash(root) + "\n")
+    write_boot_c(root)
+    env_set("FLOWC_HOST_BIN", HOST)
+    if not a_true("the snapshot is current", not flowc_snapshot_lags(root)) { return T_FAIL }
+    if not a_eq(flowc_ensure(root, false), BOOT, "flowc for a current snapshot") { return T_FAIL }
+    if not a_exists(root + "/" + BOOT) { return T_FAIL }
+    return T_PASS
+}
+
+function check_stale_stamp_picks_host() -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS { return need }
+    let root: string = fixture()
+    let _s: bool = write_text(root + STAMP, flowc_src_hash(root) + "\n")
+    # compiler/src moves on and the snapshot stays: the state of main after
+    # a compiler merge, before the snapshot pull request lands.
+    let _c: bool = write_text(root + "/compiler/src/main.flow", "function main() -> i32 { return 1 }\n")
+    write_boot_c(root)
+    env_set("FLOWC_HOST_BIN", HOST)
+    if not a_true("the snapshot lags", flowc_snapshot_lags(root)) { return T_FAIL }
+    if not a_eq(flowc_ensure(root, false), HOST, "flowc for a lagging snapshot") { return T_FAIL }
+    # --cc-only is the bootstrap binary whatever the stamp says.
+    if not a_eq(flowc_ensure(root, true), BOOT, "flowc with cc_only") { return T_FAIL }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("flowc_snapshot_stamp")
+    t_start()
+    t_end("hash_is_the_script_pipeline", check_hash_is_the_script_pipeline())
+    t_start()
+    t_end("hash_covers_content_and_names", check_hash_covers_content_and_names())
+    t_start()
+    t_end("matching_stamp_picks_bootstrap", check_matching_stamp_picks_bootstrap())
+    t_start()
+    t_end("stale_stamp_picks_host", check_stale_stamp_picks_host())
+    t_done()
+    return 0
+}

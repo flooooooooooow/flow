@@ -42,7 +42,9 @@ the fix that caused it.
 
 ### Conflict-free incremental corpus updates
 
-The historical `compiler/fixtures/mlir/corpus.txt` remains the baseline.
+The corpus digests are one file per program under
+`compiler/fixtures/mlir/corpus.d/`. The shared `corpus.txt` manifest they
+replaced is deleted.
 When an MLIR fix changes the normalized output of an existing corpus program,
 record only that program's digest:
 
@@ -54,20 +56,22 @@ record only that program's digest:
 `--record-case` writes
 `compiler/fixtures/mlir/corpus.d/benchmarks/aosoa.flow.sha256`.
 The path mirrors the source program, so independent programs receive
-independent files. During normal parity runs, the one-line 64-character
-SHA-256 override takes precedence over the legacy digest. A malformed
-override fails verification rather than silently dropping coverage.
+independent files. A parity run checks every program that has a digest
+file against its one-line 64-character SHA-256. A malformed file, or one
+that names a program outside the tracked corpus, fails the gate.
+`--list` prints every digest with its program, and `--corpus-only` runs the
+digest check without the fixtures.
 
-The command also accepts newly tracked corpus programs: their scoped
-digest becomes an additional corpus entry without changing `corpus.txt`.
-Retain `--record` for a deliberate full historical corpus and fixture
-refresh; it still updates `corpus.txt`. Backend PRs should prefer scoped
-recording to rewriting the global manifest.
+The command also accepts newly tracked corpus programs: writing the digest
+file adds the program to the corpus.
+Retain `--record` for a deliberate full corpus and fixture refresh. It
+rewrites every digest file and removes the file of a program that is gone
+or that flowc refuses. Backend PRs should prefer `--record-case`.
 Do not record a changed golden without establishing that the change is
 intentional and verifying the C-backend parity separately.
 
-This is an incremental migration, not removal of the full corpus or a
-change to the bootstrapping fixed-point guarantee.
+The corpus and the bootstrapping fixed-point guarantee are unchanged: the
+migration moved each digest to its own file with the same value.
 
 ### What changed
 
@@ -410,8 +414,8 @@ and takes the old path. `FLOW_HOST=python` is retired and no longer selects it.
 * golden mode (no Python): the fixtures in `compiler/fixtures/mlir/` against
   their `.mlir` goldens (normalized Python output) and, with mlir-opt
   installed, their `.out` goldens (stdout and exit code of the program built
-  through the Python MLIR path); plus every program in
-  `compiler/fixtures/mlir/corpus.txt` must still be accepted with the same
+  through the Python MLIR path); plus every program with a digest file under
+  `compiler/fixtures/mlir/corpus.d/` must still be accepted with the same
   normalized MLIR (a digest per program).
 * `--python <rev>`: the Python generator from git revision `<rev>` over the
   fixtures and every `.flow` under `examples/`, `tests/`, `lib/`,

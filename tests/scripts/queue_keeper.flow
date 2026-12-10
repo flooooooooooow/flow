@@ -169,11 +169,10 @@ function check_ejected_twice() -> i32 {
 function check_compiler_waits_for_snapshot() -> i32 {
     let fresh: string = table("rules.tsv", "false")
     if not a_row(fresh, "112", "ENQUEUE", "fix/compiler") { return T_FAIL }
+    # A stale snapshot is reported and holds nothing back.
     let stale: string = table("rules.tsv", "true")
-    if not a_row(stale, "112", "WAIT", "main's Stage-A snapshot is stale") { return T_FAIL }
+    if not a_row(stale, "112", "ENQUEUE", "fix/compiler") { return T_FAIL }
     if not a_contains(stale, "Stage-A snapshot stale") { return T_FAIL }
-    # A pull request outside compiler/src does not wait.
-    if not a_row(stale, "101", "ENQUEUE", "enqueue") { return T_FAIL }
     return T_PASS
 }
 
@@ -181,10 +180,12 @@ function check_snapshot_jumps() -> i32 {
     let t: string = table("snapshot.tsv", "false")
     if not a_row(t, "201", "ENQUEUE_JUMP", "enqueue-jump") { return T_FAIL }
     if not a_row(t, "207", "ENQUEUE_JUMP", "enqueue-jump") { return T_FAIL }
+    # The two files and the source hash stamp regenerated with them.
+    if not a_row(t, "209", "ENQUEUE_JUMP", "enqueue-jump") { return T_FAIL }
     if not a_row(t, "202", "WAIT", "checks PENDING") { return T_FAIL }
     if not a_row(t, "208", "NEEDS_AGENT", "conflicts with main") { return T_FAIL }
-    # An open snapshot branch makes main stale whatever the flag says.
-    if not a_row(t, "205", "WAIT", "main's Stage-A snapshot is stale") { return T_FAIL }
+    # A compiler change does not wait for an open snapshot.
+    if not a_row(t, "205", "ENQUEUE", "enqueue") { return T_FAIL }
     return T_PASS
 }
 

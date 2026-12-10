@@ -238,6 +238,11 @@ export struct Mlg {
     ngpuf: i32,
     gpu_ssa: i32,
     gpu_idepth: i32,
+    # The float type a literal in the expression about to be lowered takes
+    # from its context (#1909): GT_F64 when the enclosing let annotation or
+    # assigned local is f64, 0 otherwise. The first float literal consumes
+    # it, and each statement clears it.
+    gpu_want: i32,
     # Workgroup memory and size in the kernel being emitted (#1885): its
     # @shared lets, their array types, and per local whether its value is
     # the same on every thread of the workgroup. gpu_diverge counts the
