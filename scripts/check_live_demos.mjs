@@ -32,6 +32,7 @@ function staticCheck(wiki) {
     const errors = [];
     const names = new Set();
     const pages = new Set();
+    const mlirPages = new Set();
     const categories = new Set(manifest.categories.map(item => item.id));
     let totalBytes = 0;
 
@@ -86,6 +87,25 @@ function staticCheck(wiki) {
             if (jsBytes !== entry.js_bytes) errors.push(name + ': stale JavaScript byte count');
             if (wasmBytes !== entry.wasm_bytes) errors.push(name + ': stale WASM byte count');
             totalBytes += jsBytes + wasmBytes;
+            // The same program through the MLIR backend, when it builds.
+            if (entry.mlir === 'ok') {
+                mlirPages.add(entry.mlir_page);
+                const mlirDir = dirname(confined(wasm, entry.mlir_page));
+                const mlirJs = confined(mlirDir, name + '.js');
+                const mlirWasm = confined(mlirDir, name + '.wasm');
+                if (![confined(wasm, entry.mlir_page), mlirJs, mlirWasm].every(existsSync)) {
+                    errors.push(name + ': MLIR HTML, JavaScript or WASM is missing');
+                } else {
+                    if (!readFileSync(mlirWasm).subarray(0, 4).equals(Buffer.from([0, 97, 115, 109]))) {
+                        errors.push(name + ': invalid MLIR WebAssembly header');
+                    }
+                    if (statSync(mlirJs).size + statSync(mlirWasm).size !== entry.mlir_bytes) {
+                        errors.push(name + ': stale MLIR byte count');
+                    }
+                }
+            } else if (entry.mlir === 'failed' && !entry.mlir_error) {
+                errors.push(name + ': MLIR build failed without a recorded reason');
+            }
             if (wiki) {
                 for (const relative of [page, name + '/' + name + '.js', name + '/' + name + '.wasm']) {
                     if (!existsSync(confined(join(wiki, 'wasm'), relative))) {
@@ -101,6 +121,15 @@ function staticCheck(wiki) {
     for (const run of runs) {
         if (!pages.has(run)) errors.push('Unindexed gallery button: ' + run);
     }
+    const mlirRuns = [...gallery.matchAll(/<button\b[^>]*\bdata-run-mlir="([^"]+)"/g)].map(match => match[1]);
+    for (const run of mlirRuns) {
+        if (!mlirPages.has(run)) errors.push('Unindexed MLIR gallery button: ' + run);
+    }
+    if (mlirRuns.length !== mlirPages.size) {
+        errors.push('Gallery offers ' + mlirRuns.length + ' MLIR builds, the manifest lists ' + mlirPages.size);
+    }
+    if (!mlirPages.size) errors.push('No example is published through the MLIR backend');
+    if (!gallery.includes('data-backend="mlir"')) errors.push('Gallery has no MLIR backend switch');
     if (manifest.examples !== manifest.entries.length ||
         manifest.built !== pages.size || manifest.failed !== 0) {
         errors.push('Manifest summary does not match published entries');

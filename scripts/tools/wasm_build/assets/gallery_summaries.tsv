@@ -1,0 +1,44 @@
+2048_gfx	Slide the tiles and merge equal numbers up to 2048
+asteroids_gfx	Fly a ship through an asteroid field and shoot the rocks apart
+breakout_gfx	Bounce a ball off a paddle to clear a wall of bricks
+chetris_gfx	Chess pieces fall like Tetris blocks
+connect4_gfx	Drop discs to line up four against an AI
+falling_sand_gfx	Ten materials on a grid: sand piles, water spreads, salt dissolves
+flappy_gfx	Flap through the gaps between the pipes
+frogger_gfx	Cross the road and the river
+invaders_gfx	Shoot down rows of descending invaders
+lightsout_gfx	Toggle lights until the whole board is dark
+match3_gfx	Swap neighbouring gems to line up three or more
+minesweeper_gfx	Clear the grid without uncovering a mine
+missile_gfx	Defend the cities by intercepting incoming missiles
+othello_gfx	Othello, also called Reversi, against an AI
+pong_gfx	Two paddles and a ball
+simon_gfx	Repeat a growing sequence of lights
+snake_gfx	Eat, grow and avoid your own tail
+sokoban_gfx	Push the crates onto their targets
+tetris_gfx	Stack falling pieces and clear full rows
+bubble_sort	Sort an array with bubble sort
+dot_product	Dot product of two f32 buffers
+factorial	Compute factorials
+fibonacci	Recursive Fibonacci. Exits with status 55, which is fib(10)
+gcd	Greatest common divisor by the Euclidean algorithm
+hello_world	Print one line
+loops	while loops and range loops
+palindrome	Check whether a string is a palindrome
+power	An integer power function
+prime_numbers	Check numbers for primality
+simple_search	Search a sorted list of ten numbers
+calculator	A simple expression parser with operator precedence
+closures_demo	Lambda expressions with captured variables
+generics_demo	Parametric polymorphism with monomorphization
+lu_decomposition	LU factorisation and a linear solve through the stdlib BLAS
+matrix_ops	Add, subtract, multiply, transpose, scale and dot product
+natural_physics	Physics simulations written like equations
+optimization	Methods for finding minima of functions
+nn_layers	Building blocks for neural networks
+optimizers	Gradient-based optimization algorithms for training
+hash_table	Open addressing with linear probing
+memory_pool	Fixed-size block allocator with O(1) allocation and deallocation
+ring_buffer	A single-producer, single-consumer lock-free queue
+sha256	SHA-256 in pure Flow
+cyclic_ca	Spirals out of pure noise in a cyclic cellular automaton

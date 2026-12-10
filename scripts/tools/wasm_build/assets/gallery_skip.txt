@@ -1,0 +1,8 @@
+# Programs the gallery globs match that are left out of the gallery.
+# One name per line, a tab, then the reason.
+bigint_smoke	regression probe for the BigInt subset
+checked_arith_smoke	regression probe for checked arithmetic
+hashmap_i64_smoke	regression probe for the i64 hash map
+simple_for	prints a PPM header and nothing else
+know_demo	compiler-internal check of claim fingerprints
+graphics	a module of types with no program to watch
