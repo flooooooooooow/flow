@@ -1780,6 +1780,9 @@ std.gpu_cpu: run @gpu kernels on the CPU with workgroups, barriers and workgroup
 | `gpu_cpu_launch` | `(body: ptr<void>, env: ptr<void>, groups_x: i32, groups_y: i32, groups_z: i32,
                                local_x: i32, local_y: i32, local_z: i32) -> i32` | Run `body(env)` once per work-item of a groups_x x groups_y x groups_z grid of local_x x local_y x local_z workgroups. Returns 0, 1 for a bad size (above 1024 work-items a group) or a nested launch, 2 for a barrier that not every work-item of a group reached. |
 | `gpu_mma_m8n8k16_s8` | `(a: i32, b: i32, c0: i32, c1: i32, j: i32) -> i32` | One warp's mma.sync m8n8k16 s8 (see gpu_mma_m8n8k16_s8 in compiler/src/mlirgen.flow): each lane posts its A and B fragments, waits for the workgroup, computes its D element j from the warp's fragments in PTX's layout, and waits again so the next call cannot overwrite them first. |
+| `gpu_f16x2` | `(lo: f32, hi: f32) -> i32` | lo and hi rounded to f16 (to nearest, ties to even), packed with lo in the low 16 bits: one register of an f16 mma fragment. |
+| `gpu_f16` | `(v: i32, j: i32) -> f32` | The f16 in half j of v (0 low, 1 high), widened to f32 exactly. |
+| `gpu_mma_m16n8k8_f16` | `(a0: i32, a1: i32, b: i32, c0: f32, c1: f32, c2: f32, c3: f32, j: i32) -> f32` | One warp's mma.sync m16n8k8 f32.f16.f16.f32 (see gpu_mma_m16n8k8_f16 in compiler/src/mlirgen.flow): D element j of this lane. The eight products are exact in f32; here they and c are summed in double and rounded once. A T4 rounds its partial sums, so its D can be 1 ulp from this one. |
 | `gpu_local_id` | `() -> i32` | - |
 | `gpu_local_id_x` | `() -> i32` | - |
 | `gpu_local_id_y` | `() -> i32` | - |
