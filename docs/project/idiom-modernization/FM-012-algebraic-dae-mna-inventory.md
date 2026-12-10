@@ -10,7 +10,7 @@ Status: evidence inventory for [#1740](https://github.com/flooooooooooow/flow/is
 
 - ODE RHS via `evolves as` (slice 1).
 - Matrix state-space `dsys` and restricted 1D heat field (slice 2).
-- Typed symbolic PDE DAG (PR #1703, science scope) and Sofia.
+- Typed symbolic PDE DAG (PR #1703, science scope) and Sofia, which now live in the package repository `flow-ODE-PDE-Schnizz`.
 - Numeric integrator internals and `circuit.flow` implementation details beyond their documented public contract.
 - C/MLIR target equivalence for any of these forms (still `unverified`).
 
