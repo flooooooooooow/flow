@@ -1,0 +1,96 @@
+# flowc compiled to WebAssembly, for the docs.
+#
+#   ./flow tool flowc_wasm            build site/flowc from the bootstrap C
+#   ./flow tool flowc_wasm --check    exit 1 when site/flowc is older than it
+#
+# The playground and the doc runners show the C and the MLIR of the program
+# in the editor. Both come from flowc itself: emcc compiles
+# compiler/bootstrap/flowc_stage_a.c, the same C every native flowc is built
+# from, and site/flowc-wasm.js runs it in the page. lib/stdlib and
+# lib/runtime ride along as a preloaded file system so imports resolve.
+#
+# site/flowc/flowc.json records the git blob of the bootstrap C the build
+# came from. --check compares it with the tree.
+
+import "tools/flow_cli/sys.flow"
+import std.process { proc_argc, proc_argv, ProcCmd, ProcStrs }
+
+let OUT_DIR: string = "site/flowc"
+let BOOTSTRAP: string = "compiler/bootstrap/flowc_stage_a.c"
+
+function blob_of(root: string, path: string) -> string {
+    let c: ptr<ProcCmd> = cmd(sl_of3("git", "hash-object", path))
+    cmd_cwd(c, root)
+    return capture(c)
+}
+
+function recorded_blob(root: string) -> string {
+    let text: string = read_text(root + "/" + OUT_DIR + "/flowc.json")
+    let key: string = "\"bootstrap_blob\": \""
+    let at: i32 = s_find(text, key, 0)
+    if at < 0 {
+        return ""
+    }
+    let start: i32 = at + s_len(key)
+    return s_slice(text, start, s_find(text, "\"", start))
+}
+
+function main() -> i32 {
+    let root: string = env("FLOW_REPO_ROOT")
+    if s_len(root) == 0 {
+        errln("flowc_wasm: run it as ./flow tool flowc_wasm")
+        return 2
+    }
+    let blob: string = blob_of(root, BOOTSTRAP)
+    if proc_argc() > 1 and s_eq(proc_argv(1), "--check") {
+        let have_blob: string = recorded_blob(root)
+        if s_eq(have_blob, blob) {
+            outln("site/flowc is built from the current bootstrap C")
+            return 0
+        }
+        errln("site/flowc is built from bootstrap blob " + have_blob + ", the tree has " + blob)
+        errln("rebuild it: ./flow tool flowc_wasm")
+        return 1
+    }
+    if not have("emcc") {
+        errln("flowc_wasm: emcc not on PATH (see docs/language/wasm.md)")
+        return 2
+    }
+    let out: string = root + "/" + OUT_DIR
+    let _m: bool = mkdir_p(out)
+
+    let argv: ptr<ProcStrs> = sl_of3("emcc", "-O2", BOOTSTRAP)
+    sl_push2(argv, "-o", OUT_DIR + "/flowc.js")
+    sl_push(argv, "-lm")
+    # One fresh instance per compile: the page calls createFlowc(), sets
+    # the FLOWC_* environment in preRun, then callMain.
+    sl_push2(argv, "-sMODULARIZE=1", "-sEXPORT_NAME=createFlowc")
+    sl_push2(argv, "-sINVOKE_RUN=0", "-sEXIT_RUNTIME=0")
+    sl_push2(argv, "-sENVIRONMENT=web,node", "-sFORCE_FILESYSTEM=1")
+    sl_push(argv, "-sEXPORTED_RUNTIME_METHODS=FS,ENV,callMain")
+    # flowc recurses deeply and keeps whole modules in memory.
+    sl_push2(argv, "-sSTACK_SIZE=33554432", "-sINITIAL_MEMORY=268435456")
+    sl_push(argv, "-sALLOW_MEMORY_GROWTH=1")
+    sl_push2(argv, "--preload-file", "lib/stdlib@/flow/lib/stdlib")
+    sl_push2(argv, "--preload-file", "lib/runtime@/flow/lib/runtime")
+    let c: ptr<ProcCmd> = cmd(argv)
+    cmd_cwd(c, root)
+    # A Homebrew emscripten keeps its LLVM and binaryen under libexec.
+    let brew: string = "/opt/homebrew/opt/emscripten/libexec"
+    if s_len(env("EM_LLVM_ROOT")) == 0 and is_dir(brew + "/llvm/bin") {
+        cmd_env(c, "EM_LLVM_ROOT", brew + "/llvm/bin")
+    }
+    if s_len(env("EM_BINARYEN_ROOT")) == 0 and is_dir(brew + "/binaryen") {
+        cmd_env(c, "EM_BINARYEN_ROOT", brew + "/binaryen")
+    }
+    outln("flowc_wasm: emcc " + BOOTSTRAP + " -> " + OUT_DIR)
+    let code: i32 = run(c)
+    if code != 0 {
+        errln("flowc_wasm: emcc failed with status " + s_itoa(code))
+        return 1
+    }
+    let meta: string = "{\n  \"generated_by\": \"./flow tool flowc_wasm\",\n  \"bootstrap\": \"" + BOOTSTRAP + "\",\n  \"bootstrap_blob\": \"" + blob + "\"\n}\n"
+    let _w: bool = write_text(out + "/flowc.json", meta)
+    outln("flowc_wasm: wrote " + OUT_DIR + "/flowc.js, flowc.wasm, flowc.data, flowc.json")
+    return 0
+}
