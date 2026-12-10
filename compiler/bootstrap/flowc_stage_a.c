@@ -2055,6 +2055,27 @@ int32_t flowc_ast_chain_len(AstArena arena, int32_t head) {
 
 static const int32_t FLOWC_IO_SEEK_SET = 0;
 static const int32_t FLOWC_IO_SEEK_END = 2;
+int32_t flowc_src_cap(const char* path, int32_t floor);
+int32_t flowc_ast_cap(int32_t n, int32_t floor);
+int32_t flowc_src_cap(const char* path, int32_t floor) {
+  int64_t size = flowc_io_file_size(path);
+  if (size < 0) {
+  return floor;
+}
+  int64_t want = ((size * 4) + 65536);
+  if (want > (int64_t)(floor)) {
+  return (int32_t)(want);
+}
+  return floor;
+}
+
+int32_t flowc_ast_cap(int32_t n, int32_t floor) {
+  if ((n / 2) > floor) {
+  return (n / 2);
+}
+  return floor;
+}
+
 
 int32_t flowc_name_is(uint8_t* src, int32_t start, int32_t end, const char* name);
 int32_t flowc_stage_family(uint8_t* src, AstNode node);
@@ -101370,7 +101391,7 @@ int32_t flowc_typecheck(AstArena arena, int32_t root, uint8_t* src) {
 
 static const int32_t FLOWC_RESOLVE_MAX_MODS = 128;
 static const int32_t FLOWC_RESOLVE_PATH_CAP = 256;
-static const int32_t FLOWC_RESOLVE_SRC_CAP = 1048576;
+static const int32_t FLOWC_RESOLVE_SRC_FLOOR = 1048576;
 static const int32_t FLOWC_RESOLVE_AST_CAP = 262144;
 static const int32_t FLOWC_RESOLVE_SIG_CAP = 1048576;
 static const int32_t FLOWC_RESOLVE_FNS_CAP = 262144;
@@ -101384,6 +101405,7 @@ static const int32_t FLOWC_AST_CACHE_SCHEMA = 2;
 static const int32_t FLOWC_AST_CACHE_MAGIC = 1128350534;
 static const int32_t FLOWC_AST_CACHE_MAX_NODES = 4194304;
 static const int32_t FLOWC_AST_CACHE_EXPAND = 63;
+static int32_t flowc_resolve_src_cap = 1048576;
 void flowc_resolve_import_error(const char* mpath, uint8_t* src, int32_t s, int32_t e);
 void flowc_resolve_putstr(const char* s);
 int32_t flowc_resolve_is_dist_dir(const char* d);
@@ -101466,6 +101488,7 @@ int32_t flowc_resolve_emit_renames(uint8_t* buf, int32_t len, int32_t mi, int32_
 int32_t flowc_semcheck_visit(int32_t i, int32_t* deps, int32_t* ndeps, int32_t max_deps, int32_t* state, int32_t* order, int32_t norder);
 int32_t flowc_bundle_semcheck(uint8_t* all_store, int32_t all_n, const char* search_dir, const char* project_root, int32_t* counts);
 bool flowc_resolve_strict();
+void flowc_resolve_size_for(const char* entry_path);
 int32_t flowc_bundle_typecheck(const char* entry_path, const char* search_dir);
 int32_t flowc_bundle_typecheck_fatal(const char* entry_path, const char* search_dir, int32_t* fatal_out);
 int32_t flowc_semcheck_imports(const char* entry_path, int32_t* counts);
@@ -103468,7 +103491,7 @@ int32_t flowc_resolve_gather(const char* entry_path, const char* search_dir, con
   if (n < 0) {
   return (0 - 1);
 }
-  uint8_t* src = (uint8_t*)(flow_mem_malloc_at((int64_t)(FLOWC_RESOLVE_SRC_CAP), "compiler/src/resolve.flow"));
+  uint8_t* src = (uint8_t*)(flow_mem_malloc_at((int64_t)(flowc_resolve_src_cap), "compiler/src/resolve.flow"));
   uint8_t* imp_path = (uint8_t*)(flow_mem_malloc_at((int64_t)(FLOWC_RESOLVE_PATH_CAP), "compiler/src/resolve.flow"));
   uint8_t* mod_dir = (uint8_t*)(flow_mem_malloc_at((int64_t)(FLOWC_RESOLVE_PATH_CAP), "compiler/src/resolve.flow"));
   if (src == NULL || imp_path == NULL || mod_dir == NULL) {
@@ -103491,10 +103514,10 @@ int32_t flowc_resolve_gather(const char* entry_path, const char* search_dir, con
 #if defined(__clang__)
 #pragma clang loop vectorize(enable) interleave(enable)
 #endif
-  for (; zi < (FLOWC_RESOLVE_SRC_CAP); zi = zi + 1) {
+  for (; zi < (flowc_resolve_src_cap); zi = zi + 1) {
   src[zi] = 0;
 }
-  int32_t nsrc = flowc_resolve_read_source(mpath, src, (FLOWC_RESOLVE_SRC_CAP - 1));
+  int32_t nsrc = flowc_resolve_read_source(mpath, src, (flowc_resolve_src_cap - 1));
   if (nsrc <= 0) {
   puts("flowc gather: read failed");
   flow_mem_free(mod_dir);
@@ -103508,7 +103531,7 @@ int32_t flowc_resolve_gather(const char* entry_path, const char* search_dir, con
   if (mod_dlen > 0) {
   mod_search = (const char*)(mod_dir);
 }
-  Parser p = flowc_parser_new(src, nsrc, FLOWC_RESOLVE_AST_CAP);
+  Parser p = flowc_parser_new(src, nsrc, flowc_ast_cap(nsrc, FLOWC_RESOLVE_AST_CAP));
   int32_t root = flowc_parse_cached((&p), src, nsrc);
   if (root < 0 || (p).err != 0) {
   flowc_parser_print_error(p, mpath);
@@ -103559,10 +103582,10 @@ int32_t flowc_resolve_deps_ready(const char* path, const char* search_dir, const
 #if defined(__clang__)
 #pragma clang loop vectorize(enable) interleave(enable)
 #endif
-  for (; zi < (FLOWC_RESOLVE_SRC_CAP); zi = zi + 1) {
+  for (; zi < (flowc_resolve_src_cap); zi = zi + 1) {
   src[zi] = 0;
 }
-  int32_t nsrc = flowc_resolve_read_source(path, src, (FLOWC_RESOLVE_SRC_CAP - 1));
+  int32_t nsrc = flowc_resolve_read_source(path, src, (flowc_resolve_src_cap - 1));
   if (nsrc <= 0) {
   return 0;
 }
@@ -103574,7 +103597,7 @@ int32_t flowc_resolve_deps_ready(const char* path, const char* search_dir, const
   if (mod_dlen > 0) {
   mod_search = (const char*)((&mod_dir_buf[0]));
 }
-  Parser p = flowc_parser_new(src, nsrc, FLOWC_RESOLVE_AST_CAP);
+  Parser p = flowc_parser_new(src, nsrc, flowc_ast_cap(nsrc, FLOWC_RESOLVE_AST_CAP));
   int32_t root = flowc_parse_cached((&p), src, nsrc);
   if (root < 0 || (p).err != 0) {
   flowc_parser_free(p);
@@ -103824,7 +103847,7 @@ int32_t flowc_parse_cached(Parser* p, uint8_t* src, int32_t nsrc) {
 }
 
 int32_t flowc_resolve_topo(uint8_t* all_store, int32_t all_n, const char* search_dir, const char* project_root, uint8_t* out_store) {
-  uint8_t* src = (uint8_t*)(flow_mem_malloc_at((int64_t)(FLOWC_RESOLVE_SRC_CAP), "compiler/src/resolve.flow"));
+  uint8_t* src = (uint8_t*)(flow_mem_malloc_at((int64_t)(flowc_resolve_src_cap), "compiler/src/resolve.flow"));
   uint8_t* imp_path = (uint8_t*)(flow_mem_malloc_at((int64_t)(FLOWC_RESOLVE_PATH_CAP), "compiler/src/resolve.flow"));
   uint8_t* placed = (uint8_t*)(flow_mem_malloc_at((int64_t)(FLOWC_RESOLVE_MAX_MODS), "compiler/src/resolve.flow"));
   if (src == NULL || imp_path == NULL || placed == NULL) {
@@ -103967,7 +103990,7 @@ void flowc_resolve_unlink_from(AstArena arena, int32_t root, int32_t from) {
 }
 
 int32_t flowc_resolve_emit_one(const char* path, uint8_t* out, int32_t out_cap, int32_t flags, uint8_t* sigs, int32_t sigcap, int32_t* siglen, uint8_t* tpl, int32_t tpl_cap, int32_t* tpl_len, uint8_t* decl, int32_t decl_cap, int32_t* decl_len) {
-  uint8_t* src = (uint8_t*)(flow_mem_malloc_at((int64_t)(FLOWC_RESOLVE_SRC_CAP), "compiler/src/resolve.flow"));
+  uint8_t* src = (uint8_t*)(flow_mem_malloc_at((int64_t)(flowc_resolve_src_cap), "compiler/src/resolve.flow"));
   if (src == NULL) {
   return (0 - 1);
 }
@@ -103975,18 +103998,18 @@ int32_t flowc_resolve_emit_one(const char* path, uint8_t* out, int32_t out_cap, 
 #if defined(__clang__)
 #pragma clang loop vectorize(enable) interleave(enable)
 #endif
-  for (; zi < (FLOWC_RESOLVE_SRC_CAP); zi = zi + 1) {
+  for (; zi < (flowc_resolve_src_cap); zi = zi + 1) {
   src[zi] = 0;
 }
   int64_t t_read = flowc_prof_span_begin();
-  int32_t own = flowc_resolve_read_source(path, src, (FLOWC_RESOLVE_SRC_CAP - 1));
+  int32_t own = flowc_resolve_read_source(path, src, (flowc_resolve_src_cap - 1));
   flowc_prof_span_end(FLOWC_PROF_SOURCE_READ, t_read);
   if (own <= 0) {
   flow_mem_free(src);
   return (0 - 1);
 }
   int32_t nsrc = own;
-  if (tpl != NULL && tpl_len[0] > 0 && (nsrc + tpl_len[0]) < (FLOWC_RESOLVE_SRC_CAP - 1)) {
+  if (tpl != NULL && tpl_len[0] > 0 && (nsrc + tpl_len[0]) < (flowc_resolve_src_cap - 1)) {
   int32_t ti = 0;
 #if defined(__clang__)
 #pragma clang loop vectorize(enable) interleave(enable)
@@ -103997,7 +104020,7 @@ int32_t flowc_resolve_emit_one(const char* path, uint8_t* out, int32_t out_cap, 
   nsrc = (nsrc + tpl_len[0]);
 }
   int32_t ext0 = nsrc;
-  if (decl != NULL && decl_len[0] > 0 && (nsrc + decl_len[0]) < (FLOWC_RESOLVE_SRC_CAP - 1)) {
+  if (decl != NULL && decl_len[0] > 0 && (nsrc + decl_len[0]) < (flowc_resolve_src_cap - 1)) {
   int32_t di = 0;
 #if defined(__clang__)
 #pragma clang loop vectorize(enable) interleave(enable)
@@ -104009,7 +104032,7 @@ int32_t flowc_resolve_emit_one(const char* path, uint8_t* out, int32_t out_cap, 
 }
   src[nsrc] = 0;
   int64_t t_parse = flowc_prof_span_begin();
-  Parser p = flowc_parser_new(src, nsrc, FLOWC_RESOLVE_AST_CAP);
+  Parser p = flowc_parser_new(src, nsrc, flowc_ast_cap(nsrc, FLOWC_RESOLVE_AST_CAP));
   flowc_prof_span_end(FLOWC_PROF_PARSE, t_parse);
   int32_t root = flowc_parse_cached((&p), src, nsrc);
   if (root < 0 || (p).err != 0) {
@@ -104019,13 +104042,13 @@ int32_t flowc_resolve_emit_one(const char* path, uint8_t* out, int32_t out_cap, 
 }
   flowc_prof_note_source(src, nsrc, ((p).arena).len);
   if (tpl != NULL) {
-  { __typeof__(tpl_len[0]) __flowc_st12511 = flowc_resolve_add_templates((p).arena, root, src, own, tpl, tpl_cap, tpl_len[0]); tpl_len[0] = __flowc_st12511; }
+  { __typeof__(tpl_len[0]) __flowc_st12522 = flowc_resolve_add_templates((p).arena, root, src, own, tpl, tpl_cap, tpl_len[0]); tpl_len[0] = __flowc_st12522; }
 }
   if (nsrc > ext0) {
   flowc_resolve_unlink_from((p).arena, root, ext0);
 }
   if (decl != NULL) {
-  { __typeof__(decl_len[0]) __flowc_st12542 = flowc_resolve_add_decls((p).arena, root, src, own, decl, decl_cap, decl_len[0]); decl_len[0] = __flowc_st12542; }
+  { __typeof__(decl_len[0]) __flowc_st12553 = flowc_resolve_add_decls((p).arena, root, src, own, decl, decl_cap, decl_len[0]); decl_len[0] = __flowc_st12553; }
 }
   flowc_fuse_pipelines((&(p).arena), src);
   int32_t _setf = setenv("FLOWC_CGEN_FILE", path, 1);
@@ -104036,8 +104059,8 @@ int32_t flowc_resolve_emit_one(const char* path, uint8_t* out, int32_t out_cap, 
   flowc_prof_span_end(FLOWC_PROF_CODEGEN, t_gen);
   flowc_prof_carve(FLOWC_PROF_CODEGEN, FLOWC_PROF_MONO, m0, FLOWC_PROF_LOWERING, l0);
   if (sigs != NULL) {
-  { __typeof__(siglen[0]) __flowc_st12609 = flowc_cgen_collect_sigs((p).arena, root, src, sigs, sigcap, siglen[0]); siglen[0] = __flowc_st12609; }
-  { __typeof__(siglen[0]) __flowc_st12623 = flowc_eff_collect((p).arena, root, src, sigs, sigcap, siglen[0]); siglen[0] = __flowc_st12623; }
+  { __typeof__(siglen[0]) __flowc_st12620 = flowc_cgen_collect_sigs((p).arena, root, src, sigs, sigcap, siglen[0]); siglen[0] = __flowc_st12620; }
+  { __typeof__(siglen[0]) __flowc_st12634 = flowc_eff_collect((p).arena, root, src, sigs, sigcap, siglen[0]); siglen[0] = __flowc_st12634; }
 }
   flowc_parser_free(p);
   flow_mem_free(src);
@@ -104045,7 +104068,7 @@ int32_t flowc_resolve_emit_one(const char* path, uint8_t* out, int32_t out_cap, 
 }
 
 int32_t flowc_resolve_list_fns(const char* path, int32_t mi, uint8_t* buf, int32_t cap, int32_t len) {
-  uint8_t* src = (uint8_t*)(flow_mem_malloc_at((int64_t)(FLOWC_RESOLVE_SRC_CAP), "compiler/src/resolve.flow"));
+  uint8_t* src = (uint8_t*)(flow_mem_malloc_at((int64_t)(flowc_resolve_src_cap), "compiler/src/resolve.flow"));
   if (src == NULL) {
   return (0 - 1);
 }
@@ -104053,16 +104076,16 @@ int32_t flowc_resolve_list_fns(const char* path, int32_t mi, uint8_t* buf, int32
 #if defined(__clang__)
 #pragma clang loop vectorize(enable) interleave(enable)
 #endif
-  for (; zi < (FLOWC_RESOLVE_SRC_CAP); zi = zi + 1) {
+  for (; zi < (flowc_resolve_src_cap); zi = zi + 1) {
   src[zi] = 0;
 }
-  int32_t nsrc = flowc_read_file(path, src, (FLOWC_RESOLVE_SRC_CAP - 1));
+  int32_t nsrc = flowc_read_file(path, src, (flowc_resolve_src_cap - 1));
   if (nsrc <= 0) {
   flow_mem_free(src);
   return (0 - 1);
 }
   src[nsrc] = 0;
-  Parser p = flowc_parser_new(src, nsrc, FLOWC_RESOLVE_AST_CAP);
+  Parser p = flowc_parser_new(src, nsrc, flowc_ast_cap(nsrc, FLOWC_RESOLVE_AST_CAP));
   int32_t root = flowc_parse_cached((&p), src, nsrc);
   if (root < 0 || (p).err != 0) {
   flowc_parser_free(p);
@@ -104252,7 +104275,7 @@ int32_t flowc_bundle_semcheck(uint8_t* all_store, int32_t all_n, const char* sea
   int32_t* ndeps = (int32_t*)((int32_t*)(flow_mem_malloc_at((int64_t)((all_n * 4)), "compiler/src/resolve.flow")));
   int32_t* state = (int32_t*)((int32_t*)(flow_mem_malloc_at((int64_t)((all_n * 4)), "compiler/src/resolve.flow")));
   int32_t* order = (int32_t*)((int32_t*)(flow_mem_malloc_at((int64_t)((all_n * 4)), "compiler/src/resolve.flow")));
-  uint8_t* tmp = (uint8_t*)(flow_mem_malloc_at((int64_t)(FLOWC_RESOLVE_SRC_CAP), "compiler/src/resolve.flow"));
+  uint8_t* tmp = (uint8_t*)(flow_mem_malloc_at((int64_t)(flowc_resolve_src_cap), "compiler/src/resolve.flow"));
   uint8_t* imp_path = (uint8_t*)(flow_mem_malloc_at((int64_t)(FLOWC_RESOLVE_PATH_CAP), "compiler/src/resolve.flow"));
   uint8_t* mod_dir = (uint8_t*)(flow_mem_malloc_at((int64_t)(FLOWC_RESOLVE_PATH_CAP), "compiler/src/resolve.flow"));
   int32_t i = 0;
@@ -104262,10 +104285,10 @@ int32_t flowc_bundle_semcheck(uint8_t* all_store, int32_t all_n, const char* sea
 #if defined(__clang__)
 #pragma clang loop vectorize(enable) interleave(enable)
 #endif
-  for (; zi < (FLOWC_RESOLVE_SRC_CAP); zi = zi + 1) {
+  for (; zi < (flowc_resolve_src_cap); zi = zi + 1) {
   tmp[zi] = 0;
 }
-  int32_t nsrc = flowc_resolve_read_source(mpath, tmp, (FLOWC_RESOLVE_SRC_CAP - 1));
+  int32_t nsrc = flowc_resolve_read_source(mpath, tmp, (flowc_resolve_src_cap - 1));
   if (nsrc < 0) {
   return 1;
 }
@@ -104319,8 +104342,8 @@ int32_t flowc_bundle_semcheck(uint8_t* all_store, int32_t all_n, const char* sea
 }
   sem_check_program(c);
   sem_report(c);
-  { __typeof__(counts[0]) __flowc_st14062 = sem_error_count(c); counts[0] = __flowc_st14062; }
-  { __typeof__(counts[1]) __flowc_st14068 = sem_fatal_count(c); counts[1] = __flowc_st14068; }
+  { __typeof__(counts[0]) __flowc_st14075 = sem_error_count(c); counts[0] = __flowc_st14075; }
+  { __typeof__(counts[1]) __flowc_st14081 = sem_fatal_count(c); counts[1] = __flowc_st14081; }
   return 0;
 }
 
@@ -104336,6 +104359,10 @@ bool flowc_resolve_strict() {
   return 1;
 }
 
+void flowc_resolve_size_for(const char* entry_path) {
+  flowc_resolve_src_cap = flowc_src_cap(entry_path, FLOWC_RESOLVE_SRC_FLOOR);
+}
+
 int32_t flowc_bundle_typecheck(const char* entry_path, const char* search_dir) {
   int32_t fatal[1] = { 0 };
   flow_mem_note_stack(sizeof(fatal));
@@ -104343,6 +104370,7 @@ int32_t flowc_bundle_typecheck(const char* entry_path, const char* search_dir) {
 }
 
 int32_t flowc_bundle_typecheck_fatal(const char* entry_path, const char* search_dir, int32_t* fatal_out) {
+  flowc_resolve_size_for(entry_path);
   fatal_out[0] = 1;
   uint8_t* path_store = (uint8_t*)(flow_mem_malloc_at((int64_t)((FLOWC_RESOLVE_MAX_MODS * FLOWC_RESOLVE_PATH_CAP)), "compiler/src/resolve.flow"));
   if (path_store == NULL) {
@@ -104397,7 +104425,7 @@ int32_t flowc_bundle_typecheck_fatal(const char* entry_path, const char* search_
   flow_mem_free(path_store);
   return 1;
 }
-  uint8_t* src = (uint8_t*)(flow_mem_malloc_at((int64_t)(FLOWC_RESOLVE_SRC_CAP), "compiler/src/resolve.flow"));
+  uint8_t* src = (uint8_t*)(flow_mem_malloc_at((int64_t)(flowc_resolve_src_cap), "compiler/src/resolve.flow"));
   if (src == NULL) {
   flowc_tc_free((&ctx));
   flow_mem_free(order_store);
@@ -104414,11 +104442,11 @@ int32_t flowc_bundle_typecheck_fatal(const char* entry_path, const char* search_
 #if defined(__clang__)
 #pragma clang loop vectorize(enable) interleave(enable)
 #endif
-  for (; zi < (FLOWC_RESOLVE_SRC_CAP); zi = zi + 1) {
+  for (; zi < (flowc_resolve_src_cap); zi = zi + 1) {
   src[zi] = 0;
 }
   int64_t t_read = flowc_prof_span_begin();
-  int32_t nsrc = flowc_resolve_read_source(mpath, src, (FLOWC_RESOLVE_SRC_CAP - 1));
+  int32_t nsrc = flowc_resolve_read_source(mpath, src, (flowc_resolve_src_cap - 1));
   flowc_prof_span_end(FLOWC_PROF_SOURCE_READ, t_read);
   if (nsrc <= 0) {
   puts("flowc bundle tc: read failed");
@@ -104430,7 +104458,7 @@ int32_t flowc_bundle_typecheck_fatal(const char* entry_path, const char* search_
 }
   src[nsrc] = 0;
   int64_t t_parse = flowc_prof_span_begin();
-  Parser p = flowc_parser_new(src, nsrc, FLOWC_RESOLVE_AST_CAP);
+  Parser p = flowc_parser_new(src, nsrc, flowc_ast_cap(nsrc, FLOWC_RESOLVE_AST_CAP));
   int32_t root = flowc_parse_cached((&p), src, nsrc);
   flowc_prof_span_end(FLOWC_PROF_PARSE, t_parse);
   if (root < 0 || (p).err != 0) {
@@ -104477,6 +104505,7 @@ int32_t flowc_bundle_typecheck_fatal(const char* entry_path, const char* search_
 }
 
 int32_t flowc_semcheck_imports(const char* entry_path, int32_t* counts) {
+  flowc_resolve_size_for(entry_path);
   int32_t psz = (FLOWC_RESOLVE_MAX_MODS * FLOWC_RESOLVE_PATH_CAP);
   uint8_t* path_store = (uint8_t*)(flow_mem_calloc_at((int64_t)(psz), 1, "compiler/src/resolve.flow"));
   uint8_t* dir_buf = (uint8_t*)(flow_mem_calloc_at((int64_t)(FLOWC_RESOLVE_PATH_CAP), 1, "compiler/src/resolve.flow"));
@@ -104507,6 +104536,7 @@ int32_t flowc_semcheck_imports(const char* entry_path, int32_t* counts) {
 }
 
 int32_t flowc_bundle_emit(const char* entry_path, const char* search_dir, uint8_t* out, int32_t out_cap) {
+  flowc_resolve_size_for(entry_path);
   uint8_t* path_store = (uint8_t*)(flow_mem_malloc_at((int64_t)((FLOWC_RESOLVE_MAX_MODS * FLOWC_RESOLVE_PATH_CAP)), "compiler/src/resolve.flow"));
   if (path_store == NULL) {
   return (0 - 1);
@@ -104893,9 +104923,10 @@ void mb_visit(MlirBundle* b, int32_t k) {
 }
   (b[0]).state[k] = 1;
   const char* path = (const char*)(((b[0]).paths + (k * MB_PATH)));
-  uint8_t* src = (uint8_t*)(flow_mem_malloc_at((int64_t)(MB_SRC_CAP), "compiler/src/mlir_bundle.flow"));
-  mb_zero(src, MB_SRC_CAP);
-  int32_t n = flowc_read_file(path, src, (MB_SRC_CAP - 1));
+  int32_t cap = flowc_src_cap(path, MB_SRC_CAP);
+  uint8_t* src = (uint8_t*)(flow_mem_malloc_at((int64_t)(cap), "compiler/src/mlir_bundle.flow"));
+  mb_zero(src, cap);
+  int32_t n = flowc_read_file(path, src, (cap - 1));
   if (n <= 0) {
   printf("flowc mlir: cannot read %s\n", path);
   (b[0]).err = 1;
@@ -104903,13 +104934,13 @@ void mb_visit(MlirBundle* b, int32_t k) {
   return;
 }
   src[n] = 0;
-  n = flowc_expand_for_mlir_in_place(src, n, MB_SRC_CAP);
+  n = flowc_expand_for_mlir_in_place(src, n, cap);
   if (n < 0) {
   (b[0]).err = 1;
   flow_mem_free(src);
   return;
 }
-  Parser p = flowc_parser_new(src, n, MB_AST_CAP);
+  Parser p = flowc_parser_new(src, n, flowc_ast_cap(n, MB_AST_CAP));
   int32_t root = flowc_parse_program((&p));
   if (root < 0 || (p).err != 0) {
   puts("flowc emit: parse failed");
@@ -104978,20 +105009,21 @@ void mb_visit(MlirBundle* b, int32_t k) {
 }
 
 int32_t flowc_mlir_wants_modules(const char* in_path) {
-  uint8_t* src = (uint8_t*)(flow_mem_malloc_at((int64_t)(MB_SRC_CAP), "compiler/src/mlir_bundle.flow"));
-  mb_zero(src, MB_SRC_CAP);
-  int32_t n = flowc_read_file(in_path, src, (MB_SRC_CAP - 1));
+  int32_t cap = flowc_src_cap(in_path, MB_SRC_CAP);
+  uint8_t* src = (uint8_t*)(flow_mem_malloc_at((int64_t)(cap), "compiler/src/mlir_bundle.flow"));
+  mb_zero(src, cap);
+  int32_t n = flowc_read_file(in_path, src, (cap - 1));
   if (n <= 0) {
   flow_mem_free(src);
   return 0;
 }
   src[n] = 0;
-  n = flowc_expand_for_mlir_in_place(src, n, MB_SRC_CAP);
+  n = flowc_expand_for_mlir_in_place(src, n, cap);
   if (n < 0) {
   flow_mem_free(src);
   return 0;
 }
-  Parser p = flowc_parser_new(src, n, MB_AST_CAP);
+  Parser p = flowc_parser_new(src, n, flowc_ast_cap(n, MB_AST_CAP));
   int32_t root = flowc_parse_program((&p));
   int32_t found = 0;
   if (root >= 0 && (p).err == 0) {
@@ -105016,16 +105048,23 @@ int32_t mb_typecheck(MlirBundle* b, int32_t* fatal_out) {
   if ((ctx).ns == NULL) {
   return 1;
 }
-  uint8_t* src = (uint8_t*)(flow_mem_malloc_at((int64_t)(MB_SRC_CAP), "compiler/src/mlir_bundle.flow"));
+  int32_t cap = MB_SRC_CAP;
+  int32_t q = 0;
+  for (; q < ((b[0]).norder); q = q + 1) {
+  if ((((b[0]).starts[(q + 1)] - (b[0]).starts[q]) + 1) > cap) {
+  cap = (((b[0]).starts[(q + 1)] - (b[0]).starts[q]) + 1);
+}
+}
+  uint8_t* src = (uint8_t*)(flow_mem_malloc_at((int64_t)(cap), "compiler/src/mlir_bundle.flow"));
   int32_t total = 0;
   int32_t i = 0;
   for (; i < ((b[0]).norder); i = i + 1) {
   int32_t s = (b[0]).starts[i];
   int32_t n = ((b[0]).starts[(i + 1)] - s);
-  mb_zero(src, MB_SRC_CAP);
-  mb_put(src, 0, MB_SRC_CAP, ((b[0]).all + s), n);
+  mb_zero(src, cap);
+  mb_put(src, 0, cap, ((b[0]).all + s), n);
   const char* mpath = (const char*)(((b[0]).paths + ((b[0]).order[i] * MB_PATH)));
-  Parser p = flowc_parser_new(src, n, MB_AST_CAP);
+  Parser p = flowc_parser_new(src, n, flowc_ast_cap(n, MB_AST_CAP));
   int32_t root = flowc_parse_program((&p));
   if (root < 0 || (p).err != 0) {
   flowc_parser_print_error(p, mpath);
@@ -105091,7 +105130,7 @@ int32_t flowc_mlir_emit_program(const char* in_path, uint8_t* out, int32_t out_c
   return (0 - 1);
 }
 }
-  Parser p = flowc_parser_new((mb).all, (mb).all_len, (MB_AST_CAP * 4));
+  Parser p = flowc_parser_new((mb).all, (mb).all_len, flowc_ast_cap((mb).all_len, (MB_AST_CAP * 4)));
   int32_t root = flowc_parse_program((&p));
   if (root < 0 || (p).err != 0) {
   puts("flowc emit: parse failed");
@@ -105468,7 +105507,7 @@ int32_t flowc_emit_body() {
   return 1;
 }
 } else {
-  int32_t src_cap = 1048576;
+  int32_t src_cap = flowc_src_cap(in_path, 1048576);
   uint8_t* src = (uint8_t*)(flow_mem_malloc_at((int64_t)(src_cap), "compiler/src/main.flow"));
   if (src == NULL) {
   puts("flowc emit: malloc src failed");
@@ -105504,7 +105543,7 @@ int32_t flowc_emit_body() {
   flow_mem_free(out);
   return 1;
 }
-  Parser p = flowc_parser_new(src, nsrc, 262144);
+  Parser p = flowc_parser_new(src, nsrc, flowc_ast_cap(nsrc, 262144));
   int32_t root = flowc_parse_program((&p));
   flowc_prof_span_end(FLOWC_PROF_PARSE, t_parse);
   if (root >= 0 && (p).err == 0) {
@@ -105722,17 +105761,17 @@ int32_t flowc_bytes_contains(uint8_t* hay, int32_t hay_len, const char* needle) 
   return 0;
 }
   int32_t i = 0;
-  { int32_t __flowc_iter_2133 = 0;
+  { int32_t __flowc_iter_2139 = 0;
   while (i <= (hay_len - nlen)) {
-  if (__flowc_iter_2133 >= 1000000) { fprintf(stderr, "flow: while exceeded @max_iterations(1000000)\n"); abort(); }
-  __flowc_iter_2133++;
+  if (__flowc_iter_2139 >= 1000000) { fprintf(stderr, "flow: while exceeded @max_iterations(1000000)\n"); abort(); }
+  __flowc_iter_2139++;
 {
   int32_t j = 0;
   int32_t ok = 1;
-  { int32_t __flowc_iter_2119 = 0;
+  { int32_t __flowc_iter_2125 = 0;
   while (j < nlen) {
-  if (__flowc_iter_2119 >= 1000) { fprintf(stderr, "flow: while exceeded @max_iterations(1000)\n"); abort(); }
-  __flowc_iter_2119++;
+  if (__flowc_iter_2125 >= 1000) { fprintf(stderr, "flow: while exceeded @max_iterations(1000)\n"); abort(); }
+  __flowc_iter_2125++;
 {
   if (hay[(i + j)] != np[j]) {
   ok = 0;
@@ -107711,30 +107750,30 @@ int32_t test_type_id() {
 int32_t test_region_find(AstArena arena, uint8_t* src, int32_t kind, const char* lit) {
   uint8_t* p = (uint8_t*)(lit);
   int32_t n = 0;
-  { int32_t __flowc_iter_13032 = 0;
+  { int32_t __flowc_iter_13038 = 0;
   while (p[n] != 0) {
-  if (__flowc_iter_13032 >= 128) { fprintf(stderr, "flow: while exceeded @max_iterations(128)\n"); abort(); }
-  __flowc_iter_13032++;
+  if (__flowc_iter_13038 >= 128) { fprintf(stderr, "flow: while exceeded @max_iterations(128)\n"); abort(); }
+  __flowc_iter_13038++;
 {
   n = (n + 1);
 }
 }
   }
   int32_t i = 0;
-  { int32_t __flowc_iter_13112 = 0;
+  { int32_t __flowc_iter_13118 = 0;
   while (i < (arena).len) {
-  if (__flowc_iter_13112 >= 100000) { fprintf(stderr, "flow: while exceeded @max_iterations(100000)\n"); abort(); }
-  __flowc_iter_13112++;
+  if (__flowc_iter_13118 >= 100000) { fprintf(stderr, "flow: while exceeded @max_iterations(100000)\n"); abort(); }
+  __flowc_iter_13118++;
 {
   if (((arena).nodes[i]).kind == kind) {
   int32_t ns = ((arena).nodes[i]).name_start;
   int32_t ne = ((arena).nodes[i]).name_end;
   if ((ne - ns) == n) {
   int32_t k = 0;
-  { int32_t __flowc_iter_13094 = 0;
+  { int32_t __flowc_iter_13100 = 0;
   while (k < n && src[(ns + k)] == p[k]) {
-  if (__flowc_iter_13094 >= 1000) { fprintf(stderr, "flow: while exceeded @max_iterations(1000)\n"); abort(); }
-  __flowc_iter_13094++;
+  if (__flowc_iter_13100 >= 1000) { fprintf(stderr, "flow: while exceeded @max_iterations(1000)\n"); abort(); }
+  __flowc_iter_13100++;
 {
   k = (k + 1);
 }
