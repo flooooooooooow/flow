@@ -40,8 +40,8 @@ paid once at startup.
 | | | |
 |:---:|:---:|:---:|
 | ![Evidence](./planet/planet_evidence.gif) | ![Tectonics](./planet/planet_tectonics.gif) | ![Elevation](./planet/planet_elevation.gif) |
-| **Evidence**. Full `planet_generate`; solid angle, distortion, land, Hack, rain shadow<br>`planet_evidence.flow` | **Tectonics**. Euler-pole plates and boundary classes<br>`planet_tectonics.flow` | **Elevation**. Hypsometric curve; land fraction near target<br>`planet_elevation.flow` |
+| **Evidence**. Full `planet_generate`; solid angle, distortion, land, Hack, rain shadow<br>[`planet_evidence.flow`](../../examples/planet/planet_evidence.flow) | **Tectonics**. Euler-pole plates and boundary classes<br>[`planet_tectonics.flow`](../../examples/planet/planet_tectonics.flow) | **Elevation**. Hypsometric curve; land fraction near target<br>[`planet_elevation.flow`](../../examples/planet/planet_elevation.flow) |
 | ![Erosion](./planet/planet_erosion.gif) | ![Climate](./planet/planet_climate.gif) | ![Biomes](./planet/planet_biomes.gif) |
-| **Erosion**. Stream power; Hack band [0.45, 0.70], R^2 > 0.75<br>`planet_erosion.flow` | **Climate**. Temp/precip maps; orographic rain_shadow > 1.05<br>`planet_climate.flow` | **Biomes**. Whittaker coloring; land fractions sum to ~1<br>`planet_biomes.flow` |
+| **Erosion**. Stream power; Hack band [0.45, 0.70], R^2 > 0.75<br>[`planet_erosion.flow`](../../examples/planet/planet_erosion.flow) | **Climate**. Temp/precip maps; orographic rain_shadow > 1.05<br>[`planet_climate.flow`](../../examples/planet/planet_climate.flow) | **Biomes**. Whittaker coloring; land fractions sum to ~1<br>[`planet_biomes.flow`](../../examples/planet/planet_biomes.flow) |
 | ![Spin](./planet/planet_spin.gif) | | |
-| **Spin**. Shaded rotating globe; regenerate(seed) elev checksum<br>`planet_spin.flow` | | |
+| **Spin**. Shaded rotating globe; regenerate(seed) elev checksum<br>[`planet_spin.flow`](../../examples/planet/planet_spin.flow) | | |
