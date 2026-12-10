@@ -366,6 +366,10 @@
           "path": "tutorials/dynamics.md"
         },
         {
+          "label": "Your first window",
+          "path": "tutorials/first-window.md"
+        },
+        {
           "label": "Graphics",
           "path": "tutorials/gfx-basics.md"
         },
