@@ -153,6 +153,14 @@ a proof corpus rather than the showcase.
 
 ---
 
+## Research programmes
+
+The unfinished work of the research programmes (stable KL, verified
+synthesis, the biology corpus, GPU audio, the feature census, semantic
+modernization and compiler research) is listed in
+[docs/project/research-backlog.md](docs/project/research-backlog.md), with a
+mark on each entry for what it needs before an agent can start.
+
 ## Tooling & Platform Priorities
 
 The core language and self-hosted compiler are complete. Current platform and tooling priorities:

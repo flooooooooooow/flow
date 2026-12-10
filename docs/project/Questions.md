@@ -122,8 +122,8 @@ read-only and opt-in, adds no syntax, does not touch `compiler/src` and keeps
   returns. This is differential evidence. It is not a proof of equivalence for
   every program in the subset.
 
-**Status:** Decided under delegation. Open for maintainer review before #1796
-closes. Details and measured costs are in
+**Status:** Decided. The owner accepted this on 2026-12-09 and #1796 closed
+with it. Details and measured costs are in
 [fir-g-net-translation-2026.md](../research/fir-g-net-translation-2026.md).
 
 ### 2026-12-08: f32 logit vectors for categorical KL (#1806)
@@ -224,7 +224,8 @@ q = 0 and p > 0 the divergence is infinite. With both rates zero it is 0.
 **Recommendation:** Option 3. It leaves the shipped contract untouched and
 gives the boundary cases their own documented result type.
 
-**Status:** Open. Awaiting a human decision before the next #1806 slice.
+**Status:** Decided. Option 3 shipped in #1853 as
+`stable_kl_poisson_boundary`, with `stable_kl_poisson` unchanged.
 
 ### 2026-12-05: Implicit float-to-int conversion (#1792)
 
@@ -321,6 +322,20 @@ backends (#1861).
 The implementation of #1826 remains a separate PR. It must not be folded
 into the #1824 design or implementation changes.
 
+
+### 2026-11-30: Where does the Sofia PDE work live? (#1650 to #1653)
+
+**Context:** The Sofia solvers, their examples and their benchmark datasets
+grew inside core Flow under `lib/stdlib/science`, `apps/sofia`,
+`examples/science/sofia` and `tests/lang`.
+
+**Answer (owner, 2026-11-30, confirmed 2026-12-09):** they belong in the
+package repository `flow-ODE-PDE-Schnizz`. Core Flow keeps the compiler and
+runtime features the package needs. The core copies are removed once the
+package holds everything core has and its tests pass against a pinned
+compiler. Issues #1650 to #1653 closed on 2026-12-09, and their remaining
+work is tracked in the package repository. See
+[research backlog](research-backlog.md).
 
 ### 2026-11-29: First Sofia typed lowering-plan contract
 
@@ -601,7 +616,8 @@ error.
 3. Lower it only where the operands are provably non-negative (for example a
    ring index and an `n: i32` proven positive), and keep rejecting the rest.
 
-**Answer:** (Pending)
+**Answer:** Option 1. Integer `%` lowers to `arith.remsi`, with the parity
+case `tests/gpu_lower/kernels/remainder.flow`. #1770 closed with it.
 
 ### 2026-11-18: Should MLIR emission be byte-identical across build hosts?
 

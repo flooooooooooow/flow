@@ -21156,6 +21156,8 @@ function mlg_gpu_logic(m: ptr<Mlg>, e: i32, is_or: i32, t: ptr<i32>) -> i32 {
     return res
 }
 
+function mlg_gpu_mma_s8(m: ptr<Mlg>, e: i32, t: ptr<i32>) -> i32
+
 function mlg_gpu_expr(m: ptr<Mlg>, e: i32, t: ptr<i32>) -> i32 {
     if m[0].err != 0 {
         return 0
@@ -21212,6 +21214,9 @@ function mlg_gpu_expr(m: ptr<Mlg>, e: i32, t: ptr<i32>) -> i32 {
         if mlg_span_is(m, ns, ne, "gpu_grid_size") == 1 or mlg_span_is(m, ns, ne, "gpu_grid_size_x") == 1 { return mlg_gpu_dim(m, "grid_dim", "x") }
         if mlg_span_is(m, ns, ne, "gpu_grid_size_y") == 1 { return mlg_gpu_dim(m, "grid_dim", "y") }
         if mlg_span_is(m, ns, ne, "gpu_grid_size_z") == 1 { return mlg_gpu_dim(m, "grid_dim", "z") }
+        if mlg_span_is(m, ns, ne, "gpu_mma_m8n8k16_s8") == 1 {
+            return mlg_gpu_mma_s8(m, e, t)
+        }
         mlg_refuse(m, e, "call in an @gpu kernel")
         return 0
     }
@@ -21383,6 +21388,86 @@ function mlg_gpu_expr(m: ptr<Mlg>, e: i32, t: ptr<i32>) -> i32 {
 }
 
 function mlg_gpu_stmt(m: ptr<Mlg>, st: i32)
+
+# One i32 operand of gpu_mma_m8n8k16_s8.
+function mlg_gpu_mma_arg(m: ptr<Mlg>, x: i32) -> i32 {
+    if m[0].err != 0 {
+        return 0
+    }
+    let mut at: i32 = 0
+    let v: i32 = mlg_gpu_expr(m, x, &at)
+    if m[0].err == 0 and at != GT_I32 {
+        mlg_refuse(m, x, "gpu_mma_m8n8k16_s8 operand that is not an i32")
+    }
+    return v
+}
+
+# gpu_mma_m8n8k16_s8(a, b, c0, c1, j): register d_j of one warp's
+# mma.sync.aligned.m8n8k16.row.col.s32.s8.s8.s32, D = A B + C with A 8 x 16
+# and B 16 x 8 in signed bytes, sums wrapping in i32. Each lane passes its
+# fragments in PTX's layout: a and b pack 4 bytes each, c0 and c1 are its two
+# C elements, and j, a literal 0 or 1, picks the D element returned. The two
+# calls that read d0 and d1 of the same operands are one instruction after
+# CSE. It lowers only through NVVM (--target ptx); std.gpu_cpu runs it with
+# the warp's lanes exchanging fragments at barriers, so like gpu_barrier()
+# every lane of the workgroup must reach it.
+function mlg_gpu_mma_s8(m: ptr<Mlg>, e: i32, t: ptr<i32>) -> i32 {
+    let a0: i32 = m[0].arena.nodes[e].a
+    let mut na: i32 = 0
+    let mut a: i32 = a0
+    while a != AST_NONE {
+        na = na + 1
+        a = m[0].arena.nodes[a].next
+    }
+    if na != 5 {
+        mlg_refuse(m, e, "gpu_mma_m8n8k16_s8 takes 5 arguments (a, b, c0, c1, j)")
+        return 0
+    }
+    let a1: i32 = m[0].arena.nodes[a0].next
+    let a2: i32 = m[0].arena.nodes[a1].next
+    let a3: i32 = m[0].arena.nodes[a2].next
+    let a4: i32 = m[0].arena.nodes[a3].next
+    let mut ok: i32 = 1
+    let mut j: i64 = 0 - 1
+    if m[0].arena.nodes[a4].kind == AST_INT {
+        j = mlg_int_value(m, a4, &ok)
+    }
+    if j != 0 and j != 1 {
+        mlg_refuse(m, e, "gpu_mma_m8n8k16_s8: j must be the literal 0 or 1")
+        return 0
+    }
+    let v0: i32 = mlg_gpu_mma_arg(m, a0)
+    let v1: i32 = mlg_gpu_mma_arg(m, a1)
+    let v2: i32 = mlg_gpu_mma_arg(m, a2)
+    let v3: i32 = mlg_gpu_mma_arg(m, a3)
+    if m[0].err != 0 {
+        return 0
+    }
+    let d: i32 = mlg_gpu_new(m)
+    mlg_line(m)
+    mlg_gpu_v(m, d)
+    mlg_s(m, " = nvvm.mma.sync A[")
+    mlg_gpu_v(m, v0)
+    mlg_s(m, "] B[")
+    mlg_gpu_v(m, v1)
+    mlg_s(m, "] C[")
+    mlg_gpu_v(m, v2)
+    mlg_s(m, ", ")
+    mlg_gpu_v(m, v3)
+    mlg_s(m, "] {layoutA = #nvvm.mma_layout<row>, layoutB = #nvvm.mma_layout<col>, shape = #nvvm.shape<m = 8, n = 8, k = 16>, multiplicandAPtxType = #nvvm.mma_type<s8>, multiplicandBPtxType = #nvvm.mma_type<s8>, intOverflowBehavior = #nvvm.mma_int_overflow<wrapped>} : (i32, i32, i32) -> !llvm.struct<(i32, i32)>")
+    mlg_nl(m)
+    let r: i32 = mlg_gpu_new(m)
+    mlg_line(m)
+    mlg_gpu_v(m, r)
+    mlg_s(m, " = llvm.extractvalue ")
+    mlg_gpu_v(m, d)
+    mlg_s(m, "[")
+    mlg_i64(m, j)
+    mlg_s(m, "] : !llvm.struct<(i32, i32)>")
+    mlg_nl(m)
+    t[0] = GT_I32
+    return r
+}
 
 # A block is a scope: the locals it declares are dropped when it ends. A
 # name left bound past its block would make a later block's assignment to a

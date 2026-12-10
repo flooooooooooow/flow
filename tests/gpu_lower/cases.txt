@@ -24,3 +24,4 @@ tests/gpu_lower/kernels/complex_muladd.flow 0
 tests/gpu_lower/kernels/block_scope.flow 0
 tests/gpu_lower/kernels/shared_reduce.flow 0
 tests/gpu_lower/kernels/logic_ops.flow 0
+tests/gpu_lower/kernels/voice_independence.flow 0
