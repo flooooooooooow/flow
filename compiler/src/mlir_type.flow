@@ -1,6 +1,7 @@
 # @module flowc.mlir_type
-# MLIR type IDs, aggregate interning, classification and primitive spelling.
-# Source AST resolution and recursive struct formatting stay in mlirgen.
+# MLIR type IDs, aggregate interning, classification and spelling.
+# Source AST resolution stays in mlirgen. A struct is spelled from the text
+# the facade stored for it (Mlg.st_sp_off, st_sp_len).
 
 import .ast { AST_NONE }
 import .mlir_core {
@@ -8,7 +9,7 @@ import .mlir_core {
     MT_NONE, MT_I1, MT_I8, MT_I16, MT_I32, MT_I64, MT_F32, MT_F64, MT_INDEX,
     MT_PTR, MT_VOID, MT_I128, MT_STRUCT, MT_LLARR, MT_MEMREF, MT_VECTOR,
     MT_TENSOR, FT_NONE, FT_STRUCT, FT_AUTO, MLG_MAX_ARRS,
-    mlg_refuse, mlg_s, mlg_i
+    mlg_refuse, mlg_putc, mlg_s, mlg_i
 }
 
 export function mlg_is_struct_mt(t: i32) -> i32 {
@@ -135,7 +136,7 @@ export function mlg_vector_of(m: ptr<Mlg>, elem: i32, n: i32) -> i32 {
 }
 
 # Returns one when t was written, zero for a composite type.
-export function mlg_put_atom_type(m: ptr<Mlg>, t: i32) -> i32 {
+function mlg_put_atom_type(m: ptr<Mlg>, t: i32) -> i32 {
     if t == MT_I1 { mlg_s(m, "i1"); return 1 }
     if t == MT_I8 { mlg_s(m, "i8"); return 1 }
     if t == MT_I16 { mlg_s(m, "i16"); return 1 }
@@ -148,4 +149,67 @@ export function mlg_put_atom_type(m: ptr<Mlg>, t: i32) -> i32 {
     if t == MT_PTR { mlg_s(m, "!llvm.ptr"); return 1 }
     if t == MT_VOID { mlg_s(m, "()"); return 1 }
     return 0
+}
+
+# The MLIR spelling of type t. Every struct inside t must have its spelling
+# stored first: the facade's mlg_type_prepare does that.
+export function mlg_type_put(m: ptr<Mlg>, t: i32) {
+    if mlg_put_atom_type(m, t) == 1 { return }
+    if mlg_is_struct_mt(t) == 1 {
+        let k: i32 = t - MT_STRUCT
+        let n: i32 = m[0].st_sp_len[k]
+        if n == 0 {
+            mlg_refuse(m, AST_NONE, "struct type spelled before it was resolved")
+            return
+        }
+        let off: i32 = m[0].st_sp_off[k]
+        let mut i: i32 = 0
+        while i < n {
+            mlg_putc(m, m[0].sp_buf[off + i])
+            i = i + 1
+        }
+        return
+    }
+    if mlg_is_llarr_mt(t) == 1 {
+        let k: i32 = t - MT_LLARR
+        mlg_s(m, "!llvm.array<")
+        mlg_i(m, m[0].la_n[k])
+        mlg_s(m, " x ")
+        if m[0].la_elem[k] == MT_PTR {
+            mlg_s(m, "ptr")
+        } else {
+            mlg_type_put(m, m[0].la_elem[k])
+        }
+        mlg_s(m, ">")
+        return
+    }
+    if mlg_is_tensor_type_mt(t) == 1 {
+        mlg_s(m, "tensor<?x")
+        mlg_type_put(m, t - MT_TENSOR)
+        mlg_s(m, ">")
+        return
+    }
+    if mlg_is_vector_mt(t) == 1 {
+        let kv: i32 = t - MT_VECTOR
+        mlg_s(m, "vector<")
+        mlg_i(m, m[0].vc_n[kv])
+        mlg_s(m, "x")
+        mlg_type_put(m, m[0].vc_elem[kv])
+        mlg_s(m, ">")
+        return
+    }
+    if mlg_is_memref_mt(t) == 1 {
+        let k: i32 = t - MT_MEMREF
+        mlg_s(m, "memref<")
+        if m[0].mr_n[k] < 0 {
+            mlg_s(m, "?")
+        } else {
+            mlg_i(m, m[0].mr_n[k])
+        }
+        mlg_s(m, "x")
+        mlg_type_put(m, m[0].mr_elem[k])
+        mlg_s(m, ">")
+        return
+    }
+    mlg_s(m, "<?>")
 }

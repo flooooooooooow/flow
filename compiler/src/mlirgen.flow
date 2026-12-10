@@ -82,7 +82,7 @@ import .mlir_type {
     mlg_is_struct_mt, mlg_is_llarr_mt, mlg_is_memref_mt, mlg_is_vector_mt,
     mlg_vector_scalar_lanes, mlg_is_tensor_type_mt, mlg_is_float_mt,
     mlg_starts_i, mlg_is_int_mt, mlg_width, mlg_llarr_of, mlg_memref_of,
-    mlg_vector_of, mlg_put_atom_type
+    mlg_vector_of, mlg_type_put
 }
 import .mlir_cast { mlg_cast_scalar }
 import .mlir_vector { mlg_vector_from_values, mlg_vector_cast }
@@ -265,56 +265,38 @@ function mlg_uses_alloca_storage(m: ptr<Mlg>, mt: i32, is_mut: i32) -> i32 {
 
 function mlg_put_type(m: ptr<Mlg>, t: i32)
 
-function mlg_put_struct_type(m: ptr<Mlg>, k: i32)
+function mlg_struct_spell(m: ptr<Mlg>, k: i32)
 
-function mlg_put_type(m: ptr<Mlg>, t: i32) {
-    if mlg_put_atom_type(m, t) == 1 { return }
+# Type spelling lives in mlir_type.flow (mlg_type_put). A struct's spelling
+# comes from its AST fields, so the facade resolves it once and stores the
+# text: mlg_type_prepare does that for every struct inside t.
+function mlg_type_prepare(m: ptr<Mlg>, t: i32) {
     if mlg_is_struct_mt(t) == 1 {
-        mlg_put_struct_type(m, t - MT_STRUCT)
+        if m[0].st_sp_len[t - MT_STRUCT] == 0 {
+            mlg_struct_spell(m, t - MT_STRUCT)
+        }
         return
     }
     if mlg_is_llarr_mt(t) == 1 {
-        let k: i32 = t - MT_LLARR
-        mlg_s(m, "!llvm.array<")
-        mlg_i(m, m[0].la_n[k])
-        mlg_s(m, " x ")
-        if m[0].la_elem[k] == MT_PTR {
-            mlg_s(m, "ptr")
-        } else {
-            mlg_put_type(m, m[0].la_elem[k])
-        }
-        mlg_s(m, ">")
+        mlg_type_prepare(m, m[0].la_elem[t - MT_LLARR])
         return
     }
     if mlg_is_tensor_type_mt(t) == 1 {
-        mlg_s(m, "tensor<?x")
-        mlg_put_type(m, t - MT_TENSOR)
-        mlg_s(m, ">")
+        mlg_type_prepare(m, t - MT_TENSOR)
         return
     }
     if mlg_is_vector_mt(t) == 1 {
-        let kv: i32 = t - MT_VECTOR
-        mlg_s(m, "vector<")
-        mlg_i(m, m[0].vc_n[kv])
-        mlg_s(m, "x")
-        mlg_put_type(m, m[0].vc_elem[kv])
-        mlg_s(m, ">")
+        mlg_type_prepare(m, m[0].vc_elem[t - MT_VECTOR])
         return
     }
     if mlg_is_memref_mt(t) == 1 {
-        let k: i32 = t - MT_MEMREF
-        mlg_s(m, "memref<")
-        if m[0].mr_n[k] < 0 {
-            mlg_s(m, "?")
-        } else {
-            mlg_i(m, m[0].mr_n[k])
-        }
-        mlg_s(m, "x")
-        mlg_put_type(m, m[0].mr_elem[k])
-        mlg_s(m, ">")
-        return
+        mlg_type_prepare(m, m[0].mr_elem[t - MT_MEMREF])
     }
-    mlg_s(m, "<?>")
+}
+
+function mlg_put_type(m: ptr<Mlg>, t: i32) {
+    mlg_type_prepare(m, t)
+    mlg_type_put(m, t)
 }
 
 # ---------------------------------------------------------------------------
@@ -1045,7 +1027,10 @@ function mlg_llarr_from_ft(m: ptr<Mlg>, ft: i32, at: i32) -> i32
 
 function mlg_llarr_from_field_ft(m: ptr<Mlg>, ft: i32, at: i32) -> i32
 
-function mlg_put_struct_type(m: ptr<Mlg>, k: i32) {
+# Resolve the fields of struct k and store its spelling for mlg_type_put.
+# The text is written at the end of the output, copied out and removed.
+function mlg_struct_spell(m: ptr<Mlg>, k: i32) {
+    let start: i32 = m[0].len
     let s: i32 = m[0].st_node[k]
     mlg_s(m, "!llvm.struct<(")
     let mut f: i32 = m[0].arena.nodes[s].a
@@ -1066,6 +1051,34 @@ function mlg_put_struct_type(m: ptr<Mlg>, k: i32) {
         f = m[0].arena.nodes[f].next
     }
     mlg_s(m, ")>")
+    let n: i32 = m[0].len - start
+    m[0].len = start
+    if m[0].err != 0 {
+        return
+    }
+    if m[0].sp_len + n > m[0].sp_cap {
+        let mut cap: i32 = m[0].sp_cap * 2
+        while m[0].sp_len + n > cap {
+            cap = cap * 2
+        }
+        let nb: ptr<u8> = malloc(cap as i64)
+        let mut c: i32 = 0
+        while c < m[0].sp_len {
+            nb[c] = m[0].sp_buf[c]
+            c = c + 1
+        }
+        free(m[0].sp_buf)
+        m[0].sp_buf = nb
+        m[0].sp_cap = cap
+    }
+    let mut i: i32 = 0
+    while i < n {
+        m[0].sp_buf[m[0].sp_len + i] = m[0].out[start + i]
+        i = i + 1
+    }
+    m[0].st_sp_off[k] = m[0].sp_len
+    m[0].st_sp_len[k] = n
+    m[0].sp_len = m[0].sp_len + n
 }
 
 function mlg_struct_nfields(m: ptr<Mlg>, k: i32) -> i32
@@ -23601,6 +23614,8 @@ export function flowc_mlirgen_emit_modules(arena: AstArena, root: i32, src: ptr<
         rdf: null, rdf_len: 0,
         en_node: mlg_alloc_i32(MLG_MAX_ENUMS), en_st: mlg_alloc_i32(MLG_MAX_ENUMS), nen: 0,
         st_enum: mlg_alloc_i32(MLG_MAX_STRUCTS),
+        st_sp_off: mlg_alloc_i32(MLG_MAX_STRUCTS), st_sp_len: mlg_alloc_i32(MLG_MAX_STRUCTS),
+        sp_buf: malloc(65536), sp_len: 0, sp_cap: 65536,
         xsrc: src_len + 1, xsrc_end: src_cap,
         mod_start: mod_start, nmods: nmods, mod_names: mod_names, mod_stride: mod_stride,
         sv_node: mlg_alloc_i32(MLG_MAX_FNS), nsv: 0,

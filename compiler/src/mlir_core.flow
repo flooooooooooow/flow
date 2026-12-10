@@ -164,6 +164,13 @@ export struct Mlg {
     nen: i32,
     # 1 for a struct index synthesized from an enum
     st_enum: ptr<i32>,
+    # struct type spellings, written once by the facade (mlg_type_prepare)
+    # and read by mlg_type_put: offset and length in sp_buf per struct index
+    st_sp_off: ptr<i32>,
+    st_sp_len: ptr<i32>,
+    sp_buf: ptr<u8>,
+    sp_len: i32,
+    sp_cap: i32,
     # synthesized names live in src[xsrc_start ..], nodes past the parse
     xsrc: i32,
     xsrc_end: i32,
