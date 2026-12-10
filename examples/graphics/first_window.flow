@@ -1,0 +1,30 @@
+# A window with one moving square. Left and Right steer it, Esc quits.
+# The program of docs/tutorials/first-window.md.
+#
+#   ./flow gfx examples/graphics/first_window.flow
+
+import "stdlib/gfx.flow"
+
+function main() -> i32 {
+    let g: Gfx = gfx_open(640, 400, "My first Flow window")
+    let mut x: i32 = 40
+    let mut dx: i32 = 4
+    while gfx_frame_pump(g) {
+        if gfx_key_down(g, KEY_LEFT) {
+            dx = -4
+        }
+        if gfx_key_down(g, KEY_RIGHT) {
+            dx = 4
+        }
+        x = x + dx
+        if x < 0 or x > 640 - 80 {
+            dx = -dx
+        }
+        gfx_clear(g, 12, 14, 22)
+        gfx_fill_rect(g, x, 160, 80, 80, 34, 211, 238)
+        gfx_present(g)
+        gfx_wait_frame(g, 60)
+    }
+    gfx_close(g)
+    return 0
+}

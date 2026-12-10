@@ -57,6 +57,10 @@
           "path": "getting-started.md"
         },
         {
+          "label": "Your first window",
+          "path": "tutorials/first-window.md"
+        },
+        {
           "label": "Documentation Guide",
           "path": "README.md"
         },
