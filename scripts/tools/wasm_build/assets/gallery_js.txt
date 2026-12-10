@@ -4,20 +4,38 @@
   var modal = document.getElementById('modal');
   var frame = document.getElementById('frame');
   var label = document.getElementById('label');
+  var via = document.getElementById('via');
   var link = document.getElementById('open');
   var share = document.getElementById('share');
   var search = document.getElementById('demoSearch');
   var matches = document.getElementById('matchCount');
+  var note = document.getElementById('backendNote');
+  var empty = document.getElementById('emptyNote');
   var buttons = Array.from(document.querySelectorAll('button[data-run]'));
   var cards = buttons.map(function (button) { return button.closest('.card'); });
+  var sections = Array.from(document.querySelectorAll('section.cat'));
+  var chips = Array.from(document.querySelectorAll('.chip'));
+  var segs = Array.from(document.querySelectorAll('[data-backend]'));
   var activePage = '';
+  var backend = 'c';
+  var category = 'all';
 
+  try {
+    var asked = new URLSearchParams(location.search).get('backend');
+    var kept = localStorage.getItem('flow-wasm-backend');
+    if (asked === 'mlir' || asked === 'c') backend = asked;
+    else if (kept === 'mlir') backend = 'mlir';
+  } catch (_) {}
+
+  // The page a button runs on the chosen backend, or '' when the program
+  // does not build through it.
   function pathFor(button) {
+    if (backend === 'mlir') return button.getAttribute('data-run-mlir') || '';
     return button.getAttribute('data-run');
   }
 
   function nameFor(button) {
-    return pathFor(button).split('/')[0];
+    return button.getAttribute('data-run').split('/')[0];
   }
 
   function hide() {
@@ -29,9 +47,11 @@
 
   function show(button) {
     var page = pathFor(button);
+    if (!page) { hide(); return; }
     if (activePage === page) return;
     activePage = page;
     label.textContent = button.getAttribute('data-title') || nameFor(button);
+    via.textContent = backend === 'mlir' ? 'Flow > MLIR > LLVM > wasm' : 'Flow > C > wasm';
     link.href = page + '?autostart=1';
     frame.src = page + '?autostart=1';
     modal.classList.add('open');
@@ -53,6 +73,7 @@
   }
 
   function open(button) {
+    if (!pathFor(button)) return;
     var hash = '#' + encodeURIComponent(nameFor(button));
     if (location.hash !== hash) location.hash = hash;
     syncRoute();
@@ -69,14 +90,67 @@
     var query = (search.value || '').trim().toLowerCase();
     var visible = 0;
     cards.forEach(function (card, index) {
-      var hit = !query || (card.textContent + ' ' + nameFor(buttons[index])).toLowerCase().includes(query);
+      var inCat = category === 'all' || card.getAttribute('data-cat') === category;
+      var hit = inCat && (!query ||
+        (card.textContent + ' ' + nameFor(buttons[index])).toLowerCase().includes(query));
       card.hidden = !hit;
       if (hit) visible++;
     });
+    sections.forEach(function (section) {
+      section.hidden = !section.querySelector('.card:not([hidden])');
+    });
     matches.textContent = visible + ' of ' + buttons.length + ' examples';
+    if (empty) empty.hidden = visible > 0;
+  }
+
+  function setCategory(next) {
+    category = next;
+    chips.forEach(function (chip) {
+      chip.setAttribute('aria-pressed', String(chip.getAttribute('data-cat') === next));
+    });
+    filter();
+  }
+
+  function setBackend(next, remember) {
+    backend = next === 'mlir' ? 'mlir' : 'c';
+    segs.forEach(function (seg) {
+      seg.setAttribute('aria-pressed', String(seg.getAttribute('data-backend') === backend));
+    });
+    var built = 0;
+    buttons.forEach(function (button, index) {
+      var card = cards[index];
+      var ok = !!pathFor(button);
+      if (ok) built++;
+      button.disabled = !ok;
+      button.textContent = ok ? 'Run' : 'C only';
+      card.classList.toggle('off', !ok);
+      var size = card.querySelector('[data-size-c]');
+      if (size) {
+        size.textContent = size.getAttribute(backend === 'mlir' && ok ? 'data-size-mlir' : 'data-size-c');
+      }
+      var why = card.querySelector('.why-mlir');
+      if (why) why.hidden = backend !== 'mlir' || ok;
+    });
+    note.textContent = backend === 'mlir'
+      ? 'Flow > MLIR > LLVM > wasm, ' + built + ' of ' + buttons.length + ' build'
+      : 'Flow > C > wasm';
+    if (remember) {
+      try { localStorage.setItem('flow-wasm-backend', backend); } catch (_) {}
+      var url = new URL(location.href);
+      if (backend === 'mlir') url.searchParams.set('backend', 'mlir');
+      else url.searchParams.delete('backend');
+      history.replaceState(null, '', url.pathname + url.search + url.hash);
+      if (modal.classList.contains('open')) { activePage = ''; syncRoute(); }
+    }
   }
 
   document.addEventListener('click', function (ev) {
+    var seg = ev.target.closest('[data-backend]');
+    if (seg) { setBackend(seg.getAttribute('data-backend'), true); return; }
+    var chip = ev.target.closest('.chip');
+    if (chip) { setCategory(chip.getAttribute('data-cat')); return; }
+    var thumb = ev.target.closest('.thumb');
+    if (thumb) { open(thumb.closest('.card').querySelector('button[data-run]')); return; }
     var button = ev.target.closest('button[data-run]');
     if (button) { open(button); return; }
     if (ev.target.id === 'close' || ev.target === modal) close();
@@ -91,6 +165,10 @@
       search.focus();
     }
   });
+  // A thumbnail that is not published beside the gallery leaves no gap.
+  document.querySelectorAll('.thumb img').forEach(function (img) {
+    img.addEventListener('error', function () { img.closest('.thumb').remove(); });
+  });
   if (share) share.addEventListener('click', function () {
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(location.href).then(function () {
@@ -102,6 +180,7 @@
   });
   search.addEventListener('input', filter);
   window.addEventListener('hashchange', syncRoute);
+  setBackend(backend, false);
   filter();
   syncRoute();
 })();

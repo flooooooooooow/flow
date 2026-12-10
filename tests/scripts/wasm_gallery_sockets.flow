@@ -77,7 +77,10 @@ function check_docs_agree() -> i32 {
     if not a_true("language/wasm.md names the relay", s_contains(lang, "ws_echo_relay")) {
         return T_FAIL
     }
-    if not a_true("demos/wasm.md still lists 162 examples", s_contains(demos, "162 Flow examples")) {
+    # The page states the number the published manifest holds.
+    let j: ptr<Json> = tj_load(t_root() + "/site/wasm/manifest.json")
+    let count: string = tj_compact(j, tj_path(j, "examples"))
+    if not a_true("demos/wasm.md lists " + count + " examples, as site/wasm/manifest.json does", s_contains(demos, count + " Flow examples")) {
         return T_FAIL
     }
     return T_PASS
