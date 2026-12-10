@@ -562,8 +562,23 @@ function rewriteMediaUrls(container, basePath) {
     container.querySelectorAll('img[src]').forEach((img) => {
         const src = img.getAttribute('src');
         if (!src || /^(https?:|data:|\/\/)/i.test(src)) return;
-        img.setAttribute('src', resolveRelative(basePath, src));
+        img.setAttribute('src', resolveMediaUrl(basePath, src));
     });
+}
+
+// An image path is relative to the page that names it, as in any Markdown
+// file: demos/overview.md writes games/tetris.gif for demos/games/tetris.gif.
+// resolveRelative reads a nested path as a wiki-root path, which suits
+// catalog links and broke every such image.
+function resolveMediaUrl(basePath, src) {
+    if (src.startsWith('/')) return src.replace(/^\//, '');
+    const parts = String(basePath || '').split('/');
+    parts.pop();
+    for (const part of src.split('/')) {
+        if (part === '..') parts.pop();
+        else if (part && part !== '.') parts.push(part);
+    }
+    return parts.join('/');
 }
 
 function looksLikeHtmlDocument(text) {

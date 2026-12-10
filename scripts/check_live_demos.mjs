@@ -519,6 +519,32 @@ async function docsBrowserCheck(wikiRoot, opts) {
                 { timeout: opts.timeout });
         });
 
+        await check('showcase preview images', async page => {
+            await page.goto(base + '/index.html#demos/overview.md', {
+                waitUntil: 'domcontentloaded', timeout: opts.timeout,
+            });
+            await page.waitForFunction(() =>
+                document.querySelectorAll('#markdownContent .demo-collection-card img').length > 0,
+            null, { timeout: opts.timeout });
+            // The cards load lazily. Ask for every image now, then wait.
+            const broken = await page.evaluate(async () => {
+                const imgs = Array.from(document.querySelectorAll('#markdownContent img'));
+                await Promise.all(imgs.map(img => {
+                    img.loading = 'eager';
+                    if (img.complete) return null;
+                    return new Promise(done => {
+                        img.addEventListener('load', done, { once: true });
+                        img.addEventListener('error', done, { once: true });
+                    });
+                }));
+                return imgs.filter(img => !img.naturalWidth).map(img => img.getAttribute('src'));
+            });
+            if (broken.length) {
+                throw new Error(broken.length + ' showcase images do not load: ' +
+                    broken.slice(0, 5).join(', '));
+            }
+        });
+
         await check('playground interpreter, examples and sharing', async page => {
             await page.goto(base + '/playground/index.html', {
                 waitUntil: 'domcontentloaded', timeout: opts.timeout,
