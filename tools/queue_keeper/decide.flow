@@ -28,8 +28,7 @@
 #    9 checks failed                             NEEDS_AGENT
 #   10 checks not finished                       WAIT
 #   11 ejected twice on this head                NEEDS_AGENT
-#   12 touches compiler/src, snapshot is stale   WAIT
-#   13 otherwise                                 ENQUEUE
+#   12 otherwise                                 ENQUEUE
 
 import "tools/flow_cli/sys.flow"
 import std.process { ProcStrs }
@@ -62,12 +61,10 @@ export const QK_MAX_FILES: i32 = 100
 const GUARDED: string = ".github/ tools/queue_keeper/ tools/agent_sandbox/ tools/hooks/ scripts/tools/prepare_release/ scripts/tools/qualify_release/ tests/scripts/queue_keeper.flow"
 
 const SNAPSHOT_C: string = "compiler/bootstrap/flowc_stage_a.c"
-const SNAPSHOT_BIN: string = "compiler/bootstrap/flowc_stage_a"
 const SNAPSHOT_STAMP: string = "compiler/bootstrap/flowc_stage_a.srchash"
 const SNAPSHOT_BRANCH: string = "integration/bootstrap-snapshot-"
 const REGEN_BRANCH: string = "fix/regen-bootstrap"
 const SNAPSHOT_AUTHORS: string = "github-actions[bot] app/github-actions github-actions"
-const COMPILER_SRC: string = "compiler/src/"
 
 # The labels the keeper adds and removes. `hold` is set by a person and is
 # only ever read.
@@ -150,16 +147,6 @@ function first_guarded(paths: ptr<ProcStrs>) -> string {
     return ""
 }
 
-function touches_prefix(paths: ptr<ProcStrs>, prefix: string) -> bool {
-    let mut i: i32 = 0
-    while i < sl_len(paths) {
-        if s_starts(sl_get(paths, i), prefix) {
-            return true
-        }
-        i = i + 1
-    }
-    return false
-}
 
 # The snapshot pull request the integration workflow opens: its branch, its
 # author, and a change set of exactly the two generated files, or those
@@ -171,13 +158,13 @@ function is_workflow_snapshot(f: ptr<ProcStrs>, paths: ptr<ProcStrs>) -> bool {
     if not sl_has(s_words(SNAPSHOT_AUTHORS), sl_get(f, QK_AUTHOR)) {
         return false
     }
-    if not sl_has(paths, SNAPSHOT_C) or not sl_has(paths, SNAPSHOT_BIN) {
+    if not sl_has(paths, SNAPSHOT_C) {
         return false
     }
-    if s_eq(sl_get(f, QK_TOTAL), "3") and sl_len(paths) == 3 {
+    if s_eq(sl_get(f, QK_TOTAL), "2") and sl_len(paths) == 2 {
         return sl_has(paths, SNAPSHOT_STAMP)
     }
-    return s_eq(sl_get(f, QK_TOTAL), "2") and sl_len(paths) == 2
+    return s_eq(sl_get(f, QK_TOTAL), "1") and sl_len(paths) == 1
 }
 
 function verdict(action: string, reason: string) -> Decision {
@@ -235,9 +222,6 @@ function rule(f: ptr<ProcStrs>, snapshot_stale: bool) -> Decision {
     }
     if s_atoi(sl_get(f, QK_EJECTIONS), 0) >= 2 {
         return verdict("NEEDS_AGENT", "ejected twice on this head")
-    }
-    if snapshot_stale and touches_prefix(paths, COMPILER_SRC) {
-        return verdict("WAIT", "main's Stage-A snapshot is stale")
     }
     return verdict("ENQUEUE", "checks passed")
 }

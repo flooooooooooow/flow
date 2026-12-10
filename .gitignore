@@ -157,3 +157,5 @@ btree_test.db
 !tests/mlir_commands/expected/*.mlir
 !tests/mlir_commands/expected/*.out
 !tests/cli/goldens/**/*.out
+# Built on demand from flowc_stage_a.c. It was tracked until December 2026.
+/compiler/bootstrap/flowc_stage_a

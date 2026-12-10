@@ -36,11 +36,15 @@ neither.
 ## The Stage-A snapshot
 
 - A compiler-source pull request does not commit
-  `compiler/bootstrap/flowc_stage_a.c` or the executable beside it.
+  `compiler/bootstrap/flowc_stage_a.c` or its stamp
+  `compiler/bootstrap/flowc_stage_a.srchash`. CI fails a pull request that
+  changes either.
 - After a compiler-source merge, a workflow opens the snapshot pull request
-  and queues it. Do not open one by hand unless that workflow has failed, and
-  then say so in the pull request body. See
-  [bootstrap regeneration](bootstrap-regeneration.md).
+  and queues it. The snapshot on `main` may lag by a few merges, and no
+  pull request waits for it.
+- Do not open a snapshot by hand unless that workflow has failed. Then say so
+  in the pull request body and ask the owner for the `changes-snapshot`
+  label. See [bootstrap regeneration](bootstrap-regeneration.md).
 
 ## When you need a decision
 
