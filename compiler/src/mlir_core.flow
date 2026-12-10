@@ -237,6 +237,7 @@ export struct Mlg {
     gpuf: ptr<i32>,
     ngpuf: i32,
     gpu_ssa: i32,
+    gpu_idepth: i32,
     # Workgroup memory and size in the kernel being emitted (#1885): its
     # @shared lets, their array types, and per local whether its value is
     # the same on every thread of the workgroup. gpu_diverge counts the

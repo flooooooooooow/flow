@@ -53,6 +53,43 @@ kernel's workgroup size to `local.txt` (`NAME X Y Z`) beside `launch.txt`,
 and the Metal and MLX runners launch threadgroups of that size. Vulkan
 takes it from the SPIR-V.
 
+### Calls to another `@gpu` function
+
+A kernel may call a function that also carries `@gpu`, and the emitter
+inlines it. So a register-blocked kernel keeps one copy of its epilogue
+instead of repeating the store code per tile:
+
+```flow
+@gpu
+function store_at(dst: ptr<f32>, i: i32, v: f32) {
+    if v > 100.0 {
+        dst[i] = 100.0
+    } else {
+        dst[i] = v
+    }
+}
+
+@gpu
+@workgroup_size(64, 1)
+function k(x: ptr<f32>, y: ptr<f32>, n: i32) {
+    let t: i32 = gpu_thread_id()
+    if t < n {
+        store_at(y, t, x[t])
+    }
+}
+```
+
+The arguments are evaluated once, in the caller's scope, and bound to the
+callee's parameters; the callee's statements then run in place. Nothing
+becomes a device function, so the callee has no ABI of its own and takes
+the caller's memrefs as they are. The callee's value is the expression its
+`return` names, which must stand at the callee's top level: the emitter
+drops a kernel's `return`, so a return under a branch or loop, and a return
+before the last statement, are refused by name. Recursion is refused too,
+by depth, since inlining does not terminate on it. A call is never assumed
+uniform: the callee may read a thread id through its parameters, so a
+`gpu_barrier()` under a condition built from an inlined call is refused.
+
 ## Workgroups and workgroup memory
 
 Issue #1885 adds two attributes.
@@ -512,7 +549,9 @@ a Tesla T4 the kernel's output had the CPU build's sha256. It is not in
   refused by name. `and` and `or` short-circuit as on the host: the
   right side is evaluated inside an `scf.if` only when it decides the
   result, so `i < n and x[i] > 0.0` never loads `x[n]`. It has no casts
-  and no math functions such as `sqrt`. A local assigned
+  and no math functions such as `sqrt`. It inlines a call to another
+  `@gpu` function (see "Calls to another `@gpu` function"), which is not a
+  cast but does reach the callee's statements. A local assigned
   inside an `if` is not merged after it. The test kernels stay inside this
   subset: the Lennard-Jones kernel needs no `sqrt`, and splits its pair
   loop at `i` to skip the self pair without a branch.
