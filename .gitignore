@@ -122,6 +122,8 @@ dist/
 # ...except the published gallery, which is the deployed artifact itself.
 # Rebuild with: ./flow tool wasm_build gallery
 !site/wasm/**/*.wasm
+# ...and flowc itself for the docs panes. Rebuild with: ./flow tool flowc_wasm
+!site/flowc/*.wasm
 
 # JUCE plugins — local build outputs and compiled test binaries
 plugins/*/build/
