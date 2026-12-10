@@ -260,7 +260,7 @@ documentation hierarchy first.
 
 ## Built with Flow
 
-Whole programs written in Flow, outside this repository.
+Programs, libraries and tools written in Flow, outside this repository.
 
 <div class="demo-collection-grid">
 <article class="demo-collection-card">
@@ -273,6 +273,222 @@ Whole programs written in Flow, outside this repository.
     <p>Plants grown from L-systems, the insects that pollinate them, and the creatures that eat their fruit, whose bodies are grown from L-systems too. Each lives, breeds and dies, and passes its genes on with small changes.</p>
     <div class="demo-collection-meta"><span>first person</span><span>gfx · native + WASM</span></div>
     <a class="demo-collection-open" href="https://godofecht.github.io/lsystem-ecosystem/">Play in the browser →</a>
+  </div>
+</article>
+<article class="demo-collection-card">
+  <a class="demo-collection-media" href="https://godofecht.github.io/doom-flow/" aria-label="Open Doom in Flow">
+    <img src="projects/doom-flow.jpg" alt="The DOOM.FLOW title screen with a Boot Doom button" loading="lazy">
+  </a>
+  <div class="demo-collection-body">
+    <div class="demo-collection-kicker">Games</div>
+    <h3><a href="https://godofecht.github.io/doom-flow/">Doom in Flow</a></h3>
+    <p>The Doom engine ported to the Flow programming language. Compiled from Flow source through MLIR to WebAssembly.</p>
+    <div class="demo-collection-meta"><span>playable</span><span>MLIR → WASM</span></div>
+    <a class="demo-collection-open" href="https://godofecht.github.io/doom-flow/">Play in the browser →</a>
+  </div>
+</article>
+<article class="demo-collection-card">
+  <a class="demo-collection-media" href="https://godofecht.github.io/flowrat/" aria-label="Open flowrat">
+    <img src="projects/flowrat.jpg" alt="The flowrat navigation lab with its 2D simulator tab" loading="lazy">
+  </a>
+  <div class="demo-collection-body">
+    <div class="demo-collection-kicker">Systems through time</div>
+    <h3><a href="https://godofecht.github.io/flowrat/">flowrat</a></h3>
+    <p>A real-time simulator of rat navigation and hippocampal dynamics, written in Flow. The arena is editable while it runs.</p>
+    <div class="demo-collection-meta"><span>live simulator</span><span>Flow → C → WASM</span></div>
+    <a class="demo-collection-open" href="https://godofecht.github.io/flowrat/">Open in the browser →</a>
+  </div>
+</article>
+<article class="demo-collection-card">
+  <a class="demo-collection-media" href="https://godofecht.github.io/flow-gun/" aria-label="Open Flow Garden">
+    <img src="projects/flow-gun.jpg" alt="A top-down garden map with a pond, beside climate and species controls" loading="lazy">
+  </a>
+  <div class="demo-collection-body">
+    <div class="demo-collection-kicker">Systems through time</div>
+    <h3><a href="https://godofecht.github.io/flow-gun/">Flow Garden</a></h3>
+    <p>A tiny living world grown by Flow. Soil, moisture, light, resources and neighbouring plants determine what grows.</p>
+    <div class="demo-collection-meta"><span>2D and 3D</span><span>Flow → WASM</span></div>
+    <a class="demo-collection-open" href="https://godofecht.github.io/flow-gun/">Play in the browser →</a>
+  </div>
+</article>
+<article class="demo-collection-card">
+  <a class="demo-collection-media" href="https://godofecht.github.io/lsystem-garden/" aria-label="Open L-System Garden">
+    <img src="projects/lsystem-garden.jpg" alt="The L-System Garden entry screen" loading="lazy">
+  </a>
+  <div class="demo-collection-body">
+    <div class="demo-collection-kicker">Systems through time</div>
+    <h3><a href="https://godofecht.github.io/lsystem-garden/">L-System Garden</a></h3>
+    <p>Plants grown from L-systems that live, seed and evolve on a map or a small planet. Written in Flow, running in WebAssembly.</p>
+    <div class="demo-collection-meta"><span>map or planet</span><span>Flow → WASM</span></div>
+    <a class="demo-collection-open" href="https://godofecht.github.io/lsystem-garden/">Play in the browser →</a>
+  </div>
+</article>
+<article class="demo-collection-card">
+  <a class="demo-collection-media" href="https://godofecht.github.io/genomic-world/" aria-label="Open Genomic World">
+    <img src="projects/genomic-world.jpg" alt="Organisms built from coloured cells on a dark field" loading="lazy">
+  </a>
+  <div class="demo-collection-body">
+    <div class="demo-collection-kicker">Systems through time</div>
+    <h3><a href="https://godofecht.github.io/genomic-world/">Genomic World</a></h3>
+    <p>Life World and the Genomic World: organisms that grow from their genomes and evolve, written in Flow.</p>
+    <div class="demo-collection-meta"><span>models</span><span>Flow → WASM</span></div>
+    <a class="demo-collection-open" href="https://godofecht.github.io/genomic-world/">Open in the browser →</a>
+  </div>
+</article>
+<article class="demo-collection-card">
+  <a class="demo-collection-media" href="https://godofecht.github.io/embryo-maker-flow/" aria-label="Open EmbryoMaker Flow">
+    <img src="projects/embryo-maker-flow.jpg" alt="The EmbryoMaker Flow page with a hexagonal cell sheet in the Studio" loading="lazy">
+  </a>
+  <div class="demo-collection-body">
+    <div class="demo-collection-kicker">Systems through time</div>
+    <h3><a href="https://godofecht.github.io/embryo-maker-flow/">EmbryoMaker Flow</a></h3>
+    <p>EmbryoMaker Flow simulation and browser Studio.</p>
+    <div class="demo-collection-meta"><span>simulation + Studio</span><span>native + browser</span></div>
+    <a class="demo-collection-open" href="https://godofecht.github.io/embryo-maker-flow/">Open in the browser →</a>
+  </div>
+</article>
+<article class="demo-collection-card">
+  <a class="demo-collection-media" href="https://flooooooooooow.github.io/herbie/" aria-label="Open Herbie">
+    <img src="projects/herbie.jpg" alt="A vehicle engineering workbench with a 3D car and suspension readouts" loading="lazy">
+  </a>
+  <div class="demo-collection-body">
+    <div class="demo-collection-kicker">Engineering</div>
+    <h3><a href="https://flooooooooooow.github.io/herbie/">Herbie</a></h3>
+    <p>Herbie is a Flow-native automotive engineering library.</p>
+    <div class="demo-collection-meta"><span>workbench</span><span>browser solver</span></div>
+    <a class="demo-collection-open" href="https://flooooooooooow.github.io/herbie/">Open in the browser →</a>
+  </div>
+</article>
+<article class="demo-collection-card">
+  <a class="demo-collection-media" href="https://godofecht.github.io/FlowStudio/" aria-label="Open FlowStudio">
+    <img src="projects/flowstudio.jpg" alt="An IDE with a file explorer, an editor and a console" loading="lazy">
+  </a>
+  <div class="demo-collection-body">
+    <div class="demo-collection-kicker">Tools</div>
+    <h3><a href="https://godofecht.github.io/FlowStudio/">FlowStudio</a></h3>
+    <p>A Flow-first scientific IDE. Flow is the application and session language; R and Python are supported as external language runtimes.</p>
+    <div class="demo-collection-meta"><span>developer preview</span><span>browser + native</span></div>
+    <a class="demo-collection-open" href="https://godofecht.github.io/FlowStudio/">Open in the browser →</a>
+  </div>
+</article>
+<article class="demo-collection-card">
+  <a class="demo-collection-media" href="https://godofecht.github.io/flow-scikit" aria-label="Open flow-scikit">
+    <img src="projects/flow-scikit.jpg" alt="The flow-scikit site" loading="lazy">
+  </a>
+  <div class="demo-collection-body">
+    <div class="demo-collection-kicker">Machine learning</div>
+    <h3><a href="https://godofecht.github.io/flow-scikit">flow-scikit</a></h3>
+    <p>scikit-learn reimplemented in Flow. Compiles to a 1.4 MB native binary with no Python runtime.</p>
+    <div class="demo-collection-meta"><span>library</span><span>native</span></div>
+    <a class="demo-collection-open" href="https://godofecht.github.io/flow-scikit">Open the site →</a>
+  </div>
+</article>
+<article class="demo-collection-card">
+  <a class="demo-collection-media" href="https://godofecht.github.io/hlb-cifar-flow/" aria-label="Open HLB CIFAR-10">
+    <img src="projects/hlb-cifar-flow.jpg" alt="A training page with experiment setup and telemetry panels" loading="lazy">
+  </a>
+  <div class="demo-collection-body">
+    <div class="demo-collection-kicker">Machine learning</div>
+    <h3><a href="https://godofecht.github.io/hlb-cifar-flow/">HLB CIFAR-10</a></h3>
+    <p>Native Flow reimplementation of a CIFAR-10 convolutional classifier and training pipeline.</p>
+    <div class="demo-collection-meta"><span>trains in the tab</span><span>Flow → C → WASM</span></div>
+    <a class="demo-collection-open" href="https://godofecht.github.io/hlb-cifar-flow/">Open in the browser →</a>
+  </div>
+</article>
+<article class="demo-collection-card">
+  <a class="demo-collection-media" href="https://godofecht.github.io/SFA-flow/" aria-label="Open SFA in Flow">
+    <img src="projects/sfa-flow.jpg" alt="The SFA / Flow page with a waveform" loading="lazy">
+  </a>
+  <div class="demo-collection-body">
+    <div class="demo-collection-kicker">Machine learning</div>
+    <h3><a href="https://godofecht.github.io/SFA-flow/">SFA in Flow</a></h3>
+    <p>Native Flow rewrite of the original Stone and Bray Slow Feature Analysis implementation.</p>
+    <div class="demo-collection-meta"><span>research notebook</span><span>native + browser</span></div>
+    <a class="demo-collection-open" href="https://godofecht.github.io/SFA-flow/">Open in the browser →</a>
+  </div>
+</article>
+<article class="demo-collection-card">
+  <a class="demo-collection-media" href="https://godofecht.github.io/flow-euler/" aria-label="Open Flow x Project Euler">
+    <img src="projects/flow-euler.jpg" alt="A table of Project Euler problems, each marked PASS" loading="lazy">
+  </a>
+  <div class="demo-collection-body">
+    <div class="demo-collection-kicker">Numerics</div>
+    <h3><a href="https://godofecht.github.io/flow-euler/">Flow x Project Euler</a></h3>
+    <p>Project Euler solutions in Flow, used as a compiler test suite.</p>
+    <div class="demo-collection-meta"><span>1002 passed</span><span>C + MLIR</span></div>
+    <a class="demo-collection-open" href="https://godofecht.github.io/flow-euler/">Open the results →</a>
+  </div>
+</article>
+<article class="demo-collection-card">
+  <div class="demo-collection-body">
+    <div class="demo-collection-kicker">Machine learning</div>
+    <h3><a href="https://github.com/godofecht/doom-flow-rl">doom-flow-rl</a></h3>
+    <p>A Flow reinforcement-learning agent for a Doom-like arena. Companion to doom-flow.</p>
+    <div class="demo-collection-meta"><span>repository</span><span>native</span></div>
+    <a class="demo-collection-open" href="https://github.com/godofecht/doom-flow-rl">View the source →</a>
+  </div>
+</article>
+<article class="demo-collection-card">
+  <div class="demo-collection-body">
+    <div class="demo-collection-kicker">Tools</div>
+    <h3><a href="https://github.com/godofecht/flow-chimera">flow-chimera</a></h3>
+    <p>A Flow 2.x native port of the orchestration and metacognitive components of Project Chimera.</p>
+    <div class="demo-collection-meta"><span>repository</span><span>native</span></div>
+    <a class="demo-collection-open" href="https://github.com/godofecht/flow-chimera">View the source →</a>
+  </div>
+</article>
+<article class="demo-collection-card">
+  <div class="demo-collection-body">
+    <div class="demo-collection-kicker">Tools</div>
+    <h3><a href="https://github.com/godofecht/twinwrap">twinwrap</a></h3>
+    <p>Wrap a Rust or Flow library for PyPI and npm from one function list.</p>
+    <div class="demo-collection-meta"><span>repository</span><span>PyPI + npm</span></div>
+    <a class="demo-collection-open" href="https://github.com/godofecht/twinwrap">View the source →</a>
+  </div>
+</article>
+<article class="demo-collection-card">
+  <div class="demo-collection-body">
+    <div class="demo-collection-kicker">Language</div>
+    <h3><a href="https://github.com/flooooooooooow/flow-idiomatics">Flow Idiomatics</a></h3>
+    <p>What Flow looks like when the problem is hard enough that the language starts paying rent.</p>
+    <div class="demo-collection-meta"><span>repository</span><span>for humans and agents</span></div>
+    <a class="demo-collection-open" href="https://github.com/flooooooooooow/flow-idiomatics">View the source →</a>
+  </div>
+</article>
+<article class="demo-collection-card">
+  <div class="demo-collection-body">
+    <div class="demo-collection-kicker">Systems</div>
+    <h3><a href="https://github.com/flooooooooooow/flow-kernel">flow-kernel</a></h3>
+    <p>Flow systems integration on a tiny Linux base. Tiny Core CorePure64 gives Flow the kernel, drivers, cgroups and eBPF.</p>
+    <div class="demo-collection-meta"><span>repository</span><span>Linux + eBPF</span></div>
+    <a class="demo-collection-open" href="https://github.com/flooooooooooow/flow-kernel">View the source →</a>
+  </div>
+</article>
+<article class="demo-collection-card">
+  <div class="demo-collection-body">
+    <div class="demo-collection-kicker">Tools</div>
+    <h3><a href="https://github.com/flooooooooooow/flow-skills">flow-skills</a></h3>
+    <p>Skills, references and command-line tools for working on the Flow language with an AI coding assistant.</p>
+    <div class="demo-collection-meta"><span>repository</span><span>CLI</span></div>
+    <a class="demo-collection-open" href="https://github.com/flooooooooooow/flow-skills">View the source →</a>
+  </div>
+</article>
+<article class="demo-collection-card">
+  <div class="demo-collection-body">
+    <div class="demo-collection-kicker">Editor support</div>
+    <h3><a href="https://github.com/flooooooooooow/tree-sitter-flow">tree-sitter-flow</a></h3>
+    <p>Tree-sitter grammar for the Flow programming language.</p>
+    <div class="demo-collection-meta"><span>repository</span><span>grammar</span></div>
+    <a class="demo-collection-open" href="https://github.com/flooooooooooow/tree-sitter-flow">View the source →</a>
+  </div>
+</article>
+<article class="demo-collection-card">
+  <div class="demo-collection-body">
+    <div class="demo-collection-kicker">Editor support</div>
+    <h3><a href="https://github.com/flooooooooooow/flow-tmLanguage">flow-tmLanguage</a></h3>
+    <p>TextMate grammar for the Flow programming language (source.flow).</p>
+    <div class="demo-collection-meta"><span>repository</span><span>grammar</span></div>
+    <a class="demo-collection-open" href="https://github.com/flooooooooooow/flow-tmLanguage">View the source →</a>
   </div>
 </article>
 </div>

@@ -276,6 +276,46 @@ function check_wiki_shell_loads_gallery_presentation_assets() -> i32 {
     return T_PASS
 }
 
+# Every project in external_projects has a card. A project with no preview
+# (a library or a tool with only a repository) renders without an image.
+function check_showcase_lists_every_external_project() -> i32 {
+    let text: string = read_text(t_root() + "/docs/demos/overview.md")
+    let j: ptr<Json> = tj_load(catalog_path())
+    let list: i32 = tj_path(j, "external_projects")
+    let n: i32 = tj_len(j, list)
+    if not a_true("more than ten external projects (" + s_itoa(n) + ")", n > 10) {
+        return T_FAIL
+    }
+    let mut bare: i32 = 0
+    let mut item: i32 = tj_first(j, list)
+    while item >= 0 {
+        let id: string = json_str(j, tj_get(j, item, "id"))
+        let head: string = "<h3><a href=\"" + json_str(j, tj_get(j, item, "page")) + "\">"
+        let at: i32 = s_find(text, head, 0)
+        if not a_true("card for " + id, at >= 0) {
+            return T_FAIL
+        }
+        if tj_get(j, item, "preview") < 0 {
+            bare = bare + 1
+            # The card opens at the last <article before its heading.
+            let mut start: i32 = 0
+            let mut next: i32 = s_find(text, "<article", 0)
+            while next >= 0 and next < at {
+                start = next
+                next = s_find(text, "<article", next + 1)
+            }
+            if not a_not_contains(s_slice(text, start, at), "<img") {
+                return T_FAIL
+            }
+        }
+        item = tj_next(j, item)
+    }
+    if not a_true("some projects have no preview (" + s_itoa(bare) + ")", bare > 0) {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
 function main() -> i32 {
     t_begin("demo_gallery_docs")
     t_start()
@@ -288,6 +328,8 @@ function main() -> i32 {
     t_end("demo_navigation_is_synced_with_catalog", check_demo_navigation_is_synced_with_catalog())
     t_start()
     t_end("wiki_shell_loads_gallery_presentation_assets", check_wiki_shell_loads_gallery_presentation_assets())
+    t_start()
+    t_end("showcase_lists_every_external_project", check_showcase_lists_every_external_project())
     t_done()
     return 0
 }
