@@ -332,6 +332,30 @@ export function mlg_span(m: ptr<Mlg>, start: i32, end: i32) {
     }
 }
 
+# The source span of a node's name, and whether two spans of m[0].src hold
+# the same bytes.
+export function mlg_ns(m: ptr<Mlg>, id: i32) -> i32 {
+    return m[0].arena.nodes[id].name_start
+}
+
+export function mlg_ne(m: ptr<Mlg>, id: i32) -> i32 {
+    return m[0].arena.nodes[id].name_end
+}
+
+export function mlg_span_eq(m: ptr<Mlg>, a0: i32, a1: i32, b0: i32, b1: i32) -> i32 {
+    if a1 - a0 != b1 - b0 {
+        return 0
+    }
+    let mut i: i32 = 0
+    while i < a1 - a0 {
+        if m[0].src[a0 + i] != m[0].src[b0 + i] {
+            return 0
+        }
+        i = i + 1
+    }
+    return 1
+}
+
 export function mlg_i(m: ptr<Mlg>, val: i32) {
     mlg_i64(m, val as i64)
 }
