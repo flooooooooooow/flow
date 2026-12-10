@@ -366,10 +366,6 @@
           "path": "tutorials/dynamics.md"
         },
         {
-          "label": "Your first window",
-          "path": "tutorials/first-window.md"
-        },
-        {
           "label": "Graphics",
           "path": "tutorials/gfx-basics.md"
         },
@@ -883,6 +879,10 @@
         {
           "label": "Resident Metal GPU host",
           "path": "gpu-host.md"
+        },
+        {
+          "label": "GPU report",
+          "path": "gpu/gpu-report.md"
         }
       ]
     },

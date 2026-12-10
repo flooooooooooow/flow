@@ -1,0 +1,631 @@
+# @module tools.flow_cli.gpu_report_out
+# @means  What `flow gpu-report` writes: report.json (schema
+#         flow.gpu-report/1), trace.json in the Chrome trace event format
+#         that Perfetto and chrome://tracing open, and report.html, one
+#         self-contained page with the plots.
+#
+# report.json, flow.gpu-report/1:
+#   schema, program, chip {name label source units clock_ghz ...},
+#   sample (0 for every workgroup), parity {ulp, ok, buffers[]},
+#   notes[], measured_device ("" without --measure), dispatches[]:
+#     index kernel grid[3] workgroup[3] shared_bytes groups groups_run
+#     counts {warp {CLASS: n}, lanes {CLASS: n}, flop32 flop64
+#             load_global_bytes load_global_sectors store_global_bytes
+#             store_global_sectors load_shared_bytes load_shared_wavefronts
+#             store_shared_bytes store_shared_wavefronts read_bytes
+#             written_bytes}
+#     derived {simt_efficiency load_efficiency store_efficiency
+#              shared_wavefronts_per_access arithmetic_intensity}
+#     model {resident_groups occupancy occupancy_limit busiest_unit_groups
+#            compute_s memory_s shared_s latency_s launch_s predicted_s bound
+#            dram_bytes class_s {CLASS: s}}
+#     measured {first_s min_s} when --measure ran
+# Counts are for the workgroups the soft run ran; the model scales them
+# by groups / groups_run.
+
+import "tools/flow_cli/sys.flow"
+import "tools/flow_cli/gpu_sim.flow"
+import "tools/flow_cli/gpu_model.flow"
+import std.process { ProcStrs }
+
+extern {
+    function calloc(n: i64, size: i64) -> ptr<void>
+    function log10(x: f64) -> f64
+    function pow(x: f64, y: f64) -> f64
+    function floor(x: f64) -> f64
+    function ceil(x: f64) -> f64
+}
+
+export struct GrRep {
+    program: string,
+    chip: ptr<GmChip>,
+    sample: i32,
+    ulp: i32,
+    parity_ok: bool,
+    parity: ptr<ProcStrs>,
+    notes: ptr<ProcStrs>,
+    run: ptr<GsRun>,
+    pred: ptr<ptr<GmPred>>,
+    shared: ptr<i64>,
+    measured: bool,
+    device: string,
+    m_first: ptr<f64>,
+    m_min: ptr<f64>
+}
+
+function gr_q(s: string) -> string {
+    let n: i32 = s_len(s)
+    let mut out: string = "\""
+    let mut a: i32 = 0
+    let mut i: i32 = 0
+    while i < n {
+        let c: i32 = s_byte(s, i)
+        if c == 34 or c == 92 or c < 32 {
+            out = out + s_slice(s, a, i)
+            if c == 34 { out = out + "\\\"" }
+            elif c == 92 { out = out + "\\\\" }
+            elif c == 10 { out = out + "\\n" }
+            else { out = out + " " }
+            a = i + 1
+        }
+        i = i + 1
+    }
+    return out + s_slice(s, a, n) + "\""
+}
+
+function gr_h(s: string) -> string {
+    let n: i32 = s_len(s)
+    let mut out: string = ""
+    let mut a: i32 = 0
+    let mut i: i32 = 0
+    while i < n {
+        let c: i32 = s_byte(s, i)
+        if c == 60 or c == 62 or c == 38 or c == 34 {
+            out = out + s_slice(s, a, i)
+            if c == 60 { out = out + "&lt;" }
+            elif c == 62 { out = out + "&gt;" }
+            elif c == 38 { out = out + "&amp;" }
+            else { out = out + "&quot;" }
+            a = i + 1
+        }
+        i = i + 1
+    }
+    return out + s_slice(s, a, n)
+}
+
+function gr_i(v: i64) -> string {
+    return gm_fmt_n(v as f64, 0)
+}
+
+function gr_kern(r: ptr<GrRep>, d: i32) -> ptr<GsKern> {
+    let run: ptr<GsRun> = r[0].run
+    return run[0].kern[run[0].disp_kern[d]]
+}
+
+function gr_ctr(r: ptr<GrRep>, d: i32) -> ptr<i64> {
+    let run: ptr<GsRun> = r[0].run
+    return run[0].disp_ctr + (d * GX_N)
+}
+
+# Active lanes over 32 times the warp instructions, over every class.
+export function gr_simt(c: ptr<i64>) -> f64 {
+    let mut w: f64 = 0.0
+    let mut l: f64 = 0.0
+    let mut k: i32 = 0
+    while k < GS_NCLASS {
+        w = w + c[k] as f64
+        l = l + c[GS_NCLASS + k] as f64
+        k = k + 1
+    }
+    if w == 0.0 { return 1.0 }
+    return l / (w * 32.0)
+}
+
+function gr_ratio(a: i64, b: i64) -> f64 {
+    if b == 0 { return 0.0 }
+    return (a as f64) / (b as f64)
+}
+
+function gr_intensity(p: ptr<GmPred>) -> f64 {
+    if p[0].dram_bytes <= 0.0 { return 0.0 }
+    return p[0].flops / p[0].dram_bytes
+}
+
+# ---------------------------------------------------------------------------
+# report.json
+# ---------------------------------------------------------------------------
+
+export function gr_json(r: ptr<GrRep>) -> string {
+    let c: ptr<GmChip> = r[0].chip
+    let run: ptr<GsRun> = r[0].run
+    let mut s: string = "{\n  \"schema\": \"flow.gpu-report/1\",\n"
+    s = s + "  \"program\": " + gr_q(r[0].program) + ",\n"
+    s = s + "  \"chip\": {\"name\": " + gr_q(c[0].name) + ", \"label\": " + gr_q(c[0].label) + ", \"source\": " + gr_q(c[0].source)
+    s = s + ", \"units\": " + gm_fmt(c[0].units) + ", \"clock_ghz\": " + gm_fmt(c[0].clock_ghz) + ", \"fp32\": " + gm_fmt(c[0].fp32)
+    s = s + ", \"fp64\": " + gm_fmt(c[0].fp64) + ", \"int\": " + gm_fmt(c[0].integer) + ", \"sfu\": " + gm_fmt(c[0].sfu) + ", \"ldst\": " + gm_fmt(c[0].ldst)
+    s = s + ", \"issue\": " + gm_fmt(c[0].issue) + ", \"dram_gbs\": " + gm_fmt(c[0].dram_gbs) + ", \"l2_mb\": " + gm_fmt(c[0].l2_mb)
+    s = s + ", \"shared_kb\": " + gm_fmt(c[0].shared_kb) + ", \"threads\": " + gm_fmt(c[0].threads) + ", \"groups\": " + gm_fmt(c[0].groups)
+    s = s + ", \"launch_us\": " + gm_fmt(c[0].launch_us) + "},\n"
+    s = s + "  \"sample\": " + s_itoa(r[0].sample) + ",\n"
+    let mut ok: string = "false"
+    if r[0].parity_ok { ok = "true" }
+    s = s + "  \"parity\": {\"ulp\": " + s_itoa(r[0].ulp) + ", \"ok\": " + ok + ", \"buffers\": ["
+    let mut i: i32 = 0
+    while i < sl_len(r[0].parity) {
+        if i > 0 { s = s + ", " }
+        s = s + gr_q(sl_get(r[0].parity, i))
+        i = i + 1
+    }
+    s = s + "]},\n  \"notes\": ["
+    i = 0
+    while i < sl_len(r[0].notes) {
+        if i > 0 { s = s + ", " }
+        s = s + gr_q(sl_get(r[0].notes, i))
+        i = i + 1
+    }
+    s = s + "],\n  \"measured_device\": " + gr_q(r[0].device) + ",\n  \"dispatches\": ["
+    let mut d: i32 = 0
+    while d < run[0].ndisp {
+        let k: ptr<GsKern> = gr_kern(r, d)
+        let x: ptr<i64> = gr_ctr(r, d)
+        let p: ptr<GmPred> = r[0].pred[d]
+        if d > 0 { s = s + "," }
+        s = s + "\n    {\"index\": " + s_itoa(d) + ", \"kernel\": " + gr_q(k[0].name)
+        s = s + ", \"grid\": [" + s_itoa(run[0].disp_gx[d]) + ", " + s_itoa(run[0].disp_gy[d]) + ", " + s_itoa(run[0].disp_gz[d]) + "]"
+        s = s + ", \"workgroup\": [" + s_itoa(k[0].wx) + ", " + s_itoa(k[0].wy) + ", " + s_itoa(k[0].wz) + "]"
+        s = s + ", \"shared_bytes\": " + gr_i(r[0].shared[d]) + ", \"groups\": " + gr_i(x[GX_GROUPS]) + ", \"groups_run\": " + gr_i(x[GX_GROUPS_RUN])
+        s = s + ",\n     \"counts\": {\"warp\": {"
+        let mut cl: i32 = 0
+        while cl < GS_NCLASS {
+            if cl > 0 { s = s + ", " }
+            s = s + gr_q(gs_class_name(cl)) + ": " + gr_i(x[cl])
+            cl = cl + 1
+        }
+        s = s + "}, \"lanes\": {"
+        cl = 0
+        while cl < GS_NCLASS {
+            if cl > 0 { s = s + ", " }
+            s = s + gr_q(gs_class_name(cl)) + ": " + gr_i(x[GS_NCLASS + cl])
+            cl = cl + 1
+        }
+        s = s + "}, \"flop32\": " + gr_i(x[GX_FLOP32]) + ", \"flop64\": " + gr_i(x[GX_FLOP64])
+        s = s + ", \"load_global_bytes\": " + gr_i(x[GX_LDG_BYTES]) + ", \"load_global_sectors\": " + gr_i(x[GX_LDG_SECT])
+        s = s + ", \"store_global_bytes\": " + gr_i(x[GX_STG_BYTES]) + ", \"store_global_sectors\": " + gr_i(x[GX_STG_SECT])
+        s = s + ", \"load_shared_bytes\": " + gr_i(x[GX_LDS_BYTES]) + ", \"load_shared_wavefronts\": " + gr_i(x[GX_LDS_WAVES])
+        s = s + ", \"store_shared_bytes\": " + gr_i(x[GX_STS_BYTES]) + ", \"store_shared_wavefronts\": " + gr_i(x[GX_STS_WAVES])
+        s = s + ", \"read_bytes\": " + gr_i(x[GX_UNIQ_RD]) + ", \"written_bytes\": " + gr_i(x[GX_UNIQ_WR]) + "}"
+        s = s + ",\n     \"derived\": {\"simt_efficiency\": " + gm_fmt(gr_simt(x))
+        s = s + ", \"load_efficiency\": " + gm_fmt(gr_ratio(x[GX_LDG_BYTES], x[GX_LDG_SECT] * 32))
+        s = s + ", \"store_efficiency\": " + gm_fmt(gr_ratio(x[GX_STG_BYTES], x[GX_STG_SECT] * 32))
+        s = s + ", \"shared_wavefronts_per_access\": " + gm_fmt(gr_ratio(x[GX_LDS_WAVES] + x[GX_STS_WAVES], x[GS_LDS] + x[GS_STS]))
+        s = s + ", \"arithmetic_intensity\": " + gm_fmt(gr_intensity(p)) + "}"
+        s = s + ",\n     \"model\": {\"resident_groups\": " + gm_fmt(p[0].resident) + ", \"occupancy\": " + gm_fmt(p[0].occupancy)
+        s = s + ", \"occupancy_limit\": " + gr_q(p[0].limiter) + ", \"busiest_unit_groups\": " + gm_fmt(p[0].busiest)
+        s = s + ", \"compute_s\": " + gm_fmt(p[0].compute_s) + ", \"memory_s\": " + gm_fmt(p[0].memory_s) + ", \"shared_s\": " + gm_fmt(p[0].shared_s)
+        s = s + ", \"latency_s\": " + gm_fmt(p[0].latency_s) + ", \"launch_s\": " + gm_fmt(p[0].launch_s) + ", \"predicted_s\": " + gm_fmt(p[0].total_s) + ", \"bound\": " + gr_q(p[0].bound)
+        s = s + ", \"dram_bytes\": " + gm_fmt(p[0].dram_bytes) + ", \"class_s\": {"
+        cl = 0
+        while cl < GS_NCLASS {
+            if cl > 0 { s = s + ", " }
+            s = s + gr_q(gs_class_name(cl)) + ": " + gm_fmt(p[0].class_s[cl])
+            cl = cl + 1
+        }
+        s = s + "}}"
+        if r[0].measured {
+            s = s + ",\n     \"measured\": {\"first_s\": " + gm_fmt(r[0].m_first[d]) + ", \"min_s\": " + gm_fmt(r[0].m_min[d]) + "}"
+        }
+        s = s + "}"
+        d = d + 1
+    }
+    s = s + "\n  ]\n}\n"
+    return s
+}
+
+# ---------------------------------------------------------------------------
+# trace.json: dispatches back to back, one track predicted, one measured.
+# ---------------------------------------------------------------------------
+
+function gr_event(name: string, pid: i32, ts: f64, dur: f64, args: string) -> string {
+    return "{\"name\": " + gr_q(name) + ", \"ph\": \"X\", \"pid\": " + s_itoa(pid) + ", \"tid\": 1, \"ts\": " + gm_fmt(ts) + ", \"dur\": " + gm_fmt(dur) + ", \"args\": {" + args + "}}"
+}
+
+export function gr_trace(r: ptr<GrRep>) -> string {
+    let c: ptr<GmChip> = r[0].chip
+    let run: ptr<GsRun> = r[0].run
+    let mut s: string = "{\"displayTimeUnit\": \"ns\", \"traceEvents\": [\n"
+    s = s + "{\"name\": \"process_name\", \"ph\": \"M\", \"pid\": 1, \"args\": {\"name\": " + gr_q("predicted, " + c[0].label) + "}}"
+    if r[0].measured {
+        s = s + ",\n{\"name\": \"process_name\", \"ph\": \"M\", \"pid\": 2, \"args\": {\"name\": " + gr_q("measured, " + r[0].device) + "}}"
+    }
+    let mut tp: f64 = 0.0
+    let mut tm: f64 = 0.0
+    let mut d: i32 = 0
+    while d < run[0].ndisp {
+        let k: ptr<GsKern> = gr_kern(r, d)
+        let p: ptr<GmPred> = r[0].pred[d]
+        let us: f64 = p[0].total_s * 1000000.0
+        let args: string = "\"bound\": " + gr_q(p[0].bound) + ", \"compute_us\": " + gm_fmt(p[0].compute_s * 1000000.0) + ", \"memory_us\": " + gm_fmt(p[0].memory_s * 1000000.0) + ", \"shared_us\": " + gm_fmt(p[0].shared_s * 1000000.0) + ", \"latency_us\": " + gm_fmt(p[0].latency_s * 1000000.0) + ", \"flops\": " + gm_fmt(p[0].flops) + ", \"dram_bytes\": " + gm_fmt(p[0].dram_bytes)
+        s = s + ",\n" + gr_event(k[0].name, 1, tp, us, args)
+        tp = tp + us
+        if r[0].measured {
+            let mu: f64 = r[0].m_min[d] * 1000000.0
+            s = s + ",\n" + gr_event(k[0].name, 2, tm, mu, "\"first_us\": " + gm_fmt(r[0].m_first[d] * 1000000.0))
+            tm = tm + mu
+        }
+        d = d + 1
+    }
+    return s + "\n]}\n"
+}
+
+# ---------------------------------------------------------------------------
+# report.html
+# ---------------------------------------------------------------------------
+
+# The seven groups the instruction-mix chart stacks, and the classes in each.
+function gr_group_name(g: i32) -> string {
+    if g == 0 { return "FP32" }
+    if g == 1 { return "FP64" }
+    if g == 2 { return "special functions" }
+    if g == 3 { return "integer" }
+    if g == 4 { return "global memory" }
+    if g == 5 { return "shared memory" }
+    return "barriers"
+}
+
+function gr_group_of(cls: i32) -> i32 {
+    if cls == GS_FP32 or cls == GS_FMA32 { return 0 }
+    if cls == GS_FP64 or cls == GS_FMA64 { return 1 }
+    if cls == GS_SFU { return 2 }
+    if cls == GS_INT or cls == GS_IDIV or cls == GS_CONV { return 3 }
+    if cls == GS_LDG or cls == GS_STG { return 4 }
+    if cls == GS_LDS or cls == GS_STS { return 5 }
+    return 6
+}
+
+export function gr_time(s: f64) -> string {
+    if s >= 1.0 { return gm_fmt_n(s, 3) + " s" }
+    if s >= 0.001 { return gm_fmt_n(s * 1000.0, 3) + " ms" }
+    if s >= 0.000001 { return gm_fmt_n(s * 1000000.0, 2) + " us" }
+    return gm_fmt_n(s * 1000000000.0, 0) + " ns"
+}
+
+function gr_css() -> string {
+    let mut s: string = ".viz-root{color-scheme:light;--surface-1:#ffffff;--surface-2:#f5f5f4;--text-primary:#191919;--text-secondary:#666666;--grid:#e6e6e6;--axis:#bdbdbd;"
+    s = s + "--s1:#257de0;--s2:#f47230;--s3:#00b894;--s4:#f2a600;--s5:#ee7fac;--s6:#008a17;--s7:#6a4ce2;--good:#008a17;--critical:#d42b2b}\n"
+    let dark: string = "color-scheme:dark;--surface-1:#191919;--surface-2:#232323;--text-primary:#efefef;--text-secondary:#9c9c9c;--grid:#2e2e2e;--axis:#555555;--s1:#338ced;--s2:#e76624;--s3:#00a888;--s4:#d28e05;--s5:#e24d8b;--s6:#0aac23;--s7:#9887ef;--good:#0aac23;--critical:#eb6263"
+    s = s + "@media (prefers-color-scheme: dark){:root:where(:not([data-theme=\"light\"])) .viz-root{" + dark + "}}\n"
+    s = s + ":root[data-theme=\"dark\"] .viz-root{" + dark + "}\n"
+    s = s + "body{margin:0}.viz-root{background:var(--surface-1);color:var(--text-primary);font:14px/1.5 -apple-system,BlinkMacSystemFont,\"Segoe UI\",Helvetica,Arial,sans-serif;min-height:100vh}\n"
+    s = s + "main{max-width:960px;margin:0 auto;padding:32px 24px 64px}h1{font-size:22px;font-weight:600;margin:0 0 4px}h2{font-size:16px;font-weight:600;margin:40px 0 4px}\n"
+    s = s + ".sub{color:var(--text-secondary);margin:0 0 8px}.tiles{display:flex;flex-wrap:wrap;gap:12px;margin:24px 0}.tile{background:var(--surface-2);border-radius:8px;padding:12px 16px;min-width:150px}\n"
+    s = s + ".tile .v{font-size:22px;font-weight:600;font-variant-numeric:tabular-nums}.tile .k{color:var(--text-secondary);font-size:12px}\n"
+    s = s + "svg{display:block;width:100%;height:auto;overflow:visible}svg text{fill:var(--text-secondary);font-size:11px}svg .lab{fill:var(--text-primary)}\n"
+    s = s + ".legend{display:flex;flex-wrap:wrap;gap:4px 16px;margin:8px 0;color:var(--text-secondary);font-size:12px}.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}\n"
+    s = s + "table{border-collapse:collapse;width:100%;font-size:12px;font-variant-numeric:tabular-nums}th,td{padding:6px 8px;border-bottom:1px solid var(--grid);text-align:right;white-space:nowrap}th:first-child,td:first-child{text-align:left}th{color:var(--text-secondary);font-weight:500}\n"
+    s = s + ".wrap{overflow-x:auto}.ok{color:var(--good)}.bad{color:var(--critical)}ul{padding-left:20px;color:var(--text-secondary)}code{font-size:12px}\n"
+    s = s + "rect.hit{fill:transparent}rect.hit:hover{fill:var(--text-primary);fill-opacity:.06}\n"
+    return s
+}
+
+function gr_tile(k: string, v: string) -> string {
+    return "<div class=\"tile\"><div class=\"v\">" + gr_h(v) + "</div><div class=\"k\">" + gr_h(k) + "</div></div>"
+}
+
+function gr_dlabel(r: ptr<GrRep>, d: i32) -> string {
+    let k: ptr<GsKern> = gr_kern(r, d)
+    return "#" + s_itoa(d) + " " + k[0].name
+}
+
+# A tick step of 1, 2 or 5 times a power of ten giving at most 6 ticks.
+function gr_nice_step(mx: f64) -> f64 {
+    let base: f64 = pow(10.0, floor(log10(mx / 5.0)))
+    if base * 1.0 * 5.0 >= mx { return base }
+    if base * 2.0 * 5.0 >= mx { return base * 2.0 }
+    if base * 5.0 * 5.0 >= mx { return base * 5.0 }
+    return base * 10.0
+}
+
+# Predicted time per dispatch as bars, measured as a marker on the same row.
+function gr_svg_time(r: ptr<GrRep>) -> string {
+    let run: ptr<GsRun> = r[0].run
+    let n: i32 = run[0].ndisp
+    let mut mx: f64 = 0.0
+    let mut d: i32 = 0
+    while d < n {
+        let p: ptr<GmPred> = r[0].pred[d]
+        if p[0].total_s > mx { mx = p[0].total_s }
+        if r[0].measured and r[0].m_min[d] > mx { mx = r[0].m_min[d] }
+        d = d + 1
+    }
+    if mx <= 0.0 { mx = 1.0 }
+    let step: f64 = gr_nice_step(mx)
+    let nt: i32 = ceil(mx / step) as i32
+    mx = step * (nt as f64)
+    let left: f64 = 180.0
+    let w: f64 = 520.0
+    let row: f64 = 28.0
+    let h: f64 = (n as f64) * row + 30.0
+    let mut s: string = "<svg viewBox=\"0 0 760 " + gm_fmt(h) + "\" role=\"img\" aria-label=\"Time per dispatch\">"
+    let mut t: i32 = 0
+    while t <= nt {
+        let x: f64 = left + w * (t as f64) / (nt as f64)
+        s = s + "<line x1=\"" + gm_fmt(x) + "\" x2=\"" + gm_fmt(x) + "\" y1=\"0\" y2=\"" + gm_fmt(h - 24.0) + "\" stroke=\"var(--grid)\"/>"
+        s = s + "<text x=\"" + gm_fmt(x) + "\" y=\"" + gm_fmt(h - 8.0) + "\" text-anchor=\"middle\">" + gr_time(step * (t as f64)) + "</text>"
+        t = t + 1
+    }
+    d = 0
+    while d < n {
+        let p: ptr<GmPred> = r[0].pred[d]
+        let y: f64 = (d as f64) * row + 6.0
+        let bw: f64 = w * p[0].total_s / mx
+        let mut tip: string = gr_dlabel(r, d) + ": predicted " + gr_time(p[0].total_s) + ", " + p[0].bound + " bound"
+        if r[0].measured { tip = tip + "; measured " + gr_time(r[0].m_min[d]) }
+        s = s + "<g><title>" + gr_h(tip) + "</title><rect class=\"hit\" x=\"0\" y=\"" + gm_fmt(y - 4.0) + "\" width=\"760\" height=\"" + gm_fmt(row) + "\"/>"
+        s = s + "<text class=\"lab\" x=\"" + gm_fmt(left - 8.0) + "\" y=\"" + gm_fmt(y + 13.0) + "\" text-anchor=\"end\">" + gr_h(gr_dlabel(r, d)) + "</text>"
+        s = s + "<rect x=\"" + gm_fmt(left) + "\" y=\"" + gm_fmt(y + 3.0) + "\" width=\"" + gm_fmt(bw) + "\" height=\"14\" rx=\"4\" fill=\"var(--s1)\"/>"
+        if r[0].measured {
+            let mxp: f64 = left + w * r[0].m_min[d] / mx
+            s = s + "<circle cx=\"" + gm_fmt(mxp) + "\" cy=\"" + gm_fmt(y + 10.0) + "\" r=\"5\" fill=\"var(--s2)\" stroke=\"var(--surface-1)\" stroke-width=\"2\"/>"
+        }
+        s = s + "<text x=\"" + gm_fmt(left + bw + 10.0) + "\" y=\"" + gm_fmt(y + 13.0) + "\">" + gr_h(p[0].bound) + "</text></g>"
+        d = d + 1
+    }
+    return s + "</svg>"
+}
+
+# Share of each dispatch's issue time by instruction group, 100% stacked.
+function gr_svg_mix(r: ptr<GrRep>) -> string {
+    let run: ptr<GsRun> = r[0].run
+    let n: i32 = run[0].ndisp
+    let left: f64 = 180.0
+    let w: f64 = 520.0
+    let row: f64 = 28.0
+    let h: f64 = (n as f64) * row + 30.0
+    let mut s: string = "<svg viewBox=\"0 0 760 " + gm_fmt(h) + "\" role=\"img\" aria-label=\"Issue time by instruction group\">"
+    let mut t: i32 = 0
+    while t <= 4 {
+        let x: f64 = left + w * (t as f64) / 4.0
+        s = s + "<line x1=\"" + gm_fmt(x) + "\" x2=\"" + gm_fmt(x) + "\" y1=\"0\" y2=\"" + gm_fmt(h - 24.0) + "\" stroke=\"var(--grid)\"/>"
+        s = s + "<text x=\"" + gm_fmt(x) + "\" y=\"" + gm_fmt(h - 8.0) + "\" text-anchor=\"middle\">" + s_itoa(t * 25) + "%</text>"
+        t = t + 1
+    }
+    let g: ptr<f64> = calloc(8, 8) as ptr<f64>
+    let mut d: i32 = 0
+    while d < n {
+        let p: ptr<GmPred> = r[0].pred[d]
+        let mut q: i32 = 0
+        while q < 7 { g[q] = 0.0; q = q + 1 }
+        let mut sum: f64 = 0.0
+        let mut cl: i32 = 0
+        while cl < GS_NCLASS {
+            g[gr_group_of(cl)] = g[gr_group_of(cl)] + p[0].class_s[cl]
+            sum = sum + p[0].class_s[cl]
+            cl = cl + 1
+        }
+        let y: f64 = (d as f64) * row + 6.0
+        s = s + "<text class=\"lab\" x=\"" + gm_fmt(left - 8.0) + "\" y=\"" + gm_fmt(y + 13.0) + "\" text-anchor=\"end\">" + gr_h(gr_dlabel(r, d)) + "</text>"
+        let mut x: f64 = left
+        q = 0
+        while q < 7 {
+            if sum > 0.0 and g[q] > 0.0 {
+                let bw: f64 = w * g[q] / sum
+                let pct: string = gm_fmt_n(100.0 * g[q] / sum, 1)
+                s = s + "<g><title>" + gr_h(gr_dlabel(r, d) + ": " + gr_group_name(q) + " " + pct + "%") + "</title>"
+                let mut vis: f64 = bw - 2.0
+                if vis < 1.0 { vis = 1.0 }
+                s = s + "<rect x=\"" + gm_fmt(x) + "\" y=\"" + gm_fmt(y + 3.0) + "\" width=\"" + gm_fmt(vis) + "\" height=\"14\" rx=\"2\" fill=\"var(--s" + s_itoa(q + 1) + ")\"/></g>"
+                x = x + bw
+            }
+            q = q + 1
+        }
+        d = d + 1
+    }
+    return s + "</svg>"
+}
+
+function gr_legend_mix() -> string {
+    let mut s: string = "<div class=\"legend\">"
+    let mut q: i32 = 0
+    while q < 7 {
+        s = s + "<span><i style=\"background:var(--s" + s_itoa(q + 1) + ")\"></i>" + gr_group_name(q) + "</span>"
+        q = q + 1
+    }
+    return s + "</div>"
+}
+
+function gr_log_x(v: f64, lo: f64, hi: f64, x0: f64, w: f64) -> f64 {
+    return x0 + w * (log10(v) - lo) / (hi - lo)
+}
+
+# Roofline: FP32 FLOP/s against FLOPs per DRAM byte, log on both axes.
+function gr_svg_roof(r: ptr<GrRep>) -> string {
+    let c: ptr<GmChip> = r[0].chip
+    let run: ptr<GsRun> = r[0].run
+    let peak: f64 = gm_peak_flops(c)
+    let bw: f64 = c[0].dram_gbs * 1000000000.0
+    let ridge: f64 = peak / bw
+    let mut xlo: f64 = floor(log10(ridge)) - 3.0
+    let mut xhi: f64 = ceil(log10(ridge)) + 2.0
+    let mut d: i32 = 0
+    while d < run[0].ndisp {
+        let ai: f64 = gr_intensity(r[0].pred[d])
+        if ai > 0.0 {
+            if log10(ai) < xlo { xlo = floor(log10(ai)) }
+            if log10(ai) > xhi { xhi = ceil(log10(ai)) }
+        }
+        d = d + 1
+    }
+    let yhi: f64 = ceil(log10(peak))
+    let ylo: f64 = yhi - 6.0
+    let x0: f64 = 70.0
+    let w: f64 = 640.0
+    let y0: f64 = 330.0
+    let hh: f64 = 310.0
+    let mut s: string = "<svg viewBox=\"0 0 760 370\" role=\"img\" aria-label=\"Roofline\">"
+    let mut e: f64 = xlo
+    while e <= xhi {
+        let x: f64 = x0 + w * (e - xlo) / (xhi - xlo)
+        s = s + "<line x1=\"" + gm_fmt(x) + "\" x2=\"" + gm_fmt(x) + "\" y1=\"" + gm_fmt(y0 - hh) + "\" y2=\"" + gm_fmt(y0) + "\" stroke=\"var(--grid)\"/>"
+        s = s + "<text x=\"" + gm_fmt(x) + "\" y=\"" + gm_fmt(y0 + 16.0) + "\" text-anchor=\"middle\">" + gm_fmt(pow(10.0, e)) + "</text>"
+        e = e + 1.0
+    }
+    e = ylo
+    while e <= yhi {
+        let y: f64 = y0 - hh * (e - ylo) / (yhi - ylo)
+        s = s + "<line x1=\"" + gm_fmt(x0) + "\" x2=\"" + gm_fmt(x0 + w) + "\" y1=\"" + gm_fmt(y) + "\" y2=\"" + gm_fmt(y) + "\" stroke=\"var(--grid)\"/>"
+        s = s + "<text x=\"" + gm_fmt(x0 - 8.0) + "\" y=\"" + gm_fmt(y + 4.0) + "\" text-anchor=\"end\">" + gm_fmt(pow(10.0, e - 9.0)) + "</text>"
+        e = e + 1.0
+    }
+    s = s + "<text x=\"" + gm_fmt(x0 + w / 2.0) + "\" y=\"" + gm_fmt(y0 + 34.0) + "\" text-anchor=\"middle\">FLOPs per DRAM byte</text>"
+    s = s + "<text x=\"14\" y=\"" + gm_fmt(y0 - hh / 2.0) + "\" text-anchor=\"middle\" transform=\"rotate(-90 14 " + gm_fmt(y0 - hh / 2.0) + ")\">GFLOP/s</text>"
+    # The roof: bandwidth times intensity up to the ridge, then the peak.
+    let xa: f64 = pow(10.0, xlo)
+    let ya: f64 = xa * bw
+    let mut pts: string = ""
+    let ya_l: f64 = log10(ya)
+    let mut xs: f64 = xlo
+    let mut ys: f64 = ya_l
+    if ya_l < ylo {
+        xs = xlo + (ylo - ya_l)
+        ys = ylo
+    }
+    let px: f64 = x0 + w * (xs - xlo) / (xhi - xlo)
+    let py: f64 = y0 - hh * (ys - ylo) / (yhi - ylo)
+    let rx: f64 = x0 + w * (log10(ridge) - xlo) / (xhi - xlo)
+    let ry: f64 = y0 - hh * (log10(peak) - ylo) / (yhi - ylo)
+    pts = gm_fmt(px) + "," + gm_fmt(py) + " " + gm_fmt(rx) + "," + gm_fmt(ry) + " " + gm_fmt(x0 + w) + "," + gm_fmt(ry)
+    s = s + "<polyline points=\"" + pts + "\" fill=\"none\" stroke=\"var(--text-secondary)\" stroke-width=\"2\"/>"
+    s = s + "<text x=\"" + gm_fmt(x0 + w - 4.0) + "\" y=\"" + gm_fmt(ry - 8.0) + "\" text-anchor=\"end\">FP32 peak " + gm_fmt_n(peak / 1000000000000.0, 2) + " TFLOP/s</text>"
+    s = s + "<text x=\"" + gm_fmt(rx + 8.0) + "\" y=\"" + gm_fmt(ry + 20.0) + "\" text-anchor=\"start\">ridge at " + gm_fmt_n(ridge, 1) + " FLOP/byte, DRAM " + gm_fmt(c[0].dram_gbs) + " GB/s</text>"
+    let nl: i32 = run[0].ndisp
+    let lx: ptr<f64> = calloc(nl as i64 + 1, 8) as ptr<f64>
+    let ly2: ptr<f64> = calloc(nl as i64 + 1, 8) as ptr<f64>
+    let lt: ptr<string> = calloc(nl as i64 + 1, 8) as ptr<string>
+    let mut nlab: i32 = 0
+    d = 0
+    while d < run[0].ndisp {
+        let p: ptr<GmPred> = r[0].pred[d]
+        let ai2: f64 = gr_intensity(p)
+        if ai2 > 0.0 and p[0].flops > 0.0 {
+            let x: f64 = x0 + w * (log10(ai2) - xlo) / (xhi - xlo)
+            let rate: f64 = p[0].flops / p[0].total_s
+            let mut ly: f64 = log10(rate)
+            if ly < ylo { ly = ylo }
+            let y: f64 = y0 - hh * (ly - ylo) / (yhi - ylo)
+            let tip: string = gr_dlabel(r, d) + ": " + gm_fmt(ai2) + " FLOP/byte, predicted " + gm_fmt_n(rate / 1000000000.0, 2) + " GFLOP/s"
+            s = s + "<g><title>" + gr_h(tip) + "</title><circle cx=\"" + gm_fmt(x) + "\" cy=\"" + gm_fmt(y) + "\" r=\"5\" fill=\"var(--s1)\" stroke=\"var(--surface-1)\" stroke-width=\"2\"/>"
+            if r[0].measured and r[0].m_min[d] > 0.0 {
+                let mr: f64 = p[0].flops / r[0].m_min[d]
+                let mut lm: f64 = log10(mr)
+                if lm < ylo { lm = ylo }
+                let my: f64 = y0 - hh * (lm - ylo) / (yhi - ylo)
+                s = s + "<circle cx=\"" + gm_fmt(x) + "\" cy=\"" + gm_fmt(my) + "\" r=\"5\" fill=\"var(--s2)\" stroke=\"var(--surface-1)\" stroke-width=\"2\"><title>" + gr_h(gr_dlabel(r, d) + ": measured " + gm_fmt_n(mr / 1000000000.0, 2) + " GFLOP/s") + "</title></circle>"
+            }
+            s = s + "</g>"
+            # One label for points that would print on top of each other.
+            let mut q: i32 = 0
+            let mut merged: bool = false
+            while q < nlab {
+                let dx: f64 = lx[q] - x
+                let dy: f64 = ly2[q] - y
+                if dx > 0.0 - 60.0 and dx < 60.0 and dy > 0.0 - 12.0 and dy < 12.0 {
+                    lt[q] = lt[q] + ", " + gr_dlabel(r, d)
+                    merged = true
+                    break
+                }
+                q = q + 1
+            }
+            if not merged {
+                lx[nlab] = x
+                ly2[nlab] = y
+                lt[nlab] = gr_dlabel(r, d)
+                nlab = nlab + 1
+            }
+        }
+        d = d + 1
+    }
+    let mut q2: i32 = 0
+    while q2 < nlab {
+        s = s + "<text class=\"lab\" x=\"" + gm_fmt(lx[q2] + 9.0) + "\" y=\"" + gm_fmt(ly2[q2] + 4.0) + "\">" + gr_h(lt[q2]) + "</text>"
+        q2 = q2 + 1
+    }
+    return s + "</svg>"
+}
+
+function gr_pct(v: f64) -> string {
+    return gm_fmt_n(100.0 * v, 0) + "%"
+}
+
+export function gr_html(r: ptr<GrRep>) -> string {
+    let c: ptr<GmChip> = r[0].chip
+    let run: ptr<GsRun> = r[0].run
+    let mut s: string = "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+    s = s + "<title>gpu-report: " + gr_h(path_stem(r[0].program, ".flow")) + "</title><style>" + gr_css() + "</style></head>\n"
+    s = s + "<body><div class=\"viz-root\"><main>\n<h1>" + gr_h(r[0].program) + "</h1>\n"
+    s = s + "<p class=\"sub\">Soft run of every @gpu dispatch, modelled on " + gr_h(c[0].label) + ". Schema flow.gpu-report/1.</p>\n"
+    let mut tp: f64 = 0.0
+    let mut tm: f64 = 0.0
+    let mut fl: f64 = 0.0
+    let mut d: i32 = 0
+    while d < run[0].ndisp {
+        let p: ptr<GmPred> = r[0].pred[d]
+        tp = tp + p[0].total_s
+        fl = fl + p[0].flops
+        if r[0].measured { tm = tm + r[0].m_min[d] }
+        d = d + 1
+    }
+    s = s + "<div class=\"tiles\">" + gr_tile("dispatches", s_itoa(run[0].ndisp)) + gr_tile("predicted, " + c[0].name, gr_time(tp))
+    if r[0].measured { s = s + gr_tile("measured, fastest of the repeats", gr_time(tm)) }
+    s = s + gr_tile("FLOPs", gm_fmt(fl))
+    let mut par: string = "PASS"
+    if not r[0].parity_ok { par = "FAIL" }
+    s = s + gr_tile("soft run against the CPU build", par) + "</div>\n"
+    s = s + "<h2>Time per dispatch</h2><p class=\"sub\">Bars are the model's prediction, labelled with what bounds it"
+    if r[0].measured { s = s + "; dots are the time " + gr_h(r[0].device) + " took" }
+    s = s + ".</p>\n<div class=\"legend\"><span><i style=\"background:var(--s1)\"></i>predicted</span>"
+    if r[0].measured { s = s + "<span><i style=\"background:var(--s2);border-radius:50%\"></i>measured</span>" }
+    s = s + "</div>" + gr_svg_time(r) + "\n"
+    s = s + "<h2>Where the issue time goes</h2><p class=\"sub\">Each dispatch's modelled compute time by instruction group.</p>\n" + gr_legend_mix() + gr_svg_mix(r) + "\n"
+    s = s + "<h2>Roofline</h2><p class=\"sub\">Each dispatch at its arithmetic intensity, under the chip's FP32 and DRAM roofs.</p>\n<div class=\"legend\"><span><i style=\"background:var(--s1);border-radius:50%\"></i>predicted</span>"
+    if r[0].measured { s = s + "<span><i style=\"background:var(--s2);border-radius:50%\"></i>measured</span>" }
+    s = s + "</div>" + gr_svg_roof(r) + "\n"
+    s = s + "<h2>Dispatches</h2><div class=\"wrap\"><table><thead><tr><th>dispatch</th><th>grid</th><th>group</th><th>warp instr</th><th>FLOPs</th><th>SIMT</th><th>load eff</th><th>store eff</th><th>bank waves</th><th>occupancy</th><th>compute</th><th>memory</th><th>shared</th><th>latency</th><th>predicted</th>"
+    if r[0].measured { s = s + "<th>measured</th>" }
+    s = s + "</tr></thead><tbody>\n"
+    d = 0
+    while d < run[0].ndisp {
+        let k: ptr<GsKern> = gr_kern(r, d)
+        let x: ptr<i64> = gr_ctr(r, d)
+        let p: ptr<GmPred> = r[0].pred[d]
+        let mut wi: i64 = 0
+        let mut cl: i32 = 0
+        while cl < GS_NCLASS { wi = wi + x[cl]; cl = cl + 1 }
+        s = s + "<tr><td>" + gr_h(gr_dlabel(r, d)) + "</td><td>" + s_itoa(run[0].disp_gx[d]) + "x" + s_itoa(run[0].disp_gy[d]) + "x" + s_itoa(run[0].disp_gz[d]) + "</td>"
+        s = s + "<td>" + s_itoa(k[0].wx) + "x" + s_itoa(k[0].wy) + "x" + s_itoa(k[0].wz) + "</td><td>" + gr_i(wi) + "</td><td>" + gm_fmt(p[0].flops) + "</td>"
+        s = s + "<td>" + gr_pct(gr_simt(x)) + "</td><td>" + gr_pct(gr_ratio(x[GX_LDG_BYTES], x[GX_LDG_SECT] * 32)) + "</td><td>" + gr_pct(gr_ratio(x[GX_STG_BYTES], x[GX_STG_SECT] * 32)) + "</td>"
+        s = s + "<td>" + gm_fmt_n(gr_ratio(x[GX_LDS_WAVES] + x[GX_STS_WAVES], x[GS_LDS] + x[GS_STS]), 2) + "</td><td>" + gr_pct(p[0].occupancy) + " (" + gr_h(p[0].limiter) + ")</td>"
+        s = s + "<td>" + gr_time(p[0].compute_s) + "</td><td>" + gr_time(p[0].memory_s) + "</td><td>" + gr_time(p[0].shared_s) + "</td><td>" + gr_time(p[0].latency_s) + "</td><td>" + gr_time(p[0].total_s) + "</td>"
+        if r[0].measured { s = s + "<td>" + gr_time(r[0].m_min[d]) + "</td>" }
+        s = s + "</tr>\n"
+        d = d + 1
+    }
+    s = s + "</tbody></table></div>\n"
+    s = s + "<p class=\"sub\">SIMT is active lanes over 32 per warp instruction. Load and store efficiency are bytes asked for over the 32-byte sectors touched. Bank waves are wavefronts per shared access, 1 without a bank conflict. Occupancy leaves registers out.</p>\n"
+    s = s + "<h2>Checks and notes</h2><ul>"
+    let mut i: i32 = 0
+    while i < sl_len(r[0].parity) {
+        s = s + "<li>" + gr_h(sl_get(r[0].parity, i)) + "</li>"
+        i = i + 1
+    }
+    i = 0
+    while i < sl_len(r[0].notes) {
+        s = s + "<li>" + gr_h(sl_get(r[0].notes, i)) + "</li>"
+        i = i + 1
+    }
+    if r[0].sample > 0 {
+        s = s + "<li>Sampled: at most " + s_itoa(r[0].sample) + " workgroups a dispatch ran; the model scales their counts.</li>"
+    }
+    s = s + "<li>Chip figures: " + gr_h(c[0].source) + ".</li></ul>\n"
+    s = s + "</main></div></body></html>\n"
+    return s
+}

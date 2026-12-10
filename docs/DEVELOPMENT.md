@@ -38,6 +38,10 @@ the checked-in C in `compiler/bootstrap/`. See
   the gpu dialect to SPIR-V, MSL, a .metallib, MLX, PTX, a cubin and an
   AMDGPU code object, and checks the results against the CPU build:
   [GPU lowering pipeline](gpu/lowering-pipeline.md)
+- **GPU report**: `flow gpu-report` (tools/flow_cli/gpu_report.flow)
+  soft-runs the same kernels warp by warp, models their time on a chip,
+  and times them through Metal with `--measure`:
+  [GPU report](gpu/gpu-report.md)
 - Design and parity record: [MLIR in Flow](design/mlir-in-flow.md)
 
 #### WebAssembly Target (`flow wasm32`, `scripts/tools/llvm_target`)
