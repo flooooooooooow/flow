@@ -71,6 +71,16 @@ function card_missing(j: ptr<Json>, item: i32) -> string {
     return null as string
 }
 
+# Every card links to its code: a collection to its examples directory
+# (`source`), an outside project to its repository (`repo`). A project whose
+# page is the repository has no second link.
+function source_link(j: ptr<Json>, item: i32, key: string) -> string {
+    if json_get(j, item, key) < 0 {
+        return ""
+    }
+    return "<a class=\"demo-collection-source\" href=\"" + dg_html_escape(val(j, item, key)) + "\">Source</a>"
+}
+
 function card(j: ptr<Json>, item: i32, featured: bool) -> string {
     let mut cls: string = "demo-collection-card"
     if featured {
@@ -93,7 +103,7 @@ function card(j: ptr<Json>, item: i32, featured: bool) -> string {
     s = s + "    <h3><a href=\"" + page + "\">" + title + "</a></h3>\n"
     s = s + "    <p>" + description + "</p>\n"
     s = s + "    <div class=\"demo-collection-meta\"><span><strong>" + count + "</strong> " + count_label + "</span><span>" + runtime + "</span></div>\n"
-    s = s + "    <a class=\"demo-collection-open\" href=\"" + page + "\">Open gallery →</a>\n"
+    s = s + "    <div class=\"demo-collection-links\"><a class=\"demo-collection-open\" href=\"" + page + "\">Open gallery →</a>" + source_link(j, item, "source") + "</div>\n"
     s = s + "  </div>\n"
     s = s + "</article>"
     return s
@@ -125,7 +135,7 @@ function external_card(j: ptr<Json>, item: i32) -> string {
     s = s + "    <h3><a href=\"" + page + "\">" + title + "</a></h3>\n"
     s = s + "    <p>" + description + "</p>\n"
     s = s + "    <div class=\"demo-collection-meta\"><span>" + count + "</span><span>" + runtime + "</span></div>\n"
-    s = s + "    <a class=\"demo-collection-open\" href=\"" + page + "\">" + cta + "</a>\n"
+    s = s + "    <div class=\"demo-collection-links\"><a class=\"demo-collection-open\" href=\"" + page + "\">" + cta + "</a>" + source_link(j, item, "repo") + "</div>\n"
     s = s + "  </div>\n"
     s = s + "</article>"
     return s

@@ -27,7 +27,7 @@ and interactive work.
 
 Every game in `examples/games/` has a gameplay GIF at
 `docs/demos/games/<name>.gif`, where `<name>` is the game's file name without
-the `_gfx.flow` suffix (`snake_gfx.flow` → `games/snake.gif`). Every example in
+the `_gfx.flow` suffix ([`snake_gfx.flow`](../../examples/games/snake_gfx.flow) → `games/snake.gif`). Every example in
 `examples/morphogenesis/` has one at `docs/demos/morphogenesis/<name>.gif`.
 Every example in `examples/neuro/` has one at `docs/demos/neuro/<name>.gif`.
 Every example in `examples/evoleco/` has one at `docs/demos/evoleco/<name>.gif`.

@@ -289,3 +289,22 @@
         transform: none;
     }
 }
+
+.markdown-body .demo-collection-links {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.markdown-body a.demo-collection-source {
+    font-family: var(--mono);
+    font-size: 0.78rem;
+    color: var(--text-muted);
+    text-decoration: none;
+}
+
+.markdown-body a.demo-collection-source:hover {
+    color: var(--accent, #22d3ee);
+    text-decoration: underline;
+}
