@@ -76,7 +76,8 @@ import .mlir_core {
     MLG_SIDE_CAP, MLG_RAW_CAP,
     mlg_refuse, mlg_putc, mlg_s, mlg_span, mlg_i, mlg_i64, mlg_line, mlg_nl,
     mlg_v, mlg_label, mlg_new_label, mlg_has_terminator, mlg_new_val,
-    mlg_raw_val, mlg_vty, mlg_set_vty, mlg_vuns, mlg_set_vuns, mlg_vllarr
+    mlg_raw_val, mlg_vty, mlg_set_vty, mlg_vuns, mlg_set_vuns, mlg_vllarr,
+    mlg_ns, mlg_ne, mlg_span_eq
 }
 import .mlir_type {
     mlg_is_struct_mt, mlg_is_llarr_mt, mlg_is_memref_mt, mlg_is_vector_mt,
@@ -94,6 +95,10 @@ import .mlir_vector { mlg_vector_from_values, mlg_vector_cast }
 import .mlir_complex {
     mlg_complex_make, mlg_complex_part, mlg_complex_op, mlg_complex_binop,
     mlg_complex_builtin_value, mlg_complex_zero
+}
+import .mlir_symbol {
+    mlg_find_fn, mlg_same_params, mlg_put_fn_sym, mlg_fn_entry_of,
+    mlg_add_fn, mlg_is_name_char
 }
 
 extern {
@@ -206,20 +211,6 @@ function mlg_span_is(m: ptr<Mlg>, start: i32, end: i32, lit: string) -> i32 {
     return 1
 }
 
-function mlg_span_eq(m: ptr<Mlg>, a0: i32, a1: i32, b0: i32, b1: i32) -> i32 {
-    if a1 - a0 != b1 - b0 {
-        return 0
-    }
-    let mut i: i32 = 0
-    while i < a1 - a0 {
-        if m[0].src[a0 + i] != m[0].src[b0 + i] {
-            return 0
-        }
-        i = i + 1
-    }
-    return 1
-}
-
 function mlg_span_prefix(m: ptr<Mlg>, start: i32, end: i32, lit: string) -> i32 {
     let p: ptr<u8> = lit
     let n: i32 = strlen(lit) as i32
@@ -234,14 +225,6 @@ function mlg_span_prefix(m: ptr<Mlg>, start: i32, end: i32, lit: string) -> i32 
         i = i + 1
     }
     return 1
-}
-
-function mlg_ns(m: ptr<Mlg>, id: i32) -> i32 {
-    return m[0].arena.nodes[id].name_start
-}
-
-function mlg_ne(m: ptr<Mlg>, id: i32) -> i32 {
-    return m[0].arena.nodes[id].name_end
 }
 
 function mlg_kind(m: ptr<Mlg>, id: i32) -> i32 {
@@ -1855,91 +1838,7 @@ function mlg_add_local(m: ptr<Mlg>, ns: i32, ne: i32, mt: i32, ft: i32, ssa: i32
     return k
 }
 
-function mlg_find_fn(m: ptr<Mlg>, ns: i32, ne: i32) -> i32 {
-    let mut i: i32 = 0
-    while i < m[0].nfn {
-        let f: i32 = m[0].fn_node[i]
-        if mlg_span_eq(m, ns, ne, mlg_ns(m, f), mlg_ne(m, f)) == 1 {
-            return i
-        }
-        i = i + 1
-    }
-    return 0 - 1
-}
-
-# 1 when functions f and g take parameters of the same types (by spelling).
-function mlg_same_params(m: ptr<Mlg>, f: i32, g: i32) -> i32 {
-    let mut pa: i32 = m[0].arena.nodes[f].a
-    let mut pb: i32 = m[0].arena.nodes[g].a
-    while pa != AST_NONE and pb != AST_NONE {
-        let ta: i32 = m[0].arena.nodes[pa].a
-        let tb: i32 = m[0].arena.nodes[pb].a
-        if ta == AST_NONE or tb == AST_NONE {
-            if ta != tb {
-                return 0
-            }
-        } else {
-            if mlg_span_eq(m, m[0].arena.nodes[ta].start, m[0].arena.nodes[ta].end, m[0].arena.nodes[tb].start, m[0].arena.nodes[tb].end) == 0 {
-                return 0
-            }
-        }
-        pa = m[0].arena.nodes[pa].next
-        pb = m[0].arena.nodes[pb].next
-    }
-    if pa != pb {
-        return 0
-    }
-    return 1
-}
-
 function mlg_libc_mode(m: ptr<Mlg>, k: i32) -> i32
-function mlg_is_name_char(c: i32) -> i32
-
-# The symbol of function k: its name, or for an overload name_T1_T2 with
-# each parameter's type name (the C backend's mangling).
-function mlg_put_fn_sym(m: ptr<Mlg>, k: i32) {
-    let f: i32 = m[0].fn_node[k]
-    if mlg_libc_mode(m, k) == 2 {
-        mlg_s(m, "__flowc_libc_")
-    }
-    mlg_span(m, mlg_ns(m, f), mlg_ne(m, f))
-    if m[0].fn_ovl[k] == 0 {
-        return
-    }
-    let mut p: i32 = m[0].arena.nodes[f].a
-    while p != AST_NONE {
-        let t: i32 = m[0].arena.nodes[p].a
-        if t != AST_NONE {
-            mlg_s(m, "_")
-            let mut i: i32 = m[0].arena.nodes[t].start
-            while i < m[0].arena.nodes[t].end {
-                let c: i32 = m[0].src[i] as i32
-                if mlg_is_name_char(c) == 1 {
-                    mlg_putc(m, c)
-                } else {
-                    if c != 32 {
-                        mlg_s(m, "_")
-                    }
-                }
-                i = i + 1
-            }
-        }
-        p = m[0].arena.nodes[p].next
-    }
-}
-
-# The fn table entry for function node f, or -1.
-function mlg_fn_entry_of(m: ptr<Mlg>, f: i32) -> i32 {
-    let mut i: i32 = 0
-    while i < m[0].nfn {
-        if m[0].fn_node[i] == f {
-            return i
-        }
-        i = i + 1
-    }
-    return 0 - 1
-}
-
 # ---------------------------------------------------------------------------
 # libc functions the emitter calls for its own lowerings (lc_need bits), and
 # the module helpers built on them (hp_need bits). mlg_assemble declares the
@@ -5852,7 +5751,7 @@ function mlg_emit_call(m: ptr<Mlg>, e: i32, want_value: i32) -> i32 {
     if flowc_noalias_call_use_clone(m[0].arena, m[0].src, e) == 1 {
         mlg_s(m, "__flowc_na_")
     }
-    mlg_put_fn_sym(m, k)
+    mlg_put_fn_sym(m, k, mlg_libc_mode(m, k))
     mlg_s(m, "(")
     # Python zips the arguments with the parameter types: extra arguments
     # are evaluated but not passed.
@@ -9361,7 +9260,7 @@ function mlg_emit_function_as_ptr(m: ptr<Mlg>, k: i32) -> i32 {
     mlg_line(m)
     mlg_v(m, fv)
     mlg_s(m, " = func.constant @")
-    mlg_put_fn_sym(m, k)
+    mlg_put_fn_sym(m, k, mlg_libc_mode(m, k))
     mlg_s(m, " : ")
     mlg_put_fn_sym_type(m, k, 0)
     mlg_nl(m)
@@ -9427,7 +9326,7 @@ function mlg_emit_callback_closure(m: ptr<Mlg>, k: i32) -> i32 {
         } else {
             mlg_s(m, "    %result = func.call @")
         }
-        mlg_put_fn_sym(m, k)
+        mlg_put_fn_sym(m, k, mlg_libc_mode(m, k))
         mlg_s(m, "(")
         i = 0
         while i < n {
@@ -11655,8 +11554,6 @@ function mlg_names_add(m: ptr<Mlg>, buf: ptr<i32>, n: i32, ns: i32, ne: i32) -> 
     buf[2 * n + 1] = ne
     return n + 1
 }
-
-function mlg_is_name_char(c: i32) -> i32
 
 # 1 for a `default { }` arm (Python default_case); `_ =>` is an ordinary case.
 function mlg_arm_is_default(m: ptr<Mlg>, arm: i32) -> i32 {
@@ -15113,7 +15010,7 @@ function mlg_emit_function(m: ptr<Mlg>, f: i32) {
         mlg_s(m, "__flowc_na_")
     }
     if fk >= 0 {
-        mlg_put_fn_sym(m, fk)
+        mlg_put_fn_sym(m, fk, mlg_libc_mode(m, fk))
     } else {
         mlg_span(m, mlg_ns(m, f), mlg_ne(m, f))
     }
@@ -15685,74 +15582,6 @@ function mlg_unwrap(m: ptr<Mlg>, item: i32) -> i32 {
         return m[0].arena.nodes[item].a
     }
     return item
-}
-
-function mlg_add_fn(m: ptr<Mlg>, f: i32, ext: i32) {
-    if m[0].nfn >= MLG_MAX_FNS {
-        mlg_refuse(m, f, "too many functions")
-        return
-    }
-    let existing: i32 = mlg_find_fn(m, mlg_ns(m, f), mlg_ne(m, f))
-    if existing >= 0 {
-        if ext == 1 {
-            if m[0].fn_ext[existing] == 1 {
-                m[0].fn_node[existing] = f
-            }
-            return
-        }
-        if m[0].fn_ext[existing] == 1 {
-            # A definition wins over an extern declaration.
-            m[0].fn_node[existing] = f
-            m[0].fn_ext[existing] = 0
-            return
-        }
-        # A forward declaration (no body) gives way to the definition.
-        if m[0].arena.nodes[f].c == AST_NONE {
-            return
-        }
-        # The definition with these parameter types, if any, is replaced;
-        # other parameter types make an overload.
-        let mut q: i32 = existing
-        while q < m[0].nfn {
-            let g: i32 = m[0].fn_node[q]
-            if m[0].fn_ext[q] == 0 and mlg_span_eq(m, mlg_ns(m, f), mlg_ne(m, f), mlg_ns(m, g), mlg_ne(m, g)) == 1 {
-                if m[0].arena.nodes[g].c == AST_NONE or mlg_same_params(m, f, g) == 1 {
-                    m[0].fn_node[q] = f
-                    return
-                }
-            }
-            q = q + 1
-        }
-        if m[0].nfn >= MLG_MAX_FNS {
-            mlg_refuse(m, f, "too many functions")
-            return
-        }
-        let k2: i32 = m[0].nfn
-        m[0].fn_node[k2] = f
-        m[0].fn_ext[k2] = 0
-        m[0].nfn = k2 + 1
-        let mut r: i32 = existing
-        while r < m[0].nfn {
-            let g2: i32 = m[0].fn_node[r]
-            if m[0].fn_ext[r] == 0 and mlg_span_eq(m, mlg_ns(m, f), mlg_ne(m, f), mlg_ns(m, g2), mlg_ne(m, g2)) == 1 {
-                m[0].fn_ovl[r] = 1
-            }
-            r = r + 1
-        }
-        return
-    }
-    let k: i32 = m[0].nfn
-    m[0].fn_node[k] = f
-    m[0].fn_ext[k] = ext
-    m[0].nfn = k + 1
-}
-
-function mlg_is_name_char(c: i32) -> i32 {
-    if c >= 97 and c <= 122 { return 1 }
-    if c >= 65 and c <= 90 { return 1 }
-    if c >= 48 and c <= 57 { return 1 }
-    if c == 95 { return 1 }
-    return 0
 }
 
 # Top-level `@attr`s are AST_ATTR nodes the parser attaches to their
@@ -16721,8 +16550,6 @@ function mlg_add_capability(m: ptr<Mlg>, d: i32) {
     m[0].cap_node[m[0].ncap] = d
     m[0].ncap = m[0].ncap + 1
 }
-
-function mlg_add_fn(m: ptr<Mlg>, f: i32, ext: i32)
 
 # After every declaration is collected: the dispatch functions `E_op` and
 # the capability methods `C_m` join the function table, as Python adds them
