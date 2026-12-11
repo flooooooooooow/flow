@@ -1,0 +1,128 @@
+# Experimental planning reference for direct equations.
+# No parser or numerical backend is invoked by this tool.
+# Input flags represent facts established by a future typed equation analysis.
+# Availability means a backend implementation is registered and verified, not
+# merely that a device is present. No implicit host fallback is allowed.
+
+const PDE_CPU: i32 = 1
+const PDE_GPU: i32 = 2
+const PDE_FFT: i32 = 1
+const PDE_MULTIGRID: i32 = 2
+const PDE_OK: i32 = 0
+const PDE_INVALID: i32 = -1
+const PDE_UNSUPPORTED: i32 = -2
+const PDE_INCOMPATIBLE: i32 = -3
+
+struct EquationFacts {
+    periodic: bool,
+    uniform_grid: bool,
+    constant_coefficient: bool,
+    rectangular_dirichlet: bool,
+    has_nullspace: bool,
+    compatible_rhs: bool,
+    gauge_fixed: bool,
+    coupled_explicit_evolution: bool
+}
+
+struct SolverCapabilities {
+    fft: bool,
+    multigrid: bool,
+    stage_rhs: bool
+}
+
+struct EquationPlan {
+    status: i32,
+    poisson: i32,
+    target: i32,
+    stage_solves: i32,
+    final_solve: bool
+}
+
+function reject_plan(status: i32, target: i32) -> EquationPlan {
+    return EquationPlan {
+        status: status, poisson: 0, target: target,
+        stage_solves: 0, final_solve: false
+    }
+}
+
+# This planner deliberately only handles an explicit evolution coupled to
+# one linear elliptic Poisson constraint, on a structured grid.
+# The final constraint solve is mandatory when the output contains psi.
+function plan_equations(facts: EquationFacts, caps: SolverCapabilities,
+                        target: i32, stages: i32,
+                        output_constraint: bool) -> EquationPlan {
+    if target != PDE_CPU and target != PDE_GPU {
+        return reject_plan(PDE_INVALID, target)
+    }
+    if stages != 1 and stages != 2 and stages != 4 {
+        return reject_plan(PDE_INVALID, target)
+    }
+    if facts.periodic and facts.rectangular_dirichlet {
+        return reject_plan(PDE_INVALID, target)
+    }
+    if not facts.coupled_explicit_evolution or not facts.constant_coefficient or not caps.stage_rhs {
+        return reject_plan(PDE_UNSUPPORTED, target)
+    }
+    if facts.periodic and not facts.has_nullspace {
+        return reject_plan(PDE_INVALID, target)
+    }
+    if facts.has_nullspace and (not facts.compatible_rhs or not facts.gauge_fixed) {
+        return reject_plan(PDE_INCOMPATIBLE, target)
+    }
+    let mut method: i32 = 0
+    if facts.periodic and facts.uniform_grid and caps.fft {
+        method = PDE_FFT
+    }
+    if method == 0 and facts.uniform_grid and (facts.periodic or facts.rectangular_dirichlet) and caps.multigrid {
+        method = PDE_MULTIGRID
+    }
+    if method == 0 {
+        return reject_plan(PDE_UNSUPPORTED, target)
+    }
+    return EquationPlan {
+        status: PDE_OK, poisson: method, target: target,
+        stage_solves: stages, final_solve: output_constraint
+    }
+}
+
+function main() -> i32 {
+    let mut facts: EquationFacts = EquationFacts {
+        periodic: true, uniform_grid: true, constant_coefficient: true,
+        rectangular_dirichlet: false, has_nullspace: true,
+        compatible_rhs: true, gauge_fixed: true,
+        coupled_explicit_evolution: true
+    }
+    let cpu: SolverCapabilities = SolverCapabilities {
+        fft: true, multigrid: true, stage_rhs: true
+    }
+    let mg: SolverCapabilities = SolverCapabilities {
+        fft: false, multigrid: true, stage_rhs: true
+    }
+    let no_gpu: SolverCapabilities = SolverCapabilities {
+        fft: false, multigrid: false, stage_rhs: false
+    }
+    let a: EquationPlan = plan_equations(facts, cpu, PDE_CPU, 4, true)
+    if a.status != PDE_OK or a.poisson != PDE_FFT or a.stage_solves != 4 or not a.final_solve { return 1 }
+    let b: EquationPlan = plan_equations(facts, mg, PDE_CPU, 2, false)
+    if b.status != PDE_OK or b.poisson != PDE_MULTIGRID or b.stage_solves != 2 or b.final_solve { return 2 }
+    let c: EquationPlan = plan_equations(facts, no_gpu, PDE_GPU, 4, true)
+    if c.status != PDE_UNSUPPORTED or c.poisson != 0 or c.stage_solves != 0 { return 3 }
+    facts.compatible_rhs = false
+    let d: EquationPlan = plan_equations(facts, cpu, PDE_CPU, 4, true)
+    if d.status != PDE_INCOMPATIBLE { return 4 }
+    facts.compatible_rhs = true
+    facts.gauge_fixed = false
+    let e: EquationPlan = plan_equations(facts, cpu, PDE_CPU, 4, true)
+    if e.status != PDE_INCOMPATIBLE { return 5 }
+    facts.periodic = false
+    facts.has_nullspace = false
+    facts.rectangular_dirichlet = true
+    let f: EquationPlan = plan_equations(facts, cpu, PDE_CPU, 1, false)
+    if f.status != PDE_OK or f.poisson != PDE_MULTIGRID or f.stage_solves != 1 { return 6 }
+    facts.uniform_grid = false
+    let g: EquationPlan = plan_equations(facts, cpu, PDE_CPU, 4, true)
+    if g.status != PDE_UNSUPPORTED { return 7 }
+    let h: EquationPlan = plan_equations(facts, cpu, PDE_CPU, 3, true)
+    if h.status != PDE_INVALID { return 8 }
+    return 0
+}
