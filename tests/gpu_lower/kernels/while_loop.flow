@@ -1,0 +1,119 @@
+# while_loop: a `while` loop in an @gpu kernel, and in a helper the kernel
+# inlines. Both halve a value until a bound, which is exact in f32.
+#
+# main() is the CPU build of the same kernel: it runs it per thread id, checks
+# the results against the same loops run directly, and writes the launch spec,
+# the inputs and the CPU result to $FLOW_GPU_LOWER_DATA for
+# `flow gpu-lower --run`.
+
+extern {
+    function calloc(n: i64, s: i64) -> ptr<void>
+    function fopen(path: string, mode: string) -> ptr<void>
+    function fwrite(buf: ptr<void>, size: i64, count: i64, fp: ptr<void>) -> i64
+    function fputs(s: string, fp: ptr<void>) -> i32
+    function fclose(fp: ptr<void>) -> i32
+    function getenv(name: string) -> string
+}
+
+let mut cpu_tid_x: i32 = 0
+
+function gpu_thread_id() -> i32 {
+    return cpu_tid_x
+}
+
+# Halve until below 2, at most 16 times.
+@gpu
+function halve_to_unit(v: f32) -> f32 {
+    let mut x: f32 = v
+    let mut k: i32 = 0
+    while x >= 2.0 and k < 16 {
+        x = x * 0.5
+        k = k + 1
+    }
+    return x
+}
+
+@gpu
+@workgroup_size(64, 1)
+function while_loop(x: ptr<f32>, y: ptr<f32>, n: i32) {
+    let t: i32 = gpu_thread_id()
+    if t < n {
+        # A loop in the kernel's own body, carrying two locals.
+        let mut v: f32 = x[t]
+        let mut k: i32 = 0
+        while v >= 8.0 and k < 16 {
+            v = v * 0.5
+            k = k + 1
+        }
+        # And one that arrives through the inlined helper.
+        y[t] = v + halve_to_unit(x[t])
+    }
+}
+
+function halve_until(v: f32, bound: f32) -> f32 {
+    let mut x: f32 = v
+    let mut k: i32 = 0
+    while x >= bound and k < 16 {
+        x = x * 0.5
+        k = k + 1
+    }
+    return x
+}
+
+function dump(dir: string, name: string, p: ptr<void>, bytes: i64) {
+    let fp: ptr<void> = fopen(dir + "/" + name, "wb")
+    let _w: i64 = fwrite(p, 1, bytes, fp)
+    let _c: i32 = fclose(fp)
+}
+
+function main() -> i32 {
+    let dir: string = getenv("FLOW_GPU_LOWER_DATA")
+    let threads: i32 = 64
+    let n: i32 = 48
+    let x: ptr<f32> = calloc(64, 4) as ptr<f32>
+    let y: ptr<f32> = calloc(64, 4) as ptr<f32>
+    let nn: ptr<i32> = calloc(1, 4) as ptr<i32>
+    nn[0] = n
+    for i in 0 to threads {
+        x[i] = ((i - 8) * 8) as f32
+    }
+    dump(dir, "in_0.bin", x as ptr<void>, 256)
+    dump(dir, "in_1.bin", y as ptr<void>, 256)
+    dump(dir, "in_2.bin", nn as ptr<void>, 4)
+    for t in 0 to threads {
+        cpu_tid_x = t
+        while_loop(x, y, n)
+    }
+    for i in 0 to threads {
+        if i < n {
+            let eight: f32 = 8.0
+            let two: f32 = 2.0
+            let want: f32 = halve_until(x[i], eight) + halve_until(x[i], two)
+            if y[i] != want { return 2 }
+        } else {
+            if y[i] != 0.0 { return 3 }
+        }
+    }
+    # x[8] = 0: no iteration on either side.
+    if y[8] != 0.0 { return 4 }
+    # x[10] = 16: the kernel loop stops below 8 at 4, and the helper stops
+    # below 2 at 1, so 5.
+    if y[10] != 5.0 { return 5 }
+    # x[0] = -64: both loops are skipped, so it is added twice.
+    if y[0] != 0.0 - 128.0 { return 6 }
+    # x[47] = 312: the kernel loop stops below 8 after six halvings and the
+    # helper stops below 2 after eight, so 312/64 + 312/256.
+    if y[47] != 312.0 / 64.0 + 312.0 / 256.0 { return 7 }
+
+    dump(dir, "out_1.bin", y as ptr<void>, 256)
+    let fp: ptr<void> = fopen(dir + "/launch.txt", "w")
+    let _a: i32 = fputs(
+        "buffer 0 f32 64 in\n" +
+        "buffer 1 f32 64 out\n" +
+        "buffer 2 i32 1 scalar\n" +
+        "dispatch while_loop 1 1 1 0 1 2\n",
+        fp
+    )
+    let _c: i32 = fclose(fp)
+    return 0
+}
