@@ -32,3 +32,4 @@ tests/gpu_lower/kernels/math_ops.flow 2 targets=spirv,metal,mlx
 tests/gpu_lower/kernels/int_float_cast.flow 0
 tests/gpu_lower/kernels/bit_ops.flow 0
 tests/gpu_lower/kernels/early_return.flow 0
+tests/gpu_lower/kernels/while_loop.flow 0
