@@ -1,0 +1,15 @@
+# expect: break or continue in a for loop in an @gpu kernel
+
+@gpu
+@workgroup_size(64, 1)
+function for_break(y: ptr<f32>) {
+    let t: i32 = gpu_thread_id()
+    let mut acc: f32 = 0.0
+    for i in 0 to 64 {
+        if i == 8 {
+            break
+        }
+        acc = acc + 1.0
+    }
+    y[t] = acc
+}
