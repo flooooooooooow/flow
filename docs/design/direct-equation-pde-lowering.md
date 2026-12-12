@@ -3,7 +3,7 @@
 Status: draft design and bounded solver-selection reference. The proposed
 syntax is not currently accepted by flowc. The owner requested the direct
 equation capability; the precise grammar and lowering choices below are
-proposals for review, not a declaration of stable language semantics.
+proposals for review. They do not declare stable language semantics.
 
 Related: FM-013 (equation/DAE/ODE/PDE selection) and FM-018 (PDE ownership),
 the [symbolic derivative inventory](../project/idiom-modernization/FM-012-symbolic-derivative-inventory.md),
@@ -30,7 +30,7 @@ gauge. Velocity convention is (∂ᵧψ, -∂ₓψ).
 ## 1. Typed coupled equation lowering (core)
 
 Introduce a bounded experimental equation declaration context; equality in
-that context creates a residual, not assignment. Outside it, existing
+that context creates a residual rather than an assignment. Outside it, existing
 syntax and semantics do not change. Reuse normal expression parsing for
 arithmetic. Add explicit derivative nodes with axis/order/operand and
 source ranges, rather than Unicode text substitution or special-casing
@@ -56,7 +56,7 @@ Create a versioned backend-neutral plan with field layouts, typed
 stencil/FFT operations, solve and RHS stages, residual tolerance,
 time integration, scratch sizes and target capability requirements.
 Use the same plan for both C and MLIR. Numerical kernels are supplied
-by Schnizz, not duplicated in the compiler. Use a package adapter
+by Schnizz; the compiler does not duplicate them. Use a package adapter
 with explicit version/capabilities and checked buffer extents.
 
 ## 2. Poisson solver (Schnizz)
@@ -79,7 +79,8 @@ For rectangular Dirichlet grids, or periodic grids without an available
 FFT implementation, implement geometric multigrid: consistent restriction,
 prolongation, pre/post smoothing and coarse solve; preserve the nullspace
 and boundary values at each level. Detect residual stagnation and iteration
-limits. Nonconvergence is an explicit error, not a successful timestep.
+limits. Nonconvergence is an explicit error and never counts as a
+successful timestep.
 Initially reject unsupported shapes and boundary combinations.
 
 ## 3. Automatic solver selection and coupled integration (core + Schnizz)
@@ -87,7 +88,7 @@ Initially reject unsupported shapes and boundary combinations.
 Select deterministically by typed equation class, grid/boundary facts,
 numerical method and *target-specific* registered backend capability.
 The companion standalone Flow tool implements the first selection table
-and stage counts, not AST inference or numerical execution. Run
+and stage counts. It performs neither AST inference nor numerical execution. Run
 `./flow tool tools/equation_plan/main.flow` to execute its checks.
 
 For explicit RK4, solve the constraint using the current stage vorticity
@@ -128,7 +129,7 @@ claim general GPU support merely because an RHS stencil compiles.
   unsupported cases. Different variable names and reordered equations
   must produce equivalent plans; malformed models must fail closed.
 - Poisson manufactured mode: on [0,2π)² take ψ=sin(x)sin(y).
-  For a five-point stencil take ω=-L_h ψ, not the continuous 2ψ.
+  For a five-point stencil take ω=-L_h ψ rather than the continuous 2ψ.
   Recover ψ up to the fixed gauge and verify the discrete residual.
   Test incompatible mean, zero source, rectangular unequal spacing,
   Dirichlet data, multigrid nonconvergence and FFT normalization.
@@ -154,9 +155,10 @@ claim general GPU support merely because an RHS stencil compiles.
 
 The draft adds a Flow-native bounded reference for the deterministic
 selection rule and counts of coupled RK stages with eight positive and
-negative checks. It consumes pre-established facts, not source syntax.
+negative checks. It consumes pre-established facts rather than source syntax.
 It deliberately does not claim parser, solver, compiler or GPU
-implementation. No local Flow compiler was available in the authoring
-environment; the reference and repository gates remain unexecuted.
-The four implementation workstreams above stay open until executable
-end-to-end evidence exists.
+implementation. The reference runs with
+`./flow tool tools/equation_plan/main.flow`; all eight checks pass, as do the
+repository page gates (wiki nav, links, doc examples, tool layout) for this
+design page. The four implementation workstreams above stay open until
+executable end-to-end evidence exists.
