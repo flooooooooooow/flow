@@ -12,7 +12,8 @@
 #
 # The layout of a Flow struct or array (`mlg_ft_to_mt`, `mlg_llarr_from_ft`)
 # stays in the facade for now: it builds synthetic type nodes through
-# `mlg_new_node` / `mlg_synth_field`, which the facade still owns.
+# `mlg_new_node` / `mlg_synth_field` (in mlir_core) and resolves Flow type
+# references through the facade's own type helpers.
 
 import .fileio { flowc_write_file }
 import .ast { AST_C_INCLUDE, AST_C_EMBED, AST_C_IMPORT }

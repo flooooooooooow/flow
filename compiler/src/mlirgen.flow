@@ -77,7 +77,9 @@ import .mlir_core {
     mlg_refuse, mlg_putc, mlg_s, mlg_span, mlg_i, mlg_i64, mlg_line, mlg_nl,
     mlg_v, mlg_label, mlg_new_label, mlg_has_terminator, mlg_new_val,
     mlg_raw_val, mlg_vty, mlg_set_vty, mlg_vuns, mlg_set_vuns, mlg_vllarr,
-    mlg_ns, mlg_ne, mlg_span_eq, mlg_intern, mlg_intern_lit
+    mlg_ns, mlg_ne, mlg_span_eq, mlg_intern, mlg_intern_lit,
+    mlg_span_is, mlg_span_prefix, mlg_kind, mlg_new_node, mlg_xput,
+    mlg_synth_field
 }
 import .mlir_type {
     mlg_is_struct_mt, mlg_is_llarr_mt, mlg_is_memref_mt, mlg_is_vector_mt,
@@ -196,49 +198,9 @@ function mlg_node_line(m: ptr<Mlg>, node: i32) -> i32 {
     return line
 }
 
-# Output and value primitives live in mlir_core.flow.
-
-# ---------------------------------------------------------------------------
-# Source spans
-# ---------------------------------------------------------------------------
-function mlg_span_is(m: ptr<Mlg>, start: i32, end: i32, lit: string) -> i32 {
-    let p: ptr<u8> = lit
-    let n: i32 = strlen(lit) as i32
-    if end - start != n {
-        return 0
-    }
-    let mut i: i32 = 0
-    while i < n {
-        if m[0].src[start + i] != p[i] {
-            return 0
-        }
-        i = i + 1
-    }
-    return 1
-}
-
-function mlg_span_prefix(m: ptr<Mlg>, start: i32, end: i32, lit: string) -> i32 {
-    let p: ptr<u8> = lit
-    let n: i32 = strlen(lit) as i32
-    if end - start < n {
-        return 0
-    }
-    let mut i: i32 = 0
-    while i < n {
-        if m[0].src[start + i] != p[i] {
-            return 0
-        }
-        i = i + 1
-    }
-    return 1
-}
-
-function mlg_kind(m: ptr<Mlg>, id: i32) -> i32 {
-    if id == AST_NONE {
-        return 0
-    }
-    return m[0].arena.nodes[id].kind
-}
+# Output and value primitives live in mlir_core.flow, as do the AST arena
+# helpers (mlg_kind, mlg_new_node, mlg_xput, mlg_synth_field) and the source
+# span comparisons (mlg_span_is, mlg_span_prefix) they are built on.
 
 # 1 when a local of type `mt` is stored through llvm.alloca. Tensor dialect
 # values are never alloca-backed: they keep value semantics so a mutable
@@ -518,10 +480,6 @@ function mlg_ft_struct(m: ptr<Mlg>, ft: i32) -> i32 {
 }
 
 function mlg_ft_to_mt(m: ptr<Mlg>, ft: i32, at: i32) -> i32
-
-function mlg_new_node(m: ptr<Mlg>, kind: i32, start: i32) -> i32
-function mlg_xput(m: ptr<Mlg>, p: ptr<u8>, n: i32) -> i32
-function mlg_synth_field(m: ptr<Mlg>, ns: i32, ne: i32, ts: i32, te: i32, at: i32) -> i32
 
 # `[T; N]`: the same array<T, N> as Python's array_N_T.
 function mlg_ft_is_fixed(m: ptr<Mlg>, ft: i32) -> i32 {
@@ -15434,57 +15392,10 @@ function mlg_decl_label(k: i32) -> string {
 }
 
 # A fresh AST node past the parsed ones.
-function mlg_new_node(m: ptr<Mlg>, kind: i32, start: i32) -> i32 {
-    if m[0].arena.len >= m[0].arena.cap {
-        mlg_refuse(m, AST_NONE, "AST arena full")
-        return AST_NONE
-    }
-    let id: i32 = m[0].arena.len
-    m[0].arena.len = id + 1
-    m[0].arena.nodes[id].kind = kind
-    m[0].arena.nodes[id].start = start
-    m[0].arena.nodes[id].end = start
-    m[0].arena.nodes[id].a = AST_NONE
-    m[0].arena.nodes[id].b = AST_NONE
-    m[0].arena.nodes[id].c = AST_NONE
-    m[0].arena.nodes[id].next = AST_NONE
-    m[0].arena.nodes[id].ival = 0
-    m[0].arena.nodes[id].name_start = 0
-    m[0].arena.nodes[id].name_end = 0
-    return id
-}
 
 # Append bytes to the synthesized-name area; returns their start or -1.
-function mlg_xput(m: ptr<Mlg>, p: ptr<u8>, n: i32) -> i32 {
-    if m[0].xsrc + n + 1 >= m[0].xsrc_end {
-        mlg_refuse(m, AST_NONE, "no room for synthesized names")
-        return 0 - 1
-    }
-    let s: i32 = m[0].xsrc
-    let mut i: i32 = 0
-    while i < n {
-        m[0].src[s + i] = p[i]
-        i = i + 1
-    }
-    m[0].src[s + n] = 0
-    m[0].xsrc = s + n + 1
-    return s
-}
 
 # A field node named src[ns..ne] of type named src[ts..te].
-function mlg_synth_field(m: ptr<Mlg>, ns: i32, ne: i32, ts: i32, te: i32, at: i32) -> i32 {
-    let f: i32 = mlg_new_node(m, AST_FIELD, at)
-    let t: i32 = mlg_new_node(m, AST_TYPE, at)
-    if f == AST_NONE or t == AST_NONE {
-        return AST_NONE
-    }
-    m[0].arena.nodes[t].name_start = ts
-    m[0].arena.nodes[t].name_end = te
-    m[0].arena.nodes[f].name_start = ns
-    m[0].arena.nodes[f].name_end = ne
-    m[0].arena.nodes[f].a = t
-    return f
-}
 
 function mlg_skip_space(m: ptr<Mlg>, i0: i32) -> i32 {
     let mut i: i32 = i0
