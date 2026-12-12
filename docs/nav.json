@@ -1290,6 +1290,10 @@
           "path": "design/denotational-mlir.md"
         },
         {
+          "label": "Direct equation PDE lowering",
+          "path": "design/direct-equation-pde-lowering.md"
+        },
+        {
           "label": "GPU layout algebra (CuTe research)",
           "path": "design/gpu-cute-layout.md"
         },
