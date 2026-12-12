@@ -328,6 +328,40 @@ export function mlg_span_eq(m: ptr<Mlg>, a0: i32, a1: i32, b0: i32, b1: i32) -> 
     return 1
 }
 
+# 1 when src[start..end) is exactly `lit`.
+export function mlg_span_is(m: ptr<Mlg>, start: i32, end: i32, lit: string) -> i32 {
+    let p: ptr<u8> = lit
+    let n: i32 = strlen(lit) as i32
+    if end - start != n {
+        return 0
+    }
+    let mut i: i32 = 0
+    while i < n {
+        if m[0].src[start + i] != p[i] {
+            return 0
+        }
+        i = i + 1
+    }
+    return 1
+}
+
+# 1 when src[start..end) begins with `lit`.
+export function mlg_span_prefix(m: ptr<Mlg>, start: i32, end: i32, lit: string) -> i32 {
+    let p: ptr<u8> = lit
+    let n: i32 = strlen(lit) as i32
+    if end - start < n {
+        return 0
+    }
+    let mut i: i32 = 0
+    while i < n {
+        if m[0].src[start + i] != p[i] {
+            return 0
+        }
+        i = i + 1
+    }
+    return 1
+}
+
 # 1 under FLOWC_MLIR_SIZE_T=32: the ILP32 / wasm32 ABI of Python's
 # ---------------------------------------------------------------------------
 # Output
@@ -613,4 +647,67 @@ export function mlg_intern(m: ptr<Mlg>, p: ptr<u8>, n: i32) -> i32 {
 export function mlg_intern_lit(m: ptr<Mlg>, lit: string) -> i32 {
     let p: ptr<u8> = lit
     return mlg_intern(m, p, strlen(lit) as i32)
+}
+
+# ---------------------------------------------------------------------------
+# AST nodes past the parse
+# ---------------------------------------------------------------------------
+export function mlg_kind(m: ptr<Mlg>, id: i32) -> i32 {
+    if id == AST_NONE {
+        return 0
+    }
+    return m[0].arena.nodes[id].kind
+}
+
+# A fresh AST node past the parsed ones.
+export function mlg_new_node(m: ptr<Mlg>, kind: i32, start: i32) -> i32 {
+    if m[0].arena.len >= m[0].arena.cap {
+        mlg_refuse(m, AST_NONE, "AST arena full")
+        return AST_NONE
+    }
+    let id: i32 = m[0].arena.len
+    m[0].arena.len = id + 1
+    m[0].arena.nodes[id].kind = kind
+    m[0].arena.nodes[id].start = start
+    m[0].arena.nodes[id].end = start
+    m[0].arena.nodes[id].a = AST_NONE
+    m[0].arena.nodes[id].b = AST_NONE
+    m[0].arena.nodes[id].c = AST_NONE
+    m[0].arena.nodes[id].next = AST_NONE
+    m[0].arena.nodes[id].ival = 0
+    m[0].arena.nodes[id].name_start = 0
+    m[0].arena.nodes[id].name_end = 0
+    return id
+}
+
+# Append bytes to the synthesized-name area; returns their start or -1.
+export function mlg_xput(m: ptr<Mlg>, p: ptr<u8>, n: i32) -> i32 {
+    if m[0].xsrc + n + 1 >= m[0].xsrc_end {
+        mlg_refuse(m, AST_NONE, "no room for synthesized names")
+        return 0 - 1
+    }
+    let s: i32 = m[0].xsrc
+    let mut i: i32 = 0
+    while i < n {
+        m[0].src[s + i] = p[i]
+        i = i + 1
+    }
+    m[0].src[s + n] = 0
+    m[0].xsrc = s + n + 1
+    return s
+}
+
+# A field node named src[ns..ne] of type named src[ts..te].
+export function mlg_synth_field(m: ptr<Mlg>, ns: i32, ne: i32, ts: i32, te: i32, at: i32) -> i32 {
+    let f: i32 = mlg_new_node(m, AST_FIELD, at)
+    let t: i32 = mlg_new_node(m, AST_TYPE, at)
+    if f == AST_NONE or t == AST_NONE {
+        return AST_NONE
+    }
+    m[0].arena.nodes[t].name_start = ts
+    m[0].arena.nodes[t].name_end = te
+    m[0].arena.nodes[f].name_start = ns
+    m[0].arena.nodes[f].name_end = ne
+    m[0].arena.nodes[f].a = t
+    return f
 }
