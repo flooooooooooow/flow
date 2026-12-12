@@ -303,6 +303,31 @@ export function mlg_refuse(m: ptr<Mlg>, node: i32, why: string) {
     }
 }
 
+# ---------------------------------------------------------------------------
+# Source spans and node names
+# ---------------------------------------------------------------------------
+export function mlg_ns(m: ptr<Mlg>, id: i32) -> i32 {
+    return m[0].arena.nodes[id].name_start
+}
+
+export function mlg_ne(m: ptr<Mlg>, id: i32) -> i32 {
+    return m[0].arena.nodes[id].name_end
+}
+
+export function mlg_span_eq(m: ptr<Mlg>, a0: i32, a1: i32, b0: i32, b1: i32) -> i32 {
+    if a1 - a0 != b1 - b0 {
+        return 0
+    }
+    let mut i: i32 = 0
+    while i < a1 - a0 {
+        if m[0].src[a0 + i] != m[0].src[b0 + i] {
+            return 0
+        }
+        i = i + 1
+    }
+    return 1
+}
+
 # 1 under FLOWC_MLIR_SIZE_T=32: the ILP32 / wasm32 ABI of Python's
 # ---------------------------------------------------------------------------
 # Output
@@ -334,30 +359,6 @@ export function mlg_span(m: ptr<Mlg>, start: i32, end: i32) {
         mlg_putc(m, m[0].src[i])
         i = i + 1
     }
-}
-
-# The source span of a node's name, and whether two spans of m[0].src hold
-# the same bytes.
-export function mlg_ns(m: ptr<Mlg>, id: i32) -> i32 {
-    return m[0].arena.nodes[id].name_start
-}
-
-export function mlg_ne(m: ptr<Mlg>, id: i32) -> i32 {
-    return m[0].arena.nodes[id].name_end
-}
-
-export function mlg_span_eq(m: ptr<Mlg>, a0: i32, a1: i32, b0: i32, b1: i32) -> i32 {
-    if a1 - a0 != b1 - b0 {
-        return 0
-    }
-    let mut i: i32 = 0
-    while i < a1 - a0 {
-        if m[0].src[a0 + i] != m[0].src[b0 + i] {
-            return 0
-        }
-        i = i + 1
-    }
-    return 1
 }
 
 export function mlg_i(m: ptr<Mlg>, val: i32) {
@@ -567,4 +568,49 @@ export function mlg_vllarr(m: ptr<Mlg>, v: i32) -> i32 {
         return m[0].a_llarr[0 - v - 1]
     }
     return 0
+}
+
+# ---------------------------------------------------------------------------
+# Strings
+# ---------------------------------------------------------------------------
+# Intern bytes [p, p+n) as a string_constants key; returns its index.
+export function mlg_intern(m: ptr<Mlg>, p: ptr<u8>, n: i32) -> i32 {
+    let mut i: i32 = 0
+    while i < m[0].nstr {
+        if m[0].s_len[i] == n {
+            let off: i32 = m[0].s_off[i]
+            let mut j: i32 = 0
+            let mut same: i32 = 1
+            while j < n and same == 1 {
+                if m[0].pool[off + j] != p[j] {
+                    same = 0
+                }
+                j = j + 1
+            }
+            if same == 1 {
+                return i
+            }
+        }
+        i = i + 1
+    }
+    if m[0].nstr >= MLG_MAX_STRS or m[0].pool_len + n >= MLG_POOL_CAP {
+        mlg_refuse(m, AST_NONE, "too many string constants")
+        return 0
+    }
+    let k: i32 = m[0].nstr
+    m[0].s_off[k] = m[0].pool_len
+    m[0].s_len[k] = n
+    let mut j2: i32 = 0
+    while j2 < n {
+        m[0].pool[m[0].pool_len + j2] = p[j2]
+        j2 = j2 + 1
+    }
+    m[0].pool_len = m[0].pool_len + n
+    m[0].nstr = k + 1
+    return k
+}
+
+export function mlg_intern_lit(m: ptr<Mlg>, lit: string) -> i32 {
+    let p: ptr<u8> = lit
+    return mlg_intern(m, p, strlen(lit) as i32)
 }

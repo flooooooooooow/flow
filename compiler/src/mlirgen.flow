@@ -77,7 +77,7 @@ import .mlir_core {
     mlg_refuse, mlg_putc, mlg_s, mlg_span, mlg_i, mlg_i64, mlg_line, mlg_nl,
     mlg_v, mlg_label, mlg_new_label, mlg_has_terminator, mlg_new_val,
     mlg_raw_val, mlg_vty, mlg_set_vty, mlg_vuns, mlg_set_vuns, mlg_vllarr,
-    mlg_ns, mlg_ne, mlg_span_eq
+    mlg_ns, mlg_ne, mlg_span_eq, mlg_intern, mlg_intern_lit
 }
 import .mlir_type {
     mlg_is_struct_mt, mlg_is_llarr_mt, mlg_is_memref_mt, mlg_is_vector_mt,
@@ -86,6 +86,11 @@ import .mlir_type {
     mlg_vector_of, mlg_type_put
 }
 import .mlir_cast { mlg_cast_scalar }
+import .mlir_effects {
+    mlg_find_effect, mlg_find_cap, mlg_chain_named, mlg_add_effect,
+    mlg_add_capability, mlg_intern_eff_op, mlg_emit_unhandled_call,
+    mlg_put_unhandled_effect
+}
 import .mlir_pointer {
     mlg_pointer_load, mlg_pointer_store, mlg_pointer_field,
     mlg_pointer_index_i64, mlg_pointer_array_elem, mlg_pointer_offset,
@@ -1426,48 +1431,6 @@ function mlg_field_member_mt(m: ptr<Mlg>, f: i32) -> i32 {
 # ---------------------------------------------------------------------------
 # Strings
 # ---------------------------------------------------------------------------
-# Intern bytes [p, p+n) as a string_constants key; returns its index.
-function mlg_intern(m: ptr<Mlg>, p: ptr<u8>, n: i32) -> i32 {
-    let mut i: i32 = 0
-    while i < m[0].nstr {
-        if m[0].s_len[i] == n {
-            let off: i32 = m[0].s_off[i]
-            let mut j: i32 = 0
-            let mut same: i32 = 1
-            while j < n and same == 1 {
-                if m[0].pool[off + j] != p[j] {
-                    same = 0
-                }
-                j = j + 1
-            }
-            if same == 1 {
-                return i
-            }
-        }
-        i = i + 1
-    }
-    if m[0].nstr >= MLG_MAX_STRS or m[0].pool_len + n >= MLG_POOL_CAP {
-        mlg_refuse(m, AST_NONE, "too many string constants")
-        return 0
-    }
-    let k: i32 = m[0].nstr
-    m[0].s_off[k] = m[0].pool_len
-    m[0].s_len[k] = n
-    let mut j2: i32 = 0
-    while j2 < n {
-        m[0].pool[m[0].pool_len + j2] = p[j2]
-        j2 = j2 + 1
-    }
-    m[0].pool_len = m[0].pool_len + n
-    m[0].nstr = k + 1
-    return k
-}
-
-function mlg_intern_lit(m: ptr<Mlg>, lit: string) -> i32 {
-    let p: ptr<u8> = lit
-    return mlg_intern(m, p, strlen(lit) as i32)
-}
-
 # Intern a source string literal token; with `nl`, as println's `"..\n"`.
 function mlg_intern_src(m: ptr<Mlg>, id: i32, nl: i32) -> i32 {
     let s: i32 = m[0].arena.nodes[id].start
@@ -4664,10 +4627,6 @@ function mlg_emit_array_ctor(m: ptr<Mlg>, e: i32) -> i32 {
     free(raw)
     return b
 }
-
-function mlg_find_effect(m: ptr<Mlg>, ns: i32, ne: i32) -> i32
-function mlg_find_cap(m: ptr<Mlg>, ns: i32, ne: i32) -> i32
-function mlg_chain_named(m: ptr<Mlg>, c: i32, ns: i32, ne: i32) -> i32
 
 # 1 when src[ns..ne] spells src[a0..a1] + "_" + src[b0..b1].
 function mlg_span_is_join(m: ptr<Mlg>, ns: i32, ne: i32, a0: i32, a1: i32, b0: i32, b1: i32) -> i32 {
@@ -16235,6 +16194,11 @@ function mlg_add_const(m: ptr<Mlg>, d: i32) {
 # ---------------------------------------------------------------------------
 # Algebraic effects (Python generate_effect, generate_capability,
 # _generate_effects_init, generate_handle)
+#
+# The effect and capability registry, the unhandled-effect call and the
+# helper it calls live in mlir_effects.flow. The dispatch function, vtable and
+# handle emission below spell operation signatures, so they stay here until
+# type-layout lowering moves.
 # ---------------------------------------------------------------------------
 # An AST_FN named `<src[a0..a1]>_<src[b0..b1]>` with the given parts.
 function mlg_synth_fn2(m: ptr<Mlg>, a0: i32, a1: i32, b0: i32, b1: i32, params: i32, ret: i32, body: i32, at: i32) -> i32 {
@@ -16268,68 +16232,7 @@ function mlg_synth_fn2(m: ptr<Mlg>, a0: i32, a1: i32, b0: i32, b1: i32, params: 
     return f
 }
 
-function mlg_find_effect(m: ptr<Mlg>, ns: i32, ne: i32) -> i32 {
-    let mut i: i32 = 0
-    while i < m[0].nef {
-        let d: i32 = m[0].ef_node[i]
-        if mlg_span_eq(m, ns, ne, mlg_ns(m, d), mlg_ne(m, d)) == 1 {
-            return i
-        }
-        i = i + 1
-    }
-    return 0 - 1
-}
-
-function mlg_find_cap(m: ptr<Mlg>, ns: i32, ne: i32) -> i32 {
-    let mut i: i32 = 0
-    while i < m[0].ncap {
-        let d: i32 = m[0].cap_node[i]
-        if mlg_span_eq(m, ns, ne, mlg_ns(m, d), mlg_ne(m, d)) == 1 {
-            return d
-        }
-        i = i + 1
-    }
-    return AST_NONE
-}
-
-# The node in chain c (effect ops, capability methods, effect names) named
-# src[ns..ne], or AST_NONE.
-function mlg_chain_named(m: ptr<Mlg>, c: i32, ns: i32, ne: i32) -> i32 {
-    let mut x: i32 = c
-    while x != AST_NONE {
-        if mlg_span_eq(m, ns, ne, mlg_ns(m, x), mlg_ne(m, x)) == 1 {
-            return x
-        }
-        x = m[0].arena.nodes[x].next
-    }
-    return AST_NONE
-}
-
-function mlg_add_effect(m: ptr<Mlg>, d: i32) {
-    if m[0].nef >= MLG_MAX_ENUMS {
-        mlg_refuse(m, d, "too many effects")
-        return
-    }
-    if mlg_find_effect(m, mlg_ns(m, d), mlg_ne(m, d)) >= 0 {
-        mlg_refuse(m, d, "duplicate effect")
-        return
-    }
-    m[0].ef_node[m[0].nef] = d
-    m[0].nef = m[0].nef + 1
-}
-
-function mlg_add_capability(m: ptr<Mlg>, d: i32) {
-    if m[0].ncap >= MLG_MAX_ENUMS {
-        mlg_refuse(m, d, "too many capabilities")
-        return
-    }
-    if mlg_find_cap(m, mlg_ns(m, d), mlg_ne(m, d)) != AST_NONE {
-        mlg_refuse(m, d, "duplicate capability")
-        return
-    }
-    m[0].cap_node[m[0].ncap] = d
-    m[0].ncap = m[0].ncap + 1
-}
+function mlg_add_fn(m: ptr<Mlg>, f: i32, ext: i32)
 
 # After every declaration is collected: the dispatch functions `E_op` and
 # the capability methods `C_m` join the function table, as Python adds them
@@ -16411,49 +16314,6 @@ function mlg_ret_of(m: ptr<Mlg>, rnode: i32, at: i32) -> i32 {
         return MT_VOID
     }
     return mlg_ft_to_mt(m, rnode, at)
-}
-
-# Intern `"E.op"` for the unhandled-effect message.
-function mlg_intern_eff_op(m: ptr<Mlg>, d: i32, op: i32) -> i32 {
-    let es: i32 = mlg_ns(m, d)
-    let ee: i32 = mlg_ne(m, d)
-    let os: i32 = mlg_ns(m, op)
-    let oe: i32 = mlg_ne(m, op)
-    let n: i32 = (ee - es) + (oe - os) + 3
-    let tmp: ptr<u8> = malloc((n + 1) as i64)
-    tmp[0] = 34
-    let mut i: i32 = 0
-    while i < ee - es {
-        tmp[1 + i] = m[0].src[es + i]
-        i = i + 1
-    }
-    tmp[1 + i] = 46
-    let mut j: i32 = 0
-    while j < oe - os {
-        tmp[2 + i + j] = m[0].src[os + j]
-        j = j + 1
-    }
-    tmp[n - 1] = 34
-    let k: i32 = mlg_intern(m, tmp, n)
-    free(tmp)
-    return k
-}
-
-# func.call @__flow_unhandled_effect(@str_k): the C backend's
-# _flow_unhandled_effect, taken when no installed handler has the op.
-function mlg_emit_unhandled_call(m: ptr<Mlg>, k: i32) {
-    let p: i32 = mlg_new_val(m, MT_PTR)
-    mlg_line(m)
-    mlg_v(m, p)
-    mlg_s(m, " = llvm.mlir.addressof @str_")
-    mlg_i(m, k)
-    mlg_s(m, " : !llvm.ptr")
-    mlg_nl(m)
-    mlg_line(m)
-    mlg_s(m, "func.call @__flow_unhandled_effect(")
-    mlg_v(m, p)
-    mlg_s(m, ") : (!llvm.ptr) -> ()")
-    mlg_nl(m)
 }
 
 function mlg_emit_effect(m: ptr<Mlg>, d: i32) {
@@ -23180,79 +23040,6 @@ function mlg_put_lc_decls(m: ptr<Mlg>) {
     }
 }
 
-# 1 when the program is compiled with strict effects fixed on, as the C
-# backend's flowc_cgen_eff_strict: FLOWC_STRICT_EFFECTS=1 and no
-# FLOWC_PERMISSIVE_EFFECTS=1. Otherwise FLOW_PERMISSIVE_EFFECTS=1 at run
-# time turns the unhandled abort off.
-function mlg_eff_strict_compile() -> i32 {
-    let pe: string = getenv("FLOWC_PERMISSIVE_EFFECTS")
-    let pep: ptr<u8> = pe as ptr<u8>
-    if pep != null and pep[0] == 49 {
-        return 0
-    }
-    let se: string = getenv("FLOWC_STRICT_EFFECTS")
-    let sep: ptr<u8> = se as ptr<u8>
-    if sep != null and sep[0] == 49 {
-        return 1
-    }
-    return 0
-}
-
-# The C backend's _flow_unhandled_effect: under strict effects, print
-# `flow: unhandled effect E.op (...)` to stderr and abort. arg0 is "E.op".
-function mlg_put_unhandled_effect(m: ptr<Mlg>) {
-    let sz: string = mlg_szs(m)
-    mlg_s(m, "  func.func private @__flow_unhandled_effect(%arg0: !llvm.ptr) {\n")
-    if mlg_eff_strict_compile() == 1 {
-        mlg_s(m, "    %strict = arith.constant true\n")
-    } else {
-        mlg_s(m, "    %name = llvm.mlir.addressof @str_")
-        mlg_i(m, mlg_intern_lit(m, "\"FLOW_PERMISSIVE_EFFECTS\""))
-        mlg_s(m, " : !llvm.ptr\n")
-        mlg_s(m, "    %env = func.call @getenv(%name) : (!llvm.ptr) -> !llvm.ptr\n")
-        mlg_s(m, "    %z = llvm.mlir.zero : !llvm.ptr\n")
-        mlg_s(m, "    %has = llvm.icmp \"ne\" %env, %z : !llvm.ptr\n")
-        mlg_s(m, "    %perm = scf.if %has -> (i1) {\n")
-        mlg_s(m, "      %ch = llvm.load %env : !llvm.ptr -> i8\n")
-        mlg_s(m, "      %one = arith.constant 49 : i8\n")
-        mlg_s(m, "      %eq = arith.cmpi eq, %ch, %one : i8\n")
-        mlg_s(m, "      scf.yield %eq : i1\n")
-        mlg_s(m, "    } else {\n")
-        mlg_s(m, "      %f = arith.constant false\n")
-        mlg_s(m, "      scf.yield %f : i1\n")
-        mlg_s(m, "    }\n")
-        mlg_s(m, "    %t = arith.constant true\n")
-        mlg_s(m, "    %strict = arith.xori %perm, %t : i1\n")
-    }
-    mlg_s(m, "    scf.if %strict {\n")
-    mlg_s(m, "      %fd = arith.constant 2 : i32\n")
-    mlg_s(m, "      %pre = llvm.mlir.addressof @str_")
-    mlg_i(m, mlg_intern_lit(m, "\"flow: unhandled effect \""))
-    mlg_s(m, " : !llvm.ptr\n")
-    mlg_s(m, "      %post = llvm.mlir.addressof @str_")
-    mlg_i(m, mlg_intern_lit(m, "\" (set FLOW_PERMISSIVE_EFFECTS=1 to allow zero defaults)\\n\""))
-    mlg_s(m, " : !llvm.ptr\n")
-    mlg_s(m, "      %n0 = func.call @strlen(%pre) : (!llvm.ptr) -> ")
-    mlg_s(m, sz)
-    mlg_s(m, "\n      %w0 = func.call @write(%fd, %pre, %n0) : (i32, !llvm.ptr, ")
-    mlg_s(m, sz)
-    mlg_s(m, ") -> ")
-    mlg_s(m, sz)
-    mlg_s(m, "\n      %n1 = func.call @strlen(%arg0) : (!llvm.ptr) -> ")
-    mlg_s(m, sz)
-    mlg_s(m, "\n      %w1 = func.call @write(%fd, %arg0, %n1) : (i32, !llvm.ptr, ")
-    mlg_s(m, sz)
-    mlg_s(m, ") -> ")
-    mlg_s(m, sz)
-    mlg_s(m, "\n      %n2 = func.call @strlen(%post) : (!llvm.ptr) -> ")
-    mlg_s(m, sz)
-    mlg_s(m, "\n      %w2 = func.call @write(%fd, %post, %n2) : (i32, !llvm.ptr, ")
-    mlg_s(m, sz)
-    mlg_s(m, ") -> ")
-    mlg_s(m, sz)
-    mlg_s(m, "\n      func.call @abort() : () -> ()\n    }\n    func.return\n  }\n")
-}
-
 function mlg_put_str_of(m: ptr<Mlg>, name: string, arg_t: string, fmt: string, cap: string) {
     let sz: string = mlg_szs(m)
     mlg_s(m, "  func.func private @")
@@ -23418,7 +23205,7 @@ function mlg_put_helpers(m: ptr<Mlg>) {
         mlg_s(m, "\n    func.call @abort() : () -> ()\n    func.return\n  }\n")
     }
     if (m[0].hp_need & HP_EFFECT) != 0 {
-        mlg_put_unhandled_effect(m)
+        mlg_put_unhandled_effect(m, mlg_szs(m))
     }
     if (m[0].hp_need & HP_STR_I64) != 0 {
         mlg_put_str_of(m, "__flow_str_of_i64", "i64", "\"%lld\"", "32")
