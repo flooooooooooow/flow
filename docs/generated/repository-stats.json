@@ -5,12 +5,12 @@
       "lines": 1537
     },
     "documentation": {
-      "files": 245,
-      "lines": 49389
+      "files": 279,
+      "lines": 56500
     },
     "examples": {
-      "files": 463,
-      "lines": 117143
+      "files": 483,
+      "lines": 120767
     },
     "python_compiler": {
       "files": 0,
@@ -21,20 +21,20 @@
       "lines": 231
     },
     "runtime": {
-      "files": 49,
-      "lines": 10175
+      "files": 54,
+      "lines": 12865
     },
     "self_hosted_compiler": {
-      "files": 112,
-      "lines": 119294
+      "files": 121,
+      "lines": 124330
     },
     "standard_library": {
-      "files": 131,
-      "lines": 44588
+      "files": 139,
+      "lines": 46507
     },
     "tests": {
-      "files": 852,
-      "lines": 58995
+      "files": 1034,
+      "lines": 75484
     },
     "verify_corpus": {
       "files": 1078,
@@ -42,47 +42,47 @@
     }
   },
   "badges": {
-    "examples": "463 examples",
-    "flow": "494k Flow LOC",
-    "loc": "694k LOC",
+    "examples": "483 examples",
+    "flow": "536k Flow LOC",
+    "loc": "875k LOC",
     "proofs": "1078 verify files",
-    "stdlib": "131 modules",
-    "tests": "852 tests"
+    "stdlib": "139 modules",
+    "tests": "1034 tests"
   },
-  "commit": "c7040155f89c",
-  "generated_at": "2026-10-13T00:13:20Z",
+  "commit": "c713950afa83",
+  "generated_at": "2026-12-12T02:04:35Z",
   "languages": {
     "C": {
-      "files": 122,
-      "lines": 116895
+      "files": 126,
+      "lines": 229429
     },
     "C++": {
       "files": 22,
       "lines": 9379
     },
     "C/C++ headers": {
-      "files": 55,
-      "lines": 11456
+      "files": 57,
+      "lines": 11644
     },
     "CSS": {
       "files": 16,
-      "lines": 4259
+      "lines": 4361
     },
     "Flow": {
-      "files": 3754,
-      "lines": 493704
+      "files": 4041,
+      "lines": 536378
     },
     "HTML": {
-      "files": 223,
-      "lines": 39957
+      "files": 365,
+      "lines": 62624
     },
     "JavaScript": {
-      "files": 201,
-      "lines": 11048
+      "files": 346,
+      "lines": 11776
     },
     "Objective-C": {
-      "files": 44,
-      "lines": 4988
+      "files": 46,
+      "lines": 7418
     },
     "Objective-C++": {
       "files": 1,
@@ -98,15 +98,15 @@
     },
     "Shell": {
       "files": 4,
-      "lines": 133
+      "lines": 159
     }
   },
   "methodology": "Tracked source files only; physical lines include comments and blanks; third_party and generated/build directories are excluded.",
   "proof_documents": 1080,
   "schema_version": 1,
   "totals": {
-    "source_files": 4487,
-    "source_lines": 694103,
-    "tracked_files": 10993
+    "source_files": 5069,
+    "source_lines": 875452,
+    "tracked_files": 14647
   }
 }
