@@ -607,7 +607,7 @@ and the rest were 1 ulp away; the round trips matched all 256.
 
 - The `@gpu` emitter in `compiler/src/mlirgen.flow` accepts thread and
   block ids, `+ - * /`, integer `%`, comparisons, `if`, counted `for`
-  loops, loads, stores and `gpu_barrier()`. Integer `%` is the host's
+  loops, `while` loops, loads, stores and `gpu_barrier()`. Integer `%` is the host's
   truncating remainder (the sign follows the dividend), lowered to
   `arith.remsi` on signed scalars (#1770); float and unsigned `%` are
   refused by name. Integer `& | ^ << >>` lower to `arith.andi`, `ori`,
