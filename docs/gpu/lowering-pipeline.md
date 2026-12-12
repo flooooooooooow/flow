@@ -616,7 +616,12 @@ and the rest were 1 ulp away; the round trips matched all 256.
   operand's width or more is undefined on the host and poison in `arith`.
   `and` and `or` short-circuit as on the host: the right side is
   evaluated inside an `scf.if` only when it decides the result, so
-  `i < n and x[i] > 0.0` never loads `x[n]`. A cast between two scalar
+  `i < n and x[i] > 0.0` never loads `x[n]`. `break` and `continue` in a
+  `while` loop leave or skip a round through a loop-carried code the body
+  resets every round: the rest of a block after a statement that may reach
+  one runs inside an `scf.if` on that code, so a barrier there is refused
+  (#1960). In a `for` loop, whose `scf.for` has no early exit, both are
+  refused by name. A cast between two scalar
   types is the arith conversion the host's C cast performs (`arith.sitofp`
   and `fptosi`, `extf` and `truncf`, `extsi` and `trunci`); a cast to or
   from a pointer, bool or unsigned type is refused by name. It inlines

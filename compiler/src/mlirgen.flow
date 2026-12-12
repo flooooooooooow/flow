@@ -21835,27 +21835,84 @@ function mlg_gpu_inline(m: ptr<Mlg>, e: i32, f: i32, t: ptr<i32>) -> i32 {
 # new local of the same name look like an assignment to the dead one, and
 # the enclosing scf.if or scf.for would yield an SSA value defined in a
 # region that has closed.
-function mlg_gpu_stmts(m: ptr<Mlg>, b: i32) {
-    if b == AST_NONE {
-        return
+function mlg_gpu_guard(m: ptr<Mlg>, s0: i32)
+function mlg_gpu_breaks(m: ptr<Mlg>, b: i32) -> i32
+
+# 1 when statement `s` breaks or continues the loop whose body is being
+# emitted, directly or inside an if arm. A nested for or while has its own,
+# so it does not count.
+function mlg_gpu_breaks_stmt(m: ptr<Mlg>, s: i32) -> i32 {
+    if s == AST_NONE {
+        return 0
     }
+    let k: i32 = mlg_kind(m, s)
+    if k == AST_BREAK or k == AST_CONTINUE {
+        return 1
+    }
+    if k == AST_FOR or k == AST_WHILE or k == AST_MATCH {
+        return 0
+    }
+    if k == AST_IF {
+        if mlg_gpu_breaks(m, m[0].arena.nodes[s].b) == 1 or mlg_gpu_breaks(m, m[0].arena.nodes[s].c) == 1 {
+            return 1
+        }
+    }
+    return 0
+}
+
+function mlg_gpu_breaks_from(m: ptr<Mlg>, s0: i32) -> i32 {
+    let mut s: i32 = s0
+    while s != AST_NONE {
+        if mlg_gpu_breaks_stmt(m, s) == 1 {
+            return 1
+        }
+        s = m[0].arena.nodes[s].next
+    }
+    return 0
+}
+
+function mlg_gpu_breaks(m: ptr<Mlg>, b: i32) -> i32 {
+    if b == AST_NONE {
+        return 0
+    }
+    return mlg_gpu_breaks_from(m, m[0].arena.nodes[b].a)
+}
+
+# MLIRGpuGenerator.generate_statements, from a statement in a chain. Inside a
+# loop the rest of a block after a break or continue is dead, and after a
+# statement that may reach one it runs only while the loop's code is 0
+# (#1960).
+function mlg_gpu_stmts_from(m: ptr<Mlg>, s0: i32) {
     let saved: i32 = m[0].nloc
-    let mut s: i32 = m[0].arena.nodes[b].a
+    let mut s: i32 = s0
     while s != AST_NONE and m[0].err == 0 {
         mlg_gpu_stmt(m, s)
-        s = m[0].arena.nodes[s].next
+        let k: i32 = mlg_kind(m, s)
+        let nx: i32 = m[0].arena.nodes[s].next
+        if k == AST_BREAK or k == AST_CONTINUE {
+            s = AST_NONE
+        } elif m[0].gpu_code >= 0 and nx != AST_NONE and mlg_gpu_breaks_stmt(m, s) == 1 {
+            mlg_gpu_guard(m, nx)
+            s = AST_NONE
+        } else {
+            s = nx
+        }
     }
     m[0].nloc = saved
 }
 
+function mlg_gpu_stmts(m: ptr<Mlg>, b: i32) {
+    if b == AST_NONE {
+        return
+    }
+    mlg_gpu_stmts_from(m, m[0].arena.nodes[b].a)
+}
+
 # Python _assigned_locals and _collect_declared_vars_from_block of the
 # GPU generator (top level and if branches; declared also looks into fors).
-function mlg_gpu_assigned(m: ptr<Mlg>, b: i32, buf: ptr<i32>, n0: i32) -> i32 {
+function mlg_gpu_assigned_from(m: ptr<Mlg>, s0: i32, buf: ptr<i32>, n0: i32) -> i32 {
     let mut n: i32 = n0
-    if b == AST_NONE {
-        return n
-    }
-    let mut s: i32 = m[0].arena.nodes[b].a
+    let mut s: i32 = s0
     while s != AST_NONE {
         let k: i32 = mlg_kind(m, s)
         if k == AST_ASSIGN and mlg_kind(m, m[0].arena.nodes[s].a) == AST_IDENT {
@@ -21875,6 +21932,13 @@ function mlg_gpu_assigned(m: ptr<Mlg>, b: i32, buf: ptr<i32>, n0: i32) -> i32 {
         s = m[0].arena.nodes[s].next
     }
     return n
+}
+
+function mlg_gpu_assigned(m: ptr<Mlg>, b: i32, buf: ptr<i32>, n0: i32) -> i32 {
+    if b == AST_NONE {
+        return n0
+    }
+    return mlg_gpu_assigned_from(m, m[0].arena.nodes[b].a, buf, n0)
 }
 
 function mlg_gpu_declares(m: ptr<Mlg>, b: i32, ns: i32, ne: i32) -> i32 {
@@ -21907,6 +21971,12 @@ function mlg_gpu_declares(m: ptr<Mlg>, b: i32, ns: i32, ne: i32) -> i32 {
 # locals.
 function mlg_gpu_for(m: ptr<Mlg>, st: i32) {
     let body: i32 = m[0].arena.nodes[st].c
+    # scf.for has no early exit, so a break or continue in one is refused by
+    # name rather than ignored (#1960).
+    if mlg_gpu_breaks(m, body) == 1 {
+        mlg_refuse(m, st, "break or continue in a for loop in an @gpu kernel")
+        return
+    }
     let names: ptr<i32> = mlg_names_new()
     let nn: i32 = mlg_gpu_assigned(m, body, names, 0)
     let locs: ptr<i32> = mlg_alloc_i32(MLG_MAX_MERGE)
@@ -22091,6 +22161,133 @@ function mlg_gpu_yield(m: ptr<Mlg>, locs: ptr<i32>, n: i32) {
     mlg_nl(m)
 }
 
+# A loop's break/continue code joins the values an if arm or a guarded
+# remainder of a block carries out, so its assignment survives the scf.if
+# (#1960).
+function mlg_gpu_add_code(m: ptr<Mlg>, locs: ptr<i32>, nc0: i32, flow: i32) -> i32 {
+    let mut nc: i32 = nc0
+    if flow == 0 or m[0].gpu_code < 0 or nc >= MLG_MAX_MERGE {
+        return nc
+    }
+    let mut i: i32 = 0
+    while i < nc {
+        if locs[i] == m[0].gpu_code {
+            return nc
+        }
+        i = i + 1
+    }
+    locs[nc] = m[0].gpu_code
+    return nc + 1
+}
+
+# The rest of a block after a statement that may break or continue: it runs
+# only while the loop's code is 0, and carries its assignments out like an
+# if arm (#1960).
+function mlg_gpu_guard(m: ptr<Mlg>, s0: i32) {
+    let names: ptr<i32> = mlg_names_new()
+    let nn: i32 = mlg_gpu_assigned_from(m, s0, names, 0)
+    let locs: ptr<i32> = mlg_alloc_i32(MLG_MAX_MERGE)
+    let mut nc: i32 = 0
+    let mut q: i32 = 0
+    while q < nn {
+        let l: i32 = mlg_find_local(m, names[2 * q], names[2 * q + 1])
+        if l >= 0 and l != m[0].gpu_code and nc < MLG_MAX_MERGE {
+            locs[nc] = l
+            nc = nc + 1
+        }
+        q = q + 1
+    }
+    mlg_free_i32(names)
+    nc = mlg_gpu_add_code(m, locs, nc, 1)
+    let old: ptr<i32> = mlg_alloc_i32(nc + 1)
+    let res: ptr<i32> = mlg_alloc_i32(nc + 1)
+    let mut i: i32 = 0
+    while i < nc {
+        old[i] = m[0].l_ssa[locs[i]]
+        res[i] = mlg_gpu_new(m)
+        i = i + 1
+    }
+    let code: i32 = m[0].gpu_code
+    let zero: i32 = mlg_gpu_new(m)
+    let runs: i32 = mlg_gpu_new(m)
+    mlg_line(m)
+    mlg_gpu_v(m, zero)
+    mlg_s(m, " = arith.constant 0 : ")
+    mlg_gpu_put_type(m, m[0].l_mt[code])
+    mlg_nl(m)
+    mlg_line(m)
+    mlg_gpu_v(m, runs)
+    mlg_s(m, " = arith.cmpi eq, ")
+    mlg_gpu_v(m, m[0].l_ssa[code])
+    mlg_s(m, ", ")
+    mlg_gpu_v(m, zero)
+    mlg_s(m, " : ")
+    mlg_gpu_put_type(m, m[0].l_mt[code])
+    mlg_nl(m)
+    mlg_line(m)
+    i = 0
+    while i < nc {
+        if i > 0 {
+            mlg_s(m, ", ")
+        }
+        mlg_gpu_v(m, res[i])
+        i = i + 1
+    }
+    if nc > 0 {
+        mlg_s(m, " = ")
+    }
+    mlg_s(m, "scf.if ")
+    mlg_gpu_v(m, runs)
+    if nc > 0 {
+        mlg_s(m, " -> (")
+        i = 0
+        while i < nc {
+            if i > 0 {
+                mlg_s(m, ", ")
+            }
+            mlg_gpu_put_type(m, m[0].l_mt[locs[i]])
+            i = i + 1
+        }
+        mlg_s(m, ")")
+    }
+    mlg_s(m, " {")
+    mlg_nl(m)
+    m[0].ind = m[0].ind + 1
+    # A break or continue decided by one thread makes the rest of the block
+    # divergent, so a barrier in it is refused.
+    m[0].gpu_diverge = m[0].gpu_diverge + 1
+    mlg_gpu_stmts_from(m, s0)
+    m[0].gpu_diverge = m[0].gpu_diverge - 1
+    if nc > 0 {
+        mlg_gpu_yield(m, locs, nc)
+    }
+    m[0].ind = m[0].ind - 1
+    i = 0
+    while i < nc {
+        m[0].l_ssa[locs[i]] = old[i]
+        i = i + 1
+    }
+    mlg_line(m)
+    mlg_s(m, "} else {")
+    mlg_nl(m)
+    m[0].ind = m[0].ind + 1
+    if nc > 0 {
+        mlg_gpu_yield(m, locs, nc)
+    }
+    m[0].ind = m[0].ind - 1
+    mlg_line(m)
+    mlg_s(m, "}")
+    mlg_nl(m)
+    i = 0
+    while i < nc {
+        m[0].l_ssa[locs[i]] = res[i]
+        i = i + 1
+    }
+    mlg_free_i32(res)
+    mlg_free_i32(old)
+    mlg_free_i32(locs)
+}
+
 # MLIRGpuGenerator.generate_statement. Locals are scoped by block: see
 # mlg_gpu_stmts.
 function mlg_gpu_stmt(m: ptr<Mlg>, st: i32) {
@@ -22190,6 +22387,11 @@ function mlg_gpu_stmt(m: ptr<Mlg>, st: i32) {
             q = q + 1
         }
         mlg_free_i32(names)
+        let mut flow_if: i32 = 0
+        if mlg_gpu_breaks(m, m[0].arena.nodes[st].b) == 1 or mlg_gpu_breaks(m, m[0].arena.nodes[st].c) == 1 {
+            flow_if = 1
+        }
+        nc = mlg_gpu_add_code(m, locs, nc, flow_if)
         let old: ptr<i32> = mlg_alloc_i32(nc + 1)
         let res: ptr<i32> = mlg_alloc_i32(nc + 1)
         let mut i: i32 = 0
@@ -22279,6 +22481,33 @@ function mlg_gpu_stmt(m: ptr<Mlg>, st: i32) {
         mlg_nl(m)
         return
     }
+    if k == AST_BREAK or k == AST_CONTINUE {
+        # The code the loop's condition and the guards after this statement
+        # read (#1960).
+        if m[0].gpu_code < 0 {
+            if k == AST_BREAK {
+                mlg_refuse(m, st, "break outside a loop in an @gpu kernel")
+            } else {
+                mlg_refuse(m, st, "continue outside a loop in an @gpu kernel")
+            }
+            return
+        }
+        let l: i32 = m[0].gpu_code
+        let c: i32 = mlg_gpu_new(m)
+        mlg_line(m)
+        mlg_gpu_v(m, c)
+        mlg_s(m, " = arith.constant ")
+        if k == AST_BREAK {
+            mlg_s(m, "1")
+        } else {
+            mlg_s(m, "2")
+        }
+        mlg_s(m, " : ")
+        mlg_gpu_put_type(m, m[0].l_mt[l])
+        mlg_nl(m)
+        m[0].l_ssa[l] = c
+        return
+    }
     if k == AST_WHILE {
         mlg_gpu_while(m, st)
         return
@@ -22313,6 +22542,8 @@ function mlg_gpu_stmt(m: ptr<Mlg>, st: i32) {
 function mlg_gpu_while(m: ptr<Mlg>, st: i32) {
     let cond: i32 = m[0].arena.nodes[st].a
     let body: i32 = m[0].arena.nodes[st].b
+    let outer: i32 = m[0].nloc
+    let saved_code: i32 = m[0].gpu_code
     let names: ptr<i32> = mlg_names_new()
     let nn: i32 = mlg_gpu_assigned(m, body, names, 0)
     let locs: ptr<i32> = mlg_alloc_i32(MLG_MAX_MERGE)
@@ -22327,6 +22558,23 @@ function mlg_gpu_while(m: ptr<Mlg>, st: i32) {
         q = q + 1
     }
     mlg_free_i32(names)
+    # A break or continue in the body rides through the loop as a code the
+    # body resets at the top of every iteration: 0 runs on, 1 leaves the
+    # loop, 2 skips the rest of the iteration (#1960).
+    let flow: i32 = mlg_gpu_breaks(m, body)
+    let mut code: i32 = 0 - 1
+    if flow == 1 and nc >= MLG_MAX_MERGE {
+        mlg_refuse(m, st, "too many locals carried through a while loop with break or continue in an @gpu kernel")
+        return
+    }
+    if flow == 1 {
+        let mut j: i32 = nc
+        while j > 0 {
+            locs[j] = locs[j - 1]
+            j = j - 1
+        }
+        nc = nc + 1
+    }
     # One name for the value the before region passes into the body, one for
     # the block argument the body reads, and one for the result the loop
     # leaves in the enclosing scope.
@@ -22343,6 +22591,19 @@ function mlg_gpu_while(m: ptr<Mlg>, st: i32) {
         dts[i] = mlg_gpu_new(m)
         res[i] = mlg_gpu_new(m)
         i = i + 1
+    }
+    if flow == 1 {
+        # The code starts at 0, and the body reads it as a local.
+        code = mlg_add_local(m, mlg_ns(m, st), mlg_ne(m, st), GT_I32, FT_NONE, its[0])
+        locs[0] = code
+        m[0].gpu_luni[code] = 0
+        let c0: i32 = mlg_gpu_new(m)
+        mlg_line(m)
+        mlg_gpu_v(m, c0)
+        mlg_s(m, " = arith.constant 0 : ")
+        mlg_gpu_put_type(m, m[0].l_mt[code])
+        mlg_nl(m)
+        m[0].l_ssa[code] = c0
     }
     mlg_line(m)
     if nc > 0 {
@@ -22401,9 +22662,38 @@ function mlg_gpu_while(m: ptr<Mlg>, st: i32) {
     }
     let mut ct: i32 = 0
     let cv: i32 = mlg_gpu_expr(m, cond, &ct)
+    let mut leave: i32 = cv
+    if flow == 1 {
+        # The loop also stops when the body broke out of it.
+        let one: i32 = mlg_gpu_new(m)
+        mlg_line(m)
+        mlg_gpu_v(m, one)
+        mlg_s(m, " = arith.constant 1 : ")
+        mlg_gpu_put_type(m, m[0].l_mt[code])
+        mlg_nl(m)
+        let gone: i32 = mlg_gpu_new(m)
+        mlg_line(m)
+        mlg_gpu_v(m, gone)
+        mlg_s(m, " = arith.cmpi ne, ")
+        mlg_gpu_v(m, m[0].l_ssa[code])
+        mlg_s(m, ", ")
+        mlg_gpu_v(m, one)
+        mlg_s(m, " : ")
+        mlg_gpu_put_type(m, m[0].l_mt[code])
+        mlg_nl(m)
+        leave = mlg_gpu_new(m)
+        mlg_line(m)
+        mlg_gpu_v(m, leave)
+        mlg_s(m, " = arith.andi ")
+        mlg_gpu_v(m, cv)
+        mlg_s(m, ", ")
+        mlg_gpu_v(m, gone)
+        mlg_s(m, " : i1")
+        mlg_nl(m)
+    }
     mlg_line(m)
     mlg_s(m, "scf.condition(")
-    mlg_gpu_v(m, cv)
+    mlg_gpu_v(m, leave)
     mlg_s(m, ")")
     if nc > 0 {
         mlg_s(m, " ")
@@ -22452,12 +22742,23 @@ function mlg_gpu_while(m: ptr<Mlg>, st: i32) {
             i = i + 1
         }
     }
-    let outer: i32 = m[0].nloc
     # A condition that differs between the threads of a workgroup makes the
     # body divergent, so a barrier inside it is refused, as in a for loop.
     let cond_uni: i32 = mlg_gpu_uniform(m, cond)
     m[0].gpu_diverge = m[0].gpu_diverge + (1 - cond_uni)
+    if flow == 1 {
+        # Every iteration starts with nothing to leave or skip.
+        m[0].gpu_code = code
+        let z: i32 = mlg_gpu_new(m)
+        mlg_line(m)
+        mlg_gpu_v(m, z)
+        mlg_s(m, " = arith.constant 0 : ")
+        mlg_gpu_put_type(m, m[0].l_mt[code])
+        mlg_nl(m)
+        m[0].l_ssa[code] = z
+    }
     mlg_gpu_stmts(m, body)
+    m[0].gpu_code = saved_code
     m[0].gpu_diverge = m[0].gpu_diverge - (1 - cond_uni)
     m[0].nloc = outer
     if nc > 0 {
@@ -22509,6 +22810,7 @@ function mlg_emit_gpu_module(m: ptr<Mlg>) {
         m[0].nloc = 0
         m[0].gpu_ssa = 0
         m[0].gpu_diverge = 0
+        m[0].gpu_code = 0 - 1
         let wg: ptr<i32> = mlg_alloc_i32(3)
         let wg_set: i32 = mlg_gpu_workgroup_size(m, f, wg)
         mlg_gpu_collect_shared(m, m[0].arena.nodes[f].c)
@@ -23579,7 +23881,7 @@ export function flowc_mlirgen_emit_modules(arena: AstArena, root: i32, src: ptr<
         dropf: mlg_alloc_i32(MLG_MAX_FNS), ndropf: 0,
         gpuf: mlg_alloc_i32(MLG_MAX_FNS), ngpuf: 0, gpu_ssa: 0, gpu_idepth: 0, gpu_want: 0,
         gpu_wg_st: mlg_alloc_i32(MLG_MAX_LOCALS), gpu_wg_ft: mlg_alloc_i32(MLG_MAX_LOCALS), ngpu_wg: 0,
-        gpu_luni: mlg_alloc_i32(MLG_MAX_LOCALS), gpu_diverge: 0,
+        gpu_luni: mlg_alloc_i32(MLG_MAX_LOCALS), gpu_diverge: 0, gpu_code: 0 - 1,
         al_node: mlg_alloc_i32(MLG_MAX_FNS), nal: 0, al_depth: 0,
         vraw: mlg_alloc_i32(MLG_VAL_CAP), rawbuf: malloc(MLG_RAW_CAP as i64), rawlen: 0,
         vtx: mlg_alloc_i32(MLG_VAL_CAP), vtxi: mlg_alloc_i32(MLG_VAL_CAP),

@@ -261,6 +261,10 @@ export struct Mlg {
     ngpu_wg: i32,
     gpu_luni: ptr<i32>,
     gpu_diverge: i32,
+    # The local holding the break/continue code of the loop whose body is
+    # being emitted, or -1 (#1960): 0 runs on, 1 leaves the loop, 2 skips
+    # the rest of the iteration.
+    gpu_code: i32,
     # type aliases and units (AST_TYPE_ALIAS)
     al_node: ptr<i32>,
     nal: i32,
