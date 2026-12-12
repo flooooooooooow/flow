@@ -76,7 +76,10 @@ import .mlir_core {
     MLG_SIDE_CAP, MLG_RAW_CAP,
     mlg_refuse, mlg_putc, mlg_s, mlg_span, mlg_i, mlg_i64, mlg_line, mlg_nl,
     mlg_v, mlg_label, mlg_new_label, mlg_has_terminator, mlg_new_val,
-    mlg_raw_val, mlg_vty, mlg_set_vty, mlg_vuns, mlg_set_vuns, mlg_vllarr
+    mlg_raw_val, mlg_vty, mlg_set_vty, mlg_vuns, mlg_set_vuns, mlg_vllarr,
+    mlg_ns, mlg_ne, mlg_span_eq, mlg_intern, mlg_intern_lit,
+    mlg_span_is, mlg_span_prefix, mlg_kind, mlg_new_node, mlg_xput,
+    mlg_synth_field
 }
 import .mlir_type {
     mlg_is_struct_mt, mlg_is_llarr_mt, mlg_is_memref_mt, mlg_is_vector_mt,
@@ -85,6 +88,11 @@ import .mlir_type {
     mlg_vector_of, mlg_type_put
 }
 import .mlir_cast { mlg_cast_scalar }
+import .mlir_effects {
+    mlg_find_effect, mlg_find_cap, mlg_chain_named, mlg_add_effect,
+    mlg_add_capability, mlg_intern_eff_op, mlg_emit_unhandled_call,
+    mlg_put_unhandled_effect
+}
 import .mlir_pointer {
     mlg_pointer_load, mlg_pointer_store, mlg_pointer_field,
     mlg_pointer_index_i64, mlg_pointer_array_elem, mlg_pointer_offset,
@@ -95,6 +103,11 @@ import .mlir_complex {
     mlg_complex_make, mlg_complex_part, mlg_complex_op, mlg_complex_binop,
     mlg_complex_builtin_value, mlg_complex_zero
 }
+import .mlir_symbol {
+    mlg_find_fn, mlg_same_params, mlg_put_fn_sym, mlg_fn_entry_of,
+    mlg_add_fn, mlg_is_name_char
+}
+import .mlir_clayout { MLG_C_PREAMBLE, mlg_ctype_mt }
 
 extern {
     function strlen(s: string) -> i64
@@ -185,71 +198,9 @@ function mlg_node_line(m: ptr<Mlg>, node: i32) -> i32 {
     return line
 }
 
-# Output and value primitives live in mlir_core.flow.
-
-# ---------------------------------------------------------------------------
-# Source spans
-# ---------------------------------------------------------------------------
-function mlg_span_is(m: ptr<Mlg>, start: i32, end: i32, lit: string) -> i32 {
-    let p: ptr<u8> = lit
-    let n: i32 = strlen(lit) as i32
-    if end - start != n {
-        return 0
-    }
-    let mut i: i32 = 0
-    while i < n {
-        if m[0].src[start + i] != p[i] {
-            return 0
-        }
-        i = i + 1
-    }
-    return 1
-}
-
-function mlg_span_eq(m: ptr<Mlg>, a0: i32, a1: i32, b0: i32, b1: i32) -> i32 {
-    if a1 - a0 != b1 - b0 {
-        return 0
-    }
-    let mut i: i32 = 0
-    while i < a1 - a0 {
-        if m[0].src[a0 + i] != m[0].src[b0 + i] {
-            return 0
-        }
-        i = i + 1
-    }
-    return 1
-}
-
-function mlg_span_prefix(m: ptr<Mlg>, start: i32, end: i32, lit: string) -> i32 {
-    let p: ptr<u8> = lit
-    let n: i32 = strlen(lit) as i32
-    if end - start < n {
-        return 0
-    }
-    let mut i: i32 = 0
-    while i < n {
-        if m[0].src[start + i] != p[i] {
-            return 0
-        }
-        i = i + 1
-    }
-    return 1
-}
-
-function mlg_ns(m: ptr<Mlg>, id: i32) -> i32 {
-    return m[0].arena.nodes[id].name_start
-}
-
-function mlg_ne(m: ptr<Mlg>, id: i32) -> i32 {
-    return m[0].arena.nodes[id].name_end
-}
-
-function mlg_kind(m: ptr<Mlg>, id: i32) -> i32 {
-    if id == AST_NONE {
-        return 0
-    }
-    return m[0].arena.nodes[id].kind
-}
+# Output and value primitives live in mlir_core.flow, as do the AST arena
+# helpers (mlg_kind, mlg_new_node, mlg_xput, mlg_synth_field) and the source
+# span comparisons (mlg_span_is, mlg_span_prefix) they are built on.
 
 # 1 when a local of type `mt` is stored through llvm.alloca. Tensor dialect
 # values are never alloca-backed: they keep value semantics so a mutable
@@ -529,10 +480,6 @@ function mlg_ft_struct(m: ptr<Mlg>, ft: i32) -> i32 {
 }
 
 function mlg_ft_to_mt(m: ptr<Mlg>, ft: i32, at: i32) -> i32
-
-function mlg_new_node(m: ptr<Mlg>, kind: i32, start: i32) -> i32
-function mlg_xput(m: ptr<Mlg>, p: ptr<u8>, n: i32) -> i32
-function mlg_synth_field(m: ptr<Mlg>, ns: i32, ne: i32, ts: i32, te: i32, at: i32) -> i32
 
 # `[T; N]`: the same array<T, N> as Python's array_N_T.
 function mlg_ft_is_fixed(m: ptr<Mlg>, ft: i32) -> i32 {
@@ -1157,227 +1104,6 @@ function mlg_check_struct(m: ptr<Mlg>, k: i32, depth: i32) {
     }
 }
 
-# ---------------------------------------------------------------------------
-# C types from the program's headers. A name such as pthread_mutex_t that
-# only an @cImport / @cInclude header (or @cEmbed C) defines has the size,
-# alignment and kind the C compiler gives it on this target, so clang is
-# asked: the headers and embedded C, then
-#     char __flow_probe_sz[sizeof(T)];
-#     char __flow_probe_al[_Alignof(T)];
-#     char __flow_probe_cl[__builtin_classify_type(*(T*)0)];
-# compiled to LLVM IR, where each array's length is the answer. An integer
-# or pointer is that scalar, a float f32 or f64, and anything else (a
-# struct, a union) storage of its size made of integers of its alignment.
-# ---------------------------------------------------------------------------
-
-# Append s[0, len) to buf at n (stopping short of cap); the new length.
-function mlg_ct_put(buf: ptr<u8>, n: i32, cap: i32, s: ptr<u8>, len: i32) -> i32 {
-    let mut k: i32 = n
-    let mut i: i32 = 0
-    while i < len and k < cap - 1 {
-        buf[k] = s[i]
-        k = k + 1
-        i = i + 1
-    }
-    return k
-}
-
-# The headers the C backend's preamble includes, which @cEmbed C may rely on:
-# the side file of the C (mlg_write_cembed) and the type probe (mlg_ct_probe)
-# put them first.
-const MLG_C_PREAMBLE: string = "#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <math.h>\n#include <stdint.h>\n#include <stdbool.h>\n#include <stddef.h>\n"
-
-# @cEmbed text as C: \\ and \" unescaped, as flowc_cgen_put_cembed writes it.
-function mlg_ct_put_cembed(buf: ptr<u8>, n: i32, cap: i32, s: ptr<u8>, len: i32) -> i32 {
-    let mut k: i32 = n
-    let mut i: i32 = 0
-    while i < len and k < cap - 1 {
-        if s[i] == 92 and i + 1 < len and (s[i + 1] == 92 or s[i + 1] == 34) {
-            buf[k] = s[i + 1]
-            i = i + 2
-        } else {
-            buf[k] = s[i]
-            i = i + 1
-        }
-        k = k + 1
-    }
-    return k
-}
-
-function mlg_ct_puts(buf: ptr<u8>, n: i32, cap: i32, s: string) -> i32 {
-    let p: ptr<u8> = s
-    return mlg_ct_put(buf, n, cap, p, strlen(s) as i32)
-}
-
-# The length of `[N x i8]` on the IR line in buf that defines @name, or -1.
-function mlg_ct_read_len(buf: ptr<u8>, n: i32, name: string) -> i32 {
-    let np: ptr<u8> = name
-    let nl: i32 = strlen(name) as i32
-    let mut i: i32 = 0
-    while i + nl < n {
-        let mut hit: i32 = 1
-        let mut j: i32 = 0
-        while hit == 1 and j < nl {
-            if buf[i + j] != np[j] {
-                hit = 0
-            }
-            j = j + 1
-        }
-        if hit == 1 and (i == 0 or buf[i - 1] == 10) {
-            let mut q: i32 = i + nl
-            while q < n and buf[q] != 10 and buf[q] != 91 {
-                q = q + 1
-            }
-            if q < n and buf[q] == 91 {
-                q = q + 1
-                let mut v: i32 = 0
-                let mut digits: i32 = 0
-                while q < n and buf[q] >= 48 and buf[q] <= 57 and v < 100000000 {
-                    v = v * 10 + (buf[q] as i32 - 48)
-                    q = q + 1
-                    digits = digits + 1
-                }
-                if digits > 0 {
-                    return v
-                }
-            }
-            return 0 - 1
-        }
-        i = i + 1
-    }
-    return 0 - 1
-}
-
-# The MLIR type of a C type of size sz, alignment al and
-# __builtin_classify_type cl; MT_NONE when it has no lowering.
-function mlg_ct_layout_mt(m: ptr<Mlg>, sz: i32, al: i32, cl: i32) -> i32 {
-    if sz <= 0 or al <= 0 or sz % al != 0 {
-        return MT_NONE
-    }
-    if cl == 5 and sz == 8 {
-        return MT_PTR
-    }
-    if cl == 8 {
-        if sz == 4 { return MT_F32 }
-        if sz == 8 { return MT_F64 }
-        return MT_NONE
-    }
-    let mut el: i32 = MT_NONE
-    if al == 1 { el = MT_I8 }
-    if al == 2 { el = MT_I16 }
-    if al == 4 { el = MT_I32 }
-    if al == 8 { el = MT_I64 }
-    if al == 16 { el = MT_I128 }
-    if el == MT_NONE {
-        return MT_NONE
-    }
-    if sz == al {
-        return el
-    }
-    return mlg_llarr_of(m, el, sz / al)
-}
-
-# Ask clang for the layout of the C type src[ns, ne); MT_NONE when the
-# program has no C headers, clang is missing or the name is no C type.
-function mlg_ct_probe(m: ptr<Mlg>, ns: i32, ne: i32) -> i32 {
-    let cap: i32 = 1048576
-    let buf: ptr<u8> = malloc(cap as i64)
-    let mut n: i32 = mlg_ct_puts(buf, 0, cap, MLG_C_PREAMBLE)
-    let mut hdrs: i32 = 0
-    let mut i: i32 = 0
-    while i < m[0].arena.len {
-        let k: i32 = m[0].arena.nodes[i].kind
-        let hs: i32 = m[0].arena.nodes[i].name_start
-        let he: i32 = m[0].arena.nodes[i].name_end
-        if (k == AST_C_IMPORT or k == AST_C_INCLUDE) and he - hs >= 2 {
-            # #include "header", as the C backend writes it.
-            n = mlg_ct_puts(buf, n, cap, "#include \"")
-            n = mlg_ct_put(buf, n, cap, &m[0].src[hs + 1], he - hs - 2)
-            n = mlg_ct_puts(buf, n, cap, "\"\n")
-            hdrs = hdrs + 1
-        }
-        if k == AST_C_EMBED and mlg_ne(m, i) - mlg_ns(m, i) >= 2 {
-            n = mlg_ct_put_cembed(buf, n, cap, &m[0].src[mlg_ns(m, i) + 1], mlg_ne(m, i) - mlg_ns(m, i) - 2)
-            n = mlg_ct_puts(buf, n, cap, "\n")
-            hdrs = hdrs + 1
-        }
-        i = i + 1
-    }
-    let outp: string = getenv("FLOWC_OUT")
-    let op: ptr<u8> = outp
-    if hdrs == 0 or op == null {
-        free(buf)
-        return MT_NONE
-    }
-    n = mlg_ct_puts(buf, n, cap, "char __flow_probe_sz[sizeof(")
-    n = mlg_ct_put(buf, n, cap, &m[0].src[ns], ne - ns)
-    n = mlg_ct_puts(buf, n, cap, ")];\nchar __flow_probe_al[_Alignof(")
-    n = mlg_ct_put(buf, n, cap, &m[0].src[ns], ne - ns)
-    n = mlg_ct_puts(buf, n, cap, ")];\nchar __flow_probe_cl[__builtin_classify_type(*(")
-    n = mlg_ct_put(buf, n, cap, &m[0].src[ns], ne - ns)
-    n = mlg_ct_puts(buf, n, cap, "*)0)];\n")
-    let path: string = outp + ".ctype.c"
-    if flowc_write_file(path, buf, n) != 0 {
-        free(buf)
-        return MT_NONE
-    }
-    # -I for the entry program's directory, where a quoted header sits.
-    let inp: string = getenv("FLOWC_IN")
-    let ip: ptr<u8> = inp
-    let mut dir: string = "."
-    if ip != null {
-        let il: i32 = strlen(inp) as i32
-        let mut s: i32 = il - 1
-        while s > 0 and ip[s] != 47 {
-            s = s - 1
-        }
-        if s > 0 {
-            let db: ptr<u8> = malloc((s + 1) as i64)
-            let _dl: i32 = mlg_ct_put(db, 0, s + 1, ip, s)
-            db[s] = 0
-            dir = db as string
-        }
-    }
-    let fp: ptr<void> = popen("clang -S -emit-llvm -w -o - -I . -I '" + dir + "' '" + path + "' 2>/dev/null", "r")
-    if fp == null {
-        free(buf)
-        return MT_NONE
-    }
-    n = 0
-    let mut line: ptr<u8> = buf
-    while n < cap - 4096 and fgets(line, 4096, fp) != null {
-        let ls: string = line as string
-        n = n + (strlen(ls) as i32)
-        line = &buf[n]
-    }
-    let _rc: i32 = pclose(fp)
-    let _ul: i32 = unlink(path)
-    let sz: i32 = mlg_ct_read_len(buf, n, "@__flow_probe_sz = ")
-    let al: i32 = mlg_ct_read_len(buf, n, "@__flow_probe_al = ")
-    let cl: i32 = mlg_ct_read_len(buf, n, "@__flow_probe_cl = ")
-    free(buf)
-    return mlg_ct_layout_mt(m, sz, al, cl)
-}
-
-# The MLIR type of the C type named src[ns, ne), probed once per name.
-function mlg_ctype_mt(m: ptr<Mlg>, ns: i32, ne: i32) -> i32 {
-    let mut i: i32 = 0
-    while i < m[0].nct {
-        if mlg_span_eq(m, ns, ne, m[0].ct_ns[i], m[0].ct_ne[i]) == 1 {
-            return m[0].ct_mt[i]
-        }
-        i = i + 1
-    }
-    let t: i32 = mlg_ct_probe(m, ns, ne)
-    if m[0].nct < MLG_MAX_CTYPES {
-        m[0].ct_ns[m[0].nct] = ns
-        m[0].ct_ne[m[0].nct] = ne
-        m[0].ct_mt[m[0].nct] = t
-        m[0].nct = m[0].nct + 1
-    }
-    return t
-}
-
 # Python flow_type_to_mlir. `at` is the node blamed on refusal.
 function mlg_ft_to_mt(m: ptr<Mlg>, ft: i32, at: i32) -> i32 {
     if ft <= FT_STRUCT {
@@ -1663,48 +1389,6 @@ function mlg_field_member_mt(m: ptr<Mlg>, f: i32) -> i32 {
 # ---------------------------------------------------------------------------
 # Strings
 # ---------------------------------------------------------------------------
-# Intern bytes [p, p+n) as a string_constants key; returns its index.
-function mlg_intern(m: ptr<Mlg>, p: ptr<u8>, n: i32) -> i32 {
-    let mut i: i32 = 0
-    while i < m[0].nstr {
-        if m[0].s_len[i] == n {
-            let off: i32 = m[0].s_off[i]
-            let mut j: i32 = 0
-            let mut same: i32 = 1
-            while j < n and same == 1 {
-                if m[0].pool[off + j] != p[j] {
-                    same = 0
-                }
-                j = j + 1
-            }
-            if same == 1 {
-                return i
-            }
-        }
-        i = i + 1
-    }
-    if m[0].nstr >= MLG_MAX_STRS or m[0].pool_len + n >= MLG_POOL_CAP {
-        mlg_refuse(m, AST_NONE, "too many string constants")
-        return 0
-    }
-    let k: i32 = m[0].nstr
-    m[0].s_off[k] = m[0].pool_len
-    m[0].s_len[k] = n
-    let mut j2: i32 = 0
-    while j2 < n {
-        m[0].pool[m[0].pool_len + j2] = p[j2]
-        j2 = j2 + 1
-    }
-    m[0].pool_len = m[0].pool_len + n
-    m[0].nstr = k + 1
-    return k
-}
-
-function mlg_intern_lit(m: ptr<Mlg>, lit: string) -> i32 {
-    let p: ptr<u8> = lit
-    return mlg_intern(m, p, strlen(lit) as i32)
-}
-
 # Intern a source string literal token; with `nl`, as println's `"..\n"`.
 function mlg_intern_src(m: ptr<Mlg>, id: i32, nl: i32) -> i32 {
     let s: i32 = m[0].arena.nodes[id].start
@@ -1855,91 +1539,7 @@ function mlg_add_local(m: ptr<Mlg>, ns: i32, ne: i32, mt: i32, ft: i32, ssa: i32
     return k
 }
 
-function mlg_find_fn(m: ptr<Mlg>, ns: i32, ne: i32) -> i32 {
-    let mut i: i32 = 0
-    while i < m[0].nfn {
-        let f: i32 = m[0].fn_node[i]
-        if mlg_span_eq(m, ns, ne, mlg_ns(m, f), mlg_ne(m, f)) == 1 {
-            return i
-        }
-        i = i + 1
-    }
-    return 0 - 1
-}
-
-# 1 when functions f and g take parameters of the same types (by spelling).
-function mlg_same_params(m: ptr<Mlg>, f: i32, g: i32) -> i32 {
-    let mut pa: i32 = m[0].arena.nodes[f].a
-    let mut pb: i32 = m[0].arena.nodes[g].a
-    while pa != AST_NONE and pb != AST_NONE {
-        let ta: i32 = m[0].arena.nodes[pa].a
-        let tb: i32 = m[0].arena.nodes[pb].a
-        if ta == AST_NONE or tb == AST_NONE {
-            if ta != tb {
-                return 0
-            }
-        } else {
-            if mlg_span_eq(m, m[0].arena.nodes[ta].start, m[0].arena.nodes[ta].end, m[0].arena.nodes[tb].start, m[0].arena.nodes[tb].end) == 0 {
-                return 0
-            }
-        }
-        pa = m[0].arena.nodes[pa].next
-        pb = m[0].arena.nodes[pb].next
-    }
-    if pa != pb {
-        return 0
-    }
-    return 1
-}
-
 function mlg_libc_mode(m: ptr<Mlg>, k: i32) -> i32
-function mlg_is_name_char(c: i32) -> i32
-
-# The symbol of function k: its name, or for an overload name_T1_T2 with
-# each parameter's type name (the C backend's mangling).
-function mlg_put_fn_sym(m: ptr<Mlg>, k: i32) {
-    let f: i32 = m[0].fn_node[k]
-    if mlg_libc_mode(m, k) == 2 {
-        mlg_s(m, "__flowc_libc_")
-    }
-    mlg_span(m, mlg_ns(m, f), mlg_ne(m, f))
-    if m[0].fn_ovl[k] == 0 {
-        return
-    }
-    let mut p: i32 = m[0].arena.nodes[f].a
-    while p != AST_NONE {
-        let t: i32 = m[0].arena.nodes[p].a
-        if t != AST_NONE {
-            mlg_s(m, "_")
-            let mut i: i32 = m[0].arena.nodes[t].start
-            while i < m[0].arena.nodes[t].end {
-                let c: i32 = m[0].src[i] as i32
-                if mlg_is_name_char(c) == 1 {
-                    mlg_putc(m, c)
-                } else {
-                    if c != 32 {
-                        mlg_s(m, "_")
-                    }
-                }
-                i = i + 1
-            }
-        }
-        p = m[0].arena.nodes[p].next
-    }
-}
-
-# The fn table entry for function node f, or -1.
-function mlg_fn_entry_of(m: ptr<Mlg>, f: i32) -> i32 {
-    let mut i: i32 = 0
-    while i < m[0].nfn {
-        if m[0].fn_node[i] == f {
-            return i
-        }
-        i = i + 1
-    }
-    return 0 - 1
-}
-
 # ---------------------------------------------------------------------------
 # libc functions the emitter calls for its own lowerings (lc_need bits), and
 # the module helpers built on them (hp_need bits). mlg_assemble declares the
@@ -4986,10 +4586,6 @@ function mlg_emit_array_ctor(m: ptr<Mlg>, e: i32) -> i32 {
     return b
 }
 
-function mlg_find_effect(m: ptr<Mlg>, ns: i32, ne: i32) -> i32
-function mlg_find_cap(m: ptr<Mlg>, ns: i32, ne: i32) -> i32
-function mlg_chain_named(m: ptr<Mlg>, c: i32, ns: i32, ne: i32) -> i32
-
 # 1 when src[ns..ne] spells src[a0..a1] + "_" + src[b0..b1].
 function mlg_span_is_join(m: ptr<Mlg>, ns: i32, ne: i32, a0: i32, a1: i32, b0: i32, b1: i32) -> i32 {
     if ne - ns != (a1 - a0) + 1 + (b1 - b0) {
@@ -5852,7 +5448,7 @@ function mlg_emit_call(m: ptr<Mlg>, e: i32, want_value: i32) -> i32 {
     if flowc_noalias_call_use_clone(m[0].arena, m[0].src, e) == 1 {
         mlg_s(m, "__flowc_na_")
     }
-    mlg_put_fn_sym(m, k)
+    mlg_put_fn_sym(m, k, mlg_libc_mode(m, k))
     mlg_s(m, "(")
     # Python zips the arguments with the parameter types: extra arguments
     # are evaluated but not passed.
@@ -9361,7 +8957,7 @@ function mlg_emit_function_as_ptr(m: ptr<Mlg>, k: i32) -> i32 {
     mlg_line(m)
     mlg_v(m, fv)
     mlg_s(m, " = func.constant @")
-    mlg_put_fn_sym(m, k)
+    mlg_put_fn_sym(m, k, mlg_libc_mode(m, k))
     mlg_s(m, " : ")
     mlg_put_fn_sym_type(m, k, 0)
     mlg_nl(m)
@@ -9427,7 +9023,7 @@ function mlg_emit_callback_closure(m: ptr<Mlg>, k: i32) -> i32 {
         } else {
             mlg_s(m, "    %result = func.call @")
         }
-        mlg_put_fn_sym(m, k)
+        mlg_put_fn_sym(m, k, mlg_libc_mode(m, k))
         mlg_s(m, "(")
         i = 0
         while i < n {
@@ -11655,8 +11251,6 @@ function mlg_names_add(m: ptr<Mlg>, buf: ptr<i32>, n: i32, ns: i32, ne: i32) -> 
     buf[2 * n + 1] = ne
     return n + 1
 }
-
-function mlg_is_name_char(c: i32) -> i32
 
 # 1 for a `default { }` arm (Python default_case); `_ =>` is an ordinary case.
 function mlg_arm_is_default(m: ptr<Mlg>, arm: i32) -> i32 {
@@ -15113,7 +14707,7 @@ function mlg_emit_function(m: ptr<Mlg>, f: i32) {
         mlg_s(m, "__flowc_na_")
     }
     if fk >= 0 {
-        mlg_put_fn_sym(m, fk)
+        mlg_put_fn_sym(m, fk, mlg_libc_mode(m, fk))
     } else {
         mlg_span(m, mlg_ns(m, f), mlg_ne(m, f))
     }
@@ -15687,74 +15281,6 @@ function mlg_unwrap(m: ptr<Mlg>, item: i32) -> i32 {
     return item
 }
 
-function mlg_add_fn(m: ptr<Mlg>, f: i32, ext: i32) {
-    if m[0].nfn >= MLG_MAX_FNS {
-        mlg_refuse(m, f, "too many functions")
-        return
-    }
-    let existing: i32 = mlg_find_fn(m, mlg_ns(m, f), mlg_ne(m, f))
-    if existing >= 0 {
-        if ext == 1 {
-            if m[0].fn_ext[existing] == 1 {
-                m[0].fn_node[existing] = f
-            }
-            return
-        }
-        if m[0].fn_ext[existing] == 1 {
-            # A definition wins over an extern declaration.
-            m[0].fn_node[existing] = f
-            m[0].fn_ext[existing] = 0
-            return
-        }
-        # A forward declaration (no body) gives way to the definition.
-        if m[0].arena.nodes[f].c == AST_NONE {
-            return
-        }
-        # The definition with these parameter types, if any, is replaced;
-        # other parameter types make an overload.
-        let mut q: i32 = existing
-        while q < m[0].nfn {
-            let g: i32 = m[0].fn_node[q]
-            if m[0].fn_ext[q] == 0 and mlg_span_eq(m, mlg_ns(m, f), mlg_ne(m, f), mlg_ns(m, g), mlg_ne(m, g)) == 1 {
-                if m[0].arena.nodes[g].c == AST_NONE or mlg_same_params(m, f, g) == 1 {
-                    m[0].fn_node[q] = f
-                    return
-                }
-            }
-            q = q + 1
-        }
-        if m[0].nfn >= MLG_MAX_FNS {
-            mlg_refuse(m, f, "too many functions")
-            return
-        }
-        let k2: i32 = m[0].nfn
-        m[0].fn_node[k2] = f
-        m[0].fn_ext[k2] = 0
-        m[0].nfn = k2 + 1
-        let mut r: i32 = existing
-        while r < m[0].nfn {
-            let g2: i32 = m[0].fn_node[r]
-            if m[0].fn_ext[r] == 0 and mlg_span_eq(m, mlg_ns(m, f), mlg_ne(m, f), mlg_ns(m, g2), mlg_ne(m, g2)) == 1 {
-                m[0].fn_ovl[r] = 1
-            }
-            r = r + 1
-        }
-        return
-    }
-    let k: i32 = m[0].nfn
-    m[0].fn_node[k] = f
-    m[0].fn_ext[k] = ext
-    m[0].nfn = k + 1
-}
-
-function mlg_is_name_char(c: i32) -> i32 {
-    if c >= 97 and c <= 122 { return 1 }
-    if c >= 65 and c <= 90 { return 1 }
-    if c >= 48 and c <= 57 { return 1 }
-    if c == 95 { return 1 }
-    return 0
-}
-
 # Top-level `@attr`s are AST_ATTR nodes the parser attaches to their
 # function (b). The parser already leaves out a function whose mode guards
 # name no active mode (flowc_parse_attach_attrs, with `compile` and `mlir`
@@ -15866,57 +15392,10 @@ function mlg_decl_label(k: i32) -> string {
 }
 
 # A fresh AST node past the parsed ones.
-function mlg_new_node(m: ptr<Mlg>, kind: i32, start: i32) -> i32 {
-    if m[0].arena.len >= m[0].arena.cap {
-        mlg_refuse(m, AST_NONE, "AST arena full")
-        return AST_NONE
-    }
-    let id: i32 = m[0].arena.len
-    m[0].arena.len = id + 1
-    m[0].arena.nodes[id].kind = kind
-    m[0].arena.nodes[id].start = start
-    m[0].arena.nodes[id].end = start
-    m[0].arena.nodes[id].a = AST_NONE
-    m[0].arena.nodes[id].b = AST_NONE
-    m[0].arena.nodes[id].c = AST_NONE
-    m[0].arena.nodes[id].next = AST_NONE
-    m[0].arena.nodes[id].ival = 0
-    m[0].arena.nodes[id].name_start = 0
-    m[0].arena.nodes[id].name_end = 0
-    return id
-}
 
 # Append bytes to the synthesized-name area; returns their start or -1.
-function mlg_xput(m: ptr<Mlg>, p: ptr<u8>, n: i32) -> i32 {
-    if m[0].xsrc + n + 1 >= m[0].xsrc_end {
-        mlg_refuse(m, AST_NONE, "no room for synthesized names")
-        return 0 - 1
-    }
-    let s: i32 = m[0].xsrc
-    let mut i: i32 = 0
-    while i < n {
-        m[0].src[s + i] = p[i]
-        i = i + 1
-    }
-    m[0].src[s + n] = 0
-    m[0].xsrc = s + n + 1
-    return s
-}
 
 # A field node named src[ns..ne] of type named src[ts..te].
-function mlg_synth_field(m: ptr<Mlg>, ns: i32, ne: i32, ts: i32, te: i32, at: i32) -> i32 {
-    let f: i32 = mlg_new_node(m, AST_FIELD, at)
-    let t: i32 = mlg_new_node(m, AST_TYPE, at)
-    if f == AST_NONE or t == AST_NONE {
-        return AST_NONE
-    }
-    m[0].arena.nodes[t].name_start = ts
-    m[0].arena.nodes[t].name_end = te
-    m[0].arena.nodes[f].name_start = ns
-    m[0].arena.nodes[f].name_end = ne
-    m[0].arena.nodes[f].a = t
-    return f
-}
 
 function mlg_skip_space(m: ptr<Mlg>, i0: i32) -> i32 {
     let mut i: i32 = i0
@@ -16626,6 +16105,11 @@ function mlg_add_const(m: ptr<Mlg>, d: i32) {
 # ---------------------------------------------------------------------------
 # Algebraic effects (Python generate_effect, generate_capability,
 # _generate_effects_init, generate_handle)
+#
+# The effect and capability registry, the unhandled-effect call and the
+# helper it calls live in mlir_effects.flow. The dispatch function, vtable and
+# handle emission below spell operation signatures, so they stay here until
+# type-layout lowering moves.
 # ---------------------------------------------------------------------------
 # An AST_FN named `<src[a0..a1]>_<src[b0..b1]>` with the given parts.
 function mlg_synth_fn2(m: ptr<Mlg>, a0: i32, a1: i32, b0: i32, b1: i32, params: i32, ret: i32, body: i32, at: i32) -> i32 {
@@ -16657,69 +16141,6 @@ function mlg_synth_fn2(m: ptr<Mlg>, a0: i32, a1: i32, b0: i32, b1: i32, params: 
     m[0].arena.nodes[f].b = ret
     m[0].arena.nodes[f].c = body
     return f
-}
-
-function mlg_find_effect(m: ptr<Mlg>, ns: i32, ne: i32) -> i32 {
-    let mut i: i32 = 0
-    while i < m[0].nef {
-        let d: i32 = m[0].ef_node[i]
-        if mlg_span_eq(m, ns, ne, mlg_ns(m, d), mlg_ne(m, d)) == 1 {
-            return i
-        }
-        i = i + 1
-    }
-    return 0 - 1
-}
-
-function mlg_find_cap(m: ptr<Mlg>, ns: i32, ne: i32) -> i32 {
-    let mut i: i32 = 0
-    while i < m[0].ncap {
-        let d: i32 = m[0].cap_node[i]
-        if mlg_span_eq(m, ns, ne, mlg_ns(m, d), mlg_ne(m, d)) == 1 {
-            return d
-        }
-        i = i + 1
-    }
-    return AST_NONE
-}
-
-# The node in chain c (effect ops, capability methods, effect names) named
-# src[ns..ne], or AST_NONE.
-function mlg_chain_named(m: ptr<Mlg>, c: i32, ns: i32, ne: i32) -> i32 {
-    let mut x: i32 = c
-    while x != AST_NONE {
-        if mlg_span_eq(m, ns, ne, mlg_ns(m, x), mlg_ne(m, x)) == 1 {
-            return x
-        }
-        x = m[0].arena.nodes[x].next
-    }
-    return AST_NONE
-}
-
-function mlg_add_effect(m: ptr<Mlg>, d: i32) {
-    if m[0].nef >= MLG_MAX_ENUMS {
-        mlg_refuse(m, d, "too many effects")
-        return
-    }
-    if mlg_find_effect(m, mlg_ns(m, d), mlg_ne(m, d)) >= 0 {
-        mlg_refuse(m, d, "duplicate effect")
-        return
-    }
-    m[0].ef_node[m[0].nef] = d
-    m[0].nef = m[0].nef + 1
-}
-
-function mlg_add_capability(m: ptr<Mlg>, d: i32) {
-    if m[0].ncap >= MLG_MAX_ENUMS {
-        mlg_refuse(m, d, "too many capabilities")
-        return
-    }
-    if mlg_find_cap(m, mlg_ns(m, d), mlg_ne(m, d)) != AST_NONE {
-        mlg_refuse(m, d, "duplicate capability")
-        return
-    }
-    m[0].cap_node[m[0].ncap] = d
-    m[0].ncap = m[0].ncap + 1
 }
 
 function mlg_add_fn(m: ptr<Mlg>, f: i32, ext: i32)
@@ -16804,49 +16225,6 @@ function mlg_ret_of(m: ptr<Mlg>, rnode: i32, at: i32) -> i32 {
         return MT_VOID
     }
     return mlg_ft_to_mt(m, rnode, at)
-}
-
-# Intern `"E.op"` for the unhandled-effect message.
-function mlg_intern_eff_op(m: ptr<Mlg>, d: i32, op: i32) -> i32 {
-    let es: i32 = mlg_ns(m, d)
-    let ee: i32 = mlg_ne(m, d)
-    let os: i32 = mlg_ns(m, op)
-    let oe: i32 = mlg_ne(m, op)
-    let n: i32 = (ee - es) + (oe - os) + 3
-    let tmp: ptr<u8> = malloc((n + 1) as i64)
-    tmp[0] = 34
-    let mut i: i32 = 0
-    while i < ee - es {
-        tmp[1 + i] = m[0].src[es + i]
-        i = i + 1
-    }
-    tmp[1 + i] = 46
-    let mut j: i32 = 0
-    while j < oe - os {
-        tmp[2 + i + j] = m[0].src[os + j]
-        j = j + 1
-    }
-    tmp[n - 1] = 34
-    let k: i32 = mlg_intern(m, tmp, n)
-    free(tmp)
-    return k
-}
-
-# func.call @__flow_unhandled_effect(@str_k): the C backend's
-# _flow_unhandled_effect, taken when no installed handler has the op.
-function mlg_emit_unhandled_call(m: ptr<Mlg>, k: i32) {
-    let p: i32 = mlg_new_val(m, MT_PTR)
-    mlg_line(m)
-    mlg_v(m, p)
-    mlg_s(m, " = llvm.mlir.addressof @str_")
-    mlg_i(m, k)
-    mlg_s(m, " : !llvm.ptr")
-    mlg_nl(m)
-    mlg_line(m)
-    mlg_s(m, "func.call @__flow_unhandled_effect(")
-    mlg_v(m, p)
-    mlg_s(m, ") : (!llvm.ptr) -> ()")
-    mlg_nl(m)
 }
 
 function mlg_emit_effect(m: ptr<Mlg>, d: i32) {
@@ -22008,27 +21386,84 @@ function mlg_gpu_inline(m: ptr<Mlg>, e: i32, f: i32, t: ptr<i32>) -> i32 {
 # new local of the same name look like an assignment to the dead one, and
 # the enclosing scf.if or scf.for would yield an SSA value defined in a
 # region that has closed.
-function mlg_gpu_stmts(m: ptr<Mlg>, b: i32) {
-    if b == AST_NONE {
-        return
+function mlg_gpu_guard(m: ptr<Mlg>, s0: i32)
+function mlg_gpu_breaks(m: ptr<Mlg>, b: i32) -> i32
+
+# 1 when statement `s` breaks or continues the loop whose body is being
+# emitted, directly or inside an if arm. A nested for or while has its own,
+# so it does not count.
+function mlg_gpu_breaks_stmt(m: ptr<Mlg>, s: i32) -> i32 {
+    if s == AST_NONE {
+        return 0
     }
+    let k: i32 = mlg_kind(m, s)
+    if k == AST_BREAK or k == AST_CONTINUE {
+        return 1
+    }
+    if k == AST_FOR or k == AST_WHILE or k == AST_MATCH {
+        return 0
+    }
+    if k == AST_IF {
+        if mlg_gpu_breaks(m, m[0].arena.nodes[s].b) == 1 or mlg_gpu_breaks(m, m[0].arena.nodes[s].c) == 1 {
+            return 1
+        }
+    }
+    return 0
+}
+
+function mlg_gpu_breaks_from(m: ptr<Mlg>, s0: i32) -> i32 {
+    let mut s: i32 = s0
+    while s != AST_NONE {
+        if mlg_gpu_breaks_stmt(m, s) == 1 {
+            return 1
+        }
+        s = m[0].arena.nodes[s].next
+    }
+    return 0
+}
+
+function mlg_gpu_breaks(m: ptr<Mlg>, b: i32) -> i32 {
+    if b == AST_NONE {
+        return 0
+    }
+    return mlg_gpu_breaks_from(m, m[0].arena.nodes[b].a)
+}
+
+# MLIRGpuGenerator.generate_statements, from a statement in a chain. Inside a
+# loop the rest of a block after a break or continue is dead, and after a
+# statement that may reach one it runs only while the loop's code is 0
+# (#1960).
+function mlg_gpu_stmts_from(m: ptr<Mlg>, s0: i32) {
     let saved: i32 = m[0].nloc
-    let mut s: i32 = m[0].arena.nodes[b].a
+    let mut s: i32 = s0
     while s != AST_NONE and m[0].err == 0 {
         mlg_gpu_stmt(m, s)
-        s = m[0].arena.nodes[s].next
+        let k: i32 = mlg_kind(m, s)
+        let nx: i32 = m[0].arena.nodes[s].next
+        if k == AST_BREAK or k == AST_CONTINUE {
+            s = AST_NONE
+        } elif m[0].gpu_code >= 0 and nx != AST_NONE and mlg_gpu_breaks_stmt(m, s) == 1 {
+            mlg_gpu_guard(m, nx)
+            s = AST_NONE
+        } else {
+            s = nx
+        }
     }
     m[0].nloc = saved
 }
 
+function mlg_gpu_stmts(m: ptr<Mlg>, b: i32) {
+    if b == AST_NONE {
+        return
+    }
+    mlg_gpu_stmts_from(m, m[0].arena.nodes[b].a)
+}
+
 # Python _assigned_locals and _collect_declared_vars_from_block of the
 # GPU generator (top level and if branches; declared also looks into fors).
-function mlg_gpu_assigned(m: ptr<Mlg>, b: i32, buf: ptr<i32>, n0: i32) -> i32 {
+function mlg_gpu_assigned_from(m: ptr<Mlg>, s0: i32, buf: ptr<i32>, n0: i32) -> i32 {
     let mut n: i32 = n0
-    if b == AST_NONE {
-        return n
-    }
-    let mut s: i32 = m[0].arena.nodes[b].a
+    let mut s: i32 = s0
     while s != AST_NONE {
         let k: i32 = mlg_kind(m, s)
         if k == AST_ASSIGN and mlg_kind(m, m[0].arena.nodes[s].a) == AST_IDENT {
@@ -22042,9 +21477,19 @@ function mlg_gpu_assigned(m: ptr<Mlg>, b: i32, buf: ptr<i32>, n0: i32) -> i32 {
         if k == AST_FOR {
             n = mlg_gpu_assigned(m, m[0].arena.nodes[s].c, buf, n)
         }
+        if k == AST_WHILE {
+            n = mlg_gpu_assigned(m, m[0].arena.nodes[s].b, buf, n)
+        }
         s = m[0].arena.nodes[s].next
     }
     return n
+}
+
+function mlg_gpu_assigned(m: ptr<Mlg>, b: i32, buf: ptr<i32>, n0: i32) -> i32 {
+    if b == AST_NONE {
+        return n0
+    }
+    return mlg_gpu_assigned_from(m, m[0].arena.nodes[b].a, buf, n0)
 }
 
 function mlg_gpu_declares(m: ptr<Mlg>, b: i32, ns: i32, ne: i32) -> i32 {
@@ -22065,6 +21510,9 @@ function mlg_gpu_declares(m: ptr<Mlg>, b: i32, ns: i32, ne: i32) -> i32 {
         if k == AST_FOR and mlg_gpu_declares(m, m[0].arena.nodes[s].c, ns, ne) == 1 {
             return 1
         }
+        if k == AST_WHILE and mlg_gpu_declares(m, m[0].arena.nodes[s].b, ns, ne) == 1 {
+            return 1
+        }
         s = m[0].arena.nodes[s].next
     }
     return 0
@@ -22074,6 +21522,12 @@ function mlg_gpu_declares(m: ptr<Mlg>, b: i32, ns: i32, ne: i32) -> i32 {
 # locals.
 function mlg_gpu_for(m: ptr<Mlg>, st: i32) {
     let body: i32 = m[0].arena.nodes[st].c
+    # scf.for has no early exit, so a break or continue in one is refused by
+    # name rather than ignored (#1960).
+    if mlg_gpu_breaks(m, body) == 1 {
+        mlg_refuse(m, st, "break or continue in a for loop in an @gpu kernel")
+        return
+    }
     let names: ptr<i32> = mlg_names_new()
     let nn: i32 = mlg_gpu_assigned(m, body, names, 0)
     let locs: ptr<i32> = mlg_alloc_i32(MLG_MAX_MERGE)
@@ -22258,6 +21712,133 @@ function mlg_gpu_yield(m: ptr<Mlg>, locs: ptr<i32>, n: i32) {
     mlg_nl(m)
 }
 
+# A loop's break/continue code joins the values an if arm or a guarded
+# remainder of a block carries out, so its assignment survives the scf.if
+# (#1960).
+function mlg_gpu_add_code(m: ptr<Mlg>, locs: ptr<i32>, nc0: i32, flow: i32) -> i32 {
+    let mut nc: i32 = nc0
+    if flow == 0 or m[0].gpu_code < 0 or nc >= MLG_MAX_MERGE {
+        return nc
+    }
+    let mut i: i32 = 0
+    while i < nc {
+        if locs[i] == m[0].gpu_code {
+            return nc
+        }
+        i = i + 1
+    }
+    locs[nc] = m[0].gpu_code
+    return nc + 1
+}
+
+# The rest of a block after a statement that may break or continue: it runs
+# only while the loop's code is 0, and carries its assignments out like an
+# if arm (#1960).
+function mlg_gpu_guard(m: ptr<Mlg>, s0: i32) {
+    let names: ptr<i32> = mlg_names_new()
+    let nn: i32 = mlg_gpu_assigned_from(m, s0, names, 0)
+    let locs: ptr<i32> = mlg_alloc_i32(MLG_MAX_MERGE)
+    let mut nc: i32 = 0
+    let mut q: i32 = 0
+    while q < nn {
+        let l: i32 = mlg_find_local(m, names[2 * q], names[2 * q + 1])
+        if l >= 0 and l != m[0].gpu_code and nc < MLG_MAX_MERGE {
+            locs[nc] = l
+            nc = nc + 1
+        }
+        q = q + 1
+    }
+    mlg_free_i32(names)
+    nc = mlg_gpu_add_code(m, locs, nc, 1)
+    let old: ptr<i32> = mlg_alloc_i32(nc + 1)
+    let res: ptr<i32> = mlg_alloc_i32(nc + 1)
+    let mut i: i32 = 0
+    while i < nc {
+        old[i] = m[0].l_ssa[locs[i]]
+        res[i] = mlg_gpu_new(m)
+        i = i + 1
+    }
+    let code: i32 = m[0].gpu_code
+    let zero: i32 = mlg_gpu_new(m)
+    let runs: i32 = mlg_gpu_new(m)
+    mlg_line(m)
+    mlg_gpu_v(m, zero)
+    mlg_s(m, " = arith.constant 0 : ")
+    mlg_gpu_put_type(m, m[0].l_mt[code])
+    mlg_nl(m)
+    mlg_line(m)
+    mlg_gpu_v(m, runs)
+    mlg_s(m, " = arith.cmpi eq, ")
+    mlg_gpu_v(m, m[0].l_ssa[code])
+    mlg_s(m, ", ")
+    mlg_gpu_v(m, zero)
+    mlg_s(m, " : ")
+    mlg_gpu_put_type(m, m[0].l_mt[code])
+    mlg_nl(m)
+    mlg_line(m)
+    i = 0
+    while i < nc {
+        if i > 0 {
+            mlg_s(m, ", ")
+        }
+        mlg_gpu_v(m, res[i])
+        i = i + 1
+    }
+    if nc > 0 {
+        mlg_s(m, " = ")
+    }
+    mlg_s(m, "scf.if ")
+    mlg_gpu_v(m, runs)
+    if nc > 0 {
+        mlg_s(m, " -> (")
+        i = 0
+        while i < nc {
+            if i > 0 {
+                mlg_s(m, ", ")
+            }
+            mlg_gpu_put_type(m, m[0].l_mt[locs[i]])
+            i = i + 1
+        }
+        mlg_s(m, ")")
+    }
+    mlg_s(m, " {")
+    mlg_nl(m)
+    m[0].ind = m[0].ind + 1
+    # A break or continue decided by one thread makes the rest of the block
+    # divergent, so a barrier in it is refused.
+    m[0].gpu_diverge = m[0].gpu_diverge + 1
+    mlg_gpu_stmts_from(m, s0)
+    m[0].gpu_diverge = m[0].gpu_diverge - 1
+    if nc > 0 {
+        mlg_gpu_yield(m, locs, nc)
+    }
+    m[0].ind = m[0].ind - 1
+    i = 0
+    while i < nc {
+        m[0].l_ssa[locs[i]] = old[i]
+        i = i + 1
+    }
+    mlg_line(m)
+    mlg_s(m, "} else {")
+    mlg_nl(m)
+    m[0].ind = m[0].ind + 1
+    if nc > 0 {
+        mlg_gpu_yield(m, locs, nc)
+    }
+    m[0].ind = m[0].ind - 1
+    mlg_line(m)
+    mlg_s(m, "}")
+    mlg_nl(m)
+    i = 0
+    while i < nc {
+        m[0].l_ssa[locs[i]] = res[i]
+        i = i + 1
+    }
+    mlg_free_i32(res)
+    mlg_free_i32(old)
+    mlg_free_i32(locs)
+}
+
 # MLIRGpuGenerator.generate_statement. Locals are scoped by block: see
 # mlg_gpu_stmts.
 function mlg_gpu_stmt(m: ptr<Mlg>, st: i32) {
@@ -22357,6 +21938,11 @@ function mlg_gpu_stmt(m: ptr<Mlg>, st: i32) {
             q = q + 1
         }
         mlg_free_i32(names)
+        let mut flow_if: i32 = 0
+        if mlg_gpu_breaks(m, m[0].arena.nodes[st].b) == 1 or mlg_gpu_breaks(m, m[0].arena.nodes[st].c) == 1 {
+            flow_if = 1
+        }
+        nc = mlg_gpu_add_code(m, locs, nc, flow_if)
         let old: ptr<i32> = mlg_alloc_i32(nc + 1)
         let res: ptr<i32> = mlg_alloc_i32(nc + 1)
         let mut i: i32 = 0
@@ -22446,6 +22032,37 @@ function mlg_gpu_stmt(m: ptr<Mlg>, st: i32) {
         mlg_nl(m)
         return
     }
+    if k == AST_BREAK or k == AST_CONTINUE {
+        # The code the loop's condition and the guards after this statement
+        # read (#1960).
+        if m[0].gpu_code < 0 {
+            if k == AST_BREAK {
+                mlg_refuse(m, st, "break outside a loop in an @gpu kernel")
+            } else {
+                mlg_refuse(m, st, "continue outside a loop in an @gpu kernel")
+            }
+            return
+        }
+        let l: i32 = m[0].gpu_code
+        let c: i32 = mlg_gpu_new(m)
+        mlg_line(m)
+        mlg_gpu_v(m, c)
+        mlg_s(m, " = arith.constant ")
+        if k == AST_BREAK {
+            mlg_s(m, "1")
+        } else {
+            mlg_s(m, "2")
+        }
+        mlg_s(m, " : ")
+        mlg_gpu_put_type(m, m[0].l_mt[l])
+        mlg_nl(m)
+        m[0].l_ssa[l] = c
+        return
+    }
+    if k == AST_WHILE {
+        mlg_gpu_while(m, st)
+        return
+    }
     if k == AST_FOR {
         mlg_gpu_for(m, st)
         return
@@ -22469,6 +22086,269 @@ function mlg_gpu_stmt(m: ptr<Mlg>, st: i32) {
     mlg_refuse(m, st, "statement in an @gpu kernel")
 }
 
+# MLIRGpuGenerator.generate_while: an scf.while whose before region evaluates
+# the condition and whose after region runs the body (#1957). A local the body
+# assigns that was declared outside it is loop-carried through both regions,
+# like the for loop's iter_args.
+function mlg_gpu_while(m: ptr<Mlg>, st: i32) {
+    let cond: i32 = m[0].arena.nodes[st].a
+    let body: i32 = m[0].arena.nodes[st].b
+    let outer: i32 = m[0].nloc
+    let saved_code: i32 = m[0].gpu_code
+    let names: ptr<i32> = mlg_names_new()
+    let nn: i32 = mlg_gpu_assigned(m, body, names, 0)
+    let locs: ptr<i32> = mlg_alloc_i32(MLG_MAX_MERGE)
+    let mut nc: i32 = 0
+    let mut q: i32 = 0
+    while q < nn {
+        let l: i32 = mlg_find_local(m, names[2 * q], names[2 * q + 1])
+        if l >= 0 and mlg_gpu_declares(m, body, names[2 * q], names[2 * q + 1]) == 0 and nc < MLG_MAX_MERGE {
+            locs[nc] = l
+            nc = nc + 1
+        }
+        q = q + 1
+    }
+    mlg_free_i32(names)
+    # A break or continue in the body rides through the loop as a code the
+    # body resets at the top of every iteration: 0 runs on, 1 leaves the
+    # loop, 2 skips the rest of the iteration (#1960).
+    let flow: i32 = mlg_gpu_breaks(m, body)
+    let mut code: i32 = 0 - 1
+    if flow == 1 and nc >= MLG_MAX_MERGE {
+        mlg_refuse(m, st, "too many locals carried through a while loop with break or continue in an @gpu kernel")
+        return
+    }
+    if flow == 1 {
+        let mut j: i32 = nc
+        while j > 0 {
+            locs[j] = locs[j - 1]
+            j = j - 1
+        }
+        nc = nc + 1
+    }
+    # One name for the value the before region passes into the body, one for
+    # the block argument the body reads, and one for the result the loop
+    # leaves in the enclosing scope.
+    let its: ptr<i32> = mlg_alloc_i32(nc + 1)
+    let dts: ptr<i32> = mlg_alloc_i32(nc + 1)
+    let res: ptr<i32> = mlg_alloc_i32(nc + 1)
+    let mut i: i32 = 0
+    while i < nc {
+        its[i] = mlg_gpu_new(m)
+        i = i + 1
+    }
+    i = 0
+    while i < nc {
+        dts[i] = mlg_gpu_new(m)
+        res[i] = mlg_gpu_new(m)
+        i = i + 1
+    }
+    if flow == 1 {
+        # The code starts at 0, and the body reads it as a local.
+        code = mlg_add_local(m, mlg_ns(m, st), mlg_ne(m, st), GT_I32, FT_NONE, its[0])
+        locs[0] = code
+        m[0].gpu_luni[code] = 0
+        let c0: i32 = mlg_gpu_new(m)
+        mlg_line(m)
+        mlg_gpu_v(m, c0)
+        mlg_s(m, " = arith.constant 0 : ")
+        mlg_gpu_put_type(m, m[0].l_mt[code])
+        mlg_nl(m)
+        m[0].l_ssa[code] = c0
+    }
+    mlg_line(m)
+    if nc > 0 {
+        i = 0
+        while i < nc {
+            if i > 0 {
+                mlg_s(m, ", ")
+            }
+            mlg_gpu_v(m, res[i])
+            i = i + 1
+        }
+        mlg_s(m, " = ")
+    }
+    mlg_s(m, "scf.while ")
+    if nc > 0 {
+        mlg_s(m, "(")
+        i = 0
+        while i < nc {
+            if i > 0 {
+                mlg_s(m, ", ")
+            }
+            mlg_gpu_v(m, its[i])
+            mlg_s(m, " = ")
+            mlg_gpu_v(m, m[0].l_ssa[locs[i]])
+            i = i + 1
+        }
+        mlg_s(m, ") ")
+    }
+    mlg_s(m, ": (")
+    i = 0
+    while i < nc {
+        if i > 0 {
+            mlg_s(m, ", ")
+        }
+        mlg_gpu_put_type(m, m[0].l_mt[locs[i]])
+        i = i + 1
+    }
+    mlg_s(m, ") -> (")
+    i = 0
+    while i < nc {
+        if i > 0 {
+            mlg_s(m, ", ")
+        }
+        mlg_gpu_put_type(m, m[0].l_mt[locs[i]])
+        i = i + 1
+    }
+    mlg_s(m, ") {")
+    mlg_nl(m)
+    # The before region: the carried values are its operands, so the condition
+    # sees what the previous iteration left.
+    m[0].ind = m[0].ind + 1
+    i = 0
+    while i < nc {
+        m[0].l_ssa[locs[i]] = its[i]
+        i = i + 1
+    }
+    let mut ct: i32 = 0
+    let cv: i32 = mlg_gpu_expr(m, cond, &ct)
+    let mut leave: i32 = cv
+    if flow == 1 {
+        # The loop also stops when the body broke out of it.
+        let one: i32 = mlg_gpu_new(m)
+        mlg_line(m)
+        mlg_gpu_v(m, one)
+        mlg_s(m, " = arith.constant 1 : ")
+        mlg_gpu_put_type(m, m[0].l_mt[code])
+        mlg_nl(m)
+        let gone: i32 = mlg_gpu_new(m)
+        mlg_line(m)
+        mlg_gpu_v(m, gone)
+        mlg_s(m, " = arith.cmpi ne, ")
+        mlg_gpu_v(m, m[0].l_ssa[code])
+        mlg_s(m, ", ")
+        mlg_gpu_v(m, one)
+        mlg_s(m, " : ")
+        mlg_gpu_put_type(m, m[0].l_mt[code])
+        mlg_nl(m)
+        leave = mlg_gpu_new(m)
+        mlg_line(m)
+        mlg_gpu_v(m, leave)
+        mlg_s(m, " = arith.andi ")
+        mlg_gpu_v(m, cv)
+        mlg_s(m, ", ")
+        mlg_gpu_v(m, gone)
+        mlg_s(m, " : i1")
+        mlg_nl(m)
+    }
+    mlg_line(m)
+    mlg_s(m, "scf.condition(")
+    mlg_gpu_v(m, leave)
+    mlg_s(m, ")")
+    if nc > 0 {
+        mlg_s(m, " ")
+        i = 0
+        while i < nc {
+            if i > 0 {
+                mlg_s(m, ", ")
+            }
+            mlg_gpu_v(m, its[i])
+            i = i + 1
+        }
+        mlg_s(m, " : ")
+        i = 0
+        while i < nc {
+            if i > 0 {
+                mlg_s(m, ", ")
+            }
+            mlg_gpu_put_type(m, m[0].l_mt[locs[i]])
+            i = i + 1
+        }
+    }
+    mlg_nl(m)
+    m[0].ind = m[0].ind - 1
+    mlg_line(m)
+    mlg_s(m, "} do {")
+    mlg_nl(m)
+    m[0].ind = m[0].ind + 1
+    if nc > 0 {
+        mlg_line(m)
+        mlg_s(m, "^bb0(")
+        i = 0
+        while i < nc {
+            if i > 0 {
+                mlg_s(m, ", ")
+            }
+            mlg_gpu_v(m, dts[i])
+            mlg_s(m, ": ")
+            mlg_gpu_put_type(m, m[0].l_mt[locs[i]])
+            i = i + 1
+        }
+        mlg_s(m, "):")
+        mlg_nl(m)
+        i = 0
+        while i < nc {
+            m[0].l_ssa[locs[i]] = dts[i]
+            i = i + 1
+        }
+    }
+    # A condition that differs between the threads of a workgroup makes the
+    # body divergent, so a barrier inside it is refused, as in a for loop.
+    let cond_uni: i32 = mlg_gpu_uniform(m, cond)
+    m[0].gpu_diverge = m[0].gpu_diverge + (1 - cond_uni)
+    if flow == 1 {
+        # Every iteration starts with nothing to leave or skip.
+        m[0].gpu_code = code
+        let z: i32 = mlg_gpu_new(m)
+        mlg_line(m)
+        mlg_gpu_v(m, z)
+        mlg_s(m, " = arith.constant 0 : ")
+        mlg_gpu_put_type(m, m[0].l_mt[code])
+        mlg_nl(m)
+        m[0].l_ssa[code] = z
+    }
+    mlg_gpu_stmts(m, body)
+    m[0].gpu_code = saved_code
+    m[0].gpu_diverge = m[0].gpu_diverge - (1 - cond_uni)
+    m[0].nloc = outer
+    if nc > 0 {
+        mlg_line(m)
+        mlg_s(m, "scf.yield ")
+        i = 0
+        while i < nc {
+            if i > 0 {
+                mlg_s(m, ", ")
+            }
+            mlg_gpu_v(m, m[0].l_ssa[locs[i]])
+            i = i + 1
+        }
+        mlg_s(m, " : ")
+        i = 0
+        while i < nc {
+            if i > 0 {
+                mlg_s(m, ", ")
+            }
+            mlg_gpu_put_type(m, m[0].l_mt[locs[i]])
+            i = i + 1
+        }
+        mlg_nl(m)
+    }
+    m[0].ind = m[0].ind - 1
+    mlg_line(m)
+    mlg_s(m, "}")
+    mlg_nl(m)
+    i = 0
+    while i < nc {
+        m[0].l_ssa[locs[i]] = res[i]
+        i = i + 1
+    }
+    mlg_free_i32(its)
+    mlg_free_i32(dts)
+    mlg_free_i32(res)
+    mlg_free_i32(locs)
+}
+
 # MLIRGpuGenerator.generate_gpu_module.
 function mlg_emit_gpu_module(m: ptr<Mlg>) {
     mlg_line(m)
@@ -22481,6 +22361,7 @@ function mlg_emit_gpu_module(m: ptr<Mlg>) {
         m[0].nloc = 0
         m[0].gpu_ssa = 0
         m[0].gpu_diverge = 0
+        m[0].gpu_code = 0 - 1
         let wg: ptr<i32> = mlg_alloc_i32(3)
         let wg_set: i32 = mlg_gpu_workgroup_size(m, f, wg)
         mlg_gpu_collect_shared(m, m[0].arena.nodes[f].c)
@@ -23070,79 +22951,6 @@ function mlg_put_lc_decls(m: ptr<Mlg>) {
     }
 }
 
-# 1 when the program is compiled with strict effects fixed on, as the C
-# backend's flowc_cgen_eff_strict: FLOWC_STRICT_EFFECTS=1 and no
-# FLOWC_PERMISSIVE_EFFECTS=1. Otherwise FLOW_PERMISSIVE_EFFECTS=1 at run
-# time turns the unhandled abort off.
-function mlg_eff_strict_compile() -> i32 {
-    let pe: string = getenv("FLOWC_PERMISSIVE_EFFECTS")
-    let pep: ptr<u8> = pe as ptr<u8>
-    if pep != null and pep[0] == 49 {
-        return 0
-    }
-    let se: string = getenv("FLOWC_STRICT_EFFECTS")
-    let sep: ptr<u8> = se as ptr<u8>
-    if sep != null and sep[0] == 49 {
-        return 1
-    }
-    return 0
-}
-
-# The C backend's _flow_unhandled_effect: under strict effects, print
-# `flow: unhandled effect E.op (...)` to stderr and abort. arg0 is "E.op".
-function mlg_put_unhandled_effect(m: ptr<Mlg>) {
-    let sz: string = mlg_szs(m)
-    mlg_s(m, "  func.func private @__flow_unhandled_effect(%arg0: !llvm.ptr) {\n")
-    if mlg_eff_strict_compile() == 1 {
-        mlg_s(m, "    %strict = arith.constant true\n")
-    } else {
-        mlg_s(m, "    %name = llvm.mlir.addressof @str_")
-        mlg_i(m, mlg_intern_lit(m, "\"FLOW_PERMISSIVE_EFFECTS\""))
-        mlg_s(m, " : !llvm.ptr\n")
-        mlg_s(m, "    %env = func.call @getenv(%name) : (!llvm.ptr) -> !llvm.ptr\n")
-        mlg_s(m, "    %z = llvm.mlir.zero : !llvm.ptr\n")
-        mlg_s(m, "    %has = llvm.icmp \"ne\" %env, %z : !llvm.ptr\n")
-        mlg_s(m, "    %perm = scf.if %has -> (i1) {\n")
-        mlg_s(m, "      %ch = llvm.load %env : !llvm.ptr -> i8\n")
-        mlg_s(m, "      %one = arith.constant 49 : i8\n")
-        mlg_s(m, "      %eq = arith.cmpi eq, %ch, %one : i8\n")
-        mlg_s(m, "      scf.yield %eq : i1\n")
-        mlg_s(m, "    } else {\n")
-        mlg_s(m, "      %f = arith.constant false\n")
-        mlg_s(m, "      scf.yield %f : i1\n")
-        mlg_s(m, "    }\n")
-        mlg_s(m, "    %t = arith.constant true\n")
-        mlg_s(m, "    %strict = arith.xori %perm, %t : i1\n")
-    }
-    mlg_s(m, "    scf.if %strict {\n")
-    mlg_s(m, "      %fd = arith.constant 2 : i32\n")
-    mlg_s(m, "      %pre = llvm.mlir.addressof @str_")
-    mlg_i(m, mlg_intern_lit(m, "\"flow: unhandled effect \""))
-    mlg_s(m, " : !llvm.ptr\n")
-    mlg_s(m, "      %post = llvm.mlir.addressof @str_")
-    mlg_i(m, mlg_intern_lit(m, "\" (set FLOW_PERMISSIVE_EFFECTS=1 to allow zero defaults)\\n\""))
-    mlg_s(m, " : !llvm.ptr\n")
-    mlg_s(m, "      %n0 = func.call @strlen(%pre) : (!llvm.ptr) -> ")
-    mlg_s(m, sz)
-    mlg_s(m, "\n      %w0 = func.call @write(%fd, %pre, %n0) : (i32, !llvm.ptr, ")
-    mlg_s(m, sz)
-    mlg_s(m, ") -> ")
-    mlg_s(m, sz)
-    mlg_s(m, "\n      %n1 = func.call @strlen(%arg0) : (!llvm.ptr) -> ")
-    mlg_s(m, sz)
-    mlg_s(m, "\n      %w1 = func.call @write(%fd, %arg0, %n1) : (i32, !llvm.ptr, ")
-    mlg_s(m, sz)
-    mlg_s(m, ") -> ")
-    mlg_s(m, sz)
-    mlg_s(m, "\n      %n2 = func.call @strlen(%post) : (!llvm.ptr) -> ")
-    mlg_s(m, sz)
-    mlg_s(m, "\n      %w2 = func.call @write(%fd, %post, %n2) : (i32, !llvm.ptr, ")
-    mlg_s(m, sz)
-    mlg_s(m, ") -> ")
-    mlg_s(m, sz)
-    mlg_s(m, "\n      func.call @abort() : () -> ()\n    }\n    func.return\n  }\n")
-}
-
 function mlg_put_str_of(m: ptr<Mlg>, name: string, arg_t: string, fmt: string, cap: string) {
     let sz: string = mlg_szs(m)
     mlg_s(m, "  func.func private @")
@@ -23308,7 +23116,7 @@ function mlg_put_helpers(m: ptr<Mlg>) {
         mlg_s(m, "\n    func.call @abort() : () -> ()\n    func.return\n  }\n")
     }
     if (m[0].hp_need & HP_EFFECT) != 0 {
-        mlg_put_unhandled_effect(m)
+        mlg_put_unhandled_effect(m, mlg_szs(m))
     }
     if (m[0].hp_need & HP_STR_I64) != 0 {
         mlg_put_str_of(m, "__flow_str_of_i64", "i64", "\"%lld\"", "32")
@@ -23551,7 +23359,7 @@ export function flowc_mlirgen_emit_modules(arena: AstArena, root: i32, src: ptr<
         dropf: mlg_alloc_i32(MLG_MAX_FNS), ndropf: 0,
         gpuf: mlg_alloc_i32(MLG_MAX_FNS), ngpuf: 0, gpu_ssa: 0, gpu_idepth: 0, gpu_want: 0,
         gpu_wg_st: mlg_alloc_i32(MLG_MAX_LOCALS), gpu_wg_ft: mlg_alloc_i32(MLG_MAX_LOCALS), ngpu_wg: 0,
-        gpu_luni: mlg_alloc_i32(MLG_MAX_LOCALS), gpu_diverge: 0,
+        gpu_luni: mlg_alloc_i32(MLG_MAX_LOCALS), gpu_diverge: 0, gpu_code: 0 - 1,
         al_node: mlg_alloc_i32(MLG_MAX_FNS), nal: 0, al_depth: 0,
         vraw: mlg_alloc_i32(MLG_VAL_CAP), rawbuf: malloc(MLG_RAW_CAP as i64), rawlen: 0,
         vtx: mlg_alloc_i32(MLG_VAL_CAP), vtxi: mlg_alloc_i32(MLG_VAL_CAP),

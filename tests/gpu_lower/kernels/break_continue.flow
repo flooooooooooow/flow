@@ -1,0 +1,171 @@
+# break_continue: `break` and `continue` in a `while` loop in an @gpu kernel:
+# one loop leaves on the loaded value, one does both in the same iteration,
+# and one in an inlined helper skips iterations (#1960).
+#
+# main() is the CPU build of the same kernel: it runs it per thread id, checks
+# the results against the same loops run directly, and writes the launch spec,
+# the inputs and the CPU result to $FLOW_GPU_LOWER_DATA for
+# `flow gpu-lower --run`.
+
+extern {
+    function calloc(n: i64, s: i64) -> ptr<void>
+    function fopen(path: string, mode: string) -> ptr<void>
+    function fwrite(buf: ptr<void>, size: i64, count: i64, fp: ptr<void>) -> i64
+    function fputs(s: string, fp: ptr<void>) -> i32
+    function fclose(fp: ptr<void>) -> i32
+    function getenv(name: string) -> string
+}
+
+let mut cpu_tid_x: i32 = 0
+
+function gpu_thread_id() -> i32 {
+    return cpu_tid_x
+}
+
+# Count the odd rounds of n.
+@gpu
+function skip_evens(n: i32) -> i32 {
+    let mut i: i32 = 0
+    let mut kept: i32 = 0
+    while i < n {
+        i = i + 1
+        if i % 2 == 0 {
+            continue
+        }
+        kept = kept + 1
+    }
+    return kept
+}
+
+@gpu
+@workgroup_size(64, 1)
+function break_continue(x: ptr<f32>, y: ptr<i32>, n: i32) {
+    let t: i32 = gpu_thread_id()
+    if t < n {
+        # Leave at once on a value that cannot make progress.
+        let mut steps: i32 = 0
+        let mut i: i32 = 0
+        while i < 64 {
+            if x[t] <= 0.0 {
+                break
+            }
+            i = i + 1
+            steps = steps + 1
+        }
+        # Leave once the multiples of the value reach 30, skipping the fifth
+        # round on the way.
+        let mut hits: i32 = 0
+        let mut j: i32 = 0
+        while x[t] > 0.0 and j < 32 {
+            if (j as f32) * x[t] >= 30.0 {
+                break
+            }
+            j = j + 1
+            if j == 5 {
+                continue
+            }
+            hits = hits + 1
+        }
+        y[t] = steps * 10000 + hits * 100 + skip_evens(9)
+    }
+}
+
+function steps_ref(x: f32) -> i32 {
+    let mut steps: i32 = 0
+    let mut i: i32 = 0
+    while i < 64 {
+        if x <= 0.0 {
+            break
+        }
+        i = i + 1
+        steps = steps + 1
+    }
+    return steps
+}
+
+function hits_ref(x: f32) -> i32 {
+    let mut hits: i32 = 0
+    let mut j: i32 = 0
+    while x > 0.0 and j < 32 {
+        if (j as f32) * x >= 30.0 {
+            break
+        }
+        j = j + 1
+        if j == 5 {
+            continue
+        }
+        hits = hits + 1
+    }
+    return hits
+}
+
+function skip_evens_ref(n: i32) -> i32 {
+    let mut i: i32 = 0
+    let mut kept: i32 = 0
+    while i < n {
+        i = i + 1
+        if i % 2 == 0 {
+            continue
+        }
+        kept = kept + 1
+    }
+    return kept
+}
+
+function dump(dir: string, name: string, p: ptr<void>, bytes: i64) {
+    let fp: ptr<void> = fopen(dir + "/" + name, "wb")
+    let _w: i64 = fwrite(p, 1, bytes, fp)
+    let _c: i32 = fclose(fp)
+}
+
+function main() -> i32 {
+    let dir: string = getenv("FLOW_GPU_LOWER_DATA")
+    let threads: i32 = 64
+    let n: i32 = 48
+    let x: ptr<f32> = calloc(64, 4) as ptr<f32>
+    let y: ptr<i32> = calloc(64, 4) as ptr<i32>
+    let nn: ptr<i32> = calloc(1, 4) as ptr<i32>
+    nn[0] = n
+    for i in 0 to threads {
+        x[i] = (i as f32) - 8.0
+    }
+    dump(dir, "in_0.bin", x as ptr<void>, 256)
+    dump(dir, "in_1.bin", y as ptr<void>, 256)
+    dump(dir, "in_2.bin", nn as ptr<void>, 4)
+    for t in 0 to threads {
+        cpu_tid_x = t
+        break_continue(x, y, n)
+    }
+    for i in 0 to threads {
+        if i < n {
+            let want: i32 = steps_ref(x[i]) * 10000 + hits_ref(x[i]) * 100 + skip_evens_ref(9)
+            if y[i] != want { return 2 }
+        } else {
+            if y[i] != 0 { return 3 }
+        }
+    }
+    # x[7] = -1: both loops leave before their first round, and the helper
+    # counts its five odd rounds.
+    if y[7] != 5 { return 4 }
+    # x[8] = 0: the same, the loop condition itself closing on the second loop.
+    if y[8] != 5 { return 5 }
+    # x[9] = 1: 64 steps, 29 hits (30 is the first multiple to reach 30, and
+    # round five is skipped), and the helper's five.
+    if y[9] != 642905 { return 6 }
+    # x[18] = 10: three is the first round whose multiple reaches 30.
+    if y[18] != 640305 { return 7 }
+    # x[47] = 39: the first round after the fifth already reaches 30.
+    if y[47] != 640105 { return 8 }
+
+    dump(dir, "out_1.bin", y as ptr<void>, 256)
+    let fp: ptr<void> = fopen(dir + "/launch.txt", "w")
+    let _a: i32 = fputs(
+        "buffer 0 f32 64 in\n" +
+        "buffer 1 i32 64 out\n" +
+        "buffer 2 i32 1 scalar\n" +
+        "dispatch break_continue 1 1 1 0 1 2\n",
+        fp
+    )
+    let _c: i32 = fclose(fp)
+    return 0
+}
