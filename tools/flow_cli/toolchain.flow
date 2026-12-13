@@ -1034,7 +1034,70 @@ function declares_native(text: string) -> bool {
     return false
 }
 
-# The [native] C sources of the program's project and of its installed
+# One manifest line without its `#` comment and without leading or trailing
+# spaces. Manifests use the small TOML subset flow.toml files are written in,
+# so a full parser is not needed here.
+function toml_trim(raw: string) -> string {
+    let cut: i32 = s_find_byte(raw, 35, 0)
+    let mut s: string = raw
+    if cut >= 0 {
+        s = s_slice(raw, 0, cut)
+    }
+    while s_len(s) > 0 and (s_byte(s, 0) == 32 or s_byte(s, 0) == 9) {
+        s = s_from(s, 1)
+    }
+    let mut e: i32 = s_len(s)
+    while e > 0 and (s_byte(s, e - 1) == 32 or s_byte(s, e - 1) == 9) {
+        e = e - 1
+    }
+    return s_slice(s, 0, e)
+}
+
+# The `profile` key of the `[build]` table in a flow.toml, or "" when the
+# manifest or the key is absent. `[build]` already carries `host` in the
+# manifests `flow init` writes, so this reads one key of an existing table.
+export function toml_build_profile(text: string) -> string {
+    let lines: ptr<ProcStrs> = s_lines(text)
+    let mut in_build: bool = false
+    let mut i: i32 = 0
+    while i < sl_len(lines) {
+        let l: string = toml_trim(sl_get(lines, i))
+        i = i + 1
+        if s_len(l) == 0 {
+            continue
+        }
+        if s_byte(l, 0) == 91 {
+            in_build = s_starts(l, "[build]")
+            continue
+        }
+        if not in_build or not s_starts(l, "profile") {
+            continue
+        }
+        let n: i32 = s_len(l)
+        let mut j: i32 = 7
+        while j < n and (s_byte(l, j) == 32 or s_byte(l, j) == 9) {
+            j = j + 1
+        }
+        if j >= n or s_byte(l, j) != 61 {
+            continue
+        }
+        j = j + 1
+        while j < n and (s_byte(l, j) == 32 or s_byte(l, j) == 9) {
+            j = j + 1
+        }
+        if j < n and s_byte(l, j) == 34 {
+            let close: i32 = s_find_byte(l, 34, j + 1)
+            if close > j {
+                return s_slice(l, j + 1, close)
+            }
+            return ""
+        }
+        return s_from(l, j)
+    }
+    return ""
+}
+
+# The `[native]` C sources of the program's project and of its installed
 # packages: the package manager compiles each into a cached object under
 # <project>/build/flow_native/ and names the objects and link flags (#1085).
 # An empty list when no flow.toml declares a [native] table; null after
