@@ -2848,7 +2848,7 @@ Option Type Represents an optional value: either Some(value) or None
 
 std.orchestrate: composition combinators for the Structural Orchestration Algebra (#723), as a library with no new syntax.
 
-**Structs:** `Fanout2_i32`, `Fanout3_i32`, `Fanout2_f32`, `Fanout3_f32`, `Fanout2_Result_i32`, `Joined2_i32`
+**Structs:** `Fanout2_i32`, `Fanout3_i32`, `Fanout2_f32`, `Fanout3_f32`, `Fanout2_Result_i32`, `Joined2_i32`, `PlanStage`, `Plan`
 
 **Functions:**
 
@@ -2872,6 +2872,12 @@ std.orchestrate: composition combinators for the Structural Orchestration Algebr
 ) -> Fanout2_Result_i32` | Runs both branches and keeps both results; the caller picks a join. |
 | `join2_result_i32` | `(f2: Fanout2_Result_i32) -> Joined2_i32` | Join that requires every branch: ok with both values when both succeed, otherwise the error of the first failed branch in order. |
 | `join2_first_ok_i32` | `(f2: Fanout2_Result_i32) -> Result_i32_string` | Join that accepts the first successful branch in order, for an optional branch with a fallback. The error of the last branch when neither succeeds. |
+| `plan_new` | `(name: string) -> Plan` | - |
+| `plan_add` | `(p: Plan, stage: string) -> Plan` | plan_add: the same plan with one stage at the end. A full plan comes back unchanged, and plan_full says so, so a shortened description stays visible. |
+| `plan_len` | `(p: Plan) -> i32` | - |
+| `plan_full` | `(p: Plan) -> bool` | - |
+| `plan_stage_name` | `(p: Plan, i: i32) -> string` | plan_stage_name: the stage at `i`, or "" when `i` is outside the plan. |
+| `plan_describe` | `(p: Plan) -> string` | plan_describe: "name: first -> second", and "name: empty" with no stages. |
 
 ### `os.flow`
 
