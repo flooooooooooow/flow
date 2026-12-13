@@ -99,7 +99,46 @@ export function parse_program_backend(args: ptr<ProcStrs>) -> Parsed {
         }
     }
     env_set("FLOW_CPU_BACKEND", backend)
+    let _mp: i32 = apply_manifest_profile(program)
     return Parsed { program: program, backend: backend, program_args: program_args }
+}
+
+# The manifest of the program's package may declare its certified profile as
+# `[build]` `profile = "flight"`. It supplies the default, so a build from a
+# fresh clone keeps the certified checks that a flag or a CI job would
+# otherwise have to carry. An explicit `--profile` or `FLOW_PROFILE` that
+# disagrees is an error: a quiet override would drop the same checks in the
+# other direction. Status, 0 when the build may go ahead.
+function apply_manifest_profile(program: string) -> i32 {
+    if s_len(program) == 0 {
+        return 0
+    }
+    let mut dir: string = abs_dir_physical(path_dirname(program))
+    if s_len(dir) == 0 {
+        return 0
+    }
+    while not is_file(dir + "/flow.toml") {
+        if s_eq(dir, "/") {
+            return 0
+        }
+        dir = path_dirname(dir)
+    }
+    let manifest: string = dir + "/flow.toml"
+    let want: string = toml_build_profile(read_text(manifest))
+    if s_len(want) == 0 {
+        return 0
+    }
+    if not (s_eq(want, "default") or s_eq(want, "safety") or s_eq(want, "flight")) {
+        error("Unknown profile in " + manifest + ": " + want + " (expected default|safety|flight)")
+        cli_exit(1)
+    }
+    let got: string = env("FLOW_PROFILE")
+    if s_len(got) > 0 and not s_eq(got, want) {
+        error("Profile flag disagrees with " + manifest + ": " + got + " given, " + want + " declared")
+        cli_exit(1)
+    }
+    env_set("FLOW_PROFILE", want)
+    return 0
 }
 
 # ---------------------------------------------------------------------------

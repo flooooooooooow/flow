@@ -1,0 +1,81 @@
+# A flow.toml declares the certified safety profile of its package, and the CLI
+# applies it to every build of a program under that manifest.
+#
+# Before: the profile lived only in `--profile`, `FLOW_PROFILE` or a CI job, so
+# a fresh clone compiled without the certified checks and nothing in the tree
+# recorded that the checks were meant to be on.
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+# A project whose program needs `@max_iterations` under the safety and flight
+# profiles, so a build that applies the manifest fails and a build that ignores
+# it succeeds. Both outcomes are visible from the exit status alone.
+function project(name: string, build_table: string) -> string {
+    let dir: string = t_tmp() + "/" + name
+    let _m: bool = mkdir_p(dir)
+    let _a: bool = write_text(dir + "/flow.toml", "[package]\nname = \"" + name + "\"\nversion = \"0.1.0\"\nentry = \"main.flow\"\n\n" + build_table)
+    let _b: bool = write_text(dir + "/main.flow", "function main() -> i32 {\n    let mut i: i32 = 0\n    while i < 3 {\n        i = i + 1\n    }\n    return 0\n}\n")
+    return dir + "/main.flow"
+}
+
+# The manifest is the only source of the profile here, so the loop warning can
+# come from nothing else: flowc prints it when FLOW_PROFILE=safety or flight.
+function check_manifest_profile_reaches_the_compiler() -> i32 {
+    let need: i32 = t_need("clang")
+    if need != T_PASS { return need }
+    let program: string = project("declared_flight", "[build]\nhost = \"flowc\"\nprofile = \"flight\"\n")
+    let argv: ptr<ProcStrs> = sl_of3("./flow", "compile", program)
+    let rc: i32 = t_run_argv(argv)
+    if not a_eq_int(rc, 0, "exit status under the declared flight profile") { return T_FAIL }
+    if not a_contains(read_text(t_out()), "max_iterations") { return T_FAIL }
+    return T_PASS
+}
+
+function check_missing_key_builds_as_before() -> i32 {
+    let need: i32 = t_need("clang")
+    if need != T_PASS { return need }
+    let program: string = project("no_profile", "[build]\nhost = \"flowc\"\n")
+    let argv: ptr<ProcStrs> = sl_of3("./flow", "compile", program)
+    let rc: i32 = t_run_argv(argv)
+    if not a_eq_int(rc, 0, "exit status without a profile key") { return T_FAIL }
+    if not a_not_contains(read_text(t_out()), "max_iterations") { return T_FAIL }
+    return T_PASS
+}
+
+function check_disagreeing_flag_is_an_error() -> i32 {
+    let need: i32 = t_need("clang")
+    if need != T_PASS { return need }
+    let program: string = project("flag_disagrees", "[build]\nprofile = \"flight\"\n")
+    let argv: ptr<ProcStrs> = sl_of3("./flow", "compile", "--profile=default")
+    sl_push(argv, program)
+    let rc: i32 = t_run_argv(argv)
+    if not a_true("a quiet override stops the build", rc != 0) { return T_FAIL }
+    if not a_contains(read_text(t_out()), "disagrees") { return T_FAIL }
+    return T_PASS
+}
+
+function check_unknown_value_is_an_error() -> i32 {
+    let need: i32 = t_need("clang")
+    if need != T_PASS { return need }
+    let program: string = project("typo_profile", "[build]\nprofile = \"fligth\"\n")
+    let argv: ptr<ProcStrs> = sl_of3("./flow", "compile", program)
+    let rc: i32 = t_run_argv(argv)
+    if not a_true("a misspelt profile stops the build", rc != 0) { return T_FAIL }
+    if not a_contains(read_text(t_out()), "Unknown profile") { return T_FAIL }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("manifest_profile")
+    t_start()
+    t_end("manifest_profile_reaches_the_compiler", check_manifest_profile_reaches_the_compiler())
+    t_start()
+    t_end("missing_key_builds_as_before", check_missing_key_builds_as_before())
+    t_start()
+    t_end("disagreeing_flag_is_an_error", check_disagreeing_flag_is_an_error())
+    t_start()
+    t_end("unknown_value_is_an_error", check_unknown_value_is_an_error())
+    t_done()
+    return 0
+}

@@ -12,7 +12,29 @@ MISRA/CERT-oriented work (ROADMAP W6, issues #273 / #285).
 | **flight** | `FLOW_PROFILE=flight` or `--profile=flight` | Inherits safety guards. Statically verifies zero heap allocations across the call graph and bans recursion. |
 | **embedded** | *(planned)* | Prefer static allocation; no GC assumptions. |
 
-Also: `flow.toml` may set `profile = "safety"` once project config is wired; until then use the env/CLI flags.
+## Declaring the profile in the manifest
+
+A package declares its certified profile in `flow.toml`, next to the `host`
+key `flow init` already writes:
+
+```toml
+[build]
+host = "flowc"
+profile = "flight"
+```
+
+`./flow run` and `./flow compile` read the nearest manifest above the program
+and set `FLOW_PROFILE` from it, so a build from a fresh clone keeps the
+certified checks that a flag or a CI job would otherwise have to carry. The
+accepted values are `default`, `safety` and `flight`; any other value stops
+the build.
+
+An explicit `--profile` or `FLOW_PROFILE` that disagrees with the manifest is
+an error. A quiet override drops the certified checks, which is the failure
+the key exists to prevent. A matching value is accepted.
+
+The key is a default for the whole package. It reaches builds that go through
+`./flow`, and a direct `flowc` or `./flow tool` run still needs its own flag.
 
 ## Flight profile verification
 
