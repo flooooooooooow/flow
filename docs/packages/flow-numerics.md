@@ -52,11 +52,17 @@ two are open in its backlog.
 
 ## Package naming
 
-The GitHub repository is now `flow-numerics`. The package manifest still
-carries its original identifier and the `schnizz` path alias, because the
-consumer tests import through that alias. Renaming the package identifier is
-a change in that repository with its own regression run; it does not need a
-change in Flow core.
+The repository, the manifest identifier and the import root now agree: the
+package is `flow-numerics` and imports start with `numerics`. `flow.toml` maps
+`[paths] numerics = "src"`, and the consumer regression package declares
+`numerics = { path = "../.." }` under `[dependencies]`; flowc resolves a
+dependency import from that key directory.
+
+The rename ran in the package repository against its pinned compiler: all 18
+consumer regressions and the smoke program pass, and restoring the old
+dependency key makes the same regression fail to resolve `numerics.sofia_domain`.
+That change needed no change in Flow core. The earlier name
+`flow-ODE-PDE-Schnizz` survives only as history.
 
 ## Related
 
