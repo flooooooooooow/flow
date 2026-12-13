@@ -768,6 +768,10 @@
         {
           "label": "Orchestrate",
           "path": "library/orchestrate.md"
+        },
+        {
+          "label": "Flow Numerics",
+          "path": "packages/flow-numerics.md"
         }
       ]
     },
@@ -1129,6 +1133,10 @@
         {
           "label": "Open Questions",
           "path": "project/Questions.md"
+        },
+        {
+          "label": "Flow 3.0 Roadmap",
+          "path": "project/roadmap-3.0.md"
         },
         {
           "label": "Standing Decisions",

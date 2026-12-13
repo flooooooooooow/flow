@@ -30,6 +30,7 @@
     "vision/": { "kind": "design", "status": "proposed" },
     "research/": { "kind": "research", "status": "unreviewed" },
     "project/": { "kind": "guide", "status": "unreviewed" },
+    "packages/": { "kind": "reference", "status": "experimental" },
     "project/archive/": { "kind": "guide", "status": "archived" },
     "project/idiom-modernization/": { "kind": "design", "status": "proposed" }
   },
@@ -38,6 +39,7 @@
     "start-here.md": { "kind": "tutorial" },
     "getting-started.md": { "kind": "tutorial" },
     "project/Questions.md": { "kind": "design", "status": "proposed" },
+    "project/roadmap-3.0.md": { "kind": "design", "status": "proposed" },
     "design/denotational-mlir.md": { "status": "proposed" },
     "design/gpu-cute-layout.md": { "status": "proposed" },
     "design/representation-aware.md": { "status": "proposed" },

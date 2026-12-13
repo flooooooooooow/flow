@@ -27,7 +27,7 @@ This map tells agents where to look. It does not certify that every named constr
 | Docs, visualization, browser and lesson routing | `tools/doc_examples/`, `scripts/tools/build_wiki/`, `site/` | `tests/doc_examples/`, `scripts/check_live_demos.mjs` | `docs/tutorials/`, `docs/book/`, `docs/playground/` |
 | Recognitional/verification and proof-specific notation | `compiler/src/recognition*.flow`, `proof_*.flow`, `lib/verify/` | `examples/verify/`, `tests/`, distinct proof parser contract | `docs/language/verification.md`, proof book (not ordinary source adoption) |
 
-The typed science/PDE DAG and the Sofia-class solver left this map when their code moved to the package repository `flow-ODE-PDE-Schnizz`. The decision is recorded in `docs/project/Questions.md`.
+The typed science/PDE DAG and the Sofia-class solver left this map when their code moved to the package repository `flow-numerics`. The decision is recorded in `docs/project/Questions.md`.
 
 ## Audit dimensions for EACH feature
 

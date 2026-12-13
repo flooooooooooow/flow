@@ -352,7 +352,7 @@ grew inside core Flow under `lib/stdlib/science`, `apps/sofia`,
 `examples/science/sofia` and `tests/lang`.
 
 **Answer (owner, 2026-11-30, confirmed 2026-12-09):** they belong in the
-package repository `flow-ODE-PDE-Schnizz`. Core Flow keeps the compiler and
+package repository `flow-numerics` (then named `flow-ODE-PDE-Schnizz`). Core Flow keeps the compiler and
 runtime features the package needs. The core copies are removed once the
 package holds everything core has and its tests pass against a pinned
 compiler. Issues #1650 to #1653 closed on 2026-12-09, and their remaining

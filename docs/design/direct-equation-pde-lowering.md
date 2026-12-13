@@ -7,7 +7,7 @@ proposals for review. They do not declare stable language semantics.
 
 Related: FM-013 (equation/DAE/ODE/PDE selection) and FM-018 (PDE ownership),
 the [symbolic derivative inventory](../project/idiom-modernization/FM-012-symbolic-derivative-inventory.md),
-and the external [Schnizz package](https://github.com/flooooooooooow/flow-ODE-PDE-Schnizz).
+and the external [Flow Numerics package](https://github.com/flooooooooooow/flow-numerics).
 Do not reintroduce the numerical library into core.
 
 ## North-star acceptance program
@@ -56,10 +56,10 @@ Create a versioned backend-neutral plan with field layouts, typed
 stencil/FFT operations, solve and RHS stages, residual tolerance,
 time integration, scratch sizes and target capability requirements.
 Use the same plan for both C and MLIR. Numerical kernels are supplied
-by Schnizz; the compiler does not duplicate them. Use a package adapter
+by Flow Numerics; the compiler does not duplicate them. Use a package adapter
 with explicit version/capabilities and checked buffer extents.
 
-## 2. Poisson solver (Schnizz)
+## 2. Poisson solver (Flow Numerics)
 
 For a uniform rectangular periodic grid, select FFT when a compatible
 implementation is available. For a five-point second-difference
@@ -83,7 +83,7 @@ limits. Nonconvergence is an explicit error and never counts as a
 successful timestep.
 Initially reject unsupported shapes and boundary combinations.
 
-## 3. Automatic solver selection and coupled integration (core + Schnizz)
+## 3. Automatic solver selection and coupled integration (core + Flow Numerics)
 
 Select deterministically by typed equation class, grid/boundary facts,
 numerical method and *target-specific* registered backend capability.
@@ -105,7 +105,7 @@ and chosen integrator stability; do not treat a diffusion-only bound as
 sufficient. Distinguish fixed-step rejection from adaptive-step retry
 and record every selected method and numerical tolerance in provenance.
 
-## 4. GPU lowering (core + Schnizz)
+## 4. GPU lowering (core + Flow Numerics)
 
 Lower local stencil and vector operations via the existing GPU kernel
 pipeline. Use a target-capability registry for FFT/multigrid, reductions
@@ -147,7 +147,7 @@ claim general GPU support merely because an RHS stencil compiles.
 - Run C and MLIR from the same equation source and compare fields,
   residuals and invariants. Run actual GPU hardware parity before
   advertising GPU support; record hardware, precision and tolerances.
-- Record independent numerical results in Schnizz and compiler fixture
+- Record independent numerical results in Flow Numerics and compiler fixture
   evidence in Flow. No generated bootstrap files in the source PR.
   Follow existing self-host, language, C and MLIR parity gates.
 

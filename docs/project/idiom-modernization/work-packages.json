@@ -427,7 +427,7 @@
         "compiler/src/field_dsl_core.flow",
         "compiler/src/physics_dsl.flow"
       ],
-      "scope": "Coordinate with the Sofia solver design from PR #1703, which now lives in the package repository flow-ODE-PDE-Schnizz; separate 1D field expander, typed PDE DAG, boundary/timestep/numerical convergence and @physics status. Do not merge unapproved APIs into stable docs.",
+      "scope": "Coordinate with the Sofia solver design from PR #1703, which now lives in the package repository flow-numerics; separate 1D field expander, typed PDE DAG, boundary/timestep/numerical convergence and @physics status. Do not merge unapproved APIs into stable docs.",
       "acceptance": [
         "Boundary and unit invalid cases pinned",
         "Independent analytic and semi-discrete reference tests",
@@ -676,7 +676,7 @@
         "examples/evolution/heat_diffusion.flow",
         "docs/demos/"
       ],
-      "scope": "Show a 1D heat model with dimensioned coefficients where implemented, stable timestep, convergence and independent eigenmode reference; broader Sofia work belongs in the package repository flow-ODE-PDE-Schnizz.",
+      "scope": "Show a 1D heat model with dimensioned coefficients where implemented, stable timestep, convergence and independent eigenmode reference; broader Sofia work belongs in the package repository flow-numerics.",
       "acceptance": [
         "Stability and boundary error cases",
         "Convergence measured over dt and dx",
