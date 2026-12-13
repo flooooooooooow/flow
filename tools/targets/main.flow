@@ -1,0 +1,175 @@
+# @module tools.targets
+# @means  `flow tool targets`: list the deploy targets in compiler/targets/
+#         and print one of them.
+#
+#   ./flow tool targets            every target with its key facts
+#   ./flow tool targets NAME       one target, one key per line
+#
+# The table is the one place the `deploy` surface reads its target facts from
+# (docs/design/deploy-partitions.md). An unknown name is an error that lists
+# the names that do exist, so a misspelt target cannot pass as a contract.
+
+import "tools/flow_cli/sys.flow"
+import std.process { proc_argc, proc_argv }
+
+function pad(s: string, width: i32) -> string {
+    let mut r: string = s
+    while s_len(r) < width {
+        r = r + " "
+    }
+    return r
+}
+
+# One manifest line without its `#` comment and without leading or trailing
+# spaces.
+function trim_line(raw: string) -> string {
+    let cut: i32 = s_find_byte(raw, 35, 0)
+    let mut s: string = raw
+    if cut >= 0 {
+        s = s_slice(raw, 0, cut)
+    }
+    while s_len(s) > 0 and (s_byte(s, 0) == 32 or s_byte(s, 0) == 9) {
+        s = s_from(s, 1)
+    }
+    let mut e: i32 = s_len(s)
+    while e > 0 and (s_byte(s, e - 1) == 32 or s_byte(s, e - 1) == 9) {
+        e = e - 1
+    }
+    return s_slice(s, 0, e)
+}
+
+# key_value: the value of `key` in a manifest. A string loses its quotes and
+# an array loses its quotes and brackets, joined by commas, so a row fits one
+# line. "" when the key is absent.
+function key_value(text: string, key: string) -> string {
+    let lines: ptr<ProcStrs> = s_lines(text)
+    let mut i: i32 = 0
+    while i < sl_len(lines) {
+        let l: string = trim_line(sl_get(lines, i))
+        i = i + 1
+        if not s_starts(l, key) {
+            continue
+        }
+        let n: i32 = s_len(l)
+        let mut j: i32 = s_len(key)
+        while j < n and (s_byte(l, j) == 32 or s_byte(l, j) == 9) {
+            j = j + 1
+        }
+        if j >= n or s_byte(l, j) != 61 {
+            continue
+        }
+        j = j + 1
+        while j < n and (s_byte(l, j) == 32 or s_byte(l, j) == 9) {
+            j = j + 1
+        }
+        if j >= n {
+            return ""
+        }
+        if s_byte(l, j) == 34 {
+            let close: i32 = s_find_byte(l, 34, j + 1)
+            if close > j {
+                return s_slice(l, j + 1, close)
+            }
+            return ""
+        }
+        if s_byte(l, j) == 91 {
+            let close: i32 = s_find_byte(l, 93, j + 1)
+            if close < 0 {
+                return ""
+            }
+            return s_replace(s_slice(l, j + 1, close), "\"", "")
+        }
+        return s_from(l, j)
+    }
+    return ""
+}
+
+function join_names(names: ptr<ProcStrs>) -> string {
+    let mut s: string = ""
+    let mut i: i32 = 0
+    while i < sl_len(names) {
+        if i > 0 {
+            s = s + ", "
+        }
+        s = s + sl_get(names, i)
+        i = i + 1
+    }
+    return s
+}
+
+# The target names in the table, sorted.
+function target_names(dir: string) -> ptr<ProcStrs> {
+    let names: ptr<ProcStrs> = sl_new()
+    let entries: ptr<ProcStrs> = list_dir(dir)
+    let mut i: i32 = 0
+    while i < sl_len(entries) {
+        let e: string = sl_get(entries, i)
+        i = i + 1
+        if s_ends(e, ".toml") {
+            sl_push(names, s_slice(e, 0, s_len(e) - 5))
+        }
+    }
+    sl_sort(names, false)
+    return names
+}
+
+function list_targets(dir: string, names: ptr<ProcStrs>) -> i32 {
+    outln(pad("name", 26) + pad("triple", 28) + pad("ptr", 5) + pad("floats", 9) + pad("heap", 6) + "profiles")
+    let mut i: i32 = 0
+    while i < sl_len(names) {
+        let name: string = sl_get(names, i)
+        i = i + 1
+        let text: string = read_text(dir + "/" + name + ".toml")
+        outln(pad(name, 26)
+            + pad(key_value(text, "triple"), 28)
+            + pad(key_value(text, "pointer_bits"), 5)
+            + pad(key_value(text, "floats"), 9)
+            + pad(key_value(text, "heap"), 6)
+            + key_value(text, "profiles"))
+    }
+    return 0
+}
+
+function print_target(dir: string, names: ptr<ProcStrs>, want: string) -> i32 {
+    let path: string = dir + "/" + want + ".toml"
+    if not is_file(path) {
+        error("Unknown target: " + want)
+        errln("Known targets: " + join_names(names))
+        return 1
+    }
+    let lines: ptr<ProcStrs> = s_lines(read_text(path))
+    let mut i: i32 = 0
+    while i < sl_len(lines) {
+        let l: string = trim_line(sl_get(lines, i))
+        i = i + 1
+        if s_len(l) > 0 {
+            outln(l)
+        }
+    }
+    return 0
+}
+
+function main() -> i32 {
+    let mut root: string = env("FLOW_REPO_ROOT")
+    if s_len(root) == 0 {
+        root = cwd_physical()
+    }
+    let dir: string = root + "/compiler/targets"
+    if not is_dir(dir) {
+        error("No target table at " + dir)
+        return 1
+    }
+    let names: ptr<ProcStrs> = target_names(dir)
+    if sl_len(names) == 0 {
+        error("No target files in " + dir)
+        return 1
+    }
+    if proc_argc() < 2 {
+        return list_targets(dir, names)
+    }
+    let want: string = proc_argv(1)
+    if s_len(want) == 0 {
+        return list_targets(dir, names)
+    }
+    return print_target(dir, names, want)
+}
