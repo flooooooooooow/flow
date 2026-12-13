@@ -11,32 +11,6 @@ Format:
 
 ## Open Questions
 
-### 2026-12-13: Flow 3.0 candidate surfaces: accept the recommended set?
-
-**Context:** [The 3.0 preparation page](roadmap-3.0.md#decision-packet-2026-12-13)
-lists five candidate surfaces. One carries a recorded decision: orchestration
-is library first (2026-10-07). The other four wait for an owner answer before
-any parser or checker work starts, and three of them depend on each other in
-a fixed order. The page now holds a recommendation for each, with the
-smallest real slice and its cost.
-
-**Recommendation:**
-
-- `orchestrate`: hold the library-first record and add no 3.0 syntax. The
-  next slice is a `Plan` value in `std.orchestrate`, so a composition can be
-  printed and tested as a graph.
-- `deploy` partitions: defer to 3.1, behind a target-capability table that
-  both backends read.
-- `profile`: accept the manifest form now, `[build] profile` in `flow.toml`,
-  and treat a disagreeing `--profile` as an error. Per-partition profiles
-  wait for `deploy`.
-- `equation` systems: stage 0 in Flow Numerics only, as typed residuals and
-  derivative nodes. Parser work stays out of 3.0.
-- `twin`: decline for 3.0 and revisit after `deploy` lands, because a twin is
-  a deploy partition plus a simulate partition plus a sync clause.
-
-**Answer:** (Pending: one word per row, `accept`, `defer` or `decline`.)
-
 ### 2026-12-10: Tunable parameters in @gpu kernels
 
 **Context:** `flow gpu-tune` tries every combination of a kernel's
@@ -799,6 +773,34 @@ exists.
 ---
 
 ## Resolved Questions (Archive)
+
+### 2026-12-13: Flow 3.0 candidate surfaces: accept the recommended set?
+
+**Context:** [The 3.0 preparation page](roadmap-3.0.md#decision-packet-2026-12-13)
+listed five candidate surfaces. One carried a recorded decision: orchestration
+is library first (2026-10-07). The other four waited for an owner answer
+before any parser or checker work could start, and three of them depend on
+each other in a fixed order.
+
+**Recommendation:** a decision packet on the page gave one recommendation
+per candidate, with the smallest real slice and its cost.
+
+**Answer (decided 2026-12-13):**
+
+- `orchestrate`: the 2026-10-07 library-first record stands. No 3.0 syntax.
+  The next slice is a `Plan` value in `std.orchestrate`, so a composition can
+  be printed and tested as a graph.
+- `deploy` partitions: accepted for 3.0. The target-capability table and the
+  partition grammar come first, and the checker follows them. The grammar
+  design is the next document on this page's queue.
+- `profile`: accepted as the manifest form. `flow.toml` gains
+  `[build] profile`, read from the nearest manifest above the program, and a
+  `--profile` that disagrees with it is an error. Per-partition profiles wait
+  for the `deploy` grammar.
+- `equation` systems: accepted at stage 0 in Flow Numerics, as typed
+  residuals and derivative nodes. Parser work stays out of 3.0.
+- `twin`: deferred to 3.1. A twin is a deploy partition plus a simulate
+  partition plus a sync clause, so it reopens after `deploy` lands.
 
 ### 2026-11-30: Contracts for compiler research experiments (#1668)
 
