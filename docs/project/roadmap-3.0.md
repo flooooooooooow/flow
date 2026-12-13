@@ -38,15 +38,77 @@ These are design candidates. Only the first has a recorded decision.
 | Candidate | Current form | What the surface would expose | Decision |
 |---|---|---|---|
 | `orchestrate` composition block | Concrete `seq_i32` / `fanout2_i32` library calls | Pipeline stages, fan-out and failure joins in one expression the compiler can analyse as a graph | Library first ([2026-10-07](Questions.md#2026-10-07-flow-30-structural-orchestration-algebra-syntax-or-library)); syntax decided later from real use |
-| `deploy` partitions | Command-line target flags plus per-function attributes | Target, precision, memory profile and ownership per partition, visible to the type checker and both backends | Open |
-| `profile` declaration | `--profile flight` on the command line | The certified safety profile of a partition as part of the source, so a build cannot silently drop it | Open |
-| `equation` systems | `flow` blocks for ODEs; hand-written stencils for PDEs | Coupled ODE/PDE residuals, fields, domains, solver policy and tolerances as one typed model | Open, draft in [direct equation lowering](../design/direct-equation-pde-lowering.md) |
-| `twin` | Two programs kept in step by hand | One model with simulated and deployed targets and an explicit state-sync contract | Open |
+| `deploy` partitions | Command-line target flags plus per-function attributes | Target, precision, memory profile and ownership per partition, visible to the type checker and both backends | Open. Recommended: defer to 3.1, see [the decision packet](#decision-packet-2026-12-13) |
+| `profile` declaration | `--profile flight` on the command line | The certified safety profile of a partition as part of the source, so a build cannot silently drop it | Open. Recommended: accept the manifest form, see [the decision packet](#decision-packet-2026-12-13) |
+| `equation` systems | `flow` blocks for ODEs; hand-written stencils for PDEs | Coupled ODE/PDE residuals, fields, domains, solver policy and tolerances as one typed model | Open. Recommended: stage 0 in the package only, see [the decision packet](#decision-packet-2026-12-13); draft in [direct equation lowering](../design/direct-equation-pde-lowering.md) |
+| `twin` | Two programs kept in step by hand | One model with simulated and deployed targets and an explicit state-sync contract | Open. Recommended: decline for 3.0, see [the decision packet](#decision-packet-2026-12-13) |
 
 Two warnings from earlier proposals still apply. Overloading an existing
 operator by operand type hides mistakes during inference, which is why
 orchestration rejected `>>` for sequencing. And a design document is
 evidence of intent, never evidence that the feature works.
+
+## Decision packet (2026-12-13)
+
+Four of the five candidates are still open. This section does the design work
+first, so each answer can be one word: `accept`, `defer` or `decline`. A
+recommendation here is a proposal. It becomes semantics only when the owner
+records it under
+[the 2026-12-13 question](Questions.md#2026-12-13-flow-30-candidate-surfaces-accept-the-recommended-set).
+
+| Candidate | Recommendation | Smallest real slice | Cost |
+|---|---|---|---|
+| `orchestrate` block | Hold the 2026-10-07 record. No 3.0 syntax. | A `Plan` value in `std.orchestrate`: a composition becomes a printable, testable graph | One library file and one test; no compiler change |
+| `deploy` partitions | Defer to 3.1. | None yet; the target facts have to exist first | A design document plus per-target capability data |
+| `profile` declaration | Accept the manifest form. Defer the keyword. | `flow.toml` gains `[build] profile`; a conflicting `--profile` is an error | One CLI change, one CLI test, the profile page |
+| `equation` systems | Accept stage 0 in the package. Keep parser work out of 3.0. | Typed residuals and derivative nodes as structs in Flow Numerics | Package work first, then a grammar review |
+| `twin` | Decline for 3.0. | None | Revisit after `deploy` lands |
+
+### Why `profile` is the one to take now
+
+The behaviour already exists behind a flag. `FLOW_PROFILE=flight` and
+`--profile=flight` switch on the heap-free and recursion checks, and
+[safety profiles](../language/safety-profiles.md) already promises that
+`flow.toml` can carry the profile "once project config is wired". Today a CI
+job, a Makefile or a shell history entry carries the profile. A build from a
+fresh clone then silently compiles without the certified checks, and nothing
+in the tree records that the checks were meant to be on. The manifest fixes
+that with no new syntax and no new semantics.
+
+Two rules make the manifest safe to adopt:
+
+- The command-line flag wins only when it agrees. A `--profile` that
+  disagrees with the manifest is an error, because a silent override is the
+  same silent drop in the other direction.
+- The manifest sets the default for a whole package. Per-partition profiles
+  wait for the `deploy` grammar, since a partition is the thing that would
+  own one.
+
+### Why `deploy` waits
+
+A partition is a promise the type checker has to keep: this memory, this
+precision, this ownership, this target. The checker can only keep it with
+facts about each target, and today those facts sit in the C and MLIR
+backends. Grammar before the facts would produce a block that parses and
+proves nothing, which is the failure mode the design rule in the
+[tracker](flow-3-0-feature-request-tracker.md) exists to prevent. The 3.1
+slice starts with a target-capability table that both backends read.
+
+### Why `equation` stays in the package
+
+The [direct equation design](../design/direct-equation-pde-lowering.md) needs
+a versioned plan format, typed residuals and a solver adapter before a
+parser can lower anything. Flow Numerics already holds the kernels and the
+solver work. Stage 0 puts the typed graph there, proves it on the
+Navier–Stokes acceptance program, and only then asks whether the grammar
+earns its place in core.
+
+### Why `twin` waits for `deploy`
+
+A twin is a `deploy` partition next to a `simulate` partition plus a sync
+clause. Two of its three parts are undecided, and the sync clause needs a
+clock and a state encoding on both sides. Accepting it now would freeze the
+shape of two later decisions.
 
 ## Preview programs
 
