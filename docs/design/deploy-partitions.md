@@ -1,0 +1,177 @@
+# Deploy partitions: target facts, grammar and checker
+
+Status: design draft. The 3.0 `deploy` surface was accepted on 2026-12-13
+([record](../project/Questions.md#2026-12-13-flow-30-candidate-surfaces-accept-the-recommended-set))
+and flowc accepts none of the grammar below. The four owner choices this
+design needs are listed at the end, each with a recommendation.
+
+Related: [Flow 3.0 preparation](../project/roadmap-3.0.md#decision-packet-2026-12-13),
+[safety profiles](../language/safety-profiles.md),
+[the hardware example](../../examples/hardware/blink.flow) and the
+[orchestration record](../project/Questions.md#2026-10-07-flow-30-structural-orchestration-algebra-syntax-or-library).
+
+## The contract a partition carries
+
+A partition says that one group of functions runs on one target with one set
+of facts. Today the same promise is spread across four places:
+
+| Part of the promise | Today |
+|---|---|
+| Which target | a flag on the build command |
+| Which precision | a type the author picks, checked per expression |
+| Which memory | `@rt_safe`, `@lifetime(callback)`, a review checklist |
+| Which safety profile | `--profile` or, after 2026-12-13, `[build] profile` in `flow.toml` |
+
+Each part is checkable on its own. None of them is checkable as one thing,
+because no construct owns all four. A partition is that construct.
+
+## Why the target facts come first
+
+A checker can hold a partition to its promise only if it knows what the
+target can do. `heap none` is enforceable when the target has no allocator;
+`precision f32` is enforceable when the target has no f64 unit; `threads 1`
+is enforceable when the target has no atomics. Today those facts live inside
+the C and MLIR backends, in flags and attribute strings, where a type checker
+cannot read them.
+
+The first slice is therefore a table of facts, one file per target, read by
+both backends and by a new `./flow targets` command. A grammar written before
+the table would produce a block that parses and proves nothing, which is the
+failure the 3.0 design rule in the
+[tracker](../project/flow-3-0-feature-request-tracker.md) exists to prevent.
+
+### The table
+
+One TOML file per target, in `compiler/targets/`. A package may ship its own
+board files in a `targets/` directory at its root, and a name in the package
+wins over the built-in one.
+
+```toml
+name = "cortex-m4"
+triple = "thumbv7em-none-eabihf"
+pointer_bits = 32
+floats = ["f32"]
+heap = "none"                 # "none", "arena" or "free"
+stack_bytes = 8192
+threads = 1
+atomics = "none"              # "none", "32" or "64"
+simd = "none"                 # "none", "neon", "sse2", "avx2" or "wasm128"
+clock = "monotonic"           # "monotonic", "wall" or "none"
+static_bytes = 262144
+profiles = ["default", "safety", "flight"]
+```
+
+Short names stay: `macos-arm64` and `linux-x86_64` are what the CLI already
+prints in `flow info`, and a table row maps each one to its clang triple.
+
+`./flow targets` lists the names and their key facts, and
+`./flow targets <name>` prints one entry. Both read the tool that the
+checker and the two backends also call, so there is one source of facts.
+
+## Grammar proposal
+
+One new keyword, `deploy`. Partitions are named blocks inside it. The word
+`partition` carries no meaning of its own, so the language gains one keyword
+and one shape.
+
+```flow-future
+deploy Pedalboard on "macos-arm64" {
+    partition audio {
+        profile flight
+        precision f32
+        heap none
+        threads 1
+        lifetime callback
+    }
+
+    partition ui {
+        profile default
+        heap free
+    }
+}
+```
+
+Rules:
+
+- A function joins a partition through `@in(audio)` or by being listed in the
+  partition body. `@in` is the smaller of the two and is the first slice.
+- A function belongs to at most one partition. A second membership is an
+  error.
+- A partition with no functions is an error, so a typo in a partition name
+  cannot pass as a contract.
+- A partition with no `profile` inherits `[build] profile`. A partition may
+  name a stricter profile. It cannot name a weaker one, because a weaker
+  partition would drop the certified checks the package declared.
+- An unknown key in a partition body is an error. That is how a misspelt
+  `precision` stays visible.
+- `on "name"` must match a table entry. An unknown target is an error that
+  lists the known names.
+
+Unchanged: `>>` and the other operators keep their one meaning, for the
+reason the orchestration record gives. No partition syntax reuses an
+operator symbol.
+
+## The checker
+
+Given a target table entry, the checker holds each function in a partition to
+these rules:
+
+| Fact in the table | Rule |
+|---|---|
+| `pointer_bits` | Reject a pointer type wider than the target's; report the partition, function and span |
+| `floats` | Reject `f64` values and calls on an `f32`-only target |
+| `heap` | `none` rejects allocation anywhere in the call graph, as `flight` does today; `arena` allows only the declared arena |
+| `threads`, `atomics` | Reject `std.concurrent` use on a single-thread or atomics-free target |
+| `profiles` | Reject a partition profile the target cannot certify |
+| `clock` | Reject `every` and timer use when the target has no clock |
+
+Each rule reuses a check that exists for the safety profiles. The new part is
+the scope: the check runs over a partition, against a table entry, in one
+message.
+
+## Lowering
+
+| Backend | Partition becomes |
+|---|---|
+| C | One translation unit per partition, compiled with that partition's flags; the profile and precision knobs are already `FLOW_PROFILE` and the type rules |
+| MLIR | One `func` attribute per function carrying the partition and target names, so a later pass can split the module |
+
+The two backends read the same table, so a partition lowers to the same facts
+on both. The C build keeps one binary per target, as it does today.
+
+## Slices, in order
+
+| Slice | What ships | Proof |
+|---|---|---|
+| 1 | Target tables, `./flow targets`, both backends read the table | A tool test that lists a built-in target and rejects an unknown name |
+| 2 | Grammar, AST, formatter and LSP spans. Preview only | `parse_coverage` and `fmt_check` fixtures; no lowering |
+| 3 | The checker rules above | `tests/lang/` program per rule that fails on the old behaviour |
+| 4 | C and MLIR lowering | `tests/cgen` goldens and the MLIR corpus goldens |
+
+Slice 1 is the only one that changes no language behaviour, and it unblocks
+the other three.
+
+## Out of scope for 3.0
+
+- Automatic partitioning: the author names the partitions.
+- Per-partition stack sizing. The table gives one stack size per target.
+- WCET. Issue #282 still owns it.
+- Two targets in one program. That shape belongs to `twin`, deferred to 3.1.
+
+## Owner decisions this design needs
+
+Each has a recommendation; one word each is enough.
+
+1. **Keyword or attribute.** Recommendation: one keyword, `deploy`, with
+   named partition blocks inside, plus `@in(name)` for membership. The
+   alternative, per-function attributes only, is what exists today and is
+   the plumbing this surface removes.
+2. **Target naming.** Recommendation: keep the short names the CLI prints and
+   map them to triples in the table, so a name in a program and a name in a
+   build log are the same string.
+3. **Where the tables live.** Recommendation: `compiler/targets/` for the
+   built-in set, and a `targets/` directory in a package for its own boards,
+   with the package winning on a name clash.
+4. **Profile interaction.** Recommendation: a partition may be stricter than
+   `[build] profile` and may not be weaker, so the manifest stays the floor of
+   the package.

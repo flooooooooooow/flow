@@ -11,6 +11,28 @@ Format:
 
 ## Open Questions
 
+### 2026-12-13: Deploy partition grammar and target tables
+
+**Context:** The owner accepted the `deploy` surface for 3.0 on 2026-12-13.
+[The design](../design/deploy-partitions.md) turns that into four choices
+before the first slice starts, and every slice after the first depends on
+them.
+
+**Recommendation:**
+
+- Keyword: one `deploy` keyword with named partition blocks inside it, and
+  `@in(name)` for membership. Per-function attributes alone are what exists
+  today.
+- Target naming: the short names the CLI already prints (`macos-arm64`),
+  mapped to clang triples in the table, so a program and a build log name the
+  same target the same way.
+- Tables: `compiler/targets/` for the built-in set, and a `targets/` directory
+  in a package for its own boards, with the package winning on a name clash.
+- Profile: a partition may name a stricter profile than `[build] profile` and
+  may not name a weaker one, so the manifest stays the floor of the package.
+
+**Answer:** (Pending: one word per item, `accept` or a different choice.)
+
 ### 2026-12-10: Tunable parameters in @gpu kernels
 
 **Context:** `flow gpu-tune` tries every combination of a kernel's
