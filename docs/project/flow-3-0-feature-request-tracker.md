@@ -5,6 +5,14 @@ This issue is the top-level intake and design tracker for language and compiler 
 | Feature request | Scope | Status |
 |---|---|---|
 | #723 Structural Orchestration Algebra | Syntax-native composition graphs, structural concurrency, typed failure/fallback, deadlines, retry, quorum/race, cancellation, transactional regions, compensation, constraints, resource contracts and graph-aware lowering | Library shipped: `std.orchestrate` ([docs](../library/orchestrate.md)). Syntax deferred (decided 2026-10-07, see [orchestration: library first](#orchestration-library-first)) |
+| Deployment partitions | Target, precision, memory profile and ownership per partition, checked by the type checker and both backends | Design candidate; [3.0 preparation](roadmap-3.0.md) |
+| Certified profile declaration | The `flight` (or stronger) safety profile written in the source, so a build cannot drop it silently | Design candidate; [3.0 preparation](roadmap-3.0.md) |
+| Direct equation systems | Coupled ODE/PDE residuals, fields, domains and solver policy as one typed model | Open design; [direct equation lowering](../design/direct-equation-pde-lowering.md) |
+| Digital twin targets | One model with simulated and deployed targets and an explicit state-sync contract | Design candidate; [3.0 preparation](roadmap-3.0.md) |
+
+The working plan, candidate surfaces and preview programs for these rows live
+in [Flow 3.0 preparation](roadmap-3.0.md). A row here is a candidate, and the
+preview programs do not define accepted syntax.
 
 ## Orchestration: library first
 

@@ -174,7 +174,7 @@ listed them. `compiler/src/mlirgen.flow` is 22,960 lines.
 
 ## Sofia PDE engine and its three benchmarks (were #1650 to #1653)
 
-This work lives in the package repository `flow-ODE-PDE-Schnizz`, and its
+This work lives in the package repository [`flow-numerics`](../packages/flow-numerics.md), and its
 backlog is tracked there. Core Flow keeps the compiler and runtime features
 the package needs. The record of the move is in `Questions.md`.
 

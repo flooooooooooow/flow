@@ -63,7 +63,7 @@ Evidence for #1789 at `f5ea0f9a917efefbde71a3d9acbefefda6b5fcba`. This follow-up
 
 ### Sofia IR: typed library expressions
 
-The Sofia modules, tests and examples named in this slice moved to the package repository `flow-ODE-PDE-Schnizz` on 2026-12-10. The paths and line numbers below describe core Flow at the pinned commit. The decision is recorded in `docs/project/Questions.md` under "2026-11-30: Where does the Sofia PDE work live?".
+The Sofia modules, tests and examples named in this slice moved to the package repository `flow-numerics` on 2026-12-10. The paths and line numbers below describe core Flow at the pinned commit. The decision is recorded in `docs/project/Questions.md` under "2026-11-30: Where does the Sofia PDE work live?".
 
 The owner is `lib/stdlib/science/sofia_ir.flow`. Nodes carry an operation tag, earlier node indices, a literal value and three integer unit exponents (length, time and dependent quantity; lines 12–44). These are ordinary Flow structs, constructed and validated at runtime; they are not the compiler's typed expression AST or MLIR dialect.
 

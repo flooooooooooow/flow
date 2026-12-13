@@ -199,7 +199,7 @@ a second policy or ledger.
 ### Library boundary
 
 The numerical Sofia-class ODE/PDE implementation and application benchmarks
-belong in flooooooooooow/flow-ODE-PDE-Schnizz. Issues #1650 to #1653 closed on
+belong in flooooooooooow/flow-numerics. Issues #1650 to #1653 closed on
 2026-12-09 and their remaining work is tracked in that repository; do not
 open duplicate checklists here. Preserve existing PRs and
 their evidence during migration. Core Flow retains generic compiler/runtime

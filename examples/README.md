@@ -84,6 +84,15 @@ clang -O2 build/tetris_gfx.c runtime/gfx_macos.m \
 ./build/tetris_gfx
 ```
 
+## Flow 3.0 syntax preview
+
+Everything runnable in this tree uses accepted syntax today. Proposed 3.0
+surfaces (orchestration blocks, deployment partitions, certified profile
+declarations, equation systems and twin targets) are written up with preview
+programs in [docs/project/roadmap-3.0.md](../docs/project/roadmap-3.0.md).
+Those previews use `flow-future` fences and do not compile. An example moves
+into this tree only after its construct is accepted.
+
 ## Canonical entrypoints
 
 One tourist-facing entrypoint per domain. Prefer these when demoing or linking from docs.
