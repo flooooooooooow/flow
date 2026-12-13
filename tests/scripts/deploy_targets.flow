@@ -1,0 +1,55 @@
+# The deploy target table is one place the `deploy` surface can read target
+# facts from, and `./flow tool targets` is the reader both a person and a
+# checker use.
+#
+# Before: the facts a partition is checked against (pointer width, float
+# support, heap, atomics, profiles) lived inside the C and MLIR backends, in
+# flags and attribute strings, where a type checker could not read them.
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+function check_list() -> i32 {
+    let argv: ptr<ProcStrs> = sl_of3("./flow", "tool", "targets")
+    let rc: i32 = t_run_argv(argv)
+    if not a_eq_int(rc, 0, "exit status") { return T_FAIL }
+    let out: string = read_text(t_out())
+    if not a_contains(out, "macos-arm64") { return T_FAIL }
+    if not a_contains(out, "thumbv7em-none-eabihf") { return T_FAIL }
+    if not a_contains(out, "profiles") { return T_FAIL }
+    return T_PASS
+}
+
+function check_print_one() -> i32 {
+    let argv: ptr<ProcStrs> = sl_of3("./flow", "tool", "targets")
+    sl_push(argv, "cortex-m4")
+    let rc: i32 = t_run_argv(argv)
+    if not a_eq_int(rc, 0, "exit status") { return T_FAIL }
+    let out: string = read_text(t_out())
+    if not a_contains(out, "triple = \"thumbv7em-none-eabihf\"") { return T_FAIL }
+    if not a_contains(out, "heap = \"none\"") { return T_FAIL }
+    if not a_contains(out, "floats = [\"f32\"]") { return T_FAIL }
+    return T_PASS
+}
+
+function check_unknown_name_fails() -> i32 {
+    let argv: ptr<ProcStrs> = sl_of3("./flow", "tool", "targets")
+    sl_push(argv, "cortex_m4")
+    let rc: i32 = t_run_argv(argv)
+    if not a_true("an unknown target stops the command", rc != 0) { return T_FAIL }
+    if not a_contains(read_text(t_out()), "Unknown target: cortex_m4") { return T_FAIL }
+    if not a_contains(read_text(t_err()), "Known targets: cortex-m4") { return T_FAIL }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("deploy_targets")
+    t_start()
+    t_end("list", check_list())
+    t_start()
+    t_end("print_one", check_print_one())
+    t_start()
+    t_end("unknown_name_fails", check_unknown_name_fails())
+    t_done()
+    return 0
+}

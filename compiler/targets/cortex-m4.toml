@@ -1,0 +1,12 @@
+name = "cortex-m4"
+triple = "thumbv7em-none-eabihf"
+pointer_bits = 32
+floats = ["f32"]
+heap = "none"
+stack_bytes = 8192
+threads = 1
+atomics = "none"
+simd = "none"
+clock = "monotonic"
+static_bytes = 262144
+profiles = ["default", "safety", "flight"]

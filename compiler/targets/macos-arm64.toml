@@ -1,0 +1,12 @@
+name = "macos-arm64"
+triple = "arm64-apple-macos"
+pointer_bits = 64
+floats = ["f32", "f64"]
+heap = "free"
+stack_bytes = 8388608
+threads = 8
+atomics = "64"
+simd = "neon"
+clock = "monotonic"
+static_bytes = 0
+profiles = ["default", "safety", "flight"]
