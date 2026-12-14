@@ -96,6 +96,62 @@ function check_weaker_profile(bin: string) -> i32 {
     return T_PASS
 }
 
+function check_fact_precision(bin: string) -> i32 {
+    # cortex-m4 lists floats = ["f32"], so f64 has no unit there.
+    let text: string = s_replace(s_replace(GOOD, "macos-arm64", "cortex-m4"), "precision f32", "precision f64")
+    let rc: i32 = check_text(bin, "factf64", text, "", t_root())
+    if not a_true("f64 on an f32-only target stops the build", rc != 0) { return T_FAIL }
+    if not a_contains(said(), "error: precision f64 is not available on this target") { return T_FAIL }
+    return T_PASS
+}
+
+function check_fact_heap(bin: string) -> i32 {
+    # cortex-m4 says heap = "none".
+    let text: string = s_replace(s_replace(GOOD, "macos-arm64", "cortex-m4"), "heap none", "heap free")
+    let rc: i32 = check_text(bin, "factheap", text, "", t_root())
+    if not a_true("a free heap on a bare target stops the build", rc != 0) { return T_FAIL }
+    if not a_contains(said(), "error: heap free but the target heap is not free") { return T_FAIL }
+    return T_PASS
+}
+
+function check_fact_threads(bin: string) -> i32 {
+    let text: string = s_replace(s_replace(GOOD, "macos-arm64", "cortex-m4"), "threads 1", "threads 2")
+    let rc: i32 = check_text(bin, "factthreads", text, "", t_root())
+    if not a_true("two threads on a single-thread target stops the build", rc != 0) { return T_FAIL }
+    if not a_contains(said(), "error: threads 2 but the target runs 1") { return T_FAIL }
+    return T_PASS
+}
+
+function check_fact_atomics(bin: string) -> i32 {
+    let text: string = s_replace(s_replace(GOOD, "macos-arm64", "cortex-m4"), "threads 1", "atomics 32")
+    let rc: i32 = check_text(bin, "factatomics", text, "", t_root())
+    if not a_true("atomics on an atomics-free target stops the build", rc != 0) { return T_FAIL }
+    if not a_contains(said(), "error: atomics 32 but the target has no atomics") { return T_FAIL }
+    return T_PASS
+}
+
+function check_fact_stack(bin: string) -> i32 {
+    let text: string = s_replace(s_replace(GOOD, "macos-arm64", "cortex-m4"), "threads 1", "stack_bytes 65536")
+    let rc: i32 = check_text(bin, "factstack", text, "", t_root())
+    if not a_true("more stack than the target has stops the build", rc != 0) { return T_FAIL }
+    if not a_contains(said(), "error: stack_bytes 65536 but the target has 8192 bytes") { return T_FAIL }
+    return T_PASS
+}
+
+function check_facts_pass_on_wide_target(bin: string) -> i32 {
+    # macos-arm64 carries f64 and a free heap, so the same keys pass there
+    # and the block reaches the backend refusal.
+    let text: string = s_replace(s_replace(GOOD, "precision f32", "precision f64"), "heap none", "heap free")
+    let rc: i32 = check_text(bin, "factwide", text, "", t_root())
+    if not a_true("the block still stops at the backend", rc != 0) { return T_FAIL }
+    if not a_contains(said(), "unsupported in Stage-A: deploy partition") { return T_FAIL }
+    if a_contains(said(), "deploy check failed") {
+        outln("keys a wide target allows failed the deploy check")
+        return T_FAIL
+    }
+    return T_PASS
+}
+
 function check_no_table_says_so(bin: string) -> i32 {
     # A build with no table cannot check target names. It says so once, so a
     # missing table is visible and a misspelt target passes nowhere.
@@ -131,6 +187,18 @@ function main() -> i32 {
     t_end("second_membership", check_second_membership(bin))
     t_start()
     t_end("weaker_profile", check_weaker_profile(bin))
+    t_start()
+    t_end("fact_precision", check_fact_precision(bin))
+    t_start()
+    t_end("fact_heap", check_fact_heap(bin))
+    t_start()
+    t_end("fact_threads", check_fact_threads(bin))
+    t_start()
+    t_end("fact_atomics", check_fact_atomics(bin))
+    t_start()
+    t_end("fact_stack", check_fact_stack(bin))
+    t_start()
+    t_end("facts_pass_on_wide_target", check_facts_pass_on_wide_target(bin))
     t_start()
     t_end("no_table_says_so", check_no_table_says_so(bin))
     t_done()
