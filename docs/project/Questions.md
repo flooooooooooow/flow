@@ -31,7 +31,19 @@ them.
 - Profile: a partition may name a stricter profile than `[build] profile` and
   may not name a weaker one, so the manifest stays the floor of the package.
 
-**Answer:** (Pending: one word per item, `accept` or a different choice.)
+**Answer:** Answered 2026-12-14. All four recommendations accepted:
+
+- One `deploy` keyword with named partition blocks inside it, and `@in(name)`
+  for membership.
+- The short target names the CLI already prints (`macos-arm64`), mapped to
+  clang triples in the table.
+- `compiler/targets/` for the built-in set, and `targets/` in a package for
+  its own boards, with the package winning on a name clash.
+- A partition may name a stricter profile than `[build] profile` and may not
+  name a weaker one, so the manifest stays the floor of the package.
+
+These unblock the deploy grammar, the checker and the lowering. Slice 1, the
+target table and `./flow tool targets`, shipped in #1975.
 
 ### 2026-12-10: Tunable parameters in @gpu kernels
 

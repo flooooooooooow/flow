@@ -1,9 +1,13 @@
 # Deploy partitions: target facts, grammar and checker
 
-Status: design draft. The 3.0 `deploy` surface was accepted on 2026-12-13
-([record](../project/Questions.md#2026-12-13-flow-30-candidate-surfaces-accept-the-recommended-set))
-and flowc accepts none of the grammar below. The four owner choices this
-design needs are listed at the end, each with a recommendation.
+Status: decisions recorded, slice 1 shipped. The 3.0 `deploy` surface was
+accepted on 2026-12-13
+([record](../project/Questions.md#2026-12-13-flow-30-candidate-surfaces-accept-the-recommended-set)),
+and the owner answered the four choices this design needed on 2026-12-14 by
+accepting every recommendation
+([record](../project/Questions.md#2026-12-13-deploy-partition-grammar-and-target-tables)).
+The target table and `./flow tool targets` shipped in #1975. flowc accepts
+none of the grammar below yet; the next section is the plan for it.
 
 Related: [Flow 3.0 preparation](../project/roadmap-3.0.md#decision-packet-2026-12-13),
 [safety profiles](../language/safety-profiles.md),
@@ -150,7 +154,7 @@ on both. The C build keeps one binary per target, as it does today.
 
 | Slice | What ships | Proof |
 |---|---|---|
-| 1 | Target tables and `./flow tool targets`; both backends read the table | `tests/scripts/deploy_targets.flow`: lists the table, prints one entry, rejects an unknown name |
+| 1 | Target tables and `./flow tool targets`; both backends read the table. Shipped in #1975 | `tests/scripts/deploy_targets.flow`: lists the table, prints one entry, rejects an unknown name |
 | 2 | Grammar, AST, formatter and LSP spans. Preview only | `parse_coverage` and `fmt_check` fixtures; no lowering |
 | 3 | The checker rules above | `tests/lang/` program per rule that fails on the old behaviour |
 | 4 | C and MLIR lowering | `tests/cgen` goldens and the MLIR corpus goldens |
@@ -165,20 +169,33 @@ the other three.
 - WCET. Issue #282 still owns it.
 - Two targets in one program. That shape belongs to `twin`, deferred to 3.1.
 
-## Owner decisions this design needs
+## Owner decisions (recorded 2026-12-14)
 
-Each has a recommendation; one word each is enough.
+The owner accepted all four recommendations, one word each, in
+[the 2026-12-13 question](../project/Questions.md#2026-12-13-deploy-partition-grammar-and-target-tables).
 
-1. **Keyword or attribute.** Recommendation: one keyword, `deploy`, with
-   named partition blocks inside, plus `@in(name)` for membership. The
-   alternative, per-function attributes only, is what exists today and is
-   the plumbing this surface removes.
-2. **Target naming.** Recommendation: keep the short names the CLI prints and
-   map them to triples in the table, so a name in a program and a name in a
-   build log are the same string.
-3. **Where the tables live.** Recommendation: `compiler/targets/` for the
-   built-in set, and a `targets/` directory in a package for its own boards,
-   with the package winning on a name clash.
-4. **Profile interaction.** Recommendation: a partition may be stricter than
-   `[build] profile` and may not be weaker, so the manifest stays the floor of
-   the package.
+| Choice | Decision |
+|---|---|
+| Keyword or attribute | One keyword, `deploy`, with named partition blocks inside, plus `@in(name)` for membership. |
+| Target naming | The short names the CLI prints, mapped to clang triples in the table, so a program and a build log name a target the same way. |
+| Where the tables live | `compiler/targets/` for the built-in set, and `targets/` in a package for its own boards, with the package winning on a name clash. |
+| Profile interaction | A partition may be stricter than `[build] profile` and may not be weaker, so the manifest stays the floor of the package. |
+
+## Slice 2 implementation plan
+
+The grammar is the next slice. The 3.0 gate asks for parser, formatter, LSP
+and both backends in one pull request per surface, so slices 2 to 4 land as
+one series on one branch. Slice 2 alone would ship syntax that proves
+nothing, which is the failure this design exists to prevent.
+
+| File | Change |
+|---|---|
+| `compiler/src/ast.flow` | `AST_DEPLOY: 98`, `AST_PARTITION: 99`, `AST_PARTITION_KEY: 100`; `AST_PARSE_ONLY_LAST` moves to 100 |
+| `compiler/src/lexer.flow` | `deploy` becomes a keyword. No tracked `.flow` file uses it as an identifier, so no program changes |
+| `compiler/src/parser.flow` | Top level: `deploy NAME on "target" { partition NAME { key value } }` |
+| `compiler/src/fmt.flow` | Print one partition per block, keys in source order, two spaces per level |
+| `compiler/src/sem_check.flow` | Unknown key, unknown target from the table, unknown partition name in `@in`, a partition with no functions, and a second membership |
+| Fixtures | A `compiler/fixtures/fmt/` case, a `parse_coverage` entry, and one negative program per error above |
+
+The C and MLIR backends emit nothing for a `deploy` block in slice 2 and
+carry one function attribute per partition member in slice 4.
