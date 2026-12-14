@@ -2222,6 +2222,9 @@ function sem_known_attributes() -> ptr<SemStrVec> {
     sem_sv_push(v, "guard")
     sem_sv_push(v, "hardware")
     sem_sv_push(v, "hot")
+    # `@in(name)`: the function belongs to that `deploy` partition
+    # (docs/design/deploy-partitions.md).
+    sem_sv_push(v, "in")
     sem_sv_push(v, "inline")
     sem_sv_push(v, "interp")
     sem_sv_push(v, "jit")
@@ -2242,7 +2245,7 @@ function sem_known_attributes() -> ptr<SemStrVec> {
 }
 
 function sem_takes_args(n: string) -> bool {
-    return sem_s_eq(n, "only") or sem_s_eq(n, "guard") or sem_s_eq(n, "target") or sem_s_eq(n, "lifetime") or sem_s_eq(n, "python") or sem_s_eq(n, "workgroup_size")
+    return sem_s_eq(n, "only") or sem_s_eq(n, "guard") or sem_s_eq(n, "target") or sem_s_eq(n, "lifetime") or sem_s_eq(n, "python") or sem_s_eq(n, "workgroup_size") or sem_s_eq(n, "in")
 }
 
 function sem_target_item_ok(item: string) -> bool {

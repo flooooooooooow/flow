@@ -1,6 +1,6 @@
 # Deploy partitions: target facts, grammar and checker
 
-Status: decisions recorded, slices 1 and 2 shipped. The 3.0 `deploy` surface
+Status: decisions recorded, slices 1 to 3 shipped. The 3.0 `deploy` surface
 was accepted on 2026-12-13
 ([record](../project/Questions.md#2026-12-13-flow-30-candidate-surfaces-accept-the-recommended-set)),
 and the owner answered the four choices this design needed on 2026-12-14 by
@@ -112,7 +112,9 @@ deploy Pedalboard on "macos-arm64" {
 Rules:
 
 - A function joins a partition through `@in(audio)` or by being listed in the
-  partition body. `@in` is the smaller of the two and is the first slice.
+  partition body. `@in` is the smaller of the two and is the first slice. An
+  attribute name is its own namespace, so `@in` works even though `in` is a
+  keyword in expressions.
 - A function belongs to at most one partition. A second membership is an
   error.
 - A partition with no functions is an error, so a typo in a partition name
@@ -147,6 +149,30 @@ Each rule reuses a check that exists for the safety profiles. The new part is
 the scope: the check runs over a partition, against a table entry, in one
 message.
 
+## The structural checker (shipped)
+
+`compiler/src/deploy.flow` runs from the driver before the type checker and
+holds a block to four promises:
+
+- `on "name"` matches a file in the table;
+- every key is one the language defines, so a misspelt `precision` stays
+  visible;
+- `profile` names a profile the compiler knows, and is not weaker than
+  `FLOW_PROFILE`;
+- every partition has at least one `@in` function, and no function joins two
+  partitions.
+
+The table is read through `FLOW_TARGETS_DIR` when `./flow` sets it, else
+`FLOW_REPO_ROOT/compiler/targets`. A build with no table says so once, because
+a missing table must not read as a pass. Two gaps stay open:
+
+- The unknown-target message points at `./flow tool targets` for the list of
+  names. Listing the directory inside the compiler needs an `opendir` extern
+  that the system `dirent.h` does not fight over; `@cEmbed` is read from the
+  root module only, so it cannot hold that helper today.
+- A package `targets/` directory is not read yet: the driver does not pass a
+  manifest root to the checker.
+
 ## Lowering
 
 | Backend | Partition becomes |
@@ -163,7 +189,8 @@ on both. The C build keeps one binary per target, as it does today.
 |---|---|---|
 | 1 | Target tables and `./flow tool targets`; both backends read the table. Shipped in #1975 | `tests/scripts/deploy_targets.flow`: lists the table, prints one entry, rejects an unknown name |
 | 2 | Grammar and AST; the formatter handles the block through its bracket pass. Preview only. Shipped | `tests/scripts/deploy_grammar.flow`: the block parses, the formatter is stable, and both an unknown body word and a target without quotes stop the parser; `compiler/fixtures/deploy/pedalboard.flow` for `parse_coverage` and `fmt_check` |
-| 3 | The checker rules above | `tests/lang/` program per rule that fails on the old behaviour |
+| 3 | The structural checks: the target name against the table, the partition keys, the profile names, the manifest floor, the membership. Shipped | `tests/scripts/deploy_check.flow`: 8 checks, one per error |
+| 3b | The fact rules above (pointer width, floats, heap, threads, atomics, clock), which need the types the checker computes | `tests/lang/` program per rule that fails on the old behaviour |
 | 4 | C and MLIR lowering | `tests/cgen` goldens and the MLIR corpus goldens |
 
 Slice 1 is the only one that changes no language behaviour, and it unblocks

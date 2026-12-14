@@ -1,0 +1,385 @@
+# @module flowc.deploy
+# @means  Structural check of `deploy` partitions against compiler/targets/.
+#
+# docs/design/deploy-partitions.md, slice 3. The grammar (slice 2) records
+# `deploy Name on "target" { partition Name { key value } }` in the AST. This
+# module holds that block to the promises the design lists that need no type
+# information yet:
+#
+#   * `on "name"` must match a file in the target table;
+#   * a partition key must be one the language defines, so a misspelt
+#     `precision` stays visible;
+#   * `profile` must name a profile the compiler knows;
+#   * a partition may be stricter than FLOW_PROFILE and may not be weaker;
+#   * a partition with no `@in(name)` function is an error, and so is a
+#     function that joins two partitions.
+#
+# The fact rules (pointer width, floats, heap, threads, atomics, clock) need
+# types and land with the backends.
+#
+# The table directory is FLOW_TARGETS_DIR when `./flow` sets it, else
+# FLOW_REPO_ROOT/compiler/targets. A direct flowc run from another directory
+# has no table, so the target-name check reports nothing there: the other
+# checks still run.
+
+import .ast {
+    AstArena, AstNode, AST_NONE, AST_DEPLOY, AST_PARTITION, AST_PARTITION_KEY,
+    AST_ATTR, AST_ATTR_HAS_ARGS, AST_FN
+}
+import .fileio { flowc_io_exists }
+
+extern {
+    function malloc(size: i64) -> ptr<u8>
+    function free(p: ptr<u8>) -> void
+    function printf(fmt: string, ...) -> i32
+    function snprintf(buf: ptr<u8>, cap: i64, fmt: string, ...) -> i32
+    function strlen(s: string) -> i64
+    function getenv(name: string) -> string
+}
+
+# The keys a partition body accepts, one per line of the design's table plus
+# the two the grammar example uses. An unknown key is an error.
+const DP_KEY_PROFILE: i32 = 1
+const DP_KEY_PRECISION: i32 = 2
+const DP_KEY_HEAP: i32 = 3
+const DP_KEY_THREADS: i32 = 4
+const DP_KEY_LIFETIME: i32 = 5
+const DP_KEY_CLOCK: i32 = 6
+const DP_KEY_ATOMICS: i32 = 7
+const DP_KEY_SIMD: i32 = 8
+const DP_KEY_STACK_BYTES: i32 = 9
+
+const DP_PROFILE_DEFAULT: i32 = 1
+const DP_PROFILE_SAFETY: i32 = 2
+const DP_PROFILE_FLIGHT: i32 = 3
+
+# 1 when src[ns..ne) spells `lit` exactly.
+function dp_span_is(src: ptr<u8>, ns: i32, ne: i32, lit: string) -> i32 {
+    let lp: ptr<u8> = lit as ptr<u8>
+    let n: i32 = ne - ns
+    let mut i: i32 = 0
+    while i < n {
+        if lp[i] == 0 or lp[i] != src[ns + i] {
+            return 0
+        }
+        i = i + 1
+    }
+    if lp[n] != 0 {
+        return 0
+    }
+    return 1
+}
+
+# 1 when the two spans hold the same text.
+function dp_span_eq(src: ptr<u8>, as_: i32, ae: i32, bs: i32, be: i32) -> i32 {
+    if ae - as_ != be - bs {
+        return 0
+    }
+    let mut i: i32 = 0
+    while as_ + i < ae {
+        if src[as_ + i] != src[bs + i] {
+            return 0
+        }
+        i = i + 1
+    }
+    return 1
+}
+
+function dp_key_code(src: ptr<u8>, ns: i32, ne: i32) -> i32 {
+    if dp_span_is(src, ns, ne, "profile") == 1 { return DP_KEY_PROFILE }
+    if dp_span_is(src, ns, ne, "precision") == 1 { return DP_KEY_PRECISION }
+    if dp_span_is(src, ns, ne, "heap") == 1 { return DP_KEY_HEAP }
+    if dp_span_is(src, ns, ne, "threads") == 1 { return DP_KEY_THREADS }
+    if dp_span_is(src, ns, ne, "lifetime") == 1 { return DP_KEY_LIFETIME }
+    if dp_span_is(src, ns, ne, "clock") == 1 { return DP_KEY_CLOCK }
+    if dp_span_is(src, ns, ne, "atomics") == 1 { return DP_KEY_ATOMICS }
+    if dp_span_is(src, ns, ne, "simd") == 1 { return DP_KEY_SIMD }
+    if dp_span_is(src, ns, ne, "stack_bytes") == 1 { return DP_KEY_STACK_BYTES }
+    return 0
+}
+
+function dp_profile_code(src: ptr<u8>, ns: i32, ne: i32) -> i32 {
+    if dp_span_is(src, ns, ne, "default") == 1 { return DP_PROFILE_DEFAULT }
+    if dp_span_is(src, ns, ne, "safety") == 1 { return DP_PROFILE_SAFETY }
+    if dp_span_is(src, ns, ne, "flight") == 1 { return DP_PROFILE_FLIGHT }
+    return 0
+}
+
+function dp_profile_name(code: i32) -> string {
+    if code == DP_PROFILE_SAFETY { return "safety" }
+    if code == DP_PROFILE_FLIGHT { return "flight" }
+    return "default"
+}
+
+# The profile the build declared in the manifest, as `./flow` passes it in
+# FLOW_PROFILE. 0 when the build names none.
+function dp_manifest_profile() -> i32 {
+    let v: string = getenv("FLOW_PROFILE")
+    if v as ptr<u8> == null {
+        return 0
+    }
+    let p: ptr<u8> = v as ptr<u8>
+    let n: i32 = strlen(v) as i32
+    return dp_profile_code(p, 0, n)
+}
+
+# 1 and the table directory in `buf` when this build has a table.
+function dp_table_dir(buf: ptr<u8>, cap: i32) -> i32 {
+    let own: string = getenv("FLOW_TARGETS_DIR")
+    if own as ptr<u8> != null {
+        if strlen(own) > 0 {
+            let _n: i32 = snprintf(buf, cap as i64, "%s", own)
+            return flowc_io_exists(buf as string)
+        }
+    }
+    let root: string = getenv("FLOW_REPO_ROOT")
+    if root as ptr<u8> == null {
+        let _z: i32 = snprintf(buf, cap as i64, "%s", "")
+        return 0
+    }
+    let _m: i32 = snprintf(buf, cap as i64, "%s/compiler/targets", root)
+    return flowc_io_exists(buf as string)
+}
+
+# Line and column (1-based) of byte offset `at` in `src`.
+function dp_line_col(src: ptr<u8>, at: i32, line: ptr<i32>, col: ptr<i32>) {
+    let mut l: i32 = 1
+    let mut c: i32 = 1
+    let mut i: i32 = 0
+    while i < at and src[i] != 0 {
+        if src[i] == 10 {
+            l = l + 1
+            c = 1
+        } else {
+            c = c + 1
+        }
+        i = i + 1
+    }
+    line[0] = l
+    col[0] = c
+}
+
+function dp_error(src: ptr<u8>, path: string, at: i32, msg: string) {
+    let line: array<i32, 1> = [0]
+    let col: array<i32, 1> = [0]
+    dp_line_col(src, at, &line[0], &col[0])
+    printf("%s:%d:%d: error: %s\n", path, line[0], col[0], msg)
+}
+
+# The message after an unknown target. The table's own reader lists the
+# names, so the two cannot disagree. A compiler-side directory listing needs
+# an opendir extern that the system dirent header does not fight over; that
+# gap is recorded in the design page.
+function dp_known_targets_hint() {
+    printf("  known targets: run ./flow tool targets\n")
+}
+
+# 1 when the target table holds `name`. When there is no table, or the entry
+# is there, this reports nothing.
+function dp_target_ok(dir: string, src: ptr<u8>, ns: i32, ne: i32) -> i32 {
+    let buf: ptr<u8> = malloc(1024) as ptr<u8>
+    let n: i32 = snprintf(buf, 1024, "%s/%.*s.toml", dir, ne - ns, src + ns)
+    if n <= 0 {
+        free(buf)
+        return 0
+    }
+    let hit: i32 = flowc_io_exists(buf as string)
+    free(buf)
+    return hit
+}
+
+# Every partition in the arena whose name is `ns..ne`, as the function count
+# of `@in` attributes that name it.
+function dp_member_count(arena: AstArena, src: ptr<u8>, ns: i32, ne: i32) -> i32 {
+    let mut n: i32 = 0
+    let mut i: i32 = 0
+    while i < arena.len {
+        if arena.nodes[i].kind == AST_ATTR and flowc_deploy_attr_is_in(arena, src, i) == 1 {
+            if dp_span_eq(src, arena.nodes[i].start, arena.nodes[i].end, ns, ne) == 1 {
+                n = n + 1
+            }
+        }
+        i = i + 1
+    }
+    return n
+}
+
+# 1 when node `a` is `@in(name)` and names a function.
+function flowc_deploy_attr_is_in(arena: AstArena, src: ptr<u8>, a: i32) -> i32 {
+    if (arena.nodes[a].ival & AST_ATTR_HAS_ARGS) == 0 {
+        return 0
+    }
+    let b: i32 = arena.nodes[a].b
+    if b == AST_NONE {
+        return 0
+    }
+    if arena.nodes[b].kind != AST_FN {
+        return 0
+    }
+    if dp_span_is(src, arena.nodes[a].name_start, arena.nodes[a].name_end, "in") == 0 {
+        return 0
+    }
+    let n: i32 = arena.nodes[a].end - arena.nodes[a].start
+    if n <= 0 {
+        return 0
+    }
+    let mut i: i32 = 0
+    while arena.nodes[a].start + i < arena.nodes[a].end {
+        let c: i32 = src[arena.nodes[a].start + i]
+        if c == 32 or c == 9 or c == 10 {
+            return 0
+        }
+        i = i + 1
+    }
+    return 1
+}
+
+# 1 when any partition of any deploy block in this program is named by
+# `ns..ne`.
+function dp_partition_exists(arena: AstArena, src: ptr<u8>, ns: i32, ne: i32) -> i32 {
+    let mut i: i32 = 0
+    while i < arena.len {
+        if arena.nodes[i].kind == AST_DEPLOY {
+            let mut p: i32 = arena.nodes[i].a
+            while p != AST_NONE {
+                if dp_span_eq(src, arena.nodes[p].name_start, arena.nodes[p].name_end, ns, ne) == 1 {
+                    return 1
+                }
+                p = arena.nodes[p].next
+            }
+        }
+        i = i + 1
+    }
+    return 0
+}
+
+# The target string of a deploy block, without its quotes.
+function dp_target_span(arena: AstArena, d: i32, ns: ptr<i32>, ne: ptr<i32>) -> i32 {
+    let t: i32 = arena.nodes[d].b
+    if t == AST_NONE {
+        return 0
+    }
+    ns[0] = arena.nodes[t].start + 1
+    ne[0] = arena.nodes[t].end - 1
+    if ne[0] <= ns[0] {
+        return 0
+    }
+    return 1
+}
+
+# One deploy block: its partitions, keys, profiles and members.
+function dp_check_block(arena: AstArena, src: ptr<u8>, path: string, dir: string, d: i32) -> i32 {
+    let mut errs: i32 = 0
+    let floor: i32 = dp_manifest_profile()
+    let ts: array<i32, 1> = [0]
+    let te: array<i32, 1> = [0]
+    if dp_target_span(arena, d, &ts[0], &te[0]) == 1 {
+        if strlen(dir as string) > 0 and dp_target_ok(dir, src, ts[0], te[0]) == 0 {
+            dp_error(src, path, arena.nodes[d].name_start, "unknown deploy target")
+            dp_known_targets_hint()
+            errs = errs + 1
+        }
+    }
+    let mut p: i32 = arena.nodes[d].a
+    while p != AST_NONE {
+        let pns: i32 = arena.nodes[p].name_start
+        let pne: i32 = arena.nodes[p].name_end
+        let mut has_profile: i32 = 0
+        let mut profile: i32 = 0
+        let mut k: i32 = arena.nodes[p].a
+        while k != AST_NONE {
+            let code: i32 = dp_key_code(src, arena.nodes[k].name_start, arena.nodes[k].name_end)
+            if code == 0 {
+                dp_error(src, path, arena.nodes[k].name_start, "unknown partition key")
+                errs = errs + 1
+            } elif code == DP_KEY_PROFILE {
+                let vcode: i32 = dp_profile_code(src, arena.nodes[k].start, arena.nodes[k].end)
+                if vcode == 0 {
+                    dp_error(src, path, arena.nodes[k].start, "unknown profile in partition: expected default, safety or flight")
+                    errs = errs + 1
+                } else {
+                    has_profile = 1
+                    profile = vcode
+                }
+            }
+            k = arena.nodes[k].next
+        }
+        # A partition inherits the manifest profile. It may name a stricter
+        # one; a weaker one would drop the checks the package declared.
+        if has_profile == 1 and floor > 0 and profile < floor {
+            dp_error(src, path, pns, "a partition profile may not be weaker than the manifest profile")
+            errs = errs + 1
+        }
+        if dp_member_count(arena, src, pns, pne) == 0 {
+            dp_error(src, path, pns, "partition has no function; add @in(name) to one")
+            errs = errs + 1
+        }
+        p = arena.nodes[p].next
+    }
+    return errs
+}
+
+# `@in` attributes: an unknown partition name, or a function in two partitions.
+function dp_check_members(arena: AstArena, src: ptr<u8>, path: string) -> i32 {
+    let mut errs: i32 = 0
+    let mut i: i32 = 0
+    while i < arena.len {
+        if arena.nodes[i].kind == AST_ATTR and flowc_deploy_attr_is_in(arena, src, i) == 1 {
+            let ns: i32 = arena.nodes[i].start
+            let ne: i32 = arena.nodes[i].end
+            if dp_partition_exists(arena, src, ns, ne) == 0 {
+                dp_error(src, path, ns, "unknown partition in @in(name)")
+                errs = errs + 1
+            }
+            # A second membership on the same function is an error: a
+            # function runs on one target.
+            let fn: i32 = arena.nodes[i].b
+            let mut j: i32 = i + 1
+            while j < arena.len {
+                if arena.nodes[j].kind == AST_ATTR and flowc_deploy_attr_is_in(arena, src, j) == 1 and arena.nodes[j].b == fn {
+                    dp_error(src, path, arena.nodes[j].name_start, "a function belongs to one partition")
+                    errs = errs + 1
+                    j = arena.len
+                }
+                j = j + 1
+            }
+        }
+        i = i + 1
+    }
+    return errs
+}
+
+# Check every `deploy` block in the program. Returns the number of errors
+# printed; 0 means the program may go on to the backends.
+export function flowc_deploy_check(arena: AstArena, src: ptr<u8>, path: string) -> i32 {
+    let mut blocks: i32 = 0
+    let mut i: i32 = 0
+    while i < arena.len {
+        if arena.nodes[i].kind == AST_DEPLOY {
+            blocks = blocks + 1
+        }
+        i = i + 1
+    }
+    if blocks == 0 {
+        return 0
+    }
+    let dircap: i32 = 1024
+    let dir: ptr<u8> = malloc(dircap as i64) as ptr<u8>
+    let has_table: i32 = dp_table_dir(dir, dircap)
+    let mut errs: i32 = 0
+    i = 0
+    while i < arena.len {
+        if arena.nodes[i].kind == AST_DEPLOY {
+            errs = errs + dp_check_block(arena, src, path, dir as string, i)
+        }
+        i = i + 1
+    }
+    if has_table == 0 {
+        # No table on this machine: only the target-name check is lost, and
+        # it says so once, so a missing table is not a silent pass.
+        let _e: i32 = printf("flowc: deploy target names were not checked; no target table at FLOW_TARGETS_DIR or FLOW_REPO_ROOT/compiler/targets\n")
+    }
+    errs = errs + dp_check_members(arena, src, path)
+    free(dir)
+    return errs
+}

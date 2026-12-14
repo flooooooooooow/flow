@@ -14,3 +14,14 @@ lifetime callback
 heap free
 }
 }
+
+@in(audio)
+function beep() -> i32 {
+    return 0
+}
+
+@in(ui)
+function draw() -> i32 {
+    return 0
+}
+
