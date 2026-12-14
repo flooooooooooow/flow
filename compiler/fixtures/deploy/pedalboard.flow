@@ -1,0 +1,16 @@
+# A deploy block: one target, named partitions, one key per line.
+# Kept untidily on purpose, so the layout pass has work to do
+# (compiler/fixtures/fmt/messy.flow does the same for statements).
+deploy Pedalboard on "macos-arm64" {
+partition audio {
+profile flight
+precision f32
+heap none
+threads 1
+lifetime callback
+}
+
+    partition ui {   profile default
+heap free
+}
+}

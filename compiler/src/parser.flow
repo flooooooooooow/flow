@@ -33,6 +33,8 @@ import .ast {
     AST_FIXED_ARRAY_TYPE, AST_CAPABILITY_TYPE, AST_TRY, AST_VECTOR_LIT,
     AST_SORT_BY, AST_MODULE, AST_SORT_DESC, AST_SORT_UNIQUE, AST_SORT_UNSTABLE,
     AST_SORT_ADAPTIVE, AST_SORT_GENERAL, AST_CALL_PIPE_FIND, AST_RECORD_UPDATE, AST_GPU_FRAME,
+    AST_DEPLOY, AST_PARTITION, AST_PARTITION_KEY, PARTITION_VALUE_IDENT, PARTITION_VALUE_INT,
+    PARTITION_VALUE_STRING,
     AST_EFFECT, AST_CAPABILITY, AST_EFFECT_OP, AST_CAP_METHOD, AST_TYPE_CAPABILITY,
     AST_ATTR, AST_ATTR_EXPORTED, AST_ATTR_HAS_ARGS,
     PIPE_BLOCK_FORK, PIPE_BLOCK_STAGE, PIPE_BLOCK_CHOOSE,
@@ -4926,6 +4928,146 @@ function flowc_parse_module(p: ptr<Parser>) -> i32 {
     return id
 }
 
+# `deploy IDENT on "target" {`: the contextual deploy form. The words
+# `deploy`, `on` and `partition` stay identifiers, as `module` and `theorem`
+# do, so no name is reserved and no token kind changes
+# (docs/design/deploy-partitions.md).
+function flowc_parser_at_deploy(p: Parser) -> i32 {
+    if flowc_parser_ident_is(p, "deploy") == 0 {
+        return 0
+    }
+    let t1: Token = flowc_parser_peek(p, 1)
+    let t2: Token = flowc_parser_peek(p, 2)
+    let t3: Token = flowc_parser_peek(p, 3)
+    if t1.kind != TOK_IDENT or t2.kind != TOK_IDENT or t3.kind != TOK_STRING {
+        return 0
+    }
+    return flowc_parser_tok_is_ident(p, t2, "on")
+}
+
+# partition NAME { key value ... }
+function flowc_parse_partition(p: ptr<Parser>) -> i32 {
+    let start: i32 = p[0].cur.start
+    if flowc_parser_ident_is(p[0], "partition") == 0 {
+        flowc_parser_fail(p)
+        return AST_NONE
+    }
+    flowc_parser_advance(p)
+    if flowc_parser_check(p[0], TOK_IDENT) == 0 {
+        flowc_parser_fail(p)
+        return AST_NONE
+    }
+    let ns: i32 = p[0].cur.start
+    let ne: i32 = p[0].cur.end
+    flowc_parser_advance(p)
+    if flowc_parser_eat(p, TOK_LBRACE) == 0 {
+        return AST_NONE
+    }
+    let mut keys: i32 = AST_NONE
+    while flowc_parser_check(p[0], TOK_RBRACE) == 0 {
+        if flowc_parser_check(p[0], TOK_EOF) == 1 {
+            flowc_parser_fail(p)
+            return AST_NONE
+        }
+        let ks: i32 = p[0].cur.start
+        let ke: i32 = p[0].cur.end
+        if flowc_parser_check(p[0], TOK_IDENT) == 0 {
+            flowc_parser_fail(p)
+            return AST_NONE
+        }
+        flowc_parser_advance(p)
+        # A value is a word, an integer or a string; a partition never holds
+        # an expression, so the body stays one `key value` per line.
+        # A value word may be a reserved word: `profile default` names a
+        # profile, so the reader takes the text of the span whatever the kind.
+        let mut form: i32 = PARTITION_VALUE_IDENT
+        if flowc_parser_check(p[0], TOK_INT) == 1 {
+            form = PARTITION_VALUE_INT
+        } elif flowc_parser_check(p[0], TOK_STRING) == 1 {
+            form = PARTITION_VALUE_STRING
+        } elif flowc_parser_check(p[0], TOK_IDENT) == 0 and flowc_parser_check(p[0], TOK_KEYWORD) == 0 {
+            flowc_parser_fail(p)
+            return AST_NONE
+        }
+        let vs: i32 = p[0].cur.start
+        let ve: i32 = p[0].cur.end
+        flowc_parser_advance(p)
+        let kid: i32 = flowc_ast_alloc(&p[0].arena, AST_PARTITION_KEY, vs, ve)
+        if kid == AST_NONE {
+            flowc_parser_fail(p)
+            return AST_NONE
+        }
+        p[0].arena.nodes[kid].name_start = ks
+        p[0].arena.nodes[kid].name_end = ke
+        p[0].arena.nodes[kid].ival = form
+        keys = flowc_ast_chain_push(&p[0].arena, keys, kid)
+    }
+    flowc_parser_advance(p)
+    let id: i32 = flowc_ast_alloc(&p[0].arena, AST_PARTITION, start, p[0].cur.start)
+    if id == AST_NONE {
+        flowc_parser_fail(p)
+        return AST_NONE
+    }
+    p[0].arena.nodes[id].name_start = ns
+    p[0].arena.nodes[id].name_end = ne
+    p[0].arena.nodes[id].a = keys
+    return id
+}
+
+# deploy NAME on "target" { partition ... }. Parse-only: the checker and the
+# backends read it in later slices, and until then they refuse the program
+# with `unsupported in Stage-A: deploy partition`.
+function flowc_parse_deploy(p: ptr<Parser>) -> i32 {
+    let start: i32 = p[0].cur.start
+    flowc_parser_advance(p)
+    let ns: i32 = p[0].cur.start
+    let ne: i32 = p[0].cur.end
+    flowc_parser_advance(p)
+    if flowc_parser_ident_is(p[0], "on") == 0 {
+        flowc_parser_fail(p)
+        return AST_NONE
+    }
+    flowc_parser_advance(p)
+    if flowc_parser_check(p[0], TOK_STRING) == 0 {
+        flowc_parser_fail(p)
+        return AST_NONE
+    }
+    let ts: i32 = p[0].cur.start
+    let te: i32 = p[0].cur.end
+    flowc_parser_advance(p)
+    let target: i32 = flowc_ast_alloc(&p[0].arena, AST_STRING, ts, te)
+    if target == AST_NONE {
+        flowc_parser_fail(p)
+        return AST_NONE
+    }
+    if flowc_parser_eat(p, TOK_LBRACE) == 0 {
+        return AST_NONE
+    }
+    let mut parts: i32 = AST_NONE
+    while flowc_parser_check(p[0], TOK_RBRACE) == 0 {
+        if flowc_parser_check(p[0], TOK_EOF) == 1 {
+            flowc_parser_fail(p)
+            return AST_NONE
+        }
+        let pt: i32 = flowc_parse_partition(p)
+        if pt == AST_NONE {
+            return AST_NONE
+        }
+        parts = flowc_ast_chain_push(&p[0].arena, parts, pt)
+    }
+    flowc_parser_advance(p)
+    let id: i32 = flowc_ast_alloc(&p[0].arena, AST_DEPLOY, start, p[0].cur.start)
+    if id == AST_NONE {
+        flowc_parser_fail(p)
+        return AST_NONE
+    }
+    p[0].arena.nodes[id].name_start = ns
+    p[0].arena.nodes[id].name_end = ne
+    p[0].arena.nodes[id].a = parts
+    p[0].arena.nodes[id].b = target
+    return id
+}
+
 # Token `n` places after the current one (n >= 1), without consuming.
 function flowc_parser_peek(p: Parser, n: i32) -> Token {
     let mut lx: Lexer = p.lex
@@ -5507,6 +5649,15 @@ export function flowc_parse_program(p: ptr<Parser>) -> i32 {
             if p[0].arena.nodes[md].a != AST_NONE {
                 items = flowc_ast_chain_push(&p[0].arena, items, p[0].arena.nodes[md].a)
             }
+            continue
+        }
+        # deploy Name on "target" { partition ... } (contextual words).
+        if flowc_parser_at_deploy(p[0]) == 1 {
+            let dp: i32 = flowc_parse_deploy(p)
+            if dp == AST_NONE {
+                return AST_NONE
+            }
+            items = flowc_ast_chain_push(&p[0].arena, items, dp)
             continue
         }
         if flowc_parser_at_flow_decl(p[0]) == 1 {

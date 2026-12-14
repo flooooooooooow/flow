@@ -1,0 +1,138 @@
+# The `deploy` grammar (docs/design/deploy-partitions.md, slice 2).
+#
+# Before: a partition's promise (target, precision, memory, profile) had no
+# owner in the language, so no construct could be checked as one thing.
+# Now flowc parses `deploy Name on "target" { partition Name { key value } }`
+# and refuses to lower it until the checker and the backends read it, so the
+# syntax cannot pass as a proof of anything yet.
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+import std.process { ProcCmd, proc_env }
+
+const GOOD: string = "deploy Pedalboard on \"macos-arm64\" {\n    partition audio {\n        profile flight\n        precision f32\n        heap none\n        threads 1\n        lifetime callback\n    }\n    partition ui {\n        profile default\n        heap free\n    }\n}\n"
+
+function host_bin() -> string {
+    let c: ptr<ProcCmd> = t_cmd(sl_of3("./flow", "tool", "compiler/scripts/flowc_host.flow"))
+    let _r: i32 = t_run(c)
+    if t_rc() != 0 {
+        return ""
+    }
+    return s_chomp_all(read_text(t_out()))
+}
+
+# Run `bin` on `src` under the given backend, and return its status.
+function run_flowc(bin: string, src: string, backend: string, parse_only: string) -> i32 {
+    let c: ptr<ProcCmd> = t_cmd(sl_of1(bin))
+    proc_env(c, "FLOWC_IN", src)
+    proc_env(c, "FLOWC_OUT", t_tmp() + "/out.c")
+    proc_env(c, "FLOWC_BACKEND", backend)
+    if s_len(parse_only) > 0 {
+        proc_env(c, "FLOWC_PARSE_ONLY", parse_only)
+    }
+    return t_run(c)
+}
+
+# The diagnostics of the last run: flowc writes either to stdout.
+function said() -> string {
+    return read_text(t_out()) + read_text(t_err())
+}
+
+function check_parse_accepts(bin: string) -> i32 {
+    let src: string = t_tmp() + "/good.flow"
+    if not write_text(src, GOOD) { return T_FAIL }
+    let rc: i32 = run_flowc(bin, src, "", "1")
+    if not a_eq_int(rc, 0, "a deploy block parses") { return T_FAIL }
+    return T_PASS
+}
+
+function check_fmt_is_stable(bin: string) -> i32 {
+    let src: string = t_tmp() + "/good.flow"
+    if not write_text(src, GOOD) { return T_FAIL }
+    let once: string = t_tmp() + "/once.flow"
+    let twice: string = t_tmp() + "/twice.flow"
+    let c: ptr<ProcCmd> = t_cmd(sl_of1(bin))
+    proc_env(c, "FLOWC_IN", src)
+    proc_env(c, "FLOWC_OUT", once)
+    proc_env(c, "FLOWC_BACKEND", "fmt")
+    if not a_eq_int(t_run(c), 0, "the formatter accepts a deploy block") { return T_FAIL }
+    let d: ptr<ProcCmd> = t_cmd(sl_of1(bin))
+    proc_env(d, "FLOWC_IN", once)
+    proc_env(d, "FLOWC_OUT", twice)
+    proc_env(d, "FLOWC_BACKEND", "fmt")
+    if not a_eq_int(t_run(d), 0, "the formatter accepts its own output") { return T_FAIL }
+    let text: string = read_text(once)
+    if not a_contains(text, "partition audio {") { return T_FAIL }
+    if not a_contains(text, "        profile flight") { return T_FAIL }
+    if not a_contains(text, "deploy Pedalboard on \"macos-arm64\" {") { return T_FAIL }
+    return T_PASS
+}
+
+function check_backend_refuses(bin: string) -> i32 {
+    let src: string = t_tmp() + "/good.flow"
+    if not write_text(src, GOOD) { return T_FAIL }
+    let rc: i32 = run_flowc(bin, src, "", "")
+    if not a_true("C emission refuses a deploy block", rc != 0) { return T_FAIL }
+    if not a_contains(said(), "unsupported in Stage-A: deploy partition") { return T_FAIL }
+    return T_PASS
+}
+
+function check_unknown_word_fails(bin: string) -> i32 {
+    # A bare `profile` line where `partition` belongs must not pass as a
+    # partition: a misspelt word would otherwise drop a whole group.
+    let src: string = t_tmp() + "/bad.flow"
+    let text: string = "deploy Pedalboard on \"macos-arm64\" {\n    profile default\n}\n"
+    if not write_text(src, text) { return T_FAIL }
+    let rc: i32 = run_flowc(bin, src, "", "1")
+    if not a_true("a body without a partition stops the parser", rc != 0) { return T_FAIL }
+    if not a_contains(said(), "parse error") { return T_FAIL }
+    return T_PASS
+}
+
+function check_missing_target_fails(bin: string) -> i32 {
+    let src: string = t_tmp() + "/bad2.flow"
+    let text: string = "deploy Pedalboard on macos-arm64 {\n    partition ui {\n        heap free\n    }\n}\n"
+    if not write_text(src, text) { return T_FAIL }
+    let rc: i32 = run_flowc(bin, src, "", "1")
+    if not a_true("a target without quotes stops the parser", rc != 0) { return T_FAIL }
+    if not a_contains(said(), "parse error") { return T_FAIL }
+    return T_PASS
+}
+
+function check_unclosed_partition_fails(bin: string) -> i32 {
+    let src: string = t_tmp() + "/bad3.flow"
+    let text: string = "deploy Pedalboard on \"macos-arm64\" {\n    partition ui {\n        heap free\n}\n"
+    if not write_text(src, text) { return T_FAIL }
+    let rc: i32 = run_flowc(bin, src, "", "1")
+    if not a_true("a partition with no closing brace stops the parser", rc != 0) { return T_FAIL }
+    if not a_contains(said(), "parse error") { return T_FAIL }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("deploy_grammar")
+    if t_need_cc() != T_PASS {
+        t_done()
+        return 0
+    }
+    let bin: string = host_bin()
+    if s_len(bin) == 0 or not is_file(bin) {
+        outln("deploy_grammar: flowc_host did not print a binary")
+        t_done()
+        return 0
+    }
+    t_start()
+    t_end("parse_accepts", check_parse_accepts(bin))
+    t_start()
+    t_end("fmt_is_stable", check_fmt_is_stable(bin))
+    t_start()
+    t_end("backend_refuses", check_backend_refuses(bin))
+    t_start()
+    t_end("unknown_word_fails", check_unknown_word_fails(bin))
+    t_start()
+    t_end("missing_target_fails", check_missing_target_fails(bin))
+    t_start()
+    t_end("unclosed_partition_fails", check_unclosed_partition_fails(bin))
+    t_done()
+    return 0
+}
