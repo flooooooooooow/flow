@@ -35,7 +35,7 @@ the C and MLIR backends, in flags and attribute strings, where a type checker
 cannot read them.
 
 The first slice is therefore a table of facts, one file per target, read by
-both backends and by a new `./flow targets` command. A grammar written before
+`./flow tool targets` and later by both backends. A grammar written before
 the table would produce a block that parses and proves nothing, which is the
 failure the 3.0 design rule in the
 [tracker](../project/flow-3-0-feature-request-tracker.md) exists to prevent.
@@ -64,9 +64,16 @@ profiles = ["default", "safety", "flight"]
 Short names stay: `macos-arm64` and `linux-x86_64` are what the CLI already
 prints in `flow info`, and a table row maps each one to its clang triple.
 
-`./flow targets` lists the names and their key facts, and
-`./flow targets <name>` prints one entry. Both read the tool that the
-checker and the two backends also call, so there is one source of facts.
+`./flow tool targets` lists the names and their key facts, and
+`./flow tool targets <name>` prints one entry. An unknown name stops with the
+list of known names, so a misspelt target cannot pass as a contract. The
+checker and the two backends call the same reader, so there is one source of
+facts.
+
+The reader is a repository program (`tools/targets/main.flow`), which keeps
+the first slice out of the CLI and its help goldens. A `./flow targets`
+alias follows with the checker slice, when a bare command is worth the extra
+surface.
 
 ## Grammar proposal
 
@@ -143,7 +150,7 @@ on both. The C build keeps one binary per target, as it does today.
 
 | Slice | What ships | Proof |
 |---|---|---|
-| 1 | Target tables, `./flow targets`, both backends read the table | A tool test that lists a built-in target and rejects an unknown name |
+| 1 | Target tables and `./flow tool targets`; both backends read the table | `tests/scripts/deploy_targets.flow`: lists the table, prints one entry, rejects an unknown name |
 | 2 | Grammar, AST, formatter and LSP spans. Preview only | `parse_coverage` and `fmt_check` fixtures; no lowering |
 | 3 | The checker rules above | `tests/lang/` program per rule that fails on the old behaviour |
 | 4 | C and MLIR lowering | `tests/cgen` goldens and the MLIR corpus goldens |

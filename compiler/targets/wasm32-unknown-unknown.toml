@@ -1,0 +1,12 @@
+name = "wasm32-unknown-unknown"
+triple = "wasm32-unknown-unknown"
+pointer_bits = 32
+floats = ["f32", "f64"]
+heap = "free"
+stack_bytes = 1048576
+threads = 1
+atomics = "none"
+simd = "wasm128"
+clock = "none"
+static_bytes = 0
+profiles = ["default", "safety"]
