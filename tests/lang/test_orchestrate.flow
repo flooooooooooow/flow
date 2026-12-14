@@ -66,7 +66,41 @@ function test_failure_propagation() -> i32 {
     return 0
 }
 
+# A plan lists the stages in the order the combinators run them, and it says
+# when it is full, so a printed pipeline cannot quietly lose a stage.
+function test_plan() -> i32 {
+    let mut p: Plan = plan_new("analyse")
+    if plan_len(p) != 0 { return 30 }
+    if plan_describe(p) != "analyse: empty" { return 31 }
+
+    p = plan_add(p, "denoise")
+    p = plan_add(p, "detect")
+    if plan_len(p) != 2 { return 32 }
+    if plan_stage_name(p, 0) != "denoise" { return 33 }
+    if plan_stage_name(p, 2) != "" { return 34 }
+    if plan_stage_name(p, 0 - 1) != "" { return 35 }
+    if plan_describe(p) != "analyse: denoise -> detect" { return 36 }
+    if plan_full(p) { return 37 }
+
+    # The same two stages in the same order, run by seq_i32 as f then g.
+    let r: i32 = seq_i32(add_one, times_two, 10)
+    if r != 22 { return 38 }
+
+    let mut big: Plan = plan_new("wide")
+    let mut i: i32 = 0
+    while i < 10 {
+        big = plan_add(big, "s")
+        i = i + 1
+    }
+    if plan_len(big) != 8 { return 39 }
+    if not plan_full(big) { return 40 }
+    return 0
+}
+
 function main() -> i32 {
+    let plan_res: i32 = test_plan()
+    if plan_res != 0 { return plan_res }
+
     let pipeline_res = seq_i32(add_one, times_two, 10)
     if pipeline_res != 22 { return 1 }
 

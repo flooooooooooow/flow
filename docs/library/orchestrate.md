@@ -78,6 +78,37 @@ let j: Joined2_i32 = join2_result_i32(fanout2_result_i32(must_be_positive, div_b
 # j.ok, j.v0 == 8, j.v1 == 4
 ```
 
+## Plans
+
+A plan is a named list of stages. The combinators run the work, and a plan
+states the order beside them, so a program can print what it does and a test
+can assert the order without running the pipeline.
+
+| Function | Result |
+|---|---|
+| `plan_new(name)` | An empty plan with that name |
+| `plan_add(p, stage)` | The same plan with one stage at the end |
+| `plan_len(p)` | How many stages it holds |
+| `plan_full(p)` | Whether it holds the maximum, 8 |
+| `plan_stage_name(p, i)` | The stage at `i`, or `""` outside the plan |
+| `plan_describe(p)` | `"name: first -> second"`, and `"name: empty"` with no stages |
+
+```flow
+import "stdlib/orchestrate.flow"
+
+function main() -> i32 {
+    let mut p: Plan = plan_new("analyse")
+    p = plan_add(p, "denoise")
+    p = plan_add(p, "detect")
+    println(plan_describe(p))   # analyse: denoise -> detect
+    return 0
+}
+```
+
+A full plan comes back unchanged and `plan_full` reports it, so a printed
+pipeline cannot quietly lose a stage. A plan describes the order of the
+combinator calls beside it; it does not run them.
+
 ## Not yet covered
 
 Concurrent branches, deadlines, retry, quorum, race, cancellation,

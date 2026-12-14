@@ -6,6 +6,8 @@
 #   seq_result / fanout_result / join   the same with Result values:
 #            seq stops at the first error, join reports the first error
 #            in branch order (deterministic, independent of timing)
+#   plan     a named list of stages, so a composition can be printed and
+#            asserted in a test
 #
 # Branches run one after another on the calling thread, in source order.
 # Function-typed generic parameters do not lower to C yet, so the
@@ -115,4 +117,71 @@ export function join2_first_ok_i32(f2: Fanout2_Result_i32) -> Result_i32_string 
         return f2.v0
     }
     return f2.v1
+}
+
+# ── plan ────────────────────────────────────────────────────────────
+# A plan is a named list of stages. The combinators above run the work; a
+# plan states the order beside them, so a program can print what it does and
+# a test can assert the order without running the pipeline.
+
+export struct PlanStage {
+    name: string
+}
+
+export struct Plan {
+    name: string
+    stages: [PlanStage; 8]
+    count: i32
+}
+
+const PLAN_MAX_STAGES: i32 = 8
+
+export function plan_new(name: string) -> Plan {
+    let z: PlanStage = PlanStage { name: "" }
+    return Plan { name: name, stages: [z; PLAN_MAX_STAGES], count: 0 }
+}
+
+# plan_add: the same plan with one stage at the end. A full plan comes back
+# unchanged, and plan_full says so, so a shortened description stays visible.
+export function plan_add(p: Plan, stage: string) -> Plan {
+    let mut out: Plan = p
+    if out.count >= PLAN_MAX_STAGES {
+        return out
+    }
+    out.stages[out.count] = PlanStage { name: stage }
+    out.count = out.count + 1
+    return out
+}
+
+export function plan_len(p: Plan) -> i32 {
+    return p.count
+}
+
+export function plan_full(p: Plan) -> bool {
+    return p.count >= PLAN_MAX_STAGES
+}
+
+# plan_stage_name: the stage at `i`, or "" when `i` is outside the plan.
+export function plan_stage_name(p: Plan, i: i32) -> string {
+    if i < 0 or i >= p.count {
+        return ""
+    }
+    return p.stages[i].name
+}
+
+# plan_describe: "name: first -> second", and "name: empty" with no stages.
+export function plan_describe(p: Plan) -> string {
+    if p.count == 0 {
+        return p.name + ": empty"
+    }
+    let mut s: string = p.name + ": "
+    let mut i: i32 = 0
+    while i < p.count {
+        if i > 0 {
+            s = s + " -> "
+        }
+        s = s + p.stages[i].name
+        i = i + 1
+    }
+    return s
 }
