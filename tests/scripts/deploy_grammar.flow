@@ -10,7 +10,7 @@ import "tools/flow_cli/sys.flow"
 import "tests/scripts/harness.flow"
 import std.process { ProcCmd, proc_env }
 
-const GOOD: string = "deploy Pedalboard on \"macos-arm64\" {\n    partition audio {\n        profile flight\n        precision f32\n        heap none\n        threads 1\n        lifetime callback\n    }\n    partition ui {\n        profile default\n        heap free\n    }\n}\n"
+const GOOD: string = "deploy Pedalboard on \"macos-arm64\" {\n    partition audio {\n        profile flight\n        precision f32\n        heap none\n        threads 1\n        lifetime callback\n    }\n    partition ui {\n        profile default\n        heap free\n    }\n}\n\n@in(audio)\nfunction beep() -> i32 {\n    return 0\n}\n\n@in(ui)\nfunction draw() -> i32 {\n    return 0\n}\n"
 
 function host_bin() -> string {
     let c: ptr<ProcCmd> = t_cmd(sl_of3("./flow", "tool", "compiler/scripts/flowc_host.flow"))
@@ -27,6 +27,7 @@ function run_flowc(bin: string, src: string, backend: string, parse_only: string
     proc_env(c, "FLOWC_IN", src)
     proc_env(c, "FLOWC_OUT", t_tmp() + "/out.c")
     proc_env(c, "FLOWC_BACKEND", backend)
+    proc_env(c, "FLOW_REPO_ROOT", t_root())
     if s_len(parse_only) > 0 {
         proc_env(c, "FLOWC_PARSE_ONLY", parse_only)
     }

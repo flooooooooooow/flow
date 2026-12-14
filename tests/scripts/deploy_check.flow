@@ -1,0 +1,138 @@
+# The `deploy` structural checker (docs/design/deploy-partitions.md, slice 3).
+#
+# Before: the target, the memory profile and the partition membership of a
+# group of functions had no owner in the language, so a typo in a target name
+# or a key, or a partition no function joined, cost nothing and caught
+# nothing. flowc now holds a partition to the target table and to its
+# members. The fact rules (floats, heap, threads) need types and follow with
+# the backends, so a correct block still stops at `unsupported in Stage-A`.
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+import std.process { ProcCmd, proc_env }
+
+const GOOD: string = "deploy Pedalboard on \"macos-arm64\" {\n    partition audio {\n        profile flight\n        precision f32\n        heap none\n        threads 1\n        lifetime callback\n    }\n}\n\n@in(audio)\nfunction beep() -> i32 {\n    return 0\n}\n\nfunction main() -> i32 {\n    return beep()\n}\n"
+
+function host_bin() -> string {
+    let c: ptr<ProcCmd> = t_cmd(sl_of3("./flow", "tool", "compiler/scripts/flowc_host.flow"))
+    let _r: i32 = t_run(c)
+    if t_rc() != 0 {
+        return ""
+    }
+    return s_chomp_all(read_text(t_out()))
+}
+
+function said() -> string {
+    return read_text(t_out()) + read_text(t_err())
+}
+
+# Compile `text` with the target table reachable, and return the status.
+function check_text(bin: string, name: string, text: string, profile: string, root: string) -> i32 {
+    let src: string = t_tmp() + "/" + name + ".flow"
+    if not write_text(src, text) { return T_FAIL }
+    let c: ptr<ProcCmd> = t_cmd(sl_of1(bin))
+    proc_env(c, "FLOWC_IN", src)
+    proc_env(c, "FLOWC_OUT", t_tmp() + "/" + name + ".c")
+    proc_env(c, "FLOW_REPO_ROOT", root)
+    if s_len(profile) > 0 {
+        proc_env(c, "FLOW_PROFILE", profile)
+    }
+    return t_run(c)
+}
+
+function check_good_block(bin: string) -> i32 {
+    let rc: i32 = check_text(bin, "good", GOOD, "", t_root())
+    if not a_true("a checked block still stops at the backend", rc != 0) { return T_FAIL }
+    if not a_contains(said(), "unsupported in Stage-A: deploy partition") { return T_FAIL }
+    if a_contains(said(), "deploy check failed") {
+        outln("a correct block failed the deploy check")
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function check_unknown_key(bin: string) -> i32 {
+    let rc: i32 = check_text(bin, "badkey", s_replace(GOOD, "heap none", "heapp none"), "", t_root())
+    if not a_true("a misspelt key stops the build", rc != 0) { return T_FAIL }
+    if not a_contains(said(), "error: unknown partition key") { return T_FAIL }
+    return T_PASS
+}
+
+function check_unknown_target(bin: string) -> i32 {
+    let rc: i32 = check_text(bin, "badtarget", s_replace(GOOD, "macos-arm64", "cortex_m4"), "", t_root())
+    if not a_true("an unknown target stops the build", rc != 0) { return T_FAIL }
+    if not a_contains(said(), "error: unknown deploy target") { return T_FAIL }
+    if not a_contains(said(), "known targets: run ./flow tool targets") { return T_FAIL }
+    return T_PASS
+}
+
+function check_partition_without_member(bin: string) -> i32 {
+    let rc: i32 = check_text(bin, "nomember", s_replace(GOOD, "@in(audio)", ""), "", t_root())
+    if not a_true("a partition with no function stops the build", rc != 0) { return T_FAIL }
+    if not a_contains(said(), "error: partition has no function") { return T_FAIL }
+    return T_PASS
+}
+
+function check_unknown_partition(bin: string) -> i32 {
+    let rc: i32 = check_text(bin, "unknownin", s_replace(GOOD, "@in(audio)", "@in(ui)"), "", t_root())
+    if not a_true("an @in naming no partition stops the build", rc != 0) { return T_FAIL }
+    if not a_contains(said(), "error: unknown partition in @in(name)") { return T_FAIL }
+    return T_PASS
+}
+
+function check_second_membership(bin: string) -> i32 {
+    let rc: i32 = check_text(bin, "twoin", s_replace(GOOD, "@in(audio)", "@in(audio)\n@in(audio)"), "", t_root())
+    if not a_true("a function in two partitions stops the build", rc != 0) { return T_FAIL }
+    if not a_contains(said(), "error: a function belongs to one partition") { return T_FAIL }
+    return T_PASS
+}
+
+function check_weaker_profile(bin: string) -> i32 {
+    # The manifest floor is flight; a partition that names default drops the
+    # certified checks the package declared.
+    let rc: i32 = check_text(bin, "weak", s_replace(GOOD, "profile flight", "profile default"), "flight", t_root())
+    if not a_true("a weaker partition profile stops the build", rc != 0) { return T_FAIL }
+    if not a_contains(said(), "error: a partition profile may not be weaker than the manifest profile") { return T_FAIL }
+    return T_PASS
+}
+
+function check_no_table_says_so(bin: string) -> i32 {
+    # A build with no table cannot check target names. It says so once, so a
+    # missing table is visible and a misspelt target passes nowhere.
+    let rc: i32 = check_text(bin, "notable", GOOD, "", "")
+    if not a_true("the program still stops at the backend", rc != 0) { return T_FAIL }
+    if not a_contains(said(), "deploy target names were not checked") { return T_FAIL }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("deploy_check")
+    if t_need_cc() != T_PASS {
+        t_done()
+        return 0
+    }
+    let bin: string = host_bin()
+    if s_len(bin) == 0 or not is_file(bin) {
+        outln("deploy_check: flowc_host did not print a binary")
+        t_done()
+        return 0
+    }
+    t_start()
+    t_end("good_block", check_good_block(bin))
+    t_start()
+    t_end("unknown_key", check_unknown_key(bin))
+    t_start()
+    t_end("unknown_target", check_unknown_target(bin))
+    t_start()
+    t_end("partition_without_member", check_partition_without_member(bin))
+    t_start()
+    t_end("unknown_partition", check_unknown_partition(bin))
+    t_start()
+    t_end("second_membership", check_second_membership(bin))
+    t_start()
+    t_end("weaker_profile", check_weaker_profile(bin))
+    t_start()
+    t_end("no_table_says_so", check_no_table_says_so(bin))
+    t_done()
+    return 0
+}

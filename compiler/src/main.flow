@@ -42,6 +42,7 @@ import .rt_summary {
     flowc_rt_unknown_only
 }
 import .sem_check { flowc_semcheck_single }
+import .deploy { flowc_deploy_check }
 import .resolve {
     flowc_resolve_sibling_path, flowc_bundle_emit, flowc_bundle_typecheck, flowc_bundle_typecheck_fatal,
     flowc_resolve_dirname, flowc_expand_all_in_place, flowc_expand_stages_in_place,
@@ -468,6 +469,16 @@ function flowc_emit_body() -> i32 {
         if flowc_want_typecheck() == 1 {
             # The semantic check (the Python host's type checker) sees the
             # program before pipeline fusion rewrites it.
+            # `deploy` partitions, held to the target table and to their
+            # members (docs/design/deploy-partitions.md, slice 3).
+            let dep_errs: i32 = flowc_deploy_check(p.arena, src, getenv("FLOWC_IN"))
+            if dep_errs > 0 {
+                puts("flowc emit: deploy check failed")
+                flowc_parser_free(p)
+                free(src)
+                free(out)
+                return 1
+            }
             let t_tc: i64 = flowc_prof_span_begin()
             let sem: array<i32, 2> = [0, 0]
             # A module with imports is checked with them resolved.
