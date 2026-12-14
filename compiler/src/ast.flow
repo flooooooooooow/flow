@@ -136,8 +136,20 @@ export const AST_MODULE: i32 = 95
 #   whose c holds the base expression). cgen and the MLIR emitter lower it.
 export const AST_RECORD_UPDATE: i32 = 96
 export const AST_GPU_FRAME: i32 = 97
+# AST_DEPLOY: `deploy Name on "target" { partition ... }`. name_* = the deploy
+#   name, a = AST_PARTITION chain, b = AST_STRING holding the target name.
+# AST_PARTITION: name_* = the partition name, a = AST_PARTITION_KEY chain.
+# AST_PARTITION_KEY: one `key value` line. name_* = the key, start/end = the
+#   value span, ival = PARTITION_VALUE_* telling how to read that span.
+export const AST_DEPLOY: i32 = 98
+export const AST_PARTITION: i32 = 99
+export const AST_PARTITION_KEY: i32 = 100
 # Last parse-only kind; keep flowc_ast_first_unsupported in step.
-export const AST_PARSE_ONLY_LAST: i32 = 97
+export const AST_PARSE_ONLY_LAST: i32 = 100
+
+export const PARTITION_VALUE_IDENT: i32 = 0
+export const PARTITION_VALUE_INT: i32 = 1
+export const PARTITION_VALUE_STRING: i32 = 2
 
 export const PIPE_BLOCK_FORK: i32 = 1
 export const PIPE_BLOCK_STAGE: i32 = 2
@@ -431,6 +443,7 @@ export function flowc_ast_unsupported_label(kind: i32) -> string {
     if kind == AST_MODULE { return "module block" }
     if kind == AST_RECORD_UPDATE { return "record update Name { ..base }" }
     if kind == AST_GPU_FRAME { return "gpu frame block" }
+    if kind == AST_DEPLOY or kind == AST_PARTITION or kind == AST_PARTITION_KEY { return "deploy partition" }
     return ""
 }
 

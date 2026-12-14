@@ -1,13 +1,15 @@
 # Deploy partitions: target facts, grammar and checker
 
-Status: decisions recorded, slice 1 shipped. The 3.0 `deploy` surface was
-accepted on 2026-12-13
+Status: decisions recorded, slices 1 and 2 shipped. The 3.0 `deploy` surface
+was accepted on 2026-12-13
 ([record](../project/Questions.md#2026-12-13-flow-30-candidate-surfaces-accept-the-recommended-set)),
 and the owner answered the four choices this design needed on 2026-12-14 by
 accepting every recommendation
 ([record](../project/Questions.md#2026-12-13-deploy-partition-grammar-and-target-tables)).
-The target table and `./flow tool targets` shipped in #1975. flowc accepts
-none of the grammar below yet; the next section is the plan for it.
+The target table and `./flow tool targets` shipped in #1975, and flowc parses
+the grammar below since slice 2. The parser records the block and every
+backend refuses it with `unsupported in Stage-A: deploy partition`, so the
+syntax cannot pass as a proof before the checker exists.
 
 Related: [Flow 3.0 preparation](../project/roadmap-3.0.md#decision-packet-2026-12-13),
 [safety profiles](../language/safety-profiles.md),
@@ -81,9 +83,14 @@ surface.
 
 ## Grammar proposal
 
-One new keyword, `deploy`. Partitions are named blocks inside it. The word
-`partition` carries no meaning of its own, so the language gains one keyword
-and one shape.
+One new word, `deploy`. Partitions are named blocks inside it. The word
+`partition` carries no meaning of its own, so the language gains one word and
+one shape.
+
+`deploy`, `on` and `partition` are contextual words, as `module`, `theorem`
+and `handle` are: the parser reads them at the top level, and no identifier is
+reserved and no token kind changes. A function named `deploy` still compiles
+when it is not followed by `Name on "target" {`.
 
 ```flow-future
 deploy Pedalboard on "macos-arm64" {
@@ -155,7 +162,7 @@ on both. The C build keeps one binary per target, as it does today.
 | Slice | What ships | Proof |
 |---|---|---|
 | 1 | Target tables and `./flow tool targets`; both backends read the table. Shipped in #1975 | `tests/scripts/deploy_targets.flow`: lists the table, prints one entry, rejects an unknown name |
-| 2 | Grammar, AST, formatter and LSP spans. Preview only | `parse_coverage` and `fmt_check` fixtures; no lowering |
+| 2 | Grammar and AST; the formatter handles the block through its bracket pass. Preview only. Shipped | `tests/scripts/deploy_grammar.flow`: the block parses, the formatter is stable, and both an unknown body word and a target without quotes stop the parser; `compiler/fixtures/deploy/pedalboard.flow` for `parse_coverage` and `fmt_check` |
 | 3 | The checker rules above | `tests/lang/` program per rule that fails on the old behaviour |
 | 4 | C and MLIR lowering | `tests/cgen` goldens and the MLIR corpus goldens |
 
@@ -181,21 +188,22 @@ The owner accepted all four recommendations, one word each, in
 | Where the tables live | `compiler/targets/` for the built-in set, and `targets/` in a package for its own boards, with the package winning on a name clash. |
 | Profile interaction | A partition may be stricter than `[build] profile` and may not be weaker, so the manifest stays the floor of the package. |
 
-## Slice 2 implementation plan
+## Slice 2 implementation (shipped)
 
-The grammar is the next slice. The 3.0 gate asks for parser, formatter, LSP
-and both backends in one pull request per surface, so slices 2 to 4 land as
-one series on one branch. Slice 2 alone would ship syntax that proves
-nothing, which is the failure this design exists to prevent.
+The grammar landed as its own pull request: the parser records the block, and
+no backend lowers it yet, so the program stops with a clear message instead of
+compiling to something unchecked. Slices 3 and 4 follow on the same plan. The
+3.0 gate asks for parser, formatter, LSP and both backends per surface, so the
+series closes that gate when the lowering lands.
 
 | File | Change |
 |---|---|
 | `compiler/src/ast.flow` | `AST_DEPLOY: 98`, `AST_PARTITION: 99`, `AST_PARTITION_KEY: 100`; `AST_PARSE_ONLY_LAST` moves to 100 |
-| `compiler/src/lexer.flow` | `deploy` becomes a keyword. No tracked `.flow` file uses it as an identifier, so no program changes |
+| `compiler/src/lexer.flow` | No change: `deploy` is a contextual word, so the lexer keeps it an identifier |
 | `compiler/src/parser.flow` | Top level: `deploy NAME on "target" { partition NAME { key value } }` |
-| `compiler/src/fmt.flow` | Print one partition per block, keys in source order, two spaces per level |
+| `compiler/src/fmt.flow` | No change: the layout pass indents by bracket and keeps source order, so the block formats as written |
 | `compiler/src/sem_check.flow` | Unknown key, unknown target from the table, unknown partition name in `@in`, a partition with no functions, and a second membership |
-| Fixtures | A `compiler/fixtures/fmt/` case, a `parse_coverage` entry, and one negative program per error above |
+| Fixtures | `compiler/fixtures/deploy/pedalboard.flow`, which `parse_coverage` and `fmt_check` both read, plus the negative cases inside `tests/scripts/deploy_grammar.flow` |
 
 The C and MLIR backends emit nothing for a `deploy` block in slice 2 and
 carry one function attribute per partition member in slice 4.

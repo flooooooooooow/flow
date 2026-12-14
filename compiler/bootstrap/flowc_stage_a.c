@@ -1656,8 +1656,20 @@ const int32_t AST_MODULE = 95;
 const int32_t AST_RECORD_UPDATE = 96;
 #undef AST_GPU_FRAME
 const int32_t AST_GPU_FRAME = 97;
+#undef AST_DEPLOY
+const int32_t AST_DEPLOY = 98;
+#undef AST_PARTITION
+const int32_t AST_PARTITION = 99;
+#undef AST_PARTITION_KEY
+const int32_t AST_PARTITION_KEY = 100;
 #undef AST_PARSE_ONLY_LAST
-const int32_t AST_PARSE_ONLY_LAST = 97;
+const int32_t AST_PARSE_ONLY_LAST = 100;
+#undef PARTITION_VALUE_IDENT
+const int32_t PARTITION_VALUE_IDENT = 0;
+#undef PARTITION_VALUE_INT
+const int32_t PARTITION_VALUE_INT = 1;
+#undef PARTITION_VALUE_STRING
+const int32_t PARTITION_VALUE_STRING = 2;
 #undef PIPE_BLOCK_FORK
 const int32_t PIPE_BLOCK_FORK = 1;
 #undef PIPE_BLOCK_STAGE
@@ -1921,6 +1933,9 @@ const char* flowc_ast_unsupported_label(int32_t kind) {
 }
   if (kind == AST_GPU_FRAME) {
   return "gpu frame block";
+}
+  if (kind == AST_DEPLOY || kind == AST_PARTITION || kind == AST_PARTITION_KEY) {
+  return "deploy partition";
 }
   return "";
 }
@@ -36901,6 +36916,9 @@ int32_t flowc_parse_theorem(Parser* p, int32_t is_export);
 int32_t flowc_parse_assume(Parser* p);
 int32_t flowc_parse_therefore(Parser* p);
 int32_t flowc_parse_module(Parser* p);
+int32_t flowc_parser_at_deploy(Parser p);
+int32_t flowc_parse_partition(Parser* p);
+int32_t flowc_parse_deploy(Parser* p);
 Token flowc_parser_peek(Parser p, int32_t n);
 int32_t flowc_parser_tok_is_ident(Parser p, Token t, const char* lit);
 int32_t flowc_parser_at_flow_decl(Parser p);
@@ -37050,7 +37068,7 @@ void flowc_parser_free(Parser p) {
 }
 
 void flowc_parser_advance(Parser* p) {
-  { __typeof__((p[0]).cur) __flowc_st892 = flowc_lexer_next((&(p[0]).lex)); (p[0]).cur = __flowc_st892; }
+  { __typeof__((p[0]).cur) __flowc_st898 = flowc_lexer_next((&(p[0]).lex)); (p[0]).cur = __flowc_st898; }
 }
 
 int32_t flowc_parser_check(Parser p, int32_t kind) {
@@ -37506,7 +37524,7 @@ int32_t flowc_parse_atom(Parser* p) {
 }
   (((p[0]).arena).nodes[id]).name_start = (tok).start;
   (((p[0]).arena).nodes[id]).name_end = (tok).end;
-  { __typeof__((((p[0]).arena).nodes[id]).ival) __flowc_st3001 = flowc_parse_int_span(((p[0]).lex).input, (tok).start, (tok).end); (((p[0]).arena).nodes[id]).ival = __flowc_st3001; }
+  { __typeof__((((p[0]).arena).nodes[id]).ival) __flowc_st3007 = flowc_parse_int_span(((p[0]).lex).input, (tok).start, (tok).end); (((p[0]).arena).nodes[id]).ival = __flowc_st3007; }
   flowc_parser_advance(p);
   return flowc_parse_quantity(p, id, (tok).end);
 }
@@ -38877,7 +38895,7 @@ int32_t flowc_parse_apply_pipe(Parser* p, int32_t left, int32_t right) {
   prev = arg;
   arg = (((p[0]).arena).nodes[arg]).next;
 }
-  { __typeof__((((p[0]).arena).nodes[right]).a) __flowc_st9279 = flowc_ast_chain_push((&(p[0]).arena), left, (((p[0]).arena).nodes[right]).a); (((p[0]).arena).nodes[right]).a = __flowc_st9279; }
+  { __typeof__((((p[0]).arena).nodes[right]).a) __flowc_st9285 = flowc_ast_chain_push((&(p[0]).arena), left, (((p[0]).arena).nodes[right]).a); (((p[0]).arena).nodes[right]).a = __flowc_st9285; }
   return right;
 }
   int32_t name_src = right;
@@ -38889,7 +38907,7 @@ int32_t flowc_parse_apply_pipe(Parser* p, int32_t left, int32_t right) {
   flowc_parser_fail(p);
   return AST_NONE;
 }
-  { __typeof__((((p[0]).arena).nodes[id]).a) __flowc_st9346 = flowc_ast_chain_push((&(p[0]).arena), AST_NONE, left); (((p[0]).arena).nodes[id]).a = __flowc_st9346; }
+  { __typeof__((((p[0]).arena).nodes[id]).a) __flowc_st9352 = flowc_ast_chain_push((&(p[0]).arena), AST_NONE, left); (((p[0]).arena).nodes[id]).a = __flowc_st9352; }
   (((p[0]).arena).nodes[id]).name_start = (((p[0]).arena).nodes[name_src]).name_start;
   (((p[0]).arena).nodes[id]).name_end = (((p[0]).arena).nodes[name_src]).name_end;
   (((p[0]).arena).nodes[id]).ival = (((p[0]).arena).nodes[name_src]).ival;
@@ -38919,7 +38937,7 @@ int32_t flowc_parse_if_chain(Parser* p, int32_t start) {
   flowc_parser_fail(p);
   return AST_NONE;
 }
-  { __typeof__((((p[0]).arena).nodes[eb2]).a) __flowc_st9523 = flowc_ast_chain_push((&(p[0]).arena), AST_NONE, nested); (((p[0]).arena).nodes[eb2]).a = __flowc_st9523; }
+  { __typeof__((((p[0]).arena).nodes[eb2]).a) __flowc_st9529 = flowc_ast_chain_push((&(p[0]).arena), AST_NONE, nested); (((p[0]).arena).nodes[eb2]).a = __flowc_st9529; }
   elif_else = eb2;
 } else {
   if (flowc_parser_check_kw(p[0], KW_ELSE) == 1) {
@@ -39092,7 +39110,7 @@ int32_t flowc_parse_stmt_inner(Parser* p) {
   flowc_parser_fail(p);
   return AST_NONE;
 }
-  { __typeof__((((p[0]).arena).nodes[eb2]).a) __flowc_st10404 = flowc_ast_chain_push((&(p[0]).arena), AST_NONE, nested); (((p[0]).arena).nodes[eb2]).a = __flowc_st10404; }
+  { __typeof__((((p[0]).arena).nodes[eb2]).a) __flowc_st10410 = flowc_ast_chain_push((&(p[0]).arena), AST_NONE, nested); (((p[0]).arena).nodes[eb2]).a = __flowc_st10410; }
   elif_else = eb2;
 } else {
   if (flowc_parser_check_kw(p[0], KW_ELSE) == 1) {
@@ -39113,7 +39131,7 @@ int32_t flowc_parse_stmt_inner(Parser* p) {
   flowc_parser_fail(p);
   return AST_NONE;
 }
-  { __typeof__((((p[0]).arena).nodes[eb]).a) __flowc_st10523 = flowc_ast_chain_push((&(p[0]).arena), AST_NONE, elif_id); (((p[0]).arena).nodes[eb]).a = __flowc_st10523; }
+  { __typeof__((((p[0]).arena).nodes[eb]).a) __flowc_st10529 = flowc_ast_chain_push((&(p[0]).arena), AST_NONE, elif_id); (((p[0]).arena).nodes[eb]).a = __flowc_st10529; }
   else_b = eb;
 } else {
   if (flowc_parser_check_kw(p[0], KW_ELSE) == 1) {
@@ -39333,7 +39351,7 @@ int32_t flowc_parse_stmt_inner(Parser* p) {
 }
   (((p[0]).arena).nodes[sub]).name_start = (tok).start;
   (((p[0]).arena).nodes[sub]).name_end = (tok).end;
-  { __typeof__((((p[0]).arena).nodes[sub]).ival) __flowc_st11630 = flowc_parse_int_span(((p[0]).lex).input, (tok).start, (tok).end); (((p[0]).arena).nodes[sub]).ival = __flowc_st11630; }
+  { __typeof__((((p[0]).arena).nodes[sub]).ival) __flowc_st11636 = flowc_parse_int_span(((p[0]).lex).input, (tok).start, (tok).end); (((p[0]).arena).nodes[sub]).ival = __flowc_st11636; }
   flowc_parser_advance(p);
 } else {
   if (flowc_parser_check(p[0], TOK_IDENT) == 1) {
@@ -41570,6 +41588,138 @@ int32_t flowc_parse_module(Parser* p) {
   return id;
 }
 
+int32_t flowc_parser_at_deploy(Parser p) {
+  if (flowc_parser_ident_is(p, "deploy") == 0) {
+  return 0;
+}
+  Token t1 = flowc_parser_peek(p, 1);
+  Token t2 = flowc_parser_peek(p, 2);
+  Token t3 = flowc_parser_peek(p, 3);
+  if ((t1).kind != TOK_IDENT || (t2).kind != TOK_IDENT || (t3).kind != TOK_STRING) {
+  return 0;
+}
+  return flowc_parser_tok_is_ident(p, t2, "on");
+}
+
+int32_t flowc_parse_partition(Parser* p) {
+  int32_t start = ((p[0]).cur).start;
+  if (flowc_parser_ident_is(p[0], "partition") == 0) {
+  flowc_parser_fail(p);
+  return AST_NONE;
+}
+  flowc_parser_advance(p);
+  if (flowc_parser_check(p[0], TOK_IDENT) == 0) {
+  flowc_parser_fail(p);
+  return AST_NONE;
+}
+  int32_t ns = ((p[0]).cur).start;
+  int32_t ne = ((p[0]).cur).end;
+  flowc_parser_advance(p);
+  if (flowc_parser_eat(p, TOK_LBRACE) == 0) {
+  return AST_NONE;
+}
+  int32_t keys = AST_NONE;
+  while (flowc_parser_check(p[0], TOK_RBRACE) == 0) {
+  if (flowc_parser_check(p[0], TOK_EOF) == 1) {
+  flowc_parser_fail(p);
+  return AST_NONE;
+}
+  int32_t ks = ((p[0]).cur).start;
+  int32_t ke = ((p[0]).cur).end;
+  if (flowc_parser_check(p[0], TOK_IDENT) == 0) {
+  flowc_parser_fail(p);
+  return AST_NONE;
+}
+  flowc_parser_advance(p);
+  int32_t form = PARTITION_VALUE_IDENT;
+  if (flowc_parser_check(p[0], TOK_INT) == 1) {
+  form = PARTITION_VALUE_INT;
+} else {
+  if (flowc_parser_check(p[0], TOK_STRING) == 1) {
+  form = PARTITION_VALUE_STRING;
+} else {
+  if (flowc_parser_check(p[0], TOK_IDENT) == 0 && flowc_parser_check(p[0], TOK_KEYWORD) == 0) {
+  flowc_parser_fail(p);
+  return AST_NONE;
+}
+}
+}
+  int32_t vs = ((p[0]).cur).start;
+  int32_t ve = ((p[0]).cur).end;
+  flowc_parser_advance(p);
+  int32_t kid = flowc_ast_alloc((&(p[0]).arena), AST_PARTITION_KEY, vs, ve);
+  if (kid == AST_NONE) {
+  flowc_parser_fail(p);
+  return AST_NONE;
+}
+  (((p[0]).arena).nodes[kid]).name_start = ks;
+  (((p[0]).arena).nodes[kid]).name_end = ke;
+  (((p[0]).arena).nodes[kid]).ival = form;
+  keys = flowc_ast_chain_push((&(p[0]).arena), keys, kid);
+}
+  flowc_parser_advance(p);
+  int32_t id = flowc_ast_alloc((&(p[0]).arena), AST_PARTITION, start, ((p[0]).cur).start);
+  if (id == AST_NONE) {
+  flowc_parser_fail(p);
+  return AST_NONE;
+}
+  (((p[0]).arena).nodes[id]).name_start = ns;
+  (((p[0]).arena).nodes[id]).name_end = ne;
+  (((p[0]).arena).nodes[id]).a = keys;
+  return id;
+}
+
+int32_t flowc_parse_deploy(Parser* p) {
+  int32_t start = ((p[0]).cur).start;
+  flowc_parser_advance(p);
+  int32_t ns = ((p[0]).cur).start;
+  int32_t ne = ((p[0]).cur).end;
+  flowc_parser_advance(p);
+  if (flowc_parser_ident_is(p[0], "on") == 0) {
+  flowc_parser_fail(p);
+  return AST_NONE;
+}
+  flowc_parser_advance(p);
+  if (flowc_parser_check(p[0], TOK_STRING) == 0) {
+  flowc_parser_fail(p);
+  return AST_NONE;
+}
+  int32_t ts = ((p[0]).cur).start;
+  int32_t te = ((p[0]).cur).end;
+  flowc_parser_advance(p);
+  int32_t target = flowc_ast_alloc((&(p[0]).arena), AST_STRING, ts, te);
+  if (target == AST_NONE) {
+  flowc_parser_fail(p);
+  return AST_NONE;
+}
+  if (flowc_parser_eat(p, TOK_LBRACE) == 0) {
+  return AST_NONE;
+}
+  int32_t parts = AST_NONE;
+  while (flowc_parser_check(p[0], TOK_RBRACE) == 0) {
+  if (flowc_parser_check(p[0], TOK_EOF) == 1) {
+  flowc_parser_fail(p);
+  return AST_NONE;
+}
+  int32_t pt = flowc_parse_partition(p);
+  if (pt == AST_NONE) {
+  return AST_NONE;
+}
+  parts = flowc_ast_chain_push((&(p[0]).arena), parts, pt);
+}
+  flowc_parser_advance(p);
+  int32_t id = flowc_ast_alloc((&(p[0]).arena), AST_DEPLOY, start, ((p[0]).cur).start);
+  if (id == AST_NONE) {
+  flowc_parser_fail(p);
+  return AST_NONE;
+}
+  (((p[0]).arena).nodes[id]).name_start = ns;
+  (((p[0]).arena).nodes[id]).name_end = ne;
+  (((p[0]).arena).nodes[id]).a = parts;
+  (((p[0]).arena).nodes[id]).b = target;
+  return id;
+}
+
 Token flowc_parser_peek(Parser p, int32_t n) {
   Token __flowc_sret_slot;
   Token* __flowc_sret = &__flowc_sret_slot;
@@ -42125,6 +42275,14 @@ int32_t flowc_parse_program(Parser* p) {
   if ((((p[0]).arena).nodes[md]).a != AST_NONE) {
   items = flowc_ast_chain_push((&(p[0]).arena), items, (((p[0]).arena).nodes[md]).a);
 }
+  continue;
+}
+  if (flowc_parser_at_deploy(p[0]) == 1) {
+  int32_t dp = flowc_parse_deploy(p);
+  if (dp == AST_NONE) {
+  return AST_NONE;
+}
+  items = flowc_ast_chain_push((&(p[0]).arena), items, dp);
   continue;
 }
   if (flowc_parser_at_flow_decl(p[0]) == 1) {
