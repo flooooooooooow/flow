@@ -162,6 +162,14 @@ holds a block to four promises:
 - every partition has at least one `@in` function, and no function joins two
   partitions.
 
+The same module reads the entry's facts and holds the keys to them:
+`precision f64` needs an f64 unit, `heap free` needs a free heap and `heap
+arena` any heap, `threads N` may not exceed the target's, `atomics 32` and
+`atomics 64` need that width, `clock wall` needs a wall clock, `stack_bytes`
+may not exceed the target's stack, and a profile the entry does not list is an
+error. A fact the entry leaves out counts as none, so it never weakens a rule
+silently.
+
 The table is read through `FLOW_TARGETS_DIR` when `./flow` sets it, else
 `FLOW_REPO_ROOT/compiler/targets`. A build with no table says so once, because
 a missing table must not read as a pass. Two gaps stay open:
@@ -190,7 +198,8 @@ on both. The C build keeps one binary per target, as it does today.
 | 1 | Target tables and `./flow tool targets`; both backends read the table. Shipped in #1975 | `tests/scripts/deploy_targets.flow`: lists the table, prints one entry, rejects an unknown name |
 | 2 | Grammar and AST; the formatter handles the block through its bracket pass. Preview only. Shipped | `tests/scripts/deploy_grammar.flow`: the block parses, the formatter is stable, and both an unknown body word and a target without quotes stop the parser; `compiler/fixtures/deploy/pedalboard.flow` for `parse_coverage` and `fmt_check` |
 | 3 | The structural checks: the target name against the table, the partition keys, the profile names, the manifest floor, the membership. Shipped | `tests/scripts/deploy_check.flow`: 8 checks, one per error |
-| 3b | The fact rules above (pointer width, floats, heap, threads, atomics, clock), which need the types the checker computes | `tests/lang/` program per rule that fails on the old behaviour |
+| 3b | The fact rules on the partition keys: `precision f64` where the target lists only f32, a heap the target does not have, more threads than the target runs, atomics the target lacks, a stack larger than the target's, a profile the target does not certify. Shipped | `tests/scripts/deploy_check.flow`: six fact checks |
+| 3c | The same facts applied to the types and the call graph (an f64 value, an allocation, `std.concurrent` use inside a partition function), which need the checker's types | `tests/lang/` program per rule that fails on the old behaviour |
 | 4 | C and MLIR lowering | `tests/cgen` goldens and the MLIR corpus goldens |
 
 Slice 1 is the only one that changes no language behaviour, and it unblocks

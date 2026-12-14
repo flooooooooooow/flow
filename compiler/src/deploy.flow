@@ -26,7 +26,7 @@ import .ast {
     AstArena, AstNode, AST_NONE, AST_DEPLOY, AST_PARTITION, AST_PARTITION_KEY,
     AST_ATTR, AST_ATTR_HAS_ARGS, AST_FN
 }
-import .fileio { flowc_io_exists }
+import .fileio { flowc_io_exists, flowc_read_file, flowc_io_file_size }
 
 extern {
     function malloc(size: i64) -> ptr<u8>
@@ -34,7 +34,23 @@ extern {
     function printf(fmt: string, ...) -> i32
     function snprintf(buf: ptr<u8>, cap: i64, fmt: string, ...) -> i32
     function strlen(s: string) -> i64
+    function atoi(s: string) -> i32
     function getenv(name: string) -> string
+}
+
+# The facts a partition is held to, read from one table entry. A key or a
+# value the entry does not carry leaves the fact at 0, which "unknown" and
+# "none" share; the check only fires on a fact the entry states.
+struct TargetFacts {
+    loaded: i32,
+    ptr_bits: i32,
+    heap: i32,
+    threads: i32,
+    atomics: i32,
+    clock: i32,
+    stack_bytes: i32,
+    f64_ok: i32,
+    profiles: i32
 }
 
 # The keys a partition body accepts, one per line of the design's table plus
@@ -174,6 +190,272 @@ function dp_known_targets_hint() {
     printf("  known targets: run ./flow tool targets\n")
 }
 
+# One table entry, parsed into the facts the key rules need. TOML here is one
+# `key = value` per line, so a line reader is enough and the compiler does not
+# pull a parser in for it.
+function dp_load_facts(dir: string, src: ptr<u8>, ns: i32, ne: i32, f: ptr<TargetFacts>) {
+    f[0].loaded = 0
+    if strlen(dir as string) == 0 {
+        return
+    }
+    let path: ptr<u8> = malloc(1024) as ptr<u8>
+    let _p: i32 = snprintf(path, 1024, "%s/%.*s.toml", dir, ne - ns, src + ns)
+    let size: i64 = flowc_io_file_size(path as string)
+    if size <= 0 {
+        free(path)
+        return
+    }
+    let cap: i32 = (size as i32) + 1
+    let text: ptr<u8> = malloc(cap as i64) as ptr<u8>
+    let n: i32 = flowc_read_file(path as string, text, cap)
+    if n <= 0 {
+        free(text)
+        free(path)
+        return
+    }
+    text[n] = 0
+    let vb: ptr<u8> = malloc(256) as ptr<u8>
+    f[0].ptr_bits = dp_fact_int(text, n, "pointer_bits", vb)
+    f[0].threads = dp_fact_int(text, n, "threads", vb)
+    f[0].stack_bytes = dp_fact_int(text, n, "stack_bytes", vb)
+    f[0].heap = dp_fact_code(text, n, "heap", "none", 0, "arena", 1, "free", 2, vb)
+    f[0].clock = dp_fact_code(text, n, "clock", "none", 0, "monotonic", 1, "wall", 2, vb)
+    let mut m: i32 = dp_fact_text(text, n, "atomics", vb, 256)
+    if m > 0 {
+        if dp_buf_is(vb, m, "64") == 1 {
+            f[0].atomics = 64
+        } elif dp_buf_is(vb, m, "32") == 1 {
+            f[0].atomics = 32
+        }
+    }
+    m = dp_fact_text(text, n, "floats", vb, 256)
+    if m > 0 and dp_buf_has(vb, m, "f64") == 1 {
+        f[0].f64_ok = 1
+    }
+    m = dp_fact_text(text, n, "profiles", vb, 256)
+    if m > 0 {
+        if dp_buf_has(vb, m, "default") == 1 {
+            f[0].profiles = f[0].profiles | 1
+        }
+        if dp_buf_has(vb, m, "safety") == 1 {
+            f[0].profiles = f[0].profiles | 2
+        }
+        if dp_buf_has(vb, m, "flight") == 1 {
+            f[0].profiles = f[0].profiles | 4
+        }
+    }
+    free(vb)
+    free(text)
+    free(path)
+    f[0].loaded = 1
+}
+
+# The value of `key` in the entry, without its quotes, in `out`. Length, or
+# -1 when the entry does not carry the key.
+function dp_fact_text(text: ptr<u8>, n: i32, key: string, out: ptr<u8>, cap: i32) -> i32 {
+    let kp: ptr<u8> = key as ptr<u8>
+    let kl: i32 = strlen(key) as i32
+    let mut i: i32 = 0
+    while i < n {
+        let mut a: i32 = i
+        while a < n and (text[a] == 32 or text[a] == 9) {
+            a = a + 1
+        }
+        if a + kl < n and dp_bytes_is(text, a, kp, kl) == 1 {
+            let mut j: i32 = a + kl
+            while j < n and (text[j] == 32 or text[j] == 9) {
+                j = j + 1
+            }
+            if j < n and text[j] == 61 {
+                j = j + 1
+                while j < n and (text[j] == 32 or text[j] == 9) {
+                    j = j + 1
+                }
+                let mut e: i32 = j
+                while e < n and text[e] != 10 {
+                    e = e + 1
+                }
+                while e > j and (text[e - 1] == 32 or text[e - 1] == 9 or text[e - 1] == 13) {
+                    e = e - 1
+                }
+                # A string value loses its quotes; an array keeps its brackets
+                # so a member search still finds its words.
+                if e - j >= 2 and text[j] == 34 and text[e - 1] == 34 {
+                    j = j + 1
+                    e = e - 1
+                }
+                let mut m: i32 = e - j
+                if m > cap - 1 {
+                    m = cap - 1
+                }
+                let mut t: i32 = 0
+                while t < m {
+                    out[t] = text[j + t]
+                    t = t + 1
+                }
+                out[m] = 0
+                return m
+            }
+        }
+        while i < n and text[i] != 10 {
+            i = i + 1
+        }
+        i = i + 1
+    }
+    return 0 - 1
+}
+
+function dp_fact_int(text: ptr<u8>, n: i32, key: string, vb: ptr<u8>) -> i32 {
+    let m: i32 = dp_fact_text(text, n, key, vb, 256)
+    if m <= 0 {
+        return 0
+    }
+    return atoi(vb as string)
+}
+
+function dp_fact_code(text: ptr<u8>, n: i32, key: string, w0: string, c0: i32, w1: string, c1: i32, w2: string, c2: i32, vb: ptr<u8>) -> i32 {
+    let m: i32 = dp_fact_text(text, n, key, vb, 256)
+    if m <= 0 {
+        return 0
+    }
+    if dp_buf_is(vb, m, w0) == 1 {
+        return c0
+    }
+    if dp_buf_is(vb, m, w1) == 1 {
+        return c1
+    }
+    if dp_buf_is(vb, m, w2) == 1 {
+        return c2
+    }
+    return 0
+}
+
+function dp_bytes_is(text: ptr<u8>, at: i32, needle: ptr<u8>, len: i32) -> i32 {
+    let mut i: i32 = 0
+    while i < len {
+        if text[at + i] != needle[i] {
+            return 0
+        }
+        i = i + 1
+    }
+    return 1
+}
+
+function dp_buf_is(buf: ptr<u8>, n: i32, lit: string) -> i32 {
+    let lp: ptr<u8> = lit as ptr<u8>
+    let mut i: i32 = 0
+    while i < n {
+        if lp[i] == 0 or lp[i] != buf[i] {
+            return 0
+        }
+        i = i + 1
+    }
+    if lp[n] != 0 {
+        return 0
+    }
+    return 1
+}
+
+function dp_buf_has(buf: ptr<u8>, n: i32, needle: string) -> i32 {
+    let np: ptr<u8> = needle as ptr<u8>
+    let nl: i32 = strlen(needle) as i32
+    if nl == 0 or nl > n {
+        return 0
+    }
+    let mut i: i32 = 0
+    while i + nl <= n {
+        if dp_bytes_is(buf, i, np, nl) == 1 {
+            return 1
+        }
+        i = i + 1
+    }
+    return 0
+}
+
+# The value of a span as an integer.
+function dp_span_int(src: ptr<u8>, ns: i32, ne: i32) -> i32 {
+    let buf: ptr<u8> = malloc(64) as ptr<u8>
+    let _n: i32 = snprintf(buf, 64, "%.*s", ne - ns, src + ns)
+    let v: i32 = atoi(buf as string)
+    free(buf)
+    return v
+}
+
+function dp_error_int(src: ptr<u8>, path: string, at: i32, before: string, a: i32, middle: string, b: i32, after: string) {
+    let buf: ptr<u8> = malloc(512) as ptr<u8>
+    let _n: i32 = snprintf(buf, 512, "%s%d%s%d%s", before, a, middle, b, after)
+    dp_error(src, path, at, buf as string)
+    free(buf)
+}
+
+# One `key value` line of a partition against the entry's facts. Returns 1
+# when it reports an error. A target fact left at 0 is unknown or none, and
+# the rule only fires when the partition asks for more than the entry gives.
+function dp_check_fact(src: ptr<u8>, path: string, kns: i32, kne: i32, vs: i32, ve: i32, f: ptr<TargetFacts>) -> i32 {
+    let code: i32 = dp_key_code(src, kns, kne)
+    if code == DP_KEY_PRECISION {
+        if dp_span_is(src, vs, ve, "f64") == 1 and f[0].f64_ok == 0 {
+            dp_error_value(src, path, vs, "precision ", vs, ve, " is not available on this target")
+            return 1
+        }
+    }
+    if code == DP_KEY_HEAP {
+        if dp_span_is(src, vs, ve, "free") == 1 and f[0].heap != 2 {
+            dp_error_value(src, path, vs, "heap ", vs, ve, " but the target heap is not free")
+            return 1
+        }
+        if dp_span_is(src, vs, ve, "arena") == 1 and f[0].heap == 0 {
+            dp_error_value(src, path, vs, "heap ", vs, ve, " but the target has no heap")
+            return 1
+        }
+    }
+    if code == DP_KEY_THREADS {
+        let want: i32 = dp_span_int(src, vs, ve)
+        if f[0].threads > 0 and want > f[0].threads {
+            dp_error_int(src, path, vs, "threads ", want, " but the target runs ", f[0].threads, "")
+            return 1
+        }
+    }
+    if code == DP_KEY_ATOMICS {
+        let want: i32 = dp_span_int(src, vs, ve)
+        if f[0].atomics == 0 {
+            dp_error_value(src, path, vs, "atomics ", vs, ve, " but the target has no atomics")
+            return 1
+        }
+        if want > f[0].atomics {
+            dp_error_int(src, path, vs, "atomics ", want, " but the target has ", f[0].atomics, "")
+            return 1
+        }
+    }
+    if code == DP_KEY_CLOCK {
+        if dp_span_is(src, vs, ve, "wall") == 1 and f[0].clock != 2 {
+            dp_error_value(src, path, vs, "clock ", vs, ve, " but the target has no wall clock")
+            return 1
+        }
+        if dp_span_is(src, vs, ve, "monotonic") == 1 and f[0].clock == 0 {
+            dp_error_value(src, path, vs, "clock ", vs, ve, " but the target has no clock")
+            return 1
+        }
+    }
+    if code == DP_KEY_STACK_BYTES {
+        let want: i32 = dp_span_int(src, vs, ve)
+        if f[0].stack_bytes > 0 and want > f[0].stack_bytes {
+            dp_error_int(src, path, vs, "stack_bytes ", want, " but the target has ", f[0].stack_bytes, " bytes")
+            return 1
+        }
+    }
+    return 0
+}
+
+# The error message before and after the value, so a reader sees the value it
+# wrote: `precision f64 is not available on this target`.
+function dp_error_value(src: ptr<u8>, path: string, at: i32, before: string, vns: i32, vne: i32, after: string) {
+    let buf: ptr<u8> = malloc(512) as ptr<u8>
+    let _n: i32 = snprintf(buf, 512, "%s%.*s%s", before, vne - vns, src + vns, after)
+    dp_error(src, path, at, buf as string)
+    free(buf)
+}
+
 # 1 when the target table holds `name`. When there is no table, or the entry
 # is there, this reports nothing.
 function dp_target_ok(dir: string, src: ptr<u8>, ns: i32, ne: i32) -> i32 {
@@ -273,11 +555,15 @@ function dp_check_block(arena: AstArena, src: ptr<u8>, path: string, dir: string
     let floor: i32 = dp_manifest_profile()
     let ts: array<i32, 1> = [0]
     let te: array<i32, 1> = [0]
+    let facts: ptr<TargetFacts> = malloc(64) as ptr<TargetFacts>
+    facts[0].loaded = 0
     if dp_target_span(arena, d, &ts[0], &te[0]) == 1 {
         if strlen(dir as string) > 0 and dp_target_ok(dir, src, ts[0], te[0]) == 0 {
             dp_error(src, path, arena.nodes[d].name_start, "unknown deploy target")
             dp_known_targets_hint()
             errs = errs + 1
+        } elif strlen(dir as string) > 0 {
+            dp_load_facts(dir, src, ts[0], te[0], facts)
         }
     }
     let mut p: i32 = arena.nodes[d].a
@@ -300,7 +586,16 @@ function dp_check_block(arena: AstArena, src: ptr<u8>, path: string, dir: string
                 } else {
                     has_profile = 1
                     profile = vcode
+                    if facts[0].loaded == 1 and dp_profile_bit(vcode) != 0 {
+                        if (facts[0].profiles & dp_profile_bit(vcode)) == 0 {
+                            dp_error_value(src, path, arena.nodes[k].start, "the target does not certify profile ", arena.nodes[k].start, arena.nodes[k].end, "")
+                            errs = errs + 1
+                        }
+                    }
                 }
+            }
+            if facts[0].loaded == 1 {
+                errs = errs + dp_check_fact(src, path, arena.nodes[k].name_start, arena.nodes[k].name_end, arena.nodes[k].start, arena.nodes[k].end, facts)
             }
             k = arena.nodes[k].next
         }
@@ -316,7 +611,22 @@ function dp_check_block(arena: AstArena, src: ptr<u8>, path: string, dir: string
         }
         p = arena.nodes[p].next
     }
+    free(facts as ptr<u8>)
     return errs
+}
+
+# The bit a profile code carries in TargetFacts.profiles.
+function dp_profile_bit(code: i32) -> i32 {
+    if code == DP_PROFILE_DEFAULT {
+        return 1
+    }
+    if code == DP_PROFILE_SAFETY {
+        return 2
+    }
+    if code == DP_PROFILE_FLIGHT {
+        return 4
+    }
+    return 0
 }
 
 # `@in` attributes: an unknown partition name, or a function in two partitions.
