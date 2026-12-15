@@ -51,6 +51,32 @@ function check_good_block(bin: string) -> i32 {
     return T_PASS
 }
 
+function check_mlir_attributes(bin: string) -> i32 {
+    # Slice 4: the MLIR emitter lowers the block and puts the partition names
+    # on the member's func.func; a function outside a partition gets none.
+    let src: string = t_tmp() + "/mlirgood.flow"
+    if not write_text(src, GOOD) { return T_FAIL }
+    let out: string = t_tmp() + "/mlirgood.mlir"
+    let c: ptr<ProcCmd> = t_cmd(sl_of1(bin))
+    proc_env(c, "FLOWC_IN", src)
+    proc_env(c, "FLOWC_OUT", out)
+    proc_env(c, "FLOWC_EMIT", "mlir")
+    proc_env(c, "FLOW_REPO_ROOT", t_root())
+    if not a_true("the MLIR emitter accepts the block", t_run(c) == 0) { return T_FAIL }
+    let text: string = read_text(out)
+    if not a_contains(text, "func.func @beep() -> i32 attributes {flow.deploy = \"Pedalboard\", flow.partition = \"audio\", flow.target = \"macos-arm64\"} {") {
+        outln("the member function carries no partition attribute:")
+        outln(text)
+        return T_FAIL
+    }
+    if not a_contains(text, "func.func @main() -> i32 {") { return T_FAIL }
+    if a_contains(text, "func.func @main() -> i32 attributes") {
+        outln("a function outside a partition got partition attributes")
+        return T_FAIL
+    }
+    return T_PASS
+}
+
 function check_unknown_key(bin: string) -> i32 {
     let rc: i32 = check_text(bin, "badkey", s_replace(GOOD, "heap none", "heapp none"), "", t_root())
     if not a_true("a misspelt key stops the build", rc != 0) { return T_FAIL }
@@ -237,6 +263,8 @@ function main() -> i32 {
     }
     t_start()
     t_end("good_block", check_good_block(bin))
+    t_start()
+    t_end("mlir_attributes", check_mlir_attributes(bin))
     t_start()
     t_end("unknown_key", check_unknown_key(bin))
     t_start()

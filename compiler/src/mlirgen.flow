@@ -20,6 +20,7 @@
 # the text to recorded goldens as a regression check.
 
 import .fileio { flowc_write_file }
+import .deploy { flowc_deploy_member_where }
 import .cgen { flowc_cgen_is_libc_clash }
 import .proof_lower { flowc_proof_erase }
 import .type_id {
@@ -61,7 +62,7 @@ import .ast {
     AST_MATCH_ARM, AST_MATCH_ARM_EXT, AST_ENUM_VARIANT,
     AST_ERROR, AST_THEOREM, AST_CLAIM_REF,
     AST_TYPE_FIXED_ARRAY, AST_TYPE_CAPABILITY, AST_TYPE_SPAN_MUTABLE,
-    flowc_ast_reject_unsupported_but, AST_RECORD_UPDATE, AST_GPU_FRAME, AST_ATTR, AST_LAYOUT,
+    flowc_ast_reject_unsupported_with_deploy, AST_RECORD_UPDATE, AST_GPU_FRAME, AST_ATTR, AST_LAYOUT,
     AST_PIPE_BLOCK, PIPE_BLOCK_FORK, PIPE_BLOCK_CHOOSE, AST_IDENT_FORK_SRC, AST_VECTOR_LIT,
     AST_SORT_BY, AST_CALL_PIPE_FIND
 }
@@ -14652,6 +14653,46 @@ function mlg_canon_block(m: ptr<Mlg>, blk: i32) {
 # ---------------------------------------------------------------------------
 # Declarations
 # ---------------------------------------------------------------------------
+
+# Copy `buf[s..e)` to the MLIR output.
+function mlg_buf(m: ptr<Mlg>, buf: ptr<u8>, s: i32, e: i32) {
+    let mut k: i32 = s
+    while k < e {
+        mlg_putc(m, buf[k] as i32)
+        k = k + 1
+    }
+}
+
+# ` attributes {flow.deploy = "Board", flow.partition = "core", flow.target = "cortex-m4"}`
+# on a function in a `deploy` partition (docs/design/deploy-partitions.md,
+# slice 4). A function outside every partition adds nothing.
+function mlg_put_deploy_attr(m: ptr<Mlg>, f: i32) {
+    let buf: ptr<u8> = malloc(512) as ptr<u8>
+    let n: i32 = flowc_deploy_member_where(m[0].arena, m[0].src, f, buf, 512)
+    if n > 0 {
+        let sp: array<i32, 2> = [0, 0]
+        let mut cnt: i32 = 0
+        let mut k: i32 = 0
+        while k < n {
+            if buf[k] == 32 and cnt < 2 {
+                sp[cnt] = k
+                cnt = cnt + 1
+            }
+            k = k + 1
+        }
+        if cnt == 2 {
+            mlg_s(m, " attributes {flow.deploy = \"")
+            mlg_buf(m, buf, 0, sp[0])
+            mlg_s(m, "\", flow.partition = \"")
+            mlg_buf(m, buf, sp[0] + 1, sp[1])
+            mlg_s(m, "\", flow.target = \"")
+            mlg_buf(m, buf, sp[1] + 1, n)
+            mlg_s(m, "\"}")
+        }
+    }
+    free(buf)
+}
+
 function mlg_emit_function(m: ptr<Mlg>, f: i32) {
     m[0].nloc = 0
     m[0].nlp = 0
@@ -14749,6 +14790,7 @@ function mlg_emit_function(m: ptr<Mlg>, f: i32) {
     }
     mlg_s(m, ") -> ")
     mlg_put_type(m, rt)
+    mlg_put_deploy_attr(m, f)
     mlg_s(m, " {")
     mlg_nl(m)
     mlg_hoist_begin(m)
@@ -19837,6 +19879,12 @@ function mlg_collect(m: ptr<Mlg>, root: i32) {
                                         if cep == null {
                                             mlg_refuse(m, d, "C embed without FLOWC_CEMBED_OUT")
                                         }
+                                    } elif k == AST_DEPLOY {
+                                        # The block holds no code; each member
+                                        # function carries `flow.deploy`,
+                                        # `flow.partition` and `flow.target`
+                                        # on its own `func.func` (slice 4).
+                                        let _dep: i32 = 0
                                     } else {
                                         mlg_refuse(m, d, mlg_decl_label(k))
                                     }
@@ -23292,7 +23340,7 @@ export function flowc_mlirgen_emit_modules(arena: AstArena, root: i32, src: ptr<
     if arena.nodes[root].kind != AST_PROGRAM {
         return 0 - 1
     }
-    if flowc_ast_reject_unsupported_but(arena, src, "flowc mlir", AST_RECORD_UPDATE) != 0 {
+    if flowc_ast_reject_unsupported_with_deploy(arena, src, "flowc mlir") != 0 {
         return 0 - 1
     }
     # The proof layer (theorems, assume, therefore, claim references) has

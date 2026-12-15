@@ -197,10 +197,17 @@ a missing table must not read as a pass. Two gaps stay open:
 | Backend | Partition becomes |
 |---|---|
 | C | One translation unit per partition, compiled with that partition's flags; the profile and precision knobs are already `FLOW_PROFILE` and the type rules |
-| MLIR | One `func` attribute per function carrying the partition and target names, so a later pass can split the module |
+| MLIR | One `func` attribute per function carrying the partition and target names, so a later pass can split the module. Shipped: `func.func @f(...) attributes {flow.deploy = "Board", flow.partition = "core", flow.target = "cortex-m4"}` |
 
 The two backends read the same table, so a partition lowers to the same facts
 on both. The C build keeps one binary per target, as it does today.
+
+The MLIR attribute needs no `flow` dialect: the MLIR parser keeps an
+attribute-dictionary entry it does not know, and the lowering pipeline drops
+it on the way to LLVM IR. Checked with `mlir-opt` and `flow mlir-lower` from
+LLVM 23. The type checker now checks the functions of a `deploy` program and
+no longer refuses the block; the C emitter still does, with
+`unsupported in Stage-A: deploy partition`.
 
 ## Slices, in order
 
@@ -213,7 +220,8 @@ on both. The C build keeps one binary per target, as it does today.
 | 3c | The facts inside a member function: an `f64` type needs an f64 unit, and a heap call needs a heap. Shipped | `tests/scripts/deploy_check.flow`: three member checks |
 | 3d | A thread call needs a second thread and an atomic call needs atomics. Shipped | `tests/scripts/deploy_check.flow`: three thread and atomic checks |
 | 3e | An f64 that arrives through inference rather than a declared type, which needs the checker's types | `tests/lang/` program per rule that fails on the old behaviour |
-| 4 | C and MLIR lowering | `tests/cgen` goldens and the MLIR corpus goldens |
+| 4a | MLIR lowering: a member's `func.func` carries `flow.deploy`, `flow.partition` and `flow.target`; the block produces no other output. Shipped | `tests/scripts/deploy_check.flow`: `mlir_attributes`; fixture `compiler/fixtures/mlir/deploy.flow` with its `.mlir` and `.out` goldens |
+| 4b | C lowering: one translation unit per partition, compiled with that partition's flags | `tests/cgen` goldens |
 
 Slice 1 is the only one that changes no language behaviour, and it unblocks
 the other three.

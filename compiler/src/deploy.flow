@@ -843,3 +843,50 @@ export function flowc_deploy_check(arena: AstArena, src: ptr<u8>, path: string) 
     free(dir)
     return errs
 }
+
+# Write "Name partition target" (one space between the three names) into
+# `out` when function `fn` carries an `@in(partition)` of a `deploy` block in
+# this program. Returns the byte count written, or 0 when `fn` is in no
+# partition. The MLIR emitter reads it for the `func.func` attributes of
+# slice 4 (docs/design/deploy-partitions.md).
+export function flowc_deploy_member_where(arena: AstArena, src: ptr<u8>, fn: i32, out: ptr<u8>, cap: i32) -> i32 {
+    let mut at: i32 = AST_NONE
+    let mut a: i32 = 0
+    while a < arena.len and at == AST_NONE {
+        if arena.nodes[a].kind == AST_ATTR and flowc_deploy_attr_is_in(arena, src, a) == 1 and arena.nodes[a].b == fn {
+            at = a
+        }
+        a = a + 1
+    }
+    if at == AST_NONE {
+        return 0
+    }
+    let pns: i32 = arena.nodes[at].start
+    let pne: i32 = arena.nodes[at].end
+    let mut d: i32 = 0
+    while d < arena.len {
+        if arena.nodes[d].kind == AST_DEPLOY {
+            let mut p: i32 = arena.nodes[d].a
+            while p != AST_NONE {
+                if dp_span_eq(src, arena.nodes[p].name_start, arena.nodes[p].name_end, pns, pne) == 1 {
+                    let ts: array<i32, 1> = [0]
+                    let te: array<i32, 1> = [0]
+                    if dp_target_span(arena, d, &ts[0], &te[0]) == 0 {
+                        return 0
+                    }
+                    let dn: i32 = arena.nodes[d].name_end - arena.nodes[d].name_start
+                    let pn: i32 = pne - pns
+                    let tn: i32 = te[0] - ts[0]
+                    let n: i32 = snprintf(out, cap, "%.*s %.*s %.*s", dn, src + arena.nodes[d].name_start, pn, src + pns, tn, src + ts[0])
+                    if n <= 0 or n >= cap {
+                        return 0
+                    }
+                    return n
+                }
+                p = arena.nodes[p].next
+            }
+        }
+        d = d + 1
+    }
+    return 0
+}
