@@ -194,7 +194,17 @@ function dp_known_targets_hint() {
 # `key = value` per line, so a line reader is enough and the compiler does not
 # pull a parser in for it.
 function dp_load_facts(dir: string, src: ptr<u8>, ns: i32, ne: i32, f: ptr<TargetFacts>) {
+    # `f` comes from malloc, so every field is set here. A field left
+    # unset reads as garbage on some allocators and as "none" on others.
     f[0].loaded = 0
+    f[0].ptr_bits = 0
+    f[0].heap = 0
+    f[0].threads = 0
+    f[0].atomics = 0
+    f[0].clock = 0
+    f[0].stack_bytes = 0
+    f[0].f64_ok = 0
+    f[0].profiles = 0
     if strlen(dir as string) == 0 {
         return
     }
@@ -629,6 +639,23 @@ function dp_profile_bit(code: i32) -> i32 {
     return 0
 }
 
+# 1 when the span starts with `prefix`.
+function dp_span_starts(src: ptr<u8>, ns: i32, ne: i32, prefix: string) -> i32 {
+    let pp: ptr<u8> = prefix as ptr<u8>
+    let pl: i32 = strlen(prefix) as i32
+    if ne - ns < pl {
+        return 0
+    }
+    let mut i: i32 = 0
+    while i < pl {
+        if src[ns + i] != pp[i] {
+            return 0
+        }
+        i = i + 1
+    }
+    return 1
+}
+
 # 1 when the span names a call into the heap.
 function dp_heap_call(src: ptr<u8>, ns: i32, ne: i32) -> i32 {
     if dp_span_is(src, ns, ne, "malloc") == 1 { return 1 }
@@ -713,6 +740,24 @@ function dp_check_member(arena: AstArena, src: ptr<u8>, path: string, fn: i32, f
             let ne: i32 = arena.nodes[x].name_end
             if dp_heap_call(src, ns, ne) == 1 {
                 dp_error(src, path, ns, "the target has no heap")
+                errs = errs + 1
+            }
+        }
+        if kind == AST_CALL {
+            let ns: i32 = arena.nodes[x].name_start
+            let ne: i32 = arena.nodes[x].name_end
+            # A thread needs a second thread to run on, and an atomic needs
+            # atomics. The names are the runtime's, which the stdlib wraps.
+            if dp_span_starts(src, ns, ne, "flow_thread_") == 1 and f[0].threads > 0 and f[0].threads < 2 {
+                dp_error(src, path, ns, "the target runs one thread")
+                errs = errs + 1
+            }
+            if dp_span_starts(src, ns, ne, "flow_atomic_") == 1 and f[0].atomics == 0 {
+                dp_error(src, path, ns, "the target has no atomics")
+                errs = errs + 1
+            }
+            if dp_span_starts(src, ns, ne, "__atomic_") == 1 and f[0].atomics == 0 {
+                dp_error(src, path, ns, "the target has no atomics")
                 errs = errs + 1
             }
         }

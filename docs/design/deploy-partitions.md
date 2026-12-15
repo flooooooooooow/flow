@@ -166,8 +166,10 @@ holds a block to four promises:
 Each function that joins a partition is then walked against the same facts:
 a declared `f64` type needs an f64 unit, and a call to `malloc`, `calloc`,
 `realloc` or `free` needs a heap. The walk covers the function's parameters,
-return type and body. An f64 that arrives by inference, and `std.concurrent`
-use, stay open.
+return type and body. A call whose name starts with `flow_thread_` needs a
+second thread, and one that starts with `flow_atomic_` or `__atomic_` needs
+atomics; those are the runtime names the stdlib wraps. An f64 that arrives by
+inference stays open.
 
 The same module reads the entry's facts and holds the keys to them:
 `precision f64` needs an f64 unit, `heap free` needs a free heap and `heap
@@ -209,7 +211,8 @@ on both. The C build keeps one binary per target, as it does today.
 | 3 | The structural checks: the target name against the table, the partition keys, the profile names, the manifest floor, the membership. Shipped | `tests/scripts/deploy_check.flow`: 8 checks, one per error |
 | 3b | The fact rules on the partition keys: `precision f64` where the target lists only f32, a heap the target does not have, more threads than the target runs, atomics the target lacks, a stack larger than the target's, a profile the target does not certify. Shipped | `tests/scripts/deploy_check.flow`: six fact checks |
 | 3c | The facts inside a member function: an `f64` type needs an f64 unit, and a heap call needs a heap. Shipped | `tests/scripts/deploy_check.flow`: three member checks |
-| 3d | `std.concurrent` use on a single-thread or atomics-free target, and an f64 that arrives through inference rather than a declared type | `tests/lang/` program per rule that fails on the old behaviour |
+| 3d | A thread call needs a second thread and an atomic call needs atomics. Shipped | `tests/scripts/deploy_check.flow`: three thread and atomic checks |
+| 3e | An f64 that arrives through inference rather than a declared type, which needs the checker's types | `tests/lang/` program per rule that fails on the old behaviour |
 | 4 | C and MLIR lowering | `tests/cgen` goldens and the MLIR corpus goldens |
 
 Slice 1 is the only one that changes no language behaviour, and it unblocks
