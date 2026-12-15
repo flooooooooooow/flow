@@ -1,0 +1,25 @@
+# MLIR parity fixture: a deploy partition names its member function.
+#
+# `gain` is in the `audio` partition of `Pedalboard`, so its `func.func`
+# carries `flow.deploy`, `flow.partition` and `flow.target`. `main` is in no
+# partition and carries no such attributes.
+
+deploy Pedalboard on "macos-arm64" {
+    partition audio {
+        profile flight
+        precision f32
+        heap none
+        threads 1
+        lifetime callback
+    }
+}
+
+@in(audio)
+function gain(x: i32) -> i32 {
+    return x + 1
+}
+
+function main() -> i32 {
+    println(gain(41))
+    return 0
+}

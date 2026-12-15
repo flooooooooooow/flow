@@ -502,6 +502,11 @@ export function flowc_ast_reject_unsupported_but(arena: AstArena, src: ptr<u8>, 
     if bad == AST_NONE {
         return 0
     }
+    return flowc_ast_reject_at(arena, src, who, bad)
+}
+
+# Report node `bad` as unsupported (or as a flow-stage error) and return 1.
+function flowc_ast_reject_at(arena: AstArena, src: ptr<u8>, who: string, bad: i32) -> i32 {
     let mut line: i32 = 1
     let mut i: i32 = 0
     let stop: i32 = arena.nodes[bad].start
@@ -520,6 +525,27 @@ export function flowc_ast_reject_unsupported_but(arena: AstArena, src: ptr<u8>, 
     }
     printf("%s: line %d: unsupported in Stage-A: %s\n", who, line, flowc_ast_unsupported_label(arena.nodes[bad].kind))
     return 1
+}
+
+# The same as flowc_ast_reject_unsupported_but(..., AST_RECORD_UPDATE), also
+# passing over the `deploy` nodes. The type checker and the MLIR emitter use
+# this: the checker checks the program's functions, and the MLIR emitter
+# records the partition as a `func.func` attribute (slice 4). The C and JS
+# emitters keep refusing `deploy` through flowc_ast_reject_unsupported_but.
+export function flowc_ast_reject_unsupported_with_deploy(arena: AstArena, src: ptr<u8>, who: string) -> i32 {
+    let mut i: i32 = 0
+    while i < arena.len {
+        let k: i32 = arena.nodes[i].kind
+        if k >= AST_THEOREM and k <= AST_PARSE_ONLY_LAST {
+            if k != AST_RECORD_UPDATE and k != AST_DEPLOY and k != AST_PARTITION and k != AST_PARTITION_KEY {
+                if flowc_ast_parse_only_lowered(arena, i) == 0 {
+                    return flowc_ast_reject_at(arena, src, who, i)
+                }
+            }
+        }
+        i = i + 1
+    }
+    return 0
 }
 
 # Backends that do not lower algebraic effects (fmt, jsgen) refuse a program
