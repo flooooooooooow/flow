@@ -1656,8 +1656,20 @@ const int32_t AST_MODULE = 95;
 const int32_t AST_RECORD_UPDATE = 96;
 #undef AST_GPU_FRAME
 const int32_t AST_GPU_FRAME = 97;
+#undef AST_DEPLOY
+const int32_t AST_DEPLOY = 98;
+#undef AST_PARTITION
+const int32_t AST_PARTITION = 99;
+#undef AST_PARTITION_KEY
+const int32_t AST_PARTITION_KEY = 100;
 #undef AST_PARSE_ONLY_LAST
-const int32_t AST_PARSE_ONLY_LAST = 97;
+const int32_t AST_PARSE_ONLY_LAST = 100;
+#undef PARTITION_VALUE_IDENT
+const int32_t PARTITION_VALUE_IDENT = 0;
+#undef PARTITION_VALUE_INT
+const int32_t PARTITION_VALUE_INT = 1;
+#undef PARTITION_VALUE_STRING
+const int32_t PARTITION_VALUE_STRING = 2;
 #undef PIPE_BLOCK_FORK
 const int32_t PIPE_BLOCK_FORK = 1;
 #undef PIPE_BLOCK_STAGE
@@ -1921,6 +1933,9 @@ const char* flowc_ast_unsupported_label(int32_t kind) {
 }
   if (kind == AST_GPU_FRAME) {
   return "gpu frame block";
+}
+  if (kind == AST_DEPLOY || kind == AST_PARTITION || kind == AST_PARTITION_KEY) {
+  return "deploy partition";
 }
   return "";
 }
@@ -3932,6 +3947,799 @@ int32_t flowc_wasm_gen_compile(const char* in_path, const char* out_path, const 
 }
   flow_mem_free(cmd);
   return 0;
+}
+
+
+typedef struct TargetFacts TargetFacts;
+typedef struct TargetFacts {
+  int32_t loaded;
+  int32_t ptr_bits;
+  int32_t heap;
+  int32_t threads;
+  int32_t atomics;
+  int32_t clock;
+  int32_t stack_bytes;
+  int32_t f64_ok;
+  int32_t profiles;
+} TargetFacts;
+
+#undef DP_KEY_PROFILE
+static const int32_t DP_KEY_PROFILE = 1;
+#undef DP_KEY_PRECISION
+static const int32_t DP_KEY_PRECISION = 2;
+#undef DP_KEY_HEAP
+static const int32_t DP_KEY_HEAP = 3;
+#undef DP_KEY_THREADS
+static const int32_t DP_KEY_THREADS = 4;
+#undef DP_KEY_LIFETIME
+static const int32_t DP_KEY_LIFETIME = 5;
+#undef DP_KEY_CLOCK
+static const int32_t DP_KEY_CLOCK = 6;
+#undef DP_KEY_ATOMICS
+static const int32_t DP_KEY_ATOMICS = 7;
+#undef DP_KEY_SIMD
+static const int32_t DP_KEY_SIMD = 8;
+#undef DP_KEY_STACK_BYTES
+static const int32_t DP_KEY_STACK_BYTES = 9;
+#undef DP_PROFILE_DEFAULT
+static const int32_t DP_PROFILE_DEFAULT = 1;
+#undef DP_PROFILE_SAFETY
+static const int32_t DP_PROFILE_SAFETY = 2;
+#undef DP_PROFILE_FLIGHT
+static const int32_t DP_PROFILE_FLIGHT = 3;
+int32_t dp_span_is(uint8_t* src, int32_t ns, int32_t ne, const char* lit);
+int32_t dp_span_eq(uint8_t* src, int32_t as_, int32_t ae, int32_t bs, int32_t be);
+int32_t dp_key_code(uint8_t* src, int32_t ns, int32_t ne);
+int32_t dp_profile_code(uint8_t* src, int32_t ns, int32_t ne);
+const char* dp_profile_name(int32_t code);
+int32_t dp_manifest_profile();
+int32_t dp_table_dir(uint8_t* buf, int32_t cap);
+void dp_line_col(uint8_t* src, int32_t at, int32_t* line, int32_t* col);
+void dp_error(uint8_t* src, const char* path, int32_t at, const char* msg);
+void dp_known_targets_hint();
+void dp_load_facts(const char* dir, uint8_t* src, int32_t ns, int32_t ne, TargetFacts* f);
+int32_t dp_fact_text(uint8_t* text, int32_t n, const char* key, uint8_t* out, int32_t cap);
+int32_t dp_fact_int(uint8_t* text, int32_t n, const char* key, uint8_t* vb);
+int32_t dp_fact_code(uint8_t* text, int32_t n, const char* key, const char* w0, int32_t c0, const char* w1, int32_t c1, const char* w2, int32_t c2, uint8_t* vb);
+int32_t dp_bytes_is(uint8_t* text, int32_t at, uint8_t* needle, int32_t len);
+int32_t dp_buf_is(uint8_t* buf, int32_t n, const char* lit);
+int32_t dp_buf_has(uint8_t* buf, int32_t n, const char* needle);
+int32_t dp_span_int(uint8_t* src, int32_t ns, int32_t ne);
+void dp_error_int(uint8_t* src, const char* path, int32_t at, const char* before, int32_t a, const char* middle, int32_t b, const char* after);
+int32_t dp_check_fact(uint8_t* src, const char* path, int32_t kns, int32_t kne, int32_t vs, int32_t ve, TargetFacts* f);
+void dp_error_value(uint8_t* src, const char* path, int32_t at, const char* before, int32_t vns, int32_t vne, const char* after);
+int32_t dp_target_ok(const char* dir, uint8_t* src, int32_t ns, int32_t ne);
+int32_t dp_member_count(AstArena arena, uint8_t* src, int32_t ns, int32_t ne);
+int32_t flowc_deploy_attr_is_in(AstArena arena, uint8_t* src, int32_t a);
+int32_t dp_partition_exists(AstArena arena, uint8_t* src, int32_t ns, int32_t ne);
+int32_t dp_target_span(AstArena arena, int32_t d, int32_t* restrict ns, int32_t* restrict ne);
+int32_t dp_check_block(AstArena arena, uint8_t* src, const char* path, const char* dir, int32_t d);
+int32_t dp_profile_bit(int32_t code);
+int32_t dp_heap_call(uint8_t* src, int32_t ns, int32_t ne);
+void dp_partition_facts(AstArena arena, uint8_t* src, const char* dir, int32_t ns, int32_t ne, TargetFacts* f);
+int32_t dp_check_member(AstArena arena, uint8_t* src, const char* path, int32_t fn, TargetFacts* f);
+int32_t dp_check_members(AstArena arena, uint8_t* src, const char* path, const char* dir);
+int32_t flowc_deploy_check(AstArena arena, uint8_t* src, const char* path);
+int32_t dp_span_is(uint8_t* src, int32_t ns, int32_t ne, const char* lit) {
+  uint8_t* lp = (uint8_t*)((uint8_t*)(lit));
+  int32_t n = (ne - ns);
+  int32_t i = 0;
+  for (; i < (n); i = i + 1) {
+  if (lp[i] == 0 || lp[i] != src[(ns + i)]) {
+  return 0;
+}
+}
+  if (lp[n] != 0) {
+  return 0;
+}
+  return 1;
+}
+
+int32_t dp_span_eq(uint8_t* src, int32_t as_, int32_t ae, int32_t bs, int32_t be) {
+  if ((ae - as_) != (be - bs)) {
+  return 0;
+}
+  int32_t i = 0;
+  while ((as_ + i) < ae) {
+  if (src[(as_ + i)] != src[(bs + i)]) {
+  return 0;
+}
+  i = (i + 1);
+}
+  return 1;
+}
+
+int32_t dp_key_code(uint8_t* src, int32_t ns, int32_t ne) {
+  if (dp_span_is(src, ns, ne, "profile") == 1) {
+  return DP_KEY_PROFILE;
+}
+  if (dp_span_is(src, ns, ne, "precision") == 1) {
+  return DP_KEY_PRECISION;
+}
+  if (dp_span_is(src, ns, ne, "heap") == 1) {
+  return DP_KEY_HEAP;
+}
+  if (dp_span_is(src, ns, ne, "threads") == 1) {
+  return DP_KEY_THREADS;
+}
+  if (dp_span_is(src, ns, ne, "lifetime") == 1) {
+  return DP_KEY_LIFETIME;
+}
+  if (dp_span_is(src, ns, ne, "clock") == 1) {
+  return DP_KEY_CLOCK;
+}
+  if (dp_span_is(src, ns, ne, "atomics") == 1) {
+  return DP_KEY_ATOMICS;
+}
+  if (dp_span_is(src, ns, ne, "simd") == 1) {
+  return DP_KEY_SIMD;
+}
+  if (dp_span_is(src, ns, ne, "stack_bytes") == 1) {
+  return DP_KEY_STACK_BYTES;
+}
+  return 0;
+}
+
+int32_t dp_profile_code(uint8_t* src, int32_t ns, int32_t ne) {
+  if (dp_span_is(src, ns, ne, "default") == 1) {
+  return DP_PROFILE_DEFAULT;
+}
+  if (dp_span_is(src, ns, ne, "safety") == 1) {
+  return DP_PROFILE_SAFETY;
+}
+  if (dp_span_is(src, ns, ne, "flight") == 1) {
+  return DP_PROFILE_FLIGHT;
+}
+  return 0;
+}
+
+const char* dp_profile_name(int32_t code) {
+  if (code == DP_PROFILE_SAFETY) {
+  return "safety";
+}
+  if (code == DP_PROFILE_FLIGHT) {
+  return "flight";
+}
+  return "default";
+}
+
+int32_t dp_manifest_profile() {
+  const char* v = getenv("FLOW_PROFILE");
+  if ((uint8_t*)(v) == NULL) {
+  return 0;
+}
+  uint8_t* p = (uint8_t*)((uint8_t*)(v));
+  int32_t n = (int32_t)(strlen(v));
+  return dp_profile_code(p, 0, n);
+}
+
+int32_t dp_table_dir(uint8_t* buf, int32_t cap) {
+  const char* own = getenv("FLOW_TARGETS_DIR");
+  if ((uint8_t*)(own) != NULL) {
+  if (strlen(own) > 0) {
+  int32_t _n = snprintf(buf, (int64_t)(cap), "%s", own);
+  return flowc_io_exists((const char*)(buf));
+}
+}
+  const char* root = getenv("FLOW_REPO_ROOT");
+  if ((uint8_t*)(root) == NULL) {
+  int32_t _z = snprintf(buf, (int64_t)(cap), "%s", "");
+  return 0;
+}
+  int32_t _m = snprintf(buf, (int64_t)(cap), "%s/compiler/targets", root);
+  return flowc_io_exists((const char*)(buf));
+}
+
+void dp_line_col(uint8_t* src, int32_t at, int32_t* line, int32_t* col) {
+  int32_t l = 1;
+  int32_t c = 1;
+  int32_t i = 0;
+  while (i < at && src[i] != 0) {
+  if (src[i] == 10) {
+  l = (l + 1);
+  c = 1;
+} else {
+  c = (c + 1);
+}
+  i = (i + 1);
+}
+  line[0] = l;
+  col[0] = c;
+}
+
+void dp_error(uint8_t* src, const char* path, int32_t at, const char* msg) {
+  int32_t line[1] = { 0 };
+  flow_mem_note_stack(sizeof(line));
+  int32_t col[1] = { 0 };
+  flow_mem_note_stack(sizeof(col));
+  dp_line_col(src, at, (&line[0]), (&col[0]));
+  printf("%s:%d:%d: error: %s\n", path, line[0], col[0], msg);
+}
+
+void dp_known_targets_hint() {
+  printf("  known targets: run ./flow tool targets\n");
+}
+
+void dp_load_facts(const char* dir, uint8_t* src, int32_t ns, int32_t ne, TargetFacts* f) {
+  (f[0]).loaded = 0;
+  if (strlen((const char*)(dir)) == 0) {
+  return;
+}
+  uint8_t* path = (uint8_t*)((uint8_t*)(flow_mem_malloc_at(1024, "compiler/src/deploy.flow")));
+  int32_t _p = snprintf(path, 1024, "%s/%.*s.toml", dir, (ne - ns), (src + ns));
+  int64_t size = flowc_io_file_size((const char*)(path));
+  if (size <= 0) {
+  flow_mem_free(path);
+  return;
+}
+  int32_t cap = ((int32_t)(size) + 1);
+  uint8_t* text = (uint8_t*)((uint8_t*)(flow_mem_malloc_at((int64_t)(cap), "compiler/src/deploy.flow")));
+  int32_t n = flowc_read_file((const char*)(path), text, cap);
+  if (n <= 0) {
+  flow_mem_free(text);
+  flow_mem_free(path);
+  return;
+}
+  text[n] = 0;
+  uint8_t* vb = (uint8_t*)((uint8_t*)(flow_mem_malloc_at(256, "compiler/src/deploy.flow")));
+  { __typeof__((f[0]).ptr_bits) __flowc_st767 = dp_fact_int(text, n, "pointer_bits", vb); (f[0]).ptr_bits = __flowc_st767; }
+  { __typeof__((f[0]).threads) __flowc_st777 = dp_fact_int(text, n, "threads", vb); (f[0]).threads = __flowc_st777; }
+  { __typeof__((f[0]).stack_bytes) __flowc_st787 = dp_fact_int(text, n, "stack_bytes", vb); (f[0]).stack_bytes = __flowc_st787; }
+  { __typeof__((f[0]).heap) __flowc_st803 = dp_fact_code(text, n, "heap", "none", 0, "arena", 1, "free", 2, vb); (f[0]).heap = __flowc_st803; }
+  { __typeof__((f[0]).clock) __flowc_st819 = dp_fact_code(text, n, "clock", "none", 0, "monotonic", 1, "wall", 2, vb); (f[0]).clock = __flowc_st819; }
+  int32_t m = dp_fact_text(text, n, "atomics", vb, 256);
+  if (m > 0) {
+  if (dp_buf_is(vb, m, "64") == 1) {
+  (f[0]).atomics = 64;
+} else {
+  if (dp_buf_is(vb, m, "32") == 1) {
+  (f[0]).atomics = 32;
+}
+}
+}
+  m = dp_fact_text(text, n, "floats", vb, 256);
+  if (m > 0 && dp_buf_has(vb, m, "f64") == 1) {
+  (f[0]).f64_ok = 1;
+}
+  m = dp_fact_text(text, n, "profiles", vb, 256);
+  if (m > 0) {
+  if (dp_buf_has(vb, m, "default") == 1) {
+  (f[0]).profiles = ((f[0]).profiles | 1);
+}
+  if (dp_buf_has(vb, m, "safety") == 1) {
+  (f[0]).profiles = ((f[0]).profiles | 2);
+}
+  if (dp_buf_has(vb, m, "flight") == 1) {
+  (f[0]).profiles = ((f[0]).profiles | 4);
+}
+}
+  flow_mem_free(vb);
+  flow_mem_free(text);
+  flow_mem_free(path);
+  (f[0]).loaded = 1;
+}
+
+int32_t dp_fact_text(uint8_t* text, int32_t n, const char* key, uint8_t* out, int32_t cap) {
+  uint8_t* kp = (uint8_t*)((uint8_t*)(key));
+  int32_t kl = (int32_t)(strlen(key));
+  int32_t i = 0;
+  while (i < n) {
+  int32_t a = i;
+  while (a < n && (text[a] == 32 || text[a] == 9)) {
+  a = (a + 1);
+}
+  if ((a + kl) < n && dp_bytes_is(text, a, kp, kl) == 1) {
+  int32_t j = (a + kl);
+  while (j < n && (text[j] == 32 || text[j] == 9)) {
+  j = (j + 1);
+}
+  if (j < n && text[j] == 61) {
+  j = (j + 1);
+  while (j < n && (text[j] == 32 || text[j] == 9)) {
+  j = (j + 1);
+}
+  int32_t e = j;
+  while (e < n && text[e] != 10) {
+  e = (e + 1);
+}
+  while (e > j && (text[(e - 1)] == 32 || text[(e - 1)] == 9 || text[(e - 1)] == 13)) {
+  e = (e - 1);
+}
+  if ((e - j) >= 2 && text[j] == 34 && text[(e - 1)] == 34) {
+  j = (j + 1);
+  e = (e - 1);
+}
+  int32_t m = (e - j);
+  if (m > (cap - 1)) {
+  m = (cap - 1);
+}
+  int32_t t = 0;
+#if defined(__clang__)
+#pragma clang loop vectorize(enable) interleave(enable)
+#endif
+  for (; t < (m); t = t + 1) {
+  out[t] = text[(j + t)];
+}
+  out[m] = 0;
+  return m;
+}
+}
+  while (i < n && text[i] != 10) {
+  i = (i + 1);
+}
+  i = (i + 1);
+}
+  return (0 - 1);
+}
+
+int32_t dp_fact_int(uint8_t* text, int32_t n, const char* key, uint8_t* vb) {
+  int32_t m = dp_fact_text(text, n, key, vb, 256);
+  if (m <= 0) {
+  return 0;
+}
+  return atoi((const char*)(vb));
+}
+
+int32_t dp_fact_code(uint8_t* text, int32_t n, const char* key, const char* w0, int32_t c0, const char* w1, int32_t c1, const char* w2, int32_t c2, uint8_t* vb) {
+  int32_t m = dp_fact_text(text, n, key, vb, 256);
+  if (m <= 0) {
+  return 0;
+}
+  if (dp_buf_is(vb, m, w0) == 1) {
+  return c0;
+}
+  if (dp_buf_is(vb, m, w1) == 1) {
+  return c1;
+}
+  if (dp_buf_is(vb, m, w2) == 1) {
+  return c2;
+}
+  return 0;
+}
+
+int32_t dp_bytes_is(uint8_t* text, int32_t at, uint8_t* needle, int32_t len) {
+  int32_t i = 0;
+  for (; i < (len); i = i + 1) {
+  if (text[(at + i)] != needle[i]) {
+  return 0;
+}
+}
+  return 1;
+}
+
+int32_t dp_buf_is(uint8_t* buf, int32_t n, const char* lit) {
+  uint8_t* lp = (uint8_t*)((uint8_t*)(lit));
+  int32_t i = 0;
+  for (; i < (n); i = i + 1) {
+  if (lp[i] == 0 || lp[i] != buf[i]) {
+  return 0;
+}
+}
+  if (lp[n] != 0) {
+  return 0;
+}
+  return 1;
+}
+
+int32_t dp_buf_has(uint8_t* buf, int32_t n, const char* needle) {
+  uint8_t* np = (uint8_t*)((uint8_t*)(needle));
+  int32_t nl = (int32_t)(strlen(needle));
+  if (nl == 0 || nl > n) {
+  return 0;
+}
+  int32_t i = 0;
+  while ((i + nl) <= n) {
+  if (dp_bytes_is(buf, i, np, nl) == 1) {
+  return 1;
+}
+  i = (i + 1);
+}
+  return 0;
+}
+
+int32_t dp_span_int(uint8_t* src, int32_t ns, int32_t ne) {
+  uint8_t* buf = (uint8_t*)((uint8_t*)(flow_mem_malloc_at(64, "compiler/src/deploy.flow")));
+  int32_t _n = snprintf(buf, 64, "%.*s", (ne - ns), (src + ns));
+  int32_t v = atoi((const char*)(buf));
+  flow_mem_free(buf);
+  return v;
+}
+
+void dp_error_int(uint8_t* src, const char* path, int32_t at, const char* before, int32_t a, const char* middle, int32_t b, const char* after) {
+  uint8_t* buf = (uint8_t*)((uint8_t*)(flow_mem_malloc_at(512, "compiler/src/deploy.flow")));
+  int32_t _n = snprintf(buf, 512, "%s%d%s%d%s", before, a, middle, b, after);
+  dp_error(src, path, at, (const char*)(buf));
+  flow_mem_free(buf);
+}
+
+int32_t dp_check_fact(uint8_t* src, const char* path, int32_t kns, int32_t kne, int32_t vs, int32_t ve, TargetFacts* f) {
+  int32_t code = dp_key_code(src, kns, kne);
+  if (code == DP_KEY_PRECISION) {
+  if (dp_span_is(src, vs, ve, "f64") == 1 && (f[0]).f64_ok == 0) {
+  dp_error_value(src, path, vs, "precision ", vs, ve, " is not available on this target");
+  return 1;
+}
+}
+  if (code == DP_KEY_HEAP) {
+  if (dp_span_is(src, vs, ve, "free") == 1 && (f[0]).heap != 2) {
+  dp_error_value(src, path, vs, "heap ", vs, ve, " but the target heap is not free");
+  return 1;
+}
+  if (dp_span_is(src, vs, ve, "arena") == 1 && (f[0]).heap == 0) {
+  dp_error_value(src, path, vs, "heap ", vs, ve, " but the target has no heap");
+  return 1;
+}
+}
+  if (code == DP_KEY_THREADS) {
+  int32_t want = dp_span_int(src, vs, ve);
+  if ((f[0]).threads > 0 && want > (f[0]).threads) {
+  dp_error_int(src, path, vs, "threads ", want, " but the target runs ", (f[0]).threads, "");
+  return 1;
+}
+}
+  if (code == DP_KEY_ATOMICS) {
+  int32_t want = dp_span_int(src, vs, ve);
+  if ((f[0]).atomics == 0) {
+  dp_error_value(src, path, vs, "atomics ", vs, ve, " but the target has no atomics");
+  return 1;
+}
+  if (want > (f[0]).atomics) {
+  dp_error_int(src, path, vs, "atomics ", want, " but the target has ", (f[0]).atomics, "");
+  return 1;
+}
+}
+  if (code == DP_KEY_CLOCK) {
+  if (dp_span_is(src, vs, ve, "wall") == 1 && (f[0]).clock != 2) {
+  dp_error_value(src, path, vs, "clock ", vs, ve, " but the target has no wall clock");
+  return 1;
+}
+  if (dp_span_is(src, vs, ve, "monotonic") == 1 && (f[0]).clock == 0) {
+  dp_error_value(src, path, vs, "clock ", vs, ve, " but the target has no clock");
+  return 1;
+}
+}
+  if (code == DP_KEY_STACK_BYTES) {
+  int32_t want = dp_span_int(src, vs, ve);
+  if ((f[0]).stack_bytes > 0 && want > (f[0]).stack_bytes) {
+  dp_error_int(src, path, vs, "stack_bytes ", want, " but the target has ", (f[0]).stack_bytes, " bytes");
+  return 1;
+}
+}
+  return 0;
+}
+
+void dp_error_value(uint8_t* src, const char* path, int32_t at, const char* before, int32_t vns, int32_t vne, const char* after) {
+  uint8_t* buf = (uint8_t*)((uint8_t*)(flow_mem_malloc_at(512, "compiler/src/deploy.flow")));
+  int32_t _n = snprintf(buf, 512, "%s%.*s%s", before, (vne - vns), (src + vns), after);
+  dp_error(src, path, at, (const char*)(buf));
+  flow_mem_free(buf);
+}
+
+int32_t dp_target_ok(const char* dir, uint8_t* src, int32_t ns, int32_t ne) {
+  uint8_t* buf = (uint8_t*)((uint8_t*)(flow_mem_malloc_at(1024, "compiler/src/deploy.flow")));
+  int32_t n = snprintf(buf, 1024, "%s/%.*s.toml", dir, (ne - ns), (src + ns));
+  if (n <= 0) {
+  flow_mem_free(buf);
+  return 0;
+}
+  int32_t hit = flowc_io_exists((const char*)(buf));
+  flow_mem_free(buf);
+  return hit;
+}
+
+int32_t dp_member_count(AstArena arena, uint8_t* src, int32_t ns, int32_t ne) {
+  int32_t n = 0;
+  int32_t i = 0;
+  for (; i < ((arena).len); i = i + 1) {
+  if (((arena).nodes[i]).kind == AST_ATTR && flowc_deploy_attr_is_in(arena, src, i) == 1) {
+  if (dp_span_eq(src, ((arena).nodes[i]).start, ((arena).nodes[i]).end, ns, ne) == 1) {
+  n = (n + 1);
+}
+}
+}
+  return n;
+}
+
+int32_t flowc_deploy_attr_is_in(AstArena arena, uint8_t* src, int32_t a) {
+  if ((((arena).nodes[a]).ival & AST_ATTR_HAS_ARGS) == 0) {
+  return 0;
+}
+  int32_t b = ((arena).nodes[a]).b;
+  if (b == AST_NONE) {
+  return 0;
+}
+  if (((arena).nodes[b]).kind != AST_FN) {
+  return 0;
+}
+  if (dp_span_is(src, ((arena).nodes[a]).name_start, ((arena).nodes[a]).name_end, "in") == 0) {
+  return 0;
+}
+  int32_t n = (((arena).nodes[a]).end - ((arena).nodes[a]).start);
+  if (n <= 0) {
+  return 0;
+}
+  int32_t i = 0;
+  while ((((arena).nodes[a]).start + i) < ((arena).nodes[a]).end) {
+  int32_t c = src[(((arena).nodes[a]).start + i)];
+  if (c == 32 || c == 9 || c == 10) {
+  return 0;
+}
+  i = (i + 1);
+}
+  return 1;
+}
+
+int32_t dp_partition_exists(AstArena arena, uint8_t* src, int32_t ns, int32_t ne) {
+  int32_t i = 0;
+  for (; i < ((arena).len); i = i + 1) {
+  if (((arena).nodes[i]).kind == AST_DEPLOY) {
+  int32_t p = ((arena).nodes[i]).a;
+  while (p != AST_NONE) {
+  if (dp_span_eq(src, ((arena).nodes[p]).name_start, ((arena).nodes[p]).name_end, ns, ne) == 1) {
+  return 1;
+}
+  p = ((arena).nodes[p]).next;
+}
+}
+}
+  return 0;
+}
+
+int32_t dp_target_span(AstArena arena, int32_t d, int32_t* restrict ns, int32_t* restrict ne) {
+  int32_t t = ((arena).nodes[d]).b;
+  if (t == AST_NONE) {
+  return 0;
+}
+  ns[0] = (((arena).nodes[t]).start + 1);
+  ne[0] = (((arena).nodes[t]).end - 1);
+  if (ne[0] <= ns[0]) {
+  return 0;
+}
+  return 1;
+}
+
+int32_t dp_check_block(AstArena arena, uint8_t* src, const char* path, const char* dir, int32_t d) {
+  int32_t errs = 0;
+  int32_t floor = dp_manifest_profile();
+  int32_t ts[1] = { 0 };
+  flow_mem_note_stack(sizeof(ts));
+  int32_t te[1] = { 0 };
+  flow_mem_note_stack(sizeof(te));
+  TargetFacts* facts = (TargetFacts*)((TargetFacts*)(flow_mem_malloc_at(64, "compiler/src/deploy.flow")));
+  (facts[0]).loaded = 0;
+  if (dp_target_span(arena, d, (&ts[0]), (&te[0])) == 1) {
+  if (strlen((const char*)(dir)) > 0 && dp_target_ok(dir, src, ts[0], te[0]) == 0) {
+  dp_error(src, path, ((arena).nodes[d]).name_start, "unknown deploy target");
+  dp_known_targets_hint();
+  errs = (errs + 1);
+} else {
+  if (strlen((const char*)(dir)) > 0) {
+  dp_load_facts(dir, src, ts[0], te[0], facts);
+}
+}
+}
+  int32_t p = ((arena).nodes[d]).a;
+  while (p != AST_NONE) {
+  int32_t pns = ((arena).nodes[p]).name_start;
+  int32_t pne = ((arena).nodes[p]).name_end;
+  int32_t has_profile = 0;
+  int32_t profile = 0;
+  int32_t k = ((arena).nodes[p]).a;
+  while (k != AST_NONE) {
+  int32_t code = dp_key_code(src, ((arena).nodes[k]).name_start, ((arena).nodes[k]).name_end);
+  if (code == 0) {
+  dp_error(src, path, ((arena).nodes[k]).name_start, "unknown partition key");
+  errs = (errs + 1);
+} else {
+  if (code == DP_KEY_PROFILE) {
+  int32_t vcode = dp_profile_code(src, ((arena).nodes[k]).start, ((arena).nodes[k]).end);
+  if (vcode == 0) {
+  dp_error(src, path, ((arena).nodes[k]).start, "unknown profile in partition: expected default, safety or flight");
+  errs = (errs + 1);
+} else {
+  has_profile = 1;
+  profile = vcode;
+  if ((facts[0]).loaded == 1 && dp_profile_bit(vcode) != 0) {
+  if (((facts[0]).profiles & dp_profile_bit(vcode)) == 0) {
+  dp_error_value(src, path, ((arena).nodes[k]).start, "the target does not certify profile ", ((arena).nodes[k]).start, ((arena).nodes[k]).end, "");
+  errs = (errs + 1);
+}
+}
+}
+}
+}
+  if ((facts[0]).loaded == 1) {
+  errs = (errs + dp_check_fact(src, path, ((arena).nodes[k]).name_start, ((arena).nodes[k]).name_end, ((arena).nodes[k]).start, ((arena).nodes[k]).end, facts));
+}
+  k = ((arena).nodes[k]).next;
+}
+  if (has_profile == 1 && floor > 0 && profile < floor) {
+  dp_error(src, path, pns, "a partition profile may not be weaker than the manifest profile");
+  errs = (errs + 1);
+}
+  if (dp_member_count(arena, src, pns, pne) == 0) {
+  dp_error(src, path, pns, "partition has no function; add @in(name) to one");
+  errs = (errs + 1);
+}
+  p = ((arena).nodes[p]).next;
+}
+  flow_mem_free((uint8_t*)(facts));
+  return errs;
+}
+
+int32_t dp_profile_bit(int32_t code) {
+  if (code == DP_PROFILE_DEFAULT) {
+  return 1;
+}
+  if (code == DP_PROFILE_SAFETY) {
+  return 2;
+}
+  if (code == DP_PROFILE_FLIGHT) {
+  return 4;
+}
+  return 0;
+}
+
+int32_t dp_heap_call(uint8_t* src, int32_t ns, int32_t ne) {
+  if (dp_span_is(src, ns, ne, "malloc") == 1) {
+  return 1;
+}
+  if (dp_span_is(src, ns, ne, "calloc") == 1) {
+  return 1;
+}
+  if (dp_span_is(src, ns, ne, "realloc") == 1) {
+  return 1;
+}
+  if (dp_span_is(src, ns, ne, "free") == 1) {
+  return 1;
+}
+  return 0;
+}
+
+void dp_partition_facts(AstArena arena, uint8_t* src, const char* dir, int32_t ns, int32_t ne, TargetFacts* f) {
+  (f[0]).loaded = 0;
+  if (strlen((const char*)(dir)) == 0) {
+  return;
+}
+  int32_t i = 0;
+  for (; i < ((arena).len); i = i + 1) {
+  if (((arena).nodes[i]).kind == AST_DEPLOY) {
+  int32_t p = ((arena).nodes[i]).a;
+  while (p != AST_NONE) {
+  if (dp_span_eq(src, ((arena).nodes[p]).name_start, ((arena).nodes[p]).name_end, ns, ne) == 1) {
+  int32_t ts[1] = { 0 };
+  flow_mem_note_stack(sizeof(ts));
+  int32_t te[1] = { 0 };
+  flow_mem_note_stack(sizeof(te));
+  if (dp_target_span(arena, i, (&ts[0]), (&te[0])) == 1) {
+  if (dp_target_ok(dir, src, ts[0], te[0]) == 1) {
+  dp_load_facts(dir, src, ts[0], te[0], f);
+}
+}
+  return;
+}
+  p = ((arena).nodes[p]).next;
+}
+}
+}
+}
+
+int32_t dp_check_member(AstArena arena, uint8_t* src, const char* path, int32_t fn, TargetFacts* f) {
+  if ((f[0]).loaded == 0 || fn == AST_NONE) {
+  return 0;
+}
+  uint8_t* seen = (uint8_t*)((uint8_t*)(flow_mem_malloc_at((int64_t)((arena).len), "compiler/src/deploy.flow")));
+  int32_t cap = (((arena).len * 4) + 8);
+  int32_t* stack = (int32_t*)((int32_t*)(flow_mem_malloc_at(((int64_t)(cap) * 4), "compiler/src/deploy.flow")));
+  int32_t i = 0;
+#if defined(__clang__)
+#pragma clang loop vectorize(enable) interleave(enable)
+#endif
+  for (; i < ((arena).len); i = i + 1) {
+  seen[i] = 0;
+}
+  int32_t sp = 0;
+  stack[sp] = ((arena).nodes[fn]).a;
+  stack[(sp + 1)] = ((arena).nodes[fn]).b;
+  stack[(sp + 2)] = ((arena).nodes[fn]).c;
+  sp = (sp + 3);
+  int32_t errs = 0;
+  while (sp > 0) {
+  sp = (sp - 1);
+  int32_t x = stack[sp];
+  if (x == AST_NONE || x < 0 || x >= (arena).len) {
+  continue;
+}
+  if (seen[x] == 1) {
+  continue;
+}
+  seen[x] = 1;
+  int32_t kind = ((arena).nodes[x]).kind;
+  if (kind == AST_TYPE) {
+  if ((f[0]).f64_ok == 0 && dp_span_is(src, ((arena).nodes[x]).name_start, ((arena).nodes[x]).name_end, "f64") == 1) {
+  dp_error(src, path, ((arena).nodes[x]).name_start, "f64 is not available on this target");
+  errs = (errs + 1);
+}
+}
+  if (kind == AST_CALL && (f[0]).heap == 0) {
+  int32_t ns = ((arena).nodes[x]).name_start;
+  int32_t ne = ((arena).nodes[x]).name_end;
+  if (dp_heap_call(src, ns, ne) == 1) {
+  dp_error(src, path, ns, "the target has no heap");
+  errs = (errs + 1);
+}
+}
+  if ((sp + 4) < cap) {
+  stack[sp] = ((arena).nodes[x]).a;
+  stack[(sp + 1)] = ((arena).nodes[x]).b;
+  stack[(sp + 2)] = ((arena).nodes[x]).c;
+  stack[(sp + 3)] = ((arena).nodes[x]).next;
+  sp = (sp + 4);
+}
+}
+  flow_mem_free((uint8_t*)(stack));
+  flow_mem_free(seen);
+  return errs;
+}
+
+int32_t dp_check_members(AstArena arena, uint8_t* src, const char* path, const char* dir) {
+  int32_t errs = 0;
+  int32_t i = 0;
+  for (; i < ((arena).len); i = i + 1) {
+  if (((arena).nodes[i]).kind == AST_ATTR && flowc_deploy_attr_is_in(arena, src, i) == 1) {
+  int32_t ns = ((arena).nodes[i]).start;
+  int32_t ne = ((arena).nodes[i]).end;
+  if (dp_partition_exists(arena, src, ns, ne) == 0) {
+  dp_error(src, path, ns, "unknown partition in @in(name)");
+  errs = (errs + 1);
+} else {
+  TargetFacts* f = (TargetFacts*)((TargetFacts*)(flow_mem_malloc_at(64, "compiler/src/deploy.flow")));
+  dp_partition_facts(arena, src, dir, ns, ne, f);
+  errs = (errs + dp_check_member(arena, src, path, ((arena).nodes[i]).b, f));
+  flow_mem_free((uint8_t*)(f));
+}
+  int32_t fn = ((arena).nodes[i]).b;
+  int32_t j = (i + 1);
+  while (j < (arena).len) {
+  if (((arena).nodes[j]).kind == AST_ATTR && flowc_deploy_attr_is_in(arena, src, j) == 1 && ((arena).nodes[j]).b == fn) {
+  dp_error(src, path, ((arena).nodes[j]).name_start, "a function belongs to one partition");
+  errs = (errs + 1);
+  j = (arena).len;
+}
+  j = (j + 1);
+}
+}
+}
+  return errs;
+}
+
+int32_t flowc_deploy_check(AstArena arena, uint8_t* src, const char* path) {
+  int32_t blocks = 0;
+  int32_t i = 0;
+  for (; i < ((arena).len); i = i + 1) {
+  if (((arena).nodes[i]).kind == AST_DEPLOY) {
+  blocks = (blocks + 1);
+}
+}
+  if (blocks == 0) {
+  return 0;
+}
+  int32_t dircap = 1024;
+  uint8_t* dir = (uint8_t*)((uint8_t*)(flow_mem_malloc_at((int64_t)(dircap), "compiler/src/deploy.flow")));
+  int32_t has_table = dp_table_dir(dir, dircap);
+  int32_t errs = 0;
+  i = 0;
+  for (; i < ((arena).len); i = i + 1) {
+  if (((arena).nodes[i]).kind == AST_DEPLOY) {
+  errs = (errs + dp_check_block(arena, src, path, (const char*)(dir), i));
+}
+}
+  if (has_table == 0) {
+  int32_t _e = printf("flowc: deploy target names were not checked; no target table at FLOW_TARGETS_DIR or FLOW_REPO_ROOT/compiler/targets\n");
+}
+  errs = (errs + dp_check_members(arena, src, path, (const char*)(dir)));
+  flow_mem_free(dir);
+  return errs;
 }
 
 
@@ -7739,7 +8547,7 @@ const char* flowc_claim_law_phrase(const char* law) {
 }
 
 
-#define str_append __flowc_m13_str_append
+#define str_append __flowc_m14_str_append
 typedef struct FlowcClaimPath FlowcClaimPath;
 typedef struct FlowcClaimPath {
   const char* domain;
@@ -8029,7 +8837,7 @@ int32_t flowc_is_duplicate_claim(const char* path_a, const char* expr_a, const c
 
 
 #undef str_append
-#define is_space __flowc_m14_is_space
+#define is_space __flowc_m15_is_space
 const char* mp_strip_ws(const char* s);
 const char* flowc_carrier_mathematical(const char* raw);
 const char* flowc_structure_mathematical(const char* raw);
@@ -9506,7 +10314,7 @@ const char* flowc_invoke_premise_mathematical(FlowcClaimAddress addr, const char
 
 
 #undef is_space
-#define str_append __flowc_m15_str_append
+#define str_append __flowc_m16_str_append
 typedef struct FlowcGeomCurve FlowcGeomCurve;
 typedef struct FlowcGeomFill FlowcGeomFill;
 typedef struct FlowcGeomLabel FlowcGeomLabel;
@@ -23306,6 +24114,7 @@ SemStrVec* sem_known_attributes() {
   sem_sv_push(v, "guard");
   sem_sv_push(v, "hardware");
   sem_sv_push(v, "hot");
+  sem_sv_push(v, "in");
   sem_sv_push(v, "inline");
   sem_sv_push(v, "interp");
   sem_sv_push(v, "jit");
@@ -23326,7 +24135,7 @@ SemStrVec* sem_known_attributes() {
 }
 
 bool sem_takes_args(const char* n) {
-  return sem_s_eq(n, "only") || sem_s_eq(n, "guard") || sem_s_eq(n, "target") || sem_s_eq(n, "lifetime") || sem_s_eq(n, "python") || sem_s_eq(n, "workgroup_size");
+  return sem_s_eq(n, "only") || sem_s_eq(n, "guard") || sem_s_eq(n, "target") || sem_s_eq(n, "lifetime") || sem_s_eq(n, "python") || sem_s_eq(n, "workgroup_size") || sem_s_eq(n, "in");
 }
 
 bool sem_target_item_ok(const char* item) {
@@ -36901,6 +37710,9 @@ int32_t flowc_parse_theorem(Parser* p, int32_t is_export);
 int32_t flowc_parse_assume(Parser* p);
 int32_t flowc_parse_therefore(Parser* p);
 int32_t flowc_parse_module(Parser* p);
+int32_t flowc_parser_at_deploy(Parser p);
+int32_t flowc_parse_partition(Parser* p);
+int32_t flowc_parse_deploy(Parser* p);
 Token flowc_parser_peek(Parser p, int32_t n);
 int32_t flowc_parser_tok_is_ident(Parser p, Token t, const char* lit);
 int32_t flowc_parser_at_flow_decl(Parser p);
@@ -37050,7 +37862,7 @@ void flowc_parser_free(Parser p) {
 }
 
 void flowc_parser_advance(Parser* p) {
-  { __typeof__((p[0]).cur) __flowc_st892 = flowc_lexer_next((&(p[0]).lex)); (p[0]).cur = __flowc_st892; }
+  { __typeof__((p[0]).cur) __flowc_st898 = flowc_lexer_next((&(p[0]).lex)); (p[0]).cur = __flowc_st898; }
 }
 
 int32_t flowc_parser_check(Parser p, int32_t kind) {
@@ -37506,7 +38318,7 @@ int32_t flowc_parse_atom(Parser* p) {
 }
   (((p[0]).arena).nodes[id]).name_start = (tok).start;
   (((p[0]).arena).nodes[id]).name_end = (tok).end;
-  { __typeof__((((p[0]).arena).nodes[id]).ival) __flowc_st3001 = flowc_parse_int_span(((p[0]).lex).input, (tok).start, (tok).end); (((p[0]).arena).nodes[id]).ival = __flowc_st3001; }
+  { __typeof__((((p[0]).arena).nodes[id]).ival) __flowc_st3007 = flowc_parse_int_span(((p[0]).lex).input, (tok).start, (tok).end); (((p[0]).arena).nodes[id]).ival = __flowc_st3007; }
   flowc_parser_advance(p);
   return flowc_parse_quantity(p, id, (tok).end);
 }
@@ -38877,7 +39689,7 @@ int32_t flowc_parse_apply_pipe(Parser* p, int32_t left, int32_t right) {
   prev = arg;
   arg = (((p[0]).arena).nodes[arg]).next;
 }
-  { __typeof__((((p[0]).arena).nodes[right]).a) __flowc_st9279 = flowc_ast_chain_push((&(p[0]).arena), left, (((p[0]).arena).nodes[right]).a); (((p[0]).arena).nodes[right]).a = __flowc_st9279; }
+  { __typeof__((((p[0]).arena).nodes[right]).a) __flowc_st9285 = flowc_ast_chain_push((&(p[0]).arena), left, (((p[0]).arena).nodes[right]).a); (((p[0]).arena).nodes[right]).a = __flowc_st9285; }
   return right;
 }
   int32_t name_src = right;
@@ -38889,7 +39701,7 @@ int32_t flowc_parse_apply_pipe(Parser* p, int32_t left, int32_t right) {
   flowc_parser_fail(p);
   return AST_NONE;
 }
-  { __typeof__((((p[0]).arena).nodes[id]).a) __flowc_st9346 = flowc_ast_chain_push((&(p[0]).arena), AST_NONE, left); (((p[0]).arena).nodes[id]).a = __flowc_st9346; }
+  { __typeof__((((p[0]).arena).nodes[id]).a) __flowc_st9352 = flowc_ast_chain_push((&(p[0]).arena), AST_NONE, left); (((p[0]).arena).nodes[id]).a = __flowc_st9352; }
   (((p[0]).arena).nodes[id]).name_start = (((p[0]).arena).nodes[name_src]).name_start;
   (((p[0]).arena).nodes[id]).name_end = (((p[0]).arena).nodes[name_src]).name_end;
   (((p[0]).arena).nodes[id]).ival = (((p[0]).arena).nodes[name_src]).ival;
@@ -38919,7 +39731,7 @@ int32_t flowc_parse_if_chain(Parser* p, int32_t start) {
   flowc_parser_fail(p);
   return AST_NONE;
 }
-  { __typeof__((((p[0]).arena).nodes[eb2]).a) __flowc_st9523 = flowc_ast_chain_push((&(p[0]).arena), AST_NONE, nested); (((p[0]).arena).nodes[eb2]).a = __flowc_st9523; }
+  { __typeof__((((p[0]).arena).nodes[eb2]).a) __flowc_st9529 = flowc_ast_chain_push((&(p[0]).arena), AST_NONE, nested); (((p[0]).arena).nodes[eb2]).a = __flowc_st9529; }
   elif_else = eb2;
 } else {
   if (flowc_parser_check_kw(p[0], KW_ELSE) == 1) {
@@ -39092,7 +39904,7 @@ int32_t flowc_parse_stmt_inner(Parser* p) {
   flowc_parser_fail(p);
   return AST_NONE;
 }
-  { __typeof__((((p[0]).arena).nodes[eb2]).a) __flowc_st10404 = flowc_ast_chain_push((&(p[0]).arena), AST_NONE, nested); (((p[0]).arena).nodes[eb2]).a = __flowc_st10404; }
+  { __typeof__((((p[0]).arena).nodes[eb2]).a) __flowc_st10410 = flowc_ast_chain_push((&(p[0]).arena), AST_NONE, nested); (((p[0]).arena).nodes[eb2]).a = __flowc_st10410; }
   elif_else = eb2;
 } else {
   if (flowc_parser_check_kw(p[0], KW_ELSE) == 1) {
@@ -39113,7 +39925,7 @@ int32_t flowc_parse_stmt_inner(Parser* p) {
   flowc_parser_fail(p);
   return AST_NONE;
 }
-  { __typeof__((((p[0]).arena).nodes[eb]).a) __flowc_st10523 = flowc_ast_chain_push((&(p[0]).arena), AST_NONE, elif_id); (((p[0]).arena).nodes[eb]).a = __flowc_st10523; }
+  { __typeof__((((p[0]).arena).nodes[eb]).a) __flowc_st10529 = flowc_ast_chain_push((&(p[0]).arena), AST_NONE, elif_id); (((p[0]).arena).nodes[eb]).a = __flowc_st10529; }
   else_b = eb;
 } else {
   if (flowc_parser_check_kw(p[0], KW_ELSE) == 1) {
@@ -39333,7 +40145,7 @@ int32_t flowc_parse_stmt_inner(Parser* p) {
 }
   (((p[0]).arena).nodes[sub]).name_start = (tok).start;
   (((p[0]).arena).nodes[sub]).name_end = (tok).end;
-  { __typeof__((((p[0]).arena).nodes[sub]).ival) __flowc_st11630 = flowc_parse_int_span(((p[0]).lex).input, (tok).start, (tok).end); (((p[0]).arena).nodes[sub]).ival = __flowc_st11630; }
+  { __typeof__((((p[0]).arena).nodes[sub]).ival) __flowc_st11636 = flowc_parse_int_span(((p[0]).lex).input, (tok).start, (tok).end); (((p[0]).arena).nodes[sub]).ival = __flowc_st11636; }
   flowc_parser_advance(p);
 } else {
   if (flowc_parser_check(p[0], TOK_IDENT) == 1) {
@@ -41570,6 +42382,138 @@ int32_t flowc_parse_module(Parser* p) {
   return id;
 }
 
+int32_t flowc_parser_at_deploy(Parser p) {
+  if (flowc_parser_ident_is(p, "deploy") == 0) {
+  return 0;
+}
+  Token t1 = flowc_parser_peek(p, 1);
+  Token t2 = flowc_parser_peek(p, 2);
+  Token t3 = flowc_parser_peek(p, 3);
+  if ((t1).kind != TOK_IDENT || (t2).kind != TOK_IDENT || (t3).kind != TOK_STRING) {
+  return 0;
+}
+  return flowc_parser_tok_is_ident(p, t2, "on");
+}
+
+int32_t flowc_parse_partition(Parser* p) {
+  int32_t start = ((p[0]).cur).start;
+  if (flowc_parser_ident_is(p[0], "partition") == 0) {
+  flowc_parser_fail(p);
+  return AST_NONE;
+}
+  flowc_parser_advance(p);
+  if (flowc_parser_check(p[0], TOK_IDENT) == 0) {
+  flowc_parser_fail(p);
+  return AST_NONE;
+}
+  int32_t ns = ((p[0]).cur).start;
+  int32_t ne = ((p[0]).cur).end;
+  flowc_parser_advance(p);
+  if (flowc_parser_eat(p, TOK_LBRACE) == 0) {
+  return AST_NONE;
+}
+  int32_t keys = AST_NONE;
+  while (flowc_parser_check(p[0], TOK_RBRACE) == 0) {
+  if (flowc_parser_check(p[0], TOK_EOF) == 1) {
+  flowc_parser_fail(p);
+  return AST_NONE;
+}
+  int32_t ks = ((p[0]).cur).start;
+  int32_t ke = ((p[0]).cur).end;
+  if (flowc_parser_check(p[0], TOK_IDENT) == 0) {
+  flowc_parser_fail(p);
+  return AST_NONE;
+}
+  flowc_parser_advance(p);
+  int32_t form = PARTITION_VALUE_IDENT;
+  if (flowc_parser_check(p[0], TOK_INT) == 1) {
+  form = PARTITION_VALUE_INT;
+} else {
+  if (flowc_parser_check(p[0], TOK_STRING) == 1) {
+  form = PARTITION_VALUE_STRING;
+} else {
+  if (flowc_parser_check(p[0], TOK_IDENT) == 0 && flowc_parser_check(p[0], TOK_KEYWORD) == 0) {
+  flowc_parser_fail(p);
+  return AST_NONE;
+}
+}
+}
+  int32_t vs = ((p[0]).cur).start;
+  int32_t ve = ((p[0]).cur).end;
+  flowc_parser_advance(p);
+  int32_t kid = flowc_ast_alloc((&(p[0]).arena), AST_PARTITION_KEY, vs, ve);
+  if (kid == AST_NONE) {
+  flowc_parser_fail(p);
+  return AST_NONE;
+}
+  (((p[0]).arena).nodes[kid]).name_start = ks;
+  (((p[0]).arena).nodes[kid]).name_end = ke;
+  (((p[0]).arena).nodes[kid]).ival = form;
+  keys = flowc_ast_chain_push((&(p[0]).arena), keys, kid);
+}
+  flowc_parser_advance(p);
+  int32_t id = flowc_ast_alloc((&(p[0]).arena), AST_PARTITION, start, ((p[0]).cur).start);
+  if (id == AST_NONE) {
+  flowc_parser_fail(p);
+  return AST_NONE;
+}
+  (((p[0]).arena).nodes[id]).name_start = ns;
+  (((p[0]).arena).nodes[id]).name_end = ne;
+  (((p[0]).arena).nodes[id]).a = keys;
+  return id;
+}
+
+int32_t flowc_parse_deploy(Parser* p) {
+  int32_t start = ((p[0]).cur).start;
+  flowc_parser_advance(p);
+  int32_t ns = ((p[0]).cur).start;
+  int32_t ne = ((p[0]).cur).end;
+  flowc_parser_advance(p);
+  if (flowc_parser_ident_is(p[0], "on") == 0) {
+  flowc_parser_fail(p);
+  return AST_NONE;
+}
+  flowc_parser_advance(p);
+  if (flowc_parser_check(p[0], TOK_STRING) == 0) {
+  flowc_parser_fail(p);
+  return AST_NONE;
+}
+  int32_t ts = ((p[0]).cur).start;
+  int32_t te = ((p[0]).cur).end;
+  flowc_parser_advance(p);
+  int32_t target = flowc_ast_alloc((&(p[0]).arena), AST_STRING, ts, te);
+  if (target == AST_NONE) {
+  flowc_parser_fail(p);
+  return AST_NONE;
+}
+  if (flowc_parser_eat(p, TOK_LBRACE) == 0) {
+  return AST_NONE;
+}
+  int32_t parts = AST_NONE;
+  while (flowc_parser_check(p[0], TOK_RBRACE) == 0) {
+  if (flowc_parser_check(p[0], TOK_EOF) == 1) {
+  flowc_parser_fail(p);
+  return AST_NONE;
+}
+  int32_t pt = flowc_parse_partition(p);
+  if (pt == AST_NONE) {
+  return AST_NONE;
+}
+  parts = flowc_ast_chain_push((&(p[0]).arena), parts, pt);
+}
+  flowc_parser_advance(p);
+  int32_t id = flowc_ast_alloc((&(p[0]).arena), AST_DEPLOY, start, ((p[0]).cur).start);
+  if (id == AST_NONE) {
+  flowc_parser_fail(p);
+  return AST_NONE;
+}
+  (((p[0]).arena).nodes[id]).name_start = ns;
+  (((p[0]).arena).nodes[id]).name_end = ne;
+  (((p[0]).arena).nodes[id]).a = parts;
+  (((p[0]).arena).nodes[id]).b = target;
+  return id;
+}
+
 Token flowc_parser_peek(Parser p, int32_t n) {
   Token __flowc_sret_slot;
   Token* __flowc_sret = &__flowc_sret_slot;
@@ -41993,7 +42937,7 @@ int32_t flowc_parse_program(Parser* p) {
   flowc_parser_advance(p);
   int32_t attr_name = (-1);
   int32_t attr_name_end = (-1);
-  if (flowc_parser_check(p[0], TOK_IDENT) == 1) {
+  if (flowc_parser_check(p[0], TOK_IDENT) == 1 || flowc_parser_check(p[0], TOK_KEYWORD) == 1) {
   attr_name = ((p[0]).cur).start;
   attr_name_end = ((p[0]).cur).end;
   flowc_parser_advance(p);
@@ -42125,6 +43069,14 @@ int32_t flowc_parse_program(Parser* p) {
   if ((((p[0]).arena).nodes[md]).a != AST_NONE) {
   items = flowc_ast_chain_push((&(p[0]).arena), items, (((p[0]).arena).nodes[md]).a);
 }
+  continue;
+}
+  if (flowc_parser_at_deploy(p[0]) == 1) {
+  int32_t dp = flowc_parse_deploy(p);
+  if (dp == AST_NONE) {
+  return AST_NONE;
+}
+  items = flowc_ast_chain_push((&(p[0]).arena), items, dp);
   continue;
 }
   if (flowc_parser_at_flow_decl(p[0]) == 1) {
@@ -107006,6 +107958,14 @@ int32_t flowc_emit_body() {
   return 1;
 }
   if (flowc_want_typecheck() == 1) {
+  int32_t dep_errs = flowc_deploy_check((p).arena, src, getenv("FLOWC_IN"));
+  if (dep_errs > 0) {
+  puts("flowc emit: deploy check failed");
+  flowc_parser_free(p);
+  flow_mem_free(src);
+  flow_mem_free(out);
+  return 1;
+}
   int64_t t_tc = flowc_prof_span_begin();
   int32_t sem[2] = { 0, 0 };
   flow_mem_note_stack(sizeof(sem));
@@ -107208,17 +108168,17 @@ int32_t flowc_bytes_contains(uint8_t* hay, int32_t hay_len, const char* needle) 
   return 0;
 }
   int32_t i = 0;
-  { int32_t __flowc_iter_2139 = 0;
+  { int32_t __flowc_iter_2168 = 0;
   while (i <= (hay_len - nlen)) {
-  if (__flowc_iter_2139 >= 1000000) { fprintf(stderr, "flow: while exceeded @max_iterations(1000000)\n"); abort(); }
-  __flowc_iter_2139++;
+  if (__flowc_iter_2168 >= 1000000) { fprintf(stderr, "flow: while exceeded @max_iterations(1000000)\n"); abort(); }
+  __flowc_iter_2168++;
 {
   int32_t j = 0;
   int32_t ok = 1;
-  { int32_t __flowc_iter_2125 = 0;
+  { int32_t __flowc_iter_2154 = 0;
   while (j < nlen) {
-  if (__flowc_iter_2125 >= 1000) { fprintf(stderr, "flow: while exceeded @max_iterations(1000)\n"); abort(); }
-  __flowc_iter_2125++;
+  if (__flowc_iter_2154 >= 1000) { fprintf(stderr, "flow: while exceeded @max_iterations(1000)\n"); abort(); }
+  __flowc_iter_2154++;
 {
   if (hay[(i + j)] != np[j]) {
   ok = 0;
@@ -109197,30 +110157,30 @@ int32_t test_type_id() {
 int32_t test_region_find(AstArena arena, uint8_t* src, int32_t kind, const char* lit) {
   uint8_t* p = (uint8_t*)(lit);
   int32_t n = 0;
-  { int32_t __flowc_iter_13038 = 0;
+  { int32_t __flowc_iter_13067 = 0;
   while (p[n] != 0) {
-  if (__flowc_iter_13038 >= 128) { fprintf(stderr, "flow: while exceeded @max_iterations(128)\n"); abort(); }
-  __flowc_iter_13038++;
+  if (__flowc_iter_13067 >= 128) { fprintf(stderr, "flow: while exceeded @max_iterations(128)\n"); abort(); }
+  __flowc_iter_13067++;
 {
   n = (n + 1);
 }
 }
   }
   int32_t i = 0;
-  { int32_t __flowc_iter_13118 = 0;
+  { int32_t __flowc_iter_13147 = 0;
   while (i < (arena).len) {
-  if (__flowc_iter_13118 >= 100000) { fprintf(stderr, "flow: while exceeded @max_iterations(100000)\n"); abort(); }
-  __flowc_iter_13118++;
+  if (__flowc_iter_13147 >= 100000) { fprintf(stderr, "flow: while exceeded @max_iterations(100000)\n"); abort(); }
+  __flowc_iter_13147++;
 {
   if (((arena).nodes[i]).kind == kind) {
   int32_t ns = ((arena).nodes[i]).name_start;
   int32_t ne = ((arena).nodes[i]).name_end;
   if ((ne - ns) == n) {
   int32_t k = 0;
-  { int32_t __flowc_iter_13100 = 0;
+  { int32_t __flowc_iter_13129 = 0;
   while (k < n && src[(ns + k)] == p[k]) {
-  if (__flowc_iter_13100 >= 1000) { fprintf(stderr, "flow: while exceeded @max_iterations(1000)\n"); abort(); }
-  __flowc_iter_13100++;
+  if (__flowc_iter_13129 >= 1000) { fprintf(stderr, "flow: while exceeded @max_iterations(1000)\n"); abort(); }
+  __flowc_iter_13129++;
 {
   k = (k + 1);
 }
