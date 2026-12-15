@@ -50,7 +50,8 @@ failure the 3.0 design rule in the
 
 One TOML file per target, in `compiler/targets/`. A package may ship its own
 board files in a `targets/` directory at its root, and a name in the package
-wins over the built-in one.
+wins over the built-in one: `./flow` sets `FLOW_TARGETS_DIR` to that directory
+and the checker reads it instead.
 
 ```toml
 name = "cortex-m4"
@@ -178,8 +179,10 @@ a missing table must not read as a pass. Two gaps stay open:
   names. Listing the directory inside the compiler needs an `opendir` extern
   that the system `dirent.h` does not fight over; `@cEmbed` is read from the
   root module only, so it cannot hold that helper today.
-- A package `targets/` directory is not read yet: the driver does not pass a
-  manifest root to the checker.
+- A package `targets/` directory is read: `./flow compile` and `./flow run`
+  find the nearest `flow.toml` and set `FLOW_TARGETS_DIR` to its `targets/`
+  directory when one exists, so a package board wins over the built-in table.
+  A bare `flowc` run still reads only the built-in table.
 
 ## Lowering
 

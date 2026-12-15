@@ -100,7 +100,43 @@ export function parse_program_backend(args: ptr<ProcStrs>) -> Parsed {
     }
     env_set("FLOW_CPU_BACKEND", backend)
     let _mp: i32 = apply_manifest_profile(program)
+    let _mt: i32 = apply_package_targets(program)
     return Parsed { program: program, backend: backend, program_args: program_args }
+}
+
+# The directory of the package that holds `program`, or "" when no manifest
+# sits above it. The nearest `flow.toml` marks the package root.
+function package_root(program: string) -> string {
+    if s_len(program) == 0 {
+        return ""
+    }
+    let mut dir: string = abs_dir_physical(path_dirname(program))
+    if s_len(dir) == 0 {
+        return ""
+    }
+    while not is_file(dir + "/flow.toml") {
+        if s_eq(dir, "/") {
+            return ""
+        }
+        dir = path_dirname(dir)
+    }
+    return dir
+}
+
+# A package may ship its own board files in a `targets/` directory at its
+# root. The checker reads the directory named by FLOW_TARGETS_DIR and the
+# package wins over the built-in table, which is the recorded rule
+# (docs/design/deploy-partitions.md). No directory leaves the built-in table
+# in force.
+function apply_package_targets(program: string) -> i32 {
+    let root: string = package_root(program)
+    if s_len(root) == 0 {
+        return 0
+    }
+    if is_dir(root + "/targets") {
+        env_set("FLOW_TARGETS_DIR", root + "/targets")
+    }
+    return 0
 }
 
 # The manifest of the program's package may declare its certified profile as
@@ -113,15 +149,9 @@ function apply_manifest_profile(program: string) -> i32 {
     if s_len(program) == 0 {
         return 0
     }
-    let mut dir: string = abs_dir_physical(path_dirname(program))
+    let dir: string = package_root(program)
     if s_len(dir) == 0 {
         return 0
-    }
-    while not is_file(dir + "/flow.toml") {
-        if s_eq(dir, "/") {
-            return 0
-        }
-        dir = path_dirname(dir)
     }
     let manifest: string = dir + "/flow.toml"
     let want: string = toml_build_profile(read_text(manifest))

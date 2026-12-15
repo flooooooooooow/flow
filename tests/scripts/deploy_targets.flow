@@ -42,6 +42,41 @@ function check_unknown_name_fails() -> i32 {
     return T_PASS
 }
 
+# A board file a package ships in its own `targets/` directory. It carries
+# f64, which the built-in cortex-m4 entry does not, so a block that asks for
+# f64 tells the two tables apart.
+const BOARD: string = "name = \"board\"\ntriple = \"thumbv7em-none-eabihf\"\npointer_bits = 32\nfloats = [\"f32\", \"f64\"]\nheap = \"none\"\nstack_bytes = 8192\nthreads = 1\natomics = \"none\"\nsimd = \"none\"\nclock = \"monotonic\"\nstatic_bytes = 262144\nprofiles = [\"default\", \"safety\", \"flight\"]\n"
+
+const PROGRAM: string = "deploy Panel on \"board\" {\n    partition core {\n        profile flight\n        precision f64\n    }\n}\n\n@in(core)\nfunction tick() -> i32 {\n    return 0\n}\n\nfunction main() -> i32 {\n    return tick()\n}\n"
+
+# The package wins on a name clash and supplies a board the built-in table
+# does not know. Without the package table the target would be unknown.
+function check_package_table() -> i32 {
+    let pkg: string = t_tmp() + "/pkg"
+    let _a: bool = mkdir_p(pkg + "/targets")
+    let _b: bool = mkdir_p(pkg + "/src")
+    if not write_text(pkg + "/flow.toml", "[build]\nhost = \"flowc\"\n") { return T_FAIL }
+    if not write_text(pkg + "/targets/board.toml", BOARD) { return T_FAIL }
+    if not write_text(pkg + "/src/main.flow", PROGRAM) { return T_FAIL }
+    let argv: ptr<ProcStrs> = sl_of3("./flow", "compile", pkg + "/src/main.flow")
+    let _rc: i32 = t_run_argv(argv)
+    let out: string = read_text(t_out()) + read_text(t_err())
+    if a_contains(out, "unknown deploy target") { return T_FAIL }
+    if not a_contains(out, "unsupported in Stage-A: deploy partition") { return T_FAIL }
+    return T_PASS
+}
+
+# The same name is unknown to the reader that lists the built-in table, so
+# the check above cannot pass by accident on a built-in entry.
+function check_package_board_is_not_built_in() -> i32 {
+    let argv: ptr<ProcStrs> = sl_of3("./flow", "tool", "targets")
+    sl_push(argv, "board")
+    let rc: i32 = t_run_argv(argv)
+    if not a_true("board is not a built-in target", rc != 0) { return T_FAIL }
+    if not a_contains(read_text(t_err()), "Known targets: cortex-m4") { return T_FAIL }
+    return T_PASS
+}
+
 function main() -> i32 {
     t_begin("deploy_targets")
     t_start()
@@ -50,6 +85,10 @@ function main() -> i32 {
     t_end("print_one", check_print_one())
     t_start()
     t_end("unknown_name_fails", check_unknown_name_fails())
+    t_start()
+    t_end("package_table", check_package_table())
+    t_start()
+    t_end("package_board_is_not_built_in", check_package_board_is_not_built_in())
     t_done()
     return 0
 }
