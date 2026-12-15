@@ -4789,6 +4789,9 @@ int32_t flowc_deploy_check(AstArena arena, uint8_t* src, const char* path) {
   int32_t dircap = 1024;
   uint8_t* dir = (uint8_t*)((uint8_t*)(flow_mem_malloc_at((int64_t)(dircap), "compiler/src/deploy.flow")));
   int32_t has_table = dp_table_dir(dir, dircap);
+  if (has_table == 0) {
+  dir[0] = 0;
+}
   int32_t errs = 0;
   i = 0;
   for (; i < ((arena).len); i = i + 1) {
@@ -51573,6 +51576,7 @@ typedef struct CgenBuf {
   int32_t bounds_hi_body;
   int32_t root;
   int32_t na_clone;
+  int32_t deploy_blocks;
   int32_t sret;
   int32_t* sig_head;
   int32_t* sig_next;
@@ -51968,6 +51972,7 @@ void flowc_cgen_put_na_fn_name(CgenBuf* w, AstArena arena, uint8_t* src, int32_t
 void flowc_cgen_put_callee_name(CgenBuf* w, AstArena arena, uint8_t* src, int32_t call);
 void flowc_cgen_emit_span_data_temp(CgenBuf* w, AstArena arena, uint8_t* src, int32_t bind);
 void flowc_cgen_emit_span_data_temps(CgenBuf* w, AstArena arena, uint8_t* src, int32_t fn);
+void flowc_cgen_put_deploy_mark(CgenBuf* w, AstArena arena, uint8_t* src, int32_t id);
 void flowc_cgen_emit_fn(CgenBuf* w, AstArena arena, uint8_t* src, int32_t id);
 int32_t flowc_cgen_is_self_call(AstArena arena, uint8_t* src, int32_t fn, int32_t call);
 int32_t flowc_cgen_has_self_tail_call(AstArena arena, uint8_t* src, int32_t fn);
@@ -52054,7 +52059,7 @@ CgenBuf flowc_cgen_buf_init(uint8_t* out, int32_t cap) {
   CgenBuf __flowc_sret_slot;
   CgenBuf* __flowc_sret = &__flowc_sret_slot;
   flow_mem_note_copy(sizeof(*__flowc_sret));
-  *__flowc_sret = (CgenBuf){ .out = out, .cap = cap, .len = 0, .err = 0, .sigs = NULL, .sigs_len = 0, .cembed_names = NULL, .cembed_offs = NULL, .cembed_lens = NULL, .cembed_count = 0, .cap_starts = NULL, .cap_ends = NULL, .cap_count = 0, .in_lambda = 0, .lambda_cap_lambda = NULL, .lambda_cap_start = NULL, .lambda_cap_end = NULL, .lambda_cap_count = 0, .mono_tp_starts = NULL, .mono_tp_ends = NULL, .mono_tp_concrete = NULL, .mono_ntp = 0, .cur_fn = AST_NONE, .defer_ids = NULL, .defer_len = 0, .loop_defer_base = 0, .tail_fn = AST_NONE, .eff = NULL, .eff_len = 0, .fiber_main = 0, .checks = 0, .safety = 0, .lval = 0, .dbg_file = (const char*)(NULL), .dbg_pos = 0, .dbg_line = 1, .plan_order = NULL, .plan_has = NULL, .plan_lo = NULL, .plan_hi = NULL, .plan_seen = NULL, .explain = 0, .perf_report = 0, .handle_ids = NULL, .handle_len = 0, .bounds_loop_start = (-1), .bounds_loop_end = (-1), .bounds_span_start = (-1), .bounds_span_end = (-1), .len_hoist_span_start = (-1), .len_hoist_span_end = (-1), .len_hoist_id = AST_NONE, .bounds_hi_val = (-1), .bounds_hi_body = AST_NONE, .root = AST_NONE, .na_clone = 0, .sret = 0, .sig_head = NULL, .sig_next = NULL, .sig_off = NULL, .sig_mask = 0 };
+  *__flowc_sret = (CgenBuf){ .out = out, .cap = cap, .len = 0, .err = 0, .sigs = NULL, .sigs_len = 0, .cembed_names = NULL, .cembed_offs = NULL, .cembed_lens = NULL, .cembed_count = 0, .cap_starts = NULL, .cap_ends = NULL, .cap_count = 0, .in_lambda = 0, .lambda_cap_lambda = NULL, .lambda_cap_start = NULL, .lambda_cap_end = NULL, .lambda_cap_count = 0, .mono_tp_starts = NULL, .mono_tp_ends = NULL, .mono_tp_concrete = NULL, .mono_ntp = 0, .cur_fn = AST_NONE, .defer_ids = NULL, .defer_len = 0, .loop_defer_base = 0, .tail_fn = AST_NONE, .eff = NULL, .eff_len = 0, .fiber_main = 0, .checks = 0, .safety = 0, .lval = 0, .dbg_file = (const char*)(NULL), .dbg_pos = 0, .dbg_line = 1, .plan_order = NULL, .plan_has = NULL, .plan_lo = NULL, .plan_hi = NULL, .plan_seen = NULL, .explain = 0, .perf_report = 0, .handle_ids = NULL, .handle_len = 0, .bounds_loop_start = (-1), .bounds_loop_end = (-1), .bounds_span_start = (-1), .bounds_span_end = (-1), .len_hoist_span_start = (-1), .len_hoist_span_end = (-1), .len_hoist_id = AST_NONE, .bounds_hi_val = (-1), .bounds_hi_body = AST_NONE, .root = AST_NONE, .na_clone = 0, .deploy_blocks = 0, .sret = 0, .sig_head = NULL, .sig_next = NULL, .sig_off = NULL, .sig_mask = 0 };
   return *__flowc_sret;
 }
 
@@ -58570,11 +58575,11 @@ void flowc_cgen_plan_init(CgenBuf* w, AstArena arena, uint8_t* src) {
   return;
 }
   int32_t n = (arena).len;
-  { __typeof__((w[0]).plan_order) __flowc_st30310 = (int32_t*)(flow_mem_malloc_at((n * 4), "compiler/src/cgen.flow")); (w[0]).plan_order = __flowc_st30310; }
-  { __typeof__((w[0]).plan_has) __flowc_st30322 = (int32_t*)(flow_mem_malloc_at((n * 4), "compiler/src/cgen.flow")); (w[0]).plan_has = __flowc_st30322; }
-  { __typeof__((w[0]).plan_seen) __flowc_st30334 = (int32_t*)(flow_mem_malloc_at((n * 4), "compiler/src/cgen.flow")); (w[0]).plan_seen = __flowc_st30334; }
-  { __typeof__((w[0]).plan_lo) __flowc_st30346 = (int64_t*)(flow_mem_malloc_at((n * 8), "compiler/src/cgen.flow")); (w[0]).plan_lo = __flowc_st30346; }
-  { __typeof__((w[0]).plan_hi) __flowc_st30358 = (int64_t*)(flow_mem_malloc_at((n * 8), "compiler/src/cgen.flow")); (w[0]).plan_hi = __flowc_st30358; }
+  { __typeof__((w[0]).plan_order) __flowc_st30318 = (int32_t*)(flow_mem_malloc_at((n * 4), "compiler/src/cgen.flow")); (w[0]).plan_order = __flowc_st30318; }
+  { __typeof__((w[0]).plan_has) __flowc_st30330 = (int32_t*)(flow_mem_malloc_at((n * 4), "compiler/src/cgen.flow")); (w[0]).plan_has = __flowc_st30330; }
+  { __typeof__((w[0]).plan_seen) __flowc_st30342 = (int32_t*)(flow_mem_malloc_at((n * 4), "compiler/src/cgen.flow")); (w[0]).plan_seen = __flowc_st30342; }
+  { __typeof__((w[0]).plan_lo) __flowc_st30354 = (int64_t*)(flow_mem_malloc_at((n * 8), "compiler/src/cgen.flow")); (w[0]).plan_lo = __flowc_st30354; }
+  { __typeof__((w[0]).plan_hi) __flowc_st30366 = (int64_t*)(flow_mem_malloc_at((n * 8), "compiler/src/cgen.flow")); (w[0]).plan_hi = __flowc_st30366; }
   if ((w[0]).plan_order == NULL || (w[0]).plan_has == NULL || (w[0]).plan_seen == NULL || (w[0]).plan_lo == NULL || (w[0]).plan_hi == NULL) {
   (w[0]).plan_order = NULL;
   (w[0]).plan_has = NULL;
@@ -66290,9 +66295,51 @@ void flowc_cgen_emit_span_data_temps(CgenBuf* w, AstArena arena, uint8_t* src, i
 }
 }
 
+void flowc_cgen_put_deploy_mark(CgenBuf* w, AstArena arena, uint8_t* src, int32_t id) {
+  uint8_t buf_arr[512] = {  };
+  flow_mem_note_stack(sizeof(buf_arr));
+  uint8_t* buf = (uint8_t*)((&buf_arr[0]));
+  int32_t n = flowc_deploy_member_where(arena, src, id, buf, 512);
+  if (n <= 0) {
+  return;
+}
+  int32_t sp[2] = { 0, 0 };
+  flow_mem_note_stack(sizeof(sp));
+  int32_t cnt = 0;
+  int32_t k = 0;
+  for (; k < (n); k = k + 1) {
+  if (buf[k] == 32 && cnt < 2) {
+  sp[cnt] = k;
+  cnt = (cnt + 1);
+}
+}
+  if (cnt != 2) {
+  return;
+}
+  flowc_cgen_puts(w, "/* flow.deploy: ");
+  k = 0;
+  for (; k < (sp[0]); k = k + 1) {
+  flowc_cgen_putc(w, (int32_t)(buf[k]));
+}
+  flowc_cgen_puts(w, " partition ");
+  k = (sp[0] + 1);
+  for (; k < (sp[1]); k = k + 1) {
+  flowc_cgen_putc(w, (int32_t)(buf[k]));
+}
+  flowc_cgen_puts(w, " target ");
+  k = (sp[1] + 1);
+  for (; k < (n); k = k + 1) {
+  flowc_cgen_putc(w, (int32_t)(buf[k]));
+}
+  flowc_cgen_puts(w, " */\n");
+}
+
 void flowc_cgen_emit_fn(CgenBuf* w, AstArena arena, uint8_t* src, int32_t id) {
   int32_t cli_main = flowc_cgen_is_cli_main(arena, src, id);
   (w[0]).cur_fn = id;
+  if (((arena).nodes[id]).c != AST_NONE && (w[0]).na_clone == 0 && (w[0]).deploy_blocks > 0) {
+  flowc_cgen_put_deploy_mark(w, arena, src, id);
+}
   if (cli_main == 1) {
   int32_t p0 = ((arena).nodes[id]).a;
   int32_t p1 = ((arena).nodes[p0]).next;
@@ -68010,7 +68057,7 @@ int32_t flowc_cgen_emit_sigs(AstArena arena, int32_t root, uint8_t* src, uint8_t
 }
   int64_t t_low = flowc_cgen_prof_begin();
   flowc_proof_erase(arena, root);
-  if (flowc_ast_reject_unsupported_but(arena, src, "flowc cgen", AST_RECORD_UPDATE) != 0) {
+  if (flowc_ast_reject_unsupported_with_deploy(arena, src, "flowc cgen") != 0) {
   flowc_cgen_prof_end(CGEN_PROF_LOWERING, t_low);
   return (0 - 1);
 }
@@ -68131,6 +68178,14 @@ int32_t flowc_cgen_emit_module(AstArena arena, int32_t root, uint8_t* src, uint8
   (w).sigs_len = sigs_len;
   flowc_cgen_sigix_build((&w));
   (w).root = root;
+  int32_t dbi = 0;
+  while (dbi < (arena).len) {
+  if (((arena).nodes[dbi]).kind == AST_DEPLOY) {
+  (w).deploy_blocks = 1;
+  dbi = (arena).len;
+}
+  dbi = (dbi + 1);
+}
   int32_t eff_cap = 262144;
   uint8_t* eff_buf = (uint8_t*)(flow_mem_malloc_at(eff_cap, "compiler/src/cgen.flow"));
   if (eff_buf != NULL) {
