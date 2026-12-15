@@ -835,6 +835,33 @@ exists.
 
 ## Resolved Questions (Archive)
 
+### 2026-12-15: Rust FFI bindings from Flow C ABI exports (#1995)
+
+**Context:** A Rust crate that calls a Flow library needs declarations for
+`flow_export_<name>` aliases and `@flow_api` functions plus matching
+`#[repr(C)]` struct and enum layouts. Today they are written by hand or
+through a C header and bindgen, and there is no C header emitter.
+
+**Options:**
+
+1. Generate Rust bindings from the Flow AST on the C path with a new mode
+   in `flowc`.
+2. Generate them through MLIR. The MLIR emitter has no stable exported-ABI
+   view; the exported symbols and runtime linkage still come from the C
+   backend.
+3. Emit a C header first and call bindgen from the build.
+
+**Recommendation:** Option 1. The C ABI owns symbol names, struct layout,
+enum wrappers and parameter ABI, so one generator on the same AST keeps a
+single owner and needs no LLVM tools.
+
+**Answer (owner, 2026-12-15):** Accepted ("go for it"). Issue #1995 tracks
+slice 1. It adds `compiler/src/rust_ffi.flow`, `flowc_emit --rust-ffi`
+(`FLOWC_EMIT=rust-ffi`) and `tests/scripts/rust_ffi.flow`. Unsupported
+boundary types and overloaded exports fail with a line-numbered error.
+Imports and bundle mode, a C header emitter, and Rust ownership helpers are
+later slices.
+
 ### 2026-12-13: Flow 3.0 candidate surfaces: accept the recommended set?
 
 **Context:** [The 3.0 preparation page](roadmap-3.0.md#decision-packet-2026-12-13)

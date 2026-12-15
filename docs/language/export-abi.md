@@ -42,6 +42,50 @@ defines.
 The consumer links against `flow_export_add`, which is stable across
 overload-resolution changes.
 
+## Rust bindings (#1995)
+
+`flowc` writes a Rust file for the same exports, so the Rust crate needs no
+hand-written `extern "C"` block or C headers:
+
+```
+./flow tool compiler/scripts/flowc_emit.flow --rust-ffi --export add prog.flow prog.rs
+FLOWC_EMIT=rust-ffi FLOWC_EXPORT="add" FLOWC_IN=prog.flow FLOWC_OUT=prog.rs flowc
+```
+
+`--rust-ffi` (`FLOWC_EMIT=rust-ffi`) emits:
+
+- `#[repr(C)] pub struct` with fields for each non-generic struct an export
+  reaches.
+- `#[repr(C)] pub enum Name_Tag` and `pub struct Name { pub tag: Name_Tag }`
+  for each enum, matching the C emitter's tag enum and wrapper struct.
+- `pub fn flow_export_NAME(...)` with `#[link_name = "flow_export_NAME"]` for
+  each name in `--export`, plus every non-overloaded `@flow_api` function
+  under its plain C name. A Rust keyword name gains a trailing `_`; the C
+  symbol keeps the Flow name through `#[link_name]`.
+
+Boundary types map as follows:
+
+| Flow | Rust |
+|---|---|
+| `i8`, `i16`, `i32`, `i64` | `i8`, `i16`, `i32`, `i64` |
+| `u8`, `u16`, `u32`, `u64` | `u8`, `u16`, `u32`, `u64` |
+| `f32`, `f64`, `bool` | `f32`, `f64`, `bool` |
+| `string`, `str` | `*const core::ffi::c_char` |
+| `ptr<T>` | `*mut T` |
+| `ptr<void>` | `*mut core::ffi::c_void` |
+| `array<T, N>`, `[T; N]` | `[T; N]` |
+| `array<T>` | `*mut T` |
+| `cfn(A) -> R` | `Option<unsafe extern "C" fn(A) -> R>` |
+| struct, enum | the same name, declared above the extern block |
+
+A span, closure, vector, generic type, unknown type or overloaded export
+stops the emit with `flowc rust-ffi: line N: ...` and a nonzero exit status.
+Slice 1 handles a single-file library; a program with imports or bundle mode
+stops with `flowc rust-ffi: imports and bundle mode are not supported yet`.
+Build the Flow side with `--library` and the same `--export` list so the
+Rust names resolve; see `FlowFfiBuffer` in
+[the zero-copy FFI buffer ABI](ffi-buffer.md) for pointer and length pairs.
+
 ## Emscripten usage
 
 ```

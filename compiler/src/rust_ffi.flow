@@ -1,0 +1,759 @@
+# @module flowc.rust_ffi
+# @means  Rust bindings for the C ABI exports of a Flow library.
+#
+# docs/language/export-abi.md, "Rust bindings". The C backend owns the ABI:
+# `--library --export NAME` emits `flow_export_<name>` aliases, and
+# `@flow_api` keeps the plain C name. This module reads the same AST and
+# writes a Rust file whose `#[repr(C)]` types and `extern "C"` declarations
+# match that ABI.
+#
+# Supported boundary types:
+#   * i8, i16, i32, i64, u8, u16, u32, u64, f32, f64, bool
+#   * string and str: *const core::ffi::c_char
+#   * ptr<T>: *mut T (ptr<void>: *mut core::ffi::c_void)
+#   * array<T, N> and [T; N]: [T; N]; array<T>: *mut T
+#   * cfn(A, B) -> R: Option<unsafe extern "C" fn(A, B) -> R>
+#   * non-generic structs and enums declared in the program, by name
+#
+# Anything else stops the emit with a line-numbered error, so a wrong
+# signature never reaches the Rust crate.
+
+import .ast {
+    AstArena, AST_NONE, AST_PROGRAM, AST_FN, AST_PARAM, AST_TYPE, AST_STRUCT,
+    AST_FIELD, AST_ENUM, AST_EXPORT, AST_ATTR, AST_TYPE_FIXED_ARRAY,
+    AST_TYPE_CAPABILITY, flowc_ast_reject_unsupported_with_deploy
+}
+
+extern {
+    function malloc(size: i64) -> ptr<u8>
+    function free(p: ptr<u8>) -> void
+    function printf(fmt: string, ...) -> i32
+    function getenv(name: string) -> string
+    function strlen(s: string) -> i64
+    function snprintf(buf: ptr<u8>, cap: i64, fmt: string, ...) -> i32
+}
+
+struct RfBuf {
+    out: ptr<u8>,
+    cap: i32,
+    len: i32,
+    err: i32
+}
+
+function rf_putc(w: ptr<RfBuf>, c: i32) {
+    if w[0].err != 0 {
+        return
+    }
+    if w[0].len >= w[0].cap - 1 {
+        w[0].err = 1
+        return
+    }
+    w[0].out[w[0].len] = c as u8
+    w[0].len = w[0].len + 1
+}
+
+function rf_puts(w: ptr<RfBuf>, s: string) {
+    let p: ptr<u8> = s as ptr<u8>
+    let n: i32 = strlen(s) as i32
+    let mut i: i32 = 0
+    while i < n {
+        rf_putc(w, p[i] as i32)
+        i = i + 1
+    }
+}
+
+# Source span `src[s..e)` written as is.
+function rf_put_span_raw(w: ptr<RfBuf>, src: ptr<u8>, s: i32, e: i32) {
+    let mut i: i32 = s
+    while i < e {
+        rf_putc(w, src[i] as i32)
+        i = i + 1
+    }
+}
+
+function rf_put_i32(w: ptr<RfBuf>, v: i32) {
+    let tmp: array<u8, 32> = []
+    let n: i32 = snprintf(&tmp[0], 32, "%d", v)
+    let mut i: i32 = 0
+    while i < n {
+        rf_putc(w, tmp[i] as i32)
+        i = i + 1
+    }
+}
+
+function rf_span_is(src: ptr<u8>, ns: i32, ne: i32, lit: string) -> i32 {
+    if ns < 0 or ne < ns {
+        return 0
+    }
+    let lp: ptr<u8> = lit as ptr<u8>
+    let n: i32 = ne - ns
+    let mut i: i32 = 0
+    while i < n {
+        if lp[i] == 0 or lp[i] != src[ns + i] {
+            return 0
+        }
+        i = i + 1
+    }
+    if lp[n] != 0 {
+        return 0
+    }
+    return 1
+}
+
+function rf_span_eq(src: ptr<u8>, as_: i32, ae: i32, bs: i32, be: i32) -> i32 {
+    if ae - as_ != be - bs {
+        return 0
+    }
+    let mut i: i32 = 0
+    while as_ + i < ae {
+        if src[as_ + i] != src[bs + i] {
+            return 0
+        }
+        i = i + 1
+    }
+    return 1
+}
+
+function rf_span_eq_list(src: ptr<u8>, ns: i32, ne: i32, list: ptr<u8>, s: i32, e: i32) -> i32 {
+    if ne - ns != e - s {
+        return 0
+    }
+    let mut i: i32 = 0
+    while i < e - s {
+        if src[ns + i] != list[s + i] {
+            return 0
+        }
+        i = i + 1
+    }
+    return 1
+}
+
+# 1 when the span is a Rust keyword. Such a name gets a trailing `_` in the
+# Rust file; the C symbol stays the Flow name through #[link_name].
+function rf_is_kw(src: ptr<u8>, ns: i32, ne: i32) -> i32 {
+    if rf_span_is(src, ns, ne, "as") == 1 { return 1 }
+    if rf_span_is(src, ns, ne, "async") == 1 { return 1 }
+    if rf_span_is(src, ns, ne, "await") == 1 { return 1 }
+    if rf_span_is(src, ns, ne, "break") == 1 { return 1 }
+    if rf_span_is(src, ns, ne, "const") == 1 { return 1 }
+    if rf_span_is(src, ns, ne, "continue") == 1 { return 1 }
+    if rf_span_is(src, ns, ne, "crate") == 1 { return 1 }
+    if rf_span_is(src, ns, ne, "dyn") == 1 { return 1 }
+    if rf_span_is(src, ns, ne, "else") == 1 { return 1 }
+    if rf_span_is(src, ns, ne, "enum") == 1 { return 1 }
+    if rf_span_is(src, ns, ne, "extern") == 1 { return 1 }
+    if rf_span_is(src, ns, ne, "false") == 1 { return 1 }
+    if rf_span_is(src, ns, ne, "fn") == 1 { return 1 }
+    if rf_span_is(src, ns, ne, "for") == 1 { return 1 }
+    if rf_span_is(src, ns, ne, "if") == 1 { return 1 }
+    if rf_span_is(src, ns, ne, "impl") == 1 { return 1 }
+    if rf_span_is(src, ns, ne, "in") == 1 { return 1 }
+    if rf_span_is(src, ns, ne, "let") == 1 { return 1 }
+    if rf_span_is(src, ns, ne, "loop") == 1 { return 1 }
+    if rf_span_is(src, ns, ne, "match") == 1 { return 1 }
+    if rf_span_is(src, ns, ne, "mod") == 1 { return 1 }
+    if rf_span_is(src, ns, ne, "move") == 1 { return 1 }
+    if rf_span_is(src, ns, ne, "mut") == 1 { return 1 }
+    if rf_span_is(src, ns, ne, "pub") == 1 { return 1 }
+    if rf_span_is(src, ns, ne, "ref") == 1 { return 1 }
+    if rf_span_is(src, ns, ne, "return") == 1 { return 1 }
+    if rf_span_is(src, ns, ne, "self") == 1 { return 1 }
+    if rf_span_is(src, ns, ne, "Self") == 1 { return 1 }
+    if rf_span_is(src, ns, ne, "static") == 1 { return 1 }
+    if rf_span_is(src, ns, ne, "struct") == 1 { return 1 }
+    if rf_span_is(src, ns, ne, "super") == 1 { return 1 }
+    if rf_span_is(src, ns, ne, "trait") == 1 { return 1 }
+    if rf_span_is(src, ns, ne, "true") == 1 { return 1 }
+    if rf_span_is(src, ns, ne, "type") == 1 { return 1 }
+    if rf_span_is(src, ns, ne, "unsafe") == 1 { return 1 }
+    if rf_span_is(src, ns, ne, "use") == 1 { return 1 }
+    if rf_span_is(src, ns, ne, "where") == 1 { return 1 }
+    if rf_span_is(src, ns, ne, "while") == 1 { return 1 }
+    return 0
+}
+
+function rf_put_ident(w: ptr<RfBuf>, src: ptr<u8>, ns: i32, ne: i32) {
+    rf_put_span_raw(w, src, ns, ne)
+    if rf_is_kw(src, ns, ne) == 1 {
+        rf_putc(w, 95)
+    }
+}
+
+function rf_line_of(src: ptr<u8>, pos: i32) -> i32 {
+    let mut l: i32 = 1
+    let mut i: i32 = 0
+    while i < pos {
+        if src[i] == 10 {
+            l = l + 1
+        }
+        i = i + 1
+    }
+    return l
+}
+
+function rf_fail(line: i32, msg: string) {
+    let _r: i32 = printf("flowc rust-ffi: line %d: %s\n", line, msg)
+}
+
+# Top-level function behind an item: the node itself or the inner node of
+# `export function`.
+function rf_unwrap(arena: AstArena, item: i32, want: i32) -> i32 {
+    if item == AST_NONE {
+        return AST_NONE
+    }
+    if arena.nodes[item].kind == want {
+        return item
+    }
+    if arena.nodes[item].kind == AST_EXPORT {
+        let inner: i32 = arena.nodes[item].a
+        if inner != AST_NONE and arena.nodes[inner].kind == want {
+            return inner
+        }
+    }
+    return AST_NONE
+}
+
+# The non-generic struct or enum named by the span, or AST_NONE.
+function rf_find_named(arena: AstArena, src: ptr<u8>, ns: i32, ne: i32) -> i32 {
+    let mut i: i32 = 0
+    while i < arena.len {
+        let k: i32 = arena.nodes[i].kind
+        let mut ok: i32 = 0
+        if k == AST_ENUM {
+            ok = 1
+        } elif k == AST_STRUCT {
+            if arena.nodes[i].b == AST_NONE {
+                ok = 1
+            }
+        }
+        if ok == 1 and arena.nodes[i].name_start >= 0 and rf_span_eq(src, arena.nodes[i].name_start, arena.nodes[i].name_end, ns, ne) == 1 {
+            return i
+        }
+        i = i + 1
+    }
+    return AST_NONE
+}
+
+# Write the Rust type for `ty` and mark the structs/enums it names in `need`.
+# `write` 0 only validates and marks. Returns 1 when supported, else 0.
+function rf_type(w: ptr<RfBuf>, arena: AstArena, src: ptr<u8>, ty: i32, need: ptr<u8>, write: i32) -> i32 {
+    if ty == AST_NONE {
+        if write == 1 {
+            rf_puts(w, "()")
+        }
+        return 1
+    }
+    if ty < 0 or ty >= arena.len or arena.nodes[ty].kind != AST_TYPE {
+        return 0
+    }
+    let ival: i32 = arena.nodes[ty].ival
+    if ival == 0 - 1 {
+        # Flow closure type with an environment: not a C ABI type.
+        return 0
+    }
+    if ival == 0 - 2 {
+        # cfn(A, B) -> R: C function pointer, nullable.
+        let rt: i32 = arena.nodes[ty].b
+        if rt != AST_NONE {
+            if rf_type(w, arena, src, rt, need, 0) == 0 {
+                return 0
+            }
+        }
+        let mut p: i32 = arena.nodes[ty].a
+        while p != AST_NONE {
+            if arena.nodes[p].kind != AST_TYPE {
+                return 0
+            }
+            if rf_type(w, arena, src, p, need, 0) == 0 {
+                return 0
+            }
+            p = arena.nodes[p].next
+        }
+        if write == 1 {
+            rf_puts(w, "Option<unsafe extern \"C\" fn(")
+            p = arena.nodes[ty].a
+            let mut first: i32 = 1
+            while p != AST_NONE {
+                if first == 0 {
+                    rf_puts(w, ", ")
+                }
+                first = 0
+                let _pt: i32 = rf_type(w, arena, src, p, need, 1)
+                p = arena.nodes[p].next
+            }
+            rf_putc(w, 41)
+            if rt != AST_NONE {
+                rf_puts(w, " -> ")
+                let _rt: i32 = rf_type(w, arena, src, rt, need, 1)
+            }
+            rf_puts(w, ">")
+        }
+        return 1
+    }
+    if arena.nodes[ty].c == AST_TYPE_CAPABILITY {
+        if write == 1 {
+            rf_puts(w, "*mut core::ffi::c_void")
+        }
+        return 1
+    }
+    if arena.nodes[ty].c == AST_TYPE_FIXED_ARRAY {
+        let inner: i32 = arena.nodes[ty].a
+        if inner == AST_NONE or ival <= 0 {
+            return 0
+        }
+        if rf_type(w, arena, src, inner, need, 0) == 0 {
+            return 0
+        }
+        if write == 1 {
+            rf_putc(w, 91)
+            let _it: i32 = rf_type(w, arena, src, inner, need, 1)
+            rf_puts(w, "; ")
+            rf_put_i32(w, ival)
+            rf_putc(w, 93)
+        }
+        return 1
+    }
+    let ns: i32 = arena.nodes[ty].name_start
+    let ne: i32 = arena.nodes[ty].name_end
+    let inner: i32 = arena.nodes[ty].a
+    if ne > ns {
+        if rf_span_is(src, ns, ne, "ptr") == 1 {
+            if inner == AST_NONE {
+                return 0
+            }
+            if arena.nodes[inner].kind == AST_TYPE and arena.nodes[inner].a == AST_NONE and rf_span_is(src, arena.nodes[inner].name_start, arena.nodes[inner].name_end, "void") == 1 {
+                if write == 1 {
+                    rf_puts(w, "*mut core::ffi::c_void")
+                }
+                return 1
+            }
+            if rf_type(w, arena, src, inner, need, 0) == 0 {
+                return 0
+            }
+            if write == 1 {
+                rf_puts(w, "*mut ")
+                let _it: i32 = rf_type(w, arena, src, inner, need, 1)
+            }
+            return 1
+        }
+        if rf_span_is(src, ns, ne, "array") == 1 {
+            if inner == AST_NONE {
+                return 0
+            }
+            if rf_type(w, arena, src, inner, need, 0) == 0 {
+                return 0
+            }
+            if write == 1 {
+                if ival > 0 {
+                    rf_putc(w, 91)
+                    let _it: i32 = rf_type(w, arena, src, inner, need, 1)
+                    rf_puts(w, "; ")
+                    rf_put_i32(w, ival)
+                    rf_putc(w, 93)
+                } else {
+                    rf_puts(w, "*mut ")
+                    let _it: i32 = rf_type(w, arena, src, inner, need, 1)
+                }
+            }
+            return 1
+        }
+        if rf_span_is(src, ns, ne, "string") == 1 or rf_span_is(src, ns, ne, "str") == 1 {
+            if write == 1 {
+                rf_puts(w, "*const core::ffi::c_char")
+            }
+            return 1
+        }
+        if rf_span_is(src, ns, ne, "void") == 1 {
+            if write == 1 {
+                rf_puts(w, "()")
+            }
+            return 1
+        }
+        if rf_span_is(src, ns, ne, "i8") == 1 { if write == 1 { rf_puts(w, "i8") }; return 1 }
+        if rf_span_is(src, ns, ne, "i16") == 1 { if write == 1 { rf_puts(w, "i16") }; return 1 }
+        if rf_span_is(src, ns, ne, "i32") == 1 { if write == 1 { rf_puts(w, "i32") }; return 1 }
+        if rf_span_is(src, ns, ne, "i64") == 1 { if write == 1 { rf_puts(w, "i64") }; return 1 }
+        if rf_span_is(src, ns, ne, "u8") == 1 { if write == 1 { rf_puts(w, "u8") }; return 1 }
+        if rf_span_is(src, ns, ne, "u16") == 1 { if write == 1 { rf_puts(w, "u16") }; return 1 }
+        if rf_span_is(src, ns, ne, "u32") == 1 { if write == 1 { rf_puts(w, "u32") }; return 1 }
+        if rf_span_is(src, ns, ne, "u64") == 1 { if write == 1 { rf_puts(w, "u64") }; return 1 }
+        if rf_span_is(src, ns, ne, "f32") == 1 { if write == 1 { rf_puts(w, "f32") }; return 1 }
+        if rf_span_is(src, ns, ne, "f64") == 1 { if write == 1 { rf_puts(w, "f64") }; return 1 }
+        if rf_span_is(src, ns, ne, "bool") == 1 { if write == 1 { rf_puts(w, "bool") }; return 1 }
+        let tid: i32 = rf_find_named(arena, src, ns, ne)
+        if tid == AST_NONE {
+            return 0
+        }
+        if need != null {
+            need[tid] = 1
+        }
+        if write == 1 {
+            rf_put_ident(w, src, ns, ne)
+        }
+        return 1
+    }
+    return 0
+}
+
+function rf_validate_fn(w: ptr<RfBuf>, arena: AstArena, src: ptr<u8>, fn: i32, need: ptr<u8>) -> i32 {
+    let rt: i32 = arena.nodes[fn].b
+    if rt != AST_NONE {
+        if rf_type(w, arena, src, rt, need, 0) == 0 {
+            return 0
+        }
+    }
+    let mut p: i32 = arena.nodes[fn].a
+    while p != AST_NONE {
+        if arena.nodes[p].kind != AST_PARAM {
+            return 0
+        }
+        if rf_type(w, arena, src, arena.nodes[p].a, need, 0) == 0 {
+            return 0
+        }
+        p = arena.nodes[p].next
+    }
+    return 1
+}
+
+function rf_fn_has_flow_api(arena: AstArena, src: ptr<u8>, fn: i32) -> i32 {
+    let mut i: i32 = 0
+    while i < arena.len {
+        if arena.nodes[i].kind == AST_ATTR and arena.nodes[i].b == fn {
+            if rf_span_is(src, arena.nodes[i].name_start, arena.nodes[i].name_end, "flow_api") == 1 {
+                return 1
+            }
+        }
+        i = i + 1
+    }
+    return 0
+}
+
+function rf_fn_count_same(arena: AstArena, src: ptr<u8>, fn: i32) -> i32 {
+    let ns: i32 = arena.nodes[fn].name_start
+    let ne: i32 = arena.nodes[fn].name_end
+    let mut n: i32 = 0
+    let mut i: i32 = 0
+    while i < arena.len {
+        if arena.nodes[i].kind == AST_FN and arena.nodes[i].c != AST_NONE and arena.nodes[i].ival == 0 {
+            if rf_span_eq(src, arena.nodes[i].name_start, arena.nodes[i].name_end, ns, ne) == 1 {
+                n = n + 1
+            }
+        }
+        i = i + 1
+    }
+    return n
+}
+
+function rf_export_sep(c: i32) -> i32 {
+    if c == 44 or c == 32 or c == 9 {
+        return 1
+    }
+    return 0
+}
+
+function rf_export_name_end(list: ptr<u8>, s: i32) -> i32 {
+    let mut e: i32 = s
+    while list[e] != 0 and rf_export_sep(list[e] as i32) == 0 {
+        e = e + 1
+    }
+    return e
+}
+
+function rf_export_repeat(list: ptr<u8>, s: i32, e: i32) -> i32 {
+    let mut p: i32 = 0
+    while p < s {
+        if rf_export_sep(list[p] as i32) == 1 {
+            p = p + 1
+        } else {
+            let q: i32 = rf_export_name_end(list, p)
+            if q - p == e - s and rf_span_eq_list(list as ptr<u8>, p, q, list, s, e) == 1 {
+                return 1
+            }
+            p = q
+        }
+    }
+    return 0
+}
+
+# First non-generic definition of an exported name, with a body.
+function rf_export_find_fn(arena: AstArena, root: i32, src: ptr<u8>, list: ptr<u8>, s: i32, e: i32) -> i32 {
+    let mut item: i32 = arena.nodes[root].a
+    while item != AST_NONE {
+        let fn: i32 = rf_unwrap(arena, item, AST_FN)
+        if fn != AST_NONE and arena.nodes[fn].c != AST_NONE and arena.nodes[fn].ival == 0 {
+            if rf_span_eq_list(src, arena.nodes[fn].name_start, arena.nodes[fn].name_end, list, s, e) == 1 {
+                return fn
+            }
+        }
+        item = arena.nodes[item].next
+    }
+    return AST_NONE
+}
+
+function rf_emit_fn(w: ptr<RfBuf>, arena: AstArena, src: ptr<u8>, fn: i32, kind: i32) {
+    # kind 0: --export NAME -> symbol flow_export_NAME as the Rust name too.
+    # kind 1: @flow_api -> plain C symbol, Rust name sanitized if a keyword.
+    rf_puts(w, "    #[link_name = \"")
+    if kind == 0 {
+        rf_puts(w, "flow_export_")
+    }
+    rf_put_span_raw(w, src, arena.nodes[fn].name_start, arena.nodes[fn].name_end)
+    rf_puts(w, "\"]\n    pub fn ")
+    if kind == 0 {
+        rf_puts(w, "flow_export_")
+    }
+    rf_put_ident(w, src, arena.nodes[fn].name_start, arena.nodes[fn].name_end)
+    rf_putc(w, 40)
+    let mut p: i32 = arena.nodes[fn].a
+    let mut first: i32 = 1
+    while p != AST_NONE {
+        if first == 0 {
+            rf_puts(w, ", ")
+        }
+        first = 0
+        rf_put_ident(w, src, arena.nodes[p].name_start, arena.nodes[p].name_end)
+        rf_puts(w, ": ")
+        let _pt: i32 = rf_type(w, arena, src, arena.nodes[p].a, null as ptr<u8>, 1)
+        p = arena.nodes[p].next
+    }
+    rf_putc(w, 41)
+    let rt: i32 = arena.nodes[fn].b
+    if rt != AST_NONE {
+        rf_puts(w, " -> ")
+        let _rt: i32 = rf_type(w, arena, src, rt, null as ptr<u8>, 1)
+    }
+    rf_puts(w, ";\n")
+}
+
+function rf_emit_struct(w: ptr<RfBuf>, arena: AstArena, src: ptr<u8>, id: i32) {
+    rf_puts(w, "#[allow(non_camel_case_types, non_snake_case, dead_code)]\n#[repr(C)]\n#[derive(Copy, Clone)]\npub struct ")
+    rf_put_ident(w, src, arena.nodes[id].name_start, arena.nodes[id].name_end)
+    rf_puts(w, " {\n")
+    let mut f: i32 = arena.nodes[id].a
+    while f != AST_NONE {
+        rf_puts(w, "    pub ")
+        rf_put_ident(w, src, arena.nodes[f].name_start, arena.nodes[f].name_end)
+        rf_puts(w, ": ")
+        let _ft: i32 = rf_type(w, arena, src, arena.nodes[f].a, null as ptr<u8>, 1)
+        rf_puts(w, ",\n")
+        f = arena.nodes[f].next
+    }
+    rf_puts(w, "}\n\n")
+}
+
+# C lowers an enum to a tag enum in a one-field struct:
+#   typedef enum { Name_V0, ... } Name_Tag;
+#   typedef struct { Name_Tag tag; } Name;
+# The Rust side mirrors both so the layout and ABI match.
+function rf_emit_enum(w: ptr<RfBuf>, arena: AstArena, src: ptr<u8>, id: i32) {
+    rf_puts(w, "#[allow(non_camel_case_types, non_snake_case, dead_code)]\n#[repr(C)]\n#[derive(Copy, Clone, PartialEq, Eq, Debug)]\npub enum ")
+    rf_put_ident(w, src, arena.nodes[id].name_start, arena.nodes[id].name_end)
+    rf_puts(w, "_Tag {\n")
+    let mut v: i32 = arena.nodes[id].a
+    while v != AST_NONE {
+        rf_puts(w, "    ")
+        rf_put_ident(w, src, arena.nodes[id].name_start, arena.nodes[id].name_end)
+        rf_putc(w, 95)
+        rf_put_ident(w, src, arena.nodes[v].name_start, arena.nodes[v].name_end)
+        rf_puts(w, " = ")
+        rf_put_i32(w, arena.nodes[v].ival)
+        rf_puts(w, ",\n")
+        v = arena.nodes[v].next
+    }
+    rf_puts(w, "}\n\n#[allow(non_camel_case_types, non_snake_case, dead_code)]\n#[repr(C)]\n#[derive(Copy, Clone, PartialEq, Eq)]\npub struct ")
+    rf_put_ident(w, src, arena.nodes[id].name_start, arena.nodes[id].name_end)
+    rf_puts(w, " {\n    pub tag: ")
+    rf_put_ident(w, src, arena.nodes[id].name_start, arena.nodes[id].name_end)
+    rf_puts(w, "_Tag,\n}\n\n")
+}
+
+# Emit the Rust bindings file into `out`. Returns its length, or -1 when the
+# program has an unsupported boundary type or the output does not fit.
+export function flowc_rust_ffi_emit(arena: AstArena, root: i32, src: ptr<u8>, out: ptr<u8>, out_cap: i32) -> i32 {
+    if root == AST_NONE or root < 0 {
+        return 0 - 1
+    }
+    if arena.nodes[root].kind != AST_PROGRAM {
+        return 0 - 1
+    }
+    if flowc_ast_reject_unsupported_with_deploy(arena, src, "flowc rust-ffi") != 0 {
+        return 0 - 1
+    }
+    let mut w: RfBuf = RfBuf { out: out, cap: out_cap, len: 0, err: 0 }
+    let need: ptr<u8> = malloc(arena.len as i64 + 1) as ptr<u8>
+    if need == null {
+        rf_puts(&w, "")
+        let _m: i32 = printf("flowc rust-ffi: out of memory\n")
+        return 0 - 1
+    }
+    let mut zi: i32 = 0
+    while zi <= arena.len {
+        need[zi] = 0
+        zi = zi + 1
+    }
+
+    let ev: string = getenv("FLOWC_EXPORT")
+    let elist: ptr<u8> = ev as ptr<u8>
+    let mut ok: i32 = 1
+
+    # Phase 1: validate exported signatures and mark the types they use.
+    if elist != null {
+        let mut s: i32 = 0
+        while elist[s] != 0 {
+            if rf_export_sep(elist[s] as i32) == 1 {
+                s = s + 1
+            } else {
+                let e: i32 = rf_export_name_end(elist, s)
+                if rf_export_repeat(elist, s, e) == 0 {
+                    let fn: i32 = rf_export_find_fn(arena, root, src, elist, s, e)
+                    if fn != AST_NONE {
+                        if rf_fn_count_same(arena, src, fn) > 1 {
+                            rf_fail(rf_line_of(src, arena.nodes[fn].start), "overloaded exported function: give the overloads distinct names")
+                            ok = 0
+                        } elif rf_validate_fn(&w, arena, src, fn, need) == 0 {
+                            rf_fail(rf_line_of(src, arena.nodes[fn].start), "unsupported boundary type in an exported function")
+                            ok = 0
+                        }
+                    }
+                }
+                s = e
+            }
+        }
+    }
+    let mut item: i32 = arena.nodes[root].a
+    while item != AST_NONE and ok == 1 {
+        let fn: i32 = rf_unwrap(arena, item, AST_FN)
+        if fn != AST_NONE and arena.nodes[fn].c != AST_NONE and arena.nodes[fn].ival == 0 {
+            if rf_fn_has_flow_api(arena, src, fn) == 1 {
+                if rf_fn_count_same(arena, src, fn) > 1 {
+                    rf_fail(rf_line_of(src, arena.nodes[fn].start), "overloaded @flow_api function: list the name with --export")
+                    ok = 0
+                } elif rf_validate_fn(&w, arena, src, fn, need) == 0 {
+                    rf_fail(rf_line_of(src, arena.nodes[fn].start), "unsupported boundary type in a @flow_api function")
+                    ok = 0
+                }
+            }
+        }
+        item = arena.nodes[item].next
+    }
+
+    # Phase 2: validate the fields of every needed struct until no new type
+    # is marked. A missing struct field type stops the emit.
+    if ok == 1 {
+        let mut more: i32 = 1
+        while more == 1 {
+            let mut before: i32 = 0
+            let mut ci: i32 = 0
+            while ci < arena.len {
+                if need[ci] == 1 {
+                    before = before + 1
+                }
+                ci = ci + 1
+            }
+            let mut fi: i32 = 0
+            while fi < arena.len and ok == 1 {
+                if need[fi] == 1 and arena.nodes[fi].kind == AST_STRUCT {
+                    let mut f: i32 = arena.nodes[fi].a
+                    while f != AST_NONE {
+                        if rf_type(&w, arena, src, arena.nodes[f].a, need, 0) == 0 {
+                            rf_fail(rf_line_of(src, arena.nodes[f].start), "unsupported field type in an exported struct")
+                            ok = 0
+                            f = AST_NONE
+                        } else {
+                            f = arena.nodes[f].next
+                        }
+                    }
+                }
+                fi = fi + 1
+            }
+            let mut after: i32 = 0
+            ci = 0
+            while ci < arena.len {
+                if need[ci] == 1 {
+                    after = after + 1
+                }
+                ci = ci + 1
+            }
+            if after == before {
+                more = 0
+            }
+        }
+    }
+    if ok == 0 {
+        free(need)
+        return 0 - 1
+    }
+
+    # Phase 3: write the Rust file.
+    rf_puts(&w, "// Generated by flowc from Flow C ABI exports. Do not edit by hand.\n")
+    rf_puts(&w, "// ABI: flow_export_ prefix v1 (docs/language/export-abi.md).\n")
+    rf_puts(&w, "// Link against the Flow library built with --library.\n\n")
+
+    let mut ti: i32 = 0
+    while ti < arena.len {
+        if need[ti] == 1 and arena.nodes[ti].kind == AST_ENUM {
+            rf_emit_enum(&w, arena, src, ti)
+        }
+        ti = ti + 1
+    }
+    ti = 0
+    while ti < arena.len {
+        if need[ti] == 1 and arena.nodes[ti].kind == AST_STRUCT {
+            rf_emit_struct(&w, arena, src, ti)
+        }
+        ti = ti + 1
+    }
+
+    let mut opened: i32 = 0
+    if elist != null {
+        let mut s: i32 = 0
+        while elist[s] != 0 {
+            if rf_export_sep(elist[s] as i32) == 1 {
+                s = s + 1
+            } else {
+                let e: i32 = rf_export_name_end(elist, s)
+                if rf_export_repeat(elist, s, e) == 0 {
+                    let fn: i32 = rf_export_find_fn(arena, root, src, elist, s, e)
+                    if fn == AST_NONE {
+                        rf_puts(&w, "// --export ")
+                        let mut x: i32 = s
+                        while x < e {
+                            rf_putc(&w, elist[x] as i32)
+                            x = x + 1
+                        }
+                        rf_puts(&w, ": not found in this TU\n")
+                    } else {
+                        if opened == 0 {
+                            rf_puts(&w, "#[allow(non_camel_case_types, non_snake_case, dead_code)]\nunsafe extern \"C\" {\n")
+                            opened = 1
+                        }
+                        rf_emit_fn(&w, arena, src, fn, 0)
+                    }
+                }
+                s = e
+            }
+        }
+    }
+    item = arena.nodes[root].a
+    while item != AST_NONE {
+        let fn: i32 = rf_unwrap(arena, item, AST_FN)
+        if fn != AST_NONE and arena.nodes[fn].c != AST_NONE and arena.nodes[fn].ival == 0 {
+            if rf_fn_has_flow_api(arena, src, fn) == 1 {
+                if opened == 0 {
+                    rf_puts(&w, "#[allow(non_camel_case_types, non_snake_case, dead_code)]\nunsafe extern \"C\" {\n")
+                    opened = 1
+                }
+                rf_emit_fn(&w, arena, src, fn, 1)
+            }
+        }
+        item = arena.nodes[item].next
+    }
+    if opened == 1 {
+        rf_puts(&w, "}\n")
+    }
+    free(need)
+    if w.err != 0 {
+        return 0 - 1
+    }
+    return w.len
+}
