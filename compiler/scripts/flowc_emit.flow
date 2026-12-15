@@ -2,7 +2,7 @@
 #
 #   ./flow tool compiler/scripts/flowc_emit.flow [--strict|--lenient]
 #       [--no-checks] [--no-warnings|--Werror] [--library] [--rust-ffi]
-#       [--export NAME]... [--module-name NAME] IN.flow OUT
+#       [--c-header] [--export NAME]... [--module-name NAME] IN.flow OUT
 #
 # This is the one C path for scripts and tools. Relative paths are taken
 # from the caller's directory.
@@ -24,7 +24,9 @@
 # FLOWC_EXPORT="a,b") appends a visible `flow_export_NAME` alias for each
 # function (#1030). --rust-ffi emits Rust bindings for the same exports and
 # @flow_api functions instead of C (#1995); OUT is then a .rs file.
-# --module-name is accepted for old command lines and does not change the C.
+# --c-header emits a C header for those exports and types (#1998); OUT is
+# then a .h file. --module-name is accepted for old command lines and does
+# not change the C.
 #
 # A program that imports modules, or uses the Field or dynamics DSL, is
 # bundled into one C unit from the repository root, so `stdlib/...` imports

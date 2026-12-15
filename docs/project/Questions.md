@@ -835,6 +835,19 @@ exists.
 
 ## Resolved Questions (Archive)
 
+### 2026-12-15: C header output for Flow C ABI exports (#1998)
+
+**Context:** Issue #1995 added direct Rust bindings. C and C++ callers, and
+Rust projects that use bindgen, still need declarations for the same exports
+and `#[repr(C)]`-compatible layouts. The owner asked to continue with the
+later slices named in that decision.
+
+**Recommendation:** Add `FLOWC_EMIT=c-header` and `flowc_emit --c-header`
+to the same module, sharing the export and type validation.
+
+**Answer (owner, 2026-12-15):** Accepted as the next slice under the
+2026-12-15 Rust FFI decision. Issue #1998 tracks it.
+
 ### 2026-12-15: Rust FFI bindings from Flow C ABI exports (#1995)
 
 **Context:** A Rust crate that calls a Flow library needs declarations for

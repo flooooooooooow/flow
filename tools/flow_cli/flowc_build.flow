@@ -381,7 +381,7 @@ function plan_fail(rc: i32) -> ptr<EmitPlan> {
     return p
 }
 
-export const EMIT_USAGE: string = "usage: ./flow tool compiler/scripts/flowc_emit.flow [--strict|--lenient] [--no-checks] [--no-warnings|--Werror] [--library] [--rust-ffi] [--export NAME]... IN.flow OUT"
+export const EMIT_USAGE: string = "usage: ./flow tool compiler/scripts/flowc_emit.flow [--strict|--lenient] [--no-checks] [--no-warnings|--Werror] [--library] [--rust-ffi] [--c-header] [--export NAME]... IN.flow OUT"
 
 function is_space_byte(c: i32) -> bool {
     return c == 32 or (c >= 9 and c <= 13)
@@ -464,6 +464,7 @@ export function flowc_emit_plan(root: string, cwd: string, args: ptr<ProcStrs>) 
     let mut checks: string = env_or("FLOWC_CHECKS", "1")
     let mut library: string = env_or("FLOWC_LIBRARY", "0")
     let mut rust_ffi: string = env_or("FLOWC_RUST_FFI", "0")
+    let mut c_header: string = env_or("FLOWC_C_HEADER", "0")
     let mut exports: string = env("FLOWC_EXPORT")
     let mut warnings: string = env_or("FLOWC_WARNINGS", "1")
     let mut werror: string = env_or("FLOWC_WERROR", "0")
@@ -491,6 +492,11 @@ export function flowc_emit_plan(root: string, cwd: string, args: ptr<ProcStrs>) 
             i = i + 1
         } elif s_eq(a, "--rust-ffi") {
             rust_ffi = "1"
+            c_header = "0"
+            i = i + 1
+        } elif s_eq(a, "--c-header") {
+            c_header = "1"
+            rust_ffi = "0"
             i = i + 1
         } elif s_eq(a, "--export") {
             if i + 1 >= sl_len(args) {
@@ -571,6 +577,8 @@ export function flowc_emit_plan(root: string, cwd: string, args: ptr<ProcStrs>) 
         sl_push(p.sets, "FLOWC_EXPORT=" + exports)
         if s_eq(rust_ffi, "1") {
             sl_push(p.sets, "FLOWC_EMIT=rust-ffi")
+        } elif s_eq(c_header, "1") {
+            sl_push(p.sets, "FLOWC_EMIT=c-header")
         }
         sl_push(p.sets, "FLOWC_IN=" + abs_from(cwd, program))
         sl_push(p.sets, "FLOWC_OUT=" + abs_from(cwd, c_out))
@@ -588,6 +596,8 @@ export function flowc_emit_plan(root: string, cwd: string, args: ptr<ProcStrs>) 
     sl_push(p.sets, "FLOWC_EXPORT=" + exports)
     if s_eq(rust_ffi, "1") {
         sl_push(p.sets, "FLOWC_EMIT=rust-ffi")
+    } elif s_eq(c_header, "1") {
+        sl_push(p.sets, "FLOWC_EMIT=c-header")
     }
     sl_push(p.sets, "FLOWC_IN=" + program)
     sl_push(p.sets, "FLOWC_OUT=" + c_out)
