@@ -73,10 +73,19 @@ Boundary types map as follows:
 | `string`, `str` | `*const core::ffi::c_char` |
 | `ptr<T>` | `*mut T` |
 | `ptr<void>` | `*mut core::ffi::c_void` |
-| `array<T, N>`, `[T; N]` | `[T; N]` |
+| `array<T, N>`, `[T; N]` (struct field) | `[T; N]` |
+| `array<T, N>`, `[T; N]` (function parameter) | `*mut T`; nested rows as `*mut [T; M]` |
+| `array<T, N>`, `[T; N]` (function return) | `__flowc_arr_<mangle> { pub v: [T; N] }` |
 | `array<T>` | `*mut T` |
-| `cfn(A) -> R` | `Option<unsafe extern "C" fn(A) -> R>` |
+| `cfn(A) -> R` (parameter, field or nested type) | `Option<unsafe extern "C" fn(A) -> R>` |
+| `cfn(A) -> R` (function return) | `*mut core::ffi::c_void` |
 | struct, enum | the same name, declared above the extern block |
+
+Sized arrays follow the C backend's ABI: a parameter decays to a pointer to
+its row, and a return value is the `__flowc_arr_<mangle>` wrapper struct,
+which the Rust file declares next to the Flow structs. A `cfn` return value
+is `*mut core::ffi::c_void` for the same reason: the C backend returns a
+function pointer as `void*`.
 
 A span, closure, vector, generic type, unknown type or overloaded export
 stops the emit with `flowc rust-ffi: line N: ...` and a nonzero exit status.
@@ -106,7 +115,8 @@ and `<stdint.h>`, and wraps declarations in `extern "C"` for C++. It writes:
   `cfn(...) -> R` parameters and fields as `R (*)(...)` or `R (*field)(...)`.
 - Prototypes `R flow_export_NAME(...)` for each name in `--export`, plus
   each non-overloaded `@flow_api` function under its plain C name. Zero
-  parameters are written as `(void)`.
+  parameters are written as `(void)`. A `cfn` return type is `void*`, as
+  the C backend emits it.
 
 A span, closure, vector, generic type, unknown type or overloaded export
 stops the emit with `flowc c-header: line N: ...` and a nonzero exit status.
