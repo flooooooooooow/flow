@@ -528,10 +528,11 @@ function flowc_ast_reject_at(arena: AstArena, src: ptr<u8>, who: string, bad: i3
 }
 
 # The same as flowc_ast_reject_unsupported_but(..., AST_RECORD_UPDATE), also
-# passing over the `deploy` nodes. The type checker and the MLIR emitter use
-# this: the checker checks the program's functions, and the MLIR emitter
-# records the partition as a `func.func` attribute (slice 4). The C and JS
-# emitters keep refusing `deploy` through flowc_ast_reject_unsupported_but.
+# passing over the `deploy` nodes. The type checker and both lowering
+# emitters use this: the checker checks the program's functions, the MLIR
+# emitter records the partition as a `func.func` attribute (slice 4a), and
+# the C emitter marks each member function (slice 4b). The JS emitter keeps
+# refusing `deploy` through flowc_ast_reject_unsupported.
 export function flowc_ast_reject_unsupported_with_deploy(arena: AstArena, src: ptr<u8>, who: string) -> i32 {
     let mut i: i32 = 0
     while i < arena.len {

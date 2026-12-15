@@ -59,10 +59,10 @@ function check_package_table() -> i32 {
     if not write_text(pkg + "/targets/board.toml", BOARD) { return T_FAIL }
     if not write_text(pkg + "/src/main.flow", PROGRAM) { return T_FAIL }
     let argv: ptr<ProcStrs> = sl_of3("./flow", "compile", pkg + "/src/main.flow")
-    let _rc: i32 = t_run_argv(argv)
+    let rc: i32 = t_run_argv(argv)
     let out: string = read_text(t_out()) + read_text(t_err())
     if a_contains(out, "unknown deploy target") { return T_FAIL }
-    if not a_contains(out, "unsupported in Stage-A: deploy partition") { return T_FAIL }
+    if not a_eq_int(rc, 0, "the package board compiles the partition") { return T_FAIL }
     return T_PASS
 }
 

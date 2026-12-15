@@ -365,8 +365,13 @@ function main() -> i32 {
     compile_module(host, "noalias", "token ast ast_index")
     hdrs(hdr, "noalias")
 
+    # Deploy check and member lookup, used by cgen since slice 4b.
+    hdrs(hdr, "fileio")
+    compile_module(host, "deploy", "ast fileio")
+    hdrs(hdr, "deploy")
+
     # Sixth module: cgen.flow (imports token/ast/type_id/noalias/region).
-    compile_module(host, "cgen", "token ast ast_index effects proof_lower attributes sort_plans sort_sites type_id noalias region")
+    compile_module(host, "cgen", "token ast ast_index effects proof_lower attributes sort_plans sort_sites type_id noalias region deploy")
     let cg: ptr<ProcStrs> = sl_of3("flowc_cgen_emit", "flowc_cgen_emit_ex", "typedef struct CgenBuf")
     sl_push2(cg, "#include <string.h>", " % ")
     module_needs("cgen", cg)

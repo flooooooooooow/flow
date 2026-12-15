@@ -5,7 +5,8 @@
 # or a key, or a partition no function joined, cost nothing and caught
 # nothing. flowc now holds a partition to the target table and to its
 # members. The fact rules (floats, heap, threads) need types and follow with
-# the backends, so a correct block still stops at `unsupported in Stage-A`.
+# the backends. Both backends lower the block: MLIR puts the partition names
+# on the function, and C writes one marker comment above each member.
 
 import "tools/flow_cli/sys.flow"
 import "tests/scripts/harness.flow"
@@ -42,8 +43,12 @@ function check_text(bin: string, name: string, text: string, profile: string, ro
 
 function check_good_block(bin: string) -> i32 {
     let rc: i32 = check_text(bin, "good", GOOD, "", t_root())
-    if not a_true("a checked block still stops at the backend", rc != 0) { return T_FAIL }
-    if not a_contains(said(), "unsupported in Stage-A: deploy partition") { return T_FAIL }
+    if not a_true("a checked block compiles to C", rc == 0) { return T_FAIL }
+    let ctext: string = read_text(t_tmp() + "/good.c")
+    if not a_contains(ctext, "/* flow.deploy: Pedalboard partition audio target macos-arm64 */") {
+        outln("the member function carries no partition mark")
+        return T_FAIL
+    }
     if a_contains(said(), "deploy check failed") {
         outln("a correct block failed the deploy check")
         return T_FAIL
@@ -166,11 +171,10 @@ function check_fact_stack(bin: string) -> i32 {
 
 function check_facts_pass_on_wide_target(bin: string) -> i32 {
     # macos-arm64 carries f64 and a free heap, so the same keys pass there
-    # and the block reaches the backend refusal.
+    # and the block lowers to C.
     let text: string = s_replace(s_replace(GOOD, "precision f32", "precision f64"), "heap none", "heap free")
     let rc: i32 = check_text(bin, "factwide", text, "", t_root())
-    if not a_true("the block still stops at the backend", rc != 0) { return T_FAIL }
-    if not a_contains(said(), "unsupported in Stage-A: deploy partition") { return T_FAIL }
+    if not a_true("keys a wide target allows compile to C", rc == 0) { return T_FAIL }
     if a_contains(said(), "deploy check failed") {
         outln("keys a wide target allows failed the deploy check")
         return T_FAIL
@@ -205,8 +209,7 @@ function check_member_atomic(bin: string) -> i32 {
 function check_member_thread_ok_on_wide_target(bin: string) -> i32 {
     let text: string = s_replace(THREAD_MEMBER, "cortex-m4", "macos-arm64")
     let rc: i32 = check_text(bin, "memberthreadok", text, "", t_root())
-    if not a_true("the block still stops at the backend", rc != 0) { return T_FAIL }
-    if not a_contains(said(), "unsupported in Stage-A: deploy partition") { return T_FAIL }
+    if not a_true("a thread on a wide target compiles to C", rc == 0) { return T_FAIL }
     if a_contains(said(), "deploy check failed") {
         outln("a thread on a wide target failed the deploy check")
         return T_FAIL
@@ -231,8 +234,12 @@ function check_member_heap(bin: string) -> i32 {
 function check_member_facts_pass_on_wide_target(bin: string) -> i32 {
     let text: string = s_replace(F64_MEMBER, "cortex-m4", "macos-arm64")
     let rc: i32 = check_text(bin, "memberwide", text, "", t_root())
-    if not a_true("the block still stops at the backend", rc != 0) { return T_FAIL }
-    if not a_contains(said(), "unsupported in Stage-A: deploy partition") { return T_FAIL }
+    if not a_true("an f64 member on a wide target compiles to C", rc == 0) { return T_FAIL }
+    let ctext: string = read_text(t_tmp() + "/memberwide.c")
+    if not a_contains(ctext, "/* flow.deploy: Board partition core target macos-arm64 */") {
+        outln("the f64 member carries no partition mark")
+        return T_FAIL
+    }
     if a_contains(said(), "deploy check failed") {
         outln("an f64 member on a wide target failed the deploy check")
         return T_FAIL
@@ -242,9 +249,9 @@ function check_member_facts_pass_on_wide_target(bin: string) -> i32 {
 
 function check_no_table_says_so(bin: string) -> i32 {
     # A build with no table cannot check target names. It says so once, so a
-    # missing table is visible and a misspelt target passes nowhere.
+    # missing table is visible. The program still lowers.
     let rc: i32 = check_text(bin, "notable", GOOD, "", "")
-    if not a_true("the program still stops at the backend", rc != 0) { return T_FAIL }
+    if not a_true("the program still compiles when the table is missing", rc == 0) { return T_FAIL }
     if not a_contains(said(), "deploy target names were not checked") { return T_FAIL }
     return T_PASS
 }

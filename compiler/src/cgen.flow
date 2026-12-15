@@ -15,7 +15,7 @@ import .ast {
     AST_FLOAT, AST_FOR, AST_WHILE, AST_ASSIGN, AST_EXPR_STMT, AST_UNARY,
     AST_BREAK, AST_CONTINUE, AST_MATCH, AST_MATCH_ARM, AST_TYPE_ALIAS,
     AST_EXTERN_TYPE, AST_C_INCLUDE, AST_C_EMBED, AST_C_IMPORT, AST_ENUM,
-    AST_DEFER, AST_IF_EXPR, AST_IDENT_SORT_MOD, AST_FIELD, flowc_ast_reject_unsupported_but, AST_RECORD_UPDATE, AST_GPU_FRAME,
+    AST_DEFER, AST_IF_EXPR, AST_IDENT_SORT_MOD, AST_FIELD, flowc_ast_reject_unsupported_but, flowc_ast_reject_unsupported_with_deploy, AST_RECORD_UPDATE, AST_GPU_FRAME,
     AST_MATCH_ARM_EXT, AST_LAYOUT, AST_PIPE_BLOCK, PIPE_BLOCK_CHOOSE, AST_IDENT_FORK_SRC, AST_SORT_BY, AST_TYPE_FIXED_ARRAY, AST_TRY, AST_VECTOR_LIT, flowc_ast_chain_len,
     flowc_ast_enum_of_const,
     AST_EFFECT, AST_CAPABILITY, AST_HANDLE, AST_TYPE_CAPABILITY,
@@ -42,6 +42,7 @@ import .effects {
     flowc_eff_is_effect, flowc_eff_is_cap, flowc_eff_cap_has_method
 }
 import .proof_lower { flowc_proof_erase }
+import .deploy { flowc_deploy_member_where }
 import .type_id {
     flowc_type_id_builtin_kind, flowc_type_family_id, flowc_type_schema_id,
     flowc_type_transport_safe, flowc_type_schema_revision, flowc_type_member_count,
@@ -14210,11 +14211,59 @@ function flowc_cgen_emit_span_data_temps(w: ptr<CgenBuf>, arena: AstArena, src: 
     }
 }
 
+# A member of a deploy partition carries one comment with its block,
+# partition and target (docs/design/deploy-partitions.md, slice 4b). The C
+# compiler ignores it; a reader and a test see which target facts the
+# function must obey. A function outside every partition adds nothing.
+function flowc_cgen_put_deploy_mark(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) {
+    let buf_arr: array<u8, 512> = []
+    let buf: ptr<u8> = &buf_arr[0]
+    let n: i32 = flowc_deploy_member_where(arena, src, id, buf, 512)
+    if n <= 0 {
+        return
+    }
+    let sp: array<i32, 2> = [0, 0]
+    let mut cnt: i32 = 0
+    let mut k: i32 = 0
+    while k < n {
+        if buf[k] == 32 and cnt < 2 {
+            sp[cnt] = k
+            cnt = cnt + 1
+        }
+        k = k + 1
+    }
+    if cnt != 2 {
+        return
+    }
+    flowc_cgen_puts(w, "/* flow.deploy: ")
+    k = 0
+    while k < sp[0] {
+        flowc_cgen_putc(w, buf[k] as i32)
+        k = k + 1
+    }
+    flowc_cgen_puts(w, " partition ")
+    k = sp[0] + 1
+    while k < sp[1] {
+        flowc_cgen_putc(w, buf[k] as i32)
+        k = k + 1
+    }
+    flowc_cgen_puts(w, " target ")
+    k = sp[1] + 1
+    while k < n {
+        flowc_cgen_putc(w, buf[k] as i32)
+        k = k + 1
+    }
+    flowc_cgen_puts(w, " */\n")
+}
+
 function flowc_cgen_emit_fn(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) {
     # Stage-A CLI: main(argc, argv) → int main(int …, char **…) regardless of Flow types.
     let cli_main: i32 = flowc_cgen_is_cli_main(arena, src, id)
     # Set current function for scoped param lookups (pointer field access).
     w[0].cur_fn = id
+    if arena.nodes[id].c != AST_NONE and w[0].na_clone == 0 {
+        flowc_cgen_put_deploy_mark(w, arena, src, id)
+    }
     if cli_main == 1 {
         let p0: i32 = arena.nodes[id].a
         let p1: i32 = arena.nodes[p0].next
@@ -16090,7 +16139,7 @@ export function flowc_cgen_emit_sigs(
     let t_low: i64 = flowc_cgen_prof_begin()
     flowc_proof_erase(arena, root)
     # Record update lowers here (flowc_cgen_emit_expr); the rest refuse.
-    if flowc_ast_reject_unsupported_but(arena, src, "flowc cgen", AST_RECORD_UPDATE) != 0 {
+    if flowc_ast_reject_unsupported_with_deploy(arena, src, "flowc cgen") != 0 {
         flowc_cgen_prof_end(CGEN_PROF_LOWERING, t_low)
         return 0 - 1
     }
