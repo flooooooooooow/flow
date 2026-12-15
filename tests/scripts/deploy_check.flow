@@ -158,6 +158,36 @@ const F64_MEMBER: string = "deploy Board on \"cortex-m4\" {\n    partition core 
 
 const HEAP_MEMBER: string = "extern {\n    function malloc(size: i64) -> ptr<u8>\n}\n\ndeploy Board on \"cortex-m4\" {\n    partition core {\n        profile flight\n    }\n}\n\n@in(core)\nfunction make() -> ptr<u8> {\n    let p: ptr<u8> = malloc(16)\n    return p\n}\n\nfunction main() -> i32 {\n    return 0\n}\n"
 
+const THREAD_MEMBER: string = "extern {\n    function flow_thread_spawn(start: ptr<i8>, arg: ptr<i8>) -> i64\n}\n\ndeploy Board on \"cortex-m4\" {\n    partition core {\n        profile flight\n    }\n}\n\n@in(core)\nfunction go() -> i64 {\n    return flow_thread_spawn(null, null)\n}\n\nfunction main() -> i32 {\n    return 0\n}\n"
+
+const ATOMIC_MEMBER: string = "extern {\n    function flow_atomic_load_i32(p: ptr<i32>, m: i32) -> i32\n}\n\ndeploy Board on \"cortex-m4\" {\n    partition core {\n        profile flight\n    }\n}\n\n@in(core)\nfunction go() -> i32 {\n    return flow_atomic_load_i32(null, 0)\n}\n\nfunction main() -> i32 {\n    return 0\n}\n"
+
+function check_member_thread(bin: string) -> i32 {
+    let rc: i32 = check_text(bin, "memberthread", THREAD_MEMBER, "", t_root())
+    if not a_true("a thread on a single-thread target stops the build", rc != 0) { return T_FAIL }
+    if not a_contains(said(), "error: the target runs one thread") { return T_FAIL }
+    return T_PASS
+}
+
+function check_member_atomic(bin: string) -> i32 {
+    let rc: i32 = check_text(bin, "memberatomic", ATOMIC_MEMBER, "", t_root())
+    if not a_true("an atomic on an atomics-free target stops the build", rc != 0) { return T_FAIL }
+    if not a_contains(said(), "error: the target has no atomics") { return T_FAIL }
+    return T_PASS
+}
+
+function check_member_thread_ok_on_wide_target(bin: string) -> i32 {
+    let text: string = s_replace(THREAD_MEMBER, "cortex-m4", "macos-arm64")
+    let rc: i32 = check_text(bin, "memberthreadok", text, "", t_root())
+    if not a_true("the block still stops at the backend", rc != 0) { return T_FAIL }
+    if not a_contains(said(), "unsupported in Stage-A: deploy partition") { return T_FAIL }
+    if a_contains(said(), "deploy check failed") {
+        outln("a thread on a wide target failed the deploy check")
+        return T_FAIL
+    }
+    return T_PASS
+}
+
 function check_member_f64(bin: string) -> i32 {
     let rc: i32 = check_text(bin, "memberf64", F64_MEMBER, "", t_root())
     if not a_true("an f64 member on an f32-only target stops the build", rc != 0) { return T_FAIL }
@@ -231,6 +261,12 @@ function main() -> i32 {
     t_end("fact_stack", check_fact_stack(bin))
     t_start()
     t_end("facts_pass_on_wide_target", check_facts_pass_on_wide_target(bin))
+    t_start()
+    t_end("member_thread", check_member_thread(bin))
+    t_start()
+    t_end("member_atomic", check_member_atomic(bin))
+    t_start()
+    t_end("member_thread_ok_on_wide_target", check_member_thread_ok_on_wide_target(bin))
     t_start()
     t_end("member_f64", check_member_f64(bin))
     t_start()
