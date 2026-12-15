@@ -86,6 +86,33 @@ Build the Flow side with `--library` and the same `--export` list so the
 Rust names resolve; see `FlowFfiBuffer` in
 [the zero-copy FFI buffer ABI](ffi-buffer.md) for pointer and length pairs.
 
+## C header (#1998)
+
+`flowc` also writes a C header for the same exports and types:
+
+```
+./flow tool compiler/scripts/flowc_emit.flow --c-header --export add prog.flow prog.h
+FLOWC_EMIT=c-header FLOWC_EXPORT="add" FLOWC_IN=prog.flow FLOWC_OUT=prog.h flowc
+```
+
+The header has the include guard `FLOW_EXPORT_H`, includes `<stdbool.h>`
+and `<stdint.h>`, and wraps declarations in `extern "C"` for C++. It writes:
+
+- `typedef enum { Name_V0, ... } Name_Tag;` and
+  `typedef struct { Name_Tag tag; } Name;` for each needed enum.
+- `typedef struct Name { ... } Name;` for each needed non-generic struct,
+  in by-value dependency order. Fixed arrays appear as `T field[N]`, dynamic
+  arrays as `T*`, `string`/`str` as `const char*`, `ptr<T>` as `T*`, and
+  `cfn(...) -> R` parameters and fields as `R (*)(...)` or `R (*field)(...)`.
+- Prototypes `R flow_export_NAME(...)` for each name in `--export`, plus
+  each non-overloaded `@flow_api` function under its plain C name. Zero
+  parameters are written as `(void)`.
+
+A span, closure, vector, generic type, unknown type or overloaded export
+stops the emit with `flowc c-header: line N: ...` and a nonzero exit status.
+Fixed arrays in exported function signatures and bundle mode stop the emit
+the same way. Slice 1 covers a single-file library.
+
 ## Emscripten usage
 
 ```

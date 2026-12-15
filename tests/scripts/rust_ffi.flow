@@ -1,8 +1,9 @@
-# Rust bindings for Flow C ABI exports (docs/language/export-abi.md, #1995).
+# Rust bindings and C headers for Flow C ABI exports
+# (docs/language/export-abi.md, #1995, #1998).
 #
-# flowc reads the AST and writes a Rust file whose #[repr(C)] types and
-# extern "C" declarations match what the C backend emits for --export and
-# @flow_api. Unsupported boundary types fail with a line-numbered error.
+# flowc reads the AST and writes a Rust file or a C header whose types and
+# declarations match what the C backend emits for --export and @flow_api.
+# Unsupported boundary types fail with a line-numbered error.
 
 import "tools/flow_cli/sys.flow"
 import "tests/scripts/harness.flow"
@@ -25,13 +26,13 @@ function said() -> string {
     return read_text(t_out()) + read_text(t_err())
 }
 
-function emit_text(bin: string, name: string, text: string, exports: string, extra: string) -> i32 {
+function emit_text(bin: string, name: string, text: string, exports: string, extra: string, mode: string) -> i32 {
     let src: string = t_tmp() + "/" + name + ".flow"
     if not write_text(src, text) { return T_FAIL }
     let c: ptr<ProcCmd> = t_cmd(sl_of1(bin))
     proc_env(c, "FLOWC_IN", src)
     proc_env(c, "FLOWC_OUT", t_tmp() + "/" + name + ".rs")
-    proc_env(c, "FLOWC_EMIT", "rust-ffi")
+    proc_env(c, "FLOWC_EMIT", mode)
     proc_env(c, "FLOWC_EXPORT", exports)
     proc_env(c, "FLOW_REPO_ROOT", t_root())
     if s_len(extra) > 0 {
@@ -41,7 +42,7 @@ function emit_text(bin: string, name: string, text: string, exports: string, ext
 }
 
 function check_emit(bin: string) -> i32 {
-    let rc: i32 = emit_text(bin, "lib", LIB, "add,take,scale,missing", "")
+    let rc: i32 = emit_text(bin, "lib", LIB, "add,take,scale,missing", "", "rust-ffi")
     if not a_true("rust bindings emit succeeds", rc == 0) { return T_FAIL }
     let rs: string = read_text(t_tmp() + "/lib.rs")
     if not a_contains(rs, "pub enum Shape_Tag {") { return T_FAIL }
@@ -88,7 +89,7 @@ function check_emit_plan(bin: string) -> i32 {
 
 function check_unsupported_type(bin: string) -> i32 {
     let bad: string = "function bad(xs: span<i32>) -> i32 {\n    return 0\n}\n"
-    let rc: i32 = emit_text(bin, "bad", bad, "bad", "")
+    let rc: i32 = emit_text(bin, "bad", bad, "bad", "", "rust-ffi")
     if not a_true("a span parameter stops the emit", rc != 0) { return T_FAIL }
     if not a_contains(said(), "flowc rust-ffi: line 1: unsupported boundary type in an exported function") { return T_FAIL }
     if not a_contains(said(), "flowc emit: rust ffi failed") { return T_FAIL }
@@ -97,7 +98,7 @@ function check_unsupported_type(bin: string) -> i32 {
 
 function check_overloaded_api(bin: string) -> i32 {
     let text: string = "@flow_api\nfunction f(a: i32) -> i32 {\n    return a\n}\n\n@flow_api\nfunction f(a: f64) -> f64 {\n    return a\n}\n"
-    let rc: i32 = emit_text(bin, "ovapi", text, "", "")
+    let rc: i32 = emit_text(bin, "ovapi", text, "", "", "rust-ffi")
     if not a_true("an overloaded @flow_api function stops the emit", rc != 0) { return T_FAIL }
     if not a_contains(said(), "overloaded @flow_api function: list the name with --export") { return T_FAIL }
     return T_PASS
@@ -105,7 +106,7 @@ function check_overloaded_api(bin: string) -> i32 {
 
 function check_overloaded_export(bin: string) -> i32 {
     let text: string = "function f(a: i32) -> i32 {\n    return a\n}\n\nfunction f(a: f64) -> f64 {\n    return a\n}\n"
-    let rc: i32 = emit_text(bin, "ovexport", text, "f", "")
+    let rc: i32 = emit_text(bin, "ovexport", text, "f", "", "rust-ffi")
     if not a_true("an overloaded exported name stops the emit", rc != 0) { return T_FAIL }
     if not a_contains(said(), "overloaded exported function: give the overloads distinct names") { return T_FAIL }
     return T_PASS
@@ -113,7 +114,7 @@ function check_overloaded_export(bin: string) -> i32 {
 
 function check_bundle_refused(bin: string) -> i32 {
     let text: string = "import std.math\n\nfunction add(a: i32, b: i32) -> i32 {\n    return a + b\n}\n"
-    let rc: i32 = emit_text(bin, "bundle", text, "add", "1")
+    let rc: i32 = emit_text(bin, "bundle", text, "add", "1", "rust-ffi")
     if not a_true("bundle mode stops the emit", rc != 0) { return T_FAIL }
     if not a_contains(said(), "flowc rust-ffi: imports and bundle mode are not supported yet") { return T_FAIL }
     return T_PASS
@@ -134,7 +135,7 @@ function check_rustc_roundtrip(bin: string) -> i32 {
     proc_env(c, "FLOWC_EMIT", "")
     proc_env(c, "FLOW_REPO_ROOT", t_root())
     if not a_true("the C library emits", t_run(c) == 0) { return T_FAIL }
-    if not a_true("the rust bindings emit", emit_text(bin, "rt", LIB2, "add,bump,area", "") == 0) { return T_FAIL }
+    if not a_true("the rust bindings emit", emit_text(bin, "rt", LIB2, "add,bump,area", "", "rust-ffi") == 0) { return T_FAIL }
     let cc: ptr<ProcStrs> = sl_of3("cc", "-O0", "-c")
     sl_push(cc, cfile)
     sl_push(cc, "-o")
@@ -151,6 +152,108 @@ function check_rustc_roundtrip(bin: string) -> i32 {
     if not a_true("the Rust consumer compiles", t_run_argv(rc_argv) == 0) { return T_FAIL }
     if not a_true("the Rust consumer runs", t_run_argv(sl_of1(t_tmp() + "/consumer")) == 0) { return T_FAIL }
     if not a_contains(read_text(t_out()), "rust ffi ok") { return T_FAIL }
+    return T_PASS
+}
+
+function check_c_header(bin: string) -> i32 {
+    let rc: i32 = emit_text(bin, "hdr", LIB, "add,take,scale,missing", "", "c-header")
+    if not a_true("the C header emits", rc == 0) { return T_FAIL }
+    let hdr: string = read_text(t_tmp() + "/hdr.rs")
+    if not a_contains(hdr, "#ifndef FLOW_EXPORT_H") { return T_FAIL }
+    if not a_contains(hdr, "#include <stdint.h>") { return T_FAIL }
+    if not a_contains(hdr, "#ifdef __cplusplus") { return T_FAIL }
+    if not a_contains(hdr, "typedef enum { Shape_Circle, Shape_Square } Shape_Tag;") { return T_FAIL }
+    if not a_contains(hdr, "typedef struct { Shape_Tag tag; } Shape;") { return T_FAIL }
+    if not a_contains(hdr, "typedef struct Vec2 {") { return T_FAIL }
+    if not a_contains(hdr, "  float x;") { return T_FAIL }
+    if not a_contains(hdr, "} Vec2;") { return T_FAIL }
+    if not a_contains(hdr, "typedef struct Packet {") { return T_FAIL }
+    if not a_contains(hdr, "  uint64_t id;") { return T_FAIL }
+    if not a_contains(hdr, "  const char* name;") { return T_FAIL }
+    if not a_contains(hdr, "  uint8_t* data;") { return T_FAIL }
+    if not a_contains(hdr, "  int32_t fixed[4];") { return T_FAIL }
+    if not a_contains(hdr, "  double* dyn;") { return T_FAIL }
+    if not a_contains(hdr, "  int32_t (*cb)(int32_t);") { return T_FAIL }
+    if not a_contains(hdr, "  Shape tag;") { return T_FAIL }
+    if not a_contains(hdr, "  Vec2 p;") { return T_FAIL }
+    if not a_contains(hdr, "} Packet;") { return T_FAIL }
+    if not a_contains(hdr, "/* C ABI functions */") { return T_FAIL }
+    if not a_contains(hdr, "int32_t flow_export_add(int32_t, int32_t);") { return T_FAIL }
+    if not a_contains(hdr, "int32_t flow_export_take(Packet);") { return T_FAIL }
+    if not a_contains(hdr, "double flow_export_scale(double, double);") { return T_FAIL }
+    if not a_contains(hdr, "int32_t origin(void);") { return T_FAIL }
+    if not a_contains(hdr, "/* --export missing: not found in this TU */") { return T_FAIL }
+    if not a_contains(hdr, "#endif /* FLOW_EXPORT_H */") { return T_FAIL }
+    let order_src: string = "struct Outer { inner: Inner }\nstruct Inner { x: i32 }\nfunction get(o: Outer) -> i32 {\n    return o.inner.x\n}\n"
+    if not a_true("the dependency-order program emits", emit_text(bin, "order", order_src, "get", "", "c-header") == 0) { return T_FAIL }
+    let ord: string = read_text(t_tmp() + "/order.rs")
+    let inner_at: i32 = s_find(ord, "} Inner;", 0)
+    let outer_at: i32 = s_find(ord, "} Outer;", 0)
+    if not a_true("a by-value dependency struct is defined before its user", inner_at >= 0 and outer_at > inner_at) { return T_FAIL }
+    return T_PASS
+}
+
+function check_c_header_plan(bin: string) -> i32 {
+    let src: string = t_tmp() + "/hplan.flow"
+    let out: string = t_tmp() + "/hplan.h"
+    if not write_text(src, LIB) { return T_FAIL }
+    let av: ptr<ProcStrs> = sl_of3("./flow", "tool", "compiler/scripts/flowc_emit.flow")
+    sl_push(av, "--c-header")
+    sl_push(av, "--export")
+    sl_push(av, "add")
+    sl_push(av, src)
+    sl_push(av, out)
+    let c: ptr<ProcCmd> = t_cmd(av)
+    proc_env(c, "FLOWC_BIN", bin)
+    proc_env(c, "FLOW_REPO_ROOT", t_root())
+    let rc: i32 = t_run(c)
+    if not a_true("flowc_emit --c-header succeeds", rc == 0) { return T_FAIL }
+    if not a_file_contains(out, "int32_t flow_export_add(int32_t, int32_t);") { return T_FAIL }
+    return T_PASS
+}
+
+function check_c_header_compile(bin: string) -> i32 {
+    let need: i32 = t_need("cc")
+    if need != T_PASS { return need }
+    let src: string = t_tmp() + "/ch.flow"
+    let cfile: string = t_tmp() + "/ch_lib.c"
+    if not write_text(src, LIB2) { return T_FAIL }
+    let c: ptr<ProcCmd> = t_cmd(sl_of1(bin))
+    proc_env(c, "FLOWC_IN", src)
+    proc_env(c, "FLOWC_OUT", cfile)
+    proc_env(c, "FLOWC_LIBRARY", "1")
+    proc_env(c, "FLOWC_EXPORT", "add,bump,area")
+    proc_env(c, "FLOWC_EMIT", "")
+    proc_env(c, "FLOW_REPO_ROOT", t_root())
+    if not a_true("the C library emits", t_run(c) == 0) { return T_FAIL }
+    if not a_true("the C header emits", emit_text(bin, "ch", LIB2, "add,bump,area", "", "c-header") == 0) { return T_FAIL }
+    if not write_text(t_tmp() + "/ch.h", read_text(t_tmp() + "/ch.rs")) { return T_FAIL }
+    let main_c: string = "#include \"ch.h\"\n#include <stdio.h>\nint main(void) {\n    if (flow_export_add(2, 3) != 5) return 1;\n    if (origin() != 7) return 2;\n    Packet p = { .id = 4, .x = 1.5, .tag = { .tag = Shape_Circle }, .p = { .x = 3.0f, .y = 4.0f } };\n    Packet q = flow_export_bump(p);\n    if (q.id != 5) return 3;\n    if (q.x != 3.0) return 4;\n    Vec2 v = { .x = 2.0f, .y = 3.0f };\n    if (flow_export_area(v) != 6.0f) return 5;\n    printf(\"c header ok\\n\");\n    return 0;\n}\n"
+    if not write_text(t_tmp() + "/ch_main.c", main_c) { return T_FAIL }
+    let av: ptr<ProcStrs> = sl_of3("cc", "-O0", t_tmp() + "/ch_main.c")
+    sl_push(av, cfile)
+    sl_push(av, "-o")
+    sl_push(av, t_tmp() + "/ch_consumer")
+    if not a_true("the C consumer compiles against the header", t_run_argv(av) == 0) { return T_FAIL }
+    if not a_true("the C consumer runs", t_run_argv(sl_of1(t_tmp() + "/ch_consumer")) == 0) { return T_FAIL }
+    if not a_contains(read_text(t_out()), "c header ok") { return T_FAIL }
+    return T_PASS
+}
+
+function check_c_header_unsupported(bin: string) -> i32 {
+    let bad: string = "function bad(xs: array<i32, 4>) -> i32 {\n    return 0\n}\n"
+    let rc: i32 = emit_text(bin, "hbad", bad, "bad", "", "c-header")
+    if not a_true("a fixed array parameter stops the C header", rc != 0) { return T_FAIL }
+    if not a_contains(said(), "flowc c-header: line 1: unsupported boundary type in a C header") { return T_FAIL }
+    if not a_contains(said(), "flowc emit: c header failed") { return T_FAIL }
+    return T_PASS
+}
+
+function check_c_header_bundle_refused(bin: string) -> i32 {
+    let text: string = "import std.math\n\nfunction add(a: i32, b: i32) -> i32 {\n    return a + b\n}\n"
+    let rc: i32 = emit_text(bin, "hbundle", text, "add", "1", "c-header")
+    if not a_true("bundle mode stops the C header", rc != 0) { return T_FAIL }
+    if not a_contains(said(), "flowc c-header: imports and bundle mode are not supported yet") { return T_FAIL }
     return T_PASS
 }
 
@@ -180,6 +283,16 @@ function main() -> i32 {
     t_end("bundle_refused", check_bundle_refused(bin))
     t_start()
     t_end("rustc_roundtrip", check_rustc_roundtrip(bin))
+    t_start()
+    t_end("c_header", check_c_header(bin))
+    t_start()
+    t_end("c_header_plan", check_c_header_plan(bin))
+    t_start()
+    t_end("c_header_compile", check_c_header_compile(bin))
+    t_start()
+    t_end("c_header_unsupported", check_c_header_unsupported(bin))
+    t_start()
+    t_end("c_header_bundle_refused", check_c_header_bundle_refused(bin))
     t_done()
     return 0
 }
