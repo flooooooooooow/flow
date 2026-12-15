@@ -15,7 +15,7 @@ import .ast {
     AST_FLOAT, AST_FOR, AST_WHILE, AST_ASSIGN, AST_EXPR_STMT, AST_UNARY,
     AST_BREAK, AST_CONTINUE, AST_MATCH, AST_MATCH_ARM, AST_TYPE_ALIAS,
     AST_EXTERN_TYPE, AST_C_INCLUDE, AST_C_EMBED, AST_C_IMPORT, AST_ENUM,
-    AST_DEFER, AST_IF_EXPR, AST_IDENT_SORT_MOD, AST_FIELD, flowc_ast_reject_unsupported_but, AST_RECORD_UPDATE, AST_GPU_FRAME,
+    AST_DEFER, AST_IF_EXPR, AST_IDENT_SORT_MOD, AST_FIELD, flowc_ast_reject_unsupported_but, flowc_ast_reject_unsupported_with_deploy, AST_RECORD_UPDATE, AST_DEPLOY, AST_GPU_FRAME,
     AST_MATCH_ARM_EXT, AST_LAYOUT, AST_PIPE_BLOCK, PIPE_BLOCK_CHOOSE, AST_IDENT_FORK_SRC, AST_SORT_BY, AST_TYPE_FIXED_ARRAY, AST_TRY, AST_VECTOR_LIT, flowc_ast_chain_len,
     flowc_ast_enum_of_const,
     AST_EFFECT, AST_CAPABILITY, AST_HANDLE, AST_TYPE_CAPABILITY,
@@ -42,6 +42,7 @@ import .effects {
     flowc_eff_is_effect, flowc_eff_is_cap, flowc_eff_cap_has_method
 }
 import .proof_lower { flowc_proof_erase }
+import .deploy { flowc_deploy_member_where }
 import .type_id {
     flowc_type_id_builtin_kind, flowc_type_family_id, flowc_type_schema_id,
     flowc_type_transport_safe, flowc_type_schema_revision, flowc_type_member_count,
@@ -225,6 +226,10 @@ export struct CgenBuf {
     # 1 while emitting `__flowc_na_<name>`, the proven-call clone of an
     # internal function with mixed aliasable and disjoint call sites (#731).
     na_clone: i32,
+    # 1 when the program has a `deploy` block. The per-function partition
+    # lookup scans the arena, so programs without one skip it (codegen
+    # stays linear in the function count).
+    deploy_blocks: i32,
     # #732 destination-passing: 0 none, 1 hidden `T* __flowc_sret` parameter
     # (single-module pointer ABI), 2 callee-local sret slot (bundle-safe).
     sret: i32,
@@ -238,7 +243,7 @@ export struct CgenBuf {
 }
 
 function flowc_cgen_buf_init(out: ptr<u8>, cap: i32) -> CgenBuf {
-    return CgenBuf { out: out, cap: cap, len: 0, err: 0, sigs: null, sigs_len: 0, cembed_names: null, cembed_offs: null, cembed_lens: null, cembed_count: 0, cap_starts: null, cap_ends: null, cap_count: 0, in_lambda: 0, lambda_cap_lambda: null, lambda_cap_start: null, lambda_cap_end: null, lambda_cap_count: 0, mono_tp_starts: null, mono_tp_ends: null, mono_tp_concrete: null, mono_ntp: 0, cur_fn: AST_NONE, defer_ids: null, defer_len: 0, loop_defer_base: 0, tail_fn: AST_NONE, eff: null, eff_len: 0, fiber_main: 0, checks: 0, safety: 0, lval: 0, dbg_file: null as string, dbg_pos: 0, dbg_line: 1, plan_order: null, plan_has: null, plan_lo: null, plan_hi: null, plan_seen: null, explain: 0, perf_report: 0, handle_ids: null, handle_len: 0, bounds_loop_start: -1, bounds_loop_end: -1, bounds_span_start: -1, bounds_span_end: -1, len_hoist_span_start: -1, len_hoist_span_end: -1, len_hoist_id: AST_NONE, bounds_hi_val: -1, bounds_hi_body: AST_NONE, root: AST_NONE, na_clone: 0, sret: 0, sig_head: null, sig_next: null, sig_off: null, sig_mask: 0 }
+    return CgenBuf { out: out, cap: cap, len: 0, err: 0, sigs: null, sigs_len: 0, cembed_names: null, cembed_offs: null, cembed_lens: null, cembed_count: 0, cap_starts: null, cap_ends: null, cap_count: 0, in_lambda: 0, lambda_cap_lambda: null, lambda_cap_start: null, lambda_cap_end: null, lambda_cap_count: 0, mono_tp_starts: null, mono_tp_ends: null, mono_tp_concrete: null, mono_ntp: 0, cur_fn: AST_NONE, defer_ids: null, defer_len: 0, loop_defer_base: 0, tail_fn: AST_NONE, eff: null, eff_len: 0, fiber_main: 0, checks: 0, safety: 0, lval: 0, dbg_file: null as string, dbg_pos: 0, dbg_line: 1, plan_order: null, plan_has: null, plan_lo: null, plan_hi: null, plan_seen: null, explain: 0, perf_report: 0, handle_ids: null, handle_len: 0, bounds_loop_start: -1, bounds_loop_end: -1, bounds_span_start: -1, bounds_span_end: -1, len_hoist_span_start: -1, len_hoist_span_end: -1, len_hoist_id: AST_NONE, bounds_hi_val: -1, bounds_hi_body: AST_NONE, root: AST_NONE, na_clone: 0, deploy_blocks: 0, sret: 0, sig_head: null, sig_next: null, sig_off: null, sig_mask: 0 }
 }
 
 function flowc_cgen_putc(w: ptr<CgenBuf>, c: i32) {
@@ -14210,11 +14215,59 @@ function flowc_cgen_emit_span_data_temps(w: ptr<CgenBuf>, arena: AstArena, src: 
     }
 }
 
+# A member of a deploy partition carries one comment with its block,
+# partition and target (docs/design/deploy-partitions.md, slice 4b). The C
+# compiler ignores it; a reader and a test see which target facts the
+# function must obey. A function outside every partition adds nothing.
+function flowc_cgen_put_deploy_mark(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) {
+    let buf_arr: array<u8, 512> = []
+    let buf: ptr<u8> = &buf_arr[0]
+    let n: i32 = flowc_deploy_member_where(arena, src, id, buf, 512)
+    if n <= 0 {
+        return
+    }
+    let sp: array<i32, 2> = [0, 0]
+    let mut cnt: i32 = 0
+    let mut k: i32 = 0
+    while k < n {
+        if buf[k] == 32 and cnt < 2 {
+            sp[cnt] = k
+            cnt = cnt + 1
+        }
+        k = k + 1
+    }
+    if cnt != 2 {
+        return
+    }
+    flowc_cgen_puts(w, "/* flow.deploy: ")
+    k = 0
+    while k < sp[0] {
+        flowc_cgen_putc(w, buf[k] as i32)
+        k = k + 1
+    }
+    flowc_cgen_puts(w, " partition ")
+    k = sp[0] + 1
+    while k < sp[1] {
+        flowc_cgen_putc(w, buf[k] as i32)
+        k = k + 1
+    }
+    flowc_cgen_puts(w, " target ")
+    k = sp[1] + 1
+    while k < n {
+        flowc_cgen_putc(w, buf[k] as i32)
+        k = k + 1
+    }
+    flowc_cgen_puts(w, " */\n")
+}
+
 function flowc_cgen_emit_fn(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) {
     # Stage-A CLI: main(argc, argv) → int main(int …, char **…) regardless of Flow types.
     let cli_main: i32 = flowc_cgen_is_cli_main(arena, src, id)
     # Set current function for scoped param lookups (pointer field access).
     w[0].cur_fn = id
+    if arena.nodes[id].c != AST_NONE and w[0].na_clone == 0 and w[0].deploy_blocks > 0 {
+        flowc_cgen_put_deploy_mark(w, arena, src, id)
+    }
     if cli_main == 1 {
         let p0: i32 = arena.nodes[id].a
         let p1: i32 = arena.nodes[p0].next
@@ -16090,7 +16143,7 @@ export function flowc_cgen_emit_sigs(
     let t_low: i64 = flowc_cgen_prof_begin()
     flowc_proof_erase(arena, root)
     # Record update lowers here (flowc_cgen_emit_expr); the rest refuse.
-    if flowc_ast_reject_unsupported_but(arena, src, "flowc cgen", AST_RECORD_UPDATE) != 0 {
+    if flowc_ast_reject_unsupported_with_deploy(arena, src, "flowc cgen") != 0 {
         flowc_cgen_prof_end(CGEN_PROF_LOWERING, t_low)
         return 0 - 1
     }
@@ -16232,6 +16285,14 @@ function flowc_cgen_emit_module(
     w.sigs_len = sigs_len
     flowc_cgen_sigix_build(&w)
     w.root = root
+    let mut dbi: i32 = 0
+    while dbi < arena.len {
+        if arena.nodes[dbi].kind == AST_DEPLOY {
+            w.deploy_blocks = 1
+            dbi = arena.len
+        }
+        dbi = dbi + 1
+    }
     # Effect table: effects of earlier bundle modules ride in the signature
     # table; this module's own are appended.
     let eff_cap: i32 = 262144

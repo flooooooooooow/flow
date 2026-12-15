@@ -826,6 +826,11 @@ export function flowc_deploy_check(arena: AstArena, src: ptr<u8>, path: string) 
     let dircap: i32 = 1024
     let dir: ptr<u8> = malloc(dircap as i64) as ptr<u8>
     let has_table: i32 = dp_table_dir(dir, dircap)
+    if has_table == 0 {
+        # The path builder writes a candidate even when the directory is not
+        # there; clear it so dp_check_block skips the target-name check.
+        dir[0] = 0
+    }
     let mut errs: i32 = 0
     i = 0
     while i < arena.len {

@@ -1,15 +1,18 @@
 # Deploy partitions: target facts, grammar and checker
 
-Status: decisions recorded, slices 1 to 3 shipped. The 3.0 `deploy` surface
+Status: decisions recorded, slices 1 to 3 and the first C and MLIR lowering
+shipped. The 3.0 `deploy` surface
 was accepted on 2026-12-13
 ([record](../project/Questions.md#2026-12-13-flow-30-candidate-surfaces-accept-the-recommended-set)),
 and the owner answered the four choices this design needed on 2026-12-14 by
 accepting every recommendation
 ([record](../project/Questions.md#2026-12-13-deploy-partition-grammar-and-target-tables)).
 The target table and `./flow tool targets` shipped in #1975, and flowc parses
-the grammar below since slice 2. The parser records the block and every
-backend refuses it with `unsupported in Stage-A: deploy partition`, so the
-syntax cannot pass as a proof before the checker exists.
+the grammar below since slice 2. The checker holds a partition to the table
+and to its members. The MLIR emitter puts the partition names on each
+member's `func.func`, and the C emitter accepts the block and marks each
+member function. The JS emitter still refuses it with `unsupported in
+Stage-A: deploy partition`.
 
 Related: [Flow 3.0 preparation](../project/roadmap-3.0.md#decision-packet-2026-12-13),
 [safety profiles](../language/safety-profiles.md),
@@ -196,7 +199,7 @@ a missing table must not read as a pass. Two gaps stay open:
 
 | Backend | Partition becomes |
 |---|---|
-| C | One translation unit per partition, compiled with that partition's flags; the profile and precision knobs are already `FLOW_PROFILE` and the type rules |
+| C | Shipped: the block writes no C, and each member function carries `/* flow.deploy: Board partition core target cortex-m4 */` above its definition. The split into one translation unit per partition, compiled with that partition's flags, is open (slice 4c) |
 | MLIR | One `func` attribute per function carrying the partition and target names, so a later pass can split the module. Shipped: `func.func @f(...) attributes {flow.deploy = "Board", flow.partition = "core", flow.target = "cortex-m4"}` |
 
 The two backends read the same table, so a partition lowers to the same facts
@@ -205,9 +208,9 @@ on both. The C build keeps one binary per target, as it does today.
 The MLIR attribute needs no `flow` dialect: the MLIR parser keeps an
 attribute-dictionary entry it does not know, and the lowering pipeline drops
 it on the way to LLVM IR. Checked with `mlir-opt` and `flow mlir-lower` from
-LLVM 23. The type checker now checks the functions of a `deploy` program and
-no longer refuses the block; the C emitter still does, with
-`unsupported in Stage-A: deploy partition`.
+LLVM 23. The type checker checks the functions of a `deploy` program and both
+lowering emitters accept the block. The C marker is a comment, so the build
+still makes one binary per target and passes no per-partition flag yet.
 
 ## Slices, in order
 
@@ -221,7 +224,8 @@ no longer refuses the block; the C emitter still does, with
 | 3d | A thread call needs a second thread and an atomic call needs atomics. Shipped | `tests/scripts/deploy_check.flow`: three thread and atomic checks |
 | 3e | An f64 that arrives through inference rather than a declared type, which needs the checker's types | `tests/lang/` program per rule that fails on the old behaviour |
 | 4a | MLIR lowering: a member's `func.func` carries `flow.deploy`, `flow.partition` and `flow.target`; the block produces no other output. Shipped | `tests/scripts/deploy_check.flow`: `mlir_attributes`; fixture `compiler/fixtures/mlir/deploy.flow` with its `.mlir` and `.out` goldens |
-| 4b | C lowering: one translation unit per partition, compiled with that partition's flags | `tests/cgen` goldens |
+| 4b | C lowering: the emitter accepts the block, writes no C for it, and marks each member function with its block, partition and target. Shipped | `tests/cgen/deploy_partition.flow` golden; `tests/scripts/deploy_check.flow`: `good_block`, `member_facts_pass_on_wide_target`, `no_table_says_so` |
+| 4c | Per-partition translation units: one C file per partition, each compiled with that partition's flags | `tests/cgen` goldens and a `./flow compile` fixture; needs the open decision in [Questions](../project/Questions.md#2026-12-15-per-partition-c-translation-units-and-flags) |
 
 Slice 1 is the only one that changes no language behaviour, and it unblocks
 the other three.

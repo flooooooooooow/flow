@@ -1,0 +1,9 @@
+# The C emitter lowers a deploy block: no block text reaches the C, one
+# marker comment sits above the member's definition, and no other function
+# gets one. The program builds and exits 0.
++ /* flow.deploy: Board partition core target macos-arm64 */
+- deploy Board
+- partition core {
+- profile default
+- @in(
+exit 0

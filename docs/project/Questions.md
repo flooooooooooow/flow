@@ -11,6 +11,33 @@ Format:
 
 ## Open Questions
 
+### 2026-12-15: Per-partition C translation units and flags
+
+**Context:** Slices 1 to 4b ship `deploy` partitions: the checker holds the
+block and its members to the target table, MLIR puts `flow.deploy`,
+`flow.partition` and `flow.target` on each member's `func.func`, and the C
+emitter accepts the block and writes one marker comment above each member
+(docs/design/deploy-partitions.md). Slice 4c, the split into one C
+translation unit per partition compiled with that partition's flags,
+changes the build output and the compile command.
+
+**Open questions:**
+
+- Does `./flow compile` write one `.c` file per partition next to the main
+  unit, or one combined C file that the build splits? A per-partition file
+  needs a shared header for types, prototypes and statics, or every unit
+  repeats them.
+- What are a partition's compile flags for a host build: the target triple
+  from the table, the profile as `-DFLOW_PROFILE_*`, or both? A cross-target
+  partition cannot link into the host binary, so a host build keeps the host
+  triple and the flags only carry the profile and facts.
+
+**Recommendation:** Emit a shared header plus one C unit per partition, and
+compile each unit with `-DFLOW_DEPLOY_PARTITION` and the partition's profile
+macro. Keep one binary per target.
+
+**Decision:** pending.
+
 ### 2026-12-13: Deploy partition grammar and target tables
 
 **Context:** The owner accepted the `deploy` surface for 3.0 on 2026-12-13.

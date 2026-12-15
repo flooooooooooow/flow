@@ -2,9 +2,9 @@
 #
 # Before: a partition's promise (target, precision, memory, profile) had no
 # owner in the language, so no construct could be checked as one thing.
-# Now flowc parses `deploy Name on "target" { partition Name { key value } }`
-# and refuses to lower it until the checker and the backends read it, so the
-# syntax cannot pass as a proof of anything yet.
+# Now flowc parses `deploy Name on "target" { partition Name { key value } }`,
+# the checker holds it to the target table, and the C and MLIR emitters lower
+# it.
 
 import "tools/flow_cli/sys.flow"
 import "tests/scripts/harness.flow"
@@ -69,12 +69,14 @@ function check_fmt_is_stable(bin: string) -> i32 {
     return T_PASS
 }
 
-function check_backend_refuses(bin: string) -> i32 {
+function check_c_lowers(bin: string) -> i32 {
     let src: string = t_tmp() + "/good.flow"
     if not write_text(src, GOOD) { return T_FAIL }
     let rc: i32 = run_flowc(bin, src, "", "")
-    if not a_true("C emission refuses a deploy block", rc != 0) { return T_FAIL }
-    if not a_contains(said(), "unsupported in Stage-A: deploy partition") { return T_FAIL }
+    if not a_eq_int(rc, 0, "C emission lowers a deploy block") { return T_FAIL }
+    let ctext: string = read_text(t_tmp() + "/out.c")
+    if not a_contains(ctext, "/* flow.deploy: Pedalboard partition audio target macos-arm64 */") { return T_FAIL }
+    if not a_contains(ctext, "/* flow.deploy: Pedalboard partition ui target macos-arm64 */") { return T_FAIL }
     return T_PASS
 }
 
@@ -127,7 +129,7 @@ function main() -> i32 {
     t_start()
     t_end("fmt_is_stable", check_fmt_is_stable(bin))
     t_start()
-    t_end("backend_refuses", check_backend_refuses(bin))
+    t_end("c_lowers", check_c_lowers(bin))
     t_start()
     t_end("unknown_word_fails", check_unknown_word_fails(bin))
     t_start()

@@ -1,0 +1,20 @@
+# The C emitter lowers a `deploy` partition block (docs/design/deploy-
+# partitions.md, slice 4b). The block itself writes no C, and each member
+# function carries one comment with its block, partition and target.
+deploy Board on "macos-arm64" {
+    partition core {
+        profile default
+    }
+}
+
+@in(core)
+function add_one(x: i32) -> i32 {
+    return x + 1
+}
+
+function main() -> i32 {
+    if add_one(41) == 42 {
+        return 0
+    }
+    return 1
+}
