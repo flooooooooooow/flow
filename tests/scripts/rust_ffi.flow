@@ -11,6 +11,8 @@ import std.process { ProcCmd, proc_env }
 
 const LIB: string = "struct Vec2 { x: f32, y: f32 }\nenum Shape { Circle, Square }\nstruct Packet { id: u64, name: string, data: ptr<u8>, fixed: array<i32, 4>, dyn: array<f64>, cb: cfn(i32) -> i32, tag: Shape, p: Vec2 }\n\n@flow_api\nfunction origin() -> i32 {\n    return 7\n}\n\nfunction add(a: i32, b: i32) -> i32 {\n    return a + b\n}\n\nfunction take(p: Packet) -> i32 {\n    return 0\n}\n\nfunction scale(x: f64, y: f64) -> f64 {\n    return x * y\n}\n"
 
+const ABI_SRC: string = "function sum4(xs: array<i32, 4>) -> i32 {\n    return xs[0] + xs[1] + xs[2] + xs[3]\n}\n\nfunction build4(base: i32) -> array<i32, 4> {\n    return [base, base + 1, base + 2, base + 3]\n}\n\nfunction dup4(c: i32) -> array<i32, 4> {\n    return [c, c, c, c]\n}\n\nfunction rows(rs: array<array<i32, 3>, 4>) -> i32 {\n    return rs[0][0]\n}\n\nfunction pick(cb: cfn(i32) -> i32) -> cfn(i32) -> i32 {\n    return cb\n}\n"
+
 const LIB2: string = "struct Vec2 { x: f32, y: f32 }\nenum Shape { Circle, Square }\nstruct Packet { id: u64, x: f64, tag: Shape, p: Vec2 }\n\n@flow_api\nfunction origin() -> i32 {\n    return 7\n}\n\nfunction add(a: i32, b: i32) -> i32 {\n    return a + b\n}\n\nfunction bump(p: Packet) -> Packet {\n    return Packet { id: p.id + 1, x: p.x * 2.0, tag: p.tag, p: p.p }\n}\n\nfunction area(v: Vec2) -> f32 {\n    return v.x * v.y\n}\n"
 
 function host_bin() -> string {
@@ -155,6 +157,54 @@ function check_rustc_roundtrip(bin: string) -> i32 {
     return T_PASS
 }
 
+function check_abi_emit(bin: string) -> i32 {
+    let rc: i32 = emit_text(bin, "abi", ABI_SRC, "sum4,build4,dup4,rows,pick", "", "rust-ffi")
+    if not a_true("the array and cfn ABI source emits", rc == 0) { return T_FAIL }
+    let rs: string = read_text(t_tmp() + "/abi.rs")
+    if not a_contains(rs, "pub struct __flowc_arr_i32_4 {\n    pub v: [i32; 4],\n}") { return T_FAIL }
+    if not a_contains(rs, "pub fn flow_export_sum4(xs: *mut i32) -> i32;") { return T_FAIL }
+    if not a_contains(rs, "pub fn flow_export_build4(base: i32) -> __flowc_arr_i32_4;") { return T_FAIL }
+    if not a_contains(rs, "pub fn flow_export_dup4(c: i32) -> __flowc_arr_i32_4;") { return T_FAIL }
+    if not a_contains(rs, "pub fn flow_export_rows(rs: *mut [i32; 3]) -> i32;") { return T_FAIL }
+    if not a_contains(rs, "pub fn flow_export_pick(cb: Option<unsafe extern \"C\" fn(i32) -> i32>) -> *mut core::ffi::c_void;") { return T_FAIL }
+    return T_PASS
+}
+
+function check_abi_roundtrip(bin: string) -> i32 {
+    let need: i32 = t_need("rustc cc")
+    if need != T_PASS { return need }
+    let src: string = t_tmp() + "/abi.flow"
+    let cfile: string = t_tmp() + "/abi_lib.c"
+    let rsfile: string = t_tmp() + "/abi.rs"
+    if not write_text(src, ABI_SRC) { return T_FAIL }
+    let c: ptr<ProcCmd> = t_cmd(sl_of1(bin))
+    proc_env(c, "FLOWC_IN", src)
+    proc_env(c, "FLOWC_OUT", cfile)
+    proc_env(c, "FLOWC_LIBRARY", "1")
+    proc_env(c, "FLOWC_EXPORT", "sum4,build4,dup4,rows,pick")
+    proc_env(c, "FLOWC_EMIT", "")
+    proc_env(c, "FLOW_REPO_ROOT", t_root())
+    if not a_true("the array ABI C library emits", t_run(c) == 0) { return T_FAIL }
+    if not a_true("the array ABI Rust bindings emit", emit_text(bin, "abi", ABI_SRC, "sum4,build4,dup4,rows,pick", "", "rust-ffi") == 0) { return T_FAIL }
+    let cc: ptr<ProcStrs> = sl_of3("cc", "-O0", "-c")
+    sl_push(cc, cfile)
+    sl_push(cc, "-o")
+    sl_push(cc, t_tmp() + "/abi_lib.o")
+    if not a_true("the array ABI C library compiles", t_run_argv(cc) == 0) { return T_FAIL }
+    let consumer: string = "include!(\"" + rsfile + "\");\nunsafe extern \"C\" fn double_it(x: i32) -> i32 { x * 2 }\nfn main() {\n    unsafe {\n        let mut arr = [1, 2, 3, 4];\n        assert_eq!(flow_export_sum4(arr.as_mut_ptr()), 10);\n        assert_eq!(flow_export_build4(10).v, [10, 11, 12, 13]);\n        assert_eq!(flow_export_dup4(7).v, [7, 7, 7, 7]);\n        let mut rows = [[1, 2, 3], [4, 5, 6], [7, 8, 9], [10, 11, 12]];\n        assert_eq!(flow_export_rows(rows.as_mut_ptr()), 1);\n        let p = flow_export_pick(Some(double_it));\n        assert!(!p.is_null());\n        let f: unsafe extern \"C\" fn(i32) -> i32 = std::mem::transmute(p);\n        assert_eq!(f(21), 42);\n        println!(\"abi ok\");\n    }\n}\n"
+    if not write_text(t_tmp() + "/abi_main.rs", consumer) { return T_FAIL }
+    let rc_argv: ptr<ProcStrs> = sl_of3("rustc", "--edition", "2021")
+    sl_push(rc_argv, t_tmp() + "/abi_main.rs")
+    sl_push(rc_argv, "-C")
+    sl_push(rc_argv, "link-arg=" + t_tmp() + "/abi_lib.o")
+    sl_push(rc_argv, "-o")
+    sl_push(rc_argv, t_tmp() + "/abi_consumer")
+    if not a_true("the array ABI Rust consumer compiles", t_run_argv(rc_argv) == 0) { return T_FAIL }
+    if not a_true("the array ABI Rust consumer runs", t_run_argv(sl_of1(t_tmp() + "/abi_consumer")) == 0) { return T_FAIL }
+    if not a_contains(read_text(t_out()), "abi ok") { return T_FAIL }
+    return T_PASS
+}
+
 function check_c_header(bin: string) -> i32 {
     let rc: i32 = emit_text(bin, "hdr", LIB, "add,take,scale,missing", "", "c-header")
     if not a_true("the C header emits", rc == 0) { return T_FAIL }
@@ -283,6 +333,10 @@ function main() -> i32 {
     t_end("bundle_refused", check_bundle_refused(bin))
     t_start()
     t_end("rustc_roundtrip", check_rustc_roundtrip(bin))
+    t_start()
+    t_end("abi_emit", check_abi_emit(bin))
+    t_start()
+    t_end("abi_roundtrip", check_abi_roundtrip(bin))
     t_start()
     t_end("c_header", check_c_header(bin))
     t_start()

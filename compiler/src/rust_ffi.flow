@@ -11,8 +11,12 @@
 #   * i8, i16, i32, i64, u8, u16, u32, u64, f32, f64, bool
 #   * string and str: *const core::ffi::c_char
 #   * ptr<T>: *mut T (ptr<void>: *mut core::ffi::c_void)
-#   * array<T, N> and [T; N]: [T; N]; array<T>: *mut T
-#   * cfn(A, B) -> R: Option<unsafe extern "C" fn(A, B) -> R>
+#   * array<T, N> and [T; N]: [T; N] in a struct field; *mut T as a function
+#     parameter (rows as *mut [T; M]); __flowc_arr_<mangle> as a function
+#     return, matching the C backend's wrapper struct
+#   * array<T>: *mut T
+#   * cfn(A, B) -> R: Option<unsafe extern "C" fn(A, B) -> R> as a parameter,
+#     field or nested type; *mut core::ffi::c_void as a function return
 #   * non-generic structs and enums declared in the program, by name
 #
 # Anything else stops the emit with a line-numbered error, so a wrong
@@ -242,7 +246,91 @@ function rf_find_named(arena: AstArena, src: ptr<u8>, ns: i32, ne: i32) -> i32 {
 
 # Write the Rust type for `ty` and mark the structs/enums it names in `need`.
 # `write` 0 only validates and marks. Returns 1 when supported, else 0.
-function rf_type(w: ptr<RfBuf>, arena: AstArena, src: ptr<u8>, ty: i32, need: ptr<u8>, write: i32) -> i32 {
+# 1 for array<T, N> or [T; N] with a positive size, as cgen decides.
+function rf_is_sized_array(arena: AstArena, src: ptr<u8>, ty: i32) -> i32 {
+    if ty == AST_NONE or ty < 0 or ty >= arena.len or arena.nodes[ty].kind != AST_TYPE {
+        return 0
+    }
+    if arena.nodes[ty].a == AST_NONE or arena.nodes[ty].ival <= 0 {
+        return 0
+    }
+    if arena.nodes[ty].c == AST_TYPE_FIXED_ARRAY {
+        return 1
+    }
+    if rf_span_is(src, arena.nodes[ty].name_start, arena.nodes[ty].name_end, "array") == 1 {
+        return 1
+    }
+    return 0
+}
+
+# Identifier-safe type spelling for wrapper names, as cgen writes it:
+# i32_4, i32_3_4, ptr_u8_4.
+function rf_put_mangle(w: ptr<RfBuf>, arena: AstArena, src: ptr<u8>, ty: i32) {
+    if ty == AST_NONE or ty < 0 or ty >= arena.len or arena.nodes[ty].kind != AST_TYPE {
+        rf_puts(w, "i32")
+        return
+    }
+    if rf_is_sized_array(arena, src, ty) == 1 {
+        rf_put_mangle(w, arena, src, arena.nodes[ty].a)
+        rf_putc(w, 95)
+        rf_put_i32(w, arena.nodes[ty].ival)
+        return
+    }
+    rf_put_span_raw(w, src, arena.nodes[ty].name_start, arena.nodes[ty].name_end)
+    let mut ta: i32 = arena.nodes[ty].a
+    while ta != AST_NONE {
+        rf_putc(w, 95)
+        rf_put_mangle(w, arena, src, ta)
+        ta = arena.nodes[ta].next
+    }
+}
+
+# 1 when two type nodes have the same wrapper name mangle.
+function rf_mangle_eq(arena: AstArena, src: ptr<u8>, a: i32, b: i32) -> i32 {
+    if a == AST_NONE or b == AST_NONE or a < 0 or b < 0 or a >= arena.len or b >= arena.len {
+        return 0
+    }
+    if arena.nodes[a].kind != AST_TYPE or arena.nodes[b].kind != AST_TYPE {
+        return 0
+    }
+    let sa: i32 = rf_is_sized_array(arena, src, a)
+    let sb: i32 = rf_is_sized_array(arena, src, b)
+    if sa != sb {
+        return 0
+    }
+    if sa == 1 {
+        if arena.nodes[a].ival != arena.nodes[b].ival {
+            return 0
+        }
+        return rf_mangle_eq(arena, src, arena.nodes[a].a, arena.nodes[b].a)
+    }
+    if rf_span_eq(src, arena.nodes[a].name_start, arena.nodes[a].name_end, arena.nodes[b].name_start, arena.nodes[b].name_end) == 0 {
+        return 0
+    }
+    let mut ta: i32 = arena.nodes[a].a
+    let mut tb: i32 = arena.nodes[b].a
+    while ta != AST_NONE and tb != AST_NONE {
+        if rf_mangle_eq(arena, src, ta, tb) == 0 {
+            return 0
+        }
+        ta = arena.nodes[ta].next
+        tb = arena.nodes[tb].next
+    }
+    if ta != AST_NONE or tb != AST_NONE {
+        return 0
+    }
+    return 1
+}
+
+# Write the Rust type for `ty` and mark the structs/enums it names in `need`.
+# `write` 0 only validates and marks. `ctx` selects the C ABI position:
+#   0 = struct field: sized arrays stay [T; N]
+#   1 = top-level function parameter: sized arrays decay to a pointer
+#   2 = top-level function return: sized arrays use __flowc_arr_<mangle>,
+#       cfn returns void*
+#   3 = C emit_type context: arrays and pointers decay, cfn stays a pointer
+# Returns 1 when supported, else 0.
+function rf_type(w: ptr<RfBuf>, arena: AstArena, src: ptr<u8>, ty: i32, need: ptr<u8>, write: i32, wraps: ptr<u8>, ctx: i32) -> i32 {
     if ty == AST_NONE {
         if write == 1 {
             rf_puts(w, "()")
@@ -258,10 +346,17 @@ function rf_type(w: ptr<RfBuf>, arena: AstArena, src: ptr<u8>, ty: i32, need: pt
         return 0
     }
     if ival == 0 - 2 {
+        # A cfn returned by an exported function: the C backend returns void*.
+        if ctx == 2 {
+            if write == 1 {
+                rf_puts(w, "*mut core::ffi::c_void")
+            }
+            return 1
+        }
         # cfn(A, B) -> R: C function pointer, nullable.
         let rt: i32 = arena.nodes[ty].b
         if rt != AST_NONE {
-            if rf_type(w, arena, src, rt, need, 0) == 0 {
+            if rf_type(w, arena, src, rt, need, 0, wraps, 3) == 0 {
                 return 0
             }
         }
@@ -270,7 +365,7 @@ function rf_type(w: ptr<RfBuf>, arena: AstArena, src: ptr<u8>, ty: i32, need: pt
             if arena.nodes[p].kind != AST_TYPE {
                 return 0
             }
-            if rf_type(w, arena, src, p, need, 0) == 0 {
+            if rf_type(w, arena, src, p, need, 0, wraps, 3) == 0 {
                 return 0
             }
             p = arena.nodes[p].next
@@ -284,13 +379,13 @@ function rf_type(w: ptr<RfBuf>, arena: AstArena, src: ptr<u8>, ty: i32, need: pt
                     rf_puts(w, ", ")
                 }
                 first = 0
-                let _pt: i32 = rf_type(w, arena, src, p, need, 1)
+                let _pt: i32 = rf_type(w, arena, src, p, need, 1, wraps, 3)
                 p = arena.nodes[p].next
             }
             rf_putc(w, 41)
             if rt != AST_NONE {
                 rf_puts(w, " -> ")
-                let _rt: i32 = rf_type(w, arena, src, rt, need, 1)
+                let _rt: i32 = rf_type(w, arena, src, rt, need, 1, wraps, 3)
             }
             rf_puts(w, ">")
         }
@@ -302,17 +397,52 @@ function rf_type(w: ptr<RfBuf>, arena: AstArena, src: ptr<u8>, ty: i32, need: pt
         }
         return 1
     }
-    if arena.nodes[ty].c == AST_TYPE_FIXED_ARRAY {
+    if rf_is_sized_array(arena, src, ty) == 1 {
         let inner: i32 = arena.nodes[ty].a
-        if inner == AST_NONE or ival <= 0 {
-            return 0
+        if ctx == 2 {
+            # Returned sized array: the C backend returns the
+            # __flowc_arr_<mangle> wrapper struct.
+            if rf_type(w, arena, src, inner, need, 0, wraps, 0) == 0 {
+                return 0
+            }
+            if wraps != null {
+                wraps[ty] = 1
+            }
+            if write == 1 {
+                rf_puts(w, "__flowc_arr_")
+                rf_put_mangle(w, arena, src, ty)
+            }
+            return 1
         }
-        if rf_type(w, arena, src, inner, need, 0) == 0 {
+        if ctx == 1 {
+            # Sized array parameter decays to a pointer to its row.
+            if rf_type(w, arena, src, inner, need, 0, wraps, 0) == 0 {
+                return 0
+            }
+            if write == 1 {
+                rf_puts(w, "*mut ")
+                let _it: i32 = rf_type(w, arena, src, inner, need, 1, wraps, 0)
+            }
+            return 1
+        }
+        if ctx == 3 {
+            # C emit_type context: array<T, N> becomes T*.
+            if rf_type(w, arena, src, inner, need, 0, wraps, 3) == 0 {
+                return 0
+            }
+            if write == 1 {
+                rf_puts(w, "*mut ")
+                let _it: i32 = rf_type(w, arena, src, inner, need, 1, wraps, 3)
+            }
+            return 1
+        }
+        # Struct field: [T; N], nested rows as arrays.
+        if rf_type(w, arena, src, inner, need, 0, wraps, 0) == 0 {
             return 0
         }
         if write == 1 {
             rf_putc(w, 91)
-            let _it: i32 = rf_type(w, arena, src, inner, need, 1)
+            let _it: i32 = rf_type(w, arena, src, inner, need, 1, wraps, 0)
             rf_puts(w, "; ")
             rf_put_i32(w, ival)
             rf_putc(w, 93)
@@ -333,12 +463,12 @@ function rf_type(w: ptr<RfBuf>, arena: AstArena, src: ptr<u8>, ty: i32, need: pt
                 }
                 return 1
             }
-            if rf_type(w, arena, src, inner, need, 0) == 0 {
+            if rf_type(w, arena, src, inner, need, 0, wraps, 3) == 0 {
                 return 0
             }
             if write == 1 {
                 rf_puts(w, "*mut ")
-                let _it: i32 = rf_type(w, arena, src, inner, need, 1)
+                let _it: i32 = rf_type(w, arena, src, inner, need, 1, wraps, 3)
             }
             return 1
         }
@@ -346,20 +476,12 @@ function rf_type(w: ptr<RfBuf>, arena: AstArena, src: ptr<u8>, ty: i32, need: pt
             if inner == AST_NONE {
                 return 0
             }
-            if rf_type(w, arena, src, inner, need, 0) == 0 {
+            if rf_type(w, arena, src, inner, need, 0, wraps, 3) == 0 {
                 return 0
             }
             if write == 1 {
-                if ival > 0 {
-                    rf_putc(w, 91)
-                    let _it: i32 = rf_type(w, arena, src, inner, need, 1)
-                    rf_puts(w, "; ")
-                    rf_put_i32(w, ival)
-                    rf_putc(w, 93)
-                } else {
-                    rf_puts(w, "*mut ")
-                    let _it: i32 = rf_type(w, arena, src, inner, need, 1)
-                }
+                rf_puts(w, "*mut ")
+                let _it: i32 = rf_type(w, arena, src, inner, need, 1, wraps, 3)
             }
             return 1
         }
@@ -401,10 +523,10 @@ function rf_type(w: ptr<RfBuf>, arena: AstArena, src: ptr<u8>, ty: i32, need: pt
     return 0
 }
 
-function rf_validate_fn(w: ptr<RfBuf>, arena: AstArena, src: ptr<u8>, fn: i32, need: ptr<u8>) -> i32 {
+function rf_validate_fn(w: ptr<RfBuf>, arena: AstArena, src: ptr<u8>, fn: i32, need: ptr<u8>, wraps: ptr<u8>) -> i32 {
     let rt: i32 = arena.nodes[fn].b
     if rt != AST_NONE {
-        if rf_type(w, arena, src, rt, need, 0) == 0 {
+        if rf_type(w, arena, src, rt, need, 0, wraps, 2) == 0 {
             return 0
         }
     }
@@ -413,7 +535,7 @@ function rf_validate_fn(w: ptr<RfBuf>, arena: AstArena, src: ptr<u8>, fn: i32, n
         if arena.nodes[p].kind != AST_PARAM {
             return 0
         }
-        if rf_type(w, arena, src, arena.nodes[p].a, need, 0) == 0 {
+        if rf_type(w, arena, src, arena.nodes[p].a, need, 0, wraps, 1) == 0 {
             return 0
         }
         p = arena.nodes[p].next
@@ -519,14 +641,14 @@ function rf_emit_fn(w: ptr<RfBuf>, arena: AstArena, src: ptr<u8>, fn: i32, kind:
         first = 0
         rf_put_ident(w, src, arena.nodes[p].name_start, arena.nodes[p].name_end)
         rf_puts(w, ": ")
-        let _pt: i32 = rf_type(w, arena, src, arena.nodes[p].a, null as ptr<u8>, 1)
+        let _pt: i32 = rf_type(w, arena, src, arena.nodes[p].a, null as ptr<u8>, 1, null as ptr<u8>, 1)
         p = arena.nodes[p].next
     }
     rf_putc(w, 41)
     let rt: i32 = arena.nodes[fn].b
     if rt != AST_NONE {
         rf_puts(w, " -> ")
-        let _rt: i32 = rf_type(w, arena, src, rt, null as ptr<u8>, 1)
+        let _rt: i32 = rf_type(w, arena, src, rt, null as ptr<u8>, 1, null as ptr<u8>, 2)
     }
     rf_puts(w, ";\n")
 }
@@ -540,11 +662,22 @@ function rf_emit_struct(w: ptr<RfBuf>, arena: AstArena, src: ptr<u8>, id: i32) {
         rf_puts(w, "    pub ")
         rf_put_ident(w, src, arena.nodes[f].name_start, arena.nodes[f].name_end)
         rf_puts(w, ": ")
-        let _ft: i32 = rf_type(w, arena, src, arena.nodes[f].a, null as ptr<u8>, 1)
+        let _ft: i32 = rf_type(w, arena, src, arena.nodes[f].a, null as ptr<u8>, 1, null as ptr<u8>, 0)
         rf_puts(w, ",\n")
         f = arena.nodes[f].next
     }
     rf_puts(w, "}\n\n")
+}
+
+# The C backend returns a sized array in this wrapper struct:
+#   typedef struct { T v[N]; } __flowc_arr_<mangle>;
+# Rust emits the same #[repr(C)] struct so the by-value ABI matches.
+function rf_emit_arr_wrapper(w: ptr<RfBuf>, arena: AstArena, src: ptr<u8>, ty: i32) {
+    rf_puts(w, "#[allow(non_camel_case_types, non_snake_case, dead_code)]\n#[repr(C)]\n#[derive(Copy, Clone)]\npub struct __flowc_arr_")
+    rf_put_mangle(w, arena, src, ty)
+    rf_puts(w, " {\n    pub v: ")
+    let _t: i32 = rf_type(w, arena, src, ty, null as ptr<u8>, 1, null as ptr<u8>, 0)
+    rf_puts(w, ",\n}\n\n")
 }
 
 # C lowers an enum to a tag enum in a one-field struct:
@@ -1059,9 +1192,16 @@ function rf_emit_bindings(arena: AstArena, root: i32, src: ptr<u8>, out: ptr<u8>
         let _m: i32 = printf("%s: out of memory\n", mode_tag)
         return 0 - 1
     }
+    let wraps: ptr<u8> = malloc(arena.len as i64 + 1) as ptr<u8>
+    if wraps == null {
+        free(need)
+        let _m2: i32 = printf("%s: out of memory\n", mode_tag)
+        return 0 - 1
+    }
     let mut zi: i32 = 0
     while zi <= arena.len {
         need[zi] = 0
+        wraps[zi] = 0
         zi = zi + 1
     }
 
@@ -1083,7 +1223,7 @@ function rf_emit_bindings(arena: AstArena, root: i32, src: ptr<u8>, out: ptr<u8>
                         if rf_fn_count_same(arena, src, fn) > 1 {
                             rf_fail(&w, rf_line_of(src, arena.nodes[fn].start), "overloaded exported function: give the overloads distinct names")
                             ok = 0
-                        } elif rf_validate_fn(&w, arena, src, fn, need) == 0 {
+                        } elif rf_validate_fn(&w, arena, src, fn, need, wraps) == 0 {
                             rf_fail(&w, rf_line_of(src, arena.nodes[fn].start), "unsupported boundary type in an exported function")
                             ok = 0
                         } elif lang == 1 and rf_c_fn_sig_ok(arena, src, fn) == 0 {
@@ -1104,7 +1244,7 @@ function rf_emit_bindings(arena: AstArena, root: i32, src: ptr<u8>, out: ptr<u8>
                 if rf_fn_count_same(arena, src, fn) > 1 {
                     rf_fail(&w, rf_line_of(src, arena.nodes[fn].start), "overloaded @flow_api function: list the name with --export")
                     ok = 0
-                } elif rf_validate_fn(&w, arena, src, fn, need) == 0 {
+                } elif rf_validate_fn(&w, arena, src, fn, need, wraps) == 0 {
                     rf_fail(&w, rf_line_of(src, arena.nodes[fn].start), "unsupported boundary type in a @flow_api function")
                     ok = 0
                 } elif lang == 1 and rf_c_fn_sig_ok(arena, src, fn) == 0 {
@@ -1134,7 +1274,7 @@ function rf_emit_bindings(arena: AstArena, root: i32, src: ptr<u8>, out: ptr<u8>
                 if need[fi] == 1 and arena.nodes[fi].kind == AST_STRUCT {
                     let mut f: i32 = arena.nodes[fi].a
                     while f != AST_NONE {
-                        if rf_type(&w, arena, src, arena.nodes[f].a, need, 0) == 0 {
+                        if rf_type(&w, arena, src, arena.nodes[f].a, need, 0, null as ptr<u8>, 0) == 0 {
                             rf_fail(&w, rf_line_of(src, arena.nodes[f].start), "unsupported field type in an exported struct")
                             ok = 0
                             f = AST_NONE
@@ -1163,6 +1303,7 @@ function rf_emit_bindings(arena: AstArena, root: i32, src: ptr<u8>, out: ptr<u8>
         }
     }
     if ok == 0 {
+        free(wraps)
         free(need)
         return 0 - 1
     }
@@ -1170,6 +1311,7 @@ function rf_emit_bindings(arena: AstArena, root: i32, src: ptr<u8>, out: ptr<u8>
     # Phase 3: write the chosen output.
     if lang == 1 {
         rf_emit_c_header(&w, arena, root, src, need, elist)
+        free(wraps)
         free(need)
         if w.err != 0 {
             return 0 - 1
@@ -1191,6 +1333,27 @@ function rf_emit_bindings(arena: AstArena, root: i32, src: ptr<u8>, out: ptr<u8>
     while ti < arena.len {
         if need[ti] == 1 and arena.nodes[ti].kind == AST_STRUCT {
             rf_emit_struct(&w, arena, src, ti)
+        }
+        ti = ti + 1
+    }
+    # Wrapper structs for returned sized arrays, one per distinct mangle.
+    ti = 0
+    while ti < arena.len {
+        if wraps[ti] == 1 {
+            let mut dup: i32 = 0
+            let mut tj: i32 = 0
+            while tj < ti {
+                if wraps[tj] == 2 and rf_mangle_eq(arena, src, tj, ti) == 1 {
+                    dup = 1
+                }
+                tj = tj + 1
+            }
+            if dup == 1 {
+                wraps[ti] = 3
+            } else {
+                wraps[ti] = 2
+                rf_emit_arr_wrapper(&w, arena, src, ti)
+            }
         }
         ti = ti + 1
     }
@@ -1242,6 +1405,7 @@ function rf_emit_bindings(arena: AstArena, root: i32, src: ptr<u8>, out: ptr<u8>
     if opened == 1 {
         rf_puts(&w, "}\n")
     }
+    free(wraps)
     free(need)
     if w.err != 0 {
         return 0 - 1
