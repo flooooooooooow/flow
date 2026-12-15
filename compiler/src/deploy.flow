@@ -24,7 +24,7 @@
 
 import .ast {
     AstArena, AstNode, AST_NONE, AST_DEPLOY, AST_PARTITION, AST_PARTITION_KEY,
-    AST_ATTR, AST_ATTR_HAS_ARGS, AST_FN
+    AST_ATTR, AST_ATTR_HAS_ARGS, AST_FN, AST_TYPE, AST_CALL, AST_IDENT
 }
 import .fileio { flowc_io_exists, flowc_read_file, flowc_io_file_size }
 
@@ -629,8 +629,108 @@ function dp_profile_bit(code: i32) -> i32 {
     return 0
 }
 
+# 1 when the span names a call into the heap.
+function dp_heap_call(src: ptr<u8>, ns: i32, ne: i32) -> i32 {
+    if dp_span_is(src, ns, ne, "malloc") == 1 { return 1 }
+    if dp_span_is(src, ns, ne, "calloc") == 1 { return 1 }
+    if dp_span_is(src, ns, ne, "realloc") == 1 { return 1 }
+    if dp_span_is(src, ns, ne, "free") == 1 { return 1 }
+    return 0
+}
+
+# The facts of the block that holds a partition named `ns..ne`, when the
+# program has one and the table entry exists.
+function dp_partition_facts(arena: AstArena, src: ptr<u8>, dir: string, ns: i32, ne: i32, f: ptr<TargetFacts>) {
+    f[0].loaded = 0
+    if strlen(dir as string) == 0 {
+        return
+    }
+    let mut i: i32 = 0
+    while i < arena.len {
+        if arena.nodes[i].kind == AST_DEPLOY {
+            let mut p: i32 = arena.nodes[i].a
+            while p != AST_NONE {
+                if dp_span_eq(src, arena.nodes[p].name_start, arena.nodes[p].name_end, ns, ne) == 1 {
+                    let ts: array<i32, 1> = [0]
+                    let te: array<i32, 1> = [0]
+                    if dp_target_span(arena, i, &ts[0], &te[0]) == 1 {
+                        if dp_target_ok(dir, src, ts[0], te[0]) == 1 {
+                            dp_load_facts(dir, src, ts[0], te[0], f)
+                        }
+                    }
+                    return
+                }
+                p = arena.nodes[p].next
+            }
+        }
+        i = i + 1
+    }
+}
+
+# One member function, against the facts of its partition's target: an f64
+# type needs an f64 unit, and a heap call needs a heap. The walk covers the
+# function's parameters, return type and body, and stops at nodes another
+# member already reached.
+function dp_check_member(arena: AstArena, src: ptr<u8>, path: string, fn: i32, f: ptr<TargetFacts>) -> i32 {
+    if f[0].loaded == 0 or fn == AST_NONE {
+        return 0
+    }
+    let seen: ptr<u8> = malloc(arena.len as i64) as ptr<u8>
+    let cap: i32 = arena.len * 4 + 8
+    let stack: ptr<i32> = malloc((cap as i64) * 4) as ptr<i32>
+    let mut i: i32 = 0
+    while i < arena.len {
+        seen[i] = 0
+        i = i + 1
+    }
+    let mut sp: i32 = 0
+    stack[sp] = arena.nodes[fn].a
+    stack[sp + 1] = arena.nodes[fn].b
+    stack[sp + 2] = arena.nodes[fn].c
+    sp = sp + 3
+    let mut errs: i32 = 0
+    while sp > 0 {
+        sp = sp - 1
+        let x: i32 = stack[sp]
+        if x == AST_NONE or x < 0 or x >= arena.len {
+            continue
+        }
+        if seen[x] == 1 {
+            continue
+        }
+        seen[x] = 1
+        let kind: i32 = arena.nodes[x].kind
+        if kind == AST_TYPE {
+            if f[0].f64_ok == 0 and dp_span_is(src, arena.nodes[x].name_start, arena.nodes[x].name_end, "f64") == 1 {
+                dp_error(src, path, arena.nodes[x].name_start, "f64 is not available on this target")
+                errs = errs + 1
+            }
+        }
+        if kind == AST_CALL and f[0].heap == 0 {
+            # AST_CALL carries the callee name on the node; `a` is the
+            # argument chain.
+            let ns: i32 = arena.nodes[x].name_start
+            let ne: i32 = arena.nodes[x].name_end
+            if dp_heap_call(src, ns, ne) == 1 {
+                dp_error(src, path, ns, "the target has no heap")
+                errs = errs + 1
+            }
+        }
+        if sp + 4 < cap {
+            stack[sp] = arena.nodes[x].a
+            stack[sp + 1] = arena.nodes[x].b
+            stack[sp + 2] = arena.nodes[x].c
+            stack[sp + 3] = arena.nodes[x].next
+            sp = sp + 4
+        }
+    }
+    free(stack as ptr<u8>)
+    free(seen)
+    return errs
+}
+
 # `@in` attributes: an unknown partition name, or a function in two partitions.
-function dp_check_members(arena: AstArena, src: ptr<u8>, path: string) -> i32 {
+function dp_check_members(arena: AstArena, src: ptr<u8>, path: string, dir: string) -> i32 {
     let mut errs: i32 = 0
     let mut i: i32 = 0
     while i < arena.len {
@@ -640,6 +740,11 @@ function dp_check_members(arena: AstArena, src: ptr<u8>, path: string) -> i32 {
             if dp_partition_exists(arena, src, ns, ne) == 0 {
                 dp_error(src, path, ns, "unknown partition in @in(name)")
                 errs = errs + 1
+            } else {
+                let f: ptr<TargetFacts> = malloc(64) as ptr<TargetFacts>
+                dp_partition_facts(arena, src, dir, ns, ne, f)
+                errs = errs + dp_check_member(arena, src, path, arena.nodes[i].b, f)
+                free(f as ptr<u8>)
             }
             # A second membership on the same function is an error: a
             # function runs on one target.
@@ -689,7 +794,7 @@ export function flowc_deploy_check(arena: AstArena, src: ptr<u8>, path: string) 
         # it says so once, so a missing table is not a silent pass.
         let _e: i32 = printf("flowc: deploy target names were not checked; no target table at FLOW_TARGETS_DIR or FLOW_REPO_ROOT/compiler/targets\n")
     }
-    errs = errs + dp_check_members(arena, src, path)
+    errs = errs + dp_check_members(arena, src, path, dir as string)
     free(dir)
     return errs
 }

@@ -152,6 +152,38 @@ function check_facts_pass_on_wide_target(bin: string) -> i32 {
     return T_PASS
 }
 
+# A member function, against the facts of its partition's target: an f64
+# type needs an f64 unit, and a heap call needs a heap.
+const F64_MEMBER: string = "deploy Board on \"cortex-m4\" {\n    partition core {\n        profile flight\n    }\n}\n\n@in(core)\nfunction area(r: f64) -> f64 {\n    return r * r\n}\n\nfunction main() -> i32 {\n    return 0\n}\n"
+
+const HEAP_MEMBER: string = "extern {\n    function malloc(size: i64) -> ptr<u8>\n}\n\ndeploy Board on \"cortex-m4\" {\n    partition core {\n        profile flight\n    }\n}\n\n@in(core)\nfunction make() -> ptr<u8> {\n    let p: ptr<u8> = malloc(16)\n    return p\n}\n\nfunction main() -> i32 {\n    return 0\n}\n"
+
+function check_member_f64(bin: string) -> i32 {
+    let rc: i32 = check_text(bin, "memberf64", F64_MEMBER, "", t_root())
+    if not a_true("an f64 member on an f32-only target stops the build", rc != 0) { return T_FAIL }
+    if not a_contains(said(), "error: f64 is not available on this target") { return T_FAIL }
+    return T_PASS
+}
+
+function check_member_heap(bin: string) -> i32 {
+    let rc: i32 = check_text(bin, "memberheap", HEAP_MEMBER, "", t_root())
+    if not a_true("a heap call in a partition on a bare target stops the build", rc != 0) { return T_FAIL }
+    if not a_contains(said(), "error: the target has no heap") { return T_FAIL }
+    return T_PASS
+}
+
+function check_member_facts_pass_on_wide_target(bin: string) -> i32 {
+    let text: string = s_replace(F64_MEMBER, "cortex-m4", "macos-arm64")
+    let rc: i32 = check_text(bin, "memberwide", text, "", t_root())
+    if not a_true("the block still stops at the backend", rc != 0) { return T_FAIL }
+    if not a_contains(said(), "unsupported in Stage-A: deploy partition") { return T_FAIL }
+    if a_contains(said(), "deploy check failed") {
+        outln("an f64 member on a wide target failed the deploy check")
+        return T_FAIL
+    }
+    return T_PASS
+}
+
 function check_no_table_says_so(bin: string) -> i32 {
     # A build with no table cannot check target names. It says so once, so a
     # missing table is visible and a misspelt target passes nowhere.
@@ -199,6 +231,12 @@ function main() -> i32 {
     t_end("fact_stack", check_fact_stack(bin))
     t_start()
     t_end("facts_pass_on_wide_target", check_facts_pass_on_wide_target(bin))
+    t_start()
+    t_end("member_f64", check_member_f64(bin))
+    t_start()
+    t_end("member_heap", check_member_heap(bin))
+    t_start()
+    t_end("member_facts_pass_on_wide_target", check_member_facts_pass_on_wide_target(bin))
     t_start()
     t_end("no_table_says_so", check_no_table_says_so(bin))
     t_done()
