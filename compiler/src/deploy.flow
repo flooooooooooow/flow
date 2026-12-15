@@ -194,7 +194,17 @@ function dp_known_targets_hint() {
 # `key = value` per line, so a line reader is enough and the compiler does not
 # pull a parser in for it.
 function dp_load_facts(dir: string, src: ptr<u8>, ns: i32, ne: i32, f: ptr<TargetFacts>) {
+    # `f` comes from malloc, so every field is set here. A field left
+    # unset reads as garbage on some allocators and as "none" on others.
     f[0].loaded = 0
+    f[0].ptr_bits = 0
+    f[0].heap = 0
+    f[0].threads = 0
+    f[0].atomics = 0
+    f[0].clock = 0
+    f[0].stack_bytes = 0
+    f[0].f64_ok = 0
+    f[0].profiles = 0
     if strlen(dir as string) == 0 {
         return
     }
