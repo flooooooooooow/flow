@@ -93,6 +93,28 @@ cost does not grow with `len`. Measure the live break-even with
 [ffi-boundary-audit.md](ffi-boundary-audit.md). Batch into one contiguous
 view when the element type and stride already match.
 
+## Rust bindings
+
+The generated Rust bindings ([export ABI](export-abi.md), `--rust-ffi`) always
+include the Rust mirror of this header:
+
+- `#[repr(C)] FlowFfiLayout` and `FlowFfiBuffer` with the same field order.
+- Constants `FLOW_FFI_BUFFER_ABI_VERSION`, `FLOW_FFI_OWN_*` and
+  `FLOW_FFI_ERR_*`.
+- `FlowFfiLayout::contiguous(item_size, item_align)`.
+- `FlowFfiBuffer::empty()` and `FlowFfiBuffer::clear()`.
+- `FlowFfiBuffer::layout_compatible(data, len, have, want)` returning the C
+  status code.
+- `FlowFfiBuffer::try_borrow(data, len, have, want)` and
+  `FlowFfiBuffer::try_own(data, len, have, want, dealloc, dealloc_ctx)`
+  returning `Result<FlowFfiBuffer, i32>`. The error is the fail-closed C
+  status code. Neither helper copies payload bytes.
+
+Borrowed views keep the caller's pointer and must not outlive the call that
+receives them. Owned views store `dealloc` and `dealloc_ctx` so the receiver
+frees `data`; the sender must not free it again. The Rust and C layouts are
+tested against the same `runtime/flow_ffi_buffer.h` sizes and offsets.
+
 ## Proof
 
 `tests/lang/test_ffi_buffer.flow` checks that a supported i32 handoff keeps

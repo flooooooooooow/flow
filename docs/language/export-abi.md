@@ -62,6 +62,15 @@ FLOWC_EMIT=rust-ffi FLOWC_EXPORT="add" FLOWC_IN=prog.flow FLOWC_OUT=prog.rs flow
   each name in `--export`, plus every non-overloaded `@flow_api` function
   under its plain C name. A Rust keyword name gains a trailing `_`; the C
   symbol keeps the Flow name through `#[link_name]`.
+- The zero-copy FFI buffer ABI from [ffi-buffer.md](ffi-buffer.md):
+  `#[repr(C)] FlowFfiLayout` and `FlowFfiBuffer`, the `FLOW_FFI_*` constants,
+  and the ownership helpers `FlowFfiLayout::contiguous`,
+  `FlowFfiBuffer::layout_compatible`, `FlowFfiBuffer::try_borrow`,
+  `FlowFfiBuffer::try_own`, `FlowFfiBuffer::empty` and
+  `FlowFfiBuffer::clear`. This section is always written, so a Rust caller
+  needs no C header. `try_borrow` and `try_own` return
+  `Result<FlowFfiBuffer, i32>` with the C status codes as errors and never
+  copy payload bytes.
 
 Boundary types map as follows:
 
@@ -100,7 +109,8 @@ names that module path and its own line:
 
 Build the Flow side with `--library` and the same `--export` list so the
 Rust names resolve; see `FlowFfiBuffer` in
-[the zero-copy FFI buffer ABI](ffi-buffer.md) for pointer and length pairs.
+[the zero-copy FFI buffer ABI](ffi-buffer.md) for pointer and length pairs
+and for the generated Rust ownership helpers.
 
 ## C header (#1998)
 

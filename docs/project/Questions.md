@@ -883,6 +883,27 @@ exists.
 
 ## Resolved Questions (Archive)
 
+### 2026-12-16: Rust ownership helpers on FlowFfiBuffer (#2012)
+
+**Context:** The Rust FFI bindings decision (#1995) named Rust ownership
+helpers as a later slice. The zero-copy buffer ABI (`FlowFfiBuffer`,
+`FlowFfiLayout`, `try_borrow`, `try_own`, `layout_compatible`, `clear`) was
+available only in `runtime/flow_ffi_buffer.h` and the Flow `FFIBuffer`
+package, so a Rust caller needed hand-written declarations or a copy of the
+layout rules.
+
+**Recommendation:** Write the Rust mirror of the buffer ABI into every Rust
+bindings file: `#[repr(C)] FlowFfiLayout` and `FlowFfiBuffer`, the
+`FLOW_FFI_*` constants, and the helpers. `try_borrow` and `try_own` return
+`Result<FlowFfiBuffer, i32>` with the C status code as the error and never
+copy payload bytes. The C header keeps its inline helpers from the runtime
+header. A test checks borrowed and owned handoff, pointer identity,
+incompatible-layout errors, `clear`, and field sizes and offsets against the
+C header.
+
+**Answer (owner, 2026-12-15):** Accepted under the Rust FFI decision ("go
+for it"). Issue #2012 tracks this slice.
+
 ### 2026-12-16: Rust bindings and C header in bundle mode (#2008)
 
 **Context:** Issues #1995 and #1998 named imports and bundle mode as a later
