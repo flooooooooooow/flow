@@ -113,6 +113,10 @@ and `<stdint.h>`, and wraps declarations in `extern "C"` for C++. It writes:
   in by-value dependency order. Fixed arrays appear as `T field[N]`, dynamic
   arrays as `T*`, `string`/`str` as `const char*`, `ptr<T>` as `T*`, and
   `cfn(...) -> R` parameters and fields as `R (*)(...)` or `R (*field)(...)`.
+- A sized array parameter is `T*`, and a nested sized array parameter keeps
+  its row shape as `T [N][M]`. A sized array return type is the guarded
+  `__flowc_arr_<mangle>` wrapper typedef, written once before the
+  prototypes and matching the C backend's wrapper struct.
 - Prototypes `R flow_export_NAME(...)` for each name in `--export`, plus
   each non-overloaded `@flow_api` function under its plain C name. Zero
   parameters are written as `(void)`. A `cfn` return type is `void*`, as
@@ -120,8 +124,8 @@ and `<stdint.h>`, and wraps declarations in `extern "C"` for C++. It writes:
 
 A span, closure, vector, generic type, unknown type or overloaded export
 stops the emit with `flowc c-header: line N: ...` and a nonzero exit status.
-Fixed arrays in exported function signatures and bundle mode stop the emit
-the same way. Slice 1 covers a single-file library.
+Bundle mode stops the emit the same way. Slice 1 covers a single-file
+library.
 
 ## Emscripten usage
 
