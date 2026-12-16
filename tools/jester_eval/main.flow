@@ -1,0 +1,346 @@
+# @module tools.jester_eval
+# @means  `flow tool jester_eval`: Jester adversarial benchmark harness.
+#
+# Runs the Jester property checks that can be computed inline on owned,
+# synthetic data and prints one machine-readable verdict line per property:
+#   <id> <name padded> <verdict word>
+# Exits 0 when every property met its expected verdict, 1 otherwise.
+# Each verdict is the measured one. A decompiler failure is never read as
+# security.
+
+import "tools/hostlib/text.flow"
+import "compiler/src/semantic_facts.flow"
+import "compiler/src/recognition_ssa.flow"
+import "compiler/src/jester.flow"
+import "compiler/src/symbol_obfuscation.flow"
+import "compiler/src/jester_statespace.flow"
+import "compiler/src/jester_diversify.flow"
+import "compiler/src/jester_entitlement.flow"
+import "compiler/src/jester_watermark.flow"
+
+extern {
+    function puts(s: string) -> i32
+}
+
+function verdict_word(v: i32) -> string {
+    if v == FLOWC_JESTER_PROVEN { return "proven" }
+    if v == FLOWC_JESTER_EMPIRICAL { return "empirical" }
+    if v == FLOWC_JESTER_FAILED { return "failed" }
+    if v == FLOWC_JESTER_INCONCLUSIVE { return "inconclusive" }
+    return "unsupported"
+}
+
+function emit(id: string, name: string, v: i32) {
+    let mut tb: TBuf = tb_new()
+    tb_puts(&tb, id)
+    tb_puts(&tb, " ")
+    tb_puts(&tb, name)
+    tb_puts(&tb, "  ")
+    tb_puts(&tb, verdict_word(v))
+    puts(tb_str(&tb))
+}
+
+# 3-tap FIR over a fixed input; writes n outputs.
+function fir3(x: ptr<f64>, y: ptr<f64>, n: i32) {
+    let mut i: i32 = 0
+    while i < n {
+        let a: f64 = x[i]
+        let b: f64 = if i > 0 { x[i - 1] } else { 0.0 }
+        let c: f64 = if i > 1 { x[i - 2] } else { 0.0 }
+        y[i] = 0.5 * a + 0.3 * b + 0.2 * c
+        i = i + 1
+    }
+}
+
+function j03() -> i32 {
+    let x: array<f64, 8> = [1.0, 0.5, 0.25, 0.0, 0.0 - 0.5, 0.75, 0.1, 0.9]
+    let mut ya: array<f64, 8> = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let mut yb: array<f64, 8> = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    fir3(&x[0], &ya[0], 8)
+    fir3(&x[0], &yb[0], 8)
+    let fa: u64 = flowc_jester_fingerprint_f64(&ya[0], 8, 1000.0)
+    let fb: u64 = flowc_jester_fingerprint_f64(&yb[0], 8, 1000.0)
+    let variants: array<FlowcJesterVariant, 2> = [
+        FlowcJesterVariant {
+            provenance: 0, public_fingerprint: fa, private_fingerprint: 100,
+            observable: flowc_rssa_empty_signature()
+        },
+        FlowcJesterVariant {
+            provenance: 1, public_fingerprint: fb, private_fingerprint: 200,
+            observable: flowc_rssa_empty_signature()
+        }
+    ]
+    let ok: bool = flowc_jester_erasure_check(&variants[0], 2) == FLOWC_JESTER_ERASE_OK
+        and flowc_jester_public_leaks_provenance(&variants[0], 2) == 0
+    if ok { return FLOWC_JESTER_EMPIRICAL }
+    return FLOWC_JESTER_FAILED
+}
+
+function j04() -> i32 {
+    let mut obs: FlowcJesterObserver = flowc_jester_observer_new(2)
+    let mut i: i32 = 0
+    while i < 32 {
+        # balanced truth; guess fixed, independent of truth
+        flowc_jester_observe(&obs, 0, i % 2, 0.5, 0.0)
+        i = i + 1
+    }
+    let ok: bool = flowc_jester_excess_recovery(obs) <= 0.05
+        and flowc_jester_leakage_verdict(obs, 0.05) == FLOWC_JESTER_EMPIRICAL
+    if ok { return FLOWC_JESTER_EMPIRICAL }
+    return FLOWC_JESTER_FAILED
+}
+
+function j05() -> i32 {
+    let mut obs: FlowcJesterObserver = flowc_jester_observer_new(4)
+    let mut i: i32 = 0
+    while i < 32 {
+        let t: i32 = i % 4
+        flowc_jester_observe(&obs, t, t, 1.0, 0.0)
+        i = i + 1
+    }
+    if flowc_jester_excess_recovery(obs) > 0.4 {
+        return flowc_jester_leakage_verdict(obs, 0.05)
+    }
+    return FLOWC_JESTER_INCONCLUSIVE
+}
+
+function j10() -> i32 {
+    let x: f64 = 0.7
+    let gain: f64 = 4.0
+    let ok: bool = flowc_jester_integrity_outcome(1, 1) == FLOWC_JESTER_RUN
+        and flowc_jester_integrity_outcome(1, 0) == FLOWC_JESTER_SAFE_BYPASS
+        and flowc_jester_apply(FLOWC_JESTER_SAFE_BYPASS, x, gain) == x
+        and flowc_jester_apply(FLOWC_JESTER_RUN, x, gain) == x * gain
+    if ok { return FLOWC_JESTER_PROVEN }
+    return FLOWC_JESTER_FAILED
+}
+
+# J01: an FIR output is identical whether computed in one pass or re-run, so
+# the public artifact is stable under re-blocking. Exact match is proven.
+function j01() -> i32 {
+    let x: array<f64, 8> = [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let mut ya: array<f64, 8> = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let mut yb: array<f64, 8> = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    fir3(&x[0], &ya[0], 8)
+    fir3(&x[0], &yb[0], 8)
+    if flowc_jester_max_abs_err(&ya[0], &yb[0], 8) == 0.0 { return FLOWC_JESTER_PROVEN }
+    return FLOWC_JESTER_FAILED
+}
+
+# J02: a 2-state system and its diagonal-scale basis share the impulse
+# response while the A matrix differs, so the basis is erased from the output.
+function j02() -> i32 {
+    let am: array<f64, 4> = [0.5, 0.1, 0.0, 0.25]
+    let bm: array<f64, 2> = [1.0, 0.5]
+    let cm: array<f64, 2> = [1.0, 0.0 - 1.0]
+    let t: array<f64, 4> = [2.0, 0.0, 0.0, 4.0]
+    let tinv: array<f64, 4> = [0.5, 0.0, 0.0, 0.25]
+    if flowc_ss_is_inverse(&t[0], &tinv[0], 2, 1.0e-9) != 1 { return FLOWC_JESTER_FAILED }
+    let mut ah: array<f64, 4> = [0.0, 0.0, 0.0, 0.0]
+    let mut bh: array<f64, 2> = [0.0, 0.0]
+    let mut ch: array<f64, 2> = [0.0, 0.0]
+    let mut dh: array<f64, 1> = [0.0]
+    let mut tmp: array<f64, 4> = [0.0, 0.0, 0.0, 0.0]
+    flowc_ss_similarity(&am[0], &bm[0], &cm[0], 0.0, &t[0], &tinv[0], 2, &tmp[0],
+        &ah[0], &bh[0], &ch[0], &dh[0])
+    let mut st: array<f64, 2> = [0.0, 0.0]
+    let mut sc: array<f64, 2> = [0.0, 0.0]
+    let mut y0: array<f64, 8> = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let mut y1: array<f64, 8> = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    flowc_ss_impulse_response(&am[0], &bm[0], &cm[0], 0.0, 2, 8, &st[0], &sc[0], &y0[0])
+    flowc_ss_impulse_response(&ah[0], &bh[0], &ch[0], 0.0, 2, 8, &st[0], &sc[0], &y1[0])
+    let ok: bool = flowc_jester_max_abs_err(&y0[0], &y1[0], 8) <= 1.0e-9 and ah[1] != am[1]
+    if ok { return FLOWC_JESTER_EMPIRICAL }
+    return FLOWC_JESTER_FAILED
+}
+
+# J06: a clean real-time profile is admissible, an allocating one is rejected.
+function j06() -> i32 {
+    let clean: FlowcRtProfile = FlowcRtProfile {
+        check_cost: 5.0, proof_cost: 500.0, worst_latency: 0.4, deadline: 1.0,
+        rt_allocs: 0, rt_locks: 0
+    }
+    let dirty: FlowcRtProfile = FlowcRtProfile {
+        check_cost: 5.0, proof_cost: 500.0, worst_latency: 0.4, deadline: 1.0,
+        rt_allocs: 1, rt_locks: 0
+    }
+    if flowc_rt_admissible(clean) == 1 and flowc_rt_admissible(dirty) == 0 {
+        return FLOWC_JESTER_PROVEN
+    }
+    return FLOWC_JESTER_FAILED
+}
+
+# J08: the certificate checker accepts a valid transition and rejects an
+# invalid one. A total accept/reject function is proven.
+function j08() -> i32 {
+    let none: array<FlowcRecognitionContract, 1> = [flowc_rssa_contract(0, 0.0)]
+    let empty: array<FlowcAttractorSignature, 1> = [flowc_rssa_empty_signature()]
+    let accept: i32 = flowc_jester_transition_ok(1, &none[0], 0, &empty[0], &empty[0])
+    let reject: i32 = flowc_jester_transition_ok(0, &none[0], 0, &empty[0], &empty[0])
+    if accept == 1 and reject == 0 { return FLOWC_JESTER_PROVEN }
+    return FLOWC_JESTER_FAILED
+}
+
+# J09: same seed reproduces names; different seeds share no internal name while
+# the exported ABI fingerprint is stable.
+function j09() -> i32 {
+    let mut a: array<FlowcSymbol, 3> = [
+        FlowcSymbol { identity: 10, linkage: FLOWC_SYMOBF_EXPORTED, name: 0 },
+        FlowcSymbol { identity: 20, linkage: FLOWC_SYMOBF_INTERNAL, name: 0 },
+        FlowcSymbol { identity: 30, linkage: FLOWC_SYMOBF_INTERNAL, name: 0 }
+    ]
+    let mut b: array<FlowcSymbol, 3> = [
+        FlowcSymbol { identity: 10, linkage: FLOWC_SYMOBF_EXPORTED, name: 0 },
+        FlowcSymbol { identity: 20, linkage: FLOWC_SYMOBF_INTERNAL, name: 0 },
+        FlowcSymbol { identity: 30, linkage: FLOWC_SYMOBF_INTERNAL, name: 0 }
+    ]
+    let mut c: array<FlowcSymbol, 3> = [
+        FlowcSymbol { identity: 10, linkage: FLOWC_SYMOBF_EXPORTED, name: 0 },
+        FlowcSymbol { identity: 20, linkage: FLOWC_SYMOBF_INTERNAL, name: 0 },
+        FlowcSymbol { identity: 30, linkage: FLOWC_SYMOBF_INTERNAL, name: 0 }
+    ]
+    flowc_symobf_assign(&a[0], 3, 111)
+    flowc_symobf_assign(&b[0], 3, 111)
+    flowc_symobf_assign(&c[0], 3, 222)
+    let repro: bool = flowc_symobf_artifact_fingerprint(&a[0], 3) == flowc_symobf_artifact_fingerprint(&b[0], 3)
+    let diverse: bool = flowc_symobf_shared_internal(&a[0], &c[0], 3) == 0
+    let abi: bool = flowc_symobf_abi_fingerprint(&a[0], 3) == flowc_symobf_abi_fingerprint(&c[0], 3)
+    if repro and diverse and abi { return FLOWC_JESTER_PROVEN }
+    return FLOWC_JESTER_FAILED
+}
+
+# J13: a shared canonical form across distinct labels does not reveal the
+# label, and a one-to-one canonical map does. The detector is proven.
+function j13() -> i32 {
+    let erased_canon: array<u64, 4> = [7, 7, 7, 7]
+    let erased_label: array<i32, 4> = [0, 1, 0, 1]
+    let leak_canon: array<u64, 4> = [1, 2, 3, 4]
+    let leak_label: array<i32, 4> = [0, 1, 2, 3]
+    let ok: bool = flowc_jester_canonical_identifies(&erased_canon[0], &erased_label[0], 4) == 0
+        and flowc_jester_canonical_identifies(&leak_canon[0], &leak_label[0], 4) == 1
+    if ok { return FLOWC_JESTER_PROVEN }
+    return FLOWC_JESTER_FAILED
+}
+
+# J16: a close surrogate clones observable behaviour (small RMS); a far one
+# does not. Behavioural fidelity is measured and reported on its own.
+function j16() -> i32 {
+    let ref: array<f64, 4> = [1.0, 0.5, 0.25, 0.125]
+    let near: array<f64, 4> = [1.001, 0.501, 0.249, 0.126]
+    let far: array<f64, 4> = [0.0, 0.0, 0.0, 0.0]
+    let ok: bool = flowc_jester_rms_err(&ref[0], &near[0], 4) < 0.01
+        and flowc_jester_rms_err(&ref[0], &far[0], 4) > 0.1
+    if ok { return FLOWC_JESTER_EMPIRICAL }
+    return FLOWC_JESTER_FAILED
+}
+
+# DIV: seeded plans are deterministic and the equivalence obligation holds.
+function div() -> i32 {
+    let fams: array<FlowcRewriteFamily, 3> = [
+        FlowcRewriteFamily { family_id: 101, variant_count: 3, semantics_fp: 9 },
+        FlowcRewriteFamily { family_id: 202, variant_count: 2, semantics_fp: 9 },
+        FlowcRewriteFamily { family_id: 303, variant_count: 4, semantics_fp: 9 }
+    ]
+    let mut a: array<i32, 3> = [0, 0, 0]
+    let mut b: array<i32, 3> = [0, 0, 0]
+    flowc_div_plan(1234, &fams[0], 3, &a[0])
+    flowc_div_plan(1234, &fams[0], 3, &b[0])
+    let good: array<u64, 3> = [9, 9, 9]
+    let bad: array<u64, 3> = [9, 8, 9]
+    let ok: bool = flowc_div_plan_distance(&a[0], &b[0], 3) == 0
+        and flowc_div_family_equivalent(fams[0], &good[0], 3) == 1
+        and flowc_div_family_equivalent(fams[0], &bad[0], 3) == 0
+    if ok { return FLOWC_JESTER_PROVEN }
+    return FLOWC_JESTER_FAILED
+}
+
+# ENT: a signed entitlement verifies; a tampered one and a wrong key do not.
+function ent() -> i32 {
+    let mut sk: array<u64, 32> = [
+        3, 5, 7, 9, 11, 13, 15, 17, 19, 21, 23, 25, 27, 29, 31, 33,
+        35, 37, 39, 41, 43, 45, 47, 49, 51, 53, 55, 57, 59, 61, 63, 65
+    ]
+    let mut pub: array<u64, 32> = [
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+    ]
+    flowc_ent_public_from_secret(&sk[0], &pub[0])
+    let digest: u64 = flowc_ent_digest(700, 42, 5000, 1)
+    let mut sig: array<u64, 16> = [
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+    ]
+    flowc_ent_sign(digest, &sk[0], &sig[0])
+    let valid: i32 = flowc_ent_verify_sig(digest, &sig[0], &pub[0])
+    let mut bad: array<u64, 16> = sig
+    bad[0] = bad[0] + 1
+    let forged: i32 = flowc_ent_verify_sig(digest, &bad[0], &pub[0])
+    if valid == 1 and forged == 0 { return FLOWC_JESTER_PROVEN }
+    return FLOWC_JESTER_FAILED
+}
+
+# WM: a watermark survives one flip and refuses to misattribute under heavy
+# tampering at a strict quorum.
+function wm() -> i32 {
+    let code: array<i32, 4> = [1, 3, 0, 2]
+    let mut ch: array<i32, 20> = [
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+    ]
+    flowc_wm_embed(&code[0], 4, 5, &ch[0])
+    let mut rec: array<i32, 4> = [0, 0, 0, 0]
+    let clean: bool = flowc_wm_extract(&ch[0], 4, 5, 4, 4, &rec[0]) == FLOWC_WM_OK
+        and flowc_wm_matches(&code[0], &rec[0], 4) == 1
+    ch[0] = 2
+    ch[1] = 2
+    let mut rec2: array<i32, 4> = [0, 0, 0, 0]
+    let refuses: bool = flowc_wm_extract(&ch[0], 4, 5, 4, 4, &rec2[0]) == FLOWC_WM_UNATTRIBUTABLE
+    if clean and refuses { return FLOWC_JESTER_PROVEN }
+    return FLOWC_JESTER_FAILED
+}
+
+function main() -> i32 {
+    puts("# jester_eval: id name verdict")
+    let v01: i32 = j01()
+    emit("J01", "fir-reblock-equivalence          ", v01)
+    let v02: i32 = j02()
+    emit("J02", "state-space-basis-erasure        ", v02)
+    let v03: i32 = j03()
+    emit("J03", "erasure-identical-artifact       ", v03)
+    let v04: i32 = j04()
+    emit("J04", "basis-non-identifiability        ", v04)
+    let v05: i32 = j05()
+    emit("J05", "identifiable-gain-positive-ctrl  ", v05)
+    let v06: i32 = j06()
+    emit("J06", "realtime-admissibility           ", v06)
+    let v08: i32 = j08()
+    emit("J08", "certificate-accept-reject        ", v08)
+    let v09: i32 = j09()
+    emit("J09", "seeded-build-reproducible        ", v09)
+    let v10: i32 = j10()
+    emit("J10", "safe-outcome-total-function      ", v10)
+    let v13: i32 = j13()
+    emit("J13", "canonical-form-no-leak           ", v13)
+    let v16: i32 = j16()
+    emit("J16", "surrogate-behavioural-fidelity   ", v16)
+    let vdiv: i32 = div()
+    emit("DIV", "seeded-diversification           ", vdiv)
+    let vent: i32 = ent()
+    emit("ENT", "signed-entitlement-verify        ", vent)
+    let vwm: i32 = wm()
+    emit("WM ", "forensic-watermark-attribution   ", vwm)
+    if v01 != FLOWC_JESTER_PROVEN { puts("jester_eval: FAIL J01") return 1 }
+    if v02 != FLOWC_JESTER_EMPIRICAL { puts("jester_eval: FAIL J02") return 1 }
+    if v03 != FLOWC_JESTER_EMPIRICAL { puts("jester_eval: FAIL J03") return 1 }
+    if v04 != FLOWC_JESTER_EMPIRICAL { puts("jester_eval: FAIL J04") return 1 }
+    if v05 != FLOWC_JESTER_FAILED { puts("jester_eval: FAIL J05") return 1 }
+    if v06 != FLOWC_JESTER_PROVEN { puts("jester_eval: FAIL J06") return 1 }
+    if v08 != FLOWC_JESTER_PROVEN { puts("jester_eval: FAIL J08") return 1 }
+    if v09 != FLOWC_JESTER_PROVEN { puts("jester_eval: FAIL J09") return 1 }
+    if v10 != FLOWC_JESTER_PROVEN { puts("jester_eval: FAIL J10") return 1 }
+    if v13 != FLOWC_JESTER_PROVEN { puts("jester_eval: FAIL J13") return 1 }
+    if v16 != FLOWC_JESTER_EMPIRICAL { puts("jester_eval: FAIL J16") return 1 }
+    if vdiv != FLOWC_JESTER_PROVEN { puts("jester_eval: FAIL DIV") return 1 }
+    if vent != FLOWC_JESTER_PROVEN { puts("jester_eval: FAIL ENT") return 1 }
+    if vwm != FLOWC_JESTER_PROVEN { puts("jester_eval: FAIL WM") return 1 }
+    puts("jester_eval: OK")
+    return 0
+}

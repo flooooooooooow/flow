@@ -1,0 +1,101 @@
+# Reproducible seeded symbol builds, and no secrets in the distributable
+# (issue #1980, J09). The name model reads only the seed and each symbol
+# identity. Reproducibility does not depend on the workspace path, the host
+# or the clock, so a fixed seed gives the same artifact anywhere.
+# Exit 0 on success; a nonzero code names the failing check.
+
+import "compiler/src/symbol_obfuscation.flow"
+
+function main() -> i32 {
+    let mut a: array<FlowcSymbol, 6> = [
+        FlowcSymbol { identity: 1000000001, linkage: FLOWC_SYMOBF_EXPORTED, name: 0 },
+        FlowcSymbol { identity: 2000000002, linkage: FLOWC_SYMOBF_INTERNAL, name: 0 },
+        FlowcSymbol { identity: 3000000003, linkage: FLOWC_SYMOBF_INTERNAL, name: 0 },
+        FlowcSymbol { identity: 4000000004, linkage: FLOWC_SYMOBF_EXPORTED, name: 0 },
+        FlowcSymbol { identity: 5000000005, linkage: FLOWC_SYMOBF_INTERNAL, name: 0 },
+        FlowcSymbol { identity: 7777777777, linkage: FLOWC_SYMOBF_INTERNAL, name: 0 }
+    ]
+    let mut b: array<FlowcSymbol, 6> = [
+        FlowcSymbol { identity: 1000000001, linkage: FLOWC_SYMOBF_EXPORTED, name: 0 },
+        FlowcSymbol { identity: 2000000002, linkage: FLOWC_SYMOBF_INTERNAL, name: 0 },
+        FlowcSymbol { identity: 3000000003, linkage: FLOWC_SYMOBF_INTERNAL, name: 0 },
+        FlowcSymbol { identity: 4000000004, linkage: FLOWC_SYMOBF_EXPORTED, name: 0 },
+        FlowcSymbol { identity: 5000000005, linkage: FLOWC_SYMOBF_INTERNAL, name: 0 },
+        FlowcSymbol { identity: 7777777777, linkage: FLOWC_SYMOBF_INTERNAL, name: 0 }
+    ]
+    let count: i32 = 6
+    let secret: u64 = 7777777777
+    let seed: u64 = 424242
+
+    # Reproducibility: the same seed over the same identities gives the same
+    # names and the same artifact fingerprint in two separate builds. No path
+    # is an input, so the workspace location cannot change the result.
+    flowc_symobf_assign(&a[0], count, seed)
+    flowc_symobf_assign(&b[0], count, seed)
+    if flowc_symobf_artifact_fingerprint(&a[0], count) != flowc_symobf_artifact_fingerprint(&b[0], count) {
+        return 1
+    }
+    let mut i: i32 = 0
+    while i < count {
+        if a[i].name != b[i].name {
+            return 2
+        }
+        i = i + 1
+    }
+    if flowc_symobf_shared_internal(&a[0], &b[0], count) != 4 {
+        return 3
+    }
+
+    # The mangle function alone reproduces each internal name.
+    if a[1].name != flowc_symobf_mangle(seed, 2000000002) {
+        return 4
+    }
+    if a[5].name != flowc_symobf_mangle(seed, 7777777777) {
+        return 5
+    }
+
+    # Leak detector control: an exported identity is a live name, so the
+    # detector reports it. This shows the detector can fire.
+    if flowc_symobf_leaks_identity(&a[0], count, 1000000001) != 1 {
+        return 6
+    }
+    if flowc_symobf_leaks_identity(&a[0], count, 4000000004) != 1 {
+        return 7
+    }
+
+    # An identity that is in no table is not reported.
+    if flowc_symobf_leaks_identity(&a[0], count, 9999999999) != 0 {
+        return 8
+    }
+
+    # The secret is internal. After assign its identity is already renamed.
+    if flowc_symobf_leaks_identity(&a[0], count, secret) != 0 {
+        return 9
+    }
+
+    # After strip the secret is absent from the distributable.
+    if flowc_symobf_strip(&a[0], count) != 4 {
+        return 10
+    }
+    if flowc_symobf_leaks_identity(&a[0], count, secret) != 0 {
+        return 11
+    }
+    i = 0
+    while i < count {
+        if a[i].linkage == FLOWC_SYMOBF_INTERNAL and a[i].name != FLOWC_SYMOBF_STRIPPED {
+            return 12
+        }
+        i = i + 1
+    }
+
+    # The exported surface is still detectable after strip.
+    if flowc_symobf_leaks_identity(&a[0], count, 1000000001) != 1 {
+        return 13
+    }
+
+    # The stripped build and the unstripped build share an ABI fingerprint.
+    if flowc_symobf_abi_fingerprint(&a[0], count) != flowc_symobf_abi_fingerprint(&b[0], count) {
+        return 14
+    }
+    return 0
+}

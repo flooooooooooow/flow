@@ -1,0 +1,64 @@
+# Jester J13 and J16: canonical-form identifiability and surrogate fidelity.
+# Exit 0 on success; a nonzero code names the failing check.
+
+import "compiler/src/semantic_facts.flow"
+import "compiler/src/recognition_ssa.flow"
+import "compiler/src/jester.flow"
+
+function main() -> i32 {
+    # J13 case A: four equivalent fixtures share one canonical form and span
+    # two labels. The canonical form does not reveal the label.
+    let canon_a: array<u64, 4> = [77, 77, 77, 77]
+    let label_a: array<i32, 4> = [0, 1, 0, 1]
+    if flowc_jester_canonical_identifies(&canon_a[0], &label_a[0], 4) != 0 {
+        return 1
+    }
+
+    # J13 case B (control): each label has its own canonical form, so the
+    # canonical form reveals the label and the erasure claim fails.
+    let canon_b: array<u64, 4> = [10, 20, 30, 40]
+    let label_b: array<i32, 4> = [0, 1, 2, 3]
+    if flowc_jester_canonical_identifies(&canon_b[0], &label_b[0], 4) != 1 {
+        return 2
+    }
+
+    # J16: a black-box surrogate. Successful behavioural cloning is reported
+    # separately and does not imply source-provenance recovery.
+    let mut reference: array<f64, 32> = [
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+    ]
+    let mut good: array<f64, 32> = [
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+    ]
+    let mut bad: array<f64, 32> = [
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+    ]
+    let mut x: f64 = 1.0
+    let mut i: i32 = 0
+    while i < 32 {
+        reference[i] = x
+        # Small deterministic perturbation, alternating in sign.
+        let wob: f64 = if i % 2 == 0 { 0.001 } else { 0.0 - 0.001 }
+        good[i] = x + wob
+        # A sign-inverted copy gives a large mismatch.
+        bad[i] = 0.0 - x
+        x = x * 0.9
+        i = i + 1
+    }
+    let tol: f64 = 0.01
+    let e_good: f64 = flowc_jester_rms_err(&reference[0], &good[0], 32)
+    if e_good > tol {
+        return 3
+    }
+    if e_good <= 0.0 {
+        return 4
+    }
+    let e_bad: f64 = flowc_jester_rms_err(&reference[0], &bad[0], 32)
+    if e_bad <= tol {
+        return 5
+    }
+    return 0
+}

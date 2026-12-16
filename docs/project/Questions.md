@@ -11,6 +11,54 @@ Format:
 
 ## Open Questions
 
+### 2026-12-16: Wiring Jester transformations into the live cgen and MLIR path (#1980)
+
+**Context:** The Jester subsystem and the #1980 symbol-obfuscation foundation
+are implemented as opt-in, test-only modules (`compiler/src/jester*.flow`,
+`compiler/src/symbol_obfuscation.flow`) with fixtures under `tests/lang/` and
+the `./flow tool jester_eval` harness. They select, verify and audit seeded
+name obfuscation, representation diversification, signed entitlements and
+watermarks, but they do not yet rewrite the code flowc actually emits.
+
+Applying seeded symbol renaming and representation diversification inside
+`compiler/src/cgen.flow` and `compiler/src/mlirgen.flow` would change default
+compiler output. That is a security-policy and output-contract change, which
+AGENTS.md and RFC #1544 require a recorded design decision for, and it forces
+a bootstrap-C regeneration plus a goldens re-record. It must not be bundled
+with unrelated work on those files.
+
+**Options:**
+1. A `--obfuscate=SEED` release flag, off by default, that applies the name
+   model at the C-emission boundary only (exported symbols preserved). Lowest
+   risk, no IR change, re-records only the stripped-name goldens for programs
+   built with the flag.
+2. The flag plus representation diversification inside the MLIR lowering,
+   gated by an RSSA equivalence certificate per rewrite. Larger goldens and
+   parity impact.
+3. Hold at the module boundary until the symbol/ABI milestone of #1980 is
+   closed and reviewed by a CODEOWNER.
+
+**Recommendation:** Option 1 first, as its own pull request on a clean base,
+with the bootstrap C regenerated as the last commit per the AGENTS.md
+workflow. Option 2 follows once the equivalence gate is wired through MLIR.
+
+**Implementation note (2026-12-16):** cgen has no single chokepoint for C
+symbol names. They are emitted in many places in `compiler/src/cgen.flow`:
+`flowc_cgen_put_mangled_fn`, `flowc_cgen_put_na_fn_name`,
+`flowc_cgen_fn_name_shared`, direct source-span emission for non-mangled
+names, the call sites near lines 9519 and 9675, generic struct literals, and
+the forward-declaration and header paths. An obfuscation pass must rename an
+internal symbol consistently at its definition, every call, every forward
+declaration and the header, or the emitted C fails to link. That breadth, plus
+the RFC #1544 requirement that a security-critical compiler change be reviewed
+by a human CODEOWNER, and the mandatory bootstrap-C regeneration, is why this
+is held as a reviewed pull request rather than applied autonomously. The
+`symbol_obfuscation.flow` model and its fixtures are ready for that pull
+request to call into; the missing piece is the cgen emission hook and the
+regen, both gated on the decision above.
+
+**Answer:** _(pending human decision)_
+
 ### 2026-12-15: Per-partition C translation units and flags
 
 **Context:** Slices 1 to 4b ship `deploy` partitions: the checker holds the

@@ -1,0 +1,122 @@
+# @module flowc.jester_diversify
+# @means  Seeded selection among equivalent lowerings, with an explicit
+#         equivalence obligation and a canonicalisation-survival check.
+#
+# A rewrite family is a set of lowerings that compute the same observable
+# semantics: a reassociation order, an operator-fusion choice, a state-space
+# basis. Diversification picks one variant per family from a seed, so two
+# builds take different internal paths while every family stays equivalent.
+#
+# Two obligations keep this honest, both checked by the fixtures:
+#
+#   Equivalence   every variant in a family carries the same observable
+#                 semantics fingerprint. A family whose variants disagree is
+#                 rejected, never shipped.
+#   Survival      diversity must remain in the final artifact. If a later
+#                 canonicalisation maps two differently-seeded plans to the
+#                 same normal form, the diversity was erased and that is
+#                 reported. Measure the final form, not the intermediate IR.
+#
+# This module selects and audits plans. It does not itself rewrite flowc's
+# emitted code; wiring into the live cgen or MLIR path is a separate design
+# decision (docs/project/Questions.md). See docs/design/jester.md.
+
+import .symbol_obfuscation { flowc_symobf_mix64 }
+import .denotation { flowc_den_mix }
+
+export const FLOWC_DIV_MAX_FAMILIES: i32 = 64
+
+# One rewrite family at a lowering site.
+#   family_id      stable identity of the site.
+#   variant_count  how many equivalent lowerings are available (>= 1).
+#   semantics_fp   the observable-semantics fingerprint shared by every variant.
+export struct FlowcRewriteFamily {
+    family_id: u64,
+    variant_count: i32,
+    semantics_fp: u64
+}
+
+# Deterministic choice of a variant index in [0, variant_count) for one family
+# under a seed. Depends only on (seed, family_id, variant_count).
+export function flowc_div_select(seed: u64, family_id: u64, variant_count: i32) -> i32 {
+    if variant_count <= 1 {
+        return 0
+    }
+    let h: u64 = flowc_symobf_mix64(seed ^ flowc_symobf_mix64(family_id))
+    return (h % (variant_count as u64)) as i32
+}
+
+# Build a diversification plan: one chosen variant per family, written to
+# choices in family order. Returns the number of families planned.
+export function flowc_div_plan(
+    seed: u64,
+    families: ptr<FlowcRewriteFamily>,
+    family_count: i32,
+    choices: ptr<i32>
+) -> i32 {
+    let mut i: i32 = 0
+    while i < family_count {
+        choices[i] = flowc_div_select(seed, families[i].family_id, families[i].variant_count)
+        i = i + 1
+    }
+    return family_count
+}
+
+# The equivalence obligation for one family: a table of the per-variant
+# observable fingerprints must all equal the family's declared semantics_fp.
+# Returns 1 when the family is equivalent, 0 when any variant disagrees.
+export function flowc_div_family_equivalent(
+    fam: FlowcRewriteFamily,
+    variant_fps: ptr<u64>,
+    count: i32
+) -> i32 {
+    if count != fam.variant_count {
+        return 0
+    }
+    let mut i: i32 = 0
+    while i < count {
+        if variant_fps[i] != fam.semantics_fp {
+            return 0
+        }
+        i = i + 1
+    }
+    return 1
+}
+
+# The plan identity: a fingerprint over the chosen variant indices. Two seeds
+# that make different choices give different plan fingerprints (diversity);
+# one seed reproduces the same plan fingerprint.
+export function flowc_div_plan_fingerprint(choices: ptr<i32>, count: i32) -> u64 {
+    let mut h: u64 = 14695981039346656037
+    let mut i: i32 = 0
+    while i < count {
+        h = flowc_den_mix(h, choices[i] as u64)
+        i = i + 1
+    }
+    return h
+}
+
+# Count the families where two plans chose a different variant. Zero means the
+# two seeds produced identical plans (no diversity).
+export function flowc_div_plan_distance(a: ptr<i32>, b: ptr<i32>, count: i32) -> i32 {
+    let mut d: i32 = 0
+    let mut i: i32 = 0
+    while i < count {
+        if a[i] != b[i] {
+            d = d + 1
+        }
+        i = i + 1
+    }
+    return d
+}
+
+# Survival check. canon_a and canon_b are the canonical-form fingerprints of
+# two differently-seeded artifacts after downstream canonicalisation. Diversity
+# survives only when the two canonical forms still differ. Returns 1 when
+# diversity survives, 0 when canonicalisation erased it.
+export function flowc_div_survives_canonicalization(canon_a: u64, canon_b: u64) -> i32 {
+    if canon_a == canon_b {
+        return 0
+    }
+    return 1
+}

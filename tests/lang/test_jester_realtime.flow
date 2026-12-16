@@ -1,0 +1,93 @@
+# J06 stateful transition on the real-time thread and J17 observation audit.
+# Exit 0 on success; a nonzero code names the failing check.
+
+import "compiler/src/semantic_facts.flow"
+import "compiler/src/recognition_ssa.flow"
+import "compiler/src/jester.flow"
+
+# Verdicts for an observation channel flag.
+# 1 means leakage was observed. 0 means not observed in this test, which is
+# inconclusive. Absence of observed leakage under one test is not proof of
+# no leakage.
+function audit_absence_is_unproven(flag: i32) -> i32 {
+    if flag != 0 {
+        return 2
+    }
+    return 1
+}
+
+function main() -> i32 {
+    # J06: profiles before and after a stateful transition at a block boundary.
+    let before: FlowcRtProfile = FlowcRtProfile {
+        check_cost: 5.0, proof_cost: 800.0,
+        worst_latency: 0.40, deadline: 1.0, rt_allocs: 0, rt_locks: 0
+    }
+    let after: FlowcRtProfile = FlowcRtProfile {
+        check_cost: 5.0, proof_cost: 800.0,
+        worst_latency: 0.42, deadline: 1.0, rt_allocs: 0, rt_locks: 0
+    }
+    if flowc_rt_admissible(before) != 1 {
+        return 1
+    }
+    if flowc_rt_admissible(after) != 1 {
+        return 2
+    }
+    let regress: f64 = after.worst_latency - before.worst_latency
+    let budget: f64 = 0.05
+    if regress > budget {
+        return 3
+    }
+
+    # State carried across the boundary is preserved exactly.
+    let state: array<f64, 4> = [0.25, -1.5, 3.125, 0.0]
+    let mut carried: array<f64, 4> = [0.0, 0.0, 0.0, 0.0]
+    let mut k: i32 = 0
+    while k < 4 {
+        carried[k] = state[k]
+        k = k + 1
+    }
+    let mut max_diff: f64 = 0.0
+    k = 0
+    while k < 4 {
+        let mut d: f64 = carried[k] - state[k]
+        if d < 0.0 {
+            d = 0.0 - d
+        }
+        if d > max_diff {
+            max_diff = d
+        }
+        k = k + 1
+    }
+    if max_diff != 0.0 {
+        return 4
+    }
+
+    # Negative control: an allocation on the RT thread is rejected.
+    let allocating: FlowcRtProfile = FlowcRtProfile {
+        check_cost: 5.0, proof_cost: 800.0,
+        worst_latency: 0.40, deadline: 1.0, rt_allocs: 1, rt_locks: 0
+    }
+    if flowc_rt_admissible(allocating) != 0 {
+        return 5
+    }
+    let locking: FlowcRtProfile = FlowcRtProfile {
+        check_cost: 5.0, proof_cost: 800.0,
+        worst_latency: 0.40, deadline: 1.0, rt_allocs: 0, rt_locks: 1
+    }
+    if flowc_rt_admissible(locking) != 0 {
+        return 6
+    }
+
+    # J17: channels timing, memory, cpu. A flag of 0 is inconclusive.
+    let channels: array<i32, 3> = [0, 0, 1]
+    if audit_absence_is_unproven(channels[0]) != 1 {
+        return 7
+    }
+    if audit_absence_is_unproven(channels[1]) != 1 {
+        return 8
+    }
+    if audit_absence_is_unproven(channels[2]) != 2 {
+        return 9
+    }
+    return 0
+}

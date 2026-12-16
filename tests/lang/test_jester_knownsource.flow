@@ -1,0 +1,117 @@
+# J14: separate source-prior effects from artifact leakage.
+# Public documentation and known-source training can skew the observer's
+# prior. Accuracy above the balanced 1/k baseline can then come from the
+# prior alone. This fixture builds an imbalanced truth stream and shows that
+# the above-chance accuracy is explained by the prior, and that erased
+# artifacts add no recoverable information beyond it.
+# Exit 0 on success; a nonzero code names the failing check.
+
+import "compiler/src/semantic_facts.flow"
+import "compiler/src/recognition_ssa.flow"
+import "compiler/src/jester.flow"
+
+# Truth stream with k=4 labels. Label 0 covers 70% of builds, the other
+# three share the remaining 30% (10% each).
+function truth_at(i: i32) -> i32 {
+    let r: i32 = i % 10
+    if r < 7 {
+        return 0
+    }
+    return r - 6
+}
+
+function main() -> i32 {
+    let n: i32 = 50
+    let k: i32 = 4
+
+    # Prior-only baseline: majority-class frequency of the truth stream.
+    let mut counts: array<i32, 4> = [0, 0, 0, 0]
+    let mut i: i32 = 0
+    while i < n {
+        let t: i32 = truth_at(i)
+        counts[t] = counts[t] + 1
+        i = i + 1
+    }
+    let mut majority: i32 = 0
+    let mut c: i32 = 1
+    while c < k {
+        if counts[c] > counts[majority] {
+            majority = c
+        }
+        c = c + 1
+    }
+    let baseline: f64 = (counts[majority] as f64) / (n as f64)
+    if majority != 0 {
+        return 1
+    }
+    if baseline < 0.69 or baseline > 0.71 {
+        return 2
+    }
+
+    # Prior-only observer: ignores the artifact, always guesses the majority.
+    let mut prior_obs: FlowcJesterObserver = flowc_jester_observer_new(k)
+    i = 0
+    while i < n {
+        flowc_jester_observe(&prior_obs, majority, truth_at(i), 0.7, 0.0)
+        i = i + 1
+    }
+    if prior_obs.trials != n {
+        return 3
+    }
+    let prior_acc: f64 = flowc_jester_observed_accuracy(prior_obs)
+    let d0: f64 = prior_acc - baseline
+    if d0 > 0.02 or d0 < 0.0 - 0.02 {
+        return 4
+    }
+    # Clearly above the balanced 1/k = 0.25 baseline.
+    if prior_acc < 0.25 + 0.4 {
+        return 5
+    }
+    if flowc_jester_excess_recovery(prior_obs) < 0.4 {
+        return 6
+    }
+
+    # Artifact-informed observer over erased artifacts. The public fingerprint
+    # is identical for every label, so the only usable signal is the prior and
+    # the guess is again the majority label.
+    let erased: array<f64, 3> = [1.0, 2.0, 3.0]
+    let fp: u64 = flowc_jester_fingerprint_f64(&erased[0], 3, 1000.0)
+    let mut art_obs: FlowcJesterObserver = flowc_jester_observer_new(k)
+    i = 0
+    while i < n {
+        let seen: u64 = flowc_jester_fingerprint_f64(&erased[0], 3, 1000.0)
+        let mut guess: i32 = majority
+        if seen != fp {
+            guess = truth_at(i)
+        }
+        flowc_jester_observe(&art_obs, guess, truth_at(i), 0.7, 0.0)
+        i = i + 1
+    }
+    let art_acc: f64 = flowc_jester_observed_accuracy(art_obs)
+    # The artifact adds nothing beyond the prior-only baseline.
+    if art_acc > baseline + 0.05 {
+        return 7
+    }
+    if art_acc > prior_acc + 0.05 {
+        return 8
+    }
+
+    # Two variants with distinct labels and an identical public fingerprint.
+    let variants: array<FlowcJesterVariant, 2> = [
+        FlowcJesterVariant {
+            provenance: 0, public_fingerprint: fp, private_fingerprint: 100,
+            observable: flowc_rssa_empty_signature()
+        },
+        FlowcJesterVariant {
+            provenance: 1, public_fingerprint: fp, private_fingerprint: 200,
+            observable: flowc_rssa_empty_signature()
+        }
+    ]
+    if flowc_jester_erasure_check(&variants[0], 2) != FLOWC_JESTER_ERASE_OK {
+        return 9
+    }
+    if flowc_jester_public_leaks_provenance(&variants[0], 2) != 0 {
+        return 10
+    }
+    return 0
+}

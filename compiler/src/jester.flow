@@ -1,0 +1,444 @@
+# @module flowc.jester
+# @means  Selective information erasure and recognition-dynamics measurement.
+#
+# Jester is an experimental, opt-in research subsystem. It separates two
+# questions an observer can ask about a compiled artifact:
+#
+#   F  observable functionality: the input/output behaviour local execution
+#      exposes. Jester never claims to hide this. It can be recovered.
+#   S  a protected source property: which of several equivalent source
+#      representations produced the artifact (a state-space basis, an
+#      equation decomposition, a provenance label).
+#
+# Jester's defensible target is non-identifiability of S even when the
+# observer understands the transformation rules (public J) and predicts F
+# correctly. It does not provide cryptographic secrecy, does not detect
+# investigators, and does not rely on inducing model mistakes. A large
+# equivalence class is not security on its own; the leakage measurement
+# below reports what an observer actually recovers.
+#
+# This module is IR-agnostic and sits on top of the recognition-SSA
+# certificate model (compiler/src/recognition_ssa.flow). A variant
+# transition is admissible only when the ordinary discrete refinement holds
+# and every protected recognition contract is preserved. See
+# docs/design/jester.md and docs/research/recognition-ssa.md.
+
+import .recognition_ssa {
+    FLOWC_RSSA_OK,
+    FlowcRecognitionContract,
+    FlowcRecognitionWitness,
+    FlowcAttractorSignature,
+    FlowcRefinementCertificate,
+    flowc_rssa_check,
+    flowc_rssa_preserved
+}
+import .denotation { flowc_den_mix }
+
+# -- Machine-readable per-property verdicts ---------------------------------
+# Never infer security solely from an observer's failure to recover S.
+export const FLOWC_JESTER_PROVEN: i32 = 0        # holds under stated assumptions
+export const FLOWC_JESTER_EMPIRICAL: i32 = 1     # supported by measurement only
+export const FLOWC_JESTER_FAILED: i32 = 2        # property recovered above prior
+export const FLOWC_JESTER_INCONCLUSIVE: i32 = 3  # too few observations to decide
+export const FLOWC_JESTER_UNSUPPORTED: i32 = 4   # outside the supported domain
+
+# -- Erasure-mode results ---------------------------------------------------
+export const FLOWC_JESTER_ERASE_OK: i32 = 0
+export const FLOWC_JESTER_ERASE_PUBLIC_MISMATCH: i32 = 1  # not observationally equal
+export const FLOWC_JESTER_ERASE_PROVENANCE_LEAK: i32 = 2  # artifact tracks provenance
+export const FLOWC_JESTER_ERASE_DEGENERATE: i32 = 3       # one provenance class only
+export const FLOWC_JESTER_ERASE_EMPTY: i32 = 4
+
+# -- Integrity outcomes (a missing or invalid entitlement) ------------------
+# An integrity failure has a defined safe outcome. It never corrupts state,
+# propagates NaN, or produces uncontrolled output.
+export const FLOWC_JESTER_RUN: i32 = 0
+export const FLOWC_JESTER_SAFE_BYPASS: i32 = 1
+
+# One member of a source equivalence class.
+#   provenance          the protected label S (basis / decomposition id)
+#   public_fingerprint  the observable semantics F (transfer function, IO map)
+#   private_fingerprint  the full source representation an ideal recovery returns
+#   observable          finite observations of F for recognition-SSA checks
+export struct FlowcJesterVariant {
+    provenance: i32,
+    public_fingerprint: u64,
+    private_fingerprint: u64,
+    observable: FlowcAttractorSignature
+}
+
+# Observer state for the recognition-dynamics recurrence M_(t+1) = R(M_t, O_t).
+#   class_count   k equally likely provenance labels; prior accuracy is 1/k
+#   trials        observations consumed
+#   correct       provenance guesses that matched the truth
+#   pred_err_sum  accumulated behavioural prediction error (for convergence)
+#   brier_sum     sum of (confidence - outcome)^2, for calibration
+export struct FlowcJesterObserver {
+    class_count: i32,
+    trials: i32,
+    correct: i32,
+    pred_err_sum: f64,
+    brier_sum: f64
+}
+
+# -- Fingerprints -----------------------------------------------------------
+
+function flowc_jester_round_i64(x: f64) -> i64 {
+    if x < 0.0 {
+        return (x - 0.5) as i64
+    }
+    return (x + 0.5) as i64
+}
+
+# Quantize one f64 onto a grid of 1/scale and fold it into the running hash.
+# Two values within half a grid step hash alike, so a declared numeric
+# tolerance becomes an exact fingerprint match.
+export function flowc_jester_mix_f64(h: u64, x: f64, scale: f64) -> u64 {
+    let q: i64 = flowc_jester_round_i64(x * scale)
+    return flowc_den_mix(h, q as u64)
+}
+
+# Fingerprint of an output sequence at a declared precision. This is the
+# public artifact: what an observer measuring F obtains.
+export function flowc_jester_fingerprint_f64(buf: ptr<f64>, n: i32, scale: f64) -> u64 {
+    let mut h: u64 = 14695981039346656037
+    let mut i: i32 = 0
+    while i < n {
+        h = flowc_jester_mix_f64(h, buf[i], scale)
+        i = i + 1
+    }
+    return h
+}
+
+# Root-mean-square difference between two sequences. Used to score how well a
+# black-box surrogate reproduces observable behaviour (J16). A small value
+# means the behaviour was cloned; it says nothing about source provenance.
+export function flowc_jester_rms_err(a: ptr<f64>, b: ptr<f64>, n: i32) -> f64 {
+    if n <= 0 {
+        return 0.0
+    }
+    let mut acc: f64 = 0.0
+    let mut i: i32 = 0
+    while i < n {
+        let e: f64 = a[i] - b[i]
+        acc = acc + e * e
+        i = i + 1
+    }
+    let mean: f64 = acc / (n as f64)
+    # Newton iteration for the square root; mean is non-negative.
+    if mean <= 0.0 {
+        return 0.0
+    }
+    let mut r: f64 = mean
+    let mut k: i32 = 0
+    while k < 40 {
+        r = 0.5 * (r + mean / r)
+        k = k + 1
+    }
+    return r
+}
+
+# Largest absolute difference between two sequences; the equivalence error.
+export function flowc_jester_max_abs_err(a: ptr<f64>, b: ptr<f64>, n: i32) -> f64 {
+    let mut d: f64 = 0.0
+    let mut i: i32 = 0
+    while i < n {
+        let mut e: f64 = a[i] - b[i]
+        if e < 0.0 {
+            e = 0.0 - e
+        }
+        if e > d {
+            d = e
+        }
+        i = i + 1
+    }
+    return d
+}
+
+# -- Erasure-only mode ------------------------------------------------------
+# Given an equivalence class of variants, decide whether their public
+# artifacts erase provenance: every variant must present the same public
+# fingerprint, and the class must hold at least two distinct provenance
+# labels (otherwise there is nothing to erase).
+export function flowc_jester_erasure_check(
+    variants: ptr<FlowcJesterVariant>,
+    count: i32
+) -> i32 {
+    if count <= 0 {
+        return FLOWC_JESTER_ERASE_EMPTY
+    }
+    let first_public: u64 = variants[0].public_fingerprint
+    let first_prov: i32 = variants[0].provenance
+    let mut distinct_prov: i32 = 0
+    let mut i: i32 = 0
+    while i < count {
+        if variants[i].public_fingerprint != first_public {
+            return FLOWC_JESTER_ERASE_PUBLIC_MISMATCH
+        }
+        if variants[i].provenance != first_prov {
+            distinct_prov = 1
+        }
+        i = i + 1
+    }
+    if distinct_prov == 0 {
+        return FLOWC_JESTER_ERASE_DEGENERATE
+    }
+    return FLOWC_JESTER_ERASE_OK
+}
+
+# Negative-control counterpart: an artifact that tracks provenance leaks it.
+# Returns 1 when any two variants with different provenance also differ in
+# their public fingerprint (so provenance is recoverable from F alone).
+export function flowc_jester_public_leaks_provenance(
+    variants: ptr<FlowcJesterVariant>,
+    count: i32
+) -> i32 {
+    let mut i: i32 = 0
+    while i < count {
+        let mut j: i32 = i + 1
+        while j < count {
+            if variants[i].provenance != variants[j].provenance
+                and variants[i].public_fingerprint != variants[j].public_fingerprint {
+                return 1
+            }
+            j = j + 1
+        }
+        i = i + 1
+    }
+    return 0
+}
+
+# -- Verified variant transitions -------------------------------------------
+# A transition between two variants is admissible only when the ordinary
+# discrete refinement holds and every recognition contract is preserved.
+# Reuses the recognition-SSA certificate; profitability never bypasses it.
+# Returns 1 when admissible, 0 when the transformation must be rejected.
+export function flowc_jester_transition_ok(
+    discrete_refines: i32,
+    contracts: ptr<FlowcRecognitionContract>,
+    contract_count: i32,
+    before: ptr<FlowcAttractorSignature>,
+    after: ptr<FlowcAttractorSignature>
+) -> i32 {
+    let mut cert: FlowcRefinementCertificate = FlowcRefinementCertificate {
+        discrete_refinement: 0,
+        witnesses: [
+            FlowcRecognitionWitness { domain: 0, distance: 0.0, epsilon: 0.0 },
+            FlowcRecognitionWitness { domain: 0, distance: 0.0, epsilon: 0.0 },
+            FlowcRecognitionWitness { domain: 0, distance: 0.0, epsilon: 0.0 },
+            FlowcRecognitionWitness { domain: 0, distance: 0.0, epsilon: 0.0 },
+            FlowcRecognitionWitness { domain: 0, distance: 0.0, epsilon: 0.0 }
+        ],
+        witness_count: 0
+    }
+    let code: i32 = flowc_rssa_check(
+        discrete_refines, contracts, contract_count, before, after, &cert
+    )
+    if code != FLOWC_RSSA_OK {
+        return 0
+    }
+    return flowc_rssa_preserved(cert)
+}
+
+# -- Integrity and safe outcomes --------------------------------------------
+# A missing or invalid signature or entitlement yields a defined safe
+# outcome. Never undefined behaviour.
+export function flowc_jester_integrity_outcome(
+    signature_valid: i32,
+    entitlement_valid: i32
+) -> i32 {
+    if signature_valid != 0 and entitlement_valid != 0 {
+        return FLOWC_JESTER_RUN
+    }
+    return FLOWC_JESTER_SAFE_BYPASS
+}
+
+# Under FLOWC_JESTER_SAFE_BYPASS the processor passes its input through
+# unchanged: finite, latency-compatible, no NaN. Under FLOWC_JESTER_RUN it
+# applies the licensed transform (here a gain) to the live sample.
+export function flowc_jester_apply(outcome: i32, x: f64, gain: f64) -> f64 {
+    if outcome == FLOWC_JESTER_SAFE_BYPASS {
+        return x
+    }
+    return x * gain
+}
+
+# -- Recognition dynamics and leakage ---------------------------------------
+
+export function flowc_jester_observer_new(class_count: i32) -> FlowcJesterObserver {
+    return FlowcJesterObserver {
+        class_count: class_count,
+        trials: 0,
+        correct: 0,
+        pred_err_sum: 0.0,
+        brier_sum: 0.0
+    }
+}
+
+# One observation step M_(t+1) = R(M_t, O_t). The observer has guessed a
+# provenance label with some confidence and predicted F with some error.
+export function flowc_jester_observe(
+    obs: ptr<FlowcJesterObserver>,
+    guessed_provenance: i32,
+    true_provenance: i32,
+    confidence: f64,
+    pred_err: f64
+) {
+    obs[0].trials = obs[0].trials + 1
+    let hit: i32 = if guessed_provenance == true_provenance { 1 } else { 0 }
+    obs[0].correct = obs[0].correct + hit
+    obs[0].pred_err_sum = obs[0].pred_err_sum + pred_err
+    let outcome: f64 = hit as f64
+    let d: f64 = confidence - outcome
+    obs[0].brier_sum = obs[0].brier_sum + d * d
+}
+
+# Prior-only provenance accuracy for a balanced k-class problem.
+export function flowc_jester_prior_accuracy(class_count: i32) -> f64 {
+    if class_count <= 0 {
+        return 0.0
+    }
+    return 1.0 / (class_count as f64)
+}
+
+export function flowc_jester_observed_accuracy(obs: FlowcJesterObserver) -> f64 {
+    if obs.trials <= 0 {
+        return 0.0
+    }
+    return (obs.correct as f64) / (obs.trials as f64)
+}
+
+# Excess provenance recovery over the prior baseline. At or below zero means
+# the observer did no better than guessing from the prior.
+export function flowc_jester_excess_recovery(obs: FlowcJesterObserver) -> f64 {
+    return flowc_jester_observed_accuracy(obs) - flowc_jester_prior_accuracy(obs.class_count)
+}
+
+# Mean behavioural prediction error. Convergence of F is expected even while
+# provenance stays unrecovered.
+export function flowc_jester_mean_pred_err(obs: FlowcJesterObserver) -> f64 {
+    if obs.trials <= 0 {
+        return 0.0
+    }
+    return obs.pred_err_sum / (obs.trials as f64)
+}
+
+# Brier score of the provenance-confidence calibration (lower is better).
+export function flowc_jester_brier(obs: FlowcJesterObserver) -> f64 {
+    if obs.trials <= 0 {
+        return 0.0
+    }
+    return obs.brier_sum / (obs.trials as f64)
+}
+
+# Leakage verdict for a protected provenance property. `margin` is the agreed
+# excess-recovery budget above the prior (in accuracy points, e.g. 0.05).
+# A failed recovery is never read as proof of erasure: with no observations
+# the verdict is inconclusive, and measurement only yields EMPIRICAL.
+export function flowc_jester_leakage_verdict(obs: FlowcJesterObserver, margin: f64) -> i32 {
+    if obs.trials <= 0 or obs.class_count <= 0 {
+        return FLOWC_JESTER_INCONCLUSIVE
+    }
+    if flowc_jester_excess_recovery(obs) > margin {
+        return FLOWC_JESTER_FAILED
+    }
+    return FLOWC_JESTER_EMPIRICAL
+}
+
+# Resolving power: with few observations, an accuracy estimate cannot resolve
+# a small margin (one trial is 0 or 1). A verdict is reported only once the
+# trial count can resolve the margin; below that the honest answer is
+# inconclusive. min_trials encodes that resolution requirement; a caller that
+# has not pre-registered one may pass the conservative default from
+# flowc_jester_min_trials(margin).
+export function flowc_jester_min_trials(margin: f64) -> i32 {
+    if margin <= 0.0 {
+        return 1 << 30
+    }
+    # One over the margin: margin 0.05 needs at least 20 observations before a
+    # recovery claim at that resolution is meaningful.
+    let n: i32 = flowc_jester_round_i64(1.0 / margin) as i32
+    if n < 1 {
+        return 1
+    }
+    return n
+}
+
+export function flowc_jester_leakage_verdict_n(
+    obs: FlowcJesterObserver,
+    margin: f64,
+    min_trials: i32
+) -> i32 {
+    if obs.trials < min_trials {
+        return FLOWC_JESTER_INCONCLUSIVE
+    }
+    return flowc_jester_leakage_verdict(obs, margin)
+}
+
+# -- Canonicalisation (J13) -------------------------------------------------
+# An observer may canonicalise equivalent artifacts to a normal form. If a
+# protected label is a function of that canonical form and varies across the
+# set, the observer recovers the label from the canonical form alone, and the
+# erasure claim for that label fails. canon[i] is the canonical fingerprint of
+# item i; label[i] is its protected label. Returns 1 when the canonical form
+# identifies the label (claim fails), 0 when it does not (claim holds so far).
+export function flowc_jester_canonical_identifies(
+    canon: ptr<u64>,
+    label: ptr<i32>,
+    count: i32
+) -> i32 {
+    # Informative only if more than one label is present.
+    let mut distinct_label: i32 = 0
+    let first: i32 = if count > 0 { label[0] } else { 0 }
+    let mut i: i32 = 0
+    while i < count {
+        if label[i] != first {
+            distinct_label = 1
+        }
+        i = i + 1
+    }
+    if distinct_label == 0 {
+        return 0
+    }
+    # A function canon -> label: any two items sharing a canonical form must
+    # share a label. A collision with differing labels means the canonical
+    # form does not determine the label, so the label is not recoverable here.
+    i = 0
+    while i < count {
+        let mut j: i32 = i + 1
+        while j < count {
+            if canon[i] == canon[j] and label[i] != label[j] {
+                return 0
+            }
+            j = j + 1
+        }
+        i = i + 1
+    }
+    return 1
+}
+
+# -- Real-time and verification accounting (J06, J08, J17) ------------------
+# Costs are recorded, not inferred. check_cost is the certificate checker's
+# cost; proof_cost is the one-off proof generation cost. They are reported
+# separately so a slow proof is never charged against the real-time path.
+export struct FlowcRtProfile {
+    check_cost: f64,
+    proof_cost: f64,
+    worst_latency: f64,
+    deadline: f64,
+    rt_allocs: i32,
+    rt_locks: i32
+}
+
+# A variant is admissible on the real-time thread only with no allocations, no
+# locks, and worst observed latency within the deadline. A failed check never
+# silently weakens the guarantee; it returns 0.
+export function flowc_rt_admissible(p: FlowcRtProfile) -> i32 {
+    if p.rt_allocs != 0 or p.rt_locks != 0 {
+        return 0
+    }
+    if p.worst_latency > p.deadline {
+        return 0
+    }
+    return 1
+}

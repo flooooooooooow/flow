@@ -1,0 +1,135 @@
+# J08 certificate checker: every valid transition is accepted and every
+# invalid one is rejected. Check cost and proof cost are recorded separately.
+# Exit 0 on success; a nonzero code names the failing check.
+
+import "compiler/src/semantic_facts.flow"
+import "compiler/src/recognition_ssa.flow"
+import "compiler/src/jester.flow"
+
+function main() -> i32 {
+    let mut fp_a: array<f64, 1> = [0.0]
+    let mut st_a: array<f64, 1> = [-1.0]
+    let mut inv_a: array<f64, 1> = [2.0]
+    let mut fp_b: array<f64, 1> = [0.01]
+    let mut st_b: array<f64, 1> = [-0.99]
+    let mut inv_b: array<f64, 1> = [2.0]
+    let mut sig_a: FlowcAttractorSignature = flowc_rssa_empty_signature()
+    sig_a.fixed_points = &fp_a[0]
+    sig_a.point_count = 1
+    sig_a.point_dim = 1
+    sig_a.stability = &st_a[0]
+    sig_a.stability_count = 1
+    sig_a.invariants = &inv_a[0]
+    sig_a.invariant_count = 1
+    let mut sig_b: FlowcAttractorSignature = sig_a
+    sig_b.fixed_points = &fp_b[0]
+    sig_b.stability = &st_b[0]
+    sig_b.invariants = &inv_b[0]
+
+    let mut basins_a: array<i32, 2> = [0, 1]
+    let mut basins_b: array<i32, 2> = [0, 0]
+    let mut bs_a: FlowcAttractorSignature = flowc_rssa_empty_signature()
+    bs_a.basin_labels = &basins_a[0]
+    bs_a.basin_count = 2
+    let mut bs_b: FlowcAttractorSignature = bs_a
+    bs_b.basin_labels = &basins_b[0]
+
+    let sigs_before: array<FlowcAttractorSignature, 6> = [
+        flowc_rssa_empty_signature(), sig_a, bs_a, sig_a, bs_a, sig_a
+    ]
+    let sigs_after: array<FlowcAttractorSignature, 6> = [
+        flowc_rssa_empty_signature(), sig_b, bs_a, sig_b, bs_b, sig_b
+    ]
+    # Case 0..2 are valid. Case 3..5 are invalid.
+    let loose: array<FlowcRecognitionContract, 1> = [
+        flowc_rssa_contract(FLOWC_RECOGNITION_NUMERICAL, 0.02)
+    ]
+    let tight: array<FlowcRecognitionContract, 1> = [
+        flowc_rssa_contract(FLOWC_RECOGNITION_NUMERICAL, 0.001)
+    ]
+    let safety: array<FlowcRecognitionContract, 1> = [
+        flowc_rssa_contract(FLOWC_RECOGNITION_SAFETY, 100.0)
+    ]
+    let bad: array<FlowcRecognitionContract, 1> = [
+        flowc_rssa_contract(FLOWC_RECOGNITION_NUMERICAL, -1.0)
+    ]
+
+    # Valid cases.
+    if flowc_jester_transition_ok(1, &loose[0], 0, &sigs_before[0], &sigs_after[0]) != 1 {
+        return 1
+    }
+    if flowc_jester_transition_ok(1, &loose[0], 1, &sigs_before[1], &sigs_after[1]) != 1 {
+        return 2
+    }
+    if flowc_jester_transition_ok(1, &safety[0], 1, &sigs_before[2], &sigs_after[2]) != 1 {
+        return 3
+    }
+    # Invalid cases.
+    if flowc_jester_transition_ok(0, &loose[0], 1, &sigs_before[1], &sigs_after[1]) != 0 {
+        return 4
+    }
+    if flowc_jester_transition_ok(1, &tight[0], 1, &sigs_before[3], &sigs_after[3]) != 0 {
+        return 5
+    }
+    if flowc_jester_transition_ok(1, &safety[0], 1, &sigs_before[4], &sigs_after[4]) != 0 {
+        return 6
+    }
+    if flowc_jester_transition_ok(1, &bad[0], 1, &sigs_before[5], &sigs_after[5]) != 0 {
+        return 7
+    }
+
+    # Batch loop over the same cases: a single wrong answer fails the run.
+    let refines: array<i32, 7> = [1, 1, 1, 0, 1, 1, 1]
+    let counts: array<i32, 7> = [0, 1, 1, 1, 1, 1, 1]
+    let wanted: array<i32, 7> = [1, 1, 1, 0, 0, 0, 0]
+    let mut i: i32 = 0
+    let mut accepted: i32 = 0
+    while i < 7 {
+        let mut got: i32 = 0
+        if i == 0 {
+            got = flowc_jester_transition_ok(refines[i], &loose[0], counts[i], &sigs_before[0], &sigs_after[0])
+        }
+        if i == 1 or i == 3 {
+            got = flowc_jester_transition_ok(refines[i], &loose[0], counts[i], &sigs_before[1], &sigs_after[1])
+        }
+        if i == 2 {
+            got = flowc_jester_transition_ok(refines[i], &safety[0], counts[i], &sigs_before[2], &sigs_after[2])
+        }
+        if i == 4 {
+            got = flowc_jester_transition_ok(refines[i], &tight[0], counts[i], &sigs_before[3], &sigs_after[3])
+        }
+        if i == 5 {
+            got = flowc_jester_transition_ok(refines[i], &safety[0], counts[i], &sigs_before[4], &sigs_after[4])
+        }
+        if i == 6 {
+            got = flowc_jester_transition_ok(refines[i], &bad[0], counts[i], &sigs_before[5], &sigs_after[5])
+        }
+        if got != wanted[i] {
+            return 10 + i
+        }
+        accepted = accepted + got
+        i = i + 1
+    }
+    if accepted != 3 {
+        return 20
+    }
+
+    # Latency: the cheap checker and the one-off proof are separate fields.
+    let prof: FlowcRtProfile = FlowcRtProfile {
+        check_cost: 10.0, proof_cost: 9000.0,
+        worst_latency: 0.5, deadline: 1.0, rt_allocs: 0, rt_locks: 0
+    }
+    if prof.check_cost == prof.proof_cost {
+        return 21
+    }
+    if prof.check_cost < 0.0 or prof.proof_cost < 0.0 {
+        return 22
+    }
+    if prof.check_cost >= prof.proof_cost {
+        return 23
+    }
+    if flowc_rt_admissible(prof) != 1 {
+        return 24
+    }
+    return 0
+}

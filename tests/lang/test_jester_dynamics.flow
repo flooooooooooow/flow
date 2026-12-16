@@ -1,0 +1,98 @@
+# Jester recognition dynamics fixture (J11 and J12).
+# M_(t+1) = R(M_t, O_t) as observations accumulate across builds. Behavioural
+# prediction converges while provenance stays unrecovered when erasure holds.
+# A positive control shows the measurement does report recovery when it exists.
+# Exit 0 on success; a nonzero code names the failing check.
+
+import "compiler/src/semantic_facts.flow"
+import "compiler/src/recognition_ssa.flow"
+import "compiler/src/jester.flow"
+
+# Feed n builds with an identical public artifact. The guess is a constant label that ignores the truth
+# and the behavioural error shrinks as 1/(t+1).
+function feed_erased(obs: ptr<FlowcJesterObserver>, n: i32) {
+    let mut t: i32 = 0
+    while t < n {
+        let err: f64 = 1.0 / ((t + 1) as f64)
+        flowc_jester_observe(obs, 1, t % 2, 0.5, err)
+        t = t + 1
+    }
+}
+
+function main() -> i32 {
+    # Negative control: erasure holds.
+    let mut neg1: FlowcJesterObserver = flowc_jester_observer_new(2)
+    feed_erased(&neg1, 1)
+    let mut neg32: FlowcJesterObserver = flowc_jester_observer_new(2)
+    feed_erased(&neg32, 32)
+    if neg32.trials != 32 {
+        return 1
+    }
+    if flowc_jester_excess_recovery(neg32) > 0.05 {
+        return 2
+    }
+    if flowc_jester_leakage_verdict(neg32, 0.05) != FLOWC_JESTER_EMPIRICAL {
+        return 3
+    }
+    if flowc_jester_mean_pred_err(neg32) >= flowc_jester_mean_pred_err(neg1) {
+        return 4
+    }
+    if flowc_jester_mean_pred_err(neg32) >= 0.25 {
+        return 5
+    }
+
+    # Positive control: the artifact reveals provenance, so the observer is
+    # right every time with high confidence.
+    let mut pos: FlowcJesterObserver = flowc_jester_observer_new(2)
+    let mut t: i32 = 0
+    while t < 32 {
+        let truth: i32 = t % 2
+        flowc_jester_observe(&pos, truth, truth, 0.95, 0.0)
+        t = t + 1
+    }
+    if flowc_jester_excess_recovery(pos) <= 0.4 {
+        return 6
+    }
+    if flowc_jester_leakage_verdict(pos, 0.05) != FLOWC_JESTER_FAILED {
+        return 7
+    }
+
+    # Brier: confident and correct beats confident and wrong.
+    let mut wrong: FlowcJesterObserver = flowc_jester_observer_new(2)
+    t = 0
+    while t < 32 {
+        let truth: i32 = t % 2
+        flowc_jester_observe(&wrong, 1 - truth, truth, 0.9, 0.0)
+        t = t + 1
+    }
+    let b_pos: f64 = flowc_jester_brier(pos)
+    let b_wrong: f64 = flowc_jester_brier(wrong)
+    if b_pos >= b_wrong {
+        return 8
+    }
+    if b_pos >= 0.1 {
+        return 9
+    }
+    if b_wrong <= 0.5 {
+        return 10
+    }
+
+    # Cumulative schedule: no observer exceeds the margin at 1, 2, 8 or 32.
+    let sched: array<i32, 4> = [1, 2, 8, 32]
+    let mut k: i32 = 0
+    while k < 4 {
+        let mut o: FlowcJesterObserver = flowc_jester_observer_new(2)
+        feed_erased(&o, sched[k])
+        if o.trials != sched[k] {
+            return 11
+        }
+        if flowc_jester_excess_recovery(o) > 0.05 {
+            return 12
+        }
+        if flowc_jester_leakage_verdict(o, 0.05) != FLOWC_JESTER_EMPIRICAL {
+            return 13
+        }
+        k = k + 1
+    }
+    return 0
+}

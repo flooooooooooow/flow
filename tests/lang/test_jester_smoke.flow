@@ -1,0 +1,140 @@
+# Jester core module smoke test (compiler/src/jester.flow).
+# Exit 0 on success; a nonzero code names the failing check.
+
+import "compiler/src/semantic_facts.flow"
+import "compiler/src/recognition_ssa.flow"
+import "compiler/src/jester.flow"
+import "compiler/src/symbol_obfuscation.flow"
+import "compiler/src/jester_statespace.flow"
+
+function main() -> i32 {
+    # Erasure holds when distinct provenance share one public artifact.
+    let variants: array<FlowcJesterVariant, 2> = [
+        FlowcJesterVariant {
+            provenance: 0, public_fingerprint: 42, private_fingerprint: 100,
+            observable: flowc_rssa_empty_signature()
+        },
+        FlowcJesterVariant {
+            provenance: 1, public_fingerprint: 42, private_fingerprint: 200,
+            observable: flowc_rssa_empty_signature()
+        }
+    ]
+    if flowc_jester_erasure_check(&variants[0], 2) != FLOWC_JESTER_ERASE_OK {
+        return 1
+    }
+    if flowc_jester_public_leaks_provenance(&variants[0], 2) != 0 {
+        return 2
+    }
+
+    # A fingerprint within tolerance matches; beyond it, differs.
+    let near: array<f64, 3> = [1.0, 2.0, 3.0]
+    let close: array<f64, 3> = [1.0001, 2.0001, 2.9999]
+    let far: array<f64, 3> = [1.5, 2.0, 3.0]
+    let fp0: u64 = flowc_jester_fingerprint_f64(&near[0], 3, 1000.0)
+    if fp0 != flowc_jester_fingerprint_f64(&close[0], 3, 1000.0) {
+        return 3
+    }
+    if fp0 == flowc_jester_fingerprint_f64(&far[0], 3, 1000.0) {
+        return 4
+    }
+
+    # Integrity failure yields a safe pass-through, not undefined output.
+    if flowc_jester_integrity_outcome(1, 0) != FLOWC_JESTER_SAFE_BYPASS {
+        return 5
+    }
+    if flowc_jester_apply(FLOWC_JESTER_SAFE_BYPASS, 0.7, 4.0) != 0.7 {
+        return 6
+    }
+    if flowc_jester_apply(FLOWC_JESTER_RUN, 0.5, 4.0) != 2.0 {
+        return 7
+    }
+
+    # An observer that cannot beat the prior yields an EMPIRICAL verdict.
+    let mut obs: FlowcJesterObserver = flowc_jester_observer_new(2)
+    let mut i: i32 = 0
+    while i < 16 {
+        let truth: i32 = i % 2
+        flowc_jester_observe(&obs, 0, truth, 0.5, 0.0)
+        i = i + 1
+    }
+    if flowc_jester_leakage_verdict(obs, 0.05) != FLOWC_JESTER_EMPIRICAL {
+        return 8
+    }
+
+    # New primitives: RMS fidelity, canonical identifiability, RT profile.
+    let s1: array<f64, 3> = [1.0, 2.0, 3.0]
+    let s2: array<f64, 3> = [1.0, 2.0, 3.0]
+    if flowc_jester_rms_err(&s1[0], &s2[0], 3) != 0.0 {
+        return 9
+    }
+    let four: array<f64, 2> = [2.0, 2.0]
+    let zero: array<f64, 2> = [0.0, 0.0]
+    let r: f64 = flowc_jester_rms_err(&four[0], &zero[0], 2)
+    if r < 1.999 or r > 2.001 {
+        return 10
+    }
+    # Canonical form that does not determine the label: shared canon, two labels.
+    let canon: array<u64, 2> = [7, 7]
+    let labels: array<i32, 2> = [0, 1]
+    if flowc_jester_canonical_identifies(&canon[0], &labels[0], 2) != 0 {
+        return 11
+    }
+    let prof: FlowcRtProfile = FlowcRtProfile {
+        check_cost: 10.0, proof_cost: 9000.0,
+        worst_latency: 0.5, deadline: 1.0, rt_allocs: 0, rt_locks: 0
+    }
+    if flowc_rt_admissible(prof) != 1 {
+        return 12
+    }
+
+    # Symbol obfuscation: exported ABI stable across seeds, internal diverges.
+    let mut a: array<FlowcSymbol, 2> = [
+        FlowcSymbol { identity: 1001, linkage: FLOWC_SYMOBF_EXPORTED, name: 0 },
+        FlowcSymbol { identity: 2002, linkage: FLOWC_SYMOBF_INTERNAL, name: 0 }
+    ]
+    let mut b: array<FlowcSymbol, 2> = [
+        FlowcSymbol { identity: 1001, linkage: FLOWC_SYMOBF_EXPORTED, name: 0 },
+        FlowcSymbol { identity: 2002, linkage: FLOWC_SYMOBF_INTERNAL, name: 0 }
+    ]
+    flowc_symobf_assign(&a[0], 2, 111)
+    flowc_symobf_assign(&b[0], 2, 222)
+    if a[0].name != 1001 or b[0].name != 1001 {
+        return 13
+    }
+    if a[1].name == b[1].name {
+        return 14
+    }
+    if flowc_symobf_abi_fingerprint(&a[0], 2) != flowc_symobf_abi_fingerprint(&b[0], 2) {
+        return 15
+    }
+    if flowc_symobf_strip(&a[0], 2) != 1 or a[1].name != FLOWC_SYMOBF_STRIPPED {
+        return 16
+    }
+
+    # State space: a 1-state system and its scaled basis share the impulse map.
+    let am: array<f64, 1> = [0.5]
+    let bm: array<f64, 1> = [1.0]
+    let cm: array<f64, 1> = [2.0]
+    let t: array<f64, 1> = [4.0]
+    let tinv: array<f64, 1> = [0.25]
+    if flowc_ss_is_inverse(&t[0], &tinv[0], 1, 1.0e-9) != 1 {
+        return 17
+    }
+    let mut ah: array<f64, 1> = [0.0]
+    let mut bh: array<f64, 1> = [0.0]
+    let mut ch: array<f64, 1> = [0.0]
+    let mut dh: array<f64, 1> = [0.0]
+    let mut tmp: array<f64, 1> = [0.0]
+    flowc_ss_similarity(&am[0], &bm[0], &cm[0], 0.0, &t[0], &tinv[0], 1, &tmp[0],
+        &ah[0], &bh[0], &ch[0], &dh[0])
+    let mut st: array<f64, 1> = [0.0]
+    let mut sc: array<f64, 1> = [0.0]
+    let mut y0: array<f64, 6> = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let mut y1: array<f64, 6> = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    flowc_ss_impulse_response(&am[0], &bm[0], &cm[0], 0.0, 1, 6, &st[0], &sc[0], &y0[0])
+    flowc_ss_impulse_response(&ah[0], &bh[0], &ch[0], 0.0, 1, 6, &st[0], &sc[0], &y1[0])
+    if flowc_jester_max_abs_err(&y0[0], &y1[0], 6) > 1.0e-9 {
+        return 18
+    }
+    return 0
+}

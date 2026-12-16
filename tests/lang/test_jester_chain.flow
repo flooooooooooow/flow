@@ -1,0 +1,175 @@
+# J15 subsystem-specific recovery and J18 runtime-policy invariants.
+# The full ABI, C/MLIR parity and bootstrap gates run in CI. This fixture
+# asserts the runtime-policy invariants only.
+# Exit 0 on success; a nonzero code names the failing check.
+
+import "compiler/src/semantic_facts.flow"
+import "compiler/src/recognition_ssa.flow"
+import "compiler/src/jester.flow"
+
+function is_nan(x: f64) -> i32 {
+    if x != x {
+        return 1
+    }
+    return 0
+}
+
+# Tiny stateful accumulator: state[0] holds the running sum.
+function acc_reset(state: ptr<f64>) {
+    state[0] = 0.0
+}
+
+function acc_step(state: ptr<f64>, x: f64) -> f64 {
+    state[0] = state[0] + x * 0.5
+    return state[0]
+}
+
+# Integrity path of the chain: a bad signature or entitlement gives a safe
+# pass-through of the live sample.
+function chain_process(sig_ok: i32, ent_ok: i32, x: f64, gain: f64) -> f64 {
+    let outcome: i32 = flowc_jester_integrity_outcome(sig_ok, ent_ok)
+    return flowc_jester_apply(outcome, x, gain)
+}
+
+function main() -> i32 {
+    # J15: stage 0 pre-gain and stage 1 filter erase their property. Stage 2
+    # saturation leaks it. Each stage has its own public artifact.
+    let stage0: array<FlowcJesterVariant, 2> = [
+        FlowcJesterVariant {
+            provenance: 0, public_fingerprint: 100, private_fingerprint: 1,
+            observable: flowc_rssa_empty_signature()
+        },
+        FlowcJesterVariant {
+            provenance: 1, public_fingerprint: 100, private_fingerprint: 2,
+            observable: flowc_rssa_empty_signature()
+        }
+    ]
+    let stage1: array<FlowcJesterVariant, 2> = [
+        FlowcJesterVariant {
+            provenance: 0, public_fingerprint: 200, private_fingerprint: 3,
+            observable: flowc_rssa_empty_signature()
+        },
+        FlowcJesterVariant {
+            provenance: 1, public_fingerprint: 200, private_fingerprint: 4,
+            observable: flowc_rssa_empty_signature()
+        }
+    ]
+    let stage2: array<FlowcJesterVariant, 2> = [
+        FlowcJesterVariant {
+            provenance: 0, public_fingerprint: 300, private_fingerprint: 5,
+            observable: flowc_rssa_empty_signature()
+        },
+        FlowcJesterVariant {
+            provenance: 1, public_fingerprint: 301, private_fingerprint: 6,
+            observable: flowc_rssa_empty_signature()
+        }
+    ]
+    if flowc_jester_erasure_check(&stage0[0], 2) != FLOWC_JESTER_ERASE_OK {
+        return 1
+    }
+    if flowc_jester_public_leaks_provenance(&stage0[0], 2) != 0 {
+        return 2
+    }
+    if flowc_jester_erasure_check(&stage1[0], 2) != FLOWC_JESTER_ERASE_OK {
+        return 3
+    }
+    if flowc_jester_public_leaks_provenance(&stage1[0], 2) != 0 {
+        return 4
+    }
+    # The leaking stage is reported on its own.
+    if flowc_jester_erasure_check(&stage2[0], 2) == FLOWC_JESTER_ERASE_OK {
+        return 5
+    }
+    if flowc_jester_public_leaks_provenance(&stage2[0], 2) != 1 {
+        return 6
+    }
+
+    # Whole-program artifact: one fingerprint combining all three stages.
+    let mut whole: array<FlowcJesterVariant, 2> = [stage0[0], stage0[1]]
+    let mut v: i32 = 0
+    while v < 2 {
+        whole[v].public_fingerprint = stage0[v].public_fingerprint * 1000003
+            + stage1[v].public_fingerprint * 1009
+            + stage2[v].public_fingerprint
+        v = v + 1
+    }
+    let whole_leaks: i32 = flowc_jester_public_leaks_provenance(&whole[0], 2)
+    if whole_leaks != 1 {
+        return 7
+    }
+    # Whole-program result differs from the erasing stages, so subsystem
+    # recovery is scored separately from whole-program reconstruction.
+    if whole_leaks == flowc_jester_public_leaks_provenance(&stage0[0], 2) {
+        return 8
+    }
+    if whole_leaks == flowc_jester_public_leaks_provenance(&stage1[0], 2) {
+        return 9
+    }
+    if flowc_jester_erasure_check(&whole[0], 2) == FLOWC_JESTER_ERASE_OK {
+        return 10
+    }
+
+    # J18 (a) reset: a second run after reset equals the first exactly.
+    # Inputs are multiples of 0.25, so every sum is exact in binary.
+    let input: array<f64, 6> = [0.25, 1.0, 0.5, 2.0, 0.75, 1.5]
+    let mut state: array<f64, 1> = [0.0]
+    let mut out1: array<f64, 6> = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let mut out2: array<f64, 6> = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    acc_reset(&state[0])
+    let mut i: i32 = 0
+    while i < 6 {
+        out1[i] = acc_step(&state[0], input[i])
+        i = i + 1
+    }
+    acc_reset(&state[0])
+    i = 0
+    while i < 6 {
+        out2[i] = acc_step(&state[0], input[i])
+        i = i + 1
+    }
+    if flowc_jester_max_abs_err(&out1[0], &out2[0], 6) != 0.0 {
+        return 11
+    }
+    # The state really is stateful: without reset the run would differ.
+    if out1[5] == 0.0 {
+        return 12
+    }
+
+    # J18 (b) NaN policy: bypass of a normal value stays finite and exact.
+    let x: f64 = 0.625
+    let bypass: f64 = flowc_jester_apply(FLOWC_JESTER_SAFE_BYPASS, x, 4.0)
+    if bypass != x {
+        return 13
+    }
+    if is_nan(bypass) != 0 {
+        return 14
+    }
+    # The detector works on a real NaN.
+    let mut zero: f64 = 0.0
+    let bad: f64 = zero / zero
+    if is_nan(bad) != 1 {
+        return 15
+    }
+    # A bad entitlement gives a safe bypass and a finite pass-through.
+    if flowc_jester_integrity_outcome(1, 0) != FLOWC_JESTER_SAFE_BYPASS {
+        return 16
+    }
+    let guarded: f64 = chain_process(1, 0, x, 4.0)
+    if guarded != x {
+        return 17
+    }
+    if is_nan(guarded) != 0 {
+        return 18
+    }
+    if chain_process(1, 1, x, 4.0) != 2.5 {
+        return 19
+    }
+
+    # J18 (c) unsupported routes fail explicitly. A fresh observer with zero
+    # trials returns an explicit INCONCLUSIVE verdict and never claims success.
+    let fresh: FlowcJesterObserver = flowc_jester_observer_new(4)
+    if flowc_jester_leakage_verdict(fresh, 0.05) != FLOWC_JESTER_INCONCLUSIVE {
+        return 20
+    }
+    return 0
+}

@@ -1,0 +1,173 @@
+# @module flowc.jester_entitlement
+# @means  Signed entitlement verification with key rotation, revocation,
+#         offline grace and a defined safe outcome.
+#
+# Verification is asymmetric. The client holds only a public key, which is a
+# set of hash images. It can check a signature but cannot produce one. No
+# long-term signing secret is ever embedded in the distributed artifact. This
+# satisfies the trust-boundary requirement of issue #1980.
+#
+# The signature primitive here is a Lamport one-time signature at a reduced
+# width, over a reduced digest, so the fixtures stay small. It is a correct
+# reference construction, and it is not a security parameterisation: a
+# production build signs a full-width digest with a full key and swaps the
+# mixer for a vetted hash. The width is stated, the limitation is stated, and
+# no universal-resistance claim is made. The value of this module is the
+# verification architecture around the primitive: rotation, revocation, offline
+# policy and the safe outcome. See docs/design/jester.md.
+
+import .symbol_obfuscation { flowc_symobf_mix64 }
+import .denotation { flowc_den_mix }
+import .jester { FLOWC_JESTER_RUN, FLOWC_JESTER_SAFE_BYPASS }
+
+# Reduced width. A real deployment uses 256. pk has 2*W entries, sig has W.
+export const FLOWC_ENT_W: i32 = 16
+
+export const FLOWC_ENT_VALID: i32 = 0
+export const FLOWC_ENT_BAD_SIG: i32 = 1
+export const FLOWC_ENT_EXPIRED: i32 = 2
+export const FLOWC_ENT_REVOKED: i32 = 3
+export const FLOWC_ENT_UNKNOWN_KEY: i32 = 4
+
+# The hash used for the Lamport images. A reference mixer, documented as such.
+export function flowc_ent_hash(x: u64) -> u64 {
+    return flowc_symobf_mix64(x ^ 11400714819323198485)
+}
+
+# The entitlement payload the signature covers, plus its signature.
+#   product, customer   who and what the entitlement is for.
+#   not_after           expiry, as an integer time.
+#   key_id              which verification key signed it (rotation).
+#   ent_id              a unique id, used by the revocation list.
+export struct FlowcEntitlement {
+    product: u64,
+    customer: u64,
+    not_after: i64,
+    key_id: i32,
+    ent_id: u64,
+    sig: array<u64, 16>
+}
+
+# Reduce the payload to a W-bit digest. Covers every signed field.
+export function flowc_ent_digest(product: u64, customer: u64, not_after: i64, key_id: i32) -> u64 {
+    let mut h: u64 = 14695981039346656037
+    h = flowc_den_mix(h, product)
+    h = flowc_den_mix(h, customer)
+    h = flowc_den_mix(h, not_after as u64)
+    h = flowc_den_mix(h, key_id as u64)
+    # Low W bits form the digest.
+    let mask: u64 = (1 << (FLOWC_ENT_W as u64)) - 1
+    return h & mask
+}
+
+# Build the public key from a secret key: pk[i] = H(sk[i]). Build-side helper,
+# so a fixture can produce a verifiable pair. The secret never ships.
+export function flowc_ent_public_from_secret(sk: ptr<u64>, pk: ptr<u64>) {
+    let n: i32 = 2 * FLOWC_ENT_W
+    let mut i: i32 = 0
+    while i < n {
+        pk[i] = flowc_ent_hash(sk[i])
+        i = i + 1
+    }
+}
+
+# Sign a digest with a secret key: reveal, per bit, the preimage for that bit's
+# value. Build-side helper. Writes W preimages to sig.
+export function flowc_ent_sign(digest: u64, sk: ptr<u64>, sig: ptr<u64>) {
+    let mut i: i32 = 0
+    while i < FLOWC_ENT_W {
+        let bit: u64 = (digest >> (i as u64)) & 1
+        sig[i] = sk[2 * i + (bit as i32)]
+        i = i + 1
+    }
+}
+
+# Verify a signature against a public key for a digest. Returns 1 when every
+# revealed preimage hashes to the public image selected by the digest bit.
+export function flowc_ent_verify_sig(digest: u64, sig: ptr<u64>, pk: ptr<u64>) -> i32 {
+    let mut i: i32 = 0
+    while i < FLOWC_ENT_W {
+        let bit: u64 = (digest >> (i as u64)) & 1
+        if flowc_ent_hash(sig[i]) != pk[2 * i + (bit as i32)] {
+            return 0
+        }
+        i = i + 1
+    }
+    return 1
+}
+
+# A rotated keyring: parallel arrays of key ids and the offset of each key's
+# public images within pk_pool (each key occupies 2*W entries).
+export struct FlowcKeyring {
+    key_ids: ptr<i32>,
+    key_count: i32,
+    pk_pool: ptr<u64>
+}
+
+# Find the pk base pointer for a key id, or null when the id is unknown.
+export function flowc_ent_keyring_lookup(ring: FlowcKeyring, key_id: i32) -> ptr<u64> {
+    let mut i: i32 = 0
+    while i < ring.key_count {
+        if ring.key_ids[i] == key_id {
+            return ring.pk_pool + i * (2 * FLOWC_ENT_W)
+        }
+        i = i + 1
+    }
+    return null
+}
+
+# Is this entitlement id on the revocation list?
+export function flowc_ent_revoked(revoked: ptr<u64>, revoked_count: i32, ent_id: u64) -> i32 {
+    let mut i: i32 = 0
+    while i < revoked_count {
+        if revoked[i] == ent_id {
+            return 1
+        }
+        i = i + 1
+    }
+    return 0
+}
+
+# Full verification: resolve the key, check the signature, revocation and
+# expiry. Returns one of the FLOWC_ENT_* codes.
+export function flowc_ent_verify(
+    ent: FlowcEntitlement,
+    ring: FlowcKeyring,
+    revoked: ptr<u64>,
+    revoked_count: i32,
+    now: i64
+) -> i32 {
+    let pk: ptr<u64> = flowc_ent_keyring_lookup(ring, ent.key_id)
+    if pk == null {
+        return FLOWC_ENT_UNKNOWN_KEY
+    }
+    let digest: u64 = flowc_ent_digest(ent.product, ent.customer, ent.not_after, ent.key_id)
+    let mut sigbuf: array<u64, 16> = ent.sig
+    if flowc_ent_verify_sig(digest, &sigbuf[0], pk) == 0 {
+        return FLOWC_ENT_BAD_SIG
+    }
+    if flowc_ent_revoked(revoked, revoked_count, ent.ent_id) == 1 {
+        return FLOWC_ENT_REVOKED
+    }
+    if now > ent.not_after {
+        return FLOWC_ENT_EXPIRED
+    }
+    return FLOWC_ENT_VALID
+}
+
+# The runtime outcome. A valid entitlement runs. An expired one runs during an
+# offline grace window past expiry, then falls back to the safe bypass. A bad
+# signature, unknown key or revocation never runs: it takes the safe bypass,
+# with a defined latency-compatible outcome and no crash.
+export function flowc_ent_outcome(code: i32, ent: FlowcEntitlement, now: i64, grace: i64) -> i32 {
+    if code == FLOWC_ENT_VALID {
+        return FLOWC_JESTER_RUN
+    }
+    if code == FLOWC_ENT_EXPIRED {
+        if now <= ent.not_after + grace {
+            return FLOWC_JESTER_RUN
+        }
+        return FLOWC_JESTER_SAFE_BYPASS
+    }
+    return FLOWC_JESTER_SAFE_BYPASS
+}
