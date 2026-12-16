@@ -432,6 +432,124 @@ function check_c_header_bundle_emit(bin: string) -> i32 {
     return T_PASS
 }
 
+function check_ffi_buffer_helpers(bin: string) -> i32 {
+    let need: i32 = t_need("rustc cc")
+    if need != T_PASS { return need }
+    let rc: i32 = emit_text(bin, "ffibuf", LIB, "add", "", "rust-ffi")
+    if not a_true("the FFI buffer Rust bindings emit", rc == 0) { return T_FAIL }
+    let rsfile: string = t_tmp() + "/ffibuf.rs"
+    let rs: string = read_text(rsfile)
+    if not a_contains(rs, "pub struct FlowFfiLayout {") { return T_FAIL }
+    if not a_contains(rs, "pub struct FlowFfiBuffer {") { return T_FAIL }
+    if not a_contains(rs, "pub const FLOW_FFI_OWN_OWNED: i32 = 1;") { return T_FAIL }
+    if not a_contains(rs, "pub const FLOW_FFI_ERR_INCOMPATIBLE: i32 = 6;") { return T_FAIL }
+    if not a_contains(rs, "pub fn contiguous(item_size: i64, item_align: i32) -> FlowFfiLayout {") { return T_FAIL }
+    if not a_contains(rs, "pub fn layout_compatible(data: *const core::ffi::c_void") { return T_FAIL }
+    if not a_contains(rs, "pub fn try_borrow(data: *mut core::ffi::c_void") { return T_FAIL }
+    if not a_contains(rs, "pub fn try_own(data: *mut core::ffi::c_void") { return T_FAIL }
+    if not a_contains(rs, "pub fn clear(&mut self) {") { return T_FAIL }
+    let c_helper: string = "#include <stddef.h>\n#include \"runtime/flow_ffi_buffer.h\"\nint64_t ffibuf_sizeof(void) { return (int64_t)sizeof(FlowFfiBuffer); }\nint64_t ffibuf_sizeof_layout(void) { return (int64_t)sizeof(FlowFfiLayout); }\nint64_t ffibuf_off_data(void) { return (int64_t)offsetof(FlowFfiBuffer, data); }\nint64_t ffibuf_off_len(void) { return (int64_t)offsetof(FlowFfiBuffer, len); }\nint64_t ffibuf_off_item_size(void) { return (int64_t)offsetof(FlowFfiBuffer, item_size); }\nint64_t ffibuf_off_item_align(void) { return (int64_t)offsetof(FlowFfiBuffer, item_align); }\nint64_t ffibuf_off_ownership(void) { return (int64_t)offsetof(FlowFfiBuffer, ownership); }\nint64_t ffibuf_off_dealloc(void) { return (int64_t)offsetof(FlowFfiBuffer, dealloc); }\nint64_t ffibuf_off_dealloc_ctx(void) { return (int64_t)offsetof(FlowFfiBuffer, dealloc_ctx); }\nint64_t ffibuf_layout_off_size(void) { return (int64_t)offsetof(FlowFfiLayout, item_size); }\nint64_t ffibuf_layout_off_stride(void) { return (int64_t)offsetof(FlowFfiLayout, stride); }\nint64_t ffibuf_layout_off_align(void) { return (int64_t)offsetof(FlowFfiLayout, item_align); }\nint64_t ffibuf_layout_off_reserved(void) { return (int64_t)offsetof(FlowFfiLayout, reserved); }\n"
+    if not write_text(t_tmp() + "/ffibuf_c.c", c_helper) { return T_FAIL }
+    let cc: ptr<ProcStrs> = sl_of3("cc", "-O0", "-c")
+    sl_push(cc, "-I" + t_root())
+    sl_push(cc, t_tmp() + "/ffibuf_c.c")
+    sl_push(cc, "-o")
+    sl_push(cc, t_tmp() + "/ffibuf_c.o")
+    if not a_true("the FFI buffer ABI C helper compiles", t_run_argv(cc) == 0) { return T_FAIL }
+    let consumer: string = "include!(\"" + rsfile + "\");\n"
+        + "extern \"C\" {\n"
+        + "    fn ffibuf_sizeof() -> i64;\n"
+        + "    fn ffibuf_sizeof_layout() -> i64;\n"
+        + "    fn ffibuf_off_data() -> i64;\n"
+        + "    fn ffibuf_off_len() -> i64;\n"
+        + "    fn ffibuf_off_item_size() -> i64;\n"
+        + "    fn ffibuf_off_item_align() -> i64;\n"
+        + "    fn ffibuf_off_ownership() -> i64;\n"
+        + "    fn ffibuf_off_dealloc() -> i64;\n"
+        + "    fn ffibuf_off_dealloc_ctx() -> i64;\n"
+        + "    fn ffibuf_layout_off_size() -> i64;\n"
+        + "    fn ffibuf_layout_off_stride() -> i64;\n"
+        + "    fn ffibuf_layout_off_align() -> i64;\n"
+        + "    fn ffibuf_layout_off_reserved() -> i64;\n"
+        + "}\n"
+        + "fn main() {\n"
+        + "    unsafe {\n"
+        + "        assert_eq!(core::mem::size_of::<FlowFfiBuffer>() as i64, ffibuf_sizeof());\n"
+        + "        assert_eq!(core::mem::size_of::<FlowFfiLayout>() as i64, ffibuf_sizeof_layout());\n"
+        + "        assert_eq!(core::mem::offset_of!(FlowFfiBuffer, data) as i64, ffibuf_off_data());\n"
+        + "        assert_eq!(core::mem::offset_of!(FlowFfiBuffer, len) as i64, ffibuf_off_len());\n"
+        + "        assert_eq!(core::mem::offset_of!(FlowFfiBuffer, item_size) as i64, ffibuf_off_item_size());\n"
+        + "        assert_eq!(core::mem::offset_of!(FlowFfiBuffer, item_align) as i64, ffibuf_off_item_align());\n"
+        + "        assert_eq!(core::mem::offset_of!(FlowFfiBuffer, ownership) as i64, ffibuf_off_ownership());\n"
+        + "        assert_eq!(core::mem::offset_of!(FlowFfiBuffer, dealloc) as i64, ffibuf_off_dealloc());\n"
+        + "        assert_eq!(core::mem::offset_of!(FlowFfiBuffer, dealloc_ctx) as i64, ffibuf_off_dealloc_ctx());\n"
+        + "        assert_eq!(core::mem::offset_of!(FlowFfiLayout, item_size) as i64, ffibuf_layout_off_size());\n"
+        + "        assert_eq!(core::mem::offset_of!(FlowFfiLayout, stride) as i64, ffibuf_layout_off_stride());\n"
+        + "        assert_eq!(core::mem::offset_of!(FlowFfiLayout, item_align) as i64, ffibuf_layout_off_align());\n"
+        + "        assert_eq!(core::mem::offset_of!(FlowFfiLayout, reserved) as i64, ffibuf_layout_off_reserved());\n"
+        + "    }\n"
+        + "    let mut v: [i32; 4] = [10, 20, 30, 40];\n"
+        + "    let data: *mut core::ffi::c_void = v.as_mut_ptr() as *mut core::ffi::c_void;\n"
+        + "    let have: FlowFfiLayout = FlowFfiLayout::contiguous(4, 4);\n"
+        + "    let want: FlowFfiLayout = FlowFfiLayout::contiguous(4, 4);\n"
+        + "    assert_eq!(FlowFfiBuffer::layout_compatible(data, 4, &have, &want), FLOW_FFI_OK);\n"
+        + "    let buf: FlowFfiBuffer = FlowFfiBuffer::try_borrow(data, 4, &have, &want).expect(\"borrow\");\n"
+        + "    assert_eq!(buf.data, data);\n"
+        + "    assert_eq!(buf.len, 4);\n"
+        + "    assert_eq!(buf.item_size, 4);\n"
+        + "    assert_eq!(buf.item_align, 4);\n"
+        + "    assert_eq!(buf.ownership, FLOW_FFI_OWN_BORROWED);\n"
+        + "    assert!(buf.dealloc.is_null());\n"
+        + "    assert!(buf.dealloc_ctx.is_null());\n"
+        + "    unsafe { *(buf.data as *mut i32) = 7; }\n"
+        + "    assert_eq!(v[0], 7);\n"
+        + "    let mut bad_have: FlowFfiLayout = FlowFfiLayout::contiguous(4, 4);\n"
+        + "    bad_have.stride = 8;\n"
+        + "    assert!(matches!(FlowFfiBuffer::try_borrow(data, 4, &bad_have, &want), Err(FLOW_FFI_ERR_STRIDE)));\n"
+        + "    let want8: FlowFfiLayout = FlowFfiLayout::contiguous(8, 8);\n"
+        + "    assert_eq!(FlowFfiBuffer::layout_compatible(data, 4, &have, &want8), FLOW_FFI_ERR_INCOMPATIBLE);\n"
+        + "    assert_eq!(FlowFfiBuffer::layout_compatible(data, -1, &have, &want), FLOW_FFI_ERR_BAD_LEN);\n"
+        + "    assert_eq!(FlowFfiBuffer::layout_compatible(core::ptr::null(), 1, &have, &want), FLOW_FFI_ERR_NULL);\n"
+        + "    assert_eq!(FlowFfiBuffer::layout_compatible(core::ptr::null(), 0, &have, &want), FLOW_FFI_OK);\n"
+        + "    let bad_align: FlowFfiLayout = FlowFfiLayout::contiguous(4, 3);\n"
+        + "    assert_eq!(FlowFfiBuffer::layout_compatible(data, 4, &bad_align, &want), FLOW_FFI_ERR_BAD_ALIGN);\n"
+        + "    let odd: *mut core::ffi::c_void = unsafe { (data as *mut u8).add(1) as *mut core::ffi::c_void };\n"
+        + "    let have_u8: FlowFfiLayout = FlowFfiLayout::contiguous(1, 1);\n"
+        + "    let want8a: FlowFfiLayout = FlowFfiLayout::contiguous(1, 8);\n"
+        + "    assert_eq!(FlowFfiBuffer::layout_compatible(odd, 4, &have_u8, &want8a), FLOW_FFI_ERR_BAD_ALIGN);\n"
+        + "    let zero: FlowFfiLayout = FlowFfiLayout::contiguous(0, 4);\n"
+        + "    assert_eq!(FlowFfiBuffer::layout_compatible(data, 4, &zero, &want), FLOW_FFI_ERR_BAD_SIZE);\n"
+        + "    let ctx: *mut core::ffi::c_void = 0x10 as *mut core::ffi::c_void;\n"
+        + "    let dealloc: *mut core::ffi::c_void = 0x20 as *mut core::ffi::c_void;\n"
+        + "    let owned: FlowFfiBuffer = FlowFfiBuffer::try_own(data, 4, &have, &want, dealloc, ctx).expect(\"own\");\n"
+        + "    assert_eq!(owned.ownership, FLOW_FFI_OWN_OWNED);\n"
+        + "    assert_eq!(owned.dealloc, dealloc);\n"
+        + "    assert_eq!(owned.dealloc_ctx, ctx);\n"
+        + "    let mut cleared: FlowFfiBuffer = owned;\n"
+        + "    cleared.clear();\n"
+        + "    assert!(cleared.data.is_null());\n"
+        + "    assert_eq!(cleared.len, 0);\n"
+        + "    assert_eq!(cleared.item_size, 0);\n"
+        + "    assert_eq!(cleared.item_align, 0);\n"
+        + "    assert_eq!(cleared.ownership, FLOW_FFI_OWN_BORROWED);\n"
+        + "    assert!(cleared.dealloc.is_null());\n"
+        + "    assert!(cleared.dealloc_ctx.is_null());\n"
+        + "    assert_eq!(FLOW_FFI_BUFFER_ABI_VERSION, 1);\n"
+        + "    println!(\"ffi buffer ok\");\n"
+        + "}\n"
+    if not write_text(t_tmp() + "/ffibuf_main.rs", consumer) { return T_FAIL }
+    let rc_argv: ptr<ProcStrs> = sl_of3("rustc", "--edition", "2021")
+    sl_push(rc_argv, t_tmp() + "/ffibuf_main.rs")
+    sl_push(rc_argv, "-C")
+    sl_push(rc_argv, "link-arg=" + t_tmp() + "/ffibuf_c.o")
+    sl_push(rc_argv, "-o")
+    sl_push(rc_argv, t_tmp() + "/ffibuf_consumer")
+    if not a_true("the FFI buffer Rust consumer compiles", t_run_argv(rc_argv) == 0) { return T_FAIL }
+    if not a_true("the FFI buffer Rust consumer runs", t_run_argv(sl_of1(t_tmp() + "/ffibuf_consumer")) == 0) { return T_FAIL }
+    if not a_contains(read_text(t_out()), "ffi buffer ok") { return T_FAIL }
+    return T_PASS
+}
+
 function main() -> i32 {
     t_begin("rust_ffi")
     if t_need_cc() != T_PASS {
@@ -480,6 +598,8 @@ function main() -> i32 {
     t_end("c_header_unsupported", check_c_header_unsupported(bin))
     t_start()
     t_end("c_header_bundle_emit", check_c_header_bundle_emit(bin))
+    t_start()
+    t_end("ffi_buffer_helpers", check_ffi_buffer_helpers(bin))
     t_done()
     return 0
 }
