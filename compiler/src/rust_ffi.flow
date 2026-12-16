@@ -828,7 +828,7 @@ function rf_c_emit_cfn_args(w: ptr<RfBuf>, arena: AstArena, src: ptr<u8>, ty: i3
             rf_puts(w, ", ")
         }
         first = 0
-        if rf_c_emit_param_abstract(w, arena, src, p) == 0 {
+        if rf_c_emit_type_abstract(w, arena, src, p) == 0 {
             return 0
         }
         p = arena.nodes[p].next
@@ -836,7 +836,39 @@ function rf_c_emit_cfn_args(w: ptr<RfBuf>, arena: AstArena, src: ptr<u8>, ty: i3
     return 1
 }
 
-# Abstract declarator for a function parameter (no parameter name).
+# Abstract declarator in a type context (cfn parameter), as the C backend
+# writes with flowc_cgen_emit_type: arrays decay to pointers.
+function rf_c_emit_type_abstract(w: ptr<RfBuf>, arena: AstArena, src: ptr<u8>, ty: i32) -> i32 {
+    if ty == AST_NONE or ty < 0 or ty >= arena.len or arena.nodes[ty].kind != AST_TYPE {
+        return 0
+    }
+    if arena.nodes[ty].ival == 0 - 1 {
+        return 0
+    }
+    if arena.nodes[ty].ival == 0 - 2 {
+        if rf_c_emit_cfn_ret(w, arena, src, ty) == 0 { return 0 }
+        rf_puts(w, " (*)(")
+        if rf_c_emit_cfn_args(w, arena, src, ty) == 0 { return 0 }
+        rf_putc(w, 41)
+        return 1
+    }
+    return rf_c_put_type(w, arena, src, ty)
+}
+
+# Outer-first dimensions of a sized array: [N][M]... .
+function rf_c_put_array_dims(w: ptr<RfBuf>, arena: AstArena, src: ptr<u8>, ty: i32) {
+    let mut t: i32 = ty
+    while rf_is_sized_array(arena, src, t) == 1 {
+        rf_putc(w, 91)
+        rf_put_i32(w, arena.nodes[t].ival)
+        rf_putc(w, 93)
+        t = arena.nodes[t].a
+    }
+}
+
+# Abstract declarator for a top-level function parameter (no parameter
+# name), as flowc_cgen_emit_param writes it: a nested sized array keeps its
+# row shape (T [N][M]); a single-level sized array decays to T*.
 function rf_c_emit_param_abstract(w: ptr<RfBuf>, arena: AstArena, src: ptr<u8>, ty: i32) -> i32 {
     if ty == AST_NONE or ty < 0 or ty >= arena.len or arena.nodes[ty].kind != AST_TYPE {
         return 0
@@ -849,6 +881,16 @@ function rf_c_emit_param_abstract(w: ptr<RfBuf>, arena: AstArena, src: ptr<u8>, 
         rf_puts(w, " (*)(")
         if rf_c_emit_cfn_args(w, arena, src, ty) == 0 { return 0 }
         rf_putc(w, 41)
+        return 1
+    }
+    if rf_is_sized_array(arena, src, ty) == 1 and rf_is_sized_array(arena, src, arena.nodes[ty].a) == 1 {
+        let mut t: i32 = ty
+        while rf_is_sized_array(arena, src, t) == 1 {
+            t = arena.nodes[t].a
+        }
+        if rf_c_put_type(w, arena, src, t) == 0 { return 0 }
+        rf_putc(w, 32)
+        rf_c_put_array_dims(w, arena, src, ty)
         return 1
     }
     return rf_c_put_type(w, arena, src, ty)
@@ -871,8 +913,12 @@ function rf_c_emit_ret(w: ptr<RfBuf>, arena: AstArena, src: ptr<u8>, ret: i32) -
         rf_puts(w, "void*")
         return 1
     }
-    if rf_is_fixed_array(arena, src, ret) == 1 {
-        return 0
+    if rf_is_sized_array(arena, src, ret) == 1 {
+        # The C backend returns a sized array in the __flowc_arr_<mangle>
+        # wrapper struct.
+        rf_puts(w, "__flowc_arr_")
+        rf_put_mangle(w, arena, src, ret)
+        return 1
     }
     return rf_c_put_type(w, arena, src, ret)
 }
@@ -897,9 +943,6 @@ function rf_c_fn_sig_ok(arena: AstArena, src: ptr<u8>, fn: i32) -> i32 {
         }
         let pt: i32 = arena.nodes[p].a
         if pt == AST_NONE or arena.nodes[pt].kind != AST_TYPE {
-            return 0
-        }
-        if rf_is_fixed_array(arena, src, pt) == 1 {
             return 0
         }
         if rf_c_emit_param_abstract(&dw, arena, src, pt) == 0 {
@@ -978,6 +1021,108 @@ function rf_c_emit_enum(w: ptr<RfBuf>, arena: AstArena, src: ptr<u8>, id: i32) {
     rf_puts(w, "_Tag tag; } ")
     rf_put_span_raw(w, src, arena.nodes[id].name_start, arena.nodes[id].name_end)
     rf_puts(w, ";\n")
+}
+
+# Wrapper struct for a returned sized array, matching
+# flowc_cgen_emit_array_ret_typedef:
+#   #ifndef __flowc_arr_<mangle>_DEFINED
+#   #define __flowc_arr_<mangle>_DEFINED
+#   typedef struct { T v[N][M]; } __flowc_arr_<mangle>;
+#   #endif
+function rf_c_emit_arr_typedef(w: ptr<RfBuf>, arena: AstArena, src: ptr<u8>, ty: i32) {
+    rf_puts(w, "#ifndef __flowc_arr_")
+    rf_put_mangle(w, arena, src, ty)
+    rf_puts(w, "_DEFINED\n#define __flowc_arr_")
+    rf_put_mangle(w, arena, src, ty)
+    rf_puts(w, "_DEFINED\ntypedef struct { ")
+    let mut t: i32 = ty
+    while rf_is_sized_array(arena, src, t) == 1 {
+        t = arena.nodes[t].a
+    }
+    let _bt: i32 = rf_c_put_type(w, arena, src, t)
+    rf_puts(w, " v")
+    rf_c_put_array_dims(w, arena, src, ty)
+    rf_puts(w, "; } __flowc_arr_")
+    rf_put_mangle(w, arena, src, ty)
+    rf_puts(w, ";\n#endif\n")
+}
+
+# Write the wrapper typedef of a sized array return once, by mangle.
+function rf_c_mark_arr_ret(w: ptr<RfBuf>, arena: AstArena, src: ptr<u8>, state: ptr<u8>, rt: i32) {
+    if rt == AST_NONE or rt < 0 or rt >= arena.len {
+        return
+    }
+    if rf_is_sized_array(arena, src, rt) == 0 {
+        return
+    }
+    if state[rt] != 0 {
+        return
+    }
+    let mut dup: i32 = 0
+    let mut i: i32 = 0
+    while i < rt {
+        if state[i] == 2 and rf_mangle_eq(arena, src, i, rt) == 1 {
+            dup = 1
+        }
+        i = i + 1
+    }
+    if dup == 1 {
+        state[rt] = 3
+        return
+    }
+    state[rt] = 2
+    rf_c_emit_arr_typedef(w, arena, src, rt)
+}
+
+# Wrapper typedefs for every sized array return the header declares.
+# Returns the number written.
+function rf_c_emit_arr_wrappers(w: ptr<RfBuf>, arena: AstArena, root: i32, src: ptr<u8>, elist: ptr<u8>) -> i32 {
+    let state: ptr<u8> = malloc(arena.len as i64 + 1) as ptr<u8>
+    if state == null {
+        return 0
+    }
+    let mut written: i32 = 0
+    let mut zi: i32 = 0
+    while zi <= arena.len {
+        state[zi] = 0
+        zi = zi + 1
+    }
+    if elist != null {
+        let mut s: i32 = 0
+        while elist[s] != 0 {
+            if rf_export_sep(elist[s] as i32) == 1 {
+                s = s + 1
+            } else {
+                let e: i32 = rf_export_name_end(elist, s)
+                if rf_export_repeat(elist, s, e) == 0 {
+                    let fn: i32 = rf_export_find_fn(arena, root, src, elist, s, e)
+                    if fn != AST_NONE {
+                        rf_c_mark_arr_ret(w, arena, src, state, arena.nodes[fn].b)
+                    }
+                }
+                s = e
+            }
+        }
+    }
+    let mut item: i32 = arena.nodes[root].a
+    while item != AST_NONE {
+        let fn: i32 = rf_unwrap(arena, item, AST_FN)
+        if fn != AST_NONE and arena.nodes[fn].c != AST_NONE and arena.nodes[fn].ival == 0 {
+            if rf_fn_has_flow_api(arena, src, fn) == 1 {
+                rf_c_mark_arr_ret(w, arena, src, state, arena.nodes[fn].b)
+            }
+        }
+        item = arena.nodes[item].next
+    }
+    let mut ci: i32 = 0
+    while ci <= arena.len {
+        if state[ci] == 2 {
+            written = written + 1
+        }
+        ci = ci + 1
+    }
+    free(state)
+    return written
 }
 
 function rf_c_emit_struct(w: ptr<RfBuf>, arena: AstArena, src: ptr<u8>, id: i32) {
@@ -1117,6 +1262,9 @@ function rf_emit_c_header(w: ptr<RfBuf>, arena: AstArena, root: i32, src: ptr<u8
             rf_fail(w, 1, "struct fields form a by-value cycle in a C header")
         }
         free(done)
+    }
+    if rf_c_emit_arr_wrappers(w, arena, root, src, elist) > 0 {
+        rf_putc(w, 10)
     }
 
     let mut opened: i32 = 0
