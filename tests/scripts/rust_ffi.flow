@@ -15,6 +15,10 @@ const ABI_SRC: string = "function sum4(xs: array<i32, 4>) -> i32 {\n    return x
 
 const LIB2: string = "struct Vec2 { x: f32, y: f32 }\nenum Shape { Circle, Square }\nstruct Packet { id: u64, x: f64, tag: Shape, p: Vec2 }\n\n@flow_api\nfunction origin() -> i32 {\n    return 7\n}\n\nfunction add(a: i32, b: i32) -> i32 {\n    return a + b\n}\n\nfunction bump(p: Packet) -> Packet {\n    return Packet { id: p.id + 1, x: p.x * 2.0, tag: p.tag, p: p.p }\n}\n\nfunction area(v: Vec2) -> f32 {\n    return v.x * v.y\n}\n"
 
+const BUNDLE_HELPER: string = "export struct Pair {\n    a: i32,\n    b: i32\n}\n\nexport function sum_pair(p: Pair) -> i32 {\n    return p.a + p.b\n}\n\n@flow_api\nfunction helper_api(p: Pair) -> i32 {\n    return p.a\n}\n"
+
+const BUNDLE_ENTRY: string = "import .helper { Pair, sum_pair }\n\nfunction total(p: Pair) -> i32 {\n    return sum_pair(p)\n}\n\n@flow_api\nfunction entry_api(p: Pair) -> i32 {\n    return p.b\n}\n"
+
 function host_bin() -> string {
     let c: ptr<ProcCmd> = t_cmd(sl_of3("./flow", "tool", "compiler/scripts/flowc_host.flow"))
     let _r: i32 = t_run(c)
@@ -114,11 +118,78 @@ function check_overloaded_export(bin: string) -> i32 {
     return T_PASS
 }
 
-function check_bundle_refused(bin: string) -> i32 {
-    let text: string = "import std.math\n\nfunction add(a: i32, b: i32) -> i32 {\n    return a + b\n}\n"
-    let rc: i32 = emit_text(bin, "bundle", text, "add", "1", "rust-ffi")
-    if not a_true("bundle mode stops the emit", rc != 0) { return T_FAIL }
-    if not a_contains(said(), "flowc rust-ffi: imports and bundle mode are not supported yet") { return T_FAIL }
+function check_bundle_emit(bin: string) -> i32 {
+    if not write_text(t_tmp() + "/helper.flow", BUNDLE_HELPER) { return T_FAIL }
+    let rc: i32 = emit_text(bin, "bentry", BUNDLE_ENTRY, "total,sum_pair", "1", "rust-ffi")
+    if not a_true("imports emit with bundle mode", rc == 0) { return T_FAIL }
+    let rs: string = read_text(t_tmp() + "/bentry.rs")
+    if not a_contains(rs, "pub struct Pair {\n    pub a: i32,\n    pub b: i32,\n}") { return T_FAIL }
+    if not a_contains(rs, "    pub fn flow_export_total(p: Pair) -> i32;") { return T_FAIL }
+    if not a_contains(rs, "    pub fn flow_export_sum_pair(p: Pair) -> i32;") { return T_FAIL }
+    if not a_contains(rs, "    pub fn entry_api(p: Pair) -> i32;") { return T_FAIL }
+    if not a_not_contains(rs, "helper_api") { return T_FAIL }
+    let at: i32 = s_find(rs, "pub struct Pair {", 0)
+    if not a_true("the imported struct is written once", at >= 0 and s_find(rs, "pub struct Pair {", at + 1) < 0) { return T_FAIL }
+    let out: string = t_tmp() + "/bplan.rs"
+    let av: ptr<ProcStrs> = sl_of3("./flow", "tool", "compiler/scripts/flowc_emit.flow")
+    sl_push(av, "--rust-ffi")
+    sl_push(av, "--export")
+    sl_push(av, "total,sum_pair")
+    sl_push(av, t_tmp() + "/bentry.flow")
+    sl_push(av, out)
+    let c: ptr<ProcCmd> = t_cmd(av)
+    proc_env(c, "FLOWC_BIN", bin)
+    proc_env(c, "FLOW_REPO_ROOT", t_root())
+    if not a_true("flowc_emit --rust-ffi bundles imports", t_run(c) == 0) { return T_FAIL }
+    if not a_file_contains(out, "pub fn flow_export_total(p: Pair) -> i32;") { return T_FAIL }
+    return T_PASS
+}
+
+function check_bundle_error(bin: string) -> i32 {
+    let helper: string = "export function bad(xs: span<i32>) -> i32 {\n    return 0\n}\n"
+    let entry: string = "import .badmod { bad }\n\nfunction total(p: i32) -> i32 {\n    return p\n}\n"
+    if not write_text(t_tmp() + "/badmod.flow", helper) { return T_FAIL }
+    let rc: i32 = emit_text(bin, "badentry", entry, "total,bad", "1", "rust-ffi")
+    if not a_true("an unsupported type in an imported module stops the emit", rc != 0) { return T_FAIL }
+    if not a_contains(said(), "badmod.flow: line 1: unsupported boundary type in an exported function") { return T_FAIL }
+    if not a_contains(said(), "flowc emit: rust ffi failed") { return T_FAIL }
+    return T_PASS
+}
+
+function check_bundle_roundtrip(bin: string) -> i32 {
+    let need: i32 = t_need("rustc cc")
+    if need != T_PASS { return need }
+    if not write_text(t_tmp() + "/helper.flow", BUNDLE_HELPER) { return T_FAIL }
+    let src: string = t_tmp() + "/bentry.flow"
+    let cfile: string = t_tmp() + "/bundle_lib.c"
+    let rsfile: string = t_tmp() + "/bentry.rs"
+    if not write_text(src, BUNDLE_ENTRY) { return T_FAIL }
+    let c: ptr<ProcCmd> = t_cmd(sl_of1(bin))
+    proc_env(c, "FLOWC_IN", src)
+    proc_env(c, "FLOWC_OUT", cfile)
+    proc_env(c, "FLOWC_LIBRARY", "1")
+    proc_env(c, "FLOWC_EXPORT", "total,sum_pair")
+    proc_env(c, "FLOWC_EMIT", "")
+    proc_env(c, "FLOWC_BUNDLE", "1")
+    proc_env(c, "FLOW_REPO_ROOT", t_root())
+    if not a_true("the bundled C library emits", t_run(c) == 0) { return T_FAIL }
+    if not a_true("the bundled rust bindings emit", emit_text(bin, "bentry", BUNDLE_ENTRY, "total,sum_pair", "1", "rust-ffi") == 0) { return T_FAIL }
+    let cc: ptr<ProcStrs> = sl_of3("cc", "-O0", "-c")
+    sl_push(cc, cfile)
+    sl_push(cc, "-o")
+    sl_push(cc, t_tmp() + "/bundle_lib.o")
+    if not a_true("the bundled C library compiles", t_run_argv(cc) == 0) { return T_FAIL }
+    let consumer: string = "include!(\"" + rsfile + "\");\nfn main() {\n    unsafe {\n        let p = Pair { a: 2, b: 3 };\n        assert_eq!(flow_export_total(p), 5);\n        assert_eq!(flow_export_sum_pair(p), 5);\n        println!(\"bundle ffi ok\");\n    }\n}\n"
+    if not write_text(t_tmp() + "/bundle_main.rs", consumer) { return T_FAIL }
+    let rc_argv: ptr<ProcStrs> = sl_of3("rustc", "--edition", "2021")
+    sl_push(rc_argv, t_tmp() + "/bundle_main.rs")
+    sl_push(rc_argv, "-C")
+    sl_push(rc_argv, "link-arg=" + t_tmp() + "/bundle_lib.o")
+    sl_push(rc_argv, "-o")
+    sl_push(rc_argv, t_tmp() + "/bundle_consumer")
+    if not a_true("the bundled Rust consumer compiles", t_run_argv(rc_argv) == 0) { return T_FAIL }
+    if not a_true("the bundled Rust consumer runs", t_run_argv(sl_of1(t_tmp() + "/bundle_consumer")) == 0) { return T_FAIL }
+    if not a_contains(read_text(t_out()), "bundle ffi ok") { return T_FAIL }
     return T_PASS
 }
 
@@ -346,11 +417,18 @@ function check_c_header_unsupported(bin: string) -> i32 {
     return T_PASS
 }
 
-function check_c_header_bundle_refused(bin: string) -> i32 {
-    let text: string = "import std.math\n\nfunction add(a: i32, b: i32) -> i32 {\n    return a + b\n}\n"
-    let rc: i32 = emit_text(bin, "hbundle", text, "add", "1", "c-header")
-    if not a_true("bundle mode stops the C header", rc != 0) { return T_FAIL }
-    if not a_contains(said(), "flowc c-header: imports and bundle mode are not supported yet") { return T_FAIL }
+function check_c_header_bundle_emit(bin: string) -> i32 {
+    if not write_text(t_tmp() + "/helper.flow", BUNDLE_HELPER) { return T_FAIL }
+    let rc: i32 = emit_text(bin, "hbentry", BUNDLE_ENTRY, "total,sum_pair", "1", "c-header")
+    if not a_true("imports emit with bundle mode for a C header", rc == 0) { return T_FAIL }
+    let hdr: string = read_text(t_tmp() + "/hbentry.rs")
+    if not a_contains(hdr, "typedef struct Pair {\n  int32_t a;\n  int32_t b;\n} Pair;") { return T_FAIL }
+    if not a_contains(hdr, "int32_t flow_export_total(Pair);") { return T_FAIL }
+    if not a_contains(hdr, "int32_t flow_export_sum_pair(Pair);") { return T_FAIL }
+    if not a_contains(hdr, "int32_t entry_api(Pair);") { return T_FAIL }
+    if not a_not_contains(hdr, "helper_api") { return T_FAIL }
+    let at: i32 = s_find(hdr, "typedef struct Pair {", 0)
+    if not a_true("the imported struct is written once in the header", at >= 0 and s_find(hdr, "typedef struct Pair {", at + 1) < 0) { return T_FAIL }
     return T_PASS
 }
 
@@ -377,7 +455,11 @@ function main() -> i32 {
     t_start()
     t_end("overloaded_export", check_overloaded_export(bin))
     t_start()
-    t_end("bundle_refused", check_bundle_refused(bin))
+    t_end("bundle_emit", check_bundle_emit(bin))
+    t_start()
+    t_end("bundle_error", check_bundle_error(bin))
+    t_start()
+    t_end("bundle_roundtrip", check_bundle_roundtrip(bin))
     t_start()
     t_end("rustc_roundtrip", check_rustc_roundtrip(bin))
     t_start()
@@ -397,7 +479,7 @@ function main() -> i32 {
     t_start()
     t_end("c_header_unsupported", check_c_header_unsupported(bin))
     t_start()
-    t_end("c_header_bundle_refused", check_c_header_bundle_refused(bin))
+    t_end("c_header_bundle_emit", check_c_header_bundle_emit(bin))
     t_done()
     return 0
 }

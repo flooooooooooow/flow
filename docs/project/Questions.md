@@ -835,6 +835,20 @@ exists.
 
 ## Resolved Questions (Archive)
 
+### 2026-12-16: Rust bindings and C header in bundle mode (#2008)
+
+**Context:** Issues #1995 and #1998 named imports and bundle mode as a later
+slice. `flowc_emit --rust-ffi` and `--c-header` stopped when a program had
+imports, while the C library build bundles the entry and its imports.
+
+**Recommendation:** Read the entry module and its imports in C bundle order,
+match `--export` names across modules, and take types from every module.
+Take `@flow_api` declarations from the entry module only, because an
+imported module's helper can be renamed in the C bundle.
+
+**Answer (owner, 2026-12-15):** Accepted under the Rust FFI decision ("go
+for it"). Issue #2008 tracks this slice.
+
 ### 2026-12-15: C header output for Flow C ABI exports (#1998)
 
 **Context:** Issue #1995 added direct Rust bindings. C and C++ callers, and

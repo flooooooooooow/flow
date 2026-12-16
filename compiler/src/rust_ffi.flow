@@ -27,9 +27,17 @@ import .ast {
     AST_FIELD, AST_ENUM, AST_EXPORT, AST_ATTR, AST_TYPE_FIXED_ARRAY,
     AST_TYPE_CAPABILITY, flowc_ast_reject_unsupported_with_deploy
 }
+import .resolve {
+    flowc_resolve_gather, flowc_resolve_topo, flowc_resolve_project_root,
+    flowc_resolve_size_for, flowc_expand_all_in_place
+}
+import .fileio { flowc_read_file, flowc_src_cap, flowc_ast_cap }
+import .parser { flowc_parser_new, flowc_parser_free, flowc_parse_program, flowc_parser_print_error, Parser }
 
 extern {
     function malloc(size: i64) -> ptr<u8>
+    function calloc(n: i64, size: i64) -> ptr<u8>
+    function realloc(p: ptr<u8>, size: i64) -> ptr<u8>
     function free(p: ptr<u8>) -> void
     function printf(fmt: string, ...) -> i32
     function getenv(name: string) -> string
@@ -37,13 +45,26 @@ extern {
     function snprintf(buf: ptr<u8>, cap: i64, fmt: string, ...) -> i32
 }
 
+# Same limits as resolve.flow for a bundle's module list.
+const RF_MAX_MODS: i32 = 128
+const RF_PATH_CAP: i32 = 256
+
 struct RfBuf {
     out: ptr<u8>,
     cap: i32,
     len: i32,
     err: i32,
     # 0 = Rust bindings, 1 = C header.
-    lang: i32
+    lang: i32,
+    # Bundle mode: mod_starts[i] is the byte offset where module i begins in
+    # src, mod_starts[nmods] is the source end. nmods == 0 for one source.
+    mod_starts: ptr<i32>,
+    nmods: i32,
+    entry_start: i32,
+    # Module paths, RF_PATH_CAP bytes each, in mod_starts order.
+    mod_paths: ptr<u8>,
+    # 1 = bundle of several modules, 0 = one source.
+    bundle: i32
 }
 
 function rf_putc(w: ptr<RfBuf>, c: i32) {
@@ -203,6 +224,48 @@ function rf_fail(w: ptr<RfBuf>, line: i32, msg: string) {
         return
     }
     let _r: i32 = printf("flowc rust-ffi: line %d: %s\n", line, msg)
+}
+
+# Module index of a byte position in the bundle source (0 for one source).
+function rf_mod_at(w: ptr<RfBuf>, pos: i32) -> i32 {
+    if w[0].nmods <= 0 {
+        return 0
+    }
+    let mut i: i32 = 0
+    while i + 1 < w[0].nmods and pos >= w[0].mod_starts[i + 1] {
+        i = i + 1
+    }
+    return i
+}
+
+# Report an error at a source position. In bundle mode the path and the
+# line inside that module are named.
+function rf_fail_at(w: ptr<RfBuf>, src: ptr<u8>, pos: i32, msg: string) {
+    if w[0].bundle == 0 {
+        rf_fail(w, rf_line_of(src, pos), msg)
+        return
+    }
+    let mi: i32 = rf_mod_at(w, pos)
+    let line: i32 = rf_line_of(src, pos) - rf_line_of(src, w[0].mod_starts[mi]) + 1
+    let mut tag: string = "flowc rust-ffi"
+    if w[0].lang == 1 {
+        tag = "flowc c-header"
+    }
+    let slot: ptr<u8> = w[0].mod_paths + (mi * RF_PATH_CAP)
+    let _r: i32 = printf("%s: %s: line %d: %s\n", tag, slot as string, line, msg)
+}
+
+# 1 when fn is in the entry module (always true for one source).
+# @flow_api takes the plain C name only in the module the emit runs on;
+# an imported module's helper can be renamed in the C bundle.
+function rf_fn_in_entry(w: ptr<RfBuf>, arena: AstArena, fn: i32) -> i32 {
+    if w[0].bundle == 0 {
+        return 1
+    }
+    if arena.nodes[fn].start >= w[0].entry_start {
+        return 1
+    }
+    return 0
 }
 
 # Top-level function behind an item: the node itself or the inner node of
@@ -556,15 +619,18 @@ function rf_fn_has_flow_api(arena: AstArena, src: ptr<u8>, fn: i32) -> i32 {
     return 0
 }
 
-function rf_fn_count_same(arena: AstArena, src: ptr<u8>, fn: i32) -> i32 {
+function rf_fn_count_same(w: ptr<RfBuf>, arena: AstArena, src: ptr<u8>, fn: i32) -> i32 {
     let ns: i32 = arena.nodes[fn].name_start
     let ne: i32 = arena.nodes[fn].name_end
+    let mi: i32 = rf_mod_at(w, arena.nodes[fn].start)
     let mut n: i32 = 0
     let mut i: i32 = 0
     while i < arena.len {
         if arena.nodes[i].kind == AST_FN and arena.nodes[i].c != AST_NONE and arena.nodes[i].ival == 0 {
             if rf_span_eq(src, arena.nodes[i].name_start, arena.nodes[i].name_end, ns, ne) == 1 {
-                n = n + 1
+                if rf_mod_at(w, arena.nodes[i].start) == mi {
+                    n = n + 1
+                }
             }
         }
         i = i + 1
@@ -925,7 +991,8 @@ function rf_c_emit_ret(w: ptr<RfBuf>, arena: AstArena, src: ptr<u8>, ret: i32) -
 
 function rf_c_dry_buf() -> RfBuf {
     let z: ptr<u8> = null
-    return RfBuf { out: z, cap: 0, len: 0, err: 1, lang: 1 }
+    let zp: ptr<i32> = null
+    return RfBuf { out: z, cap: 0, len: 0, err: 1, lang: 1, mod_starts: zp, nmods: 0, entry_start: 0, mod_paths: z, bundle: 0 }
 }
 
 function rf_c_fn_sig_ok(arena: AstArena, src: ptr<u8>, fn: i32) -> i32 {
@@ -1108,7 +1175,7 @@ function rf_c_emit_arr_wrappers(w: ptr<RfBuf>, arena: AstArena, root: i32, src: 
     while item != AST_NONE {
         let fn: i32 = rf_unwrap(arena, item, AST_FN)
         if fn != AST_NONE and arena.nodes[fn].c != AST_NONE and arena.nodes[fn].ival == 0 {
-            if rf_fn_has_flow_api(arena, src, fn) == 1 {
+            if rf_fn_has_flow_api(arena, src, fn) == 1 and rf_fn_in_entry(w, arena, fn) == 1 {
                 rf_c_mark_arr_ret(w, arena, src, state, arena.nodes[fn].b)
             }
         }
@@ -1301,7 +1368,7 @@ function rf_emit_c_header(w: ptr<RfBuf>, arena: AstArena, root: i32, src: ptr<u8
     while item != AST_NONE {
         let fn: i32 = rf_unwrap(arena, item, AST_FN)
         if fn != AST_NONE and arena.nodes[fn].c != AST_NONE and arena.nodes[fn].ival == 0 {
-            if rf_fn_has_flow_api(arena, src, fn) == 1 {
+            if rf_fn_has_flow_api(arena, src, fn) == 1 and rf_fn_in_entry(w, arena, fn) == 1 {
                 if opened == 0 {
                     rf_puts(w, "/* C ABI functions */\n")
                     opened = 1
@@ -1320,7 +1387,7 @@ function rf_emit_c_header(w: ptr<RfBuf>, arena: AstArena, root: i32, src: ptr<u8
 # Shared driver for the Rust bindings file (`lang` 0) and the C header
 # (`lang` 1). Returns the output length, or -1 when the program has an
 # unsupported boundary type or the output does not fit.
-function rf_emit_bindings(arena: AstArena, root: i32, src: ptr<u8>, out: ptr<u8>, out_cap: i32, lang: i32) -> i32 {
+function rf_emit_bindings(arena: AstArena, root: i32, src: ptr<u8>, out: ptr<u8>, out_cap: i32, lang: i32, mod_starts: ptr<i32>, nmods: i32, entry_start: i32, mod_paths: ptr<u8>, bundle: i32) -> i32 {
     if root == AST_NONE or root < 0 {
         return 0 - 1
     }
@@ -1334,7 +1401,7 @@ function rf_emit_bindings(arena: AstArena, root: i32, src: ptr<u8>, out: ptr<u8>
     if flowc_ast_reject_unsupported_with_deploy(arena, src, mode_tag) != 0 {
         return 0 - 1
     }
-    let mut w: RfBuf = RfBuf { out: out, cap: out_cap, len: 0, err: 0, lang: lang }
+    let mut w: RfBuf = RfBuf { out: out, cap: out_cap, len: 0, err: 0, lang: lang, mod_starts: mod_starts, nmods: nmods, entry_start: entry_start, mod_paths: mod_paths, bundle: bundle }
     let need: ptr<u8> = malloc(arena.len as i64 + 1) as ptr<u8>
     if need == null {
         let _m: i32 = printf("%s: out of memory\n", mode_tag)
@@ -1368,14 +1435,14 @@ function rf_emit_bindings(arena: AstArena, root: i32, src: ptr<u8>, out: ptr<u8>
                 if rf_export_repeat(elist, s, e) == 0 {
                     let fn: i32 = rf_export_find_fn(arena, root, src, elist, s, e)
                     if fn != AST_NONE {
-                        if rf_fn_count_same(arena, src, fn) > 1 {
-                            rf_fail(&w, rf_line_of(src, arena.nodes[fn].start), "overloaded exported function: give the overloads distinct names")
+                        if rf_fn_count_same(&w, arena, src, fn) > 1 {
+                            rf_fail_at(&w, src, arena.nodes[fn].start, "overloaded exported function: give the overloads distinct names")
                             ok = 0
                         } elif rf_validate_fn(&w, arena, src, fn, need, wraps) == 0 {
-                            rf_fail(&w, rf_line_of(src, arena.nodes[fn].start), "unsupported boundary type in an exported function")
+                            rf_fail_at(&w, src, arena.nodes[fn].start, "unsupported boundary type in an exported function")
                             ok = 0
                         } elif lang == 1 and rf_c_fn_sig_ok(arena, src, fn) == 0 {
-                            rf_fail(&w, rf_line_of(src, arena.nodes[fn].start), "unsupported boundary type in a C header")
+                            rf_fail_at(&w, src, arena.nodes[fn].start, "unsupported boundary type in a C header")
                             ok = 0
                         }
                     }
@@ -1388,15 +1455,15 @@ function rf_emit_bindings(arena: AstArena, root: i32, src: ptr<u8>, out: ptr<u8>
     while item != AST_NONE and ok == 1 {
         let fn: i32 = rf_unwrap(arena, item, AST_FN)
         if fn != AST_NONE and arena.nodes[fn].c != AST_NONE and arena.nodes[fn].ival == 0 {
-            if rf_fn_has_flow_api(arena, src, fn) == 1 {
-                if rf_fn_count_same(arena, src, fn) > 1 {
-                    rf_fail(&w, rf_line_of(src, arena.nodes[fn].start), "overloaded @flow_api function: list the name with --export")
+            if rf_fn_has_flow_api(arena, src, fn) == 1 and rf_fn_in_entry(&w, arena, fn) == 1 {
+                if rf_fn_count_same(&w, arena, src, fn) > 1 {
+                    rf_fail_at(&w, src, arena.nodes[fn].start, "overloaded @flow_api function: list the name with --export")
                     ok = 0
                 } elif rf_validate_fn(&w, arena, src, fn, need, wraps) == 0 {
-                    rf_fail(&w, rf_line_of(src, arena.nodes[fn].start), "unsupported boundary type in a @flow_api function")
+                    rf_fail_at(&w, src, arena.nodes[fn].start, "unsupported boundary type in a @flow_api function")
                     ok = 0
                 } elif lang == 1 and rf_c_fn_sig_ok(arena, src, fn) == 0 {
-                    rf_fail(&w, rf_line_of(src, arena.nodes[fn].start), "unsupported boundary type in a C header")
+                    rf_fail_at(&w, src, arena.nodes[fn].start, "unsupported boundary type in a C header")
                     ok = 0
                 }
             }
@@ -1423,11 +1490,11 @@ function rf_emit_bindings(arena: AstArena, root: i32, src: ptr<u8>, out: ptr<u8>
                     let mut f: i32 = arena.nodes[fi].a
                     while f != AST_NONE {
                         if rf_type(&w, arena, src, arena.nodes[f].a, need, 0, null as ptr<u8>, 0) == 0 {
-                            rf_fail(&w, rf_line_of(src, arena.nodes[f].start), "unsupported field type in an exported struct")
+                            rf_fail_at(&w, src, arena.nodes[f].start, "unsupported field type in an exported struct")
                             ok = 0
                             f = AST_NONE
                         } elif lang == 1 and rf_c_field_ok(arena, src, f) == 0 {
-                            rf_fail(&w, rf_line_of(src, arena.nodes[f].start), "unsupported field type in a C header")
+                            rf_fail_at(&w, src, arena.nodes[f].start, "unsupported field type in a C header")
                             ok = 0
                             f = AST_NONE
                         } else {
@@ -1540,7 +1607,7 @@ function rf_emit_bindings(arena: AstArena, root: i32, src: ptr<u8>, out: ptr<u8>
     while item != AST_NONE {
         let fn: i32 = rf_unwrap(arena, item, AST_FN)
         if fn != AST_NONE and arena.nodes[fn].c != AST_NONE and arena.nodes[fn].ival == 0 {
-            if rf_fn_has_flow_api(arena, src, fn) == 1 {
+            if rf_fn_has_flow_api(arena, src, fn) == 1 and rf_fn_in_entry(&w, arena, fn) == 1 {
                 if opened == 0 {
                     rf_puts(&w, "#[allow(non_camel_case_types, non_snake_case, dead_code)]\nunsafe extern \"C\" {\n")
                     opened = 1
@@ -1562,9 +1629,131 @@ function rf_emit_bindings(arena: AstArena, root: i32, src: ptr<u8>, out: ptr<u8>
 }
 
 export function flowc_rust_ffi_emit(arena: AstArena, root: i32, src: ptr<u8>, out: ptr<u8>, out_cap: i32) -> i32 {
-    return rf_emit_bindings(arena, root, src, out, out_cap, 0)
+    let mods: array<i32, 2> = [0, 0]
+    return rf_emit_bindings(arena, root, src, out, out_cap, 0, &mods[0] as ptr<i32>, 1, 0, null as ptr<u8>, 0)
 }
 
 export function flowc_c_header_emit(arena: AstArena, root: i32, src: ptr<u8>, out: ptr<u8>, out_cap: i32) -> i32 {
-    return rf_emit_bindings(arena, root, src, out, out_cap, 1)
+    let mods: array<i32, 2> = [0, 0]
+    return rf_emit_bindings(arena, root, src, out, out_cap, 1, &mods[0] as ptr<i32>, 1, 0, null as ptr<u8>, 0)
+}
+
+# Bundle mode: gather the entry's imports, join the modules deps-first (the
+# same order as the C bundle), parse as one program and emit. Types come from
+# every module; --export names are matched across modules; @flow_api is taken
+# from the entry module. `lang` 0 = Rust bindings, 1 = C header.
+export function flowc_ffi_bundle_emit(entry_path: string, search_dir: string, out: ptr<u8>, out_cap: i32, lang: i32) -> i32 {
+    flowc_resolve_size_for(entry_path)
+    let path_store: ptr<u8> = calloc((RF_MAX_MODS * RF_PATH_CAP) as i64, 1)
+    let order_store: ptr<u8> = calloc((RF_MAX_MODS * RF_PATH_CAP) as i64, 1)
+    let proj_buf: ptr<u8> = calloc(RF_PATH_CAP as i64, 1)
+    if path_store == null or order_store == null or proj_buf == null {
+        if path_store != null { free(path_store) }
+        if order_store != null { free(order_store) }
+        if proj_buf != null { free(proj_buf) }
+        return 0 - 1
+    }
+    let _proj_len: i32 = flowc_resolve_project_root(entry_path, proj_buf, RF_PATH_CAP)
+    let project_root: string = proj_buf as string
+    let nmods: i32 = flowc_resolve_gather(entry_path, search_dir, project_root, path_store)
+    let mut norder: i32 = 0
+    if nmods > 0 {
+        norder = flowc_resolve_topo(path_store, nmods, search_dir, project_root, order_store)
+    }
+    if norder <= 0 {
+        free(proj_buf)
+        free(order_store)
+        free(path_store)
+        return 0 - 1
+    }
+
+    let mod_starts: ptr<i32> = malloc(((norder + 1) as i64) * 4) as ptr<i32>
+    if mod_starts == null {
+        free(proj_buf)
+        free(order_store)
+        free(path_store)
+        return 0 - 1
+    }
+    let mut combo_cap: i32 = 65536
+    let mut combo: ptr<u8> = calloc(combo_cap as i64, 1)
+    if combo == null {
+        free(mod_starts as ptr<u8>)
+        free(proj_buf)
+        free(order_store)
+        free(path_store)
+        return 0 - 1
+    }
+    let mut clen: i32 = 0
+    let mut mi: i32 = 0
+    let mut ok: i32 = 1
+    while mi < norder and ok == 1 {
+        let slot: ptr<u8> = order_store + (mi * RF_PATH_CAP)
+        let mpath: string = slot as string
+        let mcap: i32 = flowc_src_cap(mpath, 1048576)
+        let tmp: ptr<u8> = calloc(mcap as i64, 1)
+        if tmp == null {
+            ok = 0
+        } else {
+            let mut nsrc: i32 = flowc_read_file(mpath, tmp, mcap - 1)
+            if nsrc < 0 {
+                ok = 0
+            } else {
+                tmp[nsrc] = 0
+                nsrc = flowc_expand_all_in_place(tmp, nsrc, mcap)
+                if nsrc < 0 {
+                    ok = 0
+                } else {
+                    while clen + nsrc + 2 > combo_cap {
+                        combo_cap = combo_cap * 2
+                        let grown: ptr<u8> = realloc(combo, combo_cap as i64)
+                        if grown == null {
+                            ok = 0
+                        } else {
+                            combo = grown
+                        }
+                    }
+                    if ok == 1 {
+                        mod_starts[mi] = clen
+                        let mut k: i32 = 0
+                        while k < nsrc {
+                            combo[clen + k] = tmp[k]
+                            k = k + 1
+                        }
+                        clen = clen + nsrc
+                        combo[clen] = 10
+                        clen = clen + 1
+                    }
+                }
+            }
+            free(tmp)
+        }
+        mi = mi + 1
+    }
+    if ok == 0 {
+        free(combo)
+        free(mod_starts as ptr<u8>)
+        free(proj_buf)
+        free(order_store)
+        free(path_store)
+        return 0 - 1
+    }
+    mod_starts[norder] = clen
+    combo[clen] = 0
+
+    let entry_start: i32 = mod_starts[norder - 1]
+    let mut p: Parser = flowc_parser_new(combo, clen, flowc_ast_cap(clen, 262144))
+    let root: i32 = flowc_parse_program(&p)
+    let mut result: i32 = 0 - 1
+    if root < 0 or p.err != 0 {
+        flowc_parser_print_error(p, entry_path)
+    } else {
+        result = rf_emit_bindings(p.arena, root, combo, out, out_cap, lang, mod_starts, norder, entry_start, order_store, 1)
+    }
+    flowc_parser_free(p)
+    free(combo)
+    free(mod_starts as ptr<u8>)
+    free(proj_buf)
+    free(order_store)
+    free(path_store)
+    return result
 }
