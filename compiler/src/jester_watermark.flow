@@ -1,0 +1,113 @@
+# @module flowc.jester_watermark
+# @means  Customer-specific forensic watermarking over diversification choices.
+#
+# A per-customer code is encoded redundantly across the diversification sites
+# of a build, so a leaked artifact can be traced back to the customer it was
+# issued to. This is attribution after the fact. It is not prevention, and it
+# does not stop copying or redistribution. The guarantees measured by the
+# fixtures are robustness to partial tampering and a low false-attribution
+# rate: when an artifact is corrupted past the recovery threshold, extraction
+# returns unattributable rather than naming the wrong customer.
+#
+# Each code symbol is a base-B value (B is the diversification variant count at
+# a site). A symbol is replicated across R sites. Extraction takes a quorum
+# vote per symbol: a symbol is recovered only when one value reaches the
+# quorum, otherwise the whole code is unattributable. A high quorum trades
+# recovery for a lower chance of naming the wrong customer under attack.
+# See docs/design/jester.md.
+
+export const FLOWC_WM_OK: i32 = 0
+export const FLOWC_WM_UNATTRIBUTABLE: i32 = 1
+export const FLOWC_WM_MAX_BASE: i32 = 16
+
+# Embed: write R copies of each of the C symbols into choices, giving S = C*R
+# sites. Symbol c occupies the contiguous block [c*R, c*R + R). Returns S.
+export function flowc_wm_embed(
+    symbols: ptr<i32>,
+    c_count: i32,
+    r: i32,
+    choices: ptr<i32>
+) -> i32 {
+    let mut c: i32 = 0
+    while c < c_count {
+        let mut k: i32 = 0
+        while k < r {
+            choices[c * r + k] = symbols[c]
+            k = k + 1
+        }
+        c = c + 1
+    }
+    return c_count * r
+}
+
+# Extract: per symbol, tally the R site values and take the value that reaches
+# the quorum. If no value reaches it, the code is unattributable and no symbol
+# is guessed. Returns FLOWC_WM_OK or FLOWC_WM_UNATTRIBUTABLE. On OK, out holds
+# the C recovered symbols.
+export function flowc_wm_extract(
+    choices: ptr<i32>,
+    c_count: i32,
+    r: i32,
+    base: i32,
+    quorum: i32,
+    out: ptr<i32>
+) -> i32 {
+    if base > FLOWC_WM_MAX_BASE {
+        return FLOWC_WM_UNATTRIBUTABLE
+    }
+    let mut c: i32 = 0
+    while c < c_count {
+        let mut tally: array<i32, 16> = [
+            0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0
+        ]
+        let mut k: i32 = 0
+        while k < r {
+            let v: i32 = choices[c * r + k]
+            if v >= 0 and v < base {
+                tally[v] = tally[v] + 1
+            }
+            k = k + 1
+        }
+        # Best value and its count.
+        let mut best_v: i32 = 0 - 1
+        let mut best_n: i32 = 0
+        let mut v: i32 = 0
+        while v < base {
+            if tally[v] > best_n {
+                best_n = tally[v]
+                best_v = v
+            }
+            v = v + 1
+        }
+        if best_n < quorum {
+            return FLOWC_WM_UNATTRIBUTABLE
+        }
+        out[c] = best_v
+        c = c + 1
+    }
+    return FLOWC_WM_OK
+}
+
+# Hamming distance between two symbol codes, the attribution error metric.
+export function flowc_wm_code_distance(a: ptr<i32>, b: ptr<i32>, c_count: i32) -> i32 {
+    let mut d: i32 = 0
+    let mut i: i32 = 0
+    while i < c_count {
+        if a[i] != b[i] {
+            d = d + 1
+        }
+        i = i + 1
+    }
+    return d
+}
+
+# Does the extracted code match the issued code exactly? 1 when attribution is
+# correct, 0 otherwise. Used with the OK/unattributable status so a caller can
+# separate correct attribution, no attribution, and misattribution.
+export function flowc_wm_matches(issued: ptr<i32>, recovered: ptr<i32>, c_count: i32) -> i32 {
+    if flowc_wm_code_distance(issued, recovered, c_count) == 0 {
+        return 1
+    }
+    return 0
+}

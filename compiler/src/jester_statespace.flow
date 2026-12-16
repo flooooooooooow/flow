@@ -1,0 +1,152 @@
+# @module flowc.jester_statespace
+# @means  Small SISO discrete state-space realizations and similarity
+#         transforms, for the J02 fixture.
+#
+# A single-input single-output discrete system is
+#
+#   x[k+1] = A x[k] + B u[k]
+#   y[k]   = C x[k] + D u[k]
+#
+# with state dimension n, A stored row-major (n*n), B and C as n-vectors and D
+# a scalar. A similarity transform by an invertible T gives an equivalent
+# realization
+#
+#   Ahat = Tinv A T,  Bhat = Tinv B,  Chat = C T,  Dhat = D
+#
+# with the same transfer function and the same impulse response. The state
+# coordinates (the basis) differ. That difference is the protected property an
+# observer should not recover from the output alone. The caller supplies both T
+# and Tinv; flowc_ss_is_inverse checks they are a true pair before use.
+
+export function flowc_ss_abs(x: f64) -> f64 {
+    if x < 0.0 {
+        return 0.0 - x
+    }
+    return x
+}
+
+# out = M x, where M is n*n row-major and x is an n-vector.
+export function flowc_ss_matvec(m: ptr<f64>, n: i32, x: ptr<f64>, out: ptr<f64>) {
+    let mut i: i32 = 0
+    while i < n {
+        let mut acc: f64 = 0.0
+        let mut j: i32 = 0
+        while j < n {
+            acc = acc + m[i * n + j] * x[j]
+            j = j + 1
+        }
+        out[i] = acc
+        i = i + 1
+    }
+}
+
+# out = A B, all n*n row-major.
+export function flowc_ss_matmul(a: ptr<f64>, b: ptr<f64>, n: i32, out: ptr<f64>) {
+    let mut i: i32 = 0
+    while i < n {
+        let mut j: i32 = 0
+        while j < n {
+            let mut acc: f64 = 0.0
+            let mut k: i32 = 0
+            while k < n {
+                acc = acc + a[i * n + k] * b[k * n + j]
+                k = k + 1
+            }
+            out[i * n + j] = acc
+            j = j + 1
+        }
+        i = i + 1
+    }
+}
+
+# Dot product of two n-vectors.
+export function flowc_ss_dot(a: ptr<f64>, b: ptr<f64>, n: i32) -> f64 {
+    let mut acc: f64 = 0.0
+    let mut i: i32 = 0
+    while i < n {
+        acc = acc + a[i] * b[i]
+        i = i + 1
+    }
+    return acc
+}
+
+# Verify T Tinv is the identity to within tol. Returns 1 when it is.
+export function flowc_ss_is_inverse(t: ptr<f64>, tinv: ptr<f64>, n: i32, tol: f64) -> i32 {
+    let mut i: i32 = 0
+    while i < n {
+        let mut j: i32 = 0
+        while j < n {
+            let mut acc: f64 = 0.0
+            let mut k: i32 = 0
+            while k < n {
+                acc = acc + t[i * n + k] * tinv[k * n + j]
+                k = k + 1
+            }
+            let want: f64 = if i == j { 1.0 } else { 0.0 }
+            if flowc_ss_abs(acc - want) > tol {
+                return 0
+            }
+            j = j + 1
+        }
+        i = i + 1
+    }
+    return 1
+}
+
+# Impulse response y[0..len-1] of the SISO system, with u[0] = 1 and u[k] = 0
+# for k > 0. State starts at zero. D contributes only to y[0].
+export function flowc_ss_impulse_response(
+    a: ptr<f64>, b: ptr<f64>, c: ptr<f64>, d: f64,
+    n: i32, len: i32,
+    state: ptr<f64>, scratch: ptr<f64>, out: ptr<f64>
+) {
+    # Zero the state.
+    let mut i: i32 = 0
+    while i < n {
+        state[i] = 0.0
+        i = i + 1
+    }
+    let mut k: i32 = 0
+    while k < len {
+        let u: f64 = if k == 0 { 1.0 } else { 0.0 }
+        # y[k] = C x[k] + D u[k]
+        out[k] = flowc_ss_dot(c, state, n) + d * u
+        # x[k+1] = A x[k] + B u[k]
+        flowc_ss_matvec(a, n, state, scratch)
+        let mut j: i32 = 0
+        while j < n {
+            state[j] = scratch[j] + b[j] * u
+            j = j + 1
+        }
+        k = k + 1
+    }
+}
+
+# Build the similarity-transformed realization into the hat buffers.
+# Ahat = Tinv A T, Bhat = Tinv B, Chat = C T, Dhat = D.
+# tmp is an n*n scratch buffer.
+export function flowc_ss_similarity(
+    a: ptr<f64>, b: ptr<f64>, c: ptr<f64>, d: f64,
+    t: ptr<f64>, tinv: ptr<f64>, n: i32,
+    tmp: ptr<f64>,
+    ahat: ptr<f64>, bhat: ptr<f64>, chat: ptr<f64>, dhat: ptr<f64>
+) {
+    # Ahat = Tinv (A T)
+    flowc_ss_matmul(a, t, n, tmp)
+    flowc_ss_matmul(tinv, tmp, n, ahat)
+    # Bhat = Tinv B
+    flowc_ss_matvec(tinv, n, b, bhat)
+    # Chat = C T, i.e. row vector C times T: chat[j] = sum_i c[i] t[i*n+j]
+    let mut j: i32 = 0
+    while j < n {
+        let mut acc: f64 = 0.0
+        let mut i: i32 = 0
+        while i < n {
+            acc = acc + c[i] * t[i * n + j]
+            i = i + 1
+        }
+        chat[j] = acc
+        j = j + 1
+    }
+    dhat[0] = d
+}

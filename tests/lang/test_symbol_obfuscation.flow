@@ -1,0 +1,117 @@
+# Symbol obfuscation foundation (issue #1980) acceptance gate.
+# Checks ABI preservation, diversification and release stripping on a
+# 6-symbol table: 2 exported and 4 internal.
+# Exit 0 on success; a nonzero code names the failing check.
+
+import "compiler/src/symbol_obfuscation.flow"
+
+function main() -> i32 {
+    # Index 0 is an ABI entry point, index 3 a published struct vtable.
+    let mut a: array<FlowcSymbol, 6> = [
+        FlowcSymbol { identity: 1000000001, linkage: FLOWC_SYMOBF_EXPORTED, name: 0 },
+        FlowcSymbol { identity: 2000000002, linkage: FLOWC_SYMOBF_INTERNAL, name: 0 },
+        FlowcSymbol { identity: 3000000003, linkage: FLOWC_SYMOBF_INTERNAL, name: 0 },
+        FlowcSymbol { identity: 4000000004, linkage: FLOWC_SYMOBF_EXPORTED, name: 0 },
+        FlowcSymbol { identity: 5000000005, linkage: FLOWC_SYMOBF_INTERNAL, name: 0 },
+        FlowcSymbol { identity: 6000000006, linkage: FLOWC_SYMOBF_INTERNAL, name: 0 }
+    ]
+    let mut b: array<FlowcSymbol, 6> = [
+        FlowcSymbol { identity: 1000000001, linkage: FLOWC_SYMOBF_EXPORTED, name: 0 },
+        FlowcSymbol { identity: 2000000002, linkage: FLOWC_SYMOBF_INTERNAL, name: 0 },
+        FlowcSymbol { identity: 3000000003, linkage: FLOWC_SYMOBF_INTERNAL, name: 0 },
+        FlowcSymbol { identity: 4000000004, linkage: FLOWC_SYMOBF_EXPORTED, name: 0 },
+        FlowcSymbol { identity: 5000000005, linkage: FLOWC_SYMOBF_INTERNAL, name: 0 },
+        FlowcSymbol { identity: 6000000006, linkage: FLOWC_SYMOBF_INTERNAL, name: 0 }
+    ]
+    let count: i32 = 6
+    flowc_symobf_assign(&a[0], count, 111111)
+    flowc_symobf_assign(&b[0], count, 222222)
+
+    # ABI preservation: exported names equal identities under both seeds.
+    if a[0].name != 1000000001 or b[0].name != 1000000001 {
+        return 1
+    }
+    if a[3].name != 4000000004 or b[3].name != 4000000004 {
+        return 2
+    }
+    let abi_a: u64 = flowc_symobf_abi_fingerprint(&a[0], count)
+    let abi_b: u64 = flowc_symobf_abi_fingerprint(&b[0], count)
+    if abi_a != abi_b {
+        return 3
+    }
+
+    # Diversification: no internal name is shared between the two builds.
+    if flowc_symobf_shared_internal(&a[0], &b[0], count) != 0 {
+        return 4
+    }
+    if flowc_symobf_artifact_fingerprint(&a[0], count) == flowc_symobf_artifact_fingerprint(&b[0], count) {
+        return 5
+    }
+    if a[1].name == b[1].name {
+        return 6
+    }
+    if a[2].name == b[2].name {
+        return 7
+    }
+    if a[4].name == b[4].name {
+        return 8
+    }
+    if a[5].name == b[5].name {
+        return 9
+    }
+
+    # Internal names are renamed away from their identity and never take the
+    # stripped sentinel before stripping.
+    let mut i: i32 = 0
+    while i < count {
+        if a[i].linkage == FLOWC_SYMOBF_INTERNAL {
+            if a[i].name == FLOWC_SYMOBF_STRIPPED or b[i].name == FLOWC_SYMOBF_STRIPPED {
+                return 10
+            }
+            if a[i].name == a[i].identity {
+                return 11
+            }
+        }
+        i = i + 1
+    }
+
+    # Release stripping: the internal count is returned and internal names go.
+    if flowc_symobf_strip(&a[0], count) != 4 {
+        return 12
+    }
+    if flowc_symobf_strip(&b[0], count) != 4 {
+        return 13
+    }
+    if a[1].name != FLOWC_SYMOBF_STRIPPED or a[2].name != FLOWC_SYMOBF_STRIPPED {
+        return 14
+    }
+    if a[4].name != FLOWC_SYMOBF_STRIPPED or a[5].name != FLOWC_SYMOBF_STRIPPED {
+        return 15
+    }
+    if b[1].name != FLOWC_SYMOBF_STRIPPED or b[5].name != FLOWC_SYMOBF_STRIPPED {
+        return 16
+    }
+
+    # Exported names survive strip, and so does the ABI fingerprint.
+    if a[0].name != 1000000001 or a[3].name != 4000000004 {
+        return 17
+    }
+    if b[0].name != 1000000001 or b[3].name != 4000000004 {
+        return 18
+    }
+    if flowc_symobf_abi_fingerprint(&a[0], count) != abi_a {
+        return 19
+    }
+    if flowc_symobf_abi_fingerprint(&b[0], count) != abi_b {
+        return 20
+    }
+    if flowc_symobf_abi_fingerprint(&a[0], count) != flowc_symobf_abi_fingerprint(&b[0], count) {
+        return 21
+    }
+
+    # A second strip finds the same four internal symbols and changes nothing.
+    if flowc_symobf_strip(&a[0], count) != 4 {
+        return 22
+    }
+    return 0
+}

@@ -1,0 +1,157 @@
+# J01: FIR convolution equivalence under reset and arbitrary block partition.
+# A streaming filter that carries state across block boundaries must match
+# the reference convolution exactly. Exit 0 on success; a nonzero code names
+# the failing check.
+
+import "compiler/src/semantic_facts.flow"
+import "compiler/src/recognition_ssa.flow"
+import "compiler/src/jester.flow"
+
+# Reference causal convolution: y[i] = sum_k taps[k] * x[i-k], x[neg] = 0.
+function fir_reference(taps: ptr<f64>, m: i32, x: ptr<f64>, y: ptr<f64>, n: i32) {
+    let mut i: i32 = 0
+    while i < n {
+        let mut acc: f64 = 0.0
+        let mut k: i32 = 0
+        while k < m {
+            if i - k >= 0 {
+                acc = acc + taps[k] * x[i - k]
+            }
+            k = k + 1
+        }
+        y[i] = acc
+        i = i + 1
+    }
+}
+
+# Streaming filter. hist holds the last m inputs, newest first. The caller
+# owns hist, so state persists across calls and across block boundaries.
+function fir_block(taps: ptr<f64>, m: i32, hist: ptr<f64>, x: ptr<f64>, y: ptr<f64>, len: i32) {
+    let mut i: i32 = 0
+    while i < len {
+        let mut k: i32 = m - 1
+        while k > 0 {
+            hist[k] = hist[k - 1]
+            k = k - 1
+        }
+        hist[0] = x[i]
+        let mut acc: f64 = 0.0
+        let mut j: i32 = 0
+        while j < m {
+            acc = acc + taps[j] * hist[j]
+            j = j + 1
+        }
+        y[i] = acc
+        i = i + 1
+    }
+}
+
+# Run the whole input in blocks of `block`, starting from a reset state.
+function fir_stream(taps: ptr<f64>, m: i32, x: ptr<f64>, y: ptr<f64>, n: i32, block: i32) {
+    let mut hist: array<f64, 4> = [0.0, 0.0, 0.0, 0.0]
+    let mut pos: i32 = 0
+    while pos < n {
+        let mut len: i32 = block
+        if pos + len > n {
+            len = n - pos
+        }
+        fir_block(taps, m, &hist[0], x + pos, y + pos, len)
+        pos = pos + len
+    }
+}
+
+# Returns 0 when streamed output matches the reference, else a check code.
+function check_input(taps: ptr<f64>, x: ptr<f64>, n: i32) -> i32 {
+    let mut ref_y: array<f64, 24> = [
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+    ]
+    let mut out_y: array<f64, 24> = [
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+    ]
+    fir_reference(taps, 4, x, &ref_y[0], n)
+    let ref_fp: u64 = flowc_jester_fingerprint_f64(&ref_y[0], n, 1.0e6)
+    let blocks: array<i32, 4> = [1, 3, 7, 24]
+    let mut b: i32 = 0
+    while b < 4 {
+        # Poison the output so a skipped write cannot pass by accident.
+        let mut p: i32 = 0
+        while p < n {
+            out_y[p] = 99.0
+            p = p + 1
+        }
+        fir_stream(taps, 4, x, &out_y[0], n, blocks[b])
+        if flowc_jester_max_abs_err(&ref_y[0], &out_y[0], n) != 0.0 {
+            return 1 + b
+        }
+        if flowc_jester_fingerprint_f64(&out_y[0], n, 1.0e6) != ref_fp {
+            return 5 + b
+        }
+        b = b + 1
+    }
+    return 0
+}
+
+function main() -> i32 {
+    let taps: array<f64, 4> = [0.5, 0.25, -0.125, 0.0625]
+    let n: i32 = 24
+
+    let mut impulse: array<f64, 24> = [
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+    ]
+    impulse[0] = 1.0
+    let mut dc: array<f64, 24> = [
+        1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0,
+        1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0
+    ]
+    let mut noise: array<f64, 24> = [
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+    ]
+    let mut sweep: array<f64, 24> = [
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+    ]
+    let mut state: i32 = 12345
+    let mut i: i32 = 0
+    while i < n {
+        state = (state * 75 + 74) % 65537
+        let k: i32 = state % 17 - 8
+        noise[i] = (k as f64) / 8.0
+        sweep[i] = (i as f64) * 0.5
+        i = i + 1
+    }
+
+    let r0: i32 = check_input(&taps[0], &impulse[0], n)
+    if r0 != 0 {
+        return 10 + r0
+    }
+    let r1: i32 = check_input(&taps[0], &dc[0], n)
+    if r1 != 0 {
+        return 20 + r1
+    }
+    let r2: i32 = check_input(&taps[0], &noise[0], n)
+    if r2 != 0 {
+        return 30 + r2
+    }
+    let r3: i32 = check_input(&taps[0], &sweep[0], n)
+    if r3 != 0 {
+        return 40 + r3
+    }
+
+    # Sanity: the impulse response is the tap set, so the reference is not trivial.
+    let mut ir: array<f64, 24> = [
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+    ]
+    fir_reference(&taps[0], 4, &impulse[0], &ir[0], n)
+    if flowc_jester_max_abs_err(&ir[0], &taps[0], 4) != 0.0 {
+        return 50
+    }
+    if ir[4] != 0.0 {
+        return 51
+    }
+    return 0
+}

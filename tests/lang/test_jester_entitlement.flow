@@ -1,0 +1,213 @@
+# Jester signed entitlements: validity, tampering, expiry and grace,
+# revocation, key rotation and unforgeability without the secret.
+# Exit 0 on success; nonzero names the failing check.
+
+import "compiler/src/jester.flow"
+import "compiler/src/jester_entitlement.flow"
+
+# Build-side only: fill a secret key with distinct values. The secret never
+# appears in FlowcEntitlement or FlowcKeyring.
+function fill_secret(sk: ptr<u64>, base: u64) {
+    let mut i: i32 = 0
+    while i < 32 {
+        sk[i] = base + (i as u64) * 7919 + 13
+        i = i + 1
+    }
+}
+
+function main() -> i32 {
+    let mut sk0: array<u64, 32> = [
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+    ]
+    let mut sk1: array<u64, 32> = [
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+    ]
+    let mut wrong: array<u64, 32> = [
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+    ]
+    fill_secret(&sk0[0], 1000)
+    fill_secret(&sk1[0], 500000)
+    fill_secret(&wrong[0], 90000000)
+
+    # Two public key blocks laid out contiguously: key 0 at [0,32), key 1 at [32,64).
+    let mut pool: array<u64, 64> = [
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+    ]
+    flowc_ent_public_from_secret(&sk0[0], &pool[0])
+    flowc_ent_public_from_secret(&sk1[0], &pool[32])
+    let mut key_ids: array<i32, 2> = [10, 1]
+    # The ring holds only public images. Verification uses only the public
+    # key, so no signing secret is shipped with the client.
+    let ring: FlowcKeyring = FlowcKeyring {
+        key_ids: &key_ids[0], key_count: 2, pk_pool: &pool[0]
+    }
+    let mut revoked: array<u64, 2> = [777, 888]
+
+    # Sign an entitlement under key id 1 (secret sk1).
+    let digest: u64 = flowc_ent_digest(700, 42, 5000, 1)
+    let mut sig: array<u64, 16> = [
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+    ]
+    flowc_ent_sign(digest, &sk1[0], &sig[0])
+    let ent: FlowcEntitlement = FlowcEntitlement {
+        product: 700, customer: 42, not_after: 5000, key_id: 1, ent_id: 1, sig: sig
+    }
+
+    # -- 1. A good entitlement is valid and runs ----------------------------
+    if flowc_ent_verify(ent, ring, &revoked[0], 2, 4000) != FLOWC_ENT_VALID {
+        return 1
+    }
+    if flowc_ent_outcome(FLOWC_ENT_VALID, ent, 4000, 100) != FLOWC_JESTER_RUN {
+        return 2
+    }
+
+    # -- 2. Tampering any signed field breaks verification ------------------
+    let t_customer: FlowcEntitlement = FlowcEntitlement {
+        product: 700, customer: 43, not_after: 5000, key_id: 1, ent_id: 1, sig: sig
+    }
+    if flowc_ent_verify(t_customer, ring, &revoked[0], 2, 4000) != FLOWC_ENT_BAD_SIG {
+        return 3
+    }
+    let t_product: FlowcEntitlement = FlowcEntitlement {
+        product: 701, customer: 42, not_after: 5000, key_id: 1, ent_id: 1, sig: sig
+    }
+    if flowc_ent_verify(t_product, ring, &revoked[0], 2, 4000) != FLOWC_ENT_BAD_SIG {
+        return 4
+    }
+    let t_expiry: FlowcEntitlement = FlowcEntitlement {
+        product: 700, customer: 42, not_after: 9999, key_id: 1, ent_id: 1, sig: sig
+    }
+    if flowc_ent_verify(t_expiry, ring, &revoked[0], 2, 4000) != FLOWC_ENT_BAD_SIG {
+        return 5
+    }
+    let mut flipped: array<u64, 16> = sig
+    flipped[5] = flipped[5] + 1
+    let t_sig: FlowcEntitlement = FlowcEntitlement {
+        product: 700, customer: 42, not_after: 5000, key_id: 1, ent_id: 1, sig: flipped
+    }
+    if flowc_ent_verify(t_sig, ring, &revoked[0], 2, 4000) != FLOWC_ENT_BAD_SIG {
+        return 6
+    }
+    # A bad signature takes the safe bypass.
+    if flowc_ent_outcome(FLOWC_ENT_BAD_SIG, t_sig, 4000, 100) != FLOWC_JESTER_SAFE_BYPASS {
+        return 7
+    }
+
+    # -- 3. Expiry and offline grace ----------------------------------------
+    # now == not_after is still valid. One past it is expired.
+    if flowc_ent_verify(ent, ring, &revoked[0], 2, 5000) != FLOWC_ENT_VALID {
+        return 8
+    }
+    if flowc_ent_verify(ent, ring, &revoked[0], 2, 5001) != FLOWC_ENT_EXPIRED {
+        return 9
+    }
+    # Grace of 100: runs up to not_after + 100 inclusive, bypasses after.
+    if flowc_ent_outcome(FLOWC_ENT_EXPIRED, ent, 5001, 100) != FLOWC_JESTER_RUN {
+        return 10
+    }
+    if flowc_ent_outcome(FLOWC_ENT_EXPIRED, ent, 5100, 100) != FLOWC_JESTER_RUN {
+        return 11
+    }
+    if flowc_ent_outcome(FLOWC_ENT_EXPIRED, ent, 5101, 100) != FLOWC_JESTER_SAFE_BYPASS {
+        return 12
+    }
+    # No grace: expired bypasses at once.
+    if flowc_ent_outcome(FLOWC_ENT_EXPIRED, ent, 5001, 0) != FLOWC_JESTER_SAFE_BYPASS {
+        return 13
+    }
+
+    # -- 4. Revocation -------------------------------------------------------
+    let revent: FlowcEntitlement = FlowcEntitlement {
+        product: 700, customer: 42, not_after: 5000, key_id: 1, ent_id: 888, sig: sig
+    }
+    if flowc_ent_revoked(&revoked[0], 2, 888) != 1 {
+        return 14
+    }
+    if flowc_ent_revoked(&revoked[0], 2, 1) != 0 {
+        return 15
+    }
+    if flowc_ent_verify(revent, ring, &revoked[0], 2, 4000) != FLOWC_ENT_REVOKED {
+        return 16
+    }
+    if flowc_ent_outcome(FLOWC_ENT_REVOKED, revent, 4000, 100) != FLOWC_JESTER_SAFE_BYPASS {
+        return 17
+    }
+    # The unrevoked entitlement is still valid against the same list.
+    if flowc_ent_verify(ent, ring, &revoked[0], 2, 4000) != FLOWC_ENT_VALID {
+        return 18
+    }
+
+    # -- 5. Key rotation -----------------------------------------------------
+    # Key 0 (id 10) also verifies.
+    let d10: u64 = flowc_ent_digest(700, 42, 5000, 10)
+    let mut sig10: array<u64, 16> = [
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+    ]
+    flowc_ent_sign(d10, &sk0[0], &sig10[0])
+    let ent10: FlowcEntitlement = FlowcEntitlement {
+        product: 700, customer: 42, not_after: 5000, key_id: 10, ent_id: 2, sig: sig10
+    }
+    if flowc_ent_verify(ent10, ring, &revoked[0], 2, 4000) != FLOWC_ENT_VALID {
+        return 19
+    }
+    # A key id that is not in the ring.
+    let unknown: FlowcEntitlement = FlowcEntitlement {
+        product: 700, customer: 42, not_after: 5000, key_id: 9, ent_id: 3, sig: sig
+    }
+    if flowc_ent_verify(unknown, ring, &revoked[0], 2, 4000) != FLOWC_ENT_UNKNOWN_KEY {
+        return 20
+    }
+    if flowc_ent_outcome(FLOWC_ENT_UNKNOWN_KEY, unknown, 4000, 100) != FLOWC_JESTER_SAFE_BYPASS {
+        return 21
+    }
+    if flowc_ent_keyring_lookup(ring, 9) != null {
+        return 22
+    }
+    # Signed with key 0's secret but claiming key id 1.
+    let d_claim: u64 = flowc_ent_digest(700, 42, 5000, 1)
+    let mut sig_wrongkey: array<u64, 16> = [
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+    ]
+    flowc_ent_sign(d_claim, &sk0[0], &sig_wrongkey[0])
+    let mismatch: FlowcEntitlement = FlowcEntitlement {
+        product: 700, customer: 42, not_after: 5000, key_id: 1, ent_id: 4, sig: sig_wrongkey
+    }
+    if flowc_ent_verify(mismatch, ring, &revoked[0], 2, 4000) != FLOWC_ENT_BAD_SIG {
+        return 23
+    }
+
+    # -- 6. Unforgeable without the secret ----------------------------------
+    # The real public key accepts the real signature.
+    if flowc_ent_verify_sig(digest, &sig[0], &pool[32]) != 1 {
+        return 24
+    }
+    # A forger signing with a different secret is rejected by the real
+    # public key. Verification uses only the public key, so no signing
+    # secret is shipped.
+    let mut forged: array<u64, 16> = [
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+    ]
+    flowc_ent_sign(digest, &wrong[0], &forged[0])
+    if flowc_ent_verify_sig(digest, &forged[0], &pool[32]) != 0 {
+        return 25
+    }
+    # The public images differ from the secret values they derive from.
+    let mut same: i32 = 0
+    let mut i: i32 = 0
+    while i < 32 {
+        if pool[32 + i] == sk1[i] {
+            same = same + 1
+        }
+        i = i + 1
+    }
+    if same != 0 {
+        return 26
+    }
+    return 0
+}

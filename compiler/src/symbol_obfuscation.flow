@@ -1,0 +1,165 @@
+# @module flowc.symbol_obfuscation
+# @means  Deterministic, seeded, ABI-preserving symbol renaming and release
+#         stripping. The foundation milestone of issue #1980.
+#
+# This is the compile-time name model. Renaming an internal symbol changes the
+# string in the emitted artifact and nothing else, so it carries no runtime
+# cost: there is no branch, no table lookup, no indirection at run time. The
+# model holds three guarantees that the fixtures check:
+#
+#   ABI preservation   an exported symbol keeps its original name under every
+#                      seed, so linkers and hosts still resolve it.
+#   Diversification    an internal symbol gets a different name under a
+#                      different seed, so two builds do not share internal
+#                      names, while their exported surface stays identical.
+#   Release stripping  internal names are removed from the distributed
+#                      artifact; only the exported surface remains.
+#
+# Reproducibility depends only on the seed and a stable symbol identity. It
+# does not depend on the workspace path, the build host, or wall-clock time, so
+# a fixed seed reproduces the same artifact identity anywhere. The seed is a
+# build input. It is never embedded in the distributed artifact, and neither is
+# any other secret. See docs/design/jester.md.
+
+import .denotation { flowc_den_mix }
+
+export const FLOWC_SYMOBF_INTERNAL: i32 = 0   # renamable and strippable
+export const FLOWC_SYMOBF_EXPORTED: i32 = 1   # ABI-visible, name preserved
+
+# A symbol in the program's name table.
+#   identity   a stable, path-independent id for the symbol (e.g. a hash of
+#              its fully qualified source name). Drives deterministic renaming.
+#   linkage    FLOWC_SYMOBF_INTERNAL or FLOWC_SYMOBF_EXPORTED.
+#   name       the current name id. For an exported symbol this always equals
+#              identity. For an internal symbol it is the seeded mangled id, or
+#              FLOWC_SYMOBF_STRIPPED once stripped.
+export struct FlowcSymbol {
+    identity: u64,
+    linkage: i32,
+    name: u64
+}
+
+export const FLOWC_SYMOBF_STRIPPED: u64 = 0
+
+# splitmix64: a small, fast, deterministic mixer. u64 arithmetic wraps, which
+# is the intended modular behaviour.
+export function flowc_symobf_mix64(x: u64) -> u64 {
+    let mut z: u64 = x + 11400714819323198485
+    z = (z ^ (z >> 30)) * 13787848793156543929
+    z = (z ^ (z >> 27)) * 10723151780598845931
+    return z ^ (z >> 31)
+}
+
+# The mangled name id for an internal symbol under a seed. Deterministic in
+# (seed, identity) and nothing else.
+export function flowc_symobf_mangle(seed: u64, identity: u64) -> u64 {
+    let n: u64 = flowc_symobf_mix64(seed ^ flowc_symobf_mix64(identity))
+    # Never collide with the stripped sentinel.
+    if n == FLOWC_SYMOBF_STRIPPED {
+        return 1
+    }
+    return n
+}
+
+# Assign names across a table for one seed. Exported symbols keep their
+# identity as their name; internal symbols are renamed deterministically.
+export function flowc_symobf_assign(
+    syms: ptr<FlowcSymbol>,
+    count: i32,
+    seed: u64
+) {
+    let mut i: i32 = 0
+    while i < count {
+        if syms[i].linkage == FLOWC_SYMOBF_EXPORTED {
+            syms[i].name = syms[i].identity
+        } else {
+            syms[i].name = flowc_symobf_mangle(seed, syms[i].identity)
+        }
+        i = i + 1
+    }
+}
+
+# Strip internal names from a release artifact. Exported names stay; every
+# internal name becomes the stripped sentinel. Returns the count stripped.
+export function flowc_symobf_strip(syms: ptr<FlowcSymbol>, count: i32) -> i32 {
+    let mut stripped: i32 = 0
+    let mut i: i32 = 0
+    while i < count {
+        if syms[i].linkage == FLOWC_SYMOBF_INTERNAL {
+            syms[i].name = FLOWC_SYMOBF_STRIPPED
+            stripped = stripped + 1
+        }
+        i = i + 1
+    }
+    return stripped
+}
+
+# The exported ABI surface fingerprint: a hash over exported identities only,
+# in table order. ABI preservation means this is equal across seeds and across
+# strip, because exported names never change.
+export function flowc_symobf_abi_fingerprint(syms: ptr<FlowcSymbol>, count: i32) -> u64 {
+    let mut h: u64 = 14695981039346656037
+    let mut i: i32 = 0
+    while i < count {
+        if syms[i].linkage == FLOWC_SYMOBF_EXPORTED {
+            h = flowc_den_mix(h, syms[i].identity)
+        }
+        i = i + 1
+    }
+    return h
+}
+
+# The full artifact name fingerprint: a hash over every current name, in table
+# order. Two seeds give different values (diversification); one seed reproduces
+# the same value (reproducibility). It is path-independent because it reads
+# only identities and seeded names.
+export function flowc_symobf_artifact_fingerprint(syms: ptr<FlowcSymbol>, count: i32) -> u64 {
+    let mut h: u64 = 14695981039346656037
+    let mut i: i32 = 0
+    while i < count {
+        h = flowc_den_mix(h, syms[i].name)
+        i = i + 1
+    }
+    return h
+}
+
+# A released artifact leaks a secret if any distributed name still equals a
+# secret's identity. After strip, internal names are the sentinel, so a secret
+# marked internal cannot appear. Returns 1 if secret_identity is still present
+# as a live name, 0 otherwise.
+export function flowc_symobf_leaks_identity(
+    syms: ptr<FlowcSymbol>,
+    count: i32,
+    secret_identity: u64
+) -> i32 {
+    let mut i: i32 = 0
+    while i < count {
+        if syms[i].name == secret_identity and secret_identity != FLOWC_SYMOBF_STRIPPED {
+            return 1
+        }
+        i = i + 1
+    }
+    return 0
+}
+
+# Count internal names shared between two independently seeded builds of the
+# same table. Zero means the two builds share no internal name: full
+# diversification. Exported names are excluded because they are stable by
+# contract.
+export function flowc_symobf_shared_internal(
+    a: ptr<FlowcSymbol>,
+    b: ptr<FlowcSymbol>,
+    count: i32
+) -> i32 {
+    let mut shared: i32 = 0
+    let mut i: i32 = 0
+    while i < count {
+        if a[i].linkage == FLOWC_SYMOBF_INTERNAL and b[i].linkage == FLOWC_SYMOBF_INTERNAL {
+            if a[i].name == b[i].name {
+                shared = shared + 1
+            }
+        }
+        i = i + 1
+    }
+    return shared
+}

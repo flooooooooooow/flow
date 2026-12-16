@@ -1,0 +1,119 @@
+# J05 positive control, J07 rejection and J10 safe outcome for Jester.
+# Exit 0 on success; a nonzero code names the failing check.
+
+import "compiler/src/semantic_facts.flow"
+import "compiler/src/recognition_ssa.flow"
+import "compiler/src/jester.flow"
+
+function main() -> i32 {
+    # J05: an identifiable gain must be recovered. The observer guesses the
+    # true label every time with full confidence, so it must not be scored as
+    # erased.
+    let mut obs: FlowcJesterObserver = flowc_jester_observer_new(4)
+    let mut i: i32 = 0
+    while i < 32 {
+        let truth: i32 = i % 4
+        flowc_jester_observe(&obs, truth, truth, 1.0, 0.0)
+        i = i + 1
+    }
+    if flowc_jester_excess_recovery(obs) <= 0.4 {
+        return 1
+    }
+    if flowc_jester_leakage_verdict(obs, 0.05) != FLOWC_JESTER_FAILED {
+        return 2
+    }
+
+    # J07: admissible and rejected transitions.
+    let mut fp_a: array<f64, 1> = [0.0]
+    let mut st_a: array<f64, 1> = [-1.0]
+    let mut inv_a: array<f64, 1> = [2.0]
+    let mut fp_b: array<f64, 1> = [0.01]
+    let mut st_b: array<f64, 1> = [-0.99]
+    let mut inv_b: array<f64, 1> = [2.0]
+    let mut sig_a: FlowcAttractorSignature = flowc_rssa_empty_signature()
+    sig_a.fixed_points = &fp_a[0]
+    sig_a.point_count = 1
+    sig_a.point_dim = 1
+    sig_a.stability = &st_a[0]
+    sig_a.stability_count = 1
+    sig_a.invariants = &inv_a[0]
+    sig_a.invariant_count = 1
+    let mut sig_b: FlowcAttractorSignature = sig_a
+    sig_b.fixed_points = &fp_b[0]
+    sig_b.stability = &st_b[0]
+    sig_b.invariants = &inv_b[0]
+    let before_n: array<FlowcAttractorSignature, 1> = [sig_a]
+    let after_n: array<FlowcAttractorSignature, 1> = [sig_b]
+
+    let loose: array<FlowcRecognitionContract, 1> = [
+        flowc_rssa_contract(FLOWC_RECOGNITION_NUMERICAL, 0.02)
+    ]
+    if flowc_jester_transition_ok(1, &loose[0], 1, &before_n[0], &after_n[0]) != 1 {
+        return 3
+    }
+    # (a) discrete refinement fails.
+    if flowc_jester_transition_ok(0, &loose[0], 1, &before_n[0], &after_n[0]) != 0 {
+        return 4
+    }
+    # (b) numerical drift exceeds the budget.
+    let tight: array<FlowcRecognitionContract, 1> = [
+        flowc_rssa_contract(FLOWC_RECOGNITION_NUMERICAL, 0.001)
+    ]
+    if flowc_jester_transition_ok(1, &tight[0], 1, &before_n[0], &after_n[0]) != 0 {
+        return 5
+    }
+    # (c) a basin-label change under a safety contract.
+    let mut basins_a: array<i32, 2> = [0, 1]
+    let mut basins_b: array<i32, 2> = [0, 0]
+    let mut bs_a: FlowcAttractorSignature = flowc_rssa_empty_signature()
+    bs_a.basin_labels = &basins_a[0]
+    bs_a.basin_count = 2
+    let mut bs_b: FlowcAttractorSignature = bs_a
+    bs_b.basin_labels = &basins_b[0]
+    let safety: array<FlowcRecognitionContract, 1> = [
+        flowc_rssa_contract(FLOWC_RECOGNITION_SAFETY, 100.0)
+    ]
+    let before_s: array<FlowcAttractorSignature, 1> = [bs_a]
+    let after_s: array<FlowcAttractorSignature, 1> = [bs_b]
+    if flowc_jester_transition_ok(1, &safety[0], 1, &before_s[0], &after_s[0]) != 0 {
+        return 6
+    }
+    # The same basin signature with no change is admitted.
+    let same_s: array<FlowcAttractorSignature, 1> = [bs_a]
+    if flowc_jester_transition_ok(1, &safety[0], 1, &before_s[0], &same_s[0]) != 1 {
+        return 7
+    }
+
+    # J10: a missing or invalid signature or entitlement gives a safe bypass.
+    if flowc_jester_integrity_outcome(1, 1) != FLOWC_JESTER_RUN {
+        return 8
+    }
+    if flowc_jester_integrity_outcome(0, 1) != FLOWC_JESTER_SAFE_BYPASS {
+        return 9
+    }
+    if flowc_jester_integrity_outcome(1, 0) != FLOWC_JESTER_SAFE_BYPASS {
+        return 10
+    }
+    if flowc_jester_integrity_outcome(0, 0) != FLOWC_JESTER_SAFE_BYPASS {
+        return 11
+    }
+    let xs: array<f64, 4> = [0.0, 0.7, -1.25, 100.0]
+    let gain: f64 = 4.0
+    let mut j: i32 = 0
+    while j < 4 {
+        let x: f64 = xs[j]
+        let bypass: f64 = flowc_jester_apply(FLOWC_JESTER_SAFE_BYPASS, x, gain)
+        if bypass != x {
+            return 12
+        }
+        if bypass != bypass {
+            return 13
+        }
+        let run: f64 = flowc_jester_apply(FLOWC_JESTER_RUN, x, gain)
+        if run != x * gain {
+            return 14
+        }
+        j = j + 1
+    }
+    return 0
+}

@@ -1,0 +1,106 @@
+# Jester erasure fixture (J03 and J04).
+# Two equivalent source representations of one LTI filter give an identical
+# public artifact, so provenance is erased and an observer stays at the prior.
+# Exit 0 on success; a nonzero code names the failing check.
+
+import "compiler/src/semantic_facts.flow"
+import "compiler/src/recognition_ssa.flow"
+import "compiler/src/jester.flow"
+
+# One 1-tap convolution stage: y[i] = x[i] + a * x[i-1].
+function stage1(x: ptr<f64>, y: ptr<f64>, n: i32, a: f64) {
+    let mut i: i32 = 0
+    while i < n {
+        let mut prev: f64 = 0.0
+        if i > 0 {
+            prev = x[i - 1]
+        }
+        y[i] = x[i] + a * prev
+        i = i + 1
+    }
+}
+
+# Direct 3-tap FIR: y[i] = h0 x[i] + h1 x[i-1] + h2 x[i-2].
+function fir3(x: ptr<f64>, y: ptr<f64>, n: i32, h0: f64, h1: f64, h2: f64) {
+    let mut i: i32 = 0
+    while i < n {
+        let mut p1: f64 = 0.0
+        let mut p2: f64 = 0.0
+        if i > 0 {
+            p1 = x[i - 1]
+        }
+        if i > 1 {
+            p2 = x[i - 2]
+        }
+        y[i] = h0 * x[i] + h1 * p1 + h2 * p2
+        i = i + 1
+    }
+}
+
+function main() -> i32 {
+    let input: array<f64, 5> = [1.0, -2.0, 3.0, 0.0, 4.0]
+    let mut mid: array<f64, 5> = [0.0, 0.0, 0.0, 0.0, 0.0]
+    let mut out_a: array<f64, 5> = [0.0, 0.0, 0.0, 0.0, 0.0]
+    let mut out_b: array<f64, 5> = [0.0, 0.0, 0.0, 0.0, 0.0]
+
+    # Representation A (provenance 0): cascade (1 + 0.5 z^-1)(1 + 0.25 z^-1).
+    stage1(&input[0], &mid[0], 5, 0.5)
+    stage1(&mid[0], &out_a[0], 5, 0.25)
+
+    # Representation B (provenance 1): expanded taps [1.0, 0.75, 0.125].
+    fir3(&input[0], &out_b[0], 5, 1.0, 0.75, 0.125)
+
+    # J03: identical observable output and public fingerprint.
+    if flowc_jester_max_abs_err(&out_a[0], &out_b[0], 5) != 0.0 {
+        return 1
+    }
+    let fp_a: u64 = flowc_jester_fingerprint_f64(&out_a[0], 5, 1.0e6)
+    let fp_b: u64 = flowc_jester_fingerprint_f64(&out_b[0], 5, 1.0e6)
+    if fp_a != fp_b {
+        return 2
+    }
+    # The output is not trivial: the first sample is x[0] and the last is
+    # 4 + 0.75 * 0 + 0.125 * 3 = 4.375.
+    if out_a[0] != 1.0 {
+        return 3
+    }
+    if out_a[4] != 4.375 {
+        return 4
+    }
+
+    let variants: array<FlowcJesterVariant, 2> = [
+        FlowcJesterVariant {
+            provenance: 0, public_fingerprint: fp_a, private_fingerprint: 111,
+            observable: flowc_rssa_empty_signature()
+        },
+        FlowcJesterVariant {
+            provenance: 1, public_fingerprint: fp_b, private_fingerprint: 222,
+            observable: flowc_rssa_empty_signature()
+        }
+    ]
+    if flowc_jester_erasure_check(&variants[0], 2) != FLOWC_JESTER_ERASE_OK {
+        return 5
+    }
+    if flowc_jester_public_leaks_provenance(&variants[0], 2) != 0 {
+        return 6
+    }
+
+    # J04: with identical artifacts the observer's guess is independent of
+    # the truth. It always guesses class 0 over a balanced sequence.
+    let mut obs: FlowcJesterObserver = flowc_jester_observer_new(2)
+    let mut t: i32 = 0
+    while t < 64 {
+        flowc_jester_observe(&obs, 0, t % 2, 0.5, 0.0)
+        t = t + 1
+    }
+    if obs.trials != 64 {
+        return 7
+    }
+    if flowc_jester_excess_recovery(obs) > 0.05 {
+        return 8
+    }
+    if flowc_jester_leakage_verdict(obs, 0.05) != FLOWC_JESTER_EMPIRICAL {
+        return 9
+    }
+    return 0
+}
