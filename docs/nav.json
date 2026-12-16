@@ -1310,6 +1310,10 @@
           "path": "design/gpu-cute-layout.md"
         },
         {
+          "label": "Jester source protection",
+          "path": "design/jester.md"
+        },
+        {
           "label": "Representation Aware",
           "path": "design/representation-aware.md"
         }
@@ -1411,6 +1415,10 @@
         {
           "label": "Verified Synthesis Baseline",
           "path": "research/verified-synthesis-baseline.md"
+        },
+        {
+          "label": "Jester Recognition Dynamics",
+          "path": "research/jester.md"
         }
       ]
     },
