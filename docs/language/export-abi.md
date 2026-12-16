@@ -89,8 +89,15 @@ function pointer as `void*`.
 
 A span, closure, vector, generic type, unknown type or overloaded export
 stops the emit with `flowc rust-ffi: line N: ...` and a nonzero exit status.
-Slice 1 handles a single-file library; a program with imports or bundle mode
-stops with `flowc rust-ffi: imports and bundle mode are not supported yet`.
+
+With imports or bundle mode, the emitter reads the entry module and its
+imports in C bundle order (dependencies first). `--export` names are matched
+across all modules, and struct and enum types come from every module.
+`@flow_api` declarations come from the entry module, because an imported
+module's function name can change in the C bundle. An error in a module
+names that module path and its own line:
+`flowc rust-ffi: path: line N: ...`.
+
 Build the Flow side with `--library` and the same `--export` list so the
 Rust names resolve; see `FlowFfiBuffer` in
 [the zero-copy FFI buffer ABI](ffi-buffer.md) for pointer and length pairs.
@@ -124,8 +131,12 @@ and `<stdint.h>`, and wraps declarations in `extern "C"` for C++. It writes:
 
 A span, closure, vector, generic type, unknown type or overloaded export
 stops the emit with `flowc c-header: line N: ...` and a nonzero exit status.
-Bundle mode stops the emit the same way. Slice 1 covers a single-file
-library.
+
+With imports or bundle mode, the header emitter reads the entry module and
+its imports in C bundle order. `--export` names are matched across all
+modules, types come from every module, and `@flow_api` declarations come
+from the entry module. An error in a module names that module path and its
+own line: `flowc c-header: path: line N: ...`.
 
 ## Emscripten usage
 

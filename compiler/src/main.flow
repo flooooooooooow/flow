@@ -43,7 +43,7 @@ import .rt_summary {
 }
 import .sem_check { flowc_semcheck_single }
 import .deploy { flowc_deploy_check }
-import .rust_ffi { flowc_rust_ffi_emit, flowc_c_header_emit }
+import .rust_ffi { flowc_rust_ffi_emit, flowc_c_header_emit, flowc_ffi_bundle_emit }
 import .resolve {
     flowc_resolve_sibling_path, flowc_bundle_emit, flowc_bundle_typecheck, flowc_bundle_typecheck_fatal,
     flowc_resolve_dirname, flowc_expand_all_in_place, flowc_expand_stages_in_place,
@@ -381,16 +381,6 @@ function flowc_emit_body() -> i32 {
         }
     } else {
     if flowc_env_set("FLOWC_BUNDLE") == 1 {
-        if want_rust_ffi == 1 {
-            puts("flowc rust-ffi: imports and bundle mode are not supported yet")
-            free(out)
-            return 1
-        }
-        if want_c_header == 1 {
-            puts("flowc c-header: imports and bundle mode are not supported yet")
-            free(out)
-            return 1
-        }
         let mut search_dir: string = "compiler/src"
         let dir_buf: ptr<u8> = malloc(256)
         if dir_buf == null {
@@ -430,12 +420,30 @@ function flowc_emit_body() -> i32 {
             free(out)
             return 0
         }
-        nout = flowc_bundle_emit(in_path, search_dir, out, out_cap)
-        free(dir_buf)
-        if nout <= 0 {
-            puts("flowc emit: bundle emit failed")
-            free(out)
-            return 1
+        if want_rust_ffi == 1 {
+            nout = flowc_ffi_bundle_emit(in_path, search_dir, out, out_cap, 0)
+            free(dir_buf)
+            if nout <= 0 {
+                puts("flowc emit: rust ffi failed")
+                free(out)
+                return 1
+            }
+        } elif want_c_header == 1 {
+            nout = flowc_ffi_bundle_emit(in_path, search_dir, out, out_cap, 1)
+            free(dir_buf)
+            if nout <= 0 {
+                puts("flowc emit: c header failed")
+                free(out)
+                return 1
+            }
+        } else {
+            nout = flowc_bundle_emit(in_path, search_dir, out, out_cap)
+            free(dir_buf)
+            if nout <= 0 {
+                puts("flowc emit: bundle emit failed")
+                free(out)
+                return 1
+            }
         }
     } else {
         let src_cap: i32 = flowc_src_cap(in_path, 1048576)

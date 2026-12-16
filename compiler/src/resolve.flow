@@ -2283,7 +2283,7 @@ function flowc_resolve_append_path(store: ptr<u8>, n: i32, path: string) -> i32 
 
 # BFS-gather entry + relative/string imports into path_store (entry first).
 # Returns module count, or -1 on failure.
-function flowc_resolve_gather(
+export function flowc_resolve_gather(
     entry_path: string,
     search_dir: string,
     project_root: string,
@@ -2736,7 +2736,7 @@ function flowc_parse_cached(
 
 # Convert BFS discovery order into deps-first order (Kahn / repeated ready scan).
 # Writes into out_store; returns count or -1 on cycle/failure.
-function flowc_resolve_topo(
+export function flowc_resolve_topo(
     all_store: ptr<u8>,
     all_n: i32,
     search_dir: string,
@@ -3327,7 +3327,7 @@ function flowc_resolve_strict() -> bool {
 }
 
 # Size the source buffers for the program at entry_path.
-function flowc_resolve_size_for(entry_path: string) {
+export function flowc_resolve_size_for(entry_path: string) {
     flowc_resolve_src_cap = flowc_src_cap(entry_path, FLOWC_RESOLVE_SRC_FLOOR)
 }
 
