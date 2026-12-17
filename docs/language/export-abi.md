@@ -127,8 +127,16 @@ and for the generated Rust ownership helpers.
 FLOWC_EMIT=c-header FLOWC_EXPORT="add" FLOWC_IN=prog.flow FLOWC_OUT=prog.h flowc
 ```
 
-The header has the include guard `FLOW_EXPORT_H`, includes `<stdbool.h>`
-and `<stdint.h>`, and wraps declarations in `extern "C"` for C++. It writes:
+The header has the include guard `FLOW_EXPORT_H`, includes `<stdbool.h>`,
+`<stddef.h>` and `<stdint.h>`, and wraps declarations in `extern "C"` for
+C++. It writes:
+
+- The zero-copy FFI buffer ABI from [ffi-buffer.md](ffi-buffer.md):
+  `FlowFfiLayout`, `FlowFfiBuffer`, the `FLOW_FFI_*` constants, and the
+  inline helpers `flow_ffi_buffer_clear`, `flow_ffi_layout_compatible`,
+  `flow_ffi_buffer_try_borrow` and `flow_ffi_buffer_try_own`. It uses the
+  same `FLOW_FFI_BUFFER_H` guard as `runtime/flow_ffi_buffer.h`, so a C
+  consumer can include both headers in any order.
 
 - `typedef enum { Name_V0, ... } Name_Tag;` and
   `typedef struct { Name_Tag tag; } Name;` for each needed enum.

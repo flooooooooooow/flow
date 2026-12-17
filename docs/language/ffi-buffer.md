@@ -110,6 +110,11 @@ include the Rust mirror of this header:
   returning `Result<FlowFfiBuffer, i32>`. The error is the fail-closed C
   status code. Neither helper copies payload bytes.
 
+The generated C header ([export ABI](export-abi.md), `--c-header`) also
+includes this buffer ABI behind the same `FLOW_FFI_BUFFER_H` guard as
+`runtime/flow_ffi_buffer.h`. A C consumer can include the generated header
+alone, or include both headers in any order.
+
 Borrowed views keep the caller's pointer and must not outlive the call that
 receives them. Owned views store `dealloc` and `dealloc_ctx` so the receiver
 frees `data`; the sender must not free it again. The Rust and C layouts are
