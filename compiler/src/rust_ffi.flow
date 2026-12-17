@@ -64,7 +64,11 @@ struct RfBuf {
     # Module paths, RF_PATH_CAP bytes each, in mod_starts order.
     mod_paths: ptr<u8>,
     # 1 = bundle of several modules, 0 = one source.
-    bundle: i32
+    bundle: i32,
+    # C header: spans[elem] = 1 for each span element type used.
+    spans: ptr<u8>,
+    # 1 when any span type is used (Rust bindings emit FlowSpan<T>).
+    has_span: i32
 }
 
 function rf_putc(w: ptr<RfBuf>, c: i32) {
@@ -326,6 +330,62 @@ function rf_is_sized_array(arena: AstArena, src: ptr<u8>, ty: i32) -> i32 {
     return 0
 }
 
+# 1 when `ty` is span<T>, span<mut T>, span<T, N> or the &[T] / &mut [T]
+# spelling, as flowc_cgen_type_is_span decides.
+function rf_is_span(arena: AstArena, src: ptr<u8>, ty: i32) -> i32 {
+    if ty == AST_NONE or ty < 0 or ty >= arena.len or arena.nodes[ty].kind != AST_TYPE {
+        return 0
+    }
+    if arena.nodes[ty].ival == 0 - 1 or arena.nodes[ty].ival == 0 - 2 or arena.nodes[ty].c == AST_TYPE_CAPABILITY {
+        return 0
+    }
+    if rf_span_is(src, arena.nodes[ty].name_start, arena.nodes[ty].name_end, "span") == 1 {
+        if arena.nodes[ty].a == AST_NONE {
+            return 0
+        }
+        return 1
+    }
+    if arena.nodes[ty].a != AST_NONE and arena.nodes[ty].name_start == 0 and arena.nodes[ty].name_end == 0 and arena.nodes[ty].c != AST_TYPE_FIXED_ARRAY {
+        return 1
+    }
+    return 0
+}
+
+# 1 when `ty` can be a span element in the C ABI: a scalar, bool, or a
+# non-generic struct or enum. The C typedef name is flowc_span_<ctype>.
+function rf_span_elem_ok(arena: AstArena, src: ptr<u8>, ty: i32) -> i32 {
+    if ty == AST_NONE or ty < 0 or ty >= arena.len or arena.nodes[ty].kind != AST_TYPE {
+        return 0
+    }
+    if arena.nodes[ty].ival == 0 - 1 or arena.nodes[ty].ival == 0 - 2 or arena.nodes[ty].c == AST_TYPE_CAPABILITY {
+        return 0
+    }
+    if arena.nodes[ty].c == AST_TYPE_FIXED_ARRAY or arena.nodes[ty].a != AST_NONE {
+        return 0
+    }
+    let ns: i32 = arena.nodes[ty].name_start
+    let ne: i32 = arena.nodes[ty].name_end
+    if rf_span_is(src, ns, ne, "i8") == 1 { return 1 }
+    if rf_span_is(src, ns, ne, "i16") == 1 { return 1 }
+    if rf_span_is(src, ns, ne, "i32") == 1 { return 1 }
+    if rf_span_is(src, ns, ne, "i64") == 1 { return 1 }
+    if rf_span_is(src, ns, ne, "u8") == 1 { return 1 }
+    if rf_span_is(src, ns, ne, "u16") == 1 { return 1 }
+    if rf_span_is(src, ns, ne, "u32") == 1 { return 1 }
+    if rf_span_is(src, ns, ne, "u64") == 1 { return 1 }
+    if rf_span_is(src, ns, ne, "f32") == 1 { return 1 }
+    if rf_span_is(src, ns, ne, "f64") == 1 { return 1 }
+    if rf_span_is(src, ns, ne, "bool") == 1 { return 1 }
+    if rf_span_is(src, ns, ne, "string") == 1 or rf_span_is(src, ns, ne, "str") == 1 or rf_span_is(src, ns, ne, "void") == 1 {
+        return 0
+    }
+    let id: i32 = rf_find_named(arena, src, ns, ne)
+    if id == AST_NONE {
+        return 0
+    }
+    return 1
+}
+
 # Identifier-safe type spelling for wrapper names, as cgen writes it:
 # i32_4, i32_3_4, ptr_u8_4.
 function rf_put_mangle(w: ptr<RfBuf>, arena: AstArena, src: ptr<u8>, ty: i32) {
@@ -457,6 +517,25 @@ function rf_type(w: ptr<RfBuf>, arena: AstArena, src: ptr<u8>, ty: i32, need: pt
     if arena.nodes[ty].c == AST_TYPE_CAPABILITY {
         if write == 1 {
             rf_puts(w, "*mut core::ffi::c_void")
+        }
+        return 1
+    }
+    if rf_is_span(arena, src, ty) == 1 {
+        let inner: i32 = arena.nodes[ty].a
+        if rf_span_elem_ok(arena, src, inner) == 0 {
+            return 0
+        }
+        if rf_type(w, arena, src, inner, need, 0, wraps, 0) == 0 {
+            return 0
+        }
+        w[0].has_span = 1
+        if w[0].spans != null {
+            w[0].spans[inner] = 1
+        }
+        if write == 1 {
+            rf_puts(w, "FlowSpan<")
+            let _it: i32 = rf_type(w, arena, src, inner, need, 1, wraps, 0)
+            rf_putc(w, 62)
         }
         return 1
     }
@@ -826,6 +905,12 @@ function rf_c_put_type(w: ptr<RfBuf>, arena: AstArena, src: ptr<u8>, ty: i32) ->
         if rf_c_put_indirect(w, arena, src, inner) == 0 { return 0 }
         return 1
     }
+    if rf_is_span(arena, src, ty) == 1 {
+        if rf_span_elem_ok(arena, src, inner) == 0 { return 0 }
+        rf_puts(w, "flowc_span_")
+        if rf_c_put_type(w, arena, src, inner) == 0 { return 0 }
+        return 1
+    }
     if inner != AST_NONE {
         if rf_span_is(src, ns, ne, "ptr") == 1 {
             if rf_c_put_indirect(w, arena, src, inner) == 0 { return 0 }
@@ -993,7 +1078,7 @@ function rf_c_emit_ret(w: ptr<RfBuf>, arena: AstArena, src: ptr<u8>, ret: i32) -
 function rf_c_dry_buf() -> RfBuf {
     let z: ptr<u8> = null
     let zp: ptr<i32> = null
-    return RfBuf { out: z, cap: 0, len: 0, err: 1, lang: 1, mod_starts: zp, nmods: 0, entry_start: 0, mod_paths: z, bundle: 0 }
+    return RfBuf { out: z, cap: 0, len: 0, err: 1, lang: 1, mod_starts: zp, nmods: 0, entry_start: 0, mod_paths: z, bundle: 0, spans: z, has_span: 0 }
 }
 
 function rf_c_fn_sig_ok(arena: AstArena, src: ptr<u8>, fn: i32) -> i32 {
@@ -1245,6 +1330,9 @@ function rf_c_type_ready(arena: AstArena, src: ptr<u8>, ty: i32, done: ptr<u8>) 
     let inner: i32 = arena.nodes[ty].a
     let ns: i32 = arena.nodes[ty].name_start
     let ne: i32 = arena.nodes[ty].name_end
+    if rf_is_span(arena, src, ty) == 1 {
+        return 1
+    }
     if inner != AST_NONE {
         if rf_span_is(src, ns, ne, "ptr") == 1 {
             return 1
@@ -1276,6 +1364,23 @@ function rf_c_struct_ready(arena: AstArena, src: ptr<u8>, id: i32, done: ptr<u8>
         f = arena.nodes[f].next
     }
     return 1
+}
+
+# Guarded span typedef, matching flowc_cgen_emit_span_typedefs:
+#   #ifndef FLOWC_SPAN_<ctype>
+#   #define FLOWC_SPAN_<ctype>
+#   typedef struct { <ctype>* data; int32_t len; } flowc_span_<ctype>;
+#   #endif
+function rf_c_emit_span_typedef(w: ptr<RfBuf>, arena: AstArena, src: ptr<u8>, elem: i32) {
+    rf_puts(w, "#ifndef FLOWC_SPAN_")
+    let _t: i32 = rf_c_put_type(w, arena, src, elem)
+    rf_puts(w, "\n#define FLOWC_SPAN_")
+    let _t2: i32 = rf_c_put_type(w, arena, src, elem)
+    rf_puts(w, "\ntypedef struct { ")
+    let _t3: i32 = rf_c_put_type(w, arena, src, elem)
+    rf_puts(w, "* data; int32_t len; } flowc_span_")
+    let _t4: i32 = rf_c_put_type(w, arena, src, elem)
+    rf_puts(w, ";\n#endif\n")
 }
 
 function rf_emit_c_header(w: ptr<RfBuf>, arena: AstArena, root: i32, src: ptr<u8>, need: ptr<u8>, elist: ptr<u8>) {
@@ -1333,6 +1438,20 @@ function rf_emit_c_header(w: ptr<RfBuf>, arena: AstArena, root: i32, src: ptr<u8
     }
     if rf_c_emit_arr_wrappers(w, arena, root, src, elist) > 0 {
         rf_putc(w, 10)
+    }
+    if w[0].spans != null {
+        let mut span_count: i32 = 0
+        let mut si: i32 = 0
+        while si < arena.len {
+            if w[0].spans[si] == 1 {
+                rf_c_emit_span_typedef(w, arena, src, si)
+                span_count = span_count + 1
+            }
+            si = si + 1
+        }
+        if span_count > 0 {
+            rf_putc(w, 10)
+        }
     }
 
     let mut opened: i32 = 0
@@ -1431,7 +1550,6 @@ function rf_emit_bindings(arena: AstArena, root: i32, src: ptr<u8>, out: ptr<u8>
     if flowc_ast_reject_unsupported_with_deploy(arena, src, mode_tag) != 0 {
         return 0 - 1
     }
-    let mut w: RfBuf = RfBuf { out: out, cap: out_cap, len: 0, err: 0, lang: lang, mod_starts: mod_starts, nmods: nmods, entry_start: entry_start, mod_paths: mod_paths, bundle: bundle }
     let need: ptr<u8> = malloc(arena.len as i64 + 1) as ptr<u8>
     if need == null {
         let _m: i32 = printf("%s: out of memory\n", mode_tag)
@@ -1443,10 +1561,19 @@ function rf_emit_bindings(arena: AstArena, root: i32, src: ptr<u8>, out: ptr<u8>
         let _m2: i32 = printf("%s: out of memory\n", mode_tag)
         return 0 - 1
     }
+    let spans: ptr<u8> = malloc(arena.len as i64 + 1) as ptr<u8>
+    if spans == null {
+        free(wraps)
+        free(need)
+        let _m3: i32 = printf("%s: out of memory\n", mode_tag)
+        return 0 - 1
+    }
+    let mut w: RfBuf = RfBuf { out: out, cap: out_cap, len: 0, err: 0, lang: lang, mod_starts: mod_starts, nmods: nmods, entry_start: entry_start, mod_paths: mod_paths, bundle: bundle, spans: spans, has_span: 0 }
     let mut zi: i32 = 0
     while zi <= arena.len {
         need[zi] = 0
         wraps[zi] = 0
+        spans[zi] = 0
         zi = zi + 1
     }
 
@@ -1548,6 +1675,7 @@ function rf_emit_bindings(arena: AstArena, root: i32, src: ptr<u8>, out: ptr<u8>
         }
     }
     if ok == 0 {
+        free(spans)
         free(wraps)
         free(need)
         return 0 - 1
@@ -1556,6 +1684,7 @@ function rf_emit_bindings(arena: AstArena, root: i32, src: ptr<u8>, out: ptr<u8>
     # Phase 3: write the chosen output.
     if lang == 1 {
         rf_emit_c_header(&w, arena, root, src, need, elist)
+        free(spans)
         free(wraps)
         free(need)
         if w.err != 0 {
@@ -1567,6 +1696,9 @@ function rf_emit_bindings(arena: AstArena, root: i32, src: ptr<u8>, out: ptr<u8>
     rf_puts(&w, "// ABI: flow_export_ prefix v1 (docs/language/export-abi.md).\n")
     rf_puts(&w, "// Link against the Flow library built with --library.\n\n")
     rf_emit_ffi_buffer(&w)
+    if w.has_span == 1 {
+        rf_puts(&w, "#[allow(non_camel_case_types, non_snake_case, dead_code)]\n#[repr(C)]\n#[derive(Copy, Clone)]\npub struct FlowSpan<T> {\n    pub data: *mut T,\n    pub len: i32,\n}\n\n")
+    }
 
     let mut ti: i32 = 0
     while ti < arena.len {
@@ -1651,6 +1783,7 @@ function rf_emit_bindings(arena: AstArena, root: i32, src: ptr<u8>, out: ptr<u8>
     if opened == 1 {
         rf_puts(&w, "}\n")
     }
+    free(spans)
     free(wraps)
     free(need)
     if w.err != 0 {

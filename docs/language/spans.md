@@ -252,14 +252,17 @@ error: cannot borrow `samples` mutably; it is declared with `let`
 A span is a two-word value, not a heap object:
 
 ```c
-typedef struct { const float *data; int64_t len; } flow_span_const_f32;
-typedef struct { float       *data; int64_t len; } flow_span_mut_f32;
+#ifndef FLOWC_SPAN_float
+#define FLOWC_SPAN_float
+typedef struct { float* data; int32_t len; } flowc_span_float;
+#endif
 ```
 
-One typedef is emitted per (element, mutability) pair actually used by the
-program. Static extents keep the same representation so one function body
-serves both; the extent is a compile-time fact used for checking, and a
-`span<T, N>` argument is checked against the source length at the call site.
+One typedef is emitted per element type actually used by the program;
+`span<T>` and `span<mut T>` share it. Static extents keep the same
+representation so one function body serves both; the extent is a
+compile-time fact used for checking, and a `span<T, N>` argument is checked
+against the source length at the call site.
 
 A whole function, source and generated C (the per-access bounds check on
 `values[i]` is elided here for readability; it compares the index against
@@ -278,9 +281,12 @@ function total(values: span<i32>) -> i32 {
 ```
 
 ```c
-typedef struct { const int32_t *data; int64_t len; } flow_span_const_i32;
+#ifndef FLOWC_SPAN_int32_t
+#define FLOWC_SPAN_int32_t
+typedef struct { int32_t* data; int32_t len; } flowc_span_int32_t;
+#endif
 
-int32_t total_span_const_i32(flow_span_const_i32 values) {
+int32_t total(flowc_span_int32_t values) {
     int32_t acc = 0;
     int32_t i = 0;
     while (i < values.len) {
@@ -294,14 +300,17 @@ int32_t total_span_const_i32(flow_span_const_i32 values) {
 Calling it with a fixed array borrows in place:
 
 ```c
-total_span_const_i32(((flow_span_const_i32){ .data = (const int32_t*)(xs), .len = (int64_t)4 }))
+total(((flowc_span_int32_t){ .data = (int32_t*)(xs), .len = (int32_t)4 }))
 ```
 
 and a slice becomes a pointer offset:
 
 ```c
-total_span_const_i32(((flow_span_const_i32){ .data = (const int32_t*)(((xs)) + (2)), .len = (int64_t)((5) - (2)) }))
+total(((flowc_span_int32_t){ .data = (int32_t*)(((xs)) + (2)), .len = (int32_t)((5) - (2)) }))
 ```
+
+The Rust bindings and C header emitters use the same `flowc_span_<ctype>`
+layout; see [export ABI](export-abi.md).
 
 ## Staging
 
