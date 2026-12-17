@@ -107824,6 +107824,7 @@ void rf_c_emit_fn_proto(RfBuf* w, AstArena arena, uint8_t* src, int32_t fn, int3
 int32_t rf_c_type_ready(AstArena arena, uint8_t* src, int32_t ty, uint8_t* done);
 int32_t rf_c_struct_ready(AstArena arena, uint8_t* src, int32_t id, uint8_t* done);
 void rf_emit_c_header(RfBuf* w, AstArena arena, int32_t root, uint8_t* src, uint8_t* need, uint8_t* elist);
+void rf_emit_ffi_buffer(RfBuf* w);
 int32_t rf_emit_bindings(AstArena arena, int32_t root, uint8_t* src, uint8_t* out, int32_t out_cap, int32_t lang, int32_t* mod_starts, int32_t nmods, int32_t entry_start, uint8_t* mod_paths, int32_t bundle);
 int32_t flowc_rust_ffi_emit(AstArena arena, int32_t root, uint8_t* src, uint8_t* out, int32_t out_cap);
 int32_t flowc_c_header_emit(AstArena arena, int32_t root, uint8_t* src, uint8_t* out, int32_t out_cap);
@@ -109286,6 +109287,31 @@ void rf_emit_c_header(RfBuf* w, AstArena arena, int32_t root, uint8_t* src, uint
   rf_puts(w, "#ifdef __cplusplus\n}\n#endif\n\n#endif /* FLOW_EXPORT_H */\n");
 }
 
+void rf_emit_ffi_buffer(RfBuf* w) {
+  rf_puts(w, "// Zero-copy FFI buffer ABI v1 (docs/language/ffi-buffer.md).\n");
+  rf_puts(w, "// Layout matches runtime/flow_ffi_buffer.h.\n");
+  rf_puts(w, "#[allow(dead_code)] pub const FLOW_FFI_BUFFER_ABI_VERSION: i32 = 1;\n");
+  rf_puts(w, "#[allow(dead_code)] pub const FLOW_FFI_OWN_BORROWED: i32 = 0;\n");
+  rf_puts(w, "#[allow(dead_code)] pub const FLOW_FFI_OWN_OWNED: i32 = 1;\n");
+  rf_puts(w, "#[allow(dead_code)] pub const FLOW_FFI_OK: i32 = 0;\n");
+  rf_puts(w, "#[allow(dead_code)] pub const FLOW_FFI_ERR_NULL: i32 = 1;\n");
+  rf_puts(w, "#[allow(dead_code)] pub const FLOW_FFI_ERR_BAD_LEN: i32 = 2;\n");
+  rf_puts(w, "#[allow(dead_code)] pub const FLOW_FFI_ERR_BAD_SIZE: i32 = 3;\n");
+  rf_puts(w, "#[allow(dead_code)] pub const FLOW_FFI_ERR_BAD_ALIGN: i32 = 4;\n");
+  rf_puts(w, "#[allow(dead_code)] pub const FLOW_FFI_ERR_STRIDE: i32 = 5;\n");
+  rf_puts(w, "#[allow(dead_code)] pub const FLOW_FFI_ERR_INCOMPATIBLE: i32 = 6;\n\n");
+  rf_puts(w, "#[allow(non_camel_case_types, non_snake_case, dead_code)]\n#[repr(C)]\n#[derive(Copy, Clone)]\npub struct FlowFfiLayout {\n    pub item_size: i64,\n    pub stride: i64,\n    pub item_align: i32,\n    pub reserved: i32,\n}\n\n");
+  rf_puts(w, "#[allow(non_camel_case_types, non_snake_case, dead_code)]\n#[repr(C)]\n#[derive(Copy, Clone)]\npub struct FlowFfiBuffer {\n    pub data: *mut core::ffi::c_void,\n    pub len: i64,\n    pub item_size: i64,\n    pub item_align: i32,\n    pub ownership: i32,\n    pub dealloc: *mut core::ffi::c_void,\n    pub dealloc_ctx: *mut core::ffi::c_void,\n}\n\n");
+  rf_puts(w, "#[allow(dead_code)]\nfn flow_ffi_align_ok(align: i32) -> bool {\n    if align <= 1 {\n        return true;\n    }\n    (align & (align - 1)) == 0\n}\n\n");
+  rf_puts(w, "#[allow(dead_code)]\nfn flow_ffi_ptr_aligned(data: *const core::ffi::c_void, align: i32) -> bool {\n    if align <= 1 {\n        return true;\n    }\n    ((data as usize) & ((align as usize) - 1)) == 0\n}\n\n");
+  rf_puts(w, "#[allow(non_camel_case_types, non_snake_case, dead_code)]\nimpl FlowFfiLayout {\n    pub fn contiguous(item_size: i64, item_align: i32) -> FlowFfiLayout {\n        FlowFfiLayout { item_size: item_size, stride: item_size, item_align: item_align, reserved: 0 }\n    }\n}\n\n");
+  rf_puts(w, "#[allow(non_camel_case_types, non_snake_case, dead_code)]\nimpl FlowFfiBuffer {\n    pub fn empty() -> FlowFfiBuffer {\n        FlowFfiBuffer { data: core::ptr::null_mut(), len: 0, item_size: 0, item_align: 0, ownership: FLOW_FFI_OWN_BORROWED, dealloc: core::ptr::null_mut(), dealloc_ctx: core::ptr::null_mut() }\n    }\n\n");
+  rf_puts(w, "    pub fn clear(&mut self) {\n        *self = FlowFfiBuffer::empty();\n    }\n\n");
+  rf_puts(w, "    pub fn layout_compatible(data: *const core::ffi::c_void, len: i64, have: &FlowFfiLayout, want: &FlowFfiLayout) -> i32 {\n        if len < 0 {\n            return FLOW_FFI_ERR_BAD_LEN;\n        }\n        if want.item_size <= 0 || have.item_size <= 0 {\n            return FLOW_FFI_ERR_BAD_SIZE;\n        }\n        if !flow_ffi_align_ok(want.item_align) || !flow_ffi_align_ok(have.item_align) {\n            return FLOW_FFI_ERR_BAD_ALIGN;\n        }\n        if want.stride != want.item_size || have.stride != have.item_size {\n            return FLOW_FFI_ERR_STRIDE;\n        }\n        if have.item_size != want.item_size {\n            return FLOW_FFI_ERR_INCOMPATIBLE;\n        }\n        if len > 0 && data.is_null() {\n            return FLOW_FFI_ERR_NULL;\n        }\n        if len > 0 && !flow_ffi_ptr_aligned(data, want.item_align) {\n            return FLOW_FFI_ERR_BAD_ALIGN;\n        }\n        FLOW_FFI_OK\n    }\n\n");
+  rf_puts(w, "    pub fn try_borrow(data: *mut core::ffi::c_void, len: i64, have: &FlowFfiLayout, want: &FlowFfiLayout) -> Result<FlowFfiBuffer, i32> {\n        let st: i32 = FlowFfiBuffer::layout_compatible(data, len, have, want);\n        if st != FLOW_FFI_OK {\n            return Err(st);\n        }\n        Ok(FlowFfiBuffer { data: data, len: len, item_size: want.item_size, item_align: want.item_align, ownership: FLOW_FFI_OWN_BORROWED, dealloc: core::ptr::null_mut(), dealloc_ctx: core::ptr::null_mut() })\n    }\n\n");
+  rf_puts(w, "    pub fn try_own(data: *mut core::ffi::c_void, len: i64, have: &FlowFfiLayout, want: &FlowFfiLayout, dealloc: *mut core::ffi::c_void, dealloc_ctx: *mut core::ffi::c_void) -> Result<FlowFfiBuffer, i32> {\n        let st: i32 = FlowFfiBuffer::layout_compatible(data, len, have, want);\n        if st != FLOW_FFI_OK {\n            return Err(st);\n        }\n        Ok(FlowFfiBuffer { data: data, len: len, item_size: want.item_size, item_align: want.item_align, ownership: FLOW_FFI_OWN_OWNED, dealloc: dealloc, dealloc_ctx: dealloc_ctx })\n    }\n}\n\n");
+}
+
 int32_t rf_emit_bindings(AstArena arena, int32_t root, uint8_t* src, uint8_t* out, int32_t out_cap, int32_t lang, int32_t* mod_starts, int32_t nmods, int32_t entry_start, uint8_t* mod_paths, int32_t bundle) {
   if (root == AST_NONE || root < 0) {
   return (0 - 1);
@@ -109435,6 +109461,7 @@ int32_t rf_emit_bindings(AstArena arena, int32_t root, uint8_t* src, uint8_t* ou
   rf_puts((&w), "// Generated by flowc from Flow C ABI exports. Do not edit by hand.\n");
   rf_puts((&w), "// ABI: flow_export_ prefix v1 (docs/language/export-abi.md).\n");
   rf_puts((&w), "// Link against the Flow library built with --library.\n\n");
+  rf_emit_ffi_buffer((&w));
   int32_t ti = 0;
   for (; ti < ((arena).len); ti = ti + 1) {
   if (need[ti] == 1 && ((arena).nodes[ti]).kind == AST_ENUM) {
