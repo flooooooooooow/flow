@@ -71,6 +71,9 @@ FLOWC_EMIT=rust-ffi FLOWC_EXPORT="add" FLOWC_IN=prog.flow FLOWC_OUT=prog.rs flow
   needs no C header. `try_borrow` and `try_own` return
   `Result<FlowFfiBuffer, i32>` with the C status codes as errors and never
   copy payload bytes.
+- `#[repr(C)] FlowSpan<T> { pub data: *mut T, pub len: i32 }` when an export
+  or needed struct uses a span. The layout matches the C backend's
+  `flowc_span_<ctype>` typedef.
 
 Boundary types map as follows:
 
@@ -86,6 +89,7 @@ Boundary types map as follows:
 | `array<T, N>`, `[T; N]` (function parameter) | `*mut T`; nested rows as `*mut [T; M]` |
 | `array<T, N>`, `[T; N]` (function return) | `__flowc_arr_<mangle> { pub v: [T; N] }` |
 | `array<T>` | `*mut T` |
+| `span<T>`, `span<mut T>`, `span<T, N>`, `&[T]`, `&mut [T]` | `FlowSpan<T>` |
 | `cfn(A) -> R` (parameter, field or nested type) | `Option<unsafe extern "C" fn(A) -> R>` |
 | `cfn(A) -> R` (function return) | `*mut core::ffi::c_void` |
 | struct, enum | the same name, declared above the extern block |
@@ -96,8 +100,10 @@ which the Rust file declares next to the Flow structs. A `cfn` return value
 is `*mut core::ffi::c_void` for the same reason: the C backend returns a
 function pointer as `void*`.
 
-A span, closure, vector, generic type, unknown type or overloaded export
-stops the emit with `flowc rust-ffi: line N: ...` and a nonzero exit status.
+A closure, vector, generic type, unknown type or overloaded export stops the
+emit with `flowc rust-ffi: line N: ...` and a nonzero exit status. A span
+whose element type is not a scalar, `bool`, non-generic struct or enum also
+stops the emit.
 
 With imports or bundle mode, the emitter reads the entry module and its
 imports in C bundle order (dependencies first). `--export` names are matched
@@ -134,13 +140,20 @@ and `<stdint.h>`, and wraps declarations in `extern "C"` for C++. It writes:
   its row shape as `T [N][M]`. A sized array return type is the guarded
   `__flowc_arr_<mangle>` wrapper typedef, written once before the
   prototypes and matching the C backend's wrapper struct.
+- A span parameter or return type is `flowc_span_<ctype>`, with the guarded
+  typedef `typedef struct { <ctype>* data; int32_t len; } flowc_span_<ctype>;`
+  matching the C backend. `span<T>`, `span<mut T>`, `span<T, N>`, `&[T]` and
+  `&mut [T]` share one typedef per element type, written before the
+  prototypes.
 - Prototypes `R flow_export_NAME(...)` for each name in `--export`, plus
   each non-overloaded `@flow_api` function under its plain C name. Zero
   parameters are written as `(void)`. A `cfn` return type is `void*`, as
   the C backend emits it.
 
-A span, closure, vector, generic type, unknown type or overloaded export
-stops the emit with `flowc c-header: line N: ...` and a nonzero exit status.
+A closure, vector, generic type, unknown type or overloaded export stops the
+emit with `flowc c-header: line N: ...` and a nonzero exit status. A span
+whose element type is not a scalar, `bool`, non-generic struct or enum also
+stops the emit.
 
 With imports or bundle mode, the header emitter reads the entry module and
 its imports in C bundle order. `--export` names are matched across all

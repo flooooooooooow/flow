@@ -883,6 +883,24 @@ exists.
 
 ## Resolved Questions (Archive)
 
+### 2026-12-17: Spans in Rust bindings and C header (#2018)
+
+**Context:** The C backend lowers `span<T>`, `span<mut T>`, `span<T, N>` and
+the `&[T]` / `&mut [T]` sugar to `flowc_span_<ctype> { T* data; int32_t len; }`.
+The Rust bindings and C header emitters rejected every span, so a caller
+could not use Flow libraries with span parameters or returns.
+
+**Recommendation:** Map spans in both emitters to the C backend ABI. Rust
+emits `#[repr(C)] FlowSpan<T> { pub data: *mut T, pub len: i32 }` when a span
+is used and maps all span spellings to `FlowSpan<T>`. The C header emits the
+guarded `flowc_span_<ctype>` typedef for each used element type before the
+prototypes. Span elements that the C typedef cannot name (string, pointer,
+array, nested span, closure, void) stop the emit with the existing
+unsupported boundary type error.
+
+**Answer (owner, 2026-12-15):** Accepted under the Rust FFI decision ("go
+for it"). Issue #2018 tracks this slice.
+
 ### 2026-12-16: Rust ownership helpers on FlowFfiBuffer (#2012)
 
 **Context:** The Rust FFI bindings decision (#1995) named Rust ownership
