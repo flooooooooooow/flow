@@ -108744,7 +108744,7 @@ int32_t rf_c_put_type(RfBuf* w, AstArena arena, uint8_t* src, int32_t ty) {
   if (id == AST_NONE) {
   return 0;
 }
-  rf_put_ident(w, src, ns, ne);
+  rf_put_span_raw(w, src, ns, ne);
   return 1;
 }
 
