@@ -107764,6 +107764,8 @@ typedef struct RfBuf {
   int32_t entry_start;
   uint8_t* mod_paths;
   int32_t bundle;
+  uint8_t* spans;
+  int32_t has_span;
 } RfBuf;
 
 #undef RF_MAX_MODS
@@ -107787,6 +107789,8 @@ int32_t rf_fn_in_entry(RfBuf* w, AstArena arena, int32_t fn);
 int32_t rf_unwrap(AstArena arena, int32_t item, int32_t want);
 int32_t rf_find_named(AstArena arena, uint8_t* src, int32_t ns, int32_t ne);
 int32_t rf_is_sized_array(AstArena arena, uint8_t* src, int32_t ty);
+int32_t rf_is_span(AstArena arena, uint8_t* src, int32_t ty);
+int32_t rf_span_elem_ok(AstArena arena, uint8_t* src, int32_t ty);
 void rf_put_mangle(RfBuf* w, AstArena arena, uint8_t* src, int32_t ty);
 int32_t rf_mangle_eq(AstArena arena, uint8_t* src, int32_t a, int32_t b);
 int32_t rf_type(RfBuf* w, AstArena arena, uint8_t* src, int32_t ty, uint8_t* need, int32_t write, uint8_t* wraps, int32_t ctx);
@@ -107823,6 +107827,8 @@ void rf_c_emit_struct(RfBuf* w, AstArena arena, uint8_t* src, int32_t id);
 void rf_c_emit_fn_proto(RfBuf* w, AstArena arena, uint8_t* src, int32_t fn, int32_t kind);
 int32_t rf_c_type_ready(AstArena arena, uint8_t* src, int32_t ty, uint8_t* done);
 int32_t rf_c_struct_ready(AstArena arena, uint8_t* src, int32_t id, uint8_t* done);
+void rf_c_emit_span_typedef(RfBuf* w, AstArena arena, uint8_t* src, int32_t elem);
+void rf_emit_c_ffi_buffer(RfBuf* w);
 void rf_emit_c_header(RfBuf* w, AstArena arena, int32_t root, uint8_t* src, uint8_t* need, uint8_t* elist);
 void rf_emit_ffi_buffer(RfBuf* w);
 int32_t rf_emit_bindings(AstArena arena, int32_t root, uint8_t* src, uint8_t* out, int32_t out_cap, int32_t lang, int32_t* mod_starts, int32_t nmods, int32_t entry_start, uint8_t* mod_paths, int32_t bundle);
@@ -108145,6 +108151,80 @@ int32_t rf_is_sized_array(AstArena arena, uint8_t* src, int32_t ty) {
   return 0;
 }
 
+int32_t rf_is_span(AstArena arena, uint8_t* src, int32_t ty) {
+  if (ty == AST_NONE || ty < 0 || ty >= (arena).len || ((arena).nodes[ty]).kind != AST_TYPE) {
+  return 0;
+}
+  if (((arena).nodes[ty]).ival == (0 - 1) || ((arena).nodes[ty]).ival == (0 - 2) || ((arena).nodes[ty]).c == AST_TYPE_CAPABILITY) {
+  return 0;
+}
+  if (rf_span_is(src, ((arena).nodes[ty]).name_start, ((arena).nodes[ty]).name_end, "span") == 1) {
+  if (((arena).nodes[ty]).a == AST_NONE) {
+  return 0;
+}
+  return 1;
+}
+  if (((arena).nodes[ty]).a != AST_NONE && ((arena).nodes[ty]).name_start == 0 && ((arena).nodes[ty]).name_end == 0 && ((arena).nodes[ty]).c != AST_TYPE_FIXED_ARRAY) {
+  return 1;
+}
+  return 0;
+}
+
+int32_t rf_span_elem_ok(AstArena arena, uint8_t* src, int32_t ty) {
+  if (ty == AST_NONE || ty < 0 || ty >= (arena).len || ((arena).nodes[ty]).kind != AST_TYPE) {
+  return 0;
+}
+  if (((arena).nodes[ty]).ival == (0 - 1) || ((arena).nodes[ty]).ival == (0 - 2) || ((arena).nodes[ty]).c == AST_TYPE_CAPABILITY) {
+  return 0;
+}
+  if (((arena).nodes[ty]).c == AST_TYPE_FIXED_ARRAY || ((arena).nodes[ty]).a != AST_NONE) {
+  return 0;
+}
+  int32_t ns = ((arena).nodes[ty]).name_start;
+  int32_t ne = ((arena).nodes[ty]).name_end;
+  if (rf_span_is(src, ns, ne, "i8") == 1) {
+  return 1;
+}
+  if (rf_span_is(src, ns, ne, "i16") == 1) {
+  return 1;
+}
+  if (rf_span_is(src, ns, ne, "i32") == 1) {
+  return 1;
+}
+  if (rf_span_is(src, ns, ne, "i64") == 1) {
+  return 1;
+}
+  if (rf_span_is(src, ns, ne, "u8") == 1) {
+  return 1;
+}
+  if (rf_span_is(src, ns, ne, "u16") == 1) {
+  return 1;
+}
+  if (rf_span_is(src, ns, ne, "u32") == 1) {
+  return 1;
+}
+  if (rf_span_is(src, ns, ne, "u64") == 1) {
+  return 1;
+}
+  if (rf_span_is(src, ns, ne, "f32") == 1) {
+  return 1;
+}
+  if (rf_span_is(src, ns, ne, "f64") == 1) {
+  return 1;
+}
+  if (rf_span_is(src, ns, ne, "bool") == 1) {
+  return 1;
+}
+  if (rf_span_is(src, ns, ne, "string") == 1 || rf_span_is(src, ns, ne, "str") == 1 || rf_span_is(src, ns, ne, "void") == 1) {
+  return 0;
+}
+  int32_t id = rf_find_named(arena, src, ns, ne);
+  if (id == AST_NONE) {
+  return 0;
+}
+  return 1;
+}
+
 void rf_put_mangle(RfBuf* w, AstArena arena, uint8_t* src, int32_t ty) {
   if (ty == AST_NONE || ty < 0 || ty >= (arena).len || ((arena).nodes[ty]).kind != AST_TYPE) {
   rf_puts(w, "i32");
@@ -108273,6 +108353,25 @@ int32_t rf_type(RfBuf* w, AstArena arena, uint8_t* src, int32_t ty, uint8_t* nee
   if (((arena).nodes[ty]).c == AST_TYPE_CAPABILITY) {
   if (write == 1) {
   rf_puts(w, "*mut core::ffi::c_void");
+}
+  return 1;
+}
+  if (rf_is_span(arena, src, ty) == 1) {
+  int32_t inner = ((arena).nodes[ty]).a;
+  if (rf_span_elem_ok(arena, src, inner) == 0) {
+  return 0;
+}
+  if (rf_type(w, arena, src, inner, need, 0, wraps, 0) == 0) {
+  return 0;
+}
+  (w[0]).has_span = 1;
+  if ((w[0]).spans != NULL) {
+  (w[0]).spans[inner] = 1;
+}
+  if (write == 1) {
+  rf_puts(w, "FlowSpan<");
+  int32_t _it = rf_type(w, arena, src, inner, need, 1, wraps, 0);
+  rf_putc(w, 62);
 }
   return 1;
 }
@@ -108722,6 +108821,16 @@ int32_t rf_c_put_type(RfBuf* w, AstArena arena, uint8_t* src, int32_t ty) {
 }
   return 1;
 }
+  if (rf_is_span(arena, src, ty) == 1) {
+  if (rf_span_elem_ok(arena, src, inner) == 0) {
+  return 0;
+}
+  rf_puts(w, "flowc_span_");
+  if (rf_c_put_type(w, arena, src, inner) == 0) {
+  return 0;
+}
+  return 1;
+}
   if (inner != AST_NONE) {
   if (rf_span_is(src, ns, ne, "ptr") == 1) {
   if (rf_c_put_indirect(w, arena, src, inner) == 0) {
@@ -108744,7 +108853,7 @@ int32_t rf_c_put_type(RfBuf* w, AstArena arena, uint8_t* src, int32_t ty) {
   if (id == AST_NONE) {
   return 0;
 }
-  rf_put_ident(w, src, ns, ne);
+  rf_put_span_raw(w, src, ns, ne);
   return 1;
 }
 
@@ -108893,7 +109002,7 @@ RfBuf rf_c_dry_buf() {
   uint8_t* z = (uint8_t*)(NULL);
   int32_t* zp = (int32_t*)(NULL);
   flow_mem_note_copy(sizeof(*__flowc_sret));
-  *__flowc_sret = (RfBuf){ .out = z, .cap = 0, .len = 0, .err = 1, .lang = 1, .mod_starts = zp, .nmods = 0, .entry_start = 0, .mod_paths = z, .bundle = 0 };
+  *__flowc_sret = (RfBuf){ .out = z, .cap = 0, .len = 0, .err = 1, .lang = 1, .mod_starts = zp, .nmods = 0, .entry_start = 0, .mod_paths = z, .bundle = 0, .spans = z, .has_span = 0 };
   return *__flowc_sret;
 }
 
@@ -109145,6 +109254,9 @@ int32_t rf_c_type_ready(AstArena arena, uint8_t* src, int32_t ty, uint8_t* done)
   int32_t inner = ((arena).nodes[ty]).a;
   int32_t ns = ((arena).nodes[ty]).name_start;
   int32_t ne = ((arena).nodes[ty]).name_end;
+  if (rf_is_span(arena, src, ty) == 1) {
+  return 1;
+}
   if (inner != AST_NONE) {
   if (rf_span_is(src, ns, ne, "ptr") == 1) {
   return 1;
@@ -109188,11 +109300,49 @@ int32_t rf_c_struct_ready(AstArena arena, uint8_t* src, int32_t id, uint8_t* don
   return 1;
 }
 
+void rf_c_emit_span_typedef(RfBuf* w, AstArena arena, uint8_t* src, int32_t elem) {
+  rf_puts(w, "#ifndef FLOWC_SPAN_");
+  int32_t _t = rf_c_put_type(w, arena, src, elem);
+  rf_puts(w, "\n#define FLOWC_SPAN_");
+  int32_t _t2 = rf_c_put_type(w, arena, src, elem);
+  rf_puts(w, "\ntypedef struct { ");
+  int32_t _t3 = rf_c_put_type(w, arena, src, elem);
+  rf_puts(w, "* data; int32_t len; } flowc_span_");
+  int32_t _t4 = rf_c_put_type(w, arena, src, elem);
+  rf_puts(w, ";\n#endif\n");
+}
+
+void rf_emit_c_ffi_buffer(RfBuf* w) {
+  rf_puts(w, "/* Zero-copy FFI buffer ABI v1 (docs/language/ffi-buffer.md). */\n");
+  rf_puts(w, "/* Layout matches runtime/flow_ffi_buffer.h. */\n");
+  rf_puts(w, "#ifndef FLOW_FFI_BUFFER_H\n#define FLOW_FFI_BUFFER_H\n\n");
+  rf_puts(w, "#define FLOW_FFI_BUFFER_ABI_VERSION 1\n");
+  rf_puts(w, "#define FLOW_FFI_OWN_BORROWED 0\n");
+  rf_puts(w, "#define FLOW_FFI_OWN_OWNED 1\n");
+  rf_puts(w, "#define FLOW_FFI_OK 0\n");
+  rf_puts(w, "#define FLOW_FFI_ERR_NULL 1\n");
+  rf_puts(w, "#define FLOW_FFI_ERR_BAD_LEN 2\n");
+  rf_puts(w, "#define FLOW_FFI_ERR_BAD_SIZE 3\n");
+  rf_puts(w, "#define FLOW_FFI_ERR_BAD_ALIGN 4\n");
+  rf_puts(w, "#define FLOW_FFI_ERR_STRIDE 5\n");
+  rf_puts(w, "#define FLOW_FFI_ERR_INCOMPATIBLE 6\n\n");
+  rf_puts(w, "typedef struct FlowFfiLayout {\n    int64_t item_size;\n    int64_t stride;\n    int32_t item_align;\n    int32_t reserved;\n} FlowFfiLayout;\n\n");
+  rf_puts(w, "typedef struct FlowFfiBuffer {\n    void *data;\n    int64_t len;\n    int64_t item_size;\n    int32_t item_align;\n    int32_t ownership;\n    void *dealloc;\n    void *dealloc_ctx;\n} FlowFfiBuffer;\n\n");
+  rf_puts(w, "static inline int32_t flow_ffi_align_ok(int32_t align) {\n    if (align <= 1) {\n        return 1;\n    }\n    return (align & (align - 1)) == 0 ? 1 : 0;\n}\n\n");
+  rf_puts(w, "static inline int32_t flow_ffi_ptr_aligned(const void *data, int32_t align) {\n    if (align <= 1) {\n        return 1;\n    }\n    return (((uintptr_t)data) & (uintptr_t)(align - 1)) == 0 ? 1 : 0;\n}\n\n");
+  rf_puts(w, "static inline void flow_ffi_buffer_clear(FlowFfiBuffer *out) {\n    if (out == NULL) {\n        return;\n    }\n    out->data = NULL;\n    out->len = 0;\n    out->item_size = 0;\n    out->item_align = 0;\n    out->ownership = FLOW_FFI_OWN_BORROWED;\n    out->dealloc = NULL;\n    out->dealloc_ctx = NULL;\n}\n\n");
+  rf_puts(w, "/* Check only. Never copies. */\nstatic inline int32_t flow_ffi_layout_compatible(const void *data, int64_t len, const FlowFfiLayout *have, const FlowFfiLayout *want) {\n    if (have == NULL || want == NULL) {\n        return FLOW_FFI_ERR_NULL;\n    }\n    if (len < 0) {\n        return FLOW_FFI_ERR_BAD_LEN;\n    }\n    if (want->item_size <= 0 || have->item_size <= 0) {\n        return FLOW_FFI_ERR_BAD_SIZE;\n    }\n    if (flow_ffi_align_ok(want->item_align) == 0 || flow_ffi_align_ok(have->item_align) == 0) {\n        return FLOW_FFI_ERR_BAD_ALIGN;\n    }\n    if (want->stride != want->item_size || have->stride != have->item_size) {\n        return FLOW_FFI_ERR_STRIDE;\n    }\n    if (have->item_size != want->item_size) {\n        return FLOW_FFI_ERR_INCOMPATIBLE;\n    }\n    if (len > 0 && data == NULL) {\n        return FLOW_FFI_ERR_NULL;\n    }\n    if (len > 0 && flow_ffi_ptr_aligned(data, want->item_align) == 0) {\n        return FLOW_FFI_ERR_BAD_ALIGN;\n    }\n    return FLOW_FFI_OK;\n}\n\n");
+  rf_puts(w, "static inline int32_t flow_ffi_buffer_try_borrow(FlowFfiBuffer *out, void *data, int64_t len, const FlowFfiLayout *have, const FlowFfiLayout *want) {\n    int32_t st;\n\n    if (out == NULL) {\n        return FLOW_FFI_ERR_NULL;\n    }\n    st = flow_ffi_layout_compatible(data, len, have, want);\n    if (st != FLOW_FFI_OK) {\n        flow_ffi_buffer_clear(out);\n        return st;\n    }\n    out->data = data;\n    out->len = len;\n    out->item_size = want->item_size;\n    out->item_align = want->item_align;\n    out->ownership = FLOW_FFI_OWN_BORROWED;\n    out->dealloc = NULL;\n    out->dealloc_ctx = NULL;\n    return FLOW_FFI_OK;\n}\n\n");
+  rf_puts(w, "static inline int32_t flow_ffi_buffer_try_own(FlowFfiBuffer *out, void *data, int64_t len, const FlowFfiLayout *have, const FlowFfiLayout *want, void *dealloc, void *dealloc_ctx) {\n    int32_t st;\n\n    if (out == NULL) {\n        return FLOW_FFI_ERR_NULL;\n    }\n    st = flow_ffi_layout_compatible(data, len, have, want);\n    if (st != FLOW_FFI_OK) {\n        flow_ffi_buffer_clear(out);\n        return st;\n    }\n    out->data = data;\n    out->len = len;\n    out->item_size = want->item_size;\n    out->item_align = want->item_align;\n    out->ownership = FLOW_FFI_OWN_OWNED;\n    out->dealloc = dealloc;\n    out->dealloc_ctx = dealloc_ctx;\n    return FLOW_FFI_OK;\n}\n\n");
+  rf_puts(w, "#endif /* FLOW_FFI_BUFFER_H */\n\n");
+}
+
 void rf_emit_c_header(RfBuf* w, AstArena arena, int32_t root, uint8_t* src, uint8_t* need, uint8_t* elist) {
   rf_puts(w, "/* Generated by flowc from Flow C ABI exports. Do not edit by hand. */\n");
   rf_puts(w, "/* ABI: flow_export_ prefix v1 (docs/language/export-abi.md). */\n\n");
   rf_puts(w, "#ifndef FLOW_EXPORT_H\n#define FLOW_EXPORT_H\n\n");
-  rf_puts(w, "#include <stdbool.h>\n#include <stdint.h>\n\n");
+  rf_puts(w, "#include <stdbool.h>\n#include <stddef.h>\n#include <stdint.h>\n\n");
+  rf_emit_c_ffi_buffer(w);
   rf_puts(w, "#ifdef __cplusplus\nextern \"C\" {\n#endif\n\n");
   int32_t ti = 0;
   for (; ti < ((arena).len); ti = ti + 1) {
@@ -109237,6 +109387,19 @@ void rf_emit_c_header(RfBuf* w, AstArena arena, int32_t root, uint8_t* src, uint
 }
   if (rf_c_emit_arr_wrappers(w, arena, root, src, elist) > 0) {
   rf_putc(w, 10);
+}
+  if ((w[0]).spans != NULL) {
+  int32_t span_count = 0;
+  int32_t si = 0;
+  for (; si < ((arena).len); si = si + 1) {
+  if ((w[0]).spans[si] == 1) {
+  rf_c_emit_span_typedef(w, arena, src, si);
+  span_count = (span_count + 1);
+}
+}
+  if (span_count > 0) {
+  rf_putc(w, 10);
+}
 }
   int32_t opened = 0;
   if (elist != NULL) {
@@ -109326,7 +109489,6 @@ int32_t rf_emit_bindings(AstArena arena, int32_t root, uint8_t* src, uint8_t* ou
   if (flowc_ast_reject_unsupported_with_deploy(arena, src, mode_tag) != 0) {
   return (0 - 1);
 }
-  RfBuf w = (RfBuf){ .out = out, .cap = out_cap, .len = 0, .err = 0, .lang = lang, .mod_starts = mod_starts, .nmods = nmods, .entry_start = entry_start, .mod_paths = mod_paths, .bundle = bundle };
   uint8_t* need = (uint8_t*)((uint8_t*)(flow_mem_malloc_at(((int64_t)((arena).len) + 1), "compiler/src/rust_ffi.flow")));
   if (need == NULL) {
   int32_t _m = printf("%s: out of memory\n", mode_tag);
@@ -109338,10 +109500,19 @@ int32_t rf_emit_bindings(AstArena arena, int32_t root, uint8_t* src, uint8_t* ou
   int32_t _m2 = printf("%s: out of memory\n", mode_tag);
   return (0 - 1);
 }
+  uint8_t* spans = (uint8_t*)((uint8_t*)(flow_mem_malloc_at(((int64_t)((arena).len) + 1), "compiler/src/rust_ffi.flow")));
+  if (spans == NULL) {
+  flow_mem_free(wraps);
+  flow_mem_free(need);
+  int32_t _m3 = printf("%s: out of memory\n", mode_tag);
+  return (0 - 1);
+}
+  RfBuf w = (RfBuf){ .out = out, .cap = out_cap, .len = 0, .err = 0, .lang = lang, .mod_starts = mod_starts, .nmods = nmods, .entry_start = entry_start, .mod_paths = mod_paths, .bundle = bundle, .spans = spans, .has_span = 0 };
   int32_t zi = 0;
   while (zi <= (arena).len) {
   need[zi] = 0;
   wraps[zi] = 0;
+  spans[zi] = 0;
   zi = (zi + 1);
 }
   const char* ev = getenv("FLOWC_EXPORT");
@@ -109445,12 +109616,14 @@ int32_t rf_emit_bindings(AstArena arena, int32_t root, uint8_t* src, uint8_t* ou
 }
 }
   if (ok == 0) {
+  flow_mem_free(spans);
   flow_mem_free(wraps);
   flow_mem_free(need);
   return (0 - 1);
 }
   if (lang == 1) {
   rf_emit_c_header((&w), arena, root, src, need, elist);
+  flow_mem_free(spans);
   flow_mem_free(wraps);
   flow_mem_free(need);
   if ((w).err != 0) {
@@ -109462,6 +109635,9 @@ int32_t rf_emit_bindings(AstArena arena, int32_t root, uint8_t* src, uint8_t* ou
   rf_puts((&w), "// ABI: flow_export_ prefix v1 (docs/language/export-abi.md).\n");
   rf_puts((&w), "// Link against the Flow library built with --library.\n\n");
   rf_emit_ffi_buffer((&w));
+  if ((w).has_span == 1) {
+  rf_puts((&w), "#[allow(non_camel_case_types, non_snake_case, dead_code)]\n#[repr(C)]\n#[derive(Copy, Clone)]\npub struct FlowSpan<T> {\n    pub data: *mut T,\n    pub len: i32,\n}\n\n");
+}
   int32_t ti = 0;
   for (; ti < ((arena).len); ti = ti + 1) {
   if (need[ti] == 1 && ((arena).nodes[ti]).kind == AST_ENUM) {
@@ -109538,6 +109714,7 @@ int32_t rf_emit_bindings(AstArena arena, int32_t root, uint8_t* src, uint8_t* ou
   if (opened == 1) {
   rf_puts((&w), "}\n");
 }
+  flow_mem_free(spans);
   flow_mem_free(wraps);
   flow_mem_free(need);
   if ((w).err != 0) {
