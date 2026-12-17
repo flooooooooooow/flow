@@ -844,7 +844,8 @@ function rf_c_put_type(w: ptr<RfBuf>, arena: AstArena, src: ptr<u8>, ty: i32) ->
     if id == AST_NONE {
         return 0
     }
-    rf_put_ident(w, src, ns, ne)
+    # C names stay raw: a Rust keyword type such as `mod` is `mod` in C.
+    rf_put_span_raw(w, src, ns, ne)
     return 1
 }
 

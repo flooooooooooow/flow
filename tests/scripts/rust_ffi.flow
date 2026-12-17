@@ -19,6 +19,8 @@ const BUNDLE_HELPER: string = "export struct Pair {\n    a: i32,\n    b: i32\n}\
 
 const BUNDLE_ENTRY: string = "import .helper { Pair, sum_pair }\n\nfunction total(p: Pair) -> i32 {\n    return sum_pair(p)\n}\n\n@flow_api\nfunction entry_api(p: Pair) -> i32 {\n    return p.b\n}\n"
 
+const KEYWORD_SRC: string = "struct mod {\n    crate: i32,\n    x: i32\n}\n\n@flow_api\nfunction use_kw(ref: i32, x: mod) -> i32 {\n    return ref + x.x\n}\n"
+
 function host_bin() -> string {
     let c: ptr<ProcCmd> = t_cmd(sl_of3("./flow", "tool", "compiler/scripts/flowc_host.flow"))
     let _r: i32 = t_run(c)
@@ -550,6 +552,61 @@ function check_ffi_buffer_helpers(bin: string) -> i32 {
     return T_PASS
 }
 
+function check_keyword_names(bin: string) -> i32 {
+    let need: i32 = t_need("rustc cc")
+    if need != T_PASS { return need }
+    if not a_true("the keyword bindings emit", emit_text(bin, "kw", KEYWORD_SRC, "use_kw", "", "rust-ffi") == 0) { return T_FAIL }
+    let rs: string = read_text(t_tmp() + "/kw.rs")
+    if not a_contains(rs, "pub struct mod_ {") { return T_FAIL }
+    if not a_contains(rs, "    pub crate_: i32,") { return T_FAIL }
+    if not a_contains(rs, "    pub fn flow_export_use_kw(ref_: i32, x: mod_) -> i32;") { return T_FAIL }
+    if not a_true("the keyword C header emits", emit_text(bin, "kwh", KEYWORD_SRC, "use_kw", "", "c-header") == 0) { return T_FAIL }
+    let hdr: string = read_text(t_tmp() + "/kwh.rs")
+    if not a_contains(hdr, "typedef struct mod {\n  int32_t crate;\n  int32_t x;\n} mod;") { return T_FAIL }
+    if not a_contains(hdr, "int32_t flow_export_use_kw(int32_t, mod);") { return T_FAIL }
+    if not a_contains(hdr, "int32_t use_kw(int32_t, mod);") { return T_FAIL }
+    if not a_not_contains(hdr, "mod_") { return T_FAIL }
+    if not write_text(t_tmp() + "/kw.h", hdr) { return T_FAIL }
+    let src: string = t_tmp() + "/kw.flow"
+    let cfile: string = t_tmp() + "/kw_lib.c"
+    if not write_text(src, KEYWORD_SRC) { return T_FAIL }
+    let c: ptr<ProcCmd> = t_cmd(sl_of1(bin))
+    proc_env(c, "FLOWC_IN", src)
+    proc_env(c, "FLOWC_OUT", cfile)
+    proc_env(c, "FLOWC_LIBRARY", "1")
+    proc_env(c, "FLOWC_EXPORT", "use_kw")
+    proc_env(c, "FLOWC_EMIT", "")
+    proc_env(c, "FLOW_REPO_ROOT", t_root())
+    if not a_true("the keyword C library emits", t_run(c) == 0) { return T_FAIL }
+    let cc: ptr<ProcStrs> = sl_of3("cc", "-O0", "-c")
+    sl_push(cc, cfile)
+    sl_push(cc, "-o")
+    sl_push(cc, t_tmp() + "/kw_lib.o")
+    if not a_true("the keyword C library compiles", t_run_argv(cc) == 0) { return T_FAIL }
+    let cmain: string = "#include \"kw.h\"\n#include <stdio.h>\nint main(void) {\n    mod m = { .crate = 5, .x = 2 };\n    if (flow_export_use_kw(1, m) != 3) return 1;\n    if (use_kw(1, m) != 3) return 2;\n    printf(\"kw c ok\\n\");\n    return 0;\n}\n"
+    if not write_text(t_tmp() + "/kw_main.c", cmain) { return T_FAIL }
+    let cav: ptr<ProcStrs> = sl_of3("cc", "-O0", "-I" + t_tmp())
+    sl_push(cav, t_tmp() + "/kw_main.c")
+    sl_push(cav, t_tmp() + "/kw_lib.o")
+    sl_push(cav, "-o")
+    sl_push(cav, t_tmp() + "/kw_c_consumer")
+    if not a_true("the keyword C consumer compiles against the header", t_run_argv(cav) == 0) { return T_FAIL }
+    if not a_true("the keyword C consumer runs", t_run_argv(sl_of1(t_tmp() + "/kw_c_consumer")) == 0) { return T_FAIL }
+    if not a_contains(read_text(t_out()), "kw c ok") { return T_FAIL }
+    let rmain: string = "include!(\"" + t_tmp() + "/kw.rs\");\nfn main() {\n    unsafe {\n        let m = mod_ { crate_: 5, x: 2 };\n        assert_eq!(flow_export_use_kw(1, m), 3);\n        assert_eq!(use_kw(1, m), 3);\n        println!(\"kw rust ok\");\n    }\n}\n"
+    if not write_text(t_tmp() + "/kw_main.rs", rmain) { return T_FAIL }
+    let rav: ptr<ProcStrs> = sl_of3("rustc", "--edition", "2021")
+    sl_push(rav, t_tmp() + "/kw_main.rs")
+    sl_push(rav, "-C")
+    sl_push(rav, "link-arg=" + t_tmp() + "/kw_lib.o")
+    sl_push(rav, "-o")
+    sl_push(rav, t_tmp() + "/kw_rust_consumer")
+    if not a_true("the keyword Rust consumer compiles", t_run_argv(rav) == 0) { return T_FAIL }
+    if not a_true("the keyword Rust consumer runs", t_run_argv(sl_of1(t_tmp() + "/kw_rust_consumer")) == 0) { return T_FAIL }
+    if not a_contains(read_text(t_out()), "kw rust ok") { return T_FAIL }
+    return T_PASS
+}
+
 function main() -> i32 {
     t_begin("rust_ffi")
     if t_need_cc() != T_PASS {
@@ -600,6 +657,8 @@ function main() -> i32 {
     t_end("c_header_bundle_emit", check_c_header_bundle_emit(bin))
     t_start()
     t_end("ffi_buffer_helpers", check_ffi_buffer_helpers(bin))
+    t_start()
+    t_end("keyword_names", check_keyword_names(bin))
     t_done()
     return 0
 }
