@@ -883,6 +883,22 @@ exists.
 
 ## Resolved Questions (Archive)
 
+### 2026-12-17: Zero-copy FFI buffer ABI in the C header (#2020)
+
+**Context:** The generated Rust bindings always include the zero-copy FFI
+buffer ABI (`FlowFfiLayout`, `FlowFfiBuffer`, the `FLOW_FFI_*` constants and
+the inline helpers). The generated C header did not include it, so a C
+consumer had to include `runtime/flow_ffi_buffer.h` by hand.
+
+**Recommendation:** Emit the same buffer ABI section in the generated C
+header behind the same `FLOW_FFI_BUFFER_H` guard as
+`runtime/flow_ffi_buffer.h`. Both headers can then be included in any order
+without duplicate definitions, and the generated header is self-contained.
+The C header already includes `<stddef.h>` for `NULL`.
+
+**Answer (owner, 2026-12-15):** Accepted under the Rust FFI decision ("go
+for it"). Issue #2020 tracks this slice.
+
 ### 2026-12-17: Spans in Rust bindings and C header (#2018)
 
 **Context:** The C backend lowers `span<T>`, `span<mut T>`, `span<T, N>` and

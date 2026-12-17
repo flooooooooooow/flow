@@ -436,6 +436,53 @@ function check_c_header_bundle_emit(bin: string) -> i32 {
     return T_PASS
 }
 
+function check_c_header_buffer(bin: string) -> i32 {
+    let need: i32 = t_need("cc")
+    if need != T_PASS { return need }
+    if not a_true("the buffer C header emits", emit_text(bin, "ffibuf_h", LIB, "add", "", "c-header") == 0) { return T_FAIL }
+    let hdr: string = read_text(t_tmp() + "/ffibuf_h.rs")
+    if not a_contains(hdr, "#ifndef FLOW_FFI_BUFFER_H\n#define FLOW_FFI_BUFFER_H") { return T_FAIL }
+    if not a_contains(hdr, "#define FLOW_FFI_BUFFER_ABI_VERSION 1") { return T_FAIL }
+    if not a_contains(hdr, "#define FLOW_FFI_OWN_OWNED 1") { return T_FAIL }
+    if not a_contains(hdr, "#define FLOW_FFI_ERR_INCOMPATIBLE 6") { return T_FAIL }
+    if not a_contains(hdr, "typedef struct FlowFfiLayout {") { return T_FAIL }
+    if not a_contains(hdr, "typedef struct FlowFfiBuffer {") { return T_FAIL }
+    if not a_contains(hdr, "static inline void flow_ffi_buffer_clear(FlowFfiBuffer *out) {") { return T_FAIL }
+    if not a_contains(hdr, "static inline int32_t flow_ffi_layout_compatible(") { return T_FAIL }
+    if not a_contains(hdr, "static inline int32_t flow_ffi_buffer_try_borrow(") { return T_FAIL }
+    if not a_contains(hdr, "static inline int32_t flow_ffi_buffer_try_own(") { return T_FAIL }
+    if not a_contains(hdr, "#endif /* FLOW_FFI_BUFFER_H */") { return T_FAIL }
+    if not write_text(t_tmp() + "/ffibuf.h", hdr) { return T_FAIL }
+    let main_c: string = "#include \"ffibuf.h\"\n#include \"runtime/flow_ffi_buffer.h\"\n#include <stdio.h>\nint main(void) {\n    int32_t arr[4] = {1, 2, 3, 4};\n    FlowFfiLayout want = {4, 4, 4, 0};\n    FlowFfiLayout have = {4, 4, 4, 0};\n    FlowFfiLayout bad = {4, 8, 4, 0};\n    FlowFfiBuffer b;\n    if (flow_ffi_buffer_try_borrow(&b, arr, 4, &have, &want) != FLOW_FFI_OK) return 1;\n    if (b.data != (void*)arr || b.len != 4 || b.item_size != 4 || b.item_align != 4 || b.ownership != FLOW_FFI_OWN_BORROWED) return 2;\n    if (b.dealloc != NULL || b.dealloc_ctx != NULL) return 3;\n    if (flow_ffi_layout_compatible(arr, 4, &have, &bad) != FLOW_FFI_ERR_STRIDE) return 4;\n    FlowFfiLayout have8 = {8, 8, 1, 0};\n    if (flow_ffi_layout_compatible(arr, 4, &have8, &want) != FLOW_FFI_ERR_INCOMPATIBLE) return 5;\n    int64_t v[2] = {1, 2};\n    FlowFfiLayout have_i64 = {8, 8, 1, 0};\n    FlowFfiBuffer owned;\n    if (flow_ffi_buffer_try_own(&owned, v, 2, &have_i64, &have_i64, (void*)0x20, (void*)0x10) != FLOW_FFI_OK) return 6;\n    if (owned.data != (void*)v || owned.ownership != FLOW_FFI_OWN_OWNED || owned.dealloc != (void*)0x20 || owned.dealloc_ctx != (void*)0x10) return 7;\n    if (flow_ffi_buffer_try_borrow(&b, arr, -1, &have, &want) != FLOW_FFI_ERR_BAD_LEN || b.data != NULL || b.len != 0) return 8;\n    if (flow_ffi_layout_compatible(arr, 4, NULL, &want) != FLOW_FFI_ERR_NULL) return 9;\n    if (flow_ffi_layout_compatible(NULL, 1, &have, &want) != FLOW_FFI_ERR_NULL) return 10;\n    uint8_t raw[8] = {0};\n    FlowFfiLayout want_a8 = {4, 4, 8, 0};\n    FlowFfiLayout have_a1 = {4, 4, 1, 0};\n    if (flow_ffi_layout_compatible(raw + 1, 1, &have_a1, &want_a8) != FLOW_FFI_ERR_BAD_ALIGN) return 11;\n    FlowFfiLayout zero = {0, 0, 4, 0};\n    if (flow_ffi_layout_compatible(arr, 4, &have, &zero) != FLOW_FFI_ERR_BAD_SIZE) return 12;\n    flow_ffi_buffer_clear(&owned);\n    if (owned.data != NULL || owned.len != 0 || owned.item_size != 0 || owned.item_align != 0 || owned.ownership != FLOW_FFI_OWN_BORROWED || owned.dealloc != NULL || owned.dealloc_ctx != NULL) return 13;\n    if (FLOW_FFI_BUFFER_ABI_VERSION != 1) return 14;\n    printf(\"c header buffer ok\\n\");\n    return 0;\n}\n"
+    if not write_text(t_tmp() + "/ffibuf_main.c", main_c) { return T_FAIL }
+    let av: ptr<ProcStrs> = sl_of3("cc", "-O0", "-I" + t_tmp())
+    sl_push(av, "-I" + t_root())
+    sl_push(av, t_tmp() + "/ffibuf_main.c")
+    sl_push(av, "-o")
+    sl_push(av, t_tmp() + "/ffibuf_c_consumer")
+    if not a_true("the C buffer consumer compiles with the generated header and the runtime header", t_run_argv(av) == 0) { return T_FAIL }
+    if not a_true("the C buffer consumer runs", t_run_argv(sl_of1(t_tmp() + "/ffibuf_c_consumer")) == 0) { return T_FAIL }
+    if not a_contains(read_text(t_out()), "c header buffer ok") { return T_FAIL }
+    let rev_c: string = "#include \"runtime/flow_ffi_buffer.h\"\n#include \"ffibuf.h\"\nint main(void) {\n    int32_t arr[2] = {1, 2};\n    FlowFfiLayout lay = {4, 4, 4, 0};\n    FlowFfiBuffer b;\n    if (flow_ffi_buffer_try_borrow(&b, arr, 2, &lay, &lay) != FLOW_FFI_OK) return 1;\n    return b.data != (void*)arr;\n}\n"
+    if not write_text(t_tmp() + "/ffibuf_rev.c", rev_c) { return T_FAIL }
+    let rv: ptr<ProcStrs> = sl_of3("cc", "-O0", "-I" + t_tmp())
+    sl_push(rv, "-I" + t_root())
+    sl_push(rv, t_tmp() + "/ffibuf_rev.c")
+    sl_push(rv, "-o")
+    sl_push(rv, t_tmp() + "/ffibuf_rev_consumer")
+    if not a_true("the runtime header first then the generated header compiles", t_run_argv(rv) == 0) { return T_FAIL }
+    if not a_true("the runtime-first C buffer consumer runs", t_run_argv(sl_of1(t_tmp() + "/ffibuf_rev_consumer")) == 0) { return T_FAIL }
+    let alone_c: string = "#include \"ffibuf.h\"\nint main(void) {\n    FlowFfiLayout lay = {4, 4, 4, 0};\n    int32_t arr[1] = {7};\n    FlowFfiBuffer b;\n    flow_ffi_buffer_clear(&b);\n    if (flow_ffi_buffer_try_borrow(&b, arr, 1, &lay, &lay) != FLOW_FFI_OK) return 1;\n    return 0;\n}\n"
+    if not write_text(t_tmp() + "/ffibuf_alone.c", alone_c) { return T_FAIL }
+    let alv: ptr<ProcStrs> = sl_of3("cc", "-O0", "-I" + t_tmp())
+    sl_push(alv, t_tmp() + "/ffibuf_alone.c")
+    sl_push(alv, "-o")
+    sl_push(alv, t_tmp() + "/ffibuf_alone_consumer")
+    if not a_true("the generated header compiles alone", t_run_argv(alv) == 0) { return T_FAIL }
+    if not a_true("the alone C buffer consumer runs", t_run_argv(sl_of1(t_tmp() + "/ffibuf_alone_consumer")) == 0) { return T_FAIL }
+    return T_PASS
+}
+
 function check_ffi_buffer_helpers(bin: string) -> i32 {
     let need: i32 = t_need("rustc cc")
     if need != T_PASS { return need }
@@ -718,6 +765,8 @@ function main() -> i32 {
     t_end("c_header_plan", check_c_header_plan(bin))
     t_start()
     t_end("c_header_compile", check_c_header_compile(bin))
+    t_start()
+    t_end("c_header_buffer", check_c_header_buffer(bin))
     t_start()
     t_end("c_header_arrays", check_c_header_arrays(bin))
     t_start()
