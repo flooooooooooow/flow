@@ -25,6 +25,8 @@ const SPAN_SRC: string = "@flow_api\nfunction sum_span(xs: span<i32>) -> i32 {\n
 
 const OPAQUE_SRC: string = "extern type Handle\n\n@flow_api\nfunction handle_is_null(h: ptr<Handle>) -> i32 {\n    if h == null as ptr<Handle> {\n        return 1\n    }\n    return 0\n}\n\nfunction handle_roundtrip(h: ptr<Handle>) -> ptr<Handle> {\n    return h\n}\n"
 
+const ALIAS_SRC: string = "type Scalar = f64\nunit Meter\ntype Length = Meter\ntype IntPtr = ptr<i32>\nstruct Vec2 { x: f32, y: f32 }\ntype Point = Vec2\n\n@flow_api\nfunction add_scalar(a: Scalar, b: Scalar) -> Scalar {\n    return a + b\n}\n\nfunction meter_len(m: Length) -> Meter {\n    return m\n}\n\nfunction same_ptr(p: IntPtr) -> IntPtr {\n    return p\n}\n\nfunction take_point(p: Point) -> f32 {\n    return 1.0\n}\n"
+
 function host_bin() -> string {
     let c: ptr<ProcCmd> = t_cmd(sl_of3("./flow", "tool", "compiler/scripts/flowc_host.flow"))
     let _r: i32 = t_run(c)
@@ -786,6 +788,68 @@ function check_opaque(bin: string) -> i32 {
     return T_PASS
 }
 
+function check_alias(bin: string) -> i32 {
+    let need: i32 = t_need("rustc cc")
+    if need != T_PASS { return need }
+    let exports: string = "meter_len,same_ptr,take_point"
+    if not a_true("the alias bindings emit", emit_text(bin, "alias", ALIAS_SRC, exports, "", "rust-ffi") == 0) { return T_FAIL }
+    let rsfile: string = t_tmp() + "/alias.rs"
+    let rs: string = read_text(rsfile)
+    if not a_contains(rs, "    pub fn add_scalar(a: f64, b: f64) -> f64;") { return T_FAIL }
+    if not a_contains(rs, "    pub fn flow_export_meter_len(m: f64) -> f64;") { return T_FAIL }
+    if not a_contains(rs, "    pub fn flow_export_same_ptr(p: *mut i32) -> *mut i32;") { return T_FAIL }
+    if not a_contains(rs, "    pub fn flow_export_take_point(p: Vec2) -> f32;") { return T_FAIL }
+    if not a_contains(rs, "pub struct Vec2 {") { return T_FAIL }
+    if not a_not_contains(rs, "Scalar") { return T_FAIL }
+    if not a_true("the alias C header emits", emit_text(bin, "aliash", ALIAS_SRC, exports, "", "c-header") == 0) { return T_FAIL }
+    let hdr: string = read_text(t_tmp() + "/aliash.rs")
+    if not a_contains(hdr, "double add_scalar(double, double);") { return T_FAIL }
+    if not a_contains(hdr, "double flow_export_meter_len(double);") { return T_FAIL }
+    if not a_contains(hdr, "int32_t* flow_export_same_ptr(int32_t*);") { return T_FAIL }
+    if not a_contains(hdr, "float flow_export_take_point(Vec2);") { return T_FAIL }
+    if not a_contains(hdr, "typedef struct Vec2 {") { return T_FAIL }
+    if not a_not_contains(hdr, "Scalar") { return T_FAIL }
+    if not write_text(t_tmp() + "/alias.h", hdr) { return T_FAIL }
+    let src: string = t_tmp() + "/alias.flow"
+    let cfile: string = t_tmp() + "/alias_lib.c"
+    if not write_text(src, ALIAS_SRC) { return T_FAIL }
+    let c: ptr<ProcCmd> = t_cmd(sl_of1(bin))
+    proc_env(c, "FLOWC_IN", src)
+    proc_env(c, "FLOWC_OUT", cfile)
+    proc_env(c, "FLOWC_LIBRARY", "1")
+    proc_env(c, "FLOWC_EXPORT", exports)
+    proc_env(c, "FLOWC_EMIT", "")
+    proc_env(c, "FLOW_REPO_ROOT", t_root())
+    if not a_true("the alias C library emits", t_run(c) == 0) { return T_FAIL }
+    let cc: ptr<ProcStrs> = sl_of3("cc", "-O0", "-c")
+    sl_push(cc, cfile)
+    sl_push(cc, "-o")
+    sl_push(cc, t_tmp() + "/alias_lib.o")
+    if not a_true("the alias C library compiles", t_run_argv(cc) == 0) { return T_FAIL }
+    let cmain: string = "#include \"alias.h\"\n#include <stdio.h>\nint main(void) {\n    if (add_scalar(1.5, 2.5) != 4.0) return 1;\n    if (flow_export_meter_len(3.25) != 3.25) return 2;\n    int x = 7;\n    if (flow_export_same_ptr(&x) != &x) return 3;\n    Vec2 v = { .x = 2.0f, .y = 3.0f };\n    if (flow_export_take_point(v) != 1.0f) return 4;\n    printf(\"alias c ok\\n\");\n    return 0;\n}\n"
+    if not write_text(t_tmp() + "/alias_main.c", cmain) { return T_FAIL }
+    let cav: ptr<ProcStrs> = sl_of3("cc", "-O0", "-I" + t_tmp())
+    sl_push(cav, t_tmp() + "/alias_main.c")
+    sl_push(cav, t_tmp() + "/alias_lib.o")
+    sl_push(cav, "-o")
+    sl_push(cav, t_tmp() + "/alias_c_consumer")
+    if not a_true("the alias C consumer compiles against the header", t_run_argv(cav) == 0) { return T_FAIL }
+    if not a_true("the alias C consumer runs", t_run_argv(sl_of1(t_tmp() + "/alias_c_consumer")) == 0) { return T_FAIL }
+    if not a_contains(read_text(t_out()), "alias c ok") { return T_FAIL }
+    let rmain: string = "include!(\"" + rsfile + "\");\nfn main() {\n    unsafe {\n        assert_eq!(add_scalar(1.5, 2.5), 4.0);\n        assert_eq!(flow_export_meter_len(3.25), 3.25);\n        let mut x = 7i32;\n        let p = &mut x as *mut i32;\n        assert_eq!(flow_export_same_ptr(p), p);\n        assert_eq!(flow_export_take_point(Vec2 { x: 2.0, y: 3.0 }), 1.0);\n        println!(\"alias rust ok\");\n    }\n}\n"
+    if not write_text(t_tmp() + "/alias_main.rs", rmain) { return T_FAIL }
+    let rav: ptr<ProcStrs> = sl_of3("rustc", "--edition", "2021")
+    sl_push(rav, t_tmp() + "/alias_main.rs")
+    sl_push(rav, "-C")
+    sl_push(rav, "link-arg=" + t_tmp() + "/alias_lib.o")
+    sl_push(rav, "-o")
+    sl_push(rav, t_tmp() + "/alias_rust_consumer")
+    if not a_true("the alias Rust consumer compiles", t_run_argv(rav) == 0) { return T_FAIL }
+    if not a_true("the alias Rust consumer runs", t_run_argv(sl_of1(t_tmp() + "/alias_rust_consumer")) == 0) { return T_FAIL }
+    if not a_contains(read_text(t_out()), "alias rust ok") { return T_FAIL }
+    return T_PASS
+}
+
 function main() -> i32 {
     t_begin("rust_ffi")
     if t_need_cc() != T_PASS {
@@ -844,6 +908,8 @@ function main() -> i32 {
     t_end("spans", check_spans(bin))
     t_start()
     t_end("opaque", check_opaque(bin))
+    t_start()
+    t_end("alias", check_alias(bin))
     t_done()
     return 0
 }

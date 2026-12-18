@@ -24,7 +24,7 @@
 
 import .ast {
     AstArena, AST_NONE, AST_PROGRAM, AST_FN, AST_PARAM, AST_TYPE, AST_STRUCT,
-    AST_FIELD, AST_ENUM, AST_EXTERN_TYPE, AST_EXPORT, AST_ATTR, AST_TYPE_FIXED_ARRAY,
+    AST_FIELD, AST_ENUM, AST_EXTERN_TYPE, AST_TYPE_ALIAS, AST_EXPORT, AST_ATTR, AST_TYPE_FIXED_ARRAY,
     AST_TYPE_CAPABILITY, flowc_ast_reject_unsupported_with_deploy
 }
 import .resolve {
@@ -48,6 +48,9 @@ extern {
 # Same limits as resolve.flow for a bundle's module list.
 const RF_MAX_MODS: i32 = 128
 const RF_PATH_CAP: i32 = 256
+# rf_resolve_alias_ty sentinels: a unit declaration (f64), and an alias cycle.
+const RF_ALIAS_UNIT: i32 = 0 - 2
+const RF_ALIAS_CYCLE: i32 = 0 - 3
 
 struct RfBuf {
     out: ptr<u8>,
@@ -311,6 +314,60 @@ function rf_find_named(arena: AstArena, src: ptr<u8>, ns: i32, ne: i32) -> i32 {
         i = i + 1
     }
     return AST_NONE
+}
+
+# The type alias named by the span, or AST_NONE.
+function rf_find_alias(arena: AstArena, src: ptr<u8>, ns: i32, ne: i32) -> i32 {
+    let mut i: i32 = 0
+    while i < arena.len {
+        if arena.nodes[i].kind == AST_TYPE_ALIAS and arena.nodes[i].name_start >= 0 and rf_span_eq(src, arena.nodes[i].name_start, arena.nodes[i].name_end, ns, ne) == 1 {
+            return i
+        }
+        i = i + 1
+    }
+    return AST_NONE
+}
+
+# Follow type alias names to the underlying type node. Returns `ty` when it is
+# not an alias, RF_ALIAS_UNIT for a unit declaration (f64/double), and
+# RF_ALIAS_CYCLE when the chain loops or is too deep.
+function rf_resolve_alias_ty(arena: AstArena, src: ptr<u8>, ty: i32) -> i32 {
+    let mut cur: i32 = ty
+    let mut n: i32 = 0
+    while n < 32 {
+        if cur == AST_NONE or cur < 0 or cur >= arena.len or arena.nodes[cur].kind != AST_TYPE {
+            return cur
+        }
+        if arena.nodes[cur].a != AST_NONE or arena.nodes[cur].c != AST_NONE or arena.nodes[cur].ival != 0 {
+            return cur
+        }
+        let ns: i32 = arena.nodes[cur].name_start
+        let ne: i32 = arena.nodes[cur].name_end
+        let aid: i32 = rf_find_alias(arena, src, ns, ne)
+        if aid == AST_NONE {
+            return cur
+        }
+        if arena.nodes[aid].a == AST_NONE {
+            return RF_ALIAS_UNIT
+        }
+        cur = arena.nodes[aid].a
+        n = n + 1
+    }
+    return RF_ALIAS_CYCLE
+}
+
+# 1 when `ty` is a dynamic or sized array type node.
+function rf_is_any_array(arena: AstArena, src: ptr<u8>, ty: i32) -> i32 {
+    if ty == AST_NONE or ty < 0 or ty >= arena.len or arena.nodes[ty].kind != AST_TYPE {
+        return 0
+    }
+    if arena.nodes[ty].c == AST_TYPE_FIXED_ARRAY {
+        return 1
+    }
+    if arena.nodes[ty].a != AST_NONE and rf_span_is(src, arena.nodes[ty].name_start, arena.nodes[ty].name_end, "array") == 1 {
+        return 1
+    }
+    return 0
 }
 
 # Write the Rust type for `ty` and mark the structs/enums it names in `need`.
@@ -652,6 +709,24 @@ function rf_type(w: ptr<RfBuf>, arena: AstArena, src: ptr<u8>, ty: i32, need: pt
         if rf_span_is(src, ns, ne, "f32") == 1 { if write == 1 { rf_puts(w, "f32") }; return 1 }
         if rf_span_is(src, ns, ne, "f64") == 1 { if write == 1 { rf_puts(w, "f64") }; return 1 }
         if rf_span_is(src, ns, ne, "bool") == 1 { if write == 1 { rf_puts(w, "bool") }; return 1 }
+        let art: i32 = rf_resolve_alias_ty(arena, src, ty)
+        if art == RF_ALIAS_CYCLE {
+            return 0
+        }
+        if art == RF_ALIAS_UNIT {
+            if write == 1 {
+                rf_puts(w, "f64")
+            }
+            return 1
+        }
+        if art != ty {
+            # The C backend emits an alias to an array as a pointer typedef,
+            # so match a pointer in every position (struct field included).
+            if rf_is_any_array(arena, src, art) == 1 {
+                return rf_type(w, arena, src, art, need, write, wraps, 3)
+            }
+            return rf_type(w, arena, src, art, need, write, wraps, ctx)
+        }
         let tid: i32 = rf_find_named(arena, src, ns, ne)
         if tid == AST_NONE {
             return 0
@@ -938,6 +1013,17 @@ function rf_c_put_type(w: ptr<RfBuf>, arena: AstArena, src: ptr<u8>, ty: i32) ->
     if rf_c_builtin(w, src, ns, ne) == 1 {
         return 1
     }
+    let art: i32 = rf_resolve_alias_ty(arena, src, ty)
+    if art == RF_ALIAS_CYCLE {
+        return 0
+    }
+    if art == RF_ALIAS_UNIT {
+        rf_puts(w, "double")
+        return 1
+    }
+    if art != ty {
+        return rf_c_put_type(w, arena, src, art)
+    }
     let id: i32 = rf_find_named(arena, src, ns, ne)
     if id == AST_NONE or arena.nodes[id].kind == AST_EXTERN_TYPE {
         return 0
@@ -949,9 +1035,17 @@ function rf_c_put_type(w: ptr<RfBuf>, arena: AstArena, src: ptr<u8>, ty: i32) ->
 
 # The pointee type of a pointer: `struct Name*` for a struct, else `T*`.
 function rf_c_put_indirect(w: ptr<RfBuf>, arena: AstArena, src: ptr<u8>, inner: i32) -> i32 {
-    if inner != AST_NONE and inner >= 0 and arena.nodes[inner].kind == AST_TYPE and arena.nodes[inner].a == AST_NONE and arena.nodes[inner].c == AST_NONE {
-        let ns: i32 = arena.nodes[inner].name_start
-        let ne: i32 = arena.nodes[inner].name_end
+    let rt: i32 = rf_resolve_alias_ty(arena, src, inner)
+    if rt == RF_ALIAS_CYCLE {
+        return 0
+    }
+    let mut t: i32 = inner
+    if rt != RF_ALIAS_UNIT and rt != AST_NONE {
+        t = rt
+    }
+    if t != AST_NONE and t >= 0 and t < arena.len and arena.nodes[t].kind == AST_TYPE and arena.nodes[t].a == AST_NONE and arena.nodes[t].c == AST_NONE {
+        let ns: i32 = arena.nodes[t].name_start
+        let ne: i32 = arena.nodes[t].name_end
         let id: i32 = rf_find_named(arena, src, ns, ne)
         if id != AST_NONE and (arena.nodes[id].kind == AST_STRUCT or arena.nodes[id].kind == AST_EXTERN_TYPE) {
             rf_puts(w, "struct ")
@@ -1357,6 +1451,16 @@ function rf_c_type_ready(arena: AstArena, src: ptr<u8>, ty: i32, done: ptr<u8>) 
     }
     if rf_span_is(src, ns, ne, "i8") == 1 or rf_span_is(src, ns, ne, "i16") == 1 or rf_span_is(src, ns, ne, "i32") == 1 or rf_span_is(src, ns, ne, "i64") == 1 or rf_span_is(src, ns, ne, "u8") == 1 or rf_span_is(src, ns, ne, "u16") == 1 or rf_span_is(src, ns, ne, "u32") == 1 or rf_span_is(src, ns, ne, "u64") == 1 or rf_span_is(src, ns, ne, "f32") == 1 or rf_span_is(src, ns, ne, "f64") == 1 or rf_span_is(src, ns, ne, "bool") == 1 or rf_span_is(src, ns, ne, "void") == 1 or rf_span_is(src, ns, ne, "string") == 1 or rf_span_is(src, ns, ne, "str") == 1 {
         return 1
+    }
+    let art: i32 = rf_resolve_alias_ty(arena, src, ty)
+    if art == RF_ALIAS_CYCLE {
+        return 0
+    }
+    if art == RF_ALIAS_UNIT {
+        return 1
+    }
+    if art != ty {
+        return rf_c_type_ready(arena, src, art, done)
     }
     let id: i32 = rf_find_named(arena, src, ns, ne)
     if id == AST_NONE {

@@ -883,6 +883,23 @@ exists.
 
 ## Resolved Questions (Archive)
 
+### 2026-12-18: Type aliases and units in Rust bindings and C header (#2026)
+
+**Context:** Flow programs can use `type Name = Base` and `unit Name` in
+exported signatures. The Rust bindings and C header emitters looked up only
+structs, enums and extern types, so these names failed with the unsupported
+boundary type error. The C backend lowers a unit to `double` and an alias to
+a C typedef of its base type.
+
+**Recommendation:** Resolve alias chains to the underlying boundary type in
+both emitters. Unit declarations map to `f64` in Rust and `double` in C. An
+alias to an array maps to a pointer, matching the C backend's pointer
+typedef. The resolver guards against an alias cycle with the existing
+unsupported boundary type error.
+
+**Answer (owner, 2026-12-15):** Accepted under the Rust FFI decision ("go
+for it"). Issue #2026 tracks this slice.
+
 ### 2026-12-18: Opaque extern types in Rust bindings and C header (#2023)
 
 **Context:** Flow programs expose opaque C handles with `extern type Name`.

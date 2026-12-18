@@ -102,6 +102,11 @@ which the Rust file declares next to the Flow structs. A `cfn` return value
 is `*mut core::ffi::c_void` for the same reason: the C backend returns a
 function pointer as `void*`.
 
+A type alias (`type Name = Base`) and a unit declaration (`unit Name`) map to
+their underlying boundary type. Rust writes the resolved Rust type and the C
+header writes the resolved C type. An alias to an array maps to a pointer,
+matching the C backend's pointer typedef.
+
 An `extern type` is opaque: only a pointer to it is valid at the boundary.
 Rust emits a zero-sized `#[repr(C)]` struct with a private field, so a caller
 cannot construct it by value. A by-value `extern type` stops the emit.
