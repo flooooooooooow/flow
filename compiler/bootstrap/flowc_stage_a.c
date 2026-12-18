@@ -107802,6 +107802,7 @@ int32_t rf_export_name_end(uint8_t* list, int32_t s);
 int32_t rf_export_repeat(uint8_t* list, int32_t s, int32_t e);
 int32_t rf_export_find_fn(AstArena arena, int32_t root, uint8_t* src, uint8_t* list, int32_t s, int32_t e);
 void rf_emit_fn(RfBuf* w, AstArena arena, uint8_t* src, int32_t fn, int32_t kind);
+void rf_emit_opaque(RfBuf* w, AstArena arena, uint8_t* src, int32_t id);
 void rf_emit_struct(RfBuf* w, AstArena arena, uint8_t* src, int32_t id);
 void rf_emit_arr_wrapper(RfBuf* w, AstArena arena, uint8_t* src, int32_t ty);
 void rf_emit_enum(RfBuf* w, AstArena arena, uint8_t* src, int32_t id);
@@ -108122,9 +108123,13 @@ int32_t rf_find_named(AstArena arena, uint8_t* src, int32_t ns, int32_t ne) {
   if (k == AST_ENUM) {
   ok = 1;
 } else {
+  if (k == AST_EXTERN_TYPE) {
+  ok = 1;
+} else {
   if (k == AST_STRUCT) {
   if (((arena).nodes[i]).b == AST_NONE) {
   ok = 1;
+}
 }
 }
 }
@@ -108219,7 +108224,7 @@ int32_t rf_span_elem_ok(AstArena arena, uint8_t* src, int32_t ty) {
   return 0;
 }
   int32_t id = rf_find_named(arena, src, ns, ne);
-  if (id == AST_NONE) {
+  if (id == AST_NONE || ((arena).nodes[id]).kind == AST_EXTERN_TYPE) {
   return 0;
 }
   return 1;
@@ -108540,6 +108545,9 @@ int32_t rf_type(RfBuf* w, AstArena arena, uint8_t* src, int32_t ty, uint8_t* nee
   if (tid == AST_NONE) {
   return 0;
 }
+  if (((arena).nodes[tid]).kind == AST_EXTERN_TYPE && ctx != 3) {
+  return 0;
+}
   if (need != NULL) {
   need[tid] = 1;
 }
@@ -108677,6 +108685,12 @@ void rf_emit_fn(RfBuf* w, AstArena arena, uint8_t* src, int32_t fn, int32_t kind
   int32_t _rt = rf_type(w, arena, src, rt, (uint8_t*)(NULL), 1, (uint8_t*)(NULL), 2);
 }
   rf_puts(w, ";\n");
+}
+
+void rf_emit_opaque(RfBuf* w, AstArena arena, uint8_t* src, int32_t id) {
+  rf_puts(w, "#[allow(non_camel_case_types, non_snake_case, dead_code)]\n#[repr(C)]\npub struct ");
+  rf_put_ident(w, src, ((arena).nodes[id]).name_start, ((arena).nodes[id]).name_end);
+  rf_puts(w, " {\n    _private: [u8; 0],\n}\n\n");
 }
 
 void rf_emit_struct(RfBuf* w, AstArena arena, uint8_t* src, int32_t id) {
@@ -108850,7 +108864,7 @@ int32_t rf_c_put_type(RfBuf* w, AstArena arena, uint8_t* src, int32_t ty) {
   return 1;
 }
   int32_t id = rf_find_named(arena, src, ns, ne);
-  if (id == AST_NONE) {
+  if (id == AST_NONE || ((arena).nodes[id]).kind == AST_EXTERN_TYPE) {
   return 0;
 }
   rf_put_span_raw(w, src, ns, ne);
@@ -108862,7 +108876,7 @@ int32_t rf_c_put_indirect(RfBuf* w, AstArena arena, uint8_t* src, int32_t inner)
   int32_t ns = ((arena).nodes[inner]).name_start;
   int32_t ne = ((arena).nodes[inner]).name_end;
   int32_t id = rf_find_named(arena, src, ns, ne);
-  if (id != AST_NONE && ((arena).nodes[id]).kind == AST_STRUCT) {
+  if (id != AST_NONE && (((arena).nodes[id]).kind == AST_STRUCT || ((arena).nodes[id]).kind == AST_EXTERN_TYPE)) {
   rf_puts(w, "struct ");
   rf_put_span_raw(w, src, ns, ne);
   rf_putc(w, 42);
@@ -109345,6 +109359,21 @@ void rf_emit_c_header(RfBuf* w, AstArena arena, int32_t root, uint8_t* src, uint
   rf_emit_c_ffi_buffer(w);
   rf_puts(w, "#ifdef __cplusplus\nextern \"C\" {\n#endif\n\n");
   int32_t ti = 0;
+  int32_t opaque_count = 0;
+  for (; ti < ((arena).len); ti = ti + 1) {
+  if (need[ti] == 1 && ((arena).nodes[ti]).kind == AST_EXTERN_TYPE) {
+  rf_puts(w, "typedef struct ");
+  rf_put_span_raw(w, src, ((arena).nodes[ti]).name_start, ((arena).nodes[ti]).name_end);
+  rf_putc(w, 32);
+  rf_put_span_raw(w, src, ((arena).nodes[ti]).name_start, ((arena).nodes[ti]).name_end);
+  rf_puts(w, ";\n");
+  opaque_count = (opaque_count + 1);
+}
+}
+  if (opaque_count > 0) {
+  rf_putc(w, 10);
+}
+  ti = 0;
   for (; ti < ((arena).len); ti = ti + 1) {
   if (need[ti] == 1 && ((arena).nodes[ti]).kind == AST_ENUM) {
   rf_c_emit_enum(w, arena, src, ti);
@@ -109639,6 +109668,12 @@ int32_t rf_emit_bindings(AstArena arena, int32_t root, uint8_t* src, uint8_t* ou
   rf_puts((&w), "#[allow(non_camel_case_types, non_snake_case, dead_code)]\n#[repr(C)]\n#[derive(Copy, Clone)]\npub struct FlowSpan<T> {\n    pub data: *mut T,\n    pub len: i32,\n}\n\n");
 }
   int32_t ti = 0;
+  for (; ti < ((arena).len); ti = ti + 1) {
+  if (need[ti] == 1 && ((arena).nodes[ti]).kind == AST_EXTERN_TYPE) {
+  rf_emit_opaque((&w), arena, src, ti);
+}
+}
+  ti = 0;
   for (; ti < ((arena).len); ti = ti + 1) {
   if (need[ti] == 1 && ((arena).nodes[ti]).kind == AST_ENUM) {
   rf_emit_enum((&w), arena, src, ti);
