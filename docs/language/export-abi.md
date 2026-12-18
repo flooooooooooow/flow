@@ -92,6 +92,8 @@ Boundary types map as follows:
 | `span<T>`, `span<mut T>`, `span<T, N>`, `&[T]`, `&mut [T]` | `FlowSpan<T>` |
 | `cfn(A) -> R` (parameter, field or nested type) | `Option<unsafe extern "C" fn(A) -> R>` |
 | `cfn(A) -> R` (function return) | `*mut core::ffi::c_void` |
+| `ptr<Opaque>` for `extern type Opaque` | `*mut Opaque` |
+| `extern type Opaque` | `#[repr(C)] pub struct Opaque { _private: [u8; 0] }` |
 | struct, enum | the same name, declared above the extern block |
 
 Sized arrays follow the C backend's ABI: a parameter decays to a pointer to
@@ -99,6 +101,10 @@ its row, and a return value is the `__flowc_arr_<mangle>` wrapper struct,
 which the Rust file declares next to the Flow structs. A `cfn` return value
 is `*mut core::ffi::c_void` for the same reason: the C backend returns a
 function pointer as `void*`.
+
+An `extern type` is opaque: only a pointer to it is valid at the boundary.
+Rust emits a zero-sized `#[repr(C)]` struct with a private field, so a caller
+cannot construct it by value. A by-value `extern type` stops the emit.
 
 A closure, vector, generic type, unknown type or overloaded export stops the
 emit with `flowc rust-ffi: line N: ...` and a nonzero exit status. A span
@@ -138,12 +144,15 @@ C++. It writes:
   same `FLOW_FFI_BUFFER_H` guard as `runtime/flow_ffi_buffer.h`, so a C
   consumer can include both headers in any order.
 
+- `typedef struct Name Name;` for each needed opaque `extern type`.
 - `typedef enum { Name_V0, ... } Name_Tag;` and
   `typedef struct { Name_Tag tag; } Name;` for each needed enum.
 - `typedef struct Name { ... } Name;` for each needed non-generic struct,
   in by-value dependency order. Fixed arrays appear as `T field[N]`, dynamic
   arrays as `T*`, `string`/`str` as `const char*`, `ptr<T>` as `T*`, and
   `cfn(...) -> R` parameters and fields as `R (*)(...)` or `R (*field)(...)`.
+  A pointer to an opaque `extern type` is `struct Name*`; the opaque type
+  itself has no by-value size.
 - A sized array parameter is `T*`, and a nested sized array parameter keeps
   its row shape as `T [N][M]`. A sized array return type is the guarded
   `__flowc_arr_<mangle>` wrapper typedef, written once before the
@@ -158,10 +167,10 @@ C++. It writes:
   parameters are written as `(void)`. A `cfn` return type is `void*`, as
   the C backend emits it.
 
-A closure, vector, generic type, unknown type or overloaded export stops the
-emit with `flowc c-header: line N: ...` and a nonzero exit status. A span
-whose element type is not a scalar, `bool`, non-generic struct or enum also
-stops the emit.
+A by-value `extern type`, closure, vector, generic type, unknown type or
+overloaded export stops the emit with `flowc c-header: line N: ...` and a
+nonzero exit status. A span whose element type is not a scalar, `bool`,
+non-generic struct or enum also stops the emit.
 
 With imports or bundle mode, the header emitter reads the entry module and
 its imports in C bundle order. `--export` names are matched across all
