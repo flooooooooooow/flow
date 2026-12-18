@@ -107772,6 +107772,10 @@ typedef struct RfBuf {
 static const int32_t RF_MAX_MODS = 128;
 #undef RF_PATH_CAP
 static const int32_t RF_PATH_CAP = 256;
+#undef RF_ALIAS_UNIT
+static const int32_t RF_ALIAS_UNIT = (0 - 2);
+#undef RF_ALIAS_CYCLE
+static const int32_t RF_ALIAS_CYCLE = (0 - 3);
 void rf_putc(RfBuf* w, int32_t c);
 void rf_puts(RfBuf* w, const char* s);
 void rf_put_span_raw(RfBuf* w, uint8_t* src, int32_t s, int32_t e);
@@ -107788,6 +107792,9 @@ void rf_fail_at(RfBuf* w, uint8_t* src, int32_t pos, const char* msg);
 int32_t rf_fn_in_entry(RfBuf* w, AstArena arena, int32_t fn);
 int32_t rf_unwrap(AstArena arena, int32_t item, int32_t want);
 int32_t rf_find_named(AstArena arena, uint8_t* src, int32_t ns, int32_t ne);
+int32_t rf_find_alias(AstArena arena, uint8_t* src, int32_t ns, int32_t ne);
+int32_t rf_resolve_alias_ty(AstArena arena, uint8_t* src, int32_t ty);
+int32_t rf_is_any_array(AstArena arena, uint8_t* src, int32_t ty);
 int32_t rf_is_sized_array(AstArena arena, uint8_t* src, int32_t ty);
 int32_t rf_is_span(AstArena arena, uint8_t* src, int32_t ty);
 int32_t rf_span_elem_ok(AstArena arena, uint8_t* src, int32_t ty);
@@ -107802,6 +107809,7 @@ int32_t rf_export_name_end(uint8_t* list, int32_t s);
 int32_t rf_export_repeat(uint8_t* list, int32_t s, int32_t e);
 int32_t rf_export_find_fn(AstArena arena, int32_t root, uint8_t* src, uint8_t* list, int32_t s, int32_t e);
 void rf_emit_fn(RfBuf* w, AstArena arena, uint8_t* src, int32_t fn, int32_t kind);
+void rf_emit_opaque(RfBuf* w, AstArena arena, uint8_t* src, int32_t id);
 void rf_emit_struct(RfBuf* w, AstArena arena, uint8_t* src, int32_t id);
 void rf_emit_arr_wrapper(RfBuf* w, AstArena arena, uint8_t* src, int32_t ty);
 void rf_emit_enum(RfBuf* w, AstArena arena, uint8_t* src, int32_t id);
@@ -108122,9 +108130,13 @@ int32_t rf_find_named(AstArena arena, uint8_t* src, int32_t ns, int32_t ne) {
   if (k == AST_ENUM) {
   ok = 1;
 } else {
+  if (k == AST_EXTERN_TYPE) {
+  ok = 1;
+} else {
   if (k == AST_STRUCT) {
   if (((arena).nodes[i]).b == AST_NONE) {
   ok = 1;
+}
 }
 }
 }
@@ -108133,6 +108145,53 @@ int32_t rf_find_named(AstArena arena, uint8_t* src, int32_t ns, int32_t ne) {
 }
 }
   return AST_NONE;
+}
+
+int32_t rf_find_alias(AstArena arena, uint8_t* src, int32_t ns, int32_t ne) {
+  int32_t i = 0;
+  for (; i < ((arena).len); i = i + 1) {
+  if (((arena).nodes[i]).kind == AST_TYPE_ALIAS && ((arena).nodes[i]).name_start >= 0 && rf_span_eq(src, ((arena).nodes[i]).name_start, ((arena).nodes[i]).name_end, ns, ne) == 1) {
+  return i;
+}
+}
+  return AST_NONE;
+}
+
+int32_t rf_resolve_alias_ty(AstArena arena, uint8_t* src, int32_t ty) {
+  int32_t cur = ty;
+  int32_t n = 0;
+  for (; n < (32); n = n + 1) {
+  if (cur == AST_NONE || cur < 0 || cur >= (arena).len || ((arena).nodes[cur]).kind != AST_TYPE) {
+  return cur;
+}
+  if (((arena).nodes[cur]).a != AST_NONE || ((arena).nodes[cur]).c != AST_NONE || ((arena).nodes[cur]).ival != 0) {
+  return cur;
+}
+  int32_t ns = ((arena).nodes[cur]).name_start;
+  int32_t ne = ((arena).nodes[cur]).name_end;
+  int32_t aid = rf_find_alias(arena, src, ns, ne);
+  if (aid == AST_NONE) {
+  return cur;
+}
+  if (((arena).nodes[aid]).a == AST_NONE) {
+  return RF_ALIAS_UNIT;
+}
+  cur = ((arena).nodes[aid]).a;
+}
+  return RF_ALIAS_CYCLE;
+}
+
+int32_t rf_is_any_array(AstArena arena, uint8_t* src, int32_t ty) {
+  if (ty == AST_NONE || ty < 0 || ty >= (arena).len || ((arena).nodes[ty]).kind != AST_TYPE) {
+  return 0;
+}
+  if (((arena).nodes[ty]).c == AST_TYPE_FIXED_ARRAY) {
+  return 1;
+}
+  if (((arena).nodes[ty]).a != AST_NONE && rf_span_is(src, ((arena).nodes[ty]).name_start, ((arena).nodes[ty]).name_end, "array") == 1) {
+  return 1;
+}
+  return 0;
 }
 
 int32_t rf_is_sized_array(AstArena arena, uint8_t* src, int32_t ty) {
@@ -108219,7 +108278,7 @@ int32_t rf_span_elem_ok(AstArena arena, uint8_t* src, int32_t ty) {
   return 0;
 }
   int32_t id = rf_find_named(arena, src, ns, ne);
-  if (id == AST_NONE) {
+  if (id == AST_NONE || ((arena).nodes[id]).kind == AST_EXTERN_TYPE) {
   return 0;
 }
   return 1;
@@ -108293,6 +108352,7 @@ int32_t rf_mangle_eq(AstArena arena, uint8_t* src, int32_t a, int32_t b) {
 }
 
 int32_t rf_type(RfBuf* w, AstArena arena, uint8_t* src, int32_t ty, uint8_t* need, int32_t write, uint8_t* wraps, int32_t ctx) {
+  __flowc_tail: ;
   if (ty == AST_NONE) {
   if (write == 1) {
   rf_puts(w, "()");
@@ -108536,8 +108596,63 @@ int32_t rf_type(RfBuf* w, AstArena arena, uint8_t* src, int32_t ty, uint8_t* nee
 }
   return 1;
 }
+  int32_t art = rf_resolve_alias_ty(arena, src, ty);
+  if (art == RF_ALIAS_CYCLE) {
+  return 0;
+}
+  if (art == RF_ALIAS_UNIT) {
+  if (write == 1) {
+  rf_puts(w, "f64");
+}
+  return 1;
+}
+  if (art != ty) {
+  if (rf_is_any_array(arena, src, art) == 1) {
+  {
+  __auto_type __flowc_targ0 = w;
+  __auto_type __flowc_targ1 = arena;
+  __auto_type __flowc_targ2 = src;
+  __auto_type __flowc_targ3 = art;
+  __auto_type __flowc_targ4 = need;
+  __auto_type __flowc_targ5 = write;
+  __auto_type __flowc_targ6 = wraps;
+  __auto_type __flowc_targ7 = 3;
+  w = __flowc_targ0;
+  arena = __flowc_targ1;
+  src = __flowc_targ2;
+  ty = __flowc_targ3;
+  need = __flowc_targ4;
+  write = __flowc_targ5;
+  wraps = __flowc_targ6;
+  ctx = __flowc_targ7;
+  goto __flowc_tail;
+  }
+}
+  {
+  __auto_type __flowc_targ0 = w;
+  __auto_type __flowc_targ1 = arena;
+  __auto_type __flowc_targ2 = src;
+  __auto_type __flowc_targ3 = art;
+  __auto_type __flowc_targ4 = need;
+  __auto_type __flowc_targ5 = write;
+  __auto_type __flowc_targ6 = wraps;
+  __auto_type __flowc_targ7 = ctx;
+  w = __flowc_targ0;
+  arena = __flowc_targ1;
+  src = __flowc_targ2;
+  ty = __flowc_targ3;
+  need = __flowc_targ4;
+  write = __flowc_targ5;
+  wraps = __flowc_targ6;
+  ctx = __flowc_targ7;
+  goto __flowc_tail;
+  }
+}
   int32_t tid = rf_find_named(arena, src, ns, ne);
   if (tid == AST_NONE) {
+  return 0;
+}
+  if (((arena).nodes[tid]).kind == AST_EXTERN_TYPE && ctx != 3) {
   return 0;
 }
   if (need != NULL) {
@@ -108679,6 +108794,12 @@ void rf_emit_fn(RfBuf* w, AstArena arena, uint8_t* src, int32_t fn, int32_t kind
   rf_puts(w, ";\n");
 }
 
+void rf_emit_opaque(RfBuf* w, AstArena arena, uint8_t* src, int32_t id) {
+  rf_puts(w, "#[allow(non_camel_case_types, non_snake_case, dead_code)]\n#[repr(C)]\npub struct ");
+  rf_put_ident(w, src, ((arena).nodes[id]).name_start, ((arena).nodes[id]).name_end);
+  rf_puts(w, " {\n    _private: [u8; 0],\n}\n\n");
+}
+
 void rf_emit_struct(RfBuf* w, AstArena arena, uint8_t* src, int32_t id) {
   rf_puts(w, "#[allow(non_camel_case_types, non_snake_case, dead_code)]\n#[repr(C)]\n#[derive(Copy, Clone)]\npub struct ");
   rf_put_ident(w, src, ((arena).nodes[id]).name_start, ((arena).nodes[id]).name_end);
@@ -108799,6 +108920,7 @@ int32_t rf_c_builtin(RfBuf* w, uint8_t* src, int32_t ns, int32_t ne) {
 }
 
 int32_t rf_c_put_type(RfBuf* w, AstArena arena, uint8_t* src, int32_t ty) {
+  __flowc_tail: ;
   if (ty == AST_NONE || ty < 0 || ty >= (arena).len || ((arena).nodes[ty]).kind != AST_TYPE) {
   return 0;
 }
@@ -108849,8 +108971,29 @@ int32_t rf_c_put_type(RfBuf* w, AstArena arena, uint8_t* src, int32_t ty) {
   if (rf_c_builtin(w, src, ns, ne) == 1) {
   return 1;
 }
+  int32_t art = rf_resolve_alias_ty(arena, src, ty);
+  if (art == RF_ALIAS_CYCLE) {
+  return 0;
+}
+  if (art == RF_ALIAS_UNIT) {
+  rf_puts(w, "double");
+  return 1;
+}
+  if (art != ty) {
+  {
+  __auto_type __flowc_targ0 = w;
+  __auto_type __flowc_targ1 = arena;
+  __auto_type __flowc_targ2 = src;
+  __auto_type __flowc_targ3 = art;
+  w = __flowc_targ0;
+  arena = __flowc_targ1;
+  src = __flowc_targ2;
+  ty = __flowc_targ3;
+  goto __flowc_tail;
+  }
+}
   int32_t id = rf_find_named(arena, src, ns, ne);
-  if (id == AST_NONE) {
+  if (id == AST_NONE || ((arena).nodes[id]).kind == AST_EXTERN_TYPE) {
   return 0;
 }
   rf_put_span_raw(w, src, ns, ne);
@@ -108858,11 +109001,19 @@ int32_t rf_c_put_type(RfBuf* w, AstArena arena, uint8_t* src, int32_t ty) {
 }
 
 int32_t rf_c_put_indirect(RfBuf* w, AstArena arena, uint8_t* src, int32_t inner) {
-  if (inner != AST_NONE && inner >= 0 && ((arena).nodes[inner]).kind == AST_TYPE && ((arena).nodes[inner]).a == AST_NONE && ((arena).nodes[inner]).c == AST_NONE) {
-  int32_t ns = ((arena).nodes[inner]).name_start;
-  int32_t ne = ((arena).nodes[inner]).name_end;
+  int32_t rt = rf_resolve_alias_ty(arena, src, inner);
+  if (rt == RF_ALIAS_CYCLE) {
+  return 0;
+}
+  int32_t t = inner;
+  if (rt != RF_ALIAS_UNIT && rt != AST_NONE) {
+  t = rt;
+}
+  if (t != AST_NONE && t >= 0 && t < (arena).len && ((arena).nodes[t]).kind == AST_TYPE && ((arena).nodes[t]).a == AST_NONE && ((arena).nodes[t]).c == AST_NONE) {
+  int32_t ns = ((arena).nodes[t]).name_start;
+  int32_t ne = ((arena).nodes[t]).name_end;
   int32_t id = rf_find_named(arena, src, ns, ne);
-  if (id != AST_NONE && ((arena).nodes[id]).kind == AST_STRUCT) {
+  if (id != AST_NONE && (((arena).nodes[id]).kind == AST_STRUCT || ((arena).nodes[id]).kind == AST_EXTERN_TYPE)) {
   rf_puts(w, "struct ");
   rf_put_span_raw(w, src, ns, ne);
   rf_putc(w, 42);
@@ -109279,6 +109430,26 @@ int32_t rf_c_type_ready(AstArena arena, uint8_t* src, int32_t ty, uint8_t* done)
   if (rf_span_is(src, ns, ne, "i8") == 1 || rf_span_is(src, ns, ne, "i16") == 1 || rf_span_is(src, ns, ne, "i32") == 1 || rf_span_is(src, ns, ne, "i64") == 1 || rf_span_is(src, ns, ne, "u8") == 1 || rf_span_is(src, ns, ne, "u16") == 1 || rf_span_is(src, ns, ne, "u32") == 1 || rf_span_is(src, ns, ne, "u64") == 1 || rf_span_is(src, ns, ne, "f32") == 1 || rf_span_is(src, ns, ne, "f64") == 1 || rf_span_is(src, ns, ne, "bool") == 1 || rf_span_is(src, ns, ne, "void") == 1 || rf_span_is(src, ns, ne, "string") == 1 || rf_span_is(src, ns, ne, "str") == 1) {
   return 1;
 }
+  int32_t art = rf_resolve_alias_ty(arena, src, ty);
+  if (art == RF_ALIAS_CYCLE) {
+  return 0;
+}
+  if (art == RF_ALIAS_UNIT) {
+  return 1;
+}
+  if (art != ty) {
+  {
+  __auto_type __flowc_targ0 = arena;
+  __auto_type __flowc_targ1 = src;
+  __auto_type __flowc_targ2 = art;
+  __auto_type __flowc_targ3 = done;
+  arena = __flowc_targ0;
+  src = __flowc_targ1;
+  ty = __flowc_targ2;
+  done = __flowc_targ3;
+  goto __flowc_tail;
+  }
+}
   int32_t id = rf_find_named(arena, src, ns, ne);
   if (id == AST_NONE) {
   return 0;
@@ -109345,6 +109516,21 @@ void rf_emit_c_header(RfBuf* w, AstArena arena, int32_t root, uint8_t* src, uint
   rf_emit_c_ffi_buffer(w);
   rf_puts(w, "#ifdef __cplusplus\nextern \"C\" {\n#endif\n\n");
   int32_t ti = 0;
+  int32_t opaque_count = 0;
+  for (; ti < ((arena).len); ti = ti + 1) {
+  if (need[ti] == 1 && ((arena).nodes[ti]).kind == AST_EXTERN_TYPE) {
+  rf_puts(w, "typedef struct ");
+  rf_put_span_raw(w, src, ((arena).nodes[ti]).name_start, ((arena).nodes[ti]).name_end);
+  rf_putc(w, 32);
+  rf_put_span_raw(w, src, ((arena).nodes[ti]).name_start, ((arena).nodes[ti]).name_end);
+  rf_puts(w, ";\n");
+  opaque_count = (opaque_count + 1);
+}
+}
+  if (opaque_count > 0) {
+  rf_putc(w, 10);
+}
+  ti = 0;
   for (; ti < ((arena).len); ti = ti + 1) {
   if (need[ti] == 1 && ((arena).nodes[ti]).kind == AST_ENUM) {
   rf_c_emit_enum(w, arena, src, ti);
@@ -109639,6 +109825,12 @@ int32_t rf_emit_bindings(AstArena arena, int32_t root, uint8_t* src, uint8_t* ou
   rf_puts((&w), "#[allow(non_camel_case_types, non_snake_case, dead_code)]\n#[repr(C)]\n#[derive(Copy, Clone)]\npub struct FlowSpan<T> {\n    pub data: *mut T,\n    pub len: i32,\n}\n\n");
 }
   int32_t ti = 0;
+  for (; ti < ((arena).len); ti = ti + 1) {
+  if (need[ti] == 1 && ((arena).nodes[ti]).kind == AST_EXTERN_TYPE) {
+  rf_emit_opaque((&w), arena, src, ti);
+}
+}
+  ti = 0;
   for (; ti < ((arena).len); ti = ti + 1) {
   if (need[ti] == 1 && ((arena).nodes[ti]).kind == AST_ENUM) {
   rf_emit_enum((&w), arena, src, ti);
