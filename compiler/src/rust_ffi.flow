@@ -24,7 +24,7 @@
 
 import .ast {
     AstArena, AST_NONE, AST_PROGRAM, AST_FN, AST_PARAM, AST_TYPE, AST_STRUCT,
-    AST_FIELD, AST_ENUM, AST_EXPORT, AST_ATTR, AST_TYPE_FIXED_ARRAY,
+    AST_FIELD, AST_ENUM, AST_EXTERN_TYPE, AST_EXPORT, AST_ATTR, AST_TYPE_FIXED_ARRAY,
     AST_TYPE_CAPABILITY, flowc_ast_reject_unsupported_with_deploy
 }
 import .resolve {
@@ -298,6 +298,8 @@ function rf_find_named(arena: AstArena, src: ptr<u8>, ns: i32, ne: i32) -> i32 {
         let mut ok: i32 = 0
         if k == AST_ENUM {
             ok = 1
+        } elif k == AST_EXTERN_TYPE {
+            ok = 1
         } elif k == AST_STRUCT {
             if arena.nodes[i].b == AST_NONE {
                 ok = 1
@@ -380,7 +382,7 @@ function rf_span_elem_ok(arena: AstArena, src: ptr<u8>, ty: i32) -> i32 {
         return 0
     }
     let id: i32 = rf_find_named(arena, src, ns, ne)
-    if id == AST_NONE {
+    if id == AST_NONE or arena.nodes[id].kind == AST_EXTERN_TYPE {
         return 0
     }
     return 1
@@ -654,6 +656,11 @@ function rf_type(w: ptr<RfBuf>, arena: AstArena, src: ptr<u8>, ty: i32, need: pt
         if tid == AST_NONE {
             return 0
         }
+        # An opaque extern type has no by-value layout; only a pointer to it
+        # is valid at the boundary (ctx 3 is a pointee).
+        if arena.nodes[tid].kind == AST_EXTERN_TYPE and ctx != 3 {
+            return 0
+        }
         if need != null {
             need[tid] = 1
         }
@@ -798,6 +805,12 @@ function rf_emit_fn(w: ptr<RfBuf>, arena: AstArena, src: ptr<u8>, fn: i32, kind:
     rf_puts(w, ";\n")
 }
 
+function rf_emit_opaque(w: ptr<RfBuf>, arena: AstArena, src: ptr<u8>, id: i32) {
+    rf_puts(w, "#[allow(non_camel_case_types, non_snake_case, dead_code)]\n#[repr(C)]\npub struct ")
+    rf_put_ident(w, src, arena.nodes[id].name_start, arena.nodes[id].name_end)
+    rf_puts(w, " {\n    _private: [u8; 0],\n}\n\n")
+}
+
 function rf_emit_struct(w: ptr<RfBuf>, arena: AstArena, src: ptr<u8>, id: i32) {
     rf_puts(w, "#[allow(non_camel_case_types, non_snake_case, dead_code)]\n#[repr(C)]\n#[derive(Copy, Clone)]\npub struct ")
     rf_put_ident(w, src, arena.nodes[id].name_start, arena.nodes[id].name_end)
@@ -926,7 +939,7 @@ function rf_c_put_type(w: ptr<RfBuf>, arena: AstArena, src: ptr<u8>, ty: i32) ->
         return 1
     }
     let id: i32 = rf_find_named(arena, src, ns, ne)
-    if id == AST_NONE {
+    if id == AST_NONE or arena.nodes[id].kind == AST_EXTERN_TYPE {
         return 0
     }
     # C names stay raw: a Rust keyword type such as `mod` is `mod` in C.
@@ -940,7 +953,7 @@ function rf_c_put_indirect(w: ptr<RfBuf>, arena: AstArena, src: ptr<u8>, inner: 
         let ns: i32 = arena.nodes[inner].name_start
         let ne: i32 = arena.nodes[inner].name_end
         let id: i32 = rf_find_named(arena, src, ns, ne)
-        if id != AST_NONE and arena.nodes[id].kind == AST_STRUCT {
+        if id != AST_NONE and (arena.nodes[id].kind == AST_STRUCT or arena.nodes[id].kind == AST_EXTERN_TYPE) {
             rf_puts(w, "struct ")
             rf_put_span_raw(w, src, ns, ne)
             rf_putc(w, 42)
@@ -1420,6 +1433,22 @@ function rf_emit_c_header(w: ptr<RfBuf>, arena: AstArena, root: i32, src: ptr<u8
     rf_puts(w, "#ifdef __cplusplus\nextern \"C\" {\n#endif\n\n")
 
     let mut ti: i32 = 0
+    let mut opaque_count: i32 = 0
+    while ti < arena.len {
+        if need[ti] == 1 and arena.nodes[ti].kind == AST_EXTERN_TYPE {
+            rf_puts(w, "typedef struct ")
+            rf_put_span_raw(w, src, arena.nodes[ti].name_start, arena.nodes[ti].name_end)
+            rf_putc(w, 32)
+            rf_put_span_raw(w, src, arena.nodes[ti].name_start, arena.nodes[ti].name_end)
+            rf_puts(w, ";\n")
+            opaque_count = opaque_count + 1
+        }
+        ti = ti + 1
+    }
+    if opaque_count > 0 {
+        rf_putc(w, 10)
+    }
+    ti = 0
     while ti < arena.len {
         if need[ti] == 1 and arena.nodes[ti].kind == AST_ENUM {
             rf_c_emit_enum(w, arena, src, ti)
@@ -1730,6 +1759,13 @@ function rf_emit_bindings(arena: AstArena, root: i32, src: ptr<u8>, out: ptr<u8>
     }
 
     let mut ti: i32 = 0
+    while ti < arena.len {
+        if need[ti] == 1 and arena.nodes[ti].kind == AST_EXTERN_TYPE {
+            rf_emit_opaque(&w, arena, src, ti)
+        }
+        ti = ti + 1
+    }
+    ti = 0
     while ti < arena.len {
         if need[ti] == 1 and arena.nodes[ti].kind == AST_ENUM {
             rf_emit_enum(&w, arena, src, ti)

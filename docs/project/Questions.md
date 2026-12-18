@@ -883,6 +883,23 @@ exists.
 
 ## Resolved Questions (Archive)
 
+### 2026-12-18: Opaque extern types in Rust bindings and C header (#2023)
+
+**Context:** Flow programs expose opaque C handles with `extern type Name`.
+The Rust bindings and C header emitters only looked up structs and enums, so
+an exported function with `ptr<Name>` failed with the unsupported boundary
+type error.
+
+**Recommendation:** Find `extern type` declarations by name. In Rust, emit a
+zero-sized `#[repr(C)]` struct with a private field and map `ptr<Name>` to
+`*mut Name`. In the C header, emit the `typedef struct Name Name;` forward
+declaration and use `struct Name*` for pointers. Reject a by-value opaque
+type with the existing unsupported boundary type error, because it has no
+size or layout.
+
+**Answer (owner, 2026-12-15):** Accepted under the Rust FFI decision ("go
+for it"). Issue #2023 tracks this slice.
+
 ### 2026-12-17: Zero-copy FFI buffer ABI in the C header (#2020)
 
 **Context:** The generated Rust bindings always include the zero-copy FFI
