@@ -1,0 +1,99 @@
+# Mechanically verified Flow programs: implementation contract (proposal)
+
+This extends the existing [VS-00 baseline](verified-synthesis-baseline.md) and [verified synthesis backlog](../project/research-backlog.md), formerly #1793. It does not replace them or change stable language semantics. Reference: [Rattle](https://github.com/anthropics/rattle), its [program logic and backend](https://github.com/anthropics/rattle/tree/main/rattle) and [threat model](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md). Rattle is a research preview with known soundness gaps; it is not a trusted production dependency.
+
+## Objective and architecture
+
+Prove AI-authored or human-authored programs against independently controlled specifications. Separate source/IR correctness, translation correctness and executable correctness. Reuse the existing Flow compiler and optional flow-verify package; do not create a second ledger or proof syntax. AI proposes code, invariants and proofs, never verdicts. The independent checker decides. Ordinary builds remain compatible; a proposed opt-in verified build fails closed on unresolved obligations. No public CLI spelling is approved here.
+
+| Existing anchor | Reuse |
+| --- | --- |
+| compiler/src/semantic_facts.flow | Bind obligations and evidence to existing facts or compatible sidecar |
+| compiler/src/semantic_pipeline.flow | Ledger and independently checked promotion |
+| compiler/src/dynamic_invariants.flow | Candidate discovery, not proof |
+| compiler/src/proof_lower.flow | Preserve proof obligations before erasure |
+| compiler/scripts/parity_proofs.flow | Preserve syntax and documentation parity, not truth |
+| lib/verify/ and examples/verify/ | Lemma and theorem corpus; classify actual proof status |
+| formal/ | Existing Lean experiments; audit placeholders and axioms |
+| tools/compiler_research/ and Jester | Reuse transformation candidates and equivalence controls |
+| guarantee blocks | Preserve runtime enforcement until static discharge is established |
+
+## Dependency-ordered checklist
+
+### VS-00: baseline and trust decisions
+- [ ] Pin source revision, compiler, solver, proof kernel and toolchain identities; inspect current proof lowering, tests and fact consumers.
+- [ ] Extend existing oracle corpus to integer boundaries, IEEE NaN/Inf/signed zero, arrays, stateful DSP, discrete/continuous invariants and actual secret sinks.
+- [ ] Approve exact scalar semantics (width, signedness, overflow, division by zero, shifts, evaluation order, traps), trusted base and resource budgets. Record unresolved semantics in Questions.md.
+- [ ] Inventory proof corpus: parsed, documented, assumed, tested, bounded, independently proved; never infer truth from a generated proof document.
+
+### VS-01: evidence boundary
+- [ ] Bind canonical typed obligation, assumptions, subject/reference digests, dependency digests, semantic version, target and checker identity to evidence.
+- [ ] Require independent validation before optimizer promotion; keep existing untrusted status fields from authorizing verified rewrites.
+- [ ] Reject stale, forged, mismatched, malformed and cyclic evidence; distinguish unknown, refuted, tested, bounded, guarded and proven.
+
+### VS-02: first actual verifier
+- [ ] Define restricted typed scalar IR and independent reference semantics; initially exclude pointers, floats, effects, recursion, concurrency and FFI.
+- [ ] Generate verification conditions from existing theorem/assume/therefore AST before proof erasure; distinguish local assumptions from globally authorized axioms.
+- [ ] Encode fixed-width integer/boolean obligations in SMT-LIB, including definedness and traps. Check reference model against exhaustive small domains.
+- [ ] Invoke a pinned optional solver using std.process with bounded resources and no shell. Missing solver, timeout, unsupported input and malformed output fail closed.
+- [ ] Replay SAT witnesses in independent evaluator; distinguish solver-trusted UNSAT from independently checked proof certificates.
+- [ ] Evaluate Lean 4 as certificate kernel and Rattle/AnTT as research reference; choose a pinned certificate format with independent checking. No unchecked sorry/admit, arbitrary axioms or proof holes.
+
+### VS-03 to VS-07: program logic and synthesis
+- [ ] VS-03: machine-readable counterexamples, replay, bounded generate/check/refine loop; no model-authored verdicts.
+- [ ] VS-04: translation validation for one pure integer FIR transform, including traps and definedness; connect to existing optimizer and Jester controls.
+- [ ] VS-05: non-vacuity witnesses, specification mutation, independent reference contracts, immutable reviewed specification digests.
+- [ ] VS-06: function pre/postconditions, caller/callee entailment, loop invariants, termination measures, frame conditions; review syntax separately, prefer existing proof vocabulary.
+- [ ] VS-07: typed candidate grammar; proof obligations for every candidate and compositional proof dependencies.
+
+### VS-08 to VS-13: domain and deployment
+- [ ] VS-08: IEEE floating-point semantics, rounding, exceptional values and certified numerical error for one DSP kernel; separate real arithmetic from machine arithmetic.
+- [ ] VS-09: effects, memory model, allocation/lifetime/aliasing, bounds, initialization, FFI contracts and restricted relational information flow; explicit trust boundaries.
+- [ ] VS-10: canonical artifact manifest and standalone verifier, reproducible proof replay, dependency invalidation and cache isolation; bind executable bytes only where machine theorem exists.
+- [ ] VS-11: validate one GPU kernel (bounds, races, barriers, memory ordering, numeric semantics); qualify each target separately on actual hardware.
+- [ ] VS-12: agent skill and repair loop with fixed specification, isolated proof generation, machine-readable goals and budget limits.
+- [ ] VS-13: pilots in ecosystem repositories, measured proof coverage, cost and failure rates.
+
+### VP-14 to VP-18: Rattle-level compilation research
+- [ ] VP-14: formalize source-to-IR lowering or validate each translation; state all remaining frontend trust.
+- [ ] VP-15: prove or translation-validate optimization passes; include effects, observable traps, numerical semantics and Jester transformations.
+- [ ] VP-16: C and MLIR backend validation; explicitly account for external compiler/linker/runtime trust, do not equate IR proofs with executable proofs.
+- [ ] VP-17: first restricted native x86-64 executable theorem against a pinned machine/OS model; evaluate reuse of Rattle x86 model with license and assumption audit.
+- [ ] VP-18: expand to heap, concurrency, termination, ARM64 and GPU; prove runtime/library contracts and bootstrap assumptions. Separately qualify timing/resource guarantees.
+
+## Acceptance matrix
+
+| Case | Required outcome |
+| --- | --- |
+| True scalar identity | independently checked proof for declared model |
+| False identity | rejected with replayable counterexample |
+| Overflow / divide-by-zero mutant | reject or prove explicit definedness precondition |
+| Contradictory assumptions | flag vacuity; cannot count as unconditional correctness |
+| Weakened spec | digest mismatch or mutation control catches loss |
+| Missing solver / timeout / malformed certificate | unknown/error, never verified |
+| Forged status / stale dependency / wrong target | reject evidence promotion |
+| Proof hole / unapproved axiom | reject verified build |
+| Valid guarded optimization | guard dominance and correct fallback checked |
+| Changed output bytes | manifest mismatch |
+| FFI / unsupported feature | explicit assumption or refusal |
+| Ordinary build | existing behavior and parity preserved |
+
+## Delivery and evidence
+
+One semantic purpose per PR; follow AGENTS.md and standing decisions. New implementation and tests in Flow, not Python or shell. External proof artifacts may use the chosen proof assistant after design review. Do not modify generated bootstrap snapshots. Claim existing backlog entries before implementation and avoid overlapping live PRs. This document is a proposal, not approval of new semantics or a security policy change.
+
+First implementation PR should target VS-01/02 in separate narrow slices: evidence binding and a pure scalar verifier with positive and negative controls. Do not expand the trusted fragment until these gates pass.
+
+Existing reproduction commands from VS-00:
+
+```bash
+./flow test-lang tests/lang/test_semantic_stack.flow tests/lang/test_dynamic_invariants.flow tests/lang/test_compiler_research_contracts.flow
+./flow test-lang tests/lang/test_verified_synthesis_baseline.flow
+./flow tool compiler/scripts/parity_proofs.flow
+```
+
+Compiler changes additionally require the repository's self-host/fixed-point and affected backend parity gates. Record exact base/head SHA, host/toolchain, commands, results, negative controls and untested targets. CI success is regression evidence, not a theorem. Track proof coverage by semantic fragment and target, not percentage of source lines.
+
+## Owner decisions
+
+Recommend an opt-in verified mode, existing proof syntax, optional pinned solver, Lean certificate checking first, no automatic trust of external proof caches, and a scalar integer first milestone. Confirm semantic choices, resource budgets, proof format and public interface before implementation. No production security claim or new dependency is authorized by this proposal alone.
