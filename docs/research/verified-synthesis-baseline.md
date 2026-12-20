@@ -165,3 +165,45 @@ dependency identity and certificate checking. Do not introduce new language
 syntax or a second proof ledger. Review semantic fragment, encoding and trust
 model with maintainers before implementation changes. The remaining VS-00
 corpus, toolchain baseline and explicit design approval are still open.
+
+## Opt-in scalar checker
+
+The operator approved a standalone checker for the first finite scalar slice.
+The postfix notation is an internal research tool interface. Invoking it is
+explicit and its result is advisory. The compiler and semantic ledger do not
+consume the result. [Issue #2034](https://github.com/flooooooooooow/flow/issues/2034)
+tracks this slice.
+
+```text
+./flow tool vs_scalar_check DOMAIN REFERENCE CANDIDATE
+./flow tool vs_scalar_check u8 'x0 0 +' 'x0'
+```
+
+`DOMAIN` is a comma-separated list of `u8` and `bool` input types, or
+`none` for a closed expression. Each quoted expression is a postfix program.
+Variables `x0`, `x1` and onward refer to inputs in domain order. The checker
+enumerates every assignment for domains of at most 65,536 assignments.
+It compares both definedness and output values. An undefined operand makes
+the enclosing operation undefined, and an assignment where only one
+expression is defined is a counterexample.
+
+A successful result applies to the two supplied expressions in that finite
+model. It depends on the parser, evaluator, assignment enumeration and the
+toolchain used to run them. Any translation from Flow source into the model
+requires its own verification. General Flow program equivalence and backend
+correctness remain outside the checker's scope.
+
+Unsigned literals range from 0 through 255. Addition, subtraction and
+multiplication wrap modulo 256. Division rounds down and division by zero
+is undefined. Boolean literals are `true` and `false`. Operators are
+`+`, `-`, `*`, `/`, `==`, `and`, `or` and `not`. Equality compares
+operands of the same type. Both expressions must have the same result type.
+
+| Exit | Result | Interpretation |
+| --- | --- | --- |
+| 0 | bounded | Both expressions agree on every assignment, including where both are undefined. |
+| 1 | refuted | The report gives the first differing assignment and both evaluations. |
+| 2 | unsupported | The input is malformed, outside the fragment or over budget. |
+
+For example, comparing `0 x0 /` with `0` on domain `u8` yields a witness
+at `x0=0`. The reference is undefined and the candidate returns zero.

@@ -1,0 +1,57 @@
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+function check(domain: string, reference: string, candidate: string, status: i32, expected: string) -> i32 {
+    let argv: ptr<ProcStrs> = sl_of3("./flow", "tool", "vs_scalar_check")
+    sl_push(argv, domain)
+    sl_push(argv, reference)
+    sl_push(argv, candidate)
+    let rc: i32 = t_run_argv(argv)
+    let report: string = read_text(t_out()) + read_text(t_err())
+    if not a_eq_int(rc, status, "exit status") or not a_contains(report, expected) {
+        println("domain: " + domain + ", reference: " + reference + ", candidate: " + candidate)
+        println(report)
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("vs_scalar_check")
+    t_start()
+    t_end("addition_wraps", check("u8", "x0 255 +", "x0 1 -", 0, "bounded: 256 assignments"))
+    t_start()
+    t_end("multiplication_wraps", check("none", "128 2 *", "0", 0, "bounded: 1 assignments"))
+    t_start()
+    t_end("budget_inclusive", check("u8,u8", "x0 x1 +", "x1 x0 +", 0, "bounded: 65536 assignments"))
+    t_start()
+    t_end("over_budget", check("u8,u8,bool", "true", "true", 2, "unsupported:"))
+    t_start()
+    t_end("domain_product_overflow", check("u8,u8,u8,u8,u8,u8,u8,u8", "true", "true", 2, "unsupported:"))
+    t_start()
+    t_end("first_witness", check("bool,u8", "x0", "x1 0 == not", 1, "refuted: x0=true x1=0 reference=true candidate=false"))
+    t_start()
+    t_end("division_undefined", check("u8", "0 x0 /", "0", 1, "refuted: x0=0 reference=undefined candidate=0"))
+    t_start()
+    t_end("strict_boolean_evaluation", check("none", "false 1 0 / 0 == and", "false", 1, "refuted: reference=undefined candidate=false"))
+    t_start()
+    t_end("both_undefined", check("none", "1 0 /", "0 0 /", 0, "bounded: 1 assignments"))
+    t_start()
+    t_end("invalid_domain", check("u8,", "0", "0", 2, "unsupported:"))
+    t_start()
+    t_end("unknown_operation", check("none", "0 1 xor", "0", 2, "unsupported:"))
+    t_start()
+    t_end("out_of_range_literal", check("none", "256", "0", 2, "unsupported:"))
+    t_start()
+    t_end("out_of_range_variable", check("bool", "x1", "true", 2, "unsupported:"))
+    t_start()
+    t_end("missing_operand", check("none", "1 +", "0", 2, "unsupported:"))
+    t_start()
+    t_end("extra_operand", check("none", "1 2", "0", 2, "unsupported:"))
+    t_start()
+    t_end("invalid_operand_type", check("none", "false 1 +", "0", 2, "unsupported:"))
+    t_start()
+    t_end("different_result_types", check("none", "0", "false", 2, "unsupported:"))
+    t_done()
+    return 0
+}
