@@ -1,0 +1,80 @@
+# Interpret the low bytes of w0 and w8 in the admitted AArch64 leaf programs.
+# Addition modulo 2^32 commutes with projection modulo 256.
+# MOVZ overwrites its destination and AND #0xff preserves the low byte.
+# Track whether the full destination equals its low byte so the return
+# satisfies the Apple arm64 ABI even when the input's upper bits are unknown.
+
+function machine_eval(code: ptr<u8>, size: i64, x: u8) -> i32 {
+    if code == null or size < 4 or size % 4 != 0 {
+        return -1
+    }
+    let mut w0: i64 = x as i64
+    let mut w8: i64 = -1
+    let mut w0_narrow: bool = false
+    let mut w8_narrow: bool = false
+    let mut offset: i64 = 0
+    while offset < size {
+        let word: i64 = (code[offset] as i64) |
+            ((code[offset + 1] as i64) << 8) |
+            ((code[offset + 2] as i64) << 16) |
+            ((code[offset + 3] as i64) << 24)
+        offset = offset + 4
+        if word == 0xd65f03c0 {
+            # RET x30 must end the bounded symbol.
+            if offset == size and w0_narrow {
+                return w0 as i32
+            }
+            return -1
+        }
+        let rd: i64 = word & 31
+        if rd != 0 and rd != 8 {
+            return -1
+        }
+        let mut value: i64 = 0
+        let mut narrow: bool = false
+        # Include both hw bits. The 32-bit instruction reserves hw=2 and hw=3.
+        let opcode: i64 = word & 0xffe00000
+        if opcode == 0x52800000 or opcode == 0x52a00000 {
+            let immediate: i64 = (word >> 5) & 0xffff
+            if opcode == 0x52800000 {
+                value = immediate & 255
+                narrow = immediate <= 255
+            } else {
+                narrow = immediate == 0
+            }
+        } else {
+            let rn: i64 = (word >> 5) & 31
+            if rn == 0 {
+                value = w0
+                narrow = w0_narrow
+            } elif rn == 8 and w8 >= 0 {
+                value = w8
+                narrow = w8_narrow
+            } else {
+                return -1
+            }
+            if (word & 0xff800000) == 0x11000000 {
+                let mut immediate: i64 = (word >> 10) & 0xfff
+                if (word & 0x00400000) != 0 {
+                    immediate = immediate << 12
+                }
+                let sum: i64 = value + immediate
+                narrow = narrow and sum <= 255
+                value = sum & 255
+            } elif (word & 0xfffffc00) == 0x12001c00 {
+                # AND (immediate) admits the encoding for #0xff.
+                narrow = true
+            } else {
+                return -1
+            }
+        }
+        if rd == 0 {
+            w0 = value
+            w0_narrow = narrow
+        } else {
+            w8 = value
+            w8_narrow = narrow
+        }
+    }
+    return -1
+}

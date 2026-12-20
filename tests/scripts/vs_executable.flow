@@ -1,0 +1,126 @@
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+import "tools/doc_examples/sha256.flow"
+import std.process { ProcCmd, ProcStrs, proc_env, proc_input }
+
+const DRIVER: string = "#include <stdint.h>\n#include <stdio.h>\n#include <stdlib.h>\nextern uint8_t increment(uint8_t);\nint main(int argc, char **argv) {\n    if (argc != 2) return 2;\n    uint8_t x = (uint8_t)strtoul(argv[1], 0, 10);\n    printf(\"%u\\n\", (unsigned)increment(x));\n    return 0;\n}\n"
+
+function build_leaf(name: string, delta: string) -> bool {
+    let path: string = t_tmp() + "/" + name
+    if not write_text(path + ".flow", "export function increment(x: u8) -> u8 { return x + " + delta + " }\n") {
+        return false
+    }
+    let emit: ptr<ProcCmd> = t_cmd(sl_of1(t_root() + "/compiler/build/flowc_bootstrap"))
+    proc_env(emit, "FLOWC_BUNDLE", "1")
+    proc_env(emit, "FLOWC_DIR", t_root())
+    proc_env(emit, "FLOWC_IN", path + ".flow")
+    proc_env(emit, "FLOWC_OUT", path + ".c")
+    if t_run(emit) != 0 {
+        t_cat(t_err())
+        return false
+    }
+    let link: ptr<ProcStrs> = sl_of3("clang", "-arch", "arm64")
+    sl_push(link, "-O2")
+    sl_push2(link, path + ".c", t_tmp() + "/driver.c")
+    sl_push2(link, "-o", path)
+    if t_run_argv(link) != 0 {
+        t_cat(t_err())
+        return false
+    }
+    return true
+}
+
+function native_check(name: string, input: string, expected: string) -> bool {
+    let status: i32 = t_run_argv(sl_of2(t_tmp() + "/" + name, input))
+    return a_eq_int(status, 0, "native " + name + " " + input)
+        and a_file_is(t_out(), expected + "\n")
+}
+
+function verify_cmd(mode: string, source: string, artifact: string, evidence: string) -> i32 {
+    let argv: ptr<ProcStrs> = sl_of3("./flow", "tool", "vs_executable")
+    sl_push(argv, mode)
+    sl_push2(argv, t_tmp() + "/" + source + ".flow", t_tmp() + "/" + artifact)
+    let command: ptr<ProcCmd> = t_cmd(argv)
+    if s_eq(mode, "replay") {
+        proc_input(command, evidence)
+    }
+    return t_run(command)
+}
+
+function expect_status(actual: i32, expected: i32, check: string) -> bool {
+    if a_eq_int(actual, expected, check) {
+        return true
+    }
+    t_cat(t_out())
+    t_cat(t_err())
+    return false
+}
+
+function check_executable() -> i32 {
+    if not s_eq(uname_s(), "Darwin") or not s_eq(uname_m(), "arm64") {
+        return t_skip("requires native macOS arm64")
+    }
+    let need: i32 = t_need("clang")
+    if need != T_PASS { return need }
+    if not write_text(t_tmp() + "/driver.c", DRIVER)
+        or not build_leaf("good", "1") or not build_leaf("bad", "2") {
+        return T_FAIL
+    }
+    if not native_check("good", "0", "1") or not native_check("good", "255", "0")
+        or not native_check("bad", "0", "2") or not native_check("bad", "255", "1") {
+        return T_FAIL
+    }
+    if not expect_status(verify_cmd("record", "good", "good", ""), 0, "record good executable") {
+        return T_FAIL
+    }
+    let evidence: string = read_text(t_out())
+    if s_len(evidence) == 0 {
+        outln("record produced empty evidence")
+        return T_FAIL
+    }
+    if not expect_status(verify_cmd("replay", "good", "good", evidence), 0, "replay good executable")
+        or not expect_status(verify_cmd("record", "good", "bad", ""), 1, "refute substituted implementation")
+        or not a_contains(read_text(t_out()), "x=0 expected=1 source=1 executable=2") {
+        return T_FAIL
+    }
+    if not expect_status(verify_cmd("record", "bad", "bad", ""), 1, "refute faulty source and executable")
+        or not a_contains(read_text(t_out()), "x=0 expected=1 source=2 executable=2") {
+        return T_FAIL
+    }
+    if not expect_status(verify_cmd("replay", "good", "bad", evidence), 2, "reject substituted executable")
+        or not expect_status(verify_cmd("replay", "bad", "good", evidence), 2, "reject substituted source") {
+        return T_FAIL
+    }
+    let exe: Bytes = read_bytes(t_tmp() + "/good")
+    let bad: Bytes = read_bytes(t_tmp() + "/bad")
+    if exe.len < 32 or bad.len < 32 {
+        return T_FAIL
+    }
+    let exe_id: string = sha256_hex_bytes(exe.data, exe.len)
+    let source: Bytes = read_bytes(t_tmp() + "/good.flow")
+    if source.len <= 0
+        or not a_contains(evidence, "source-sha256=" + sha256_hex_bytes(source.data, source.len) + "\n")
+        or not a_contains(evidence, "executable-sha256=" + exe_id + "\n") {
+        return T_FAIL
+    }
+    let bad_id: string = sha256_hex_bytes(bad.data, bad.len)
+    let bad_record: string = s_replace(evidence, "executable-sha256=" + exe_id, "executable-sha256=" + bad_id)
+    if not expect_status(verify_cmd("replay", "good", "bad", bad_record), 1, "replay recomputes counterexample")
+        or not a_contains(read_text(t_out()), "x=0 expected=1 source=1 executable=2") {
+        return T_FAIL
+    }
+    if not write_bytes(t_tmp() + "/malformed", exe.data, 32)
+        or not expect_status(verify_cmd("record", "good", "malformed", ""), 2, "reject truncated Mach-O executable")
+        or not expect_status(verify_cmd("replay", "good", "good", evidence + "extra\n"), 2, "reject malformed evidence") {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("vs_executable")
+    t_start()
+    t_end("arm64_macho_record_and_replay", check_executable())
+    t_done()
+    return 0
+}
