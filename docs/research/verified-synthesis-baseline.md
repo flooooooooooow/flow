@@ -325,3 +325,35 @@ domains fail. The evidence binds all three files. Replay repeats the
 checks. The claim covers calls at the two linked symbols under the Apple
 arm64 ABI and the loader and machine assumptions above. The driver and
 the meaning of the user's chosen contracts remain outside the check.
+
+## Counted byte-array sum
+
+`vs_loop` checks a fixed-length byte-array sum with an `i32` result.
+At the start of iteration `i`, the accumulator must equal the sum of
+elements at indices below `i`. Both values start at zero. The body adds
+the zero-extended byte at index `i` and advances the index by one. The
+checker requires the loop to visit exactly the declared array extent.
+At extent four, a guard of `i <= 4` reaches the invalid load at index four.
+
+```text
+./flow tool vs_loop record sum.flow program > sum.record
+./flow tool vs_loop replay sum.flow program < sum.record
+./flow test-scripts vs_loop
+```
+
+The source check derives a loop summary from Flow's parsed, explicitly
+typed declarations and statements. The linked check recognizes one scalar
+arm64 instruction sequence and decodes its trip count. Any accepted
+positive extent is at most 16, so the largest sum is 4,080 and the index
+and accumulator fit in their declared types. Each linked iteration performs
+one byte load and preserves the prefix-sum invariant; the trip count is a
+termination bound. The native integration fixture records its compiler
+flags and checks sample results separately.
+
+The verified call assumes a valid pointer to at least the declared number
+of initialized, readable bytes, stable throughout the call. The claim
+covers the symbol under the existing Mach-O loader and arm64 assumptions.
+The checker issues a counterexample for an out-of-bounds source loop and
+rejects unrecognized instructions. It also checks the exact source and
+executable identities on replay. General loop bodies, vectorized code,
+concurrent mutation and allocation provenance remain open.

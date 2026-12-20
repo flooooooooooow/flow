@@ -1,0 +1,40 @@
+import "tools/vs_loop/linked.flow"
+
+function main() -> i32 {
+    let mut bytes: [u8; 36] = [
+        0x09, 0x00, 0x80, 0xd2,
+        0x08, 0x00, 0x80, 0x52,
+        0x0a, 0x68, 0x69, 0x38,
+        0x08, 0x01, 0x0a, 0x0b,
+        0x29, 0x05, 0x00, 0x91,
+        0x3f, 0x11, 0x00, 0xf1,
+        0x81, 0xff, 0xff, 0x54,
+        0xe0, 0x03, 0x08, 0xaa,
+        0xc0, 0x03, 0x5f, 0xd6,
+    ]
+    let baseline: LoopLinked = loop_linked_leaf(&bytes[0], 36)
+    if !baseline.ok || baseline.trips != 4 { return 1 }
+    if loop_linked_leaf(&bytes[0], 32).ok { return 2 }
+    if loop_linked_leaf(&bytes[0], 40).ok { return 3 }
+    if loop_linked_leaf(null, 36).ok { return 4 }
+    # Change every bit outside the compare immediate, one at a time.
+    let mut i: i32 = 0
+    while i < 288 {
+        if i < 170 || i >= 182 {
+            let at: i32 = i / 8
+            let saved: u8 = bytes[at]
+            bytes[at] = saved ^ ((1 << (i % 8)) as u8)
+            if loop_linked_leaf(&bytes[0], 36).ok { return 5 }
+            bytes[at] = saved
+        }
+        i = i + 1
+    }
+    # A changed immediate changes the decoded trip count. Zero is invalid
+    # because the loop loads before its first comparison.
+    bytes[21] = 0x15
+    let changed: LoopLinked = loop_linked_leaf(&bytes[0], 36)
+    if !changed.ok || changed.trips != 5 { return 6 }
+    bytes[21] = 0x01
+    if loop_linked_leaf(&bytes[0], 36).ok { return 7 }
+    return 0
+}
