@@ -1,0 +1,43 @@
+import "tools/vs_executable/artifact.flow"
+import "tools/vs_call_contracts/linked.flow"
+
+function emit_word(code: ptr<u8>, offset: i64, word: i64) {
+    code[offset] = word as u8
+    code[offset + 1] = (word >> 8) as u8
+    code[offset + 2] = (word >> 16) as u8
+    code[offset + 3] = (word >> 24) as u8
+}
+
+function main() -> i32 {
+    let caller_code: ptr<u8> = array<u8>(12)
+    let callee_code: ptr<u8> = array<u8>(8)
+    let caller: Artifact = Artifact { ok: true, error: "", bytes: caller_code, n: 12, address: 0x1040 }
+    let callee: Artifact = Artifact { ok: true, error: "", bytes: callee_code, n: 8, address: 0x1000 }
+    emit_word(callee_code, 0, 0x12001c00) # and w0, w0, #0xff
+    emit_word(callee_code, 4, 0xd65f03c0) # ret
+    emit_word(caller_code, 0, 0x34000040) # cbz w0, caller + 8
+    emit_word(caller_code, 4, 0x17ffffef) # b callee
+    emit_word(caller_code, 8, 0xd65f03c0) # ret
+    let mut called: bool = false
+    if linked_eval(caller, callee, 91, &called) != 91 || !called { return 1 }
+    if linked_eval(caller, callee, 0, &called) != 0 || called { return 2 }
+
+    emit_word(caller_code, 0, 0xb4000040) # cbz x0, caller + 8
+    if linked_eval(caller, callee, 0, &called) != -1 || called { return 3 }
+    if linked_eval(caller, callee, 91, &called) != 91 || !called { return 4 }
+
+    emit_word(caller_code, 0, 0x528000a0) # mov w0, #5
+    if linked_eval(caller, callee, 91, &called) != -1 || called { return 5 }
+    emit_word(caller_code, 0, 0x14000002) # b caller + 8
+    if linked_eval(caller, callee, 91, &called) != 91 || called { return 6 }
+    emit_word(caller_code, 0, 0x17fffff1) # b callee + 4
+    if linked_eval(caller, callee, 91, &called) != -1 || called { return 7 }
+    emit_word(caller_code, 0, 0x14000000) # b caller
+    if linked_eval(caller, callee, 91, &called) != -1 || called { return 8 }
+    emit_word(caller_code, 0, 0x97fffff0) # bl callee
+    if linked_eval(caller, callee, 91, &called) != -1 || called { return 9 }
+    emit_word(caller_code, 0, 0x52802000) # mov w0, #256
+    emit_word(caller_code, 4, 0xd65f03c0) # ret
+    if linked_eval(caller, callee, 91, &called) != -1 || called { return 10 }
+    return 0
+}

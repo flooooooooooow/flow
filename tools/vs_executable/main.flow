@@ -7,41 +7,10 @@ import "compiler/src/token.flow"
 import "tools/vs_executable/artifact.flow"
 import "tools/vs_executable/machine.flow"
 
-# Adapt POSIX ssize_t and size_t to Flow's fixed-width integers.
-@cEmbed("#include <unistd.h>
-static int64_t vs_read_bytes(int32_t fd, uint8_t *buf, int64_t size) {
-    return (int64_t)read(fd, buf, (size_t)size);
-}")
+import "tools/vs_executable/io.flow"
 
 extern {
-    function vs_read_bytes(fd: i32, buf: ptr<u8>, size: i64) -> i64
     function memcmp(a: ptr<u8>, b: ptr<u8>, n: i64) -> i32
-    function open(path: string, flags: i32, ...) -> i32
-    function close(fd: i32) -> i32
-}
-
-# One immutable snapshot is used for parsing, evaluation and identity.
-function snapshot(path: string, cap: i64) -> Bytes {
-    let bad: Bytes = Bytes { data: null, len: -1 }
-    if !is_file(path) { return bad }
-    let size: i64 = file_size(path)
-    if size <= 0 || size > cap { return bad }
-    let fd: i32 = open(path, 0)
-    if fd < 0 { return bad }
-    let data: ptr<u8> = malloc(size + 1) as ptr<u8>
-    let mut used: i64 = 0
-    while data != null && used <= size {
-        let n: i64 = vs_read_bytes(fd, &data[used], size + 1 - used)
-        if n <= 0 {
-            let _closed: i32 = close(fd)
-            if n < 0 || used != size { return bad }
-            data[used] = 0
-            return Bytes { data: data, len: used }
-        }
-        used = used + n
-    }
-    let _closed: i32 = close(fd)
-    return bad
 }
 
 function space_only(src: ptr<u8>, start: i32, end: i32) -> bool {
@@ -87,25 +56,6 @@ function source_addend(source: Bytes) -> i32 {
         }
     }
     return -1
-}
-
-function matches_stdin(record: string) -> bool {
-    let mut buf: [u8; 1024]
-    let length: i64 = s_len(record) as i64
-    if length >= 1024 { return false }
-    let mut used: i64 = 0
-    while used <= length {
-        let n: i64 = vs_read_bytes(0, &buf[used], length + 1 - used)
-        if n < 0 { return false }
-        if n == 0 { return used == length && memcmp(&buf[0], record as ptr<u8>, length) == 0 }
-        used = used + n
-    }
-    return false
-}
-
-function reject(message: string) -> i32 {
-    errln("unsupported: " + message)
-    return 2
 }
 
 function main() -> i32 {

@@ -1,0 +1,67 @@
+import "tools/vs_executable/artifact.flow"
+import "tools/vs_executable/machine.flow"
+
+function linked_immediate(value: i64, sign: i64) -> i64 {
+    if value >= sign { return (value - 2 * sign) * 4 }
+    return value * 4
+}
+
+# Interpret a bounded Apple arm64 caller with one possible tail-call target.
+# The ABI extends a u8 argument through bit 31. Bits 32 through 63 are
+# unknown until a write to w0 clears them.
+export function linked_eval(caller: Artifact, callee: Artifact, x: u8, took_call: ptr<bool>) -> i32 {
+    if took_call == null { return -1 }
+    *took_call = false
+    if !caller.ok || !callee.ok || caller.bytes == null || caller.n < 4 || caller.n % 4 != 0 || caller.address == callee.address {
+        return -1
+    }
+    # Spans come from the same immutable executable mapping. Relative
+    # offsets compare branch targets independently of the runtime slide.
+    let callee_offset: i64 = callee.address - caller.address
+    if callee_offset >= 0 && callee_offset < caller.n { return -1 }
+    if callee_offset < 0 && callee_offset > -callee.n { return -1 }
+    let mut w0: i64 = x as i64
+    let mut x0_known: bool = false
+    let mut pc: i64 = 0
+    let mut steps: i64 = 0
+    while pc >= 0 && pc < caller.n && steps < caller.n / 4 {
+        let code: ptr<u8> = caller.bytes + pc
+        let word: i64 = (code[0] as i64) | ((code[1] as i64) << 8) | ((code[2] as i64) << 16) | ((code[3] as i64) << 24)
+        steps = steps + 1
+        if word == 0xd65f03c0 {
+            if w0 <= 255 { return w0 as i32 }
+            return -1
+        }
+        if (word & 0xfc000000) == 0x14000000 {
+            let target: i64 = pc + linked_immediate(word & 0x03ffffff, 0x02000000)
+            if target == callee_offset {
+                # A tail branch preserves x30 and passes the original u8.
+                if w0 != (x as i64) { return -1 }
+                *took_call = true
+                return machine_eval(callee.bytes, callee.n, w0 as u8)
+            }
+            pc = target
+        } elif (word & 0x7e00001f) == 0x34000000 {
+            # CBZ and CBNZ with register 0. An unknown upper half of x0
+            # matters only when w0 is zero.
+            if (word & 0x80000000) != 0 && !x0_known && w0 == 0 { return -1 }
+            let nonzero: bool = (word & 0x01000000) != 0
+            if (w0 != 0) == nonzero {
+                pc = pc + linked_immediate((word >> 5) & 0x7ffff, 0x40000)
+            } else {
+                pc = pc + 4
+            }
+        } elif (word & 0xffe0001f) == 0x52800000 {
+            w0 = (word >> 5) & 0xffff
+            x0_known = true
+            pc = pc + 4
+        } elif word == 0x12001c00 {
+            w0 = w0 & 255
+            x0_known = true
+            pc = pc + 4
+        } else {
+            return -1
+        }
+    }
+    return -1
+}

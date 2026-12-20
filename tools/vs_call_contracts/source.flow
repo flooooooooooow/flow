@@ -1,0 +1,226 @@
+# Type-directed validation of the closed unary byte fragment.
+import "compiler/src/ast.flow"
+import "compiler/src/lexer.flow"
+import "compiler/src/parser.flow"
+import "compiler/src/strutil.flow"
+import "compiler/src/token.flow"
+
+extern {
+    function malloc(size: i32) -> ptr<u8>
+    function free(data: ptr<u8>) -> void
+}
+
+export struct SourcePair {
+    valid: bool,
+    callee: string,
+    caller: string,
+    addend: i32,
+    guard: i32,
+    alternate: i32
+}
+
+function invalid_source_pair() -> SourcePair {
+    return SourcePair { valid: false, callee: "", caller: "", addend: 0, guard: 0, alternate: 0 }
+}
+
+# Check literal spelling before the parser reads an integer into i32.
+function byte_literal(data: ptr<u8>, start: i32, end: i32) -> i32 {
+    let mut at: i32 = start
+    let mut base: i32 = 10
+    if end - start > 1 && data[start] == 48 {
+        if data[start + 1] != 120 && data[start + 1] != 88 {
+            return -1
+        }
+        base = 16
+        at = at + 2
+    }
+    if at == end {
+        return -1
+    }
+    let mut value: i32 = 0
+    while at < end {
+        let c: i32 = data[at]
+        let mut digit: i32 = c - 48
+        if base == 16 && c >= 65 && c <= 70 { digit = c - 55 }
+        if base == 16 && c >= 97 && c <= 102 { digit = c - 87 }
+        if digit < 0 || digit >= base {
+            return -1
+        }
+        value = value * base + digit
+        if value > 255 {
+            return -1
+        }
+        at = at + 1
+    }
+    return value
+}
+
+# Some parser forms discard tokens. Admit only vocabulary for this fragment.
+function source_tokens(data: ptr<u8>, size: i32) -> bool {
+    let mut i: i32 = 0
+    while i < size {
+        if data[i] == 0 { return false }
+        if data[i] == 35 {
+            let mut first: i32 = i + 1
+            while first < size && (data[first] == 32 || data[first] == 9) {
+                first = first + 1
+            }
+            if first < size && data[first] == 64 { return false }
+        }
+        i = i + 1
+    }
+    let mut lexer: Lexer = flowc_lexer_new(data, size)
+    let mut count: i32 = 0
+    while count < 128 {
+        let tok: Token = flowc_lexer_next(&lexer)
+        let k: i32 = tok.kind
+        if k == TOK_EOF { return tok.start == size }
+        if k == TOK_KEYWORD {
+            if tok.kw != KW_EXPORT && tok.kw != KW_FUNCTION && tok.kw != KW_RETURN && tok.kw != KW_IF && tok.kw != KW_ELSE {
+                return false
+            }
+        } elif k == TOK_INT {
+            if byte_literal(data, tok.start, tok.end) < 0 { return false }
+        } elif k != TOK_IDENT && k != TOK_LPAREN && k != TOK_RPAREN && k != TOK_LBRACE && k != TOK_RBRACE && k != TOK_COLON && k != TOK_ARROW && k != TOK_PLUS && k != TOK_EQEQ {
+            return false
+        }
+        count = count + 1
+    }
+    return false
+}
+
+function same_source_name(data: ptr<u8>, a: AstNode, b: AstNode) -> bool {
+    let size: i32 = a.name_end - a.name_start
+    if size <= 0 || size != b.name_end - b.name_start { return false }
+    let mut i: i32 = 0
+    while i < size {
+        if data[a.name_start + i] != data[b.name_start + i] { return false }
+        i = i + 1
+    }
+    return true
+}
+
+function source_kind(nodes: ptr<AstNode>, id: i32, kind: i32) -> bool {
+    return id != AST_NONE && nodes[id].kind == kind
+}
+
+function source_u8(data: ptr<u8>, nodes: ptr<AstNode>, id: i32) -> bool {
+    return source_kind(nodes, id, AST_TYPE) && nodes[id].a == AST_NONE && nodes[id].b == AST_NONE && nodes[id].c == AST_NONE && flowc_streq_span(data, nodes[id].name_start, nodes[id].name_end, "u8" as ptr<u8>) == 1
+}
+
+function byte_function(data: ptr<u8>, nodes: ptr<AstNode>, item: i32) -> i32 {
+    if !source_kind(nodes, item, AST_EXPORT) { return AST_NONE }
+    let id: i32 = nodes[item].a
+    if !source_kind(nodes, id, AST_FN) || nodes[id].ival != 0 { return AST_NONE }
+    let param: i32 = nodes[id].a
+    if !source_kind(nodes, param, AST_PARAM) || nodes[param].next != AST_NONE { return AST_NONE }
+    if !source_u8(data, nodes, nodes[param].a) || !source_u8(data, nodes, nodes[id].b) { return AST_NONE }
+    if !source_kind(nodes, nodes[id].c, AST_BLOCK) { return AST_NONE }
+    return id
+}
+
+function returned_expression(nodes: ptr<AstNode>, statement: i32) -> i32 {
+    if !source_kind(nodes, statement, AST_RETURN) || nodes[statement].next != AST_NONE {
+        return AST_NONE
+    }
+    return nodes[statement].a
+}
+
+function is_source_param(data: ptr<u8>, nodes: ptr<AstNode>, id: i32, param: i32) -> bool {
+    return source_kind(nodes, id, AST_IDENT) && same_source_name(data, nodes[id], nodes[param])
+}
+
+function source_byte(data: ptr<u8>, nodes: ptr<AstNode>, id: i32) -> i32 {
+    if !source_kind(nodes, id, AST_INT) || nodes[id].end <= nodes[id].start { return -1 }
+    let value: i32 = byte_literal(data, nodes[id].start, nodes[id].end)
+    if value != nodes[id].ival { return -1 }
+    return value
+}
+
+function source_binary_byte(data: ptr<u8>, nodes: ptr<AstNode>, id: i32, op: i32, param: i32) -> i32 {
+    if !source_kind(nodes, id, AST_BINOP) || nodes[id].ival != op { return -1 }
+    let left: i32 = nodes[id].a
+    let right: i32 = nodes[id].b
+    if is_source_param(data, nodes, left, param) { return source_byte(data, nodes, right) }
+    if is_source_param(data, nodes, right, param) { return source_byte(data, nodes, left) }
+    return -1
+}
+
+function callee_addend(data: ptr<u8>, nodes: ptr<AstNode>, callee: i32) -> i32 {
+    let result: i32 = returned_expression(nodes, nodes[nodes[callee].c].a)
+    return source_binary_byte(data, nodes, result, TOK_PLUS, nodes[callee].a)
+}
+
+function copy_source_name(data: ptr<u8>, node: AstNode) -> ptr<u8> {
+    let name: ptr<u8> = malloc(node.name_end - node.name_start + 1)
+    if name != null {
+        let size: i32 = flowc_strncpy_span(name, data, node.name_start, node.name_end)
+        name[size] = 0
+    }
+    return name
+}
+
+function extract_source_pair(data: ptr<u8>, nodes: ptr<AstNode>, root: i32) -> SourcePair {
+    let first: i32 = nodes[root].a
+    let mut callee: i32 = byte_function(data, nodes, first)
+    if callee == AST_NONE { return invalid_source_pair() }
+    let second: i32 = nodes[first].next
+    let mut caller: i32 = byte_function(data, nodes, second)
+    if caller == AST_NONE || nodes[second].next != AST_NONE || same_source_name(data, nodes[callee], nodes[caller]) {
+        return invalid_source_pair()
+    }
+
+    let mut addend: i32 = callee_addend(data, nodes, callee)
+    if addend < 0 {
+        addend = callee_addend(data, nodes, caller)
+        let previous: i32 = callee
+        callee = caller
+        caller = previous
+    }
+    if addend < 0 { return invalid_source_pair() }
+
+    let param: i32 = nodes[caller].a
+    let branch: i32 = nodes[nodes[caller].c].a
+    if !source_kind(nodes, branch, AST_IF) || same_source_name(data, nodes[param], nodes[callee]) {
+        return invalid_source_pair()
+    }
+    let guard: i32 = source_binary_byte(data, nodes, nodes[branch].a, TOK_EQEQ, param)
+    if guard < 0 || !source_kind(nodes, nodes[branch].b, AST_BLOCK) { return invalid_source_pair() }
+    let alternate: i32 = source_byte(data, nodes, returned_expression(nodes, nodes[nodes[branch].b].a))
+    if alternate < 0 { return invalid_source_pair() }
+    let mut fallback: i32 = nodes[branch].next
+    let otherwise: i32 = nodes[branch].c
+    if otherwise != AST_NONE {
+        if fallback != AST_NONE || !source_kind(nodes, otherwise, AST_BLOCK) { return invalid_source_pair() }
+        fallback = nodes[otherwise].a
+    }
+    let call: i32 = returned_expression(nodes, fallback)
+    if !source_kind(nodes, call, AST_CALL) || !same_source_name(data, nodes[call], nodes[callee]) || nodes[call].ival != 0 {
+        return invalid_source_pair()
+    }
+    let arg: i32 = nodes[call].a
+    if !is_source_param(data, nodes, arg, param) || nodes[arg].next != AST_NONE { return invalid_source_pair() }
+
+    let callee_name: ptr<u8> = copy_source_name(data, nodes[callee])
+    let caller_name: ptr<u8> = copy_source_name(data, nodes[caller])
+    if callee_name == null || caller_name == null {
+        free(callee_name)
+        free(caller_name)
+        return invalid_source_pair()
+    }
+    return SourcePair { valid: true, callee: callee_name as string, caller: caller_name as string, addend: addend, guard: guard, alternate: alternate }
+}
+
+export function source_pair(data: ptr<u8>, size: i32) -> SourcePair {
+    if data == null || size <= 0 || size > 4096 || !source_tokens(data, size) {
+        return invalid_source_pair()
+    }
+    let mut p: Parser = flowc_parser_new(data, size, 256)
+    let root: i32 = flowc_parse_program(&p)
+    let mut result: SourcePair = invalid_source_pair()
+    if root != AST_NONE && p.err == 0 && p.cur.kind == TOK_EOF && p.cur.start == size {
+        result = extract_source_pair(data, p.arena.nodes, root)
+    }
+    flowc_parser_free(p)
+    return result
+}
