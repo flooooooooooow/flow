@@ -130,3 +130,22 @@ Use the wiki sidebar under **Third-Party → Proof Catalog**, or jump directly t
 4. `./scripts/build_wiki.py` refreshes the catalog for the wiki
 
 CI will eventually run `flow know --lint-duplicates` to block synonym creep.
+## Boolean theorems from source
+
+Run `./flow tool vs_bool_theorem FILE` on a file containing one Boolean
+theorem. For example, this claim holds for both values of `a`.
+
+```flow
+theorem excluded_middle(a: bool) { therefore a or not a }
+```
+
+The command uses Flow's lexer and parser, then evaluates the assertion
+for every assignment to its explicitly typed Boolean parameters. Exit 0
+reports the number of assignments checked. Exit 1 prints an assignment
+that makes the assertion false. Exit 2 means unsupported input.
+
+The fragment covers literals, parameters, grouping, negation, conjunction,
+disjunction, equality and inequality. Files may contain up to 12 parameters
+and must fit the parser limits of 4,096 bytes and fewer than 256 tokens.
+Claim references, imports, proof methods and extra statements are outside
+this fragment. The checker inspects the source without executing it.
