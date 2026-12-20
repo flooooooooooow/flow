@@ -1,0 +1,79 @@
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+import std.process { ProcCmd, ProcStrs, proc_env }
+
+const NESTED: string = "export function branch_value(x: u8) -> u8 {\n    let next: u8 = (x + 1) as u8\n    let edge: bool = x == 255 or x == 0\n    if edge {\n        if next == 0 {\n            return 42\n        } else {\n            return 7\n        }\n    }\n    return next\n}\n"
+const ALTERNATE: string = "export function branch_value(x: u8) -> u8 {\n    if x == 17 {\n        return 81\n    } else {\n        let same: bool = x == 8\n        if same {\n            let y: u8 = (x - 9) as u8\n            return y\n        }\n    }\n    return x\n}\n"
+const DRIVER: string = "#include <stdint.h>\n#include <stdio.h>\nextern uint8_t branch_value(uint8_t);\nint main(void) {\n    for (unsigned x = 0; x < 256; ++x) {\n        unsigned want = x == 255 ? 42 : x == 0 ? 7 : x + 1;\n        unsigned got = branch_value((uint8_t)x);\n        if (got != want) {\n            fprintf(stderr, \"x=%u expected=%u actual=%u\\n\", x, want, got);\n            return 1;\n        }\n    }\n    puts(\"256 native inputs matched\");\n    return 0;\n}\n"
+
+function check(source: string, pre: string, post: string, status: i32, expected: string) -> i32 {
+    let path: string = t_tmp() + "/target.flow"
+    if not write_text(path, source) { return T_FAIL }
+    let argv: ptr<ProcStrs> = sl_of3("./flow", "tool", "vs_cfg")
+    sl_push(argv, path)
+    sl_push2(argv, pre, post)
+    let rc: i32 = t_run_argv(argv)
+    let report: string = read_text(t_out()) + read_text(t_err())
+    if not a_eq_int(rc, status, "exit status") or not a_contains(report, expected) {
+        outln(report)
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function check_native() -> i32 {
+    let need: i32 = t_need("cc")
+    if need != T_PASS { return need }
+    let path: string = t_tmp() + "/native"
+    let driver: string = t_tmp() + "/driver.c"
+    if not write_text(path + ".flow", NESTED) or not write_text(driver, DRIVER) { return T_FAIL }
+    let emit: ptr<ProcCmd> = t_cmd(sl_of1(t_root() + "/compiler/build/flowc_bootstrap"))
+    proc_env(emit, "FLOWC_BUNDLE", "1")
+    proc_env(emit, "FLOWC_DIR", t_root())
+    proc_env(emit, "FLOWC_IN", path + ".flow")
+    proc_env(emit, "FLOWC_OUT", path + ".c")
+    if not a_eq_int(t_run(emit), 0, "emit native fixture") {
+        t_cat(t_err())
+        return T_FAIL
+    }
+    let cc: ptr<ProcStrs> = sl_of3("cc", path + ".c", driver)
+    sl_push2(cc, "-o", path)
+    if not a_eq_int(t_run_argv(cc), 0, "link native fixture") {
+        t_cat(t_err())
+        return T_FAIL
+    }
+    if not a_eq_int(t_run_argv(sl_of1(path)), 0, "run native fixture") {
+        t_cat(t_err())
+        return T_FAIL
+    }
+    if not a_file_is(t_out(), "256 native inputs matched\n") { return T_FAIL }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("vs_cfg")
+    t_start()
+    t_end("nested_then_and_fallthrough", check(NESTED, "true", "x0 255 == x1 42 == and x0 0 == x1 7 == and or x0 255 == x0 0 == or not x0 1 + x1 == and or", 0, "bounded: 256 admitted inputs"))
+    t_start()
+    t_end("nested_else_and_local_wrap", check(ALTERNATE, "true", "x0 17 == x1 81 == and x0 8 == x1 255 == and or x0 17 == x0 8 == or not x0 x1 == and or", 0, "bounded: 256 admitted inputs"))
+    t_start()
+    t_end("wrong_contract", check(NESTED, "x0 255 ==", "x0 1 + x1 ==", 1, "refuted: postcondition x=255 output=42"))
+    t_start()
+    t_end("restricted_precondition", check(NESTED, "x0 255 == x0 0 == or", "x0 255 == x1 42 == and x0 0 == x1 7 == and or", 0, "bounded: 2 admitted inputs"))
+    t_start()
+    t_end("vacuity", check(NESTED, "false", "true", 1, "refuted: vacuous precondition"))
+    t_start()
+    t_end("undefined_local", check(s_replace(ALTERNATE, "return x\n", "return y\n"), "true", "true", 2, "unsupported:"))
+    t_start()
+    t_end("shadowed_parameter", check(s_replace(s_replace(ALTERNATE, "let y: u8", "let x: u8"), "return y", "return x"), "true", "true", 2, "unsupported:"))
+    t_start()
+    t_end("unmodeled_loop", check("export function branch_value(x: u8) -> u8 { while false { return 0 } return x }", "true", "true", 2, "unsupported:"))
+    t_start()
+    t_end("numeric_branch_condition", check(s_replace(NESTED, "if edge", "if x"), "false", "true", 2, "unsupported:"))
+    t_start()
+    t_end("implicit_arithmetic_in_comparison", check(s_replace(NESTED, "if next == 0", "if x + 1 == 0"), "x0 5 ==", "true", 2, "unsupported:"))
+    t_start()
+    t_end("all_native_inputs", check_native())
+    t_done()
+    return 0
+}
