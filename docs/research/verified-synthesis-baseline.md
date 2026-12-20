@@ -222,6 +222,17 @@ checker exit status and output. A successful replay can confirm either a
 bounded result or a counterexample. Its success describes agreement with
 the recomputation. It assumes the local checker and toolchain are trusted.
 
+### Unary synthesis
+
+`./flow tool vs_scalar_synth 'x0 1 + 1 +' 1281` searches a fixed unary
+byte grammar. It tries the input, the 256 constants, then each operation
+`x0 c +`, `x0 c -`, `x0 c *` and `x0 c /` for every byte constant.
+A failed candidate supplies an input for screening later candidates.
+A surviving candidate must agree with the reference on all 256 inputs.
+The command prints each new witness and returns the first match in grammar
+order. Exit 1 means the entire grammar was exhausted. Exit 2 means
+unsupported input. Exit 3 means the candidate budget ran out.
+
 ## Checking a linked arm64 function
 
 The experimental `vs_executable` tool checks this contract: for each
