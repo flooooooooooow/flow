@@ -1,0 +1,21 @@
+import "tools/vs_loop/source.flow"
+
+extern {
+    function free(data: ptr<u8>) -> void
+}
+
+function main() -> i32 {
+    let source: string = "export function counted_sum(xs: [u8; 4]) -> i32 {\n let mut i: i32 = 0\n let mut total: i32 = 0\n while i < 4 {\n total = total + (xs[i] as i32)\n i = i + 1\n }\n return total\n }"
+    let off_by_one: string = "export function counted_sum(xs: [u8; 4]) -> i32 {\n let mut i: i32 = 0\n let mut total: i32 = 0\n while i <= 4 {\n total = total + (xs[i] as i32)\n i = i + 1\n }\n return total\n }"
+    let bad_update: string = "export function counted_sum(xs: [u8; 4]) -> i32 {\n let mut i: i32 = 0\n let mut total: i32 = 0\n while i < 4 {\n total = total + (xs[i] as i32)\n i = i + 2\n }\n return total\n }"
+    let mut loop_info: CountedLoop
+    if extract_loop(source, &loop_info) != 0 { return 1 }
+    if loop_info.extent != 4 || loop_info.trips != 4 || loop_info.bad_index != -1 { return 2 }
+    free(loop_info.name as ptr<u8>)
+    if extract_loop(off_by_one, &loop_info) != 1 { return 3 }
+    if loop_info.bad_index != 4 || loop_info.trips != 5 { return 4 }
+    free(loop_info.name as ptr<u8>)
+    if extract_loop(bad_update, &loop_info) != 2 { return 5 }
+    if extract_named_loop(source, "other_sum", &loop_info) != 2 { return 6 }
+    return 0
+}
