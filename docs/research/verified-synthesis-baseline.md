@@ -229,7 +229,7 @@ unsigned byte `x`, calling `increment(x)` returns `(x + 1) mod 256`.
 It accepts a source file consisting of one exported function of this form,
 with a decimal byte literal as the addend:
 
-```text
+```flow
 export function increment(x: u8) -> u8 { return x + 1 }
 ```
 
