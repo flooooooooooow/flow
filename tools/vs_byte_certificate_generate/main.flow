@@ -1,0 +1,67 @@
+import std.process { proc_argc, proc_argv }
+import "tools/flow_cli/sys.flow"
+import "tools/vs_scalar_check/core.flow"
+import "tools/vs_executable/io.flow"
+
+extern {
+    function printf(fmt: string, ...) -> i32
+}
+
+# Claims occupy a single record line, with only ASCII space and tab.
+# The scalar evaluator permits x00, while this record uses exactly x0.
+function record_claim(claim: string) -> bool {
+    let size: i64 = s_len(claim) as i64
+    if size <= 0 || size > 4096 { return false }
+    let bytes: ptr<u8> = claim as ptr<u8>
+    let mut i: i64 = 0
+    while i < size {
+        let b: u8 = bytes[i]
+        if b != 9 && (b < 32 || b > 126) { return false }
+        if b == 120 {
+            if i + 1 >= size || bytes[i + 1] != 48 { return false }
+            if i + 2 < size && bytes[i + 2] != 32 && bytes[i + 2] != 9 { return false }
+        }
+        i = i + 1
+    }
+    return true
+}
+
+function main() -> i32 {
+    if proc_argc() != 3 { return reject("expected REFERENCE CANDIDATE") }
+    let reference: string = proc_argv(1)
+    let candidate: string = proc_argv(2)
+    if !record_claim(reference) || !record_claim(candidate) {
+        return reject("invalid byte certificate claim")
+    }
+    let mut domain: Domain
+    let mut left: Expression
+    let mut right: Expression
+    if !parse_domain("u8", &domain) || !parse_expression(reference, &domain, &left) ||
+        !parse_expression(candidate, &domain, &right) || left.result_type != BYTE || right.result_type != BYTE {
+        return reject("expected unary byte expressions")
+    }
+
+    let mut hex: [u8; 769]
+    let digits: ptr<u8> = "0123456789abcdef" as ptr<u8>
+    let mut x: i32 = 0
+    while x < BYTE {
+        let a: i32 = evaluate(&left, &x)
+        let b: i32 = evaluate(&right, &x)
+        if a != b {
+            let _prefix: i32 = printf("refuted: x0=%d reference=", x)
+            print_value(BYTE, a)
+            let _separator: i32 = printf(" candidate=")
+            print_value(BYTE, b)
+            let _end: i32 = printf("\n")
+            return 1
+        }
+        let entry: i32 = if a < 0 { 256 } else { a }
+        hex[3 * x] = digits[entry / 256]
+        hex[3 * x + 1] = digits[(entry / 16) % 16]
+        hex[3 * x + 2] = digits[entry % 16]
+        x = x + 1
+    }
+    hex[768] = 0
+    outln("flow-byte-equivalence-v1\nu8\n" + reference + "\n" + candidate + "\n" + (&hex[0] as string))
+    return 0
+}
