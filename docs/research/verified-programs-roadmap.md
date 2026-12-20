@@ -82,6 +82,34 @@ Prove AI-authored or human-authored programs against independently controlled sp
 
 One semantic purpose per PR; follow AGENTS.md and standing decisions. New implementation and tests in Flow, not Python or shell. External proof artifacts may use the chosen proof assistant after design review. Do not modify generated bootstrap snapshots. Claim existing backlog entries before implementation and avoid overlapping live PRs. This document is a proposal, not approval of new semantics or a security policy change.
 
+### Proof coverage by semantic fragment and target
+
+Use the [feature census](../project/idiom-modernization/FEATURE-SURFACES.md)
+and the revision-stamped report from [`feature_evidence`](../../scripts/tools/feature_evidence/main.flow)
+to locate implementation and test anchors. Use the [stability manifest](../../stability/surfaces.json)
+for compatibility and the [platform tiers](../../PLATFORMS.md) for qualification.
+Attach proof status to those references as an evidence overlay. The census
+currently has no dedicated FFI row. Record that discovery gap and cite the
+[export ABI](../language/export-abi.md) and [runtime ABI](../../runtime/ABI.md)
+directly for FFI obligations until the census covers them.
+
+| Scope | What each coverage entry should identify |
+| --- | --- |
+| Core language | The source construct, accepted fragment, type rules, and observable outcomes, including traps and rejection cases. |
+| DSL expansions | The expander, generated form, domain assumptions, and any separate numerical or runtime oracle. |
+| Runtime and FFI | The runtime or foreign contract, layout and ownership assumptions, and which boundary behavior was exercised. |
+| Compilation targets | The lowering stage, backend, host or device, toolchain, and observation checked. Record each target separately. |
+
+For each entry, record the exact revision, checker and toolchain versions,
+semantic model and assumptions, positive and negative controls, and outstanding
+gaps. Track parsing, typing, lowering, compilation, and execution separately.
+Label the evidence as documented, assumed, tested, bounded, guarded, or
+independently proved as applicable. State the domain for bounded checks and the
+predicate and fallback for guarded checks. Record refutations, known
+unsupported cases, and unknown or untested cases explicitly. A resolved census
+anchor establishes where to look. Executable tests and checked proofs establish
+results within their recorded scope.
+
 First implementation PR should target VS-01/02 in separate narrow slices: evidence binding and a pure scalar verifier with positive and negative controls. Do not expand the trusted fragment until these gates pass.
 
 Existing reproduction commands from VS-00:
@@ -92,7 +120,7 @@ Existing reproduction commands from VS-00:
 ./flow tool compiler/scripts/parity_proofs.flow
 ```
 
-Compiler changes additionally require the repository's self-host/fixed-point and affected backend parity gates. Record exact base/head SHA, host/toolchain, commands, results, negative controls and untested targets. CI success is regression evidence, not a theorem. Track proof coverage by semantic fragment and target, not percentage of source lines.
+Compiler changes additionally require the repository's self-host/fixed-point and affected backend parity gates. Record exact base/head SHA, host/toolchain, commands, results, negative controls and untested targets. CI success is regression evidence, not a theorem.
 
 ## Owner decisions
 
