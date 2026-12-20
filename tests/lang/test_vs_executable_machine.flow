@@ -1,0 +1,39 @@
+import "tools/vs_executable/machine.flow"
+
+function main() -> i32 {
+    # add w8, w0, #1; and w0, w8, #0xff; ret
+    let mut add_mask: [u8; 12] = [0x08, 0x04, 0x00, 0x11, 0x00, 0x1d, 0x00, 0x12, 0xc0, 0x03, 0x5f, 0xd6]
+    let mut x: i32 = 0
+    while x < 256 {
+        if machine_eval(&add_mask[0], 12, x as u8) != ((x + 1) & 255) { return 1 }
+        x = x + 1
+    }
+    if machine_eval(&add_mask[4], 8, 255) != -1 { return 2 }
+    if machine_eval(&add_mask[0], 11, 255) != -1 { return 3 }
+
+    # movz w0, #1, lsl #16; and w0, w0, #0xff; ret
+    let mut movz_mask: [u8; 12] = [0x20, 0x00, 0xa0, 0x52, 0x00, 0x1c, 0x00, 0x12, 0xc0, 0x03, 0x5f, 0xd6]
+    if machine_eval(&movz_mask[0], 12, 255) != 0 { return 4 }
+    movz_mask[2] = 0x80
+    if machine_eval(&movz_mask[0], 12, 255) != 1 { return 5 }
+    movz_mask[2] = 0xc0
+    if machine_eval(&movz_mask[0], 12, 255) != -1 { return 6 }
+    movz_mask[2] = 0xe0
+    if machine_eval(&movz_mask[0], 12, 255) != -1 { return 7 }
+
+    # add w0, w0, #1; ret
+    let mut add_ret: [u8; 8] = [0x00, 0x04, 0x00, 0x11, 0xc0, 0x03, 0x5f, 0xd6]
+    if machine_eval(&add_ret[0], 8, 255) != -1 { return 8 }
+    # The same ADD encoding with the 64-bit variant is unsupported.
+    add_mask[3] = 0x91
+    if machine_eval(&add_mask[0], 12, 255) != -1 { return 9 }
+
+    # movz w0, #1; ret
+    let mut movz_ret: [u8; 8] = [0x20, 0x00, 0x80, 0x52, 0xc0, 0x03, 0x5f, 0xd6]
+    if machine_eval(&movz_ret[0], 8, 255) != 1 { return 10 }
+    movz_ret[2] = 0xa0
+    if machine_eval(&movz_ret[0], 8, 255) != -1 { return 11 }
+    movz_ret[0] = 0
+    if machine_eval(&movz_ret[0], 8, 255) != 0 { return 12 }
+    return 0
+}
