@@ -1,0 +1,26 @@
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+function program(source: string) -> string {
+    let path: string = t_tmp() + "/fold.flow"
+    let _written: bool = write_text(path, source)
+    return path
+}
+
+function check_cli(path: string, status: i32, report: string) -> i32 {
+    let args: ptr<ProcStrs> = sl_of3("./flow", "tool", "vs_fir_fold")
+    sl_push(args, path)
+    if not a_eq_int(t_run_argv(args), status, "exit status") { return T_FAIL }
+    if not a_file_is(t_out(), report + "\n") { return T_FAIL }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("vs_fir_fold")
+    t_start()
+    t_end("closed_addition", check_cli(program("function main() -> i32 { return 7 + 8 }\n"), 0, "bounded: 1 FIR folded additions"))
+    t_start()
+    t_end("wrapped_sum_is_unsupported", check_cli(program("function main() -> i32 { return 255 + 1 }\n"), 2, "unsupported: no closed decimal additions with exact byte results"))
+    t_done()
+    return 0
+}

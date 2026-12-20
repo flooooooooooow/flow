@@ -1,0 +1,29 @@
+import "tools/fir/lower.flow"
+import "tools/vs_fir_fold/check.flow"
+
+export function main(argc: i32, argv: ptr<ptr<u8>>) -> i32 {
+    if argc != 2 {
+        println("unsupported: expected one Flow program path")
+        return 2
+    }
+    let root: string = t_env("FLOW_REPO_ROOT", ".")
+    let loader: ptr<Loader> = load_program(argv[1] as string, root)
+    if t_len(loader.err) != 0 {
+        println("unsupported: " + loader.err)
+        return 2
+    }
+    let before: ptr<FirG> = graphify(loader)
+    let after: ptr<FirG> = graphify(loader)
+    let _folded: i32 = fg_apply_const_fold(after)
+    let checked: i32 = validate_closed_additions(before, after)
+    if checked < 0 {
+        println("refuted: FIR fold replacement differs")
+        return 1
+    }
+    if checked == 0 {
+        println("unsupported: no closed decimal additions with exact byte results")
+        return 2
+    }
+    println("bounded: " + t_int(checked) + " FIR folded additions")
+    return 0
+}
