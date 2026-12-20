@@ -1,0 +1,25 @@
+import "tools/flow_cli/sys.flow"
+import "tools/vs_division/obligation.flow"
+
+const RENAMED: string = "module {\n  func.func @quotient(%arg0: i8, %arg1: i8) -> i8 {\n    %zero = arith.constant 0 : i32\n    %divisor = arith.extui %arg1 : i8 to i32\n    %is_zero = arith.cmpi eq, %divisor, %zero : i32\n    cf.cond_br %is_zero, ^fallback, ^divide\n    ^fallback:\n      %default = arith.trunci %zero : i32 to i8\n      func.return %default : i8\n    ^divide:\n      %numerator = arith.extui %arg0 : i8 to i32\n      %result = arith.divui %numerator, %divisor : i32\n      %answer = arith.trunci %result : i32 to i8\n      func.return %answer : i8\n  }\n}\n"
+
+function main() -> i32 {
+    if analyze_division(RENAMED) != 0 { return 1 }
+    let premature: string = s_replace(RENAMED,
+        "    %divisor = arith.extui %arg1 : i8 to i32\n    %is_zero = arith.cmpi eq, %divisor, %zero : i32\n",
+        "    %is_zero = arith.cmpi eq, %divisor, %zero : i32\n    %divisor = arith.extui %arg1 : i8 to i32\n")
+    if analyze_division(premature) != 2 { return 2 }
+    let local: string = s_replace(RENAMED, "%default = arith.trunci %zero", "%local_zero = arith.constant 0 : i32\n      %default = arith.trunci %local_zero")
+    if analyze_division(local) != 0 { return 3 }
+    let sibling: string = s_replace(local, "%numerator, %divisor : i32", "%local_zero, %divisor : i32")
+    if analyze_division(sibling) != 2 { return 4 }
+    let target_typo: string = s_replace(RENAMED, "^fallback, ^divide", "^fallback, ^missing")
+    if analyze_division(target_typo) != 2 { return 5 }
+    let backward: string = s_replace(RENAMED, "func.return %answer : i8", "cf.br ^fallback")
+    if analyze_division(backward) != 2 { return 6 }
+    let dead: string = s_replace(RENAMED, "%divisor, %zero : i32", "%divisor, %divisor : i32")
+    if analyze_division(dead) != 2 { return 7 }
+    let swapped_labels: string = s_replace(RENAMED, "^fallback, ^divide", "^divide, ^fallback")
+    if analyze_division(swapped_labels) != 1 { return 8 }
+    return 0
+}
