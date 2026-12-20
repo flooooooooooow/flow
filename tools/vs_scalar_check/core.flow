@@ -1,0 +1,246 @@
+# Exhaustive comparison of two typed scalar postfix expressions.
+extern {
+    function strlen(s: string) -> i64
+    function strncmp(a: string, b: string, count: i64) -> i32
+    function printf(fmt: string, ...) -> i32
+}
+
+const BOOL: i32 = 2
+export const BYTE: i32 = 256
+# Instructions 0..255 are byte literals, and 256..319 read input variables.
+const VAR: i32 = 256
+const ADD: i32 = 320
+const SUB: i32 = 321
+const MUL: i32 = 322
+const DIV: i32 = 323
+const EQ: i32 = 324
+const AND: i32 = 325
+const OR: i32 = 326
+const NOT: i32 = 327
+const TRUE: i32 = 328
+const FALSE: i32 = 329
+const MAX_VARS: i32 = 64
+const MAX_TOKENS: i32 = 256
+const MAX_BYTES: i32 = 4096
+export const MAX_ASSIGNMENTS: i32 = 65536
+const UNDEFINED: i32 = -1
+
+export struct Domain {
+    types: [i32; 64]
+    count: i32
+    assignments: i32
+}
+
+export struct Expression {
+    code: [i32; 256]
+    count: i32
+    result_type: i32
+}
+
+function equals(token: ptr<u8>, size: i32, name: string) -> bool {
+    return strlen(name) == size as i64 && strncmp(token as string, name, size as i64) == 0
+}
+
+export function parse_domain(input: string, domain: ptr<Domain>) -> bool {
+    let size: i64 = strlen(input)
+    if size == 0 || size > MAX_BYTES as i64 {
+        return false
+    }
+    let bytes: ptr<u8> = input as ptr<u8>
+    domain.count = 0
+    domain.assignments = 1
+    if equals(bytes, size as i32, "none") {
+        return true
+    }
+    let mut start: i32 = 0
+    let mut end: i32 = 0
+    while end <= size as i32 {
+        if end == size as i32 || bytes[end] == 44 {
+            if domain.count == MAX_VARS {
+                return false
+            }
+            let mut radix: i32 = 0
+            if equals(&bytes[start], end - start, "u8") {
+                radix = BYTE
+            } elif equals(&bytes[start], end - start, "bool") {
+                radix = BOOL
+            } else {
+                return false
+            }
+            domain.types[domain.count] = radix
+            domain.count = domain.count + 1
+            # Saturate once over budget so the full domain can still be validated.
+            if domain.assignments <= MAX_ASSIGNMENTS {
+                domain.assignments = domain.assignments * radix
+            }
+            start = end + 1
+        }
+        end = end + 1
+    }
+    return true
+}
+
+function decimal(bytes: ptr<u8>, size: i32) -> i32 {
+    if size == 0 {
+        return -1
+    }
+    let mut value: i32 = 0
+    let mut i: i32 = 0
+    while i < size {
+        let digit: i32 = bytes[i] as i32 - 48
+        if digit < 0 || digit > 9 {
+            return -1
+        }
+        value = value * 10 + digit
+        if value >= BYTE {
+            return -1
+        }
+        i = i + 1
+    }
+    return value
+}
+
+function opcode(bytes: ptr<u8>, size: i32, var_count: i32) -> i32 {
+    if bytes[0] == 120 {
+        let index: i32 = decimal(&bytes[1], size - 1)
+        if index >= 0 && index < var_count {
+            return VAR + index
+        }
+        return -1
+    }
+    if equals(bytes, size, "true") { return TRUE }
+    if equals(bytes, size, "false") { return FALSE }
+    if equals(bytes, size, "+") { return ADD }
+    if equals(bytes, size, "-") { return SUB }
+    if equals(bytes, size, "*") { return MUL }
+    if equals(bytes, size, "/") { return DIV }
+    if equals(bytes, size, "==") { return EQ }
+    if equals(bytes, size, "and") { return AND }
+    if equals(bytes, size, "or") { return OR }
+    if equals(bytes, size, "not") { return NOT }
+    return decimal(bytes, size)
+}
+
+function space(byte: u8) -> bool {
+    return byte == 32 || (byte >= 9 && byte <= 13)
+}
+
+export function parse_expression(input: string, domain: ptr<Domain>, expr: ptr<Expression>) -> bool {
+    let size: i64 = strlen(input)
+    if size > MAX_BYTES as i64 {
+        return false
+    }
+    let bytes: ptr<u8> = input as ptr<u8>
+    let mut types: [i32; 256]
+    let mut depth: i32 = 0
+    let mut end: i32 = 0
+    expr.count = 0
+    while end < size as i32 {
+        if space(bytes[end]) {
+            end = end + 1
+            continue
+        }
+        let start: i32 = end
+        while end < size as i32 && !space(bytes[end]) {
+            end = end + 1
+        }
+        if expr.count == MAX_TOKENS {
+            return false
+        }
+        let op: i32 = opcode(&bytes[start], end - start, domain.count)
+        if op < 0 {
+            return false
+        }
+        expr.code[expr.count] = op
+        expr.count = expr.count + 1
+        if op < ADD || op >= TRUE {
+            let mut ty: i32 = BYTE
+            if op >= TRUE {
+                ty = BOOL
+            } elif op >= VAR {
+                ty = domain.types[op - VAR]
+            }
+            types[depth] = ty
+            depth = depth + 1
+        } elif op == NOT {
+            if depth < 1 || types[depth - 1] != BOOL {
+                return false
+            }
+        } else {
+            if depth < 2 || types[depth - 2] != types[depth - 1] {
+                return false
+            }
+            depth = depth - 1
+            if op == EQ {
+                types[depth - 1] = BOOL
+            } elif op < EQ && types[depth - 1] != BYTE {
+                return false
+            } elif op > EQ && types[depth - 1] != BOOL {
+                return false
+            }
+        }
+    }
+    if depth != 1 {
+        return false
+    }
+    expr.result_type = types[0]
+    return true
+}
+
+function evaluate_binary(op: i32, left: i32, right: i32) -> i32 {
+    if left == UNDEFINED || right == UNDEFINED {
+        return UNDEFINED
+    }
+    if op == ADD { return (left + right) % BYTE }
+    if op == SUB { return (left + BYTE - right) % BYTE }
+    if op == MUL { return (left * right) % BYTE }
+    if op == DIV {
+        if right == 0 {
+            return UNDEFINED
+        }
+        return left / right
+    }
+    if op == EQ { return (left == right) as i32 }
+    if op == AND { return (left != 0 && right != 0) as i32 }
+    return (left != 0 || right != 0) as i32
+}
+
+export function evaluate(expr: ptr<Expression>, values: ptr<i32>) -> i32 {
+    let mut stack: [i32; 256]
+    let mut depth: i32 = 0
+    let mut i: i32 = 0
+    while i < expr.count {
+        let op: i32 = expr.code[i]
+        if op < ADD || op >= TRUE {
+            let mut value: i32 = op
+            if op >= TRUE {
+                value = (op == TRUE) as i32
+            } elif op >= VAR {
+                value = values[op - VAR]
+            }
+            stack[depth] = value
+            depth = depth + 1
+        } elif op == NOT {
+            if stack[depth - 1] != UNDEFINED {
+                stack[depth - 1] = 1 - stack[depth - 1]
+            }
+        } else {
+            depth = depth - 1
+            stack[depth - 1] = evaluate_binary(op, stack[depth - 1], stack[depth])
+        }
+        i = i + 1
+    }
+    return stack[0]
+}
+
+export function print_value(ty: i32, value: i32) {
+    if value == UNDEFINED {
+        let _printed: i32 = printf("undefined")
+    } elif ty == BYTE {
+        let _printed: i32 = printf("%d", value)
+    } elif value == 0 {
+        let _printed: i32 = printf("false")
+    } else {
+        let _printed: i32 = printf("true")
+    }
+}

@@ -1,0 +1,141 @@
+# Bounded counterexample-guided synthesis over unary byte expressions.
+import std.process { proc_argc, proc_argv }
+import "tools/vs_scalar_check/core.flow"
+
+extern {
+    function printf(fmt: string, ...) -> i32
+    function snprintf(buf: ptr<u8>, cap: i64, fmt: string, ...) -> i32
+}
+
+# x0, then all constants, then 256 constants for each of four operations.
+const GRAMMAR_SIZE: i32 = 1 + 5 * BYTE
+
+struct Witness {
+    input: i32
+    reference: i32
+}
+
+function parse_budget(text: string) -> i32 {
+    let bytes: ptr<u8> = text as ptr<u8>
+    let mut budget: i32 = 0
+    let mut i: i32 = 0
+    while i < 4 && bytes[i] != 0 {
+        let digit: i32 = bytes[i] as i32 - 48
+        if digit < 0 || digit > 9 {
+            return 0
+        }
+        budget = 10 * budget + digit
+        i = i + 1
+    }
+    if bytes[i] != 0 || budget > GRAMMAR_SIZE {
+        return 0
+    }
+    return budget
+}
+
+function operator_name(index: i32) -> string {
+    if index == 0 { return "+" }
+    if index == 1 { return "-" }
+    if index == 2 { return "*" }
+    return "/"
+}
+
+function candidate_text(index: i32, buffer: ptr<u8>) -> string {
+    if index == 0 {
+        return "x0"
+    }
+    if index <= BYTE {
+        let _length: i32 = snprintf(buffer, 16, "%d", index - 1)
+    } else {
+        let offset: i32 = index - BYTE - 1
+        let _length: i32 = snprintf(buffer, 16, "x0 %d %s", offset % BYTE, operator_name(offset / BYTE))
+    }
+    return buffer as string
+}
+
+function matches_witnesses(candidate: ptr<Expression>, witnesses: ptr<Witness>, count: i32) -> bool {
+    let mut i: i32 = 0
+    while i < count {
+        let mut input: i32 = witnesses[i].input
+        if evaluate(candidate, &input) != witnesses[i].reference {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+function report_refinement(candidate: string, input: i32, reference: i32, actual: i32) {
+    let _prefix: i32 = printf("refinement: candidate=%s x0=%d reference=", candidate, input)
+    print_value(BYTE, reference)
+    let _separator: i32 = printf(" candidate-value=")
+    print_value(BYTE, actual)
+    let _end: i32 = printf("\n")
+}
+
+function unsupported(reason: string) -> i32 {
+    let _line: i32 = printf("unsupported: %s\n", reason)
+    return 2
+}
+
+function main() -> i32 {
+    let argc: i32 = proc_argc()
+    if argc < 2 || argc > 3 {
+        return unsupported("expected REFERENCE [BUDGET]")
+    }
+    let mut budget: i32 = GRAMMAR_SIZE
+    if argc == 3 {
+        budget = parse_budget(proc_argv(2))
+        if budget == 0 {
+            return unsupported("budget must be a decimal integer from 1 to 1281")
+        }
+    }
+
+    let mut domain: Domain
+    if !parse_domain("u8", &domain) {
+        return unsupported("checker rejected unary byte domain")
+    }
+    let mut reference: Expression
+    if !parse_expression(proc_argv(1), &domain, &reference) || reference.result_type != BYTE {
+        return unsupported("expected a unary byte expression with a byte result")
+    }
+
+    let mut witnesses: [Witness; 256]
+    let mut witness_count: i32 = 0
+    let mut index: i32 = 0
+    while index < budget {
+        let mut buffer: [u8; 16]
+        let text: string = candidate_text(index, &buffer[0])
+        let mut candidate: Expression
+        if !parse_expression(text, &domain, &candidate) {
+            return unsupported("checker rejected generated candidate")
+        }
+        if matches_witnesses(&candidate, &witnesses[0], witness_count) {
+            let mut input: i32 = 0
+            while input < BYTE {
+                let expected: i32 = evaluate(&reference, &input)
+                let actual: i32 = evaluate(&candidate, &input)
+                if expected != actual {
+                    # A candidate that passed the witness filter disagrees at a new input.
+                    witnesses[witness_count].input = input
+                    witnesses[witness_count].reference = expected
+                    witness_count = witness_count + 1
+                    report_refinement(text, input, expected, actual)
+                    break
+                }
+                input = input + 1
+            }
+            if input == BYTE {
+                let _line: i32 = printf("synthesized: %s\n", text)
+                return 0
+            }
+        }
+        index = index + 1
+    }
+    if budget == GRAMMAR_SIZE {
+        let _line: i32 = printf("no-solution: %d candidates\n", budget)
+        return 1
+    }
+    let _line: i32 = printf("budget-exhausted: %d candidates\n", budget)
+    return 3
+}

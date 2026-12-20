@@ -1,0 +1,71 @@
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+function check(reference: string, budget: string, status: i32, expected: string, refinement: string) -> i32 {
+    let args: ptr<ProcStrs> = sl_of3("./flow", "tool", "vs_scalar_synth")
+    sl_push(args, reference)
+    if budget != "" {
+        sl_push(args, budget)
+    }
+    let rc: i32 = t_run_argv(args)
+    let output: string = read_text(t_out())
+    if not a_eq_int(rc, status, "exit status") { return T_FAIL }
+    if not s_ends(output, expected + "\n") {
+        println("expected final line " + expected + " in:\n" + output)
+        return T_FAIL
+    }
+    if refinement == "" {
+        if not a_not_contains(output, "refinement:") { return T_FAIL }
+    } elif not a_contains(output, refinement + "\n") {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function unsupported(reference: string, budget: string) -> i32 {
+    let args: ptr<ProcStrs> = sl_of3("./flow", "tool", "vs_scalar_synth")
+    sl_push(args, reference)
+    if budget != "" {
+        sl_push(args, budget)
+    }
+    let rc: i32 = t_run_argv(args)
+    let output: string = read_text(t_out()) + read_text(t_err())
+    if not a_eq_int(rc, 2, "unsupported status") or not a_contains(output, "unsupported:") {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("vs_scalar_synth")
+    t_start()
+    t_end("refines_after_counterexample", check("x0 2 +", "", 0, "synthesized: x0 2 +", "refinement: candidate=x0 x0=0 reference=2 candidate-value=0"))
+    t_start()
+    t_end("identity_fits_budget", check("x0", "1", 0, "synthesized: x0", ""))
+    t_start()
+    t_end("exhausted_grammar", check("x0 x0 *", "", 1, "no-solution: 1281 candidates", "refinement: candidate=x0 x0=2 reference=4 candidate-value=2"))
+    t_start()
+    t_end("exhausted_budget", check("x0 2 +", "1", 3, "budget-exhausted: 1 candidates", "refinement: candidate=x0 x0=0 reference=2 candidate-value=0"))
+    t_start()
+    t_end("wraps_at_256", check("x0 1 -", "", 0, "synthesized: x0 255 +", "refinement: candidate=x0 x0=0 reference=255 candidate-value=0"))
+    t_start()
+    t_end("integer_division", check("x0 2 /", "", 0, "synthesized: x0 2 /", "refinement: candidate=x0 x0=1 reference=0 candidate-value=1"))
+    t_start()
+    t_end("division_by_zero", check("x0 0 /", "1281", 0, "synthesized: x0 0 /", "refinement: candidate=x0 x0=0 reference=undefined candidate-value=0"))
+    t_start()
+    t_end("invalid_reference", unsupported("x0 +", ""))
+    t_start()
+    t_end("invalid_result_type", unsupported("x0 0 ==", ""))
+    t_start()
+    t_end("invalid_operand_type", unsupported("x0 true +", ""))
+    t_start()
+    t_end("invalid_variable", unsupported("x1", ""))
+    t_start()
+    t_end("budget_over_limit", unsupported("x0", "1282"))
+    t_start()
+    t_end("budget_zero", unsupported("x0", "0"))
+    t_start()
+    t_end("malformed_budget", unsupported("x0", "1x"))
+    t_done()
+    return 0
+}
