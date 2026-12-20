@@ -135,7 +135,7 @@ CI will eventually run `flow know --lint-duplicates` to block synonym creep.
 Run `./flow tool vs_bool_theorem FILE` on a file containing one Boolean
 theorem. For example, this claim holds for both values of `a`.
 
-```text
+```flow
 theorem excluded_middle(a: bool) { therefore a or not a }
 ```
 
