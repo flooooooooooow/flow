@@ -1,0 +1,129 @@
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+import "tools/doc_examples/sha256.flow"
+import std.process { ProcCmd, ProcStrs, proc_env, proc_input }
+
+const DRIVER: string = "#include <stdint.h>\n#include <stdio.h>\n#include <stdlib.h>\nextern uint8_t guarded(uint8_t);\nint main(int argc, char **argv) {\n    if (argc != 2) return 2;\n    printf(\"%u\\n\", (unsigned)guarded((uint8_t)strtoul(argv[1], 0, 10)));\n    return 0;\n}\n"
+const SPEC: string = "x0 0 == not\nx0 1 + x1 ==\ntrue\nx0 0 == x1 0 == and x0 0 == not x0 1 + x1 == and or\n"
+
+function build_pair(name: string, delta: string) -> bool {
+    let path: string = t_tmp() + "/" + name
+    let source: string = "export function increment(x: u8) -> u8 { return x + " + delta + " }\n"
+        + "export function guarded(x: u8) -> u8 { if x == 0 { return 0 } return increment(x) }\n"
+    if not write_text(path + ".flow", source) { return false }
+    let emit: ptr<ProcCmd> = t_cmd(sl_of1(t_root() + "/compiler/build/flowc_bootstrap"))
+    proc_env(emit, "FLOWC_BUNDLE", "1")
+    proc_env(emit, "FLOWC_DIR", t_root())
+    proc_env(emit, "FLOWC_IN", path + ".flow")
+    proc_env(emit, "FLOWC_OUT", path + ".c")
+    if t_run(emit) != 0 {
+        t_cat(t_err())
+        return false
+    }
+    let link: ptr<ProcStrs> = sl_of3("clang", "-arch", "arm64")
+    sl_push2(link, "-O2", "-fno-inline")
+    sl_push2(link, path + ".c", t_tmp() + "/driver.c")
+    sl_push2(link, "-o", path)
+    if t_run_argv(link) != 0 {
+        t_cat(t_err())
+        return false
+    }
+    return true
+}
+
+function native_check(name: string, input: string, expected: string) -> bool {
+    let rc: i32 = t_run_argv(sl_of2(t_tmp() + "/" + name, input))
+    return a_eq_int(rc, 0, "native " + name + " " + input)
+        and a_file_is(t_out(), expected + "\n")
+}
+
+function verify(mode: string, source: string, executable: string, spec: string, evidence: string, expected: i32, label: string) -> bool {
+    let argv: ptr<ProcStrs> = sl_of3("./flow", "tool", "vs_call_contracts")
+    sl_push(argv, mode)
+    sl_push2(argv, t_tmp() + "/" + source + ".flow", t_tmp() + "/" + executable)
+    sl_push(argv, t_tmp() + "/" + spec)
+    let command: ptr<ProcCmd> = t_cmd(argv)
+    if mode == "replay" { proc_input(command, evidence) }
+    if a_eq_int(t_run(command), expected, label) { return true }
+    t_cat(t_out())
+    t_cat(t_err())
+    return false
+}
+
+function reject_spec(spec: string, expected: i32, diagnostic: string) -> bool {
+    return write_text(t_tmp() + "/invalid-spec", spec)
+        and verify("record", "good", "good", "invalid-spec", "", expected, diagnostic)
+        and a_contains(read_text(t_out()) + read_text(t_err()), diagnostic)
+}
+
+function check_contracts() -> i32 {
+    if uname_s() != "Darwin" or uname_m() != "arm64" {
+        return t_skip("requires native macOS arm64")
+    }
+    let need: i32 = t_need("clang")
+    if need != T_PASS { return need }
+    if not write_text(t_tmp() + "/driver.c", DRIVER)
+        or not write_text(t_tmp() + "/spec", SPEC)
+        or not write_text(t_tmp() + "/changed-spec", s_replace(SPEC, "\ntrue\n", "\nx0 42 ==\n"))
+        or not write_text(t_tmp() + "/tight-spec", s_replace(SPEC, "x0 0 == not\n", "x0 0 == x0 1 == or not\n"))
+        or not write_text(t_tmp() + "/malformed-spec", SPEC + "true\n")
+        or not write_text(t_tmp() + "/malformed-executable", "plain text\n")
+        or not write_text(t_tmp() + "/unsupported.flow", "export function increment(x: u16) -> u16 { return x + 1 }\n")
+        or not build_pair("good", "1")
+        or not build_pair("wrong", "2") {
+        return T_FAIL
+    }
+    if not native_check("good", "0", "0")
+        or not native_check("good", "1", "2")
+        or not native_check("good", "255", "0")
+        or not native_check("wrong", "1", "3") {
+        return T_FAIL
+    }
+    if not verify("record", "good", "good", "spec", "", 0, "record guarded caller") {
+        return T_FAIL
+    }
+    let evidence: string = read_text(t_out())
+    if not a_contains(evidence, "source-sha256=")
+        or not a_contains(evidence, "executable-sha256=")
+        or not a_contains(evidence, "contracts-sha256=")
+        or not verify("replay", "good", "good", "spec", evidence, 0, "replay guarded caller")
+        or not verify("record", "good", "good", "tight-spec", "", 1, "refute unsatisfied callee precondition")
+        or not a_contains(read_text(t_out()) + read_text(t_err()), "refuted: callee precondition at call x=1")
+        or not verify("record", "wrong", "wrong", "spec", "", 1, "refute changed implementation")
+        or not verify("record", "good", "wrong", "spec", "", 1, "refute substituted implementation") {
+        return T_FAIL
+    }
+    if not verify("replay", "good", "wrong", "spec", evidence, 2, "reject changed executable")
+        or not verify("replay", "wrong", "good", "spec", evidence, 2, "reject changed source")
+        or not verify("replay", "good", "good", "changed-spec", evidence, 2, "reject changed specification")
+        or not verify("replay", "good", "good", "spec", evidence + "extra\n", 2, "reject malformed evidence")
+        or not verify("record", "unsupported", "good", "spec", "", 2, "reject unsupported source")
+        or not verify("record", "good", "malformed-executable", "spec", "", 2, "reject unsupported executable")
+        or not verify("record", "good", "good", "malformed-spec", "", 2, "reject malformed specification") {
+        return T_FAIL
+    }
+    if not reject_spec(s_replace(SPEC, "\ntrue\n", "\nfalse\n"), 1, "refuted: vacuous precondition")
+        or not reject_spec(s_replace(SPEC, "\ntrue\n", "\n1 x0 / 1 ==\n"), 1, "refuted: undefined precondition x=0")
+        or not reject_spec("x0 0 == not\nx0 1 + x1 ==\ntrue\nfalse\n", 1, "refuted: caller postcondition x=0")
+        or not reject_spec("x0 0 == not\nx0 1 + x1 ==\ntrue\ntrue", 2, "expected four newline-terminated Boolean postfix clauses") {
+        return T_FAIL
+    }
+    let original: Bytes = read_bytes(t_tmp() + "/good")
+    let substituted: Bytes = read_bytes(t_tmp() + "/wrong")
+    let original_digest: string = sha256_hex_bytes(original.data, original.len)
+    let substituted_digest: string = sha256_hex_bytes(substituted.data, substituted.len)
+    let rebound: string = s_replace(evidence, "executable-sha256=" + original_digest, "executable-sha256=" + substituted_digest)
+    if rebound == evidence
+        or not verify("replay", "good", "wrong", "spec", rebound, 1, "replay recomputes the executable obligation") {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("vs_call_contracts")
+    t_start()
+    t_end("arm64_macho_call_contracts", check_contracts())
+    t_done()
+    return 0
+}

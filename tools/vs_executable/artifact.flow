@@ -4,10 +4,11 @@ export struct Artifact {
     error: string,
     bytes: ptr<u8>,
     n: i64,
+    address: i64,
 }
 
 function artifact_fail(reason: string) -> Artifact {
-    return Artifact { ok: false, error: reason, bytes: null, n: 0 }
+    return Artifact { ok: false, error: reason, bytes: null, n: 0, address: 0 }
 }
 
 function ma_u32(data: ptr<u8>, p: i64) -> i64 {
@@ -286,5 +287,5 @@ export function artifact_span(data: ptr<u8>, size: i64, symbol: string) -> Artif
         }
         i = i + 1
     }
-    return Artifact { ok: true, error: "", bytes: data + (text_file + (target - text_addr)), n: end - target }
+    return Artifact { ok: true, error: "", bytes: data + (text_file + (target - text_addr)), n: end - target, address: target }
 }
