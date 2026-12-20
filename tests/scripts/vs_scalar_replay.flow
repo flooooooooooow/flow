@@ -1,0 +1,95 @@
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+import std.process { ProcCmd, proc_input }
+
+function replay_command(mode: string, domain: string, reference: string, candidate: string) -> ptr<ProcCmd> {
+    let args: ptr<ProcStrs> = sl_of3("./flow", "tool", "vs_scalar_replay")
+    sl_push(args, mode)
+    sl_push(args, domain)
+    sl_push(args, reference)
+    sl_push(args, candidate)
+    return cmd(args)
+}
+
+function replay(domain: string, reference: string, candidate: string, transcript: string) -> i32 {
+    let command: ptr<ProcCmd> = replay_command("replay", domain, reference, candidate)
+    proc_input(command, transcript)
+    return t_run(command)
+}
+
+function accepts(domain: string, reference: string, candidate: string, transcript: string) -> i32 {
+    let rc: i32 = replay(domain, reference, candidate, transcript)
+    if not a_eq_int(rc, 0, "replay status") { return T_FAIL }
+    if not a_file_is(t_out(), "replayed: exact transcript match\n") { return T_FAIL }
+    if not a_file_is(t_err(), "") { return T_FAIL }
+    return T_PASS
+}
+
+function rejects(rc: i32) -> i32 {
+    if not a_eq_int(rc, 2, "rejection status") { return T_FAIL }
+    if not a_contains(read_text(t_err()), "rejected:") { return T_FAIL }
+    if not a_file_is(t_out(), "") { return T_FAIL }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("vs_scalar_replay")
+
+    t_start()
+    let bounded_rc: i32 = t_run(replay_command("record", "u8", "x0 0 +", "x0"))
+    let bounded: string = read_text(t_out())
+    let mut bounded_check: i32 = T_FAIL
+    if a_eq_int(bounded_rc, 0, "record status") and a_contains(bounded, "exit:0\n") and a_contains(bounded, "bounded: 256 assignments\n") {
+        bounded_check = accepts("u8", "x0 0 +", "x0", bounded)
+    }
+    t_end("bounded_round_trip", bounded_check)
+
+    t_start()
+    let repeat_rc: i32 = t_run(replay_command("record", "u8", "x0 0 +", "x0"))
+    let mut repeat_check: i32 = T_FAIL
+    if a_eq_int(repeat_rc, 0, "repeat record status") and a_file_is(t_out(), bounded) {
+        repeat_check = T_PASS
+    }
+    t_end("record_is_repeatable", repeat_check)
+
+    t_start()
+    let refuted_rc: i32 = t_run(replay_command("record", "bool", "x0", "false"))
+    let refuted: string = read_text(t_out())
+    let mut refuted_check: i32 = T_FAIL
+    if a_eq_int(refuted_rc, 0, "record status") and a_contains(refuted, "exit:1\n") and a_contains(refuted, "refuted: x0=true reference=true candidate=false\n") {
+        refuted_check = accepts("bool", "x0", "false", refuted)
+    }
+    t_end("refuted_round_trip", refuted_check)
+
+    t_start()
+    t_end("changed_domain", rejects(replay("u8,bool", "x0 0 +", "x0", bounded)))
+    t_start()
+    t_end("changed_reference", rejects(replay("u8", "x0 0 -", "x0", bounded)))
+    t_start()
+    t_end("changed_candidate", rejects(replay("u8", "x0 0 +", "x0 ", bounded)))
+    t_start()
+    let stale: string = s_replace(bounded, "checker:vs_scalar_check/1", "checker:vs_scalar_check/0")
+    t_end("stale_checker_version", rejects(replay("u8", "x0 0 +", "x0", stale)))
+    t_start()
+    let altered: string = s_replace(refuted, "x0=true", "x0=fals")
+    t_end("altered_witness", rejects(replay("bool", "x0", "false", altered)))
+    t_start()
+    let altered_status: string = s_replace(refuted, "exit:1\n", "exit:0\n")
+    t_end("altered_exit_status", rejects(replay("bool", "x0", "false", altered_status)))
+    t_start()
+    let truncated: string = s_slice(bounded, 0, s_len(bounded) - 1)
+    t_end("truncated", rejects(replay("u8", "x0 0 +", "x0", truncated)))
+    t_start()
+    t_end("trailing_bytes", rejects(replay("u8", "x0 0 +", "x0", bounded + "x")))
+    t_start()
+    t_end("invalid_domain_record", rejects(t_run(replay_command("record", "u8,", "0", "0"))))
+    t_start()
+    t_end("invalid_domain_replay", rejects(replay("u8,", "0", "0", bounded)))
+    t_start()
+    t_end("over_budget_record", rejects(t_run(replay_command("record", "u8,u8,bool", "0", "0"))))
+    t_start()
+    t_end("over_budget_replay", rejects(replay("u8,u8,bool", "0", "0", bounded)))
+
+    t_done()
+    return 0
+}

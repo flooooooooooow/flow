@@ -207,3 +207,17 @@ operands of the same type. Both expressions must have the same result type.
 
 For example, comparing `0 x0 /` with `0` on domain `u8` yields a witness
 at `x0=0`. The reference is undefined and the candidate returns zero.
+
+To save an advisory result and check it again, run both commands in the
+same trusted checkout. Supply the expected obligation on each invocation.
+
+```text
+./flow tool vs_scalar_replay record u8 '0 x0 /' '0' > division.record
+./flow tool vs_scalar_replay replay u8 '0 x0 /' '0' < division.record
+```
+
+Replay reruns the checker and compares the complete transcript byte for
+byte. It binds the argument spelling, format and semantics versions,
+checker exit status and output. A successful replay can confirm either a
+bounded result or a counterexample. Its success describes agreement with
+the recomputation. It assumes the local checker and toolchain are trusted.
