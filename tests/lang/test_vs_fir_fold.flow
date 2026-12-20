@@ -1,0 +1,32 @@
+import "tools/fir/lower.flow"
+import "tools/vs_fir_fold/check.flow"
+
+function main() -> i32 {
+    let loader: ptr<Loader> = load_program("tests/fir/programs/fold.flow", ".")
+    if t_len(loader.err) > 0 {
+        println(loader.err)
+        return 1
+    }
+    let before: ptr<FirG> = graphify(loader)
+    let after: ptr<FirG> = graphify(loader)
+    if fg_apply_const_fold(after) != 5 { return 2 }
+    if validate_closed_additions(before, after) != 1 { return 3 }
+
+    let mut op: i32 = 0
+    while op < fg_num_ops(after) and not t_eq(fg_op_const_text(after, op), "15") {
+        op = op + 1
+    }
+    if op == fg_num_ops(after) or iv_get(&before.op_opcode, op) != OP_BINOP { return 4 }
+    let right: i32 = fg_value_op(before, fg_operand(before, op, 1))
+    if right < 0 or not t_eq(fg_op_const_text(before, right), "8") { return 5 }
+
+    fg_op_set_const(before, right, "9")
+    if validate_closed_additions(before, after) != -1 { return 6 }
+    fg_op_set_const(before, right, "8")
+    fg_op_set_const(after, op, "16")
+    if validate_closed_additions(before, after) != -1 { return 7 }
+    fg_op_set_const(after, op, "15")
+    fg_op_set_aux(after, op, AUX_ADD)
+    if validate_closed_additions(before, after) != -1 { return 8 }
+    return 0
+}

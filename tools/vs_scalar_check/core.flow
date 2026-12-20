@@ -17,8 +17,8 @@ const EQ: i32 = 324
 const AND: i32 = 325
 const OR: i32 = 326
 const NOT: i32 = 327
-const TRUE: i32 = 328
-const FALSE: i32 = 329
+const OP_TRUE: i32 = 328
+const OP_FALSE: i32 = 329
 const MAX_VARS: i32 = 64
 const MAX_TOKENS: i32 = 256
 const MAX_BYTES: i32 = 4096
@@ -108,8 +108,8 @@ function opcode(bytes: ptr<u8>, size: i32, var_count: i32) -> i32 {
         }
         return -1
     }
-    if equals(bytes, size, "true") { return TRUE }
-    if equals(bytes, size, "false") { return FALSE }
+    if equals(bytes, size, "true") { return OP_TRUE }
+    if equals(bytes, size, "false") { return OP_FALSE }
     if equals(bytes, size, "+") { return ADD }
     if equals(bytes, size, "-") { return SUB }
     if equals(bytes, size, "*") { return MUL }
@@ -153,9 +153,9 @@ export function parse_expression(input: string, domain: ptr<Domain>, expr: ptr<E
         }
         expr.code[expr.count] = op
         expr.count = expr.count + 1
-        if op < ADD || op >= TRUE {
+        if op < ADD || op >= OP_TRUE {
             let mut ty: i32 = BYTE
-            if op >= TRUE {
+            if op >= OP_TRUE {
                 ty = BOOL
             } elif op >= VAR {
                 ty = domain.types[op - VAR]
@@ -211,10 +211,10 @@ export function evaluate(expr: ptr<Expression>, values: ptr<i32>) -> i32 {
     let mut i: i32 = 0
     while i < expr.count {
         let op: i32 = expr.code[i]
-        if op < ADD || op >= TRUE {
+        if op < ADD || op >= OP_TRUE {
             let mut value: i32 = op
-            if op >= TRUE {
-                value = (op == TRUE) as i32
+            if op >= OP_TRUE {
+                value = (op == OP_TRUE) as i32
             } elif op >= VAR {
                 value = values[op - VAR]
             }

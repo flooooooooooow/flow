@@ -1,0 +1,302 @@
+# Optional differential evidence for the exhaustive scalar checker.
+import std.process { ProcCmd, ProcResult, proc_argc, proc_argv, proc_getenv, proc_cmd, proc_arg, proc_cwd, proc_timeout_ms, proc_input, proc_run }
+import "tools/vs_scalar_check/core.flow"
+
+extern {
+    function strlen(s: string) -> i64
+    function strcmp(a: string, b: string) -> i32
+    function strncmp(a: string, b: string, n: i64) -> i32
+    function memcpy(dest: ptr<u8>, src: ptr<u8>, n: i64) -> ptr<u8>
+    function snprintf(buf: ptr<u8>, cap: i64, fmt: string, ...) -> i32
+    function printf(fmt: string, ...) -> i32
+}
+
+const PIN: string = "Z3 version 5.4.1 - 64 bit\n"
+const RELEASE_PIN: string = "Z3 version 5.4.1 - 64 bit - build hashcode 145c0c51570a357cc558ce898ce77573ba9d4fbf\n"
+const SOLVER_TIMEOUT_MS: i64 = 5000
+const CAP: i32 = 131072
+const LINE_CAP: i64 = 256
+
+struct Script {
+    bytes: [u8; 131072]
+    size: i32
+    overflow: bool
+}
+
+function append_script(script: ptr<Script>, text: string) {
+    let size: i64 = strlen(text)
+    if size >= (CAP - script.size) as i64 {
+        script.overflow = true
+        return
+    }
+    let _copy: ptr<u8> = memcpy(&script.bytes[script.size], text as ptr<u8>, size + 1)
+    script.size = script.size + size as i32
+}
+
+function sort_name(ty: i32) -> string {
+    if ty == BYTE { return "(_ BitVec 8)" }
+    return "Bool"
+}
+
+function bool_name(value: i32) -> string {
+    if value == 0 { return "false" }
+    return "true"
+}
+
+function builtin(op: i32) -> string {
+    if op == ADD { return "bvadd" }
+    if op == SUB { return "bvsub" }
+    if op == MUL { return "bvmul" }
+    if op == DIV { return "bvudiv" }
+    if op == EQ { return "=" }
+    if op == AND { return "and" }
+    return "or"
+}
+
+# Every instruction has a named value and definedness term.
+function emit_expression(script: ptr<Script>, expr: ptr<Expression>, domain: ptr<Domain>, side: string) {
+    let mut stack: [i32; 256]
+    let mut depth: i32 = 0
+    let mut i: i32 = 0
+    let mut line: [u8; 256]
+    while i < expr.count {
+        let op: i32 = expr.code[i]
+        if op < ADD || op >= OP_TRUE {
+            if op < VAR {
+                let _value: i32 = snprintf(&line[0], LINE_CAP, "(define-fun %sv%d () (_ BitVec 8) (_ bv%d 8))\n", side, i, op)
+            } elif op < ADD {
+                let _value: i32 = snprintf(&line[0], LINE_CAP, "(define-fun %sv%d () %s x%d)\n", side, i, sort_name(domain.types[op - VAR]), op - VAR)
+            } else {
+                let _value: i32 = snprintf(&line[0], LINE_CAP, "(define-fun %sv%d () Bool %s)\n", side, i, bool_name((op == OP_TRUE) as i32))
+            }
+            append_script(script, &line[0] as string)
+            let _defined: i32 = snprintf(&line[0], LINE_CAP, "(define-fun %sd%d () Bool true)\n", side, i)
+            stack[depth] = i
+            depth = depth + 1
+        } elif op == NOT {
+            let arg: i32 = stack[depth - 1]
+            let _value: i32 = snprintf(&line[0], LINE_CAP, "(define-fun %sv%d () Bool (not %sv%d))\n", side, i, side, arg)
+            append_script(script, &line[0] as string)
+            let _defined: i32 = snprintf(&line[0], LINE_CAP, "(define-fun %sd%d () Bool %sd%d)\n", side, i, side, arg)
+            stack[depth - 1] = i
+        } else {
+            depth = depth - 1
+            let left: i32 = stack[depth - 1]
+            let right: i32 = stack[depth]
+            let mut ty: i32 = BOOL
+            if op < EQ { ty = BYTE }
+            let _value: i32 = snprintf(&line[0], LINE_CAP, "(define-fun %sv%d () %s (%s %sv%d %sv%d))\n",
+                side, i, sort_name(ty), builtin(op), side, left, side, right)
+            append_script(script, &line[0] as string)
+            if op == DIV {
+                let _defined: i32 = snprintf(&line[0], LINE_CAP, "(define-fun %sd%d () Bool (and %sd%d %sd%d (distinct %sv%d (_ bv0 8))))\n",
+                    side, i, side, left, side, right, side, right)
+            } else {
+                let _defined: i32 = snprintf(&line[0], LINE_CAP, "(define-fun %sd%d () Bool (and %sd%d %sd%d))\n", side, i, side, left, side, right)
+            }
+            stack[depth - 1] = i
+        }
+        append_script(script, &line[0] as string)
+        i = i + 1
+    }
+}
+
+function emit_query(script: ptr<Script>, domain: ptr<Domain>, reference: ptr<Expression>, candidate: ptr<Expression>) {
+    script.size = 0
+    script.overflow = false
+    append_script(script, "(set-logic QF_BV)\n")
+    let mut i: i32 = 0
+    let mut line: [u8; 256]
+    while i < domain.count {
+        let _declaration: i32 = snprintf(&line[0], LINE_CAP, "(declare-fun x%d () %s)\n", i, sort_name(domain.types[i]))
+        append_script(script, &line[0] as string)
+        i = i + 1
+    }
+    emit_expression(script, reference, domain, "r")
+    emit_expression(script, candidate, domain, "c")
+    let r: i32 = reference.count - 1
+    let c: i32 = candidate.count - 1
+    let _assertion: i32 = snprintf(&line[0], LINE_CAP,
+        "(assert (or (xor rd%d cd%d) (and rd%d cd%d (distinct rv%d cv%d))))\n", r, c, r, c, r, c)
+    append_script(script, &line[0] as string)
+}
+
+function clean(result: ptr<ProcResult>) -> bool {
+    return !result.timed_out && strlen(result.error) == 0 && strlen(result.stderr) == 0
+}
+
+function check(domain: string, reference: string, candidate: string, root: string) -> ptr<ProcResult> {
+    let command: ptr<ProcCmd> = proc_cmd("./flow")
+    proc_cwd(command, root)
+    proc_arg(command, "tool")
+    proc_arg(command, "vs_scalar_check")
+    proc_arg(command, domain)
+    proc_arg(command, reference)
+    proc_arg(command, candidate)
+    proc_timeout_ms(command, 120000)
+    return proc_run(command)
+}
+
+function pinned(program: string) -> bool {
+    let command: ptr<ProcCmd> = proc_cmd(program)
+    proc_arg(command, "-version")
+    proc_timeout_ms(command, SOLVER_TIMEOUT_MS)
+    let result: ptr<ProcResult> = proc_run(command)
+    return clean(result) && result.exit_code == 0 &&
+        (strcmp(result.stdout, PIN) == 0 || strcmp(result.stdout, RELEASE_PIN) == 0)
+}
+
+function solve(program: string, script: ptr<Script>) -> i32 {
+    if script.overflow { return 2 }
+    let command: ptr<ProcCmd> = proc_cmd(program)
+    proc_arg(command, "-in")
+    proc_arg(command, "-smt2")
+    proc_input(command, &script.bytes[0] as string)
+    proc_timeout_ms(command, SOLVER_TIMEOUT_MS)
+    let result: ptr<ProcResult> = proc_run(command)
+    if !clean(result) || result.exit_code != 0 { return 2 }
+    if strcmp(result.stdout, "unsat\n") == 0 { return 0 }
+    if strcmp(result.stdout, "sat\n") == 0 { return 1 }
+    return 2
+}
+
+function unsupported(message: string) -> i32 {
+    let _line: i32 = printf("unsupported: %s\n", message)
+    return 2
+}
+
+# Enumerate in the checker order to recover its first concrete witness.
+function find_witness(domain: ptr<Domain>, reference: ptr<Expression>, candidate: ptr<Expression>, values: ptr<i32>) -> bool {
+    let mut ordinal: i32 = 0
+    while ordinal < domain.assignments {
+        let mut remaining: i32 = ordinal
+        let mut i: i32 = 0
+        while i < domain.count {
+            let radix: i32 = domain.types[i]
+            values[i] = remaining % radix
+            remaining = remaining / radix
+            i = i + 1
+        }
+        if evaluate(reference, values) != evaluate(candidate, values) { return true }
+        ordinal = ordinal + 1
+    }
+    return false
+}
+
+function match_prefix(report: ptr<u8>, expected: string) -> bool {
+    return strncmp(report as string, expected, strlen(expected)) == 0
+}
+
+function emit_witness(script: ptr<Script>, domain: ptr<Domain>, values: ptr<i32>, report: ptr<u8>) -> ptr<u8> {
+    let mut cursor: ptr<u8> = report
+    let mut i: i32 = 0
+    let mut line: [u8; 256]
+    while i < domain.count {
+        if domain.types[i] == BYTE {
+            let _field: i32 = snprintf(&line[0], LINE_CAP, " x%d=%d", i, values[i])
+        } else {
+            let _field: i32 = snprintf(&line[0], LINE_CAP, " x%d=%s", i, bool_name(values[i]))
+        }
+        if !match_prefix(cursor, &line[0] as string) { return null }
+        cursor = &cursor[strlen(&line[0] as string)]
+        if domain.types[i] == BYTE {
+            let _constraint: i32 = snprintf(&line[0], LINE_CAP, "(assert (= x%d (_ bv%d 8)))\n", i, values[i])
+        } else {
+            let _constraint: i32 = snprintf(&line[0], LINE_CAP, "(assert (= x%d %s))\n", i, bool_name(values[i]))
+        }
+        append_script(script, &line[0] as string)
+        i = i + 1
+    }
+    return cursor
+}
+
+function emit_witness_value(script: ptr<Script>, expr: ptr<Expression>, side: string, value: i32, label: string, report: ptr<u8>) -> ptr<u8> {
+    let mut line: [u8; 256]
+    if value == UNDEFINED {
+        let _field: i32 = snprintf(&line[0], LINE_CAP, " %s=undefined", label)
+    } elif expr.result_type == BYTE {
+        let _field: i32 = snprintf(&line[0], LINE_CAP, " %s=%d", label, value)
+    } else {
+        let _field: i32 = snprintf(&line[0], LINE_CAP, " %s=%s", label, bool_name(value))
+    }
+    if !match_prefix(report, &line[0] as string) { return null }
+    let rest: ptr<u8> = &report[strlen(&line[0] as string)]
+    let index: i32 = expr.count - 1
+    if value == UNDEFINED {
+        let _constraint: i32 = snprintf(&line[0], LINE_CAP, "(assert (not %sd%d))\n", side, index)
+    } elif expr.result_type == BYTE {
+        let _constraint: i32 = snprintf(&line[0], LINE_CAP, "(assert (and %sd%d (= %sv%d (_ bv%d 8))))\n", side, index, side, index, value)
+    } else {
+        let _constraint: i32 = snprintf(&line[0], LINE_CAP, "(assert (and %sd%d (= %sv%d %s)))\n", side, index, side, index, bool_name(value))
+    }
+    append_script(script, &line[0] as string)
+    return rest
+}
+
+function main() -> i32 {
+    if proc_argc() != 4 {
+        return unsupported("expected DOMAIN REFERENCE CANDIDATE")
+    }
+    let domain_text: string = proc_argv(1)
+    let reference_text: string = proc_argv(2)
+    let candidate_text: string = proc_argv(3)
+    let mut domain: Domain
+    let mut reference: Expression
+    let mut candidate: Expression
+    if !parse_domain(domain_text, &domain) ||
+       !parse_expression(reference_text, &domain, &reference) ||
+       !parse_expression(candidate_text, &domain, &candidate) ||
+       reference.result_type != candidate.result_type ||
+       domain.assignments > MAX_ASSIGNMENTS {
+        return unsupported("outside checker fragment or assignment budget")
+    }
+    let root: string = proc_getenv("FLOW_REPO_ROOT")
+    if strlen(root) == 0 { return unsupported("run through ./flow tool") }
+    let mut program: string = proc_getenv("FLOW_VS_Z3")
+    if strlen(program) == 0 {
+        program = "z3"
+    } elif (program as ptr<u8>)[0] != 47 {
+        return unsupported("FLOW_VS_Z3 must be an absolute path")
+    }
+    if !pinned(program) { return unsupported("requires Z3 version 5.4.1 - 64 bit") }
+
+    let exact: ptr<ProcResult> = check(domain_text, reference_text, candidate_text, root)
+    let bounded: bool = exact.exit_code == 0 && strncmp(exact.stdout, "bounded: ", 9) == 0
+    let refuted: bool = exact.exit_code == 1 && strncmp(exact.stdout, "refuted: ", 9) == 0
+    if !clean(exact) || (!bounded && !refuted) {
+        return unsupported("exhaustive checker failed")
+    }
+
+    let mut query: Script
+    emit_query(&query, &domain, &reference, &candidate)
+    let before_status: i32 = query.size
+    append_script(&query, "(check-sat)\n")
+    let solver_status: i32 = solve(program, &query)
+    if solver_status == 2 { return unsupported("solver failed or returned unknown") }
+    if solver_status != exact.exit_code { return unsupported("solver disagreed with exhaustive checker") }
+    if bounded {
+        let _line: i32 = printf("differential: unsat; %s", exact.stdout)
+        return 0
+    }
+
+    let mut values: [i32; 64]
+    if !find_witness(&domain, &reference, &candidate, &values[0]) {
+        return unsupported("could not reproduce exhaustive witness")
+    }
+    query.size = before_status
+    let report: ptr<u8> = exact.stdout as ptr<u8>
+    let assignment_end: ptr<u8> = emit_witness(&query, &domain, &values[0], &report[8])
+    if assignment_end == null { return unsupported("exhaustive witness report differs") }
+    let reference_end: ptr<u8> = emit_witness_value(&query, &reference, "r", evaluate(&reference, &values[0]), "reference", assignment_end)
+    if reference_end == null { return unsupported("exhaustive witness report differs") }
+    let candidate_end: ptr<u8> = emit_witness_value(&query, &candidate, "c", evaluate(&candidate, &values[0]), "candidate", reference_end)
+    if candidate_end == null || strcmp(candidate_end as string, "\n") != 0 {
+        return unsupported("exhaustive witness report differs")
+    }
+    append_script(&query, "(check-sat)\n")
+    if solve(program, &query) != 1 {
+        return unsupported("solver did not validate exhaustive witness")
+    }
+    let _line: i32 = printf("differential: sat; %s", exact.stdout)
+    return 1
+}
