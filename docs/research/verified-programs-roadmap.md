@@ -61,6 +61,49 @@ Prove AI-authored or human-authored programs against independently controlled sp
 - [ ] VP-17: first restricted native x86-64 executable theorem against a pinned machine/OS model; evaluate reuse of Rattle x86 model with license and assumption audit.
 - [ ] VP-18: expand to heap, concurrency, termination, ARM64 and GPU; prove runtime/library contracts and bootstrap assumptions. Separately qualify timing/resource guarantees.
 
+#### Linked arm64 increment evidence
+
+The `vs_executable` checker, merged at `6e25784fc377c7989cf898cc93d0aa8e39f955b8`,
+provides bounded evidence for the native executable research. It accepts one
+declaration of the form `export function increment(x: u8) -> u8 { return x + N }`,
+where `N` is a decimal byte literal without leading zeros. It checks the source
+and linked `_increment` in a thin macOS arm64 Mach-O executable against
+`(x + 1) mod 256` for every input from 0 to 255. Its straight-line AArch64 model
+admits `ADD` (immediate), `MOVZ` (shift 0 or 16) and `AND #0xff` on `w0` and
+`w8`, ending with `RET x30` and a zero-extended byte in `w0`. The checker
+interprets the linked bytes. Replay checks SHA-256 identities for the source
+and whole executable and recomputes behavior.
+[#2048](https://github.com/flooooooooooow/flow/pull/2048) ·
+[Baseline and reproduction](verified-synthesis-baseline.md#checking-a-linked-arm64-function)
+
+The PR reports passing native macOS arm64 tests at `77438923f` using Stage A
+and Apple Clang (version unrecorded), plus native comparisons over all 256
+inputs for both builds. The integration fixture records and replays the `+1`
+build, refutes the `+2` build at `x=0` even with its actual digest, and rejects
+substituted files, a truncated executable and malformed evidence. The
+instruction fixture checks all 256 inputs for the add/mask sequence and
+exercises unsupported encodings and ABI-invalid returns.
+[Integration fixture](../../tests/scripts/vs_executable.flow) ·
+[Instruction fixture](../../tests/lang/test_vs_executable_machine.flow)
+
+The result assumes a correct checker and checker build, faithful instruction
+semantics, a caller following the Apple arm64 ABI, and a loader that maps the
+checked instructions at the linked address and leaves them unchanged. The
+claim covers only the named call. Startup, symbol interposition, caller
+behavior, other code and build provenance are outside its scope. Source-to-IR,
+optimizer and C/MLIR backend correctness, the x86-64 theorem, and broader
+ARM64, runtime and other target guarantees remain open under VP-14–18.
+
+Rattle's AnTT-checked backend carries MIR proofs to x86-64 Linux executable
+behavior for programs without foreign code. Its expression-compiler theorem
+connects generated executable output to an interpreter in a model covering
+ELF loading and system calls. Rattle trusts its source-to-MIR front end, proof
+and bootstrap toolchain, and the correspondence between its machine and OS
+models and real systems. Flow's evidence here is exhaustive checking of one
+source/artifact pair at a callable symbol under a small instruction model.
+[Rattle expression compiler](https://github.com/anthropics/rattle/tree/main/rattle/examples/exprc) ·
+[Rattle threat model](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md)
+
 ## Acceptance matrix
 
 | Case | Required outcome |
