@@ -1,0 +1,52 @@
+# The two-tap FIR has impulse response [1, 1] and starts with zero history.
+function vs_fir_step(delay: ptr<i32>, sample: i32) -> i32 {
+    let output: i32 = sample + *delay
+    *delay = sample
+    return output
+}
+
+# The mutant computes the first tap and drops the delayed tap.
+function vs_fir_mutant(sample: i32) -> i32 {
+    return sample
+}
+
+function main() -> i32 {
+    let mut delay: i32 = 0
+    if vs_fir_step(&delay, 1) != 1 { return 1 }
+    if vs_fir_step(&delay, 0) != 1 { return 2 }
+    if vs_fir_step(&delay, 0) != 0 { return 3 }
+    if vs_fir_mutant(0) != 0 { return 4 }
+
+    let mut witnesses: i32 = 0
+    let mut rejected: i32 = 0
+    let mut a: i32 = -2
+    while a <= 2 {
+        let mut b: i32 = -2
+        while b <= 2 {
+            let mut c: i32 = -2
+            while c <= 2 {
+                delay = 0
+                # Evaluate convolution from the input history directly.
+                let expected_first: i32 = a
+                let expected_second: i32 = a + b
+                let expected_third: i32 = b + c
+                if vs_fir_step(&delay, a) != expected_first { return 5 }
+                if vs_fir_step(&delay, b) != expected_second { return 6 }
+                if vs_fir_step(&delay, c) != expected_third { return 7 }
+                if delay != c { return 8 }
+                witnesses = witnesses + 1
+                if vs_fir_mutant(a) != expected_first or vs_fir_mutant(b) != expected_second or vs_fir_mutant(c) != expected_third {
+                    if a == 0 and b == 0 { return 9 }
+                    rejected = rejected + 1
+                } else {
+                    if a != 0 or b != 0 { return 10 }
+                }
+                c = c + 1
+            }
+            b = b + 1
+        }
+        a = a + 1
+    }
+    if witnesses != 125 or rejected != 120 { return 11 }
+    return 0
+}

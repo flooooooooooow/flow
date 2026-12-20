@@ -1,0 +1,93 @@
+# VS-00: finite binary64 cases for rewrite validation on the host backend.
+# The identity contract compares exact values, distinguishes signed zeros,
+# and treats all NaNs as one class. NaN sign and payload are outside this check.
+
+extern {
+    function copysign(x: f64, y: f64) -> f64
+    function ldexp(x: f64, exponent: i32) -> f64
+}
+
+function vs_ieee_equivalent(actual: f64, expected: f64) -> bool {
+    if expected != expected {
+        return actual != actual
+    }
+    if actual != expected {
+        return false
+    }
+    if expected == 0.0 {
+        return copysign(1.0, actual) == copysign(1.0, expected)
+    }
+    return true
+}
+
+function vs_ieee_multiply_one(x: f64) -> f64 {
+    return x * 1.0
+}
+
+function vs_ieee_add_zero_mutant(x: f64) -> f64 {
+    return x + 0.0
+}
+
+function vs_ieee_check_identity(zero: f64) -> i32 {
+    let subnormal: f64 = ldexp(1.0, -1074)
+    let minimum_normal: f64 = ldexp(1.0, -1022)
+    let infinity: f64 = 1.0 / zero
+    let nan: f64 = zero / zero
+    let negative_zero: f64 = copysign(zero, -1.0)
+
+    # Check that the fixture contains the classes the oracle must distinguish.
+    if not (subnormal > zero and subnormal < minimum_normal) { return 1 }
+    if infinity <= minimum_normal or infinity + infinity != infinity { return 2 }
+    if nan == nan or negative_zero != zero or copysign(1.0, negative_zero) != -1.0 { return 3 }
+
+    let inputs: array<f64, 11> = [
+        zero, negative_zero, subnormal, -subnormal, minimum_normal,
+        -minimum_normal, 1.5, -1.5, infinity, -infinity, nan
+    ]
+    let mut mismatch_count: i32 = 0
+    let mut i: i32 = 0
+    while i < 11 {
+        # The reference for multiplication by one is the original value.
+        let expected: f64 = inputs[i]
+        if not vs_ieee_equivalent(vs_ieee_multiply_one(inputs[i]), expected) {
+            return 4
+        }
+        let mutant: f64 = vs_ieee_add_zero_mutant(inputs[i])
+        if not vs_ieee_equivalent(mutant, expected) {
+            # Under round-to-nearest, adding +0 changes -0 to +0.
+            if i != 1 or not vs_ieee_equivalent(mutant, zero) { return 5 }
+            mismatch_count = mismatch_count + 1
+        }
+        i = i + 1
+    }
+    if mismatch_count != 1 { return 6 }
+    return 0
+}
+
+function vs_ieee_check_reassociation(large: f64) -> i32 {
+    # At 2^53, binary64 spacing toward larger values is two.
+    # Round-to-nearest-even drops +1 before cancellation in the first case.
+    let increments: array<f64, 2> = [1.0, 2.0]
+    let expected: array<f64, 2> = [0.0, 2.0]
+    let mut mismatch_count: i32 = 0
+    let mut i: i32 = 0
+    while i < 2 {
+        let increment: f64 = increments[i]
+        let rounded: f64 = large + increment
+        if not vs_ieee_equivalent(rounded - large, expected[i]) { return 7 }
+        let reassociated: f64 = (large - large) + increment
+        if not vs_ieee_equivalent(reassociated, expected[i]) {
+            if i != 0 or reassociated != 1.0 { return 8 }
+            mismatch_count = mismatch_count + 1
+        }
+        i = i + 1
+    }
+    if mismatch_count != 1 { return 9 }
+    return 0
+}
+
+function main() -> i32 {
+    let identity_result: i32 = vs_ieee_check_identity(0.0)
+    if identity_result != 0 { return identity_result }
+    return vs_ieee_check_reassociation(ldexp(1.0, 53))
+}
