@@ -1,0 +1,134 @@
+# Advisory evidence for the standalone scalar check.
+import std.process { ProcCmd, ProcResult, proc_argc, proc_argv, proc_getenv, proc_cmd, proc_arg, proc_cwd, proc_timeout_ms, proc_run }
+
+extern {
+    function strlen(s: string) -> i64
+    function strcmp(a: string, b: string) -> i32
+    function strncmp(a: string, b: string, n: i64) -> i32
+    function memcmp(a: ptr<u8>, b: ptr<u8>, n: i64) -> i32
+    function snprintf(buf: ptr<u8>, cap: i64, fmt: string, ...) -> i32
+    function read(fd: i32, buf: ptr<u8>, count: i64) -> i64
+    function write(fd: i32, buf: ptr<u8>, count: i64) -> i64
+}
+
+const CAP: i32 = 16384
+const ARG_CAP: i64 = 4096
+# Update the checker version when the accepted language, evaluation or result format changes.
+const FORMAT: string = "vs_scalar_replay/1\nchecker:vs_scalar_check/1\ndomain:%d:%s\nreference:%d:%s\ncandidate:%d:%s\nexit:%d\nstdout:%d:%s\n"
+
+function write_all(fd: i32, bytes: ptr<u8>, count: i64) -> bool {
+    let mut offset: i64 = 0
+    while offset < count {
+        let written: i64 = write(fd, &bytes[offset], count - offset)
+        if written <= 0 {
+            return false
+        }
+        offset = offset + written
+    }
+    return true
+}
+
+function reject(message: string) -> i32 {
+    let prefix: string = "rejected: "
+    let _prefix: bool = write_all(2, prefix as ptr<u8>, strlen(prefix))
+    let _message: bool = write_all(2, message as ptr<u8>, strlen(message))
+    let _end: bool = write_all(2, "\n" as ptr<u8>, 1)
+    return 2
+}
+
+# Reading CAP + 1 bytes allows exactly CAP bytes while detecting extra input.
+function read_transcript(bytes: ptr<u8>) -> i64 {
+    let mut length: i64 = 0
+    while length <= CAP as i64 {
+        let chunk: i64 = read(0, &bytes[length], CAP as i64 + 1 - length)
+        if chunk < 0 {
+            return -1
+        }
+        if chunk == 0 {
+            return length
+        }
+        length = length + chunk
+    }
+    return -1
+}
+
+function run_checker(root: string, domain: string, reference: string, candidate: string) -> ptr<ProcResult> {
+    let command: ptr<ProcCmd> = proc_cmd("./flow")
+    proc_cwd(command, root)
+    proc_arg(command, "tool")
+    proc_arg(command, "vs_scalar_check")
+    proc_arg(command, domain)
+    proc_arg(command, reference)
+    proc_arg(command, candidate)
+    proc_timeout_ms(command, 120000)
+    return proc_run(command)
+}
+
+function main() -> i32 {
+    if proc_argc() != 5 {
+        return reject("expected record|replay DOMAIN REFERENCE CANDIDATE")
+    }
+    let mode: string = proc_argv(1)
+    let recording: bool = strcmp(mode, "record") == 0
+    if !recording && strcmp(mode, "replay") != 0 {
+        return reject("invalid mode")
+    }
+    let domain: string = proc_argv(2)
+    let reference: string = proc_argv(3)
+    let candidate: string = proc_argv(4)
+    let domain_size: i64 = strlen(domain)
+    let reference_size: i64 = strlen(reference)
+    let candidate_size: i64 = strlen(candidate)
+    if domain_size > ARG_CAP || reference_size > ARG_CAP || candidate_size > ARG_CAP {
+        return reject("argument limit exceeded")
+    }
+
+    let mut input: [u8; 16385]
+    let mut input_size: i64 = 0
+    if !recording {
+        input_size = read_transcript(&input[0])
+        if input_size < 0 {
+            return reject("transcript unreadable or input limit exceeded")
+        }
+    }
+
+    let root: string = proc_getenv("FLOW_REPO_ROOT")
+    if strlen(root) == 0 {
+        return reject("run this program through ./flow tool")
+    }
+    let result: ptr<ProcResult> = run_checker(root, domain, reference, candidate)
+    if result.timed_out || strlen(result.error) != 0 || strlen(result.stderr) != 0 {
+        return reject("checker failed")
+    }
+    let bounded: bool = result.exit_code == 0 && strncmp(result.stdout, "bounded: ", 9) == 0
+    let refuted: bool = result.exit_code == 1 && strncmp(result.stdout, "refuted: ", 9) == 0
+    if !bounded && !refuted {
+        return reject("checker did not return a bounded or refuted result")
+    }
+
+    let mut canonical: [u8; 16385]
+    let output_size: i64 = strlen(result.stdout)
+    if output_size > CAP as i64 {
+        return reject("checker output limit exceeded")
+    }
+    let size: i32 = snprintf(&canonical[0], CAP as i64 + 1, FORMAT,
+        domain_size as i32, domain, reference_size as i32, reference,
+        candidate_size as i32, candidate, result.exit_code, output_size as i32, result.stdout)
+    if size < 0 || size > CAP {
+        return reject("transcript limit exceeded")
+    }
+    if recording {
+        if !write_all(1, &canonical[0], size as i64) {
+            return reject("transcript write failed")
+        }
+    } else {
+        if input_size != size as i64 || memcmp(&input[0], &canonical[0], size as i64) != 0 {
+            return reject("transcript differs from recomputed result")
+        }
+        let confirmation: string = "replayed: exact transcript match\n"
+        if !write_all(1, confirmation as ptr<u8>, strlen(confirmation)) {
+            return reject("confirmation write failed")
+        }
+    }
+    return 0
+}
