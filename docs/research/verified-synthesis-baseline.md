@@ -346,7 +346,9 @@ early return when `x == 0` leaves a reachable zero divisor at `x=1, d=0`.
 ```
 
 The record identifies the source bytes, emitted MLIR, compiler executable,
-checker executable and assumptions. Replay reruns emission and checking.
+checker executable at its invocation path and assumptions. The trusted
+launcher must supply the real checker path and keep that file unchanged
+during the run. Replay reruns emission and checking.
 A changed binary requires fresh evidence, even when built from the same
 source. The result concerns reachable division by zero in the recognized
 MLIR. The source restriction, compiler, checker and host remain trusted.
