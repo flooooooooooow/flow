@@ -1,0 +1,88 @@
+# Validate closed FIR additions with exact results in the FIR and byte models.
+import "tools/hostlib/text.flow"
+import "tools/fir/graph.flow"
+import "tools/vs_scalar_check/core.flow"
+
+function decimal_byte(text: string) -> i32 {
+    let n: i32 = t_len(text)
+    if n == 0 or n > 3 {
+        return -1
+    }
+    let mut result: i32 = 0
+    let mut i: i32 = 0
+    while i < n {
+        let digit: i32 = t_at(text, i) - 48
+        if digit < 0 or digit > 9 {
+            return -1
+        }
+        result = result * 10 + digit
+        i = i + 1
+    }
+    if result >= BYTE {
+        return -1
+    }
+    return result
+}
+
+function literal_operand(g: ptr<FirG>, op: i32, index: i32) -> i32 {
+    let value: i32 = fg_operand(g, op, index)
+    let producer: i32 = fg_value_op(g, value)
+    if producer < 0 or producer >= op or iv_get(&g.op_opcode, producer) != OP_CONST or fg_op_noperands(g, producer) != 0 {
+        return -1
+    }
+    return decimal_byte(fg_op_const_text(g, producer))
+}
+
+function single_result(g: ptr<FirG>, op: i32) -> bool {
+    let mut end: i32 = g.num_values
+    if op + 1 < fg_num_ops(g) {
+        end = fg_result(g, op + 1)
+    }
+    return end - fg_result(g, op) == 1
+}
+
+# The fold pass keeps op indices and result IDs. Count the supported checks,
+# or return -1 when one of their replacements differs.
+export function validate_closed_additions(before: ptr<FirG>, after: ptr<FirG>) -> i32 {
+    if fg_num_ops(before) != fg_num_ops(after) or before.num_values != after.num_values {
+        return -1
+    }
+    let mut domain: Domain
+    if not parse_domain("none", &domain) {
+        return -1
+    }
+    let mut checked: i32 = 0
+    let mut op: i32 = 0
+    while op < fg_num_ops(before) {
+        if iv_get(&before.op_opcode, op) == OP_BINOP and fg_op_aux(before, op) == AUX_ADD and fg_op_noperands(before, op) == 2 {
+            let left: i32 = literal_operand(before, op, 0)
+            let right: i32 = literal_operand(before, op, 1)
+            # This bound guarantees exact arithmetic in both numeric models.
+            if left >= 0 and right >= 0 and left + right < BYTE {
+                if iv_get(&after.op_opcode, op) != OP_CONST or fg_op_aux(after, op) != 0 or fg_op_noperands(after, op) != 0 or not single_result(after, op) {
+                    return -1
+                }
+                if fg_result(before, op) != fg_result(after, op) or iv_get(&before.op_function, op) != iv_get(&after.op_function, op) or iv_get(&before.op_block, op) != iv_get(&after.op_block, op) {
+                    return -1
+                }
+                let replacement: string = fg_op_const_text(after, op)
+                if decimal_byte(replacement) < 0 {
+                    return -1
+                }
+                let mut reference: Expression
+                let mut candidate: Expression
+                let expression: string = t_cat(t_cat3(t_int(left), " ", t_int(right)), " +")
+                if not parse_expression(expression, &domain, &reference) or not parse_expression(replacement, &domain, &candidate) {
+                    return -1
+                }
+                let mut unused: i32 = 0
+                if evaluate(&reference, &unused) != evaluate(&candidate, &unused) {
+                    return -1
+                }
+                checked = checked + 1
+            }
+        }
+        op = op + 1
+    }
+    return checked
+}
