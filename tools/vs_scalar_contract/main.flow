@@ -1,0 +1,113 @@
+# Check finite contracts over u8 x0 (input) and x1 (output).
+# PRE must be defined for every input and admit at least one input.
+# Adequacy requires POST to be defined for every admitted input and output,
+# with exactly one permitted output per admitted input.
+# Composition requires a defined GUARANTEE and at least one permitted output
+# for each admitted input. NEXT_PRE must be defined and true for each such
+# output. In NEXT_PRE the output is bound to its sole variable, x0.
+import std.process { proc_argc, proc_argv }
+import "tools/vs_scalar_check/core.flow"
+
+extern {
+    function printf(fmt: string, ...) -> i32
+}
+
+const BOOL_TYPE: i32 = 2
+
+
+function unsupported(reason: string) -> i32 {
+    let _printed: i32 = printf("unsupported: %s\n", reason)
+    return 2
+}
+
+function parse_clause(text: string, domain: ptr<Domain>, clause: ptr<Expression>) -> bool {
+    return parse_expression(text, domain, clause) && clause.result_type == BOOL_TYPE
+}
+
+function check(pre: ptr<Expression>, relation: ptr<Expression>, next: ptr<Expression>, compose: bool) -> i32 {
+    let mut values: [i32; 2]
+    let mut admitted: i32 = 0
+    let mut permitted: i32 = 0
+    let mut input: i32 = 0
+    while input < BYTE {
+        values[0] = input
+        let accepts: i32 = evaluate(pre, &values[0])
+        if accepts < 0 {
+            let _printed: i32 = printf("refuted: undefined PRE x0=%d\n", input)
+            return 1
+        }
+        if accepts == 1 {
+            admitted = admitted + 1
+            let mut first: i32 = -1
+            let mut output: i32 = 0
+            while output < BYTE {
+                values[1] = output
+                let allows: i32 = evaluate(relation, &values[0])
+                if allows < 0 {
+                    let _printed: i32 = printf("refuted: undefined %s x0=%d x1=%d\n", (if compose { "GUARANTEE" } else { "POST" }), input, output)
+                    return 1
+                }
+                if allows == 1 {
+                    if compose {
+                        let downstream: i32 = evaluate(next, &values[1])
+                        if downstream < 0 {
+                            let _printed: i32 = printf("refuted: undefined NEXT_PRE x0=%d x1=%d\n", input, output)
+                            return 1
+                        }
+                        if downstream == 0 {
+                            let _printed: i32 = printf("refuted: NEXT_PRE false x0=%d x1=%d\n", input, output)
+                            return 1
+                        }
+                    } elif first >= 0 {
+                        let _printed: i32 = printf("refuted: nonunique output x0=%d x1=%d alternate=%d\n", input, first, output)
+                        return 1
+                    }
+                    first = output
+                    permitted = permitted + 1
+                }
+                output = output + 1
+            }
+            if first < 0 {
+                let _printed: i32 = printf("refuted: no output x0=%d\n", input)
+                return 1
+            }
+        }
+        input = input + 1
+    }
+    if admitted == 0 {
+        let _printed: i32 = printf("refuted: vacuous PRE\n")
+        return 1
+    }
+    let _printed: i32 = printf("bounded: %d admitted inputs, %d permitted pairs\n", admitted, permitted)
+    return 0
+}
+
+function main() -> i32 {
+    let argc: i32 = proc_argc()
+    if argc < 2 {
+        return unsupported("expected adequacy PRE POST or compose PRE GUARANTEE NEXT_PRE")
+    }
+    let mode: string = proc_argv(1)
+    let compose: bool = mode == "compose"
+    if !(compose && argc == 5) && !(mode == "adequacy" && argc == 4) {
+        return unsupported("expected adequacy PRE POST or compose PRE GUARANTEE NEXT_PRE")
+    }
+    let mut unary: Domain
+    let mut binary: Domain
+    if !parse_domain("u8", &unary) || !parse_domain("u8,u8", &binary) {
+        return unsupported("domain setup failed")
+    }
+    let mut pre: Expression
+    let mut relation: Expression
+    let mut next: Expression
+    if !parse_clause(proc_argv(2), &unary, &pre) {
+        return unsupported("expected bool PRE")
+    }
+    if !parse_clause(proc_argv(3), &binary, &relation) {
+        return unsupported("expected bool POST or GUARANTEE")
+    }
+    if compose && !parse_clause(proc_argv(4), &unary, &next) {
+        return unsupported("expected bool NEXT_PRE")
+    }
+    return check(&pre, &relation, &next, compose)
+}
