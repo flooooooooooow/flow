@@ -1,0 +1,52 @@
+# VS-00 finite oracle for a guarded three-element lookup.
+# The sentinel -1 lies outside the element domain [0, 2].
+function array_lookup_reference(a: i32, b: i32, c: i32, index: i32) -> i32 {
+    if index == 0 { return a }
+    if index == 1 { return b }
+    if index == 2 { return c }
+    return -1
+}
+
+function array_lookup_candidate(a: i32, b: i32, c: i32, index: i32) -> i32 {
+    let values: [i32; 3] = [a, b, c]
+    if index < 0 or index >= 3 { return -1 }
+    return values[index]
+}
+
+function array_lookup_mutant(a: i32, b: i32, c: i32, index: i32) -> i32 {
+    let values: [i32; 3] = [a, b, c]
+    if index < 0 or index >= 2 { return -1 }
+    return values[index]
+}
+
+function main() -> i32 {
+    let mut mutant_mismatches: i32 = 0
+    let mut a: i32 = 0
+    while a <= 2 {
+        let mut b: i32 = 0
+        while b <= 2 {
+            let mut c: i32 = 0
+            while c <= 2 {
+                let mut index: i32 = -1
+                while index <= 3 {
+                    let expected: i32 = array_lookup_reference(a, b, c, index)
+                    if array_lookup_candidate(a, b, c, index) != expected { return 1 }
+                    if array_lookup_mutant(a, b, c, index) != expected {
+                        if index != 2 { return 2 }
+                        mutant_mismatches = mutant_mismatches + 1
+                    }
+                    index = index + 1
+                }
+                c = c + 1
+            }
+            b = b + 1
+        }
+        a = a + 1
+    }
+    if mutant_mismatches != 27 { return 3 }
+
+    # Reproduce the off-by-one rejection on [0, 1, 2] at index 2.
+    if array_lookup_reference(0, 1, 2, 2) != 2 { return 4 }
+    if array_lookup_mutant(0, 1, 2, 2) != -1 { return 5 }
+    return 0
+}
