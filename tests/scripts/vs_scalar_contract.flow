@@ -1,0 +1,51 @@
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+function check(mode: string, pre: string, relation: string, next: string, status: i32, expected: string) -> i32 {
+    let argv: ptr<ProcStrs> = sl_of3("./flow", "tool", "vs_scalar_contract")
+    sl_push(argv, mode)
+    sl_push(argv, pre)
+    sl_push(argv, relation)
+    if mode == "compose" {
+        sl_push(argv, next)
+    }
+    let rc: i32 = t_run_argv(argv)
+    let report: string = read_text(t_out()) + read_text(t_err())
+    if !a_eq_int(rc, status, "exit status") || !a_contains(report, expected) {
+        println(report)
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("vs_scalar_contract")
+    t_start()
+    t_end("unique_wrap", check("adequacy", "true", "x0 1 + x1 ==", "", 0, "bounded: 256 admitted inputs, 256 permitted pairs"))
+    t_start()
+    t_end("vacuous_pre", check("adequacy", "false", "true", "", 1, "refuted: vacuous PRE"))
+    t_start()
+    t_end("undefined_pre", check("adequacy", "1 x0 / 1 ==", "true", "", 1, "refuted: undefined PRE x0=0"))
+    t_start()
+    t_end("undefined_post", check("adequacy", "true", "1 x1 / 1 ==", "", 1, "refuted: undefined POST x0=0 x1=0"))
+    t_start()
+    t_end("no_output", check("adequacy", "true", "false", "", 1, "refuted: no output x0=0"))
+    t_start()
+    t_end("nonunique", check("adequacy", "true", "true", "", 1, "refuted: nonunique output x0=0 x1=0 alternate=1"))
+    t_start()
+    t_end("composition_multiple_outputs", check("compose", "x0 7 ==", "x1 0 == x1 1 == or", "x0 0 == x0 1 == or", 0, "bounded: 1 admitted inputs, 2 permitted pairs"))
+    t_start()
+    t_end("composition_late_output", check("compose", "x0 7 ==", "x1 0 == x1 1 == or", "x0 0 ==", 1, "refuted: NEXT_PRE false x0=7 x1=1"))
+    t_start()
+    t_end("composition_missing_output", check("compose", "true", "x0 0 == x1 0 == and", "true", 1, "refuted: no output x0=1"))
+    t_start()
+    t_end("undefined_guarantee", check("compose", "true", "1 x1 / 1 ==", "true", 1, "refuted: undefined GUARANTEE x0=0 x1=0"))
+    t_start()
+    t_end("undefined_next", check("compose", "true", "x1 0 ==", "1 x0 / 1 ==", 1, "refuted: undefined NEXT_PRE x0=0 x1=0"))
+    t_start()
+    t_end("undefined_outside_admitted_scope", check("compose", "x0 1 ==", "1 x0 / x1 ==", "1 x0 / 1 ==", 0, "bounded: 1 admitted inputs, 1 permitted pairs"))
+    t_start()
+    t_end("type_error", check("adequacy", "0", "true", "", 2, "unsupported: expected bool PRE"))
+    t_done()
+    return 0
+}

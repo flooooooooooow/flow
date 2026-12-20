@@ -232,3 +232,18 @@ A surviving candidate must agree with the reference on all 256 inputs.
 The command prints each new witness and returns the first match in grammar
 order. Exit 1 means the entire grammar was exhausted. Exit 2 means
 unsupported input. Exit 3 means the candidate budget ran out.
+
+### Finite contracts
+
+`./flow tool vs_scalar_contract adequacy PRE POST` checks a total,
+single-valued contract on its admitted byte inputs. The Boolean precondition
+uses `x0`. The Boolean postcondition uses input `x0` and output `x1`.
+An empty input domain, an undefined relevant clause, a missing output or a
+second permitted output yields a counterexample or a vacuity report.
+
+`./flow tool vs_scalar_contract compose PRE GUARANTEE NEXT_PRE` checks
+the boundary between two functions. Each admitted input must have at least
+one permitted output. Each permitted output must satisfy the next
+precondition, where it is called `x0`. Multiple permitted outputs are valid
+for this check. The tool evaluates contracts supplied by the caller.
+Implementations need separate checks against those contracts.
