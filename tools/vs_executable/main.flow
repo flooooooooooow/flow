@@ -1,0 +1,140 @@
+# Check the linked increment leaf and its source under the same byte contract.
+import std.process { proc_argc, proc_argv }
+import "tools/flow_cli/sys.flow"
+import "tools/doc_examples/sha256.flow"
+import "compiler/src/lexer.flow"
+import "compiler/src/token.flow"
+import "tools/vs_executable/artifact.flow"
+import "tools/vs_executable/machine.flow"
+
+# Adapt POSIX ssize_t and size_t to Flow's fixed-width integers.
+@cEmbed("#include <unistd.h>
+static int64_t vs_read_bytes(int32_t fd, uint8_t *buf, int64_t size) {
+    return (int64_t)read(fd, buf, (size_t)size);
+}")
+
+extern {
+    function vs_read_bytes(fd: i32, buf: ptr<u8>, size: i64) -> i64
+    function memcmp(a: ptr<u8>, b: ptr<u8>, n: i64) -> i32
+    function open(path: string, flags: i32, ...) -> i32
+    function close(fd: i32) -> i32
+}
+
+# One immutable snapshot is used for parsing, evaluation and identity.
+function snapshot(path: string, cap: i64) -> Bytes {
+    let bad: Bytes = Bytes { data: null, len: -1 }
+    if !is_file(path) { return bad }
+    let size: i64 = file_size(path)
+    if size <= 0 || size > cap { return bad }
+    let fd: i32 = open(path, 0)
+    if fd < 0 { return bad }
+    let data: ptr<u8> = malloc(size + 1) as ptr<u8>
+    let mut used: i64 = 0
+    while data != null && used <= size {
+        let n: i64 = vs_read_bytes(fd, &data[used], size + 1 - used)
+        if n <= 0 {
+            let _closed: i32 = close(fd)
+            if n < 0 || used != size { return bad }
+            data[used] = 0
+            return Bytes { data: data, len: used }
+        }
+        used = used + n
+    }
+    let _closed: i32 = close(fd)
+    return bad
+}
+
+function space_only(src: ptr<u8>, start: i32, end: i32) -> bool {
+    let mut i: i32 = start
+    while i < end {
+        let c: u8 = src[i]
+        if c != 32 && c != 9 && c != 10 && c != 13 { return false }
+        i = i + 1
+    }
+    return true
+}
+
+# Recognize the complete typed declaration. Only the decimal addend varies.
+function source_addend(source: Bytes) -> i32 {
+    let shape: string = "export function increment(x: u8) -> u8 { return x + 1 }"
+    let mut pattern: Lexer = flowc_lexer_new(shape as ptr<u8>, s_len(shape) as i32)
+    let mut input: Lexer = flowc_lexer_new(source.data, source.len as i32)
+    let mut end: i32 = 0
+    let mut addend: i32 = -1
+    while true {
+        let a: Token = flowc_lexer_next(&pattern)
+        let b: Token = flowc_lexer_next(&input)
+        if a.kind != b.kind || !space_only(source.data, end, b.start) { return -1 }
+        end = b.end
+        if a.kind == TOK_EOF {
+            if b.start != source.len as i32 { return -1 }
+            return addend
+        }
+        let width: i32 = b.end - b.start
+        if a.kind == TOK_INT {
+            if width < 1 || width > 3 || (width > 1 && source.data[b.start] == 48) { return -1 }
+            addend = 0
+            let mut j: i32 = b.start
+            while j < b.end {
+                let digit: i32 = source.data[j] as i32 - 48
+                if digit < 0 || digit > 9 { return -1 }
+                addend = addend * 10 + digit
+                j = j + 1
+            }
+            if addend > 255 { return -1 }
+        } elif a.end - a.start != width || memcmp(&(shape as ptr<u8>)[a.start], &source.data[b.start], width as i64) != 0 {
+            return -1
+        }
+    }
+    return -1
+}
+
+function matches_stdin(record: string) -> bool {
+    let mut buf: [u8; 1024]
+    let length: i64 = s_len(record) as i64
+    if length >= 1024 { return false }
+    let mut used: i64 = 0
+    while used <= length {
+        let n: i64 = vs_read_bytes(0, &buf[used], length + 1 - used)
+        if n < 0 { return false }
+        if n == 0 { return used == length && memcmp(&buf[0], record as ptr<u8>, length) == 0 }
+        used = used + n
+    }
+    return false
+}
+
+function reject(message: string) -> i32 {
+    errln("unsupported: " + message)
+    return 2
+}
+
+function main() -> i32 {
+    if proc_argc() != 4 { return reject("expected record|replay SOURCE EXECUTABLE") }
+    let recording: bool = s_eq(proc_argv(1), "record")
+    if !recording && !s_eq(proc_argv(1), "replay") { return reject("invalid mode") }
+    let source: Bytes = snapshot(proc_argv(2), 4096)
+    if source.len <= 0 { return reject("source unreadable or larger than 4096 bytes") }
+    let amount: i32 = source_addend(source)
+    if amount < 0 { return reject("source outside the increment fragment") }
+    let exe: Bytes = snapshot(proc_argv(3), 16777216)
+    if exe.len <= 0 { return reject("executable unreadable or larger than 16 MiB") }
+    let record: string = "vs-executable/1\ntarget=darwin-arm64\nsymbol=_increment\ncontract=u8-add-one-mod-256\nassignments=256\nsource-sha256=" + sha256_hex_bytes(source.data, source.len) + "\nexecutable-sha256=" + sha256_hex_bytes(exe.data, exe.len) + "\n"
+    if !recording && !matches_stdin(record) { return reject("record differs from expected source or executable") }
+    let leaf: Artifact = artifact_span(exe.data, exe.len, "_increment")
+    if !leaf.ok { return reject(leaf.error) }
+    let mut x: i32 = 0
+    while x < 256 {
+        let actual: i32 = machine_eval(leaf.bytes, leaf.n, x as u8)
+        if actual < 0 { return reject("unsupported arm64 leaf instructions") }
+        let expected: i32 = (x + 1) % 256
+        let src_value: i32 = (x + amount) % 256
+        if actual != expected || src_value != expected {
+            outln("refuted: x=" + s_itoa(x) + " expected=" + s_itoa(expected) + " source=" + s_itoa(src_value) + " executable=" + s_itoa(actual))
+            return 1
+        }
+        x = x + 1
+    }
+    if recording { out(record) }
+    else { outln("replayed: exact source and executable match") }
+    return 0
+}
