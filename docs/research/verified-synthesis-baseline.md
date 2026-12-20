@@ -330,13 +330,17 @@ the meaning of the user's chosen contracts remain outside the check.
 
 The owner approved this pilot in [#2056](https://github.com/flooooooooooow/flow/issues/2056).
 The accepted function has the signature `quotient(x: u8, d: u8) -> u8`
-and returns `x / d`. It can first compare either parameter with a decimal
-byte constant and return a byte constant when they are equal.
+and takes two unrestricted byte inputs. Its body can have a sequence of
+early returns guarded by equality or inequality between an argument and
+a decimal byte constant. Each return supplies a byte constant or the
+unsigned quotient of two arguments.
 
 The tool takes a private copy of the source and Stage A compiler and emits
 typed MLIR in a fresh compiler environment. It accepts the complete module
-only when the operands, unsigned extensions, division, branches and returns
-match a supported form. It checks both inputs over 65,536 assignments.
+only when the operations and their types are supported. Every branch must
+have a forward destination. Every operand must be defined on all paths to
+its use. The checker follows the resulting graph for all 65,536 pairs and
+requires every division to be reached by at least one pair.
 For example, an early return when `d == 0` protects the division. An
 early return when `x == 0` leaves a reachable zero divisor at `x=1, d=0`.
 
