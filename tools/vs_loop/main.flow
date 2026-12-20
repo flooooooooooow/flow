@@ -1,0 +1,36 @@
+# Verify one counted byte sum against its linked arm64 recurrence.
+import std.process { proc_argc, proc_argv }
+import "tools/flow_cli/sys.flow"
+import "tools/doc_examples/sha256.flow"
+import "tools/vs_executable/io.flow"
+import "tools/vs_loop/source.flow"
+import "tools/vs_loop/linked.flow"
+
+function main() -> i32 {
+    if proc_argc() != 4 { return reject("expected record|replay SOURCE EXECUTABLE") }
+    let record_mode: bool = s_eq(proc_argv(1), "record")
+    if !record_mode && !s_eq(proc_argv(1), "replay") { return reject("invalid mode") }
+    let source: Bytes = snapshot(proc_argv(2), 4096)
+    let exe: Bytes = snapshot(proc_argv(3), 16777216)
+    if source.len <= 0 || exe.len <= 0 || source.len != s_len(source.data as string) as i64 {
+        return reject("invalid input file or size limit exceeded")
+    }
+    let record: string = "vs-loop/1\ntarget=darwin-arm64\ncontract=exact-byte-array-sum\nsource-sha256=" + sha256_hex_bytes(source.data, source.len) + "\nexecutable-sha256=" + sha256_hex_bytes(exe.data, exe.len) + "\n"
+    if !record_mode && !matches_stdin(record) { return reject("record differs from expected inputs") }
+    let mut loop_spec: CountedLoop
+    let status: i32 = extract_loop(source.data as string, &loop_spec)
+    if status == 1 {
+        outln("refuted: reachable index=" + s_itoa(loop_spec.bad_index) + " extent=" + s_itoa(loop_spec.extent))
+        return 1
+    }
+    if status != 0 { return reject("source outside the counted-loop fragment") }
+    let native: LoopLinked = loop_linked(exe.data, exe.len, "_" + loop_spec.name)
+    if !native.ok { return reject(native.error) }
+    if native.trips != loop_spec.trips || native.trips != loop_spec.extent {
+        outln("refuted: linked trips=" + s_itoa(native.trips) + " source trips=" + s_itoa(loop_spec.trips) + " extent=" + s_itoa(loop_spec.extent))
+        return 1
+    }
+    if record_mode { out(record) }
+    else { outln("replayed: source and executable satisfy the counted-loop contract") }
+    return 0
+}
