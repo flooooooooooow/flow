@@ -287,3 +287,41 @@ instructions. It also trusts the checker and its build. Startup, symbol
 interposition, the caller, foreign code and other functions are outside the
 claim. Matching source and binary behavior establishes this contract for
 both inputs to the checker. It does not attest the history of the build.
+
+## Caller-supplied contracts for two linked functions
+
+`vs_call_contracts` checks two exported functions with one unsigned byte
+argument and result each. The callee returns its argument plus a byte
+literal. The caller returns a constant on one equality branch and calls
+the callee with its original argument on the other branch. Names are read
+from the typed declarations. The checker accepts only source and linked
+instructions it can interpret.
+
+The contracts file contains four newline-terminated Boolean postfix
+expressions. In order they are the callee precondition, callee
+postcondition, caller precondition, and caller postcondition. In each
+line `x0` is the input. Postconditions can also refer to the output as
+`x1`. Here the callee accepts nonzero inputs and increments them. The
+caller returns zero for input zero and increments every other input.
+
+```text
+x0 0 == not
+x1 x0 1 + ==
+true
+x0 0 == x1 0 == and x0 0 == not x1 x0 1 + == and or
+```
+
+```text
+./flow tool vs_call_contracts record pair.flow program contracts.txt > pair.record
+./flow tool vs_call_contracts replay pair.flow program contracts.txt < pair.record
+./flow test-scripts vs_call_contracts
+```
+
+For all 256 inputs the checker compares source and linked results and
+checks which branch reaches the callee. For an admitted caller input,
+the call must satisfy the callee precondition. Each admitted result must
+satisfy its postcondition. Undefined preconditions and empty admitted
+domains fail. The evidence binds all three files. Replay repeats the
+checks. The claim covers calls at the two linked symbols under the Apple
+arm64 ABI and the loader and machine assumptions above. The driver and
+the meaning of the user's chosen contracts remain outside the check.

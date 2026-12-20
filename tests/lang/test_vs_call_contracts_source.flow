@@ -1,0 +1,43 @@
+import "compiler/src/strutil.flow"
+import "tools/vs_call_contracts/source.flow"
+
+function parse_source_pair(source: string) -> SourcePair {
+    return source_pair(source as ptr<u8>, flowc_strlen(source))
+}
+
+function main() -> i32 {
+    let source: SourcePair = parse_source_pair("export function check(v: u8) -> u8 { if 0x7f == v { return 254 } else { return add(v) } } export function add(n: u8) -> u8 { return 0xFF + n }")
+    if !source.valid || source.addend != 255 || source.guard != 127 || source.alternate != 254 {
+        return 1
+    }
+    if flowc_streq(source.callee, "add" as ptr<u8>) != 1 || flowc_streq(source.caller, "check" as ptr<u8>) != 1 {
+        return 2
+    }
+
+    let unknown: SourcePair = parse_source_pair("export function add(x: u8) -> u8 { return x + 1 } export function check(x: u8) -> u8 { if x == 0 { return 0 } return other(x) }")
+    if unknown.valid { return 3 }
+
+    let extra: SourcePair = parse_source_pair("export function add(x: u8) -> u8 { return x + 1 } export function check(x: u8) -> u8 { if x == 0 { return 0 } if x == 1 { return 1 } return add(x) }")
+    if extra.valid { return 4 }
+
+    let reversed: SourcePair = parse_source_pair("export function add(x: u8) -> u8 { return x + 1 } export function check(x: u8) -> u8 { if x != 0 { return 0 } return add(x) }")
+    if reversed.valid { return 5 }
+
+    let wrong_type: SourcePair = parse_source_pair("export function add(x: i8) -> u8 { return x + 1 } export function check(x: u8) -> u8 { if x == 0 { return 0 } return add(x) }")
+    if wrong_type.valid { return 6 }
+
+    let attribute: SourcePair = parse_source_pair("@example export function add(x: u8) -> u8 { return x + 1 } export function check(x: u8) -> u8 { if x == 0 { return 0 } return add(x) }")
+    if attribute.valid { return 7 }
+
+    let malformed: SourcePair = parse_source_pair("export function add(x: u8) -> u8 { return x + 0x0junk } export function check(x: u8) -> u8 { if x == 0 { return 0 } return add(x) }")
+    if malformed.valid { return 8 }
+
+    let duplicate: SourcePair = parse_source_pair("export function add(x: u8) -> u8 { return x + 1 } export function add(x: u8) -> u8 { if x == 0 { return 0 } return add(x) }")
+    if duplicate.valid { return 9 }
+    let contracted: SourcePair = parse_source_pair("export function add(x: u8) -> u8 has property x == 0 before { return x + 1 } export function check(x: u8) -> u8 { if x == 0 { return 0 } return add(x) }")
+    if contracted.valid { return 10 }
+
+    let directive: SourcePair = parse_source_pair("# @verify\nexport function add(x: u8) -> u8 { return x + 1 } export function check(x: u8) -> u8 { if x == 0 { return 0 } return add(x) }")
+    if directive.valid { return 11 }
+    return 0
+}
