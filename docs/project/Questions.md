@@ -11,6 +11,14 @@ Format:
 
 ## Open Questions
 
+### Which evidence discharges a named assumption in a checked theorem?
+
+The parser stores `assume` as a claim reference with arguments. Extending
+the finite Boolean theorem checker to these nodes requires a rule for
+resolving the claim, binding arguments, and detecting missing or circular
+proof dependencies. The standalone checker rejects claim references until
+that rule is reviewed. [Issue #2041](https://github.com/flooooooooooow/flow/issues/2041)
+
 ### 2026-12-16: Wiring Jester transformations into the live cgen and MLIR path (#1980)
 
 **Context:** The Jester subsystem and the #1980 symbol-obfuscation foundation
