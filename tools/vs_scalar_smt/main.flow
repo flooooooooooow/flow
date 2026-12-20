@@ -12,6 +12,7 @@ extern {
 }
 
 const PIN: string = "Z3 version 5.4.1 - 64 bit\n"
+const RELEASE_PIN: string = "Z3 version 5.4.1 - 64 bit - build hashcode 145c0c51570a357cc558ce898ce77573ba9d4fbf\n"
 const SOLVER_TIMEOUT_MS: i64 = 5000
 const CAP: i32 = 131072
 const LINE_CAP: i64 = 256
@@ -141,7 +142,8 @@ function pinned(program: string) -> bool {
     proc_arg(command, "-version")
     proc_timeout_ms(command, SOLVER_TIMEOUT_MS)
     let result: ptr<ProcResult> = proc_run(command)
-    return clean(result) && result.exit_code == 0 && strcmp(result.stdout, PIN) == 0
+    return clean(result) && result.exit_code == 0 &&
+        (strcmp(result.stdout, PIN) == 0 || strcmp(result.stdout, RELEASE_PIN) == 0)
 }
 
 function solve(program: string, script: ptr<Script>) -> i32 {

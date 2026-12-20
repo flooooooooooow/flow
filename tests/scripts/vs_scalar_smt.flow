@@ -2,6 +2,9 @@ import "tools/flow_cli/sys.flow"
 import "tests/scripts/harness.flow"
 import std.process { ProcCmd }
 
+const LEGACY_BANNER: string = "Z3 version 5.4.1 - 64 bit"
+const RELEASE_BANNER: string = "Z3 version 5.4.1 - 64 bit - build hashcode 145c0c51570a357cc558ce898ce77573ba9d4fbf"
+
 function compare(domain: string, reference: string, candidate: string, solver: string, status: i32, expected: string) -> i32 {
     let args: ptr<ProcStrs> = sl_of3("./flow", "tool", "vs_scalar_smt")
     sl_push(args, domain)
@@ -18,11 +21,24 @@ function compare(domain: string, reference: string, candidate: string, solver: s
     return T_PASS
 }
 
+function check_banner(banner: string, expected: string) -> i32 {
+    let path: string = t_tmp() + "/z3"
+    let script: string = "#!/bin/sh\nif [ \"$1\" = -version ]; then\n" +
+        "  printf '%s\\n' '" + banner + "'\n  exit 0\nfi\ncat >/dev/null\nprintf 'unknown\\n'\n"
+    if not write_text(path, script) or not set_mode(path, 493) {
+        return T_FAIL
+    }
+    return compare("none", "0", "0", path, 2, expected)
+}
+
 function main() -> i32 {
     t_begin("vs_scalar_smt")
     let solver: string = env("FLOW_VS_Z3")
     let probe: string = env_or("FLOW_VS_Z3", "z3")
-    let available: bool = t_run_argv(sl_of2(probe, "-version")) == 0 and s_eq(read_text(t_out()), "Z3 version 5.4.1 - 64 bit\n")
+    let probe_status: i32 = t_run_argv(sl_of2(probe, "-version"))
+    let banner: string = read_text(t_out())
+    let available: bool = probe_status == 0 and s_len(read_text(t_err())) == 0 and
+        (s_eq(banner, LEGACY_BANNER + "\n") or s_eq(banner, RELEASE_BANNER + "\n"))
     if available {
         t_start()
         t_end("wrapping_byte_width", compare("u8", "x0 255 +", "x0 1 -", solver, 0, "differential: unsat; bounded: 256 assignments\n"))
@@ -51,6 +67,14 @@ function main() -> i32 {
     t_end("missing_solver", compare("none", "0", "0", t_tmp() + "/missing-z3", 2, "unsupported: requires Z3 version 5.4.1 - 64 bit"))
     t_start()
     t_end("wrong_solver", compare("none", "0", "0", "/bin/echo", 2, "unsupported: requires Z3 version 5.4.1 - 64 bit"))
+    t_start()
+    t_end("legacy_version_banner", check_banner(LEGACY_BANNER, "unsupported: solver failed or returned unknown"))
+    t_start()
+    t_end("release_version_banner", check_banner(RELEASE_BANNER, "unsupported: solver failed or returned unknown"))
+    t_start()
+    t_end("unrecognized_build_hash", check_banner(LEGACY_BANNER + " - build hashcode 0000000000000000000000000000000000000000", "unsupported: requires Z3 version 5.4.1 - 64 bit"))
+    t_start()
+    t_end("trailing_version_output", check_banner(RELEASE_BANNER + "\nunexpected", "unsupported: requires Z3 version 5.4.1 - 64 bit"))
     t_start()
     t_end("assignment_budget", compare("u8,u8,bool", "0", "0", solver, 2, "unsupported: outside checker fragment or assignment budget"))
     t_start()
