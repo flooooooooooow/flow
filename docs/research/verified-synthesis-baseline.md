@@ -232,3 +232,43 @@ A surviving candidate must agree with the reference on all 256 inputs.
 The command prints each new witness and returns the first match in grammar
 order. Exit 1 means the entire grammar was exhausted. Exit 2 means
 unsupported input. Exit 3 means the candidate budget ran out.
+
+## Checking a linked arm64 function
+
+The experimental `vs_executable` tool checks this contract: for each
+unsigned byte `x`, calling `increment(x)` returns `(x + 1) mod 256`.
+It accepts a source file consisting of one exported function of this form,
+with a decimal byte literal as the addend:
+
+```flow
+export function increment(x: u8) -> u8 { return x + 1 }
+```
+
+On macOS arm64, run the integration fixture to build the function with
+Stage A and Clang, link it into a native executable, and check its result:
+
+```text
+./flow test-scripts vs_executable
+```
+
+For an existing build, provide the source and linked executable explicitly:
+
+```text
+./flow tool vs_executable record increment.flow program > increment.record
+./flow tool vs_executable replay increment.flow program < increment.record
+```
+
+The checker reads both files once. It evaluates the source expression and
+the linked instructions at the local `_increment` symbol on all 256 inputs.
+A disagreement with the contract yields a witness and exit 1. Unsupported
+input or a transcript mismatch yields exit 2. A successful record binds
+the source and complete executable bytes by SHA-256. Replay checks those
+identities and repeats the evaluation.
+
+The claim applies to a call at the symbol's linked address under the stated
+arm64 calling convention. It assumes the loader maps the checked bytes at
+that address, they remain unchanged, and the processor implements the modeled
+instructions. It also trusts the checker and its build. Startup, symbol
+interposition, the caller, foreign code and other functions are outside the
+claim. Matching source and binary behavior establishes this contract for
+both inputs to the checker. It does not attest the history of the build.
