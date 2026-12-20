@@ -68,6 +68,22 @@ translation from Flow source, independent certificate checking, optimizer
 promotion and compositional proof dependencies remain open under VS-01–03
 and VS-07.
 
+#### Finite contract adequacy and composition
+
+`vs_scalar_contract`, merged at `02f253cc66112bec1225db2b90a7ce49ddc69aa6`,
+enumerates unary byte inputs and outputs for supplied postfix contracts.
+It checks non-vacuity, totality and uniqueness in adequacy mode, and checks
+that every permitted output satisfies the next precondition in composition
+mode. The fixture accepts the wrapping increment relation on all 256 inputs
+and refutes a downstream precondition at `x0=7 x1=1`. It also covers vacuity,
+undefined clauses, missing and nonunique outputs, and ill-typed input.
+The PR reports 59 passing contract, checker, replay and synthesis cases at
+`fa5dfcd15`. Checking implementation conformance and proof dependencies
+remains open under VS-05–07.
+[#2042](https://github.com/flooooooooooow/flow/pull/2042) ·
+[Baseline and reproduction](verified-synthesis-baseline.md#finite-contracts) ·
+[Contract fixture](../../tests/scripts/vs_scalar_contract.flow)
+
 ### VS-08 to VS-13: domain and deployment
 - [ ] VS-08: IEEE floating-point semantics, rounding, exceptional values and certified numerical error for one DSP kernel; separate real arithmetic from machine arithmetic.
 - [ ] VS-09: effects, memory model, allocation/lifetime/aliasing, bounds, initialization, FFI contracts and restricted relational information flow; explicit trust boundaries.
@@ -174,6 +190,20 @@ predicate and fallback for guarded checks. Record refutations, known
 unsupported cases, and unknown or untested cases explicitly. A resolved census
 anchor establishes where to look. Executable tests and checked proofs establish
 results within their recorded scope.
+
+| Scope and fragment | Evidence and limits |
+| --- | --- |
+| Core language: one Boolean source theorem | **Bounded.** `vs_bool_theorem` uses the Flow lexer and parser, checks the Boolean fragment, and evaluates one `therefore` over every assignment to up to 12 Boolean parameters. The fixture accepts distributivity, refutes equality at `a=true b=false`, and rejects assumptions, imports and other unsupported forms. The PR reports 15 passing cases at `9118c1944`. Compiler lowering and execution remain open. [#2044](https://github.com/flooooooooooow/flow/pull/2044) · [Fragment and reproduction](../third-party/flow-verify.md#boolean-theorems-from-source) · [Fixture](../../tests/scripts/vs_bool_theorem.flow) |
+| Core language models: finite postfix scalar expressions and contracts | **Bounded.** Value and definedness checking covers up to 65,536 `bool`/`u8` assignments. Replay recomputes the checker result. Synthesis checks one `u8` input over all 256 values, and contract checks enumerate the unary byte input/output relation. Wrapping, division by zero and downstream counterexamples exercise the model. General source translation, compiler lowering and execution remain open. [Scalar checking and synthesis](#bounded-scalar-checking-replay-and-synthesis) · [Finite contracts](#finite-contract-adequacy-and-composition) |
+| DSL expansions: flow blocks, dynamics, fields and shader | **Discovery only.** The census and parity suites locate expander code and regression fixtures. Proof coverage for expansion semantics, domain assumptions and numerical behavior remains open. [Feature census](../project/idiom-modernization/FEATURE-SURFACES.md) · [Flow-block parity](../../compiler/scripts/parity_flow_blocks.flow) |
+| Runtime and FFI: one exported byte function | **Assumed.** The linked-symbol result assumes an Apple arm64 ABI caller and a loader that preserves the linked instruction bytes. The fixture exercises that export boundary on a native call. Runtime contracts, foreign calls, and layout, lifetime and ownership obligations remain open. [Export ABI](../language/export-abi.md) · [Runtime ABI](../../runtime/ABI.md) · [Arm64 evidence](#linked-arm64-increment-evidence) |
+| Compilation target: macOS arm64, one thin Mach-O artifact | **Bounded and tested.** The fixture builds the artifact with Stage A and Apple Clang. The checker interprets linked `_increment` over all 256 inputs, with native comparisons and a `+2` refutation. Compiler-stage correctness and executable proof coverage for other targets remain open. [Artifact, toolchain and controls](#linked-arm64-increment-evidence) |
+
+At `02f253cc`, [#2043](https://github.com/flooooooooooow/flow/pull/2043)
+is pending for the solver cross-check in VS-02, and
+[#2045](https://github.com/flooooooooooow/flow/pull/2045) is pending for the
+closed integer-addition fold check in VS-04. Independent certificate checking
+and general FIR translation validation remain open.
 
 Continue VS-01 and VS-02 in separate narrow slices. Review the evidence binding and promotion boundary, and validate the connection between the finite scalar verifier and Flow obligations with positive and negative controls. Keep the trusted fragment limited until these gates pass.
 
