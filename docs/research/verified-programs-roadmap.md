@@ -46,6 +46,28 @@ Prove AI-authored or human-authored programs against independently controlled sp
 - [ ] VS-06: function pre/postconditions, caller/callee entailment, loop invariants, termination measures, frame conditions; review syntax separately, prefer existing proof vocabulary.
 - [ ] VS-07: typed candidate grammar; proof obligations for every candidate and compositional proof dependencies.
 
+#### Bounded scalar checking, replay and synthesis
+
+The opt-in scalar checker from [#2035](https://github.com/flooooooooooow/flow/pull/2035)
+compares values and definedness in a finite postfix model. Replay takes the
+expected obligation, reruns the checker and compares the full versioned
+transcript. [#2038](https://github.com/flooooooooooow/flow/pull/2038), merged at
+`15a64d30a524dcb772e5f3dc434175d948d9b990`, adds synthesis for one `u8` input
+and a `u8` result. It uses counterexamples to screen a fixed grammar of 1,281
+candidates and checks a match on all 256 inputs, including definedness.
+[Baseline and reproduction](verified-synthesis-baseline.md#opt-in-scalar-checker)
+
+The #2038 PR reports 46 passing checker, replay and synthesis cases on
+Linux x86-64 at `039154921`. The synthesis fixture exercises refinement,
+wrapping, division by zero, and distinct grammar and budget exhaustion.
+[Synthesis fixture](../../tests/scripts/vs_scalar_synth.flow)
+
+These advisory results depend on the shared parser and evaluator and their
+build toolchain. Canonical dependency and checker identities, verified
+translation from Flow source, independent certificate checking, optimizer
+promotion and compositional proof dependencies remain open under VS-01–03
+and VS-07.
+
 ### VS-08 to VS-13: domain and deployment
 - [ ] VS-08: IEEE floating-point semantics, rounding, exceptional values and certified numerical error for one DSP kernel; separate real arithmetic from machine arithmetic.
 - [ ] VS-09: effects, memory model, allocation/lifetime/aliasing, bounds, initialization, FFI contracts and restricted relational information flow; explicit trust boundaries.
@@ -153,7 +175,7 @@ unsupported cases, and unknown or untested cases explicitly. A resolved census
 anchor establishes where to look. Executable tests and checked proofs establish
 results within their recorded scope.
 
-First implementation PR should target VS-01/02 in separate narrow slices: evidence binding and a pure scalar verifier with positive and negative controls. Do not expand the trusted fragment until these gates pass.
+Continue VS-01 and VS-02 in separate narrow slices. Review the evidence binding and promotion boundary, and validate the connection between the finite scalar verifier and Flow obligations with positive and negative controls. Keep the trusted fragment limited until these gates pass.
 
 Existing reproduction commands from VS-00:
 
