@@ -161,7 +161,7 @@ source/artifact pair at a callable symbol under a small instruction model.
 
 ## Delivery and evidence
 
-One semantic purpose per PR; follow AGENTS.md and standing decisions. New implementation and tests in Flow, not Python or shell. External proof artifacts may use the chosen proof assistant after design review. Do not modify generated bootstrap snapshots. Claim existing backlog entries before implementation and avoid overlapping live PRs. This document is a proposal, not approval of new semantics or a security policy change.
+One semantic purpose per PR; follow AGENTS.md and standing decisions. Write new tools and tests in Flow. External proof artifacts may use the chosen proof assistant after design review. Do not modify generated bootstrap snapshots. Claim existing backlog entries before implementation and avoid overlapping live PRs. This document is a proposal, not approval of new semantics or a security policy change.
 
 ### Proof coverage by semantic fragment and target
 
@@ -196,6 +196,9 @@ results within their recorded scope.
 | Core language: one Boolean source theorem | **Bounded.** `vs_bool_theorem` uses the Flow lexer and parser, checks the Boolean fragment, and evaluates one `therefore` over every assignment to up to 12 Boolean parameters. The fixture accepts distributivity, refutes equality at `a=true b=false`, and rejects assumptions, imports and other unsupported forms. The PR reports 15 passing cases at `9118c1944`. Compiler lowering and execution remain open. [#2044](https://github.com/flooooooooooow/flow/pull/2044) · [Fragment and reproduction](../third-party/flow-verify.md#boolean-theorems-from-source) · [Fixture](../../tests/scripts/vs_bool_theorem.flow) |
 | Core language models: finite postfix scalar expressions and contracts | **Bounded.** Value and definedness checking covers up to 65,536 `bool`/`u8` assignments. Replay recomputes the checker result. Synthesis checks one `u8` input over all 256 values, and contract checks enumerate the unary byte input/output relation. Wrapping, division by zero and downstream counterexamples exercise the model. General source translation, compiler lowering and execution remain open. [Scalar checking and synthesis](#bounded-scalar-checking-replay-and-synthesis) · [Finite contracts](#finite-contract-adequacy-and-composition) |
 | Core language models: finite scalar solver cross-check (VS-02) | **Bounded.** `vs_scalar_smt`, merged at `ffcdf682a0f340ebb2842809a7c5341338dbc609`, compares the exhaustive checker with optional 64-bit Z3 5.4.1 on QF_BV obligations that include definedness. It checks SAT witnesses with all inputs and both results fixed, and fails closed on missing solvers, unsupported inputs, malformed results, unknown or disagreement. The PR reports 17 focused tests at `e3acda285`, including nine SAT/UNSAT comparisons with the official Linux release. The version banner identifies a supported build string. Solver binary provenance remains an assumption. [#2043](https://github.com/flooooooooooow/flow/pull/2043) · [Fixture](../../tests/scripts/vs_scalar_smt.flow) |
+| Source and linked control flow: one caller and one callee | **Bounded.** The source checker and arm64 interpreter check the supplied entry and return contracts, including the callee precondition on the branch that takes the call. Both examine all 256 byte inputs. Replay binds the source, executable and contracts. [#2050](https://github.com/flooooooooooow/flow/pull/2050) |
+| Source control flow: acyclic unary byte functions | **Bounded.** The checker validates types and definitions at joins before evaluating supplied contracts. A native fixture checks a nested branch on all 256 inputs. The general verdict applies to the source model. [#2054](https://github.com/flooooooooooow/flow/pull/2054) |
+| Source and linked control flow: counted byte-array sum | **Bounded.** The checker matches the source loop and linked arm64 loop, checking their shared bound and accumulator recurrence for byte arrays of length 1 through 16. The caller must supply a readable array of the declared length. [#2053](https://github.com/flooooooooooow/flow/pull/2053) |
 | DSL expansions: flow blocks, dynamics, fields and shader | **Discovery only.** The census and parity suites locate expander code and regression fixtures. Proof coverage for expansion semantics, domain assumptions and numerical behavior remains open. [Feature census](../project/idiom-modernization/FEATURE-SURFACES.md) · [Flow-block parity](../../compiler/scripts/parity_flow_blocks.flow) |
 | Runtime and FFI: one exported byte function | **Assumed.** The linked-symbol result assumes an Apple arm64 ABI caller and a loader that preserves the linked instruction bytes. The fixture exercises that export boundary on a native call. Runtime contracts, foreign calls, and layout, lifetime and ownership obligations remain open. [Export ABI](../language/export-abi.md) · [Runtime ABI](../../runtime/ABI.md) · [Arm64 evidence](#linked-arm64-increment-evidence) |
 | Compilation stage: closed FIR integer-addition folds (VS-04) | **Bounded.** `vs_fir_fold`, merged at `df9fac1915e50d173d03f4c6a7b87e318a30618f`, builds two FIR graphs from the same source and runs `const_fold` on one. It compares the replacement constant at the same operation and result for additions with two direct decimal byte constants whose sum is below 256. The controls accept `7 + 8`, report `255 + 1` as unsupported, and reject mutated operands and replacements. A file with zero qualifying additions is unsupported. The PR reports passing command and graph controls at `c96e12498`, with the graph fixture compiled using GCC 14.2. [#2045](https://github.com/flooooooooooow/flow/pull/2045) · [Command fixture](../../tests/scripts/vs_fir_fold.flow) · [Graph fixture](../../tests/lang/test_vs_fir_fold.flow) |
@@ -214,17 +217,15 @@ Existing reproduction commands from VS-00:
 ./flow tool compiler/scripts/parity_proofs.flow
 ```
 
-Compiler changes additionally require the repository's self-host/fixed-point and affected backend parity gates. Record exact base/head SHA, host/toolchain, commands, results, negative controls and untested targets. CI success is regression evidence, not a theorem.
+Compiler changes additionally require the repository's self-host/fixed-point and affected backend parity gates. Record exact base/head SHA, host/toolchain, commands, results, negative controls and untested targets. CI records regression results.
 
 ## Owner decisions
 
 Recommend an opt-in verified mode, existing proof syntax, optional pinned solver, Lean certificate checking first, no automatic trust of external proof caches, and a scalar integer first milestone. Confirm semantic choices, resource budgets, proof format and public interface before implementation. No production security claim or new dependency is authorized by this proposal alone.
 
-Pending owner decision for VS-01–02. Authorize an advisory no-fault pilot that
-derives a `u8` division obligation from a compiler-produced typed control-flow
-fragment? Review the proposed unsigned quotient truncated toward zero and the
-obligation that every reachable division has a nonzero divisor. Approve the
-fragment and obligation representations and the evidence binding to the source,
-typed fragment, assumptions and checker revision before implementation. The
-pilot would produce advisory results only. Production promotion requires a
-separate owner decision.
+The owner approved the advisory typed `u8` division pilot on 2026-12-20.
+It reads compiler-produced typed control flow. Unsigned division truncates
+toward zero and every reachable division must have a nonzero divisor.
+Evidence binds the source, typed fragment, assumptions and checker revision.
+The pilot is tracked in [#2056](https://github.com/flooooooooooow/flow/issues/2056).
+Production promotion requires a separate decision.
