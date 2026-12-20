@@ -1,0 +1,60 @@
+# Recognize complete flowc MLIR functions for the two-input unsigned quotient.
+import "tools/flow_cli/sys.flow"
+
+const HEADER: string = "module {\n  func.func @quotient(%arg0: i8, %arg1: i8) -> i8 {\n"
+const FOOTER: string = "  }\n}\n"
+const STRAIGHT: string = "    %0 = arith.extui %arg0 : i8 to i32\n    %1 = arith.extui %arg1 : i8 to i32\n    %2 = arith.divui %0, %1 : i32\n    %3 = arith.trunci %2 : i32 to i8\n    func.return %3 : i8\n"
+const GUARD_PREFIX: string = "    %0 = arith.constant "
+const GUARD_BRANCH: string = "    %2 = arith.cmpi eq, %1, %0 : i32\n    cf.cond_br %2, ^bb0, ^bb1\n    ^bb0:\n"
+const EARLY_VALUE: string = "      %3 = arith.constant "
+const GUARD_BODY: string = " : i32\n      %4 = arith.trunci %3 : i32 to i8\n      func.return %4 : i8\n    ^bb1:\n      cf.br ^bb2\n    ^bb2:\n    %5 = arith.extui %arg0 : i8 to i32\n    %6 = arith.extui %arg1 : i8 to i32\n    %7 = arith.divui %5, %6 : i32\n    %8 = arith.trunci %7 : i32 to i8\n    func.return %8 : i8\n"
+
+function guarded_ir(arg: i32, value: i32, early: i32) -> string {
+    return HEADER + GUARD_PREFIX + s_itoa(value) + " : i32\n    %1 = arith.extui %arg" + s_itoa(arg) + " : i8 to i32\n" + GUARD_BRANCH + EARLY_VALUE + s_itoa(early) + GUARD_BODY + FOOTER
+}
+
+function byte_constant(ir: string, start: i32) -> i32 {
+    let end: i32 = s_find(ir, " : i32\n", start)
+    if end <= start || end - start > 3 { return -1 }
+    let value: i32 = s_atoi(s_slice(ir, start, end), -1)
+    if value < 0 || value > 255 { return -1 }
+    return value
+}
+
+# Return 2 for unknown layouts, including malformed SSA or extra instructions.
+# Accepted layouts fix the operand types, definitions, branch targets and returns.
+export function analyze_division(ir: string) -> i32 {
+    let mut guard_arg: i32 = -1
+    let mut guard_value: i32 = 0
+    if !s_eq(ir, HEADER + STRAIGHT + FOOTER) {
+        let prefix: string = HEADER + GUARD_PREFIX
+        if !s_starts(ir, prefix) { return 2 }
+        guard_value = byte_constant(ir, s_len(prefix))
+        let early_at: i32 = s_find(ir, EARLY_VALUE, s_len(prefix))
+        if guard_value < 0 || early_at < 0 { return 2 }
+        let early: i32 = byte_constant(ir, early_at + s_len(EARLY_VALUE))
+        if early < 0 { return 2 }
+        if s_eq(ir, guarded_ir(0, guard_value, early)) { guard_arg = 0 }
+        elif s_eq(ir, guarded_ir(1, guard_value, early)) { guard_arg = 1 }
+        else { return 2 }
+    }
+    let mut reached: bool = false
+    let mut x: i32 = 0
+    while x < 256 {
+        let mut d: i32 = 0
+        while d < 256 {
+            let returns_early: bool = (guard_arg == 0 && x == guard_value) || (guard_arg == 1 && d == guard_value)
+            if !returns_early {
+                reached = true
+                if d == 0 {
+                    outln("refuted: reachable zero divisor x=" + s_itoa(x) + " d=0")
+                    return 1
+                }
+            }
+            d = d + 1
+        }
+        x = x + 1
+    }
+    if !reached { return 2 }
+    return 0
+}
