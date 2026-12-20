@@ -1,0 +1,136 @@
+import "tools/flow_cli/sys.flow"
+import "tools/doc_examples/sha256.flow"
+import "tests/scripts/harness.flow"
+import std.process { ProcStrs, ProcCmd, proc_env, proc_env_clear, proc_input }
+
+const SAFE: string = "export function quotient(x: u8, d: u8) -> u8 {\n    if d == 0 { return 0 }\n    return x / d\n}\n"
+
+function run_pilot(mode: string, source: string, record: string) -> i32 {
+    let argv: ptr<ProcStrs> = sl_of3("./flow", "tool", "vs_division")
+    sl_push2(argv, mode, source)
+    let command: ptr<ProcCmd> = t_cmd(argv)
+    proc_env_clear(command)
+    proc_env(command, "PATH", env_or("PATH", "/usr/bin:/bin"))
+    proc_input(command, record)
+    return t_run(command)
+}
+
+function expect_success(status: i32, message: string, label: string) -> bool {
+    let output: string = read_text(t_out()) + read_text(t_err())
+    if a_eq_int(status, 0, label) && a_contains(output, message) { return true }
+    t_cat(t_out())
+    t_cat(t_err())
+    return false
+}
+
+function fixture(name: string, text: string) -> string {
+    let path: string = t_tmp() + "/" + name + ".flow"
+    if !write_text(path, text) { return "" }
+    return path
+}
+
+function record_case(name: string, text: string, expected: i32, message: string) -> i32 {
+    let path: string = fixture(name, text)
+    if s_empty(path) { return T_FAIL }
+    let status: i32 = run_pilot("record", path, "")
+    if !a_eq_int(status, expected, name) || !a_contains(read_text(t_out()) + read_text(t_err()), message) {
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function replay_case(path: string, record: string, expected: i32, label: string) -> bool {
+    let status: i32 = run_pilot("replay", path, record)
+    let message: string = if expected == 0 { "replayed: every reachable division has a nonzero divisor" } else { "unsupported: evidence differs from recomputation" }
+    if a_eq_int(status, expected, label) && a_contains(read_text(t_out()) + read_text(t_err()), message) { return true }
+    t_cat(t_out())
+    t_cat(t_err())
+    return false
+}
+
+function wrong_identity(record: string, name: string) -> string {
+    let prefix: string = "\n" + name + "="
+    let at: i32 = s_find(record, prefix, 0)
+    if at < 0 { return record }
+    let start: i32 = at + s_len(prefix)
+    let alternate: string = if s_byte(record, start) == 48 { "1" } else { "0" }
+    return s_slice(record, 0, start) + alternate + s_from(record, start + 1)
+}
+
+function check_replay() -> i32 {
+    let safe: string = fixture("guarded", SAFE)
+    let reformatted: string = SAFE + "\n"
+    let whitespace: string = fixture("whitespace", reformatted)
+    let amended: string = s_replace(SAFE, "return 0", "return 1")
+    let changed: string = fixture("amended", amended)
+    if s_empty(safe) || s_empty(whitespace) || s_empty(changed) { return T_FAIL }
+    if !expect_success(run_pilot("record", safe, ""), sha256_hex(SAFE), "record guarded division") { return T_FAIL }
+    let record: string = read_text(t_out())
+    let rebound: string = s_replace(record, sha256_hex(SAFE), sha256_hex(reformatted))
+    let rebound_amended: string = s_replace(record, sha256_hex(SAFE), sha256_hex(amended))
+    let invalid_header: string = s_replace(record, "vs-division/1", "vs-division/2")
+    let changed_assumptions: string = s_replace(record, "unconstrained", "constrained")
+    let changed_assignments: string = s_replace(record, "assignments=65536", "assignments=65535")
+    if !a_true("evidence identities", s_contains(record, "\ntyped-mlir-sha256=") && s_contains(record, "\ncompiler-sha256=") && s_contains(record, "\nchecker-sha256=")) { return T_FAIL }
+    if !replay_case(safe, record, 0, "replay guarded division")
+        || !replay_case(whitespace, record, 2, "reject source byte edit")
+        || !replay_case(whitespace, rebound, 0, "replay new source identity for identical typed subject")
+        || !replay_case(changed, rebound_amended, 2, "reject amended source with stale typed identity")
+        || !replay_case(whitespace, wrong_identity(rebound, "typed-mlir-sha256"), 2, "reject rebound source with different typed identity")
+        || !replay_case(safe, wrong_identity(record, "compiler-sha256"), 2, "reject different compiler identity")
+        || !replay_case(safe, wrong_identity(record, "checker-sha256"), 2, "reject different checker identity")
+        || !replay_case(safe, invalid_header, 2, "reject changed record version")
+        || !replay_case(safe, changed_assumptions, 2, "reject changed assumptions")
+        || !replay_case(safe, changed_assignments, 2, "reject changed assignment count")
+        || !replay_case(safe, record + "\n", 2, "reject trailing bytes")
+        || !replay_case(safe, "", 2, "reject missing evidence") {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function hostile_environment() -> i32 {
+    let path: string = fixture("hostile_env", SAFE)
+    if s_empty(path) || !expect_success(run_pilot("record", path, ""), sha256_hex(SAFE), "record before hostile environment") { return T_FAIL }
+    let record: string = read_text(t_out())
+    let locate: ptr<ProcStrs> = sl_of3("./flow", "tool", "--path")
+    sl_push(locate, "vs_division")
+    let status: i32 = t_run_argv(locate)
+    if !a_eq_int(status, 0, "locate built verifier") { return T_FAIL }
+    let binary: string = s_chomp_all(read_text(t_out()))
+    let command: ptr<ProcCmd> = t_cmd(sl_of3(binary, "record", path))
+    proc_env_clear(command)
+    proc_env(command, "FLOW_REPO_ROOT", t_root())
+    proc_env(command, "FLOWC_IN", t_tmp() + "/missing.flow")
+    proc_env(command, "FLOWC_OUT", t_tmp() + "/wrong-output.c")
+    proc_env(command, "FLOWC_EMIT", "c")
+    proc_env(command, "FLOWC_EXPAND_ONLY", "1")
+    proc_env(command, "FLOWC_TYPECHECK", "0")
+    if !a_eq_int(t_run(command), 0, "record with hostile inherited compiler settings")
+        || !a_file_is(t_out(), record) {
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("vs_division")
+    t_start()
+    t_end("guarded_replay_and_record_binding", check_replay())
+    t_start()
+    t_end("unguarded", record_case("unguarded", s_replace(SAFE, "    if d == 0 { return 0 }\n", ""), 1, "refuted: reachable zero divisor x=0 d=0"))
+    t_start()
+    t_end("wrong_argument_guard", record_case("wrong", s_replace(SAFE, "if d == 0", "if x == 0"), 1, "refuted: reachable zero divisor x=1 d=0"))
+    t_start()
+    t_end("invalid_operand_type", record_case("wrong_type", s_replace(SAFE, "d: u8", "d: bool"), 2, "unsupported"))
+    t_start()
+    t_end("unsupported_arithmetic", record_case("wrong_expression", s_replace(SAFE, "x / d", "(x + 1) / d"), 2, "unsupported"))
+    t_start()
+    t_end("isolated_compiler_environment", hostile_environment())
+    t_done()
+    return 0
+}
