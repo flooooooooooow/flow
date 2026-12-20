@@ -9,13 +9,16 @@ function main() -> i32 {
     if analyze_division(UNGUARDED) != 1 { return 2 }
     if analyze_division(s_replace(SAFE, "%1 = arith.extui %arg1", "%1 = arith.extui %arg0")) != 1 { return 3 }
     if analyze_division(s_replace(SAFE, "%0 = arith.constant 0", "%0 = arith.constant 1")) != 1 { return 4 }
-    if analyze_division(s_replace(SAFE, "^bb0, ^bb1", "^bb1, ^bb0")) != 2 { return 5 }
-    if analyze_division(s_replace(SAFE, "arith.divui %5, %6", "arith.divui %5, %5")) != 2 { return 6 }
+    if analyze_division(s_replace(SAFE, "^bb0, ^bb1", "^bb1, ^bb0")) != 1 { return 5 }
+    if analyze_division(s_replace(SAFE, "arith.divui %5, %6", "arith.divui %5, %5")) != 1 { return 6 }
     if analyze_division(s_replace(SAFE, "arith.divui", "arith.addi")) != 2 { return 7 }
     if analyze_division(s_replace(SAFE, "arith.trunci %7 : i32 to i8", "arith.trunci %7 : i16 to i8")) != 2 { return 8 }
     if analyze_division(SAFE + UNGUARDED) != 2 { return 9 }
     if analyze_division(s_replace(SAFE, "%3 = arith.constant 0", "%3 = arith.constant 255")) != 0 { return 10 }
     if analyze_division(s_replace(SAFE, "%3 = arith.constant 0", "%3 = arith.constant 256")) != 2 { return 11 }
     if analyze_division(s_replace(SAFE, "%3 = arith.constant 0", "%3 = arith.constant 1x")) != 2 { return 12 }
+    if analyze_division(s_replace(SAFE, "%3 = arith.constant 0", "%3 = arith.constant 999999999999999999999999")) != 2 { return 13 }
+    let dead_with_fault: string = s_replace(s_replace(SAFE, "arith.cmpi eq, %1, %0", "arith.cmpi eq, %1, %1"), "arith.constant 0 : i32\n      %4", "arith.divui %0, %0 : i32\n      %4")
+    if analyze_division(dead_with_fault) != 1 { return 14 }
     return 0
 }

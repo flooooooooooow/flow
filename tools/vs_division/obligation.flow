@@ -1,60 +1,306 @@
-# Recognize complete flowc MLIR functions for the two-input unsigned quotient.
 import "tools/flow_cli/sys.flow"
 
-const HEADER: string = "module {\n  func.func @quotient(%arg0: i8, %arg1: i8) -> i8 {\n"
-const FOOTER: string = "  }\n}\n"
-const STRAIGHT: string = "    %0 = arith.extui %arg0 : i8 to i32\n    %1 = arith.extui %arg1 : i8 to i32\n    %2 = arith.divui %0, %1 : i32\n    %3 = arith.trunci %2 : i32 to i8\n    func.return %3 : i8\n"
-const GUARD_PREFIX: string = "    %0 = arith.constant "
-const GUARD_BRANCH: string = "    %2 = arith.cmpi eq, %1, %0 : i32\n    cf.cond_br %2, ^bb0, ^bb1\n    ^bb0:\n"
-const EARLY_VALUE: string = "      %3 = arith.constant "
-const GUARD_BODY: string = " : i32\n      %4 = arith.trunci %3 : i32 to i8\n      func.return %4 : i8\n    ^bb1:\n      cf.br ^bb2\n    ^bb2:\n    %5 = arith.extui %arg0 : i8 to i32\n    %6 = arith.extui %arg1 : i8 to i32\n    %7 = arith.divui %5, %6 : i32\n    %8 = arith.trunci %7 : i32 to i8\n    func.return %8 : i8\n"
+const HEADER: string = "  func.func @quotient(%arg0: i8, %arg1: i8) -> i8 {"
+const LIMIT: i32 = 63
+const ARG: i32 = 1
+const CONST: i32 = 2
+const EXT: i32 = 3
+const TRUNC: i32 = 4
+const EQ: i32 = 5
+const NE: i32 = 6
+const DIV: i32 = 7
+const BR: i32 = 8
+const COND: i32 = 9
+const RET: i32 = 10
 
-function guarded_ir(arg: i32, value: i32, early: i32) -> string {
-    return HEADER + GUARD_PREFIX + s_itoa(value) + " : i32\n    %1 = arith.extui %arg" + s_itoa(arg) + " : i8 to i32\n" + GUARD_BRANCH + EARLY_VALUE + s_itoa(early) + GUARD_BODY + FOOTER
+struct SsaStep {
+    op: i32,
+    type_width: i32,
+    name: string,
+    label: string,
+    a: i32,
+    b: i32,
+    yes: string,
+    no: string,
+    target: i32,
+    alternate: i32,
 }
 
-function byte_constant(ir: string, start: i32) -> i32 {
-    let end: i32 = s_find(ir, " : i32\n", start)
-    if end <= start || end - start > 3 { return -1 }
-    let value: i32 = s_atoi(s_slice(ir, start, end), -1)
-    if value < 0 || value > 255 { return -1 }
-    return value
-}
-
-# Return 2 for unknown layouts, including malformed SSA or extra instructions.
-# Accepted layouts fix the operand types, definitions, branch targets and returns.
-export function analyze_division(ir: string) -> i32 {
-    let mut guard_arg: i32 = -1
-    let mut guard_value: i32 = 0
-    if !s_eq(ir, HEADER + STRAIGHT + FOOTER) {
-        let prefix: string = HEADER + GUARD_PREFIX
-        if !s_starts(ir, prefix) { return 2 }
-        guard_value = byte_constant(ir, s_len(prefix))
-        let early_at: i32 = s_find(ir, EARLY_VALUE, s_len(prefix))
-        if guard_value < 0 || early_at < 0 { return 2 }
-        let early: i32 = byte_constant(ir, early_at + s_len(EARLY_VALUE))
-        if early < 0 { return 2 }
-        if s_eq(ir, guarded_ir(0, guard_value, early)) { guard_arg = 0 }
-        elif s_eq(ir, guarded_ir(1, guard_value, early)) { guard_arg = 1 }
-        else { return 2 }
+function marked_name(text: string, marker: i32) -> bool {
+    let n: i32 = s_len(text)
+    if n < 2 || n > 65 || s_byte(text, 0) != marker { return false }
+    let first: i32 = s_byte(text, 1)
+    let numeric: bool = first >= 48 && first <= 57
+    if numeric && first == 48 && n > 2 { return false }
+    let mut i: i32 = 1
+    while i < n {
+        let c: i32 = s_byte(text, i)
+        let digit: bool = c >= 48 && c <= 57
+        let letter: bool = (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+        if !digit && (numeric || (!letter && c != 95)) {
+            return false
+        }
+        i = i + 1
     }
-    let mut reached: bool = false
+    return true
+}
+
+function punctuation(c: i32) -> bool { return c == 44 || c == 58 || c == 61 }
+function same(tokens: ptr<string>, at: i32, text: string) -> bool { return s_eq(tokens[at], text) }
+
+# Each supported instruction or block label occupies one line. Tokenize
+# punctuation independently so spacing does not affect the SSA graph.
+function tokenize(line: string, tokens: ptr<string>) -> i32 {
+    let size: i32 = s_len(line)
+    let mut i: i32 = 0
+    let mut used: i32 = 0
+    while i < size {
+        let c: i32 = s_byte(line, i)
+        if c == 32 || c == 9 {
+            i = i + 1
+            continue
+        }
+        if used == 10 { return -1 }
+        let start: i32 = i
+        i = i + 1
+        if !punctuation(c) {
+            while i < size && s_byte(line, i) != 32 && s_byte(line, i) != 9 && !punctuation(s_byte(line, i)) {
+                i = i + 1
+            }
+        }
+        tokens[used] = s_slice(line, start, i)
+        used = used + 1
+    }
+    return used
+}
+
+function find_ssa(steps: ptr<SsaStep>, count: i32, name: string, width: i32) -> i32 {
+    let mut i: i32 = 0
+    while i < count {
+        if s_eq(steps[i].name, name) && (width == 0 || steps[i].type_width == width) { return i }
+        i = i + 1
+    }
+    return -1
+}
+
+function find_target(steps: ptr<SsaStep>, count: i32, name: string) -> i32 {
+    let mut i: i32 = 2
+    while i < count {
+        if s_eq(steps[i].label, name) { return i }
+        i = i + 1
+    }
+    return -1
+}
+
+function parse_value(steps: ptr<SsaStep>, pc: i32, t: ptr<string>, n: i32, step: ptr<SsaStep>) -> bool {
+    if n < 6 || !marked_name(t[0], 37) || !same(t, 1, "=") || find_ssa(steps, pc, t[0], 0) >= 0 {
+        return false
+    }
+    step.name = t[0]
+    if n == 6 && same(t, 2, "arith.constant") && same(t, 4, ":") && same(t, 5, "i32") {
+        if s_len(t[3]) > 3 { return false }
+        let value: i32 = s_atoi(t[3], -1)
+        if value < 0 || value > 255 || !same(t, 3, s_itoa(value)) { return false }
+        step.op = CONST
+        step.type_width = 32
+        step.a = value
+        return true
+    }
+    if n == 8 && same(t, 4, ":") && same(t, 6, "to") {
+        if same(t, 2, "arith.extui") && same(t, 5, "i8") && same(t, 7, "i32") {
+            step.op = EXT
+            step.type_width = 32
+            step.a = find_ssa(steps, pc, t[3], 8)
+            return step.a >= 0
+        }
+        if same(t, 2, "arith.trunci") && same(t, 5, "i32") && same(t, 7, "i8") {
+            step.op = TRUNC
+            step.type_width = 8
+            step.a = find_ssa(steps, pc, t[3], 32)
+            return step.a >= 0
+        }
+    }
+    if n == 8 && same(t, 2, "arith.divui") && same(t, 4, ",") && same(t, 6, ":") && same(t, 7, "i32") {
+        step.op = DIV
+        step.type_width = 32
+        step.a = find_ssa(steps, pc, t[3], 32)
+        step.b = find_ssa(steps, pc, t[5], 32)
+        return step.a >= 0 && step.b >= 0
+    }
+    if n == 10 && same(t, 2, "arith.cmpi") && (same(t, 3, "eq") || same(t, 3, "ne")) && same(t, 4, ",") && same(t, 6, ",") && same(t, 8, ":") && same(t, 9, "i32") {
+        step.op = if same(t, 3, "eq") { EQ } else { NE }
+        step.type_width = 1
+        step.a = find_ssa(steps, pc, t[5], 32)
+        step.b = find_ssa(steps, pc, t[7], 32)
+        return step.a >= 0 && step.b >= 0
+    }
+    return false
+}
+
+function parse_step(steps: ptr<SsaStep>, pc: i32, t: ptr<string>, n: i32, step: ptr<SsaStep>) -> bool {
+    if n == 2 && same(t, 0, "cf.br") && marked_name(t[1], 94) {
+        step.op = BR
+        step.yes = t[1]
+        return true
+    }
+    if n == 6 && same(t, 0, "cf.cond_br") && same(t, 2, ",") && same(t, 4, ",") && marked_name(t[3], 94) && marked_name(t[5], 94) {
+        step.op = COND
+        step.a = find_ssa(steps, pc, t[1], 1)
+        step.yes = t[3]
+        step.no = t[5]
+        return step.a >= 0
+    }
+    if n == 4 && same(t, 0, "func.return") && same(t, 2, ":") && same(t, 3, "i8") {
+        step.op = RET
+        step.a = find_ssa(steps, pc, t[1], 8)
+        return step.a >= 0
+    }
+    return parse_value(steps, pc, t, n, step)
+}
+
+function terminal(op: i32) -> bool { return op == BR || op == COND || op == RET }
+
+function parse_program(ir: string, steps: ptr<SsaStep>) -> i32 {
+    if s_len(ir) > 16384 { return -1 }
+    let lines: ptr<ProcStrs> = s_lines(ir)
+    let n: i32 = sl_len(lines)
+    if n < 5 || !s_eq(sl_get(lines, 0), "module {") || !s_eq(sl_get(lines, 1), HEADER) ||
+        !s_eq(sl_get(lines, n - 2), "  }") || !s_eq(sl_get(lines, n - 1), "}") {
+        return -1
+    }
+    steps[0] = SsaStep { op: ARG, type_width: 8, name: "%arg0", label: "", a: 0, b: 0, yes: "", no: "", target: 0, alternate: 0 }
+    steps[1] = SsaStep { op: ARG, type_width: 8, name: "%arg1", label: "", a: 0, b: 0, yes: "", no: "", target: 0, alternate: 0 }
+    let mut label: string = ""
+    let mut stop: bool = false
+    let mut count: i32 = 2
+    let mut i: i32 = 2
+    while i < n - 2 {
+        let mut tokens: [string; 10]
+        let size: i32 = tokenize(sl_get(lines, i), &tokens[0])
+        if size == 2 && marked_name(tokens[0], 94) && s_eq(tokens[1], ":") {
+            if !stop || find_target(steps, count, tokens[0]) >= 0 { return -1 }
+            label = tokens[0]
+            stop = false
+        } else {
+            if stop || count == LIMIT { return -1 }
+            let mut step: SsaStep = SsaStep { op: 0, type_width: 0, name: "", label: label, a: 0, b: 0, yes: "", no: "", target: 0, alternate: 0 }
+            if !parse_step(steps, count, &tokens[0], size, &step) { return -1 }
+            steps[count] = step
+            label = ""
+            stop = terminal(step.op)
+            count = count + 1
+        }
+        i = i + 1
+    }
+    if !stop { return -1 }
+    return count
+}
+
+function bit(id: i32) -> i64 { return (1 as i64) << id }
+
+# Forward edges arrive before the destination is visited. An operand is
+# defined along every incoming path exactly when it survives intersection.
+function add_edge(incoming: ptr<i64>, pc: i32, dest: i32, count: i32, available: i64) -> bool {
+    if dest <= pc || dest >= count { return false }
+    incoming[dest] = incoming[dest] & available
+    return true
+}
+
+function validate_program(steps: ptr<SsaStep>, count: i32) -> bool {
+    let mut incoming: [i64; 63]
+    let mut pc: i32 = 2
+    while pc < count {
+        incoming[pc] = -1
+        pc = pc + 1
+    }
+    incoming[2] = bit(0) | bit(1)
+    pc = 2
+    while pc < count {
+        let available: i64 = incoming[pc]
+        if available < 0 { return false }
+        let op: i32 = steps[pc].op
+        if op != CONST && op != BR && (available & bit(steps[pc].a)) == 0 { return false }
+        if (op == DIV || op == EQ || op == NE) && (available & bit(steps[pc].b)) == 0 { return false }
+        if op == BR || op == COND {
+            let yes: i32 = find_target(steps, count, steps[pc].yes)
+            if !add_edge(&incoming[0], pc, yes, count, available) { return false }
+            steps[pc].target = yes
+            if op == COND {
+                let no: i32 = find_target(steps, count, steps[pc].no)
+                if !add_edge(&incoming[0], pc, no, count, available) { return false }
+                steps[pc].alternate = no
+            }
+        } elif op != RET {
+            if !add_edge(&incoming[0], pc, pc + 1, count, available | bit(pc)) { return false }
+        }
+        pc = pc + 1
+    }
+    return true
+}
+
+function execute(steps: ptr<SsaStep>, x: i32, d: i32, divisions: ptr<i64>) -> bool {
+    let mut values: [i32; 63]
+    values[0] = x
+    values[1] = d
+    let mut pc: i32 = 2
+    while true {
+        let op: i32 = steps[pc].op
+        let a: i32 = steps[pc].a
+        let b: i32 = steps[pc].b
+        let mut next: i32 = pc + 1
+        if op == CONST {
+            values[pc] = a
+        } elif op == EXT {
+            values[pc] = values[a]
+        } elif op == TRUNC {
+            values[pc] = values[a] & 255
+        } elif op == EQ {
+            values[pc] = (values[a] == values[b]) as i32
+        } elif op == NE {
+            values[pc] = (values[a] != values[b]) as i32
+        } elif op == DIV {
+            *divisions = *divisions | bit(pc)
+            if values[b] == 0 { return false }
+            values[pc] = values[a] / values[b]
+        } elif op == BR {
+            next = steps[pc].target
+        } elif op == COND {
+            next = if values[a] == 1 { steps[pc].target } else { steps[pc].alternate }
+        } else {
+            return true
+        }
+        pc = next
+    }
+    return false
+}
+
+# A valid graph has forward edges, typed dominating definitions and a return on
+# every path. Check all byte pairs. Every division must occur on some actual
+# execution so a structurally present but infeasible check cannot pass.
+export function analyze_division(ir: string) -> i32 {
+    let mut steps: [SsaStep; 63]
+    let count: i32 = parse_program(ir, &steps[0])
+    if count < 0 || !validate_program(&steps[0], count) { return 2 }
+    let mut required: i64 = 0
+    let mut pc: i32 = 2
+    while pc < count {
+        if steps[pc].op == DIV { required = required | bit(pc) }
+        pc = pc + 1
+    }
+    if required == 0 { return 2 }
+    let mut reached: i64 = 0
     let mut x: i32 = 0
     while x < 256 {
         let mut d: i32 = 0
         while d < 256 {
-            let returns_early: bool = (guard_arg == 0 && x == guard_value) || (guard_arg == 1 && d == guard_value)
-            if !returns_early {
-                reached = true
-                if d == 0 {
-                    outln("refuted: reachable zero divisor x=" + s_itoa(x) + " d=0")
-                    return 1
-                }
+            if !execute(&steps[0], x, d, &reached) {
+                outln("refuted: reachable zero divisor x=" + s_itoa(x) + " d=" + s_itoa(d))
+                return 1
             }
             d = d + 1
         }
         x = x + 1
     }
-    if !reached { return 2 }
+    if reached != required { return 2 }
     return 0
 }
