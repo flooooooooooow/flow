@@ -1,0 +1,52 @@
+# The harmonic oscillator x' = y, y' = -x conserves x^2 + y^2,
+# since its time derivative is 2*x*y - 2*y*x.
+# At h = 2 the implicit midpoint equations reduce to (x_next, y_next) = (y, -x).
+function vs_midpoint_step(x: ptr<i32>, y: ptr<i32>) -> void {
+    let next_y: i32 = -*x
+    *x = *y
+    *y = next_y
+}
+
+function main() -> i32 {
+    let mut x: i32 = 3
+    let mut y: i32 = 0
+    vs_midpoint_step(&x, &y)
+    if x != 0 or y != -3 { return 1 }
+    vs_midpoint_step(&x, &y)
+    if x != -3 or y != 0 { return 2 }
+    vs_midpoint_step(&x, &y)
+    if x != 0 or y != 3 { return 3 }
+    vs_midpoint_step(&x, &y)
+    if x != 3 or y != 0 { return 4 }
+
+    let mut witnesses: i32 = 0
+    let mut rejected: i32 = 0
+    let mut initial_x: i32 = -4
+    while initial_x <= 4 {
+        let mut initial_y: i32 = -4
+        while initial_y <= 4 {
+            let initial_energy: i32 = initial_x * initial_x + initial_y * initial_y
+            x = initial_x
+            y = initial_y
+            vs_midpoint_step(&x, &y)
+            # Check the defining midpoint equations independently of the solver.
+            if x - initial_x != initial_y + y { return 5 }
+            if y - initial_y != -(initial_x + x) { return 6 }
+            if x * x + y * y != initial_energy { return 7 }
+            witnesses = witnesses + 1
+
+            # Forward Euler at the same step size multiplies energy by five.
+            let euler_x: i32 = initial_x + 2 * initial_y
+            let euler_y: i32 = initial_y - 2 * initial_x
+            let euler_energy: i32 = euler_x * euler_x + euler_y * euler_y
+            if euler_energy != 5 * initial_energy { return 8 }
+            if euler_energy != initial_energy {
+                rejected = rejected + 1
+            }
+            initial_y = initial_y + 1
+        }
+        initial_x = initial_x + 1
+    }
+    if witnesses != 81 or rejected != 80 { return 9 }
+    return 0
+}

@@ -1,0 +1,54 @@
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+function check(source: string, status: i32, expected: string) -> i32 {
+    let path: string = t_tmp() + "/theorem.flow"
+    if !write_text(path, source) {
+        return T_FAIL
+    }
+    let argv: ptr<ProcStrs> = sl_of3("./flow", "tool", "vs_bool_theorem")
+    sl_push(argv, path)
+    let rc: i32 = t_run_argv(argv)
+    let report: string = read_text(t_out()) + read_text(t_err())
+    if !a_eq_int(rc, status, "exit status") || !a_contains(report, expected) {
+        println(report)
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("vs_bool_theorem")
+    t_start()
+    t_end("bool_identity", check("# Boolean distributivity\ntheorem identity(a: bool, b: bool, c: bool) {\n therefore (a and (b or c)) == ((a and b) or (a and c))\n}\n", 0, "bounded: 8 assignments"))
+    t_start()
+    t_end("counterexample", check("theorem wrong(a: bool, b: bool) { therefore a == b }\n", 1, "refuted: a=true b=false therefore=false"))
+    t_start()
+    t_end("closed_assertion", check("theorem closed() { therefore !false != false }", 0, "bounded: 1 assignments"))
+    t_start()
+    t_end("unknown_variable", check("theorem unknown(a: bool) { therefore true or missing }", 2, "unsupported:"))
+    t_start()
+    t_end("non_bool", check("theorem typed(a: u8) { therefore a == a }", 2, "unsupported:"))
+    t_start()
+    t_end("missing_annotation", check("theorem untyped(a) { therefore a == a }", 2, "unsupported:"))
+    t_start()
+    t_end("duplicate_param", check("theorem duplicate(a: bool, a: bool) { therefore a == a }", 2, "unsupported:"))
+    t_start()
+    t_end("import", check("theorem first() { therefore true }\nimport local", 2, "unsupported:"))
+    t_start()
+    t_end("ignored_attribute", check("@only(never) theorem hidden() { therefore false }\ntheorem shown() { therefore true }", 2, "unsupported:"))
+    t_start()
+    t_end("truncated", check("theorem truncated(a: bool) { therefore a", 2, "unsupported:"))
+    t_start()
+    t_end("extra_assertion", check("theorem two() { therefore true therefore false }", 2, "unsupported:"))
+    t_start()
+    t_end("method", check("theorem method() { therefore true by smt }", 2, "unsupported:"))
+    t_start()
+    t_end("assume_parameter_collision", check("theorem claim(a: bool) { assume a therefore a }", 2, "unsupported:"))
+    t_start()
+    t_end("assume_claim_with_argument", check("theorem claim(a: bool) { assume known(a) therefore a }", 2, "unsupported:"))
+    t_start()
+    t_end("unsupported_call", check("theorem call(a: bool) { therefore a(a) }", 2, "unsupported:"))
+    t_done()
+    return 0
+}
