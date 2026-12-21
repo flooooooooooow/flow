@@ -17,15 +17,21 @@ export struct GuardedContracts {
 export struct GuardedTyped {
     caller: [i32; 256],
     callee: [i32; 256],
+    took_call: [bool; 256],
+    call_argument: [i32; 256],
     calls: i32,
     fallbacks: i32,
 }
 
 export function guarded_contracts(c: ptr<GuardedContracts>) -> bool {
+    return guarded_contracts_from(GUARDED_SPEC, c)
+}
+
+export function guarded_contracts_from(spec: string, c: ptr<GuardedContracts>) -> bool {
     let mut unary: Domain
     let mut pair: Domain
-    let lines: ptr<ProcStrs> = s_lines(GUARDED_SPEC)
-    return parse_domain("u8", &unary) && parse_domain("u8,u8", &pair) &&
+    let lines: ptr<ProcStrs> = s_lines(spec)
+    return sl_len(lines) == 4 && parse_domain("u8", &unary) && parse_domain("u8,u8", &pair) &&
         parse_expression(sl_get(lines, 0), &unary, &c.callee_pre) &&
         parse_expression(sl_get(lines, 1), &pair, &c.callee_post) &&
         parse_expression(sl_get(lines, 2), &unary, &c.caller_pre) &&
@@ -137,6 +143,8 @@ export function guarded_typed_check(input: Bytes, c: GuardedContracts, evidence:
         if admits == 1 && evaluate(&c.callee_post, &vals[0]) != 1 { return "typed callee postcondition" + at }
         if takes_call { evidence.calls = evidence.calls + 1 }
         else { evidence.fallbacks = evidence.fallbacks + 1 }
+        evidence.took_call[x] = takes_call
+        evidence.call_argument[x] = if takes_call { x } else { -1 }
         let result_byte: i32 = if takes_call { callee } else { (fallback_value as u8) as i32 }
         evidence.caller[x] = result_byte
         vals[1] = result_byte

@@ -1,0 +1,180 @@
+# Bounded source-to-typed check for the exact reviewed #2050 byte pair.
+# Only the pinned source and identified compiler are passed to emission.
+import "tests/scripts/harness.flow"
+import "tests/mlir_commands/guarded_call_source.flow"
+import "tests/mlir_commands/guarded_call_typed.flow"
+import "tools/doc_examples/sha256.flow"
+import "tools/flow_cli/sys.flow"
+import "tools/vs_executable/io.flow"
+import std.process { ProcCmd, ProcStrs, proc_env, proc_env_clear, proc_pid, proc_timeout_ms }
+
+const SOURCE_PATH: string = "tests/mlir_commands/fixtures/guarded_call.flow"
+const TOOL_CAP: i64 = 16777216
+const EMIT_SETTINGS: string = "FLOWC_EMIT=mlir\nFLOWC_TYPECHECK=1\nFLOWC_CHECKS=1\n"
+
+# Use the same sealed-file mechanism as the linked guarded fixture. This
+# compiler is invoked directly, with a clean environment and no lowering.
+@cEmbed("#ifdef __linux__
+#include <linux/memfd.h>
+#include <sys/syscall.h>
+#include <fcntl.h>
+#include <unistd.h>
+#ifndef F_ADD_SEALS
+#define F_ADD_SEALS 1033
+#define F_SEAL_SEAL 1
+#define F_SEAL_SHRINK 2
+#define F_SEAL_GROW 4
+#define F_SEAL_WRITE 8
+#endif
+#endif
+static int32_t seal_guarded_input(uint8_t *bytes, int64_t len) {
+#ifdef __linux__
+    int fd = (int)syscall(SYS_memfd_create, \"flow-guarded-input\", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+    if (fd < 0) return -1;
+    if (flow_cli_write(fd, bytes, len) == len &&
+        fcntl(fd, F_ADD_SEALS, F_SEAL_SEAL | F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE) == 0) return fd;
+    close(fd);
+#endif
+    return -1;
+}")
+
+extern {
+    function seal_guarded_input(bytes: ptr<u8>, len: i64) -> i32
+}
+
+function identity(input: Bytes) -> string {
+    if input.data == null || input.len <= 0 { return "" }
+    return sha256_hex_bytes(input.data, input.len)
+}
+
+function verify_identity(label: string, input: Bytes, expected: string) -> string {
+    if expected == "" || identity(input) != expected { return label + " identity changed" }
+    return ""
+}
+
+function identity_controls(label: string, original: Bytes, expected: string) -> bool {
+    let data: ptr<u8> = malloc(original.len) as ptr<u8>
+    if data == null { return false }
+    let mut i: i64 = 0
+    while i < original.len {
+        data[i] = original.data[i]
+        i = i + 1
+    }
+    # The text subjects end in newlines. A space preserves the byte
+    # length and their meaning, while still invalidating the binding.
+    let last: u8 = original.data[original.len - 1]
+    data[original.len - 1] = if last == 10 { 32 } else { last ^ 1 }
+    let changed: Bytes = Bytes { data: data, len: original.len }
+    # Feed the changed buffer only to the same binding check used by the
+    # positive run. In particular the changed compiler is never run.
+    return a_eq(verify_identity(label, original, identity(changed)), label + " identity changed", "stale " + label) &&
+        a_eq(verify_identity(label, changed, expected), label + " identity changed", "same-length " + label)
+}
+
+function fd_path(fd: i32) -> string {
+    return "/proc/" + s_itoa(proc_pid()) + "/fd/" + s_itoa(fd)
+}
+
+function step(command: ptr<ProcCmd>, label: string) -> bool {
+    proc_timeout_ms(command, 240000)
+    if a_eq_int(t_run(command), 0, label) { return true }
+    t_cat(t_out())
+    t_cat(t_err())
+    return false
+}
+
+function emit_sealed(source_fd: i32, source_id: string, compiler_fd: i32, compiler_id: string, output: string) -> bool {
+    let source: string = fd_path(source_fd)
+    let compiler: string = fd_path(compiler_fd)
+    if !a_eq(verify_identity("sealed source", snapshot(source, GUARDED_SOURCE_CAP), source_id), "", "sealed source") ||
+        !a_eq(verify_identity("sealed compiler", snapshot(compiler, TOOL_CAP), compiler_id), "", "sealed compiler") {
+        return false
+    }
+    let emit: ptr<ProcCmd> = t_cmd(sl_of1(compiler))
+    proc_env_clear(emit)
+    let settings: ptr<ProcStrs> = s_lines(EMIT_SETTINGS)
+    let mut i: i32 = 0
+    while i < sl_len(settings) {
+        let setting: string = sl_get(settings, i)
+        let eq: i32 = s_find_byte(setting, 61, 0)
+        proc_env(emit, s_slice(setting, 0, eq), s_from(setting, eq + 1))
+        i = i + 1
+    }
+    proc_env(emit, "FLOWC_IN", source)
+    proc_env(emit, "FLOWC_OUT", output)
+    return step(emit, "fresh strict typed MLIR emission")
+}
+
+function emit_typed(source: Bytes, compiler: Bytes, compiler_id: string, output: string) -> bool {
+    let source_fd: i32 = seal_guarded_input(source.data, source.len)
+    if !a_true("seal reviewed source", source_fd >= 0) { return false }
+    let compiler_fd: i32 = seal_guarded_input(compiler.data, compiler.len)
+    let emitted: bool = a_true("seal identified Flow compiler", compiler_fd >= 0) &&
+        emit_sealed(source_fd, GUARDED_SOURCE_ID, compiler_fd, compiler_id, output)
+    let closed_source: i32 = close(source_fd)
+    let closed_compiler: i32 = if compiler_fd >= 0 { close(compiler_fd) } else { -1 }
+    return emitted && closed_source == 0 && closed_compiler == 0
+}
+
+function check_translation() -> bool {
+    let source_path: string = t_root() + "/" + SOURCE_PATH
+    let source: Bytes = snapshot(source_path, GUARDED_SOURCE_CAP)
+    let spec: Bytes = Bytes { data: GUARDED_SPEC as ptr<u8>, len: s_len(GUARDED_SPEC) as i64 }
+    let mut model: GuardedSource
+    let mut contracts: GuardedContracts
+    if !a_eq(verify_identity("source", source, GUARDED_SOURCE_ID), "", "#2050 source") ||
+        !a_eq(verify_identity("contract", spec, GUARDED_CONTRACT_ID), "", "#2050 contract") ||
+        !a_eq(guarded_source_read(source, &model), "", "complete independent source read") ||
+        !a_true("parse the four bound contract clauses", guarded_contracts_from(spec.data as string, &contracts)) { return false }
+
+    let resolve: ptr<ProcCmd> = t_cmd(sl_of3("./flow", "tool", "compiler/scripts/flowc_host.flow"))
+    proc_env_clear(resolve)
+    proc_env(resolve, "PATH", env("PATH"))
+    proc_env(resolve, "FLOW_REPO_ROOT", t_root())
+    if !step(resolve, "resolve current Flow compiler") { return false }
+    let compiler_path: string = s_chomp_all(read_text(t_out()))
+    let compiler: Bytes = snapshot(compiler_path, TOOL_CAP)
+    let compiler_id: string = identity(compiler)
+    let checker_id: string = identity(snapshot("/proc/self/exe", TOOL_CAP))
+    if !a_true("identify compiler and running checker", compiler_id != "" && checker_id != "") { return false }
+
+    let path: string = t_tmp() + "/fresh.mlir"
+    if !emit_typed(source, compiler, compiler_id, path) { return false }
+    let typed: Bytes = snapshot(path, GUARDED_MLIR_CAP)
+    let typed_id: string = identity(typed)
+    let mut evaluation: GuardedTyped
+    if !a_eq(verify_identity("typed MLIR", typed, typed_id), "", "bind emitted bytes") ||
+        !a_eq(guarded_typed_check(typed, contracts, &evaluation), "", "complete typed model and contracts") ||
+        !a_eq(guarded_source_compare(model, &evaluation), "", "source/typed agreement on every byte") ||
+        !a_true("two zero results traverse distinct edges", evaluation.caller[0] == 0 &&
+            !evaluation.took_call[0] && evaluation.call_argument[0] == -1 &&
+            evaluation.caller[255] == 0 && evaluation.took_call[255] && evaluation.call_argument[255] == 255) ||
+        !identity_controls("source", source, GUARDED_SOURCE_ID) ||
+        !identity_controls("contract", spec, GUARDED_CONTRACT_ID) ||
+        !identity_controls("compiler", compiler, compiler_id) ||
+        !identity_controls("typed MLIR", typed, typed_id) ||
+        !a_eq(verify_identity("source", snapshot(source_path, GUARDED_SOURCE_CAP), GUARDED_SOURCE_ID), "", "source recheck") ||
+        !a_eq(verify_identity("compiler", snapshot(compiler_path, TOOL_CAP), compiler_id), "", "compiler recheck") ||
+        !a_eq(verify_identity("typed MLIR", snapshot(path, GUARDED_MLIR_CAP), typed_id), "", "typed MLIR recheck") ||
+        !a_eq(verify_identity("checker", snapshot("/proc/self/exe", TOOL_CAP), checker_id), "", "checker recheck") { return false }
+
+    outln("private guarded translation evidence source-sha256=" + GUARDED_SOURCE_ID +
+        " contract-sha256=" + GUARDED_CONTRACT_ID + " flowc-sha256=" + compiler_id +
+        " checker-sha256=" + checker_id + " typed-mlir-sha256=" + typed_id +
+        " emit-settings-sha256=" + sha256_hex(EMIT_SETTINGS))
+    outln("source/typed agree on 256 byte inputs, " + s_itoa(evaluation.calls) + " calls, " +
+        s_itoa(evaluation.fallbacks) + " fallback")
+    outln("x=0 result=0 edge=fallback; x=255 result=0 edge=call argument=255")
+    return true
+}
+
+function main() -> i32 {
+    t_begin("guarded_source_to_typed")
+    if uname_s() != "Linux" {
+        outln("SKIP guarded_source_to_typed (requires Linux sealed files)")
+        return 0
+    }
+    if !check_translation() { return 1 }
+    outln("PASS guarded_source_to_typed")
+    return 0
+}
