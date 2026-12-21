@@ -1,0 +1,220 @@
+# Tool-local representation. Every parameter and instruction result is Bool.
+# The lexer and parser supply the source shape. Extraction admits the fragment
+# and constructs a forward sequence whose last instruction is the conclusion.
+import "compiler/src/ast.flow"
+import "compiler/src/lexer.flow"
+import "compiler/src/parser.flow"
+import "compiler/src/token.flow"
+
+extern {
+    function strlen(s: string) -> i64
+}
+
+const MAX_BOOL_TOKENS: i32 = 256
+const MAX_BOOL_INSTRUCTIONS: i32 = 256
+const MAX_BOOL_PARAMS: i32 = 12
+
+export enum BoolOp { False, True, Param, Not, And, Or, Eq, Ne }
+
+export struct BoolInstruction {
+    op: BoolOp,
+    # Param uses the declaration slot in left. Other operands index earlier
+    # instructions. An unused operand is -1.
+    left: i32,
+    right: i32,
+}
+
+export struct BoolObligation {
+    param_count: i32,
+    instruction_count: i32,
+    instructions: [BoolInstruction; 256],
+}
+
+# These source offsets are used during name resolution and witness reporting.
+export struct BoolParamName {
+    start: i32,
+    end: i32,
+}
+
+function same_name(src: ptr<u8>, name: AstNode, param: BoolParamName) -> bool {
+    let width: i32 = name.name_end - name.name_start
+    if width <= 0 || width != param.end - param.start {
+        return false
+    }
+    let mut i: i32 = 0
+    while i < width {
+        if src[name.name_start + i] != src[param.start + i] {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+function spans_word(src: ptr<u8>, start: i32, end: i32, word: string) -> bool {
+    if (end - start) as i64 != strlen(word) {
+        return false
+    }
+    let text: ptr<u8> = word as ptr<u8>
+    let mut i: i32 = 0
+    while start + i < end {
+        if src[start + i] != text[i] {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+function token_allowed(tok: Token) -> bool {
+    let k: i32 = tok.kind
+    if k == TOK_KEYWORD {
+        return tok.kw == KW_TRUE || tok.kw == KW_FALSE || tok.kw == KW_AND || tok.kw == KW_OR || tok.kw == KW_NOT
+    }
+    return k == TOK_IDENT || k == TOK_CLAIM || k == TOK_LPAREN || k == TOK_RPAREN || k == TOK_LBRACE || k == TOK_RBRACE || k == TOK_COLON || k == TOK_COMMA || k == TOK_EQEQ || k == TOK_NE || k == TOK_AMPAMP || k == TOK_BARBAR || k == TOK_BANG
+}
+
+# Exclude constructs the parser could discard or rewrite before AST checks.
+export function bool_theorem_tokens_allowed(src: ptr<u8>, size: i32) -> bool {
+    let mut lex: Lexer = flowc_lexer_new(src, size)
+    let first: Token = flowc_lexer_next(&lex)
+    if first.kind != TOK_IDENT || !spans_word(src, first.start, first.end, "theorem") {
+        return false
+    }
+    let mut count: i32 = 1
+    while count < MAX_BOOL_TOKENS {
+        let tok: Token = flowc_lexer_next(&lex)
+        if tok.kind == TOK_EOF {
+            return tok.start == size
+        }
+        if !token_allowed(tok) {
+            return false
+        }
+        count = count + 1
+    }
+    return false
+}
+
+function emit_bool(obligation: ptr<BoolObligation>, tag: i32, left: i32, right: i32) -> i32 {
+    let result: i32 = obligation.instruction_count
+    if result >= MAX_BOOL_INSTRUCTIONS {
+        return -1
+    }
+    obligation.instructions[result] = BoolInstruction { op: BoolOp { tag: tag }, left: left, right: right }
+    obligation.instruction_count = result + 1
+    return result
+}
+
+# Append one instruction per supported expression node, in left-to-right
+# postorder. In particular, != has one instruction, just like ==.
+function lower_bool_expr(p: ptr<Parser>, id: i32, obligation: ptr<BoolObligation>, names: ptr<BoolParamName>) -> i32 {
+    if id < 0 || id >= p.arena.len {
+        return -1
+    }
+    let node: AstNode = p.arena.nodes[id]
+    if node.kind == AST_BOOL {
+        let tag: i32 = if node.ival == 0 { BoolOp_False } else { BoolOp_True }
+        return emit_bool(obligation, tag, -1, -1)
+    }
+    if node.kind == AST_IDENT {
+        let mut i: i32 = 0
+        while i < obligation.param_count {
+            if same_name(p.lex.input, node, names[i]) {
+                return emit_bool(obligation, BoolOp_Param, i, -1)
+            }
+            i = i + 1
+        }
+        return -1
+    }
+    if node.kind != AST_BINOP && node.kind != AST_UNARY {
+        return -1
+    }
+    let left: i32 = lower_bool_expr(p, node.a, obligation, names)
+    if left < 0 {
+        return -1
+    }
+    if node.kind == AST_UNARY {
+        if node.ival == TOK_BANG {
+            return emit_bool(obligation, BoolOp_Not, left, -1)
+        }
+        return -1
+    }
+    let right: i32 = lower_bool_expr(p, node.b, obligation, names)
+    if right < 0 {
+        return -1
+    }
+    if node.ival == TOK_AMPAMP { return emit_bool(obligation, BoolOp_And, left, right) }
+    if node.ival == TOK_BARBAR { return emit_bool(obligation, BoolOp_Or, left, right) }
+    if node.ival == TOK_EQEQ { return emit_bool(obligation, BoolOp_Eq, left, right) }
+    if node.ival == TOK_NE { return emit_bool(obligation, BoolOp_Ne, left, right) }
+    return -1
+}
+
+# Extract from a successfully parsed program before the compiler's proof
+# erasure pass. The caller only uses the obligation when extraction succeeds.
+export function extract_bool_obligation(p: ptr<Parser>, root: i32, obligation: ptr<BoolObligation>, names: ptr<BoolParamName>) -> bool {
+    let nodes: ptr<AstNode> = p.arena.nodes
+    let theorem: i32 = nodes[root].a
+    if theorem == AST_NONE || nodes[theorem].kind != AST_THEOREM || nodes[theorem].next != AST_NONE {
+        return false
+    }
+    let body: i32 = nodes[theorem].b
+    if body == AST_NONE || nodes[body].kind != AST_BLOCK {
+        return false
+    }
+    let claim: i32 = nodes[body].a
+    if claim == AST_NONE || nodes[claim].kind != AST_THEREFORE || nodes[claim].next != AST_NONE {
+        return false
+    }
+    if nodes[claim].name_end > nodes[claim].name_start {
+        return false
+    }
+
+    obligation.param_count = 0
+    obligation.instruction_count = 0
+    let mut prm: i32 = nodes[theorem].a
+    while prm != AST_NONE {
+        let ty: i32 = nodes[prm].a
+        if obligation.param_count >= MAX_BOOL_PARAMS || nodes[prm].kind != AST_PARAM || ty == AST_NONE {
+            return false
+        }
+        let annotation: AstNode = nodes[ty]
+        if annotation.kind != AST_TYPE || annotation.a != AST_NONE || annotation.b != AST_NONE || !spans_word(p.lex.input, annotation.name_start, annotation.name_end, "bool") {
+            return false
+        }
+        let mut i: i32 = 0
+        while i < obligation.param_count {
+            if same_name(p.lex.input, nodes[prm], names[i]) {
+                return false
+            }
+            i = i + 1
+        }
+        names[obligation.param_count] = BoolParamName { start: nodes[prm].name_start, end: nodes[prm].name_end }
+        obligation.param_count = obligation.param_count + 1
+        prm = nodes[prm].next
+    }
+
+    return lower_bool_expr(p, nodes[claim].a, obligation, names) >= 0
+}
+
+# The evaluator consumes only a successfully extracted obligation. Each
+# assignment uses the first declaration as its least significant bit.
+export function evaluate_bool_obligation(obligation: ptr<BoolObligation>, assignment: i32) -> bool {
+    let mut values: [bool; 256]
+    let mut pc: i32 = 0
+    while pc < obligation.instruction_count {
+        let inst: BoolInstruction = obligation.instructions[pc]
+        match inst.op.tag {
+            BoolOp_False => { values[pc] = false }
+            BoolOp_True => { values[pc] = true }
+            BoolOp_Param => { values[pc] = (assignment & (1 << inst.left)) != 0 }
+            BoolOp_Not => { values[pc] = !values[inst.left] }
+            BoolOp_And => { values[pc] = values[inst.left] && values[inst.right] }
+            BoolOp_Or => { values[pc] = values[inst.left] || values[inst.right] }
+            BoolOp_Eq => { values[pc] = values[inst.left] == values[inst.right] }
+            BoolOp_Ne => { values[pc] = values[inst.left] != values[inst.right] }
+        }
+        pc = pc + 1
+    }
+    return values[obligation.instruction_count - 1]
+}

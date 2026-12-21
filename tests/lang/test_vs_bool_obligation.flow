@@ -1,0 +1,95 @@
+import "compiler/src/ast.flow"
+import "compiler/src/parser.flow"
+import "compiler/src/proof_lower.flow"
+import "tools/vs_bool_theorem/obligation.flow"
+import "tools/vs_scalar_check/core.flow"
+
+extern {
+    function strlen(s: string) -> i64
+}
+
+function instruction_is(obligation: ptr<BoolObligation>, pc: i32, tag: i32, left: i32, right: i32) -> bool {
+    let instruction: BoolInstruction = obligation.instructions[pc]
+    return instruction.op.tag == tag && instruction.left == left && instruction.right == right
+}
+
+function canonical_instructions(obligation: ptr<BoolObligation>) -> bool {
+    return obligation.param_count == 2 && obligation.instruction_count == 6 &&
+        instruction_is(obligation, 0, BoolOp_Param, 1, -1) &&
+        instruction_is(obligation, 1, BoolOp_Not, 0, -1) &&
+        instruction_is(obligation, 2, BoolOp_Param, 0, -1) &&
+        instruction_is(obligation, 3, BoolOp_False, -1, -1) &&
+        instruction_is(obligation, 4, BoolOp_Ne, 2, 3) &&
+        instruction_is(obligation, 5, BoolOp_Or, 1, 4)
+}
+
+function check_canonical() -> bool {
+    let source: string = "theorem first(zebra: bool, alpha: bool) { therefore (not alpha) or (zebra != false) }"
+    let renamed: string = "# shifted spans\ntheorem second(first: bool, second: bool) { therefore !second || (first != false) }"
+    let mut first: Parser = flowc_parser_new(source as ptr<u8>, strlen(source) as i32, 1024)
+    let mut second: Parser = flowc_parser_new(renamed as ptr<u8>, strlen(renamed) as i32, 1024)
+    # Vary arena IDs as well as source names and offsets.
+    let _padding: i32 = flowc_ast_alloc(&second.arena, AST_ERROR, 0, 0)
+    let first_root: i32 = flowc_parse_program(&first)
+    let second_root: i32 = flowc_parse_program(&second)
+    let mut first_obligation: BoolObligation
+    let mut second_obligation: BoolObligation
+    let mut names: [BoolParamName; 12]
+    let extracted: bool = first.err == 0 && second.err == 0 && first_root != second_root &&
+        extract_bool_obligation(&first, first_root, &first_obligation, &names[0]) &&
+        extract_bool_obligation(&second, second_root, &second_obligation, &names[0])
+    let erased: i32 = flowc_proof_erase(second.arena, second_root)
+    flowc_parser_free(first)
+    flowc_parser_free(second)
+    return extracted && erased == 1 && canonical_instructions(&first_obligation) &&
+        canonical_instructions(&second_obligation) && !evaluate_bool_obligation(&second_obligation, 2)
+}
+
+function check_truth_table(source: string, types: string, postfix: string) -> bool {
+    let mut obligation: BoolObligation
+    let mut names: [BoolParamName; 12]
+    let mut p: Parser = flowc_parser_new(source as ptr<u8>, strlen(source) as i32, 1024)
+    let root: i32 = flowc_parse_program(&p)
+    let extracted: bool = p.err == 0 && extract_bool_obligation(&p, root, &obligation, &names[0])
+    flowc_parser_free(p)
+
+    let mut domain: Domain
+    let mut oracle: Expression
+    if !extracted || !parse_domain(types, &domain) || domain.count != obligation.param_count ||
+        !parse_expression(postfix, &domain, &oracle) {
+        return false
+    }
+    let mut inputs: [i32; 3]
+    let mut assignment: i32 = 0
+    while assignment < domain.assignments {
+        let mut remainder: i32 = assignment
+        let mut slot: i32 = 0
+        while slot < domain.count {
+            inputs[slot] = remainder % 2
+            remainder = remainder / 2
+            slot = slot + 1
+        }
+        if (evaluate_bool_obligation(&obligation, assignment) as i32) != evaluate(&oracle, &inputs[0]) {
+            return false
+        }
+        assignment = assignment + 1
+    }
+    return true
+}
+
+function main() -> i32 {
+    if !check_canonical() { return 1 }
+    if !check_truth_table("theorem mixed(a: bool, b: bool, c: bool) { therefore (b and !a) or ((a != c) && (b == false)) }",
+        "bool,bool,bool", "x1 x0 not and x0 x2 == not x1 false == and or") {
+        return 2
+    }
+    if !check_truth_table("theorem claim(a: bool, b: bool) { therefore not (a and b) == (not a or not b) }",
+        "bool,bool", "x0 x1 and not x0 not x1 not or ==") {
+        return 3
+    }
+    if !check_truth_table("theorem wrong(a: bool, b: bool) { therefore not (a and b) == (not a and not b) }",
+        "bool,bool", "x0 x1 and not x0 not x1 not and ==") {
+        return 4
+    }
+    return 0
+}
