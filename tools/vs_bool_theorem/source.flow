@@ -8,7 +8,7 @@ extern {
 
 enum BoolSourceKind {
     End, Invalid, Name, Claim, True, False, Not, AndWord, OrWord,
-    And, Or, Eq, Ne, Open, Close, BodyOpen, BodyClose, Colon, Comma,
+    And, Or, Eq, Ne, If, Else, Open, Close, BodyOpen, BodyClose, Colon, Comma,
 }
 
 struct BoolSourceToken {
@@ -62,15 +62,18 @@ function source_word_kind(p: ptr<BoolSourceParser>, start: i32, end: i32) -> i32
     if word_is(p, start, end, "and") { return BoolSourceKind_AndWord }
     if word_is(p, start, end, "or") { return BoolSourceKind_OrWord }
 
+    if word_is(p, start, end, "if") { return BoolSourceKind_If }
+    if word_is(p, start, end, "else") { return BoolSourceKind_Else }
+
     # Reserved words outside the Boolean fragment. Contextual words such as
     # theorem, therefore, by and module remain identifiers here.
-    let reserved: [string; 33] = [
-        "let", "function", "return", "if", "else", "elif", "while", "for", "in", "to",
+    let reserved: [string; 31] = [
+        "let", "function", "return", "elif", "while", "for", "in", "to",
         "struct", "mut", "extern", "null", "import", "export", "break", "continue",
         "const", "as", "match", "type", "effect", "capability", "defer", "enum", "trait",
         "impl", "test", "parallel", "dbg", "expect", "default",
     ]
-    for i in 0..33 {
+    for i in 0..31 {
         if word_is(p, start, end, reserved[i]) { return BoolSourceKind_Invalid }
     }
     return BoolSourceKind_Name
@@ -227,11 +230,11 @@ function source_params(p: ptr<BoolSourceParser>, obligation: ptr<BoolObligation>
     return false
 }
 
-function append_source_instruction(obligation: ptr<BoolObligation>, tag: i32, left: i32, right: i32) -> i32 {
+function append_source_instruction(obligation: ptr<BoolObligation>, tag: i32, left: i32, right: i32, otherwise: i32) -> i32 {
     let pc: i32 = obligation.instruction_count
     # Each emitted instruction consumes a distinct token, so the token limit
     # guarantees there is room.
-    obligation.instructions[pc] = BoolInstruction { op: BoolOp { tag: tag }, left: left, right: right }
+    obligation.instructions[pc] = BoolInstruction { op: BoolOp { tag: tag }, left: left, right: right, otherwise: otherwise }
     obligation.instruction_count = pc + 1
     return pc
 }
@@ -243,22 +246,31 @@ function source_operand(p: ptr<BoolSourceParser>, obligation: ptr<BoolObligation
     while take_kind(p, BoolSourceKind_Not) { negations = negations + 1 }
 
     let mut root: i32 = -1
-    if take_kind(p, BoolSourceKind_Open) {
+    if take_kind(p, BoolSourceKind_If) {
+        let condition: i32 = source_disjunction(p, obligation)
+        if condition < 0 || !take_kind(p, BoolSourceKind_BodyOpen) { return -1 }
+        let yes: i32 = source_disjunction(p, obligation)
+        if yes < 0 || !take_kind(p, BoolSourceKind_BodyClose) ||
+            !take_kind(p, BoolSourceKind_Else) || !take_kind(p, BoolSourceKind_BodyOpen) { return -1 }
+        let no: i32 = source_disjunction(p, obligation)
+        if no < 0 || !take_kind(p, BoolSourceKind_BodyClose) { return -1 }
+        root = append_source_instruction(obligation, BoolOp_If, condition, yes, no)
+    } elif take_kind(p, BoolSourceKind_Open) {
         root = source_disjunction(p, obligation)
         if !take_kind(p, BoolSourceKind_Close) { return -1 }
     } elif take_kind(p, BoolSourceKind_True) {
-        root = append_source_instruction(obligation, BoolOp_True, -1, -1)
+        root = append_source_instruction(obligation, BoolOp_True, -1, -1, -1)
     } elif take_kind(p, BoolSourceKind_False) {
-        root = append_source_instruction(obligation, BoolOp_False, -1, -1)
+        root = append_source_instruction(obligation, BoolOp_False, -1, -1, -1)
     } elif parameter_kind(p.token.kind) {
         let slot: i32 = find_parameter(p, p.token, obligation.param_count)
         if slot < 0 { return -1 }
         source_advance(p)
-        root = append_source_instruction(obligation, BoolOp_Param, slot, -1)
+        root = append_source_instruction(obligation, BoolOp_Param, slot, -1, -1)
     }
     if root < 0 { return -1 }
     for i in 0..negations {
-        root = append_source_instruction(obligation, BoolOp_Not, root, -1)
+        root = append_source_instruction(obligation, BoolOp_Not, root, -1, -1)
     }
     return root
 }
@@ -271,7 +283,7 @@ function source_equality(p: ptr<BoolSourceParser>, obligation: ptr<BoolObligatio
         source_advance(p)
         let right: i32 = source_operand(p, obligation)
         if right < 0 { return -1 }
-        left = append_source_instruction(obligation, op, left, right)
+        left = append_source_instruction(obligation, op, left, right, -1)
     }
     return left
 }
@@ -281,7 +293,7 @@ function source_conjunction(p: ptr<BoolSourceParser>, obligation: ptr<BoolObliga
     while left >= 0 && (take_kind(p, BoolSourceKind_And) || take_kind(p, BoolSourceKind_AndWord)) {
         let right: i32 = source_equality(p, obligation)
         if right < 0 { return -1 }
-        left = append_source_instruction(obligation, BoolOp_And, left, right)
+        left = append_source_instruction(obligation, BoolOp_And, left, right, -1)
     }
     return left
 }
@@ -291,7 +303,7 @@ function source_disjunction(p: ptr<BoolSourceParser>, obligation: ptr<BoolObliga
     while left >= 0 && (take_kind(p, BoolSourceKind_Or) || take_kind(p, BoolSourceKind_OrWord)) {
         let right: i32 = source_conjunction(p, obligation)
         if right < 0 { return -1 }
-        left = append_source_instruction(obligation, BoolOp_Or, left, right)
+        left = append_source_instruction(obligation, BoolOp_Or, left, right, -1)
     }
     return left
 }
@@ -346,7 +358,7 @@ export function bool_source_matches_obligation(bytes: ptr<u8>, size: i32, extrac
     for pc in 0..reparsed.instruction_count {
         let a: BoolInstruction = reparsed.instructions[pc]
         let b: BoolInstruction = extracted.instructions[pc]
-        if a.op.tag != b.op.tag || a.left != b.left || a.right != b.right { return false }
+        if a.op.tag != b.op.tag || a.left != b.left || a.right != b.right || a.otherwise != b.otherwise { return false }
     }
     return true
 }

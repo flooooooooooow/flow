@@ -1,0 +1,54 @@
+# Shared byte limits and canonical field encoding for this private fixture.
+import "tools/flow_cli/sys.flow"
+import "tools/doc_examples/sha256.flow"
+import "tools/vs_executable/io.flow"
+
+export const TYPED_CERT_INPUT_CAP: i64 = 4096
+export const TYPED_CERT_RECORD_CAP: i64 = 8192
+export const TYPED_CERT_TOOL_CAP: i64 = 16777216
+export const TYPED_CERT_SETTINGS: string = "FLOWC_EMIT=mlir\nFLOWC_TYPECHECK=1\nFLOWC_CHECKS=1\n"
+
+const TYPED_CERT_CLAIM: string = "typed-increment-return-certificate/1\nprofile=increment-i8-i32/1\ncontract=u8-add-one-mod-256\nassumptions=one-defined-u8-argument,return-value-only\ndependencies=0\ntarget=x86_64-linux-native64\n"
+
+export struct TypedCertInputs {
+    source: Bytes,
+    ir: Bytes,
+    compiler_id: string,
+    checker_id: string,
+}
+
+export function typed_cert_text(text: string) -> Bytes {
+    return Bytes { data: text as ptr<u8>, len: s_len(text) as i64 }
+}
+
+export function typed_cert_same(a: Bytes, b: Bytes) -> bool {
+    return a.len > 0 && a.len == b.len && a.data != null && b.data != null &&
+        memcmp(a.data, b.data, a.len) == 0
+}
+
+export function typed_cert_identity(bytes: Bytes) -> string {
+    if bytes.data == null || bytes.len <= 0 { return "" }
+    return sha256_hex_bytes(bytes.data, bytes.len)
+}
+
+export function typed_cert_header(inputs: TypedCertInputs) -> string {
+    return TYPED_CERT_CLAIM + TYPED_CERT_SETTINGS + "settings-sha256=" + sha256_hex(TYPED_CERT_SETTINGS) +
+        "\nsource-sha256=" + typed_cert_identity(inputs.source) +
+        "\nraw-mlir-sha256=" + typed_cert_identity(inputs.ir) +
+        "\ncompiler-sha256=" + inputs.compiler_id + "\nchecker-sha256=" + inputs.checker_id + "\n"
+}
+
+export function typed_cert_instructions(addend: i32) -> string {
+    # The complete MLIR reader checks every static field of this graph. The
+    # literal is the only variable field once SSA names are assigned by position.
+    return "instructions=5\n" +
+        "i0=arith.constant %1:i32 " + s_itoa(addend) + "\n" +
+        "i1=arith.extui %2:i32 %0:i8\n" +
+        "i2=arith.addi %3:i32 %2:i32 %1:i32\n" +
+        "i3=arith.trunci %4:i8 %3:i32\n" +
+        "i4=func.return %4:i8\n"
+}
+
+export function typed_cert_row(x: i32, result: i32) -> string {
+    return "return=" + s_itoa(x) + "," + s_itoa(result) + "\n"
+}

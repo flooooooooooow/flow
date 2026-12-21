@@ -1,0 +1,387 @@
+# Test-private persisted Boolean theorem replay. Every replay is a fresh
+# process. Mutated sources and records remain parser/evaluator inputs.
+import "tools/flow_cli/sys.flow"
+import "tools/vs_executable/io.flow"
+import "tools/doc_examples/sha256.flow"
+import "tests/scripts/harness.flow"
+
+const FIXTURES: string = "tests/scripts/fixtures/vs_bool_certificate/"
+const REVIEWED: string = "theorem select(a: bool, b: bool) { therefore (if a { b } else { false }) == (a and b) }"
+const PROFILE: string = "closed-bool-theorem"
+const BINDING: string = "unsupported: record binding mismatch\n"
+const TYPED: string = "unsupported: typed obligation mismatch\n"
+const ROWS: string = "unsupported: assignment or truth word mismatch\n"
+const FRAGMENT: string = "unsupported: source outside typed theorem fragment\n"
+
+struct ReplayTest {
+    checker: string,
+    checker_sha: string,
+    producer: string,
+    source: string,
+    source_sha: string,
+    record: string,
+}
+
+function tool_path(name: string) -> string {
+    let tool_argv: ptr<ProcStrs> = sl_of3("./flow", "tool", "--path")
+    sl_push(tool_argv, FIXTURES + name + ".flow")
+    let rc: i32 = t_run_argv(tool_argv)
+    if rc != 0 {
+        println(read_text(t_err()))
+        return ""
+    }
+    return s_chomp_all(read_text(t_out()))
+}
+
+function replay_argv(argv: ptr<ProcStrs>, checker_sha: string, source_at: string, source_sha: string, profile: string, record_at: string, status: i32, out: string, err: string) -> bool {
+    sl_push(argv, source_at)
+    sl_push(argv, source_sha)
+    sl_push(argv, profile)
+    sl_push(argv, checker_sha)
+    sl_push(argv, record_at)
+    let rc: i32 = t_run_argv(argv)
+    let actual_out: string = read_text(t_out())
+    let actual_err: string = read_text(t_err())
+    if !a_eq_int(rc, status, "status") || !a_eq(actual_out, out, "stdout") || !a_eq(actual_err, err, "stderr") {
+        println(actual_out + actual_err)
+        return false
+    }
+    return true
+}
+
+function run_replay(checker: string, checker_sha: string, source_at: string, source_sha: string, profile: string, record_at: string, status: i32, out: string, err: string) -> bool {
+    return replay_argv(sl_of1(checker), checker_sha, source_at, source_sha, profile, record_at, status, out, err)
+}
+
+function produce(ctx: ptr<ReplayTest>, at: string) -> bool {
+    let argv: ptr<ProcStrs> = sl_of3(ctx.producer, ctx.source, ctx.checker_sha)
+    sl_push(argv, at)
+    let rc: i32 = t_run_argv(argv)
+    if rc != 0 { println(read_text(t_err())) }
+    return rc == 0 && a_eq(read_text(t_out()) + read_text(t_err()), "", "producer output")
+}
+
+function start_replay(ctx: ptr<ReplayTest>) -> bool {
+    ctx.checker = tool_path("replay")
+    ctx.producer = tool_path("produce")
+    let image: Bytes = snapshot(ctx.checker, 16777216)
+    if image.len <= 0 || s_len(ctx.producer) == 0 { return false }
+    ctx.checker_sha = sha256_hex_bytes(image.data, image.len)
+    ctx.source = t_work() + "/reviewed.flow"
+    ctx.source_sha = sha256_hex(REVIEWED)
+    let first: string = t_work() + "/first.cert"
+    let second: string = t_work() + "/second.cert"
+    if !write_text(ctx.source, REVIEWED) || !produce(ctx, first) || !produce(ctx, second) { return false }
+    ctx.record = read_text(first)
+    return s_len(ctx.record) > 0 &&
+        a_eq(ctx.record, read_text(second), "two independent productions") &&
+        run_replay(ctx.checker, ctx.checker_sha, ctx.source, ctx.source_sha, PROFILE, first, 0, "checked: 4 assignments\n", "") &&
+        run_replay(ctx.checker, ctx.checker_sha, ctx.source, ctx.source_sha, PROFILE, second, 0, "checked: 4 assignments\n", "")
+}
+
+function replay_record(ctx: ptr<ReplayTest>, cert: string, expected: string) -> bool {
+    let at: string = t_tmp() + "/record"
+    return write_text(at, cert) &&
+        run_replay(ctx.checker, ctx.checker_sha, ctx.source, ctx.source_sha, PROFILE, at, 2, "", expected)
+}
+
+function change_record(ctx: ptr<ReplayTest>, from: string, to: string, expected: string) -> i32 {
+    let cert: string = s_replace(ctx.record, from, to)
+    if s_eq(cert, ctx.record) || !replay_record(ctx, cert, expected) { return T_FAIL }
+    return T_PASS
+}
+
+function rebound(cert: string, source: string, replacement: string) -> string {
+    let digest: string = s_replace(cert, "source-sha256=" + sha256_hex(source), "source-sha256=" + sha256_hex(replacement))
+    return s_replace(digest, "source-bytes=" + s_itoa(s_len(source)) + "\n",
+        "source-bytes=" + s_itoa(s_len(replacement)) + "\n")
+}
+
+function replay_source(ctx: ptr<ReplayTest>, source: string, cert: string, status: i32, out: string, err: string) -> bool {
+    let src: string = t_tmp() + "/input.flow"
+    let record: string = t_tmp() + "/input.cert"
+    return write_text(src, source) && write_text(record, cert) &&
+        run_replay(ctx.checker, ctx.checker_sha, src, sha256_hex(source), PROFILE, record, status, out, err)
+}
+
+function stale_source(ctx: ptr<ReplayTest>, source: string) -> i32 {
+    if s_eq(source, REVIEWED) || !replay_source(ctx, source, ctx.record, 2, "", BINDING) { return T_FAIL }
+    return T_PASS
+}
+
+function cross_swap(ctx: ptr<ReplayTest>) -> i32 {
+    let other: string = s_replace(REVIEWED, "select", "choose")
+    let other_cert: string = rebound(ctx.record, REVIEWED, other)
+    if !replay_source(ctx, other, other_cert, 0, "checked: 4 assignments\n", "") ||
+        !replay_source(ctx, other, ctx.record, 2, "", BINDING) ||
+        !replay_source(ctx, REVIEWED, other_cert, 2, "", BINDING) { return T_FAIL }
+    let src: string = t_tmp() + "/input.flow"
+    let record: string = t_tmp() + "/input.cert"
+    if !run_replay(ctx.checker, ctx.checker_sha, src, sha256_hex(other), PROFILE, record, 2, "", "unsupported: unexpected source identity\n") {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function changed_comment(ctx: ptr<ReplayTest>) -> i32 {
+    let first: string = "# alpha\n" + REVIEWED
+    let second: string = "# bravo\n" + REVIEWED
+    let mut cert: string = rebound(ctx.record, REVIEWED, first)
+    cert = s_replace(cert, "15 16 a\np 1 bool 24 25 b", "23 24 a\np 1 bool 32 33 b")
+    if !replay_source(ctx, first, cert, 0, "checked: 4 assignments\n", "") ||
+        !replay_source(ctx, second, cert, 2, "", BINDING) { return T_FAIL }
+    return T_PASS
+}
+
+function same_length_suffix(ctx: ptr<ReplayTest>) -> i32 {
+    let first: string = REVIEWED + "\n# first"
+    let second: string = REVIEWED + "\n# other"
+    let cert: string = rebound(ctx.record, REVIEWED, first)
+    if !replay_source(ctx, first, cert, 0, "checked: 4 assignments\n", "") ||
+        !replay_source(ctx, second, cert, 2, "", BINDING) { return T_FAIL }
+    return T_PASS
+}
+
+function refutable_rebound(ctx: ptr<ReplayTest>) -> i32 {
+    let source: string = s_replace(REVIEWED, " == ", " != ")
+    let cert: string = rebound(ctx.record, REVIEWED, source)
+    let matching_tree: string = s_replace(cert, "i eq bool 3 6", "i ne bool 3 6")
+    let matching_false: string = s_replace(matching_tree, "000000000000000f", "0000000000000000")
+    if !replay_source(ctx, source, cert, 2, "", TYPED) ||
+        !replay_source(ctx, source, matching_tree, 2, "", ROWS) ||
+        !replay_source(ctx, source, matching_false, 1, "refuted: a=false b=false therefore=false\n", "") { return T_FAIL }
+    return T_PASS
+}
+
+function changed_model(ctx: ptr<ReplayTest>, source: string, expected: string) -> i32 {
+    if !replay_source(ctx, source, rebound(ctx.record, REVIEWED, source), 2, "", expected) { return T_FAIL }
+    return T_PASS
+}
+
+function binary_record(ctx: ptr<ReplayTest>, bytes: i32, nul: bool, err: string) -> i32 {
+    let at: string = t_tmp() + "/binary.cert"
+    let data: ptr<u8> = malloc(bytes as i64) as ptr<u8>
+    for i in 0..bytes {
+        data[i] = if i < s_len(ctx.record) { s_byte(ctx.record, i) as u8 } else { 32 }
+    }
+    if nul { data[20] = 0 }
+    if !write_bytes(at, data, bytes as i64) ||
+        !run_replay(ctx.checker, ctx.checker_sha, ctx.source, ctx.source_sha, PROFILE, at, 2, "", err) { return T_FAIL }
+    return T_PASS
+}
+
+function truth_body(count: i32) -> string {
+    let lines: ptr<ProcStrs> = sl_of1("assignments=" + s_itoa(count) + "\n")
+    for i in 0..count { sl_push(lines, "a " + s_itoa(i) + "\n") }
+    let words: i32 = (count + 63) / 64
+    sl_push(lines, "words=" + s_itoa(words) + "\n")
+    let word: string = if count == 1 { "0000000000000001" } else { "ffffffffffffffff" }
+    for i in 0..words { sl_push(lines, "w " + s_itoa(i) + " " + word + "\n") }
+    return sl_join(lines, "")
+}
+
+function replace_body(ctx: ptr<ReplayTest>, source: string, body: string) -> string {
+    let header: string = s_slice(ctx.record, 0, s_find(ctx.record, "parameters=", 0))
+    return rebound(header, REVIEWED, source) + body
+}
+
+function source_boundary(ctx: ptr<ReplayTest>) -> i32 {
+    let prefix: string = "theorem padded() { therefore true }\n#"
+    let mut padding: string = " "
+    while s_len(prefix) + s_len(padding) < 4096 { padding = padding + padding }
+    let source: string = prefix + s_slice(padding, 0, 4096 - s_len(prefix))
+    let cert: string = replace_body(ctx, source, "parameters=0\ninstructions=1\ni true bool\n" + truth_body(1))
+    if !replay_source(ctx, source, cert, 0, "checked: 1 assignments\n", "") ||
+        !replay_source(ctx, source + " ", rebound(cert, source, source + " "), 2, "", "unsupported: source outside byte budget or unavailable\n") { return T_FAIL }
+    return T_PASS
+}
+
+const TWELVE_PARAMS: string = "a: bool, b: bool, c: bool, d: bool, e: bool, f: bool, g: bool, h: bool, i: bool, j: bool, k: bool, l: bool"
+
+function twelve_parameter_body() -> string {
+    let mut body: string = "parameters=12\n"
+    for slot in 0..12 {
+        let name: string = s_slice("abcdefghijkl", slot, slot + 1)
+        let start: i32 = 12 + slot * 9
+        body = body + "p " + s_itoa(slot) + " bool " + s_itoa(start) + " " + s_itoa(start + 1) + " " + name + "\n"
+    }
+    return body
+}
+
+function evaluation_boundary(ctx: ptr<ReplayTest>) -> i32 {
+    let source: string = "theorem max(" + TWELVE_PARAMS + ") { therefore true }"
+    let body: string = twelve_parameter_body() + "instructions=1\ni true bool\n" + truth_body(4096)
+    let cert: string = replace_body(ctx, source, body)
+    let renamed: string = s_replace(source, "l: bool", "z: bool")
+    let shifted: string = s_replace(source, "(a: bool,", "( a:bool,")
+    let excess: string = s_replace(source, "l: bool", "l: bool, m: bool")
+    if !replay_source(ctx, source, cert, 0, "checked: 4096 assignments\n", "") ||
+        !replay_source(ctx, source, s_replace(cert, "assignments=4096", "assignments=4097"), 2, "", ROWS) ||
+        !replay_source(ctx, renamed, cert, 2, "", BINDING) ||
+        !replay_source(ctx, renamed, rebound(cert, source, renamed), 2, "", TYPED) ||
+        !replay_source(ctx, shifted, rebound(cert, source, shifted), 2, "", TYPED) ||
+        !replay_source(ctx, excess, rebound(cert, source, excess), 2, "", FRAGMENT) { return T_FAIL }
+    return T_PASS
+}
+
+function long_parameter_certificate(ctx: ptr<ReplayTest>, name: string, tail: string, source: ptr<string>) -> string {
+    let params: string = s_replace(TWELVE_PARAMS, "l: bool", name + ": bool")
+    *source = "theorem max(" + params + ") { therefore true }"
+    let parameter: string = "p 11 bool 111 " + s_itoa(111 + s_len(name)) + " " + name + "\n"
+    let body: string = s_replace(twelve_parameter_body(), "p 11 bool 111 112 l\n", parameter) + tail
+    return replace_body(ctx, *source, body)
+}
+
+function canonical_record_boundary(ctx: ptr<ReplayTest>) -> i32 {
+    let mut padding: string = "x"
+    while s_len(padding) < 4096 { padding = padding + padding }
+    let tail: string = "instructions=1\ni true bool\n" + truth_body(4096)
+    let mut source: string = ""
+    let estimate: string = long_parameter_certificate(ctx, s_slice(padding, 0, 1024), tail, &source)
+    # Both decimal offsets stay four digits near this boundary, so extending
+    # the last parameter adds exactly one record byte per added character.
+    let name_length: i32 = 1024 + 32768 - s_len(estimate)
+    let exact: string = long_parameter_certificate(ctx, s_slice(padding, 0, name_length), tail, &source)
+    if s_len(exact) != 32768 || !replay_source(ctx, source, exact, 0, "checked: 4096 assignments\n", "") { return T_FAIL }
+    let excess: string = long_parameter_certificate(ctx, s_slice(padding, 0, name_length + 1), tail, &source)
+    if s_len(excess) != 32769 ||
+        !replay_source(ctx, source, excess, 2, "", "unsupported: record outside byte budget or unavailable\n") { return T_FAIL }
+    return T_PASS
+}
+
+function last_assignment_refutes(ctx: ptr<ReplayTest>) -> i32 {
+    let source: string = "theorem max(" + TWELVE_PARAMS + ") { therefore !(a and b and c and d and e and f and g and h and i and j and k and l) }"
+    let mut tree: string = twelve_parameter_body() + "instructions=24\ni param bool 0\n"
+    for slot in 1..12 {
+        let right: i32 = slot * 2 - 1
+        tree = tree + "i param bool " + s_itoa(slot) + "\ni and bool " +
+            s_itoa(right - 1) + " " + s_itoa(right) + "\n"
+    }
+    let optimistic: string = replace_body(ctx, source, tree + "i not bool 22\n" + truth_body(4096))
+    let refuted: string = s_replace(optimistic, "w 63 ffffffffffffffff\n", "w 63 7fffffffffffffff\n")
+    let witness: string = "refuted: a=true b=true c=true d=true e=true f=true g=true h=true i=true j=true k=true l=true therefore=false\n"
+    if !replay_source(ctx, source, optimistic, 2, "", ROWS) ||
+        !replay_source(ctx, source, refuted, 1, witness, "") { return T_FAIL }
+    return T_PASS
+}
+
+function wrong_checker(ctx: ptr<ReplayTest>) -> i32 {
+    let image: Bytes = snapshot(ctx.producer, 16777216)
+    if image.len <= 0 { return T_FAIL }
+    let wrong_sha: string = sha256_hex_bytes(image.data, image.len)
+    let record: string = t_work() + "/first.cert"
+    let rebound_record: string = t_tmp() + "/wrong-checker.cert"
+    let rebound_text: string = s_replace(ctx.record, "checker-sha256=" + ctx.checker_sha, "checker-sha256=" + wrong_sha)
+    if !write_text(rebound_record, rebound_text) { return T_FAIL }
+    let launch: string = tool_path("launch")
+    if s_len(launch) == 0 { return T_FAIL }
+    # Spoof a real executable pathname as argv[0] while executing the checker.
+    let forged_argv0: ptr<ProcStrs> = sl_of3(launch, ctx.checker, ctx.producer)
+    let mislabeled_argv0: ptr<ProcStrs> = sl_of3(launch, ctx.checker, ctx.producer)
+    if !replay_argv(forged_argv0, wrong_sha, ctx.source, ctx.source_sha, PROFILE, rebound_record, 2, "", "unsupported: unexpected running checker image\n") ||
+        !run_replay(ctx.checker, ctx.checker_sha, ctx.source, ctx.source_sha, PROFILE, rebound_record, 2, "", BINDING) ||
+        !replay_argv(mislabeled_argv0, ctx.checker_sha, ctx.source, ctx.source_sha, PROFILE, record, 0, "checked: 4 assignments\n", "") ||
+        !run_replay(ctx.checker, ctx.checker_sha, ctx.source, ctx.source_sha, "another-profile", record, 2, "", "unsupported: unexpected policy profile\n") { return T_FAIL }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("vs_bool_certificate")
+    t_start()
+    if !is_file("/proc/self/exe") {
+        t_end("fresh_replay", t_skip("requires Linux procfs"))
+        t_done()
+        return 0
+    }
+    let mut ctx: ReplayTest
+    let good: bool = start_replay(&ctx)
+    t_end("deterministic_persistence_and_fresh_replay", if good { T_PASS } else { T_FAIL })
+    if !good {
+        t_done()
+        return 1
+    }
+    t_start()
+    t_end("cross_swap_and_external_source_identity", cross_swap(&ctx))
+    t_start()
+    t_end("changed_theorem_label", stale_source(&ctx, s_replace(REVIEWED, "select", "choose")))
+    t_start()
+    t_end("changed_comment", changed_comment(&ctx))
+    t_start()
+    t_end("same_length_inert_suffix", same_length_suffix(&ctx))
+    t_start()
+    t_end("truth_equivalent_operand_reorder", changed_model(&ctx, s_replace(REVIEWED, "a and b", "b and a"), TYPED))
+    t_start()
+    t_end("tautology_rebound_to_refutation", refutable_rebound(&ctx))
+    t_start()
+    t_end("malformed_conditional_source_arm", changed_model(&ctx, s_replace(REVIEWED, "else { false }", "else { absent }"), FRAGMENT))
+    t_start()
+    t_end("malformed_conditional_record_arm", change_record(&ctx, "i if bool 0 1 2\n", "i if bool 0 1 8\n", TYPED))
+    t_start()
+    t_end("incorrect_type", change_record(&ctx, "i if bool", "i if u8", TYPED))
+    t_start()
+    t_end("inactive_operand", change_record(&ctx, "i false bool\n", "i false bool 0\n", TYPED))
+    t_start()
+    t_end("missing_assignment_with_corrected_count", change_record(&ctx, "assignments=4\na 0\n", "assignments=3\n", ROWS))
+    t_start()
+    t_end("duplicate_assignment_with_corrected_count", change_record(&ctx, "assignments=4\na 0\n", "assignments=5\na 0\na 0\n", ROWS))
+    t_start()
+    t_end("duplicate_assignment_with_same_count", change_record(&ctx, "a 0\na 1\n", "a 0\na 0\n", ROWS))
+    t_start()
+    t_end("reordered_assignments", change_record(&ctx, "a 0\na 1\n", "a 1\na 0\n", ROWS))
+    t_start()
+    t_end("surplus_word", change_record(&ctx, "words=1\nw 0 000000000000000f\n", "words=2\nw 0 000000000000000f\nw 1 0000000000000000\n", ROWS))
+    t_start()
+    t_end("inactive_truth_bit", change_record(&ctx, "000000000000000f", "000000000000001f", ROWS))
+    t_start()
+    t_end("missing_word", change_record(&ctx, "words=1\nw 0 000000000000000f\n", "words=0\n", ROWS))
+    t_start()
+    t_end("version_binding", change_record(&ctx, "certificate/1", "certificate/2", BINDING))
+    t_start()
+    t_end("profile_binding", change_record(&ctx, "profile=closed-bool-theorem", "profile=open-bool-theorem", BINDING))
+    t_start()
+    t_end("semantics_binding", change_record(&ctx, "pure-total-bool/v1", "pure-total-bool/v2", BINDING))
+    t_start()
+    t_end("reader_binding", change_record(&ctx, "embedded-compiler-ast", "foreign-reader", BINDING))
+    t_start()
+    let settings_at: i32 = s_find(ctx.record, "settings-sha256=", 0) + s_len("settings-sha256=")
+    let settings_sha: string = s_slice(ctx.record, settings_at, settings_at + 64)
+    t_end("settings_binding", change_record(&ctx, "settings-sha256=" + settings_sha, "settings-sha256=" + ctx.source_sha, BINDING))
+    t_start()
+    t_end("checker_binding", change_record(&ctx, "checker-sha256=" + ctx.checker_sha, "checker-sha256=" + ctx.source_sha, BINDING))
+    t_start()
+    t_end("source_binding", change_record(&ctx, "source-sha256=" + ctx.source_sha, "source-sha256=" + ctx.checker_sha, BINDING))
+    t_start()
+    t_end("dependency_binding", change_record(&ctx, "dependencies=none", "dependencies=theorem", BINDING))
+    t_start()
+    t_end("assumption_binding", change_record(&ctx, "assumptions=none", "assumptions=known", BINDING))
+    t_start()
+    t_end("imported_dependency", changed_model(&ctx, REVIEWED + "\nimport local", FRAGMENT))
+    t_start()
+    t_end("named_assumption", changed_model(&ctx, s_replace(REVIEWED, "therefore", "assume «known premise» therefore"), FRAGMENT))
+    t_start()
+    t_end("nul_record", binary_record(&ctx, s_len(ctx.record), true, "unsupported: record contains NUL\n"))
+    t_start()
+    t_end("trailing_record_bytes", change_record(&ctx, "000000000000000f\n", "000000000000000f\n\n", "unsupported: trailing record bytes\n"))
+    t_start()
+    t_end("ambiguous_source_length", change_record(&ctx, "source-bytes=87", "source-bytes=087", BINDING))
+    t_start()
+    t_end("ambiguous_assignment_index", change_record(&ctx, "a 0\n", "a 00\n", ROWS))
+    t_start()
+    t_end("partial_record", change_record(&ctx, "000000000000000f\n", "0000000000", ROWS))
+    t_start()
+    t_end("record_at_byte_limit", binary_record(&ctx, 32768, false, "unsupported: trailing record bytes\n"))
+    t_start()
+    t_end("record_above_byte_limit", binary_record(&ctx, 32769, false, "unsupported: record outside byte budget or unavailable\n"))
+    t_start()
+    t_end("canonical_record_byte_boundaries", canonical_record_boundary(&ctx))
+    t_start()
+    t_end("source_byte_boundaries_and_one_assignment", source_boundary(&ctx))
+    t_start()
+    t_end("evaluation_boundaries_and_unused_parameter_bindings", evaluation_boundary(&ctx))
+    t_start()
+    t_end("only_refutation_at_last_assignment", last_assignment_refutes(&ctx))
+    t_start()
+    t_end("wrong_running_checker_and_expected_policy", wrong_checker(&ctx))
+    t_done()
+    return 0
+}

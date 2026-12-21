@@ -1,0 +1,4 @@
+export function quotient(x: u8, d: u8) -> u8 {
+    if d == 0 { return 0 }
+    return x / d
+}

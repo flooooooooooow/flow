@@ -4,14 +4,17 @@ export const MAX_BOOL_TOKENS: i32 = 255
 export const MAX_BOOL_INSTRUCTIONS: i32 = 256
 export const MAX_BOOL_PARAMS: i32 = 12
 
-export enum BoolOp { False, True, Param, Not, And, Or, Eq, Ne }
+export enum BoolOp { False, True, Param, Not, And, Or, Eq, Ne, If }
 
 export struct BoolInstruction {
     op: BoolOp,
     # Param uses the declaration slot in left. Other operands index earlier
     # instructions. An unused operand is -1.
+    # If uses left for its condition, right for its true branch and otherwise
+    # for its false branch.
     left: i32,
     right: i32,
+    otherwise: i32,
 }
 
 export struct BoolObligation {

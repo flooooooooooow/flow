@@ -75,7 +75,7 @@ function ma_func_end(data: ptr<u8>, start: i64, length: i64, base: i64, target: 
     return -1
 }
 
-export function artifact_span(data: ptr<u8>, size: i64, symbol: string) -> Artifact {
+function artifact_span_impl(data: ptr<u8>, size: i64, symbol: string, require_macos: bool) -> Artifact {
     if data == null || !ma_inside(0, 32, size) {
         return artifact_fail("truncated Mach-O header")
     }
@@ -102,6 +102,7 @@ export function artifact_span(data: ptr<u8>, size: i64, symbol: string) -> Artif
     let mut fixups: i64 = -1
     let mut linkedit: i64 = -1
     let mut linkedit_end: i64 = -1
+    let mut macos: bool = false
     while i < count {
         if !ma_inside(cmd, 8, cmd_end) { return artifact_fail("truncated Mach-O load command") }
         let kind: i64 = ma_u32(data, cmd)
@@ -179,6 +180,14 @@ export function artifact_span(data: ptr<u8>, size: i64, symbol: string) -> Artif
             if len != 16 || ma_u32(data, cmd + 12) != 0 {
                 return artifact_fail("data-in-code entries are unsupported")
             }
+        } elif require_macos && kind == 50 {
+            # LC_BUILD_VERSION, PLATFORM_MACOS, followed by ntools entries.
+            if macos || len < 24 || ma_u32(data, cmd + 8) != 1 || len != 24 + 8 * ma_u32(data, cmd + 20) {
+                return artifact_fail("expected a unique macOS build version")
+            }
+            macos = true
+        } elif require_macos && (kind == 36 || kind == 37 || kind == 47 || kind == 48) {
+            return artifact_fail("legacy or conflicting Mach-O platform command")
         }
         cmd = cmd + len
         i = i + 1
@@ -189,6 +198,9 @@ export function artifact_span(data: ptr<u8>, size: i64, symbol: string) -> Artif
     let base: i64 = ma_u64(data, text_cmd + 24)
     let vm_size: i64 = ma_u64(data, text_cmd + 32)
     let file_size: i64 = ma_u64(data, text_cmd + 48)
+    if require_macos && (!macos || linkedit < file_size || linkedit_end != size) {
+        return artifact_fail("expected macOS and exact end of link-edit data")
+    }
     let mut chain_start: i64 = 0
     let mut chain_end: i64 = 0
     if fixups >= 0 {
@@ -288,4 +300,12 @@ export function artifact_span(data: ptr<u8>, size: i64, symbol: string) -> Artif
         i = i + 1
     }
     return Artifact { ok: true, error: "", bytes: data + (text_file + (target - text_addr)), n: end - target, address: target }
+}
+
+export function artifact_span(data: ptr<u8>, size: i64, symbol: string) -> Artifact {
+    return artifact_span_impl(data, size, symbol, false)
+}
+
+export function macos_artifact_span(data: ptr<u8>, size: i64, symbol: string) -> Artifact {
+    return artifact_span_impl(data, size, symbol, true)
 }

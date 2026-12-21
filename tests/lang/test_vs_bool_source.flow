@@ -208,7 +208,7 @@ function check_field_mismatches() -> bool {
 
     # The buffer beyond the active instructions is ignored, but extending the
     # count to include an extra instruction changes the obligation.
-    obligation.instructions[3] = BoolInstruction { op: BoolOp { tag: BoolOp_True }, left: -1, right: -1 }
+    obligation.instructions[3] = BoolInstruction { op: BoolOp { tag: BoolOp_True }, left: -1, right: -1, otherwise: -1 }
     if !matches(source, &obligation, &names[0]) { return false }
     obligation.instruction_count = 4
     if matches(source, &obligation, &names[0]) { return false }

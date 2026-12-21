@@ -42,7 +42,7 @@ function spans_word(src: ptr<u8>, start: i32, end: i32, word: string) -> bool {
 function token_allowed(tok: Token) -> bool {
     let k: i32 = tok.kind
     if k == TOK_KEYWORD {
-        return tok.kw == KW_TRUE || tok.kw == KW_FALSE || tok.kw == KW_AND || tok.kw == KW_OR || tok.kw == KW_NOT
+        return tok.kw == KW_TRUE || tok.kw == KW_FALSE || tok.kw == KW_AND || tok.kw == KW_OR || tok.kw == KW_NOT || tok.kw == KW_IF || tok.kw == KW_ELSE
     }
     return k == TOK_IDENT || k == TOK_CLAIM || k == TOK_LPAREN || k == TOK_RPAREN || k == TOK_LBRACE || k == TOK_RBRACE || k == TOK_COLON || k == TOK_COMMA || k == TOK_EQEQ || k == TOK_NE || k == TOK_AMPAMP || k == TOK_BARBAR || k == TOK_BANG
 }
@@ -68,12 +68,12 @@ export function bool_theorem_tokens_allowed(src: ptr<u8>, size: i32) -> bool {
     return false
 }
 
-function emit_bool(obligation: ptr<BoolObligation>, tag: i32, left: i32, right: i32) -> i32 {
+function emit_bool(obligation: ptr<BoolObligation>, tag: i32, left: i32, right: i32, otherwise: i32) -> i32 {
     let result: i32 = obligation.instruction_count
     if result >= MAX_BOOL_INSTRUCTIONS {
         return -1
     }
-    obligation.instructions[result] = BoolInstruction { op: BoolOp { tag: tag }, left: left, right: right }
+    obligation.instructions[result] = BoolInstruction { op: BoolOp { tag: tag }, left: left, right: right, otherwise: otherwise }
     obligation.instruction_count = result + 1
     return result
 }
@@ -87,17 +87,26 @@ function lower_bool_expr(p: ptr<Parser>, id: i32, obligation: ptr<BoolObligation
     let node: AstNode = p.arena.nodes[id]
     if node.kind == AST_BOOL {
         let tag: i32 = if node.ival == 0 { BoolOp_False } else { BoolOp_True }
-        return emit_bool(obligation, tag, -1, -1)
+        return emit_bool(obligation, tag, -1, -1, -1)
     }
     if node.kind == AST_IDENT {
         let mut i: i32 = 0
         while i < obligation.param_count {
             if same_name(p.lex.input, node, names[i]) {
-                return emit_bool(obligation, BoolOp_Param, i, -1)
+                return emit_bool(obligation, BoolOp_Param, i, -1, -1)
             }
             i = i + 1
         }
         return -1
+    }
+    if node.kind == AST_IF_EXPR {
+        let condition: i32 = lower_bool_expr(p, node.a, obligation, names)
+        if condition < 0 { return -1 }
+        let yes: i32 = lower_bool_expr(p, node.b, obligation, names)
+        if yes < 0 { return -1 }
+        let no: i32 = lower_bool_expr(p, node.c, obligation, names)
+        if no < 0 { return -1 }
+        return emit_bool(obligation, BoolOp_If, condition, yes, no)
     }
     if node.kind != AST_BINOP && node.kind != AST_UNARY {
         return -1
@@ -108,7 +117,7 @@ function lower_bool_expr(p: ptr<Parser>, id: i32, obligation: ptr<BoolObligation
     }
     if node.kind == AST_UNARY {
         if node.ival == TOK_BANG {
-            return emit_bool(obligation, BoolOp_Not, left, -1)
+            return emit_bool(obligation, BoolOp_Not, left, -1, -1)
         }
         return -1
     }
@@ -116,10 +125,10 @@ function lower_bool_expr(p: ptr<Parser>, id: i32, obligation: ptr<BoolObligation
     if right < 0 {
         return -1
     }
-    if node.ival == TOK_AMPAMP { return emit_bool(obligation, BoolOp_And, left, right) }
-    if node.ival == TOK_BARBAR { return emit_bool(obligation, BoolOp_Or, left, right) }
-    if node.ival == TOK_EQEQ { return emit_bool(obligation, BoolOp_Eq, left, right) }
-    if node.ival == TOK_NE { return emit_bool(obligation, BoolOp_Ne, left, right) }
+    if node.ival == TOK_AMPAMP { return emit_bool(obligation, BoolOp_And, left, right, -1) }
+    if node.ival == TOK_BARBAR { return emit_bool(obligation, BoolOp_Or, left, right, -1) }
+    if node.ival == TOK_EQEQ { return emit_bool(obligation, BoolOp_Eq, left, right, -1) }
+    if node.ival == TOK_NE { return emit_bool(obligation, BoolOp_Ne, left, right, -1) }
     return -1
 }
 
@@ -186,6 +195,7 @@ export function evaluate_bool_obligation(obligation: ptr<BoolObligation>, assign
         elif tag == BoolOp_Or { values[pc] = values[inst.left] || values[inst.right] }
         elif tag == BoolOp_Eq { values[pc] = values[inst.left] == values[inst.right] }
         elif tag == BoolOp_Ne { values[pc] = values[inst.left] != values[inst.right] }
+        elif tag == BoolOp_If { values[pc] = if values[inst.left] { values[inst.right] } else { values[inst.otherwise] } }
         pc = pc + 1
     }
     return values[obligation.instruction_count - 1]

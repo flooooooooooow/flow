@@ -1,0 +1,161 @@
+# Replay one bounded record against a separately supplied source and policy.
+import std.process { proc_argc, proc_argv }
+import "tools/flow_cli/sys.flow"
+import "tools/vs_executable/io.flow"
+import "compiler/src/parser.flow"
+import "compiler/src/token.flow"
+import "compiler/src/ast.flow"
+import "tools/vs_bool_theorem/check.flow"
+import "tools/vs_bool_theorem/obligation.flow"
+import "tools/vs_bool_theorem/model.flow"
+import "tools/vs_bool_theorem/source.flow"
+import "tests/scripts/fixtures/vs_bool_certificate/format.flow"
+
+struct CertificateCursor {
+    record: Bytes,
+    offset: i64,
+}
+
+# Compare canonical chunks derived from the independent source. The record
+# supplies no lengths, array indexes, allocation sizes, or evaluation bounds.
+function consume(cursor: ptr<CertificateCursor>, expected: string) -> bool {
+    let n: i64 = s_len(expected) as i64
+    if n > cursor.record.len - cursor.offset ||
+        memcmp(&cursor.record.data[cursor.offset], expected as ptr<u8>, n) != 0 {
+        return false
+    }
+    cursor.offset = cursor.offset + n
+    return true
+}
+
+function two_operands(op: string, inst: BoolInstruction) -> string {
+    return "i " + op + " bool " + s_itoa(inst.left) + " " + s_itoa(inst.right)
+}
+
+# The tree validator checks even the inactive operands. Wire names are
+# literal, and each opcode contributes exactly its active fields.
+function instruction_line(inst: BoolInstruction) -> string {
+    let tag: i32 = inst.op.tag
+    if tag == BoolOp_False { return "i false bool\n" }
+    if tag == BoolOp_True { return "i true bool\n" }
+    if tag == BoolOp_Param { return "i param bool " + s_itoa(inst.left) + "\n" }
+    if tag == BoolOp_Not { return "i not bool " + s_itoa(inst.left) + "\n" }
+    if tag == BoolOp_And { return two_operands("and", inst) + "\n" }
+    if tag == BoolOp_Or { return two_operands("or", inst) + "\n" }
+    if tag == BoolOp_Eq { return two_operands("eq", inst) + "\n" }
+    if tag == BoolOp_Ne { return two_operands("ne", inst) + "\n" }
+    return two_operands("if", inst) + " " + s_itoa(inst.otherwise) + "\n"
+}
+
+function word_hex(value: u64) -> string {
+    let digits: ptr<u8> = "0123456789abcdef" as ptr<u8>
+    let buf: ptr<u8> = malloc(17) as ptr<u8>
+    for digit in 0..16 {
+        let shift: i32 = (15 - digit) * 4
+        buf[digit] = digits[((value >> shift) & (15 as u64)) as i32]
+    }
+    buf[16] = 0
+    return buf as string
+}
+
+function check_typed_extraction(source: Bytes, obligation: ptr<BoolObligation>, names: ptr<BoolParamName>) -> bool {
+    let size: i32 = source.len as i32
+    if !bool_theorem_tokens_allowed(source.data, size) { return false }
+    let mut parser: Parser = flowc_parser_new(source.data, size, BOOL_CERT_PARSER_NODES)
+    let root: i32 = flowc_parse_program(&parser)
+    let mut typed: BoolObligation
+    let mut typed_names: [BoolParamName; 12]
+    let valid: bool = root != AST_NONE && parser.err == 0 && parser.cur.kind == TOK_EOF &&
+        parser.cur.start == size && extract_bool_obligation(&parser, root, &typed, &typed_names[0])
+    flowc_parser_free(parser)
+    if !valid || typed.param_count != obligation.param_count || typed.instruction_count != obligation.instruction_count {
+        return false
+    }
+    for slot in 0..typed.param_count {
+        if typed_names[slot].start != names[slot].start || typed_names[slot].end != names[slot].end { return false }
+    }
+    for pc in 0..typed.instruction_count {
+        let extracted: BoolInstruction = typed.instructions[pc]
+        let reparsed: BoolInstruction = obligation.instructions[pc]
+        if extracted.op.tag != reparsed.op.tag || extracted.left != reparsed.left ||
+            extracted.right != reparsed.right || extracted.otherwise != reparsed.otherwise { return false }
+    }
+    return true
+}
+
+function check_tree(cursor: ptr<CertificateCursor>, source: string, tree: ptr<BoolObligation>, names: ptr<BoolParamName>) -> bool {
+    if !consume(cursor, "parameters=" + s_itoa(tree.param_count) + "\n") { return false }
+    for slot in 0..tree.param_count {
+        let name: BoolParamName = names[slot]
+        let line: string = "p " + s_itoa(slot) + " bool " + s_itoa(name.start) + " " +
+            s_itoa(name.end) + " " + s_slice(source, name.start, name.end) + "\n"
+        if !consume(cursor, line) { return false }
+    }
+    if !consume(cursor, "instructions=" + s_itoa(tree.instruction_count) + "\n") { return false }
+    for pc in 0..tree.instruction_count {
+        if !consume(cursor, instruction_line(tree.instructions[pc])) { return false }
+    }
+    return true
+}
+
+function check_assignments(cursor: ptr<CertificateCursor>, table: ptr<BoolTruthTable>) -> bool {
+    if !consume(cursor, "assignments=" + s_itoa(table.assignment_count) + "\n") { return false }
+    for bits in 0..table.assignment_count {
+        if !consume(cursor, "a " + s_itoa(bits) + "\n") { return false }
+    }
+    let words: i32 = (table.assignment_count + 63) / 64
+    if !consume(cursor, "words=" + s_itoa(words) + "\n") { return false }
+    for word in 0..words {
+        if !consume(cursor, "w " + s_itoa(word) + " " + word_hex(table.words[word]) + "\n") { return false }
+    }
+    return true
+}
+
+function conclude(table: ptr<BoolTruthTable>, source: string, params: i32, names: ptr<BoolParamName>) -> i32 {
+    for bits in 0..table.assignment_count {
+        if (table.words[bits / 64] & ((1 as u64) << (bits % 64))) == 0 {
+            let mut witness: string = "refuted:"
+            for slot in 0..params {
+                let name: BoolParamName = names[slot]
+                let value: string = if (bits & (1 << slot)) == 0 { "false" } else { "true" }
+                witness = witness + " " + s_slice(source, name.start, name.end) + "=" + value
+            }
+            outln(witness + " therefore=false")
+            return 1
+        }
+    }
+    outln("checked: " + s_itoa(table.assignment_count) + " assignments")
+    return 0
+}
+
+function main() -> i32 {
+    if proc_argc() != 6 { return reject("expected SOURCE SOURCE_SHA256 PROFILE CHECKER_SHA256 RECORD") }
+    if !s_eq(proc_argv(3), BOOL_CERT_PROFILE) { return reject("unexpected policy profile") }
+
+    let record: Bytes = snapshot(proc_argv(5), BOOL_CERT_LIMIT)
+    if record.len <= 0 { return reject("record outside byte budget or unavailable") }
+    if s_len(record.data as string) as i64 != record.len { return reject("record contains NUL") }
+    let image: Bytes = snapshot("/proc/self/exe", BOOL_CERT_IMAGE_LIMIT)
+    if image.len <= 0 { return reject("running checker image unavailable") }
+    let checker: string = sha256_hex_bytes(image.data, image.len)
+    if !s_eq(checker, proc_argv(4)) { return reject("unexpected running checker image") }
+
+    let source: Bytes = snapshot(proc_argv(1), MAX_BOOL_SOURCE_BYTES as i64)
+    if source.len <= 0 { return reject("source outside byte budget or unavailable") }
+    let digest: string = sha256_hex_bytes(source.data, source.len)
+    if !s_eq(digest, proc_argv(2)) { return reject("unexpected source identity") }
+    let mut cursor: CertificateCursor = CertificateCursor { record: record, offset: 0 }
+    if !consume(&cursor, bool_certificate_header(digest, source.len as i32, checker)) { return reject("record binding mismatch") }
+
+    let mut obligation: BoolObligation
+    let mut names: [BoolParamName; 12]
+    if !reparse_bool_source(source.data, source.len as i32, &obligation, &names[0]) ||
+        !check_typed_extraction(source, &obligation, &names[0]) { return reject("source outside typed theorem fragment") }
+    let mut table: BoolTruthTable
+    if !check_bool_obligation(&obligation, &table) || !check_tree(&cursor, source.data as string, &obligation, &names[0]) {
+        return reject("typed obligation mismatch")
+    }
+    if !check_assignments(&cursor, &table) { return reject("assignment or truth word mismatch") }
+    if cursor.offset != record.len { return reject("trailing record bytes") }
+    return conclude(&table, source.data as string, obligation.param_count, &names[0])
+}

@@ -1,0 +1,97 @@
+import std.process { proc_argc, proc_argv }
+import "tools/flow_cli/sys.flow"
+import "tools/doc_examples/sha256.flow"
+import "tools/vs_division/subject.flow"
+import "tools/vs_division_certificate/check.flow"
+import "tools/vs_division_certificate/format.flow"
+import "tools/vs_executable/artifact.flow"
+import "tools/vs_executable/io.flow"
+import "tools/vs_quotient_executable/machine.flow"
+
+const FIXTURE: string = "export function quotient(x: u8, d: u8) -> u8 {\n    if d == 0 { return 0 }\n    return x / d\n}\n"
+const CONTRACT: string = "quotient-u8-total-v1: all x,d in 0..255; if d=0 return 0; otherwise return floor(x/d)\n"
+const CLAIM: string = "vs-quotient-executable/1\ncontract-status=reviewed\ntarget=macos-arm64-thin-macho\nmodel=a64-quotient-cbz-udiv-movz-ret/1\nsymbol=_quotient\ncall-assumptions=apple-arm64-zero-extended-w0-w1,stable-code,loader-mapping,valid-return\nassignments=65536\n"
+
+function quotient_oracle(x: i32, d: i32) -> i32 {
+    if d == 0 { return 0 }
+    let mut remaining: i32 = x
+    let mut quotient: i32 = 0
+    while remaining >= d {
+        remaining = remaining - d
+        quotient = quotient + 1
+    }
+    return quotient
+}
+
+function refute(layer: string, x: i32, d: i32, expected: i32, actual: i32) -> i32 {
+    outln("refuted: " + layer + " x=" + s_itoa(x) + " d=" + s_itoa(d) +
+        " expected=" + s_itoa(expected) + " actual=" + s_itoa(actual))
+    return 1
+}
+
+function check_typed_returns(returns: ptr<u8>) -> i32 {
+    let mut i: i32 = 0
+    while i < 65536 {
+        let x: i32 = i / 256
+        let d: i32 = i % 256
+        let expected: i32 = quotient_oracle(x, d)
+        let typed: i32 = returns[i] as i32
+        if typed != expected { return refute("typed return", x, d, expected, typed) }
+        i = i + 1
+    }
+    return 0
+}
+
+function check_executable(artifact: Bytes, returns: ptr<u8>) -> i32 {
+    let symbol: Artifact = macos_artifact_span(artifact.data, artifact.len, "_quotient")
+    if !symbol.ok { return reject(symbol.error) }
+    let leaf: QuotientLeaf = decode_quotient_leaf(symbol.bytes, symbol.n)
+    if !leaf.ok { return reject("unsupported arm64 quotient instructions") }
+    let mut i: i32 = 0
+    while i < 65536 {
+        let x: i32 = i / 256
+        let d: i32 = i % 256
+        # The independently checked typed return already agrees with the oracle.
+        let expected: i32 = returns[i] as i32
+        let actual: i32 = eval_quotient_leaf(leaf, x as u8, d as u8)
+        if actual != expected { return refute("executable return", x, d, expected, actual) }
+        i = i + 1
+    }
+    return 0
+}
+
+function main() -> i32 {
+    if proc_argc() != 4 { return reject("expected record|replay SOURCE EXECUTABLE") }
+    let record: bool = s_eq(proc_argv(1), "record")
+    if !record && !s_eq(proc_argv(1), "replay") { return reject("invalid mode") }
+    let src: Bytes = division_source(proc_argv(2))
+    if src.len <= 0 { return reject("source outside byte division pilot") }
+    let cc: Bytes = division_compiler()
+    let checker: Bytes = snapshot(proc_argv(0), DIVISION_BINARY_LIMIT)
+    if cc.len <= 0 || checker.len <= 0 { return reject("could not identify compiler or checker") }
+    let ir: Bytes = division_mlir(src, cc)
+    if ir.len <= 0 { return reject("strict MLIR emission failed") }
+    let mut sites: string = ""
+    let mut returns: [u8; 65536]
+    let safety: i32 = check_division_certificate_returns(ir.data as string, &sites, &returns[0], 65536)
+    if safety == 2 { return reject("typed MLIR outside byte division certificate") }
+    if safety != 0 { return safety }
+    let typed: i32 = check_typed_returns(&returns[0])
+    if typed != 0 { return typed }
+    # Only the exact reviewed fixture is eligible. The broader pilot is
+    # evaluated first to report semantic counterexamples for source controls.
+    if !s_eq(src.data as string, FIXTURE) { return reject("expected the exact reviewed quotient fixture") }
+    let executable: Bytes = snapshot(proc_argv(3), 16777216)
+    if executable.len <= 0 { return reject("executable unreadable or larger than 16 MiB") }
+    let evidence: string = CLAIM + "contract=" + CONTRACT + "contract-sha256=" + sha256_hex(CONTRACT) + "\n" +
+        DIVISION_ASSUMPTIONS + division_identities(src, ir, cc, checker) +
+        "executable-sha256=" + sha256_hex_bytes(executable.data, executable.len) + "\n" + sites
+    if !record && !matches_bounded_stdin(evidence, DIVISION_CERTIFICATE_LIMIT) {
+        return reject("evidence differs from the exact subjects or derived obligations")
+    }
+    let status: i32 = check_executable(executable, &returns[0])
+    if status != 0 { return status }
+    if record { out(evidence) }
+    else { outln("checked: typed safety and reviewed contract on the exact linked symbol") }
+    return 0
+}

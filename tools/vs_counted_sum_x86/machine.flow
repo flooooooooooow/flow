@@ -1,0 +1,44 @@
+import "tools/vs_counted_sum_x86/affine.flow"
+
+# Decode the complete scalar SysV leaf in the checked ELF span. The memory
+# operand is an unsigned byte at RDI + RCX with SIB scale one. The sole
+# other memory action is RET's assumed valid return-address read.
+export function check_counted_sum_machine(data: ptr<u8>, size: i64) -> string {
+    if data == null || size != 32 { return "unsupported x86-64 counted_sum leaf extent" }
+    let pattern: [u8; 32] = [
+        0x31, 0xc0,                         # xor eax, eax
+        0x31, 0xc9,                         # xor ecx, ecx (zeroes RCX)
+        0x66, 0x66, 0x66, 0x2e, 0x0f, 0x1f, # one 12-byte NOP, no memory read
+        0x84, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x0f, 0xb6, 0x14, 0x0f,             # movzx edx, byte [rdi + rcx]
+        0x01, 0xd0,                         # add eax, edx
+        0x48, 0xff, 0xc1,                   # inc rcx
+        0x48, 0x83, 0xf9, 0,                # cmp rcx, imm8 (sign extended)
+        0x75, 0,                            # jne rel8
+        0xc3,                               # ret
+    ]
+    let mut at: i32 = 0
+    while at < 32 {
+        if at != 28 && at != 30 && data[at] != pattern[at] {
+            return "unsupported x86-64 counted_sum instruction or operand"
+        }
+        at = at + 1
+    }
+    let displacement: i32 = data[30] as i8 as i32
+    if 31 + displacement != 16 { return "invalid x86-64 counted_sum backedge target" }
+    let limit: i32 = data[28] as i8 as i32
+
+    let mut eax: ByteSum = byte_sum_zero()
+    let mut rcx: i32 = 0
+    let mut loads: i32 = 0
+    while loads < 4 {
+        if !byte_sum_add_load(&eax, rcx, loads) { return "invalid x86-64 counted_sum load or sum" }
+        rcx = rcx + 1
+        loads = loads + 1
+        if rcx == limit {
+            return if rcx == 4 && byte_sum_prefix(&eax, 4) { "" }
+                   else { "x86-64 counted_sum exits before four loads" }
+        }
+    }
+    return "x86-64 counted_sum backedge reaches index four"
+}

@@ -291,6 +291,13 @@ precondition, where it is called `x0`. Multiple permitted outputs are valid
 for this check. The tool evaluates contracts supplied by the caller.
 Implementations need separate checks against those contracts.
 
+To check a change to a specification, run
+`./flow tool vs_scalar_contract refines PRE REFERENCE_POST CANDIDATE_POST`.
+The checker compares both postconditions on every byte output for each
+admitted input. Each candidate must permit at least one output per input.
+A newly permitted output yields a witness. The reference and candidate
+must both be defined throughout the admitted domain.
+
 ## Checking a linked arm64 function
 
 The experimental `vs_executable` tool checks this contract: for each
@@ -466,6 +473,47 @@ and the launcher that supplies the verifier's real and stable executable
 path. The claim is no reachable zero divisor in the supported typed MLIR.
 Correctness of source lowering and the final linked executable require
 separate evidence. The format is experimental and advisory.
+
+### Candidate quotient contract on one linked symbol
+
+`vs_quotient_executable` checks the exact
+[quotient fixture](../../tests/scripts/fixtures/vs_quotient_executable/quotient.flow)
+against an owner-reviewed advisory contract. For all 65,536 unsigned byte pairs,
+the function returns zero when `d` is zero and `floor(x/d)` otherwise.
+The owner approved this contract and its call assumptions on 2026-12-21.
+The evidence records the contract as reviewed.
+
+```text
+./flow tool vs_quotient_executable record quotient.flow program > quotient.record
+./flow tool vs_quotient_executable replay quotient.flow program < quotient.record
+./flow test-scripts vs_quotient_executable
+```
+
+The combined verifier derives every `arith.divui` site from compiler-produced
+MLIR and checks each reached divisor before observing the typed return value.
+A repeated-subtraction oracle checks every typed return. The verifier then
+checks the complete linked `_quotient` symbol against those typed results.
+The admitted arm64 leaf tests `w1`, executes a 32-bit `UDIV` on the nonzero
+branch, and returns an immediate byte on the zero branch. A64 `UDIV` itself
+returns zero on division by zero. The typed division obligation still
+requires a nonzero divisor.
+
+Replay binds the source snapshot, typed MLIR, contract text and digest,
+assumptions, compiler and verifier files, model version, symbol, and entire
+Mach-O. A stale binary or a record missing a division site is rejected. A
+replacement binary with refreshed identity still undergoes the behavior
+check. The portable test refutes reversed division operands at `x=1, d=2`
+and a wrong fallback at `x=0, d=0`. The wrong source guard reaches a typed
+zero divisor at `x=1, d=0`.
+
+The claim concerns the named callable symbol under the Apple arm64 ABI,
+including zero-extended inputs in `w0` and `w1`, a valid return address,
+a compatible loader and processor, and unchanged code bytes. Its trusted
+base includes the source restriction, Stage A emitter, verifier and its
+toolchain, host and launcher. The checker accepts a thin macOS Mach-O with
+an explicit macOS build version and the declared link-edit segment ending
+at EOF. Source-to-MLIR correctness, build provenance, the executable
+entrypoint, foreign code, and production promotion remain outside the claim.
 
 ## Counted byte-array sum
 

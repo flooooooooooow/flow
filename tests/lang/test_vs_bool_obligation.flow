@@ -89,7 +89,7 @@ function check_truth_table(source: string, types: string, postfix: string) -> bo
 
 function append_instruction(obligation: ptr<BoolObligation>, tag: i32, left: i32, right: i32) -> i32 {
     let pc: i32 = obligation.instruction_count
-    obligation.instructions[pc] = BoolInstruction { op: BoolOp { tag: tag }, left: left, right: right }
+    obligation.instructions[pc] = BoolInstruction { op: BoolOp { tag: tag }, left: left, right: right, otherwise: -1 }
     obligation.instruction_count = pc + 1
     return pc
 }
@@ -168,7 +168,7 @@ function check_shape_bounds() -> bool {
 
 function rejects_instruction(obligation: ptr<BoolObligation>, pc: i32, tag: i32, left: i32, right: i32) -> bool {
     let original: BoolInstruction = obligation.instructions[pc]
-    obligation.instructions[pc] = BoolInstruction { op: BoolOp { tag: tag }, left: left, right: right }
+    obligation.instructions[pc] = BoolInstruction { op: BoolOp { tag: tag }, left: left, right: right, otherwise: -1 }
     let mut table: BoolTruthTable
     let rejected: bool = !check_bool_obligation(obligation, &table)
     obligation.instructions[pc] = original
@@ -243,7 +243,26 @@ function check_changed_subjects() -> bool {
         checked_word_is(&obligation, 15)
 }
 
+function check_conditional_operands() -> bool {
+    let mut obligation: BoolObligation
+    let mut table: BoolTruthTable
+    if !extract_source("theorem branch(a: bool, b: bool, c: bool) { therefore if a { b } else { c } }", &obligation) ||
+        !checked_word_is(&obligation, 216) {
+        return false
+    }
+    obligation.instructions[3].otherwise = 1
+    if check_bool_obligation(&obligation, &table) { return false }
+    obligation.instructions[3].otherwise = 3
+    if check_bool_obligation(&obligation, &table) { return false }
+    obligation.instructions[3].otherwise = 2
+    obligation.instructions[0].otherwise = 2
+    return !check_bool_obligation(&obligation, &table)
+}
+
 function main() -> i32 {
+    if !check_conditional_operands() { return 10 }
+    if !check_truth_table("theorem branch(a: bool, b: bool, c: bool) { therefore if a { b } else { c } }",
+        "bool,bool,bool", "x0 x1 and x0 not x2 and or") { return 11 }
     if !check_canonical() { return 1 }
     if !check_truth_table("theorem mixed(a: bool, b: bool, c: bool) { therefore (b and !a) or ((a != c) && (b == false)) }",
         "bool,bool,bool", "x1 x0 not and x0 x2 == not x1 false == and or") {

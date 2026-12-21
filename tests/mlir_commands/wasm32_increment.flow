@@ -1,0 +1,339 @@
+# Check a single linked Wasm fixture through the existing wasm32 CLI route.
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+import "tools/doc_examples/sha256.flow"
+import "tools/vs_executable/io.flow"
+import "tools/vs_executable_wasm32/module.flow"
+import std.process { ProcCmd, ProcStrs, proc_env, proc_env_clear, proc_timeout_ms }
+
+const SOURCE: string = "tests/scripts/fixtures/vs_executable_x86/increment.flow"
+const REVIEWED_SOURCE: string = "export function increment(x: u8) -> u8 { return x + 1 }\n"
+const CONTRACT: string = "u8-add-one-mod-256\ninput=zero-extended-u8\noutput=low-eight-bits-of-i32\n"
+const ENGINE: string = "const fs = require('node:fs');\n"
+    + "const crypto = require('node:crypto');\n"
+    + "const [file, digest, size] = process.argv.slice(1);\n"
+    + "const data = Buffer.alloc(Number(size) + 1);\n"
+    + "const fd = fs.openSync(file, 'r');\n"
+    + "let used = 0;\n"
+    + "while (used < data.length) {\n"
+    + "  const read = fs.readSync(fd, data, used, data.length - used, null);\n"
+    + "  if (read === 0) break;\n"
+    + "  used += read;\n"
+    + "}\n"
+    + "fs.closeSync(fd);\n"
+    + "if (used !== Number(size)) throw Error('stale Wasm length');\n"
+    + "const bytes = data.subarray(0, used);\n"
+    + "if (crypto.createHash('sha256').update(bytes).digest('hex') !== digest) throw Error('stale Wasm bytes');\n"
+    + "const instance = new WebAssembly.Instance(new WebAssembly.Module(bytes), {});\n"
+    + "const hex = (value, width) => value.toString(16).padStart(width, '0');\n"
+    + "for (let x = 0; x < 256; ++x) {\n"
+    + "  const raw = instance.exports.increment(x) >>> 0;\n"
+    + "  console.log(hex(x, 2) + ' ' + hex(raw, 8) + ' ' + hex(raw & 255, 2));\n"
+    + "}\n"
+
+struct WasmTools {
+    compiler: string,
+    backend: string,
+    clang: string,
+    lld: string,
+    mlir_opt: string,
+    mlir_translate: string,
+    node: string,
+}
+
+function clean_command(args: ptr<ProcStrs>) -> ptr<ProcCmd> {
+    let command: ptr<ProcCmd> = t_cmd(args)
+    proc_env_clear(command)
+    proc_env(command, "PATH", env("PATH"))
+    proc_env(command, "LD_LIBRARY_PATH", env("LD_LIBRARY_PATH"))
+    proc_env(command, "LC_ALL", "C")
+    proc_env(command, "TMPDIR", t_work())
+    cmd_no_stdin(command)
+    proc_timeout_ms(command, 300000)
+    return command
+}
+
+function command_output(command: ptr<ProcCmd>, label: string) -> string {
+    if t_run(command) != 0 {
+        errln(label + " failed")
+        t_cat(t_out())
+        t_cat(t_err())
+        return ""
+    }
+    return s_chomp_all(read_text(t_out()))
+}
+
+function version(path: string, expected: string) -> string {
+    if !is_exec(path) { return "" }
+    let result: string = command_output(clean_command(sl_of2(path, "--version")), path)
+    let first: string = sl_get(s_lines(result), 0)
+    if !s_contains(first, expected) { return "" }
+    return first
+}
+
+function resolve_wasm_tools(tools: ptr<WasmTools>) -> bool {
+    tools.compiler = command_output(clean_command(sl_of3("./flow", "tool", "compiler/scripts/flowc_host.flow")), "current flowc")
+    let backend: ptr<ProcStrs> = sl_of3("./flow", "tool", "--path")
+    sl_push(backend, "llvm_target")
+    tools.backend = command_output(clean_command(backend), "wasm32 route")
+    let clang: string = env_or("FLOW_WASM_CLANG", env_or("CLANG", env("LLVM_PATH") + "/clang"))
+    tools.clang = if is_exec(clang) { clang } else { which(clang) }
+    if tools.clang == "" && !env_isset("FLOW_WASM_CLANG") && !env_isset("CLANG") {
+        tools.clang = which("clang")
+    }
+    tools.node = which("node")
+    let lower: ptr<ProcCmd> = clean_command(sl_of3("./flow", "mlir-lower", "--tools"))
+    proc_env(lower, "LLVM_PATH", env("LLVM_PATH"))
+    proc_env(lower, "MLIR_OPT", env("MLIR_OPT"))
+    proc_env(lower, "MLIR_TRANSLATE", env("MLIR_TRANSLATE"))
+    let lines: ptr<ProcStrs> = s_lines(command_output(lower, "MLIR tools"))
+    let opt: string = sl_get(lines, 0)
+    let translate: string = sl_get(lines, 1)
+    if !s_starts(opt, "mlir-opt=") || !s_starts(translate, "mlir-translate=") { return false }
+    tools.mlir_opt = s_from(opt, s_len("mlir-opt="))
+    tools.mlir_translate = s_from(translate, s_len("mlir-translate="))
+    if !is_exec(tools.compiler) || !is_exec(tools.backend) ||
+        version(tools.clang, "version 22.") == "" ||
+        version(tools.mlir_opt, "LLVM version 22.") == "" ||
+        version(tools.mlir_translate, "LLVM version 22.") == "" ||
+        version(tools.node, "v") == "" { return false }
+
+    # Clang's actual driver trace can select a versioned name on PATH that
+    # differs from the result of -print-prog-name=wasm-ld.
+    let argv: ptr<ProcStrs> = sl_of1(tools.clang)
+    sl_extend(argv, s_words("-### --target=wasm32-unknown-unknown -x ir -O2 -nostdlib /dev/null -Wl,--no-entry -Wl,--export=increment -Wl,--allow-undefined -Wl,--export-memory -o"))
+    sl_push(argv, t_work() + "/increment.wasm")
+    if t_run(clean_command(argv)) != 0 { return false }
+    let trace: ptr<ProcStrs> = s_lines(read_text(t_err()))
+    let mut i: i32 = 0
+    while i < sl_len(trace) {
+        let line: string = s_trim(sl_get(trace, i))
+        let end: i32 = s_find(line, "\" \"-m\" \"wasm32\"", 1)
+        if s_starts(line, "\"") && end > 1 {
+            tools.lld = s_slice(line, 1, end)
+            if !is_exec(tools.lld) { tools.lld = which(tools.lld) }
+            return version(tools.lld, "LLD 22.") != ""
+        }
+        i = i + 1
+    }
+    return false
+}
+
+function file_digest(path: string) -> string {
+    if !is_file(path) { return "" }
+    let args: ptr<ProcStrs> = if have("sha256sum") { sl_of1("sha256sum") } else { sl_of3("shasum", "-a", "256") }
+    sl_push(args, path)
+    let digest: string = sl_get(s_words(command_output(clean_command(args), "SHA-256 " + path)), 0)
+    if s_len(digest) != 64 { return "" }
+    return digest
+}
+
+function tool_id(identities: ptr<ProcStrs>, label: string, path: string) -> bool {
+    let digest: string = file_digest(path)
+    if digest == "" { return false }
+    sl_push(identities, label + "-sha256=" + digest + " path=" + path)
+    return true
+}
+
+function evidence_tools(tools: ptr<WasmTools>, checker: string) -> string {
+    let identities: ptr<ProcStrs> = sl_new()
+    if !tool_id(identities, "stage-a", t_root() + "/compiler/build/flowc_bootstrap") ||
+        !tool_id(identities, "flowc", tools.compiler) ||
+        !tool_id(identities, "checker", checker) ||
+        !tool_id(identities, "flow-launcher", t_root() + "/flow") ||
+        !tool_id(identities, "flow-cli", t_root() + "/build/cli/flow") ||
+        !tool_id(identities, "llvm-target", tools.backend) ||
+        !tool_id(identities, "clang", tools.clang) ||
+        !tool_id(identities, "wasm-ld", tools.lld) ||
+        !tool_id(identities, "mlir-opt", tools.mlir_opt) ||
+        !tool_id(identities, "mlir-translate", tools.mlir_translate) ||
+        !tool_id(identities, "node", tools.node) { return "" }
+    return sl_join(identities, "\n") + "\n"
+}
+
+function build_wasm(tools: ptr<WasmTools>, source: string, module_path: string) -> bool {
+    let args: ptr<ProcStrs> = sl_of3("./flow", "wasm32", source)
+    sl_extend(args, s_words("--export increment -O O2 -o"))
+    sl_push(args, module_path)
+    let command: ptr<ProcCmd> = clean_command(args)
+    proc_env(command, "FLOWC_BIN", tools.compiler)
+    proc_env(command, "FLOWC_TYPECHECK", "1")
+    proc_env(command, "FLOWC_CHECKS", "1")
+    proc_env(command, "MLIR_OPT", tools.mlir_opt)
+    proc_env(command, "MLIR_TRANSLATE", tools.mlir_translate)
+    proc_env(command, "FLOW_WASM_CLANG", tools.clang)
+    if t_run(command) == 0 { return true }
+    t_cat(t_out())
+    t_cat(t_err())
+    return false
+}
+
+function digest_bytes(bytes: Bytes) -> string {
+    return sha256_hex_bytes(bytes.data, bytes.len)
+}
+
+function hex_width(value: u32, width: i32) -> string {
+    let digits: string = "0123456789abcdef"
+    let mut result: string = ""
+    let mut shift: i32 = (width - 1) * 4
+    while shift >= 0 {
+        let digit: i32 = ((value >> shift) & 15) as i32
+        result = result + s_slice(digits, digit, digit + 1)
+        shift = shift - 4
+    }
+    return result
+}
+
+# The adapter passes an unsigned byte as i32, then projects the low eight
+# bits of the raw return. Keep the raw bit pattern in every observation.
+function model_rows(parsed: ptr<IncrementWasm>) -> string {
+    let rows: ptr<ProcStrs> = sl_new()
+    let mut x: i32 = 0
+    while x < 256 {
+        let raw: u32 = increment_wasm_raw(parsed, x as u8)
+        let projected: u32 = raw & 255
+        if projected != ((x + 1) % 256) as u32 { return "" }
+        sl_push(rows, hex_width(x as u32, 2) + " " + hex_width(raw, 8) + " " + hex_width(projected, 2))
+        x = x + 1
+    }
+    return sl_join(rows, "\n")
+}
+
+function check_wasm(bytes: Bytes, digest: string, parsed: ptr<IncrementWasm>, rows: ptr<string>) -> string {
+    if bytes.data == null || bytes.len < 1 || bytes.len > INCREMENT_WASM_CAP { return "module snapshot" }
+    if digest_bytes(bytes) != digest { return "stale module identity" }
+    if !parse_increment_wasm(bytes, parsed) { return parsed.error }
+    *rows = model_rows(parsed)
+    if *rows == "" { return "byte postcondition" }
+    return ""
+}
+
+function changed(bytes: Bytes, offset: i64, old: i32, replacement: i32) -> Bytes {
+    if offset < 0 || offset >= bytes.len || bytes.data[offset] as i32 != old {
+        return Bytes { data: null, len: -1 }
+    }
+    let copy: ptr<u8> = malloc(bytes.len) as ptr<u8>
+    let mut i: i64 = 0
+    while i < bytes.len {
+        copy[i] = bytes.data[i]
+        i = i + 1
+    }
+    copy[offset] = replacement as u8
+    return Bytes { data: copy, len: bytes.len }
+}
+
+function expect_control(controls: ptr<ProcStrs>, label: string, bytes: Bytes, digest: string, expected: string) -> bool {
+    if bytes.len < 1 { return a_true("construct " + label, false) }
+    let mut parsed: IncrementWasm
+    let mut rows: string = ""
+    let reason: string = check_wasm(bytes, digest, &parsed, &rows)
+    if !a_eq(reason, expected, label) { return false }
+    sl_push(controls, label + "=" + reason + " module-sha256=" + digest_bytes(bytes) + " claimed-sha256=" + digest)
+    return true
+}
+
+function refreshed_control(controls: ptr<ProcStrs>, label: string, bytes: Bytes, previous: string, expected: string) -> bool {
+    if bytes.len < 1 { return a_true("construct " + label, false) }
+    let digest: string = digest_bytes(bytes)
+    if !a_true("new identity for " + label, digest != previous) { return false }
+    return expect_control(controls, label, bytes, digest, expected)
+}
+
+function controls_for(bytes: Bytes, digest: string, parsed: ptr<IncrementWasm>, controls: ptr<ProcStrs>) -> bool {
+    let body: i64 = parsed.body_start
+    let code: i64 = parsed.code_start
+    let arithmetic: Bytes = changed(bytes, body + 4, 1, 2)
+    let signed_leb: Bytes = changed(bytes, body + 4, 1, 0xff)
+    let unsigned_leb: Bytes = changed(bytes, code + 1, 9, 0xff)
+    if signed_leb.len < 1 || unsigned_leb.len < 1 { return a_true("construct malformed LEBs", false) }
+    signed_leb.data[body + 5] = 0xff
+    signed_leb.data[body + 6] = 0xff
+    let mut leb_byte: i64 = code + 2
+    while leb_byte < code + 6 {
+        unsigned_leb.data[leb_byte] = 0xff
+        leb_byte = leb_byte + 1
+    }
+    let trailing: ptr<u8> = malloc(bytes.len + 1) as ptr<u8>
+    let mut i: i64 = 0
+    while i < bytes.len {
+        trailing[i] = bytes.data[i]
+        i = i + 1
+    }
+    trailing[bytes.len] = 0
+    return refreshed_control(controls, "arithmetic", arithmetic, digest, "byte postcondition") &&
+        refreshed_control(controls, "export index", changed(bytes, parsed.export_start + 21, 0, 1), digest, "export mapping") &&
+        refreshed_control(controls, "export name", changed(bytes, parsed.export_start + 11, 0x69, 0x6a), digest, "export mapping") &&
+        refreshed_control(controls, "type", changed(bytes, parsed.type_start + 3, 0x7f, 0x7e), digest, "function type") &&
+        refreshed_control(controls, "start section", changed(bytes, code, 10, 8), digest, "section inventory/order") &&
+        refreshed_control(controls, "import section", changed(bytes, code, 10, 2), digest, "section inventory/order") &&
+        refreshed_control(controls, "duplicate section", changed(bytes, code, 10, 7), digest, "section inventory/order") &&
+        refreshed_control(controls, "section extent", changed(bytes, code + 1, 9, 8), digest, "body extent") &&
+        refreshed_control(controls, "unsigned LEB", unsigned_leb, digest, "section length LEB") &&
+        refreshed_control(controls, "signed LEB", signed_leb, digest, "i32.const immediate") &&
+        refreshed_control(controls, "call", changed(bytes, body + 1, 0x20, 0x10), digest, "unsupported instruction") &&
+        refreshed_control(controls, "memory access", changed(bytes, body + 1, 0x20, 0x28), digest, "unsupported instruction") &&
+        refreshed_control(controls, "trailing body", changed(bytes, body + 3, 0x41, 0x0b), digest, "trailing body bytes") &&
+        refreshed_control(controls, "trailing section", changed(bytes, code + 1, 9, 10), digest, "trailing section bytes") &&
+        refreshed_control(controls, "trailing module", Bytes { data: trailing, len: bytes.len + 1 }, digest, "trailing module bytes") &&
+        expect_control(controls, "stale digest", arithmetic, digest, "stale module identity")
+}
+
+function main(argc: i32, argv: ptr<ptr<u8>>) -> i32 {
+    if argc != 1 && (argc != 3 || (argv[1] as string) != "--evidence") {
+        errln("usage: ./flow tool tests/mlir_commands/wasm32_increment.flow [--evidence PATH]")
+        return 2
+    }
+    t_begin("wasm32_increment")
+    let mut tools: WasmTools
+    if !a_true("resolve LLVM/MLIR/Clang/LLD 22 and Node", resolve_wasm_tools(&tools)) { return 1 }
+    let self: string = argv[0] as string
+    let tool_identity: string = evidence_tools(&tools, self)
+    if !a_true("bind compiler, checker and executable tool identities", tool_identity != "") { return 1 }
+
+    let original: Bytes = snapshot(SOURCE, INCREMENT_WASM_CAP)
+    if !a_true("exact reviewed source", original.len == s_len(REVIEWED_SOURCE) as i64 &&
+        memcmp(original.data, REVIEWED_SOURCE as ptr<u8>, original.len) == 0) { return 1 }
+    let source_digest: string = digest_bytes(original)
+    let source_path: string = t_work() + "/increment.flow"
+    let module_path: string = t_work() + "/increment.wasm"
+    if !write_bytes(source_path, original.data, original.len) || !build_wasm(&tools, source_path, module_path) ||
+        !a_eq(file_digest(source_path), source_digest, "compiler input identity") ||
+        !a_eq(evidence_tools(&tools, self), tool_identity, "unchanged tool identities") { return 1 }
+
+    let bytes: Bytes = snapshot(module_path, INCREMENT_WASM_CAP)
+    if !a_true("bounded linked module snapshot", bytes.len > 0) { return 1 }
+    let module_digest: string = digest_bytes(bytes)
+    let mut parsed: IncrementWasm
+    let mut rows: string = ""
+    if !a_eq(check_wasm(bytes, module_digest, &parsed, &rows), "", "linked model") { return 1 }
+    let controls: ptr<ProcStrs> = sl_new()
+    if !controls_for(bytes, module_digest, &parsed, controls) { return 1 }
+
+    # Only the unchanged successful case reaches Node. Node hashes and
+    # instantiates the same Buffer, so a changed path cannot bypass the model.
+    let engine: ptr<ProcStrs> = sl_of3(tools.node, "--eval", ENGINE)
+    sl_push2(engine, module_path, module_digest)
+    sl_push(engine, s_itoa(bytes.len as i32))
+    let actual: string = command_output(clean_command(engine), "digest-gated Node execution")
+    if !a_eq(actual, rows, "all Node and model raw/projected observations") { return 1 }
+
+    let mut body: string = ""
+    let mut i: i64 = 0
+    while i < parsed.body_size {
+        body = body + hex_width(bytes.data[parsed.body_start + i] as u32, 2)
+        i = i + 1
+    }
+    let record: string = tool_identity + "source-sha256=" + source_digest +
+        "\ncontract-sha256=" + sha256_hex(CONTRACT) + "\nmodule-sha256=" + module_digest +
+        "\nengine-script-sha256=" + sha256_hex(ENGINE) + "\nmodule-size=" + s_itoa(bytes.len as i32) +
+        "\nbody=" + body + "\n" + sl_join(controls, "\n") + "\ninput raw-i32-bits projected-u8\n" + actual + "\n"
+    if argc == 3 {
+        if !write_text(argv[2] as string, record) { return 1 }
+    } else {
+        outln(s_chomp_all(record))
+    }
+    let raw: u32 = increment_wasm_raw(&parsed, 255)
+    outln("wasm32 increment(u8)->u8: 256 model inputs, 256 Node inputs, " + s_itoa(sl_len(controls)) + " rejected controls")
+    outln("input 255: raw i32 " + s_itoa(raw as i32) + ", projected u8 " + s_itoa((raw & 255) as i32))
+    return 0
+}

@@ -1,0 +1,441 @@
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+import "tools/doc_examples/sha256.flow"
+import "tools/vs_executable/io.flow"
+import "tools/vs_executable_x86/elf.flow"
+import "tools/vs_loop/source.flow"
+import "tools/vs_counted_sum_x86/typed.flow"
+import "tools/vs_counted_sum_x86/machine.flow"
+import "tools/vs_counted_sum_x86/vector.flow"
+import std.process { ProcCmd, ProcStrs, proc_argc, proc_env, proc_env_clear, proc_pid }
+
+# Keep the checked bytes immutable across the pathname-based lowering CLI,
+# using the same Linux memfd seals as the typed increment fixture.
+@cEmbed("#ifdef __linux__
+#include <linux/memfd.h>
+#include <sys/syscall.h>
+#include <fcntl.h>
+#include <unistd.h>
+#ifndef F_ADD_SEALS
+#define F_ADD_SEALS 1033
+#define F_SEAL_SEAL 1
+#define F_SEAL_SHRINK 2
+#define F_SEAL_GROW 4
+#define F_SEAL_WRITE 8
+#endif
+#endif
+static int32_t seal_sum_mlir(uint8_t *bytes, int64_t len) {
+#ifdef __linux__
+    int fd = (int)syscall(SYS_memfd_create, \"flow-counted-sum.mlir\", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+    if (fd < 0) return -1;
+    if (flow_cli_write(fd, bytes, len) == len &&
+        fcntl(fd, F_ADD_SEALS, F_SEAL_SEAL | F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE) == 0) return fd;
+    close(fd);
+#endif
+    return -1;
+}")
+
+extern {
+    function seal_sum_mlir(bytes: ptr<u8>, len: i64) -> i32
+    function close(fd: i32) -> i32
+}
+
+const SOURCE_FIXTURE: string = "tests/scripts/vs_loop.flow"
+const SOURCE_SHA: string = "3f0abe679da34a21ec30ad387c782aea091129ac8828adc9610010244f3638c5"
+const CONTRACT: string = "exact-byte-array-sum"
+const ASSUMPTIONS: string = "four initialized readable stable bytes; nonwrapping base; SysV RDI/EAX and valid return; checked static Linux 4 KiB ELF mapping; Linux sealing and procfd; stable local artifacts; modeled instruction semantics including SSE2"
+const SCALAR_FLAGS: string = "-O2 -fno-vectorize -fno-slp-vectorize -fno-unroll-loops"
+const ARTIFACT_CAP: i64 = 16777216
+
+# The freestanding driver never unwinds. Discard unwind metadata so the
+# executable fits the existing static ELF reader's section policy.
+const LINK_SECTIONS: string = "SECTIONS { /DISCARD/ : { *(.eh_frame) } } INSERT AFTER .text;\n"
+
+# Freestanding Linux driver. Place the four bytes immediately before a
+# PROT_NONE page and exercise each position with each byte value.
+const DRIVER: string = "#include <stdint.h>\n"
+    + "extern int32_t counted_sum(const uint8_t *);\n"
+    + "static long linux_call(long id, long a, long b, long c) {\n"
+    + "    long result;\n"
+    + "    __asm__ volatile (\"syscall\" : \"=a\"(result) : \"0\"(id), \"D\"(a), \"S\"(b), \"d\"(c) : \"rcx\", \"r11\", \"memory\");\n"
+    + "    return result;\n"
+    + "}\n"
+    + "static uint8_t *guarded_bytes(void) {\n"
+    + "    register long flags __asm__(\"r10\") = 0x22;\n"
+    + "    register long fd __asm__(\"r8\") = -1;\n"
+    + "    register long offset __asm__(\"r9\") = 0;\n"
+    + "    long address;\n"
+    + "    __asm__ volatile (\"syscall\" : \"=a\"(address) : \"0\"(9L), \"D\"(0L), \"S\"(8192L), \"d\"(3L),\n"
+    + "        \"r\"(flags), \"r\"(fd), \"r\"(offset) : \"rcx\", \"r11\", \"memory\");\n"
+    + "    if (address <= 0 || linux_call(10, address + 4096, 4096, 0) != 0) return 0;\n"
+    + "    return (uint8_t *)(address + 4092);\n"
+    + "}\n"
+    + "int check_basis_and_samples(void) {\n"
+    + "    uint8_t *xs = guarded_bytes();\n"
+    + "    if (!xs) return 1;\n"
+    + "    xs[0] = xs[1] = xs[2] = xs[3] = 0;\n"
+    + "    for (unsigned i = 0; i < 4; ++i) {\n"
+    + "        for (unsigned x = 0; x < 256; ++x) {\n"
+    + "            xs[i] = (uint8_t)x;\n"
+    + "            if (counted_sum(xs) != (int32_t)x) return 2;\n"
+    + "        }\n"
+    + "        xs[i] = 0;\n"
+    + "    }\n"
+    + "    if (counted_sum(xs) != 0) return 3;\n"
+    + "    xs[0] = 3; xs[1] = 224; xs[2] = 127; xs[3] = 19;\n"
+    + "    if (counted_sum(xs) != 373) return 4;\n"
+    + "    xs[0] = xs[1] = xs[2] = xs[3] = 255;\n"
+    + "    if (counted_sum(xs) != 1020) return 5;\n"
+    + "    static const char result[] = \"1024 basis; zero=0 mixed=373 max=1020\\n\";\n"
+    + "    return linux_call(1, 1, (long)result, sizeof result - 1) == sizeof result - 1 ? 0 : 6;\n"
+    + "}\n"
+    + "__asm__(\".global _start\\n.type _start,@function\\n_start:\\n call check_basis_and_samples\\n mov %eax,%edi\\n mov $60,%eax\\n syscall\\n.size _start,.-_start\\n\");\n"
+
+struct SumTools {
+    flowc: string,
+    clang: string,
+}
+
+function build_step(command: ptr<ProcCmd>, label: string) -> bool {
+    if a_eq_int(t_run(command), 0, label) { return true }
+    t_cat(t_out())
+    t_cat(t_err())
+    return false
+}
+
+function step(args: ptr<ProcStrs>, label: string) -> bool {
+    return build_step(t_cmd(args), label)
+}
+
+function tool_version(path: string, name: string) -> bool {
+    if !a_true("find " + name, path != "" && is_exec(path)) ||
+        !step(sl_of2(path, "--version"), name + " --version") { return false }
+    let version: string = sl_get(s_lines(read_text(t_out()) + read_text(t_err())), 0)
+    if !a_true("identify " + name, version != "") { return false }
+    outln(name + "=" + path + " (" + version + ")")
+    return true
+}
+
+function resolve_tools(tools: ptr<SumTools>) -> bool {
+    let llvm_dir: string = env("LLVM_PATH")
+    let bundled_clang: string = llvm_dir + "/clang"
+    tools.clang = if llvm_dir != "" && is_exec(bundled_clang) { bundled_clang } else { which("clang") }
+    if !tool_version(tools.clang, "clang") || !tool_version(which("cc"), "cc") ||
+        !step(sl_of2("cc", "-print-prog-name=ld"), "resolve native linker") ||
+        !tool_version(which(s_chomp_all(read_text(t_out()))), "linker") ||
+        !step(sl_of3("./flow", "mlir-lower", "--tools"), "resolve MLIR tools") { return false }
+    let lines: ptr<ProcStrs> = s_lines(read_text(t_out()))
+    let opt: string = sl_get(lines, 0)
+    let translate: string = sl_get(lines, 1)
+    if !a_true("mlir-lower reported both tools", s_starts(opt, "mlir-opt=") && s_starts(translate, "mlir-translate=")) ||
+        !tool_version(s_from(opt, s_len("mlir-opt=")), "mlir-opt") ||
+        !tool_version(s_from(translate, s_len("mlir-translate=")), "mlir-translate") ||
+        !step(sl_of3("./flow", "tool", "compiler/scripts/flowc_host.flow"), "resolve current flowc") { return false }
+    tools.flowc = s_chomp_all(read_text(t_out()))
+    outln("flowc=" + tools.flowc)
+    return a_true("find current flowc", is_exec(tools.flowc))
+}
+
+function bytes_of(text: string) -> Bytes {
+    return Bytes { data: text as ptr<u8>, len: s_len(text) as i64 }
+}
+
+function digest(bytes: Bytes) -> string {
+    return if bytes.len > 0 { sha256_hex_bytes(bytes.data, bytes.len) } else { "" }
+}
+
+function file_digest(path: string) -> string {
+    return digest(snapshot(path, ARTIFACT_CAP))
+}
+
+function matches(path: string, expected: Bytes) -> bool {
+    if expected.len <= 0 { return false }
+    let actual: Bytes = snapshot(path, expected.len)
+    return actual.len == expected.len && memcmp(actual.data, expected.data, expected.len) == 0
+}
+
+function reviewed_source() -> string {
+    let prefix: string = "const SOURCE: string = \""
+    let lines: ptr<ProcStrs> = s_lines(read_text(t_root() + "/" + SOURCE_FIXTURE))
+    let mut found: string = ""
+    let mut i: i32 = 0
+    while i < sl_len(lines) {
+        let line: string = sl_get(lines, i)
+        if s_starts(line, prefix) {
+            if found != "" || !s_ends(line, "\"") { return "" }
+            found = s_replace(s_slice(line, s_len(prefix), s_len(line) - 1), "\\n", "\n")
+        }
+        i = i + 1
+    }
+    return found
+}
+
+function emit_mlir(source: string, path: string, flowc: string) -> bool {
+    let command: ptr<ProcCmd> = t_cmd(sl_of1(flowc))
+    proc_env_clear(command)
+    proc_env(command, "FLOWC_EMIT", "mlir")
+    proc_env(command, "FLOWC_TYPECHECK", "1")
+    proc_env(command, "FLOWC_CHECKS", "1")
+    proc_env(command, "FLOWC_ROOT", t_root())
+    proc_env(command, "FLOWC_IN", source)
+    proc_env(command, "FLOWC_OUT", path)
+    return build_step(command, "emit strictly typed checked MLIR")
+}
+
+function lower_checked(mlir: string, checked: Bytes, llvm: string) -> bool {
+    if !a_true("emitted MLIR matches checked bytes", matches(mlir, checked)) { return false }
+    let fd: i32 = seal_sum_mlir(checked.data, checked.len)
+    if !a_true("seal checked counted_sum MLIR", fd >= 0) { return false }
+    let sealed: string = "/proc/" + s_itoa(proc_pid()) + "/fd/" + s_itoa(fd)
+    let lower: ptr<ProcStrs> = sl_of3("./flow", "mlir-lower", sealed)
+    sl_push(lower, llvm)
+    let ok: bool = a_true("sealed lowering input matches checked MLIR", matches(sealed, checked)) &&
+        step(lower, "lower sealed MLIR to LLVM IR")
+    let closed: i32 = close(fd)
+    return ok && a_eq_int(closed, 0, "close sealed MLIR")
+}
+
+function compile_and_link(clang: string, llvm: string, llvm_id: string, stem: string, scalar: bool) -> string {
+    if !a_true("compile the recorded LLVM IR", llvm_id != "" && s_eq(file_digest(llvm), llvm_id)) { return "" }
+    let obj: string = stem + ".o"
+    let compile: ptr<ProcStrs> = sl_of2(clang, "--target=x86_64-unknown-linux-gnu")
+    sl_extend(compile, s_words(if scalar { SCALAR_FLAGS } else { "-O2" }))
+    sl_extend(compile, s_words("-fno-pie -ffunction-sections -fcf-protection=none -fno-stack-protector"))
+    sl_push2(compile, "-c", llvm)
+    sl_push2(compile, "-o", obj)
+    if !step(compile, "compile x86-64 object") { return "" }
+    let object_id: string = file_digest(obj)
+    if !a_true("snapshot compiler-produced object before linking", object_id != "") { return "" }
+    let link: ptr<ProcStrs> = s_words("cc -O2 -fno-pie -no-pie -static -nostdlib -ffreestanding -ffunction-sections -fcf-protection=none -fno-stack-protector -Wl,--gc-sections -Wl,-z,max-page-size=4096")
+    sl_push2(link, "-Xlinker", "-T")
+    sl_push2(link, "-Xlinker", t_tmp() + "/sections.ld")
+    sl_push2(link, obj, t_tmp() + "/driver.c")
+    sl_push2(link, "-o", stem)
+    if !step(link, "link static native driver") ||
+        !a_true("LLVM IR and object identities remained stable",
+            s_eq(file_digest(llvm), llvm_id) && s_eq(file_digest(obj), object_id)) { return "" }
+    return object_id
+}
+
+function check_bound_pair(mlir: Bytes, exe: Bytes, mlir_id: string, exe_id: string, scalar: bool) -> string {
+    if mlir_id == "" || !s_eq(digest(mlir), mlir_id) { return "stale typed MLIR" }
+    if exe_id == "" || !s_eq(digest(exe), exe_id) { return "stale complete ELF" }
+    let typed: string = check_typed_counted_sum(mlir)
+    if typed != "" { return typed }
+    let span: X86ElfSpan = x86_elf_counted_sum_span(exe.data, exe.len)
+    if span.offset < 0 { return span.error }
+    let leaf: ptr<u8> = &exe.data[span.offset]
+    return if scalar { check_counted_sum_machine(leaf, span.size) } else { check_counted_sum_sse2(leaf, span.size) }
+}
+
+function typed_controls(checked: Bytes, exe: Bytes, flowc: string, source: string) -> bool {
+    let unsafe_source: string = s_replace(source, "i < 4", "i <= 4")
+    let mut summary: CountedLoop
+    let unsafe_path: string = t_tmp() + "/unsafe.flow"
+    let unsafe_mlir: string = t_tmp() + "/unsafe.mlir"
+    if !a_eq_int(extract_named_loop(unsafe_source, "counted_sum", &summary), 1, "source reaches bad index") ||
+        !a_eq_int(summary.bad_index, 4, "out-of-bounds witness") ||
+        !write_text(unsafe_path, unsafe_source) || !emit_mlir(unsafe_path, unsafe_mlir, flowc) ||
+        !a_eq(check_typed_counted_sum(snapshot(unsafe_mlir, 8192)), "reachable typed fault at index 4", "typed <=4 control") {
+        return false
+    }
+    let original: string = checked.data as string
+    let spaced: Bytes = bytes_of(s_replace(original, "\n  func.func", "\t  func.func"))
+    if !a_true("stale MLIR differs only in whitespace and keeps its length",
+        spaced.len == checked.len && !s_eq(digest(spaced), digest(checked))) ||
+        !a_eq(check_typed_counted_sum(spaced), "", "stale MLIR remains admissible in isolation") ||
+        !a_eq(check_bound_pair(spaced, exe, digest(checked), digest(exe), true), "stale typed MLIR", "reject stale MLIR") {
+        return false
+    }
+    # This changed byte extension can feed a different sum while preserving
+    # input shape. Rebinding its digest still requires the typed proof.
+    let sign_extended: Bytes = bytes_of(s_replace(original, "arith.extui", "arith.extsi"))
+    return a_eq(check_bound_pair(sign_extended, exe, digest(sign_extended), digest(exe), true),
+        "unsupported typed counted_sum MLIR", "reject sign extension with refreshed MLIR digest")
+}
+
+# The following helpers only locate mutation sites in the already validated
+# positive ELF. The independent ELF reader evaluates each mutated snapshot.
+function executable_flags(exe: Bytes) -> i64 {
+    let data: ptr<u8> = exe.data
+    let mut phoff: i64 = 0
+    let mut byte: i32 = 7
+    while byte >= 0 {
+        phoff = phoff * 256 + data[32 + byte] as i64
+        byte = byte - 1
+    }
+    let count: i32 = data[56] as i32 + 256 * data[57] as i32
+    let mut i: i32 = 0
+    while i < count {
+        let ph: i64 = phoff + 56 * i
+        if data[ph] == 1 && data[ph + 4] == 5 { return ph + 4 }
+        i = i + 1
+    }
+    return -1
+}
+
+function symbol_name_site(exe: Bytes) -> i64 {
+    let symbol: ptr<u8> = "counted_sum" as ptr<u8>
+    let mut found: i64 = -1
+    let mut at: i64 = 1
+    while at + 12 <= exe.len {
+        if exe.data[at - 1] == 0 && memcmp(&exe.data[at], symbol, 12) == 0 {
+            if found >= 0 { return -1 }
+            found = at
+        }
+        at = at + 1
+    }
+    return found
+}
+
+function rejected_elf_mutation(mlir: Bytes, exe: Bytes, scalar: bool, site: i64, value: u8, label: string, reason: string) -> bool {
+    if !a_true("locate and change " + label, site >= 0 && site < exe.len && exe.data[site] != value) {
+        return false
+    }
+    let mlir_id: string = digest(mlir)
+    let before: string = digest(exe)
+    let original: u8 = exe.data[site]
+    exe.data[site] = value
+    let refreshed: string = digest(exe)
+    let ok: bool = a_true("refresh complete ELF digest for " + label, !s_eq(refreshed, before)) &&
+        a_eq(check_bound_pair(mlir, exe, mlir_id, before, scalar), "stale complete ELF", "reject prior identity for " + label) &&
+        a_eq(check_bound_pair(mlir, exe, mlir_id, refreshed, scalar), reason, "reject rebound " + label)
+    exe.data[site] = original
+    if ok { outln(label + " rejected with refreshed ELF digest: " + reason) }
+    return ok
+}
+
+function elf_controls(mlir: Bytes, exe: Bytes, offset: i64) -> bool {
+    let mlir_id: string = digest(mlir)
+    let exe_id: string = digest(exe)
+    let osabi: u8 = exe.data[7]
+    exe.data[7] = if osabi == 0 { 3 } else { 0 }
+    let stale: bool = a_eq(check_bound_pair(mlir, exe, mlir_id, exe_id, true), "stale complete ELF", "reject stale ELF") &&
+        a_eq(check_bound_pair(mlir, exe, mlir_id, digest(exe), true), "", "alternate OSABI preserves the proved leaf")
+    exe.data[7] = osabi
+    let opcode: string = "unsupported x86-64 counted_sum instruction or operand"
+    return stale && rejected_elf_mutation(mlir, exe, true, offset + 17, 0xbe, "sign-extended load", opcode) &&
+        rejected_elf_mutation(mlir, exe, true, offset + 19, 0x0e, "wrong load base", opcode) &&
+        rejected_elf_mutation(mlir, exe, true, offset + 19, 0x17, "wrong load index", opcode) &&
+        rejected_elf_mutation(mlir, exe, true, offset + 19, 0x4f, "wrong load scale", opcode) &&
+        rejected_elf_mutation(mlir, exe, true, offset + 20, 0x29, "subtract instead of add", opcode) &&
+        rejected_elf_mutation(mlir, exe, true, offset + 24, 0xc9, "decrement instead of increment", opcode) &&
+        rejected_elf_mutation(mlir, exe, true, offset + 28, 5, "wrong trip count", "x86-64 counted_sum backedge reaches index four") &&
+        rejected_elf_mutation(mlir, exe, true, offset + 30, 0xf2, "branch into load", "invalid x86-64 counted_sum backedge target") &&
+        rejected_elf_mutation(mlir, exe, true, symbol_name_site(exe), 67, "wrong function symbol", "missing or ambiguous ELF counted_sum symbol") &&
+        rejected_elf_mutation(mlir, exe, true, executable_flags(exe), 4, "non-executable mapping", "unsupported or ambiguous ELF executable mapping")
+}
+
+function run_checked_leaf(path: string, mlir: Bytes, exe: Bytes, mlir_id: string, exe_id: string, scalar: bool) -> bool {
+    let model: string = if scalar { "scalar" } else { "SSE2" }
+    return a_eq(check_bound_pair(mlir, exe, mlir_id, exe_id, scalar), "", "same-subject typed MLIR and " + model + " ELF proofs") &&
+        a_true("execute only the checked " + model + " ELF", matches(path, exe)) &&
+        step(sl_of1(path), "run " + model + " guard-page native basis and samples") &&
+        a_file_is(t_out(), "1024 basis; zero=0 mixed=373 max=1020\n") &&
+        a_true("native " + model + " ELF identity remains stable", matches(path, exe))
+}
+
+# Change only the memory snapshots. Each mutation is checked with both its
+# original and refreshed digest, and none reaches the native driver.
+function sse2_elf_controls(mlir: Bytes, exe: Bytes, offset: i64, mlir_id: string, exe_id: string) -> bool {
+    # snapshot() supplies an extra readable NUL byte after the complete ELF.
+    let trailing: Bytes = Bytes { data: exe.data, len: exe.len + 1 }
+    let opcode: string = "unsupported x86-64 SSE2 counted_sum instruction or operand"
+    let result: string = "x86-64 SSE2 counted_sum result is not the exact byte sum"
+    return a_eq(check_bound_pair(mlir, trailing, mlir_id, exe_id, false), "stale complete ELF", "reject stale ELF with trailing byte") &&
+        a_eq(check_bound_pair(mlir, trailing, mlir_id, digest(trailing), false),
+            "invalid ELF header table bounds", "reject rebound ELF with trailing byte") &&
+        rejected_elf_mutation(mlir, exe, false, offset + 2, 0x6f, "SSE2 wider load", opcode) &&
+        rejected_elf_mutation(mlir, exe, false, offset + 3, 0x06, "SSE2 wrong load base", opcode) &&
+        rejected_elf_mutation(mlir, exe, false, offset + 16, 0x00, "SSE2 PSHUFD immediate", result) &&
+        rejected_elf_mutation(mlir, exe, false, offset + 38, 0x01, "SSE2 PEXTRW lane", result) &&
+        rejected_elf_mutation(mlir, exe, false, offset + 39, 0x90, "SSE2 missing RET", opcode) &&
+        rejected_elf_mutation(mlir, exe, false, symbol_name_site(exe), 67, "SSE2 wrong function symbol",
+            "missing or ambiguous ELF counted_sum symbol") &&
+        rejected_elf_mutation(mlir, exe, false, executable_flags(exe), 4, "SSE2 non-executable mapping",
+            "unsupported or ambiguous ELF executable mapping")
+}
+
+function check_sse2(tools: SumTools, llvm: string, llvm_id: string, mlir: Bytes, mlir_id: string) -> bool {
+    let path: string = t_tmp() + "/vector"
+    let object_id: string = compile_and_link(tools.clang, llvm, llvm_id, path, false)
+    if object_id == "" { return false }
+    let exe: Bytes = snapshot(path, ARTIFACT_CAP)
+    let exe_id: string = digest(exe)
+    let span: X86ElfSpan = x86_elf_counted_sum_span(exe.data, exe.len)
+    if !a_eq(check_bound_pair(mlir, exe, mlir_id, exe_id, true), "unsupported x86-64 counted_sum leaf extent",
+            "scalar model still rejects the SSE2 leaf") ||
+        !run_checked_leaf(path, mlir, exe, mlir_id, exe_id, false) ||
+        !sse2_elf_controls(mlir, exe, span.offset, mlir_id, exe_id) ||
+        !a_true("SSE2 object and ELF match their recorded identities",
+            s_eq(file_digest(path + ".o"), object_id) && matches(path, exe)) { return false }
+    outln("SSE2 object-flags=-O2 object-sha256=" + object_id + " complete-elf-sha256=" + exe_id +
+        " symbol=counted_sum symbol-bytes=" + s_itoa(span.size as i32) +
+        " symbol-sha256=" + sha256_hex_bytes(&exe.data[span.offset], span.size))
+    outln("SSE2: one MOVD read of offsets=0,1,2,3; constant=0 coefficients=1,1,1,1; pair-bound=510 final-bound=1020")
+    outln("SSE2: all 256^4 input assignments covered symbolically; native calls=1027")
+    return true
+}
+
+function check_counted_sum() -> bool {
+    if !a_true("requires native Linux x86-64", s_eq(uname_s(), "Linux") && s_eq(uname_m(), "x86_64")) {
+        return false
+    }
+    let source: string = reviewed_source()
+    let source_bytes: Bytes = bytes_of(source)
+    let mut loop: CountedLoop
+    if !a_eq(digest(source_bytes), SOURCE_SHA, "#2053 exact source bytes") ||
+        !a_eq_int(extract_named_loop(source, "counted_sum", &loop), 0, "read reviewed source loop") ||
+        !a_true("source extent and trips are four", loop.extent == 4 && loop.trips == 4) { return false }
+    let mut tools: SumTools
+    if !resolve_tools(&tools) { return false }
+    let compiler_id: string = file_digest(tools.flowc)
+    let checker_id: string = file_digest("/proc/self/exe")
+    let stem: string = t_tmp() + "/counted_sum"
+    let source_path: string = stem + ".flow"
+    let mlir_path: string = stem + ".mlir"
+    let llvm_path: string = stem + ".ll"
+    let driver_path: string = t_tmp() + "/driver.c"
+    let sections_path: string = t_tmp() + "/sections.ld"
+    if !a_true("snapshot compiler and compiled checkers", compiler_id != "" && checker_id != "") ||
+        !write_text(source_path, source) || !write_text(driver_path, DRIVER) ||
+        !write_text(sections_path, LINK_SECTIONS) ||
+        !emit_mlir(source_path, mlir_path, tools.flowc) { return false }
+    let mlir: Bytes = snapshot(mlir_path, 8192)
+    if !a_eq(check_typed_counted_sum(mlir), "", "complete typed counted_sum proof") ||
+        !lower_checked(mlir_path, mlir, llvm_path) { return false }
+    let llvm_id: string = file_digest(llvm_path)
+    let object_id: string = compile_and_link(tools.clang, llvm_path, llvm_id, stem, true)
+    if object_id == "" { return false }
+    let exe: Bytes = snapshot(stem, ARTIFACT_CAP)
+    let exe_id: string = digest(exe)
+    let mlir_id: string = digest(mlir)
+    let span: X86ElfSpan = x86_elf_counted_sum_span(exe.data, exe.len)
+    if !run_checked_leaf(stem, mlir, exe, mlir_id, exe_id, true) { return false }
+    if !typed_controls(mlir, exe, tools.flowc, source) || !elf_controls(mlir, exe, span.offset) ||
+        !check_sse2(tools, llvm_path, llvm_id, mlir, mlir_id) { return false }
+    if !a_true("confirm that all positive subjects still match the recorded identities",
+        matches(source_path, source_bytes) && matches(mlir_path, mlir) && matches(stem, exe) &&
+        s_eq(file_digest(llvm_path), llvm_id) && s_eq(file_digest(stem + ".o"), object_id) &&
+        s_eq(file_digest(tools.flowc), compiler_id) && s_eq(file_digest("/proc/self/exe"), checker_id) &&
+        matches(driver_path, bytes_of(DRIVER)) && matches(sections_path, bytes_of(LINK_SECTIONS))) { return false }
+    outln("source-sha256=" + SOURCE_SHA + " contract=" + CONTRACT)
+    outln("driver-sha256=" + sha256_hex(DRIVER) + " link-sections-sha256=" + sha256_hex(LINK_SECTIONS))
+    outln("flowc-sha256=" + compiler_id + " compiled-checkers-sha256=" + checker_id)
+    outln("typed-mlir-sha256=" + mlir_id + " llvm-ir-sha256=" + llvm_id)
+    outln("object-sha256=" + object_id + " complete-elf-sha256=" + exe_id)
+    outln("object-flags=" + SCALAR_FLAGS + " symbol=counted_sum symbol-bytes=32")
+    outln("typed and x86-64: loads=4 offsets=0,1,2,3 constant=0 coefficients=1,1,1,1 prefix-bounds=0..255*i")
+    outln("typed fault unreachable; all 256^4 input assignments covered symbolically; native calls=1027")
+    outln("assumptions=" + ASSUMPTIONS)
+    outln("scope excludes allocation provenance, concurrent mutation, and whole-process verification")
+    return true
+}
+
+function main() -> i32 {
+    if proc_argc() != 1 { return 2 }
+    t_begin("x86_counted_sum")
+    if !check_counted_sum() { return 1 }
+    outln("PASS x86_counted_sum")
+    return 0
+}
