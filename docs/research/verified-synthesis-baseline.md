@@ -291,6 +291,13 @@ precondition, where it is called `x0`. Multiple permitted outputs are valid
 for this check. The tool evaluates contracts supplied by the caller.
 Implementations need separate checks against those contracts.
 
+To check a change to a specification, run
+`./flow tool vs_scalar_contract refines PRE REFERENCE_POST CANDIDATE_POST`.
+The checker compares both postconditions on every byte output for each
+admitted input. Each candidate must permit at least one output per input.
+A newly permitted output yields a witness. The reference and candidate
+must both be defined throughout the admitted domain.
+
 ## Checking a linked arm64 function
 
 The experimental `vs_executable` tool checks this contract: for each
