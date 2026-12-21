@@ -1,0 +1,27 @@
+# Tool-local data shared by the two source readers and the Boolean checker.
+export const MAX_BOOL_SOURCE_BYTES: i32 = 4096
+export const MAX_BOOL_TOKENS: i32 = 255
+export const MAX_BOOL_INSTRUCTIONS: i32 = 256
+export const MAX_BOOL_PARAMS: i32 = 12
+
+export enum BoolOp { False, True, Param, Not, And, Or, Eq, Ne }
+
+export struct BoolInstruction {
+    op: BoolOp,
+    # Param uses the declaration slot in left. Other operands index earlier
+    # instructions. An unused operand is -1.
+    left: i32,
+    right: i32,
+}
+
+export struct BoolObligation {
+    param_count: i32,
+    instruction_count: i32,
+    # Left-to-right postorder; the last instruction is the conclusion.
+    instructions: [BoolInstruction; 256],
+}
+
+export struct BoolParamName {
+    start: i32,
+    end: i32,
+}

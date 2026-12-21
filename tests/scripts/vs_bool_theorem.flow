@@ -55,6 +55,13 @@ function main() -> i32 {
     t_start()
     t_end("closed_refutation", check("theorem closed() { therefore false }", 1, "refuted: therefore=false\n"))
     t_start()
+    t_end("empty_modules", check("theorem scope() { therefore true }module First {} module Second { # still empty\n}", 0, "bounded: 1 assignments\n"))
+    t_start()
+    t_end("contextual_witness", check("theorem Boolean/||.law(and: bool, or: bool, therefore: bool, assume: bool, by: bool, theorem: bool) { therefore not (and or or or therefore or assume or by or theorem) } module Empty {}",
+        1, "refuted: and=true or=false therefore=false assume=false by=false theorem=false therefore=false\n"))
+    t_start()
+    t_end("coordinate", check("theorem «left #» «middle»«right»() { therefore true }", 0, "bounded: 1 assignments\n"))
+    t_start()
     t_end("twelve_params", check("theorem max(a: bool, b: bool, c: bool, d: bool, e: bool, f: bool, g: bool, h: bool, i: bool, j: bool, k: bool, l: bool) { therefore l or not l }", 0, "bounded: 4096 assignments\n"))
     t_start()
     t_end("first_refutation_at_row_64", check("theorem boundary(a: bool, b: bool, c: bool, d: bool, e: bool, f: bool, g: bool) { therefore !g }",
