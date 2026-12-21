@@ -32,6 +32,7 @@ Prove AI-authored or human-authored programs against independently controlled sp
 - [ ] Reject stale, forged, mismatched, malformed and cyclic evidence; distinguish unknown, refuted, tested, bounded, guarded and proven.
 
 ### VS-02: first actual verifier
+- [x] Check the same reviewed increment return-value contract against the exact Flow source, independently evaluated typed MLIR, and linked Linux x86-64 executable for all 256 byte inputs. See the [bounded increment slice](#same-subject-typed-mlir-and-linux-x86-64-increment-evidence).
 - [ ] Define restricted typed scalar IR and independent reference semantics; initially exclude pointers, floats, effects, recursion, concurrency and FFI.
 - [ ] Generate verification conditions from existing theorem/assume/therefore AST before proof erasure; distinguish local assumptions from globally authorized axioms.
 - [ ] Encode fixed-width integer/boolean obligations in SMT-LIB, including definedness and traps. Check reference model against exhaustive small domains.
@@ -129,9 +130,8 @@ semantics, a caller following the Apple arm64 ABI, and a loader that maps the
 checked instructions at the linked address and leaves them unchanged. The
 claim covers only the named call. Startup, symbol interposition, caller
 behavior, other code and build provenance are outside its scope. Source-to-IR,
-optimizer and C/MLIR backend correctness, an executable theorem for Linux
-x86-64, and broader ARM64, runtime and target guarantees remain open under
-VP-14–18.
+optimizer and C/MLIR backend correctness, VP-17's general executable theorem,
+and broader arm64, runtime and target guarantees remain open under VP-14–18.
 
 #### Linked Linux x86-64 increment evidence
 
@@ -200,15 +200,95 @@ source-to-backend translation and runtime/FFI behavior remain outside this
 claim. General backend validation under VP-16 and VP-17's executable theorem
 remain open.
 
+#### Same-subject typed MLIR and Linux x86-64 increment evidence
+
+[#2070](https://github.com/flooooooooooow/flow/pull/2070), merged at
+`1ba4bae30d6b961014e060fb4dc6f74f8d14ef94`, completes one bounded
+return-value slice for the reviewed `increment(u8) -> u8` and the fixed
+`u8-add-one-mod-256` contract. The existing checker independently reads
+and evaluates the exact Flow source and linked ELF. A separate complete
+reader accepts a restricted, straight-line typed MLIR graph with the
+expected unsigned byte extension, constant, add, truncation and return.
+The typed evaluator, ELF model, freestanding native driver and finite oracle
+agree on all 256 inputs. The check passes the exact validated MLIR bytes
+to `mlir-lower` via a sealed Linux memfd and records the compiler and
+checker identities and source, typed MLIR, LLVM IR, object and ELF digests
+in the same run.
+[Native fixture](../../tests/scripts/vs_executable_x86.flow) ·
+[Typed reader fixture](../../tests/lang/test_vs_executable_x86_typed_increment.flow)
+
+The strict fixture rejects 40 malformed or unsupported typed structures and
+checks 768 evaluator rows. Raw identity rejects same-length stale MLIR
+before lowering. Sign extension and swapped addition operands preserve
+all 256 native return values and fail the structural check. Add-two
+typed/ELF variants and crossed pairs produce `(2, 2)`, `(2, 1)` and
+`(1, 2)` at `x=0`, with expected result `1`. Multiply-three remains
+unsupported, and the C-route replay record is rejected for the MLIR ELF.
+
+The #2070 local run on tree `ca0c27bcc798fbeef10aec816848b77e0ea00226`
+used GCC 14 and GNU ld 2.44 alongside LLVM/MLIR/Clang 22.1.8. Its
+typed MLIR, LLVM IR and object digests match the Ubuntu CI table above.
+The ELF digests are specific to their respective toolchains.
+[#2070 CI](https://github.com/flooooooooooow/flow/actions/runs/50794927002/job/156754343007)
+
+| Build environment | Static ELF SHA-256 |
+| --- | --- |
+| #2070 local, GCC 14 and GNU ld 2.44 | `b47325cce5878556870b0c7d2c5e6b7e54299e39a1273b273491e34c993ec69e` |
+| #2068 and #2070 CI, Ubuntu GCC 13.3 and GNU ld 2.42 | `7758eebceea042170a4f0373ca6da13c9eded31cad16b5e7c5d5d9bad65ead2c` |
+
+This evidence uses the same callable-symbol assumptions as #2068. It also
+trusts the typed reader and evaluator, Flow host, sealed-input handoff and
+private build directory. Typed identities are checked in the integration
+run. The persisted executable replay format still covers source and ELF
+identity. A canonical persisted typed certificate, a source-to-IR theorem,
+and general translation validation remain open.
+
 Rattle's AnTT-checked backend carries MIR proofs to x86-64 Linux executable
 behavior for programs without foreign code. Its expression-compiler theorem
 connects generated executable output to an interpreter in a model covering
 ELF loading and system calls. Rattle trusts its source-to-MIR front end, proof
 and bootstrap toolchain, and the correspondence between its machine and OS
-models and real systems. Each Flow increment check exhausts the byte domain
-for one source/artifact pair and a target-specific callable symbol.
+models and real systems. Flow's increment slice checks one fixed return
+contract at source, typed MLIR and the exact linked symbol by exhaustive
+finite evaluation. General compilation, ELF loading, syscalls and
+whole-program behavior remain open for Flow.
 [Rattle expression compiler](https://github.com/anthropics/rattle/tree/main/rattle/examples/exprc) ·
 [Rattle threat model](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md)
+
+#### Linked Linux x86-64 guarded call evidence
+
+[#2069](https://github.com/flooooooooooow/flow/pull/2069), merged at
+`8ba2edc8d7beb96627e5e9c7c7684248b1beb06b`, reuses #2050's reviewed
+`guarded` and `increment` source and four-clause contract. It builds the
+same fixture through Stage A, C and GCC, and through current Flow, typed
+MLIR, LLVM IR and Clang. Both routes produce static Linux x86-64 ELF
+executables. The checker snapshots each complete ELF, locates the two global
+function symbols and their executable mappings, checks all 17 bytes of
+`guarded` and the complete increment leaf, and resolves the relative
+tail jump to the entry of `increment`.
+
+Each route checks all 256 caller inputs, the callee precondition and result
+on the 255 nonzero tail-call paths, and the zero fallback at `x=0`.
+Native calls check all caller results and the 255 admitted callee inputs.
+Default LLVM inlining preserves all 256 caller values and fails the
+required call-edge check. A distinct destination with a byte-identical
+callee body also preserves values and fails exact destination checking.
+Add-two, a wrong fallback, a tightened callee precondition and changes
+to the conditional or tail-jump displacement supply distinct controls.
+[MLIR command fixture](../../tests/mlir_commands/x86_guarded_call.flow) ·
+[Flow source](../../tests/mlir_commands/fixtures/guarded_call.flow)
+
+The fixture records source, contract, driver, compiler, toolchain and
+artifact identities. Its Ubuntu 24.04 GCC 13.3 and LLVM/MLIR/Clang 22.1.8
+run reports byte-identical rebuilds for each route. The C ELF digest is
+`3d7a19ed6516f425c1e0ff01df485f8c9065ee4824c997d1402a380487011493`.
+The MLIR ELF digest is
+`1bbbdc265db7605c023504d6fa4c27ae5721338db3162d3a5c740c5836349a1e`.
+The claim assumes the System V AMD64 low-byte ABI, a valid return address
+across the tail call, faithful instruction semantics, validated static
+4 KiB ELF mappings and stable code. The checker, native driver, host and
+toolchains remain trusted. The check covers the one callable edge and the
+reviewed contract under VP-16.
 
 ## Acceptance matrix
 
@@ -264,27 +344,33 @@ results within their recorded scope.
 | Core language: one Boolean source theorem (VS-02) | **Bounded.** `vs_bool_theorem` was introduced in #2044, which reports 15 passing CLI cases at `9118c1944`, including distributivity. At `75bad753157d6e5a7d14de15778d842d7caa981f`, the tool extracts one assumption-free `therefore` before proof erasure into a private `BoolObligation`. It stores parameter and instruction counts and up to 256 typed Boolean instructions (`False`, `True`, `Param`, `Not`, `And`, `Or`, `Eq`, `Ne`). Operands refer to earlier instruction indices or, for `Param`, a declaration-order slot. The last instruction is the conclusion. The evaluator consumes only the extracted obligation after the parser arena is released. The language fixture checks canonical instructions across shifted AST IDs and source spans and compares truth tables with the finite scalar oracle. All 25 CLI controls passed, including exhaustive checks of 1 assignment for zero parameters and 4,096 for twelve, and first counterexamples at `a=true b=false` for equality and the false De Morgan mutant. The 255-token inequality chain remains accepted with one `Ne` instruction per `!=`. The PR reports that expanding it into `Eq` followed by `Not` rejected that input. Named assumptions, imports, proof methods, calls and malformed or over-budget inputs fail closed. At `7da867a0b4c2aa551af020d10dc403bb6e7e2100`, #2066 adds a separate private consumer after parser release. It validates counts, opcodes, arity, sentinels, parameter slots and exact ordered postorder, rejecting missing, reordered, forward, self, shared, dead and trailing instructions before evaluation. Its independently implemented 64-bit-block semantics passed 1,728 generated truth tables and 27 CLI controls, including first refutations at rows 64 and 4,095; all 101 script files passed in protected merge-group CI. Canonical structure still cannot establish which source produced a well-formed obligation. At `f17998b33ebf02f261e3fd409ebc5af207860c2b`, #2067 adds a separate byte scanner, precedence parser and postorder emitter that imports only the shared plain model. After parser release and before canonical checking or evaluation, it requires agreement with the compiler AST extractor on parameter and instruction counts, every active opcode and both operands, and each witness-name byte span in declaration order. The PR reports identical exit status, stdout and stderr against prior main for 4,840 distinct sources plus three path and argument cases. All 30 CLI controls passed. Compatibility covers the 1–4,096 non-NUL byte and 255-token bounds, comments and raw non-NUL claim-coordinate payloads, ordinary labels, path claims and triple-coordinate labels, contextual identifiers including `and` and `or` parameters, existing precedence and grouping, symbolic and word operators, and inert trailing empty modules. The source fixture rejects changed opcodes, parameter slots, operands and counts, an extra active instruction, and commutative reordering with an equivalent truth table. It also rejects swapped witness spans and substitution of an unused parameter's span even when canonical checking and the truth table agree. The PR reports that bypassing the comparison allowed incorrect witness names to be printed. Protected merge-group CI passed the language tests, all four script shards, strict Tier 2 and documentation checks. The agreement covers the two readings of the source in one run. The theorem label is outside the behavioral obligation. The compiler lexer, parser and extractor, the separate byte reader, shared representation, comparison, independent canonical checker and evaluator, Stage A build toolchain and host remain trusted. Persisted Boolean certificates, digests and replay, general VS-01 exact-subject binding and evidence promotion, assumptions, compiler lowering and executable correspondence remain open. [#2044](https://github.com/flooooooooooow/flow/pull/2044) · [#2065](https://github.com/flooooooooooow/flow/pull/2065) · [#2066](https://github.com/flooooooooooow/flow/pull/2066) · [#2067](https://github.com/flooooooooooow/flow/pull/2067) · [Queue CI](https://github.com/flooooooooooow/flow/actions/runs/50761356027) · [Fragment and reproduction](../third-party/flow-verify.md#boolean-theorems-from-source) · [CLI fixture](../../tests/scripts/vs_bool_theorem.flow) · [Language fixture](../../tests/lang/test_vs_bool_obligation.flow) · [Source reader fixture](../../tests/lang/test_vs_bool_source.flow) |
 | Core language models: finite postfix scalar expressions and contracts | **Bounded.** Value and definedness checking covers up to 65,536 `bool`/`u8` assignments. Replay recomputes the checker result. Synthesis checks one `u8` input over all 256 values, and contract checks enumerate the unary byte input/output relation. Wrapping, division by zero and downstream counterexamples exercise the model. General source translation, compiler lowering and execution remain open. [Scalar checking and synthesis](#bounded-scalar-checking-replay-and-synthesis) · [Finite contracts](#finite-contract-adequacy-and-composition) |
 | Core language models: finite scalar solver cross-check (VS-02) | **Bounded.** `vs_scalar_smt`, merged at `ffcdf682a0f340ebb2842809a7c5341338dbc609`, compares the exhaustive checker with optional 64-bit Z3 5.4.1 on QF_BV obligations that include definedness. It checks SAT witnesses with all inputs and both results fixed, and fails closed on missing solvers, unsupported inputs, malformed results, unknown or disagreement. The PR reports 17 focused tests at `e3acda285`, including nine SAT/UNSAT comparisons with the official Linux release. The version banner identifies a supported build string. Solver binary provenance remains an assumption. [#2043](https://github.com/flooooooooooow/flow/pull/2043) · [Fixture](../../tests/scripts/vs_scalar_smt.flow) |
-| Source and linked control flow: one caller and one callee | **Bounded.** The source checker and arm64 interpreter check the supplied entry and return contracts, including the callee precondition on the branch that takes the call. Both examine all 256 byte inputs. Replay binds the source, executable and contracts. [#2050](https://github.com/flooooooooooow/flow/pull/2050) |
+| Source and linked control flow: one caller and one callee | **Bounded.** The source checker and arm64 interpreter check the supplied entry and return contracts, including the callee precondition on the branch that takes the call. Both examine all 256 byte inputs. Arm64 replay binds the source, executable and contracts. The Linux x86-64 fixture reuses the same reviewed source and contract for both C and MLIR routes and separately checks the exact linked edge on all 255 nonzero inputs, with the zero fallback. [#2050](https://github.com/flooooooooooow/flow/pull/2050) · [Linux x86-64 guarded call](#linked-linux-x86-64-guarded-call-evidence) |
 | Core language models: independent unary byte certificates | **Bounded, independently replayed.** `vs_byte_certificate`, merged at `600c6a435`, reparses both supplied postfix claims, recomputes value and definedness for all 256 inputs, and checks the canonical table through end of record. The producer is outside the trusted base. The verifier, its finite semantics and its execution toolchain remain trusted. Eight merge-group fixture groups passed, including false equivalence, rebinding claims or definedness, reordered or duplicate rows, truncation and trailing bytes. [#2057](https://github.com/flooooooooooow/flow/pull/2057) · [Fixture](../../tests/scripts/vs_byte_certificate.flow) · [Queue CI](https://github.com/flooooooooooow/flow/actions/runs/50702299451/job/156453960000) |
 | Source control flow: acyclic unary byte functions | **Bounded.** `vs_cfg`, merged at `88a3d55b6`, validates types and definitions at joins before evaluating supplied contracts over every admitted byte input. The parser, lowering and evaluator remain trusted. Its 11 fixture groups cover two nested branch shapes, vacuity, unsupported loops and scope/type errors. The wrong contract is refuted at `x=255, output=42`. A separate native fixture compares all 256 inputs. The contract verdict covers the source model. [#2054](https://github.com/flooooooooooow/flow/pull/2054) · [Fixture](../../tests/scripts/vs_cfg.flow) |
 | Source and linked control flow: counted byte-array sum | **Bounded.** `vs_loop`, merged at `a3682c1ad`, checks the same prefix-sum recurrence in typed source declarations and a linked scalar arm64 loop. Extents 1 through 16 bound the maximum `i32` sum to 4,080. Replay recomputes the verdict on the identified source and executable bytes. The PR's macOS arm64 fixture at `b51a68e0a` refutes `i <= 4` at index 4 and rejects an add-to-subtract instruction change even when the executable digest is refreshed. The instruction fixture rejects 276 single-bit changes outside the trip-count immediate. Vectorized loops and other lowerings remain open. [#2053](https://github.com/flooooooooooow/flow/pull/2053) · [Native fixture](../../tests/scripts/vs_loop.flow) · [Instruction fixture](../../tests/lang/test_vs_loop_linked.flow) |
 | DSL expansions: flow blocks, dynamics, fields and shader | **Discovery only.** The census and parity suites locate expander code and regression fixtures. Proof coverage for expansion semantics, domain assumptions and numerical behavior remains open. [Feature census](../project/idiom-modernization/FEATURE-SURFACES.md) · [Flow-block parity](../../compiler/scripts/parity_flow_blocks.flow) |
 | Runtime and FFI: restricted macOS arm64 call boundaries | **Assumed.** The increment, caller/callee and counted sum checks assume the Apple arm64 ABI, a faithful processor model and a loader that preserves the encoded instructions. The sum also assumes a valid pointer to initialized, readable memory of the declared extent, stable throughout the call. Native fixtures exercise those boundaries. General runtime and foreign contracts, allocation, layout, lifetime and ownership obligations remain open. [Export ABI](../language/export-abi.md) · [Runtime ABI](../../runtime/ABI.md) · [Increment evidence](#linked-arm64-increment-evidence) · [#2050](https://github.com/flooooooooooow/flow/pull/2050) · [#2053](https://github.com/flooooooooooow/flow/pull/2053) |
-| Runtime and FFI: restricted Linux x86-64 call boundary | **Assumed.** The increment check assumes a direct System V byte call with a valid return address, a faithful processor model and a Linux loader that maps the checked bytes under the 4 KiB page model and leaves them stable. The native driver exercises this boundary. Process startup and broader runtime and foreign contracts remain open. [Increment evidence](#linked-linux-x86-64-increment-evidence) |
+| Runtime and FFI: restricted Linux x86-64 call boundaries | **Assumed.** The increment and guarded-call checks assume the System V AMD64 low-byte ABI, a valid return address preserved across the tail jump where present, faithful instruction semantics and a Linux loader that maps the checked static ELF bytes under the 4 KiB page model and leaves them stable. The native drivers exercise these boundaries. Process startup and broader runtime and foreign contracts remain open. [Increment evidence](#linked-linux-x86-64-increment-evidence) · [Guarded call evidence](#linked-linux-x86-64-guarded-call-evidence) |
+| Runtime and FFI: ABI v1 borrow with a reused owned output (VS-09) | **Tested.** On Linux x86-64 with Debian Clang 22.1.8, #2071 exercised a live aligned `i32[4]` and a populated `FlowFfiBuffer` from a successful owned handoff. Changing only the supplied stride from 4 to 8 yields `FLOW_FFI_ERR_STRIDE`, clears all seven output fields to their canonical empty values and preserves all four payload cells. A valid borrow then returns the exact input pointer and shows aliasing through writes in both directions. A test-private omitted-clear control failed at exit 63 despite returning the right error, and a distinct pointer to equal data failed at exit 66. The fixture keeps opaque metadata addresses live during the call and exercises no callbacks. Alignment rejection, mixed-invalid precedence, callback execution, general allocation lifetime or no-copy guarantees, other ABI types or targets, and compiler lowering remain open. [#2071](https://github.com/flooooooooooow/flow/pull/2071) · [Runtime ABI](../../runtime/ABI.md) · [Language fixture](../../tests/lang/test_ffi_buffer.flow) · [Native helper](../../tests/lang/ffi_buffer_abi_helper.h) |
 | Compilation stage: reachable unsigned divisions in compiler-produced typed MLIR | **Advisory, bounded.** `vs_division` checks all 65,536 pairs of two unrestricted bytes. The checker validates supported forward SSA operations, types, branch destinations and dominance, and requires every division to be reachable and every reached divisor to be nonzero. Replay binds source bytes, emitted MLIR, assumptions, and compiler and checker executable identities. The source filter, Stage A emission, checker model, launcher and host remain trusted. A wrong-argument guard refutes at `x=1, d=0` and a reversed division at `x=0, d=1`. The queue tree at `fd4c60656` passed 14 CLI cases and two strict language fixtures, covering a two-predecessor join, two distinct division sites, and rejection when one site is unreachable. [#2058](https://github.com/flooooooooooow/flow/pull/2058) · [#2060](https://github.com/flooooooooooow/flow/pull/2060) · [CLI fixture](../../tests/scripts/vs_division.flow) · [SSA fixture](../../tests/lang/test_vs_division_ssa.flow) · [Queue CI](https://github.com/flooooooooooow/flow/actions/runs/50709011871) |
 | Compilation stage: independent certificates for typed byte division | **Advisory, bounded, independently replayed.** `vs_division_certificate`, merged at `b57d8107ae`, independently parses freshly emitted typed MLIR, enumerates all 65,536 byte pairs, and recomputes the complete ordered division site list and visit counts. The guarded fixture visits its division site on 65,280 inputs and takes the fallback on 256. The two-site fixture records 255 and 65,025 visits, respectively. The verifier refutes a wrong-argument guard at `x=1, d=0`. It rejects omitted sites even when the record's count is corrected and all digests still match. Duplicate, reordered, extra, stale, malformed, truncated and trailing records are rejected, as are unsupported operations and unreachable division sites. Replay binds the source, emitted typed MLIR, assumptions, compiler and verifier binaries. The source filter, Stage A emission, verifier and its build toolchain, host and launcher remain trusted. The producer's parser, evaluator and site list are outside the trusted base. All four certificate CLI groups and three division language fixtures passed in merge-group CI. [#2062](https://github.com/flooooooooooow/flow/pull/2062) · [CLI fixture](../../tests/scripts/vs_division_certificate.flow) · [Language fixture](../../tests/lang/test_vs_division_certificate.flow) · [Queue CI](https://github.com/flooooooooooow/flow/actions/runs/50720433837) |
+| Compilation stage: independently checked typed MLIR for one linked increment (VS-02) | **Advisory, bounded.** The exact source, independently parsed and evaluated typed MLIR, linked ELF model and native driver agree on all 256 byte inputs with the fixed increment oracle. A sealed Linux memfd supplies the checked bytes to lowering, and the integration run records the LLVM IR, object and ELF identities. Structural controls reject value-preserving alternatives. The persisted replay format covers source and executable identities. Canonical persisted typed evidence and a general source-to-IR theorem remain open. [#2070](https://github.com/flooooooooooow/flow/pull/2070) · [Same-subject increment evidence](#same-subject-typed-mlir-and-linux-x86-64-increment-evidence) |
 | Compilation stage: closed FIR integer-addition folds (VS-04) | **Bounded.** `vs_fir_fold`, merged at `df9fac1915e50d173d03f4c6a7b87e318a30618f`, builds two FIR graphs from the same source and runs `const_fold` on one. It compares the replacement constant at the same operation and result for additions with two direct decimal byte constants whose sum is below 256. The controls accept `7 + 8`, report `255 + 1` as unsupported, and reject mutated operands and replacements. A file with zero qualifying additions is unsupported. The PR reports passing command and graph controls at `c96e12498`, with the graph fixture compiled using GCC 14.2. [#2045](https://github.com/flooooooooooow/flow/pull/2045) · [Command fixture](../../tests/scripts/vs_fir_fold.flow) · [Graph fixture](../../tests/lang/test_vs_fir_fold.flow) |
 | Compilation target: macOS arm64, restricted linked Mach-O symbols | **Bounded and tested.** Stage A and Apple Clang build the native fixtures. The increment checker interprets `_increment` over all 256 inputs and refutes the `+2` build. Separate linked checks cover the one-caller/one-callee pair and the fixed-extent byte sum. Process behavior and general compiler-stage correctness remain open. [Increment artifact and controls](#linked-arm64-increment-evidence) · [#2050](https://github.com/flooooooooooow/flow/pull/2050) · [#2053](https://github.com/flooooooooooow/flow/pull/2053) |
 | Compilation target: Linux x86-64, one linked ELF symbol | **Bounded and tested.** The checker and the native driver agree on all 256 byte inputs at `increment` for the C and MLIR routes. Replay checks exact source and executable identities and rejects a C-route record for the MLIR ELF. An add-two artifact remains refuted after its digest is updated in the record. The compiler-built multiply-three leaf is unsupported. The MLIR command gate records toolchain identities, artifact hashes and byte-identical same-toolchain rebuilds. General ELF validation and translation correctness remain open. [Increment artifacts and controls](#linked-linux-x86-64-increment-evidence) · [#2063](https://github.com/flooooooooooow/flow/pull/2063) · [#2068](https://github.com/flooooooooooow/flow/pull/2068) |
+| Compilation target: Linux x86-64, one linked guarded call edge | **Bounded and tested.** Both the C and MLIR builds pass all 256 caller inputs, 255 callee inputs and exact tail-call paths, and the zero fallback. Value-preserving inlining and a byte-identical decoy fail the edge check. The exact static ELF artifacts and separate build routes are recorded under the restricted callable-symbol assumptions. General backend, process and runtime guarantees remain open. [#2069](https://github.com/flooooooooooow/flow/pull/2069) · [Guarded call artifacts and controls](#linked-linux-x86-64-guarded-call-evidence) |
 
-Independent per-site certificates now cover the typed division pilot. The
-unary expression certificates and linked Mach-O and ELF checks cover other
-subjects.
-The end-to-end slice still requires a reviewed return-value contract for the
-same Flow function and translation evidence connecting its independently checked
-typed obligations to the exact executable on one target. Correctness of
-source-to-MLIR lowering, standard SMT certificate checking, general FIR
-translation validation and whole-program equivalence remain open.
+One bounded same-subject return-value slice is complete for the reviewed
+Linux x86-64 increment. Independent unary expression certificates and the
+typed division no-fault certificates cover separate subjects. The
+[#2064 quotient candidate](https://github.com/flooooooooooow/flow/pull/2064)
+remains draft pending explicit approval of its distinct return-value
+contract and the adequacy of its trust boundary, plus native Apple Silicon
+build and run qualification.
+General VS-01 and VS-02, canonical persisted typed certificates, a
+source-to-IR theorem, standard SMT certificate checking, general backend
+validation, whole-program equivalence, and general runtime and FFI
+verification remain open.
 
 Continue VS-01 and VS-02 in separate narrow slices. Review the evidence binding and promotion boundary, and validate the connection between the finite scalar verifier and Flow obligations with positive and negative controls. Keep the trusted fragment limited until these gates pass.
 

@@ -22,6 +22,7 @@
 #
 # Needs mlir-opt and mlir-translate (LLVM_PATH, or brew --prefix llvm).
 # The Linux x86-64 increment check also needs clang and cc.
+# The guarded call check uses LLVM 22 tools, GCC and GNU ld.
 
 import "tools/flow_cli/sys.flow"
 import "scripts/tools/lib/testrun.flow"
@@ -397,7 +398,7 @@ function main() -> i32 {
             continue
         }
         if s_eq(kind, "native-x86") {
-            # This case checks native execution and exact-byte replay in
+            # These cases check linked bytes and native execution in
             # place. Tool identities and artifact digests are run evidence.
             if record {
                 continue

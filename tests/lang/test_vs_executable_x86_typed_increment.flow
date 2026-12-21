@@ -1,0 +1,75 @@
+import "tools/flow_cli/sys.flow"
+import "tools/vs_executable_x86/typed_increment.flow"
+
+const MLIR: string = "module {\n  func.func @increment(%arg0: i8) -> i8 {\n    %0 = arith.constant 1 : i32\n    %1 = arith.extui %arg0 : i8 to i32\n    %2 = arith.addi %1, %0 : i32\n    %3 = arith.trunci %2 : i32 to i8\n    func.return %3 : i8\n  }\n}\n"
+
+function parse(text: string) -> i32 {
+    return typed_increment_addend(Bytes { data: text as ptr<u8>, len: s_len(text) as i64 })
+}
+
+function rejects(before: string, after: string) -> bool {
+    let changed: string = s_replace(MLIR, before, after)
+    return !s_eq(changed, MLIR) && parse(changed) == -1
+}
+
+function rejects_nul() -> bool {
+    let mut bytes: [u8; 512]
+    let len: i64 = s_len(MLIR) as i64
+    let src: ptr<u8> = MLIR as ptr<u8>
+    let mut i: i64 = 0
+    while i < len {
+        bytes[i] = src[i]
+        i = i + 1
+    }
+    bytes[len] = 0
+    if typed_increment_addend(Bytes { data: &bytes[0], len: len + 1 }) != -1 { return false }
+    bytes[8] = 0
+    return typed_increment_addend(Bytes { data: &bytes[0], len: len }) == -1
+}
+
+function main() -> i32 {
+    let add_one: i32 = parse(MLIR)
+    let add_two: i32 = parse(s_replace(MLIR, "constant 1", "constant 2"))
+    let add_max: i32 = parse(s_replace(MLIR, "constant 1", "constant 255"))
+    if add_one != 1 || add_two != 2 || add_max != 255 || parse("\t\r\n" + MLIR + " ") != 1 { return 1 }
+    if parse(s_replace(MLIR, "%arg0", "%input")) != 1 ||
+        parse(s_replace(MLIR, "%0", "%amount")) != 1 ||
+        parse(s_replace(MLIR, "\n    ", "\n\t")) != 1 { return 2 }
+    let mut x: i32 = 0
+    while x < 256 {
+        if typed_increment_eval(add_one, x as u8) != (x + 1) % 256 ||
+            typed_increment_eval(add_two, x as u8) != (x + 2) % 256 ||
+            typed_increment_eval(add_max, x as u8) != (x + 255) % 256 { return 3 }
+        x = x + 1
+    }
+    if typed_increment_eval(add_two, 0) != 2 || typed_increment_eval(-1, 0) != -1 ||
+        typed_increment_eval(256, 0) != -1 { return 4 }
+
+    if !rejects("@increment", "@other") || !rejects("func.func @", "func.func private @") ||
+        !rejects("%arg0: i8)", "%arg0: i8, %extra: i8)") || !rejects("%arg0: i8", "%arg0: i16") ||
+        !rejects("-> i8", "-> i32") || !rejects("constant 1 : i32", "constant 1 : i8") ||
+        !rejects("i8 to i32", "i8 to i64") || !rejects("i32 to i8", "i64 to i8") ||
+        !rejects("func.return %3 : i8", "func.return %3 : i32") { return 5 }
+    if !rejects("arith.extui", "arith.extsi") || !rejects("%1, %0", "%0, %1") ||
+        !rejects("arith.addi", "arith.muli") || !rejects("%1, %0 : i32", "%1, %0 overflow<nsw> : i32") ||
+        !rejects("arith.trunci", "arith.bitcast") || !rejects("constant 1", "constant 256") ||
+        !rejects("constant 1", "constant -1") || !rejects("constant 1", "constant 01") ||
+        !rejects("constant 1", "constant 1x") { return 6 }
+    if !rejects("%0 = arith.constant", "%arg0 = arith.constant") ||
+        !rejects("%1 = arith.extui", "%0 = arith.extui") || !rejects("%2 = arith.addi", "%1 = arith.addi") ||
+        !rejects("%3 = arith.trunci", "%2 = arith.trunci") || !rejects("%1, %0", "%1, %1") ||
+        !rejects("%1, %0", "%4, %0") || !rejects("%1, %0", "%3, %0") ||
+        !rejects("func.return %3", "func.return %arg0") ||
+        !rejects("%3 = arith.trunci", "func.return %arg0 : i8\n    %3 = arith.trunci") { return 7 }
+    if !rejects("%0 = arith.constant 1 : i32\n    %1 = arith.extui %arg0 : i8 to i32",
+        "%1 = arith.extui %arg0 : i8 to i32\n    %0 = arith.constant 1 : i32") ||
+        !rejects("func.return", "%extra = arith.constant 1 : i32\n    func.return") ||
+        !rejects("func.return", "^bb0:\n    func.return") ||
+        !rejects("module {", "module attributes {flag} {") ||
+        !rejects("-> i8 {", "-> i8 attributes {flag} {") ||
+        !rejects("  }\n}", "  }\n  func.func private @other()\n}") { return 8 }
+    if parse(MLIR + "module {}") != -1 || parse(MLIR + "// trailing") != -1 ||
+        parse(MLIR + "}") != -1 || parse(s_slice(MLIR, 0, s_len(MLIR) - 2)) != -1 ||
+        !rejects_nul() || typed_increment_addend(Bytes { data: null, len: 1 }) != -1 { return 9 }
+    return 0
+}
