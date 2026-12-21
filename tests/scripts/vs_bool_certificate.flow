@@ -273,9 +273,11 @@ function wrong_checker(ctx: ptr<ReplayTest>) -> i32 {
     let rebound_record: string = t_tmp() + "/wrong-checker.cert"
     let rebound_text: string = s_replace(ctx.record, "checker-sha256=" + ctx.checker_sha, "checker-sha256=" + wrong_sha)
     if !write_text(rebound_record, rebound_text) { return T_FAIL }
+    let launch: string = tool_path("launch")
+    if s_len(launch) == 0 { return T_FAIL }
     # Spoof a real executable pathname as argv[0] while executing the checker.
-    let forged_argv0: ptr<ProcStrs> = sl_of3("env", "--argv0=" + ctx.producer, ctx.checker)
-    let mislabeled_argv0: ptr<ProcStrs> = sl_of3("env", "--argv0=" + ctx.producer, ctx.checker)
+    let forged_argv0: ptr<ProcStrs> = sl_of3(launch, ctx.checker, ctx.producer)
+    let mislabeled_argv0: ptr<ProcStrs> = sl_of3(launch, ctx.checker, ctx.producer)
     if !replay_argv(forged_argv0, wrong_sha, ctx.source, ctx.source_sha, PROFILE, rebound_record, 2, "", "unsupported: unexpected running checker image\n") ||
         !run_replay(ctx.checker, ctx.checker_sha, ctx.source, ctx.source_sha, PROFILE, rebound_record, 2, "", BINDING) ||
         !replay_argv(mislabeled_argv0, ctx.checker_sha, ctx.source, ctx.source_sha, PROFILE, record, 0, "checked: 4 assignments\n", "") ||
