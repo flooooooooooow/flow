@@ -160,13 +160,45 @@ tables, ambiguous load mappings and unsupported instruction spans.
 [ELF fixture](../../tests/lang/test_vs_executable_x86_elf.flow) ·
 [Instruction fixture](../../tests/lang/test_vs_executable_x86_machine.flow)
 
+For VP-16, #2068 added a second build route for the same fixed `increment`
+contract at `abcf150cc84bd88441b5ecca7ed480fb559b52d0`. The current Flow compiler
+emits typed MLIR, MLIR lowers to LLVM IR, Clang emits an x86-64 object, and the
+GNU toolchain statically links it with the freestanding native driver.
+The linked leaf is `8d 47 01 c3` (`lea eax, [rdi+1]` followed by `ret`). The
+driver matches all 256 inputs, and `vs_executable_x86` records and replays the
+exact source and MLIR-built ELF. Replay rejects the valid C-route record for
+the distinct MLIR-built ELF. The compiler-built add-two control fails the
+native check and, with its executable digest in the increment record, replay
+refutes it at `x=0, expected=1, source=1, executable=2`. The compiler-built
+multiply-three control reaches the decoder and is rejected for unsupported
+leaf instructions.
+[#2068](https://github.com/flooooooooooow/flow/pull/2068) ·
+[MLIR command fixture](../../tests/mlir_commands/cases.txt)
+
+Protected merge-group CI passed all 90 MLIR command cases. On Ubuntu LLVM,
+MLIR and Clang 22.1.8, GCC 13.3.0 and GNU ld 2.42, two builds in separate
+directories produced byte-identical MLIR, LLVM IR, object and ELF files.
+The CI Flow compiler binary had SHA-256
+`385ec44c77db7c14c1c6ec5daacd6d5672fe7be16819c933e1d7dbbaa1caec46`.
+[Merge-group CI](https://github.com/flooooooooooow/flow/actions/runs/50778819075/job/156699789344)
+
+| CI artifact | SHA-256 |
+| --- | --- |
+| Typed MLIR | `b08704b55d978f2c5e485d6009dd33525f326367a4f9f1e0629559b9110c8411` |
+| LLVM IR | `7cda3dc6c47a5fefb345d8409241954efc40dd8371c07b8292663d7123a695c5` |
+| x86-64 object | `18317573bf71bd9751d6cd809208a4a125af65d6ba3d36350fdec4a2f57b4d2a` |
+| Static ELF | `7758eebceea042170a4f0373ca6da13c9eded31cad16b5e7c5d5d9bad65ead2c` |
+
 The claim covers a direct call to the named symbol under the System V byte
 calling convention with a valid return address. It trusts the source
 recognizer, checker and its build toolchain, processor semantics, the Linux
 loader under the 4 KiB page model, and stable instruction bytes during the
-call. Process entrypoint behavior, other functions, general ELF validation,
+call. The MLIR route also trusts Flow source-to-MLIR lowering, MLIR-to-LLVM
+lowering, LLVM/Clang code generation and GNU linking with the native driver.
+Process entrypoint behavior, other functions, general ELF validation,
 source-to-backend translation and runtime/FFI behavior remain outside this
-claim. VP-17's executable theorem remains open.
+claim. General backend validation under VP-16 and VP-17's executable theorem
+remain open.
 
 Rattle's AnTT-checked backend carries MIR proofs to x86-64 Linux executable
 behavior for programs without foreign code. Its expression-compiler theorem
@@ -243,7 +275,7 @@ results within their recorded scope.
 | Compilation stage: independent certificates for typed byte division | **Advisory, bounded, independently replayed.** `vs_division_certificate`, merged at `b57d8107ae`, independently parses freshly emitted typed MLIR, enumerates all 65,536 byte pairs, and recomputes the complete ordered division site list and visit counts. The guarded fixture visits its division site on 65,280 inputs and takes the fallback on 256. The two-site fixture records 255 and 65,025 visits, respectively. The verifier refutes a wrong-argument guard at `x=1, d=0`. It rejects omitted sites even when the record's count is corrected and all digests still match. Duplicate, reordered, extra, stale, malformed, truncated and trailing records are rejected, as are unsupported operations and unreachable division sites. Replay binds the source, emitted typed MLIR, assumptions, compiler and verifier binaries. The source filter, Stage A emission, verifier and its build toolchain, host and launcher remain trusted. The producer's parser, evaluator and site list are outside the trusted base. All four certificate CLI groups and three division language fixtures passed in merge-group CI. [#2062](https://github.com/flooooooooooow/flow/pull/2062) · [CLI fixture](../../tests/scripts/vs_division_certificate.flow) · [Language fixture](../../tests/lang/test_vs_division_certificate.flow) · [Queue CI](https://github.com/flooooooooooow/flow/actions/runs/50720433837) |
 | Compilation stage: closed FIR integer-addition folds (VS-04) | **Bounded.** `vs_fir_fold`, merged at `df9fac1915e50d173d03f4c6a7b87e318a30618f`, builds two FIR graphs from the same source and runs `const_fold` on one. It compares the replacement constant at the same operation and result for additions with two direct decimal byte constants whose sum is below 256. The controls accept `7 + 8`, report `255 + 1` as unsupported, and reject mutated operands and replacements. A file with zero qualifying additions is unsupported. The PR reports passing command and graph controls at `c96e12498`, with the graph fixture compiled using GCC 14.2. [#2045](https://github.com/flooooooooooow/flow/pull/2045) · [Command fixture](../../tests/scripts/vs_fir_fold.flow) · [Graph fixture](../../tests/lang/test_vs_fir_fold.flow) |
 | Compilation target: macOS arm64, restricted linked Mach-O symbols | **Bounded and tested.** Stage A and Apple Clang build the native fixtures. The increment checker interprets `_increment` over all 256 inputs and refutes the `+2` build. Separate linked checks cover the one-caller/one-callee pair and the fixed-extent byte sum. Process behavior and general compiler-stage correctness remain open. [Increment artifact and controls](#linked-arm64-increment-evidence) · [#2050](https://github.com/flooooooooooow/flow/pull/2050) · [#2053](https://github.com/flooooooooooow/flow/pull/2053) |
-| Compilation target: Linux x86-64, one linked ELF symbol | **Bounded and tested.** The checker and the native driver agree on all 256 byte inputs at `increment`. Replay checks exact source and executable identities. An add-two artifact remains refuted after its digest is updated in the record. General ELF validation and translation correctness remain open. [Increment artifact and controls](#linked-linux-x86-64-increment-evidence) · [#2063](https://github.com/flooooooooooow/flow/pull/2063) |
+| Compilation target: Linux x86-64, one linked ELF symbol | **Bounded and tested.** The checker and the native driver agree on all 256 byte inputs at `increment` for the C and MLIR routes. Replay checks exact source and executable identities and rejects a C-route record for the MLIR ELF. An add-two artifact remains refuted after its digest is updated in the record. The compiler-built multiply-three leaf is unsupported. The MLIR command gate records toolchain identities, artifact hashes and byte-identical same-toolchain rebuilds. General ELF validation and translation correctness remain open. [Increment artifacts and controls](#linked-linux-x86-64-increment-evidence) · [#2063](https://github.com/flooooooooooow/flow/pull/2063) · [#2068](https://github.com/flooooooooooow/flow/pull/2068) |
 
 Independent per-site certificates now cover the typed division pilot. The
 unary expression certificates and linked Mach-O and ELF checks cover other

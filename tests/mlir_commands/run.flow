@@ -21,6 +21,7 @@
 # compiler/scripts/gate_lib.flow, the rules parity_mlir uses.
 #
 # Needs mlir-opt and mlir-translate (LLVM_PATH, or brew --prefix llvm).
+# The Linux x86-64 increment check also needs clang and cc.
 
 import "tools/flow_cli/sys.flow"
 import "scripts/tools/lib/testrun.flow"
@@ -393,6 +394,30 @@ function main() -> i32 {
             continue
         }
         if record and s_ends(name, "_rt") {
+            continue
+        }
+        if s_eq(kind, "native-x86") {
+            # This case checks native execution and exact-byte replay in
+            # place. Tool identities and artifact digests are run evidence.
+            if record {
+                continue
+            }
+            if sl_len(only) == 0 and (not s_eq(uname_s(), "Linux") or not s_eq(uname_m(), "x86_64")) {
+                outln("SKIP " + name + " (requires native Linux x86-64)")
+                continue
+            }
+            let argv: ptr<ProcStrs> = sl_of1("./flow")
+            sl_extend(argv, sl_tail(words, 2))
+            let command: ptr<ProcCmd> = cmd(argv)
+            tr_cmd_cd(command, root)
+            cmd_no_stdin(command)
+            proc_timeout_ms(command, 300000)
+            if run(command) == 0 {
+                pass = pass + 1
+            } else {
+                fail = fail + 1
+                sl_push(failed, name)
+            }
             continue
         }
         run_case(root, name, kind, sl_tail(words, 2))
