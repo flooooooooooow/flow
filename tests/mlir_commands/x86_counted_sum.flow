@@ -6,6 +6,7 @@ import "tools/vs_executable_x86/elf.flow"
 import "tools/vs_loop/source.flow"
 import "tools/vs_counted_sum_x86/typed.flow"
 import "tools/vs_counted_sum_x86/machine.flow"
+import "tools/vs_counted_sum_x86/vector.flow"
 import std.process { ProcCmd, ProcStrs, proc_argc, proc_env, proc_env_clear, proc_pid }
 
 # Keep the checked bytes immutable across the pathname-based lowering CLI,
@@ -42,7 +43,7 @@ extern {
 const SOURCE_FIXTURE: string = "tests/scripts/vs_loop.flow"
 const SOURCE_SHA: string = "3f0abe679da34a21ec30ad387c782aea091129ac8828adc9610010244f3638c5"
 const CONTRACT: string = "exact-byte-array-sum"
-const ASSUMPTIONS: string = "four initialized readable stable bytes; nonwrapping base; SysV RDI/EAX and valid return; checked static Linux 4 KiB ELF mapping; modeled instructions"
+const ASSUMPTIONS: string = "four initialized readable stable bytes; nonwrapping base; SysV RDI/EAX and valid return; checked static Linux 4 KiB ELF mapping; Linux sealing and procfd; stable local artifacts; modeled instruction semantics including SSE2"
 const SCALAR_FLAGS: string = "-O2 -fno-vectorize -fno-slp-vectorize -fno-unroll-loops"
 const ARTIFACT_CAP: i64 = 16777216
 
@@ -216,14 +217,15 @@ function compile_and_link(clang: string, llvm: string, llvm_id: string, stem: st
     return object_id
 }
 
-function check_bound_pair(mlir: Bytes, exe: Bytes, mlir_id: string, exe_id: string) -> string {
+function check_bound_pair(mlir: Bytes, exe: Bytes, mlir_id: string, exe_id: string, scalar: bool) -> string {
     if mlir_id == "" || !s_eq(digest(mlir), mlir_id) { return "stale typed MLIR" }
     if exe_id == "" || !s_eq(digest(exe), exe_id) { return "stale complete ELF" }
     let typed: string = check_typed_counted_sum(mlir)
     if typed != "" { return typed }
     let span: X86ElfSpan = x86_elf_counted_sum_span(exe.data, exe.len)
     if span.offset < 0 { return span.error }
-    return check_counted_sum_machine(&exe.data[span.offset], span.size)
+    let leaf: ptr<u8> = &exe.data[span.offset]
+    return if scalar { check_counted_sum_machine(leaf, span.size) } else { check_counted_sum_sse2(leaf, span.size) }
 }
 
 function typed_controls(checked: Bytes, exe: Bytes, flowc: string, source: string) -> bool {
@@ -242,13 +244,13 @@ function typed_controls(checked: Bytes, exe: Bytes, flowc: string, source: strin
     if !a_true("stale MLIR differs only in whitespace and keeps its length",
         spaced.len == checked.len && !s_eq(digest(spaced), digest(checked))) ||
         !a_eq(check_typed_counted_sum(spaced), "", "stale MLIR remains admissible in isolation") ||
-        !a_eq(check_bound_pair(spaced, exe, digest(checked), digest(exe)), "stale typed MLIR", "reject stale MLIR") {
+        !a_eq(check_bound_pair(spaced, exe, digest(checked), digest(exe), true), "stale typed MLIR", "reject stale MLIR") {
         return false
     }
     # This changed byte extension can feed a different sum while preserving
     # input shape. Rebinding its digest still requires the typed proof.
     let sign_extended: Bytes = bytes_of(s_replace(original, "arith.extui", "arith.extsi"))
-    return a_eq(check_bound_pair(sign_extended, exe, digest(sign_extended), digest(exe)),
+    return a_eq(check_bound_pair(sign_extended, exe, digest(sign_extended), digest(exe), true),
         "unsupported typed counted_sum MLIR", "reject sign extension with refreshed MLIR digest")
 }
 
@@ -286,7 +288,7 @@ function symbol_name_site(exe: Bytes) -> i64 {
     return found
 }
 
-function rejected_elf_mutation(mlir: Bytes, exe: Bytes, site: i64, value: u8, label: string, reason: string) -> bool {
+function rejected_elf_mutation(mlir: Bytes, exe: Bytes, scalar: bool, site: i64, value: u8, label: string, reason: string) -> bool {
     if !a_true("locate and change " + label, site >= 0 && site < exe.len && exe.data[site] != value) {
         return false
     }
@@ -296,8 +298,8 @@ function rejected_elf_mutation(mlir: Bytes, exe: Bytes, site: i64, value: u8, la
     exe.data[site] = value
     let refreshed: string = digest(exe)
     let ok: bool = a_true("refresh complete ELF digest for " + label, !s_eq(refreshed, before)) &&
-        a_eq(check_bound_pair(mlir, exe, mlir_id, before), "stale complete ELF", "reject prior identity for " + label) &&
-        a_eq(check_bound_pair(mlir, exe, mlir_id, refreshed), reason, "reject rebound " + label)
+        a_eq(check_bound_pair(mlir, exe, mlir_id, before, scalar), "stale complete ELF", "reject prior identity for " + label) &&
+        a_eq(check_bound_pair(mlir, exe, mlir_id, refreshed, scalar), reason, "reject rebound " + label)
     exe.data[site] = original
     if ok { outln(label + " rejected with refreshed ELF digest: " + reason) }
     return ok
@@ -308,39 +310,71 @@ function elf_controls(mlir: Bytes, exe: Bytes, offset: i64) -> bool {
     let exe_id: string = digest(exe)
     let osabi: u8 = exe.data[7]
     exe.data[7] = if osabi == 0 { 3 } else { 0 }
-    let stale: bool = a_eq(check_bound_pair(mlir, exe, mlir_id, exe_id), "stale complete ELF", "reject stale ELF") &&
-        a_eq(check_bound_pair(mlir, exe, mlir_id, digest(exe)), "", "alternate OSABI preserves the proved leaf")
+    let stale: bool = a_eq(check_bound_pair(mlir, exe, mlir_id, exe_id, true), "stale complete ELF", "reject stale ELF") &&
+        a_eq(check_bound_pair(mlir, exe, mlir_id, digest(exe), true), "", "alternate OSABI preserves the proved leaf")
     exe.data[7] = osabi
     let opcode: string = "unsupported x86-64 counted_sum instruction or operand"
-    return stale && rejected_elf_mutation(mlir, exe, offset + 17, 0xbe, "sign-extended load", opcode) &&
-        rejected_elf_mutation(mlir, exe, offset + 19, 0x0e, "wrong load base", opcode) &&
-        rejected_elf_mutation(mlir, exe, offset + 19, 0x17, "wrong load index", opcode) &&
-        rejected_elf_mutation(mlir, exe, offset + 19, 0x4f, "wrong load scale", opcode) &&
-        rejected_elf_mutation(mlir, exe, offset + 20, 0x29, "subtract instead of add", opcode) &&
-        rejected_elf_mutation(mlir, exe, offset + 24, 0xc9, "decrement instead of increment", opcode) &&
-        rejected_elf_mutation(mlir, exe, offset + 28, 5, "wrong trip count", "x86-64 counted_sum backedge reaches index four") &&
-        rejected_elf_mutation(mlir, exe, offset + 30, 0xf2, "branch into load", "invalid x86-64 counted_sum backedge target") &&
-        rejected_elf_mutation(mlir, exe, symbol_name_site(exe), 67, "wrong function symbol", "missing or ambiguous ELF counted_sum symbol") &&
-        rejected_elf_mutation(mlir, exe, executable_flags(exe), 4, "non-executable mapping", "unsupported or ambiguous ELF executable mapping")
+    return stale && rejected_elf_mutation(mlir, exe, true, offset + 17, 0xbe, "sign-extended load", opcode) &&
+        rejected_elf_mutation(mlir, exe, true, offset + 19, 0x0e, "wrong load base", opcode) &&
+        rejected_elf_mutation(mlir, exe, true, offset + 19, 0x17, "wrong load index", opcode) &&
+        rejected_elf_mutation(mlir, exe, true, offset + 19, 0x4f, "wrong load scale", opcode) &&
+        rejected_elf_mutation(mlir, exe, true, offset + 20, 0x29, "subtract instead of add", opcode) &&
+        rejected_elf_mutation(mlir, exe, true, offset + 24, 0xc9, "decrement instead of increment", opcode) &&
+        rejected_elf_mutation(mlir, exe, true, offset + 28, 5, "wrong trip count", "x86-64 counted_sum backedge reaches index four") &&
+        rejected_elf_mutation(mlir, exe, true, offset + 30, 0xf2, "branch into load", "invalid x86-64 counted_sum backedge target") &&
+        rejected_elf_mutation(mlir, exe, true, symbol_name_site(exe), 67, "wrong function symbol", "missing or ambiguous ELF counted_sum symbol") &&
+        rejected_elf_mutation(mlir, exe, true, executable_flags(exe), 4, "non-executable mapping", "unsupported or ambiguous ELF executable mapping")
 }
 
-function vector_control(tools: SumTools, llvm: string, llvm_id: string, mlir: Bytes) -> bool {
+function run_checked_leaf(path: string, mlir: Bytes, exe: Bytes, mlir_id: string, exe_id: string, scalar: bool) -> bool {
+    let model: string = if scalar { "scalar" } else { "SSE2" }
+    return a_eq(check_bound_pair(mlir, exe, mlir_id, exe_id, scalar), "", "same-subject typed MLIR and " + model + " ELF proofs") &&
+        a_true("execute only the checked " + model + " ELF", matches(path, exe)) &&
+        step(sl_of1(path), "run " + model + " guard-page native basis and samples") &&
+        a_file_is(t_out(), "1024 basis; zero=0 mixed=373 max=1020\n") &&
+        a_true("native " + model + " ELF identity remains stable", matches(path, exe))
+}
+
+# Change only the memory snapshots. Each mutation is checked with both its
+# original and refreshed digest, and none reaches the native driver.
+function sse2_elf_controls(mlir: Bytes, exe: Bytes, offset: i64, mlir_id: string, exe_id: string) -> bool {
+    # snapshot() supplies an extra readable NUL byte after the complete ELF.
+    let trailing: Bytes = Bytes { data: exe.data, len: exe.len + 1 }
+    let opcode: string = "unsupported x86-64 SSE2 counted_sum instruction or operand"
+    let result: string = "x86-64 SSE2 counted_sum result is not the exact byte sum"
+    return a_eq(check_bound_pair(mlir, trailing, mlir_id, exe_id, false), "stale complete ELF", "reject stale ELF with trailing byte") &&
+        a_eq(check_bound_pair(mlir, trailing, mlir_id, digest(trailing), false),
+            "invalid ELF header table bounds", "reject rebound ELF with trailing byte") &&
+        rejected_elf_mutation(mlir, exe, false, offset + 2, 0x6f, "SSE2 wider load", opcode) &&
+        rejected_elf_mutation(mlir, exe, false, offset + 3, 0x06, "SSE2 wrong load base", opcode) &&
+        rejected_elf_mutation(mlir, exe, false, offset + 16, 0x00, "SSE2 PSHUFD immediate", result) &&
+        rejected_elf_mutation(mlir, exe, false, offset + 38, 0x01, "SSE2 PEXTRW lane", result) &&
+        rejected_elf_mutation(mlir, exe, false, offset + 39, 0x90, "SSE2 missing RET", opcode) &&
+        rejected_elf_mutation(mlir, exe, false, symbol_name_site(exe), 67, "SSE2 wrong function symbol",
+            "missing or ambiguous ELF counted_sum symbol") &&
+        rejected_elf_mutation(mlir, exe, false, executable_flags(exe), 4, "SSE2 non-executable mapping",
+            "unsupported or ambiguous ELF executable mapping")
+}
+
+function check_sse2(tools: SumTools, llvm: string, llvm_id: string, mlir: Bytes, mlir_id: string) -> bool {
     let path: string = t_tmp() + "/vector"
     let object_id: string = compile_and_link(tools.clang, llvm, llvm_id, path, false)
     if object_id == "" { return false }
     let exe: Bytes = snapshot(path, ARTIFACT_CAP)
+    let exe_id: string = digest(exe)
     let span: X86ElfSpan = x86_elf_counted_sum_span(exe.data, exe.len)
-    if !a_true("default -O2 produced a vector load", span.offset >= 0 && span.size >= 4 &&
-        exe.data[span.offset] == 0x66 && exe.data[span.offset + 1] == 0x0f &&
-        exe.data[span.offset + 2] == 0x6e && exe.data[span.offset + 3] == 0x07) { return false }
-    let id: string = digest(exe)
-    let rejected: bool = a_eq(check_bound_pair(mlir, exe, digest(mlir), id),
-        "unsupported x86-64 counted_sum leaf extent", "reject vectorized artifact with its own digest")
-    if rejected {
-        outln("default -O2 vectorized object-sha256=" + object_id + " elf-sha256=" + id +
-            " symbol-bytes=" + s_itoa(span.size as i32))
-    }
-    return rejected
+    if !a_eq(check_bound_pair(mlir, exe, mlir_id, exe_id, true), "unsupported x86-64 counted_sum leaf extent",
+            "scalar model still rejects the SSE2 leaf") ||
+        !run_checked_leaf(path, mlir, exe, mlir_id, exe_id, false) ||
+        !sse2_elf_controls(mlir, exe, span.offset, mlir_id, exe_id) ||
+        !a_true("SSE2 object and ELF match their recorded identities",
+            s_eq(file_digest(path + ".o"), object_id) && matches(path, exe)) { return false }
+    outln("SSE2 object-flags=-O2 object-sha256=" + object_id + " complete-elf-sha256=" + exe_id +
+        " symbol=counted_sum symbol-bytes=" + s_itoa(span.size as i32) +
+        " symbol-sha256=" + sha256_hex_bytes(&exe.data[span.offset], span.size))
+    outln("SSE2: one MOVD read of offsets=0,1,2,3; constant=0 coefficients=1,1,1,1; pair-bound=510 final-bound=1020")
+    outln("SSE2: all 256^4 input assignments covered symbolically; native calls=1027")
+    return true
 }
 
 function check_counted_sum() -> bool {
@@ -377,12 +411,9 @@ function check_counted_sum() -> bool {
     let exe_id: string = digest(exe)
     let mlir_id: string = digest(mlir)
     let span: X86ElfSpan = x86_elf_counted_sum_span(exe.data, exe.len)
-    if !a_eq(check_bound_pair(mlir, exe, mlir_id, exe_id), "", "same-subject typed MLIR and complete ELF proofs") ||
-        !a_true("execute only the checked complete ELF", matches(stem, exe)) ||
-        !step(sl_of1(stem), "run guard-page native basis and samples") ||
-        !a_file_is(t_out(), "1024 basis; zero=0 mixed=373 max=1020\n") { return false }
+    if !run_checked_leaf(stem, mlir, exe, mlir_id, exe_id, true) { return false }
     if !typed_controls(mlir, exe, tools.flowc, source) || !elf_controls(mlir, exe, span.offset) ||
-        !vector_control(tools, llvm_path, llvm_id, mlir) { return false }
+        !check_sse2(tools, llvm_path, llvm_id, mlir, mlir_id) { return false }
     if !a_true("confirm that all positive subjects still match the recorded identities",
         matches(source_path, source_bytes) && matches(mlir_path, mlir) && matches(stem, exe) &&
         s_eq(file_digest(llvm_path), llvm_id) && s_eq(file_digest(stem + ".o"), object_id) &&

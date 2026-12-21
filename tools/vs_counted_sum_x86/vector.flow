@@ -1,0 +1,109 @@
+# A word is an affine form with constant zero in four independent byte
+# variables. Each variable is in [0,255]; all coefficients are nonnegative.
+struct Sse2Word {
+    coefficients: [i32; 4],
+}
+
+function add_words(dst: ptr<Sse2Word>, src: ptr<Sse2Word>, limit: i32) -> bool {
+    let mut lane: i32 = 0
+    while lane < 8 {
+        let mut upper: i32 = 0
+        let mut input: i32 = 0
+        while input < 4 {
+            let coefficient: i32 = dst[lane].coefficients[input] + src[lane].coefficients[input]
+            dst[lane].coefficients[input] = coefficient
+            upper = upper + 255 * coefficient
+            input = input + 1
+        }
+        # PADDW adds independently modulo 2^16. This bound proves no lane wraps.
+        if upper > limit { return false }
+        lane = lane + 1
+    }
+    return true
+}
+
+function shuffle_dwords(dst: ptr<Sse2Word>, src: ptr<Sse2Word>, control: i32) {
+    let mut dword: i32 = 0
+    while dword < 4 {
+        let selected: i32 = (control >> (2 * dword)) & 3
+        dst[2 * dword] = src[2 * selected]
+        dst[2 * dword + 1] = src[2 * selected + 1]
+        dword = dword + 1
+    }
+}
+
+function shift_dwords(words: ptr<Sse2Word>, count: i32) -> bool {
+    if count == 0 { return true }
+    # Use the word model only for shifts that leave whole words intact.
+    # PSRLD zeroes every dword when the count is at least 32.
+    if count != 16 && count < 32 { return false }
+    let zero: Sse2Word = Sse2Word { coefficients: [0, 0, 0, 0] }
+    let mut lane: i32 = 0
+    while lane < 8 {
+        words[lane] = if count == 16 { words[lane + 1] } else { zero }
+        words[lane + 1] = zero
+        lane = lane + 2
+    }
+    return true
+}
+
+# Decode the complete admitted SysV leaf with exact prefixes, opcodes and
+# ModR/M operands. Interpret the three imm8 operands from the actual bytes.
+# The only subject-memory access is MOVD's m32 read at [RDI]; RET also reads
+# the assumed valid return address.
+export function check_counted_sum_sse2(data: ptr<u8>, size: i64) -> string {
+    if data == null || size != 40 { return "unsupported x86-64 SSE2 counted_sum leaf extent" }
+    let encoding: [u8; 40] = [
+        0x66, 0x0f, 0x6e, 0x07,    # MOVD xmm0, dword [rdi], no REX.W
+        0x66, 0x0f, 0xef, 0xc9,    # PXOR xmm1, xmm1
+        0x66, 0x0f, 0x60, 0xc1,    # PUNPCKLBW xmm0, xmm1
+        0x66, 0x0f, 0x70, 0xc8, 0, # PSHUFD xmm1, xmm0, imm8
+        0x66, 0x0f, 0xfd, 0xc8,    # PADDW xmm1, xmm0
+        0x66, 0x0f, 0x6f, 0xc1,    # MOVDQA xmm0, xmm1
+        0x66, 0x0f, 0x72, 0xd0, 0, # PSRLD xmm0, imm8
+        0x66, 0x0f, 0xfd, 0xc1,    # PADDW xmm0, xmm1
+        0x66, 0x0f, 0xc5, 0xc0, 0, # PEXTRW eax, xmm0, imm8
+        0xc3,                     # RET
+    ]
+    let mut at: i32 = 0
+    while at < 40 {
+        if at != 16 && at != 29 && at != 38 && data[at] != encoding[at] {
+            return "unsupported x86-64 SSE2 counted_sum instruction or operand"
+        }
+        at = at + 1
+    }
+
+    # MOVD places bytes [RDI+0..3] in little-endian order and clears the
+    # upper 96 bits. PXOR clears all of XMM1. PUNPCKLBW interleaves low
+    # bytes of XMM0 with those zeros, forming eight unsigned words.
+    let zero: Sse2Word = Sse2Word { coefficients: [0, 0, 0, 0] }
+    let mut xmm0: [Sse2Word; 8]
+    let mut xmm1: [Sse2Word; 8]
+    let mut lane: i32 = 0
+    while lane < 8 {
+        xmm0[lane] = zero
+        if lane < 4 { xmm0[lane].coefficients[lane] = 1 }
+        lane = lane + 1
+    }
+
+    shuffle_dwords(&xmm1[0], &xmm0[0], data[16] as i32)
+    if !add_words(&xmm1[0], &xmm0[0], 510) { return "x86-64 SSE2 counted_sum pair bound failed" }
+    lane = 0
+    while lane < 8 {
+        xmm0[lane] = xmm1[lane]
+        lane = lane + 1
+    }
+    if !shift_dwords(&xmm0[0], data[29] as i32) { return "unsupported x86-64 SSE2 counted_sum shift" }
+    if !add_words(&xmm0[0], &xmm1[0], 1020) { return "x86-64 SSE2 counted_sum final bound failed" }
+
+    # PEXTRW selects the low three bits of imm8 and zero-extends that word
+    # to EAX. Exact unit coefficients imply the range [0,1020] and equality
+    # to the reviewed sum for every one of the 256^4 independent inputs.
+    let eax: Sse2Word = xmm0[(data[38] as i32) & 7]
+    let mut input: i32 = 0
+    while input < 4 {
+        if eax.coefficients[input] != 1 { return "x86-64 SSE2 counted_sum result is not the exact byte sum" }
+        input = input + 1
+    }
+    return ""
+}
