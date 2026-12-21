@@ -6,6 +6,7 @@
 #   spirv     `flow mlir <args>` with --emit-spirv; exit status and SPIR-V bytes
 #   pipeline  the mlir-opt --pass-pipeline for the flags (--print-pass-pipeline)
 #   out       `flow <args>`; filtered stdout and stderr, and the exit status
+#   native-x86  `flow <args>`; assertions and build evidence on Linux x86-64
 # @WORK@ is replaced by the case's scratch directory.
 
 # flow mlir: the MLIR text of every fixture and the demo programs.
@@ -108,3 +109,4 @@ audio_gpu_gain out compile-audio examples/audio/gpu_gain_demo.flow --mlir
 mlir_tensor_scalars mlir compiler/fixtures/mlir_opt/tensor_scalars.flow --lenient
 mlir_tensor_boundary mlir compiler/fixtures/mlir_opt/tensor_boundary.flow --lenient
 mlir_tensor_hot_loop mlir compiler/fixtures/mlir_opt/tensor_hot_loop.flow --lenient
+x86_increment native-x86 tool tests/scripts/vs_executable_x86.flow --mlir
