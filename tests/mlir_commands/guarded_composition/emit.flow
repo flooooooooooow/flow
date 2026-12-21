@@ -1,0 +1,84 @@
+# Feed the pathname-based emitter only a sealed reviewed source and compiler.
+import "tests/mlir_commands/guarded_composition/format.flow"
+import "tests/mlir_commands/guarded_composition/model.flow"
+import "tools/flow_cli/sys.flow"
+import "tools/vs_executable/io.flow"
+import std.process { ProcCmd, ProcResult, proc_env, proc_env_clear, proc_ok, proc_pid, proc_timeout_ms }
+
+@cEmbed("#ifdef __linux__
+#include <linux/memfd.h>
+#include <sys/syscall.h>
+#include <fcntl.h>
+#include <unistd.h>
+#ifndef F_ADD_SEALS
+#define F_ADD_SEALS 1033
+#define F_SEAL_SEAL 1
+#define F_SEAL_SHRINK 2
+#define F_SEAL_GROW 4
+#define F_SEAL_WRITE 8
+#endif
+#endif
+static int32_t seal_compose_input(uint8_t *bytes, int64_t len) {
+#ifdef __linux__
+    int fd = (int)syscall(SYS_memfd_create, \"flow-guarded-composition-input\", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+    if (fd < 0) return -1;
+    if (flow_cli_write(fd, bytes, len) == len &&
+        fcntl(fd, F_ADD_SEALS, F_SEAL_SEAL | F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE) == 0) return fd;
+    close(fd);
+#endif
+    return -1;
+}")
+
+extern {
+    function seal_compose_input(bytes: ptr<u8>, len: i64) -> i32
+}
+
+function sealed_path(fd: i32) -> string {
+    return "/proc/" + s_itoa(proc_pid()) + "/fd/" + s_itoa(fd)
+}
+
+function run_emitter(source: string, compiler: string, output: string) -> bool {
+    let emit: ptr<ProcCmd> = cmd(sl_of1(compiler))
+    proc_env_clear(emit)
+    let settings = s_lines(COMPOSE_SETTINGS)
+    let mut i: i32 = 0
+    while i < sl_len(settings) {
+        let setting: string = sl_get(settings, i)
+        let eq: i32 = s_find_byte(setting, 61, 0)
+        proc_env(emit, s_slice(setting, 0, eq), s_from(setting, eq + 1))
+        i = i + 1
+    }
+    proc_env(emit, "FLOWC_IN", source)
+    proc_env(emit, "FLOWC_OUT", output)
+    proc_timeout_ms(emit, 30000)
+    cmd_no_stdin(emit)
+    cmd_quiet_out(emit)
+    cmd_capture_err(emit)
+    let result: ptr<ProcResult> = run_result(emit)
+    if proc_ok(result) { return true }
+    errln("strict compiler exit=" + s_itoa(result.exit_code) + " " + result.error + result.stderr)
+    return false
+}
+
+export function compose_emit(source: Bytes, compiler: Bytes, output: string) -> bool {
+    if !compose_reviewed_source(source) {
+        errln("reviewed source snapshot unavailable (length=" + s_itoa(source.len as i32) +
+            ", sha256=" + compose_id(source) + ")")
+        return false
+    }
+    if !compose_within(compiler, COMPOSE_TOOL_CAP) {
+        errln("compiler snapshot outside byte limit")
+        return false
+    }
+    let source_fd: i32 = seal_compose_input(source.data, source.len)
+    if source_fd < 0 {
+        errln("could not seal reviewed source")
+        return false
+    }
+    let compiler_fd: i32 = seal_compose_input(compiler.data, compiler.len)
+    if compiler_fd < 0 { errln("could not seal compiler") }
+    let ok: bool = compiler_fd >= 0 && run_emitter(sealed_path(source_fd), sealed_path(compiler_fd), output)
+    let closed_source: i32 = close(source_fd)
+    let closed_compiler: i32 = if compiler_fd >= 0 { close(compiler_fd) } else { -1 }
+    return ok && closed_source == 0 && closed_compiler == 0
+}

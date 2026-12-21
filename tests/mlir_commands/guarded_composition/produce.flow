@@ -1,0 +1,83 @@
+# Untrusted producer. Its tables are claims about the fixed fixture.
+import "tests/mlir_commands/guarded_composition/format.flow"
+import "tools/flow_cli/sys.flow"
+import "tools/vs_executable/io.flow"
+import std.process { proc_argc, proc_argv }
+
+function claimed_increment(x: i32) -> i32 {
+    return (x + 1) % 256
+}
+
+function claimed_guarded(x: i32) -> i32 {
+    return if x == 0 { 0 } else { claimed_increment(x) }
+}
+
+function callee_claim(inputs: ComposeInputs) -> string {
+    let mut text: string = compose_header(inputs) + COMPOSE_CALLEE_PRE
+    let mut x: i32 = 0
+    while x < 256 {
+        text = text + compose_row("callee-pre", x, (x != 0) as i32)
+        x = x + 1
+    }
+    x = 1
+    while x < 256 {
+        text = text + compose_row("callee-allows", x, claimed_increment(x))
+        x = x + 1
+    }
+    text = text + compose_post_counts("callee", 65280, 255) + COMPOSE_CALLEE_VALUES + compose_row("callee-outside-pre-value", 0, 1)
+    x = 1
+    while x < 256 {
+        text = text + compose_row("callee-value", x, claimed_increment(x))
+        x = x + 1
+    }
+    return text
+}
+
+function caller_claim() -> string {
+    let mut text: string = COMPOSE_CALLER_PRE
+    let mut x: i32 = 0
+    while x < 256 {
+        text = text + compose_row("caller-pre", x, 1)
+        x = x + 1
+    }
+    x = 0
+    while x < 256 {
+        text = text + compose_row("caller-allows", x, claimed_guarded(x))
+        x = x + 1
+    }
+    text = text + compose_post_counts("caller", 65536, 256) + COMPOSE_CALLS + compose_row("fallback", 0, 0)
+    x = 1
+    while x < 256 {
+        text = text + compose_row("call", x, x)
+        x = x + 1
+    }
+    text = text + COMPOSE_CALLER_VALUES
+    x = 0
+    while x < 256 {
+        text = text + compose_row("caller-value", x, claimed_guarded(x))
+        x = x + 1
+    }
+    return text
+}
+
+function main() -> i32 {
+    if proc_argc() != 7 { return reject("expected SOURCE RAW_MLIR CONTRACT COMPILER CHECKER CERTIFICATE") }
+    let inputs: ComposeInputs = ComposeInputs {
+        source: snapshot(proc_argv(1), COMPOSE_SOURCE_CAP),
+        ir: snapshot(proc_argv(2), COMPOSE_IR_CAP),
+        contract: snapshot(proc_argv(3), COMPOSE_CONTRACT_CAP),
+        compiler_id: compose_id(snapshot(proc_argv(4), COMPOSE_TOOL_CAP)),
+        checker_id: compose_id(snapshot(proc_argv(5), COMPOSE_TOOL_CAP)),
+    }
+    if inputs.source.len <= 0 || inputs.ir.len <= 0 || inputs.contract.len <= 0 ||
+        inputs.compiler_id == "" || inputs.checker_id == "" { return reject("missing certificate input") }
+    let callee: string = callee_claim(inputs)
+    let record: string = callee + compose_link(compose_bytes(callee)) + caller_claim()
+    let path: string = proc_argv(6)
+    let temp: string = mktemp_file(path + ".XXXXXX")
+    if temp == "" { return reject("cannot create certificate") }
+    let ok: bool = s_len(record) as i64 <= COMPOSE_RECORD_CAP && write_text(temp, record) && move_file(temp, path)
+    rm_f(temp)
+    if !ok { return reject("cannot persist certificate") }
+    return 0
+}
