@@ -1,0 +1,144 @@
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+import "tools/doc_examples/sha256.flow"
+import "tools/vs_executable/io.flow"
+import "tools/vs_executable_x86/elf.flow"
+import std.process { ProcCmd, ProcStrs, proc_env_clear, proc_env, proc_input }
+
+const SOURCE: string = "tests/scripts/fixtures/vs_executable_x86/increment.flow"
+
+# Freestanding driver. At Linux process entry, RSP is aligned for the call
+# to check_increment. Exit via the Linux syscall so there are no relocations
+# from a native startup library. The checker never runs supplied executables.
+const DRIVER: string = "#include <stdint.h>\nextern uint8_t increment(uint8_t);\nint check_increment(void) {\n    for (unsigned x = 0; x < 256; ++x)\n        if (increment((uint8_t)x) != (x + 1) % 256) return 1;\n    return 0;\n}\n__asm__(\".global _start\\n.type _start,@function\\n_start:\\n call check_increment\\n mov %eax,%edi\\n mov $60,%eax\\n syscall\\n.size _start,.-_start\\n\");\n"
+
+function emit_and_link(source: string, artifact: string) -> bool {
+    let c: string = t_tmp() + "/increment.c"
+    let driver: string = t_tmp() + "/driver.c"
+    if !write_text(driver, DRIVER) { return false }
+    let emit: ptr<ProcCmd> = t_cmd(sl_of1(t_root() + "/compiler/build/flowc_bootstrap"))
+    proc_env_clear(emit)
+    proc_env(emit, "FLOWC_TYPECHECK", "1")
+    proc_env(emit, "FLOWC_BUNDLE", "1")
+    proc_env(emit, "FLOWC_DIR", t_root())
+    proc_env(emit, "FLOWC_IN", source)
+    proc_env(emit, "FLOWC_OUT", c)
+    if t_run(emit) != 0 {
+        t_cat(t_err())
+        return false
+    }
+    let argv: ptr<ProcStrs> = sl_of3("cc", "-O2", "-fno-pie")
+    sl_push2(argv, "-no-pie", "-static")
+    sl_push2(argv, "-nostdlib", "-ffunction-sections")
+    sl_push2(argv, "-fcf-protection=none", "-fno-stack-protector")
+    sl_push2(argv, "-Wl,--gc-sections", "-Wl,-z,max-page-size=4096")
+    sl_push2(argv, c, driver)
+    sl_push2(argv, "-o", artifact)
+    if t_run_argv(argv) != 0 {
+        t_cat(t_err())
+        return false
+    }
+    return true
+}
+
+function check_tool(mode: string, source: string, artifact: string, record: string,
+                    expected: i32, diagnosis: string) -> bool {
+    let argv: ptr<ProcStrs> = sl_of3("./flow", "tool", "vs_executable_x86")
+    sl_push(argv, mode)
+    sl_push2(argv, source, artifact)
+    let command: ptr<ProcCmd> = t_cmd(argv)
+    if s_eq(mode, "replay") { proc_input(command, record) }
+    if a_eq_int(t_run(command), expected, mode + " " + artifact) &&
+        a_contains(read_text(t_out()) + read_text(t_err()), diagnosis) { return true }
+    t_cat(t_out())
+    t_cat(t_err())
+    return false
+}
+
+function write_mutation(exe: Bytes, path: string, byte: i64, replacement: u8) -> bool {
+    let original: u8 = exe.data[byte]
+    exe.data[byte] = replacement
+    let ok: bool = write_bytes(path, exe.data, exe.len)
+    exe.data[byte] = original
+    return ok
+}
+
+function replay_and_refute(source: string, artifact: string, exe: Bytes, span: X86ElfSpan) -> bool {
+    if !check_tool("record", source, artifact, "", 0, "assignments=256") { return false }
+    let record: string = read_text(t_out())
+    let src: Bytes = snapshot(source, 4096)
+    if src.len <= 0 { return false }
+    let source_id: string = sha256_hex_bytes(src.data, src.len)
+    let old_id: string = sha256_hex_bytes(exe.data, exe.len)
+    if !a_contains(record, "source-sha256=" + source_id + "\n") ||
+        !a_contains(record, "executable-sha256=" + old_id + "\n") ||
+        !check_tool("replay", source, artifact, record, 0, "replayed: exact source and executable match") ||
+        !check_tool("replay", source, artifact, record + "\n", 2, "record differs") { return false }
+
+    let bad: string = t_tmp() + "/changed_leaf"
+    if !write_mutation(exe, bad, span.offset + 2, 2) { return false }
+    let bad_exe: Bytes = snapshot(bad, 16777216)
+    if bad_exe.len != exe.len { return false }
+    let rebound: string = s_replace(record, old_id, sha256_hex_bytes(bad_exe.data, bad_exe.len))
+    let witness: string = "refuted: x=0 expected=1 source=1 executable=2"
+    if !check_tool("record", source, bad, "", 1, witness) ||
+        !check_tool("replay", source, bad, record, 2, "record differs") ||
+        !check_tool("replay", source, bad, rebound, 1, witness) { return false }
+
+    let metadata: string = t_tmp() + "/other_valid_artifact"
+    let alternate_osabi: u8 = if exe.data[7] == 0 { 3 } else { 0 }
+    if !write_mutation(exe, metadata, 7, alternate_osabi) ||
+        !check_tool("record", source, metadata, "", 0, "assignments=256") ||
+        !check_tool("replay", source, metadata, record, 2, "record differs") { return false }
+
+    let edited: string = t_tmp() + "/changed_source.flow"
+    let original: string = read_text(source)
+    if !write_text(edited, original + "\n") ||
+        !check_tool("replay", edited, artifact, record, 2, "record differs") ||
+        !write_text(edited, s_replace(original, "x + 1", "x + 2")) ||
+        !check_tool("record", edited, artifact, "", 1, "x=0 expected=1 source=2 executable=1") ||
+        !write_text(edited, s_replace(original, "x + 1", "x * 1")) ||
+        !check_tool("record", edited, artifact, "", 2, "source outside the increment fragment") { return false }
+    return true
+}
+
+function reject_malformed(source: string, exe: Bytes, span: X86ElfSpan) -> bool {
+    let path: string = t_tmp() + "/malformed"
+    if !write_bytes(path, exe.data, exe.len - 1) ||
+        !check_tool("record", source, path, "", 2, "invalid ELF header table bounds") ||
+        !write_bytes(path, exe.data, exe.len + 1) ||
+        !check_tool("record", source, path, "", 2, "invalid ELF header table bounds") ||
+        !write_mutation(exe, path, 18, 183) ||
+        !check_tool("record", source, path, "", 2, "expected a static Linux x86-64 ELF") ||
+        !write_mutation(exe, path, span.offset, 144) ||
+        !check_tool("record", source, path, "", 2, "unsupported x86-64 leaf instructions") { return false }
+    return true
+}
+
+function native_fixture() -> i32 {
+    if !s_eq(uname_s(), "Linux") || !s_eq(uname_m(), "x86_64") { return t_skip("requires native Linux x86-64") }
+    let need: i32 = t_need("cc")
+    if need != T_PASS { return need }
+    let source: string = t_root() + "/" + SOURCE
+    let artifact: string = t_tmp() + "/increment"
+    if !emit_and_link(source, artifact) || !a_eq_int(t_run_argv(sl_of1(artifact)), 0, "native 256-byte exhaustive check") {
+        return T_FAIL
+    }
+    let exe: Bytes = snapshot(artifact, 16777216)
+    let span: X86ElfSpan = x86_elf_increment_span(exe.data, exe.len)
+    if !a_true("locate the complete four-byte symbol", span.offset >= 0 && span.size == 4) {
+        t_cat(t_err())
+        outln(span.error)
+        return T_FAIL
+    }
+    if !replay_and_refute(source, artifact, exe, span) || !reject_malformed(source, exe, span) { return T_FAIL }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("vs_executable_x86")
+    t_start()
+    t_end("elf_record_replay_and_native_check", native_fixture())
+    t_done()
+    return 0
+}

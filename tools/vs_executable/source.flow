@@ -1,0 +1,52 @@
+import "tools/flow_cli/sys.flow"
+import "compiler/src/lexer.flow"
+import "compiler/src/token.flow"
+
+extern {
+    function memcmp(a: ptr<u8>, b: ptr<u8>, n: i64) -> i32
+}
+
+function space_only(src: ptr<u8>, start: i32, end: i32) -> bool {
+    let mut i: i32 = start
+    while i < end {
+        let c: u8 = src[i]
+        if c != 32 && c != 9 && c != 10 && c != 13 { return false }
+        i = i + 1
+    }
+    return true
+}
+
+# Recognize the complete typed declaration. Only the decimal addend varies.
+export function increment_source_addend(source: Bytes) -> i32 {
+    let shape: string = "export function increment(x: u8) -> u8 { return x + 1 }"
+    let mut pattern: Lexer = flowc_lexer_new(shape as ptr<u8>, s_len(shape) as i32)
+    let mut input: Lexer = flowc_lexer_new(source.data, source.len as i32)
+    let mut end: i32 = 0
+    let mut addend: i32 = -1
+    while true {
+        let a: Token = flowc_lexer_next(&pattern)
+        let b: Token = flowc_lexer_next(&input)
+        if a.kind != b.kind || !space_only(source.data, end, b.start) { return -1 }
+        end = b.end
+        if a.kind == TOK_EOF {
+            if b.start != source.len as i32 { return -1 }
+            return addend
+        }
+        let width: i32 = b.end - b.start
+        if a.kind == TOK_INT {
+            if width < 1 || width > 3 || (width > 1 && source.data[b.start] == 48) { return -1 }
+            addend = 0
+            let mut j: i32 = b.start
+            while j < b.end {
+                let digit: i32 = source.data[j] as i32 - 48
+                if digit < 0 || digit > 9 { return -1 }
+                addend = addend * 10 + digit
+                j = j + 1
+            }
+            if addend > 255 { return -1 }
+        } elif a.end - a.start != width || memcmp(&(shape as ptr<u8>)[a.start], &source.data[b.start], width as i64) != 0 {
+            return -1
+        }
+    }
+    return -1
+}
