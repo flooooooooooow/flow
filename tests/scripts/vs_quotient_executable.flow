@@ -130,10 +130,10 @@ function record_controls() -> i32 {
     let fixed: string = t_root() + "/" + SOURCE
     let path: string = t_tmp() + "/quotient"
     if !write_bytes(path, &data[0], 464) ||
-        !check("record", fixed, path, "", 0, "contract-status=proposed") { return T_FAIL }
+        !check("record", fixed, path, "", 0, "contract-status=reviewed") { return T_FAIL }
     let evidence: string = read_text(t_out())
     let digest: string = sha256_hex_bytes(&data[0], 464)
-    let good: string = "checked: typed safety and candidate contract on the exact linked symbol"
+    let good: string = "checked: typed safety and reviewed contract on the exact linked symbol"
     let mismatch: string = "evidence differs from the exact subjects or derived obligations"
     let site: i32 = s_find(evidence, "\nsite ", 0)
     if site < 0 || !a_contains(evidence, "\nsites=1\nno-division=256\n") ||
@@ -143,7 +143,7 @@ function record_controls() -> i32 {
         !check("replay", fixed, path, s_replace(s_slice(evidence, 0, site + 1), "sites=1", "sites=0"), 2, mismatch) ||
         !check("replay", fixed, path, evidence + "trailing\n", 2, mismatch) ||
         !check("replay", fixed, path, "", 2, mismatch) ||
-        !check("replay", fixed, path, s_replace(evidence, "proposed", "reviewed"), 2, mismatch) ||
+        !check("replay", fixed, path, s_replace(evidence, "reviewed", "proposed"), 2, mismatch) ||
         !check("replay", fixed, path, s_replace(evidence, "floor(x/d)", "ceil(x/d)"), 2, mismatch) ||
         !check("replay", fixed, path, changed_digest(evidence, "contract-sha256"), 2, mismatch) ||
         !check("replay", fixed, path, changed_digest(evidence, "source-sha256"), 2, mismatch) ||
@@ -195,7 +195,7 @@ function typed_controls() -> i32 {
         !write_text(path, s_replace(source, "return 0", "return 1")) ||
         !check("record", path, absent, "", 1, "typed return x=0 d=0 expected=0 actual=1") ||
         !write_text(path, source + "\n") ||
-        !check("record", path, absent, "", 2, "expected the exact proposed quotient fixture") { return T_FAIL }
+        !check("record", path, absent, "", 2, "expected the exact reviewed quotient fixture") { return T_FAIL }
     return T_PASS
 }
 

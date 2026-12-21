@@ -10,7 +10,7 @@ import "tools/vs_quotient_executable/machine.flow"
 
 const FIXTURE: string = "export function quotient(x: u8, d: u8) -> u8 {\n    if d == 0 { return 0 }\n    return x / d\n}\n"
 const CONTRACT: string = "quotient-u8-total-v1: all x,d in 0..255; if d=0 return 0; otherwise return floor(x/d)\n"
-const CLAIM: string = "vs-quotient-executable/1\ncontract-status=proposed\ntarget=macos-arm64-thin-macho\nmodel=a64-quotient-cbz-udiv-movz-ret/1\nsymbol=_quotient\ncall-assumptions=apple-arm64-zero-extended-w0-w1,stable-code,loader-mapping,valid-return\nassignments=65536\n"
+const CLAIM: string = "vs-quotient-executable/1\ncontract-status=reviewed\ntarget=macos-arm64-thin-macho\nmodel=a64-quotient-cbz-udiv-movz-ret/1\nsymbol=_quotient\ncall-assumptions=apple-arm64-zero-extended-w0-w1,stable-code,loader-mapping,valid-return\nassignments=65536\n"
 
 function quotient_oracle(x: i32, d: i32) -> i32 {
     if d == 0 { return 0 }
@@ -78,9 +78,9 @@ function main() -> i32 {
     if safety != 0 { return safety }
     let typed: i32 = check_typed_returns(&returns[0])
     if typed != 0 { return typed }
-    # Only the exact proposed fixture is eligible. The broader pilot is
+    # Only the exact reviewed fixture is eligible. The broader pilot is
     # evaluated first to report semantic counterexamples for source controls.
-    if !s_eq(src.data as string, FIXTURE) { return reject("expected the exact proposed quotient fixture") }
+    if !s_eq(src.data as string, FIXTURE) { return reject("expected the exact reviewed quotient fixture") }
     let executable: Bytes = snapshot(proc_argv(3), 16777216)
     if executable.len <= 0 { return reject("executable unreadable or larger than 16 MiB") }
     let evidence: string = CLAIM + "contract=" + CONTRACT + "contract-sha256=" + sha256_hex(CONTRACT) + "\n" +
@@ -92,6 +92,6 @@ function main() -> i32 {
     let status: i32 = check_executable(executable, &returns[0])
     if status != 0 { return status }
     if record { out(evidence) }
-    else { outln("checked: typed safety and candidate contract on the exact linked symbol") }
+    else { outln("checked: typed safety and reviewed contract on the exact linked symbol") }
     return 0
 }

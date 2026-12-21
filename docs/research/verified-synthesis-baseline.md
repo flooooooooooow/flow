@@ -471,9 +471,10 @@ separate evidence. The format is experimental and advisory.
 
 `vs_quotient_executable` checks the exact
 [quotient fixture](../../tests/scripts/fixtures/vs_quotient_executable/quotient.flow)
-against a proposed total contract. For all 65,536 unsigned byte pairs,
+against an owner-reviewed advisory contract. For all 65,536 unsigned byte pairs,
 the function returns zero when `d` is zero and `floor(x/d)` otherwise.
-The contract still requires review. The record identifies it as proposed.
+The owner approved this contract and its call assumptions on 2026-12-21.
+The evidence records the contract as reviewed.
 
 ```text
 ./flow tool vs_quotient_executable record quotient.flow program > quotient.record
