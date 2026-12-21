@@ -3,7 +3,41 @@ import "tests/scripts/harness.flow"
 import "tools/doc_examples/sha256.flow"
 import "tools/vs_executable/io.flow"
 import "tools/vs_executable_x86/elf.flow"
-import std.process { ProcCmd, ProcStrs, proc_argc, proc_argv, proc_env_clear, proc_env, proc_input }
+import "tools/vs_executable_x86/machine.flow"
+import "tools/vs_executable_x86/typed_increment.flow"
+import std.process { ProcCmd, ProcStrs, proc_argc, proc_argv, proc_env_clear, proc_env, proc_input, proc_pid }
+
+# The lowering CLI opens a pathname, so hand it a sealed Linux memfd. The
+# descriptor stays open in this harness while the MLIR toolchain reads it.
+@cEmbed("#ifdef __linux__
+#include <linux/memfd.h>
+#include <sys/syscall.h>
+#include <fcntl.h>
+#include <unistd.h>
+#ifndef F_ADD_SEALS
+/* Linux UAPI constants hidden by glibc without _GNU_SOURCE. */
+#define F_ADD_SEALS 1033
+#define F_SEAL_SEAL 1
+#define F_SEAL_SHRINK 2
+#define F_SEAL_GROW 4
+#define F_SEAL_WRITE 8
+#endif
+#endif
+static int32_t seal_increment_mlir(uint8_t *bytes, int64_t len) {
+#ifdef __linux__
+    int fd = (int)syscall(SYS_memfd_create, \"flow-increment.mlir\", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+    if (fd < 0) return -1;
+    if (flow_cli_write(fd, bytes, len) == len &&
+        fcntl(fd, F_ADD_SEALS, F_SEAL_SEAL | F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE) == 0) return fd;
+    close(fd);
+#endif
+    return -1;
+}")
+
+extern {
+    function seal_increment_mlir(bytes: ptr<u8>, len: i64) -> i32
+    function close(fd: i32) -> i32
+}
 
 const SOURCE: string = "tests/scripts/fixtures/vs_executable_x86/increment.flow"
 
@@ -161,14 +195,10 @@ function file_digest(path: string) -> string {
     return sha256_hex_bytes(content.data, content.len)
 }
 
-function emit_mlir_and_link(source: string, dir: string, flowc: string, clang: string) -> bool {
+function emit_mlir(source: string, dir: string, flowc: string) -> bool {
     if !a_true("create build directory " + dir, mkdir_p(dir)) { return false }
-    let stem: string = dir + "/increment"
-    let mlir: string = stem + ".mlir"
-    let llvm: string = stem + ".ll"
-    let object: string = stem + ".o"
     let args: ptr<ProcStrs> = sl_of2("./flow", "flow-to-mlir")
-    sl_push2(args, source, mlir)
+    sl_push2(args, source, dir + "/increment.mlir")
     let emit: ptr<ProcCmd> = t_cmd(args)
     proc_env(emit, "FLOWC_BIN", flowc)
     proc_env(emit, "FLOWC_TYPECHECK", "1")
@@ -177,7 +207,13 @@ function emit_mlir_and_link(source: string, dir: string, flowc: string, clang: s
         t_cat(t_err())
         return false
     }
-    let lower: ptr<ProcStrs> = sl_of3("./flow", "mlir-lower", mlir)
+    return true
+}
+
+function link_mlir(input: string, stem: string, clang: string) -> bool {
+    let llvm: string = stem + ".ll"
+    let object: string = stem + ".o"
+    let lower: ptr<ProcStrs> = sl_of3("./flow", "mlir-lower", input)
     sl_push(lower, llvm)
     if !run_build_step(lower, "lower MLIR to LLVM IR") { return false }
 
@@ -189,11 +225,47 @@ function emit_mlir_and_link(source: string, dir: string, flowc: string, clang: s
     return run_build_step(compile, "compile LLVM IR to x86-64 object") && link_with_driver(object, stem)
 }
 
-function check_mlir_artifacts(source: string, dir: string, flowc: string, clang: string) -> bool {
+function matches_snapshot(path: string, expected: Bytes) -> bool {
+    if expected.len <= 0 { return false }
+    let actual: Bytes = snapshot(path, expected.len)
+    if actual.len != expected.len { return false }
+    return memcmp(actual.data, expected.data, expected.len) == 0
+}
+
+function typed_addend_at(path: string, checked: Bytes) -> i32 {
+    if !matches_snapshot(path, checked) { return -2 }
+    return typed_increment_addend(checked)
+}
+
+function build_typed_increment(source: string, dir: string, flowc: string, clang: string) -> Bytes {
+    let failed: Bytes = Bytes { data: null, len: -1 }
+    if !emit_mlir(source, dir, flowc) { return failed }
+    let stem: string = dir + "/increment"
+    let path: string = stem + ".mlir"
+    let checked: Bytes = snapshot(path, 4096)
+    if !a_true("parse complete typed increment and confirm emitted bytes", typed_addend_at(path, checked) >= 0) {
+        return failed
+    }
+    let fd: i32 = seal_increment_mlir(checked.data, checked.len)
+    if !a_true("seal checked MLIR bytes", fd >= 0) { return failed }
+    let sealed: string = "/proc/" + s_itoa(proc_pid()) + "/fd/" + s_itoa(fd)
+    let linked: bool = a_true("sealed lowering input matches checked MLIR", matches_snapshot(sealed, checked)) &&
+        link_mlir(sealed, stem, clang)
+    let closed: i32 = close(fd)
+    if !linked || closed != 0 || !a_true("emitted MLIR remains byte-identical", matches_snapshot(path, checked)) {
+        return failed
+    }
+    return checked
+}
+
+function check_mlir_artifacts(source: string, dir: string, flowc: string, clang: string) -> Bytes {
     let first: string = dir + "/increment"
     let repeat: string = t_tmp() + "/repeat"
-    if !emit_mlir_and_link(source, dir, flowc, clang) ||
-        !emit_mlir_and_link(source, repeat, flowc, clang) { return false }
+    let checked: Bytes = build_typed_increment(source, dir, flowc, clang)
+    if checked.len <= 0 { return checked }
+    let duplicate: Bytes = build_typed_increment(source, repeat, flowc, clang)
+    let failed: Bytes = Bytes { data: null, len: -1 }
+    if duplicate.len <= 0 || !matches_snapshot(first + ".mlir", duplicate) { return failed }
     let files: ptr<ProcStrs> = s_words("increment.mlir increment.ll increment.o increment")
     let mut i: i32 = 0
     while i < sl_len(files) {
@@ -201,12 +273,51 @@ function check_mlir_artifacts(source: string, dir: string, flowc: string, clang:
         let path: string = dir + "/" + name
         let digest: string = file_digest(path)
         if !a_true("rebuild " + name + " byte-identically",
-            s_len(digest) > 0 && same_bytes(path, repeat + "/" + name)) { return false }
+            s_len(digest) > 0 && same_bytes(path, repeat + "/" + name)) { return failed }
         outln(name + " sha256=" + digest)
         i = i + 1
     }
-    if !run_build_step(sl_of1(first), "native 256-byte exhaustive check") { return false }
-    outln("native increment matched all 256 inputs")
+    return checked
+}
+
+function typed_increment_witness(mlir: Bytes, exe: Bytes) -> string {
+    let addend: i32 = typed_increment_addend(mlir)
+    if addend < 0 { return "unsupported typed increment MLIR" }
+    let span: X86ElfSpan = x86_elf_increment_span(exe.data, exe.len)
+    if span.offset < 0 { return span.error }
+    let mut x: i32 = 0
+    while x < 256 {
+        let ir_value: i32 = typed_increment_eval(addend, x as u8)
+        let executable: i32 = x86_increment_eval(&exe.data[span.offset], span.size, x as u8)
+        if executable < 0 { return "unsupported x86-64 leaf instructions" }
+        let expected: i32 = (x + 1) % 256
+        if ir_value != expected || executable != expected {
+            return "x=" + s_itoa(x) + " expected=" + s_itoa(expected) +
+                " mlir=" + s_itoa(ir_value) + " executable=" + s_itoa(executable)
+        }
+        x = x + 1
+    }
+    return ""
+}
+
+function expect_typed_witness(mlir: Bytes, exe: Bytes, label: string, expected: string) -> bool {
+    let actual: string = typed_increment_witness(mlir, exe)
+    if a_true(label, s_eq(actual, expected)) {
+        if s_len(actual) > 0 { outln(label + ": " + actual) }
+        return true
+    }
+    outln("typed increment result: " + actual)
+    return false
+}
+
+function check_typed_mutation(original: string, name: string, before: string, after: string, clang: string) -> bool {
+    let changed: string = s_replace(original, before, after)
+    let stem: string = t_tmp() + "/" + name
+    let bytes: Bytes = Bytes { data: changed as ptr<u8>, len: s_len(changed) as i64 }
+    if !a_true("reject value-preserving " + name, !s_eq(changed, original) && typed_increment_addend(bytes) < 0) ||
+        !a_true("write " + name, write_text(stem + ".mlir", changed)) || !link_mlir(stem + ".mlir", stem, clang) ||
+        !run_build_step(sl_of1(stem), "native " + name + " still matches all 256 inputs") { return false }
+    outln(name + " rejected by the typed checker and matched all 256 native inputs")
     return true
 }
 
@@ -238,21 +349,58 @@ function mlir_fixture() -> i32 {
     let compiler_digest: string = file_digest(flowc)
     if !a_true("identify current flowc", s_len(compiler_digest) > 0) { return T_FAIL }
     outln("flowc=" + flowc + " sha256=" + compiler_digest)
+    let checker_args: ptr<ProcStrs> = sl_of3("./flow", "tool", "--path")
+    sl_push(checker_args, "vs_executable_x86")
+    if !run_build_step(checker_args, "resolve executable record checker") { return T_FAIL }
+    let checker: string = s_chomp_all(read_text(t_out()))
+    let checker_digest: string = file_digest(checker)
+    let typed_checker_digest: string = file_digest("/proc/self/exe")
+    if !a_true("identify both checkers", s_len(checker_digest) > 0 && s_len(typed_checker_digest) > 0) { return T_FAIL }
 
     let source: string = t_root() + "/" + SOURCE
+    let source_bytes: Bytes = snapshot(source, 4096)
     let dir: string = t_tmp() + "/mlir"
     let artifact: string = dir + "/increment"
-    if !check_mlir_artifacts(source, dir, flowc, clang) ||
+    let checked: Bytes = check_mlir_artifacts(source, dir, flowc, clang)
+    if checked.len <= 0 || source_bytes.len <= 0 { return T_FAIL }
+    let exe: Bytes = snapshot(artifact, 16777216)
+    if !expect_typed_witness(checked, exe, "typed increment matches 256 oracle and ELF rows", "") ||
+        !run_build_step(sl_of1(artifact), "native 256-byte exhaustive check") ||
         !check_tool("record", source, artifact, "", 0, "assignments=256") { return T_FAIL }
+    outln("native increment matched all 256 inputs")
     let record: string = read_text(t_out())
-    let artifact_id: string = "executable-sha256=" + file_digest(artifact) + "\n"
-    if !a_contains(record, "source-sha256=" + file_digest(source) + "\n") ||
+    let source_digest: string = sha256_hex_bytes(source_bytes.data, source_bytes.len)
+    let executable_digest: string = sha256_hex_bytes(exe.data, exe.len)
+    let artifact_id: string = "executable-sha256=" + executable_digest + "\n"
+    let contract: string = "contract=u8-add-one-mod-256"
+    let assumptions: string = "assumptions=sysv-byte-call,linux-4k-rx-map,stable-code,valid-return"
+    if !a_contains(record, "source-sha256=" + source_digest + "\n") ||
         !a_contains(record, artifact_id) ||
-        !check_tool("replay", source, artifact, record, 0, "replayed: exact source and executable match") {
+        !a_contains(record, contract + "\n" + assumptions + "\n") ||
+        !check_tool("replay", source, artifact, record, 0, "replayed: exact source and executable match") ||
+        !a_true("record, native run and typed check bind the same subjects",
+            matches_snapshot(source, source_bytes) && matches_snapshot(artifact, exe) &&
+            matches_snapshot(artifact + ".mlir", checked) && s_eq(file_digest(flowc), compiler_digest) &&
+            s_eq(file_digest(checker), checker_digest)) {
         return T_FAIL
     }
     out(record)
     outln("record replayed against the exact MLIR ELF")
+    outln("typed increment evidence source-sha256=" + source_digest + " flowc-sha256=" + compiler_digest +
+        " typed-checker-sha256=" + typed_checker_digest + " record-checker-sha256=" + checker_digest +
+        " mlir-sha256=" + sha256_hex_bytes(checked.data, checked.len) + " executable-sha256=" + executable_digest +
+        " " + contract + " " + assumptions + " typed-mlir=increment-i8-i32/1 assignments=256")
+
+    let ir_text: string = checked.data as string
+    let stale: string = t_tmp() + "/stale.mlir"
+    let spaced: string = s_replace(ir_text, "\n  func.func", "\t  func.func")
+    if !a_true("write nonidentical, same-length MLIR",
+        !s_eq(spaced, ir_text) && s_len(spaced) == s_len(ir_text) && write_text(stale, spaced)) ||
+        !a_eq_int(typed_increment_addend(snapshot(stale, 4096)), 1, "nonidentical MLIR still parses") ||
+        !a_eq_int(typed_addend_at(stale, checked), -2, "reject stale MLIR identity") { return T_FAIL }
+    outln("stale MLIR rejected despite the same length and value")
+    if !check_typed_mutation(ir_text, "extsi", "arith.extui", "arith.extsi", clang) ||
+        !check_typed_mutation(ir_text, "operand-swap", "%1, %0", "%0, %1", clang) { return T_FAIL }
 
     let c_artifact: string = t_tmp() + "/increment-c"
     if !emit_and_link(source, c_artifact) ||
@@ -269,10 +417,17 @@ function mlir_fixture() -> i32 {
     let add_source: string = t_tmp() + "/add_two.flow"
     let add_dir: string = t_tmp() + "/add_two"
     let add_artifact: string = add_dir + "/increment"
-    if !a_true("write add-two source", write_text(add_source, s_replace(original, "x + 1", "x + 2"))) ||
-        !emit_mlir_and_link(add_source, add_dir, flowc, clang) ||
+    if !a_true("write add-two source", write_text(add_source, s_replace(original, "x + 1", "x + 2"))) { return T_FAIL }
+    let add_ir: Bytes = build_typed_increment(add_source, add_dir, flowc, clang)
+    if add_ir.len <= 0 ||
         !a_eq_int(t_run_argv(sl_of1(add_artifact)), 1, "native add-two refutation") { return T_FAIL }
-    let changed_id: string = "executable-sha256=" + file_digest(add_artifact) + "\n"
+    let add_exe: Bytes = snapshot(add_artifact, 16777216)
+    if !expect_typed_witness(add_ir, add_exe, "add-two MLIR and ELF", "x=0 expected=1 mlir=2 executable=2") ||
+        !expect_typed_witness(add_ir, exe, "add-two MLIR with increment ELF", "x=0 expected=1 mlir=2 executable=1") ||
+        !expect_typed_witness(checked, add_exe, "increment MLIR with add-two ELF", "x=0 expected=1 mlir=1 executable=2") {
+        return T_FAIL
+    }
+    let changed_id: string = "executable-sha256=" + sha256_hex_bytes(add_exe.data, add_exe.len) + "\n"
     let rebound: string = s_replace(record, artifact_id, changed_id)
     let witness: string = "refuted: x=0 expected=1 source=1 executable=2"
     if !check_tool("replay", source, add_artifact, rebound, 1, witness) { return T_FAIL }
@@ -283,7 +438,8 @@ function mlir_fixture() -> i32 {
     let mul_dir: string = t_tmp() + "/multiply_three"
     let unsupported: string = "unsupported x86-64 leaf instructions"
     if !a_true("write multiply-three source", write_text(mul_source, s_replace(original, "x + 1", "x * 3"))) ||
-        !emit_mlir_and_link(mul_source, mul_dir, flowc, clang) ||
+        !emit_mlir(mul_source, mul_dir, flowc) ||
+        !link_mlir(mul_dir + "/increment.mlir", mul_dir + "/increment", clang) ||
         !check_tool("record", source, mul_dir + "/increment", "", 2, unsupported) { return T_FAIL }
     outln("multiply-three reached the decoder and returned " + unsupported)
     return T_PASS
