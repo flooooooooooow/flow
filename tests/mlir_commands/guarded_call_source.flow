@@ -1,0 +1,125 @@
+# Independent reader for the complete reviewed byte pair. The only
+# accepted grammar is the two declarations below, with decimal byte
+# literals and ASCII whitespace. No production lexer or AST is used.
+import "tools/flow_cli/sys.flow"
+import "tests/mlir_commands/guarded_call_typed.flow"
+import std.process { ProcStrs }
+
+export const GUARDED_SOURCE_CAP: i64 = 1024
+export const GUARDED_SOURCE_ID: string = "33547c538c259f49575c58cf9933d7d40f0eb3823ab775ff7528378f82e43df4"
+export const GUARDED_CONTRACT_ID: string = "da6fb4af0917d84b8992406760666b5ac730ea6c09dbb66c7fa34828b0b18e0a"
+
+struct SourceCursor {
+    input: Bytes,
+    next: i64,
+}
+
+export struct GuardedSource {
+    addend: i32,
+    guard: i32,
+    fallback: i32,
+}
+
+function source_space(c: ptr<SourceCursor>) {
+    while c.next < c.input.len {
+        let b: u8 = c.input.data[c.next]
+        if b != 32 && b != 9 && b != 10 && b != 13 { return }
+        c.next = c.next + 1
+    }
+}
+
+function ident_byte(b: u8) -> bool {
+    return b == 95 || (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122)
+}
+
+function source_take(c: ptr<SourceCursor>, word: string) -> bool {
+    source_space(c)
+    let n: i64 = s_len(word) as i64
+    if c.input.len - c.next < n { return false }
+    let mut i: i64 = 0
+    while i < n {
+        if c.input.data[c.next + i] != (s_byte(word, i as i32) as u8) { return false }
+        i = i + 1
+    }
+    let end: i64 = c.next + n
+    if ident_byte(s_byte(word, 0) as u8) && end < c.input.len && ident_byte(c.input.data[end]) { return false }
+    c.next = end
+    return true
+}
+
+function source_words(c: ptr<SourceCursor>, pattern: string) -> bool {
+    let words: ptr<ProcStrs> = s_words(pattern)
+    let mut i: i32 = 0
+    while i < sl_len(words) {
+        if !source_take(c, sl_get(words, i)) { return false }
+        i = i + 1
+    }
+    return true
+}
+
+function source_byte(c: ptr<SourceCursor>) -> i32 {
+    source_space(c)
+    let start: i64 = c.next
+    let mut value: i32 = 0
+    while c.next < c.input.len {
+        let b: u8 = c.input.data[c.next]
+        if b < 48 || b > 57 { break }
+        if c.next > start && value == 0 { return -1 }
+        value = value * 10 + (b as i32) - 48
+        if value > 255 { return -1 }
+        c.next = c.next + 1
+    }
+    if start == c.next || (c.next < c.input.len && ident_byte(c.input.data[c.next])) { return -1 }
+    return value
+}
+
+export function guarded_source_read(input: Bytes, source: ptr<GuardedSource>) -> string {
+    if input.data == null || input.len <= 0 || input.len > GUARDED_SOURCE_CAP { return "guarded source extent" }
+    let mut c: SourceCursor = SourceCursor { input: input, next: 0 }
+    if !source_words(&c, "export function increment ( x : u8 ) -> u8 { return x +") {
+        return "unsupported increment declaration"
+    }
+    let addend: i32 = source_byte(&c)
+    if addend < 0 || !source_take(&c, "}") { return "unsupported increment addend or body" }
+    if !source_words(&c, "export function guarded ( x : u8 ) -> u8 { if x ==") {
+        return "unsupported guarded declaration or equality"
+    }
+    let guard: i32 = source_byte(&c)
+    if guard < 0 || !source_words(&c, "{ return") { return "unsupported guard or fallback" }
+    let fallback: i32 = source_byte(&c)
+    if fallback < 0 || !source_words(&c, "} return increment ( x ) }") {
+        return "unsupported fallback or direct increment call"
+    }
+    source_space(&c)
+    if c.next != input.len { return "trailing guarded source bytes" }
+    source.addend = addend
+    source.guard = guard
+    source.fallback = fallback
+    return ""
+}
+
+export function guarded_source_compare(source: GuardedSource, typed: ptr<GuardedTyped>) -> string {
+    let mut calls: i32 = 0
+    let mut fallbacks: i32 = 0
+    let mut x: i32 = 0
+    while x < 256 {
+        # Flow's byte return keeps the low eight bits of the sum. The
+        # source compares the original input and passes it to increment.
+        let callee: i32 = (x + source.addend) % 256
+        let takes_call: bool = x != source.guard
+        let result: i32 = if takes_call { callee } else { source.fallback }
+        let argument: i32 = if takes_call { x } else { -1 }
+        let at: string = " at x=" + s_itoa(x)
+        if callee != typed.callee[x] { return "source/typed callee result" + at }
+        if takes_call != typed.took_call[x] { return "source/typed caller edge" + at }
+        if argument != typed.call_argument[x] { return "source/typed call argument" + at }
+        if result != typed.caller[x] { return "source/typed caller result" + at }
+        if takes_call { calls = calls + 1 }
+        else { fallbacks = fallbacks + 1 }
+        x = x + 1
+    }
+    if calls != 255 || fallbacks != 1 || calls != typed.calls || fallbacks != typed.fallbacks {
+        return "source/typed path counts"
+    }
+    return ""
+}
