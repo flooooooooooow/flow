@@ -37,18 +37,24 @@ export function snapshot(path: string, cap: i64) -> Bytes {
     return bad
 }
 
-export function matches_stdin(record: string) -> bool {
-    let mut buf: [u8; 1024]
+export function matches_bounded_stdin(record: string, cap: i64) -> bool {
     let length: i64 = s_len(record) as i64
-    if length >= 1024 { return false }
+    if length >= cap { return false }
+    let mut buf: [u8; 1024]
+    let expected: ptr<u8> = record as ptr<u8>
     let mut used: i64 = 0
-    while used <= length {
-        let n: i64 = vs_read_bytes(0, &buf[used], length + 1 - used)
-        if n < 0 { return false }
-        if n == 0 { return used == length && memcmp(&buf[0], record as ptr<u8>, length) == 0 }
+    while used < length {
+        let remaining: i64 = length - used
+        let amount: i64 = if remaining < 1024 { remaining } else { 1024 }
+        let n: i64 = vs_read_bytes(0, &buf[0], amount)
+        if n <= 0 || memcmp(&buf[0], &expected[used], n) != 0 { return false }
         used = used + n
     }
-    return false
+    return vs_read_bytes(0, &buf[0], 1) == 0
+}
+
+export function matches_stdin(record: string) -> bool {
+    return matches_bounded_stdin(record, 1024)
 }
 
 export function reject(message: string) -> i32 {

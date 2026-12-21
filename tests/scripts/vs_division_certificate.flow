@@ -1,0 +1,163 @@
+import "tools/flow_cli/sys.flow"
+import "tools/doc_examples/sha256.flow"
+import "tests/scripts/harness.flow"
+import std.process { ProcStrs, ProcCmd, proc_input }
+
+const SAFE: string = "export function quotient(x: u8, d: u8) -> u8 { if d == 0 { return 0 } return x / d }\n"
+const TWO_SITES: string = "export function quotient(x: u8, d: u8) -> u8 { if x == 0 { return 7 } if d == 0 { return d / x } return x / d }\n"
+
+function source_fixture(name: string, text: string) -> string {
+    let path: string = t_tmp() + "/" + name + ".flow"
+    if !write_text(path, text) { return "" }
+    return path
+}
+
+function checker_path() -> string {
+    let args: ptr<ProcStrs> = sl_of3("./flow", "tool", "--path")
+    sl_push(args, "vs_division_certificate")
+    if !a_eq_int(t_run_argv(args), 0, "build verifier") {
+        t_cat(t_err())
+        return ""
+    }
+    return s_chomp_all(read_text(t_out()))
+}
+
+function generate(path: string, checker: string, expected: i32, diagnosis: string) -> bool {
+    let args: ptr<ProcStrs> = sl_of3("./flow", "tool", "vs_division_certificate_generate")
+    sl_push2(args, path, checker)
+    if a_eq_int(t_run_argv(args), expected, "produce certificate") &&
+        a_contains(read_text(t_out()) + read_text(t_err()), diagnosis) { return true }
+    t_cat(t_out())
+    t_cat(t_err())
+    return false
+}
+
+function verify(path: string, record: string, expected: i32, diagnosis: string, label: string) -> bool {
+    let args: ptr<ProcStrs> = sl_of3("./flow", "tool", "vs_division_certificate")
+    sl_push(args, path)
+    let command: ptr<ProcCmd> = t_cmd(args)
+    proc_input(command, record)
+    if a_eq_int(t_run(command), expected, label) &&
+        a_contains(read_text(t_out()) + read_text(t_err()), diagnosis) { return true }
+    t_cat(t_out())
+    t_cat(t_err())
+    return false
+}
+
+function replay(path: string, record: string, label: string) -> bool {
+    return verify(path, record, 0, "checked: every reachable division has a nonzero divisor", label)
+}
+
+function reject_record(path: string, record: string, label: string) -> bool {
+    return verify(path, record, 2, "certificate differs from independently derived obligations", label)
+}
+
+function guarded() -> i32 {
+    let safe: string = source_fixture("guarded", SAFE)
+    let checker: string = checker_path()
+    if s_empty(safe) || s_empty(checker) || !generate(safe, checker, 0, "assignments=65536") { return T_FAIL }
+    let record: string = read_text(t_out())
+    if !a_contains(record, "\nsites=1\nno-division=256\nsite ") ||
+        !a_true("division site executes on 65,280 inputs", s_ends(record, " 65280\n")) ||
+        !replay(safe, record, "guarded certificate") { return T_FAIL }
+    return T_PASS
+}
+
+function multiple_sites() -> i32 {
+    let subject: string = source_fixture("two_sites", TWO_SITES)
+    let checker: string = checker_path()
+    if s_empty(subject) || s_empty(checker) || !generate(subject, checker, 0, "assignments=65536") { return T_FAIL }
+    let record: string = read_text(t_out())
+    let first: i32 = s_find(record, "\nsite ", 0)
+    if !a_true("two sites have a first row", first >= 0) { return T_FAIL }
+    let second: i32 = s_find(record, "\nsite ", first + 1)
+    if !a_true("two sites have a second row", second > first) { return T_FAIL }
+    let header: string = s_slice(record, 0, first + 1)
+    let first_row: string = s_slice(record, first + 1, second + 1)
+    let second_row: string = s_from(record, second + 1)
+    if !a_contains(header, "\nsites=2\nno-division=256\n") ||
+        !a_true("first site executes on 255 inputs", s_ends(first_row, " 255\n")) ||
+        !a_true("second site executes on 65,025 inputs", s_ends(second_row, " 65025\n")) ||
+        !replay(subject, record, "two-site certificate") { return T_FAIL }
+
+    # Omit one real site and adjust the advertised total. The source and all
+    # digests still match, and the remaining row is genuine.
+    let one_site_header: string = s_replace(header, "sites=2\n", "sites=1\n")
+    let changed_block: string = s_replace(first_row, " ^bb", " ^unknown")
+    if !a_true("site-block mutation changed the record", !s_eq(changed_block, first_row)) ||
+        !reject_record(subject, one_site_header + first_row, "omit second reachable site") ||
+        !reject_record(subject, one_site_header + second_row, "omit first reachable site") ||
+        !reject_record(subject, header + first_row + first_row, "duplicate one site and omit the other") ||
+        !reject_record(subject, record + first_row, "append an extra site") ||
+        !reject_record(subject, header + changed_block + second_row, "unknown block") ||
+        !reject_record(subject, header + second_row + first_row, "changed site order") ||
+        !reject_record(subject, s_replace(record, " 65025\n", " 6502x\n"), "malformed visit count") ||
+        !reject_record(subject, s_replace(record, " 65025\n", " 65024\n"), "forged visit count") ||
+        !reject_record(subject, s_slice(record, 0, s_len(record) - 1), "truncated record") ||
+        !reject_record(subject, record + "\n", "trailing bytes") ||
+        !reject_record(subject, "", "missing record") { return T_FAIL }
+    return T_PASS
+}
+
+function wrong_identity(record: string, field: string) -> string {
+    let marker: string = "\n" + field + "="
+    let at: i32 = s_find(record, marker, 0)
+    if at < 0 { return record }
+    let start: i32 = at + s_len(marker)
+    let substitute: string = if s_byte(record, start) == 48 { "1" } else { "0" }
+    return s_slice(record, 0, start) + substitute + s_from(record, start + 1)
+}
+
+function bindings() -> i32 {
+    let safe: string = source_fixture("original", SAFE)
+    let spaced_text: string = SAFE + "\n"
+    let changed_text: string = s_replace(SAFE, "return 0", "return 1")
+    let spaced: string = source_fixture("spaced", spaced_text)
+    let changed: string = source_fixture("changed", changed_text)
+    let checker: string = checker_path()
+    if s_empty(safe) || s_empty(spaced) || s_empty(changed) || s_empty(checker) ||
+        !generate(safe, checker, 0, sha256_hex(SAFE)) { return T_FAIL }
+    let record: string = read_text(t_out())
+    let reformatted: string = s_replace(record, sha256_hex(SAFE), sha256_hex(spaced_text))
+    let rebound: string = s_replace(record, sha256_hex(SAFE), sha256_hex(changed_text))
+    if !reject_record(spaced, record, "stale source bytes") ||
+        !replay(spaced, reformatted, "same typed subject with fresh source identity") ||
+        !reject_record(changed, rebound, "new source identity with stale typed subject") ||
+        !reject_record(safe, wrong_identity(record, "typed-mlir-sha256"), "wrong typed subject digest") ||
+        !reject_record(safe, wrong_identity(record, "compiler-sha256"), "wrong compiler digest") ||
+        !reject_record(safe, wrong_identity(record, "checker-sha256"), "wrong checker digest") ||
+        !reject_record(safe, s_replace(record, "unconstrained", "constrained"), "changed assumptions") ||
+        !reject_record(safe, s_replace(record, "assignments=65536", "assignments=65535"), "changed input domain") { return T_FAIL }
+    return T_PASS
+}
+
+function independent_refutation() -> i32 {
+    let wrong: string = source_fixture("wrong_guard", s_replace(SAFE, "if d ==", "if x =="))
+    let dead: string = source_fixture("dead_site", s_replace(TWO_SITES, "if x == 0", "if d == 0"))
+    let absent: string = source_fixture("no_sites", s_replace(SAFE, "x / d", "5"))
+    let unsupported: string = source_fixture("unsupported", s_replace(SAFE, "x / d", "(x + 1) / d"))
+    let checker: string = checker_path()
+    let witness: string = "refuted: reachable zero divisor x=1 d=0"
+    if s_empty(wrong) || s_empty(dead) || s_empty(absent) || s_empty(unsupported) || s_empty(checker) ||
+        !generate(wrong, checker, 1, witness) ||
+        !a_true("refuted producer emits no certificate", !s_contains(read_text(t_out()), "vs-division-certificate/1")) ||
+        !verify(wrong, "", 1, witness, "verifier refutes without producer evidence") ||
+        !verify(dead, "", 2, "typed MLIR outside byte division certificate", "unreachable division is vacuous") ||
+        !verify(absent, "", 2, "typed MLIR outside byte division certificate", "missing division sites") ||
+        !verify(unsupported, "", 2, "source outside byte division pilot", "unsupported source operation") { return T_FAIL }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("vs_division_certificate")
+    t_start()
+    t_end("guarded_domain_counts", guarded())
+    t_start()
+    t_end("complete_ordered_site_set", multiple_sites())
+    t_start()
+    t_end("source_subject_and_tool_bindings", bindings())
+    t_start()
+    t_end("independent_refutation_and_vacuity", independent_refutation())
+    t_done()
+    return 0
+}

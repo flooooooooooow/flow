@@ -1,0 +1,18 @@
+import "tools/flow_cli/sys.flow"
+
+export const DIVISION_CERTIFICATE_LIMIT: i64 = 16384
+
+export function division_certificate_header(assumptions: string, identities: string) -> string {
+    return "vs-division-certificate/1\n" + assumptions + "assignments=65536\n" + identities
+}
+
+# The index is the zero-based instruction position across blocks. Arguments
+# and block labels do not consume positions. The digest scopes all positions
+# and names to the exact typed module. Counts describe modeled executions.
+export function division_certificate_site(index: i32, block: string, result: string, left: string, right: string, visits: i32) -> string {
+    return "site " + s_itoa(index) + " " + block + " " + result + " " + left + " " + right + " " + s_itoa(visits) + "\n"
+}
+
+export function division_certificate_body(sites: i32, no_division: i32, rows: string) -> string {
+    return "sites=" + s_itoa(sites) + "\nno-division=" + s_itoa(no_division) + "\n" + rows
+}
