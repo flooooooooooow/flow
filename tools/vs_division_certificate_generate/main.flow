@@ -1,0 +1,26 @@
+import std.process { proc_argc, proc_argv }
+import "tools/flow_cli/sys.flow"
+import "tools/vs_executable/io.flow"
+import "tools/vs_division/subject.flow"
+import "tools/vs_division/obligation.flow"
+import "tools/vs_division_certificate/format.flow"
+
+function main() -> i32 {
+    if proc_argc() != 3 { return reject("expected SOURCE CHECKER_BINARY") }
+    let src: Bytes = division_source(proc_argv(1))
+    if src.len <= 0 { return reject("source outside byte division pilot") }
+    let cc: Bytes = division_compiler()
+    let checker: Bytes = snapshot(proc_argv(2), DIVISION_BINARY_LIMIT)
+    if cc.len <= 0 || checker.len <= 0 { return reject("could not identify compiler or checker") }
+    let ir: Bytes = division_mlir(src, cc)
+    if ir.len <= 0 { return reject("strict MLIR emission failed") }
+    let mut body: string = ""
+    let status: i32 = division_certificate_producer(ir.data as string, &body)
+    if status == 2 { return reject("typed MLIR outside byte division pilot") }
+    if status != 0 { return status }
+    let header: string = division_certificate_header(DIVISION_ASSUMPTIONS, division_identities(src, ir, cc, checker))
+    let certificate: string = header + body
+    if s_len(certificate) as i64 >= DIVISION_CERTIFICATE_LIMIT { return reject("certificate exceeds size limit") }
+    out(certificate)
+    return 0
+}

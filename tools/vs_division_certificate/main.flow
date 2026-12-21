@@ -1,0 +1,28 @@
+# Replay an advisory certificate against a fresh, independently checked subject.
+import std.process { proc_argc, proc_argv }
+import "tools/flow_cli/sys.flow"
+import "tools/vs_executable/io.flow"
+import "tools/vs_division/subject.flow"
+import "tools/vs_division_certificate/format.flow"
+import "tools/vs_division_certificate/check.flow"
+
+function main() -> i32 {
+    if proc_argc() != 2 { return reject("expected SOURCE with certificate on stdin") }
+    let src: Bytes = division_source(proc_argv(1))
+    if src.len <= 0 { return reject("source outside byte division pilot") }
+    let cc: Bytes = division_compiler()
+    let checker: Bytes = snapshot(proc_argv(0), DIVISION_BINARY_LIMIT)
+    if cc.len <= 0 || checker.len <= 0 { return reject("could not identify compiler or checker") }
+    let ir: Bytes = division_mlir(src, cc)
+    if ir.len <= 0 { return reject("strict MLIR emission failed") }
+    let mut body: string = ""
+    let status: i32 = check_division_certificate_subject(ir.data as string, &body)
+    if status == 2 { return reject("typed MLIR outside byte division certificate") }
+    if status != 0 { return status }
+    let header: string = division_certificate_header(DIVISION_ASSUMPTIONS, division_identities(src, ir, cc, checker))
+    if !matches_bounded_stdin(header + body, DIVISION_CERTIFICATE_LIMIT) {
+        return reject("certificate differs from independently derived obligations")
+    }
+    outln("checked: every reachable division has a nonzero divisor")
+    return 0
+}

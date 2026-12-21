@@ -1,0 +1,26 @@
+import "tools/flow_cli/sys.flow"
+import "tools/vs_division_certificate/check.flow"
+
+const GUARDED: string = "module {\n  func.func @quotient(%arg0: i8, %arg1: i8) -> i8 {\n    %zero = arith.constant 0 : i32\n    %divisor = arith.extui %arg1 : i8 to i32\n    %is_zero = arith.cmpi eq, %divisor, %zero : i32\n    cf.cond_br %is_zero, ^fallback, ^divide\n    ^fallback:\n      %default = arith.trunci %zero : i32 to i8\n      func.return %default : i8\n    ^divide:\n      %numerator = arith.extui %arg0 : i8 to i32\n      %result = arith.divui %numerator, %divisor : i32\n      %answer = arith.trunci %result : i32 to i8\n      func.return %answer : i8\n  }\n}\n"
+
+function main() -> i32 {
+    let mut evidence: string = ""
+    if check_division_certificate_subject(GUARDED, &evidence) != 0 { return 1 }
+    if !s_eq(evidence, "sites=1\nno-division=256\nsite 7 ^divide %result %numerator %divisor 65280\n") { return 2 }
+    let back_edge: string = s_replace(GUARDED, "func.return %answer : i8", "cf.br ^fallback")
+    if check_division_certificate_subject(back_edge, &evidence) != 2 { return 3 }
+    let unknown_target: string = s_replace(GUARDED, "^fallback, ^divide", "^fallback, ^unknown")
+    if check_division_certificate_subject(unknown_target, &evidence) != 2 { return 4 }
+    let unsupported: string = s_replace(GUARDED, "arith.divui ", "arith.divsi ")
+    if check_division_certificate_subject(unsupported, &evidence) != 2 { return 5 }
+    let wrong_type: string = s_replace(GUARDED, "%numerator, %divisor : i32", "%numerator, %arg1 : i32")
+    if check_division_certificate_subject(wrong_type, &evidence) != 2 { return 6 }
+    let left_edge: string = s_replace(GUARDED, "func.return %default : i8", "cf.br ^join")
+    let joined: string = s_replace(left_edge, "func.return %answer : i8",
+        "cf.br ^join\n    ^join:\n      %shared = arith.trunci %zero : i32 to i8\n      func.return %shared : i8")
+    if check_division_certificate_subject(joined, &evidence) != 0 { return 7 }
+    let missing_definition: string = s_replace(joined, "func.return %shared : i8", "func.return %default : i8")
+    if check_division_certificate_subject(missing_definition, &evidence) != 2 { return 8 }
+    if check_division_certificate_subject(GUARDED + "unexpected\n", &evidence) != 2 { return 9 }
+    return 0
+}

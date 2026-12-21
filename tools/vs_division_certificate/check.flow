@@ -1,0 +1,347 @@
+import "tools/flow_cli/sys.flow"
+import "tools/vs_division/subject.flow"
+import "tools/vs_division_certificate/format.flow"
+
+# This checker accepts canonical Stage A instruction spelling. It resolves
+# blocks separately from values and checks dominance by forward searches with
+# the defining block removed, including branches that are infeasible at run time.
+const MAX_VALUES: i32 = 63
+const MAX_BLOCKS: i32 = 61
+const IMM: i32 = 1
+const ZERO_EXTEND: i32 = 2
+const NARROW: i32 = 3
+const EQUAL: i32 = 4
+const NOT_EQUAL: i32 = 5
+const QUOTIENT: i32 = 6
+const RETURN: i32 = 7
+const JUMP: i32 = 8
+const SELECT: i32 = 9
+
+struct CertificateInstruction {
+    op: i32,
+    width: i32,
+    name: string,
+    block: i32,
+    left: i32,
+    right: i32,
+    literal: i32,
+}
+
+struct CertificateBlock {
+    label: string,
+    first: i32,
+    end: i32,
+    yes_label: string,
+    no_label: string,
+    yes: i32,
+    no: i32,
+}
+
+function identifier(text: string, sigil: i32) -> bool {
+    let n: i32 = s_len(text)
+    if n < 2 || n > 65 || s_byte(text, 0) != sigil { return false }
+    let first: i32 = s_byte(text, 1)
+    let numeric: bool = first >= 48 && first <= 57
+    if first == 48 && n > 2 { return false }
+    let mut i: i32 = 1
+    while i < n {
+        let c: i32 = s_byte(text, i)
+        if c < 48 || c > 57 {
+            if numeric || (c != 95 && (c < 65 || c > 90) && (c < 97 || c > 122)) { return false }
+        }
+        i = i + 1
+    }
+    return true
+}
+
+function word_is(words: ptr<ProcStrs>, pos: i32, literal: string) -> bool {
+    return s_eq(sl_get(words, pos), literal)
+}
+
+function before_suffix(word: string, suffix: string) -> string {
+    if !s_ends(word, suffix) { return "" }
+    return s_slice(word, 0, s_len(word) - s_len(suffix))
+}
+
+function value_id(code: ptr<CertificateInstruction>, pc: i32, width: i32, name: string) -> i32 {
+    if !identifier(name, 37) { return -1 }
+    let mut index: i32 = 0
+    while index < pc {
+        if (width == 0 || code[index].width == width) && s_eq(code[index].name, name) { return index }
+        index = index + 1
+    }
+    return -1
+}
+
+function block_id(blocks: ptr<CertificateBlock>, count: i32, label: string) -> i32 {
+    let mut index: i32 = 1
+    while index < count {
+        if s_eq(blocks[index].label, label) { return index }
+        index = index + 1
+    }
+    return -1
+}
+
+function byte_constant(text: string) -> i32 {
+    if s_len(text) < 1 || s_len(text) > 3 { return -1 }
+    let n: i32 = s_atoi(text, -1)
+    if n < 0 || n > 255 || !s_eq(s_itoa(n), text) { return -1 }
+    return n
+}
+
+function read_assignment(words: ptr<ProcStrs>, code: ptr<CertificateInstruction>, pc: i32,
+                         inst: ptr<CertificateInstruction>) -> bool {
+    let count: i32 = sl_len(words)
+    let result: string = sl_get(words, 0)
+    if count < 6 || !word_is(words, 1, "=") || !identifier(result, 37) || value_id(code, pc, 0, result) >= 0 {
+        return false
+    }
+    inst.name = result
+    let operation: string = sl_get(words, 2)
+    if s_eq(operation, "arith.constant") && count == 6 && word_is(words, 4, ":") && word_is(words, 5, "i32") {
+        inst.op = IMM
+        inst.width = 32
+        inst.literal = byte_constant(sl_get(words, 3))
+        return inst.literal >= 0
+    }
+    if count == 8 && word_is(words, 4, ":") && word_is(words, 6, "to") {
+        if s_eq(operation, "arith.extui") && word_is(words, 5, "i8") && word_is(words, 7, "i32") {
+            inst.op = ZERO_EXTEND
+            inst.width = 32
+            inst.left = value_id(code, pc, 8, sl_get(words, 3))
+            return inst.left >= 0
+        }
+        if s_eq(operation, "arith.trunci") && word_is(words, 5, "i32") && word_is(words, 7, "i8") {
+            inst.op = NARROW
+            inst.width = 8
+            inst.left = value_id(code, pc, 32, sl_get(words, 3))
+            return inst.left >= 0
+        }
+    }
+    if s_eq(operation, "arith.divui") && count == 7 && word_is(words, 5, ":") && word_is(words, 6, "i32") {
+        inst.op = QUOTIENT
+        inst.width = 32
+        inst.left = value_id(code, pc, 32, before_suffix(sl_get(words, 3), ","))
+        inst.right = value_id(code, pc, 32, sl_get(words, 4))
+        return inst.left >= 0 && inst.right >= 0
+    }
+    if s_eq(operation, "arith.cmpi") && count == 8 && word_is(words, 6, ":") && word_is(words, 7, "i32") {
+        if word_is(words, 3, "eq,") { inst.op = EQUAL }
+        elif word_is(words, 3, "ne,") { inst.op = NOT_EQUAL }
+        else { return false }
+        inst.width = 1
+        inst.left = value_id(code, pc, 32, before_suffix(sl_get(words, 4), ","))
+        inst.right = value_id(code, pc, 32, sl_get(words, 5))
+        return inst.left >= 0 && inst.right >= 0
+    }
+    return false
+}
+
+function read_instruction(words: ptr<ProcStrs>, code: ptr<CertificateInstruction>, pc: i32,
+                          blocks: ptr<CertificateBlock>, block: i32) -> bool {
+    let count: i32 = sl_len(words)
+    let mut inst: CertificateInstruction = CertificateInstruction {
+        op: 0, width: 0, name: "", block: block, left: -1, right: -1, literal: 0
+    }
+    if word_is(words, 0, "func.return") && count == 4 && word_is(words, 2, ":") && word_is(words, 3, "i8") {
+        inst.op = RETURN
+        inst.left = value_id(code, pc, 8, sl_get(words, 1))
+        if inst.left < 0 { return false }
+    } elif word_is(words, 0, "cf.br") && count == 2 {
+        inst.op = JUMP
+        blocks[block].yes_label = sl_get(words, 1)
+        if !identifier(blocks[block].yes_label, 94) { return false }
+    } elif word_is(words, 0, "cf.cond_br") && count == 4 {
+        inst.op = SELECT
+        inst.left = value_id(code, pc, 1, before_suffix(sl_get(words, 1), ","))
+        blocks[block].yes_label = before_suffix(sl_get(words, 2), ",")
+        blocks[block].no_label = sl_get(words, 3)
+        if inst.left < 0 || !identifier(blocks[block].yes_label, 94) || !identifier(blocks[block].no_label, 94) { return false }
+    } elif !read_assignment(words, code, pc, &inst) { return false }
+    code[pc] = inst
+    if inst.op == RETURN || inst.op == JUMP || inst.op == SELECT {
+        blocks[block].end = pc + 1
+    }
+    return true
+}
+
+function empty_block(label: string, first: i32) -> CertificateBlock {
+    return CertificateBlock { label: label, first: first, end: -1,
+        yes_label: "", no_label: "", yes: -1, no: -1 }
+}
+
+function load_certificate_program(ir: string, code: ptr<CertificateInstruction>,
+                                  blocks: ptr<CertificateBlock>, value_count: ptr<i32>) -> i32 {
+    if s_len(ir) > DIVISION_IR_LIMIT as i32 { return -1 }
+    let lines: ptr<ProcStrs> = s_lines(ir)
+    let n: i32 = sl_len(lines)
+    if n < 5 || !word_is(lines, 0, "module {") ||
+        !word_is(lines, 1, "  func.func @quotient(%arg0: i8, %arg1: i8) -> i8 {") ||
+        !word_is(lines, n - 2, "  }") || !word_is(lines, n - 1, "}") { return -1 }
+    code[0] = CertificateInstruction { op: 0, width: 8, name: "%arg0", block: 0, left: -1, right: -1, literal: 0 }
+    code[1] = CertificateInstruction { op: 0, width: 8, name: "%arg1", block: 0, left: -1, right: -1, literal: 0 }
+    blocks[0] = empty_block("entry", 2)
+    let mut block: i32 = 0
+    let mut pc: i32 = 2
+    let mut i: i32 = 2
+    while i < n - 2 {
+        let words: ptr<ProcStrs> = s_words(sl_get(lines, i))
+        if sl_len(words) == 1 {
+            let label: string = before_suffix(sl_get(words, 0), ":")
+            if !identifier(label, 94) || blocks[block].end < 0 ||
+                block_id(blocks, block + 1, label) >= 0 || block + 1 >= MAX_BLOCKS { return -1 }
+            block = block + 1
+            blocks[block] = empty_block(label, pc)
+        } else {
+            if blocks[block].end >= 0 || pc >= MAX_VALUES || !read_instruction(words, code, pc, blocks, block) { return -1 }
+            pc = pc + 1
+        }
+        i = i + 1
+    }
+    let block_count: i32 = block + 1
+    block = 0
+    while block < block_count {
+        if blocks[block].end < 0 { return -1 }
+        if !s_empty(blocks[block].yes_label) {
+            let target: i32 = block_id(blocks, block_count, blocks[block].yes_label)
+            if target <= block { return -1 }
+            blocks[block].yes = target
+        }
+        if !s_empty(blocks[block].no_label) {
+            let target: i32 = block_id(blocks, block_count, blocks[block].no_label)
+            if target <= block { return -1 }
+            blocks[block].no = target
+        }
+        block = block + 1
+    }
+    *value_count = pc
+    return block_count
+}
+
+function visit_blocks(blocks: ptr<CertificateBlock>, count: i32, omit: i32, seen: ptr<bool>) {
+    let mut i: i32 = 0
+    while i < count {
+        seen[i] = false
+        i = i + 1
+    }
+    seen[0] = omit != 0
+    i = 0
+    while i < count {
+        if seen[i] {
+            let yes: i32 = blocks[i].yes
+            let no: i32 = blocks[i].no
+            if yes >= 0 && yes != omit { seen[yes] = true }
+            if no >= 0 && no != omit { seen[no] = true }
+        }
+        i = i + 1
+    }
+}
+
+function validate_dominance(code: ptr<CertificateInstruction>, count: i32,
+                            blocks: ptr<CertificateBlock>, block_count: i32) -> bool {
+    let mut seen: [bool; 61]
+    visit_blocks(blocks, block_count, -1, &seen[0])
+    let mut origin: i32 = 0
+    while origin < block_count {
+        if !seen[origin] { return false }
+        origin = origin + 1
+    }
+    origin = 0
+    while origin < block_count {
+        visit_blocks(blocks, block_count, origin, &seen[0])
+        let mut pc: i32 = 2
+        while pc < count {
+            let inst: CertificateInstruction = code[pc]
+            if seen[inst.block] {
+                if inst.left >= 0 && code[inst.left].block == origin { return false }
+                if inst.right >= 0 && code[inst.right].block == origin { return false }
+            }
+            pc = pc + 1
+        }
+        origin = origin + 1
+    }
+    return true
+}
+
+# Returns -1 on a reachable fault, 0 if the call returns without dividing,
+# or 1 if it divides and returns. Typing and dominance were checked first.
+function run_certificate_case(code: ptr<CertificateInstruction>, blocks: ptr<CertificateBlock>,
+                              visits: ptr<i32>, x: i32, d: i32) -> i32 {
+    let mut registers: [i32; 63]
+    registers[0] = x
+    registers[1] = d
+    let mut block: i32 = 0
+    let mut divided: i32 = 0
+    while block >= 0 {
+        let current: CertificateBlock = blocks[block]
+        let mut pc: i32 = current.first
+        while pc < current.end - 1 {
+            let inst: CertificateInstruction = code[pc]
+            if inst.op == IMM { registers[pc] = inst.literal }
+            elif inst.op == ZERO_EXTEND { registers[pc] = registers[inst.left] }
+            elif inst.op == NARROW { registers[pc] = registers[inst.left] % 256 }
+            elif inst.op == EQUAL { registers[pc] = (registers[inst.left] == registers[inst.right]) as i32 }
+            elif inst.op == NOT_EQUAL { registers[pc] = (registers[inst.left] != registers[inst.right]) as i32 }
+            elif inst.op == QUOTIENT {
+                let divisor: i32 = registers[inst.right]
+                if divisor == 0 { return -1 }
+                # Every admitted integer operation preserves the 0..255
+                # range, so i32 division here has unsigned byte semantics.
+                registers[pc] = registers[inst.left] / divisor
+                visits[pc] = visits[pc] + 1
+                divided = 1
+            } else { return -1 }
+            pc = pc + 1
+        }
+        let terminal: CertificateInstruction = code[pc]
+        if terminal.op == RETURN { return divided }
+        if terminal.op == JUMP { block = current.yes }
+        elif terminal.op == SELECT {
+            block = if registers[terminal.left] != 0 { current.yes } else { current.no }
+        } else { return -1 }
+    }
+    return -1
+}
+
+export function check_division_certificate_subject(ir: string, evidence: ptr<string>) -> i32 {
+    let mut code: [CertificateInstruction; 63]
+    let mut blocks: [CertificateBlock; 61]
+    let mut count: i32 = 0
+    let block_count: i32 = load_certificate_program(ir, &code[0], &blocks[0], &count)
+    if block_count <= 0 || !validate_dominance(&code[0], count, &blocks[0], block_count) { return 2 }
+    let mut visits: [i32; 63]
+    let mut pc: i32 = 2
+    while pc < count {
+        visits[pc] = 0
+        pc = pc + 1
+    }
+    let mut no_division: i32 = 0
+    let mut lane: i32 = 0
+    while lane < 65536 {
+        let x: i32 = lane / 256
+        let d: i32 = lane % 256
+        let status: i32 = run_certificate_case(&code[0], &blocks[0], &visits[0], x, d)
+        if status < 0 {
+            outln("refuted: reachable zero divisor x=" + s_itoa(x) + " d=" + s_itoa(d))
+            return 1
+        }
+        if status == 0 { no_division = no_division + 1 }
+        lane = lane + 1
+    }
+    let mut sites: i32 = 0
+    let mut rows: string = ""
+    pc = 2
+    while pc < count {
+        let inst: CertificateInstruction = code[pc]
+        if inst.op == QUOTIENT {
+            if visits[pc] == 0 { return 2 }
+            sites = sites + 1
+            rows = rows + division_certificate_site(pc - 2, blocks[inst.block].label, inst.name,
+                code[inst.left].name, code[inst.right].name, visits[pc])
+        }
+        pc = pc + 1
+    }
+    if sites == 0 { return 2 }
+    *evidence = division_certificate_body(sites, no_division, rows)
+    return 0
+}
