@@ -1,13 +1,12 @@
 # Check one closed theorem declaration over explicitly typed bool parameters.
-# The ordinary parser determines precedence and grouping. The token gate
-# excludes constructs the parser could discard or rewrite before AST checks.
-# Claim references, proof methods, and extra statements are unsupported.
+# The Flow parser determines grouping. The tool extracts the supported AST
+# before proof erasure and checks the obligation after releasing the arena.
 import std.process { proc_argc, proc_argv }
 import "tools/flow_cli/sys.flow"
 import "compiler/src/parser.flow"
-import "compiler/src/lexer.flow"
 import "compiler/src/token.flow"
 import "compiler/src/ast.flow"
+import "tools/vs_bool_theorem/obligation.flow"
 
 extern {
     function printf(fmt: string, ...) -> i32
@@ -15,179 +14,26 @@ extern {
 }
 
 const MAX_BYTES: i32 = 4096
-const MAX_TOKENS: i32 = 256
-const MAX_PARAMS: i32 = 12
 
-struct Binding {
-    name: AstNode,
-    bit: i32
-}
-
-function same_name(src: ptr<u8>, a: AstNode, b: AstNode) -> bool {
-    let width: i32 = a.name_end - a.name_start
-    if width <= 0 || width != b.name_end - b.name_start {
-        return false
-    }
-    let mut i: i32 = 0
-    while i < width {
-        if src[a.name_start + i] != src[b.name_start + i] {
-            return false
-        }
-        i = i + 1
-    }
-    return true
-}
-
-function spans_word(src: ptr<u8>, start: i32, end: i32, word: string) -> bool {
-    if (end - start) as i64 != strlen(word) {
-        return false
-    }
-    let text: ptr<u8> = word as ptr<u8>
-    let mut i: i32 = 0
-    while start + i < end {
-        if src[start + i] != text[i] {
-            return false
-        }
-        i = i + 1
-    }
-    return true
-}
-
-function token_allowed(tok: Token) -> bool {
-    let k: i32 = tok.kind
-    if k == TOK_KEYWORD {
-        return tok.kw == KW_TRUE || tok.kw == KW_FALSE || tok.kw == KW_AND || tok.kw == KW_OR || tok.kw == KW_NOT
-    }
-    return k == TOK_IDENT || k == TOK_CLAIM || k == TOK_LPAREN || k == TOK_RPAREN || k == TOK_LBRACE || k == TOK_RBRACE || k == TOK_COLON || k == TOK_COMMA || k == TOK_EQEQ || k == TOK_NE || k == TOK_AMPAMP || k == TOK_BARBAR || k == TOK_BANG
-}
-
-function valid_tokens(src: ptr<u8>, size: i32) -> bool {
-    let mut lex: Lexer = flowc_lexer_new(src, size)
-    let first: Token = flowc_lexer_next(&lex)
-    if first.kind != TOK_IDENT || !spans_word(src, first.start, first.end, "theorem") {
-        return false
-    }
-    let mut count: i32 = 1
-    while count < MAX_TOKENS {
-        let tok: Token = flowc_lexer_next(&lex)
-        if tok.kind == TOK_EOF {
-            return tok.start == size
-        }
-        if !token_allowed(tok) {
-            return false
-        }
-        count = count + 1
-    }
-    return false
-}
-
-function evaluate(p: ptr<Parser>, id: i32, params: ptr<Binding>, count: i32, bits: i32) -> i32 {
-    if id < 0 || id >= p.arena.len {
-        return -1
-    }
-    let node: AstNode = p.arena.nodes[id]
-    if node.kind == AST_BOOL {
-        return node.ival
-    }
-    if node.kind == AST_IDENT {
-        let mut i: i32 = 0
-        while i < count {
-            if same_name(p.lex.input, node, params[i].name) {
-                return ((bits & params[i].bit) != 0) as i32
-            }
-            i = i + 1
-        }
-        return -1
-    }
-    if node.kind != AST_BINOP && node.kind != AST_UNARY {
-        return -1
-    }
-    let left: i32 = evaluate(p, node.a, params, count, bits)
-    if left < 0 {
-        return -1
-    }
-    if node.kind == AST_UNARY {
-        if node.ival == TOK_BANG {
-            return 1 - left
-        }
-        return -1
-    }
-    let right: i32 = evaluate(p, node.b, params, count, bits)
-    if right < 0 {
-        return -1
-    }
-    if node.ival == TOK_AMPAMP { return left & right }
-    if node.ival == TOK_BARBAR { return left | right }
-    if node.ival == TOK_EQEQ { return (left == right) as i32 }
-    if node.ival == TOK_NE { return (left != right) as i32 }
-    return -1
-}
-
-function report_witness(source: ptr<u8>, params: ptr<Binding>, count: i32, bits: i32) -> i32 {
+function report_witness(source: ptr<u8>, names: ptr<BoolParamName>, count: i32, bits: i32) -> i32 {
     let _start: i32 = printf("refuted:")
     let mut i: i32 = 0
     while i < count {
-        let binding: Binding = params[i]
-        let value: string = if (bits & binding.bit) == 0 { "false" } else { "true" }
-        let _param: i32 = printf(" %.*s=%s", binding.name.name_end - binding.name.name_start, &source[binding.name.name_start], value)
+        let name: BoolParamName = names[i]
+        let value: string = if (bits & (1 << i)) == 0 { "false" } else { "true" }
+        let _param: i32 = printf(" %.*s=%s", name.end - name.start, &source[name.start], value)
         i = i + 1
     }
     let _end: i32 = printf(" therefore=false\n")
     return 1
 }
 
-function verify(p: ptr<Parser>, root: i32) -> i32 {
-    let nodes: ptr<AstNode> = p.arena.nodes
-    let theorem: i32 = nodes[root].a
-    if theorem == AST_NONE || nodes[theorem].kind != AST_THEOREM || nodes[theorem].next != AST_NONE {
-        return 2
-    }
-    let body: i32 = nodes[theorem].b
-    if body == AST_NONE || nodes[body].kind != AST_BLOCK {
-        return 2
-    }
-    let claim: i32 = nodes[body].a
-    if claim == AST_NONE || nodes[claim].kind != AST_THEREFORE || nodes[claim].next != AST_NONE {
-        return 2
-    }
-    if nodes[claim].name_end > nodes[claim].name_start {
-        return 2
-    }
-
-    let mut params: [Binding; 12]
-    let mut count: i32 = 0
-    let mut limit: i32 = 1
-    let mut prm: i32 = nodes[theorem].a
-    while prm != AST_NONE {
-        let ty: i32 = nodes[prm].a
-        if count >= MAX_PARAMS || nodes[prm].kind != AST_PARAM || ty == AST_NONE {
-            return 2
-        }
-        let annotation: AstNode = nodes[ty]
-        if annotation.kind != AST_TYPE || annotation.a != AST_NONE || annotation.b != AST_NONE || !spans_word(p.lex.input, annotation.name_start, annotation.name_end, "bool") {
-            return 2
-        }
-        let mut i: i32 = 0
-        while i < count {
-            if same_name(p.lex.input, nodes[prm], params[i].name) {
-                return 2
-            }
-            i = i + 1
-        }
-        params[count] = Binding { name: nodes[prm], bit: limit }
-        count = count + 1
-        limit = limit * 2
-        prm = nodes[prm].next
-    }
-
+function verify(obligation: ptr<BoolObligation>, source: ptr<u8>, names: ptr<BoolParamName>) -> i32 {
+    let limit: i32 = 1 << obligation.param_count
     let mut bits: i32 = 0
     while bits < limit {
-        let result: i32 = evaluate(p, nodes[claim].a, &params[0], count, bits)
-        if result < 0 {
-            return 2
-        }
-        if result == 0 {
-            return report_witness(p.lex.input, &params[0], count, bits)
+        if !evaluate_bool_obligation(obligation, bits) {
+            return report_witness(source, names, obligation.param_count, bits)
         }
         bits = bits + 1
     }
@@ -210,18 +56,18 @@ function main() -> i32 {
         return unsupported()
     }
     let bytes: Bytes = read_bytes(path)
-    if bytes.len != size || strlen(bytes.data as string) != size || !valid_tokens(bytes.data, size as i32) {
+    if bytes.len != size || strlen(bytes.data as string) != size || !bool_theorem_tokens_allowed(bytes.data, size as i32) {
         return unsupported()
     }
     let mut p: Parser = flowc_parser_new(bytes.data, size as i32, 1024)
     let root: i32 = flowc_parse_program(&p)
-    let mut rc: i32 = 2
-    if root != AST_NONE && p.err == 0 && p.cur.kind == TOK_EOF && p.cur.start == size as i32 {
-        rc = verify(&p, root)
-    }
+    let mut obligation: BoolObligation
+    let mut names: [BoolParamName; 12]
+    let extracted: bool = root != AST_NONE && p.err == 0 && p.cur.kind == TOK_EOF && p.cur.start == size as i32 &&
+        extract_bool_obligation(&p, root, &obligation, &names[0])
     flowc_parser_free(p)
-    if rc == 2 {
+    if !extracted {
         return unsupported()
     }
-    return rc
+    return verify(&obligation, bytes.data, &names[0])
 }
