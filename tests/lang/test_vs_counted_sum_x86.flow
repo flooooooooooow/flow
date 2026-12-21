@@ -1,6 +1,7 @@
 import "tools/flow_cli/sys.flow"
 import "tools/vs_counted_sum_x86/typed.flow"
 import "tools/vs_counted_sum_x86/machine.flow"
+import "tools/vs_counted_sum_x86/vector.flow"
 
 const MODULE: string = "module {\n"
     + "  func.func private @strlen(!llvm.ptr) -> i64\n"
@@ -133,7 +134,57 @@ function machine_checks() -> i32 {
     return 0
 }
 
+function sse2_variant(code: ptr<u8>, at: i32, byte: u8, expected: string) -> bool {
+    let before: u8 = code[at]
+    code[at] = byte
+    let result: string = check_counted_sum_sse2(code, 40)
+    code[at] = before
+    return s_eq(result, expected)
+}
+
+function sse2_checks() -> i32 {
+    let mut code: [u8; 41] = [
+        0x66, 0x0f, 0x6e, 0x07, 0x66, 0x0f, 0xef, 0xc9,
+        0x66, 0x0f, 0x60, 0xc1, 0x66, 0x0f, 0x70, 0xc8,
+        0x55, 0x66, 0x0f, 0xfd, 0xc8, 0x66, 0x0f, 0x6f,
+        0xc1, 0x66, 0x0f, 0x72, 0xd0, 0x10, 0x66, 0x0f,
+        0xfd, 0xc1, 0x66, 0x0f, 0xc5, 0xc0, 0x00, 0xc3, 0x90,
+    ]
+    if !s_eq(check_counted_sum_sse2(&code[0], 40), "") || s_eq(check_counted_sum_machine(&code[0], 40), "") {
+        return 12
+    }
+    let extent: string = "unsupported x86-64 SSE2 counted_sum leaf extent"
+    if !s_eq(check_counted_sum_sse2(null, 40), extent) ||
+        !s_eq(check_counted_sum_sse2(&code[0], 39), extent) ||
+        !s_eq(check_counted_sum_sse2(&code[0], 41), extent) { return 13 }
+    let opcode: string = "unsupported x86-64 SSE2 counted_sum instruction or operand"
+    let mut at: i32 = 0
+    while at < 40 {
+        if at != 16 && at != 29 && at != 38 {
+            let mut bit: i32 = 0
+            while bit < 8 {
+                let flipped: u8 = code[at] ^ ((1 << bit) as u8)
+                if !sse2_variant(&code[0], at, flipped, opcode) { return 14 }
+                bit = bit + 1
+            }
+        }
+        at = at + 1
+    }
+    let wrong_sum: string = "x86-64 SSE2 counted_sum result is not the exact byte sum"
+    if !sse2_variant(&code[0], 16, 0x00, wrong_sum) ||
+        !sse2_variant(&code[0], 38, 0x01, wrong_sum) ||
+        !sse2_variant(&code[0], 29, 0, wrong_sum) ||
+        !sse2_variant(&code[0], 29, 32, wrong_sum) ||
+        !sse2_variant(&code[0], 29, 15, "unsupported x86-64 SSE2 counted_sum shift") { return 15 }
+    # The upper shuffle selectors used here affect only unobserved words.
+    # PEXTRW ignores the high five bits of its immediate.
+    if !sse2_variant(&code[0], 16, 0xe5, "") || !sse2_variant(&code[0], 38, 0x08, "") { return 16 }
+    return 0
+}
+
 function main() -> i32 {
     let typed: i32 = typed_checks()
-    return if typed == 0 { machine_checks() } else { typed }
+    if typed != 0 { return typed }
+    let machine: i32 = machine_checks()
+    return if machine == 0 { sse2_checks() } else { machine }
 }
