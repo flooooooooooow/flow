@@ -1,0 +1,258 @@
+import "compiler/src/ast.flow"
+import "compiler/src/parser.flow"
+import "compiler/src/token.flow"
+import "tools/vs_bool_theorem/check.flow"
+import "tools/vs_bool_theorem/model.flow"
+import "tools/vs_bool_theorem/obligation.flow"
+import "tools/vs_bool_theorem/source.flow"
+
+extern {
+    function strlen(s: string) -> i64
+    function printf(fmt: string, ...) -> i32
+}
+
+# Mirror the original source-to-AST path, including the token and end checks.
+function compile_bool_source(bytes: ptr<u8>, size: i32, obligation: ptr<BoolObligation>, names: ptr<BoolParamName>) -> bool {
+    if size <= 0 || size > MAX_BOOL_SOURCE_BYTES || strlen(bytes as string) != size as i64 ||
+        !bool_theorem_tokens_allowed(bytes, size) {
+        return false
+    }
+    let mut parser: Parser = flowc_parser_new(bytes, size, 1024)
+    let root: i32 = flowc_parse_program(&parser)
+    let ok: bool = root != AST_NONE && parser.err == 0 && parser.cur.kind == TOK_EOF && parser.cur.start == size &&
+        extract_bool_obligation(&parser, root, obligation, names)
+    flowc_parser_free(parser)
+    return ok
+}
+
+function byte_case_agrees(bytes: ptr<u8>, size: i32, expected: bool) -> bool {
+    let mut compiled: BoolObligation
+    let mut parsed: BoolObligation
+    let mut compiler_names: [BoolParamName; 12]
+    let mut reader_names: [BoolParamName; 12]
+    let compiler_ok: bool = compile_bool_source(bytes, size, &compiled, &compiler_names[0])
+    let reader_ok: bool = reparse_bool_source(bytes, size, &parsed, &reader_names[0])
+    if compiler_ok != expected || reader_ok != expected ||
+        (expected && !bool_source_matches_obligation(bytes, size, &compiled, &compiler_names[0])) {
+        let _printed: i32 = printf("Boolean source disagreement (expected %d, compiler %d, reader %d): %.*s\n",
+            expected as i32, compiler_ok as i32, reader_ok as i32, size, bytes)
+        return false
+    }
+    return true
+}
+
+function source_case_agrees(source: string, expected: bool) -> bool {
+    return byte_case_agrees(source as ptr<u8>, strlen(source) as i32, expected)
+}
+
+function check_accepted_sources() -> bool {
+    let accepted: [string; 13] = [
+        "theorem _A9() { therefore false }",
+        "theorem theorem() { therefore true }module therefore{}module _{}",
+        "theorem A9_/aZ_0-.a0-() { therefore true }",
+        "theorem and/+.xy() { therefore true }",
+        "theorem Flow/|.xy() { therefore true }",
+        "theorem Flow/||.xy() { therefore true }",
+        "theorem Flow/=.x-() { therefore true }",
+        "theorem Flow/*.x0() { therefore true }",
+        "theorem «{#\n» «b«»«and )»() { therefore true }",
+        "theorem legal(and: bool, or: bool, theorem: bool, therefore: bool, assume: bool, by: bool) { therefore and and or or (theorem != therefore) == (not assume == by) }",
+        " # header\r\n\t theorem comments # before params\n(a # name\r\n: bool) { therefore # expr\n ( a ) || !a } # tail",
+        "theorem twelve(a:bool,b:bool,c:bool,d:bool,e:bool,f:bool,g:bool,h:bool,i:bool,j:bool,k:bool,l:bool) { therefore l }",
+        "theorem grouping(a: bool, b: bool) { therefore (((!not (a)))) != b }",
+    ]
+    for i in 0..13 {
+        if !source_case_agrees(accepted[i], true) { return false }
+    }
+    return true
+}
+
+function check_unsupported_sources() -> bool {
+    let rejected: [string; 28] = [
+        "",
+        "# comment only",
+        "module Empty{} theorem t() { therefore true }",
+        "theorem true() { therefore true }",
+        "theorem and() { therefore true }",
+        "theorem _Domain/a.xx() { therefore true }",
+        "theorem Domain/A.xx() { therefore true }",
+        "theorem Domain/a.x() { therefore true }",
+        "theorem Domain/a.aB() { therefore true }",
+        "theorem «a» «» «c»() { therefore true }",
+        "theorem «a» # separate\n«b»«c»() { therefore true }",
+        "theorem q(a: bool, a: bool) { therefore a }",
+        "theorem q(a: bool,) { therefore true }",
+        "theorem q(not: bool) { therefore true }",
+        "theorem q(to: bool) { therefore true }",
+        "theorem q(a: bool) { therefore maybe }",
+        "theorem q(a: u8) { therefore true }",
+        "theorem q(a) { therefore true }",
+        "theorem q(a: bool) { assume a therefore true }",
+        "theorem q(a: bool) { therefore a() }",
+        "theorem q() { therefore true by smt }",
+        "theorem q() { therefore true therefore false }",
+        "theorem q() { therefore true; }",
+        "theorem q() { therefore !(false }",
+        "theorem q() { therefore true } module and{}",
+        "theorem q() { therefore true } module Extra{function f() {}}",
+        "theorem q() { therefore true } module Empty { } X",
+        "theorem q() { therefore true } theorem other() { therefore true }",
+    ]
+    for i in 0..28 {
+        if !source_case_agrees(rejected[i], false) { return false }
+    }
+    return true
+}
+
+function check_operator_combinations() -> bool {
+    let ops: [string; 6] = [" and ", "&&", " or ", "||", "==", "!="]
+    let prefixes: [string; 3] = ["", "!", "not "]
+    let theorem: string = "theorem mix(a: bool, b: bool) { therefore "
+    for i in 0..6 {
+        for j in 0..6 {
+            for k in 0..3 {
+                let prefix: string = prefixes[k]
+                let mixed: string = theorem + prefix + "a" + ops[i] + "b" + ops[j] + "false }"
+                let grouped: string = theorem + prefix + "(a" + ops[i] + "(b" + ops[j] + "false)) }"
+                if !source_case_agrees(mixed, true) || !source_case_agrees(grouped, true) { return false }
+            }
+        }
+    }
+    return true
+}
+
+function check_payload_bytes() -> bool {
+    let template: string = " #X\ntheorem «Y»X«a»Y«b»() { therefore true }"
+    let width: i32 = strlen(template) as i32
+    let original: ptr<u8> = template as ptr<u8>
+    let mut bytes: [u8; 64]
+    let mut separators: i32 = 0
+    for i in 0..(width + 1) {
+        bytes[i] = original[i]
+        if original[i] == 88 || original[i] == 89 {
+            let payload: [u8; 4] = [255, 254, 11, 12]
+            bytes[i] = payload[separators]
+            separators = separators + 1
+        }
+    }
+    if !byte_case_agrees(&bytes[0], width, true) { return false }
+    bytes[2] = 0
+    if !byte_case_agrees(&bytes[0], width, false) { return false }
+    # Form feed is whitespace inside coordinates only.
+    bytes[2] = 255
+    bytes[0] = 12
+    return byte_case_agrees(&bytes[0], width, false)
+}
+
+function check_limits() -> bool {
+    let declaration: string = "theorem limit() { therefore true }"
+    let mut tokens: string = declaration
+    for i in 0..61 { tokens = tokens + " module _{}" }
+    # The theorem uses 8 tokens, plus 4 per module.
+    if !source_case_agrees(tokens + " module x{}", false) ||
+        !source_case_agrees(tokens, true) {
+        return false
+    }
+    let mut chain: string = "theorem limit() { therefore !false"
+    for i in 0..123 { chain = chain + "!=false" }
+    if !source_case_agrees(chain + "}", true) || !source_case_agrees(chain + "!=false}", false) { return false }
+
+    let mut bytes: [u8; 4098]
+    let prefix: string = declaration + "#"
+    let len: i32 = strlen(prefix) as i32
+    let raw: ptr<u8> = prefix as ptr<u8>
+    for i in 0..len { bytes[i] = raw[i] }
+    for i in len..4096 { bytes[i] = 255 }
+    bytes[4096] = 0
+    if !byte_case_agrees(&bytes[0], 4096, true) { return false }
+    bytes[4096] = 255
+    bytes[4097] = 0
+    return byte_case_agrees(&bytes[0], 4097, false)
+}
+
+function matches(source: string, obligation: ptr<BoolObligation>, names: ptr<BoolParamName>) -> bool {
+    return bool_source_matches_obligation(source as ptr<u8>, strlen(source) as i32, obligation, names)
+}
+
+function check_field_mismatches() -> bool {
+    let source: string = "theorem original(a: bool, b: bool) { therefore a or b }"
+    let mut obligation: BoolObligation
+    let mut names: [BoolParamName; 12]
+    let mut table: BoolTruthTable
+    if !compile_bool_source(source as ptr<u8>, strlen(source) as i32, &obligation, &names[0]) ||
+        !matches(source, &obligation, &names[0]) {
+        return false
+    }
+
+    # The equality of truth tables cannot replace an ordered instruction comparison.
+    # Renaming the theorem itself and changing operator spelling leave it intact.
+    if matches("theorem original(a: bool, b: bool) { therefore b or a }", &obligation, &names[0]) ||
+        matches("theorem original(a: bool, b: bool, c: bool) { therefore a or b }", &obligation, &names[0]) ||
+        !matches("theorem modified(a: bool, b: bool) { therefore a || b } module empty {}", &obligation, &names[0]) {
+        return false
+    }
+    obligation.instructions[2].op.tag = BoolOp_And
+    if !check_bool_obligation(&obligation, &table) || matches(source, &obligation, &names[0]) { return false }
+    obligation.instructions[2].op.tag = BoolOp_Or
+
+    obligation.instructions[0].left = 1
+    if !check_bool_obligation(&obligation, &table) || matches(source, &obligation, &names[0]) { return false }
+    obligation.instructions[0].left = 0
+
+    obligation.instructions[2].right = 0
+    if matches(source, &obligation, &names[0]) { return false }
+    obligation.instructions[2].right = 1
+    obligation.instructions[0].right = 0
+    if matches(source, &obligation, &names[0]) { return false }
+    obligation.instructions[0].right = -1
+
+    # The buffer beyond the active instructions is ignored, but extending the
+    # count to include an extra instruction changes the obligation.
+    obligation.instructions[3] = BoolInstruction { op: BoolOp { tag: BoolOp_True }, left: -1, right: -1 }
+    if !matches(source, &obligation, &names[0]) { return false }
+    obligation.instruction_count = 4
+    if matches(source, &obligation, &names[0]) { return false }
+    obligation.instruction_count = 3
+    return !matches("theorem original(a: bool, b: bool) { therefore a or b } module M {} trailing", &obligation, &names[0])
+}
+
+function check_name_mismatches() -> bool {
+    let source: string = "# sparex\ntheorem names(a: bool, unused: bool) { therefore a }"
+    let mut obligation: BoolObligation
+    let mut names: [BoolParamName; 12]
+    let mut table: BoolTruthTable
+    if !compile_bool_source(source as ptr<u8>, strlen(source) as i32, &obligation, &names[0]) ||
+        !matches(source, &obligation, &names[0]) {
+        return false
+    }
+
+    # Only the reported names have changed. The canonical checker still
+    # returns the same table for the expression over the two slots.
+    let used: BoolParamName = names[0]
+    let unused: BoolParamName = names[1]
+    names[0] = unused
+    names[1] = used
+    if !check_bool_obligation(&obligation, &table) || table.assignment_count != 4 ||
+        table.words[0] != 10 || matches(source, &obligation, &names[0]) {
+        return false
+    }
+    names[0] = used
+    names[1] = BoolParamName { start: 2, end: 8 }  # sparex in the comment
+    if !check_bool_obligation(&obligation, &table) || table.assignment_count != 4 ||
+        table.words[0] != 10 || matches(source, &obligation, &names[0]) {
+        return false
+    }
+    names[1] = BoolParamName { start: unused.start, end: unused.end - 1 }
+    return !matches(source, &obligation, &names[0])
+}
+
+function main() -> i32 {
+    if !check_accepted_sources() { return 1 }
+    if !check_unsupported_sources() { return 2 }
+    if !check_operator_combinations() { return 3 }
+    if !check_payload_bytes() { return 4 }
+    if !check_limits() { return 5 }
+    if !check_field_mismatches() { return 6 }
+    if !check_name_mismatches() { return 7 }
+    return 0
+}

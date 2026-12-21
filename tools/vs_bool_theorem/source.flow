@@ -1,0 +1,352 @@
+# Reparse the bounded theorem fragment directly from source bytes.
+import "tools/vs_bool_theorem/model.flow"
+
+extern {
+    function strlen(s: string) -> i64
+    function memcmp(a: ptr<u8>, b: ptr<u8>, n: i64) -> i32
+}
+
+enum BoolSourceKind {
+    End, Invalid, Name, Claim, True, False, Not, AndWord, OrWord,
+    And, Or, Eq, Ne, Open, Close, BodyOpen, BodyClose, Colon, Comma,
+}
+
+struct BoolSourceToken {
+    kind: i32,
+    start: i32,
+    end: i32,
+}
+
+struct BoolSourceParser {
+    bytes: ptr<u8>,
+    size: i32,
+    count: i32,
+    token: BoolSourceToken,
+    names: ptr<BoolParamName>,
+}
+
+function source_byte(p: ptr<BoolSourceParser>, at: i32) -> u8 {
+    if at >= p.size { return 0 }
+    return p.bytes[at]
+}
+
+function lower_ascii(c: u8) -> bool {
+    return c >= 97 && c <= 122
+}
+
+function identifier_start(c: u8) -> bool {
+    return lower_ascii(c) || (c >= 65 && c <= 90) || c == 95
+}
+
+function ascii_digit(c: u8) -> bool {
+    return c >= 48 && c <= 57
+}
+
+function identifier_byte(c: u8) -> bool {
+    return identifier_start(c) || ascii_digit(c)
+}
+
+function source_space(c: u8) -> bool {
+    return c == 32 || c == 9 || c == 10 || c == 13
+}
+
+function word_is(p: ptr<BoolSourceParser>, start: i32, end: i32, word: string) -> bool {
+    let length: i64 = (end - start) as i64
+    return length == strlen(word) && memcmp(&p.bytes[start], word as ptr<u8>, length) == 0
+}
+
+function source_word_kind(p: ptr<BoolSourceParser>, start: i32, end: i32) -> i32 {
+    if word_is(p, start, end, "true") { return BoolSourceKind_True }
+    if word_is(p, start, end, "false") { return BoolSourceKind_False }
+    if word_is(p, start, end, "not") { return BoolSourceKind_Not }
+    if word_is(p, start, end, "and") { return BoolSourceKind_AndWord }
+    if word_is(p, start, end, "or") { return BoolSourceKind_OrWord }
+
+    # Reserved words outside the Boolean fragment. Contextual words such as
+    # theorem, therefore, by and module remain identifiers here.
+    let reserved: [string; 33] = [
+        "let", "function", "return", "if", "else", "elif", "while", "for", "in", "to",
+        "struct", "mut", "extern", "null", "import", "export", "break", "continue",
+        "const", "as", "match", "type", "effect", "capability", "defer", "enum", "trait",
+        "impl", "test", "parallel", "dbg", "expect", "default",
+    ]
+    for i in 0..33 {
+        if word_is(p, start, end, reserved[i]) { return BoolSourceKind_Invalid }
+    }
+    return BoolSourceKind_Name
+}
+
+# Domain/op.facet. An ordinary op begins with a lowercase ASCII letter.
+# The facet begins with a lowercase letter and contains at least two bytes.
+function claim_path_end(p: ptr<BoolSourceParser>, op: i32) -> i32 {
+    let mut i: i32 = op
+    let first: u8 = source_byte(p, i)
+    if lower_ascii(first) {
+        i = i + 1
+        while identifier_byte(source_byte(p, i)) || source_byte(p, i) == 45 { i = i + 1 }
+    } elif first == 43 || first == 124 || first == 61 || first == 42 {
+        i = i + 1
+        if first == 124 && source_byte(p, i) == 124 { i = i + 1 }
+    } else {
+        return -1
+    }
+    if source_byte(p, i) != 46 || !lower_ascii(source_byte(p, i + 1)) { return -1 }
+    let facet: i32 = i + 1
+    i = facet + 1
+    while lower_ascii(source_byte(p, i)) || ascii_digit(source_byte(p, i)) || source_byte(p, i) == 45 {
+        i = i + 1
+    }
+    if i - facet < 2 { return -1 }
+    return i
+}
+
+# Three nonempty «...» groups. Measure the contents in bytes and stop at the
+# first closing guillemet. Form feed and vertical tab can separate the groups.
+function claim_coordinate_end(p: ptr<BoolSourceParser>, start: i32) -> i32 {
+    let mut i: i32 = start
+    for group in 0..3 {
+        if group > 0 {
+            let mut c: u8 = source_byte(p, i)
+            while source_space(c) || c == 11 || c == 12 {
+                i = i + 1
+                c = source_byte(p, i)
+            }
+        }
+        if source_byte(p, i) != 194 || source_byte(p, i + 1) != 171 { return -1 }
+        i = i + 2
+        let body: i32 = i
+        while i + 1 < p.size && (p.bytes[i] != 194 || p.bytes[i + 1] != 187) { i = i + 1 }
+        if i == body || i + 1 >= p.size { return -1 }
+        i = i + 2
+    }
+    return i
+}
+
+function symbol_kind(c: u8, next: u8) -> i32 {
+    if c == 40 { return BoolSourceKind_Open }
+    if c == 41 { return BoolSourceKind_Close }
+    if c == 123 { return BoolSourceKind_BodyOpen }
+    if c == 125 { return BoolSourceKind_BodyClose }
+    if c == 58 { return BoolSourceKind_Colon }
+    if c == 44 { return BoolSourceKind_Comma }
+    if c == 33 { return if next == 61 { BoolSourceKind_Ne } else { BoolSourceKind_Not } }
+    if c == 61 && next == 61 { return BoolSourceKind_Eq }
+    if c == 38 && next == 38 { return BoolSourceKind_And }
+    if c == 124 && next == 124 { return BoolSourceKind_Or }
+    return BoolSourceKind_Invalid
+}
+
+function source_advance(p: ptr<BoolSourceParser>) {
+    let mut start: i32 = p.token.end
+    while start < p.size {
+        if source_space(p.bytes[start]) {
+            start = start + 1
+        } elif p.bytes[start] == 35 {
+            while start < p.size && p.bytes[start] != 10 { start = start + 1 }
+        } else {
+            break
+        }
+    }
+
+    let mut kind: i32 = BoolSourceKind_Invalid
+    let mut end: i32 = start
+    if start == p.size {
+        kind = BoolSourceKind_End
+    } elif p.count < MAX_BOOL_TOKENS {
+        p.count = p.count + 1
+        let c: u8 = p.bytes[start]
+        end = start + 1
+        if identifier_start(c) {
+            while identifier_byte(source_byte(p, end)) { end = end + 1 }
+            if c != 95 && source_byte(p, end) == 47 {
+                let claim_end: i32 = claim_path_end(p, end + 1)
+                if claim_end >= 0 {
+                    end = claim_end
+                    kind = BoolSourceKind_Claim
+                }
+            } else {
+                kind = source_word_kind(p, start, end)
+            }
+        } elif c == 194 {
+            let claim_end: i32 = claim_coordinate_end(p, start)
+            if claim_end >= 0 {
+                end = claim_end
+                kind = BoolSourceKind_Claim
+            }
+        } else {
+            kind = symbol_kind(c, source_byte(p, end))
+            if kind == BoolSourceKind_And || kind == BoolSourceKind_Or ||
+                kind == BoolSourceKind_Eq || kind == BoolSourceKind_Ne {
+                end = end + 1
+            }
+        }
+    }
+    p.token = BoolSourceToken { kind: kind, start: start, end: end }
+}
+
+function take_kind(p: ptr<BoolSourceParser>, kind: i32) -> bool {
+    if p.token.kind != kind { return false }
+    source_advance(p)
+    return true
+}
+
+function take_word(p: ptr<BoolSourceParser>, word: string) -> bool {
+    if p.token.kind != BoolSourceKind_Name || !word_is(p, p.token.start, p.token.end, word) { return false }
+    source_advance(p)
+    return true
+}
+
+function parameter_kind(kind: i32) -> bool {
+    return kind == BoolSourceKind_Name || kind == BoolSourceKind_AndWord || kind == BoolSourceKind_OrWord
+}
+
+function find_parameter(p: ptr<BoolSourceParser>, name: BoolSourceToken, count: i32) -> i32 {
+    let width: i32 = name.end - name.start
+    for slot in 0..count {
+        let param: BoolParamName = p.names[slot]
+        if width == param.end - param.start &&
+            memcmp(&p.bytes[name.start], &p.bytes[param.start], width as i64) == 0 {
+            return slot
+        }
+    }
+    return -1
+}
+
+function source_params(p: ptr<BoolSourceParser>, obligation: ptr<BoolObligation>) -> bool {
+    if take_kind(p, BoolSourceKind_Close) { return true }
+    while obligation.param_count < MAX_BOOL_PARAMS {
+        let name: BoolSourceToken = p.token
+        let slot: i32 = obligation.param_count
+        if !parameter_kind(name.kind) || find_parameter(p, name, slot) >= 0 { return false }
+        source_advance(p)
+        if !take_kind(p, BoolSourceKind_Colon) || !take_word(p, "bool") { return false }
+        p.names[slot] = BoolParamName { start: name.start, end: name.end }
+        obligation.param_count = slot + 1
+        if !take_kind(p, BoolSourceKind_Comma) { return take_kind(p, BoolSourceKind_Close) }
+    }
+    return false
+}
+
+function append_source_instruction(obligation: ptr<BoolObligation>, tag: i32, left: i32, right: i32) -> i32 {
+    let pc: i32 = obligation.instruction_count
+    # Each emitted instruction consumes a distinct token, so the token limit
+    # guarantees there is room.
+    obligation.instructions[pc] = BoolInstruction { op: BoolOp { tag: tag }, left: left, right: right }
+    obligation.instruction_count = pc + 1
+    return pc
+}
+
+function source_disjunction(p: ptr<BoolSourceParser>, obligation: ptr<BoolObligation>) -> i32
+
+function source_operand(p: ptr<BoolSourceParser>, obligation: ptr<BoolObligation>) -> i32 {
+    let mut negations: i32 = 0
+    while take_kind(p, BoolSourceKind_Not) { negations = negations + 1 }
+
+    let mut root: i32 = -1
+    if take_kind(p, BoolSourceKind_Open) {
+        root = source_disjunction(p, obligation)
+        if !take_kind(p, BoolSourceKind_Close) { return -1 }
+    } elif take_kind(p, BoolSourceKind_True) {
+        root = append_source_instruction(obligation, BoolOp_True, -1, -1)
+    } elif take_kind(p, BoolSourceKind_False) {
+        root = append_source_instruction(obligation, BoolOp_False, -1, -1)
+    } elif parameter_kind(p.token.kind) {
+        let slot: i32 = find_parameter(p, p.token, obligation.param_count)
+        if slot < 0 { return -1 }
+        source_advance(p)
+        root = append_source_instruction(obligation, BoolOp_Param, slot, -1)
+    }
+    if root < 0 { return -1 }
+    for i in 0..negations {
+        root = append_source_instruction(obligation, BoolOp_Not, root, -1)
+    }
+    return root
+}
+
+# Each level folds left and emits its operator after both operands.
+function source_equality(p: ptr<BoolSourceParser>, obligation: ptr<BoolObligation>) -> i32 {
+    let mut left: i32 = source_operand(p, obligation)
+    while left >= 0 && (p.token.kind == BoolSourceKind_Eq || p.token.kind == BoolSourceKind_Ne) {
+        let op: i32 = if p.token.kind == BoolSourceKind_Eq { BoolOp_Eq } else { BoolOp_Ne }
+        source_advance(p)
+        let right: i32 = source_operand(p, obligation)
+        if right < 0 { return -1 }
+        left = append_source_instruction(obligation, op, left, right)
+    }
+    return left
+}
+
+function source_conjunction(p: ptr<BoolSourceParser>, obligation: ptr<BoolObligation>) -> i32 {
+    let mut left: i32 = source_equality(p, obligation)
+    while left >= 0 && (take_kind(p, BoolSourceKind_And) || take_kind(p, BoolSourceKind_AndWord)) {
+        let right: i32 = source_equality(p, obligation)
+        if right < 0 { return -1 }
+        left = append_source_instruction(obligation, BoolOp_And, left, right)
+    }
+    return left
+}
+
+function source_disjunction(p: ptr<BoolSourceParser>, obligation: ptr<BoolObligation>) -> i32 {
+    let mut left: i32 = source_conjunction(p, obligation)
+    while left >= 0 && (take_kind(p, BoolSourceKind_Or) || take_kind(p, BoolSourceKind_OrWord)) {
+        let right: i32 = source_conjunction(p, obligation)
+        if right < 0 { return -1 }
+        left = append_source_instruction(obligation, BoolOp_Or, left, right)
+    }
+    return left
+}
+
+export function reparse_bool_source(bytes: ptr<u8>, size: i32, obligation: ptr<BoolObligation>, names: ptr<BoolParamName>) -> bool {
+    if size <= 0 || size > MAX_BOOL_SOURCE_BYTES { return false }
+    for i in 0..size {
+        if bytes[i] == 0 { return false }
+    }
+    let mut parser: BoolSourceParser
+    parser.bytes = bytes
+    parser.size = size
+    parser.count = 0
+    parser.token.end = 0
+    parser.names = names
+    obligation.param_count = 0
+    obligation.instruction_count = 0
+
+    source_advance(&parser)
+    if !take_word(&parser, "theorem") ||
+        !(take_kind(&parser, BoolSourceKind_Name) || take_kind(&parser, BoolSourceKind_Claim)) ||
+        !take_kind(&parser, BoolSourceKind_Open) || !source_params(&parser, obligation) ||
+        !take_kind(&parser, BoolSourceKind_BodyOpen) || !take_word(&parser, "therefore") ||
+        source_disjunction(&parser, obligation) < 0 || !take_kind(&parser, BoolSourceKind_BodyClose) {
+        return false
+    }
+
+    # Empty top-level modules leave no item in the compiler's program chain.
+    while take_word(&parser, "module") {
+        if !take_kind(&parser, BoolSourceKind_Name) || !take_kind(&parser, BoolSourceKind_BodyOpen) ||
+            !take_kind(&parser, BoolSourceKind_BodyClose) {
+            return false
+        }
+    }
+    return parser.token.kind == BoolSourceKind_End
+}
+
+export function bool_source_matches_obligation(bytes: ptr<u8>, size: i32, extracted: ptr<BoolObligation>, names: ptr<BoolParamName>) -> bool {
+    let mut reparsed: BoolObligation
+    let mut reparsed_names: [BoolParamName; 12]
+    if !reparse_bool_source(bytes, size, &reparsed, &reparsed_names[0]) ||
+        reparsed.param_count != extracted.param_count || reparsed.instruction_count != extracted.instruction_count {
+        return false
+    }
+    # Both readers index the same bytes. Matching both offsets also matches
+    # the spelling without reading through unverified compiler offsets.
+    for slot in 0..reparsed.param_count {
+        if reparsed_names[slot].start != names[slot].start || reparsed_names[slot].end != names[slot].end {
+            return false
+        }
+    }
+    for pc in 0..reparsed.instruction_count {
+        let a: BoolInstruction = reparsed.instructions[pc]
+        let b: BoolInstruction = extracted.instructions[pc]
+        if a.op.tag != b.op.tag || a.left != b.left || a.right != b.right { return false }
+    }
+    return true
+}
