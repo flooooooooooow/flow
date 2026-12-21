@@ -222,6 +222,24 @@ checker exit status and output. A successful replay can confirm either a
 bounded result or a counterexample. Its success describes agreement with
 the recomputation. It assumes the local checker and toolchain are trusted.
 
+### Independent byte certificate replay
+
+```text
+./flow tool vs_byte_certificate_generate "x0 255 +" "x0 1 -" > byte.record
+./flow tool vs_byte_certificate "x0 255 +" "x0 1 -" < byte.record
+```
+
+The experiment checks one `u8` input and a `u8` result. Use `x0` for the input.
+Each postfix claim fits on one line and permits spaces and tabs between
+tokens. The producer writes the version, domain, exact claim lines and
+256 entries in input order. Entries run from `000` to `0ff`, with `100` for
+undefined results.
+
+The verifier independently parses the supplied claims, evaluates both
+expressions for every byte and compares the results with the table. It
+returns 0 on agreement, 1 on a counterexample and 2 for a rejected
+certificate or unsupported claim. This opt-in format is experimental.
+
 ### Checking acyclic source functions
 
 `vs_cfg` lowers one exported function from Flow's parsed syntax tree to a
