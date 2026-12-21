@@ -1,0 +1,177 @@
+# A summary derived from Flow's parsed AST for a closed, typed loop fragment.
+import "compiler/src/ast.flow"
+import "compiler/src/lexer.flow"
+import "compiler/src/parser.flow"
+import "compiler/src/strutil.flow"
+import "compiler/src/token.flow"
+
+extern {
+    function malloc(size: i64) -> ptr<u8>
+}
+
+export struct CountedLoop {
+    name: string,
+    extent: i32,
+    trips: i32,
+    bad_index: i32
+}
+
+# Screen before parsing. The parser stores integers in i32 and can discard
+# syntax outside this fragment. Admit only its tokens and small decimals.
+function loop_tokens(data: ptr<u8>, size: i32) -> bool {
+    let mut at: i32 = 0
+    while at < size {
+        if data[at] == 64 { return false }
+        at = at + 1
+    }
+    let mut lexer: Lexer = flowc_lexer_new(data, size)
+    let mut count: i32 = 0
+    while count < 128 {
+        let t: Token = flowc_lexer_next(&lexer)
+        let k: i32 = t.kind
+        if k == TOK_EOF { return t.start == size }
+        if k == TOK_INT {
+            if t.end <= t.start || t.end - t.start > 2 { return false }
+            at = t.start
+            while at < t.end {
+                if data[at] < 48 || data[at] > 57 { return false }
+                at = at + 1
+            }
+        } elif k == TOK_KEYWORD {
+            if t.kw != KW_EXPORT && t.kw != KW_FUNCTION && t.kw != KW_LET && t.kw != KW_MUT && t.kw != KW_RETURN && t.kw != KW_WHILE && t.kw != KW_AS {
+                return false
+            }
+        } elif k != TOK_IDENT && k != TOK_LPAREN && k != TOK_RPAREN && k != TOK_LBRACE && k != TOK_RBRACE && k != TOK_LBRACK && k != TOK_RBRACK && k != TOK_COLON && k != TOK_SEMI && k != TOK_ARROW && k != TOK_PLUS && k != TOK_LT && k != TOK_LE && k != TOK_EQ {
+            return false
+        }
+        count = count + 1
+    }
+    return false
+}
+
+function loop_kind(nodes: ptr<AstNode>, id: i32, kind: i32) -> bool {
+    return id != AST_NONE && nodes[id].kind == kind
+}
+
+function loop_name(data: ptr<u8>, node: AstNode, name: string) -> bool {
+    return flowc_streq_span(data, node.name_start, node.name_end, name as ptr<u8>) == 1
+}
+
+function loop_same_name(data: ptr<u8>, a: AstNode, b: AstNode) -> bool {
+    let size: i32 = a.name_end - a.name_start
+    if size <= 0 || size != b.name_end - b.name_start { return false }
+    let mut i: i32 = 0
+    while i < size {
+        if data[a.name_start + i] != data[b.name_start + i] { return false }
+        i = i + 1
+    }
+    return true
+}
+
+function loop_type(data: ptr<u8>, nodes: ptr<AstNode>, id: i32, name: string) -> bool {
+    return loop_kind(nodes, id, AST_TYPE) && nodes[id].a == AST_NONE && nodes[id].b == AST_NONE && nodes[id].c == AST_NONE && loop_name(data, nodes[id], name)
+}
+
+function loop_ref(data: ptr<u8>, nodes: ptr<AstNode>, id: i32, binding: i32) -> bool {
+    return loop_kind(nodes, id, AST_IDENT) && loop_same_name(data, nodes[id], nodes[binding])
+}
+
+function loop_literal(nodes: ptr<AstNode>, id: i32, value: i32) -> bool {
+    return loop_kind(nodes, id, AST_INT) && nodes[id].ival == value
+}
+
+function loop_zero(data: ptr<u8>, nodes: ptr<AstNode>, id: i32) -> bool {
+    return loop_kind(nodes, id, AST_LET) && nodes[id].ival == 1 && loop_type(data, nodes, nodes[id].a, "i32") && loop_literal(nodes, nodes[id].b, 0)
+}
+
+# Recognize x = x + rhs and recover rhs after checking both uses resolve to x.
+function loop_update(data: ptr<u8>, nodes: ptr<AstNode>, id: i32, binding: i32) -> i32 {
+    if !loop_kind(nodes, id, AST_ASSIGN) || !loop_ref(data, nodes, nodes[id].a, binding) { return AST_NONE }
+    let rhs: i32 = nodes[id].b
+    if !loop_kind(nodes, rhs, AST_BINOP) || nodes[rhs].ival != TOK_PLUS || !loop_ref(data, nodes, nodes[rhs].a, binding) { return AST_NONE }
+    return nodes[rhs].b
+}
+
+function loop_summary(data: ptr<u8>, nodes: ptr<AstNode>, root: i32, symbol: string, out: ptr<CountedLoop>) -> i32 {
+    let item: i32 = nodes[root].a
+    if !loop_kind(nodes, item, AST_EXPORT) || nodes[item].next != AST_NONE { return 2 }
+    let fn: i32 = nodes[item].a
+    if !loop_kind(nodes, fn, AST_FN) || nodes[fn].ival != 0 || (flowc_strlen(symbol) != 0 && !loop_name(data, nodes[fn], symbol)) { return 2 }
+    let param: i32 = nodes[fn].a
+    if !loop_kind(nodes, param, AST_PARAM) || nodes[param].next != AST_NONE { return 2 }
+    let array: i32 = nodes[param].a
+    if !loop_kind(nodes, array, AST_TYPE) || nodes[array].c != AST_TYPE_FIXED_ARRAY || !loop_type(data, nodes, nodes[array].a, "u8") { return 2 }
+    let extent: i32 = nodes[array].ival
+    if extent < 1 || extent > 16 || !loop_type(data, nodes, nodes[fn].b, "i32") { return 2 }
+
+    let body: i32 = nodes[fn].c
+    if !loop_kind(nodes, body, AST_BLOCK) { return 2 }
+    let index: i32 = nodes[body].a
+    if !loop_zero(data, nodes, index) || loop_same_name(data, nodes[index], nodes[param]) { return 2 }
+    let total: i32 = nodes[index].next
+    if !loop_zero(data, nodes, total) || loop_same_name(data, nodes[total], nodes[param]) || loop_same_name(data, nodes[total], nodes[index]) { return 2 }
+    let loop_node: i32 = nodes[total].next
+    if !loop_kind(nodes, loop_node, AST_WHILE) { return 2 }
+    let result: i32 = nodes[loop_node].next
+    if !loop_kind(nodes, result, AST_RETURN) || nodes[result].next != AST_NONE || !loop_ref(data, nodes, nodes[result].a, total) { return 2 }
+    let condition: i32 = nodes[loop_node].a
+    if !loop_kind(nodes, condition, AST_BINOP) || !loop_ref(data, nodes, nodes[condition].a, index) { return 2 }
+    let op: i32 = nodes[condition].ival
+    let limit: i32 = nodes[condition].b
+    if (op != TOK_LT && op != TOK_LE) || !loop_kind(nodes, limit, AST_INT) { return 2 }
+    let loop_body: i32 = nodes[loop_node].b
+    if !loop_kind(nodes, loop_body, AST_BLOCK) { return 2 }
+    let sum: i32 = nodes[loop_body].a
+    let cast: i32 = loop_update(data, nodes, sum, total)
+    if !loop_kind(nodes, cast, AST_CAST) || !loop_type(data, nodes, nodes[cast].b, "i32") { return 2 }
+    let load: i32 = nodes[cast].a
+    if !loop_kind(nodes, load, AST_INDEX) || !loop_ref(data, nodes, nodes[load].a, param) || !loop_ref(data, nodes, nodes[load].b, index) { return 2 }
+    let step: i32 = nodes[sum].next
+    let increment: i32 = loop_update(data, nodes, step, index)
+    if !loop_literal(nodes, increment, 1) || nodes[step].next != AST_NONE { return 2 }
+
+    let mut trips: i32 = nodes[limit].ival
+    if op == TOK_LE { trips = trips + 1 }
+    let name_start: i32 = nodes[fn].name_start
+    let name_size: i32 = nodes[fn].name_end - name_start
+    let name: ptr<u8> = malloc((name_size + 1) as i64)
+    if name == null { return 2 }
+    let mut at: i32 = 0
+    while at < name_size {
+        name[at] = data[name_start + at]
+        at = at + 1
+    }
+    name[name_size] = 0
+    out[0].name = name as string
+    out[0].extent = extent
+    out[0].trips = trips
+    # The update is +1 from zero. The first reachable index outside the
+    # array is its extent. Up to that load the i32 sum is at most 16 * 255.
+    if trips > extent {
+        out[0].bad_index = extent
+        return 1
+    }
+    return 0
+}
+
+# Status 0 is bounded, 1 has a reachable bad index, and 2 is unsupported.
+# The caller owns the name allocated for statuses 0 and 1.
+export function extract_named_loop(source: string, symbol: string, out: ptr<CountedLoop>) -> i32 {
+    out[0] = CountedLoop { name: "", extent: 0, trips: 0, bad_index: -1 }
+    let length: i32 = flowc_strlen(source)
+    if length <= 0 || length > 4096 { return 2 }
+    let data: ptr<u8> = source as ptr<u8>
+    if !loop_tokens(data, length) { return 2 }
+    let mut parser: Parser = flowc_parser_new(data, length, 256)
+    let root: i32 = flowc_parse_program(&parser)
+    let mut status: i32 = 2
+    if parser.err == 0 && root != AST_NONE {
+        status = loop_summary(data, parser.arena.nodes, root, symbol, out)
+    }
+    flowc_parser_free(parser)
+    return status
+}
+
+export function extract_loop(source: string, out: ptr<CountedLoop>) -> i32 {
+    return extract_named_loop(source, "", out)
+}

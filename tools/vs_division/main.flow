@@ -1,0 +1,116 @@
+# Advisory no-fault check on the typed MLIR produced by Stage A.
+import std.process { proc_argc, proc_argv, proc_env_clear, proc_timeout_ms }
+import "tools/flow_cli/sys.flow"
+import "tools/doc_examples/sha256.flow"
+import "tools/vs_executable/io.flow"
+import "compiler/src/lexer.flow"
+import "compiler/src/token.flow"
+import "tools/vs_division/obligation.flow"
+
+function source_token(lex: ptr<Lexer>, source: string, end: ptr<i32>) -> string {
+    let t: Token = flowc_lexer_next(lex)
+    let bytes: ptr<u8> = source as ptr<u8>
+    let mut i: i32 = end[0]
+    while i < t.start {
+        let c: u8 = bytes[i]
+        if c != 9 && c != 10 && c != 13 && c != 32 { return "invalid" }
+        i = i + 1
+    }
+    end[0] = t.end
+    if t.kind == TOK_EOF { return "" }
+    return s_slice(source, t.start, t.end)
+}
+
+function is_param(t: string) -> bool { return s_eq(t, "x") || s_eq(t, "d") }
+
+function is_byte_literal(t: string) -> bool {
+    let size: i32 = s_len(t)
+    if size < 1 || size > 3 { return false }
+    let p: ptr<u8> = t as ptr<u8>
+    if size > 1 && p[0] == 48 { return false }
+    let mut value: i32 = 0
+    let mut i: i32 = 0
+    while i < size {
+        if p[i] < 48 || p[i] > 57 { return false }
+        value = value * 10 + p[i] as i32 - 48
+        i = i + 1
+    }
+    return value <= 255
+}
+
+function quotient_result(lex: ptr<Lexer>, src: string, end: ptr<i32>) -> bool {
+    let token: string = source_token(lex, src, end)
+    if is_byte_literal(token) { return true }
+    if !is_param(token) || !s_eq(source_token(lex, src, end), "/") { return false }
+    return is_param(source_token(lex, src, end))
+}
+
+# Restrict the source separately: signed and unsigned byte signatures share
+# signless MLIR argument types. Reject syntax discarded by the emitter.
+function supported_source(src: Bytes) -> bool {
+    let s: string = src.data as string
+    if src.len != s_len(s) as i64 { return false }
+    let mut lex: Lexer = flowc_lexer_new(src.data, src.len as i32)
+    let mut end: i32 = 0
+    let mut signature: string = ""
+    let mut i: i32 = 0
+    while i < 15 {
+        signature = signature + " " + source_token(&lex, s, &end)
+        i = i + 1
+    }
+    if !s_eq(signature, " export function quotient ( x : u8 , d : u8 ) -> u8 {") { return false }
+    let mut stmt: string = source_token(&lex, s, &end)
+    while s_eq(stmt, "if") {
+        if !is_param(source_token(&lex, s, &end)) { return false }
+        let cmp: string = source_token(&lex, s, &end)
+        if !s_eq(cmp, "==") && !s_eq(cmp, "!=") { return false }
+        if !is_byte_literal(source_token(&lex, s, &end)) { return false }
+        if !s_eq(source_token(&lex, s, &end), "{") || !s_eq(source_token(&lex, s, &end), "return") { return false }
+        if !quotient_result(&lex, s, &end) || !s_eq(source_token(&lex, s, &end), "}") { return false }
+        stmt = source_token(&lex, s, &end)
+    }
+    if !s_eq(stmt, "return") || !quotient_result(&lex, s, &end) { return false }
+    if !s_eq(source_token(&lex, s, &end), "}") { return false }
+    return s_empty(source_token(&lex, s, &end)) && end == src.len as i32
+}
+
+function check_snapshot(dir: string, src: Bytes, record_mode: bool) -> i32 {
+    let cc: Bytes = snapshot(env("FLOW_REPO_ROOT") + "/compiler/build/flowc_bootstrap", 33554432)
+    let checker: Bytes = snapshot(proc_argv(0), 33554432)
+    if cc.len <= 0 || checker.len <= 0 { return reject("could not identify compiler or checker") }
+    let tool: string = dir + "/flowc"
+    let input: string = dir + "/quotient.flow"
+    let output: string = dir + "/quotient.mlir"
+    if !write_bytes(tool, cc.data, cc.len) || !set_mode(tool, 448) || !write_bytes(input, src.data, src.len) { return reject("could not stage compiler and source") }
+    let c: ptr<ProcCmd> = cmd(sl_of1(tool))
+    proc_env_clear(c)
+    cmd_cwd(c, dir)
+    cmd_env(c, "FLOWC_EMIT", "mlir")
+    cmd_env(c, "FLOWC_IN", input)
+    cmd_env(c, "FLOWC_OUT", output)
+    proc_timeout_ms(c, 30000)
+    if run(c) != 0 { return reject("strict MLIR emission failed") }
+    let ir: Bytes = snapshot(output, 16384)
+    if ir.len <= 0 || s_len(ir.data as string) as i64 != ir.len { return reject("invalid typed fragment") }
+    let status: i32 = analyze_division(ir.data as string)
+    if status == 2 { return reject("typed MLIR outside byte division pilot") }
+    if status != 0 { return status }
+    let evidence: string = "vs-division/1\nassumptions=two-unconstrained-u8;unsigned-truncating-division;zero-divisor-fault\nassignments=65536\nsource-sha256=" + sha256_hex_bytes(src.data, src.len) + "\ntyped-mlir-sha256=" + sha256_hex_bytes(ir.data, ir.len) + "\ncompiler-sha256=" + sha256_hex_bytes(cc.data, cc.len) + "\nchecker-sha256=" + sha256_hex_bytes(checker.data, checker.len) + "\n"
+    if record_mode { out(evidence) }
+    elif !matches_stdin(evidence) { return reject("evidence differs from recomputation") }
+    else { outln("replayed: every reachable division has a nonzero divisor") }
+    return 0
+}
+
+function main() -> i32 {
+    if proc_argc() != 3 { return reject("expected record|replay SOURCE") }
+    let record_mode: bool = s_eq(proc_argv(1), "record")
+    if !record_mode && !s_eq(proc_argv(1), "replay") { return reject("invalid mode") }
+    let src: Bytes = snapshot(proc_argv(2), 4096)
+    if src.len <= 0 || !supported_source(src) { return reject("source outside byte division pilot") }
+    let dir: string = mktemp_dir_default()
+    if s_len(dir) == 0 { return reject("could not create scratch directory") }
+    let status: i32 = check_snapshot(dir, src, record_mode)
+    rm_rf(dir)
+    return status
+}
