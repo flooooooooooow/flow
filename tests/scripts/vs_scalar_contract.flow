@@ -6,7 +6,7 @@ function check(mode: string, pre: string, relation: string, next: string, status
     sl_push(argv, mode)
     sl_push(argv, pre)
     sl_push(argv, relation)
-    if mode == "compose" {
+    if mode == "compose" || mode == "refines" {
         sl_push(argv, next)
     }
     let rc: i32 = t_run_argv(argv)
@@ -46,6 +46,18 @@ function main() -> i32 {
     t_end("undefined_outside_admitted_scope", check("compose", "x0 1 ==", "1 x0 / x1 ==", "1 x0 / 1 ==", 0, "bounded: 1 admitted inputs, 1 permitted pairs"))
     t_start()
     t_end("type_error", check("adequacy", "0", "true", "", 2, "unsupported: expected bool PRE"))
+    t_start()
+    t_end("strict_refinement", check("refines", "true", "true", "x0 x1 ==", 0, "256 admitted inputs, 256 permitted pairs"))
+    t_start()
+    t_end("weakened_at_last_pair", check("refines", "true", "x1 0 ==", "x1 0 == x0 255 == x1 255 == and or", 1, "excluded output x0=255 x1=255"))
+    t_start()
+    t_end("refinement_empty_for_one_input", check("refines", "true", "true", "x0 255 == not", 1, "no output x0=255"))
+    t_start()
+    t_end("undefined_reference_excluded_by_candidate", check("refines", "true", "1 x1 / 1 ==", "x1 1 ==", 1, "undefined POST x0=0 x1=0"))
+    t_start()
+    t_end("undefined_candidate", check("refines", "true", "true", "1 x1 / 1 ==", 1, "undefined candidate POST x0=0 x1=0"))
+    t_start()
+    t_end("refinement_respects_pre", check("refines", "x0 1 ==", "x0 x1 ==", "x1 1 ==", 0, "1 admitted inputs, 1 permitted pairs"))
     t_done()
     return 0
 }
