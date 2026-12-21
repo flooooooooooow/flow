@@ -1,0 +1,31 @@
+# Four independent variables, one for each initialized byte at base + i.
+export struct ByteSum {
+    constant: i32,
+    coefficients: [i32; 4],
+}
+
+export function byte_sum_zero() -> ByteSum {
+    return ByteSum { constant: 0, coefficients: [0, 0, 0, 0] }
+}
+
+export function byte_sum_prefix(sum: ptr<ByteSum>, count: i32) -> bool {
+    if count < 0 || count > 4 || sum.constant != 0 { return false }
+    # Every variable is independently in [0,255]. With nonnegative
+    # coefficients these endpoint substitutions give the exact bounds.
+    let min: i32 = sum.constant
+    let mut max: i32 = sum.constant
+    let mut i: i32 = 0
+    while i < 4 {
+        let expected: i32 = if i < count { 1 } else { 0 }
+        if sum.coefficients[i] != expected { return false }
+        max = max + 255 * sum.coefficients[i]
+        i = i + 1
+    }
+    return min == 0 && max == 255 * count && max <= 1020
+}
+
+export function byte_sum_add_load(sum: ptr<ByteSum>, offset: i32, iteration: i32) -> bool {
+    if offset < 0 || offset >= 4 || offset != iteration || !byte_sum_prefix(sum, iteration) { return false }
+    sum.coefficients[offset] = sum.coefficients[offset] + 1
+    return byte_sum_prefix(sum, iteration + 1)
+}
