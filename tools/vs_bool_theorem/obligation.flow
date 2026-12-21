@@ -11,8 +11,8 @@ extern {
 }
 
 const MAX_BOOL_TOKENS: i32 = 256
-const MAX_BOOL_INSTRUCTIONS: i32 = 256
-const MAX_BOOL_PARAMS: i32 = 12
+export const MAX_BOOL_INSTRUCTIONS: i32 = 256
+export const MAX_BOOL_PARAMS: i32 = 12
 
 export enum BoolOp { False, True, Param, Not, And, Or, Eq, Ne }
 
@@ -197,8 +197,8 @@ export function extract_bool_obligation(p: ptr<Parser>, root: i32, obligation: p
     return lower_bool_expr(p, nodes[claim].a, obligation, names) >= 0
 }
 
-# The evaluator consumes only a successfully extracted obligation. Each
-# assignment uses the first declaration as its least significant bit.
+# Scalar reference used in tests on well-formed obligations. Each assignment
+# uses the first declaration as its least significant bit.
 export function evaluate_bool_obligation(obligation: ptr<BoolObligation>, assignment: i32) -> bool {
     let mut values: [bool; 256]
     let mut pc: i32 = 0

@@ -1,0 +1,100 @@
+# Private consumer of the lowered Boolean tree. Structural validity alone
+# cannot establish which source assertion produced the obligation.
+import "tools/vs_bool_theorem/obligation.flow"
+
+export struct BoolTruthTable {
+    assignment_count: i32,
+    # Bit k of word w is the conclusion for assignment 64*w + k.
+    words: [u64; 64],
+}
+
+function canonical_bool_tree(obligation: ptr<BoolObligation>) -> bool {
+    let params: i32 = obligation.param_count
+    let count: i32 = obligation.instruction_count
+    if params < 0 || params > MAX_BOOL_PARAMS || count < 1 || count > MAX_BOOL_INSTRUCTIONS {
+        return false
+    }
+
+    # Each stack entry is the root index of a complete, unused subtree.
+    let mut roots: [i32; 256]
+    let mut depth: i32 = 0
+    let mut pc: i32 = 0
+    while pc < count {
+        let inst: BoolInstruction = obligation.instructions[pc]
+        let tag: i32 = inst.op.tag
+        if tag == BoolOp_False || tag == BoolOp_True {
+            if inst.left != -1 || inst.right != -1 { return false }
+        } elif tag == BoolOp_Param {
+            if inst.left < 0 || inst.left >= params || inst.right != -1 { return false }
+        } elif tag == BoolOp_Not {
+            if depth < 1 || inst.right != -1 { return false }
+            if inst.left != roots[depth - 1] { return false }
+            depth = depth - 1
+        } elif tag == BoolOp_And || tag == BoolOp_Or || tag == BoolOp_Eq || tag == BoolOp_Ne {
+            if depth < 2 { return false }
+            if inst.left != roots[depth - 2] || inst.right != roots[depth - 1] { return false }
+            depth = depth - 2
+        } else {
+            return false
+        }
+        # Prior instructions can contribute at most pc entries before the push.
+        roots[depth] = pc
+        depth = depth + 1
+        pc = pc + 1
+    }
+    return depth == 1
+}
+
+function param_word(first: i32, lanes: i32, slot: i32) -> u64 {
+    let slot_bit: i32 = 1 << slot
+    let mut word: u64 = 0
+    let mut lane: i32 = 0
+    while lane < lanes {
+        if ((first + lane) & slot_bit) != 0 {
+            word = word | ((1 as u64) << lane)
+        }
+        lane = lane + 1
+    }
+    return word
+}
+
+# The checker validates all instruction references before evaluating any word.
+function evaluate_bool_word(obligation: ptr<BoolObligation>, first: i32, lanes: i32) -> u64 {
+    let mask: u64 = ~(0 as u64) >> (64 - lanes)
+    let mut params: [u64; 12]
+    let mut slot: i32 = 0
+    while slot < obligation.param_count {
+        params[slot] = param_word(first, lanes, slot)
+        slot = slot + 1
+    }
+    let mut values: [u64; 256]
+    let mut pc: i32 = 0
+    while pc < obligation.instruction_count {
+        let inst: BoolInstruction = obligation.instructions[pc]
+        let tag: i32 = inst.op.tag
+        if tag == BoolOp_False { values[pc] = 0 }
+        elif tag == BoolOp_True { values[pc] = mask }
+        elif tag == BoolOp_Param { values[pc] = params[inst.left] }
+        elif tag == BoolOp_Not { values[pc] = ~values[inst.left] & mask }
+        elif tag == BoolOp_And { values[pc] = values[inst.left] & values[inst.right] }
+        elif tag == BoolOp_Or { values[pc] = values[inst.left] | values[inst.right] }
+        elif tag == BoolOp_Eq { values[pc] = ~(values[inst.left] ^ values[inst.right]) & mask }
+        elif tag == BoolOp_Ne { values[pc] = values[inst.left] ^ values[inst.right] }
+        pc = pc + 1
+    }
+    return values[obligation.instruction_count - 1]
+}
+
+export function check_bool_obligation(obligation: ptr<BoolObligation>, table: ptr<BoolTruthTable>) -> bool {
+    if !canonical_bool_tree(obligation) { return false }
+    let count: i32 = 1 << obligation.param_count
+    let mut first: i32 = 0
+    while first < count {
+        let remaining: i32 = count - first
+        let lanes: i32 = if remaining < 64 { remaining } else { 64 }
+        table.words[first / 64] = evaluate_bool_word(obligation, first, lanes)
+        first = first + lanes
+    }
+    table.assignment_count = count
+    return true
+}
