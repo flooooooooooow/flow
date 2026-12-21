@@ -1,0 +1,2 @@
+import "fold_bridge.flow"
+function main() -> i32 { return imported_sum() }

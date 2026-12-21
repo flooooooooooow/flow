@@ -1,0 +1,128 @@
+# The checker trusts its running image and a test-owned, quiescent directory.
+# Replay authenticates no publisher and makes no general resolver claim.
+# Model mode never calls the loader, lowering or the fold, even on success.
+import "tools/fir/lower.flow"
+import "tests/scripts/fixtures/vs_fir_dependency_replay/model.flow"
+
+struct FdCursor {
+    record: FdBytes,
+    offset: i64
+}
+
+function consume(cursor: ptr<FdCursor>, expected: string) -> bool {
+    let length: i64 = t_len(expected) as i64
+    if length > cursor.record.len - cursor.offset ||
+        memcmp(&cursor.record.data[cursor.offset], expected as ptr<u8>, length) != 0 { return false }
+    cursor.offset = cursor.offset + length
+    return true
+}
+
+function loader_matches(loader: ptr<Loader>, root: string, source: ptr<FdClosure>) -> bool {
+    if t_len(loader.err) != 0 || loader.project.has_toml ||
+        loader.nmods != source.count || loader.loaded.len != source.count || loader.nfdecls != 2 { return false }
+    for i in 0..source.count {
+        let module: ptr<Mod> = ld_mod(loader, i)
+        let path: string = path_join(root, source.paths[i])
+        let raw: FdBytes = source.sources[i]
+        if !t_eq(module.path, path) || !t_eq(tl_get(&loader.loaded, source.count - i - 1), path) ||
+            module.nsrc as i64 != raw.len || memcmp(module.src, raw.data, raw.len) != 0 { return false }
+        if i < source.count - 1 {
+            let item: i32 = module.arena.nodes[module.root].a
+            if item == AST_NONE || module.arena.nodes[item].kind != AST_IMPORT ||
+                module.arena.nodes[item].ival != 2 { return false }
+            let imported: string = t_span(module.src, module.arena.nodes[item].name_start, module.arena.nodes[item].name_end)
+            if !t_eq(imported, "\"" + source.paths[i + 1] + "\"") { return false }
+        }
+    }
+    let leaf: Decl = ld_fdecl(loader, 0)
+    let entry: Decl = ld_fdecl(loader, 1)
+    return leaf.kind == DECL_FN && leaf.m == source.count - 1 && t_eq(leaf.name, "imported_sum") &&
+        entry.kind == DECL_FN && entry.m == 0 && t_eq(entry.name, "main")
+}
+
+function slot(g: ptr<FirG>, index: i32, opcode: i32, arity: i32, result: i32, results: i32) -> bool {
+    let owner: i32 = if index < 4 { 0 } else { 1 }
+    return iv_get(&g.op_opcode, index) == opcode && fg_op_noperands(g, index) == arity &&
+        fg_result(g, index) == result && fg_op_nresults(g, index) == results &&
+        iv_get(&g.op_function, index) == owner && iv_get(&g.op_block, index) == owner
+}
+
+function literal(g: ptr<FirG>, index: i32, value: i32) -> bool {
+    return slot(g, index, OP_CONST, 0, index, 1) && fg_op_aux(g, index) == 0 &&
+        t_eq(fg_op_const_text(g, index), t_int(value))
+}
+
+# With exactly two single-block functions and six ops, the two SSA return
+# edges and the lone resolved call account for the entire path from main.
+function return_chain(g: ptr<FirG>) -> bool {
+    return fg_num_funcs(g) == 2 && fg_num_ops(g) == 6 && g.num_values == 4 &&
+        g.block_function.len == 2 && t_eq(fg_func_name(g, 0), "imported_sum") &&
+        t_eq(fg_func_name(g, 1), "main") &&
+        iv_get(&g.func_is_extern, 0) == 0 && iv_get(&g.func_is_extern, 1) == 0 &&
+        iv_get(&g.func_block_count, 0) == 1 && iv_get(&g.func_block_count, 1) == 1 &&
+        iv_get(&g.func_first_block, 0) == 0 && iv_get(&g.func_first_block, 1) == 1 &&
+        iv_get(&g.block_first_op, 0) == 0 && iv_get(&g.block_first_op, 1) == 4 &&
+        iv_get(&g.block_op_count, 0) == 4 && iv_get(&g.block_op_count, 1) == 2 &&
+        slot(g, 3, OP_RET, 1, 3, 0) && fg_operand(g, 3, 0) == 2 &&
+        slot(g, 4, OP_CALL, 0, 3, 1) && iv_get(&g.op_callee, 4) == 0 &&
+        g.call_row_offsets.len == 3 && g.call_columns.len == 1 && g.call_edge_sites.len == 1 &&
+        iv_get(&g.call_row_offsets, 0) == 0 && iv_get(&g.call_row_offsets, 1) == 0 &&
+        iv_get(&g.call_row_offsets, 2) == 1 && iv_get(&g.call_columns, 0) == 0 &&
+        iv_get(&g.call_edge_sites, 0) == 4 &&
+        slot(g, 5, OP_RET, 1, 4, 0) && fg_operand(g, 5, 0) == 3
+}
+
+function fir_matches(directory: string, source: ptr<FdClosure>, result: i32) -> bool {
+    let root: string = path_real(directory)
+    let loader: ptr<Loader> = load_program(path_join(root, source.paths[0]), root)
+    if !loader_matches(loader, root, source) { return false }
+    let graph: ptr<FirG> = graphify(loader)
+    if !return_chain(graph) || !literal(graph, 0, source.left) || !literal(graph, 1, source.right) ||
+        !slot(graph, 2, OP_BINOP, 2, 2, 1) || fg_op_aux(graph, 2) != AUX_ADD ||
+        fg_operand(graph, 2, 0) != 0 || fg_operand(graph, 2, 1) != 1 { return false }
+    return fg_apply_const_fold(graph) == 1 && return_chain(graph) &&
+        literal(graph, 0, source.left) && literal(graph, 1, source.right) && literal(graph, 2, result)
+}
+
+export function main(argc: i32, argv: ptr<ptr<u8>>) -> i32 {
+    if argc != 7 { return fd_reject("expected MODE ROOT CLOSURE_SHA256 PROFILE CHECKER_SHA256 RECORD") }
+    let verify_fir: bool = t_eq(argv[1] as string, "fir")
+    if !verify_fir && !t_eq(argv[1] as string, "model") { return fd_reject("unknown replay mode") }
+    if !t_eq(argv[4] as string, FD_PROFILE) { return fd_reject("unexpected policy profile") }
+    let image: FdBytes = fd_snapshot("/proc/self/exe", FD_IMAGE_LIMIT)
+    if image.len <= 0 { return fd_reject("running checker image unavailable") }
+    let checker: string = sha256_hex_bytes(image.data, image.len)
+    if !t_eq(checker, argv[5] as string) { return fd_reject("unexpected running checker image") }
+
+    let record: FdBytes = fd_snapshot(argv[6] as string, FD_RECORD_LIMIT)
+    if record.len <= 0 { return fd_reject("record outside byte budget or unavailable") }
+    if t_len(record.data as string) as i64 != record.len { return fd_reject("record contains NUL") }
+    let directory: string = argv[2] as string
+    let mut source: FdClosure
+    let reason: string = fd_scan(directory, &source)
+    if t_len(reason) != 0 { return fd_reject(reason) }
+    let closure: string = fd_closure_wire(&source)
+    let digest: string = sha256_hex(closure)
+    if !t_eq(digest, argv[3] as string) { return fd_reject("unexpected closure identity") }
+    let mut cursor: FdCursor = FdCursor { record: record, offset: 0 }
+    if !consume(&cursor, fd_header(checker, digest)) { return fd_reject("record binding mismatch") }
+    if !consume(&cursor, closure) { return fd_reject("closure entries or edges mismatch") }
+
+    # Three-digit decimal operands make this i32 addition exact. This claim
+    # also requires the bounded byte result and the reviewed return of 255.
+    let sum: i32 = source.left + source.right
+    if source.left > 255 || source.right > 255 || sum > 255 { return fd_reject("addition outside exact byte range") }
+    if sum != 255 { return fd_reject("reviewed return differs") }
+    let claim: string = "folds=1\nfold imported_sum 0 2 2 add i32 " + t_int(source.left) +
+        " " + t_int(source.right) + " const " + t_int(sum) +
+        "\ncall main 1 4 imported_sum\nreturns=1\nreturn main 1 5 " + t_int(sum) + "\n"
+    if !consume(&cursor, claim) { return fd_reject("fold, call or return claim mismatch") }
+    if cursor.offset != record.len { return fd_reject("trailing record bytes") }
+    if verify_fir {
+        if !fd_reviewed_leaf(&source) { return fd_reject("FIR mode requires reviewed source bytes") }
+        if !fir_matches(directory, &source, sum) { return fd_reject("loader or FIR evidence mismatch") }
+    }
+    let kind: string = if verify_fir { "FIR" } else { "model" }
+    println("checked: " + t_int(source.count) + " files, 1 " + kind + " fold, 1 entry return " + t_int(sum))
+    return 0
+}
