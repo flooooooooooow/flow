@@ -141,8 +141,9 @@ theorem excluded_middle(a: bool) { therefore a or not a }
 
 The command uses Flow's lexer and parser to extract a private typed Boolean
 obligation from the single `therefore` assertion before proof erasure. It
-evaluates the obligation for every assignment to the explicitly typed
-Boolean parameters. Exit 0 reports the number of assignments checked.
+releases the parser arena, then checks the obligation's instruction order,
+operands and single result before evaluating its truth table in 64-bit
+blocks. Exit 0 reports the number of assignments checked.
 Exit 1 prints the first refuting assignment, with parameters in declaration
 order and the first parameter changing fastest. Exit 2 means unsupported
 input.
@@ -152,6 +153,7 @@ disjunction, equality and inequality. Files may contain up to 12 parameters
 and must fit the parser limits of 4,096 bytes and fewer than 256 tokens.
 Claim references, assumptions, imports, proof methods and extra statements
 are outside this fragment. The bounded result relies on the lexer and parser,
-the tool's lowering and Boolean evaluator, and the toolchain that builds and
-runs the checker. The result applies to the extracted assertion. The ordinary
-compiler erases proof statements before code generation.
+the tool's lowering and checker, and the toolchain that builds and runs them.
+The result applies to the extracted assertion. The structural check alone
+cannot establish which source assertion produced the obligation. The
+ordinary compiler erases proof statements before code generation.

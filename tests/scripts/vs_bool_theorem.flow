@@ -57,6 +57,12 @@ function main() -> i32 {
     t_start()
     t_end("twelve_params", check("theorem max(a: bool, b: bool, c: bool, d: bool, e: bool, f: bool, g: bool, h: bool, i: bool, j: bool, k: bool, l: bool) { therefore l or not l }", 0, "bounded: 4096 assignments\n"))
     t_start()
+    t_end("first_refutation_at_row_64", check("theorem boundary(a: bool, b: bool, c: bool, d: bool, e: bool, f: bool, g: bool) { therefore !g }",
+        1, "refuted: a=false b=false c=false d=false e=false f=false g=true therefore=false\n"))
+    t_start()
+    t_end("only_refutation_at_row_4095", check("theorem last(a: bool, b: bool, c: bool, d: bool, e: bool, f: bool, g: bool, h: bool, i: bool, j: bool, k: bool, l: bool) { therefore !(a and b and c and d and e and f and g and h and i and j and k and l) }",
+        1, "refuted: a=true b=true c=true d=true e=true f=true g=true h=true i=true j=true k=true l=true therefore=false\n"))
+    t_start()
     t_end("thirteen_params", check("theorem excess(a: bool, b: bool, c: bool, d: bool, e: bool, f: bool, g: bool, h: bool, i: bool, j: bool, k: bool, l: bool, m: bool) { therefore true }", 2, UNSUPPORTED))
     t_start()
     t_end("inequality_chain_255_tokens", check(inequality_chain(124, "!false"), 0, "bounded: 1 assignments\n"))
