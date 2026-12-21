@@ -6,6 +6,7 @@ import "tools/flow_cli/sys.flow"
 import "compiler/src/parser.flow"
 import "compiler/src/token.flow"
 import "compiler/src/ast.flow"
+import "tools/vs_bool_theorem/check.flow"
 import "tools/vs_bool_theorem/obligation.flow"
 
 extern {
@@ -28,16 +29,15 @@ function report_witness(source: ptr<u8>, names: ptr<BoolParamName>, count: i32, 
     return 1
 }
 
-function verify(obligation: ptr<BoolObligation>, source: ptr<u8>, names: ptr<BoolParamName>) -> i32 {
-    let limit: i32 = 1 << obligation.param_count
+function report_result(table: ptr<BoolTruthTable>, source: ptr<u8>, names: ptr<BoolParamName>, param_count: i32) -> i32 {
     let mut bits: i32 = 0
-    while bits < limit {
-        if !evaluate_bool_obligation(obligation, bits) {
-            return report_witness(source, names, obligation.param_count, bits)
+    while bits < table.assignment_count {
+        if (table.words[bits / 64] & ((1 as u64) << (bits % 64))) == 0 {
+            return report_witness(source, names, param_count, bits)
         }
         bits = bits + 1
     }
-    let _printed: i32 = printf("bounded: %d assignments\n", limit)
+    let _printed: i32 = printf("bounded: %d assignments\n", table.assignment_count)
     return 0
 }
 
@@ -66,8 +66,9 @@ function main() -> i32 {
     let extracted: bool = root != AST_NONE && p.err == 0 && p.cur.kind == TOK_EOF && p.cur.start == size as i32 &&
         extract_bool_obligation(&p, root, &obligation, &names[0])
     flowc_parser_free(p)
-    if !extracted {
+    let mut table: BoolTruthTable
+    if !extracted || !check_bool_obligation(&obligation, &table) {
         return unsupported()
     }
-    return verify(&obligation, bytes.data, &names[0])
+    return report_result(&table, bytes.data, &names[0], obligation.param_count)
 }
