@@ -1,0 +1,42 @@
+# The admitted leaf has two w0/w1 argument registers, one forward guard and
+# two returns. No other instruction, data access or call is modeled.
+export struct QuotientLeaf {
+    ok: bool,
+    numerator: i32,
+    divisor: i32,
+    fallback: i32,
+}
+
+function quotient_word(bytes: ptr<u8>, offset: i32) -> i64 {
+    return (bytes[offset] as i64) | ((bytes[offset + 1] as i64) << 8) |
+        ((bytes[offset + 2] as i64) << 16) | ((bytes[offset + 3] as i64) << 24)
+}
+
+export function decode_quotient_leaf(bytes: ptr<u8>, length: i64) -> QuotientLeaf {
+    let bad: QuotientLeaf = QuotientLeaf { ok: false, numerator: 0, divisor: 0, fallback: 0 }
+    if bytes == null || length != 20 { return bad }
+    # CBZ W1, +12 bytes, followed by UDIV W0, Wn, Wm and RET X30.
+    if quotient_word(bytes, 0) != 0x34000061 || quotient_word(bytes, 8) != 0xd65f03c0 ||
+        quotient_word(bytes, 16) != 0xd65f03c0 { return bad }
+    let divide: i64 = quotient_word(bytes, 4)
+    if (divide & 0xffe0fc1f) != 0x1ac00800 { return bad }
+    let numerator: i32 = ((divide >> 5) & 31) as i32
+    let divisor: i32 = ((divide >> 16) & 31) as i32
+    if numerator > 1 || divisor > 1 { return bad }
+    # MOVZ W0, #byte, LSL #0.
+    let fallback: i64 = quotient_word(bytes, 12)
+    if (fallback & 0xffffe01f) != 0x52800000 { return bad }
+    return QuotientLeaf { ok: true, numerator: numerator, divisor: divisor,
+        fallback: ((fallback >> 5) & 255) as i32 }
+}
+
+export function eval_quotient_leaf(leaf: QuotientLeaf, x: u8, d: u8) -> i32 {
+    if !leaf.ok { return -1 }
+    if d == 0 { return leaf.fallback }
+    let numerator: i32 = if leaf.numerator == 0 { x as i32 } else { d as i32 }
+    let divisor: i32 = if leaf.divisor == 0 { x as i32 } else { d as i32 }
+    # A64 UDIV produces zero at a zero divisor. The separate typed-MLIR
+    # evaluator requires a nonzero divisor for its arith.divui operation.
+    if divisor == 0 { return 0 }
+    return numerator / divisor
+}
