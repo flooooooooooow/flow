@@ -368,10 +368,12 @@ results within their recorded scope.
 One bounded same-subject return-value slice is complete for the reviewed
 Linux x86-64 increment. Independent unary expression certificates and the
 typed division no-fault certificates cover separate subjects. The
-[#2064 quotient candidate](https://github.com/flooooooooooow/flow/pull/2064)
-remains draft pending explicit approval of its distinct return-value
-contract and the adequacy of its trust boundary, plus native Apple Silicon
-build and run qualification.
+[arm64 quotient check](https://github.com/flooooooooooow/flow/pull/2064)
+passed native qualification at `ab91aa2d6` on macOS 26.2 with Apple Clang
+17.0.0. The native driver checked all 65,536 byte pairs. The typed return
+table also satisfied the quotient inequalities and zero fallback for every
+pair. The owner approved the advisory contract and its Apple arm64 call
+assumptions on 2026-12-21. Protected integration is tracked in the PR.
 General VS-01 and VS-02, canonical persisted typed certificates, a
 source-to-IR theorem, standard SMT certificate checking, general backend
 validation, whole-program equivalence, and general runtime and FFI
