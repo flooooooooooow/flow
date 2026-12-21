@@ -1,6 +1,6 @@
 # Check one closed theorem declaration over explicitly typed bool parameters.
-# The Flow parser determines grouping. The tool extracts the supported AST
-# before proof erasure and checks the obligation after releasing the arena.
+# Compare the compiler-extracted and independently reparsed obligations
+# before checking the canonical tree and evaluating it.
 import std.process { proc_argc, proc_argv }
 import "tools/flow_cli/sys.flow"
 import "compiler/src/parser.flow"
@@ -8,13 +8,13 @@ import "compiler/src/token.flow"
 import "compiler/src/ast.flow"
 import "tools/vs_bool_theorem/check.flow"
 import "tools/vs_bool_theorem/obligation.flow"
+import "tools/vs_bool_theorem/model.flow"
+import "tools/vs_bool_theorem/source.flow"
 
 extern {
     function printf(fmt: string, ...) -> i32
     function strlen(s: string) -> i64
 }
-
-const MAX_BYTES: i32 = 4096
 
 function report_witness(source: ptr<u8>, names: ptr<BoolParamName>, count: i32, bits: i32) -> i32 {
     let _start: i32 = printf("refuted:")
@@ -52,7 +52,7 @@ function main() -> i32 {
     }
     let path: string = proc_argv(1)
     let size: i64 = file_size(path)
-    if !is_file(path) || size <= 0 || size > MAX_BYTES as i64 {
+    if !is_file(path) || size <= 0 || size > MAX_BOOL_SOURCE_BYTES as i64 {
         return unsupported()
     }
     let bytes: Bytes = read_bytes(path)
@@ -67,7 +67,8 @@ function main() -> i32 {
         extract_bool_obligation(&p, root, &obligation, &names[0])
     flowc_parser_free(p)
     let mut table: BoolTruthTable
-    if !extracted || !check_bool_obligation(&obligation, &table) {
+    if !extracted || !bool_source_matches_obligation(bytes.data, size as i32, &obligation, &names[0]) ||
+        !check_bool_obligation(&obligation, &table) {
         return unsupported()
     }
     return report_result(&table, bytes.data, &names[0], obligation.param_count)

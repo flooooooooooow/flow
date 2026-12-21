@@ -1,6 +1,5 @@
-# Private consumer of the lowered Boolean tree. Structural validity alone
-# cannot establish which source assertion produced the obligation.
-import "tools/vs_bool_theorem/obligation.flow"
+# Private consumer of the canonical Boolean tree.
+import "tools/vs_bool_theorem/model.flow"
 
 export struct BoolTruthTable {
     assignment_count: i32,

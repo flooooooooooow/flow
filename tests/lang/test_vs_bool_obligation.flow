@@ -3,6 +3,7 @@ import "compiler/src/parser.flow"
 import "compiler/src/proof_lower.flow"
 import "tools/vs_bool_theorem/check.flow"
 import "tools/vs_bool_theorem/obligation.flow"
+import "tools/vs_bool_theorem/model.flow"
 import "tools/vs_scalar_check/core.flow"
 
 extern {
