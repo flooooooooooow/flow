@@ -1,0 +1,183 @@
+# Inspect only the two functions in the locally built guarded-call fixture.
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+import "scripts/tools/lib/json.flow"
+import "tools/vs_executable/io.flow"
+import "tools/vs_executable_x86/elf.flow"
+
+export const GUARDED_ELF_CAP: i64 = 16777216
+const GUARDED_USER_END: i64 = 140737488355328
+const GUARDED_PAGE: i64 = 4096
+
+export struct GuardedSpan {
+    address: i64,
+    offset: i64,
+    size: i64,
+}
+
+export struct GuardedImage {
+    bytes: Bytes,
+    caller: GuardedSpan,
+    callee: GuardedSpan,
+    decoy: GuardedSpan,
+    error: string,
+}
+
+function field_text(j: ptr<Json>, obj: i32, key: string) -> string {
+    let field: i32 = json_get(j, obj, key)
+    if field < 0 || json_kind(j, field) != json_kind_string() { return "" }
+    return json_str(j, field)
+}
+
+function field_int(j: ptr<Json>, obj: i32, key: string) -> i64 {
+    let field: i32 = json_get(j, obj, key)
+    if field < 0 || !json_is_int(j, field) { return -1 }
+    return json_int(j, field)
+}
+
+function named_entry(j: ptr<Json>, entries: i32, kind: string, name: string) -> i32 {
+    if entries < 0 || json_kind(j, entries) != json_kind_array() { return -1 }
+    let mut found: i32 = -1
+    let mut node: i32 = json_first(j, entries)
+    while node >= 0 {
+        let entry: i32 = json_get(j, node, kind)
+        if field_text(j, json_get(j, entry, "Name"), "Name") == name {
+            if found >= 0 { return -1 }
+            found = entry
+        }
+        node = json_next(j, node)
+    }
+    return found
+}
+
+function inside(offset: i64, size: i64, end: i64) -> bool {
+    return offset >= 0 && size > 0 && offset <= end && size <= end - offset
+}
+
+function text_mapping(j: ptr<Json>, entries: i32, text: GuardedSpan, file_size: i64) -> bool {
+    if entries < 0 || json_kind(j, entries) != json_kind_array() { return false }
+    let mut found: bool = false
+    let mut node: i32 = json_first(j, entries)
+    while node >= 0 {
+        let segment: i32 = json_get(j, node, "ProgramHeader")
+        let kind: i64 = field_int(j, json_get(j, segment, "Type"), "Value")
+        if kind < 0 { return false }
+        if kind == 1 { # PT_LOAD
+            let address: i64 = field_int(j, segment, "VirtualAddress")
+            let memory: i64 = field_int(j, segment, "MemSize")
+            if !inside(address, memory, GUARDED_USER_END) { return false }
+            if address / GUARDED_PAGE <= (text.address + text.size - 1) / GUARDED_PAGE &&
+                (address + memory - 1) / GUARDED_PAGE >= text.address / GUARDED_PAGE {
+                let offset: i64 = field_int(j, segment, "Offset")
+                let size: i64 = field_int(j, segment, "FileSize")
+                let flags: i64 = field_int(j, json_get(j, segment, "Flags"), "Value")
+                if found || flags != 5 || size > memory || !inside(offset, size, file_size) ||
+                    field_int(j, segment, "Alignment") != GUARDED_PAGE || address % GUARDED_PAGE != offset % GUARDED_PAGE ||
+                    !inside(text.address - address, text.size, size) ||
+                    offset + text.address - address != text.offset { return false }
+                found = true
+            }
+        }
+        node = json_next(j, node)
+    }
+    return found
+}
+
+function function_span(j: ptr<Json>, symbols: i32, name: string, text: GuardedSpan, section: i64) -> GuardedSpan {
+    let id: i32 = named_entry(j, symbols, "Symbol", name)
+    let address: i64 = field_int(j, id, "Value")
+    let size: i64 = field_int(j, id, "Size")
+    let offset: i64 = address - text.address
+    if field_int(j, json_get(j, id, "Binding"), "Value") != 1 || # STB_GLOBAL
+        field_int(j, json_get(j, id, "Type"), "Value") != 2 || # STT_FUNC
+        field_int(j, json_get(j, id, "Other"), "Value") != 0 ||
+        field_int(j, json_get(j, id, "Section"), "Value") != section ||
+        !inside(offset, size, text.size) {
+        return GuardedSpan { address: -1, offset: -1, size: 0 }
+    }
+    return GuardedSpan { address: address, offset: text.offset + offset, size: size }
+}
+
+function disjoint(a: GuardedSpan, b: GuardedSpan) -> bool {
+    return a.size > 0 && b.size > 0 && (a.address + a.size <= b.address || b.address + b.size <= a.address)
+}
+
+export function inspect_guarded_elf(artifact: string, readobj: string, with_decoy: bool) -> GuardedImage {
+    let mut image: GuardedImage
+    image.bytes = snapshot(artifact, GUARDED_ELF_CAP)
+    image.error = "could not inspect exact ELF snapshot"
+    # readobj sees a private copy of the same complete bytes used below.
+    let copy: string = artifact + ".inspect"
+    if image.bytes.len <= 0 || !write_bytes(copy, image.bytes.data, image.bytes.len) { return image }
+    let argv: ptr<ProcStrs> = sl_of1(readobj)
+    sl_extend(argv, s_words("--elf-output-style=JSON --file-headers --sections --symbols --program-headers"))
+    sl_push(argv, copy)
+    if t_run_argv(argv) != 0 {
+        t_cat(t_err())
+        return image
+    }
+    let inspected: Bytes = snapshot(copy, GUARDED_ELF_CAP)
+    if inspected.len != image.bytes.len || memcmp(inspected.data, image.bytes.data, image.bytes.len) != 0 { return image }
+    let j: ptr<Json> = json_parse(read_text(t_out()))
+    if s_len(json_error(j)) != 0 || json_kind(j, 0) != json_kind_array() || json_len(j, 0) != 1 { return image }
+    let obj: i32 = json_first(j, 0)
+    let summary: i32 = json_get(j, obj, "FileSummary")
+    let header: i32 = json_get(j, obj, "ElfHeader")
+    if field_text(j, summary, "Format") != "elf64-x86-64" ||
+        field_text(j, summary, "File") != copy ||
+        field_text(j, header, "Type") != "Executable (0x2)" { return image }
+
+    image.error = "expected one file-backed executable .text mapping"
+    let id: i32 = named_entry(j, json_get(j, obj, "Sections"), "Section", ".text")
+    let section: i64 = field_int(j, id, "Index")
+    let text: GuardedSpan = GuardedSpan {
+        address: field_int(j, id, "Address"),
+        offset: field_int(j, id, "Offset"),
+        size: field_int(j, id, "Size"),
+    }
+    # SHT_PROGBITS, SHF_ALLOC | SHF_EXECINSTR.
+    if section <= 0 || field_int(j, json_get(j, id, "Type"), "Value") != 1 ||
+        field_int(j, json_get(j, id, "Flags"), "Value") != 6 ||
+        !inside(text.address, text.size, GUARDED_USER_END) || !inside(text.offset, text.size, image.bytes.len) ||
+        !text_mapping(j, json_get(j, obj, "ProgramHeaders"), text, image.bytes.len) { return image }
+
+    image.error = "expected disjoint global function symbols in .text"
+    let symbols: i32 = json_get(j, obj, "Symbols")
+    image.caller = function_span(j, symbols, "guarded", text, section)
+    image.callee = function_span(j, symbols, "increment", text, section)
+    if !disjoint(image.caller, image.callee) { return image }
+    if with_decoy {
+        image.decoy = function_span(j, symbols, "decoy", text, section)
+        if !disjoint(image.decoy, image.caller) || !disjoint(image.decoy, image.callee) { return image }
+    }
+
+    let existing: X86ElfSpan = x86_elf_increment_span(image.bytes.data, image.bytes.len)
+    image.error = "independent increment span disagrees: " + existing.error
+    if existing.offset != image.callee.offset || existing.size != image.callee.size { return image }
+    image.error = ""
+    return image
+}
+
+export function tail_call_target(image: GuardedImage) -> i64 {
+    let code: ptr<u8> = &image.bytes.data[image.caller.offset]
+    let displacement: i64 = (code[10] as i64) | ((code[11] as i64) << 8) |
+        ((code[12] as i64) << 16) | ((code[13] as i64) << 24)
+    let relative: i64 = if displacement >= 2147483648 { displacement - 4294967296 } else { displacement }
+    return image.caller.address + 14 + relative
+}
+
+export function guarded_edge(image: GuardedImage) -> string {
+    if image.error != "" { return image.error }
+    let code: ptr<u8> = &image.bytes.data[image.caller.offset]
+    # test dil,dil; je rel8; movzx edi,dil; jmp rel32; xor eax,eax; ret
+    if image.caller.size != 17 || code[0] != 0x40 || code[1] != 0x84 || code[2] != 0xff ||
+        code[3] != 0x74 || code[5] != 0x40 || code[6] != 0x0f || code[7] != 0xb6 ||
+        code[8] != 0xff || code[9] != 0xe9 || code[14] != 0x31 || code[15] != 0xc0 || code[16] != 0xc3 {
+        return "missing guarded direct tail-call shape"
+    }
+    let displacement: i64 = code[4] as i64
+    let relative: i64 = if displacement >= 128 { displacement - 256 } else { displacement }
+    if 5 + relative != 14 { return "conditional branch misses the fallback" }
+    if tail_call_target(image) != image.callee.address { return "direct tail call misses increment entry" }
+    return ""
+}

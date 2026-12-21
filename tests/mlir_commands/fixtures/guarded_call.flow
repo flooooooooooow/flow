@@ -1,0 +1,2 @@
+export function increment(x: u8) -> u8 { return x + 1 }
+export function guarded(x: u8) -> u8 { if x == 0 { return 0 } return increment(x) }
