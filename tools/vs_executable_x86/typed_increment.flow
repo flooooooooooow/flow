@@ -1,0 +1,138 @@
+import "tools/flow_cli/sys.flow"
+
+struct IncrementTokens {
+    input: Bytes,
+    next: i64,
+}
+
+function skip_increment_space(tokens: ptr<IncrementTokens>) {
+    while tokens.next < tokens.input.len {
+        let byte: u8 = tokens.input.data[tokens.next]
+        if byte != 32 && byte != 9 && byte != 10 && byte != 13 { return }
+        tokens.next = tokens.next + 1
+    }
+}
+
+function increment_name_start(byte: u8) -> bool {
+    return (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122) || byte == 95
+}
+
+function increment_digit(byte: u8) -> bool {
+    return byte >= 48 && byte <= 57
+}
+
+function increment_token(tokens: ptr<IncrementTokens>) -> string {
+    skip_increment_space(tokens)
+    let start: i64 = tokens.next
+    if start == tokens.input.len { return "" }
+    let data: ptr<u8> = tokens.input.data
+    let byte: u8 = data[start]
+    let mut end: i64 = start + 1
+    if byte == 45 && end < tokens.input.len && data[end] == 62 {
+        end = end + 1
+    } elif byte == 37 || byte == 64 || increment_name_start(byte) || increment_digit(byte) {
+        while end < tokens.input.len {
+            let next: u8 = data[end]
+            if !increment_name_start(next) && !increment_digit(next) && next != 46 && next != 36 && next != 45 { break }
+            end = end + 1
+        }
+    } elif byte != 40 && byte != 41 && byte != 123 && byte != 125 && byte != 58 && byte != 61 && byte != 44 {
+        return ""
+    }
+    let length: i64 = end - start
+    let token: ptr<u8> = malloc(length + 1) as ptr<u8>
+    if token == null { return "" }
+    let mut i: i64 = 0
+    while i < length {
+        token[i] = data[start + i]
+        i = i + 1
+    }
+    token[length] = 0
+    tokens.next = end
+    return token as string
+}
+
+function increment_take(tokens: ptr<IncrementTokens>, expected: string) -> bool {
+    return s_eq(increment_token(tokens), expected)
+}
+
+function increment_ssa(tokens: ptr<IncrementTokens>) -> string {
+    let token: string = increment_token(tokens)
+    let length: i32 = s_len(token)
+    if length < 2 || s_byte(token, 0) != 37 { return "" }
+    let first: u8 = s_byte(token, 1) as u8
+    if increment_name_start(first) { return token }
+    if !increment_digit(first) { return "" }
+    let mut i: i32 = 2
+    while i < length {
+        if !increment_digit(s_byte(token, i) as u8) { return "" }
+        i = i + 1
+    }
+    return token
+}
+
+function increment_constant(tokens: ptr<IncrementTokens>) -> i32 {
+    let number: string = increment_token(tokens)
+    let length: i32 = s_len(number)
+    if length < 1 || length > 3 || (length > 1 && s_byte(number, 0) == 48) { return -1 }
+    let mut value: i32 = 0
+    let mut i: i32 = 0
+    while i < length {
+        let digit: u8 = s_byte(number, i) as u8
+        if !increment_digit(digit) { return -1 }
+        value = value * 10 + digit as i32 - 48
+        i = i + 1
+    }
+    return if value <= 255 { value } else { -1 }
+}
+
+# Recognize the complete typed SSA graph before returning its one variable
+# operand. Each definition is fresh and each use has one prescribed producer.
+export function typed_increment_addend(input: Bytes) -> i32 {
+    if input.data == null || input.len <= 0 || input.len > 4096 { return -1 }
+    let mut tokens: IncrementTokens = IncrementTokens { input: input, next: 0 }
+    if !increment_take(&tokens, "module") || !increment_take(&tokens, "{") ||
+        !increment_take(&tokens, "func.func") || !increment_take(&tokens, "@increment") ||
+        !increment_take(&tokens, "(") { return -1 }
+    let arg: string = increment_ssa(&tokens)
+    if s_len(arg) == 0 || !increment_take(&tokens, ":") || !increment_take(&tokens, "i8") ||
+        !increment_take(&tokens, ")") || !increment_take(&tokens, "->") ||
+        !increment_take(&tokens, "i8") || !increment_take(&tokens, "{") { return -1 }
+
+    let constant: string = increment_ssa(&tokens)
+    if s_len(constant) == 0 || s_eq(constant, arg) || !increment_take(&tokens, "=") ||
+        !increment_take(&tokens, "arith.constant") { return -1 }
+    let amount: i32 = increment_constant(&tokens)
+    if amount < 0 || !increment_take(&tokens, ":") || !increment_take(&tokens, "i32") { return -1 }
+
+    let widened: string = increment_ssa(&tokens)
+    if s_len(widened) == 0 || s_eq(widened, arg) || s_eq(widened, constant) ||
+        !increment_take(&tokens, "=") || !increment_take(&tokens, "arith.extui") ||
+        !increment_take(&tokens, arg) || !increment_take(&tokens, ":") || !increment_take(&tokens, "i8") ||
+        !increment_take(&tokens, "to") || !increment_take(&tokens, "i32") { return -1 }
+
+    let sum: string = increment_ssa(&tokens)
+    if s_len(sum) == 0 || s_eq(sum, arg) || s_eq(sum, constant) || s_eq(sum, widened) ||
+        !increment_take(&tokens, "=") || !increment_take(&tokens, "arith.addi") ||
+        !increment_take(&tokens, widened) || !increment_take(&tokens, ",") || !increment_take(&tokens, constant) ||
+        !increment_take(&tokens, ":") || !increment_take(&tokens, "i32") { return -1 }
+
+    let result: string = increment_ssa(&tokens)
+    if s_len(result) == 0 || s_eq(result, arg) || s_eq(result, constant) || s_eq(result, widened) || s_eq(result, sum) ||
+        !increment_take(&tokens, "=") || !increment_take(&tokens, "arith.trunci") ||
+        !increment_take(&tokens, sum) || !increment_take(&tokens, ":") || !increment_take(&tokens, "i32") ||
+        !increment_take(&tokens, "to") || !increment_take(&tokens, "i8") ||
+        !increment_take(&tokens, "func.return") || !increment_take(&tokens, result) ||
+        !increment_take(&tokens, ":") || !increment_take(&tokens, "i8") ||
+        !increment_take(&tokens, "}") || !increment_take(&tokens, "}") { return -1 }
+    skip_increment_space(&tokens)
+    return if tokens.next == input.len { amount } else { -1 }
+}
+
+export function typed_increment_eval(addend: i32, arg: u8) -> i32 {
+    if addend < 0 || addend > 255 { return -1 }
+    let widened: u32 = arg as u32
+    let sum: u32 = widened + addend as u32
+    let result: u8 = sum as u8
+    return result as i32
+}
