@@ -52,3 +52,56 @@ static inline int32_t flow_ffi_test_borrow_status(
     want.reserved = 0;
     return flow_ffi_buffer_try_borrow(&buf, data, len, &have, &want);
 }
+
+/* ABI v1 witness for one live, aligned i32[4] and one invalid stride. */
+static inline int32_t flow_ffi_test_borrow_clears_owned_output(void) {
+    _Alignas(4) int32_t cells[4] = {11, -22, 33, -44};
+    const FlowFfiLayout want = {.item_size = 4, .stride = 4, .item_align = 4, .reserved = 0};
+    FlowFfiLayout have = want;
+    FlowFfiBuffer out = {0};
+    int32_t dealloc_token = 0;
+    int32_t ctx_token = 0;
+
+    /* The two live addresses serve as opaque metadata. The fixture only
+     * observes the descriptor and never invokes a deallocator. */
+    int32_t status = flow_ffi_buffer_try_own(&out, cells, 4, &have, &want,
+                                            &dealloc_token, &ctx_token);
+    if (status != FLOW_FFI_OK || out.data != cells || out.len != 4 ||
+        out.item_size != 4 || out.item_align != 4 || out.ownership != FLOW_FFI_OWN_OWNED ||
+        out.dealloc != &dealloc_token || out.dealloc_ctx != &ctx_token) {
+        return 1;
+    }
+
+    have.stride = 8;
+    status = flow_ffi_buffer_try_borrow(&out, cells, 4, &have, &want);
+    if (status != FLOW_FFI_ERR_STRIDE) {
+        return 2;
+    }
+    /* Check every field directly so a correct status cannot hide stale metadata. */
+    if (out.data != NULL || out.len != 0 || out.item_size != 0 || out.item_align != 0 ||
+        out.ownership != FLOW_FFI_OWN_BORROWED || out.dealloc != NULL || out.dealloc_ctx != NULL) {
+        return 3;
+    }
+    if (cells[0] != 11 || cells[1] != -22 || cells[2] != 33 || cells[3] != -44) {
+        return 4;
+    }
+
+    status = flow_ffi_buffer_try_borrow(&out, cells, 4, &want, &want);
+    if (status != FLOW_FFI_OK) {
+        return 5;
+    }
+    if (out.data != cells) {
+        return 6;
+    }
+
+    int32_t *view = out.data;
+    view[1] = 77;
+    if (cells[1] != 77) {
+        return 7;
+    }
+    cells[2] = -88;
+    if (view[2] != -88) {
+        return 8;
+    }
+    return 0;
+}

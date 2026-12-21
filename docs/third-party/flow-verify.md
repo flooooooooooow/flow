@@ -139,21 +139,26 @@ theorem. For example, this claim holds for both values of `a`.
 theorem excluded_middle(a: bool) { therefore a or not a }
 ```
 
-The command uses Flow's lexer and parser to extract a private typed Boolean
-obligation from the single `therefore` assertion before proof erasure. It
-releases the parser arena, then checks the obligation's instruction order,
-operands and single result before evaluating its truth table in 64-bit
-blocks. Exit 0 reports the number of assignments checked.
-Exit 1 prints the first refuting assignment, with parameters in declaration
-order and the first parameter changing fastest. Exit 2 means unsupported
-input.
+The command extracts a private typed Boolean obligation from the compiler AST
+before proof erasure. A separate parser reads the source bytes directly and
+builds its own obligation. After releasing the compiler's parser arena, the
+command compares the parameter and instruction counts, each parameter's name
+span in declaration order, and every instruction's operation and two operands.
+It then checks the canonical tree and evaluates the truth table in 64-bit
+blocks. Exit 0 reports the number of assignments checked. Exit 1 prints the
+first refuting assignment, with parameters in
+declaration order and the first parameter changing fastest. Exit 2 means
+unsupported input or disagreement between the two source readings.
 
 The fragment covers literals, parameters, grouping, negation, conjunction,
-disjunction, equality and inequality. Files may contain up to 12 parameters
-and must fit the parser limits of 4,096 bytes and fewer than 256 tokens.
-Claim references, assumptions, imports, proof methods and extra statements
-are outside this fragment. The bounded result relies on the lexer and parser,
-the tool's lowering and checker, and the toolchain that builds and runs them.
-The result applies to the extracted assertion. The structural check alone
-cannot establish which source assertion produced the obligation. The
-ordinary compiler erases proof statements before code generation.
+disjunction, equality and inequality. Files may contain up to 12 parameters,
+4,096 bytes and 255 tokens. The theorem name can be an identifier, a claim
+path or a three-part guillemet coordinate. Empty modules may follow the
+theorem. The expression supports parameter references. Assumptions, imports,
+proof methods and additional statements are unsupported.
+
+The bounded result relies on the compiler lexer, parser and extractor, the
+separate source parser, the comparison and canonical checker, and the
+toolchain that builds and runs them. The result applies to the Boolean
+assertion in the source file. The ordinary compiler erases proof statements
+before code generation.

@@ -1,39 +1,12 @@
-# Tool-local representation. Every parameter and instruction result is Bool.
-# The lexer and parser supply the source shape. Extraction admits the fragment
-# and constructs a forward sequence whose last instruction is the conclusion.
+# Extract the supported Boolean source shape from the compiler AST.
 import "compiler/src/ast.flow"
 import "compiler/src/lexer.flow"
 import "compiler/src/parser.flow"
 import "compiler/src/token.flow"
+import "tools/vs_bool_theorem/model.flow"
 
 extern {
     function strlen(s: string) -> i64
-}
-
-const MAX_BOOL_TOKENS: i32 = 256
-export const MAX_BOOL_INSTRUCTIONS: i32 = 256
-export const MAX_BOOL_PARAMS: i32 = 12
-
-export enum BoolOp { False, True, Param, Not, And, Or, Eq, Ne }
-
-export struct BoolInstruction {
-    op: BoolOp,
-    # Param uses the declaration slot in left. Other operands index earlier
-    # instructions. An unused operand is -1.
-    left: i32,
-    right: i32,
-}
-
-export struct BoolObligation {
-    param_count: i32,
-    instruction_count: i32,
-    instructions: [BoolInstruction; 256],
-}
-
-# These source offsets are used during name resolution and witness reporting.
-export struct BoolParamName {
-    start: i32,
-    end: i32,
 }
 
 function same_name(src: ptr<u8>, name: AstNode, param: BoolParamName) -> bool {
@@ -82,7 +55,7 @@ export function bool_theorem_tokens_allowed(src: ptr<u8>, size: i32) -> bool {
         return false
     }
     let mut count: i32 = 1
-    while count < MAX_BOOL_TOKENS {
+    while count <= MAX_BOOL_TOKENS {
         let tok: Token = flowc_lexer_next(&lex)
         if tok.kind == TOK_EOF {
             return tok.start == size
@@ -204,16 +177,15 @@ export function evaluate_bool_obligation(obligation: ptr<BoolObligation>, assign
     let mut pc: i32 = 0
     while pc < obligation.instruction_count {
         let inst: BoolInstruction = obligation.instructions[pc]
-        match inst.op.tag {
-            BoolOp_False => { values[pc] = false }
-            BoolOp_True => { values[pc] = true }
-            BoolOp_Param => { values[pc] = (assignment & (1 << inst.left)) != 0 }
-            BoolOp_Not => { values[pc] = !values[inst.left] }
-            BoolOp_And => { values[pc] = values[inst.left] && values[inst.right] }
-            BoolOp_Or => { values[pc] = values[inst.left] || values[inst.right] }
-            BoolOp_Eq => { values[pc] = values[inst.left] == values[inst.right] }
-            BoolOp_Ne => { values[pc] = values[inst.left] != values[inst.right] }
-        }
+        let tag: i32 = inst.op.tag
+        if tag == BoolOp_False { values[pc] = false }
+        elif tag == BoolOp_True { values[pc] = true }
+        elif tag == BoolOp_Param { values[pc] = (assignment & (1 << inst.left)) != 0 }
+        elif tag == BoolOp_Not { values[pc] = !values[inst.left] }
+        elif tag == BoolOp_And { values[pc] = values[inst.left] && values[inst.right] }
+        elif tag == BoolOp_Or { values[pc] = values[inst.left] || values[inst.right] }
+        elif tag == BoolOp_Eq { values[pc] = values[inst.left] == values[inst.right] }
+        elif tag == BoolOp_Ne { values[pc] = values[inst.left] != values[inst.right] }
         pc = pc + 1
     }
     return values[obligation.instruction_count - 1]
