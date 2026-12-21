@@ -1,4 +1,5 @@
 import "tools/flow_cli/sys.flow"
+import "tools/vs_division_certificate/format.flow"
 
 const HEADER: string = "  func.func @quotient(%arg0: i8, %arg1: i8) -> i8 {"
 const LIMIT: i32 = 63
@@ -238,11 +239,12 @@ function validate_program(steps: ptr<SsaStep>, count: i32) -> bool {
     return true
 }
 
-function execute(steps: ptr<SsaStep>, x: i32, d: i32, divisions: ptr<i64>) -> bool {
+function execute(steps: ptr<SsaStep>, x: i32, d: i32, visits: ptr<i32>) -> i32 {
     let mut values: [i32; 63]
     values[0] = x
     values[1] = d
     let mut pc: i32 = 2
+    let mut checked: i32 = 0
     while true {
         let op: i32 = steps[pc].op
         let a: i32 = steps[pc].a
@@ -259,48 +261,71 @@ function execute(steps: ptr<SsaStep>, x: i32, d: i32, divisions: ptr<i64>) -> bo
         } elif op == NE {
             values[pc] = (values[a] != values[b]) as i32
         } elif op == DIV {
-            *divisions = *divisions | bit(pc)
-            if values[b] == 0 { return false }
+            if values[b] == 0 { return -1 }
+            visits[pc] = visits[pc] + 1
+            checked = checked + 1
             values[pc] = values[a] / values[b]
         } elif op == BR {
             next = steps[pc].target
         } elif op == COND {
             next = if values[a] == 1 { steps[pc].target } else { steps[pc].alternate }
         } else {
-            return true
+            return checked
         }
         pc = next
     }
-    return false
+    return -1
 }
 
 # A valid graph has forward edges, typed dominating definitions and a return on
 # every path. Check all byte pairs. Every division must occur on some actual
 # execution so a structurally present but infeasible check cannot pass.
-export function analyze_division(ir: string) -> i32 {
+export function division_certificate_producer(ir: string, evidence: ptr<string>) -> i32 {
     let mut steps: [SsaStep; 63]
     let count: i32 = parse_program(ir, &steps[0])
     if count < 0 || !validate_program(&steps[0], count) { return 2 }
-    let mut required: i64 = 0
+    let mut sites: i32 = 0
+    let mut visits: [i32; 63]
     let mut pc: i32 = 2
     while pc < count {
-        if steps[pc].op == DIV { required = required | bit(pc) }
+        if steps[pc].op == DIV { sites = sites + 1 }
+        visits[pc] = 0
         pc = pc + 1
     }
-    if required == 0 { return 2 }
-    let mut reached: i64 = 0
+    if sites == 0 { return 2 }
+    let mut no_division: i32 = 0
     let mut x: i32 = 0
     while x < 256 {
         let mut d: i32 = 0
         while d < 256 {
-            if !execute(&steps[0], x, d, &reached) {
+            let checked: i32 = execute(&steps[0], x, d, &visits[0])
+            if checked < 0 {
                 outln("refuted: reachable zero divisor x=" + s_itoa(x) + " d=" + s_itoa(d))
                 return 1
             }
+            if checked == 0 { no_division = no_division + 1 }
             d = d + 1
         }
         x = x + 1
     }
-    if reached != required { return 2 }
+    let mut block: string = "entry"
+    let mut rows: string = ""
+    pc = 2
+    while pc < count {
+        let step: SsaStep = steps[pc]
+        if !s_empty(step.label) { block = step.label }
+        if step.op == DIV {
+            if visits[pc] == 0 { return 2 }
+            if evidence != null {
+                rows = rows + division_certificate_site(pc - 2, block, step.name, steps[step.a].name, steps[step.b].name, visits[pc])
+            }
+        }
+        pc = pc + 1
+    }
+    if evidence != null { *evidence = division_certificate_body(sites, no_division, rows) }
     return 0
+}
+
+export function analyze_division(ir: string) -> i32 {
+    return division_certificate_producer(ir, null)
 }

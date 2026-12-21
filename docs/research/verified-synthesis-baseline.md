@@ -400,6 +400,36 @@ A changed binary requires fresh evidence, even when built from the same
 source. The result concerns reachable division by zero in the recognized
 MLIR. The source restriction, compiler, checker and host remain trusted.
 
+### Independent division certificate
+
+The advisory division pilot can also emit a certificate for all division
+sites in the same compiler-produced typed MLIR. The certificate lists
+each site's instruction position, block, result, operands and visit
+count. It binds the exact source, MLIR, compiler and verifier executable
+bytes and states the input domain and division assumptions.
+
+```text
+checker=$(./flow tool --path vs_division_certificate)
+./flow tool vs_division_certificate_generate quotient.flow "$checker" > division.cert
+./flow tool vs_division_certificate quotient.flow < division.cert
+./flow test-scripts vs_division_certificate
+```
+
+The verifier re-emits MLIR from the source snapshot. Its own parser
+validates types, forward branches and dominance. It derives every
+division site from the module and recomputes reachability and divisor
+safety for all 65,536 pairs. It accepts only the complete canonical
+record. A single guard on `d == 0` leaves 256 executions that return
+without dividing and 65,280 visits to the guarded division. A guard on
+`x == 0` is refuted at `x=1, d=0`.
+
+The producer can be untrusted. The trusted base includes the verifier's
+parser and evaluator, source restriction, Stage A MLIR emission, host,
+and the launcher that supplies the verifier's real and stable executable
+path. The claim is no reachable zero divisor in the supported typed MLIR.
+Correctness of source lowering and the final linked executable require
+separate evidence. The format is experimental and advisory.
+
 ## Counted byte-array sum
 
 `vs_loop` checks a fixed-length byte-array sum with an `i32` result.

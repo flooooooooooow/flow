@@ -1,0 +1,122 @@
+# Shared typed-subject acquisition for the division pilot.
+import std.process { proc_env_clear, proc_timeout_ms }
+import "tools/flow_cli/sys.flow"
+import "tools/doc_examples/sha256.flow"
+import "tools/vs_executable/io.flow"
+import "compiler/src/lexer.flow"
+import "compiler/src/token.flow"
+
+function source_token(lex: ptr<Lexer>, source: string, end: ptr<i32>) -> string {
+    let t: Token = flowc_lexer_next(lex)
+    let bytes: ptr<u8> = source as ptr<u8>
+    let mut i: i32 = end[0]
+    while i < t.start {
+        let c: u8 = bytes[i]
+        if c != 9 && c != 10 && c != 13 && c != 32 { return "invalid" }
+        i = i + 1
+    }
+    end[0] = t.end
+    if t.kind == TOK_EOF { return "" }
+    return s_slice(source, t.start, t.end)
+}
+
+function is_param(t: string) -> bool { return s_eq(t, "x") || s_eq(t, "d") }
+
+function is_byte_literal(t: string) -> bool {
+    let size: i32 = s_len(t)
+    if size < 1 || size > 3 { return false }
+    let p: ptr<u8> = t as ptr<u8>
+    if size > 1 && p[0] == 48 { return false }
+    let mut value: i32 = 0
+    let mut i: i32 = 0
+    while i < size {
+        if p[i] < 48 || p[i] > 57 { return false }
+        value = value * 10 + p[i] as i32 - 48
+        i = i + 1
+    }
+    return value <= 255
+}
+
+function quotient_result(lex: ptr<Lexer>, src: string, end: ptr<i32>) -> bool {
+    let token: string = source_token(lex, src, end)
+    if is_byte_literal(token) { return true }
+    if !is_param(token) || !s_eq(source_token(lex, src, end), "/") { return false }
+    return is_param(source_token(lex, src, end))
+}
+
+# Restrict the source separately: signed and unsigned byte signatures share
+# signless MLIR argument types. Reject syntax discarded by the emitter.
+function supported_source(src: Bytes) -> bool {
+    let s: string = src.data as string
+    if src.len != s_len(s) as i64 { return false }
+    let mut lex: Lexer = flowc_lexer_new(src.data, src.len as i32)
+    let mut end: i32 = 0
+    let mut signature: string = ""
+    let mut i: i32 = 0
+    while i < 15 {
+        signature = signature + " " + source_token(&lex, s, &end)
+        i = i + 1
+    }
+    if !s_eq(signature, " export function quotient ( x : u8 , d : u8 ) -> u8 {") { return false }
+    let mut stmt: string = source_token(&lex, s, &end)
+    while s_eq(stmt, "if") {
+        if !is_param(source_token(&lex, s, &end)) { return false }
+        let cmp: string = source_token(&lex, s, &end)
+        if !s_eq(cmp, "==") && !s_eq(cmp, "!=") { return false }
+        if !is_byte_literal(source_token(&lex, s, &end)) { return false }
+        if !s_eq(source_token(&lex, s, &end), "{") || !s_eq(source_token(&lex, s, &end), "return") { return false }
+        if !quotient_result(&lex, s, &end) || !s_eq(source_token(&lex, s, &end), "}") { return false }
+        stmt = source_token(&lex, s, &end)
+    }
+    if !s_eq(stmt, "return") || !quotient_result(&lex, s, &end) { return false }
+    if !s_eq(source_token(&lex, s, &end), "}") { return false }
+    return s_empty(source_token(&lex, s, &end)) && end == src.len as i32
+}
+
+export const DIVISION_IR_LIMIT: i64 = 16384
+export const DIVISION_BINARY_LIMIT: i64 = 33554432
+export const DIVISION_ASSUMPTIONS: string = "assumptions=two-unconstrained-u8;unsigned-truncating-division;zero-divisor-fault\n"
+
+export function division_source(path: string) -> Bytes {
+    let src: Bytes = snapshot(path, 4096)
+    if src.len <= 0 || !supported_source(src) { return Bytes { data: null, len: -1 } }
+    return src
+}
+
+export function division_compiler() -> Bytes {
+    return snapshot(env("FLOW_REPO_ROOT") + "/compiler/build/flowc_bootstrap", DIVISION_BINARY_LIMIT)
+}
+
+function emit_division_mlir(dir: string, src: Bytes, cc: Bytes) -> Bytes {
+    let bad: Bytes = Bytes { data: null, len: -1 }
+    let tool: string = dir + "/flowc"
+    let input: string = dir + "/quotient.flow"
+    let output: string = dir + "/quotient.mlir"
+    if !write_bytes(tool, cc.data, cc.len) || !set_mode(tool, 448) || !write_bytes(input, src.data, src.len) { return bad }
+    let c: ptr<ProcCmd> = cmd(sl_of1(tool))
+    proc_env_clear(c)
+    cmd_cwd(c, dir)
+    cmd_env(c, "FLOWC_EMIT", "mlir")
+    cmd_env(c, "FLOWC_IN", input)
+    cmd_env(c, "FLOWC_OUT", output)
+    proc_timeout_ms(c, 30000)
+    if run(c) != 0 { return bad }
+    let ir: Bytes = snapshot(output, DIVISION_IR_LIMIT)
+    if ir.len <= 0 || s_len(ir.data as string) as i64 != ir.len { return bad }
+    return ir
+}
+
+export function division_mlir(src: Bytes, cc: Bytes) -> Bytes {
+    let dir: string = mktemp_dir_default()
+    if s_empty(dir) { return Bytes { data: null, len: -1 } }
+    let ir: Bytes = emit_division_mlir(dir, src, cc)
+    rm_rf(dir)
+    return ir
+}
+
+export function division_identities(src: Bytes, ir: Bytes, cc: Bytes, checker: Bytes) -> string {
+    return "source-sha256=" + sha256_hex_bytes(src.data, src.len) +
+        "\ntyped-mlir-sha256=" + sha256_hex_bytes(ir.data, ir.len) +
+        "\ncompiler-sha256=" + sha256_hex_bytes(cc.data, cc.len) +
+        "\nchecker-sha256=" + sha256_hex_bytes(checker.data, checker.len) + "\n"
+}
