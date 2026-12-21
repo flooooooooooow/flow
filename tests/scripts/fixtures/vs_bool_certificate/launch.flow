@@ -1,0 +1,27 @@
+# Replace the harness child with the exact image, using caller-supplied argv[0].
+import std.process { ProcStrs, proc_argc, proc_argv, proc_strs_new, proc_strs_push }
+import "tools/flow_cli/sys.flow"
+
+# POSIX declares argv entries as mutable pointers. Flow keeps strings const.
+@cEmbed("#include <unistd.h>
+static int32_t bool_cert_exec(const char *path, const char **argv) {
+    return execv(path, (char *const *)argv);
+}")
+
+extern {
+    function bool_cert_exec(path: string, argv: ptr<string>) -> i32
+}
+
+function main() -> i32 {
+    if proc_argc() < 3 {
+        errln("expected IMAGE ARGV0 [ARG ...]")
+        return 126
+    }
+    let argv: ptr<ProcStrs> = proc_strs_new()
+    for i in 2..proc_argc() {
+        proc_strs_push(argv, proc_argv(i))
+    }
+    let _failed: i32 = bool_cert_exec(proc_argv(1), argv.items)
+    errln("could not execute " + proc_argv(1))
+    return 126
+}
