@@ -5,39 +5,9 @@ import "tools/vs_executable/io.flow"
 import "tools/vs_executable_x86/elf.flow"
 import "tools/vs_executable_x86/machine.flow"
 import "tools/vs_executable_x86/typed_increment.flow"
+import "tests/mlir_commands/typed_increment_certificate.flow"
+import "tests/mlir_commands/typed_increment_certificate_format.flow"
 import std.process { ProcCmd, ProcStrs, proc_argc, proc_argv, proc_env_clear, proc_env, proc_input, proc_pid }
-
-# The lowering CLI opens a pathname, so hand it a sealed Linux memfd. The
-# descriptor stays open in this harness while the MLIR toolchain reads it.
-@cEmbed("#ifdef __linux__
-#include <linux/memfd.h>
-#include <sys/syscall.h>
-#include <fcntl.h>
-#include <unistd.h>
-#ifndef F_ADD_SEALS
-/* Linux UAPI constants hidden by glibc without _GNU_SOURCE. */
-#define F_ADD_SEALS 1033
-#define F_SEAL_SEAL 1
-#define F_SEAL_SHRINK 2
-#define F_SEAL_GROW 4
-#define F_SEAL_WRITE 8
-#endif
-#endif
-static int32_t seal_increment_mlir(uint8_t *bytes, int64_t len) {
-#ifdef __linux__
-    int fd = (int)syscall(SYS_memfd_create, \"flow-increment.mlir\", MFD_CLOEXEC | MFD_ALLOW_SEALING);
-    if (fd < 0) return -1;
-    if (flow_cli_write(fd, bytes, len) == len &&
-        fcntl(fd, F_ADD_SEALS, F_SEAL_SEAL | F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE) == 0) return fd;
-    close(fd);
-#endif
-    return -1;
-}")
-
-extern {
-    function seal_increment_mlir(bytes: ptr<u8>, len: i64) -> i32
-    function close(fd: i32) -> i32
-}
 
 const SOURCE: string = "tests/scripts/fixtures/vs_executable_x86/increment.flow"
 
@@ -246,7 +216,9 @@ function build_typed_increment(source: string, dir: string, flowc: string, clang
     if !a_true("parse complete typed increment and confirm emitted bytes", typed_addend_at(path, checked) >= 0) {
         return failed
     }
-    let fd: i32 = seal_increment_mlir(checked.data, checked.len)
+    # The lowering CLI opens a pathname. Keep this sealed descriptor open
+    # while the toolchain reads the exact checked bytes.
+    let fd: i32 = seal_increment_input(checked.data, checked.len)
     if !a_true("seal checked MLIR bytes", fd >= 0) { return failed }
     let sealed: string = "/proc/" + s_itoa(proc_pid()) + "/fd/" + s_itoa(fd)
     let linked: bool = a_true("sealed lowering input matches checked MLIR", matches_snapshot(sealed, checked)) &&
@@ -321,6 +293,81 @@ function check_typed_mutation(original: string, name: string, before: string, af
     return true
 }
 
+function replay_typed_certificate(checker: string, source: string, ir: string,
+                                  flowc: string, path: string, status: i32, diagnosis: string) -> bool {
+    let args: ptr<ProcStrs> = sl_of3(checker, source, ir)
+    sl_push2(args, flowc, path)
+    if a_eq_int(t_run_argv(args), status, "replay private typed certificate " + path) &&
+        a_contains(read_text(t_out()) + read_text(t_err()), diagnosis) { return true }
+    t_cat(t_out())
+    t_cat(t_err())
+    return false
+}
+
+function reject_rebound_typed_certificate(checker: string, source: string, ir: string, flowc: string,
+                                         certificate: Bytes) -> bool {
+    let original: Bytes = snapshot(ir, TYPED_CERT_INPUT_CAP)
+    if original.len <= 0 { return false }
+    let raw: string = original.data as string
+    let spaced: string = s_replace(raw, "\n  func.func", "\t  func.func")
+    let spaced_path: string = t_tmp() + "/spaced-certificate.mlir"
+    let rebound_path: string = t_tmp() + "/rebound.typed.cert"
+    let rebound: string = s_replace(certificate.data as string, typed_cert_identity(original),
+        typed_cert_identity(typed_cert_text(spaced)))
+    return spaced != raw && s_len(spaced) == s_len(raw) && rebound != (certificate.data as string) &&
+        write_text(spaced_path, spaced) && write_text(rebound_path, rebound) &&
+        replay_typed_certificate(checker, source, spaced_path, flowc, rebound_path, 2,
+            "raw typed MLIR differs from fresh strict emission")
+}
+
+function typed_certificate_tool(name: string) -> string {
+    let resolve: ptr<ProcStrs> = sl_of3("./flow", "tool", "--path")
+    sl_push(resolve, "tests/mlir_commands/" + name + ".flow")
+    if !run_build_step(resolve, "resolve " + name + " subprocess") { return "" }
+    return s_chomp_all(read_text(t_out()))
+}
+
+function produce_typed_certificate(producer: string, checker: string, source: string, ir: string,
+                                   flowc: string, path: string) -> bool {
+    let args: ptr<ProcStrs> = sl_of3(producer, source, ir)
+    sl_push2(args, flowc, checker)
+    sl_push(args, path)
+    return run_build_step(args, "produce private typed certificate " + path)
+}
+
+function persisted_typed_certificate(source: string, artifact: string, flowc: string, elf_record: string) -> bool {
+    let ir: string = artifact + ".mlir"
+    let checker: string = typed_certificate_tool("typed_increment_certificate_replay")
+    let producer: string = typed_certificate_tool("typed_increment_certificate_producer")
+    if checker == "" || producer == "" { return false }
+    let first: string = t_tmp() + "/increment.typed.cert"
+    let second: string = t_tmp() + "/repeat.typed.cert"
+    let repeat_ir: string = t_tmp() + "/repeat/increment.mlir"
+    if !produce_typed_certificate(producer, checker, source, ir, flowc, first) ||
+        !produce_typed_certificate(producer, checker, source, repeat_ir, flowc, second) { return false }
+    let certificate: Bytes = snapshot(first, TYPED_CERT_RECORD_CAP)
+    if !a_true("two terminated producers persisted byte-identical certificates",
+        typed_cert_same(certificate, snapshot(second, TYPED_CERT_RECORD_CAP))) ||
+        !replay_typed_certificate(checker, source, ir, flowc, first, 0,
+            "typed return certificate replayed 256/256 (0->1, 255->0)") { return false }
+    t_cat(t_out())
+
+    let bad: string = t_tmp() + "/partial.typed.cert"
+    let nul: string = t_tmp() + "/nul.typed.cert"
+    let cross: string = t_tmp() + "/cross-swapped.typed.cert"
+    let wrong_checker: string = t_tmp() + "/producer-bound.typed.cert"
+    return write_bytes(bad, certificate.data, certificate.len - 1) &&
+        replay_typed_certificate(checker, source, ir, flowc, bad, 2, "return row differs at x=255") &&
+        write_bytes(nul, certificate.data, certificate.len + 1) &&
+        replay_typed_certificate(checker, source, ir, flowc, nul, 2, "trailing certificate bytes") &&
+        write_text(cross, elf_record) &&
+        replay_typed_certificate(checker, source, ir, flowc, cross, 2, "certificate binding differs") &&
+        check_tool("replay", source, artifact, certificate.data as string, 2, "record differs") &&
+        produce_typed_certificate(producer, producer, source, ir, flowc, wrong_checker) &&
+        replay_typed_certificate(checker, source, ir, flowc, wrong_checker, 2, "certificate binding differs") &&
+        reject_rebound_typed_certificate(checker, source, ir, flowc, certificate)
+}
+
 function mlir_fixture() -> i32 {
     if !a_true("requires native Linux x86-64", s_eq(uname_s(), "Linux") && s_eq(uname_m(), "x86_64")) {
         return T_FAIL
@@ -390,6 +437,8 @@ function mlir_fixture() -> i32 {
         " typed-checker-sha256=" + typed_checker_digest + " record-checker-sha256=" + checker_digest +
         " mlir-sha256=" + sha256_hex_bytes(checked.data, checked.len) + " executable-sha256=" + executable_digest +
         " " + contract + " " + assumptions + " typed-mlir=increment-i8-i32/1 assignments=256")
+
+    if !persisted_typed_certificate(source, artifact, flowc, record) { return T_FAIL }
 
     let ir_text: string = checked.data as string
     let stale: string = t_tmp() + "/stale.mlir"
