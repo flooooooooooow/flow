@@ -1,0 +1,82 @@
+# Private replay subprocess for the x86 increment MLIR fixture.
+# Shares field encoders with the producer. The checker alone reads the
+# semantic models, checks returns and invokes fresh strict emission.
+import "tests/mlir_commands/typed_increment_certificate.flow"
+import "tests/mlir_commands/typed_increment_certificate_format.flow"
+import "tools/flow_cli/sys.flow"
+import "tools/vs_executable/io.flow"
+import std.process { ProcCmd, proc_argc, proc_argv, proc_env, proc_env_clear, proc_ok, proc_pid, proc_run, proc_timeout_ms }
+
+function sealed_path(fd: i32) -> string {
+    return "/proc/" + s_itoa(proc_pid()) + "/fd/" + s_itoa(fd)
+}
+
+function run_emitter(source: string, compiler: string, output: string) -> bool {
+    let emit: ptr<ProcCmd> = cmd(sl_of1(compiler))
+    proc_env_clear(emit)
+    let settings = s_lines(TYPED_CERT_SETTINGS)
+    let mut i: i32 = 0
+    while i < sl_len(settings) {
+        let setting: string = sl_get(settings, i)
+        let equals: i32 = s_find_byte(setting, 61, 0)
+        proc_env(emit, s_slice(setting, 0, equals), s_from(setting, equals + 1))
+        i = i + 1
+    }
+    proc_env(emit, "FLOWC_IN", source)
+    proc_env(emit, "FLOWC_OUT", output)
+    proc_timeout_ms(emit, 30000)
+    cmd_quiet(emit)
+    return proc_ok(proc_run(emit))
+}
+
+function emit_reviewed(source: Bytes, compiler: Bytes) -> Bytes {
+    let failed: Bytes = Bytes { data: null, len: -1 }
+    if !typed_cert_reviewed_source(source) { return failed }
+    let work: string = mktemp_dir_default()
+    if work == "" { return failed }
+    let output: string = work + "/increment.mlir"
+    let source_fd: i32 = seal_increment_input(source.data, source.len)
+    let compiler_fd: i32 = seal_increment_input(compiler.data, compiler.len)
+    let ok: bool = source_fd >= 0 && compiler_fd >= 0 &&
+        run_emitter(sealed_path(source_fd), sealed_path(compiler_fd), output)
+    let closed_source: i32 = if source_fd >= 0 { close(source_fd) } else { -1 }
+    let closed_compiler: i32 = if compiler_fd >= 0 { close(compiler_fd) } else { -1 }
+    let bytes: Bytes = if ok && closed_source == 0 && closed_compiler == 0 {
+        snapshot(output, TYPED_CERT_INPUT_CAP)
+    } else { failed }
+    rm_rf(work)
+    return bytes
+}
+
+function main() -> i32 {
+    if proc_argc() != 5 { return reject("expected SOURCE RAW_MLIR COMPILER CERTIFICATE") }
+    if uname_s() != "Linux" || uname_m() != "x86_64" { return reject("expected native Linux x86-64") }
+    let compiler: Bytes = snapshot(proc_argv(3), TYPED_CERT_TOOL_CAP)
+    let inputs: TypedCertInputs = TypedCertInputs {
+        source: snapshot(proc_argv(1), TYPED_CERT_INPUT_CAP),
+        ir: snapshot(proc_argv(2), TYPED_CERT_INPUT_CAP),
+        compiler_id: typed_cert_identity(compiler),
+        checker_id: typed_cert_identity(snapshot("/proc/self/exe", TYPED_CERT_TOOL_CAP)),
+    }
+    if inputs.compiler_id == "" || inputs.checker_id == "" { return reject("missing compiler or checker identity") }
+    # The harness selects the local compiler and this checker and controls
+    # the fixture directories. Every input is read into a bounded snapshot.
+    let record: Bytes = snapshot(proc_argv(4), TYPED_CERT_RECORD_CAP)
+    let result: string = typed_cert_check(inputs, record)
+    if s_starts(result, "refuted: ") {
+        outln(result)
+        return 1
+    }
+    if result != "" { return reject(result) }
+    # A model match is necessary before re-emission. The typed bytes supplied
+    # with the certificate are never passed to the compiler.
+    let emitted: Bytes = emit_reviewed(inputs.source, compiler)
+    let binding: string = typed_cert_check_emission(inputs.ir, emitted)
+    if binding != "" { return reject(binding) }
+    outln("typed return certificate replayed 256/256 (0->1, 255->0)")
+    outln("source-sha256=" + typed_cert_identity(inputs.source) +
+        " raw-mlir-sha256=" + typed_cert_identity(inputs.ir) +
+        " compiler-sha256=" + inputs.compiler_id + " checker-sha256=" + inputs.checker_id +
+        " certificate-sha256=" + typed_cert_identity(record))
+    return 0
+}

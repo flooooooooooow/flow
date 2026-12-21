@@ -1,0 +1,38 @@
+# Untrusted producer for the reviewed fixture. It claims the known add-one
+# graph and return table without invoking the typed reader or evaluator.
+import "tests/mlir_commands/typed_increment_certificate_format.flow"
+import "tools/flow_cli/sys.flow"
+import "tools/vs_executable/io.flow"
+import std.process { proc_argc, proc_argv }
+
+function persist_certificate(path: string, record: string) -> bool {
+    let temporary: string = mktemp_file(path + ".XXXXXX")
+    if temporary == "" { return false }
+    let expected: Bytes = typed_cert_text(record)
+    let ok: bool = write_text(temporary, record) &&
+        typed_cert_same(snapshot(temporary, TYPED_CERT_RECORD_CAP), expected) &&
+        move_file(temporary, path) && typed_cert_same(snapshot(path, TYPED_CERT_RECORD_CAP), expected)
+    rm_f(temporary)
+    return ok
+}
+
+function main() -> i32 {
+    if proc_argc() != 6 { return reject("expected SOURCE RAW_MLIR COMPILER CHECKER CERTIFICATE") }
+    let inputs: TypedCertInputs = TypedCertInputs {
+        source: snapshot(proc_argv(1), TYPED_CERT_INPUT_CAP),
+        ir: snapshot(proc_argv(2), TYPED_CERT_INPUT_CAP),
+        compiler_id: typed_cert_identity(snapshot(proc_argv(3), TYPED_CERT_TOOL_CAP)),
+        checker_id: typed_cert_identity(snapshot(proc_argv(4), TYPED_CERT_TOOL_CAP)),
+    }
+    if inputs.source.len <= 0 || inputs.ir.len <= 0 || inputs.compiler_id == "" || inputs.checker_id == "" {
+        return reject("missing certificate subject or tool identity")
+    }
+    let mut record: string = typed_cert_header(inputs) + typed_cert_instructions(1) + "returns=256\n"
+    let mut x: i32 = 0
+    while x < 256 {
+        record = record + typed_cert_row(x, (x + 1) % 256)
+        x = x + 1
+    }
+    if !persist_certificate(proc_argv(5), record) { return reject("could not persist certificate") }
+    return 0
+}

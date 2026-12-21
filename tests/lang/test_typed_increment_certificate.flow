@@ -1,0 +1,113 @@
+import "tests/mlir_commands/typed_increment_certificate.flow"
+import "tests/mlir_commands/typed_increment_certificate_format.flow"
+import "tools/flow_cli/sys.flow"
+
+const IR: string = "module {\n  func.func @increment(%arg0: i8) -> i8 {\n    %0 = arith.constant 1 : i32\n    %1 = arith.extui %arg0 : i8 to i32\n    %2 = arith.addi %1, %0 : i32\n    %3 = arith.trunci %2 : i32 to i8\n    func.return %3 : i8\n  }\n}\n"
+
+function fixture(source: string, ir: string) -> TypedCertInputs {
+    return TypedCertInputs {
+        source: typed_cert_text(source), ir: typed_cert_text(ir),
+        compiler_id: typed_cert_identity(typed_cert_text("fixture compiler")),
+        checker_id: typed_cert_identity(typed_cert_text("fixture checker")),
+    }
+}
+
+function claim(inputs: TypedCertInputs, addend: i32) -> string {
+    let mut record: string = typed_cert_header(inputs) + typed_cert_instructions(addend) + "returns=256\n"
+    let mut x: i32 = 0
+    while x < 256 {
+        record = record + typed_cert_row(x, (x + addend) % 256)
+        x = x + 1
+    }
+    return record
+}
+
+function check(inputs: TypedCertInputs, record: string) -> string {
+    let model: string = typed_cert_check(inputs, typed_cert_text(record))
+    if model != "" { return model }
+    return typed_cert_check_emission(inputs.ir, typed_cert_text(IR))
+}
+
+function change(inputs: TypedCertInputs, record: string, from: string, into: string, why: string) -> bool {
+    let changed: string = s_replace(record, from, into)
+    return changed != record && check(inputs, changed) == why
+}
+
+function reject_fields(inputs: TypedCertInputs, record: string) -> bool {
+    let keys = s_words("profile contract assumptions dependencies target FLOWC_TYPECHECK FLOWC_CHECKS settings-sha256 source-sha256 raw-mlir-sha256 compiler-sha256 checker-sha256")
+    let mut i: i32 = 0
+    while i < sl_len(keys) {
+        let key: string = "\n" + sl_get(keys, i) + "="
+        if !change(inputs, record, key, key + "stale-", "certificate binding differs") { return false }
+        i = i + 1
+    }
+    return change(inputs, record, "certificate/1\n", "certificate/2\n", "certificate binding differs")
+}
+
+function reject_record_bytes(inputs: TypedCertInputs, record: string) -> bool {
+    let length: i64 = s_len(record) as i64
+    let mut data: [u8; 8193]
+    let src: ptr<u8> = record as ptr<u8>
+    let mut i: i64 = 0
+    while i < length {
+        data[i] = src[i]
+        i = i + 1
+    }
+    data[length] = 0
+    let embedded: i64 = length - 2
+    data[embedded] = 0
+    if typed_cert_check(inputs, Bytes { data: &data[0], len: length }) !=
+        "return row differs at x=255" { return false }
+    data[embedded] = src[embedded]
+    return typed_cert_check(inputs, Bytes { data: &data[0], len: length + 1 }) ==
+        "trailing certificate bytes" && typed_cert_check(inputs,
+        Bytes { data: &data[0], len: TYPED_CERT_RECORD_CAP + 1 }) == "certificate outside byte limit" &&
+        typed_cert_check(inputs, Bytes { data: &data[0], len: 0 }) == "certificate outside byte limit" &&
+        check(inputs, s_slice(record, 0, (length - 1) as i32)) == "return row differs at x=255" &&
+        check(inputs, record + "\n") == "trailing certificate bytes"
+}
+
+function reject_rows(inputs: TypedCertInputs, record: string) -> bool {
+    let omitted: string = s_replace(record, "return=1,2\n", "")
+    let duplicated: string = s_replace(record, "return=1,2\n", "return=1,2\nreturn=1,2\n")
+    return omitted != record && duplicated != record &&
+        change(inputs, omitted, "returns=256", "returns=255", "return count differs") &&
+        change(inputs, duplicated, "returns=256", "returns=257", "return count differs") &&
+        check(inputs, omitted) == "return row differs at x=1" &&
+        check(inputs, duplicated) == "return row differs at x=2" &&
+        change(inputs, record, "return=1,2\nreturn=2,3\n", "return=2,3\nreturn=1,2\n", "return row differs at x=1") &&
+        change(inputs, record, "return=255,0\n", "return=255,255\n", "return row differs at x=255")
+}
+
+function reject_unsupported(before: string, after: string, record: string) -> bool {
+    let ir: string = s_replace(IR, before, after)
+    let rebound: string = s_replace(record, typed_cert_identity(typed_cert_text(IR)), typed_cert_identity(typed_cert_text(ir)))
+    return ir != IR && rebound != record && check(fixture(TYPED_CERT_SOURCE, ir), rebound) == "unsupported typed increment MLIR"
+}
+
+function main() -> i32 {
+    let inputs: TypedCertInputs = fixture(TYPED_CERT_SOURCE, IR)
+    let record: string = claim(inputs, 1)
+    if record == "" || record != claim(inputs, 1) || check(inputs, record) != "" ||
+        !s_contains(record, "returns=256\nreturn=0,1\n") || !s_ends(record, "return=255,0\n") { return 1 }
+    if !reject_fields(inputs, record) || !reject_record_bytes(inputs, record) || !reject_rows(inputs, record) { return 2 }
+
+    let spaced: string = s_replace(IR, "\n  func.func", "\t  func.func")
+    let spaced_inputs: TypedCertInputs = fixture(TYPED_CERT_SOURCE, spaced)
+    let rebound: string = claim(spaced_inputs, 1)
+    if spaced == IR || s_len(spaced) != s_len(IR) || rebound == "" || rebound == record ||
+        check(spaced_inputs, record) != "certificate binding differs" || check(inputs, rebound) != "certificate binding differs" ||
+        check(spaced_inputs, rebound) != "raw typed MLIR differs from fresh strict emission" ||
+        check(fixture(s_replace(TYPED_CERT_SOURCE, "\n", " "), IR), record) != "source differs from reviewed fixture" { return 3 }
+
+    if !change(spaced_inputs, rebound, "i1=arith.extui", "i1=arith.extsi", "typed instructions differ") ||
+        !change(spaced_inputs, rebound, "%2:i32 %0:i8", "%2:i32 %0:i32", "typed instructions differ") ||
+        !change(spaced_inputs, rebound, "%2:i32 %1:i32", "%1:i32 %2:i32", "typed instructions differ") ||
+        !reject_unsupported("arith.extui", "arith.extsi", record) || !reject_unsupported("%1, %0", "%0, %1", record) { return 4 }
+
+    let add_two: TypedCertInputs = fixture(TYPED_CERT_SOURCE, s_replace(IR, "constant 1", "constant 2"))
+    let add_two_record: string = claim(add_two, 2)
+    if add_two_record == "" || check(add_two, record) != "certificate binding differs" ||
+        check(add_two, add_two_record) != "refuted: x=0 expected=1 typed=2" { return 5 }
+    return 0
+}
