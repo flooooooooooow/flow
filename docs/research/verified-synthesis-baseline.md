@@ -222,6 +222,31 @@ checker exit status and output. A successful replay can confirm either a
 bounded result or a counterexample. Its success describes agreement with
 the recomputation. It assumes the local checker and toolchain are trusted.
 
+### Checking acyclic source functions
+
+`vs_cfg` lowers one exported function from Flow's parsed syntax tree to a
+typed control-flow graph. The supported function takes one byte and returns
+one byte. Its body can use typed immutable locals, Boolean conditions,
+nested forward branches and returns. Explicit narrowing to `u8` determines
+where supported arithmetic wraps.
+
+The verifier checks types and forward edges before evaluating the graph.
+At a join, a value can be used only if every incoming path defines it.
+The precondition and postcondition use the scalar checker's postfix
+notation. The verifier checks the postcondition for every admitted byte
+input, reports a failing input and output, and rejects an empty input domain.
+
+```text
+./flow tool vs_cfg function.flow 'x0 0 ==' 'x1 7 =='
+./flow test-scripts vs_cfg
+```
+
+This command checks the supplied source and contracts. Its lowering and
+evaluator are part of the trusted implementation. The native regression
+compares a compiled fixture against an independent expected result at all
+256 inputs. A verdict from this command applies to its source model.
+Producing executable-bound evidence requires a separate linked-code check.
+
 ### Unary synthesis
 
 `./flow tool vs_scalar_synth 'x0 1 + 1 +' 1281` searches a fixed unary

@@ -1,0 +1,54 @@
+import "tools/vs_cfg/graph.flow"
+
+function main() -> i32 {
+    let mut g: CfgGraph = cfg_new()
+    let x: i32 = cfg_emit(&g, CFG_INPUT, 0, 0)
+    let zero: i32 = cfg_emit(&g, CFG_U8, 0, 0)
+    let condition: i32 = cfg_emit(&g, CFG_EQ, x, zero)
+    let branch: i32 = cfg_emit(&g, CFG_BRANCH, condition, 0)
+    let one: i32 = cfg_emit(&g, CFG_U8, 1, 0)
+    let incremented: i32 = cfg_emit(&g, CFG_ADD, x, one)
+    cfg_emit(&g, CFG_RETURN, incremented, 0)
+    let alternate: i32 = cfg_mark(&g)
+    cfg_emit(&g, CFG_RETURN, x, 0)
+    if !cfg_patch(&g, branch, alternate) || !validate_graph(&g) { return 1 }
+    if evaluate_graph(&g, 0) != 1 || evaluate_graph(&g, 255) != 255 { return 2 }
+
+    # The second branch begins after the first branch's local definition.
+    # A numerical SSA ordering check alone would admit this reference.
+    g.left[alternate] = incremented
+    if validate_graph(&g) || evaluate_graph(&g, 0) != -1 { return 3 }
+    g.left[alternate] = x
+    g.right[branch] = g.count
+    if validate_graph(&g) { return 4 }
+    g.right[branch] = condition
+    if validate_graph(&g) { return 5 }
+    g.right[branch] = alternate
+    g.left[branch] = x
+    if validate_graph(&g) { return 6 }
+    g.left[branch] = condition
+    g.right[incremented] = condition
+    if validate_graph(&g) { return 7 }
+    g.right[incremented] = one
+
+    # Join a path where incremented was defined with an edge that skips it.
+    g.ops[incremented + 1] = CFG_JUMP
+    g.left[incremented + 1] = alternate
+    g.left[alternate] = incremented
+    if validate_graph(&g) { return 8 }
+    g.left[alternate] = one
+    if validate_graph(&g) { return 9 }
+    g.left[alternate] = x
+    if !validate_graph(&g) { return 10 }
+    g.ops[alternate] = CFG_INPUT
+    g.left[alternate] = 0
+    if validate_graph(&g) { return 11 }
+
+    let mut wrapped: CfgGraph = cfg_new()
+    let input: i32 = cfg_emit(&wrapped, CFG_INPUT, 0, 0)
+    let amount: i32 = cfg_emit(&wrapped, CFG_U8, 1, 0)
+    let sub: i32 = cfg_emit(&wrapped, CFG_SUB, input, amount)
+    cfg_emit(&wrapped, CFG_RETURN, sub, 0)
+    if evaluate_graph(&wrapped, 0) != 255 || evaluate_graph(&wrapped, 255) != 254 { return 12 }
+    return 0
+}
