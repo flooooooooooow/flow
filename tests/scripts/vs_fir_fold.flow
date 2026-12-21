@@ -15,12 +15,38 @@ function check_cli(path: string, status: i32, report: string) -> i32 {
     return T_PASS
 }
 
+function imported_dependency_changes() -> i32 {
+    let dependency: string = t_tmp() + "/fold_dependency.flow"
+    let entry: string = t_tmp() + "/fold.flow"
+    if not write_text(entry, "import \"fold_dependency.flow\"\nfunction main() -> i32 { return imported_sum() }\n")
+        or not write_text(dependency, "export function imported_sum() -> i32 { return 254 + 1 }\n") {
+        return T_FAIL
+    }
+    if check_cli(entry, 0, "bounded: 1 FIR folded additions") != T_PASS { return T_FAIL }
+    if not write_text(dependency, "export function imported_sum() -> i32 { return 255 + 1 }\n") {
+        return T_FAIL
+    }
+    if check_cli(entry, 2, "unsupported: no closed decimal additions with exact byte results") != T_PASS {
+        return T_FAIL
+    }
+    rm_f(dependency)
+    if check_cli(entry, 2, "unsupported: error: could not resolve import '\"fold_dependency.flow\"'") != T_PASS {
+        return T_FAIL
+    }
+    if not write_text(dependency, "export function imported_sum() -> i32 { return 253 + 1 }\n") {
+        return T_FAIL
+    }
+    return check_cli(entry, 0, "bounded: 1 FIR folded additions")
+}
+
 function main() -> i32 {
     t_begin("vs_fir_fold")
     t_start()
     t_end("closed_addition", check_cli(program("function main() -> i32 { return 7 + 8 }\n"), 0, "bounded: 1 FIR folded additions"))
     t_start()
     t_end("wrapped_sum_is_unsupported", check_cli(program("function main() -> i32 { return 255 + 1 }\n"), 2, "unsupported: no closed decimal additions with exact byte results"))
+    t_start()
+    t_end("imported_dependency_changes", imported_dependency_changes())
     t_done()
     return 0
 }
