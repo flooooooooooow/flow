@@ -131,6 +131,24 @@ function main() -> i32 {
     t_end("unsupported_arithmetic", record_case("wrong_expression", s_replace(SAFE, "x / d", "(x + 1) / d"), 2, "unsupported"))
     t_start()
     t_end("isolated_compiler_environment", hostile_environment())
+    let multiple: string = "export function quotient(x: u8, d: u8) -> u8 { if x == 0 { return 7 } if d != 0 { return x / d } return 3 }"
+    t_start()
+    t_end("two_guards", record_case("two_guards", multiple, 0, "assignments=65536"))
+    t_start()
+    t_end("mutated_second_guard", record_case("mutated_second_guard", s_replace(multiple, "if d !=", "if x !="), 1, "x=1 d=0"))
+    t_start()
+    t_end("different_denominator", record_case("different_denominator", s_replace(SAFE, "return x / d", "return d / x"), 1, "x=0 d=1"))
+    t_start()
+    t_end("no_division", record_case("no_division", s_replace(SAFE, "return x / d", "return 5"), 2, "unsupported"))
+    t_start()
+    t_end("dead_division", record_case("dead_division", s_replace(multiple, "if x == 0", "if d != 0"), 2, "unsupported"))
+    let two_divisions: string = "export function quotient(x: u8, d: u8) -> u8 { if x == 0 { return 7 } if d == 0 { return d / x } return x / d }"
+    t_start()
+    t_end("two_reachable_divisions", record_case("two_reachable_divisions", two_divisions, 0, "assignments=65536"))
+    t_start()
+    t_end("zero_at_first_division", record_case("zero_at_first_division", s_replace(two_divisions, "if x == 0", "if x == 1"), 1, "x=0 d=0"))
+    t_start()
+    t_end("one_of_two_divisions_unreachable", record_case("one_of_two_divisions_unreachable", s_replace(two_divisions, "if x == 0", "if d == 0"), 2, "unsupported"))
     t_done()
     return 0
 }

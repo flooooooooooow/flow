@@ -38,6 +38,13 @@ function is_byte_literal(t: string) -> bool {
     return value <= 255
 }
 
+function quotient_result(lex: ptr<Lexer>, src: string, end: ptr<i32>) -> bool {
+    let token: string = source_token(lex, src, end)
+    if is_byte_literal(token) { return true }
+    if !is_param(token) || !s_eq(source_token(lex, src, end), "/") { return false }
+    return is_param(source_token(lex, src, end))
+}
+
 # Restrict the source separately: signed and unsigned byte signatures share
 # signless MLIR argument types. Reject syntax discarded by the emitter.
 function supported_source(src: Bytes) -> bool {
@@ -47,21 +54,22 @@ function supported_source(src: Bytes) -> bool {
     let mut end: i32 = 0
     let mut signature: string = ""
     let mut i: i32 = 0
-    while i < 16 {
+    while i < 15 {
         signature = signature + " " + source_token(&lex, s, &end)
         i = i + 1
     }
-    if !s_eq(signature, " export function quotient ( x : u8 , d : u8 ) -> u8 { if") && !s_eq(signature, " export function quotient ( x : u8 , d : u8 ) -> u8 { return") { return false }
-    if s_ends(signature, " if") {
+    if !s_eq(signature, " export function quotient ( x : u8 , d : u8 ) -> u8 {") { return false }
+    let mut stmt: string = source_token(&lex, s, &end)
+    while s_eq(stmt, "if") {
         if !is_param(source_token(&lex, s, &end)) { return false }
         let cmp: string = source_token(&lex, s, &end)
-        if !s_eq(cmp, "==") { return false }
+        if !s_eq(cmp, "==") && !s_eq(cmp, "!=") { return false }
         if !is_byte_literal(source_token(&lex, s, &end)) { return false }
         if !s_eq(source_token(&lex, s, &end), "{") || !s_eq(source_token(&lex, s, &end), "return") { return false }
-        if !is_byte_literal(source_token(&lex, s, &end)) { return false }
-        if !s_eq(source_token(&lex, s, &end), "}") || !s_eq(source_token(&lex, s, &end), "return") { return false }
+        if !quotient_result(&lex, s, &end) || !s_eq(source_token(&lex, s, &end), "}") { return false }
+        stmt = source_token(&lex, s, &end)
     }
-    if !s_eq(source_token(&lex, s, &end), "x") || !s_eq(source_token(&lex, s, &end), "/") || !s_eq(source_token(&lex, s, &end), "d") { return false }
+    if !s_eq(stmt, "return") || !quotient_result(&lex, s, &end) { return false }
     if !s_eq(source_token(&lex, s, &end), "}") { return false }
     return s_empty(source_token(&lex, s, &end)) && end == src.len as i32
 }

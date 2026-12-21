@@ -369,6 +369,37 @@ checks. The claim covers calls at the two linked symbols under the Apple
 arm64 ABI and the loader and machine assumptions above. The driver and
 the meaning of the user's chosen contracts remain outside the check.
 
+### Advisory byte division check on compiler-produced MLIR
+
+The owner approved this pilot in [#2056](https://github.com/flooooooooooow/flow/issues/2056).
+The accepted function has the signature `quotient(x: u8, d: u8) -> u8`
+and takes two unrestricted byte inputs. Its body can have a sequence of
+early returns guarded by equality or inequality between an argument and
+a decimal byte constant. Each return supplies a byte constant or the
+unsigned quotient of two arguments.
+
+The tool takes a private copy of the source and Stage A compiler and emits
+typed MLIR in a fresh compiler environment. It accepts the complete module
+only when the operations and their types are supported. Every branch must
+have a forward destination. Every operand must be defined on all paths to
+its use. The checker follows the resulting graph for all 65,536 pairs and
+requires every division to be reached by at least one pair.
+For example, an early return when `d == 0` protects the division. An
+early return when `x == 0` leaves a reachable zero divisor at `x=1, d=0`.
+
+```text
+./flow tool vs_division record quotient.flow > quotient.record
+./flow tool vs_division replay quotient.flow < quotient.record
+```
+
+The record identifies the source bytes, emitted MLIR, compiler executable,
+checker executable at its invocation path and assumptions. The trusted
+launcher must supply the real checker path and keep that file unchanged
+during the run. Replay reruns emission and checking.
+A changed binary requires fresh evidence, even when built from the same
+source. The result concerns reachable division by zero in the recognized
+MLIR. The source restriction, compiler, checker and host remain trusted.
+
 ## Counted byte-array sum
 
 `vs_loop` checks a fixed-length byte-array sum with an `i32` result.
