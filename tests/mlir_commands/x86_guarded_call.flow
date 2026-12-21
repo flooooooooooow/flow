@@ -1,5 +1,5 @@
 # Run the reviewed #2050 byte pair through the C and typed MLIR backends,
-# then check the complete linked functions and native byte results.
+# then check both LLVM inputs, complete linked functions and native byte results.
 import "tools/flow_cli/sys.flow"
 import "tests/scripts/harness.flow"
 import "tools/doc_examples/sha256.flow"
@@ -8,12 +8,13 @@ import "tools/vs_executable_x86/machine.flow"
 import "tools/vs_scalar_check/core.flow"
 import "tests/mlir_commands/guarded_call_elf.flow"
 import "tests/mlir_commands/guarded_call_typed.flow"
+import "tests/mlir_commands/guarded_call_llvm.flow"
 import std.process { ProcCmd, ProcStrs, proc_argc, proc_cwd, proc_env, proc_env_clear, proc_pid }
 
 const SOURCE: string = "tests/mlir_commands/fixtures/guarded_call.flow"
 
-# Lowering opens a pathname. Keep a sealed memfd open in this harness so
-# that the lowerer can only read the exact MLIR snapshot just checked.
+# Lowering and Clang open pathnames. Keep a sealed memfd open so
+# they read the exact MLIR or LLVM snapshot just checked.
 @cEmbed("#ifdef __linux__
 #include <linux/memfd.h>
 #include <sys/syscall.h>
@@ -27,9 +28,9 @@ const SOURCE: string = "tests/mlir_commands/fixtures/guarded_call.flow"
 #define F_SEAL_WRITE 8
 #endif
 #endif
-static int32_t seal_guarded_mlir(uint8_t *bytes, int64_t len) {
+static int32_t seal_guarded_input(uint8_t *bytes, int64_t len) {
 #ifdef __linux__
-    int fd = (int)syscall(SYS_memfd_create, \"flow-guarded.mlir\", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+    int fd = (int)syscall(SYS_memfd_create, \"flow-guarded-input\", MFD_CLOEXEC | MFD_ALLOW_SEALING);
     if (fd < 0) return -1;
     if (flow_cli_write(fd, bytes, len) == len &&
         fcntl(fd, F_ADD_SEALS, F_SEAL_SEAL | F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE) == 0) return fd;
@@ -39,7 +40,7 @@ static int32_t seal_guarded_mlir(uint8_t *bytes, int64_t len) {
 }")
 
 extern {
-    function seal_guarded_mlir(bytes: ptr<u8>, len: i64) -> i32
+    function seal_guarded_input(bytes: ptr<u8>, len: i64) -> i32
 }
 
 # Freestanding SysV driver. Its only outputs are the guarded result and
@@ -77,6 +78,8 @@ struct GuardedTools {
 
 struct GuardedBuild {
     typed: GuardedTyped,
+    raw_llvm: Bytes,
+    clang_llvm: Bytes,
     mlir_id: string,
     llvm_id: string,
     noinline_id: string,
@@ -174,12 +177,18 @@ function build_c(tools: GuardedTools, source: string, dir: string, keep_distinct
         link_fixture(tools, stem + ".o", stem)
 }
 
-function compile_llvm(tools: GuardedTools, llvm: string, stem: string) -> bool {
+function compile_llvm(tools: GuardedTools, checked: Bytes, stem: string) -> bool {
+    let fd: i32 = seal_guarded_input(checked.data, checked.len)
+    if !a_true("seal checked LLVM bytes", fd >= 0) { return false }
+    let sealed: string = "/proc/" + s_itoa(proc_pid()) + "/fd/" + s_itoa(fd)
     let clang: ptr<ProcStrs> = sl_of1(tools.clang)
-    sl_extend(clang, s_words("--target=x86_64-unknown-linux-gnu -O2 -fno-pie -ffunction-sections -fcf-protection=none -fno-stack-protector"))
-    sl_push2(clang, "-c", llvm)
+    sl_extend(clang, s_words("--target=x86_64-unknown-linux-gnu -O2 -fno-pie -ffunction-sections -fcf-protection=none -fno-stack-protector -x ir"))
+    sl_push2(clang, "-c", sealed)
     sl_push2(clang, "-o", stem + ".o")
-    return step(clang, "compile LLVM object") && link_fixture(tools, stem + ".o", stem)
+    let compiled: bool = a_true("sealed Clang input matches checked LLVM", matches_snapshot(sealed, checked)) &&
+        step(clang, "compile LLVM object")
+    let closed: i32 = close(fd)
+    return compiled && a_eq_int(closed, 0, "close sealed LLVM") && link_fixture(tools, stem + ".o", stem)
 }
 
 function emit_mlir(tools: GuardedTools, source: string, dir: string) -> bool {
@@ -199,7 +208,7 @@ function checked_typed_at(path: string, checked: Bytes, c: GuardedContracts, typ
 }
 
 function lower_checked_mlir(stem: string, checked: Bytes) -> bool {
-    let fd: i32 = seal_guarded_mlir(checked.data, checked.len)
+    let fd: i32 = seal_guarded_input(checked.data, checked.len)
     if !a_true("seal checked MLIR bytes", fd >= 0) { return false }
     let sealed: string = "/proc/" + s_itoa(proc_pid()) + "/fd/" + s_itoa(fd)
     let lower: ptr<ProcStrs> = sl_of3("./flow", "mlir-lower", sealed)
@@ -210,6 +219,25 @@ function lower_checked_mlir(stem: string, checked: Bytes) -> bool {
     return lowered && a_eq_int(closed, 0, "close sealed MLIR")
 }
 
+function checked_llvm_at(path: string, checked: Bytes, noinline: bool, c: GuardedContracts,
+                         typed: ptr<GuardedTyped>, counts: ptr<GuardedLLVMCounts>) -> string {
+    if !matches_snapshot(path, checked) { return "LLVM snapshot identity changed" }
+    return guarded_llvm_check(checked, noinline, c, typed, counts)
+}
+
+function llvm_snapshot(path: string, checked: Bytes, noinline: bool, c: GuardedContracts,
+                        typed: ptr<GuardedTyped>) -> bool {
+    let label: string = if noinline { "noinline LLVM (Clang input)" } else { "raw LLVM" }
+    let mut counts: GuardedLLVMCounts
+    if !a_eq(checked_llvm_at(path, checked, noinline, c, typed, &counts), "", "complete " + label + " obligations") {
+        return false
+    }
+    outln(label + ": " + s_itoa(counts.caller_returns) + " caller returns, " +
+        s_itoa(counts.callee_returns) + " admitted callee returns, " + s_itoa(counts.calls) +
+        " direct @increment calls, " + s_itoa(counts.fallbacks) + " fallback without a call")
+    return true
+}
+
 function build_mlir(tools: GuardedTools, source: string, dir: string, c: GuardedContracts, build: ptr<GuardedBuild>) -> bool {
     if !emit_mlir(tools, source, dir) { return false }
     let stem: string = dir + "/guarded"
@@ -218,21 +246,31 @@ function build_mlir(tools: GuardedTools, source: string, dir: string, c: Guarded
     if !a_eq(checked_typed_at(path, checked, c, &build.typed), "", "complete typed guarded obligations") ||
         !lower_checked_mlir(stem, checked) { return false }
 
-    # Preserve the tested edge on this fixture with one LLVM attribute.
+    let raw: string = stem + ".ll"
+    let noinline: string = stem + ".noinline.ll"
+    build.raw_llvm = snapshot(raw, GUARDED_LLVM_CAP)
+    if !llvm_snapshot(raw, build.raw_llvm, false, c, &build.typed) { return false }
+
+    # Preserve the edge through forceattrs in private scratch. Check that
+    # both printer envelopes are complete and that forceattrs leaves the
+    # original snapshot intact. Clang receives only sealed checked bytes.
     let opt: ptr<ProcStrs> = sl_of3(tools.opt, "-S", "-passes=forceattrs")
     sl_push2(opt, "-force-attribute=increment:noinline", "guarded.ll")
     sl_push2(opt, "-o", "guarded.noinline.ll")
     let preserve: ptr<ProcCmd> = t_cmd(opt)
     proc_cwd(preserve, dir)
     build.mlir_id = sha256_hex_bytes(checked.data, checked.len)
-    build.llvm_id = digest(stem + ".ll")
-    if build.llvm_id == "" || !build_step(preserve, "preserve fixture call edge") { return false }
-    build.noinline_id = digest(stem + ".noinline.ll")
-    if build.noinline_id == "" || !compile_llvm(tools, stem + ".noinline.ll", stem) { return false }
+    build.llvm_id = sha256_hex_bytes(build.raw_llvm.data, build.raw_llvm.len)
+    if !build_step(preserve, "preserve fixture call edge") ||
+        !a_true("forceattrs leaves the raw snapshot intact", matches_snapshot(raw, build.raw_llvm)) { return false }
+    build.clang_llvm = snapshot(noinline, GUARDED_LLVM_CAP)
+    if !llvm_snapshot(noinline, build.clang_llvm, true, c, &build.typed) { return false }
+    build.noinline_id = sha256_hex_bytes(build.clang_llvm.data, build.clang_llvm.len)
+    if !compile_llvm(tools, build.clang_llvm, stem) { return false }
     build.object_id = digest(stem + ".o")
     build.elf_id = digest(stem)
     return build.object_id != "" && build.elf_id != "" && matches_snapshot(path, checked) &&
-        digest(stem + ".ll") == build.llvm_id && digest(stem + ".noinline.ll") == build.noinline_id
+        matches_snapshot(raw, build.raw_llvm) && matches_snapshot(noinline, build.clang_llvm)
 }
 
 function stable_build(label: string, first: string, repeat: string, files: string) -> bool {
@@ -355,6 +393,42 @@ function expect_witness(label: string, actual: string, wanted: string) -> bool {
     return true
 }
 
+function llvm_control(label: string, text: string, changed: string, noinline: bool, c: GuardedContracts,
+                       typed: ptr<GuardedTyped>, wanted: string) -> bool {
+    let mut ignored: GuardedLLVMCounts
+    let bytes: Bytes = Bytes { data: changed as ptr<u8>, len: s_len(changed) as i64 }
+    return a_true(label + " changes the LLVM input", changed != text) &&
+        expect_witness(label, guarded_llvm_check(bytes, noinline, c, typed, &ignored), wanted)
+}
+
+# All changed bytes stay in the reader/model or the snapshot identity check.
+function llvm_controls(checked: Bytes, noinline: bool, c: GuardedContracts, typed: ptr<GuardedTyped>) -> bool {
+    let label: string = if noinline { "noinline LLVM " } else { "raw LLVM " }
+    let text: string = checked.data as string
+    let wrong_arg: string = s_replace(text, "@increment(i8 %0)\n  ret", "@increment(i8 1)\n  ret")
+    let stale: string = t_tmp() + (if noinline { "/stale.noinline.ll" } else { "/stale.ll" })
+    let add_two: string = s_replace(text, "add i32 %2, 1", "add i32 %2, 2")
+    let mut ignored: GuardedLLVMCounts
+    return llvm_control(label + "erased fallback call", text,
+            s_replace(text, "  ret i8 0", "  %unused = call i8 @increment(i8 0)\n  ret i8 0"),
+            noinline, c, typed, "callee precondition at LLVM direct call at x=0") &&
+        llvm_control(label + "wrong admitted argument", text, wrong_arg, noinline, c, typed,
+            "typed and LLVM call argument or path differs at x=2") &&
+        llvm_control(label + "wrong symbol", text, s_replace(text, "call i8 @increment", "call i8 @decoy"),
+            noinline, c, typed, "LLVM direct callee is not @increment or has unsupported call syntax") &&
+        llvm_control(label + "poisoning truncation flag", text, s_replace(text, "trunc i32", "trunc nuw i32"),
+            noinline, c, typed, "LLVM increment arithmetic or return") &&
+        llvm_control(label + "trailing declaration", text, text + "declare void @extra()\n",
+            noinline, c, typed, "LLVM module flags or trailing bytes") &&
+        llvm_control(label + "missing final newline", text, s_slice(text, 0, s_len(text) - 1),
+            noinline, c, typed, "LLVM text or final newline") &&
+        llvm_control(label + "changed arithmetic", text, add_two,
+            noinline, c, typed, "LLVM callee postcondition at x=1") &&
+        a_true(label + "same-length substitution", (s_len(add_two) as i64) == checked.len && write_text(stale, add_two)) &&
+        expect_witness(label + "snapshot substitution", checked_llvm_at(stale, checked, noinline, c, typed, &ignored),
+            "LLVM snapshot identity changed")
+}
+
 function reject_mutation(tools: GuardedTools, image: GuardedImage, name: string, index: i64, replacement: u8,
                          reason: string) -> bool {
     let path: string = t_tmp() + "/" + name
@@ -377,7 +451,9 @@ function reject_emitted_control(tools: GuardedTools, source: string, dir: string
 
 function controls(tools: GuardedTools, source: string, good: string, c: GuardedContracts, built: ptr<GuardedBuild>) -> bool {
     let inlined: string = t_tmp() + "/inlined"
-    if !compile_llvm(tools, good + ".ll", inlined) { return false }
+    if !llvm_controls(built.raw_llvm, false, c, &built.typed) ||
+        !llvm_controls(built.clang_llvm, true, c, &built.typed) ||
+        !compile_llvm(tools, built.raw_llvm, inlined) { return false }
     let inline_image: GuardedImage = inspect_guarded_elf(inlined, tools.readobj, false)
     # lea; xor; test; movzx; cmove; ret. The default build inlines the
     # producer and uses CMOVE to select the return byte.
