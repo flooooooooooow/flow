@@ -222,6 +222,49 @@ checker exit status and output. A successful replay can confirm either a
 bounded result or a counterexample. Its success describes agreement with
 the recomputation. It assumes the local checker and toolchain are trusted.
 
+### Independent byte certificate replay
+
+```text
+./flow tool vs_byte_certificate_generate "x0 255 +" "x0 1 -" > byte.record
+./flow tool vs_byte_certificate "x0 255 +" "x0 1 -" < byte.record
+```
+
+The experiment checks one `u8` input and a `u8` result. Use `x0` for the input.
+Each postfix claim fits on one line and permits spaces and tabs between
+tokens. The producer writes the version, domain, exact claim lines and
+256 entries in input order. Entries run from `000` to `0ff`, with `100` for
+undefined results.
+
+The verifier independently parses the supplied claims, evaluates both
+expressions for every byte and compares the results with the table. It
+returns 0 on agreement, 1 on a counterexample and 2 for a rejected
+certificate or unsupported claim. This opt-in format is experimental.
+
+### Checking acyclic source functions
+
+`vs_cfg` lowers one exported function from Flow's parsed syntax tree to a
+typed control-flow graph. The supported function takes one byte and returns
+one byte. Its body can use typed immutable locals, Boolean conditions,
+nested forward branches and returns. Explicit narrowing to `u8` determines
+where supported arithmetic wraps.
+
+The verifier checks types and forward edges before evaluating the graph.
+At a join, a value can be used only if every incoming path defines it.
+The precondition and postcondition use the scalar checker's postfix
+notation. The verifier checks the postcondition for every admitted byte
+input, reports a failing input and output, and rejects an empty input domain.
+
+```text
+./flow tool vs_cfg function.flow 'x0 0 ==' 'x1 7 =='
+./flow test-scripts vs_cfg
+```
+
+This command checks the supplied source and contracts. Its lowering and
+evaluator are part of the trusted implementation. The native regression
+compares a compiled fixture against an independent expected result at all
+256 inputs. A verdict from this command applies to its source model.
+Producing executable-bound evidence requires a separate linked-code check.
+
 ### Unary synthesis
 
 `./flow tool vs_scalar_synth 'x0 1 + 1 +' 1281` searches a fixed unary
@@ -341,6 +384,65 @@ only when the operations and their types are supported. Every branch must
 have a forward destination. Every operand must be defined on all paths to
 its use. The checker follows the resulting graph for all 65,536 pairs and
 requires every division to be reached by at least one pair.
+For example, an early return when `d == 0` protects the division. An
+early return when `x == 0` leaves a reachable zero divisor at `x=1, d=0`.
+
+```text
+./flow tool vs_division record quotient.flow > quotient.record
+./flow tool vs_division replay quotient.flow < quotient.record
+```
+
+The record identifies the source bytes, emitted MLIR, compiler executable,
+checker executable at its invocation path and assumptions. The trusted
+launcher must supply the real checker path and keep that file unchanged
+during the run. Replay reruns emission and checking.
+A changed binary requires fresh evidence, even when built from the same
+source. The result concerns reachable division by zero in the recognized
+MLIR. The source restriction, compiler, checker and host remain trusted.
+
+## Counted byte-array sum
+
+`vs_loop` checks a fixed-length byte-array sum with an `i32` result.
+At the start of iteration `i`, the accumulator must equal the sum of
+elements at indices below `i`. Both values start at zero. The body adds
+the zero-extended byte at index `i` and advances the index by one. The
+checker requires the loop to visit exactly the declared array extent.
+At extent four, a guard of `i <= 4` reaches the invalid load at index four.
+
+```text
+./flow tool vs_loop record sum.flow program > sum.record
+./flow tool vs_loop replay sum.flow program < sum.record
+./flow test-scripts vs_loop
+```
+
+The source check derives a loop summary from Flow's parsed, explicitly
+typed declarations and statements. The linked check recognizes one scalar
+arm64 instruction sequence and decodes its trip count. Any accepted
+positive extent is at most 16, so the largest sum is 4,080 and the index
+and accumulator fit in their declared types. Each linked iteration performs
+one byte load and preserves the prefix-sum invariant; the trip count is a
+termination bound. The native integration fixture records its compiler
+flags and checks sample results separately.
+
+The verified call assumes a valid pointer to at least the declared number
+of initialized, readable bytes, stable throughout the call. The claim
+covers the symbol under the existing Mach-O loader and arm64 assumptions.
+The checker issues a counterexample for an out-of-bounds source loop and
+rejects unrecognized instructions. It also checks the exact source and
+executable identities on replay. General loop bodies, vectorized code,
+concurrent mutation and allocation provenance remain open.
+
+### Advisory byte division check on compiler-produced MLIR
+
+The owner approved this pilot in [#2056](https://github.com/flooooooooooow/flow/issues/2056).
+The accepted function has the signature `quotient(x: u8, d: u8) -> u8`
+and returns `x / d`. It can first compare either parameter with a decimal
+byte constant and return a byte constant when they are equal.
+
+The tool takes a private copy of the source and Stage A compiler and emits
+typed MLIR in a fresh compiler environment. It accepts the complete module
+only when the operands, unsigned extensions, division, branches and returns
+match a supported form. It checks both inputs over 65,536 assignments.
 For example, an early return when `d == 0` protects the division. An
 early return when `x == 0` leaves a reachable zero divisor at `x=1, d=0`.
 

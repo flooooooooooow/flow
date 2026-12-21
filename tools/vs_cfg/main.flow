@@ -1,0 +1,56 @@
+# Source-level contract checking through a finite typed control-flow graph.
+import std.process { proc_argc, proc_argv }
+import "tools/flow_cli/sys.flow"
+import "tools/vs_executable/io.flow"
+import "tools/vs_scalar_check/core.flow"
+import "tools/vs_cfg/graph.flow"
+import "tools/vs_cfg/lower.flow"
+
+function main() -> i32 {
+    if proc_argc() != 4 { return reject("expected SOURCE PRE POST") }
+    let source: Bytes = snapshot(proc_argv(1), 4096)
+    if source.len <= 0 { return reject("source unreadable or larger than 4096 bytes") }
+    let mut graph: CfgGraph = cfg_new()
+    if !lower_cfg(source.data, source.len as i32, &graph) || !validate_graph(&graph) {
+        return reject("source outside the typed acyclic fragment")
+    }
+    let mut inputs: Domain
+    let mut outputs: Domain
+    let mut pre: Expression
+    let mut post: Expression
+    if !parse_domain("u8", &inputs) || !parse_domain("u8,u8", &outputs) { return reject("invalid checker domains") }
+    if !parse_expression(proc_argv(2), &inputs, &pre) || pre.result_type != 2 {
+        return reject("expected a Boolean precondition on x0")
+    }
+    if !parse_expression(proc_argv(3), &outputs, &post) || post.result_type != 2 {
+        return reject("expected a Boolean postcondition on x0 and x1")
+    }
+    let mut values: [i32; 2]
+    let mut admitted: i32 = 0
+    let mut x: i32 = 0
+    while x < 256 {
+        values[0] = x
+        let enabled: i32 = evaluate(&pre, &values[0])
+        if enabled < 0 {
+            outln("refuted: undefined precondition x=" + s_itoa(x))
+            return 1
+        }
+        if enabled == 1 {
+            admitted = admitted + 1
+            let result: i32 = evaluate_graph(&graph, x as u8)
+            if result < 0 || result > 255 { return reject("invalid graph evaluation") }
+            values[1] = result
+            if evaluate(&post, &values[0]) != 1 {
+                outln("refuted: postcondition x=" + s_itoa(x) + " output=" + s_itoa(result))
+                return 1
+            }
+        }
+        x = x + 1
+    }
+    if admitted == 0 {
+        outln("refuted: vacuous precondition")
+        return 1
+    }
+    outln("bounded: " + s_itoa(admitted) + " admitted inputs")
+    return 0
+}

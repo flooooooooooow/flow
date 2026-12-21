@@ -1,0 +1,177 @@
+export const CFG_INPUT: i32 = 1
+export const CFG_U8: i32 = 2
+export const CFG_BOOL: i32 = 3
+export const CFG_ADD: i32 = 4
+export const CFG_SUB: i32 = 5
+export const CFG_EQ: i32 = 6
+export const CFG_AND: i32 = 7
+export const CFG_OR: i32 = 8
+export const CFG_NOT: i32 = 9
+export const CFG_BRANCH: i32 = 10
+export const CFG_JUMP: i32 = 11
+export const CFG_RETURN: i32 = 12
+
+const CFG_MAX: i32 = 63
+const TYPE_U8: i32 = 1
+const TYPE_BOOL: i32 = 2
+
+# Each instruction occupies one slot. A defining slot also names its SSA value.
+export struct CfgGraph {
+    count: i32,
+    ops: [i32; 63],
+    left: [i32; 63],
+    right: [i32; 63],
+}
+
+export function cfg_new() -> CfgGraph {
+    let mut g: CfgGraph
+    g.count = 0
+    let mut i: i32 = 0
+    while i < CFG_MAX {
+        g.ops[i] = 0
+        g.left[i] = 0
+        g.right[i] = 0
+        i = i + 1
+    }
+    return g
+}
+
+export function cfg_mark(g: ptr<CfgGraph>) -> i32 {
+    if g == null { return -1 }
+    return g.count
+}
+
+export function cfg_emit(g: ptr<CfgGraph>, op: i32, a: i32, b: i32) -> i32 {
+    if g == null || g.count < 0 || g.count >= CFG_MAX { return -1 }
+    let at: i32 = g.count
+    g.ops[at] = op
+    g.left[at] = a
+    g.right[at] = b
+    g.count = at + 1
+    return at
+}
+
+export function cfg_patch(g: ptr<CfgGraph>, fixup: i32, target: i32) -> bool {
+    if g == null || g.count > CFG_MAX || fixup < 0 || fixup >= g.count || target <= fixup || target > g.count {
+        return false
+    }
+    if g.ops[fixup] == CFG_BRANCH {
+        g.right[fixup] = target
+    } elif g.ops[fixup] == CFG_JUMP {
+        g.left[fixup] = target
+    } else {
+        return false
+    }
+    return true
+}
+
+function cfg_type(id: i32, pc: i32, available: i64, types: ptr<i32>) -> i32 {
+    if id < 0 || id >= pc || (available & ((1 as i64) << id)) == 0 { return 0 }
+    return types[id]
+}
+
+# All edges move forward. At each join the set of defined values is the
+# intersection of the predecessor sets, giving the values defined on every
+# path to that slot. Forward order visits all predecessors before their join.
+function cfg_edge(from: i32, to: i32, count: i32, definitions: i64, reached: ptr<bool>, incoming: ptr<i64>) -> bool {
+    if to <= from || to >= count { return false }
+    if reached[to] {
+        incoming[to] = incoming[to] & definitions
+    } else {
+        reached[to] = true
+        incoming[to] = definitions
+    }
+    return true
+}
+
+export function validate_graph(g: ptr<CfgGraph>) -> bool {
+    if g == null || g.count <= 0 || g.count > CFG_MAX { return false }
+    let mut incoming: [i64; 63]
+    let mut reached: [bool; 63]
+    let mut types: [i32; 63]
+    let mut pc: i32 = 0
+    while pc < g.count {
+        reached[pc] = false
+        pc = pc + 1
+    }
+    reached[0] = true
+    incoming[0] = 0
+    pc = 0
+    while pc < g.count {
+        if !reached[pc] { return false }
+        let op: i32 = g.ops[pc]
+        let a: i32 = g.left[pc]
+        let b: i32 = g.right[pc]
+        let available: i64 = incoming[pc]
+        let ta: i32 = cfg_type(a, pc, available, &types[0])
+        let tb: i32 = cfg_type(b, pc, available, &types[0])
+        let mut result: i32 = 0
+        if op == CFG_INPUT && a == 0 && b == 0 {
+            result = TYPE_U8
+        } elif op == CFG_U8 && a >= 0 && a <= 255 && b == 0 {
+            result = TYPE_U8
+        } elif op == CFG_BOOL && (a == 0 || a == 1) && b == 0 {
+            result = TYPE_BOOL
+        } elif (op == CFG_ADD || op == CFG_SUB) && ta == TYPE_U8 && tb == TYPE_U8 {
+            result = TYPE_U8
+        } elif op == CFG_EQ && ta != 0 && ta == tb {
+            result = TYPE_BOOL
+        } elif (op == CFG_AND || op == CFG_OR) && ta == TYPE_BOOL && tb == TYPE_BOOL {
+            result = TYPE_BOOL
+        } elif op == CFG_NOT && ta == TYPE_BOOL && b == 0 {
+            result = TYPE_BOOL
+        } elif op == CFG_BRANCH && ta == TYPE_BOOL && b > pc + 1 {
+            if !cfg_edge(pc, b, g.count, available, &reached[0], &incoming[0]) { return false }
+        } elif op == CFG_JUMP && b == 0 {
+            if !cfg_edge(pc, a, g.count, available, &reached[0], &incoming[0]) { return false }
+        } elif op == CFG_RETURN && ta == TYPE_U8 && b == 0 {
+            # A terminal has no outgoing edges.
+        } else {
+            return false
+        }
+        types[pc] = result
+        if op != CFG_RETURN && op != CFG_JUMP {
+            let definitions: i64 = if result != 0 { available | ((1 as i64) << pc) } else { available }
+            if !cfg_edge(pc, pc + 1, g.count, definitions, &reached[0], &incoming[0]) { return false }
+        }
+        pc = pc + 1
+    }
+    return true
+}
+
+export function evaluate_graph(g: ptr<CfgGraph>, input: u8) -> i32 {
+    if !validate_graph(g) { return -1 }
+    let mut values: [i32; 63]
+    let mut pc: i32 = 0
+    while pc < g.count {
+        let op: i32 = g.ops[pc]
+        let a: i32 = g.left[pc]
+        let b: i32 = g.right[pc]
+        let mut next: i32 = pc + 1
+        if op == CFG_INPUT {
+            values[pc] = input as i32
+        } elif op == CFG_U8 || op == CFG_BOOL {
+            values[pc] = a
+        } elif op == CFG_ADD {
+            values[pc] = (values[a] + values[b]) % 256
+        } elif op == CFG_SUB {
+            values[pc] = (values[a] + 256 - values[b]) % 256
+        } elif op == CFG_EQ {
+            values[pc] = if values[a] == values[b] { 1 } else { 0 }
+        } elif op == CFG_AND {
+            values[pc] = values[a] & values[b]
+        } elif op == CFG_OR {
+            values[pc] = values[a] | values[b]
+        } elif op == CFG_NOT {
+            values[pc] = 1 - values[a]
+        } elif op == CFG_BRANCH {
+            if values[a] == 0 { next = b }
+        } elif op == CFG_JUMP {
+            next = a
+        } elif op == CFG_RETURN {
+            return values[a]
+        }
+        pc = next
+    }
+    return -1
+}

@@ -1,0 +1,264 @@
+# Lower a closed, typed Flow AST fragment into the verifier CFG.
+# This model is independent of the compiler FIR.
+import "compiler/src/ast.flow"
+import "compiler/src/lexer.flow"
+import "compiler/src/parser.flow"
+import "compiler/src/strutil.flow"
+import "compiler/src/token.flow"
+import "tools/vs_cfg/graph.flow"
+
+function cfg_literal(data: ptr<u8>, start: i32, end: i32) -> i32 {
+    let mut at: i32 = start
+    let mut base: i32 = 10
+    if end - start > 1 && data[start] == 48 {
+        if data[start + 1] != 120 && data[start + 1] != 88 {
+            return -1
+        }
+        base = 16
+        at = at + 2
+    }
+    if at == end {
+        return -1
+    }
+    let mut value: i32 = 0
+    while at < end {
+        let c: i32 = data[at]
+        let mut digit: i32 = c - 48
+        if base == 16 && c >= 65 && c <= 70 { digit = c - 55 }
+        if base == 16 && c >= 97 && c <= 102 { digit = c - 87 }
+        if digit < 0 || digit >= base {
+            return -1
+        }
+        value = value * base + digit
+        if value > 255 {
+            return -1
+        }
+        at = at + 1
+    }
+    return value
+}
+function cfg_same_name(data: ptr<u8>, a: AstNode, b: AstNode) -> bool {
+    let size: i32 = a.name_end - a.name_start
+    if size <= 0 || size != b.name_end - b.name_start { return false }
+    let mut i: i32 = 0
+    while i < size {
+        if data[a.name_start + i] != data[b.name_start + i] { return false }
+        i = i + 1
+    }
+    return true
+}
+function cfg_ast_kind(nodes: ptr<AstNode>, id: i32, kind: i32) -> bool {
+    return id != AST_NONE && nodes[id].kind == kind
+}
+
+
+const LOWER_U8: i32 = 1
+const LOWER_BOOL: i32 = 2
+
+struct LowerValue {
+    id: i32,
+    ty: i32
+}
+
+struct LowerBinding {
+    node: i32,
+    value: LowerValue
+}
+
+struct CfgLowering {
+    src: ptr<u8>,
+    nodes: ptr<AstNode>,
+    graph: ptr<CfgGraph>,
+    bindings: [LowerBinding; 32],
+    bound: i32
+}
+
+function lower_bad_value() -> LowerValue {
+    return LowerValue { id: -1, ty: 0 }
+}
+
+# Screen syntax the parser can discard, including directives in comments.
+function lower_tokens(src: ptr<u8>, size: i32) -> bool {
+    let mut at: i32 = 0
+    while at < size {
+        if src[at] == 0 || src[at] == 64 { return false }
+        at = at + 1
+    }
+    let mut lexer: Lexer = flowc_lexer_new(src, size)
+    let mut count: i32 = 0
+    while count < 512 {
+        let t: Token = flowc_lexer_next(&lexer)
+        let k: i32 = t.kind
+        if k == TOK_EOF { return t.start == size }
+        if k == TOK_INT {
+            if cfg_literal(src, t.start, t.end) < 0 { return false }
+        } elif k == TOK_KEYWORD {
+            if t.kw != KW_EXPORT && t.kw != KW_FUNCTION && t.kw != KW_LET && t.kw != KW_RETURN && t.kw != KW_IF && t.kw != KW_ELSE && t.kw != KW_AS && t.kw != KW_TRUE && t.kw != KW_FALSE && t.kw != KW_AND && t.kw != KW_OR && t.kw != KW_NOT {
+                return false
+            }
+        } elif k != TOK_IDENT && k != TOK_LPAREN && k != TOK_RPAREN && k != TOK_LBRACE && k != TOK_RBRACE && k != TOK_COLON && k != TOK_ARROW && k != TOK_EQ && k != TOK_PLUS && k != TOK_MINUS && k != TOK_EQEQ && k != TOK_AMPAMP && k != TOK_BARBAR && k != TOK_BANG {
+            return false
+        }
+        count = count + 1
+    }
+    return false
+}
+
+function lower_type(ctx: ptr<CfgLowering>, id: i32) -> i32 {
+    if !cfg_ast_kind(ctx[0].nodes, id, AST_TYPE) { return 0 }
+    let node: AstNode = ctx[0].nodes[id]
+    if node.a != AST_NONE || node.b != AST_NONE || node.c != AST_NONE { return 0 }
+    if flowc_streq_span(ctx[0].src, node.name_start, node.name_end, "u8" as ptr<u8>) == 1 { return LOWER_U8 }
+    if flowc_streq_span(ctx[0].src, node.name_start, node.name_end, "bool" as ptr<u8>) == 1 { return LOWER_BOOL }
+    return 0
+}
+
+function lower_find(ctx: ptr<CfgLowering>, id: i32) -> i32 {
+    let node: AstNode = ctx[0].nodes[id]
+    let mut at: i32 = 0
+    while at < ctx[0].bound {
+        if cfg_same_name(ctx[0].src, node, ctx[0].nodes[ctx[0].bindings[at].node]) { return at }
+        at = at + 1
+    }
+    return -1
+}
+
+function lower_bind(ctx: ptr<CfgLowering>, id: i32, value: LowerValue) -> bool {
+    if ctx[0].bound >= 32 || lower_find(ctx, id) >= 0 { return false }
+    ctx[0].bindings[ctx[0].bound] = LowerBinding { node: id, value: value }
+    ctx[0].bound = ctx[0].bound + 1
+    return true
+}
+
+function lower_emit(ctx: ptr<CfgLowering>, op: i32, a: i32, b: i32, ty: i32) -> LowerValue {
+    return LowerValue { id: cfg_emit(ctx[0].graph, op, a, b), ty: ty }
+}
+
+function lower_expr(ctx: ptr<CfgLowering>, id: i32) -> LowerValue {
+    if id == AST_NONE { return lower_bad_value() }
+    let node: AstNode = ctx[0].nodes[id]
+    if node.kind == AST_IDENT {
+        let at: i32 = lower_find(ctx, id)
+        if at < 0 { return lower_bad_value() }
+        return ctx[0].bindings[at].value
+    }
+    if node.kind == AST_INT {
+        let value: i32 = cfg_literal(ctx[0].src, node.start, node.end)
+        if value < 0 || value != node.ival { return lower_bad_value() }
+        return lower_emit(ctx, CFG_U8, value, 0, LOWER_U8)
+    }
+    if node.kind == AST_BOOL {
+        return lower_emit(ctx, CFG_BOOL, node.ival, 0, LOWER_BOOL)
+    }
+    if node.kind == AST_UNARY && node.ival == TOK_BANG {
+        let arg: LowerValue = lower_expr(ctx, node.a)
+        if arg.id < 0 || arg.ty != LOWER_BOOL { return lower_bad_value() }
+        return lower_emit(ctx, CFG_NOT, arg.id, 0, LOWER_BOOL)
+    }
+    if node.kind == AST_CAST && lower_type(ctx, node.b) == LOWER_U8 && cfg_ast_kind(ctx[0].nodes, node.a, AST_BINOP) {
+        let bin: AstNode = ctx[0].nodes[node.a]
+        if bin.ival != TOK_PLUS && bin.ival != TOK_MINUS { return lower_bad_value() }
+        let left: LowerValue = lower_expr(ctx, bin.a)
+        let right: LowerValue = lower_expr(ctx, bin.b)
+        if left.id < 0 || right.id < 0 || left.ty != LOWER_U8 || right.ty != LOWER_U8 { return lower_bad_value() }
+        # The promoted C operands are in 0..255, so + and - fit int.
+        # The immediate explicit u8 cast is exactly reduction modulo 256.
+        if bin.ival == TOK_PLUS { return lower_emit(ctx, CFG_ADD, left.id, right.id, LOWER_U8) }
+        return lower_emit(ctx, CFG_SUB, left.id, right.id, LOWER_U8)
+    }
+    if node.kind == AST_BINOP {
+        if node.ival != TOK_EQEQ && node.ival != TOK_AMPAMP && node.ival != TOK_BARBAR { return lower_bad_value() }
+        let left: LowerValue = lower_expr(ctx, node.a)
+        let right: LowerValue = lower_expr(ctx, node.b)
+        if left.id < 0 || right.id < 0 || left.ty != right.ty { return lower_bad_value() }
+        if node.ival == TOK_EQEQ { return lower_emit(ctx, CFG_EQ, left.id, right.id, LOWER_BOOL) }
+        if left.ty != LOWER_BOOL { return lower_bad_value() }
+        # Pure, total operands permit eager evaluation of Boolean operations.
+        if node.ival == TOK_AMPAMP { return lower_emit(ctx, CFG_AND, left.id, right.id, LOWER_BOOL) }
+        return lower_emit(ctx, CFG_OR, left.id, right.id, LOWER_BOOL)
+    }
+    return lower_bad_value()
+}
+
+# -1 rejects, 0 falls through, and 1 returns on every path.
+function lower_block(ctx: ptr<CfgLowering>, block: i32) -> i32 {
+    if !cfg_ast_kind(ctx[0].nodes, block, AST_BLOCK) { return -1 }
+    let scope: i32 = ctx[0].bound
+    let mut id: i32 = ctx[0].nodes[block].a
+    let mut result: i32 = 0
+    while id != AST_NONE && result == 0 {
+        let node: AstNode = ctx[0].nodes[id]
+        if node.kind == AST_LET && node.ival == 0 {
+            let ty: i32 = lower_type(ctx, node.a)
+            let value: LowerValue = lower_expr(ctx, node.b)
+            if value.id < 0 || value.ty != ty || !lower_bind(ctx, id, value) { return -1 }
+        } elif node.kind == AST_RETURN {
+            let value: LowerValue = lower_expr(ctx, node.a)
+            if value.id < 0 || value.ty != LOWER_U8 || cfg_emit(ctx[0].graph, CFG_RETURN, value.id, 0) < 0 { return -1 }
+            result = 1
+        } elif node.kind == AST_IF {
+            let cond: LowerValue = lower_expr(ctx, node.a)
+            if cond.id < 0 || cond.ty != LOWER_BOOL { return -1 }
+            let branch: i32 = cfg_emit(ctx[0].graph, CFG_BRANCH, cond.id, 0)
+            if branch < 0 { return -1 }
+            let yes: i32 = lower_block(ctx, node.b)
+            if yes < 0 { return -1 }
+            let mut skip: i32 = -1
+            if node.c != AST_NONE && yes == 0 {
+                skip = cfg_emit(ctx[0].graph, CFG_JUMP, 0, 0)
+                if skip < 0 { return -1 }
+            }
+            if !cfg_patch(ctx[0].graph, branch, cfg_mark(ctx[0].graph)) { return -1 }
+            if node.c != AST_NONE {
+                let no: i32 = lower_block(ctx, node.c)
+                if no < 0 { return -1 }
+                if skip >= 0 && !cfg_patch(ctx[0].graph, skip, cfg_mark(ctx[0].graph)) { return -1 }
+                if yes == 1 && no == 1 { result = 1 }
+            }
+        } else {
+            return -1
+        }
+        id = node.next
+    }
+    ctx[0].bound = scope
+    if id != AST_NONE { return -1 }
+    return result
+}
+
+function lower_module(ctx: ptr<CfgLowering>, root: i32) -> bool {
+    let nodes: ptr<AstNode> = ctx[0].nodes
+    let item: i32 = nodes[root].a
+    if !cfg_ast_kind(nodes, item, AST_EXPORT) || nodes[item].next != AST_NONE { return false }
+    let fid: i32 = nodes[item].a
+    if !cfg_ast_kind(nodes, fid, AST_FN) { return false }
+    let fn: AstNode = nodes[fid]
+    if fn.ival != 0 || lower_type(ctx, fn.b) != LOWER_U8 { return false }
+    let param: i32 = fn.a
+    if !cfg_ast_kind(nodes, param, AST_PARAM) || nodes[param].next != AST_NONE || lower_type(ctx, nodes[param].a) != LOWER_U8 { return false }
+    let input: LowerValue = lower_emit(ctx, CFG_INPUT, 0, 0, LOWER_U8)
+    if input.id < 0 || !lower_bind(ctx, param, input) || lower_block(ctx, fn.c) != 1 { return false }
+    return true
+}
+
+export function lower_cfg(src: ptr<u8>, size: i32, out: ptr<CfgGraph>) -> bool {
+    if src == null || out == null || size <= 0 || size > 8192 || !lower_tokens(src, size) { return false }
+    let mut parser: Parser = flowc_parser_new(src, size, 256)
+    let root: i32 = flowc_parse_program(&parser)
+    let mut ok: bool = parser.err == 0 && root != AST_NONE
+    let mut at: i32 = 0
+    while ok && at < parser.arena.len {
+        if parser.arena.nodes[at].kind == AST_EFFECT_ROW { ok = false }
+        at = at + 1
+    }
+    if ok {
+        out[0] = cfg_new()
+        let mut ctx: CfgLowering
+        ctx.src = src
+        ctx.nodes = parser.arena.nodes
+        ctx.graph = out
+        ctx.bound = 0
+        ok = lower_module(&ctx, root)
+    }
+    flowc_parser_free(parser)
+    return ok
+}

@@ -1,0 +1,106 @@
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+import std.process { ProcStrs, ProcCmd, proc_input }
+
+function run_tool(tool: string, reference: string, candidate: string, record: string) -> i32 {
+    let args: ptr<ProcStrs> = sl_of3("./flow", "tool", tool)
+    if s_eq(tool, "vs_scalar_check") { sl_push(args, "u8") }
+    sl_push2(args, reference, candidate)
+    let command: ptr<ProcCmd> = t_cmd(args)
+    proc_input(command, record)
+    return t_run(command)
+}
+
+function replay(reference: string, candidate: string, record: string, status: i32, label: string) -> bool {
+    let actual: i32 = run_tool("vs_byte_certificate", reference, candidate, record)
+    let mut prefix: string = "rejected:"
+    if status == 0 { prefix = "replayed: 256 inputs" }
+    if status == 1 { prefix = "refuted: x0=0" }
+    if a_eq_int(actual, status, label) && a_true("replay diagnosis", s_starts(read_text(t_out()), prefix)) { return true }
+    t_cat(t_out())
+    t_cat(t_err())
+    return false
+}
+
+function agreement(reference: string, candidate: string, status: i32) -> i32 {
+    if !a_eq_int(run_tool("vs_scalar_check", reference, candidate, ""), status, "existing exhaustive checker") {
+        return T_FAIL
+    }
+    if !a_eq_int(run_tool("vs_byte_certificate_generate", reference, candidate, ""), status, "certificate producer") {
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    let record: string = read_text(t_out())
+    if status != 0 {
+        if !a_true("failed producer emits no certificate", !s_starts(record, "flow-byte-equivalence-v1")) {
+            return T_FAIL
+        }
+        return T_PASS
+    }
+    if !replay(reference, candidate, record, 0, "independent replay") { return T_FAIL }
+    return T_PASS
+}
+
+function mutations() -> i32 {
+    if !a_eq_int(run_tool("vs_byte_certificate_generate", "x0", "x0", ""), 0, "produce identity table") {
+        return T_FAIL
+    }
+    let record: string = read_text(t_out())
+    let header: string = "flow-byte-equivalence-v1\nu8\nx0\nx0\n"
+    let start: i32 = s_len(header)
+    if !a_true("canonical identity table prefix", s_starts(record, header + "000001002"))
+        || !a_eq_int(s_len(record), start + 769, "record length") {
+        return T_FAIL
+    }
+    let tail: string = s_from(record, start + 6)
+    if !replay("x0", "x0", header + "001000" + tail, 2, "swapped rows")
+        || !replay("x0", "x0", header + "000" + tail, 2, "missing row")
+        || !replay("x0", "x0", header + "000001001" + tail, 2, "extra duplicate row")
+        || !replay("x0", "x0", header + "000000" + tail, 2, "duplicated row replaces entry")
+        || !replay("x0", "x0", header + "00000G" + tail, 2, "non-hexadecimal entry")
+        || !replay("x0 0 +", "x0", record, 2, "equivalent claim with different bytes")
+        || !replay("x0", "x0", record + "\n", 2, "trailing record bytes")
+        || !replay("x0 0 +", "x0 1 +", "flow-byte-equivalence-v1\nu8\nx0 0 +\nx0 1 +\n" + s_from(record, start), 1, "rebound inequivalent claim") {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function definedness_rebinding() -> i32 {
+    if !a_eq_int(run_tool("vs_byte_certificate_generate", "x0", "x0", ""), 0, "produce defined table") {
+        return T_FAIL
+    }
+    let record: string = read_text(t_out())
+    let old_header: string = "flow-byte-equivalence-v1\nu8\nx0\nx0\n"
+    let claim: string = "x0 x0 x0 / *"
+    let header: string = "flow-byte-equivalence-v1\nu8\n" + claim + "\n" + claim + "\n"
+    let rebound: string = header + s_from(record, s_len(old_header))
+    if !replay(claim, claim, rebound, 2, "defined row rebound to undefined claim")
+        || !replay(claim, claim, header + "100" + s_from(record, s_len(old_header) + 3), 0, "correct undefined row") {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("vs_byte_certificate")
+    t_start()
+    t_end("byte_wrap", agreement("x0 255 +", "x0 1 -", 0))
+    t_start()
+    t_end("multiply_wrap", agreement("x0 3 *", "x0 x0 + x0 +", 0))
+    t_start()
+    t_end("invalid_operand_type", agreement("false 1 +", "x0", 2))
+    t_start()
+    t_end("same_undefined", agreement("x0 0 /", "1 0 /", 0))
+    t_start()
+    t_end("definedness_counterexample", agreement("x0 x0 /", "1", 1))
+    t_start()
+    t_end("arithmetic_counterexample", agreement("x0 1 +", "x0", 1))
+    t_start()
+    t_end("mutated_evidence", mutations())
+    t_start()
+    t_end("definedness_rebinding", definedness_rebinding())
+    t_done()
+    return 0
+}

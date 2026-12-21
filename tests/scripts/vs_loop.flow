@@ -1,0 +1,106 @@
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+import "tools/doc_examples/sha256.flow"
+import std.process { ProcCmd, ProcStrs, proc_env, proc_input }
+
+const SOURCE: string = "export function counted_sum(xs: [u8; 4]) -> i32 {\n    let mut i: i32 = 0\n    let mut total: i32 = 0\n    while i < 4 {\n        total = total + (xs[i] as i32)\n        i = i + 1\n    }\n    return total\n}\n"
+const DRIVER: string = "#include <stdint.h>\n#include <stdio.h>\nextern int32_t counted_sum(uint8_t *);\nint main(void) {\n    uint8_t zero[] = {0, 0, 0, 0};\n    uint8_t mixed[] = {3, 224, 127, 19};\n    uint8_t max[] = {255, 255, 255, 255};\n    printf(\"%d %d %d\\n\", counted_sum(zero), counted_sum(mixed), counted_sum(max));\n    return 0;\n}\n"
+
+function expect_status(actual: i32, expected: i32, check: string) -> bool {
+    if a_eq_int(actual, expected, check) {
+        return true
+    }
+    t_cat(t_out())
+    t_cat(t_err())
+    return false
+}
+
+function build_loop(name: string) -> bool {
+    let path: string = t_tmp() + "/" + name
+    let emit: ptr<ProcCmd> = t_cmd(sl_of1(t_root() + "/compiler/build/flowc_bootstrap"))
+    proc_env(emit, "FLOWC_BUNDLE", "1")
+    proc_env(emit, "FLOWC_DIR", t_root())
+    proc_env(emit, "FLOWC_IN", path + ".flow")
+    proc_env(emit, "FLOWC_OUT", path + ".c")
+    if not expect_status(t_run(emit), 0, "emit " + name) {
+        return false
+    }
+    let link: ptr<ProcStrs> = sl_of3("clang", "-arch", "arm64")
+    sl_push2(link, "-O2", "-fno-vectorize")
+    sl_push2(link, "-fno-slp-vectorize", "-fno-unroll-loops")
+    sl_push2(link, "-mllvm", "-force-vector-width=1")
+    sl_push2(link, "-mllvm", "-force-vector-interleave=1")
+    sl_push(link, "-Wno-pass-failed")
+    sl_push2(link, path + ".c", t_tmp() + "/driver.c")
+    sl_push2(link, "-o", path)
+    return expect_status(t_run_argv(link), 0, "link " + name)
+}
+
+function verify_cmd(mode: string, source: string, artifact: string, evidence: string) -> i32 {
+    let argv: ptr<ProcStrs> = sl_of3("./flow", "tool", "vs_loop")
+    sl_push(argv, mode)
+    sl_push2(argv, t_tmp() + "/" + source + ".flow", t_tmp() + "/" + artifact)
+    let command: ptr<ProcCmd> = t_cmd(argv)
+    if s_eq(mode, "replay") {
+        proc_input(command, evidence)
+    }
+    return t_run(command)
+}
+
+function check_loop() -> i32 {
+    if not s_eq(uname_s(), "Darwin") or not s_eq(uname_m(), "arm64") {
+        return t_skip("requires native macOS arm64")
+    }
+    let need: i32 = t_need("clang")
+    if need != T_PASS { return need }
+    if not write_text(t_tmp() + "/driver.c", DRIVER)
+        or not write_text(t_tmp() + "/sum.flow", SOURCE)
+        or not write_text(t_tmp() + "/unsafe.flow", s_replace(SOURCE, "i < 4", "i <= 4"))
+        or not write_text(t_tmp() + "/changed.flow", s_replace(SOURCE, "total +", "total -"))
+        or not build_loop("sum") or not build_loop("unsafe") or not build_loop("changed") {
+        return T_FAIL
+    }
+    if not expect_status(t_run_argv(sl_of1(t_tmp() + "/sum")), 0, "run linked sum")
+        or not a_file_is(t_out(), "0 373 1020\n")
+        or not expect_status(verify_cmd("record", "sum", "sum", ""), 0, "record linked sum") {
+        return T_FAIL
+    }
+    let evidence: string = read_text(t_out())
+    let source: Bytes = read_bytes(t_tmp() + "/sum.flow")
+    if source.len <= 0 or not a_contains(evidence, "source-sha256=" + sha256_hex_bytes(source.data, source.len) + "\n") {
+        return T_FAIL
+    }
+    if not expect_status(verify_cmd("replay", "sum", "sum", evidence), 0, "replay linked sum")
+        or not expect_status(verify_cmd("record", "unsafe", "unsafe", ""), 1, "refute out-of-bounds loop")
+        or not a_contains(read_text(t_out()), "reachable index=4 extent=4")
+        or not expect_status(verify_cmd("replay", "unsafe", "sum", evidence), 2, "reject stale source")
+        or not expect_status(verify_cmd("replay", "sum", "changed", evidence), 2, "reject stale executable")
+        or not expect_status(verify_cmd("record", "sum", "changed", ""), 2, "reject changed executable instructions") {
+        return T_FAIL
+    }
+    let exe: Bytes = read_bytes(t_tmp() + "/sum")
+    let changed: Bytes = read_bytes(t_tmp() + "/changed")
+    if exe.len <= 0 or changed.len <= 0 {
+        return T_FAIL
+    }
+    let digest: string = sha256_hex_bytes(exe.data, exe.len)
+    let changed_digest: string = sha256_hex_bytes(changed.data, changed.len)
+    if not a_contains(evidence, "executable-sha256=" + digest + "\n")
+        or not a_true("changed executable has a different digest", not s_eq(digest, changed_digest)) {
+        return T_FAIL
+    }
+    let rebound: string = s_replace(evidence, "executable-sha256=" + digest, "executable-sha256=" + changed_digest)
+    if not expect_status(verify_cmd("replay", "sum", "changed", rebound), 2, "reject changed instructions with updated digest")
+        or not a_contains(read_text(t_err()), "unsupported counted loop") {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("vs_loop")
+    t_start()
+    t_end("arm64_macho_record_and_replay", check_loop())
+    t_done()
+    return 0
+}

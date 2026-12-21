@@ -21,5 +21,11 @@ function main() -> i32 {
     if analyze_division(dead) != 2 { return 7 }
     let swapped_labels: string = s_replace(RENAMED, "^fallback, ^divide", "^divide, ^fallback")
     if analyze_division(swapped_labels) != 1 { return 8 }
+    let fallback_edge: string = s_replace(RENAMED, "func.return %default : i8", "cf.br ^join")
+    let joined: string = s_replace(fallback_edge, "func.return %answer : i8",
+        "cf.br ^join\n    ^join:\n      %shared = arith.trunci %zero : i32 to i8\n      func.return %shared : i8")
+    if analyze_division(joined) != 0 { return 9 }
+    let partial_definition: string = s_replace(joined, "func.return %shared : i8", "func.return %default : i8")
+    if analyze_division(partial_definition) != 2 { return 10 }
     return 0
 }
