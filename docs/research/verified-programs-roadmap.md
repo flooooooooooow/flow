@@ -279,11 +279,16 @@ to the conditional or tail-jump displacement supply distinct controls.
 [Flow source](../../tests/mlir_commands/fixtures/guarded_call.flow)
 
 The fixture records source, contract, driver, compiler, toolchain and
-artifact identities. Its Ubuntu 24.04 GCC 13.3 and LLVM/MLIR/Clang 22.1.8
-run reports byte-identical rebuilds for each route. The C ELF digest is
+artifact identities. A separate local Ubuntu Noble package-toolchain run
+with GCC 13.3 and LLVM/MLIR/Clang 22.1.8 reports byte-identical rebuilds
+for each route. Its C ELF digest is
 `3d7a19ed6516f425c1e0ff01df485f8c9065ee4824c997d1402a380487011493`.
-The MLIR ELF digest is
+Its MLIR ELF digest is
 `1bbbdc265db7605c023504d6fa4c27ae5721338db3162d3a5c740c5836349a1e`.
+The exact GitHub PR, merge-group and post-merge runs separately record
+C ELF `892d297eec20c2c155cf3c32d0dbd684355eef9bdc53cca8a414aa2d9db9e828`
+and MLIR ELF `5ae37286647db43146792ea6daf902cb879d46b2f047d4928edbe004e2da0105`.
+[#2069 queue CI](https://github.com/flooooooooooow/flow/actions/runs/50790132125/job/156738156209)
 The claim assumes the System V AMD64 low-byte ABI, a valid return address
 across the tail call, faithful instruction semantics, validated static
 4 KiB ELF mappings and stable code. The checker, native driver, host and
