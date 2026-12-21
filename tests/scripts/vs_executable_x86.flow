@@ -3,7 +3,7 @@ import "tests/scripts/harness.flow"
 import "tools/doc_examples/sha256.flow"
 import "tools/vs_executable/io.flow"
 import "tools/vs_executable_x86/elf.flow"
-import std.process { ProcCmd, ProcStrs, proc_env_clear, proc_env, proc_input }
+import std.process { ProcCmd, ProcStrs, proc_argc, proc_argv, proc_env_clear, proc_env, proc_input }
 
 const SOURCE: string = "tests/scripts/fixtures/vs_executable_x86/increment.flow"
 
@@ -14,8 +14,6 @@ const DRIVER: string = "#include <stdint.h>\nextern uint8_t increment(uint8_t);\
 
 function emit_and_link(source: string, artifact: string) -> bool {
     let c: string = t_tmp() + "/increment.c"
-    let driver: string = t_tmp() + "/driver.c"
-    if !write_text(driver, DRIVER) { return false }
     let emit: ptr<ProcCmd> = t_cmd(sl_of1(t_root() + "/compiler/build/flowc_bootstrap"))
     proc_env_clear(emit)
     proc_env(emit, "FLOWC_TYPECHECK", "1")
@@ -27,12 +25,18 @@ function emit_and_link(source: string, artifact: string) -> bool {
         t_cat(t_err())
         return false
     }
+    return link_with_driver(c, artifact)
+}
+
+function link_with_driver(input: string, artifact: string) -> bool {
+    let driver: string = t_tmp() + "/driver.c"
+    if !a_true("write freestanding driver", write_text(driver, DRIVER)) { return false }
     let argv: ptr<ProcStrs> = sl_of3("cc", "-O2", "-fno-pie")
     sl_push2(argv, "-no-pie", "-static")
     sl_push2(argv, "-nostdlib", "-ffunction-sections")
     sl_push2(argv, "-fcf-protection=none", "-fno-stack-protector")
     sl_push2(argv, "-Wl,--gc-sections", "-Wl,-z,max-page-size=4096")
-    sl_push2(argv, c, driver)
+    sl_push2(argv, input, driver)
     sl_push2(argv, "-o", artifact)
     if t_run_argv(argv) != 0 {
         t_cat(t_err())
@@ -135,7 +139,161 @@ function native_fixture() -> i32 {
     return T_PASS
 }
 
+function run_build_step(argv: ptr<ProcStrs>, description: string) -> bool {
+    if a_eq_int(t_run_argv(argv), 0, description) { return true }
+    t_cat(t_out())
+    t_cat(t_err())
+    return false
+}
+
+function show_tool_version(name: string, tool: string) -> bool {
+    if !a_true("find " + name, s_len(tool) > 0) ||
+        !run_build_step(sl_of2(tool, "--version"), name + " --version") { return false }
+    let version: string = sl_get(s_lines(read_text(t_out()) + read_text(t_err())), 0)
+    if !a_true("identify " + name, s_len(version) > 0) { return false }
+    outln(name + "=" + tool + " (" + version + ")")
+    return true
+}
+
+function file_digest(path: string) -> string {
+    let content: Bytes = snapshot(path, 16777216)
+    if content.len <= 0 { return "" }
+    return sha256_hex_bytes(content.data, content.len)
+}
+
+function emit_mlir_and_link(source: string, dir: string, flowc: string, clang: string) -> bool {
+    if !a_true("create build directory " + dir, mkdir_p(dir)) { return false }
+    let stem: string = dir + "/increment"
+    let mlir: string = stem + ".mlir"
+    let llvm: string = stem + ".ll"
+    let object: string = stem + ".o"
+    let args: ptr<ProcStrs> = sl_of2("./flow", "flow-to-mlir")
+    sl_push2(args, source, mlir)
+    let emit: ptr<ProcCmd> = t_cmd(args)
+    proc_env(emit, "FLOWC_BIN", flowc)
+    proc_env(emit, "FLOWC_TYPECHECK", "1")
+    if !a_eq_int(t_run(emit), 0, "flow-to-mlir " + source) {
+        t_cat(t_out())
+        t_cat(t_err())
+        return false
+    }
+    let lower: ptr<ProcStrs> = sl_of3("./flow", "mlir-lower", mlir)
+    sl_push(lower, llvm)
+    if !run_build_step(lower, "lower MLIR to LLVM IR") { return false }
+
+    let compile: ptr<ProcStrs> = sl_of3(clang, "--target=x86_64-unknown-linux-gnu", "-O2")
+    sl_push2(compile, "-fno-pie", "-ffunction-sections")
+    sl_push2(compile, "-fcf-protection=none", "-fno-stack-protector")
+    sl_push2(compile, "-c", llvm)
+    sl_push2(compile, "-o", object)
+    return run_build_step(compile, "compile LLVM IR to x86-64 object") && link_with_driver(object, stem)
+}
+
+function check_mlir_artifacts(source: string, dir: string, flowc: string, clang: string) -> bool {
+    let first: string = dir + "/increment"
+    let repeat: string = t_tmp() + "/repeat"
+    if !emit_mlir_and_link(source, dir, flowc, clang) ||
+        !emit_mlir_and_link(source, repeat, flowc, clang) { return false }
+    let files: ptr<ProcStrs> = s_words("increment.mlir increment.ll increment.o increment")
+    let mut i: i32 = 0
+    while i < sl_len(files) {
+        let name: string = sl_get(files, i)
+        let path: string = dir + "/" + name
+        let digest: string = file_digest(path)
+        if !a_true("rebuild " + name + " byte-identically",
+            s_len(digest) > 0 && same_bytes(path, repeat + "/" + name)) { return false }
+        outln(name + " sha256=" + digest)
+        i = i + 1
+    }
+    if !run_build_step(sl_of1(first), "native 256-byte exhaustive check") { return false }
+    outln("native increment matched all 256 inputs")
+    return true
+}
+
+function mlir_fixture() -> i32 {
+    if !a_true("requires native Linux x86-64", s_eq(uname_s(), "Linux") && s_eq(uname_m(), "x86_64")) {
+        return T_FAIL
+    }
+    # Honor the MLIR gate's LLVM directory when choosing the object compiler.
+    let llvm_dir: string = env("LLVM_PATH")
+    let llvm_clang: string = llvm_dir + "/clang"
+    let clang: string = if s_len(llvm_dir) > 0 && is_exec(llvm_clang) { llvm_clang } else { which("clang") }
+    if !show_tool_version("clang", clang) || !show_tool_version("cc", which("cc")) ||
+        !run_build_step(sl_of2("cc", "-print-prog-name=ld"), "resolve native linker") { return T_FAIL }
+    let linker: string = s_chomp_all(read_text(t_out()))
+    if !show_tool_version("native linker", which(linker)) ||
+        !run_build_step(sl_of3("./flow", "mlir-lower", "--tools"), "resolve MLIR tools") { return T_FAIL }
+    let tools: ptr<ProcStrs> = s_lines(read_text(t_out()))
+    let opt: string = sl_get(tools, 0)
+    let translate: string = sl_get(tools, 1)
+    let opt_prefix: string = "mlir-opt="
+    let translate_prefix: string = "mlir-translate="
+    if !a_true("mlir-lower reported its tools", s_starts(opt, opt_prefix) && s_starts(translate, translate_prefix)) ||
+        !show_tool_version("mlir-opt", s_from(opt, s_len(opt_prefix))) ||
+        !show_tool_version("mlir-translate", s_from(translate, s_len(translate_prefix))) {
+        return T_FAIL
+    }
+    if !run_build_step(sl_of3("./flow", "tool", "compiler/scripts/flowc_host.flow"), "resolve current flowc") { return T_FAIL }
+    let flowc: string = s_chomp_all(read_text(t_out()))
+    let compiler_digest: string = file_digest(flowc)
+    if !a_true("identify current flowc", s_len(compiler_digest) > 0) { return T_FAIL }
+    outln("flowc=" + flowc + " sha256=" + compiler_digest)
+
+    let source: string = t_root() + "/" + SOURCE
+    let dir: string = t_tmp() + "/mlir"
+    let artifact: string = dir + "/increment"
+    if !check_mlir_artifacts(source, dir, flowc, clang) ||
+        !check_tool("record", source, artifact, "", 0, "assignments=256") { return T_FAIL }
+    let record: string = read_text(t_out())
+    let artifact_id: string = "executable-sha256=" + file_digest(artifact) + "\n"
+    if !a_contains(record, "source-sha256=" + file_digest(source) + "\n") ||
+        !a_contains(record, artifact_id) ||
+        !check_tool("replay", source, artifact, record, 0, "replayed: exact source and executable match") {
+        return T_FAIL
+    }
+    out(record)
+    outln("record replayed against the exact MLIR ELF")
+
+    let c_artifact: string = t_tmp() + "/increment-c"
+    if !emit_and_link(source, c_artifact) ||
+        !check_tool("record", source, c_artifact, "", 0, "assignments=256") { return T_FAIL }
+    let c_record: string = read_text(t_out())
+    if !check_tool("replay", source, artifact, c_record, 2, "record differs from expected source or executable") {
+        return T_FAIL
+    }
+    outln("C record rejected on MLIR ELF (C executable sha256=" + file_digest(c_artifact) + ")")
+
+    # Compile both controls through the same MLIR pipeline. Keep the fixed
+    # increment source for replay so the bad leaf is checked against x + 1.
+    let original: string = read_text(source)
+    let add_source: string = t_tmp() + "/add_two.flow"
+    let add_dir: string = t_tmp() + "/add_two"
+    let add_artifact: string = add_dir + "/increment"
+    if !a_true("write add-two source", write_text(add_source, s_replace(original, "x + 1", "x + 2"))) ||
+        !emit_mlir_and_link(add_source, add_dir, flowc, clang) ||
+        !a_eq_int(t_run_argv(sl_of1(add_artifact)), 1, "native add-two refutation") { return T_FAIL }
+    let changed_id: string = "executable-sha256=" + file_digest(add_artifact) + "\n"
+    let rebound: string = s_replace(record, artifact_id, changed_id)
+    let witness: string = "refuted: x=0 expected=1 source=1 executable=2"
+    if !check_tool("replay", source, add_artifact, rebound, 1, witness) { return T_FAIL }
+    outln("native add-two check failed")
+    outln("digest-rebound add-two replay " + witness)
+
+    let mul_source: string = t_tmp() + "/multiply_three.flow"
+    let mul_dir: string = t_tmp() + "/multiply_three"
+    let unsupported: string = "unsupported x86-64 leaf instructions"
+    if !a_true("write multiply-three source", write_text(mul_source, s_replace(original, "x + 1", "x * 3"))) ||
+        !emit_mlir_and_link(mul_source, mul_dir, flowc, clang) ||
+        !check_tool("record", source, mul_dir + "/increment", "", 2, unsupported) { return T_FAIL }
+    outln("multiply-three reached the decoder and returned " + unsupported)
+    return T_PASS
+}
+
 function main() -> i32 {
+    if proc_argc() == 2 && s_eq(proc_argv(1), "--mlir") {
+        t_begin("vs_executable_x86_mlir")
+        cli_exit(mlir_fixture())
+    }
     t_begin("vs_executable_x86")
     t_start()
     t_end("elf_record_replay_and_native_check", native_fixture())
