@@ -400,3 +400,30 @@ The checker issues a counterexample for an out-of-bounds source loop and
 rejects unrecognized instructions. It also checks the exact source and
 executable identities on replay. General loop bodies, vectorized code,
 concurrent mutation and allocation provenance remain open.
+
+### Advisory byte division check on compiler-produced MLIR
+
+The owner approved this pilot in [#2056](https://github.com/flooooooooooow/flow/issues/2056).
+The accepted function has the signature `quotient(x: u8, d: u8) -> u8`
+and returns `x / d`. It can first compare either parameter with a decimal
+byte constant and return a byte constant when they are equal.
+
+The tool takes a private copy of the source and Stage A compiler and emits
+typed MLIR in a fresh compiler environment. It accepts the complete module
+only when the operands, unsigned extensions, division, branches and returns
+match a supported form. It checks both inputs over 65,536 assignments.
+For example, an early return when `d == 0` protects the division. An
+early return when `x == 0` leaves a reachable zero divisor at `x=1, d=0`.
+
+```text
+./flow tool vs_division record quotient.flow > quotient.record
+./flow tool vs_division replay quotient.flow < quotient.record
+```
+
+The record identifies the source bytes, emitted MLIR, compiler executable,
+checker executable at its invocation path and assumptions. The trusted
+launcher must supply the real checker path and keep that file unchanged
+during the run. Replay reruns emission and checking.
+A changed binary requires fresh evidence, even when built from the same
+source. The result concerns reachable division by zero in the recognized
+MLIR. The source restriction, compiler, checker and host remain trusted.
