@@ -1,0 +1,33 @@
+# Claim the exact conditional_identity subject reviewed in #2074.
+# This executable never parses, evaluates, or invokes a theorem checker.
+import std.process { proc_argc, proc_argv }
+import "tools/flow_cli/sys.flow"
+import "tools/vs_executable/io.flow"
+import "tests/scripts/fixtures/vs_bool_certificate/format.flow"
+
+const REVIEWED_SHA256: string = "d82b5b2d72c822b5fa504b0030e2ac530c886ad7e9fd0f2b577df22cc234939f"
+
+function main() -> i32 {
+    if proc_argc() != 4 { return reject("expected SOURCE CHECKER_SHA256 RECORD") }
+    let source: Bytes = snapshot(proc_argv(1), 4096)
+    if source.len <= 0 { return reject("reviewed source unavailable") }
+    let digest: string = sha256_hex_bytes(source.data, source.len)
+    if !s_eq(digest, REVIEWED_SHA256) { return reject("source differs from reviewed subject") }
+    let checker: string = proc_argv(2)
+    if s_len(checker) != 64 { return reject("invalid checker identity") }
+    for i in 0..64 {
+        let ch: i32 = s_byte(checker, i)
+        if !(ch >= 48 && ch <= 57) && !(ch >= 97 && ch <= 102) {
+            return reject("invalid checker identity")
+        }
+    }
+
+    let body: string = "parameters=2\np 0 bool 15 16 a\np 1 bool 24 25 b\n" +
+        "instructions=8\ni param bool 0\ni param bool 1\ni false bool\ni if bool 0 1 2\n" +
+        "i param bool 0\ni param bool 1\ni and bool 4 5\ni eq bool 3 6\n" +
+        "assignments=4\na 0\na 1\na 2\na 3\nwords=1\nw 0 000000000000000f\n"
+    if !write_text(proc_argv(3), bool_certificate_header(digest, source.len as i32, checker) + body) {
+        return reject("certificate write failed")
+    }
+    return 0
+}

@@ -1,0 +1,19 @@
+# Test-private text framing. The producer and checker share no theorem model.
+import "tools/flow_cli/sys.flow"
+import "tools/doc_examples/sha256.flow"
+
+export const BOOL_CERT_PROFILE: string = "closed-bool-theorem"
+export const BOOL_CERT_LIMIT: i64 = 32768
+export const BOOL_CERT_IMAGE_LIMIT: i64 = 16777216
+export const BOOL_CERT_PARSER_NODES: i32 = 1024
+
+export function bool_certificate_header(source: string, bytes: i32, checker: string) -> string {
+    let settings: string = "embedded-typed-AST;source-bytes=4096;tokens=255;parser-nodes=" +
+        s_itoa(BOOL_CERT_PARSER_NODES) + ";instructions=256;parameters=12;assignments=4096;record-bytes=" +
+        s_itoa(BOOL_CERT_LIMIT as i32) + ";assignment-order=declaration-lsb"
+    return "bool-theorem-certificate/1\nprofile=" + BOOL_CERT_PROFILE +
+        "\nsemantics=pure-total-bool/v1\nassumptions=none\ndependencies=none" +
+        "\ntyped-reader=embedded-compiler-ast\nsettings-sha256=" + sha256_hex(settings) +
+        "\nchecker-sha256=" + checker + "\nsource-sha256=" + source +
+        "\nsource-bytes=" + s_itoa(bytes) + "\n"
+}
