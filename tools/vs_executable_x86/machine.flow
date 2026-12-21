@@ -1,0 +1,7 @@
+# Decode the complete leaf `lea eax, [rdi+disp8]; ret`.
+# The signed displacement and any high bits in RDI give the same low byte
+# as modular addition of the two known bytes. LEA does not read memory.
+export function x86_increment_eval(bytes: ptr<u8>, size: i64, arg: u8) -> i32 {
+    if bytes == null || size != 4 || bytes[0] != 141 || bytes[1] != 71 || bytes[3] != 195 { return -1 }
+    return (arg as i32 + bytes[2] as i32) % 256
+}

@@ -129,16 +129,52 @@ semantics, a caller following the Apple arm64 ABI, and a loader that maps the
 checked instructions at the linked address and leaves them unchanged. The
 claim covers only the named call. Startup, symbol interposition, caller
 behavior, other code and build provenance are outside its scope. Source-to-IR,
-optimizer and C/MLIR backend correctness, the x86-64 theorem, and broader
-ARM64, runtime and other target guarantees remain open under VP-14–18.
+optimizer and C/MLIR backend correctness, an executable theorem for Linux
+x86-64, and broader ARM64, runtime and target guarantees remain open under
+VP-14–18.
+
+#### Linked Linux x86-64 increment evidence
+
+The `vs_executable_x86` checker, merged at `9b83bb7698140ce64fa5ae8313000fb9c9bc3aac`,
+checks the restricted source and linked `increment` against `(x + 1) mod 256`
+for all 256 byte inputs. It reads an unstripped static little-endian ELF64
+executable and requires the section and a unique read-execute `PT_LOAD` to
+map the complete sized global symbol to the same file bytes. The accepted
+four-byte leaf is `lea eax, [rdi+disp8]` followed by `ret`. Replay binds the
+exact source and whole executable by SHA-256 under the recorded target, model,
+symbol, contract and assumptions, then repeats the exhaustive check.
+[#2063](https://github.com/flooooooooooow/flow/pull/2063) ·
+[Baseline and reproduction](verified-synthesis-baseline.md#checking-a-linked-linux-x86-64-function)
+
+The native fixture uses Stage A and the host C toolchain to build the
+executable. Its freestanding driver independently calls the linked symbol on
+all 256 inputs. The add-two artifact is refuted at
+`x=0, expected=1, source=1, executable=2` even when the replay record carries
+its digest. An add-two source with the original executable is refuted at
+`x=0, expected=1, source=2, executable=1`. The portable instruction fixture
+checks all 32 single-bit changes to the leaf. It rejects 24 changed encodings
+and observes a different result at `x=0` for the eight displacement changes.
+The fixtures also reject stale source or executable records, malformed ELF
+tables, ambiguous load mappings and unsupported instruction spans.
+[Native fixture](../../tests/scripts/vs_executable_x86.flow) ·
+[ELF fixture](../../tests/lang/test_vs_executable_x86_elf.flow) ·
+[Instruction fixture](../../tests/lang/test_vs_executable_x86_machine.flow)
+
+The claim covers a direct call to the named symbol under the System V byte
+calling convention with a valid return address. It trusts the source
+recognizer, checker and its build toolchain, processor semantics, the Linux
+loader under the 4 KiB page model, and stable instruction bytes during the
+call. Process entrypoint behavior, other functions, general ELF validation,
+source-to-backend translation and runtime/FFI behavior remain outside this
+claim. VP-17's executable theorem remains open.
 
 Rattle's AnTT-checked backend carries MIR proofs to x86-64 Linux executable
 behavior for programs without foreign code. Its expression-compiler theorem
 connects generated executable output to an interpreter in a model covering
 ELF loading and system calls. Rattle trusts its source-to-MIR front end, proof
 and bootstrap toolchain, and the correspondence between its machine and OS
-models and real systems. Flow's evidence here is exhaustive checking of one
-source/artifact pair at a callable symbol under a small instruction model.
+models and real systems. Each Flow increment check exhausts the byte domain
+for one source/artifact pair and a target-specific callable symbol.
 [Rattle expression compiler](https://github.com/anthropics/rattle/tree/main/rattle/examples/exprc) ·
 [Rattle threat model](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md)
 
@@ -202,13 +238,16 @@ results within their recorded scope.
 | Source and linked control flow: counted byte-array sum | **Bounded.** `vs_loop`, merged at `a3682c1ad`, checks the same prefix-sum recurrence in typed source declarations and a linked scalar arm64 loop. Extents 1 through 16 bound the maximum `i32` sum to 4,080. Replay recomputes the verdict on the identified source and executable bytes. The PR's macOS arm64 fixture at `b51a68e0a` refutes `i <= 4` at index 4 and rejects an add-to-subtract instruction change even when the executable digest is refreshed. The instruction fixture rejects 276 single-bit changes outside the trip-count immediate. Vectorized loops and other lowerings remain open. [#2053](https://github.com/flooooooooooow/flow/pull/2053) · [Native fixture](../../tests/scripts/vs_loop.flow) · [Instruction fixture](../../tests/lang/test_vs_loop_linked.flow) |
 | DSL expansions: flow blocks, dynamics, fields and shader | **Discovery only.** The census and parity suites locate expander code and regression fixtures. Proof coverage for expansion semantics, domain assumptions and numerical behavior remains open. [Feature census](../project/idiom-modernization/FEATURE-SURFACES.md) · [Flow-block parity](../../compiler/scripts/parity_flow_blocks.flow) |
 | Runtime and FFI: restricted macOS arm64 call boundaries | **Assumed.** The increment, caller/callee and counted sum checks assume the Apple arm64 ABI, a faithful processor model and a loader that preserves the encoded instructions. The sum also assumes a valid pointer to initialized, readable memory of the declared extent, stable throughout the call. Native fixtures exercise those boundaries. General runtime and foreign contracts, allocation, layout, lifetime and ownership obligations remain open. [Export ABI](../language/export-abi.md) · [Runtime ABI](../../runtime/ABI.md) · [Increment evidence](#linked-arm64-increment-evidence) · [#2050](https://github.com/flooooooooooow/flow/pull/2050) · [#2053](https://github.com/flooooooooooow/flow/pull/2053) |
+| Runtime and FFI: restricted Linux x86-64 call boundary | **Assumed.** The increment check assumes a direct System V byte call with a valid return address, a faithful processor model and a Linux loader that maps the checked bytes under the 4 KiB page model and leaves them stable. The native driver exercises this boundary. Process startup and broader runtime and foreign contracts remain open. [Increment evidence](#linked-linux-x86-64-increment-evidence) |
 | Compilation stage: reachable unsigned divisions in compiler-produced typed MLIR | **Advisory, bounded.** `vs_division` checks all 65,536 pairs of two unrestricted bytes. The checker validates supported forward SSA operations, types, branch destinations and dominance, and requires every division to be reachable and every reached divisor to be nonzero. Replay binds source bytes, emitted MLIR, assumptions, and compiler and checker executable identities. The source filter, Stage A emission, checker model, launcher and host remain trusted. A wrong-argument guard refutes at `x=1, d=0` and a reversed division at `x=0, d=1`. The queue tree at `fd4c60656` passed 14 CLI cases and two strict language fixtures, covering a two-predecessor join, two distinct division sites, and rejection when one site is unreachable. [#2058](https://github.com/flooooooooooow/flow/pull/2058) · [#2060](https://github.com/flooooooooooow/flow/pull/2060) · [CLI fixture](../../tests/scripts/vs_division.flow) · [SSA fixture](../../tests/lang/test_vs_division_ssa.flow) · [Queue CI](https://github.com/flooooooooooow/flow/actions/runs/50709011871) |
 | Compilation stage: independent certificates for typed byte division | **Advisory, bounded, independently replayed.** `vs_division_certificate`, merged at `b57d8107ae`, independently parses freshly emitted typed MLIR, enumerates all 65,536 byte pairs, and recomputes the complete ordered division site list and visit counts. The guarded fixture visits its division site on 65,280 inputs and takes the fallback on 256. The two-site fixture records 255 and 65,025 visits, respectively. The verifier refutes a wrong-argument guard at `x=1, d=0`. It rejects omitted sites even when the record's count is corrected and all digests still match. Duplicate, reordered, extra, stale, malformed, truncated and trailing records are rejected, as are unsupported operations and unreachable division sites. Replay binds the source, emitted typed MLIR, assumptions, compiler and verifier binaries. The source filter, Stage A emission, verifier and its build toolchain, host and launcher remain trusted. The producer's parser, evaluator and site list are outside the trusted base. All four certificate CLI groups and three division language fixtures passed in merge-group CI. [#2062](https://github.com/flooooooooooow/flow/pull/2062) · [CLI fixture](../../tests/scripts/vs_division_certificate.flow) · [Language fixture](../../tests/lang/test_vs_division_certificate.flow) · [Queue CI](https://github.com/flooooooooooow/flow/actions/runs/50720433837) |
 | Compilation stage: closed FIR integer-addition folds (VS-04) | **Bounded.** `vs_fir_fold`, merged at `df9fac1915e50d173d03f4c6a7b87e318a30618f`, builds two FIR graphs from the same source and runs `const_fold` on one. It compares the replacement constant at the same operation and result for additions with two direct decimal byte constants whose sum is below 256. The controls accept `7 + 8`, report `255 + 1` as unsupported, and reject mutated operands and replacements. A file with zero qualifying additions is unsupported. The PR reports passing command and graph controls at `c96e12498`, with the graph fixture compiled using GCC 14.2. [#2045](https://github.com/flooooooooooow/flow/pull/2045) · [Command fixture](../../tests/scripts/vs_fir_fold.flow) · [Graph fixture](../../tests/lang/test_vs_fir_fold.flow) |
-| Compilation target: macOS arm64, restricted linked Mach-O symbols | **Bounded and tested.** Stage A and Apple Clang build the native fixtures. The increment checker interprets `_increment` over all 256 inputs and refutes the `+2` build. Separate linked checks cover the one-caller/one-callee pair and the fixed-extent byte sum. Process behavior, general compiler-stage correctness and executable verification on other targets remain open. [Increment artifact and controls](#linked-arm64-increment-evidence) · [#2050](https://github.com/flooooooooooow/flow/pull/2050) · [#2053](https://github.com/flooooooooooow/flow/pull/2053) |
+| Compilation target: macOS arm64, restricted linked Mach-O symbols | **Bounded and tested.** Stage A and Apple Clang build the native fixtures. The increment checker interprets `_increment` over all 256 inputs and refutes the `+2` build. Separate linked checks cover the one-caller/one-callee pair and the fixed-extent byte sum. Process behavior and general compiler-stage correctness remain open. [Increment artifact and controls](#linked-arm64-increment-evidence) · [#2050](https://github.com/flooooooooooow/flow/pull/2050) · [#2053](https://github.com/flooooooooooow/flow/pull/2053) |
+| Compilation target: Linux x86-64, one linked ELF symbol | **Bounded and tested.** The checker and the native driver agree on all 256 byte inputs at `increment`. Replay checks exact source and executable identities. An add-two artifact remains refuted after its digest is updated in the record. General ELF validation and translation correctness remain open. [Increment artifact and controls](#linked-linux-x86-64-increment-evidence) · [#2063](https://github.com/flooooooooooow/flow/pull/2063) |
 
 Independent per-site certificates now cover the typed division pilot. The
-unary expression certificates and linked Mach-O checks cover other subjects.
+unary expression certificates and linked Mach-O and ELF checks cover other
+subjects.
 The end-to-end slice still requires a reviewed return-value contract for the
 same Flow function and translation evidence connecting its independently checked
 typed obligations to the exact executable on one target. Correctness of
