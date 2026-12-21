@@ -1,2 +1,2 @@
-wasm32 increment(u8)->u8: 256 model inputs, 256 Node inputs, 16 rejected controls
+wasm32 increment(u8)->u8: 256 LLVM inputs, 256 linked model inputs, 256 Node inputs, 7 LLVM controls, 16 linked controls
 input 255: raw i32 256, projected u8 0
