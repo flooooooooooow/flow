@@ -21,6 +21,7 @@ function canonical_bool_tree(obligation: ptr<BoolObligation>) -> bool {
     while pc < count {
         let inst: BoolInstruction = obligation.instructions[pc]
         let tag: i32 = inst.op.tag
+        if tag != BoolOp_If && inst.otherwise != -1 { return false }
         if tag == BoolOp_False || tag == BoolOp_True {
             if inst.left != -1 || inst.right != -1 { return false }
         } elif tag == BoolOp_Param {
@@ -33,6 +34,10 @@ function canonical_bool_tree(obligation: ptr<BoolObligation>) -> bool {
             if depth < 2 { return false }
             if inst.left != roots[depth - 2] || inst.right != roots[depth - 1] { return false }
             depth = depth - 2
+        } elif tag == BoolOp_If {
+            if depth < 3 { return false }
+            if inst.left != roots[depth - 3] || inst.right != roots[depth - 2] || inst.otherwise != roots[depth - 1] { return false }
+            depth = depth - 3
         } else {
             return false
         }
@@ -79,6 +84,11 @@ function evaluate_bool_word(obligation: ptr<BoolObligation>, first: i32, lanes: 
         elif tag == BoolOp_Or { values[pc] = values[inst.left] | values[inst.right] }
         elif tag == BoolOp_Eq { values[pc] = ~(values[inst.left] ^ values[inst.right]) & mask }
         elif tag == BoolOp_Ne { values[pc] = values[inst.left] ^ values[inst.right] }
+        elif tag == BoolOp_If {
+            # Both branches are pure and total in this fragment.
+            let condition: u64 = values[inst.left]
+            values[pc] = (condition & values[inst.right]) | (~condition & values[inst.otherwise])
+        }
         pc = pc + 1
     }
     return values[obligation.instruction_count - 1]
