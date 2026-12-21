@@ -16,6 +16,7 @@ int64_t flow_ffi_sizeof_ptr(void) { return sizeof(void*); }
 extern {
     function flow_ffi_test_borrow_addr(data: ptr<void>, len: i64, item_size: i64, item_align: i32) -> i64
     function flow_ffi_test_borrow_status(data: ptr<void>, len: i64, have_size: i64, have_stride: i64, have_align: i32, want_size: i64, want_stride: i64, want_align: i32) -> i32
+    function flow_ffi_test_borrow_clears_owned_output() -> i32
 }
 
 function test_instrumentation() -> i32 {
@@ -181,6 +182,9 @@ function main() -> i32 {
 
     let r6: i32 = test_explicit_copy_is_opt_in()
     if r6 != 0 { return r6 + 50 }
+
+    let r7: i32 = flow_ffi_test_borrow_clears_owned_output()
+    if r7 != 0 { return r7 + 60 }
 
     return 0
 }
