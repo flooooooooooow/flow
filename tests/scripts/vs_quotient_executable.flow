@@ -1,0 +1,239 @@
+import std.process { ProcCmd, ProcStrs, proc_env, proc_input }
+import "tools/flow_cli/sys.flow"
+import "tools/doc_examples/sha256.flow"
+import "tools/vs_executable/io.flow"
+import "tests/scripts/harness.flow"
+
+const SOURCE: string = "tests/scripts/fixtures/vs_quotient_executable/quotient.flow"
+# The test writes this C caller into its private scratch directory on macOS.
+const DRIVER: string = "#include <stdint.h>\nextern uint8_t quotient(uint8_t, uint8_t);\nint main(void) {\n  for (unsigned x = 0; x < 256; ++x) {\n    for (unsigned d = 0; d < 256; ++d) {\n      unsigned q = quotient((uint8_t)x, (uint8_t)d);\n      if (d == 0 ? q != 0 : q*d > x || (q+1)*d <= x) return 1;\n    }\n  }\n  return 0;\n}\n"
+
+function store_le(bytes: ptr<u8>, at: i32, width: i32, value: i64) {
+    let mut i: i32 = 0
+    while i < width {
+        bytes[at + i] = (value >> (8 * i)) as u8
+        i = i + 1
+    }
+}
+
+function store_label(bytes: ptr<u8>, at: i32, label: string) {
+    let mut i: i32 = 0
+    while i < s_len(label) {
+        bytes[at + i] = s_byte(label, i) as u8
+        i = i + 1
+    }
+}
+
+# Synthetic Mach-O for the reader and evidence controls on a Linux runner.
+# __text starts at 320. __LINKEDIT contains the symbol and function start.
+function fill_macho(bytes: ptr<u8>) {
+    let mut i: i32 = 0
+    while i < 465 {
+        bytes[i] = 0
+        i = i + 1
+    }
+    let base: i64 = 4294967296
+    store_le(bytes, 0, 4, 0xfeedfacf)
+    store_le(bytes, 4, 4, 0x0100000c)
+    store_le(bytes, 12, 4, 2)
+    store_le(bytes, 16, 4, 5)
+    store_le(bytes, 20, 4, 288)
+    # LC_SEGMENT_64 __TEXT with one __text section.
+    store_le(bytes, 32, 4, 25)
+    store_le(bytes, 36, 4, 152)
+    store_label(bytes, 40, "__TEXT")
+    store_le(bytes, 56, 8, base)
+    store_le(bytes, 64, 8, 4096)
+    store_le(bytes, 80, 8, 384)
+    store_le(bytes, 88, 4, 5)
+    store_le(bytes, 92, 4, 5)
+    store_le(bytes, 96, 4, 1)
+    store_label(bytes, 104, "__text")
+    store_label(bytes, 120, "__TEXT")
+    store_le(bytes, 136, 8, base + 320)
+    store_le(bytes, 144, 8, 20)
+    store_le(bytes, 152, 4, 320)
+    store_le(bytes, 168, 4, 0x80000400)
+    # LC_SEGMENT_64 __LINKEDIT.
+    store_le(bytes, 184, 4, 25)
+    store_le(bytes, 188, 4, 72)
+    store_label(bytes, 192, "__LINKEDIT")
+    store_le(bytes, 208, 8, base + 4096)
+    store_le(bytes, 216, 8, 4096)
+    store_le(bytes, 224, 8, 384)
+    store_le(bytes, 232, 8, 80)
+    store_le(bytes, 240, 4, 1)
+    store_le(bytes, 244, 4, 1)
+    # LC_SYMTAB and its unique nlist_64 entry.
+    store_le(bytes, 256, 4, 2)
+    store_le(bytes, 260, 4, 24)
+    store_le(bytes, 264, 4, 392)
+    store_le(bytes, 268, 4, 1)
+    store_le(bytes, 272, 4, 408)
+    store_le(bytes, 276, 4, 11)
+    store_le(bytes, 392, 4, 1)
+    bytes[396] = 15
+    bytes[397] = 1
+    store_le(bytes, 400, 8, base + 320)
+    store_label(bytes, 409, "_quotient")
+    # LC_FUNCTION_STARTS and a delta of 320 from the start of __TEXT.
+    store_le(bytes, 280, 4, 38)
+    store_le(bytes, 284, 4, 16)
+    store_le(bytes, 288, 4, 424)
+    store_le(bytes, 292, 4, 8)
+    bytes[424] = 0xc0
+    bytes[425] = 0x02
+    # LC_BUILD_VERSION with PLATFORM_MACOS 1.
+    store_le(bytes, 296, 4, 50)
+    store_le(bytes, 300, 4, 24)
+    store_le(bytes, 304, 4, 1)
+    store_le(bytes, 308, 4, 0x000b0000)
+    store_le(bytes, 312, 4, 0x000b0000)
+    store_le(bytes, 320, 4, 0x34000061)
+    store_le(bytes, 324, 4, 0x1ac10800)
+    store_le(bytes, 328, 4, 0xd65f03c0)
+    store_le(bytes, 332, 4, 0x52800000)
+    store_le(bytes, 336, 4, 0xd65f03c0)
+}
+
+function check(mode: string, source: string, exe: string, evidence: string, expected: i32, detail: string) -> bool {
+    let args: ptr<ProcStrs> = sl_of3("./flow", "tool", "vs_quotient_executable")
+    sl_push(args, mode)
+    sl_push2(args, source, exe)
+    let command: ptr<ProcCmd> = t_cmd(args)
+    if s_eq(mode, "replay") { proc_input(command, evidence) }
+    if a_eq_int(t_run(command), expected, detail) && a_contains(read_text(t_out()) + read_text(t_err()), detail) {
+        return true
+    }
+    t_cat(t_out())
+    t_cat(t_err())
+    return false
+}
+
+function rebound(evidence: string, original_digest: string, bytes: ptr<u8>, size: i64) -> string {
+    return s_replace(evidence, "executable-sha256=" + original_digest,
+        "executable-sha256=" + sha256_hex_bytes(bytes, size))
+}
+
+function changed_digest(evidence: string, field: string) -> string {
+    let marker: string = "\n" + field + "="
+    let at: i32 = s_find(evidence, marker, 0)
+    if at < 0 { return evidence }
+    let offset: i32 = at + s_len(marker)
+    let digit: string = if s_byte(evidence, offset) == 48 { "1" } else { "0" }
+    return s_slice(evidence, 0, offset) + digit + s_from(evidence, offset + 1)
+}
+
+function record_controls() -> i32 {
+    let mut data: [u8; 465]
+    fill_macho(&data[0])
+    let fixed: string = t_root() + "/" + SOURCE
+    let path: string = t_tmp() + "/quotient"
+    if !write_bytes(path, &data[0], 464) ||
+        !check("record", fixed, path, "", 0, "contract-status=proposed") { return T_FAIL }
+    let evidence: string = read_text(t_out())
+    let digest: string = sha256_hex_bytes(&data[0], 464)
+    let good: string = "checked: typed safety and candidate contract on the exact linked symbol"
+    let mismatch: string = "evidence differs from the exact subjects or derived obligations"
+    let site: i32 = s_find(evidence, "\nsite ", 0)
+    if site < 0 || !a_contains(evidence, "\nsites=1\nno-division=256\n") ||
+        !a_true("executed divide on 65,280 pairs", s_ends(evidence, " 65280\n")) ||
+        !a_contains(evidence, "executable-sha256=" + digest + "\n") ||
+        !check("replay", fixed, path, evidence, 0, good) ||
+        !check("replay", fixed, path, s_replace(s_slice(evidence, 0, site + 1), "sites=1", "sites=0"), 2, mismatch) ||
+        !check("replay", fixed, path, evidence + "trailing\n", 2, mismatch) ||
+        !check("replay", fixed, path, "", 2, mismatch) ||
+        !check("replay", fixed, path, s_replace(evidence, "proposed", "reviewed"), 2, mismatch) ||
+        !check("replay", fixed, path, s_replace(evidence, "floor(x/d)", "ceil(x/d)"), 2, mismatch) ||
+        !check("replay", fixed, path, changed_digest(evidence, "contract-sha256"), 2, mismatch) ||
+        !check("replay", fixed, path, changed_digest(evidence, "source-sha256"), 2, mismatch) ||
+        !check("replay", fixed, path, changed_digest(evidence, "typed-mlir-sha256"), 2, mismatch) ||
+        !check("replay", fixed, path, changed_digest(evidence, "compiler-sha256"), 2, mismatch) ||
+        !check("replay", fixed, path, changed_digest(evidence, "checker-sha256"), 2, mismatch) ||
+        !check("replay", fixed, path, s_replace(evidence, "stable-code", "mutable-code"), 2, mismatch) { return T_FAIL }
+
+    # Replacing an otherwise unchecked metadata byte still invalidates replay.
+    data[463] = 1
+    if !write_bytes(path, &data[0], 464) ||
+        !check("replay", fixed, path, evidence, 2, mismatch) ||
+        !check("replay", fixed, path, rebound(evidence, digest, &data[0], 464), 0, good) { return T_FAIL }
+    data[463] = 0
+    # A matching replacement digest cannot make reversed UDIV operands pass.
+    store_le(&data[0], 324, 4, 0x1ac00820)
+    if !write_bytes(path, &data[0], 464) || !check("replay", fixed, path, evidence, 2, mismatch) ||
+        !check("replay", fixed, path, rebound(evidence, digest, &data[0], 464), 1,
+            "executable return x=1 d=2 expected=0 actual=2") { return T_FAIL }
+    store_le(&data[0], 324, 4, 0x1ac10800)
+    store_le(&data[0], 332, 4, 0x52800020)
+    if !write_bytes(path, &data[0], 464) ||
+        !check("replay", fixed, path, rebound(evidence, digest, &data[0], 464), 1,
+            "executable return x=0 d=0 expected=0 actual=1") { return T_FAIL }
+    store_le(&data[0], 332, 4, 0x52800000)
+
+    # Stale or syntactically invalid artifact files fail after a fresh digest too.
+    if !write_bytes(path, &data[0], 465) ||
+        !check("replay", fixed, path, rebound(evidence, digest, &data[0], 465), 2, "exact end of link-edit data") ||
+        !write_bytes(path, &data[0], 463) || !check("record", fixed, path, "", 2, "invalid Mach-O segment range") {
+        return T_FAIL
+    }
+    data[304] = 2
+    if !write_bytes(path, &data[0], 464) || !check("record", fixed, path, "", 2, "unique macOS build version") { return T_FAIL }
+    data[304] = 1
+    store_le(&data[0], 324, 4, 0xd503201f)
+    if !write_bytes(path, &data[0], 464) || !check("record", fixed, path, "", 2, "unsupported arm64 quotient instructions") {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function typed_controls() -> i32 {
+    let source: string = read_text(t_root() + "/" + SOURCE)
+    let path: string = t_tmp() + "/subject.flow"
+    let absent: string = t_tmp() + "/unused"
+    if !write_text(path, s_replace(source, "if d ==", "if x ==")) ||
+        !check("record", path, absent, "", 1, "refuted: reachable zero divisor x=1 d=0") ||
+        !write_text(path, s_replace(source, "return 0", "return 1")) ||
+        !check("record", path, absent, "", 1, "typed return x=0 d=0 expected=0 actual=1") ||
+        !write_text(path, source + "\n") ||
+        !check("record", path, absent, "", 2, "expected the exact proposed quotient fixture") { return T_FAIL }
+    return T_PASS
+}
+
+function native_controls() -> i32 {
+    if !s_eq(uname_s(), "Darwin") || !s_eq(uname_m(), "arm64") { return t_skip("requires native macOS arm64") }
+    let need: i32 = t_need("clang")
+    if need != T_PASS { return need }
+    let source: string = t_root() + "/" + SOURCE
+    let artifact: string = t_tmp() + "/quotient"
+    let code: string = t_tmp() + "/quotient.c"
+    let driver: string = t_tmp() + "/driver.c"
+    if !write_text(driver, DRIVER) { return T_FAIL }
+    let emit: ptr<ProcCmd> = t_cmd(sl_of1(t_root() + "/compiler/build/flowc_bootstrap"))
+    proc_env(emit, "FLOWC_BUNDLE", "1")
+    proc_env(emit, "FLOWC_DIR", t_root())
+    proc_env(emit, "FLOWC_IN", source)
+    proc_env(emit, "FLOWC_OUT", code)
+    if !a_eq_int(t_run(emit), 0, "emit fixture C") { t_cat(t_err()); return T_FAIL }
+    let argv: ptr<ProcStrs> = sl_of3("clang", "-arch", "arm64")
+    sl_push2(argv, "-mmacosx-version-min=11.0", "-O2")
+    sl_push2(argv, code, driver)
+    sl_push2(argv, "-o", artifact)
+    if !a_eq_int(t_run_argv(argv), 0, "link native fixture") { t_cat(t_err()); return T_FAIL }
+    if !a_eq_int(t_run_argv(sl_of1(artifact)), 0, "native 65,536-pair check") ||
+        !check("record", source, artifact, "", 0, "assignments=65536") { return T_FAIL }
+    let evidence: string = read_text(t_out())
+    if !check("replay", source, artifact, evidence, 0, "exact linked symbol") { return T_FAIL }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("vs_quotient_executable")
+    t_start()
+    t_end("same_subject_evidence_and_artifact_controls", record_controls())
+    t_start()
+    t_end("typed_safety_and_contract_counterexamples", typed_controls())
+    t_start()
+    t_end("native_macos_arm64", native_controls())
+    t_done()
+    return 0
+}

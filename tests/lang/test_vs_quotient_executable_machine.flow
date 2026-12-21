@@ -1,0 +1,35 @@
+import "tools/vs_quotient_executable/machine.flow"
+
+function main() -> i32 {
+    let mut bytes: [u8; 20] = [0x61, 0x00, 0x00, 0x34, 0x00, 0x08, 0xc1, 0x1a, 0xc0, 0x03,
+        0x5f, 0xd6, 0x00, 0x00, 0x80, 0x52, 0xc0, 0x03, 0x5f, 0xd6]
+    let good: QuotientLeaf = decode_quotient_leaf(&bytes[0], 20)
+    if !good.ok { return 1 }
+    let mut x: i32 = 0
+    while x < 256 {
+        let mut d: i32 = 0
+        while d < 256 {
+            let q: i32 = eval_quotient_leaf(good, x as u8, d as u8)
+            if q < 0 || q > 255 { return 2 }
+            if d == 0 {
+                if q != 0 { return 3 }
+            } elif q * d > x || (q + 1) * d <= x { return 4 }
+            d = d + 1
+        }
+        x = x + 1
+    }
+    if decode_quotient_leaf(&bytes[0], 19).ok || decode_quotient_leaf(&bytes[0], 21).ok { return 5 }
+    bytes[0] = 0x81 # Wrong forward target.
+    if decode_quotient_leaf(&bytes[0], 20).ok { return 6 }
+    bytes[0] = 0x61
+    bytes[7] = 0x9a # The 64-bit UDIV variant reads unspecified high bits.
+    if decode_quotient_leaf(&bytes[0], 20).ok { return 7 }
+    bytes[7] = 0x1a
+    bytes[4] = 0x20
+    bytes[6] = 0xc0 # Reverse the UDIV operands.
+    let reverse: QuotientLeaf = decode_quotient_leaf(&bytes[0], 20)
+    if !reverse.ok || eval_quotient_leaf(reverse, 0, 1) != 0 || eval_quotient_leaf(reverse, 1, 2) != 2 { return 8 }
+    bytes[11] = 0xd7 # Different return encoding.
+    if decode_quotient_leaf(&bytes[0], 20).ok { return 9 }
+    return 0
+}
