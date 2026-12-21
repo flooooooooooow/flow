@@ -1,0 +1,383 @@
+# Run the reviewed #2050 byte pair through the C and typed MLIR backends,
+# then check the complete linked functions and native byte results.
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+import "tools/doc_examples/sha256.flow"
+import "tools/vs_executable/io.flow"
+import "tools/vs_executable_x86/machine.flow"
+import "tools/vs_scalar_check/core.flow"
+import "tests/mlir_commands/guarded_call_elf.flow"
+import std.process { ProcCmd, ProcStrs, proc_argc, proc_cwd, proc_env, proc_env_clear }
+
+const SOURCE: string = "tests/mlir_commands/fixtures/guarded_call.flow"
+const SPEC: string = "x0 0 == not\nx0 1 + x1 ==\ntrue\nx0 0 == x1 0 == and x0 0 == not x0 1 + x1 == and or\n"
+const TIGHT_PRE: string = "x0 0 == x0 1 == or not"
+
+# Freestanding SysV driver. Its only outputs are the guarded result and
+# the direct callee result for each byte, in hex. The callee's slot at
+# zero is unused because the fixed precondition excludes that input.
+const DRIVER: string = "#include <stdint.h>\n"
+    + "extern uint8_t guarded(uint8_t), increment(uint8_t);\n"
+    + "static void put_byte(char *p, uint8_t value) {\n"
+    + "    const char hex[] = \"0123456789abcdef\";\n"
+    + "    p[0] = hex[value >> 4]; p[1] = hex[value & 15];\n"
+    + "}\n"
+    + "int check_guarded(void) {\n"
+    + "    char bytes[1025];\n"
+    + "    for (unsigned x = 0; x < 256; ++x) {\n"
+    + "        put_byte(bytes + 4*x, guarded((uint8_t)x));\n"
+    + "        put_byte(bytes + 4*x + 2, x == 0 ? 0 : increment((uint8_t)x));\n"
+    + "    }\n"
+    + "    bytes[1024] = '\\n';\n"
+    + "    long count;\n"
+    + "    __asm__ volatile (\"syscall\" : \"=a\"(count) : \"0\"(1L), \"D\"(1L), \"S\"(bytes),\n"
+    + "        \"d\"(sizeof bytes) : \"rcx\", \"r11\", \"memory\");\n"
+    + "    return count == sizeof bytes ? 0 : 1;\n"
+    + "}\n"
+    + "__asm__(\".global _start\\n.type _start,@function\\n_start:\\n call check_guarded\\n mov %eax,%edi\\n mov $60,%eax\\n syscall\\n.size _start,.-_start\\n\");\n"
+
+struct GuardedTools {
+    bootstrap: string,
+    flowc: string,
+    gcc: string,
+    clang: string,
+    opt: string,
+    readobj: string,
+}
+
+struct GuardedContracts {
+    callee_pre: Expression,
+    callee_post: Expression,
+    caller_pre: Expression,
+    caller_post: Expression,
+}
+
+function build_step(command: ptr<ProcCmd>, description: string) -> bool {
+    if a_eq_int(t_run(command), 0, description) { return true }
+    t_cat(t_out())
+    t_cat(t_err())
+    return false
+}
+
+function step(argv: ptr<ProcStrs>, description: string) -> bool {
+    return build_step(t_cmd(argv), description)
+}
+
+function version(tool: string, label: string, expected: string) -> bool {
+    if !a_true("find " + label, is_exec(tool)) || !step(sl_of2(tool, "--version"), label + " --version") { return false }
+    let first: string = sl_get(s_lines(read_text(t_out())), 0)
+    if !a_true("identify " + label + " " + first, s_len(first) > 0 && s_contains(first, expected)) { return false }
+    outln(label + "=" + tool + " (" + first + ")")
+    return true
+}
+
+function llvm_tool(name: string) -> string {
+    let llvm: string = env("LLVM_PATH")
+    if llvm != "" && is_exec(llvm + "/" + name) { return llvm + "/" + name }
+    return which(name)
+}
+
+function digest(path: string) -> string {
+    let bytes: Bytes = snapshot(path, GUARDED_ELF_CAP)
+    if bytes.len <= 0 { return "" }
+    return sha256_hex_bytes(bytes.data, bytes.len)
+}
+
+function resolve_tools(tools: ptr<GuardedTools>) -> bool {
+    tools.bootstrap = t_root() + "/compiler/build/flowc_bootstrap"
+    tools.gcc = which("gcc")
+    tools.clang = llvm_tool("clang")
+    tools.opt = llvm_tool("opt")
+    tools.readobj = llvm_tool("llvm-readobj")
+    if !version(tools.gcc, "gcc", "") ||
+        !step(sl_of2(tools.gcc, "-print-prog-name=ld"), "resolve GNU linker") ||
+        !version(which(s_chomp_all(read_text(t_out()))), "linker", "GNU ld") ||
+        !version(tools.clang, "clang", "version 22.") ||
+        !version(tools.opt, "opt", "LLVM version 22.") ||
+        !version(tools.readobj, "llvm-readobj", "LLVM version 22.") ||
+        !step(sl_of3("./flow", "mlir-lower", "--tools"), "resolve MLIR tools") { return false }
+    let lower: ptr<ProcStrs> = s_lines(read_text(t_out()))
+    if !version(s_from(sl_get(lower, 0), s_len("mlir-opt=")), "mlir-opt", "LLVM version 22.") ||
+        !version(s_from(sl_get(lower, 1), s_len("mlir-translate=")), "mlir-translate", "LLVM version 22.") ||
+        !step(sl_of3("./flow", "tool", "compiler/scripts/flowc_host.flow"), "resolve current flowc") { return false }
+    tools.flowc = s_chomp_all(read_text(t_out()))
+    let stage_a: string = digest(tools.bootstrap)
+    let current: string = digest(tools.flowc)
+    if !a_true("identify both Flow compilers", stage_a != "" && current != "") { return false }
+    outln("stage-a=" + tools.bootstrap + " sha256=" + stage_a)
+    outln("flowc=" + tools.flowc + " sha256=" + current)
+    return true
+}
+
+function link_fixture(tools: GuardedTools, input: string, artifact: string) -> bool {
+    let link: ptr<ProcStrs> = sl_of1(tools.gcc)
+    sl_extend(link, s_words("-O2 -fno-pie -no-pie -static -nostdlib -fcf-protection=none -fno-stack-protector -Wl,-z,max-page-size=4096"))
+    sl_push2(link, input, t_tmp() + "/driver.c")
+    sl_push2(link, "-o", artifact)
+    return step(link, "link " + artifact)
+}
+
+function build_c(tools: GuardedTools, source: string, dir: string) -> bool {
+    if !mkdir_p(dir) { return false }
+    let stem: string = dir + "/guarded"
+    let emit: ptr<ProcCmd> = t_cmd(sl_of1(tools.bootstrap))
+    proc_env_clear(emit)
+    proc_env(emit, "FLOWC_TYPECHECK", "1")
+    proc_env(emit, "FLOWC_BUNDLE", "1")
+    proc_env(emit, "FLOWC_DIR", t_root())
+    proc_env(emit, "FLOWC_IN", source)
+    proc_env(emit, "FLOWC_OUT", stem + ".c")
+    let gcc: ptr<ProcStrs> = sl_of1(tools.gcc)
+    sl_extend(gcc, s_words("-O2 -fno-inline -fno-align-jumps -fno-align-labels -fno-pie -ffunction-sections -fcf-protection=none -fno-stack-protector"))
+    sl_push2(gcc, "-c", stem + ".c")
+    sl_push2(gcc, "-o", stem + ".o")
+    return build_step(emit, "emit C with Stage-A") && step(gcc, "compile C object") &&
+        link_fixture(tools, stem + ".o", stem)
+}
+
+function compile_llvm(tools: GuardedTools, llvm: string, stem: string) -> bool {
+    let clang: ptr<ProcStrs> = sl_of1(tools.clang)
+    sl_extend(clang, s_words("--target=x86_64-unknown-linux-gnu -O2 -fno-pie -ffunction-sections -fcf-protection=none -fno-stack-protector"))
+    sl_push2(clang, "-c", llvm)
+    sl_push2(clang, "-o", stem + ".o")
+    return step(clang, "compile LLVM object") && link_fixture(tools, stem + ".o", stem)
+}
+
+function build_mlir(tools: GuardedTools, source: string, dir: string, callee: string) -> bool {
+    if !mkdir_p(dir) { return false }
+    let stem: string = dir + "/guarded"
+    let args: ptr<ProcStrs> = sl_of3("./flow", "flow-to-mlir", source)
+    sl_push(args, stem + ".mlir")
+    let emit: ptr<ProcCmd> = t_cmd(args)
+    proc_env(emit, "FLOWC_BIN", tools.flowc)
+    proc_env(emit, "FLOWC_TYPECHECK", "1")
+    let lower: ptr<ProcStrs> = sl_of3("./flow", "mlir-lower", stem + ".mlir")
+    sl_push(lower, stem + ".ll")
+    # Preserve the tested edge on this fixture with one LLVM attribute.
+    let opt: ptr<ProcStrs> = sl_of3(tools.opt, "-S", "-passes=forceattrs")
+    sl_push2(opt, "-force-attribute=" + callee + ":noinline", "guarded.ll")
+    sl_push2(opt, "-o", "guarded.noinline.ll")
+    let preserve: ptr<ProcCmd> = t_cmd(opt)
+    proc_cwd(preserve, dir)
+    return build_step(emit, "emit typed MLIR") && step(lower, "lower to LLVM IR") &&
+        build_step(preserve, "preserve fixture call edge") && compile_llvm(tools, stem + ".noinline.ll", stem)
+}
+
+function stable_build(label: string, first: string, repeat: string, files: string) -> bool {
+    let names: ptr<ProcStrs> = s_words(files)
+    let mut i: i32 = 0
+    while i < sl_len(names) {
+        let name: string = sl_get(names, i)
+        let path: string = first + "/" + name
+        let hash: string = digest(path)
+        if !a_true("rebuild " + label + "/" + name + " byte-identically", hash != "" &&
+            same_bytes(path, repeat + "/" + name)) { return false }
+        outln(label + "/" + name + " sha256=" + hash)
+        i = i + 1
+    }
+    return true
+}
+
+function contracts(c: ptr<GuardedContracts>) -> bool {
+    let mut unary: Domain
+    let mut pair: Domain
+    let lines: ptr<ProcStrs> = s_lines(SPEC)
+    return parse_domain("u8", &unary) && parse_domain("u8,u8", &pair) &&
+        parse_expression(sl_get(lines, 0), &unary, &c.callee_pre) &&
+        parse_expression(sl_get(lines, 1), &pair, &c.callee_post) &&
+        parse_expression(sl_get(lines, 2), &unary, &c.caller_pre) &&
+        parse_expression(sl_get(lines, 3), &pair, &c.caller_post)
+}
+
+function x_witness(reason: string, x: i32) -> string {
+    return reason + " at x=" + s_itoa(x)
+}
+
+function obligations(image: GuardedImage, c: GuardedContracts) -> string {
+    let edge: string = guarded_edge(image)
+    if edge != "" { return edge }
+    let leaf: ptr<u8> = &image.bytes.data[image.callee.offset]
+    let mut vals: [i32; 2]
+    let mut calls: i32 = 0
+    let mut fallbacks: i32 = 0
+    let mut x: i32 = 0
+    while x < 256 {
+        vals[0] = x
+        let admits: i32 = evaluate(&c.callee_pre, &vals[0])
+        if evaluate(&c.caller_pre, &vals[0]) != 1 || admits < 0 { return x_witness("undefined or changed precondition", x) }
+        # The decoded TEST and JE select fallback iff the low input byte is
+        # zero. MOVZX preserves that byte on the tail jump. The fallback
+        # clears EAX and the tail jump returns the exact callee's result.
+        let takes_call: bool = (x as u8) != 0
+        if takes_call && admits != 1 { return x_witness("callee precondition at linked tail call", x) }
+        let value: i32 = x86_increment_eval(leaf, image.callee.size, x as u8)
+        if value < 0 { return "unsupported complete increment body" }
+        if admits == 1 {
+            vals[1] = value
+            if evaluate(&c.callee_post, &vals[0]) != 1 { return x_witness("callee postcondition", x) }
+        }
+        if takes_call { calls = calls + 1 }
+        else { fallbacks = fallbacks + 1 }
+        vals[1] = if takes_call { value } else { 0 }
+        if evaluate(&c.caller_post, &vals[0]) != 1 { return x_witness("caller postcondition", x) }
+        x = x + 1
+    }
+    if calls != 255 || fallbacks != 1 { return "expected 255 call paths and one fallback" }
+    return ""
+}
+
+function byte_hex(value: i32) -> string {
+    let hex: string = "0123456789abcdef"
+    let hi: i32 = value / 16
+    let lo: i32 = value % 16
+    return s_slice(hex, hi, hi + 1) + s_slice(hex, lo, lo + 1)
+}
+
+function span_hex(bytes: Bytes, span: GuardedSpan) -> string {
+    let mut code: string = ""
+    let mut i: i64 = 0
+    while i < span.size && i < 32 {
+        code = code + byte_hex(bytes.data[span.offset + i] as i32)
+        i = i + 1
+    }
+    return code
+}
+
+function native_witness(symbol: string, x: i32, expected: i32, actual: string) -> string {
+    return x_witness("native " + symbol, x) + " expected=0x" + byte_hex(expected) + " actual=0x" + actual
+}
+
+# Call this only on named outputs of the test's local compiler steps. All
+# instruction mutations and the wrong-target decoy are inspected only.
+function native_results(path: string) -> string {
+    if !step(sl_of1(path), "run native byte driver") { return "native driver failed" }
+    let bytes: string = read_text(t_out())
+    if s_len(bytes) != 1025 || !s_ends(bytes, "\n") { return "wrong native result count" }
+    let mut x: i32 = 0
+    while x < 256 {
+        let add: i32 = (x + 1) % 256
+        let expected: i32 = if x == 0 { 0 } else { add }
+        let caller: string = s_slice(bytes, 4 * x, 4 * x + 2)
+        let callee: string = s_slice(bytes, 4 * x + 2, 4 * x + 4)
+        if caller != byte_hex(expected) { return native_witness("guarded", x, expected, caller) }
+        if x != 0 && callee != byte_hex(add) { return native_witness("increment", x, add, callee) }
+        x = x + 1
+    }
+    return ""
+}
+
+function positive(path: string, tools: GuardedTools, c: GuardedContracts) -> bool {
+    let image: GuardedImage = inspect_guarded_elf(path, tools.readobj, false)
+    let backend: string = path_basename(path_dirname(path))
+    if image.error == "" {
+        outln(backend + " guarded bytes=" + span_hex(image.bytes, image.caller) +
+            " increment bytes=" + span_hex(image.bytes, image.callee))
+    }
+    if !a_eq(obligations(image, c), "", backend + " linked branch obligations") ||
+        !a_eq(native_results(path), "", backend + " native byte results") { return false }
+    outln(backend + ": 256 native guarded inputs, 255 callee inputs, 255 tail calls, one fallback")
+    return true
+}
+
+function expect_witness(label: string, actual: string, wanted: string) -> bool {
+    if !a_eq(actual, wanted, label) { return false }
+    outln(label + ": " + actual)
+    return true
+}
+
+function reject_mutation(tools: GuardedTools, image: GuardedImage, name: string, index: i64, replacement: u8,
+                         reason: string) -> bool {
+    let path: string = t_tmp() + "/" + name
+    let pos: i64 = image.caller.offset + index
+    let saved: u8 = image.bytes.data[pos]
+    image.bytes.data[pos] = replacement
+    let written: bool = write_bytes(path, image.bytes.data, image.bytes.len)
+    image.bytes.data[pos] = saved
+    if !written { return false }
+    return expect_witness(name, guarded_edge(inspect_guarded_elf(path, tools.readobj, false)), reason)
+}
+
+function controls(tools: GuardedTools, source: string, good: string, c: GuardedContracts) -> bool {
+    let inlined: string = t_tmp() + "/inlined"
+    if !compile_llvm(tools, good + ".ll", inlined) ||
+        !a_eq(native_results(inlined), "", "default LLVM native byte results") { return false }
+    let inline_image: GuardedImage = inspect_guarded_elf(inlined, tools.readobj, false)
+    # lea; xor; test; movzx; cmove; ret. The default build inlines the
+    # producer and uses CMOVE to select the return byte.
+    if !expect_witness("default LLVM inlining (256 native inputs passed)",
+        guarded_edge(inline_image), "missing guarded direct tail-call shape") ||
+        !a_eq_int(inline_image.caller.size as i32, 15, "inlined guarded extent") ||
+        !a_eq(span_hex(inline_image.bytes, inline_image.caller), "8d470131c94084ff0fb6c00f44c1c3",
+            "complete inlined guarded body") { return false }
+
+    let text: string = read_text(source)
+    let add: string = t_tmp() + "/add_two"
+    if !write_text(add + ".flow", s_replace(text, "x + 1", "x + 2")) ||
+        !build_mlir(tools, add + ".flow", add, "increment") ||
+        !expect_witness("add-two linked", obligations(inspect_guarded_elf(add + "/guarded", tools.readobj, false), c),
+            "callee postcondition at x=1") ||
+        !expect_witness("add-two native", native_results(add + "/guarded"),
+            "native guarded at x=1 expected=0x02 actual=0x03") { return false }
+
+    let fallback: string = t_tmp() + "/wrong_fallback"
+    if !write_text(fallback + ".flow", s_replace(text, "return 0", "return 1")) ||
+        !build_mlir(tools, fallback + ".flow", fallback, "increment") ||
+        !expect_witness("wrong fallback native", native_results(fallback + "/guarded"),
+            "native guarded at x=0 expected=0x00 actual=0x01") { return false }
+
+    let image: GuardedImage = inspect_guarded_elf(good, tools.readobj, false)
+    let mut tight: GuardedContracts = c
+    let mut unary: Domain
+    if !a_eq(guarded_edge(image), "", "inspect original machine code before mutation") ||
+        !parse_domain("u8", &unary) || !parse_expression(TIGHT_PRE, &unary, &tight.callee_pre) ||
+        !expect_witness("forbidden call path", obligations(image, tight), "callee precondition at linked tail call at x=1") ||
+        !reject_mutation(tools, image, "changed rel8", 4, 8, "conditional branch misses the fallback") ||
+        !reject_mutation(tools, image, "changed rel32", 10, image.bytes.data[image.caller.offset + 10] ^ 1,
+            "direct tail call misses increment entry") { return false }
+
+    let decoy: string = t_tmp() + "/wrong_target"
+    let decoy_code: string = "export function decoy(x: u8) -> u8 { return x + 1 }\n"
+    if !write_text(decoy + ".flow", s_replace(text, "return increment(x)", "return decoy(x)") + decoy_code) ||
+        !build_mlir(tools, decoy + ".flow", decoy, "decoy") { return false }
+    let wrong: GuardedImage = inspect_guarded_elf(decoy + "/guarded", tools.readobj, true)
+    # Establish that the rejected destination really is a named, distinct
+    # function with the same complete bytes as increment.
+    return expect_witness("byte-identical decoy", guarded_edge(wrong), "direct tail call misses increment entry") &&
+        a_true("decoy is the actual jump destination", tail_call_target(wrong) == wrong.decoy.address &&
+            wrong.callee.size == 4 && wrong.decoy.size == wrong.callee.size &&
+            memcmp(&wrong.bytes.data[wrong.decoy.offset], &wrong.bytes.data[wrong.callee.offset], wrong.callee.size) == 0)
+}
+
+function check_guarded_call() -> bool {
+    if !a_true("requires native Linux x86-64", uname_s() == "Linux" && uname_m() == "x86_64") { return false }
+    let source: string = t_root() + "/" + SOURCE
+    let source_id: string = digest(source)
+    let spec_id: string = sha256_hex(SPEC)
+    # These are the exact good fixture and four clauses in #2050. Pin
+    # both even though the test does not create a verification record.
+    if !a_eq(source_id, "33547c538c259f49575c58cf9933d7d40f0eb3823ab775ff7528378f82e43df4", "#2050 source bytes") ||
+        !a_eq(spec_id, "da6fb4af0917d84b8992406760666b5ac730ea6c09dbb66c7fa34828b0b18e0a", "#2050 contract bytes") { return false }
+    outln("fixture sha256=" + source_id + " contracts sha256=" + spec_id + " driver sha256=" + sha256_hex(DRIVER))
+
+    let mut tools: GuardedTools
+    let mut c: GuardedContracts
+    if !resolve_tools(&tools) || !contracts(&c) || !write_text(t_tmp() + "/driver.c", DRIVER) { return false }
+    let c_dir: string = t_tmp() + "/c"
+    let c_repeat: string = t_tmp() + "/c_repeat"
+    let mlir_dir: string = t_tmp() + "/mlir"
+    let mlir_repeat: string = t_tmp() + "/mlir_repeat"
+    return build_c(tools, source, c_dir) && build_c(tools, source, c_repeat) &&
+        stable_build("C", c_dir, c_repeat, "guarded.c guarded.o guarded") &&
+        positive(c_dir + "/guarded", tools, c) &&
+        build_mlir(tools, source, mlir_dir, "increment") && build_mlir(tools, source, mlir_repeat, "increment") &&
+        stable_build("MLIR", mlir_dir, mlir_repeat, "guarded.mlir guarded.ll guarded.noinline.ll guarded.o guarded") &&
+        positive(mlir_dir + "/guarded", tools, c) && controls(tools, source, mlir_dir + "/guarded", c)
+}
+
+function main() -> i32 {
+    if proc_argc() != 1 { return 2 }
+    t_begin("x86_guarded_call")
+    if !check_guarded_call() { return 1 }
+    outln("PASS x86_guarded_call")
+    return 0
+}
