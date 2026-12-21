@@ -1,0 +1,210 @@
+# Extract a sized function from a narrow static Linux ELF64 executable.
+# The caller owns the immutable file snapshot. Offsets are bytes into it.
+export struct X86ElfSpan {
+    offset: i64,
+    size: i64,
+    error: string,
+}
+
+const ELF_HEADER: i64 = 64
+const PROGRAM_HEADER: i64 = 56
+const SECTION_HEADER: i64 = 64
+const SYMBOL_ENTRY: i64 = 24
+const PAGE: i64 = 4096
+const USER_END: i64 = 140737488355328
+
+function elf_error(reason: string) -> X86ElfSpan {
+    return X86ElfSpan { offset: -1, size: 0, error: reason }
+}
+
+function elf_u16(data: ptr<u8>, off: i64) -> i64 {
+    return (data[off] as i64) | ((data[off + 1] as i64) << 8)
+}
+
+function elf_u32(data: ptr<u8>, off: i64) -> i64 {
+    return elf_u16(data, off) | (elf_u16(data, off + 2) << 16)
+}
+
+function elf_u64(data: ptr<u8>, off: i64) -> i64 {
+    let upper: i64 = elf_u32(data, off + 4)
+    if upper >= 2147483648 { return -1 }
+    return elf_u32(data, off) | (upper << 32)
+}
+
+function elf_inside(off: i64, size: i64, end: i64) -> bool {
+    return off >= 0 && size >= 0 && off <= end && size <= end - off
+}
+
+function valid_header(data: ptr<u8>, size: i64) -> bool {
+    if data == null || size < ELF_HEADER { return false }
+    # ELF64, little-endian, current version, SYSV or Linux OSABI.
+    if elf_u32(data, 0) != 1179403647 || data[4] != 2 || data[5] != 1 || data[6] != 1 ||
+        (data[7] != 0 && data[7] != 3) || elf_u64(data, 8) != 0 { return false }
+    # ET_EXEC, EM_X86_64, EV_CURRENT, and no architecture flags.
+    let entry: i64 = elf_u64(data, 24)
+    return elf_u16(data, 16) == 2 && elf_u16(data, 18) == 62 && elf_u32(data, 20) == 1 &&
+        entry > 0 && entry < USER_END && elf_u32(data, 48) == 0 && elf_u16(data, 52) == ELF_HEADER &&
+        elf_u16(data, 54) == PROGRAM_HEADER && elf_u16(data, 58) == SECTION_HEADER
+}
+
+function valid_name_table(data: ptr<u8>, header: i64, file_end: i64) -> bool {
+    if elf_u32(data, header + 4) != 3 { return false } # SHT_STRTAB
+    let off: i64 = elf_u64(data, header + 24)
+    let size: i64 = elf_u64(data, header + 32)
+    return size > 0 && elf_inside(off, size, file_end) && data[off] == 0 && data[off + size - 1] == 0
+}
+
+function find_symtab(data: ptr<u8>, shoff: i64, count: i64, names: i64) -> i64 {
+    let mut zero: i64 = 0
+    while zero < SECTION_HEADER {
+        if data[shoff + zero] != 0 { return -1 }
+        zero = zero + 1
+    }
+    if !valid_name_table(data, shoff + names * SECTION_HEADER, shoff) { return -1 }
+    let names_size: i64 = elf_u64(data, shoff + names * SECTION_HEADER + 32)
+    let mut symtab: i64 = -1
+    let mut i: i64 = 1
+    while i < count {
+        let header: i64 = shoff + i * SECTION_HEADER
+        let kind: i64 = elf_u32(data, header + 4)
+        let off: i64 = elf_u64(data, header + 24)
+        let size: i64 = elf_u64(data, header + 32)
+        if elf_u32(data, header) >= names_size { return -1 }
+        # PROGBITS, SYMTAB, STRTAB, NOTE and NOBITS are the accepted sections.
+        if kind != 1 && kind != 2 && kind != 3 && kind != 7 && kind != 8 { return -1 }
+        if kind == 8 { # SHT_NOBITS has no backing file range.
+            if !elf_inside(off, 0, shoff) || size < 0 { return -1 }
+        } elif !elf_inside(off, size, shoff) { return -1 }
+        if kind == 2 { # SHT_SYMTAB
+            if symtab >= 0 { return -1 }
+            symtab = header
+        }
+        i = i + 1
+    }
+    return symtab
+}
+
+function increment_name(data: ptr<u8>, off: i64, end: i64) -> bool {
+    if !elf_inside(off, 10, end) { return false }
+    let expected: ptr<u8> = "increment" as ptr<u8>
+    let mut i: i64 = 0
+    while i < 10 {
+        if data[off + i] != expected[i] { return false }
+        i = i + 1
+    }
+    return true
+}
+
+function find_increment(data: ptr<u8>, shoff: i64, sections: i64, symtab: i64) -> i64 {
+    let off: i64 = elf_u64(data, symtab + 24)
+    let size: i64 = elf_u64(data, symtab + 32)
+    let link: i64 = elf_u32(data, symtab + 40)
+    if elf_u64(data, symtab + 56) != SYMBOL_ENTRY || size < SYMBOL_ENTRY || size % SYMBOL_ENTRY != 0 ||
+        size / SYMBOL_ENTRY > 65536 || link <= 0 || link >= sections { return -1 }
+    let strings: i64 = shoff + link * SECTION_HEADER
+    if !valid_name_table(data, strings, shoff) { return -1 }
+    let locals_end: i64 = elf_u32(data, symtab + 44)
+    if locals_end < 1 || locals_end > size / SYMBOL_ENTRY { return -1 }
+    let str_off: i64 = elf_u64(data, strings + 24)
+    let str_size: i64 = elf_u64(data, strings + 32)
+    let mut field: i64 = 0
+    while field < SYMBOL_ENTRY {
+        if data[off + field] != 0 { return -1 }
+        field = field + 1
+    }
+    let mut found: i64 = -1
+    let mut sym: i64 = off + SYMBOL_ENTRY
+    while sym < off + size {
+        let name: i64 = elf_u32(data, sym)
+        if name >= str_size { return -1 }
+        if increment_name(data, str_off + name, str_off + str_size) {
+            # Require a unique defined, global, ordinary function symbol.
+            let sect: i64 = elf_u16(data, sym + 6)
+            if found >= 0 || data[sym + 4] != 18 || data[sym + 5] != 0 ||
+                sym < off + locals_end * SYMBOL_ENTRY || sect <= 0 || sect >= sections { return -1 }
+            found = sym
+        }
+        sym = sym + SYMBOL_ENTRY
+    }
+    return found
+}
+
+# Page overlap matters even when two segments describe disjoint byte ranges.
+# Require exactly one file-backed R-X mapping of the symbol with no competing
+# PT_LOAD on any of its pages.
+function mapped_symbol(data: ptr<u8>, file_end: i64, phoff: i64, count: i64,
+                       offset: i64, address: i64, size: i64) -> bool {
+    let symbol_page: i64 = address / PAGE
+    let symbol_last_page: i64 = (address + size - 1) / PAGE
+    let mut found: bool = false
+    let mut last_load_vm: i64 = -1
+    let mut seen_stack: bool = false
+    let mut i: i64 = 0
+    while i < count {
+        let ph: i64 = phoff + i * PROGRAM_HEADER
+        let kind: i64 = elf_u32(data, ph)
+        let flags: i64 = elf_u32(data, ph + 4)
+        let file: i64 = elf_u64(data, ph + 8)
+        let vm: i64 = elf_u64(data, ph + 16)
+        let file_size: i64 = elf_u64(data, ph + 32)
+        let mem_size: i64 = elf_u64(data, ph + 40)
+        if !elf_inside(file, file_size, file_end) { return false }
+        if kind == 1 { # PT_LOAD
+            if flags > 7 || (flags & 3) == 3 || mem_size <= 0 || file_size > mem_size ||
+                !elf_inside(vm, mem_size, USER_END) || elf_u64(data, ph + 48) != PAGE ||
+                vm % PAGE != file % PAGE || vm <= last_load_vm { return false }
+            last_load_vm = vm
+            if vm / PAGE <= symbol_last_page && (vm + mem_size - 1) / PAGE >= symbol_page {
+                if found || flags != 5 || !elf_inside(address - vm, size, file_size) ||
+                    file + address - vm != offset { return false }
+                found = true
+            }
+        } elif kind == 4 { # PT_NOTE
+            if flags != 4 || mem_size != file_size { return false }
+        } elif kind == 1685382481 { # PT_GNU_STACK
+            if seen_stack || flags != 6 || file_size != 0 || mem_size != 0 { return false }
+            seen_stack = true
+        } else {
+            # Reject PT_INTERP, PT_DYNAMIC and unmodeled program headers.
+            return false
+        }
+        i = i + 1
+    }
+    return found
+}
+
+export function x86_elf_increment_span(data: ptr<u8>, size: i64) -> X86ElfSpan {
+    if !valid_header(data, size) { return elf_error("expected a static Linux x86-64 ELF executable") }
+    let phoff: i64 = elf_u64(data, 32)
+    let shoff: i64 = elf_u64(data, 40)
+    let programs: i64 = elf_u16(data, 56)
+    let sections: i64 = elf_u16(data, 60)
+    let names: i64 = elf_u16(data, 62)
+    # No extended table counts or trailer after the final section table.
+    if sections < 3 || sections > 4096 || names <= 0 || names >= sections || shoff % 8 != 0 ||
+        shoff < ELF_HEADER || size - shoff != sections * SECTION_HEADER ||
+        programs <= 0 || programs > 128 || phoff < ELF_HEADER || phoff % 8 != 0 ||
+        !elf_inside(phoff, programs * PROGRAM_HEADER, shoff) {
+        return elf_error("invalid ELF header table bounds")
+    }
+    let symtab: i64 = find_symtab(data, shoff, sections, names)
+    if symtab < 0 { return elf_error("missing or unsupported ELF sections or symbol table") }
+    let sym: i64 = find_increment(data, shoff, sections, symtab)
+    if sym < 0 { return elf_error("missing or ambiguous ELF increment symbol") }
+    let section: i64 = shoff + elf_u16(data, sym + 6) * SECTION_HEADER
+    let address: i64 = elf_u64(data, sym + 8)
+    let length: i64 = elf_u64(data, sym + 16)
+    let section_vm: i64 = elf_u64(data, section + 16)
+    let section_size: i64 = elf_u64(data, section + 32)
+    # SHT_PROGBITS with SHF_ALLOC | SHF_EXECINSTR.
+    if elf_u32(data, section + 4) != 1 || elf_u64(data, section + 8) != 6 ||
+        length <= 0 || !elf_inside(section_vm, section_size, USER_END) ||
+        !elf_inside(address, length, USER_END) || !elf_inside(address - section_vm, length, section_size) {
+        return elf_error("invalid ELF increment symbol extent")
+    }
+    let offset: i64 = elf_u64(data, section + 24) + address - section_vm
+    if !mapped_symbol(data, shoff, phoff, programs, offset, address, length) {
+        return elf_error("unsupported or ambiguous ELF executable mapping")
+    }
+    return X86ElfSpan { offset: offset, size: length, error: "" }
+}

@@ -1,0 +1,106 @@
+import "tools/vs_executable_x86/elf.flow"
+
+function put(data: ptr<u8>, at: i64, size: i64, value: i64) {
+    let mut left: i64 = value
+    let mut i: i64 = 0
+    while i < size {
+        data[at + i] = (left & 255) as u8
+        left = left >> 8
+        i = i + 1
+    }
+}
+
+# A portable ELF parser fixture. The script fixture separately uses the
+# repository compiler and native linker, then calls the linked function.
+function build_fixture(data: ptr<u8>) {
+    let mut i: i64 = 0
+    while i < 513 {
+        data[i] = 0
+        i = i + 1
+    }
+    put(data, 0, 4, 1179403647)
+    put(data, 4, 4, 65794)
+    put(data, 16, 2, 2)
+    put(data, 18, 2, 62)
+    put(data, 20, 4, 1)
+    put(data, 24, 8, 4194480)
+    put(data, 32, 8, 64)
+    put(data, 40, 8, 256)
+    put(data, 52, 2, 64)
+    put(data, 54, 2, 56)
+    put(data, 56, 2, 2)
+    put(data, 58, 2, 64)
+    put(data, 60, 2, 4)
+    put(data, 62, 2, 2)
+
+    # One LOAD over the first 180 bytes and a GNU_STACK record.
+    put(data, 64, 4, 1)
+    put(data, 68, 4, 5)
+    put(data, 80, 8, 4194304)
+    put(data, 96, 8, 180)
+    put(data, 104, 8, 180)
+    put(data, 112, 8, 4096)
+    put(data, 120, 4, 1685382481)
+    put(data, 124, 4, 6)
+    put(data, 176, 4, 3271640973) # 8d 47 01 c3
+
+    let name: ptr<u8> = "increment" as ptr<u8>
+    i = 0
+    while i < 9 {
+        data[181 + i] = name[i]
+        i = i + 1
+    }
+    # Second symbol table entry names the exact four-byte leaf.
+    put(data, 224, 4, 1)
+    data[228] = 18
+    put(data, 230, 2, 1)
+    put(data, 232, 8, 4194480)
+    put(data, 240, 8, 4)
+
+    put(data, 324, 4, 1)
+    put(data, 328, 8, 6)
+    put(data, 336, 8, 4194480)
+    put(data, 344, 8, 176)
+    put(data, 352, 8, 4)
+    put(data, 388, 4, 3)
+    put(data, 408, 8, 180)
+    put(data, 416, 8, 11)
+    put(data, 452, 4, 2)
+    put(data, 472, 8, 200)
+    put(data, 480, 8, 48)
+    put(data, 488, 4, 2)
+    put(data, 492, 4, 1)
+    put(data, 504, 8, 24)
+}
+
+function rejected(data: ptr<u8>, off: i64, size: i64, value: i64) -> bool {
+    build_fixture(data)
+    put(data, off, size, value)
+    return x86_elf_increment_span(data, 512).offset < 0
+}
+
+function main() -> i32 {
+    let mut bytes: [u8; 513]
+    let data: ptr<u8> = &bytes[0]
+    build_fixture(data)
+    let good: X86ElfSpan = x86_elf_increment_span(data, 512)
+    if good.offset != 176 || good.size != 4 { return 1 }
+    if x86_elf_increment_span(data, 511).offset >= 0 || x86_elf_increment_span(data, 513).offset >= 0 { return 2 }
+    if !rejected(data, 40, 8, 260) || !rejected(data, 62, 2, 4) { return 3 }
+    if !rejected(data, 224, 4, 11) || !rejected(data, 230, 2, 4) || !rejected(data, 190, 1, 1) { return 4 }
+    if !rejected(data, 240, 8, 0) || !rejected(data, 240, 8, 5) || !rejected(data, 232, 8, 4194479) { return 5 }
+    if !rejected(data, 68, 4, 7) || !rejected(data, 96, 8, 179) || !rejected(data, 344, 8, 177) { return 6 }
+    if !rejected(data, 120, 4, 2) || !rejected(data, 324, 4, 4) { return 7 }
+
+    build_fixture(data)
+    # A disjoint LOAD that shares the symbol's 4 KiB virtual page.
+    put(data, 120, 4, 1)
+    put(data, 124, 4, 5)
+    put(data, 128, 8, 192)
+    put(data, 136, 8, 4194496)
+    put(data, 152, 8, 8)
+    put(data, 160, 8, 8)
+    put(data, 168, 8, 4096)
+    if x86_elf_increment_span(data, 512).offset >= 0 { return 8 }
+    return 0
+}

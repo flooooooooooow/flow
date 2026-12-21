@@ -331,6 +331,43 @@ interposition, the caller, foreign code and other functions are outside the
 claim. Matching source and binary behavior establishes this contract for
 both inputs to the checker. It does not attest the history of the build.
 
+## Checking a linked Linux x86-64 function
+
+`vs_executable_x86` checks `increment(x: u8) -> u8` against its
+add-one-modulo-256 contract over all 256 inputs. It reads an unstripped,
+static little-endian ELF64 executable, locates the sized `increment`
+symbol in the symbol table, and checks that the section and a unique
+read-execute load mapping agree on the symbol's file bytes. Its accepted
+leaf is the complete `lea eax, [rdi+disp8]; ret` sequence. The byte result
+is the low byte of the sum regardless of the unknown high bits of the
+argument register. LEA performs no memory access.
+
+```text
+./flow tool vs_executable_x86 record increment.flow program > increment.record
+./flow tool vs_executable_x86 replay increment.flow program < increment.record
+./flow test-scripts vs_executable_x86
+```
+
+Replay binds the exact source and entire executable by SHA-256 and
+rechecks both results under the same model, contract and assumptions.
+The checked format excludes dynamic linking, relocations, executable
+mapping aliases on the symbol's pages, and bytes after the final section
+table. Other symbol sizes and instruction sequences are unsupported.
+The native integration test builds the Flow fixture using Stage A and
+links it with the host C toolchain. Its freestanding driver separately
+calls the exact linked leaf on all inputs. A changed displacement of
+two produces the witness `x=0, expected=1, executable=2` even with a record
+that carries the changed executable's digest.
+
+The claim covers a direct System V byte call with a valid return address,
+stable code bytes, and a Linux loader mapping the symbol as checked with
+4 KiB pages. The source recognizer, checker implementation and its build
+toolchain, and the host, ABI, and hardware semantics are trusted. The
+artifact-producing compiler is used to create the native fixture. The checker
+reads the executable supplied by the caller and checks its behavior in the
+restricted model. The process entrypoint, other functions, and runtime
+behavior are outside the claim.
+
 ## Caller-supplied contracts for two linked functions
 
 `vs_call_contracts` checks two exported functions with one unsigned byte
