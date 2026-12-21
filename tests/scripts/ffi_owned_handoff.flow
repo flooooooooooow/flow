@@ -1,0 +1,212 @@
+# Bounded native ABI-v1 owned handoff test. Replay and negative cases are
+# local data checks. Only the freshly built, trusted observer calls the ABI.
+import "tools/flow_cli/sys.flow"
+import "tools/doc_examples/sha256.flow"
+import "tests/scripts/harness.flow"
+import std.process { ProcCmd, ProcStrs }
+
+const SOURCES: string =
+    "header runtime/flow_ffi_buffer.h\n" +
+    "observer tests/scripts/fixtures/ffi_owned_handoff/observer.c\n" +
+    "model tests/scripts/fixtures/ffi_owned_handoff/replay.flow\n" +
+    "contract docs/language/ffi-buffer.md\n"
+const FRAME_ERROR: i32 = 2
+const CONTRACT_ERROR: i32 = 3
+const IDENTITY_ERROR: i32 = 4
+
+let mut EVIDENCE: string = ""
+
+function digest(path: string) -> string {
+    let bytes: Bytes = read_bytes(path)
+    if bytes.len <= 0 {
+        errln("cannot hash " + path)
+        return ""
+    }
+    return sha256_hex_bytes(bytes.data, bytes.len)
+}
+
+function source_bindings(snapshot_sources: bool) -> string {
+    let inputs: ptr<ProcStrs> = s_lines(SOURCES)
+    let mut identities: string = ""
+    let mut i: i32 = 0
+    while i < sl_len(inputs) {
+        let fields: ptr<ProcStrs> = s_words(sl_get(inputs, i))
+        let source: string = t_root() + "/" + sl_get(fields, 1)
+        let snapshot: string = t_tmp() + "/" + path_basename(source)
+        if snapshot_sources and not copy_file(source, snapshot) {
+            errln("cannot snapshot " + source)
+            return ""
+        }
+        let id: string = digest(snapshot)
+        if s_eq(id, "") { return "" }
+        identities = identities + sl_get(fields, 0) + "-sha256=" + id + "\n"
+        i = i + 1
+    }
+    return identities
+}
+
+function step(command: ptr<ProcCmd>, description: string) -> bool {
+    cmd_no_stdin(command)
+    if a_eq_int(t_run(command), 0, description) { return true }
+    t_cat(t_out())
+    t_cat(t_err())
+    return false
+}
+
+function replay(model: string, binding: string, trace: string, expected: i32, label: string) -> bool {
+    let binding_path: string = t_tmp() + "/candidate.binding"
+    if not write_text(binding_path, binding) { return false }
+    let args: ptr<ProcStrs> = sl_of3(model, t_tmp() + "/trusted.binding", binding_path)
+    sl_push(args, trace)
+    if not a_eq_int(t_run_argv(args), expected, label) {
+        t_cat(t_out())
+        t_cat(t_err())
+        return false
+    }
+    return true
+}
+
+function trace_binding(identities: string, trace: string) -> string {
+    return identities + "trace-sha256=" + digest(trace) + "\n"
+}
+
+function stale_bindings(model: string, binding: string, trace: string) -> bool {
+    let rows: ptr<ProcStrs> = s_lines(binding)
+    let mut i: i32 = 0
+    while i < sl_len(rows) {
+        let row: string = sl_get(rows, i)
+        let key: string = sl_get(s_split(row, 61), 0)
+        let bad: string = s_replace(binding, row + "\n", key + "=" + sha256_hex("stale " + key) + "\n")
+        if not replay(model, bad, trace, IDENTITY_ERROR, "stale " + key) {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+function replace_item(items: ptr<ProcStrs>, index: i32, value: string, separator: string) -> string {
+    let changed: ptr<ProcStrs> = sl_new()
+    let mut i: i32 = 0
+    while i < sl_len(items) {
+        let mut item: string = sl_get(items, i)
+        if i == index { item = value }
+        sl_push(changed, item)
+        i = i + 1
+    }
+    return sl_join(changed, separator)
+}
+
+function change_field(row: string, index: i32, value: string) -> string {
+    return replace_item(s_split(row, 124), index, value, "|")
+}
+
+function change_row(rows: ptr<ProcStrs>, index: i32, value: string) -> string {
+    return replace_item(rows, index, value, "\n") + "\n"
+}
+
+function refute(model: string, identities: string, content: string, expected: i32, label: string) -> bool {
+    let trace: string = t_tmp() + "/candidate.trace"
+    return write_text(trace, content) and
+        replay(model, trace_binding(identities, trace), trace, expected, label)
+}
+
+function altered_traces(model: string, identities: string, trace: string) -> bool {
+    let good: string = read_text(trace)
+    let rows: ptr<ProcStrs> = s_lines(good)
+    let addresses: ptr<ProcStrs> = s_split(sl_get(rows, 1), 124)
+    let seed: string = sl_get(rows, 2)
+    let reject: string = sl_get(rows, 3)
+    let retry: string = sl_get(rows, 4)
+    let wide_reject: i32 = sl_len(rows) - 3
+    let fields: ptr<ProcStrs> = s_split(retry, 124)
+    # Call columns 8, 9–15 and 16–35 carry status, output fields and payload.
+    let swapped: string = change_field(change_field(retry, 14, sl_get(fields, 15)), 15, sl_get(fields, 14))
+    return refute(model, identities, change_row(rows, 1, change_field(sl_get(rows, 1), 0, "unknown")),
+            FRAME_ERROR, "unknown row") and
+        refute(model, identities, good + seed + "\n", FRAME_ERROR, "extra row") and
+        refute(model, identities, change_row(rows, 3, change_field(reject, 1, "retry")),
+            FRAME_ERROR, "wrong transition") and
+        refute(model, identities, change_row(rows, 3, change_field(reject, 8, "2")),
+            CONTRACT_ERROR, "wrong refusal status") and
+        refute(model, identities, change_row(rows, 3, change_field(reject, 10, "4")),
+            CONTRACT_ERROR, "uncleared length") and
+        refute(model, identities, change_row(rows, 2, change_field(seed, 9, sl_get(addresses, 5))),
+            CONTRACT_ERROR, "equal-valued decoy pointer") and
+        refute(model, identities, change_row(rows, 4, swapped), CONTRACT_ERROR, "swapped retry tokens") and
+        refute(model, identities,
+            change_row(rows, wide_reject, change_field(sl_get(rows, wide_reject), 27, "1903326069")),
+            CONTRACT_ERROR, "changed last word of rejected storage") and
+        refute(model, identities, change_row(rows, 4, change_field(retry, 31, "405")),
+            CONTRACT_ERROR, "changed retry payload")
+}
+
+function owned_handoff() -> i32 {
+    let mut compiler: string = which("cc")
+    if s_eq(compiler, "") { compiler = which("clang") }
+    if s_eq(compiler, "") { return t_skip("no C compiler") }
+    let compiler_id: string = digest(compiler)
+    let source_ids: string = source_bindings(true)
+    if s_eq(compiler_id, "") or s_eq(source_ids, "") { return T_FAIL }
+
+    let model_source: string = t_tmp() + "/replay.flow"
+    let model_build: ptr<ProcStrs> = sl_of3("./flow", "tool", "--path")
+    sl_push(model_build, model_source)
+    if not step(t_cmd(model_build), "build snapshot of Flow replay model") { return T_FAIL }
+    let cached_model: string = s_trim(read_text(t_out()))
+    let model: string = t_tmp() + "/replay"
+    # This cache entry belongs to the unique scratch source path.
+    if not copy_file(cached_model, model) or not set_mode(model, 493) {
+        return T_FAIL
+    }
+    rm_f(cached_model)
+    rm_f(cached_model + ".flowc.log")
+    let model_id: string = digest(model)
+
+    let flags: ptr<ProcStrs> = s_words("-std=c11 -Wall -Wextra -Werror -pedantic -O2 observer.c -o observer")
+    let argv: ptr<ProcStrs> = sl_of1(compiler)
+    sl_extend(argv, flags)
+    let build: ptr<ProcCmd> = t_cmd(argv)
+    cmd_cwd(build, t_tmp())
+    if s_eq(model_id, "") or not step(build, "build C11 observer from snapshots") or
+        not a_eq(compiler_id, digest(compiler), "C compiler before and after build") or
+        not a_eq(source_ids, source_bindings(false), "source snapshots before and after build") {
+        return T_FAIL
+    }
+
+    let executable: string = t_tmp() + "/observer"
+    let trace: string = t_tmp() + "/observed.trace"
+    let before: string = digest(executable)
+    if s_eq(before, "") or not step(t_cmd(sl_of2(executable, trace)), "run trusted native observer once") or
+        not a_eq(before, digest(executable), "native executable before and after run") or
+        s_eq(digest(trace), "") {
+        return T_FAIL
+    }
+
+    let identities: string = source_ids +
+        "compiler-sha256=" + compiler_id + "\n" +
+        "flags-sha256=" + sha256_hex(sl_join(flags, "\n") + "\n") + "\n" +
+        "executable-sha256=" + before + "\n" +
+        "model-executable-sha256=" + model_id + "\n"
+    let binding: string = trace_binding(identities, trace)
+    if not write_text(t_tmp() + "/trusted.binding", identities) or
+        not replay(model, binding, trace, 0, "accept observations") {
+        return T_FAIL
+    }
+    let counts: string = read_text(t_out())
+    if not stale_bindings(model, binding, trace) or not altered_traces(model, identities, trace) or
+        not a_eq(model_id, digest(model), "Flow replay executable before and after checks") {
+        return T_FAIL
+    }
+    EVIDENCE = counts + "C compiler " + compiler + "\n" + binding
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("ffi_owned_handoff")
+    t_start()
+    t_end("abi_v1_native_reuse", owned_handoff())
+    if not s_eq(EVIDENCE, "") { out(EVIDENCE) }
+    t_done()
+    return 0
+}
