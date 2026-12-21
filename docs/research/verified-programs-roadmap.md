@@ -419,9 +419,10 @@ concurrent same-UID path replacement is outside this fixture's guarantees.
 [#2081](https://github.com/flooooooooooow/flow/pull/2081), merged at
 `9e36957d35d548fe8fae4a79613cfcbe85eb2e60`, independently reads the complete
 restricted two-function source and compares it with freshly emitted typed
-MLIR for the same four reviewed contract clauses. Under the reviewed
-nonzero callee precondition, the fixture checks 256 caller rows, 256 callee
-value rows, 255 direct calls with their original argument, and one fallback.
+MLIR for the same four reviewed contract clauses. The fixture checks 256
+caller rows, 256 callee value rows, 255 direct calls with their original
+argument, and one fallback. The reviewed clauses retain the nonzero callee
+precondition.
 Input `0` returns zero through the fallback and input `255` returns zero
 through the direct call. The PR reports 25 controls at tree
 `31b068a9563ba5da23801cf43252fa3dafdd17d9`, including changed source,
