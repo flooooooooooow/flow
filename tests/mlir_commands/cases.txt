@@ -111,3 +111,4 @@ mlir_tensor_boundary mlir compiler/fixtures/mlir_opt/tensor_boundary.flow --leni
 mlir_tensor_hot_loop mlir compiler/fixtures/mlir_opt/tensor_hot_loop.flow --lenient
 x86_increment native-x86 tool tests/scripts/vs_executable_x86.flow --mlir
 x86_guarded_call native-x86 tool tests/mlir_commands/x86_guarded_call.flow
+x86_counted_sum native-x86 tool tests/mlir_commands/x86_counted_sum.flow
