@@ -1,0 +1,215 @@
+# Independent replay for the complete guarded source and typed graph.
+import "tests/mlir_commands/guarded_composition/format.flow"
+import "tests/mlir_commands/guarded_call_source.flow"
+import "tests/mlir_commands/guarded_call_typed.flow"
+import "tools/flow_cli/sys.flow"
+import "tools/vs_executable/io.flow"
+import "tools/vs_scalar_check/core.flow"
+
+extern {
+    function free(data: ptr<void>)
+}
+
+struct ComposeCursor {
+    record: Bytes,
+    next: i64,
+}
+
+struct ComposeRelation {
+    allowed: ptr<u8>,
+    permitted: i32,
+}
+
+function take(c: ptr<ComposeCursor>, text: string) -> bool {
+    let size: i64 = s_len(text) as i64
+    if size > c.record.len - c.next || memcmp(&c.record.data[c.next], text as ptr<u8>, size) != 0 { return false }
+    c.next = c.next + size
+    return true
+}
+
+export function compose_reviewed_source(source: Bytes) -> bool {
+    return compose_within(source, COMPOSE_SOURCE_CAP) && s_eq(compose_id(source), GUARDED_SOURCE_ID)
+}
+
+export function compose_reviewed_contract(contract: Bytes) -> bool {
+    return compose_within(contract, COMPOSE_CONTRACT_CAP) && s_eq(compose_id(contract), GUARDED_CONTRACT_ID)
+}
+
+function read_contract(bytes: Bytes, clauses: ptr<GuardedContracts>) -> bool {
+    if !compose_within(bytes, COMPOSE_CONTRACT_CAP) { return false }
+    let mut text: [u8; 513]
+    let mut i: i64 = 0
+    while i < bytes.len {
+        let byte: u8 = bytes.data[i]
+        if byte != 10 && (byte < 32 || byte > 126) { return false }
+        text[i] = byte
+        i = i + 1
+    }
+    text[i] = 0
+    return guarded_contracts_from(&text[0] as string, clauses)
+}
+
+# Check all precondition rows, including the rejected increment input. The
+# expected domain and the call path come from separate inputs to this check.
+function check_pre(c: ptr<ComposeCursor>, clauses: ptr<GuardedContracts>, typed: ptr<GuardedTyped>,
+                   callee: bool) -> string {
+    let section: string = if callee { COMPOSE_CALLEE_PRE } else { COMPOSE_CALLER_PRE }
+    let key: string = if callee { "callee-pre" } else { "caller-pre" }
+    let pre: ptr<Expression> = if callee { &clauses.callee_pre } else { &clauses.caller_pre }
+    if !take(c, section) { return key + " counts or signature differ" }
+    let mut x: i32 = 0
+    while x < 256 {
+        let admitted: i32 = evaluate(pre, &x)
+        if callee && typed.took_call[x] && admitted != 1 {
+            return "callee precondition fails at direct call x=" + s_itoa(x)
+        }
+        let expected: i32 = (!callee || x != 0) as i32
+        if admitted != expected { return key + " domain differs at x=" + s_itoa(x) }
+        if !take(c, compose_row(key, x, admitted)) { return key + " row differs at x=" + s_itoa(x) }
+        x = x + 1
+    }
+    return ""
+}
+
+# Sparse encoding of the permitted pairs: enumerate the whole admitted
+# domain and consume one ordered row for each true predicate result.
+# The checked relation is retained for the call-site implication.
+function check_post(c: ptr<ComposeCursor>, clauses: ptr<GuardedContracts>,
+                    relation: ptr<ComposeRelation>, callee: bool) -> string {
+    let label: string = if callee { "callee" } else { "caller" }
+    let key: string = label + "-allows"
+    let post: ptr<Expression> = if callee { &clauses.callee_post } else { &clauses.caller_post }
+    let first: i32 = if callee { 1 } else { 0 }
+    let mut values: [i32; 2]
+    let mut candidates: i32 = 0
+    let mut allowed: i32 = 0
+    let mut x: i32 = first
+    while x < 256 {
+        values[0] = x
+        let mut y: i32 = 0
+        let mut permitted: i32 = 0
+        while y < 256 {
+            candidates = candidates + 1
+            values[1] = y
+            let result: i32 = evaluate(post, &values[0])
+            if result < 0 { return key + " undefined at " + compose_pair(x, y) }
+            relation.allowed[x * 256 + y] = result as u8
+            if result == 1 {
+                permitted = permitted + 1
+                if !take(c, compose_row(key, x, y)) { return key + " row differs at " + compose_pair(x, y) }
+            }
+            y = y + 1
+        }
+        if permitted == 0 { return key + " has no permitted result at x=" + s_itoa(x) }
+        allowed = allowed + permitted
+        x = x + 1
+    }
+    if candidates != (256 - first) * 256 { return key + " coverage differs" }
+    relation.permitted = allowed
+    return if take(c, compose_post_counts(label, candidates, allowed)) { "" } else { key + " counts differ" }
+}
+
+function check_values(c: ptr<ComposeCursor>, clauses: ptr<GuardedContracts>, typed: ptr<GuardedTyped>,
+                      callee: bool) -> string {
+    let section: string = if callee { COMPOSE_CALLEE_VALUES } else { COMPOSE_CALLER_VALUES }
+    if !take(c, section) { return "implementation value count differs" }
+    let post: ptr<Expression> = if callee { &clauses.callee_post } else { &clauses.caller_post }
+    let mut x: i32 = 0
+    while x < 256 {
+        let key: string = if callee {
+            if x == 0 { "callee-outside-pre-value" } else { "callee-value" }
+        } else { "caller-value" }
+        let value: i32 = if callee { typed.callee[x] } else { typed.caller[x] }
+        let mut values: [i32; 2] = [x, value]
+        if (!callee || x != 0) && evaluate(post, &values[0]) != 1 {
+            return key + " violates postcondition at x=" + s_itoa(x)
+        }
+        if !take(c, compose_row(key, x, value)) { return key + " row differs at x=" + s_itoa(x) }
+        x = x + 1
+    }
+    return ""
+}
+
+function check_call_paths(c: ptr<ComposeCursor>, clauses: ptr<GuardedContracts>, typed: ptr<GuardedTyped>,
+                          callee: ptr<ComposeRelation>, caller: ptr<ComposeRelation>) -> string {
+    if !take(c, COMPOSE_CALLS) { return "call edge target or counts differ" }
+    let mut x: i32 = 0
+    while x < 256 {
+        if typed.took_call[x] {
+            let mut argument: i32 = typed.call_argument[x]
+            if argument <= 0 || argument >= 256 || evaluate(&clauses.callee_pre, &argument) != 1 {
+                return "callee precondition fails at direct call x=" + s_itoa(x)
+            }
+            let mut y: i32 = 0
+            while y < 256 {
+                if callee.allowed[argument * 256 + y] == 1 && caller.allowed[x * 256 + y] != 1 {
+                    return "callee premise does not entail caller post at x,y=" + compose_pair(x, y)
+                }
+                y = y + 1
+            }
+            if !take(c, compose_row("call", x, argument)) { return "call row differs at x=" + s_itoa(x) }
+        } else {
+            let fallback: i32 = typed.caller[x]
+            if caller.allowed[x * 256 + fallback] != 1 { return "fallback fails caller post at x=" + s_itoa(x) }
+            if !take(c, compose_row("fallback", x, fallback)) { return "fallback row differs at x=" + s_itoa(x) }
+        }
+        x = x + 1
+    }
+    return ""
+}
+
+# Live replay pins the four reviewed clauses. This entry also takes alternate
+# clauses so controls can exercise the implication on model data alone.
+export function compose_check(inputs: ComposeInputs, record: Bytes) -> string {
+    if !compose_within(record, COMPOSE_RECORD_CAP) { return "certificate extent" }
+    if !compose_reviewed_source(inputs.source) { return "source differs from reviewed fixture" }
+    if !compose_within(inputs.ir, COMPOSE_IR_CAP) { return "typed MLIR extent" }
+    if inputs.compiler_id == "" || inputs.checker_id == "" { return "missing tool identity" }
+    let mut clauses: GuardedContracts
+    if !read_contract(inputs.contract, &clauses) { return "invalid four-clause contract" }
+    let mut c: ComposeCursor = ComposeCursor { record: record, next: 0 }
+    if !take(&c, compose_header(inputs)) { return "certificate binding differs" }
+
+    let mut reviewed: GuardedContracts
+    let mut source: GuardedSource
+    let mut typed: GuardedTyped
+    if !guarded_contracts(&reviewed) { return "invalid reviewed clauses" }
+    let mut failure: string = guarded_source_read(inputs.source, &source)
+    if failure != "" { return failure }
+    failure = guarded_typed_check(inputs.ir, reviewed, &typed)
+    if failure != "" { return failure }
+    failure = guarded_source_compare(source, &typed)
+    if failure != "" { return failure }
+
+    let space: ptr<u8> = malloc(2 * 65536) as ptr<u8>
+    if space == null { return "cannot allocate checked relations" }
+    defer free(space as ptr<void>)
+    let mut callee: ComposeRelation = ComposeRelation { allowed: space, permitted: 0 }
+    let mut caller: ComposeRelation = ComposeRelation { allowed: &space[65536], permitted: 0 }
+    failure = check_pre(&c, &clauses, &typed, true)
+    if failure != "" { return failure }
+    failure = check_post(&c, &clauses, &callee, true)
+    if failure != "" { return failure }
+    failure = check_values(&c, &clauses, &typed, true)
+    if failure != "" { return failure }
+    let claim: Bytes = Bytes { data: record.data, len: c.next }
+    if !take(&c, compose_link(claim)) { return "checked callee claim link differs" }
+    failure = check_pre(&c, &clauses, &typed, false)
+    if failure != "" { return failure }
+    failure = check_post(&c, &clauses, &caller, false)
+    if failure != "" { return failure }
+    failure = check_call_paths(&c, &clauses, &typed, &callee, &caller)
+    if failure != "" { return failure }
+    failure = check_values(&c, &clauses, &typed, false)
+    if failure != "" { return failure }
+    if compose_reviewed_contract(inputs.contract) && (callee.permitted != 255 || caller.permitted != 256) {
+        return "reviewed permitted pair counts differ"
+    }
+    return if c.next == record.len { "" } else { "trailing certificate bytes" }
+}
+
+export function compose_check_emission(ir: Bytes, emitted: Bytes) -> string {
+    if !compose_within(ir, COMPOSE_IR_CAP) || !compose_within(emitted, COMPOSE_IR_CAP) || ir.len != emitted.len ||
+        memcmp(ir.data, emitted.data, emitted.len) != 0 { return "raw typed MLIR differs from fresh strict emission" }
+    return ""
+}
