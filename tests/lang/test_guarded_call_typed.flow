@@ -1,0 +1,88 @@
+import "tests/mlir_commands/guarded_call_typed.flow"
+import "tools/flow_cli/sys.flow"
+import "tools/vs_scalar_check/core.flow"
+
+# This copy keeps the strict fixture independent of the emitter and lowerer.
+const MLIR: string = "module {\n"
+    + "  func.func @increment(%arg0: i8) -> i8 {\n"
+    + "    %0 = arith.constant 1 : i32\n"
+    + "    %1 = arith.extui %arg0 : i8 to i32\n"
+    + "    %2 = arith.addi %1, %0 : i32\n"
+    + "    %3 = arith.trunci %2 : i32 to i8\n"
+    + "    func.return %3 : i8\n"
+    + "  }\n"
+    + "  func.func @guarded(%arg0: i8) -> i8 {\n"
+    + "    %4 = arith.constant 0 : i32\n"
+    + "    %5 = arith.extui %arg0 : i8 to i32\n"
+    + "    %6 = arith.cmpi eq, %5, %4 : i32\n"
+    + "    cf.cond_br %6, ^bb0, ^bb1\n"
+    + "  ^bb0:\n"
+    + "    %7 = arith.constant 0 : i32\n"
+    + "    %8 = arith.trunci %7 : i32 to i8\n"
+    + "    func.return %8 : i8\n"
+    + "  ^bb1:\n"
+    + "    cf.br ^bb2\n"
+    + "  ^bb2:\n"
+    + "    %9 = func.call @increment(%arg0) : (i8) -> i8\n"
+    + "    func.return %9 : i8\n"
+    + "  }\n"
+    + "}\n"
+
+function check(text: string, c: GuardedContracts, evidence: ptr<GuardedTyped>) -> string {
+    return guarded_typed_check(Bytes { data: text as ptr<u8>, len: s_len(text) as i64 }, c, evidence)
+}
+
+function rejects(c: GuardedContracts, before: string, after: string, wanted: string) -> bool {
+    let changed: string = s_replace(MLIR, before, after)
+    let mut evidence: GuardedTyped
+    return changed != MLIR && check(changed, c, &evidence) == wanted
+}
+
+function main() -> i32 {
+    let mut c: GuardedContracts
+    let mut evidence: GuardedTyped
+    if !guarded_contracts(&c) || check(MLIR, c, &evidence) != "" ||
+        evidence.calls != 255 || evidence.fallbacks != 1 { return 1 }
+    let mut x: i32 = 0
+    while x < 256 {
+        let sum: i32 = (x + 1) % 256
+        if evidence.callee[x] != sum || evidence.caller[x] != (if x == 0 { 0 } else { sum }) { return 2 }
+        x = x + 1
+    }
+    let renamed: string = s_replace(s_replace(s_replace(MLIR, "%arg0", "%byte"), "%9", "%result"), "^bb2", "^call")
+    if check(" \t" + renamed + "\r\n ", c, &evidence) != "" { return 3 }
+
+    let mut tight: GuardedContracts = c
+    let mut unary: Domain
+    if !parse_domain("u8", &unary) || !parse_expression(GUARDED_TIGHT_PRE, &unary, &tight.callee_pre) ||
+        check(MLIR, tight, &evidence) != "callee precondition at typed direct call at x=1" ||
+        !rejects(c, "%0 = arith.constant 1", "%0 = arith.constant 2", "typed callee postcondition at x=1") ||
+        !rejects(c, "%7 = arith.constant 0", "%7 = arith.constant 1", "typed caller postcondition at x=0") ||
+        !rejects(c, "%4 = arith.constant 0", "%4 = arith.constant 1", "typed guard selects the wrong arm at x=0") { return 4 }
+
+    if !rejects(c, "@guarded(%arg0: i8)", "@guarded(%arg0: i16)", "typed guarded signature") ||
+        !rejects(c, "func.call @increment", "func.call @other", "typed direct callee is not @increment") ||
+        !rejects(c, "%9 = func.call", "%8 = func.call", "typed call SSA") ||
+        !rejects(c, "func.call @increment(%arg0)", "func.call @increment(%8)", "typed call operand or return") ||
+        !rejects(c, "func.return %9", "func.return %arg0", "typed call operand or return") ||
+        !rejects(c, "func.return %8", "func.return %9", "typed fallback SSA") ||
+        !rejects(c, "arith.cmpi eq, %5", "arith.cmpi eq, %9", "typed guard SSA") { return 5 }
+
+    if !rejects(c, "cf.cond_br %6, ^bb0, ^bb1", "cf.cond_br %6, ^bb1, ^bb0", "typed fallback edge") ||
+        !rejects(c, "cf.cond_br %6, ^bb0, ^bb1", "cf.cond_br %6, ^bb0, ^bb0", "typed fallback edge") ||
+        !rejects(c, "cf.br ^bb2", "cf.br ^bb1", "typed call edge") ||
+        !rejects(c, "^bb2:", "^missing:", "typed call edge") ||
+        !rejects(c, "^bb2:", "^bb2(%arg1: i8):", "typed call edge") ||
+        !rejects(c, "cf.br ^bb2", "cf.br ^bb2(%arg0: i8)", "typed call edge") { return 6 }
+
+    if !rejects(c, "    %9 = func.call", "    %10 = arith.constant 0 : i32\n    %9 = func.call", "typed call SSA") ||
+        !rejects(c, "  }\n}\n", "  }\n  func.func private @extra()\n}\n", "typed module has extra or missing operations") ||
+        check(MLIR + "module {}", c, &evidence) != "trailing typed MLIR bytes" ||
+        check(MLIR + "// trailing", c, &evidence) != "trailing typed MLIR bytes" { return 7 }
+
+    let length: i64 = s_len(MLIR) as i64
+    let with_nul: Bytes = Bytes { data: MLIR as ptr<u8>, len: length + 1 }
+    if guarded_typed_check(with_nul, c, &evidence) != "trailing typed MLIR bytes" ||
+        guarded_typed_check(Bytes { data: null, len: 1 }, c, &evidence) != "typed MLIR extent" { return 8 }
+    return 0
+}

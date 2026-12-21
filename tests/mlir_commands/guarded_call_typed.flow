@@ -1,0 +1,148 @@
+# Private model for the complete typed MLIR emitted by the reviewed byte pair.
+import "tools/vs_executable_x86/typed_increment.flow"
+import "tools/vs_scalar_check/core.flow"
+import std.process { ProcStrs }
+
+export const GUARDED_MLIR_CAP: i64 = 4096
+export const GUARDED_SPEC: string = "x0 0 == not\nx0 1 + x1 ==\ntrue\nx0 0 == x1 0 == and x0 0 == not x0 1 + x1 == and or\n"
+export const GUARDED_TIGHT_PRE: string = "x0 0 == x0 1 == or not"
+
+export struct GuardedContracts {
+    callee_pre: Expression,
+    callee_post: Expression,
+    caller_pre: Expression,
+    caller_post: Expression,
+}
+
+export struct GuardedTyped {
+    caller: [i32; 256],
+    callee: [i32; 256],
+    calls: i32,
+    fallbacks: i32,
+}
+
+export function guarded_contracts(c: ptr<GuardedContracts>) -> bool {
+    let mut unary: Domain
+    let mut pair: Domain
+    let lines: ptr<ProcStrs> = s_lines(GUARDED_SPEC)
+    return parse_domain("u8", &unary) && parse_domain("u8,u8", &pair) &&
+        parse_expression(sl_get(lines, 0), &unary, &c.callee_pre) &&
+        parse_expression(sl_get(lines, 1), &pair, &c.callee_post) &&
+        parse_expression(sl_get(lines, 2), &unary, &c.caller_pre) &&
+        parse_expression(sl_get(lines, 3), &pair, &c.caller_post)
+}
+
+function block_label(tokens: ptr<TypedMlirTokens>) -> string {
+    let label: string = typed_mlir_token(tokens)
+    let length: i32 = s_len(label)
+    if length < 2 || s_byte(label, 0) != 94 { return "" }
+    let mut i: i32 = 1
+    while i < length {
+        let byte: i32 = s_byte(label, i)
+        let letter: bool = (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122) || byte == 95
+        if !letter && !(i > 1 && byte >= 48 && byte <= 57) { return "" }
+        i = i + 1
+    }
+    return label
+}
+
+function fresh_ssa(tokens: ptr<TypedMlirTokens>, defined: ptr<ProcStrs>) -> string {
+    let value: string = typed_mlir_ssa(tokens)
+    if value == "" || sl_has(defined, value) { return "" }
+    sl_push(defined, value)
+    return value
+}
+
+function mlir_sequence(tokens: ptr<TypedMlirTokens>, syntax: string) -> bool {
+    let words: ptr<ProcStrs> = s_words(syntax)
+    let mut index: i32 = 0
+    while index < sl_len(words) {
+        if !typed_mlir_take(tokens, sl_get(words, index)) { return false }
+        index = index + 1
+    }
+    return true
+}
+
+export function guarded_typed_check(input: Bytes, c: GuardedContracts, evidence: ptr<GuardedTyped>) -> string {
+    if input.data == null || input.len <= 0 || input.len > GUARDED_MLIR_CAP { return "typed MLIR extent" }
+    let mut tokens: TypedMlirTokens = TypedMlirTokens { input: input, next: 0 }
+    if !mlir_sequence(&tokens, "module {") { return "typed module header" }
+    let addend: i32 = typed_mlir_increment(&tokens, "@increment")
+    if addend < 0 { return "typed increment signature or SSA" }
+
+    # These are the only blocks. Fixed predecessor and use sites prove
+    # dominance: arm-local definitions cannot flow to the other arm. The
+    # original function argument dominates both uses and the forwarding edge
+    # has no block arguments. Each operation and terminator is consumed.
+    let defined: ptr<ProcStrs> = sl_new()
+    if !mlir_sequence(&tokens, "func.func @guarded (") { return "typed guarded signature" }
+    let input_byte: string = fresh_ssa(&tokens, defined)
+    if input_byte == "" || !mlir_sequence(&tokens, ": i8 ) -> i8 {") { return "typed guarded signature" }
+    let zero: string = fresh_ssa(&tokens, defined)
+    if zero == "" || !mlir_sequence(&tokens, "= arith.constant") { return "typed guard SSA" }
+    let guard_value: i32 = typed_mlir_constant(&tokens)
+    if guard_value < 0 || !mlir_sequence(&tokens, ": i32") { return "typed guard constant" }
+    let wide: string = fresh_ssa(&tokens, defined)
+    if wide == "" || !mlir_sequence(&tokens, "= arith.extui " + input_byte + " : i8 to i32") { return "typed guard SSA" }
+    let pred: string = fresh_ssa(&tokens, defined)
+    if pred == "" || !mlir_sequence(&tokens, "= arith.cmpi eq , " + wide + " , " + zero + " : i32") {
+        return "typed guard SSA"
+    }
+    if !mlir_sequence(&tokens, "cf.cond_br " + pred + " ,") { return "typed conditional edge" }
+    let fallback: string = block_label(&tokens)
+    if fallback == "" || !typed_mlir_take(&tokens, ",") { return "typed conditional edge" }
+    let forward: string = block_label(&tokens)
+    if forward == "" || forward == fallback || !mlir_sequence(&tokens, fallback + " :") {
+        return "typed fallback edge"
+    }
+
+    let fallback_word: string = fresh_ssa(&tokens, defined)
+    if fallback_word == "" || !mlir_sequence(&tokens, "= arith.constant") { return "typed fallback SSA" }
+    let fallback_value: i32 = typed_mlir_constant(&tokens)
+    if fallback_value < 0 || !mlir_sequence(&tokens, ": i32") { return "typed fallback constant" }
+    let fallback_byte: string = fresh_ssa(&tokens, defined)
+    if fallback_byte == "" || !mlir_sequence(&tokens, "= arith.trunci " + fallback_word + " : i32 to i8") ||
+        !mlir_sequence(&tokens, "func.return " + fallback_byte + " : i8") { return "typed fallback SSA" }
+
+    if !mlir_sequence(&tokens, forward + " : cf.br") { return "typed forwarding block" }
+    let call_block: string = block_label(&tokens)
+    if call_block == "" || call_block == forward || call_block == fallback ||
+        !mlir_sequence(&tokens, call_block + " :") { return "typed call edge" }
+    let result: string = fresh_ssa(&tokens, defined)
+    if result == "" || !mlir_sequence(&tokens, "= func.call") { return "typed call SSA" }
+    if !typed_mlir_take(&tokens, "@increment") { return "typed direct callee is not @increment" }
+    if !mlir_sequence(&tokens, "( " + input_byte + " ) : ( i8 ) -> i8") ||
+        !mlir_sequence(&tokens, "func.return " + result + " : i8") { return "typed call operand or return" }
+    if !mlir_sequence(&tokens, "} }") { return "typed module has extra or missing operations" }
+    typed_mlir_skip_space(&tokens)
+    if tokens.next != input.len { return "trailing typed MLIR bytes" }
+
+    # Evaluate the admitted operations over every byte before granting
+    # evidence. A returned zero at 255 still follows the call edge.
+    evidence.calls = 0
+    evidence.fallbacks = 0
+    let mut vals: [i32; 2]
+    let mut x: i32 = 0
+    while x < 256 {
+        vals[0] = x
+        let at: string = " at x=" + s_itoa(x)
+        let admits: i32 = evaluate(&c.callee_pre, &vals[0])
+        if evaluate(&c.caller_pre, &vals[0]) != 1 || admits < 0 { return "typed caller or callee precondition" + at }
+        let takes_call: bool = x != guard_value
+        if takes_call != (x != 0) { return "typed guard selects the wrong arm" + at }
+        if takes_call && admits != 1 { return "callee precondition at typed direct call" + at }
+        let callee: i32 = typed_increment_eval(addend, x as u8)
+        evidence.callee[x] = callee
+        vals[1] = callee
+        if admits == 1 && evaluate(&c.callee_post, &vals[0]) != 1 { return "typed callee postcondition" + at }
+        if takes_call { evidence.calls = evidence.calls + 1 }
+        else { evidence.fallbacks = evidence.fallbacks + 1 }
+        let result_byte: i32 = if takes_call { callee } else { (fallback_value as u8) as i32 }
+        evidence.caller[x] = result_byte
+        vals[1] = result_byte
+        if evaluate(&c.caller_post, &vals[0]) != 1 { return "typed caller postcondition" + at }
+        x = x + 1
+    }
+    if evidence.calls != 255 || evidence.fallbacks != 1 { return "typed path counts" }
+    return ""
+}
