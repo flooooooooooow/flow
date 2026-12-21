@@ -1,0 +1,197 @@
+import "tests/mlir_commands/quotient_llvm_model.flow"
+import "tools/flow_cli/sys.flow"
+import std.process { ProcStrs }
+
+const SAMPLE_TYPED: string = "module {\n"
+    + "  func.func @quotient(%arg0: i8, %arg1: i8) -> i8 {\n"
+    + "    %0 = arith.constant 0 : i32\n"
+    + "    %1 = arith.extui %arg1 : i8 to i32\n"
+    + "    %2 = arith.cmpi eq, %1, %0 : i32\n"
+    + "    cf.cond_br %2, ^bb0, ^bb1\n"
+    + "    ^bb0:\n"
+    + "      %3 = arith.constant 0 : i32\n"
+    + "      %4 = arith.trunci %3 : i32 to i8\n"
+    + "      func.return %4 : i8\n"
+    + "    ^bb1:\n"
+    + "      cf.br ^bb2\n"
+    + "    ^bb2:\n"
+    + "    %5 = arith.extui %arg0 : i8 to i32\n"
+    + "    %6 = arith.extui %arg1 : i8 to i32\n"
+    + "    %7 = arith.divui %5, %6 : i32\n"
+    + "    %8 = arith.trunci %7 : i32 to i8\n"
+    + "    func.return %8 : i8\n"
+    + "  }\n"
+    + "}\n"
+
+const SAMPLE_LLVM: string = "; ModuleID = 'LLVMDialectModule'\n"
+    + "source_filename = \"LLVMDialectModule\"\n"
+    + "\n"
+    + "define i8 @quotient(i8 %0, i8 %1) {\n"
+    + "  %3 = zext i8 %1 to i32\n"
+    + "  %4 = icmp eq i32 %3, 0\n"
+    + "  br i1 %4, label %5, label %6\n"
+    + "\n"
+    + "5:                                                ; preds = %2\n"
+    + "  ret i8 0\n"
+    + "\n"
+    + "6:                                                ; preds = %2\n"
+    + "  br label %7\n"
+    + "\n"
+    + "7:                                                ; preds = %6\n"
+    + "  %8 = zext i8 %0 to i32\n"
+    + "  %9 = zext i8 %1 to i32\n"
+    + "  %10 = udiv i32 %8, %9\n"
+    + "  %11 = trunc i32 %10 to i8\n"
+    + "  ret i8 %11\n"
+    + "}\n"
+    + "\n"
+    + "!llvm.module.flags = !{!0}\n"
+    + "\n"
+    + "!0 = !{i32 2, !\"Debug Info Version\", i32 3}\n"
+
+# Renumbered valid SSA after hoisting the division into the entry block.
+# At d=0 the divide executes even though the fallback ignores its result.
+function hoisted_llvm() -> string {
+    return "" + QUOTIENT_LLVM_HEADER
+        + "  %3 = zext i8 %0 to i32\n"
+        + "  %4 = zext i8 %1 to i32\n"
+        + "  %5 = udiv i32 %3, %4\n"
+        + "  %6 = icmp eq i32 %4, 0\n"
+        + "  br i1 %6, label %7, label %8\n\n"
+        + "7: ; preds = %2\n"
+        + "  ret i8 0\n\n"
+        + "8: ; preds = %2\n"
+        + "  br label %9\n\n"
+        + "9: ; preds = %8\n"
+        + "  %10 = trunc i32 %5 to i8\n"
+        + "  ret i8 %10\n"
+        + QUOTIENT_LLVM_FOOTER
+}
+
+# %6 has a prior textual definition in the fallback block but that block
+# cannot dominate its use as the numerator on the nonzero path.
+function invalid_dominance() -> string {
+    return "" + QUOTIENT_LLVM_HEADER
+        + "  %3 = zext i8 %1 to i32\n"
+        + "  %4 = icmp eq i32 %3, 0\n"
+        + "  br i1 %4, label %5, label %7\n\n"
+        + "5: ; preds = %2\n"
+        + "  %6 = zext i8 %0 to i32\n"
+        + "  ret i8 0\n\n"
+        + "7: ; preds = %2\n"
+        + "  %8 = udiv i32 %6, %3\n"
+        + "  %9 = trunc i32 %8 to i8\n"
+        + "  ret i8 %9\n"
+        + QUOTIENT_LLVM_FOOTER
+}
+
+function model_reports(llvm: string, expected: string) -> bool {
+    let actual: string = check_quotient_lowering(quotient_bytes(SAMPLE_TYPED), quotient_bytes(llvm))
+    if actual == expected { return true }
+    errln("expected " + expected + ", got " + actual)
+    return false
+}
+
+function grammar_controls() -> bool {
+    let unsupported: string = "unsupported LLVM IR"
+    # Signedness and flags are syntax refusals. Sign-extending x would
+    # change the value at (128,2), and sign-extending d would change it at
+    # (255,128). udiv exact would produce poison at (3,2).
+    return model_reports(s_replace(SAMPLE_LLVM, "udiv", "sdiv"), unsupported) &&
+        model_reports(s_replace(SAMPLE_LLVM, "zext i8 %0", "sext i8 %0"), unsupported) &&
+        model_reports(s_replace(SAMPLE_LLVM, "zext i8 %1", "sext i8 %1"), unsupported) &&
+        model_reports(s_replace(SAMPLE_LLVM, "udiv i32", "udiv exact i32"), unsupported) &&
+        model_reports(s_replace(SAMPLE_LLVM, "zext i8 %0", "zext nneg i8 %0"), unsupported) &&
+        model_reports(s_replace(SAMPLE_LLVM, "trunc i32", "trunc nuw i32"), unsupported) &&
+        model_reports(s_replace(SAMPLE_LLVM, "trunc i32", "trunc nsw i32"), unsupported) &&
+        model_reports(s_replace(SAMPLE_LLVM, "%8, %9", "poison, %9"), unsupported) &&
+        model_reports(s_replace(SAMPLE_LLVM, "%8, %9", "undef, %9"), unsupported) &&
+        model_reports(s_replace(SAMPLE_LLVM, "%8, %9", "%0, %9"), unsupported) &&
+        model_reports(s_replace(SAMPLE_LLVM, "%9 = zext", "%8 = zext"), unsupported) &&
+        model_reports(s_replace(SAMPLE_LLVM, "ret i8 0", "ret i8 %0\n  ret i8 0"), unsupported) &&
+        model_reports(s_replace(SAMPLE_LLVM, "  br label %7", "  br label %8"), unsupported) &&
+        model_reports(s_replace(SAMPLE_LLVM, "  ret i8 0", "  ret i8 %11"), unsupported) &&
+        model_reports(invalid_dominance(), unsupported) &&
+        model_reports(s_replace(SAMPLE_LLVM, "define i8", "define zeroext i8"), unsupported) &&
+        model_reports(s_replace(SAMPLE_LLVM, "i32 2,", "i32 4,"), unsupported) &&
+        model_reports(s_replace(SAMPLE_LLVM, "}\n\n!llvm.module.flags",
+            "}\n\ndefine void @extra() { ret void }\n\n!llvm.module.flags"), unsupported) &&
+        model_reports(SAMPLE_LLVM + "!1 = !{i32 0}\n", unsupported) &&
+        check_quotient_lowering(quotient_bytes(SAMPLE_TYPED + "module {}\n"), quotient_bytes(SAMPLE_LLVM)) ==
+            "unsupported typed MLIR"
+}
+
+function semantic_controls() -> bool {
+    # Value agreement alone cannot accept this: x=0, d=1 can return the
+    # correct byte through the wrong edge.
+    let guard_x: string = s_replace(SAMPLE_LLVM, "%3 = zext i8 %1", "%3 = zext i8 %0")
+    # x and d share width and SSA typing. Only path evaluation distinguishes
+    # the reversed operands and catches their reachable zero divisor.
+    let reversed: string = s_replace(SAMPLE_LLVM, "%8, %9", "%9, %8")
+    # Keep the original result, but execute a second, unused division.
+    let duplicate: string = s_replace(SAMPLE_LLVM, "%11 = trunc i32 %10 to i8\n  ret i8 %11",
+        "%11 = udiv i32 %8, %9\n  %12 = trunc i32 %10 to i8\n  ret i8 %12")
+    return model_reports(hoisted_llvm(), "reachable udiv by zero x=0 d=0") &&
+        model_reports(guard_x, "division path x=0 d=1") &&
+        model_reports(s_replace(SAMPLE_LLVM, "label %5, label %6", "label %6, label %5"),
+            "reachable udiv by zero x=0 d=0") &&
+        model_reports(reversed, "reachable udiv by zero x=0 d=1") &&
+        model_reports(s_replace(SAMPLE_LLVM, "%8, %9", "%9, 1"), "changed division operands x=0 d=1") &&
+        model_reports(duplicate, "division path x=0 d=1") &&
+        model_reports(s_replace(SAMPLE_LLVM, "ret i8 0", "ret i8 1"), "quotient contract x=0 d=0")
+}
+
+function identity_controls() -> bool {
+    let source: Bytes = quotient_bytes(QUOTIENT_SOURCE)
+    let typed: Bytes = quotient_bytes(SAMPLE_TYPED)
+    let llvm: Bytes = quotient_bytes(SAMPLE_LLVM)
+    let ids: QuotientTools = QuotientTools { compiler: "compiler", checker: "checker", lower_cli: "cli",
+        mlir_opt: "mlir-opt", mlir_translate: "mlir-translate", settings: "settings" }
+    let record: string = quotient_receipt(source, QUOTIENT_CONTRACT, typed, llvm, ids)
+    if check_quotient_receipt(record, source, QUOTIENT_CONTRACT, typed, llvm, ids) != "" { return false }
+    let rows: ptr<ProcStrs> = s_lines(record)
+    if sl_len(rows) != 10 { return false }
+    let mut i: i32 = 0
+    while i < sl_len(rows) {
+        let row: string = sl_get(rows, i)
+        let field: i32 = s_find(row, "=", 0) + 1
+        let replacement: string = s_slice(row, 0, field) +
+            (if s_byte(row, field) == 48 { "1" } else { "0" }) + s_from(row, field + 1)
+        if check_quotient_receipt(s_replace(record, row, replacement), source, QUOTIENT_CONTRACT,
+            typed, llvm, ids) != "stale identity" { return false }
+        i = i + 1
+    }
+    let changed_source: Bytes = quotient_bytes(s_replace(QUOTIENT_SOURCE, "return 0", "return 1"))
+    let source_rebound: string = quotient_receipt(changed_source, QUOTIENT_CONTRACT, typed, llvm, ids)
+    if check_quotient_receipt(source_rebound, changed_source, QUOTIENT_CONTRACT, typed, llvm, ids) != "unreviewed subject" {
+        return false
+    }
+    let changed_contract: string = s_replace(QUOTIENT_CONTRACT, "return 0", "return 1")
+    let contract_rebound: string = quotient_receipt(source, changed_contract, typed, llvm, ids)
+    if check_quotient_receipt(contract_rebound, source, changed_contract, typed, llvm, ids) != "unreviewed subject" {
+        return false
+    }
+    let hoisted: Bytes = quotient_bytes(hoisted_llvm())
+    let hoist_rebound: string = quotient_receipt(source, QUOTIENT_CONTRACT, typed, hoisted, ids)
+    if check_quotient_receipt(hoist_rebound, source, QUOTIENT_CONTRACT, typed, hoisted, ids) !=
+        "reachable udiv by zero x=0 d=0" { return false }
+    let changed_typed: Bytes = quotient_bytes(s_replace(SAMPLE_TYPED, "%3 = arith.constant 0", "%3 = arith.constant 1"))
+    let typed_rebound: string = quotient_receipt(source, QUOTIENT_CONTRACT, changed_typed, llvm, ids)
+    if check_quotient_receipt(typed_rebound, source, QUOTIENT_CONTRACT, changed_typed, llvm, ids) !=
+        "typed/LLVM return mismatch x=0 d=0" { return false }
+    let wrong: Bytes = quotient_bytes(s_replace(SAMPLE_LLVM, "ret i8 0", "ret i8 1"))
+    let both_rebound: string = quotient_receipt(source, QUOTIENT_CONTRACT, changed_typed, wrong, ids)
+    return check_quotient_receipt(both_rebound, source, QUOTIENT_CONTRACT, changed_typed, wrong, ids) ==
+        "quotient contract x=0 d=0"
+}
+
+function main() -> i32 {
+    if !model_reports(SAMPLE_LLVM, "") { return 1 }
+    if !grammar_controls() { return 2 }
+    if !semantic_controls() { return 3 }
+    if !identity_controls() { return 4 }
+    let llvm: Bytes = quotient_bytes(s_slice(SAMPLE_LLVM, 0, s_len(SAMPLE_LLVM)))
+    llvm.data[30] = 0
+    if check_quotient_lowering(quotient_bytes(SAMPLE_TYPED), llvm) != "unsupported LLVM IR" { return 5 }
+    return 0
+}

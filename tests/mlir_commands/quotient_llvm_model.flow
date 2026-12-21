@@ -1,0 +1,351 @@
+import "tools/flow_cli/sys.flow"
+import "tools/vs_division_certificate/check.flow"
+import "tools/doc_examples/sha256.flow"
+import std.process { ProcStrs }
+
+export const QUOTIENT_SOURCE: string = "export function quotient(x: u8, d: u8) -> u8 {\n    if d == 0 { return 0 }\n    return x / d\n}\n"
+export const QUOTIENT_CONTRACT: string = "quotient-u8-total-v1: all x,d in 0..255; if d=0 return 0; otherwise return floor(x/d)\n"
+export const QUOTIENT_ASSUMPTIONS: string = "Inputs are two unconstrained defined i8 values interpreted as unsigned bytes. A reached udiv with a zero divisor is immediate LLVM undefined behavior.\n"
+
+# The envelope is the complete one-function output of LLVM/MLIR 22 for the
+# reviewed input. Only the Debug Info Version module flag is admitted.
+export const QUOTIENT_LLVM_HEADER: string = "; ModuleID = 'LLVMDialectModule'\nsource_filename = \"LLVMDialectModule\"\n\ndefine i8 @quotient(i8 %0, i8 %1) {\n"
+export const QUOTIENT_LLVM_FOOTER: string = "}\n\n!llvm.module.flags = !{!0}\n\n!0 = !{i32 2, !\"Debug Info Version\", i32 3}\n"
+
+const LLVM_SLOTS: i32 = 32
+const LLVM_EXTEND: i32 = 1
+const LLVM_TRUNCATE: i32 = 2
+const LLVM_EQUAL: i32 = 3
+const LLVM_DIVIDE: i32 = 4
+const LLVM_RETURN: i32 = 5
+const LLVM_JUMP: i32 = 6
+const LLVM_BRANCH: i32 = 7
+
+struct QuotientInstruction {
+    op: i32,
+    result: i32,
+    left: i32,
+    right: i32,
+    yes: i32,
+    no: i32,
+}
+
+struct QuotientProgram {
+    code: [QuotientInstruction; 64],
+    # Unnamed LLVM SSA values and unnamed blocks occupy the same namespace.
+    widths: [i32; 32],
+    starts: [i32; 32],
+    predecessors: [i64; 32],
+    incoming: [i64; 32],
+    visible: i64,
+    block: i32,
+    next_slot: i32,
+    count: i32,
+    sites: i32,
+}
+
+struct QuotientCounts {
+    divisions: i32,
+    fallbacks: i32,
+}
+
+function token(words: ptr<ProcStrs>, i: i32, expected: string) -> bool {
+    return s_eq(sl_get(words, i), expected)
+}
+
+function without_suffix(text: string, suffix: string) -> string {
+    if !s_ends(text, suffix) { return "" }
+    return s_slice(text, 0, s_len(text) - s_len(suffix))
+}
+
+function unsigned_number(text: string, limit: i32) -> i32 {
+    if s_len(text) > 3 { return -1 }
+    let n: i32 = s_atoi(text, -1)
+    if n < 0 || n >= limit || !s_eq(text, s_itoa(n)) { return -1 }
+    return n
+}
+
+function slot(text: string) -> i32 {
+    if !s_starts(text, "%") { return -1 }
+    return unsigned_number(s_from(text, 1), LLVM_SLOTS)
+}
+
+function bit(slot_number: i32) -> i64 { return (1 as i64) << slot_number }
+
+# Operands encode either a typed SSA slot or a nonnegative byte-sized
+# immediate. All admitted i32-producing operations preserve this range.
+function operand(p: ptr<QuotientProgram>, text: string, width: i32) -> i32 {
+    if s_starts(text, "%") {
+        let id: i32 = slot(text)
+        if id < 0 || p.widths[id] != width || (p.visible & bit(id)) == 0 { return -1 }
+        return id
+    }
+    let value: i32 = unsigned_number(text, if width == 1 { 2 } else { 256 })
+    return if value < 0 { -1 } else { LLVM_SLOTS + value }
+}
+
+function define_edge(p: ptr<QuotientProgram>, target: i32) -> bool {
+    if target < p.next_slot { return false }
+    # The common definitions at all predecessors dominate the successor.
+    p.incoming[target] = if p.predecessors[target] == 0 { p.visible } else { p.incoming[target] & p.visible }
+    p.predecessors[target] = p.predecessors[target] | bit(p.block)
+    return true
+}
+
+function read_assignment(p: ptr<QuotientProgram>, inst: ptr<QuotientInstruction>, words: ptr<ProcStrs>) -> bool {
+    let n: i32 = sl_len(words)
+    let id: i32 = slot(sl_get(words, 0))
+    if id < 0 || id != p.next_slot || !token(words, 1, "=") { return false }
+    let mut width: i32 = 0
+    if n == 7 && token(words, 5, "to") && token(words, 2, "zext") &&
+        token(words, 3, "i8") && token(words, 6, "i32") {
+        inst.op = LLVM_EXTEND
+        inst.left = operand(p, sl_get(words, 4), 8)
+        width = 32
+    } elif n == 7 && token(words, 5, "to") && token(words, 2, "trunc") &&
+        token(words, 3, "i32") && token(words, 6, "i8") {
+        inst.op = LLVM_TRUNCATE
+        inst.left = operand(p, sl_get(words, 4), 32)
+        width = 8
+    } elif n == 7 && token(words, 2, "icmp") && token(words, 3, "eq") && token(words, 4, "i32") {
+        inst.op = LLVM_EQUAL
+        inst.left = operand(p, without_suffix(sl_get(words, 5), ","), 32)
+        inst.right = operand(p, sl_get(words, 6), 32)
+        width = 1
+    } elif n == 6 && token(words, 2, "udiv") && token(words, 3, "i32") {
+        inst.op = LLVM_DIVIDE
+        inst.left = operand(p, without_suffix(sl_get(words, 4), ","), 32)
+        inst.right = operand(p, sl_get(words, 5), 32)
+        width = 32
+        p.sites = p.sites + 1
+    } else { return false }
+    if inst.left < 0 || ((inst.op == LLVM_EQUAL || inst.op == LLVM_DIVIDE) && inst.right < 0) { return false }
+    inst.result = id
+    p.next_slot = id + 1
+    p.widths[id] = width
+    p.visible = p.visible | bit(id)
+    return true
+}
+
+function read_instruction(p: ptr<QuotientProgram>, words: ptr<ProcStrs>) -> bool {
+    if p.count >= 64 { return false }
+    let mut inst: QuotientInstruction = QuotientInstruction { op: 0, result: -1, left: -1, right: -1, yes: -1, no: -1 }
+    let n: i32 = sl_len(words)
+    if n == 3 && token(words, 0, "ret") && token(words, 1, "i8") {
+        inst.op = LLVM_RETURN
+        inst.left = operand(p, sl_get(words, 2), 8)
+        if inst.left < 0 { return false }
+    } elif n == 3 && token(words, 0, "br") && token(words, 1, "label") {
+        inst.op = LLVM_JUMP
+        inst.yes = slot(sl_get(words, 2))
+        if !define_edge(p, inst.yes) { return false }
+    } elif n == 7 && token(words, 0, "br") && token(words, 1, "i1") &&
+        token(words, 3, "label") && token(words, 5, "label") {
+        inst.op = LLVM_BRANCH
+        inst.left = operand(p, without_suffix(sl_get(words, 2), ","), 1)
+        inst.yes = slot(without_suffix(sl_get(words, 4), ","))
+        inst.no = slot(sl_get(words, 6))
+        if inst.left < 0 || !define_edge(p, inst.yes) || !define_edge(p, inst.no) { return false }
+    } elif !read_assignment(p, &inst, words) { return false }
+    p.code[p.count] = inst
+    p.count = p.count + 1
+    return true
+}
+
+function start_block(p: ptr<QuotientProgram>, words: ptr<ProcStrs>) -> bool {
+    let id: i32 = unsigned_number(without_suffix(sl_get(words, 0), ":"), LLVM_SLOTS)
+    let n: i32 = sl_len(words)
+    if id < 0 || id != p.next_slot || p.predecessors[id] == 0 || n < 5 ||
+        !token(words, 1, ";") || !token(words, 2, "preds") || !token(words, 3, "=") { return false }
+    # The printer's comment is checked against CFG edges, never used to
+    # decide where control flows or which SSA definitions dominate.
+    let mut printed: i64 = 0
+    let mut i: i32 = 4
+    while i < n {
+        let name: string = sl_get(words, i)
+        let pred: i32 = slot(if i + 1 < n { without_suffix(name, ",") } else { name })
+        if pred < 0 || (printed & bit(pred)) != 0 { return false }
+        printed = printed | bit(pred)
+        i = i + 1
+    }
+    if printed != p.predecessors[id] { return false }
+    p.starts[id] = p.count
+    p.block = id
+    p.next_slot = id + 1
+    p.visible = p.incoming[id]
+    return true
+}
+
+function read_quotient_llvm(bytes: Bytes, p: ptr<QuotientProgram>) -> bool {
+    if bytes.len <= 0 || bytes.len > 4096 || bytes.data == null { return false }
+    let text: string = bytes.data as string
+    if s_len(text) as i64 != bytes.len || !s_starts(text, QUOTIENT_LLVM_HEADER) ||
+        !s_ends(text, QUOTIENT_LLVM_FOOTER) { return false }
+    let mut offset: i64 = 0
+    while offset < bytes.len {
+        let ch: u8 = bytes.data[offset]
+        if ch != 9 && ch != 10 && (ch < 32 || ch > 126) { return false }
+        offset = offset + 1
+    }
+    let lines: ptr<ProcStrs> = s_lines(s_slice(text, s_len(QUOTIENT_LLVM_HEADER), s_len(text) - s_len(QUOTIENT_LLVM_FOOTER)))
+    let mut i: i32 = 0
+    while i < LLVM_SLOTS {
+        p.widths[i] = 0
+        p.starts[i] = -1
+        p.predecessors[i] = 0
+        i = i + 1
+    }
+    p.widths[0] = 8
+    p.widths[1] = 8
+    p.visible = bit(0) | bit(1)
+    p.block = 2
+    p.starts[2] = 0
+    p.next_slot = 3
+    p.count = 0
+    p.sites = 0
+    let mut ended: bool = false
+    i = 0
+    while i < sl_len(lines) {
+        let words: ptr<ProcStrs> = s_words(sl_get(lines, i))
+        if sl_len(words) > 0 {
+            if s_ends(sl_get(words, 0), ":") {
+                if !ended || !start_block(p, words) { return false }
+                ended = false
+            } else {
+                if ended || !read_instruction(p, words) { return false }
+                ended = p.code[p.count - 1].op >= LLVM_RETURN
+            }
+        }
+        i = i + 1
+    }
+    if !ended { return false }
+    i = 3
+    while i < LLVM_SLOTS {
+        if p.predecessors[i] != 0 && p.starts[i] < 0 { return false }
+        i = i + 1
+    }
+    return true
+}
+
+function value(registers: ptr<i32>, operand_id: i32) -> i32 {
+    return if operand_id < LLVM_SLOTS { registers[operand_id] } else { operand_id - LLVM_SLOTS }
+}
+
+# Every admitted instruction executes as encountered on its CFG path.
+# LLVM udiv by zero is immediate UB, even if the SSA result is unused.
+function check_llvm_case(p: ptr<QuotientProgram>, counts: ptr<QuotientCounts>, x: i32, d: i32, typed: i32) -> string {
+    let mut registers: [i32; 32]
+    registers[0] = x
+    registers[1] = d
+    let mut pc: i32 = 0
+    let mut divided: i32 = 0
+    while pc < p.count {
+        let inst: QuotientInstruction = p.code[pc]
+        if inst.op == LLVM_JUMP {
+            pc = p.starts[inst.yes]
+            continue
+        }
+        let left: i32 = value(&registers[0], inst.left)
+        if inst.op == LLVM_BRANCH {
+            pc = p.starts[if left != 0 { inst.yes } else { inst.no }]
+            continue
+        }
+        if inst.op == LLVM_RETURN {
+            if divided != (if d == 0 { 0 } else { 1 }) { return "division path" }
+            # An independent contract oracle in widened arithmetic.
+            if (d == 0 && left != 0) || (d != 0 && (left * d > x || (left + 1) * d <= x)) {
+                return "quotient contract"
+            }
+            counts.divisions = counts.divisions + divided
+            if divided == 0 { counts.fallbacks = counts.fallbacks + 1 }
+            return if left == typed { "" } else { "typed/LLVM return mismatch" }
+        }
+        if inst.op == LLVM_EXTEND {
+            registers[inst.result] = left
+        } elif inst.op == LLVM_TRUNCATE {
+            registers[inst.result] = left & 255
+        } else {
+            let right: i32 = value(&registers[0], inst.right)
+            if inst.op == LLVM_EQUAL {
+                registers[inst.result] = (left == right) as i32
+            } else {
+                if right == 0 { return "reachable udiv by zero" }
+                if left != x || right != d { return "changed division operands" }
+                registers[inst.result] = left / right
+                divided = divided + 1
+            }
+        }
+        pc = pc + 1
+    }
+    return "missing return"
+}
+
+export function quotient_bytes(text: string) -> Bytes {
+    return Bytes { data: text as ptr<u8>, len: s_len(text) as i64 }
+}
+
+export function quotient_digest(bytes: Bytes) -> string {
+    if bytes.data == null || bytes.len <= 0 { return "" }
+    return sha256_hex_bytes(bytes.data, bytes.len)
+}
+
+export function quotient_raw_text(bytes: Bytes, text: string) -> bool {
+    return bytes.data != null && bytes.len == s_len(text) as i64 && s_eq(bytes.data as string, text)
+}
+
+# The typed reader supplies independently evaluated returns and checks its
+# own division sites. Its receipt gives aggregate counts, not per-row traces.
+export function check_quotient_lowering(typed: Bytes, llvm: Bytes) -> string {
+    let mut p: QuotientProgram
+    if !read_quotient_llvm(llvm, &p) { return "unsupported LLVM IR" }
+    if typed.data == null || typed.len != s_len(typed.data as string) as i64 { return "unsupported typed MLIR" }
+    let mut sites: string = ""
+    let mut returns: [u8; 65536]
+    if check_division_certificate_returns(typed.data as string, &sites, &returns[0], 65536) != 0 {
+        return "unsupported typed MLIR"
+    }
+    let counts: ptr<ProcStrs> = s_lines(sites)
+    if sl_len(counts) != 3 || !token(counts, 0, "sites=1") || !token(counts, 1, "no-division=256") ||
+        !s_ends(sl_get(counts, 2), " 65280") { return "typed division counts" }
+
+    let mut observed: QuotientCounts = QuotientCounts { divisions: 0, fallbacks: 0 }
+    let mut x: i32 = 0
+    while x < 256 {
+        let mut d: i32 = 0
+        while d < 256 {
+            let reason: string = check_llvm_case(&p, &observed, x, d, returns[x * 256 + d] as i32)
+            if reason != "" { return reason + " x=" + s_itoa(x) + " d=" + s_itoa(d) }
+            d = d + 1
+        }
+        x = x + 1
+    }
+    if p.sites != 1 { return "LLVM division site count" }
+    return if observed.divisions == 65280 && observed.fallbacks == 256 { "" } else { "LLVM path counts" }
+}
+
+export struct QuotientTools {
+    compiler: string,
+    checker: string,
+    lower_cli: string,
+    mlir_opt: string,
+    mlir_translate: string,
+    settings: string,
+}
+
+# Test-private, in-memory receipt. The verifier derives the complete subject
+# identity and evaluates it again even when every supplied hash matches.
+export function quotient_receipt(source: Bytes, contract: string, typed: Bytes, llvm: Bytes,
+                                 identities: QuotientTools) -> string {
+    return "source=" + quotient_digest(source) + "\ncontract=" + sha256_hex(contract) +
+        "\ntyped-mlir=" + quotient_digest(typed) + "\nllvm-ir=" + quotient_digest(llvm) +
+        "\ncompiler=" + identities.compiler + "\nchecker=" + identities.checker +
+        "\nlower-cli=" + identities.lower_cli + "\nmlir-opt=" + identities.mlir_opt +
+        "\nmlir-translate=" + identities.mlir_translate + "\nsettings=" + sha256_hex(identities.settings) + "\n"
+}
+
+export function check_quotient_receipt(receipt: string, source: Bytes, contract: string, typed: Bytes, llvm: Bytes,
+                                      identities: QuotientTools) -> string {
+    if receipt != quotient_receipt(source, contract, typed, llvm, identities) { return "stale identity" }
+    if !quotient_raw_text(source, QUOTIENT_SOURCE) || contract != QUOTIENT_CONTRACT { return "unreviewed subject" }
+    return check_quotient_lowering(typed, llvm)
+}
