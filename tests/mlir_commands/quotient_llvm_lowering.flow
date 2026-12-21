@@ -1,0 +1,218 @@
+import "tests/mlir_commands/quotient_llvm_model.flow"
+import "tests/scripts/harness.flow"
+import "tools/vs_executable/io.flow"
+import "tools/flow_cli/sys.flow"
+import std.process { ProcCmd, ProcStrs, proc_env_clear, proc_pid, proc_timeout_ms }
+
+# The exact source and checked typed MLIR cross pathname-based interfaces
+# through immutable Linux procfd paths. LLVM output stays in private scratch
+# and is read once. No LLVM artifact or mutation is executed.
+@cEmbed("#ifdef __linux__
+#include <linux/memfd.h>
+#include <sys/syscall.h>
+#include <fcntl.h>
+#include <unistd.h>
+#ifndef F_ADD_SEALS
+#define F_ADD_SEALS 1033
+#define F_SEAL_SEAL 1
+#define F_SEAL_SHRINK 2
+#define F_SEAL_GROW 4
+#define F_SEAL_WRITE 8
+#endif
+#endif
+static int32_t seal_quotient_input(uint8_t *bytes, int64_t len) {
+#ifdef __linux__
+    int fd = (int)syscall(SYS_memfd_create, \"flow-quotient-input\", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+    if (fd < 0) return -1;
+    if (flow_cli_write(fd, bytes, len) == len &&
+        fcntl(fd, F_ADD_SEALS, F_SEAL_SEAL | F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE) == 0) return fd;
+    close(fd);
+#endif
+    return -1;
+}")
+
+extern {
+    function seal_quotient_input(bytes: ptr<u8>, len: i64) -> i32
+    function free(data: ptr<void>)
+}
+
+const BINARY_LIMIT: i64 = 268435456
+const TEXT_LIMIT: i64 = 4096
+const PATH_FOR_LOWERING: string = "/usr/bin:/bin"
+const LOWER_PASSES: string = "--convert-linalg-to-loops --convert-vector-to-scf --convert-math-to-llvm --convert-scf-to-cf --memref-expand --convert-vector-to-llvm --convert-arith-to-llvm --convert-index-to-llvm --convert-cf-to-llvm --convert-func-to-llvm --finalize-memref-to-llvm --reconcile-unrealized-casts"
+const TRANSLATE_FLAG: string = "--mlir-to-llvmir"
+const HOST_ASSUMPTIONS: string = "The check assumes stable local executables, a trusted host, dynamic loader and libraries, Linux memfd seals and procfd, private scratch, and the correctness of the bounded models and SHA-256 implementation.\n"
+
+function procfd(fd: i32) -> string {
+    return "/proc/" + s_itoa(proc_pid() as i32) + "/fd/" + s_itoa(fd)
+}
+
+function run_step(command: ptr<ProcCmd>, name: string) -> bool {
+    if a_eq_int(t_run(command), 0, name) { return true }
+    t_cat(t_out())
+    t_cat(t_err())
+    return false
+}
+
+function strict_emit(compiler: string, source: Bytes, output: string) -> bool {
+    let fd: i32 = seal_quotient_input(source.data, source.len)
+    if !a_true("seal reviewed source", fd >= 0) { return false }
+    let command: ptr<ProcCmd> = t_cmd(sl_of1(compiler))
+    proc_env_clear(command)
+    cmd_env(command, "FLOWC_EMIT", "mlir")
+    cmd_env(command, "FLOWC_TYPECHECK", "1")
+    cmd_env(command, "FLOWC_ROOT", t_root())
+    cmd_env(command, "FLOWC_IN", procfd(fd))
+    cmd_env(command, "FLOWC_OUT", output)
+    proc_timeout_ms(command, 60000)
+    let ok: bool = run_step(command, "strict typed emission")
+    let _closed: i32 = close(fd)
+    return ok
+}
+
+function lowers_with(args: ptr<ProcStrs>, opt: string, translate: string, libraries: string) -> ptr<ProcCmd> {
+    let command: ptr<ProcCmd> = t_cmd(args)
+    proc_env_clear(command)
+    cmd_env(command, "PATH", PATH_FOR_LOWERING)
+    cmd_env(command, "LC_ALL", "C")
+    cmd_env(command, "LD_LIBRARY_PATH", libraries)
+    cmd_env(command, "MLIR_OPT", opt)
+    cmd_env(command, "MLIR_TRANSLATE", translate)
+    proc_timeout_ms(command, 60000)
+    return command
+}
+
+function resolve_lower_path(name: string, override: string) -> string {
+    if override != "" { return override }
+    let directory: string = env("LLVM_PATH")
+    if directory != "" && is_exec(directory + "/" + name) { return directory + "/" + name }
+    return which(name)
+}
+
+function llvm22_version(path: string, opt: string, translate: string, libraries: string) -> string {
+    if !run_step(lowers_with(sl_of2(path, "--version"), opt, translate, libraries), path + " --version") {
+        return ""
+    }
+    let lines: ptr<ProcStrs> = s_lines(read_text(t_out()))
+    let first: string = sl_get(lines, 0)
+    return if s_contains(first, "LLVM version 22.") { first } else { "" }
+}
+
+function file_identity(path: string) -> string {
+    let bytes: Bytes = snapshot(path, BINARY_LIMIT)
+    if bytes.len <= 0 { return "" }
+    let hash: string = quotient_digest(bytes)
+    free(bytes.data as ptr<void>)
+    return hash
+}
+
+function lower_cli_identity() -> string {
+    let stub: string = file_identity(t_root() + "/flow")
+    let cli: string = file_identity(t_root() + "/build/cli/flow")
+    if stub == "" || cli == "" { return "" }
+    return stub + " " + cli
+}
+
+function reviewed_contract() -> bool {
+    let owner_tool: string = read_text(t_root() + "/tools/vs_quotient_executable/main.flow")
+    let declaration: string = "const CONTRACT: string = \"" + s_replace(QUOTIENT_CONTRACT, "\n", "\\n") + "\""
+    return sl_has(s_lines(owner_tool), declaration)
+}
+
+function configured_pipeline() -> bool {
+    # Keep the recorded argument profile tied to the command under test.
+    let lowerer: string = read_text(t_root() + "/tools/flow_cli/mlir_tools.flow")
+    let invocation: string = "    let o: ptr<ProcStrs> = sl_of1(opt)\n" +
+        "    sl_extend(o, s_words(\"" + LOWER_PASSES + "\"))\n" +
+        "    sl_push(o, input)\n    sl_push2(o, \"-o\", lowered)\n" +
+        "    let rc1: i32 = run_quiet_in(cmd(o))\n    if rc1 != 0 {\n        return rc1\n    }\n" +
+        "    let t: ptr<ProcStrs> = sl_of3(translate, \"" + TRANSLATE_FLAG + "\", lowered)\n" +
+        "    sl_push2(t, \"-o\", output)\n    let rc2: i32 = run_quiet_in(cmd(t))\n"
+    return s_contains(lowerer, invocation)
+}
+
+function check_fresh_lowering(evidence: ptr<string>) -> i32 {
+    let source: Bytes = snapshot(t_root() + "/tests/scripts/fixtures/vs_quotient_executable/quotient.flow", TEXT_LIMIT)
+    if !a_true("exact owner-reviewed source and contract", quotient_raw_text(source, QUOTIENT_SOURCE) && reviewed_contract()) ||
+        !a_true("expected CLI lowering pipeline", configured_pipeline()) { return T_FAIL }
+
+    let opt: string = resolve_lower_path("mlir-opt", env("MLIR_OPT"))
+    let translate: string = resolve_lower_path("mlir-translate", env("MLIR_TRANSLATE"))
+    let libs: string = env("LD_LIBRARY_PATH")
+    if !a_true("find both MLIR tools using absolute paths",
+        s_starts(opt, "/") && is_exec(opt) && s_starts(translate, "/") && is_exec(translate)) { return T_FAIL }
+
+    let opt_version: string = llvm22_version(opt, opt, translate, libs)
+    let translate_version: string = llvm22_version(translate, opt, translate, libs)
+    if !a_true("both MLIR tools are LLVM 22", opt_version != "" && translate_version != "") ||
+        !run_step(lowers_with(sl_of3("./flow", "mlir-lower", "--tools"), opt, translate, libs), "resolve pinned tools") ||
+        !a_eq(read_text(t_out()), "mlir-opt=" + opt + "\nmlir-translate=" + translate + "\n", "reported lowerer tools") {
+        return T_FAIL
+    }
+    let host: ptr<ProcCmd> = t_cmd(sl_of3("./flow", "tool", "compiler/scripts/flowc_host.flow"))
+    proc_env_clear(host)
+    cmd_env(host, "PATH", PATH_FOR_LOWERING)
+    proc_timeout_ms(host, 180000)
+    if !run_step(host, "resolve current Flow compiler") {
+        return T_FAIL
+    }
+    let compiler: string = s_chomp_all(read_text(t_out()))
+    let cc: Bytes = snapshot(compiler, BINARY_LIMIT)
+    let private_compiler: string = t_tmp() + "/flowc"
+    if !a_true("copy exact compiler snapshot to private scratch",
+        cc.len > 0 && write_bytes(private_compiler, cc.data, cc.len) && set_mode(private_compiler, 448)) {
+        return T_FAIL
+    }
+
+    let settings: string = "scope=typed-MLIR-to-LLVM-IR\n" + QUOTIENT_ASSUMPTIONS + HOST_ASSUMPTIONS +
+        "strict emission (clear env)=FLOWC_EMIT=mlir FLOWC_TYPECHECK=1 FLOWC_ROOT=" + t_root() +
+        " FLOWC_IN=<sealed source> FLOWC_OUT=<scratch typed MLIR>\n" +
+        "lowering (clear env)=PATH=" + PATH_FOR_LOWERING + " LC_ALL=C LD_LIBRARY_PATH=" + libs +
+        " MLIR_OPT=" + opt + " MLIR_TRANSLATE=" + translate + "\n" +
+        "cli=./flow mlir-lower <sealed typed MLIR> <scratch LLVM IR>\n" +
+        "opt=" + opt_version + " " + LOWER_PASSES + " <sealed typed MLIR> -o <scratch lowered MLIR>\n" +
+        "translate=" + translate_version + " " + TRANSLATE_FLAG + " <scratch lowered MLIR> -o <scratch LLVM IR>\n"
+    let identities: QuotientTools = QuotientTools { compiler: quotient_digest(cc), checker: file_identity("/proc/self/exe"),
+        lower_cli: lower_cli_identity(), mlir_opt: file_identity(opt), mlir_translate: file_identity(translate), settings: settings }
+    if !a_true("compiler, checker, CLI and MLIR binaries identified",
+        identities.compiler != "" && identities.checker != "" && identities.lower_cli != "" &&
+        identities.mlir_opt != "" && identities.mlir_translate != "") { return T_FAIL }
+
+    let typed_path: string = t_tmp() + "/quotient.mlir"
+    if !strict_emit(private_compiler, source, typed_path) { return T_FAIL }
+    let typed: Bytes = snapshot(typed_path, TEXT_LIMIT)
+    if !a_true("snapshot fresh typed MLIR", typed.len > 0) { return T_FAIL }
+    let fd: i32 = seal_quotient_input(typed.data, typed.len)
+    if !a_true("seal fresh typed MLIR", fd >= 0) { return T_FAIL }
+    let llvm_path: string = t_tmp() + "/quotient.ll"
+    let argv: ptr<ProcStrs> = sl_of3("./flow", "mlir-lower", procfd(fd))
+    sl_push(argv, llvm_path)
+    let command: ptr<ProcCmd> = lowers_with(argv, opt, translate, libs)
+    let lowered: bool = run_step(command, "lower the exact typed bytes to LLVM IR")
+    let _closed: i32 = close(fd)
+    if !lowered { return T_FAIL }
+    let llvm: Bytes = snapshot(llvm_path, TEXT_LIMIT)
+    if !a_true("snapshot fresh LLVM IR", llvm.len > 0) ||
+        !a_true("lowerer identities stable across invocation", lower_cli_identity() == identities.lower_cli &&
+            file_identity(opt) == identities.mlir_opt && file_identity(translate) == identities.mlir_translate) {
+        return T_FAIL
+    }
+    let record: string = quotient_receipt(source, QUOTIENT_CONTRACT, typed, llvm, identities)
+    if !a_eq(check_quotient_receipt(record, source, QUOTIENT_CONTRACT, typed, llvm, identities), "", "bounded typed-to-LLVM evidence") {
+        return T_FAIL
+    }
+    *evidence = "contract-status=reviewed\n" + QUOTIENT_CONTRACT + settings + record +
+        "All 65,536 typed and LLVM returns agreed. LLVM reached 65,280 division edges and 256 zero fallback exits.\n"
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("quotient_llvm_lowering")
+    t_start()
+    let mut evidence: string = ""
+    let result: i32 = check_fresh_lowering(&evidence)
+    t_end("typed_to_llvm", result)
+    if result == T_PASS { out(evidence) }
+    t_done()
+    return result
+}
