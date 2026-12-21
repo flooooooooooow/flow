@@ -1,0 +1,54 @@
+import "tools/vs_executable/artifact.flow"
+
+export struct LoopLinked {
+    ok: bool,
+    error: string,
+    trips: i32,
+}
+
+function loop_linked_fail(error: string) -> LoopLinked {
+    return LoopLinked { ok: false, error: error, trips: 0 }
+}
+
+function loop_word(bytes: ptr<u8>, offset: i64) -> i64 {
+    return (bytes[offset] as i64) | ((bytes[offset + 1] as i64) << 8) | ((bytes[offset + 2] as i64) << 16) | ((bytes[offset + 3] as i64) << 24)
+}
+
+# Recognize the complete arm64 leaf produced for the counted byte sum.
+# At the load on visit i, x0 still holds the incoming byte-array pointer,
+# x9 holds i, and w8 holds the sum of bytes in [0, i). The byte load
+# zero-extends the next independent input byte. The add and increment
+# establish the invariant for i + 1. The compare and local B.NE repeat
+# exactly until x9 equals trips. The positive immediate proves termination.
+# The largest sum is 4095 * 255, so every addition fits in signed i32.
+# The caller of this checker must establish a readable extent of trips bytes.
+export function loop_linked_leaf(bytes: ptr<u8>, size: i64) -> LoopLinked {
+    if bytes == null || size != 36 {
+        return loop_linked_fail("unsupported counted loop function extent")
+    }
+    # MOV X9, #0; MOV W8, #0
+    if loop_word(bytes, 0) != 0xd2800009 || loop_word(bytes, 4) != 0x52800008 {
+        return loop_linked_fail("unsupported counted loop initialization")
+    }
+    # LDRB W10, [X0, X9]; ADD W8, W8, W10; ADD X9, X9, #1
+    if loop_word(bytes, 8) != 0x3869680a || loop_word(bytes, 12) != 0x0b0a0108 || loop_word(bytes, 16) != 0x91000529 {
+        return loop_linked_fail("unsupported counted loop load or update")
+    }
+    # CMP X9, #imm12 with no shift; B.NE -16 from offset 24 to offset 8.
+    let compare: i64 = loop_word(bytes, 20)
+    let trips: i32 = ((compare >> 10) & 4095) as i32
+    if (compare & 0xffc003ff) != 0xf100013f || trips == 0 || loop_word(bytes, 24) != 0x54ffff81 {
+        return loop_linked_fail("unsupported counted loop compare or branch")
+    }
+    # MOV X0, X8; RET X30. A W8 write has cleared the high bits of X8.
+    if loop_word(bytes, 28) != 0xaa0803e0 || loop_word(bytes, 32) != 0xd65f03c0 {
+        return loop_linked_fail("unsupported counted loop return")
+    }
+    return LoopLinked { ok: true, error: "", trips: trips }
+}
+
+export function loop_linked(data: ptr<u8>, size: i64, symbol: string) -> LoopLinked {
+    let span: Artifact = artifact_span(data, size, symbol)
+    if !span.ok { return loop_linked_fail(span.error) }
+    return loop_linked_leaf(span.bytes, span.n)
+}
