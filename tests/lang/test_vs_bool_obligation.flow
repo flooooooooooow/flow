@@ -1,0 +1,265 @@
+import "compiler/src/ast.flow"
+import "compiler/src/parser.flow"
+import "compiler/src/proof_lower.flow"
+import "tools/vs_bool_theorem/check.flow"
+import "tools/vs_bool_theorem/obligation.flow"
+import "tools/vs_scalar_check/core.flow"
+
+extern {
+    function strlen(s: string) -> i64
+}
+
+function instruction_is(obligation: ptr<BoolObligation>, pc: i32, tag: i32, left: i32, right: i32) -> bool {
+    let instruction: BoolInstruction = obligation.instructions[pc]
+    return instruction.op.tag == tag && instruction.left == left && instruction.right == right
+}
+
+function canonical_instructions(obligation: ptr<BoolObligation>) -> bool {
+    return obligation.param_count == 2 && obligation.instruction_count == 6 &&
+        instruction_is(obligation, 0, BoolOp_Param, 1, -1) &&
+        instruction_is(obligation, 1, BoolOp_Not, 0, -1) &&
+        instruction_is(obligation, 2, BoolOp_Param, 0, -1) &&
+        instruction_is(obligation, 3, BoolOp_False, -1, -1) &&
+        instruction_is(obligation, 4, BoolOp_Ne, 2, 3) &&
+        instruction_is(obligation, 5, BoolOp_Or, 1, 4)
+}
+
+function check_canonical() -> bool {
+    let source: string = "theorem first(zebra: bool, alpha: bool) { therefore (not alpha) or (zebra != false) }"
+    let renamed: string = "# shifted spans\ntheorem second(first: bool, second: bool) { therefore !second || (first != false) }"
+    let mut first: Parser = flowc_parser_new(source as ptr<u8>, strlen(source) as i32, 1024)
+    let mut second: Parser = flowc_parser_new(renamed as ptr<u8>, strlen(renamed) as i32, 1024)
+    # Vary arena IDs as well as source names and offsets.
+    let _padding: i32 = flowc_ast_alloc(&second.arena, AST_ERROR, 0, 0)
+    let first_root: i32 = flowc_parse_program(&first)
+    let second_root: i32 = flowc_parse_program(&second)
+    let mut first_obligation: BoolObligation
+    let mut second_obligation: BoolObligation
+    let mut names: [BoolParamName; 12]
+    let extracted: bool = first.err == 0 && second.err == 0 && first_root != second_root &&
+        extract_bool_obligation(&first, first_root, &first_obligation, &names[0]) &&
+        extract_bool_obligation(&second, second_root, &second_obligation, &names[0])
+    let erased: i32 = flowc_proof_erase(second.arena, second_root)
+    flowc_parser_free(first)
+    flowc_parser_free(second)
+    return extracted && erased == 1 && canonical_instructions(&first_obligation) &&
+        canonical_instructions(&second_obligation) && !evaluate_bool_obligation(&second_obligation, 2)
+}
+
+function extract_source(source: string, obligation: ptr<BoolObligation>) -> bool {
+    let mut names: [BoolParamName; 12]
+    let mut p: Parser = flowc_parser_new(source as ptr<u8>, strlen(source) as i32, 1024)
+    let root: i32 = flowc_parse_program(&p)
+    let extracted: bool = p.err == 0 && extract_bool_obligation(&p, root, obligation, &names[0])
+    flowc_parser_free(p)
+    return extracted
+}
+
+function check_truth_table(source: string, types: string, postfix: string) -> bool {
+    let mut obligation: BoolObligation
+    let mut table: BoolTruthTable
+    let mut domain: Domain
+    let mut oracle: Expression
+    if !extract_source(source, &obligation) || !check_bool_obligation(&obligation, &table) ||
+        !parse_domain(types, &domain) || domain.count != obligation.param_count ||
+        table.assignment_count != domain.assignments || !parse_expression(postfix, &domain, &oracle) {
+        return false
+    }
+    let mut inputs: [i32; 3]
+    let mut expected: u64 = 0
+    let mut assignment: i32 = 0
+    while assignment < domain.assignments {
+        let mut remainder: i32 = assignment
+        let mut slot: i32 = 0
+        while slot < domain.count {
+            inputs[slot] = remainder % 2
+            remainder = remainder / 2
+            slot = slot + 1
+        }
+        let result: i32 = evaluate(&oracle, &inputs[0])
+        if (evaluate_bool_obligation(&obligation, assignment) as i32) != result {
+            return false
+        }
+        expected = expected | ((result as u64) << assignment)
+        assignment = assignment + 1
+    }
+    return table.words[0] == expected
+}
+
+function append_instruction(obligation: ptr<BoolObligation>, tag: i32, left: i32, right: i32) -> i32 {
+    let pc: i32 = obligation.instruction_count
+    obligation.instructions[pc] = BoolInstruction { op: BoolOp { tag: tag }, left: left, right: right }
+    obligation.instruction_count = pc + 1
+    return pc
+}
+
+function append_operand(obligation: ptr<BoolObligation>, atom: i32, negate: bool) -> i32 {
+    let mut tag: i32 = BoolOp_Param
+    if atom == 0 { tag = BoolOp_False }
+    elif atom == 1 { tag = BoolOp_True }
+    let slot: i32 = if atom < 2 { -1 } else { atom - 2 }
+    let root: i32 = append_instruction(obligation, tag, slot, -1)
+    if negate { return append_instruction(obligation, BoolOp_Not, root, -1) }
+    return root
+}
+
+function checked_word_is(obligation: ptr<BoolObligation>, expected: u64) -> bool {
+    let mut table: BoolTruthTable
+    return check_bool_obligation(obligation, &table) &&
+        table.assignment_count == (1 << obligation.param_count) && table.words[0] == expected
+}
+
+function check_generated_tables() -> bool {
+    let binary_ops: [i32; 4] = [BoolOp_And, BoolOp_Or, BoolOp_Eq, BoolOp_Ne]
+    let mut obligation: BoolObligation
+    # Cross literals and every available slot, with optional negation at each
+    # operand and at the root. Comparing the whole word also checks padding.
+    for params in 0..4 {
+        obligation.param_count = params
+        for left_atom in 0..(params + 2) {
+            for right_atom in 0..(params + 2) {
+                for op in 0..4 {
+                    for negations in 0..8 {
+                        obligation.instruction_count = 0
+                        let left: i32 = append_operand(&obligation, left_atom, (negations & 1) != 0)
+                        let right: i32 = append_operand(&obligation, right_atom, (negations & 2) != 0)
+                        let root: i32 = append_instruction(&obligation, binary_ops[op], left, right)
+                        if (negations & 4) != 0 {
+                            let _not: i32 = append_instruction(&obligation, BoolOp_Not, root, -1)
+                        }
+                        let mut expected: u64 = 0
+                        for assignment in 0..(1 << params) {
+                            if evaluate_bool_obligation(&obligation, assignment) {
+                                expected = expected | ((1 as u64) << assignment)
+                            }
+                        }
+                        if !checked_word_is(&obligation, expected) { return false }
+                    }
+                }
+            }
+        }
+    }
+    return true
+}
+
+function check_shape_bounds() -> bool {
+    let mut obligation: BoolObligation
+    let mut table: BoolTruthTable
+    obligation.param_count = 0
+    obligation.instruction_count = 0
+    if check_bool_obligation(&obligation, &table) { return false }
+    obligation.instruction_count = -1
+    if check_bool_obligation(&obligation, &table) { return false }
+    obligation.instruction_count = 0
+    let _leaf: i32 = append_instruction(&obligation, BoolOp_True, -1, -1)
+    for pc in 1..256 {
+        let _not: i32 = append_instruction(&obligation, BoolOp_Not, pc - 1, -1)
+    }
+    if !checked_word_is(&obligation, 0) { return false }
+    obligation.instruction_count = 257
+    if check_bool_obligation(&obligation, &table) { return false }
+    obligation.instruction_count = 1
+    obligation.param_count = -1
+    if check_bool_obligation(&obligation, &table) { return false }
+    obligation.param_count = 13
+    return !check_bool_obligation(&obligation, &table)
+}
+
+function rejects_instruction(obligation: ptr<BoolObligation>, pc: i32, tag: i32, left: i32, right: i32) -> bool {
+    let original: BoolInstruction = obligation.instructions[pc]
+    obligation.instructions[pc] = BoolInstruction { op: BoolOp { tag: tag }, left: left, right: right }
+    let mut table: BoolTruthTable
+    let rejected: bool = !check_bool_obligation(obligation, &table)
+    obligation.instructions[pc] = original
+    return rejected
+}
+
+function check_malformed_operands() -> bool {
+    let mut obligation: BoolObligation
+    if !extract_source("theorem shape(a: bool, b: bool) { therefore a == !b }", &obligation) ||
+        !checked_word_is(&obligation, 6) {
+        return false
+    }
+    # Unknown tags and exact leaf/unary sentinels.
+    if !rejects_instruction(&obligation, 0, 99, -1, -1) ||
+        !rejects_instruction(&obligation, 3, -1, 0, 2) ||
+        !rejects_instruction(&obligation, 0, BoolOp_True, 0, -1) ||
+        !rejects_instruction(&obligation, 0, BoolOp_False, -1, 0) ||
+        !rejects_instruction(&obligation, 0, BoolOp_Param, -1, -1) ||
+        !rejects_instruction(&obligation, 0, BoolOp_Param, 2, -1) ||
+        !rejects_instruction(&obligation, 0, BoolOp_Param, 0, 0) ||
+        !rejects_instruction(&obligation, 2, BoolOp_Not, 1, 0) {
+        return false
+    }
+    # Underflow, out-of-order, forward, self and already consumed operands.
+    return rejects_instruction(&obligation, 0, BoolOp_Not, -1, -1) &&
+        rejects_instruction(&obligation, 1, BoolOp_Eq, 0, 0) &&
+        rejects_instruction(&obligation, 2, BoolOp_Not, 0, -1) &&
+        rejects_instruction(&obligation, 2, BoolOp_Not, 3, -1) &&
+        rejects_instruction(&obligation, 2, BoolOp_Not, 2, -1) &&
+        rejects_instruction(&obligation, 3, BoolOp_Eq, 2, 0) &&
+        rejects_instruction(&obligation, 3, BoolOp_Eq, 0, -1) &&
+        rejects_instruction(&obligation, 3, BoolOp_Eq, 0, 3) &&
+        rejects_instruction(&obligation, 3, BoolOp_Eq, 0, 2147483647) &&
+        rejects_instruction(&obligation, 3, BoolOp_Eq, 2, 2) &&
+        rejects_instruction(&obligation, 3, BoolOp_Eq, 0, 1)
+}
+
+function check_extra_or_missing_instructions() -> bool {
+    let mut obligation: BoolObligation
+    let mut table: BoolTruthTable
+    if !extract_source("theorem shape() { therefore true or false }", &obligation) ||
+        !checked_word_is(&obligation, 1) {
+        return false
+    }
+    obligation.instruction_count = 2
+    if check_bool_obligation(&obligation, &table) { return false }
+    obligation.instruction_count = 3
+    let _trailing: i32 = append_instruction(&obligation, BoolOp_False, -1, -1)
+    if check_bool_obligation(&obligation, &table) { return false }
+
+    obligation.instruction_count = 0
+    let _dead: i32 = append_instruction(&obligation, BoolOp_True, -1, -1)
+    let left: i32 = append_instruction(&obligation, BoolOp_True, -1, -1)
+    let right: i32 = append_instruction(&obligation, BoolOp_False, -1, -1)
+    let _or: i32 = append_instruction(&obligation, BoolOp_Or, left, right)
+    return !check_bool_obligation(&obligation, &table)
+}
+
+function check_changed_subjects() -> bool {
+    let mut obligation: BoolObligation
+    if !extract_source("theorem first(a: bool, b: bool) { therefore a == a }", &obligation) ||
+        !checked_word_is(&obligation, 15) {
+        return false
+    }
+    obligation.instructions[2].op.tag = BoolOp_Ne
+    if !checked_word_is(&obligation, 0) { return false }
+    obligation.instructions[2].op.tag = BoolOp_Eq
+    obligation.instructions[1].left = 1
+    if !checked_word_is(&obligation, 9) { return false }
+    # A distinct, canonical tautology is still accepted on its own terms.
+    return extract_source("theorem second(a: bool, b: bool) { therefore b or !b }", &obligation) &&
+        checked_word_is(&obligation, 15)
+}
+
+function main() -> i32 {
+    if !check_canonical() { return 1 }
+    if !check_truth_table("theorem mixed(a: bool, b: bool, c: bool) { therefore (b and !a) or ((a != c) && (b == false)) }",
+        "bool,bool,bool", "x1 x0 not and x0 x2 == not x1 false == and or") {
+        return 2
+    }
+    if !check_truth_table("theorem claim(a: bool, b: bool) { therefore not (a and b) == (not a or not b) }",
+        "bool,bool", "x0 x1 and not x0 not x1 not or ==") {
+        return 3
+    }
+    if !check_truth_table("theorem wrong(a: bool, b: bool) { therefore not (a and b) == (not a and not b) }",
+        "bool,bool", "x0 x1 and not x0 not x1 not and ==") {
+        return 4
+    }
+    if !check_generated_tables() { return 5 }
+    if !check_shape_bounds() { return 6 }
+    if !check_malformed_operands() { return 7 }
+    if !check_extra_or_missing_instructions() { return 8 }
+    if !check_changed_subjects() { return 9 }
+    return 0
+}

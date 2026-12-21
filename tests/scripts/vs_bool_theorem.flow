@@ -1,6 +1,8 @@
 import "tools/flow_cli/sys.flow"
 import "tests/scripts/harness.flow"
 
+const UNSUPPORTED: string = "unsupported: expected one bool theorem with a single therefore assertion\n"
+
 function check(source: string, status: i32, expected: string) -> i32 {
     let path: string = t_tmp() + "/theorem.flow"
     if !write_text(path, source) {
@@ -9,46 +11,93 @@ function check(source: string, status: i32, expected: string) -> i32 {
     let argv: ptr<ProcStrs> = sl_of3("./flow", "tool", "vs_bool_theorem")
     sl_push(argv, path)
     let rc: i32 = t_run_argv(argv)
-    let report: string = read_text(t_out()) + read_text(t_err())
-    if !a_eq_int(rc, status, "exit status") || !a_contains(report, expected) {
-        println(report)
+    let out: string = read_text(t_out())
+    let err: string = read_text(t_err())
+    if !a_eq_int(rc, status, "exit status") || !a_eq(out, expected, "stdout") || !a_eq(err, "", "stderr") {
+        println(out + err)
         return T_FAIL
     }
     return T_PASS
 }
 
+function inequality_chain(terms: i32, first: string) -> string {
+    let mut source: string = "theorem chain() { therefore " + first
+    let mut i: i32 = 1
+    while i < terms {
+        source = source + " != false"
+        i = i + 1
+    }
+    return source + " }"
+}
+
+function padded_source(bytes: i32) -> string {
+    let source: string = "theorem padded() { therefore true }\n#"
+    let count: i32 = bytes - s_len(source)
+    let mut padding: string = " "
+    while s_len(padding) < count {
+        padding = padding + padding
+    }
+    return source + s_slice(padding, 0, count)
+}
+
 function main() -> i32 {
     t_begin("vs_bool_theorem")
     t_start()
-    t_end("bool_identity", check("# Boolean distributivity\ntheorem identity(a: bool, b: bool, c: bool) {\n therefore (a and (b or c)) == ((a and b) or (a and c))\n}\n", 0, "bounded: 8 assignments"))
+    t_end("bool_identity", check("# Boolean distributivity\ntheorem identity(a: bool, b: bool, c: bool) {\n therefore (a and (b or c)) == ((a and b) or (a and c))\n}\n", 0, "bounded: 8 assignments\n"))
     t_start()
-    t_end("counterexample", check("theorem wrong(a: bool, b: bool) { therefore a == b }\n", 1, "refuted: a=true b=false therefore=false"))
+    t_end("counterexample", check("theorem wrong(a: bool, b: bool) { therefore a == b }\n", 1, "refuted: a=true b=false therefore=false\n"))
     t_start()
-    t_end("closed_assertion", check("theorem closed() { therefore !false != false }", 0, "bounded: 1 assignments"))
+    t_end("de_morgan", check("theorem claim(a: bool, b: bool) { therefore not (a and b) == (not a or not b) }", 0, "bounded: 4 assignments\n"))
     t_start()
-    t_end("unknown_variable", check("theorem unknown(a: bool) { therefore true or missing }", 2, "unsupported:"))
+    t_end("de_morgan_mutant", check("theorem wrong(a: bool, b: bool) { therefore not (a and b) == (not a and not b) }", 1, "refuted: a=true b=false therefore=false\n"))
     t_start()
-    t_end("non_bool", check("theorem typed(a: u8) { therefore a == a }", 2, "unsupported:"))
+    t_end("closed_assertion", check("theorem closed() { therefore !false != false }", 0, "bounded: 1 assignments\n"))
     t_start()
-    t_end("missing_annotation", check("theorem untyped(a) { therefore a == a }", 2, "unsupported:"))
+    t_end("closed_refutation", check("theorem closed() { therefore false }", 1, "refuted: therefore=false\n"))
     t_start()
-    t_end("duplicate_param", check("theorem duplicate(a: bool, a: bool) { therefore a == a }", 2, "unsupported:"))
+    t_end("twelve_params", check("theorem max(a: bool, b: bool, c: bool, d: bool, e: bool, f: bool, g: bool, h: bool, i: bool, j: bool, k: bool, l: bool) { therefore l or not l }", 0, "bounded: 4096 assignments\n"))
     t_start()
-    t_end("import", check("theorem first() { therefore true }\nimport local", 2, "unsupported:"))
+    t_end("first_refutation_at_row_64", check("theorem boundary(a: bool, b: bool, c: bool, d: bool, e: bool, f: bool, g: bool) { therefore !g }",
+        1, "refuted: a=false b=false c=false d=false e=false f=false g=true therefore=false\n"))
     t_start()
-    t_end("ignored_attribute", check("@only(never) theorem hidden() { therefore false }\ntheorem shown() { therefore true }", 2, "unsupported:"))
+    t_end("only_refutation_at_row_4095", check("theorem last(a: bool, b: bool, c: bool, d: bool, e: bool, f: bool, g: bool, h: bool, i: bool, j: bool, k: bool, l: bool) { therefore !(a and b and c and d and e and f and g and h and i and j and k and l) }",
+        1, "refuted: a=true b=true c=true d=true e=true f=true g=true h=true i=true j=true k=true l=true therefore=false\n"))
     t_start()
-    t_end("truncated", check("theorem truncated(a: bool) { therefore a", 2, "unsupported:"))
+    t_end("thirteen_params", check("theorem excess(a: bool, b: bool, c: bool, d: bool, e: bool, f: bool, g: bool, h: bool, i: bool, j: bool, k: bool, l: bool, m: bool) { therefore true }", 2, UNSUPPORTED))
     t_start()
-    t_end("extra_assertion", check("theorem two() { therefore true therefore false }", 2, "unsupported:"))
+    t_end("inequality_chain_255_tokens", check(inequality_chain(124, "!false"), 0, "bounded: 1 assignments\n"))
     t_start()
-    t_end("method", check("theorem method() { therefore true by smt }", 2, "unsupported:"))
+    t_end("over_token_budget", check(inequality_chain(125, "true"), 2, UNSUPPORTED))
     t_start()
-    t_end("assume_parameter_collision", check("theorem claim(a: bool) { assume a therefore a }", 2, "unsupported:"))
+    t_end("source_byte_budget", check(padded_source(4096), 0, "bounded: 1 assignments\n"))
     t_start()
-    t_end("assume_claim_with_argument", check("theorem claim(a: bool) { assume known(a) therefore a }", 2, "unsupported:"))
+    t_end("over_source_byte_budget", check(padded_source(4097), 2, UNSUPPORTED))
     t_start()
-    t_end("unsupported_call", check("theorem call(a: bool) { therefore a(a) }", 2, "unsupported:"))
+    t_end("unknown_variable", check("theorem unknown(a: bool) { therefore true or missing }", 2, UNSUPPORTED))
+    t_start()
+    t_end("non_bool", check("theorem typed(a: u8) { therefore a == a }", 2, UNSUPPORTED))
+    t_start()
+    t_end("missing_annotation", check("theorem untyped(a) { therefore a == a }", 2, UNSUPPORTED))
+    t_start()
+    t_end("duplicate_param", check("theorem duplicate(a: bool, a: bool) { therefore a == a }", 2, UNSUPPORTED))
+    t_start()
+    t_end("import", check("theorem first() { therefore true }\nimport local", 2, UNSUPPORTED))
+    t_start()
+    t_end("ignored_attribute", check("@only(never) theorem hidden() { therefore false }\ntheorem shown() { therefore true }", 2, UNSUPPORTED))
+    t_start()
+    t_end("truncated", check("theorem truncated(a: bool) { therefore a", 2, UNSUPPORTED))
+    t_start()
+    t_end("extra_assertion", check("theorem two() { therefore true therefore false }", 2, UNSUPPORTED))
+    t_start()
+    t_end("method", check("theorem method() { therefore true by smt }", 2, UNSUPPORTED))
+    t_start()
+    t_end("assume_parameter_collision", check("theorem claim(a: bool) { assume a therefore a }", 2, UNSUPPORTED))
+    t_start()
+    t_end("assume_claim_with_argument", check("theorem claim(a: bool) { assume known(a) therefore a }", 2, UNSUPPORTED))
+    t_start()
+    t_end("named_assumption", check("theorem claim(a: bool) { assume «known premise» therefore a }", 2, UNSUPPORTED))
+    t_start()
+    t_end("unsupported_call", check("theorem call(a: bool) { therefore a(a) }", 2, UNSUPPORTED))
     t_done()
     return 0
 }
