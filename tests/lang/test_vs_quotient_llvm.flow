@@ -1,3 +1,4 @@
+import "tests/mlir_commands/quotient_llvm_arm64_model.flow"
 import "tests/mlir_commands/quotient_llvm_model.flow"
 import "tools/flow_cli/sys.flow"
 import std.process { ProcStrs }
@@ -185,6 +186,37 @@ function identity_controls() -> bool {
         "quotient contract x=0 d=0"
 }
 
+function linked_leaf_controls() -> bool {
+    let words: [i64; 8] = [0x72001c3f, 0x540000a0, 0x12001c28, 0x12001c09,
+        0x1ac80920, 0xd65f03c0, 0x52800000, 0xd65f03c0]
+    let mut bytes: [u8; 33]
+    let mut k: i32 = 0
+    while k < 32 {
+        bytes[k] = ((words[k / 4] >> (8 * (k % 4))) & 255) as u8
+        k = k + 1
+    }
+    let unsupported: string = "unsupported arm64 quotient leaf"
+    if check_quotient_arm64_leaf(&bytes[0], 32) != "" ||
+        check_quotient_arm64_leaf(&bytes[0], 31) != unsupported ||
+        check_quotient_arm64_leaf(&bytes[0], 33) != unsupported ||
+        check_quotient_arm64_leaf(null, 32) != unsupported { return false }
+
+    bytes[4] = 0x80
+    if check_quotient_arm64_leaf(&bytes[0], 32) != unsupported { return false }
+    bytes[4] = 0xa0
+    bytes[20] = 1
+    if check_quotient_arm64_leaf(&bytes[0], 32) != unsupported { return false }
+    bytes[20] = 0xc0
+    bytes[24] = 0x20
+    if check_quotient_arm64_leaf(&bytes[0], 32) != "arm64 return x=0 d=0 expected=0 actual=1" { return false }
+    bytes[24] = 0
+
+    # Exchange the UDIV inputs without changing the instruction shape.
+    bytes[16] = 0
+    bytes[18] = 0xc9
+    return check_quotient_arm64_leaf(&bytes[0], 32) == "arm64 return x=1 d=2 expected=0 actual=2"
+}
+
 function main() -> i32 {
     if !model_reports(SAMPLE_LLVM, "") { return 1 }
     if !grammar_controls() { return 2 }
@@ -193,5 +225,6 @@ function main() -> i32 {
     let llvm: Bytes = quotient_bytes(s_slice(SAMPLE_LLVM, 0, s_len(SAMPLE_LLVM)))
     llvm.data[30] = 0
     if check_quotient_lowering(quotient_bytes(SAMPLE_TYPED), llvm) != "unsupported LLVM IR" { return 5 }
+    if !linked_leaf_controls() { return 6 }
     return 0
 }
