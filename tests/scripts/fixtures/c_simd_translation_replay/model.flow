@@ -1,0 +1,104 @@
+import "tools/flow_cli/sys.flow"
+import "tools/doc_examples/sha256.flow"
+import std.process { proc_argc, proc_argv }
+
+const FRAME_BYTES: i32 = 104
+
+function bounded_file(path: string, limit: i64) -> Bytes {
+    let size: i64 = file_size(path)
+    if size <= 0 or size > limit { return Bytes { data: null, len: -1 } }
+    let bytes: Bytes = read_bytes(path)
+    return if bytes.len == size { bytes } else { Bytes { data: null, len: -1 } }
+}
+
+function exact_text(bytes: Bytes) -> string {
+    if bytes.len <= 0 { return "" }
+    let text: string = bytes.data as string
+    return if bytes.len == s_len(text) { text } else { "" }
+}
+
+function identity(lines: ptr<ProcStrs>, key: string, expected: string) -> bool {
+    let mut count: i32 = 0
+    for i in 0..sl_len(lines) {
+        let line: string = sl_get(lines, i)
+        if s_starts(line, key) {
+            if not s_eq(line, key + expected) { return false }
+            count = count + 1
+        }
+    }
+    return count == 1
+}
+
+function file_identity(lines: ptr<ProcStrs>, key: string, arg: i32) -> bool {
+    let bytes: Bytes = bounded_file(proc_argv(arg), 4194304)
+    return bytes.len > 0 and identity(lines, key, sha256_hex_bytes(bytes.data, bytes.len))
+}
+
+# Encode the exact binary32 representation of the small nonnegative integer
+# model outputs directly, including positive zero, without floating arithmetic.
+function binary32(value: i32) -> i32 {
+    if value == 0 { return 0 }
+    let mut leading: i32 = 1
+    let mut exponent: i32 = 0
+    while leading * 2 <= value {
+        leading = leading * 2
+        exponent = exponent + 1
+    }
+    return ((127 + exponent) << 23) + ((value - leading) << (23 - exponent))
+}
+
+function expected_lane(phase: i32, array_id: i32, lane: i32) -> i32 {
+    let a: i32 = lane + 1
+    if array_id == 0 { return a }
+    if array_id == 1 { return 2 * a }
+    if phase == 0 { return 1 }
+    let axpy: i32 = 1 + 2 * a
+    return if phase == 1 { axpy } else { 2 * axpy }
+}
+
+# A named small integer is printed only when the observed bits encode one.
+function observed_lane(bits: i32) -> string {
+    for value in 0..35 {
+        if binary32(value) == bits { return s_itoa(value) }
+    }
+    return "unexpected binary32 bits"
+}
+
+function replay_rows(raw: Bytes, route: i32) -> i32 {
+    if raw.len != 3 * FRAME_BYTES { return 2 }
+    let mut words: [i32; 26]
+    let mut names: [string; 3] = ["a", "b", "c"]
+    for phase in 0..3 {
+        memcpy(&words[0], &raw.data[phase * FRAME_BYTES], FRAME_BYTES)
+        if words[0] != route or words[1] != phase { return 2 }
+        for array_id in 0..3 {
+            for lane in 0..8 {
+                let expected: i32 = expected_lane(phase, array_id, lane)
+                let observed: i32 = words[2 + array_id * 8 + lane]
+                if observed != binary32(expected) {
+                    outln("phase " + s_itoa(phase) + " " + names[array_id] + "[" + s_itoa(lane) + "] expected " +
+                        s_itoa(expected) + " observed " + observed_lane(observed))
+                    return 3
+                }
+            }
+        }
+    }
+    outln("3 frames, 72 lanes")
+    return 0
+}
+
+function main() -> i32 {
+    if proc_argc() != 9 { return 2 }
+    let route: string = proc_argv(1)
+    if route != "0" and route != "1" and route != "2" { return 2 }
+    let raw: Bytes = bounded_file(proc_argv(6), 16384)
+    let trusted: string = exact_text(bounded_file(proc_argv(7), 16384))
+    let offered: string = exact_text(bounded_file(proc_argv(8), 16384))
+    if raw.len <= 0 or trusted == "" or not s_ends(trusted, "\n") or
+        not s_eq(offered, trusted + "trace-sha256=" + sha256_hex_bytes(raw.data, raw.len) + "\n") { return 4 }
+    let lines: ptr<ProcStrs> = s_lines(trusted)
+    if not identity(lines, "route=", route) or not file_identity(lines, "source-sha256=", 2) or
+        not file_identity(lines, "emitted-sha256=", 3) or not file_identity(lines, "instrumented-sha256=", 4) or
+        not file_identity(lines, "observer-executable-sha256=", 5) { return 4 }
+    return replay_rows(raw, if route == "0" { 0 } else { if route == "1" { 1 } else { 2 } })
+}
