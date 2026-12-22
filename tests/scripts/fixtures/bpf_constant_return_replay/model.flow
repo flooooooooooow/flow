@@ -1,0 +1,127 @@
+import "tools/flow_cli/sys.flow"
+import "tools/doc_examples/sha256.flow"
+import "tests/scripts/fixtures/bpf_constant_return_replay/elf.flow"
+import std.process { proc_argc, proc_argv }
+
+const FIRST_IR: i32 = 13
+const FIRST_OBJECT: i32 = 17
+const ELF_SOURCE: i32 = 25
+const TRACE: i32 = 26
+const PROFILE: string = "profile=bpf-constant-return-v1\n"
+
+function read_bounded(path: string, max_size: i64) -> Bytes {
+    let size: i64 = file_size(path)
+    if size <= 0 or size > max_size { return Bytes { data: null, len: -1 } }
+    let bytes: Bytes = read_bytes(path)
+    return if bytes.len == size { bytes } else { Bytes { data: null, len: -1 } }
+}
+
+function text(bytes: Bytes) -> string {
+    if bytes.len <= 0 { return "" }
+    let s: string = bytes.data as string
+    return if bytes.len == s_len(s) { s } else { "" }
+}
+
+function hash_file(path: string) -> string {
+    let bytes: Bytes = read_bounded(path, 268435456)
+    if bytes.len <= 0 { return "" }
+    let hash: string = sha256_hex_bytes(bytes.data, bytes.len)
+    free(bytes.data)
+    return hash
+}
+
+function record(objects: ptr<Bytes>, irs: ptr<Bytes>, raw: Bytes) -> string {
+    if raw.len <= 0 { return "" }
+    let self: string = hash_file(proc_argv(0))
+    if self == "" { return "" }
+    let names: ptr<ProcStrs> = s_words("corpus options toolchain flowc clang mlir-opt mlir-translate target-tool model-source answer.flow socket_filter.flow " +
+        "answer-O2.ll answer-O3.ll socket-O2.ll socket-O3.ll " +
+        "answer-O2-direct.o answer-O2-staged.o answer-O3-direct.o answer-O3-staged.o " +
+        "socket-O2-direct.o socket-O2-staged.o socket-O3-direct.o socket-O3-staged.o")
+    let mut result: string = PROFILE + "model-sha256=" + self + "\n"
+    for i in 0..sl_len(names) {
+        let index: i32 = i + 2
+        let mut hash: string = ""
+        if index >= FIRST_OBJECT {
+            let image: Bytes = objects[index - FIRST_OBJECT]
+            if image.len <= 0 { return "" }
+            hash = sha256_hex_bytes(image.data, image.len)
+        } elif index >= FIRST_IR {
+            let image: Bytes = irs[index - FIRST_IR]
+            if image.len <= 0 { return "" }
+            hash = sha256_hex_bytes(image.data, image.len)
+        } else {
+            hash = hash_file(proc_argv(index))
+        }
+        if hash == "" { return "" }
+        result = result + sl_get(names, i) + "-sha256=" + hash + "\n"
+    }
+    let reader: string = hash_file(proc_argv(ELF_SOURCE))
+    if reader == "" { return "" }
+    return result + "elf-source-sha256=" + reader + "\ntrace-sha256=" + sha256_hex_bytes(raw.data, raw.len) + "\n"
+}
+
+function verify_llvm(irs: ptr<Bytes>) -> bool {
+    for i in 0..4 {
+        let body: string = if i < 2 { "define i32 @answer() {\n  ret i32 42\n}\n" } else {
+            "define i32 @socket_filter(ptr %0) {\n  ret i32 0\n}\n"
+        }
+        let expected: string = "; ModuleID = 'LLVMDialectModule'\nsource_filename = \"LLVMDialectModule\"\n\n" +
+            body + "\n!llvm.module.flags = !{!0}\n\n!0 = !{i32 2, !\"Debug Info Version\", i32 3}\n"
+        let ir: Bytes = irs[i]
+        if not s_eq(text(ir), expected) { return false }
+    }
+    return true
+}
+
+function main() -> i32 {
+    let argc: i32 = proc_argc()
+    if argc != 27 and argc != 29 { return 2 }
+    let action: string = proc_argv(1)
+    if (argc == 27 and action != "record") or (argc == 29 and action != "replay") { return 2 }
+    let mut irs: [Bytes; 4]
+    for i in 0..4 {
+        irs[i] = read_bounded(proc_argv(FIRST_IR + i), 4096)
+    }
+    let mut objects: [Bytes; 8]
+    for i in 0..8 {
+        objects[i] = read_bounded(proc_argv(FIRST_OBJECT + i), 65536)
+    }
+    let mut raw: Bytes = Bytes { data: null, len: -1 }
+    if argc == 29 {
+        raw = read_bounded(proc_argv(TRACE), 16384)
+        let trusted: string = text(read_bounded(proc_argv(TRACE + 1), 16384))
+        let offered: string = text(read_bounded(proc_argv(TRACE + 2), 16384))
+        if trusted == "" or trusted != offered or trusted != record(&objects[0], &irs[0], raw) { return 4 }
+    }
+    if not verify_llvm(&irs[0]) { return 2 }
+    let mut trace: string = ""
+    let mut witness: string = ""
+    for i in 0..8 {
+        let socket: bool = i >= 4
+        let leaf: BpfLeaf = bpf_leaf(objects[i], socket)
+        if leaf.error != "" {
+            outln("object " + s_itoa(i) + ": " + leaf.error)
+            return 2
+        }
+        let name: string = if socket { "socket_filter" } else { "answer" }
+        let label: string = name + " O" + s_itoa(2 + ((i / 2) % 2)) + (if i % 2 == 0 { " direct" } else { " staged" })
+        let value: string = if leaf.value >= 0 and leaf.value < 2147483648 {
+            s_itoa(leaf.value as i32)
+        } else { "out-of-model" }
+        let expected: i32 = if socket { 0 } else { 42 }
+        trace = trace + label + " r0=" + value + " opcode=" + s_itoa(leaf.opcode) +
+            " section-count=" + s_itoa(leaf.sections as i32) + " symbols=" + s_itoa(leaf.symbols as i32) + "\n"
+        if leaf.value != expected and witness == "" {
+            witness = label + " expected " + s_itoa(expected) + " observed " + value
+        }
+    }
+    if argc == 27 { return if write_text(proc_argv(TRACE), trace) { 0 } else { 2 } }
+    if raw.len != s_len(trace) or text(raw) != trace { return 2 }
+    if witness != "" {
+        outln(witness)
+        return 3
+    }
+    outln("8 BPF objects, 16 decoded instructions, 4 socket/GPL bindings")
+    return 0
+}
