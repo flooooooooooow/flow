@@ -31,6 +31,24 @@ Prove AI-authored or human-authored programs against independently controlled sp
 - [ ] Require independent validation before optimizer promotion; keep existing untrusted status fields from authorizing verified rewrites.
 - [ ] Reject stale, forged, mismatched, malformed and cyclic evidence; distinguish unknown, refuted, tested, bounded, guarded and proven.
 
+#### Private persisted FIR dependency closure replay
+
+[#2085](https://github.com/flooooooooooow/flow/pull/2085), merged at
+`ecfa84f1e780c49f37fd0fb2242df99bd2c71762`, replays the fixed direct
+two-file and transitive three-file closures for #2075's imported FIR
+fold. Two producer runs per fixture agree on the 954- and 1,136-byte
+records, respectively. A fresh checker binds ordered paths, exact source
+bytes and import edges, profile, settings, target, empty assumptions and
+its running image. The independent scanner and integer oracle compare
+the loader's inventory and resolved call chain, one reachable
+`254 + 1 → 255` fold and the entry return of 255 through exact EOF.
+Of 48 model-only controls in 11 groups, two accept and 46 refuse,
+including stale records, wrong paths or edges, and budget violations.
+The checker build, scanner and oracle, digest implementation,
+loader and FIR implementation under test, Linux procfs, host, loader
+and quiescent fixture directory remain trusted. General dependency binding
+and optimizer promotion remain open.
+
 ### VS-02: first actual verifier
 - [x] Check the same reviewed increment return-value contract against the exact Flow source, independently evaluated typed MLIR, and linked Linux x86-64 executable for all 256 byte inputs. See the [bounded increment slice](#same-subject-typed-mlir-and-linux-x86-64-increment-evidence).
 - [x] Check additional fixed subjects at their stated boundaries. See the [arm64 quotient](#linked-arm64-quotient-evidence), [x86-64 guarded call](#linked-linux-x86-64-guarded-call-evidence), [x86-64 four-byte sum](#same-subject-typed-mlir-and-linux-x86-64-counted-sum-evidence) and [linked Wasm increment](#linked-wasm-increment-evidence).
@@ -128,6 +146,23 @@ refinement controls. The caller selects the reference. General contract
 adequacy, implementation conformance and proof dependencies remain open
 under VS-05–07.
 
+#### Private persisted guarded-call composition replay
+
+[#2086](https://github.com/flooooooooooow/flow/pull/2086), merged at
+`e68dbc789ebef85f0f8cf0ae37a8c85b313efda0`, replays the reviewed
+`guarded → increment` source and typed graph from #2081 and #2077.
+Two producer runs agree on a 33,823-byte record binding the source, typed
+subject, four-clause contract, settings, assumptions, compiler and checker.
+A fresh checker validates the callee before using its claim at the caller,
+and compares the typed bytes with fresh strict emission from sealed snapshots.
+It checks 256 precondition rows per function, 65,280 callee and 65,536 caller
+candidate pairs (255 and 256 permitted), 255 call entailments, one fallback
+and 512 implementation returns. A widened callee postcondition refutes
+entailment at `(1, 0)` even after rebinding the record. Replay assumes the
+private producer and checker, compiler snapshot, digest implementation, host,
+loader and quiescent test inputs. General composition and proof dependencies
+remain open.
+
 ### VS-08 to VS-13: domain and deployment
 - [ ] VS-08: IEEE floating-point semantics, rounding, exceptional values and certified numerical error for one DSP kernel; separate real arithmetic from machine arithmetic.
 - [ ] VS-09: effects, memory model, allocation/lifetime/aliasing, bounds, initialization, FFI contracts and restricted relational information flow; explicit trust boundaries.
@@ -135,6 +170,21 @@ under VS-05–07.
 - [ ] VS-11: validate one GPU kernel (bounds, races, barriers, memory ordering, numeric semantics); qualify each target separately on actual hardware.
 - [ ] VS-12: agent skill and repair loop with fixed specification, isolated proof generation, machine-readable goals and budget limits.
 - [ ] VS-13: pilots in ecosystem repositories, measured proof coverage, cost and failure rates.
+
+#### Native ABI v1 replay
+
+The native fixtures use independent models to replay recorded observations.
+They trust the generated ABI projections, observers, models, compiler,
+linker, runtime, native representations and private inputs. Artifact hashes
+bind local consistency. General lifetime, aliasing, runtime and FFI
+guarantees remain open.
+
+| Merged fixture | Measured evidence and limit |
+| --- | --- |
+| [#2090](https://github.com/flooooooooooow/flow/pull/2090), `7a21692723c93021c5c33e1ec33467fe26b80a73` | Seven shared OWN seed/refusal/retry traces across C and checked Flow yield 42 observations, 28 successes and 14 refusals. Replay checks the seven descriptor fields and 20 payload words per observation. A context-token substitution changes 14 successful Flow context fields. Callbacks stay inert and returned pointers are observed without dereferencing them through the descriptor. |
+| [#2091](https://github.com/flooooooooooow/flow/pull/2091), `fb385790ab8cfce0cc63389b9374a94dad1e44c8` | Six synchronous C/Rust `pick` traces yield 18 snapshots and six Flow calls: four nonnull identities, two null identities, zero callback entries inside `pick` and four calls after return. Equal-result callbacks distinguish target identity, and an early invocation fails on the first nonnull return. Asynchronous callbacks and function-pointer lifetime remain open. |
+| [#2092](https://github.com/flooooooooooow/flow/pull/2092), `af31cabc6fc6f232bb0e1af0a6b07200b985d2f0` | Eight C/Rust span traces yield 32 snapshots, 256 backing-word observations, 16 sums, eight fills and 14 changed words. Omitting an interior store fails at length two, and the inclusive-bound C control changes a sentinel at length zero. Replay covers valid pointer/i32-length frames at snapshot boundaries. [Hosted Rust execution](https://github.com/flooooooooooow/flow/pull/2092#issuecomment-7932940651) |
+| [#2093](https://github.com/flooooooooooow/flow/pull/2093), `455e2a965daa4f67d09355b43a55a6cf4715beac` | Eight C/Rust `Packet` calls yield 24 rows, 120 named scalar observations and two layout rows. Replay checks signed-zero bits, the selected f64 doubling, unchanged tag and f32 coordinates, and named Linux x86-64 layout. The returned-coordinate substitution fails at the first result. Padding and invalid enum representations are outside scope. [Hosted Rust execution](https://github.com/flooooooooooow/flow/pull/2093#issuecomment-7933280250) |
 
 ### VP-14 to VP-18: Rattle-level compilation research
 - [ ] VP-14: formalize source-to-IR lowering or validate each translation; state all remaining frontend trust.
@@ -508,6 +558,34 @@ correctness and target promotion remain open.
 [Node fixture](https://github.com/flooooooooooow/flow/blob/a350d39284210a99b066039e95c278be626c5421/tests/mlir_commands/wasm32_increment.flow) ·
 [Strict fixture](https://github.com/flooooooooooow/flow/blob/a350d39284210a99b066039e95c278be626c5421/tests/lang/test_vs_executable_wasm32.flow)
 
+#### Checked raw LLVM handoffs
+
+These LLVM/MLIR/Clang 22.1.8 checks cover complete admitted module shapes
+through EOF and hand the checked bytes to Clang. The fixed parsers and models,
+tools, host and private workspaces remain trusted. The Linux x86-64 fixtures
+also assume sealed procfds and their existing callable-symbol contracts.
+The Wasm fixture trusts the private byte adapter, LLD and Node. General LLVM
+semantics and backend correctness remain open.
+
+| Merged fixture | Measured evidence and limit |
+| --- | --- |
+| [#2087](https://github.com/flooooooooooow/flow/pull/2087), `b1ed9a569ce82fec60fbbc200d13ef35c4006378` | The 1,774-byte counted-sum module has four byte reads, four loop trips, five loop tests and one affine return. An exact histogram accounts symbolically for all 4,294,967,296 four-byte inputs and totals 0–1,020. Separately each native scalar and SSE2 driver makes 1,027 calls. Eleven model-only controls include a fifth read that the old route optimized away. Both Clang inputs are sealed copies. Stable initialized bytes and a nonwrapping base are assumed. |
+| [#2088](https://github.com/flooooooooooow/flow/pull/2088), `c94baae1dd979dde38cca51d2bcd40b742872558` | The raw (635-byte) and noinline (688-byte) guarded modules each check 256 caller inputs, 256 leaf returns, 255 admitted contract returns, 255 exact calls with the original argument and one zero fallback. Sixteen controls, eight per stage, include a forbidden `increment(0)` call that the old route erased. The raw check precedes `forceattrs`. Clang consumes the sealed, checked noinline bytes. |
+| [#2089](https://github.com/flooooooooooow/flow/pull/2089), `80b0665bde6fb11c2ac5cfc6edb2aae63064319b` | The 360-byte increment module checks 256 returns with no poison, memory access or call. Exact checked bytes go to Clang over stdin. The 256 LLVM results agree with 256 linked-Wasm and 256 Node observations under byte projection. Seven LLVM controls include a narrowing operation that introduces poison at 255 while leaving the old linked Wasm bytes unchanged. Sixteen linked controls remain in the gate. |
+
+#### Native C replay for nested arrays and ordered matches
+
+Both fixtures use same-translation-unit observers and independent models.
+They trust the compiler, linker, runtime and observed host, observer, model
+and private files. Local digest binding covers the observed artifacts.
+General array and match semantics, cross-translation-unit ABI and alternate
+backends remain open.
+
+| Merged fixture | Measured evidence and limit |
+| --- | --- |
+| [#2094](https://github.com/flooooooooooow/flow/pull/2094), `86db4828ba23d02c944672d7aef632c2fb7bd83c` | Two internal `[4][3]i32` return functions over 64 roots yield 128 arrays, 512 ordered rows and 1,536 cells. A row-copy substitution first fails at root 1, `from_rows[2][0]`, with 11 in place of 1. The legacy golden and strict runner accept the fixture and mutant. [Hosted Clang execution](https://github.com/flooooooooooow/flow/pull/2094#issuecomment-7933964782) |
+| [#2095](https://github.com/flooooooooooow/flow/pull/2095), `11d8b53d274452c01809f0e86b79c64c83771a16` | The ordered-arm model covers all 64 triples in `{-2, -1, 0, 1}³`, with arm counts 16/12/12/24. The inclusive guard yields nine mismatches, first at `(-1, 1, -1)`. Arm-precedence and wrong-bound controls yield four and ten mismatches. The unchanged legacy executable accepts the inclusive guard. |
+
 ## Acceptance matrix
 
 | Case | Required outcome |
@@ -585,17 +663,39 @@ results within their recorded scope.
 | Compilation target: Linux x86-64, one linked guarded call edge | **Bounded and tested.** Both the C and MLIR builds pass all 256 caller inputs, 255 callee inputs and exact tail-call paths, and the zero fallback. The independent typed check covers the same contract and direct call. Value-preserving inlining and a byte-identical decoy fail the edge check. The exact static ELF artifacts and separate build routes are recorded under the restricted callable-symbol assumptions. General backend, process and runtime guarantees remain open. [#2069](https://github.com/flooooooooooow/flow/pull/2069) · [Guarded call artifacts and controls](#linked-linux-x86-64-guarded-call-evidence) |
 | Compilation target: Linux x86-64, fixed four-byte sum | **Bounded and tested.** The exact typed MLIR and the complete scalar and SSE2 leaves have independent affine checks across the `256^4` domain. Each native run supplies 1,027 guard-page calls. Other byte-array extents and instruction shapes, general backend correctness and process behavior remain open. [Counted sum artifacts and controls](#same-subject-typed-mlir-and-linux-x86-64-counted-sum-evidence) |
 | Compilation target: Wasm32, one complete linked module profile | **Bounded and tested.** The complete reader and Node agree on 256 raw and projected returns and the checker rejects 16 linked controls. The result is scoped to the exact LLVM/LLD 22 output profile and the reviewed byte adapter. The platform tier decision and general Wasm validation remain open. [Wasm artifact and controls](#linked-wasm-increment-evidence) |
+| Compilation stage: persisted FIR dependency closure (VS-01/VS-04) | **Advisory, bounded, independently replayed.** [Two fixed closure shapes and one fold](#private-persisted-fir-dependency-closure-replay). |
+| Source and typed control flow: persisted guarded-call composition (VS-06/VS-07) | **Advisory, bounded, independently replayed.** [One reviewed call edge and its contracts](#private-persisted-guarded-call-composition-replay). |
+| Runtime and FFI: checked OWN, callbacks, spans and aggregate values (VS-09) | **Tested with independent trace replay.** [Fixed native ABI v1 fixtures](#native-abi-v1-replay). |
+| Compilation stage: counted sum, guarded call and Wasm increment through LLVM IR (VP-16) | **Advisory, bounded.** [Three checked LLVM handoffs](#checked-raw-llvm-handoffs). |
+| Compilation stage: nested array returns and ordered guarded destructuring (VP-16) | **Tested with independent trace replay.** [Fixed native C fixtures](#native-c-replay-for-nested-arrays-and-ordered-matches). |
 
-These per-subject checks close bounded slices. Private persisted increment
-and Boolean replay complement the independent unary expression and typed
-division no-fault certificates. General VS-01 evidence binding and VS-02
-proof checking, a canonical public typed certificate format and proof
-kernel, a general source-to-IR theorem, standard SMT certificate checking,
-general backend validation, whole-program equivalence, and general runtime
-and FFI verification remain open. Platform qualification and production
-promotion retain their separate gates.
+These per-subject checks close bounded slices. Private persisted increment,
+Boolean, FIR closure and guarded-call replay complement the independent
+unary expression and typed division no-fault certificates. Checked LLVM
+handoffs and native C/FFI trace replays cover the named fixtures.
+General VS-01 evidence binding and VS-02 proof checking remain open,
+including a canonical public typed certificate format, proof kernel and
+standard SMT certificate checking. General VS-08 numerical guarantees,
+VS-09 effect, memory, runtime and FFI verification, VP-14 source-to-IR
+validation, VP-16 backend validation and whole-program equivalence remain
+open. Platform qualification and production promotion retain their separate
+gates.
 
 Continue VS-01 and VS-02 in separate narrow slices. Review the evidence binding and promotion boundary, and validate the connection between the finite scalar verifier and Flow obligations with positive and negative controls. Keep the trusted fragment limited until these gates pass.
+
+### Additional bounded backend and DSL evidence
+
+The PRs below merged through the protected queue after focused replay,
+independent review and exact-head and merge-group checks. The native
+observations trust the reviewed fixture, compiler, linker, runtime and host,
+observer, independent model and private files. Artifact hashes bind local
+consistency rather than authenticate provenance.
+
+| Bounded scope | Checked measurements and limits |
+| --- | --- |
+| [#2096](https://github.com/flooooooooooow/flow/pull/2096), C effect restoration (VS-09, VP-16) | Nine seed pairs with two repetitions yield 18 calls, 36 snapshots, 72 slot identities, 198 ordered output lines and 18 zero returns. Omitting the Audit restore leaves Ledger in the NULL/NULL case. Always restoring NULL loses the Ledger seed. Replay checks thread-local slot identity at call boundaries and direct effect output. Intra-call restoration, nonlocal exits and concurrency remain open. |
+| [#2097](https://github.com/flooooooooooow/flow/pull/2097), finite binary32 reduction order (VS-08, VP-16) | Two real symbols yield 10,440 native results on all 5,220 vectors of length zero to three over 17 finite encodings. The integer model rounds each addition to nearest-even and checks result bits, including signed zero and overflow to infinity. Reversing the direct loop changes 200 results, first at `[1e8, -1e8, 1]`. The x86-64 SSE2 fixture assumes FTZ/DAZ disabled. General rounding modes, NaNs, exception flags and numerical error bounds remain open. |
+| [#2098](https://github.com/flooooooooooow/flow/pull/2098), periodic flow-block expansion (VP-14, VP-16) | Two generated structs and ten helpers produce byte-identical C from the source and raw expansion routes. Six dyadic timesteps over all sequences of length zero to three yield 259 sequences, 1,452 native step calls and 1,970 state rows. The clean corpus reaches 94 firings in one call. An integer-nanosecond model detects the reduced catch-up cap and residual-time loss. The observed binary64 toolchain and flags are assumed. General DSL lowering and a general catch-up ceiling remain open. |
 
 Existing reproduction commands from VS-00:
 
