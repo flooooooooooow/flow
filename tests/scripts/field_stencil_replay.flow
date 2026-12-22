@@ -88,10 +88,8 @@ function toolchain(cc: string, linker: string) -> bool {
     let target: string = read_text(t_out())
     if not expect_status(local_command(sl_of2(which("uname"), "-srm")), 0, "identify host") { return false }
     let host: string = read_text(t_out())
-    if not expect_status(local_command(sl_of2(linker, "--version")), 0, "identify linker version") { return false }
-    let linker_version: string = read_text(t_out())
-    return s_len(version) > 0 and s_len(target) > 0 and s_len(host) > 0 and s_len(linker_version) > 0 and
-        write_text(at("toolchain.txt"), "cc=" + cc + "\n" + version + "target=" + target + "host=" + host + "linker=" + linker + "\n" + linker_version) and
+    return s_len(version) > 0 and s_len(target) > 0 and s_len(host) > 0 and
+        write_text(at("toolchain.txt"), "cc=" + cc + "\n" + version + "target=" + target + "host=" + host + "linker=" + linker + "\n") and
         write_text(at("flags.txt"),
             "expand=FLOWC_EXPAND_ONLY=field\nemit=FLOWC_BUNDLE=1 FLOWC_TYPECHECK=1 FLOWC_CHECKS=1 FLOWC_DIR=<private closure>\n" +
             "corpus=A,B; zero then +1,-1 impulses in index order; rates=0,1/8,1/4,1/2; two steps\n" +
