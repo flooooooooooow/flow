@@ -1,0 +1,167 @@
+# Data-only replay with an independent integer nanosecond model.
+import "tools/flow_cli/sys.flow"
+import "tools/doc_examples/sha256.flow"
+import std.process { ProcStrs, proc_args }
+
+const FRAME: i32 = 2
+const VALUE: i32 = 3
+const IDENTITY: i32 = 4
+const PERIOD: i32 = 10000000
+const HEADER: string = "periodic-flow-v1"
+
+# The observer enumerates recursively. The checker decodes length/rank
+# independently and works in integer nanoseconds for the timer.
+const UNITS: array<i32, 6> = [1, 2, 4, 8, 32, 240]
+const NANOSECONDS: array<i32, 6> = [3906250, 7812500, 15625000, 31250000, 125000000, 937500000]
+const LABELS: array<string, 6> = ["1/256", "1/128", "1/64", "1/32", "1/8", "15/16"]
+
+struct Mismatches {
+    public_state: string,
+    residual: string
+}
+
+function describe(word: array<i32, 3>, step: i32) -> string {
+    let mut prefix: string = "["
+    for i in 0..step {
+        if i > 0 { prefix = prefix + ", " }
+        prefix = prefix + LABELS[word[i]]
+    }
+    return prefix + "]"
+}
+
+function difference(prefix: string, field: string, expected: i32, observed: string) -> string {
+    return prefix + " " + field + ": expected " + s_itoa(expected) + ", observed " + observed
+}
+
+function canonical_int(text: string) -> bool {
+    let length: i32 = s_len(text)
+    if length == 0 { return false }
+    let mut start: i32 = 0
+    if s_starts(text, "-") { start = 1 }
+    if length <= start or length - start > 19 { return false }
+    if s_byte(text, start) == 48 { return s_eq(text, "0") }
+    for i in start..length {
+        let digit: i32 = s_byte(text, i)
+        if digit < 48 or digit > 57 { return false }
+    }
+    return true
+}
+
+function row(line: string, prefix: string, location: string, first_name: string, first: i32,
+    second_name: string, second: i32, residual: i32, errors: ptr<Mismatches>) -> bool {
+    if not s_starts(line, prefix) { return false }
+    let fields: ptr<ProcStrs> = s_split(s_from(line, s_len(prefix)), 124)
+    if sl_len(fields) != 3 { return false }
+    let a: string = sl_get(fields, 0)
+    let b: string = sl_get(fields, 1)
+    let r: string = sl_get(fields, 2)
+    if not canonical_int(a) or not canonical_int(b) or not canonical_int(r) { return false }
+    if s_eq(errors.public_state, "") {
+        if not s_eq(a, s_itoa(first)) {
+            errors.public_state = difference(location, first_name, first, a)
+        } elif not s_eq(b, s_itoa(second)) {
+            errors.public_state = difference(location, second_name, second, b)
+        }
+    }
+    if s_eq(errors.residual, "") and not s_eq(r, s_itoa(residual)) {
+        errors.residual = difference(location, "residual ns", residual, r)
+    }
+    return true
+}
+
+function check_trace(bytes: Bytes) -> i32 {
+    let trace: string = bytes.data as string
+    if bytes.len != s_len(trace) or not s_ends(trace, "\n") { return FRAME }
+    let rows: ptr<ProcStrs> = s_lines(trace)
+    if sl_len(rows) != 1972 or not s_eq(sl_get(rows, 0), HEADER) { return FRAME }
+    let mut errors: Mismatches = Mismatches { public_state: "", residual: "" }
+    let mut id: i32 = 0
+    let mut calls: i32 = 0
+    let mut index: i32 = 1
+    let mut words: i32 = 1
+    for length in 0..4 {
+        for rank in 0..words {
+            let mut word: array<i32, 3> = [0, 0, 0]
+            let mut digits: i32 = rank
+            for offset in 0..length {
+                word[length - 1 - offset] = digits % 6
+                digits = digits / 6
+            }
+            let mut residual: i32 = 0
+            let mut firings: i32 = 0
+            let mut elapsed_units: i32 = 0
+            for step in 0..(length + 1) {
+                let mut input: i32 = 0
+                if step > 0 {
+                    let symbol: i32 = word[step - 1]
+                    input = UNITS[symbol]
+                    let accumulated: i32 = residual + NANOSECONDS[symbol]
+                    firings = firings + accumulated / PERIOD
+                    residual = accumulated % PERIOD
+                    elapsed_units = elapsed_units + input
+                    calls = calls + 2
+                }
+                let first: i32 = 1 + firings % 2
+                let prefix: string = "state|" + s_itoa(id) + "|" + s_itoa(length) + "|" +
+                    s_itoa(step) + "|" + s_itoa(input) + "|"
+                let location: string = describe(word, step)
+                if not row(sl_get(rows, index), prefix + "Counter|", "Counter " + location,
+                    "ticks", firings, "time in 1/256 s", elapsed_units, residual, &errors) or
+                    not row(sl_get(rows, index + 1), prefix + "Swap|", "Swap " + location,
+                    "a", first, "b", 3 - first, residual, &errors) {
+                    return FRAME
+                }
+                index = index + 2
+            }
+            id = id + 1
+        }
+        words = words * 6
+    }
+    let count: i32 = index - 1
+    let footer: string = "end|" + s_itoa(id) + "|" + s_itoa(calls) + "|" + s_itoa(count)
+    if id != 259 or calls != 1452 or count != 1970 or not s_eq(sl_get(rows, index), footer) { return FRAME }
+    if not s_eq(errors.public_state, "") or not s_eq(errors.residual, "") {
+        if not s_eq(errors.public_state, "") { errln(errors.public_state) }
+        if not s_eq(errors.residual, "") { errln(errors.residual) }
+        return VALUE
+    }
+    outln(s_itoa(id) + " sequences, " + s_itoa(calls) + " step calls, " + s_itoa(count) + " state rows")
+    return 0
+}
+
+function check_corpus(path: string) -> bool {
+    let mut labels: string = ""
+    let mut nanoseconds: string = ""
+    for symbol in 0..6 {
+        if symbol > 0 {
+            labels = labels + ","
+            nanoseconds = nanoseconds + ","
+        }
+        if NANOSECONDS[symbol] != UNITS[symbol] * 3906250 { return false }
+        labels = labels + LABELS[symbol]
+        nanoseconds = nanoseconds + s_itoa(NANOSECONDS[symbol])
+    }
+    let expected: string = HEADER + "\nperiod-ns=" + s_itoa(PERIOD) +
+        "\ntimestep-seconds=" + labels + "\ntimestep-ns=" + nanoseconds +
+        "\norder=length-then-lexicographic,lengths-0-through-3" +
+        "\nrows=Counter-then-Swap,initial-and-after-each-step" +
+        "\nsequences=259\nstep-calls=1452\nstate-rows=1970\n"
+    let actual: Bytes = read_bytes(path)
+    return actual.len == s_len(expected) and s_eq(actual.data as string, expected)
+}
+
+function main() -> i32 {
+    let args: ptr<ProcStrs> = proc_args()
+    if sl_len(args) != 4 { return FRAME }
+    if not check_corpus(sl_get(args, 3)) { return IDENTITY }
+    let trusted: Bytes = read_bytes(sl_get(args, 0))
+    let offered: Bytes = read_bytes(sl_get(args, 1))
+    let trace: Bytes = read_bytes(sl_get(args, 2))
+    if trusted.len <= 0 or offered.len <= 0 or trace.len <= 0 or trace.len > 131072 or
+        trusted.len != s_len(trusted.data as string) or offered.len != s_len(offered.data as string) {
+        return IDENTITY
+    }
+    let binding: string = (trusted.data as string) + "trace-sha256=" + sha256_hex_bytes(trace.data, trace.len) + "\n"
+    if not s_eq(offered.data as string, binding) { return IDENTITY }
+    return check_trace(trace)
+}
