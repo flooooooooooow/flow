@@ -1,0 +1,324 @@
+# Independently replay the generated hosted shader on a finite pixel corpus.
+import "tools/flow_cli/sys.flow"
+import "tools/doc_examples/sha256.flow"
+import "tests/scripts/harness.flow"
+import std.process { ProcCmd, ProcStrs, proc_env_clear, proc_timeout_ms }
+
+const FIX: string = "compiler/fixtures/shader_dsl/ok_host_flow"
+const MODEL_SOURCE: string = "tests/scripts/fixtures/shader_stage_replay/model.flow"
+const STUB: string = "function main() -> i32 {\n    return 0\n}\n"
+const WGSL: string = "wgsl/ok_host_flow_gallery.wgsl"
+const METAL: string = "metal/ok_host_flow_gallery.metal"
+const MUTANT: string = "unflipped.wgsl"
+const WGSL_FILES: string = "ok_host_flow_gallery.wgsl ok_host_flow_gallery.wgsl.entries"
+const METAL_FILES: string = "hosted_fill.entry hosted_fill.metal ok_host_flow_gallery.entries ok_host_flow_gallery.metal"
+const OUTPUTS: string = "stub.flow wgsl/ok_host_flow_gallery.wgsl wgsl/ok_host_flow_gallery.wgsl.entries " +
+    "metal/hosted_fill.entry metal/hosted_fill.metal metal/ok_host_flow_gallery.entries metal/ok_host_flow_gallery.metal"
+let mut evidence: string = ""
+
+function at(name: string) -> string { return t_tmp() + "/" + name }
+
+function digest(path: string) -> string {
+    let bytes: Bytes = read_bytes(path)
+    if bytes.len <= 0 { return "" }
+    return sha256_hex_bytes(bytes.data, bytes.len)
+}
+
+function identify(name: string, path: string) -> string {
+    let hash: string = digest(path)
+    if not a_true("identify " + name, s_len(hash) == 64) { return "" }
+    return name + "-sha256=" + hash + "\n"
+}
+
+function identities(names: string) -> string {
+    let entries: ptr<ProcStrs> = s_words(names)
+    let mut result: string = ""
+    for i in 0..sl_len(entries) {
+        let name: string = sl_get(entries, i)
+        let id: string = identify(name, at(name))
+        if s_eq(id, "") { return "" }
+        result = result + id
+    }
+    return result
+}
+
+function isolated_command(args: ptr<ProcStrs>, cwd: string) -> ptr<ProcCmd> {
+    let c: ptr<ProcCmd> = t_cmd(args)
+    proc_timeout_ms(c, 120000)
+    cmd_no_stdin(c)
+    proc_env_clear(c)
+    cmd_env(c, "PATH", env("PATH"))
+    cmd_env(c, "LC_ALL", "C")
+    cmd_env(c, "TMPDIR", t_tmp())
+    cmd_cwd(c, cwd)
+    return c
+}
+
+function local_command(args: ptr<ProcStrs>) -> ptr<ProcCmd> {
+    return isolated_command(args, t_tmp())
+}
+
+# Tool discovery and compilation must ignore caller-supplied compiler overrides.
+function repo_command(args: ptr<ProcStrs>) -> ptr<ProcCmd> {
+    return isolated_command(args, t_root())
+}
+
+function expect_status(c: ptr<ProcCmd>, expected: i32, label: string) -> bool {
+    if a_eq_int(t_run(c), expected, label) { return true }
+    t_cat(t_out())
+    t_cat(t_err())
+    return false
+}
+
+function checked_text(path: string) -> string {
+    let size: i64 = file_size(path)
+    if size <= 0 or size > 32768 { return "" }
+    let bytes: Bytes = read_bytes(path)
+    let text: string = bytes.data as string
+    return if bytes.len == size and bytes.len == s_len(text) { text } else { "" }
+}
+
+function snapshot() -> bool {
+    return copy_file(FIX + ".flow", at("ok_host_flow.flow")) and
+        copy_file(FIX + ".expand", at("expand.expected")) and
+        copy_file(FIX + ".wgsl.expected", at("wgsl.expected")) and
+        copy_file(FIX + ".metal.expected", at("metal.expected")) and
+        copy_file(MODEL_SOURCE, at("model.flow")) and
+        a_eq(digest(at("ok_host_flow.flow")), "4369fc9bd69587bd3b75e8e55d2267d21613882b03ef36a5de3b4f5e4f8ff712", "reviewed Flow source") and
+        a_eq(digest(at("expand.expected")), "25cf54c697a69632c5952486ec189be371ddddc422bca30910f17b2c3a0ba31d", "reviewed expansion status") and
+        a_eq(digest(at("wgsl.expected")), "e2dc4d6d43d8b990e4462d6afead3d885cf12d690b021a30f56b742e5c83eb23", "reviewed WGSL bundle") and
+        a_eq(digest(at("metal.expected")), "ec1219bc158dd281a35c2cdfeabe77d9f1acf367aa74a0646e05251bcd36535d", "reviewed Metal bundle") and
+        write_text(at("corpus.txt"), "viewport 8x4,4x8,1x1
+vertex 0,1,2
+pixels=row major; units=1/16; channels=RGBA
+") and
+        write_text(at("emit.txt"), "FLOWC_SHADER=expand,wgsl,metal
+FLOWC_SHADER_NAME unset; full default fill and gallery files
+")
+}
+
+function emit(flowc: string, mode: string, dest: string) -> bool {
+    let c: ptr<ProcCmd> = local_command(sl_of1(flowc))
+    cmd_env(c, "FLOWC_SHADER", mode)
+    cmd_env(c, "FLOWC_IN", at("ok_host_flow.flow"))
+    cmd_env(c, "FLOWC_OUT", at(dest))
+    return expect_status(c, 0, "fresh " + mode + " emission")
+}
+
+function bundle(target: string, names: string) -> bool {
+    let dir: string = at(target)
+    let actual: ptr<ProcStrs> = list_dir(dir)
+    let expected: ptr<ProcStrs> = s_words(names)
+    sl_sort(actual, false)
+    if not a_eq_int(sl_len(actual), sl_len(expected), "complete " + target + " output count") { return false }
+    let mut contents: string = ""
+    for i in 0..sl_len(expected) {
+        let name: string = sl_get(expected, i)
+        if not a_eq(sl_get(actual, i), name, "ordered " + target + " output name") { return false }
+        let bytes: string = checked_text(dir + "/" + name)
+        if bytes == "" { return false }
+        contents = contents + "=== " + name + "
+" + bytes + "
+"
+    }
+    return a_eq(contents, checked_text(at(target + ".expected")), "complete " + target + " bundle")
+}
+
+function frontend(flowc: string) -> bool {
+    return emit(flowc, "expand", "stub.flow") and
+        a_eq(checked_text(at("expand.expected")), "stub
+", "reviewed host expansion outcome") and
+        a_eq(checked_text(at("stub.flow")), STUB, "complete host stub") and
+        mkdir_p(at("wgsl")) and emit(flowc, "wgsl", "wgsl") and bundle("wgsl", WGSL_FILES) and
+        mkdir_p(at("metal")) and emit(flowc, "metal", "metal") and bundle("metal", METAL_FILES) and
+        a_true("Metal single-fill and gallery modules agree", same_bytes(at(METAL), at("metal/hosted_fill.metal")))
+}
+
+function args_for(model: string, target: string, subject: string, reference: string, trace: string) -> ptr<ProcStrs> {
+    let args: ptr<ProcStrs> = sl_of3(model, target, at(subject))
+    sl_push2(args, at(reference), at(trace))
+    return args
+}
+
+function record(model: string, target: string, subject: string, reference: string, trace: string, status: i32) -> bool {
+    return expect_status(local_command(args_for(model, target, subject, reference, trace)), status, subject + " portable stage extraction")
+}
+
+function bind_trace(ids: string, trace: string) -> string {
+    let hash: string = identify("trace", at(trace))
+    return if ids == "" or hash == "" { "" } else { ids + hash }
+}
+
+function replay(model: string, target: string, subject: string, reference: string, trace: string,
+    ids: string, offered: string, status: i32, label: string) -> bool {
+    if ids == "" or offered == "" or not write_text(at("trusted.binding"), ids) or
+        not write_text(at("offered.binding"), offered) { return false }
+    let args: ptr<ProcStrs> = args_for(model, target, subject, reference, trace)
+    sl_push2(args, at("trusted.binding"), at("offered.binding"))
+    return expect_status(local_command(args), status, label)
+}
+
+function malformed(model: string, ids: string, trace: string, label: string) -> bool {
+    return replay(model, "wgsl", WGSL, "reviewed.wgsl", trace, ids, bind_trace(ids, trace), 2, label)
+}
+
+function controls(model: string, ids: string, bound: string) -> bool {
+    let text: string = checked_text(at("wgsl.trace"))
+    let first_end: i32 = s_find_byte(text, 10, 0) + 1
+    let next_end: i32 = s_find_byte(text, 10, first_end) + 1
+    if first_end <= 0 or next_end <= first_end { return false }
+    let raw_len: i64 = s_len(text) as i64
+    let suffix: string = "suffix"
+    let binary: ptr<u8> = malloc(raw_len + 1 + s_len(suffix)) as ptr<u8>
+    if binary == null { return false }
+    memcpy(binary, text as ptr<u8>, raw_len + 1)
+    memcpy(&binary[raw_len + 1], suffix as ptr<u8>, s_len(suffix))
+    let saved: bool = write_bytes(at("nul.trace"), binary, raw_len + 1 + s_len(suffix))
+    free(binary)
+    let source: string = checked_text(at(WGSL))
+    if not saved or not malformed(model, ids, "nul.trace", "NUL plus suffix under fresh digest") or
+        not write_text(at("reordered.trace"), s_slice(text, first_end, next_end) + s_slice(text, 0, first_end) + s_from(text, next_end)) or
+        not malformed(model, ids, "reordered.trace", "reordered frames") or
+        not write_text(at("truncated.trace"), s_slice(text, 0, s_len(text) - 1)) or
+        not malformed(model, ids, "truncated.trace", "missing final byte") or
+        not write_text(at("extra.trace"), text + "
+") or
+        not malformed(model, ids, "extra.trace", "extra trailing byte") or
+        not replay(model, "wgsl", WGSL, "reviewed.wgsl", "reordered.trace", ids, bound, 4, "stale trace digest") or
+        not replay(model, "wgsl", WGSL, "reviewed.wgsl", "wgsl.trace", ids, bound + "
+", 4, "trailing binding bytes") or
+        not write_text(at("call.wgsl"), s_replace(source, "vec4<f32>(uv, 0.0, 1.0)", "vec4<f32>(fsl_noise(uv))")) or
+        not record(model, "wgsl", "call.wgsl", "reviewed.wgsl", "unused.trace", 2) or
+        not write_text(at("varying.wgsl"), s_replace(source, "@location(0) uv", "@location(1) uv")) or
+        not record(model, "wgsl", "varying.wgsl", "reviewed.wgsl", "unused.trace", 2) { return false }
+    let entries: ptr<ProcStrs> = s_lines(ids)
+    for i in 0..sl_len(entries) {
+        let entry: string = sl_get(entries, i)
+        let key: string = s_slice(entry, 0, s_find_byte(entry, 61, 0) + 1)
+        if not replay(model, "wgsl", WGSL, "reviewed.wgsl", "wgsl.trace", ids,
+            s_replace(bound, entry, key + sha256_hex("stale " + key)), 4, "stale " + key) { return false }
+    }
+    return true
+}
+
+function stage_ids(shared: string, target: string, subject: string, reference: string) -> string {
+    let module_id: string = identify("subject", at(subject))
+    let reference_id: string = identify("reference", at(reference))
+    return if module_id == "" or reference_id == "" { "" } else {
+        shared + "target=" + target + "\n" + module_id + reference_id
+    }
+}
+
+function argument_controls(model: string, shared: string, wgsl_ids: string, wgsl_record: string) -> bool {
+    let source: string = checked_text(at(WGSL))
+    let header: string = "@fragment\nfn hosted_frag"
+    let start: i32 = s_find(source, header, 0)
+    let color: string = "vec4<f32>(uv, 0.0, 1.0)"
+    if not a_true("unique reviewed fragment for the comment control",
+        start >= 0 and s_find(source, header, start + 1) < 0 and s_ends(source, "    return color;\n}\n")) {
+        return false
+    }
+    let real_fragment: string = s_from(source, start)
+    let bait: string = "comment-bait.wgsl"
+    let changed: string = s_replace(real_fragment, color, "vec4<f32>(uv.yx, 0.0, 1.0)")
+    if changed == real_fragment or not write_text(at(bait), s_slice(source, 0, start) +
+        "/*\n" + real_fragment + "*/\n" + changed) { return false }
+    let rebound: string = stage_ids(shared, "wgsl", bait, bait)
+    let duplicate: string = wgsl_ids + "target=wgsl\n"
+    return replay(model, "metal", METAL, "reviewed.metal", "wgsl.trace", wgsl_ids, wgsl_record, 4,
+            "original WGSL record with actual Metal arguments") and
+        replay(model, "wgsl", bait, bait, "wgsl.trace", wgsl_ids, wgsl_record, 4,
+            "original WGSL record with comment-bait subject and reference") and
+        replay(model, "wgsl", WGSL, bait, "wgsl.trace", wgsl_ids, wgsl_record, 4,
+            "original WGSL record with substituted reference") and
+        replay(model, "wgsl", bait, "reviewed.wgsl", "wgsl.trace", wgsl_ids, wgsl_record, 4,
+            "original WGSL record with substituted subject") and
+        replay(model, "wgsl", bait, bait, "wgsl.trace", rebound, bind_trace(rebound, "wgsl.trace"), 2,
+            "comment bait with newly supplied subject and reference hashes") and
+        replay(model, "wgsl", WGSL, "reviewed.wgsl", "wgsl.trace", duplicate,
+            bind_trace(duplicate, "wgsl.trace"), 4, "duplicate target identity")
+}
+
+function check_lanes(model: string, shared: string) -> bool {
+    if not copy_file(at(WGSL), at("reviewed.wgsl")) or not copy_file(at(METAL), at("reviewed.metal")) { return false }
+    let source: string = checked_text(at(WGSL))
+    let needle: string = "1.0 - (pos.y * 0.5 + 0.5)"
+    let site: i32 = s_find(source, needle, 0)
+    if not a_true("one Y transform site", site >= 0 and s_find(source, needle, site + 1) < 0) or
+        not write_text(at(MUTANT), s_replace(source, needle, "pos.y * 0.5 + 0.5")) or
+        not record(model, "wgsl", WGSL, "reviewed.wgsl", "wgsl.trace", 0) or
+        not record(model, "metal", METAL, "reviewed.metal", "metal.trace", 0) or
+        not a_true("both stage pairs produce identical modeled frames", same_bytes(at("wgsl.trace"), at("metal.trace"))) or
+        not record(model, "wgsl", MUTANT, "reviewed.wgsl", "unflipped.trace", 0) { return false }
+    let wgsl_ref: string = identities("reviewed.wgsl")
+    let metal_ref: string = identities("reviewed.metal")
+    let mutant_ref: string = identities(MUTANT)
+    if wgsl_ref == "" or metal_ref == "" or mutant_ref == "" { return false }
+    let wgsl_ids: string = stage_ids(shared, "wgsl", WGSL, "reviewed.wgsl")
+    let metal_ids: string = stage_ids(shared, "metal", METAL, "reviewed.metal")
+    let mutant_ids: string = stage_ids(shared, "wgsl", MUTANT, "reviewed.wgsl")
+    let wgsl_record: string = bind_trace(wgsl_ids, "wgsl.trace")
+    let metal_record: string = bind_trace(metal_ids, "metal.trace")
+    let mutant_record: string = bind_trace(mutant_ids, "unflipped.trace")
+    let center: string = "p 1x1 x=0 y=0 8 8 0 16
+"
+    let witness: string = "8x4 x=0 y=0 green expected 1/8 observed 7/8
+"
+    if not s_ends(checked_text(at("wgsl.trace")), center) or not s_ends(checked_text(at("unflipped.trace")), center) or
+        not replay(model, "wgsl", WGSL, "reviewed.wgsl", "wgsl.trace", wgsl_ids, wgsl_record, 0, "WGSL replay") or
+        not a_file_is(t_out(), "3 vertices, 65 pixels, 260 channels
+") or
+        not replay(model, "metal", METAL, "reviewed.metal", "metal.trace", metal_ids, metal_record, 0, "Metal replay") or
+        not a_file_is(t_out(), "3 vertices, 65 pixels, 260 channels
+") or
+        not replay(model, "wgsl", MUTANT, "reviewed.wgsl", "unflipped.trace", mutant_ids, mutant_record, 3, "Y flip removal refuted") or
+        not a_file_is(t_out(), witness) or
+        not replay(model, "wgsl", WGSL, "reviewed.wgsl", "wgsl.trace", wgsl_ids, metal_record, 4, "cross-target substitution") or
+        not replay(model, "wgsl", MUTANT, "reviewed.wgsl", "unflipped.trace", wgsl_ids, mutant_record, 4, "cross-artifact substitution") or
+        not argument_controls(model, shared, wgsl_ids, wgsl_record) or
+        not controls(model, wgsl_ids, wgsl_record) or
+        not a_eq(wgsl_record, bind_trace(wgsl_ids, "wgsl.trace"), "stable WGSL trace") or
+        not a_eq(metal_record, bind_trace(metal_ids, "metal.trace"), "stable Metal trace") or
+        not a_eq(mutant_record, bind_trace(mutant_ids, "unflipped.trace"), "stable mutant trace") or
+        not a_eq(wgsl_ref, identities("reviewed.wgsl"), "stable WGSL reference") or
+        not a_eq(metal_ref, identities("reviewed.metal"), "stable Metal reference") or
+        not a_eq(mutant_ref, identities(MUTANT), "stable mutant module") {
+        return false
+    }
+    evidence = "WGSL and Metal each: 3 vertices, 65 pixels, 260 channels.
+" +
+        "The 1x1 center agrees in the Y-flip mutant.
+" + witness + shared +
+        identities("reviewed.wgsl reviewed.metal wgsl.trace metal.trace unflipped.wgsl unflipped.trace nul.trace")
+    return true
+}
+
+function run_check() -> i32 {
+    if not snapshot() or not expect_status(repo_command(sl_of3("./flow", "tool", "compiler/scripts/flowc_host.flow")),
+        0, "build current Flow compiler") { return T_FAIL }
+    let flowc: string = s_trim(read_text(t_out()))
+    let args: ptr<ProcStrs> = sl_of3("./flow", "tool", "--path")
+    sl_push(args, MODEL_SOURCE)
+    if not expect_status(repo_command(args), 0, "build portable stage model") { return T_FAIL }
+    let model: string = s_trim(read_text(t_out()))
+    let names: string = "ok_host_flow.flow expand.expected wgsl.expected metal.expected model.flow corpus.txt emit.txt " + OUTPUTS
+    if not frontend(flowc) { return T_FAIL }
+    let files: string = identities(names)
+    let tools: string = identify("flowc", flowc) + identify("model", model)
+    if files == "" or sl_len(s_lines(tools)) != 2 or not check_lanes(model, files + tools) or
+        not a_eq(files, identities(names), "stable checked inputs and output files") or
+        not a_eq(tools, identify("flowc", flowc) + identify("model", model), "stable compiler and model") or
+        not a_true("model snapshot matches repository build input", same_bytes(at("model.flow"), MODEL_SOURCE)) {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("shader_stage_replay")
+    t_start()
+    t_end("hosted_stage_pair", run_check())
+    if not s_eq(evidence, "") { out(evidence) }
+    t_done()
+    return 0
+}
