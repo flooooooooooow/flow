@@ -1,0 +1,321 @@
+# Test-private native Packet ABI observations and an independent replay model.
+import "tools/flow_cli/sys.flow"
+import "tools/doc_examples/sha256.flow"
+import "tests/scripts/harness.flow"
+import std.process { ProcCmd, ProcStrs, proc_env }
+
+const FIXTURES: string = "tests/scripts/fixtures/ffi_packet_roundtrip/"
+const EXPORTS: string = "add,bump,area"
+const BUMP_RETURN: string = "  *__flowc_sret = (Packet){ .id = ((p).id + 1), .x = ((p).x * 2.0), .tag = (p).tag, .p = (p).p };\n  return *__flowc_sret;"
+const FRAME: i32 = 2
+const CONTRACT: i32 = 3
+const IDENTITY: i32 = 4
+
+let mut EVIDENCE: string = ""
+
+function local(name: string) -> string { return t_tmp() + "/" + name }
+
+function digest(path: string) -> string {
+    let bytes: Bytes = read_bytes(path)
+    if bytes.len <= 0 { return "" }
+    return sha256_hex_bytes(bytes.data, bytes.len)
+}
+
+function identities(names: string) -> string {
+    let files: ptr<ProcStrs> = s_words(names)
+    let mut result: string = ""
+    let mut i: i32 = 0
+    while i < sl_len(files) {
+        let file: string = sl_get(files, i)
+        let id: string = digest(local(file))
+        if s_eq(id, "") { return "" }
+        result = result + file + "-sha256=" + id + "\n"
+        i = i + 1
+    }
+    return result
+}
+
+function step(command: ptr<ProcCmd>, label: string) -> bool {
+    cmd_cwd(command, t_tmp())
+    cmd_no_stdin(command)
+    if a_eq_int(t_run(command), 0, label) { return true }
+    t_cat(t_out())
+    t_cat(t_err())
+    return false
+}
+
+function emit(bin: string, mode: string, name: string) -> bool {
+    let cmd: ptr<ProcCmd> = t_cmd(sl_of1(bin))
+    proc_env(cmd, "FLOWC_IN", local("packet.flow"))
+    proc_env(cmd, "FLOWC_OUT", local(name))
+    proc_env(cmd, "FLOWC_EXPORT", EXPORTS)
+    proc_env(cmd, "FLOWC_EMIT", mode)
+    proc_env(cmd, "FLOWC_BUNDLE", "")
+    proc_env(cmd, "FLOWC_LIBRARY", "1")
+    proc_env(cmd, "FLOW_REPO_ROOT", t_root())
+    return step(cmd, "emit " + name)
+}
+
+function cc(args: string) -> bool {
+    return step(t_cmd(s_words("cc " + args)), args)
+}
+
+function rustc(input: string, object: string, name: string) -> bool {
+    let args: ptr<ProcStrs> = s_words("rustc --edition 2021 " + input +
+        " -C link-arg=" + object + " -o " + name)
+    return step(t_cmd(args), "link " + name)
+}
+
+# Decode exactly the string-literal subset used by rust_ffi's legacy cases.
+function legacy_literal(source: string, prefix: string) -> string {
+    let begin: i32 = s_find(source, prefix + "\"", 0)
+    if begin < 0 { return "" }
+    let mut i: i32 = begin + s_len(prefix) + 1
+    let mut decoded: string = ""
+    while i < s_len(source) {
+        let byte: i32 = s_byte(source, i)
+        if byte == 34 { return decoded }
+        if byte == 92 {
+            i = i + 1
+            let escaped: i32 = s_byte(source, i)
+            if escaped == 110 {
+                decoded = decoded + "\n"
+            } elif escaped == 34 or escaped == 92 {
+                decoded = decoded + s_slice(source, i, i + 1)
+            } else {
+                return ""
+            }
+        } else {
+            decoded = decoded + s_slice(source, i, i + 1)
+        }
+        i = i + 1
+    }
+    return ""
+}
+
+function source_section(source: string, function_name: string) -> string {
+    let start: i32 = s_find(source, "function " + function_name + "(", 0)
+    if start < 0 { return "" }
+    let end: i32 = s_find(source, "\nfunction ", start + 1)
+    if end < 0 { return "" }
+    return s_slice(source, start, end)
+}
+
+function legacy_inputs(source: string) -> bool {
+    let packet: string = legacy_literal(source, "const LIB2: string = ")
+    let c: string = legacy_literal(source_section(source, "check_c_header_compile"), "let main_c: string = ")
+    # Only the generated bindings path is interpolated in the Rust body.
+    let tail: string = legacy_literal(source_section(source, "check_rustc_roundtrip"), "+ rsfile + ")
+    return s_len(packet) > 0 and s_len(c) > 0 and s_len(tail) > 0 and
+        write_text(local("packet.flow"), packet) and write_text(local("legacy.c"), c) and
+        write_text(local("legacy.rs"), "include!(\"rt.rs" + tail)
+}
+
+function observe(executable: string, trace: string) -> bool {
+    return step(t_cmd(sl_of1(local(executable))), "run " + executable) and
+        a_eq(read_text(t_err()), "", executable + " stderr") and copy_file(t_out(), local(trace))
+}
+
+function binding(inputs: string, c: string, rust: string) -> string {
+    let result: string = inputs + "c-trace-sha256=" + digest(local(c)) + "\n"
+    if s_eq(rust, "") { return result }
+    return result + "rust-trace-sha256=" + digest(local(rust)) + "\n"
+}
+
+function replay(trusted: string, candidate: string, c: string, rust: string,
+                status: i32, label: string) -> bool {
+    if not write_text(local("trusted.binding"), trusted) or
+        not write_text(local("candidate.binding"), candidate) { return false }
+    let args: ptr<ProcStrs> = sl_of3(local("replay"), local("trusted.binding"), local("candidate.binding"))
+    sl_push(args, local(c))
+    if not s_eq(rust, "") { sl_push(args, local(rust)) }
+    if a_eq_int(t_run_argv(args), status, label) { return true }
+    t_cat(t_out())
+    t_cat(t_err())
+    return false
+}
+
+function rejects(inputs: string, c: string, rust: string, expected: i32, label: string) -> bool {
+    return replay(inputs, binding(inputs, c, rust), c, rust, expected, label)
+}
+
+function replace_row(rows: ptr<ProcStrs>, row: i32, value: string) -> string {
+    let updated: ptr<ProcStrs> = sl_new()
+    let mut i: i32 = 0
+    while i < sl_len(rows) {
+        let mut item: string = sl_get(rows, i)
+        if i == row { item = value }
+        sl_push(updated, item)
+        i = i + 1
+    }
+    return sl_join(updated, "\n") + "\n"
+}
+
+function refute(inputs: string, content: string, rust: string, code: i32, label: string) -> bool {
+    return write_text(local("candidate.trace"), content) and rejects(inputs, "candidate.trace", rust, code, label)
+}
+
+function data_controls(inputs: string, rust: string) -> bool {
+    let good: string = read_text(local("c.trace"))
+    let bound: string = binding(inputs, "c.trace", rust)
+    let ids: ptr<ProcStrs> = s_lines(bound)
+    for i in 0..sl_len(ids) {
+        let line: string = sl_get(ids, i)
+        let key: string = sl_get(s_split(line, 61), 0)
+        let stale: string = s_replace(bound, line + "\n", key + "=" + sha256_hex(key) + "\n")
+        if not replay(inputs, stale, "c.trace", rust, IDENTITY, "stale " + key) { return false }
+    }
+    let rows: ptr<ProcStrs> = s_lines(good)
+    let layout: string = sl_get(rows, 1)
+    let before: string = sl_get(rows, 2)
+    let after: string = sl_get(rows, 3)
+    let result: string = sl_get(rows, 4)
+    let wide: string = sl_get(rows, 7)
+    let signed_zero: string = sl_get(rows, 13)
+    let swapped: string = replace_row(s_lines(replace_row(rows, 2, after)), 3, before)
+    # Hash the extra NUL as part of the candidate so EOF validation sees it.
+    let bytes: Bytes = read_bytes(local("c.trace"))
+    if not write_bytes(local("candidate.trace"), bytes.data, bytes.len + 1) or
+        not rejects(inputs, "candidate.trace", rust, FRAME, "hidden trailing NUL") { return false }
+    let missing: string = s_replace(good, after + "\n", "")
+    return refute(inputs, replace_row(rows, 4, s_replace(result, "tag=0", "tag=1")),
+            rust, CONTRACT, "wrong enum") and
+        refute(inputs, replace_row(rows, 7, s_replace(wide, "0000000100000014", "0000000000000014")),
+            rust, CONTRACT, "narrowed u64") and
+        refute(inputs, replace_row(rows, 4,
+            s_replace(result, "p.x=40400000|p.y=40800000", "p.x=40800000|p.y=40400000")),
+            rust, CONTRACT, "swapped coordinates") and
+        refute(inputs, replace_row(rows, 13, s_replace(signed_zero, "x=8000000000000000", "x=0000000000000000")),
+            rust, CONTRACT, "lost f64 negative zero") and
+        refute(inputs, replace_row(rows, 10, s_replace(sl_get(rows, 10), "p.x=80000000", "p.x=00000000")),
+            rust, CONTRACT, "lost f32 negative zero") and
+        refute(inputs, replace_row(rows, 1, s_replace(layout, "p.y=24", "p.y=20")),
+            rust, CONTRACT, "wrong layout") and
+        refute(inputs, swapped, rust, FRAME, "wrong phase order") and
+        refute(inputs, missing, rust, FRAME, "missing packet row") and
+        refute(inputs, replace_row(rows, 0, "packet-roundtrip-v2|c"), rust, FRAME, "wrong framing") and
+        refute(inputs, replace_row(rows, 4, result + "|padding=00"), rust, FRAME, "unnamed field") and
+        refute(inputs, s_slice(good, 0, s_len(good) - 1), rust, FRAME, "missing terminal newline") and
+        refute(inputs, good + "extra\n", rust, FRAME, "trailing record")
+}
+
+function legacy_runs(name: string, marker: string) -> bool {
+    return step(t_cmd(sl_of1(local(name))), "run " + name) and
+        a_eq(read_text(t_out()), marker + "\n", name + " stdout")
+}
+
+function run_gate(with_rust: bool) -> i32 {
+    let files: ptr<ProcStrs> = s_words("observe.c observe.rs replay.flow")
+    for i in 0..sl_len(files) {
+        let file: string = sl_get(files, i)
+        if not copy_file(t_root() + "/" + FIXTURES + file, local(file)) { return T_FAIL }
+    }
+    if not copy_file(t_root() + "/tests/scripts/rust_ffi.flow", local("rust_ffi.flow")) or
+        not legacy_inputs(read_text(local("rust_ffi.flow"))) { return T_FAIL }
+    let sources: string = "rust_ffi.flow packet.flow observe.c observe.rs replay.flow legacy.c legacy.rs"
+    let source_ids: string = identities(sources)
+    if s_eq(source_ids, "") { return T_FAIL }
+    if not step(t_cmd(sl_of3(t_root() + "/flow", "tool", "compiler/scripts/flowc_host.flow")),
+        "build current flowc") { return T_FAIL }
+    let bin: string = s_trim(read_text(t_out()))
+    if not is_file(bin) or not emit(bin, "", "packet.c") or
+        not emit(bin, "c-header", "ch.h") or not emit(bin, "rust-ffi", "rt.rs") { return T_FAIL }
+
+    let model_args: ptr<ProcStrs> = sl_of3(t_root() + "/flow", "tool", "--path")
+    sl_push(model_args, local("replay.flow"))
+    if not step(t_cmd(model_args), "build independent replay") { return T_FAIL }
+    let cached: string = s_trim(read_text(t_out()))
+    if not copy_file(cached, local("replay")) or not set_mode(local("replay"), 493) { return T_FAIL }
+    rm_f(cached)
+    rm_f(cached + ".flowc.log")
+
+    let emitted: string = read_text(local("packet.c"))
+    let at: i32 = s_find(emitted, BUMP_RETURN, 0)
+    if not a_true("unique bump return in emitted C", at >= 0 and s_find(emitted, BUMP_RETURN, at + s_len(BUMP_RETURN)) < 0) {
+        return T_FAIL
+    }
+    let mutation: string = s_replace(BUMP_RETURN, "\n  return",
+        "\n  __flowc_sret->p.y = __flowc_sret->p.x;\n  return")
+    if not write_text(local("packet-mutant.c"), s_replace(emitted, BUMP_RETURN, mutation)) { return T_FAIL }
+
+    let emitted_files: string = "packet.c ch.h rt.rs packet-mutant.c"
+    let emitted_ids: string = identities(emitted_files)
+    if s_eq(emitted_ids, "") or not cc("-O0 -c packet.c -o packet.o") or
+        not cc("-O0 -c packet-mutant.c -o packet-mutant.o") { return T_FAIL }
+    let objects: string = "packet.o packet-mutant.o"
+    let object_ids: string = identities(objects)
+    let flags: string = "-std=c11 -Wall -Wextra -Werror -pedantic -O0 "
+    if s_eq(object_ids, "") or not cc(flags + "observe.c packet.o -o observe-c") or
+        not cc(flags + "observe.c packet-mutant.o -o observe-mutant-c") or
+        not cc(flags + "legacy.c packet.o -o legacy-c") or
+        not cc(flags + "legacy.c packet-mutant.o -o legacy-mutant-c") { return T_FAIL }
+
+    let mut executables: string = "replay observe-c observe-mutant-c legacy-c legacy-mutant-c"
+    let mut rust: string = ""
+    let mut mutant_rust: string = ""
+    if with_rust {
+        if not rustc("observe.rs", "packet.o", "observe-rust") or
+            not rustc("observe.rs", "packet-mutant.o", "observe-mutant-rust") or
+            not rustc("legacy.rs", "packet.o", "legacy-rust") or
+            not rustc("legacy.rs", "packet-mutant.o", "legacy-mutant-rust") { return T_FAIL }
+        executables = executables + " observe-rust observe-mutant-rust legacy-rust legacy-mutant-rust"
+        rust = "rust.trace"
+        mutant_rust = "mutant-rust.trace"
+    }
+    let exe_ids: string = identities(executables)
+    let inputs: string = source_ids + emitted_ids + object_ids + exe_ids
+    if s_eq(exe_ids, "") or not legacy_runs("legacy-c", "c header ok") or
+        not legacy_runs("legacy-mutant-c", "c header ok") or
+        not observe("observe-c", "c.trace") or not observe("observe-mutant-c", "mutant-c.trace") { return T_FAIL }
+    if with_rust and (not legacy_runs("legacy-rust", "rust ffi ok") or
+        not legacy_runs("legacy-mutant-rust", "rust ffi ok") or
+        not observe("observe-rust", rust) or not observe("observe-mutant-rust", mutant_rust)) { return T_FAIL }
+
+    let mut traces: string = "c.trace mutant-c.trace"
+    if with_rust { traces = traces + " rust.trace mutant-rust.trace" }
+    let trace_ids: string = identities(traces)
+    if s_eq(trace_ids, "") or not replay(inputs, binding(inputs, "c.trace", rust),
+        "c.trace", rust, 0, "accept native Packet roundtrip") { return T_FAIL }
+    let summary: string = read_text(t_out())
+    let divergence: string = "/0/result p.y: expected 40800000, observed 40400000"
+    if not rejects(inputs, "mutant-c.trace", rust, CONTRACT, "reject copied coordinate in C") or
+        not a_eq(read_text(t_err()), "c" + divergence + "\n", "first C mutant divergence") { return T_FAIL }
+    if with_rust and (not rejects(inputs, "c.trace", mutant_rust, CONTRACT, "reject copied coordinate in Rust") or
+        not a_eq(read_text(t_err()), "rust" + divergence + "\n", "first Rust mutant divergence")) { return T_FAIL }
+
+    if not data_controls(inputs, rust) or
+        not a_eq(identities(sources), source_ids, "sources across build and replay") or
+        not a_eq(identities(emitted_files), emitted_ids, "emitted files across build and replay") or
+        not a_eq(identities(objects), object_ids, "objects across link and replay") or
+        not a_eq(identities(executables), exe_ids, "executables across observation and replay") or
+        not a_eq(identities(traces), trace_ids, "observations across replay") { return T_FAIL }
+
+    EVIDENCE = summary + "Legacy C assertions accepted clean and mutant objects\n" +
+        "C mutant rejected at c" + divergence + "\n"
+    if with_rust {
+        EVIDENCE = EVIDENCE + "Legacy Rust assertions accepted clean and mutant objects\n" +
+            "Rust mutant rejected at rust" + divergence + "\n"
+    }
+    EVIDENCE = EVIDENCE + inputs + trace_ids
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("ffi_packet_roundtrip")
+    t_start()
+    if not have("cc") {
+        t_end("native_replay", t_skip("requires cc"))
+    } elif not s_eq(uname_s(), "Linux") or not s_eq(uname_m(), "x86_64") {
+        t_end("native_replay", t_skip("requires Linux x86_64 SysV"))
+    } else {
+        let with_rust: bool = have("rustc")
+        t_end("native_replay", run_gate(with_rust))
+        if not with_rust {
+            t_start()
+            t_end("rust_replay", t_skip("requires rustc"))
+        }
+    }
+    if not s_eq(EVIDENCE, "") { out(EVIDENCE) }
+    t_done()
+    return 0
+}
