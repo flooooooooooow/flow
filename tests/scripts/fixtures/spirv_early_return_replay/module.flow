@@ -1,0 +1,170 @@
+# A closed SPIR-V 1.0 profile for the reviewed early_return kernel.
+import "tools/flow_cli/sys.flow"
+import "tools/doc_examples/sha256.flow"
+
+export const EARLY_BYTES: i64 = 3576
+export const STORE_COMPARE: i32 = 853
+const ORIGINAL: string = "061a831f02f60f59e30d95333797022647fd5f645192a7f03418d8ed9692792a"
+
+export struct EarlyModule {
+    start: i32,
+    variant: bool,
+    labels: [i32; 119],
+    constants: [i32; 119],
+}
+
+export function spv_word(d: ptr<u8>, i: i32) -> i32 {
+    let p: i32 = i * 4
+    return (d[p] as i32) | ((d[p + 1] as i32) << 8) | ((d[p + 2] as i32) << 16) | ((d[p + 3] as i32) << 24)
+}
+
+function float_units(bits: i32) -> i32 {
+    if bits == -1046478848 { return -80 } # -20.0
+    if bits == 1101004800 { return 80 }
+    if bits == 1084227584 { return 20 }
+    if bits == 1077936128 { return 12 }
+    if bits == 1056964608 { return 2 }
+    return 0
+}
+
+# Pin the complete non-executed envelope and admitted instructions, including
+# the four other emitted entry points. The sole alternate opcode is normalized
+# in a separate snapshot. Replay always uses the original supplied words.
+export function read_early(bytes: Bytes, m: ptr<EarlyModule>) -> bool {
+    if bytes.len != EARLY_BYTES or bytes.data == null { return false }
+    let op: i32 = spv_word(bytes.data, STORE_COMPARE)
+    if op != 327868 and op != 327864 { return false }
+    m.variant = op == 327864
+    let copy: ptr<u8> = malloc(bytes.len) as ptr<u8>
+    if copy == null { return false }
+    memcpy(copy, bytes.data, bytes.len)
+    copy[STORE_COMPARE * 4] = 188
+    let hash: string = sha256_hex_bytes(copy, bytes.len)
+    free(copy)
+    if hash != ORIGINAL or spv_word(bytes.data, 3) != 119 { return false }
+
+    for i in 0..119 {
+        m.labels[i] = 0
+        m.constants[i] = 0
+    }
+    m.start = 0
+    let mut pc: i32 = 5
+    let mut active: bool = false
+    let mut entry: bool = false
+    let mut local_size: bool = false
+    let mut bindings: i32 = 0
+    let mut sets: i32 = 0
+    while pc < bytes.len / 4 {
+        let word: i32 = spv_word(bytes.data, pc)
+        let n: i32 = word >> 16
+        let k: i32 = word & 65535
+        if n <= 0 or pc + n > bytes.len / 4 { return false }
+        if k == 15 and spv_word(bytes.data, pc + 2) == 54 {
+            entry = n == 9 and spv_word(bytes.data, pc + 1) == 5 and
+                spv_word(bytes.data, pc + 7) == 5 and spv_word(bytes.data, pc + 8) == 4
+        } elif k == 16 and spv_word(bytes.data, pc + 1) == 54 {
+            local_size = n == 6 and spv_word(bytes.data, pc + 2) == 17 and
+                spv_word(bytes.data, pc + 3) == 64 and spv_word(bytes.data, pc + 4) == 1 and
+                spv_word(bytes.data, pc + 5) == 1
+        } elif k == 71 and n == 4 {
+            let target: i32 = spv_word(bytes.data, pc + 1)
+            let kind: i32 = spv_word(bytes.data, pc + 2)
+            let value: i32 = spv_word(bytes.data, pc + 3)
+            if target >= 51 and target <= 53 {
+                if kind == 33 and value == target - 51 { bindings = bindings + 1 }
+                if kind == 34 and value == 0 { sets = sets + 1 }
+            }
+        } elif k == 43 {
+            let id: i32 = spv_word(bytes.data, pc + 2)
+            let bits: i32 = spv_word(bytes.data, pc + 3)
+            m.constants[id] = if spv_word(bytes.data, pc + 1) == 8 { float_units(bits) } else { bits }
+        } elif k == 54 {
+            active = spv_word(bytes.data, pc + 2) == 54
+            if active { m.start = pc + n }
+        } elif k == 248 and active {
+            m.labels[spv_word(bytes.data, pc + 1)] = pc
+        } elif k == 56 {
+            active = false
+        }
+        pc = pc + n
+    }
+    return entry and local_size and bindings == 3 and sets == 3 and m.start > 0
+}
+
+# Floating values are exact integer quarters for this corpus. Pointer
+# register kinds are local, scalar n, input element, and output element.
+# The only invocation is one x workgroup with WorkgroupId.x = 0.
+export function evaluate_early(d: ptr<u8>, m: ptr<EarlyModule>, x: ptr<i32>, y: ptr<i32>,
+    lane: i32, n: i32) -> bool {
+    let mut r: [i32; 119]
+    let mut kind: [i32; 119]
+    let mut index: [i32; 119]
+    for i in 0..119 {
+        r[i] = m.constants[i]
+        kind[i] = 0
+        index[i] = 0
+    }
+    let mut pc: i32 = m.start
+    for step in 0..128 {
+        # The envelope fixes a single admitted function from this point to EOF.
+        if pc < m.start or pc >= EARLY_BYTES / 4 { return false }
+        let word: i32 = spv_word(d, pc)
+        let len: i32 = word >> 16
+        let op: i32 = word & 65535
+        let a: i32 = if len > 1 { spv_word(d, pc + 1) } else { 0 }
+        let b: i32 = if len > 2 { spv_word(d, pc + 2) } else { 0 }
+        let c: i32 = if len > 3 { spv_word(d, pc + 3) } else { 0 }
+        let e: i32 = if len > 4 { spv_word(d, pc + 4) } else { 0 }
+        let mut next: i32 = pc + len
+        if op == 59 {
+            kind[b] = 1
+        } elif op == 65 {
+            if c == 53 { kind[b] = 2 }
+            elif c == 51 or c == 52 {
+                kind[b] = if c == 51 { 3 } else { 4 }
+                index[b] = r[spv_word(d, pc + 5)]
+            } else { return false }
+        } elif op == 61 {
+            if c == 5 { r[b] = 0 }
+            elif c == 4 { r[b] = lane }
+            elif kind[c] == 1 { r[b] = r[c] }
+            elif kind[c] == 2 { r[b] = n }
+            elif kind[c] == 3 and index[c] >= 0 and index[c] < 64 { r[b] = x[index[c]] }
+            else { return false }
+        } elif op == 81 and e == 0 {
+            r[b] = r[c]
+        } elif op == 132 {
+            r[b] = r[c] * r[e]
+        } elif op == 128 {
+            r[b] = r[c] + r[e]
+        } elif op == 133 {
+            let scaled: i32 = r[c] * r[e]
+            if scaled % 4 != 0 { return false }
+            r[b] = scaled / 4
+        } elif op == 12 and c == 98 and e == 50 {
+            let product: i32 = r[spv_word(d, pc + 5)] * r[spv_word(d, pc + 6)]
+            if product % 4 != 0 { return false }
+            r[b] = product / 4 + r[spv_word(d, pc + 7)]
+        } elif op == 177 or op == 184 {
+            r[b] = if r[c] < r[e] { 1 } else { 0 }
+        } elif op == 186 {
+            r[b] = if r[c] > r[e] { 1 } else { 0 }
+        } elif op == 188 {
+            r[b] = if r[c] <= r[e] { 1 } else { 0 }
+        } elif op == 62 {
+            if kind[a] == 1 { r[a] = r[b] }
+            elif kind[a] == 4 and index[a] == lane { y[lane] = r[b] }
+            else { return false }
+        } elif op == 249 {
+            next = m.labels[a]
+        } elif op == 250 {
+            next = m.labels[if r[a] != 0 { b } else { c }]
+        } elif op == 253 {
+            return true
+        } elif op != 247 and op != 248 {
+            return false
+        }
+        pc = next
+    }
+    return false
+}

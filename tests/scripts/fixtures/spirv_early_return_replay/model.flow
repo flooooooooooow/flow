@@ -1,0 +1,179 @@
+import "tools/flow_cli/sys.flow"
+import "tools/doc_examples/sha256.flow"
+import "tests/scripts/fixtures/spirv_early_return_replay/module.flow"
+import std.process { proc_argc, proc_argv }
+
+function snapshot(path: string, cap: i64) -> Bytes {
+    let size: i64 = file_size(path)
+    if size <= 0 or size > cap { return Bytes { data: null, len: -1 } }
+    let b: Bytes = read_bytes(path)
+    if b.len == size { return b }
+    free(b.data)
+    return Bytes { data: null, len: -1 }
+}
+
+function as_text(bytes: Bytes) -> string {
+    if bytes.len <= 0 { return "" }
+    let text: string = bytes.data as string
+    return if bytes.len == s_len(text) { text } else { "" }
+}
+
+function digest(path: string) -> string {
+    let b: Bytes = snapshot(path, 268435456)
+    if b.len <= 0 { return "" }
+    let hash: string = sha256_hex_bytes(b.data, b.len)
+    free(b.data)
+    return hash
+}
+
+struct ProfileInputs {
+    source: Bytes,
+    launch: Bytes,
+    corpus: Bytes,
+}
+
+function actual_binding(module: Bytes, raw: Bytes, profile: ProfileInputs) -> string {
+    if module.len <= 0 or raw.len <= 0 { return "" }
+    let names: ptr<ProcStrs> = s_words("source launch corpus toolchain flowc mlir-opt mlir-translate spirv-val " +
+        "reader-source model-source module trace")
+    let self: string = digest(proc_argv(0))
+    if self == "" { return "" }
+    let mut result: string = "profile=spirv-early-return-v1\nmodel-sha256=" + self + "\n"
+    for i in 0..sl_len(names) {
+        let name: string = sl_get(names, i)
+        let mut hash: string = ""
+        if i < 3 or name == "module" or name == "trace" {
+            let bytes: Bytes = if i == 0 { profile.source } else {
+                if i == 1 { profile.launch } else {
+                    if i == 2 { profile.corpus } else { if name == "module" { module } else { raw } }
+                }
+            }
+            if bytes.len <= 0 { return "" }
+            hash = sha256_hex_bytes(bytes.data, bytes.len)
+        } else {
+            hash = digest(proc_argv(i + 2))
+        }
+        if hash == "" { return "" }
+        result = result + name + "-sha256=" + hash + "\n"
+    }
+    return result
+}
+
+struct Corpus {
+    sizes: [i32; 5],
+    input: [i32; 8],
+    sentinel: i32,
+    legacy_n: i32,
+    legacy_shift: i32,
+    legacy_sentinel: i32,
+}
+
+function axis(line: string, key: string, reviewed: string, values: ptr<i32>, count: i32) -> bool {
+    if line != key + reviewed { return false }
+    let terms: ptr<ProcStrs> = s_split(s_from(line, s_len(key)), 44)
+    if sl_len(terms) != count { return false }
+    for i in 0..count { values[i] = s_atoi(sl_get(terms, i), 0) }
+    return true
+}
+
+function read_profile(profile: ProfileInputs, corpus: ptr<Corpus>) -> bool {
+    if profile.source.len <= 0 or sha256_hex_bytes(profile.source.data, profile.source.len) != "e92786c334c2b059819aae90b26de8aeafbd267f8aacee9aa080820b2f7d1c8e" {
+        return false
+    }
+    # This exact launch is the one whose entry, execution mode, and buffer
+    # decorations the module reader checks. No alternative metadata is admitted.
+    let launch: string = as_text(profile.launch)
+    if launch != "gpu-lower --target spirv; early_return; local=64,1,1; groups=1,1,1\n" +
+        "descriptor set 0: binding 0 read f32[64]; binding 1 write f32[64]; binding 2 read i32 n\n" {
+        return false
+    }
+    let raw: string = as_text(profile.corpus)
+    let lines: ptr<ProcStrs> = s_lines(raw)
+    if sl_len(lines) != 7 or not s_ends(raw, "\n") or sl_get(lines, 0) != "units=quarters" { return false }
+    return axis(sl_get(lines, 1), "n=", "0,1,47,48,64", &corpus.sizes[0], 5) and
+        axis(sl_get(lines, 2), "sentinel=", "62", &corpus.sentinel, 1) and
+        axis(sl_get(lines, 3), "input=", "0,-32,-20,-4,2,4,20,28", &corpus.input[0], 8) and
+        axis(sl_get(lines, 4), "legacy-n=", "48", &corpus.legacy_n, 1) and
+        axis(sl_get(lines, 5), "legacy-shift=", "8", &corpus.legacy_shift, 1) and
+        axis(sl_get(lines, 6), "legacy-sentinel=", "0", &corpus.legacy_sentinel, 1)
+}
+
+function source_oracle(n: i32, lane: i32, x: i32, sentinel: i32) -> i32 {
+    if lane >= n or x <= 0 { return sentinel }
+    let v: i32 = 7 * x / 2
+    return if v > 80 { 80 } else { v }
+}
+
+function observed_trace(bytes: Bytes, m: ptr<EarlyModule>, corpus: ptr<Corpus>, witness: ptr<string>) -> string {
+    let mut x: [i32; 64]
+    let mut y: [i32; 64]
+    let mut trace: string = "units=quarters; legacy-zero-buffer=checked\n"
+    for lane in 0..64 {
+        x[lane] = 4 * (lane - corpus.legacy_shift)
+        y[lane] = corpus.legacy_sentinel
+    }
+    for lane in 0..64 {
+        if not evaluate_early(bytes.data, m, &x[0], &y[0], lane, corpus.legacy_n) { return "" }
+    }
+    for lane in 0..64 {
+        if x[lane] != 4 * (lane - corpus.legacy_shift) or y[lane] != source_oracle(corpus.legacy_n, lane, x[lane], corpus.legacy_sentinel) { return "" }
+    }
+    let mut changed: i32 = 0
+    for i in 0..5 {
+        let n: i32 = corpus.sizes[i]
+        for lane in 0..64 {
+            x[lane] = corpus.input[lane % 8]
+            y[lane] = corpus.sentinel
+        }
+        for lane in 0..64 {
+            if not evaluate_early(bytes.data, m, &x[0], &y[0], lane, n) { return "" }
+        }
+        for lane in 0..64 {
+            trace = trace + s_itoa(n) + " " + s_itoa(lane) + " " + s_itoa(x[lane]) + " " + s_itoa(y[lane]) + "\n"
+            if x[lane] != corpus.input[lane % 8] { return "" }
+            let expected: i32 = source_oracle(n, lane, x[lane], corpus.sentinel)
+            if y[lane] != expected {
+                if not m.variant or lane >= n or x[lane] != 0 or expected != corpus.sentinel or y[lane] != 0 { return "" }
+                if changed == 0 {
+                    if n != 1 or lane != 0 { return "" }
+                    witness[0] = "n=1 lane=0 x=0 expected 15.5 observed 0"
+                }
+                changed = changed + 1
+            }
+        }
+    }
+    if m.variant and changed != 21 { return "" }
+    return trace
+}
+
+function main() -> i32 {
+    let argc: i32 = proc_argc()
+    if argc != 14 and argc != 16 { return 2 }
+    let stage: string = proc_argv(1)
+    if (argc == 14 and stage != "record") or (argc == 16 and stage != "replay") { return 2 }
+    let profile: ProfileInputs = ProfileInputs { source: snapshot(proc_argv(2), 8192),
+        launch: snapshot(proc_argv(3), 2048), corpus: snapshot(proc_argv(4), 2048) }
+    let image: Bytes = snapshot(proc_argv(12), 4096)
+    let mut raw: Bytes = Bytes { data: null, len: -1 }
+    if argc == 16 {
+        raw = snapshot(proc_argv(13), 16384)
+        let trusted: string = as_text(snapshot(proc_argv(14), 16384))
+        let offered: string = as_text(snapshot(proc_argv(15), 16384))
+        if trusted == "" or trusted != offered or trusted != actual_binding(image, raw, profile) { return 4 }
+    }
+    let mut corpus: Corpus
+    if not read_profile(profile, &corpus) { return 2 }
+    let mut m: EarlyModule
+    if not read_early(image, &m) { return 2 }
+    let mut witness: string = ""
+    let trace: string = observed_trace(image, &m, &corpus, &witness)
+    if trace == "" { return 2 }
+    if argc == 14 { return if write_text(proc_argv(13), trace) { 0 } else { 2 } }
+    if as_text(raw) != trace { return 2 }
+    if witness != "" {
+        outln(witness)
+        return 3
+    }
+    outln("5 dispatches, 320 output cells, 320 unchanged input cells")
+    return 0
+}

@@ -1,0 +1,340 @@
+# Offline replay of the normal SPIR-V lowering of early_return.
+import "tools/flow_cli/sys.flow"
+import "tools/doc_examples/sha256.flow"
+import "tests/scripts/harness.flow"
+import "tests/scripts/fixtures/spirv_early_return_replay/module.flow"
+import std.process { ProcCmd, ProcStrs, proc_env_clear, proc_timeout_ms }
+
+const SOURCE: string = "tests/gpu_lower/kernels/early_return.flow"
+const FIX: string = "tests/scripts/fixtures/spirv_early_return_replay/"
+const MODEL: string = "tests/scripts/fixtures/spirv_early_return_replay/model.flow"
+const HASH_LIMIT: i64 = 268435456
+const MODULE_ARG: i32 = 12
+const TRACE_ARG: i32 = 13
+let mut evidence: string = ""
+
+struct Tools {
+    model: string,
+    flowc: string,
+    opt: string,
+    translate: string,
+    val: string,
+}
+
+function at(name: string) -> string { return t_tmp() + "/" + name }
+
+function digest(path: string) -> string {
+    let size: i64 = file_size(path)
+    if size <= 0 or size > HASH_LIMIT { return "" }
+    let bytes: Bytes = read_bytes(path)
+    let hash: string = if bytes.len == size { sha256_hex_bytes(bytes.data, bytes.len) } else { "" }
+    free(bytes.data)
+    return hash
+}
+
+function identify(name: string, path: string) -> string {
+    let hash: string = digest(path)
+    if not a_true("identify " + name, s_len(hash) == 64) { return "" }
+    return name + "-sha256=" + hash + "\n"
+}
+
+function identities(names: string) -> string {
+    let entries: ptr<ProcStrs> = s_words(names)
+    let mut result: string = ""
+    for i in 0..sl_len(entries) {
+        let name: string = sl_get(entries, i)
+        let id: string = identify(name, at(name))
+        if s_eq(id, "") { return "" }
+        result = result + id
+    }
+    return result
+}
+
+function isolated_command(args: ptr<ProcStrs>, cwd: string) -> ptr<ProcCmd> {
+    let c: ptr<ProcCmd> = t_cmd(args)
+    proc_timeout_ms(c, 120000)
+    cmd_no_stdin(c)
+    proc_env_clear(c)
+    cmd_env(c, "PATH", env("PATH"))
+    cmd_env(c, "LC_ALL", "C")
+    cmd_env(c, "TMPDIR", t_tmp())
+    # Extracted LLVM packages can need a selected dynamic-library path.
+    let libs: string = env("LD_LIBRARY_PATH")
+    if libs != "" { cmd_env(c, "LD_LIBRARY_PATH", libs) }
+    cmd_cwd(c, cwd)
+    return c
+}
+
+function local_command(args: ptr<ProcStrs>) -> ptr<ProcCmd> {
+    return isolated_command(args, t_tmp())
+}
+
+# Tool discovery and compilation must ignore caller-supplied compiler overrides.
+function repo_command(args: ptr<ProcStrs>) -> ptr<ProcCmd> {
+    return isolated_command(args, t_root())
+}
+
+function expect_status(c: ptr<ProcCmd>, expected: i32, label: string) -> bool {
+    if a_eq_int(t_run(c), expected, label) { return true }
+    t_cat(t_out())
+    t_cat(t_err())
+    return false
+}
+
+function version(path: string) -> string {
+    if not expect_status(local_command(sl_of2(path, "--version")), 0, "identify " + path) { return "" }
+    return read_text(t_out())
+}
+
+function snapshots(t: Tools) -> bool {
+    let opt: string = version(t.opt)
+    let translate: string = version(t.translate)
+    let val: string = version(t.val)
+    return opt != "" and translate != "" and val != "" and
+        copy_file(SOURCE, at("early_return.flow")) and copy_file(MODEL, at("model.flow")) and
+        copy_file(FIX + "module.flow", at("module.flow")) and
+        a_eq(digest(at("early_return.flow")), "e92786c334c2b059819aae90b26de8aeafbd267f8aacee9aa080820b2f7d1c8e", "reviewed fixture") and
+        write_text(at("launch.txt"), "gpu-lower --target spirv; early_return; local=64,1,1; groups=1,1,1
+" +
+            "descriptor set 0: binding 0 read f32[64]; binding 1 write f32[64]; binding 2 read i32 n
+") and
+        write_text(at("corpus.txt"), "units=quarters\nn=0,1,47,48,64\nsentinel=62\ninput=0,-32,-20,-4,2,4,20,28\n" +
+            "legacy-n=48\nlegacy-shift=8\nlegacy-sentinel=0\n") and
+        write_text(at("toolchain.txt"), "mlir-opt=" + t.opt + "
+" + opt + "mlir-translate=" + t.translate + "
+" +
+            translate + "spirv-val=" + t.val + "
+" + val + "LD_LIBRARY_PATH=" + env("LD_LIBRARY_PATH") + "
+")
+}
+
+function build(t: Tools) -> bool {
+    let args: ptr<ProcStrs> = sl_of3("./flow", "gpu-lower", at("early_return.flow"))
+    sl_push2(args, "--target", "spirv")
+    sl_push2(args, "-o", at("early_return.spv"))
+    let c: ptr<ProcCmd> = repo_command(args)
+    cmd_env(c, "FLOW_BUILD_ROOT", at("build"))
+    cmd_env(c, "FLOWC_BIN", t.flowc)
+    cmd_env(c, "FLOWC_TYPECHECK", "1")
+    cmd_env(c, "FLOWC_CHECKS", "1")
+    cmd_env(c, "MLIR_OPT", t.opt)
+    cmd_env(c, "MLIR_TRANSLATE", t.translate)
+    cmd_env(c, "SPIRV_VAL", t.val)
+    return expect_status(c, 0, "normal SPIR-V lowering")
+}
+
+function conforming(t: Tools, module: string) -> bool {
+    let args: ptr<ProcStrs> = sl_of3(t.val, "--target-env", "vulkan1.0")
+    sl_push(args, at(module))
+    return expect_status(local_command(args), 0, "validate " + module)
+}
+
+function variant(t: Tools) -> bool {
+    let bytes: Bytes = read_bytes(at("early_return.spv"))
+    let mut info: EarlyModule
+    if not a_true("reviewed entry and complete SPIR-V profile", read_early(bytes, &info) and not info.variant) {
+        return false
+    }
+    bytes.data[STORE_COMPARE * 4] = 184
+    let ok: bool = read_early(bytes, &info) and info.variant and write_bytes(at("boundary.spv"), bytes.data, bytes.len)
+    free(bytes.data)
+    return ok and conforming(t, "boundary.spv")
+}
+
+function arguments(t: Tools, module: string, trace: string) -> ptr<ProcStrs> {
+    let args: ptr<ProcStrs> = sl_of3(t.model, "record", at("early_return.flow"))
+    sl_push2(args, at("launch.txt"), at("corpus.txt"))
+    sl_push2(args, at("toolchain.txt"), t.flowc)
+    sl_push2(args, t.opt, t.translate)
+    sl_push2(args, t.val, at("module.flow"))
+    sl_push2(args, at("model.flow"), at(module))
+    sl_push(args, at(trace))
+    return args
+}
+
+function replaced(args: ptr<ProcStrs>, slot: i32, value: string) -> ptr<ProcStrs> {
+    let copy: ptr<ProcStrs> = sl_new()
+    for i in 0..sl_len(args) { sl_push(copy, if i == slot { value } else { sl_get(args, i) }) }
+    return copy
+}
+
+function binding(args: ptr<ProcStrs>) -> string {
+    let names: ptr<ProcStrs> = s_words("source launch corpus toolchain flowc mlir-opt mlir-translate spirv-val " +
+        "reader-source model-source module trace")
+    let model: string = identify("model", sl_get(args, 0))
+    if model == "" { return "" }
+    let mut result: string = "profile=spirv-early-return-v1
+" + model
+    for i in 0..sl_len(names) {
+        let id: string = identify(sl_get(names, i), sl_get(args, i + 2))
+        if id == "" { return "" }
+        result = result + id
+    }
+    return result
+}
+
+function changed_binding(trusted: string, key: string, path: string) -> string {
+    let prefix: string = key + "-sha256="
+    let start: i32 = s_find(trusted, "
+" + prefix, 0) + 1
+    if start <= 0 or s_find(trusted, "
+" + prefix, start) >= 0 { return "" }
+    let end: i32 = s_find_byte(trusted, 10, start)
+    let replacement: string = identify(key, path)
+    if end < start or replacement == "" { return "" }
+    return s_slice(trusted, 0, start) + replacement + s_from(trusted, end + 1)
+}
+
+function replay(args: ptr<ProcStrs>, trusted: string, offered: string, status: i32, label: string) -> bool {
+    if trusted == "" or offered == "" or not write_text(at("trust"), trusted) or
+        not write_text(at("offered"), offered) { return false }
+    let cmd: ptr<ProcStrs> = replaced(args, 1, "replay")
+    sl_push2(cmd, at("trust"), at("offered"))
+    return expect_status(local_command(cmd), status, label)
+}
+
+function rebound(args: ptr<ProcStrs>, trusted: string, key: string, slot: i32, path: string, label: string) -> bool {
+    let changed: string = changed_binding(trusted, key, at(path))
+    return replay(replaced(args, slot, at(path)), changed, changed, 2, label)
+}
+
+function malformed_trace(clean: ptr<ProcStrs>, trusted: string) -> bool {
+    let text: string = read_text(at("clean.trace"))
+    let a: i32 = s_find_byte(text, 10, 0) + 1
+    let b: i32 = s_find_byte(text, 10, a) + 1
+    let c: i32 = s_find_byte(text, 10, b) + 1
+    if a <= 0 or b <= a or c <= b { return false }
+    let n: i64 = s_len(text)
+    let binary: ptr<u8> = malloc(n + 7) as ptr<u8>
+    if binary == null { return false }
+    memcpy(binary, text as ptr<u8>, n + 1)
+    memcpy(&binary[n + 1], "suffix" as ptr<u8>, 6)
+    let saved: bool = write_bytes(at("nul.trace"), binary, n + 7)
+    free(binary)
+    return saved and write_text(at("reorder.trace"), s_slice(text, 0, a) + s_slice(text, b, c) +
+        s_slice(text, a, b) + s_from(text, c)) and
+        write_text(at("short.trace"), s_slice(text, 0, s_len(text) - 1)) and
+        rebound(clean, trusted, "trace", TRACE_ARG, "nul.trace", "raw NUL suffix after valid trace") and
+        rebound(clean, trusted, "trace", TRACE_ARG, "reorder.trace", "reordered lane evidence") and
+        rebound(clean, trusted, "trace", TRACE_ARG, "short.trace", "truncated trace")
+}
+
+function unsupported(clean: ptr<ProcStrs>, trusted: string) -> bool {
+    let bytes: Bytes = read_bytes(at("early_return.spv"))
+    if bytes.len != EARLY_BYTES { return false }
+    # Descriptor binding 1 (output) -> 0, and an unsupported boundary op.
+    if spv_word(bytes.data, 324) != 52 or spv_word(bytes.data, 325) != 33 or spv_word(bytes.data, 326) != 1 { return false }
+    bytes.data[326 * 4] = 0
+    if not write_bytes(at("wrong-binding.spv"), bytes.data, bytes.len) or
+        not rebound(clean, trusted, "module", MODULE_ARG, "wrong-binding.spv", "rebound descriptor substitution") {
+        return false
+    }
+    bytes.data[326 * 4] = 1
+    bytes.data[STORE_COMPARE * 4] = 186
+    let ok: bool = write_bytes(at("unsupported.spv"), bytes.data, bytes.len) and
+        rebound(clean, trusted, "module", MODULE_ARG, "unsupported.spv", "unsupported comparison")
+    free(bytes.data)
+    return ok
+}
+
+function metadata_control(clean: ptr<ProcStrs>, trusted: string, key: string,
+    slot: i32, text: string, label: string) -> bool {
+    return write_text(at("substitute.txt"), text) and
+        rebound(clean, trusted, key, slot, "substitute.txt", label)
+}
+
+function metadata_controls(clean: ptr<ProcStrs>, trusted: string) -> bool {
+    let subject: string = read_text(at("early_return.flow"))
+    let launch: string = read_text(at("launch.txt"))
+    let corpus: string = read_text(at("corpus.txt"))
+    return metadata_control(clean, trusted, "source", 2,
+            s_replace(subject, "if v <= 0.0", "if v < 0.0"), "rebound plausible source") and
+        metadata_control(clean, trusted, "launch", 3,
+            s_replace(launch, "; early_return;", "; store_positive;"), "rebound wrong entry") and
+        metadata_control(clean, trusted, "launch", 3,
+            s_replace(launch, "local=64", "local=32"), "rebound wrong local size") and
+        metadata_control(clean, trusted, "launch", 3,
+            s_replace(launch, "groups=1,1,1", "groups=2,1,1"), "rebound wrong dispatch") and
+        metadata_control(clean, trusted, "launch", 3,
+            s_replace(launch, "binding 1 write", "binding 0 write"), "rebound wrong bindings") and
+        metadata_control(clean, trusted, "corpus", 4,
+            s_replace(corpus, "n=0,1,47,48,64", "n=0,2,47,48,64"), "rebound wrong n set") and
+        metadata_control(clean, trusted, "corpus", 4,
+            s_replace(corpus, "sentinel=62", "sentinel=0"), "rebound wrong sentinel") and
+        metadata_control(clean, trusted, "corpus", 4,
+            s_replace(corpus, "input=0,-32", "input=2,-32"), "rebound wrong input axis") and
+        metadata_control(clean, trusted, "corpus", 4, corpus + "sentinel=62\n", "rebound duplicate corpus field") and
+        metadata_control(clean, trusted, "corpus", 4, s_replace(corpus, "sentinel=62\n", ""), "rebound missing corpus field") and
+        metadata_control(clean, trusted, "corpus", 4, corpus + "unused=1\n", "rebound extra corpus field")
+}
+
+function controls(clean: ptr<ProcStrs>, alternate: ptr<ProcStrs>, trusted: string, alternate_record: string) -> bool {
+    if not malformed_trace(clean, trusted) or not unsupported(clean, trusted) or
+        not metadata_controls(clean, trusted) or
+        not replay(alternate, trusted, alternate_record, 4, "alternate evidence under original trust") or
+        not replay(replaced(clean, MODULE_ARG, at("boundary.spv")), trusted, trusted, 4, "actual substituted module") or
+        not replay(replaced(alternate, TRACE_ARG, at("clean.trace")), alternate_record,
+            changed_binding(alternate_record, "trace", at("clean.trace")), 4, "crossed module and trace") {
+        return false
+    }
+    let lines: ptr<ProcStrs> = s_lines(trusted)
+    for i in 0..sl_len(lines) {
+        let line: string = sl_get(lines, i)
+        let end: i32 = s_find_byte(line, 61, 0) + 1
+        let stale: string = s_replace(trusted, line, s_slice(line, 0, end) + sha256_hex("stale " + line))
+        if not replay(clean, stale, stale, 4, "fully rebound stale identity") { return false }
+    }
+    return replay(clean, trusted, trusted + "
+", 4, "trailing record bytes")
+}
+
+function validate(t: Tools) -> bool {
+    if not conforming(t, "early_return.spv") or not variant(t) { return false }
+    let clean: ptr<ProcStrs> = arguments(t, "early_return.spv", "clean.trace")
+    let alternate: ptr<ProcStrs> = arguments(t, "boundary.spv", "boundary.trace")
+    if not expect_status(local_command(clean), 0, "record clean offline dispatches") or
+        not expect_status(local_command(alternate), 0, "record alternate offline dispatches") { return false }
+    let trusted: string = binding(clean)
+    let alternate_record: string = changed_binding(changed_binding(trusted, "module", at("boundary.spv")),
+        "trace", at("boundary.trace"))
+    let witness: string = "n=1 lane=0 x=0 expected 15.5 observed 0
+"
+    if not replay(clean, trusted, trusted, 0, "all clean dispatches match the oracle") or
+        not a_file_is(t_out(), "5 dispatches, 320 output cells, 320 unchanged input cells
+") or
+        not replay(alternate, alternate_record, alternate_record, 3, "zero store boundary refuted") or
+        not a_file_is(t_out(), witness) or not controls(clean, alternate, trusted, alternate_record) or
+        not a_eq(binding(clean), trusted, "stable clean evidence") or
+        not a_eq(changed_binding(changed_binding(trusted, "module", at("boundary.spv")),
+            "trace", at("boundary.trace")), alternate_record, "stable alternate evidence") { return false }
+    evidence = "5 offline dispatches, 320 output cells, 320 unchanged input cells; both modules preserve legacy 64-lane outputs.
+" +
+        witness + trusted + identities("boundary.spv boundary.trace nul.trace")
+    return true
+}
+
+function run_check() -> i32 {
+    let need: i32 = t_need("mlir-opt mlir-translate spirv-val")
+    if need != T_PASS { return need }
+    let args: ptr<ProcStrs> = sl_of3("./flow", "tool", "--path")
+    sl_push(args, MODEL)
+    if not expect_status(repo_command(args), 0, "build closed SPIR-V model") { return T_FAIL }
+    let model: string = s_trim(read_text(t_out()))
+    if not expect_status(repo_command(sl_of3("./flow", "tool",
+        "compiler/scripts/flowc_host.flow")), 0, "build current Flow compiler") { return T_FAIL }
+    let t: Tools = Tools { model: model, flowc: s_trim(read_text(t_out())), opt: which("mlir-opt"),
+        translate: which("mlir-translate"), val: which("spirv-val") }
+    if not snapshots(t) or not build(t) or not validate(t) or
+        not a_true("checker build inputs match snapshots", same_bytes(at("model.flow"), MODEL) and
+            same_bytes(at("module.flow"), FIX + "module.flow")) { return T_FAIL }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("spirv_early_return_replay")
+    t_start()
+    t_end("generated_no_store_branch", run_check())
+    if evidence != "" { out(evidence) }
+    t_done()
+    return 0
+}
