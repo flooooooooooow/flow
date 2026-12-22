@@ -1,0 +1,76 @@
+import "tools/flow_cli/sys.flow"
+import "tools/doc_examples/sha256.flow"
+import std.process { proc_argc, proc_argv }
+
+function append_buffer(line: string, values: ptr<i32>, left: i32, right: i32) -> string {
+    let mut result: string = line + " " + s_itoa(left)
+    for i in 0..8 {
+        result = result + " " + s_itoa(values[i])
+    }
+    return result + " " + s_itoa(right)
+}
+
+function rate_numerator(rate: i32) -> i32 {
+    if rate == 0 { return 0 }
+    return 1 << (rate - 1)
+}
+
+# All admitted values use units of 1/64. Two steps at rate k/8
+# retain an exact result. The identity uses a weighted three-cell sum.
+function replay_rows(trace: string) -> i32 {
+    let rows: ptr<ProcStrs> = s_lines(trace)
+    if sl_len(rows) != 272 { return 2 }
+    let mut row: i32 = 0
+    for field in 0..2 {
+        for sample in 0..17 {
+            for rate in 0..4 {
+                let mut state: [i32; 8]
+                for i in 0..8 { state[i] = 0 }
+                if sample != 0 {
+                    state[(sample - 1) / 2] = if sample % 2 == 1 { 64 } else { -64 }
+                }
+                let weight: i32 = rate_numerator(rate)
+                for step in 1..3 {
+                    let mut next: [i32; 8]
+                    next[0] = if field == 0 { 32 } else { 0 }
+                    next[7] = if field == 0 { 96 } else { 0 }
+                    for i in 1..7 {
+                        let sum: i32 = (8 - 2 * weight) * state[i] + weight * (state[i - 1] + state[i + 1])
+                        if sum % 8 != 0 { return 2 }
+                        next[i] = sum / 8
+                    }
+                    let label: string = s_itoa(field) + " " + s_itoa(sample) + " " + s_itoa(rate) + " " + s_itoa(step)
+                    let expected: string = append_buffer(append_buffer(label, &state[0], 4544, 4608), &next[0], 5184, 5248)
+                    let observed: string = sl_get(rows, row)
+                    if not s_eq(expected, observed) {
+                        outln("row " + s_itoa(row) + " expected " + expected)
+                        outln("row " + s_itoa(row) + " observed " + observed)
+                        return 3
+                    }
+                    for i in 0..8 { state[i] = next[i] }
+                    row = row + 1
+                }
+            }
+        }
+    }
+    return 0
+}
+
+function main() -> i32 {
+    if proc_argc() != 4 { return 2 }
+    let trace: Bytes = read_bytes(proc_argv(1))
+    if trace.len <= 0 or trace.len > 65536 { return 2 }
+    let hash: string = sha256_hex_bytes(trace.data, trace.len)
+    let baseline: Bytes = read_bytes(proc_argv(2))
+    let offered: Bytes = read_bytes(proc_argv(3))
+    if baseline.len <= 0 or offered.len <= 0 { return 4 }
+    let binding: string = baseline.data as string
+    let record: string = offered.data as string
+    if baseline.len != s_len(binding) or offered.len != s_len(record) or
+        not s_eq(record, binding + "trace-sha256=" + hash + "\n") {
+        return 4
+    }
+    let text: string = trace.data as string
+    if trace.len != s_len(text) or not s_ends(text, "\n") { return 2 }
+    return replay_rows(text)
+}
