@@ -1,0 +1,307 @@
+# Test-private native span ABI observations and an independent replay model.
+import "tools/flow_cli/sys.flow"
+import "tools/doc_examples/sha256.flow"
+import "tests/scripts/harness.flow"
+import std.process { ProcCmd, ProcStrs, proc_env }
+
+const FIXTURES: string = "tests/scripts/fixtures/ffi_span_frame/"
+const EXPORTS: string = "sum_span,fill_span,sum_f64,sum_sugar,fixed_span"
+const STORE: string = "  xs.data[i] = v;"
+const FRAME: i32 = 2
+const CONTRACT: i32 = 3
+const IDENTITY: i32 = 4
+
+let mut EVIDENCE: string = ""
+
+function local(name: string) -> string { return t_tmp() + "/" + name }
+
+function digest(path: string) -> string {
+    let bytes: Bytes = read_bytes(path)
+    if bytes.len <= 0 { return "" }
+    return sha256_hex_bytes(bytes.data, bytes.len)
+}
+
+function identities(names: string) -> string {
+    let files: ptr<ProcStrs> = s_words(names)
+    let mut result: string = ""
+    let mut i: i32 = 0
+    while i < sl_len(files) {
+        let file: string = sl_get(files, i)
+        let id: string = digest(local(file))
+        if s_eq(id, "") { return "" }
+        result = result + file + "-sha256=" + id + "\n"
+        i = i + 1
+    }
+    return result
+}
+
+function step(command: ptr<ProcCmd>, label: string) -> bool {
+    cmd_cwd(command, t_tmp())
+    cmd_no_stdin(command)
+    if a_eq_int(t_run(command), 0, label) { return true }
+    t_cat(t_out())
+    t_cat(t_err())
+    return false
+}
+
+function emit(bin: string, mode: string, name: string) -> bool {
+    let cmd: ptr<ProcCmd> = t_cmd(sl_of1(bin))
+    proc_env(cmd, "FLOWC_IN", local("span.flow"))
+    proc_env(cmd, "FLOWC_OUT", local(name))
+    proc_env(cmd, "FLOWC_EXPORT", EXPORTS)
+    proc_env(cmd, "FLOWC_EMIT", mode)
+    proc_env(cmd, "FLOWC_BUNDLE", "")
+    proc_env(cmd, "FLOWC_LIBRARY", "1")
+    proc_env(cmd, "FLOW_REPO_ROOT", t_root())
+    return step(cmd, "emit " + name)
+}
+
+function cc(args: string) -> bool {
+    return step(t_cmd(s_words("cc " + args)), args)
+}
+
+function rustc(input: string, object: string, name: string) -> bool {
+    let args: ptr<ProcStrs> = s_words("rustc --edition 2021 " + input +
+        " -C link-arg=" + object + " -o " + name)
+    return step(t_cmd(args), "link " + name)
+}
+
+# Decode exactly the string-literal subset used by rust_ffi's legacy cases.
+function legacy_literal(source: string, prefix: string) -> string {
+    let begin: i32 = s_find(source, prefix + "\"", 0)
+    if begin < 0 { return "" }
+    let mut i: i32 = begin + s_len(prefix) + 1
+    let mut decoded: string = ""
+    while i < s_len(source) {
+        let byte: i32 = s_byte(source, i)
+        if byte == 34 { return decoded }
+        if byte == 92 {
+            i = i + 1
+            let escaped: i32 = s_byte(source, i)
+            if escaped == 110 {
+                decoded = decoded + "\n"
+            } elif escaped == 34 or escaped == 92 {
+                decoded = decoded + s_slice(source, i, i + 1)
+            } else {
+                return ""
+            }
+        } else {
+            decoded = decoded + s_slice(source, i, i + 1)
+        }
+        i = i + 1
+    }
+    return ""
+}
+
+function legacy_inputs() -> bool {
+    let source: string = read_text(t_root() + "/tests/scripts/rust_ffi.flow")
+    let start: i32 = s_find(source, "function check_spans(", 0)
+    let end: i32 = s_find(source, "function check_opaque(", 0)
+    if start < 0 or end <= start { return false }
+    let check: string = s_slice(source, start, end)
+    let c: string = legacy_literal(check, "let cmain: string = ")
+    # Only the include path is interpolated in the original Rust consumer.
+    let tail: string = legacy_literal(check, "+ rsfile + ")
+    let rust: string = "include!(\"span.rs" + tail
+    return a_eq(read_text(local("span.flow")), legacy_literal(source, "const SPAN_SRC: string = "),
+            "span fixture matches legacy compiler input") and
+        s_len(c) > 0 and s_len(tail) > 0 and
+        write_text(local("legacy.c"), c) and write_text(local("legacy.rs"), rust)
+}
+
+function observe(executable: string, trace: string) -> bool {
+    return step(t_cmd(sl_of1(local(executable))), "run " + executable) and
+        a_eq(read_text(t_err()), "", executable + " stderr") and copy_file(t_out(), local(trace))
+}
+
+function binding(inputs: string, c: string, rust: string) -> string {
+    let result: string = inputs + "c-trace-sha256=" + digest(local(c)) + "\n"
+    if s_eq(rust, "") { return result }
+    return result + "rust-trace-sha256=" + digest(local(rust)) + "\n"
+}
+
+function replay(trusted: string, candidate: string, c: string, rust: string,
+                status: i32, label: string) -> bool {
+    if not write_text(local("trusted.binding"), trusted) or
+        not write_text(local("candidate.binding"), candidate) { return false }
+    let args: ptr<ProcStrs> = sl_of3(local("replay"), local("trusted.binding"), local("candidate.binding"))
+    sl_push(args, local(c))
+    if not s_eq(rust, "") { sl_push(args, local(rust)) }
+    if a_eq_int(t_run_argv(args), status, label) { return true }
+    t_cat(t_out())
+    t_cat(t_err())
+    return false
+}
+
+function rejects(inputs: string, c: string, rust: string, expected: i32, label: string) -> bool {
+    return replay(inputs, binding(inputs, c, rust), c, rust, expected, label)
+}
+
+function replace_row(rows: ptr<ProcStrs>, row: i32, value: string) -> string {
+    let updated: ptr<ProcStrs> = sl_new()
+    let mut i: i32 = 0
+    while i < sl_len(rows) {
+        let mut item: string = sl_get(rows, i)
+        if i == row { item = value }
+        sl_push(updated, item)
+        i = i + 1
+    }
+    return sl_join(updated, "\n") + "\n"
+}
+
+function refute(inputs: string, content: string, rust: string, code: i32, label: string) -> bool {
+    return write_text(local("candidate.trace"), content) and rejects(inputs, "candidate.trace", rust, code, label)
+}
+
+function data_controls(inputs: string, rust: string) -> bool {
+    let good: string = read_text(local("c.trace"))
+    let bound: string = binding(inputs, "c.trace", rust)
+    let ids: ptr<ProcStrs> = s_lines(bound)
+    let mut i: i32 = 0
+    while i < sl_len(ids) {
+        let line: string = sl_get(ids, i)
+        let key: string = sl_get(s_split(line, 61), 0)
+        let stale: string = s_replace(bound, line + "\n", key + "=" + sha256_hex(key) + "\n")
+        if not replay(inputs, stale, "c.trace", rust, IDENTITY, "stale " + key) { return false }
+        i = i + 1
+    }
+    let rows: ptr<ProcStrs> = s_lines(good)
+    let pres: string = sl_get(rows, 3)
+    let after: string = sl_get(rows, 4)
+    let swapped: string = replace_row(s_lines(replace_row(rows, 3, after)), 4, pres)
+    return refute(inputs, replace_row(rows, 1, "case|4|0|23"), rust, CONTRACT, "wrong range") and
+        refute(inputs, replace_row(rows, 3, s_replace(pres, "pre-sum|0", "pre-sum|1")),
+            rust, CONTRACT, "wrong sum") and
+        refute(inputs, replace_row(rows, 4, s_replace(after, "|307", "|308")),
+            rust, CONTRACT, "wrong sentinel") and
+        refute(inputs, swapped, rust, FRAME, "wrong phase order") and
+        refute(inputs, replace_row(rows, 0, "span-frame-v2|c"), rust, FRAME, "wrong framing") and
+        refute(inputs, s_slice(good, 0, s_len(good) - 1), rust, FRAME, "missing terminal newline") and
+        refute(inputs, good + "extra\n", rust, FRAME, "trailing record")
+}
+
+function legacy_runs(name: string, marker: string) -> bool {
+    return step(t_cmd(sl_of1(local(name))), "run " + name) and
+        a_eq(read_text(t_out()), marker + "\n", name + " stdout")
+}
+
+function run_gate(with_rust: bool) -> i32 {
+    let files: ptr<ProcStrs> = s_words("span.flow observe.c observe.rs replay.flow")
+    let mut i: i32 = 0
+    while i < sl_len(files) {
+        let file: string = sl_get(files, i)
+        if not copy_file(t_root() + "/" + FIXTURES + file, local(file)) { return T_FAIL }
+        i = i + 1
+    }
+    let sources: string = "span.flow observe.c observe.rs replay.flow legacy.c legacy.rs"
+    if not legacy_inputs() { return T_FAIL }
+    let source_ids: string = identities(sources)
+    if s_eq(source_ids, "") { return T_FAIL }
+    if not step(t_cmd(sl_of3(t_root() + "/flow", "tool", "compiler/scripts/flowc_host.flow")),
+        "build current flowc") { return T_FAIL }
+    let bin: string = s_trim(read_text(t_out()))
+    if not is_file(bin) or not emit(bin, "", "span.c") or
+        not emit(bin, "c-header", "span.h") or not emit(bin, "rust-ffi", "span.rs") { return T_FAIL }
+
+    let model_args: ptr<ProcStrs> = sl_of3(t_root() + "/flow", "tool", "--path")
+    sl_push(model_args, local("replay.flow"))
+    if not step(t_cmd(model_args), "build independent replay") { return T_FAIL }
+    let cached: string = s_trim(read_text(t_out()))
+    if not copy_file(cached, local("replay")) or not set_mode(local("replay"), 493) { return T_FAIL }
+    rm_f(cached)
+    rm_f(cached + ".flowc.log")
+
+    let emitted: string = read_text(local("span.c"))
+    let store: i32 = s_find(emitted, STORE, 0)
+    if store < 0 or s_find(emitted, STORE, store + s_len(STORE)) >= 0 { return T_FAIL }
+    if not write_text(local("span-mutant.c"), s_replace(emitted, STORE, "  if (i != 1) xs.data[i] = v;")) {
+        return T_FAIL
+    }
+    let emit_files: string = "span.c span.h span.rs span-mutant.c"
+    let emit_ids: string = identities(emit_files)
+    if s_eq(emit_ids, "") or
+        not cc("-O0 -c span.c -o span.o") or
+        not cc("-O0 -c span-mutant.c -o span-mutant.o") { return T_FAIL }
+    let object_files: string = "span.o span-mutant.o"
+    let object_ids: string = identities(object_files)
+    let flags: string = "-std=c11 -Wall -Wextra -Werror -pedantic -O0 "
+    if s_eq(object_ids, "") or
+        not cc(flags + "observe.c span.o -o observe-c") or
+        not cc(flags + "observe.c span-mutant.o -o observe-mutant-c") or
+        not cc(flags + "-DINCLUSIVE_CONTROL observe.c span.o -o observe-inclusive-c") or
+        not cc(flags + "legacy.c span.o -o legacy-c") or
+        not cc(flags + "legacy.c span-mutant.o -o legacy-mutant-c") { return T_FAIL }
+    let mut executable_files: string = "replay observe-c observe-mutant-c observe-inclusive-c legacy-c legacy-mutant-c"
+    let mut rust: string = ""
+    let mut mutant_rust: string = ""
+    if with_rust {
+        if not rustc("observe.rs", "span.o", "observe-rust") or
+            not rustc("observe.rs", "span-mutant.o", "observe-mutant-rust") or
+            not rustc("legacy.rs", "span.o", "legacy-rust") or
+            not rustc("legacy.rs", "span-mutant.o", "legacy-mutant-rust") { return T_FAIL }
+        executable_files = executable_files + " observe-rust observe-mutant-rust legacy-rust legacy-mutant-rust"
+        rust = "rust.trace"
+        mutant_rust = "mutant-rust.trace"
+    }
+    let executable_ids: string = identities(executable_files)
+    let inputs: string = source_ids + emit_ids + object_ids + executable_ids
+    if s_eq(executable_ids, "") or
+        not legacy_runs("legacy-c", "span c ok") or
+        not legacy_runs("legacy-mutant-c", "span c ok") or
+        not observe("observe-c", "c.trace") or
+        not observe("observe-mutant-c", "mutant-c.trace") or
+        not observe("observe-inclusive-c", "inclusive-c.trace") { return T_FAIL }
+    if with_rust and (not legacy_runs("legacy-rust", "span rust ok") or
+        not legacy_runs("legacy-mutant-rust", "span rust ok") or
+        not observe("observe-rust", rust) or
+        not observe("observe-mutant-rust", mutant_rust)) { return T_FAIL }
+    let mut trace_files: string = "c.trace mutant-c.trace inclusive-c.trace"
+    if with_rust { trace_files = trace_files + " rust.trace mutant-rust.trace" }
+    let transcript_ids: string = identities(trace_files)
+    if s_eq(transcript_ids, "") { return T_FAIL }
+    let good_binding: string = binding(inputs, "c.trace", rust)
+    if not replay(inputs, good_binding, "c.trace", rust, 0, "accept native span frame") { return T_FAIL }
+    let summary: string = read_text(t_out())
+    let mutant_c: string = "c/len2/post-fill cell4: expected 29, observed -6"
+    let inclusive: string = "c/len0/post-fill cell3: expected 17, observed 23"
+    if not rejects(inputs, "mutant-c.trace", mutant_rust, CONTRACT, "missing relative index 1 store") or
+        not a_eq(read_text(t_err()), mutant_c + "\n", "first mutant divergence") or
+        not rejects(inputs, "inclusive-c.trace", rust, CONTRACT, "inclusive upper bound") or
+        not a_eq(read_text(t_err()), inclusive + "\n", "first inclusive divergence") { return T_FAIL }
+    if with_rust and (not rejects(inputs, "c.trace", mutant_rust, CONTRACT, "Rust mutant frame") or
+        not a_eq(read_text(t_err()), "rust/len2/post-fill cell4: expected 29, observed -6\n",
+            "first Rust mutant divergence")) { return T_FAIL }
+
+    if not data_controls(inputs, rust) or
+        not a_eq(identities(sources), source_ids, "sources across build and replay") or
+        not a_eq(identities(emit_files), emit_ids, "emitted files across build and replay") or
+        not a_eq(identities(object_files), object_ids, "objects across link and replay") or
+        not a_eq(identities(executable_files), executable_ids, "executables across observation and replay") or
+        not a_eq(identities(trace_files), transcript_ids, "observations across replay") { return T_FAIL }
+
+    EVIDENCE = summary
+    if with_rust {
+        EVIDENCE = EVIDENCE + "8 traces, 32 snapshots, 256 word observations, 16 sums, 8 fills, 14 changed words\n"
+    }
+    EVIDENCE = EVIDENCE + "omitted store: " + mutant_c + "\n" +
+        "inclusive bound: " + inclusive + "\n" + inputs + transcript_ids
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("ffi_span_frame")
+    let with_rust: bool = have("rustc")
+    t_start()
+    if not have("cc") {
+        t_end("native_frame_replay", t_skip("requires cc"))
+    } else {
+        t_end("native_frame_replay", run_gate(with_rust))
+        if not with_rust {
+            t_start()
+            t_end("rust_frame_replay", t_skip("requires rustc"))
+        }
+    }
+    if not s_eq(EVIDENCE, "") { out(EVIDENCE) }
+    t_done()
+    return 0
+}
