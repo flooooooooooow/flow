@@ -1,0 +1,340 @@
+# Replay the actual emitted closure environments and native calls.
+import "tools/flow_cli/sys.flow"
+import "tools/doc_examples/sha256.flow"
+import "tests/scripts/harness.flow"
+import std.process { ProcCmd, ProcStrs, proc_env_clear, proc_timeout_ms }
+
+const SOURCE: string = "tests/lang/test_nested_closure_capture.flow"
+const FIXTURES: string = "tests/scripts/fixtures/c_closure_environment_replay/"
+const CFLAGS: string = "-std=c11 -D_DEFAULT_SOURCE -O0"
+const INPUTS: string = "subject.flow model.flow observe.c corpus.txt plans.txt toolchain.txt"
+const LAYOUT: string = "typedef struct {\n  fn_i32__i32 outer;"
+const LAYOUT_HASH: string = "d9b88bfa0c3220a8ade943104e5ad68a1320cdd308b5ff47640d896fb0a33ec8"
+const BIAS: string = "  return ((_env->scale * x) + _env->bias);"
+const ZERO_EXTENDED: string = "  return ((_env->scale * x) + (int32_t)(uint16_t)_env->bias);"
+let mut evidence: string = ""
+
+function at(name: string) -> string { return t_tmp() + "/" + name }
+
+function digest(path: string) -> string {
+    let bytes: Bytes = read_bytes(path)
+    if bytes.len <= 0 { return "" }
+    return sha256_hex_bytes(bytes.data, bytes.len)
+}
+
+function identify(name: string, path: string) -> string {
+    let hash: string = digest(path)
+    if not a_true("identify " + name, s_len(hash) == 64) { return "" }
+    return name + "-sha256=" + hash + "\n"
+}
+
+function identities(names: string) -> string {
+    let entries: ptr<ProcStrs> = s_words(names)
+    let mut result: string = ""
+    for i in 0..sl_len(entries) {
+        let name: string = sl_get(entries, i)
+        let id: string = identify(name, at(name))
+        if s_eq(id, "") { return "" }
+        result = result + id
+    }
+    return result
+}
+
+function isolated_command(args: ptr<ProcStrs>, cwd: string) -> ptr<ProcCmd> {
+    let c: ptr<ProcCmd> = t_cmd(args)
+    proc_timeout_ms(c, 120000)
+    cmd_no_stdin(c)
+    proc_env_clear(c)
+    cmd_env(c, "PATH", env("PATH"))
+    cmd_env(c, "LC_ALL", "C")
+    cmd_env(c, "TMPDIR", t_tmp())
+    cmd_cwd(c, cwd)
+    return c
+}
+
+function local_command(args: ptr<ProcStrs>) -> ptr<ProcCmd> {
+    return isolated_command(args, t_tmp())
+}
+
+# Tool discovery and compilation must ignore caller-supplied compiler overrides.
+function repo_command(args: ptr<ProcStrs>) -> ptr<ProcCmd> {
+    return isolated_command(args, t_root())
+}
+
+function expect_status(c: ptr<ProcCmd>, expected: i32, label: string) -> bool {
+    if a_eq_int(t_run(c), expected, label) { return true }
+    t_cat(t_out())
+    t_cat(t_err())
+    return false
+}
+
+function checked_text(path: string) -> string {
+    let bytes: Bytes = read_bytes(path)
+    if bytes.len <= 0 { return "" }
+    let text: string = bytes.data as string
+    return if bytes.len == s_len(text) { text } else { "" }
+}
+
+function terminal(c: ptr<ProcCmd>, label: string) -> bool {
+    return expect_status(c, 0, label) and a_file_is(t_out(), "") and a_file_is(t_err(), "")
+}
+
+function snapshot() -> bool {
+    return copy_file(SOURCE, at("subject.flow")) and copy_file(FIXTURES + "model.flow", at("model.flow")) and
+        copy_file(FIXTURES + "observe.c", at("observe.c")) and
+        a_eq(digest(at("subject.flow")), "ccf584137e6ed9d2d158989e1d8b98ba35249de2e3e3144d7e865b9c4b94008e", "reviewed source") and
+        write_text(at("corpus.txt"), "scales=-2,0,1,3; biases=-2,0,2; inputs=-4,-1,0,1,4
+" +
+            "all ordered affine pairs, outer first; construct every environment before calling
+") and
+        write_text(at("plans.txt"), "emit=FLOWC_BUNDLE=1 FLOWC_TYPECHECK=1 FLOWC_CHECKS=1
+" +
+            "legacy=" + CFLAGS + " <lane>.c -o <lane>-legacy -lm
+" +
+            "observer=" + CFLAGS + " -DREPLAY_C=\"<lane>.c\" observe.c -o <lane>-observe -lm
+" +
+            "record=<lane>-observe <fresh raw path>; 936 frames of five native int32_t words
+")
+}
+
+function toolchain(cc: string, linker: string) -> bool {
+    if not expect_status(local_command(sl_of2(cc, "--version")), 0, "C compiler version") { return false }
+    let version: string = read_text(t_out())
+    if not expect_status(local_command(sl_of2(cc, "-dumpmachine")), 0, "C compiler target") { return false }
+    let target: string = read_text(t_out())
+    return version != "" and target != "" and write_text(at("toolchain.txt"),
+        "cc=" + cc + "
+" + version + "target=" + target + "linker=" + linker + "
+")
+}
+
+function closure_tail(text: string) -> string {
+    let start: i32 = s_find(text, LAYOUT, 0)
+    return if start >= 0 and s_find(text, LAYOUT, start + 1) < 0 { s_from(text, start) } else { "" }
+}
+
+function emit(flowc: string) -> bool {
+    let c: ptr<ProcCmd> = local_command(sl_of1(flowc))
+    cmd_env(c, "FLOWC_IN", at("subject.flow"))
+    cmd_env(c, "FLOWC_OUT", at("clean.c"))
+    cmd_env(c, "FLOWC_BUNDLE", "1")
+    cmd_env(c, "FLOWC_DIR", t_root())
+    cmd_env(c, "FLOWC_TYPECHECK", "1")
+    cmd_env(c, "FLOWC_CHECKS", "1")
+    if not expect_status(c, 0, "emit checked closure C") { return false }
+    let tail: string = closure_tail(checked_text(at("clean.c")))
+    return a_eq(sha256_hex(tail), LAYOUT_HASH, "exact closure layout, constructors, bodies and call site")
+}
+
+function private_mutant() -> bool {
+    let text: string = checked_text(at("clean.c"))
+    let site: i32 = s_find(text, BIAS, 0)
+    if not a_true("unique live affine bias expression", site >= 0 and s_find(text, BIAS, site + 1) < 0) {
+        return false
+    }
+    return write_text(at("mutant.c"), s_slice(text, 0, site) + ZERO_EXTENDED + s_from(text, site + s_len(BIAS)))
+}
+
+function build(cc: string, lane: string, observer: bool) -> bool {
+    let args: ptr<ProcStrs> = sl_of1(cc)
+    sl_extend(args, s_words(CFLAGS))
+    let mut program: string = lane + "-legacy"
+    if observer {
+        sl_push2(args, "-DREPLAY_C=\"" + lane + ".c\"", "observe.c")
+        program = lane + "-observe"
+    } else {
+        sl_push(args, lane + ".c")
+    }
+    sl_push2(args, "-o", program)
+    sl_push(args, "-lm")
+    return expect_status(local_command(args), 0, "build " + program)
+}
+
+function record(cc: string, lane: string) -> bool {
+    let sources: string = identities(lane + ".c observe.c")
+    if sources == "" or not build(cc, lane, false) or not build(cc, lane, true) { return false }
+    let exes: string = identities(lane + "-legacy " + lane + "-observe")
+    return exes != "" and
+        terminal(local_command(sl_of1(at(lane + "-legacy"))), "unchanged fixture exits zero: " + lane) and
+        terminal(local_command(sl_of2(at(lane + "-observe"), at(lane + ".trace"))), "observe environments and calls: " + lane) and
+        a_eq(sources, identities(lane + ".c observe.c"), "stable native build inputs") and
+        a_eq(exes, identities(lane + "-legacy " + lane + "-observe"), "stable native executables")
+}
+
+struct ReplayTools {
+    model: string
+    flowc: string
+    cc: string
+    linker: string
+}
+
+function replay_args(t: ReplayTools, lane: string, trace: string) -> ptr<ProcStrs> {
+    let args: ptr<ProcStrs> = sl_of3(t.model, lane, at("subject.flow"))
+    sl_push2(args, at(lane + ".c"), at("observe.c"))
+    sl_push2(args, at(lane + "-observe"), at(lane + "-legacy"))
+    sl_push2(args, at("corpus.txt"), at("plans.txt"))
+    sl_push2(args, at("toolchain.txt"), at("model.flow"))
+    sl_push2(args, t.flowc, t.cc)
+    sl_push2(args, t.linker, at(trace))
+    return args
+}
+
+function with_argument(args: ptr<ProcStrs>, slot: i32, replacement: string) -> ptr<ProcStrs> {
+    let copy: ptr<ProcStrs> = sl_new()
+    for i in 0..sl_len(args) {
+        sl_push(copy, if i == slot { replacement } else { sl_get(args, i) })
+    }
+    return copy
+}
+
+function binding(args: ptr<ProcStrs>) -> string {
+    let names: ptr<ProcStrs> = s_words("source emitted observer-source observer-executable legacy-executable " +
+        "corpus plans toolchain model-source flowc cc ld trace")
+    let model: string = identify("model", sl_get(args, 0))
+    if model == "" { return "" }
+    let mut record: string = "route=" + sl_get(args, 1) + "\nlayout-sha256=" + LAYOUT_HASH + "\n" + model
+    for i in 0..sl_len(names) {
+        let entry: string = identify(sl_get(names, i), sl_get(args, i + 2))
+        if entry == "" { return "" }
+        record = record + entry
+    }
+    return record
+}
+
+function invoke(args: ptr<ProcStrs>, trusted: string, offered: string, status: i32, label: string) -> bool {
+    if trusted == "" or offered == "" or not write_text(at("trusted.binding"), trusted) or
+        not write_text(at("offered.binding"), offered) { return false }
+    # Keep reusable invocation arguments free of the record paths.
+    let cmd: ptr<ProcStrs> = sl_new()
+    sl_extend(cmd, args)
+    sl_push2(cmd, at("trusted.binding"), at("offered.binding"))
+    return expect_status(local_command(cmd), status, label)
+}
+
+function argument_controls(clean: ptr<ProcStrs>, mutant: ptr<ProcStrs>, trusted: string, mutant_trusted: string) -> bool {
+    let clean_text: string = checked_text(at("clean.c"))
+    let bait: string = "  /*\n" + BIAS + "\n  */\n" + ZERO_EXTENDED
+    let site: i32 = s_find(clean_text, BIAS, 0)
+    if site < 0 or not write_text(at("bait.c"), s_slice(clean_text, 0, site) + bait +
+        s_from(clean_text, site + s_len(BIAS))) { return false }
+    let bait_args: ptr<ProcStrs> = with_argument(clean, 3, at("bait.c"))
+    let rebound_bait: string = binding(bait_args)
+    let clean_with_mutant_trace: ptr<ProcStrs> = with_argument(clean, 14, at("mutant.trace"))
+    let mutant_with_clean_trace: ptr<ProcStrs> = with_argument(mutant, 14, at("clean.trace"))
+    if not invoke(mutant, trusted, mutant_trusted, 4, "actual mutant arguments under clean binding") or
+        not invoke(bait_args, trusted, trusted, 4, "comment-bait argument under original binding") or
+        not invoke(bait_args, rebound_bait, rebound_bait, 2, "fully rebound comment bait fails closed") or
+        not invoke(clean_with_mutant_trace, trusted, binding(clean_with_mutant_trace), 4,
+            "clean trust with actual mutant trace and refreshed offer") or
+        not invoke(mutant_with_clean_trace, mutant_trusted, binding(mutant_with_clean_trace), 4,
+            "mutant trust with actual clean trace and refreshed offer") { return false }
+
+    # Both copies agree in these controls. Replay must still check the actual
+    # arguments, rather than relying on disagreement between record copies.
+    for i in 2..14 {
+        let substituted: ptr<ProcStrs> = with_argument(clean, i, at("bait.c"))
+        if not invoke(substituted, trusted, trusted, 4, "substituted actual file argument " + s_itoa(i)) {
+            return false
+        }
+    }
+    let entries: ptr<ProcStrs> = s_lines(trusted)
+    for i in 0..sl_len(entries) {
+        let entry: string = sl_get(entries, i)
+        let key: string = s_slice(entry, 0, s_find_byte(entry, 61, 0) + 1)
+        let wrong: string = s_replace(trusted, entry, key + sha256_hex("wrong " + key))
+        let missing: string = s_replace(trusted, entry + "\n", "")
+        let duplicate: string = trusted + entry + "\n"
+        if not invoke(clean, wrong, wrong, 4, "fully rebound wrong " + key) or
+            not invoke(clean, missing, missing, 4, "fully rebound missing " + key) or
+            not invoke(clean, duplicate, duplicate, 4, "fully rebound duplicate " + key) { return false }
+    }
+    let extra: string = trusted + "ignored=bad\n"
+    return invoke(clean, extra, extra, 4, "fully rebound extra key") and
+        invoke(clean, trusted, trusted + "\n", 4, "trailing binding bytes")
+}
+
+function malformed(clean: ptr<ProcStrs>, trace: string, label: string) -> bool {
+    let args: ptr<ProcStrs> = with_argument(clean, 14, at(trace))
+    let rebound: string = binding(args)
+    return invoke(args, rebound, rebound, 2, label)
+}
+
+function trace_controls(clean: ptr<ProcStrs>) -> bool {
+    if not terminal(local_command(sl_of3(at("clean-observe"), at("nul.trace"), "--nul-suffix")),
+        "observer emits raw NUL and suffix") { return false }
+    let raw: Bytes = read_bytes(at("clean.trace"))
+    let nul: Bytes = read_bytes(at("nul.trace"))
+    let suffix: ptr<u8> = "suffix"
+    if raw.len != 18720 or nul.len != raw.len + 7 or nul.data[raw.len] != 0 { return false }
+    for i in 0..raw.len {
+        if raw.data[i] != nul.data[i] { return false }
+    }
+    for i in 0..6 {
+        if nul.data[raw.len + 1 + i] != suffix[i] { return false }
+    }
+    let mut first: [u8; 20]
+    memcpy(&first[0], raw.data, 20)
+    memcpy(raw.data, &raw.data[20], 20)
+    memcpy(&raw.data[20], &first[0], 20)
+    return write_bytes(at("short.trace"), nul.data, raw.len - 1) and
+        write_bytes(at("reordered.trace"), raw.data, raw.len) and
+        malformed(clean, "nul.trace", "NUL and suffix under fresh digest") and
+        malformed(clean, "short.trace", "truncated frame under fresh digest") and
+        malformed(clean, "reordered.trace", "reordered frames under fresh digest")
+}
+
+function checks(t: ReplayTools, shared: string) -> bool {
+    let clean: ptr<ProcStrs> = replay_args(t, "clean", "clean.trace")
+    let mutant: ptr<ProcStrs> = replay_args(t, "mutant", "mutant.trace")
+    # Snapshot runner provenance once, immediately after the native runs.
+    let trusted: string = binding(clean)
+    let mutant_trusted: string = binding(mutant)
+    let measured: string = "156 environments, 60 direct calls, 720 composed calls\n"
+    let witness: string = "affine(-2,-2)(-4) expected 6 observed 65542\n"
+    if not invoke(clean, trusted, trusted, 0, "replay all closure rows") or not a_file_is(t_out(), measured) or
+        not invoke(mutant, mutant_trusted, mutant_trusted, 3, "zero-extended bias refuted") or
+        not a_file_is(t_out(), witness) or not trace_controls(clean) or
+        not argument_controls(clean, mutant, trusted, mutant_trusted) or
+        not a_eq(trusted, binding(clean), "stable clean evidence") or
+        not a_eq(mutant_trusted, binding(mutant), "stable mutant evidence") { return false }
+    evidence = measured + "All environments exist before the first call. Legacy fixture exits zero on both artifacts.\n" +
+        witness + "Rebound records and crossed native traces were rejected.\n" + shared +
+        identities("clean.c clean-legacy clean-observe clean.trace mutant.c mutant-legacy " +
+            "mutant-observe mutant.trace nul.trace bait.c")
+    return true
+}
+
+function run_check() -> i32 {
+    let cc: string = which("cc")
+    if not a_true("requires a native C compiler", cc != "") or
+        not expect_status(local_command(sl_of2(cc, "-print-prog-name=ld")), 0, "locate selected linker") { return T_FAIL }
+    let linker_name: string = s_trim(read_text(t_out()))
+    let linker: string = if s_starts(linker_name, "/") { linker_name } else { which(linker_name) }
+    if not a_true("requires identifiable native linker", linker != "") or not snapshot() or not toolchain(cc, linker) or
+        not expect_status(repo_command(sl_of3("./flow", "tool", "compiler/scripts/flowc_host.flow")), 0,
+            "build current compiler") { return T_FAIL }
+    let flowc: string = s_trim(read_text(t_out()))
+    let args: ptr<ProcStrs> = sl_of3("./flow", "tool", "--path")
+    sl_push(args, FIXTURES + "model.flow")
+    if not expect_status(repo_command(args), 0, "build independent integer closure model") { return T_FAIL }
+    let model: string = s_trim(read_text(t_out()))
+    let fixed: string = identities(INPUTS)
+    let tools: string = identify("flowc", flowc) + identify("cc", cc) + identify("ld", linker) + identify("model", model)
+    if fixed == "" or sl_len(s_lines(tools)) != 4 or not emit(flowc) or not private_mutant() or
+        not record(cc, "clean") or not record(cc, "mutant") or not checks(ReplayTools { model: model, flowc: flowc, cc: cc, linker: linker }, fixed + tools) or
+        not a_eq(fixed, identities(INPUTS), "stable inputs") or
+        not a_eq(tools, identify("flowc", flowc) + identify("cc", cc) + identify("ld", linker) + identify("model", model),
+            "stable tools") or not a_true("model source agrees with build input", same_bytes(at("model.flow"), FIXTURES + "model.flow")) {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("c_closure_environment_replay")
+    t_start()
+    t_end("escaping_affine_and_compose", run_check())
+    if evidence != "" { out(evidence) }
+    t_done()
+    return 0
+}

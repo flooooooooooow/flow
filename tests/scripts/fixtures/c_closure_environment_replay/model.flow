@@ -1,0 +1,147 @@
+import "tools/flow_cli/sys.flow"
+import "tools/doc_examples/sha256.flow"
+import std.process { proc_argc, proc_argv }
+
+const FRAME_BYTES: i32 = 20
+const FRAMES: i32 = 936
+const LAYOUT: string = "typedef struct {\n  fn_i32__i32 outer;"
+const LAYOUT_HASH: string = "d9b88bfa0c3220a8ade943104e5ad68a1320cdd308b5ff47640d896fb0a33ec8"
+const BIAS: string = "  return ((_env->scale * x) + _env->bias);"
+const ZERO_EXTENDED: string = "  return ((_env->scale * x) + (int32_t)(uint16_t)_env->bias);"
+
+function bounded_file(path: string, limit: i64) -> Bytes {
+    let size: i64 = file_size(path)
+    if size <= 0 or size > limit { return Bytes { data: null, len: -1 } }
+    let bytes: Bytes = read_bytes(path)
+    return if bytes.len == size { bytes } else { Bytes { data: null, len: -1 } }
+}
+
+function exact_text(bytes: Bytes) -> string {
+    if bytes.len <= 0 { return "" }
+    let text: string = bytes.data as string
+    return if bytes.len == s_len(text) { text } else { "" }
+}
+
+function file_digest(path: string) -> string {
+    let bytes: Bytes = bounded_file(path, 268435456)
+    if bytes.len <= 0 { return "" }
+    let hash: string = sha256_hex_bytes(bytes.data, bytes.len)
+    free(bytes.data)
+    return hash
+}
+
+# Canonical order makes omissions, duplicate keys, extras and ambiguous
+# spellings invalid. The trace is part of the runner's complete record.
+function actual_record(route: string, emitted: Bytes, raw: Bytes) -> string {
+    if emitted.len <= 0 or raw.len <= 0 { return "" }
+    let names: ptr<ProcStrs> = s_words("source emitted observer-source observer-executable legacy-executable " +
+        "corpus plans toolchain model-source flowc cc ld trace")
+    let model: string = file_digest(proc_argv(0))
+    if model == "" { return "" }
+    let mut record: string = "route=" + route + "\nlayout-sha256=" + LAYOUT_HASH +
+        "\nmodel-sha256=" + model + "\n"
+    for i in 0..sl_len(names) {
+        let arg: i32 = i + 2
+        let mut hash: string = ""
+        if arg == 3 {
+            hash = sha256_hex_bytes(emitted.data, emitted.len)
+        } elif arg == 14 {
+            hash = sha256_hex_bytes(raw.data, raw.len)
+        } else {
+            hash = file_digest(proc_argv(arg))
+        }
+        if hash == "" { return "" }
+        record = record + sl_get(names, i) + "-sha256=" + hash + "\n"
+    }
+    return record
+}
+
+function admitted_layout(bytes: Bytes, route: string) -> bool {
+    let text: string = exact_text(bytes)
+    let start: i32 = s_find(text, LAYOUT, 0)
+    if start < 0 or s_find(text, LAYOUT, start + 1) >= 0 { return false }
+    let tail: string = s_from(text, start)
+    if route == "clean" { return sha256_hex(tail) == LAYOUT_HASH }
+    let edit: i32 = s_find(tail, ZERO_EXTENDED, 0)
+    return edit >= 0 and s_find(tail, ZERO_EXTENDED, edit + 1) < 0 and
+        sha256_hex(s_replace(tail, ZERO_EXTENDED, BIAS)) == LAYOUT_HASH
+}
+
+function scale(id: i32) -> i32 {
+    let mut values: [i32; 4] = [-2, 0, 1, 3]
+    return values[id / 3]
+}
+
+function bias(id: i32) -> i32 { return 2 * (id % 3) - 2 }
+
+function same_header(words: ptr<i32>, kind: i32, a: i32, b: i32, c: i32) -> bool {
+    return words[0] == kind and words[1] == a and words[2] == b and words[3] == c
+}
+
+function replay_rows(raw: Bytes) -> i32 {
+    if raw.len != FRAME_BYTES * FRAMES { return 2 }
+    let mut words: [i32; 5]
+    let mut row: i32 = 0
+    for i in 0..12 {
+        memcpy(&words[0], &raw.data[row * FRAME_BYTES], FRAME_BYTES)
+        if not same_header(&words[0], 0, i, scale(i), bias(i)) or words[4] != 0 { return 2 }
+        row = row + 1
+    }
+    for outer in 0..12 {
+        for inner in 0..12 {
+            memcpy(&words[0], &raw.data[row * FRAME_BYTES], FRAME_BYTES)
+            if not same_header(&words[0], 1, outer, inner, outer) or words[4] != inner { return 2 }
+            row = row + 1
+        }
+    }
+    let mut inputs: [i32; 5] = [-4, -1, 0, 1, 4]
+    for id in 0..12 {
+        for j in 0..5 {
+            let x: i32 = inputs[j]
+            memcpy(&words[0], &raw.data[row * FRAME_BYTES], FRAME_BYTES)
+            if not same_header(&words[0], 2, id, -1, x) { return 2 }
+            let expected: i32 = scale(id) * x + bias(id)
+            if words[4] != expected {
+                outln("affine(" + s_itoa(scale(id)) + "," + s_itoa(bias(id)) + ")(" + s_itoa(x) +
+                    ") expected " + s_itoa(expected) + " observed " + s_itoa(words[4]))
+                return 3
+            }
+            row = row + 1
+        }
+    }
+    for outer in 0..12 {
+        for inner in 0..12 {
+            # Compose by multiplying and translating coefficients, without a
+            # nested call or any model of compiler-generated pointers.
+            let slope: i32 = scale(outer) * scale(inner)
+            let intercept: i32 = scale(outer) * bias(inner) + bias(outer)
+            for j in 0..5 {
+                let x: i32 = inputs[j]
+                memcpy(&words[0], &raw.data[row * FRAME_BYTES], FRAME_BYTES)
+                if not same_header(&words[0], 3, outer, inner, x) { return 2 }
+                let expected: i32 = slope * x + intercept
+                if words[4] != expected {
+                    outln("composition " + s_itoa(outer) + "," + s_itoa(inner) + " at " + s_itoa(x) +
+                        " expected " + s_itoa(expected) + " observed " + s_itoa(words[4]))
+                    return 3
+                }
+                row = row + 1
+            }
+        }
+    }
+    outln("156 environments, 60 direct calls, 720 composed calls")
+    return 0
+}
+
+function main() -> i32 {
+    if proc_argc() != 17 { return 2 }
+    let route: string = proc_argv(1)
+    if route != "clean" and route != "mutant" { return 2 }
+    let raw: Bytes = bounded_file(proc_argv(14), 32768)
+    let emitted: Bytes = bounded_file(proc_argv(3), 4194304)
+    let trusted: string = exact_text(bounded_file(proc_argv(15), 16384))
+    let offered: string = exact_text(bounded_file(proc_argv(16), 16384))
+    if trusted == "" or offered != trusted or trusted != actual_record(route, emitted, raw) { return 4 }
+    if not admitted_layout(emitted, route) { return 2 }
+    return replay_rows(raw)
+}
