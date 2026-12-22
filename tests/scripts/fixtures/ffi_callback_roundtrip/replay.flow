@@ -1,0 +1,103 @@
+# Independent fixture model. The input is evidence data and replay never
+# executes an observer or treats an observed address as a pointer.
+import "tools/flow_cli/sys.flow"
+import "tools/doc_examples/sha256.flow"
+import std.process { ProcStrs, proc_args }
+
+const FRAME_ERROR: i32 = 2
+const CONTRACT_ERROR: i32 = 3
+const IDENTITY_ERROR: i32 = 4
+
+function live_address(word: string) -> bool {
+    let n: i32 = s_len(word)
+    if n < 1 or n > 16 or s_starts(word, "0") { return false }
+    let mut i: i32 = 0
+    while i < n {
+        let c: i32 = s_byte(word, i)
+        if (c < 48 or c > 57) and (c < 97 or c > 102) { return false }
+        i = i + 1
+    }
+    return true
+}
+
+function snapshot(row: string, lane: string, tag: string, phase: string, expected: string) -> i32 {
+    let prefix: string = "snap|" + tag + "|" + phase + "|"
+    let where: string = lane + "/" + tag + "/" + phase
+    if not s_starts(row, prefix) or sl_len(s_split(row, 124)) != 13 {
+        errln("invalid snapshot " + where)
+        return FRAME_ERROR
+    }
+    if not s_eq(row, prefix + expected) {
+        errln("callback mismatch at " + where + "\nexpected " + prefix + expected + "\nactual   " + row)
+        return CONTRACT_ERROR
+    }
+    return 0
+}
+
+function check_case(rows: ptr<ProcStrs>, start: i32, lane: string, tag: string, input: string) -> i32 {
+    let empty: string = "|0|-|0|-|0|0"
+    let mut rc: i32 = snapshot(sl_get(rows, start), lane, tag, "pre", input + "|n|0|0" + empty)
+    if rc != 0 { return rc }
+    let pick: string = input + "|y|" + input + "|1"
+    rc = snapshot(sl_get(rows, start + 1), lane, tag, "post-pick", pick + empty)
+    if rc != 0 { return rc }
+    let mut caller: string = empty
+    if not s_eq(input, "0") { caller = "|1|" + tag + "|21|caller|42|42" }
+    return snapshot(sl_get(rows, start + 2), lane, tag, "post-call", pick + caller)
+}
+
+function check_lane(rows: ptr<ProcStrs>, start: i32, lane: string) -> i32 {
+    let header: ptr<ProcStrs> = s_split(sl_get(rows, start), 124)
+    if sl_len(header) != 4 or not s_eq(sl_get(header, 0), "lane") or
+        not s_eq(sl_get(header, 1), lane) or not s_eq(sl_get(rows, start + 10), "end|" + lane) {
+        errln("invalid lane framing for " + lane)
+        return FRAME_ERROR
+    }
+    let a: string = sl_get(header, 2)
+    let b: string = sl_get(header, 3)
+    if not live_address(a) or not live_address(b) or s_eq(a, b) {
+        errln("invalid callback identities for " + lane)
+        return CONTRACT_ERROR
+    }
+    let mut rc: i32 = check_case(rows, start + 1, lane, "A", a)
+    if rc != 0 { return rc }
+    rc = check_case(rows, start + 4, lane, "B", b)
+    if rc != 0 { return rc }
+    return check_case(rows, start + 7, lane, "N", "0")
+}
+
+function check_trace(trace: string) -> i32 {
+    let rows: ptr<ProcStrs> = s_lines(trace)
+    if sl_len(rows) != 24 or not s_ends(trace, "\n") or
+        not s_eq(sl_get(rows, 0), "flow-ffi-callback-roundtrip|1") or
+        not s_eq(sl_get(rows, 23), "end|6|18|6|4|2|0|4") {
+        errln("invalid trace framing or counts")
+        return FRAME_ERROR
+    }
+    let rc: i32 = check_lane(rows, 1, "c")
+    if rc != 0 { return rc }
+    return check_lane(rows, 12, "rust")
+}
+
+function main() -> i32 {
+    let args: ptr<ProcStrs> = proc_args()
+    if sl_len(args) != 3 { return IDENTITY_ERROR }
+    let expected: Bytes = read_bytes(sl_get(args, 0))
+    let binding: Bytes = read_bytes(sl_get(args, 1))
+    let trace: Bytes = read_bytes(sl_get(args, 2))
+    if expected.len <= 0 or binding.len <= 0 or trace.len <= 0 { return IDENTITY_ERROR }
+    let identities: string = expected.data as string
+    let actual: string = binding.data as string
+    let content: string = trace.data as string
+    if s_len(identities) as i64 != expected.len or s_len(actual) as i64 != binding.len or
+        not s_eq(actual, identities + "trace-sha256=" + sha256_hex_bytes(trace.data, trace.len) + "\n") {
+        errln("evidence identity mismatch")
+        return IDENTITY_ERROR
+    }
+    if s_len(content) as i64 != trace.len { return FRAME_ERROR }
+    let rc: i32 = check_trace(content)
+    if rc == 0 {
+        outln("6 traces, 18 snapshots, 6 Flow calls, 4 nonnull and 2 null roundtrips, 0 callback entries in pick, 4 post-return calls")
+    }
+    return rc
+}
