@@ -1,0 +1,114 @@
+import "tools/flow_cli/sys.flow"
+import "tools/doc_examples/sha256.flow"
+import "tests/scripts/fixtures/wasm_sum_pair_memory_replay/module.flow"
+import std.process { proc_argc, proc_argv }
+
+function snapshot(path: string, cap: i64) -> Bytes {
+    let size: i64 = file_size(path)
+    if size <= 0 or size > cap { return Bytes { data: null, len: -1 } }
+    let b: Bytes = read_bytes(path)
+    if b.len == size { return b }
+    free(b.data)
+    return Bytes { data: null, len: -1 }
+}
+
+function file_hash(path: string) -> string {
+    let b: Bytes = snapshot(path, 268435456)
+    if b.len < 0 { return "" }
+    let hash: string = sha256_hex_bytes(b.data, b.len)
+    free(b.data)
+    return hash
+}
+
+function bounded_text(b: Bytes) -> string {
+    if b.len <= 0 { return "" }
+    let s: string = b.data as string
+    return if b.len == s_len(s) { s } else { "" }
+}
+
+function binding(image: Bytes, raw: Bytes) -> string {
+    if image.len <= 0 or raw.len <= 0 { return "" }
+    let model: string = file_hash(proc_argv(0))
+    if model == "" { return "" }
+    let names: ptr<ProcStrs> = s_words("source options toolchain flowc clang wasm-ld mlir-opt mlir-translate " +
+        "target-tool node observer model-source reader-source module trace")
+    let mut result: string = "profile=sum-pair-memory-v1\nmodel-sha256=" + model + "\n"
+    for i in 0..sl_len(names) {
+        let hash: string = if i == 13 { sha256_hex_bytes(image.data, image.len) } else {
+            if i == 14 { sha256_hex_bytes(raw.data, raw.len) } else { file_hash(proc_argv(i + 1)) }
+        }
+        if hash == "" { return "" }
+        result = result + sl_get(names, i) + "-sha256=" + hash + "\n"
+    }
+    return result
+}
+
+# Each non-trap case starts with zeroes, writes the 4096 sentinel, then
+# writes the tested pair. Integer units are one half of a binary32 value.
+function word(address: i64, written: i32, a: i32, b: i32) -> i32 {
+    if address == written { return a }
+    if address == written + 4 { return b }
+    if written >= 0 and address == 4096 { return 16 }
+    if written >= 0 and address == 4100 { return 32 }
+    return 0
+}
+
+function sum(address: i32, written: i32, a: i32, b: i32, mask: bool) -> string {
+    let mut p: i64 = (address as i64) & 4294967295
+    if mask { p = p & 65535 }
+    let q: i64 = (p + 4) & 4294967295
+    if p > 131068 or q > 131068 { return "trap" }
+    return s_itoa(word(p, written, a, b) + word(q, written, a, b))
+}
+
+function model(mask: bool, witness: ptr<string>) -> string {
+    let mut addresses: [i32; 4] = [4096, 69632, 65532, 65536]
+    let mut axes: [i32; 4] = [-4, 0, 1, 4]
+    let mut rows: string = "pages=2 legacy=3.75\n"
+    for i in 0..4 {
+        let p: i32 = addresses[i]
+        for j in 0..4 {
+            for k in 0..4 {
+                let a: i32 = axes[j]
+                let b: i32 = axes[k]
+                let result: string = sum(p, p, a, b, mask)
+                rows = rows + s_itoa(p) + " " + s_itoa(a) + " " + s_itoa(b) + " " + result + "\n"
+                if witness[0] == "" and result != s_itoa(a + b) {
+                    # The sole admitted alternative differs first at the
+                    # high offset with the first pair. Both values are whole.
+                    if p != 69632 or a != -4 or b != -4 or result != "48" { return "" }
+                    witness[0] = "address 69632 expected -4 observed 24"
+                }
+            }
+        }
+    }
+    let mut probes: [i32; 3] = [131068, 131072, -4]
+    for i in 0..3 {
+        let p: i32 = probes[i]
+        rows = rows + s_itoa(p) + " probe " + sum(p, -8, 0, 0, mask) + "\n"
+    }
+    return rows
+}
+
+function main() -> i32 {
+    if proc_argc() != 18 { return 2 }
+    let image: Bytes = snapshot(proc_argv(14), 4096)
+    let raw: Bytes = snapshot(proc_argv(15), 8192)
+    let trusted: string = bounded_text(snapshot(proc_argv(16), 16384))
+    let offered: string = bounded_text(snapshot(proc_argv(17), 16384))
+    if trusted == "" or trusted != offered or trusted != binding(image, raw) { return 4 }
+    let mut info: SumWasm
+    if not sum_wasm(image, &info) {
+        outln(info.error)
+        return 2
+    }
+    let mut witness: string = ""
+    let expected: string = model(info.mask, &witness)
+    if expected == "" or bounded_text(raw) != expected { return 2 }
+    if witness != "" {
+        outln(witness)
+        return 3
+    }
+    outln("64 exact sums, 3 traps, 67 unchanged memory frames")
+    return 0
+}
