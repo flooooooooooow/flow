@@ -1,0 +1,98 @@
+# Replay reads evidence only. The source-derived model does not inspect emitted
+# C or execute the fixture, and slot identities are symbolic, never addresses.
+import "tools/flow_cli/sys.flow"
+import "tools/doc_examples/sha256.flow"
+import std.process { ProcStrs, proc_args }
+
+const FRAME_ERROR: i32 = 2
+const CONTRACT_ERROR: i32 = 3
+const IDENTITY_ERROR: i32 = 4
+
+function slot(actual: string, expected: string, effect_name: string, position: string) -> bool {
+    if s_eq(actual, expected) { return true }
+    errln(position + " " + effect_name + ": expected " + expected + ", observed " + actual)
+    return false
+}
+
+function snapshot(row: string, phase: string, indices: string, log: string, audit: string) -> i32 {
+    let fields: ptr<ProcStrs> = s_split(row, 124)
+    let where: string = log + "/" + audit + " " + phase + " rep=" + sl_get(s_split(indices, 124), 2)
+    let mut width: i32 = 6
+    if s_eq(phase, "after") { width = 7 }
+    if sl_len(fields) != width or not s_starts(row, phase + "|" + indices + "|") {
+        errln("invalid snapshot at " + where)
+        return FRAME_ERROR
+    }
+    if not slot(sl_get(fields, 4), log, "Log", where) or
+        not slot(sl_get(fields, 5), audit, "Audit", where) {
+        return CONTRACT_ERROR
+    }
+    if width == 7 and not s_eq(sl_get(fields, 6), "0") {
+        errln(where + ": expected return 0, observed " + sl_get(fields, 6))
+        return CONTRACT_ERROR
+    }
+    return 0
+}
+
+function check_trace(trace: string) -> i32 {
+    # From cov_effects_multi.flow: two Both calls, a zipped Console/Ledger
+    # pair, two loop iterations, the taken branch, one deep call, and three
+    # nested-handle calls. Every pair of slots is restored across each call.
+    let output: ptr<ProcStrs> = s_lines("[both/i] a\n[both/r] b\n[console] x\n[ledger] y\n[console] loop\n[console] loop\n[console] then\n[console] deep\n[console] both bound\n[ledger] both bound\n[console] after inner\n")
+    let logs: ptr<ProcStrs> = sl_of3("NULL", "Console", "Both")
+    let audits: ptr<ProcStrs> = sl_of3("NULL", "Ledger", "Both")
+    let rows: ptr<ProcStrs> = s_lines(trace)
+    if sl_len(rows) != 236 or not s_ends(trace, "\n") or
+        not s_eq(sl_get(rows, 0), "flow-c-effects-restore|1") or
+        not s_eq(sl_get(rows, 235), "end|18") {
+        errln("invalid trace framing or counts")
+        return FRAME_ERROR
+    }
+    let mut row: i32 = 1
+    for log in 0 to 3 {
+        for audit in 0 to 3 {
+            let log_seed: string = sl_get(logs, log)
+            let audit_seed: string = sl_get(audits, audit)
+            for rep in 0 to 2 {
+                let indices: string = s_itoa(log) + "|" + s_itoa(audit) + "|" + s_itoa(rep)
+                let before: i32 = snapshot(sl_get(rows, row), "before", indices, log_seed, audit_seed)
+                if before != 0 { return before }
+                row = row + 1
+                for i in 0 to sl_len(output) {
+                    let expected: string = sl_get(output, i)
+                    let actual: string = sl_get(rows, row)
+                    if not s_eq(actual, expected) {
+                        errln(log_seed + "/" + audit_seed + " rep=" + s_itoa(rep) +
+                            " effect line " + s_itoa(i + 1) + ": expected " + expected + ", observed " + actual)
+                        return CONTRACT_ERROR
+                    }
+                    row = row + 1
+                }
+                let after: i32 = snapshot(sl_get(rows, row), "after", indices, log_seed, audit_seed)
+                if after != 0 { return after }
+                row = row + 1
+            }
+        }
+    }
+    outln("18 calls, 36 ordered snapshots, 72 slot IDs, 198 ordered effect lines, 18 zero returns")
+    return 0
+}
+
+function main() -> i32 {
+    let args: ptr<ProcStrs> = proc_args()
+    if sl_len(args) != 3 { return IDENTITY_ERROR }
+    let expected: Bytes = read_bytes(sl_get(args, 0))
+    let binding: Bytes = read_bytes(sl_get(args, 1))
+    let trace: Bytes = read_bytes(sl_get(args, 2))
+    if expected.len <= 0 or binding.len <= 0 or trace.len <= 0 { return IDENTITY_ERROR }
+    let identities: string = expected.data as string
+    let offered: string = binding.data as string
+    let content: string = trace.data as string
+    if s_len(identities) as i64 != expected.len or s_len(offered) as i64 != binding.len or
+        not s_eq(offered, identities + "trace-sha256=" + sha256_hex_bytes(trace.data, trace.len) + "\n") {
+        errln("evidence identity mismatch")
+        return IDENTITY_ERROR
+    }
+    if s_len(content) as i64 != trace.len { return FRAME_ERROR }
+    return check_trace(content)
+}
