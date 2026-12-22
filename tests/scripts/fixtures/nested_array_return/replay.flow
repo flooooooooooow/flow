@@ -1,0 +1,82 @@
+# The bounded model consumes evidence bytes. It never runs the observer.
+import "tools/flow_cli/sys.flow"
+import "tools/doc_examples/sha256.flow"
+import std.process { ProcStrs, proc_args }
+
+const FRAME_ERROR: i32 = 2
+const VALUE_ERROR: i32 = 3
+const IDENTITY_ERROR: i32 = 4
+
+function check_return(lines: ptr<ProcStrs>, first: i32, root: i32, joined: bool) -> i32 {
+    let mut name: string = "build"
+    if joined { name = "from_rows" }
+    let mut row: i32 = 0
+    while row < 4 {
+        let mut base: i32 = root + 3 * row
+        if joined { base = root + 10 * (row % 2) }
+        let mut column: i32 = 0
+        while column < 3 {
+            let position: string = "root " + s_itoa(root) + "/" + name + "[" + s_itoa(row) + "][" + s_itoa(column) + "]"
+            let prefix: string = "cell|" + s_itoa(root) + "|" + name + "|" + s_itoa(row) + "|" + s_itoa(column) + "|"
+            let line: string = sl_get(lines, first + 3 * row + column)
+            if not s_starts(line, prefix) {
+                errln("unexpected cell at " + position)
+                return FRAME_ERROR
+            }
+            let expected: string = s_itoa(base + column)
+            let observed: string = s_from(line, s_len(prefix))
+            if not s_eq(observed, expected) {
+                errln("nested array mismatch at " + position + ": expected " + expected + " observed " + observed)
+                return VALUE_ERROR
+            }
+            column = column + 1
+        }
+        row = row + 1
+    }
+    return 0
+}
+
+function check_trace(content: string) -> i32 {
+    let lines: ptr<ProcStrs> = s_lines(content)
+    if sl_len(lines) != 1538 or not s_ends(content, "\n") or
+        not s_eq(sl_get(lines, 0), "flow-nested-array-return|1") or
+        not s_eq(sl_get(lines, 1537), "end|128|512|1536") {
+        errln("invalid nested array trace framing")
+        return FRAME_ERROR
+    }
+    # Diagnose the historical root first, then visit the rest in ascending order.
+    let mut index: i32 = 0
+    while index < 64 {
+        let mut root: i32 = index - 33
+        if index == 0 { root = 1 }
+        elif root >= 1 { root = root + 1 }
+        let first: i32 = 1 + 24 * index
+        let rc: i32 = check_return(lines, first, root, false)
+        if rc != 0 { return rc }
+        let joined_rc: i32 = check_return(lines, first + 12, root, true)
+        if joined_rc != 0 { return joined_rc }
+        index = index + 1
+    }
+    return 0
+}
+
+function main() -> i32 {
+    let args: ptr<ProcStrs> = proc_args()
+    if sl_len(args) != 3 { return IDENTITY_ERROR }
+    let trusted: Bytes = read_bytes(sl_get(args, 0))
+    let offered: Bytes = read_bytes(sl_get(args, 1))
+    let trace: Bytes = read_bytes(sl_get(args, 2))
+    if trusted.len <= 0 or offered.len <= 0 or trace.len <= 0 { return IDENTITY_ERROR }
+    let identities: string = trusted.data as string
+    let binding: string = offered.data as string
+    let content: string = trace.data as string
+    if s_len(identities) as i64 != trusted.len or s_len(binding) as i64 != offered.len or
+        not s_eq(binding, identities + "trace-sha256=" + sha256_hex_bytes(trace.data, trace.len) + "\n") {
+        errln("nested array evidence identity mismatch")
+        return IDENTITY_ERROR
+    }
+    if s_len(content) as i64 != trace.len { return FRAME_ERROR }
+    let rc: i32 = check_trace(content)
+    if rc == 0 { outln("128 returns, 512 rows, 1536 i32 cells") }
+    return rc
+}
