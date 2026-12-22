@@ -1,0 +1,339 @@
+# Test the raw helper closure and the actual native behavior of the unchanged
+# periodic fixture. Mutated translation units exist only under t_tmp().
+import "tools/flow_cli/sys.flow"
+import "tools/doc_examples/sha256.flow"
+import "tests/scripts/harness.flow"
+import std.process { ProcCmd, ProcStrs, proc_env_clear, proc_timeout_ms }
+
+const SOURCE: string = "tests/lang/test_time_blocks.flow"
+const SOURCE_HASH: string = "399e0a40c96c8a6212ce5f425c5e80215248ab022a02d793d965f7f670c8f902"
+const FIXTURES: string = "tests/scripts/fixtures/periodic_flow_replay/"
+const INPUTS: string = "corpus.txt helpers.expected observe.c replay.flow"
+const CFLAGS: string = "-std=c11 -D_DEFAULT_SOURCE -O0 -fno-fast-math -ffp-contract=off"
+const FRAME_ERROR: i32 = 2
+const VALUE_ERROR: i32 = 3
+const IDENTITY_ERROR: i32 = 4
+
+let mut evidence: string = ""
+
+function at(name: string) -> string { return t_tmp() + "/" + name }
+
+function digest(path: string) -> string {
+    let bytes: Bytes = read_bytes(path)
+    if bytes.len <= 0 { return "" }
+    return sha256_hex_bytes(bytes.data, bytes.len)
+}
+
+function identify(name: string, path: string) -> string {
+    let hash: string = digest(path)
+    if not a_true("identify " + name, s_len(hash) == 64) { return "" }
+    return name + "-sha256=" + hash + "\n"
+}
+
+function identities(names: string) -> string {
+    let entries: ptr<ProcStrs> = s_words(names)
+    let mut result: string = ""
+    for i in 0..sl_len(entries) {
+        let name: string = sl_get(entries, i)
+        let id: string = identify(name, at(name))
+        if s_eq(id, "") { return "" }
+        result = result + id
+    }
+    return result
+}
+
+function command(args: ptr<ProcStrs>) -> ptr<ProcCmd> {
+    let c: ptr<ProcCmd> = t_cmd(args)
+    proc_timeout_ms(c, 120000)
+    cmd_no_stdin(c)
+    return c
+}
+
+function local_command(args: ptr<ProcStrs>) -> ptr<ProcCmd> {
+    let c: ptr<ProcCmd> = command(args)
+    proc_env_clear(c)
+    cmd_env(c, "PATH", env("PATH"))
+    cmd_env(c, "LC_ALL", "C")
+    cmd_env(c, "TMPDIR", t_tmp())
+    cmd_cwd(c, t_tmp())
+    return c
+}
+
+function expect_status(c: ptr<ProcCmd>, expected: i32, label: string) -> bool {
+    if a_eq_int(t_run(c), expected, label) { return true }
+    t_cat(t_out())
+    t_cat(t_err())
+    return false
+}
+
+function quiet(c: ptr<ProcCmd>, label: string) -> bool {
+    return expect_status(c, 0, label) and a_file_is(t_out(), "") and a_file_is(t_err(), "")
+}
+
+function snapshot() -> bool {
+    if not copy_file(SOURCE, at("source.flow")) or not a_eq(SOURCE_HASH, digest(at("source.flow")), "reviewed source") {
+        return false
+    }
+    let files: ptr<ProcStrs> = s_words(INPUTS)
+    for i in 0..sl_len(files) {
+        let file: string = sl_get(files, i)
+        if not copy_file(FIXTURES + file, at(file)) { return false }
+    }
+    return true
+}
+
+function inputs_stable() -> bool {
+    let files: ptr<ProcStrs> = s_words(INPUTS)
+    for i in 0..sl_len(files) {
+        let file: string = sl_get(files, i)
+        if not same_bytes(FIXTURES + file, at(file)) { return false }
+    }
+    return same_bytes(SOURCE, at("source.flow"))
+}
+
+function compiler(flowc: string, input: string, output: string, raw: bool) -> ptr<ProcCmd> {
+    let c: ptr<ProcCmd> = local_command(sl_of1(flowc))
+    cmd_env(c, "FLOWC_IN", at(input))
+    cmd_env(c, "FLOWC_OUT", at(output))
+    if raw {
+        cmd_env(c, "FLOWC_EXPAND_ONLY", "flow")
+    } else {
+        cmd_env(c, "FLOWC_BUNDLE", "1")
+        cmd_env(c, "FLOWC_DIR", t_root())
+        cmd_env(c, "FLOWC_TYPECHECK", "1")
+        cmd_env(c, "FLOWC_CHECKS", "1")
+    }
+    return c
+}
+
+# Exact declaration lines in a closed region bracketed by the fixture's
+# unchanged preamble and main. Empty separator lines carry no tokens.
+# This restricts the check to two specific structs and their ten helpers.
+function check_closure(source: string, raw: string, helpers: string) -> bool {
+    let dsl_start: i32 = s_find(source, "flow Counter {\n", 0)
+    let main_start: i32 = s_find(source, "function main() -> i32 {\n", 0)
+    if dsl_start < 0 or main_start <= dsl_start { return false }
+    let prefix: string = s_slice(source, 0, dsl_start)
+    let suffix: string = s_from(source, main_start)
+    if s_len(raw) <= s_len(prefix) + s_len(suffix) or
+        not s_starts(raw, prefix) or not s_ends(raw, suffix) { return false }
+    let region: string = s_slice(raw, s_len(prefix), s_len(raw) - s_len(suffix))
+    if not s_ends(region, "\n") { return false }
+    let lines: ptr<ProcStrs> = s_lines(region)
+    let mut declarations: string = ""
+    for i in 0..sl_len(lines) {
+        let line: string = sl_get(lines, i)
+        if s_len(line) > 0 { declarations = declarations + line + "\n" }
+    }
+    return s_eq(declarations, helpers)
+}
+
+function expansion(flowc: string) -> bool {
+    if not expect_status(compiler(flowc, "source.flow", "raw.flow", true), 0, "expand flow blocks") { return false }
+    let raw: Bytes = read_bytes(at("raw.flow"))
+    let text: string = raw.data as string
+    let source: string = read_text(at("source.flow"))
+    let helpers: string = read_text(at("helpers.expected"))
+    if not a_true("complete Counter and Swap raw helper closures", raw.len > 0 and raw.len == s_len(text) and
+        check_closure(source, text, helpers)) or
+        not a_true("raw closure detects a changed loop bound", not check_closure(source,
+            s_replace(text, "__every_0_n < 1024", "__every_0_n < 9"), helpers)) or
+        not a_true("raw closure detects an extra declaration", not check_closure(source,
+            s_replace(text, "struct Swap", "function extra() -> void {}\nstruct Swap"), helpers)) {
+        return false
+    }
+    return expect_status(compiler(flowc, "source.flow", "clean.c", false), 0, "emit strict C from original fixture") and
+        expect_status(compiler(flowc, "raw.flow", "from-raw.c", false), 0, "emit strict C from checked expansion") and
+        a_true("original and checked raw expansion emit identical C", same_bytes(at("clean.c"), at("from-raw.c")))
+}
+
+function mutate_counter(c: string, output: string, old: string, replacement: string) -> bool {
+    let signature: string = "\nvoid Counter_step(Counter* self, double dt) {\n"
+    let start: i32 = s_find(c, signature, 0)
+    if start < 0 or s_find(c, signature, start + 1) >= 0 { return false }
+    let end: i32 = s_find(c, "\n}\n\n", start) + 3
+    if end <= start { return false }
+    let body: string = s_slice(c, start, end)
+    let match_index: i32 = s_find(body, old, 0)
+    if not a_true("one " + output + " site inside Counter_step",
+        match_index >= 0 and s_find(body, old, match_index + 1) < 0) { return false }
+    let edit: i32 = start + match_index
+    return write_text(at(output), s_slice(c, 0, edit) + replacement + s_from(c, edit + s_len(old)))
+}
+
+function mutations() -> bool {
+    let bytes: Bytes = read_bytes(at("clean.c"))
+    let c: string = bytes.data as string
+    let guard: string = "while (self->__every_0_acc >= 10000000 && __every_0_n < "
+    let tail: string = "  self->ticks = __tick_0_ticks;\n}\n"
+    return bytes.len > 0 and bytes.len == s_len(c) and
+        mutate_counter(c, "cap.c", guard + "1024) {\n", guard + "9) {\n") and
+        mutate_counter(c, "carry.c", tail, tail + "  if (__every_0_n > 1) self->__every_0_acc = 0;\n")
+}
+
+function toolchain(cc: string) -> bool {
+    if not expect_status(local_command(sl_of2(cc, "--version")), 0, "identify C compiler version") { return false }
+    let version: string = read_text(t_out())
+    if not expect_status(local_command(sl_of2(cc, "-dumpmachine")), 0, "identify C compiler target") { return false }
+    let target: string = read_text(t_out())
+    if not expect_status(local_command(sl_of2(which("uname"), "-srm")), 0, "identify host") { return false }
+    let host: string = read_text(t_out())
+    return s_len(version) > 0 and s_len(target) > 0 and s_len(host) > 0 and
+        write_text(at("toolchain.txt"), "cc=" + cc + "\n" + version + "target=" + target + "host=" + host) and
+        write_text(at("flags.txt"),
+            "expand=FLOWC_EXPAND_ONLY=flow\nemit=FLOWC_BUNDLE=1 FLOWC_TYPECHECK=1 FLOWC_CHECKS=1\n" +
+            "legacy=" + CFLAGS + " <lane>.c -o <lane>-legacy -lm\n" +
+            "observer=" + CFLAGS + " -DREPLAY_C=\"<lane>.c\" observe.c -o <lane>-observe -lm\n")
+}
+
+function build(cc: string, lane: string, observer: bool) -> bool {
+    let args: ptr<ProcStrs> = sl_of1(cc)
+    sl_extend(args, s_words(CFLAGS))
+    let mut program: string = lane + "-legacy"
+    if observer {
+        sl_push2(args, "-DREPLAY_C=\"" + lane + ".c\"", "observe.c")
+        program = lane + "-observe"
+    } else {
+        sl_push(args, lane + ".c")
+    }
+    sl_push2(args, "-o", program)
+    sl_push(args, "-lm")
+    return expect_status(local_command(args), 0, "compile " + program)
+}
+
+function record(cc: string, lane: string) -> string {
+    let files: string = lane + ".c observe.c flags.txt toolchain.txt"
+    let inputs: string = identities(files)
+    if s_eq(inputs, "") or not build(cc, lane, false) or not build(cc, lane, true) { return "" }
+    let programs: string = lane + "-legacy " + lane + "-observe"
+    let executables: string = identities(programs)
+    if s_eq(executables, "") or
+        not quiet(local_command(sl_of1(at(lane + "-legacy"))), "unchanged fixture main exits 0 for " + lane) or
+        not quiet(local_command(sl_of2(at(lane + "-observe"), at(lane + ".trace"))), "record same-TU " + lane) or
+        not a_eq(inputs, identities(files), "native build inputs after " + lane) or
+        not a_eq(executables, identities(programs), "native executables after " + lane) {
+        return ""
+    }
+    return identify(lane + ".c", at(lane + ".c")) + executables
+}
+
+function bind_trace(ids: string, trace: string) -> string {
+    let id: string = identify("trace", trace)
+    if s_eq(ids, "") or s_eq(id, "") { return "" }
+    return ids + id
+}
+
+function replay(model: string, ids: string, trace: string, offered: string, expected: i32, label: string) -> bool {
+    if s_eq(ids, "") or s_eq(offered, "") or
+        not write_text(at("trusted.binding"), ids) or not write_text(at("offered.binding"), offered) { return false }
+    let args: ptr<ProcStrs> = sl_of3(model, at("trusted.binding"), at("offered.binding"))
+    sl_push2(args, trace, at("corpus.txt"))
+    return expect_status(local_command(args), expected, label)
+}
+
+function bad_frame(model: string, ids: string, text: string, label: string) -> bool {
+    let trace: string = at("bad.trace")
+    return write_text(trace, text) and replay(model, ids, trace, bind_trace(ids, trace), FRAME_ERROR, label)
+}
+
+function controls(model: string, ids: string, trace: string, binding: string) -> bool {
+    let text: string = read_text(trace)
+    let rows: ptr<ProcStrs> = s_lines(text)
+    let first: string = sl_get(rows, 1) + "\n"
+    let second: string = sl_get(rows, 2) + "\n"
+    let binary: string = at("binary-tail.trace")
+    let wrong_swap: string = at("wrong-swap.trace")
+    if not bad_frame(model, ids, s_replace(text, first, ""), "missing row") or
+        not bad_frame(model, ids, s_replace(text, first + second, second + first), "reordered rows") or
+        not bad_frame(model, ids, s_replace(text, second, first), "duplicate row") or
+        not bad_frame(model, ids, s_replace(text, first, "state|0|0|0|0|Counter|00|0|0\n"), "noncanonical number") or
+        not bad_frame(model, ids, s_replace(text, "end|259|1452|1970", "end|259|1451|1970"), "wrong call count") or
+        not bad_frame(model, ids, text + "\n", "extra newline after footer") or
+        not bad_frame(model, ids, s_slice(text, 0, s_len(text) - 1), "missing final newline") or
+        not write_bytes(binary, text as ptr<u8>, s_len(text) as i64 + 1) or
+        not replay(model, ids, binary, bind_trace(ids, binary), FRAME_ERROR, "trailing NUL") or
+        not replay(model, ids, trace, binding + "\n", IDENTITY_ERROR, "trailing binding bytes") or
+        not write_text(wrong_swap, s_replace(text, "state|3|1|1|4|Swap|2|1|5625000\n",
+            "state|3|1|1|4|Swap|2|2|5625000\n")) or
+        not replay(model, ids, wrong_swap, bind_trace(ids, wrong_swap), VALUE_ERROR, "sequential Swap writes") or
+        not a_file_is(t_err(), "Swap [1/64] b: expected 1, observed 2\n") {
+        return false
+    }
+    let entries: ptr<ProcStrs> = s_lines(binding)
+    for i in 0..sl_len(entries) {
+        let entry: string = sl_get(entries, i)
+        let key: string = s_slice(entry, 0, s_find_byte(entry, 61, 0) + 1)
+        if not replay(model, ids, trace, s_replace(binding, entry, key + sha256_hex("stale " + key)),
+            IDENTITY_ERROR, "stale " + key) { return false }
+    }
+    return true
+}
+
+function check_lane(model: string, shared: string, lane: string, native: string,
+    expected_code: i32, expected_out: string, expected_err: string) -> bool {
+    let trace: string = at(lane + ".trace")
+    let ids: string = shared + native
+    let bound: string = bind_trace(ids, trace)
+    if s_eq(native, "") or not replay(model, ids, trace, bound, expected_code, "replay " + lane) or
+        not a_file_is(t_out(), expected_out) or not a_file_is(t_err(), expected_err) { return false }
+    if lane == "clean" and not controls(model, ids, trace, bound) { return false }
+    return a_eq(bound, bind_trace(ids, trace), "trace identity after replay") and
+        a_eq(native, identities(lane + ".c " + lane + "-legacy " + lane + "-observe"), "native artifacts after replay")
+}
+
+function run_check() -> i32 {
+    let need: i32 = t_need("cc uname")
+    if need != T_PASS { return need }
+    let cc: string = which("cc")
+    if not snapshot() or not toolchain(cc) or
+        not expect_status(command(sl_of3("./flow", "tool", "compiler/scripts/flowc_host.flow")), 0, "build current flowc") {
+        return T_FAIL
+    }
+    let flowc: string = s_trim(read_text(t_out()))
+    let args: ptr<ProcStrs> = sl_of3("./flow", "tool", "--path")
+    sl_push(args, FIXTURES + "replay.flow")
+    if not expect_status(command(args), 0, "build independent replay") { return T_FAIL }
+    let model: string = s_trim(read_text(t_out()))
+    let fixed_names: string = "source.flow " + INPUTS + " toolchain.txt flags.txt"
+    let fixed: string = identities(fixed_names)
+    let tools_id: string = identify("flowc", flowc) + identify("cc", cc) + identify("model", model)
+    if s_eq(fixed, "") { return T_FAIL }
+    if sl_len(s_lines(tools_id)) != 3 or not expansion(flowc) or not mutations() { return T_FAIL }
+
+    let raw_names: string = "raw.flow from-raw.c"
+    let raw_ids: string = identities(raw_names)
+    if s_eq(raw_ids, "") { return T_FAIL }
+    let shared: string = fixed + tools_id + raw_ids
+    let clean: string = record(cc, "clean")
+    let cap: string = record(cc, "cap")
+    let carry: string = record(cc, "carry")
+    let measured: string = "259 sequences, 1452 step calls, 1970 state rows\n"
+    let cap_result: string = "Counter [1/8] ticks: expected 12, observed 9\n" +
+        "Counter [1/8] residual ns: expected 5000000, observed 35000000\n"
+    let carry_result: string = "Counter [1/8, 1/128] ticks: expected 13, observed 12\n" +
+        "Counter [1/32] residual ns: expected 1250000, observed 0\n"
+    let cap_trace: string = at("cap.trace")
+    if not check_lane(model, shared, "clean", clean, 0, measured, "") or
+        not check_lane(model, shared, "cap", cap, VALUE_ERROR, "", cap_result) or
+        not check_lane(model, shared, "carry", carry, VALUE_ERROR, "", carry_result) or
+        not replay(model, shared + clean, cap_trace, bind_trace(shared + cap, cap_trace), IDENTITY_ERROR, "mismatched artifact lane") or
+        not a_true("fixture and check inputs match the checkout", inputs_stable()) or
+        not a_eq(fixed, identities(fixed_names), "fixed inputs after replay") or
+        not a_eq(raw_ids, identities(raw_names), "raw expansion and corroborating C after replay") or
+        not a_eq(tools_id, identify("flowc", flowc) + identify("cc", cc) + identify("model", model),
+            "tool identities after replay") {
+        return T_FAIL
+    }
+    evidence = measured + "The unchanged fixture main exited 0 on all three generated C artifacts.\n" +
+        cap_result + carry_result + shared + clean + cap + carry + identities("clean.trace cap.trace carry.trace")
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("periodic_flow_replay")
+    t_start()
+    t_end("bounded_every", run_check())
+    if not s_eq(evidence, "") { out(evidence) }
+    t_done()
+    return 0
+}
