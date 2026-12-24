@@ -891,6 +891,25 @@ exists.
 
 ## Resolved Questions (Archive)
 
+### 2026-12-24: Type aliases in span elements for Rust bindings and C header (#2109)
+
+**Context:** Flow programs can use `span<Alias>` where `Alias` is a type
+alias or a unit. The C backend lowers this to `flowc_span_Alias`. The Rust
+bindings and C header emitters rejected the span element with the unsupported
+boundary type error, because the element check looked up only structs, enums
+and extern types.
+
+**Recommendation:** Resolve the alias chain in the span element check before
+the named type lookup. An alias to a scalar, `bool`, unit, or non-generic
+struct or enum is accepted. Rust writes the resolved element type in
+`FlowSpan<T>`, and the C header writes the resolved `flowc_span_<ctype>
+typedef`. An alias to a string, pointer, array, span, closure, generic struct,
+extern type or alias cycle stops the emit with the existing unsupported
+boundary type error.
+
+**Answer (owner, 2026-12-15):** Accepted under the Rust FFI decision ("go
+for it"). Issue #2109 tracks this slice.
+
 ### 2026-12-18: Type aliases and units in Rust bindings and C header (#2026)
 
 **Context:** Flow programs can use `type Name = Base` and `unit Name` in

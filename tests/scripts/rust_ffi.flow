@@ -27,6 +27,8 @@ const OPAQUE_SRC: string = "extern type Handle\n\n@flow_api\nfunction handle_is_
 
 const ALIAS_SRC: string = "type Scalar = f64\nunit Meter\ntype Length = Meter\ntype IntPtr = ptr<i32>\nstruct Vec2 { x: f32, y: f32 }\ntype Point = Vec2\n\n@flow_api\nfunction add_scalar(a: Scalar, b: Scalar) -> Scalar {\n    return a + b\n}\n\nfunction meter_len(m: Length) -> Meter {\n    return m\n}\n\nfunction same_ptr(p: IntPtr) -> IntPtr {\n    return p\n}\n\nfunction take_point(p: Point) -> f32 {\n    return 1.0\n}\n"
 
+const SPAN_ALIAS_SRC: string = "type Scalar = f64\nunit Meter\ntype Length = Meter\nstruct Vec2 { x: f32, y: f32 }\ntype Point = Vec2\n\n@flow_api\nfunction sum_scalar(xs: span<Scalar>) -> f64 {\n    return xs[0]\n}\n\n@flow_api\nfunction sum_length(xs: span<Length>) -> Length {\n    return xs[0]\n}\n\n@flow_api\nfunction span_len(xs: span<Point>) -> f32 {\n    return xs.len as f32\n}\n"
+
 function host_bin() -> string {
     let c: ptr<ProcCmd> = t_cmd(sl_of3("./flow", "tool", "compiler/scripts/flowc_host.flow"))
     let _r: i32 = t_run(c)
@@ -788,6 +790,74 @@ function check_opaque(bin: string) -> i32 {
     return T_PASS
 }
 
+function check_span_alias(bin: string) -> i32 {
+    let need: i32 = t_need("rustc cc")
+    if need != T_PASS { return need }
+    if not a_true("the span alias bindings emit", emit_text(bin, "spanalias", SPAN_ALIAS_SRC, "", "", "rust-ffi") == 0) { return T_FAIL }
+    let rsfile: string = t_tmp() + "/spanalias.rs"
+    let rs: string = read_text(rsfile)
+    if not a_contains(rs, "    pub fn sum_scalar(xs: FlowSpan<f64>) -> f64;") { return T_FAIL }
+    if not a_contains(rs, "    pub fn sum_length(xs: FlowSpan<f64>) -> f64;") { return T_FAIL }
+    if not a_contains(rs, "    pub fn span_len(xs: FlowSpan<Vec2>) -> f32;") { return T_FAIL }
+    if not a_contains(rs, "pub struct Vec2 {\n    pub x: f32,\n    pub y: f32,\n}") { return T_FAIL }
+    if not a_true("the span alias C header emits", emit_text(bin, "spanaliash", SPAN_ALIAS_SRC, "", "", "c-header") == 0) { return T_FAIL }
+    let hdr: string = read_text(t_tmp() + "/spanaliash.rs")
+    if not a_contains(hdr, "#ifndef FLOWC_SPAN_double\n#define FLOWC_SPAN_double\ntypedef struct { double* data; int32_t len; } flowc_span_double;\n#endif") { return T_FAIL }
+    if not a_contains(hdr, "#ifndef FLOWC_SPAN_Vec2\n#define FLOWC_SPAN_Vec2\ntypedef struct { Vec2* data; int32_t len; } flowc_span_Vec2;\n#endif") { return T_FAIL }
+    if not a_contains(hdr, "double sum_scalar(flowc_span_double);") { return T_FAIL }
+    if not a_contains(hdr, "double sum_length(flowc_span_double);") { return T_FAIL }
+    if not a_contains(hdr, "float span_len(flowc_span_Vec2);") { return T_FAIL }
+    if not a_contains(hdr, "typedef struct Vec2 {\n  float x;\n  float y;\n} Vec2;") { return T_FAIL }
+    let vec_at: i32 = s_find(hdr, "} Vec2;", 0)
+    let span_at: i32 = s_find(hdr, "flowc_span_Vec2;", 0)
+    if not a_true("the Vec2 typedef comes before the span typedef", vec_at >= 0 and span_at > vec_at) { return T_FAIL }
+    if not write_text(t_tmp() + "/spanalias.h", hdr) { return T_FAIL }
+    let src: string = t_tmp() + "/spanalias.flow"
+    let cfile: string = t_tmp() + "/spanalias_lib.c"
+    if not write_text(src, SPAN_ALIAS_SRC) { return T_FAIL }
+    let c: ptr<ProcCmd> = t_cmd(sl_of1(bin))
+    proc_env(c, "FLOWC_IN", src)
+    proc_env(c, "FLOWC_OUT", cfile)
+    proc_env(c, "FLOWC_LIBRARY", "1")
+    proc_env(c, "FLOWC_EXPORT", "")
+    proc_env(c, "FLOWC_EMIT", "")
+    proc_env(c, "FLOW_REPO_ROOT", t_root())
+    if not a_true("the span alias C library emits", t_run(c) == 0) { return T_FAIL }
+    let cc: ptr<ProcStrs> = sl_of3("cc", "-O0", "-c")
+    sl_push(cc, cfile)
+    sl_push(cc, "-o")
+    sl_push(cc, t_tmp() + "/spanalias_lib.o")
+    if not a_true("the span alias C library compiles", t_run_argv(cc) == 0) { return T_FAIL }
+    let cmain: string = "#include \"spanalias.h\"\n#include <stdio.h>\nint main(void) {\n    double d[2] = {1.5, 2.5};\n    flowc_span_double sd = { d, 2 };\n    if (sum_scalar(sd) != 1.5) return 1;\n    if (sum_length(sd) != 1.5) return 2;\n    Vec2 v[2] = { {1.0f, 2.0f}, {3.0f, 4.0f} };\n    flowc_span_Vec2 sv = { v, 2 };\n    if (span_len(sv) != 2.0f) return 3;\n    printf(\"span alias c ok\\n\");\n    return 0;\n}\n"
+    if not write_text(t_tmp() + "/spanalias_main.c", cmain) { return T_FAIL }
+    let cav: ptr<ProcStrs> = sl_of3("cc", "-O0", "-I" + t_tmp())
+    sl_push(cav, t_tmp() + "/spanalias_main.c")
+    sl_push(cav, t_tmp() + "/spanalias_lib.o")
+    sl_push(cav, "-o")
+    sl_push(cav, t_tmp() + "/spanalias_c_consumer")
+    if not a_true("the span alias C consumer compiles against the header", t_run_argv(cav) == 0) { return T_FAIL }
+    if not a_true("the span alias C consumer runs", t_run_argv(sl_of1(t_tmp() + "/spanalias_c_consumer")) == 0) { return T_FAIL }
+    if not a_contains(read_text(t_out()), "span alias c ok") { return T_FAIL }
+    let rmain: string = "include!(\"" + rsfile + "\");\nfn main() {\n    unsafe {\n        let mut d = [1.5f64, 2.5];\n        let s = FlowSpan { data: d.as_mut_ptr(), len: 2 };\n        assert_eq!(sum_scalar(s), 1.5);\n        assert_eq!(sum_length(s), 1.5);\n        let mut v = [Vec2 { x: 1.0, y: 2.0 }, Vec2 { x: 3.0, y: 4.0 }];\n        let sv = FlowSpan { data: v.as_mut_ptr(), len: 2 };\n        assert_eq!(span_len(sv), 2.0);\n        println!(\"span alias rust ok\");\n    }\n}\n"
+    if not write_text(t_tmp() + "/spanalias_main.rs", rmain) { return T_FAIL }
+    let rav: ptr<ProcStrs> = sl_of3("rustc", "--edition", "2021")
+    sl_push(rav, t_tmp() + "/spanalias_main.rs")
+    sl_push(rav, "-C")
+    sl_push(rav, "link-arg=" + t_tmp() + "/spanalias_lib.o")
+    sl_push(rav, "-o")
+    sl_push(rav, t_tmp() + "/spanalias_rust_consumer")
+    if not a_true("the span alias Rust consumer compiles", t_run_argv(rav) == 0) { return T_FAIL }
+    if not a_true("the span alias Rust consumer runs", t_run_argv(sl_of1(t_tmp() + "/spanalias_rust_consumer")) == 0) { return T_FAIL }
+    if not a_contains(read_text(t_out()), "span alias rust ok") { return T_FAIL }
+    let bad: string = "type BadStr = string\n@flow_api\nfunction bad(xs: span<BadStr>) -> i32 {\n    return 0\n}\n"
+    if not a_true("a span of a string alias stops the emit", emit_text(bin, "spanaliasbad", bad, "", "", "rust-ffi") != 0) { return T_FAIL }
+    if not a_contains(said(), "flowc rust-ffi: line 3: unsupported boundary type in a @flow_api function") { return T_FAIL }
+    let bad2: string = "type BadPtr = ptr<i32>\nfunction bad(xs: span<BadPtr>) -> i32 {\n    return 1\n}\n"
+    if not a_true("a span of a pointer alias stops the C header emit", emit_text(bin, "spanaliasbadh", bad2, "bad", "", "c-header") != 0) { return T_FAIL }
+    if not a_contains(said(), "flowc c-header: line 2: unsupported boundary type in an exported function") { return T_FAIL }
+    return T_PASS
+}
+
 function check_alias(bin: string) -> i32 {
     let need: i32 = t_need("rustc cc")
     if need != T_PASS { return need }
@@ -910,6 +980,8 @@ function main() -> i32 {
     t_end("opaque", check_opaque(bin))
     t_start()
     t_end("alias", check_alias(bin))
+    t_start()
+    t_end("span_alias", check_span_alias(bin))
     t_done()
     return 0
 }
