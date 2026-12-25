@@ -1,0 +1,132 @@
+# Run the mandatory proxy and the compiled fixture as separate checks.
+# Usage: ./flow tool tests/scripts/wasm_allocator_replay.flow [--require-compiled]
+import "tests/scripts/harness.flow"
+import "tools/flow_cli/sys.flow"
+import "tools/flow_cli/flowc_build.flow"
+import std.process { ProcCmd, ProcStrs, proc_argc, proc_argv, proc_timeout_ms }
+
+const FIXTURES: string = "tests/wasm/allocator_replay/"
+const SOURCE: string = "tests/fixtures/wasm/alloc_sum.flow"
+let mut proxy_evidence: string = ""
+let mut compiled_evidence: string = ""
+
+function bounded(args: ptr<ProcStrs>) -> ptr<ProcCmd> {
+    let c: ptr<ProcCmd> = t_cmd(args)
+    proc_timeout_ms(c, 240000)
+    cmd_no_stdin(c)
+    return c
+}
+
+function checked(c: ptr<ProcCmd>, label: string) -> bool {
+    if a_eq_int(t_run(c), 0, label) { return true }
+    t_cat(t_out())
+    t_cat(t_err())
+    return false
+}
+
+function observer(mode: string) -> ptr<ProcStrs> {
+    let args: ptr<ProcStrs> = sl_of3("node", FIXTURES + "observe.mjs", mode)
+    sl_push(args, t_work())
+    return args
+}
+
+function proxy() -> i32 {
+    if not a_true("Node is required for the allocator proxy", have("node")) { return T_FAIL }
+    let path: ptr<ProcStrs> = sl_of3("./flow", "tool", "--path")
+    sl_push(path, FIXTURES + "model.flow")
+    if not checked(bounded(path), "build Flow frame model") { return T_FAIL }
+    let model: string = s_trim(read_text(t_out()))
+    if not checked(bounded(sl_of1(model)), "evaluate Flow frame model") or
+        not copy_file(t_out(), t_work() + "/model.frames") {
+        return T_FAIL
+    }
+    let args: ptr<ProcStrs> = observer("proxy")
+    sl_push(args, model)
+    if not checked(bounded(args), "observe and replay proxy frames") { return T_FAIL }
+    proxy_evidence = read_text(t_out())
+    return T_PASS
+}
+
+# Match the direct wasm32 driver's clang lookup order.
+function wasm_clang() -> string {
+    let specific: string = env("FLOW_WASM_CLANG")
+    if not s_empty(specific) { return specific }
+    let generic: string = env("CLANG")
+    if not s_empty(generic) { return generic }
+    let llvm: string = env("LLVM_PATH")
+    if not s_empty(llvm) and exists(llvm + "/clang") { return llvm + "/clang" }
+    return which("clang")
+}
+
+function missing_tools(reason: string) -> i32 {
+    if s_eq(proc_argv(1), "--require-compiled") {
+        errln(reason)
+        return T_FAIL
+    }
+    return t_skip(reason)
+}
+
+function compiled() -> i32 {
+    if not a_true("proxy completed before the compiled fixture", not s_empty(proxy_evidence)) { return T_FAIL }
+    let clang: string = wasm_clang()
+    # A missing default installation may skip. A misconfigured override or
+    # failed compilation with the tools present is a test failure.
+    let probe: i32 = t_run(bounded(sl_of3("./flow", "mlir-lower", "--tools")))
+    if probe != 0 and probe != 3 {
+        t_cat(t_err())
+        return T_FAIL
+    }
+    if probe == 3 or s_empty(clang) {
+        return missing_tools("compiled alloc_sum requires Clang and the LLVM MLIR tools")
+    }
+    let mlir: string = read_text(t_out())
+
+    let mut flowc: string = env("FLOWC_BIN")
+    if s_empty(flowc) {
+        flowc = t_root() + "/compiler/build/flowc_bootstrap"
+        if flowc_snapshot_lags(t_root()) {
+            flowc = flowc_host(t_root())
+        }
+    }
+    let target: ptr<ProcStrs> = sl_of3("./flow", "tool", "--path")
+    sl_push(target, "llvm_target")
+    if not a_true("identify the Flow compiler", is_exec(flowc)) or
+        not checked(bounded(target), "identify the Wasm32 target driver") {
+        return T_FAIL
+    }
+    let target_driver: string = s_trim(read_text(t_out()))
+    let versions: string = t_work() + "/tools.txt"
+    if not write_text(versions, mlir + "clang=" + clang + "\nflowc=" + flowc + "\ntargetDriver=" + target_driver + "\n") or
+        not checked(bounded(observer("before-compile")), "record compiled lane inputs and tools") {
+        return T_FAIL
+    }
+
+    let build: ptr<ProcStrs> = sl_of3("./flow", "wasm32", SOURCE)
+    sl_push2(build, "-o", t_work() + "/alloc_sum.wasm")
+    sl_push(build, "--export")
+    sl_push2(build, "alloc_sum", "-O")
+    sl_push(build, "O2")
+    let compile: ptr<ProcCmd> = bounded(build)
+    cmd_env(compile, "FLOWC_BIN", flowc)
+    if not checked(compile, "compile the unchanged alloc_sum once") { return T_FAIL }
+
+    if not checked(bounded(observer("compiled")), "run the same module with both allocators") { return T_FAIL }
+    compiled_evidence = read_text(t_out())
+    return T_PASS
+}
+
+function main() -> i32 {
+    if proc_argc() > 2 or (proc_argc() == 2 and not s_eq(proc_argv(1), "--require-compiled")) {
+        errln("usage: ./flow tool tests/scripts/wasm_allocator_replay.flow [--require-compiled]")
+        return 2
+    }
+    t_begin("wasm_allocator_replay")
+    t_start()
+    t_end("bounded_proxy", proxy())
+    t_start()
+    t_end("compiled_alloc_sum", compiled())
+    out(proxy_evidence)
+    out(compiled_evidence)
+    t_done()
+    return 0
+}

@@ -154,3 +154,5 @@ jobs:
       # differs, so the gate checks exit statuses and messages only.
       - name: Run the wasm32 target parity cases
         run: ./flow tool compiler/scripts/parity_targets.flow wasm32 --portable
+      - name: Replay host allocator frames and compiled allocation calls
+        run: ./flow tool tests/scripts/wasm_allocator_replay.flow --require-compiled
