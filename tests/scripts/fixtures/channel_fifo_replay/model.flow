@@ -1,0 +1,233 @@
+import "tools/flow_cli/sys.flow"
+import "tools/doc_examples/sha256.flow"
+import std.process { ProcCmd, ProcResult, proc_arg, proc_argc, proc_argv, proc_cmd, proc_run, proc_env_clear, proc_timeout_ms }
+
+const FRAME_BYTES: i32 = 64
+const FRAMES: i32 = 10368
+const LAYOUT_HASH: string = "578fbeff66d60c65fefaf1aecd030b36754ae86f2ed89103cd13ba1e258ff146"
+const TAIL_ADVANCE: string = "  ch->tail = FLOW_CHECKED_MOD(((ch->tail + 1)), (ch->capacity));"
+const STALLED_TAIL: string = "  ch->tail = ch->tail;"
+
+function bounded_file(path: string, limit: i64) -> Bytes {
+    let size: i64 = file_size(path)
+    if size <= 0 or size > limit { return Bytes { data: null, len: -1 } }
+    let bytes: Bytes = read_bytes(path)
+    return if bytes.len == size { bytes } else { Bytes { data: null, len: -1 } }
+}
+
+function exact_text(bytes: Bytes) -> string {
+    if bytes.len <= 0 { return "" }
+    let text: string = bytes.data as string
+    return if bytes.len == s_len(text) { text } else { "" }
+}
+
+function file_digest(path: string) -> string {
+    let bytes: Bytes = bounded_file(path, 268435456)
+    if bytes.len <= 0 { return "" }
+    let hash: string = sha256_hex_bytes(bytes.data, bytes.len)
+    free(bytes.data)
+    return hash
+}
+
+# Canonical order makes omissions, duplicate keys, extras and ambiguous
+# spellings invalid. The trace is part of the runner's complete record.
+function actual_record(route: string, emitted: Bytes, raw: Bytes) -> string {
+    if emitted.len <= 0 or raw.len <= 0 { return "" }
+    let names: ptr<ProcStrs> = s_words("source emitted observer-source observer-executable legacy-executable " +
+        "corpus plans toolchain model-source flowc cc ld trace")
+    let model: string = file_digest(proc_argv(0))
+    if model == "" { return "" }
+    let mut record: string = ""
+    let extras: ptr<ProcStrs> = s_words("runner.flow dependency.flow runtime.c flow_race.h runtime.a")
+    for i in 0..sl_len(extras) {
+        let name: string = sl_get(extras, i)
+        let hash: string = file_digest(path_dirname(proc_argv(2)) + "/" + name)
+        if hash == "" { return "" }
+        record = record + name + "-sha256=" + hash + "\n"
+    }
+    record = record + "route=" + route + "\nlayout-sha256=" + LAYOUT_HASH +
+        "\nmodel-sha256=" + model + "\n"
+    for i in 0..sl_len(names) {
+        let arg: i32 = i + 2
+        let mut hash: string = ""
+        if arg == 3 {
+            hash = sha256_hex_bytes(emitted.data, emitted.len)
+        } elif arg == 14 {
+            hash = sha256_hex_bytes(raw.data, raw.len)
+        } else {
+            hash = file_digest(proc_argv(arg))
+        }
+        if hash == "" { return "" }
+        record = record + sl_get(names, i) + "-sha256=" + hash + "\n"
+    }
+    return record
+}
+
+function admitted_layout(bytes: Bytes, route: string) -> bool {
+    let text: string = exact_text(bytes)
+    if route == "clean" { return sha256_hex(text) == LAYOUT_HASH }
+    if route == "closed" {
+        let edit: string = "  if (ch->closed || ch->size == 0) {"
+        let site: i32 = s_find(text, edit, 0)
+        return site >= 0 and s_find(text, edit, site + 1) < 0 and
+            sha256_hex(s_replace(text, edit, "  if (ch->size == 0) {")) == LAYOUT_HASH
+    }
+    let edit: i32 = s_find(text, STALLED_TAIL, 0)
+    return edit >= 0 and s_find(text, STALLED_TAIL, edit + 1) < 0 and
+        sha256_hex(s_replace(text, STALLED_TAIL, TAIL_ADVANCE)) == LAYOUT_HASH
+}
+
+# A logical list and a closed bit; no ring indices or production fields.
+function replay_rows(raw: Bytes) -> i32 {
+    if raw.len != FRAME_BYTES * FRAMES { return 2 }
+    let mut row: i32 = 0
+    let mut words: [i64; 8]
+    for lane in 0..3 {
+        for c in 0..3 {
+            let cap: i32 = c + 1
+            for scenario in 0..257 {
+                let mut queue: [i64; 3]
+                let mut size: i32 = 0
+                let mut closed: bool = false
+                let mut code: i32 = if scenario == 0 { 36 } else { if scenario == 36 { 0 } else { scenario } }
+                let count: i32 = if scenario == 256 { 128 } else { 4 }
+                for step in 0..count {
+                    let op: i32 = if scenario == 256 { if step % 4 < 2 { 0 } else { 2 } } else { code % 4 }
+                    code = code / 4
+                    let value: i64 = if scenario == 256 { -(step as i64 + 1) * (if lane == 2 { 10000000000 } else { 1 }) } else { if op == 1 { 22 } else { 11 } }
+                    let mut ok: i64 = 1
+                    let mut got: i64 = -999
+                    if op < 2 {
+                        if closed or size == cap { ok = 0 }
+                        else { queue[size] = value; size = size + 1 }
+                    } elif op == 2 {
+                        if size == 0 { ok = 0 }
+                        else {
+                            got = queue[0]
+                            for j in 1..size { queue[j - 1] = queue[j] }
+                            size = size - 1
+                        }
+                    } else { closed = true }
+                    memcpy(&words[0], &raw.data[row * FRAME_BYTES], FRAME_BYTES)
+                    if words[0] != lane or words[1] != cap or words[2] != scenario or words[3] != step or
+                        words[4] != op or words[5] != value { return 2 }
+                    if words[6] != ok or words[7] != got {
+                        if lane == 0 and cap == 2 and scenario == 0 and step == 2 and got == 11 and words[7] == 22 {
+                            outln("generic capacity=2 send(11),send(22),recv expected 11 observed 22")
+                        } else {
+                            outln("channel mismatch lane=" + s_itoa(lane) + " capacity=" + s_itoa(cap) +
+                                " scenario=" + s_itoa(scenario) + " step=" + s_itoa(step))
+                        }
+                        return 3
+                    }
+                    row = row + 1
+                }
+            }
+        }
+    }
+    outln("10368 native channel operations; logical-list model agrees")
+    return 0
+}
+
+function fresh_run(args: ptr<ProcStrs>, dir: string) -> bool {
+    let c: ptr<ProcCmd> = proc_cmd(sl_get(args, 0))
+    for i in 1..sl_len(args) { proc_arg(c, sl_get(args, i)) }
+    proc_env_clear(c)
+    cmd_env(c, "PATH", env("PATH"))
+    cmd_env(c, "LC_ALL", "C")
+    cmd_env(c, "TMPDIR", dir)
+    cmd_cwd(c, dir)
+    cmd_no_stdin(c)
+    cmd_capture_out(c)
+    cmd_capture_err(c)
+    proc_timeout_ms(c, 120000)
+    let result: ptr<ProcResult> = proc_run(c)
+    return result.exit_code == 0 and result.stdout == "" and result.stderr == ""
+}
+
+# A fresh directory, cleared producer environment, newly emitted C, newly
+# linked executable, and exclusive-create trace. No offered trace is reused.
+function fresh_producer(route: string) -> bool {
+    let dir: string = mktemp_dir(path_dirname(proc_argv(2)) + "/fresh.XXXXXX")
+    if dir == "" { return false }
+    on_exit_remove(dir)
+    let names: ptr<ProcStrs> = s_words("subject.flow dependency.flow runtime.c flow_race.h runtime.a observe.c")
+    for i in 0..sl_len(names) {
+        let name: string = sl_get(names, i)
+        let input: string = if name == "subject.flow" { proc_argv(2) } else {
+            if name == "observe.c" { proc_argv(4) } else { path_dirname(proc_argv(2)) + "/" + name }
+        }
+        if not copy_file(input, dir + "/" + name) { return false }
+    }
+    let emit: ptr<ProcCmd> = proc_cmd(proc_argv(11))
+    proc_env_clear(emit)
+    cmd_env(emit, "PATH", env("PATH"))
+    cmd_env(emit, "LC_ALL", "C")
+    cmd_env(emit, "TMPDIR", dir)
+    cmd_env(emit, "FLOWC_IN", "subject.flow")
+    let source: string = route + ".c"
+    cmd_env(emit, "FLOWC_OUT", dir + "/" + source)
+    cmd_env(emit, "FLOWC_DIR", ".")
+    cmd_env(emit, "FLOWC_BUNDLE", "1")
+    cmd_env(emit, "FLOWC_TYPECHECK", "1")
+    cmd_env(emit, "FLOWC_CHECKS", "1")
+    cmd_cwd(emit, dir)
+    cmd_no_stdin(emit)
+    cmd_capture_out(emit)
+    cmd_capture_err(emit)
+    proc_timeout_ms(emit, 120000)
+    let emitted: ptr<ProcResult> = proc_run(emit)
+    if emitted.exit_code != 0 or emitted.stdout != "" or emitted.stderr != "" { return false }
+    let clean: string = read_text(dir + "/" + source)
+    if sha256_hex(clean) != LAYOUT_HASH { return false }
+    if route == "mutant" {
+        let declaration: i32 = s_find(clean, "bool channel_try_send_i32(", 0)
+        let body: i32 = s_find(clean, "bool channel_try_send_i32(", declaration + 1)
+        let site: i32 = s_find(clean, TAIL_ADVANCE, body)
+        if body < 0 or site < body or not write_text(dir + "/" + source, s_slice(clean, 0, site) +
+            STALLED_TAIL + s_from(clean, site + s_len(TAIL_ADVANCE))) { return false }
+    }
+    if route == "closed" {
+        let declaration: i32 = s_find(clean, "bool channel_try_recv_i32(", 0)
+        let body: i32 = s_find(clean, "bool channel_try_recv_i32(", declaration + 1)
+        let site: i32 = s_find(clean, "  if (ch->size == 0) {", body)
+        if body < 0 or site < body or not write_text(dir + "/" + source, s_slice(clean, 0, site) +
+            "  if (ch->closed || ch->size == 0) {" + s_from(clean, site + s_len("  if (ch->size == 0) {"))) { return false }
+    }
+    if not same_bytes(dir + "/" + source, proc_argv(3)) { return false }
+    let args: ptr<ProcStrs> = sl_of1(proc_argv(12))
+    sl_extend(args, s_words("-std=c11 -D_DEFAULT_SOURCE -O0 -ffunction-sections -fdata-sections -Wl,--gc-sections -pthread"))
+    sl_push2(args, "-DREPLAY_C=\"" + source + "\"", "observe.c")
+    sl_push2(args, "runtime.c", "runtime.a")
+    sl_push2(args, "-o", "producer")
+    sl_push(args, "-lm")
+    let legacy: ptr<ProcStrs> = sl_of1(proc_argv(12))
+    sl_extend(legacy, s_words("-std=c11 -D_DEFAULT_SOURCE -O0 -ffunction-sections -fdata-sections -Wl,--gc-sections -pthread"))
+    sl_push2(legacy, source, "runtime.c")
+    sl_push2(legacy, "runtime.a", "-o")
+    sl_push2(legacy, "legacy", "-lm")
+    return fresh_run(args, dir) and fresh_run(legacy, dir) and
+        same_bytes(dir + "/producer", proc_argv(5)) and same_bytes(dir + "/legacy", proc_argv(6)) and
+        fresh_run(sl_of1(dir + "/legacy"), dir) and
+        fresh_run(sl_of2(dir + "/producer", dir + "/fresh.trace"), dir) and
+        same_bytes(dir + "/fresh.trace", proc_argv(14))
+}
+
+function main() -> i32 {
+    if proc_argc() != 17 { return 2 }
+    let route: string = proc_argv(1)
+    if route != "clean" and route != "mutant" and route != "closed" { return 2 }
+    let raw: Bytes = bounded_file(proc_argv(14), 1048576)
+    let emitted: Bytes = bounded_file(proc_argv(3), 4194304)
+    let trusted: string = exact_text(bounded_file(proc_argv(15), 16384))
+    let offered: string = exact_text(bounded_file(proc_argv(16), 16384))
+    if trusted == "" or offered != trusted or trusted != actual_record(route, emitted, raw) { return 4 }
+    if file_digest(proc_argv(2)) != "e2a68298896e8939eb87ee2d54ad8dc01eabf2fb6cc46f70be2157b93c99d24d" or
+        file_digest(path_dirname(proc_argv(2)) + "/dependency.flow") != "e8395e940571cfc4dc776444526ac16667a7eb02e6278b4958f1be9a35c8858e" or
+        file_digest(proc_argv(4)) != "4a0d87db4be65c3f2da6f9668614369c2acef24f51618b60fe9682616c15fd38" or
+        file_digest(proc_argv(7)) != "0788dd97eb974593932ae4e161a0423f0d6d56001936e2e74e5e220f937ade11" or
+        file_digest(proc_argv(8)) != "bba5bc529b962f5286d1382da50769925db56375c9847d5e235cda613e32899b" { return 2 }
+    if not admitted_layout(emitted, route) { return 2 }
+    if not fresh_producer(route) { return 2 }
+    return replay_rows(raw)
+}
