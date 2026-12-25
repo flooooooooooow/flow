@@ -32,7 +32,7 @@ function binding(image: Bytes, raw: Bytes) -> string {
     if model == "" { return "" }
     let names: ptr<ProcStrs> = s_words("source options toolchain flowc clang wasm-ld mlir-opt mlir-translate " +
         "target-tool node observer model-source reader-source module trace")
-    let mut result: string = "profile=sum-pair-memory-v1\nmodel-sha256=" + model + "\n"
+    let mut result: string = "profile=sum-pair-memory-v2\nmodel-sha256=" + model + "\n"
     for i in 0..sl_len(names) {
         let hash: string = if i == 13 { sha256_hex_bytes(image.data, image.len) } else {
             if i == 14 { sha256_hex_bytes(raw.data, raw.len) } else { file_hash(proc_argv(i + 1)) }
@@ -62,10 +62,10 @@ function sum(address: i32, written: i32, a: i32, b: i32, mask: bool) -> string {
 }
 
 function model(mask: bool, witness: ptr<string>) -> string {
-    let mut addresses: [i32; 4] = [4096, 69632, 65532, 65536]
+    let addresses: [i32; 5] = [4096, 69632, 65532, 65536, 131064]
     let mut axes: [i32; 4] = [-4, 0, 1, 4]
     let mut rows: string = "pages=2 legacy=3.75\n"
-    for i in 0..4 {
+    for i in 0..5 {
         let p: i32 = addresses[i]
         for j in 0..4 {
             for k in 0..4 {
@@ -109,6 +109,6 @@ function main() -> i32 {
         outln(witness)
         return 3
     }
-    outln("64 exact sums, 3 traps, 67 unchanged memory frames")
+    outln("80 exact sums, 3 traps, 83 unchanged memory frames")
     return 0
 }
