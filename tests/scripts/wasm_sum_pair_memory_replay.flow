@@ -1,9 +1,11 @@
-# Bounded replay of a direct-O2 Wasm memory-reading fixture.
+# Bounded replay from strict Flow lowering through a direct-O2 Wasm build.
 import "tools/flow_cli/sys.flow"
 import "tools/doc_examples/sha256.flow"
 import "tests/scripts/harness.flow"
+import "tests/scripts/fixtures/wasm_sum_pair_memory_replay/lowering.flow"
 import "tests/scripts/fixtures/wasm_sum_pair_memory_replay/module.flow"
-import std.process { ProcCmd, ProcStrs, proc_env_clear, proc_timeout_ms }
+import "tools/vs_executable/io.flow"
+import std.process { ProcCmd, ProcResult, ProcStrs, proc_argc, proc_argv, proc_env_clear, proc_input, proc_run, proc_timeout_ms }
 
 const FIX: string = "tests/fixtures/wasm/sum_pair.flow"
 const BASE: string = "tests/scripts/fixtures/wasm_sum_pair_memory_replay/"
@@ -11,6 +13,11 @@ const MODEL: string = "tests/scripts/fixtures/wasm_sum_pair_memory_replay/model.
 const HASH_LIMIT: i64 = 268435456
 const MODULE_ARG: i32 = 14
 const TRACE_ARG: i32 = 15
+const STAGE_LIMIT: i64 = 4096
+const WASM_DRIVER_ARGS: string = "--target=wasm32-unknown-unknown -x ir -O2 -nostdlib INPUT -Wl,--no-entry -Wl,--export=sum_pair -Wl,--allow-undefined -Wl,--export-memory -o"
+const ADAPTER_WORK: string = "FLOW_SUM_PAIR_WASM_WORK"
+const ADAPTER_CLANG: string = "FLOW_SUM_PAIR_WASM_CLANG"
+const NO_CONFIG: string = "--no-default-config"
 let mut evidence: string = ""
 
 struct Tools {
@@ -53,19 +60,23 @@ function identities(names: string) -> string {
     return result
 }
 
-function isolated_command(args: ptr<ProcStrs>, cwd: string) -> ptr<ProcCmd> {
-    let c: ptr<ProcCmd> = t_cmd(args)
+function clean_command(args: ptr<ProcStrs>, cwd: string, scratch: string) -> ptr<ProcCmd> {
+    let c: ptr<ProcCmd> = cmd(args)
     proc_timeout_ms(c, 120000)
     cmd_no_stdin(c)
     proc_env_clear(c)
     cmd_env(c, "PATH", env("PATH"))
     cmd_env(c, "LC_ALL", "C")
-    cmd_env(c, "TMPDIR", t_tmp())
+    cmd_env(c, "TMPDIR", scratch)
     # Extracted LLVM packages can need a selected dynamic-library path.
     let libs: string = env("LD_LIBRARY_PATH")
     if libs != "" { cmd_env(c, "LD_LIBRARY_PATH", libs) }
     cmd_cwd(c, cwd)
     return c
+}
+
+function isolated_command(args: ptr<ProcStrs>, cwd: string) -> ptr<ProcCmd> {
+    return clean_command(args, cwd, t_tmp())
 }
 
 function local_command(args: ptr<ProcStrs>) -> ptr<ProcCmd> {
@@ -84,26 +95,35 @@ function expect_status(c: ptr<ProcCmd>, expected: i32, label: string) -> bool {
     return false
 }
 
-function version(path: string) -> string {
-    if not expect_status(local_command(sl_of2(path, "--version")), 0, "identify " + path) { return "" }
+function version(args: ptr<ProcStrs>) -> string {
+    if not expect_status(local_command(args), 0, "identify " + sl_get(args, 0)) { return "" }
     return read_text(t_out())
 }
 
+function observer_source() -> string {
+    let original: string = read_text(BASE + "observe.mjs")
+    let loop: string = "for (const p of [4096, 69632, 65532, 65536]) {"
+    let first: i32 = s_find(original, loop, 0)
+    if first < 0 or s_find(original, loop, first + 1) >= 0 { return "" }
+    return s_replace(original, loop, "for (const p of [4096, 69632, 65532, 65536, 131064]) {")
+}
+
 function snapshots(t: Tools) -> bool {
-    let cv: string = version(t.clang)
-    let lv: string = version(t.linker)
-    let ov: string = version(t.opt)
-    let tv: string = version(t.translate)
-    let nv: string = version(t.node)
-    return cv != "" and lv != "" and ov != "" and tv != "" and nv != "" and
-        copy_file(FIX, at("subject.flow")) and copy_file(BASE + "observe.mjs", at("observe.mjs")) and
+    let cv: string = version(sl_of3(t.clang, NO_CONFIG, "--version"))
+    let lv: string = version(sl_of2(t.linker, "--version"))
+    let ov: string = version(sl_of2(t.opt, "--version"))
+    let tv: string = version(sl_of2(t.translate, "--version"))
+    let nv: string = version(sl_of2(t.node, "--version"))
+    let observer: string = observer_source()
+    return cv != "" and lv != "" and ov != "" and tv != "" and nv != "" and observer != "" and
+        copy_file(FIX, at("subject.flow")) and write_text(at("observe.mjs"), observer) and
         copy_file(MODEL, at("model.flow")) and copy_file(BASE + "module.flow", at("module.flow")) and
         a_eq(digest(at("subject.flow")), "7499988fd22c6c555b8cc191893e8ca88c7b0d9cf195de2a0b8b665395d3294c", "reviewed source") and
         write_text(at("options.txt"), "wasm32 --export sum_pair -O O2; FLOWC_TYPECHECK=1 FLOWC_CHECKS=1
 " +
-            "one initial page; one explicit host grow; four addresses, sixteen pairs each, three traps
+            "one initial page; one explicit host grow; five addresses including the last valid pair, sixteen pairs each, three traps
 ") and
-        write_text(at("tools.txt"), "clang=" + t.clang + "
+        write_text(at("tools.txt"), "clang-version-probe=" + t.clang + " " + NO_CONFIG + " --version\nclang=" + t.clang + "
 " + cv + "wasm-ld=" + t.linker + "
 " + lv +
             "mlir-opt=" + t.opt + "
@@ -114,22 +134,233 @@ function snapshots(t: Tools) -> bool {
 ")
 }
 
-function emit(t: Tools) -> bool {
-    let args: ptr<ProcStrs> = sl_of3(t.target, "wasm32", at("subject.flow"))
-    sl_push2(args, "-o", at("sum_pair.wasm"))
+function emit(t: Tools, work: string) -> bool {
+    let args: ptr<ProcStrs> = sl_of3(t.target, "wasm32", work + "/subject.flow")
+    sl_push2(args, "-o", work + "/sum_pair.wasm")
     sl_push2(args, "--export", "sum_pair")
     sl_push2(args, "-O", "O2")
-    let c: ptr<ProcCmd> = local_command(args)
+    let c: ptr<ProcCmd> = clean_command(args, work, work)
     cmd_env(c, "FLOW_REPO_ROOT", t_root())
     cmd_env(c, "FLOWC_BIN", t.flowc)
     cmd_env(c, "FLOWC_TYPECHECK", "1")
     cmd_env(c, "FLOWC_CHECKS", "1")
-    cmd_env(c, "FLOW_WASM_CLANG", t.clang)
+    cmd_env(c, "FLOW_WASM_CLANG", proc_argv(0))
+    cmd_env(c, ADAPTER_CLANG, t.clang)
+    cmd_env(c, ADAPTER_WORK, work)
     cmd_env(c, "MLIR_OPT", t.opt)
     cmd_env(c, "MLIR_TRANSLATE", t.translate)
     return expect_status(c, 0, "direct O2 sum_pair module")
 }
 
+function wasm_clang_args(clang: string, output: string) -> ptr<ProcStrs> {
+    let args: ptr<ProcStrs> = sl_of2(clang, NO_CONFIG)
+    let flags: ptr<ProcStrs> = s_words(WASM_DRIVER_ARGS)
+    for i in 0..sl_len(flags) {
+        let flag: string = sl_get(flags, i)
+        sl_push(args, if flag == "INPUT" { "-" } else { flag })
+    }
+    sl_push(args, output)
+    return args
+}
+
+function wasm_clang_command(clang: string, output: string, input: Bytes, work: string) -> ptr<ProcCmd> {
+    let c: ptr<ProcCmd> = clean_command(wasm_clang_args(clang, output), work, work)
+    proc_input(c, input.data as string)
+    return c
+}
+
+function clang_config_control(t: Tools, clean: SumPairStages) -> bool {
+    let dir: string = at("driver-config-control")
+    let poison: string = "--flow-sum-pair-unexpected-default-config"
+    if !mkdir_p(dir) || !write_text(dir + "/clang.cfg", poison + "\n") { return false }
+    let user_config: string = "--config-user-dir=" + dir
+    let system_config: string = "--config-system-dir=" + dir
+    let unpinned: ptr<ProcStrs> = sl_of3(t.clang, user_config, system_config)
+    sl_push(unpinned, "--version")
+    let discovered: ptr<ProcCmd> = local_command(unpinned)
+    if !a_true("Clang discovers the private default config without suppression",
+        t_run(discovered) != 0 && s_contains(read_text(t_err()), poison)) { return false }
+
+    let probe: ptr<ProcStrs> = sl_of3(t.clang, NO_CONFIG, "--version")
+    sl_push2(probe, user_config, system_config)
+    if !expect_status(local_command(probe), 0, "the qualified Clang probe ignores private defaults") {
+        return false
+    }
+    let output: string = dir + "/sum_pair.wasm"
+    let argv: ptr<ProcStrs> = wasm_clang_args(t.clang, output)
+    sl_push2(argv, user_config, system_config)
+    let command: ptr<ProcCmd> = clean_command(argv, dir, dir)
+    proc_input(command, clean.raw.data as string)
+    return expect_status(command, 0, "compile with private Clang defaults ignored") &&
+        a_true("suppressed defaults leave the linked module unchanged",
+            sum_pair_same_bytes(clean.image, snapshot(output, STAGE_LIMIT)))
+}
+
+# The normal target driver supplies its own LLVM path and canonical argv.
+# Check that exact snapshot before replacing the pathname with stdin.
+function clang_adapter(work: string) -> i32 {
+    let argc: i32 = proc_argc()
+    let flags: ptr<ProcStrs> = s_words(WASM_DRIVER_ARGS)
+    if argc != sl_len(flags) + 2 || proc_argv(argc - 1) != work + "/sum_pair.wasm" {
+        return reject("unreviewed Clang argument count or output path")
+    }
+    let input: string = proc_argv(6)
+    let parent: string = path_dirname(input)
+    if path_basename(input) != "module.ll" || path_dirname(parent) != work ||
+        !s_starts(path_basename(parent), "flow_wasm_") { return reject("unreviewed Clang input path") }
+    for i in 0..sl_len(flags) {
+        let expected: string = sl_get(flags, i)
+        if expected != "INPUT" && proc_argv(i + 1) != expected { return reject("unreviewed Clang arguments") }
+    }
+    let raw: Bytes = snapshot(input, STAGE_LIMIT)
+    let checked: Bytes = snapshot(work + "/checked.ll", STAGE_LIMIT)
+    let reason: string = sum_pair_raw_error(raw)
+    if reason != "" { return reject(reason) }
+    if !sum_pair_same_bytes(raw, checked) { return reject("direct Clang input differs from checked raw LLVM") }
+    let clang: string = env(ADAPTER_CLANG)
+    if !s_starts(clang, "/") || !is_exec(clang) { return reject("unresolved Clang image") }
+    let result: ptr<ProcResult> = proc_run(wasm_clang_command(clang, proc_argv(argc - 1), raw, work))
+    if result.exit_code != 0 {
+        errln(result.stderr)
+        return result.exit_code
+    }
+    return if write_bytes(work + "/clang-stdin.ll", raw.data, raw.len) { 0 } else { 1 }
+}
+
+function stage_tools(t: Tools) -> string {
+    let names: ptr<ProcStrs> = s_words("flowc cli launcher mlir-opt mlir-translate clang wasm-ld target adapter")
+    let paths: ptr<ProcStrs> = sl_of3(t.flowc, t_root() + "/build/cli/flow", t_root() + "/flow")
+    sl_push2(paths, t.opt, t.translate)
+    sl_push2(paths, t.clang, t.linker)
+    sl_push2(paths, t.target, proc_argv(0))
+    let mut result: string = ""
+    for i in 0..sl_len(names) {
+        let line: string = identify(sl_get(names, i), sl_get(paths, i))
+        if line == "" { return "" }
+        result = result + line
+    }
+    return result
+}
+
+function strict_lowering(t: Tools, work: string, source: string, stages: ptr<SumPairStages>) -> bool {
+    let typed_path: string = work + "/checked.mlir"
+    let flowc: ptr<ProcCmd> = clean_command(sl_of1(t.flowc), work, work)
+    cmd_env(flowc, "FLOWC_EMIT", "mlir")
+    cmd_env(flowc, "FLOWC_TYPECHECK", "1")
+    cmd_env(flowc, "FLOWC_CHECKS", "1")
+    cmd_env(flowc, "FLOWC_MLIR_SIZE_T", "32")
+    cmd_env(flowc, "FLOWC_ROOT", t_root())
+    cmd_env(flowc, "FLOWC_IN", source)
+    cmd_env(flowc, "FLOWC_OUT", typed_path)
+    cmd_env(flowc, "FLOWC_CEMBED_OUT", work + "/checked.c")
+    if !expect_status(flowc, 0, "strict Wasm32 Flow to typed MLIR") { return false }
+    stages.typed = snapshot(typed_path, STAGE_LIMIT)
+    if !a_eq(sum_pair_typed_error(stages.typed), "", "typed load footprint") { return false }
+
+    let args: ptr<ProcStrs> = sl_of3(t_root() + "/flow", "mlir-lower", typed_path)
+    let raw: string = work + "/checked.ll"
+    sl_push(args, raw)
+    let lower: ptr<ProcCmd> = clean_command(args, work, work)
+    cmd_env(lower, "FLOW_REPO_ROOT", t_root())
+    cmd_env(lower, "MLIR_OPT", t.opt)
+    cmd_env(lower, "MLIR_TRANSLATE", t.translate)
+    if !expect_status(lower, 0, "lower the checked typed MLIR") { return false }
+    stages.raw = snapshot(raw, STAGE_LIMIT)
+    return a_eq(sum_pair_raw_error(stages.raw), "", "raw LLVM load footprint")
+}
+
+function produce_stages(t: Tools, work: string, stages: ptr<SumPairStages>) -> bool {
+    let source_path: string = work + "/subject.flow"
+    let tools: string = stage_tools(t)
+    if tools == "" || !mkdir_p(work) || !copy_file(t_root() + "/" + FIX, source_path) { return false }
+    stages.source = snapshot(source_path, STAGE_LIMIT)
+    if !a_true("exact reviewed source", sum_pair_same_bytes(stages.source, sum_pair_text(SUM_PAIR_SOURCE))) ||
+        !strict_lowering(t, work, source_path, stages) || !emit(t, work) ||
+        !a_true("source and lowering snapshots stayed stable",
+            sum_pair_same_bytes(stages.source, snapshot(source_path, STAGE_LIMIT)) &&
+            sum_pair_same_bytes(stages.typed, snapshot(work + "/checked.mlir", STAGE_LIMIT)) &&
+            sum_pair_same_bytes(stages.raw, snapshot(work + "/checked.ll", STAGE_LIMIT))) ||
+        !a_eq(stage_tools(t), tools, "stable compiler, linker and adapter images") { return false }
+    let settings: string = "environment=clear; LC_ALL=C; TMPDIR=<private producer directory>\nPATH=" + env("PATH") +
+        "\nLD_LIBRARY_PATH=" + env("LD_LIBRARY_PATH") + "\n" +
+        "strict-emit=FLOWC_EMIT=mlir FLOWC_TYPECHECK=1 FLOWC_CHECKS=1 FLOWC_MLIR_SIZE_T=32\n" +
+        "lower=flow mlir-lower <checked MLIR> <raw LLVM>\n" +
+        "direct=wasm32 <reviewed source> --export sum_pair -O O2\n" +
+        "clang=" + t.clang + " " + NO_CONFIG + " " + s_replace(WASM_DRIVER_ARGS, "INPUT", "-") + " <sum_pair.wasm>\n" +
+        "selected-linker=" + t.linker + "\n"
+    stages.clang_input = snapshot(work + "/clang-stdin.ll", STAGE_LIMIT)
+    stages.image = snapshot(work + "/sum_pair.wasm", STAGE_LIMIT)
+    stages.tools = tools
+    stages.settings = settings
+    return true
+}
+
+function rebound_stages(alternate: SumPairStages, fresh: SumPairStages, expected: string, label: string) -> bool {
+    return a_eq(replay_sum_pair_stages(sum_pair_text(sum_pair_stage_receipt(alternate)), alternate, fresh), expected, label)
+}
+
+function stage_controls(t: Tools, clean: SumPairStages, fresh: SumPairStages) -> bool {
+    let mut changed: SumPairStages = clean
+    changed.source = sum_pair_text(SUM_PAIR_SOURCE + "\n")
+    if !rebound_stages(changed, fresh, "unreviewed sum_pair source", "refuse a rebound source") { return false }
+    changed = clean
+    changed.tools = clean.tools + "clang=fabricated\n"
+    let receipt: Bytes = sum_pair_text(sum_pair_stage_receipt(clean))
+    if !a_eq(replay_sum_pair_stages(receipt, changed, fresh), "stale lowering receipt", "refuse stale tools") ||
+        !rebound_stages(changed, fresh, "derived tool identities differ", "refuse rebound tools") { return false }
+    changed = clean
+    changed.settings = clean.settings + "-O0\n"
+    if !rebound_stages(changed, fresh, "derived settings differ", "refuse rebound settings") { return false }
+    changed = clean
+    changed.typed = sum_pair_text(" " + (clean.typed.data as string))
+    if !rebound_stages(changed, fresh, "derived typed MLIR differs", "refuse rebound equivalent typed MLIR") { return false }
+    changed = clean
+    changed.raw = sum_pair_text(" " + (clean.raw.data as string))
+    changed.clang_input = changed.raw
+    if !a_eq(replay_sum_pair_stages(sum_pair_text(sum_pair_stage_receipt(changed)), clean, fresh),
+        "stale lowering receipt", "refuse a crossed raw receipt") ||
+        !rebound_stages(changed, fresh, "derived raw LLVM differs", "refuse rebound equivalent raw LLVM") { return false }
+    changed = clean
+    changed.clang_input = clean.typed
+    if !rebound_stages(changed, fresh, "Clang stdin differs from checked LLVM", "refuse crossed Clang stdin") { return false }
+    changed = clean
+    changed.raw = sum_pair_text(s_replace(clean.raw.data as string, "fadd float", "fsub float"))
+    changed.clang_input = changed.raw
+    if !rebound_stages(changed, fresh, "unsupported raw LLVM footprint", "refuse rebound LLVM subtraction") { return false }
+    changed = clean
+    changed.image = clean.raw
+    if !rebound_stages(changed, fresh, "unsupported linked sum_pair profile", "refuse rebound non-Wasm artifact") { return false }
+
+    if !clang_config_control(t, clean) { return false }
+
+    # Compile this private alternate only as a negative control. Its extra
+    # read loses definedness for a valid tail pair. Never instantiate or run
+    # the alternate. Require byte-identical output before using the control.
+    let alternate: Bytes = sum_pair_text(sum_pair_dead_load(clean.raw.data as string))
+    let work: string = at("dead-load-control")
+    let module_path: string = work + "/sum_pair.wasm"
+    if !mkdir_p(work) || !expect_status(wasm_clang_command(t.clang, module_path, alternate, work), 0,
+        "compile the private dead-load negative without executing it") ||
+        !a_true("O2 produces the byte-identical admitted module for the dead-load alternate",
+            sum_pair_same_bytes(clean.image, snapshot(module_path, STAGE_LIMIT))) { return false }
+    changed = clean
+    changed.raw = alternate
+    changed.clang_input = alternate
+    return rebound_stages(changed, fresh, SUM_PAIR_EXTRA_READ, "refuse the raw read beyond the valid tail pair")
+}
+
+function check_stages(t: Tools, output: ptr<string>) -> bool {
+    let mut candidate: SumPairStages
+    let mut independent: SumPairStages
+    if !produce_stages(t, t_tmp(), &candidate) || !produce_stages(t, at("independent-replay"), &independent) { return false }
+    let receipt: string = sum_pair_stage_receipt(candidate)
+    if !a_eq(replay_sum_pair_stages(sum_pair_text(receipt), candidate, independent), "", "independent full-stage replay") ||
+        !stage_controls(t, candidate, independent) { return false }
+    output[0] = candidate.settings + candidate.tools + receipt +
+        "Two f32 loads at offsets 0 and 4, one addition and return, and no writes.\n" +
+        SUM_PAIR_EXTRA_READ + "; Clang O2 erased the dead load and produced byte-identical Wasm.\n"
+    return true
+}
 function observe(t: Tools, module: string, trace: string, nul: bool) -> bool {
     let args: ptr<ProcStrs> = sl_of3(t.node, at("observe.mjs"), at(module))
     sl_push(args, at(trace))
@@ -185,7 +416,7 @@ function binding(args: ptr<ProcStrs>) -> string {
         "node observer model-source reader-source module trace")
     let model: string = identify("model", sl_get(args, 0))
     if model == "" { return "" }
-    let mut result: string = "profile=sum-pair-memory-v1
+    let mut result: string = "profile=sum-pair-memory-v2
 " + model
     for i in 0..sl_len(names) {
         let entry: string = identify(sl_get(names, i), sl_get(args, i + 1))
@@ -282,7 +513,7 @@ function validate(t: Tools) -> bool {
     let witness: string = "address 69632 expected -4 observed 24
 "
     if not replay(clean, trusted, trusted, 0, "memory and trap observations match") or
-        not a_file_is(t_out(), "64 exact sums, 3 traps, 67 unchanged memory frames
+        not a_file_is(t_out(), "80 exact sums, 3 traps, 83 unchanged memory frames
 ") or
         not replay(masked, mask_record, mask_record, 3, "16-bit masked pointer refuted") or
         not a_file_is(t_out(), witness) or not controls(t, clean, trusted, masked, mask_record) or
@@ -291,7 +522,7 @@ function validate(t: Tools) -> bool {
             "trace", at("masked.trace")), mask_record, "stable mutant evidence") {
         return false
     }
-    evidence = "64 exact sums, 3 Wasm traps, 67 full memory comparisons; both modules preserve the 4096 legacy check.
+    evidence = "80 exact sums, 3 Wasm traps, 83 full memory comparisons; both modules preserve the 4096 legacy check.
 " +
         witness + trusted + identities("masked.wasm masked.trace nul.trace")
     return true
@@ -307,9 +538,8 @@ function tool_path(name: string) -> string {
 # Ask the selected driver which program it would execute for this
 # compilation. Debian Clang can choose wasm-ld-<major> over wasm-ld.
 function actual_linker(clang: string) -> string {
-    let args: ptr<ProcStrs> = sl_of3(clang, "--target=wasm32-unknown-unknown", "-nostdlib")
-    sl_push2(args, "-x", "ir")
-    sl_push2(args, "-###", "-")
+    let args: ptr<ProcStrs> = wasm_clang_args(clang, at("sum_pair.wasm"))
+    sl_push(args, "-###")
     if not expect_status(local_command(args), 0, "identify the driver's selected linker") { return "" }
     let lines: ptr<ProcStrs> = s_lines(read_text(t_err()))
     let mut linker: string = ""
@@ -334,7 +564,7 @@ function run_check() -> i32 {
     let need: i32 = t_need("clang wasm-ld mlir-opt mlir-translate node")
     if need != T_PASS { return need }
     let clang: string = which("clang")
-    if not expect_status(local_command(sl_of2(clang, "--print-targets")), 0, "list Clang targets") { return T_FAIL }
+    if not expect_status(local_command(sl_of3(clang, NO_CONFIG, "--print-targets")), 0, "list Clang targets") { return T_FAIL }
     if not s_contains(read_text(t_out()), "wasm32") { return t_skip("requires a wasm32-capable Clang") }
     let linker: string = actual_linker(clang)
     let model: string = tool_path(MODEL)
@@ -343,16 +573,20 @@ function run_check() -> i32 {
         "compiler/scripts/flowc_host.flow")), 0, "build current Flow compiler") { return T_FAIL }
     let t: Tools = Tools { model: model, target: target, flowc: s_trim(read_text(t_out())), clang: clang,
         linker: linker, opt: which("mlir-opt"), translate: which("mlir-translate"), node: which("node") }
-    if not snapshots(t) or not emit(t) or not validate(t) or
+    let mut lowering: string = ""
+    if not snapshots(t) or not check_stages(t, &lowering) or not validate(t) or
         not a_true("checker inputs match compiled sources", same_bytes(at("model.flow"), MODEL) and
             same_bytes(at("module.flow"), BASE + "module.flow")) { return T_FAIL }
+    evidence = lowering + evidence
     return T_PASS
 }
 
 function main() -> i32 {
+    let adapter: string = env(ADAPTER_WORK)
+    if adapter != "" { return clang_adapter(adapter) }
     t_begin("wasm_sum_pair_memory_replay")
     t_start()
-    t_end("direct_o2_reads_and_traps", run_check())
+    t_end("checked_lowering_and_direct_o2_reads_and_traps", run_check())
     if evidence != "" { out(evidence) }
     t_done()
     return 0
