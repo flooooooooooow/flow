@@ -3,6 +3,7 @@ import "tools/flow_cli/sys.flow"
 import "tools/doc_examples/sha256.flow"
 import "tests/scripts/harness.flow"
 import "tests/scripts/fixtures/spirv_early_return_replay/module.flow"
+import "tests/scripts/fixtures/spirv_early_return_replay/lowering.flow"
 import std.process { ProcCmd, ProcStrs, proc_env_clear, proc_timeout_ms }
 
 const SOURCE: string = "tests/gpu_lower/kernels/early_return.flow"
@@ -307,7 +308,7 @@ function validate(t: Tools) -> bool {
         not a_eq(binding(clean), trusted, "stable clean evidence") or
         not a_eq(changed_binding(changed_binding(trusted, "module", at("boundary.spv")),
             "trace", at("boundary.trace")), alternate_record, "stable alternate evidence") { return false }
-    evidence = "5 offline dispatches, 320 output cells, 320 unchanged input cells; both modules preserve legacy 64-lane outputs.
+    evidence = evidence + "5 offline dispatches, 320 output cells, 320 unchanged input cells; both modules preserve legacy 64-lane outputs.
 " +
         witness + trusted + identities("boundary.spv boundary.trace nul.trace")
     return true
@@ -330,8 +331,164 @@ function run_check() -> i32 {
     return T_PASS
 }
 
+
+# Stage replay is separately runnable when spirv-val is absent. The original
+# validator-gated final-module replay below keeps its existing skip behavior.
+function stage_tools(t: Tools) -> string {
+    return "model-sha256=" + digest(t.model) + "\nflowc-sha256=" + digest(t.flowc) +
+        "\nmlir-opt-sha256=" + digest(t.opt) + "\nmlir-translate-sha256=" + digest(t.translate) +
+        "\nspirv-val-sha256=" + (if t.val == "" { "absent" } else { digest(t.val) }) +
+        "\ndriver-source-sha256=" + digest(t_root() + "/tests/scripts/spirv_early_return_replay.flow") +
+        "\nlowering-source-sha256=" + digest(t_root() + "/" + FIX + "lowering.flow") +
+        "\nreader-source-sha256=" + digest(t_root() + "/" + FIX + "module.flow") + "\n"
+}
+
+function produce_stages(t: Tools, label: string) -> bool {
+    let dir: string = at(label)
+    if not mkdir_p(dir) or not copy_file(SOURCE, dir + "/source.flow") { return false }
+    let args: ptr<ProcStrs> = sl_of3("./flow", "gpu-lower", dir + "/source.flow")
+    sl_push2(args, "--target", "spirv")
+    sl_push2(args, "-o", dir + "/module.spv")
+    let c: ptr<ProcCmd> = repo_command(args)
+    cmd_env(c, "FLOW_BUILD_ROOT", dir + "/build")
+    cmd_env(c, "FLOWC_BIN", t.flowc)
+    cmd_env(c, "FLOWC_TYPECHECK", "1")
+    cmd_env(c, "FLOWC_CHECKS", "1")
+    cmd_env(c, "MLIR_OPT", t.opt)
+    cmd_env(c, "MLIR_TRANSLATE", t.translate)
+    cmd_env(c, "SPIRV_VAL", t.val)
+    if not expect_status(c, 0, "isolated normal GPU producer " + label) { return false }
+    let work: string = dir + "/build/gpu-lower/source/work/"
+    return copy_file(work + "host.mlir", dir + "/host.mlir") and
+        copy_file(work + "kernels.mlir", dir + "/kernels.mlir") and
+        copy_file(work + "spirv/spirv.mlir", dir + "/spirv.mlir") and
+        copy_file(work + "spirv/spirv_module.mlir", dir + "/spirv_module.mlir") and
+        write_text(dir + "/tools.txt", stage_tools(t)) and
+        write_text(dir + "/settings.txt", EARLY_SETTINGS)
+}
+
+function check_stages(t: Tools, candidate: string, fresh: string, receipt: string,
+    status: i32, reason: string) -> bool {
+    let args: ptr<ProcStrs> = sl_of3(t.model, candidate, fresh)
+    sl_push2(args, receipt, "early-return-source-to-spirv/1")
+    sl_push2(args, t.flowc, t.opt)
+    sl_push2(args, t.translate, if t.val == "" { "absent" } else { t.val })
+    sl_push(args, t_root() + "/tests/scripts/spirv_early_return_replay.flow")
+    sl_push(args, t_root() + "/" + FIX + "lowering.flow")
+    sl_push(args, t_root() + "/" + FIX + "module.flow")
+    if not expect_status(local_command(args), status, reason) { return false }
+    return status == 0 or a_file_contains(t_out(), reason)
+}
+
+function rebound_stages(t: Tools, candidate: string, fresh: string, reason: string) -> bool {
+    return write_text(at("stage.receipt"), early_lowering_receipt(candidate)) and
+        check_stages(t, candidate, fresh, at("stage.receipt"), 3, reason)
+}
+
+function copy_stages(from: string, to: string) -> bool {
+    if not mkdir_p(to) { return false }
+    let names: ptr<ProcStrs> = s_words(EARLY_STAGE_NAMES)
+    for i in 0..sl_len(names) {
+        let name: string = sl_get(names, i)
+        if not copy_file(from + "/" + name, to + "/" + name) { return false }
+    }
+    return true
+}
+
+function stage_controls(t: Tools, clean: string, fresh: string) -> bool {
+    let bad: string = at("candidate")
+    if not copy_stages(clean, bad) { return false }
+    let kernel: string = read_text(clean + "/kernels.mlir")
+    let dead: string = early_dead_load(kernel)
+    if not a_true("extra read inserted exactly once", dead != kernel) or
+        not write_text(bad + "/kernels.mlir", dead) or
+        not rebound_stages(t, bad, fresh, EARLY_EXTRA_READ) { return false }
+    # Compile only. Never dispatch or evaluate the undefined candidate.
+    # The normal pipeline erases the extra load before serialization.
+    let opt_args: ptr<ProcStrs> = sl_of3(t.opt, bad + "/kernels.mlir", "--pass-pipeline=" + EARLY_PIPELINE)
+    sl_push2(opt_args, "-o", at("dead-lowered.mlir"))
+    if not expect_status(local_command(opt_args), 0, "compile upstream-only dead-load control") or
+        not a_true("normal lowering erases the out-of-bounds load",
+            same_bytes(at("dead-lowered.mlir"), clean + "/spirv.mlir")) { return false }
+    let serialized: string = early_block(read_text(at("dead-lowered.mlir")), "spirv.module @__spv__flow_kernels")
+    if serialized == "" or not write_text(at("dead-serialize.mlir"), serialized + "\n") { return false }
+    let translate: ptr<ProcStrs> = sl_of3(t.translate, "--no-implicit-module", "--serialize-spirv")
+    sl_push2(translate, at("dead-serialize.mlir"), "-o")
+    sl_push(translate, at("dead.spv"))
+    if not expect_status(local_command(translate), 0, "serialize dead-load control without execution") or
+        not a_true("undefined upstream mutant has identical final SPIR-V",
+            same_bytes(at("dead.spv"), clean + "/module.spv")) { return false }
+
+    if not copy_stages(clean, bad) or not write_text(at("stage.receipt"), early_lowering_receipt(clean)) or
+        not write_text(bad + "/kernels.mlir", s_replace(kernel, "arith.cmpf ole, %32, %35", "arith.cmpf olt, %32, %35")) or
+        not check_stages(t, bad, fresh, at("stage.receipt"), 3, "stale or malformed lowering receipt") or
+        not rebound_stages(t, bad, fresh, "unsupported GPU MLIR profile") { return false }
+    if not copy_stages(clean, bad) or
+        not write_text(bad + "/source.flow", s_replace(read_text(clean + "/source.flow"), "if v <= 0.0", "if v < 0.0")) or
+        not rebound_stages(t, bad, fresh, "unreviewed source") { return false }
+    if not copy_stages(clean, bad) or
+        not write_text(bad + "/host.mlir", s_replace(read_text(clean + "/host.mlir"), "gpu.block_dim x", "gpu.block_dim y")) or
+        not rebound_stages(t, bad, fresh, "unsupported host envelope") { return false }
+    if not copy_stages(clean, bad) or
+        not write_text(bad + "/spirv_module.mlir", s_replace(read_text(clean + "/spirv_module.mlir"), "spirv.FOrdLessThanEqual", "spirv.FOrdLessThan")) or
+        not a_true("textual comparison mutant differs", not same_bytes(bad + "/spirv_module.mlir", clean + "/spirv_module.mlir")) or
+        not rebound_stages(t, bad, fresh, "unsupported SPIR-V MLIR profile") { return false }
+    if not copy_stages(clean, bad) or
+        not write_text(bad + "/spirv.mlir", s_replace(read_text(clean + "/spirv.mlir"), "spirv.FOrdLessThanEqual", "spirv.FOrdLessThan")) or
+        not rebound_stages(t, bad, fresh, "SPIR-V serialization input differs") { return false }
+    if not copy_stages(clean, bad) { return false }
+    let image: Bytes = read_bytes(bad + "/module.spv")
+    image.data[STORE_COMPARE * 4] = 184
+    let saved: bool = write_bytes(bad + "/module.spv", image.data, image.len)
+    free(image.data)
+    if not saved or not rebound_stages(t, bad, fresh, "unsupported serialized SPIR-V") { return false }
+    if not copy_stages(clean, bad) or
+        not write_text(bad + "/settings.txt", EARLY_SETTINGS + "extra-setting=1\n") or
+        not rebound_stages(t, bad, fresh, "unsupported settings") { return false }
+    if not copy_stages(clean, bad) or
+        not write_text(bad + "/tools.txt", s_replace(stage_tools(t), "flowc-sha256=", "forged-flowc-sha256=")) or
+        not rebound_stages(t, bad, fresh, "actual tool identities differ") { return false }
+    if not copy_stages(clean, bad) or not write_text(at("stage.receipt"), early_lowering_receipt(clean) + "extra\n") or
+        not check_stages(t, clean, fresh, at("stage.receipt"), 3, "stale or malformed lowering receipt") { return false }
+    # Crossed fresh derivation must not be accepted after complete rebinding.
+    return write_text(bad + "/kernels.mlir", dead) and
+        write_text(at("stage.receipt"), early_lowering_receipt(clean)) and
+        check_stages(t, clean, bad, at("stage.receipt"), 3, "fresh " + EARLY_EXTRA_READ)
+}
+
+function run_lowering() -> i32 {
+    let need: i32 = t_need("mlir-opt mlir-translate")
+    if need != T_PASS { return need }
+    let args: ptr<ProcStrs> = sl_of3("./flow", "tool", "--path")
+    sl_push(args, FIX + "lowering.flow")
+    if not expect_status(repo_command(args), 0, "build independent lowering checker") { return T_FAIL }
+    let model: string = s_trim(read_text(t_out()))
+    if not expect_status(repo_command(sl_of3("./flow", "tool", "compiler/scripts/flowc_host.flow")), 0, "build current compiler") { return T_FAIL }
+    let t: Tools = Tools { model: model, flowc: s_trim(read_text(t_out())), opt: which("mlir-opt"),
+        translate: which("mlir-translate"), val: which("spirv-val") }
+    let tools: string = stage_tools(t)
+    if not produce_stages(t, "producer-a") or not produce_stages(t, "producer-b") { return T_FAIL }
+    let a: string = at("producer-a")
+    let b: string = at("producer-b")
+    if not write_text(at("stage.receipt"), early_lowering_receipt(a)) or
+        not check_stages(t, a, b, at("stage.receipt"), 0, "independent stage replay") or
+        not stage_controls(t, a, b) or not a_eq(stage_tools(t), tools, "stable stage tool images") or
+        not a_eq(early_lowering_receipt(a), early_lowering_receipt(b), "stable independently produced bytes") {
+        return T_FAIL
+    }
+    evidence = evidence + "Two isolated GPU producers agree across source, host MLIR, kernel MLIR, SPIR-V MLIR, serialization input and final module.\n" +
+        "Upstream out-of-bounds load is rejected although normal lowering erases it to identical final SPIR-V; mutant never executed.\n" +
+        "The exact final module is bound for the existing independent final evaluator.\n" +
+        (if t.val == "" { "spirv-val unavailable: validator and final-evaluator subcheck skipped explicitly.\n" } else { "Both producer modules are available to the validator-gated final subcheck.\n" }) +
+        early_lowering_receipt(a) + tools
+    return T_PASS
+}
+
+
 function main() -> i32 {
     t_begin("spirv_early_return_replay")
+    t_start()
+    t_end("source_to_serialized_spirv", run_lowering())
     t_start()
     t_end("generated_no_store_branch", run_check())
     if evidence != "" { out(evidence) }
