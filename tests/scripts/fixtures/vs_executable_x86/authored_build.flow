@@ -2,13 +2,14 @@ import "tools/flow_cli/sys.flow"
 import "tools/vs_executable/io.flow"
 import "tests/mlir_commands/typed_increment_certificate_format.flow"
 import "tests/mlir_commands/typed_increment_emission.flow"
+import "tests/scripts/fixtures/vs_executable_x86/authored_expression.flow"
 import std.process { ProcCmd, ProcResult, ProcStrs, proc_env, proc_env_clear, proc_ok, proc_run, proc_timeout_ms }
 
-export const AUTHORED_SPEC_CAP: i64 = 128
+export const AUTHORED_RECORD_CAP: i64 = 16384
 export const AUTHORED_MLIR: string = "/program.mlir"
 export const AUTHORED_ELF: string = "/program"
 export const AUTHORED_RECEIPT: string = "/receipt"
-export const AUTHORED_CLAIM: string = "private-authored-byte-contract/1\ntarget=linux-x86_64-static-elf64\nmodel=sysv-lea-eax-rdi-disp8-ret/1\nsymbol=increment\nobligations=source,typed-zext-add-trunc,typed-returns,linked-return\nassumptions=sysv-byte-call,linux-4k-rx-map,stable-code,stable-tool-paths,valid-return\nassignments=256\n"
+export const AUTHORED_CLAIM: string = "private-authored-byte-contract/2\ntarget=linux-x86_64-static-elf64\nmodel=sysv-register-byte-return/1\nsymbol=increment\nobligations=source-expression,typed-ssa,typed-returns,linked-return\nassumptions=sysv-byte-call,linux-4k-rx-map,stable-code,stable-tool-paths,valid-return\nassignments=256\n"
 
 const LOWER: string = "--convert-arith-to-llvm --convert-func-to-llvm --reconcile-unrealized-casts"
 const TRANSLATE: string = "--mlir-to-llvmir"
@@ -24,21 +25,16 @@ export struct AuthoredTools {
     identities: string,
 }
 
-export function authored_delta(spec: Bytes) -> i32 {
-    if spec.len <= 0 { return -1 }
-    for delta in 0..256 {
-        let line: string = "ensures result == (x + " + s_itoa(delta) + ") % 256\n"
-        if typed_cert_same(spec, typed_cert_text(line)) { return delta }
-    }
-    return -1
-}
-
 # A freestanding native smoke test for the separately supplied contract.
 # The semantic checker covers the exported leaf, independently of this driver.
-function authored_driver(delta: i32) -> string {
-    return "extern unsigned char increment(unsigned char);\n" +
+function authored_driver(claim: ptr<AuthoredExpression>) -> string {
+    let mut table: string = "static const unsigned char expected[256] = {"
+    for x in 0..256 {
+        table = table + s_itoa(authored_expr_eval(claim, x, false)) + ","
+    }
+    return table + "};\nextern unsigned char increment(unsigned char);\n" +
         "int check_increment(void) {\n    for (unsigned x = 0; x < 256; ++x)\n" +
-        "        if (increment((unsigned char)x) != (x + " + s_itoa(delta) + ") % 256) return 1;\n" +
+        "        if (increment((unsigned char)x) != expected[x]) return 1;\n" +
         "    return 0;\n}\n" +
         "__asm__(\".global _start\\n.type _start,@function\\n_start:\\n call check_increment\\n" +
         " mov %eax,%edi\\n mov $60,%eax\\n syscall\\n.size _start,.-_start\\n\");\n"
@@ -92,10 +88,10 @@ export function authored_tools(compiler: Bytes) -> AuthoredTools {
 }
 
 export function authored_header(source: Bytes, spec: Bytes, ir: Bytes, elf: Bytes,
-                                tools: AuthoredTools, checker: Bytes, delta: i32) -> string {
+                                tools: AuthoredTools, checker: Bytes, claim: ptr<AuthoredExpression>) -> string {
     return AUTHORED_CLAIM + TYPED_CERT_SETTINGS +
         "lower=" + LOWER + "\ntranslate=" + TRANSLATE + "\ncompile=" + COMPILE + "\nlink=" + LINK +
-        "\ndriver-sha256=" + typed_cert_identity(typed_cert_text(authored_driver(delta))) +
+        "\ndriver-sha256=" + typed_cert_identity(typed_cert_text(authored_driver(claim))) +
         "\ncompiler-sha256=" + typed_cert_identity(tools.compiler) + "\n" + tools.identities +
         "checker-sha256=" + typed_cert_identity(checker) +
         "\nsource-sha256=" + typed_cert_identity(source) + "\ncontract-sha256=" + typed_cert_identity(spec) +
@@ -110,7 +106,8 @@ function authored_step(tool: string, flags: string, input: string, output: strin
     return proc_ok(proc_run(authored_command(args)))
 }
 
-export function authored_link(ir: Bytes, tools: AuthoredTools, delta: i32, work: string, output: string) -> bool {
+export function authored_link(ir: Bytes, tools: AuthoredTools, claim: ptr<AuthoredExpression>,
+                              work: string, output: string) -> bool {
     let lowered: string = work + "/lowered.mlir"
     let llvm: string = work + "/program.ll"
     let object: string = work + "/program.o"
@@ -121,7 +118,7 @@ export function authored_link(ir: Bytes, tools: AuthoredTools, delta: i32, work:
     let lowered_ok: bool = authored_step(tools.opt, LOWER, increment_sealed_path(fd), lowered)
     let closed: i32 = close(fd)
     if !lowered_ok || closed != 0 || !authored_step(tools.translate, TRANSLATE, lowered, llvm) ||
-        !authored_step(tools.clang, COMPILE, llvm, object) || !write_text(driver, authored_driver(delta)) ||
+        !authored_step(tools.clang, COMPILE, llvm, object) || !write_text(driver, authored_driver(claim)) ||
         !authored_step(tools.clang, COMPILE, driver, driver_object) { return false }
 
     let args: ptr<ProcStrs> = sl_of1(tools.linker)

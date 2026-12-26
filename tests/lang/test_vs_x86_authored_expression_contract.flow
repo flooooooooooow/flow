@@ -1,0 +1,87 @@
+import "tests/mlir_commands/typed_increment_certificate_format.flow"
+import "tests/scripts/fixtures/vs_executable_x86/authored_expression.flow"
+import "tests/scripts/fixtures/vs_executable_x86/authored_typed.flow"
+import "tests/scripts/fixtures/vs_executable_x86/authored_machine.flow"
+
+const SOURCE: string = "export function increment(x: u8) -> u8 { let step: u8 = x * 5 + 250\n return step | x ^ 90 & (step - 13) }\n"
+const SIDECAR: string = "ensures result == ((x * 5 + 250) | x ^ 90 & (x * 5 + 250 - 13)) % 256\n"
+
+const SQUARE: string = "module {\n  func.func @increment(%arg0: i8) -> i8 {\n    %0 = arith.extui %arg0 : i8 to i32\n    %1 = arith.extui %arg0 : i8 to i32\n    %2 = arith.muli %0, %1 : i32\n    %3 = arith.trunci %2 : i32 to i8\n    func.return %3 : i8\n  }\n}\n"
+
+function expression() -> bool {
+    let mut source: AuthoredExpression
+    let mut contract: AuthoredExpression
+    if !authored_source(typed_cert_text(SOURCE), &source) ||
+        !authored_postcondition(typed_cert_text(SIDECAR), &contract) { return false }
+    for x in 0..256 {
+        let step: i32 = (x * 5 + 250) & 255
+        let expected: i32 = step | (x ^ (90 & ((step - 13) & 255)))
+        if authored_expr_eval(&source, x, true) != expected ||
+            authored_expr_eval(&contract, x, false) != expected { return false }
+    }
+
+    let prefix: string = "export function increment(x: u8) -> u8 { return "
+    if !authored_source(typed_cert_text(prefix + "x*x*x*x }"), &source) ||
+        authored_expr_eval(&source, 255, true) >= 0 { return false }
+    return !authored_source(typed_cert_text(prefix + "x >> 1 }"), &source) &&
+        !authored_source(typed_cert_text(prefix + "x / 2 }"), &source) &&
+        !authored_source(typed_cert_text(prefix + "x + 03 }"), &source) &&
+        !authored_source(typed_cert_text(prefix + "x + 256 }"), &source) &&
+        !authored_source(typed_cert_text(prefix + "x + helper }"), &source) &&
+        !authored_source(typed_cert_text(prefix + "x # comment\n }"), &source) &&
+        !authored_source(typed_cert_text(s_replace(SOURCE, "let step:", "let x:")), &source) &&
+        !authored_source(typed_cert_text(s_replace(SOURCE, "let step:", "let mut step:")), &source) &&
+        !authored_source(typed_cert_text(s_replace(SOURCE, "x * 5", "step * 5")), &source) &&
+        !authored_source(typed_cert_text(SOURCE + "function extra() -> u8 { return 0 }"), &source) &&
+        !authored_postcondition(typed_cert_text(SIDECAR + SIDECAR), &contract) &&
+        !authored_postcondition(typed_cert_text("ensures result == (x % 2) % 256\n"), &contract)
+}
+
+function typed() -> bool {
+    let mut graph: AuthoredTyped
+    if !authored_typed(typed_cert_text(SQUARE), &graph) { return false }
+    for x in 0..256 {
+        if authored_typed_eval(&graph, x as u8) != (x * x) % 256 { return false }
+    }
+    return !authored_typed(typed_cert_text(s_replace(SQUARE, "arith.extui", "arith.extsi")), &graph) &&
+        !authored_typed(typed_cert_text(s_replace(SQUARE, "muli %0, %1", "muli %0, %3")), &graph) &&
+        !authored_typed(typed_cert_text(s_replace(SQUARE, "muli %0, %1", "muli %0, %arg0")), &graph) &&
+        !authored_typed(typed_cert_text(s_replace(SQUARE, "muli %0, %1", "muli %0, %1 overflow<nsw>")), &graph) &&
+        !authored_typed(typed_cert_text(s_replace(SQUARE, "%2 = arith.muli", "%1 = arith.muli")), &graph) &&
+        !authored_typed(typed_cert_text(s_replace(SQUARE, "arith.muli", "arith.divui")), &graph) &&
+        !authored_typed(typed_cert_text(s_replace(SQUARE, "func.return %3", "func.return %2")), &graph) &&
+        !authored_typed(typed_cert_text(SQUARE + "module {}"), &graph)
+}
+
+function machine() -> bool {
+    let mut sib: [u8; 12] = [0x8d, 0x04, 0xfd, 0, 0, 0, 0, 0x29, 0xf8, 0x04, 0x0c, 0xc3]
+    let mut multiply: [u8; 6] = [0x6b, 0xc7, 0x23, 0x04, 0x28, 0xc3]
+    let mut shift: [u8; 8] = [0x40, 0xc0, 0xe7, 0x07, 0x8d, 0x47, 0x85, 0xc3]
+    let mut dec: [u8; 10] = [0x01, 0xff, 0x8d, 0x04, 0x7f, 0xf7, 0xd8, 0xfe, 0xc8, 0xc3]
+    let mut memory_read: [u8; 3] = [0x8b, 0x07, 0xc3]
+    let mut high_register: [u8; 3] = [0x8a, 0xc4, 0xc3]
+    let mut unknown_register: [u8; 3] = [0x89, 0xc8, 0xc3]
+    let mut stack_write: [u8; 5] = [0x89, 0xfc, 0x89, 0xf8, 0xc3]
+    let mut trailing_byte: [u8; 4] = [0x89, 0xf8, 0xc3, 0x90]
+    let mut jump: [u8; 5] = [0xeb, 0, 0x89, 0xf8, 0xc3]
+    for x in 0..256 {
+        if authored_machine_eval(&sib[0], 12, x as u8) != (x * 7 + 12) % 256 ||
+            authored_machine_eval(&multiply[0], 6, x as u8) != (x * 35 + 40) % 256 ||
+            authored_machine_eval(&shift[0], 8, x as u8) != (x * 128 + 133) % 256 ||
+            authored_machine_eval(&dec[0], 10, x as u8) != (x * 250 + 255) % 256 { return false }
+    }
+    return authored_machine_eval(&sib[0], 6, 1) < 0 &&
+        authored_machine_eval(&memory_read[0], 3, 1) < 0 &&
+        authored_machine_eval(&high_register[0], 3, 1) < 0 &&
+        authored_machine_eval(&unknown_register[0], 3, 1) < 0 &&
+        authored_machine_eval(&stack_write[0], 5, 1) < 0 &&
+        authored_machine_eval(&trailing_byte[0], 4, 1) < 0 &&
+        authored_machine_eval(&jump[0], 5, 1) < 0
+}
+
+function main() -> i32 {
+    if !expression() { return 1 }
+    if !typed() { return 2 }
+    if !machine() { return 3 }
+    return 0
+}

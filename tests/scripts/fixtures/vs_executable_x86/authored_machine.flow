@@ -1,0 +1,174 @@
+# Low-byte semantics for the register-only instructions emitted by the
+# fixture's LLVM x86-64 pipeline. No instruction here can observe an unknown
+# high byte, flags, or memory. RET is terminal under the valid-return premise.
+struct AuthoredMachine {
+    data: ptr<u8>,
+    size: i64,
+    next: i64,
+    low: [i32; 16],
+}
+
+function machine_imm(m: ptr<AuthoredMachine>, width: i64) -> i32 {
+    if m.size - m.next < width { return -1 }
+    let value: i32 = m.data[m.next] as i32
+    m.next = m.next + width
+    return value
+}
+
+function machine_reg(code: i32, extension: i32, byte: bool, rex: i32) -> i32 {
+    # Without REX, byte register codes 4..7 select AH/CH/DH/BH.
+    if byte && rex == 0 && code >= 4 { return -1 }
+    let reg: i32 = code + extension
+    # Only caller-saved general-purpose registers. The stack pointer is
+    # never an operand and RET is the only instruction that uses the stack.
+    return if reg == 0 || reg == 1 || reg == 2 || (reg >= 6 && reg <= 11) { reg } else { -1 }
+}
+
+function machine_write(m: ptr<AuthoredMachine>, reg: i32, value: i32) -> bool {
+    if reg < 0 { return false }
+    m.low[reg] = value & 255
+    return true
+}
+
+function machine_alu(m: ptr<AuthoredMachine>, group: i32, dest: i32, value: i32) -> bool {
+    if dest < 0 || value < 0 || m.low[dest] < 0 { return false }
+    let old: i32 = m.low[dest]
+    if group == 0 { return machine_write(m, dest, old + value) }
+    if group == 1 { return machine_write(m, dest, old | value) }
+    if group == 4 { return machine_write(m, dest, old & value) }
+    if group == 5 { return machine_write(m, dest, old - value) }
+    if group == 6 { return machine_write(m, dest, old ^ value) }
+    return false
+}
+
+function machine_lea(m: ptr<AuthoredMachine>, rex: i32, modrm: i32) -> bool {
+    let mode: i32 = modrm >> 6
+    let dest: i32 = machine_reg((modrm >> 3) & 7, (rex & 4) * 2, false, rex)
+    let mut base: i32 = modrm & 7
+    if mode == 3 || (mode == 0 && base == 5) { return false } # register form or RIP-relative
+    let mut value: i32 = 0
+    let mut disp: i64 = if mode == 1 { 1 } else { 0 }
+    if mode == 2 { disp = 4 }
+    if base == 4 {
+        let sib: i32 = machine_imm(m, 1)
+        if sib < 0 { return false }
+        let index: i32 = (sib >> 3) & 7
+        if index != 4 || (rex & 2) != 0 {
+            let index_reg: i32 = machine_reg(index, (rex & 2) * 4, false, rex)
+            if index_reg < 0 || m.low[index_reg] < 0 { return false }
+            value = m.low[index_reg] * (1 << (sib >> 6))
+        }
+        base = sib & 7
+        if mode == 0 && base == 5 {
+            base = -1
+            disp = 4
+        }
+    }
+    if base >= 0 {
+        let reg: i32 = machine_reg(base, (rex & 1) * 8, false, rex)
+        if reg < 0 || m.low[reg] < 0 { return false }
+        value = value + m.low[reg]
+    }
+    if disp > 0 {
+        let displacement: i32 = machine_imm(m, disp)
+        if displacement < 0 { return false }
+        # Sign extension changes only bits above the byte we observe.
+        value = value + displacement
+    }
+    return machine_write(m, dest, value)
+}
+
+function machine_modrm(m: ptr<AuthoredMachine>, op: i32, rex: i32, movzx: bool) -> bool {
+    let modrm: i32 = machine_imm(m, 1)
+    if modrm < 0 { return false }
+    if op == 0x8d { return machine_lea(m, rex, modrm) }
+    if modrm < 192 || (rex & 2) != 0 { return false }
+    let group: i32 = (modrm >> 3) & 7
+    let byte: bool = (op & 1) == 0
+    let rm: i32 = machine_reg(modrm & 7, (rex & 1) * 8, byte || movzx, rex)
+    let reg: i32 = machine_reg(group, (rex & 4) * 2, byte && !movzx, rex)
+    if rm < 0 { return false }
+    if movzx {
+        return m.low[rm] >= 0 && machine_write(m, reg, m.low[rm])
+    }
+    if op >= 0x88 && op <= 0x8b {
+        let dest: i32 = if (op & 2) == 0 { rm } else { reg }
+        let src: i32 = if (op & 2) == 0 { reg } else { rm }
+        return src >= 0 && m.low[src] >= 0 && machine_write(m, dest, m.low[src])
+    }
+    if op == 0x69 || op == 0x6b {
+        let multiplier: i32 = machine_imm(m, if op == 0x69 { 4 } else { 1 })
+        return multiplier >= 0 && m.low[rm] >= 0 && machine_write(m, reg, m.low[rm] * multiplier)
+    }
+    if op == 0x80 || op == 0x81 || op == 0x83 {
+        return (rex & 4) == 0 && machine_alu(m, group, rm, machine_imm(m, if op == 0x81 { 4 } else { 1 }))
+    }
+    if op == 0xc0 || op == 0xc1 {
+        let amount: i32 = machine_imm(m, 1)
+        if (rex & 4) != 0 || group != 4 || amount < 0 || m.low[rm] < 0 { return false }
+        let count: i32 = amount & 31
+        return machine_write(m, rm, if count < 8 { m.low[rm] << count } else { 0 })
+    }
+    if op == 0xf6 || op == 0xf7 {
+        if (rex & 4) != 0 || m.low[rm] < 0 { return false }
+        if group == 2 { return machine_write(m, rm, m.low[rm] ^ 255) }
+        if group == 3 { return machine_write(m, rm, 0 - m.low[rm]) }
+        return op == 0xf6 && group == 4 && m.low[0] >= 0 && machine_write(m, 0, m.low[0] * m.low[rm])
+    }
+    if op == 0xfe {
+        return (rex & 4) == 0 && group == 1 && machine_alu(m, 5, rm, 1)
+    }
+    if reg < 0 || (op & 7) > 3 { return false }
+    let dest: i32 = if (op & 2) == 0 { rm } else { reg }
+    let src: i32 = if (op & 2) == 0 { reg } else { rm }
+    # XOR of a register with itself establishes zero even for unknown input.
+    if (op >> 3) == 6 && dest == src { return machine_write(m, dest, 0) }
+    return machine_alu(m, op >> 3, dest, m.low[src])
+}
+
+function machine_step(m: ptr<AuthoredMachine>, op: i32, rex: i32) -> bool {
+    if op >= 0xb0 && op <= 0xbf {
+        if (rex & 6) != 0 { return false }
+        let byte: bool = op < 0xb8
+        let reg: i32 = machine_reg(op & 7, (rex & 1) * 8, byte, rex)
+        let immediate: i32 = machine_imm(m, if byte { 1 } else { 4 })
+        return immediate >= 0 && machine_write(m, reg, immediate)
+    }
+    if op == 0x0f {
+        return machine_imm(m, 1) == 0xb6 && machine_modrm(m, 0, rex, true)
+    }
+    let group: i32 = op >> 3
+    let form: i32 = op & 7
+    if (group == 0 || group == 1 || (group >= 4 && group <= 6)) && form <= 5 {
+        if form >= 4 {
+            return (rex & 7) == 0 && machine_alu(m, group, 0, machine_imm(m, if form == 4 { 1 } else { 4 }))
+        }
+        return machine_modrm(m, op, rex, false)
+    }
+    if op == 0x69 || op == 0x6b || op == 0x80 || op == 0x81 || op == 0x83 ||
+        (op >= 0x88 && op <= 0x8b) || op == 0x8d || op == 0xc0 || op == 0xc1 ||
+        op == 0xf6 || op == 0xf7 || op == 0xfe {
+        return machine_modrm(m, op, rex, false)
+    }
+    return false
+}
+
+export function authored_machine_eval(data: ptr<u8>, size: i64, arg: u8) -> i32 {
+    if data == null || size <= 0 || size > 192 { return -1 }
+    let mut m: AuthoredMachine
+    m.data = data
+    m.size = size
+    m.next = 0
+    for i in 0..16 { m.low[i] = -1 }
+    m.low[7] = arg as i32
+    while m.next < size {
+        let first: i32 = machine_imm(&m, 1)
+        if first == 0xc3 {
+            return if m.next == size { m.low[0] } else { -1 }
+        }
+        let rex: i32 = if first >= 0x40 && first <= 0x47 { first } else { 0 }
+        let op: i32 = if rex != 0 { machine_imm(&m, 1) } else { first }
+        if op < 0 || !machine_step(&m, op, rex) { return -1 }
+    }
+    return -1
+}

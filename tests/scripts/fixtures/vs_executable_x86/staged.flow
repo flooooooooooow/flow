@@ -1,0 +1,5 @@
+export function increment(x: u8) -> u8 {
+    let step: u8 = x * 5 + 250
+    let mixed: u8 = step ^ 90
+    return (mixed - 13) | (step & 7)
+}
