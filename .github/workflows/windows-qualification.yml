@@ -105,3 +105,11 @@ jobs:
           FLOW_MEM_PROFILE=1 ./build/windows-profile.exe 2> build/windows-memory-profile.log
           cat build/windows-memory-profile.log
           grep -E 'peak RSS \(kB\) *: [1-9][0-9]*' build/windows-memory-profile.log
+      - name: Rebuild the compiler from Flow on Windows
+        run: |
+          set -euo pipefail
+          FLOWC_PERMISSIVE_EFFECTS=1 FLOWC_BUNDLE=1 FLOWC_DIR=compiler/src FLOWC_IN=compiler/src/main.flow FLOWC_OUT=build/windows-selfhost.c ./build/flowc-windows.exe
+          cmp build/windows-source/flowc_stage_a.c build/windows-selfhost.c
+          clang -O1 build/windows-selfhost.c -o build/flowc-windows-selfhost.exe -lm
+          ./build/flowc-windows-selfhost.exe | tr -d '\r' | tee build/windows-selfhost.log
+          grep -Fx 'flowc: PASS' build/windows-selfhost.log

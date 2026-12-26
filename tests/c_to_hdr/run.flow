@@ -27,6 +27,18 @@ function main() -> i32 {
     }
     let mut pass: i32 = 0
     let mut fail: i32 = 0
+    # Platform includes must keep nested and alternative branch guards.
+    # The old extractor made windows.h unconditional in POSIX module headers.
+    let guarded: string = work + "/guarded.c"
+    let guarded_out: string = work + "/guarded.h"
+    let source: string = "#if defined(_WIN32)\n#include <windows.h>\n#elif defined(OTHER)\n#ifdef NESTED\n#include <other.h>\n#endif\n#else\n#include <sys/resource.h>\n#endif\n"
+    let expected: string = "#if defined(_WIN32)\n#include <windows.h>\n#endif\n#if defined(_WIN32)\n#elif defined(OTHER)\n#ifdef NESTED\n#include <other.h>\n#endif\n#endif\n#if defined(_WIN32)\n#elif defined(OTHER)\n#else\n#include <sys/resource.h>\n#endif\n\n\n"
+    if write_text(guarded, source) and run_argv(sl_of3(tool, guarded, guarded_out)) == 0 and s_eq(read_text(guarded_out), expected) {
+        pass = pass + 1
+    } else {
+        fail = fail + 1
+        outln("FAIL conditional includes")
+    }
     let srcs: ptr<ProcStrs> = glob_suffix("tests/c_to_hdr", ".c")
     let mut i: i32 = 0
     while i < sl_len(srcs) {

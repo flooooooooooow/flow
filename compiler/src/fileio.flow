@@ -4,6 +4,38 @@
 # libc FILE* APIs are declared here for typing; c_generator skips emitting
 # conflicting prototypes (stdio.h already provides them).
 
+@cEmbed("#include <stdio.h>
+#include <stdlib.h>
+#include <stdint.h>
+static int32_t flowc_env_replace_c(const char* name, const char* value) {
+#if defined(_WIN32)
+  return _putenv_s(name, value) == 0 ? 0 : -1;
+#else
+  return setenv(name, value, 1);
+#endif
+}
+static int64_t flowc_stderr_write_c(const char* text, int64_t size) {
+  if (size < 0) return -1;
+  size_t written = fwrite(text, 1, (size_t)size, stderr);
+  fflush(stderr);
+  return (int64_t)written;
+}
+")
+
+extern {
+    function flowc_env_replace_c(name: string, value: string) -> i32
+    function flowc_stderr_write_c(text: string, size: i64) -> i64
+}
+
+# Compiler configuration paths and switches are nonempty on every platform.
+export function flowc_env_replace(name: string, value: string) -> i32 {
+    return flowc_env_replace_c(name, value)
+}
+
+export function flowc_stderr_write(text: string, size: i64) -> i64 {
+    return flowc_stderr_write_c(text, size)
+}
+
 extern {
     function fopen(path: string, mode: string) -> ptr<void>
     function fclose(fp: ptr<void>) -> i32
