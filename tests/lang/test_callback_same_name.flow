@@ -1,0 +1,16 @@
+# Flow-native language test: two modules may each pass a private function of
+# the same name as a function value.
+# Exit 0 on success; a nonzero exit identifies the failing check.
+
+import "tests/fixtures/lambda_captures/left.flow"
+import "tests/fixtures/lambda_captures/right.flow"
+
+function main() -> i32 {
+    if left_paint(10) != 11 {
+        return 1
+    }
+    if right_paint(10) != 12 {
+        return 2
+    }
+    return 0
+}
