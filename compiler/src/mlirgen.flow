@@ -23340,13 +23340,13 @@ export function flowc_mlirgen_emit_modules(arena: AstArena, root: i32, src: ptr<
     if arena.nodes[root].kind != AST_PROGRAM {
         return 0 - 1
     }
+    # The proof layer (theorems, assume, therefore, claim references) has
+    # no runtime behaviour. Erase it before checking unsupported nodes:
+    # the bundle AST was reparsed after the per-module typecheck.
+    flowc_proof_erase(arena, root)
     if flowc_ast_reject_unsupported_with_deploy(arena, src, "flowc mlir") != 0 {
         return 0 - 1
     }
-    # The proof layer (theorems, assume, therefore, claim references) has
-    # no runtime behaviour: it is erased as for the C backend, into
-    # unlinked AST_ERROR nodes. A proof node left anywhere else is refused.
-    flowc_proof_erase(arena, root)
     let mut pi: i32 = 0
     while pi < arena.len {
         let pk: i32 = arena.nodes[pi].kind
