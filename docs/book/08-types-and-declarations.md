@@ -186,3 +186,7 @@ On the C backend `dbg` writes a diagnostic and yields its operand; `expect` abor
 Define distinct input/output index types; derive dimensions for mass and force; instantiate generic containers with several types; and compare generic/enum behavior across compiler hosts.
 
 Next: [Expressions, matching, and declarative operations](09-expressions-and-matching.md).
+
+## Practice
+
+Exercises: [intermediate](../tutorials/intermediate.md). See the [exercise map](../tutorials/README.md) for the full sequence.
