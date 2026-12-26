@@ -7,8 +7,11 @@ import "tools/vs_executable_x86/machine.flow"
 import "tools/vs_executable_x86/typed_increment.flow"
 import "tests/mlir_commands/typed_increment_certificate.flow"
 import "tests/mlir_commands/typed_increment_certificate_format.flow"
+import "tests/mlir_commands/typed_increment_emission.flow"
+import "tests/scripts/fixtures/vs_executable_x86/authored_build.flow"
 import std.process { ProcCmd, ProcStrs, proc_argc, proc_argv, proc_env_clear, proc_env, proc_input, proc_pid }
 
+const AUTHOR_FIXTURES: string = "tests/scripts/fixtures/vs_executable_x86/"
 const SOURCE: string = "tests/scripts/fixtures/vs_executable_x86/increment.flow"
 
 # Freestanding driver. At Linux process entry, RSP is aligned for the call
@@ -368,6 +371,120 @@ function persisted_typed_certificate(source: string, artifact: string, flowc: st
         reject_rebound_typed_certificate(checker, source, ir, flowc, certificate)
 }
 
+struct AuthoredFixture {
+    producer: string,
+    checker: string,
+    compiler: string,
+}
+
+function contract_produce(tools: AuthoredFixture, source: string, spec: string, dir: string) -> bool {
+    let argv: ptr<ProcStrs> = sl_of3(tools.producer, source, spec)
+    sl_push2(argv, tools.compiler, tools.checker)
+    sl_push(argv, dir)
+    return run_build_step(argv, "persist candidate evidence for " + source)
+}
+
+function contract_replay(tools: AuthoredFixture, source: string, spec: string, dir: string,
+                         status: i32, message: string) -> bool {
+    let argv: ptr<ProcStrs> = sl_of3(tools.checker, source, spec)
+    sl_push2(argv, tools.compiler, dir)
+    if a_eq_int(t_run_argv(argv), status, message) &&
+        a_contains(read_text(t_out()) + read_text(t_err()), message) { return true }
+    t_cat(t_out())
+    t_cat(t_err())
+    return false
+}
+
+function authored_artifact_controls(tools: AuthoredFixture, source: string, spec: string,
+                                    original: string, other: string) -> bool {
+    let dir: string = t_tmp() + "/authored-control"
+    let ir: string = dir + AUTHORED_MLIR
+    let exe: string = dir + AUTHORED_ELF
+    let record: string = dir + AUTHORED_RECEIPT
+    let receipt: string = read_text(original + AUTHORED_RECEIPT)
+    let binding: string = "receipt binding or obligation manifest differs"
+    if !mkdir_p(dir) || !copy_file(original + AUTHORED_MLIR, ir) || !copy_file(original + AUTHORED_ELF, exe) ||
+        !copy_file(other + AUTHORED_RECEIPT, record) || !contract_replay(tools, source, spec, dir, 2, binding) ||
+        !write_text(record, s_replace(receipt, "typed-zext-add-trunc,", "")) ||
+        !contract_replay(tools, source, spec, dir, 2, binding) ||
+        !write_text(record, s_replace(receipt, "return=255,0\n", "")) ||
+        !contract_replay(tools, source, spec, dir, 2, "incomplete or changed typed obligations") ||
+        !write_text(record, s_replace(receipt, "return=0,1\n", "return=0,1\nreturn=0,1\n")) ||
+        !contract_replay(tools, source, spec, dir, 2, "incomplete or changed typed obligations") ||
+        !write_text(record, receipt + "\n") ||
+        !contract_replay(tools, source, spec, dir, 2, "incomplete or changed typed obligations") { return false }
+
+    let raw: string = read_text(ir)
+    let spaced: string = s_replace(raw, "\n  func.func", "\t  func.func")
+    let original_ir_id: string = file_digest(ir)
+    if !a_true("make value-preserving stale typed byte change", raw != spaced) || !write_text(ir, spaced) ||
+        !write_text(record, s_replace(receipt, original_ir_id, file_digest(ir))) ||
+        !contract_replay(tools, source, spec, dir, 2, "raw typed MLIR differs from fresh strict emission") ||
+        !write_text(ir, raw) || !copy_file(other + AUTHORED_MLIR, ir) ||
+        !write_text(record, s_replace(receipt, original_ir_id, file_digest(ir))) ||
+        !contract_replay(tools, source, spec, dir, 2, "raw typed MLIR differs from fresh strict emission") ||
+        !write_text(ir, raw) { return false }
+
+    let original_elf_id: string = file_digest(exe)
+    let elf: Bytes = snapshot(exe, TYPED_CERT_TOOL_CAP)
+    if elf.len < 8 { return false }
+    let other_abi: u8 = if elf.data[7] == 0 { 3 } else { 0 }
+    if !write_mutation(elf, exe, 7, other_abi) ||
+        !write_text(record, s_replace(receipt, original_elf_id, file_digest(exe))) ||
+        !contract_replay(tools, source, spec, dir, 2, "linked ELF differs from fresh build") ||
+        !copy_file(other + AUTHORED_ELF, exe) ||
+        !write_text(record, s_replace(receipt, original_elf_id, file_digest(exe))) ||
+        !contract_replay(tools, source, spec, dir, 2, "linked ELF differs from fresh build") { return false }
+    let edited: string = t_tmp() + "/stale-author.flow"
+    return write_text(edited, read_text(source) + "\n") &&
+        contract_replay(tools, edited, spec, original, 2, binding)
+}
+
+function authored_contract(flowc: string) -> bool {
+    let producer_args: ptr<ProcStrs> = sl_of3("./flow", "tool", "--path")
+    sl_push(producer_args, AUTHOR_FIXTURES + "contract_producer.flow")
+    if !run_build_step(producer_args, "resolve author evidence producer") { return false }
+    let producer: string = s_chomp_all(read_text(t_out()))
+    let checker_args: ptr<ProcStrs> = sl_of3("./flow", "tool", "--path")
+    sl_push(checker_args, AUTHOR_FIXTURES + "contract.flow")
+    if !run_build_step(checker_args, "resolve independent author checker") { return false }
+    let checker: string = s_chomp_all(read_text(t_out()))
+    let tools: AuthoredFixture = AuthoredFixture { producer: producer, checker: checker, compiler: flowc }
+
+    let src: string = t_root() + "/" + SOURCE
+    let spec: string = t_root() + "/" + AUTHOR_FIXTURES + "increment.contract"
+    let other_src: string = t_root() + "/" + AUTHOR_FIXTURES + "add_two.flow"
+    let other_spec: string = t_root() + "/" + AUTHOR_FIXTURES + "add_two.contract"
+    let first: string = t_tmp() + "/authored-one"
+    let second: string = t_tmp() + "/authored-two"
+    let repeat: string = t_tmp() + "/authored-repeat"
+    let accepted: string = "all 256 inputs at source, fresh typed IR and exact linked increment"
+    if !contract_produce(tools, src, spec, first) || !contract_produce(tools, other_src, other_spec, second) ||
+        !contract_produce(tools, src, spec, repeat) ||
+        !a_true("producer reproducibly binds typed MLIR, static ELF and receipt",
+            same_bytes(first + AUTHORED_MLIR, repeat + AUTHORED_MLIR) &&
+            same_bytes(first + AUTHORED_ELF, repeat + AUTHORED_ELF) &&
+            same_bytes(first + AUTHORED_RECEIPT, repeat + AUTHORED_RECEIPT)) ||
+        !contract_replay(tools, src, spec, first, 0, accepted) ||
+        !contract_replay(tools, other_src, other_spec, second, 0, accepted) ||
+        !run_build_step(sl_of1(first + AUTHORED_ELF), "run add-one driver after independent replay") ||
+        !run_build_step(sl_of1(second + AUTHORED_ELF), "run add-two driver after independent replay") ||
+        !authored_artifact_controls(tools, src, spec, first, second) { return false }
+
+    let false_claim: string = t_tmp() + "/authored-false"
+    let unsupported_source: string = t_tmp() + "/unsupported.flow"
+    let unsupported_bundle: string = t_tmp() + "/authored-unsupported"
+    let unsupported_claim: string = t_tmp() + "/unsupported.contract"
+    return contract_produce(tools, other_src, spec, false_claim) &&
+        contract_replay(tools, other_src, spec, false_claim, 1, "x=0 expected=1 source=2 typed=2 executable=2") &&
+        write_text(unsupported_source, s_replace(read_text(src), "x + 1", "x * 3")) &&
+        contract_produce(tools, unsupported_source, spec, unsupported_bundle) &&
+        contract_replay(tools, unsupported_source, spec, unsupported_bundle, 2, "source outside the increment fragment") &&
+        write_text(unsupported_claim, read_text(spec) + read_text(spec)) &&
+        contract_replay(tools, src, unsupported_claim, first, 2, "missing or unsupported postcondition") &&
+        contract_replay(tools, src, t_tmp() + "/missing.contract", first, 2, "missing or unsupported postcondition")
+}
+
 function mlir_fixture() -> i32 {
     if !a_true("requires native Linux x86-64", s_eq(uname_s(), "Linux") && s_eq(uname_m(), "x86_64")) {
         return T_FAIL
@@ -471,6 +588,7 @@ function mlir_fixture() -> i32 {
     if add_ir.len <= 0 ||
         !a_eq_int(t_run_argv(sl_of1(add_artifact)), 1, "native add-two refutation") { return T_FAIL }
     let add_exe: Bytes = snapshot(add_artifact, 16777216)
+    if !authored_contract(flowc) { return T_FAIL }
     if !expect_typed_witness(add_ir, add_exe, "add-two MLIR and ELF", "x=0 expected=1 mlir=2 executable=2") ||
         !expect_typed_witness(add_ir, exe, "add-two MLIR with increment ELF", "x=0 expected=1 mlir=2 executable=1") ||
         !expect_typed_witness(checked, add_exe, "increment MLIR with add-two ELF", "x=0 expected=1 mlir=1 executable=2") {

@@ -5,29 +5,8 @@ import "tests/mlir_commands/typed_increment_certificate.flow"
 import "tests/mlir_commands/typed_increment_certificate_format.flow"
 import "tools/flow_cli/sys.flow"
 import "tools/vs_executable/io.flow"
-import std.process { ProcCmd, proc_argc, proc_argv, proc_env, proc_env_clear, proc_ok, proc_pid, proc_run, proc_timeout_ms }
-
-function sealed_path(fd: i32) -> string {
-    return "/proc/" + s_itoa(proc_pid()) + "/fd/" + s_itoa(fd)
-}
-
-function run_emitter(source: string, compiler: string, output: string) -> bool {
-    let emit: ptr<ProcCmd> = cmd(sl_of1(compiler))
-    proc_env_clear(emit)
-    let settings = s_lines(TYPED_CERT_SETTINGS)
-    let mut i: i32 = 0
-    while i < sl_len(settings) {
-        let setting: string = sl_get(settings, i)
-        let equals: i32 = s_find_byte(setting, 61, 0)
-        proc_env(emit, s_slice(setting, 0, equals), s_from(setting, equals + 1))
-        i = i + 1
-    }
-    proc_env(emit, "FLOWC_IN", source)
-    proc_env(emit, "FLOWC_OUT", output)
-    proc_timeout_ms(emit, 30000)
-    cmd_quiet(emit)
-    return proc_ok(proc_run(emit))
-}
+import "tests/mlir_commands/typed_increment_emission.flow"
+import std.process { proc_argc, proc_argv }
 
 function emit_reviewed(source: Bytes, compiler: Bytes) -> Bytes {
     let failed: Bytes = Bytes { data: null, len: -1 }
@@ -35,15 +14,7 @@ function emit_reviewed(source: Bytes, compiler: Bytes) -> Bytes {
     let work: string = mktemp_dir_default()
     if work == "" { return failed }
     let output: string = work + "/increment.mlir"
-    let source_fd: i32 = seal_increment_input(source.data, source.len)
-    let compiler_fd: i32 = seal_increment_input(compiler.data, compiler.len)
-    let ok: bool = source_fd >= 0 && compiler_fd >= 0 &&
-        run_emitter(sealed_path(source_fd), sealed_path(compiler_fd), output)
-    let closed_source: i32 = if source_fd >= 0 { close(source_fd) } else { -1 }
-    let closed_compiler: i32 = if compiler_fd >= 0 { close(compiler_fd) } else { -1 }
-    let bytes: Bytes = if ok && closed_source == 0 && closed_compiler == 0 {
-        snapshot(output, TYPED_CERT_INPUT_CAP)
-    } else { failed }
+    let bytes: Bytes = emit_increment_snapshot(source, compiler, output)
     rm_rf(work)
     return bytes
 }

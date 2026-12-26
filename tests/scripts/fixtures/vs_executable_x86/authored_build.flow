@@ -1,0 +1,132 @@
+import "tools/flow_cli/sys.flow"
+import "tools/vs_executable/io.flow"
+import "tests/mlir_commands/typed_increment_certificate_format.flow"
+import "tests/mlir_commands/typed_increment_emission.flow"
+import std.process { ProcCmd, ProcResult, ProcStrs, proc_env, proc_env_clear, proc_ok, proc_run, proc_timeout_ms }
+
+export const AUTHORED_SPEC_CAP: i64 = 128
+export const AUTHORED_MLIR: string = "/program.mlir"
+export const AUTHORED_ELF: string = "/program"
+export const AUTHORED_RECEIPT: string = "/receipt"
+export const AUTHORED_CLAIM: string = "private-authored-byte-contract/1\ntarget=linux-x86_64-static-elf64\nmodel=sysv-lea-eax-rdi-disp8-ret/1\nsymbol=increment\nobligations=source,typed-zext-add-trunc,typed-returns,linked-return\nassumptions=sysv-byte-call,linux-4k-rx-map,stable-code,stable-tool-paths,valid-return\nassignments=256\n"
+
+const LOWER: string = "--convert-arith-to-llvm --convert-func-to-llvm --reconcile-unrealized-casts"
+const TRANSLATE: string = "--mlir-to-llvmir"
+const COMPILE: string = "--target=x86_64-unknown-linux-gnu --no-default-config -O2 -fno-pie -ffunction-sections -fcf-protection=none -fno-stack-protector -ffreestanding -c"
+const LINK: string = "-m elf_x86_64 -static --entry=_start --build-id=none --gc-sections -z max-page-size=4096"
+
+export struct AuthoredTools {
+    compiler: Bytes,
+    opt: string,
+    translate: string,
+    clang: string,
+    linker: string,
+    identities: string,
+}
+
+export function authored_delta(spec: Bytes) -> i32 {
+    if spec.len <= 0 { return -1 }
+    for delta in 0..256 {
+        let line: string = "ensures result == (x + " + s_itoa(delta) + ") % 256\n"
+        if typed_cert_same(spec, typed_cert_text(line)) { return delta }
+    }
+    return -1
+}
+
+# A freestanding native smoke test for the separately supplied contract.
+# The semantic checker covers the exported leaf, independently of this driver.
+function authored_driver(delta: i32) -> string {
+    return "extern unsigned char increment(unsigned char);\n" +
+        "int check_increment(void) {\n    for (unsigned x = 0; x < 256; ++x)\n" +
+        "        if (increment((unsigned char)x) != (x + " + s_itoa(delta) + ") % 256) return 1;\n" +
+        "    return 0;\n}\n" +
+        "__asm__(\".global _start\\n.type _start,@function\\n_start:\\n call check_increment\\n" +
+        " mov %eax,%edi\\n mov $60,%eax\\n syscall\\n.size _start,.-_start\\n\");\n"
+}
+
+function authored_llvm_tool(name: string) -> string {
+    let directory: string = env("LLVM_PATH")
+    if directory != "" && is_exec(directory + "/" + name) { return directory + "/" + name }
+    return which(name)
+}
+
+function authored_command(args: ptr<ProcStrs>) -> ptr<ProcCmd> {
+    let command: ptr<ProcCmd> = cmd(args)
+    proc_env_clear(command)
+    proc_env(command, "LC_ALL", "C")
+    let libraries: string = env("LD_LIBRARY_PATH")
+    if libraries != "" { proc_env(command, "LD_LIBRARY_PATH", libraries) }
+    cmd_no_stdin(command)
+    proc_timeout_ms(command, 30000)
+    return command
+}
+
+function authored_tool_digest(path: string) -> string {
+    if path == "" || !is_file(path) || !is_exec(path) { return "" }
+    # The recorded identity assumes each selected tool path remains stable
+    # between this read and the later execution from that path.
+    # The trusted LLVM binaries can be tens of MiB. Hash them without loading
+    # each whole binary into the receipt process.
+    let sha256sum: string = which("sha256sum")
+    if sha256sum == "" { return "" }
+    let command: ptr<ProcCmd> = authored_command(sl_of3(sha256sum, "--", path))
+    cmd_capture_out(command)
+    let result: ptr<ProcResult> = proc_run(command)
+    if !proc_ok(result) || s_len(result.stdout) < 65 || s_byte(result.stdout, 64) != 32 { return "" }
+    return s_slice(result.stdout, 0, 64)
+}
+
+export function authored_tools(compiler: Bytes) -> AuthoredTools {
+    let opt: string = authored_llvm_tool("mlir-opt")
+    let translate: string = authored_llvm_tool("mlir-translate")
+    let clang: string = authored_llvm_tool("clang")
+    let linker: string = which("ld")
+    let opt_id: string = authored_tool_digest(opt)
+    let translate_id: string = authored_tool_digest(translate)
+    let clang_id: string = authored_tool_digest(clang)
+    let linker_id: string = authored_tool_digest(linker)
+    let ids: string = if opt_id == "" || translate_id == "" || clang_id == "" || linker_id == "" { "" }
+        else { "mlir-opt-sha256=" + opt_id + "\nmlir-translate-sha256=" + translate_id +
+            "\nclang-sha256=" + clang_id + "\nlinker-sha256=" + linker_id + "\n" }
+    return AuthoredTools { compiler: compiler, opt: opt, translate: translate, clang: clang, linker: linker, identities: ids }
+}
+
+export function authored_header(source: Bytes, spec: Bytes, ir: Bytes, elf: Bytes,
+                                tools: AuthoredTools, checker: Bytes, delta: i32) -> string {
+    return AUTHORED_CLAIM + TYPED_CERT_SETTINGS +
+        "lower=" + LOWER + "\ntranslate=" + TRANSLATE + "\ncompile=" + COMPILE + "\nlink=" + LINK +
+        "\ndriver-sha256=" + typed_cert_identity(typed_cert_text(authored_driver(delta))) +
+        "\ncompiler-sha256=" + typed_cert_identity(tools.compiler) + "\n" + tools.identities +
+        "checker-sha256=" + typed_cert_identity(checker) +
+        "\nsource-sha256=" + typed_cert_identity(source) + "\ncontract-sha256=" + typed_cert_identity(spec) +
+        "\nraw-mlir-sha256=" + typed_cert_identity(ir) + "\nexecutable-sha256=" + typed_cert_identity(elf) + "\n"
+}
+
+function authored_step(tool: string, flags: string, input: string, output: string) -> bool {
+    let args: ptr<ProcStrs> = sl_of1(tool)
+    sl_extend(args, s_words(flags))
+    sl_push(args, input)
+    sl_push2(args, "-o", output)
+    return proc_ok(proc_run(authored_command(args)))
+}
+
+export function authored_link(ir: Bytes, tools: AuthoredTools, delta: i32, work: string, output: string) -> bool {
+    let lowered: string = work + "/lowered.mlir"
+    let llvm: string = work + "/program.ll"
+    let object: string = work + "/program.o"
+    let driver: string = work + "/driver.c"
+    let driver_object: string = work + "/driver.o"
+    let fd: i32 = seal_increment_input(ir.data, ir.len)
+    if fd < 0 { return false }
+    let lowered_ok: bool = authored_step(tools.opt, LOWER, increment_sealed_path(fd), lowered)
+    let closed: i32 = close(fd)
+    if !lowered_ok || closed != 0 || !authored_step(tools.translate, TRANSLATE, lowered, llvm) ||
+        !authored_step(tools.clang, COMPILE, llvm, object) || !write_text(driver, authored_driver(delta)) ||
+        !authored_step(tools.clang, COMPILE, driver, driver_object) { return false }
+
+    let args: ptr<ProcStrs> = sl_of1(tools.linker)
+    sl_extend(args, s_words(LINK))
+    sl_push2(args, object, driver_object)
+    sl_push2(args, "-o", output)
+    return proc_ok(proc_run(authored_command(args)))
+}

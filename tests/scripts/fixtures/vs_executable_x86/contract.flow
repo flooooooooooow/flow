@@ -1,0 +1,74 @@
+# Independent replay. All author inputs and the local compiler are selected
+# by the caller. Only the evidence directory comes from the producer.
+import "tools/flow_cli/sys.flow"
+import "tools/vs_executable/io.flow"
+import "tools/vs_executable/source.flow"
+import "tools/vs_executable_x86/elf.flow"
+import "tools/vs_executable_x86/machine.flow"
+import "tools/vs_executable_x86/typed_increment.flow"
+import "tests/mlir_commands/typed_increment_certificate_format.flow"
+import "tests/mlir_commands/typed_increment_emission.flow"
+import "tests/scripts/fixtures/vs_executable_x86/authored_build.flow"
+import std.process { proc_argc, proc_argv }
+
+function replay_obligations(amount: i32, delta: i32, typed: i32, elf: Bytes, receipt: Bytes, header: string) -> i32 {
+    let leaf: X86ElfSpan = x86_elf_increment_span(elf.data, elf.len)
+    if leaf.offset < 0 { return reject(leaf.error) }
+    let mut checked: string = header + typed_cert_instructions(typed) + "returns=256\n"
+    for x in 0..256 {
+        let expected: i32 = (x + delta) % 256
+        let source: i32 = (x + amount) % 256
+        let intermediate: i32 = typed_increment_eval(typed, x as u8)
+        let executable: i32 = x86_increment_eval(&elf.data[leaf.offset], leaf.size, x as u8)
+        if executable < 0 { return reject("unsupported x86-64 leaf instructions") }
+        if source != expected || intermediate != expected || executable != expected {
+            outln("refuted: x=" + s_itoa(x) + " expected=" + s_itoa(expected) +
+                " source=" + s_itoa(source) + " typed=" + s_itoa(intermediate) + " executable=" + s_itoa(executable))
+            return 1
+        }
+        checked = checked + typed_cert_row(x, intermediate)
+    }
+    if !typed_cert_same(receipt, typed_cert_text(checked)) { return reject("incomplete or changed typed obligations") }
+    outln("replayed: contract holds for all 256 inputs at source, fresh typed IR and exact linked increment")
+    return 0
+}
+
+function main() -> i32 {
+    if proc_argc() != 5 { return reject("expected SOURCE APPROVED_CONTRACT COMPILER EVIDENCE_DIR") }
+    if uname_s() != "Linux" || uname_m() != "x86_64" { return reject("expected native Linux x86-64") }
+    let source: Bytes = snapshot(proc_argv(1), TYPED_CERT_INPUT_CAP)
+    let spec: Bytes = snapshot(proc_argv(2), AUTHORED_SPEC_CAP)
+    let compiler: Bytes = snapshot(proc_argv(3), TYPED_CERT_TOOL_CAP)
+    let checker: Bytes = snapshot("/proc/self/exe", TYPED_CERT_TOOL_CAP)
+    let delta: i32 = authored_delta(spec)
+    if delta < 0 { return reject("missing or unsupported postcondition") }
+    if source.len <= 0 || compiler.len <= 0 || checker.len <= 0 { return reject("missing source, compiler or checker") }
+    let amount: i32 = increment_source_addend(source)
+    if amount < 0 { return reject("source outside the increment fragment") }
+
+    let dir: string = proc_argv(4)
+    let ir: Bytes = snapshot(dir + AUTHORED_MLIR, TYPED_CERT_INPUT_CAP)
+    let elf: Bytes = snapshot(dir + AUTHORED_ELF, TYPED_CERT_TOOL_CAP)
+    let receipt: Bytes = snapshot(dir + AUTHORED_RECEIPT, TYPED_CERT_RECORD_CAP)
+    if ir.len <= 0 || elf.len <= 0 || receipt.len <= 0 { return reject("missing evidence file or outside byte limit") }
+    let tools: AuthoredTools = authored_tools(compiler)
+    if tools.identities == "" { return reject("could not identify LLVM tools or linker") }
+    let header: string = authored_header(source, spec, ir, elf, tools, checker, delta)
+    let prefix: i64 = s_len(header) as i64
+    if receipt.len < prefix || memcmp(receipt.data, header as ptr<u8>, prefix) != 0 {
+        return reject("receipt binding or obligation manifest differs")
+    }
+
+    let work: string = mktemp_dir_default()
+    if work == "" { return reject("could not create private replay directory") }
+    defer rm_rf(work)
+    let emitted: Bytes = emit_increment_snapshot(source, tools.compiler, work + AUTHORED_MLIR)
+    if !typed_cert_same(ir, emitted) { return reject("raw typed MLIR differs from fresh strict emission") }
+    let typed: i32 = typed_increment_addend(emitted)
+    if typed < 0 { return reject("unsupported typed IR") }
+    let output: string = work + AUTHORED_ELF
+    if !authored_link(emitted, tools, delta, work, output) { return reject("fresh link failed") }
+    let linked: Bytes = snapshot(output, TYPED_CERT_TOOL_CAP)
+    if !typed_cert_same(elf, linked) { return reject("linked ELF differs from fresh build") }
+    return replay_obligations(amount, delta, typed, linked, receipt, header)
+}
