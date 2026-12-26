@@ -1,0 +1,6 @@
+import "worker.flow"
+
+export function transform(next: u8) -> u8 {
+    let masked: u8 = next ^ 13
+    return worker(masked)
+}

@@ -170,6 +170,24 @@ export function authored_composition_typed(input: Bytes, helper: string, entry: 
     return tokens.next == input.len
 }
 
+# The caller supplies exactly the independently resolved leaf-first symbol chain.
+export function authored_import_typed(input: Bytes, symbols: ptr<string>, count: i32,
+                                      bodies: ptr<AuthoredTyped>) -> bool {
+    if input.data == null || input.len <= 0 || input.len > 4096 || count < 2 || count > 3 { return false }
+    let mut tokens: TypedMlirTokens = TypedMlirTokens { input: input, next: 0 }
+    if !typed_mlir_take(&tokens, "module") || !typed_mlir_take(&tokens, "{") { return false }
+    let mut first_ssa: i32 = 0
+    for i in 0..count {
+        let callee: string = if i == 0 { "" } else { symbols[i - 1] }
+        if !typed_authored_function(&tokens, symbols[i], 1, first_ssa, callee, &bodies[i]) { return false }
+        first_ssa = first_ssa + bodies[i].count - 1
+        if i > 0 { first_ssa = first_ssa + 1 }
+    }
+    if !typed_mlir_take(&tokens, "}") { return false }
+    typed_mlir_skip_space(&tokens)
+    return tokens.next == input.len
+}
+
 export function authored_typed(input: Bytes, symbol: string, program: ptr<AuthoredTyped>) -> bool {
     return authored_typed_arity(input, symbol, 1, program)
 }

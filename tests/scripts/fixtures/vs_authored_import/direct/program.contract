@@ -1,0 +1,2 @@
+closure start.flow -> twist.flow
+ensures result == 7 * ( ( ( input + 253 ) % 256 ) ^ 0 ) % 256
