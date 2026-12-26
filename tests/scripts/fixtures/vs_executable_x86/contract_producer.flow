@@ -4,25 +4,29 @@ import "tools/vs_executable/io.flow"
 import "tests/mlir_commands/typed_increment_certificate_format.flow"
 import "tests/mlir_commands/typed_increment_emission.flow"
 import "tests/scripts/fixtures/vs_executable_x86/authored_build.flow"
+import "tests/scripts/fixtures/vs_executable_x86/authored_expression.flow"
+import "tests/scripts/fixtures/vs_executable_x86/authored_typed.flow"
 import std.process { proc_argc, proc_argv }
 
 function produce(source: Bytes, spec: Bytes, tools: AuthoredTools, checker: Bytes,
-                 delta: i32, stage: string, output: string) -> i32 {
+                 claim: ptr<AuthoredExpression>, stage: string, output: string) -> i32 {
     let work: string = mktemp_dir_default()
     if work == "" { return reject("could not create private work directory") }
     defer rm_rf(work)
     let ir: Bytes = emit_increment_snapshot(source, tools.compiler, stage + AUTHORED_MLIR)
     if ir.len <= 0 { return reject("strict typed emission failed") }
-    if !authored_link(ir, tools, delta, work, stage + AUTHORED_ELF) { return reject("link failed") }
+    if !authored_link(ir, tools, claim, work, stage + AUTHORED_ELF) { return reject("link failed") }
     let elf: Bytes = snapshot(stage + AUTHORED_ELF, TYPED_CERT_TOOL_CAP)
     if elf.len <= 0 { return reject("linked ELF outside byte limit") }
-    let mut receipt: string = authored_header(source, spec, ir, elf, tools, checker, delta) +
-        typed_cert_instructions(delta) + "returns=256\n"
+    let mut typed: AuthoredTyped
+    let instructions: string = if authored_typed(ir, &typed) { typed.record } else { "instructions=unsupported\n" }
+    let mut receipt: string = authored_header(source, spec, ir, elf, tools, checker, claim) +
+        instructions + "returns=256\n"
     for x in 0..256 {
-        receipt = receipt + typed_cert_row(x, (x + delta) % 256)
+        receipt = receipt + typed_cert_row(x, authored_expr_eval(claim, x, false))
     }
     if !write_text(stage + AUTHORED_RECEIPT, receipt) ||
-        !typed_cert_same(snapshot(stage + AUTHORED_RECEIPT, TYPED_CERT_RECORD_CAP), typed_cert_text(receipt)) ||
+        !typed_cert_same(snapshot(stage + AUTHORED_RECEIPT, AUTHORED_RECORD_CAP), typed_cert_text(receipt)) ||
         !typed_cert_same(snapshot(stage + AUTHORED_MLIR, TYPED_CERT_INPUT_CAP), ir) ||
         !move_file(stage, output) { return reject("could not publish evidence directory") }
     outln("wrote candidate evidence to " + output)
@@ -36,8 +40,8 @@ function main() -> i32 {
     let spec: Bytes = snapshot(proc_argv(2), AUTHORED_SPEC_CAP)
     let compiler: Bytes = snapshot(proc_argv(3), TYPED_CERT_TOOL_CAP)
     let checker: Bytes = snapshot(proc_argv(4), TYPED_CERT_TOOL_CAP)
-    let delta: i32 = authored_delta(spec)
-    if delta < 0 { return reject("missing or unsupported postcondition") }
+    let mut claim: AuthoredExpression
+    if !authored_postcondition(spec, &claim) { return reject("missing or unsupported postcondition") }
     if source.len <= 0 || compiler.len <= 0 || checker.len <= 0 { return reject("missing source, compiler or checker") }
     let tools: AuthoredTools = authored_tools(compiler)
     if tools.identities == "" { return reject("could not identify LLVM tools or linker") }
@@ -47,7 +51,7 @@ function main() -> i32 {
     }
     let stage: string = mktemp_dir(output + ".XXXXXX")
     if stage == "" { return reject("could not stage evidence directory") }
-    let rc: i32 = produce(source, spec, tools, checker, delta, stage, output)
+    let rc: i32 = produce(source, spec, tools, checker, &claim, stage, output)
     if rc != 0 { rm_rf(stage) }
     return rc
 }

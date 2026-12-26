@@ -1,10 +1,20 @@
 # Private authored byte contract fixture
 
-Supply a Flow program with one exported `increment(x: u8) -> u8` function
-that returns `x + N` for a decimal byte literal `N`. Use only the declaration
-and whitespace. Select the approved postcondition separately. The sidecar
-must contain exactly one line of the form `ensures result == (x + N) % 256`,
-followed by a newline.
+Supply one exported Flow function `increment(x: u8) -> u8`. Its body can
+bind immutable `let name: u8 = expression` locals and then return an
+expression. Terms include `x`, previously declared locals, decimal byte
+literals, grouping, and the binary operators `*`, `+`, `-`, `&`, `^`,
+and `|`. They associate left to right at each precedence level. From
+highest to lowest, the levels are multiplication, addition and
+subtraction, AND, XOR, and OR. The source model checks each unreduced
+term for signed 32-bit representability, and each local and the return
+converts the value to a byte. The fixture caps expressions at 31 nodes
+and its parser at depth 16, with up to eight locals.
+
+Approve a separate sidecar with one line of the form
+`ensures result == (expression) % 256`, followed by a newline. Use `x`
+and the same literals, grouping, and operators. The sidecar computes
+the least nonnegative residue modulo 256, including for subtraction.
 
 Run from the repository root on Linux x86-64 with LLVM and MLIR 22 tools
 (`clang`, `mlir-opt`, `mlir-translate`), GNU `ld`, `sha256sum`, and the
@@ -18,38 +28,52 @@ checker="$(./flow tool --path "$fixtures/contract.flow")"
 producer="$(./flow tool --path "$fixtures/contract_producer.flow")"
 scratch="$(mktemp -d)"
 
-"$producer" "$fixtures/increment.flow" "$fixtures/increment.contract" \
-  "$compiler" "$checker" "$scratch/one"
-"$checker" "$fixtures/increment.flow" "$fixtures/increment.contract" \
-  "$compiler" "$scratch/one"
-"$scratch/one/program"
-
-"$producer" "$fixtures/add_two.flow" "$fixtures/add_two.contract" \
-  "$compiler" "$checker" "$scratch/two"
-"$checker" "$fixtures/add_two.flow" "$fixtures/add_two.contract" \
-  "$compiler" "$scratch/two"
-"$scratch/two/program"
+for name in increment add_two affine square staged; do
+  "$producer" "$fixtures/$name.flow" "$fixtures/$name.contract" \
+    "$compiler" "$checker" "$scratch/$name" &&
+  "$checker" "$fixtures/$name.flow" "$fixtures/$name.contract" \
+    "$compiler" "$scratch/$name" &&
+  "$scratch/$name/program" || break
+done
 ```
 
 The producer writes `program.mlir`, `program`, and `receipt` in a new
 evidence directory. Its receipt is a candidate claim. The replay caller
 chooses the source, approved sidecar, compiler and local toolchain
-independently. Replay re-emits strict typed MLIR from the supplied source,
-rebuilds the static ELF from that fresh MLIR with the sidecar-specific
-driver, and requires both matches byte for byte. It evaluates all 256
-source, typed and linked leaf results and checks the receipt's complete
-ordered obligations. Exit 0 means the claim holds, exit 1 gives a
-counterexample, and exit 2 reports unsupported or mismatched evidence.
-The backend must emit the supported complete four-byte leaf.
+independently. Replay re-emits strict typed MLIR from the supplied source
+and rebuilds the static ELF from that fresh MLIR with the sidecar-specific
+driver. It requires both artifacts to match byte for byte.
 
-Replay does not launch the ELF. Run the produced drivers separately for
-the native smoke observation, as the integration test does after replay.
-The proof applies to a direct System V byte call of the decoded leaf
-under the recorded loader, code stability and return assumptions. It
-trusts the local checker, selected compiler and backend tools, their stable
-paths, libraries and host, the understood source and typed fragment, and the
-caller's sidecar approval. Other functions, startup, process behavior
-and other Flow constructs are outside this fixture.
+Replay then checks the complete typed SSA module and decodes the entire
+linked symbol. The typed model covers `i32` constants and arithmetic,
+`i8`-to-`i32` zero extension and `i32`-to-`i8` truncation. The executable
+model follows the low bytes of caller-saved registers through supported
+straight-line LEA, move, integer arithmetic, bitwise and shift instructions
+and a terminal RET. Shifts in this model are instruction selections for
+other source operators such as multiplication. Every operand must be
+determined by the input byte, an immediate, or a preceding instruction.
+Unsupported source, IR, or machine shapes, including memory operands and
+control transfers before RET, fail closed.
+
+Replay independently checks all 256 source, typed and machine return
+values against the sidecar and verifies the receipt's complete ordered
+obligations. Exit 0 means the contract holds, exit 1 gives a
+counterexample, and exit 2 reports unsupported or mismatched evidence.
+Receipts from this fixture identify the version 2 model and obligation
+format.
+
+Run the produced drivers separately after successful replay for the native
+smoke observation. The proof applies to a direct System V byte call of
+the decoded leaf under the recorded loader, code stability and return
+assumptions. It trusts the local checker, selected compiler and backend
+tools, their stable paths, libraries and host, the understood source and
+typed fragment, and the caller's sidecar approval.
+
+This is a bounded straight-line return-value proof, not whole-language
+verification. Calls, imports, mutation, memory, effects, control flow,
+comparisons, shifts, division, author proof syntax and invariants are outside
+this profile and fail closed. In particular, comparisons and shifts remain
+excluded pending the C-versus-typed narrowing decision recorded in #2116.
 
 ```text
 ./flow tool tests/scripts/vs_executable_x86.flow --mlir

@@ -405,7 +405,7 @@ function authored_artifact_controls(tools: AuthoredFixture, source: string, spec
     let binding: string = "receipt binding or obligation manifest differs"
     if !mkdir_p(dir) || !copy_file(original + AUTHORED_MLIR, ir) || !copy_file(original + AUTHORED_ELF, exe) ||
         !copy_file(other + AUTHORED_RECEIPT, record) || !contract_replay(tools, source, spec, dir, 2, binding) ||
-        !write_text(record, s_replace(receipt, "typed-zext-add-trunc,", "")) ||
+        !write_text(record, s_replace(receipt, "typed-ssa,", "")) ||
         !contract_replay(tools, source, spec, dir, 2, binding) ||
         !write_text(record, s_replace(receipt, "return=255,0\n", "")) ||
         !contract_replay(tools, source, spec, dir, 2, "incomplete or changed typed obligations") ||
@@ -471,15 +471,34 @@ function authored_contract(flowc: string) -> bool {
         !run_build_step(sl_of1(second + AUTHORED_ELF), "run add-two driver after independent replay") ||
         !authored_artifact_controls(tools, src, spec, first, second) { return false }
 
+    let programs: ptr<ProcStrs> = s_words("affine square staged")
+    for i in 0..sl_len(programs) {
+        let name: string = sl_get(programs, i)
+        let program: string = t_root() + "/" + AUTHOR_FIXTURES + name
+        let output: string = t_tmp() + "/authored-" + name
+        if !contract_produce(tools, program + ".flow", program + ".contract", output) ||
+            !contract_replay(tools, program + ".flow", program + ".contract", output, 0, accepted) ||
+            !run_build_step(sl_of1(output + AUTHORED_ELF), "run " + name + " driver after independent replay") { return false }
+    }
+    let affine: string = t_root() + "/" + AUTHOR_FIXTURES + "affine"
+    let square_spec: string = t_root() + "/" + AUTHOR_FIXTURES + "square.contract"
+    let crossed: string = t_tmp() + "/authored-affine"
+    let false_affine: string = t_tmp() + "/authored-false-affine"
+    if !contract_replay(tools, affine + ".flow", square_spec, crossed, 2, "receipt binding or obligation manifest differs") ||
+        !contract_produce(tools, affine + ".flow", square_spec, false_affine) ||
+        !contract_replay(tools, affine + ".flow", square_spec, false_affine, 1, "x=0 expected=0 source=5 typed=5 executable=5") {
+        return false
+    }
+
     let false_claim: string = t_tmp() + "/authored-false"
     let unsupported_source: string = t_tmp() + "/unsupported.flow"
     let unsupported_bundle: string = t_tmp() + "/authored-unsupported"
     let unsupported_claim: string = t_tmp() + "/unsupported.contract"
     return contract_produce(tools, other_src, spec, false_claim) &&
         contract_replay(tools, other_src, spec, false_claim, 1, "x=0 expected=1 source=2 typed=2 executable=2") &&
-        write_text(unsupported_source, s_replace(read_text(src), "x + 1", "x * 3")) &&
+        write_text(unsupported_source, s_replace(read_text(src), "x + 1", "x as u8")) &&
         contract_produce(tools, unsupported_source, spec, unsupported_bundle) &&
-        contract_replay(tools, unsupported_source, spec, unsupported_bundle, 2, "source outside the increment fragment") &&
+        contract_replay(tools, unsupported_source, spec, unsupported_bundle, 2, "source outside the authored byte fragment") &&
         write_text(unsupported_claim, read_text(spec) + read_text(spec)) &&
         contract_replay(tools, src, unsupported_claim, first, 2, "missing or unsupported postcondition") &&
         contract_replay(tools, src, t_tmp() + "/missing.contract", first, 2, "missing or unsupported postcondition")

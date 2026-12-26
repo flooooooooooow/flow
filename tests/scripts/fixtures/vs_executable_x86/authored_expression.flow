@@ -1,0 +1,229 @@
+import "tools/flow_cli/sys.flow"
+import "tools/vs_executable/io.flow"
+import "compiler/src/lexer.flow"
+import "compiler/src/token.flow"
+
+export const AUTHORED_SPEC_CAP: i64 = 256
+
+struct ByteTerm {
+    op: i32,
+    left: i32,
+    right: i32,
+}
+
+export struct AuthoredExpression {
+    nodes: [ByteTerm; 31],
+    count: i32,
+    result: i32,
+}
+
+struct ExpressionCursor {
+    lex: Lexer,
+    token: Token,
+    end: i32,
+    valid: bool,
+    names: [string; 8],
+    locals: [i32; 8],
+    local_count: i32,
+}
+
+function expr_advance(cursor: ptr<ExpressionCursor>) {
+    let next: Token = flowc_lexer_next(&cursor.lex)
+    let mut i: i32 = cursor.end
+    while i < next.start {
+        let c: u8 = cursor.lex.input[i]
+        if c != 32 && c != 9 && c != 10 && c != 13 { cursor.valid = false }
+        i = i + 1
+    }
+    cursor.end = next.end
+    cursor.token = next
+}
+
+function expr_token_is(cursor: ptr<ExpressionCursor>, text: string) -> bool {
+    let start: i32 = cursor.token.start
+    let size: i64 = (cursor.token.end - start) as i64
+    return cursor.valid && size == s_len(text) as i64 &&
+        memcmp(&cursor.lex.input[start], text as ptr<u8>, size) == 0
+}
+
+function expr_int(cursor: ptr<ExpressionCursor>) -> i32 {
+    let start: i32 = cursor.token.start
+    let end: i32 = cursor.token.end
+    if end <= start || end - start > 3 || (end - start > 1 && cursor.lex.input[start] == 48) { return -1 }
+    let mut value: i32 = 0
+    for i in start..end {
+        let digit: i32 = cursor.lex.input[i] as i32 - 48
+        if digit < 0 || digit > 9 { return -1 }
+        value = value * 10 + digit
+    }
+    return if value <= 255 { value } else { -1 }
+}
+
+function expr_precedence(op: i32) -> i32 {
+    if op == TOK_STAR { return 5 }
+    if op == TOK_PLUS || op == TOK_MINUS { return 4 }
+    if op == TOK_AMP { return 3 }
+    if op == TOK_CARET { return 2 }
+    if op == TOK_BAR { return 1 }
+    return 0
+}
+
+function expr_node(expr: ptr<AuthoredExpression>, op: i32, left: i32, right: i32) -> i32 {
+    let slot: i32 = expr.count
+    if slot >= 31 { return -1 }
+    expr.nodes[slot] = ByteTerm { op: op, left: left, right: right }
+    expr.count = slot + 1
+    return slot
+}
+
+function expr_identifier(cursor: ptr<ExpressionCursor>, expr: ptr<AuthoredExpression>) -> i32 {
+    if expr_token_is(cursor, "x") { return expr_node(expr, TOK_IDENT, 0, 0) }
+    for i in 0..cursor.local_count {
+        if expr_token_is(cursor, cursor.names[i]) { return cursor.locals[i] }
+    }
+    return -1
+}
+
+function expr_parse(cursor: ptr<ExpressionCursor>, expr: ptr<AuthoredExpression>,
+                    min_prec: i32, depth: i32) -> i32 {
+    if !cursor.valid || depth > 16 { return -1 }
+    let kind: i32 = cursor.token.kind
+    let mut left: i32 = -1
+    if kind == TOK_LPAREN {
+        expr_advance(cursor)
+        left = expr_parse(cursor, expr, 1, depth + 1)
+        if cursor.token.kind != TOK_RPAREN { return -1 }
+    } elif kind == TOK_IDENT {
+        left = expr_identifier(cursor, expr)
+    } elif kind == TOK_INT {
+        let literal: i32 = expr_int(cursor)
+        if literal < 0 { return -1 }
+        left = expr_node(expr, TOK_INT, literal, 0)
+    }
+    if left < 0 { return -1 }
+    expr_advance(cursor)
+    while cursor.valid {
+        let op: i32 = cursor.token.kind
+        let prec: i32 = expr_precedence(op)
+        if prec < min_prec { return left }
+        expr_advance(cursor)
+        let right: i32 = expr_parse(cursor, expr, prec + 1, depth + 1)
+        if right < 0 { return -1 }
+        left = expr_node(expr, op, left, right)
+        if left < 0 { return -1 }
+    }
+    return -1
+}
+
+function expr_cursor(input: Bytes) -> ExpressionCursor {
+    let mut cursor: ExpressionCursor
+    cursor.lex = flowc_lexer_new(input.data, input.len as i32)
+    cursor.end = 0
+    cursor.valid = true
+    cursor.local_count = 0
+    for i in 0..8 {
+        cursor.names[i] = ""
+        cursor.locals[i] = 0
+    }
+    expr_advance(&cursor)
+    return cursor
+}
+
+function expr_finished(cursor: ExpressionCursor) -> bool {
+    return cursor.valid && cursor.token.kind == TOK_EOF && cursor.token.start == cursor.lex.len
+}
+
+function expr_take(cursor: ptr<ExpressionCursor>, kind: i32, text: string) -> bool {
+    if cursor.token.kind != kind || !expr_token_is(cursor, text) { return false }
+    expr_advance(cursor)
+    return true
+}
+
+function expr_local(cursor: ptr<ExpressionCursor>, expr: ptr<AuthoredExpression>) -> bool {
+    let slot: i32 = cursor.local_count
+    if slot >= 8 || !expr_take(cursor, TOK_KEYWORD, "let") || cursor.token.kind != TOK_IDENT ||
+        expr_token_is(cursor, "x") { return false }
+    for i in 0..slot {
+        if expr_token_is(cursor, cursor.names[i]) { return false }
+    }
+    let name: string = s_slice(cursor.lex.input as string, cursor.token.start, cursor.token.end)
+    expr_advance(cursor)
+    if !expr_take(cursor, TOK_COLON, ":") || !expr_take(cursor, TOK_IDENT, "u8") ||
+        !expr_take(cursor, TOK_EQ, "=") { return false }
+    let value: i32 = expr_parse(cursor, expr, 1, 0)
+    if value < 0 { return false }
+    let byte: i32 = expr_node(expr, TOK_COLON, value, 0)
+    if byte < 0 { return false }
+    cursor.names[slot] = name
+    cursor.locals[slot] = byte
+    cursor.local_count = slot + 1
+    return true
+}
+
+export function authored_source(source: Bytes, expr: ptr<AuthoredExpression>) -> bool {
+    expr.count = 0
+    if source.data == null || source.len <= 0 || source.len > 4096 { return false }
+    let prefix: string = "export function increment(x: u8) -> u8 {"
+    let mut pattern: Lexer = flowc_lexer_new(prefix as ptr<u8>, s_len(prefix))
+    let mut cursor: ExpressionCursor = expr_cursor(source)
+    while true {
+        let expected: Token = flowc_lexer_next(&pattern)
+        if expected.kind == TOK_EOF { break }
+        if cursor.token.kind != expected.kind ||
+            !expr_token_is(&cursor, s_slice(prefix, expected.start, expected.end)) { return false }
+        expr_advance(&cursor)
+    }
+    while cursor.token.kind == TOK_KEYWORD && cursor.token.kw == KW_LET {
+        if !expr_local(&cursor, expr) { return false }
+    }
+    if !expr_take(&cursor, TOK_KEYWORD, "return") { return false }
+    expr.result = expr_parse(&cursor, expr, 1, 0)
+    if expr.result < 0 || cursor.token.kind != TOK_RBRACE { return false }
+    expr_advance(&cursor)
+    return expr_finished(cursor)
+}
+
+export function authored_postcondition(spec: Bytes, expr: ptr<AuthoredExpression>) -> bool {
+    expr.count = 0
+    let prefix: string = "ensures result == ("
+    let suffix: string = ") % 256\n"
+    let begin: i64 = s_len(prefix) as i64
+    let end: i64 = spec.len - s_len(suffix) as i64
+    if spec.data == null || end <= begin || spec.len > AUTHORED_SPEC_CAP ||
+        memcmp(spec.data, prefix as ptr<u8>, begin) != 0 ||
+        memcmp(&spec.data[end], suffix as ptr<u8>, spec.len - end) != 0 { return false }
+    for i in begin..end {
+        if spec.data[i] != 9 && (spec.data[i] < 32 || spec.data[i] > 126) { return false }
+    }
+    let mut cursor: ExpressionCursor = expr_cursor(Bytes { data: &spec.data[begin], len: end - begin })
+    expr.result = expr_parse(&cursor, expr, 1, 0)
+    return expr.result >= 0 && expr_finished(cursor)
+}
+
+function expr_calculate(op: i32, a: i64, b: i64) -> i64 {
+    if op == TOK_PLUS { return a + b }
+    if op == TOK_MINUS { return a - b }
+    if op == TOK_STAR { return a * b }
+    if op == TOK_AMP { return a & b }
+    if op == TOK_CARET { return a ^ b }
+    return a | b
+}
+
+# Source operands may be widened by the compiler. All admitted operators
+# preserve congruence modulo 256. Independently require each source term's
+# unreduced result to fit i32 so signed overflow cannot affect that argument.
+# The sidecar describes the byte ring and has no signed overflow condition.
+export function authored_expr_eval(expr: ptr<AuthoredExpression>, x: i32, source: bool) -> i32 {
+    let mut values: [i64; 31]
+    for i in 0..expr.count {
+        let node: ByteTerm = expr.nodes[i]
+        let mut value: i64 = 0
+        if node.op == TOK_IDENT { value = x as i64 }
+        elif node.op == TOK_INT { value = node.left as i64 }
+        elif node.op == TOK_COLON { value = values[node.left] & 255 }
+        else { value = expr_calculate(node.op, values[node.left], values[node.right]) }
+        if source && (value < -2147483648 || value > 2147483647) { return -1 }
+        values[i] = if source { value } else { value & 255 }
+    }
+    return (values[expr.result] & 255) as i32
+}
