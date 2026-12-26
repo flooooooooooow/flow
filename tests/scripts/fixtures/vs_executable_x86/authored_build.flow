@@ -22,9 +22,9 @@ const JOIN_CLAIM: string = "private-authored-byte-contract/8\ntarget=linux-x86_6
     "assumptions=sysv-byte-call,linux-4k-rx-map,stable-code,stable-tool-paths,valid-return\nassignments=256\n"
 
 const LOWER: string = "--convert-arith-to-llvm --convert-func-to-llvm --reconcile-unrealized-casts"
-const GUARD_LOWER: string = "--convert-arith-to-llvm --convert-cf-to-llvm --convert-func-to-llvm --reconcile-unrealized-casts"
+export const GUARD_LOWER: string = "--convert-arith-to-llvm --convert-cf-to-llvm --convert-func-to-llvm --reconcile-unrealized-casts"
 const JOIN_LOWER: string = "--convert-scf-to-cf --convert-arith-to-llvm --convert-cf-to-llvm --convert-func-to-llvm --reconcile-unrealized-casts"
-const TRANSLATE: string = "--mlir-to-llvmir"
+export const TRANSLATE: string = "--mlir-to-llvmir"
 const COMPILE: string = "--target=x86_64-unknown-linux-gnu --no-default-config -O2 -fno-pie -ffunction-sections -fcf-protection=none -fno-stack-protector -ffreestanding -c"
 const LLVM_INPUT: string = "-x ir"
 const LINK: string = "-m elf_x86_64 -static --entry=_start --build-id=none --gc-sections -z max-page-size=4096"
@@ -80,7 +80,7 @@ function authored_driver(sig: AuthoredSignature, claim: ptr<AuthoredExpression>)
         DRIVER_START
 }
 
-function authored_llvm_tool(name: string) -> string {
+export function authored_llvm_tool(name: string) -> string {
     let directory: string = env("LLVM_PATH")
     if directory != "" && is_exec(directory + "/" + name) { return directory + "/" + name }
     return which(name)
@@ -97,7 +97,7 @@ function authored_command(args: ptr<ProcStrs>) -> ptr<ProcCmd> {
     return command
 }
 
-function authored_tool_digest(path: string) -> string {
+export function authored_tool_digest(path: string) -> string {
     if path == "" || !is_file(path) || !is_exec(path) { return "" }
     # The recorded identity assumes each selected tool path remains stable
     # between this read and the later execution from that path.

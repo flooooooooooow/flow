@@ -112,5 +112,6 @@ mlir_tensor_hot_loop mlir compiler/fixtures/mlir_opt/tensor_hot_loop.flow --leni
 x86_increment native-x86 tool tests/scripts/vs_executable_x86.flow --mlir
 x86_guarded_call native-x86 tool tests/mlir_commands/x86_guarded_call.flow
 x86_counted_sum native-x86 tool tests/mlir_commands/x86_counted_sum.flow
+x86_authored_scalar_loop native-x86 tool tests/mlir_commands/x86_authored_scalar_loop.flow
 quotient_llvm_lowering native-x86 tool tests/mlir_commands/quotient_llvm_lowering.flow
 wasm32_increment out tool tests/mlir_commands/wasm32_increment.flow --evidence @WORK@/evidence.txt

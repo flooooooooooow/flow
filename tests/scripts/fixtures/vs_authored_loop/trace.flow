@@ -1,0 +1,109 @@
+import "tests/scripts/fixtures/vs_authored_loop/source.flow"
+import "tools/flow_cli/sys.flow"
+
+export const LOOP_TESTS: i32 = 32896
+export const LOOP_ROW_SIZE: i32 = 7
+export const LOOP_TRACE_SIZE: i64 = 230272
+
+struct LoopState {
+    limit: i32,
+    index: i32,
+    sum: i32,
+}
+
+function initial(shape: LoopShape, input: i32) -> LoopState {
+    let limit: i32 = if shape.signed_input && input >= 128 { input - 256 } else { input }
+    return LoopState { limit: limit, index: 0, sum: shape.seed }
+}
+
+function taken(shape: LoopShape, state: LoopState) -> bool {
+    return state.index < state.limit || (shape.inclusive && state.index == state.limit)
+}
+
+function advance(shape: LoopShape, state: ptr<LoopState>) -> bool {
+    let next: i64 = state.sum as i64 + (state.limit - state.index) as i64 * shape.scale as i64
+    if shape.step != 1 || next < 0 || next > 2147483647 { return false }
+    state.sum = next as i32
+    state.index = state.index + shape.step
+    return true
+}
+
+# Independent closed-form prefix sum at a header visit, including the exit.
+function prefix(contract: LoopShape, input: i32, index: i32) -> i32 {
+    return contract.seed + contract.scale * index * (2 * input - index + 1) / 2
+}
+
+function put_row(out: ptr<u8>, input: i32, index: i32, sum: i32, branch: bool) {
+    out[0] = input as u8
+    out[1] = index as u8
+    out[2] = if branch { 1 } else { 0 }
+    out[3] = (sum & 255) as u8
+    out[4] = ((sum >> 8) & 255) as u8
+    out[5] = ((sum >> 16) & 255) as u8
+    out[6] = ((sum >> 24) & 255) as u8
+}
+
+# The candidate producer needs only the approved formula, no stage verdicts.
+export function loop_candidate_trace(contract: LoopShape, out: ptr<u8>) {
+    let mut offset: i64 = 0
+    for input in 0..256 {
+        for index in 0..(input + 1) {
+            put_row(&out[offset], input, index, prefix(contract, input, index), index < input)
+            offset = offset + LOOP_ROW_SIZE
+        }
+    }
+}
+
+function witness(stage: string, input: i32, index: i32, why: string) -> string {
+    return stage + " input=" + s_itoa(input) + " iteration=" + s_itoa(index) + " " + why
+}
+
+function check_state(shape: LoopShape, state: ptr<LoopState>, index: i32, sum: i32, branch: bool) -> string {
+    if state.index != index || state.sum != sum {
+        return "expected sum=" + s_itoa(sum) + " observed sum=" + s_itoa(state.sum)
+    }
+    if taken(shape, state[0]) != branch { return "loop guard differed" }
+    if branch && !advance(shape, state) { return "loop made no valid progress" }
+    return ""
+}
+
+# Check each admitted stage on every expected header visit. A false exit
+# or extra visit is witnessed immediately and an untrusted loop cannot hang.
+export function loop_check_trace(source: LoopShape, typed: LoopShape, llvm: LoopShape, claim: LoopShape,
+                                 actual: Bytes) -> string {
+    if actual.data == null || actual.len != LOOP_TRACE_SIZE { return "trace length or EOF differed" }
+    let mut offset: i64 = 0
+    for n in 0..256 {
+        let mut original: LoopState = initial(source, n)
+        let mut typed_state: LoopState = initial(typed, n)
+        let mut raw: LoopState = initial(llvm, n)
+        for i in 0..(n + 1) {
+            let sum: i32 = prefix(claim, n, i)
+            let branch: bool = i < n
+            let source_error: string = check_state(source, &original, i, sum, branch)
+            if source_error != "" { return witness("source", n, i, source_error) }
+            let typed_error: string = check_state(typed, &typed_state, i, sum, branch)
+            if typed_error != "" { return witness("typed", n, i, typed_error) }
+            let llvm_error: string = check_state(llvm, &raw, i, sum, branch)
+            if llvm_error != "" { return witness("LLVM", n, i, llvm_error) }
+            let mut row: [u8; 7]
+            put_row(&row[0], n, i, sum, branch)
+            if memcmp(&row[0], &actual.data[offset], LOOP_ROW_SIZE as i64) != 0 {
+                return witness("receipt", n, i, "transition row differed")
+            }
+            offset = offset + LOOP_ROW_SIZE
+        }
+    }
+    return ""
+}
+
+# Used by the return-only negative control to demonstrate why the ordered
+# trace catches an incorrect stage that passes every final-value comparison.
+export function loop_model_return(shape: LoopShape, input: i32) -> i32 {
+    let mut state: LoopState = initial(shape, input)
+    for _ in 0..257 {
+        if !taken(shape, state) { return state.sum }
+        if !advance(shape, &state) { return -1 }
+    }
+    return -1
+}
