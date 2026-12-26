@@ -662,13 +662,13 @@ function binary_substitution(tools: AuthoredFixture, source: string, spec: strin
     if original.len <= 0 || replacement.len <= 0 || start <= 0 { return false }
     let prefix: string = s_slice(receipt.data as string, 0, start as i32)
     let mut rebound: string = s_replace(prefix, typed_cert_identity(original), typed_cert_identity(replacement))
-    if rebound == prefix { return false }
-    if suffix == AUTHORED_ELF {
+    if s_eq(rebound, prefix) { return false }
+    if s_eq(suffix, AUTHORED_ELF) {
         let inventory: Bytes = snapshot(dir + BINARY_INVENTORY, BINARY_INVENTORY_CAP)
         let sig: AuthoredSignature = authored_signature(snapshot(source, TYPED_CERT_INPUT_CAP))
         let old_binding: string = binary_inventory_binding(inventory, original, sig.symbol)
         let new_binding: string = binary_inventory_binding(inventory, replacement, sig.symbol)
-        if old_binding == "" || new_binding == "" { return false }
+        if s_eq(old_binding, "") || s_eq(new_binding, "") { return false }
         rebound = s_replace(rebound, old_binding, new_binding)
     }
     let rejected: bool = write_bytes(path, replacement.data, replacement.len) &&
@@ -688,7 +688,7 @@ function binary_staging_and_abi(tools: AuthoredFixture, source: string, spec: st
     let wrong_abi: string = s_replace(prefix, "abi=sysv-dil-sil-to-al", "abi=sysv-sil-dil-to-al")
     let unsupported: string = t_tmp() + "/unsupported-binary.flow"
     let absent: string = t_tmp() + "/unsupported-inventory-output"
-    if wrong_abi == prefix || !write_binary_receipt(path, wrong_abi, receipt) ||
+    if s_eq(wrong_abi, prefix) || !write_binary_receipt(path, wrong_abi, receipt) ||
         !binary_replay(tools, source, spec, good, 2, "receipt binding or obligation manifest differs") ||
         !write_bytes(path, receipt.data, receipt.len) ||
         !write_text(unsupported, s_replace(read_text(source), "left - right", "left / right")) { return false }
