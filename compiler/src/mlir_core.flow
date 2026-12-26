@@ -122,6 +122,7 @@ export struct Mlg {
     l_ne: ptr<i32>,
     l_mt: ptr<i32>,
     l_ft: ptr<i32>,
+    l_source_ft: ptr<i32>,
     l_ssa: ptr<i32>,
     l_alloca: ptr<i32>,
     l_llarr: ptr<i32>,

@@ -1,0 +1,28 @@
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+function check_backend(backend: string, source: string) -> i32 {
+    let c: ptr<ProcCmd> = cmd(sl_of3(t_root() + "/flow", "run", "--backend=" + backend))
+    proc_arg(c, t_root() + source)
+    cmd_cwd(c, t_root())
+    if t_run(c) != 0 { t_cat(t_err()) return T_FAIL }
+    return T_PASS
+}
+
+function check_mlir(source: string) -> i32 {
+    if t_run_argv(sl_of3("./flow", "mlir-lower", "--tools")) != 0 {
+        return t_skip("MLIR execution requires mlir-opt and mlir-translate")
+    }
+    return check_backend("mlir", source)
+}
+
+function main() -> i32 {
+    t_begin("mlir_u8_promotion")
+    t_start()
+    t_end("c_exhaustive_bytes", check_backend("c", "/tests/lang/test_u8_promotion_parity.flow"))
+    t_end("mlir_exhaustive_bytes", check_mlir("/tests/lang/test_u8_promotion_parity.flow"))
+    t_end("c_overloads", check_backend("c", "/tests/fixtures/mlir_u8_overloads.flow"))
+    t_end("mlir_overloads", check_mlir("/tests/fixtures/mlir_u8_overloads.flow"))
+    t_done()
+    return 0
+}
