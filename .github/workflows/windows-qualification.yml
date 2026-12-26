@@ -1,0 +1,85 @@
+# ACTIONS-INTENDED: public repository; standard free Windows runner.
+name: Windows compiler qualification
+
+on:
+  pull_request:
+    paths:
+      - 'compiler/**'
+      - '.github/workflows/windows-qualification.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-qualification-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  source-snapshot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Regenerate compiler from the bootstrap seed
+        run: ./compiler/scripts/bootstrap_from_c.sh --regen
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-compiler-source
+          path: compiler/bootstrap/flowc_stage_a.c
+          retention-days: 1
+
+  native:
+    name: Native Windows C and MLIR
+    needs: source-snapshot
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-compiler-source
+          path: build/windows-source
+      - uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2
+        with:
+          msystem: CLANG64
+          update: true
+          install: >-
+            mingw-w64-clang-x86_64-clang
+            mingw-w64-clang-x86_64-llvm
+            mingw-w64-clang-x86_64-mlir
+      - name: Require native tools and record versions
+        run: |
+          set -euo pipefail
+          test "$(clang -dumpmachine)" = x86_64-w64-windows-gnu
+          clang --version
+          mlir-opt --version
+          mlir-translate --version
+      - name: Build and self-test native current-source compiler
+        run: |
+          set -euo pipefail
+          clang -O1 build/windows-source/flowc_stage_a.c -o build/flowc-windows.exe -lm
+          ./build/flowc-windows.exe
+      - name: Compile and execute C and MLIR fixtures
+        run: |
+          set -euo pipefail
+          for fixture in arith arrays control; do
+            input="compiler/fixtures/mlir/$fixture.flow"
+            stem="build/windows-$fixture"
+            FLOWC_IN="$input" FLOWC_OUT="$stem.c" ./build/flowc-windows.exe
+            clang -O1 "$stem.c" -o "$stem-c.exe" -lm
+            "$stem-c.exe" > "$stem-c.out"
+            FLOWC_IN="$input" FLOWC_OUT="$stem.mlir" FLOWC_EMIT=mlir ./build/flowc-windows.exe
+            mlir-opt "$stem.mlir" --convert-linalg-to-loops --convert-vector-to-scf --convert-math-to-llvm --convert-scf-to-cf --memref-expand --convert-vector-to-llvm --convert-arith-to-llvm --convert-index-to-llvm --convert-cf-to-llvm --convert-func-to-llvm --finalize-memref-to-llvm --reconcile-unrealized-casts -o "$stem.lowered.mlir"
+            mlir-translate --mlir-to-llvmir "$stem.lowered.mlir" -o "$stem.ll"
+            clang -O1 "$stem.ll" -o "$stem-mlir.exe" -lm
+            "$stem-mlir.exe" > "$stem-mlir.out"
+            # Native Windows stdio uses CRLF; compare logical lines.
+            tr -d '\r' < "$stem-c.out" > "$stem-c.normalized"
+            tr -d '\r' < "$stem-mlir.out" > "$stem-mlir.normalized"
+            diff -u "compiler/fixtures/mlir/$fixture.out" "$stem-c.normalized"
+            diff -u "$stem-c.normalized" "$stem-mlir.normalized"
+          done
