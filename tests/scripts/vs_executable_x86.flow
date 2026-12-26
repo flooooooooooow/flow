@@ -693,6 +693,53 @@ function authored_guard_controls(tools: AuthoredFixture) -> bool {
         contract_replay(tools, source, spec, good, 2, "incomplete or changed proof obligations")
 }
 
+function authored_join_controls(tools: AuthoredFixture) -> bool {
+    let base: string = t_root() + "/" + AUTHOR_FIXTURES + "joined_byte"
+    let source: string = base + ".flow"
+    let spec: string = base + ".contract"
+    let good: string = t_tmp() + "/join-good"
+    let false_claim: string = t_tmp() + "/join-false.flow"
+    let erased: string = t_tmp() + "/join-erased"
+    let changed_arm: string = t_tmp() + "/join-changed.flow"
+    let changed: string = t_tmp() + "/join-changed"
+    let single_source: string = t_tmp() + "/join-single.flow"
+    let single_spec: string = t_tmp() + "/join-single.contract"
+    let single: string = t_tmp() + "/join-single"
+    let nested: string = "if value == 42 { 91 } else { value }"
+    if !contract_produce(tools, source, spec, good) ||
+        !contract_replay(tools, source, spec, good, 0, "all 256 join paths and returns") ||
+        !a_eq_int(t_run_argv(sl_of1(good + AUTHORED_ELF)), 0, "native joined-byte contract") ||
+        !write_text(single_source, s_replace(read_text(source), nested, "91")) ||
+        !write_text(single_spec, s_replace(read_text(spec), nested, "91")) ||
+        !contract_produce(tools, single_source, single_spec, single) ||
+        !contract_replay(tools, single_source, single_spec, single, 0, "all 256 join paths and returns") ||
+        !a_eq_int(t_run_argv(sl_of1(single + AUTHORED_ELF)), 0, "native single-test join") ||
+        !write_text(false_claim, s_replace(read_text(source), "therefore selected == selected", "therefore selected == value")) ||
+        !contract_produce(tools, false_claim, spec, erased) ||
+        !same_bytes(good + AUTHORED_MLIR, erased + AUTHORED_MLIR) ||
+        !same_bytes(good + AUTHORED_LLVM, erased + AUTHORED_LLVM) ||
+        !same_bytes(good + AUTHORED_ELF, erased + AUTHORED_ELF) ||
+        !contract_replay(tools, false_claim, spec, erased, 1, "refuted: value=42 therefore@") ||
+        !write_text(changed_arm, s_replace(read_text(source), "{ 91 }", "{ 92 }")) ||
+        !contract_replay(tools, changed_arm, spec, good, 2, "receipt binding or obligation manifest differs") ||
+        !contract_produce(tools, changed_arm, spec, changed) ||
+        !contract_replay(tools, changed_arm, spec, changed, 1,
+            "value=42 expected=108 source=109 typed=109 llvm=109 executable=109") ||
+        !authored_crossed(tools, source, spec, good, changed, AUTHORED_MLIR,
+            "raw typed MLIR differs from fresh strict emission", false) ||
+        !authored_crossed(tools, source, spec, good, changed, AUTHORED_LLVM,
+            "raw LLVM differs from fresh translation", false) ||
+        !authored_crossed(tools, source, spec, good, changed, AUTHORED_ELF,
+            "linked ELF differs from fresh build", false) { return false }
+    let receipt: string = good + AUTHORED_RECEIPT
+    let contents: string = read_text(receipt)
+    let row: string = "join=42,1,91,108\n"
+    return s_contains(contents, row) && write_text(receipt, s_replace(contents, row, "")) &&
+        contract_replay(tools, source, spec, good, 2, "incomplete or changed proof obligations") &&
+        write_text(receipt, s_replace(contents, row, "join=42,2,91,108\n")) &&
+        contract_replay(tools, source, spec, good, 2, "incomplete or changed proof obligations")
+}
+
 function authored_contract(flowc: string, clang: string) -> bool {
     let producer_args: ptr<ProcStrs> = sl_of3("./flow", "tool", "--path")
     sl_push(producer_args, AUTHOR_FIXTURES + "contract_producer.flow")
@@ -770,6 +817,7 @@ function authored_contract(flowc: string, clang: string) -> bool {
     let unsupported_bundle: string = t_tmp() + "/authored-unsupported"
     let unsupported_claim: string = t_tmp() + "/unsupported.contract"
     return authored_pair_controls(tools) && authored_composition_controls(tools) && authored_guard_controls(tools) &&
+        authored_join_controls(tools) &&
         contract_produce(tools, other_src, spec, false_claim) &&
         contract_replay(tools, other_src, spec, false_claim, 1, "x=0 expected=1 source=2 typed=2 llvm=2 executable=2") &&
         write_text(unsupported_source, s_replace(read_text(src), "x + 1", "x as u8")) &&

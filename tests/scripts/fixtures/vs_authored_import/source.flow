@@ -1,0 +1,185 @@
+import "compiler/src/lexer.flow"
+import "compiler/src/token.flow"
+import "tests/mlir_commands/typed_increment_certificate_format.flow"
+import "tools/flow_cli/sys.flow"
+import "tools/vs_executable/io.flow"
+
+export const IMPORT_APPROVAL_CAP: i64 = 512
+
+export struct ImportFunction {
+    symbol: string,
+    parameter: string,
+    callee: string,
+    literal: i32,
+}
+
+export struct ImportClosure {
+    # Entry first, then its import, then the optional transitive import.
+    names: [string; 3],
+    sources: [Bytes; 3],
+    functions: [ImportFunction; 3],
+    count: i32,
+    addend: i32,
+    mask: i32,
+    multiplier: i32,
+}
+
+struct ImportReader {
+    lex: Lexer,
+    next: Token,
+}
+
+function import_token(r: ptr<ImportReader>) -> string {
+    return s_slice(r.lex.input as string, r.next.start, r.next.end)
+}
+
+function import_advance(r: ptr<ImportReader>) {
+    r.next = flowc_lexer_next(&r.lex)
+}
+
+function import_take(r: ptr<ImportReader>, text: string) -> bool {
+    if import_token(r) != text { return false }
+    import_advance(r)
+    return true
+}
+
+function import_words(r: ptr<ImportReader>, text: string) -> bool {
+    let words = s_words(text)
+    for i in 0..sl_len(words) {
+        if !import_take(r, sl_get(words, i)) { return false }
+    }
+    return true
+}
+
+function ascii_letter(c: i32) -> bool {
+    return (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+}
+
+function import_identifier(text: string) -> bool {
+    if s_len(text) < 1 || s_len(text) > 63 || !ascii_letter(s_byte(text, 0)) { return false }
+    for i in 1..s_len(text) {
+        let c: i32 = s_byte(text, i)
+        if !ascii_letter(c) && (c < 48 || c > 57) && c != 95 { return false }
+    }
+    return true
+}
+
+function import_basename(text: string) -> bool {
+    return s_ends(text, ".flow") && import_identifier(s_slice(text, 0, s_len(text) - 5))
+}
+
+function import_name(r: ptr<ImportReader>) -> string {
+    let name: string = import_token(r)
+    if r.next.kind != TOK_IDENT || !import_identifier(name) { return "" }
+    import_advance(r)
+    return name
+}
+
+function import_decimal(text: string) -> i32 {
+    if s_len(text) < 1 || s_len(text) > 3 { return -1 }
+    let mut value: i32 = 0
+    for i in 0..s_len(text) {
+        let digit: i32 = s_byte(text, i) - 48
+        if digit < 0 || digit > 9 { return -1 }
+        value = 10 * value + digit
+    }
+    return if value <= 255 && s_itoa(value) == text { value } else { -1 }
+}
+
+function import_read_function(source: Bytes, dependency: string, op: string, f: ptr<ImportFunction>) -> bool {
+    if source.data == null || source.len <= 0 || source.len > TYPED_CERT_INPUT_CAP { return false }
+    for i in 0..source.len {
+        let c: u8 = source.data[i]
+        if c != 9 && c != 10 && c != 13 && (c < 32 || c > 126 || c == 35) { return false }
+    }
+    let mut lex: Lexer = flowc_lexer_new(source.data, source.len as i32)
+    let next: Token = flowc_lexer_next(&lex)
+    let mut r: ImportReader = ImportReader { lex: lex, next: next }
+    if dependency != "" && (!import_take(&r, "import") || r.next.kind != TOK_STRING ||
+        !import_take(&r, "\"" + dependency + "\"")) { return false }
+    if !import_words(&r, "export function") { return false }
+    let symbol: string = import_name(&r)
+    if symbol == "" || symbol == "main" || !import_take(&r, "(") { return false }
+    let parameter: string = import_name(&r)
+    if parameter == "" || parameter == "result" || !import_words(&r, ": u8 ) -> u8 {") { return false }
+    let mut callee: string = ""
+    let mut local: string = ""
+    if dependency == "" {
+        if !import_words(&r, "return " + parameter + " *") { return false }
+    } else {
+        if !import_take(&r, "let") { return false }
+        local = import_name(&r)
+        if local == "" || local == parameter ||
+            !import_words(&r, ": u8 = " + parameter + " " + op) { return false }
+    }
+    let literal: i32 = import_decimal(import_token(&r))
+    if r.next.kind != TOK_INT || literal < 0 { return false }
+    import_advance(&r)
+    if dependency != "" {
+        if !import_take(&r, "return") { return false }
+        callee = import_name(&r)
+        if callee == "" || callee == local || callee == parameter ||
+            !import_words(&r, "( " + local + " )") { return false }
+    }
+    if !import_take(&r, "}") || r.next.kind != TOK_EOF || r.next.start != source.len as i32 { return false }
+    f[0] = ImportFunction { symbol: symbol, parameter: parameter, callee: callee, literal: literal }
+    return true
+}
+
+function import_approval_names(approval: Bytes, c: ptr<ImportClosure>) -> bool {
+    if approval.data == null || approval.len <= 0 || approval.len > IMPORT_APPROVAL_CAP { return false }
+    let lines = s_lines(approval.data as string)
+    if sl_len(lines) != 2 { return false }
+    let names = s_words(sl_get(lines, 0))
+    let n: i32 = sl_len(names)
+    if (n != 4 && n != 6) || sl_get(names, 0) != "closure" { return false }
+    c.count = n / 2
+    for i in 0..c.count {
+        c.names[i] = sl_get(names, 1 + 2 * i)
+        if !import_basename(c.names[i]) || (i > 0 && sl_get(names, 2 * i) != "->") { return false }
+        for j in 0..i {
+            if c.names[j] == c.names[i] { return false }
+        }
+    }
+    return true
+}
+
+function import_approval_contract(approval: Bytes, c: ptr<ImportClosure>) -> bool {
+    let lines = s_lines(approval.data as string)
+    let terms = s_words(sl_get(lines, 1))
+    if sl_len(terms) != 20 { return false }
+    c.multiplier = import_decimal(sl_get(terms, 3))
+    c.addend = import_decimal(sl_get(terms, 10))
+    c.mask = import_decimal(sl_get(terms, 16))
+    if c.multiplier < 0 || c.addend < 0 || c.mask < 0 || (c.count == 2 && c.mask != 0) { return false }
+    let mut paths: string = "closure " + c.names[0]
+    for i in 1..c.count { paths = paths + " -> " + c.names[i] }
+    let canonical: string = paths + "\nensures result == " + s_itoa(c.multiplier) + " * ( ( ( " +
+        c.functions[0].parameter + " + " + s_itoa(c.addend) + " ) % 256 ) ^ " + s_itoa(c.mask) + " ) % 256\n"
+    return typed_cert_same(approval, typed_cert_text(canonical))
+}
+
+export function import_scan(root: string, approval: Bytes, c: ptr<ImportClosure>) -> string {
+    if !import_approval_names(approval, c) { return "unsupported approved closure" }
+    for i in 0..c.count {
+        let path: string = root + "/" + c.names[i]
+        if is_link(path) { return "symbolic link in approved closure" }
+        c.sources[i] = snapshot(path, TYPED_CERT_INPUT_CAP)
+        let dependency: string = if i + 1 < c.count { c.names[i + 1] } else { "" }
+        let op: string = if i == 0 { "+" } else { "^" }
+        if !import_read_function(c.sources[i], dependency, op, &c.functions[i]) {
+            return "unsupported source or import at " + c.names[i]
+        }
+        for j in 0..i {
+            if c.functions[j].symbol == c.functions[i].symbol { return "duplicate function symbol" }
+        }
+        if i > 0 && c.functions[i - 1].callee != c.functions[i].symbol {
+            return "call does not resolve to the approved import"
+        }
+    }
+    return if import_approval_contract(approval, c) { "" } else { "unsupported approved return contract" }
+}
+
+export function import_approved_result(c: ptr<ImportClosure>, input: i32) -> i32 {
+    return ((((input + c.addend) % 256) ^ c.mask) * c.multiplier) % 256
+}

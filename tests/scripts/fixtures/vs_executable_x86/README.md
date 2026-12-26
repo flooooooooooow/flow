@@ -45,6 +45,30 @@ and all 256 ordered path/result rows. The x86 model admits only the complete
 equality conditional move and a terminal return. Different compiler
 instruction selections can be unsupported.
 
+`joined_byte.flow` assigns a value-producing conditional to an explicit
+immutable `u8` local, then returns that byte plus a positive decimal byte
+literal. There are one or two direct tests of the original byte parameter
+against distinct decimal byte literals, with the second test in the first
+`else` arm. The hit arms are byte literals. The final miss arm can also
+use the original parameter. The corresponding sidecar wraps the same
+conditional and addition in `ensures result == (…) % 256`. Replay checks
+the full source construct against the pre-erasure AST and checks each
+post-join `therefore` assertion for all 256 inputs.
+
+The typed model checks the two arms, each `scf.yield`, the joined SSA value,
+and the arithmetic after the join. The intermediate `cf` dialect is a
+transient step in the trusted lowering pipeline. Independent replay checks
+the typed `scf` input and the resulting raw LLVM. The raw LLVM model checks
+the entire acyclic graph, each SSA operand's width and definition, both incoming
+predecessors of each `phi`, and the return expression's use of the outer
+`phi`. Replay evaluates the branch trace, joined value and return for
+every input. A trace counterexample reports the source, typed and LLVM trace
+identifiers. The native checker admits measured register-only equality
+conditional-move leaves and checks every return of the exact named
+symbol. Code generation outside that instruction profile is unsupported.
+Version 8 receipts record the validated source, typed structure and raw
+LLVM graph plus all 256 ordered path, join and result rows through EOF.
+
 Approve a separate sidecar with one line of the form
 `ensures result == (expression) % 256`, followed by a newline. Use the
 source parameter names (for example, `left` and `right`) and the same literals,
@@ -63,7 +87,7 @@ checker="$(./flow tool --path "$fixtures/contract.flow")"
 producer="$(./flow tool --path "$fixtures/contract_producer.flow")"
 scratch="$(mktemp -d)"
 
-for name in increment add_two affine square staged renamed proved distance composed guarded_byte; do
+for name in increment add_two affine square staged renamed proved distance composed guarded_byte joined_byte; do
   "$producer" "$fixtures/$name.flow" "$fixtures/$name.contract" \
     "$compiler" "$checker" "$scratch/$name" &&
   "$checker" "$fixtures/$name.flow" "$fixtures/$name.contract" \
@@ -131,10 +155,11 @@ typed and LLVM fragments, and the caller's sidecar approval.
 
 The proof covers the admitted bounded return-value profile. Calls outside
 the two-function form, imports, mutation, memory, effects, other control
-flow and executable comparisons, shifts, division, `assume`, proof methods
-and loop invariants are outside
-this profile and fail closed. In particular, comparisons and shifts remain
-excluded pending the C-versus-typed narrowing decision recorded in #2116.
+flow, general value-producing comparisons, shifts, division, `assume`,
+proof methods and loop invariants are outside this profile and fail closed.
+The admitted direct equality predicates compare the original byte parameter
+with a byte literal. The C-versus-typed narrowing decision for comparisons
+of promoted expressions and for shifts remains open in #2116.
 
 ```text
 ./flow tool tests/scripts/vs_executable_x86.flow --mlir

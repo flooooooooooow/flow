@@ -179,3 +179,48 @@ export function authored_machine_eval_pair(data: ptr<u8>, size: i64, arg: u8, se
 export function authored_machine_eval(data: ptr<u8>, size: i64, arg: u8) -> i32 {
     return authored_machine_eval_pair(data, size, arg, -1)
 }
+
+# The measured join uses only register-value preparation, a byte CMP on DIL,
+# equality conditional moves, and RET. All admitted preparation preserves ZF.
+export function authored_join_machine(data: ptr<u8>, size: i64, arg: u8) -> i32 {
+    if data == null || size <= 0 || size > 48 { return -1 }
+    let mut m: AuthoredMachine
+    m.data = data
+    m.size = size
+    m.next = 0
+    for i in 0..16 { m.low[i] = -1 }
+    m.low[7] = arg as i32
+    let mut equal: i32 = -1
+    let mut selections: i32 = 0
+    while m.next < size {
+        let first: i32 = machine_imm(&m, 1)
+        if first == 0xc3 {
+            return if m.next == size && equal < 0 && selections > 0 { m.low[0] } else { -1 }
+        }
+        let rex: i32 = if first >= 0x40 && first <= 0x47 { first } else { 0 }
+        let op: i32 = if rex != 0 { machine_imm(&m, 1) } else { first }
+        if op == 0x80 {
+            if equal >= 0 || selections >= 2 || rex != 0x40 || machine_imm(&m, 1) != 0xff { return -1 }
+            let literal: i32 = machine_imm(&m, 1)
+            if literal < 0 || m.low[7] < 0 { return -1 }
+            equal = if m.low[7] == literal { 1 } else { 0 }
+        } elif op == 0x0f {
+            let second: i32 = machine_imm(&m, 1)
+            if second == 0xb6 {
+                if !machine_modrm(&m, 0, rex, true) { return -1 }
+            } elif (second == 0x44 || second == 0x45) && equal >= 0 {
+                let modrm: i32 = machine_imm(&m, 1)
+                if modrm < 192 || (rex & 2) != 0 { return -1 }
+                let dest: i32 = machine_reg((modrm >> 3) & 7, (rex & 4) * 2, false, rex)
+                let src: i32 = machine_reg(modrm & 7, (rex & 1) * 8, false, rex)
+                if dest < 0 || src < 0 || m.low[dest] < 0 || m.low[src] < 0 { return -1 }
+                if (second == 0x44) == (equal == 1) { m.low[dest] = m.low[src] }
+                equal = -1
+                selections = selections + 1
+            } else { return -1 }
+        } elif op == 0x8d || (op >= 0x88 && op <= 0x8b) || (op >= 0xb0 && op <= 0xbf) {
+            if !machine_step(&m, op, rex) { return -1 }
+        } else { return -1 }
+    }
+    return -1
+}

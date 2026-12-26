@@ -2,6 +2,7 @@
 # the independently admitted source model. This parser does not typecheck
 # proof statements: the source model admits only operands of known byte type.
 import "compiler/src/parser.flow"
+import "tools/flow_cli/sys.flow"
 import "compiler/src/token.flow"
 import "compiler/src/ast.flow"
 import "tools/vs_executable/io.flow"
@@ -107,4 +108,76 @@ function matching_guard(nodes: ptr<AstNode>, root: i32, guard: AuthoredGuard,
         nodes[eq.a].kind != AST_IDENT || nodes[eq.a].start != guard.predicate_start ||
         nodes[eq.b].kind != AST_INT || nodes[eq.b].ival != guard.compare { return false }
     return matching_statements(nodes, nodes[yes].a, hit) && matching_statements(nodes, nodes[branch].next, miss)
+}
+
+function matching_join_choice(nodes: ptr<AstNode>, id: i32, join: ptr<AuthoredJoinSource>, slot: i32) -> bool {
+    if id == AST_NONE || nodes[id].kind != AST_IF_EXPR { return false }
+    let node: AstNode = nodes[id]
+    if node.a == AST_NONE || node.c == AST_NONE { return false }
+    let eq: AstNode = nodes[node.a]
+    let predicate: Token = join.predicate[slot]
+    let literal: Token = join.compare[slot]
+    let hit: Token = join.hit[slot]
+    if eq.kind != AST_BINOP || eq.ival != TOK_EQEQ ||
+        !matching_operand(nodes, eq.a, predicate.start, predicate.end, -1) ||
+        !matching_operand(nodes, eq.b, literal.start, literal.end, if slot == 0 { join.choice.first } else { join.choice.second }) ||
+        !matching_operand(nodes, node.b, hit.start, hit.end, if slot == 0 { join.choice.hit } else { join.choice.next_hit }) {
+        return false
+    }
+    if slot + 1 < join.choice.count { return matching_join_choice(nodes, node.c, join, slot + 1) }
+    return matching_operand(nodes, node.c, join.miss.start, join.miss.end, join.choice.miss)
+}
+
+function matching_join_name(source: Bytes, node: AstNode, name: string) -> bool {
+    let size: i64 = (node.name_end - node.name_start) as i64
+    return size == s_len(name) as i64 && node.name_start >= 0 && node.name_end <= source.len &&
+        memcmp(&source.data[node.name_start], name as ptr<u8>, size) == 0
+}
+
+function matching_join_byte_type(source: Bytes, nodes: ptr<AstNode>, id: i32) -> bool {
+    return id != AST_NONE && nodes[id].kind == AST_TYPE && matching_join_name(source, nodes[id], "u8")
+}
+
+function matching_join_ast(source: Bytes, nodes: ptr<AstNode>, root: i32, join: ptr<AuthoredJoinSource>) -> bool {
+    let item: i32 = nodes[root].a
+    if item == AST_NONE || nodes[item].kind != AST_EXPORT || nodes[item].next != AST_NONE { return false }
+    let f: i32 = nodes[item].a
+    if f == AST_NONE || nodes[f].kind != AST_FN || nodes[f].ival != 0 ||
+        !matching_join_name(source, nodes[f], join.signature.symbol) ||
+        !matching_join_byte_type(source, nodes, nodes[f].b) { return false }
+    let parameter: i32 = nodes[f].a
+    if parameter == AST_NONE || nodes[parameter].kind != AST_PARAM || nodes[parameter].next != AST_NONE ||
+        !matching_join_name(source, nodes[parameter], join.signature.parameter) ||
+        !matching_join_byte_type(source, nodes, nodes[parameter].a) { return false }
+    let body: i32 = nodes[f].c
+    if body == AST_NONE || nodes[body].kind != AST_BLOCK { return false }
+    let local: i32 = nodes[body].a
+    if local == AST_NONE { return false }
+    let binding: AstNode = nodes[local]
+    if binding.kind != AST_LET || binding.ival != 0 || binding.name_start != join.local_name.start ||
+        binding.name_end != join.local_name.end || !matching_join_byte_type(source, nodes, binding.a) ||
+        nodes[binding.a].start != join.local_type.start || nodes[binding.a].end != join.local_type.end ||
+        !matching_join_choice(nodes, binding.b, join, 0) { return false }
+    let mut id: i32 = binding.next
+    for i in 0..join.assertions.assertion_count {
+        if id == AST_NONE || nodes[id].kind != AST_THEREFORE ||
+            !matching_assertion(nodes, nodes[id], join.assertions.assertions[i], 1) { return false }
+        id = nodes[id].next
+    }
+    if id == AST_NONE || nodes[id].kind != AST_RETURN || nodes[id].next != AST_NONE || nodes[id].a == AST_NONE {
+        return false
+    }
+    let ret: AstNode = nodes[nodes[id].a]
+    return ret.kind == AST_BINOP && ret.ival == TOK_PLUS &&
+        matching_operand(nodes, ret.a, join.return_local.start, join.return_local.end, -1) &&
+        matching_operand(nodes, ret.b, join.return_addend.start, join.return_addend.end, join.choice.addend)
+}
+
+export function authored_join_assertions_match(source: Bytes, join: ptr<AuthoredJoinSource>) -> bool {
+    let mut parser: Parser = flowc_parser_new(source.data, source.len as i32, 1024)
+    let root: i32 = flowc_parse_program(&parser)
+    let ok: bool = root != AST_NONE && parser.err == 0 && parser.cur.kind == TOK_EOF &&
+        parser.cur.start == source.len as i32 && matching_join_ast(source, parser.arena.nodes, root, join)
+    flowc_parser_free(parser)
+    return ok
 }

@@ -1,0 +1,1 @@
+ensures result == 255 + 8 * points * ( points + 1 ) / 2

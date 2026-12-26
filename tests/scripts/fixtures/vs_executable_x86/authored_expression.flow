@@ -25,6 +25,17 @@ export struct AuthoredAssertion {
     right_literal: i32,
 }
 
+# -1 denotes the unchanged input in the final else arm.
+export struct AuthoredJoinChoice {
+    count: i32,
+    first: i32,
+    second: i32,
+    hit: i32,
+    next_hit: i32,
+    miss: i32,
+    addend: i32,
+}
+
 export struct AuthoredExpression {
     nodes: [ByteTerm; 31],
     count: i32,
@@ -32,6 +43,8 @@ export struct AuthoredExpression {
     assertions: [AuthoredAssertion; 8],
     assertion_count: i32,
     guarded: bool,
+    joined: bool,
+    join_choice: AuthoredJoinChoice,
     guard_byte: i32,
     guard_hit: i32,
     guard_miss: i32,
@@ -55,6 +68,20 @@ export struct AuthoredGuard {
     signature: AuthoredSignature,
     compare: i32,
     predicate_start: i32,
+}
+
+export struct AuthoredJoinSource {
+    signature: AuthoredSignature,
+    choice: AuthoredJoinChoice,
+    predicate: [Token; 2],
+    compare: [Token; 2],
+    hit: [Token; 2],
+    miss: Token,
+    local_name: Token,
+    local_type: Token,
+    return_local: Token,
+    return_addend: Token,
+    assertions: AuthoredExpression,
 }
 
 struct ExpressionCursor {
@@ -281,6 +308,7 @@ function expr_body(cursor: ptr<ExpressionCursor>, expr: ptr<AuthoredExpression>)
     expr.count = 0
     expr.assertion_count = 0
     expr.guarded = false
+    expr.joined = false
     while true {
         if cursor.token.kind == TOK_KEYWORD && cursor.token.kw == KW_LET {
             if !expr_local(cursor, expr) { return false }
@@ -319,6 +347,121 @@ export function authored_guard_source(source: Bytes, hit: ptr<AuthoredExpression
     guard.compare = compare
     guard.predicate_start = start
     return true
+}
+
+function expr_join_byte(cursor: ptr<ExpressionCursor>) -> i32 {
+    if cursor.token.kind != TOK_INT { return -1 }
+    let value: i32 = expr_int(cursor)
+    if value >= 0 { expr_advance(cursor) }
+    return value
+}
+
+# One or two direct tests in an else chain. The measured typed form uses
+# i32 literal hit arms and a byte literal or the original byte on the miss.
+function expr_join_if(cursor: ptr<ExpressionCursor>, join: ptr<AuthoredJoinSource>, index: i32) -> bool {
+    if !expr_take(cursor, TOK_KEYWORD, "if") { return false }
+    join.predicate[index] = cursor.token
+    if !expr_take(cursor, TOK_IDENT, cursor.parameter) || !expr_take(cursor, TOK_EQEQ, "==") { return false }
+    join.compare[index] = cursor.token
+    let compare: i32 = expr_join_byte(cursor)
+    if compare < 0 || !expr_take(cursor, TOK_LBRACE, "{") { return false }
+    join.hit[index] = cursor.token
+    let hit: i32 = expr_join_byte(cursor)
+    if hit < 0 || !expr_take(cursor, TOK_RBRACE, "}") || !expr_take(cursor, TOK_KEYWORD, "else") ||
+        !expr_take(cursor, TOK_LBRACE, "{") { return false }
+    if index == 0 {
+        join.choice.first = compare
+        join.choice.hit = hit
+    } else {
+        if compare == join.choice.first { return false }
+        join.choice.second = compare
+        join.choice.next_hit = hit
+    }
+    join.choice.count = index + 1
+    if cursor.token.kind == TOK_KEYWORD && cursor.token.kw == KW_IF {
+        if index != 0 || !expr_join_if(cursor, join, 1) { return false }
+    } else {
+        join.miss = cursor.token
+        if expr_take(cursor, TOK_IDENT, cursor.parameter) { join.choice.miss = -1 }
+        else {
+            join.choice.miss = expr_join_byte(cursor)
+            if join.choice.miss < 0 { return false }
+        }
+    }
+    return expr_take(cursor, TOK_RBRACE, "}")
+}
+
+export function authored_join_source(source: Bytes, join: ptr<AuthoredJoinSource>) -> bool {
+    if source.data == null || source.len <= 0 || source.len > 4096 { return false }
+    let mut cursor: ExpressionCursor = expr_cursor(source)
+    let signature: AuthoredSignature = expr_signature(&cursor)
+    if signature.symbol == "" || signature.second != "" || !expr_take(&cursor, TOK_KEYWORD, "let") { return false }
+    join.local_name = cursor.token
+    let local: string = expr_name(&cursor)
+    if local == "" || local == signature.parameter || !expr_take(&cursor, TOK_COLON, ":") { return false }
+    join.local_type = cursor.token
+    if !expr_take(&cursor, TOK_IDENT, "u8") || !expr_take(&cursor, TOK_EQ, "=") { return false }
+    join.choice.second = -1
+    join.choice.next_hit = -1
+    if !expr_join_if(&cursor, join, 0) { return false }
+    join.signature = signature
+    join.assertions.count = 0
+    join.assertions.assertion_count = 0
+    cursor.local_count = 1
+    cursor.names[0] = local
+    # Supply the independently computed join value as a second model input.
+    cursor.locals[0] = expr_node(&join.assertions, TOK_IDENT, 1, 0)
+    while expr_token_is(&cursor, "therefore") {
+        if !expr_assertion(&cursor, &join.assertions) { return false }
+    }
+    if !expr_take(&cursor, TOK_KEYWORD, "return") { return false }
+    join.return_local = cursor.token
+    if !expr_take(&cursor, TOK_IDENT, local) || !expr_take(&cursor, TOK_PLUS, "+") { return false }
+    join.return_addend = cursor.token
+    join.choice.addend = expr_join_byte(&cursor)
+    return join.choice.addend > 0 && expr_take(&cursor, TOK_RBRACE, "}") && expr_finished(cursor)
+}
+
+export function authored_join_postcondition(spec: Bytes, parameter: string, expr: ptr<AuthoredExpression>) -> bool {
+    if spec.data == null || spec.len <= 0 || spec.len > AUTHORED_SPEC_CAP || spec.data[spec.len - 1] != 10 { return false }
+    for i in 0..spec.len - 1 {
+        let byte: u8 = spec.data[i]
+        if byte != 9 && (byte < 32 || byte > 126) { return false }
+    }
+    let mut cursor: ExpressionCursor = expr_cursor(spec)
+    cursor.parameter = parameter
+    let mut join: AuthoredJoinSource
+    join.choice.second = -1
+    join.choice.next_hit = -1
+    if !expr_take(&cursor, TOK_IDENT, "ensures") || !expr_take(&cursor, TOK_IDENT, "result") ||
+        !expr_take(&cursor, TOK_EQEQ, "==") || !expr_take(&cursor, TOK_LPAREN, "(") ||
+        !expr_join_if(&cursor, &join, 0) || !expr_take(&cursor, TOK_PLUS, "+") { return false }
+    join.choice.addend = expr_join_byte(&cursor)
+    if join.choice.addend < 0 || !expr_take(&cursor, TOK_RPAREN, ")") ||
+        !expr_take(&cursor, TOK_PERCENT, "%") || !expr_take(&cursor, TOK_INT, "256") || !expr_finished(cursor) {
+        return false
+    }
+    expr.join_choice = join.choice
+    expr.joined = true
+    expr.guarded = false
+    return true
+}
+
+export function authored_join_path(choice: AuthoredJoinChoice, input: i32) -> i32 {
+    if input == choice.first { return 0 }
+    if choice.count == 2 && input == choice.second { return 1 }
+    return choice.count
+}
+
+export function authored_join_value(choice: AuthoredJoinChoice, input: i32) -> i32 {
+    let path: i32 = authored_join_path(choice, input)
+    if path == 0 { return choice.hit }
+    if choice.count == 2 && path == 1 { return choice.next_hit }
+    return if choice.miss < 0 { input } else { choice.miss }
+}
+
+export function authored_join_eval(choice: AuthoredJoinChoice, input: i32) -> i32 {
+    return (authored_join_value(choice, input) + choice.addend) & 255
 }
 
 export function authored_source(source: Bytes, expr: ptr<AuthoredExpression>) -> bool {
@@ -367,6 +510,7 @@ export function authored_postcondition_pair(spec: Bytes, parameter: string, seco
     expr.count = 0
     expr.assertion_count = 0
     expr.guarded = false
+    expr.joined = false
     let prefix: string = "ensures result == ("
     let suffix: string = ") % 256\n"
     let begin: i64 = s_len(prefix) as i64
@@ -406,6 +550,7 @@ export function authored_guard_postcondition(spec: Bytes, parameter: string, exp
     let miss: i32 = expr_int(&cursor)
     expr_advance(&cursor)
     if miss < 0 || !expr_take(&cursor, TOK_RBRACE, "}") || !expr_finished(cursor) { return false }
+    expr.joined = false
     expr.guarded = true
     expr.guard_byte = compare
     expr.guard_hit = hit
@@ -445,6 +590,7 @@ function authored_expr_values(expr: ptr<AuthoredExpression>, x: i32, y: i32, sou
 }
 
 export function authored_expr_eval_pair(expr: ptr<AuthoredExpression>, x: i32, y: i32, source: bool) -> i32 {
+    if expr.joined { return authored_join_eval(expr.join_choice, x) }
     if expr.guarded { return if x == expr.guard_byte { expr.guard_hit } else { expr.guard_miss } }
     let mut values: [i64; 31]
     if !authored_expr_values(expr, x, y, source, &values[0]) { return -1 }

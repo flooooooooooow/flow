@@ -175,7 +175,10 @@ export function authored_composition_llvm(input: Bytes, helper: string, entry: s
     let start: i32 = split + s_len(separator)
     let end: i32 = s_len(text) - s_len(LLVM_FOOTER)
     if end <= start { return false }
-    let body: string = s_slice(text, start, end)
+    return llvm_terminal_call(s_slice(text, start, end), helper, entry, entry_arg)
+}
+
+function llvm_terminal_call(body: string, helper: string, entry: string, entry_arg: ptr<AuthoredLlvm>) -> bool {
     let lines: ptr<ProcStrs> = s_lines(body)
     let count: i32 = sl_len(lines)
     if count < 2 || count >= LLVM_SLOTS { return false }
@@ -191,6 +194,36 @@ export function authored_composition_llvm(input: Bytes, helper: string, entry: s
     if !authored_llvm(llvm_text_bytes(modeled), entry, entry_arg) { return false }
     entry_arg.record = entry_arg.record + "llvm-call=" + call + "\nllvm-call-return=" + result + "\n"
     return true
+}
+
+# Consume every function, the fixed module preamble/footer and no extra definitions.
+export function authored_import_llvm(input: Bytes, symbols: ptr<string>, count: i32,
+                                     bodies: ptr<AuthoredLlvm>) -> bool {
+    if input.data == null || input.len <= 0 || input.len > AUTHORED_LLVM_CAP || count < 2 || count > 3 { return false }
+    let mut bytes: [u8; 4097]
+    for i in 0..input.len {
+        let ch: u8 = input.data[i]
+        if ch != 9 && ch != 10 && (ch < 32 || ch > 126) { return false }
+        bytes[i] = ch
+    }
+    bytes[input.len] = 0
+    let text: string = &bytes[0] as string
+    let args: string = "(i8 %0) {\n"
+    let first: string = LLVM_PREFIX + symbols[0] + args
+    if !s_starts(text, first) || !s_ends(text, LLVM_FOOTER) { return false }
+    let mut start: i32 = s_len(first)
+    for i in 0..count {
+        let mut separator: string = LLVM_FOOTER
+        if i + 1 < count { separator = "}\n\ndefine i8 @" + symbols[i + 1] + args }
+        let end: i32 = s_find(text, separator, start)
+        if end <= start { return false }
+        let body: string = s_slice(text, start, end)
+        if i == 0 {
+            if !authored_llvm(llvm_text_bytes(first + body + LLVM_FOOTER), symbols[i], &bodies[i]) { return false }
+        } elif !llvm_terminal_call(body, symbols[i - 1], symbols[i], &bodies[i]) { return false }
+        start = end + s_len(separator)
+    }
+    return start == s_len(text)
 }
 
 function llvm_value(values: ptr<u32>, operand: i64) -> u32 {
