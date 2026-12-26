@@ -23,10 +23,9 @@ function matching_assertion(nodes: ptr<AstNode>, node: AstNode, claim: AuthoredA
         matching_operand(nodes, eq.b, claim.right_start, claim.right_end, claim.right_literal)
 }
 
-function matching_body(p: ptr<Parser>, root: i32, expr: ptr<AuthoredExpression>) -> bool {
+function matching_export(p: ptr<Parser>, item: i32, expr: ptr<AuthoredExpression>) -> bool {
     let nodes: ptr<AstNode> = p.arena.nodes
-    let item: i32 = nodes[root].a
-    if item == AST_NONE || nodes[item].kind != AST_EXPORT || nodes[item].next != AST_NONE { return false }
+    if item == AST_NONE || nodes[item].kind != AST_EXPORT { return false }
     let f: i32 = nodes[item].a
     if f == AST_NONE || nodes[f].kind != AST_FN { return false }
     let body: i32 = nodes[f].c
@@ -54,8 +53,24 @@ function matching_body(p: ptr<Parser>, root: i32, expr: ptr<AuthoredExpression>)
 export function authored_assertions_match(source: Bytes, expr: ptr<AuthoredExpression>) -> bool {
     let mut parser: Parser = flowc_parser_new(source.data, source.len as i32, 1024)
     let root: i32 = flowc_parse_program(&parser)
-    let ok: bool = root != AST_NONE && parser.err == 0 && parser.cur.kind == TOK_EOF &&
-        parser.cur.start == source.len as i32 && matching_body(&parser, root, expr)
+    let nodes: ptr<AstNode> = parser.arena.nodes
+    let item: i32 = if root == AST_NONE { AST_NONE } else { nodes[root].a }
+    let ok: bool = parser.err == 0 && parser.cur.kind == TOK_EOF && parser.cur.start == source.len as i32 &&
+        item != AST_NONE && nodes[item].next == AST_NONE && matching_export(&parser, item, expr)
+    flowc_parser_free(parser)
+    return ok
+}
+
+export function authored_composition_assertions_match(source: Bytes, helper: ptr<AuthoredExpression>,
+                                                      entry: ptr<AuthoredExpression>) -> bool {
+    let mut parser: Parser = flowc_parser_new(source.data, source.len as i32, 1024)
+    let root: i32 = flowc_parse_program(&parser)
+    let nodes: ptr<AstNode> = parser.arena.nodes
+    let first: i32 = if root == AST_NONE { AST_NONE } else { nodes[root].a }
+    let second: i32 = if first == AST_NONE { AST_NONE } else { nodes[first].next }
+    let ok: bool = parser.err == 0 && parser.cur.kind == TOK_EOF && parser.cur.start == source.len as i32 &&
+        second != AST_NONE && nodes[second].next == AST_NONE &&
+        matching_export(&parser, first, helper) && matching_export(&parser, second, entry)
     flowc_parser_free(parser)
     return ok
 }

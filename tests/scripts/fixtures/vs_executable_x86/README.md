@@ -22,6 +22,18 @@ the return. Each operand is a parameter, an already declared byte local, or
 a decimal byte literal. Assertions share the source model's 31-node cap.
 See `proved.flow` for the existing proof syntax in an authored program.
 
+`composed.flow` exercises a second form with exactly two unary byte
+exports in the same source. Define the helper first and end the entry
+with one direct call to it. The argument must be a byte literal, the
+entry parameter or an already defined byte local. The sidecar names the
+entry parameter. Replay checks the helper for all 256 bytes at source,
+typed MLIR and raw LLVM, then checks the call argument and composed
+result for all 256 entry inputs. The receipt records both bodies'
+assertions and IR obligations and the source call and argument spans.
+The linked entry must satisfy the existing straight-line machine model.
+This requires the build to inline or otherwise eliminate the call from
+the entry. The helper's separately emitted machine code has no guarantee.
+
 Approve a separate sidecar with one line of the form
 `ensures result == (expression) % 256`, followed by a newline. Use the
 source parameter names (for example, `left` and `right`) and the same literals,
@@ -40,7 +52,7 @@ checker="$(./flow tool --path "$fixtures/contract.flow")"
 producer="$(./flow tool --path "$fixtures/contract_producer.flow")"
 scratch="$(mktemp -d)"
 
-for name in increment add_two affine square staged renamed proved distance; do
+for name in increment add_two affine square staged renamed proved distance composed; do
   "$producer" "$fixtures/$name.flow" "$fixtures/$name.contract" \
     "$compiler" "$checker" "$scratch/$name" &&
   "$checker" "$fixtures/$name.flow" "$fixtures/$name.contract" \
@@ -104,8 +116,8 @@ assumptions. It trusts the local checker, selected compiler and backend
 tools, their stable paths, libraries and host, the understood source and
 typed and LLVM fragments, and the caller's sidecar approval.
 
-This is a bounded straight-line return-value proof, not whole-language
-verification. Calls, imports, mutation, memory, effects, control flow,
+The proof covers the admitted bounded return-value profile. Calls outside
+the two-function form, imports, mutation, memory, effects, control flow,
 comparisons in executable code, shifts, division, `assume`, proof methods
 and loop invariants are outside
 this profile and fail closed. In particular, comparisons and shifts remain

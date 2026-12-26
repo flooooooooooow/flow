@@ -1,0 +1,68 @@
+import "tests/mlir_commands/typed_increment_certificate_format.flow"
+import "tests/scripts/fixtures/vs_executable_x86/authored_expression.flow"
+import "tests/scripts/fixtures/vs_executable_x86/authored_assertions.flow"
+import "tests/scripts/fixtures/vs_executable_x86/authored_typed.flow"
+import "tests/scripts/fixtures/vs_executable_x86/authored_llvm.flow"
+import "tools/flow_cli/sys.flow"
+
+function main() -> i32 {
+    let source: string = "export function bump(arg: u8) -> u8 { let one: u8 = 1 therefore one == 1 return arg + one }\n" +
+        "export function transform(value: u8) -> u8 { let arg: u8 = value * 3 therefore value == value return bump(arg) }\n"
+    let mut helper: AuthoredExpression
+    let mut entry: AuthoredExpression
+    let mut composition: AuthoredComposition
+    if !authored_composition_source(typed_cert_text(source), &helper, &entry, &composition) { return 1 }
+    if composition.helper.symbol != "bump" || composition.entry.symbol != "transform" ||
+        helper.assertion_count != 1 || entry.assertion_count != 1 { return 2 }
+    if !authored_composition_assertions_match(typed_cert_text(source), &helper, &entry) { return 8 }
+    let ir: string = "module { func.func @bump(%arg0 : i8) -> i8 { func.return %arg0 : i8 } " +
+        "func.func @transform(%arg0 : i8) -> i8 { %0 = func.call @bump(%arg0) : (i8) -> i8 func.return %0 : i8 } }"
+    let llvm: string = "; ModuleID = 'LLVMDialectModule'\nsource_filename = \"LLVMDialectModule\"\n\n" +
+        "define i8 @bump(i8 %0) {\n  ret i8 %0\n}\n\n" +
+        "define i8 @transform(i8 %0) {\n  %2 = call i8 @bump(i8 %0)\n  ret i8 %2\n}\n\n" +
+        "!llvm.module.flags = !{!0}\n\n!0 = !{i32 2, !\"Debug Info Version\", i32 3}\n"
+    let mut typed_helper: AuthoredTyped
+    let mut typed_argument: AuthoredTyped
+    let mut llvm_helper: AuthoredLlvm
+    let mut llvm_argument: AuthoredLlvm
+    if !authored_composition_typed(typed_cert_text(ir), "bump", "transform", &typed_helper, &typed_argument) { return 9 }
+    if !authored_composition_llvm(typed_cert_text(llvm), "bump", "transform", &llvm_helper, &llvm_argument) { return 10 }
+    for value in 0..256 {
+        let argument: i32 = authored_expr_eval(&entry, value, true)
+        if argument != (value * 3 & 255) ||
+            authored_expr_eval(&helper, argument, true) != ((value * 3 + 1) & 255) { return 3 }
+        if authored_typed_eval(&typed_helper, value as u8) != value ||
+            authored_typed_eval(&typed_argument, value as u8) != value ||
+            authored_llvm_eval(&llvm_helper, value as u8) != value ||
+            authored_llvm_eval(&llvm_argument, value as u8) != value { return 11 }
+    }
+    if authored_composition_typed(typed_cert_text(s_replace(ir, "call @bump", "call @transform")),
+        "bump", "transform", &typed_helper, &typed_argument) { return 12 }
+    if authored_composition_llvm(typed_cert_text(s_replace(llvm, "call i8 @bump", "call i8 %0")),
+        "bump", "transform", &llvm_helper, &llvm_argument) { return 13 }
+    let emitted: string = "module { func.func @bump(%arg0: i8) -> i8 { " +
+        "%0 = arith.constant 1 : i32 %1 = arith.trunci %0 : i32 to i8 " +
+        "%2 = arith.extui %arg0 : i8 to i32 %3 = arith.extui %1 : i8 to i32 " +
+        "%4 = arith.addi %2, %3 : i32 %5 = arith.trunci %4 : i32 to i8 func.return %5 : i8 } " +
+        "func.func @transform(%arg0: i8) -> i8 { %6 = arith.constant 3 : i32 " +
+        "%7 = arith.extui %arg0 : i8 to i32 %8 = arith.muli %7, %6 : i32 " +
+        "%9 = arith.trunci %8 : i32 to i8 %10 = func.call @bump(%9) : (i8) -> i8 func.return %10 : i8 } }"
+    if !authored_composition_typed(typed_cert_text(emitted), "bump", "transform", &typed_helper, &typed_argument) { return 14 }
+    for value in 0..256 {
+        let argument: i32 = authored_typed_eval(&typed_argument, value as u8)
+        if argument != (value * 3 & 255) ||
+            authored_typed_eval(&typed_helper, argument as u8) != ((value * 3 + 1) & 255) { return 15 }
+    }
+    if authored_composition_source(typed_cert_text(s_replace(source, "bump(arg)", "transform(arg)")),
+        &helper, &entry, &composition) { return 4 }
+    if authored_composition_source(typed_cert_text(s_replace(source, "bump(arg)", "bump(bump(arg))")),
+        &helper, &entry, &composition) { return 5 }
+    if authored_composition_source(typed_cert_text(source + source), &helper, &entry, &composition) { return 6 }
+    if authored_composition_source(typed_cert_text("import other\n" + source), &helper, &entry, &composition) { return 7 }
+    let false_source: string = s_replace(source, "one == 1", "one == 0")
+    if !authored_composition_source(typed_cert_text(false_source), &helper, &entry, &composition) ||
+        !authored_composition_assertions_match(typed_cert_text(false_source), &helper, &entry) ||
+        !s_starts(authored_assertion_witness(&helper, 0, "arg"), "refuted: arg=0 therefore@") ||
+        authored_expr_eval(&helper, 0, true) != 1 { return 16 }
+    return 0
+}

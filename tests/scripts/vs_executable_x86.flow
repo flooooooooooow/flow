@@ -554,14 +554,14 @@ function authored_pair_rows(tools: AuthoredFixture, source: string, spec: string
         write_bytes(path, receipt.data, receipt.len)
 }
 
-function authored_pair_crossed(tools: AuthoredFixture, source: string, spec: string,
-                               good: string, wrong: string, artifact: string, message: string) -> bool {
+function authored_crossed(tools: AuthoredFixture, source: string, spec: string,
+                          good: string, wrong: string, artifact: string, message: string, binary: bool) -> bool {
     let path: string = good + artifact
     let alternate: string = wrong + artifact
     let original: Bytes = snapshot(path, TYPED_CERT_TOOL_CAP)
     let record: string = good + AUTHORED_RECEIPT
     let receipt: Bytes = snapshot(record, AUTHORED_PAIR_RECORD_CAP)
-    let start: i64 = receipt.len - AUTHORED_PAIR_BYTES
+    let start: i64 = if binary { receipt.len - AUTHORED_PAIR_BYTES } else { receipt.len }
     if start <= 0 || original.len <= 0 { return false }
     let before: string = file_digest(path)
     let after: string = file_digest(alternate)
@@ -601,13 +601,48 @@ function authored_pair_controls(tools: AuthoredFixture) -> bool {
         write_text(renamed_spec, s_replace(read_text(spec), "right", "other")) &&
         contract_replay(tools, renamed, spec, positive, 2, "missing or unsupported postcondition") &&
         contract_replay(tools, renamed, renamed_spec, positive, 2, "receipt binding or obligation manifest differs") &&
-        authored_pair_crossed(tools, source, spec, positive, negative, AUTHORED_MLIR,
-            "raw typed MLIR differs from fresh strict emission") &&
-        authored_pair_crossed(tools, source, spec, positive, negative, AUTHORED_LLVM,
-            "raw LLVM differs from fresh translation") &&
-        authored_pair_crossed(tools, source, spec, positive, negative, AUTHORED_ELF,
-            "linked ELF differs from fresh build") &&
+        authored_crossed(tools, source, spec, positive, negative, AUTHORED_MLIR,
+            "raw typed MLIR differs from fresh strict emission", true) &&
+        authored_crossed(tools, source, spec, positive, negative, AUTHORED_LLVM,
+            "raw LLVM differs from fresh translation", true) &&
+        authored_crossed(tools, source, spec, positive, negative, AUTHORED_ELF,
+            "linked ELF differs from fresh build", true) &&
         authored_pair_rows(tools, source, spec, positive)
+}
+
+function authored_composition_controls(tools: AuthoredFixture) -> bool {
+    let base: string = t_root() + "/" + AUTHOR_FIXTURES + "composed"
+    let source: string = base + ".flow"
+    let spec: string = base + ".contract"
+    let positive: string = t_tmp() + "/composed-positive"
+    let wrong: string = t_tmp() + "/composed-wrong"
+    let false_source: string = t_tmp() + "/composed-false.flow"
+    let false_dir: string = t_tmp() + "/composed-false"
+    let wrong_source: string = t_tmp() + "/composed-wrong.flow"
+    if !contract_produce(tools, source, spec, positive) ||
+        !contract_replay(tools, source, spec, positive, 0, "exact linked transform") ||
+        !a_eq_int(t_run_argv(sl_of1(positive + AUTHORED_ELF)), 0, "native composed contract") ||
+        !write_text(false_source, s_replace(read_text(source), "one == 1", "one == 0")) ||
+        !contract_produce(tools, false_source, spec, false_dir) ||
+        !same_bytes(positive + AUTHORED_ELF, false_dir + AUTHORED_ELF) ||
+        !contract_replay(tools, false_source, spec, false_dir, 1, "in helper bump") ||
+        !write_text(wrong_source, s_replace(read_text(source), "bump(arg)", "bump(value)")) ||
+        !contract_produce(tools, wrong_source, spec, wrong) ||
+        !contract_replay(tools, wrong_source, spec, wrong, 1, "value=1 expected=4") ||
+        !authored_crossed(tools, source, spec, positive, wrong, AUTHORED_MLIR,
+                          "raw typed MLIR differs from fresh strict emission", false) ||
+        !authored_crossed(tools, source, spec, positive, wrong, AUTHORED_LLVM,
+                          "raw LLVM differs from fresh translation", false) ||
+        !authored_crossed(tools, source, spec, positive, wrong, AUTHORED_ELF,
+                          "linked ELF differs from fresh build", false) { return false }
+    let record: string = positive + AUTHORED_RECEIPT
+    let clean: string = read_text(record)
+    let marker: string = "helper=bump,arg\n"
+    return a_true("composition receipt binds helper", s_contains(clean, marker)) &&
+        write_text(record, s_replace(clean, marker, "")) &&
+        contract_replay(tools, source, spec, positive, 2, "incomplete or changed proof obligations") &&
+        write_text(record, s_replace(clean, marker, "entry=transform,value\n" + marker)) &&
+        contract_replay(tools, source, spec, positive, 2, "incomplete or changed proof obligations")
 }
 
 function authored_contract(flowc: string, clang: string) -> bool {
@@ -686,7 +721,7 @@ function authored_contract(flowc: string, clang: string) -> bool {
     let unsupported_source: string = t_tmp() + "/unsupported.flow"
     let unsupported_bundle: string = t_tmp() + "/authored-unsupported"
     let unsupported_claim: string = t_tmp() + "/unsupported.contract"
-    return authored_pair_controls(tools) &&
+    return authored_pair_controls(tools) && authored_composition_controls(tools) &&
         contract_produce(tools, other_src, spec, false_claim) &&
         contract_replay(tools, other_src, spec, false_claim, 1, "x=0 expected=1 source=2 typed=2 llvm=2 executable=2") &&
         write_text(unsupported_source, s_replace(read_text(src), "x + 1", "x as u8")) &&
