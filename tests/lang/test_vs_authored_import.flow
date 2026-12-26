@@ -57,12 +57,14 @@ const LLVM: string = "; ModuleID = 'LLVMDialectModule'\n" +
 const APPROVAL: string = "closure entry.flow -> middle.flow -> worker.flow\n" +
     "ensures result == 2 * ( ( ( value + 250 ) % 256 ) ^ 13 ) % 256\n"
 const ENTRY: string = "import \"middle.flow\"\nexport function dispatch(value: u8) -> u8 {\n" +
-    "    let adjusted: u8 = value + 250\n    return transform(adjusted)\n}\n"
+    "    therefore value == value\n    let adjusted: u8 = value + 250\n" +
+    "    therefore adjusted == adjusted\n    return transform(adjusted)\n}\n"
 const MIDDLE: string = "import \"worker.flow\"\nexport function transform(next: u8) -> u8 {\n" +
-    "    let masked: u8 = next ^ 13\n    return worker(masked)\n}\n"
-const WORKER: string = "export function worker(y: u8) -> u8 { return y * 2 }\n"
+    "    therefore next == next\n    let masked: u8 = next ^ 13\n" +
+    "    therefore masked == masked\n    return worker(masked)\n}\n"
+const WORKER: string = "export function worker(y: u8) -> u8 {\n    therefore y == y\n    return y * 2\n}\n"
 
-function parse_source(c: ptr<ImportClosure>) -> bool {
+function parse_source(c: ptr<ImportClosure>, middle: string) -> bool {
     let work: string = mktemp_dir_default()
     if work == "" { return false }
     defer rm_rf(work)
@@ -74,12 +76,15 @@ function parse_source(c: ptr<ImportClosure>) -> bool {
         !write_text(work + "/middle.flow", s_replace(MIDDLE, "worker.flow", "../worker.flow")) ||
         import_scan(work, approval, c) != "unsupported source or import at middle.flow" ||
         !write_text(work + "/middle.flow", MIDDLE) { return false }
-    return import_scan(work, approval, c) == "" && c.count == 3
+    if !write_text(work + "/middle.flow", s_replace(MIDDLE, "therefore next == next", "therefore masked == masked")) ||
+        import_scan(work, approval, c) != "unsupported source or import at middle.flow" ||
+        !write_text(work + "/middle.flow", middle) { return false }
+    return import_scan(work, approval, c) == "" && c.count == 3 && import_assertion_count(c) == 5
 }
 
 function main() -> i32 {
     let mut c: ImportClosure
-    if !parse_source(&c) { return 7 }
+    if !parse_source(&c, MIDDLE) { return 7 }
 
     let mut values: ImportValues
     let mut bytes: [u8; 3072]
@@ -89,6 +94,14 @@ function main() -> i32 {
     let typed: Bytes = typed_cert_text(TYPED)
     let raw: Bytes = typed_cert_text(LLVM)
     if import_model(&c, typed, raw, rows) != "" { return 1 }
+    let false_middle: string = s_replace(MIDDLE, "therefore masked == masked", "therefore masked == 0")
+    let mut false_closure: ImportClosure
+    let proof_at: i32 = s_find(false_middle, "therefore masked", 0)
+    let witness: string = "assertion middle.flow transform next=0 therefore@" + s_itoa(proof_at) + " left=13 right=0"
+    if !parse_source(&false_closure, false_middle) || import_model(&false_closure, typed, raw, rows) != witness { return 8 }
+    if import_native(&c, raw) != "unsupported linked ELF entry: expected a static Linux x86-64 ELF executable" {
+        return 9
+    }
     let changed_typed: Bytes = typed_cert_text(s_replace(TYPED, "constant 13", "constant 141"))
     if import_model(&c, changed_typed, raw, rows) !=
         "typed call argument transform next=0: expected 13, observed 141" { return 2 }

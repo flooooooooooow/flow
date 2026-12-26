@@ -1,0 +1,88 @@
+import "tests/mlir_commands/authored_guard_inventory_controls.flow"
+import "tests/mlir_commands/typed_increment_certificate_format.flow"
+import "tests/mlir_commands/typed_increment_emission.flow"
+import "tests/scripts/fixtures/vs_executable_x86/authored_expression.flow"
+import "tests/scripts/fixtures/vs_executable_x86/guard_inventory.flow"
+import "tools/flow_cli/flowc_build.flow"
+import "tools/flow_cli/sys.flow"
+import "tools/vs_executable/io.flow"
+
+const FIXTURES: string = "/tests/scripts/fixtures/vs_executable_x86/"
+
+function check_inventory(source: Bytes, work: string, mutations: bool) -> bool {
+    let mut guard: AuthoredGuard
+    let mut hit: AuthoredExpression
+    let mut miss: AuthoredExpression
+    if !authored_guard_source(source, &hit, &miss, &guard) { return false }
+    let actual: Bytes = snapshot(work + GUARD_INVENTORY, GUARD_INVENTORY_CAP)
+    let error: string = check_guard_inventory(source, guard, &hit, &miss, actual, actual)
+    if error != "" {
+        errln(error + "\ncompiler:\n" + read_text(work + GUARD_INVENTORY) +
+            "\nchecker:\n" + (expected_guard_inventory(source, guard, &hit, &miss).data as string))
+        return false
+    }
+    if mutations {
+        for i in 0..GUARD_INVENTORY_MUTATIONS {
+            let forged: Bytes = guard_inventory_mutation(actual, i)
+            if check_guard_inventory(source, guard, &hit, &miss, forged, actual) !=
+                "fresh guard typed obligation inventory differed" ||
+                check_guard_inventory(source, guard, &hit, &miss, forged, forged) !=
+                "independent guard typed obligation inventory differed" {
+                errln("guard inventory mutation accepted: " + s_itoa(i))
+                return false
+            }
+        }
+    }
+    return true
+}
+
+function unsupported(compiler: Bytes, source: string, work: string) -> bool {
+    let assertion: string = "        therefore 137 == 137\n"
+    let mut repeated: string = assertion
+    for i in 0..6 { repeated = repeated + assertion }
+    let outside: [string; 9] = [
+        s_replace(source, "octet == 255", "octet < 255"),
+        s_replace(source, "octet == 255", "255 == octet"),
+        s_replace(source, "octet == 255", "octet == 256"),
+        s_replace(source, "octet == 255", "(octet == 255)"),
+        s_replace(source, "return 137", "return octet"),
+        s_replace(source, "therefore 23 == 23", "assume 23 == 23"),
+        s_replace(source, "return 23", "return 23 + 1"),
+        source + "export function extra(byte: u8) -> u8 { return 0 }\n",
+        s_replace(source, assertion, repeated),
+    ]
+    for i in 0..9 {
+        if emit_guard_inventory(typed_cert_text(outside[i]), compiler, work) ||
+            exists(work + "/program.mlir") || exists(work + GUARD_INVENTORY) {
+            errln("guard inventory published outside the admitted profile: " + s_itoa(i))
+            return false
+        }
+    }
+    return true
+}
+
+function main() -> i32 {
+    let root: string = env("FLOW_CLI_ROOT")
+    let compiler: Bytes = snapshot(flowc_host(root), TYPED_CERT_TOOL_CAP)
+    let work: string = mktemp_dir_default()
+    if root == "" || compiler.len <= 0 || work == "" { return 1 }
+    defer rm_rf(work)
+    let original: Bytes = snapshot(root + FIXTURES + "guarded_byte.flow", TYPED_CERT_INPUT_CAP)
+    let renamed: Bytes = snapshot(root + FIXTURES + "renamed_guard.flow", TYPED_CERT_INPUT_CAP)
+    if original.len <= 0 || renamed.len <= 0 { return 2 }
+    if !unsupported(compiler, renamed.data as string, work) { return 3 }
+    if !emit_guard_inventory(original, compiler, work) || !check_inventory(original, work, false) ||
+        !emit_guard_inventory(renamed, compiler, work) || !check_inventory(renamed, work, true) { return 4 }
+
+    let expected: Bytes = snapshot(work + "/program.mlir", TYPED_CERT_INPUT_CAP)
+    let text: string = renamed.data as string
+    let proof_free: Bytes = typed_cert_text(s_replace(s_replace(s_replace(text,
+        "        therefore octet == 255\n", ""), "        therefore 137 == 137\n", ""),
+        "    therefore 23 == 23\n", ""))
+    let wrong_edge: Bytes = typed_cert_text(s_replace(text, "therefore 23 == 23", "therefore octet == 255"))
+    if !emit_guard_inventory(proof_free, compiler, work) || !check_inventory(proof_free, work, false) ||
+        !typed_cert_same(expected, snapshot(work + "/program.mlir", TYPED_CERT_INPUT_CAP)) ||
+        !emit_guard_inventory(wrong_edge, compiler, work) || !check_inventory(wrong_edge, work, false) ||
+        !typed_cert_same(expected, snapshot(work + "/program.mlir", TYPED_CERT_INPUT_CAP)) { return 5 }
+    return 0
+}
