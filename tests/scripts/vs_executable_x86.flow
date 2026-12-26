@@ -686,16 +686,18 @@ function binary_staging_and_abi(tools: AuthoredFixture, source: string, spec: st
     if start <= 0 { return false }
     let prefix: string = s_slice(receipt.data as string, 0, start as i32)
     let wrong_abi: string = s_replace(prefix, "abi=sysv-dil-sil-to-al", "abi=sysv-sil-dil-to-al")
-    let unsupported: string = t_tmp() + "/unsupported-binary.flow"
-    let absent: string = t_tmp() + "/unsupported-inventory-output"
+    let binary_work: string = t_tmp() + "/binary-work"
+    let unsupported: string = binary_work + "/unsupported.flow"
+    let absent: string = binary_work + "/unsupported-evidence"
     if s_eq(wrong_abi, prefix) || !write_binary_receipt(path, wrong_abi, receipt) ||
         !binary_replay(tools, source, spec, good, 2, "receipt binding or obligation manifest differs") ||
         !write_bytes(path, receipt.data, receipt.len) ||
+        !mkdir_p(binary_work) ||
         !write_text(unsupported, s_replace(read_text(source), "left - right", "left / right")) { return false }
-    let count: i32 = sl_len(list_dir(t_tmp()))
+    let count: i32 = sl_len(list_dir(binary_work))
     return binary_produce(tools, unsupported, spec, good, 2, "source outside the typed binary profile") &&
         binary_produce(tools, unsupported, spec, absent, 2, "source outside the typed binary profile") &&
-        !exists(absent) && sl_len(list_dir(t_tmp())) == count &&
+        !exists(absent) && sl_len(list_dir(binary_work)) == count &&
         typed_cert_same(receipt, snapshot(path, AUTHORED_PAIR_RECORD_CAP))
 }
 
@@ -704,13 +706,15 @@ function authored_binary_inventory_controls(tools: AuthoredFixture) -> bool {
     let source: string = fixtures + "obligated_distance.flow"
     let spec: string = fixtures + "distance.contract"
     let other: string = fixtures + "shifted_difference"
-    let good: string = t_tmp() + "/inventoried-binary"
-    let alternate: string = t_tmp() + "/inventoried-binary-alternate"
-    let false_source: string = t_tmp() + "/false-binary-claim.flow"
-    let false_dir: string = t_tmp() + "/inventoried-false-binary"
-    let swapped_source: string = t_tmp() + "/swapped-binary-operands.flow"
-    let swapped: string = t_tmp() + "/inventoried-swapped-binary"
-    let reordered_params: string = t_tmp() + "/reordered-binary-parameters.flow"
+    let binary_work: string = t_tmp() + "/binary-work"
+    if !mkdir_p(binary_work) { return false }
+    let good: string = binary_work + "/inventoried-binary"
+    let alternate: string = binary_work + "/inventoried-binary-alternate"
+    let false_source: string = binary_work + "/false-binary-claim.flow"
+    let false_dir: string = binary_work + "/inventoried-false-binary"
+    let swapped_source: string = binary_work + "/swapped-binary-operands.flow"
+    let swapped: string = binary_work + "/inventoried-swapped-binary"
+    let reordered_params: string = binary_work + "/reordered-binary-parameters.flow"
     let text: string = read_text(source)
     let stale: string = "receipt binding or obligation manifest differs"
     let proved: string = "matched: persisted, fresh compiler and independent binary typed obligations"
