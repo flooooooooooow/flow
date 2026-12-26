@@ -142,8 +142,11 @@ export struct Mlg {
     # the per-array-SSA !llvm.array tag (Python _llvm_array_types)
     v_llarr: ptr<i32>,
     a_llarr: ptr<i32>,
-    # module consts (AST_CONST nodes)
+    # module consts (AST_CONST nodes), and per const whether it is emitted
+    # as an LLVM global array: 0 unknown, 1 eligible, 2 fallback,
+    # 3 eligible and used by a direct read (stable module decision)
     c_node: ptr<i32>,
+    c_glob: ptr<i32>,
     nconst: i32,
     # locals carried through each open loop (Python loop_carried_vars)
     lp_carry: ptr<i32>,
