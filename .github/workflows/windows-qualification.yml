@@ -40,6 +40,9 @@ jobs:
       run:
         shell: msys2 {0}
     steps:
+      - name: Keep source bytes identical to the Linux preparation job
+        shell: pwsh
+        run: git config --global core.autocrlf false
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v4
         with:
@@ -91,9 +94,10 @@ jobs:
             # Native Windows stdio uses CRLF; compare logical lines.
             tr -d '\r' < "$stem-c.out" > "$stem-c.normalized"
             tr -d '\r' < "$stem-mlir.out" > "$stem-mlir.normalized"
+            tr -d '\r' < "compiler/fixtures/mlir/$fixture.out" > "$stem.expected"
             printf 'exit=0\n' >> "$stem-c.normalized"
             printf 'exit=0\n' >> "$stem-mlir.normalized"
-            diff -u "compiler/fixtures/mlir/$fixture.out" "$stem-c.normalized"
+            diff -u "$stem.expected" "$stem-c.normalized"
             diff -u "$stem-c.normalized" "$stem-mlir.normalized"
             cat "$stem-mlir.normalized"
           done
