@@ -1,0 +1,10 @@
+export function bump(arg: u8) -> u8 {
+    let one: u8 = 1
+    therefore one == 1
+    return arg + one
+}
+
+export function transform(value: u8) -> u8 {
+    let arg: u8 = value * 3
+    return bump(arg)
+}

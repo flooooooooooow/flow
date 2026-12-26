@@ -84,10 +84,28 @@ function machine() -> bool {
         authored_machine_eval(&jump[0], 5, 1) < 0
 }
 
+function machine_increment() -> bool {
+    # lea eax, [rdi+rdi*2]; inc al; ret
+    let mut code: [u8; 6] = [0x8d, 0x04, 0x7f, 0xfe, 0xc0, 0xc3]
+    for x in 0..256 {
+        if authored_machine_eval(&code[0], 6, x as u8) != (x * 3 + 1) % 256 { return false }
+    }
+    # INC through memory, INC of unknown CL, INC of AH, and an undefined /2.
+    let rejected: [u8; 4] = [0x07, 0xc1, 0xc4, 0xd0]
+    for i in 0..4 {
+        code[4] = rejected[i]
+        if authored_machine_eval(&code[0], 6, 0) >= 0 { return false }
+    }
+    let mut stack: [u8; 7] = [0x8d, 0x04, 0x7f, 0x40, 0xfe, 0xc4, 0xc3]
+    let mut rex_r: [u8; 7] = [0x8d, 0x04, 0x7f, 0x44, 0xfe, 0xc0, 0xc3]
+    return authored_machine_eval(&stack[0], 7, 0) < 0 && authored_machine_eval(&rex_r[0], 7, 0) < 0
+}
+
 function main() -> i32 {
     if !expression() { return 1 }
     if !typed() { return 2 }
     if !machine() { return 3 }
+    if !machine_increment() { return 5 }
     let mut source: AuthoredExpression
     let mut claim: AuthoredExpression
     let renamed: string = "export function add_one_byte(value: u8) -> u8 { return value + 1 }"

@@ -7,6 +7,7 @@ import "tests/scripts/fixtures/vs_executable_x86/authored_build.flow"
 import "tests/scripts/fixtures/vs_executable_x86/authored_expression.flow"
 import "tests/scripts/fixtures/vs_executable_x86/authored_typed.flow"
 import "tests/scripts/fixtures/vs_executable_x86/authored_llvm.flow"
+import "tests/scripts/fixtures/vs_executable_x86/authored_composition.flow"
 import std.process { proc_argc, proc_argv }
 
 function write_receipt(path: string, prefix: string, claim: ptr<AuthoredExpression>, binary: bool) -> bool {
@@ -58,8 +59,17 @@ function produce(source: Bytes, spec: Bytes, tools: AuthoredTools, checker: Byte
     let mut expression: AuthoredExpression
     let assertions: string = if authored_source(source, &expression) { authored_assertion_record(&expression) }
         else { "source-assertions=unsupported\n" }
-    let receipt_prefix: string = authored_header(source, spec, ir, llvm, elf, tools, checker, sig, claim) +
-        assertions + instructions + llvm_instructions
+    let mut e: AuthoredCompositionEvidence
+    let composition: bool = authored_composition_source(source, &e.source_helper, &e.source_argument, &e.signature)
+    let mut obligations: string = assertions + instructions + llvm_instructions
+    if composition {
+        if !authored_composition_typed(ir, e.signature.helper.symbol, sig.symbol, &e.typed_helper, &e.typed_argument) ||
+            !authored_composition_llvm(llvm, e.signature.helper.symbol, sig.symbol, &e.llvm_helper, &e.llvm_argument) {
+            return reject("unsupported composition IR")
+        }
+        obligations = authored_composition_record(&e)
+    }
+    let receipt_prefix: string = authored_header(source, spec, ir, llvm, elf, tools, checker, sig, claim) + obligations
     if !write_receipt(stage + AUTHORED_RECEIPT, receipt_prefix, claim, arity == 2) ||
         !typed_cert_same(snapshot(stage + AUTHORED_MLIR, TYPED_CERT_INPUT_CAP), ir) ||
         !typed_cert_same(snapshot(stage + AUTHORED_LLVM, AUTHORED_LLVM_CAP), llvm) ||
@@ -76,7 +86,10 @@ function main() -> i32 {
     let compiler: Bytes = snapshot(proc_argv(3), TYPED_CERT_TOOL_CAP)
     let checker: Bytes = snapshot(proc_argv(4), TYPED_CERT_TOOL_CAP)
     if source.len <= 0 || compiler.len <= 0 || checker.len <= 0 { return reject("missing source, compiler or checker") }
-    let sig: AuthoredSignature = authored_signature(source)
+    let mut e: AuthoredCompositionEvidence
+    let sig: AuthoredSignature = if authored_composition_source(source, &e.source_helper, &e.source_argument, &e.signature) {
+        e.signature.entry
+    } else { authored_signature(source) }
     if sig.symbol == "" { return reject("unsupported source signature") }
     let mut claim: AuthoredExpression
     if !authored_postcondition_pair(spec, sig.parameter, sig.second, &claim) { return reject("missing or unsupported postcondition") }

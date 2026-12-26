@@ -39,6 +39,14 @@ export struct AuthoredSignature {
     second: string,
 }
 
+export struct AuthoredComposition {
+    helper: AuthoredSignature,
+    entry: AuthoredSignature,
+    call_start: i32,
+    argument_start: i32,
+    argument_end: i32,
+}
+
 struct ExpressionCursor {
     lex: Lexer,
     token: Token,
@@ -259,25 +267,59 @@ function expr_assertion(cursor: ptr<ExpressionCursor>, expr: ptr<AuthoredExpress
     return true
 }
 
-export function authored_source(source: Bytes, expr: ptr<AuthoredExpression>) -> bool {
+function expr_body(cursor: ptr<ExpressionCursor>, expr: ptr<AuthoredExpression>) -> bool {
     expr.count = 0
     expr.assertion_count = 0
+    while true {
+        if cursor.token.kind == TOK_KEYWORD && cursor.token.kw == KW_LET {
+            if !expr_local(cursor, expr) { return false }
+        } elif expr_token_is(cursor, "therefore") {
+            if !expr_assertion(cursor, expr) { return false }
+        } else { break }
+    }
+    return expr_take(cursor, TOK_KEYWORD, "return")
+}
+
+export function authored_source(source: Bytes, expr: ptr<AuthoredExpression>) -> bool {
     if source.data == null || source.len <= 0 || source.len > 4096 { return false }
     let mut cursor: ExpressionCursor = expr_cursor(source)
     let sig: AuthoredSignature = expr_signature(&cursor)
-    if sig.symbol == "" { return false }
-    while true {
-        if cursor.token.kind == TOK_KEYWORD && cursor.token.kw == KW_LET {
-            if !expr_local(&cursor, expr) { return false }
-        } elif expr_token_is(&cursor, "therefore") {
-            if !expr_assertion(&cursor, expr) { return false }
-        } else { break }
-    }
-    if !expr_take(&cursor, TOK_KEYWORD, "return") { return false }
+    if sig.symbol == "" || !expr_body(&cursor, expr) { return false }
     expr.result = expr_parse(&cursor, expr, 1, 0)
     if expr.result < 0 || cursor.token.kind != TOK_RBRACE { return false }
     expr_advance(&cursor)
     return expr_finished(cursor)
+}
+
+# Exactly two unary exports, helper first, with one terminal direct call.
+# The argument is a byte literal, the parameter, or an already narrowed local.
+export function authored_composition_source(source: Bytes, helper: ptr<AuthoredExpression>,
+                                            entry: ptr<AuthoredExpression>, composition: ptr<AuthoredComposition>) -> bool {
+    if source.data == null || source.len <= 0 || source.len > 4096 { return false }
+    let mut cursor: ExpressionCursor = expr_cursor(source)
+    let helper_sig: AuthoredSignature = expr_signature(&cursor)
+    if helper_sig.symbol == "" || helper_sig.second != "" || !expr_body(&cursor, helper) { return false }
+    helper.result = expr_parse(&cursor, helper, 1, 0)
+    if helper.result < 0 || !expr_take(&cursor, TOK_RBRACE, "}") { return false }
+    cursor.local_count = 0
+    let entry_sig: AuthoredSignature = expr_signature(&cursor)
+    if entry_sig.symbol == "" || entry_sig.symbol == helper_sig.symbol || entry_sig.second != "" ||
+        !expr_body(&cursor, entry) { return false }
+    let call_start: i32 = cursor.token.start
+    if !expr_take(&cursor, TOK_IDENT, helper_sig.symbol) ||
+        !expr_take(&cursor, TOK_LPAREN, "(") { return false }
+    let argument: Token = cursor.token
+    entry.result = expr_assertion_operand(&cursor, entry)
+    if entry.result < 0 { return false }
+    expr_advance(&cursor)
+    if !expr_take(&cursor, TOK_RPAREN, ")") || !expr_take(&cursor, TOK_RBRACE, "}") ||
+        !expr_finished(cursor) { return false }
+    composition.helper = helper_sig
+    composition.entry = entry_sig
+    composition.call_start = call_start
+    composition.argument_start = argument.start
+    composition.argument_end = argument.end
+    return true
 }
 
 export function authored_postcondition_pair(spec: Bytes, parameter: string, second: string, expr: ptr<AuthoredExpression>) -> bool {

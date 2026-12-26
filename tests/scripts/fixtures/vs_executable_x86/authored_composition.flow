@@ -1,0 +1,25 @@
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/fixtures/vs_executable_x86/authored_expression.flow"
+import "tests/scripts/fixtures/vs_executable_x86/authored_typed.flow"
+import "tests/scripts/fixtures/vs_executable_x86/authored_llvm.flow"
+
+export struct AuthoredCompositionEvidence {
+    signature: AuthoredComposition,
+    source_helper: AuthoredExpression,
+    source_argument: AuthoredExpression,
+    typed_helper: AuthoredTyped,
+    typed_argument: AuthoredTyped,
+    llvm_helper: AuthoredLlvm,
+    llvm_argument: AuthoredLlvm,
+}
+
+export function authored_composition_record(e: ptr<AuthoredCompositionEvidence>) -> string {
+    let helper: AuthoredSignature = e.signature.helper
+    let entry: AuthoredSignature = e.signature.entry
+    return "composition=terminal-direct-byte-call/1\nhelper=" + helper.symbol + "," + helper.parameter + "\n" +
+        authored_assertion_record(&e.source_helper) + e.typed_helper.record + e.llvm_helper.record +
+        "entry=" + entry.symbol + "," + entry.parameter + "\n" +
+        "source-call=" + s_itoa(e.signature.call_start) + "," + helper.symbol + "," +
+        s_itoa(e.signature.argument_start) + "," + s_itoa(e.signature.argument_end) + "\n" +
+        authored_assertion_record(&e.source_argument) + e.typed_argument.record + e.llvm_argument.record
+}
