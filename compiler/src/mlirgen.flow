@@ -2642,6 +2642,10 @@ function mlg_expr_mt(m: ptr<Mlg>, e: i32) -> i32 {
         }
         # A memref local's element type (Python _memref_element_type).
         let arr: i32 = m[0].arena.nodes[e].a
+        if mlg_kind(m, arr) == AST_ARRAY_LIT or mlg_kind(m, arr) == AST_INDEX {
+            let amt: i32 = mlg_expr_mt(m, arr)
+            if mlg_is_memref_mt(amt) == 1 { return m[0].mr_elem[amt - MT_MEMREF] }
+        }
         if mlg_kind(m, arr) == AST_IDENT {
             let al: i32 = mlg_find_local(m, mlg_ns(m, arr), mlg_ne(m, arr))
             if al >= 0 and mlg_is_memref_mt(m[0].l_mt[al]) == 1 {
