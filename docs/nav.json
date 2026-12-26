@@ -1417,6 +1417,10 @@
           "path": "research/verified-synthesis-baseline.md"
         },
         {
+          "label": "Verified Programs Roadmap",
+          "path": "research/verified-programs-roadmap.md"
+        },
+        {
           "label": "Jester Recognition Dynamics",
           "path": "research/jester.md"
         }
