@@ -1,6 +1,8 @@
 # @module flowc.cgen
 # @means  Stage-A C emitter: lower a tiny AST subset into a C source buffer.
 
+import .fileio { flowc_env_replace, flowc_stderr_write }
+
 import .token {
     TOK_EQEQ, TOK_NE, TOK_LT, TOK_GT, TOK_LE, TOK_GE,
     TOK_PLUS, TOK_MINUS, TOK_STAR, TOK_SLASH, TOK_PERCENT, TOK_BANG, TOK_AMP,
@@ -87,9 +89,7 @@ extern {
     function malloc(n: i32) -> ptr<u8>
     function free(p: ptr<u8>) -> void
     function getenv(name: string) -> string
-    function setenv(name: string, value: string, overwrite: i32) -> i32
     function atoi(s: string) -> i32
-    function write(fd: i32, buf: string, n: i64) -> i64
     function snprintf(buf: ptr<u8>, n: i64, fmt: string, ...) -> i32
     function strtod(s: ptr<u8>, end: ptr<u8>) -> f64
     function strcmp(a: string, b: string) -> i32
@@ -7030,15 +7030,15 @@ function flowc_cgen_plan_choose(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, 
         flowc_plan_puts(&et, "C generation error: ")
         flowc_plan_puts(&et, choice.reason)
         flowc_plan_puts(&et, "\n")
-        let _we: i64 = write(2, et.buf as string, et.len as i64)
+        let _we: i64 = flowc_stderr_write(et.buf as string, et.len as i64)
         w[0].err = 1
         return PlanChoice { plan: FLOWC_PLAN_INSERTION, reason: choice.reason }
     }
     if report != null {
-        let _wr: i64 = write(2, rep.buf as string, rep.len as i64)
+        let _wr: i64 = flowc_stderr_write(rep.buf as string, rep.len as i64)
         let nb: array<u8, 16> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
         let _sn: i32 = snprintf(&nb[0], 16, "%d", index)
-        let _se: i32 = setenv("FLOWC_EXPLAIN_SITES", &nb[0] as string, 1)
+        let _se: i32 = flowc_env_replace("FLOWC_EXPLAIN_SITES", &nb[0] as string)
     }
     return choice
 }
