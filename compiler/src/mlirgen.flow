@@ -8388,7 +8388,14 @@ function mlg_load_const(m: ptr<Mlg>, k: i32) -> i32 {
     if mlg_const_inline(m, c) == 1 {
         let init: i32 = m[0].arena.nodes[c].b
         let want: i32 = mlg_const_mt(m, k)
-        let iv: i32 = mlg_emit_expr(m, init)
+        let mut iv: i32 = V_NONE
+        if mlg_kind(m, init) == AST_ARRAY_LIT and mlg_is_memref_mt(want) == 1 {
+            m[0].lit_want = m[0].mr_n[want - MT_MEMREF]
+            iv = mlg_emit_memref_lit(m, init, m[0].mr_elem[want - MT_MEMREF])
+            m[0].lit_want = 0 - 1
+        } else {
+            iv = mlg_emit_expr(m, init)
+        }
         let mut it: i32 = mlg_vty(m, iv)
         if it == MT_NONE {
             it = mlg_expr_mt(m, init)
@@ -10084,7 +10091,7 @@ function mlg_emit_memref_lit(m: ptr<Mlg>, e: i32, hint: i32) -> i32 {
     if first != AST_NONE {
         et = mlg_expr_mt(m, first)
     }
-    if hint != MT_NONE and hint != et {
+    if hint != MT_NONE {
         let mut i: i32 = 0
         el = first
         while i < n {
