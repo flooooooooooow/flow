@@ -21,7 +21,7 @@ function check_nested() -> i32 {
         return t_skip("MLIR execution requires mlir-opt and mlir-translate")
     }
     let c: ptr<ProcCmd> = cmd(sl_of3(t_root() + "/flow", "run", "--backend=mlir"))
-    proc_arg(c, t_root() + "/tests/fixtures/mlir_nested_const_array.flow")
+    proc_arg(c, t_root() + "/tests/scripts/fixtures/mlir_nested_const_array.flow")
     cmd_cwd(c, t_root())
     if t_run(c) != 0 { t_cat(t_err()) return T_FAIL }
     return T_PASS
