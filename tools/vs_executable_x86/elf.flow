@@ -1,5 +1,7 @@
 # Extract a sized function from a narrow static Linux ELF64 executable.
 # The caller owns the immutable file snapshot. Offsets are bytes into it.
+import "tools/flow_cli/sys.flow"
+
 export struct X86ElfSpan {
     offset: i64,
     size: i64,
@@ -212,6 +214,12 @@ function function_span(data: ptr<u8>, size: i64, name: string, name_length: i64)
 
 export function x86_elf_increment_span(data: ptr<u8>, size: i64) -> X86ElfSpan {
     return function_span(data, size, "increment", 10)
+}
+
+export function x86_elf_named_span(data: ptr<u8>, size: i64, symbol: string) -> X86ElfSpan {
+    let symbol_length: i64 = s_len(symbol) as i64
+    if symbol_length <= 0 { return elf_error("expected a nonempty ELF function name") }
+    return function_span(data, size, symbol, symbol_length + 1)
 }
 
 export function x86_elf_counted_sum_span(data: ptr<u8>, size: i64) -> X86ElfSpan {

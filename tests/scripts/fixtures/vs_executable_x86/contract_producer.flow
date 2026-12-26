@@ -10,7 +10,7 @@ import "tests/scripts/fixtures/vs_executable_x86/authored_llvm.flow"
 import std.process { proc_argc, proc_argv }
 
 function produce(source: Bytes, spec: Bytes, tools: AuthoredTools, checker: Bytes,
-                 claim: ptr<AuthoredExpression>, stage: string, output: string) -> i32 {
+                 sig: AuthoredSignature, claim: ptr<AuthoredExpression>, stage: string, output: string) -> i32 {
     let work: string = mktemp_dir_default()
     if work == "" { return reject("could not create private work directory") }
     defer rm_rf(work)
@@ -18,14 +18,14 @@ function produce(source: Bytes, spec: Bytes, tools: AuthoredTools, checker: Byte
     if ir.len <= 0 { return reject("strict typed emission failed") }
     let llvm: Bytes = authored_translate(ir, tools, work, stage + AUTHORED_LLVM)
     if llvm.len <= 0 { return reject("raw LLVM translation failed or outside byte limit") }
-    if !authored_link(llvm, tools, claim, work, stage + AUTHORED_ELF) { return reject("link failed") }
+    if !authored_link(llvm, tools, sig.symbol, claim, work, stage + AUTHORED_ELF) { return reject("link failed") }
     let elf: Bytes = snapshot(stage + AUTHORED_ELF, TYPED_CERT_TOOL_CAP)
     if elf.len <= 0 { return reject("linked ELF outside byte limit") }
     let mut typed: AuthoredTyped
-    let instructions: string = if authored_typed(ir, &typed) { typed.record } else { "instructions=unsupported\n" }
+    let instructions: string = if authored_typed(ir, sig.symbol, &typed) { typed.record } else { "instructions=unsupported\n" }
     let mut raw: AuthoredLlvm
-    let llvm_instructions: string = if authored_llvm(llvm, &raw) { raw.record } else { "llvm-instructions=unsupported\n" }
-    let mut receipt: string = authored_header(source, spec, ir, llvm, elf, tools, checker, claim) +
+    let llvm_instructions: string = if authored_llvm(llvm, sig.symbol, &raw) { raw.record } else { "llvm-instructions=unsupported\n" }
+    let mut receipt: string = authored_header(source, spec, ir, llvm, elf, tools, checker, sig, claim) +
         instructions + llvm_instructions + "returns=256\n"
     for x in 0..256 {
         receipt = receipt + typed_cert_row(x, authored_expr_eval(claim, x, false))
@@ -46,9 +46,11 @@ function main() -> i32 {
     let spec: Bytes = snapshot(proc_argv(2), AUTHORED_SPEC_CAP)
     let compiler: Bytes = snapshot(proc_argv(3), TYPED_CERT_TOOL_CAP)
     let checker: Bytes = snapshot(proc_argv(4), TYPED_CERT_TOOL_CAP)
-    let mut claim: AuthoredExpression
-    if !authored_postcondition(spec, &claim) { return reject("missing or unsupported postcondition") }
     if source.len <= 0 || compiler.len <= 0 || checker.len <= 0 { return reject("missing source, compiler or checker") }
+    let sig: AuthoredSignature = authored_signature(source)
+    if sig.symbol == "" { return reject("unsupported source signature") }
+    let mut claim: AuthoredExpression
+    if !authored_postcondition(spec, sig.parameter, &claim) { return reject("missing or unsupported postcondition") }
     let tools: AuthoredTools = authored_tools(compiler)
     if tools.identities == "" { return reject("could not identify LLVM tools or linker") }
     let output: string = proc_argv(5)
@@ -57,7 +59,7 @@ function main() -> i32 {
     }
     let stage: string = mktemp_dir(output + ".XXXXXX")
     if stage == "" { return reject("could not stage evidence directory") }
-    let rc: i32 = produce(source, spec, tools, checker, &claim, stage, output)
+    let rc: i32 = produce(source, spec, tools, checker, sig, &claim, stage, output)
     if rc != 0 { rm_rf(stage) }
     return rc
 }

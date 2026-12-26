@@ -1,8 +1,12 @@
 # Private authored byte contract fixture
 
-Supply one exported Flow function `increment(x: u8) -> u8`. Its body can
+Supply one exported Flow function such as `add_one_byte(value: u8) -> u8`.
+Choose the function and parameter names using an ASCII letter followed by
+up to 62 ASCII letters, digits, or underscores. Flow keywords, the
+entry-point name `main`, and the contract's reserved parameter name
+`result` are excluded. Its body can
 bind immutable `let name: u8 = expression` locals and then return an
-expression. Terms include `x`, previously declared locals, decimal byte
+expression. Terms include the named parameter, previously declared locals, decimal byte
 literals, grouping, and the binary operators `*`, `+`, `-`, `&`, `^`,
 and `|`. They associate left to right at each precedence level. From
 highest to lowest, the levels are multiplication, addition and
@@ -12,8 +16,9 @@ converts the value to a byte. The fixture caps expressions at 31 nodes
 and its parser at depth 16, with up to eight locals.
 
 Approve a separate sidecar with one line of the form
-`ensures result == (expression) % 256`, followed by a newline. Use `x`
-and the same literals, grouping, and operators. The sidecar computes
+`ensures result == (expression) % 256`, followed by a newline. Use the
+source parameter name (for example, `value`) and the same literals,
+grouping, and operators. The sidecar computes
 the least nonnegative residue modulo 256, including for subtraction.
 
 Run from the repository root on Linux x86-64 with LLVM and MLIR 22 tools
@@ -28,7 +33,7 @@ checker="$(./flow tool --path "$fixtures/contract.flow")"
 producer="$(./flow tool --path "$fixtures/contract_producer.flow")"
 scratch="$(mktemp -d)"
 
-for name in increment add_two affine square staged; do
+for name in increment add_two affine square staged renamed; do
   "$producer" "$fixtures/$name.flow" "$fixtures/$name.contract" \
     "$compiler" "$checker" "$scratch/$name" &&
   "$checker" "$fixtures/$name.flow" "$fixtures/$name.contract" \
@@ -43,7 +48,9 @@ chooses the source, approved sidecar, compiler and local toolchain
 independently. Replay re-emits strict typed MLIR from the supplied source,
 translates it to raw LLVM, and compiles a sealed snapshot of that fresh LLVM
 for the static ELF with the sidecar-specific driver. It checks the recorded
-digests and requires all three artifacts to match byte for byte.
+digests and requires all three artifacts to match byte for byte. The
+receipt records the source parameter and exported symbol, and the typed
+IR, raw LLVM, driver, and linked-symbol lookup all use that exported name.
 
 Replay checks the complete typed SSA module, the complete raw LLVM module,
 and the entire linked symbol. The typed and LLVM models cover `i32`
@@ -68,7 +75,7 @@ Replay independently checks all 256 source, typed, LLVM and machine return
 values against the sidecar and verifies the receipt's complete ordered
 obligations. Exit 0 means the contract holds, exit 1 gives a
 counterexample, and exit 2 reports unsupported or mismatched evidence.
-Receipts from this fixture identify the version 3 model and obligation
+Receipts from this fixture identify the version 4 model and obligation
 format.
 
 Run the produced drivers separately after successful replay for the native
