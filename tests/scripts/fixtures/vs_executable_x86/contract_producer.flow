@@ -55,7 +55,7 @@ function produce(source: Bytes, spec: Bytes, tools: AuthoredTools, checker: Byte
     defer rm_rf(work)
     let mut ir: Bytes
     if inventory_mode != "" {
-        if inventory_mode == BINARY_INVENTORY_MODE {
+        if s_eq(inventory_mode, BINARY_INVENTORY_MODE) {
             if !emit_binary_inventory(source, tools.compiler, stage) { return reject("strict typed binary emission failed") }
         } elif claim.joined {
             if !emit_join_inventory(source, tools.compiler, stage) { return reject("strict typed join emission failed") }
@@ -102,7 +102,7 @@ function produce(source: Bytes, spec: Bytes, tools: AuthoredTools, checker: Byte
         obligations = authored_composition_record(&e)
     }
     let mut header: string = authored_header(source, spec, ir, llvm, elf, tools, checker, sig, claim)
-    if inventory_mode == BINARY_INVENTORY_MODE {
+    if s_eq(inventory_mode, BINARY_INVENTORY_MODE) {
         let inventory: Bytes = snapshot(stage + BINARY_INVENTORY, BINARY_INVENTORY_CAP)
         let binding: string = binary_inventory_binding(inventory, elf, sig.symbol)
         if binding == "" { return reject("missing typed binary inventory or named ELF extent") }
@@ -130,9 +130,9 @@ function produce(source: Bytes, spec: Bytes, tools: AuthoredTools, checker: Byte
 
 function main() -> i32 {
     let mode: string = if proc_argc() == 7 { proc_argv(6) } else { "" }
-    let guard_inventory: bool = mode == GUARD_INVENTORY_MODE
-    let join_inventory: bool = mode == JOIN_INVENTORY_MODE
-    let binary: bool = mode == BINARY_INVENTORY_MODE
+    let guard_inventory: bool = s_eq(mode, GUARD_INVENTORY_MODE)
+    let join_inventory: bool = s_eq(mode, JOIN_INVENTORY_MODE)
+    let binary: bool = s_eq(mode, BINARY_INVENTORY_MODE)
     if proc_argc() != 6 && !guard_inventory && !join_inventory && !binary {
         return reject("expected SOURCE CONTRACT COMPILER REPLAY_CHECKER NEW_EVIDENCE_DIR [--guard-inventory|--join-inventory|--binary-inventory]")
     }
