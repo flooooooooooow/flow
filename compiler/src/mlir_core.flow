@@ -115,6 +115,10 @@ export struct Mlg {
     # 1 when the name has several definitions: the symbol is mangled
     # name_T1_T2 as the C backend mangles overloads
     fn_ovl: ptr<i32>,
+    # 1 when exported; module index + 1 when a private function shares its
+    # name and parameter types with another module's (0 otherwise)
+    fn_exp: ptr<i32>,
+    fn_mod: ptr<i32>,
     nfn: i32,
     declared: ptr<i32>,
     # locals (innermost last)
