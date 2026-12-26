@@ -1,5 +1,7 @@
 # Flow Plugins: Schur Lattice in Native Audio
 
+The source lives in `plugins/`. The relative symlink at `apps/plugins` keeps older build paths working. Use `plugins/` directly on checkouts with symlinks disabled.
+
 Two audio plugins for macOS, built with JUCE 8: **Schur Phase** and **Phase Align**. Both are native implementations of the many-pole Schur-lattice all-pass filter that the Flow project develops across the whole stack. This is the "juce rewrite" step: what began as research math and Flow code now runs in a DAW as real VST3/AU/Standalone plugins.
 
 ```
