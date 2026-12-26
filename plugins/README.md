@@ -89,16 +89,14 @@ A corrective phase rotator with time alignment, for fixing phase cancellation on
 
 ## Build
 
-**Schur Phase** builds from this tree. It needs CMake 3.22+, a C++17 toolchain, and the JUCE framework fetched via CMake's `FetchContent` (pinned to `8.0.6`). It also links the shared `TopBar` component from the Quilio SDK, which lives outside this repo:
+Schur Phase requires CMake 3.22 or later and a C++17 toolchain. CMake fetches JUCE 8.0.6. Set `QUILIO_SDK` to a directory containing the local `quilio_ui/components/TopBar.h` and `TopBar.cpp` files. These files are untracked in the original SDK checkout. A clean QuilioSDK checkout at `v2.0` lacks them.
 
 ```bash
 cmake -S plugins/SchurPhaser -B build/schur -DCMAKE_BUILD_TYPE=Release -DQUILIO_SDK=/path/to/QuilioSDK
 cmake --build build/schur --config Release
 ```
 
-`QUILIO_SDK` defaults to `/Users/abhishekshivakumar/vstplugins/QuilioSDK`; point it at your own checkout.
-
-**Phase Align** currently does not build from this repo on its own. Its `CMakeLists.txt` references shared UI sources (`quilio/UndoTree.cpp`, `quilio/ABSystem.cpp`, `quilio/PresetManager.cpp`, `quilio/TopBar.cpp`) under `SchurPhaser/Source/quilio/`, and that folder is not tracked here. Restore it from the Quilio SDK tree before building.
+Phase Align uses JUCE controls and the shared Schur sources. CMake fetches JUCE 8.0.6. See the [Phase Align build and test instructions](PhaseAlign/README.md#build).
 
 Install targets:
 
@@ -109,7 +107,7 @@ Install targets:
 ## What's done so far
 
 - Shared JUCE-independent DSP engine, ported from the Flow stdlib, with passing correctness tests
-- Schur Phase builds as VST3, AU, and Standalone on macOS; Phase Align builds once its `quilio/` sources are restored
+- Both projects define VST3, AU and Standalone targets on macOS
 - Full APVTS parameter automation, factory presets, and state save/restore
 - Audio-thread-safe design rebuilds (in-place coefficient updates, no state reset) and per-sample smoothing so parameter moves stay zipper-free
 - Lock-free UI snapshot: the editor polls atomics to animate the scope without touching the audio thread
@@ -119,5 +117,4 @@ Install targets:
 ## Known gaps
 
 - Plugin builds are only validated on macOS; the Windows/Linux matrix is not wired up
-- `PhaseAlign` depends on a `quilio/` shared-source folder under `SchurPhaser/Source/` that is not tracked in this repo, so it does not build from a fresh checkout
 - The DSP correctness test runs in CI (`plugin-dsp` job) whenever `plugins/**` changes; full plugin builds are not yet in CI

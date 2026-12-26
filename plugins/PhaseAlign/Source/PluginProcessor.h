@@ -7,8 +7,6 @@
 #include <memory>
 #include "SchurLatticeDSP.h"   // shared Schur all-pass engine (../SchurPhaser/Source)
 #include "AudioTap.h"          // shared lock-free analyser tap
-#include "quilio/PresetManager.h"
-#include "quilio/ABSystem.h"
 
 //==============================================================================
 /** A simple, allocation-free fractional delay line (linear interpolation). */
@@ -76,6 +74,7 @@ public:
     void getStateInformation (juce::MemoryBlock& destData) override;
     void setStateInformation (const void* data, int sizeInBytes) override;
 
+    juce::UndoManager history;
     juce::AudioProcessorValueTreeState apvts;
     void rebuildDesign();
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
@@ -92,9 +91,12 @@ public:
 
     schurUi::AudioTap tap;                            // post-processing samples for the analyser
 
-    std::unique_ptr<PresetManager> presetManager;
-    std::unique_ptr<ABSystem>      abSystem;
-    std::atomic<bool>              bypassed { false };
+    int matchingProgram() const;
+    juce::var snapshot() const;
+    bool applySnapshot (const juce::var&);
+    juce::var alternate;
+    bool usingB = false;
+    std::atomic<bool> bypassed { false };
 
 private:
     void maybeRebuild();
@@ -105,7 +107,7 @@ private:
     // Per-sample smoothing (zipper-free) + audio-thread design rebuild (race-free).
     juce::LinearSmoothedValue<float> mixSm, delaySm;
     float lastStages = -1.0f, lastFreq = -1.0f, lastSpread = -1.0f;
-    int currentProgram = 0;
+    std::atomic<int> currentProgram { 0 };
 
     double currentSampleRate = 48000.0;
 

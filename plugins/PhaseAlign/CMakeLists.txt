@@ -13,6 +13,9 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(JUCE)
 
+option(PHASE_ALIGN_COPY_PLUGIN "Install plugin bundles after building" ON)
+option(PHASE_ALIGN_TESTS "Build the offline processor and editor test" OFF)
+
 juce_add_plugin(PhaseAlign
     COMPANY_NAME "Flow"
     BUNDLE_ID com.flow.phasealign
@@ -25,7 +28,7 @@ juce_add_plugin(PhaseAlign
     NEEDS_MIDI_OUTPUT FALSE
     IS_MIDI_EFFECT FALSE
     EDITOR_WANTS_KEYBOARD_FOCUS FALSE
-    COPY_PLUGIN_AFTER_BUILD TRUE
+    COPY_PLUGIN_AFTER_BUILD ${PHASE_ALIGN_COPY_PLUGIN}
     VST3_CATEGORIES Fx Tools
 )
 
@@ -40,13 +43,9 @@ target_sources(PhaseAlign
         Source/PluginEditor.cpp
         Source/ScopeView.cpp
         ${SCHUR_SHARED}/SchurLatticeDSP.cpp
-        ${SCHUR_SHARED}/quilio/UndoTree.cpp
-        ${SCHUR_SHARED}/quilio/ABSystem.cpp
-        ${SCHUR_SHARED}/quilio/PresetManager.cpp
-        ${SCHUR_SHARED}/quilio/TopBar.cpp
 )
 
-target_include_directories(PhaseAlign PRIVATE ${SCHUR_SHARED} ${SCHUR_SHARED}/quilio)
+target_include_directories(PhaseAlign PRIVATE ${SCHUR_SHARED})
 
 target_compile_definitions(PhaseAlign
     PUBLIC
@@ -65,3 +64,14 @@ target_link_libraries(PhaseAlign
         juce::juce_recommended_lto_flags
         juce::juce_recommended_warning_flags
 )
+
+if(PHASE_ALIGN_TESTS)
+    enable_testing()
+    target_compile_definitions(PhaseAlign PRIVATE JUCE_MODAL_LOOPS_PERMITTED=1)
+    add_executable(PhaseAlignTest tests/PhaseAlignTest.cpp)
+    target_include_directories(PhaseAlignTest PRIVATE Source ${SCHUR_SHARED}
+        "$<TARGET_PROPERTY:PhaseAlign,INCLUDE_DIRECTORIES>")
+    target_compile_definitions(PhaseAlignTest PRIVATE "$<TARGET_PROPERTY:PhaseAlign,COMPILE_DEFINITIONS>")
+    target_link_libraries(PhaseAlignTest PRIVATE PhaseAlign)
+    add_test(NAME PhaseAlignTest COMMAND PhaseAlignTest)
+endif()

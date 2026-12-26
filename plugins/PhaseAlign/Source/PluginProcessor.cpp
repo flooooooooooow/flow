@@ -9,6 +9,7 @@ static constexpr auto stages = "stages";
 static constexpr auto spread = "spread";
 static constexpr auto invert = "invert";
 static constexpr auto mix    = "mix";
+static constexpr const char* all[] { delay, freq, stages, spread, invert, mix };
 } // namespace IDs
 
 namespace
@@ -43,20 +44,9 @@ PhaseAlignAudioProcessor::PhaseAlignAudioProcessor()
     : AudioProcessor (BusesProperties()
                         .withInput  ("Input",  juce::AudioChannelSet::stereo(), true)
                         .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
-      apvts (*this, nullptr, "PARAMS", createParameterLayout())
+      apvts (*this, &history, "PARAMS", createParameterLayout())
 {
     rebuildDesign();
-
-    std::vector<PresetManager::Factory> fac;
-    for (const auto& p : presets())
-    {
-        PresetManager::Factory f;
-        f.name = p.name;
-        for (const auto& v : p.vals) f.values.push_back ({ juce::String (v.id), v.value });
-        fac.push_back (std::move (f));
-    }
-    presetManager = std::make_unique<PresetManager> (apvts, std::move (fac), "PhaseAlign");
-    abSystem      = std::make_unique<ABSystem> (apvts, 2);
 }
 
 void PhaseAlignAudioProcessor::maybeRebuild()
@@ -120,6 +110,48 @@ void PhaseAlignAudioProcessor::setCurrentProgram (int index)
             p->setValueNotifyingHost (p->convertTo0to1 (pv.value));
 }
 
+int PhaseAlignAudioProcessor::matchingProgram() const
+{
+    for (size_t i = 0; i < presets().size(); ++i)
+    {
+        const auto& values = presets()[i].vals;
+        if (std::all_of (values.begin(), values.end(), [this] (const PresetVal& v)
+            { return std::abs (apvts.getRawParameterValue (v.id)->load() - v.value) < 0.0001f; }))
+            return (int) i;
+    }
+    return -1;
+}
+
+juce::var PhaseAlignAudioProcessor::snapshot() const
+{
+    juce::var result (new juce::DynamicObject());
+    for (const auto* id : IDs::all)
+        result.getDynamicObject()->setProperty (id, apvts.getParameter (id)->getValue());
+    return result;
+}
+
+bool PhaseAlignAudioProcessor::applySnapshot (const juce::var& values)
+{
+    if (! values.isObject()) return false;
+    // Validate the entire preset before changing any parameter.
+    for (const auto* id : IDs::all)
+    {
+        const auto value = values[id];
+        if (! (value.isDouble() || value.isInt()) || ! ((double) value >= 0 && (double) value <= 1))
+            return false;
+    }
+    for (const auto* id : IDs::all)
+    {
+        auto* parameter = apvts.getParameter (id);
+        parameter->beginChangeGesture();
+        parameter->setValueNotifyingHost ((float) values[id]);
+        parameter->endChangeGesture();
+    }
+    const int program = matchingProgram();
+    if (program >= 0) currentProgram = program;
+    return true;
+}
+
 void PhaseAlignAudioProcessor::rebuildDesign()
 {
     const int   stages = (int) *apvts.getRawParameterValue (IDs::stages);
@@ -138,7 +170,7 @@ void PhaseAlignAudioProcessor::rebuildDesign()
     }
 
     for (auto& e : engines)
-        e.updateReflections (k, n);   // no state reset — click-free live changes
+        e.updateReflections (k, n);   // Keep the existing filter state.
 
     // publish snapshot
     snapOrder.store (n, std::memory_order_relaxed);
@@ -164,7 +196,7 @@ void PhaseAlignAudioProcessor::prepareToPlay (double sampleRate, int)
     tap.prepare (1 << 15);
 
     mixSm.reset (sampleRate, 0.02);
-    delaySm.reset (sampleRate, 0.05);   // slower ramp — retuning the delay glides cleanly
+    delaySm.reset (sampleRate, 0.05);   // Smooth delay changes over 50 ms.
     mixSm.setCurrentAndTargetValue (*apvts.getRawParameterValue (IDs::mix));
     delaySm.setCurrentAndTargetValue (*apvts.getRawParameterValue (IDs::delay) * 0.001f * (float) sampleRate);
 
@@ -177,7 +209,7 @@ void PhaseAlignAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, j
     juce::ScopedNoDenormals noDenormals;
 
     if (bypassed.load (std::memory_order_relaxed))
-        return;   // soft bypass — dry passthrough
+        return;   // Pass the dry signal through.
 
     const int numSamples = buffer.getNumSamples();
     const int numCh = juce::jmin (2, buffer.getNumChannels());

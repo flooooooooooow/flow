@@ -5,9 +5,9 @@ namespace
 constexpr int kWidth   = 660;
 constexpr int kHeight  = 558;
 constexpr int kMargin  = 18;
-constexpr int kQuilioH = 44;
+constexpr int kToolbarH = 44;
 constexpr int kViewH   = 34;
-constexpr int kChrome  = kQuilioH + kViewH;
+constexpr int kChrome  = kToolbarH + kViewH;
 constexpr int kScopeH  = 232;
 constexpr int kMeterH  = 52;
 constexpr int kGap     = 12;
@@ -15,8 +15,7 @@ constexpr int kLabelH  = 15;
 } // namespace
 
 PhaseAlignAudioProcessorEditor::PhaseAlignAudioProcessorEditor (PhaseAlignAudioProcessor& p)
-    : AudioProcessorEditor (&p), audioProcessor (p), scope (p), meter (p.snapCorrelation),
-      quilioBar (*p.presetManager, *p.abSystem)
+    : AudioProcessorEditor (&p), audioProcessor (p), scope (p), meter (p.snapCorrelation)
 {
     setLookAndFeel (&laf);
     setSize (kWidth, kHeight);
@@ -25,10 +24,46 @@ PhaseAlignAudioProcessorEditor::PhaseAlignAudioProcessorEditor (PhaseAlignAudioP
     addAndMakeVisible (scope);
     addAndMakeVisible (meter);
 
-    // ---- Quilio top bar: A/B · bypass · undo/redo · preset · save ----
-    addAndMakeVisible (quilioBar);
-    quilioBar.getBypassed    = [this] { return audioProcessor.bypassed.load(); };
-    quilioBar.onToggleBypass = [this] { audioProcessor.bypassed.store (! audioProcessor.bypassed.load()); };
+    presets.setComponentID ("presets");
+    presets.setTextWhenNothingSelected ("Custom");
+    for (int i = 0; i < p.getNumPrograms(); ++i)
+        presets.addItem (p.getProgramName (i), i + 1);
+    presets.onChange = [this]
+    {
+        beginEdit();
+        audioProcessor.setCurrentProgram (presets.getSelectedId() - 1);
+        timerCallback();
+    };
+    addAndMakeVisible (presets);
+
+    auto addButton = [this] (juce::TextButton& b, const char* id, const char* text, auto action)
+    {
+        b.setComponentID (id);
+        b.setButtonText (text);
+        b.setColour (juce::TextButton::buttonColourId, schurUi::Palette::track);
+        b.setColour (juce::TextButton::buttonOnColourId, schurUi::Palette::accentDim);
+        b.onClick = [this, action] { action(); timerCallback(); };
+        addAndMakeVisible (b);
+    };
+    addButton (compare, "compare", "", [this]
+    {
+        auto& proc = audioProcessor;
+        auto current = proc.snapshot();
+        beginEdit();
+        if (proc.alternate.isObject()) proc.applySnapshot (proc.alternate);
+        proc.alternate = current;
+        proc.usingB = ! proc.usingB;
+    });
+    addButton (bypass, "bypass", "Bypass", [this]
+    {
+        audioProcessor.bypassed.store (! audioProcessor.bypassed.load());
+    });
+    addButton (undo, "undo", "Undo", [this] { beginEdit(); audioProcessor.history.undo(); });
+    addButton (redo, "redo", "Redo", [this] { beginEdit(); audioProcessor.history.redo(); });
+    addButton (load, "load", "Load", [this] { choosePreset (false); });
+    addButton (save, "save", "Save", [this] { choosePreset (true); });
+    timerCallback();
+    startTimerHz (10);
 
     // ---- transparent strip below: plugin name + view tabs + invert ----
     addAndMakeVisible (topBar);
@@ -66,16 +101,58 @@ PhaseAlignAudioProcessorEditor::PhaseAlignAudioProcessorEditor (PhaseAlignAudioP
     mixAtt    = std::make_unique<SAtt> (audioProcessor.apvts, "mix", mixSlider);
 }
 
-void PhaseAlignAudioProcessorEditor::loadProgram (int index)
+void PhaseAlignAudioProcessorEditor::beginEdit()
 {
-    audioProcessor.setCurrentProgram (index);
+    audioProcessor.apvts.copyState(); // Flush pending parameter changes into the previous transaction.
+    audioProcessor.history.beginNewTransaction();
+}
+
+void PhaseAlignAudioProcessorEditor::timerCallback()
+{
+    presets.setSelectedId (audioProcessor.matchingProgram() + 1, juce::dontSendNotification);
+    compare.setButtonText (audioProcessor.usingB ? "A / [B]" : "[A] / B");
+    bypass.setToggleState (audioProcessor.bypassed.load(), juce::dontSendNotification);
+    undo.setEnabled (audioProcessor.history.canUndo());
+    redo.setEnabled (audioProcessor.history.canRedo());
     topBar.repaint();
+}
+
+void PhaseAlignAudioProcessorEditor::choosePreset (bool saving)
+{
+    using Browser = juce::FileBrowserComponent;
+    chooser = std::make_unique<juce::FileChooser> (saving ? "Save Phase Align preset" : "Load Phase Align preset",
+                                                   juce::File(), "*.phasealign");
+    const auto mode = saving ? Browser::saveMode | Browser::warnAboutOverwriting : Browser::openMode;
+    chooser->launchAsync (mode | Browser::canSelectFiles,
+        [self = juce::Component::SafePointer<PhaseAlignAudioProcessorEditor> (this), saving]
+        (const juce::FileChooser& dialog)
+        {
+            auto file = dialog.getResult();
+            if (! self || file == juce::File()) return;
+            auto& processorRef = self->audioProcessor;
+            if (saving)
+            {
+                if (! file.getFileExtension().isEmpty() || ! file.withFileExtension ("phasealign").exists())
+                {
+                    if (file.getFileExtension().isEmpty()) file = file.withFileExtension ("phasealign");
+                    if (file.replaceWithText (juce::JSON::toString (processorRef.snapshot()))) return;
+                }
+            }
+            else if (file.getSize() < 65536)
+            {
+                self->beginEdit();
+                if (processorRef.applySnapshot (juce::JSON::parse (file))) return;
+            }
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
+                "Phase Align", saving ? "Could not save preset." : "Could not load preset.");
+        });
 }
 
 void PhaseAlignAudioProcessorEditor::toggleInvert()
 {
     if (auto* p = audioProcessor.apvts.getParameter ("invert"))
     {
+        beginEdit();
         const bool now = *audioProcessor.apvts.getRawParameterValue ("invert") > 0.5f;
         p->setValueNotifyingHost (now ? 0.0f : 1.0f);
     }
@@ -85,16 +162,21 @@ void PhaseAlignAudioProcessorEditor::toggleInvert()
 void PhaseAlignAudioProcessorEditor::paint (juce::Graphics& g)
 {
     auto bounds = getLocalBounds().toFloat();
-    juce::ColourGradient bg (schurUi::Palette::bgTop, bounds.getCentreX(), (float) kQuilioH,
+    juce::ColourGradient bg (schurUi::Palette::bgTop, bounds.getCentreX(), (float) kToolbarH,
                              schurUi::Palette::bgBottom, bounds.getCentreX(), bounds.getBottom(), false);
     g.setGradientFill (bg);
-    g.fillRect (0, kQuilioH, getWidth(), getHeight() - kQuilioH);
+    g.fillAll();
 }
 
 void PhaseAlignAudioProcessorEditor::resized()
 {
-    quilioBar.setBounds (0, 0, getWidth(), kQuilioH);
-    topBar.setBounds (0, kQuilioH, getWidth(), kViewH);
+    auto row = getLocalBounds().removeFromTop (kToolbarH).reduced (kMargin, 7);
+    for (auto* b : { &compare, &bypass, &undo, &redo })
+        b->setBounds (row.removeFromLeft (72).reduced (2, 0));
+    for (auto* b : { &save, &load })
+        b->setBounds (row.removeFromRight (62).reduced (2, 0));
+    presets.setBounds (row.reduced (4, 0));
+    topBar.setBounds (0, kToolbarH, getWidth(), kViewH);
 
     auto area = getLocalBounds();
     area.removeFromTop (kChrome);
