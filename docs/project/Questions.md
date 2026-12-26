@@ -11,6 +11,16 @@ Format:
 
 ## Open Questions
 
+### How should byte arithmetic and inferred locals narrow? (#2116)
+
+The operator delegated this decision. Use the existing C behavior: promote
+`u8` operands to `i32` when combined with another `u8` or an `i32` literal,
+and narrow an inferred `u8` local on assignment. Check both backends over all
+256 input values before expanding the verified-program profile.
+
+Rules for mixed signedness, wider operands, overflow, and explicit casts
+remain open.
+
 ### Which evidence discharges a named assumption in a checked theorem?
 
 The parser stores `assume` as a claim reference with arguments. Extending
