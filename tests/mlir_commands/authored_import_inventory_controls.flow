@@ -1,0 +1,47 @@
+import "tests/mlir_commands/typed_increment_certificate_format.flow"
+import "tools/flow_cli/sys.flow"
+import "tools/vs_executable/io.flow"
+
+export const INVENTORY_MUTATIONS: i32 = 16
+
+export function inventory_mutation_name(index: i32) -> string {
+    let labels: [string; 16] = ["missing assertion", "duplicate assertion", "reordered assertions",
+        "definedness", "truncated bytes", "trailing bytes", "embedded NUL", "assertion span", "operand type",
+        "operator", "hypotheses", "program point", "module", "function", "slot", "import target"]
+    return labels[index]
+}
+
+# The middle module has a pre-local and a post-local assertion.
+export function inventory_mutation(valid: Bytes, index: i32) -> Bytes {
+    let text: string = valid.data as string
+    let first: i32 = s_find(text, "assert=0,0,", s_find(text, "module=1,", 0))
+    let second: i32 = s_find_byte(text, 10, first) + 1
+    let end: i32 = s_find_byte(text, 10, second) + 1
+    if first < 0 || second <= first || end <= second { return valid }
+    let a: string = s_slice(text, first, second)
+    let b: string = s_slice(text, second, end)
+    if index == 4 { return Bytes { data: valid.data, len: valid.len - 1 } }
+    if index == 5 { return typed_cert_text(text + "trailing\n") }
+    if index == 6 {
+        let bytes: ptr<u8> = malloc(valid.len) as ptr<u8>
+        if bytes == null { return valid }
+        for i in 0..valid.len { bytes[i] = valid.data[i] }
+        bytes[first] = 0
+        return Bytes { data: bytes, len: valid.len }
+    }
+    let mut replacement: string = a
+    if index == 0 { replacement = "" }
+    if index == 1 { replacement = a + a }
+    if index == 2 { return typed_cert_text(s_replace(text, a + b, b + a)) }
+    if index == 3 { replacement = s_replace(a, ",total,", ",partial,") }
+    if index == 7 { replacement = "assert=0,0,4097" + s_from(a, s_find_byte(a, 44, 11)) }
+    if index == 8 { replacement = s_replace(a, "slot:u8:", "slot:i8:") }
+    if index == 9 { replacement = s_replace(a, ",eq,", ",ne,") }
+    if index == 10 { replacement = s_replace(a, ",[],", ",[true],") }
+    if index == 11 { replacement = s_replace(a, "assert=0,0,", "assert=0,1,") }
+    if index == 12 { return typed_cert_text(s_replace(text, "module=1,middle.flow", "module=1,entry.flow")) }
+    if index == 13 { return typed_cert_text(s_replace(text, "export=transform,", "export=dispatch,")) }
+    if index == 14 { replacement = s_replace(a, "slot:u8:0", "slot:u8:1") }
+    if index == 15 { return typed_cert_text(s_replace(text, ",0,worker.flow,worker,", ",0,worker.flow,transform,")) }
+    return typed_cert_text(s_replace(text, a, replacement))
+}

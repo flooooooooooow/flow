@@ -26,6 +26,7 @@ import .sort_plans { PlanText, flowc_plan_text_new, flowc_plan_report_header, fl
 import .jsgen { flowc_jsgen_emit }
 import .mlirgen { flowc_mlirgen_emit }
 import .mlir_bundle { flowc_mlir_emit_program, flowc_mlir_wants_modules }
+import .mlir_obligations { FLOWC_TEST_OBLIGATIONS_ENV }
 import .fmt { flowc_fmt_emit, flowc_fmt_source, flowc_fmt_token_dump }
 import .wasm_gen { flowc_wasm_gen_compile }
 import .bpf_gen { flowc_bpf_gen_compile }
@@ -374,10 +375,11 @@ function flowc_emit_body() -> i32 {
         }
     }
     if mlir_modules == 1 {
-        nout = flowc_mlir_emit_program(in_path, out, out_cap, flowc_want_typecheck())
-        if nout <= 0 {
+        let obligations: ptr<u8> = getenv(FLOWC_TEST_OBLIGATIONS_ENV) as ptr<u8>
+        nout = flowc_mlir_emit_program(in_path, out, out_cap, flowc_want_typecheck(), obligations, out_path)
+        if nout <= 0 or obligations != null {
             free(out)
-            return 1
+            return if nout <= 0 { 1 } else { 0 }
         }
     } else {
     if flowc_env_set("FLOWC_BUNDLE") == 1 {
@@ -2958,7 +2960,23 @@ function test_profile_report() -> i32 {
     return 1
 }
 
+function flowc_obligation_mode_ok(path: string) -> bool {
+    return strlen(path) > 0 and flowc_env_set("FLOWC_IN") == 1 and flowc_env_set("FLOWC_OUT") == 1 and
+        strcmp(path, getenv("FLOWC_OUT")) != 0 and strcmp(path, getenv("FLOWC_IN")) != 0 and
+        flowc_env_eq("FLOWC_BUNDLE", "1") == 1 and flowc_want_mlir() == 1 and flowc_want_typecheck() == 1 and
+        (flowc_env_set("FLOWC_BACKEND") == 0 or flowc_env_eq("FLOWC_BACKEND", "mlir") == 1) and
+        (flowc_env_set("FLOWC_EMIT") == 0 or flowc_env_eq("FLOWC_EMIT", "mlir") == 1) and
+        flowc_env_set("FLOWC_LENIENT") == 0 and flowc_env_set("FLOWC_CHECK_ONLY") == 0 and
+        flowc_env_set("FLOWC_SHADER") == 0 and flowc_env_set("FLOWC_EXPAND_ONLY") == 0 and
+        flowc_env_set("FLOWC_PARSE_ONLY") == 0 and flowc_env_set("FLOWC_PROOF_DOC") == 0
+}
+
 function main() -> i32 {
+    let obligations: string = getenv(FLOWC_TEST_OBLIGATIONS_ENV)
+    if obligations as ptr<u8> != null and !flowc_obligation_mode_ok(obligations) {
+        puts("flowc: typed obligations require strict bundled MLIR")
+        return 1
+    }
     if flowc_env_set("FLOWC_PROOF_DOC") == 1 {
         return flowc_proof_doc_mode()
     }
