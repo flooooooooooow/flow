@@ -37,17 +37,26 @@ for name in increment add_two affine square staged; do
 done
 ```
 
-The producer writes `program.mlir`, `program`, and `receipt` in a new
+The producer writes `program.mlir`, `program.ll`, `program`, and `receipt` in a new
 evidence directory. Its receipt is a candidate claim. The replay caller
 chooses the source, approved sidecar, compiler and local toolchain
-independently. Replay re-emits strict typed MLIR from the supplied source
-and rebuilds the static ELF from that fresh MLIR with the sidecar-specific
-driver. It requires both artifacts to match byte for byte.
+independently. Replay re-emits strict typed MLIR from the supplied source,
+translates it to raw LLVM, and compiles a sealed snapshot of that fresh LLVM
+for the static ELF with the sidecar-specific driver. It checks the recorded
+digests and requires all three artifacts to match byte for byte.
 
-Replay then checks the complete typed SSA module and decodes the entire
-linked symbol. The typed model covers `i32` constants and arithmetic,
-`i8`-to-`i32` zero extension and `i32`-to-`i8` truncation. The executable
-model follows the low bytes of caller-saved registers through supported
+Replay checks the complete typed SSA module, the complete raw LLVM module,
+and the entire linked symbol. The typed and LLVM models cover `i32`
+constants and arithmetic, `i8`-to-`i32` zero extension and `i32`-to-`i8`
+truncation. The LLVM reader also handles signed decimal immediates in the
+width the translator prints after constant folding. It admits flag-free
+arithmetic and casts in a single block. For example, `staged.flow` needs
+plain `trunc` at `x = 2`, where the first local keeps the low byte of 260.
+`trunc nuw` is unsupported because it would produce poison there. The test
+compares a flagged variant whose object bytes match the plain truncation
+variant. [LLVM Language Reference](https://releases.llvm.org/22.1.0/docs/LangRef.html#trunc-to-instruction)
+
+The executable model follows the low bytes of caller-saved registers through supported
 straight-line LEA, move, integer arithmetic, bitwise and shift instructions
 and a terminal RET. Shifts in this model are instruction selections for
 other source operators such as multiplication. Every operand must be
@@ -55,11 +64,11 @@ determined by the input byte, an immediate, or a preceding instruction.
 Unsupported source, IR, or machine shapes, including memory operands and
 control transfers before RET, fail closed.
 
-Replay independently checks all 256 source, typed and machine return
+Replay independently checks all 256 source, typed, LLVM and machine return
 values against the sidecar and verifies the receipt's complete ordered
 obligations. Exit 0 means the contract holds, exit 1 gives a
 counterexample, and exit 2 reports unsupported or mismatched evidence.
-Receipts from this fixture identify the version 2 model and obligation
+Receipts from this fixture identify the version 3 model and obligation
 format.
 
 Run the produced drivers separately after successful replay for the native
@@ -67,7 +76,7 @@ smoke observation. The proof applies to a direct System V byte call of
 the decoded leaf under the recorded loader, code stability and return
 assumptions. It trusts the local checker, selected compiler and backend
 tools, their stable paths, libraries and host, the understood source and
-typed fragment, and the caller's sidecar approval.
+typed and LLVM fragments, and the caller's sidecar approval.
 
 This is a bounded straight-line return-value proof, not whole-language
 verification. Calls, imports, mutation, memory, effects, control flow,

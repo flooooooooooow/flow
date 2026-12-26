@@ -3,17 +3,20 @@ import "tools/vs_executable/io.flow"
 import "tests/mlir_commands/typed_increment_certificate_format.flow"
 import "tests/mlir_commands/typed_increment_emission.flow"
 import "tests/scripts/fixtures/vs_executable_x86/authored_expression.flow"
+import "tests/scripts/fixtures/vs_executable_x86/authored_llvm.flow"
 import std.process { ProcCmd, ProcResult, ProcStrs, proc_env, proc_env_clear, proc_ok, proc_run, proc_timeout_ms }
 
 export const AUTHORED_RECORD_CAP: i64 = 16384
 export const AUTHORED_MLIR: string = "/program.mlir"
+export const AUTHORED_LLVM: string = "/program.ll"
 export const AUTHORED_ELF: string = "/program"
 export const AUTHORED_RECEIPT: string = "/receipt"
-export const AUTHORED_CLAIM: string = "private-authored-byte-contract/2\ntarget=linux-x86_64-static-elf64\nmodel=sysv-register-byte-return/1\nsymbol=increment\nobligations=source-expression,typed-ssa,typed-returns,linked-return\nassumptions=sysv-byte-call,linux-4k-rx-map,stable-code,stable-tool-paths,valid-return\nassignments=256\n"
+export const AUTHORED_CLAIM: string = "private-authored-byte-contract/3\ntarget=linux-x86_64-static-elf64\nmodel=sysv-register-byte-return/1\nsymbol=increment\nobligations=source-expression,typed-ssa,raw-llvm-ssa,typed-returns,raw-llvm-returns,linked-return\nassumptions=sysv-byte-call,linux-4k-rx-map,stable-code,stable-tool-paths,valid-return\nassignments=256\n"
 
 const LOWER: string = "--convert-arith-to-llvm --convert-func-to-llvm --reconcile-unrealized-casts"
 const TRANSLATE: string = "--mlir-to-llvmir"
 const COMPILE: string = "--target=x86_64-unknown-linux-gnu --no-default-config -O2 -fno-pie -ffunction-sections -fcf-protection=none -fno-stack-protector -ffreestanding -c"
+const LLVM_INPUT: string = "-x ir"
 const LINK: string = "-m elf_x86_64 -static --entry=_start --build-id=none --gc-sections -z max-page-size=4096"
 
 export struct AuthoredTools {
@@ -87,15 +90,17 @@ export function authored_tools(compiler: Bytes) -> AuthoredTools {
     return AuthoredTools { compiler: compiler, opt: opt, translate: translate, clang: clang, linker: linker, identities: ids }
 }
 
-export function authored_header(source: Bytes, spec: Bytes, ir: Bytes, elf: Bytes,
+export function authored_header(source: Bytes, spec: Bytes, ir: Bytes, llvm: Bytes, elf: Bytes,
                                 tools: AuthoredTools, checker: Bytes, claim: ptr<AuthoredExpression>) -> string {
     return AUTHORED_CLAIM + TYPED_CERT_SETTINGS +
-        "lower=" + LOWER + "\ntranslate=" + TRANSLATE + "\ncompile=" + COMPILE + "\nlink=" + LINK +
+        "lower=" + LOWER + "\ntranslate=" + TRANSLATE + "\ncompile=" + COMPILE +
+        "\nllvm-input=" + LLVM_INPUT + "\nlink=" + LINK +
         "\ndriver-sha256=" + typed_cert_identity(typed_cert_text(authored_driver(claim))) +
         "\ncompiler-sha256=" + typed_cert_identity(tools.compiler) + "\n" + tools.identities +
         "checker-sha256=" + typed_cert_identity(checker) +
         "\nsource-sha256=" + typed_cert_identity(source) + "\ncontract-sha256=" + typed_cert_identity(spec) +
-        "\nraw-mlir-sha256=" + typed_cert_identity(ir) + "\nexecutable-sha256=" + typed_cert_identity(elf) + "\n"
+        "\nraw-mlir-sha256=" + typed_cert_identity(ir) + "\nraw-llvm-sha256=" + typed_cert_identity(llvm) +
+        "\nexecutable-sha256=" + typed_cert_identity(elf) + "\n"
 }
 
 function authored_step(tool: string, flags: string, input: string, output: string) -> bool {
@@ -106,19 +111,32 @@ function authored_step(tool: string, flags: string, input: string, output: strin
     return proc_ok(proc_run(authored_command(args)))
 }
 
-export function authored_link(ir: Bytes, tools: AuthoredTools, claim: ptr<AuthoredExpression>,
-                              work: string, output: string) -> bool {
+export function authored_translate(ir: Bytes, tools: AuthoredTools, work: string, output: string) -> Bytes {
+    let failed: Bytes = Bytes { data: null, len: -1 }
     let lowered: string = work + "/lowered.mlir"
-    let llvm: string = work + "/program.ll"
+    let fd: i32 = seal_increment_input(ir.data, ir.len)
+    if fd < 0 { return failed }
+    let ok: bool = authored_step(tools.opt, LOWER, increment_sealed_path(fd), lowered)
+    let closed: i32 = close(fd)
+    if !ok || closed != 0 || !authored_step(tools.translate, TRANSLATE, lowered, output) { return failed }
+    return snapshot(output, AUTHORED_LLVM_CAP)
+}
+
+export function authored_compile_llvm(llvm: Bytes, clang: string, output: string) -> bool {
+    if llvm.data == null || llvm.len <= 0 || llvm.len > AUTHORED_LLVM_CAP { return false }
+    let fd: i32 = seal_increment_input(llvm.data, llvm.len)
+    if fd < 0 { return false }
+    let ok: bool = authored_step(clang, COMPILE + " " + LLVM_INPUT, increment_sealed_path(fd), output)
+    let closed: i32 = close(fd)
+    return ok && closed == 0
+}
+
+export function authored_link(llvm: Bytes, tools: AuthoredTools, claim: ptr<AuthoredExpression>,
+                              work: string, output: string) -> bool {
     let object: string = work + "/program.o"
     let driver: string = work + "/driver.c"
     let driver_object: string = work + "/driver.o"
-    let fd: i32 = seal_increment_input(ir.data, ir.len)
-    if fd < 0 { return false }
-    let lowered_ok: bool = authored_step(tools.opt, LOWER, increment_sealed_path(fd), lowered)
-    let closed: i32 = close(fd)
-    if !lowered_ok || closed != 0 || !authored_step(tools.translate, TRANSLATE, lowered, llvm) ||
-        !authored_step(tools.clang, COMPILE, llvm, object) || !write_text(driver, authored_driver(claim)) ||
+    if !authored_compile_llvm(llvm, tools.clang, object) || !write_text(driver, authored_driver(claim)) ||
         !authored_step(tools.clang, COMPILE, driver, driver_object) { return false }
 
     let args: ptr<ProcStrs> = sl_of1(tools.linker)
