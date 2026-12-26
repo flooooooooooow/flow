@@ -7,6 +7,9 @@ import "tests/scripts/fixtures/vs_executable_x86/authored_llvm.flow"
 import std.process { ProcCmd, ProcResult, ProcStrs, proc_env, proc_env_clear, proc_ok, proc_run, proc_timeout_ms }
 
 export const AUTHORED_RECORD_CAP: i64 = 16384
+export const AUTHORED_PAIR_COUNT: i32 = 65536
+export const AUTHORED_PAIR_BYTES: i64 = 196608
+export const AUTHORED_PAIR_RECORD_CAP: i64 = AUTHORED_RECORD_CAP + AUTHORED_PAIR_BYTES
 export const AUTHORED_MLIR: string = "/program.mlir"
 export const AUTHORED_LLVM: string = "/program.ll"
 export const AUTHORED_ELF: string = "/program"
@@ -30,7 +33,35 @@ export struct AuthoredTools {
 
 # A freestanding native smoke test for the separately supplied contract.
 # The semantic checker covers the exported leaf, independently of this driver.
-function authored_driver(symbol: string, claim: ptr<AuthoredExpression>) -> string {
+const DRIVER_START: string = "__asm__(\".global _start\\n.type _start,@function\\n_start:\\n call _flow_check\\n" +
+    " mov %eax,%edi\\n mov $60,%eax\\n syscall\\n.size _start,.-_start\\n\");\n"
+
+function authored_pair_driver(symbol: string, claim: ptr<AuthoredExpression>) -> string {
+    # Each expected byte occupies exactly four ASCII characters in the C
+    # initializer. This constructs the exhaustive driver in linear space/time.
+    let size: i64 = AUTHORED_PAIR_COUNT as i64 * 4
+    let table: ptr<u8> = malloc(size + 1) as ptr<u8>
+    if table == null { return "" }
+    defer free(table)
+    for i in 0..AUTHORED_PAIR_COUNT {
+        let value: i32 = authored_expr_eval_pair(claim, i / 256, i % 256, false)
+        let off: i64 = i as i64 * 4
+        table[off] = if value >= 100 { (48 + value / 100) as u8 } else { 32 }
+        table[off + 1] = if value >= 10 { (48 + value / 10 % 10) as u8 } else { 32 }
+        table[off + 2] = (48 + value % 10) as u8
+        table[off + 3] = 44
+    }
+    table[size] = 0
+    return "static const unsigned char _flow_expected[65536] = {" + (table as string) +
+        "};\nextern unsigned char _flow_leaf(unsigned char, unsigned char) __asm__(\"" + symbol + "\");\n" +
+        "int _flow_check(void) {\n    for (unsigned i = 0; i < 65536; ++i)\n" +
+        "        if (_flow_leaf((unsigned char)(i >> 8), (unsigned char)i) != _flow_expected[i]) return 1;\n" +
+        "    return 0;\n}\n" + DRIVER_START
+}
+
+function authored_driver(sig: AuthoredSignature, claim: ptr<AuthoredExpression>) -> string {
+    let symbol: string = sig.symbol
+    if sig.second != "" { return authored_pair_driver(symbol, claim) }
     let mut table: string = "static const unsigned char _flow_expected[256] = {"
     for x in 0..256 {
         table = table + s_itoa(authored_expr_eval(claim, x, false)) + ","
@@ -39,8 +70,7 @@ function authored_driver(symbol: string, claim: ptr<AuthoredExpression>) -> stri
         "int _flow_check(void) {\n    for (unsigned x = 0; x < 256; ++x)\n" +
         "        if (_flow_leaf((unsigned char)x) != _flow_expected[x]) return 1;\n" +
         "    return 0;\n}\n" +
-        "__asm__(\".global _start\\n.type _start,@function\\n_start:\\n call _flow_check\\n" +
-        " mov %eax,%edi\\n mov $60,%eax\\n syscall\\n.size _start,.-_start\\n\");\n"
+        DRIVER_START
 }
 
 function authored_llvm_tool(name: string) -> string {
@@ -93,10 +123,15 @@ export function authored_tools(compiler: Bytes) -> AuthoredTools {
 export function authored_header(source: Bytes, spec: Bytes, ir: Bytes, llvm: Bytes, elf: Bytes,
                                 tools: AuthoredTools, checker: Bytes, sig: AuthoredSignature,
                                 claim: ptr<AuthoredExpression>) -> string {
-    return AUTHORED_CLAIM + "symbol=" + sig.symbol + "\nparameter=" + sig.parameter + "\n" + TYPED_CERT_SETTINGS +
+    let profile: string = if sig.second == "" { AUTHORED_CLAIM } else {
+        s_replace(s_replace(AUTHORED_CLAIM, "/5\n", "/6\n"), "assignments=256\n",
+            "assignments=65536\nrows=u8-u8-u8-lexicographic\n")
+    }
+    let second: string = if sig.second == "" { "" } else { "second-parameter=" + sig.second + "\n" }
+    return profile + "symbol=" + sig.symbol + "\nparameter=" + sig.parameter + "\n" + second + TYPED_CERT_SETTINGS +
         "lower=" + LOWER + "\ntranslate=" + TRANSLATE + "\ncompile=" + COMPILE +
         "\nllvm-input=" + LLVM_INPUT + "\nlink=" + LINK +
-        "\ndriver-sha256=" + typed_cert_identity(typed_cert_text(authored_driver(sig.symbol, claim))) +
+        "\ndriver-sha256=" + typed_cert_identity(typed_cert_text(authored_driver(sig, claim))) +
         "\ncompiler-sha256=" + typed_cert_identity(tools.compiler) + "\n" + tools.identities +
         "checker-sha256=" + typed_cert_identity(checker) +
         "\nsource-sha256=" + typed_cert_identity(source) + "\ncontract-sha256=" + typed_cert_identity(spec) +
@@ -132,12 +167,13 @@ export function authored_compile_llvm(llvm: Bytes, clang: string, output: string
     return ok && closed == 0
 }
 
-export function authored_link(llvm: Bytes, tools: AuthoredTools, symbol: string, claim: ptr<AuthoredExpression>,
+export function authored_link(llvm: Bytes, tools: AuthoredTools, sig: AuthoredSignature, claim: ptr<AuthoredExpression>,
                               work: string, output: string) -> bool {
     let object: string = work + "/program.o"
     let driver: string = work + "/driver.c"
     let driver_object: string = work + "/driver.o"
-    if !authored_compile_llvm(llvm, tools.clang, object) || !write_text(driver, authored_driver(symbol, claim)) ||
+    let code: string = authored_driver(sig, claim)
+    if code == "" || !authored_compile_llvm(llvm, tools.clang, object) || !write_text(driver, code) ||
         !authored_step(tools.clang, COMPILE, driver, driver_object) { return false }
 
     let args: ptr<ProcStrs> = sl_of1(tools.linker)

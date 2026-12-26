@@ -9,6 +9,35 @@ import "tests/scripts/fixtures/vs_executable_x86/authored_typed.flow"
 import "tests/scripts/fixtures/vs_executable_x86/authored_llvm.flow"
 import std.process { proc_argc, proc_argv }
 
+function write_receipt(path: string, prefix: string, claim: ptr<AuthoredExpression>, binary: bool) -> bool {
+    if !binary {
+        let mut receipt: string = prefix + "returns=256\n"
+        for x in 0..256 {
+            receipt = receipt + typed_cert_row(x, authored_expr_eval(claim, x, false))
+        }
+        return write_text(path, receipt) &&
+            typed_cert_same(snapshot(path, AUTHORED_RECORD_CAP), typed_cert_text(receipt))
+    }
+    let preamble: string = prefix + "returns=65536\n"
+    let start: i64 = s_len(preamble) as i64
+    if start > AUTHORED_RECORD_CAP { return false }
+    let size: i64 = start + AUTHORED_PAIR_BYTES
+    let data: ptr<u8> = malloc(size) as ptr<u8>
+    if data == null { return false }
+    defer free(data)
+    for i in 0..start { data[i] = s_byte(preamble, i as i32) as u8 }
+    for i in 0..AUTHORED_PAIR_COUNT {
+        let x: i32 = i / 256
+        let y: i32 = i % 256
+        let off: i64 = start + 3 * (i as i64)
+        data[off] = x as u8
+        data[off + 1] = y as u8
+        data[off + 2] = authored_expr_eval_pair(claim, x, y, false) as u8
+    }
+    return write_bytes(path, data, size) &&
+        typed_cert_same(snapshot(path, AUTHORED_PAIR_RECORD_CAP), Bytes { data: data, len: size })
+}
+
 function produce(source: Bytes, spec: Bytes, tools: AuthoredTools, checker: Bytes,
                  sig: AuthoredSignature, claim: ptr<AuthoredExpression>, stage: string, output: string) -> i32 {
     let work: string = mktemp_dir_default()
@@ -18,23 +47,20 @@ function produce(source: Bytes, spec: Bytes, tools: AuthoredTools, checker: Byte
     if ir.len <= 0 { return reject("strict typed emission failed") }
     let llvm: Bytes = authored_translate(ir, tools, work, stage + AUTHORED_LLVM)
     if llvm.len <= 0 { return reject("raw LLVM translation failed or outside byte limit") }
-    if !authored_link(llvm, tools, sig.symbol, claim, work, stage + AUTHORED_ELF) { return reject("link failed") }
+    if !authored_link(llvm, tools, sig, claim, work, stage + AUTHORED_ELF) { return reject("link failed") }
     let elf: Bytes = snapshot(stage + AUTHORED_ELF, TYPED_CERT_TOOL_CAP)
     if elf.len <= 0 { return reject("linked ELF outside byte limit") }
+    let arity: i32 = if sig.second == "" { 1 } else { 2 }
     let mut typed: AuthoredTyped
-    let instructions: string = if authored_typed(ir, sig.symbol, &typed) { typed.record } else { "instructions=unsupported\n" }
+    let instructions: string = if authored_typed_arity(ir, sig.symbol, arity, &typed) { typed.record } else { "instructions=unsupported\n" }
     let mut raw: AuthoredLlvm
-    let llvm_instructions: string = if authored_llvm(llvm, sig.symbol, &raw) { raw.record } else { "llvm-instructions=unsupported\n" }
+    let llvm_instructions: string = if authored_llvm_arity(llvm, sig.symbol, arity, &raw) { raw.record } else { "llvm-instructions=unsupported\n" }
     let mut expression: AuthoredExpression
     let assertions: string = if authored_source(source, &expression) { authored_assertion_record(&expression) }
         else { "source-assertions=unsupported\n" }
-    let mut receipt: string = authored_header(source, spec, ir, llvm, elf, tools, checker, sig, claim) +
-        assertions + instructions + llvm_instructions + "returns=256\n"
-    for x in 0..256 {
-        receipt = receipt + typed_cert_row(x, authored_expr_eval(claim, x, false))
-    }
-    if !write_text(stage + AUTHORED_RECEIPT, receipt) ||
-        !typed_cert_same(snapshot(stage + AUTHORED_RECEIPT, AUTHORED_RECORD_CAP), typed_cert_text(receipt)) ||
+    let receipt_prefix: string = authored_header(source, spec, ir, llvm, elf, tools, checker, sig, claim) +
+        assertions + instructions + llvm_instructions
+    if !write_receipt(stage + AUTHORED_RECEIPT, receipt_prefix, claim, arity == 2) ||
         !typed_cert_same(snapshot(stage + AUTHORED_MLIR, TYPED_CERT_INPUT_CAP), ir) ||
         !typed_cert_same(snapshot(stage + AUTHORED_LLVM, AUTHORED_LLVM_CAP), llvm) ||
         !move_file(stage, output) { return reject("could not publish evidence directory") }
@@ -53,7 +79,7 @@ function main() -> i32 {
     let sig: AuthoredSignature = authored_signature(source)
     if sig.symbol == "" { return reject("unsupported source signature") }
     let mut claim: AuthoredExpression
-    if !authored_postcondition(spec, sig.parameter, &claim) { return reject("missing or unsupported postcondition") }
+    if !authored_postcondition_pair(spec, sig.parameter, sig.second, &claim) { return reject("missing or unsupported postcondition") }
     let tools: AuthoredTools = authored_tools(compiler)
     if tools.identities == "" { return reject("could not identify LLVM tools or linker") }
     let output: string = proc_argv(5)

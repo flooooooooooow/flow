@@ -1,12 +1,14 @@
 # Private authored byte contract fixture
 
-Supply one exported Flow function such as `add_one_byte(value: u8) -> u8`.
+Supply one exported Flow function with one or two `u8` parameters and a `u8` result.
+See `add_one_byte(value: u8)` in `renamed.flow` and
+`byte_distance(left: u8, right: u8)` in `distance.flow`.
 Choose the function and parameter names using an ASCII letter followed by
 up to 62 ASCII letters, digits, or underscores. Flow keywords, the
 entry-point name `main`, and the contract's reserved parameter name
 `result` are excluded. Its body can
 bind immutable `let name: u8 = expression` locals and then return an
-expression. Terms include the named parameter, previously declared locals, decimal byte
+expression. Two parameter names must be distinct. Terms include either parameter, previously declared locals, decimal byte
 literals, grouping, and the binary operators `*`, `+`, `-`, `&`, `^`,
 and `|`. They associate left to right at each precedence level. From
 highest to lowest, the levels are multiplication, addition and
@@ -16,13 +18,13 @@ converts the value to a byte. The fixture caps expressions at 31 nodes
 and its parser at depth 16, with up to eight locals.
 
 The body may include up to eight `therefore left == right` assertions before
-the return. Each operand is the parameter, an already declared byte local, or
+the return. Each operand is a parameter, an already declared byte local, or
 a decimal byte literal. Assertions share the source model's 31-node cap.
 See `proved.flow` for the existing proof syntax in an authored program.
 
 Approve a separate sidecar with one line of the form
 `ensures result == (expression) % 256`, followed by a newline. Use the
-source parameter name (for example, `value`) and the same literals,
+source parameter names (for example, `left` and `right`) and the same literals,
 grouping, and operators. The sidecar computes
 the least nonnegative residue modulo 256, including for subtraction.
 
@@ -38,7 +40,7 @@ checker="$(./flow tool --path "$fixtures/contract.flow")"
 producer="$(./flow tool --path "$fixtures/contract_producer.flow")"
 scratch="$(mktemp -d)"
 
-for name in increment add_two affine square staged renamed proved; do
+for name in increment add_two affine square staged renamed proved distance; do
   "$producer" "$fixtures/$name.flow" "$fixtures/$name.contract" \
     "$compiler" "$checker" "$scratch/$name" &&
   "$checker" "$fixtures/$name.flow" "$fixtures/$name.contract" \
@@ -54,7 +56,7 @@ independently. Replay re-emits strict typed MLIR from the supplied source,
 translates it to raw LLVM, and compiles a sealed snapshot of that fresh LLVM
 for the static ELF with the sidecar-specific driver. It checks the recorded
 digests and requires all three artifacts to match byte for byte. The
-receipt records the source parameter and exported symbol, and the typed
+receipt records the ordered source parameter names and exported symbol, and the typed
 IR, raw LLVM, driver, and linked-symbol lookup all use that exported name.
 
 Replay checks the complete typed SSA module, the complete raw LLVM module,
@@ -72,23 +74,28 @@ The executable model follows the low bytes of caller-saved registers through sup
 straight-line LEA, move, integer arithmetic, bitwise and shift instructions
 and a terminal RET. Shifts in this model are instruction selections for
 other source operators such as multiplication. Every operand must be
-determined by the input byte, an immediate, or a preceding instruction.
+determined by a known input byte, an immediate, or a preceding instruction.
+System V provides the first and second input bytes in DIL and SIL respectively.
+SIL remains unknown for a one-argument call.
 Unsupported source, IR, or machine shapes, including memory operands and
 control transfers before RET, fail closed.
 
-Replay independently checks all 256 source, typed, LLVM and machine return
+Replay independently checks all source, typed, LLVM and machine return
 values against the sidecar and verifies the receipt's complete ordered
-obligations. It also compares every admitted assertion against a fresh
+obligations. Unary replay covers 256 inputs. Binary replay covers all 65,536
+ordered pairs from `(0, 0)` through `(255, 255)`. It also compares every admitted assertion against a fresh
 compiler parse before proof erasure, then checks each assertion at its
-source point for all 256 inputs. The receipt binds the ordered assertion
+source point for the same complete domain. The receipt binds the ordered assertion
 and operand spans and their local declaration positions to the exact
 source and exported function. This checks source assertions alongside the
 separate linked return claim. The compiler erases assertions, so they
 make no claim about the existence of corresponding native locals.
 Exit 0 means all supported obligations hold, exit 1 gives a
 counterexample, and exit 2 reports unsupported or mismatched evidence.
-Receipts from this fixture identify the version 5 obligation
-format.
+Unary receipts retain the text-only version 5 format. Version 6 binary
+receipts have a bounded text preamble followed by precisely 196,608 bytes.
+Each three-byte row records the first input, second input and expected result
+in lexicographic order. Replay checks every row and EOF.
 
 Run the produced drivers separately after successful replay for the native
 smoke observation. The proof applies to a direct System V byte call of

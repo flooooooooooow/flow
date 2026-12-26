@@ -21,6 +21,7 @@ struct AuthoredInstruction {
 export struct AuthoredTyped {
     ops: [AuthoredInstruction; 64],
     count: i32,
+    arity: i32,
     result: i32,
     record: string,
 }
@@ -38,14 +39,14 @@ function typed_authored_op(name: string) -> i32 {
     return -1
 }
 
-function typed_authored_ssa(slot: i32) -> string {
-    return if slot == 0 { "%arg0" } else { "%" + s_itoa(slot - 1) }
+function typed_authored_ssa(slot: i32, arity: i32) -> string {
+    return if slot < arity { "%arg" + s_itoa(slot) } else { "%" + s_itoa(slot - arity) }
 }
 
 function typed_authored_operand(tokens: ptr<TypedMlirTokens>, program: ptr<AuthoredTyped>, width: i32) -> i32 {
     let name: string = typed_mlir_ssa(tokens)
     for i in 0..program.count {
-        if name == typed_authored_ssa(i) && program.ops[i].width == width { return i }
+        if name == typed_authored_ssa(i, program.arity) && program.ops[i].width == width { return i }
     }
     return -1
 }
@@ -72,44 +73,50 @@ function typed_authored_instruction(tokens: ptr<TypedMlirTokens>, program: ptr<A
     } elif op == T_EXTUI {
         left = typed_authored_operand(tokens, program, 8)
         if left < 0 || !typed_authored_cast(tokens, "i8", "i32") { return false }
-        operands = typed_authored_ssa(left) + ":i8"
+        operands = typed_authored_ssa(left, program.arity) + ":i8"
     } elif op == T_TRUNCI {
         left = typed_authored_operand(tokens, program, 32)
         if left < 0 || !typed_authored_cast(tokens, "i32", "i8") { return false }
         width = 8
-        operands = typed_authored_ssa(left) + ":i32"
+        operands = typed_authored_ssa(left, program.arity) + ":i32"
     } else {
         left = typed_authored_operand(tokens, program, 32)
         if left < 0 || !typed_mlir_take(tokens, ",") { return false }
         right = typed_authored_operand(tokens, program, 32)
         if right < 0 || !typed_mlir_take(tokens, ":") || !typed_mlir_take(tokens, "i32") { return false }
-        operands = typed_authored_ssa(left) + ":i32 " + typed_authored_ssa(right) + ":i32"
+        operands = typed_authored_ssa(left, program.arity) + ":i32 " + typed_authored_ssa(right, program.arity) + ":i32"
     }
     program.ops[slot] = AuthoredInstruction { width: width, op: op, left: left, right: right }
     program.count = slot + 1
-    program.record = program.record + "i" + s_itoa(slot - 1) + "=" + name + " " +
-        typed_authored_ssa(slot) + ":i" + s_itoa(width) + " " + operands + "\n"
+    program.record = program.record + "i" + s_itoa(slot - program.arity) + "=" + name + " " +
+        typed_authored_ssa(slot, program.arity) + ":i" + s_itoa(width) + " " + operands + "\n"
     return true
 }
 
 # Read the whole compiler-emitted module. Every operand identifies a prior
 # definition with its stated width. Unknown blocks, operations or flags fail;
 # admitted dead pure operations remain recorded and independently evaluated.
-export function authored_typed(input: Bytes, symbol: string, program: ptr<AuthoredTyped>) -> bool {
+export function authored_typed_arity(input: Bytes, symbol: string, arity: i32, program: ptr<AuthoredTyped>) -> bool {
+    if arity != 1 && arity != 2 { return false }
     if input.data == null || input.len <= 0 || input.len > 4096 { return false }
     let mut tokens: TypedMlirTokens = TypedMlirTokens { input: input, next: 0 }
     if !typed_mlir_take(&tokens, "module") || !typed_mlir_take(&tokens, "{") ||
         !typed_mlir_take(&tokens, "func.func") || !typed_mlir_take(&tokens, "@" + symbol) ||
-        !typed_mlir_take(&tokens, "(") || !typed_mlir_take(&tokens, "%arg0") ||
-        !typed_mlir_take(&tokens, ":") || !typed_mlir_take(&tokens, "i8") ||
-        !typed_mlir_take(&tokens, ")") || !typed_mlir_take(&tokens, "->") ||
+        !typed_mlir_take(&tokens, "(") { return false }
+    for i in 0..arity {
+        if i > 0 && !typed_mlir_take(&tokens, ",") { return false }
+        if !typed_mlir_take(&tokens, "%arg" + s_itoa(i)) ||
+            !typed_mlir_take(&tokens, ":") || !typed_mlir_take(&tokens, "i8") { return false }
+        program.ops[i] = AuthoredInstruction { width: 8, op: 0, left: 0, right: 0 }
+    }
+    if !typed_mlir_take(&tokens, ")") || !typed_mlir_take(&tokens, "->") ||
         !typed_mlir_take(&tokens, "i8") || !typed_mlir_take(&tokens, "{") { return false }
-    program.ops[0] = AuthoredInstruction { width: 8, op: 0, left: 0, right: 0 }
-    program.count = 1
+    program.arity = arity
+    program.count = arity
     program.record = ""
     let mut head: string = typed_mlir_token(&tokens)
     while head != "func.return" {
-        if head != typed_authored_ssa(program.count) || !typed_authored_instruction(&tokens, program) { return false }
+        if head != typed_authored_ssa(program.count, program.arity) || !typed_authored_instruction(&tokens, program) { return false }
         head = typed_mlir_token(&tokens)
     }
     let result: i32 = typed_authored_operand(&tokens, program, 8)
@@ -119,8 +126,12 @@ export function authored_typed(input: Bytes, symbol: string, program: ptr<Author
     if tokens.next != input.len { return false }
     program.result = result
     program.record = "instructions=" + s_itoa(program.count) + "\n" + program.record +
-        "i" + s_itoa(program.count - 1) + "=func.return " + typed_authored_ssa(result) + ":i8\n"
+        "i" + s_itoa(program.count - program.arity) + "=func.return " + typed_authored_ssa(result, program.arity) + ":i8\n"
     return true
+}
+
+export function authored_typed(input: Bytes, symbol: string, program: ptr<AuthoredTyped>) -> bool {
+    return authored_typed_arity(input, symbol, 1, program)
 }
 
 function typed_authored_binary(op: i32, a: u32, b: u32) -> u32 {
@@ -132,10 +143,11 @@ function typed_authored_binary(op: i32, a: u32, b: u32) -> u32 {
     return a ^ b
 }
 
-export function authored_typed_eval(program: ptr<AuthoredTyped>, arg: u8) -> i32 {
+export function authored_typed_eval_pair(program: ptr<AuthoredTyped>, arg: u8, second: u8) -> i32 {
     let mut values: [u32; 64]
     values[0] = arg as u32
-    for slot in 1..program.count {
+    if program.arity == 2 { values[1] = second as u32 }
+    for slot in program.arity..program.count {
         let inst: AuthoredInstruction = program.ops[slot]
         if inst.op == T_CONSTANT { values[slot] = inst.left as u32 }
         elif inst.op == T_EXTUI { values[slot] = values[inst.left] }
@@ -143,4 +155,8 @@ export function authored_typed_eval(program: ptr<AuthoredTyped>, arg: u8) -> i32
         else { values[slot] = typed_authored_binary(inst.op, values[inst.left], values[inst.right]) }
     }
     return values[program.result] as i32
+}
+
+export function authored_typed_eval(program: ptr<AuthoredTyped>, arg: u8) -> i32 {
+    return authored_typed_eval_pair(program, arg, 0)
 }
