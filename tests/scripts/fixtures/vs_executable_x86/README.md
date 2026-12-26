@@ -89,6 +89,24 @@ symbol. Code generation outside that instruction profile is unsupported.
 Version 8 receipts record the validated source, typed structure and raw
 LLVM graph plus all 256 ordered path, join and result rows through EOF.
 
+The private `--join-inventory` profile covers `joined_byte.flow` and the
+one-predicate `renamed_join.flow`. The strict bundled compiler records the
+actual pre-erasure AST's typed predicates, edge constraints, arm yields,
+conditional merges, immutable binding, up to eight ordered post-join
+equalities, and modular byte return. Each region yield records an `i32`
+result type and the source span of its contributing value. The inner result
+becomes the outer false-arm yield, and the outer result narrows to `u8`
+when it initializes local slot 1. Region identities are lexical.
+The checker independently serializes its source model and requires exact
+equality through EOF with both the stored and freshly emitted inventories.
+It then regenerates and compares the typed MLIR, raw LLVM and full ELF,
+and checks the named extent and all 256 inputs per subject. The two tests
+exercise paths in counts of 1, 1 and 254. The single test exercises counts
+of 1 and 255. The replay evaluates each post-join claim at the merged value
+for every input. A false claim can therefore refute an otherwise byte-identical
+build. This profile inherits the staged-source, toolchain, and ABI assumptions
+of the guard inventory. The transient `cf` step has no separate replay model.
+
 Approve a separate sidecar with one line of the form
 `ensures result == (expression) % 256`, followed by a newline. Use the
 source parameter names (for example, `left` and `right`) and the same literals,
@@ -121,10 +139,18 @@ for name in guarded_byte renamed_guard; do
   "$checker" "$fixtures/$name.flow" "$fixtures/$name.contract" \
     "$compiler" "$scratch/$name-inventory" --guard-inventory || break
 done
+
+for name in joined_byte renamed_join; do
+  "$producer" "$fixtures/$name.flow" "$fixtures/$name.contract" \
+    "$compiler" "$checker" "$scratch/$name-inventory" --join-inventory &&
+  "$checker" "$fixtures/$name.flow" "$fixtures/$name.contract" \
+    "$compiler" "$scratch/$name-inventory" --join-inventory &&
+  "$scratch/$name-inventory/program" || break
+done
 ```
 
 The producer writes `program.mlir`, `program.ll`, `program`, and `receipt` in a new
-evidence directory. Guard inventory mode also writes `typed-obligations`.
+evidence directory. Both inventory modes also write `typed-obligations`.
 The receipt is a candidate claim. The replay caller
 chooses the source, approved sidecar, compiler and local toolchain
 independently. Replay re-emits strict typed MLIR from the supplied source,

@@ -81,13 +81,23 @@ export struct AuthoredGuard {
 export struct AuthoredJoinSource {
     signature: AuthoredSignature,
     choice: AuthoredJoinChoice,
+    export_start: i32,
+    export_end: i32,
+    parameter_start: i32,
+    parameter_end: i32,
+    conditional_start: [i32; 2],
+    conditional_end: [i32; 2],
     predicate: [Token; 2],
+    equality: [Token; 2],
     compare: [Token; 2],
     hit: [Token; 2],
     miss: Token,
+    local_start: i32,
     local_name: Token,
     local_type: Token,
+    return_start: i32,
     return_local: Token,
+    return_operator: Token,
     return_addend: Token,
     assertions: AuthoredExpression,
 }
@@ -408,9 +418,12 @@ function expr_join_byte(cursor: ptr<ExpressionCursor>) -> i32 {
 # One or two direct tests in an else chain. The measured typed form uses
 # i32 literal hit arms and a byte literal or the original byte on the miss.
 function expr_join_if(cursor: ptr<ExpressionCursor>, join: ptr<AuthoredJoinSource>, index: i32) -> bool {
+    join.conditional_start[index] = cursor.token.start
     if !expr_take(cursor, TOK_KEYWORD, "if") { return false }
     join.predicate[index] = cursor.token
-    if !expr_take(cursor, TOK_IDENT, cursor.parameter) || !expr_take(cursor, TOK_EQEQ, "==") { return false }
+    if !expr_take(cursor, TOK_IDENT, cursor.parameter) { return false }
+    join.equality[index] = cursor.token
+    if !expr_take(cursor, TOK_EQEQ, "==") { return false }
     join.compare[index] = cursor.token
     let compare: i32 = expr_join_byte(cursor)
     if compare < 0 || !expr_take(cursor, TOK_LBRACE, "{") { return false }
@@ -437,13 +450,17 @@ function expr_join_if(cursor: ptr<ExpressionCursor>, join: ptr<AuthoredJoinSourc
             if join.choice.miss < 0 { return false }
         }
     }
-    return expr_take(cursor, TOK_RBRACE, "}")
+    if !expr_take(cursor, TOK_RBRACE, "}") { return false }
+    join.conditional_end[index] = cursor.previous.end
+    return true
 }
 
 export function authored_join_source(source: Bytes, join: ptr<AuthoredJoinSource>) -> bool {
     if source.data == null || source.len <= 0 || source.len > 4096 { return false }
     let mut cursor: ExpressionCursor = expr_cursor(source)
+    join.export_start = cursor.token.start
     let signature: AuthoredSignature = expr_signature(&cursor)
+    join.local_start = cursor.token.start
     if signature.symbol == "" || signature.second != "" || !expr_take(&cursor, TOK_KEYWORD, "let") { return false }
     join.local_name = cursor.token
     let local: string = expr_name(&cursor)
@@ -454,6 +471,8 @@ export function authored_join_source(source: Bytes, join: ptr<AuthoredJoinSource
     join.choice.next_hit = -1
     if !expr_join_if(&cursor, join, 0) { return false }
     join.signature = signature
+    join.parameter_start = cursor.parameter_start
+    join.parameter_end = cursor.parameter_end
     join.assertions.count = 0
     join.assertions.assertion_count = 0
     cursor.local_count = 1
@@ -463,12 +482,17 @@ export function authored_join_source(source: Bytes, join: ptr<AuthoredJoinSource
     while expr_token_is(&cursor, "therefore") {
         if !expr_assertion(&cursor, &join.assertions) { return false }
     }
+    join.return_start = cursor.token.start
     if !expr_take(&cursor, TOK_KEYWORD, "return") { return false }
     join.return_local = cursor.token
-    if !expr_take(&cursor, TOK_IDENT, local) || !expr_take(&cursor, TOK_PLUS, "+") { return false }
+    if !expr_take(&cursor, TOK_IDENT, local) { return false }
+    join.return_operator = cursor.token
+    if !expr_take(&cursor, TOK_PLUS, "+") { return false }
     join.return_addend = cursor.token
     join.choice.addend = expr_join_byte(&cursor)
-    return join.choice.addend > 0 && expr_take(&cursor, TOK_RBRACE, "}") && expr_finished(cursor)
+    if join.choice.addend <= 0 || !expr_take(&cursor, TOK_RBRACE, "}") || !expr_finished(cursor) { return false }
+    join.export_end = cursor.previous.end
+    return true
 }
 
 export function authored_join_postcondition(spec: Bytes, parameter: string, expr: ptr<AuthoredExpression>) -> bool {

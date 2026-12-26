@@ -76,19 +76,27 @@ export function emit_increment_snapshot(source: Bytes, compiler: Bytes, output: 
 
 # The bundled emitter resolves the source basename. The selected compiler
 # remains sealed, and only the snapshotted source is copied to the private cwd.
-export function emit_guard_inventory(source: Bytes, compiler: Bytes, work: string) -> bool {
+function emit_unary_inventory(source: Bytes, compiler: Bytes, work: string, name: string) -> bool {
     let output: string = abs_dir_physical(work)
     if output == "" { return false }
-    let stage: string = mktemp_dir(work + "/guard-source.XXXXXX")
+    let stage: string = mktemp_dir(work + "/obligation-source.XXXXXX")
     if stage == "" { return false }
     defer rm_rf(stage)
     let staged: string = abs_dir_physical(stage)
     if staged == "" { return false }
-    let input: string = staged + "/guard.flow"
+    let input: string = staged + "/" + name
     if !write_bytes(input, source.data, source.len) { return false }
     let fd: i32 = seal_increment_input(compiler.data, compiler.len)
     if fd < 0 { return false }
     let ok: bool = run_emitter(input, increment_sealed_path(fd), output + "/program.mlir",
         output + "/typed-obligations", staged)
     return close(fd) == 0 && ok
+}
+
+export function emit_guard_inventory(source: Bytes, compiler: Bytes, work: string) -> bool {
+    return emit_unary_inventory(source, compiler, work, "guard.flow")
+}
+
+export function emit_join_inventory(source: Bytes, compiler: Bytes, work: string) -> bool {
+    return emit_unary_inventory(source, compiler, work, "join.flow")
 }

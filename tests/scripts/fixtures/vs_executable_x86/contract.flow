@@ -16,6 +16,7 @@ import "tests/scripts/fixtures/vs_executable_x86/authored_guard.flow"
 import "tests/scripts/fixtures/vs_executable_x86/guard_inventory.flow"
 import "tests/scripts/fixtures/vs_executable_x86/authored_join.flow"
 import "tests/scripts/fixtures/vs_executable_x86/authored_join_llvm.flow"
+import "tests/scripts/fixtures/vs_executable_x86/join_inventory.flow"
 import std.process { proc_argc, proc_argv }
 
 function replay_obligations(source: ptr<AuthoredExpression>, claim: ptr<AuthoredExpression>, typed: ptr<AuthoredTyped>,
@@ -162,13 +163,16 @@ function replay_guard(e: ptr<AuthoredGuardEvidence>, claim: ptr<AuthoredExpressi
 }
 
 function replay_join(e: ptr<AuthoredJoinEvidence>, claim: ptr<AuthoredExpression>,
-                     elf: Bytes, receipt: Bytes, header: string) -> i32 {
+                     elf: Bytes, receipt: Bytes, header: string, inventory: bool) -> i32 {
     let sig: AuthoredSignature = e.source.signature
     let leaf: X86ElfSpan = x86_elf_named_span(elf.data, elf.len, sig.symbol)
     if leaf.offset < 0 { return reject(leaf.error) }
     let mut checked: string = header + authored_join_evidence_record(e) + "returns=256\n"
     let mut witness: string = ""
+    let mut paths: [i32; 3] = [0, 0, 0]
     for x in 0..256 {
+        let path: i32 = authored_join_path(e.source.choice, x)
+        paths[path] = paths[path] + 1
         let joined: i32 = authored_join_value(e.source.choice, x)
         let original: i32 = authored_join_eval(e.source.choice, x)
         let typed: i32 = authored_join_eval(e.typed, x)
@@ -194,14 +198,20 @@ function replay_join(e: ptr<AuthoredJoinEvidence>, claim: ptr<AuthoredExpression
         outln(witness)
         return 1
     }
-    outln("replayed: all 256 join paths and returns through source, typed IR, raw LLVM and exact linked " + sig.symbol)
+    outln("replayed: all 256 join traces through source, typed IR and raw LLVM, and all 256 returns through those stages " +
+        "and exact linked " + sig.symbol)
+    if inventory {
+        outln("join path counts: " + s_itoa(paths[0]) + "," + s_itoa(paths[1]) +
+            (if e.source.choice.count == 2 { "," + s_itoa(paths[2]) } else { "" }))
+    }
     return 0
 }
 
 function main() -> i32 {
-    let inventory_mode: bool = proc_argc() == 6 && s_eq(proc_argv(5), GUARD_INVENTORY_MODE)
-    if proc_argc() != 5 && !inventory_mode {
-        return reject("expected SOURCE APPROVED_CONTRACT COMPILER EVIDENCE_DIR [--guard-inventory]")
+    let guard_inventory: bool = proc_argc() == 6 && s_eq(proc_argv(5), GUARD_INVENTORY_MODE)
+    let join_inventory: bool = proc_argc() == 6 && s_eq(proc_argv(5), JOIN_INVENTORY_MODE)
+    if proc_argc() != 5 && !guard_inventory && !join_inventory {
+        return reject("expected SOURCE APPROVED_CONTRACT COMPILER EVIDENCE_DIR [--guard-inventory|--join-inventory]")
     }
     if uname_s() != "Linux" || uname_m() != "x86_64" { return reject("expected native Linux x86-64") }
     let source: Bytes = snapshot(proc_argv(1), TYPED_CERT_INPUT_CAP)
@@ -215,9 +225,10 @@ function main() -> i32 {
     let mut expression: AuthoredExpression
     let mut guard: AuthoredGuardEvidence
     let guarded: bool = authored_guard_source(source, &guard.hit, &guard.miss, &guard.source)
-    if inventory_mode && !guarded { return reject("source outside the typed equality guard profile") }
+    if guard_inventory && !guarded { return reject("source outside the typed equality guard profile") }
     let mut join: AuthoredJoinEvidence
     let joined: bool = authored_join_source(source, &join.source)
+    if join_inventory && !joined { return reject("source outside the typed equality join profile") }
     if joined {
         if !authored_join_assertions_match(source, &join.source) { return reject("compiler and checker source join differs") }
     } elif guarded {
@@ -250,9 +261,14 @@ function main() -> i32 {
     let tools: AuthoredTools = authored_tools(compiler)
     if tools.identities == "" { return reject("could not identify LLVM tools or linker") }
     let mut header: string = authored_header(source, spec, ir, llvm, elf, tools, checker, sig, &claim)
-    let inventory: Bytes = if inventory_mode { snapshot(dir + GUARD_INVENTORY, GUARD_INVENTORY_CAP) }
-        else { Bytes { data: null, len: -1 } }
-    if inventory_mode {
+    let inventory: Bytes = if join_inventory { snapshot(dir + JOIN_INVENTORY, JOIN_INVENTORY_CAP) }
+        else { if guard_inventory { snapshot(dir + GUARD_INVENTORY, GUARD_INVENTORY_CAP) }
+        else { Bytes { data: null, len: -1 } } }
+    if join_inventory {
+        let binding: string = join_inventory_binding(inventory, elf, sig.symbol)
+        if binding == "" { return reject("missing typed join inventory or named ELF extent") }
+        header = binding + header
+    } elif guard_inventory {
         let binding: string = guard_inventory_binding(inventory, elf, sig.symbol)
         if binding == "" { return reject("missing typed guard inventory or named ELF extent") }
         header = binding + header
@@ -266,7 +282,13 @@ function main() -> i32 {
     if work == "" { return reject("could not create private replay directory") }
     defer rm_rf(work)
     let mut emitted: Bytes
-    if inventory_mode {
+    if join_inventory {
+        if !emit_join_inventory(source, tools.compiler, work) { return reject("strict typed join emission failed") }
+        let fresh: Bytes = snapshot(work + JOIN_INVENTORY, JOIN_INVENTORY_CAP)
+        let inventory_error: string = check_join_inventory(source, &join.source, inventory, fresh)
+        if inventory_error != "" { return reject(inventory_error) }
+        emitted = snapshot(work + AUTHORED_MLIR, TYPED_CERT_INPUT_CAP)
+    } elif guard_inventory {
         if !emit_guard_inventory(source, tools.compiler, work) { return reject("strict typed guard emission failed") }
         let fresh: Bytes = snapshot(work + GUARD_INVENTORY, GUARD_INVENTORY_CAP)
         let inventory_error: string = check_guard_inventory(source, guard.source, &guard.hit, &guard.miss, inventory, fresh)
@@ -302,7 +324,7 @@ function main() -> i32 {
     if !authored_link(translated, tools, sig, &claim, work, output) { return reject("fresh link failed") }
     let linked: Bytes = snapshot(output, TYPED_CERT_TOOL_CAP)
     if !typed_cert_same(elf, linked) { return reject("linked ELF differs from fresh build") }
-    if joined { return replay_join(&join, &claim, linked, receipt, header) }
+    if joined { return replay_join(&join, &claim, linked, receipt, header, join_inventory) }
     if guarded { return replay_guard(&guard, &claim, linked, receipt, header) }
     if composition { return replay_composition(&e, &claim, linked, receipt, header) }
     return replay_obligations(&expression, &claim, &typed, &raw, linked, receipt, header, sig)

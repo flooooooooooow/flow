@@ -1,0 +1,98 @@
+import "tests/mlir_commands/authored_join_inventory_controls.flow"
+import "tests/mlir_commands/typed_increment_certificate_format.flow"
+import "tests/mlir_commands/typed_increment_emission.flow"
+import "tests/scripts/fixtures/vs_executable_x86/authored_expression.flow"
+import "tests/scripts/fixtures/vs_executable_x86/join_inventory.flow"
+import "tools/flow_cli/flowc_build.flow"
+import "tools/flow_cli/sys.flow"
+import "tools/vs_executable/io.flow"
+
+const JOIN_FIXTURES: string = "/tests/scripts/fixtures/vs_executable_x86/"
+const SELF_CLAIM: string = "    therefore selected == selected\n"
+
+function check_inventory(source: Bytes, work: string, mutations: bool) -> bool {
+    let mut join: AuthoredJoinSource
+    if !authored_join_source(source, &join) { return false }
+    let actual: Bytes = snapshot(work + JOIN_INVENTORY, JOIN_INVENTORY_CAP)
+    let error: string = check_join_inventory(source, &join, actual, actual)
+    if error != "" {
+        errln(error + "\ncompiler:\n" + read_text(work + JOIN_INVENTORY) +
+            "\nchecker:\n" + (expected_join_inventory(source, &join).data as string))
+        return false
+    }
+    if mutations {
+        for i in 0..JOIN_INVENTORY_MUTATIONS {
+            let forged: Bytes = join_inventory_mutation(actual, i)
+            if check_join_inventory(source, &join, forged, actual) !=
+                "fresh join typed obligation inventory differed" ||
+                check_join_inventory(source, &join, forged, forged) !=
+                "independent join typed obligation inventory differed" {
+                errln("join inventory mutation accepted: " + s_itoa(i))
+                return false
+            }
+        }
+    }
+    return true
+}
+
+function unsupported_join(compiler: Bytes, source: string, nine_claims: string, work: string) -> bool {
+    let outside: [string; 19] = [
+        s_replace(source, "value == 173", "value < 173"),
+        s_replace(source, "value == 173", "173 == value"),
+        s_replace(source, "value == 173", "(value == 173)"),
+        s_replace(source, "value == 173", "value == 256"),
+        s_replace(source, "value == 42", "value == 173"),
+        s_replace(source, "{ 53 }", "{ if value == 42 { 91 } else { value } }"),
+        s_replace(source, "{ 53 }", "{ value }"),
+        s_replace(source, "{ value }", "{ value + 1 }"),
+        s_replace(source, "{ value }", "{ if value == 3 { 9 } else { value } }"),
+        s_replace(source, "let selected", "let mut selected"),
+        s_replace(source, "selected: u8", "selected"),
+        s_replace(source, "selected: u8", "selected: u16"),
+        s_replace(source, "    return selected + 17", "    let extra: u8 = 7\n    return selected + 17"),
+        s_replace(source, SELF_CLAIM, "    therefore selected < selected\n"),
+        s_replace(source, SELF_CLAIM, nine_claims),
+        s_replace(source, "selected + 17", "selected + 0"),
+        s_replace(source, "selected + 17", "value + 17"),
+        s_replace(source, "-> u8", "-> u16"),
+        source + "export function other(byte: u8) -> u8 { return byte }\n",
+    ]
+    for i in 0..19 {
+        if emit_join_inventory(typed_cert_text(outside[i]), compiler, work) ||
+            exists(work + "/program.mlir") || exists(work + JOIN_INVENTORY) {
+            errln("join inventory published outside the admitted profile: " + s_itoa(i))
+            return false
+        }
+    }
+    return true
+}
+
+function main() -> i32 {
+    let root: string = env("FLOW_CLI_ROOT")
+    let compiler: Bytes = snapshot(flowc_host(root), TYPED_CERT_TOOL_CAP)
+    let work: string = mktemp_dir_default()
+    if root == "" || compiler.len <= 0 || work == "" { return 1 }
+    defer rm_rf(work)
+    let original: Bytes = snapshot(root + JOIN_FIXTURES + "joined_byte.flow", TYPED_CERT_INPUT_CAP)
+    let renamed: Bytes = snapshot(root + JOIN_FIXTURES + "renamed_join.flow", TYPED_CERT_INPUT_CAP)
+    if original.len <= 0 || renamed.len <= 0 { return 2 }
+    let text: string = original.data as string
+    let mut eight_claims: string = ""
+    for i in 0..8 { eight_claims = eight_claims + SELF_CLAIM }
+    if !unsupported_join(compiler, text, eight_claims + SELF_CLAIM, work) { return 3 }
+    if !emit_join_inventory(renamed, compiler, work) || !check_inventory(renamed, work, false) ||
+        !emit_join_inventory(original, compiler, work) || !check_inventory(original, work, true) { return 4 }
+
+    let expected: Bytes = snapshot(work + "/program.mlir", TYPED_CERT_INPUT_CAP)
+    let erased: Bytes = typed_cert_text(s_replace(text, SELF_CLAIM, ""))
+    let eight: Bytes = typed_cert_text(s_replace(text, SELF_CLAIM, eight_claims))
+    let false_claim: Bytes = typed_cert_text(s_replace(text, SELF_CLAIM, "    therefore selected == value\n"))
+    let variants: [Bytes; 3] = [erased, eight, false_claim]
+    for i in 0..3 {
+        if !emit_join_inventory(variants[i], compiler, work) || !check_inventory(variants[i], work, i != 0) ||
+            !typed_cert_same(expected, snapshot(work + "/program.mlir", TYPED_CERT_INPUT_CAP)) { return 5 }
+    }
+    let literal_miss: Bytes = typed_cert_text(" \n\t" + s_replace(text, "else { value }", "else { 255 }"))
+    if !emit_join_inventory(literal_miss, compiler, work) || !check_inventory(literal_miss, work, false) { return 6 }
+    return 0
+}

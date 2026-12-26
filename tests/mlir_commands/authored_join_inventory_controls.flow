@@ -1,0 +1,37 @@
+import "tests/mlir_commands/typed_increment_certificate_format.flow"
+import "tools/flow_cli/sys.flow"
+import "tools/vs_executable/io.flow"
+
+export const JOIN_INVENTORY_MUTATIONS: i32 = 24
+
+# Exercise complete records for the nested fixture, including the outer
+# false-arm yield whose source is the inner conditional result.
+export function join_inventory_mutation(valid: Bytes, index: i32) -> Bytes {
+    let text: string = valid.data as string
+    if index < 15 {
+        let records: [string; 5] = ["edge=0,false,", "yield=0,false,", "merge=1,", "assert=0,", "return="]
+        let first: i32 = s_find(text, records[index / 3], 0)
+        if first < 0 { return valid }
+        let end: i32 = s_find_byte(text, 10, first) + 1
+        let following: i32 = s_find_byte(text, 10, end) + 1
+        let record: string = s_slice(text, first, end)
+        let next: string = s_slice(text, end, following)
+        let change: i32 = index % 3
+        if change == 0 { return typed_cert_text(s_replace(text, record, "")) }
+        if change == 1 { return typed_cert_text(s_replace(text, record, record + record)) }
+        return typed_cert_text(s_replace(text, record + next, next + record))
+    }
+    if index == 15 { return typed_cert_text(s_replace(text, ",slot:u8:1", ",slot:u8:0")) }
+    if index == 16 { return typed_cert_text(s_replace(text, "merge=1,", "merge=1,4097,")) }
+    if index == 17 { return typed_cert_text(s_replace(text, ",result:i32:1", ",result:i16:1")) }
+    if index == 18 { return typed_cert_text(s_replace(text, "assert=0,1,", "assert=0,0,")) }
+    if index == 19 { return typed_cert_text(s_replace(text, ",u8,add,i32,", ",u8,xor,i32,")) }
+    if index == 20 { return typed_cert_text(s_replace(text, ",eq,bool,[],total", ",eq,bool,[0:false,1:false],total")) }
+    if index == 21 { return typed_cert_text(text + "trailing\n") }
+    if index == 22 { return Bytes { data: valid.data, len: valid.len - 1 } }
+    let bytes: ptr<u8> = malloc(valid.len + 1)
+    if bytes == null { return valid }
+    for i in 0..valid.len { bytes[i] = valid.data[i] }
+    bytes[valid.len] = 0
+    return Bytes { data: bytes, len: valid.len + 1 }
+}
