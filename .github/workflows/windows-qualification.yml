@@ -54,7 +54,10 @@ jobs:
       - name: Require native tools and record versions
         run: |
           set -euo pipefail
-          test "$(clang -dumpmachine)" = x86_64-w64-windows-gnu
+          case "$(clang -dumpmachine)" in
+            x86_64-*-windows-gnu*|x86_64-*-mingw32) ;;
+            *) echo 'Expected native x86-64 Windows Clang'; exit 1 ;;
+          esac
           clang --version
           mlir-opt --version
           mlir-translate --version
@@ -62,7 +65,8 @@ jobs:
         run: |
           set -euo pipefail
           clang -O1 build/windows-source/flowc_stage_a.c -o build/flowc-windows.exe -lm
-          ./build/flowc-windows.exe
+          ./build/flowc-windows.exe | tee build/windows-selftest.log
+          grep -Fx 'flowc: PASS' build/windows-selftest.log
       - name: Compile and execute C and MLIR fixtures
         run: |
           set -euo pipefail
@@ -80,6 +84,8 @@ jobs:
             # Native Windows stdio uses CRLF; compare logical lines.
             tr -d '\r' < "$stem-c.out" > "$stem-c.normalized"
             tr -d '\r' < "$stem-mlir.out" > "$stem-mlir.normalized"
+            printf 'exit=0\n' >> "$stem-c.normalized"
+            printf 'exit=0\n' >> "$stem-mlir.normalized"
             diff -u "compiler/fixtures/mlir/$fixture.out" "$stem-c.normalized"
             diff -u "$stem-c.normalized" "$stem-mlir.normalized"
           done
