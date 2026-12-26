@@ -1,0 +1,30 @@
+# Programs the MLIR backend refused, or built into something that gave other
+# results than the C backend. Each returns 0, or the number of a failing check.
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+function check_run(program: string) -> i32 {
+    if t_run_argv(sl_of3("./flow", "mlir-lower", "--tools")) != 0 {
+        return t_skip("MLIR run requires mlir-opt and mlir-translate")
+    }
+    let run: ptr<ProcCmd> = cmd(sl_of3(t_root() + "/flow", "run", t_root() + "/" + program))
+    proc_arg(run, "--backend=mlir")
+    cmd_cwd(run, t_root())
+    if not a_eq_int(t_run(run), 0, program + " failing check") {
+        t_cat(t_err())
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("mlir_storage_parity")
+    t_start()
+    t_end("sizes_addresses_and_stores", check_run("tests/lang/test_mlir_storage_parity.flow"))
+    t_end("private_functions_of_one_name", check_run("tests/lang/test_callback_same_name.flow"))
+    t_end("lambda_environment", check_run("tests/lang/test_lambda_capture_args.flow"))
+    t_end("program_using_the_arena_hook", check_run("tests/lang/test_memory_bounds.flow"))
+    t_done()
+    return 0
+}
