@@ -1,8 +1,14 @@
 const TABLE: [[f32; 2]; 2] = [[1.0, 2.0], [3.0, 4.0]]
 const PADDED: [[i32; 2]; 2] = [[1], [3]]
+const ROW: [f32; 2] = [1.0, 2.0]
+const MIXED: [[f32; 2]; 2] = [[3.0, 4.0], ROW]
+const SHORT_ROW: [i32; 2] = [1]
+const MIXED_PADDED: [[i32; 2]; 2] = [[3], SHORT_ROW]
 
 function main() -> i32 {
     if TABLE[1][0] != 3.0 { return 1 }
     if PADDED[1][0] != 3 { return 2 }
+    if MIXED[1][0] != 1.0 { return 3 }
+    if MIXED_PADDED[1][0] != 1 { return 4 }
     return 0
 }
