@@ -45,6 +45,26 @@ and all 256 ordered path/result rows. The x86 model admits only the complete
 equality conditional move and a terminal return. Different compiler
 instruction selections can be unsupported.
 
+The optional `--guard-inventory` profile runs the same exact executable
+replay on `guarded_byte.flow` and `renamed_guard.flow`. A strict bundled
+compiler run inventories the selected export, typed byte equality, both
+edge polarities, each ordered assertion at its path-local statement point,
+and the two typed return sites from its actual pre-erasure AST. The replay
+compares the stored inventory through EOF with both a fresh compiler
+inventory and an independent serialization of its source model. The
+return checker exercises one hit and 255 fallthrough inputs per subject,
+comparing source, typed MLIR, raw LLVM, the separately approved postcondition
+and the named x86 symbol in the exact linked ELF.
+
+`therefore` obligations use the compiler's restricted byte binder after
+the per-module typecheck. A false fallthrough assertion leaves typed MLIR,
+raw LLVM and the ELF byte-identical and is refuted at `octet=0`. The
+private receipt binds the complete inventory and the named symbol extent
+as well as the existing artifact, settings and tool identities. The
+compiler and source are snapshotted, the staged source directory must
+remain quiescent, and the existing compiler, checker and executable
+model assumptions apply.
+
 `joined_byte.flow` assigns a value-producing conditional to an explicit
 immutable `u8` local, then returns that byte plus a positive decimal byte
 literal. There are one or two direct tests of the original byte parameter
@@ -94,10 +114,18 @@ for name in increment add_two affine square staged renamed proved distance compo
     "$compiler" "$scratch/$name" &&
   "$scratch/$name/program" || break
 done
+
+for name in guarded_byte renamed_guard; do
+  "$producer" "$fixtures/$name.flow" "$fixtures/$name.contract" \
+    "$compiler" "$checker" "$scratch/$name-inventory" --guard-inventory &&
+  "$checker" "$fixtures/$name.flow" "$fixtures/$name.contract" \
+    "$compiler" "$scratch/$name-inventory" --guard-inventory || break
+done
 ```
 
 The producer writes `program.mlir`, `program.ll`, `program`, and `receipt` in a new
-evidence directory. Its receipt is a candidate claim. The replay caller
+evidence directory. Guard inventory mode also writes `typed-obligations`.
+The receipt is a candidate claim. The replay caller
 chooses the source, approved sidecar, compiler and local toolchain
 independently. Replay re-emits strict typed MLIR from the supplied source,
 translates it to raw LLVM, and compiles a sealed snapshot of that fresh LLVM

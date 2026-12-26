@@ -9,6 +9,7 @@ import "tests/scripts/fixtures/vs_executable_x86/authored_typed.flow"
 import "tests/scripts/fixtures/vs_executable_x86/authored_llvm.flow"
 import "tests/scripts/fixtures/vs_executable_x86/authored_composition.flow"
 import "tests/scripts/fixtures/vs_executable_x86/authored_guard.flow"
+import "tests/scripts/fixtures/vs_executable_x86/guard_inventory.flow"
 import "tests/scripts/fixtures/vs_executable_x86/authored_join.flow"
 import "tests/scripts/fixtures/vs_executable_x86/authored_join_llvm.flow"
 import std.process { proc_argc, proc_argv }
@@ -45,11 +46,18 @@ function write_receipt(path: string, prefix: string, claim: ptr<AuthoredExpressi
 }
 
 function produce(source: Bytes, spec: Bytes, tools: AuthoredTools, checker: Bytes,
-                 sig: AuthoredSignature, claim: ptr<AuthoredExpression>, stage: string, output: string) -> i32 {
+                 sig: AuthoredSignature, claim: ptr<AuthoredExpression>, stage: string, output: string,
+                 inventory_mode: bool) -> i32 {
     let work: string = mktemp_dir_default()
     if work == "" { return reject("could not create private work directory") }
     defer rm_rf(work)
-    let ir: Bytes = emit_increment_snapshot(source, tools.compiler, stage + AUTHORED_MLIR)
+    let mut ir: Bytes
+    if inventory_mode {
+        if !emit_guard_inventory(source, tools.compiler, stage) { return reject("strict typed guard emission failed") }
+        ir = snapshot(stage + AUTHORED_MLIR, TYPED_CERT_INPUT_CAP)
+    } else {
+        ir = emit_increment_snapshot(source, tools.compiler, stage + AUTHORED_MLIR)
+    }
     if ir.len <= 0 { return reject("strict typed emission failed") }
     let llvm: Bytes = authored_translate_profile(ir, tools, work, stage + AUTHORED_LLVM, claim.guarded, claim.joined)
     if llvm.len <= 0 { return reject("raw LLVM translation failed or outside byte limit") }
@@ -85,7 +93,14 @@ function produce(source: Bytes, spec: Bytes, tools: AuthoredTools, checker: Byte
         }
         obligations = authored_composition_record(&e)
     }
-    let receipt_prefix: string = authored_header(source, spec, ir, llvm, elf, tools, checker, sig, claim) + obligations
+    let mut header: string = authored_header(source, spec, ir, llvm, elf, tools, checker, sig, claim)
+    if inventory_mode {
+        let inventory: Bytes = snapshot(stage + GUARD_INVENTORY, GUARD_INVENTORY_CAP)
+        let binding: string = guard_inventory_binding(inventory, elf, sig.symbol)
+        if binding == "" { return reject("missing typed guard inventory or named ELF extent") }
+        header = binding + header
+    }
+    let receipt_prefix: string = header + obligations
     let compare: i32 = if claim.guarded { guard.source.compare } else { -1 }
     if !write_receipt(stage + AUTHORED_RECEIPT, receipt_prefix, claim, arity == 2, compare, &join.source) ||
         !typed_cert_same(snapshot(stage + AUTHORED_MLIR, TYPED_CERT_INPUT_CAP), ir) ||
@@ -96,7 +111,10 @@ function produce(source: Bytes, spec: Bytes, tools: AuthoredTools, checker: Byte
 }
 
 function main() -> i32 {
-    if proc_argc() != 6 { return reject("expected SOURCE CONTRACT COMPILER REPLAY_CHECKER NEW_EVIDENCE_DIR") }
+    let inventory_mode: bool = proc_argc() == 7 && proc_argv(6) == GUARD_INVENTORY_MODE
+    if proc_argc() != 6 && !inventory_mode {
+        return reject("expected SOURCE CONTRACT COMPILER REPLAY_CHECKER NEW_EVIDENCE_DIR [--guard-inventory]")
+    }
     if uname_s() != "Linux" || uname_m() != "x86_64" { return reject("expected native Linux x86-64") }
     let source: Bytes = snapshot(proc_argv(1), TYPED_CERT_INPUT_CAP)
     let spec: Bytes = snapshot(proc_argv(2), AUTHORED_SPEC_CAP)
@@ -111,6 +129,7 @@ function main() -> i32 {
     let mut claim: AuthoredExpression
     let mut guard: AuthoredGuardEvidence
     let guarded: bool = authored_guard_source(source, &guard.hit, &guard.miss, &guard.source)
+    if inventory_mode && !guarded { return reject("source outside the typed equality guard profile") }
     let mut join: AuthoredJoinSource
     let joined: bool = authored_join_source(source, &join)
     let claim_ok: bool = if joined { authored_join_postcondition(spec, sig.parameter, &claim) }
@@ -125,7 +144,7 @@ function main() -> i32 {
     }
     let stage: string = mktemp_dir(output + ".XXXXXX")
     if stage == "" { return reject("could not stage evidence directory") }
-    let rc: i32 = produce(source, spec, tools, checker, sig, &claim, stage, output)
+    let rc: i32 = produce(source, spec, tools, checker, sig, &claim, stage, output, inventory_mode)
     if rc != 0 { rm_rf(stage) }
     return rc
 }

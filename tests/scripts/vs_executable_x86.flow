@@ -8,8 +8,10 @@ import "tools/vs_executable_x86/typed_increment.flow"
 import "tests/mlir_commands/typed_increment_certificate.flow"
 import "tests/mlir_commands/typed_increment_certificate_format.flow"
 import "tests/mlir_commands/typed_increment_emission.flow"
+import "tests/mlir_commands/authored_guard_inventory_controls.flow"
 import "tests/scripts/fixtures/vs_executable_x86/authored_build.flow"
 import "tests/scripts/fixtures/vs_executable_x86/authored_llvm.flow"
+import "tests/scripts/fixtures/vs_executable_x86/guard_inventory.flow"
 import std.process { ProcCmd, ProcStrs, proc_argc, proc_argv, proc_env_clear, proc_env, proc_input, proc_pid }
 
 const AUTHOR_FIXTURES: string = "tests/scripts/fixtures/vs_executable_x86/"
@@ -659,7 +661,7 @@ function authored_guard_controls(tools: AuthoredFixture) -> bool {
     let swapped_source: string = t_tmp() + "/guarded-swapped.flow"
     let swapped: string = t_tmp() + "/guarded-swapped"
     if !contract_produce(tools, source, spec, good) ||
-        !contract_replay(tools, source, spec, good, 0, "all 256 guard paths and returns") ||
+        !contract_replay(tools, source, spec, good, 0, "both guard paths and returns across all 256 inputs") ||
         !a_eq_int(t_run_argv(sl_of1(good + AUTHORED_ELF)), 0, "native guarded contract") ||
         !write_text(false_hit, s_replace(read_text(source), "therefore value == 173", "therefore value == 172")) ||
         !contract_produce(tools, false_hit, spec, erased_hit) ||
@@ -691,6 +693,101 @@ function authored_guard_controls(tools: AuthoredFixture) -> bool {
         contract_replay(tools, source, spec, good, 2, "incomplete or changed proof obligations") &&
         write_text(receipt, s_replace(contents, hit, "path=173,miss,53\n")) &&
         contract_replay(tools, source, spec, good, 2, "incomplete or changed proof obligations")
+}
+
+function guard_inventory_produce(tools: AuthoredFixture, source: string, spec: string, dir: string) -> bool {
+    let argv: ptr<ProcStrs> = sl_of3(tools.producer, source, spec)
+    sl_push2(argv, tools.compiler, tools.checker)
+    sl_push2(argv, dir, GUARD_INVENTORY_MODE)
+    return run_build_step(argv, "persist typed guard evidence for " + source)
+}
+
+function guard_inventory_replay(tools: AuthoredFixture, source: string, spec: string, dir: string,
+                                status: i32, expected: string) -> bool {
+    let argv: ptr<ProcStrs> = sl_of3(tools.checker, source, spec)
+    sl_push2(argv, tools.compiler, dir)
+    sl_push(argv, GUARD_INVENTORY_MODE)
+    if a_eq_int(t_run_argv(argv), status, expected) &&
+        a_contains(read_text(t_out()) + read_text(t_err()), expected) { return true }
+    t_cat(t_out())
+    t_cat(t_err())
+    return false
+}
+
+function guard_evidence_substitution(tools: AuthoredFixture, source: string, spec: string, dir: string,
+                                     suffix: string, replacement: Bytes, expected: string) -> bool {
+    let path: string = dir + suffix
+    let original: Bytes = snapshot(path, TYPED_CERT_TOOL_CAP)
+    let receipt: string = dir + AUTHORED_RECEIPT
+    let clean: string = read_text(receipt)
+    let rebound: string = s_replace(clean, typed_cert_identity(original), typed_cert_identity(replacement))
+    if original.len <= 0 || replacement.len <= 0 || rebound == clean { return false }
+    let rejected: bool = write_bytes(path, replacement.data, replacement.len) && write_text(receipt, rebound) &&
+        guard_inventory_replay(tools, source, spec, dir, 2, expected)
+    return write_bytes(path, original.data, original.len) && write_text(receipt, clean) && rejected
+}
+
+function authored_guard_inventory_controls(tools: AuthoredFixture) -> bool {
+    let fixtures: string = t_root() + "/" + AUTHOR_FIXTURES
+    let base: string = fixtures + "renamed_guard"
+    let source: string = base + ".flow"
+    let spec: string = base + ".contract"
+    let text: string = read_text(source)
+    let original: string = fixtures + "guarded_byte"
+    let positive: string = t_tmp() + "/owned-guard"
+    let primary: string = t_tmp() + "/owned-guard-primary"
+    let erased_source: string = t_tmp() + "/owned-proof-free.flow"
+    let erased: string = t_tmp() + "/owned-proof-free"
+    let false_source: string = t_tmp() + "/owned-false-edge.flow"
+    let false_edge: string = t_tmp() + "/owned-false-edge"
+    let changed_source: string = t_tmp() + "/owned-changed-return.flow"
+    let changed: string = t_tmp() + "/owned-changed-return"
+    let passed: string = "both guard paths and returns across all 256 inputs through source, typed IR, raw LLVM and exact linked "
+    let stale: string = "receipt binding or obligation manifest differs"
+    if !guard_inventory_produce(tools, original + ".flow", original + ".contract", primary) ||
+        !guard_inventory_replay(tools, original + ".flow", original + ".contract", primary, 0, passed + "choose_byte") ||
+        !guard_inventory_produce(tools, source, spec, positive) ||
+        !guard_inventory_replay(tools, source, spec, positive, 0, passed + "select_boundary") ||
+        !a_eq_int(t_run_argv(sl_of1(positive + AUTHORED_ELF)), 0, "native renamed guard contract") ||
+        !write_text(erased_source, s_replace(s_replace(s_replace(text,
+            "        therefore octet == 255\n", ""), "        therefore 137 == 137\n", ""),
+            "    therefore 23 == 23\n", "")) ||
+        !guard_inventory_produce(tools, erased_source, spec, erased) ||
+        !guard_inventory_replay(tools, erased_source, spec, erased, 0, passed + "select_boundary") ||
+        !write_text(false_source, s_replace(text, "therefore 23 == 23", "therefore octet == 255")) ||
+        !guard_inventory_produce(tools, false_source, spec, false_edge) ||
+        !guard_inventory_replay(tools, false_source, spec, false_edge, 1, "refuted: octet=0 therefore@") ||
+        !guard_inventory_replay(tools, false_source, spec, positive, 2, stale) ||
+        !contract_replay(tools, source, spec, positive, 2, stale) {
+        return false
+    }
+    let artifacts: [string; 3] = [AUTHORED_MLIR, AUTHORED_LLVM, AUTHORED_ELF]
+    for i in 0..3 {
+        let path: string = artifacts[i]
+        if !same_bytes(positive + path, erased + path) || !same_bytes(positive + path, false_edge + path) {
+            return false
+        }
+    }
+    let fresh: string = "fresh guard typed obligation inventory differed"
+    let clean: Bytes = snapshot(positive + GUARD_INVENTORY, GUARD_INVENTORY_CAP)
+    for i in 0..GUARD_INVENTORY_MUTATIONS {
+        let mutant: Bytes = guard_inventory_mutation(clean, i)
+        if !guard_evidence_substitution(tools, source, spec, positive, GUARD_INVENTORY, mutant, fresh) {
+            return false
+        }
+    }
+    if !guard_evidence_substitution(tools, source, spec, positive, GUARD_INVENTORY,
+        snapshot(primary + GUARD_INVENTORY, GUARD_INVENTORY_CAP), fresh) ||
+        !write_text(changed_source, s_replace(text, "return 137", "return 138")) ||
+        !guard_inventory_produce(tools, changed_source, spec, changed) { return false }
+    let errors: [string; 3] = ["raw typed MLIR differs from fresh strict emission",
+        "raw LLVM differs from fresh translation", "linked ELF differs from fresh build"]
+    for i in 0..3 {
+        let path: string = artifacts[i]
+        if !guard_evidence_substitution(tools, source, spec, positive, path,
+            snapshot(changed + path, TYPED_CERT_TOOL_CAP), errors[i]) { return false }
+    }
+    return true
 }
 
 function authored_join_controls(tools: AuthoredFixture) -> bool {
@@ -817,6 +914,7 @@ function authored_contract(flowc: string, clang: string) -> bool {
     let unsupported_bundle: string = t_tmp() + "/authored-unsupported"
     let unsupported_claim: string = t_tmp() + "/unsupported.contract"
     return authored_pair_controls(tools) && authored_composition_controls(tools) && authored_guard_controls(tools) &&
+        authored_guard_inventory_controls(tools) &&
         authored_join_controls(tools) &&
         contract_produce(tools, other_src, spec, false_claim) &&
         contract_replay(tools, other_src, spec, false_claim, 1, "x=0 expected=1 source=2 typed=2 llvm=2 executable=2") &&
