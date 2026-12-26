@@ -2099,11 +2099,16 @@ function mlg_emit_try(m: ptr<Mlg>, e: i32) -> i32 {
 function mlg_expr_ft(m: ptr<Mlg>, e: i32) -> i32
 function mlg_u8_binding_ft(m: ptr<Mlg>, e: i32) -> i32
 
-function mlg_source_arg_ft(m: ptr<Mlg>, e: i32) -> i32 {
+function mlg_source_arg_node(m: ptr<Mlg>, e: i32) -> i32 {
     let mut probe: i32 = e
     while (mlg_kind(m, probe) == AST_UNARY and (m[0].arena.nodes[probe].ival == TOK_MINUS or m[0].arena.nodes[probe].ival == TOK_TILDE)) or mlg_kind(m, probe) == AST_IF_EXPR {
         if mlg_kind(m, probe) == AST_IF_EXPR { probe = m[0].arena.nodes[probe].b } else { probe = m[0].arena.nodes[probe].a }
     }
+    return probe
+}
+
+function mlg_source_arg_ft(m: ptr<Mlg>, e: i32) -> i32 {
+    let probe: i32 = mlg_source_arg_node(m, e)
     if mlg_kind(m, probe) == AST_IDENT {
         let l: i32 = mlg_find_local(m, mlg_ns(m, probe), mlg_ne(m, probe))
         if l >= 0 { return m[0].l_source_ft[l] }
@@ -2118,6 +2123,23 @@ function mlg_source_arg_ft(m: ptr<Mlg>, e: i32) -> i32 {
     }
     if ft == FT_NONE { return mlg_u8_binding_ft(m, probe) }
     return ft
+}
+
+# A byte can be promoted in an expression or stored in an inferred i32
+# local. An explicit cast starts a new source type for overload selection.
+function mlg_byte_overload_arg(m: ptr<Mlg>, e: i32) -> bool {
+    let probe: i32 = mlg_source_arg_node(m, e)
+    let k: i32 = mlg_kind(m, probe)
+    if k == AST_BINOP {
+        let op: i32 = m[0].arena.nodes[probe].ival
+        if mlg_is_cmp_op(op) == 1 or op == TOK_AMPAMP or op == TOK_BARBAR { return false }
+        return mlg_byte_overload_arg(m, m[0].arena.nodes[probe].a) or mlg_byte_overload_arg(m, m[0].arena.nodes[probe].b)
+    }
+    if k == AST_IDENT {
+        let l: i32 = mlg_find_local(m, mlg_ns(m, probe), mlg_ne(m, probe))
+        if l >= 0 and mlg_ft_name_is(m, m[0].l_source_ft[l], "u8") == 1 { return true }
+    }
+    return mlg_ft_name_is(m, mlg_expr_ft(m, probe), "u8") == 1
 }
 
 function mlg_i64_expr_unsigned(m: ptr<Mlg>, e: i32) -> i32 {
@@ -2216,17 +2238,20 @@ function mlg_find_fn_call(m: ptr<Mlg>, e: i32, k: i32) -> i32 {
             while a != AST_NONE and p != AST_NONE {
                 let pt: i32 = m[0].arena.nodes[p].a
                 let pmt: i32 = mlg_param_mt(m, pt, p)
-                let mut amt: i32 = mlg_expr_mt(m, a)
-                let mut aft: i32 = mlg_expr_ft(m, a)
+                let amt: i32 = mlg_expr_mt(m, a)
+                let aft: i32 = mlg_expr_ft(m, a)
                 let source_ft: i32 = mlg_source_arg_ft(m, a)
-                if mlg_ft_name_is(m, source_ft, "u8") == 1 {
-                    amt = MT_I8
-                    aft = source_ft
-                } elif mlg_ft_name_is(m, source_ft, "i32") == 1 and mlg_ft_name_is(m, aft, "u8") == 1 {
-                    amt = MT_I32
-                    aft = source_ft
-                }
-                if amt == pmt {
+                # sem_check_if_expr uses the then arm for overload selection.
+                # Byte expressions can have i32 source type and u8 storage.
+                # All compatible numeric parameters tie in declaration order
+                # before the chosen argument is converted to its parameter.
+                let byte_arg: bool = mlg_ft_name_is(m, source_ft, "u8") == 1 or
+                    (mlg_ft_name_is(m, source_ft, "i32") == 1 and mlg_byte_overload_arg(m, a))
+                if byte_arg {
+                    if (mlg_is_int_mt(pmt) == 1 and pmt != MT_I1) or mlg_is_float_mt(pmt) == 1 {
+                        score = score + 10
+                    }
+                } elif amt == pmt {
                     score = score + 10
                 } elif mlg_kind(m, a) == AST_FLOAT and mlg_is_float_mt(pmt) == 1 {
                     # A float literal fits f32 as well as f64, as in C.
@@ -2236,10 +2261,10 @@ function mlg_find_fn_call(m: ptr<Mlg>, e: i32, k: i32) -> i32 {
                     # mangled overload takes it with a cast.
                     score = score + 5
                 }
-                if mlg_kind(m, a) == AST_INT and mlg_ft_name_is(m, pt, "i32") == 1 {
+                if !byte_arg and mlg_kind(m, a) == AST_INT and mlg_ft_name_is(m, pt, "i32") == 1 {
                     score = score + 1
                 }
-                if aft >= 0 and pt != AST_NONE and mlg_kind(m, aft) == AST_TYPE {
+                if !byte_arg and aft >= 0 and pt != AST_NONE and mlg_kind(m, aft) == AST_TYPE {
                     if mlg_span_eq(m, mlg_ns(m, aft), mlg_ne(m, aft), mlg_ns(m, pt), mlg_ne(m, pt)) == 1 {
                         score = score + 1
                     }

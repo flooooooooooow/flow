@@ -21,8 +21,8 @@ function main() -> i32 {
     t_start()
     t_end("c_exhaustive_bytes", check_backend("c", "/tests/lang/test_u8_promotion_parity.flow"))
     t_end("mlir_exhaustive_bytes", check_mlir("/tests/lang/test_u8_promotion_parity.flow"))
-    t_end("c_overloads", check_backend("c", "/tests/fixtures/mlir_u8_overloads.flow"))
-    t_end("mlir_overloads", check_mlir("/tests/fixtures/mlir_u8_overloads.flow"))
+    t_end("c_overloads", check_backend("c", "/tests/scripts/fixtures/mlir_u8_overloads.flow"))
+    t_end("mlir_overloads", check_mlir("/tests/scripts/fixtures/mlir_u8_overloads.flow"))
     t_done()
     return 0
 }
