@@ -67,7 +67,7 @@ with [mlp_xor_from_scratch.flow](../../examples/ml/models/mlp_xor_from_scratch.f
 For the broader reading path, see
 [Numerics and machine learning](../guides/ml.md).
 
-## Loops over fixed-size arrays (`--wrt` and `--max-tape`)
+## 3. Loops over fixed-size arrays (`--wrt` and `--max-tape`)
 
 ```bash
 ./flow tool grad flow loss.flow loss --wrt w --max-tape > loss_grad.flow
