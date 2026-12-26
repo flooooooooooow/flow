@@ -36,6 +36,7 @@ export struct AuthoredExpression {
 export struct AuthoredSignature {
     symbol: string,
     parameter: string,
+    second: string,
 }
 
 struct ExpressionCursor {
@@ -47,6 +48,7 @@ struct ExpressionCursor {
     locals: [i32; 8],
     local_count: i32,
     parameter: string,
+    second: string,
 }
 
 function expr_advance(cursor: ptr<ExpressionCursor>) {
@@ -100,6 +102,7 @@ function expr_node(expr: ptr<AuthoredExpression>, op: i32, left: i32, right: i32
 
 function expr_identifier(cursor: ptr<ExpressionCursor>, expr: ptr<AuthoredExpression>) -> i32 {
     if expr_token_is(cursor, cursor.parameter) { return expr_node(expr, TOK_IDENT, 0, 0) }
+    if cursor.second != "" && expr_token_is(cursor, cursor.second) { return expr_node(expr, TOK_IDENT, 1, 0) }
     for i in 0..cursor.local_count {
         if expr_token_is(cursor, cursor.names[i]) { return cursor.locals[i] }
     }
@@ -143,6 +146,7 @@ function expr_cursor(input: Bytes) -> ExpressionCursor {
     cursor.end = 0
     cursor.valid = true
     cursor.local_count = 0
+    cursor.second = ""
     for i in 0..8 {
         cursor.names[i] = ""
         cursor.locals[i] = 0
@@ -164,7 +168,7 @@ function expr_take(cursor: ptr<ExpressionCursor>, kind: i32, text: string) -> bo
 function expr_local(cursor: ptr<ExpressionCursor>, expr: ptr<AuthoredExpression>) -> bool {
     let slot: i32 = cursor.local_count
     if slot >= 8 || !expr_take(cursor, TOK_KEYWORD, "let") || cursor.token.kind != TOK_IDENT ||
-        expr_token_is(cursor, cursor.parameter) { return false }
+        expr_token_is(cursor, cursor.parameter) || expr_token_is(cursor, cursor.second) { return false }
     for i in 0..slot {
         if expr_token_is(cursor, cursor.names[i]) { return false }
     }
@@ -197,22 +201,30 @@ function expr_name(cursor: ptr<ExpressionCursor>) -> string {
 }
 
 function expr_signature(cursor: ptr<ExpressionCursor>) -> AuthoredSignature {
-    let invalid: AuthoredSignature = AuthoredSignature { symbol: "", parameter: "" }
+    let invalid: AuthoredSignature = AuthoredSignature { symbol: "", parameter: "", second: "" }
     if !expr_take(cursor, TOK_KEYWORD, "export") || !expr_take(cursor, TOK_KEYWORD, "function") { return invalid }
     let symbol: string = expr_name(cursor)
     if symbol == "" || symbol == "main" || !expr_take(cursor, TOK_LPAREN, "(") { return invalid }
     let parameter: string = expr_name(cursor)
     if parameter == "" || parameter == "result" || !expr_take(cursor, TOK_COLON, ":") ||
-        !expr_take(cursor, TOK_IDENT, "u8") || !expr_take(cursor, TOK_RPAREN, ")") ||
-        !expr_take(cursor, TOK_ARROW, "->") || !expr_take(cursor, TOK_IDENT, "u8") ||
+        !expr_take(cursor, TOK_IDENT, "u8") { return invalid }
+    let mut second: string = ""
+    if expr_take(cursor, TOK_COMMA, ",") {
+        second = expr_name(cursor)
+        if second == "" || second == "result" || second == parameter ||
+            !expr_take(cursor, TOK_COLON, ":") || !expr_take(cursor, TOK_IDENT, "u8") { return invalid }
+    }
+    if !expr_take(cursor, TOK_RPAREN, ")") || !expr_take(cursor, TOK_ARROW, "->") ||
+        !expr_take(cursor, TOK_IDENT, "u8") ||
         !expr_take(cursor, TOK_LBRACE, "{") { return invalid }
     cursor.parameter = parameter
-    return AuthoredSignature { symbol: symbol, parameter: parameter }
+    cursor.second = second
+    return AuthoredSignature { symbol: symbol, parameter: parameter, second: second }
 }
 
 export function authored_signature(source: Bytes) -> AuthoredSignature {
     if source.data == null || source.len <= 0 || source.len > 4096 {
-        return AuthoredSignature { symbol: "", parameter: "" }
+        return AuthoredSignature { symbol: "", parameter: "", second: "" }
     }
     let mut cursor: ExpressionCursor = expr_cursor(source)
     return expr_signature(&cursor)
@@ -268,7 +280,7 @@ export function authored_source(source: Bytes, expr: ptr<AuthoredExpression>) ->
     return expr_finished(cursor)
 }
 
-export function authored_postcondition(spec: Bytes, parameter: string, expr: ptr<AuthoredExpression>) -> bool {
+export function authored_postcondition_pair(spec: Bytes, parameter: string, second: string, expr: ptr<AuthoredExpression>) -> bool {
     expr.count = 0
     expr.assertion_count = 0
     let prefix: string = "ensures result == ("
@@ -283,8 +295,13 @@ export function authored_postcondition(spec: Bytes, parameter: string, expr: ptr
     }
     let mut cursor: ExpressionCursor = expr_cursor(Bytes { data: &spec.data[begin], len: end - begin })
     cursor.parameter = parameter
+    cursor.second = second
     expr.result = expr_parse(&cursor, expr, 1, 0)
     return expr.result >= 0 && expr_finished(cursor)
+}
+
+export function authored_postcondition(spec: Bytes, parameter: string, expr: ptr<AuthoredExpression>) -> bool {
+    return authored_postcondition_pair(spec, parameter, "", expr)
 }
 
 function expr_calculate(op: i32, a: i64, b: i64) -> i64 {
@@ -300,11 +317,11 @@ function expr_calculate(op: i32, a: i64, b: i64) -> i64 {
 # preserve congruence modulo 256. Independently require each source term's
 # unreduced result to fit i32 so signed overflow cannot affect that argument.
 # The sidecar describes the byte ring and has no signed overflow condition.
-function authored_expr_values(expr: ptr<AuthoredExpression>, x: i32, source: bool, values: ptr<i64>) -> bool {
+function authored_expr_values(expr: ptr<AuthoredExpression>, x: i32, y: i32, source: bool, values: ptr<i64>) -> bool {
     for i in 0..expr.count {
         let node: ByteTerm = expr.nodes[i]
         let mut value: i64 = 0
-        if node.op == TOK_IDENT { value = x as i64 }
+        if node.op == TOK_IDENT { value = (if node.left == 0 { x } else { y }) as i64 }
         elif node.op == TOK_INT { value = node.left as i64 }
         elif node.op == TOK_COLON { value = values[node.left] & 255 }
         else { value = expr_calculate(node.op, values[node.left], values[node.right]) }
@@ -314,26 +331,40 @@ function authored_expr_values(expr: ptr<AuthoredExpression>, x: i32, source: boo
     return true
 }
 
-export function authored_expr_eval(expr: ptr<AuthoredExpression>, x: i32, source: bool) -> i32 {
+export function authored_expr_eval_pair(expr: ptr<AuthoredExpression>, x: i32, y: i32, source: bool) -> i32 {
     let mut values: [i64; 31]
-    if !authored_expr_values(expr, x, source, &values[0]) { return -1 }
+    if !authored_expr_values(expr, x, y, source, &values[0]) { return -1 }
     return (values[expr.result] & 255) as i32
 }
 
-export function authored_assertion_witness(expr: ptr<AuthoredExpression>, input: i32, parameter: string) -> string {
+export function authored_expr_eval(expr: ptr<AuthoredExpression>, x: i32, source: bool) -> i32 {
+    return authored_expr_eval_pair(expr, x, 0, source)
+}
+
+export function authored_assignment(sig: AuthoredSignature, x: i32, y: i32) -> string {
+    let first: string = sig.parameter + "=" + s_itoa(x)
+    return if sig.second == "" { first } else { first + " " + sig.second + "=" + s_itoa(y) }
+}
+
+export function authored_assertion_witness_pair(expr: ptr<AuthoredExpression>, x: i32, y: i32, sig: AuthoredSignature) -> string {
     if expr.assertion_count == 0 { return "" }
     let mut values: [i64; 31]
-    if !authored_expr_values(expr, input, true, &values[0]) { return "" }
+    if !authored_expr_values(expr, x, y, true, &values[0]) { return "" }
     for i in 0..expr.assertion_count {
         let claim: AuthoredAssertion = expr.assertions[i]
         let left: i64 = values[claim.left]
         let right: i64 = values[claim.right]
         if left != right {
-            return "refuted: " + parameter + "=" + s_itoa(input) + " therefore@" +
+            return "refuted: " + authored_assignment(sig, x, y) + " therefore@" +
                 s_itoa(claim.start) + " left=" + s_itoa(left as i32) + " right=" + s_itoa(right as i32)
         }
     }
     return ""
+}
+
+export function authored_assertion_witness(expr: ptr<AuthoredExpression>, input: i32, parameter: string) -> string {
+    let sig: AuthoredSignature = AuthoredSignature { symbol: "", parameter: parameter, second: "" }
+    return authored_assertion_witness_pair(expr, input, 0, sig)
 }
 
 export function authored_assertion_record(expr: ptr<AuthoredExpression>) -> string {

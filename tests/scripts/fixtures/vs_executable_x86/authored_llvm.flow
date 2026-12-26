@@ -28,6 +28,7 @@ struct AuthoredLlvmInstruction {
 export struct AuthoredLlvm {
     ops: [AuthoredLlvmInstruction; 64],
     next: i32,
+    arity: i32,
     result: i64,
     record: string,
 }
@@ -52,12 +53,12 @@ function llvm_integer(text: string, width: i32) -> i64 {
 }
 
 # A nonnegative operand is its immediate bit pattern. Negative operands
-# encode a prior SSA slot as -1 - slot. Slot 1 is the unnamed entry block.
+# encode a prior SSA slot as -1 - slot. Slot arity is the unnamed entry block.
 function llvm_operand(program: ptr<AuthoredLlvm>, text: string, width: i32) -> i64 {
     if s_starts(text, "%") {
         if s_len(text) > 3 { return LLVM_INVALID }
         let slot: i32 = s_atoi(s_from(text, 1), -1)
-        if slot < 0 || slot == 1 || slot >= program.next || text != "%" + s_itoa(slot) ||
+        if slot < 0 || slot == program.arity || slot >= program.next || text != "%" + s_itoa(slot) ||
             program.ops[slot].width != width { return LLVM_INVALID }
         return -1 - slot as i64
     }
@@ -107,7 +108,8 @@ function llvm_assignment(program: ptr<AuthoredLlvm>, words: ptr<ProcStrs>) -> bo
     return true
 }
 
-export function authored_llvm(input: Bytes, symbol: string, program: ptr<AuthoredLlvm>) -> bool {
+export function authored_llvm_arity(input: Bytes, symbol: string, arity: i32, program: ptr<AuthoredLlvm>) -> bool {
+    if arity != 1 && arity != 2 { return false }
     if input.data == null || input.len <= 0 || input.len > AUTHORED_LLVM_CAP { return false }
     let mut bytes: [u8; 4097]
     for i in 0..input.len {
@@ -117,7 +119,8 @@ export function authored_llvm(input: Bytes, symbol: string, program: ptr<Authore
     }
     bytes[input.len] = 0
     let text: string = &bytes[0] as string
-    let header: string = LLVM_PREFIX + symbol + "(i8 %0) {\n"
+    let args: string = if arity == 1 { "(i8 %0)" } else { "(i8 %0, i8 %1)" }
+    let header: string = LLVM_PREFIX + symbol + args + " {\n"
     if !s_starts(text, header) || !s_ends(text, LLVM_FOOTER) { return false }
     let start: i32 = s_len(header)
     let end: i32 = s_len(text) - s_len(LLVM_FOOTER)
@@ -125,8 +128,11 @@ export function authored_llvm(input: Bytes, symbol: string, program: ptr<Authore
     let lines: ptr<ProcStrs> = s_lines(s_slice(text, start, end))
     let count: i32 = sl_len(lines)
     if count < 1 || count >= LLVM_SLOTS { return false }
-    program.ops[0] = AuthoredLlvmInstruction { width: 8, op: 0, left: 0, right: 0 }
-    program.next = 2
+    for i in 0..arity {
+        program.ops[i] = AuthoredLlvmInstruction { width: 8, op: 0, left: 0, right: 0 }
+    }
+    program.arity = arity
+    program.next = arity + 1
     program.record = "llvm-instructions=" + s_itoa(count) + "\n"
     for i in 0..count - 1 {
         let line: string = sl_get(lines, i)
@@ -142,16 +148,21 @@ export function authored_llvm(input: Bytes, symbol: string, program: ptr<Authore
     return true
 }
 
+export function authored_llvm(input: Bytes, symbol: string, program: ptr<AuthoredLlvm>) -> bool {
+    return authored_llvm_arity(input, symbol, 1, program)
+}
+
 function llvm_value(values: ptr<u32>, operand: i64) -> u32 {
     return if operand < 0 { values[-1 - operand] } else { operand as u32 }
 }
 
 # Flag-free i32 arithmetic produces its result modulo 2^32. Plain trunc
 # keeps the low eight bits even when the unsigned i32 value exceeds 255.
-export function authored_llvm_eval(program: ptr<AuthoredLlvm>, x: u8) -> i32 {
+export function authored_llvm_eval_pair(program: ptr<AuthoredLlvm>, x: u8, y: u8) -> i32 {
     let mut values: [u32; 64]
     values[0] = x as u32
-    for slot in 2..program.next {
+    if program.arity == 2 { values[1] = y as u32 }
+    for slot in (program.arity + 1)..program.next {
         let inst: AuthoredLlvmInstruction = program.ops[slot]
         let left: u32 = llvm_value(&values[0], inst.left)
         let right: u32 = llvm_value(&values[0], inst.right)
@@ -165,4 +176,8 @@ export function authored_llvm_eval(program: ptr<AuthoredLlvm>, x: u8) -> i32 {
         else { values[slot] = left ^ right }
     }
     return llvm_value(&values[0], program.result) as i32
+}
+
+export function authored_llvm_eval(program: ptr<AuthoredLlvm>, x: u8) -> i32 {
+    return authored_llvm_eval_pair(program, x, 0)
 }

@@ -528,6 +528,88 @@ function authored_proof_controls(tools: AuthoredFixture) -> bool {
         contract_replay(tools, source, spec, yes, 2, msg)
 }
 
+function authored_pair_rows(tools: AuthoredFixture, source: string, spec: string, dir: string) -> bool {
+    let path: string = dir + AUTHORED_RECEIPT
+    let receipt: Bytes = snapshot(path, AUTHORED_PAIR_RECORD_CAP)
+    let start: i64 = receipt.len - AUTHORED_PAIR_BYTES
+    if start <= 0 { return false }
+    let changed: ptr<u8> = malloc(receipt.len + 3) as ptr<u8>
+    if changed == null { return false }
+    defer free(changed)
+    let error: string = "incomplete or changed proof obligations"
+    if !write_bytes(path, receipt.data, receipt.len - 3) ||
+        !contract_replay(tools, source, spec, dir, 2, error) { return false }
+    for i in 0..receipt.len { changed[i] = receipt.data[i] }
+    for i in 0..3 { changed[receipt.len + i] = receipt.data[start + i] }
+    if !write_bytes(path, changed, receipt.len + 1) ||
+        !contract_replay(tools, source, spec, dir, 2, error) ||
+        !write_bytes(path, changed, receipt.len + 3) ||
+        !contract_replay(tools, source, spec, dir, 2, error) { return false }
+    for i in 0..3 { changed[start + 3 + i] = receipt.data[start + i] }
+    if !write_bytes(path, changed, receipt.len) ||
+        !contract_replay(tools, source, spec, dir, 2, error) { return false }
+    for i in 0..3 { changed[start + i] = receipt.data[start + 3 + i] }
+    return write_bytes(path, changed, receipt.len) &&
+        contract_replay(tools, source, spec, dir, 2, error) &&
+        write_bytes(path, receipt.data, receipt.len)
+}
+
+function authored_pair_crossed(tools: AuthoredFixture, source: string, spec: string,
+                               good: string, wrong: string, artifact: string, message: string) -> bool {
+    let path: string = good + artifact
+    let alternate: string = wrong + artifact
+    let original: Bytes = snapshot(path, TYPED_CERT_TOOL_CAP)
+    let record: string = good + AUTHORED_RECEIPT
+    let receipt: Bytes = snapshot(record, AUTHORED_PAIR_RECORD_CAP)
+    let start: i64 = receipt.len - AUTHORED_PAIR_BYTES
+    if start <= 0 || original.len <= 0 { return false }
+    let before: string = file_digest(path)
+    let after: string = file_digest(alternate)
+    if before == "" || after == "" || before == after { return false }
+    let prefix: string = s_slice(receipt.data as string, 0, start as i32)
+    let rebound: string = s_replace(prefix, before, after)
+    if rebound == prefix || s_len(rebound) as i64 != start { return false }
+    let bytes: ptr<u8> = rebound as ptr<u8>
+    for i in 0..start { receipt.data[i] = bytes[i] }
+    let rejected: bool = copy_file(alternate, path) &&
+        write_bytes(record, receipt.data, receipt.len) &&
+        contract_replay(tools, source, spec, good, 2, message)
+    let original_prefix: ptr<u8> = prefix as ptr<u8>
+    for i in 0..start { receipt.data[i] = original_prefix[i] }
+    return write_bytes(path, original.data, original.len) &&
+        write_bytes(record, receipt.data, receipt.len) && rejected
+}
+
+function authored_pair_controls(tools: AuthoredFixture) -> bool {
+    let fixture: string = t_root() + "/" + AUTHOR_FIXTURES + "distance"
+    let source: string = fixture + ".flow"
+    let spec: string = fixture + ".contract"
+    let swapped: string = t_tmp() + "/swapped-distance.flow"
+    let positive: string = t_tmp() + "/authored-pair"
+    let negative: string = t_tmp() + "/authored-swapped-pair"
+    let renamed: string = t_tmp() + "/renamed-distance.flow"
+    let renamed_spec: string = t_tmp() + "/renamed-distance.contract"
+    return contract_produce(tools, source, spec, positive) &&
+        contract_replay(tools, source, spec, positive, 0, "all 65536 inputs at source") &&
+        run_build_step(sl_of1(positive + AUTHORED_ELF), "matching driver covers all 65536 input pairs") &&
+        write_text(swapped, s_replace(read_text(source), "left - right", "right - left")) &&
+        contract_produce(tools, swapped, spec, negative) &&
+        contract_replay(tools, swapped, spec, negative, 1,
+            "left=0 right=1 expected=255 source=1 typed=1 llvm=1 executable=1") &&
+        contract_replay(tools, swapped, spec, positive, 2, "receipt binding or obligation manifest differs") &&
+        write_text(renamed, s_replace(read_text(source), "right", "other")) &&
+        write_text(renamed_spec, s_replace(read_text(spec), "right", "other")) &&
+        contract_replay(tools, renamed, spec, positive, 2, "missing or unsupported postcondition") &&
+        contract_replay(tools, renamed, renamed_spec, positive, 2, "receipt binding or obligation manifest differs") &&
+        authored_pair_crossed(tools, source, spec, positive, negative, AUTHORED_MLIR,
+            "raw typed MLIR differs from fresh strict emission") &&
+        authored_pair_crossed(tools, source, spec, positive, negative, AUTHORED_LLVM,
+            "raw LLVM differs from fresh translation") &&
+        authored_pair_crossed(tools, source, spec, positive, negative, AUTHORED_ELF,
+            "linked ELF differs from fresh build") &&
+        authored_pair_rows(tools, source, spec, positive)
+}
+
 function authored_contract(flowc: string, clang: string) -> bool {
     let producer_args: ptr<ProcStrs> = sl_of3("./flow", "tool", "--path")
     sl_push(producer_args, AUTHOR_FIXTURES + "contract_producer.flow")
@@ -604,7 +686,8 @@ function authored_contract(flowc: string, clang: string) -> bool {
     let unsupported_source: string = t_tmp() + "/unsupported.flow"
     let unsupported_bundle: string = t_tmp() + "/authored-unsupported"
     let unsupported_claim: string = t_tmp() + "/unsupported.contract"
-    return contract_produce(tools, other_src, spec, false_claim) &&
+    return authored_pair_controls(tools) &&
+        contract_produce(tools, other_src, spec, false_claim) &&
         contract_replay(tools, other_src, spec, false_claim, 1, "x=0 expected=1 source=2 typed=2 llvm=2 executable=2") &&
         write_text(unsupported_source, s_replace(read_text(src), "x + 1", "x as u8")) &&
         contract_produce(tools, unsupported_source, spec, unsupported_bundle) &&
