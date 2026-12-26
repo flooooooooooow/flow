@@ -288,6 +288,25 @@ function check_expression() -> i32 {
     return T_PASS
 }
 
+function check_effectful_initializer() -> i32 {
+    let source: string = t_root() + "/tests/scripts/fixtures/mlir_const_arrays/effectful_initializer.flow"
+    let output: string = t_tmp() + "/effectful_initializer.mlir"
+    let emit: ptr<ProcCmd> = cmd(sl_of3(t_root() + "/flow", "flow-to-mlir", "--lenient"))
+    proc_arg(emit, source)
+    proc_arg(emit, output)
+    cmd_cwd(emit, t_root())
+    if t_run(emit) != 0 { t_cat(t_err()) return T_FAIL }
+    if a_true("effectful array initializer is not cached", s_contains(read_text(output), "constant @TABLE()") == false) == false { return T_FAIL }
+    if t_run_argv(sl_of3("./flow", "mlir-lower", "--tools")) != 0 {
+        return t_skip("MLIR execution requires mlir-opt and mlir-translate")
+    }
+    let run: ptr<ProcCmd> = cmd(sl_of3(t_root() + "/flow", "run", "--backend=mlir"))
+    proc_arg(run, source)
+    cmd_cwd(run, t_root())
+    if t_run(run) != 0 { t_cat(t_err()) return T_FAIL }
+    return T_PASS
+}
+
 function main() -> i32 {
     t_begin("mlir_const_arrays")
     t_start()
@@ -305,6 +324,7 @@ function main() -> i32 {
     t_end("constant_expression_limits_program_runs", check_limits_execution())
     t_end("constant_expression_array_program_runs", check_expression_semantics())
     t_end("constant_expression_array_copy_remains_writable", check_expression_copy())
+    t_end("effectful_initializer_runs_on_each_read", check_effectful_initializer())
     t_end("literal_arrays_use_typed_expression_casts", check_literal_typing_mlir())
     t_end("literal_array_typing_program_runs", check_literal_typing_execution())
     t_end("shadowing_local_keeps_const_array_global_read", check_local_shadow_mlir())
