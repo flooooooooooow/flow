@@ -1,0 +1,35 @@
+# Untrusted proposal. The replay executable re-derives every claimed state.
+import "tests/scripts/fixtures/vs_authored_loop/build.flow"
+import "tests/scripts/fixtures/vs_authored_loop/trace.flow"
+import "tools/flow_cli/sys.flow"
+import "tools/vs_executable/io.flow"
+import std.process { proc_argc, proc_argv }
+
+function produce(e: ptr<LoopEvidence>, output: string) -> bool {
+    let work: string = mktemp_dir(output + ".XXXXXX")
+    if work == "" { return false }
+    defer rm_rf(work)
+    let mut stages: LoopStages
+    if !loop_build(e, work, &stages) { return false }
+    let header: string = loop_header(e, stages)
+    let size: i64 = s_len(header) as i64
+    let record: ptr<u8> = malloc(size + LOOP_TRACE_SIZE) as ptr<u8>
+    if record == null { return false }
+    defer free(record)
+    for i in 0..size { record[i] = s_byte(header, i as i32) as u8 }
+    loop_candidate_trace(e.approved, &record[size])
+    return write_bytes(work + LOOP_RECEIPT, record, size + LOOP_TRACE_SIZE) && move_file(work, output)
+}
+
+function main() -> i32 {
+    if proc_argc() != 6 { return reject("expected SOURCE APPROVED_CONTRACT COMPILER CHECKER NEW_EVIDENCE_DIR") }
+    if uname_s() != "Linux" || uname_m() != "x86_64" { return reject("expected native Linux x86-64") }
+    let mut evidence: LoopEvidence
+    let setup_error: string = loop_evidence(proc_argv(1), proc_argv(2), proc_argv(3), proc_argv(4), &evidence)
+    if setup_error != "" { return reject(setup_error) }
+    let output: string = proc_argv(5)
+    if output == "" || s_ends(output, "/") || exists(output) || is_link(output) || !produce(&evidence, output) {
+        return reject("could not produce new evidence directory")
+    }
+    return 0
+}

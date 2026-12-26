@@ -1,0 +1,162 @@
+import "tests/mlir_commands/typed_increment_certificate_format.flow"
+import "tests/scripts/fixtures/vs_authored_loop/ir.flow"
+import "tests/scripts/fixtures/vs_authored_loop/source.flow"
+import "tests/scripts/fixtures/vs_authored_loop/trace.flow"
+import "tools/flow_cli/sys.flow"
+
+const SOURCE: string = "export function triangle(n: u8) -> i32 {\n" +
+    "    let limit: i32 = n as i32\n" +
+    "    let mut i: i32 = 0\n" +
+    "    let mut total: i32 = 7\n" +
+    "    while i < limit {\n" +
+    "        total = total + (limit - i) * 3\n" +
+    "        i = i + 1\n" +
+    "    }\n" +
+    "    return total\n" +
+    "}\n"
+const TYPED: string = "module {\n" +
+    "  func.func @triangle(%arg0: i8) -> i32 {\n" +
+    "    %3 = llvm.mlir.constant(1 : i64) : i64\n" +
+    "    %2 = llvm.alloca %3 x i32 : (i64) -> !llvm.ptr\n" +
+    "    %6 = llvm.mlir.constant(1 : i64) : i64\n" +
+    "    %5 = llvm.alloca %6 x i32 : (i64) -> !llvm.ptr\n" +
+    "    %0 = arith.extui %arg0 : i8 to i32\n" +
+    "    %1 = arith.constant 0 : i32\n" +
+    "    llvm.store %1, %2 : i32, !llvm.ptr\n" +
+    "    %4 = arith.constant 7 : i32\n" +
+    "    llvm.store %4, %5 : i32, !llvm.ptr\n" +
+    "    cf.br ^bb0\n" +
+    "    ^bb0:\n" +
+    "    %7 = llvm.load %2 : !llvm.ptr -> i32\n" +
+    "    %8 = arith.cmpi slt, %7, %0 : i32\n" +
+    "    cf.cond_br %8, ^bb1, ^bb2\n" +
+    "    ^bb1:\n" +
+    "      %9 = llvm.load %5 : !llvm.ptr -> i32\n" +
+    "      %10 = llvm.load %2 : !llvm.ptr -> i32\n" +
+    "      %11 = arith.subi %0, %10 : i32\n" +
+    "      %12 = arith.constant 3 : i32\n" +
+    "      %13 = arith.muli %11, %12 : i32\n" +
+    "      %14 = arith.addi %9, %13 : i32\n" +
+    "      llvm.store %14, %5 : i32, !llvm.ptr\n" +
+    "      %15 = llvm.load %2 : !llvm.ptr -> i32\n" +
+    "      %16 = arith.constant 1 : i32\n" +
+    "      %17 = arith.addi %15, %16 : i32\n" +
+    "      llvm.store %17, %2 : i32, !llvm.ptr\n" +
+    "      cf.br ^bb0\n" +
+    "    ^bb2:\n" +
+    "    %18 = llvm.load %5 : !llvm.ptr -> i32\n" +
+    "    func.return %18 : i32\n" +
+    "  }\n" +
+    "}\n"
+const LLVM: string = "; ModuleID = 'LLVMDialectModule'\n" +
+    "source_filename = \"LLVMDialectModule\"\n" +
+    "\n" +
+    "define i32 @triangle(i8 %0) {\n" +
+    "  %2 = alloca i32, i64 1, align 4\n" +
+    "  %3 = alloca i32, i64 1, align 4\n" +
+    "  %4 = zext i8 %0 to i32\n" +
+    "  store i32 0, ptr %2, align 4\n" +
+    "  store i32 7, ptr %3, align 4\n" +
+    "  br label %5\n" +
+    "\n" +
+    "5:                                                ; preds = %8, %1\n" +
+    "  %6 = load i32, ptr %2, align 4\n" +
+    "  %7 = icmp slt i32 %6, %4\n" +
+    "  br i1 %7, label %8, label %16\n" +
+    "\n" +
+    "8:                                                ; preds = %5\n" +
+    "  %9 = load i32, ptr %3, align 4\n" +
+    "  %10 = load i32, ptr %2, align 4\n" +
+    "  %11 = sub i32 %4, %10\n" +
+    "  %12 = mul i32 %11, 3\n" +
+    "  %13 = add i32 %9, %12\n" +
+    "  store i32 %13, ptr %3, align 4\n" +
+    "  %14 = load i32, ptr %2, align 4\n" +
+    "  %15 = add i32 %14, 1\n" +
+    "  store i32 %15, ptr %2, align 4\n" +
+    "  br label %5\n" +
+    "\n" +
+    "16:                                               ; preds = %5\n" +
+    "  %17 = load i32, ptr %3, align 4\n" +
+    "  ret i32 %17\n" +
+    "}\n" +
+    "\n" +
+    "!llvm.module.flags = !{!0}\n" +
+    "\n" +
+    "!0 = !{i32 2, !\"Debug Info Version\", i32 3}\n"
+
+const SPEC: string = "ensures result == 7 + 3 * n * ( n + 1 ) / 2\n"
+
+function valid_and_mutants(subject: LoopSource, claim: LoopShape, trace: Bytes) -> bool {
+    let mut typed: LoopShape
+    let mut raw: LoopShape
+    if !loop_read_typed(typed_cert_text(TYPED), subject.symbol, &typed) ||
+        !loop_read_llvm(typed_cert_text(LLVM), subject.symbol, &raw) ||
+        loop_check_trace(subject.shape, typed, raw, claim, trace) != "" { return false }
+
+    let inclusive: Bytes = typed_cert_text(s_replace(LLVM, "icmp slt", "icmp sle"))
+    if !loop_read_llvm(inclusive, subject.symbol, &raw) ||
+        loop_check_trace(subject.shape, typed, raw, claim, trace) != "LLVM input=0 iteration=0 loop guard differed" {
+        return false
+    }
+    for n in 0..256 {
+        if loop_model_return(raw, n) != 7 + 3 * n * (n + 1) / 2 { return false }
+    }
+
+    let zero_step: Bytes = typed_cert_text(s_replace(TYPED, "%16 = arith.constant 1", "%16 = arith.constant 0"))
+    if !loop_read_typed(zero_step, subject.symbol, &typed) ||
+        !loop_read_llvm(typed_cert_text(LLVM), subject.symbol, &raw) ||
+        loop_check_trace(subject.shape, typed, raw, claim, trace) != "typed input=1 iteration=0 loop made no valid progress" {
+        return false
+    }
+    let sign_ext: Bytes = typed_cert_text(s_replace(LLVM, "zext i8", "sext i8"))
+    if !loop_read_typed(typed_cert_text(TYPED), subject.symbol, &typed) ||
+        !loop_read_llvm(sign_ext, subject.symbol, &raw) ||
+        loop_check_trace(subject.shape, typed, raw, claim, trace) != "LLVM input=128 iteration=0 loop guard differed" {
+        return false
+    }
+    return true
+}
+
+function invalid_memory(symbol: string) -> bool {
+    let mut model: LoopShape
+    let alias: string = s_replace(LLVM, "ptr %3", "ptr %2")
+    let uninitialized: string = s_replace(LLVM, "  store i32 7, ptr %3, align 4\n", "")
+    let swapped: string = s_replace(LLVM, "store i32 %13, ptr %3", "store i32 %13, ptr %2")
+    let swapped_typed: string = s_replace(TYPED, "llvm.store %14, %5", "llvm.store %14, %2")
+    let wrong_backedge: string = s_replace(LLVM, "store i32 %15, ptr %2, align 4\n  br label %5",
+        "store i32 %15, ptr %2, align 4\n  br label %16")
+    return !loop_read_llvm(typed_cert_text(alias), symbol, &model) &&
+        !loop_read_llvm(typed_cert_text(uninitialized), symbol, &model) &&
+        !loop_read_llvm(typed_cert_text(swapped), symbol, &model) &&
+        !loop_read_typed(typed_cert_text(swapped_typed), symbol, &model) &&
+        !loop_read_llvm(typed_cert_text(wrong_backedge), symbol, &model)
+}
+
+function invalid_traces(shape: LoopShape, trace: Bytes) -> bool {
+    let missing: Bytes = Bytes { data: trace.data, len: trace.len - LOOP_ROW_SIZE }
+    let trailing: Bytes = Bytes { data: trace.data, len: trace.len + 1 }
+    if loop_check_trace(shape, shape, shape, shape, missing) != "trace length or EOF differed" ||
+        loop_check_trace(shape, shape, shape, shape, trailing) != "trace length or EOF differed" { return false }
+    for i in 0..LOOP_ROW_SIZE {
+        let byte: u8 = trace.data[i]
+        trace.data[i] = trace.data[LOOP_ROW_SIZE + i]
+        trace.data[LOOP_ROW_SIZE + i] = byte
+    }
+    return loop_check_trace(shape, shape, shape, shape, trace) == "receipt input=0 iteration=0 transition row differed"
+}
+
+function main() -> i32 {
+    let mut subject: LoopSource
+    let mut claim: LoopShape
+    if !loop_read_source(typed_cert_text(SOURCE), &subject) || subject.symbol != "triangle" || subject.parameter != "n" ||
+        !loop_read_contract(typed_cert_text(SPEC), subject.parameter, &claim) { return 1 }
+    let trace: Bytes = Bytes { data: malloc(LOOP_TRACE_SIZE + 1) as ptr<u8>, len: LOOP_TRACE_SIZE }
+    if trace.data == null { return 2 }
+    defer free(trace.data)
+    loop_candidate_trace(claim, trace.data)
+    if !valid_and_mutants(subject, claim, trace) { return 3 }
+    if !invalid_memory(subject.symbol) { return 4 }
+    if !invalid_traces(claim, trace) { return 5 }
+    return 0
+}

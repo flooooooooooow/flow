@@ -1,0 +1,71 @@
+import "tests/mlir_commands/typed_increment_certificate_format.flow"
+import "tests/mlir_commands/typed_increment_emission.flow"
+import "tests/scripts/fixtures/vs_executable_x86/authored_build.flow"
+import "tests/scripts/fixtures/vs_authored_loop/source.flow"
+import "tests/scripts/fixtures/vs_authored_loop/trace.flow"
+import "tools/flow_cli/sys.flow"
+import "tools/vs_executable/io.flow"
+
+export const LOOP_MLIR: string = "/program.mlir"
+export const LOOP_LLVM: string = "/program.ll"
+export const LOOP_RECEIPT: string = "/receipt"
+export const LOOP_RECORD_CAP: i64 = 234368
+
+export struct LoopEvidence {
+    source: Bytes,
+    contract: Bytes,
+    checker: Bytes,
+    tools: AuthoredTools,
+    subject: LoopSource,
+    approved: LoopShape,
+}
+
+export struct LoopStages {
+    mlir: Bytes,
+    llvm: Bytes,
+}
+
+export function loop_evidence(source: string, contract: string, compiler: string, checker: string,
+                              e: ptr<LoopEvidence>) -> string {
+    e.source = snapshot(source, TYPED_CERT_INPUT_CAP)
+    e.contract = snapshot(contract, 256)
+    e.checker = snapshot(checker, TYPED_CERT_TOOL_CAP)
+    let compiler_bytes: Bytes = snapshot(compiler, TYPED_CERT_TOOL_CAP)
+    if e.checker.len <= 0 || compiler_bytes.len <= 0 { return "missing checker or compiler image" }
+    if !loop_read_source(e.source, &e.subject) { return "unsupported loop source" }
+    if !loop_read_contract(e.contract, e.subject.parameter, &e.approved) { return "unsupported approved loop contract" }
+    let opt: string = authored_llvm_tool("mlir-opt")
+    let translator: string = authored_llvm_tool("mlir-translate")
+    let opt_id: string = authored_tool_digest(opt)
+    let translator_id: string = authored_tool_digest(translator)
+    if opt_id == "" || translator_id == "" { return "could not identify mlir-opt and mlir-translate" }
+    e.tools = AuthoredTools {
+        compiler: compiler_bytes, opt: opt, translate: translator, clang: "", linker: "",
+        identities: "mlir-opt-sha256=" + opt_id + "\nmlir-translate-sha256=" + translator_id + "\n",
+    }
+    return ""
+}
+
+export function loop_build(e: ptr<LoopEvidence>, work: string, stages: ptr<LoopStages>) -> bool {
+    stages.mlir = emit_increment_snapshot(e.source, e.tools.compiler, work + LOOP_MLIR)
+    if stages.mlir.len <= 0 { return false }
+    stages.llvm = authored_translate_profile(stages.mlir, e.tools, work, work + LOOP_LLVM, true, false)
+    return stages.llvm.len > 0
+}
+
+export function loop_header(e: ptr<LoopEvidence>, stages: LoopStages) -> string {
+    return "private-authored-scalar-loop/1\n" +
+        "profile=scalar-while-two-i32-slots/1\n" +
+        "target=linux-x86_64-native64\nassumptions=defined-u8-input,stable-local-tools,linux-sealed-inputs\n" +
+        "obligations=source,typed-cf,raw-llvm,ordered-header-states\ndependencies=0\n" +
+        "symbol=" + e.subject.symbol + "\nparameter=" + e.subject.parameter + "\n" + TYPED_CERT_SETTINGS +
+        "lower=" + GUARD_LOWER + "\ntranslate=" + TRANSLATE + "\n" + e.tools.identities +
+        "compiler-sha256=" + typed_cert_identity(e.tools.compiler) + "\n" +
+        "checker-sha256=" + typed_cert_identity(e.checker) + "\n" +
+        "source-sha256=" + typed_cert_identity(e.source) + "\n" +
+        "contract-sha256=" + typed_cert_identity(e.contract) + "\n" +
+        "raw-mlir-sha256=" + typed_cert_identity(stages.mlir) + "\n" +
+        "raw-llvm-sha256=" + typed_cert_identity(stages.llvm) + "\n" +
+        "assignments=256\nbody-trips=32640\nheader-visits=" + s_itoa(LOOP_TESTS) + "\n" +
+        "rows=input-u8,index-u8,taken-u8,sum-i32le\n"
+}
