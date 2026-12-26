@@ -1,0 +1,61 @@
+# Compare the entire ordered pre-erasure compiler assertion sequence against
+# the independently admitted source model. This parser does not typecheck
+# proof statements: the source model admits only operands of known byte type.
+import "compiler/src/parser.flow"
+import "compiler/src/token.flow"
+import "compiler/src/ast.flow"
+import "tools/vs_executable/io.flow"
+import "tests/scripts/fixtures/vs_executable_x86/authored_expression.flow"
+
+function matching_operand(nodes: ptr<AstNode>, id: i32, start: i32, end: i32, literal: i32) -> bool {
+    if id == AST_NONE { return false }
+    let node: AstNode = nodes[id]
+    if node.start != start || node.end != end { return false }
+    return if literal < 0 { node.kind == AST_IDENT } else { node.kind == AST_INT && node.ival == literal }
+}
+
+function matching_assertion(nodes: ptr<AstNode>, node: AstNode, claim: AuthoredAssertion, locals: i32) -> bool {
+    if node.start != claim.start || node.end != claim.end || node.name_start != node.name_end ||
+        node.a == AST_NONE || claim.locals != locals { return false }
+    let eq: AstNode = nodes[node.a]
+    return eq.kind == AST_BINOP && eq.ival == TOK_EQEQ &&
+        matching_operand(nodes, eq.a, claim.left_start, claim.left_end, claim.left_literal) &&
+        matching_operand(nodes, eq.b, claim.right_start, claim.right_end, claim.right_literal)
+}
+
+function matching_body(p: ptr<Parser>, root: i32, expr: ptr<AuthoredExpression>) -> bool {
+    let nodes: ptr<AstNode> = p.arena.nodes
+    let item: i32 = nodes[root].a
+    if item == AST_NONE || nodes[item].kind != AST_EXPORT || nodes[item].next != AST_NONE { return false }
+    let f: i32 = nodes[item].a
+    if f == AST_NONE || nodes[f].kind != AST_FN { return false }
+    let body: i32 = nodes[f].c
+    if body == AST_NONE || nodes[body].kind != AST_BLOCK { return false }
+    let mut id: i32 = nodes[body].a
+    let mut cursor: i32 = 0
+    let mut locals: i32 = 0
+    while id != AST_NONE {
+        let node: AstNode = nodes[id]
+        if node.kind == AST_LET {
+            locals = locals + 1
+        } elif node.kind == AST_THEREFORE {
+            if cursor >= expr.assertion_count ||
+                !matching_assertion(nodes, node, expr.assertions[cursor], locals) { return false }
+            cursor = cursor + 1
+        } elif node.kind == AST_RETURN {
+            return node.next == AST_NONE && cursor == expr.assertion_count
+        } else { return false }
+        id = node.next
+    }
+    return false
+}
+
+# Call only after authored_source has admitted the size, token grammar and EOF.
+export function authored_assertions_match(source: Bytes, expr: ptr<AuthoredExpression>) -> bool {
+    let mut parser: Parser = flowc_parser_new(source.data, source.len as i32, 1024)
+    let root: i32 = flowc_parse_program(&parser)
+    let ok: bool = root != AST_NONE && parser.err == 0 && parser.cur.kind == TOK_EOF &&
+        parser.cur.start == source.len as i32 && matching_body(&parser, root, expr)
+    flowc_parser_free(parser)
+    return ok
+}

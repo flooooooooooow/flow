@@ -11,7 +11,7 @@ export const AUTHORED_MLIR: string = "/program.mlir"
 export const AUTHORED_LLVM: string = "/program.ll"
 export const AUTHORED_ELF: string = "/program"
 export const AUTHORED_RECEIPT: string = "/receipt"
-export const AUTHORED_CLAIM: string = "private-authored-byte-contract/4\ntarget=linux-x86_64-static-elf64\nmodel=sysv-register-byte-return/1\nobligations=source-expression,typed-ssa,raw-llvm-ssa,typed-returns,raw-llvm-returns,linked-return\nassumptions=sysv-byte-call,linux-4k-rx-map,stable-code,stable-tool-paths,valid-return\nassignments=256\n"
+export const AUTHORED_CLAIM: string = "private-authored-byte-contract/5\ntarget=linux-x86_64-static-elf64\nmodel=sysv-register-byte-return/1\nobligations=source-expression,source-assertions,typed-ssa,raw-llvm-ssa,typed-returns,raw-llvm-returns,linked-return\nassumptions=sysv-byte-call,linux-4k-rx-map,stable-code,stable-tool-paths,valid-return\nassignments=256\n"
 
 const LOWER: string = "--convert-arith-to-llvm --convert-func-to-llvm --reconcile-unrealized-casts"
 const TRANSLATE: string = "--mlir-to-llvmir"

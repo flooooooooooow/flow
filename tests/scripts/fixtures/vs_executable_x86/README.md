@@ -15,6 +15,11 @@ term for signed 32-bit representability, and each local and the return
 converts the value to a byte. The fixture caps expressions at 31 nodes
 and its parser at depth 16, with up to eight locals.
 
+The body may include up to eight `therefore left == right` assertions before
+the return. Each operand is the parameter, an already declared byte local, or
+a decimal byte literal. Assertions share the source model's 31-node cap.
+See `proved.flow` for the existing proof syntax in an authored program.
+
 Approve a separate sidecar with one line of the form
 `ensures result == (expression) % 256`, followed by a newline. Use the
 source parameter name (for example, `value`) and the same literals,
@@ -33,7 +38,7 @@ checker="$(./flow tool --path "$fixtures/contract.flow")"
 producer="$(./flow tool --path "$fixtures/contract_producer.flow")"
 scratch="$(mktemp -d)"
 
-for name in increment add_two affine square staged renamed; do
+for name in increment add_two affine square staged renamed proved; do
   "$producer" "$fixtures/$name.flow" "$fixtures/$name.contract" \
     "$compiler" "$checker" "$scratch/$name" &&
   "$checker" "$fixtures/$name.flow" "$fixtures/$name.contract" \
@@ -73,9 +78,16 @@ control transfers before RET, fail closed.
 
 Replay independently checks all 256 source, typed, LLVM and machine return
 values against the sidecar and verifies the receipt's complete ordered
-obligations. Exit 0 means the contract holds, exit 1 gives a
+obligations. It also compares every admitted assertion against a fresh
+compiler parse before proof erasure, then checks each assertion at its
+source point for all 256 inputs. The receipt binds the ordered assertion
+and operand spans and their local declaration positions to the exact
+source and exported function. This checks source assertions alongside the
+separate linked return claim. The compiler erases assertions, so they
+make no claim about the existence of corresponding native locals.
+Exit 0 means all supported obligations hold, exit 1 gives a
 counterexample, and exit 2 reports unsupported or mismatched evidence.
-Receipts from this fixture identify the version 4 model and obligation
+Receipts from this fixture identify the version 5 obligation
 format.
 
 Run the produced drivers separately after successful replay for the native
@@ -87,7 +99,8 @@ typed and LLVM fragments, and the caller's sidecar approval.
 
 This is a bounded straight-line return-value proof, not whole-language
 verification. Calls, imports, mutation, memory, effects, control flow,
-comparisons, shifts, division, author proof syntax and invariants are outside
+comparisons in executable code, shifts, division, `assume`, proof methods
+and loop invariants are outside
 this profile and fail closed. In particular, comparisons and shifts remain
 excluded pending the C-versus-typed narrowing decision recorded in #2116.
 

@@ -11,10 +11,26 @@ struct ByteTerm {
     right: i32,
 }
 
+export struct AuthoredAssertion {
+    start: i32,
+    end: i32,
+    left_start: i32,
+    left_end: i32,
+    right_start: i32,
+    right_end: i32,
+    left: i32,
+    right: i32,
+    locals: i32,
+    left_literal: i32,
+    right_literal: i32,
+}
+
 export struct AuthoredExpression {
     nodes: [ByteTerm; 31],
     count: i32,
     result: i32,
+    assertions: [AuthoredAssertion; 8],
+    assertion_count: i32,
 }
 
 export struct AuthoredSignature {
@@ -202,14 +218,48 @@ export function authored_signature(source: Bytes) -> AuthoredSignature {
     return expr_signature(&cursor)
 }
 
+function expr_assertion_operand(cursor: ptr<ExpressionCursor>, expr: ptr<AuthoredExpression>) -> i32 {
+    if cursor.token.kind == TOK_IDENT { return expr_identifier(cursor, expr) }
+    if cursor.token.kind != TOK_INT { return -1 }
+    let value: i32 = expr_int(cursor)
+    return if value < 0 { -1 } else { expr_node(expr, TOK_INT, value, 0) }
+}
+
+function expr_assertion(cursor: ptr<ExpressionCursor>, expr: ptr<AuthoredExpression>) -> bool {
+    let start: i32 = cursor.token.start
+    let slot: i32 = expr.assertion_count
+    if slot >= 8 || !expr_take(cursor, TOK_IDENT, "therefore") { return false }
+    let lhs: Token = cursor.token
+    let left_literal: i32 = if lhs.kind == TOK_INT { expr_int(cursor) } else { -1 }
+    let left: i32 = expr_assertion_operand(cursor, expr)
+    if left < 0 { return false }
+    expr_advance(cursor)
+    if !expr_take(cursor, TOK_EQEQ, "==") { return false }
+    let rhs: Token = cursor.token
+    let right_literal: i32 = if rhs.kind == TOK_INT { expr_int(cursor) } else { -1 }
+    let right: i32 = expr_assertion_operand(cursor, expr)
+    if right < 0 { return false }
+    expr_advance(cursor)
+    expr.assertions[slot] = AuthoredAssertion { start: start, end: cursor.token.start,
+        left_start: lhs.start, left_end: lhs.end, right_start: rhs.start, right_end: rhs.end,
+        left: left, right: right, locals: cursor.local_count, left_literal: left_literal, right_literal: right_literal }
+    expr.assertion_count = slot + 1
+    return true
+}
+
 export function authored_source(source: Bytes, expr: ptr<AuthoredExpression>) -> bool {
     expr.count = 0
+    expr.assertion_count = 0
     if source.data == null || source.len <= 0 || source.len > 4096 { return false }
     let mut cursor: ExpressionCursor = expr_cursor(source)
     let sig: AuthoredSignature = expr_signature(&cursor)
     if sig.symbol == "" { return false }
-    while cursor.token.kind == TOK_KEYWORD && cursor.token.kw == KW_LET {
-        if !expr_local(&cursor, expr) { return false }
+    while true {
+        if cursor.token.kind == TOK_KEYWORD && cursor.token.kw == KW_LET {
+            if !expr_local(&cursor, expr) { return false }
+        } elif expr_token_is(&cursor, "therefore") {
+            if !expr_assertion(&cursor, expr) { return false }
+        } else { break }
     }
     if !expr_take(&cursor, TOK_KEYWORD, "return") { return false }
     expr.result = expr_parse(&cursor, expr, 1, 0)
@@ -220,6 +270,7 @@ export function authored_source(source: Bytes, expr: ptr<AuthoredExpression>) ->
 
 export function authored_postcondition(spec: Bytes, parameter: string, expr: ptr<AuthoredExpression>) -> bool {
     expr.count = 0
+    expr.assertion_count = 0
     let prefix: string = "ensures result == ("
     let suffix: string = ") % 256\n"
     let begin: i64 = s_len(prefix) as i64
@@ -249,8 +300,7 @@ function expr_calculate(op: i32, a: i64, b: i64) -> i64 {
 # preserve congruence modulo 256. Independently require each source term's
 # unreduced result to fit i32 so signed overflow cannot affect that argument.
 # The sidecar describes the byte ring and has no signed overflow condition.
-export function authored_expr_eval(expr: ptr<AuthoredExpression>, x: i32, source: bool) -> i32 {
-    let mut values: [i64; 31]
+function authored_expr_values(expr: ptr<AuthoredExpression>, x: i32, source: bool, values: ptr<i64>) -> bool {
     for i in 0..expr.count {
         let node: ByteTerm = expr.nodes[i]
         let mut value: i64 = 0
@@ -258,8 +308,41 @@ export function authored_expr_eval(expr: ptr<AuthoredExpression>, x: i32, source
         elif node.op == TOK_INT { value = node.left as i64 }
         elif node.op == TOK_COLON { value = values[node.left] & 255 }
         else { value = expr_calculate(node.op, values[node.left], values[node.right]) }
-        if source && (value < -2147483648 || value > 2147483647) { return -1 }
+        if source && (value < -2147483648 || value > 2147483647) { return false }
         values[i] = if source { value } else { value & 255 }
     }
+    return true
+}
+
+export function authored_expr_eval(expr: ptr<AuthoredExpression>, x: i32, source: bool) -> i32 {
+    let mut values: [i64; 31]
+    if !authored_expr_values(expr, x, source, &values[0]) { return -1 }
     return (values[expr.result] & 255) as i32
+}
+
+export function authored_assertion_witness(expr: ptr<AuthoredExpression>, input: i32, parameter: string) -> string {
+    if expr.assertion_count == 0 { return "" }
+    let mut values: [i64; 31]
+    if !authored_expr_values(expr, input, true, &values[0]) { return "" }
+    for i in 0..expr.assertion_count {
+        let claim: AuthoredAssertion = expr.assertions[i]
+        let left: i64 = values[claim.left]
+        let right: i64 = values[claim.right]
+        if left != right {
+            return "refuted: " + parameter + "=" + s_itoa(input) + " therefore@" +
+                s_itoa(claim.start) + " left=" + s_itoa(left as i32) + " right=" + s_itoa(right as i32)
+        }
+    }
+    return ""
+}
+
+export function authored_assertion_record(expr: ptr<AuthoredExpression>) -> string {
+    let mut record: string = "source-assertions=" + s_itoa(expr.assertion_count) + "\n"
+    for i in 0..expr.assertion_count {
+        let claim: AuthoredAssertion = expr.assertions[i]
+        record = record + "therefore=" + s_itoa(claim.start) + "," + s_itoa(claim.end) + "," +
+            s_itoa(claim.locals) + "," + s_itoa(claim.left_start) + "," + s_itoa(claim.left_end) + "," +
+            s_itoa(claim.right_start) + "," + s_itoa(claim.right_end) + "\n"
+    }
+    return record
 }

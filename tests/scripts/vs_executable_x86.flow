@@ -489,6 +489,45 @@ function authored_truncation_control(tools: AuthoredFixture, clang: string) -> b
         contract_replay(tools, fixture + ".flow", fixture + ".contract", dir, 2, "raw LLVM differs from fresh translation")
 }
 
+function authored_proof_controls(tools: AuthoredFixture) -> bool {
+    let fixture: string = t_root() + "/" + AUTHOR_FIXTURES + "proved"
+    let source: string = fixture + ".flow"
+    let spec: string = fixture + ".contract"
+    let yes: string = t_tmp() + "/authored-proved"
+    let no: string = t_tmp() + "/authored-refuted"
+    let false_source: string = t_tmp() + "/false-assertion.flow"
+    # Change only an erased claim, preserving its span and the return contract.
+    if !contract_produce(tools, source, spec, yes) ||
+        !contract_replay(tools, source, spec, yes, 0, "exact linked proved_byte") ||
+        !write_text(false_source, s_replace(read_text(source), "therefore next == next", "therefore next == same")) ||
+        !contract_produce(tools, false_source, spec, no) ||
+        !a_true("erased true and false assertions yield the same native executable",
+            same_bytes(yes + AUTHORED_ELF, no + AUTHORED_ELF)) ||
+        !run_build_step(sl_of1(no + AUTHORED_ELF), "same return contract holds despite false source assertion") ||
+        !contract_replay(tools, false_source, spec, no, 1, "value=0 therefore@") ||
+        !contract_replay(tools, false_source, spec, yes, 2, "receipt binding or obligation manifest differs") {
+        return false
+    }
+    let record: string = yes + AUTHORED_RECEIPT
+    let receipt: string = read_text(record)
+    let rows: ptr<ProcStrs> = sl_new()
+    let lines = s_lines(receipt)
+    for i in 0..sl_len(lines) {
+        let line: string = sl_get(lines, i)
+        if s_starts(line, "therefore=") { sl_push(rows, line + "\n") }
+    }
+    if !a_eq_int(sl_len(rows), 2, "complete ordered source assertion rows") { return false }
+    let first: string = sl_get(rows, 0)
+    let second: string = sl_get(rows, 1)
+    let msg: string = "incomplete or changed proof obligations"
+    return write_text(record, s_replace(receipt, first, "")) &&
+        contract_replay(tools, source, spec, yes, 2, msg) &&
+        write_text(record, s_replace(receipt, first, first + first)) &&
+        contract_replay(tools, source, spec, yes, 2, msg) &&
+        write_text(record, s_replace(receipt, first + second, second + first)) &&
+        contract_replay(tools, source, spec, yes, 2, msg)
+}
+
 function authored_contract(flowc: string, clang: string) -> bool {
     let producer_args: ptr<ProcStrs> = sl_of3("./flow", "tool", "--path")
     sl_push(producer_args, AUTHOR_FIXTURES + "contract_producer.flow")
@@ -499,6 +538,7 @@ function authored_contract(flowc: string, clang: string) -> bool {
     if !run_build_step(checker_args, "resolve independent author checker") { return false }
     let checker: string = s_chomp_all(read_text(t_out()))
     let tools: AuthoredFixture = AuthoredFixture { producer: producer, checker: checker, compiler: flowc }
+    if !authored_proof_controls(tools) { return false }
 
     let src: string = t_root() + "/" + SOURCE
     let spec: string = t_root() + "/" + AUTHOR_FIXTURES + "increment.contract"

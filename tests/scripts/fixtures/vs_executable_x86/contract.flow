@@ -7,6 +7,7 @@ import "tests/mlir_commands/typed_increment_certificate_format.flow"
 import "tests/mlir_commands/typed_increment_emission.flow"
 import "tests/scripts/fixtures/vs_executable_x86/authored_build.flow"
 import "tests/scripts/fixtures/vs_executable_x86/authored_expression.flow"
+import "tests/scripts/fixtures/vs_executable_x86/authored_assertions.flow"
 import "tests/scripts/fixtures/vs_executable_x86/authored_typed.flow"
 import "tests/scripts/fixtures/vs_executable_x86/authored_machine.flow"
 import "tests/scripts/fixtures/vs_executable_x86/authored_llvm.flow"
@@ -17,7 +18,7 @@ function replay_obligations(source: ptr<AuthoredExpression>, claim: ptr<Authored
                             sig: AuthoredSignature) -> i32 {
     let leaf: X86ElfSpan = x86_elf_named_span(elf.data, elf.len, sig.symbol)
     if leaf.offset < 0 { return reject(leaf.error) }
-    let mut checked: string = header + typed.record + llvm.record + "returns=256\n"
+    let mut checked: string = header + authored_assertion_record(source) + typed.record + llvm.record + "returns=256\n"
     let mut witness: string = ""
     for x in 0..256 {
         let expected: i32 = authored_expr_eval(claim, x, false)
@@ -27,6 +28,7 @@ function replay_obligations(source: ptr<AuthoredExpression>, claim: ptr<Authored
         let executable: i32 = authored_machine_eval(&elf.data[leaf.offset], leaf.size, x as u8)
         if original < 0 { return reject("source expression exceeds supported i32 bounds") }
         if executable < 0 { return reject("unsupported x86-64 leaf instructions") }
+        if witness == "" { witness = authored_assertion_witness(source, x, sig.parameter) }
         if witness == "" && (original != expected || intermediate != expected || translated != expected || executable != expected) {
             witness = "refuted: " + sig.parameter + "=" + s_itoa(x) + " expected=" + s_itoa(expected) +
                 " source=" + s_itoa(original) + " typed=" + s_itoa(intermediate) +
@@ -38,6 +40,9 @@ function replay_obligations(source: ptr<AuthoredExpression>, claim: ptr<Authored
     if witness != "" {
         outln(witness)
         return 1
+    }
+    if source.assertion_count > 0 {
+        outln("replayed: " + s_itoa(source.assertion_count) + " source assertions hold for all 256 inputs")
     }
     outln("replayed: contract holds for all 256 inputs at source, fresh typed IR, fresh raw LLVM and exact linked " + sig.symbol)
     return 0
@@ -54,6 +59,7 @@ function main() -> i32 {
     let sig: AuthoredSignature = authored_signature(source)
     let mut expression: AuthoredExpression
     if sig.symbol == "" || !authored_source(source, &expression) { return reject("source outside the authored byte fragment") }
+    if !authored_assertions_match(source, &expression) { return reject("compiler and checker source assertions differ") }
     let mut claim: AuthoredExpression
     if !authored_postcondition(spec, sig.parameter, &claim) { return reject("missing or unsupported postcondition") }
 

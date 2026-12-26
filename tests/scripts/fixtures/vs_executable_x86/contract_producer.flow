@@ -25,8 +25,11 @@ function produce(source: Bytes, spec: Bytes, tools: AuthoredTools, checker: Byte
     let instructions: string = if authored_typed(ir, sig.symbol, &typed) { typed.record } else { "instructions=unsupported\n" }
     let mut raw: AuthoredLlvm
     let llvm_instructions: string = if authored_llvm(llvm, sig.symbol, &raw) { raw.record } else { "llvm-instructions=unsupported\n" }
+    let mut expression: AuthoredExpression
+    let assertions: string = if authored_source(source, &expression) { authored_assertion_record(&expression) }
+        else { "source-assertions=unsupported\n" }
     let mut receipt: string = authored_header(source, spec, ir, llvm, elf, tools, checker, sig, claim) +
-        instructions + llvm_instructions + "returns=256\n"
+        assertions + instructions + llvm_instructions + "returns=256\n"
     for x in 0..256 {
         receipt = receipt + typed_cert_row(x, authored_expr_eval(claim, x, false))
     }
