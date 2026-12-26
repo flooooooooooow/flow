@@ -4,6 +4,15 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- Compiler (MLIR backend): several programs that built and gave wrong results
+  now match the C backend. An array bound to a second name is a copy; `&a` of
+  an array is its address; a struct local with no initializer has storage;
+  a store through a cast, such as `(p as ptr<Box>).inner.n = 42`, is kept, and
+  a store the emitter cannot place is an error. Sizes of structs and lambda
+  environments follow the C ABI. Two modules may define private functions of
+  one name. `\x` takes two digits and `$${` spells `${`. Arrays of structs with
+  no initializer, `alignof<T>()` and the arena hook of `stdlib/memory.flow` now
+  build.
 - Compiler (C backend): a lambda captures only the names bound in the function
   around it, each with its own type. Writing a module variable in a lambda used
   to change a copy, and an f64 constant, module variable or unannotated local
