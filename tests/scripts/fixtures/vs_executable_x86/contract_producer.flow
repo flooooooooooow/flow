@@ -111,7 +111,7 @@ function produce(source: Bytes, spec: Bytes, tools: AuthoredTools, checker: Byte
 }
 
 function main() -> i32 {
-    let inventory_mode: bool = proc_argc() == 7 && proc_argv(6) == GUARD_INVENTORY_MODE
+    let inventory_mode: bool = proc_argc() == 7 && s_eq(proc_argv(6), GUARD_INVENTORY_MODE)
     if proc_argc() != 6 && !inventory_mode {
         return reject("expected SOURCE CONTRACT COMPILER REPLAY_CHECKER NEW_EVIDENCE_DIR [--guard-inventory]")
     }

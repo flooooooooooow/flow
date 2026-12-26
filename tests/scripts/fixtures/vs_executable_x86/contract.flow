@@ -199,7 +199,7 @@ function replay_join(e: ptr<AuthoredJoinEvidence>, claim: ptr<AuthoredExpression
 }
 
 function main() -> i32 {
-    let inventory_mode: bool = proc_argc() == 6 && proc_argv(5) == GUARD_INVENTORY_MODE
+    let inventory_mode: bool = proc_argc() == 6 && s_eq(proc_argv(5), GUARD_INVENTORY_MODE)
     if proc_argc() != 5 && !inventory_mode {
         return reject("expected SOURCE APPROVED_CONTRACT COMPILER EVIDENCE_DIR [--guard-inventory]")
     }
