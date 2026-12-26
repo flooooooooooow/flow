@@ -1,0 +1,6 @@
+import "twist.flow"
+
+export function send_byte(input: u8) -> u8 {
+    let shifted: u8 = input + 253
+    return fold_byte(shifted)
+}
