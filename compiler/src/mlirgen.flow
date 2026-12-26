@@ -90,7 +90,7 @@ import .mlir_type {
 }
 import .mlir_cast { mlg_cast_scalar }
 import .mlir_effects {
-    mlg_find_effect, mlg_find_cap, mlg_chain_named, mlg_add_effect,
+    mlg_find_effect, mlg_find_cap, mlg_has_fiber_cap, mlg_chain_named, mlg_add_effect,
     mlg_add_capability, mlg_intern_eff_op, mlg_emit_unhandled_call,
     mlg_put_unhandled_effect
 }
@@ -15081,10 +15081,15 @@ function mlg_emit_function(m: ptr<Mlg>, f: i32) {
     if m[0].na_clone == 1 {
         mlg_s(m, "__flowc_na_")
     }
-    if fk >= 0 {
-        mlg_put_fn_sym(m, fk, mlg_libc_mode(m, fk))
+    let on_fiber: i32 = mlg_is_fiber_main(m, f)
+    if on_fiber == 1 {
+        mlg_s(m, "__flow_main_body")
     } else {
-        mlg_span(m, mlg_ns(m, f), mlg_ne(m, f))
+        if fk >= 0 {
+            mlg_put_fn_sym(m, fk, mlg_libc_mode(m, fk))
+        } else {
+            mlg_span(m, mlg_ns(m, f), mlg_ne(m, f))
+        }
     }
     mlg_s(m, "(")
     let mut p: i32 = params
@@ -15208,6 +15213,48 @@ function mlg_fn_is_variadic(m: ptr<Mlg>, f: i32) -> i32 {
         if c == 35 {
             while i < end and m[0].src[i] != 10 {
                 i = i + 1
+    if on_fiber == 1 {
+        mlg_emit_fiber_main(m)
+    }
+}
+
+# 1 when function f is a `main` that runs on a fiber, so that a park suspends
+# its frame: the program has a FiberAsync or FiberCont capability, as in the C
+# backend.
+function mlg_is_fiber_main(m: ptr<Mlg>, f: i32) -> i32 {
+    if m[0].arena.nodes[f].a != AST_NONE or m[0].ret_mt != MT_I32 or mlg_span_is(m, mlg_ns(m, f), mlg_ne(m, f), "main") == 0 {
+        return 0
+    }
+    return mlg_has_fiber_cap(m)
+}
+
+# The process entry of such a program: it hands the body to the runtime.
+function mlg_emit_fiber_main(m: ptr<Mlg>) {
+    let runner: string = "flow_fiber_run_main"
+    let s: i32 = mlg_xput(m, runner, strlen(runner) as i32)
+    if mlg_find_fn(m, s, s + (strlen(runner) as i32)) < 0 {
+        mlg_line(m)
+        mlg_s(m, "func.func private @flow_fiber_run_main(!llvm.ptr) -> i32")
+        mlg_nl(m)
+    }
+    mlg_line(m)
+    mlg_s(m, "func.func @main() -> i32 {")
+    mlg_nl(m)
+    mlg_line(m)
+    mlg_s(m, "  %body = func.constant @__flow_main_body : () -> i32")
+    mlg_nl(m)
+    mlg_line(m)
+    mlg_s(m, "  %entry = builtin.unrealized_conversion_cast %body : () -> i32 to !llvm.ptr")
+    mlg_nl(m)
+    mlg_line(m)
+    mlg_s(m, "  %code = func.call @flow_fiber_run_main(%entry) : (!llvm.ptr) -> i32")
+    mlg_nl(m)
+    mlg_line(m)
+    mlg_s(m, "  func.return %code : i32")
+    mlg_nl(m)
+    mlg_line(m)
+    mlg_s(m, "}")
+    mlg_nl(m)
             }
         } else {
             if c == 40 {

@@ -25,6 +25,8 @@ function main() -> i32 {
     t_end("private_functions_of_one_name", check_run("tests/lang/test_callback_same_name.flow"))
     t_end("lambda_environment", check_run("tests/lang/test_lambda_capture_args.flow"))
     t_end("program_using_the_arena_hook", check_run("tests/lang/test_memory_bounds.flow"))
+    t_end("main_on_a_fiber", check_run("examples/concurrency/fiber_suspend.flow"))
+    t_end("continuation_on_a_fiber", check_run("examples/concurrency/cont_flow_resume.flow"))
     t_done()
     return 0
 }
