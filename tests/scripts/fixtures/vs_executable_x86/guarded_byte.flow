@@ -1,0 +1,8 @@
+export function choose_byte(value: u8) -> u8 {
+    if value == 173 {
+        therefore value == 173
+        return 53
+    }
+    therefore 91 == 91
+    return 91
+}

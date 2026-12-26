@@ -8,13 +8,15 @@ import "tests/scripts/fixtures/vs_executable_x86/authored_expression.flow"
 import "tests/scripts/fixtures/vs_executable_x86/authored_typed.flow"
 import "tests/scripts/fixtures/vs_executable_x86/authored_llvm.flow"
 import "tests/scripts/fixtures/vs_executable_x86/authored_composition.flow"
+import "tests/scripts/fixtures/vs_executable_x86/authored_guard.flow"
 import std.process { proc_argc, proc_argv }
 
-function write_receipt(path: string, prefix: string, claim: ptr<AuthoredExpression>, binary: bool) -> bool {
+function write_receipt(path: string, prefix: string, claim: ptr<AuthoredExpression>, binary: bool, compare: i32) -> bool {
     if !binary {
         let mut receipt: string = prefix + "returns=256\n"
         for x in 0..256 {
-            receipt = receipt + typed_cert_row(x, authored_expr_eval(claim, x, false))
+            let value: i32 = authored_expr_eval(claim, x, false)
+            receipt = receipt + (if claim.guarded { authored_guard_row(x, compare, value) } else { typed_cert_row(x, value) })
         }
         return write_text(path, receipt) &&
             typed_cert_same(snapshot(path, AUTHORED_RECORD_CAP), typed_cert_text(receipt))
@@ -46,7 +48,7 @@ function produce(source: Bytes, spec: Bytes, tools: AuthoredTools, checker: Byte
     defer rm_rf(work)
     let ir: Bytes = emit_increment_snapshot(source, tools.compiler, stage + AUTHORED_MLIR)
     if ir.len <= 0 { return reject("strict typed emission failed") }
-    let llvm: Bytes = authored_translate(ir, tools, work, stage + AUTHORED_LLVM)
+    let llvm: Bytes = authored_translate_profile(ir, tools, work, stage + AUTHORED_LLVM, claim.guarded)
     if llvm.len <= 0 { return reject("raw LLVM translation failed or outside byte limit") }
     if !authored_link(llvm, tools, sig, claim, work, stage + AUTHORED_ELF) { return reject("link failed") }
     let elf: Bytes = snapshot(stage + AUTHORED_ELF, TYPED_CERT_TOOL_CAP)
@@ -62,7 +64,13 @@ function produce(source: Bytes, spec: Bytes, tools: AuthoredTools, checker: Byte
     let mut e: AuthoredCompositionEvidence
     let composition: bool = authored_composition_source(source, &e.source_helper, &e.source_argument, &e.signature)
     let mut obligations: string = assertions + instructions + llvm_instructions
-    if composition {
+    let mut guard: AuthoredGuardEvidence
+    if claim.guarded {
+        if !authored_guard_source(source, &guard.hit, &guard.miss, &guard.source) ||
+            !authored_guard_typed(ir, sig.symbol, &guard.typed) ||
+            !authored_guard_llvm(llvm, sig.symbol, &guard.llvm) { return reject("unsupported guard IR") }
+        obligations = authored_guard_evidence_record(&guard)
+    } elif composition {
         if !authored_composition_typed(ir, e.signature.helper.symbol, sig.symbol, &e.typed_helper, &e.typed_argument) ||
             !authored_composition_llvm(llvm, e.signature.helper.symbol, sig.symbol, &e.llvm_helper, &e.llvm_argument) {
             return reject("unsupported composition IR")
@@ -70,7 +78,8 @@ function produce(source: Bytes, spec: Bytes, tools: AuthoredTools, checker: Byte
         obligations = authored_composition_record(&e)
     }
     let receipt_prefix: string = authored_header(source, spec, ir, llvm, elf, tools, checker, sig, claim) + obligations
-    if !write_receipt(stage + AUTHORED_RECEIPT, receipt_prefix, claim, arity == 2) ||
+    let compare: i32 = if claim.guarded { guard.source.compare } else { -1 }
+    if !write_receipt(stage + AUTHORED_RECEIPT, receipt_prefix, claim, arity == 2, compare) ||
         !typed_cert_same(snapshot(stage + AUTHORED_MLIR, TYPED_CERT_INPUT_CAP), ir) ||
         !typed_cert_same(snapshot(stage + AUTHORED_LLVM, AUTHORED_LLVM_CAP), llvm) ||
         !move_file(stage, output) { return reject("could not publish evidence directory") }
@@ -92,7 +101,11 @@ function main() -> i32 {
     } else { authored_signature(source) }
     if sig.symbol == "" { return reject("unsupported source signature") }
     let mut claim: AuthoredExpression
-    if !authored_postcondition_pair(spec, sig.parameter, sig.second, &claim) { return reject("missing or unsupported postcondition") }
+    let mut guard: AuthoredGuardEvidence
+    let guarded: bool = authored_guard_source(source, &guard.hit, &guard.miss, &guard.source)
+    let claim_ok: bool = if guarded { authored_guard_postcondition(spec, sig.parameter, &claim) }
+        else { authored_postcondition_pair(spec, sig.parameter, sig.second, &claim) }
+    if !claim_ok { return reject("missing or unsupported postcondition") }
     let tools: AuthoredTools = authored_tools(compiler)
     if tools.identities == "" { return reject("could not identify LLVM tools or linker") }
     let output: string = proc_argv(5)

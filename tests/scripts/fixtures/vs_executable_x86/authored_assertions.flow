@@ -30,7 +30,11 @@ function matching_export(p: ptr<Parser>, item: i32, expr: ptr<AuthoredExpression
     if f == AST_NONE || nodes[f].kind != AST_FN { return false }
     let body: i32 = nodes[f].c
     if body == AST_NONE || nodes[body].kind != AST_BLOCK { return false }
-    let mut id: i32 = nodes[body].a
+    return matching_statements(nodes, nodes[body].a, expr)
+}
+
+function matching_statements(nodes: ptr<AstNode>, first: i32, expr: ptr<AuthoredExpression>) -> bool {
+    let mut id: i32 = first
     let mut cursor: i32 = 0
     let mut locals: i32 = 0
     while id != AST_NONE {
@@ -73,4 +77,34 @@ export function authored_composition_assertions_match(source: Bytes, helper: ptr
         matching_export(&parser, first, helper) && matching_export(&parser, second, entry)
     flowc_parser_free(parser)
     return ok
+}
+
+export function authored_guard_assertions_match(source: Bytes, guard: AuthoredGuard,
+                                                hit: ptr<AuthoredExpression>, miss: ptr<AuthoredExpression>) -> bool {
+    let mut parser: Parser = flowc_parser_new(source.data, source.len as i32, 1024)
+    let root: i32 = flowc_parse_program(&parser)
+    let ok: bool = root != AST_NONE && parser.err == 0 && parser.cur.kind == TOK_EOF &&
+        parser.cur.start == source.len as i32 && matching_guard(parser.arena.nodes, root, guard, hit, miss)
+    flowc_parser_free(parser)
+    return ok
+}
+
+function matching_guard(nodes: ptr<AstNode>, root: i32, guard: AuthoredGuard,
+                        hit: ptr<AuthoredExpression>, miss: ptr<AuthoredExpression>) -> bool {
+    let export_id: i32 = nodes[root].a
+    if export_id == AST_NONE || nodes[export_id].kind != AST_EXPORT || nodes[export_id].next != AST_NONE { return false }
+    let f: i32 = nodes[export_id].a
+    if f == AST_NONE || nodes[f].kind != AST_FN { return false }
+    let body: i32 = nodes[f].c
+    if body == AST_NONE || nodes[body].kind != AST_BLOCK { return false }
+    let branch: i32 = nodes[body].a
+    if branch == AST_NONE || nodes[branch].kind != AST_IF || nodes[branch].c != AST_NONE { return false }
+    let predicate: i32 = nodes[branch].a
+    let yes: i32 = nodes[branch].b
+    if predicate == AST_NONE || yes == AST_NONE || nodes[yes].kind != AST_BLOCK { return false }
+    let eq: AstNode = nodes[predicate]
+    if eq.kind != AST_BINOP || eq.ival != TOK_EQEQ || eq.a == AST_NONE || eq.b == AST_NONE ||
+        nodes[eq.a].kind != AST_IDENT || nodes[eq.a].start != guard.predicate_start ||
+        nodes[eq.b].kind != AST_INT || nodes[eq.b].ival != guard.compare { return false }
+    return matching_statements(nodes, nodes[yes].a, hit) && matching_statements(nodes, nodes[branch].next, miss)
 }

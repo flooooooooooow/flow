@@ -31,6 +31,10 @@ export struct AuthoredExpression {
     result: i32,
     assertions: [AuthoredAssertion; 8],
     assertion_count: i32,
+    guarded: bool,
+    guard_byte: i32,
+    guard_hit: i32,
+    guard_miss: i32,
 }
 
 export struct AuthoredSignature {
@@ -45,6 +49,12 @@ export struct AuthoredComposition {
     call_start: i32,
     argument_start: i32,
     argument_end: i32,
+}
+
+export struct AuthoredGuard {
+    signature: AuthoredSignature,
+    compare: i32,
+    predicate_start: i32,
 }
 
 struct ExpressionCursor {
@@ -270,6 +280,7 @@ function expr_assertion(cursor: ptr<ExpressionCursor>, expr: ptr<AuthoredExpress
 function expr_body(cursor: ptr<ExpressionCursor>, expr: ptr<AuthoredExpression>) -> bool {
     expr.count = 0
     expr.assertion_count = 0
+    expr.guarded = false
     while true {
         if cursor.token.kind == TOK_KEYWORD && cursor.token.kw == KW_LET {
             if !expr_local(cursor, expr) { return false }
@@ -278,6 +289,36 @@ function expr_body(cursor: ptr<ExpressionCursor>, expr: ptr<AuthoredExpression>)
         } else { break }
     }
     return expr_take(cursor, TOK_KEYWORD, "return")
+}
+
+function expr_literal_return(cursor: ptr<ExpressionCursor>, expr: ptr<AuthoredExpression>) -> bool {
+    if !expr_body(cursor, expr) || cursor.local_count != 0 || cursor.token.kind != TOK_INT { return false }
+    let value: i32 = expr_int(cursor)
+    if value < 0 { return false }
+    expr.result = expr_node(expr, TOK_INT, value, 0)
+    expr_advance(cursor)
+    return expr.result >= 0
+}
+
+export function authored_guard_source(source: Bytes, hit: ptr<AuthoredExpression>, miss: ptr<AuthoredExpression>,
+                                      guard: ptr<AuthoredGuard>) -> bool {
+    if source.data == null || source.len <= 0 || source.len > 4096 { return false }
+    let mut cursor: ExpressionCursor = expr_cursor(source)
+    let sig: AuthoredSignature = expr_signature(&cursor)
+    if sig.symbol == "" || sig.second != "" || !expr_take(&cursor, TOK_KEYWORD, "if") { return false }
+    let start: i32 = cursor.token.start
+    if !expr_take(&cursor, TOK_IDENT, sig.parameter) || !expr_take(&cursor, TOK_EQEQ, "==") ||
+        cursor.token.kind != TOK_INT { return false }
+    let compare: i32 = expr_int(&cursor)
+    if compare < 0 { return false }
+    expr_advance(&cursor)
+    if !expr_take(&cursor, TOK_LBRACE, "{") || !expr_literal_return(&cursor, hit) ||
+        !expr_take(&cursor, TOK_RBRACE, "}") || !expr_literal_return(&cursor, miss) ||
+        !expr_take(&cursor, TOK_RBRACE, "}") || !expr_finished(cursor) { return false }
+    guard.signature = sig
+    guard.compare = compare
+    guard.predicate_start = start
+    return true
 }
 
 export function authored_source(source: Bytes, expr: ptr<AuthoredExpression>) -> bool {
@@ -325,6 +366,7 @@ export function authored_composition_source(source: Bytes, helper: ptr<AuthoredE
 export function authored_postcondition_pair(spec: Bytes, parameter: string, second: string, expr: ptr<AuthoredExpression>) -> bool {
     expr.count = 0
     expr.assertion_count = 0
+    expr.guarded = false
     let prefix: string = "ensures result == ("
     let suffix: string = ") % 256\n"
     let begin: i64 = s_len(prefix) as i64
@@ -340,6 +382,35 @@ export function authored_postcondition_pair(spec: Bytes, parameter: string, seco
     cursor.second = second
     expr.result = expr_parse(&cursor, expr, 1, 0)
     return expr.result >= 0 && expr_finished(cursor)
+}
+
+export function authored_guard_postcondition(spec: Bytes, parameter: string, expr: ptr<AuthoredExpression>) -> bool {
+    if spec.data == null || spec.len <= 0 || spec.len > AUTHORED_SPEC_CAP ||
+        spec.data[spec.len - 1] != 10 { return false }
+    for i in 0..spec.len - 1 {
+        let byte: u8 = spec.data[i]
+        if byte != 9 && (byte < 32 || byte > 126) { return false }
+    }
+    let mut cursor: ExpressionCursor = expr_cursor(spec)
+    if !expr_take(&cursor, TOK_IDENT, "ensures") || !expr_take(&cursor, TOK_IDENT, "result") ||
+        !expr_take(&cursor, TOK_EQEQ, "==") || !expr_take(&cursor, TOK_KEYWORD, "if") ||
+        !expr_take(&cursor, TOK_IDENT, parameter) || !expr_take(&cursor, TOK_EQEQ, "==") ||
+        cursor.token.kind != TOK_INT { return false }
+    let compare: i32 = expr_int(&cursor)
+    expr_advance(&cursor)
+    if compare < 0 || !expr_take(&cursor, TOK_LBRACE, "{") || cursor.token.kind != TOK_INT { return false }
+    let hit: i32 = expr_int(&cursor)
+    expr_advance(&cursor)
+    if hit < 0 || !expr_take(&cursor, TOK_RBRACE, "}") || !expr_take(&cursor, TOK_KEYWORD, "else") ||
+        !expr_take(&cursor, TOK_LBRACE, "{") || cursor.token.kind != TOK_INT { return false }
+    let miss: i32 = expr_int(&cursor)
+    expr_advance(&cursor)
+    if miss < 0 || !expr_take(&cursor, TOK_RBRACE, "}") || !expr_finished(cursor) { return false }
+    expr.guarded = true
+    expr.guard_byte = compare
+    expr.guard_hit = hit
+    expr.guard_miss = miss
+    return true
 }
 
 export function authored_postcondition(spec: Bytes, parameter: string, expr: ptr<AuthoredExpression>) -> bool {
@@ -374,6 +445,7 @@ function authored_expr_values(expr: ptr<AuthoredExpression>, x: i32, y: i32, sou
 }
 
 export function authored_expr_eval_pair(expr: ptr<AuthoredExpression>, x: i32, y: i32, source: bool) -> i32 {
+    if expr.guarded { return if x == expr.guard_byte { expr.guard_hit } else { expr.guard_miss } }
     let mut values: [i64; 31]
     if !authored_expr_values(expr, x, y, source, &values[0]) { return -1 }
     return (values[expr.result] & 255) as i32

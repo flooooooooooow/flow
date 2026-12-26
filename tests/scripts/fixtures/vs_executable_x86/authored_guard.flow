@@ -1,0 +1,145 @@
+import "tools/flow_cli/sys.flow"
+import "tools/vs_executable/io.flow"
+import "tools/vs_executable_x86/typed_increment.flow"
+import "tests/scripts/fixtures/vs_executable_x86/authored_expression.flow"
+import std.process { ProcStrs }
+
+export struct AuthoredGuardModel {
+    compare: i32,
+    hit: i32,
+    miss: i32,
+}
+
+export struct AuthoredGuardEvidence {
+    source: AuthoredGuard,
+    hit: AuthoredExpression,
+    miss: AuthoredExpression,
+    typed: AuthoredGuardModel,
+    llvm: AuthoredGuardModel,
+}
+
+export function authored_guard_evidence_record(e: ptr<AuthoredGuardEvidence>) -> string {
+    return "guard-source=" + s_itoa(e.source.predicate_start) + "," + s_itoa(e.source.compare) +
+        "\nguard-hit\n" + authored_assertion_record(&e.hit) +
+        "guard-miss\n" + authored_assertion_record(&e.miss) +
+        "guard-typed=" + authored_guard_record(e.typed) +
+        "\nguard-llvm=" + authored_guard_record(e.llvm) + "\n"
+}
+
+export function authored_guard_row(x: i32, compare: i32, expected: i32) -> string {
+    return "path=" + s_itoa(x) + "," + (if x == compare { "hit" } else { "miss" }) + "," + s_itoa(expected) + "\n"
+}
+
+export function authored_guard_eval(model: AuthoredGuardModel, x: i32) -> i32 {
+    return if x == model.compare { model.hit } else { model.miss }
+}
+
+export function authored_guard_record(model: AuthoredGuardModel) -> string {
+    return s_itoa(model.compare) + "," + s_itoa(model.hit) + "," + s_itoa(model.miss)
+}
+
+export function authored_guard_typed(input: Bytes, symbol: string, model: ptr<AuthoredGuardModel>) -> bool {
+    if input.data == null || input.len <= 0 || input.len > 4096 { return false }
+    let pattern: string = "module { func.func @" + symbol +
+        " ( %arg0 : i8 ) -> i8 { %0 = arith.constant ? : i32 %1 = arith.extui %arg0 : i8 to i32 " +
+        "%2 = arith.cmpi eq , %1 , %0 : i32 cf.cond_br %2 , ^bb0 , ^bb1 ^bb0 : " +
+        "%3 = arith.constant ? : i32 %4 = arith.trunci %3 : i32 to i8 func.return %4 : i8 " +
+        "^bb1 : cf.br ^bb2 ^bb2 : %5 = arith.constant ? : i32 %6 = arith.trunci %5 : i32 to i8 " +
+        "func.return %6 : i8 } }"
+    let words: ptr<ProcStrs> = s_words(pattern)
+    let mut tokens: TypedMlirTokens = TypedMlirTokens { input: input, next: 0 }
+    let mut fields: [i32; 3]
+    let mut slot: i32 = 0
+    for i in 0..sl_len(words) {
+        let word: string = sl_get(words, i)
+        if word == "?" {
+            let value: i32 = typed_mlir_constant(&tokens)
+            if value < 0 || value > 255 { return false }
+            fields[slot] = value
+            slot = slot + 1
+        } elif !typed_mlir_take(&tokens, word) { return false }
+    }
+    typed_mlir_skip_space(&tokens)
+    if tokens.next != input.len { return false }
+    model.compare = fields[0]
+    model.hit = fields[1]
+    model.miss = fields[2]
+    return true
+}
+
+function llvm_byte(line: string, prefix: string, signed: bool) -> i32 {
+    if !s_starts(line, prefix) { return -1 }
+    let token: string = s_from(line, s_len(prefix))
+    let len: i32 = s_len(token)
+    if len == 0 || len > 4 { return -1 }
+    let negative: bool = s_byte(token, 0) == 45
+    let start: i32 = if negative { 1 } else { 0 }
+    if start == len || (s_byte(token, start) == 48 && (negative || len != 1)) { return -1 }
+    let mut value: i32 = 0
+    for i in start..len {
+        let digit: i32 = s_byte(token, i) - 48
+        if digit < 0 || digit > 9 { return -1 }
+        value = value * 10 + digit
+    }
+    if signed && negative { return if value <= 128 { 256 - value } else { -1 } }
+    if negative || value > (if signed { 127 } else { 255 }) { return -1 }
+    return value
+}
+
+export function authored_guard_llvm(input: Bytes, symbol: string, model: ptr<AuthoredGuardModel>) -> bool {
+    if input.data == null || input.len <= 0 || input.len > 4096 { return false }
+    let mut raw: [u8; 4097]
+    for i in 0..input.len {
+        let byte: u8 = input.data[i]
+        if byte != 10 && (byte < 32 || byte > 126) { return false }
+        raw[i] = byte
+    }
+    raw[input.len] = 0
+    let text: string = &raw[0] as string
+    let lines: ptr<ProcStrs> = s_lines(text)
+    if sl_len(lines) < 16 { return false }
+    let compare: i32 = llvm_byte(sl_get(lines, 5), "  %3 = icmp eq i32 %2, ", false)
+    let yes: i32 = llvm_byte(sl_get(lines, 9), "  ret i8 ", true)
+    let no: i32 = llvm_byte(sl_get(lines, 15), "  ret i8 ", true)
+    if compare < 0 || yes < 0 || no < 0 { return false }
+    let expected: string = "; ModuleID = 'LLVMDialectModule'\nsource_filename = \"LLVMDialectModule\"\n\n" +
+        "define i8 @" + symbol + "(i8 %0) {\n  %2 = zext i8 %0 to i32\n" + sl_get(lines, 5) +
+        "\n  br i1 %3, label %4, label %5\n\n4:                                                ; preds = %1\n" +
+        sl_get(lines, 9) + "\n\n5:                                                ; preds = %1\n  br label %6\n\n" +
+        "6:                                                ; preds = %5\n" + sl_get(lines, 15) +
+        "\n}\n\n!llvm.module.flags = !{!0}\n\n!0 = !{i32 2, !\"Debug Info Version\", i32 3}\n"
+    if text != expected { return false }
+    model.compare = compare
+    model.hit = yes
+    model.miss = no
+    return true
+}
+
+# Closed decoder for accumulator/caller-saved immediate moves, cmpb DIL,
+# one equality conditional move and final RET. MOV preserves flags.
+export function authored_guard_machine(code: ptr<u8>, size: i64, x: i32) -> i32 {
+    if code == null || size != 18 { return -1 }
+    let mut next: i64 = 0
+    let mut flags: i32 = -1
+    let mut values: [i32; 8]
+    for i in 0..8 { values[i] = -1 }
+    for i in 0..3 {
+        let opcode: u8 = code[next]
+        if opcode == 0x40 && next + 4 <= 14 && code[next + 1] == 0x80 && code[next + 2] == 0xff && flags < 0 {
+            flags = if x == code[next + 3] as i32 { 1 } else { 0 }
+            next = next + 4
+        } elif opcode >= 0xb8 && opcode <= 0xba && next + 5 <= 14 {
+            let register: i32 = opcode as i32 - 0xb8
+            if values[register] >= 0 { return -1 }
+            values[register] = code[next + 1] as i32
+            next = next + 5
+        } else { return -1 }
+    }
+    if next != 14 || flags < 0 || code[14] != 0x0f ||
+        (code[15] != 0x44 && code[15] != 0x45) || code[17] != 0xc3 ||
+        (code[16] != 0xc1 && code[16] != 0xc2) { return -1 }
+    let selected: i32 = values[code[16] as i32 - 0xc0]
+    if selected < 0 || values[0] < 0 { return -1 }
+    let take: bool = if code[15] == 0x44 { flags == 1 } else { flags == 0 }
+    return if take { selected } else { values[0] }
+}

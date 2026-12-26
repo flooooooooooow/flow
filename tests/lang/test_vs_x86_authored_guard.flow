@@ -1,0 +1,56 @@
+import "tools/flow_cli/sys.flow"
+import "tests/mlir_commands/typed_increment_certificate_format.flow"
+import "tests/scripts/fixtures/vs_executable_x86/authored_assertions.flow"
+import "tests/scripts/fixtures/vs_executable_x86/authored_guard.flow"
+
+function main() -> i32 {
+    let source: string = "export function choose_byte(value: u8) -> u8 { " +
+        "if value == 173 { therefore value == 173 return 53 } therefore 91 == 91 return 91 }"
+    let spec: string = "ensures result == if value == 173 { 53 } else { 91 }\n"
+    let typed: string = "module { func.func @choose_byte(%arg0: i8) -> i8 { " +
+        "%0 = arith.constant 173 : i32 %1 = arith.extui %arg0 : i8 to i32 " +
+        "%2 = arith.cmpi eq, %1, %0 : i32 cf.cond_br %2, ^bb0, ^bb1 ^bb0: " +
+        "%3 = arith.constant 53 : i32 %4 = arith.trunci %3 : i32 to i8 func.return %4 : i8 " +
+        "^bb1: cf.br ^bb2 ^bb2: %5 = arith.constant 91 : i32 " +
+        "%6 = arith.trunci %5 : i32 to i8 func.return %6 : i8 } }"
+    let raw: string = "; ModuleID = 'LLVMDialectModule'\nsource_filename = \"LLVMDialectModule\"\n\n" +
+        "define i8 @choose_byte(i8 %0) {\n  %2 = zext i8 %0 to i32\n  %3 = icmp eq i32 %2, 173\n" +
+        "  br i1 %3, label %4, label %5\n\n4:                                                ; preds = %1\n" +
+        "  ret i8 53\n\n5:                                                ; preds = %1\n  br label %6\n\n" +
+        "6:                                                ; preds = %5\n  ret i8 91\n}\n\n" +
+        "!llvm.module.flags = !{!0}\n\n!0 = !{i32 2, !\"Debug Info Version\", i32 3}\n"
+    let mut e: AuthoredGuardEvidence
+    let mut claim: AuthoredExpression
+    if !authored_guard_source(typed_cert_text(source), &e.hit, &e.miss, &e.source) ||
+        !authored_guard_assertions_match(typed_cert_text(source), e.source, &e.hit, &e.miss) { return 1 }
+    if !authored_guard_postcondition(typed_cert_text(spec), "value", &claim) { return 2 }
+    if !authored_guard_typed(typed_cert_text(typed), "choose_byte", &e.typed) { return 3 }
+    if !authored_guard_llvm(typed_cert_text(raw), "choose_byte", &e.llvm) { return 4 }
+    let mut code: [u8; 18] = [0x40, 0x80, 0xff, 0xad, 0xba, 91, 0, 0, 0, 0xb8, 53, 0, 0, 0,
+                             0x0f, 0x45, 0xc2, 0xc3]
+    for x in 0..256 {
+        let expected: i32 = if x == 173 { 53 } else { 91 }
+        let arm: ptr<AuthoredExpression> = if x == 173 { &e.hit } else { &e.miss }
+        if authored_expr_eval(arm, x, true) != expected || authored_expr_eval(&claim, x, false) != expected ||
+            authored_guard_eval(e.typed, x) != expected || authored_guard_eval(e.llvm, x) != expected ||
+            authored_guard_machine(&code[0], 18, x) != expected ||
+            authored_assertion_witness(arm, x, "value") != "" { return 5 }
+    }
+    code[15] = 0x44
+    if authored_guard_machine(&code[0], 18, 0) != 53 { return 6 }
+    code[14] = 0xeb
+    if authored_guard_machine(&code[0], 18, 0) >= 0 { return 7 }
+    if authored_guard_typed(typed_cert_text(s_replace(typed, "^bb0, ^bb1", "^bb1, ^bb0")),
+        "choose_byte", &e.typed) { return 8 }
+    if authored_guard_llvm(typed_cert_text(s_replace(raw, "label %4, label %5", "label %5, label %4")),
+        "choose_byte", &e.llvm) { return 9 }
+    if authored_guard_source(typed_cert_text(s_replace(source, "if value ==", "if value + 1 ==")),
+        &e.hit, &e.miss, &e.source) { return 10 }
+    let false_hit: string = s_replace(source, "therefore value == 173", "therefore value == 172")
+    if !authored_guard_source(typed_cert_text(false_hit), &e.hit, &e.miss, &e.source) ||
+        !authored_guard_assertions_match(typed_cert_text(false_hit), e.source, &e.hit, &e.miss) ||
+        !s_starts(authored_assertion_witness(&e.hit, 173, "value"), "refuted: value=173 therefore@") ||
+        authored_expr_eval(&e.hit, 173, true) != 53 { return 11 }
+    if authored_guard_llvm(typed_cert_text("invalid\n"), "choose_byte", &e.llvm) { return 12 }
+    return 0
+}
