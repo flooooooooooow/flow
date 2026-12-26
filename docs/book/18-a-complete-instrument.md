@@ -111,3 +111,7 @@ The same architecture can support command-line simulation, a native instrument, 
 The instrument is complete when interfaces, numeric assumptions, ownership, lifetime domains, effect requirements, target support, failure modes, and validation evidence are explicit. A successful demo alone is insufficient.
 
 Continue with the [feature coverage index](appendix-b-feature-coverage.md).
+
+## Practice
+
+Exercises: [rt audio](../tutorials/rt-audio.md). See the [exercise map](../tutorials/README.md) for the full sequence.

@@ -1,185 +1,48 @@
-# Flow Syntax
+# Flow syntax
 
-## Keywords
+<!-- Retained fragment URLs for earlier editions. -->
+<a id="keywords"></a>
+<a id="literals"></a>
+<a id="comments"></a>
+<a id="operators"></a>
+<a id="arithmetic"></a>
+<a id="comparison"></a>
+<a id="logical"></a>
+<a id="bitwise"></a>
+<a id="statements"></a>
+<a id="variable-declaration"></a>
+<a id="assignment"></a>
+<a id="function-definition"></a>
+<a id="control-flow"></a>
+<a id="match"></a>
+<a id="struct-definition"></a>
+<a id="extern-block"></a>
+<a id="expressions"></a>
+<a id="function-call"></a>
+<a id="struct-literal"></a>
+<a id="array-literal"></a>
+<a id="field-access"></a>
+<a id="index-access"></a>
+<a id="pipeline"></a>
+<a id="grammar-simplified-ebnf"></a>
 
-```
-function, struct, if, elif, else, while, for, in, to, return,
-let, mut, true, false, effect, capability, extern, and, or, not
-```
+The [language specification](../LANGUAGE_SPEC.md) owns syntax rules.
+Use this index to find a construct. Pipeline examples follow below.
 
-## Literals
+| Construct | Specification |
+|---|---|
+| Keywords, literals, and comments | [Lexical structure](../LANGUAGE_SPEC.md#1-lexical-structure) |
+| Operators and precedence | [Expressions](../LANGUAGE_SPEC.md#4-expressions) |
+| Variables, constants, and functions | [Declarations](../LANGUAGE_SPEC.md#3-declarations) |
+| Conditions, loops, and returns | [Statements](../LANGUAGE_SPEC.md#5-statements) |
+| Effects and handlers | [Effect system](../LANGUAGE_SPEC.md#6-effect-system) |
+| Imports and exports | [Module system](../LANGUAGE_SPEC.md#7-module-system) |
+| Evolution and domain syntax | [Domain surfaces](../LANGUAGE_SPEC.md#10-domain--dsl-surfaces) |
 
-```text
-# Integers (decimal and hex)
-42, -17, 0xFF
-# Binary 0b… is not lexed yet — use decimal/hex
+For practice, use the [exercise map](../tutorials/README.md).
+The [grammar guide](grammar.md) explains the scope of the EBNF grammar.
 
-# Floats
-3.14, -0.001, 1.5e10
-
-# Strings
-"Hello, World!"
-
-# Booleans
-true, false
-
-# Null pointer
-null
-```
-
-## Comments
-
-```text
-# Single line comment
-```
-
-## Operators
-
-### Arithmetic
-```
-+  -  *  /  %
-```
-
-### Comparison
-```
-==  !=  <  <=  >  >=
-```
-
-### Logical
-```
-and  or  not
-```
-
-### Bitwise
-```
-|  &  ^  ~  <<  >>
-```
-
-## Statements
-
-### Variable Declaration
-```flow
-let x: i32 = 42
-let mut counter: i32 = 0
-```
-
-### Assignment
-```text
-counter = counter + 1
-point.x = 10.0
-arr[0] = 42
-```
-
-### Function Definition
-```flow-pseudocode
-function name(param: Type) -> ReturnType {
-    return value
-}
-```
-
-### Control Flow
-```flow-pseudocode
-if condition {
-    # ...
-} elif other {
-    # ...
-} else {
-    # ...
-}
-
-while condition {
-    # ...
-}
-
-for i in 0 to n {
-    # ...
-}
-```
-
-### Match
-
-```flow-pseudocode
-match n {
-    0 => { return "zero" }
-    1 | 2 | 3 => { return "small" }        # `|` alternation (literal patterns only)
-    x if x > 100 => { return "big" }       # guard clause: binds x, checked with `if`
-    x if x < 0 => { return "negative" }
-    _ => { return "other" }
-}
-
-match point {
-    Point(0, 0) => { return "origin" }     # nested literal pattern on field 0
-    Point(0, y) => { return "y-axis" }     # literal + binding mixed
-    Point(x, y) if x == y => { return "diagonal" }
-    _ => { return "elsewhere" }
-}
-```
-
-- Arms are checked top-to-bottom; the first arm whose pattern matches **and**
-  whose guard (if any) is true wins. A failing guard falls through to the
-  next arm, it does not exit the match.
-- `_` is a wildcard that matches anything and binds nothing.
-- A bare identifier (e.g. `x`) matches anything and binds the matched value
-  to that name for the rest of the arm (guard + body).
-- `|` combines several literal patterns into one arm (`1 | 2 | 3 => ...`).
-  Only literals can be combined this way. Bindings and struct patterns
-  cannot appear on either side of `|`.
-- Struct patterns (`Point(a, b)`) destructure positionally. A literal in a
-  field position (`Point(0, y)`) requires that field to equal the literal
-  instead of binding it; the remaining positions bind as usual.
-- `default { ... }` provides a fallback when no arm (and no guard) matches.
-
-### Struct Definition
-```flow-pseudocode
-struct Name {
-    field1: Type1,
-    field2: Type2
-}
-```
-
-### Extern Block
-```flow
-extern {
-    function malloc(size: i64) -> ptr<void>
-    function free(p: ptr<void>) -> void
-}
-```
-
-## Expressions
-
-### Function Call
-```text
-function_name(arg1, arg2)
-```
-
-### Struct Literal
-```flow
-struct Point {
-    x: f64,
-    y: f64
-}
-
-Point { x: 1.0, y: 2.0 }
-```
-
-### Array Literal
-```flow
-[1, 2, 3, 4, 5]
-```
-
-### Field Access
-```text
-point.x
-person.address.city
-```
-
-### Index Access
-```text
-arr[0]
-matrix[i * width + j]
-```
-
-### Pipeline
+## Pipelines
 
 `|>` is forward composition: the value on the left becomes an argument to the
 call on the right. It is left-associative, so a chain reads top-to-bottom in
@@ -187,27 +50,27 @@ the order the data flows.
 
 ```flow-pseudocode
 x |> f            # f(x)
-x |> f(y)         # f(x, y)      — piped value is prepended
-x |> obj.m(y)     # obj.m(x, y)  — works for method calls too
-a |> f() |> g()   # g(f(a))      — left-associative chain
+x |> f(y)         # f(x, y)      . piped value is prepended
+x |> obj.m(y)     # obj.m(x, y)  . works for method calls too
+a |> f() |> g()   # g(f(a))      . left-associative chain
 ```
 
-By default the piped value is inserted as the **first** argument. A single `_`
+By default the piped value is inserted as the first argument. A single `_`
 placeholder overrides that, routing the piped value to whichever slot you mark
 instead:
 
 ```flow-pseudocode
 signal |> lowpass(cutoff)      # lowpass(signal, cutoff)
 value  |> clamp(0.0, _, 1.0)   # clamp(0.0, value, 1.0)
-x      |> mix(_, sidechain, k) # mix(x, sidechain, k)  — explicit leading slot
+x      |> mix(_, sidechain, k) # mix(x, sidechain, k)  . explicit leading slot
 ```
 
 At most one `_` may appear per stage. The piped value fills exactly one slot,
 so two placeholders would duplicate it and are rejected at parse time.
 
-#### Fork blocks
+### Fork blocks
 
-A **fork block** applies several pipelines to the *same* value and collects the
+A fork block applies several pipelines to the *same* value and collects the
 results into a record:
 
 ```flow-pseudocode
@@ -226,7 +89,7 @@ distinctly. The block lowers to a struct literal of the named record, which is
 type-checked against that struct's declared fields like any other literal. The
 result is itself a value, so a fork can sit mid-pipeline: `x |> R { … } |> f`.
 
-Dropping the record name makes it **anonymous**: the record type is inferred
+Dropping the record name makes it anonymous: the record type is inferred
 rather than declared:
 
 ```flow-pseudocode
@@ -236,7 +99,7 @@ let s = n |> {
     plus_ten = add(_, 10),
 }
 # s : { doubled: i32, squared: i32, plus_ten: i32 }, inferred from the
-# return types of twice / square / add — no struct declared anywhere.
+# return types of twice / square / add . no struct declared anywhere.
 ```
 
 Each field takes the return type of the function its branch pipeline ends in, so
@@ -245,13 +108,13 @@ can't be typed structurally (e.g. a method call on an inferred receiver) has to
 name the record instead. Anonymous records with the same field signature share
 one synthesized type.
 
-Whether named or anonymous, the piped value is evaluated **once** and shared
+Whether named or anonymous, the piped value is evaluated once and shared
 across every branch: a non-trivial `source` (a call rather than a variable) is
 hoisted to a temporary binding just above the statement, so `frames(1024)` in
 `x |> frames(1024) |> { … }` runs a single time no matter how many branches read
 it.
 
-#### `choose`: a state-driven stage
+### `choose`: a state-driven stage
 
 A `choose` stage selects which pipeline runs based on a value, so the shape of
 the computation can depend on state:
@@ -272,27 +135,3 @@ the result is an ordinary value that flows on to later stages. The source is
 evaluated once, like a fork. `choose` is contextual: `x |> choose(a, b)` and a
 bare `x |> choose` stay ordinary calls. Only `choose selector { … }` is the
 stage form.
-
-## Grammar (Simplified EBNF)
-
-```ebnf
-program     = { declaration }
-declaration = function_decl | struct_decl | extern_decl
-
-function_decl = "function" IDENT "(" params ")" "->" type block
-struct_decl   = "struct" IDENT "{" { field "," } "}"
-extern_decl   = "extern" "{" { extern_fn } "}"
-
-type = "i32" | "i64" | "f32" | "f64" | "bool" | "string" | "void"
-     | "ptr" "<" type ">"
-     | "array" "<" type "," INT ">"
-     | IDENT
-
-statement = let_stmt | assign_stmt | if_stmt | while_stmt | for_stmt
-          | return_stmt | expr_stmt
-
-expr = literal | IDENT | unary_expr | binary_expr | call_expr
-     | field_expr | index_expr | struct_literal | "(" expr ")"
-```
-
-See [grammar.ebnf](../grammar.ebnf) for the complete formal grammar.
