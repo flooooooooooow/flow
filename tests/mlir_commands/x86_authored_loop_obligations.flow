@@ -1,0 +1,186 @@
+import "tests/mlir_commands/typed_increment_certificate_format.flow"
+import "tests/scripts/fixtures/vs_authored_loop/build.flow"
+import "tests/scripts/fixtures/vs_authored_loop/ir.flow"
+import "tests/scripts/fixtures/vs_authored_loop/obligation_build.flow"
+import "tests/scripts/fixtures/vs_authored_loop/source.flow"
+import "tests/scripts/fixtures/vs_authored_loop/trace.flow"
+import "tests/scripts/fixtures/vs_executable_x86/authored_build.flow"
+import "tests/scripts/harness.flow"
+import "tools/flow_cli/sys.flow"
+import "tools/vs_executable/io.flow"
+import std.process { ProcStrs }
+
+const FIXTURES: string = "tests/scripts/fixtures/vs_authored_loop/"
+
+function run(args: ptr<ProcStrs>, code: i32, message: string) -> bool {
+    if a_eq_int(t_run_argv(args), code, message) &&
+        (message == "" || a_contains(read_text(t_out()) + read_text(t_err()), message)) { return true }
+    t_cat(t_out())
+    t_cat(t_err())
+    return false
+}
+
+function tool(path: string) -> string {
+    let args = sl_of3("./flow", "tool", "--path")
+    sl_push(args, path)
+    if !run(args, 0, "") { return "" }
+    return sl_get(s_lines(read_text(t_out())), 0)
+}
+
+function run_case(checker: string, mode: string, source: string, contract: string,
+                  compiler: string, path: string, code: i32, message: string) -> bool {
+    let args = sl_of3(checker, mode, source)
+    sl_push2(args, contract, compiler)
+    sl_push(args, path)
+    return run(args, code, message)
+}
+
+function model_control(e: ptr<LoopObligationEvidence>, stages: LoopObligationStages,
+                       trace: Bytes, path: string) -> bool {
+    let symbol: string = e.core.subject.symbol
+    let raw: string = stages.ir.llvm.data as string
+    let inclusive: Bytes = typed_cert_text(s_replace(raw, "icmp slt", "icmp sle"))
+    let mut typed: LoopShape
+    let mut mutated: LoopShape
+    if !loop_read_typed(stages.ir.mlir, symbol, &typed) || !loop_read_llvm(inclusive, symbol, &mutated) ||
+        loop_check_trace(e.core.subject.shape, typed, mutated, e.core.approved, trace) !=
+            "LLVM input=0 iteration=0 loop guard differed" { return false }
+    for n in 0..256 {
+        if loop_model_return(mutated, n) != loop_expected_return(e.core.approved, n) { return false }
+    }
+    let signed: Bytes = typed_cert_text(s_replace(raw, "zext i8", "sext i8"))
+    let step: Bytes = typed_cert_text(s_replace(raw, "add i32 %14, 1", "add i32 %14, 0"))
+    if !loop_read_llvm(signed, symbol, &mutated) ||
+        loop_check_trace(e.core.subject.shape, typed, mutated, e.core.approved, trace) !=
+            "LLVM input=128 iteration=0 loop guard differed" ||
+        !loop_read_llvm(step, symbol, &mutated) ||
+        loop_check_trace(e.core.subject.shape, typed, mutated, e.core.approved, trace) !=
+            "LLVM input=1 iteration=0 loop made no valid progress" { return false }
+    let predicates: [string; 3] = ["load i32, ptr %3", "label %8, label %16", "br label %5\n\n16:"]
+    let forged: [string; 3] = ["load i32, ptr %2", "label %16, label %16", "br label %16\n\n16:"]
+    for i in 0..3 {
+        if loop_read_llvm(typed_cert_text(s_replace(raw, predicates[i], forged[i])), symbol, &mutated) { return false }
+    }
+
+    # Execute both controls with the exact same i32 driver. An extra zero
+    # term preserves all returns. Adding 256 changes all full-width returns.
+    if !authored_link_driver(inclusive, e.core.tools, e.driver, path, path + "/inclusive") ||
+        loop_run_i32_driver(snapshot(path + "/inclusive", LOOP_ELF_CAP), symbol, e.core.approved) != "" { return false }
+    let extra: Bytes = typed_cert_text(s_replace(raw, "  ret i32 %17\n",
+        "  %18 = add i32 %17, 256\n  ret i32 %18\n"))
+    return !typed_cert_same(extra, stages.ir.llvm) &&
+        authored_link_driver(extra, e.core.tools, e.driver, path, path + "/plus256") &&
+        loop_run_i32_driver(snapshot(path + "/plus256", LOOP_ELF_CAP), symbol, e.core.approved) == LOOP_NATIVE_MISMATCH
+}
+
+function write_candidate(dir: string, stages: LoopObligationStages, header: string, trace: Bytes) -> bool {
+    let size: i64 = s_len(header) as i64
+    let record: ptr<u8> = malloc(size + trace.len)
+    if record == null || size <= 0 || !mkdir_p(dir) { return false }
+    defer free(record)
+    for i in 0..size { record[i] = s_byte(header, i as i32) as u8 }
+    for i in 0..trace.len { record[size + i] = trace.data[i] }
+    return write_bytes(dir + LOOP_RECEIPT, record, size + trace.len) &&
+        write_bytes(dir + LOOP_MLIR, stages.ir.mlir.data, stages.ir.mlir.len) &&
+        write_bytes(dir + LOOP_LLVM, stages.ir.llvm.data, stages.ir.llvm.len) &&
+        write_bytes(dir + LOOP_INVENTORY, stages.inventory.data, stages.inventory.len) &&
+        write_bytes(dir + LOOP_ELF, stages.elf.data, stages.elf.len)
+}
+
+function artifact_controls(e: ptr<LoopObligationEvidence>, good: string, other: string, source: string,
+                           spec: string, compiler: string, checker: string, path: string) -> bool {
+    let stages: LoopObligationStages = loop_obligation_snapshot(good)
+    let receipt: Bytes = snapshot(good + LOOP_RECEIPT, LOOP_RECORD_CAP)
+    let start: i64 = receipt.len - LOOP_TRACE_SIZE
+    if start <= 0 || !mkdir_p(path) { return false }
+    let trace: Bytes = Bytes { data: &receipt.data[start], len: LOOP_TRACE_SIZE }
+    if !model_control(e, stages, trace, path) { return false }
+
+    let mut changed: LoopObligationStages = stages
+    changed.elf = snapshot(path + "/plus256", LOOP_ELF_CAP)
+    let original: string = loop_obligation_header(e, stages)
+    let rebound: string = loop_obligation_header(e, changed)
+    let substituted: string = path + "/substituted"
+    let rebound_elf: string = path + "/rebound-elf"
+    if original == "" || rebound == "" || original == rebound ||
+        !write_candidate(substituted, changed, original, trace) ||
+        !run_case(checker, "replay", source, spec, compiler, substituted, 2, "evidence identity differed") ||
+        !write_candidate(rebound_elf, changed, rebound, trace) ||
+        !run_case(checker, "replay", source, spec, compiler, rebound_elf, 2, "fresh compiler artifacts differed") {
+        return false
+    }
+
+    changed = stages
+    changed.inventory = snapshot(other + LOOP_INVENTORY, LOOP_INVENTORY_CAP)
+    let swapped: string = path + "/rebound-inventory"
+    if !write_candidate(swapped, changed, loop_obligation_header(e, changed), trace) ||
+        !run_case(checker, "replay", source, spec, compiler, swapped, 2, "fresh loop typed obligation inventory differed") {
+        return false
+    }
+    changed = stages
+    changed.ir.llvm = typed_cert_text(s_replace(stages.ir.llvm.data as string, "icmp slt", "icmp sle"))
+    let swapped_llvm: string = path + "/rebound-llvm"
+    if !write_candidate(swapped_llvm, changed, loop_obligation_header(e, changed), trace) ||
+        !run_case(checker, "replay", source, spec, compiler, swapped_llvm, 2, "fresh compiler artifacts differed") {
+        return false
+    }
+
+    let receipt_path: string = good + LOOP_RECEIPT
+    let truncated: i64 = receipt.len - LOOP_ROW_SIZE
+    if !write_bytes(receipt_path, receipt.data, truncated) ||
+        !run_case(checker, "replay", source, spec, compiler, good, 2, "trace length or EOF differed") {
+        return false
+    }
+    let extra_byte: ptr<u8> = malloc(receipt.len + 1)
+    if extra_byte == null { return false }
+    defer free(extra_byte)
+    for i in 0..receipt.len { extra_byte[i] = receipt.data[i] }
+    extra_byte[receipt.len] = 0
+    return write_bytes(receipt_path, extra_byte, receipt.len + 1) &&
+        run_case(checker, "replay", source, spec, compiler, good, 2, "trace length or EOF differed")
+}
+
+function check() -> bool {
+    if !run(sl_of3("./flow", "tool", "compiler/scripts/flowc_host.flow"), 0, "") { return false }
+    let compiler: string = sl_get(s_lines(read_text(t_out())), 0)
+    let checker: string = tool(FIXTURES + "obligation_replay.flow")
+    if !is_exec(compiler) || !is_exec(checker) { return false }
+    let subjects: [string; 2] = ["triangle", "weighted_total"]
+    for i in 0..2 {
+        let name: string = subjects[i]
+        let source: string = FIXTURES + "obligated_" + name + ".flow"
+        let spec: string = FIXTURES + name + ".contract"
+        let evidence: string = t_tmp() + "/" + name
+        if !run_case(checker, "produce", source, spec, compiler, evidence, 0, "") ||
+            !run_case(checker, "replay", source, spec, compiler, evidence, 0,
+                "256 inputs, 32640 body trips and 32896 header visits") ||
+            !a_contains(read_text(t_out()), "observed: " + name + " 256 named SysV i32 returns from the exact rebuilt ELF") {
+            return false
+        }
+    }
+    let source: string = FIXTURES + "obligated_triangle.flow"
+    let spec: string = FIXTURES + "triangle.contract"
+    let good: string = t_tmp() + "/triangle"
+    let other: string = t_tmp() + "/weighted_total"
+    let false_source: string = t_tmp() + "/false.flow"
+    let false_evidence: string = t_tmp() + "/false"
+    if !write_text(false_source, s_replace(read_text(source), "therefore 0 <= i", "therefore i == 0")) ||
+        !run_case(checker, "replay", false_source, spec, compiler, good, 2, "evidence identity differed") ||
+        !run_case(checker, "produce", false_source, spec, compiler, false_evidence, 0, "") ||
+        !run_case(checker, "replay", false_source, spec, compiler, false_evidence, 1,
+            "therefore header input=1 iteration=1 claim is false") { return false }
+    let original: LoopObligationStages = loop_obligation_snapshot(good)
+    let changed: LoopObligationStages = loop_obligation_snapshot(false_evidence)
+    if !typed_cert_same(original.ir.mlir, changed.ir.mlir) || !typed_cert_same(original.ir.llvm, changed.ir.llvm) ||
+        !typed_cert_same(original.elf, changed.elf) || typed_cert_same(original.inventory, changed.inventory) { return false }
+    let mut evidence: LoopObligationEvidence
+    return loop_obligation_evidence(source, spec, compiler, checker, &evidence) == "" &&
+        artifact_controls(&evidence, good, other, source, spec, compiler, checker, t_tmp() + "/controls")
+}
+
+function main() -> i32 {
+    t_begin("x86_authored_loop_obligations")
+    if !check() { return 1 }
+    outln("PASS x86_authored_loop_obligations")
+    return 0
+}

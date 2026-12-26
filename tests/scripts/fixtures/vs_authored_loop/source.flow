@@ -22,6 +22,32 @@ struct LoopReader {
     next: Token,
 }
 
+export const LOOP_INVENTORY: string = "/typed-obligations"
+export const LOOP_INVENTORY_CAP: i64 = 8192
+export const LOOP_ENTRY: i32 = 0
+export const LOOP_HEADER: i32 = 1
+export const LOOP_BODY: i32 = 2
+export const LOOP_LATCH: i32 = 3
+export const LOOP_FINISH: i32 = 4
+
+export struct LoopClaimOperand {
+    slot: i32,
+    literal: i32,
+    token: Token,
+}
+
+export struct LoopClaim {
+    operator: i32,
+    lhs: LoopClaimOperand,
+    rhs: LoopClaimOperand,
+}
+
+export struct LoopInventory {
+    subject: LoopSource,
+    expected: Bytes,
+    claims: array<LoopClaim, 5>,
+}
+
 function take(r: ptr<LoopReader>, word: string) -> bool {
     let n: i64 = (r.next.end - r.next.start) as i64
     if n != s_len(word) as i64 || memcmp(&r.lex.input[r.next.start], word as ptr<u8>, n) != 0 { return false }
@@ -65,12 +91,17 @@ function decimal(r: ptr<LoopReader>, max: i32) -> i32 {
     return value
 }
 
-export function loop_read_source(input: Bytes, result: ptr<LoopSource>) -> bool {
+function loop_printable_source(input: Bytes) -> bool {
     if input.data == null || input.len < 1 || input.len > TYPED_CERT_INPUT_CAP { return false }
     for i in 0..input.len {
         let c: u8 = input.data[i]
         if c != 9 && c != 10 && c != 13 && (c < 32 || c > 126 || c == 35) { return false }
     }
+    return true
+}
+
+export function loop_read_source(input: Bytes, result: ptr<LoopSource>) -> bool {
+    if !loop_printable_source(input) { return false }
     let mut lex: Lexer = flowc_lexer_new(input.data, input.len as i32)
     let next: Token = flowc_lexer_next(&lex)
     let mut r = LoopReader { lex: lex, next: next }
@@ -96,6 +127,185 @@ export function loop_read_source(input: Bytes, result: ptr<LoopSource>) -> bool 
         shape: LoopShape { seed: seed, scale: scale, step: 1, inclusive: false, signed_input: false },
     }
     return true
+}
+
+function loop_capture(r: ptr<LoopReader>, text: string, tokens: ptr<Token>) -> bool {
+    let words = s_words(text)
+    for i in 0..sl_len(words) {
+        tokens[i] = r.next
+        if !take(r, sl_get(words, i)) { return false }
+    }
+    return true
+}
+
+function loop_span(start: i32, end: i32) -> string {
+    return "," + s_itoa(start) + "," + s_itoa(end)
+}
+
+function loop_token(token: Token) -> string {
+    return loop_span(token.start, token.end)
+}
+
+function loop_ref(slot: i32, token: Token) -> string {
+    return ",slot:i32:" + s_itoa(slot) + loop_token(token)
+}
+
+function loop_literal(value: i32, token: Token) -> string {
+    return ",literal:i32:" + s_itoa(value) + loop_token(token)
+}
+
+function loop_claim_operand(r: ptr<LoopReader>, names: ptr<string>, visible: i32) -> LoopClaimOperand {
+    let tok: Token = r.next
+    for slot in 0..visible {
+        if take(r, names[slot]) { return LoopClaimOperand { slot: slot, literal: -1, token: tok } }
+    }
+    let value: i32 = decimal(r, 255)
+    return LoopClaimOperand { slot: -1, literal: value, token: tok }
+}
+
+function loop_claim_ref(op: LoopClaimOperand, ty: string) -> string {
+    return (if op.slot >= 0 { ",slot:" + ty + ":" + s_itoa(op.slot) }
+        else { ",literal:" + ty + ":" + s_itoa(op.literal) }) + loop_token(op.token)
+}
+
+function loop_claim(r: ptr<LoopReader>, names: ptr<string>, visible: i32, point: string,
+                    claim: ptr<LoopClaim>, record: ptr<string>) -> bool {
+    let start: i32 = r.next.start
+    claim.operator = 0
+    if !take(r, "therefore") { return true }
+    let lhs: LoopClaimOperand = loop_claim_operand(r, names, visible)
+    let op: Token = r.next
+    if lhs.slot < 0 && lhs.literal < 0 { return false }
+    if !(take(r, "==") || take(r, "<") || take(r, "<=")) { return false }
+    let rhs: LoopClaimOperand = loop_claim_operand(r, names, visible)
+    let byte: bool = lhs.slot == 0 || rhs.slot == 0
+    if (rhs.slot < 0 && rhs.literal < 0) || (byte && (lhs.slot > 0 || rhs.slot > 0)) { return false }
+    let ty: string = if byte { "u8" } else { "i32" }
+    let compare: string = if op.kind == TOK_EQEQ { "eq" } else {
+        if byte { if op.kind == TOK_LT { "ult" } else { "ule" } }
+        else { if op.kind == TOK_LT { "slt" } else { "sle" } }
+    }
+    claim[0] = LoopClaim { operator: op.kind, lhs: lhs, rhs: rhs }
+    record[0] = record[0] + "assert=" + point + loop_span(start, rhs.token.end) + "," +
+        compare + "," + ty + ",bool,total" + loop_token(op) + loop_claim_ref(lhs, ty) +
+        loop_claim_ref(rhs, ty) + "\n"
+    return true
+}
+
+function loop_inventory_locals(r: ptr<LoopReader>, names: ptr<string>, record: ptr<string>) -> i32 {
+    let mut seed: i32 = -1
+    for slot in 1..4 {
+        let start: i32 = r.next.start
+        if !take(r, "let") || (slot != 1 && !take(r, "mut")) { return -1 }
+        let ident: Token = r.next
+        let binding: string = name(r)
+        if binding == "" { return -1 }
+        for prior in 0..slot {
+            if binding == names[prior] { return -1 }
+        }
+        names[slot] = binding
+        let mut typed: [Token; 3]
+        if !loop_capture(r, ": i32 =", &typed[0]) { return -1 }
+        let init: Token = r.next
+        let mut end: i32 = init.end
+        let mut value: i32 = -1
+        let mut cast: [Token; 3]
+        if slot == 1 {
+            if !loop_capture(r, names[0] + " as i32", &cast[0]) { return -1 }
+            end = cast[2].end
+        } else {
+            value = decimal(r, 255)
+            if value < 0 || (slot == 2 && value != 0) { return -1 }
+            if slot == 3 { seed = value }
+        }
+        record[0] = record[0] + "local=entry," + s_itoa(slot) + "," + binding +
+            (if slot == 1 { ",i32,immutable" } else { ",i32,mutable" }) +
+            loop_span(start, end) + loop_token(ident) + loop_token(typed[1]) + "\n"
+        record[0] = record[0] + (if slot == 1 {
+            "widen=entry,slot:i32:1,zext,total,slot:u8:0" + loop_token(cast[0]) +
+                loop_token(cast[1]) + loop_token(cast[2]) + "\n"
+        } else { "init=entry," + s_itoa(slot) + loop_literal(value, init) + "\n" })
+    }
+    return seed
+}
+
+function loop_inventory_iteration(r: ptr<LoopReader>, names: ptr<string>,
+                                  claims: ptr<LoopClaim>, record: ptr<string>) -> i32 {
+    let b: string = names[1]
+    let i: string = names[2]
+    let s: string = names[3]
+    let mut guard: [Token; 5]
+    if !loop_capture(r, "while " + i + " < " + b + " {", &guard[0]) { return -1 }
+    record[0] = record[0] + "guard=header,slt,i32,bool,total" + loop_span(guard[1].start, guard[3].end) +
+        loop_token(guard[2]) + loop_ref(2, guard[1]) + loop_ref(1, guard[3]) +
+        "\nedge=header,body,true\nedge=header,exit,false\n"
+    if !loop_claim(r, names, 4, "body", &claims[LOOP_BODY], record) { return -1 }
+    let mut sum: [Token; 10]
+    if !loop_capture(r, s + " = " + s + " + ( " + b + " - " + i + " ) *", &sum[0]) { return -1 }
+    let factor: Token = r.next
+    let scale: i32 = decimal(r, 8)
+    let mut step: [Token; 5]
+    if scale < 1 || !loop_capture(r, i + " = " + i + " + 1", &step[0]) { return -1 }
+    record[0] = record[0] + "assign=body,0" + loop_span(sum[0].start, factor.end) +
+        loop_ref(3, sum[0]) + loop_token(sum[1]) +
+        "\narith=body,0,sub,i32,defined" + loop_token(sum[6]) + loop_ref(1, sum[5]) + loop_ref(2, sum[7]) +
+        "\narith=body,1,mul,i32,defined" + loop_token(sum[9]) + ",result:i32:0" + loop_literal(scale, factor) +
+        "\narith=body,2,add,i32,defined" + loop_token(sum[3]) + loop_ref(3, sum[2]) + ",result:i32:1,store:3\n" +
+        "assign=body,1" + loop_span(step[0].start, step[4].end) + loop_ref(2, step[0]) + loop_token(step[1]) +
+        "\narith=body,3,add,i32,defined" + loop_token(step[3]) + loop_ref(2, step[2]) +
+        loop_literal(1, step[4]) + ",store:2\n"
+    if !loop_claim(r, names, 4, "latch", &claims[LOOP_LATCH], record) { return -1 }
+    let close: Token = r.next
+    if !take(r, "}") { return -1 }
+    record[0] = record[0] + "loop=header" + loop_span(guard[0].start, close.end) +
+        "\nedge=body,latch,after=1\nedge=latch,header,backedge\nprogress=latch,sub:i32:slot1:slot2,delta=-1\n"
+    return scale
+}
+
+# Independent token grammar and serialization. It shares the lexer with the
+# compiler, but receives neither its AST nor any byte of its retained record.
+export function loop_read_inventory(input: Bytes, result: ptr<LoopInventory>) -> bool {
+    if !loop_printable_source(input) { return false }
+    let mut lex: Lexer = flowc_lexer_new(input.data, input.len as i32)
+    let first: Token = flowc_lexer_next(&lex)
+    let mut r = LoopReader { lex: lex, next: first }
+    if !take_words(&r, "export function") { return false }
+    let symbol: string = name(&r)
+    if symbol == "" || symbol == "main" || !take(&r, "(") { return false }
+    let param: Token = r.next
+    let parameter: string = name(&r)
+    let mut sig: [Token; 6]
+    if parameter == "" || parameter == "result" || !loop_capture(&r, ": u8 ) -> i32 {", &sig[0]) { return false }
+    let mut names: [string; 4]
+    names[0] = parameter
+    let mut record: string = ""
+    if !loop_claim(&r, &names[0], 1, "entry", &result.claims[LOOP_ENTRY], &record) { return false }
+    let seed: i32 = loop_inventory_locals(&r, &names[0], &record)
+    if seed < 0 { return false }
+    record = record + "edge=entry,header,always\n"
+    if !loop_claim(&r, &names[0], 4, "header", &result.claims[LOOP_HEADER], &record) { return false }
+    let scale: i32 = loop_inventory_iteration(&r, &names[0], &result.claims[0], &record)
+    if scale < 1 || !loop_claim(&r, &names[0], 4, "exit", &result.claims[LOOP_FINISH], &record) { return false }
+    let mut ret: [Token; 3]
+    if !loop_capture(&r, "return " + names[3] + " }", &ret[0]) ||
+        r.next.kind != TOK_EOF || r.next.start != input.len as i32 { return false }
+    result.subject = LoopSource {
+        symbol: symbol, parameter: parameter,
+        shape: LoopShape { seed: seed, scale: scale, step: 1, inclusive: false, signed_input: false },
+    }
+    result.expected = typed_cert_text("flowc-test-typed-obligations/1\nprofile=unary-byte-bounded-loop\nmodules=1\n" +
+        "module=0,loop.flow," + s_itoa(input.len as i32) + "\nimport=-\n" +
+        "export=" + symbol + loop_span(first.start, ret[2].end) + ",i32\n" +
+        "param=0," + parameter + ",u8" + loop_span(param.start, sig[1].end) + "\n" +
+        record + "return=exit,i32" + loop_span(ret[0].start, ret[1].end) + loop_ref(3, ret[1]) +
+        "\nend-module\nend\n")
+    return result.expected.len <= LOOP_INVENTORY_CAP
+}
+
+export function loop_check_inventory(parsed: ptr<LoopInventory>, persisted: Bytes, fresh: Bytes) -> string {
+    if !typed_cert_same(persisted, fresh) { return "fresh loop typed obligation inventory differed" }
+    if !typed_cert_same(fresh, parsed.expected) { return "independent loop typed obligation inventory differed" }
+    return ""
 }
 
 export function loop_read_contract(input: Bytes, parameter: string, result: ptr<LoopShape>) -> bool {

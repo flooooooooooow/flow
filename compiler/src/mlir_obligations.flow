@@ -9,14 +9,17 @@
 import .ast {
     AstArena, AstNode, AST_NONE, AST_PROGRAM, AST_IMPORT, AST_EXPORT, AST_FN,
     AST_PARAM, AST_TYPE, AST_BLOCK, AST_LET, AST_THEREFORE, AST_RETURN, AST_IF, AST_IF_EXPR,
-    AST_BINOP, AST_IDENT, AST_INT, AST_CALL
+    AST_BINOP, AST_IDENT, AST_INT, AST_CALL, AST_WHILE, AST_ASSIGN, AST_CAST
 }
 import .bytebuf {
     ByteBuf, bb_new, bb_free, bb_puts, bb_putc, bb_put_i32, bb_put_span,
     bb_span_eq, bb_is_alpha, bb_is_word, bb_is_digit, bb_put_bytes
 }
 import .lexer { flowc_lexer_new, flowc_lexer_next }
-import .token { Lexer, Token, TOK_EOF, TOK_IDENT, TOK_INT, TOK_STRING, TOK_EQEQ, TOK_PLUS, TOK_CARET, TOK_STAR }
+import .token {
+    Lexer, Token, TOK_EOF, TOK_IDENT, TOK_INT, TOK_STRING, TOK_EQEQ, TOK_PLUS,
+    TOK_CARET, TOK_STAR, TOK_LT, TOK_LE, TOK_MINUS
+}
 
 extern {
     function strlen(s: string) -> i64
@@ -88,12 +91,16 @@ function oi_same_name(src: ptr<u8>, a: AstNode, b: AstNode) -> bool {
         bb_span_eq(src, a.name_start, a.name_end, src, b.name_start, b.name_end)
 }
 
-function oi_u8(r: ptr<ObligationReader>, id: i32) -> bool {
+function oi_scalar(r: ptr<ObligationReader>, id: i32, spelling: string) -> bool {
     if !oi_at(r, id, AST_TYPE) { return false }
     let ty: AstNode = r.arena.nodes[id]
     return ty.a == AST_NONE and ty.b == AST_NONE and ty.c == AST_NONE and ty.ival == 0 and
         ty.name_start == ty.start and ty.name_end == ty.end and ty.end == r.base + r.cur.end and
-        oi_take(r, "u8")
+        oi_take(r, spelling)
+}
+
+function oi_u8(r: ptr<ObligationReader>, id: i32) -> bool {
+    return oi_scalar(r, id, "u8")
 }
 
 function oi_literal(r: ptr<ObligationReader>, id: i32) -> bool {
@@ -380,6 +387,242 @@ function oi_join_body(r: ptr<ObligationReader>, id: i32, parameter: AstNode, out
     return oi_take(r, "}")
 }
 
+# Lexical slots are 0=parameter, 1=immutable widened bound, 2=mutable index,
+# 3=mutable accumulator. The closed statement and operand walks give every
+# use its unique dominating definition before the compiler erases proofs.
+function oi_token_span(out: ptr<ByteBuf>, token: Token) {
+    oi_span(out, token.start, token.end)
+}
+
+function oi_loop_value(r: ptr<ObligationReader>, id: i32, slots: ptr<AstNode>, visible: i32) -> i32 {
+    for slot in 0..visible {
+        if oi_ident(r, id, slots[slot]) { return slot }
+    }
+    return if oi_literal(r, id) { 4 + r.arena.nodes[id].ival } else { -1 }
+}
+
+function oi_loop_ref(out: ptr<ByteBuf>, value: i32, ty: string, tok: Token) {
+    bb_puts(out, if value < 4 { ",slot:" } else { ",literal:" })
+    bb_puts(out, ty)
+    bb_putc(out, 58)
+    bb_put_i32(out, if value < 4 { value } else { value - 4 })
+    oi_token_span(out, tok)
+}
+
+function oi_loop_claim(r: ptr<ObligationReader>, item: ptr<i32>, slots: ptr<AstNode>,
+                       visible: i32, point: string, out: ptr<ByteBuf>) -> bool {
+    if !oi_at(r, item[0], AST_THEREFORE) { return true }
+    let claim: AstNode = r.arena.nodes[item[0]]
+    if claim.name_start != claim.name_end or claim.a < 0 or claim.a >= r.arena.len or
+        !oi_take(r, "therefore") { return false }
+    let expr: AstNode = r.arena.nodes[claim.a]
+    let left: Token = r.cur
+    let lhs: i32 = oi_loop_value(r, expr.a, slots, visible)
+    let op: Token = r.cur
+    let spelling: string = if op.kind == TOK_EQEQ { "==" } else { if op.kind == TOK_LT { "<" } else { "<=" } }
+    if lhs < 0 or (op.kind != TOK_EQEQ and op.kind != TOK_LT and op.kind != TOK_LE) or
+        !oi_operator(r, claim.a, op.kind, spelling) { return false }
+    let right: Token = r.cur
+    let rhs: i32 = oi_loop_value(r, expr.b, slots, visible)
+    let byte: bool = lhs == 0 or rhs == 0
+    if rhs < 0 or (byte and ((lhs > 0 and lhs < 4) or (rhs > 0 and rhs < 4))) or
+        claim.end != r.base + r.cur.start { return false }
+    let ty: string = if byte { "u8" } else { "i32" }
+    bb_puts(out, "assert=")
+    bb_puts(out, point)
+    oi_span(out, claim.start - r.base, r.consumed_end)
+    bb_puts(out, if op.kind == TOK_EQEQ { ",eq," } else {
+        if op.kind == TOK_LT { if byte { ",ult," } else { ",slt," } }
+        else { if byte { ",ule," } else { ",sle," } }
+    })
+    bb_puts(out, ty)
+    bb_puts(out, ",bool,total")
+    oi_token_span(out, op)
+    oi_loop_ref(out, lhs, ty, left)
+    oi_loop_ref(out, rhs, ty, right)
+    bb_putc(out, 10)
+    item[0] = claim.next
+    return true
+}
+
+function oi_loop_local(r: ptr<ObligationReader>, id: i32, slots: ptr<AstNode>,
+                       slot: i32, out: ptr<ByteBuf>) -> bool {
+    if !oi_at(r, id, AST_LET) { return false }
+    let local: AstNode = r.arena.nodes[id]
+    let mutable: bool = slot != 1
+    for earlier in 0..slot {
+        if oi_same_name(r.source, local, slots[earlier]) { return false }
+    }
+    if local.ival != (if mutable { 1 } else { 0 }) or local.aux_id != AST_NONE or
+        !oi_take(r, "let") or (mutable and !oi_take(r, "mut")) or !oi_name(r, local) or
+        !oi_take(r, ":") or !oi_scalar(r, local.a, "i32") or !oi_take(r, "=") { return false }
+    let init: Token = r.cur
+    let mut as_token: Token = init
+    let mut target: Token = init
+    if mutable {
+        if !oi_literal(r, local.b) or (slot == 2 and r.arena.nodes[local.b].ival != 0) { return false }
+    } else {
+        if !oi_at(r, local.b, AST_CAST) { return false }
+        let cast: AstNode = r.arena.nodes[local.b]
+        if !oi_ident(r, cast.a, slots[0]) { return false }
+        as_token = r.cur
+        if !oi_take(r, "as") { return false }
+        target = r.cur
+        if !oi_scalar(r, cast.b, "i32") or cast.end != r.base + r.consumed_end { return false }
+    }
+    if local.end != r.base + r.cur.start { return false }
+    slots[slot] = local
+    bb_puts(out, "local=entry,")
+    bb_put_i32(out, slot)
+    bb_putc(out, 44)
+    oi_write_name(out, r.source, local)
+    bb_puts(out, if mutable { ",i32,mutable" } else { ",i32,immutable" })
+    oi_span(out, local.start - r.base, r.consumed_end)
+    oi_span(out, local.name_start - r.base, local.name_end - r.base)
+    oi_span(out, r.arena.nodes[local.a].start - r.base, r.arena.nodes[local.a].end - r.base)
+    bb_putc(out, 10)
+    if mutable {
+        bb_puts(out, "init=entry")
+        oi_field(out, slot)
+        oi_loop_ref(out, 4 + r.arena.nodes[local.b].ival, "i32", init)
+    } else {
+        bb_puts(out, "widen=entry,slot:i32:1,zext,total")
+        oi_loop_ref(out, 0, "u8", init)
+        oi_token_span(out, as_token)
+        oi_token_span(out, target)
+    }
+    bb_putc(out, 10)
+    return true
+}
+
+function oi_loop_binop(r: ptr<ObligationReader>, id: i32) -> bool {
+    return id >= 0 and id < r.arena.len and r.arena.nodes[id].kind == AST_BINOP
+}
+
+function oi_loop_write(r: ptr<ObligationReader>, id: i32, slots: ptr<AstNode>,
+                       sum: bool, out: ptr<ByteBuf>) -> bool {
+    let dest: i32 = if sum { 3 } else { 2 }
+    let lhs: Token = r.cur
+    if !oi_at(r, id, AST_ASSIGN) or !oi_ident(r, r.arena.nodes[id].a, slots[dest]) { return false }
+    let eq: Token = r.cur
+    let mut sub_left: Token = lhs
+    let mut sub_op: Token = lhs
+    let mut sub_right: Token = lhs
+    let mut mul_op: Token = lhs
+    if !oi_take(r, "=") or !oi_loop_binop(r, r.arena.nodes[id].b) { return false }
+    let add_id: i32 = r.arena.nodes[id].b
+    let add: AstNode = r.arena.nodes[add_id]
+    let rhs: Token = r.cur
+    if !oi_ident(r, add.a, slots[dest]) { return false }
+    let plus: Token = r.cur
+    if !oi_operator(r, add_id, TOK_PLUS, "+") { return false }
+    let mut lit: i32 = add.b
+    if sum {
+        if !oi_loop_binop(r, add.b) or !oi_take(r, "(") { return false }
+        let mul: AstNode = r.arena.nodes[add.b]
+        if !oi_loop_binop(r, mul.a) { return false }
+        let sub: AstNode = r.arena.nodes[mul.a]
+        sub_left = r.cur
+        if !oi_ident(r, sub.a, slots[1]) { return false }
+        sub_op = r.cur
+        if !oi_operator(r, mul.a, TOK_MINUS, "-") { return false }
+        sub_right = r.cur
+        if !oi_ident(r, sub.b, slots[2]) or !oi_take(r, ")") { return false }
+        mul_op = r.cur
+        if !oi_operator(r, add.b, TOK_STAR, "*") { return false }
+        lit = mul.b
+    }
+    let literal: Token = r.cur
+    if !oi_literal(r, lit) or r.arena.nodes[id].end != r.base + r.cur.start { return false }
+    let value: i32 = r.arena.nodes[lit].ival
+    if (sum and (value < 1 or value > 8)) or (!sum and value != 1) { return false }
+    bb_puts(out, if sum { "assign=body,0" } else { "assign=body,1" })
+    oi_span(out, lhs.start, r.consumed_end)
+    oi_loop_ref(out, dest, "i32", lhs)
+    oi_token_span(out, eq)
+    if sum {
+        bb_puts(out, "\narith=body,0,sub,i32,defined")
+        oi_token_span(out, sub_op)
+        oi_loop_ref(out, 1, "i32", sub_left)
+        oi_loop_ref(out, 2, "i32", sub_right)
+        bb_puts(out, "\narith=body,1,mul,i32,defined")
+        oi_token_span(out, mul_op)
+        bb_puts(out, ",result:i32:0")
+        oi_loop_ref(out, 4 + value, "i32", literal)
+    }
+    bb_puts(out, if sum { "\narith=body,2,add,i32,defined" } else { "\narith=body,3,add,i32,defined" })
+    oi_token_span(out, plus)
+    oi_loop_ref(out, dest, "i32", rhs)
+    if sum { bb_puts(out, ",result:i32:1,store:3") }
+    else {
+        oi_loop_ref(out, 5, "i32", literal)
+        bb_puts(out, ",store:2")
+    }
+    bb_putc(out, 10)
+    return true
+}
+
+function oi_loop_iteration(r: ptr<ObligationReader>, id: i32, slots: ptr<AstNode>, out: ptr<ByteBuf>) -> bool {
+    let start: i32 = r.cur.start
+    if !oi_at(r, id, AST_WHILE) or !oi_take(r, "while") { return false }
+    let loop: AstNode = r.arena.nodes[id]
+    if loop.c != AST_NONE or !oi_loop_binop(r, loop.a) { return false }
+    let guard: AstNode = r.arena.nodes[loop.a]
+    let lhs: Token = r.cur
+    if !oi_ident(r, guard.a, slots[2]) { return false }
+    let op: Token = r.cur
+    if !oi_operator(r, loop.a, TOK_LT, "<") { return false }
+    let rhs: Token = r.cur
+    if !oi_ident(r, guard.b, slots[1]) or !oi_at(r, loop.b, AST_BLOCK) or !oi_take(r, "{") { return false }
+    bb_puts(out, "guard=header,slt,i32,bool,total")
+    oi_span(out, lhs.start, rhs.end)
+    oi_token_span(out, op)
+    oi_loop_ref(out, 2, "i32", lhs)
+    oi_loop_ref(out, 1, "i32", rhs)
+    bb_puts(out, "\nedge=header,body,true\nedge=header,exit,false\n")
+    let mut item: i32 = r.arena.nodes[loop.b].a
+    if !oi_loop_claim(r, &item, slots, 4, "body", out) or
+        !oi_loop_write(r, item, slots, true, out) { return false }
+    item = r.arena.nodes[item].next
+    if !oi_loop_write(r, item, slots, false, out) { return false }
+    item = r.arena.nodes[item].next
+    if !oi_loop_claim(r, &item, slots, 4, "latch", out) or item != AST_NONE or
+        !oi_take(r, "}") or r.arena.nodes[loop.b].end != r.base + r.cur.start or
+        loop.end != r.base + r.cur.start { return false }
+    bb_puts(out, "loop=header")
+    oi_span(out, start, r.consumed_end)
+    bb_puts(out, "\nedge=body,latch,after=1\nedge=latch,header,backedge\n")
+    bb_puts(out, "progress=latch,sub:i32:slot1:slot2,delta=-1\n")
+    return true
+}
+
+function oi_loop_body(r: ptr<ObligationReader>, id: i32, parameter: AstNode, out: ptr<ByteBuf>) -> bool {
+    if !oi_at(r, id, AST_BLOCK) or !oi_take(r, "{") { return false }
+    let mut slots: [AstNode; 4]
+    slots[0] = parameter
+    let mut item: i32 = r.arena.nodes[id].a
+    if !oi_loop_claim(r, &item, &slots[0], 1, "entry", out) { return false }
+    for slot in 1..4 {
+        if !oi_loop_local(r, item, &slots[0], slot, out) { return false }
+        item = r.arena.nodes[item].next
+    }
+    bb_puts(out, "edge=entry,header,always\n")
+    if !oi_loop_claim(r, &item, &slots[0], 4, "header", out) or
+        !oi_loop_iteration(r, item, &slots[0], out) { return false }
+    item = r.arena.nodes[item].next
+    if !oi_loop_claim(r, &item, &slots[0], 4, "exit", out) { return false }
+    let start: i32 = r.cur.start
+    if !oi_at(r, item, AST_RETURN) or !oi_take(r, "return") { return false }
+    let result: Token = r.cur
+    let ret: AstNode = r.arena.nodes[item]
+    if !oi_ident(r, ret.a, slots[3]) or ret.next != AST_NONE or ret.end != r.base + r.cur.start { return false }
+    bb_puts(out, "return=exit,i32")
+    oi_span(out, start, r.consumed_end)
+    oi_loop_ref(out, 3, "i32", result)
+    bb_putc(out, 10)
+    return oi_take(r, "}")
+}
+
 function oi_body(r: ptr<ObligationReader>, id: i32, parameter: AstNode, index: i32, count: i32,
                  dep: ptr<ObligationModule>, out: ptr<ByteBuf>) -> bool {
     if !oi_at(r, id, AST_BLOCK) or !oi_take(r, "{") { return false }
@@ -465,7 +708,7 @@ function oi_import(r: ptr<ObligationReader>, item: i32, dep: ptr<ObligationModul
 }
 
 function oi_module(r: ptr<ObligationReader>, item: ptr<i32>, module: ptr<ObligationModule>,
-                   dep: ptr<ObligationModule>, index: i32, count: i32, joined: bool, out: ptr<ByteBuf>) -> bool {
+                   dep: ptr<ObligationModule>, index: i32, count: i32, profile: i32, out: ptr<ByteBuf>) -> bool {
     bb_puts(out, "module=")
     bb_put_i32(out, index)
     bb_putc(out, 44)
@@ -492,12 +735,15 @@ function oi_module(r: ptr<ObligationReader>, item: ptr<i32>, module: ptr<Obligat
         !oi_name(r, parameter) or !oi_take(r, ":") or
         !oi_u8(r, parameter.a) { return false }
     let param_end: i32 = r.consumed_end
-    if !oi_take(r, ")") or !oi_take(r, "->") or !oi_u8(r, f.b) { return false }
+    let result: string = if profile == 2 { "i32" } else { "u8" }
+    if !oi_take(r, ")") or !oi_take(r, "->") or !oi_scalar(r, f.b, result) { return false }
     let body: ptr<ByteBuf> = bb_new(OI_RECORD_CAP)
     defer bb_free(body)
-    let body_ok: bool = if joined { oi_join_body(r, f.c, parameter, body) } else {
-        if count == 1 { oi_guard_body(r, f.c, parameter, body) } else {
-            oi_body(r, f.c, parameter, index, count, dep, body)
+    let body_ok: bool = if profile == 2 { oi_loop_body(r, f.c, parameter, body) } else {
+        if profile == 1 { oi_join_body(r, f.c, parameter, body) } else {
+            if count == 1 { oi_guard_body(r, f.c, parameter, body) } else {
+                oi_body(r, f.c, parameter, index, count, dep, body)
+            }
         }
     }
     if !body_ok or r.cur.kind != TOK_EOF or
@@ -508,7 +754,9 @@ function oi_module(r: ptr<ObligationReader>, item: ptr<i32>, module: ptr<Obligat
     bb_puts(out, "export=")
     oi_write_name(out, r.source, f)
     oi_span(out, module.start, module.end)
-    bb_puts(out, ",u8\nparam=0,")
+    bb_putc(out, 44)
+    bb_puts(out, result)
+    bb_puts(out, "\nparam=0,")
     oi_write_name(out, r.source, parameter)
     bb_puts(out, ",u8")
     oi_span(out, parameter.start - r.base, param_end)
@@ -523,14 +771,18 @@ function oi_module(r: ptr<ObligationReader>, item: ptr<i32>, module: ptr<Obligat
     return f.end == joined_end and export_end == joined_end
 }
 
-function oi_join_profile(arena: AstArena, item: i32) -> bool {
-    if item < 0 or item >= arena.len or arena.nodes[item].kind != AST_EXPORT { return false }
+function oi_unary_profile(arena: AstArena, item: i32, source: ptr<u8>) -> i32 {
+    if item < 0 or item >= arena.len or arena.nodes[item].kind != AST_EXPORT { return 0 }
     let f: i32 = arena.nodes[item].a
-    if f < 0 or f >= arena.len or arena.nodes[f].kind != AST_FN { return false }
+    if f < 0 or f >= arena.len or arena.nodes[f].kind != AST_FN { return 0 }
+    let result: i32 = arena.nodes[f].b
+    if result >= 0 and result < arena.len and arena.nodes[result].kind == AST_TYPE and
+        bb_span_eq(source, arena.nodes[result].name_start, arena.nodes[result].name_end,
+            "i32" as ptr<u8>, 0, 3) { return 2 }
     let body: i32 = arena.nodes[f].c
-    if body < 0 or body >= arena.len or arena.nodes[body].kind != AST_BLOCK { return false }
+    if body < 0 or body >= arena.len or arena.nodes[body].kind != AST_BLOCK { return 0 }
     let first: i32 = arena.nodes[body].a
-    return first >= 0 and first < arena.len and arena.nodes[first].kind == AST_LET
+    return if first >= 0 and first < arena.len and arena.nodes[first].kind == AST_LET { 1 } else { 0 }
 }
 
 export function flowc_mlir_obligations(arena: AstArena, root: i32, src: ptr<u8>, starts: ptr<i32>,
@@ -541,9 +793,10 @@ export function flowc_mlir_obligations(arena: AstArena, root: i32, src: ptr<u8>,
         arena.nodes[root].kind != AST_PROGRAM { return false }
     let mut modules: array<ObligationModule, 3>
     let mut item: i32 = arena.nodes[root].a
-    let joined: bool = count == 1 and oi_join_profile(arena, item)
+    let profile: i32 = if count == 1 { oi_unary_profile(arena, item, src) } else { 0 }
     bb_puts(out, "flowc-test-typed-obligations/1\n")
-    if joined { bb_puts(out, "profile=unary-byte-equality-join\n") }
+    if profile == 2 { bb_puts(out, "profile=unary-byte-bounded-loop\n") }
+    elif profile == 1 { bb_puts(out, "profile=unary-byte-equality-join\n") }
     elif count == 1 { bb_puts(out, "profile=unary-byte-equality-guard\n") }
     bb_puts(out, "modules=")
     bb_put_i32(out, count)
@@ -577,7 +830,7 @@ export function flowc_mlir_obligations(arena: AstArena, root: i32, src: ptr<u8>,
             arena: arena, source: src, base: base, lex: lex, cur: cur, consumed_end: 0
         }
         let dep: ptr<ObligationModule> = if i == 0 { null } else { &modules[i - 1] }
-        if !oi_module(&reader, &item, &modules[i], dep, i, count, joined, out) { return false }
+        if !oi_module(&reader, &item, &modules[i], dep, i, count, profile, out) { return false }
         j = 0
         while j < i {
             if oi_same_name(src, modules[i].symbol, modules[j].symbol) { return false }

@@ -100,3 +100,7 @@ export function emit_guard_inventory(source: Bytes, compiler: Bytes, work: strin
 export function emit_join_inventory(source: Bytes, compiler: Bytes, work: string) -> bool {
     return emit_unary_inventory(source, compiler, work, "join.flow")
 }
+
+export function emit_loop_inventory(source: Bytes, compiler: Bytes, work: string) -> bool {
+    return emit_unary_inventory(source, compiler, work, "loop.flow")
+}

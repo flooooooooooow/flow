@@ -1,0 +1,15 @@
+export function triangle(n: u8) -> i32 {
+    therefore n == n
+    let limit: i32 = n as i32
+    let mut i: i32 = 0
+    let mut total: i32 = 7
+    therefore 0 <= i
+    while i < limit {
+        therefore i < limit
+        total = total + (limit - i) * 3
+        i = i + 1
+        therefore i <= limit
+    }
+    therefore i == limit
+    return total
+}

@@ -1,0 +1,134 @@
+import "tests/mlir_commands/typed_increment_certificate_format.flow"
+import "tests/mlir_commands/typed_increment_emission.flow"
+import "tests/scripts/fixtures/vs_authored_loop/build.flow"
+import "tests/scripts/fixtures/vs_authored_loop/source.flow"
+import "tests/scripts/fixtures/vs_authored_loop/trace.flow"
+import "tests/scripts/fixtures/vs_executable_x86/authored_build.flow"
+import "tools/flow_cli/sys.flow"
+import "tools/vs_executable/io.flow"
+import "tools/vs_executable_x86/elf.flow"
+import std.process { ProcCmd, ProcResult, proc_env_clear, proc_ok, proc_run, proc_timeout_ms }
+
+export const LOOP_ELF: string = "/program"
+export const LOOP_ELF_CAP: i64 = 1048576
+export const LOOP_NATIVE_MISMATCH: string = "native full-width i32 returns differed"
+
+export struct LoopObligationEvidence {
+    core: LoopEvidence,
+    inventory: LoopInventory,
+    driver: string,
+}
+
+export struct LoopObligationStages {
+    ir: LoopStages,
+    inventory: Bytes,
+    elf: Bytes,
+}
+
+# The independent approved formula supplies all 256 signed 32-bit expected
+# returns. The separate translation unit invokes the named SysV function
+# once per byte and emits each full-width result in input order.
+export function loop_i32_driver(symbol: string, claim: LoopShape) -> string {
+    let mut table: string = "static const int32_t _flow_expected[256] = {"
+    for n in 0..256 { table = table + s_itoa(loop_expected_return(claim, n)) + "," }
+    return "#include <stdint.h>\n" + table + "};\n" +
+        "extern int32_t _flow_leaf(uint8_t) __asm__(\"" + symbol + "\");\n" +
+        "int _flow_check(void) {\n    static const char hex[] = \"0123456789abcdef\";\n" +
+        "    char observed[256 * 8];\n    int mismatch = 0;\n    for (unsigned n = 0; n < 256; ++n) {\n" +
+        "        int32_t result = _flow_leaf((uint8_t)n);\n        mismatch |= result != _flow_expected[n];\n" +
+        "        for (unsigned digit = 0; digit < 8; ++digit)\n" +
+        "            observed[n * 8 + digit] = hex[((uint32_t)result >> ((7 - digit) * 4)) & 15];\n    }\n" +
+        "    long written;\n    __asm__ volatile (\"syscall\" : \"=a\"(written) : \"0\"(1L), \"D\"(1L), " +
+        "\"S\"(observed), \"d\"(sizeof observed) : \"rcx\", \"r11\", \"memory\");\n" +
+        "    return written == sizeof observed ? mismatch : 2;\n}\n" +
+        "__asm__(\".global _start\\n.type _start,@function\\n_start:\\n call _flow_check\\n" +
+        " mov %eax,%edi\\n mov $60,%eax\\n syscall\\n.size _start,.-_start\\n\");\n"
+}
+
+export function loop_obligation_evidence(source: string, contract: string, compiler: string,
+                                         checker: string, e: ptr<LoopObligationEvidence>) -> string {
+    e.core.source = snapshot(source, TYPED_CERT_INPUT_CAP)
+    e.core.contract = snapshot(contract, 256)
+    e.core.checker = snapshot(checker, TYPED_CERT_TOOL_CAP)
+    let image: Bytes = snapshot(compiler, TYPED_CERT_TOOL_CAP)
+    if e.core.checker.len <= 0 || image.len <= 0 { return "missing checker or compiler image" }
+    if !loop_read_inventory(e.core.source, &e.inventory) { return "unsupported loop obligation source" }
+    e.core.subject = e.inventory.subject
+    if !loop_read_contract(e.core.contract, e.core.subject.parameter, &e.core.approved) {
+        return "unsupported approved loop contract"
+    }
+    e.core.tools = authored_tools(image)
+    if e.core.tools.identities == "" { return "could not identify mlir-opt, mlir-translate, clang and ld" }
+    e.driver = loop_i32_driver(e.core.subject.symbol, e.core.approved)
+    return ""
+}
+
+export function loop_obligation_snapshot(dir: string) -> LoopObligationStages {
+    return LoopObligationStages {
+        ir: LoopStages {
+            mlir: snapshot(dir + LOOP_MLIR, TYPED_CERT_INPUT_CAP),
+            llvm: snapshot(dir + LOOP_LLVM, TYPED_CERT_INPUT_CAP),
+        },
+        inventory: snapshot(dir + LOOP_INVENTORY, LOOP_INVENTORY_CAP),
+        elf: snapshot(dir + LOOP_ELF, LOOP_ELF_CAP),
+    }
+}
+
+export function loop_obligation_build(e: ptr<LoopObligationEvidence>, work: string,
+                                     stages: ptr<LoopObligationStages>) -> bool {
+    let intermediate: string = mktemp_dir_default()
+    if intermediate == "" { return false }
+    defer rm_rf(intermediate)
+    if !emit_loop_inventory(e.core.source, e.core.tools.compiler, work) { return false }
+    stages.ir.mlir = snapshot(work + LOOP_MLIR, TYPED_CERT_INPUT_CAP)
+    stages.inventory = snapshot(work + LOOP_INVENTORY, LOOP_INVENTORY_CAP)
+    if stages.ir.mlir.len <= 0 || stages.inventory.len <= 0 { return false }
+    stages.ir.llvm = authored_translate_profile(stages.ir.mlir, e.core.tools, intermediate, work + LOOP_LLVM, true, false)
+    if !authored_link_driver(stages.ir.llvm, e.core.tools, e.driver, intermediate, work + LOOP_ELF) { return false }
+    stages.elf = snapshot(work + LOOP_ELF, LOOP_ELF_CAP)
+    return stages.elf.len > 0
+}
+
+export function loop_obligation_header(e: ptr<LoopObligationEvidence>, stages: LoopObligationStages) -> string {
+    let extent: X86ElfSpan = x86_elf_named_span(stages.elf.data, stages.elf.len, e.core.subject.symbol)
+    if extent.offset < 0 || stages.inventory.len <= 0 || stages.ir.mlir.len <= 0 || stages.ir.llvm.len <= 0 {
+        return ""
+    }
+    let base: string = loop_header(&e.core, stages.ir)
+    return "private-authored-loop-obligations/1\n" +
+        "executable=linux-x86_64-static-elf64\nabi=sysv-u8-to-i32\nobservations=256-named-i32-returns-hex-input-order\n" +
+        "assumptions=quiescent-private-cwd,linux-4k-rx-map,stable-local-tools-and-libraries\n" +
+        "FLOWC_BUNDLE=1\nretain=FLOWC_TEST_TYPED_OBLIGATIONS_OUT\n" + authored_link_record(e.driver) +
+        "typed-obligations-sha256=" + typed_cert_identity(stages.inventory) + "\n" +
+        "elf-sha256=" + typed_cert_identity(stages.elf) + "\n" +
+        "linked-symbol-extent=" + s_itoa(extent.offset as i32) + "," + s_itoa(extent.size as i32) + "\n" + base
+}
+
+export function loop_run_i32_driver(elf: Bytes, symbol: string, claim: LoopShape) -> string {
+    let extent: X86ElfSpan = x86_elf_named_span(elf.data, elf.len, symbol)
+    if extent.offset < 0 { return extent.error }
+    let fd: i32 = seal_increment_input(elf.data, elf.len)
+    if fd < 0 { return "could not seal rebuilt ELF" }
+    defer close(fd)
+    let command: ptr<ProcCmd> = cmd(sl_of1(increment_sealed_path(fd)))
+    proc_env_clear(command)
+    cmd_no_stdin(command)
+    cmd_capture_out(command)
+    cmd_capture_err(command)
+    proc_timeout_ms(command, 5000)
+    let result: ptr<ProcResult> = proc_run(command)
+    if result.error != "" || result.timed_out || (result.exit_code != 0 && result.exit_code != 1) {
+        return "native driver execution failed"
+    }
+    if s_len(result.stdout) != 256 * 8 { return "native return record length differed" }
+    for n in 0..256 {
+        let expected: i32 = loop_expected_return(claim, n)
+        for digit in 0..8 {
+            let nibble: i32 = (expected >> ((7 - digit) * 4)) & 15
+            if s_byte(result.stdout, n * 8 + digit) != s_byte("0123456789abcdef", nibble) {
+                return LOOP_NATIVE_MISMATCH
+            }
+        }
+    }
+    return if result.exit_code == 0 { "" } else { LOOP_NATIVE_MISMATCH }
+}

@@ -1,0 +1,158 @@
+import "tests/mlir_commands/typed_increment_certificate_format.flow"
+import "tests/mlir_commands/typed_increment_emission.flow"
+import "tests/scripts/fixtures/vs_authored_loop/ir.flow"
+import "tests/scripts/fixtures/vs_authored_loop/source.flow"
+import "tests/scripts/fixtures/vs_authored_loop/trace.flow"
+import "tools/flow_cli/flowc_build.flow"
+import "tools/flow_cli/sys.flow"
+import "tools/vs_executable/io.flow"
+
+const FIXTURES: string = "/tests/scripts/fixtures/vs_authored_loop/"
+
+function with_nul(input: Bytes) -> Bytes {
+    let bytes: ptr<u8> = malloc(input.len + 1)
+    if bytes == null { return input }
+    for i in 0..input.len { bytes[i] = input.data[i] }
+    bytes[input.len] = 0
+    return Bytes { data: bytes, len: input.len + 1 }
+}
+
+function mismatch(parsed: ptr<LoopInventory>, actual: Bytes, forged: Bytes) -> bool {
+    return !typed_cert_same(actual, forged) &&
+        loop_check_inventory(parsed, forged, actual) == "fresh loop typed obligation inventory differed" &&
+        loop_check_inventory(parsed, forged, forged) == "independent loop typed obligation inventory differed"
+}
+
+function mutations(parsed: ptr<LoopInventory>, actual: Bytes) -> bool {
+    let text: string = actual.data as string
+    let rows: [string; 5] = ["edge=header,body", "assign=body,0", "progress=latch", "assert=header", "return=exit"]
+    for i in 0..5 {
+        let start: i32 = s_find(text, rows[i], 0)
+        if start < 0 { return false }
+        let end: i32 = s_find_byte(text, 10, start) + 1
+        let next_end: i32 = s_find_byte(text, 10, end) + 1
+        let row: string = s_slice(text, start, end)
+        let next: string = s_slice(text, end, next_end)
+        if !mismatch(parsed, actual, typed_cert_text(s_replace(text, row, ""))) ||
+            !mismatch(parsed, actual, typed_cert_text(s_replace(text, row, row + row))) ||
+            !mismatch(parsed, actual, typed_cert_text(s_replace(text, row + next, next + row))) {
+            errln("missing, duplicate or reordered inventory row accepted: " + rows[i])
+            return false
+        }
+    }
+    let from: [string; 9] = [
+        "edge=header,body,true", "edge=latch,header,backedge", "edge=body,latch,after=1",
+        "assert=body,", ",slt,i32,bool,total", ",mul,i32,defined", "store:3",
+        "assert=entry,", ",zext,total",
+    ]
+    let to: [string; 9] = [
+        "edge=header,exit,true", "edge=latch,exit,backedge", "edge=body,latch,after=0",
+        "assert=exit,", ",sle,i32,bool,total", ",mul,i64,defined", "store:2",
+        "assert=entry,4097,", ",sext,total",
+    ]
+    for i in 0..9 {
+        if !mismatch(parsed, actual, typed_cert_text(s_replace(text, from[i], to[i]))) {
+            errln("forged inventory field accepted: " + from[i])
+            return false
+        }
+    }
+    return mismatch(parsed, actual, typed_cert_text(text + "extra\n")) &&
+        mismatch(parsed, actual, Bytes { data: actual.data, len: actual.len - 1 }) &&
+        mismatch(parsed, actual, with_nul(actual))
+}
+
+function refused(compiler: Bytes, source: Bytes, work: string, mlir: Bytes, inventory: Bytes) -> bool {
+    let mut parsed: LoopInventory
+    return !emit_loop_inventory(source, compiler, work) && !loop_read_inventory(source, &parsed) &&
+        typed_cert_same(mlir, snapshot(work + "/program.mlir", TYPED_CERT_INPUT_CAP)) &&
+        typed_cert_same(inventory, snapshot(work + LOOP_INVENTORY, LOOP_INVENTORY_CAP)) &&
+        sl_len(list_dir(work)) == 2
+}
+
+function unsupported(compiler: Bytes, source: Bytes, work: string, mlir: Bytes, inventory: Bytes) -> bool {
+    let text: string = source.data as string
+    let ordered: string = "total = total + (limit - i) * 3\n        i = i + 1"
+    let from: [string; 16] = [
+        "while i < limit", "while i < limit", "i = i + 1", "i = i + 1",
+        "i = i + 1", "i = i + 1", "n as i32", "let limit", "let mut total",
+        "therefore 0 <= i", "therefore 0 <= i", "therefore i < limit", "return total",
+        "-> i32", ordered, ordered,
+    ]
+    let to: [string; 16] = [
+        "while i <= limit", "while limit > i", "i = i + 0", "continue",
+        "if i == 0 { continue }\n        i = i + 1", "total = i + 1", "n as i8 as i32",
+        "let mut limit", "let mut i", "therefore 0 <= i\n    therefore 0 <= i", "therefore n == i",
+        "therefore i < limit by trusted", "return total + 256", "-> u8",
+        "i = i + 1\n        total = total + (limit - i) * 3",
+        "total = total + (limit - i) * 3\n        therefore i <= limit\n        i = i + 1",
+    ]
+    for i in 0..16 {
+        let changed: Bytes = typed_cert_text(s_replace(text, from[i], to[i]))
+        if !refused(compiler, changed, work, mlir, inventory) {
+            errln("admitted or published unsupported source at control " + s_itoa(i))
+            return false
+        }
+    }
+    return refused(compiler, with_nul(source), work, mlir, inventory) &&
+        refused(compiler, typed_cert_text(text + "invalid"), work, mlir, inventory) &&
+        refused(compiler, typed_cert_text(text + "export function second(n: u8) -> i32 { return 1 }\n"),
+            work, mlir, inventory)
+}
+
+function check_subject(compiler: Bytes, source: Bytes, work: string, parsed: ptr<LoopInventory>) -> bool {
+    if !emit_loop_inventory(source, compiler, work) || !loop_read_inventory(source, parsed) { return false }
+    let actual: Bytes = snapshot(work + LOOP_INVENTORY, LOOP_INVENTORY_CAP)
+    let error: string = loop_check_inventory(parsed, actual, actual)
+    if error != "" {
+        errln(error + "\ncompiler:\n" + (actual.data as string) + "\nchecker:\n" + (parsed.expected.data as string))
+        return false
+    }
+    return true
+}
+
+function false_claims(compiler: Bytes, original: Bytes, work: string, mlir: Bytes) -> bool {
+    let before: [string; 5] = ["n == n", "0 <= i", "therefore i < limit", "therefore i <= limit", "therefore i == limit"]
+    let after: [string; 5] = ["n < n", "i == 0", "therefore 1 < i", "therefore i < limit", "therefore i < limit"]
+    let site: [string; 5] = [
+        "entry input=0 iteration=0", "header input=1 iteration=1", "body input=1 iteration=0",
+        "latch input=1 iteration=1", "exit input=0 iteration=0",
+    ]
+    for i in 0..5 {
+        let changed: Bytes = typed_cert_text(s_replace(original.data as string, before[i], after[i]))
+        let mut parsed: LoopInventory
+        if !check_subject(compiler, changed, work, &parsed) ||
+            loop_check_claims(&parsed, parsed.subject.shape) != "therefore " + site[i] + " claim is false" ||
+            !typed_cert_same(mlir, snapshot(work + "/program.mlir", TYPED_CERT_INPUT_CAP)) {
+            errln("false proof unexpectedly replayed or changed MLIR: " + site[i])
+            return false
+        }
+    }
+    return true
+}
+
+function main() -> i32 {
+    if uname_s() != "Linux" { return 0 }
+    let root: string = env("FLOW_CLI_ROOT")
+    let compiler: Bytes = snapshot(flowc_host(root), TYPED_CERT_TOOL_CAP)
+    let work: string = mktemp_dir_default()
+    if root == "" || compiler.len <= 0 || work == "" { return 1 }
+    defer rm_rf(work)
+    let original: Bytes = snapshot(root + FIXTURES + "obligated_triangle.flow", TYPED_CERT_INPUT_CAP)
+    let second: Bytes = snapshot(root + FIXTURES + "obligated_weighted_total.flow", TYPED_CERT_INPUT_CAP)
+    let plain: Bytes = snapshot(root + FIXTURES + "triangle.flow", TYPED_CERT_INPUT_CAP)
+    let mut parsed: LoopInventory
+    if !check_subject(compiler, second, work, &parsed) ||
+        loop_check_claims(&parsed, parsed.subject.shape) != "" ||
+        loop_expected_return(parsed.subject.shape, 255) as i64 != LOOP_MAX_RETURN { return 2 }
+    if !check_subject(compiler, original, work, &parsed) ||
+        loop_check_claims(&parsed, parsed.subject.shape) != "" { return 3 }
+    let actual: Bytes = snapshot(work + LOOP_INVENTORY, LOOP_INVENTORY_CAP)
+    let mlir: Bytes = snapshot(work + "/program.mlir", TYPED_CERT_INPUT_CAP)
+    if !mutations(&parsed, actual) || !unsupported(compiler, original, work, mlir, actual) { return 4 }
+    let mut typed: LoopShape
+    if !loop_read_typed(mlir, parsed.subject.symbol, &typed) { return 5 }
+    if !false_claims(compiler, original, work, mlir) { return 6 }
+    if !check_subject(compiler, plain, work, &parsed) ||
+        !typed_cert_same(mlir, snapshot(work + "/program.mlir", TYPED_CERT_INPUT_CAP)) { return 7 }
+    return 0
+}
