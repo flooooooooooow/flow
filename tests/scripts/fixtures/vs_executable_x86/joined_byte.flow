@@ -1,0 +1,5 @@
+export function join_byte(value: u8) -> u8 {
+    let selected: u8 = if value == 173 { 53 } else { if value == 42 { 91 } else { value } }
+    therefore selected == selected
+    return selected + 17
+}

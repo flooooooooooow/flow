@@ -1,0 +1,320 @@
+import "tools/flow_cli/sys.flow"
+import std.process { ProcStrs }
+
+const JOIN_LLVM_ZEXT: i32 = 1
+const JOIN_LLVM_TRUNC: i32 = 2
+const JOIN_LLVM_EQ: i32 = 3
+const JOIN_LLVM_PHI: i32 = 4
+const JOIN_LLVM_ADD: i32 = 5
+const JOIN_LLVM_NONE: i32 = -257
+
+struct JoinLlvmValue {
+    op: i32,
+    a: i32,
+    b: i32,
+    pred_a: i32,
+    pred_b: i32,
+    block: i32,
+    width: i32,
+}
+
+struct JoinLlvmBlock {
+    label: i32,
+    begin: i32,
+    end: i32,
+    yes: i32,
+    no: i32,
+    condition: i32,
+    result: i32,
+    preds: i32,
+    dominates: i32,
+}
+
+export struct AuthoredJoinLlvm {
+    values: [JoinLlvmValue; 32],
+    blocks: [JoinLlvmBlock; 12],
+    size: i32,
+    count: i32,
+    tests: i32,
+    joined: i32,
+    record: string,
+}
+
+export struct AuthoredJoinLlvmResult {
+    value: i32,
+    joined: i32,
+    trace: i32,
+}
+
+function join_llvm_uint(s: string) -> i32 {
+    let len: i32 = s_len(s)
+    if len < 1 || len > 3 || (len > 1 && s_byte(s, 0) == 48) { return -1 }
+    let mut n: i32 = 0
+    for i in 0..len {
+        let d: i32 = s_byte(s, i) - 48
+        if d < 0 || d > 9 { return -1 }
+        n = n * 10 + d
+    }
+    return if n <= 255 { n } else { -1 }
+}
+
+function join_llvm_ref(s: string) -> i32 {
+    return if s_starts(s, "%") { join_llvm_uint(s_from(s, 1)) } else { -1 }
+}
+
+function join_llvm_operand(s: string) -> i32 {
+    if s_starts(s, "%") {
+        let id: i32 = join_llvm_ref(s)
+        return if id >= 0 { id } else { JOIN_LLVM_NONE }
+    }
+    let number: i32 = join_llvm_uint(s)
+    return if number >= 0 { -number - 1 } else { JOIN_LLVM_NONE }
+}
+
+function join_llvm_block(p: ptr<AuthoredJoinLlvm>, label: i32) -> i32 {
+    for i in 0..p.count {
+        if p.blocks[i].label == label { return i }
+    }
+    return -1
+}
+
+function join_llvm_start(p: ptr<AuthoredJoinLlvm>, label: i32) -> bool {
+    let slot: i32 = p.count
+    if label < 1 || slot >= 12 || join_llvm_block(p, label) >= 0 ||
+        (slot > 0 && p.blocks[slot - 1].end < 0) { return false }
+    p.blocks[slot] = JoinLlvmBlock { label: label, begin: p.size, end: -1, yes: -1, no: -1,
+        condition: -1, result: -1, preds: 0, dominates: 0 }
+    p.count = slot + 1
+    return true
+}
+
+function join_llvm_end(p: ptr<AuthoredJoinLlvm>, w: ptr<ProcStrs>) -> bool {
+    let block: ptr<JoinLlvmBlock> = &p.blocks[p.count - 1]
+    let head: string = sl_get(w, 0)
+    let n: i32 = sl_len(w)
+    if head == "ret" && n == 3 && sl_get(w, 1) == "i8" {
+        block.result = join_llvm_ref(sl_get(w, 2))
+        if block.result < 0 { return false }
+    } elif head == "br" && n == 3 && sl_get(w, 1) == "label" {
+        block.yes = join_llvm_ref(sl_get(w, 2))
+        if block.yes < 0 { return false }
+    } elif head == "br" && n == 9 && sl_get(w, 1) == "i1" && sl_get(w, 3) == "," &&
+        sl_get(w, 4) == "label" && sl_get(w, 6) == "," && sl_get(w, 7) == "label" {
+        block.condition = join_llvm_ref(sl_get(w, 2))
+        block.yes = join_llvm_ref(sl_get(w, 5))
+        block.no = join_llvm_ref(sl_get(w, 8))
+        if block.condition < 0 || block.yes < 0 || block.no < 0 || block.yes == block.no { return false }
+    } else { return false }
+    block.end = p.size
+    return true
+}
+
+function join_llvm_assignment(p: ptr<AuthoredJoinLlvm>, w: ptr<ProcStrs>) -> bool {
+    let block: i32 = p.count - 1
+    if p.size >= 32 || join_llvm_ref(sl_get(w, 0)) != p.size || sl_get(w, 1) != "=" { return false }
+    let n: i32 = sl_len(w)
+    let code: string = sl_get(w, 2)
+    let mut v: JoinLlvmValue = JoinLlvmValue { op: 0, a: JOIN_LLVM_NONE, b: JOIN_LLVM_NONE,
+        pred_a: -1, pred_b: -1, block: block, width: 32 }
+    if n == 7 && sl_get(w, 5) == "to" {
+        v.a = join_llvm_ref(sl_get(w, 4))
+        if code == "zext" && sl_get(w, 3) == "i8" && sl_get(w, 6) == "i32" { v.op = JOIN_LLVM_ZEXT }
+        elif code == "trunc" && sl_get(w, 3) == "i32" && sl_get(w, 6) == "i8" {
+            v.op = JOIN_LLVM_TRUNC
+            v.width = 8
+        }
+        if v.a < 0 { return false }
+    } elif n == 8 && code == "icmp" && sl_get(w, 3) == "eq" && sl_get(w, 4) == "i32" && sl_get(w, 6) == "," {
+        v.op = JOIN_LLVM_EQ
+        v.width = 1
+        v.a = join_llvm_ref(sl_get(w, 5))
+        v.b = join_llvm_operand(sl_get(w, 7))
+        if v.a < 0 || v.b >= 0 || v.b == JOIN_LLVM_NONE { return false }
+    } elif n == 7 && code == "add" && sl_get(w, 3) == "i32" && sl_get(w, 5) == "," {
+        v.op = JOIN_LLVM_ADD
+        v.a = join_llvm_ref(sl_get(w, 4))
+        v.b = join_llvm_operand(sl_get(w, 6))
+        if v.a < 0 || v.b >= 0 || v.b == JOIN_LLVM_NONE { return false }
+    } elif n == 15 && code == "phi" && sl_get(w, 3) == "i32" && sl_get(w, 4) == "[" &&
+        sl_get(w, 6) == "," && sl_get(w, 8) == "]" && sl_get(w, 9) == "," &&
+        sl_get(w, 10) == "[" && sl_get(w, 12) == "," && sl_get(w, 14) == "]" {
+        v.op = JOIN_LLVM_PHI
+        v.a = join_llvm_operand(sl_get(w, 5))
+        v.b = join_llvm_operand(sl_get(w, 11))
+        v.pred_a = join_llvm_ref(sl_get(w, 7))
+        v.pred_b = join_llvm_ref(sl_get(w, 13))
+        if v.a == JOIN_LLVM_NONE || v.b == JOIN_LLVM_NONE || v.pred_a < 0 || v.pred_b < 0 || v.pred_a == v.pred_b ||
+            p.blocks[block].begin != p.size { return false }
+    }
+    if v.op == 0 { return false }
+    p.values[p.size] = v
+    p.size = p.size + 1
+    return true
+}
+
+function join_llvm_line(p: ptr<AuthoredJoinLlvm>, line: string) -> bool {
+    if line == "" { return true }
+    if !s_starts(line, "  ") {
+        let colon: i32 = s_find_byte(line, 58, 0)
+        if colon < 0 { return false }
+        let label: i32 = join_llvm_uint(s_slice(line, 0, colon))
+        let trailer = s_words(s_from(line, colon + 1))
+        if sl_len(trailer) > 0 && (sl_len(trailer) < 4 || sl_get(trailer, 0) != ";" ||
+            sl_get(trailer, 1) != "preds" || sl_get(trailer, 2) != "=") { return false }
+        if label != p.size || !join_llvm_start(p, label) || p.size >= 32 { return false }
+        # Unnamed LLVM blocks and SSA results share one numbering space.
+        p.values[p.size].width = 0
+        p.size = p.size + 1
+        p.blocks[p.count - 1].begin = p.size
+        return true
+    }
+    if p.blocks[p.count - 1].end >= 0 { return false }
+    let punctuated: string = s_replace(s_replace(s_replace(line, ",", " , "), "[", " [ "), "]", " ] ")
+    let w = s_words(punctuated)
+    let head: string = sl_get(w, 0)
+    return if head == "br" || head == "ret" { join_llvm_end(p, w) } else { join_llvm_assignment(p, w) }
+}
+
+function join_llvm_at(p: ptr<AuthoredJoinLlvm>, id: i32, width: i32, block: i32, end: i32) -> bool {
+    if id < 0 || id >= end || p.values[id].width != width { return false }
+    let definition: i32 = p.values[id].block
+    return definition == block || (p.blocks[block].dominates & (1 << definition)) != 0
+}
+
+function join_llvm_edge(p: ptr<AuthoredJoinLlvm>, source: i32, label: i32) -> i32 {
+    let target: i32 = join_llvm_block(p, label)
+    if target <= source { return -1 }
+    let block: ptr<JoinLlvmBlock> = &p.blocks[target]
+    let ancestors: i32 = p.blocks[source].dominates | (1 << source)
+    block.dominates = if block.preds == 0 { ancestors } else { block.dominates & ancestors }
+    block.preds = block.preds | (1 << source)
+    return target
+}
+
+function join_llvm_phi(p: ptr<AuthoredJoinLlvm>, block: i32, v: JoinLlvmValue) -> bool {
+    let a: i32 = join_llvm_block(p, v.pred_a)
+    let b: i32 = join_llvm_block(p, v.pred_b)
+    if a < 0 || b < 0 || p.blocks[block].preds != ((1 << a) | (1 << b)) { return false }
+    return (v.a < 0 || join_llvm_at(p, v.a, 32, a, p.blocks[a].end)) &&
+        (v.b < 0 || join_llvm_at(p, v.b, 32, b, p.blocks[b].end))
+}
+
+function join_llvm_tail(p: ptr<AuthoredJoinLlvm>, id: i32, block: i32, end: i32) -> bool {
+    if !join_llvm_at(p, id, 8, block, end) || p.values[id].op != JOIN_LLVM_TRUNC { return false }
+    let add: i32 = p.values[id].a
+    if add <= 0 || p.values[add].op != JOIN_LLVM_ADD { return false }
+    let zext: i32 = p.values[add].a
+    if zext <= 0 || p.values[zext].op != JOIN_LLVM_ZEXT { return false }
+    let trunc: i32 = p.values[zext].a
+    if trunc <= 0 || p.values[trunc].op != JOIN_LLVM_TRUNC { return false }
+    let phi: i32 = p.values[trunc].a
+    if phi <= 0 || p.values[phi].op != JOIN_LLVM_PHI { return false }
+    p.joined = phi
+    return true
+}
+
+function join_llvm_validate(p: ptr<AuthoredJoinLlvm>) -> bool {
+    let mut phis: i32 = 0
+    let mut comparisons: i32 = 0
+    let mut returns: i32 = 0
+    p.tests = 0
+    for i in 0..p.count {
+        let block: ptr<JoinLlvmBlock> = &p.blocks[i]
+        if block.end < 0 || (i != 0 && block.preds == 0) { return false }
+        for id in block.begin..block.end {
+            let v: JoinLlvmValue = p.values[id]
+            if v.op == JOIN_LLVM_PHI {
+                if !join_llvm_phi(p, i, v) { return false }
+                phis = phis + 1
+            } else {
+                if !join_llvm_at(p, v.a, if v.op == JOIN_LLVM_ZEXT { 8 } else { 32 }, i, id) { return false }
+                if v.op == JOIN_LLVM_EQ {
+                    if p.values[v.a].op != JOIN_LLVM_ZEXT || p.values[v.a].a != 0 { return false }
+                    comparisons = comparisons + 1
+                }
+            }
+        }
+        if block.result >= 0 {
+            if !join_llvm_tail(p, block.result, i, block.end) { return false }
+            returns = returns + 1
+        } else {
+            block.yes = join_llvm_edge(p, i, block.yes)
+            if block.yes < 0 { return false }
+            if block.condition >= 0 {
+                if !join_llvm_at(p, block.condition, 1, i, block.end) { return false }
+                block.no = join_llvm_edge(p, i, block.no)
+                if block.no < 0 { return false }
+                p.tests = p.tests + 1
+            }
+        }
+    }
+    return returns == 1 && p.tests >= 1 && p.tests <= 2 && phis == p.tests && comparisons == p.tests
+}
+
+export function authored_join_llvm(input: Bytes, symbol: string, p: ptr<AuthoredJoinLlvm>) -> bool {
+    if input.data == null || input.len <= 0 || input.len > 4096 { return false }
+    let mut bytes: [u8; 4097]
+    for i in 0..input.len {
+        let c: u8 = input.data[i]
+        if c != 10 && (c < 32 || c > 126) { return false }
+        bytes[i] = c
+    }
+    bytes[input.len] = 0
+    let text: string = &bytes[0] as string
+    let before: string = "; ModuleID = 'LLVMDialectModule'\nsource_filename = \"LLVMDialectModule\"\n\n" +
+        "define i8 @" + symbol + "(i8 %0) {\n"
+    let after: string = "}\n\n!llvm.module.flags = !{!0}\n\n!0 = !{i32 2, !\"Debug Info Version\", i32 3}\n"
+    if !s_starts(text, before) || !s_ends(text, after) { return false }
+    let body: string = s_slice(text, s_len(before), s_len(text) - s_len(after))
+    let lines = s_lines(body)
+    p.size = 2
+    p.count = 0
+    p.values[0] = JoinLlvmValue { op: 0, a: 0, b: 0, pred_a: -1, pred_b: -1, block: 0, width: 8 }
+    p.values[1].width = 0
+    if !join_llvm_start(p, 1) { return false }
+    for i in 0..sl_len(lines) {
+        if !join_llvm_line(p, sl_get(lines, i)) { return false }
+    }
+    if !join_llvm_validate(p) { return false }
+    p.record = "join-llvm\n" + body + "end-join-llvm\n"
+    return true
+}
+
+function join_llvm_value(values: ptr<i32>, operand: i32) -> i32 {
+    return if operand < 0 { -operand - 1 } else { values[operand] }
+}
+
+export function authored_join_llvm_eval(p: ptr<AuthoredJoinLlvm>, x: i32) -> AuthoredJoinLlvmResult {
+    let mut values: [i32; 32]
+    values[0] = x
+    let mut current: i32 = 0
+    let mut previous: i32 = -1
+    let mut trace: i32 = 1
+    for step in 0..p.count {
+        let block: JoinLlvmBlock = p.blocks[current]
+        for id in block.begin..block.end {
+            let v: JoinLlvmValue = p.values[id]
+            if v.op == JOIN_LLVM_PHI {
+                let predecessor: i32 = p.blocks[previous].label
+                values[id] = join_llvm_value(&values[0], if predecessor == v.pred_a { v.a } else { v.b })
+            } else {
+                let a: i32 = values[v.a]
+                if v.op == JOIN_LLVM_ZEXT { values[id] = a }
+                elif v.op == JOIN_LLVM_TRUNC { values[id] = a & 255 }
+                elif v.op == JOIN_LLVM_EQ { values[id] = if a == -v.b - 1 { 1 } else { 0 } }
+                else { values[id] = a - v.b - 1 }
+            }
+        }
+        if block.result >= 0 {
+            return AuthoredJoinLlvmResult { value: values[block.result], joined: values[p.joined], trace: trace }
+        }
+        previous = current
+        current = block.yes
+        if block.condition >= 0 {
+            let condition: i32 = values[block.condition]
+            trace = trace * 2 + condition
+            if condition == 0 { current = block.no }
+        }
+    }
+    return AuthoredJoinLlvmResult { value: -1, joined: -1, trace: -1 }
+}
