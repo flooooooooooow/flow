@@ -15,7 +15,14 @@ import .ast { AstArena, AST_NONE, AST_IMPORT, AST_PROGRAM }
 import .parser {
     flowc_parser_new, flowc_parser_free, flowc_parse_program, flowc_parser_print_error, Parser
 }
-import .fileio { flowc_read_file, flowc_src_cap, flowc_ast_cap }
+import .fileio {
+    flowc_read_file, flowc_src_cap, flowc_ast_cap,
+    flowc_io_fopen, flowc_io_fwrite, flowc_io_fclose, flowc_io_remove
+}
+import .bytebuf { ByteBuf, bb_new, bb_free, bb_span_eq }
+import .mlir_obligations {
+    flowc_mlir_obligations, MLIR_OBLIGATION_MODULES, MLIR_OBLIGATION_SOURCE_CAP
+}
 import .resolve {
     flowc_expand_for_mlir_in_place, flowc_resolve_project_root, flowc_resolve_dirname,
     flowc_resolve_module_import
@@ -27,13 +34,42 @@ import .typecheck {
 }
 import .mlirgen { flowc_mlirgen_emit_modules }
 
+# POSIX file classification for the private two-file publisher.
+@cEmbed("#include <errno.h>
+#include <sys/stat.h>
+static int32_t flowc_mlir_output_kind(const char *path) {
+    struct stat info;
+    if (lstat(path, &info) != 0) { return errno == ENOENT ? 0 : -1; }
+    return S_ISREG(info.st_mode) ? 1 : -1;
+}
+static char *flowc_mlir_output_dir(const char *path) { return realpath(path, NULL); }
+static int32_t flowc_mlir_make_stage(uint8_t *path) { return mkdtemp((char *)path) != NULL; }
+static int32_t flowc_mlir_same_output(const char *a, const char *b) {
+    struct stat first, second;
+    return lstat(a, &first) == 0 && lstat(b, &second) == 0
+        && first.st_dev == second.st_dev && first.st_ino == second.st_ino;
+}
+static int32_t flowc_mlir_output_is_source(const char *output, const char *source) {
+    struct stat first, second;
+    return lstat(output, &first) == 0 && stat(source, &second) == 0
+        && first.st_dev == second.st_dev && first.st_ino == second.st_ino;
+}")
+
 extern {
     function malloc(size: i64) -> ptr<u8>
     function free(p: ptr<u8>) -> void
     function strlen(s: string) -> i64
     function puts(s: string) -> i32
     function printf(fmt: string, ...) -> i32
+    function snprintf(buf: ptr<u8>, size: i64, fmt: string, ...) -> i32
     function getenv(name: string) -> string
+    function link(src: string, dst: string) -> i32
+    function rename(src: string, dst: string) -> i32
+    function flowc_mlir_output_kind(path: string) -> i32
+    function flowc_mlir_output_dir(path: string) -> ptr<u8>
+    function flowc_mlir_make_stage(path: ptr<u8>) -> i32
+    function flowc_mlir_same_output(a: string, b: string) -> i32
+    function flowc_mlir_output_is_source(output: string, source: string) -> i32
 }
 
 # 1 when the environment variable `name` is exactly `want`.
@@ -76,6 +112,10 @@ struct MlirBundle {
     order: ptr<i32>,
     starts: ptr<i32>,
     norder: i32,
+    # Fixture-only evidence: raw-byte budget and resolver's single edge.
+    obligation_path: ptr<u8>,
+    raw_bytes: i32,
+    deps: array<i32, 3>,
     # the C bundle's project root and search directory (FLOWC_DIR)
     project_root: ptr<u8>,
     search_dir: ptr<u8>,
@@ -150,6 +190,11 @@ function mb_module(b: ptr<MlirBundle>, p: ptr<u8>) -> i32 {
         puts("flowc mlir: unsupported: more than 256 modules at line 0")
         b[0].err = 1
         return 0 - 1
+    }
+    if b[0].obligation_path != null and b[0].n >= MLIR_OBLIGATION_MODULES {
+        puts("flowc mlir: typed obligation module limit")
+        b[0].err = 1
+        return AST_NONE
     }
     let k: i32 = b[0].n
     mb_put(b[0].paths + k * MB_PATH, 0, MB_PATH, p, mb_cstr_len(p))
@@ -255,6 +300,18 @@ function mb_resolve(b: ptr<MlirBundle>, arena: AstArena, src: ptr<u8>, imp: i32,
     return ok
 }
 
+# Span evidence is only meaningful over the original staged bytes.
+function mb_expand_obligation_source(src: ptr<u8>, n: i32, cap: i32) -> i32 {
+    let mut raw: array<u8, 4097>
+    mb_put(&raw[0], 0, MLIR_OBLIGATION_SOURCE_CAP + 1, src, n)
+    let expanded: i32 = flowc_expand_for_mlir_in_place(src, n, cap)
+    if expanded != n or !bb_span_eq(src, 0, n, &raw[0], 0, n) {
+        puts("flowc mlir: typed obligation source changed by expansion")
+        return -1
+    }
+    return expanded
+}
+
 # Python _resolve_recursive: imports first (in order), then the module.
 function mb_visit(b: ptr<MlirBundle>, k: i32) {
     if b[0].err != 0 or b[0].state[k] != 0 {
@@ -262,10 +319,13 @@ function mb_visit(b: ptr<MlirBundle>, k: i32) {
     }
     b[0].state[k] = 1
     let path: string = (b[0].paths + k * MB_PATH) as string
-    let cap: i32 = flowc_src_cap(path, MB_SRC_CAP)
+    let retaining: bool = b[0].obligation_path != null
+    let cap: i32 = if retaining { MB_SRC_CAP } else { flowc_src_cap(path, MB_SRC_CAP) }
     let src: ptr<u8> = malloc(cap as i64)
     mb_zero(src, cap)
-    let mut n: i32 = flowc_read_file(path, src, cap - 1)
+    let remaining: i32 = MLIR_OBLIGATION_SOURCE_CAP - b[0].raw_bytes
+    let read_cap: i32 = if retaining { remaining + 1 } else { cap - 1 }
+    let mut n: i32 = flowc_read_file(path, src, read_cap)
     if n <= 0 {
         printf("flowc mlir: cannot read %s\n", path)
         b[0].err = 1
@@ -273,7 +333,18 @@ function mb_visit(b: ptr<MlirBundle>, k: i32) {
         return
     }
     src[n] = 0
-    n = flowc_expand_for_mlir_in_place(src, n, cap)
+    if retaining {
+        if n > remaining {
+            puts("flowc mlir: typed obligation source byte limit")
+            b[0].err = 1
+            free(src)
+            return
+        }
+        b[0].raw_bytes = b[0].raw_bytes + n
+    }
+    n = if retaining { mb_expand_obligation_source(src, n, cap) } else {
+        flowc_expand_for_mlir_in_place(src, n, cap)
+    }
     if n < 0 {
         b[0].err = 1
         free(src)
@@ -296,6 +367,11 @@ function mb_visit(b: ptr<MlirBundle>, k: i32) {
     let mut item: i32 = p.arena.nodes[root].a
     while item != AST_NONE and b[0].err == 0 {
         if p.arena.nodes[item].kind == AST_IMPORT {
+            if b[0].obligation_path != null and b[0].deps[k] != AST_NONE {
+                puts("flowc mlir: typed obligations require a single sibling import")
+                b[0].err = 1
+                break
+            }
             mb_zero(dep, MB_PATH)
             let res: i32 = mb_resolve(b, p.arena, src, item, path, dir, dep)
             if res < 0 {
@@ -317,6 +393,9 @@ function mb_visit(b: ptr<MlirBundle>, k: i32) {
             } else {
                 let d: i32 = mb_module(b, dep)
                 if d >= 0 {
+                    if b[0].obligation_path != null {
+                        b[0].deps[k] = d
+                    }
                     mb_visit(b, d)
                 }
             }
@@ -435,12 +514,14 @@ function mb_typecheck(b: ptr<MlirBundle>, fatal_out: ptr<i32>) -> i32 {
 
 # Emit MLIR for the program at in_path and every module it imports. Returns
 # the bytes written to out, or -1 after printing why.
-export function flowc_mlir_emit_program(in_path: string, out: ptr<u8>, out_cap: i32, typecheck: i32) -> i32 {
+export function flowc_mlir_emit_program(in_path: string, out: ptr<u8>, out_cap: i32, typecheck: i32,
+                                       obligations: ptr<u8>, out_path: string) -> i32 {
     let mut mb: MlirBundle = MlirBundle {
         paths: malloc((MB_MAX_MODS * MB_PATH) as i64), n: 0,
         state: mb_alloc_i32(MB_MAX_MODS),
         all: malloc(MB_ALL_CAP as i64), all_len: 0,
         order: mb_alloc_i32(MB_MAX_MODS), starts: mb_alloc_i32(MB_MAX_MODS + 1), norder: 0,
+        obligation_path: obligations, raw_bytes: 0, deps: [-1, -1, -1],
         project_root: malloc(MB_PATH as i64), search_dir: malloc(MB_PATH as i64), err: 0
     }
     let b: ptr<MlirBundle> = &mb
@@ -493,7 +574,8 @@ export function flowc_mlir_emit_program(in_path: string, out: ptr<u8>, out_cap: 
     }
     let mut p: Parser = flowc_parser_new(mb.all, mb.all_len, flowc_ast_cap(mb.all_len, MB_AST_CAP * 4))
     let root: i32 = flowc_parse_program(&p)
-    if root < 0 or p.err != 0 {
+    if root < 0 or p.err != 0 or
+        (obligations != null and p.cur.start != mb.all_len) {
         puts("flowc emit: parse failed")
         flowc_parser_print_error(p, in_path)
         flowc_parser_free(p)
@@ -509,8 +591,180 @@ export function flowc_mlir_emit_program(in_path: string, out: ptr<u8>, out_cap: 
         mb_put(names + i * MB_PATH, 0, MB_PATH, src_name, mb_cstr_len(src_name))
         i = i + 1
     }
-    let n: i32 = flowc_mlirgen_emit_modules(p.arena, root, mb.all, mb.all_len, MB_ALL_CAP, mb.starts, mb.norder, names, MB_PATH, out, out_cap)
+    let mut record: ptr<ByteBuf> = null
+    if obligations != null {
+        record = bb_new(8192)
+        if !flowc_mlir_obligations(p.arena, root, mb.all, mb.starts, mb.norder, names, MB_PATH,
+            &mb.deps[0], mb.order, record) {
+            puts("flowc mlir: unsupported typed obligation bundle")
+            bb_free(record)
+            flowc_parser_free(p)
+            free(names)
+            return -1
+        }
+    }
+    let mut n: i32 = flowc_mlirgen_emit_modules(p.arena, root, mb.all, mb.all_len, MB_ALL_CAP, mb.starts, mb.norder, names, MB_PATH, out, out_cap)
+    if record != null {
+        if n > 0 and !mb_publish_obligations(b, out_path, out, n, obligations as string, record) {
+            n = -1
+        }
+        bb_free(record)
+    }
     flowc_parser_free(p)
     free(names)
     return n
+}
+
+function mb_stage_file(path: string, bytes: ptr<u8>, len: i32) -> bool {
+    let file: ptr<void> = flowc_io_fopen(path, "wbx")
+    if file == null { return false }
+    let wrote: i32 = flowc_io_fwrite(bytes, 1, len, file)
+    let closed: i32 = flowc_io_fclose(file)
+    if wrote != len or closed != 0 {
+        flowc_io_remove(path)
+        return false
+    }
+    return true
+}
+
+# Resolve the real parent before appending the last component, which can
+# name a file that has not been created yet.
+function mb_output_path(path: string, out: ptr<u8>) -> bool {
+    let len: i32 = strlen(path) as i32
+    let bytes: ptr<u8> = path
+    let mut base: i32 = len
+    while base > 0 and bytes[base - 1] != 47 { base = base - 1 }
+    if base == len { return false }
+    let mut parent: array<u8, 1024>
+    if flowc_resolve_dirname(path, &parent[0], MB_PATH) < 0 { return false }
+    let directory: ptr<u8> = flowc_mlir_output_dir((&parent[0]) as string)
+    if directory == null { return false }
+    defer free(directory)
+    let size: i32 = mb_cstr_len(directory)
+    let prefix: i32 = mb_put(out, 0, MB_PATH, directory, size)
+    let end: i32 = if size == 1 { prefix } else { mb_puts(out, prefix, MB_PATH, "/") }
+    return mb_put(out, end, MB_PATH, bytes + base, len - base) >= 0
+}
+
+function mb_make_stage(output: string, path: ptr<u8>) -> bool {
+    let parent: i32 = flowc_resolve_dirname(output, path, 1056)
+    let end: i32 = if parent == 1 { parent } else { mb_puts(path, parent, 1056, "/") }
+    return mb_puts(path, end, 1056, ".flowc-stage-XXXXXX") >= 0 and flowc_mlir_make_stage(path) == 1
+}
+
+function mb_aliases_source(b: ptr<MlirBundle>, output: ptr<u8>) -> bool {
+    let mut i: i32 = 0
+    while i < b.n {
+        let source: ptr<u8> = b.paths + i * MB_PATH
+        if mb_cstr_eq(output, source) == 1 or
+            flowc_mlir_output_is_source(output as string, source as string) == 1 { return true }
+        i = i + 1
+    }
+    return false
+}
+
+# Both payloads must be fully written and closed before the primary becomes
+# visible. Keep an existing primary inode until the inventory is published.
+# The fixture uses quiescent directories and regular files.
+function mb_publish_obligations(b: ptr<MlirBundle>, out_path: string, out: ptr<u8>, len: i32, inventory_path: string,
+                                record: ptr<ByteBuf>) -> bool {
+    let mut primary: array<u8, 1024>
+    let mut inventory: array<u8, 1024>
+    if !mb_output_path(out_path, &primary[0]) {
+        puts("flowc emit: write FLOWC_OUT failed")
+        return false
+    }
+    if !mb_output_path(inventory_path, &inventory[0]) {
+        puts("flowc mlir: could not write typed obligations")
+        return false
+    }
+    let target: string = (&primary[0]) as string
+    let sidecar: string = (&inventory[0]) as string
+    if mb_cstr_eq(&primary[0], &inventory[0]) == 1 or flowc_mlir_same_output(target, sidecar) == 1 {
+        puts("flowc mlir: typed obligation outputs must be distinct")
+        return false
+    }
+    if mb_aliases_source(b, &primary[0]) or mb_aliases_source(b, &inventory[0]) {
+        puts("flowc mlir: typed obligation outputs must be distinct from source modules")
+        return false
+    }
+    let previous: i32 = flowc_mlir_output_kind(target)
+    if previous < 0 {
+        puts("flowc emit: write FLOWC_OUT failed")
+        return false
+    }
+    let previous_inventory: i32 = flowc_mlir_output_kind(sidecar)
+    if previous_inventory < 0 {
+        puts("flowc mlir: could not write typed obligations")
+        return false
+    }
+    # A fresh directory in each parent keeps its staged files on the same
+    # filesystem and gives them names outside the two destination slots.
+    let mut primary_dir: array<u8, 1056>
+    let mut inventory_dir: array<u8, 1056>
+    if !mb_make_stage(target, &primary_dir[0]) {
+        puts("flowc emit: write FLOWC_OUT failed")
+        return false
+    }
+    let primary_stage_dir: string = (&primary_dir[0]) as string
+    defer flowc_io_remove(primary_stage_dir)
+    if !mb_make_stage(sidecar, &inventory_dir[0]) {
+        puts("flowc mlir: could not write typed obligations")
+        return false
+    }
+    let inventory_stage_dir: string = (&inventory_dir[0]) as string
+    defer flowc_io_remove(inventory_stage_dir)
+    # The newly allocated directory can itself occupy an absent output
+    # slot. Check both slots before creating any staged payloads.
+    if flowc_mlir_output_kind(target) != previous or flowc_mlir_output_kind(sidecar) != previous_inventory {
+        puts("flowc mlir: typed obligation paths overlap staging")
+        return false
+    }
+
+    let mut primary_stage: array<u8, 1056>
+    let mut inventory_stage: array<u8, 1056>
+    let mut backup: array<u8, 1056>
+    snprintf(&primary_stage[0], 1056, "%s/payload", primary_stage_dir)
+    snprintf(&inventory_stage[0], 1056, "%s/payload", inventory_stage_dir)
+    snprintf(&backup[0], 1056, "%s/previous", primary_stage_dir)
+    let staged: string = (&primary_stage[0]) as string
+    let staged_inventory: string = (&inventory_stage[0]) as string
+    let prior: string = (&backup[0]) as string
+    if !mb_stage_file(staged_inventory, record.p, record.len) {
+        puts("flowc mlir: could not write typed obligations")
+        return false
+    }
+    defer flowc_io_remove(staged_inventory)
+    if !mb_stage_file(staged, out, len) {
+        puts("flowc emit: write FLOWC_OUT failed")
+        return false
+    }
+    defer flowc_io_remove(staged)
+    if previous == 1 and link(target, prior) != 0 {
+        puts("flowc mlir: could not preserve FLOWC_OUT")
+        return false
+    }
+    if rename(staged, target) != 0 {
+        if previous == 1 { flowc_io_remove(prior) }
+        puts("flowc emit: write FLOWC_OUT failed")
+        return false
+    }
+    # A filesystem can equate two previously absent names, for example
+    # on a case-insensitive directory. The new inode makes that observable.
+    let aliases_primary: bool = flowc_mlir_same_output(target, sidecar) == 1
+    if aliases_primary or rename(staged_inventory, sidecar) != 0 {
+        let restored: i32 = if previous == 1 { rename(prior, target) } else { flowc_io_remove(target) }
+        if restored != 0 {
+            printf("flowc mlir: could not restore FLOWC_OUT %s\n", target)
+            if previous == 1 { printf("flowc mlir: previous output retained at %s\n", prior) }
+        }
+        if aliases_primary {
+            puts("flowc mlir: typed obligation outputs must be distinct")
+        } else {
+            puts("flowc mlir: could not publish typed obligations")
+        }
+        return false
+    }
+    if previous == 1 { flowc_io_remove(prior) }
+    return true
 }

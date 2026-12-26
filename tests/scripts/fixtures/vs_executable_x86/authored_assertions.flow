@@ -56,22 +56,10 @@ function matching_statements(nodes: ptr<AstNode>, first: i32, expr: ptr<Authored
 
 # Call only after authored_source has admitted the size, token grammar and EOF.
 export function authored_assertions_match(source: Bytes, expr: ptr<AuthoredExpression>) -> bool {
-    return authored_module_assertions_match(source, false, expr)
-}
-
-# Match the assertion sequence of the sole export after an optional quoted
-# sibling import. The independent source grammar already admitted both items.
-export function authored_module_assertions_match(source: Bytes, imported: bool,
-                                                 expr: ptr<AuthoredExpression>) -> bool {
     let mut parser: Parser = flowc_parser_new(source.data, source.len as i32, 1024)
     let root: i32 = flowc_parse_program(&parser)
     let nodes: ptr<AstNode> = parser.arena.nodes
-    let first: i32 = if root == AST_NONE { AST_NONE } else { nodes[root].a }
-    let item: i32 = if !imported { first } else {
-        if first != AST_NONE && nodes[first].kind == AST_IMPORT && nodes[first].ival == 2 {
-            nodes[first].next
-        } else { AST_NONE }
-    }
+    let item: i32 = if root == AST_NONE { AST_NONE } else { nodes[root].a }
     let ok: bool = parser.err == 0 && parser.cur.kind == TOK_EOF && parser.cur.start == source.len as i32 &&
         item != AST_NONE && nodes[item].next == AST_NONE && matching_export(&parser, item, expr)
     flowc_parser_free(parser)

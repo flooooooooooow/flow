@@ -1,5 +1,6 @@
 import "tests/mlir_commands/typed_increment_certificate_format.flow"
 import "tests/mlir_commands/typed_increment_emission.flow"
+import "tests/scripts/fixtures/vs_authored_import/inventory.flow"
 import "tests/scripts/fixtures/vs_authored_import/source.flow"
 import "tests/scripts/fixtures/vs_executable_x86/authored_build.flow"
 import "tools/flow_cli/sys.flow"
@@ -9,9 +10,10 @@ import std.process { proc_env, proc_env_clear, proc_ok, proc_run, proc_timeout_m
 
 export const IMPORT_MLIR: string = "/program.mlir"
 export const IMPORT_LLVM: string = "/program.ll"
+export const IMPORT_INVENTORY: string = "/typed-obligations"
 export const IMPORT_RECEIPT: string = "/receipt"
 export const IMPORT_RECORD_CAP: i64 = 16384
-export const IMPORT_PROFILE: string = "sibling-unary-byte-chain-elf/2"
+export const IMPORT_PROFILE: string = "sibling-unary-byte-chain-elf/3"
 
 export struct ImportEvidence {
     closure: ImportClosure,
@@ -25,6 +27,7 @@ export struct ImportStages {
     mlir: Bytes,
     llvm: Bytes,
     elf: Bytes,
+    inventory: Bytes,
 }
 
 export function import_read_stages(directory: string) -> ImportStages {
@@ -32,6 +35,7 @@ export function import_read_stages(directory: string) -> ImportStages {
         mlir: snapshot(directory + IMPORT_MLIR, TYPED_CERT_INPUT_CAP),
         llvm: snapshot(directory + IMPORT_LLVM, AUTHORED_LLVM_CAP),
         elf: snapshot(directory + AUTHORED_ELF, TYPED_CERT_TOOL_CAP),
+        inventory: snapshot(directory + IMPORT_INVENTORY, IMPORT_INVENTORY_CAP),
     }
 }
 
@@ -70,9 +74,11 @@ export function import_emit(c: ptr<ImportClosure>, compiler: Bytes, work: string
         let split: i32 = s_find_byte(setting, 61, 0)
         proc_env(command, s_slice(setting, 0, split), s_from(setting, split + 1))
     }
+    proc_env(command, "FLOWC_BUNDLE", "1")
     cmd_cwd(command, staged)
     proc_env(command, "FLOWC_IN", staged + "/" + c.names[0])
     proc_env(command, "FLOWC_OUT", staged + IMPORT_MLIR)
+    proc_env(command, "FLOWC_TEST_TYPED_OBLIGATIONS_OUT", staged + IMPORT_INVENTORY)
     cmd_no_stdin(command)
     proc_timeout_ms(command, 30000)
     let ok: bool = proc_ok(proc_run(command))
@@ -88,6 +94,9 @@ export function import_build(e: ptr<ImportEvidence>, work: string, stages: ptr<I
     if !import_emit(&e.closure, e.tools.compiler, inputs) { return false }
     stages.mlir = snapshot(inputs + IMPORT_MLIR, TYPED_CERT_INPUT_CAP)
     if stages.mlir.len <= 0 || !write_bytes(work + IMPORT_MLIR, stages.mlir.data, stages.mlir.len) { return false }
+    stages.inventory = snapshot(inputs + IMPORT_INVENTORY, IMPORT_INVENTORY_CAP)
+    if stages.inventory.len <= 0 ||
+        !write_bytes(work + IMPORT_INVENTORY, stages.inventory.data, stages.inventory.len) { return false }
     stages.llvm = authored_translate(stages.mlir, e.tools, inputs, work + IMPORT_LLVM)
     let output: string = work + AUTHORED_ELF
     if stages.llvm.len <= 0 || !authored_link_driver(stages.llvm, e.tools, e.driver, inputs, output) { return false }
@@ -109,33 +118,25 @@ function import_closure_record(c: ptr<ImportClosure>) -> string {
     return record
 }
 
-function import_proof_record(c: ptr<ImportClosure>) -> string {
-    let mut record: string = ""
-    for i in 0..c.count {
-        let f: ptr<ImportFunction> = &c.functions[i]
-        record = record + "proof-scope=" + c.names[i] + "," + f.symbol + "," +
-            s_itoa(f.start) + "," + s_itoa(f.end) + "\n" + authored_assertion_record(&f.assertions)
-    }
-    return record
-}
-
 export function import_header(e: ptr<ImportEvidence>, stages: ImportStages) -> string {
     let symbol: string = e.closure.functions[0].symbol
     let span: X86ElfSpan = x86_elf_named_span(stages.elf.data, stages.elf.len, symbol)
-    return "private-authored-import-composition/2\nprofile=" + IMPORT_PROFILE + "\n" +
+    return "private-authored-import-composition/3\nprofile=" + IMPORT_PROFILE + "\n" +
         "target=linux-x86_64-static-elf64\nmodel=sysv-register-byte-return/1\n" +
         "assumptions=defined-u8-input,stable-local-tools,quiescent-private-cwd,sysv-byte-call,linux-4k-rx-map,stable-code,valid-return\n" +
-        "obligations=closed-source,ordered-source-assertions,typed-ssa,raw-llvm-ssa,ordered-direct-call-arguments,returns,linked-entry-return\n" +
-        TYPED_CERT_SETTINGS + "lower=" + AUTHORED_LOWER + "\ntranslate=" + TRANSLATE + "\n" +
+        "obligations=closed-source,ordered-typed-obligations,typed-ssa,raw-llvm-ssa,ordered-direct-call-arguments,returns,linked-entry-return\n" +
+        TYPED_CERT_SETTINGS + "FLOWC_BUNDLE=1\nretain=FLOWC_TEST_TYPED_OBLIGATIONS_OUT\n" +
+        "lower=" + AUTHORED_LOWER + "\ntranslate=" + TRANSLATE + "\n" +
         authored_link_record(e.driver) + e.tools.identities +
         "compiler-sha256=" + typed_cert_identity(e.tools.compiler) + "\n" +
         "checker-sha256=" + typed_cert_identity(e.checker) + "\n" +
         "approval-sha256=" + typed_cert_identity(e.approval) + "\n" +
+        "typed-obligations-sha256=" + typed_cert_identity(stages.inventory) + "\n" +
         "raw-mlir-sha256=" + typed_cert_identity(stages.mlir) + "\n" +
         "raw-llvm-sha256=" + typed_cert_identity(stages.llvm) + "\n" +
         "executable-sha256=" + typed_cert_identity(stages.elf) + "\nentry=" + e.closure.names[0] + "," + symbol + "," +
         s_itoa(span.offset as i32) + "," + s_itoa(span.size as i32) + "\n" +
-        import_closure_record(&e.closure) + import_proof_record(&e.closure) +
+        import_closure_record(&e.closure) +
         "assignments-per-function=256\nassignments-at-linked-entry=256\n" +
         "rows=entry-first-function-index-u8,input-u8,call-argument-u8-or-zero,return-u8\n"
 }

@@ -1,4 +1,6 @@
 import "tests/mlir_commands/typed_increment_certificate_format.flow"
+import "tests/mlir_commands/authored_import_inventory_controls.flow"
+import "tests/scripts/fixtures/vs_authored_import/inventory.flow"
 import "tests/scripts/fixtures/vs_authored_import/build.flow"
 import "tests/scripts/fixtures/vs_authored_import/model.flow"
 import "tests/scripts/fixtures/vs_authored_import/source.flow"
@@ -99,10 +101,16 @@ function legacy_control(producer: string, checker: string, compiler: string, roo
                         claimed: string) -> bool {
     let work: string = t_tmp() + "/ir-only"
     if !propose(producer, root, compiler, checker, work) ||
-        !replay(checker, root, compiler, work, 0, "0 ordered source assertions") { return false }
+        !replay(checker, root, compiler, work, 0, "0 ordered typed obligations") { return false }
     let mut e: ImportEvidence
     if import_evidence(root, root + CONTRACT, compiler, checker, &e) != "" { return false }
     let stages: ImportStages = import_read_stages(work)
+    let lines = s_lines(stages.inventory.data as string)
+    let mut zero_counts: i32 = 0
+    for i in 0..sl_len(lines) {
+        if sl_get(lines, i) == "assertions=0" { zero_counts = zero_counts + 1 }
+    }
+    if !a_eq_int(zero_counts, 3, "explicit zero count in every module") { return false }
     let header: string = import_header(&e, stages)
     let receipt: Bytes = snapshot(work + IMPORT_RECEIPT, IMPORT_RECORD_CAP)
     let size: i64 = s_len(header) as i64
@@ -144,6 +152,16 @@ function closure_controls(producer: string, checker: string, compiler: string, r
             "refuted: assertion middle.flow transform next=0 therefore@" + s_itoa(proof_at) + " left=13 right=0") ||
         !write_text(alternate + "/middle.flow", middle) { return false }
 
+    let moved: string = s_replace(middle, "    therefore next == next\n    let masked: u8 = next ^ 13\n",
+        "    let masked: u8 = next ^ 13\n    therefore next == next\n")
+    let moved_proof: string = t_tmp() + "/moved-proof"
+    if moved == middle || !write_text(alternate + "/middle.flow", moved) ||
+        !replay(checker, alternate, compiler, claimed, 2, "evidence identity differed") ||
+        !propose(producer, alternate, compiler, checker, moved_proof) ||
+        !same_artifacts(import_read_stages(claimed), import_read_stages(moved_proof)) ||
+        !replay(checker, alternate, compiler, moved_proof, 0, "5 ordered typed obligations") ||
+        !write_text(alternate + "/middle.flow", middle) { return false }
+
     let wrong: string = t_tmp() + "/wrong"
     if !write_text(alternate + "/worker.flow", s_replace(worker, "y * 2", "y * 3")) ||
         !propose(producer, alternate, compiler, checker, wrong) ||
@@ -181,25 +199,25 @@ function write_receipt(path: string, header: string, rows: Bytes) -> bool {
     return write_bytes(path, data, size + rows.len)
 }
 
-function proof_controls(checker: string, compiler: string, root: string, directory: string,
-                        header: string, rows: Bytes) -> bool {
-    let marker: string = "therefore="
-    let first: i32 = s_find(header, marker, 0)
-    if first < 0 { return false }
-    let second: i32 = s_find(header, marker, first + 1)
-    if second <= first { return false }
-    let end: i32 = s_find_byte(header, 10, second) + 1
-    if end <= second { return false }
-    let a: string = s_slice(header, first, second)
-    let b: string = s_slice(header, second, end)
-    let pair: string = a + b
-    let mutations: [string; 3] = [a, b + a, a + a]
-    for i in 0..3 {
-        let changed: string = s_replace(header, pair, mutations[i])
-        if changed == header || !write_receipt(directory + IMPORT_RECEIPT, changed, rows) ||
-            !replay(checker, root, compiler, directory, 2, "evidence identity differed") { return false }
+function proof_controls(e: ptr<ImportEvidence>, stages: ImportStages, rows: Bytes,
+                        checker: string, compiler: string, root: string, directory: string) -> bool {
+    let path: string = directory + IMPORT_INVENTORY
+    for i in 0..INVENTORY_MUTATIONS {
+        let mut forged: ImportStages = stages
+        forged.inventory = inventory_mutation(stages.inventory, i)
+        if !a_true(inventory_mutation_name(i), !typed_cert_same(stages.inventory, forged.inventory)) ||
+            !write_bytes(path, forged.inventory.data, forged.inventory.len) ||
+            !write_receipt(directory + IMPORT_RECEIPT, import_header(e, forged), rows) ||
+            !replay(checker, root, compiler, directory, 2, "fresh typed obligation inventory differed") { return false }
     }
-    return true
+    let mut absent: ImportStages = stages
+    absent.inventory = Bytes { data: null, len: -1 }
+    if !move_file(path, path + ".saved") ||
+        !write_receipt(directory + IMPORT_RECEIPT, import_header(e, absent), rows) ||
+        !replay(checker, root, compiler, directory, 2, "fresh typed obligation inventory differed") ||
+        !move_file(path + ".saved", path) { return false }
+    return write_bytes(path, stages.inventory.data, stages.inventory.len) &&
+        write_receipt(directory + IMPORT_RECEIPT, import_header(e, stages), rows)
 }
 
 # Use the exact v1 IR-only header shape and row layout.
@@ -210,6 +228,7 @@ function ir_only_header(header: string) -> string {
     let lines = s_lines(header)
     for i in 0..sl_len(lines) {
         let line: string = sl_get(lines, i)
+        if line == "FLOWC_BUNDLE=1" { continue }
         if s_starts(line, "FLOWC_") || s_starts(line, "lower=") || s_starts(line, "translate=") ||
             s_starts(line, "mlir-") || s_starts(line, "compiler-sha256=") || s_starts(line, "checker-sha256=") ||
             s_starts(line, "approval-sha256=") || s_starts(line, "raw-") || s_starts(line, "files=") ||
@@ -329,12 +348,12 @@ function check() -> bool {
     let direct_evidence: string = t_tmp() + "/direct"
     if !propose(producer, direct, compiler, checker, direct_evidence) ||
         !replay(checker, direct, compiler, direct_evidence, 0, "512 function inputs and 256 call arguments") ||
-        !a_contains(read_text(t_out()), "3 ordered source assertions at their module program points over all 256 inputs") ||
+        !a_contains(read_text(t_out()), "3 ordered typed obligations at their module program points over all 256 inputs") ||
         !a_contains(read_text(t_out()), "256 entry inputs at exact linked ELF send_byte") ||
         !run(sl_of1(direct_evidence + AUTHORED_ELF), 0, "run verified direct ELF driver") ||
         !propose(producer, root, compiler, checker, claimed) ||
         !replay(checker, root, compiler, claimed, 0, "768 function inputs and 512 call arguments") ||
-        !a_contains(read_text(t_out()), "5 ordered source assertions at their module program points over all 256 inputs") ||
+        !a_contains(read_text(t_out()), "5 ordered typed obligations at their module program points over all 256 inputs") ||
         !a_contains(read_text(t_out()), "256 entry inputs at exact linked ELF dispatch") ||
         !run(sl_of1(claimed + AUTHORED_ELF), 0, "run verified transitive ELF driver") { return false }
     let repeat: string = t_tmp() + "/repeat"
@@ -353,7 +372,7 @@ function check() -> bool {
         write_bytes(repeat + AUTHORED_ELF, stages.elf.data, stages.elf.len) &&
         trace_only(&evidence, stages, rows, checker, compiler, root, repeat) &&
         closure_controls(producer, checker, compiler, root, claimed) &&
-        proof_controls(checker, compiler, root, claimed, header, rows) &&
+        proof_controls(&evidence, stages, rows, checker, compiler, root, claimed) &&
         receipt_controls(checker, compiler, root, claimed, header, rows)
 }
 

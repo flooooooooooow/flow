@@ -1,0 +1,65 @@
+# Independent canonical inventory. Build every byte from the admitted source
+# model, then compare the two compiler records as bounded byte sequences.
+import "tests/mlir_commands/typed_increment_certificate_format.flow"
+import "tests/scripts/fixtures/vs_authored_import/source.flow"
+import "tests/scripts/fixtures/vs_executable_x86/authored_expression.flow"
+import "tools/flow_cli/sys.flow"
+import "tools/vs_executable/io.flow"
+
+export const IMPORT_INVENTORY_CAP: i64 = 8192
+
+function inventory_span(start: i32, end: i32) -> string {
+    return "," + s_itoa(start) + "," + s_itoa(end)
+}
+
+function inventory_operand(source: string, parameter: string, start: i32, end: i32, literal: i32) -> string {
+    let span: string = inventory_span(start, end)
+    if literal >= 0 { return span + ",literal:u8:" + s_itoa(literal) }
+    let slot: string = if s_slice(source, start, end) == parameter { "0" } else { "1" }
+    return span + ",slot:u8:" + slot
+}
+
+export function import_expected_inventory(c: ptr<ImportClosure>) -> Bytes {
+    let mut record: string = "flowc-test-typed-obligations/1\nmodules=" + s_itoa(c.count) + "\n"
+    for depth in 0..c.count {
+        let i: i32 = c.count - 1 - depth
+        let f: ptr<ImportFunction> = &c.functions[i]
+        let source: string = c.sources[i].data as string
+        record = record + "module=" + s_itoa(depth) + "," + c.names[i] + "," + s_itoa(c.sources[i].len as i32) + "\n"
+        if depth == 0 {
+            record = record + "import=-\n"
+        } else {
+            let target: ptr<ImportFunction> = &c.functions[i + 1]
+            record = record + "import=" + s_itoa(f.import_start) + "," + s_itoa(f.import_end) +
+                "," + s_itoa(depth - 1) + "," + c.names[i + 1] + "," + target.symbol +
+                inventory_span(target.start, target.end) + "\n"
+        }
+        record = record + "export=" + f.symbol + inventory_span(f.start, f.end) + ",u8\nparam=0," +
+            f.parameter + ",u8" + inventory_span(f.param_start, f.param_end) + "\n"
+        if depth == 0 {
+            record = record + "local=-\n"
+        } else {
+            record = record + "local=1," + f.local + ",u8," + (if i == 0 { "add" } else { "xor" }) +
+                "," + s_itoa(f.literal) + inventory_span(f.local_start, f.local_end) + "\n"
+        }
+        record = record + "assertions=" + s_itoa(f.assertions.assertion_count) + "\n"
+        for j in 0..f.assertions.assertion_count {
+            let claim: AuthoredAssertion = f.assertions.assertions[j]
+            record = record + "assert=" + s_itoa(j) + "," + s_itoa(j + claim.locals) +
+                inventory_span(claim.start, claim.right_end) + ",eq,bool,[],total" +
+                inventory_operand(source, f.parameter, claim.left_start, claim.left_end, claim.left_literal) +
+                inventory_operand(source, f.parameter, claim.right_start, claim.right_end, claim.right_literal) + "\n"
+        }
+        record = record + "end-module\n"
+    }
+    return typed_cert_text(record + "end\n")
+}
+
+export function import_inventory_check(c: ptr<ImportClosure>, claimed: Bytes, fresh: Bytes) -> string {
+    if !typed_cert_same(claimed, fresh) { return "fresh typed obligation inventory differed" }
+    let expected: Bytes = import_expected_inventory(c)
+    if expected.len <= 0 || expected.len > IMPORT_INVENTORY_CAP || !typed_cert_same(fresh, expected) {
+        return "independent typed obligation inventory differed"
+    }
+    return ""
+}
