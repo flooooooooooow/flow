@@ -1,0 +1,28 @@
+export struct Tally {
+    total: i32
+}
+
+export function add3(a: i32, b: i32, c: i32) -> i32 {
+    return a + b * 10 + c * 100
+}
+
+export function bump(t: ptr<Tally>, by: i32) -> i32 {
+    t.total = t.total + by
+    return t.total
+}
+
+export function call_with(f: (i32) -> i32, v: i32) -> i32 {
+    return f(v)
+}
+
+function paint(v: i32) -> i32 {
+    return v + 1
+}
+
+export function left_paint(v: i32) -> i32 {
+    return call_with(paint, v)
+}
+
+export const RATIO: f64 = 0.25
+
+export const LABEL: string = "left"

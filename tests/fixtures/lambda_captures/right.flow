@@ -1,0 +1,9 @@
+import "tests/fixtures/lambda_captures/left.flow"
+
+function paint(v: i32) -> i32 {
+    return v + 2
+}
+
+export function right_paint(v: i32) -> i32 {
+    return call_with(paint, v)
+}
