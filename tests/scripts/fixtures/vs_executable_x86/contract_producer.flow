@@ -13,6 +13,7 @@ import "tests/scripts/fixtures/vs_executable_x86/guard_inventory.flow"
 import "tests/scripts/fixtures/vs_executable_x86/authored_join.flow"
 import "tests/scripts/fixtures/vs_executable_x86/authored_join_llvm.flow"
 import "tests/scripts/fixtures/vs_executable_x86/join_inventory.flow"
+import "tests/scripts/fixtures/vs_executable_x86/binary_inventory.flow"
 import std.process { proc_argc, proc_argv }
 
 function write_receipt(path: string, prefix: string, claim: ptr<AuthoredExpression>, binary: bool, compare: i32, source_join: ptr<AuthoredJoinSource>) -> bool {
@@ -48,13 +49,15 @@ function write_receipt(path: string, prefix: string, claim: ptr<AuthoredExpressi
 
 function produce(source: Bytes, spec: Bytes, tools: AuthoredTools, checker: Bytes,
                  sig: AuthoredSignature, claim: ptr<AuthoredExpression>, stage: string, output: string,
-                 inventory_mode: bool) -> i32 {
+                 inventory_mode: string) -> i32 {
     let work: string = mktemp_dir_default()
     if work == "" { return reject("could not create private work directory") }
     defer rm_rf(work)
     let mut ir: Bytes
-    if inventory_mode {
-        if claim.joined {
+    if inventory_mode != "" {
+        if inventory_mode == BINARY_INVENTORY_MODE {
+            if !emit_binary_inventory(source, tools.compiler, stage) { return reject("strict typed binary emission failed") }
+        } elif claim.joined {
             if !emit_join_inventory(source, tools.compiler, stage) { return reject("strict typed join emission failed") }
         } else {
             if !emit_guard_inventory(source, tools.compiler, stage) { return reject("strict typed guard emission failed") }
@@ -99,12 +102,17 @@ function produce(source: Bytes, spec: Bytes, tools: AuthoredTools, checker: Byte
         obligations = authored_composition_record(&e)
     }
     let mut header: string = authored_header(source, spec, ir, llvm, elf, tools, checker, sig, claim)
-    if inventory_mode && claim.joined {
+    if inventory_mode == BINARY_INVENTORY_MODE {
+        let inventory: Bytes = snapshot(stage + BINARY_INVENTORY, BINARY_INVENTORY_CAP)
+        let binding: string = binary_inventory_binding(inventory, elf, sig.symbol)
+        if binding == "" { return reject("missing typed binary inventory or named ELF extent") }
+        header = binding + header
+    } elif inventory_mode != "" && claim.joined {
         let inventory: Bytes = snapshot(stage + JOIN_INVENTORY, JOIN_INVENTORY_CAP)
         let binding: string = join_inventory_binding(inventory, elf, sig.symbol)
         if binding == "" { return reject("missing typed join inventory or named ELF extent") }
         header = binding + header
-    } elif inventory_mode {
+    } elif inventory_mode != "" {
         let inventory: Bytes = snapshot(stage + GUARD_INVENTORY, GUARD_INVENTORY_CAP)
         let binding: string = guard_inventory_binding(inventory, elf, sig.symbol)
         if binding == "" { return reject("missing typed guard inventory or named ELF extent") }
@@ -121,10 +129,12 @@ function produce(source: Bytes, spec: Bytes, tools: AuthoredTools, checker: Byte
 }
 
 function main() -> i32 {
-    let guard_inventory: bool = proc_argc() == 7 && s_eq(proc_argv(6), GUARD_INVENTORY_MODE)
-    let join_inventory: bool = proc_argc() == 7 && s_eq(proc_argv(6), JOIN_INVENTORY_MODE)
-    if proc_argc() != 6 && !guard_inventory && !join_inventory {
-        return reject("expected SOURCE CONTRACT COMPILER REPLAY_CHECKER NEW_EVIDENCE_DIR [--guard-inventory|--join-inventory]")
+    let mode: string = if proc_argc() == 7 { proc_argv(6) } else { "" }
+    let guard_inventory: bool = mode == GUARD_INVENTORY_MODE
+    let join_inventory: bool = mode == JOIN_INVENTORY_MODE
+    let binary: bool = mode == BINARY_INVENTORY_MODE
+    if proc_argc() != 6 && !guard_inventory && !join_inventory && !binary {
+        return reject("expected SOURCE CONTRACT COMPILER REPLAY_CHECKER NEW_EVIDENCE_DIR [--guard-inventory|--join-inventory|--binary-inventory]")
     }
     if uname_s() != "Linux" || uname_m() != "x86_64" { return reject("expected native Linux x86-64") }
     let source: Bytes = snapshot(proc_argv(1), TYPED_CERT_INPUT_CAP)
@@ -132,6 +142,7 @@ function main() -> i32 {
     let compiler: Bytes = snapshot(proc_argv(3), TYPED_CERT_TOOL_CAP)
     let checker: Bytes = snapshot(proc_argv(4), TYPED_CERT_TOOL_CAP)
     if source.len <= 0 || compiler.len <= 0 || checker.len <= 0 { return reject("missing source, compiler or checker") }
+    if binary && binary_inventory(source).len <= 0 { return reject("source outside the typed binary profile") }
     let mut e: AuthoredCompositionEvidence
     let sig: AuthoredSignature = if authored_composition_source(source, &e.source_helper, &e.source_argument, &e.signature) {
         e.signature.entry
@@ -156,7 +167,7 @@ function main() -> i32 {
     }
     let stage: string = mktemp_dir(output + ".XXXXXX")
     if stage == "" { return reject("could not stage evidence directory") }
-    let rc: i32 = produce(source, spec, tools, checker, sig, &claim, stage, output, guard_inventory || join_inventory)
+    let rc: i32 = produce(source, spec, tools, checker, sig, &claim, stage, output, mode)
     if rc != 0 { rm_rf(stage) }
     return rc
 }

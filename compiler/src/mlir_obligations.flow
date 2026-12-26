@@ -18,7 +18,7 @@ import .bytebuf {
 import .lexer { flowc_lexer_new, flowc_lexer_next }
 import .token {
     Lexer, Token, TOK_EOF, TOK_IDENT, TOK_INT, TOK_STRING, TOK_EQEQ, TOK_PLUS,
-    TOK_CARET, TOK_STAR, TOK_LT, TOK_LE, TOK_MINUS
+    TOK_CARET, TOK_STAR, TOK_LT, TOK_LE, TOK_MINUS, TOK_AMP, TOK_BAR, TOK_LPAREN, TOK_RPAREN
 }
 
 extern {
@@ -30,6 +30,9 @@ export const MLIR_OBLIGATION_MODULES: i32 = 3
 export const MLIR_OBLIGATION_SOURCE_CAP: i32 = 4096
 const OI_ASSERTION_CAP: i32 = 8
 const OI_RECORD_CAP: i32 = 8192
+const OI_BINARY_PROFILE: i32 = 3
+const OI_BINARY_LOCALS: i32 = 8
+const OI_BINARY_VALUES: i32 = 31
 
 struct ObligationReader {
     arena: AstArena,
@@ -47,6 +50,13 @@ struct ObligationModule {
     dir_len: i32,
     start: i32,
     end: i32
+}
+
+struct ObligationBinary {
+    bindings: array<AstNode, 10>,
+    count: i32,
+    terms: i32,
+    values: i32
 }
 
 function oi_advance(r: ptr<ObligationReader>) {
@@ -707,6 +717,225 @@ function oi_import(r: ptr<ObligationReader>, item: i32, dep: ptr<ObligationModul
     return true
 }
 
+function oi_binary_op(op: i32) -> string {
+    if op == TOK_PLUS { return "+" }
+    if op == TOK_MINUS { return "-" }
+    if op == TOK_STAR { return "*" }
+    if op == TOK_AMP { return "&" }
+    if op == TOK_CARET { return "^" }
+    if op == TOK_BAR { return "|" }
+    return ""
+}
+
+# Normalized term rows are postorder and refer only to earlier term ordinals.
+# A lexical slot reference carries its type and definition ordinal. Grouping
+# is implicit in the AST, but every source token must still be consumed.
+function oi_binary_group(r: ptr<ObligationReader>, id: i32) -> bool {
+    let mut leaf: i32 = id
+    let mut steps: i32 = 0
+    while leaf >= 0 and leaf < r.arena.len and r.arena.nodes[leaf].kind == AST_BINOP {
+        leaf = r.arena.nodes[leaf].b
+        steps = steps + 1
+        if steps > OI_BINARY_VALUES { return false }
+    }
+    if leaf < 0 or leaf >= r.arena.len { return false }
+    let end: i32 = r.arena.nodes[leaf].end - r.base
+    let mut lex: Lexer = r.lex
+    let mut depth: i32 = 1
+    while depth > 0 {
+        let token: Token = flowc_lexer_next(&lex)
+        if token.kind == TOK_EOF { return false }
+        if token.kind == TOK_LPAREN { depth = depth + 1 }
+        if token.kind == TOK_RPAREN {
+            depth = depth - 1
+            if depth == 0 { return token.start >= end }
+        }
+    }
+    return false
+}
+
+function oi_binary_operand(r: ptr<ObligationReader>, id: i32, scope: ptr<ObligationBinary>,
+                           out: ptr<ByteBuf>) -> bool {
+    let start: i32 = r.cur.start
+    if oi_literal(r, id) {
+        scope.values = scope.values + 1
+        oi_span(out, start, r.consumed_end)
+        bb_puts(out, ",literal:u8:")
+        bb_put_i32(out, r.arena.nodes[id].ival)
+        return scope.values <= OI_BINARY_VALUES
+    }
+    let mut slot: i32 = 0
+    while slot < scope.count {
+        if oi_at(r, id, AST_IDENT) and r.cur.kind == TOK_IDENT and r.arena.nodes[id].ival == 0 and
+            r.arena.nodes[id].name_start == r.base + r.cur.start and
+            r.arena.nodes[id].end == r.base + r.cur.end and
+            r.arena.nodes[id].name_end == r.base + r.cur.end and
+            oi_same_name(r.source, r.arena.nodes[id], scope.bindings[slot]) {
+            oi_advance(r)
+            if slot < 2 { scope.values = scope.values + 1 }
+            oi_span(out, start, r.consumed_end)
+            bb_puts(out, ",slot:u8:")
+            bb_put_i32(out, slot)
+            return scope.values <= OI_BINARY_VALUES
+        }
+        slot = slot + 1
+    }
+    return false
+}
+
+function oi_binary_term_start(out: ptr<ByteBuf>, scope: ptr<ObligationBinary>) -> i32 {
+    let term: i32 = scope.terms
+    scope.terms = term + 1
+    bb_puts(out, "term=")
+    bb_put_i32(out, term)
+    oi_field(out, scope.count - 2)
+    return term
+}
+
+function oi_binary_expr(r: ptr<ObligationReader>, id: i32, scope: ptr<ObligationBinary>,
+                        depth: i32, out: ptr<ByteBuf>) -> i32 {
+    if id < 0 or id >= r.arena.len or depth > 16 { return -1 }
+    if r.cur.kind == TOK_LPAREN and oi_binary_group(r, id) {
+        oi_advance(r)
+        let term: i32 = oi_binary_expr(r, id, scope, depth + 1, out)
+        return if term >= 0 and oi_take(r, ")") { term } else { -1 }
+    }
+    let expr: AstNode = r.arena.nodes[id]
+    if expr.kind != AST_BINOP {
+        let term: i32 = oi_binary_term_start(out, scope)
+        if !oi_binary_operand(r, id, scope, out) { return -1 }
+        bb_putc(out, 10)
+        return term
+    }
+    let op: string = oi_binary_op(expr.ival)
+    scope.values = scope.values + 1
+    if op == "" or scope.values > OI_BINARY_VALUES { return -1 }
+    let left: i32 = oi_binary_expr(r, expr.a, scope, depth, out)
+    let token: Token = r.cur
+    if left < 0 or !oi_operator(r, id, expr.ival, op) { return -1 }
+    let right: i32 = oi_binary_expr(r, expr.b, scope, depth + 1, out)
+    if right < 0 { return -1 }
+    let term: i32 = oi_binary_term_start(out, scope)
+    oi_span(out, token.start, token.end)
+    bb_putc(out, 44)
+    bb_puts(out, op)
+    bb_puts(out, ",i32,defined")
+    oi_field(out, left)
+    oi_field(out, right)
+    bb_putc(out, 10)
+    return term
+}
+
+function oi_binary_let(r: ptr<ObligationReader>, local: AstNode, scope: ptr<ObligationBinary>,
+                       out: ptr<ByteBuf>) -> bool {
+    if scope.count >= 2 + OI_BINARY_LOCALS or local.ival != 0 or local.aux_id != AST_NONE or
+        !oi_take(r, "let") or r.cur.kind != TOK_IDENT or
+        local.name_start != r.base + r.cur.start or local.name_end != r.base + r.cur.end {
+        return false
+    }
+    oi_advance(r)
+    if !oi_take(r, ":") or !oi_u8(r, local.a) or !oi_take(r, "=") { return false }
+    let mut i: i32 = 0
+    while i < scope.count {
+        if oi_same_name(r.source, local, scope.bindings[i]) { return false }
+        i = i + 1
+    }
+    let value: i32 = oi_binary_expr(r, local.b, scope, 0, out)
+    scope.values = scope.values + 1
+    if value < 0 or scope.values > OI_BINARY_VALUES or local.end != r.base + r.cur.start { return false }
+    bb_puts(out, "local=")
+    bb_put_i32(out, scope.count)
+    oi_field(out, scope.count - 2)
+    bb_putc(out, 44)
+    oi_write_name(out, r.source, local)
+    bb_puts(out, ",u8")
+    oi_span(out, local.start - r.base, r.consumed_end)
+    oi_span(out, local.name_start - r.base, local.name_end - r.base)
+    oi_span(out, r.arena.nodes[local.a].start - r.base, r.arena.nodes[local.a].end - r.base)
+    bb_puts(out, ",mod256")
+    oi_field(out, value)
+    bb_putc(out, 10)
+    scope.bindings[scope.count] = local
+    scope.count = scope.count + 1
+    return true
+}
+
+function oi_binary_assert(r: ptr<ObligationReader>, claim: AstNode, scope: ptr<ObligationBinary>,
+                          ordinal: i32, out: ptr<ByteBuf>) -> bool {
+    let eq: i32 = claim.a
+    let start: i32 = r.cur.start
+    if ordinal >= OI_ASSERTION_CAP or claim.name_start != claim.name_end or
+        eq < 0 or eq >= r.arena.len or r.arena.nodes[eq].kind != AST_BINOP or
+        !oi_take(r, "therefore") { return false }
+    let right: i32 = r.arena.nodes[eq].b
+    if right < 0 or right >= r.arena.len { return false }
+    bb_puts(out, "assert=")
+    bb_put_i32(out, ordinal)
+    bb_puts(out, ",pre-return")
+    oi_field(out, scope.count - 2)
+    oi_span(out, start, r.arena.nodes[right].end - r.base)
+    bb_puts(out, ",eq,bool,total")
+    if !oi_binary_operand(r, r.arena.nodes[eq].a, scope, out) or
+        !oi_operator(r, eq, TOK_EQEQ, "==") or !oi_binary_operand(r, right, scope, out) {
+        return false
+    }
+    bb_putc(out, 10)
+    return claim.end == r.base + r.cur.start
+}
+
+function oi_binary_body(r: ptr<ObligationReader>, id: i32, first: AstNode, second: AstNode,
+                        out: ptr<ByteBuf>) -> bool {
+    if !oi_at(r, id, AST_BLOCK) or !oi_take(r, "{") { return false }
+    let mut scope: ObligationBinary
+    scope.bindings[0] = first
+    scope.bindings[1] = second
+    scope.count = 2
+    scope.terms = 0
+    scope.values = 0
+    let mut item: i32 = r.arena.nodes[id].a
+    while oi_at(r, item, AST_LET) {
+        let local: AstNode = r.arena.nodes[item]
+        if !oi_binary_let(r, local, &scope, out) { return false }
+        item = local.next
+    }
+    let mut ordinal: i32 = 0
+    while oi_at(r, item, AST_THEREFORE) {
+        let claim: AstNode = r.arena.nodes[item]
+        if !oi_binary_assert(r, claim, &scope, ordinal, out) { return false }
+        ordinal = ordinal + 1
+        item = claim.next
+    }
+    let start: i32 = r.cur.start
+    if !oi_at(r, item, AST_RETURN) or !oi_take(r, "return") { return false }
+    let ret: AstNode = r.arena.nodes[item]
+    if ret.next != AST_NONE { return false }
+    let value: i32 = oi_binary_expr(r, ret.a, &scope, 0, out)
+    if value < 0 or ret.end != r.base + r.cur.start { return false }
+    bb_puts(out, "return=")
+    bb_put_i32(out, scope.count - 2)
+    oi_span(out, start, r.consumed_end)
+    bb_puts(out, ",u8,mod256")
+    oi_field(out, value)
+    bb_putc(out, 10)
+    return oi_take(r, "}") and r.arena.nodes[id].end == r.base + r.lex.len + 1
+}
+
+function oi_parameter(r: ptr<ObligationReader>, parameter: AstNode) -> bool {
+    return !bb_span_eq(r.lex.input, r.cur.start, r.cur.end, "result" as ptr<u8>, 0, 6) and
+        oi_name(r, parameter) and oi_take(r, ":") and oi_u8(r, parameter.a) and
+        parameter.end == r.base + r.cur.start
+}
+
+function oi_write_parameter(out: ptr<ByteBuf>, r: ptr<ObligationReader>, parameter: AstNode,
+                            index: i32, end: i32) {
+    bb_puts(out, "\nparam=")
+    bb_put_i32(out, index)
+    bb_putc(out, 44)
+    oi_write_name(out, r.source, parameter)
+    bb_puts(out, ",u8")
+    oi_span(out, parameter.start - r.base, end)
+}
+
 function oi_module(r: ptr<ObligationReader>, item: ptr<i32>, module: ptr<ObligationModule>,
                    dep: ptr<ObligationModule>, index: i32, count: i32, profile: i32, out: ptr<ByteBuf>) -> bool {
     bb_puts(out, "module=")
@@ -730,22 +959,29 @@ function oi_module(r: ptr<ObligationReader>, item: ptr<i32>, module: ptr<Obligat
         bb_span_eq(r.lex.input, r.cur.start, r.cur.end, "main" as ptr<u8>, 0, 4) or
         !oi_name(r, f) or !oi_take(r, "(") or !oi_at(r, f.a, AST_PARAM) { return false }
     let parameter: AstNode = r.arena.nodes[f.a]
-    if parameter.next != AST_NONE or
-        bb_span_eq(r.lex.input, r.cur.start, r.cur.end, "result" as ptr<u8>, 0, 6) or
-        !oi_name(r, parameter) or !oi_take(r, ":") or
-        !oi_u8(r, parameter.a) { return false }
+    if !oi_parameter(r, parameter) { return false }
     let param_end: i32 = r.consumed_end
+    let mut second: AstNode = parameter
+    let mut second_end: i32 = 0
+    if profile == OI_BINARY_PROFILE {
+        if !oi_take(r, ",") or !oi_at(r, parameter.next, AST_PARAM) { return false }
+        second = r.arena.nodes[parameter.next]
+        if second.next != AST_NONE or oi_same_name(r.source, parameter, second) or
+            !oi_parameter(r, second) { return false }
+        second_end = r.consumed_end
+    } elif parameter.next != AST_NONE { return false }
     let result: string = if profile == 2 { "i32" } else { "u8" }
     if !oi_take(r, ")") or !oi_take(r, "->") or !oi_scalar(r, f.b, result) { return false }
     let body: ptr<ByteBuf> = bb_new(OI_RECORD_CAP)
     defer bb_free(body)
-    let body_ok: bool = if profile == 2 { oi_loop_body(r, f.c, parameter, body) } else {
+    let body_ok: bool = if profile == OI_BINARY_PROFILE { oi_binary_body(r, f.c, parameter, second, body) }
+    else { if profile == 2 { oi_loop_body(r, f.c, parameter, body) } else {
         if profile == 1 { oi_join_body(r, f.c, parameter, body) } else {
             if count == 1 { oi_guard_body(r, f.c, parameter, body) } else {
                 oi_body(r, f.c, parameter, index, count, dep, body)
             }
         }
-    }
+    } }
     if !body_ok or r.cur.kind != TOK_EOF or
         r.cur.start != r.lex.len or body.err != 0 or body.len > OI_RECORD_CAP { return false }
     module.symbol = f
@@ -756,10 +992,8 @@ function oi_module(r: ptr<ObligationReader>, item: ptr<i32>, module: ptr<Obligat
     oi_span(out, module.start, module.end)
     bb_putc(out, 44)
     bb_puts(out, result)
-    bb_puts(out, "\nparam=0,")
-    oi_write_name(out, r.source, parameter)
-    bb_puts(out, ",u8")
-    oi_span(out, parameter.start - r.base, param_end)
+    oi_write_parameter(out, r, parameter, 0, param_end)
+    if profile == OI_BINARY_PROFILE { oi_write_parameter(out, r, second, 1, second_end) }
     bb_putc(out, 10)
     bb_put_bytes(out, body.p, body.len)
     bb_puts(out, "end-module\n")
@@ -771,10 +1005,14 @@ function oi_module(r: ptr<ObligationReader>, item: ptr<i32>, module: ptr<Obligat
     return f.end == joined_end and export_end == joined_end
 }
 
-function oi_unary_profile(arena: AstArena, item: i32, source: ptr<u8>) -> i32 {
+function oi_single_profile(arena: AstArena, item: i32, source: ptr<u8>) -> i32 {
     if item < 0 or item >= arena.len or arena.nodes[item].kind != AST_EXPORT { return 0 }
     let f: i32 = arena.nodes[item].a
     if f < 0 or f >= arena.len or arena.nodes[f].kind != AST_FN { return 0 }
+    let param: i32 = arena.nodes[f].a
+    if param >= 0 and param < arena.len and arena.nodes[param].next != AST_NONE {
+        return OI_BINARY_PROFILE
+    }
     let result: i32 = arena.nodes[f].b
     if result >= 0 and result < arena.len and arena.nodes[result].kind == AST_TYPE and
         bb_span_eq(source, arena.nodes[result].name_start, arena.nodes[result].name_end,
@@ -793,9 +1031,10 @@ export function flowc_mlir_obligations(arena: AstArena, root: i32, src: ptr<u8>,
         arena.nodes[root].kind != AST_PROGRAM { return false }
     let mut modules: array<ObligationModule, 3>
     let mut item: i32 = arena.nodes[root].a
-    let profile: i32 = if count == 1 { oi_unary_profile(arena, item, src) } else { 0 }
+    let profile: i32 = if count == 1 { oi_single_profile(arena, item, src) } else { 0 }
     bb_puts(out, "flowc-test-typed-obligations/1\n")
-    if profile == 2 { bb_puts(out, "profile=unary-byte-bounded-loop\n") }
+    if profile == OI_BINARY_PROFILE { bb_puts(out, "profile=binary-byte-straight-line\n") }
+    elif profile == 2 { bb_puts(out, "profile=unary-byte-bounded-loop\n") }
     elif profile == 1 { bb_puts(out, "profile=unary-byte-equality-join\n") }
     elif count == 1 { bb_puts(out, "profile=unary-byte-equality-guard\n") }
     bb_puts(out, "modules=")

@@ -1,0 +1,1 @@
+ensures result == ((baseline - (sample + 7)) ^ 19) % 256

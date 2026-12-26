@@ -15,6 +15,7 @@ import "tests/scripts/fixtures/vs_executable_x86/authored_expression.flow"
 import "tests/scripts/fixtures/vs_executable_x86/authored_llvm.flow"
 import "tests/scripts/fixtures/vs_executable_x86/guard_inventory.flow"
 import "tests/scripts/fixtures/vs_executable_x86/join_inventory.flow"
+import "tests/scripts/fixtures/vs_executable_x86/binary_inventory.flow"
 import std.process { ProcCmd, ProcStrs, proc_argc, proc_argv, proc_env_clear, proc_env, proc_input, proc_pid }
 
 const AUTHOR_FIXTURES: string = "tests/scripts/fixtures/vs_executable_x86/"
@@ -396,8 +397,14 @@ function contract_produce(tools: AuthoredFixture, source: string, spec: string, 
 
 function contract_replay(tools: AuthoredFixture, source: string, spec: string, dir: string,
                          status: i32, message: string) -> bool {
+    return contract_replay_mode(tools, source, spec, dir, status, message, "")
+}
+
+function contract_replay_mode(tools: AuthoredFixture, source: string, spec: string, dir: string,
+                              status: i32, message: string, mode: string) -> bool {
     let argv: ptr<ProcStrs> = sl_of3(tools.checker, source, spec)
     sl_push2(argv, tools.compiler, dir)
+    if mode != "" { sl_push(argv, mode) }
     if a_eq_int(t_run_argv(argv), status, message) &&
         a_contains(read_text(t_out()) + read_text(t_err()), message) { return true }
     t_cat(t_out())
@@ -533,7 +540,7 @@ function authored_proof_controls(tools: AuthoredFixture) -> bool {
         contract_replay(tools, source, spec, yes, 2, msg)
 }
 
-function authored_pair_rows(tools: AuthoredFixture, source: string, spec: string, dir: string) -> bool {
+function authored_pair_rows(tools: AuthoredFixture, source: string, spec: string, dir: string, mode: string) -> bool {
     let path: string = dir + AUTHORED_RECEIPT
     let receipt: Bytes = snapshot(path, AUTHORED_PAIR_RECORD_CAP)
     let start: i64 = receipt.len - AUTHORED_PAIR_BYTES
@@ -543,19 +550,19 @@ function authored_pair_rows(tools: AuthoredFixture, source: string, spec: string
     defer free(changed)
     let error: string = "incomplete or changed proof obligations"
     if !write_bytes(path, receipt.data, receipt.len - 3) ||
-        !contract_replay(tools, source, spec, dir, 2, error) { return false }
+        !contract_replay_mode(tools, source, spec, dir, 2, error, mode) { return false }
     for i in 0..receipt.len { changed[i] = receipt.data[i] }
     for i in 0..3 { changed[receipt.len + i] = receipt.data[start + i] }
     if !write_bytes(path, changed, receipt.len + 1) ||
-        !contract_replay(tools, source, spec, dir, 2, error) ||
+        !contract_replay_mode(tools, source, spec, dir, 2, error, mode) ||
         !write_bytes(path, changed, receipt.len + 3) ||
-        !contract_replay(tools, source, spec, dir, 2, error) { return false }
+        !contract_replay_mode(tools, source, spec, dir, 2, error, mode) { return false }
     for i in 0..3 { changed[start + 3 + i] = receipt.data[start + i] }
     if !write_bytes(path, changed, receipt.len) ||
-        !contract_replay(tools, source, spec, dir, 2, error) { return false }
+        !contract_replay_mode(tools, source, spec, dir, 2, error, mode) { return false }
     for i in 0..3 { changed[start + i] = receipt.data[start + 3 + i] }
     return write_bytes(path, changed, receipt.len) &&
-        contract_replay(tools, source, spec, dir, 2, error) &&
+        contract_replay_mode(tools, source, spec, dir, 2, error, mode) &&
         write_bytes(path, receipt.data, receipt.len)
 }
 
@@ -612,7 +619,137 @@ function authored_pair_controls(tools: AuthoredFixture) -> bool {
             "raw LLVM differs from fresh translation", true) &&
         authored_crossed(tools, source, spec, positive, negative, AUTHORED_ELF,
             "linked ELF differs from fresh build", true) &&
-        authored_pair_rows(tools, source, spec, positive)
+        authored_pair_rows(tools, source, spec, positive, "")
+}
+
+function binary_produce(tools: AuthoredFixture, source: string, spec: string, dir: string,
+                        status: i32, message: string) -> bool {
+    let argv: ptr<ProcStrs> = sl_of3(tools.producer, source, spec)
+    sl_push2(argv, tools.compiler, tools.checker)
+    sl_push2(argv, dir, BINARY_INVENTORY_MODE)
+    if a_eq_int(t_run_argv(argv), status, message) &&
+        a_contains(read_text(t_out()) + read_text(t_err()), message) { return true }
+    t_cat(t_out())
+    t_cat(t_err())
+    return false
+}
+
+function binary_replay(tools: AuthoredFixture, source: string, spec: string, dir: string,
+                       status: i32, message: string) -> bool {
+    return contract_replay_mode(tools, source, spec, dir, status, message, BINARY_INVENTORY_MODE)
+}
+
+function write_binary_receipt(path: string, prefix: string, original: Bytes) -> bool {
+    let start: i64 = original.len - AUTHORED_PAIR_BYTES
+    let end: i64 = s_len(prefix) as i64
+    if start <= 0 || end <= 0 || end > AUTHORED_RECORD_CAP { return false }
+    let size: i64 = end + AUTHORED_PAIR_BYTES
+    let data: ptr<u8> = malloc(size) as ptr<u8>
+    if data == null { return false }
+    defer free(data)
+    for i in 0..end { data[i] = s_byte(prefix, i as i32) as u8 }
+    for i in 0..AUTHORED_PAIR_BYTES { data[end + i] = original.data[start + i] }
+    return write_bytes(path, data, size)
+}
+
+function binary_substitution(tools: AuthoredFixture, source: string, spec: string, dir: string,
+                             suffix: string, replacement: Bytes, expected: string) -> bool {
+    let path: string = dir + suffix
+    let receipt_path: string = dir + AUTHORED_RECEIPT
+    let original: Bytes = snapshot(path, TYPED_CERT_TOOL_CAP)
+    let receipt: Bytes = snapshot(receipt_path, AUTHORED_PAIR_RECORD_CAP)
+    let start: i64 = receipt.len - AUTHORED_PAIR_BYTES
+    if original.len <= 0 || replacement.len <= 0 || start <= 0 { return false }
+    let prefix: string = s_slice(receipt.data as string, 0, start as i32)
+    let mut rebound: string = s_replace(prefix, typed_cert_identity(original), typed_cert_identity(replacement))
+    if rebound == prefix { return false }
+    if suffix == AUTHORED_ELF {
+        let inventory: Bytes = snapshot(dir + BINARY_INVENTORY, BINARY_INVENTORY_CAP)
+        let sig: AuthoredSignature = authored_signature(snapshot(source, TYPED_CERT_INPUT_CAP))
+        let old_binding: string = binary_inventory_binding(inventory, original, sig.symbol)
+        let new_binding: string = binary_inventory_binding(inventory, replacement, sig.symbol)
+        if old_binding == "" || new_binding == "" { return false }
+        rebound = s_replace(rebound, old_binding, new_binding)
+    }
+    let rejected: bool = write_bytes(path, replacement.data, replacement.len) &&
+        binary_replay(tools, source, spec, dir, 2, "receipt binding or obligation manifest differs") &&
+        write_binary_receipt(receipt_path, rebound, receipt) &&
+        binary_replay(tools, source, spec, dir, 2, expected)
+    return write_bytes(path, original.data, original.len) &&
+        write_bytes(receipt_path, receipt.data, receipt.len) && rejected
+}
+
+function binary_staging_and_abi(tools: AuthoredFixture, source: string, spec: string, good: string) -> bool {
+    let path: string = good + AUTHORED_RECEIPT
+    let receipt: Bytes = snapshot(path, AUTHORED_PAIR_RECORD_CAP)
+    let start: i64 = receipt.len - AUTHORED_PAIR_BYTES
+    if start <= 0 { return false }
+    let prefix: string = s_slice(receipt.data as string, 0, start as i32)
+    let wrong_abi: string = s_replace(prefix, "abi=sysv-dil-sil-to-al", "abi=sysv-sil-dil-to-al")
+    let unsupported: string = t_tmp() + "/unsupported-binary.flow"
+    let absent: string = t_tmp() + "/unsupported-inventory-output"
+    if wrong_abi == prefix || !write_binary_receipt(path, wrong_abi, receipt) ||
+        !binary_replay(tools, source, spec, good, 2, "receipt binding or obligation manifest differs") ||
+        !write_bytes(path, receipt.data, receipt.len) ||
+        !write_text(unsupported, s_replace(read_text(source), "left - right", "left / right")) { return false }
+    let count: i32 = sl_len(list_dir(t_tmp()))
+    return binary_produce(tools, unsupported, spec, good, 2, "source outside the typed binary profile") &&
+        binary_produce(tools, unsupported, spec, absent, 2, "source outside the typed binary profile") &&
+        !exists(absent) && sl_len(list_dir(t_tmp())) == count &&
+        typed_cert_same(receipt, snapshot(path, AUTHORED_PAIR_RECORD_CAP))
+}
+
+function authored_binary_inventory_controls(tools: AuthoredFixture) -> bool {
+    let fixtures: string = t_root() + "/" + AUTHOR_FIXTURES
+    let source: string = fixtures + "obligated_distance.flow"
+    let spec: string = fixtures + "distance.contract"
+    let other: string = fixtures + "shifted_difference"
+    let good: string = t_tmp() + "/inventoried-binary"
+    let alternate: string = t_tmp() + "/inventoried-binary-alternate"
+    let false_source: string = t_tmp() + "/false-binary-claim.flow"
+    let false_dir: string = t_tmp() + "/inventoried-false-binary"
+    let swapped_source: string = t_tmp() + "/swapped-binary-operands.flow"
+    let swapped: string = t_tmp() + "/inventoried-swapped-binary"
+    let reordered_params: string = t_tmp() + "/reordered-binary-parameters.flow"
+    let text: string = read_text(source)
+    let stale: string = "receipt binding or obligation manifest differs"
+    let proved: string = "matched: persisted, fresh compiler and independent binary typed obligations"
+    if !binary_produce(tools, source, spec, good, 0, "wrote candidate evidence") ||
+        !binary_replay(tools, source, spec, good, 0, "all 65536 inputs at source") ||
+        !a_contains(read_text(t_out()), proved) ||
+        !run_build_step(sl_of1(good + AUTHORED_ELF), "native ordered pairs for inventoried subtraction") ||
+        !binary_produce(tools, other + ".flow", other + ".contract", alternate, 0, "wrote candidate evidence") ||
+        !binary_replay(tools, other + ".flow", other + ".contract", alternate, 0, "all 65536 inputs at source") ||
+        !a_contains(read_text(t_out()), proved) ||
+        !run_build_step(sl_of1(alternate + AUTHORED_ELF), "native ordered pairs for inventoried shifted difference") ||
+        !write_text(false_source, s_replace(text, "therefore right == right", "therefore right == left")) ||
+        !binary_produce(tools, false_source, spec, false_dir, 0, "wrote candidate evidence") ||
+        !binary_replay(tools, false_source, spec, false_dir, 1, "refuted: left=0 right=1 therefore@") ||
+        !binary_replay(tools, false_source, spec, good, 2, stale) ||
+        !write_text(reordered_params, s_replace(text, "left: u8, right: u8", "right: u8, left: u8")) ||
+        !binary_replay(tools, reordered_params, spec, good, 2, stale) ||
+        !write_text(swapped_source, s_replace(text, "left - right", "right - left")) ||
+        !binary_produce(tools, swapped_source, spec, swapped, 0, "wrote candidate evidence") ||
+        !binary_replay(tools, swapped_source, spec, swapped, 1,
+            "left=0 right=1 expected=255 source=1 typed=1 llvm=1 executable=1") ||
+        !contract_replay(tools, source, spec, good, 2, stale) { return false }
+    let artifacts: [string; 3] = [AUTHORED_MLIR, AUTHORED_LLVM, AUTHORED_ELF]
+    let errors: [string; 3] = ["raw typed MLIR differs from fresh strict emission",
+        "raw LLVM differs from fresh translation", "linked ELF differs from fresh build"]
+    for i in 0..3 {
+        let suffix: string = artifacts[i]
+        if !same_bytes(good + suffix, false_dir + suffix) ||
+            !binary_substitution(tools, source, spec, good, suffix,
+                snapshot(swapped + suffix, TYPED_CERT_TOOL_CAP), errors[i]) { return false }
+    }
+    let fresh: string = "fresh binary typed obligation inventory differed"
+    return !same_bytes(good + BINARY_INVENTORY, false_dir + BINARY_INVENTORY) &&
+        binary_substitution(tools, source, spec, good, BINARY_INVENTORY,
+            snapshot(alternate + BINARY_INVENTORY, BINARY_INVENTORY_CAP), fresh) &&
+        binary_substitution(tools, false_source, spec, false_dir, BINARY_INVENTORY,
+            snapshot(good + BINARY_INVENTORY, BINARY_INVENTORY_CAP), fresh) &&
+        binary_staging_and_abi(tools, source, spec, good) &&
+        authored_pair_rows(tools, source, spec, good, BINARY_INVENTORY_MODE)
 }
 
 function authored_composition_controls(tools: AuthoredFixture) -> bool {
@@ -1034,7 +1171,8 @@ function authored_contract(flowc: string, clang: string) -> bool {
     let unsupported_source: string = t_tmp() + "/unsupported.flow"
     let unsupported_bundle: string = t_tmp() + "/authored-unsupported"
     let unsupported_claim: string = t_tmp() + "/unsupported.contract"
-    return authored_pair_controls(tools) && authored_composition_controls(tools) && authored_guard_controls(tools) &&
+    return authored_pair_controls(tools) && authored_binary_inventory_controls(tools) &&
+        authored_composition_controls(tools) && authored_guard_controls(tools) &&
         authored_guard_inventory_controls(tools) &&
         authored_join_controls(tools) && authored_join_inventory_controls(tools) &&
         contract_produce(tools, other_src, spec, false_claim) &&
