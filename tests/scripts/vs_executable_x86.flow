@@ -368,6 +368,33 @@ function persisted_typed_certificate(source: string, artifact: string, flowc: st
         reject_rebound_typed_certificate(checker, source, ir, flowc, certificate)
 }
 
+function contract_case(mode: string, src: string, exe: string, ir: string, spec: string,
+                       receipt: string, status: i32, message: string) -> bool {
+    let args: ptr<ProcStrs> = sl_of3("./flow", "tool", "tests/scripts/fixtures/vs_executable_x86/contract.flow")
+    sl_push2(args, mode, src)
+    sl_push2(args, exe, ir)
+    sl_push(args, spec)
+    let c: ptr<ProcCmd> = t_cmd(args)
+    if mode == "replay" { proc_input(c, receipt) }
+    return a_eq_int(t_run(c), status, message) && a_contains(read_text(t_out()) + read_text(t_err()), message)
+}
+
+function authored_contract(src: string, exe: string, other: string) -> bool {
+    let spec: string = t_tmp() + "/author.contract"
+    let ir: string = exe + ".mlir"
+    let claim: string = "ensures result == (x + 2) % 256\n"
+    if !write_text(spec, claim) || !contract_case("record", src, exe, ir, spec, "", 0, "contract-sha256=") { return false }
+    let receipt: string = read_text(t_out())
+    return contract_case("replay", src, exe, ir, spec, receipt, 0, "all 256 inputs") &&
+        contract_case("replay", src, exe, ir, spec, s_replace(receipt, "typed-zext-add-trunc,", ""), 2, "record differs") &&
+        contract_case("record", src, exe, other + ".mlir", spec, "", 1, "source=2 typed=1 executable=2") &&
+        contract_case("record", src, other, ir, spec, "", 1, "source=2 typed=2 executable=1") &&
+        write_text(spec, "ensures result == (x + 1) % 256\n") &&
+        contract_case("replay", src, exe, ir, spec, receipt, 2, "record differs") &&
+        contract_case("record", src, exe, ir, spec, "", 1, "x=0 expected=1 source=2 typed=2 executable=2") &&
+        write_text(spec, claim + claim) && contract_case("record", src, exe, ir, spec, "", 2, "unsupported postcondition")
+}
+
 function mlir_fixture() -> i32 {
     if !a_true("requires native Linux x86-64", s_eq(uname_s(), "Linux") && s_eq(uname_m(), "x86_64")) {
         return T_FAIL
@@ -471,6 +498,7 @@ function mlir_fixture() -> i32 {
     if add_ir.len <= 0 ||
         !a_eq_int(t_run_argv(sl_of1(add_artifact)), 1, "native add-two refutation") { return T_FAIL }
     let add_exe: Bytes = snapshot(add_artifact, 16777216)
+    if !authored_contract(add_source, add_artifact, artifact) { return T_FAIL }
     if !expect_typed_witness(add_ir, add_exe, "add-two MLIR and ELF", "x=0 expected=1 mlir=2 executable=2") ||
         !expect_typed_witness(add_ir, exe, "add-two MLIR with increment ELF", "x=0 expected=1 mlir=2 executable=1") ||
         !expect_typed_witness(checked, add_exe, "increment MLIR with add-two ELF", "x=0 expected=1 mlir=1 executable=2") {

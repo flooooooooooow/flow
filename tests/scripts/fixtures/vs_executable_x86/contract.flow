@@ -1,0 +1,69 @@
+import std.process { proc_argc, proc_argv }
+import "tools/flow_cli/sys.flow"
+import "tools/doc_examples/sha256.flow"
+import "tools/vs_executable/io.flow"
+import "tools/vs_executable/source.flow"
+import "tools/vs_executable_x86/elf.flow"
+import "tools/vs_executable_x86/machine.flow"
+
+import "tools/vs_executable_x86/typed_increment.flow"
+
+# Test-private sidecar. The caller supplies the intended postcondition separately.
+function postcondition(spec: Bytes) -> i32 {
+    if spec.len <= 0 { return -1 }
+    for n in 0..256 {
+        let line: string = "ensures result == (x + " + s_itoa(n) + ") % 256\n"
+        if spec.len == s_len(line) as i64 && memcmp(spec.data, line as ptr<u8>, spec.len) == 0 { return n }
+    }
+    return -1
+}
+
+function identity(input: Bytes) -> string {
+    return sha256_hex_bytes(input.data, input.len)
+}
+
+const CLAIM: string = "private-byte-contract/1\ntarget=linux-x86_64-static-elf64\nmodel=sysv-lea-eax-rdi-disp8-ret/1\nsymbol=increment\nobligations=source,typed-zext-add-trunc,linked-return\nassumptions=sysv-byte-call,linux-4k-rx-map,stable-code,valid-return\nassignments=256\n"
+
+function main() -> i32 {
+    if proc_argc() != 6 { return reject("expected record|replay SOURCE EXECUTABLE MLIR CONTRACT") }
+    let recording: bool = s_eq(proc_argv(1), "record")
+    if !recording && !s_eq(proc_argv(1), "replay") { return reject("invalid mode") }
+    let source: Bytes = snapshot(proc_argv(2), 4096)
+    if source.len <= 0 { return reject("source unreadable or larger than 4096 bytes") }
+    let amount: i32 = increment_source_addend(source)
+    if amount < 0 { return reject("source outside the increment fragment") }
+    let exe: Bytes = snapshot(proc_argv(3), 16777216)
+    if exe.len <= 0 { return reject("executable unreadable or larger than 16 MiB") }
+    let ir: Bytes = snapshot(proc_argv(4), 16384)
+    let spec: Bytes = snapshot(proc_argv(5), 128)
+    let delta: i32 = postcondition(spec)
+    if delta < 0 { return reject("missing or unsupported postcondition") }
+    if ir.len <= 0 { return reject("missing typed IR") }
+    let typed: i32 = typed_increment_addend(ir)
+    if typed < 0 { return reject("unsupported typed IR") }
+    let checker: Bytes = snapshot(proc_argv(0), 16777216)
+    if checker.len <= 0 { return reject("missing checker") }
+    let record: string = CLAIM + "checker-sha256=" + identity(checker) + "\ncontract-sha256=" +
+        identity(spec) + "\ntyped-sha256=" + identity(ir) + "\n" + "source-sha256=" + sha256_hex_bytes(source.data, source.len) +
+        "\nexecutable-sha256=" + sha256_hex_bytes(exe.data, exe.len) + "\n"
+    if !recording && !matches_stdin(record) { return reject("record differs from expected source or executable") }
+    let leaf: X86ElfSpan = x86_elf_increment_span(exe.data, exe.len)
+    if leaf.offset < 0 { return reject(leaf.error) }
+    let mut x: i32 = 0
+    while x < 256 {
+        let actual: i32 = x86_increment_eval(&exe.data[leaf.offset], leaf.size, x as u8)
+        if actual < 0 { return reject("unsupported x86-64 leaf instructions") }
+        let expected: i32 = (x + delta) % 256
+        let src_value: i32 = (x + amount) % 256
+        let intermediate: i32 = typed_increment_eval(typed, x as u8)
+        if intermediate != expected || actual != expected || src_value != expected {
+            outln("refuted: x=" + s_itoa(x) + " expected=" + s_itoa(expected) +
+                " source=" + s_itoa(src_value) + " typed=" + s_itoa(intermediate) + " executable=" + s_itoa(actual))
+            return 1
+        }
+        x = x + 1
+    }
+    if recording { out(record) }
+    else { outln("replayed: contract holds for all 256 inputs at source, typed IR and linked increment") }
+    return 0
+}
