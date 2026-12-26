@@ -11,7 +11,7 @@ export const AUTHORED_MLIR: string = "/program.mlir"
 export const AUTHORED_LLVM: string = "/program.ll"
 export const AUTHORED_ELF: string = "/program"
 export const AUTHORED_RECEIPT: string = "/receipt"
-export const AUTHORED_CLAIM: string = "private-authored-byte-contract/3\ntarget=linux-x86_64-static-elf64\nmodel=sysv-register-byte-return/1\nsymbol=increment\nobligations=source-expression,typed-ssa,raw-llvm-ssa,typed-returns,raw-llvm-returns,linked-return\nassumptions=sysv-byte-call,linux-4k-rx-map,stable-code,stable-tool-paths,valid-return\nassignments=256\n"
+export const AUTHORED_CLAIM: string = "private-authored-byte-contract/4\ntarget=linux-x86_64-static-elf64\nmodel=sysv-register-byte-return/1\nobligations=source-expression,typed-ssa,raw-llvm-ssa,typed-returns,raw-llvm-returns,linked-return\nassumptions=sysv-byte-call,linux-4k-rx-map,stable-code,stable-tool-paths,valid-return\nassignments=256\n"
 
 const LOWER: string = "--convert-arith-to-llvm --convert-func-to-llvm --reconcile-unrealized-casts"
 const TRANSLATE: string = "--mlir-to-llvmir"
@@ -30,16 +30,16 @@ export struct AuthoredTools {
 
 # A freestanding native smoke test for the separately supplied contract.
 # The semantic checker covers the exported leaf, independently of this driver.
-function authored_driver(claim: ptr<AuthoredExpression>) -> string {
-    let mut table: string = "static const unsigned char expected[256] = {"
+function authored_driver(symbol: string, claim: ptr<AuthoredExpression>) -> string {
+    let mut table: string = "static const unsigned char _flow_expected[256] = {"
     for x in 0..256 {
         table = table + s_itoa(authored_expr_eval(claim, x, false)) + ","
     }
-    return table + "};\nextern unsigned char increment(unsigned char);\n" +
-        "int check_increment(void) {\n    for (unsigned x = 0; x < 256; ++x)\n" +
-        "        if (increment((unsigned char)x) != expected[x]) return 1;\n" +
+    return table + "};\nextern unsigned char _flow_leaf(unsigned char) __asm__(\"" + symbol + "\");\n" +
+        "int _flow_check(void) {\n    for (unsigned x = 0; x < 256; ++x)\n" +
+        "        if (_flow_leaf((unsigned char)x) != _flow_expected[x]) return 1;\n" +
         "    return 0;\n}\n" +
-        "__asm__(\".global _start\\n.type _start,@function\\n_start:\\n call check_increment\\n" +
+        "__asm__(\".global _start\\n.type _start,@function\\n_start:\\n call _flow_check\\n" +
         " mov %eax,%edi\\n mov $60,%eax\\n syscall\\n.size _start,.-_start\\n\");\n"
 }
 
@@ -91,11 +91,12 @@ export function authored_tools(compiler: Bytes) -> AuthoredTools {
 }
 
 export function authored_header(source: Bytes, spec: Bytes, ir: Bytes, llvm: Bytes, elf: Bytes,
-                                tools: AuthoredTools, checker: Bytes, claim: ptr<AuthoredExpression>) -> string {
-    return AUTHORED_CLAIM + TYPED_CERT_SETTINGS +
+                                tools: AuthoredTools, checker: Bytes, sig: AuthoredSignature,
+                                claim: ptr<AuthoredExpression>) -> string {
+    return AUTHORED_CLAIM + "symbol=" + sig.symbol + "\nparameter=" + sig.parameter + "\n" + TYPED_CERT_SETTINGS +
         "lower=" + LOWER + "\ntranslate=" + TRANSLATE + "\ncompile=" + COMPILE +
         "\nllvm-input=" + LLVM_INPUT + "\nlink=" + LINK +
-        "\ndriver-sha256=" + typed_cert_identity(typed_cert_text(authored_driver(claim))) +
+        "\ndriver-sha256=" + typed_cert_identity(typed_cert_text(authored_driver(sig.symbol, claim))) +
         "\ncompiler-sha256=" + typed_cert_identity(tools.compiler) + "\n" + tools.identities +
         "checker-sha256=" + typed_cert_identity(checker) +
         "\nsource-sha256=" + typed_cert_identity(source) + "\ncontract-sha256=" + typed_cert_identity(spec) +
@@ -131,12 +132,12 @@ export function authored_compile_llvm(llvm: Bytes, clang: string, output: string
     return ok && closed == 0
 }
 
-export function authored_link(llvm: Bytes, tools: AuthoredTools, claim: ptr<AuthoredExpression>,
+export function authored_link(llvm: Bytes, tools: AuthoredTools, symbol: string, claim: ptr<AuthoredExpression>,
                               work: string, output: string) -> bool {
     let object: string = work + "/program.o"
     let driver: string = work + "/driver.c"
     let driver_object: string = work + "/driver.o"
-    if !authored_compile_llvm(llvm, tools.clang, object) || !write_text(driver, authored_driver(claim)) ||
+    if !authored_compile_llvm(llvm, tools.clang, object) || !write_text(driver, authored_driver(symbol, claim)) ||
         !authored_step(tools.clang, COMPILE, driver, driver_object) { return false }
 
     let args: ptr<ProcStrs> = sl_of1(tools.linker)

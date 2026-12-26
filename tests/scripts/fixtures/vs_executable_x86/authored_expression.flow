@@ -17,6 +17,11 @@ export struct AuthoredExpression {
     result: i32,
 }
 
+export struct AuthoredSignature {
+    symbol: string,
+    parameter: string,
+}
+
 struct ExpressionCursor {
     lex: Lexer,
     token: Token,
@@ -25,6 +30,7 @@ struct ExpressionCursor {
     names: [string; 8],
     locals: [i32; 8],
     local_count: i32,
+    parameter: string,
 }
 
 function expr_advance(cursor: ptr<ExpressionCursor>) {
@@ -77,7 +83,7 @@ function expr_node(expr: ptr<AuthoredExpression>, op: i32, left: i32, right: i32
 }
 
 function expr_identifier(cursor: ptr<ExpressionCursor>, expr: ptr<AuthoredExpression>) -> i32 {
-    if expr_token_is(cursor, "x") { return expr_node(expr, TOK_IDENT, 0, 0) }
+    if expr_token_is(cursor, cursor.parameter) { return expr_node(expr, TOK_IDENT, 0, 0) }
     for i in 0..cursor.local_count {
         if expr_token_is(cursor, cursor.names[i]) { return cursor.locals[i] }
     }
@@ -142,7 +148,7 @@ function expr_take(cursor: ptr<ExpressionCursor>, kind: i32, text: string) -> bo
 function expr_local(cursor: ptr<ExpressionCursor>, expr: ptr<AuthoredExpression>) -> bool {
     let slot: i32 = cursor.local_count
     if slot >= 8 || !expr_take(cursor, TOK_KEYWORD, "let") || cursor.token.kind != TOK_IDENT ||
-        expr_token_is(cursor, "x") { return false }
+        expr_token_is(cursor, cursor.parameter) { return false }
     for i in 0..slot {
         if expr_token_is(cursor, cursor.names[i]) { return false }
     }
@@ -160,19 +166,48 @@ function expr_local(cursor: ptr<ExpressionCursor>, expr: ptr<AuthoredExpression>
     return true
 }
 
+function expr_name(cursor: ptr<ExpressionCursor>) -> string {
+    let start: i32 = cursor.token.start
+    let end: i32 = cursor.token.end
+    if !cursor.valid || cursor.token.kind != TOK_IDENT || end <= start || end - start > 63 { return "" }
+    for i in start..end {
+        let c: u8 = cursor.lex.input[i]
+        let letter: bool = (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+        if !letter && (i == start || (c != 95 && (c < 48 || c > 57))) { return "" }
+    }
+    let name: string = s_slice(cursor.lex.input as string, start, end)
+    expr_advance(cursor)
+    return name
+}
+
+function expr_signature(cursor: ptr<ExpressionCursor>) -> AuthoredSignature {
+    let invalid: AuthoredSignature = AuthoredSignature { symbol: "", parameter: "" }
+    if !expr_take(cursor, TOK_KEYWORD, "export") || !expr_take(cursor, TOK_KEYWORD, "function") { return invalid }
+    let symbol: string = expr_name(cursor)
+    if symbol == "" || symbol == "main" || !expr_take(cursor, TOK_LPAREN, "(") { return invalid }
+    let parameter: string = expr_name(cursor)
+    if parameter == "" || parameter == "result" || !expr_take(cursor, TOK_COLON, ":") ||
+        !expr_take(cursor, TOK_IDENT, "u8") || !expr_take(cursor, TOK_RPAREN, ")") ||
+        !expr_take(cursor, TOK_ARROW, "->") || !expr_take(cursor, TOK_IDENT, "u8") ||
+        !expr_take(cursor, TOK_LBRACE, "{") { return invalid }
+    cursor.parameter = parameter
+    return AuthoredSignature { symbol: symbol, parameter: parameter }
+}
+
+export function authored_signature(source: Bytes) -> AuthoredSignature {
+    if source.data == null || source.len <= 0 || source.len > 4096 {
+        return AuthoredSignature { symbol: "", parameter: "" }
+    }
+    let mut cursor: ExpressionCursor = expr_cursor(source)
+    return expr_signature(&cursor)
+}
+
 export function authored_source(source: Bytes, expr: ptr<AuthoredExpression>) -> bool {
     expr.count = 0
     if source.data == null || source.len <= 0 || source.len > 4096 { return false }
-    let prefix: string = "export function increment(x: u8) -> u8 {"
-    let mut pattern: Lexer = flowc_lexer_new(prefix as ptr<u8>, s_len(prefix))
     let mut cursor: ExpressionCursor = expr_cursor(source)
-    while true {
-        let expected: Token = flowc_lexer_next(&pattern)
-        if expected.kind == TOK_EOF { break }
-        if cursor.token.kind != expected.kind ||
-            !expr_token_is(&cursor, s_slice(prefix, expected.start, expected.end)) { return false }
-        expr_advance(&cursor)
-    }
+    let sig: AuthoredSignature = expr_signature(&cursor)
+    if sig.symbol == "" { return false }
     while cursor.token.kind == TOK_KEYWORD && cursor.token.kw == KW_LET {
         if !expr_local(&cursor, expr) { return false }
     }
@@ -183,7 +218,7 @@ export function authored_source(source: Bytes, expr: ptr<AuthoredExpression>) ->
     return expr_finished(cursor)
 }
 
-export function authored_postcondition(spec: Bytes, expr: ptr<AuthoredExpression>) -> bool {
+export function authored_postcondition(spec: Bytes, parameter: string, expr: ptr<AuthoredExpression>) -> bool {
     expr.count = 0
     let prefix: string = "ensures result == ("
     let suffix: string = ") % 256\n"
@@ -196,6 +231,7 @@ export function authored_postcondition(spec: Bytes, expr: ptr<AuthoredExpression
         if spec.data[i] != 9 && (spec.data[i] < 32 || spec.data[i] > 126) { return false }
     }
     let mut cursor: ExpressionCursor = expr_cursor(Bytes { data: &spec.data[begin], len: end - begin })
+    cursor.parameter = parameter
     expr.result = expr_parse(&cursor, expr, 1, 0)
     return expr.result >= 0 && expr_finished(cursor)
 }

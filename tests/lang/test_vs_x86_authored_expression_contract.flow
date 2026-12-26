@@ -12,7 +12,7 @@ function expression() -> bool {
     let mut source: AuthoredExpression
     let mut contract: AuthoredExpression
     if !authored_source(typed_cert_text(SOURCE), &source) ||
-        !authored_postcondition(typed_cert_text(SIDECAR), &contract) { return false }
+        !authored_postcondition(typed_cert_text(SIDECAR), "x", &contract) { return false }
     for x in 0..256 {
         let step: i32 = (x * 5 + 250) & 255
         let expected: i32 = step | (x ^ (90 & ((step - 13) & 255)))
@@ -33,24 +33,29 @@ function expression() -> bool {
         !authored_source(typed_cert_text(s_replace(SOURCE, "let step:", "let mut step:")), &source) &&
         !authored_source(typed_cert_text(s_replace(SOURCE, "x * 5", "step * 5")), &source) &&
         !authored_source(typed_cert_text(SOURCE + "function extra() -> u8 { return 0 }"), &source) &&
-        !authored_postcondition(typed_cert_text(SIDECAR + SIDECAR), &contract) &&
-        !authored_postcondition(typed_cert_text("ensures result == (x % 2) % 256\n"), &contract)
+        !authored_postcondition(typed_cert_text(SIDECAR + SIDECAR), "x", &contract) &&
+        !authored_postcondition(typed_cert_text("ensures result == (x % 2) % 256\n"), "x", &contract)
 }
 
 function typed() -> bool {
     let mut graph: AuthoredTyped
-    if !authored_typed(typed_cert_text(SQUARE), &graph) { return false }
+    if !authored_typed(typed_cert_text(SQUARE), "increment", &graph) { return false }
     for x in 0..256 {
         if authored_typed_eval(&graph, x as u8) != (x * x) % 256 { return false }
     }
-    return !authored_typed(typed_cert_text(s_replace(SQUARE, "arith.extui", "arith.extsi")), &graph) &&
-        !authored_typed(typed_cert_text(s_replace(SQUARE, "muli %0, %1", "muli %0, %3")), &graph) &&
-        !authored_typed(typed_cert_text(s_replace(SQUARE, "muli %0, %1", "muli %0, %arg0")), &graph) &&
-        !authored_typed(typed_cert_text(s_replace(SQUARE, "muli %0, %1", "muli %0, %1 overflow<nsw>")), &graph) &&
-        !authored_typed(typed_cert_text(s_replace(SQUARE, "%2 = arith.muli", "%1 = arith.muli")), &graph) &&
-        !authored_typed(typed_cert_text(s_replace(SQUARE, "arith.muli", "arith.divui")), &graph) &&
-        !authored_typed(typed_cert_text(s_replace(SQUARE, "func.return %3", "func.return %2")), &graph) &&
-        !authored_typed(typed_cert_text(SQUARE + "module {}"), &graph)
+    let renamed: string = s_replace(SQUARE, "@increment", "@square_byte")
+    let extra: string = s_replace(SQUARE, "  }\n}", "  }\n  func.func private @other(i8) -> i8\n}")
+    return authored_typed(typed_cert_text(renamed), "square_byte", &graph) &&
+        !authored_typed(typed_cert_text(renamed), "increment", &graph) &&
+        !authored_typed(typed_cert_text(extra), "increment", &graph) &&
+        !authored_typed(typed_cert_text(s_replace(SQUARE, "arith.extui", "arith.extsi")), "increment", &graph) &&
+        !authored_typed(typed_cert_text(s_replace(SQUARE, "muli %0, %1", "muli %0, %3")), "increment", &graph) &&
+        !authored_typed(typed_cert_text(s_replace(SQUARE, "muli %0, %1", "muli %0, %arg0")), "increment", &graph) &&
+        !authored_typed(typed_cert_text(s_replace(SQUARE, "muli %0, %1", "muli %0, %1 overflow<nsw>")), "increment", &graph) &&
+        !authored_typed(typed_cert_text(s_replace(SQUARE, "%2 = arith.muli", "%1 = arith.muli")), "increment", &graph) &&
+        !authored_typed(typed_cert_text(s_replace(SQUARE, "arith.muli", "arith.divui")), "increment", &graph) &&
+        !authored_typed(typed_cert_text(s_replace(SQUARE, "func.return %3", "func.return %2")), "increment", &graph) &&
+        !authored_typed(typed_cert_text(SQUARE + "module {}"), "increment", &graph)
 }
 
 function machine() -> bool {
@@ -83,5 +88,17 @@ function main() -> i32 {
     if !expression() { return 1 }
     if !typed() { return 2 }
     if !machine() { return 3 }
+    let mut source: AuthoredExpression
+    let mut claim: AuthoredExpression
+    let renamed: string = "export function add_one_byte(value: u8) -> u8 { return value + 1 }"
+    let signature: AuthoredSignature = authored_signature(typed_cert_text(renamed))
+    if signature.symbol != "add_one_byte" || signature.parameter != "value" ||
+        !authored_source(typed_cert_text(renamed), &source) ||
+        !authored_postcondition(typed_cert_text("ensures result == (value + 1) % 256\n"), signature.parameter, &claim) ||
+        authored_postcondition(typed_cert_text("ensures result == (x + 1) % 256\n"), signature.parameter, &claim) ||
+        authored_source(typed_cert_text(s_replace(renamed, "add_one_byte", "_start")), &source) ||
+        authored_source(typed_cert_text(s_replace(renamed, "add_one_byte", "main")), &source) ||
+        authored_source(typed_cert_text(s_replace(renamed, "add_one_byte", "name-with-hyphen")), &source) ||
+        authored_source(typed_cert_text(s_replace(renamed, "value", "result")), &source) { return 4 }
     return 0
 }

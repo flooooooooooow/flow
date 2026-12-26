@@ -4,7 +4,7 @@ import std.process { ProcStrs }
 export const AUTHORED_LLVM_CAP: i64 = 4096
 
 # Complete one-function module emitted by the LLVM/MLIR 22 translation.
-const LLVM_HEADER: string = "; ModuleID = 'LLVMDialectModule'\nsource_filename = \"LLVMDialectModule\"\n\ndefine i8 @increment(i8 %0) {\n"
+const LLVM_PREFIX: string = "; ModuleID = 'LLVMDialectModule'\nsource_filename = \"LLVMDialectModule\"\n\ndefine i8 @"
 const LLVM_FOOTER: string = "}\n\n!llvm.module.flags = !{!0}\n\n!0 = !{i32 2, !\"Debug Info Version\", i32 3}\n"
 const LLVM_SLOTS: i32 = 64
 const LLVM_INVALID: i64 = -65
@@ -107,7 +107,7 @@ function llvm_assignment(program: ptr<AuthoredLlvm>, words: ptr<ProcStrs>) -> bo
     return true
 }
 
-export function authored_llvm(input: Bytes, program: ptr<AuthoredLlvm>) -> bool {
+export function authored_llvm(input: Bytes, symbol: string, program: ptr<AuthoredLlvm>) -> bool {
     if input.data == null || input.len <= 0 || input.len > AUTHORED_LLVM_CAP { return false }
     let mut bytes: [u8; 4097]
     for i in 0..input.len {
@@ -117,8 +117,9 @@ export function authored_llvm(input: Bytes, program: ptr<AuthoredLlvm>) -> bool 
     }
     bytes[input.len] = 0
     let text: string = &bytes[0] as string
-    if !s_starts(text, LLVM_HEADER) || !s_ends(text, LLVM_FOOTER) { return false }
-    let start: i32 = s_len(LLVM_HEADER)
+    let header: string = LLVM_PREFIX + symbol + "(i8 %0) {\n"
+    if !s_starts(text, header) || !s_ends(text, LLVM_FOOTER) { return false }
+    let start: i32 = s_len(header)
     let end: i32 = s_len(text) - s_len(LLVM_FOOTER)
     if end <= start || s_byte(text, end - 1) != 10 { return false }
     let lines: ptr<ProcStrs> = s_lines(s_slice(text, start, end))

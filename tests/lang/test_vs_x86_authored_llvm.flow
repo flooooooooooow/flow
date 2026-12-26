@@ -21,7 +21,7 @@ function staged() -> string { return HEADER + BODY + FOOTER }
 
 function rejects(text: string) -> bool {
     let mut graph: AuthoredLlvm
-    return !authored_llvm(typed_cert_text(text), &graph)
+    return !authored_llvm(typed_cert_text(text), "increment", &graph)
 }
 
 function replaces_and_rejects(from: string, to: string) -> bool {
@@ -33,18 +33,21 @@ function replaces_and_rejects(from: string, to: string) -> bool {
 function main() -> i32 {
     let mut graph: AuthoredLlvm
     let original: string = staged()
-    if !authored_llvm(typed_cert_text(original), &graph) { return 1 }
+    let renamed: string = s_replace(original, "@increment", "@add_one_byte")
+    if !authored_llvm(typed_cert_text(renamed), "add_one_byte", &graph) ||
+        authored_llvm(typed_cert_text(renamed), "increment", &graph) ||
+        !authored_llvm(typed_cert_text(original), "increment", &graph) { return 1 }
     for x in 0..256 {
         let step: i32 = (5 * x + 250) % 256
         let mixed: i32 = step ^ 90
         let expected: i32 = ((mixed - 13) & 255) | (step & 7)
         if authored_llvm_eval(&graph, x as u8) != expected { return 2 }
     }
-    if !authored_llvm(typed_cert_text(HEADER + "  ret i8 -123\n" + FOOTER), &graph) ||
+    if !authored_llvm(typed_cert_text(HEADER + "  ret i8 -123\n" + FOOTER), "increment", &graph) ||
         authored_llvm_eval(&graph, 255) != 133 { return 3 }
     let wide: string = HEADER + "  %2 = zext i8 %0 to i32\n  %3 = add i32 %2, 2147483647\n" +
         "  %4 = sub i32 %3, -2147483648\n  %5 = trunc i32 %4 to i8\n  ret i8 %5\n" + FOOTER
-    if !authored_llvm(typed_cert_text(wide), &graph) || authored_llvm_eval(&graph, 0) != 255 ||
+    if !authored_llvm(typed_cert_text(wide), "increment", &graph) || authored_llvm_eval(&graph, 0) != 255 ||
         authored_llvm_eval(&graph, 1) != 0 || authored_llvm_eval(&graph, 255) != 254 { return 4 }
 
     if !rejects("") || !rejects(HEADER + FOOTER) || !rejects(HEADER + BODY) ||

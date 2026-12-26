@@ -95,11 +95,11 @@ function typed_authored_instruction(tokens: ptr<TypedMlirTokens>, program: ptr<A
 # Read the whole compiler-emitted module. Every operand identifies a prior
 # definition with its stated width. Unknown blocks, operations or flags fail;
 # admitted dead pure operations remain recorded and independently evaluated.
-export function authored_typed(input: Bytes, program: ptr<AuthoredTyped>) -> bool {
+export function authored_typed(input: Bytes, symbol: string, program: ptr<AuthoredTyped>) -> bool {
     if input.data == null || input.len <= 0 || input.len > 4096 { return false }
     let mut tokens: TypedMlirTokens = TypedMlirTokens { input: input, next: 0 }
     if !typed_mlir_take(&tokens, "module") || !typed_mlir_take(&tokens, "{") ||
-        !typed_mlir_take(&tokens, "func.func") || !typed_mlir_take(&tokens, "@increment") ||
+        !typed_mlir_take(&tokens, "func.func") || !typed_mlir_take(&tokens, "@" + symbol) ||
         !typed_mlir_take(&tokens, "(") || !typed_mlir_take(&tokens, "%arg0") ||
         !typed_mlir_take(&tokens, ":") || !typed_mlir_take(&tokens, "i8") ||
         !typed_mlir_take(&tokens, ")") || !typed_mlir_take(&tokens, "->") ||

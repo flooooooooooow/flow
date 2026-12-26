@@ -143,6 +143,10 @@ function native_fixture() -> i32 {
         outln(span.error)
         return T_FAIL
     }
+    let named: X86ElfSpan = x86_elf_named_span(exe.data, exe.len, "increment")
+    let prefix: X86ElfSpan = x86_elf_named_span(exe.data, exe.len, "incremen")
+    if !a_true("named lookup locates exactly the complete function", named.offset == span.offset && named.size == span.size) ||
+        !a_true("named lookup rejects a prefix of an existing function", prefix.offset < 0) { return T_FAIL }
     if !replay_and_refute(source, artifact, exe, span) || !reject_malformed(source, exe, span) { return T_FAIL }
     return T_PASS
 }
@@ -471,10 +475,10 @@ function authored_truncation_control(tools: AuthoredFixture, clang: string) -> b
     # At x=2 the first truncation discards high bits from 5*2+250=260.
     # Plain trunc keeps 4 and the staged result is 85. With nuw, the
     # discarded bit makes that SSA value poison even with identical codegen.
-    if !a_true("staged raw LLVM evaluates the wrapping case x=2", authored_llvm(plain, &graph) &&
+    if !a_true("staged raw LLVM evaluates the wrapping case x=2", authored_llvm(plain, "increment", &graph) &&
             authored_llvm_eval(&graph, 2) == 85) ||
         !a_true("reject LLVM trunc nuw in the complete function model", !typed_cert_same(plain, flagged) &&
-            !authored_llvm(flagged, &graph)) || !mkdir_p(dir) ||
+            !authored_llvm(flagged, "increment", &graph)) || !mkdir_p(dir) ||
         !authored_compile_llvm(plain, clang, dir + "/plain.o") || !authored_compile_llvm(flagged, clang, dir + "/nuw.o") ||
         !a_true("plain and poison-capable truncations produce byte-identical objects",
             same_bytes(dir + "/plain.o", dir + "/nuw.o")) { return false }
@@ -514,8 +518,27 @@ function authored_contract(flowc: string, clang: string) -> bool {
         !contract_replay(tools, src, spec, first, 0, accepted) ||
         !contract_replay(tools, other_src, other_spec, second, 0, accepted) ||
         !run_build_step(sl_of1(first + AUTHORED_ELF), "run add-one driver after independent replay") ||
-        !run_build_step(sl_of1(second + AUTHORED_ELF), "run add-two driver after independent replay") ||
-        !authored_artifact_controls(tools, src, spec, first, second) { return false }
+        !run_build_step(sl_of1(second + AUTHORED_ELF), "run add-two driver after independent replay") { return false }
+
+    let renamed: string = t_root() + "/" + AUTHOR_FIXTURES + "renamed"
+    let named_output: string = t_tmp() + "/authored-renamed"
+    let parameter_only: string = t_tmp() + "/parameter-only.flow"
+    let parameter_spec: string = t_tmp() + "/parameter-only.contract"
+    let false_named: string = t_tmp() + "/false-renamed.contract"
+    let false_named_output: string = t_tmp() + "/authored-false-renamed"
+    if !contract_produce(tools, renamed + ".flow", renamed + ".contract", named_output) ||
+        !contract_replay(tools, renamed + ".flow", renamed + ".contract", named_output, 0, "exact linked add_one_byte") ||
+        !run_build_step(sl_of1(named_output + AUTHORED_ELF), "run renamed function driver after independent replay") ||
+        !contract_replay(tools, renamed + ".flow", spec, named_output, 2, "missing or unsupported postcondition") ||
+        !contract_replay(tools, renamed + ".flow", renamed + ".contract", first, 2, "receipt binding or obligation manifest differs") ||
+        !write_text(parameter_only, s_replace(read_text(renamed + ".flow"), "value", "sample")) ||
+        !write_text(parameter_spec, s_replace(read_text(renamed + ".contract"), "value", "sample")) ||
+        !contract_replay(tools, parameter_only, parameter_spec, named_output, 2, "receipt binding or obligation manifest differs") ||
+        !authored_artifact_controls(tools, src, spec, first, named_output) ||
+        !write_text(false_named, "ensures result == (value + 2) % 256\n") ||
+        !contract_produce(tools, renamed + ".flow", false_named, false_named_output) ||
+        !contract_replay(tools, renamed + ".flow", false_named, false_named_output, 1,
+            "value=0 expected=2 source=1 typed=1 llvm=1 executable=1") { return false }
 
     let programs: ptr<ProcStrs> = s_words("affine square staged")
     for i in 0..sl_len(programs) {

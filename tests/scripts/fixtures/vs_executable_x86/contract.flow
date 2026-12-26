@@ -13,8 +13,9 @@ import "tests/scripts/fixtures/vs_executable_x86/authored_llvm.flow"
 import std.process { proc_argc, proc_argv }
 
 function replay_obligations(source: ptr<AuthoredExpression>, claim: ptr<AuthoredExpression>, typed: ptr<AuthoredTyped>,
-                            llvm: ptr<AuthoredLlvm>, elf: Bytes, receipt: Bytes, header: string) -> i32 {
-    let leaf: X86ElfSpan = x86_elf_increment_span(elf.data, elf.len)
+                            llvm: ptr<AuthoredLlvm>, elf: Bytes, receipt: Bytes, header: string,
+                            sig: AuthoredSignature) -> i32 {
+    let leaf: X86ElfSpan = x86_elf_named_span(elf.data, elf.len, sig.symbol)
     if leaf.offset < 0 { return reject(leaf.error) }
     let mut checked: string = header + typed.record + llvm.record + "returns=256\n"
     let mut witness: string = ""
@@ -27,7 +28,7 @@ function replay_obligations(source: ptr<AuthoredExpression>, claim: ptr<Authored
         if original < 0 { return reject("source expression exceeds supported i32 bounds") }
         if executable < 0 { return reject("unsupported x86-64 leaf instructions") }
         if witness == "" && (original != expected || intermediate != expected || translated != expected || executable != expected) {
-            witness = "refuted: x=" + s_itoa(x) + " expected=" + s_itoa(expected) +
+            witness = "refuted: " + sig.parameter + "=" + s_itoa(x) + " expected=" + s_itoa(expected) +
                 " source=" + s_itoa(original) + " typed=" + s_itoa(intermediate) +
                 " llvm=" + s_itoa(translated) + " executable=" + s_itoa(executable)
         }
@@ -38,7 +39,7 @@ function replay_obligations(source: ptr<AuthoredExpression>, claim: ptr<Authored
         outln(witness)
         return 1
     }
-    outln("replayed: contract holds for all 256 inputs at source, fresh typed IR, fresh raw LLVM and exact linked increment")
+    outln("replayed: contract holds for all 256 inputs at source, fresh typed IR, fresh raw LLVM and exact linked " + sig.symbol)
     return 0
 }
 
@@ -49,11 +50,12 @@ function main() -> i32 {
     let spec: Bytes = snapshot(proc_argv(2), AUTHORED_SPEC_CAP)
     let compiler: Bytes = snapshot(proc_argv(3), TYPED_CERT_TOOL_CAP)
     let checker: Bytes = snapshot("/proc/self/exe", TYPED_CERT_TOOL_CAP)
-    let mut claim: AuthoredExpression
-    if !authored_postcondition(spec, &claim) { return reject("missing or unsupported postcondition") }
     if source.len <= 0 || compiler.len <= 0 || checker.len <= 0 { return reject("missing source, compiler or checker") }
+    let sig: AuthoredSignature = authored_signature(source)
     let mut expression: AuthoredExpression
-    if !authored_source(source, &expression) { return reject("source outside the authored byte fragment") }
+    if sig.symbol == "" || !authored_source(source, &expression) { return reject("source outside the authored byte fragment") }
+    let mut claim: AuthoredExpression
+    if !authored_postcondition(spec, sig.parameter, &claim) { return reject("missing or unsupported postcondition") }
 
     let dir: string = proc_argv(4)
     let ir: Bytes = snapshot(dir + AUTHORED_MLIR, TYPED_CERT_INPUT_CAP)
@@ -64,7 +66,7 @@ function main() -> i32 {
     if llvm.len <= 0 { return reject("missing raw LLVM or outside byte limit") }
     let tools: AuthoredTools = authored_tools(compiler)
     if tools.identities == "" { return reject("could not identify LLVM tools or linker") }
-    let header: string = authored_header(source, spec, ir, llvm, elf, tools, checker, &claim)
+    let header: string = authored_header(source, spec, ir, llvm, elf, tools, checker, sig, &claim)
     let prefix: i64 = s_len(header) as i64
     if receipt.len < prefix || memcmp(receipt.data, header as ptr<u8>, prefix) != 0 {
         return reject("receipt binding or obligation manifest differs")
@@ -76,14 +78,14 @@ function main() -> i32 {
     let emitted: Bytes = emit_increment_snapshot(source, tools.compiler, work + AUTHORED_MLIR)
     if !typed_cert_same(ir, emitted) { return reject("raw typed MLIR differs from fresh strict emission") }
     let mut typed: AuthoredTyped
-    if !authored_typed(emitted, &typed) { return reject("unsupported typed IR") }
+    if !authored_typed(emitted, sig.symbol, &typed) { return reject("unsupported typed IR") }
     let translated: Bytes = authored_translate(emitted, tools, work, work + AUTHORED_LLVM)
     if !typed_cert_same(llvm, translated) { return reject("raw LLVM differs from fresh translation") }
     let mut raw: AuthoredLlvm
-    if !authored_llvm(translated, &raw) { return reject("unsupported raw LLVM IR") }
+    if !authored_llvm(translated, sig.symbol, &raw) { return reject("unsupported raw LLVM IR") }
     let output: string = work + AUTHORED_ELF
-    if !authored_link(translated, tools, &claim, work, output) { return reject("fresh link failed") }
+    if !authored_link(translated, tools, sig.symbol, &claim, work, output) { return reject("fresh link failed") }
     let linked: Bytes = snapshot(output, TYPED_CERT_TOOL_CAP)
     if !typed_cert_same(elf, linked) { return reject("linked ELF differs from fresh build") }
-    return replay_obligations(&expression, &claim, &typed, &raw, linked, receipt, header)
+    return replay_obligations(&expression, &claim, &typed, &raw, linked, receipt, header, sig)
 }
