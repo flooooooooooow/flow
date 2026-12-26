@@ -63,7 +63,7 @@ import .ast {
     AST_ERROR, AST_THEOREM, AST_CLAIM_REF,
     AST_TYPE_FIXED_ARRAY, AST_TYPE_CAPABILITY, AST_TYPE_SPAN_MUTABLE,
     flowc_ast_reject_unsupported_with_deploy, AST_RECORD_UPDATE, AST_GPU_FRAME, AST_ATTR, AST_LAYOUT,
-    AST_PIPE_BLOCK, PIPE_BLOCK_FORK, PIPE_BLOCK_CHOOSE, AST_IDENT_FORK_SRC, AST_VECTOR_LIT,
+    AST_PIPE_BLOCK, AST_TRY, PIPE_BLOCK_FORK, PIPE_BLOCK_CHOOSE, AST_IDENT_FORK_SRC, AST_VECTOR_LIT,
     AST_SORT_BY, AST_CALL_PIPE_FIND
 }
 import .mlir_core {
@@ -19044,7 +19044,12 @@ struct Fork {
     mod_cur: i32,
     # statements hoisted ahead of the current one
     hoist: ptr<i32>,
-    nhoist: i32
+    nhoist: i32,
+    # `?`: its counter, the enclosing function's return type, and the depth of
+    # positions that may not run exactly once before the statement
+    ntry: i32,
+    ret: i32,
+    maybe: i32
 }
 
 function mfk_xname(m: ptr<Mlg>, prefix: string, n: i32, out_e: ptr<i32>) -> i32 {
@@ -19148,6 +19153,7 @@ function mfk_call_ret(m: ptr<Mlg>, v: i32) -> i32 {
 }
 
 function mfk_resolve(m: ptr<Mlg>, fk: ptr<Fork>, e: i32, can_hoist: i32) -> i32
+function mfk_member(m: ptr<Mlg>, s: i32, e: i32, name: string) -> i32
 
 function mfk_resolve_chain(m: ptr<Mlg>, fk: ptr<Fork>, head: i32, can_hoist: i32) -> i32 {
     if head == AST_NONE or head < 0 {
@@ -19332,6 +19338,62 @@ function mfk_lower_choose(m: ptr<Mlg>, fk: ptr<Fork>, id: i32, can_hoist: i32) -
     return mfk_ident(m, tns, tne)
 }
 
+# `r?`: `let __try_N = r` and `if !__try_N.is_ok { return __try_N }` ahead of
+# the statement, and `__try_N.value` in its place.
+function mfk_lower_try(m: ptr<Mlg>, fk: ptr<Fork>, e: i32) -> i32 {
+    let operand: i32 = mfk_resolve(m, fk, m[0].arena.nodes[e].a, 1)
+    if fk[0].maybe > 0 {
+        mlg_refuse(m, e, "? where it may not run, or may run more than once")
+        return e
+    }
+    if fk[0].ret == AST_NONE {
+        mlg_refuse(m, e, "? in a function with no declared return type")
+        return e
+    }
+    let at: i32 = m[0].arena.nodes[e].start
+    let mut te: i32 = 0
+    let ts: i32 = mfk_xname(m, "__try_", fk[0].ntry, &te)
+    fk[0].ntry = fk[0].ntry + 1
+    let lt: i32 = mlg_new_node(m, AST_LET, at)
+    m[0].arena.nodes[lt].name_start = ts
+    m[0].arena.nodes[lt].name_end = te
+    m[0].arena.nodes[lt].a = fk[0].ret
+    m[0].arena.nodes[lt].b = operand
+    mfk_push_hoist(m, fk, lt)
+
+    let failed: i32 = mlg_new_node(m, AST_UNARY, at)
+    m[0].arena.nodes[failed].ival = TOK_BANG
+    m[0].arena.nodes[failed].a = mfk_member(m, ts, te, "is_ok")
+    let back: i32 = mlg_new_node(m, AST_RETURN, at)
+    m[0].arena.nodes[back].a = mfk_ident(m, ts, te)
+    let blk: i32 = mlg_new_node(m, AST_BLOCK, at)
+    m[0].arena.nodes[blk].a = back
+    let guard: i32 = mlg_new_node(m, AST_IF, at)
+    m[0].arena.nodes[guard].a = failed
+    m[0].arena.nodes[guard].b = blk
+    mfk_push_hoist(m, fk, guard)
+    return mfk_member(m, ts, te, "value")
+}
+
+# The field access `src[s..e].name`.
+function mfk_member(m: ptr<Mlg>, s: i32, e: i32, name: string) -> i32 {
+    let n: i32 = strlen(name) as i32
+    let ns: i32 = mlg_xput(m, name, n)
+    let f: i32 = mlg_new_node(m, AST_FIELD_ACCESS, s)
+    m[0].arena.nodes[f].a = mfk_ident(m, s, e)
+    m[0].arena.nodes[f].name_start = ns
+    m[0].arena.nodes[f].name_end = ns + n
+    return f
+}
+
+# mfk_resolve over an operand that may not run exactly once.
+function mfk_resolve_maybe(m: ptr<Mlg>, fk: ptr<Fork>, e: i32, can_hoist: i32) -> i32 {
+    fk[0].maybe = fk[0].maybe + 1
+    let v: i32 = mfk_resolve(m, fk, e, can_hoist)
+    fk[0].maybe = fk[0].maybe - 1
+    return v
+}
+
 # fork_records._resolve over an expression (children first).
 function mfk_resolve(m: ptr<Mlg>, fk: ptr<Fork>, e: i32, can_hoist: i32) -> i32 {
     if e == AST_NONE or e < 0 or m[0].err != 0 {
@@ -19355,19 +19417,33 @@ function mfk_resolve(m: ptr<Mlg>, fk: ptr<Fork>, e: i32, can_hoist: i32) -> i32 
         let src: i32 = mfk_source(m, fk, src0, can_hoist)
         return mfk_lower_fork(m, fk, e, src)
     }
+    if k == AST_TRY {
+        return mfk_lower_try(m, fk, e)
+    }
     if k == AST_BLOCK or k == AST_TYPE or k == AST_FN {
         # nested blocks (lambda bodies) are statement lists of their own
         if k == AST_FN {
+            let ret: i32 = fk[0].ret
+            let maybe: i32 = fk[0].maybe
+            fk[0].ret = m[0].arena.nodes[e].b
+            fk[0].maybe = 0
             mfk_block(m, fk, m[0].arena.nodes[e].c)
+            fk[0].ret = ret
+            fk[0].maybe = maybe
         }
         return e
     }
     if k == AST_CALL or k == AST_BINOP or k == AST_UNARY or k == AST_FIELD_ACCESS or k == AST_INDEX or k == AST_CAST or k == AST_STRUCT_LIT or k == AST_ARRAY_LIT or k == AST_IF_EXPR or k == AST_FIELD {
         m[0].arena.nodes[e].a = mfk_resolve_chain(m, fk, m[0].arena.nodes[e].a, can_hoist)
-        if k == AST_BINOP or k == AST_INDEX or k == AST_IF_EXPR {
+        let op: i32 = m[0].arena.nodes[e].ival
+        if k == AST_IF_EXPR or (k == AST_BINOP and (op == TOK_AMPAMP or op == TOK_BARBAR)) {
+            m[0].arena.nodes[e].b = mfk_resolve_maybe(m, fk, m[0].arena.nodes[e].b, can_hoist)
+        } elif k == AST_BINOP or k == AST_INDEX {
             m[0].arena.nodes[e].b = mfk_resolve(m, fk, m[0].arena.nodes[e].b, can_hoist)
         }
-        if k == AST_INDEX or k == AST_IF_EXPR or k == AST_STRUCT_LIT {
+        if k == AST_IF_EXPR {
+            m[0].arena.nodes[e].c = mfk_resolve_maybe(m, fk, m[0].arena.nodes[e].c, can_hoist)
+        } elif k == AST_INDEX or k == AST_STRUCT_LIT {
             m[0].arena.nodes[e].c = mfk_resolve(m, fk, m[0].arena.nodes[e].c, can_hoist)
         }
         return e
@@ -19411,7 +19487,11 @@ function mfk_stmt(m: ptr<Mlg>, fk: ptr<Fork>, st: i32) {
         m[0].arena.nodes[st].b = mfk_resolve(m, fk, m[0].arena.nodes[st].b, 1)
         return
     }
-    if k == AST_RETURN or k == AST_EXPR_STMT or k == AST_DEFER {
+    if k == AST_DEFER {
+        m[0].arena.nodes[st].a = mfk_resolve_maybe(m, fk, m[0].arena.nodes[st].a, 1)
+        return
+    }
+    if k == AST_RETURN or k == AST_EXPR_STMT {
         m[0].arena.nodes[st].a = mfk_resolve(m, fk, m[0].arena.nodes[st].a, 1)
         return
     }
@@ -19420,7 +19500,11 @@ function mfk_stmt(m: ptr<Mlg>, fk: ptr<Fork>, st: i32) {
         return
     }
     if k == AST_IF or k == AST_WHILE {
-        m[0].arena.nodes[st].a = mfk_resolve(m, fk, m[0].arena.nodes[st].a, 1)
+        if k == AST_WHILE {
+            m[0].arena.nodes[st].a = mfk_resolve_maybe(m, fk, m[0].arena.nodes[st].a, 1)
+        } else {
+            m[0].arena.nodes[st].a = mfk_resolve(m, fk, m[0].arena.nodes[st].a, 1)
+        }
         mfk_block(m, fk, m[0].arena.nodes[st].b)
         if k == AST_IF {
             mfk_block(m, fk, m[0].arena.nodes[st].c)
@@ -19457,7 +19541,7 @@ function mlg_desugar_forks(m: ptr<Mlg>, root: i32) {
     let mut any: i32 = 0
     let mut i: i32 = 0
     while i < m[0].arena.len {
-        if m[0].arena.nodes[i].kind == AST_PIPE_BLOCK {
+        if m[0].arena.nodes[i].kind == AST_PIPE_BLOCK or m[0].arena.nodes[i].kind == AST_TRY {
             any = 1
         }
         i = i + 1
@@ -19469,7 +19553,7 @@ function mlg_desugar_forks(m: ptr<Mlg>, root: i32) {
     let mut fk: Fork = Fork {
         tmp: mlg_alloc_i32(nm), chs: mlg_alloc_i32(nm), nrec: mlg_alloc_i32(nm),
         rec_node: mlg_alloc_i32(256), rec_mod: mlg_alloc_i32(256), nrecs: 0, mod_cur: 0,
-        hoist: mlg_alloc_i32(256), nhoist: 0
+        hoist: mlg_alloc_i32(256), nhoist: 0, ntry: 0, ret: AST_NONE, maybe: 0
     }
     let fkp: ptr<Fork> = &fk
     m[0].fk_root = root
@@ -19479,6 +19563,7 @@ function mlg_desugar_forks(m: ptr<Mlg>, root: i32) {
         fk.mod_cur = mlg_module_of(m, m[0].arena.nodes[item].start)
         m[0].fk_mod = fk.mod_cur
         if mlg_kind(m, d) == AST_FN {
+            fk.ret = m[0].arena.nodes[d].b
             mfk_block(m, fkp, m[0].arena.nodes[d].c)
         }
         item = m[0].arena.nodes[item].next
