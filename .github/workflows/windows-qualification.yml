@@ -22,6 +22,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Regenerate compiler from the bootstrap seed
+        env:
+          CFLAGS: -O0
         run: ./compiler/scripts/bootstrap_from_c.sh --regen
       - uses: actions/upload-artifact@v4
         with:
@@ -65,7 +67,11 @@ jobs:
         run: |
           set -euo pipefail
           clang -O1 build/windows-source/flowc_stage_a.c -o build/flowc-windows.exe -lm
-          ./build/flowc-windows.exe | tee build/windows-selftest.log
+          llvm-readobj --file-headers --coff-imports build/flowc-windows.exe > build/windows-pe.log
+          cat build/windows-pe.log
+          grep -F 'IMAGE_FILE_MACHINE_AMD64' build/windows-pe.log
+          if grep -Fi 'msys-2.0.dll' build/windows-pe.log; then exit 1; fi
+          ./build/flowc-windows.exe | tr -d '\r' | tee build/windows-selftest.log
           grep -Fx 'flowc: PASS' build/windows-selftest.log
       - name: Compile and execute C and MLIR fixtures
         run: |
@@ -88,4 +94,14 @@ jobs:
             printf 'exit=0\n' >> "$stem-mlir.normalized"
             diff -u "compiler/fixtures/mlir/$fixture.out" "$stem-c.normalized"
             diff -u "$stem-c.normalized" "$stem-mlir.normalized"
+            cat "$stem-mlir.normalized"
           done
+      - name: Exercise Windows memory and compile profiling
+        run: |
+          set -euo pipefail
+          FLOWC_PROFILE=json FLOWC_IN=tests/cgen/mem_profile.flow FLOWC_OUT=build/windows-profile.c ./build/flowc-windows.exe 2> build/windows-compile-profile.log
+          grep -F 'flow-compile-profile/1' build/windows-compile-profile.log
+          clang -O1 build/windows-profile.c -o build/windows-profile.exe -lm
+          FLOW_MEM_PROFILE=1 ./build/windows-profile.exe 2> build/windows-memory-profile.log
+          cat build/windows-memory-profile.log
+          grep -E 'peak RSS \(kB\) *: [1-9][0-9]*' build/windows-memory-profile.log
