@@ -1992,104 +1992,6 @@ function mlg_fn_ret_mt(m: ptr<Mlg>, k: i32) -> i32 {
 # ---------------------------------------------------------------------------
 function mlg_expr_mt(m: ptr<Mlg>, e: i32) -> i32
 
-
-function mlg_emit_try(m: ptr<Mlg>, e: i32) -> i32 {
-    let a: i32 = m[0].arena.nodes[e].a
-    if a == AST_NONE { return V_NONE }
-
-    let try_v: i32 = mlg_emit_expr(m, a)
-    let try_mt: i32 = mlg_expr_ft(m, a)
-
-    let nfields: i32 = mlg_struct_nfields(m, try_mt)
-    let mut fi_is_ok: i32 = AST_NONE
-    let mut fi_value: i32 = AST_NONE
-
-    let mut i: i32 = 0
-    while i < nfields {
-        let f: i32 = mlg_struct_field_at(m, try_mt, i)
-        let name_start: i32 = m[0].arena.nodes[f].name_start
-        let name_end: i32 = m[0].arena.nodes[f].name_end
-        if mlg_span_is(m, name_start, name_end, "is_ok") == 1 {
-            fi_is_ok = i
-        } elif mlg_span_is(m, name_start, name_end, "value") == 1 {
-            fi_value = i
-        }
-        i = i + 1
-    }
-
-    if fi_is_ok == AST_NONE or fi_value == AST_NONE {
-        mlg_refuse(m, e, "try over a struct without is_ok and value fields")
-        return V_NONE
-    }
-
-    let is_ok_v: i32 = mlg_new_val(m, MT_I1)
-    mlg_line(m)
-    mlg_v(m, is_ok_v)
-    mlg_s(m, " = llvm.extractvalue ")
-    mlg_v(m, try_v)
-    mlg_s(m, "[")
-    mlg_i(m, fi_is_ok)
-    mlg_s(m, "] : ")
-    mlg_put_type(m, try_mt)
-    mlg_nl(m)
-
-    # scf.if %is_ok -> value_type
-    let v_field: i32 = mlg_struct_field_at(m, try_mt, fi_value)
-    let vt: i32 = mlg_field_member_mt(m, v_field)
-
-    let if_res: i32 = mlg_new_val(m, vt)
-    mlg_line(m)
-    mlg_v(m, if_res)
-    mlg_s(m, " = scf.if ")
-    mlg_v(m, is_ok_v)
-    mlg_s(m, " -> ")
-    mlg_put_type(m, vt)
-    mlg_s(m, " {\n")
-
-    let ok_val: i32 = mlg_new_val(m, vt)
-    mlg_line(m)
-    mlg_v(m, ok_val)
-    mlg_s(m, " = llvm.extractvalue ")
-    mlg_v(m, try_v)
-    mlg_s(m, "[")
-    mlg_i(m, fi_value)
-    mlg_s(m, "] : ")
-    mlg_put_type(m, try_mt)
-    mlg_nl(m)
-
-    mlg_line(m)
-    mlg_s(m, "scf.yield ")
-    mlg_v(m, ok_val)
-    mlg_s(m, " : ")
-    mlg_put_type(m, vt)
-    mlg_s(m, "\n} else {\n")
-
-    # The else branch -> early return
-    # we just func.return the error.
-    mlg_line(m)
-    mlg_s(m, "func.return ")
-    mlg_v(m, try_v)
-    mlg_s(m, " : ")
-    mlg_put_type(m, try_mt)
-    mlg_s(m, "\n")
-
-    # Since we abort (func.return), we need a dummy yield to satisfy scf.if types
-    let dummy: i32 = mlg_new_val(m, vt)
-    mlg_line(m)
-    mlg_v(m, dummy)
-    mlg_s(m, " = llvm.mlir.undef : ")
-    mlg_put_type(m, vt)
-    mlg_nl(m)
-    mlg_line(m)
-    mlg_s(m, "scf.yield ")
-    mlg_v(m, dummy)
-    mlg_s(m, " : ")
-    mlg_put_type(m, vt)
-    mlg_s(m, "\n}\n")
-
-    return if_res
-}
-
 function mlg_expr_ft(m: ptr<Mlg>, e: i32) -> i32
 
 function mlg_method_call_node(m: ptr<Mlg>, e: i32) -> i32
@@ -2131,10 +2033,29 @@ function mlg_is_span_len(m: ptr<Mlg>, e: i32) -> i32 {
     return mlg_ft_is_span(m, mlg_expr_ft(m, m[0].arena.nodes[e].a))
 }
 
+# How many levels of types a and b agree by name, from the outside in:
+# `ptr<Lexer>` and `ptr<Token>` agree on one.
+function mlg_ft_agree(m: ptr<Mlg>, a: i32, b: i32) -> i32 {
+    let mut x: i32 = a
+    let mut y: i32 = b
+    let mut n: i32 = 0
+    while x >= 0 and y >= 0 and x != AST_NONE and y != AST_NONE {
+        if mlg_kind(m, x) != AST_TYPE or mlg_kind(m, y) != AST_TYPE or mlg_span_eq(m, mlg_ns(m, x), mlg_ne(m, x), mlg_ns(m, y), mlg_ne(m, y)) == 0 {
+            return n
+        }
+        n = n + 1
+        x = m[0].arena.nodes[x].a
+        y = m[0].arena.nodes[y].a
+    }
+    return n
+}
+
 # The overload of function k (a table entry for the call's name) that call
 # e fits best: an argument whose MLIR type equals the parameter's scores
-# 10, plus 1 when the Flow type names agree; an integer literal fits i32
-# best. Ties go to the earlier definition. k itself when not overloaded.
+# 10, plus 1 when the Flow type names agree and 1 more for each level of
+# pointee that does; an integer literal fits i32 best. Ties go to the
+# caller's own module, then to the earlier definition. k itself when not
+# overloaded.
 function mlg_find_fn_call(m: ptr<Mlg>, e: i32, k: i32) -> i32 {
     if k < 0 or m[0].fn_ovl[k] == 0 {
         return k
@@ -2143,6 +2064,7 @@ function mlg_find_fn_call(m: ptr<Mlg>, e: i32, k: i32) -> i32 {
     let here: i32 = mlg_module_of(m, mlg_ns(m, e)) + 1
     let mut best: i32 = k
     let mut best_score: i32 = 0 - 1
+    let mut best_own: i32 = 0
     let mut q: i32 = 0
     while q < m[0].nfn {
         let g: i32 = m[0].fn_node[q]
@@ -2185,17 +2107,15 @@ function mlg_find_fn_call(m: ptr<Mlg>, e: i32, k: i32) -> i32 {
                     score = score + 1
                 }
                 let aft: i32 = mlg_expr_ft(m, a)
-                if aft >= 0 and pt != AST_NONE and mlg_kind(m, aft) == AST_TYPE {
-                    if mlg_span_eq(m, mlg_ns(m, aft), mlg_ne(m, aft), mlg_ns(m, pt), mlg_ne(m, pt)) == 1 {
-                        score = score + 1
-                    }
-                }
+                score = score + mlg_ft_agree(m, aft, pt)
                 a = m[0].arena.nodes[a].next
                 p = m[0].arena.nodes[p].next
             }
-            if score > best_score or (score == best_score and m[0].fn_mod[q] != 0) {
+            let own: i32 = if mlg_module_of(m, m[0].arena.nodes[g].start) + 1 == here { 1 } else { 0 }
+            if score > best_score or (score == best_score and own > best_own) {
                 best = q
                 best_score = score
+                best_own = own
             }
         }
         q = q + 1
