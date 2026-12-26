@@ -17,6 +17,7 @@ export const AUTHORED_RECEIPT: string = "/receipt"
 export const AUTHORED_CLAIM: string = "private-authored-byte-contract/5\ntarget=linux-x86_64-static-elf64\nmodel=sysv-register-byte-return/1\nobligations=source-expression,source-assertions,typed-ssa,raw-llvm-ssa,typed-returns,raw-llvm-returns,linked-return\nassumptions=sysv-byte-call,linux-4k-rx-map,stable-code,stable-tool-paths,valid-return\nassignments=256\n"
 
 const LOWER: string = "--convert-arith-to-llvm --convert-func-to-llvm --reconcile-unrealized-casts"
+const GUARD_LOWER: string = "--convert-arith-to-llvm --convert-cf-to-llvm --convert-func-to-llvm --reconcile-unrealized-casts"
 const TRANSLATE: string = "--mlir-to-llvmir"
 const COMPILE: string = "--target=x86_64-unknown-linux-gnu --no-default-config -O2 -fno-pie -ffunction-sections -fcf-protection=none -fno-stack-protector -ffreestanding -c"
 const LLVM_INPUT: string = "-x ir"
@@ -123,13 +124,17 @@ export function authored_tools(compiler: Bytes) -> AuthoredTools {
 export function authored_header(source: Bytes, spec: Bytes, ir: Bytes, llvm: Bytes, elf: Bytes,
                                 tools: AuthoredTools, checker: Bytes, sig: AuthoredSignature,
                                 claim: ptr<AuthoredExpression>) -> string {
-    let profile: string = if sig.second == "" { AUTHORED_CLAIM } else {
+    let base: string = if sig.second == "" { AUTHORED_CLAIM } else {
         s_replace(s_replace(AUTHORED_CLAIM, "/5\n", "/6\n"), "assignments=256\n",
             "assignments=65536\nrows=u8-u8-u8-lexicographic\n")
     }
+    let profile: string = if claim.guarded {
+        s_replace(s_replace(AUTHORED_CLAIM, "/5\n", "/7\n"),
+            "model=sysv-register-byte-return/1\n", "model=sysv-dil-equality-cmov/1\ncfg=byte-equality-two-returns/1\n")
+    } else { base }
     let second: string = if sig.second == "" { "" } else { "second-parameter=" + sig.second + "\n" }
     return profile + "symbol=" + sig.symbol + "\nparameter=" + sig.parameter + "\n" + second + TYPED_CERT_SETTINGS +
-        "lower=" + LOWER + "\ntranslate=" + TRANSLATE + "\ncompile=" + COMPILE +
+        "lower=" + (if claim.guarded { GUARD_LOWER } else { LOWER }) + "\ntranslate=" + TRANSLATE + "\ncompile=" + COMPILE +
         "\nllvm-input=" + LLVM_INPUT + "\nlink=" + LINK +
         "\ndriver-sha256=" + typed_cert_identity(typed_cert_text(authored_driver(sig, claim))) +
         "\ncompiler-sha256=" + typed_cert_identity(tools.compiler) + "\n" + tools.identities +
@@ -148,11 +153,15 @@ function authored_step(tool: string, flags: string, input: string, output: strin
 }
 
 export function authored_translate(ir: Bytes, tools: AuthoredTools, work: string, output: string) -> Bytes {
+    return authored_translate_profile(ir, tools, work, output, false)
+}
+
+export function authored_translate_profile(ir: Bytes, tools: AuthoredTools, work: string, output: string, guarded: bool) -> Bytes {
     let failed: Bytes = Bytes { data: null, len: -1 }
     let lowered: string = work + "/lowered.mlir"
     let fd: i32 = seal_increment_input(ir.data, ir.len)
     if fd < 0 { return failed }
-    let ok: bool = authored_step(tools.opt, LOWER, increment_sealed_path(fd), lowered)
+    let ok: bool = authored_step(tools.opt, if guarded { GUARD_LOWER } else { LOWER }, increment_sealed_path(fd), lowered)
     let closed: i32 = close(fd)
     if !ok || closed != 0 || !authored_step(tools.translate, TRANSLATE, lowered, output) { return failed }
     return snapshot(output, AUTHORED_LLVM_CAP)

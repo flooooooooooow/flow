@@ -34,6 +34,17 @@ The linked entry must satisfy the existing straight-line machine model.
 This requires the build to inline or otherwise eliminate the call from
 the entry. The helper's separately emitted machine code has no guarantee.
 
+`guarded_byte.flow` exercises one unary entry that directly compares its
+byte parameter with a byte literal and returns a byte literal on either
+path. Both paths can contain the existing equality assertions, which replay
+checks only when the path is taken. The single-line private sidecar uses
+`ensures result == if value == 173 { 53 } else { 91 }`. Its receipt records
+the complete admitted typed and LLVM CFG shapes, source assertion sequences,
+and all 256 ordered path/result rows. The x86 model admits only the complete
+18-byte shape with a DIL byte comparison, two immediate moves, an EAX
+equality conditional move and a terminal return. Different compiler
+instruction selections can be unsupported.
+
 Approve a separate sidecar with one line of the form
 `ensures result == (expression) % 256`, followed by a newline. Use the
 source parameter names (for example, `left` and `right`) and the same literals,
@@ -52,7 +63,7 @@ checker="$(./flow tool --path "$fixtures/contract.flow")"
 producer="$(./flow tool --path "$fixtures/contract_producer.flow")"
 scratch="$(mktemp -d)"
 
-for name in increment add_two affine square staged renamed proved distance composed; do
+for name in increment add_two affine square staged renamed proved distance composed guarded_byte; do
   "$producer" "$fixtures/$name.flow" "$fixtures/$name.contract" \
     "$compiler" "$checker" "$scratch/$name" &&
   "$checker" "$fixtures/$name.flow" "$fixtures/$name.contract" \
@@ -104,10 +115,12 @@ separate linked return claim. The compiler erases assertions, so they
 make no claim about the existence of corresponding native locals.
 Exit 0 means all supported obligations hold, exit 1 gives a
 counterexample, and exit 2 reports unsupported or mismatched evidence.
-Unary receipts retain the text-only version 5 format. Version 6 binary
+Straight-line unary receipts retain the text-only version 5 format. Version 6 binary
 receipts have a bounded text preamble followed by precisely 196,608 bytes.
 Each three-byte row records the first input, second input and expected result
-in lexicographic order. Replay checks every row and EOF.
+in lexicographic order. Guarded unary receipts use text-only version 7 and
+record the selected source path and expected result for every input.
+Replay checks every row and EOF.
 
 Run the produced drivers separately after successful replay for the native
 smoke observation. The proof applies to a direct System V byte call of
@@ -117,8 +130,8 @@ tools, their stable paths, libraries and host, the understood source and
 typed and LLVM fragments, and the caller's sidecar approval.
 
 The proof covers the admitted bounded return-value profile. Calls outside
-the two-function form, imports, mutation, memory, effects, control flow,
-comparisons in executable code, shifts, division, `assume`, proof methods
+the two-function form, imports, mutation, memory, effects, other control
+flow and executable comparisons, shifts, division, `assume`, proof methods
 and loop invariants are outside
 this profile and fail closed. In particular, comparisons and shifts remain
 excluded pending the C-versus-typed narrowing decision recorded in #2116.

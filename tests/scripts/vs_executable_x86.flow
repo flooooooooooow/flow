@@ -645,6 +645,54 @@ function authored_composition_controls(tools: AuthoredFixture) -> bool {
         contract_replay(tools, source, spec, positive, 2, "incomplete or changed proof obligations")
 }
 
+function authored_guard_controls(tools: AuthoredFixture) -> bool {
+    let base: string = t_root() + "/" + AUTHOR_FIXTURES + "guarded_byte"
+    let source: string = base + ".flow"
+    let spec: string = base + ".contract"
+    let good: string = t_tmp() + "/guarded-good"
+    let false_hit: string = t_tmp() + "/guarded-false-hit.flow"
+    let erased_hit: string = t_tmp() + "/guarded-erased-hit"
+    let false_miss: string = t_tmp() + "/guarded-false-miss.flow"
+    let erased_miss: string = t_tmp() + "/guarded-erased-miss"
+    let changed_guard: string = t_tmp() + "/guarded-changed.flow"
+    let changed: string = t_tmp() + "/guarded-changed"
+    let swapped_source: string = t_tmp() + "/guarded-swapped.flow"
+    let swapped: string = t_tmp() + "/guarded-swapped"
+    if !contract_produce(tools, source, spec, good) ||
+        !contract_replay(tools, source, spec, good, 0, "all 256 guard paths and returns") ||
+        !a_eq_int(t_run_argv(sl_of1(good + AUTHORED_ELF)), 0, "native guarded contract") ||
+        !write_text(false_hit, s_replace(read_text(source), "therefore value == 173", "therefore value == 172")) ||
+        !contract_produce(tools, false_hit, spec, erased_hit) ||
+        !same_bytes(good + AUTHORED_ELF, erased_hit + AUTHORED_ELF) ||
+        !contract_replay(tools, false_hit, spec, erased_hit, 1, "refuted: value=173 therefore@") ||
+        !write_text(false_miss, s_replace(read_text(source), "therefore 91 == 91", "therefore value == 173")) ||
+        !contract_produce(tools, false_miss, spec, erased_miss) ||
+        !same_bytes(good + AUTHORED_ELF, erased_miss + AUTHORED_ELF) ||
+        !contract_replay(tools, false_miss, spec, erased_miss, 1, "refuted: value=0 therefore@") ||
+        !write_text(changed_guard, s_replace(read_text(source), "value == 173", "value == 174")) ||
+        !contract_replay(tools, changed_guard, spec, good, 2, "receipt binding or obligation manifest differs") ||
+        !contract_produce(tools, changed_guard, spec, changed) ||
+        !contract_replay(tools, changed_guard, spec, changed, 1,
+            "value=173 expected=53 source=91 typed=91 llvm=91 executable=91") ||
+        !write_text(swapped_source, s_replace(s_replace(s_replace(read_text(source),
+            "return 53", "return 0"), "return 91", "return 53"), "return 0", "return 91")) ||
+        !contract_produce(tools, swapped_source, spec, swapped) ||
+        !contract_replay(tools, swapped_source, spec, swapped, 1, "value=0 expected=91 source=53") ||
+        !authored_crossed(tools, source, spec, good, swapped, AUTHORED_MLIR,
+            "raw typed MLIR differs from fresh strict emission", false) ||
+        !authored_crossed(tools, source, spec, good, swapped, AUTHORED_LLVM,
+            "raw LLVM differs from fresh translation", false) ||
+        !authored_crossed(tools, source, spec, good, swapped, AUTHORED_ELF,
+            "linked ELF differs from fresh build", false) { return false }
+    let receipt: string = good + AUTHORED_RECEIPT
+    let contents: string = read_text(receipt)
+    let hit: string = "path=173,hit,53\n"
+    return s_contains(contents, hit) && write_text(receipt, s_replace(contents, hit, "")) &&
+        contract_replay(tools, source, spec, good, 2, "incomplete or changed proof obligations") &&
+        write_text(receipt, s_replace(contents, hit, "path=173,miss,53\n")) &&
+        contract_replay(tools, source, spec, good, 2, "incomplete or changed proof obligations")
+}
+
 function authored_contract(flowc: string, clang: string) -> bool {
     let producer_args: ptr<ProcStrs> = sl_of3("./flow", "tool", "--path")
     sl_push(producer_args, AUTHOR_FIXTURES + "contract_producer.flow")
@@ -721,7 +769,7 @@ function authored_contract(flowc: string, clang: string) -> bool {
     let unsupported_source: string = t_tmp() + "/unsupported.flow"
     let unsupported_bundle: string = t_tmp() + "/authored-unsupported"
     let unsupported_claim: string = t_tmp() + "/unsupported.contract"
-    return authored_pair_controls(tools) && authored_composition_controls(tools) &&
+    return authored_pair_controls(tools) && authored_composition_controls(tools) && authored_guard_controls(tools) &&
         contract_produce(tools, other_src, spec, false_claim) &&
         contract_replay(tools, other_src, spec, false_claim, 1, "x=0 expected=1 source=2 typed=2 llvm=2 executable=2") &&
         write_text(unsupported_source, s_replace(read_text(src), "x + 1", "x as u8")) &&
