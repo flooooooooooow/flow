@@ -116,7 +116,9 @@ function machine_modrm(m: ptr<AuthoredMachine>, op: i32, rex: i32, movzx: bool) 
         return op == 0xf6 && group == 4 && m.low[0] >= 0 && machine_write(m, 0, m.low[0] * m.low[rm])
     }
     if op == 0xfe {
-        return (rex & 4) == 0 && group == 1 && machine_alu(m, 5, rm, 1)
+        # FE /0 increments and FE /1 decrements a byte register.
+        if (rex & 4) != 0 || group > 1 { return false }
+        return machine_alu(m, if group == 0 { 0 } else { 5 }, rm, 1)
     }
     if reg < 0 || (op & 7) > 3 { return false }
     let dest: i32 = if (op & 2) == 0 { rm } else { reg }
