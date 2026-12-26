@@ -1,0 +1,167 @@
+import "tools/flow_cli/sys.flow"
+import std.process { ProcStrs }
+
+export const AUTHORED_LLVM_CAP: i64 = 4096
+
+# Complete one-function module emitted by the LLVM/MLIR 22 translation.
+const LLVM_HEADER: string = "; ModuleID = 'LLVMDialectModule'\nsource_filename = \"LLVMDialectModule\"\n\ndefine i8 @increment(i8 %0) {\n"
+const LLVM_FOOTER: string = "}\n\n!llvm.module.flags = !{!0}\n\n!0 = !{i32 2, !\"Debug Info Version\", i32 3}\n"
+const LLVM_SLOTS: i32 = 64
+const LLVM_INVALID: i64 = -65
+
+const L_ZEXT: i32 = 1
+const L_TRUNC: i32 = 2
+const L_ADD: i32 = 3
+const L_SUB: i32 = 4
+const L_MUL: i32 = 5
+const L_AND: i32 = 6
+const L_OR: i32 = 7
+const L_XOR: i32 = 8
+
+struct AuthoredLlvmInstruction {
+    width: i32,
+    op: i32,
+    left: i64,
+    right: i64,
+}
+
+export struct AuthoredLlvm {
+    ops: [AuthoredLlvmInstruction; 64],
+    next: i32,
+    result: i64,
+    record: string,
+}
+
+function llvm_integer(text: string, width: i32) -> i64 {
+    let length: i32 = s_len(text)
+    if length == 0 || length > 11 { return LLVM_INVALID }
+    let negative: bool = s_byte(text, 0) == 45
+    let start: i32 = if negative { 1 } else { 0 }
+    if start == length || (s_byte(text, start) == 48 && (negative || length > 1)) { return LLVM_INVALID }
+    let mut magnitude: i64 = 0
+    for i in start..length {
+        let digit: i64 = s_byte(text, i) as i64 - 48
+        if digit < 0 || digit > 9 { return LLVM_INVALID }
+        magnitude = magnitude * 10 + digit
+    }
+    let value: i64 = if negative { 0 - magnitude } else { magnitude }
+    if width == 8 {
+        return if value >= -128 && value <= 127 { value & 255 } else { LLVM_INVALID }
+    }
+    return if value >= -2147483648 && value <= 2147483647 { value & 4294967295 } else { LLVM_INVALID }
+}
+
+# A nonnegative operand is its immediate bit pattern. Negative operands
+# encode a prior SSA slot as -1 - slot. Slot 1 is the unnamed entry block.
+function llvm_operand(program: ptr<AuthoredLlvm>, text: string, width: i32) -> i64 {
+    if s_starts(text, "%") {
+        if s_len(text) > 3 { return LLVM_INVALID }
+        let slot: i32 = s_atoi(s_from(text, 1), -1)
+        if slot < 0 || slot == 1 || slot >= program.next || text != "%" + s_itoa(slot) ||
+            program.ops[slot].width != width { return LLVM_INVALID }
+        return -1 - slot as i64
+    }
+    return llvm_integer(text, width)
+}
+
+function llvm_binary(name: string) -> i32 {
+    if name == "add" { return L_ADD }
+    if name == "sub" { return L_SUB }
+    if name == "mul" { return L_MUL }
+    if name == "and" { return L_AND }
+    if name == "or" { return L_OR }
+    if name == "xor" { return L_XOR }
+    return 0
+}
+
+function llvm_assignment(program: ptr<AuthoredLlvm>, words: ptr<ProcStrs>) -> bool {
+    let slot: i32 = program.next
+    let n: i32 = sl_len(words)
+    if n != 6 && n != 7 { return false }
+    if slot >= LLVM_SLOTS || sl_get(words, 0) != "%" + s_itoa(slot) || sl_get(words, 1) != "=" { return false }
+    let name: string = sl_get(words, 2)
+    let mut inst: AuthoredLlvmInstruction = AuthoredLlvmInstruction {
+        width: 32, op: 0, left: LLVM_INVALID, right: 0
+    }
+    if n == 7 && sl_get(words, 5) == "to" {
+        if name == "zext" && sl_get(words, 3) == "i8" && sl_get(words, 6) == "i32" {
+            inst.op = L_ZEXT
+            inst.left = llvm_operand(program, sl_get(words, 4), 8)
+        } elif name == "trunc" && sl_get(words, 3) == "i32" && sl_get(words, 6) == "i8" {
+            inst.op = L_TRUNC
+            inst.width = 8
+            inst.left = llvm_operand(program, sl_get(words, 4), 32)
+        }
+    } elif n == 6 && sl_get(words, 3) == "i32" {
+        let left: string = sl_get(words, 4)
+        if !s_ends(left, ",") { return false }
+        inst.op = llvm_binary(name)
+        inst.left = llvm_operand(program, s_slice(left, 0, s_len(left) - 1), 32)
+        inst.right = llvm_operand(program, sl_get(words, 5), 32)
+    }
+    # Exact arity and fixed types exclude flags, metadata, poison, undef,
+    # implicit casts and unsupported operations.
+    if inst.op == 0 || inst.left == LLVM_INVALID || inst.right == LLVM_INVALID { return false }
+    program.ops[slot] = inst
+    program.next = slot + 1
+    return true
+}
+
+export function authored_llvm(input: Bytes, program: ptr<AuthoredLlvm>) -> bool {
+    if input.data == null || input.len <= 0 || input.len > AUTHORED_LLVM_CAP { return false }
+    let mut bytes: [u8; 4097]
+    for i in 0..input.len {
+        let ch: u8 = input.data[i]
+        if ch != 9 && ch != 10 && (ch < 32 || ch > 126) { return false }
+        bytes[i] = ch
+    }
+    bytes[input.len] = 0
+    let text: string = &bytes[0] as string
+    if !s_starts(text, LLVM_HEADER) || !s_ends(text, LLVM_FOOTER) { return false }
+    let start: i32 = s_len(LLVM_HEADER)
+    let end: i32 = s_len(text) - s_len(LLVM_FOOTER)
+    if end <= start || s_byte(text, end - 1) != 10 { return false }
+    let lines: ptr<ProcStrs> = s_lines(s_slice(text, start, end))
+    let count: i32 = sl_len(lines)
+    if count < 1 || count >= LLVM_SLOTS { return false }
+    program.ops[0] = AuthoredLlvmInstruction { width: 8, op: 0, left: 0, right: 0 }
+    program.next = 2
+    program.record = "llvm-instructions=" + s_itoa(count) + "\n"
+    for i in 0..count - 1 {
+        let line: string = sl_get(lines, i)
+        if !llvm_assignment(program, s_words(line)) { return false }
+        program.record = program.record + "llvm" + s_itoa(i) + "=" + line + "\n"
+    }
+    let last: string = sl_get(lines, count - 1)
+    let ret: ptr<ProcStrs> = s_words(last)
+    if sl_len(ret) != 3 || sl_get(ret, 0) != "ret" || sl_get(ret, 1) != "i8" { return false }
+    program.result = llvm_operand(program, sl_get(ret, 2), 8)
+    if program.result == LLVM_INVALID { return false }
+    program.record = program.record + "llvm" + s_itoa(count - 1) + "=" + last + "\n"
+    return true
+}
+
+function llvm_value(values: ptr<u32>, operand: i64) -> u32 {
+    return if operand < 0 { values[-1 - operand] } else { operand as u32 }
+}
+
+# Flag-free i32 arithmetic produces its result modulo 2^32. Plain trunc
+# keeps the low eight bits even when the unsigned i32 value exceeds 255.
+export function authored_llvm_eval(program: ptr<AuthoredLlvm>, x: u8) -> i32 {
+    let mut values: [u32; 64]
+    values[0] = x as u32
+    for slot in 2..program.next {
+        let inst: AuthoredLlvmInstruction = program.ops[slot]
+        let left: u32 = llvm_value(&values[0], inst.left)
+        let right: u32 = llvm_value(&values[0], inst.right)
+        if inst.op == L_ZEXT { values[slot] = left }
+        elif inst.op == L_TRUNC { values[slot] = left & 255 }
+        elif inst.op == L_ADD { values[slot] = left + right }
+        elif inst.op == L_SUB { values[slot] = left - right }
+        elif inst.op == L_MUL { values[slot] = left * right }
+        elif inst.op == L_AND { values[slot] = left & right }
+        elif inst.op == L_OR { values[slot] = left | right }
+        else { values[slot] = left ^ right }
+    }
+    return llvm_value(&values[0], program.result) as i32
+}
