@@ -1,0 +1,7 @@
+export function proved_byte(value: u8) -> u8 {
+    let same: u8 = value ^ 0
+    therefore same == value
+    let next: u8 = value + 1
+    therefore next == next
+    return next
+}
