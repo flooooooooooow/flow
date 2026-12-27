@@ -1,0 +1,4 @@
+exit 0
+stdout a 0.750000 3 nm true
+stdout b 1.250000 5 nm
+stdout c 1.750000 9

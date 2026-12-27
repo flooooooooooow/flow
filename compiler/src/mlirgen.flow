@@ -2276,6 +2276,28 @@ function mlg_expr_ft(m: ptr<Mlg>, e: i32) -> i32 {
         return FT_NONE
     }
     if kind == AST_IF_EXPR {
+        let then_ft: i32 = mlg_expr_ft(m, m[0].arena.nodes[e].b)
+        let else_node: i32 = m[0].arena.nodes[e].c
+        if mlg_ft_name_is(m, then_ft, "u8") == 1 and else_node != AST_NONE {
+            let else_ft: i32 = mlg_expr_ft(m, else_node)
+            if mlg_ft_name_is(m, else_ft, "i8") == 1 or mlg_ft_name_is(m, else_ft, "i16") == 1 or mlg_ft_name_is(m, else_ft, "u16") == 1 { return mlg_named_ft(m, 1, "i32") }
+            if mlg_ft_name_is(m, else_ft, "f32") == 1 or mlg_ft_name_is(m, else_ft, "f64") == 1 { return else_ft }
+            if mlg_ft_name_is(m, else_ft, "u32") == 1 or mlg_ft_name_is(m, else_ft, "i64") == 1 or mlg_ft_name_is(m, else_ft, "u64") == 1 or mlg_ft_name_is(m, else_ft, "i128") == 1 or mlg_ft_name_is(m, else_ft, "u128") == 1 { return else_ft }
+            let mut literal: i32 = else_node
+            if mlg_kind(m, literal) == AST_UNARY and m[0].arena.nodes[literal].ival == TOK_MINUS { literal = m[0].arena.nodes[literal].a }
+            if mlg_kind(m, literal) == AST_INT and mlg_expr_mt(m, literal) == MT_I64 {
+                let mut cls: i32 = 0
+                let bits: u64 = mlg_int_bits(m, literal, &cls)
+                if cls == 2 { return mlg_named_ft(m, 8, "u64") }
+                return mlg_i64_ft(m)
+            }
+            if mlg_ft_name_is(m, else_ft, "i32") == 1 and (mlg_kind(m, else_node) != AST_INT or mlg_expr_mt(m, else_node) == MT_I32) { return mlg_named_ft(m, 1, "i32") }
+            if else_ft == FT_NONE and mlg_expr_mt(m, else_node) == MT_I32 { return mlg_named_ft(m, 1, "i32") }
+            if else_ft == FT_NONE and mlg_expr_mt(m, else_node) == MT_I64 {
+                if mlg_i64_expr_unsigned(m, else_node) == 1 { return mlg_named_ft(m, 8, "u64") }
+                return mlg_i64_ft(m)
+            }
+        }
         # The branch that already has the type of the whole.
         let yes: i32 = m[0].arena.nodes[e].b
         let no: i32 = m[0].arena.nodes[e].c
@@ -11518,7 +11540,7 @@ function mlg_emit_let(m: ptr<Mlg>, st: i32) {
     if ty == FT_AUTO {
         # `let x = e`: x takes the type of e.
         ty = mlg_expr_ft(m, init)
-        if mlg_kind(m, init) == AST_IF_EXPR and mlg_ft_name_is(m, mlg_expr_ft(m, m[0].arena.nodes[init].b), "u8") == 1 { ty = mlg_named_ft(m, 1, "i32") }
+        if mlg_kind(m, init) == AST_IF_EXPR and mlg_ft_name_is(m, mlg_expr_ft(m, m[0].arena.nodes[init].b), "u8") == 1 and mlg_ft_name_is(m, ty, "u8") == 1 { ty = mlg_named_ft(m, 1, "i32") }
         let byte_ty: i32 = mlg_u8_binding_ft(m, init)
         if byte_ty != FT_NONE { ty = byte_ty }
         if mlg_ft_plain(m, ty) == 0 {
@@ -17065,9 +17087,9 @@ function mlg_emit_const(m: ptr<Mlg>, c: i32) {
             } else {
                 if fk == AST_BOOL {
                     if m[0].arena.nodes[u].ival != 0 {
-                        mlg_s(m, "true")
+                        mlg_s(m, "1")
                     } else {
-                        mlg_s(m, "false")
+                        mlg_s(m, "0")
                     }
                 }
                 if fk == AST_FLOAT {
@@ -17138,9 +17160,9 @@ function mlg_emit_const(m: ptr<Mlg>, c: i32) {
     let lk: i32 = mlg_kind(m, lit)
     if lk == AST_BOOL {
         if m[0].arena.nodes[lit].ival != 0 {
-            mlg_s(m, "true")
+            mlg_s(m, "1")
         } else {
-            mlg_s(m, "false")
+            mlg_s(m, "0")
         }
     }
     if lk == AST_FLOAT {

@@ -1,0 +1,16 @@
+# Two modules and the program declare the same names.
+import .lib.names.red { Node, make, red_text }
+import .lib.names.blue { blue_text }
+
+const LIMIT: string = "none"
+
+function weigh(n: Node) -> i32 { return n.weight }
+
+function main() -> i32 {
+    let n: Node = make(12)
+    println(red_text(n))
+    println(red_text(make(3)))
+    println(blue_text(3))
+    println(weigh(n), LIMIT)
+    return 0
+}

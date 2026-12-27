@@ -191,7 +191,7 @@ function main() -> i32 {
         if if_result_unsigned(x, false) != 65537 as i64 { return 21 }
         if if_result_unsigned(x, true) != (((i + 255) & 255) as i64) { return 24 }
         if if_local(x, false) != 300 { return 22 }
-        if if_local_unsigned(x, false) != -1 as i64 { return 25 }
+        if if_local_unsigned(x, false) != 4294967295 { return 25 }
         if if_large_negative(x, false) != -4294967296 { return 26 }
         if if_large_unsigned_negative(x, false) { return 27 }
         if if_large_expression(x, false) != 300 as i64 { return 35 }

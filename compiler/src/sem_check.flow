@@ -36,6 +36,7 @@ import .token {
 }
 import .parser { Parser, flowc_parser_new, flowc_parse_expr }
 import .sem_cheader { sem_header_names }
+import .program_names { program_names_plain }
 import .sem_lint { sem_lint_on, sem_lint_program, sem_own_check, sem_own_let }
 import .sem_util {
     SemIntVec, SemStrVec, SemStrMap, SemPtrVec,
@@ -6412,7 +6413,7 @@ function sem_print_at(c: ptr<Sem>, m: i32, pos: i32, what: string, msg: string) 
         ln = sem_line_of(c, m, pos)
         col = sem_col_of(c, m, pos)
     }
-    printf("%s:%d:%d: %s: %s\n", path, ln, col, what, msg)
+    printf("%s:%d:%d: %s: %s\n", path, ln, col, what, program_names_plain(msg))
 }
 
 export function sem_error_count(c: ptr<Sem>) -> i32 {

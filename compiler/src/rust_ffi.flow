@@ -46,8 +46,8 @@ extern {
 }
 
 # Same limits as resolve.flow for a bundle's module list.
-const RF_MAX_MODS: i32 = 128
-const RF_PATH_CAP: i32 = 256
+const RF_MAX_MODS: i32 = 256
+const RF_PATH_CAP: i32 = 1024
 # rf_resolve_alias_ty sentinels: a unit declaration (f64), and an alias cycle.
 const RF_ALIAS_UNIT: i32 = 0 - 2
 const RF_ALIAS_CYCLE: i32 = 0 - 3

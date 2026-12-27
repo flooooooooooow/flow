@@ -1,0 +1,28 @@
+# The first value of a module static may name constants.
+import .lib.size_names { KB }
+
+const A: i32 = 3
+const COLS: i32 = 6
+const GAIN: f64 = 0.5
+const LOW: i32 = -4
+const NAME: string = "flow"
+const ON: bool = true
+
+struct Point { x: i32, y: f64 }
+
+let mut n: i32 = A * 2 + 1
+let mut wide: i32 = COLS * A - LOW
+let mut size: i64 = KB
+let mut gain: f64 = GAIN
+let mut on: bool = ON
+let mut table: array<i32, 3> = [A, COLS,
+    LOW]
+let mut at: Point = Point { x: A, y: GAIN }
+
+function main() -> i32 {
+    n = n + 1
+    table[0] = table[0] * 2
+    println(n, wide, size, gain, on)
+    println(table[0], table[1], table[2], at.x, at.y, NAME)
+    return 0
+}

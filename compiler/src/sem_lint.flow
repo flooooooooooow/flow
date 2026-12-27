@@ -70,13 +70,6 @@ function lint_next(src: ptr<u8>, i: i32, e: i32, name: string) -> i32 {
     while k < e {
         let past: i32 = scan_opaque_end(src, k, e)
         if past > k {
-            # Interpolation reads names inside a string.
-            if src[k] != 35 {
-                let at: i32 = lint_in_string(src, k + 1, past - 1, name)
-                if at >= 0 {
-                    return at
-                }
-            }
             k = past
             continue
         }
@@ -95,27 +88,6 @@ function lint_next(src: ptr<u8>, i: i32, e: i32, name: string) -> i32 {
             }
         }
         k = w
-    }
-    return 0 - 1
-}
-
-function lint_in_string(src: ptr<u8>, s: i32, e: i32, name: string) -> i32 {
-    let mut depth: i32 = 0
-    let mut k: i32 = s
-    while k < e {
-        if src[k] == 123 {
-            depth = depth + 1
-        } elif src[k] == 125 {
-            depth = depth - 1
-        } elif depth > 0 and scan_is_ident(src[k] as i32) {
-            let w: i32 = scan_ident_end(src, k, e)
-            if scan_word_is(src, k, w, name) {
-                return k
-            }
-            k = w
-            continue
-        }
-        k = k + 1
     }
     return 0 - 1
 }

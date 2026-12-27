@@ -1,0 +1,12 @@
+# `if ... elif ... else` as a value.
+function size(n: i32) -> string {
+    return if n < 10 { "small" } elif n < 100 { "middle" } elif n < 1000 { "large" } else { "huge" }
+}
+
+function main() -> i32 {
+    println(size(4), size(40), size(400), size(4000))
+    let x = 7
+    let half: f64 = if x > 9 { 1.0 } elif x > 5 { 0.5 } else { 0.0 }
+    println(half + 1.0)
+    return 0
+}

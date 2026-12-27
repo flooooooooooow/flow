@@ -86,7 +86,7 @@ function flowc_driver_run(in_path: string, out_path: string) -> i32 {
     # Opt-in multi-file bundle: resolve .sibling / "path" imports → one C TU.
     if flowc_driver_env_set("FLOWC_BUNDLE") == 1 {
         let mut search_dir: string = "compiler/src"
-        let dir_buf: ptr<u8> = malloc(256)
+        let dir_buf: ptr<u8> = malloc(1024)
         if dir_buf == null {
             puts("stage_a_driver_flow: malloc dir failed")
             free(out)
@@ -100,7 +100,7 @@ function flowc_driver_run(in_path: string, out_path: string) -> i32 {
         if flowc_driver_env_set("FLOWC_DIR") == 1 {
             search_dir = getenv("FLOWC_DIR")
         } else {
-            let dlen: i32 = flowc_resolve_dirname(in_path, dir_buf, 256)
+            let dlen: i32 = flowc_resolve_dirname(in_path, dir_buf, 1024)
             if dlen > 0 {
                 search_dir = dir_buf as string
             }

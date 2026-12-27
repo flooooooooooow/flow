@@ -282,8 +282,8 @@ export struct Sem {
 }
 
 # Keep this in step with FLOWC_RESOLVE_MAX_MODS. The resolver can bundle up
-# to 128 modules, and semantic analysis must reserve room for each one.
-const SEM_MAX_MODULES: i32 = 128
+# to 256 modules, and semantic analysis must reserve room for each one.
+const SEM_MAX_MODULES: i32 = 256
 
 export function sem_new(strict: bool) -> ptr<Sem> {
     # 8 KiB covers struct Sem (about 190 fields of at most 8 bytes);

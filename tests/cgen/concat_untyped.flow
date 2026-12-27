@@ -1,0 +1,15 @@
+# Fields of untyped locals joined to a string.
+
+struct P { left: f64, n: i32, name: string, ok: bool }
+struct Q { p: P }
+function make(l: i32) -> P { return P { left: l as f64 / 4.0, n: l, name: "nm", ok: true } }
+function wrap(l: i32) -> Q { return Q { p: make(l) } }
+function main() -> i32 {
+    let a = make(3)
+    println("a " + a.left + " " + a.n + " " + a.name + " " + a.ok)
+    let q = wrap(5)
+    let b = q.p
+    println("b " + q.p.left + " " + b.n + " " + b.name)
+    println("c " + make(7).left + " " + wrap(9).p.n)
+    return 0
+}

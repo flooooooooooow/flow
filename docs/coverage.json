@@ -152,6 +152,8 @@
     "keyword:ui_stack": "LANGUAGE_SPEC.md",
     "keyword:vec": "library/stdlib-api.md",
     "keyword:while": "library/tiny-pointers.md",
+    "stdlib:list": "docs/library/collections.md",
+    "stdlib:map": "docs/library/collections.md",
     "stdlib:ai": "tutorials/game-ai.md",
     "stdlib:array": "library/stdlib-api.md",
     "stdlib:async": "language/mlir-opt-flags.md",

@@ -31,7 +31,7 @@ function main() -> i32 {
     let kept = keep()
     println(b.len, n, kept.items.len)
     let c = load()  # lint: allow
-    println("{c.len}")
+    println(c.len)
     return 0
     println(1)
 }

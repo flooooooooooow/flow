@@ -1,0 +1,22 @@
+# Shares LIMIT, Node, Kind, make and total with blue.flow.
+const LIMIT: i32 = 10
+let mut total: i32 = 0
+
+export struct Node { weight: i32 }
+enum Kind { Small, Big }
+
+impl Node {
+    function heavy(self) -> bool { return self.weight > LIMIT }
+}
+
+function kind_of(n: Node) -> Kind { return if n.heavy() { Kind.Big } else { Kind.Small } }
+
+export function make(weight: i32) -> Node {
+    total = total + weight
+    return Node { weight: weight }
+}
+
+export function red_text(n: Node) -> string {
+    let word = if kind_of(n) == Kind.Big { "big" } else { "small" }
+    return "red " + n.weight + " " + word + " of " + total + ", limit " + LIMIT
+}

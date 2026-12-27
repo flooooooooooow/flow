@@ -1,0 +1,571 @@
+# @module compiler.program_names
+# @means  Lets two modules of a program declare the same name.
+#
+# Every pass after this one sees the program as one flat list of names, so
+# `const LIMIT` in a.flow and `struct LIMIT` in b.flow would collide. Once the
+# modules and their imports are known, one declaration of each such name keeps
+# its spelling and the others get their module's number, `LIMIT__m2`, in their
+# own module and in those that import them. It is done to the text as a module
+# is read, on the same line. Diagnostics drop the number again
+# (program_names_plain).
+#
+# A name in a module means, in this order: its own declaration, the one an
+# import lists in braces, the nearest one along the imports.
+#
+# Private functions are kept apart by the backends and stay as they are, and
+# functions with different parameters are overloads.
+
+import .src_scan { scan_before, scan_close, scan_ident_end, scan_is_ident, scan_is_space, scan_opaque_end, scan_skip, scan_text, scan_word_is }
+import .bytebuf { ByteBuf, bb_new, bb_free, bb_puts, bb_put_i32, bb_put_span }
+import .sem_util { SemStrMap, sem_s_eq, sem_s_len, sem_sm_get, sem_sm_new, sem_sm_put }
+
+extern {
+    function calloc(n: i64, size: i64) -> ptr<void>
+    function realloc(p: ptr<void>, n: i64) -> ptr<void>
+    function free(p: ptr<void>)
+    function printf(fmt: string, ...) -> i32
+}
+
+const PG_OTHER: i32 = 0
+const PG_FUNCTION: i32 = 1
+# Declared in an `extern` block: the C name, which cannot change.
+const PG_EXTERN: i32 = 2
+
+struct ProgName {
+    name: string,
+    # The parameters of a function without spaces.
+    params: string,
+    module: i32,
+    kind: i32,
+    exported: bool,
+    renamed: bool,
+    # The previous declaration of the same name, or -1.
+    next: i32
+}
+
+struct ProgImport {
+    from: i32,
+    target: i32,
+    # The names in braces, src[s, e) of the importing module; s == e without.
+    s: i32,
+    e: i32
+}
+
+export struct ProgramNames {
+    paths: ptr<string>,
+    texts: ptr<ptr<u8>>,
+    lens: ptr<i32>,
+    n: i32,
+    cap: i32,
+    names: ptr<ProgName>,
+    nnames: i32,
+    names_cap: i32,
+    imports: ptr<ProgImport>,
+    nimports: i32,
+    imports_cap: i32,
+    last: ptr<SemStrMap>,
+    # Some name was renamed.
+    any: bool
+}
+
+export function program_names_new() -> ptr<ProgramNames> {
+    let t: ptr<ProgramNames> = calloc(1, sizeof<ProgramNames>()) as ptr<ProgramNames>
+    t.last = sem_sm_new()
+    return t
+}
+
+export function program_names_find(t: ptr<ProgramNames>, path: string) -> i32 {
+    for i in 0..t.n {
+        if sem_s_eq(t.paths[i], path) {
+            return i
+        }
+    }
+    return 0 - 1
+}
+
+# Add the module at `path` with its text, which the table keeps. Returns its
+# number.
+export function program_names_add(t: ptr<ProgramNames>, path: string, text: ptr<u8>, n: i32) -> i32 {
+    if t.n == t.cap {
+        t.cap = t.cap * 2 + 64
+        t.paths = realloc(t.paths as ptr<void>, t.cap as i64 * 8) as ptr<string>
+        t.texts = realloc(t.texts as ptr<void>, t.cap as i64 * 8) as ptr<ptr<u8>>
+        t.lens = realloc(t.lens as ptr<void>, t.cap as i64 * 4) as ptr<i32>
+    }
+    let m: i32 = t.n
+    t.paths[m] = path
+    t.texts[m] = text
+    t.lens[m] = n
+    t.n = m + 1
+    pg_collect(t, m, text, n)
+    return m
+}
+
+# Module `from` imports `target`; its `import` line starts at `at`.
+export function program_names_import(t: ptr<ProgramNames>, from: i32, target: i32, at: i32) {
+    if t.nimports == t.imports_cap {
+        t.imports_cap = t.imports_cap * 2 + 256
+        t.imports = realloc(t.imports as ptr<void>, t.imports_cap as i64 * sizeof<ProgImport>()) as ptr<ProgImport>
+    }
+    let src: ptr<u8> = t.texts[from]
+    let n: i32 = t.lens[from]
+    let mut k: i32 = at
+    while k < n and src[k] != 10 and src[k] != 123 {
+        k = k + 1
+    }
+    let mut e: i32 = k
+    if k < n and src[k] == 123 {
+        e = scan_close(src, k, n)
+    }
+    t.imports[t.nimports] = ProgImport { from: from, target: target, s: k, e: e }
+    t.nimports = t.nimports + 1
+}
+
+function pg_note(t: ptr<ProgramNames>, m: i32, src: ptr<u8>, s: i32, e: i32, n: i32, kind: i32, exported: bool) {
+    let name: string = scan_text(src, s, e)
+    if e == s or sem_s_eq(name, "main") {
+        return
+    }
+    if t.nnames == t.names_cap {
+        t.names_cap = t.names_cap * 2 + 1024
+        t.names = realloc(t.names as ptr<void>, t.names_cap as i64 * sizeof<ProgName>()) as ptr<ProgName>
+    }
+    let mut params: string = ""
+    if kind == PG_FUNCTION {
+        params = pg_params(src, e, n)
+    }
+    t.names[t.nnames] = ProgName { name: name, params: params, module: m, kind: kind, exported: exported, renamed: false, next: sem_sm_get(t.last, name) }
+    sem_sm_put(t.last, name, t.nnames)
+    t.nnames = t.nnames + 1
+}
+
+# The types of the parameters after a function's name, as written.
+function pg_params(src: ptr<u8>, i: i32, n: i32) -> string {
+    let mut k: i32 = i
+    while k < n and src[k] != 40 and src[k] != 10 {
+        k = k + 1
+    }
+    if k >= n or src[k] != 40 {
+        return ""
+    }
+    let e: i32 = scan_close(src, k, n)
+    let out: ptr<u8> = calloc((e - k + 1) as i64, 1) as ptr<u8>
+    let mut o: i32 = 0
+    let mut type_part: bool = false
+    k = k + 1
+    while k < e {
+        let c: i32 = src[k] as i32
+        if c == 58 {
+            type_part = true
+        } elif c == 44 {
+            type_part = false
+        }
+        if (type_part or c == 44) and scan_is_space(c) == false {
+            out[o] = src[k]
+            o = o + 1
+        }
+        k = k + 1
+    }
+    return out as string
+}
+
+# Note what src[0..n] declares at the top level and in `extern` blocks.
+function pg_collect(t: ptr<ProgramNames>, m: i32, src: ptr<u8>, n: i32) {
+    let mut depth: i32 = 0
+    let mut exported: bool = false
+    let mut foreign: bool = false
+    let mut i: i32 = 0
+    while i < n {
+        let past: i32 = scan_opaque_end(src, i, n)
+        if past > i {
+            i = past
+            continue
+        }
+        let c: i32 = src[i] as i32
+        if scan_is_ident(c) == false {
+            if c == 40 or c == 91 or c == 123 {
+                depth = depth + 1
+            } elif c == 41 or c == 93 or c == 125 {
+                depth = depth - 1
+                if depth == 0 and c == 125 {
+                    foreign = false
+                }
+            }
+            i = i + 1
+            continue
+        }
+        let e: i32 = scan_ident_end(src, i, n)
+        let function_word: bool = scan_word_is(src, i, n, "function")
+        if foreign and depth <= 1 and function_word {
+            let s: i32 = scan_skip(src, e, n)
+            i = scan_ident_end(src, s, n)
+            pg_note(t, m, src, s, i, n, PG_EXTERN, false)
+            if depth == 0 {
+                foreign = false
+            }
+            continue
+        }
+        if depth == 0 {
+            if scan_word_is(src, i, n, "extern") {
+                foreign = true
+            } elif function_word or pg_declares(src, i, n) {
+                let mut s: i32 = scan_skip(src, e, n)
+                if scan_word_is(src, s, n, "mut") {
+                    s = scan_skip(src, s + 3, n)
+                }
+                let end: i32 = scan_ident_end(src, s, n)
+                # `extern type T` and `extern const N` name C things.
+                let own: i32 = if function_word { PG_FUNCTION } else { PG_OTHER }
+                let kind: i32 = if foreign { PG_EXTERN } else { own }
+                pg_note(t, m, src, s, end, n, kind, exported)
+                exported = false
+                foreign = false
+                i = if end > e { end } else { e }
+                continue
+            } else {
+                exported = scan_word_is(src, i, n, "export")
+            }
+        }
+        i = e
+    }
+}
+
+function pg_declares(src: ptr<u8>, i: i32, n: i32) -> bool {
+    return scan_word_is(src, i, n, "struct") or scan_word_is(src, i, n, "enum") or scan_word_is(src, i, n, "const") or scan_word_is(src, i, n, "let") or scan_word_is(src, i, n, "type") or scan_word_is(src, i, n, "trait")
+}
+
+# Declarations a and b of one name cannot both keep it.
+function pg_collide(a: ptr<ProgName>, b: ptr<ProgName>) -> bool {
+    if a.module == b.module or a.kind == PG_EXTERN or b.kind == PG_EXTERN {
+        return false
+    }
+    if a.kind == PG_FUNCTION and b.kind == PG_FUNCTION {
+        return a.exported and b.exported and sem_s_eq(a.params, b.params)
+    }
+    return true
+}
+
+# Choose who keeps each name: the program's own file, then an exported one,
+# then the module read first.
+export function program_names_settle(t: ptr<ProgramNames>) {
+    for i in 0..t.nnames {
+        # Once for each name, from its last declaration.
+        if sem_sm_get(t.last, t.names[i].name) != i or t.names[i].next < 0 {
+            continue
+        }
+        let mut keeper: i32 = i
+        let mut k: i32 = i
+        while k >= 0 {
+            if pg_rank(&t.names[k]) < pg_rank(&t.names[keeper]) {
+                keeper = k
+            }
+            k = t.names[k].next
+        }
+        k = i
+        while k >= 0 {
+            if k != keeper and pg_beaten(t, k, i, keeper) {
+                t.names[k].renamed = true
+                t.any = true
+            }
+            k = t.names[k].next
+        }
+    }
+}
+
+function pg_rank(a: ptr<ProgName>) -> i32 {
+    if a.module == 0 {
+        return 0
+    }
+    return a.module + (if a.exported { 0 } else { 100000 })
+}
+
+# Declaration k collides with one that ranks before it.
+function pg_beaten(t: ptr<ProgramNames>, k: i32, first: i32, keeper: i32) -> bool {
+    if pg_collide(&t.names[k], &t.names[keeper]) {
+        return true
+    }
+    let mut j: i32 = first
+    while j >= 0 {
+        if j != k and pg_rank(&t.names[j]) < pg_rank(&t.names[k]) and pg_collide(&t.names[k], &t.names[j]) {
+            return true
+        }
+        j = t.names[j].next
+    }
+    return false
+}
+
+# The declaration of the name at `first` in module m that others can see, or
+# -1. own: a private one counts.
+function pg_in(t: ptr<ProgramNames>, first: i32, m: i32, own: bool) -> i32 {
+    let mut found: i32 = 0 - 1
+    let mut k: i32 = first
+    while k >= 0 {
+        if t.names[k].module == m and (own or t.names[k].kind != PG_EXTERN) {
+            if own or t.names[k].exported or found < 0 {
+                found = k
+            }
+        }
+        k = t.names[k].next
+    }
+    return found
+}
+
+function pg_lists(t: ptr<ProgramNames>, im: ptr<ProgImport>, name: string) -> bool {
+    let src: ptr<u8> = t.texts[im.from]
+    let mut k: i32 = im.s
+    while k < im.e {
+        if scan_is_ident(src[k] as i32) {
+            if scan_word_is(src, k, im.e, name) {
+                return true
+            }
+            k = scan_ident_end(src, k, im.e)
+            continue
+        }
+        k = k + 1
+    }
+    return false
+}
+
+# The declaration the name at `first` has in module m, or -1. `twice` gets a
+# second one that the imports of m name with the same right, or -1.
+function pg_meaning(t: ptr<ProgramNames>, first: i32, m: i32, twice: ptr<i32>) -> i32 {
+    twice[0] = 0 - 1
+    let own: i32 = pg_in(t, first, m, true)
+    if own >= 0 {
+        return own
+    }
+    let name: string = t.names[first].name
+    # Listed in braces, then whole modules.
+    for listed in 0..2 {
+        let mut found: i32 = 0 - 1
+        for i in 0..t.nimports {
+            let im: ptr<ProgImport> = &t.imports[i]
+            if im.from != m or (listed == 0) != (im.e > im.s) {
+                continue
+            }
+            if listed == 0 and pg_lists(t, im, name) == false {
+                continue
+            }
+            let d: i32 = pg_in(t, first, im.target, false)
+            if d >= 0 and (listed == 0 or t.names[d].exported) {
+                if found < 0 {
+                    found = d
+                } elif t.names[found].module != im.target {
+                    twice[0] = d
+                }
+            }
+        }
+        if found >= 0 {
+            return found
+        }
+    }
+    return pg_nearest(t, first, m)
+}
+
+# The first declaration met along the imports of m.
+function pg_nearest(t: ptr<ProgramNames>, first: i32, m: i32) -> i32 {
+    let queue: ptr<i32> = calloc(t.n as i64, 4) as ptr<i32>
+    let seen: ptr<u8> = calloc(t.n as i64, 1) as ptr<u8>
+    defer free(queue as ptr<void>)
+    defer free(seen as ptr<void>)
+    queue[0] = m
+    seen[m] = 1
+    let mut tail: i32 = 1
+    let mut head: i32 = 0
+    while head < tail {
+        let at: i32 = queue[head]
+        head = head + 1
+        for i in 0..t.nimports {
+            if t.imports[i].from != at or seen[t.imports[i].target] != 0 {
+                continue
+            }
+            let target: i32 = t.imports[i].target
+            seen[target] = 1
+            let d: i32 = pg_in(t, first, target, false)
+            if d >= 0 and t.names[d].exported {
+                return d
+            }
+            queue[tail] = target
+            tail = tail + 1
+        }
+    }
+    return 0 - 1
+}
+
+# Some declaration of the name at `first` was renamed.
+function pg_touched(t: ptr<ProgramNames>, first: i32) -> bool {
+    let mut k: i32 = first
+    while k >= 0 {
+        if t.names[k].renamed {
+            return true
+        }
+        k = t.names[k].next
+    }
+    return false
+}
+
+const PG_DEPTH: i32 = 256
+
+# What the walk over one module knows.
+struct ProgWalk {
+    t: ptr<ProgramNames>,
+    m: i32,
+    src: ptr<u8>,
+    n: i32,
+    out: ptr<ByteBuf>,
+    done: i32,
+    # name -> its declaration here, for the names looked up so far
+    known: ptr<SemStrMap>,
+    failed: bool
+}
+
+# Write the name at src[s, e) as its declaration spells it now.
+function pg_write(w: ptr<ProgWalk>, s: i32, e: i32) {
+    let t: ptr<ProgramNames> = w.t
+    let name: string = scan_text(w.src, s, e)
+    let first: i32 = sem_sm_get(t.last, name)
+    if first < 0 or pg_touched(t, first) == false {
+        return
+    }
+    let mut d: i32 = sem_sm_get(w.known, name)
+    if d < 0 {
+        let mut twice: i32 = 0 - 1
+        d = pg_meaning(t, first, w.m, &twice)
+        if twice >= 0 {
+            pg_twice(w, s, name, d, twice)
+        }
+        # 0 stands for a name that is not one of these.
+        d = d + 1
+        sem_sm_put(w.known, name, d)
+    }
+    if d > 0 and t.names[d - 1].renamed {
+        bb_put_span(w.out, w.src, w.done, e)
+        bb_puts(w.out, "__m")
+        bb_put_i32(w.out, t.names[d - 1].module)
+        w.done = e
+    }
+}
+
+function pg_twice(w: ptr<ProgWalk>, s: i32, name: string, a: i32, b: i32) {
+    let mut line: i32 = 1
+    let mut from: i32 = 0
+    for k in 0..s {
+        if w.src[k] == 10 {
+            line = line + 1
+            from = k + 1
+        }
+    }
+    let t: ptr<ProgramNames> = w.t
+    printf("%s:%d:%d: error: '%s' is imported from both %s and %s\n", t.paths[w.m], line, s - from + 1, name, t.paths[t.names[a].module], t.paths[t.names[b].module])
+    w.failed = true
+}
+
+# src[s, e) names a field, a label or a method: `p.name`, `name:` directly
+# inside braces without `let`, or `function name` inside a block.
+function pg_is_member(src: ptr<u8>, s: i32, e: i32, n: i32, open: i32) -> bool {
+    let b: i32 = scan_before(src, s)
+    if b >= 0 and src[b] == 46 {
+        return b == 0 or src[b - 1] != 46
+    }
+    let mut word: i32 = b + 1
+    while word > 0 and scan_is_ident(src[word - 1] as i32) {
+        word = word - 1
+    }
+    if open == 123 and scan_word_is(src, word, b + 1, "function") {
+        return true
+    }
+    let after: i32 = scan_skip(src, e, n)
+    if open != 123 or after >= n or src[after] != 58 {
+        return false
+    }
+    return scan_word_is(src, word, b + 1, "let") == false and scan_word_is(src, word, b + 1, "mut") == false
+}
+
+# Give the names in src[0..n], the text of module m, their new spelling.
+# Returns the new length, or -1 after a message.
+export function program_names_apply(t: ptr<ProgramNames>, m: i32, src: ptr<u8>, n: i32, cap: i32) -> i32 {
+    if t.any == false or m < 0 {
+        return n
+    }
+    let mut w: ProgWalk = ProgWalk { t: t, m: m, src: src, n: n, out: bb_new(n + 4096), done: 0, known: sem_sm_new(), failed: false }
+    defer bb_free(w.out)
+    let mut open: array<i32, 256> = [0; 256]
+    let mut depth: i32 = 0
+    # The block at depth 1 is the body of an enum.
+    let mut in_enum: bool = false
+    let mut i: i32 = 0
+    while i < n {
+        let past: i32 = scan_opaque_end(src, i, n)
+        if past > i {
+            i = past
+            continue
+        }
+        let c: i32 = src[i] as i32
+        if scan_is_ident(c) == false {
+            if c == 40 or c == 91 or c == 123 {
+                depth = depth + 1
+                if depth < PG_DEPTH {
+                    open[depth] = c
+                }
+            } elif (c == 41 or c == 93 or c == 125) and depth > 0 {
+                depth = depth - 1
+                if depth == 0 and c == 125 {
+                    in_enum = false
+                }
+            }
+            i = i + 1
+            continue
+        }
+        let e: i32 = scan_ident_end(src, i, n)
+        if depth == 0 and scan_word_is(src, i, n, "enum") {
+            in_enum = true
+        }
+        let inside: i32 = if depth < PG_DEPTH { open[depth] } else { 0 }
+        let digit: bool = c >= 48 and c <= 57
+        if digit == false and (in_enum and depth == 1) == false and pg_is_member(src, i, e, n, if depth > 0 { inside } else { 0 }) == false {
+            pg_write(&w, i, e)
+        }
+        i = e
+    }
+    if w.failed {
+        return 0 - 1
+    }
+    if w.done == 0 {
+        return n
+    }
+    bb_put_span(w.out, src, w.done, n)
+    if w.out.len + 1 > cap {
+        printf("%s: error: the module has no room for the names it shares with others\n", t.paths[m])
+        return 0 - 1
+    }
+    for k in 0..w.out.len {
+        src[k] = w.out.p[k]
+    }
+    src[w.out.len] = 0
+    return w.out.len
+}
+
+# `msg` with every `name__m2` as `name`.
+export function program_names_plain(msg: string) -> string {
+    let src: ptr<u8> = msg as ptr<u8>
+    let n: i32 = sem_s_len(msg)
+    let out: ptr<u8> = calloc((n + 1) as i64, 1) as ptr<u8>
+    let mut o: i32 = 0
+    let mut i: i32 = 0
+    while i < n {
+        if i + 3 < n and src[i] == 95 and src[i + 1] == 95 and src[i + 2] == 109 and src[i + 3] >= 48 and src[i + 3] <= 57 {
+            let mut k: i32 = i + 3
+            while k < n and src[k] >= 48 and src[k] <= 57 {
+                k = k + 1
+            }
+            if k == n or src[k] == 95 or scan_is_ident(src[k] as i32) == false {
+                i = k
+                continue
+            }
+        }
+        out[o] = src[i]
+        o = o + 1
+        i = i + 1
+    }
+    return out as string
+}

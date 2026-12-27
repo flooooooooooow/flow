@@ -1,0 +1,18 @@
+const LIMIT: f64 = 0.5
+let mut total: f64 = 0.0
+
+export struct Node { left: f64, LIMIT: i32 }
+enum Kind { Cold, Warm, Hot }
+
+function kind_of(n: Node) -> Kind { return if n.left > LIMIT { Kind.Hot } else { Kind.Cold } }
+
+export function make(left: i32) -> Node {
+    total = total + left as f64
+    return Node { left: left as f64 / 4.0, LIMIT: left }
+}
+
+export function blue_text(left: i32) -> string {
+    let n = make(left)
+    let hot = kind_of(n) == Kind.Hot
+    return "blue " + n.left + " " + n.LIMIT + " " + hot + " of " + total + ", limit " + LIMIT
+}

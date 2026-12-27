@@ -28,6 +28,18 @@ import "../../vulkan_abi/renderer.flow"     # forbidden
 
 File paths are the compiler's job. Humans name ideas.
 
+## Two modules, one name
+
+Every module has its own names. Two files may each declare a `const LIMIT`, a `struct Node` or a
+`function make`, exported or private. A name in a module means the first of these:
+
+1. the module's own declaration
+2. the one an import lists in braces, `import .shapes { Node }`
+3. the nearest exported one along the imports
+
+A name listed by two imports is an error that names both files. `module X { ... }` blocks in one file
+do not separate names, see [module blocks](modules-namespacing.md).
+
 ---
 
 ## How Resolution Works

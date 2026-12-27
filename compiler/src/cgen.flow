@@ -4589,6 +4589,13 @@ function flowc_cgen_is_float_math_call(arena: AstArena, src: ptr<u8>, id: i32) -
     return flowc_cgen_is_math_name(src, ns, ne)
 }
 
+# u8, i8, u16 or i16.
+function flowc_cgen_type_is_narrow(arena: AstArena, src: ptr<u8>, ty: i32) -> bool {
+    let s: i32 = arena.nodes[ty].name_start
+    let e: i32 = arena.nodes[ty].name_end
+    return flowc_cgen_span_is(src, s, e, "u8") == 1 or flowc_cgen_span_is(src, s, e, "i8") == 1 or flowc_cgen_span_is(src, s, e, "u16") == 1 or flowc_cgen_span_is(src, s, e, "i16") == 1
+}
+
 function flowc_cgen_infer_value_type(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32, depth: i32) -> i32 {
     if id == AST_NONE or depth > 32 {
         return AST_NONE
@@ -4627,6 +4634,11 @@ function flowc_cgen_infer_value_type(w: ptr<CgenBuf>, arena: AstArena, src: ptr<
             ty = flowc_cgen_lit_fits(arena, src, yt, no)
         } elif nt != AST_NONE and flowc_cgen_is_num_lit(arena, yes) == 1 {
             ty = flowc_cgen_lit_fits(arena, src, nt, yes)
+        }
+        # A value of a narrow type is an i32 here, as in C and on the MLIR
+        # backend.
+        if ty != AST_NONE and flowc_cgen_type_is_narrow(arena, src, ty) {
+            ty = AST_NONE
         }
     } elif kind == AST_UNARY {
         let op: i32 = arena.nodes[id].ival
@@ -5475,9 +5487,10 @@ function flowc_cgen_emit_concat_operand(w: ptr<CgenBuf>, arena: AstArena, src: p
             return
         }
     }
-    # Unknown: keep the historical pass-through (a string-typed value the
-    # classifier could not see, such as a field or an index).
+    # A value whose type only C knows, such as a field of an untyped local.
+    flowc_cgen_puts(w, "__flowc_str_any(")
     flowc_cgen_emit_expr(w, arena, src, id)
+    flowc_cgen_puts(w, ")")
 }
 
 # Conservative textual use scan for the temporary-string escape proof.
@@ -10802,7 +10815,7 @@ function flowc_cgen_emit_expr_inner(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
             # for an array, ptr or memref parameter, the literal itself.
             if fn_id != AST_NONE and arena.nodes[arg].kind == AST_ARRAY_LIT {
                 let apt: i32 = flowc_cgen_fn_param_type(arena, fn_id, param_idx)
-                if flowc_cgen_emit_span_lit(w, arena, src, arg, apt) == 1 {
+                if flowc_cgen_emit_span_lit(w, arena, src, arg, apt) == 1 or flowc_cgen_emit_lit_at(w, arena, src, arg, apt) == 1 {
                     arg = arena.nodes[arg].next
                     param_idx = param_idx + 1
                     continue
@@ -18173,6 +18186,9 @@ function flowc_cgen_emit_module(
         flowc_cgen_puts(&w, "  char* r = (char*)flow_mem_malloc(64); if (r == 0) { return \"\"; }\n")
         flowc_cgen_puts(&w, "  flow_mem_note_temp(64); snprintf(r, 64, \"%f\", v); return r;\n")
         flowc_cgen_puts(&w, "}\n")
+        flowc_cgen_puts(&w, "static inline const char* __flowc_str_of_str(const void* v) { return (const char*)v; }\n")
+        flowc_cgen_puts(&w, "static inline const char* __flowc_str_of_bool(bool v) { return v ? \"true\" : \"false\"; }\n")
+        flowc_cgen_puts(&w, "#define __flowc_str_any(x) _Generic((x), bool: __flowc_str_of_bool, float: __flowc_str_of_f64, double: __flowc_str_of_f64, uint32_t: __flowc_str_of_u64, uint64_t: __flowc_str_of_u64, char*: __flowc_str_of_str, const char*: __flowc_str_of_str, uint8_t*: __flowc_str_of_str, const uint8_t*: __flowc_str_of_str, void*: __flowc_str_of_str, const void*: __flowc_str_of_str, default: __flowc_str_of_i64)(x)\n")
         flowc_cgen_putc(&w, 10)
         # `in` operator helper: linear scan over an array<T,N>.
         flowc_cgen_puts(&w, "#define __flow_in_arr(arr, val) __extension__ ({ \\\n")

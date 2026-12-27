@@ -8,6 +8,9 @@
 # becomes `let row: array<u8, 16> = [0; 16]`. A size may use integer
 # constants of the module and of the modules it imports, with `+ - * / % <<`
 # and parentheses. A shift goes inside parentheses or in the constant itself.
+#
+# The first value of a module static may name constants too, also of the types
+# f64, bool and string: `let mut left: i32 = WIDTH - 1` becomes `8 - 1`.
 
 import .src_scan { scan_ident_end, scan_is_ident, scan_is_space, scan_opaque_end, scan_skip, scan_text, scan_trim, scan_word_is }
 import .bytebuf { ByteBuf, bb_new, bb_free, bb_puts, bb_put_i64, bb_put_span }
@@ -21,6 +24,8 @@ extern {
 export struct SizeConsts {
     names: ptr<string>,
     values: ptr<i64>,
+    # The literal of a constant that is not an integer, or null.
+    texts: ptr<string>,
     n: i32,
     cap: i32
 }
@@ -29,21 +34,28 @@ export function size_consts_new() -> ptr<SizeConsts> {
     return calloc(1, sizeof<SizeConsts>()) as ptr<SizeConsts>
 }
 
-export function size_consts_add(t: ptr<SizeConsts>, name: string, value: i64) {
+function sc_add(t: ptr<SizeConsts>, name: string, value: i64, text: string) {
     if t.n == t.cap {
         t.cap = t.cap * 2 + 64
         t.names = realloc(t.names as ptr<void>, t.cap as i64 * 8) as ptr<string>
         t.values = realloc(t.values as ptr<void>, t.cap as i64 * 8) as ptr<i64>
+        t.texts = realloc(t.texts as ptr<void>, t.cap as i64 * 8) as ptr<string>
     }
     t.names[t.n] = name
     t.values[t.n] = value
+    t.texts[t.n] = text
     t.n = t.n + 1
+}
+
+# Add constant i of `from`.
+export function size_consts_copy(t: ptr<SizeConsts>, from: ptr<SizeConsts>, i: i32) {
+    sc_add(t, from.names[i], from.values[i], from.texts[i])
 }
 
 # Add the constants of `from`.
 export function size_consts_merge(t: ptr<SizeConsts>, from: ptr<SizeConsts>) {
     for i in 0..from.n {
-        size_consts_add(t, from.names[i], from.values[i])
+        size_consts_copy(t, from, i)
     }
 }
 
@@ -116,7 +128,7 @@ function sc_atom(x: ptr<SizeExpr>) -> i64 {
         return sc_number(x, s, e)
     }
     for i in 0..x.t.n {
-        if scan_word_is(x.src, s, x.end, x.t.names[i]) {
+        if scan_word_is(x.src, s, x.end, x.t.names[i]) and x.t.texts[i] as ptr<u8> == null {
             return x.t.values[i]
         }
     }
@@ -176,8 +188,33 @@ function sc_value(src: ptr<u8>, s: i32, e: i32, t: ptr<SizeConsts>, value: ptr<i
     return x.ok and sc_peek(&x) == 0
 }
 
-# Add the integer constants that src[0..n] declares at the top level, each one
-# with what `t` knows by then.
+# src[s, e) is one float, string or bool.
+function sc_literal(src: ptr<u8>, s: i32, e: i32) -> bool {
+    if src[s] == 34 {
+        return scan_opaque_end(src, s, e) == e
+    }
+    if scan_word_is(src, s, e, "true") or scan_word_is(src, s, e, "false") {
+        return scan_ident_end(src, s, e) == e
+    }
+    let mut dot: bool = false
+    let mut k: i32 = if src[s] == 45 { s + 1 } else { s }
+    if k >= e or src[k] < 48 or src[k] > 57 {
+        return false
+    }
+    while k < e {
+        let c: i32 = src[k] as i32
+        if c == 46 {
+            dot = true
+        } elif scan_is_ident(c) == false and (c != 45 or (src[k - 1] != 101 and src[k - 1] != 69)) {
+            return false
+        }
+        k = k + 1
+    }
+    return dot
+}
+
+# Add the constants that src[0..n] declares at the top level, each one with
+# what `t` knows by then.
 export function size_consts_scan(t: ptr<SizeConsts>, src: ptr<u8>, n: i32) {
     let mut depth: i32 = 0
     let mut i: i32 = 0
@@ -211,8 +248,12 @@ export function size_consts_scan(t: ptr<SizeConsts>, src: ptr<u8>, n: i32) {
                     end = end + 1
                 }
                 let mut value: i64 = 0
-                if sc_value(src, k + 1, scan_trim(src, k + 1, end), t, &value) {
-                    size_consts_add(t, scan_text(src, s, se), value)
+                let vs: i32 = scan_skip(src, k + 1, n)
+                let ve: i32 = scan_trim(src, k + 1, end)
+                if sc_value(src, k + 1, ve, t, &value) {
+                    sc_add(t, scan_text(src, s, se), value, null as string)
+                } elif vs < ve and sc_literal(src, vs, ve) {
+                    sc_add(t, scan_text(src, s, se), 0, scan_text(src, vs, ve))
                 }
                 i = end
                 continue
@@ -337,4 +378,140 @@ export function size_const_lower_in_place(t: ptr<SizeConsts>, src: ptr<u8>, n: i
     }
     src[out.len] = 0
     return if again { size_const_lower_in_place(t, src, out.len, cap) } else { out.len }
+}
+
+# The first value of the next module static at or after i: its bounds go to
+# at[0] and at[1]. Returns where to look from next, or n when there is none.
+function sc_next_static(src: ptr<u8>, i: i32, n: i32, at: ptr<i32>) -> i32 {
+    let mut k: i32 = i
+    let mut depth: i32 = 0
+    while k < n {
+        let past: i32 = scan_opaque_end(src, k, n)
+        if past > k {
+            k = past
+            continue
+        }
+        let c: i32 = src[k] as i32
+        if scan_is_ident(c) == false {
+            if c == 123 or c == 40 or c == 91 {
+                depth = depth + 1
+            } elif c == 125 or c == 41 or c == 93 {
+                depth = depth - 1
+            }
+            k = k + 1
+            continue
+        }
+        if depth > 0 or scan_word_is(src, k, n, "let") == false {
+            k = scan_ident_end(src, k, n)
+            continue
+        }
+        while k < n and src[k] != 61 and src[k] != 10 {
+            k = k + 1
+        }
+        if k >= n or src[k] == 10 {
+            continue
+        }
+        at[0] = k + 1
+        k = k + 1
+        while k < n and (depth > 0 or src[k] != 10) {
+            let skip: i32 = scan_opaque_end(src, k, n)
+            if skip > k {
+                k = skip
+                continue
+            }
+            if src[k] == 123 or src[k] == 40 or src[k] == 91 {
+                depth = depth + 1
+            } elif src[k] == 125 or src[k] == 41 or src[k] == 93 {
+                depth = depth - 1
+            }
+            k = k + 1
+        }
+        at[1] = k
+        return k
+    }
+    return n + 1
+}
+
+# The next name in [i, e) that may be a constant, or e: not a field, a label,
+# a call or a struct literal.
+function sc_next_name(src: ptr<u8>, i: i32, e: i32) -> i32 {
+    let mut k: i32 = i
+    while k < e {
+        let past: i32 = scan_opaque_end(src, k, e)
+        if past > k {
+            k = past
+            continue
+        }
+        let c: i32 = src[k] as i32
+        if scan_is_ident(c) == false {
+            k = k + 1
+            continue
+        }
+        let w: i32 = scan_ident_end(src, k, e)
+        let next: i32 = scan_skip(src, w, e)
+        let after: i32 = if next < e { src[next] as i32 } else { 0 }
+        let number: bool = c >= 48 and c <= 57
+        if number == false and (k == 0 or src[k - 1] != 46) and after != 58 and after != 40 and after != 123 {
+            if (scan_word_is(src, k, e, "true") or scan_word_is(src, k, e, "false") or scan_word_is(src, k, e, "null")) == false {
+                return k
+            }
+        }
+        k = w
+    }
+    return e
+}
+
+# True when the first value of some module static names something.
+export function static_const_used(src: ptr<u8>, n: i32) -> bool {
+    let mut at: array<i32, 2> = [0, 0]
+    let mut i: i32 = sc_next_static(src, 0, n, &at[0])
+    while i <= n {
+        if sc_next_name(src, at[0], at[1]) < at[1] {
+            return true
+        }
+        i = sc_next_static(src, i, n, &at[0])
+    }
+    return false
+}
+
+# Write the constants that the first values of module statics name. Returns
+# the new length, or -1 when src has no room.
+export function static_const_lower_in_place(t: ptr<SizeConsts>, src: ptr<u8>, n: i32, cap: i32) -> i32 {
+    let mut at: array<i32, 2> = [0, 0]
+    let out: ptr<ByteBuf> = bb_new(n + 4096)
+    defer bb_free(out)
+    let mut done: i32 = 0
+    let mut i: i32 = sc_next_static(src, 0, n, &at[0])
+    while i <= n {
+        let mut k: i32 = sc_next_name(src, at[0], at[1])
+        while k < at[1] {
+            let w: i32 = scan_ident_end(src, k, at[1])
+            for j in 0..t.n {
+                if scan_word_is(src, k, w, t.names[j]) {
+                    bb_put_span(out, src, done, k)
+                    if t.texts[j] as ptr<u8> != null {
+                        bb_puts(out, t.texts[j])
+                    } else {
+                        bb_put_i64(out, t.values[j])
+                    }
+                    done = w
+                    break
+                }
+            }
+            k = sc_next_name(src, w, at[1])
+        }
+        i = sc_next_static(src, i, n, &at[0])
+    }
+    if done == 0 {
+        return n
+    }
+    bb_put_span(out, src, done, n)
+    if out.len + 1 > cap {
+        return 0 - 1
+    }
+    for k in 0..out.len {
+        src[k] = out.p[k]
+    }
+    src[out.len] = 0
+    return out.len
 }

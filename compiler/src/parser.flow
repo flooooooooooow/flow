@@ -1474,6 +1474,58 @@ function flowc_parse_primary(p: ptr<Parser>) -> i32 {
     return node
 }
 
+# `if c { a } elif d { b } else { e }` as a value; the current token is the
+# `if` or `elif`.
+function flowc_parse_if_expr(p: ptr<Parser>) -> i32 {
+    let start: i32 = p[0].cur.start
+    flowc_parser_advance(p)
+    let cond: i32 = flowc_parse_expr(p)
+    if cond == AST_NONE {
+        return AST_NONE
+    }
+    if flowc_parser_check(p[0], TOK_LBRACE) == 0 {
+        flowc_parser_fail(p)
+        return AST_NONE
+    }
+    flowc_parser_advance(p)
+    let then_e: i32 = flowc_parse_expr(p)
+    if flowc_parser_check(p[0], TOK_RBRACE) == 0 {
+        flowc_parser_fail(p)
+        return AST_NONE
+    }
+    flowc_parser_advance(p)
+    let mut else_e: i32 = AST_NONE
+    if flowc_parser_check_kw(p[0], KW_ELIF) == 1 {
+        # Another `if` in the place of the else.
+        else_e = flowc_parse_if_expr(p)
+        if else_e == AST_NONE {
+            return AST_NONE
+        }
+    } elif flowc_parser_check_kw(p[0], KW_ELSE) == 1 {
+        flowc_parser_advance(p)
+        if flowc_parser_check(p[0], TOK_LBRACE) == 0 {
+            flowc_parser_fail(p)
+            return AST_NONE
+        }
+        flowc_parser_advance(p)
+        else_e = flowc_parse_expr(p)
+        if flowc_parser_check(p[0], TOK_RBRACE) == 0 {
+            flowc_parser_fail(p)
+            return AST_NONE
+        }
+        flowc_parser_advance(p)
+    }
+    let id: i32 = flowc_ast_alloc(&p[0].arena, AST_IF_EXPR, start, p[0].cur.start)
+    if id == AST_NONE {
+        flowc_parser_fail(p)
+        return AST_NONE
+    }
+    p[0].arena.nodes[id].a = cond
+    p[0].arena.nodes[id].b = then_e
+    p[0].arena.nodes[id].c = else_e
+    return id
+}
+
 function flowc_parse_primary_nested(p: ptr<Parser>) -> i32 {
     let tok: Token = p[0].cur
     if tok.kind == TOK_BANG or tok.kind == TOK_MINUS or tok.kind == TOK_AMP or tok.kind == TOK_TILDE {
@@ -1527,47 +1579,7 @@ function flowc_parse_primary_nested(p: ptr<Parser>) -> i32 {
     }
     # `if cond { then } else { else }` in expression position
     if tok.kind == TOK_KEYWORD and tok.kw == KW_IF {
-        let start: i32 = tok.start
-        flowc_parser_advance(p)
-        let cond: i32 = flowc_parse_expr(p)
-        if cond == AST_NONE {
-            return AST_NONE
-        }
-        if flowc_parser_check(p[0], TOK_LBRACE) == 0 {
-            flowc_parser_fail(p)
-            return AST_NONE
-        }
-        flowc_parser_advance(p)
-        let then_e: i32 = flowc_parse_expr(p)
-        if flowc_parser_check(p[0], TOK_RBRACE) == 0 {
-            flowc_parser_fail(p)
-            return AST_NONE
-        }
-        flowc_parser_advance(p)
-        let mut else_e: i32 = AST_NONE
-        if flowc_parser_check_kw(p[0], KW_ELSE) == 1 {
-            flowc_parser_advance(p)
-            if flowc_parser_check(p[0], TOK_LBRACE) == 0 {
-                flowc_parser_fail(p)
-                return AST_NONE
-            }
-            flowc_parser_advance(p)
-            else_e = flowc_parse_expr(p)
-            if flowc_parser_check(p[0], TOK_RBRACE) == 0 {
-                flowc_parser_fail(p)
-                return AST_NONE
-            }
-            flowc_parser_advance(p)
-        }
-        let id: i32 = flowc_ast_alloc(&p[0].arena, AST_IF_EXPR, start, p[0].cur.start)
-        if id == AST_NONE {
-            flowc_parser_fail(p)
-            return AST_NONE
-        }
-        p[0].arena.nodes[id].a = cond
-        p[0].arena.nodes[id].b = then_e
-        p[0].arena.nodes[id].c = else_e
-        return id
+        return flowc_parse_if_expr(p)
     }
     # `dbg expr` → AST_UNARY with ival=KW_DBG; cgen lowers to __flow_dbg(expr)
     if tok.kind == TOK_KEYWORD and tok.kw == KW_DBG {

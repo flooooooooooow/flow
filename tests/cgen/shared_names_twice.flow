@@ -1,0 +1,8 @@
+# One name imported from two modules.
+import .lib.names.red { Node, make }
+import .lib.names.blue { make }
+
+function main() -> i32 {
+    let n: Node = make(12)
+    return n.weight
+}

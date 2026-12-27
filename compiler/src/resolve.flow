@@ -35,7 +35,11 @@ import .enum_lower { EnumTable, enum_table_new, enum_table_scan, enum_table_merg
 import .each_lower { each_lower_in_place }
 import .impl_lower { impl_lower_in_place }
 import .dyn_lower { TraitTable, trait_table_new, trait_table_scan, trait_table_merge, dyn_lower_in_place }
-import .size_const { SizeConsts, size_const_lower_in_place, size_const_used, size_consts_add, size_consts_merge, size_consts_new, size_consts_scan }
+import .size_const { SizeConsts, size_const_lower_in_place, size_const_used, size_consts_copy, size_consts_merge, size_consts_new, size_consts_scan, static_const_lower_in_place, static_const_used }
+import .program_names {
+    ProgramNames, program_names_add, program_names_apply, program_names_find, program_names_import, program_names_new,
+    program_names_settle
+}
 import .private_names { flowc_separate_private_names }
 import .module_order { flowc_module_order }
 import .infer_calls { CallMods, flowc_call_mods_add, flowc_call_mods_free, flowc_call_mods_main, flowc_has_generic_fn, flowc_infer_calls }
@@ -219,8 +223,8 @@ function flowc_resolve_unsafe_import_error(mpath: string, src: ptr<u8>, s: i32, 
     putchar(10)
 }
 
-const FLOWC_RESOLVE_MAX_MODS: i32 = 128
-const FLOWC_RESOLVE_PATH_CAP: i32 = 256
+const FLOWC_RESOLVE_MAX_MODS: i32 = 256
+const FLOWC_RESOLVE_PATH_CAP: i32 = 1024
 # The source buffers' size: 1 MiB, or more when the entry file needs it
 # (flowc_resolve_size_for, called by each bundle entry point).
 const FLOWC_RESOLVE_SRC_FLOOR: i32 = 1048576
@@ -355,6 +359,81 @@ export function flowc_expand_stages_in_place(src: ptr<u8>, n: i32, cap: i32, sta
     return m
 }
 
+# The names of the program that starts at flowc_program_entry, read on first
+# use. flowc_program_begin forgets them.
+let mut flowc_program: ptr<ProgramNames> = null
+let mut flowc_program_entry: ptr<u8> = null
+
+export function flowc_program_begin(entry_path: string) {
+    flowc_program = null
+    flowc_program_entry = flowc_strdup(entry_path) as ptr<u8>
+}
+
+# The number of the module at `path`, read and added when it is new.
+function flowc_program_module(t: ptr<ProgramNames>, path: string) -> i32 {
+    let mut abs: ptr<u8> = flowc_resolve_abspath(path as ptr<u8>)
+    if abs == null {
+        abs = flowc_strdup(path) as ptr<u8>
+    }
+    let known: i32 = program_names_find(t, abs as string)
+    if known >= 0 {
+        free(abs)
+        return known
+    }
+    let cap: i32 = flowc_src_cap(path, 65536)
+    let src: ptr<u8> = calloc(cap as i64, 1)
+    let n: i32 = flowc_read_file(path, src, cap - 1)
+    return program_names_add(t, abs as string, src, if n > 0 { n } else { 0 })
+}
+
+function flowc_program_names() -> ptr<ProgramNames> {
+    if flowc_program != null {
+        return flowc_program
+    }
+    let t: ptr<ProgramNames> = program_names_new()
+    flowc_program = t
+    if flowc_program_entry == null {
+        return t
+    }
+    let _e: i32 = flowc_program_module(t, flowc_program_entry as string)
+    let found: ptr<ImportPaths> = malloc(sizeof<ImportPaths>()) as ptr<ImportPaths>
+    let mut m: i32 = 0
+    while m < t[0].n {
+        found[0].n = 0
+        flowc_import_paths(t[0].paths[m], t[0].texts[m], t[0].lens[m], found)
+        let mut i: i32 = 0
+        while i < found[0].n {
+            program_names_import(t, m, flowc_program_module(t, found[0].path[i]), found[0].at[i])
+            i = i + 1
+        }
+        m = m + 1
+    }
+    free(found as ptr<u8>)
+    program_names_settle(t)
+    return t
+}
+
+# flowc_read_file for a module of the program: the names it shares with other
+# modules are kept apart (program_names.flow).
+export function flowc_read_module(path: string, src: ptr<u8>, cap: i32) -> i32 {
+    let n: i32 = flowc_read_file(path, src, cap)
+    if n <= 0 {
+        return n
+    }
+    let t: ptr<ProgramNames> = flowc_program_names()
+    if t[0].any == false {
+        return n
+    }
+    src[n] = 0
+    let abs: ptr<u8> = flowc_resolve_abspath(path as ptr<u8>)
+    if abs == null {
+        return n
+    }
+    let m: i32 = program_names_find(t, abs as string)
+    free(abs)
+    return program_names_apply(t, m, src, n, cap)
+}
+
 # The integer constants an array size in src may use: the module's own, then
 # those of the modules it imports.
 function flowc_size_consts(path: string, src: ptr<u8>, n: i32) -> ptr<SizeConsts> {
@@ -368,7 +447,7 @@ function flowc_size_consts(path: string, src: ptr<u8>, n: i32) -> ptr<SizeConsts
     let t: ptr<SizeConsts> = size_consts_new()
     let mut i: i32 = all.n - 1
     while i >= 0 {
-        size_consts_add(t, all.names[i], all.values[i])
+        size_consts_copy(t, all, i)
         i = i - 1
     }
     free(found as ptr<u8>)
@@ -400,7 +479,7 @@ function flowc_decl_consts(f: i32) -> ptr<SizeConsts> {
     size_consts_merge(t, flowc_imported_consts(g[0].imports[f]))
     let cap: i32 = flowc_src_cap(g[0].path[f], 65536)
     let src: ptr<u8> = calloc(cap as i64, 1)
-    let n: i32 = flowc_read_file(g[0].path[f], src, cap - 1)
+    let n: i32 = flowc_read_module(g[0].path[f], src, cap - 1)
     if n > 0 {
         size_consts_scan(t, src, n)
     }
@@ -417,9 +496,12 @@ function flowc_expand_all_in_place(path: string, src: ptr<u8>, n: i32, cap: i32)
         return m0
     }
     let mut m: i32 = each_lower_in_place(src, m0, cap)
-    if m > 0 and size_const_used(src, m) {
+    if m > 0 and (size_const_used(src, m) or static_const_used(src, m)) {
         let consts: ptr<SizeConsts> = flowc_size_consts(path, src, m)
         m = size_const_lower_in_place(consts, src, m, cap)
+        if m > 0 {
+            m = static_const_lower_in_place(consts, src, m, cap)
+        }
         free(consts as ptr<u8>)
     }
     if m < 0 {
@@ -822,7 +904,7 @@ export function flowc_impl_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> i3
 # pass over the module (gather, topo, typecheck, emit) sees the same
 # source. Returns the byte count, or -1 on I/O or DSL error.
 function flowc_resolve_read_source(path: string, src: ptr<u8>, cap: i32) -> i32 {
-    let n: i32 = flowc_read_file(path, src, cap)
+    let n: i32 = flowc_read_module(path, src, cap)
     if n <= 0 {
         return n
     }
@@ -2467,7 +2549,7 @@ function flowc_generic_mod(path: string, all: bool) -> i32 {
     }
     let cap: i32 = flowc_src_cap(path, 65536)
     let src: ptr<u8> = calloc(cap as i64, 1)
-    let mut n: i32 = flowc_read_file(path, src, cap - 1)
+    let mut n: i32 = flowc_read_module(path, src, cap - 1)
     if n > 0 and (all or flowc_has_generic_fn(src, n) == 1 or mli_has_generic_struct(src, n) == 1 or flowc_has_generic_enum(src, n) == 1 or flowc_has_impl(src, n) == 1 or flowc_has_word(src, n, "trait") == 1) {
         n = flowc_expand_all_in_place(path, src, n, cap)
         if n > 0 {
@@ -2489,6 +2571,8 @@ function flowc_generic_mod(path: string, all: bool) -> i32 {
 # the text, one per line.
 struct ImportPaths {
     path: array<string, 512>,
+    # Where each `import` starts.
+    at: array<i32, 512>,
     n: i32
 }
 
@@ -2549,6 +2633,7 @@ function flowc_import_paths(path: string, src: ptr<u8>, n: i32, found: ptr<Impor
                 }
                 if plen > 0 and found[0].n < IMPORT_PATHS_CAP {
                     found[0].path[found[0].n] = flowc_strdup(imp as string)
+                    found[0].at[found[0].n] = j
                     found[0].n = found[0].n + 1
                 }
             }
@@ -2657,7 +2742,7 @@ function flowc_decl_file(path: string) -> i32 {
     let deps: ptr<ImportPaths> = calloc(1, sizeof<ImportPaths>()) as ptr<ImportPaths>
     let cap: i32 = flowc_src_cap(path, 65536)
     let src: ptr<u8> = calloc(cap as i64, 1)
-    let n: i32 = flowc_read_file(path, src, cap - 1)
+    let n: i32 = flowc_read_module(path, src, cap - 1)
     let mut has_impl: i32 = 0
     if n > 0 {
         has_impl = flowc_has_word(src, n, "impl") + flowc_has_word(src, n, "trait")
@@ -2836,7 +2921,7 @@ function flowc_resolve_append_path(store: ptr<u8>, n: i32, path: string) -> i32 
         return n
     }
     if n >= FLOWC_RESOLVE_MAX_MODS {
-        puts("flowc gather: MAX_MODS exceeded")
+        puts("flowc: the program has more than 256 modules")
         return 0 - 1
     }
     let slot: ptr<u8> = store + (n * FLOWC_RESOLVE_PATH_CAP)
@@ -3610,7 +3695,7 @@ function flowc_resolve_list_fns(path: string, mi: i32, buf: ptr<u8>, cap: i32, l
         src[zi] = 0
         zi = zi + 1
     }
-    let nsrc: i32 = flowc_read_file(path, src, flowc_resolve_src_cap - 1)
+    let nsrc: i32 = flowc_read_module(path, src, flowc_resolve_src_cap - 1)
     if nsrc <= 0 {
         free(src)
         return 0 - 1
@@ -3842,7 +3927,7 @@ function flowc_module_has(g: ptr<ImportNames>, d: i32, src: ptr<u8>, s: i32, e: 
         let path: string = (g.paths + d * FLOWC_RESOLVE_PATH_CAP) as string
         let cap: i32 = flowc_src_cap(path, 65536)
         let text: ptr<u8> = calloc(cap as i64, 1)
-        g.names[d] = module_names(text, flowc_read_file(path, text, cap - 1))
+        g.names[d] = module_names(text, flowc_read_module(path, text, cap - 1))
         free(text)
     }
     if module_has_name(g.names[d], src, s, e) {
@@ -3996,6 +4081,7 @@ function flowc_resolve_strict() -> bool {
 
 # Size the source buffers for the program at entry_path.
 export function flowc_resolve_size_for(entry_path: string) {
+    flowc_program_begin(entry_path)
     flowc_resolve_src_cap = flowc_src_cap(entry_path, FLOWC_RESOLVE_SRC_FLOOR)
 }
 

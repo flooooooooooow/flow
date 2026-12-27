@@ -1,0 +1,5 @@
+exit 0
+stdout red 12 big of 12, limit 10
+stdout red 3 small of 15, limit 10
+stdout blue 0.750000 3 true of 3.000000, limit 0.500000
+stdout 12 none

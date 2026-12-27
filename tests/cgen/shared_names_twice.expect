@@ -1,0 +1,1 @@
+reject shared_names_twice.flow:2:31: error: 'make' is imported from both
