@@ -20,9 +20,10 @@ version as a separate language or product.
 
 ## 2. Using Flow for your own programs
 
-You may use Flow to write, compile and run your own programs. Your programs
-belong to you. You may distribute their compiled output, including the parts of
-the Flow runtime and standard library that the compiler puts into it.
+You may install Flow and use it, at no charge, to write, compile and run your
+own programs, for personal or commercial purposes. Your programs belong to you.
+You may distribute or sell their compiled output, including the parts of the
+Flow runtime and standard library that the compiler puts into it.
 
 ## 3. What you give when you contribute
 

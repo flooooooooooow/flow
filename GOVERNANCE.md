@@ -15,7 +15,7 @@ issues and pull requests.
 | Domain | Who decides |
 |--------|-------------|
 | Language design & syntax | Maintainer (human final) |
-| Implementation & refactors | Contributors (maintainer approves) |
+| Implementation & refactors | Contributors propose; maintainer has the final say |
 | Security advisories | Maintainer |
 | Releases & version tags | Maintainer |
 

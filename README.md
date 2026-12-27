@@ -13,6 +13,8 @@
   ·
   <a href="https://flooooooooooow.github.io/flow/#demos/overview.md">Galleries</a>
   ·
+  <a href="docs/faq.md">FAQ</a>
+  ·
   <a href="VISION.md">Vision</a>
   ·
   <a href="https://discord.gg/YK7VaHy24T">Discord</a>
@@ -35,12 +37,17 @@
   <a href="tests"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Fflooooooooooow%2Fflow%2Fmain%2Fdocs%2Fgenerated%2Frepository-stats.json&query=%24.badges.tests&label=tests&color=2da44e" alt="Tests"></a>
 </p>
 
-Flow is a statically typed, compiled systems language built around one idea: you describe how a system evolves through time, and that description is the program. The production path is the self-hosted `flowc` compiler with a portable C backend. Algebraic effects, dynamics and control DSLs, verification, advanced stdlib domains, and alternate backends ship as explicitly Experimental surfaces until they are promoted.
+Flow is a statically typed, compiled systems language built around one idea: you describe how a system evolves through time, and that description is the program. The compiler, `flowc`, is written in Flow and produces portable C.
+
+The core language is Stable. Algebraic effects, dynamics and control syntax, verification, advanced library domains and the other backends are Experimental, which means they can change in a minor release.
+
+This is a separate project from Facebook's Flow, the JavaScript type checker.
 
 | | |
 |--|--|
 | Version | 2.0.0 |
 | Install | `brew tap flooooooooooow/flow && brew install flow` |
+| Cost | Free to use for [your own programs](#license), which belong to you |
 | License | [Proprietary](LICENSE) from 2.0.0; [MIT](licenses/LICENSE-1.x-MIT) through 1.0.2 |
 | Cite | [CITATION.cff](CITATION.cff) |
 
@@ -48,7 +55,7 @@ The compatibility promise is defined in [STABILITY.md](STABILITY.md). Linux x86-
 
 ## Quickstart
 
-The default production path is the self-hosted `flowc` compiler targeting portable C.
+[Install Flow](#installation), then save this as `hello.flow`:
 
 ```flow
 function main() -> i32 {
@@ -61,7 +68,9 @@ function main() -> i32 {
 flow run hello.flow
 ```
 
-[Full quickstart](docs/getting-started.md) covers variables, functions, structs, loops, and a complete `flow` evolution model.
+In a source checkout, type `./flow` instead of `flow`.
+
+Next, read [Install and run Flow](docs/getting-started.md) or take [Flow in one hour](docs/tutorials/flow-in-one-hour.md). The [FAQ](docs/faq.md) answers common questions.
 
 ---
 
@@ -76,6 +85,10 @@ An engineer working on a physical system today crosses Python for analysis, MATL
 Flow collapses those boundaries. The model is the program. The compiler understands units, sample rates, timing contracts, memory topology, and numeric precision as part of the type system, and emits portable C by default.
 
 ```flow
+extern {
+    function sin(x: f64) -> f64
+}
+
 flow Pendulum {
     state angle: f64 = 0.5
     state velocity: f64 = 0.0
@@ -84,9 +97,18 @@ flow Pendulum {
     angle evolves as velocity
     velocity evolves as -9.81 * sin(angle) - damping * velocity
 }
+
+function main() -> i32 {
+    let mut p: Pendulum = Pendulum_new()
+    for step in 0..10000 {
+        Pendulum_step(&p, 0.001)
+    }
+    printf("angle after 10 seconds: %.4f rad\n", p.angle)
+    return 0
+}
 ```
 
-That is a complete program. The compiler hands the right-hand side to an RK4 solver and runs it directly at native speed.
+That is a complete program. The `flow` block is the model. The compiler generates `Pendulum_new` and `Pendulum_step` from it, and `main` runs 10 seconds of time. Steps use explicit Euler by default. Add `solver { dt 1 ms  method rk4 }` to the block for fourth-order Runge-Kutta.
 
 Full thesis: [VISION.md](VISION.md). Vision mapped onto grammar: [docs/vision/north-star.md](docs/vision/north-star.md). Phase sequencing: [ROADMAP.md](ROADMAP.md).
 
@@ -122,7 +144,7 @@ cd flow
 ./flow run examples/basics/hello_world.flow
 ```
 
-The compiler needs a conforming C11 toolchain and nothing else: flowc builds from checked-in C. The MLIR backend also needs `mlir-opt` and `mlir-translate` (LLVM). The canonical execution host is the C toolchain.
+You need Git and a C11 compiler such as Clang or GCC. The first command builds `flowc` from checked-in C, so it takes longer than later ones. The MLIR backend also needs `mlir-opt` and `mlir-translate` from LLVM.
 
 Optional: `./flow install` puts `flow` on your PATH (`~/.local/bin`).
 
@@ -272,6 +294,7 @@ extern {
 | Resource | Description |
 |----------|-------------|
 | [Getting started](docs/getting-started.md) | Install, first program, basics |
+| [FAQ](docs/faq.md) | Use, licence and contributing questions |
 | [Language overview](docs/language/overview.md) | Features and design |
 | [Language design](docs/language/language_design.md) | Idioms and why Flow favors fluid abstraction |
 | [Language spec](docs/LANGUAGE_SPEC.md) | Full reference |
@@ -435,7 +458,13 @@ Counted from tracked files by CI so the numbers match the tree.
 
 ## Contributing
 
-Flow is built with humans directing design and agents writing a lot of the code. See [CONTRIBUTING.md](CONTRIBUTING.md) for decision authority, the [agentic loop](docs/project/agentic-loop.md) for how autonomous work moves through the repo, and the [repository structure contract](docs/project/repository-structure.md) for canonical ownership.
+People and their agents are welcome. Start with [Your first pull request](CONTRIBUTING.md#your-first-pull-request).
+
+- **Your issues get priority.** After a merged pull request, issues you open are looked at ahead of others for 12 months. See the [issue order](GOVERNANCE.md#issue-priority-for-contributors).
+- **One person decides.** Abhishek Shivakumar owns Flow and has the final say on every change. See [Governance](GOVERNANCE.md).
+- **Terms apply.** You keep the copyright in your work and give the owner permission to use and relicense it. Read the [contributor terms](CONTRIBUTOR_TERMS.md) first.
+
+Humans direct the design and agents write a lot of the code. See the [agentic loop](docs/project/agentic-loop.md) for how autonomous work moves through the repo, and the [repository structure contract](docs/project/repository-structure.md) for canonical ownership.
 
 Priorities: [ROADMAP.md](ROADMAP.md) · [docs/NEXT.md](docs/NEXT.md).
 
@@ -443,9 +472,16 @@ Priorities: [ROADMAP.md](ROADMAP.md) · [docs/NEXT.md](docs/NEXT.md).
 
 ## License
 
-Version 2.0.0 and later are proprietary. All rights reserved. See
-[LICENSE](LICENSE). The [contributor terms](CONTRIBUTOR_TERMS.md) give permission
-to contribute to Flow and to use it for your own programs.
+Version 2.0.0 and later are proprietary. The [LICENSE](LICENSE) reserves all
+rights, and the [contributor terms](CONTRIBUTOR_TERMS.md) give these permissions:
+
+| You may | You may not |
+|---|---|
+| Use Flow for your own programs, at no charge | Sell Flow itself |
+| Own, distribute and sell the programs you compile | Publish your own builds or packages of Flow |
+| Fork and change Flow to send pull requests | Offer a modified Flow as a separate language or product |
+
+The [FAQ](docs/faq.md#licence) has more detail.
 
 Version 1.0.2 and all earlier versions remain available under the MIT License.
 See [licenses/LICENSE-1.x-MIT](licenses/LICENSE-1.x-MIT).
