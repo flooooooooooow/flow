@@ -47,7 +47,7 @@ The generated `_new` and `_step` calls are the current API. Dot-call syntax is a
 
 ## Benchmarks
 
-These charts reproduce the medians in the [2026-10-03 benchmark report](../benchmarks/RESULTS.md). They are a historical snapshot at commit `b57895b270760126a191777f6138bb938d8b940f`, rather than measurements of today's compiler.
+These charts reproduce the medians in the [2026-10-03 benchmark report](../benchmarks/RESULTS.md). They are a historical snapshot at commit `b57895b270760126a191777f6138bb938d8b940f`. Current compiler performance needs a new run.
 
 ![Historical runtime comparison of Flow, C, Rust and plain CPython across five kernels. Logarithmic axis, lower is faster.](assets/comparisons/runtime.svg)
 
@@ -302,7 +302,7 @@ Go's garbage collector simplifies shared object lifetimes. Collection consumes C
 
 Flow's C path can use explicitly managed or arena-backed storage and avoid tracing-GC work. That shifts responsibility toward allocation policy and correct lifetimes. Allocator contention, locks, page faults and scheduler delays still affect latency. Flow's [lifetime-domain checks](language/lifetime-domains.md) have defined coverage and gaps; [real-time checks](library/rt-safety.md) restrict particular operations but cannot establish a worst-case deadline for arbitrary code.
 
-Measure tail latency, resident memory and CPU under the same load, including overload. Absence of GC is one design property, rather than sufficient evidence of a faster service.
+Measure tail latency, resident memory and CPU under the same load, including overload. GC behavior is one design property. Service performance needs workload measurements.
 
 ### Errors, resources and races
 
