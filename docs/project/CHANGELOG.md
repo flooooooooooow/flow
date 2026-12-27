@@ -37,6 +37,8 @@ All notable changes to FLOW will be documented in this file.
 - Compiler (MLIR backend): functions a C header defines `static inline` link, an index into an array
   literal has the type of its row, and an `@gpu` function called only from another kept `@gpu`
   function stays in the CPU build. Covered by `tests/cgen/gpu_helper_on_cpu.flow`.
+- Compiler (MLIR backend): an array given to a span field of a struct literal or a record update is
+  borrowed, as on C. Covered by `tests/lang/test_span_struct_array_init.flow`.
 - Compiler (MLIR backend): emission no longer slows down with the square of the program size. The
   compiler emits its own MLIR in 13 s. It took more than 280 s.
 - Compiler (C backend): a `for` loop whose step is a variable compiles. It carried an OpenMP hint that

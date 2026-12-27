@@ -7347,6 +7347,26 @@ function mlg_emit_llarr_aggregate(m: ptr<Mlg>, lit: i32, la: i32) -> i32 {
     return agg
 }
 
+# Expression e as the value of an array struct member of type `la`.
+function mlg_emit_array_member(m: ptr<Mlg>, e: i32, la: i32) -> i32 {
+    if mlg_kind(m, e) == AST_ARRAY_LIT and m[0].arena.nodes[e].b != AST_NONE {
+        # [v; N]: fill an alloca, load the value.
+        return mlg_load(m, mlg_emit_repeat_fill(m, e, mlg_repeat_count(m, e), MT_NONE, la, -1), la)
+    }
+    if mlg_kind(m, e) == AST_ARRAY_LIT {
+        # Python _generate_llvm_array_aggregate: an inline array value.
+        return mlg_emit_llarr_aggregate(m, e, la)
+    }
+    let v: i32 = mlg_emit_expr(m, e)
+    let vt: i32 = mlg_val_mt(m, v, e)
+    if vt == MT_PTR or mlg_vllarr(m, v) != 0 {
+        # An array value is the address of its storage, whatever type its
+        # expression has.
+        return mlg_load(m, v, la)
+    }
+    return mlg_cast(m, v, vt, la)
+}
+
 # Python generate_struct_literal (LLVM struct path).
 function mlg_emit_struct_lit(m: ptr<Mlg>, e: i32) -> i32 {
     let k: i32 = mlg_struct_index(m, mlg_ns(m, e), mlg_ne(m, e))
@@ -7380,18 +7400,14 @@ function mlg_emit_struct_lit(m: ptr<Mlg>, e: i32) -> i32 {
         let mut val: i32 = V_NONE
         if pv != AST_NONE {
             let mut vt: i32 = MT_NONE
-            if mlg_kind(m, pv) == AST_ARRAY_LIT and m[0].arena.nodes[pv].b != AST_NONE and mlg_is_llarr_mt(fmt) == 1 {
-                # [v; N] for an array field: fill an alloca, load the value.
-                let rp: i32 = mlg_emit_repeat_fill(m, pv, mlg_repeat_count(m, pv), MT_NONE, fmt, -1)
-                val = mlg_load(m, rp, fmt)
+            if mlg_is_llarr_mt(fmt) == 1 {
+                val = mlg_emit_array_member(m, pv, fmt)
                 vt = fmt
             } elif mlg_kind(m, pv) == AST_ARRAY_LIT {
-                if mlg_is_llarr_mt(fmt) == 0 or m[0].arena.nodes[pv].b != AST_NONE {
-                    mlg_refuse(m, pv, "array literal for a struct field of this type")
-                    return V_NONE
-                }
-                # Python _generate_llvm_array_aggregate: an inline array value.
-                val = mlg_emit_llarr_aggregate(m, pv, fmt)
+                mlg_refuse(m, pv, "array literal for a struct field of this type")
+                return V_NONE
+            } elif mlg_ft_is_span(m, m[0].arena.nodes[f].a) == 1 {
+                val = mlg_emit_span_borrow(m, pv)
                 vt = fmt
             } elif mlg_callback_target(m, pv, fmt) >= 0 {
                 val = mlg_emit_callback_closure(m, mlg_callback_target(m, pv, fmt))
@@ -7399,13 +7415,6 @@ function mlg_emit_struct_lit(m: ptr<Mlg>, e: i32) -> i32 {
             } else {
                 val = mlg_emit_expr(m, pv)
                 vt = mlg_val_mt(m, val, pv)
-                if mlg_is_llarr_mt(fmt) == 1 and (vt == MT_PTR or mlg_vllarr(m, val) != 0) {
-                    # An array value is the address of its storage, whatever
-                    # type its expression has.
-                    let ld: i32 = mlg_load(m, val, fmt)
-                    val = ld
-                    vt = fmt
-                }
             }
             if vt != fmt {
                 val = mlg_cast(m, val, vt, fmt)
@@ -10072,22 +10081,26 @@ function mlg_emit_record_update(m: ptr<Mlg>, e: i32) -> i32 {
     let mut f: i32 = m[0].arena.nodes[e].a
     while f != AST_NONE and m[0].err == 0 {
         let val_e: i32 = m[0].arena.nodes[f].a
-        let mut v: i32 = mlg_emit_expr(m, val_e)
         let mut idx: i32 = 0
         let sf: i32 = mlg_struct_field(m, k, mlg_ns(m, f), mlg_ne(m, f), &idx)
         let mut vt: i32 = mlg_expr_mt(m, val_e)
         let mut ft: i32 = vt
         if sf != AST_NONE {
-            ft = mlg_ft_to_mt(m, m[0].arena.nodes[sf].a, f)
-            let fmt: i32 = mlg_field_member_mt(m, sf)
-            if mlg_is_llarr_mt(fmt) == 1 and mlg_vllarr(m, v) != 0 {
-                # A named array: the field takes the value in its storage.
-                v = mlg_load(m, v, fmt)
-                vt = fmt
-                ft = fmt
-            }
+            ft = mlg_field_member_mt(m, sf)
         } else {
             idx = 0
+        }
+        let mut v: i32 = V_NONE
+        if mlg_is_llarr_mt(ft) == 1 {
+            # An array field holds the elements: a literal is built in place
+            # and a variable, held by address, is loaded.
+            v = mlg_emit_array_member(m, val_e, ft)
+            vt = ft
+        } elif sf != AST_NONE and mlg_ft_is_span(m, m[0].arena.nodes[sf].a) == 1 {
+            v = mlg_emit_span_borrow(m, val_e)
+            vt = ft
+        } else {
+            v = mlg_emit_expr(m, val_e)
         }
         v = mlg_cast(m, v, vt, ft)
         let nx: i32 = mlg_new_val(m, st)
