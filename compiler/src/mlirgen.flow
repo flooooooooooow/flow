@@ -2874,6 +2874,8 @@ function mlg_emit_stmt(m: ptr<Mlg>, st: i32)
 
 function mlg_emit_defers(m: ptr<Mlg>, lo: i32, hi: i32)
 
+function mlg_emit_handle_restore(m: ptr<Mlg>, lo: i32, hi: i32)
+
 function mlg_capture_return_defers(m: ptr<Mlg>)
 
 function mlg_paste_return_defers(m: ptr<Mlg>)
@@ -9560,6 +9562,7 @@ function mlg_emit_lambda(m: ptr<Mlg>, f: i32) -> i32 {
     let saved_nloc: i32 = m[0].nloc
     let saved_nlp: i32 = m[0].nlp
     let saved_ndf: i32 = m[0].ndf
+    let saved_nhs: i32 = m[0].nhs
     let saved_scf: i32 = m[0].inside_scf_for
     let saved_rt: i32 = m[0].ret_mt
     let saved_rft: i32 = m[0].ret_ft
@@ -9580,6 +9583,10 @@ function mlg_emit_lambda(m: ptr<Mlg>, f: i32) -> i32 {
     m[0].cap = MLG_SIDE_CAP
     m[0].ind = 1
     m[0].nlp = 0
+    # The enclosing function's defers are not the lambda's to run, and its
+    # handlers may be gone when the lambda is called.
+    m[0].ndf = 0
+    m[0].nhs = 0
     m[0].inside_scf_for = 0
     m[0].ret_mt = rt
     m[0].ret_ft = m[0].arena.nodes[f].b
@@ -9675,6 +9682,7 @@ function mlg_emit_lambda(m: ptr<Mlg>, f: i32) -> i32 {
     m[0].nloc = saved_nloc
     m[0].nlp = saved_nlp
     m[0].ndf = saved_ndf
+    m[0].nhs = saved_nhs
     m[0].inside_scf_for = saved_scf
     m[0].ret_mt = saved_rt
     m[0].ret_ft = saved_rft
@@ -14371,9 +14379,6 @@ function mlg_emit_handle(m: ptr<Mlg>, st: i32) {
         return
     }
     let base: i32 = m[0].nhs
-    let saved_prev: ptr<i32> = mlg_alloc_i32(ne_ + 1)
-    let saved_cur: ptr<i32> = mlg_alloc_i32(ne_ + 1)
-    let mut nr: i32 = 0
     let mut e: i32 = effs
     let mut h: i32 = hs
     while e != AST_NONE and m[0].err == 0 {
@@ -14385,7 +14390,7 @@ function mlg_emit_handle(m: ptr<Mlg>, st: i32) {
         }
         m[0].hs_ef[m[0].nhs] = ei
         m[0].hs_cap[m[0].nhs] = cap
-        m[0].nhs = m[0].nhs + 1
+        m[0].hs_cur[m[0].nhs] = V_NONE
         if ei >= 0 and cap != AST_NONE and mlg_chain_named(m, m[0].arena.nodes[cap].a, mlg_ns(m, e), mlg_ne(m, e)) != AST_NONE {
             let vt: i32 = mlg_new_val(m, MT_PTR)
             mlg_line(m)
@@ -14405,27 +14410,40 @@ function mlg_emit_handle(m: ptr<Mlg>, st: i32) {
             mlg_nl(m)
             let prev: i32 = mlg_load(m, cur, MT_PTR)
             mlg_store(m, vt, cur, MT_PTR)
-            saved_prev[nr] = prev
-            saved_cur[nr] = cur
-            nr = nr + 1
+            m[0].hs_prev[m[0].nhs] = prev
+            m[0].hs_cur[m[0].nhs] = cur
         }
+        m[0].nhs = m[0].nhs + 1
         e = m[0].arena.nodes[e].next
         if nh > 1 {
             h = m[0].arena.nodes[h].next
         }
     }
+    if m[0].ndf >= MLG_MAX_DEFERS {
+        mlg_refuse(m, st, "handle nesting")
+        return
+    }
+    # On the defer stack, so an exit from inside the block restores too.
+    m[0].df[m[0].ndf] = st
+    m[0].ndf = m[0].ndf + 1
     let mark: i32 = m[0].len
     mlg_emit_block(m, m[0].arena.nodes[st].a)
-    m[0].nhs = base
+    m[0].ndf = m[0].ndf - 1
     if m[0].err == 0 and mlg_has_terminator(m, mark) == 0 {
-        let mut r: i32 = nr - 1
-        while r >= 0 {
-            mlg_store(m, saved_prev[r], saved_cur[r], MT_PTR)
-            r = r - 1
-        }
+        mlg_emit_handle_restore(m, base, m[0].nhs)
     }
-    mlg_free_i32(saved_prev)
-    mlg_free_i32(saved_cur)
+    m[0].nhs = base
+}
+
+# Put back the handlers that slots hs[lo..hi) replaced, last first.
+function mlg_emit_handle_restore(m: ptr<Mlg>, lo: i32, hi: i32) {
+    let mut r: i32 = hi - 1
+    while r >= lo {
+        if m[0].hs_cur[r] != V_NONE {
+            mlg_store(m, m[0].hs_prev[r], m[0].hs_cur[r], MT_PTR)
+        }
+        r = r - 1
+    }
 }
 
 function mlg_emit_stmt(m: ptr<Mlg>, st: i32) {
@@ -14574,12 +14592,15 @@ function mlg_emit_block(m: ptr<Mlg>, b: i32) {
                     m[0].ndf = scope
                 }
             }
+            let before: i32 = m[0].len
             mlg_emit_stmt(m, st)
             if k == AST_RETURN or k == AST_BREAK or k == AST_CONTINUE {
                 exited = 1
                 st = AST_NONE
             } else {
                 if mlg_stmt_always_returns(m, st) == 1 {
+                    # The return inside ran the pending defers.
+                    exited = mlg_has_terminator(m, before)
                     st = AST_NONE
                 } else {
                     st = m[0].arena.nodes[st].next
@@ -14595,18 +14616,26 @@ function mlg_emit_block(m: ptr<Mlg>, b: i32) {
 }
 
 # Deferred expressions df[hi-1] down to df[lo] (Python _generate_defers,
-# LIFO).
+# LIFO). A `handle` block the exit leaves is on the stack too: its handlers
+# are put back, and a defer from outside the block runs under the outer ones.
 function mlg_emit_defers(m: ptr<Mlg>, lo: i32, hi: i32) {
+    let handlers: i32 = m[0].nhs
     let mut i: i32 = hi - 1
     while i >= lo and m[0].err == 0 {
-        let e: i32 = m[0].arena.nodes[m[0].df[i]].a
-        if mlg_kind(m, e) == AST_CALL {
+        let d: i32 = m[0].df[i]
+        let e: i32 = m[0].arena.nodes[d].a
+        if mlg_kind(m, d) == AST_HANDLE {
+            let base: i32 = m[0].nhs - mlg_chain_len(m, m[0].arena.nodes[d].b)
+            mlg_emit_handle_restore(m, base, m[0].nhs)
+            m[0].nhs = base
+        } elif mlg_kind(m, e) == AST_CALL {
             mlg_emit_call(m, e, 0)
         } else {
             mlg_emit_expr(m, e)
         }
         i = i - 1
     }
+    m[0].nhs = handlers
 }
 
 # Every pending defer, generated now for the `return` that follows. Python
@@ -24477,6 +24506,7 @@ export function flowc_mlirgen_emit_modules(arena: AstArena, root: i32, src: ptr<
         ef_node: mlg_alloc_i32(MLG_MAX_ENUMS), nef: 0,
         cap_node: mlg_alloc_i32(MLG_MAX_ENUMS), ncap: 0,
         hs_ef: mlg_alloc_i32(MLG_MAX_DEFERS), hs_cap: mlg_alloc_i32(MLG_MAX_DEFERS), nhs: 0,
+        hs_prev: mlg_alloc_i32(MLG_MAX_DEFERS), hs_cur: mlg_alloc_i32(MLG_MAX_DEFERS),
         mc_e: mlg_alloc_i32(MLG_MAX_LOCALS), mc_t: mlg_alloc_i32(MLG_MAX_LOCALS), nmc: 0,
         dropf: mlg_alloc_i32(MLG_MAX_FNS), ndropf: 0,
         gpuf: mlg_alloc_i32(MLG_MAX_FNS), ngpuf: 0, gpu_ssa: 0, gpu_idepth: 0, gpu_want: 0,

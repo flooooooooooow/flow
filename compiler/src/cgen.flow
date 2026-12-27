@@ -10206,15 +10206,27 @@ function flowc_cgen_emit_expr_inner(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
     flowc_cgen_puts(w, "0")
 }
 
+function flowc_cgen_emit_handle_restore(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32, depth: i32)
+
 # Emit the pending defers from the innermost down to index `base` (LIFO).
+# A `handle` block the exit leaves is on the stack too: its handlers are put
+# back, and a defer from outside the block then runs under the outer ones.
 function flowc_cgen_emit_defers_to(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, base: i32) {
+    let handles: i32 = w[0].handle_len
     let mut d: i32 = w[0].defer_len - 1
     while d >= base {
-        flowc_cgen_puts(w, "  ")
-        flowc_cgen_emit_expr(w, arena, src, arena.nodes[w[0].defer_ids[d]].a)
-        flowc_cgen_puts(w, ";\n")
+        let id: i32 = w[0].defer_ids[d]
+        if arena.nodes[id].kind == AST_HANDLE {
+            w[0].handle_len = w[0].handle_len - 1
+            flowc_cgen_emit_handle_restore(w, arena, src, id, w[0].handle_len)
+        } else {
+            flowc_cgen_puts(w, "  ")
+            flowc_cgen_emit_expr(w, arena, src, arena.nodes[id].a)
+            flowc_cgen_puts(w, ";\n")
+        }
         d = d - 1
     }
+    w[0].handle_len = handles
 }
 
 # Emit a statement chain as one defer scope: `defer` statements are pushed
@@ -15492,6 +15504,39 @@ function flowc_cgen_emit_eff_call(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>
     flowc_cgen_putc(w, 41)
 }
 
+# `_prev_E_handler`, the handler of effect en that a handle block at the
+# given nesting depth replaced. An exit restores several blocks from inside
+# the innermost, so a nested one adds its depth to the name.
+function flowc_cgen_put_prev_handler(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, en: i32, depth: i32) {
+    flowc_cgen_puts(w, "_prev_")
+    flowc_cgen_put_span(w, src, arena.nodes[en].name_start, arena.nodes[en].name_end)
+    flowc_cgen_puts(w, "_handler")
+    if depth > 0 {
+        flowc_cgen_putc(w, 95)
+        flowc_cgen_put_i32(w, depth)
+    }
+}
+
+# Put back the handlers block id replaced, last effect first.
+function flowc_cgen_emit_handle_restore(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32, depth: i32) {
+    let effects: i32 = arena.nodes[id].b
+    let mut k: i32 = flowc_ast_chain_len(arena, effects) - 1
+    while k >= 0 {
+        let mut en: i32 = effects
+        let mut j: i32 = 0
+        while j < k {
+            en = arena.nodes[en].next
+            j = j + 1
+        }
+        flowc_cgen_puts(w, "  _current_")
+        flowc_cgen_put_span(w, src, arena.nodes[en].name_start, arena.nodes[en].name_end)
+        flowc_cgen_puts(w, "_handler = ")
+        flowc_cgen_put_prev_handler(w, arena, src, en, depth)
+        flowc_cgen_puts(w, ";\n")
+        k = k - 1
+    }
+}
+
 # handle E1, E2 with H1, H2 { body }: one handler for all effects, or one
 # per effect.
 function flowc_cgen_emit_handle(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) {
@@ -15506,9 +15551,9 @@ function flowc_cgen_emit_handle(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, 
     while en != AST_NONE {
         flowc_cgen_puts(w, "  ")
         flowc_cgen_put_span(w, src, arena.nodes[en].name_start, arena.nodes[en].name_end)
-        flowc_cgen_puts(w, "_Handler* _prev_")
-        flowc_cgen_put_span(w, src, arena.nodes[en].name_start, arena.nodes[en].name_end)
-        flowc_cgen_puts(w, "_handler = _current_")
+        flowc_cgen_puts(w, "_Handler* ")
+        flowc_cgen_put_prev_handler(w, arena, src, en, w[0].handle_len)
+        flowc_cgen_puts(w, " = _current_")
         flowc_cgen_put_span(w, src, arena.nodes[en].name_start, arena.nodes[en].name_end)
         flowc_cgen_puts(w, "_handler;\n")
         en = arena.nodes[en].next
@@ -15536,25 +15581,16 @@ function flowc_cgen_emit_handle(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, 
         w[0].handle_ids[w[0].handle_len] = id
     }
     w[0].handle_len = w[0].handle_len + 1
-    flowc_cgen_emit_block(w, arena, src, arena.nodes[id].a)
-    w[0].handle_len = w[0].handle_len - 1
-    # Restore in reverse order: walk the chain once per slot, last first.
-    let n: i32 = flowc_ast_chain_len(arena, effects)
-    let mut k: i32 = n - 1
-    while k >= 0 {
-        en = effects
-        let mut j: i32 = 0
-        while j < k {
-            en = arena.nodes[en].next
-            j = j + 1
-        }
-        flowc_cgen_puts(w, "  _current_")
-        flowc_cgen_put_span(w, src, arena.nodes[en].name_start, arena.nodes[en].name_end)
-        flowc_cgen_puts(w, "_handler = _prev_")
-        flowc_cgen_put_span(w, src, arena.nodes[en].name_start, arena.nodes[en].name_end)
-        flowc_cgen_puts(w, "_handler;\n")
-        k = k - 1
+    # On the defer stack, so an exit from inside the block restores too.
+    let defers: i32 = w[0].defer_len
+    if defers < 256 {
+        w[0].defer_ids[defers] = id
+        w[0].defer_len = defers + 1
     }
+    flowc_cgen_emit_block(w, arena, src, arena.nodes[id].a)
+    w[0].defer_len = defers
+    w[0].handle_len = w[0].handle_len - 1
+    flowc_cgen_emit_handle_restore(w, arena, src, id, w[0].handle_len)
     flowc_cgen_puts(w, "  }\n")
 }
 

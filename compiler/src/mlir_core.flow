@@ -241,6 +241,10 @@ export struct Mlg {
     ncap: i32,
     hs_ef: ptr<i32>,
     hs_cap: ptr<i32>,
+    # the slot that holds the effect's handler and the handler it held
+    # before, as SSA values; hs_cur is V_NONE when nothing was installed
+    hs_prev: ptr<i32>,
+    hs_cur: ptr<i32>,
     nhs: i32,
     # method calls already rewritten (call node -> plain call node)
     mc_e: ptr<i32>,
