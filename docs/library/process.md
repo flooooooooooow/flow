@@ -8,8 +8,9 @@ linked, so a tool built from the bootstrap C can use it.
 
 ## Running a command
 
-A command is an argument vector. The child is started with `posix_spawnp`,
-so no shell reads the arguments and none of them needs quoting.
+A command is an argument vector. The child is started with `posix_spawnp`
+on POSIX systems and `CreateProcessW` on Windows. The caller passes each
+argument directly. The Windows boundary applies C runtime argument quoting.
 
 ```flow
 import std.process { ProcCmd, ProcResult, proc_cmd, proc_arg, proc_timeout_ms, proc_run }
@@ -30,6 +31,7 @@ function main() -> i32 {
 
 `proc_cmd(program)` looks `program` up on `PATH` when it has no slash.
 `proc_sh(script)` builds `/bin/sh -c script` for when a shell is wanted.
+That helper requires a POSIX shell at that path on every platform.
 
 Settings, each optional:
 
@@ -39,7 +41,7 @@ Settings, each optional:
 | `proc_env(c, name, value)` | set a variable in the child, on top of this program's environment |
 | `proc_env_clear(c)` | start the child with only the `proc_env` variables |
 | `proc_cwd(c, dir)` | run the child in `dir` |
-| `proc_timeout_ms(c, ms)` | kill the child, and every program it started, with `SIGKILL` after `ms` milliseconds; the child leads its own process group |
+| `proc_timeout_ms(c, ms)` | terminate the child and its descendants after `ms` milliseconds; POSIX uses `SIGKILL`, and Windows uses a job object |
 | `proc_new_group(c, on)` | start the child as the leader of a new process group even without a timeout; a child in its own group misses signals sent to this program's group, such as Ctrl-C |
 | `proc_input(c, text)` | write `text` to the child's stdin, then close it |
 | `proc_stdin(c, mode)` | `PROC_NULL` (the default) or `PROC_INHERIT` |
@@ -61,8 +63,35 @@ Shortcuts: `proc_status(c)` passes output through and returns the exit
 code, `proc_output(c)` returns stdout, and `proc_ok(r)` is true when the
 command started, exited 0 and did not time out.
 
-Output is read while the child runs, through a `poll` loop over the pipes,
+Output is read while the child runs, using readiness checks on its pipes,
 so a child that writes more than a pipe buffer holds does not stall.
+
+`proc_spawn(c)` returns a `ptr<ProcHandle>` while the command runs.
+`proc_wait(h)` waits for it. `proc_wait_any(handles, count, index)` waits
+for a completed handle and writes its position to `index`. A captured
+stream can remain open in a descendant after the direct child exits.
+These waits continue reading until EOF or the command's deadline.
+
+## Native Windows behavior
+
+The Windows boundary converts Flow's UTF-8 arguments, environment and
+directory strings to UTF-16. Executable lookup uses the parent's `PATH`,
+with semicolon separators and an `.exe` fallback. Relative paths resolve
+against the child's requested directory. `proc_which` uses the same lookup.
+Environment names compare without case on Windows.
+
+Captured stdin uses a writer worker so a child that stops reading cannot
+block the caller's deadline. Captured output is read as it becomes available.
+Only the child's three standard stream handles are inherited.
+
+A command with a timeout or `proc_new_group` joins a Windows job before
+its first thread resumes. A timeout terminates that job, including its
+descendants. The library reports its own timeout termination as exit code
+`-9` with `timed_out` set. Other Windows exit codes retain their signed
+32-bit representation. POSIX signal exit codes keep their existing meaning.
+
+Process, job, pipe and writer handles are released after the command
+finishes. A completed `ProcHandle` retains its result for repeated waits.
 
 ## This program
 
@@ -82,8 +111,8 @@ A program does not need `main(argc, argv)` to read its arguments.
 
 ## How it is built
 
-The spawn loop, the environment merge and the `PATH` search are Flow. A
-short `@cEmbed` shim covers what differs between platforms: the
+The spawn loop and environment merge are Flow. An
+`@cEmbed` boundary covers what differs between platforms: the
 `posix_spawn` file actions, `poll`, the wait-status macros, and argv, which
 C hands only to `main`. The shim declares `read`, `write`, `pipe` and the
 other `unistd.h` calls under private names. A program can still declare
@@ -93,4 +122,7 @@ with the header prototypes.
 On glibc older than 2.29, which lacks `posix_spawn_file_actions_addchdir_np`,
 `proc_cwd` runs the command through `/bin/sh -c 'cd "$0" && exec "$@"'`.
 
-The tests are `tests/lang/test_stdlib_process.flow`.
+The POSIX integration test is `tests/lang/test_stdlib_process.flow`.
+`tests/lang/test_process_native.flow` launches copies of itself to check
+arguments, environment, directories, streams, pipes, waits and timeouts.
+The Windows qualification workflow executes it as a native PE program.

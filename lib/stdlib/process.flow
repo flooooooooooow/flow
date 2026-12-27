@@ -9,8 +9,8 @@
 #   let r: ptr<ProcResult> = proc_run(c)
 #   if r.exit_code == 0 { ... r.stdout ... }
 #
-# The child is started with posix_spawnp, so no shell reads the arguments
-# and none of them needs quoting. stdout and stderr are captured by default;
+# The child is started with posix_spawnp or Windows CreateProcessW. Callers
+# pass arguments directly. stdout and stderr are captured by default;
 # each can instead pass through to this program's own streams, go to
 # /dev/null, or (stderr only) join stdout. stdin is /dev/null unless the
 # command is given input text or told to inherit.
@@ -23,7 +23,7 @@
 # command that could not be started has exit_code 127 and says why in
 # `error`.
 #
-# Everything above the system calls is Flow. The C below is a thin shim:
+# The command and capture loops are Flow. The C below is the platform boundary:
 # the calls whose prototypes or struct layouts differ between platforms
 # (posix_spawn file actions, poll, the wait status macros) and argv, which
 # C only hands to main. It declares read, write, pipe and friends under
@@ -32,7 +32,543 @@
 #
 # Works with the Stage-A compiler alone: nothing from runtime/ is linked.
 
-@cEmbed("#include <errno.h>
+@cEmbed("#if defined(_WIN32)
+#include <windows.h>
+#include <errno.h>
+#include <wchar.h>
+#include <fcntl.h>
+#define FLOW_WIN_STR2(x) #x
+#define FLOW_WIN_STR(x) FLOW_WIN_STR2(x)
+#define FLOW_WIN_SYM(n) FLOW_WIN_STR(__USER_LABEL_PREFIX__) FLOW_WIN_STR(n)
+extern int flow_win_pipe(int *, unsigned int, int) __asm__(FLOW_WIN_SYM(_pipe));
+extern int flow_win_close(int) __asm__(FLOW_WIN_SYM(_close));
+extern intptr_t flow_win_handle(int) __asm__(FLOW_WIN_SYM(_get_osfhandle));
+static wchar_t *flow_proc_wide(const char *s) {
+  if (!s) { return 0; }
+  int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s, -1, 0, 0);
+  if (!n) { errno = EINVAL; return 0; }
+  wchar_t *w = (wchar_t *)malloc((size_t)n * sizeof(wchar_t));
+  if (!w) { errno = ENOMEM; return 0; }
+  MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s, -1, w, n);
+  return w;
+}
+static char *flow_proc_utf8(const wchar_t *w) {
+  int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, 0, 0, 0, 0);
+  if (!n) { errno = EINVAL; return 0; }
+  char *s = (char *)malloc((size_t)n);
+  if (!s) { errno = ENOMEM; return 0; }
+  WideCharToMultiByte(CP_UTF8, 0, w, -1, s, n, 0, 0);
+  return s;
+}
+static int flow_proc_win_error(DWORD e) {
+  if (e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND) { return ENOENT; }
+  if (e == ERROR_ACCESS_DENIED) { return EACCES; }
+  if (e == ERROR_DIRECTORY) { return ENOTDIR; }
+  if (e == ERROR_NOT_ENOUGH_MEMORY || e == ERROR_OUTOFMEMORY) { return ENOMEM; }
+  if (e == ERROR_BAD_EXE_FORMAT) { return ENOEXEC; }
+  if (e == ERROR_INVALID_HANDLE) { return EBADF; }
+  if (e == ERROR_BROKEN_PIPE || e == ERROR_NO_DATA) { return EPIPE; }
+  return EINVAL;
+}
+static int32_t flow_proc_windows(void) { return 1; }
+static int32_t flow_proc_errno(void) { return (int32_t)errno; }
+static const char *flow_proc_strerror(int32_t e) { return strerror(e); }
+static int32_t flow_proc_argc_v;
+static char **flow_proc_argv_v;
+static void flow_proc_args_load(void) {
+  if (flow_proc_argv_v) { return; }
+  const wchar_t *p = GetCommandLineW();
+  size_t cap = wcslen(p) + 2;
+  wchar_t *word = (wchar_t *)malloc(cap * sizeof(wchar_t));
+  char **args = (char **)calloc(cap, sizeof(char *));
+  if (!word || !args) { free(word); free(args); return; }
+  int n = 0;
+  while (*p) {
+    while (*p == 32 || *p == 9) { p++; }
+    if (!*p) { break; }
+    size_t k = 0; int quoted = 0;
+    while (*p && (quoted || (*p != 32 && *p != 9))) {
+      size_t slashes = 0;
+      if (n != 0) { while (*p == 92) { slashes++; p++; } }
+      if (*p == 34) {
+        for (size_t j = 0; j < slashes / 2; j++) { word[k++] = 92; }
+        if (slashes % 2) { word[k++] = 34; p++; }
+        else if (quoted && p[1] == 34 && n != 0) { word[k++] = 34; p += 2; }
+        else { quoted = !quoted; p++; }
+      } else {
+        for (size_t j = 0; j < slashes; j++) { word[k++] = 92; }
+        if (!*p || (!quoted && (*p == 32 || *p == 9))) { break; }
+        word[k++] = *p++;
+      }
+    }
+    word[k] = 0;
+    args[n] = flow_proc_utf8(word);
+    if (!args[n]) { for (int j = 0; j < n; j++) { free(args[j]); } free(args); free(word); return; }
+    n++;
+  }
+  free(word); flow_proc_argc_v = n; flow_proc_argv_v = args;
+}
+static int32_t flow_proc_argc(void) { flow_proc_args_load(); return flow_proc_argc_v; }
+static const char *flow_proc_argv(int32_t i) {
+  flow_proc_args_load(); return i >= 0 && i < flow_proc_argc_v ? flow_proc_argv_v[i] : 0;
+}
+static const char *flow_proc_getenv(const char *name) {
+  wchar_t *w = flow_proc_wide(name);
+  if (!w) { return 0; }
+  SetLastError(ERROR_SUCCESS);
+  DWORD n = GetEnvironmentVariableW(w, 0, 0);
+  if (!n) { DWORD e = GetLastError(); free(w); return e == ERROR_SUCCESS ? flow_proc_utf8(L\"\") : 0; }
+  wchar_t *v = (wchar_t *)malloc((size_t)n * sizeof(wchar_t));
+  if (!v) { free(w); return 0; }
+  v[0] = 0;
+  SetLastError(ERROR_SUCCESS);
+  DWORD got = GetEnvironmentVariableW(w, v, n);
+  DWORD error = GetLastError();
+  free(w);
+  if (!got && error != ERROR_SUCCESS) { free(v); return 0; }
+  if (got >= n) { free(v); errno = EAGAIN; return 0; }
+  char *s = flow_proc_utf8(v); free(v); return s;
+}
+static int32_t flow_proc_setenv(const char *name, const char *value) {
+  wchar_t *n = flow_proc_wide(name), *v = flow_proc_wide(value);
+  if (!n || !v) { free(n); free(v); return -1; }
+  if (!*n || wcschr(n, 61)) { free(n); free(v); errno = EINVAL; return -1; }
+  int ok = _wputenv_s(n, v) == 0;
+  if (ok && !*v) { ok = SetEnvironmentVariableW(n, v) != 0; }
+  free(n); free(v); return ok ? 0 : -1;
+}
+static int32_t flow_proc_unsetenv(const char *name) {
+  wchar_t *n = flow_proc_wide(name);
+  if (!n) { return -1; }
+  if (!*n || wcschr(n, 61)) { free(n); errno = EINVAL; return -1; }
+  int ok = _wputenv_s(n, L\"\") == 0;
+  if (ok && !SetEnvironmentVariableW(n, 0) && GetLastError() != ERROR_ENVVAR_NOT_FOUND) { ok = 0; }
+  free(n); return ok ? 0 : -1;
+}
+static int32_t flow_proc_has_env(const char *name) {
+  wchar_t *n = flow_proc_wide(name);
+  if (!n) { return 0; }
+  SetLastError(ERROR_SUCCESS);
+  DWORD size = GetEnvironmentVariableW(n, 0, 0), error = GetLastError();
+  free(n); return size != 0 || error == ERROR_SUCCESS;
+}
+static char **flow_proc_env_v;
+static int32_t flow_proc_env_n;
+static wchar_t *flow_proc_env_snapshot;
+static size_t flow_proc_env_size;
+static int32_t flow_proc_environ_count(void) {
+  wchar_t *block = GetEnvironmentStringsW();
+  if (!block) { return 0; }
+  int n = 0; size_t units = 1;
+  for (wchar_t *p = block; *p; p += wcslen(p) + 1) { n++; units += wcslen(p) + 1; }
+  if (flow_proc_env_snapshot && flow_proc_env_size == units &&
+      memcmp(flow_proc_env_snapshot, block, units * sizeof(wchar_t)) == 0) {
+    FreeEnvironmentStringsW(block); return flow_proc_env_n;
+  }
+  for (int i = 0; i < flow_proc_env_n; i++) { free(flow_proc_env_v[i]); }
+  free(flow_proc_env_v); flow_proc_env_v = 0; flow_proc_env_n = 0;
+  if (flow_proc_env_snapshot) { FreeEnvironmentStringsW(flow_proc_env_snapshot); }
+  flow_proc_env_snapshot = block; flow_proc_env_size = units;
+  char **v = (char **)calloc((size_t)n + 1, sizeof(char *));
+  if (v) {
+    for (wchar_t *p = block; *p; p += wcslen(p) + 1) {
+      char *s = flow_proc_utf8(p); if (s) { v[flow_proc_env_n++] = s; }
+    }
+    flow_proc_env_v = v;
+  }
+  return flow_proc_env_n;
+}
+static const char *flow_proc_environ_at(int32_t i) { return flow_proc_env_v[i]; }
+static size_t flow_proc_wkey(const wchar_t *s) {
+  size_t n = s[0] == 61 ? 1 : 0;
+  while (s[n] && s[n] != 61) { n++; } return n;
+}
+static int32_t flow_proc_env_equal(const char *a, const char *b) {
+  wchar_t *wa = flow_proc_wide(a), *wb = flow_proc_wide(b);
+  if (!wa || !wb) { free(wa); free(wb); return 0; }
+  int same = CompareStringOrdinal(wa, (int)flow_proc_wkey(wa), wb, (int)flow_proc_wkey(wb), TRUE) == CSTR_EQUAL;
+  free(wa); free(wb); return same;
+}
+static int64_t flow_proc_now_ms(void) { return (int64_t)GetTickCount64(); }
+static int32_t flow_proc_sleep_ms(int32_t ms) { Sleep(ms > 0 ? (DWORD)ms : 0); return 0; }
+static const char *flow_proc_getcwd(void) {
+  DWORD n = GetCurrentDirectoryW(0, 0);
+  if (!n) { return 0; }
+  wchar_t *w = (wchar_t *)malloc((size_t)n * sizeof(wchar_t));
+  if (!w) { return 0; }
+  DWORD got = GetCurrentDirectoryW(n, w);
+  if (!got || got >= n) { free(w); return 0; }
+  char *s = flow_proc_utf8(w); free(w); return s;
+}
+static int32_t flow_proc_chdir(const char *path) {
+  wchar_t *w = flow_proc_wide(path); if (!w) { return -1; }
+  int ok = SetCurrentDirectoryW(w) != 0; free(w); return ok ? 0 : -1;
+}
+static int32_t flow_proc_getpid(void) { return (int32_t)GetCurrentProcessId(); }
+static int32_t flow_proc_access_x(const char *path) {
+  wchar_t *w = flow_proc_wide(path); if (!w) { return 0; }
+  DWORD a = GetFileAttributesW(w); free(w);
+  return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
+}
+static wchar_t *flow_proc_full_path(const wchar_t *path, const wchar_t *cwd) {
+  wchar_t *joined = 0;
+  if (path[0] != 47 && path[0] != 92 && !(path[0] && path[1] == 58) && cwd && *cwd) {
+    size_t n = wcslen(cwd), m = wcslen(path);
+    joined = (wchar_t *)malloc((n + m + 2) * sizeof(wchar_t));
+    if (!joined) { return 0; }
+    memcpy(joined, cwd, n * sizeof(wchar_t)); joined[n] = 47;
+    memcpy(joined + n + 1, path, (m + 1) * sizeof(wchar_t)); path = joined;
+  }
+  DWORD n = GetFullPathNameW(path, 0, 0, 0);
+  wchar_t *out = n ? (wchar_t *)malloc((size_t)n * sizeof(wchar_t)) : 0;
+  if (out) {
+    DWORD got = GetFullPathNameW(path, n, out, 0);
+    if (!got || got >= n) { free(out); out = 0; }
+  }
+  free(joined); return out;
+}
+static wchar_t *flow_proc_executable(const wchar_t *name, const wchar_t *cwd) {
+  wchar_t *p = flow_proc_full_path(name, cwd);
+  if (!p) { return 0; }
+  DWORD a = GetFileAttributesW(p);
+  if (a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY)) { return p; }
+  size_t n = wcslen(p);
+  wchar_t *extended = (wchar_t *)realloc(p, (n + 5) * sizeof(wchar_t));
+  if (!extended) { free(p); return 0; }
+  memcpy(extended + n, L\".exe\", 5 * sizeof(wchar_t));
+  a = GetFileAttributesW(extended);
+  if (a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY)) { return extended; }
+  free(extended); return 0;
+}
+static wchar_t *flow_proc_resolve(const char *name, const char *cwd) {
+  wchar_t *w = flow_proc_wide(name), *dir = flow_proc_wide(cwd ? cwd : \"\");
+  if (!w || !dir || !*w) { free(w); free(dir); return 0; }
+  int direct = 0;
+  for (wchar_t *p = w; *p; p++) { if (*p == 47 || *p == 92 || *p == 58) { direct = 1; } }
+  if (direct) { wchar_t *r = flow_proc_executable(w, dir); free(w); free(dir); return r; }
+  const char *path = flow_proc_getenv(\"PATH\");
+  wchar_t *paths = flow_proc_wide(path ? path : \"\");
+  wchar_t *result = 0;
+  if (paths) {
+    wchar_t *p = paths;
+    for (;;) {
+      wchar_t *end = wcschr(p, 59); if (end) { *end = 0; }
+      size_t n = wcslen(p), m = wcslen(w);
+      wchar_t *candidate = (wchar_t *)malloc((n + m + 2) * sizeof(wchar_t));
+      if (!candidate) { break; }
+      if (n) { memcpy(candidate, p, n * sizeof(wchar_t)); candidate[n++] = 47; }
+      memcpy(candidate + n, w, (m + 1) * sizeof(wchar_t));
+      result = flow_proc_executable(candidate, dir); free(candidate);
+      if (result || !end) { break; } p = end + 1;
+    }
+  }
+  free((void *)path); free(paths); free(w); free(dir); return result;
+}
+static const char *flow_proc_windows_which(const char *name) {
+  wchar_t *w = flow_proc_resolve(name, \"\");
+  if (!w) { return \"\"; }
+  char *s = flow_proc_utf8(w); free(w); return s ? s : \"\";
+}
+struct flow_proc_writer {
+  int fd, busy; volatile LONG stop;
+  HANDLE thread, request, done;
+  DWORD count, written, error;
+  unsigned char bytes[512];
+  struct flow_proc_writer *next;
+};
+static SRWLOCK flow_proc_writer_lock = SRWLOCK_INIT;
+static struct flow_proc_writer *flow_proc_writers;
+static DWORD WINAPI flow_proc_writer_main(void *arg) {
+  struct flow_proc_writer *w = (struct flow_proc_writer *)arg;
+  for (;;) {
+    WaitForSingleObject(w->request, INFINITE);
+    if (InterlockedCompareExchange(&w->stop, 0, 0)) { return 0; }
+    w->written = 0;
+    if (WriteFile((HANDLE)flow_win_handle(w->fd), w->bytes, w->count, &w->written, 0)) { w->error = 0; }
+    else { w->error = GetLastError(); }
+    SetEvent(w->done);
+  }
+}
+static struct flow_proc_writer *flow_proc_writer_get(int fd, int create) {
+  AcquireSRWLockExclusive(&flow_proc_writer_lock);
+  struct flow_proc_writer *w = flow_proc_writers;
+  while (w && w->fd != fd) { w = w->next; }
+  if (!w && create) {
+    w = (struct flow_proc_writer *)calloc(1, sizeof(*w));
+    if (w) {
+      w->fd = fd; w->request = CreateEventW(0, FALSE, FALSE, 0);
+      w->done = CreateEventW(0, TRUE, FALSE, 0);
+      if (w->request && w->done) { w->thread = CreateThread(0, 0, flow_proc_writer_main, w, 0, 0); }
+      if (!w->thread) {
+        if (w->request) { CloseHandle(w->request); } if (w->done) { CloseHandle(w->done); }
+        free(w); w = 0;
+      } else { w->next = flow_proc_writers; flow_proc_writers = w; }
+    }
+  }
+  ReleaseSRWLockExclusive(&flow_proc_writer_lock); return w;
+}
+static int32_t flow_proc_pipe(int32_t *fds) {
+  int p[2];
+  if (flow_win_pipe(p, 65536, _O_BINARY | _O_NOINHERIT)) { return -1; }
+  fds[0] = p[0]; fds[1] = p[1]; return 0;
+}
+static int32_t flow_proc_close(int32_t fd) {
+  AcquireSRWLockExclusive(&flow_proc_writer_lock);
+  struct flow_proc_writer **at = &flow_proc_writers;
+  while (*at && (*at)->fd != fd) { at = &(*at)->next; }
+  struct flow_proc_writer *w = *at;
+  if (w) { *at = w->next; }
+  ReleaseSRWLockExclusive(&flow_proc_writer_lock);
+  if (w) {
+    InterlockedExchange(&w->stop, 1); SetEvent(w->request);
+    while (WaitForSingleObject(w->thread, 0) != WAIT_OBJECT_0) {
+      CancelSynchronousIo(w->thread);
+      WaitForSingleObject(w->thread, 10);
+    }
+    CloseHandle(w->thread); CloseHandle(w->request); CloseHandle(w->done); free(w);
+  }
+  return flow_win_close(fd);
+}
+static int64_t flow_proc_read(int32_t fd, uint8_t *buf, int64_t n) {
+  HANDLE h = (HANDLE)flow_win_handle(fd); DWORD available = 0, got = 0;
+  if (!PeekNamedPipe(h, 0, 0, 0, &available, 0)) {
+    DWORD e = GetLastError(); if (e == ERROR_BROKEN_PIPE) { return 0; }
+    errno = flow_proc_win_error(e); return -1;
+  }
+  if (!available) { return -2; }
+  DWORD count = n < (int64_t)available ? (DWORD)n : available;
+  if (!ReadFile(h, buf, count, &got, 0)) { errno = flow_proc_win_error(GetLastError()); return -1; }
+  return (int64_t)got;
+}
+static int64_t flow_proc_write(int32_t fd, uint8_t *buf, int64_t off, int64_t n) {
+  struct flow_proc_writer *w = flow_proc_writer_get(fd, 1);
+  if (!w) { errno = ENOMEM; return -1; }
+  if (w->busy) {
+    if (WaitForSingleObject(w->done, 0) != WAIT_OBJECT_0) { return 0; }
+    w->busy = 0;
+    if (w->error) { errno = flow_proc_win_error(w->error); return -1; }
+    return (int64_t)w->written;
+  }
+  if (n > 512) { n = 512; }
+  memcpy(w->bytes, buf + off, (size_t)n); w->count = (DWORD)n;
+  ResetEvent(w->done); w->busy = 1; SetEvent(w->request); return 0;
+}
+static int32_t flow_proc_poll(int32_t *fds, int32_t *events, int32_t *revents, int32_t n, int32_t ms) {
+  if (n > 3) { n = 3; }
+  ULONGLONG start = GetTickCount64();
+  for (;;) {
+    int ready = 0; HANDLE pending[3]; DWORD count = 0;
+    for (int i = 0; i < n; i++) {
+      revents[i] = 0;
+      if (events[i] == 2) {
+        struct flow_proc_writer *w = flow_proc_writer_get(fds[i], 0);
+        if (!w || !w->busy || WaitForSingleObject(w->done, 0) == WAIT_OBJECT_0) { revents[i] = 1; }
+        else { pending[count++] = w->done; }
+      } else {
+        DWORD available = 0;
+        if (!PeekNamedPipe((HANDLE)flow_win_handle(fds[i]), 0, 0, 0, &available, 0)) { revents[i] = 2; }
+        else if (available) { revents[i] = 1; }
+      }
+      if (revents[i]) { ready++; }
+    }
+    if (ready || ms == 0 || (ms > 0 && GetTickCount64() - start >= (ULONGLONG)ms)) { return ready; }
+    if (count) { WaitForMultipleObjects(count, pending, FALSE, 1); }
+    else { Sleep(1); }
+  }
+}
+struct flow_proc_child {
+  DWORD pid; HANDLE process, job; int32_t forced, code; int exited;
+  struct flow_proc_child *next;
+};
+static SRWLOCK flow_proc_child_lock = SRWLOCK_INIT;
+static struct flow_proc_child *flow_proc_children;
+static struct flow_proc_child *flow_proc_child_get(int32_t pid) {
+  AcquireSRWLockShared(&flow_proc_child_lock);
+  struct flow_proc_child *c = flow_proc_children;
+  while (c && c->pid != (DWORD)pid) { c = c->next; }
+  ReleaseSRWLockShared(&flow_proc_child_lock); return c;
+}
+static wchar_t *flow_proc_command_line(const char **argv) {
+  size_t cap = 1;
+  int n = 0; while (argv[n]) { cap += strlen(argv[n]) * 2 + 4; n++; }
+  wchar_t *line = (wchar_t *)malloc(cap * sizeof(wchar_t));
+  if (!line) { return 0; }
+  size_t k = 0;
+  for (int i = 0; i < n; i++) {
+    wchar_t *w = flow_proc_wide(argv[i]);
+    if (!w) { free(line); return 0; }
+    if (i) { line[k++] = 32; }
+    line[k++] = 34;
+    const wchar_t *p = w;
+    while (*p) {
+      size_t slashes = 0; while (*p == 92) { slashes++; p++; }
+      size_t count = (*p == 34 || !*p) ? slashes * 2 : slashes;
+      for (size_t j = 0; j < count; j++) { line[k++] = 92; }
+      if (*p == 34) { line[k++] = 92; }
+      if (*p) { line[k++] = *p++; }
+    }
+    line[k++] = 34; free(w);
+  }
+  line[k] = 0; return line;
+}
+static int flow_proc_env_compare(const void *a, const void *b) {
+  const wchar_t *wa = *(const wchar_t *const *)a, *wb = *(const wchar_t *const *)b;
+  return CompareStringOrdinal(wa, (int)flow_proc_wkey(wa), wb, (int)flow_proc_wkey(wb), TRUE) - CSTR_EQUAL;
+}
+static wchar_t *flow_proc_env_block(const char **envp) {
+  int n = 0; while (envp[n]) { n++; }
+  wchar_t **entries = (wchar_t **)calloc((size_t)n + 1, sizeof(wchar_t *));
+  if (!entries) { return 0; }
+  size_t count = 2;
+  for (int i = 0; i < n; i++) {
+    entries[i] = flow_proc_wide(envp[i]);
+    if (!entries[i]) {
+      for (int j = 0; j < i; j++) { free(entries[j]); } free(entries); return 0;
+    }
+    count += wcslen(entries[i]) + 1;
+  }
+  qsort(entries, (size_t)n, sizeof(wchar_t *), flow_proc_env_compare);
+  wchar_t *block = (wchar_t *)calloc(count, sizeof(wchar_t));
+  size_t k = 0;
+  for (int i = 0; i < n; i++) {
+    size_t len = wcslen(entries[i]) + 1;
+    if (block) { memcpy(block + k, entries[i], len * sizeof(wchar_t)); k += len; }
+    free(entries[i]);
+  }
+  free(entries); return block;
+}
+static HANDLE flow_proc_child_stream(int mode, int fd, DWORD std_id, int writing) {
+  HANDLE source;
+  if (mode == 1 && fd < 0) { SetLastError(ERROR_INVALID_HANDLE); return INVALID_HANDLE_VALUE; }
+  if (mode == 2) {
+    SECURITY_ATTRIBUTES sa = { sizeof(sa), 0, TRUE };
+    return CreateFileW(L\"NUL\", writing ? GENERIC_WRITE : GENERIC_READ,
+      FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
+  }
+  source = mode == 1 ? (HANDLE)flow_win_handle(fd) : GetStdHandle(std_id);
+  HANDLE copy = INVALID_HANDLE_VALUE;
+  if (!source || source == INVALID_HANDLE_VALUE ||
+      !DuplicateHandle(GetCurrentProcess(), source, GetCurrentProcess(), &copy, 0, TRUE, DUPLICATE_SAME_ACCESS)) {
+    return INVALID_HANDLE_VALUE;
+  }
+  return copy;
+}
+static int32_t flow_proc_spawn_can_chdir(void) { return 1; }
+static int32_t flow_proc_spawn(const char **argv, const char **envp, const char *cwd,
+    int32_t in_mode, int32_t in_fd, int32_t out_mode, int32_t out_fd, int32_t err_mode, int32_t err_fd,
+    int32_t new_group) {
+  wchar_t *exe = flow_proc_resolve(argv[0], cwd), *line = 0, *dir = 0, *environment = 0;
+  HANDLE handles[3] = { INVALID_HANDLE_VALUE, INVALID_HANDLE_VALUE, INVALID_HANDLE_VALUE };
+  STARTUPINFOEXW si; PROCESS_INFORMATION pi; SIZE_T bytes = 0;
+  struct flow_proc_child *child = 0;
+  DWORD error = ERROR_SUCCESS;
+  int created = 0;
+  memset(&si, 0, sizeof(si)); memset(&pi, 0, sizeof(pi));
+  if (!exe) { error = ERROR_FILE_NOT_FOUND; goto cleanup; }
+  line = flow_proc_command_line(argv);
+  if (!line) { error = ERROR_NOT_ENOUGH_MEMORY; goto cleanup; }
+  if (cwd && *cwd) {
+    wchar_t *relative = flow_proc_wide(cwd);
+    if (relative) { dir = flow_proc_full_path(relative, 0); free(relative); }
+    if (!dir) { error = ERROR_DIRECTORY; goto cleanup; }
+  }
+  if (envp) {
+    environment = flow_proc_env_block(envp);
+    if (!environment) { error = ERROR_NOT_ENOUGH_MEMORY; goto cleanup; }
+  }
+  handles[0] = flow_proc_child_stream(in_mode, in_fd, STD_INPUT_HANDLE, 0);
+  handles[1] = flow_proc_child_stream(out_mode, out_fd, STD_OUTPUT_HANDLE, 1);
+  handles[2] = err_mode == 3 ? handles[1] : flow_proc_child_stream(err_mode, err_fd, STD_ERROR_HANDLE, 1);
+  if (handles[0] == INVALID_HANDLE_VALUE || handles[1] == INVALID_HANDLE_VALUE || handles[2] == INVALID_HANDLE_VALUE) {
+    error = GetLastError(); if (!error) { error = ERROR_INVALID_HANDLE; } goto cleanup;
+  }
+  InitializeProcThreadAttributeList(0, 1, 0, &bytes);
+  si.lpAttributeList = (LPPROC_THREAD_ATTRIBUTE_LIST)malloc(bytes);
+  if (!si.lpAttributeList || !InitializeProcThreadAttributeList(si.lpAttributeList, 1, 0, &bytes)) {
+    free(si.lpAttributeList); si.lpAttributeList = 0; error = ERROR_NOT_ENOUGH_MEMORY; goto cleanup;
+  }
+  size_t handle_count = err_mode == 3 ? 2 : 3;
+  if (!UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+      handles, handle_count * sizeof(HANDLE), 0, 0)) { error = GetLastError(); goto cleanup; }
+  si.StartupInfo.cb = sizeof(si); si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+  si.StartupInfo.hStdInput = handles[0]; si.StartupInfo.hStdOutput = handles[1]; si.StartupInfo.hStdError = handles[2];
+  child = (struct flow_proc_child *)calloc(1, sizeof(*child));
+  if (!child) { error = ERROR_NOT_ENOUGH_MEMORY; goto cleanup; }
+  if (new_group) {
+    child->job = CreateJobObjectW(0, 0);
+    if (!child->job) { error = GetLastError(); goto cleanup; }
+  }
+  DWORD flags = CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT;
+  if (new_group) { flags |= CREATE_NEW_PROCESS_GROUP; }
+  if (!CreateProcessW(exe, line, 0, 0, TRUE, flags, environment, dir, &si.StartupInfo, &pi)) {
+    error = GetLastError(); goto cleanup;
+  }
+  created = 1;
+  if (child->job && !AssignProcessToJobObject(child->job, pi.hProcess)) { error = GetLastError(); goto cleanup; }
+  if (pi.dwProcessId > INT32_MAX) { error = ERROR_INVALID_PARAMETER; goto cleanup; }
+  if (ResumeThread(pi.hThread) == (DWORD)-1) { error = GetLastError(); goto cleanup; }
+  child->pid = pi.dwProcessId; child->process = pi.hProcess;
+  AcquireSRWLockExclusive(&flow_proc_child_lock);
+  child->next = flow_proc_children; flow_proc_children = child;
+  ReleaseSRWLockExclusive(&flow_proc_child_lock);
+cleanup:
+  if (si.lpAttributeList) { DeleteProcThreadAttributeList(si.lpAttributeList); free(si.lpAttributeList); }
+  for (int i = 0; i < 3; i++) {
+    if (handles[i] != INVALID_HANDLE_VALUE && !(i == 2 && handles[2] == handles[1])) { CloseHandle(handles[i]); }
+  }
+  free(exe); free(line); free(dir); free(environment);
+  if (error) {
+    if (created) { TerminateProcess(pi.hProcess, 127); WaitForSingleObject(pi.hProcess, INFINITE); CloseHandle(pi.hProcess); }
+    if (pi.hThread) { CloseHandle(pi.hThread); }
+    if (child) { if (child->job) { CloseHandle(child->job); } free(child); }
+    errno = flow_proc_win_error(error); return -(int32_t)errno;
+  }
+  CloseHandle(pi.hThread); return (int32_t)pi.dwProcessId;
+}
+static int32_t flow_proc_wait(int32_t pid, int32_t nohang, int32_t *code) {
+  struct flow_proc_child *c = flow_proc_child_get(pid);
+  if (!c) { errno = ECHILD; return -1; }
+  if (!c->exited) {
+    DWORD result = WaitForSingleObject(c->process, nohang ? 0 : INFINITE);
+    if (result == WAIT_TIMEOUT) { return 0; }
+    DWORD status = 0;
+    if (result != WAIT_OBJECT_0 || !GetExitCodeProcess(c->process, &status)) { errno = ECHILD; return -1; }
+    c->code = c->forced ? -c->forced : (int32_t)status; c->exited = 1;
+  }
+  *code = c->code; return 1;
+}
+static int32_t flow_proc_exited(int32_t pid) {
+  struct flow_proc_child *c = flow_proc_child_get(pid);
+  return c && WaitForSingleObject(c->process, 0) == WAIT_OBJECT_0;
+}
+static int32_t flow_proc_kill_tree(int32_t pid, int32_t group, int32_t sig) {
+  struct flow_proc_child *c = flow_proc_child_get(pid);
+  if (!c) { errno = ECHILD; return -1; }
+  DWORD state = WaitForSingleObject(c->process, 0);
+  if (group && c->job) {
+    if (!TerminateJobObject(c->job, (UINT)(0 - sig))) { errno = flow_proc_win_error(GetLastError()); return -1; }
+  } else if (state == WAIT_TIMEOUT && !TerminateProcess(c->process, (UINT)(0 - sig))) {
+    errno = flow_proc_win_error(GetLastError()); return -1;
+  }
+  if (state == WAIT_TIMEOUT) { c->forced = sig; }
+  return 0;
+}
+static int32_t flow_proc_kill(int32_t pid, int32_t sig) { return flow_proc_kill_tree(pid, 0, sig); }
+static int32_t flow_proc_sigkill(void) { return 9; }
+static int32_t flow_proc_sigterm(void) { return 15; }
+static void flow_proc_release(int32_t pid) {
+  AcquireSRWLockExclusive(&flow_proc_child_lock);
+  struct flow_proc_child **at = &flow_proc_children;
+  while (*at && (*at)->pid != (DWORD)pid) { at = &(*at)->next; }
+  struct flow_proc_child *c = *at; if (c) { *at = c->next; }
+  ReleaseSRWLockExclusive(&flow_proc_child_lock);
+  if (c) { CloseHandle(c->process); if (c->job) { CloseHandle(c->job); } free(c); }
+}
+#endif
+")
+
+@cEmbed("#if !defined(_WIN32)
+#include <errno.h>
 #include <time.h>
 #include <spawn.h>
 #include <signal.h>
@@ -181,6 +717,11 @@ static int32_t flow_proc_wait(int32_t pid, int32_t nohang, int32_t *code) {
   return 1;
 }
 static int32_t flow_proc_kill(int32_t pid, int32_t sig) { return (int32_t)flow_proc_c_kill((int)pid, (int)sig); }
+static int32_t flow_proc_exited(int32_t pid) {
+  siginfo_t info; memset(&info, 0, sizeof(info));
+  if (waitid(P_PID, (id_t)pid, &info, WEXITED | WNOHANG | WNOWAIT) != 0) { return -1; }
+  return info.si_pid == (pid_t)pid;
+}
 /* The child's group when it leads one, else the child alone. */
 static int32_t flow_proc_kill_tree(int32_t pid, int32_t group, int32_t sig) {
   if (group && flow_proc_c_kill(-(int)pid, (int)sig) == 0) { return 0; }
@@ -197,6 +738,18 @@ static const char *flow_proc_getcwd(void) {
 static int32_t flow_proc_chdir(const char *path) { return (int32_t)flow_proc_c_chdir(path); }
 static int32_t flow_proc_getpid(void) { return (int32_t)flow_proc_c_getpid(); }
 static const char *flow_proc_strerror(int32_t e) { return strerror(e); }
+static int32_t flow_proc_windows(void) { return 0; }
+static const char *flow_proc_getenv(const char *name) { return getenv(name); }
+static int32_t flow_proc_setenv(const char *name, const char *value) { return setenv(name, value, 1); }
+static int32_t flow_proc_unsetenv(const char *name) { return unsetenv(name); }
+static int32_t flow_proc_has_env(const char *name) { return getenv(name) != 0; }
+static int32_t flow_proc_env_equal(const char *a, const char *b) {
+  size_t na = strcspn(a, \"=\"), nb = strcspn(b, \"=\");
+  return na == nb && strncmp(a, b, na) == 0;
+}
+static const char *flow_proc_windows_which(const char *name) { (void)name; return \"\"; }
+static void flow_proc_release(int32_t pid) { (void)pid; }
+#endif
 ")
 
 import std.bytebuf { ByteBuf, bb_new, bb_put_bytes, bb_str, bb_free }
@@ -217,6 +770,7 @@ extern {
     function flow_proc_spawn_can_chdir() -> i32
     function flow_proc_spawn(argv: ptr<string>, envp: ptr<string>, cwd: string, in_mode: i32, in_fd: i32, out_mode: i32, out_fd: i32, err_mode: i32, err_fd: i32, new_group: i32) -> i32
     function flow_proc_wait(pid: i32, nohang: i32, code: ptr<i32>) -> i32
+    function flow_proc_exited(pid: i32) -> i32
     function flow_proc_kill(pid: i32, sig: i32) -> i32
     function flow_proc_kill_tree(pid: i32, group: i32, sig: i32) -> i32
     function flow_proc_sigkill() -> i32
@@ -226,6 +780,14 @@ extern {
     function flow_proc_chdir(path: string) -> i32
     function flow_proc_getpid() -> i32
     function flow_proc_strerror(e: i32) -> string
+    function flow_proc_windows() -> i32
+    function flow_proc_windows_which(name: string) -> string
+    function flow_proc_env_equal(a: string, b: string) -> i32
+    function flow_proc_getenv(name: string) -> string
+    function flow_proc_has_env(name: string) -> i32
+    function flow_proc_setenv(name: string, value: string) -> i32
+    function flow_proc_unsetenv(name: string) -> i32
+    function flow_proc_release(pid: i32) -> void
     function malloc(size: i64) -> ptr<void>
     function realloc(p: ptr<void>, size: i64) -> ptr<void>
     function strlen(s: string) -> i64
@@ -385,16 +947,10 @@ export function proc_arg(c: ptr<ProcCmd>, a: string) {
 
 # Set NAME=value in the child's environment, on top of this program's.
 export function proc_env(c: ptr<ProcCmd>, name: string, value: string) {
-    let n: i64 = strlen(name)
     let mut i: i32 = 0
     while i < c.env.len {
         let old: string = c.env.items[i]
-        let mut k: i32 = 0
-        let oldp: ptr<u8> = old as ptr<u8>
-        while oldp[k] != 0 and oldp[k] != 61 {
-            k = k + 1
-        }
-        if k as i64 == n and strncmp(old, name, n) == 0 {
+        if flow_proc_env_equal(old, name) != 0 {
             c.env.items[i] = name + "=" + value
             return
         }
@@ -495,15 +1051,6 @@ export function proc_attach_stdout(c: ptr<ProcCmd>, p: ptr<ProcPipe>) {
 # Running
 # ---------------------------------------------------------------------------
 
-function proc_env_key_len(entry: string) -> i32 {
-    let p: ptr<u8> = entry as ptr<u8>
-    let mut i: i32 = 0
-    while p[i] != 0 and p[i] != 61 {
-        i = i + 1
-    }
-    return i
-}
-
 # The child's environment: this program's (unless cleared) without the
 # overridden names, then the overrides. null when nothing changes.
 function proc_build_env(c: ptr<ProcCmd>) -> ptr<string> {
@@ -516,12 +1063,11 @@ function proc_build_env(c: ptr<ProcCmd>) -> ptr<string> {
         let mut i: i32 = 0
         while i < n {
             let e: string = flow_proc_environ_at(i)
-            let klen: i32 = proc_env_key_len(e)
             let mut overridden: bool = false
             let mut j: i32 = 0
             while j < c.env.len {
                 let o: string = c.env.items[j]
-                if proc_env_key_len(o) == klen and strncmp(o, e, (klen + 1) as i64) == 0 {
+                if flow_proc_env_equal(o, e) != 0 {
                     overridden = true
                 }
                 j = j + 1
@@ -568,6 +1114,7 @@ function proc_result_new() -> ptr<ProcResult> {
 # Read what is available on `fd` into `b`. False at end of file.
 function proc_drain(fd: i32, b: ptr<ByteBuf>, chunk: ptr<u8>) -> bool {
     let got: i64 = flow_proc_read(fd, chunk, 65536)
+    if got == 0 - 2 { return true }
     if got <= 0 {
         return false
     }
@@ -669,34 +1216,54 @@ function proc_handle_tick(h: ptr<ProcHandle>, timeout_ms: i32) -> bool {
             k = k + 1
         }
     }
+    if h.deadline > 0 and flow_proc_now_ms() >= h.deadline {
+        # A caller may wait after the command already completed. Observe
+        # that exit without reaping, then check EOF after the bounded read.
+        if h.in_fd >= 0 and flow_proc_exited(h.pid) > 0 {
+            let _input: i32 = flow_proc_close(h.in_fd)
+            h.in_fd = 0 - 1
+        }
+        n = 0
+        if h.out_fd >= 0 { fds[n] = h.out_fd; evs[n] = 1; n = n + 1 }
+        if h.err_fd >= 0 { fds[n] = h.err_fd; evs[n] = 1; n = n + 1 }
+        let _probe: i32 = flow_proc_poll(fds, evs, rev, n, 0)
+        let mut j: i32 = 0
+        while j < n {
+            if rev[j] != 0 {
+                let mut open: bool = true
+                if fds[j] == h.out_fd { open = proc_drain(fds[j], h.out_b, h.chunk) }
+                if fds[j] == h.err_fd { open = proc_drain(fds[j], h.err_b, h.chunk) }
+                if not open {
+                    let _eof: i32 = flow_proc_close(fds[j])
+                    if fds[j] == h.out_fd { h.out_fd = 0 - 1 }
+                    if fds[j] == h.err_fd { h.err_fd = 0 - 1 }
+                }
+            }
+            j = j + 1
+        }
+    }
     let code: ptr<i32> = malloc(4) as ptr<i32>
-    let exited: i32 = flow_proc_wait(h.pid, 1, code)
-    if exited != 0 and h.result.exit_code == 0 - 1 {
-        h.result.exit_code = code[0]
-    }
-    # Once waitpid reports exit, every child-side write end is closed. Drain
-    # to EOF directly so a short final write cannot leave the handle pending.
-    if exited != 0 {
-        while h.out_fd >= 0 {
-            if proc_drain(h.out_fd, h.out_b, h.chunk) == false {
-                let _o2: i32 = flow_proc_close(h.out_fd)
-                h.out_fd = 0 - 1
-            }
-        }
-        while h.err_fd >= 0 {
-            if proc_drain(h.err_fd, h.err_b, h.chunk) == false {
-                let _e2: i32 = flow_proc_close(h.err_fd)
-                h.err_fd = 0 - 1
-            }
+    code[0] = 0 - 1
+    let mut completed: bool = false
+    # Descendants can retain the child's streams after its exit. Keep
+    # polling those streams and retain the child until EOF or the deadline.
+    if h.in_fd < 0 and h.out_fd < 0 and h.err_fd < 0 {
+        let exited: i32 = flow_proc_wait(h.pid, 1, code)
+        if exited != 0 {
+            h.result.exit_code = code[0]
+            completed = true
         }
     }
-    if h.deadline > 0 and flow_proc_now_ms() >= h.deadline and h.result.exit_code == 0 - 1 {
+    if not completed and h.deadline > 0 and flow_proc_now_ms() >= h.deadline {
         h.result.timed_out = true
         let _k: i32 = flow_proc_kill_tree(h.pid, h.group as i32, flow_proc_sigkill())
+        proc_handle_close_fds(h)
         let _w: i32 = flow_proc_wait(h.pid, 0, code)
         h.result.exit_code = code[0]
+        completed = true
     }
-    if h.result.exit_code != 0 - 1 and h.in_fd < 0 and h.out_fd < 0 and h.err_fd < 0 {
+    if completed {
+        flow_proc_release(h.pid)
         h.finished = true
         h.result.stdout = bb_str(h.out_b)
         h.result.stderr = bb_str(h.err_b)
@@ -995,6 +1562,9 @@ export function proc_run(c: ptr<ProcCmd>) -> ptr<ProcResult> {
             k = k + 1
         }
     }
+    if r.timed_out {
+        let _k: i32 = flow_proc_kill_tree(pid, grouped as i32, flow_proc_sigkill())
+    }
     if in_fd >= 0 {
         let _x0: i32 = flow_proc_close(in_fd)
     }
@@ -1004,10 +1574,10 @@ export function proc_run(c: ptr<ProcCmd>) -> ptr<ProcResult> {
     if err_fd >= 0 {
         let _x2: i32 = flow_proc_close(err_fd)
     }
-    if r.timed_out {
-        let _k: i32 = flow_proc_kill_tree(pid, grouped as i32, flow_proc_sigkill())
-    }
-    r.exit_code = proc_reap(pid, grouped, deadline, r)
+    let mut reap_deadline: i64 = deadline
+    if r.timed_out { reap_deadline = 0 }
+    r.exit_code = proc_reap(pid, grouped, reap_deadline, r)
+    flow_proc_release(pid)
     r.stdout = bb_str(out_b)
     r.stderr = bb_str(err_b)
     bb_free(out_b)
@@ -1068,7 +1638,7 @@ export function proc_args() -> ptr<ProcStrs> {
 
 # The value of environment variable `name`, or "" when it is unset.
 export function proc_getenv(name: string) -> string {
-    let v: string = getenv(name)
+    let v: string = flow_proc_getenv(name)
     if (v as ptr<u8>) == null {
         return ""
     }
@@ -1076,15 +1646,15 @@ export function proc_getenv(name: string) -> string {
 }
 
 export function proc_has_env(name: string) -> bool {
-    return (getenv(name) as ptr<u8>) != null
+    return flow_proc_has_env(name) != 0
 }
 
 export function proc_setenv(name: string, value: string) -> bool {
-    return setenv(name, value, 1) == 0
+    return flow_proc_setenv(name, value) == 0
 }
 
 export function proc_unsetenv(name: string) -> bool {
-    return unsetenv(name) == 0
+    return flow_proc_unsetenv(name) == 0
 }
 
 # This program's environment as NAME=value strings.
@@ -1093,7 +1663,17 @@ export function proc_environ() -> ptr<ProcStrs> {
     let n: i32 = flow_proc_environ_count()
     let mut i: i32 = 0
     while i < n {
-        proc_strs_push(l, flow_proc_environ_at(i))
+        let entry: string = flow_proc_environ_at(i)
+        if flow_proc_windows() != 0 {
+            let len: i64 = strlen(entry)
+            let copy: ptr<u8> = malloc(len + 1) as ptr<u8>
+            let source: ptr<u8> = entry as ptr<u8>
+            let mut k: i64 = 0
+            while k <= len { copy[k] = source[k]; k = k + 1 }
+            proc_strs_push(l, copy as string)
+        } else {
+            proc_strs_push(l, entry)
+        }
         i = i + 1
     }
     return l
@@ -1128,6 +1708,7 @@ export function proc_sleep_ms(ms: i32) {
 # The path `name` runs as: `name` itself when it has a slash and is
 # executable, else the first executable match on PATH, else "".
 export function proc_which(name: string) -> string {
+    if flow_proc_windows() != 0 { return flow_proc_windows_which(name) }
     let p: ptr<u8> = name as ptr<u8>
     let n: i32 = strlen(name) as i32
     if n == 0 {

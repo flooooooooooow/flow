@@ -1,0 +1,315 @@
+# The same executable is its own child. No shell or platform utilities are
+# needed for argument, stream, environment, directory and timeout checks.
+import std.process {
+    ProcCmd, ProcResult, ProcHandle, proc_cmd, proc_arg, proc_run, proc_spawn,
+    proc_wait, proc_wait_any, proc_argv, proc_argc, proc_getcwd, proc_getenv,
+    proc_has_env, proc_setenv, proc_unsetenv, proc_env, proc_env_clear,
+    proc_cwd, proc_input, proc_timeout_ms, proc_stdout, proc_stderr,
+    proc_sleep_ms, proc_which, proc_pid, proc_pipe_new, proc_attach_stdin,
+    proc_attach_stdout, ProcPipe, ProcStrs, proc_environ, proc_strs_len,
+    proc_strs_get, PROC_INHERIT, PROC_MERGE, PROC_NULL
+}
+
+@cEmbed("static int32_t flow_test_copy_stdin(void) {
+  unsigned char buf[4096]; size_t n;
+  while ((n = fread(buf, 1, sizeof buf, stdin)) != 0) {
+    if (fwrite(buf, 1, n, stdout) != n) { return 1; }
+  }
+  return ferror(stdin) ? 2 : 0;
+}
+static void flow_test_stderr(void) { fputs(\"stderr-marker\", stderr); fflush(stderr); }
+static void flow_test_ready(int32_t pid) { printf(\"descendant-ready:%d\", pid); fflush(stdout); }
+static int32_t flow_test_process_exited(int32_t pid) {
+#if defined(_WIN32)
+  HANDLE h = OpenProcess(SYNCHRONIZE, FALSE, (DWORD)pid);
+  if (!h) { return GetLastError() == ERROR_INVALID_PARAMETER ? 1 : 0; }
+  DWORD state = WaitForSingleObject(h, 500); CloseHandle(h);
+  return state == WAIT_OBJECT_0 ? 1 : 0;
+#else
+  (void)pid; return -1;
+#endif
+}
+static int32_t flow_test_windows(void) {
+#if defined(_WIN32)
+  return 1;
+#else
+  return 0;
+#endif
+}
+static int32_t flow_test_handle_count(void) {
+#if defined(_WIN32)
+  DWORD n = 0;
+  return GetProcessHandleCount(GetCurrentProcess(), &n) ? (int32_t)n : -1;
+#else
+  return 0;
+#endif
+}
+static int32_t flow_test_cwd(void) {
+  FILE *f = fopen(\"src/main.flow\", \"rb\");
+  if (!f) { return 1; } fclose(f); return 0;
+}")
+
+extern {
+    function strcmp(a: string, b: string) -> i32
+    function strlen(s: string) -> i64
+    function printf(fmt: string, ...) -> i32
+    function malloc(n: i64) -> ptr<void>
+    function flow_test_copy_stdin() -> i32
+    function flow_test_stderr() -> void
+    function flow_test_ready(pid: i32) -> void
+    function flow_test_process_exited(pid: i32) -> i32
+    function atoi(s: string) -> i32
+    function flow_test_windows() -> i32
+    function flow_test_handle_count() -> i32
+    function flow_test_cwd() -> i32
+}
+
+function eq(a: string, b: string) -> bool { return strcmp(a, b) == 0 }
+
+function slice(s: string, start: i32, end: i32) -> string {
+    let out: ptr<u8> = malloc((end - start + 1) as i64) as ptr<u8>
+    let bytes: ptr<u8> = s as ptr<u8>
+    let mut i: i32 = start
+    while i < end { out[i - start] = bytes[i]; i = i + 1 }
+    out[end - start] = 0
+    return out as string
+}
+
+function self_path() -> string {
+    let p: string = proc_which(proc_argv(0))
+    let b: ptr<u8> = p as ptr<u8>
+    if b[0] == 47 { return p }
+    if strlen(p) > 1 and b[1] == 58 { return p }
+    return proc_getcwd() + "/" + p
+}
+
+function child(mode: string) -> ptr<ProcCmd> {
+    let c: ptr<ProcCmd> = proc_cmd(self_path())
+    proc_arg(c, mode)
+    proc_timeout_ms(c, 5000)
+    return c
+}
+
+function main() -> i32 {
+    let mode: string = proc_argv(1)
+    if eq(mode, "--args") {
+        if proc_argc() != 8 { return 90 }
+        if not eq(proc_argv(2), "two words") { return 91 }
+        if not eq(proc_argv(3), "") { return 92 }
+        if not eq(proc_argv(4), "a\\\"b\\") { return 93 }
+        if not eq(proc_argv(5), "literal;$()&|") { return 94 }
+        if not eq(proc_argv(6), "space and slash\\") { return 98 }
+        if not eq(proc_argv(7), "café") { return 99 }
+        printf("args-ok")
+        flow_test_stderr()
+        return 23
+    }
+    if eq(mode, "--copy") {
+        flow_test_stderr()
+        return flow_test_copy_stdin()
+    }
+    if eq(mode, "--env") {
+        if not eq(proc_getenv("FLOW_NATIVE_CHILD"), "child value") { return 95 }
+        if proc_has_env("FLOW_NATIVE_PARENT") { return 96 }
+        if not eq(proc_getenv("FLOW_NATIVE_PREFIX"), "one") { return 100 }
+        if not eq(proc_getenv("FLOW_NATIVE_PREFIX1"), "two") { return 101 }
+        return 0
+    }
+    if eq(mode, "--cwd") { return flow_test_cwd() }
+    if eq(mode, "--fast") { return 17 }
+    if eq(mode, "--259") { return 259 }
+    if eq(mode, "--negative") { return 0 - 1 }
+    if eq(mode, "--produce") { printf("pipeline-bytes"); return 0 }
+    if eq(mode, "--slow") { proc_sleep_ms(800); return 19 }
+    if eq(mode, "--blocked") { proc_sleep_ms(10000); return 20 }
+    if eq(mode, "--hold") { flow_test_ready(proc_pid()); proc_sleep_ms(3000); return 0 }
+    if eq(mode, "--orphan-parent") {
+        let grandchild: ptr<ProcCmd> = child("--hold")
+        proc_timeout_ms(grandchild, 0)
+        proc_stdout(grandchild, PROC_INHERIT)
+        proc_stderr(grandchild, PROC_INHERIT)
+        let started: ptr<ProcHandle> = proc_spawn(grandchild)
+        if started.pid < 0 { return 97 }
+        return 0
+    }
+
+    let c: ptr<ProcCmd> = child("--args")
+    proc_arg(c, "two words")
+    proc_arg(c, "")
+    proc_arg(c, "a\\\"b\\")
+    proc_arg(c, "literal;$()&|")
+    proc_arg(c, "space and slash\\")
+    proc_arg(c, "café")
+    let r: ptr<ProcResult> = proc_run(c)
+    if r.exit_code != 23 or r.timed_out or not eq(r.error, "") { return 1 }
+    if not eq(r.stdout, "args-ok") or not eq(r.stderr, "stderr-marker") { return 2 }
+
+    if not proc_setenv("FLOW_NATIVE_PARENT", "parent") { return 3 }
+    let e: ptr<ProcCmd> = child("--env")
+    proc_env_clear(e)
+    proc_env(e, "FLOW_NATIVE_CHILD", "child value")
+    proc_env(e, "FLOW_NATIVE_PREFIX", "one")
+    proc_env(e, "FLOW_NATIVE_PREFIX1", "two")
+    if flow_test_windows() != 0 {
+        proc_env(e, "flow_native_child", "old value")
+        proc_env(e, "FLOW_NATIVE_CHILD", "child value")
+    }
+    if proc_run(e).exit_code != 0 { return 4 }
+    if not eq(proc_getenv("FLOW_NATIVE_PARENT"), "parent") { return 5 }
+    if not proc_unsetenv("FLOW_NATIVE_PARENT") or proc_has_env("FLOW_NATIVE_PARENT") { return 6 }
+    if not proc_setenv("FLOW_NATIVE_EMPTY", "") or not proc_has_env("FLOW_NATIVE_EMPTY") { return 7 }
+    if not eq(proc_getenv("FLOW_NATIVE_EMPTY"), "") { return 8 }
+    let _unset: bool = proc_unsetenv("FLOW_NATIVE_EMPTY")
+    if not _unset or proc_has_env("FLOW_NATIVE_EMPTY") { return 33 }
+    if proc_setenv("", "invalid") or proc_setenv("A=B", "invalid") { return 34 }
+    if flow_test_windows() != 0 {
+        let _before: bool = proc_setenv("FLOW_NATIVE_SNAPSHOT", "before")
+        let snapshot: ptr<ProcStrs> = proc_environ()
+        let _after: bool = proc_setenv("FLOW_NATIVE_SNAPSHOT", "after")
+        let refreshed: ptr<ProcStrs> = proc_environ()
+        let mut saved: bool = false
+        let mut at: i32 = 0
+        while at < proc_strs_len(snapshot) {
+            if eq(proc_strs_get(snapshot, at), "FLOW_NATIVE_SNAPSHOT=before") { saved = true }
+            at = at + 1
+        }
+        if not saved or proc_strs_len(refreshed) == 0 { return 41 }
+        let _clear: bool = proc_unsetenv("FLOW_NATIVE_SNAPSHOT")
+    }
+
+    let before: string = proc_getcwd()
+    let d: ptr<ProcCmd> = child("--cwd")
+    proc_cwd(d, "compiler")
+    if proc_run(d).exit_code != 0 or not eq(proc_getcwd(), before) { return 9 }
+    proc_cwd(d, "flow-native-missing-directory")
+    let bad_dir: ptr<ProcResult> = proc_run(d)
+    if bad_dir.exit_code != 127 or eq(bad_dir.error, "") { return 10 }
+    let missing: ptr<ProcResult> = proc_run(proc_cmd("flow-native-missing-executable"))
+    if missing.exit_code != 127 or eq(missing.error, "") { return 11 }
+
+    let data: ptr<u8> = malloc(131073) as ptr<u8>
+    let mut i: i32 = 0
+    while i < 131072 { data[i] = (65 + i % 26) as u8; i = i + 1 }
+    data[131072] = 0
+    let input: string = data as string
+    let copy: ptr<ProcCmd> = child("--copy")
+    proc_input(copy, input)
+    let copied: ptr<ProcResult> = proc_run(copy)
+    if copied.exit_code != 0 or not eq(copied.stdout, input) { return 12 }
+    if not eq(copied.stderr, "stderr-marker") { return 13 }
+
+    let blocked: ptr<ProcCmd> = child("--blocked")
+    proc_input(blocked, input)
+    proc_timeout_ms(blocked, 200)
+    let timed: ptr<ProcResult> = proc_run(blocked)
+    if not timed.timed_out or timed.exit_code != 0 - 9 or timed.elapsed_ms > 5000 { return 14 }
+
+    let handles: ptr<ptr<ProcHandle>> = malloc(16) as ptr<ptr<ProcHandle>>
+    handles[0] = proc_spawn(child("--slow"))
+    handles[1] = proc_spawn(child("--fast"))
+    let index: ptr<i32> = malloc(4) as ptr<i32>
+    let first: ptr<ProcResult> = proc_wait_any(handles, 2, index)
+    if index[0] != 1 or first.exit_code != 17 { return 15 }
+    if proc_wait(handles[0]).exit_code != 19 { return 16 }
+    if proc_wait(handles[1]).exit_code != 17 { return 17 }
+    let async_blocked: ptr<ProcResult> = proc_wait(proc_spawn(blocked))
+    if not async_blocked.timed_out or async_blocked.exit_code != 0 - 9 { return 18 }
+
+    let orphan: ptr<ProcCmd> = child("--orphan-parent")
+    proc_timeout_ms(orphan, 500)
+    let inherited: ptr<ProcResult> = proc_wait(proc_spawn(orphan))
+    if not inherited.timed_out or inherited.elapsed_ms > 2000 { return 19 }
+    if strlen(inherited.stdout) <= 17 or not eq(slice(inherited.stdout, 0, 17), "descendant-ready:") { return 20 }
+    if flow_test_windows() != 0 {
+        let pid: i32 = atoi(slice(inherited.stdout, 17, strlen(inherited.stdout) as i32))
+        if pid <= 0 or flow_test_process_exited(pid) != 1 { return 35 }
+    }
+    handles[0] = proc_spawn(orphan)
+    handles[1] = proc_spawn(child("--fast"))
+    proc_sleep_ms(100)
+    let unblocked: ptr<ProcResult> = proc_wait_any(handles, 2, index)
+    if index[0] != 1 or unblocked.exit_code != 17 or unblocked.elapsed_ms > 1000 { return 21 }
+    if not proc_wait(handles[0]).timed_out { return 22 }
+
+    let special: ptr<ProcResult> = proc_wait(proc_spawn(child("--259")))
+    if flow_test_windows() != 0 {
+        if special.exit_code != 259 { return 23 }
+    } elif special.exit_code != 3 { return 23 }
+    let negative: ptr<ProcResult> = proc_wait(proc_spawn(child("--negative")))
+    if flow_test_windows() != 0 {
+        if negative.exit_code != 0 - 1 { return 24 }
+    } elif negative.exit_code != 255 { return 24 }
+    let delayed: ptr<ProcCmd> = child("--produce")
+    proc_timeout_ms(delayed, 300)
+    let delayed_handle: ptr<ProcHandle> = proc_spawn(delayed)
+    proc_sleep_ms(600)
+    let completed: ptr<ProcResult> = proc_wait(delayed_handle)
+    if completed.timed_out or completed.exit_code != 0 or not eq(completed.stdout, "pipeline-bytes") { return 39 }
+    let delayed_input: ptr<ProcCmd> = child("--fast")
+    proc_input(delayed_input, "late-input")
+    proc_timeout_ms(delayed_input, 300)
+    let delayed_writer: ptr<ProcHandle> = proc_spawn(delayed_input)
+    proc_sleep_ms(600)
+    let already_exited: ptr<ProcResult> = proc_wait(delayed_writer)
+    if already_exited.timed_out or already_exited.exit_code != 17 { return 40 }
+
+    let merged: ptr<ProcCmd> = child("--copy")
+    proc_input(merged, "merged")
+    proc_stderr(merged, PROC_MERGE)
+    let joined: ptr<ProcResult> = proc_run(merged)
+    if joined.exit_code != 0 or not eq(joined.stdout, "stderr-markermerged") or not eq(joined.stderr, "") { return 25 }
+    let quiet: ptr<ProcCmd> = child("--fast")
+    proc_stdout(quiet, PROC_NULL)
+    proc_stderr(quiet, PROC_NULL)
+    if proc_run(quiet).exit_code != 17 { return 26 }
+
+    let pipe: ptr<ProcPipe> = proc_pipe_new()
+    let producer: ptr<ProcCmd> = child("--produce")
+    let consumer: ptr<ProcCmd> = child("--copy")
+    proc_attach_stdout(producer, pipe)
+    proc_attach_stdin(consumer, pipe)
+    let producer_handle: ptr<ProcHandle> = proc_spawn(producer)
+    let consumer_handle: ptr<ProcHandle> = proc_spawn(consumer)
+    let consumed: ptr<ProcResult> = proc_wait(consumer_handle)
+    if consumed.exit_code != 0 or not eq(consumed.stdout, "pipeline-bytes") { return 27 }
+    if proc_wait(producer_handle).exit_code != 0 { return 28 }
+    if proc_wait(proc_spawn(consumer)).exit_code != 127 { return 36 }
+
+    let exe: string = self_path()
+    let bytes: ptr<u8> = exe as ptr<u8>
+    let mut cut: i32 = 0
+    i = 0
+    while i < strlen(exe) as i32 {
+        if bytes[i] == 47 or bytes[i] == 92 { cut = i }
+        i = i + 1
+    }
+    let original_path: string = proc_getenv("PATH")
+    let mut base: string = slice(exe, cut + 1, strlen(exe) as i32)
+    if flow_test_windows() != 0 and strlen(base) > 4 {
+        base = slice(base, 0, (strlen(base) - 4) as i32)
+    }
+    if not proc_setenv("PATH", slice(exe, 0, cut)) { return 29 }
+    let bare: ptr<ProcCmd> = proc_cmd(base)
+    proc_arg(bare, "--fast")
+    proc_timeout_ms(bare, 5000)
+    let resolved: string = proc_which(base)
+    let found: ptr<ProcResult> = proc_run(bare)
+    let _restore: bool = proc_setenv("PATH", original_path)
+    if eq(resolved, "") or found.exit_code != 17 { return 30 }
+
+    let initial_handles: i32 = flow_test_handle_count()
+    if flow_test_windows() != 0 and initial_handles <= 0 { return 43 }
+    i = 0
+    while i < 16 {
+        if proc_run(child("--fast")).exit_code != 17 { return 31 }
+        let writing: ptr<ProcCmd> = child("--copy")
+        proc_input(writing, "handle-check")
+        if proc_run(writing).exit_code != 0 { return 37 }
+        if proc_run(proc_cmd("flow-native-missing-executable")).exit_code != 127 { return 38 }
+        if proc_run(d).exit_code != 127 { return 42 }
+        i = i + 1
+    }
+    let final_handles: i32 = flow_test_handle_count()
+    if final_handles < 0 or final_handles > initial_handles + 2 { return 32 }
+    return 0
+}

@@ -5,6 +5,9 @@ on:
   pull_request:
     paths:
       - 'compiler/**'
+      - 'lib/stdlib/process.flow'
+      - 'tests/lang/test_process_native.flow'
+      - 'tests/lang/test_c_stdio_field_names.flow'
       - '.github/workflows/windows-qualification.yml'
   workflow_dispatch:
 
@@ -105,6 +108,22 @@ jobs:
             diff -u "$stem-c.normalized" "$stem-mlir.normalized"
             cat "$stem-mlir.normalized"
           done
+      - name: Run native C stream field regression
+        run: |
+          set -euo pipefail
+          FLOWC_BUNDLE=1 FLOWC_DIR=. FLOWC_IN=tests/lang/test_c_stdio_field_names.flow FLOWC_OUT=build/windows-stream-fields.c ./build/flowc-windows.exe
+          clang -O1 build/windows-stream-fields.c -o build/windows-stream-fields.exe -lm
+          ./build/windows-stream-fields.exe
+      - name: Run native process regression from a path with spaces
+        run: |
+          set -euo pipefail
+          mkdir -p 'build/native process'
+          FLOWC_BUNDLE=1 FLOWC_DIR=. FLOWC_IN=tests/lang/test_process_native.flow FLOWC_OUT=build/windows-process.c ./build/flowc-windows.exe
+          clang -O1 build/windows-process.c -o 'build/native process/Process Probe.exe' -lm
+          llvm-readobj --file-headers --coff-imports 'build/native process/Process Probe.exe' > build/windows-process-pe.log
+          grep -F 'IMAGE_FILE_MACHINE_AMD64' build/windows-process-pe.log
+          if grep -Fi 'msys-2.0.dll' build/windows-process-pe.log; then exit 1; fi
+          './build/native process/Process Probe.exe'
       - name: Exercise Windows memory and compile profiling
         run: |
           set -euo pipefail
