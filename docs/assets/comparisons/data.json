@@ -1,0 +1,125 @@
+{
+  "kind": "Reviewed historical snapshot and illustrative scenarios",
+  "benchmark_source": "benchmarks/RESULTS.md",
+  "benchmark_date": "2026-10-03",
+  "benchmark_commit": "b57895b270760126a191777f6138bb938d8b940f",
+  "workloads": [
+    "Fibonacci",
+    "N-body",
+    "Matrix multiply",
+    "Spectral norm",
+    "Mandelbrot"
+  ],
+  "runtime_seconds": {
+    "Flow": [
+      0.0372,
+      0.0866,
+      0.0403,
+      0.0159,
+      0.019
+    ],
+    "C": [
+      0.0373,
+      0.076,
+      0.0426,
+      0.0158,
+      0.0191
+    ],
+    "Rust": [
+      0.0376,
+      0.0574,
+      0.0409,
+      0.0162,
+      0.0313
+    ],
+    "CPython": [
+      2.1813,
+      10.0939,
+      7.7846,
+      3.9735,
+      0.9356
+    ]
+  },
+  "build_seconds": {
+    "Flow + clang": [
+      0.18,
+      0.26,
+      0.23,
+      0.3,
+      0.19
+    ],
+    "C": [
+      0.12,
+      0.16,
+      0.14,
+      0.17,
+      0.11
+    ],
+    "Rust": [
+      0.17,
+      0.23,
+      0.25,
+      0.24,
+      0.18
+    ]
+  },
+  "activity_commit": "80b7bd863961c18f5cfce733323c7aef130b1398",
+  "activity_interval_utc": "2026-11-29 inclusive to 2026-12-27 exclusive",
+  "weekly_first_parent_commits": [
+    49,
+    90,
+    37,
+    84
+  ],
+  "baseline_per_28_days": 260,
+  "scenario_period_days": 28,
+  "scenario_periods": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+  ],
+  "scenario_cumulative_integrations": {
+    "Half recent rate": [
+      0.0,
+      130.0,
+      260.0,
+      390.0,
+      520.0,
+      650.0,
+      780.0
+    ],
+    "Recent rate held constant": [
+      0,
+      260,
+      520,
+      780,
+      1040,
+      1300,
+      1560
+    ],
+    "Assumed +10% per period": [
+      0,
+      260.0,
+      546.0,
+      860.6,
+      1206.66,
+      1587.3260000000002,
+      2006.0586000000003
+    ]
+  },
+  "formulas": {
+    "half": "0.5 * baseline * period",
+    "constant": "baseline * period",
+    "accelerating": "sum(baseline * 1.1^k for k=0..period-1)"
+  },
+  "limitations": [
+    "Runtime measurements describe the historical source revision.",
+    "Build times have one observation per workload.",
+    "Integration counts do not measure quality, cost, effort or adoption.",
+    "Scenario multipliers are chosen assumptions. Growth and funding effects have not been estimated."
+  ]
+}
