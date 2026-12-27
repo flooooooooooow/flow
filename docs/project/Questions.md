@@ -11,6 +11,20 @@ Format:
 
 ## Open Questions
 
+### When are constant array initializers evaluated? (#2126)
+
+The type checker accepts a constant array initializer that calls a function.
+The MLIR backend currently evaluates such an initializer on every read. The
+C backend can reject the same initializer at file scope. Sharing one global
+array would evaluate the call once and change observable effects.
+
+Should Flow require constant array initializers to be constant expressions,
+or define when effectful initializers execute? Until this is decided, the
+MLIR backend can share arrays whose initializers it can safely emit as
+immutable globals and preserve the existing behavior for the rest.
+
+**Answer:** _(pending human decision)_
+
 ### Which evidence discharges a named assumption in a checked theorem?
 
 The parser stores `assume` as a claim reference with arguments. Extending
