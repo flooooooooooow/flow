@@ -8,7 +8,7 @@ All notable changes to FLOW will be documented in this file.
   name. With `let print: (i32) -> i32 = f`, the call `print(1)` printed 1 and returned printf's
   count. `find`, `sort` and `len` gave C that did not compile.
 - Compiler (C backend): `ptr<cfn(A) -> B>` gives valid C.
-- Compiler: calling the result of a call or an index, as in `make()(5)` or `table[0](5)`, is a parse
+- Compiler: calling the result of a call, as in `make()(5)`, or an element of an array is a parse
   error. `make()(5)` used to compile as `make(5)`. Give the function a name first:
   `let f: (i32) -> i32 = make()`.
 - Compiler (C and MLIR backends): a generic struct is defined wherever generic code needs it. MLIR
