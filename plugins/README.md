@@ -97,6 +97,18 @@ For a local JUCE checkout, add `-DFETCHCONTENT_SOURCE_DIR_JUCE=/path/to/JUCE`.
 The shared toolbar stores A/B settings per instance. Save and Load use
 `.schurphaser` or `.phasealign` files with normalized parameter values.
 
+### Choose the Schur engine
+
+The default build uses the source snapshot in `SchurPhaser/Source`.
+Both plugins link the same static library. The build makes no request for a
+separate DSP repository.
+
+To use a local checkout, add `-DFLOW_DSP_DIR=/path/to/flow-dsp` when
+configuring. CMake compares the header and implementation in `native/schur`
+with the bundled files before linking the local `flow_dsp::schur` target.
+An incomplete or different checkout stops configuration. Pass
+`-DFLOW_DSP_DIR=` to return to the bundled engine.
+
 ### Validate both plugins on macOS
 
 Install pluginval in Applications or pass its executable path with
@@ -108,7 +120,7 @@ cmake -S plugins -B build/plugins -DCMAKE_BUILD_TYPE=Release \
 cmake --build build/plugins --config Release --target check_plugins
 ```
 
-CTest exercises each editor offscreen. It loads each AU from the build directory
+CTest checks the Schur engine and exercises each editor offscreen. It loads each AU from the build directory
 and runs pluginval at level 5 on each VST3 with GUI tests disabled.
 Omit `-DFLOW_PLUGINVAL=ON` to run only the processor and editor tests.
 

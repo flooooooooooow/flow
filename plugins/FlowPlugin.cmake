@@ -2,6 +2,7 @@ include_guard(GLOBAL)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+include("${CMAKE_CURRENT_LIST_DIR}/SchurDSP.cmake")
 include(FetchContent)
 FetchContent_Declare(JUCE
     GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
@@ -20,6 +21,13 @@ if(FLOW_PLUGIN_TESTS OR FLOW_PLUGINVAL)
 endif()
 if(FLOW_PLUGINVAL)
     find_program(PLUGINVAL_EXECUTABLE pluginval HINTS /Applications/pluginval.app/Contents/MacOS REQUIRED)
+endif()
+
+if(FLOW_PLUGIN_TESTS)
+    add_executable(SchurDSPTest "${CMAKE_CURRENT_LIST_DIR}/SchurPhaser/tests/dsp_test.cpp")
+    target_link_libraries(SchurDSPTest PRIVATE flow_dsp::schur)
+    add_test(NAME SchurDSPTest COMMAND SchurDSPTest)
+    add_dependencies(check_plugins SchurDSPTest)
 endif()
 
 if(FLOW_PLUGINVAL AND APPLE)
@@ -47,13 +55,12 @@ function(flow_plugin target product code category view parameter_count)
     juce_generate_juce_header(${target})
     target_sources(${target} PRIVATE
         "${root}/shared/PresetProcessor.cpp" "${root}/shared/PresetToolbar.cpp"
-        Source/PluginProcessor.cpp Source/PluginEditor.cpp "Source/${view}.cpp"
-        "${root}/SchurPhaser/Source/SchurLatticeDSP.cpp")
+        Source/PluginProcessor.cpp Source/PluginEditor.cpp "Source/${view}.cpp")
     target_include_directories(${target} PRIVATE "${root}/shared" "${root}/SchurPhaser/Source")
     target_compile_definitions(${target} PUBLIC
         JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
     target_link_libraries(${target}
-        PRIVATE juce::juce_audio_utils juce::juce_dsp
+        PRIVATE juce::juce_audio_utils juce::juce_dsp "$<LINK_ONLY:flow_dsp::schur>"
         PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
 
     if(FLOW_PLUGIN_TESTS)
