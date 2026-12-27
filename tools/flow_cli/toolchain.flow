@@ -637,7 +637,8 @@ let mut OPENSSL_PROBED: bool = false
 let mut OPENSSL_CFLAGS: ptr<ProcStrs> = null
 let mut OPENSSL_LDFLAGS: ptr<ProcStrs> = null
 let mut OPENMP_PROBED: bool = false
-let mut OPENMP_FLAGS: ptr<ProcStrs> = null
+let mut OPENMP_CFLAGS: ptr<ProcStrs> = null
+let mut OPENMP_LDFLAGS: ptr<ProcStrs> = null
 
 export function conc_sources() -> ptr<ProcStrs> {
     return CONC_SOURCES
@@ -656,6 +657,229 @@ function probe(argv: ptr<ProcStrs>) -> bool {
     let c: ptr<ProcCmd> = cmd(argv)
     cmd_quiet_err(c)
     return run(c) == 0
+}
+
+# The compiler a name stands for: its path, size and modification time, so a
+# cache key changes when the compiler is upgraded in place.
+function compiler_stamp(name: string) -> string {
+    let words: ptr<ProcStrs> = s_words(name)
+    if sl_len(words) == 0 {
+        return ""
+    }
+    let mut p: string = sl_get(words, 0)
+    if not s_contains(p, "/") {
+        p = which(p)
+    }
+    let f: ptr<Fnv> = malloc(8) as ptr<Fnv>
+    let mt: i64 = mtime(p)
+    f.h = (mt as u64) * 1099511628211 + (file_size(p) as u64)
+    return name + "|" + p + "|" + u32_str(f.h >> 32) + "-" + u32_str(f.h)
+}
+
+# Probe results are kept in build/flowc_runtime/probe-NAME-KEY: a day for a
+# library that was found, ten minutes for one that was not, so a new install is
+# noticed soon. The key covers the compiler and the variables that change what
+# it can find.
+# FLOW_PROBE_CACHE=0 probes afresh.
+const PROBE_FOUND_NS: i64 = 86400000000000
+const PROBE_MISSING_NS: i64 = 600000000000
+
+extern {
+    function time(t: ptr<i64>) -> i64
+}
+
+function probe_file(name: string) -> string {
+    let dir: string = cache_dir("flowc_runtime")
+    if s_len(dir) == 0 or s_eq(env("FLOW_PROBE_CACHE"), "0") {
+        return ""
+    }
+    let f: ptr<Fnv> = malloc(8) as ptr<Fnv>
+    f.h = 14695981039346656037
+    fnv_str(f, "probe 2\n" + compiler_stamp("clang") + "\n")
+    let vars: ptr<ProcStrs> = s_words("PATH CPATH C_INCLUDE_PATH LIBRARY_PATH SDKROOT DEVELOPER_DIR MACOSX_DEPLOYMENT_TARGET PKG_CONFIG_PATH HOMEBREW_PREFIX")
+    let mut i: i32 = 0
+    while i < sl_len(vars) {
+        fnv_str(f, env(sl_get(vars, i)) + "\n")
+        i = i + 1
+    }
+    return dir + "/probe-" + name + "-" + u32_str(f.h >> 32) + "-" + u32_str(f.h)
+}
+
+# The saved result: "found" or "missing", then compile and link flags, one per
+# line under "c" and "l" prefixes. null when there is no current result.
+function probe_read(name: string) -> ptr<ProcStrs> {
+    let p: string = probe_file(name)
+    if s_len(p) == 0 or not nonempty(p) {
+        return null
+    }
+    let lines: ptr<ProcStrs> = s_lines(read_text(p))
+    let mut keep: i64 = PROBE_MISSING_NS
+    if s_eq(sl_get(lines, 0), "found") {
+        keep = PROBE_FOUND_NS
+    }
+    if (time(null) * 1000000000) - mtime(p) > keep {
+        return null
+    }
+    let mut i: i32 = 1
+    while i < sl_len(lines) {
+        # A directory that has gone means the library has too.
+        let flag: string = s_from(sl_get(lines, i), 1)
+        if (s_starts(flag, "-I") or s_starts(flag, "-L")) and not is_dir(s_from(flag, 2)) {
+            return null
+        }
+        i = i + 1
+    }
+    return lines
+}
+
+# The lines of `saved` with this prefix byte, without it.
+function probe_part(saved: ptr<ProcStrs>, prefix: string) -> ptr<ProcStrs> {
+    let l: ptr<ProcStrs> = sl_new()
+    let mut i: i32 = 1
+    while i < sl_len(saved) {
+        if s_starts(sl_get(saved, i), prefix) {
+            sl_push(l, s_from(sl_get(saved, i), 1))
+        }
+        i = i + 1
+    }
+    return l
+}
+
+function probe_save(name: string, found: bool, cflags: ptr<ProcStrs>, ldflags: ptr<ProcStrs>) {
+    let p: string = probe_file(name)
+    if s_len(p) == 0 {
+        return
+    }
+    let mut text: string = "missing\n"
+    if found {
+        text = "found\n"
+    }
+    let mut i: i32 = 0
+    while i < sl_len(cflags) {
+        text = text + "c" + sl_get(cflags, i) + "\n"
+        i = i + 1
+    }
+    i = 0
+    while i < sl_len(ldflags) {
+        text = text + "l" + sl_get(ldflags, i) + "\n"
+        i = i + 1
+    }
+    # Published whole, so a concurrent run never reads half a result.
+    let tmp: string = p + ".tmp." + s_itoa(pid())
+    if not write_text(tmp, text) or not move_file(tmp, p) {
+        rm_f(tmp)
+    }
+}
+
+function probe_load_openssl() -> bool {
+    let saved: ptr<ProcStrs> = probe_read("openssl")
+    if saved == null {
+        return false
+    }
+    OPENSSL_CFLAGS = probe_part(saved, "c")
+    OPENSSL_LDFLAGS = probe_part(saved, "l")
+    return true
+}
+
+function probe_load_openmp() -> bool {
+    let saved: ptr<ProcStrs> = probe_read("openmp")
+    if saved == null {
+        return false
+    }
+    OPENMP_CFLAGS = probe_part(saved, "c")
+    OPENMP_LDFLAGS = probe_part(saved, "l")
+    return true
+}
+
+function probe_openssl() {
+    OPENSSL_CFLAGS = sl_new()
+    OPENSSL_LDFLAGS = sl_new()
+    let mut prefix: string = ""
+    if have("brew") {
+        let c1: ptr<ProcCmd> = cmd(sl_of3("brew", "--prefix", "openssl@3"))
+        cmd_quiet_err(c1)
+        prefix = capture(c1)
+        if last_status() != 0 {
+            let c2: ptr<ProcCmd> = cmd(sl_of3("brew", "--prefix", "openssl"))
+            cmd_quiet_err(c2)
+            prefix = capture(c2)
+            if last_status() != 0 {
+                prefix = ""
+            }
+        }
+    }
+    let probe_dir: string = cache_dir("")
+    let probe_c: string = probe_dir + "/.ossl_probe." + s_itoa(pid()) + ".c"
+    let probe_bin: string = probe_dir + "/.ossl_probe." + s_itoa(pid())
+    let _w: bool = write_text(probe_c, "#include <openssl/ssl.h>\nint main(void){SSL_CTX_new(TLS_method());return 0;}\n")
+    let mut done: bool = false
+    if s_len(prefix) > 0 {
+        let a: ptr<ProcStrs> = sl_of3("clang", "-I" + prefix + "/include", probe_c)
+        sl_push(a, "-L" + prefix + "/lib")
+        sl_push2(a, "-lssl", "-lcrypto")
+        sl_push2(a, "-o", probe_bin)
+        if probe(a) {
+            OPENSSL_CFLAGS = sl_of2("-DFLOW_HAS_OPENSSL=1", "-I" + prefix + "/include")
+            OPENSSL_LDFLAGS = sl_of2("-L" + prefix + "/lib", "-Wl,-rpath," + prefix + "/lib")
+            sl_push2(OPENSSL_LDFLAGS, "-lssl", "-lcrypto")
+            done = true
+        }
+    }
+    if not done {
+        let pc: ptr<ProcCmd> = cmd(sl_of3("pkg-config", "--exists", "openssl"))
+        cmd_quiet_err(pc)
+        if have("pkg-config") and run(pc) == 0 {
+            let cf: string = capture(cmd(sl_of3("pkg-config", "--cflags", "openssl")))
+            let lf: string = capture(cmd(sl_of3("pkg-config", "--libs", "openssl")))
+            let a2: ptr<ProcStrs> = sl_of1("clang")
+            sl_extend(a2, s_words(cf))
+            sl_push(a2, probe_c)
+            sl_extend(a2, s_words(lf))
+            sl_push2(a2, "-o", probe_bin)
+            if probe(a2) {
+                OPENSSL_CFLAGS = sl_of1("-DFLOW_HAS_OPENSSL=1")
+                sl_extend(OPENSSL_CFLAGS, s_words(cf))
+                OPENSSL_LDFLAGS = s_words(lf)
+                done = true
+            }
+        }
+    }
+    if not done {
+        OPENSSL_CFLAGS = sl_of1("-DFLOW_HAS_OPENSSL=0")
+    }
+    rm_f(probe_c)
+    rm_f(probe_bin)
+}
+
+# -fopenmp links the OpenMP library itself, so -lomp is named only for a clang
+# that needs it. Naming it twice makes the linker warn on every link.
+function probe_openmp() {
+    OPENMP_CFLAGS = sl_new()
+    OPENMP_LDFLAGS = sl_new()
+    let probe_dir2: string = cache_dir("")
+    let probe_c2: string = probe_dir2 + "/.omp_probe." + s_itoa(pid()) + ".c"
+    let probe_bin2: string = probe_dir2 + "/.omp_probe." + s_itoa(pid())
+    let _w2: bool = write_text(probe_c2, "int main(void){return 0;}\n")
+    let b1: ptr<ProcStrs> = sl_of3("clang", "-fopenmp", probe_c2)
+    sl_push2(b1, "-o", probe_bin2)
+    sl_push(b1, "-lomp")
+    let b2: ptr<ProcStrs> = sl_of3("clang", "-fopenmp", probe_c2)
+    sl_push2(b2, "-o", probe_bin2)
+    let b3: ptr<ProcStrs> = sl_of3("clang", "-Xpreprocessor", "-fopenmp")
+    sl_push(b3, probe_c2)
+    sl_push2(b3, "-o", probe_bin2)
+    sl_push(b3, "-lomp")
+    if probe(b2) {
+        OPENMP_CFLAGS = sl_of1("-fopenmp")
+    } elif probe(b1) {
+        OPENMP_CFLAGS = sl_of1("-fopenmp")
+        OPENMP_LDFLAGS = sl_of1("-lomp")
+    } elif probe(b3) {
+        OPENMP_CFLAGS = sl_of2("-Xpreprocessor", "-fopenmp")
+        OPENMP_LDFLAGS = sl_of1("-lomp")
+    }
+    rm_f(probe_c2)
+    rm_f(probe_bin2)
 }
 
 export function concurrency_flags() {
@@ -680,94 +904,22 @@ export function concurrency_flags() {
     }
     if not OPENSSL_PROBED {
         OPENSSL_PROBED = true
-        OPENSSL_CFLAGS = sl_new()
-        OPENSSL_LDFLAGS = sl_new()
-        let mut prefix: string = ""
-        if have("brew") {
-            let c1: ptr<ProcCmd> = cmd(sl_of3("brew", "--prefix", "openssl@3"))
-            cmd_quiet_err(c1)
-            prefix = capture(c1)
-            if last_status() != 0 {
-                let c2: ptr<ProcCmd> = cmd(sl_of3("brew", "--prefix", "openssl"))
-                cmd_quiet_err(c2)
-                prefix = capture(c2)
-                if last_status() != 0 {
-                    prefix = ""
-                }
-            }
+        if not probe_load_openssl() {
+            probe_openssl()
+            probe_save("openssl", sl_len(OPENSSL_LDFLAGS) > 0, OPENSSL_CFLAGS, OPENSSL_LDFLAGS)
         }
-        let probe_dir: string = cache_dir("")
-        let probe_c: string = probe_dir + "/.ossl_probe.c"
-        let probe_bin: string = probe_dir + "/.ossl_probe"
-        let _w: bool = write_text(probe_c, "#include <openssl/ssl.h>\nint main(void){SSL_CTX_new(TLS_method());return 0;}\n")
-        let mut done: bool = false
-        if s_len(prefix) > 0 {
-            let a: ptr<ProcStrs> = sl_of3("clang", "-I" + prefix + "/include", probe_c)
-            sl_push(a, "-L" + prefix + "/lib")
-            sl_push2(a, "-lssl", "-lcrypto")
-            sl_push2(a, "-o", probe_bin)
-            if probe(a) {
-                OPENSSL_CFLAGS = sl_of2("-DFLOW_HAS_OPENSSL=1", "-I" + prefix + "/include")
-                OPENSSL_LDFLAGS = sl_of2("-L" + prefix + "/lib", "-Wl,-rpath," + prefix + "/lib")
-                sl_push2(OPENSSL_LDFLAGS, "-lssl", "-lcrypto")
-                done = true
-            }
-        }
-        if not done {
-            let pc: ptr<ProcCmd> = cmd(sl_of3("pkg-config", "--exists", "openssl"))
-            cmd_quiet_err(pc)
-            if have("pkg-config") and run(pc) == 0 {
-                let cf: string = capture(cmd(sl_of3("pkg-config", "--cflags", "openssl")))
-                let lf: string = capture(cmd(sl_of3("pkg-config", "--libs", "openssl")))
-                let a2: ptr<ProcStrs> = sl_of1("clang")
-                sl_extend(a2, s_words(cf))
-                sl_push(a2, probe_c)
-                sl_extend(a2, s_words(lf))
-                sl_push2(a2, "-o", probe_bin)
-                if probe(a2) {
-                    OPENSSL_CFLAGS = sl_of1("-DFLOW_HAS_OPENSSL=1")
-                    sl_extend(OPENSSL_CFLAGS, s_words(cf))
-                    OPENSSL_LDFLAGS = s_words(lf)
-                    done = true
-                }
-            }
-        }
-        if not done {
-            OPENSSL_CFLAGS = sl_of1("-DFLOW_HAS_OPENSSL=0")
-        }
-        rm_f(probe_c)
-        rm_f(probe_bin)
     }
     sl_extend(CONC_CFLAGS, OPENSSL_CFLAGS)
     sl_extend(CONC_LDFLAGS, OPENSSL_LDFLAGS)
     if not OPENMP_PROBED {
         OPENMP_PROBED = true
-        OPENMP_FLAGS = sl_new()
-        let probe_dir2: string = cache_dir("")
-        let probe_c2: string = probe_dir2 + "/.omp_probe.c"
-        let probe_bin2: string = probe_dir2 + "/.omp_probe"
-        let _w2: bool = write_text(probe_c2, "int main(void){return 0;}\n")
-        let b1: ptr<ProcStrs> = sl_of3("clang", "-fopenmp", probe_c2)
-        sl_push2(b1, "-o", probe_bin2)
-        sl_push(b1, "-lomp")
-        let b2: ptr<ProcStrs> = sl_of3("clang", "-fopenmp", probe_c2)
-        sl_push2(b2, "-o", probe_bin2)
-        let b3: ptr<ProcStrs> = sl_of3("clang", "-Xpreprocessor", "-fopenmp")
-        sl_push(b3, probe_c2)
-        sl_push2(b3, "-o", probe_bin2)
-        sl_push(b3, "-lomp")
-        if probe(b1) {
-            OPENMP_FLAGS = sl_of2("-fopenmp", "-lomp")
-        } elif probe(b2) {
-            OPENMP_FLAGS = sl_of1("-fopenmp")
-        } elif probe(b3) {
-            OPENMP_FLAGS = sl_of3("-Xpreprocessor", "-fopenmp", "-lomp")
+        if not probe_load_openmp() {
+            probe_openmp()
+            probe_save("openmp", sl_len(OPENMP_CFLAGS) > 0, OPENMP_CFLAGS, OPENMP_LDFLAGS)
         }
-        rm_f(probe_c2)
-        rm_f(probe_bin2)
     }
-    sl_extend(CONC_CFLAGS, OPENMP_FLAGS)
-    sl_extend(CONC_LDFLAGS, OPENMP_FLAGS)
+    sl_extend(CONC_CFLAGS, OPENMP_CFLAGS)
+    sl_extend(CONC_LDFLAGS, OPENMP_LDFLAGS)
 }
 
 let mut GPU_SOURCES: ptr<ProcStrs> = null
@@ -878,7 +1030,7 @@ export function flowc_runtime_archive(driver: string, cc_bin: string) -> bool {
     }
     let fnv: ptr<Fnv> = malloc(8) as ptr<Fnv>
     fnv.h = 14695981039346656037
-    fnv_str(fnv, "library\n" + cc_bin + "\n")
+    fnv_str(fnv, "library\n" + compiler_stamp(cc_bin) + "\n")
     fnv_str(fnv, sl_join(COLLECTED_CFLAGS, "\n") + "\n" + sl_join(CONC_CFLAGS, "\n") + "\n")
     fnv_str(fnv, sl_join(c_srcs, "\n") + "\n" + sl_join(flow_srcs, "\n") + "\n")
     let mut k: i32 = 0
@@ -952,6 +1104,9 @@ export function flowc_runtime_archive(driver: string, cc_bin: string) -> bool {
         sl_push2(a, "-w", "-O2")
         sl_extend(a, CONC_CFLAGS)
         sl_push(a, "-I" + TC_ROOT + "/runtime")
+        if s_ends(f, ".m") {
+            sl_extend(a, objc_cflags(cc_bin))
+        }
         if s_ends(f, "gpu_metal_host.m") {
             sl_push(a, "-fobjc-arc")
         }
@@ -1007,6 +1162,21 @@ function run_without_env_capture(c: ptr<ProcCmd>, names: ptr<ProcStrs>, log: str
 function proc_stdout_capture_merged(c: ptr<ProcCmd>) {
     cmd_capture_out(c)
     cmd_merge_err(c)
+}
+
+# LLVM's own clang (23 on) calls class methods through objc_msgSendClass$
+# stubs, which Xcode's linker does not provide. The MLIR commands put that
+# clang first on PATH. Apple's clang does not know the flag that turns them off.
+export function objc_cflags(cc: string) -> ptr<ProcStrs> {
+    let flag: string = "-fno-objc-msgsend-class-selector-stubs"
+    let a: ptr<ProcStrs> = s_words(cc)
+    sl_push2(a, flag, "-fsyntax-only")
+    sl_push2(a, "-x", "objective-c")
+    sl_push(a, "/dev/null")
+    if s_eq(uname_s(), "Darwin") and probe(a) {
+        return sl_of1(flag)
+    }
+    return sl_new()
 }
 
 # clang when there is one, else cc.
@@ -1222,6 +1392,13 @@ function link_cc_base(cc: string, opt: string, inc: ptr<ProcStrs>, native: ptr<P
     return a
 }
 
+# The BLAS library for a program that imports stdlib/blas.flow.
+function blas_ldflags(source: string) -> ptr<ProcStrs> {
+    if not s_contains(source, "stdlib/blas.flow") { return sl_new() }
+    if s_contains(uname_s(), "Linux") { return sl_of1("-lopenblas") }
+    return sl_of2("-framework", "Accelerate")
+}
+
 # What a program that calls SDL2 (lib/stdlib/sdl2.flow) links. `text` is its
 # generated C or LLVM IR. Empty when it makes no SDL call or pkg-config does
 # not know SDL2; the linker then names the missing functions.
@@ -1321,15 +1498,7 @@ function link_c_with(c_file: string, exe_file: string, program: string, native: 
     sl_extend(a, CONC_LDFLAGS)
     sl_extend(a, COLLECTED_LDFLAGS)
 
-    let is_linux: bool = s_contains(uname_s(), "Linux")
-    let src_text: string = read_text(program)
-    if s_contains(src_text, "stdlib/blas.flow") {
-        if is_linux {
-            sl_push(a, "-lopenblas")
-        } else {
-            sl_push2(a, "-framework", "Accelerate")
-        }
-    }
+    sl_extend(a, blas_ldflags(read_text(program)))
 
     sl_push(a, "-lm")
     if run_argv(a) != 0 {
@@ -1598,9 +1767,15 @@ export function gfx_backend_ldflags() -> ptr<ProcStrs> {
 export function flow_link_mlir_ll(ll: string, exe: string, embed: string, program: string) -> i32 {
     gpu_link_flags()
     concurrency_flags()
-    let rtf: ptr<ProcStrs> = runtime_flow_sources()
     collect_cflags()
     sl_extend(CONC_LDFLAGS, COLLECTED_LDFLAGS)
+    # The runtime comes from the archive the C link uses. Naming its sources
+    # here rebuilt all of it on every run.
+    let driver: string = flow_resolve_flowc()
+    if s_len(driver) == 0 or not flowc_runtime_archive(driver, "clang") {
+        error("MLIR link: no runtime archive")
+        return 1
+    }
     # The program's flow.toml [native] sources, libraries and frameworks, as the C
     # backend links them (flow_pkg_native_link_args); the MLIR link used to skip them.
     let mut native: ptr<ProcStrs> = sl_new()
@@ -1609,22 +1784,23 @@ export function flow_link_mlir_ll(ll: string, exe: string, embed: string, progra
         if native == null {
             return 1
         }
+        sl_extend(native, blas_ldflags(read_text(program)))
     }
     let a: ptr<ProcStrs> = sl_of1("clang")
     sl_extend(a, COLLECTED_CFLAGS)
     # FLOW_OPT_LEVEL, as the C backend reads it; a hardcoded -O2 here overrode it.
     sl_push2(a, "-O" + env_or("FLOW_OPT_LEVEL", "2"), "-fno-omit-frame-pointer")
-    sl_push(a, "-Wno-override-module")
+    # With only IR and objects to link, the include paths go unused.
+    sl_push2(a, "-Wno-override-module", "-Wno-unused-command-line-argument")
     sl_extend(a, py_cflags())
     sl_extend(a, CONC_CFLAGS)
     sl_push(a, "-I" + TC_ROOT + "/runtime")
     sl_push(a, ll)
     if embed as ptr<u8> != null and is_file(embed) {
-        sl_push(a, embed)
+        # Its headers are next to the program, as for the C backend.
+        sl_push2(a, "-I" + path_dirname(program), embed)
     }
     sl_push(a, TC_ROOT + "/runtime/flow_python_embed.c")
-    sl_extend(a, CONC_SOURCES)
-    sl_extend(a, rtf)
     # A program that opens a window calls the gfx backend, which the runtime does not
     # hold: the link failed with every flow_gfx_* undefined.
     let ir: string = read_text(ll)
@@ -1638,16 +1814,15 @@ export function flow_link_mlir_ll(ll: string, exe: string, embed: string, progra
         }
         sl_push2(a, rec_c, TC_ROOT + "/runtime/gfx_record.c")
     }
-    let objc: ptr<ProcStrs> = sl_new()
-    sl_extend(objc, GPU_SOURCES)
+    let mut host: ptr<ProcStrs> = sl_new()
     if gfx and not headless_gfx {
-        sl_extend(objc, gfx_backend_sources())
+        host = objc_inputs(gfx_backend_sources(), exe, null)
+        if host == null {
+            return 1
+        }
     }
-    let gpu: ptr<ProcStrs> = objc_inputs(objc, exe, null)
-    if gpu == null {
-        return 1
-    }
-    sl_extend(a, gpu)
+    sl_extend(a, host)
+    sl_push(a, TC_RT_ARCHIVE)
     sl_extend(a, py_ldflags())
     sl_extend(a, native)
     if gfx and not headless_gfx {
@@ -1658,9 +1833,14 @@ export function flow_link_mlir_ll(ll: string, exe: string, embed: string, progra
     }
     sl_extend(a, GPU_LDFLAGS)
     sl_extend(a, CONC_LDFLAGS)
+    if s_eq(uname_s(), "Darwin") {
+        # As the C link does: a function nothing calls may name a symbol only
+        # its host provides.
+        sl_push(a, "-Wl,-dead_strip")
+    }
     sl_push2(a, "-lm", "-o")
     sl_push(a, exe)
     let rc: i32 = run_argv(a)
-    gpu_link_cleanup(gpu)
+    gpu_link_cleanup(host)
     return rc
 }
