@@ -1,4 +1,4 @@
-# Functions and a struct with sized arrays, for test_array_literal_calls.flow.
+# Functions and a struct with sized arrays, for tests/lang/test_array_literal_calls.flow.
 export struct P { x: i32, y: i32 }
 export function sum3(xs: array<i32, 3>) -> i32 {
     return xs[0] + xs[1] + xs[2]

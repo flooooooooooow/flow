@@ -1,7 +1,7 @@
 # Array literals passed to generic functions take the size of the parameter, and
 # array fields of generic structs can be assigned, read and passed.
 
-import "tests/lang/array_literal_module.flow"
+import "tests/fixtures/array_literals/lib.flow"
 
 function total<T>(xs: array<T, 3>) -> T {
     return xs[0] + xs[1] + xs[2]
