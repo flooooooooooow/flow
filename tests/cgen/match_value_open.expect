@@ -1,0 +1,1 @@
+reject match_value_open.flow:3:12: error: a match that is a value needs an arm for every case: add `_ => ...`

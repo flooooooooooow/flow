@@ -1687,6 +1687,19 @@ function mlg_emit_memref_buf(m: ptr<Mlg>, mt: i32, n: i32, zero: i32) -> i32
 function mlg_szs(m: ptr<Mlg>) -> string
 
 # memcpy(dst, src, n) through libc.
+function mlg_emit_memref_copy(m: ptr<Mlg>, from: i32, to: i32, mt: i32) {
+    mlg_line(m)
+    mlg_s(m, "memref.copy ")
+    mlg_v(m, from)
+    mlg_s(m, ", ")
+    mlg_v(m, to)
+    mlg_s(m, " : ")
+    mlg_put_type(m, mt)
+    mlg_s(m, " to ")
+    mlg_put_type(m, mt)
+    mlg_nl(m)
+}
+
 function mlg_emit_memcpy(m: ptr<Mlg>, dst: i32, src: i32, n: i32) {
     mlg_lc_use(m, LC_MEMCPY)
     let nb: i32 = mlg_new_val(m, MT_I64)
@@ -11701,16 +11714,7 @@ function mlg_copy_array_init(m: ptr<Mlg>, init: i32, ty: i32, v: i32) -> i32 {
     let mt: i32 = mlg_vty(m, v)
     if mlg_is_memref_mt(mt) == 1 {
         let to2: i32 = mlg_emit_memref_buf(m, mt, m[0].mr_n[mt - MT_MEMREF], 0)
-        mlg_line(m)
-        mlg_s(m, "memref.copy ")
-        mlg_v(m, v)
-        mlg_s(m, ", ")
-        mlg_v(m, to2)
-        mlg_s(m, " : ")
-        mlg_put_type(m, mt)
-        mlg_s(m, " to ")
-        mlg_put_type(m, mt)
-        mlg_nl(m)
+        mlg_emit_memref_copy(m, v, to2, mt)
         return to2
     }
     return v
@@ -12233,10 +12237,17 @@ function mlg_emit_assign(m: ptr<Mlg>, st: i32) {
         let row: i32 = mlg_ft_to_mt(m, mlg_expr_ft(m, target), st)
         m[0].lit_want = m[0].mr_n[row - MT_MEMREF]
         v = mlg_emit_memref_lit(m, rhs, m[0].mr_elem[row - MT_MEMREF])
+    } elif mlg_kind(m, rhs) == AST_ARRAY_LIT and tk == AST_IDENT and mlg_is_memref_mt(m[0].l_mt[mlg_find_local(m, mlg_ns(m, target), mlg_ne(m, target))]) == 1 {
+        # The variable is a memref, so the literal is one too.
+        let to: i32 = m[0].l_mt[mlg_find_local(m, mlg_ns(m, target), mlg_ne(m, target))]
+        m[0].lit_want = m[0].mr_n[to - MT_MEMREF]
+        v = mlg_emit_memref_lit(m, rhs, m[0].mr_elem[to - MT_MEMREF])
     } elif mlg_kind(m, rhs) == AST_ARRAY_LIT {
         v = mlg_emit_sized(m, rhs, mlg_expr_ft(m, target))
     } else {
-        v = mlg_emit_expr(m, rhs)
+        let to_clo: i32 = if tk == AST_IDENT { m[0].l_mt[mlg_find_local(m, mlg_ns(m, target), mlg_ne(m, target))] } else { mlg_expr_mt(m, target) }
+        let cb: i32 = mlg_callback_target(m, rhs, to_clo)
+        v = if cb >= 0 { mlg_emit_callback_closure(m, cb) } else { mlg_emit_expr(m, rhs) }
     }
     if m[0].err != 0 {
         return
@@ -12247,6 +12258,19 @@ function mlg_emit_assign(m: ptr<Mlg>, st: i32) {
         let mut vt: i32 = mlg_vty(m, v)
         if vt == MT_NONE {
             vt = mlg_expr_mt(m, rhs)
+        }
+        if mlg_is_memref_mt(tt) == 1 and m[0].mr_n[tt - MT_MEMREF] >= 0 and mlg_ft_is_array(m, m[0].l_ft[l]) == 1 and mlg_ft_is_span(m, m[0].l_ft[l]) == 0 {
+            # The variable keeps its storage and takes the values, so it
+            # never shares an array with the right side.
+            if vt == tt {
+                mlg_emit_memref_copy(m, v, m[0].l_ssa[l], tt)
+                return
+            }
+            if vt == MT_PTR and mlg_vllarr(m, v) != 0 {
+                let from: i32 = mlg_vllarr(m, v)
+                mlg_emit_memcpy(m, mlg_cast(m, m[0].l_ssa[l], tt, MT_PTR), v, m[0].la_n[from - MT_LLARR] * mlg_elem_bytes(m, m[0].la_elem[from - MT_LLARR]))
+                return
+            }
         }
         if vt != tt {
             v = mlg_cast(m, v, vt, tt)

@@ -693,6 +693,8 @@ function ic_decl(m: ptr<CallMods>, ns: i32, ne: i32, pos: i32) -> i32 {
 
 function ic_expr(m: ptr<CallMods>, e: i32, depth: i32) -> string
 function ic_lit_args(m: ptr<CallMods>, e: i32, depth: i32) -> string
+function ic_array_type(m: ptr<CallMods>, e: i32) -> string
+function ic_match_type(m: ptr<CallMods>, d: i32, depth: i32) -> string
 
 # 1 when e is made of integer literals, 2 when a float literal is among them,
 # 0 when anything else is.
@@ -918,6 +920,9 @@ function ic_ident(m: ptr<CallMods>, e: i32, depth: i32) -> string {
     if m[0].arena[0].nodes[d].kind == AST_PARAM {
         return ""
     }
+    if m[0].arena[0].nodes[d].b == AST_NONE {
+        return ic_match_type(m, d, depth + 1)
+    }
     return ic_expr(m, m[0].arena[0].nodes[d].b, depth + 1)
 }
 
@@ -1045,6 +1050,32 @@ function ic_expr(m: ptr<CallMods>, e: i32, depth: i32) -> string {
     return ""
 }
 
+# The type of the match whose value goes to the name that `let` d declares:
+# that of its arms. A number written out takes the type of the other arms, and
+# an integer next to a real is a real.
+function ic_match_type(m: ptr<CallMods>, d: i32, depth: i32) -> string {
+    let mut found: string = ""
+    let mut literal: i32 = 0
+    let mut i: i32 = d + 1
+    while i < m[0].arena[0].len and depth <= IC_DEPTH {
+        if m[0].arena[0].nodes[i].kind == AST_ASSIGN {
+            let to: i32 = m[0].arena[0].nodes[i].a
+            if m[0].arena[0].nodes[to].kind == AST_IDENT and ic_decl(m, m[0].arena[0].nodes[to].name_start, m[0].arena[0].nodes[to].name_end, m[0].arena[0].nodes[to].start) == d {
+                let e: i32 = m[0].arena[0].nodes[i].b
+                let array: bool = m[0].arena[0].nodes[e].kind == AST_ARRAY_LIT
+                let t: string = if array { ic_array_type(m, e) } else { ic_expr(m, e, depth + 1) }
+                let l: i32 = ic_literal(m, e)
+                if sem_s_len(t) > 0 and (sem_s_len(found) == 0 or (literal > 0 and (l == 0 or l > literal))) {
+                    found = t
+                    literal = l
+                }
+            }
+        }
+        i = i + 1
+    }
+    return found
+}
+
 # The type to write on `let x = e`, or "" to leave it. Backends type numbers
 # and strings themselves: this is for spans, pointers, generic structs and
 # structs, which can come from a type that only this pass follows. An array
@@ -1063,6 +1094,9 @@ function ic_let_type(m: ptr<CallMods>, e: i32) -> string {
             return ""
         }
         if m[0].arena[0].nodes[d].kind == AST_LET and m[0].arena[0].nodes[d].a == AST_NONE {
+            if m[0].arena[0].nodes[d].b == AST_NONE {
+                return ic_match_type(m, d, 0)
+            }
             return ic_let_type(m, m[0].arena[0].nodes[d].b)
         }
     } elif kind != AST_CALL and kind != AST_INDEX and kind != AST_FIELD_ACCESS and kind != AST_TRY {
@@ -1905,6 +1939,30 @@ function ic_dyn_cast(m: ptr<CallMods>, e: i32, w: ptr<IcEdits>) {
 # Write out the inferred type arguments of the calls in module 0, whose text
 # is src[0, n) in a buffer of cap bytes. Returns the new length, or -1 when
 # it does not fit.
+# `let ys: &[T] = xs` with xs an array of N: ys is the span `xs[0..N]`.
+function ic_span_let(m: ptr<CallMods>, i: i32, w: ptr<IcEdits>) {
+    let e: i32 = m[0].arena[0].nodes[i].b
+    if e == AST_NONE or m[0].arena[0].nodes[e].kind != AST_IDENT {
+        return
+    }
+    if sem_s_starts(ic_type(m, 0, m[0].arena[0].nodes[i].a, null), "&[") == false {
+        return
+    }
+    let have: string = ic_let_type(m, e)
+    if sem_s_starts(have, "array<") == false {
+        return
+    }
+    let p: ptr<u8> = have as ptr<u8>
+    let end: i32 = sem_s_len(have) - 1
+    let mut k: i32 = end
+    while k > 0 and p[k - 1] != 44 and p[k - 1] != 62 {
+        k = k - 1
+    }
+    if k > 0 and p[k - 1] == 44 {
+        ic_edit(w, m[0].arena[0].nodes[e].name_end, 0, 0, "[0.." + sem_s_slice(have, scan_skip(p, k, end), end) + "]")
+    }
+}
+
 # `Option.None` where nothing tells the type of the value it could hold.
 function ic_open_enum(m: ptr<CallMods>, e: i32) {
     let first: i32 = m[0].arena[0].nodes[e].a
@@ -1949,12 +2007,23 @@ export function flowc_infer_calls(m: ptr<CallMods>, src: ptr<u8>, n: i32, cap: i
         if kind == AST_LET and m[0].arena[0].nodes[i].a == AST_NONE {
             let at: i32 = m[0].arena[0].nodes[i].name_end
             let eq: i32 = scan_skip(m[0].src[0], at, n)
-            if eq < n and m[0].src[0][eq] == 61 {
+            if m[0].arena[0].nodes[i].b == AST_NONE and m[0].arena[0].nodes[i].c == AST_NONE {
+                # The name for the value of a match.
+                let t: string = ic_match_type(m, i, 0)
+                if sem_s_len(t) > 0 {
+                    ic_edit(w, at, 0, 0, ": " + t)
+                } else {
+                    ic_error(m, eq, "cannot tell the type of this match: write it, `let v: T = match ...`")
+                }
+            } elif eq < n and m[0].src[0][eq] == 61 {
                 let t: string = ic_let_type(m, m[0].arena[0].nodes[i].b)
                 if sem_s_len(t) > 0 {
                     ic_edit(w, at, 0, 0, ": " + t)
                 }
             }
+        }
+        if kind == AST_LET and m[0].arena[0].nodes[i].a != AST_NONE {
+            ic_span_let(m, i, w)
         }
         # `self.items[a..b]`, where the field has a type of the struct's
         # parameters: the C backend needs the element's type on the spot.

@@ -1,0 +1,8 @@
+# A name declared in a block ends with it.
+function main() -> i32 {
+    if true { let y = 1 println(y) }
+    println(y)
+    let k = match 1 { 1 => { let z = 3 z } _ => 0 }
+    println(z, k)
+    return 0
+}

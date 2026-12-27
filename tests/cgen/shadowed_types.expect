@@ -1,0 +1,4 @@
+exit 0
+stdout 5
+stdout 4
+stdout a z

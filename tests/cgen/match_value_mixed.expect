@@ -1,0 +1,1 @@
+reject match_value_mixed.flow:5:14: error: This arm gives string, and the match is of type i32

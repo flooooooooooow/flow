@@ -1,0 +1,15 @@
+# After a block, a name has the type it had before it.
+function name(s: string) -> string {
+    if s == "a" {
+        let s = 4
+        println(s)
+    }
+    return s
+}
+function main() -> i32 {
+    let q = "z"
+    if q == "z" { let q = 5 println(q) }
+    let r: string = q
+    println(name("a"), r)
+    return 0
+}

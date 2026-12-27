@@ -137,6 +137,10 @@ function flowc_parser_keyword_note(p: Parser, t: Token, prefix: string, n: i32, 
         printf("%s:%d:%d: note: Flow spells `else if` as `elif`\n", prefix, t.line, t.col)
         return
     }
+    if flowc_token_is_kw(t, KW_MATCH) == 1 {
+        printf("%s:%d:%d: note: a match gives its value to a `let`, an assignment or a `return`: put it in a `let` first\n", prefix, t.line, t.col)
+        return
+    }
     printf("%s:%d:%d: note: '%.*s' is a reserved word and cannot be used as a name\n", prefix, t.line, t.col, n, text)
 }
 
@@ -152,6 +156,33 @@ export function flowc_parser_new(input: ptr<u8>, len: i32, ast_cap: i32) -> Pars
 function flowc_parser_fail(p: ptr<Parser>) {
     if p[0].err == 0 {
         p[0].err_tok = p[0].cur
+    }
+    p[0].err = 1
+}
+
+# What is wrong, for a mistake that is no unexpected token.
+let mut flowc_parser_reason: ptr<u8> = null
+
+# Fail at node id, with a message.
+function flowc_parser_fail_at(p: ptr<Parser>, id: i32, reason: string) {
+    if p[0].err == 0 {
+        let at: i32 = p[0].arena.nodes[id].start
+        let mut line: i32 = 1
+        let mut col: i32 = 1
+        let mut i: i32 = 0
+        while i < at {
+            col = col + 1
+            if p[0].lex.input[i] == 10 {
+                line = line + 1
+                col = 1
+            }
+            i = i + 1
+        }
+        flowc_parser_reason = reason as ptr<u8>
+        p[0].err_tok = p[0].cur
+        p[0].err_tok.start = at
+        p[0].err_tok.line = line
+        p[0].err_tok.col = col
     }
     p[0].err = 1
 }
@@ -189,6 +220,11 @@ export function flowc_parser_print_error(p: Parser, prefix: string) {
     let mut t: Token = p.cur
     if p.err != 0 {
         t = p.err_tok
+    }
+    if p.err != 0 and flowc_parser_reason != null {
+        printf("%s:%d:%d: error: %s\n", prefix, t.line, t.col, flowc_parser_reason as string)
+        flowc_parser_reason = null
+        return
     }
     let mut n: i32 = t.end - t.start
     if n > 32 {
@@ -2180,6 +2216,7 @@ function flowc_parse_apply_pipe(p: ptr<Parser>, left: i32, right: i32) -> i32 {
 }
 
 function flowc_parse_block(p: ptr<Parser>) -> i32
+function flowc_parse_let(p: ptr<Parser>) -> i32
 function flowc_parse_arm_body(p: ptr<Parser>) -> i32
 function flowc_parser_skip_brace_block(p: ptr<Parser>)
 function flowc_parser_skip_paren_block(p: ptr<Parser>)
@@ -2188,6 +2225,457 @@ function flowc_parse_assume(p: ptr<Parser>) -> i32
 function flowc_parse_therefore(p: ptr<Parser>) -> i32
 function flowc_parse_theorem(p: ptr<Parser>, is_export: i32) -> i32
 function flowc_parse_claim_ref(p: ptr<Parser>, kind: i32) -> i32
+
+# A match statement: AST_MATCH with a = the value matched and b = the arms.
+function flowc_parse_match(p: ptr<Parser>) -> i32 {
+    let start: i32 = p[0].cur.start
+    flowc_parser_advance(p)
+    let scrut: i32 = flowc_parse_expr(p)
+    if scrut == AST_NONE {
+        return AST_NONE
+    }
+    if flowc_parser_eat(p, TOK_LBRACE) == 0 {
+        return AST_NONE
+    }
+    let mut arms: i32 = AST_NONE
+    while flowc_parser_check(p[0], TOK_RBRACE) == 0 and flowc_parser_check(p[0], TOK_EOF) == 0 {
+        let arm_start: i32 = p[0].cur.start
+        let mut pat_kind: i32 = 0
+        let mut pat: i32 = AST_NONE
+        let mut bind_s: i32 = 0
+        let mut bind_e: i32 = 0
+        let mut neg: i32 = 0
+        # `default { body }` — wildcard arm (no =>).
+        if flowc_parser_check_kw(p[0], KW_DEFAULT) == 1 {
+            flowc_parser_advance(p)
+            let body: i32 = flowc_parse_block(p)
+            if body == AST_NONE {
+                return AST_NONE
+            }
+            let arm: i32 = flowc_ast_alloc(&p[0].arena, AST_MATCH_ARM, arm_start, p[0].cur.start)
+            if arm == AST_NONE {
+                flowc_parser_fail(p)
+                return AST_NONE
+            }
+            p[0].arena.nodes[arm].ival = 1
+            p[0].arena.nodes[arm].a = AST_NONE
+            p[0].arena.nodes[arm].b = body
+            arms = flowc_ast_chain_push(&p[0].arena, arms, arm)
+            if flowc_parser_check(p[0], TOK_COMMA) == 1 {
+                flowc_parser_advance(p)
+            }
+            continue
+        }
+        # Or-patterns, guards and nested or literal struct fields take the
+        # Python pattern grammar into a parse-only AST_MATCH_ARM_EXT.
+        if flowc_parse_arm_is_simple(p[0]) == 0 {
+            let ext: i32 = flowc_parse_match_arm_ext(p)
+            if ext == AST_NONE {
+                return AST_NONE
+            }
+            arms = flowc_ast_chain_push(&p[0].arena, arms, ext)
+            if flowc_parser_check(p[0], TOK_COMMA) == 1 {
+                flowc_parser_advance(p)
+            }
+            continue
+        }
+        if flowc_parser_check(p[0], TOK_MINUS) == 1 {
+            neg = 1
+            flowc_parser_advance(p)
+        }
+        # `true` / `false` patterns → AST_BOOL
+        if flowc_parser_check_kw(p[0], KW_TRUE) == 1 {
+            pat = flowc_ast_alloc(&p[0].arena, AST_BOOL, p[0].cur.start, p[0].cur.end)
+            if pat == AST_NONE {
+                flowc_parser_fail(p)
+                return AST_NONE
+            }
+            p[0].arena.nodes[pat].ival = 1
+            flowc_parser_advance(p)
+            pat_kind = 0
+        } else {
+        if flowc_parser_check_kw(p[0], KW_FALSE) == 1 {
+            pat = flowc_ast_alloc(&p[0].arena, AST_BOOL, p[0].cur.start, p[0].cur.end)
+            if pat == AST_NONE {
+                flowc_parser_fail(p)
+                return AST_NONE
+            }
+            p[0].arena.nodes[pat].ival = 0
+            flowc_parser_advance(p)
+            pat_kind = 0
+        } else {
+        if flowc_parser_check(p[0], TOK_INT) == 1 {
+            let tok: Token = p[0].cur
+            pat = flowc_ast_alloc(&p[0].arena, AST_INT, tok.start, tok.end)
+            if pat == AST_NONE {
+                flowc_parser_fail(p)
+                return AST_NONE
+            }
+            p[0].arena.nodes[pat].name_start = tok.start
+            p[0].arena.nodes[pat].name_end = tok.end
+            let mut v: i32 = flowc_parse_int_span(p[0].lex.input, tok.start, tok.end)
+            if neg == 1 {
+                v = 0 - v
+            }
+            p[0].arena.nodes[pat].ival = v
+            flowc_parser_advance(p)
+            pat_kind = 0
+        } else {
+            if flowc_parser_check(p[0], TOK_FLOAT) == 1 {
+                let tok: Token = p[0].cur
+                pat = flowc_ast_alloc(&p[0].arena, AST_FLOAT, tok.start, tok.end)
+                if pat == AST_NONE {
+                    flowc_parser_fail(p)
+                    return AST_NONE
+                }
+                p[0].arena.nodes[pat].name_start = tok.start
+                p[0].arena.nodes[pat].name_end = tok.end
+                flowc_parser_advance(p)
+                pat_kind = 3
+            } else {
+                if flowc_parser_check(p[0], TOK_STRING) == 1 {
+                    let tok: Token = p[0].cur
+                    pat = flowc_ast_alloc(&p[0].arena, AST_STRING, tok.start, tok.end)
+                    if pat == AST_NONE {
+                        flowc_parser_fail(p)
+                        return AST_NONE
+                    }
+                    p[0].arena.nodes[pat].name_start = tok.start
+                    p[0].arena.nodes[pat].name_end = tok.end
+                    flowc_parser_advance(p)
+                    pat_kind = 4
+                } else {
+                    if neg == 1 or flowc_parser_check(p[0], TOK_IDENT) == 0 {
+                        if flowc_parser_check(p[0], TOK_LBRACK) == 1 {
+                            flowc_parser_advance(p)
+                            let mut elems: i32 = AST_NONE
+                            while flowc_parser_check(p[0], TOK_RBRACK) == 0 {
+                                let mut sub: i32 = AST_NONE
+                                if flowc_parser_check(p[0], TOK_INT) == 1 {
+                                    let tok: Token = p[0].cur
+                                    sub = flowc_ast_alloc(&p[0].arena, AST_INT, tok.start, tok.end)
+                                    if sub == AST_NONE {
+                                        flowc_parser_fail(p)
+                                        return AST_NONE
+                                    }
+                                    p[0].arena.nodes[sub].name_start = tok.start
+                                    p[0].arena.nodes[sub].name_end = tok.end
+                                    p[0].arena.nodes[sub].ival = flowc_parse_int_span(p[0].lex.input, tok.start, tok.end)
+                                    flowc_parser_advance(p)
+                                } else {
+                                    if flowc_parser_check(p[0], TOK_IDENT) == 1 {
+                                        let bs: i32 = p[0].cur.start
+                                        let be: i32 = p[0].cur.end
+                                        sub = flowc_ast_alloc(&p[0].arena, AST_IDENT, bs, be)
+                                        if sub == AST_NONE {
+                                            flowc_parser_fail(p)
+                                            return AST_NONE
+                                        }
+                                        p[0].arena.nodes[sub].name_start = bs
+                                        p[0].arena.nodes[sub].name_end = be
+                                        flowc_parser_advance(p)
+                                    } else {
+                                        puts("flowc parse: unsupported list pattern element")
+                                        flowc_parser_fail(p)
+                                        return AST_NONE
+                                    }
+                                }
+                                elems = flowc_ast_chain_push(&p[0].arena, elems, sub)
+                                if flowc_parser_check(p[0], TOK_COMMA) == 1 {
+                                    flowc_parser_advance(p)
+                                }
+                            }
+                            flowc_parser_advance(p)
+                            pat = elems
+                            pat_kind = 6
+                        } else {
+                            puts("flowc parse: unsupported match pattern (Stage-A: int literal, `_`, or binding ident)")
+                            flowc_parser_fail(p)
+                            return AST_NONE
+                        }
+                    } else {
+                    bind_s = p[0].cur.start
+                    bind_e = p[0].cur.end
+                    flowc_parser_advance(p)
+                    # ident( → struct pattern P(a, b)
+                    if flowc_parser_check(p[0], TOK_LPAREN) == 1 {
+                        flowc_parser_advance(p)
+                        let mut binds: i32 = AST_NONE
+                        while flowc_parser_check(p[0], TOK_RPAREN) == 0 {
+                            if flowc_parser_is_name(p[0]) == 0 {
+                                puts("flowc parse: expected binding in struct pattern")
+                                flowc_parser_fail(p)
+                                return AST_NONE
+                            }
+                            let bs: i32 = p[0].cur.start
+                            let be: i32 = p[0].cur.end
+                            let bnode: i32 = flowc_ast_alloc(&p[0].arena, AST_IDENT, bs, be)
+                            if bnode == AST_NONE {
+                                flowc_parser_fail(p)
+                                return AST_NONE
+                            }
+                            p[0].arena.nodes[bnode].name_start = bs
+                            p[0].arena.nodes[bnode].name_end = be
+                            binds = flowc_ast_chain_push(&p[0].arena, binds, bnode)
+                            flowc_parser_advance(p)
+                            if flowc_parser_check(p[0], TOK_COMMA) == 1 {
+                                flowc_parser_advance(p)
+                            }
+                        }
+                        flowc_parser_advance(p)
+                        pat = binds
+                        pat_kind = 5
+                    } else {
+                        # bare `_` is a wildcard; any other ident binds the scrutinee.
+                        if bind_e - bind_s == 1 and p[0].lex.input[bind_s] == 95 {
+                            pat_kind = 1
+                        } else {
+                            pat_kind = 2
+                        }
+                    }
+                    }
+                }
+            }
+        }
+        }
+        }
+        if flowc_parser_check_kw(p[0], KW_IF) == 1 {
+            puts("flowc parse: match guards not supported in Stage-A")
+            flowc_parser_fail(p)
+            return AST_NONE
+        }
+        if flowc_parser_check(p[0], TOK_FATARROW) == 0 {
+            puts("flowc parse: expected => after match pattern (or/struct/list patterns unsupported in Stage-A)")
+            flowc_parser_fail(p)
+            return AST_NONE
+        }
+        flowc_parser_advance(p)
+        let body: i32 = flowc_parse_arm_body(p)
+        if body == AST_NONE {
+            return AST_NONE
+        }
+        let arm: i32 = flowc_ast_alloc(&p[0].arena, AST_MATCH_ARM, arm_start, p[0].cur.start)
+        if arm == AST_NONE {
+            flowc_parser_fail(p)
+            return AST_NONE
+        }
+        p[0].arena.nodes[arm].ival = pat_kind
+        p[0].arena.nodes[arm].a = pat
+        p[0].arena.nodes[arm].b = body
+        p[0].arena.nodes[arm].name_start = bind_s
+        p[0].arena.nodes[arm].name_end = bind_e
+        arms = flowc_ast_chain_push(&p[0].arena, arms, arm)
+        if flowc_parser_check(p[0], TOK_COMMA) == 1 {
+            flowc_parser_advance(p)
+        }
+    }
+    if flowc_parser_eat(p, TOK_RBRACE) == 0 {
+        return AST_NONE
+    }
+    let id: i32 = flowc_ast_alloc(&p[0].arena, AST_MATCH, start, p[0].cur.start)
+    if id == AST_NONE {
+        flowc_parser_fail(p)
+        return AST_NONE
+    }
+    p[0].arena.nodes[id].a = scrut
+    p[0].arena.nodes[id].b = arms
+    return id
+}
+
+# --- match as a value -------------------------------------------------------
+# `return match e { ... }` and `x = match e { ... }` are the match statement
+# with the value at the end of each arm returned or assigned. each_lower.flow
+# gives `let x = match e { ... }` a name for the value, and the three
+# statements `let mut NAME`, the match and `let x = NAME` come out.
+
+# True at a match that is a value. enum_lower.flow may put the `let` of what
+# is matched in front of it.
+function flowc_parser_at_match_value(p: Parser) -> bool {
+    return flowc_parser_check_kw(p, KW_MATCH) == 1 or flowc_parser_check_kw(p, KW_LET) == 1
+}
+
+# Parse the match and give the values to target, or return them when it is
+# AST_NONE. The statements as a chain, or AST_NONE after an error.
+function flowc_parse_match_value(p: ptr<Parser>, target: i32) -> i32 {
+    let mut before: i32 = AST_NONE
+    if flowc_parser_check_kw(p[0], KW_LET) == 1 {
+        before = flowc_parse_let(p)
+        if before == AST_NONE {
+            return AST_NONE
+        }
+    }
+    if flowc_parser_check_kw(p[0], KW_MATCH) == 0 {
+        flowc_parser_fail(p)
+        return AST_NONE
+    }
+    let id: i32 = flowc_parse_match(p)
+    if id == AST_NONE or flowc_parser_give_match(p, id, target) == false {
+        return AST_NONE
+    }
+    return flowc_ast_chain_push(&p[0].arena, before, id)
+}
+
+function flowc_parser_give_match(p: ptr<Parser>, id: i32, target: i32) -> bool {
+    let mut open: bool = true
+    let mut yes: bool = false
+    let mut no: bool = false
+    let mut arm: i32 = p[0].arena.nodes[id].b
+    while arm != AST_NONE {
+        let ext: bool = p[0].arena.nodes[arm].kind == AST_MATCH_ARM_EXT
+        let form: i32 = if ext { 0 } else { p[0].arena.nodes[arm].ival }
+        if ext == false and (form == 1 or form == 2) {
+            open = false
+        }
+        let mut pat: i32 = p[0].arena.nodes[arm].a
+        while pat != AST_NONE and (ext == false or p[0].arena.nodes[arm].c == AST_NONE) {
+            let k: i32 = p[0].arena.nodes[pat].kind
+            if k == AST_BOOL {
+                if p[0].arena.nodes[pat].ival == 1 { yes = true } else { no = true }
+            } elif ext or form == 5 {
+                # A struct pattern: the checker knows whether it always fits.
+                if k != AST_INT and k != AST_STRING and k != AST_FLOAT and k != AST_UNARY {
+                    open = false
+                }
+            }
+            pat = p[0].arena.nodes[pat].next
+        }
+        if flowc_parser_give(p, p[0].arena.nodes[arm].b, target) == false {
+            return false
+        }
+        arm = p[0].arena.nodes[arm].next
+    }
+    if open and (yes and no) == false {
+        flowc_parser_fail_at(p, id, "a match that is a value needs an arm for every case: add `_ => ...`")
+        return false
+    }
+    return true
+}
+
+# Give the last statement of a block to target.
+function flowc_parser_give(p: ptr<Parser>, block: i32, target: i32) -> bool {
+    let mut prev: i32 = AST_NONE
+    let mut st: i32 = p[0].arena.nodes[block].a
+    while st != AST_NONE and p[0].arena.nodes[st].next != AST_NONE {
+        prev = st
+        st = p[0].arena.nodes[st].next
+    }
+    let k: i32 = if st == AST_NONE { AST_NONE } else { p[0].arena.nodes[st].kind }
+    if k == AST_RETURN or k == AST_BREAK or k == AST_CONTINUE {
+        return true
+    }
+    if k == AST_MATCH {
+        return flowc_parser_give_match(p, st, target)
+    }
+    if k == AST_IF and p[0].arena.nodes[st].c != AST_NONE {
+        return flowc_parser_give(p, p[0].arena.nodes[st].b, target) and flowc_parser_give(p, p[0].arena.nodes[st].c, target)
+    }
+    if k != AST_EXPR_STMT {
+        flowc_parser_fail_at(p, if st == AST_NONE { block } else { st }, "this arm of a match that is a value does not end in a value")
+        return false
+    }
+    let start: i32 = p[0].arena.nodes[st].start
+    let end: i32 = p[0].arena.nodes[st].end
+    let id: i32 = flowc_ast_alloc(&p[0].arena, if target == AST_NONE { AST_RETURN } else { AST_ASSIGN }, start, end)
+    if id == AST_NONE {
+        flowc_parser_fail(p)
+        return false
+    }
+    let value: i32 = p[0].arena.nodes[st].a
+    if target == AST_NONE {
+        p[0].arena.nodes[id].a = value
+    } else {
+        let to: i32 = flowc_parser_copy_place(p, target, start)
+        if to == AST_NONE {
+            return false
+        }
+        p[0].arena.nodes[id].a = to
+        p[0].arena.nodes[id].b = value
+    }
+    if prev == AST_NONE {
+        p[0].arena.nodes[block].a = id
+    } else {
+        p[0].arena.nodes[prev].next = id
+    }
+    return true
+}
+
+# A copy of the place an arm assigns to, as if it were written at `at`.
+function flowc_parser_copy_place(p: ptr<Parser>, e: i32, at: i32) -> i32 {
+    let k: i32 = p[0].arena.nodes[e].kind
+    if k != AST_IDENT and k != AST_FIELD_ACCESS and k != AST_INDEX and k != AST_INT and k != AST_BINOP and k != AST_UNARY {
+        flowc_parser_fail_at(p, e, "give the match to a name first: `let v = match ...`")
+        return AST_NONE
+    }
+    let id: i32 = flowc_ast_alloc(&p[0].arena, k, at, at)
+    if id == AST_NONE {
+        flowc_parser_fail(p)
+        return AST_NONE
+    }
+    p[0].arena.nodes[id].ival = p[0].arena.nodes[e].ival
+    p[0].arena.nodes[id].name_start = p[0].arena.nodes[e].name_start
+    p[0].arena.nodes[id].name_end = p[0].arena.nodes[e].name_end
+    if k == AST_IDENT or k == AST_INT {
+        return id
+    }
+    let a: i32 = flowc_parser_copy_place(p, p[0].arena.nodes[e].a, at)
+    if a == AST_NONE {
+        return AST_NONE
+    }
+    p[0].arena.nodes[id].a = a
+    if p[0].arena.nodes[e].b != AST_NONE {
+        let b: i32 = flowc_parser_copy_place(p, p[0].arena.nodes[e].b, at)
+        if b == AST_NONE {
+            return AST_NONE
+        }
+        p[0].arena.nodes[id].b = b
+    }
+    return id
+}
+
+# At a name that each_lower.flow made for the value of a match.
+function flowc_parser_is_match_name(p: Parser) -> bool {
+    let s: i32 = p.cur.start
+    return p.cur.end - s > 7 and flowc_parser_span_is(p, s, s + 7, "__match") == 1
+}
+
+# After `let x: T =`, at `__match7: T __match7 match e { ... }`.
+function flowc_parse_let_match(p: ptr<Parser>, let_id: i32) -> i32 {
+    let ns: i32 = p[0].cur.start
+    let ne: i32 = p[0].cur.end
+    flowc_parser_advance(p)
+    let mut ty: i32 = AST_NONE
+    if flowc_parser_check(p[0], TOK_COLON) == 1 {
+        flowc_parser_advance(p)
+        ty = flowc_parse_type(p)
+    }
+    let us: i32 = p[0].cur.start
+    let ue: i32 = p[0].cur.end
+    flowc_parser_advance(p)
+    let made: i32 = flowc_ast_alloc(&p[0].arena, AST_LET, ns, us)
+    let name: i32 = flowc_ast_alloc(&p[0].arena, AST_IDENT, us, ue)
+    if made == AST_NONE or name == AST_NONE {
+        flowc_parser_fail(p)
+        return AST_NONE
+    }
+    p[0].arena.nodes[made].name_start = ns
+    p[0].arena.nodes[made].name_end = ne
+    p[0].arena.nodes[made].ival = 1
+    p[0].arena.nodes[made].a = ty
+    p[0].arena.nodes[name].name_start = us
+    p[0].arena.nodes[name].name_end = ue
+    let body: i32 = flowc_parse_match_value(p, name)
+    if body == AST_NONE {
+        return AST_NONE
+    }
+    # Read after the match.
+    p[0].arena.nodes[name].start = p[0].cur.start
+    p[0].arena.nodes[name].end = p[0].cur.start
+    p[0].arena.nodes[let_id].start = p[0].cur.start
+    p[0].arena.nodes[let_id].end = p[0].cur.start
+    p[0].arena.nodes[let_id].b = name
+    let all: i32 = flowc_ast_chain_push(&p[0].arena, made, body)
+    return flowc_ast_chain_push(&p[0].arena, all, let_id)
+}
 
 function flowc_parse_if_chain(p: ptr<Parser>, start: i32) -> i32 {
     flowc_parser_advance(p)
@@ -2304,11 +2792,15 @@ function flowc_parse_stmt_inner(p: ptr<Parser>) -> i32 {
         # `let x: T` with no initializer declares an uninitialized local, as
         # in the Python host; without a type there is nothing to declare.
         let mut init: i32 = AST_NONE
+        let mut from_match: bool = false
         if ty == AST_NONE or flowc_parser_check(p[0], TOK_EQ) == 1 {
             if flowc_parser_eat(p, TOK_EQ) == 0 {
                 return AST_NONE
             }
-            init = flowc_parse_expr(p)
+            from_match = flowc_parser_is_match_name(p[0])
+            if from_match == false {
+                init = flowc_parse_expr(p)
+            }
         }
         let id: i32 = flowc_ast_alloc(&p[0].arena, AST_LET, start, p[0].cur.start)
         if id == AST_NONE {
@@ -2320,6 +2812,9 @@ function flowc_parse_stmt_inner(p: ptr<Parser>) -> i32 {
         p[0].arena.nodes[id].ival = is_mut
         p[0].arena.nodes[id].a = ty
         p[0].arena.nodes[id].b = init
+        if from_match {
+            return flowc_parse_let_match(p, id)
+        }
         return id
     }
     if flowc_parser_check_kw(p[0], KW_RETURN) == 1 {
@@ -2359,6 +2854,9 @@ function flowc_parse_stmt_inner(p: ptr<Parser>) -> i32 {
         # later line, `if` starts a statement after a bare return.
         if flowc_token_is_kw(p[0].cur, KW_IF) == 1 and p[0].cur.line == ret_line {
             is_expr = 1
+        }
+        if p[0].cur.line == ret_line and flowc_parser_at_match_value(p[0]) {
+            return flowc_parse_match_value(p, AST_NONE)
         }
         if is_expr == 1 {
             val = flowc_parse_expr(p)
@@ -2534,258 +3032,7 @@ function flowc_parse_stmt_inner(p: ptr<Parser>) -> i32 {
     # binding ident (catch-all). Guards / struct / list / or-patterns are
     # rejected with a diagnostic (Python host keeps the full surface).
     if flowc_parser_check_kw(p[0], KW_MATCH) == 1 {
-        let start: i32 = p[0].cur.start
-        flowc_parser_advance(p)
-        let scrut: i32 = flowc_parse_expr(p)
-        if scrut == AST_NONE {
-            return AST_NONE
-        }
-        if flowc_parser_eat(p, TOK_LBRACE) == 0 {
-            return AST_NONE
-        }
-        let mut arms: i32 = AST_NONE
-        while flowc_parser_check(p[0], TOK_RBRACE) == 0 and flowc_parser_check(p[0], TOK_EOF) == 0 {
-            let arm_start: i32 = p[0].cur.start
-            let mut pat_kind: i32 = 0
-            let mut pat: i32 = AST_NONE
-            let mut bind_s: i32 = 0
-            let mut bind_e: i32 = 0
-            let mut neg: i32 = 0
-            # `default { body }` — wildcard arm (no =>).
-            if flowc_parser_check_kw(p[0], KW_DEFAULT) == 1 {
-                flowc_parser_advance(p)
-                let body: i32 = flowc_parse_block(p)
-                if body == AST_NONE {
-                    return AST_NONE
-                }
-                let arm: i32 = flowc_ast_alloc(&p[0].arena, AST_MATCH_ARM, arm_start, p[0].cur.start)
-                if arm == AST_NONE {
-                    flowc_parser_fail(p)
-                    return AST_NONE
-                }
-                p[0].arena.nodes[arm].ival = 1
-                p[0].arena.nodes[arm].a = AST_NONE
-                p[0].arena.nodes[arm].b = body
-                arms = flowc_ast_chain_push(&p[0].arena, arms, arm)
-                if flowc_parser_check(p[0], TOK_COMMA) == 1 {
-                    flowc_parser_advance(p)
-                }
-                continue
-            }
-            # Or-patterns, guards and nested or literal struct fields take the
-            # Python pattern grammar into a parse-only AST_MATCH_ARM_EXT.
-            if flowc_parse_arm_is_simple(p[0]) == 0 {
-                let ext: i32 = flowc_parse_match_arm_ext(p)
-                if ext == AST_NONE {
-                    return AST_NONE
-                }
-                arms = flowc_ast_chain_push(&p[0].arena, arms, ext)
-                if flowc_parser_check(p[0], TOK_COMMA) == 1 {
-                    flowc_parser_advance(p)
-                }
-                continue
-            }
-            if flowc_parser_check(p[0], TOK_MINUS) == 1 {
-                neg = 1
-                flowc_parser_advance(p)
-            }
-            # `true` / `false` patterns → AST_BOOL
-            if flowc_parser_check_kw(p[0], KW_TRUE) == 1 {
-                pat = flowc_ast_alloc(&p[0].arena, AST_BOOL, p[0].cur.start, p[0].cur.end)
-                if pat == AST_NONE {
-                    flowc_parser_fail(p)
-                    return AST_NONE
-                }
-                p[0].arena.nodes[pat].ival = 1
-                flowc_parser_advance(p)
-                pat_kind = 0
-            } else {
-            if flowc_parser_check_kw(p[0], KW_FALSE) == 1 {
-                pat = flowc_ast_alloc(&p[0].arena, AST_BOOL, p[0].cur.start, p[0].cur.end)
-                if pat == AST_NONE {
-                    flowc_parser_fail(p)
-                    return AST_NONE
-                }
-                p[0].arena.nodes[pat].ival = 0
-                flowc_parser_advance(p)
-                pat_kind = 0
-            } else {
-            if flowc_parser_check(p[0], TOK_INT) == 1 {
-                let tok: Token = p[0].cur
-                pat = flowc_ast_alloc(&p[0].arena, AST_INT, tok.start, tok.end)
-                if pat == AST_NONE {
-                    flowc_parser_fail(p)
-                    return AST_NONE
-                }
-                p[0].arena.nodes[pat].name_start = tok.start
-                p[0].arena.nodes[pat].name_end = tok.end
-                let mut v: i32 = flowc_parse_int_span(p[0].lex.input, tok.start, tok.end)
-                if neg == 1 {
-                    v = 0 - v
-                }
-                p[0].arena.nodes[pat].ival = v
-                flowc_parser_advance(p)
-                pat_kind = 0
-            } else {
-                if flowc_parser_check(p[0], TOK_FLOAT) == 1 {
-                    let tok: Token = p[0].cur
-                    pat = flowc_ast_alloc(&p[0].arena, AST_FLOAT, tok.start, tok.end)
-                    if pat == AST_NONE {
-                        flowc_parser_fail(p)
-                        return AST_NONE
-                    }
-                    p[0].arena.nodes[pat].name_start = tok.start
-                    p[0].arena.nodes[pat].name_end = tok.end
-                    flowc_parser_advance(p)
-                    pat_kind = 3
-                } else {
-                    if flowc_parser_check(p[0], TOK_STRING) == 1 {
-                        let tok: Token = p[0].cur
-                        pat = flowc_ast_alloc(&p[0].arena, AST_STRING, tok.start, tok.end)
-                        if pat == AST_NONE {
-                            flowc_parser_fail(p)
-                            return AST_NONE
-                        }
-                        p[0].arena.nodes[pat].name_start = tok.start
-                        p[0].arena.nodes[pat].name_end = tok.end
-                        flowc_parser_advance(p)
-                        pat_kind = 4
-                    } else {
-                        if neg == 1 or flowc_parser_check(p[0], TOK_IDENT) == 0 {
-                            if flowc_parser_check(p[0], TOK_LBRACK) == 1 {
-                                flowc_parser_advance(p)
-                                let mut elems: i32 = AST_NONE
-                                while flowc_parser_check(p[0], TOK_RBRACK) == 0 {
-                                    let mut sub: i32 = AST_NONE
-                                    if flowc_parser_check(p[0], TOK_INT) == 1 {
-                                        let tok: Token = p[0].cur
-                                        sub = flowc_ast_alloc(&p[0].arena, AST_INT, tok.start, tok.end)
-                                        if sub == AST_NONE {
-                                            flowc_parser_fail(p)
-                                            return AST_NONE
-                                        }
-                                        p[0].arena.nodes[sub].name_start = tok.start
-                                        p[0].arena.nodes[sub].name_end = tok.end
-                                        p[0].arena.nodes[sub].ival = flowc_parse_int_span(p[0].lex.input, tok.start, tok.end)
-                                        flowc_parser_advance(p)
-                                    } else {
-                                        if flowc_parser_check(p[0], TOK_IDENT) == 1 {
-                                            let bs: i32 = p[0].cur.start
-                                            let be: i32 = p[0].cur.end
-                                            sub = flowc_ast_alloc(&p[0].arena, AST_IDENT, bs, be)
-                                            if sub == AST_NONE {
-                                                flowc_parser_fail(p)
-                                                return AST_NONE
-                                            }
-                                            p[0].arena.nodes[sub].name_start = bs
-                                            p[0].arena.nodes[sub].name_end = be
-                                            flowc_parser_advance(p)
-                                        } else {
-                                            puts("flowc parse: unsupported list pattern element")
-                                            flowc_parser_fail(p)
-                                            return AST_NONE
-                                        }
-                                    }
-                                    elems = flowc_ast_chain_push(&p[0].arena, elems, sub)
-                                    if flowc_parser_check(p[0], TOK_COMMA) == 1 {
-                                        flowc_parser_advance(p)
-                                    }
-                                }
-                                flowc_parser_advance(p)
-                                pat = elems
-                                pat_kind = 6
-                            } else {
-                                puts("flowc parse: unsupported match pattern (Stage-A: int literal, `_`, or binding ident)")
-                                flowc_parser_fail(p)
-                                return AST_NONE
-                            }
-                        } else {
-                        bind_s = p[0].cur.start
-                        bind_e = p[0].cur.end
-                        flowc_parser_advance(p)
-                        # ident( → struct pattern P(a, b)
-                        if flowc_parser_check(p[0], TOK_LPAREN) == 1 {
-                            flowc_parser_advance(p)
-                            let mut binds: i32 = AST_NONE
-                            while flowc_parser_check(p[0], TOK_RPAREN) == 0 {
-                                if flowc_parser_is_name(p[0]) == 0 {
-                                    puts("flowc parse: expected binding in struct pattern")
-                                    flowc_parser_fail(p)
-                                    return AST_NONE
-                                }
-                                let bs: i32 = p[0].cur.start
-                                let be: i32 = p[0].cur.end
-                                let bnode: i32 = flowc_ast_alloc(&p[0].arena, AST_IDENT, bs, be)
-                                if bnode == AST_NONE {
-                                    flowc_parser_fail(p)
-                                    return AST_NONE
-                                }
-                                p[0].arena.nodes[bnode].name_start = bs
-                                p[0].arena.nodes[bnode].name_end = be
-                                binds = flowc_ast_chain_push(&p[0].arena, binds, bnode)
-                                flowc_parser_advance(p)
-                                if flowc_parser_check(p[0], TOK_COMMA) == 1 {
-                                    flowc_parser_advance(p)
-                                }
-                            }
-                            flowc_parser_advance(p)
-                            pat = binds
-                            pat_kind = 5
-                        } else {
-                            # bare `_` is a wildcard; any other ident binds the scrutinee.
-                            if bind_e - bind_s == 1 and p[0].lex.input[bind_s] == 95 {
-                                pat_kind = 1
-                            } else {
-                                pat_kind = 2
-                            }
-                        }
-                        }
-                    }
-                }
-            }
-            }
-            }
-            if flowc_parser_check_kw(p[0], KW_IF) == 1 {
-                puts("flowc parse: match guards not supported in Stage-A")
-                flowc_parser_fail(p)
-                return AST_NONE
-            }
-            if flowc_parser_check(p[0], TOK_FATARROW) == 0 {
-                puts("flowc parse: expected => after match pattern (or/struct/list patterns unsupported in Stage-A)")
-                flowc_parser_fail(p)
-                return AST_NONE
-            }
-            flowc_parser_advance(p)
-            let body: i32 = flowc_parse_arm_body(p)
-            if body == AST_NONE {
-                return AST_NONE
-            }
-            let arm: i32 = flowc_ast_alloc(&p[0].arena, AST_MATCH_ARM, arm_start, p[0].cur.start)
-            if arm == AST_NONE {
-                flowc_parser_fail(p)
-                return AST_NONE
-            }
-            p[0].arena.nodes[arm].ival = pat_kind
-            p[0].arena.nodes[arm].a = pat
-            p[0].arena.nodes[arm].b = body
-            p[0].arena.nodes[arm].name_start = bind_s
-            p[0].arena.nodes[arm].name_end = bind_e
-            arms = flowc_ast_chain_push(&p[0].arena, arms, arm)
-            if flowc_parser_check(p[0], TOK_COMMA) == 1 {
-                flowc_parser_advance(p)
-            }
-        }
-        if flowc_parser_eat(p, TOK_RBRACE) == 0 {
-            return AST_NONE
-        }
-        let id: i32 = flowc_ast_alloc(&p[0].arena, AST_MATCH, start, p[0].cur.start)
-        if id == AST_NONE {
-            flowc_parser_fail(p)
-            return AST_NONE
-        }
-        p[0].arena.nodes[id].a = scrut
-        p[0].arena.nodes[id].b = arms
-        return id
+        return flowc_parse_match(p)
     }
     if flowc_parser_check_kw(p[0], KW_BREAK) == 1 {
         let start: i32 = p[0].cur.start
@@ -2879,6 +3126,9 @@ function flowc_parse_stmt_inner(p: ptr<Parser>) -> i32 {
         let lk: i32 = p[0].arena.nodes[expr].kind
         if flowc_parser_check(p[0], TOK_EQ) == 1 and (lk == AST_IDENT or lk == AST_FIELD_ACCESS or lk == AST_INDEX) {
             flowc_parser_advance(p)
+            if flowc_parser_at_match_value(p[0]) {
+                return flowc_parse_match_value(p, expr)
+            }
             let rhs: i32 = flowc_parse_assign_rhs(p)
             let id: i32 = flowc_ast_alloc(&p[0].arena, AST_ASSIGN, saved_start, p[0].cur.start)
             if id == AST_NONE {
@@ -2971,6 +3221,14 @@ function flowc_parse_arm_body(p: ptr<Parser>) -> i32 {
     let st: i32 = flowc_parse_stmt(p)
     if st == AST_NONE {
         return AST_NONE
+    }
+    if p[0].arena.nodes[st].kind == AST_LET and flowc_parser_check_kw(p[0], KW_MATCH) == 1 {
+        # The match enum_lower.flow put a `let` in front of.
+        let after: i32 = flowc_parse_stmt(p)
+        if after == AST_NONE {
+            return AST_NONE
+        }
+        let _c: i32 = flowc_ast_chain_push(&p[0].arena, st, after)
     }
     let id: i32 = flowc_ast_alloc(&p[0].arena, AST_BLOCK, start, p[0].cur.start)
     if id == AST_NONE {

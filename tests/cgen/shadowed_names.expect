@@ -1,0 +1,7 @@
+exit 0
+stdout 10 31 ab! ab!
+stdout ab! 50 3
+stdout 1 206 91
+stdout 2 2
+stdout 3
+stdout 300

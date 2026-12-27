@@ -32,6 +32,38 @@ does not count as covering its variant. The compiler lists what is missing.
 
 `s == Shape.Empty` tests for a variant without values.
 
+## Match as a value
+
+A match gives a value to a `let`, an assignment or a `return`:
+
+```flow
+enum Shape { Circle(f64), Rect(f64, f64), Empty }
+
+function area(s: Shape) -> f64 {
+    return match s {
+        Shape.Circle(r) => 3.14 * r * r,
+        Shape.Rect(w, h) => w * h,
+        Shape.Empty => 0.0
+    }
+}
+
+function size(n: i32) -> string {
+    let word = match n {
+        0 => "none",
+        1 => "one",
+        _ => {
+            let big = n > 100
+            if big { "many" } else { "some" }
+        }
+    }
+    return word
+}
+```
+
+The value of an arm is its expression, or the last one of its block. An arm may also `return`,
+`break` or `continue`. The match needs an arm for every case, and the arms have one type. Inside a
+larger expression, give the match to a `let` first.
+
 ## Type parameters
 
 ```flow
@@ -53,6 +85,8 @@ may return another value type, with the same error type:
 
 ```flow
 import std.result { Result }
+
+extern { function atoi(s: string) -> i32 }
 
 function read_int(text: string) -> Result<i32, string> {
     if text == "" { return Result.Err("empty") }

@@ -1,0 +1,1 @@
+reject match_value_empty_arm.flow:5:16: error: this arm of a match that is a value does not end in a value

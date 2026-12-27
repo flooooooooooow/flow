@@ -1,0 +1,84 @@
+# `match` as a value: returned, given to a new name, and assigned.
+enum Shape { Circle(f64), Rect(f64, f64), Dot }
+enum Token { Num(i64), Word(string), End }
+
+struct Box { n: i32, label: string }
+
+function area(s: Shape) -> f64 {
+    return match s {
+        Shape.Circle(r) => 3.0 * r * r,
+        Shape.Rect(w, h) => w * h,
+        Shape.Dot => 0.0
+    }
+}
+
+function next(i: i32) -> Token {
+    return match i {
+        0 => Token.Num(42),
+        1 => Token.Word("hi"),
+        _ => Token.End
+    }
+}
+
+function show(i: i32) -> string {
+    # The value matched is a call: it runs once.
+    let s = match next(i) {
+        Token.Num(n) if n > 100 => "big",
+        Token.Num(n) => {
+            let twice = n * 2
+            if twice == 84 { "num 84" } else { "?" }
+        }
+        Token.Word(w) => w + "!",
+        Token.End => "end"
+    }
+    return s
+}
+
+function early(i: i32) -> i32 {
+    let v: i32 = match i {
+        0 => { return 0 - 1 }
+        1 => 10,
+        _ => if i > 5 { 50 } else { 20 }
+    }
+    return v + 1
+}
+
+function nested(a: i32, b: bool) -> string {
+    return match a {
+        1 => match b { true => "one yes", false => "one no" },
+        2 => {
+            if b { "two yes" } else { "two no" }
+        }
+        _ => "many"
+    }
+}
+
+function main() -> i32 {
+    println(area(Shape.Circle(2.0)), area(Shape.Rect(2.0, 3.5)), area(Shape.Dot))
+    for i in 0..3 { println(show(i)) }
+    println(early(0), early(1), early(3), early(9))
+    println(nested(1, true), nested(1, false), nested(2, true), nested(2, false), nested(3, true))
+    let mut x = 0
+    x = match "b" { "a" => 1, "b" => 2, _ => 3 }
+    println(x)
+    let mut bx = Box { n: 0, label: "" }
+    bx.n = match x { 2 => 7, _ => 8 }
+    let mut xs = [1, 2, 3]
+    let k = 1
+    xs[k + 1] = match bx.n { 7 => 70, _ => 0 }
+    println(bx.n, xs[2])
+    let mut total = match k { 1 => 100, n => n }
+    total = total + 1
+    println(total)
+    let r = match k { 1 => 1, _ => 2.5 }
+    println(r)
+    let made = match k { 1 => Box { n: 5, label: "five" }, _ => Box { n: 0, label: "none" } }
+    println(made.n, made.label)
+    let mut sum = 0
+    for i in 0..6 {
+        let d = match i { 1 => { continue } 4 => { break } _ => i }
+        sum = sum + d
+    }
+    println(sum)
+    return 0
+}

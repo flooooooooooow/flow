@@ -4,6 +4,21 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- Compiler: `match` works as a value in `let x = match e { ... }`, `x = match e { ... }` and
+  `return match e { ... }`. See `docs/language/enums.md`. Covered by `tests/cgen/match_value.flow` and
+  `tests/cgen/match_value_types.flow`.
+- Compiler (C backend): `let x = x + 1` in an inner block reads the outer `x`. It used to read the
+  new one, which had no value yet, and the program ran with a wrong number. A local may have the
+  name of a parameter. Covered by `tests/cgen/shadowed_names.flow`.
+- Compiler: a name declared in an `if` block ends with it. An outer name of another type used to
+  keep the inner type after the block. Covered by `tests/cgen/shadowed_types.flow` and
+  `tests/cgen/block_scope_ends.flow`.
+- Compiler: a name used as a statement has to exist. Covered by `tests/cgen/bare_name.flow`.
+- Compiler: a function can be assigned to a variable or a field of a function type, and an array to
+  a `let` of span type. Covered by `tests/cgen/shadowed_names.flow` and
+  `tests/cgen/shadowed_arrays.flow`.
+- Compiler (MLIR backend): assigning an array copies it, also in a branch. Covered by
+  `tests/cgen/shadowed_names.flow`.
 - Compiler: `?` works in a function that returns a result with another value type, as long as the
   error type is the same, and `f()?.field` reads a field of the value. A different error type is an
   error at the `?`. Covered by `tests/cgen/try_types.flow` and `tests/cgen/try_other_error.flow`.

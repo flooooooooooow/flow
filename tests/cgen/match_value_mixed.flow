@@ -1,0 +1,8 @@
+# The arms of a match that is a value have one type.
+function main() -> i32 {
+    let v: i32 = match 1 {
+        0 => 1,
+        _ => "two"
+    }
+    return v
+}

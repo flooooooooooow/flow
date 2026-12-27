@@ -1,0 +1,19 @@
+# An array in a `let` of its own name, and an array as a span.
+function bump(xs: array<i32, 2>) -> array<i32, 2> {
+    let mut r: array<i32, 2> = [xs[0] + 1, xs[1] + 1]
+    return r
+}
+function main() -> i32 {
+    let xs = [1, 2]
+    if xs[0] == 1 {
+        let xs = bump(xs)
+        println(xs[0], xs[1])
+    }
+    if xs[0] == 1 {
+        let xs = [xs[1], xs[0], 9]
+        println(xs[0], xs[1], xs[2])
+    }
+    let ys: &[i32] = xs
+    println(ys[0], ys.len)
+    return 0
+}

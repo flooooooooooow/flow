@@ -1,0 +1,85 @@
+# `match` as a value with generic enums, `?`, methods and nested matches.
+import std.option { Option }
+import std.result { Result }
+
+enum Op { Add(i64), Neg, Reset }
+struct Acc { n: i64, names: array<string, 2> }
+
+impl Acc {
+    function step(self: ptr<Acc>, op: Op) -> i64 {
+        self.n = match op {
+            Op.Add(k) => self.n + k,
+            Op.Neg => 0 - self.n,
+            Op.Reset => 0
+        }
+        return self.n
+    }
+}
+
+function twice(o: Option<i32>) -> Option<i32> {
+    return match o {
+        Option.Some(v) => Option.Some(v * 2),
+        Option.None => Option.None
+    }
+}
+
+function pick<T>(i: i32, a: T, b: T) -> T {
+    let got = match i { 0 => a, _ => b }
+    return got
+}
+
+function parse(i: i32) -> Result<i32, string> {
+    return match i { 0 => Result.Err("zero"), n => Result.Ok(n * 10) }
+}
+
+function run(i: i32) -> Result<string, string> {
+    let v = match i {
+        9 => parse(0)?,
+        _ => parse(i)?
+    }
+    return Result.Ok(match_name(v))
+}
+
+function match_name(v: i32) -> string {
+    let v = match v { 10 => "ten", 20 => "twenty", _ => "other" }
+    return v
+}
+
+function big(i: i32, wide: i64, thin: f32) -> f64 {
+    let a = match i { 0 => 0, _ => wide }
+    let b = match i { 0 => 1.0, _ => thin }
+    return a as f64 + b as f64
+}
+
+function main() -> i32 {
+    let mut a = Acc { n: 0, names: ["a", "b"] }
+    println(a.step(Op.Add(5)), a.step(Op.Neg), a.step(Op.Reset))
+    match twice(Option.Some(4)) { Option.Some(v) => println(v), Option.None => println("none") }
+    match twice(Option<i32>.None) { Option.Some(v) => println(v), Option.None => println("none") }
+    println(pick(0, "x", "y"), pick(1, 3, 4))
+    for i in [1, 2, 9] {
+        match run(i) { Result.Ok(s) => println(s), Result.Err(e) => println("error", e) }
+    }
+    println(big(1, 5000000000, 0.5))
+    let x = 3
+    let deep = match x {
+        3 => {
+            let y = match x + 1 { 4 => 40, _ => 0 }
+            let z = match y { 40 => "forty", _ => "none" }
+            println(z)
+            y + 2
+        }
+        _ => 0
+    }
+    println(deep)
+    let p = match x { 3 => &a, _ => null }
+    p.n = 77
+    println(a.n)
+    let row = match x { 3 => [1, 2, 3], _ => [0, 0, 0] }
+    println(row[2])
+    let same = match x { 3 => { x == 3 and deep > 1 } _ => false }
+    println(same)
+    let f = match x { 3 => match_name, _ => match_name }
+    println(f(20))
+    return 0
+}

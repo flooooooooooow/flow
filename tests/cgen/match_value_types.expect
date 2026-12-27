@@ -1,0 +1,15 @@
+exit 0
+stdout 5 -5 0
+stdout 8
+stdout none
+stdout x 4
+stdout ten
+stdout twenty
+stdout error zero
+stdout 5000000000.500000
+stdout forty
+stdout 42
+stdout 77
+stdout 3
+stdout 1
+stdout twenty

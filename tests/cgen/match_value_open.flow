@@ -1,0 +1,8 @@
+# A match that is a value has an arm for every case.
+function f(i: i32) -> i32 {
+    return match i {
+        0 => 1,
+        1 => 2
+    }
+}
+function main() -> i32 { return f(0) }

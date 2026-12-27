@@ -1,0 +1,7 @@
+# A name used as a statement has to exist.
+function main() -> i32 {
+    fooo
+    let x = 1
+    x
+    return 0
+}

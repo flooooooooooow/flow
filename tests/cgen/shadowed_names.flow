@@ -1,0 +1,73 @@
+# A local may take the name of a parameter or of an outer local, and its first
+# value may read that one. Arrays and functions are assigned by value.
+struct H { f: (i32) -> i32, n: i32 }
+function g(i: i32) -> i32 { return i + 1 }
+function h(i: i32) -> i32 { return i + 2 }
+function count(v: i32, acc: i32) -> i32 {
+    if v == 0 { return acc }
+    let acc = acc + v
+    return count(v - 1, acc)
+}
+function inner(v: i32, acc: i32) -> i32 {
+    if v > 0 {
+        let acc = acc + 10
+        return inner(v - 1, acc)
+    }
+    return acc
+}
+function name(s: string) -> string {
+    let s = s + "!"
+    let t = s
+    if t == s {
+        let s = [s, t]
+        println(s[0], s[1])
+    }
+    return s
+}
+function arrs() -> i32 {
+    let mut xs: array<i32, 3> = [1, 2, 3]
+    if xs[0] == 1 {
+        let mut xs = xs
+        xs[0] = 50
+        println(xs[0], xs[2])
+    }
+    return xs[0]
+}
+function pt(p: H) -> i32 {
+    let p = H { ..p, n: p.n + 1 }
+    return p.n
+}
+function lp(v: i32) -> i32 {
+    let mut b: array<i32, 2> = [0, 0]
+    for i in 0..3 { b = [i, b[0] + v] }
+    return b[0] * 100 + b[1]
+}
+function alias() -> i32 {
+    let mut a: array<i32, 3>
+    let mut b: array<i32, 3>
+    a = [1, 2, 3]
+    b = a
+    b[0] = 9
+    let mut i = 0
+    while i < 3 {
+        let t = a
+        a = b
+        b = t
+        i = i + 1
+    }
+    return a[0] * 10 + b[0]
+}
+function main() -> i32 {
+    println(count(4, 0), inner(3, 1), name("ab"), arrs(), lp(5), alias())
+    let mut x = H { f: g, n: 1 }
+    let f1 = x.f
+    println(pt(x), f1(1))
+    x.f = h
+    let f2 = x.f
+    println(f2(1))
+    let k = 100
+    let mut c: (i32) -> i32 = g
+    if x.n == 1 { c = |i: i32| -> i32 { return i * k } } else { c = h }
+    println(c(3))
+    return 0
+}

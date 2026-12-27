@@ -12,9 +12,13 @@
 #
 # `for i in a..b` and `for i in a to b` are left as they are.
 #
+# `let x: T = match e { ... }` gets a name for its value, which parser.flow
+# assigns in each arm: `let x: T = __match3: T __match3 match e { ... }`. The
+# name is there twice so that its uses have a place after its declaration.
+#
 # The same walk writes `using xs = List.new()` as using_lower.flow describes.
 
-import .src_scan { scan_ident_end, scan_is_ident, scan_is_space, scan_opaque_end, scan_skip, scan_trim, scan_word_is }
+import .src_scan { scan_ident_end, scan_is_ident, scan_is_space, scan_opaque_end, scan_skip, scan_trim, scan_type_end, scan_word_is }
 import .using_lower { UsingHead, using_head }
 import .bytebuf { ByteBuf, bb_new, bb_free, bb_putc, bb_puts, bb_put_i32, bb_put_span }
 
@@ -96,12 +100,41 @@ function ea_head(src: ptr<u8>, i: i32, n: i32, h: ptr<EachHead>) -> bool {
     return false
 }
 
+# `let x: T = match`: where the type is, empty when none is written, and the
+# word `match`.
+struct MatchLet {
+    type_s: i32,
+    type_e: i32,
+    at: i32
+}
+
+function ea_let_match(src: ptr<u8>, i: i32, n: i32, m: ptr<MatchLet>) -> bool {
+    let mut k: i32 = scan_skip(src, i + 3, n)
+    if scan_word_is(src, k, n, "mut") {
+        k = scan_skip(src, k + 3, n)
+    }
+    k = scan_skip(src, scan_ident_end(src, k, n), n)
+    m.type_s = 0
+    m.type_e = 0
+    if k < n and src[k] == 58 {
+        m.type_s = scan_skip(src, k + 1, n)
+        m.type_e = scan_type_end(src, m.type_s, n)
+        k = scan_skip(src, m.type_e, n)
+    }
+    if k + 1 >= n or src[k] != 61 or src[k + 1] == 61 {
+        return false
+    }
+    m.at = scan_skip(src, k + 1, n)
+    return scan_word_is(src, m.at, n, "match")
+}
+
 const EA_OPEN: i32 = 32
 
 # Rewrite every loop over items and every `using` in src[0..n]. Returns the new length, or -1
 # after a message when src has no room.
 export function each_lower_in_place(src: ptr<u8>, n: i32, cap: i32) -> i32 {
     let mut h: EachHead = EachHead { index_s: 0, index_e: 0, name_s: 0, name_e: 0, s: 0, e: 0, body: 0, place: false }
+    let mut m: MatchLet = MatchLet { type_s: 0, type_e: 0, at: 0 }
     let mut u: UsingHead = UsingHead { name_s: 0, name_e: 0, end: 0 }
     # The `using` declarations whose value is being read, innermost last.
     let mut open: array<UsingHead, 32> = [u; 32]
@@ -144,6 +177,25 @@ export function each_lower_in_place(src: ptr<u8>, n: i32, cap: i32) -> i32 {
             nopen = nopen + 1
             continue
         }
+        if scan_word_is(src, i, n, "let") and ea_let_match(src, i, n, &m) {
+            if out == null {
+                out = bb_new(n + 4096)
+            }
+            count = count + 1
+            bb_put_span(out, src, done, m.at)
+            bb_puts(out, "__match")
+            bb_put_i32(out, count)
+            if m.type_e > m.type_s {
+                bb_puts(out, ": ")
+                bb_put_span(out, src, m.type_s, m.type_e)
+            }
+            bb_puts(out, " __match")
+            bb_put_i32(out, count)
+            bb_putc(out, 32)
+            done = m.at
+            i = m.at + 5
+            continue
+        }
         if scan_word_is(src, i, n, "for") == false or ea_head(src, i, n, &h) == false {
             i = scan_ident_end(src, i, n)
             continue
@@ -181,20 +233,20 @@ export function each_lower_in_place(src: ptr<u8>, n: i32, cap: i32) -> i32 {
         return n
     }
     bb_put_span(out, src, done, n)
-    let m: i32 = out.len
-    if m + 1 > cap {
+    let len: i32 = out.len
+    if len + 1 > cap {
         puts("flowc: loop lowering overflowed the source buffer")
         bb_free(out)
         return 0 - 1
     }
     i = 0
-    while i < m {
+    while i < len {
         src[i] = out.p[i]
         i = i + 1
     }
-    src[m] = 0
+    src[len] = 0
     bb_free(out)
-    return m
+    return len
 }
 
 function ea_index(out: ptr<ByteBuf>, src: ptr<u8>, h: ptr<EachHead>, count: i32) {
