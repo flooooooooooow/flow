@@ -63,7 +63,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p build/windows-bootstrap
-          sha256sum compiler/bootstrap/flowc_stage_a.c
+          sha256sum compiler/bootstrap/flowc_stage_a.c compiler/bootstrap/flowc_stage_a.srchash | tee build/windows-bootstrap/snapshot.sha256
           clang -O1 compiler/bootstrap/flowc_stage_a.c -o build/windows-bootstrap/flowc.exe -lm
           llvm-readobj --file-headers --coff-imports build/windows-bootstrap/flowc.exe > build/windows-bootstrap/pe.log
           cat build/windows-bootstrap/pe.log
@@ -95,4 +95,4 @@ jobs:
             diff -u "$stem-c.normalized" "$stem-mlir.normalized"
             cat "$stem-mlir.normalized"
           done
-          git diff --exit-code -- compiler/bootstrap/flowc_stage_a.c compiler/bootstrap/flowc_stage_a.srchash
+          sha256sum --check build/windows-bootstrap/snapshot.sha256
