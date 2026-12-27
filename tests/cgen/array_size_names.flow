@@ -1,0 +1,25 @@
+# Array sizes from constants, of this module and of others.
+import .lib.size_names { COLS, KB }
+
+const D: i32 = 4
+const EDGE: i32 = (D + 1) * 2
+
+struct Page { row: array<i32, COLS>, bytes: array<u8, KB> }
+
+let mut table: array<i32, EDGE> = [7; EDGE]
+
+function sum(xs: array<i32, D>) -> i32 {
+    let mut s: i32 = 0
+    for x in xs { s = s + x }
+    return s
+}
+
+function main() -> i32 {
+    let mut o: array<i32, D> = [1; D]
+    o[2] = 5
+    println(sum(o), len(o), len(table), table[EDGE - 1])
+    let mut p: Page = Page { row: [0; COLS], bytes: [0; KB] }
+    p.row[COLS - 1] = 9
+    println(p.row[5], len(p.row), len(p.bytes), sizeof<Page>())
+    return 0
+}

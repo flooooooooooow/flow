@@ -4,6 +4,22 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- CLI: inside a project, `flow run`, `flow compile`, `flow debug`, `flow gfx` and `flow window` take
+  the program from `flow.toml` when none is named. Build files go to the project's own `build/`, and
+  `flow build` names the program after the package and shows the compiler's messages when it fails.
+  `flow init name` makes the directory `name` and adds a first test.
+- CLI: `flow run` and `flow compile` take `-O0` to `-O3`, `--lenient` and `--strict`.
+- CLI: the generated C is compiled once per build. Before, a program that needs the GPU, OpenSSL or
+  Python libraries was compiled a second time for its second link. The object is kept and used again
+  while the C, the flags and the headers are the same. A build of the 16,000 line `flow` command that
+  took 4.1 s takes 1.2 s when nothing changed. `FLOW_NO_OBJECT_CACHE=1` turns this off.
+- Compiler (C backend): modules can import each other, as on the MLIR backend. Covered by
+  `tests/cgen/import_cycle.flow`.
+- Compiler: an array size may be a constant, `array<u8, WIDTH * 2>` and `[0; WIDTH * 2]`, also one
+  from an imported module. The C backend used to declare a pointer for it. Covered by
+  `tests/cgen/array_size_names.flow`.
+- Compiler: a loop over `span.len` could send the compiler into endless recursion. Covered by
+  `tests/lang/test_vs_bool_source.flow`.
 - Standard library: `List<T>` in `std.list`, `Map<K, V>` and `Set<K>` in `std.map`, `Option<T>` in
   `std.option` and `Result<T, E>` in `std.result`. The functions for single types, as `some_i32`,
   work on the generic types. See `docs/library/collections.md`. Covered by

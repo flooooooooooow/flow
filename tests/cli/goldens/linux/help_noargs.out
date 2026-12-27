@@ -3,8 +3,10 @@ Flow Programming Language v2.0.0
 Usage: flow [OPTIONS] <program.flow>
 
 Options:
-  run <program> [--backend=c|mlir] [--sanitize=ub,asan,tsan] [--profile=safety] [-- args...]
+  run [program] [--backend=c|mlir] [--sanitize=ub,asan,tsan] [--profile=safety] [-- args...]
                     Compile and run program
+                    Without a program: the entry of the project here.
+                    -O0 builds fastest; --lenient lets type errors through
   compile <program> [--backend=c|mlir] [--sanitize=...] [--profile=safety] [--show-flags]
                     Compile program only; --show-flags prints clang flags
   show-flags [--profile=safety] [--sanitize=...]  Print clang CFLAGS for current profile
@@ -75,7 +77,7 @@ Testing:
   test-all          Run FLOW + Python tests
 
 Project / packages:
-  init [name]       Initialize a new project (flow.toml)
+  init [name]       Start a project here, or in a new directory
   add <package>     Add dependency (name, name@^1.0, --git, --path)
   patch <file.flow>  Compile and run a corpus patch smoke harness
   sync [--program FILE]  Synchronize the nearest project's dependencies
@@ -83,7 +85,7 @@ Project / packages:
   search [query]    Search the Flow package registry
   info <package>    Show package versions / source
   publish           Register package in local registry/index.json
-  build             Build the project
+  build             Build the project to build/<name>
   build-native      Build with native sources (uses flow.toml)
   run-native        Build and run with native sources
   clean             Clean build artifacts

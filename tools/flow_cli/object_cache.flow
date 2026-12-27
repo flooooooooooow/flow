@@ -1,0 +1,136 @@
+# @module tools.flow_cli.object_cache
+# @means  Compiles a program's generated C to an object file once and uses the
+#         file again while nothing it was made from has changed.
+#
+# An entry is build/obj/<key>.o in the compiler's cache, where the key is the
+# checksum of the C text and the command. Next to it are the C text and the
+# command themselves, compared in full, and the size and time of every header
+# clang read. FLOW_NO_OBJECT_CACHE=1 compiles every time.
+
+import "tools/flow_cli/sys.flow"
+import "tools/flow_cli/flowc_build.flow"
+import std.process { ProcCmd, ProcStrs }
+
+# Entries kept before the oldest ones go.
+const OC_MAX: i32 = 200
+
+# The files a makefile rule names after its colon.
+function oc_rule_files(rule: string) -> ptr<ProcStrs> {
+    let files: ptr<ProcStrs> = sl_new()
+    let n: i32 = s_len(rule)
+    let mut i: i32 = s_find(rule, ": ", 0) + 1
+    let mut word: string = ""
+    while i < n {
+        let c: i32 = s_byte(rule, i)
+        if c == 92 and i + 1 < n and s_byte(rule, i + 1) == 32 {
+            word = word + " "
+            i = i + 2
+            continue
+        }
+        if c == 32 or c == 10 or c == 92 {
+            if s_len(word) > 0 {
+                sl_push(files, word)
+            }
+            word = ""
+        } else {
+            word = word + s_slice(rule, i, i + 1)
+        }
+        i = i + 1
+    }
+    if s_len(word) > 0 {
+        sl_push(files, word)
+    }
+    return files
+}
+
+function oc_stamp(file: string) -> string {
+    return s_itoa(file_size(file) as i32) + " " + s_itoa(mtime(file) as i32) + " " + file
+}
+
+# True when each line of `stamps` still describes its file.
+function oc_unchanged(stamps: string) -> bool {
+    let lines: ptr<ProcStrs> = s_lines(stamps)
+    for i in 0..sl_len(lines) {
+        let line: string = sl_get(lines, i)
+        let first: i32 = s_find_byte(line, 32, 0)
+        let second: i32 = s_find_byte(line, 32, first + 1)
+        if second < 0 {
+            continue
+        }
+        let file: string = s_from(line, second + 1)
+        if not is_file(file) or not s_eq(oc_stamp(file), line) {
+            return false
+        }
+    }
+    return true
+}
+
+function oc_remove(entry: string) {
+    rm_f(entry + ".stamps")
+    rm_f(entry + ".o")
+    rm_f(entry + ".c")
+    rm_f(entry + ".cmd")
+}
+
+function oc_prune(dir: string) {
+    let objects: ptr<ProcStrs> = glob_suffix(dir, ".o")
+    let mut left: i32 = sl_len(objects)
+    while left > OC_MAX {
+        let mut oldest: string = ""
+        for i in 0..sl_len(objects) {
+            let o: string = sl_get(objects, i)
+            if is_file(o) and (s_len(oldest) == 0 or mtime(o) < mtime(oldest)) {
+                oldest = o
+            }
+        }
+        if s_len(oldest) == 0 {
+            return
+        }
+        oc_remove(path_drop_ext(oldest))
+        left = left - 1
+    }
+}
+
+# Compile c_file with `compile`, a command up to its flags, to obj. Returns the
+# status of the compiler, whose messages reach the user.
+export function object_from_c(compile: ptr<ProcStrs>, c_file: string, obj: string, dir: string) -> i32 {
+    let run_cc: ptr<ProcStrs> = sl_copy(compile)
+    sl_push2(run_cc, "-c", c_file)
+    sl_push2(run_cc, "-o", obj)
+    if s_eq(env("FLOW_NO_OBJECT_CACHE"), "1") or s_len(dir) == 0 {
+        return run_argv(run_cc)
+    }
+    let command: string = sl_join(compile, " ") + "\n" + oc_stamp(which(sl_get(compile, 0))) + "\n" + env("CPATH") + env("SDKROOT") + "\n"
+    let tmp: string = mktemp_dir(dir + "/new.XXXXXX")
+    if s_len(tmp) == 0 or not write_text(tmp + "/cmd", command) {
+        return run_argv(run_cc)
+    }
+    let entry: string = dir + "/" + cksum_key(sl_of2(c_file, tmp + "/cmd"))
+    if is_file(entry + ".stamps") and same_bytes(entry + ".c", c_file) and same_bytes(entry + ".cmd", tmp + "/cmd") and oc_unchanged(read_text(entry + ".stamps")) and copy_file(entry + ".o", obj) {
+        rm_rf(tmp)
+        return 0
+    }
+    sl_push2(run_cc, "-MMD", "-MF")
+    sl_push(run_cc, tmp + "/rule")
+    let rc: i32 = run_argv(run_cc)
+    if rc == 0 {
+        let files: ptr<ProcStrs> = oc_rule_files(read_text(tmp + "/rule"))
+        let mut stamps: string = "\n"
+        for i in 0..sl_len(files) {
+            if not s_eq(sl_get(files, i), c_file) {
+                stamps = stamps + oc_stamp(sl_get(files, i)) + "\n"
+            }
+        }
+        # The stamps come last: an entry without them is not one.
+        rm_f(entry + ".stamps")
+        if copy_file(obj, tmp + "/o") and copy_file(c_file, tmp + "/c") and write_text(tmp + "/stamps", stamps) {
+            let _o: bool = move_file(tmp + "/o", entry + ".o")
+            let _c: bool = move_file(tmp + "/c", entry + ".c")
+            let _m: bool = move_file(tmp + "/cmd", entry + ".cmd")
+            let _s: bool = move_file(tmp + "/stamps", entry + ".stamps")
+            oc_prune(dir)
+        }
+    }
+    rm_rf(tmp)
+    return rc
+}

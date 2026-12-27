@@ -43,6 +43,7 @@ extern {
     function strcmp(a: string, b: string) -> i32
     function getpid() -> i32
     function rename(src: string, dst: string) -> i32
+    function setenv(name: string, value: string, overwrite: i32) -> i32
 }
 
 const GREEN: string = "\x1b[92m"
@@ -1662,6 +1663,20 @@ function read_or_empty(path: string) -> string {
 # and stderr kept in errfile (subprocess.run with capture_output); otherwise
 # both pass through. Returns the exit status.
 function run_argv(pm: ptr<Pm>, argv: i32, errfile: string) -> i32 {
+    if str_len(errfile) == 0 {
+        return run_argv_to(pm, argv, "")
+    }
+    return run_argv_to(pm, argv, str_cat(" >/dev/null 2>", shell_quoted(errfile)))
+}
+
+function shell_quoted(s: string) -> string {
+    let sb: ptr<SBuf> = sb_new()
+    shell_quote(sb, s)
+    return sb_str(sb)
+}
+
+# Run a command with `redirect`, shell text, after it.
+function run_argv_to(pm: ptr<Pm>, argv: i32, redirect: string) -> i32 {
     let d: ptr<JDoc> = pm[0].d
     let sb: ptr<SBuf> = sb_new()
     let mut c: i32 = jd_first(d, argv)
@@ -1674,10 +1689,7 @@ function run_argv(pm: ptr<Pm>, argv: i32, errfile: string) -> i32 {
         shell_quote(sb, jd_sval(d, c))
         c = jd_next(d, c)
     }
-    if str_len(errfile) > 0 {
-        sb_puts(sb, " >/dev/null 2>")
-        shell_quote(sb, errfile)
-    }
+    sb_puts(sb, redirect)
     let _f: i32 = fflush(null)
     let st: i32 = flowc_io_system(sb_str(sb))
     if st < 0 {
@@ -1726,6 +1738,13 @@ function run_or_report(pm: ptr<Pm>, argv: i32, header: string) -> bool {
 
 export function pm_init(pm: ptr<Pm>, name_arg: string) -> bool {
     let d: ptr<JDoc> = pm[0].d
+    # `flow init demo` makes the directory demo.
+    if str_len(name_arg) > 0 {
+        pm[0].project_dir = path_join(pm[0].project_dir, name_arg)
+        if path_is_dir(pm[0].project_dir) == false {
+            let _d: i32 = flowc_io_mkdir(pm[0].project_dir)
+        }
+    }
     if path_exists(config_file(pm)) {
         say_color(YELLOW, "Project already initialized (flow.toml exists)")
         return false
@@ -1733,6 +1752,8 @@ export function pm_init(pm: ptr<Pm>, name_arg: string) -> bool {
     let mut name: string = name_arg
     if str_len(name) == 0 {
         name = path_name(pm[0].project_dir)
+    } else {
+        name = path_name(name)
     }
     let root: i32 = jd_obj(d)
     let pkg: i32 = jd_obj(d)
@@ -1757,6 +1778,12 @@ export function pm_init(pm: ptr<Pm>, name_arg: string) -> bool {
         let _w2: bool = write_text(main_file, sb_str(sb))
         say_color(GREEN, str_cat(CHECK, " Created src/main.flow"))
     }
+    let test_dir: string = path_join(pm[0].project_dir, "tests")
+    if path_is_dir(test_dir) == false {
+        let _t: i32 = flowc_io_mkdir(test_dir)
+        let _w4: bool = write_text(path_join(test_dir, "test_main.flow"), "# Run with `flow test`.\n\ntest \"numbers add up\" {\n    expect(2 + 2 == 4)\n}\n")
+        say_color(GREEN, str_cat(CHECK, " Created tests/test_main.flow"))
+    }
     let gitignore: string = path_join(pm[0].project_dir, ".gitignore")
     if path_exists(gitignore) == false {
         let _w3: bool = write_text(gitignore, "# FLOW build artifacts\nbuild/\nflow_packages/\n*.o\n*.so\n*.dylib\n\n# Editor files\n.vscode/\n.idea/\n*.swp\n*~\n")
@@ -1764,8 +1791,10 @@ export function pm_init(pm: ptr<Pm>, name_arg: string) -> bool {
     }
     say(str_cat3(str_cat3("\n", BOLD, "Project '"), name, str_cat("' initialized!", RESET)))
     say("\nNext steps:")
-    say(str_cat3(str_cat3("  ", BLUE, "cd "), name, RESET))
-    say(str_cat3("  ", BLUE, str_cat("flow run src/main.flow", RESET)))
+    if str_len(name_arg) > 0 {
+        say(str_cat3(str_cat3("  ", BLUE, "cd "), name_arg, RESET))
+    }
+    say(str_cat3("  ", BLUE, str_cat("flow run", RESET)))
     return true
 }
 
@@ -2062,13 +2091,26 @@ export function pm_build(pm: ptr<Pm>) -> bool {
         let _m: i32 = flowc_io_mkdir(build_dir(pm))
     }
     say_color(BLUE, str_cat3("Building ", name, "..."))
+    let _e: i32 = setenv("FLOW_BUILD_ROOT", build_dir(pm), 1)
     let argv: i32 = args1(pm, path_join(pm[0].repo_root, "flow"))
     args_push(pm, argv, "compile")
     args_push(pm, argv, entry_file)
-    if run_or_report(pm, argv, "Build failed:") == false {
+    let log: string = temp_path("flow-pkg-build")
+    let rc: i32 = run_argv_to(pm, argv, str_cat3(" >", shell_quoted(log), " 2>&1"))
+    let said: string = read_or_empty(log)
+    rmtree(pm, log)
+    if rc != 0 {
+        say_color(RED, "Build failed:")
+        say(said)
         return false
     }
-    say_color(GREEN, str_cat3(CHECK, " Built ", name))
+    # The program takes the name of the package.
+    let made: string = path_join(build_dir(pm), path_stem(entry))
+    let program: string = path_join(build_dir(pm), name)
+    if str_eq(made, program) == false and path_exists(made) {
+        let _r: i32 = rename(made, program)
+    }
+    say_color(GREEN, str_cat3(CHECK, " Built build/", name))
     return true
 }
 

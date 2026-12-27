@@ -1,18 +1,18 @@
-$ flow init keep
+$ flow init
 [92m✓ Created flow.toml[0m
+[92m✓ Created tests/test_main.flow[0m
 
-[1mProject 'keep' initialized![0m
+[1mProject 'init_keeps_files' initialized![0m
 
 Next steps:
-  [94mcd keep[0m
-  [94mflow run src/main.flow[0m
+  [94mflow run[0m
 [exit 0]
 == files
 F ./.gitignore
   | mine/
 F ./flow.toml
   | [package]
-  | name = "keep"
+  | name = "init_keeps_files"
   | version = "0.1.0"
   | description = "A FLOW project"
   | author = ""
@@ -37,3 +37,10 @@ F ./flow.toml
 D ./src
 F ./src/main.flow
   | # mine
+D ./tests
+F ./tests/test_main.flow
+  | # Run with `flow test`.
+  | 
+  | test "numbers add up" {
+  |     expect(2 + 2 == 4)
+  | }

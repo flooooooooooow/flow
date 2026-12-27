@@ -1,9 +1,11 @@
 $ flow pkg build --release
 [94mBuilding relbuild...[0m
-[92m✓ Built relbuild[0m
+[92m✓ Built build/relbuild[0m
 [exit 0]
 == files
 D ./build
+F ./build/main.c
+F ./build/relbuild
 F ./flow.toml
   | [package]
   | name = "relbuild"

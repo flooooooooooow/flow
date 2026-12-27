@@ -35,6 +35,9 @@ import .enum_lower { EnumTable, enum_table_new, enum_table_scan, enum_table_merg
 import .each_lower { each_lower_in_place }
 import .impl_lower { impl_lower_in_place }
 import .dyn_lower { TraitTable, trait_table_new, trait_table_scan, trait_table_merge, dyn_lower_in_place }
+import .size_const { SizeConsts, size_const_lower_in_place, size_const_used, size_consts_add, size_consts_merge, size_consts_new, size_consts_scan }
+import .private_names { flowc_separate_private_names }
+import .module_order { flowc_module_order }
 import .infer_calls { CallMods, flowc_call_mods_add, flowc_call_mods_free, flowc_call_mods_main, flowc_has_generic_fn, flowc_infer_calls }
 import .sem_model { Sem, sem_new, sem_add_module, sem_err }
 import .sem_check { sem_build_module, sem_check_program, sem_report, sem_error_count, sem_fatal_count, sem_builtin_kind }
@@ -352,6 +355,60 @@ export function flowc_expand_stages_in_place(src: ptr<u8>, n: i32, cap: i32, sta
     return m
 }
 
+# The integer constants an array size in src may use: the module's own, then
+# those of the modules it imports.
+function flowc_size_consts(path: string, src: ptr<u8>, n: i32) -> ptr<SizeConsts> {
+    let found: ptr<ImportPaths> = calloc(1, sizeof<ImportPaths>()) as ptr<ImportPaths>
+    flowc_import_paths(path, src, n, found)
+    let imported: ptr<SizeConsts> = flowc_imported_consts(found)
+    let all: ptr<SizeConsts> = size_consts_new()
+    size_consts_merge(all, imported)
+    size_consts_scan(all, src, n)
+    # The own ones were read last and are looked up first.
+    let t: ptr<SizeConsts> = size_consts_new()
+    let mut i: i32 = all.n - 1
+    while i >= 0 {
+        size_consts_add(t, all.names[i], all.values[i])
+        i = i - 1
+    }
+    free(found as ptr<u8>)
+    return t
+}
+
+function flowc_imported_consts(found: ptr<ImportPaths>) -> ptr<SizeConsts> {
+    let t: ptr<SizeConsts> = size_consts_new()
+    let mut i: i32 = 0
+    while i < found[0].n {
+        let f: i32 = flowc_decl_file(found[0].path[i])
+        if f >= 0 {
+            size_consts_merge(t, flowc_decl_consts(f))
+        }
+        i = i + 1
+    }
+    return t
+}
+
+# The constants of a file and of what it imports. A file that is being read
+# already, in a cycle of imports, adds what it has so far.
+function flowc_decl_consts(f: i32) -> ptr<SizeConsts> {
+    let g: ptr<DeclFiles> = flowc_decl_files
+    if g[0].consts[f] != null {
+        return g[0].consts[f]
+    }
+    let t: ptr<SizeConsts> = size_consts_new()
+    g[0].consts[f] = t
+    size_consts_merge(t, flowc_imported_consts(g[0].imports[f]))
+    let cap: i32 = flowc_src_cap(g[0].path[f], 65536)
+    let src: ptr<u8> = calloc(cap as i64, 1)
+    let n: i32 = flowc_read_file(g[0].path[f], src, cap - 1)
+    if n > 0 {
+        size_consts_scan(t, src, n)
+    }
+    free(src)
+    return t
+}
+
+
 # Every source expansion, for the compile paths. The MLIR path adds the
 # range helpers (flowc_expand_for_mlir_in_place).
 function flowc_expand_all_in_place(path: string, src: ptr<u8>, n: i32, cap: i32) -> i32 {
@@ -359,7 +416,12 @@ function flowc_expand_all_in_place(path: string, src: ptr<u8>, n: i32, cap: i32)
     if m0 < 0 {
         return m0
     }
-    let m: i32 = each_lower_in_place(src, m0, cap)
+    let mut m: i32 = each_lower_in_place(src, m0, cap)
+    if m > 0 and size_const_used(src, m) {
+        let consts: ptr<SizeConsts> = flowc_size_consts(path, src, m)
+        m = size_const_lower_in_place(consts, src, m, cap)
+        free(consts as ptr<u8>)
+    }
     if m < 0 {
         return m
     }
@@ -765,6 +827,31 @@ function flowc_resolve_read_source(path: string, src: ptr<u8>, cap: i32) -> i32 
         return n
     }
     return flowc_expand_module_in_place(path, src, n, cap)
+}
+
+# Read `count` modules that import each other, one after the other, from the
+# paths at `paths`. Returns the length of the text, or 0 or less on failure.
+function flowc_resolve_read_group(paths: ptr<u8>, count: i32, src: ptr<u8>) -> i32 {
+    let ends: ptr<i32> = calloc(count as i64, 4) as ptr<i32>
+    defer free(ends as ptr<u8>)
+    let mut n: i32 = 0
+    let mut i: i32 = 0
+    while i < count {
+        let got: i32 = flowc_resolve_read_source((paths + (i * FLOWC_RESOLVE_PATH_CAP)) as string, src + n, flowc_resolve_src_cap - 2)
+        if got <= 0 {
+            return got
+        }
+        n = n + got
+        if count == 1 {
+            return n
+        }
+        src[n] = 10
+        n = n + 1
+        ends[i] = n
+        i = i + 1
+    }
+    src[n] = 0
+    return flowc_separate_private_names(src, n, flowc_resolve_src_cap * count, ends, count)
 }
 
 # --- generic struct literals (#1042, #954) ---------------------------------
@@ -2540,6 +2627,8 @@ struct DeclFiles {
     enums: array<ptr<EnumTable>, 1024>,
     traits: array<ptr<TraitTable>, 1024>,
     imports: array<ptr<ImportPaths>, 1024>,
+    # The integer constants, read when an array size first needs them.
+    consts: array<ptr<SizeConsts>, 1024>,
     # 1 for a file with an impl or a trait.
     impls: array<i32, 1024>,
     n: i32
@@ -2863,15 +2952,15 @@ export function flowc_resolve_gather(
     return n
 }
 
-# True if every in-bundle import of `path` is already present in `out_store[0..out_n)`.
-function flowc_resolve_deps_ready(
+# Set needs[j] for every module j of the bundle that the one at `path` imports.
+# Returns 0 when the module cannot be read, parsed or resolved.
+function flowc_resolve_needs(
     path: string,
     search_dir: string,
     project_root: string,
     all_store: ptr<u8>,
     all_n: i32,
-    out_store: ptr<u8>,
-    out_n: i32,
+    needs: ptr<u8>,
     src: ptr<u8>,
     imp_path: ptr<u8>
 ) -> i32 {
@@ -2909,11 +2998,9 @@ function flowc_resolve_deps_ready(
                     return 0
                 }
                 # Only care about deps that are part of this bundle.
-                if flowc_resolve_find_path(all_store, all_n, FLOWC_RESOLVE_PATH_CAP, imp_path) >= 0 {
-                    if flowc_resolve_find_path(out_store, out_n, FLOWC_RESOLVE_PATH_CAP, imp_path) < 0 {
-                        flowc_parser_free(p)
-                        return 0
-                    }
+                let dep: i32 = flowc_resolve_find_path(all_store, all_n, FLOWC_RESOLVE_PATH_CAP, imp_path)
+                if dep >= 0 {
+                    needs[dep] = 1
                 }
             }
         }
@@ -3209,70 +3296,54 @@ function flowc_parse_cached(
     return root
 }
 
-# Convert BFS discovery order into deps-first order (Kahn / repeated ready scan).
-# Writes into out_store; returns count or -1 on cycle/failure.
+# Convert BFS discovery order into deps-first order (module_order.flow).
+# Writes into out_store; returns the count, or -1 on failure. When group is not
+# null, group[k] is the group of the k-th module: modules that import each
+# other share one.
 export function flowc_resolve_topo(
     all_store: ptr<u8>,
     all_n: i32,
     search_dir: string,
     project_root: string,
-    out_store: ptr<u8>
+    out_store: ptr<u8>,
+    group: ptr<i32>
 ) -> i32 {
     let src: ptr<u8> = malloc(flowc_resolve_src_cap as i64)
     let imp_path: ptr<u8> = malloc(FLOWC_RESOLVE_PATH_CAP as i64)
-    let placed: ptr<u8> = malloc(FLOWC_RESOLVE_MAX_MODS as i64)
-    if src == null or imp_path == null or placed == null {
-        if src != null {
-            free(src)
-        }
-        if imp_path != null {
-            free(imp_path)
-        }
-        if placed != null {
-            free(placed)
-        }
+    let needs: ptr<u8> = calloc(all_n as i64 * all_n as i64, 1)
+    let order: ptr<i32> = calloc(all_n as i64, 4) as ptr<i32>
+    let groups: ptr<i32> = calloc(all_n as i64, 4) as ptr<i32>
+    if src == null or imp_path == null or needs == null or order == null or groups == null {
         return 0 - 1
     }
-    let mut pi: i32 = 0
-    while pi < FLOWC_RESOLVE_MAX_MODS {
-        placed[pi] = 0
-        pi = pi + 1
-    }
-    let mut out_n: i32 = 0
-    while out_n < all_n {
-        let mut progress: i32 = 0
-        let mut i: i32 = 0
-        while i < all_n {
-            if placed[i] == 0 {
-                let slot: ptr<u8> = all_store + (i * FLOWC_RESOLVE_PATH_CAP)
-                let mpath: string = slot as string
-                if flowc_resolve_deps_ready(
-                    mpath, search_dir, project_root, all_store, all_n, out_store, out_n, src, imp_path
-                ) == 1 {
-                    let n2: i32 = flowc_resolve_append_path(out_store, out_n, mpath)
-                    if n2 < 0 {
-                        free(placed)
-                        free(imp_path)
-                        free(src)
-                        return 0 - 1
-                    }
-                    out_n = n2
-                    placed[i] = 1
-                    progress = 1
-                }
-            }
-            i = i + 1
-        }
-        if progress == 0 {
-            free(placed)
-            free(imp_path)
-            free(src)
+    defer free(src)
+    defer free(imp_path)
+    defer free(needs)
+    defer free(order as ptr<u8>)
+    defer free(groups as ptr<u8>)
+    let mut i: i32 = 0
+    while i < all_n {
+        let mpath: string = (all_store + (i * FLOWC_RESOLVE_PATH_CAP)) as string
+        if flowc_resolve_needs(mpath, search_dir, project_root, all_store, all_n, needs + (i * all_n), src, imp_path) == 0 {
             return 0 - 1
         }
+        i = i + 1
     }
-    free(placed)
-    free(imp_path)
-    free(src)
+    if flowc_module_order(needs, all_n, order, groups) < 0 {
+        return 0 - 1
+    }
+    let mut out_n: i32 = 0
+    i = 0
+    while i < all_n {
+        out_n = flowc_resolve_append_path(out_store, out_n, (all_store + (order[i] * FLOWC_RESOLVE_PATH_CAP)) as string)
+        if out_n < 0 {
+            return 0 - 1
+        }
+        if group != null {
+            group[i] = groups[i]
+        }
+        i = i + 1
+    }
     return out_n
 }
 
@@ -3422,7 +3493,8 @@ function flowc_resolve_unlink_from(arena: AstArena, root: i32, from: i32) {
 }
 
 function flowc_resolve_emit_one(
-    path: string,
+    paths: ptr<u8>,
+    count: i32,
     out: ptr<u8>,
     out_cap: i32,
     flags: i32,
@@ -3436,8 +3508,9 @@ function flowc_resolve_emit_one(
     decl_cap: i32,
     decl_len: ptr<i32>
 ) -> i32 {
+    let path: string = paths as string
     # Room for the module and what earlier ones add to it.
-    let mut src_cap: i32 = flowc_resolve_src_cap
+    let mut src_cap: i32 = flowc_resolve_src_cap * count
     if tpl != null {
         src_cap = src_cap + tpl_len[0]
     }
@@ -3449,7 +3522,7 @@ function flowc_resolve_emit_one(
         return 0 - 1
     }
     let t_read: i64 = flowc_prof_span_begin()
-    let own: i32 = flowc_resolve_read_source(path, src, flowc_resolve_src_cap - 1)
+    let own: i32 = flowc_resolve_read_group(paths, count, src)
     flowc_prof_span_end(FLOWC_PROF_SOURCE_READ, t_read)
     if own <= 0 {
         free(src)
@@ -3972,7 +4045,7 @@ export function flowc_bundle_typecheck_fatal(entry_path: string, search_dir: str
         order_store[zi] = 0
         zi = zi + 1
     }
-    let norder: i32 = flowc_resolve_topo(path_store, nmods, search_dir, project_root, order_store)
+    let norder: i32 = flowc_resolve_topo(path_store, nmods, search_dir, project_root, order_store, null)
     flowc_prof_span_end(FLOWC_PROF_IMPORT, t_imp)
     if norder <= 0 {
         puts("flowc bundle tc: topo failed")
@@ -4163,7 +4236,11 @@ export function flowc_bundle_emit(
         order_store[zi] = 0
         zi = zi + 1
     }
-    let norder: i32 = flowc_resolve_topo(path_store, nmods, search_dir, project_root, order_store)
+    let group: ptr<i32> = calloc(nmods as i64, 4) as ptr<i32>
+    if group == null {
+        return 0 - 1
+    }
+    let norder: i32 = flowc_resolve_topo(path_store, nmods, search_dir, project_root, order_store, group)
     flowc_prof_span_end(FLOWC_PROF_IMPORT, t_imp)
     if norder <= 0 {
         free(order_store)
@@ -4222,8 +4299,12 @@ export function flowc_bundle_emit(
     let mut mi: i32 = 0
     let mut first: i32 = 1
     while mi < norder {
+        # The modules that import each other are one unit of C.
+        let mut count: i32 = 1
+        while mi + count < norder and group[mi + count] == group[mi] {
+            count = count + 1
+        }
         let slot: ptr<u8> = order_store + (mi * FLOWC_RESOLVE_PATH_CAP)
-        let mpath: string = slot as string
         let mut flags: i32 = 0
         if first == 0 {
             flags = 1
@@ -4247,7 +4328,7 @@ export function flowc_bundle_emit(
             free(path_store)
             return 0 - 1
         }
-        let mut n: i32 = flowc_resolve_emit_one(mpath, dest, rem, flags, sigs, FLOWC_RESOLVE_SIG_CAP, &siglen, tpl, FLOWC_RESOLVE_TPL_CAP, &tpl_len, decl, FLOWC_RESOLVE_TPL_CAP, &decl_len)
+        let mut n: i32 = flowc_resolve_emit_one(slot, count, dest, rem, flags, sigs, FLOWC_RESOLVE_SIG_CAP, &siglen, tpl, FLOWC_RESOLVE_TPL_CAP, &tpl_len, decl, FLOWC_RESOLVE_TPL_CAP, &decl_len)
         # A module may emit no C at all (one that holds only theorems).
         if n < 0 {
             free(fns)
@@ -4270,7 +4351,7 @@ export function flowc_bundle_emit(
             return 0 - 1
         }
         written = written + nundef
-        mi = mi + 1
+        mi = mi + count
     }
     # --export names no module defined (#1030).
     let nmiss: i32 = flowc_cgen_export_missing(sigs, siglen, out + written, out_cap - written)

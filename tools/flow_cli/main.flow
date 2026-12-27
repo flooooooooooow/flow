@@ -70,7 +70,14 @@ function cmd_test(args: ptr<ProcStrs>) -> i32 {
     }
     env_set("FLOW_TEST_DRIVER", root() + "/flow")
     env_set("FLOW_TEST_BUILD_DIR", root() + "/build")
+    env_set("FLOW_BUILD_ROOT", root() + "/build")
     return cmd_project_test(rest)
+}
+
+# The program named first, or the entry of the project.
+function program_or_entry(args: ptr<ProcStrs>) -> string {
+    let first: string = sl_get(args, 0)
+    return if s_len(first) > 0 { first } else { project_entry() }
 }
 
 # `flow run`: the driver's own runner, or the one-process runner
@@ -272,9 +279,9 @@ function dispatch(c: string, args: ptr<ProcStrs>) -> i32 {
     } elif is(c, "debug") {
         return debug_program(args)
     } elif is(c, "window") {
-        return run_window_program(sl_get(args, 0))
+        return run_window_program(program_or_entry(args))
     } elif is(c, "gfx") {
-        return run_gfx_program(sl_get(args, 0))
+        return run_gfx_program(program_or_entry(args))
     } elif is(c, "record") {
         return record_gfx_program(args)
     } elif is(c, "vulkan-demo") or is(c, "vulkan-demo-basic") {

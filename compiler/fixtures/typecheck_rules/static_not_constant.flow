@@ -1,5 +1,9 @@
 # expect: Module static 'n' initializer must be a compile-time constant literal
-let mut n: i32 = 1 + 1
+let mut n: i32 = start()
+
+function start() -> i32 {
+    return 2
+}
 
 function main() -> i32 {
     return 0

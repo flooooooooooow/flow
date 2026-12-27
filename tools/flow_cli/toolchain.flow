@@ -9,6 +9,7 @@
 
 import "tools/flow_cli/sys.flow"
 import "tools/flow_cli/flowc_build.flow"
+import "tools/flow_cli/object_cache.flow"
 import std.process { ProcCmd, ProcResult, ProcStrs }
 
 # ---------------------------------------------------------------------------
@@ -75,7 +76,11 @@ export function set_skip_audio_stub() {
 export function toolchain_init(root_dir: string) {
     TC_RT_ARCHIVE = ""
     TC_ROOT = root_dir
-    TC_BUILD_ROOT = env_or("FLOW_BUILD_ROOT", TC_ROOT + "/build")
+    TC_BUILD_ROOT = env("FLOW_BUILD_ROOT")
+    if s_len(TC_BUILD_ROOT) == 0 {
+        let project: string = project_dir()
+        TC_BUILD_ROOT = (if s_len(project) > 0 { project } else { TC_ROOT }) + "/build"
+    }
     TC_LLVM = env("LLVM_PATH")
     TC_SAN_UB = env("FLOW_UBSAN")
     TC_SAN_A = env("FLOW_ASAN")
@@ -1481,12 +1486,58 @@ function link_c_with(c_file: string, exe_file: string, program: string, native: 
         return 1
     }
 
+    # The C is compiled once, before the links that may be tried. A debug build
+    # keeps the one-step command, whose debug information names its own files.
+    let mut unit: string = c_file
+    if not s_contains(env("FLOW_CFLAGS"), "-g") {
+        unit = exe_file + ".o"
+        if object_from_c(compile_only_base(cc, opt, inc, native), c_file, unit, cache_dir("obj")) != 0 {
+            rm_f(unit)
+            error("C compilation/linking failed (flowc host)")
+            return 1
+        }
+    }
+    let rc: i32 = link_unit(cc, opt, inc, native, unit, exe_file, program)
+    if not s_eq(unit, c_file) {
+        rm_f(unit)
+    }
+    return rc
+}
+
+# The command that compiles the program's C, up to `-c`. Of the native
+# arguments it takes the ones that tell where headers are and what is defined.
+function compile_only_base(cc: string, opt: string, inc: ptr<ProcStrs>, native: ptr<ProcStrs>) -> ptr<ProcStrs> {
+    let a: ptr<ProcStrs> = sl_of1(cc)
+    sl_extend(a, COLLECTED_CFLAGS)
+    sl_push(a, opt)
+    sl_extend(a, CONC_CFLAGS)
+    sl_push(a, "-I" + TC_ROOT + "/runtime")
+    sl_extend(a, inc)
+    let mut i: i32 = 0
+    while i < sl_len(native) {
+        let f: string = sl_get(native, i)
+        if s_eq(f, "-isystem") or s_eq(f, "-include") or s_eq(f, "-I") or s_eq(f, "-D") {
+            sl_push2(a, f, sl_get(native, i + 1))
+            i = i + 1
+        } elif s_starts(f, "-I") or s_starts(f, "-D") or s_starts(f, "-F") or s_starts(f, "-f") or s_starts(f, "-m") or s_starts(f, "-std=") {
+            if not s_starts(f, "-framework") {
+                sl_push(a, f)
+            }
+        }
+        i = i + 1
+    }
+    sl_push(a, "-pthread")
+    return a
+}
+
+# Link the program's object (or its C, in a debug build) with the runtime.
+function link_unit(cc: string, opt: string, inc: ptr<ProcStrs>, native: ptr<ProcStrs>, unit: string, exe_file: string, program: string) -> i32 {
     # Probe link (#746): drop Metal/Foundation/OpenSSL load commands (and
     # Darwin CoreFoundation) and dead-strip. Unused archive members stay
     # unreferenced. If a needed symbol is missing, fall back to the full
     # link so GPU/Python/crypto programs are unchanged.
     if link_trim_enabled() {
-        let probe: ptr<ProcStrs> = link_cc_base(cc, opt, inc, native, c_file, exe_file)
+        let probe: ptr<ProcStrs> = link_cc_base(cc, opt, inc, native, unit, exe_file)
         sl_push(probe, "-pthread")
         if s_eq(uname_s(), "Darwin") {
             sl_push(probe, "-Wl,-dead_strip")
@@ -1499,11 +1550,13 @@ function link_c_with(c_file: string, exe_file: string, program: string, native: 
         cmd_quiet(pc)
         cmd_no_stdin(pc)
         if run_err_to_file(pc, exe_file + ".link_trim.err") == 0 {
+            rm_f(exe_file + ".link_trim.err")
             return 0
         }
+        rm_f(exe_file + ".link_trim.err")
     }
 
-    let a: ptr<ProcStrs> = link_cc_base(cc, opt, inc, native, c_file, exe_file)
+    let a: ptr<ProcStrs> = link_cc_base(cc, opt, inc, native, unit, exe_file)
     sl_extend(a, GPU_LDFLAGS)
     sl_extend(a, CONC_LDFLAGS)
     sl_extend(a, COLLECTED_LDFLAGS)
@@ -1542,10 +1595,70 @@ export function runtime_flow_sources() -> ptr<ProcStrs> {
 # Checks
 # ---------------------------------------------------------------------------
 
+# The directory of the project the caller stands in: the nearest one with a
+# flow.toml. "" outside a project.
+export function project_dir() -> string {
+    let mut dir: string = cwd_physical()
+    while not is_file(dir + "/flow.toml") {
+        if s_len(dir) <= 1 {
+            return ""
+        }
+        dir = path_dirname(dir)
+    }
+    return dir
+}
+
+# sed -n 's/^entry[[:space:]]*=[[:space:]]*"\([^"]*\)"/\1/p' | head -n 1
+export function toml_entry(manifest: string) -> string {
+    let lines: ptr<ProcStrs> = s_lines(read_text(manifest))
+    let mut i: i32 = 0
+    while i < sl_len(lines) {
+        let l: string = sl_get(lines, i)
+        i = i + 1
+        if not s_starts(l, "entry") {
+            continue
+        }
+        let mut j: i32 = 5
+        let n: i32 = s_len(l)
+        while j < n and (s_byte(l, j) == 32 or s_byte(l, j) == 9) {
+            j = j + 1
+        }
+        if j >= n or s_byte(l, j) != 61 {
+            continue
+        }
+        j = j + 1
+        while j < n and (s_byte(l, j) == 32 or s_byte(l, j) == 9) {
+            j = j + 1
+        }
+        if j >= n or s_byte(l, j) != 34 {
+            continue
+        }
+        let close: i32 = s_find_byte(l, 34, j + 1)
+        if close < 0 {
+            continue
+        }
+        return s_slice(l, j + 1, close) + s_from(l, close + 1)
+    }
+    return ""
+}
+
+# The program a command works on when it is given none: the entry of the
+# project the caller stands in. "" outside a project.
+export function project_entry() -> string {
+    let dir: string = project_dir()
+    if s_len(dir) == 0 {
+        return ""
+    }
+    let entry: string = toml_entry(dir + "/flow.toml")
+    let file: string = if s_len(entry) > 0 { entry } else { "src/main.flow" }
+    return if s_eq(dir, cwd_physical()) { file } else { dir + "/" + file }
+}
+
 # require_flow_file: exits 1 unless `program` names an existing .flow file.
 export function require_flow_file(program: string) {
     if s_len(program) == 0 {
         error("Usage: flow <command> <program.flow>")
+        info("Inside a project the program can be left out: flow.toml names it.")
         cli_exit(1)
     }
     if not s_ends(program, ".flow") {

@@ -1,0 +1,204 @@
+# @module compiler.private_names
+# @means  Keeps apart the private names of modules that are read as one text.
+#
+# Modules that import each other are one unit of C (module_order.flow). Two of
+# them may each have a private `function twice` or `const LIMIT`. The later one
+# is renamed in its own module, from `twice` to `twice__c1`. An exported name
+# keeps its spelling.
+
+import .src_scan { scan_ident_end, scan_is_ident, scan_opaque_end, scan_skip, scan_word_is }
+import .bytebuf { ByteBuf, bb_new, bb_free, bb_puts, bb_put_i32, bb_put_span }
+
+extern {
+    function calloc(n: i64, size: i64) -> ptr<void>
+    function free(p: ptr<void>)
+}
+
+const PN_MAX: i32 = 8192
+const PN_DEPTH: i32 = 256
+
+# A name declared at the top level: src[s, e), its module, and whether it is
+# exported.
+struct TopName { s: i32, e: i32, module: i32, exported: bool }
+
+function pn_declares(src: ptr<u8>, i: i32, n: i32) -> bool {
+    return scan_word_is(src, i, n, "function") or scan_word_is(src, i, n, "struct") or scan_word_is(src, i, n, "enum") or scan_word_is(src, i, n, "const") or scan_word_is(src, i, n, "let") or scan_word_is(src, i, n, "type")
+}
+
+# Note the names that src[from, to) declares outside every bracket.
+function pn_collect(src: ptr<u8>, from: i32, to: i32, module: i32, names: ptr<TopName>, count: i32) -> i32 {
+    let mut n: i32 = count
+    let mut depth: i32 = 0
+    let mut exported: bool = false
+    let mut i: i32 = from
+    while i < to {
+        let past: i32 = scan_opaque_end(src, i, to)
+        if past > i {
+            i = past
+            continue
+        }
+        let c: i32 = src[i] as i32
+        if scan_is_ident(c) == false {
+            if c == 40 or c == 91 or c == 123 {
+                depth = depth + 1
+            } elif c == 41 or c == 93 or c == 125 {
+                depth = depth - 1
+            }
+            i = i + 1
+            continue
+        }
+        let e: i32 = scan_ident_end(src, i, to)
+        if depth == 0 and pn_declares(src, i, to) {
+            let mut s: i32 = scan_skip(src, e, to)
+            if scan_word_is(src, s, to, "mut") {
+                s = scan_skip(src, s + 3, to)
+            }
+            let end: i32 = scan_ident_end(src, s, to)
+            if end > s and n < PN_MAX {
+                names[n] = TopName { s: s, e: end, module: module, exported: exported }
+                n = n + 1
+            }
+            exported = false
+            i = if end > e { end } else { e }
+            continue
+        }
+        if depth == 0 {
+            exported = scan_word_is(src, i, to, "export")
+        }
+        i = e
+    }
+    return n
+}
+
+function pn_same(src: ptr<u8>, a: i32, ae: i32, b: i32, be: i32) -> bool {
+    if ae - a != be - b {
+        return false
+    }
+    for k in 0..ae - a {
+        if src[a + k] != src[b + k] {
+            return false
+        }
+    }
+    return true
+}
+
+# True when another module has the name too and keeps it.
+function pn_taken(src: ptr<u8>, names: ptr<TopName>, count: i32, k: i32) -> bool {
+    if names[k].exported {
+        return false
+    }
+    for j in 0..count {
+        if names[j].module != names[k].module and (names[j].exported or names[j].module < names[k].module) {
+            if pn_same(src, names[j].s, names[j].e, names[k].s, names[k].e) {
+                return true
+            }
+        }
+    }
+    return false
+}
+
+# True when src[s, e) is the name of a field: `p.name`, or `name:` directly
+# inside braces without a `let`.
+function pn_is_field(src: ptr<u8>, from: i32, s: i32, e: i32, to: i32, open: i32) -> bool {
+    let mut b: i32 = s - 1
+    while b >= from and (src[b] == 32 or src[b] == 9 or src[b] == 10) {
+        b = b - 1
+    }
+    if b >= from and src[b] == 46 {
+        return b == from or src[b - 1] != 46
+    }
+    let after: i32 = scan_skip(src, e, to)
+    if open != 123 or after >= to or src[after] != 58 {
+        return false
+    }
+    let word_end: i32 = b + 1
+    while b >= from and scan_is_ident(src[b] as i32) {
+        b = b - 1
+    }
+    return scan_word_is(src, b + 1, word_end, "let") == false and scan_word_is(src, b + 1, word_end, "mut") == false
+}
+
+# Copy src[from, to) to `out` with the names of `module` that are taken
+# renamed.
+function pn_rename(src: ptr<u8>, from: i32, to: i32, module: i32, names: ptr<TopName>, taken: ptr<u8>, count: i32, out: ptr<ByteBuf>) {
+    let mut open: array<i32, 256> = [0; 256]
+    let mut depth: i32 = 0
+    let mut done: i32 = from
+    let mut i: i32 = from
+    while i < to {
+        let past: i32 = scan_opaque_end(src, i, to)
+        if past > i {
+            i = past
+            continue
+        }
+        let c: i32 = src[i] as i32
+        if scan_is_ident(c) == false {
+            if c == 40 or c == 91 or c == 123 {
+                depth = depth + 1
+                if depth < PN_DEPTH {
+                    open[depth] = c
+                }
+            } elif (c == 41 or c == 93 or c == 125) and depth > 0 {
+                depth = depth - 1
+            }
+            i = i + 1
+            continue
+        }
+        let e: i32 = scan_ident_end(src, i, to)
+        for k in 0..count {
+            if taken[k] == 1 and names[k].module == module and pn_same(src, names[k].s, names[k].e, i, e) {
+                let inside: i32 = if depth < PN_DEPTH { open[depth] } else { 0 }
+                if pn_is_field(src, from, i, e, to, inside) == false {
+                    bb_put_span(out, src, done, e)
+                    bb_puts(out, "__c")
+                    bb_put_i32(out, module)
+                    done = e
+                }
+                break
+            }
+        }
+        i = e
+    }
+    bb_put_span(out, src, done, to)
+}
+
+# src[0..n] holds `modules` texts; the k-th one ends at ends[k]. Returns the new
+# length, or -1 when the text no longer fits in cap.
+export function flowc_separate_private_names(src: ptr<u8>, n: i32, cap: i32, ends: ptr<i32>, modules: i32) -> i32 {
+    let names: ptr<TopName> = calloc(PN_MAX as i64, sizeof<TopName>()) as ptr<TopName>
+    let taken: ptr<u8> = calloc(PN_MAX as i64, 1) as ptr<u8>
+    if names == null or taken == null {
+        return 0 - 1
+    }
+    defer free(names as ptr<void>)
+    defer free(taken as ptr<void>)
+    let mut count: i32 = 0
+    for m in 0..modules {
+        let from: i32 = if m == 0 { 0 } else { ends[m - 1] }
+        count = pn_collect(src, from, ends[m], m, names, count)
+    }
+    let mut any: bool = false
+    for k in 0..count {
+        if pn_taken(src, names, count, k) {
+            taken[k] = 1
+            any = true
+        }
+    }
+    if any == false {
+        return n
+    }
+    let out: ptr<ByteBuf> = bb_new(n + 4096)
+    defer bb_free(out)
+    for m in 0..modules {
+        let from: i32 = if m == 0 { 0 } else { ends[m - 1] }
+        pn_rename(src, from, ends[m], m, names, taken, count, out)
+    }
+    if out.len + 1 > cap {
+        return 0 - 1
+    }
+    for k in 0..out.len {
+        src[k] = out.p[k]
+    }
+    src[out.len] = 0
+    return out.len
+}

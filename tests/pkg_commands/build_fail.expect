@@ -1,6 +1,12 @@
 $ flow build
 [94mBuilding broken...[0m
 [91mBuild failed:[0m
+[0;34mℹ️  Compiling @ROOT@/build/pkg-commands/build_fail/src/main.flow (host=flowc)...[0m
+[0;34mℹ️  flowc emit via FLOWC
+flowc emit: parse failed
+@ROOT@/build/pkg-commands/build_fail/src/main.flow:1:34: parse error: unexpected token '}' (byte 33)
+flowc emit: arena_len=4
+[0;31m❌ flowc could not compile @ROOT@/build/pkg-commands/build_fail/src/main.flow[0m
 
 [exit 1]
 == files

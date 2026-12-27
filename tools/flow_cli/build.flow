@@ -80,6 +80,13 @@ export function parse_program_backend(args: ptr<ProcStrs>) -> Parsed {
             i = i + 1
         } elif s_eq(a, "--show-flags") {
             show = true
+        } elif s_len(a) == 3 and s_starts(a, "-O") {
+            env_set("FLOW_OPT_LEVEL", s_from(a, 2))
+        } elif s_eq(a, "--lenient") {
+            env_set("FLOWC_LENIENT", "1")
+        } elif s_eq(a, "--strict") {
+            env_set("FLOWC_LENIENT", "0")
+            env_set("FLOWC_STRICT_EFFECTS", "1")
         } elif s_starts(a, "-") {
             error("Unknown option: " + a)
             cli_exit(1)
@@ -97,6 +104,9 @@ export function parse_program_backend(args: ptr<ProcStrs>) -> Parsed {
         if s_len(program) == 0 {
             cli_exit(0)
         }
+    }
+    if s_len(program) == 0 {
+        program = project_entry()
     }
     env_set("FLOW_CPU_BACKEND", backend)
     let _mp: i32 = apply_manifest_profile(program)
@@ -338,6 +348,9 @@ export function debug_program(args: ptr<ProcStrs>) -> i32 {
             }
         }
         i = i + 1
+    }
+    if s_len(program) == 0 {
+        program = project_entry()
     }
     require_flow_file(program)
     let basename: string = path_stem(program, ".flow")

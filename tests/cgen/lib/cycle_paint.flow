@@ -1,0 +1,13 @@
+import .cycle_shapes { Scene, Shape, shape_area, scene_area }
+
+export struct Brush { size: i32 }
+
+function twice(x: i32) -> i32 { return x + x + 1 }
+
+export function brush_cost(b: Brush) -> i32 { return b.size }
+
+export function paint_scene(s: ptr<Scene>, coats: i32) -> i32 {
+    if coats == 0 { return scene_area(s) }
+    let first: Shape = s.shapes[0]
+    return twice(shape_area(first)) + paint_scene(s, coats - 1)
+}

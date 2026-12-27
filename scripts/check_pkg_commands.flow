@@ -317,7 +317,7 @@ function cases_init() {
     begin("init_keeps_files")
     put("src/main.flow", "# mine\n")
     put(".gitignore", "mine/\n")
-    run0(argsw("init keep"))
+    run0(args1("init"))
     finish()
 
     begin("init_extra_args")

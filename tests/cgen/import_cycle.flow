@@ -1,0 +1,10 @@
+# Two modules that import each other, with structs that hold each other.
+import .lib.cycle_shapes { Shape, Scene, scene_area }
+import .lib.cycle_paint { Brush, paint_scene }
+
+function main() -> i32 {
+    let mut scene: Scene = Scene { shapes: [Shape { w: 2, h: 3 }, Shape { w: 4, h: 5 }], brush: Brush { size: 2 } }
+    println(scene_area(&scene))
+    println(paint_scene(&scene, 2))
+    return 0
+}

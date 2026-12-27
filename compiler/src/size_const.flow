@@ -1,0 +1,336 @@
+# @module compiler.size_const
+# @means  Writes the value of a constant where an array takes its size from
+#         one, before the program is parsed.
+#
+#   const WIDTH: i32 = 8
+#   let row: array<u8, WIDTH * 2> = [0; WIDTH * 2]
+#
+# becomes `let row: array<u8, 16> = [0; 16]`. A size may use integer
+# constants of the module and of the modules it imports, with `+ - * / % <<`
+# and parentheses. A shift goes inside parentheses or in the constant itself.
+
+import .src_scan { scan_ident_end, scan_is_ident, scan_is_space, scan_opaque_end, scan_skip, scan_text, scan_trim, scan_word_is }
+import .bytebuf { ByteBuf, bb_new, bb_free, bb_puts, bb_put_i64, bb_put_span }
+
+extern {
+    function calloc(n: i64, size: i64) -> ptr<void>
+    function realloc(p: ptr<void>, n: i64) -> ptr<void>
+    function free(p: ptr<void>)
+}
+
+export struct SizeConsts {
+    names: ptr<string>,
+    values: ptr<i64>,
+    n: i32,
+    cap: i32
+}
+
+export function size_consts_new() -> ptr<SizeConsts> {
+    return calloc(1, sizeof<SizeConsts>()) as ptr<SizeConsts>
+}
+
+export function size_consts_add(t: ptr<SizeConsts>, name: string, value: i64) {
+    if t.n == t.cap {
+        t.cap = t.cap * 2 + 64
+        t.names = realloc(t.names as ptr<void>, t.cap as i64 * 8) as ptr<string>
+        t.values = realloc(t.values as ptr<void>, t.cap as i64 * 8) as ptr<i64>
+    }
+    t.names[t.n] = name
+    t.values[t.n] = value
+    t.n = t.n + 1
+}
+
+# Add the constants of `from`.
+export function size_consts_merge(t: ptr<SizeConsts>, from: ptr<SizeConsts>) {
+    for i in 0..from.n {
+        size_consts_add(t, from.names[i], from.values[i])
+    }
+}
+
+# A reader over src[at, end) that adds up one expression.
+struct SizeExpr { src: ptr<u8>, at: i32, end: i32, ok: bool, t: ptr<SizeConsts> }
+
+function sc_peek(x: ptr<SizeExpr>) -> i32 {
+    while x.at < x.end and scan_is_space(x.src[x.at] as i32) {
+        x.at = x.at + 1
+    }
+    return if x.at < x.end { x.src[x.at] as i32 } else { 0 }
+}
+
+function sc_number(x: ptr<SizeExpr>, s: i32, e: i32) -> i64 {
+    let src: ptr<u8> = x.src
+    let mut v: i64 = 0
+    let mut k: i32 = s
+    let mut base: i64 = 10
+    if e - s > 2 and src[s] == 48 and (src[s + 1] == 120 or src[s + 1] == 88) {
+        base = 16
+        k = s + 2
+    }
+    while k < e {
+        let c: i32 = src[k] as i32
+        let mut d: i32 = 99
+        if c >= 48 and c <= 57 {
+            d = c - 48
+        } elif c >= 97 and c <= 102 {
+            d = c - 87
+        } elif c >= 65 and c <= 70 {
+            d = c - 55
+        }
+        if c != 95 {
+            if d as i64 >= base {
+                x.ok = false
+                return 0
+            }
+            v = v * base + d as i64
+        }
+        k = k + 1
+    }
+    return v
+}
+
+function sc_sum(x: ptr<SizeExpr>) -> i64
+
+function sc_atom(x: ptr<SizeExpr>) -> i64 {
+    let c: i32 = sc_peek(x)
+    if c == 45 {
+        x.at = x.at + 1
+        return 0 - sc_atom(x)
+    }
+    if c == 40 {
+        x.at = x.at + 1
+        let v: i64 = sc_sum(x)
+        if sc_peek(x) != 41 {
+            x.ok = false
+        }
+        x.at = x.at + 1
+        return v
+    }
+    let s: i32 = x.at
+    let e: i32 = scan_ident_end(x.src, s, x.end)
+    x.at = e
+    if e == s {
+        x.ok = false
+        return 0
+    }
+    if c >= 48 and c <= 57 {
+        return sc_number(x, s, e)
+    }
+    for i in 0..x.t.n {
+        if scan_word_is(x.src, s, x.end, x.t.names[i]) {
+            return x.t.values[i]
+        }
+    }
+    x.ok = false
+    return 0
+}
+
+function sc_product(x: ptr<SizeExpr>) -> i64 {
+    let mut v: i64 = sc_atom(x)
+    while x.ok {
+        let c: i32 = sc_peek(x)
+        if c != 42 and c != 47 and c != 37 {
+            break
+        }
+        x.at = x.at + 1
+        let r: i64 = sc_atom(x)
+        if c == 42 {
+            v = v * r
+        } elif r == 0 {
+            x.ok = false
+        } elif c == 47 {
+            v = v / r
+        } else {
+            v = v % r
+        }
+    }
+    return v
+}
+
+function sc_sum(x: ptr<SizeExpr>) -> i64 {
+    let mut v: i64 = sc_product(x)
+    while x.ok {
+        let c: i32 = sc_peek(x)
+        if c == 43 or c == 45 {
+            x.at = x.at + 1
+            let r: i64 = sc_product(x)
+            v = if c == 43 { v + r } else { v - r }
+        } elif c == 60 and x.at + 1 < x.end and x.src[x.at + 1] == 60 {
+            x.at = x.at + 2
+            let r: i64 = sc_product(x)
+            if r < 0 or r > 62 {
+                x.ok = false
+                return 0
+            }
+            v = v << r
+        } else {
+            break
+        }
+    }
+    return v
+}
+
+# The value of src[s, e), when constants alone make it up.
+function sc_value(src: ptr<u8>, s: i32, e: i32, t: ptr<SizeConsts>, value: ptr<i64>) -> bool {
+    let mut x: SizeExpr = SizeExpr { src: src, at: s, end: e, ok: true, t: t }
+    value[0] = sc_sum(&x)
+    return x.ok and sc_peek(&x) == 0
+}
+
+# Add the integer constants that src[0..n] declares at the top level, each one
+# with what `t` knows by then.
+export function size_consts_scan(t: ptr<SizeConsts>, src: ptr<u8>, n: i32) {
+    let mut depth: i32 = 0
+    let mut i: i32 = 0
+    while i < n {
+        let past: i32 = scan_opaque_end(src, i, n)
+        if past > i {
+            i = past
+            continue
+        }
+        let c: i32 = src[i] as i32
+        if scan_is_ident(c) == false {
+            if c == 123 or c == 40 or c == 91 {
+                depth = depth + 1
+            } elif c == 125 or c == 41 or c == 93 {
+                depth = depth - 1
+            }
+            i = i + 1
+            continue
+        }
+        let e: i32 = scan_ident_end(src, i, n)
+        if depth == 0 and scan_word_is(src, i, n, "const") {
+            let s: i32 = scan_skip(src, e, n)
+            let se: i32 = scan_ident_end(src, s, n)
+            let mut k: i32 = se
+            while k < n and src[k] != 61 and src[k] != 10 {
+                k = k + 1
+            }
+            if se > s and k < n and src[k] == 61 {
+                let mut end: i32 = k + 1
+                while end < n and src[end] != 10 and src[end] != 35 {
+                    end = end + 1
+                }
+                let mut value: i64 = 0
+                if sc_value(src, k + 1, scan_trim(src, k + 1, end), t, &value) {
+                    size_consts_add(t, scan_text(src, s, se), value)
+                }
+                i = end
+                continue
+            }
+        }
+        i = e
+    }
+}
+
+# The next array size at or after i that is not a plain number: `array<T, X>`
+# or `[v; X]`. Writes its bounds to at[0] and at[1]. Returns where to look
+# from next, or n when there is none.
+function sc_next(src: ptr<u8>, i: i32, n: i32, at: ptr<i32>) -> i32 {
+    let mut k: i32 = i
+    while k < n {
+        let past: i32 = scan_opaque_end(src, k, n)
+        if past > k {
+            k = past
+            continue
+        }
+        if src[k] == 59 {
+            # Only `[v; n]` has a semicolon that ends at a `]`.
+            let mut e: i32 = k + 1
+            let mut depth: i32 = 0
+            while e < n and src[e] != 10 and (depth > 0 or src[e] != 93) {
+                if src[e] == 40 or src[e] == 91 {
+                    depth = depth + 1
+                } elif src[e] == 41 or src[e] == 93 {
+                    depth = depth - 1
+                }
+                e = e + 1
+            }
+            if e < n and src[e] == 93 and sc_named(src, k + 1, e) {
+                at[0] = scan_skip(src, k + 1, e)
+                at[1] = scan_trim(src, at[0], e)
+                return e
+            }
+            k = k + 1
+            continue
+        }
+        if scan_is_ident(src[k] as i32) == false {
+            k = k + 1
+            continue
+        }
+        let e: i32 = scan_ident_end(src, k, n)
+        if scan_word_is(src, k, n, "array") and e < n and src[e] == 60 {
+            let mut depth: i32 = 1
+            let mut comma: i32 = 0
+            let mut j: i32 = e + 1
+            while j < n and depth > 0 and src[j] != 10 {
+                let c: i32 = src[j] as i32
+                if c == 60 or c == 40 or c == 91 {
+                    depth = depth + 1
+                } elif (c == 62 and src[j - 1] != 45) or c == 41 or c == 93 {
+                    depth = depth - 1
+                } elif c == 44 and depth == 1 {
+                    comma = j
+                }
+                j = j + 1
+            }
+            if depth == 0 and comma > 0 and sc_named(src, comma + 1, j - 1) {
+                at[0] = scan_skip(src, comma + 1, j - 1)
+                at[1] = scan_trim(src, at[0], j - 1)
+                # The element type may hold a size of its own.
+                return e
+            }
+        }
+        k = e
+    }
+    return n
+}
+
+# True when src[s, e) is more than a number.
+function sc_named(src: ptr<u8>, s: i32, e: i32) -> bool {
+    let mut k: i32 = s
+    while k < e {
+        let c: i32 = src[k] as i32
+        if scan_is_space(c) == false and (c < 48 or c > 57) {
+            return true
+        }
+        k = k + 1
+    }
+    return false
+}
+
+# True when some array size in src[0..n] is more than a number.
+export function size_const_used(src: ptr<u8>, n: i32) -> bool {
+    let mut at: array<i32, 2> = [0, 0]
+    return sc_next(src, 0, n, &at[0]) < n
+}
+
+# Write the values. A size that is not made of constants stays, for the
+# parser to judge. Returns the new length, or -1 when src has no room.
+export function size_const_lower_in_place(t: ptr<SizeConsts>, src: ptr<u8>, n: i32, cap: i32) -> i32 {
+    let mut at: array<i32, 2> = [0, 0]
+    let out: ptr<ByteBuf> = bb_new(n + 4096)
+    defer bb_free(out)
+    let mut done: i32 = 0
+    let mut i: i32 = sc_next(src, 0, n, &at[0])
+    while i < n {
+        let mut value: i64 = 0
+        if at[0] >= done and sc_value(src, at[0], at[1], t, &value) and value >= 0 {
+            bb_put_span(out, src, done, at[0])
+            bb_put_i64(out, value)
+            done = at[1]
+        }
+        i = sc_next(src, i, n, &at[0])
+    }
+    if done == 0 {
+        return n
+    }
+    bb_put_span(out, src, done, n)
+    if out.len + 1 > cap {
+        return 0 - 1
+    }
+    for k in 0..out.len {
+        src[k] = out.p[k]
+    }
+    src[out.len] = 0
+    return out.len
+}

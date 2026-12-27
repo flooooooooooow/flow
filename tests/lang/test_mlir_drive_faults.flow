@@ -69,6 +69,8 @@ function program_lines(log: string) -> string {
 function run_with(root: string, dir: string, path: string, backend: string) -> string {
     let argv: ptr<ProcStrs> = sl_of3(root + "/flow", "run", path)
     sl_push(argv, "--backend=" + backend)
+    # One program keeps the address of a local on purpose.
+    sl_push(argv, "--lenient")
     let c: ptr<ProcCmd> = cmd(argv)
     cmd_cwd(c, dir)
     let log: string = capture_merged(c)

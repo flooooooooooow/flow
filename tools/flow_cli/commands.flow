@@ -391,40 +391,6 @@ export function cmd_explain(args: ptr<ProcStrs>) -> i32 {
 # examples
 # ---------------------------------------------------------------------------
 
-# sed -n 's/^entry[[:space:]]*=[[:space:]]*"\([^"]*\)"/\1/p' | head -n 1
-function toml_entry(manifest: string) -> string {
-    let lines: ptr<ProcStrs> = s_lines(read_text(manifest))
-    let mut i: i32 = 0
-    while i < sl_len(lines) {
-        let l: string = sl_get(lines, i)
-        i = i + 1
-        if not s_starts(l, "entry") {
-            continue
-        }
-        let mut j: i32 = 5
-        let n: i32 = s_len(l)
-        while j < n and (s_byte(l, j) == 32 or s_byte(l, j) == 9) {
-            j = j + 1
-        }
-        if j >= n or s_byte(l, j) != 61 {
-            continue
-        }
-        j = j + 1
-        while j < n and (s_byte(l, j) == 32 or s_byte(l, j) == 9) {
-            j = j + 1
-        }
-        if j >= n or s_byte(l, j) != 34 {
-            continue
-        }
-        let close: i32 = s_find_byte(l, 34, j + 1)
-        if close < 0 {
-            continue
-        }
-        return s_slice(l, j + 1, close) + s_from(l, close + 1)
-    }
-    return ""
-}
-
 # printf "  %-20s %s\n"
 function pad20(s: string) -> string {
     let mut r: string = s

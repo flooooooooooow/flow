@@ -8533,11 +8533,31 @@ function flowc_cgen_bounds_span_base(w: ptr<CgenBuf>, arena: AstArena, src: ptr<
 # when its name is assigned, shadowed, or addressed. Element writes and value
 # arguments leave the two-word span value unchanged, so they remain eligible.
 function flowc_cgen_name_rebound_in_node(arena: AstArena, src: ptr<u8>, id: i32, ns: i32, ne: i32) -> i32 {
-    # AST fields can contain negative non-node sentinels. Never recurse
-    # through such values while proving a bounds check removable.
-    if id < 0 or id >= arena.len {
-        return 0
+    return flowc_cgen_name_rebound_from(arena, src, id, ns, ne, 0)
+}
+
+# A field of some nodes holds a number that is no node, and following those can
+# go round in a circle. Past the deepest nesting the answer is the safe one.
+function flowc_cgen_name_rebound_from(arena: AstArena, src: ptr<u8>, first: i32, ns: i32, ne: i32, depth: i32) -> i32 {
+    if depth > 400 {
+        return 1
     }
+    let mut id: i32 = first
+    let mut steps: i32 = 0
+    while id >= 0 and id < arena.len {
+        if flowc_cgen_name_rebound_at(arena, src, id, ns, ne, depth) == 1 {
+            return 1
+        }
+        id = arena.nodes[id].next
+        steps = steps + 1
+        if steps > arena.len {
+            return 1
+        }
+    }
+    return 0
+}
+
+function flowc_cgen_name_rebound_at(arena: AstArena, src: ptr<u8>, id: i32, ns: i32, ne: i32, depth: i32) -> i32 {
     let k: i32 = arena.nodes[id].kind
     if k == AST_LET or k == AST_PARAM or k == AST_FOR {
         if flowc_cgen_span_eq(src, arena.nodes[id].name_start, arena.nodes[id].name_end, ns, ne) == 1 {
@@ -8556,16 +8576,16 @@ function flowc_cgen_name_rebound_in_node(arena: AstArena, src: ptr<u8>, id: i32,
             return 1
         }
     }
-    if flowc_cgen_name_rebound_in_node(arena, src, arena.nodes[id].a, ns, ne) == 1 {
+    if flowc_cgen_name_rebound_from(arena, src, arena.nodes[id].a, ns, ne, depth + 1) == 1 {
         return 1
     }
-    if flowc_cgen_name_rebound_in_node(arena, src, arena.nodes[id].b, ns, ne) == 1 {
+    if flowc_cgen_name_rebound_from(arena, src, arena.nodes[id].b, ns, ne, depth + 1) == 1 {
         return 1
     }
-    if flowc_cgen_name_rebound_in_node(arena, src, arena.nodes[id].c, ns, ne) == 1 {
+    if flowc_cgen_name_rebound_from(arena, src, arena.nodes[id].c, ns, ne, depth + 1) == 1 {
         return 1
     }
-    return flowc_cgen_name_rebound_in_node(arena, src, arena.nodes[id].next, ns, ne)
+    return 0
 }
 
 # The local span whose `.len` can be loaded once for this range loop, or

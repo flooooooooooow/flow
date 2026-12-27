@@ -8,6 +8,9 @@ Flow supports logical dot paths, selected names, aliases, and package-local sibl
 
 See [Modules](../language/modules.md) and the module tests under `tests/lang/` for checked import/re-export examples. Older string-path imports remain supported in existing code but logical module paths are the preferred direction.
 
+Two modules may import each other. Each one can use the exported types and functions of the other, and
+a private name of one does not clash with the same private name in the other.
+
 ## 11.2 Exports
 
 Declarations are private unless exported:
@@ -55,11 +58,16 @@ local_dsp = { path = "../local_dsp" }
 Typical project operations are:
 
 ```bash
-./flow init meter
+flow init meter      # makes meter/ with flow.toml, src/main.flow and tests/
 cd meter
-../flow pkg install
-../flow build
+flow run             # the entry of flow.toml, from any directory of the project
+flow test            # tests/
+flow build           # build/meter
+flow pkg install     # the packages under [dependencies]
 ```
+
+`flow run -O0` skips optimization and is the quickest way to try an edit. Flow keeps the compiled
+object of a program and uses it again while the generated C, the flags and the headers stay the same.
 
 Resolved dependencies are recorded in `flow.lock`.
 

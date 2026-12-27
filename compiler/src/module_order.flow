@@ -1,0 +1,102 @@
+# @module compiler.module_order
+# @means  Orders the modules of a program so that each one comes after the
+#         modules it imports, and finds the ones that import each other.
+#
+# `needs` is an n by n table: needs[i * n + j] is 1 when module i imports
+# module j. The order keeps the order of discovery where the imports allow it.
+# Modules that import each other, directly or through others, come next to each
+# other and share a group.
+
+extern {
+    function calloc(n: i64, size: i64) -> ptr<void>
+    function free(p: ptr<void>)
+}
+
+# True when every module that i imports has a place.
+function mo_ready(needs: ptr<u8>, n: i32, i: i32, placed: ptr<u8>) -> bool {
+    for j in 0..n {
+        if needs[i * n + j] == 1 and placed[j] == 0 and j != i {
+            return false
+        }
+    }
+    return true
+}
+
+# Mark in `seen` what module i reaches among the modules without a place, and
+# return how many there are.
+function mo_reach(needs: ptr<u8>, n: i32, i: i32, placed: ptr<u8>, seen: ptr<u8>, todo: ptr<i32>) -> i32 {
+    for j in 0..n {
+        seen[j] = 0
+    }
+    seen[i] = 1
+    todo[0] = i
+    let mut count: i32 = 1
+    let mut at: i32 = 0
+    while at < count {
+        let m: i32 = todo[at]
+        at = at + 1
+        for j in 0..n {
+            if needs[m * n + j] == 1 and placed[j] == 0 and seen[j] == 0 {
+                seen[j] = 1
+                todo[count] = j
+                count = count + 1
+            }
+        }
+    }
+    return count
+}
+
+# Write the order to order[0..n] and the group of each place to group[0..n].
+# Returns the number of groups, or -1 without memory.
+export function flowc_module_order(needs: ptr<u8>, n: i32, order: ptr<i32>, group: ptr<i32>) -> i32 {
+    let placed: ptr<u8> = calloc(n as i64 + 1, 1) as ptr<u8>
+    let seen: ptr<u8> = calloc(n as i64 + 1, 1) as ptr<u8>
+    let todo: ptr<i32> = calloc(n as i64 + 1, 4) as ptr<i32>
+    if placed == null or seen == null or todo == null {
+        return 0 - 1
+    }
+    defer free(placed as ptr<void>)
+    defer free(seen as ptr<void>)
+    defer free(todo as ptr<void>)
+    let mut out: i32 = 0
+    let mut groups: i32 = 0
+    while out < n {
+        let before: i32 = out
+        for i in 0..n {
+            if placed[i] == 0 and mo_ready(needs, n, i, placed) {
+                placed[i] = 1
+                order[out] = i
+                group[out] = groups
+                out = out + 1
+                groups = groups + 1
+            }
+        }
+        if out > before {
+            continue
+        }
+        # Every module left waits for a cycle. The one that reaches the fewest
+        # is in a cycle that waits for nothing else.
+        let mut best: i32 = 0 - 1
+        let mut fewest: i32 = n + 1
+        for i in 0..n {
+            if placed[i] == 0 {
+                let count: i32 = mo_reach(needs, n, i, placed, seen, todo)
+                if count < fewest {
+                    fewest = count
+                    best = i
+                }
+            }
+        }
+        let _c: i32 = mo_reach(needs, n, best, placed, seen, todo)
+        for i in 0..n {
+            if seen[i] == 1 {
+                placed[i] = 1
+                order[out] = i
+                group[out] = groups
+                out = out + 1
+            }
+        }
+        groups = groups + 1
+    }
+    return groups
+}

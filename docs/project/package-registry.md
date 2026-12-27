@@ -58,7 +58,7 @@ Installed packages land in `flow_packages/<name>/` and are pinned in `flow.lock`
 
 | Command | What it does |
 |---------|----------------|
-| `./flow init [name]` | Create `flow.toml` + `src/main.flow` |
+| `./flow init [name]` | Start a project in this directory, or in a new directory `name` |
 | `./flow add foo` / `foo@^1.0` | Add a registry package |
 | `./flow add https://…/foo.git [--tag v0.1]` | Git URL shorthand (name inferred) |
 | `./flow add --git URL [--name foo] [--tag v0.1] [--subdir path]` | Git dependency |
@@ -66,7 +66,7 @@ Installed packages land in `flow_packages/<name>/` and are pinned in `flow.lock`
 | `./flow search [query]` | Search the package index |
 | `./flow info <package>` | Show versions / source |
 | `./flow publish` | Register this package in the local index |
-| `./flow build` | Build the project |
+| `./flow build` | Build the project to `build/<name>` |
 
 `./flow pkg <subcommand>` takes the same subcommands.
 

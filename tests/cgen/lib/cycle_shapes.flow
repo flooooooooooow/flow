@@ -1,0 +1,17 @@
+import .cycle_paint { Brush, brush_cost }
+
+export struct Shape { w: i32, h: i32 }
+
+export struct Scene { shapes: array<Shape, 2>, brush: Brush }
+
+const BASE: i32 = 100
+
+function twice(x: i32) -> i32 { return x * 2 }
+
+export function shape_area(s: Shape) -> i32 { return s.w * s.h }
+
+export function scene_area(s: ptr<Scene>) -> i32 {
+    let mut sum: i32 = 0
+    for i in 0..2 { sum = sum + shape_area(s.shapes[i]) }
+    return sum + twice(brush_cost(s.brush)) + BASE
+}

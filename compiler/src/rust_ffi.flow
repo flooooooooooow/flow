@@ -2001,7 +2001,7 @@ export function flowc_ffi_bundle_emit(entry_path: string, search_dir: string, ou
     let nmods: i32 = flowc_resolve_gather(entry_path, search_dir, project_root, path_store)
     let mut norder: i32 = 0
     if nmods > 0 {
-        norder = flowc_resolve_topo(path_store, nmods, search_dir, project_root, order_store)
+        norder = flowc_resolve_topo(path_store, nmods, search_dir, project_root, order_store, null)
     }
     if norder <= 0 {
         free(proj_buf)
