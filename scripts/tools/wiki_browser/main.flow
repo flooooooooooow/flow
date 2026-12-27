@@ -578,6 +578,13 @@ function run_verify() -> i32 {
         # Hero headline must survive the H1 promotion logic.
         check(failures, theme, "hero title visible", eval_bool(c, visible_expr(".wiki-hero-title"), tag) == 1, "")
 
+        let _home_mobile: ptr<Json> = cdp_call(c, "Emulation.setDeviceMetricsOverride", "{\"width\":390,\"height\":844,\"deviceScaleFactor\":1,\"mobile\":true}", true)
+        cdp_sleep(c, 250)
+        check(failures, theme, "home fits mobile viewport", eval_bool(c,
+            "document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('.wiki-hero-actions a')].every(a => {const r=a.getBoundingClientRect();return r.left>=0 && r.right<=innerWidth;})", tag) == 1, "")
+        check(failures, theme, "home has six task destinations", eval_int(c, count_expr(".wiki-doc-index a"), tag) == 6, "")
+        let _home_desktop: ptr<Json> = cdp_call(c, "Emulation.setDeviceMetricsOverride", "{\"width\":1500,\"height\":1000,\"deviceScaleFactor\":1,\"mobile\":false}", true)
+
         # Primary CTA must not be accent-on-accent.
         if eval_int(c, count_expr(".wiki-cta-primary"), tag) < 1 {
             ft_errln(tag + ": no .wiki-cta-primary element on " + base)

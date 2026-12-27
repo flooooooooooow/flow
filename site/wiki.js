@@ -35,7 +35,7 @@ function getPreferredTheme() {
         const stored = localStorage.getItem(THEME_STORAGE_KEY);
         if (stored === 'light' || stored === 'dark') return stored;
     } catch (_) { /* ignore */ }
-    return 'dark';
+    return 'light';
 }
 
 function applyTheme(theme) {
