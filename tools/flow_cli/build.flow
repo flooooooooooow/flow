@@ -589,7 +589,7 @@ export function compile_audio_program(program: string, backend: string) -> i32 {
     mkdir_p_or_exit(build_dir)
     if use_mlir {
         check_mlir_deps()
-        let ok1: bool = flow_emit_mlir(sl_of3("--lenient", program, build_dir + "/" + basename + ".mlir")) == 0
+        let ok1: bool = flow_emit_mlir(emit_mode_args(program, build_dir + "/" + basename + ".mlir")) == 0
         let mut ok: bool = ok1
         if ok1 {
             ok = mlir_lower(sl_of2(build_dir + "/" + basename + ".mlir", build_dir + "/" + basename + ".ll")) == 0

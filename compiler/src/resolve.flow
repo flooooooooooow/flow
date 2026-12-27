@@ -29,12 +29,14 @@ import .shader_dsl { flowc_shader_expand_in_place }
 import .cgen { flowc_cgen_emit_sigs, flowc_cgen_collect_sigs, flowc_cgen_export_missing }
 import .effects { flowc_eff_collect }
 import .strutil { flowc_strdup }
+import .src_scan { scan_text }
+import .import_names { ModuleNames, module_names, module_has_name }
 import .enum_lower { EnumTable, enum_table_new, enum_table_scan, enum_table_merge, enum_lower_in_place }
 import .impl_lower { impl_lower_in_place }
 import .dyn_lower { TraitTable, trait_table_new, trait_table_scan, trait_table_merge, dyn_lower_in_place }
 import .infer_calls { CallMods, flowc_call_mods_add, flowc_call_mods_free, flowc_call_mods_main, flowc_has_generic_fn, flowc_infer_calls }
-import .sem_model { Sem, sem_new, sem_add_module }
-import .sem_check { sem_build_module, sem_check_program, sem_report, sem_error_count, sem_fatal_count }
+import .sem_model { Sem, sem_new, sem_add_module, sem_err }
+import .sem_check { sem_build_module, sem_check_program, sem_report, sem_error_count, sem_fatal_count, sem_builtin_kind }
 import .typecheck {
     TcCtx,
     flowc_tc_init, flowc_tc_free, flowc_tc_reset_module,
@@ -3698,6 +3700,68 @@ function flowc_semcheck_visit(
     return n + 1
 }
 
+# The program's modules as flowc_bundle_semcheck reads them, for the names
+# their imports list.
+struct ImportNames {
+    paths: ptr<u8>,
+    deps: ptr<i32>,
+    ndeps: ptr<i32>,
+    max_deps: i32,
+    names: ptr<ptr<ModuleNames>>,
+    # The search that last visited each module.
+    seen: ptr<i32>,
+    search: i32
+}
+
+# True when module d has the name src[s..e], or one it imports does.
+function flowc_module_has(g: ptr<ImportNames>, d: i32, src: ptr<u8>, s: i32, e: i32) -> bool {
+    if g.seen[d] == g.search {
+        return false
+    }
+    g.seen[d] = g.search
+    if g.names[d] == null {
+        let path: string = (g.paths + d * FLOWC_RESOLVE_PATH_CAP) as string
+        let cap: i32 = flowc_src_cap(path, 65536)
+        let text: ptr<u8> = calloc(cap as i64, 1)
+        g.names[d] = module_names(text, flowc_read_file(path, text, cap - 1))
+        free(text)
+    }
+    if module_has_name(g.names[d], src, s, e) {
+        return true
+    }
+    let mut i: i32 = 0
+    while i < g.ndeps[d] {
+        if flowc_module_has(g, g.deps[d * g.max_deps + i], src, s, e) {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+# Report each name an import of module m lists that its module does not have.
+# The import nodes hold their module in c.
+function flowc_check_import_names(c: ptr<Sem>, m: i32, g: ptr<ImportNames>, arena: AstArena, src: ptr<u8>) {
+    let mut i: i32 = 0
+    while i < arena.len {
+        if arena.nodes[i].kind == AST_IMPORT and arena.nodes[i].b == AST_NONE and arena.nodes[i].c >= 0 {
+            let mut x: i32 = arena.nodes[i].a
+            while x != AST_NONE {
+                let s: i32 = arena.nodes[x].name_start
+                let e: i32 = arena.nodes[x].name_end
+                g.search = g.search + 1
+                if arena.nodes[x].kind == AST_IDENT and flowc_module_has(g, arena.nodes[i].c, src, s, e) == false and sem_builtin_kind(scan_text(src, s, e)) == 0 {
+                    c.cm = m
+                    c.pos = s
+                    sem_err(c, "'" + scan_text(src, s, e) + "' is not declared in " + scan_text(src, arena.nodes[i].name_start, arena.nodes[i].name_end))
+                }
+                x = arena.nodes[x].next
+            }
+        }
+        i = i + 1
+    }
+}
+
 function flowc_bundle_semcheck(
     all_store: ptr<u8>,
     all_n: i32,
@@ -3759,6 +3823,8 @@ function flowc_bundle_semcheck(
                 let plen: i32 = flowc_resolve_import_at(own, p.arena.nodes[ii].name_start, p.arena.nodes[ii].name_end, p.arena.nodes[ii].ival, mod_search, search_dir, project_root, imp_path)
                 if plen >= 0 {
                     let d: i32 = flowc_resolve_find_path(all_store, all_n, FLOWC_RESOLVE_PATH_CAP, imp_path)
+                    # The module, for flowc_check_import_names.
+                    p.arena.nodes[ii].c = d
                     if d >= 0 and ndeps[i] < max_deps {
                         deps[i * max_deps + ndeps[i]] = d
                         ndeps[i] = ndeps[i] + 1
@@ -3771,12 +3837,22 @@ function flowc_bundle_semcheck(
     }
     let norder: i32 = flowc_semcheck_visit(0, deps, ndeps, max_deps, state, order, 0)
     let c: ptr<Sem> = sem_new(flowc_resolve_strict())
+    let mut names: ImportNames = ImportNames {
+        paths: all_store,
+        deps: deps,
+        ndeps: ndeps,
+        max_deps: max_deps,
+        names: calloc(all_n as i64, 8) as ptr<ptr<ModuleNames>>,
+        seen: calloc(all_n as i64, 4) as ptr<i32>,
+        search: 0
+    }
     i = 0
     while i < norder {
         let k: i32 = order[i]
         let mpath2: string = (all_store + (k * FLOWC_RESOLVE_PATH_CAP)) as string
         let m: i32 = sem_add_module(c, arenas[k], roots[k], srcs[k], flowc_strdup(mpath2))
         sem_build_module(c, m, k == 0)
+        flowc_check_import_names(c, m, &names, arenas[k], srcs[k])
         i = i + 1
     }
     sem_check_program(c)

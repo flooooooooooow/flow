@@ -137,7 +137,7 @@ function bigint_normalize(a: BigInt) -> BigInt {
 }
 
 function bigint_add_abs(a: BigInt, b: BigInt) -> BigInt {
-    let n: i32 = a.len
+    let mut n: i32 = a.len
     if b.len > n {
         n = b.len
     }

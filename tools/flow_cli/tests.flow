@@ -101,7 +101,7 @@ function suite_keeps(rel: string) -> bool {
 }
 
 export function run_tests(args: ptr<ProcStrs>) -> i32 {
-    let mut strict_mode: string = "--lenient"
+    let mut strict_mode: string = ""
     let mut tier: string = "2"
     let n: i32 = sl_len(args)
     let mut i: i32 = 0
@@ -191,7 +191,7 @@ export function run_tests(args: ptr<ProcStrs>) -> i32 {
             if effects_permissive(program) {
                 effect_env = "FLOWC_PERMISSIVE_EFFECTS=1"
             }
-            if s_eq(strict_mode, "--strict") and s_contains(head, "flow:lenient") {
+            if not s_eq(strict_mode, "--lenient") and s_contains(head, "flow:lenient") {
                 file_mode = "--lenient"
                 warning("~ " + rel_path + " (marked flow:lenient)")
             }
@@ -201,7 +201,12 @@ export function run_tests(args: ptr<ProcStrs>) -> i32 {
             if s_len(effect_env) > 0 {
                 sl_push(envs, effect_env)
             }
-            let call: ptr<EmitCall> = flowc_emit_call(root(), sl_of3(file_mode, program, c_file), envs)
+            let emit_args: ptr<ProcStrs> = sl_new()
+            if s_len(file_mode) > 0 {
+                sl_push(emit_args, file_mode)
+            }
+            sl_push2(emit_args, program, c_file)
+            let call: ptr<EmitCall> = flowc_emit_call(root(), emit_args, envs)
             let mut transpile_output: string = s_chomp_all(sink_pop())
             let mut transpile_rc: i32 = call.rc
             if call.rc == 0 {

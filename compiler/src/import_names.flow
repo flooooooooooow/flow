@@ -1,0 +1,142 @@
+# @module compiler.import_names
+# @means  Which names a module has for an `import m { name }`, read from the
+#         module's text as written, so that traits, enums and the words of
+#         other source expansions count too.
+
+import .src_scan { scan_is_ident, scan_is_space, scan_ident_end, scan_opaque_end, scan_word_is }
+
+extern {
+    function calloc(n: i64, size: i64) -> ptr<u8>
+    function free(p: ptr<u8>) -> void
+}
+
+# The names one module declares, as hashes in an open table.
+export struct ModuleNames {
+    slots: ptr<u64>,
+    cap: i32,
+    n: i32,
+    # A C header or a theorem has names that are not in the text.
+    any: bool
+}
+
+function in_mix(h0: u64, src: ptr<u8>, s: i32, e: i32) -> u64 {
+    let mut h: u64 = h0
+    let mut i: i32 = s
+    while i < e {
+        h = (h ^ (src[i] as u64)) * (1099511628211 as u64)
+        i = i + 1
+    }
+    return h
+}
+
+# The hash of `Shape_dyn`, the struct that `trait Shape` brings with it.
+function in_hash_dyn(src: ptr<u8>, s: i32, e: i32) -> u64 {
+    return in_mix(in_hash(src, s, e), "_dyn" as ptr<u8>, 0, 4)
+}
+
+function in_hash(src: ptr<u8>, s: i32, e: i32) -> u64 {
+    let h: u64 = in_mix(14695981039346656037 as u64, src, s, e)
+    return if h == (0 as u64) { 1 as u64 } else { h }
+}
+
+# The slot that holds h, or the free one where it goes.
+function in_slot(t: ptr<ModuleNames>, h: u64) -> i32 {
+    let mut k: i32 = (h % (t.cap as u64)) as i32
+    while t.slots[k] != (0 as u64) and t.slots[k] != h {
+        k = k + 1
+        if k == t.cap {
+            k = 0
+        }
+    }
+    return k
+}
+
+function in_add(t: ptr<ModuleNames>, h: u64) {
+    if (t.n + 1) * 2 > t.cap {
+        let old: ptr<u64> = t.slots
+        let old_cap: i32 = t.cap
+        t.cap = old_cap * 2
+        t.slots = calloc(t.cap as i64, 8) as ptr<u64>
+        let mut i: i32 = 0
+        while i < old_cap {
+            if old[i] != (0 as u64) {
+                t.slots[in_slot(t, old[i])] = old[i]
+            }
+            i = i + 1
+        }
+        free(old as ptr<u8>)
+    }
+    let k: i32 = in_slot(t, h)
+    if t.slots[k] == (0 as u64) {
+        t.slots[k] = h
+        t.n = t.n + 1
+    }
+}
+
+# True when the word at src[s..] comes before a use of a name.
+function in_before_use(src: ptr<u8>, s: i32, n: i32) -> bool {
+    return scan_word_is(src, s, n, "return") or scan_word_is(src, s, n, "in") or scan_word_is(src, s, n, "if") or scan_word_is(src, s, n, "elif") or scan_word_is(src, s, n, "while") or scan_word_is(src, s, n, "and") or scan_word_is(src, s, n, "or") or scan_word_is(src, s, n, "not") or scan_word_is(src, s, n, "to") or scan_word_is(src, s, n, "as") or scan_word_is(src, s, n, "match") or scan_word_is(src, s, n, "with")
+}
+
+# The names src declares: those with a word such as `function`, `struct` or
+# `trait` right before them on their line, and those it imports by name.
+export function module_names(src: ptr<u8>, n: i32) -> ptr<ModuleNames> {
+    let t: ptr<ModuleNames> = calloc(1, sizeof<ModuleNames>()) as ptr<ModuleNames>
+    t.cap = 256
+    t.slots = calloc(256, 8) as ptr<u64>
+    # The word before i on the same line, and whether an import list is open.
+    let mut prev: i32 = 0 - 1
+    let mut import_line: bool = false
+    let mut importing: bool = false
+    let mut i: i32 = 0
+    while i < n {
+        let past: i32 = scan_opaque_end(src, i, n)
+        if past > i {
+            i = past
+            prev = 0 - 1
+            continue
+        }
+        let c: i32 = src[i] as i32
+        if scan_is_ident(c) == false {
+            if c == 64 and scan_word_is(src, i + 1, n, "cImport") {
+                t.any = true
+            }
+            if c == 123 {
+                importing = import_line
+            }
+            if c == 125 {
+                importing = false
+            }
+            if c == 10 or c == 123 {
+                import_line = false
+            }
+            if c == 10 or scan_is_space(c) == false {
+                prev = 0 - 1
+            }
+            i = i + 1
+            continue
+        }
+        let e: i32 = scan_ident_end(src, i, n)
+        if importing or (prev >= 0 and in_before_use(src, prev, n) == false) {
+            in_add(t, in_hash(src, i, e))
+            if prev >= 0 and scan_word_is(src, prev, n, "trait") {
+                in_add(t, in_hash_dyn(src, i, e))
+            }
+        }
+        # A theorem's name follows from its statement.
+        if prev < 0 and scan_word_is(src, i, n, "theorem") {
+            t.any = true
+        }
+        if scan_word_is(src, i, n, "import") {
+            import_line = true
+        }
+        prev = i
+        i = e
+    }
+    return t
+}
+
+# True when the module has the name src[s..e].
+export function module_has_name(t: ptr<ModuleNames>, src: ptr<u8>, s: i32, e: i32) -> bool {
+    return t.any or t.slots[in_slot(t, in_hash(src, s, e))] != (0 as u64)
+}

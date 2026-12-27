@@ -1,0 +1,2 @@
+# A type error stops the build with no flag.
+reject initialized with string but annotated as i32

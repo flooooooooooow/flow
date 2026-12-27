@@ -427,6 +427,8 @@ export function flow_emit_mlir(args: ptr<ProcStrs>) -> i32 {
     }
     if lenient {
         cmd_env(c, "FLOWC_LENIENT", "1")
+    } elif not env_isset("FLOWC_STRICT_EFFECTS") {
+        cmd_env(c, "FLOWC_STRICT_EFFECTS", "0")
     }
     # Forward generator-side opt-in transforms when flow mlir invokes the
     # compiler through flow-to-mlir. Affine CLI flags already won above.
@@ -905,6 +907,16 @@ export function mlir_spirv(args: ptr<ProcStrs>) -> i32 {
 # flow compile --backend=mlir
 # ---------------------------------------------------------------------------
 
+# flow_emit_mlir's arguments with --lenient when FLOWC_LENIENT=1 asks.
+export function emit_mode_args(program: string, mlir: string) -> ptr<ProcStrs> {
+    let l: ptr<ProcStrs> = sl_new()
+    if s_eq(env("FLOWC_LENIENT"), "1") {
+        sl_push(l, "--lenient")
+    }
+    sl_push2(l, program, mlir)
+    return l
+}
+
 export function compile_program_mlir(program: string) -> i32 {
     require_flow_file(program)
     let _m: string = flow_host_mode()
@@ -913,7 +925,7 @@ export function compile_program_mlir(program: string) -> i32 {
     let build_dir: string = build_root()
     mkdir_p_or_exit(build_dir)
     info("Compiling " + program + " (CPU backend=mlir)...")
-    if flow_emit_mlir(sl_of3("--lenient", program, build_dir + "/" + basename + ".mlir")) != 0 {
+    if flow_emit_mlir(emit_mode_args(program, build_dir + "/" + basename + ".mlir")) != 0 {
         error("FLOW MLIR compilation failed")
         cli_exit(1)
     }

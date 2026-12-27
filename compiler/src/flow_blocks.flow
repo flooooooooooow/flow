@@ -4511,8 +4511,10 @@ function fb_emit_init(c: ptr<Fb>, b: ptr<ByteBuf>, f: i32) {
         bb_puts(b, " = ")
         if c[0].mm_init[i3] >= 0 {
             fb_emit_expr(c, b, c[0].mm_init[i3])
-        } else {
+        } elif fb_is_float_type(c, c[0].mm_type[i3]) == 1 {
             bb_puts(b, "0.0")
+        } else {
+            fb_put_zero(c, b, c[0].mm_type[i3])
         }
         bb_puts(b, "; ")
         k = k + 1
@@ -4682,6 +4684,8 @@ function fb_emit_rk_stage(c: ptr<Fb>, b: ptr<ByteBuf>, f: i32, stage: string, sc
         bb_puts(b, " = y0_")
         fb_put_name(c, b, nm)
         bb_puts(b, " + ")
+        let dim: i32 = 1 - fb_is_float_type(c, c[0].mm_type[i])
+        if dim == 1 { bb_puts(b, "((") }
         bb_puts(b, stage)
         bb_putc(b, 95)
         fb_put_name(c, b, nm)
@@ -4692,6 +4696,11 @@ function fb_emit_rk_stage(c: ptr<Fb>, b: ptr<ByteBuf>, f: i32, stage: string, sc
             bb_puts(b, " * 0.5)")
         } else {
             fb_put_dt(c, b, i)
+        }
+        if dim == 1 {
+            bb_puts(b, ") as ")
+            fb_put_mtype(c, b, i)
+            bb_puts(b, ")")
         }
         bb_puts(b, "; ")
         k = k + 1
@@ -4742,7 +4751,10 @@ function fb_emit_rk4(c: ptr<Fb>, b: ptr<ByteBuf>, f: i32) {
         fb_put_self(c, b, nm)
         bb_puts(b, " = y0_")
         fb_put_name(c, b, nm)
-        bb_puts(b, " + (k1_")
+        bb_puts(b, " + ")
+        let dim: i32 = 1 - fb_is_float_type(c, c[0].mm_type[i3])
+        if dim == 1 { bb_puts(b, "((") }
+        bb_puts(b, "(k1_")
         fb_put_name(c, b, nm)
         bb_puts(b, " + k2_")
         fb_put_name(c, b, nm)
@@ -4752,7 +4764,13 @@ function fb_emit_rk4(c: ptr<Fb>, b: ptr<ByteBuf>, f: i32) {
         fb_put_name(c, b, nm)
         bb_puts(b, ") * (")
         fb_put_dt(c, b, i3)
-        bb_puts(b, " / 6.0); ")
+        bb_puts(b, " / 6.0)")
+        if dim == 1 {
+            bb_puts(b, ") as ")
+            fb_put_mtype(c, b, i3)
+            bb_puts(b, ")")
+        }
+        bb_puts(b, "; ")
         k = k + 1
     }
 }

@@ -1,10 +1,10 @@
 # Particle Physics - Returns pointer to data, JS reads from WASM memory
 
 function rand_lcg(seed: ptr<i32>) -> f64 {
-    let s: i32 = seed[0]
+    let mut s: i32 = seed[0]
     s = s * 1103515245 + 12345
     seed[0] = s
-    let val: i32 = s
+    let mut val: i32 = s
     if val < 0 {
         val = 0 - val
     }
@@ -34,10 +34,10 @@ function particle_step(p: ptr<f64>, w: f64, h: f64) -> i32 {
     for i in 0 to 200 {
         let idx: i32 = i * 4
         
-        let x: f64 = p[idx]
-        let y: f64 = p[idx + 1]
-        let vx: f64 = p[idx + 2]
-        let vy: f64 = p[idx + 3]
+        let mut x: f64 = p[idx]
+        let mut y: f64 = p[idx + 1]
+        let mut vx: f64 = p[idx + 2]
+        let mut vy: f64 = p[idx + 3]
         
         vy = vy + 0.2
         vx = vx * 0.997

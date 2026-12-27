@@ -1,0 +1,7 @@
+struct Label { text: string }
+
+function main() -> i32 {
+    let l: Label = Label { text: "a" }
+    let n: i32 = l.text
+    return n
+}

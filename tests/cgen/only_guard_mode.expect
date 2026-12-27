@@ -1,3 +1,4 @@
+flags --lenient
 # #1029
 env FLOWC_MODE=hot
 + reload_hook

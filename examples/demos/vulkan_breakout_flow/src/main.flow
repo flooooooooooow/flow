@@ -1,3 +1,4 @@
+import "stdlib/vulkan_abi_renderer.flow"
 import "stdlib/ui_layout.flow"
 
 effect Input {
@@ -106,7 +107,7 @@ function fill_instances(out: ptr<f32>, bricks: ptr<i32>, paddle_x: i32, ball_x: 
     let start_x: f32 = (width - board_w) * 0.5 + tile * 0.5
     let start_y: f32 = tile * 2.0
 
-    let count: i32 = 0
+    let mut count: i32 = 0
 
     ui_layout_set_view(_ui_state, width, height)
     ui_layout(24, 18, 1) {
@@ -115,9 +116,9 @@ function fill_instances(out: ptr<f32>, bricks: ptr<i32>, paddle_x: i32, ball_x: 
             count = push_rect_instance(out, count, rect, ui_layout_unit(_ui_state), 0.10, 0.12, 0.16)
         }
     }
-    let r: i32 = 0
+    let mut r: i32 = 0
     while r < rows {
-        let c: i32 = 0
+        let mut c: i32 = 0
         while c < cols {
             let idx: i32 = r * cols + c
             if bricks[idx] == 1 {
@@ -142,7 +143,7 @@ function fill_instances(out: ptr<f32>, bricks: ptr<i32>, paddle_x: i32, ball_x: 
 
     # Paddle: 4 tiles wide
     let paddle_y: f32 = height - tile * 2.0
-    let k: i32 = 0
+    let mut k: i32 = 0
     while k < 4 {
         let px: f32 = start_x + i32_to_f32(paddle_x + k) * tile
         let base2: i32 = count * 12
@@ -198,22 +199,22 @@ function game_loop(input: capability Input, renderer: capability Renderer, width
     ui_layout_bind(ui_state_store)
 
     let bricks: array<i32, 60> = [0]
-    let i: i32 = 0
+    let mut i: i32 = 0
     while i < 60 { bricks[i] = 1; i = i + 1 }
 
-    let paddle_x: i32 = 4
-    let ball_x: i32 = 5
-    let ball_y: i32 = 8
-    let ball_dx: i32 = 1
-    let ball_dy: i32 = 1
+    let mut paddle_x: i32 = 4
+    let mut ball_x: i32 = 5
+    let mut ball_y: i32 = 8
+    let mut ball_dx: i32 = 1
+    let mut ball_dy: i32 = 1
     let rng_buf: array<i32, 1> = [12345]
     let rng_ptr: ptr<i32> = rng_buf
 
-    let frame: i32 = 0
+    let mut frame: i32 = 0
     let step_interval: i32 = 2
 
-    let left_down: bool = false
-    let right_down: bool = false
+    let mut left_down: bool = false
+    let mut right_down: bool = false
 
     while input.should_close() == 0 {
         if renderer.begin_frame() == 0 {
@@ -288,7 +289,7 @@ function main() -> i32 {
     }
     let input: capability Input = 0
     let renderer: capability Renderer = 0
-    let result: i32 = 0
+    let mut result: i32 = 0
     handle Input, Renderer with VulkanRuntime {
         result = game_loop(input, renderer, width, height)
     }

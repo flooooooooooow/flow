@@ -11,8 +11,7 @@
 #
 # flowc does not parse the declarations. It collects a superset of the names
 # instead: every identifier in the preprocessed text, and the name of every
-# object-like `#define` (a function-like macro such as macOS's `htons` is
-# not a declaration, and the Python host did not know it either). A name in
+# `#define`, with those that take arguments, as `htons` on macOS. A name in
 # the set is left unchecked; a name outside it is an ordinary undefined
 # name, as it was for the Python checker.
 
@@ -49,7 +48,7 @@ function ch_command(pre: string, header: string, dir: string) -> string {
 }
 
 # Add every identifier of `cmd`'s output to `names`; with `defines`, only
-# the names of object-like `#define` lines. Returns the bytes read.
+# the names of `#define` lines. Returns the bytes read.
 function ch_scan(cmd: string, names: ptr<SemStrMap>, defines: bool) -> i32 {
     let fp: ptr<void> = popen(cmd, "r")
     if fp == null {
@@ -61,14 +60,13 @@ function ch_scan(cmd: string, names: ptr<SemStrMap>, defines: bool) -> i32 {
         let n: i32 = sem_s_len(buf as string)
         total = total + n
         if defines {
-            # `#define NAME value`: NAME followed by a space, not `(`.
             if sem_s_starts(buf as string, "#define ") {
                 let mut k: i32 = 8
                 let s: i32 = k
                 while k < n and ch_is_ident(buf[k] as i32) {
                     k = k + 1
                 }
-                if k > s and k < n and buf[k] == 32 {
+                if k > s and k < n and (buf[k] == 32 or buf[k] == 40) {
                     sem_sm_put(names, sem_s_span(buf, s, k), 1)
                 }
             }

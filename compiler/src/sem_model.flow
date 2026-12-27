@@ -76,6 +76,7 @@ export struct Sem {
     t: ptr<SemTys>,
     strict: bool,
     check_effect_rows: bool,
+    warn_effect_rows: bool,
     safety_profile: bool,
     flight_profile: bool,
     # modules
@@ -143,6 +144,12 @@ export struct Sem {
     opaque_c_types: ptr<SemStrMap>,
     generic_function_decls: ptr<SemStrMap>,
     active_type_params: ptr<SemStrVec>,
+    # The bound of each, or "".
+    active_type_bounds: ptr<SemStrVec>,
+    # The methods of each trait, "Trait\x01method", as an index into
+    # trait_rets: the return type as written.
+    trait_methods: ptr<SemStrMap>,
+    trait_rets: ptr<SemStrVec>,
     effect_types: ptr<SemStrMap>,
     capability_types: ptr<SemStrMap>,
     enum_decls: ptr<SemStrMap>,
@@ -281,6 +288,7 @@ export function sem_new(strict: bool) -> ptr<Sem> {
     # Stable effect checking is the default. The legacy zero/no-op fallback
     # remains available only through the explicit permissive environment.
     c.check_effect_rows = true
+    c.warn_effect_rows = false
     c.safety_profile = false
     c.flight_profile = false
     let prof: string = getenv("FLOW_PROFILE")
@@ -297,6 +305,9 @@ export function sem_new(strict: bool) -> ptr<Sem> {
         if sem_s_eq(se, "1") {
             c.check_effect_rows = true
         }
+        # A caller may handle the effect: say so and go on. The program
+        # stops at run time when none does.
+        c.warn_effect_rows = sem_s_eq(se, "0")
     }
     let pe: string = getenv("FLOWC_PERMISSIVE_EFFECTS")
     if pe as ptr<u8> != null and sem_s_eq(pe, "1") {
@@ -361,6 +372,9 @@ export function sem_new(strict: bool) -> ptr<Sem> {
     c.opaque_c_types = sem_sm_new()
     c.generic_function_decls = sem_sm_new()
     c.active_type_params = sem_sv_new()
+    c.active_type_bounds = sem_sv_new()
+    c.trait_methods = sem_sm_new()
+    c.trait_rets = sem_sv_new()
     c.effect_types = sem_sm_new()
     c.capability_types = sem_sm_new()
     c.enum_decls = sem_sm_new()
@@ -1213,6 +1227,43 @@ export function sem_substitute_pt(c: ptr<Sem>, pt: i32, map_names: ptr<SemStrVec
     return id2
 }
 
+# Where the first of `n` type arguments mangled in s[from..] ends, so that the
+# rest still holds n - 1: `Box_i32_f64` for two is `Box_i32` and `f64`. -1 when
+# no split names known types.
+function sem_mangled_arg_end(c: ptr<Sem>, s: string, from: i32, n: i32) -> i32 {
+    let len: i32 = sem_s_len(s)
+    if n == 1 {
+        return len
+    }
+    let mut i: i32 = from + 1
+    while i < len {
+        if sem_s_byte(s, i) == 95 and sem_mangled_known(c, sem_s_slice(s, from, i)) {
+            let mut at: i32 = i + 1
+            let mut left: i32 = n - 1
+            while left > 1 and at > 0 {
+                at = sem_mangled_arg_end(c, s, at, left) + 1
+                left = left - 1
+            }
+            if at > 0 and at < len and sem_mangled_known(c, sem_s_from(s, at)) {
+                return i
+            }
+        }
+        i = i + 1
+    }
+    return 0 - 1
+}
+
+function sem_mangled_known(c: ptr<Sem>, name: string) -> bool {
+    if sem_parse_named_scalar(c, name) >= 0 or sem_struct_entry(c, name) >= 0 {
+        return true
+    }
+    if sem_s_starts(name, "ptr_") or sem_s_starts(name, "memref_") or sem_s_starts(name, "array_") or sem_s_starts(name, "fn_") or sem_s_starts(name, "span_") {
+        return true
+    }
+    let us: i32 = sem_s_index_byte(name, 95)
+    return us > 0 and sem_sm_has(c.generic_struct_types, sem_s_slice(name, 0, us))
+}
+
 # _generic_type_args_from_name: (base name, type args) or false.
 function sem_generic_args_from_name(c: ptr<Sem>, name: string, out_base: ptr<SemStrVec>, out_args: ptr<SemIntVec>) -> bool {
     let us: i32 = sem_s_index_byte(name, 95)
@@ -1224,16 +1275,18 @@ function sem_generic_args_from_name(c: ptr<Sem>, name: string, out_base: ptr<Sem
     if g < 0 {
         return false
     }
-    let parts: ptr<SemStrVec> = sem_s_split(sem_s_from(name, us + 1), 95)
-    let n: i32 = sem_iv_get(c.se_tplen, g)
-    if parts.len < n {
-        return false
-    }
+    let mut n: i32 = sem_iv_get(c.se_tplen, g)
+    let rest: string = sem_s_from(name, us + 1)
     sem_sv_push(out_base, base)
-    let mut i: i32 = 0
-    while i < n {
-        sem_iv_push(out_args, sem_pt_mk(c.t, sem_sv_get(parts, i)))
-        i = i + 1
+    let mut at: i32 = 0
+    while n > 0 {
+        let e: i32 = sem_mangled_arg_end(c, rest, at, n)
+        if e <= at {
+            return false
+        }
+        sem_iv_push(out_args, sem_pt_mk(c.t, sem_s_slice(rest, at, e)))
+        at = e + 1
+        n = n - 1
     }
     return true
 }
@@ -1387,9 +1440,8 @@ export function sem_parse_type(c: ptr<Sem>, pt: i32) -> i32 {
     if se >= 0 {
         let k: i32 = sem_iv_get(c.se_kind, se)
         if k == SE_ALIAS {
-            let al: i32 = sem_ty_named(t, TK_TYPE_ALIAS, name)
-            t.base[al] = sem_parse_type(c, sem_iv_get(c.se_base, se))
-            return al
+            # Another name for the same type.
+            return sem_parse_type(c, sem_iv_get(c.se_base, se))
         }
         if k == SE_DISTINCT {
             let di: i32 = sem_ty_named(t, TK_DISTINCT, name)
@@ -1398,6 +1450,13 @@ export function sem_parse_type(c: ptr<Sem>, pt: i32) -> i32 {
             return di
         }
         return sem_ty_struct(t, name)
+    }
+    # `vec4<f32>` is a vector type of the MLIR backend.
+    if sem_s_starts(name, "vec") and sem_s_index_byte(name, 95) > 3 and sem_s_is_digit(sem_s_byte(name, 3)) {
+        let lane: i32 = sem_parse_named_scalar(c, sem_s_from(name, sem_s_index_byte(name, 95) + 1))
+        if lane >= 0 {
+            return 0 - 1
+        }
     }
     return sem_ty_named(t, TK_UNKNOWN, name)
 }
@@ -1790,6 +1849,10 @@ export function sem_can_coerce(c: ptr<Sem>, actual: i32, expected: i32) -> bool 
     if ka == TK_NULL and ke == TK_POINTER {
         return true
     }
+    # `let log: capability Log = 0`: a capability is a token.
+    if sem_tk_is_int(ka) and ke == TK_STRUCT and sem_s_starts(tys.name[expected], "capability_") {
+        return true
+    }
     if ka == TK_BOOL and sem_tk_is_numeric(ke) {
         return c.strict == false
     }
@@ -2031,6 +2094,9 @@ export function sem_can_cast(c: ptr<Sem>, actual: i32, target: i32) -> bool {
         return true
     }
     if kt == TK_POINTER and ka == TK_FUNCTION {
+        return true
+    }
+    if sem_is_byte_array(c, actual) and sem_is_byte_pointer(c, target) {
         return true
     }
     if ka == TK_ARRAY and kt == TK_POINTER {

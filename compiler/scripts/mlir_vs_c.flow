@@ -184,7 +184,7 @@ function ill_typed(file: string, dir: string) -> bool {
     env_set("FLOW_BUILD_ROOT", dir)
     env_set("FLOWC_LENIENT", "0")
     let rc: i32 = gl_run_file(sl_of3("./flow", "compile", file), dir + "/strict.log", GL_ERR_TO_OUT, BUILD_SECS)
-    env_unset("FLOWC_LENIENT")
+    env_set("FLOWC_LENIENT", "1")
     return rc != 0 and rc != 124 and rc != 137
 }
 
@@ -194,6 +194,7 @@ function worker(file: string, work: string, nondet: ptr<GlMap>, root: string) ->
     mkdir_p_or_exit(dir + "/c")
     mkdir_p_or_exit(dir + "/m")
     let base: string = path_stem(file, ".flow")
+    env_set("FLOWC_LENIENT", "1")
     let c_stage: string = build("c", file, dir + "/c")
     let m_stage: string = build("mlir", file, dir + "/m")
     if not s_empty(c_stage) {

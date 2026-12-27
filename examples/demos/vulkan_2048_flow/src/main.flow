@@ -174,7 +174,7 @@ function fill_instances(board: ptr<i32>, out: ptr<f32>, count: i32, width: f32, 
 
     ui_layout(state, 4, 4, 0) {
         ui_grid(state, 4, 4, 0, 0, 0, 0) {
-            let i: i32 = 0
+            let mut i: i32 = 0
             while i < count {
                 let rect: LayoutFrame = layout_next_rect(state)
                 let cell_size: f32 = i32_to_f32(rect.w) * state[0].unit
@@ -226,9 +226,9 @@ function set_px(buf: ptr<u8>, width: i32, height: i32, x: i32, y: i32, r: i32, g
 }
 
 function draw_rect(buf: ptr<u8>, width: i32, height: i32, x0: i32, y0: i32, x1: i32, y1: i32) -> void {
-    let y: i32 = y0
+    let mut y: i32 = y0
     while y < y1 {
-        let x: i32 = x0
+        let mut x: i32 = x0
         while x < x1 {
             set_px(buf, width, height, x, y, 255, 255, 255, 255)
             x = x + 1
@@ -274,14 +274,14 @@ function draw_digit(buf: ptr<u8>, width: i32, height: i32, ox: i32, oy: i32, w: 
 function draw_number(buf: ptr<u8>, width: i32, height: i32, cell_x: i32, cell_y: i32, cell_w: i32, cell_h: i32, value: i32) -> void {
     if value == 0 { return }
     let digits: array<i32, 4> = [0,0,0,0]
-    let tmp: i32 = value
-    let len: i32 = 0
+    let mut tmp: i32 = value
+    let mut len: i32 = 0
     while tmp > 0 && len < 4 {
         digits[len] = tmp % 10
         tmp = tmp / 10
         len = len + 1
     }
-    let i: i32 = 0
+    let mut i: i32 = 0
     while i < len / 2 {
         let t: i32 = digits[i]
         digits[i] = digits[len - 1 - i]
@@ -324,7 +324,7 @@ function main() -> i32 {
     memset(atlas, 0, atlas_size)
 
     let labels: array<i32, 12> = [0,2,4,8,16,32,64,128,256,512,1024,2048]
-    let li: i32 = 0
+    let mut li: i32 = 0
     while li < 12 {
         let value: i32 = labels[li]
         let cx: i32 = li * cell
@@ -374,11 +374,11 @@ function main() -> i32 {
     ]
     let layout_state: ptr<LayoutState> = layout_state_store
 
-    let left_down: bool = false
-    let right_down: bool = false
-    let up_down: bool = false
-    let down_down: bool = false
-    let restart_down: bool = false
+    let mut left_down: bool = false
+    let mut right_down: bool = false
+    let mut up_down: bool = false
+    let mut down_down: bool = false
+    let mut restart_down: bool = false
 
     while flow_vk_2048_should_close() == 0 && abi_renderer_begin_frame(renderer) == 1 {
         flow_vk_2048_poll()

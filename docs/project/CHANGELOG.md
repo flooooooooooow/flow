@@ -4,6 +4,19 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- CLI: a type error stops the build. `flow run`, `flow build`, `flow compile` and `flow test` used to
+  print it as a warning and hand the program to clang. `--lenient` or `FLOWC_LENIENT=1` brings the
+  warnings back, for a program that is being ported. An effect that no caller handles is a warning,
+  and an error with `--strict`. Covered by `tests/cgen/strict_default.flow`.
+- Compiler: `import m { name }` is an error at that name when `m` does not have it. Covered by
+  `tests/cgen/import_missing_name.flow`.
+- Type checker: accepts nested generic types, methods of a `T: Trait` parameter, `-z` on a complex
+  number, the f32 forms of the math functions, casts to a type from a C header, and macros with
+  arguments from one. It reports a method that the bound's trait does not have. Covered by
+  `tests/cgen/bound_missing_method.flow`.
+- `flow` blocks: states of a unit type get values of that unit, so the generated code type checks.
+- Compiler: a match on an integer can name an enum's variants by number, as `Shape_Line`. Covered by
+  `tests/cgen/enum_number_match.flow`.
 - Compiler (C and MLIR backends): `impl Type` gives a type methods, `impl<T> Type<T>` and
   `impl<T> Trait for Type<T>` do so for a generic one, and `&self` takes the receiver by pointer.
   A method without `self` is called as `Type.new()`. A method call works on any expression, and on a

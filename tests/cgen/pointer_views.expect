@@ -1,3 +1,4 @@
+flags --lenient
 exit 0
 stdout words 32768 402653184
 stdout bytes 0 128 24

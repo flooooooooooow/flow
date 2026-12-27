@@ -844,6 +844,10 @@ function en_body(p: ptr<EnumPass>, q: ptr<EnumPat>, a: ptr<EnumArms>, k: i32) {
 }
 
 # The match at i, when its arms name variants. Returns its end, or i.
+function en_is_int(t: string) -> bool {
+    return sem_s_eq(t, "i32") or sem_s_eq(t, "i64") or sem_s_eq(t, "u8") or sem_s_eq(t, "u32") or sem_s_eq(t, "u64") or sem_s_eq(t, "i8") or sem_s_eq(t, "i16") or sem_s_eq(t, "u16")
+}
+
 function en_match(p: ptr<EnumPass>, i: i32, stop: i32) -> i32 {
     let src: ptr<u8> = p[0].src
     let s: i32 = scan_skip(src, i + 5, stop)
@@ -883,6 +887,11 @@ function en_match(p: ptr<EnumPass>, i: i32, stop: i32) -> i32 {
     }
     let d: ptr<EnumDecl> = which[0]
     if d == null or p[0].bad {
+        free(a as ptr<u8>)
+        return i
+    }
+    # A match on an integer names the variants by number: `Shape_Line`.
+    if dotted == false and en_is_int(en_declared(src, s, scan_trim(src, s, open), i)) {
         free(a as ptr<u8>)
         return i
     }

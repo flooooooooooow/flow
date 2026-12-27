@@ -1,0 +1,16 @@
+enum Shape { Dot, Line }
+
+# The variants by number, on an integer.
+function sides(t: i32) -> i32 {
+    match t {
+        Shape_Dot => { return 0 }
+        Shape_Line => { return 7 }
+        _ => { return 9 }
+    }
+    return 1
+}
+
+function main() -> i32 {
+    println(sides(Shape_Dot), sides(Shape_Line), sides(5))
+    return 0
+}

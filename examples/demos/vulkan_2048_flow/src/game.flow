@@ -24,7 +24,7 @@ function board_get(b: ptr<i32>, r: i32, c: i32) -> i32 { return b[idx(r, c)] }
 function board_set(b: ptr<i32>, r: i32, c: i32, v: i32) -> void { b[idx(r, c)] = v }
 
 function board_clear(b: ptr<i32>) -> void {
-    let i: i32 = 0
+    let mut i: i32 = 0
     while i < 16 {
         b[i] = 0
         i = i + 1
@@ -32,8 +32,8 @@ function board_clear(b: ptr<i32>) -> void {
 }
 
 function count_empty(b: ptr<i32>) -> i32 {
-    let n: i32 = 0
-    let i: i32 = 0
+    let mut n: i32 = 0
+    let mut i: i32 = 0
     while i < 16 {
         if b[i] == 0 { n = n + 1 }
         i = i + 1
@@ -45,8 +45,8 @@ function spawn_tile(b: ptr<i32>, rng: ptr<i32>) -> bool {
     let empty: i32 = count_empty(b)
     if empty == 0 { return false }
     let target: i32 = (rng_next(rng) % empty)
-    let i: i32 = 0
-    let seen: i32 = 0
+    let mut i: i32 = 0
+    let mut seen: i32 = 0
     while i < 16 {
         if b[i] == 0 {
             if seen == target {
@@ -62,9 +62,9 @@ function spawn_tile(b: ptr<i32>, rng: ptr<i32>) -> bool {
 
 function can_move(b: ptr<i32>) -> bool {
     if count_empty(b) > 0 { return true }
-    let r: i32 = 0
+    let mut r: i32 = 0
     while r < 4 {
-        let c: i32 = 0
+        let mut c: i32 = 0
         while c < 4 {
             let v: i32 = board_get(b, r, c)
             if c < 3 && v == board_get(b, r, c + 1) { return true }
@@ -77,14 +77,14 @@ function can_move(b: ptr<i32>) -> bool {
 }
 
 function move_line(a0: i32, a1: i32, a2: i32, a3: i32) -> LineResult {
-    let v0: i32 = 0
-    let v1: i32 = 0
-    let v2: i32 = 0
-    let v3: i32 = 0
-    let gained: i32 = 0
+    let mut v0: i32 = 0
+    let mut v1: i32 = 0
+    let mut v2: i32 = 0
+    let mut v3: i32 = 0
+    let mut gained: i32 = 0
 
     # compress
-    let k: i32 = 0
+    let mut k: i32 = 0
     if a0 != 0 {
         if k == 0 { v0 = a0 }
         elif k == 1 { v1 = a0 }
@@ -138,9 +138,9 @@ function move_line(a0: i32, a1: i32, a2: i32, a3: i32) -> LineResult {
 }
 
 function move_left(b: ptr<i32>) -> MoveResult {
-    let moved: bool = false
-    let gained: i32 = 0
-    let r: i32 = 0
+    let mut moved: bool = false
+    let mut gained: i32 = 0
+    let mut r: i32 = 0
     while r < 4 {
         let a0: i32 = board_get(b, r, 0)
         let a1: i32 = board_get(b, r, 1)
@@ -159,9 +159,9 @@ function move_left(b: ptr<i32>) -> MoveResult {
 }
 
 function move_right(b: ptr<i32>) -> MoveResult {
-    let moved: bool = false
-    let gained: i32 = 0
-    let r: i32 = 0
+    let mut moved: bool = false
+    let mut gained: i32 = 0
+    let mut r: i32 = 0
     while r < 4 {
         let a0: i32 = board_get(b, r, 3)
         let a1: i32 = board_get(b, r, 2)
@@ -180,9 +180,9 @@ function move_right(b: ptr<i32>) -> MoveResult {
 }
 
 function move_up(b: ptr<i32>) -> MoveResult {
-    let moved: bool = false
-    let gained: i32 = 0
-    let c: i32 = 0
+    let mut moved: bool = false
+    let mut gained: i32 = 0
+    let mut c: i32 = 0
     while c < 4 {
         let a0: i32 = board_get(b, 0, c)
         let a1: i32 = board_get(b, 1, c)
@@ -201,9 +201,9 @@ function move_up(b: ptr<i32>) -> MoveResult {
 }
 
 function move_down(b: ptr<i32>) -> MoveResult {
-    let moved: bool = false
-    let gained: i32 = 0
-    let c: i32 = 0
+    let mut moved: bool = false
+    let mut gained: i32 = 0
+    let mut c: i32 = 0
     while c < 4 {
         let a0: i32 = board_get(b, 3, c)
         let a1: i32 = board_get(b, 2, c)
@@ -238,7 +238,7 @@ function flow_2048_step(board: ptr<i32>, score: ptr<i32>, rng: ptr<i32>, dir: i3
     }
     if !can_move(board) { return }
 
-    let res: MoveResult = MoveResult { moved: false, gained: 0 }
+    let mut res: MoveResult = MoveResult { moved: false, gained: 0 }
     if dir == 0 { res = move_left(board) }
     elif dir == 1 { res = move_right(board) }
     elif dir == 2 { res = move_up(board) }

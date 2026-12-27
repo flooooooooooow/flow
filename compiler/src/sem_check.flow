@@ -199,11 +199,67 @@ function sem_impl_markers(c: ptr<Sem>, offs: ptr<SemIntVec>, traits: ptr<SemStrV
     }
 }
 
+# The method whose name follows src[from], up to its return type.
+function sem_scan_trait_method(c: ptr<Sem>, tname: string, from: i32) -> i32 {
+    let src: ptr<u8> = c.src
+    let mut k: i32 = from
+    while sem_s_is_space(src[k] as i32) {
+        k = k + 1
+    }
+    let ns: i32 = k
+    while sem_s_is_alpha(src[k] as i32) or sem_s_is_digit(src[k] as i32) or src[k] == 95 {
+        k = k + 1
+    }
+    let name: string = sem_s_span(src, ns, k)
+    let mut depth: i32 = 0
+    while src[k] != 0 and (depth > 0 or src[k] != 41) {
+        if src[k] == 40 {
+            depth = depth + 1
+        }
+        if src[k] == 41 {
+            depth = depth - 1
+        }
+        k = k + 1
+        if depth == 1 and src[k] == 41 {
+            break
+        }
+    }
+    if src[k] != 0 {
+        k = k + 1
+    }
+    let end: i32 = k
+    let mut ret: string = ""
+    while src[k] == 32 {
+        k = k + 1
+    }
+    if src[k] == 45 and src[k + 1] == 62 {
+        k = k + 2
+        while src[k] == 32 {
+            k = k + 1
+        }
+        let rs: i32 = k
+        while src[k] != 0 and src[k] != 10 and src[k] != 123 and src[k] != 125 and src[k] != 35 {
+            k = k + 1
+        }
+        let mut re: i32 = k
+        while re > rs and src[re - 1] == 32 {
+            re = re - 1
+        }
+        ret = sem_s_span(src, rs, re)
+    } else {
+        k = end
+    }
+    sem_sm_put(c.trait_methods, tname + "\x01" + name, sem_sv_len(c.trait_rets))
+    sem_sv_push(c.trait_rets, ret)
+    return k
+}
+
 # Trait-method RT contracts (#766): inside `trait Name { ... }`, a method
 # signature written after `@rt_safe` is a contract on every impl of that
 # method. Records "Trait\x01method" in c.trait_rt_methods. The trait block
 # is skipped by the parser, so this reads the source from `from` (just
-# after the trait name) to the matching closing brace.
+# after the trait name) to the matching closing brace. Every method goes to
+# c.trait_methods with its return type.
 function sem_scan_trait_rt_methods(c: ptr<Sem>, tname: string, from: i32) {
     let src: ptr<u8> = c.src
     let mut i: i32 = from
@@ -229,6 +285,9 @@ function sem_scan_trait_rt_methods(c: ptr<Sem>, tname: string, from: i32) {
             if depth == 0 {
                 return
             }
+        } elif ch == 102 and depth == 1 and sem_s_span_is(src, i, i + 8, "function") and sem_s_is_space(src[i + 8] as i32) {
+            i = sem_scan_trait_method(c, tname, i + 8)
+            continue
         } elif ch == 64 and depth == 1 and sem_s_span_is(src, i + 1, i + 8, "rt_safe") and sem_s_is_alpha(src[i + 8] as i32) == false and sem_s_is_digit(src[i + 8] as i32) == false and src[i + 8] != 95 {
             let mut k: i32 = i + 8
             while sem_s_is_space(src[k] as i32) {
@@ -1816,6 +1875,11 @@ function sem_lookup_const_symbol(c: ptr<Sem>, name: string) -> i32 {
     return 0 - 1
 }
 
+# The names a kernel reads its place from, one for each axis.
+function sem_is_gpu_index(name: string) -> bool {
+    return sem_s_eq(name, "gpu_thread_id_x") or sem_s_eq(name, "gpu_thread_id_y") or sem_s_eq(name, "gpu_thread_id_z") or sem_s_eq(name, "gpu_block_id_x") or sem_s_eq(name, "gpu_block_id_y") or sem_s_eq(name, "gpu_block_id_z") or sem_s_eq(name, "gpu_local_id") or sem_s_eq(name, "gpu_local_id_x") or sem_s_eq(name, "gpu_block_size")
+}
+
 # _check_variable
 function sem_check_variable(c: ptr<Sem>, e: i32) -> i32 {
     let name: string = sem_nname(c, e)
@@ -1827,6 +1891,8 @@ function sem_check_variable(c: ptr<Sem>, e: i32) -> i32 {
             sem_sv_push(c.fatal, msg)
         } elif sem_cimport_knows(c, name) {
             return 0 - 1
+        } elif sem_is_gpu_index(name) {
+            return sem_tmk(c, TK_I32)
         } elif c.strict {
             sem_err(c, "Undefined variable '" + name + "'")
         }
@@ -2108,7 +2174,7 @@ function sem_check_unary_op(c: ptr<Sem>, e: i32) -> i32 {
         if sem_is_dual(c, ot) {
             return ot
         }
-        let numeric: bool = ok == TK_I8 or ok == TK_I16 or ok == TK_I32 or ok == TK_I64 or ok == TK_U8 or ok == TK_U16 or ok == TK_U32 or ok == TK_U64 or ok == TK_F32 or ok == TK_F64
+        let numeric: bool = ok == TK_C64 or ok == TK_C128 or ok == TK_I8 or ok == TK_I16 or ok == TK_I32 or ok == TK_I64 or ok == TK_U8 or ok == TK_U16 or ok == TK_U32 or ok == TK_U64 or ok == TK_F32 or ok == TK_F64
         if numeric == false {
             sem_err(c, "Unary '-' requires numeric type, got " + sem_tstr(c, ot))
         }
@@ -2133,7 +2199,16 @@ function sem_check_unary_op(c: ptr<Sem>, e: i32) -> i32 {
 # Calls
 # ---------------------------------------------------------------------------
 
-function sem_builtin_kind(name: string) -> i32 {
+export function sem_builtin_kind(name: string) -> i32 {
+    # `floorf` is `floor` for f32, and crealf is an f32 where creal is an f64.
+    let len: i32 = sem_s_len(name)
+    if len > 4 and sem_s_byte(name, len - 1) == 102 {
+        let wide: string = sem_s_slice(name, 0, len - 1)
+        let k: i32 = sem_builtin_kind(wide)
+        if k == TK_F32 or k == TK_C128 or sem_s_eq(wide, "creal") or sem_s_eq(wide, "cimag") or sem_s_eq(wide, "cabs") or sem_s_eq(wide, "carg") {
+            return if k == TK_C128 { TK_C64 } else { TK_F32 }
+        }
+    }
     if sem_s_eq(name, "printf") or sem_s_eq(name, "sprintf") or sem_s_eq(name, "fprintf") or sem_s_eq(name, "scanf") or sem_s_eq(name, "sscanf") { return TK_I32 }
     if sem_s_eq(name, "print") or sem_s_eq(name, "println") { return TK_VOID }
     if sem_s_eq(name, "malloc") or sem_s_eq(name, "calloc") or sem_s_eq(name, "realloc") { return TK_POINTER }
@@ -2167,7 +2242,9 @@ function sem_builtin_kind(name: string) -> i32 {
     if sem_s_eq(name, "array_length") or sem_s_eq(name, "length") { return TK_I32 }
     if sem_s_eq(name, "array") { return TK_ARRAY }
     if sem_s_eq(name, "gpu_thread_id") or sem_s_eq(name, "gpu_block_id") { return TK_I32 }
-    if sem_s_eq(name, "gpu_sync") { return TK_VOID }
+    if sem_is_gpu_index(name) or sem_s_eq(name, "ui_layout_bind") { return TK_I32 }
+    if sem_s_eq(name, "i32_to_f32") { return TK_F32 }
+    if sem_s_eq(name, "gpu_sync") or sem_s_eq(name, "gpu_barrier") { return TK_VOID }
     if sem_s_eq(name, "metal_create_buffer") { return TK_POINTER }
     if sem_s_eq(name, "metal_execute") { return TK_VOID }
     if sem_s_eq(name, "metal_get_result") { return TK_POINTER }
@@ -2299,7 +2376,11 @@ function sem_check_effect_call(c: ptr<Sem>, eff: string, op: string, args: ptr<S
         if c.current_function_name as ptr<u8> != null {
             whr = " in '" + c.current_function_name + "'"
         }
-        sem_err(c, "Unhandled effect '" + eff + "." + op + "'" + whr + ": wrap in `handle " + eff + " with ...`, declare `with " + eff + "` on the function, or omit --strict-effects to allow zero defaults")
+        if c.warn_effect_rows {
+            sem_warn(c, "Effect '" + eff + "." + op + "'" + whr + " needs a handler in every caller: declare `with " + eff + "` on the function, or wrap in `handle " + eff + " with ...`")
+        } else {
+            sem_err(c, "Unhandled effect '" + eff + "." + op + "'" + whr + ": wrap in `handle " + eff + " with ...`, declare `with " + eff + "` on the function, or omit --strict-effects to allow zero defaults")
+        }
     }
     return sem_parse_type(c, ret_pt)
 }
@@ -2639,7 +2720,8 @@ function sem_check_function_call(c: ptr<Sem>, name: string, args: ptr<SemIntVec>
         } elif c.strict {
             sem_err(c, "Undefined function '" + name + "'")
         }
-        return sem_tmk(c, TK_VOID)
+        # Unknown, so that a use of the result is not a second error.
+        return 0 - 1
     }
     let sty: i32 = sem_sym_type(c, s)
     if sem_tkind(c, sty) != TK_FUNCTION {
@@ -2933,6 +3015,25 @@ function sem_literal_fits_span(c: ptr<Sem>, arg: i32, actual: i32, expected: i32
     return (sem_tk_is_float(ka) and sem_tk_is_float(ke)) or (sem_tk_is_int(ka) and sem_tk_is_int(ke))
 }
 
+# The trait that bounds the type parameter ty is, or points to; else null.
+function sem_receiver_bound(c: ptr<Sem>, ty: i32) -> string {
+    let mut t: i32 = ty
+    if t >= 0 and sem_tkind(c, t) == TK_POINTER {
+        t = sem_telem(c, t)
+    }
+    if t < 0 or sem_tkind(c, t) != TK_UNKNOWN {
+        return null as string
+    }
+    let mut i: i32 = 0
+    while i < sem_sv_len(c.active_type_params) {
+        if sem_s_eq(sem_sv_get(c.active_type_params, i), sem_tname(c, t)) and sem_s_len(sem_sv_get(c.active_type_bounds, i)) > 0 {
+            return sem_sv_get(c.active_type_bounds, i)
+        }
+        i = i + 1
+    }
+    return null as string
+}
+
 # A MethodCall: receiver = the first argument.
 function sem_check_method_call(c: ptr<Sem>, e: i32, stmt: i32) -> i32 {
     let recv: i32 = sem_na(c, e)
@@ -2948,6 +3049,25 @@ function sem_check_method_call(c: ptr<Sem>, e: i32, stmt: i32) -> i32 {
     if im as ptr<u8> != null {
         sem_resolved_calls_add(c, im)
         return sem_check_function_call(c, im, all, e, stmt)
+    }
+    # `x.area()` with `x: T` and `T: Shape`: what the trait says.
+    let bound: string = sem_receiver_bound(c, recv_type)
+    if bound as ptr<u8> != null {
+        let mi: i32 = sem_sm_get(c.trait_methods, bound + "\x01" + method)
+        if mi >= 0 {
+            sem_resolved_calls_add(c, "__unresolved_dynamic_call")
+            sem_check_rt_safe_call(c, "__unresolved_dynamic_call")
+            let ret: string = sem_sv_get(c.trait_rets, mi)
+            if sem_s_len(ret) == 0 or sem_s_eq(ret, "void") {
+                return sem_tmk(c, TK_VOID)
+            }
+            # Any other type is the instance's business.
+            return sem_parse_named_scalar(c, ret)
+        }
+        if sem_sm_has(c.trait_types, bound) and sem_lookup(c, method) < 0 {
+            sem_err(c, "Trait '" + bound + "' has no method '" + method + "'")
+            return 0 - 1
+        }
     }
     let mut ok_dynamic: bool = false
     let method_ty: i32 = sem_lookup(c, method)
@@ -3092,7 +3212,18 @@ function sem_check_struct_literal(c: ptr<Sem>, e: i32) -> i32 {
     if sem_ncc(c, e) != AST_NONE {
         t = sem_check_record_update(c, e)
     } else {
-        t = sem_check_struct_fields(c, sem_struct_lit_name(c, e), sem_na(c, e))
+        let name: string = sem_struct_lit_name(c, e)
+        if sem_nb(c, e) != AST_NONE {
+            # `Box<Box<i32>> { ... }`: the arguments as written.
+            let args: ptr<SemIntVec> = sem_iv_new()
+            let mut a: i32 = sem_nb(c, e)
+            while a != AST_NONE {
+                sem_iv_push(args, sem_pt_of_ast(c, a))
+                a = sem_nnext(c, a)
+            }
+            sem_ensure_generic_struct_instance(c, name, args)
+        }
+        t = sem_check_struct_fields(c, name, sem_na(c, e))
     }
     # Compile-time GPU descriptor rules (#811), after the field types.
     sem_gpu_check_literal(c, e)
@@ -3440,7 +3571,9 @@ function sem_check_slice_expr(c: ptr<Sem>, e: i32) -> i32 {
 function sem_check_cast(c: ptr<Sem>, e: i32) -> i32 {
     let st: i32 = sem_check_expression(c, sem_na(c, e))
     let tt: i32 = sem_parse_type(c, sem_pt_of_ast(c, sem_nb(c, e)))
-    if sem_can_cast(c, st, tt) == false {
+    # A type only an @cImport header declares is not known here.
+    let header: bool = (sem_tkind(c, st) == TK_UNKNOWN and sem_cimport_knows(c, sem_tname(c, st))) or (sem_tkind(c, tt) == TK_UNKNOWN and sem_cimport_knows(c, sem_tname(c, tt)))
+    if header == false and sem_can_cast(c, st, tt) == false {
         sem_err(c, "Cannot cast " + sem_tstr(c, st) + " to " + sem_tstr(c, tt))
     }
     return tt
@@ -5092,13 +5225,17 @@ function sem_check_function(c: ptr<Sem>, fi: i32) {
     let prev_safe: string = c.current_safe_fn
     let prev_name: string = c.current_function_name
     let prev_tparams: ptr<SemStrVec> = c.active_type_params
+    let prev_bounds: ptr<SemStrVec> = c.active_type_bounds
     let tps: ptr<SemStrVec> = sem_sv_new()
+    let bounds: ptr<SemStrVec> = sem_sv_new()
     let mut i: i32 = 0
     while i < sem_fi_ntparams(c, fi) {
-        sem_sv_add(tps, sem_fi_tparam(c, fi, i))
+        sem_sv_push(tps, sem_fi_tparam(c, fi, i))
+        sem_sv_push(bounds, sem_fi_tbound(c, fi, i))
         i = i + 1
     }
     c.active_type_params = tps
+    c.active_type_bounds = bounds
     let domain: i32 = sem_lifetime_domain(c, sem_iv_get(c.fi_astart, fi), sem_iv_get(c.fi_alen, fi))
     let prev_domain: i32 = c.current_domain
     let prev_rt_dom: bool = c.rt_safe_from_domain
@@ -5181,6 +5318,7 @@ function sem_check_function(c: ptr<Sem>, fi: i32) {
     c.heap_roots = prev_heap
     c.current_return_type = prev_ret
     c.active_type_params = prev_tparams
+    c.active_type_bounds = prev_bounds
 }
 
 function sem_check_const(c: ptr<Sem>, d: i32) {
@@ -5209,6 +5347,10 @@ function sem_is_const_scalar(c: ptr<Sem>, e: i32) -> bool {
         return sem_is_literal(c, sem_na(c, e))
     }
     let k: i32 = sem_nk(c, e)
+    # `2 * 21` and `1 << 4`, which every backend folds.
+    if k == AST_BINOP {
+        return sem_is_const_scalar(c, sem_na(c, e)) and sem_is_const_scalar(c, sem_nb(c, e))
+    }
     if k == AST_STRUCT_LIT {
         if c.ar.nodes[e].c != AST_NONE { return false }
         let mut f: i32 = sem_na(c, e)

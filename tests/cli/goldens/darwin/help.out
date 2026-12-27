@@ -56,8 +56,8 @@ Options:
 
 Testing:
   test [flags]      Run FLOW tests (flowc + clang validate)
-                    --strict    Fail on type errors
-                    --lenient   Warnings only (default)
+                    --strict    Fail on unhandled effects too
+                    --lenient   Type errors are warnings
                     --tier1     Transpile only (fast)
                     --tier2     Transpile + clang (default)
                     --verbose   Show error details

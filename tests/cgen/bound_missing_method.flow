@@ -1,0 +1,9 @@
+trait Shape { function area(self: Self) -> f64 }
+
+struct Sq { s: f64 }
+
+impl Shape for Sq { function area(self: Sq) -> f64 { return self.s * self.s } }
+
+function twice<T: Shape>(x: T) -> f64 { return x.area() + x.width() }
+
+function main() -> i32 { return twice(Sq { s: 2.0 }) as i32 }

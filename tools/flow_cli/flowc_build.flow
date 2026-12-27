@@ -20,8 +20,10 @@
 #   POSIX cksum of the bootstrap C followed by compiler/src/*.flow, so a
 #   repeated call costs one checksum. Builds go to a temporary name first.
 #
-# emit: one Flow program to C, as `flow compile` does: type checker on,
-#   type errors warnings except the fatal ones (lenient), runtime checks on.
+# emit: one Flow program to C, as `flow compile` does: type checker on, a
+#   type error stops the build, an effect no caller handles is a warning,
+#   runtime checks on. --lenient (FLOWC_LENIENT=1) makes type errors
+#   warnings except the fatal ones; --strict makes the effect an error too.
 #   A program that imports modules or uses the Field or dynamics DSL is
 #   bundled from the repository root.
 #
@@ -462,7 +464,8 @@ function abs_from(cwd: string, p: string) -> string {
 # ensure when FLOWC_BIN does not name an executable. `cwd` is the caller's
 # working directory (relative paths are resolved against it).
 export function flowc_emit_plan(root: string, cwd: string, args: ptr<ProcStrs>) -> ptr<EmitPlan> {
-    let mut lenient: string = env_or("FLOWC_LENIENT", "1")
+    let mut lenient: string = env_or("FLOWC_LENIENT", "0")
+    let mut effects: string = env_or("FLOWC_STRICT_EFFECTS", if env_isset("FLOWC_LENIENT") { "" } else { "0" })
     let mut checks: string = env_or("FLOWC_CHECKS", "1")
     let mut library: string = env_or("FLOWC_LIBRARY", "0")
     let mut rust_ffi: string = env_or("FLOWC_RUST_FFI", "0")
@@ -476,6 +479,7 @@ export function flowc_emit_plan(root: string, cwd: string, args: ptr<ProcStrs>) 
         let a: string = sl_get(args, i)
         if s_eq(a, "--strict") {
             lenient = "0"
+            effects = env("FLOWC_STRICT_EFFECTS")
             i = i + 1
         } elif s_eq(a, "--lenient") {
             lenient = "1"
@@ -573,6 +577,9 @@ export function flowc_emit_plan(root: string, cwd: string, args: ptr<ProcStrs>) 
         sl_push(p.sets, "FLOWC_TYPECHECK=" + typecheck)
         sl_push(p.sets, "FLOWC_CHECKS=" + checks)
         sl_push(p.sets, "FLOWC_LENIENT=" + lenient)
+        if s_len(effects) > 0 {
+            sl_push(p.sets, "FLOWC_STRICT_EFFECTS=" + effects)
+        }
         sl_push(p.sets, "FLOWC_WARNINGS=" + warnings)
         sl_push(p.sets, "FLOWC_WERROR=" + werror)
         sl_push(p.sets, "FLOWC_LIBRARY=" + library)
@@ -589,6 +596,9 @@ export function flowc_emit_plan(root: string, cwd: string, args: ptr<ProcStrs>) 
     # Positional argv runs the self-test; emit needs FLOWC_IN / FLOWC_OUT.
     p.cwd = cwd
     sl_push(p.unsets, "FLOWC_BUNDLE")
+    if s_len(effects) > 0 {
+        sl_push(p.sets, "FLOWC_STRICT_EFFECTS=" + effects)
+    }
     sl_push(p.sets, "FLOWC_TYPECHECK=" + typecheck)
     sl_push(p.sets, "FLOWC_CHECKS=" + checks)
     sl_push(p.sets, "FLOWC_LENIENT=" + lenient)
