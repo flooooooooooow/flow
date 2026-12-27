@@ -22569,6 +22569,7 @@ int32_t sem_line_of(Sem* c, int32_t m, int32_t pos);
 int32_t sem_col_of(Sem* c, int32_t m, int32_t pos);
 int32_t sem_py_pos(Sem* c, int32_t m, int32_t pos, bool want_col);
 void sem_err(Sem* c, const char* msg);
+void sem_err_once(Sem* c, const char* msg);
 void sem_warn(Sem* c, const char* msg);
 void sem_warn_truncate(Sem* c, int32_t n);
 void sem_err_truncate(Sem* c, int32_t n);
@@ -23061,6 +23062,16 @@ void sem_err(Sem* c, const char* msg) {
   sem_sv_push(c->errors, msg);
   sem_iv_push(c->err_mod, c->cm);
   sem_iv_push(c->err_pos, c->pos);
+}
+
+void sem_err_once(Sem* c, const char* msg) {
+  int32_t i = 0;
+  for (; i < (sem_sv_len(c->errors)); i = i + 1) {
+  if (sem_s_eq(sem_sv_get(c->errors, i), msg)) {
+  return;
+}
+}
+  sem_err(c, msg);
 }
 
 void sem_warn(Sem* c, const char* msg) {
@@ -23658,9 +23669,9 @@ int32_t sem_parse_type(Sem* c, int32_t pt) {
   sem_ty_add_param(t, f, sem_parse_type(c, sem_pt_arg(t, pt, i)));
 }
   if (t->pt_elem[pt] >= 0) {
-  { __typeof__(t->ret[f]) __flowc_st5279 = sem_parse_type(c, t->pt_elem[pt]); t->ret[f] = __flowc_st5279; }
+  { __typeof__(t->ret[f]) __flowc_st5317 = sem_parse_type(c, t->pt_elem[pt]); t->ret[f] = __flowc_st5317; }
 } else {
-  { __typeof__(t->ret[f]) __flowc_st5288 = sem_ty_mk(t, TK_VOID); t->ret[f] = __flowc_st5288; }
+  { __typeof__(t->ret[f]) __flowc_st5326 = sem_ty_mk(t, TK_VOID); t->ret[f] = __flowc_st5326; }
 }
   if (sem_s_starts(name, "fn_")) {
   int32_t e = 0;
@@ -23693,6 +23704,11 @@ int32_t sem_parse_type(Sem* c, int32_t pt) {
   base = sem_s_slice(name, 0, us);
 }
   if (sem_sm_has(c->generic_struct_types, base)) {
+  int32_t declared = sem_sm_get(c->struct_types, name);
+  int32_t tpl = sem_sm_get(c->generic_struct_types, base);
+  if (declared >= 0 && sem_iv_get(c->se_decl, declared) != sem_iv_get(c->se_decl, tpl)) {
+  sem_err_once(c, __flowc_str_concatn(5, "'", name, "' is declared, and is also the name flowc gives an instance of the generic struct '", base, "'; rename the declaration"));
+}
   sem_ensure_generic_struct_instance(c, name, t->pt_args[pt]);
   return sem_ty_struct(t, name);
 }
@@ -23736,13 +23752,13 @@ int32_t sem_parse_type(Sem* c, int32_t pt) {
   int32_t k = sem_iv_get(c->se_kind, se);
   if (k == SE_ALIAS) {
   int32_t al = sem_ty_named(t, TK_TYPE_ALIAS, name);
-  { __typeof__(t->base[al]) __flowc_st5628 = sem_parse_type(c, sem_iv_get(c->se_base, se)); t->base[al] = __flowc_st5628; }
+  { __typeof__(t->base[al]) __flowc_st5705 = sem_parse_type(c, sem_iv_get(c->se_base, se)); t->base[al] = __flowc_st5705; }
   return al;
 }
   if (k == SE_DISTINCT) {
   int32_t di = sem_ty_named(t, TK_DISTINCT, name);
-  { __typeof__(t->base[di]) __flowc_st5652 = sem_parse_type(c, sem_iv_get(c->se_base, se)); t->base[di] = __flowc_st5652; }
-  { __typeof__(t->dims[di]) __flowc_st5660 = sem_unit_dims_of_name(c, name); t->dims[di] = __flowc_st5660; }
+  { __typeof__(t->base[di]) __flowc_st5729 = sem_parse_type(c, sem_iv_get(c->se_base, se)); t->base[di] = __flowc_st5729; }
+  { __typeof__(t->dims[di]) __flowc_st5737 = sem_unit_dims_of_name(c, name); t->dims[di] = __flowc_st5737; }
   return di;
 }
   return sem_ty_struct(t, name);
@@ -23856,7 +23872,7 @@ int32_t sem_unit_result_type(Sem* c, SemIntVec* dims) {
   name = sem_format_dims(c, d);
 }
   int32_t id = sem_ty_named(c->t, TK_DISTINCT, name);
-  { __typeof__(tys->base[id]) __flowc_st6093 = sem_ty_mk(c->t, TK_F64); tys->base[id] = __flowc_st6093; }
+  { __typeof__(tys->base[id]) __flowc_st6170 = sem_ty_mk(c->t, TK_F64); tys->base[id] = __flowc_st6170; }
   tys->dims[id] = d;
   return id;
 }
@@ -95174,6 +95190,8 @@ void sem_struct_fields_from_ast(Sem* c, int32_t se, int32_t node);
 void sem_collect_types(Sem* c);
 void sem_define_function(Sem* c, const char* name, int32_t fi);
 SemStrVec* sem_function_effect_row(Sem* c, const char* name);
+void sem_check_enum_variant_collisions(Sem* c);
+bool sem_generic_call_collides(Sem* c, const char* base, const char* nm);
 void sem_collect_symbols(Sem* c);
 void sem_collect_lifetime_domains(Sem* c);
 int32_t sem_static_domain(Sem* c, const char* name);
@@ -96001,6 +96019,9 @@ void sem_collect_types(Sem* c) {
   int32_t v = sem_na(c, node);
   while (v != AST_NONE) {
   const char* vname = __flowc_str_concatn(3, name, "_", sem_nname(c, v));
+  if (sem_sm_has(c->enum_variant_owner, vname)) {
+  sem_err(c, __flowc_str_concatn(7, "enum variant '", vname, "' is defined by two enums; variant '", sem_nname(c, v), "' of '", name, "' has the same name as a variant of another enum"));
+}
   int32_t s = sem_sym_new(c, vname, sem_tmk(c, TK_I32), SK_CONST);
   sem_scope_define_global(c, s);
   sem_sm_put(c->enum_variant_owner, vname, i);
@@ -96010,7 +96031,7 @@ void sem_collect_types(Sem* c) {
   if (k == DK_ALIAS) {
   int32_t base_pt = sem_pt_of_ast(c, sem_na(c, node));
   int32_t alias_t = sem_ty_named(c->t, TK_TYPE_ALIAS, name);
-  { __typeof__(tys->base[alias_t]) __flowc_st3441 = sem_parse_type(c, base_pt); tys->base[alias_t] = __flowc_st3441; }
+  { __typeof__(tys->base[alias_t]) __flowc_st3466 = sem_parse_type(c, base_pt); tys->base[alias_t] = __flowc_st3466; }
   int32_t s2 = sem_sym_new(c, name, alias_t, SK_TYPE);
   sem_scope_define_global(c, s2);
   int32_t se3 = sem_se_new(c, name, SE_ALIAS, i);
@@ -96103,7 +96124,7 @@ void sem_define_function(Sem* c, const char* name, int32_t fi) {
   for (; i < (sem_fi_nparams(c, fi)); i = i + 1) {
   sem_ty_add_param(c->t, f, sem_parse_type(c, sem_fi_param_type(c, fi, i)));
 }
-  { __typeof__(tys->ret[f]) __flowc_st3893 = sem_parse_type(c, sem_iv_get(c->fi_ret, fi)); tys->ret[f] = __flowc_st3893; }
+  { __typeof__(tys->ret[f]) __flowc_st3918 = sem_parse_type(c, sem_iv_get(c->fi_ret, fi)); tys->ret[f] = __flowc_st3918; }
   i = 0;
   for (; i < (sem_fi_neffects(c, fi)); i = i + 1) {
   sem_ty_add_effect(c->t, f, sem_fi_effect(c, fi, i));
@@ -96134,6 +96155,35 @@ SemStrVec* sem_function_effect_row(Sem* c, const char* name) {
   return NULL;
 }
   return (SemStrVec*)(sem_pv_get(c->function_effect_lists, k));
+}
+
+void sem_check_enum_variant_collisions(Sem* c) {
+  int32_t i = 0;
+  for (; i < (sem_iv_len(c->d_kind)); i = i + 1) {
+  int32_t k = sem_decl_kind(c, i);
+  if (k != DK_ENUM && k != DK_IMPL) {
+  const char* name = sem_decl_name(c, i);
+  int32_t owner = sem_sm_get(c->enum_variant_owner, name);
+  if (owner >= 0) {
+  sem_decl_enter(c, i);
+  sem_err(c, __flowc_str_concatn(5, "'", name, "' is declared, and is also a variant of enum '", sem_decl_name(c, owner), "'; rename the declaration"));
+}
+}
+}
+}
+
+bool sem_generic_call_collides(Sem* c, const char* base, const char* nm) {
+  int32_t tpl = sem_sm_get(c->generic_function_decls, base);
+  if (tpl < 0) {
+  return 0;
+}
+  int32_t i = 0;
+  for (; i < (sem_sv_len(c->fi_name)); i = i + 1) {
+  if (i != tpl && sem_iv_get(c->fi_node, i) != sem_iv_get(c->fi_node, tpl) && sem_s_eq(sem_sv_get(c->fi_name, i), nm)) {
+  return 1;
+}
+}
+  return 0;
 }
 
 void sem_collect_symbols(Sem* c) {
@@ -98347,6 +98397,9 @@ int32_t sem_check_call(Sem* c, int32_t e, int32_t stmt) {
   return sem_tmk(c, TK_I64);
 }
   const char* nm = sem_call_name(c, e);
+  if (sem_nb(c, e) != AST_NONE && sem_generic_call_collides(c, sem_nname(c, e), nm)) {
+  sem_err_once(c, __flowc_str_concatn(5, "'", nm, "' is declared, and is also the name flowc gives this instance of the generic function '", sem_nname(c, e), "'; rename the declaration"));
+}
   int32_t sym = sem_lookup(c, nm);
   if (sym >= 0 && sem_tkind(c, sem_sym_type(c, sym)) == TK_FUNCTION) {
   int32_t sty = sem_sym_type(c, sym);
@@ -98700,7 +98753,7 @@ int32_t sem_check_slice_expr(Sem* c, int32_t e) {
 }
   int32_t sp = sem_ty_named(c->t, TK_SPAN, __flowc_str_concat(prefix, sem_tstr(c, el)));
   tys->elem[sp] = el;
-  { __typeof__(tys->size[sp]) __flowc_st15766 = sem_static_length(c, e); tys->size[sp] = __flowc_st15766; }
+  { __typeof__(tys->size[sp]) __flowc_st15955 = sem_static_length(c, e); tys->size[sp] = __flowc_st15955; }
   return sp;
 }
 
@@ -98873,7 +98926,7 @@ int32_t sem_check_lambda(Sem* c, int32_t e) {
   p = sem_nnext(c, p);
 }
   SemIntVec* saved_sink = (SemIntVec*)(c->return_sink);
-  { __typeof__(c->return_sink) __flowc_st16527 = sem_iv_new(); c->return_sink = __flowc_st16527; }
+  { __typeof__(c->return_sink) __flowc_st16716 = sem_iv_new(); c->return_sink = __flowc_st16716; }
   sem_check_block(c, sem_ncc(c, e));
   c->return_sink = saved_sink;
   sem_walk_lambda_captures(c, sem_ncc(c, e), cname, mark);
@@ -98883,9 +98936,9 @@ int32_t sem_check_lambda(Sem* c, int32_t e) {
   c->rt_safe_from_domain = prev_rt_dom;
   c->current_rt_trait = prev_rt_trait;
   if (sem_nb(c, e) != AST_NONE) {
-  { __typeof__(tys->ret[f]) __flowc_st16581 = sem_parse_type(c, sem_pt_of_ast(c, sem_nb(c, e))); tys->ret[f] = __flowc_st16581; }
+  { __typeof__(tys->ret[f]) __flowc_st16770 = sem_parse_type(c, sem_pt_of_ast(c, sem_nb(c, e))); tys->ret[f] = __flowc_st16770; }
 } else {
-  { __typeof__(tys->ret[f]) __flowc_st16590 = sem_tmk(c, TK_VOID); tys->ret[f] = __flowc_st16590; }
+  { __typeof__(tys->ret[f]) __flowc_st16779 = sem_tmk(c, TK_VOID); tys->ret[f] = __flowc_st16779; }
 }
   return f;
 }
@@ -100321,17 +100374,17 @@ void sem_check_function(Sem* c, int32_t fi) {
   SemStrMap* prev_origin = (SemStrMap*)(c->span_origin);
   SemStrMap* prev_heap = (SemStrMap*)(c->heap_roots);
   int32_t prev_ret = c->current_return_type;
-  { __typeof__(c->local_storage) __flowc_st22822 = sem_sv_new(); c->local_storage = __flowc_st22822; }
-  { __typeof__(c->span_origin) __flowc_st22826 = sem_sm_new(); c->span_origin = __flowc_st22826; }
-  { __typeof__(c->heap_roots) __flowc_st22830 = sem_sm_new(); c->heap_roots = __flowc_st22830; }
-  { __typeof__(c->current_return_type) __flowc_st22839 = sem_parse_type(c, sem_iv_get(c->fi_ret, fi)); c->current_return_type = __flowc_st22839; }
+  { __typeof__(c->local_storage) __flowc_st23011 = sem_sv_new(); c->local_storage = __flowc_st23011; }
+  { __typeof__(c->span_origin) __flowc_st23015 = sem_sm_new(); c->span_origin = __flowc_st23015; }
+  { __typeof__(c->heap_roots) __flowc_st23019 = sem_sm_new(); c->heap_roots = __flowc_st23019; }
+  { __typeof__(c->current_return_type) __flowc_st23028 = sem_parse_type(c, sem_iv_get(c->fi_ret, fi)); c->current_return_type = __flowc_st23028; }
   i = 0;
   for (; i < (sem_fi_nparams(c, fi)); i = i + 1) {
   int32_t pt = sem_parse_type(c, sem_fi_param_type(c, fi, i));
   sem_define_var(c, sem_fi_param_name(c, fi, i), pt, 0);
 }
   SemIntVec* prev_sink = (SemIntVec*)(c->return_sink);
-  { __typeof__(c->return_sink) __flowc_st22882 = sem_iv_new(); c->return_sink = __flowc_st22882; }
+  { __typeof__(c->return_sink) __flowc_st23071 = sem_iv_new(); c->return_sink = __flowc_st23071; }
   sem_check_block(c, sem_iv_get(c->fi_body, fi));
   SemIntVec* returns = (SemIntVec*)(c->return_sink);
   c->return_sink = prev_sink;
@@ -101247,6 +101300,7 @@ void sem_check_program(Sem* c) {
   sem_check_string_escapes(c);
   sem_collect_types(c);
   sem_collect_symbols(c);
+  sem_check_enum_variant_collisions(c);
   sem_collect_lifetime_domains(c);
   sem_init_rt_summaries(c);
   sem_check_declarations(c);
