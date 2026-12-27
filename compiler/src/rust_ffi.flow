@@ -29,7 +29,7 @@ import .ast {
 }
 import .resolve {
     flowc_resolve_gather, flowc_resolve_topo, flowc_resolve_project_root,
-    flowc_resolve_size_for, flowc_expand_all_in_place
+    flowc_resolve_size_for, flowc_expand_module_in_place
 }
 import .fileio { flowc_read_file, flowc_src_cap, flowc_ast_cap }
 import .parser { flowc_parser_new, flowc_parser_free, flowc_parse_program, flowc_parser_print_error, Parser }
@@ -2042,7 +2042,7 @@ export function flowc_ffi_bundle_emit(entry_path: string, search_dir: string, ou
                 ok = 0
             } else {
                 tmp[nsrc] = 0
-                nsrc = flowc_expand_all_in_place(tmp, nsrc, mcap)
+                nsrc = flowc_expand_module_in_place(mpath, tmp, nsrc, mcap)
                 if nsrc < 0 {
                     ok = 0
                 } else {

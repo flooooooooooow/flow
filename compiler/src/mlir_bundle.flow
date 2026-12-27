@@ -273,7 +273,7 @@ function mb_visit(b: ptr<MlirBundle>, k: i32) {
         return
     }
     src[n] = 0
-    n = flowc_expand_for_mlir_in_place(src, n, cap)
+    n = flowc_expand_for_mlir_in_place(path, src, n, cap)
     if n < 0 {
         b[0].err = 1
         free(src)
@@ -359,7 +359,7 @@ export function flowc_mlir_wants_modules(in_path: string) -> i32 {
         return 0
     }
     src[n] = 0
-    n = flowc_expand_for_mlir_in_place(src, n, cap)
+    n = flowc_expand_for_mlir_in_place(in_path, src, n, cap)
     if n < 0 {
         free(src)
         return 0

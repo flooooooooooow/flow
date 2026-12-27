@@ -15,7 +15,7 @@ import .cgen { flowc_cgen_emit }
 import .typecheck { flowc_typecheck, flowc_typecheck_ex }
 import .resolve {
     flowc_bundle_emit, flowc_bundle_typecheck, flowc_resolve_dirname,
-    flowc_expand_all_in_place
+    flowc_expand_module_in_place
 }
 
 extern {
@@ -154,7 +154,7 @@ function flowc_driver_run(in_path: string, out_path: string) -> i32 {
     src[nsrc] = 0
 
     # DSLs expand before parse, as the Python host does.
-    nsrc = flowc_expand_all_in_place(src, nsrc, src_cap - 1)
+    nsrc = flowc_expand_module_in_place(in_path, src, nsrc, src_cap - 1)
     if nsrc < 0 {
         free(src)
         free(out)

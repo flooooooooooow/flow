@@ -29,6 +29,7 @@ import .shader_dsl { flowc_shader_expand_in_place }
 import .cgen { flowc_cgen_emit_sigs, flowc_cgen_collect_sigs, flowc_cgen_export_missing }
 import .effects { flowc_eff_collect }
 import .strutil { flowc_strdup }
+import .infer_calls { CallMods, flowc_call_mods_add, flowc_call_mods_main, flowc_has_generic_fn, flowc_infer_calls }
 import .sem_model { Sem, sem_new, sem_add_module }
 import .sem_check { sem_build_module, sem_check_program, sem_report, sem_error_count, sem_fatal_count }
 import .typecheck {
@@ -59,6 +60,8 @@ extern {
 
 # `flowc gather: <module>: cannot resolve import <text>`: an import no search
 # path finds.
+function flowc_generic_calls_in_place(path: string, src: ptr<u8>, n: i32, cap: i32) -> i32
+
 function flowc_resolve_import_error(mpath: string, src: ptr<u8>, s: i32, e: i32) {
     let mp: ptr<u8> = mpath
     let n: i32 = strlen(mpath) as i32
@@ -346,10 +349,20 @@ export function flowc_expand_all_in_place(src: ptr<u8>, n: i32, cap: i32) -> i32
     return flowc_mono_lit_expand_in_place(src, m2, cap)
 }
 
+# flowc_expand_all_in_place for the module at path, then the type arguments
+# of its generic calls, which its imports help decide.
+export function flowc_expand_module_in_place(path: string, src: ptr<u8>, n: i32, cap: i32) -> i32 {
+    let m: i32 = flowc_expand_all_in_place(src, n, cap)
+    if m <= 0 {
+        return m
+    }
+    return flowc_generic_calls_in_place(path, src, m, cap)
+}
+
 # The expansions the MLIR path runs: the same ones, then the helpers a
 # sum over a range calls.
-export function flowc_expand_for_mlir_in_place(src: ptr<u8>, n: i32, cap: i32) -> i32 {
-    let m: i32 = flowc_expand_all_in_place(src, n, cap)
+export function flowc_expand_for_mlir_in_place(path: string, src: ptr<u8>, n: i32, cap: i32) -> i32 {
+    let m: i32 = flowc_expand_module_in_place(path, src, n, cap)
     if m < 0 {
         return m
     }
@@ -717,7 +730,7 @@ function flowc_resolve_read_source(path: string, src: ptr<u8>, cap: i32) -> i32 
     if n <= 0 {
         return n
     }
-    return flowc_expand_all_in_place(src, n, cap)
+    return flowc_expand_module_in_place(path, src, n, cap)
 }
 
 # --- generic struct literals (#1042, #954) ---------------------------------
@@ -2283,6 +2296,162 @@ export function flowc_resolve_module_import(
         return 0 - 4
     }
     return flowc_resolve_import_at(src, s, e, form, mod_search, search_dir, project_root, imp_path)
+}
+
+# --- type arguments of generic calls ----------------------------------------
+# infer_calls.flow writes them out; this finds the declarations it needs.
+
+# The modules read for their generic functions, by path. src is null for one
+# that has none, or does not parse.
+struct GenericMods {
+    path: array<string, 1024>,
+    src: array<ptr<u8>, 1024>,
+    arena: array<AstArena, 1024>,
+    n: i32
+}
+const GM_CAP: i32 = 1024
+let mut flowc_generic_mods: ptr<GenericMods> = null
+
+# The entry for the module at path, read on first use; -1 when full.
+function flowc_generic_mod(path: string) -> i32 {
+    if flowc_generic_mods == null {
+        flowc_generic_mods = calloc(1, sizeof<GenericMods>()) as ptr<GenericMods>
+    }
+    let g: ptr<GenericMods> = flowc_generic_mods
+    let mut i: i32 = 0
+    while i < g[0].n {
+        if flowc_resolve_cstr_eq(g[0].path[i] as ptr<u8>, path as ptr<u8>) == 1 {
+            return i
+        }
+        i = i + 1
+    }
+    if i >= GM_CAP {
+        return 0 - 1
+    }
+    g[0].n = i + 1
+    g[0].path[i] = flowc_strdup(path)
+    g[0].src[i] = null
+    let cap: i32 = flowc_src_cap(path, 65536)
+    let src: ptr<u8> = calloc(cap as i64, 1)
+    let mut n: i32 = flowc_read_file(path, src, cap - 1)
+    if n > 0 and flowc_has_generic_fn(src, n) == 1 {
+        n = flowc_expand_all_in_place(src, n, cap)
+        if n > 0 {
+            let mut p: Parser = flowc_parser_new(src, n, n * 2 + 4096)
+            let root: i32 = flowc_parse_cached(&p, src, n)
+            if root >= 0 and p.err == 0 {
+                g[0].src[i] = src
+                g[0].arena[i] = p.arena
+                return i
+            }
+            flowc_parser_free(p)
+        }
+    }
+    free(src)
+    return i
+}
+
+# Add the modules that src[0, n), the module at path, imports and that have
+# generic functions. Imports are read off the text, one per line.
+function flowc_generic_imports(path: string, src: ptr<u8>, n: i32, mods: ptr<CallMods>) {
+    let dir: ptr<u8> = malloc(FLOWC_RESOLVE_PATH_CAP as i64)
+    let proj: ptr<u8> = malloc(FLOWC_RESOLVE_PATH_CAP as i64)
+    let imp: ptr<u8> = malloc(FLOWC_RESOLVE_PATH_CAP as i64)
+    proj[0] = 0
+    let mut mod_dir: string = "."
+    if flowc_resolve_dirname(path, dir, FLOWC_RESOLVE_PATH_CAP) > 0 {
+        mod_dir = dir as string
+    }
+    let mut search: string = mod_dir
+    let env_dir: string = getenv("FLOWC_DIR")
+    if env_dir as ptr<u8> != null and strlen(env_dir) > 0 {
+        search = env_dir
+    }
+    let mut have_proj: i32 = 0
+    let mut i: i32 = 0
+    while i < n {
+        let mut j: i32 = i
+        while j < n and (src[j] == 32 or src[j] == 9) {
+            j = j + 1
+        }
+        if flowc_impl_at_kw(src, j, n, "import") == 1 {
+            let s: i32 = flowc_impl_skip_ws(src, j + 6, n)
+            let mut e: i32 = s
+            let mut form: i32 = 0
+            if src[s] == 34 {
+                form = 2
+                e = s + 1
+                while e < n and src[e] != 34 and src[e] != 10 {
+                    e = e + 1
+                }
+                e = e + 1
+            } else {
+                if src[s] == 46 {
+                    form = 1
+                }
+                while e < n and (src[e] == 46 or flowc_impl_is_ident(src[e] as i32) == 1) {
+                    e = e + 1
+                }
+            }
+            if form == 0 and have_proj == 0 {
+                have_proj = 1
+                flowc_resolve_project_root(path, proj, FLOWC_RESOLVE_PATH_CAP)
+            }
+            # An import that fails is reported where it is resolved for good.
+            if e > s and e <= n and (form != 2 or flowc_resolve_unsafe_import(src, s, e, mod_dir) == 0) {
+                let mut plen: i32 = 0 - 1
+                if form == 0 {
+                    plen = flowc_resolve_dotted_any(src, s, e, mod_dir, search, imp, FLOWC_RESOLVE_PATH_CAP)
+                }
+                if plen <= 0 {
+                    plen = flowc_resolve_import_at(src, s, e, form, mod_dir, search, proj as string, imp)
+                }
+                if plen > 0 {
+                    let g: i32 = flowc_generic_mod(imp as string)
+                    if g >= 0 and flowc_generic_mods[0].src[g] != null {
+                        flowc_call_mods_add(mods, flowc_generic_mods[0].arena[g], flowc_generic_mods[0].src[g])
+                    }
+                }
+            }
+        }
+        while i < n and src[i] != 10 {
+            i = i + 1
+        }
+        i = i + 1
+    }
+    free(dir)
+    free(proj)
+    free(imp)
+}
+
+function flowc_generic_calls_in_place(path: string, src: ptr<u8>, n: i32, cap: i32) -> i32 {
+    let mods: ptr<CallMods> = calloc(1, sizeof<CallMods>()) as ptr<CallMods>
+    # Slot 0 is this module, parsed once it is known to matter.
+    mods[0].n = 1
+    flowc_generic_imports(path, src, n, mods)
+    if mods[0].ngen == 0 and flowc_has_generic_fn(src, n) == 0 {
+        free(mods as ptr<u8>)
+        return n
+    }
+    let mut p: Parser = flowc_parser_new(src, n, n * 2 + 4096)
+    let root: i32 = flowc_parse_cached(&p, src, n)
+    let mut result: i32 = n
+    if root >= 0 and p.err == 0 {
+        # A copy: the rewrite moves the text the nodes point into.
+        let text: ptr<u8> = malloc((n + 1) as i64)
+        let mut i: i32 = 0
+        while i < n {
+            text[i] = src[i]
+            i = i + 1
+        }
+        text[n] = 0
+        flowc_call_mods_main(mods, p.arena, text)
+        result = flowc_infer_calls(mods, src, n, cap)
+        free(text)
+    }
+    flowc_parser_free(p)
+    free(mods as ptr<u8>)
+    return result
 }
 
 function flowc_resolve_append_path(store: ptr<u8>, n: i32, path: string) -> i32 {

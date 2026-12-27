@@ -1,0 +1,6 @@
+# T appears in no parameter, so the call has to say it.
+function tally<T>(n: i32) -> i32 { return n }
+function main() -> i32 {
+    println(tally(3))
+    return 0
+}

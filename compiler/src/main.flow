@@ -46,7 +46,7 @@ import .deploy { flowc_deploy_check }
 import .rust_ffi { flowc_rust_ffi_emit, flowc_c_header_emit, flowc_ffi_bundle_emit }
 import .resolve {
     flowc_resolve_sibling_path, flowc_bundle_emit, flowc_bundle_typecheck, flowc_bundle_typecheck_fatal,
-    flowc_resolve_dirname, flowc_expand_all_in_place, flowc_expand_stages_in_place,
+    flowc_resolve_dirname, flowc_expand_module_in_place, flowc_expand_stages_in_place,
     flowc_semcheck_imports, flowc_expand_for_mlir_in_place
 }
 import .type_id {
@@ -471,9 +471,9 @@ function flowc_emit_body() -> i32 {
         # DSLs expand before parse, as the Python host does.
         let t_parse: i64 = flowc_prof_span_begin()
         if want_mlir == 1 {
-            nsrc = flowc_expand_for_mlir_in_place(src, nsrc, src_cap)
+            nsrc = flowc_expand_for_mlir_in_place(in_path, src, nsrc, src_cap)
         } else {
-            nsrc = flowc_expand_all_in_place(src, nsrc, src_cap)
+            nsrc = flowc_expand_module_in_place(in_path, src, nsrc, src_cap)
         }
         if nsrc < 0 {
             flowc_prof_span_end(FLOWC_PROF_PARSE, t_parse)

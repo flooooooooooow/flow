@@ -1,0 +1,3 @@
+# Tensor values exist on the MLIR backend only.
+function keep(a: tensor_f32) -> i32 { return 1 }
+function main() -> i32 { return 0 }

@@ -1,0 +1,1 @@
+reject cannot infer T for 'tally' from arguments (i32): write tally<T>(...) with the types

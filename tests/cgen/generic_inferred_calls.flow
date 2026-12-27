@@ -1,0 +1,29 @@
+# Generic calls written without type arguments. Each parameter comes from the
+# arguments: a value, a span, a pointer, another generic struct, a function.
+struct Box<T> { value: T }
+let mut table: array<f64, 3> = [1.5, 2.5, 3.0]
+function wrap<T>(v: T) -> Box<T> { return Box<T> { value: v } }
+function unbox<T>(b: Box<T>) -> T { return b.value }
+function same<T>(v: T) -> T { return v }
+function second<A, B>(a: A, b: B) -> B { return b }
+function maxof<T>(a: T, b: T) -> T { return if a > b { a } else { b } }
+function first<T>(xs: &[T]) -> T { return xs[0] }
+function put<T>(p: ptr<T>, v: T) { p[0] = v }
+function apply<T, U>(f: (T) -> U, v: T) -> U { return f(v) }
+function twice<T>(v: T) -> T { return same(v) + same(v) }
+function half(x: i32) -> f64 { return (x as f64) / 2.0 }
+function main() -> i32 {
+    let n: i64 = 5000000000
+    let g: f32 = 0.25
+    println(wrap(7).value, same(1.5), same("hi"), same(true), same(n))
+    println(maxof(n, 6), maxof(1, 2.5), maxof(g, 0.5), second(1, g))
+    println(first(table), first([4, 5]), unbox(wrap(wrap(3))).value)
+    let mut x: f64 = 1.0
+    put(&x, 4.5)
+    println(x, twice(x), twice(3), same(x > 2.0))
+    println(apply(half, 5), apply(|k: i64| -> i64 { return k + 1 }, n))
+    for i in 0 to 2 { let v = table[i]; println(same(i), same(v + 1.0)) }
+    let add = |x: i32| -> i32 { return same(x) }
+    println(add(9), same(x), same(wrap(2.0).value))
+    return 0
+}

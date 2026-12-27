@@ -1,0 +1,934 @@
+# @module compiler.infer_calls
+# @means  Spells out the type arguments of a generic call written without
+#         them, before the program is parsed for good: `wrap(7)` for
+#         `function wrap<T>(v: T)` becomes `wrap<i32>(7)`. The checker and
+#         every backend then see the explicit form.
+#
+# A type parameter is found by matching the declared parameter types against
+# the types of the arguments: `T`, `ptr<T>`, `&[T]`, `Box<T>` and
+# `(T) -> U` all give one. A number literal takes the type the other
+# arguments give, else i32 or f64. A call whose type arguments are not all
+# found is left as written, and the checker reports it.
+#
+# Types are compared as source text, so one that names a type parameter of
+# the enclosing function (`same(v)` inside `twice<T>`) works as any other.
+# The rewrite inserts text on the call's own line: line numbers stay put.
+
+import .ast {
+    AstArena, AST_NONE, AST_FN, AST_PARAM, AST_BLOCK, AST_LET, AST_BINOP, AST_UNARY, AST_CALL, AST_IDENT,
+    AST_INT, AST_TYPE, AST_BOOL, AST_FOR, AST_STRUCT, AST_FIELD_ACCESS, AST_INDEX, AST_STRUCT_LIT,
+    AST_STRING, AST_CONST, AST_CAST, AST_ARRAY_LIT, AST_FLOAT, AST_IF_EXPR, AST_TYPE_SPAN_MUTABLE, AST_TYPE_CAPABILITY
+}
+import .token {
+    TOK_MINUS, TOK_PLUS, TOK_STAR, TOK_AMP, TOK_BANG, TOK_EQEQ, TOK_NE, TOK_LT, TOK_LE, TOK_GT, TOK_GE,
+    TOK_AMPAMP, TOK_BARBAR
+}
+import .sem_util { sem_s_eq, sem_s_len, sem_s_from, sem_s_starts, sem_s_itoa, sem_s_slice }
+
+extern {
+    function malloc(n: i64) -> ptr<u8>
+    function calloc(n: i64, size: i64) -> ptr<u8>
+    function free(p: ptr<u8>)
+}
+
+# Module 0 is the source being expanded; the rest are its imports.
+export const IC_MODS: i32 = 64
+const IC_TPS: i32 = 8
+const IC_DEPTH: i32 = 12
+const IC_MAX_EDITS: i32 = 4096
+const IC_GENS: i32 = 1024
+
+export struct CallMods {
+    arena: array<AstArena, 64>,
+    src: array<ptr<u8>, 64>,
+    n: i32,
+    # The generic functions among them: module and node.
+    gen_mod: array<i32, 1024>,
+    gen_node: array<i32, 1024>,
+    ngen: i32
+}
+
+# The types bound to one declaration's type parameters; "" is unbound.
+struct Binds {
+    name: array<string, 8>,
+    ty: array<string, 8>,
+    n: i32,
+    # A parameter was given two types.
+    clash: i32
+}
+
+function ic_binds_new() -> ptr<Binds> {
+    return calloc(1, sizeof<Binds>()) as ptr<Binds>
+}
+
+function ic_text(src: ptr<u8>, s: i32, e: i32) -> string {
+    if e <= s or s < 0 {
+        return ""
+    }
+    let out: ptr<u8> = malloc((e - s + 1) as i64)
+    let mut i: i32 = 0
+    while i < e - s {
+        out[i] = src[s + i]
+        i = i + 1
+    }
+    out[e - s] = 0
+    return out as string
+}
+
+function ic_same(a: ptr<u8>, a0: i32, a1: i32, b: ptr<u8>, b0: i32, b1: i32) -> bool {
+    if a1 - a0 != b1 - b0 or a1 <= a0 or a0 < 0 or b0 < 0 {
+        return false
+    }
+    let mut i: i32 = 0
+    while i < a1 - a0 {
+        if a[a0 + i] != b[b0 + i] {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+function ic_name(m: ptr<CallMods>, k: i32, id: i32) -> string {
+    return ic_text(m[0].src[k], m[0].arena[k].nodes[id].name_start, m[0].arena[k].nodes[id].name_end)
+}
+
+function ic_find(b: ptr<Binds>, name: string) -> i32 {
+    let mut i: i32 = 0
+    while i < b[0].n {
+        if sem_s_eq(b[0].name[i], name) {
+            return i
+        }
+        i = i + 1
+    }
+    return 0 - 1
+}
+
+# --- Types as text ----------------------------------------------------------
+
+# The text of type node t of module k, with b's parameters replaced. "" when
+# it cannot be written or names an unbound parameter.
+function ic_type(m: ptr<CallMods>, k: i32, t: i32, b: ptr<Binds>) -> string {
+    if t == AST_NONE or t < 0 or m[0].arena[k].nodes[t].kind != AST_TYPE {
+        return ""
+    }
+    let a: i32 = m[0].arena[k].nodes[t].a
+    let ival: i32 = m[0].arena[k].nodes[t].ival
+    let mark: i32 = m[0].arena[k].nodes[t].c
+    let name: string = ic_name(m, k, t)
+    if mark == AST_TYPE_CAPABILITY or ival == 0 - 2 {
+        return ""
+    }
+    if a == AST_NONE and ival == 0 {
+        if b != null {
+            let i: i32 = ic_find(b, name)
+            if i >= 0 {
+                return b[0].ty[i]
+            }
+        }
+        return name
+    }
+    let mut args: string = ""
+    let mut x: i32 = a
+    while x != AST_NONE {
+        let one: string = ic_type(m, k, x, b)
+        if sem_s_len(one) == 0 {
+            return ""
+        }
+        if x != a {
+            args = args + ", "
+        }
+        args = args + one
+        x = m[0].arena[k].nodes[x].next
+    }
+    if ival == 0 - 1 {
+        let ret: string = ic_type(m, k, m[0].arena[k].nodes[t].b, b)
+        if sem_s_len(ret) == 0 {
+            return ""
+        }
+        return "(" + args + ") -> " + ret
+    }
+    if sem_s_len(name) == 0 {
+        let mut open: string = "&["
+        if mark == AST_TYPE_SPAN_MUTABLE {
+            open = "&mut ["
+        }
+        if ival > 0 {
+            return open + args + "; " + sem_s_itoa(ival as i64) + "]"
+        }
+        return open + args + "]"
+    }
+    if mark == AST_TYPE_SPAN_MUTABLE {
+        args = "mut " + args
+    }
+    if ival > 0 {
+        args = args + ", " + sem_s_itoa(ival as i64)
+    }
+    return name + "<" + args + ">"
+}
+
+# Where the type that starts at t[i] ends: the next `,`, `;` or closing
+# bracket outside its own brackets. The `>` of `->` closes nothing.
+function ic_type_end(t: string, i: i32) -> i32 {
+    let p: ptr<u8> = t as ptr<u8>
+    let mut depth: i32 = 0
+    let mut e: i32 = i
+    while p[e] != 0 {
+        let c: i32 = p[e] as i32
+        if c == 60 or c == 40 or c == 91 {
+            depth = depth + 1
+        } elif c == 62 and e > 0 and p[e - 1] == 45 {
+            depth = depth + 0
+        } elif c == 62 or c == 41 or c == 93 {
+            if depth == 0 {
+                return e
+            }
+            depth = depth - 1
+        } elif (c == 44 or c == 59) and depth == 0 {
+            return e
+        }
+        e = e + 1
+    }
+    return e
+}
+
+# The element type of a span, array or pointer type's text, else "".
+function ic_elem(t: string) -> string {
+    let heads: array<string, 6> = ["&mut [", "&[", "span<mut ", "span<", "array<", "ptr<"]
+    let mut i: i32 = 0
+    while i < 6 {
+        if sem_s_starts(t, heads[i]) {
+            let s: i32 = sem_s_len(heads[i])
+            return sem_s_slice(t, s, ic_type_end(t, s))
+        }
+        i = i + 1
+    }
+    return ""
+}
+
+function ic_is_ptr(t: string) -> bool {
+    return sem_s_starts(t, "ptr<")
+}
+
+# Match declared type node t of module k against the argument type `have`,
+# binding the type parameters t names.
+function ic_match(m: ptr<CallMods>, k: i32, t: i32, have: string, b: ptr<Binds>) {
+    if t == AST_NONE or t < 0 or sem_s_len(have) == 0 or m[0].arena[k].nodes[t].kind != AST_TYPE {
+        return
+    }
+    let a: i32 = m[0].arena[k].nodes[t].a
+    let ival: i32 = m[0].arena[k].nodes[t].ival
+    let name: string = ic_name(m, k, t)
+    if a == AST_NONE and ival == 0 {
+        let i: i32 = ic_find(b, name)
+        if i >= 0 {
+            if sem_s_len(b[0].ty[i]) == 0 {
+                b[0].ty[i] = have
+            } elif sem_s_eq(b[0].ty[i], have) == false {
+                b[0].clash = 1
+            }
+        }
+        return
+    }
+    if ival == 0 - 1 {
+        # `(A, B) -> R`
+        let p: ptr<u8> = have as ptr<u8>
+        if p[0] != 40 {
+            return
+        }
+        let mut at: i32 = 1
+        let mut x: i32 = a
+        while x != AST_NONE and p[at] != 41 {
+            let e: i32 = ic_type_end(have, at)
+            ic_match(m, k, x, sem_s_slice(have, at, e), b)
+            at = e
+            if p[at] == 44 {
+                at = at + 2
+            }
+            x = m[0].arena[k].nodes[x].next
+        }
+        if x == AST_NONE and p[at] == 41 and sem_s_starts(sem_s_from(have, at), ") -> ") {
+            ic_match(m, k, m[0].arena[k].nodes[t].b, sem_s_from(have, at + 5), b)
+        }
+        return
+    }
+    if a == AST_NONE {
+        return
+    }
+    let is_span: bool = sem_s_len(name) == 0 or sem_s_eq(name, "span")
+    if is_span or sem_s_eq(name, "array") or sem_s_eq(name, "ptr") {
+        # An array may stand for a span; a pointer has no length.
+        if sem_s_eq(name, "ptr") == ic_is_ptr(have) {
+            ic_match(m, k, a, ic_elem(have), b)
+        }
+        return
+    }
+    let head: string = name + "<"
+    if sem_s_starts(have, head) == false {
+        return
+    }
+    let mut at: i32 = sem_s_len(head)
+    let q: ptr<u8> = have as ptr<u8>
+    let mut x: i32 = a
+    while x != AST_NONE and q[at] != 0 and q[at] != 62 {
+        let e: i32 = ic_type_end(have, at)
+        ic_match(m, k, x, sem_s_slice(have, at, e), b)
+        at = e
+        if q[at] == 44 {
+            at = at + 2
+        }
+        x = m[0].arena[k].nodes[x].next
+    }
+}
+
+# --- Declarations -----------------------------------------------------------
+
+# b gets the type parameters of declaration d, unbound: those between a
+# function's name and its `(`, or a struct's parameter nodes.
+function ic_params(m: ptr<CallMods>, k: i32, d: i32, b: ptr<Binds>) {
+    b[0].n = 0
+    b[0].clash = 0
+    let src: ptr<u8> = m[0].src[k]
+    if m[0].arena[k].nodes[d].kind == AST_STRUCT {
+        let mut tp: i32 = m[0].arena[k].nodes[d].b
+        while tp != AST_NONE and b[0].n < IC_TPS {
+            b[0].name[b[0].n] = ic_name(m, k, tp)
+            b[0].ty[b[0].n] = ""
+            b[0].n = b[0].n + 1
+            tp = m[0].arena[k].nodes[tp].next
+        }
+        return
+    }
+    let mut i: i32 = m[0].arena[k].nodes[d].name_end
+    while src[i] == 32 {
+        i = i + 1
+    }
+    if src[i] != 60 {
+        return
+    }
+    i = i + 1
+    while src[i] != 0 and src[i] != 62 and b[0].n < IC_TPS {
+        while src[i] == 32 or src[i] == 44 {
+            i = i + 1
+        }
+        let s: i32 = i
+        while ic_is_ident(src[i] as i32) {
+            i = i + 1
+        }
+        if i == s {
+            # A bound or a constant parameter: not a list this can fill.
+            b[0].n = 0
+            return
+        }
+        b[0].name[b[0].n] = ic_text(src, s, i)
+        b[0].ty[b[0].n] = ""
+        b[0].n = b[0].n + 1
+        while src[i] == 32 {
+            i = i + 1
+        }
+        if src[i] != 44 and src[i] != 62 {
+            b[0].n = 0
+            return
+        }
+    }
+}
+
+function ic_is_ident(c: i32) -> bool {
+    return (c >= 97 and c <= 122) or (c >= 65 and c <= 90) or (c >= 48 and c <= 57) or c == 95
+}
+
+function ic_all_bound(b: ptr<Binds>) -> bool {
+    let mut i: i32 = 0
+    while i < b[0].n {
+        if sem_s_len(b[0].ty[i]) == 0 {
+            return false
+        }
+        i = i + 1
+    }
+    return b[0].n > 0 and b[0].clash == 0
+}
+
+function ic_chain_len(m: ptr<CallMods>, k: i32, head: i32) -> i32 {
+    let mut n: i32 = 0
+    let mut x: i32 = head
+    while x != AST_NONE {
+        n = n + 1
+        x = m[0].arena[k].nodes[x].next
+    }
+    return n
+}
+
+# The function that call e of module 0 names. Its module goes to `mod`.
+# AST_NONE when there is none, or several that take as many arguments.
+function ic_callee(m: ptr<CallMods>, e: i32, mod: ptr<i32>) -> i32 {
+    let ns: i32 = m[0].arena[0].nodes[e].name_start
+    let ne: i32 = m[0].arena[0].nodes[e].name_end
+    let nargs: i32 = ic_chain_len(m, 0, m[0].arena[0].nodes[e].a)
+    let mut k: i32 = 0
+    while k < m[0].n {
+        let mut found: i32 = AST_NONE
+        let mut count: i32 = 0
+        let mut i: i32 = 0
+        while i < m[0].arena[k].len {
+            if m[0].arena[k].nodes[i].kind == AST_FN and ic_same(m[0].src[0], ns, ne, m[0].src[k], m[0].arena[k].nodes[i].name_start, m[0].arena[k].nodes[i].name_end) {
+                if ic_chain_len(m, k, m[0].arena[k].nodes[i].a) == nargs {
+                    found = i
+                    count = count + 1
+                }
+            }
+            i = i + 1
+        }
+        # The module's own function hides an imported one.
+        if count > 0 {
+            mod[0] = k
+            return if count == 1 { found } else { AST_NONE }
+        }
+        k = k + 1
+    }
+    return AST_NONE
+}
+
+function ic_struct(m: ptr<CallMods>, name: string, mod: ptr<i32>) -> i32 {
+    let mut k: i32 = 0
+    while k < m[0].n {
+        let mut i: i32 = 0
+        while i < m[0].arena[k].len {
+            if m[0].arena[k].nodes[i].kind == AST_STRUCT and sem_s_eq(ic_name(m, k, i), name) {
+                mod[0] = k
+                return i
+            }
+            i = i + 1
+        }
+        k = k + 1
+    }
+    return AST_NONE
+}
+
+# True when a lambda or block around `decl` has ended by pos.
+function ic_out_of_scope(m: ptr<CallMods>, decl: i32, pos: i32) -> bool {
+    let at: i32 = m[0].arena[0].nodes[decl].start
+    let mut i: i32 = 0
+    while i < m[0].arena[0].len {
+        let kind: i32 = m[0].arena[0].nodes[i].kind
+        if (kind == AST_BLOCK or kind == AST_FN) and m[0].arena[0].nodes[i].start <= at and at < m[0].arena[0].nodes[i].end and m[0].arena[0].nodes[i].end <= pos {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+# What the name [ns, ne) means at pos: the latest parameter, `let` or loop
+# variable in scope, else a module `let` or constant, else AST_NONE.
+function ic_decl(m: ptr<CallMods>, ns: i32, ne: i32, pos: i32) -> i32 {
+    let mut best: i32 = AST_NONE
+    let mut i: i32 = 0
+    while i < m[0].arena[0].len {
+        let kind: i32 = m[0].arena[0].nodes[i].kind
+        if kind == AST_LET or kind == AST_PARAM or kind == AST_CONST or (kind == AST_FOR and pos < m[0].arena[0].nodes[i].end) {
+            let at: i32 = m[0].arena[0].nodes[i].start
+            # A `let` is in scope after its own initialiser.
+            let before: bool = if kind == AST_LET { m[0].arena[0].nodes[i].end <= pos } else { at < pos }
+            if before and ic_same(m[0].src[0], ns, ne, m[0].src[0], m[0].arena[0].nodes[i].name_start, m[0].arena[0].nodes[i].name_end) {
+                if (best == AST_NONE or at > m[0].arena[0].nodes[best].start) and ic_out_of_scope(m, i, pos) == false {
+                    best = i
+                }
+            }
+        }
+        i = i + 1
+    }
+    return best
+}
+
+# --- Expressions ------------------------------------------------------------
+
+function ic_expr(m: ptr<CallMods>, e: i32, depth: i32) -> string
+
+# 1 when e is made of integer literals, 2 when a float literal is among them,
+# 0 when anything else is.
+function ic_literal(m: ptr<CallMods>, e: i32) -> i32 {
+    if e == AST_NONE or e < 0 {
+        return 0
+    }
+    let kind: i32 = m[0].arena[0].nodes[e].kind
+    if kind == AST_INT {
+        return 1
+    }
+    if kind == AST_FLOAT {
+        return 2
+    }
+    if kind == AST_UNARY and m[0].arena[0].nodes[e].ival == TOK_MINUS {
+        return ic_literal(m, m[0].arena[0].nodes[e].a)
+    }
+    if kind == AST_BINOP and ic_is_test(m[0].arena[0].nodes[e].ival) == false {
+        let l: i32 = ic_literal(m, m[0].arena[0].nodes[e].a)
+        let r: i32 = ic_literal(m, m[0].arena[0].nodes[e].b)
+        if l == 0 or r == 0 {
+            return 0
+        }
+        return if l > r { l } else { r }
+    }
+    return 0
+}
+
+function ic_is_test(op: i32) -> bool {
+    return op == TOK_EQEQ or op == TOK_NE or op == TOK_LT or op == TOK_LE or op == TOK_GT or op == TOK_GE or op == TOK_AMPAMP or op == TOK_BARBAR
+}
+
+# The place of a number type in the order arithmetic widens, else -1.
+function ic_rank(t: string) -> i32 {
+    let names: array<string, 10> = ["i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "f32", "f64"]
+    let mut i: i32 = 0
+    while i < 10 {
+        if sem_s_eq(t, names[i]) {
+            return i
+        }
+        i = i + 1
+    }
+    return 0 - 1
+}
+
+function ic_binop(m: ptr<CallMods>, e: i32, depth: i32) -> string {
+    if ic_is_test(m[0].arena[0].nodes[e].ival) {
+        return "bool"
+    }
+    let le: i32 = m[0].arena[0].nodes[e].a
+    let re: i32 = m[0].arena[0].nodes[e].b
+    let l: string = ic_expr(m, le, depth + 1)
+    let r: string = ic_expr(m, re, depth + 1)
+    if sem_s_len(l) == 0 or sem_s_len(r) == 0 {
+        return ""
+    }
+    if sem_s_eq(l, r) {
+        return l
+    }
+    # A literal takes the other side's type, unless that drops a fraction.
+    let ll: i32 = ic_literal(m, le)
+    let rl: i32 = ic_literal(m, re)
+    if rl == 1 and ll == 0 {
+        return l
+    }
+    if ll == 1 and rl == 0 {
+        return r
+    }
+    if rl == 2 and ll == 0 and sem_s_eq(l, "f32") {
+        return l
+    }
+    if ll == 2 and rl == 0 and sem_s_eq(r, "f32") {
+        return r
+    }
+    let a: i32 = ic_rank(l)
+    let b: i32 = ic_rank(r)
+    if a >= 0 and b >= 0 {
+        return if a > b { l } else { r }
+    }
+    if ic_is_ptr(l) and b >= 0 {
+        return l
+    }
+    return ""
+}
+
+# The type of `base.field`.
+function ic_field(m: ptr<CallMods>, e: i32, depth: i32) -> string {
+    let mut base: string = ic_expr(m, m[0].arena[0].nodes[e].a, depth + 1)
+    let field: string = ic_name(m, 0, e)
+    if ic_is_ptr(base) {
+        base = ic_elem(base)
+    } elif sem_s_len(ic_elem(base)) > 0 {
+        return if sem_s_eq(field, "len") { "i32" } else { "" }
+    }
+    if sem_s_len(base) == 0 {
+        return ""
+    }
+    let p: ptr<u8> = base as ptr<u8>
+    let mut e0: i32 = 0
+    while ic_is_ident(p[e0] as i32) {
+        e0 = e0 + 1
+    }
+    let mut k: i32 = 0
+    let st: i32 = ic_struct(m, sem_s_slice(base, 0, e0), &k)
+    if st == AST_NONE {
+        return ""
+    }
+    let b: ptr<Binds> = ic_binds_new()
+    ic_params(m, k, st, b)
+    let mut i: i32 = 0
+    let mut at: i32 = e0 + 1
+    while i < b[0].n {
+        if p[e0] != 60 {
+            return ""
+        }
+        let end: i32 = ic_type_end(base, at)
+        b[0].ty[i] = sem_s_slice(base, at, end)
+        at = end + 2
+        i = i + 1
+    }
+    let mut f: i32 = m[0].arena[k].nodes[st].a
+    while f != AST_NONE {
+        if sem_s_eq(ic_name(m, k, f), field) {
+            return ic_type(m, k, m[0].arena[k].nodes[f].a, b)
+        }
+        f = m[0].arena[k].nodes[f].next
+    }
+    return ""
+}
+
+# Bind the type parameters of generic function d of module k from call e.
+function ic_bind_call(m: ptr<CallMods>, e: i32, k: i32, d: i32, b: ptr<Binds>, depth: i32) {
+    ic_params(m, k, d, b)
+    if m[0].arena[0].nodes[e].b != AST_NONE {
+        let mut ta: i32 = m[0].arena[0].nodes[e].b
+        let mut i: i32 = 0
+        while ta != AST_NONE and i < b[0].n {
+            b[0].ty[i] = ic_type(m, 0, ta, null)
+            i = i + 1
+            ta = m[0].arena[0].nodes[ta].next
+        }
+        return
+    }
+    # Typed arguments first, then float literals, then integer ones: a
+    # literal only fills what nothing else decides.
+    let mut pass: i32 = 0
+    while pass < 3 {
+        let want: i32 = if pass == 0 { 0 } else { 3 - pass }
+        let mut pa: i32 = m[0].arena[k].nodes[d].a
+        let mut arg: i32 = m[0].arena[0].nodes[e].a
+        while pa != AST_NONE and arg != AST_NONE {
+            if ic_literal(m, arg) == want {
+                let t: i32 = m[0].arena[k].nodes[pa].a
+                let mut decided: bool = false
+                if want != 0 and t != AST_NONE {
+                    let at: i32 = ic_find(b, ic_name(m, k, t))
+                    decided = at >= 0 and sem_s_len(b[0].ty[at]) > 0
+                }
+                if decided == false {
+                    ic_match(m, k, t, ic_expr(m, arg, depth + 1), b)
+                }
+            }
+            pa = m[0].arena[k].nodes[pa].next
+            arg = m[0].arena[0].nodes[arg].next
+        }
+        pass = pass + 1
+    }
+}
+
+function ic_fn_type(m: ptr<CallMods>, k: i32, f: i32) -> string {
+    let mut args: string = ""
+    let mut p: i32 = m[0].arena[k].nodes[f].a
+    while p != AST_NONE {
+        let t: string = ic_type(m, k, m[0].arena[k].nodes[p].a, null)
+        if sem_s_len(t) == 0 {
+            return ""
+        }
+        if sem_s_len(args) > 0 {
+            args = args + ", "
+        }
+        args = args + t
+        p = m[0].arena[k].nodes[p].next
+    }
+    let mut ret: string = "void"
+    if m[0].arena[k].nodes[f].b != AST_NONE {
+        ret = ic_type(m, k, m[0].arena[k].nodes[f].b, null)
+    }
+    if sem_s_len(ret) == 0 {
+        return ""
+    }
+    return "(" + args + ") -> " + ret
+}
+
+# The type of the value the name e stands for.
+function ic_ident(m: ptr<CallMods>, e: i32, depth: i32) -> string {
+    let ns: i32 = m[0].arena[0].nodes[e].name_start
+    let ne: i32 = m[0].arena[0].nodes[e].name_end
+    let d: i32 = ic_decl(m, ns, ne, m[0].arena[0].nodes[e].start)
+    if d == AST_NONE {
+        let mut k: i32 = 0
+        while k < m[0].n {
+            let mut i: i32 = 0
+            while i < m[0].arena[k].len {
+                if m[0].arena[k].nodes[i].kind == AST_FN and m[0].arena[k].nodes[i].ival == 0 and ic_same(m[0].src[0], ns, ne, m[0].src[k], m[0].arena[k].nodes[i].name_start, m[0].arena[k].nodes[i].name_end) {
+                    return ic_fn_type(m, k, i)
+                }
+                i = i + 1
+            }
+            k = k + 1
+        }
+        return ""
+    }
+    if m[0].arena[0].nodes[d].kind == AST_FOR {
+        return "i32"
+    }
+    if m[0].arena[0].nodes[d].a != AST_NONE {
+        return ic_type(m, 0, m[0].arena[0].nodes[d].a, null)
+    }
+    if m[0].arena[0].nodes[d].kind == AST_PARAM {
+        return ""
+    }
+    return ic_expr(m, m[0].arena[0].nodes[d].b, depth + 1)
+}
+
+# The type of expression e of module 0 as text, "" when it is not known here.
+function ic_expr(m: ptr<CallMods>, e: i32, depth: i32) -> string {
+    if e == AST_NONE or e < 0 or depth > IC_DEPTH {
+        return ""
+    }
+    let kind: i32 = m[0].arena[0].nodes[e].kind
+    let a: i32 = m[0].arena[0].nodes[e].a
+    let op: i32 = m[0].arena[0].nodes[e].ival
+    if kind == AST_INT {
+        return "i32"
+    }
+    if kind == AST_FLOAT {
+        return "f64"
+    }
+    if kind == AST_STRING {
+        return "string"
+    }
+    if kind == AST_BOOL {
+        return "bool"
+    }
+    if kind == AST_BINOP {
+        return ic_binop(m, e, depth)
+    }
+    if kind == AST_CAST {
+        return ic_type(m, 0, m[0].arena[0].nodes[e].b, null)
+    }
+    if kind == AST_IDENT {
+        return ic_ident(m, e, depth)
+    }
+    if kind == AST_FIELD_ACCESS {
+        return ic_field(m, e, depth)
+    }
+    if kind == AST_FN {
+        return ic_fn_type(m, 0, e)
+    }
+    if kind == AST_IF_EXPR {
+        return ic_expr(m, m[0].arena[0].nodes[e].b, depth + 1)
+    }
+    if kind == AST_INDEX {
+        let el: string = ic_elem(ic_expr(m, a, depth + 1))
+        # `xs[1..3]` is a span of the same elements.
+        if op == 1 and sem_s_len(el) > 0 {
+            return "&[" + el + "]"
+        }
+        return el
+    }
+    if kind == AST_UNARY {
+        if op == TOK_BANG {
+            return "bool"
+        }
+        let t: string = ic_expr(m, a, depth + 1)
+        if op == TOK_AMP and sem_s_len(t) > 0 {
+            return "ptr<" + t + ">"
+        }
+        if op == TOK_STAR {
+            return if ic_is_ptr(t) { ic_elem(t) } else { "" }
+        }
+        return if op == TOK_MINUS { t } else { "" }
+    }
+    if kind == AST_ARRAY_LIT {
+        let el: string = ic_expr(m, a, depth + 1)
+        return if sem_s_len(el) > 0 { "&[" + el + "]" } else { "" }
+    }
+    if kind == AST_STRUCT_LIT {
+        let mut args: string = ""
+        let mut ta: i32 = m[0].arena[0].nodes[e].b
+        while ta != AST_NONE {
+            let t: string = ic_type(m, 0, ta, null)
+            if sem_s_len(t) == 0 {
+                return ""
+            }
+            args = if sem_s_len(args) == 0 { t } else { args + ", " + t }
+            ta = m[0].arena[0].nodes[ta].next
+        }
+        let name: string = ic_name(m, 0, e)
+        if sem_s_len(args) > 0 {
+            return name + "<" + args + ">"
+        }
+        let mut k: i32 = 0
+        let st: i32 = ic_struct(m, name, &k)
+        return if st != AST_NONE and m[0].arena[k].nodes[st].b == AST_NONE { name } else { "" }
+    }
+    if kind == AST_CALL {
+        let mut k: i32 = 0
+        let d: i32 = ic_callee(m, e, &k)
+        if d == AST_NONE or m[0].arena[k].nodes[d].b == AST_NONE {
+            return ""
+        }
+        if m[0].arena[k].nodes[d].ival == 0 {
+            return ic_type(m, k, m[0].arena[k].nodes[d].b, null)
+        }
+        let b: ptr<Binds> = ic_binds_new()
+        ic_bind_call(m, e, k, d, b, depth)
+        return if ic_all_bound(b) { ic_type(m, k, m[0].arena[k].nodes[d].b, b) } else { "" }
+    }
+    return ""
+}
+
+# --- The rewrite ------------------------------------------------------------
+
+# 1 when src declares a generic function: `function name<`.
+export function flowc_has_generic_fn(src: ptr<u8>, n: i32) -> i32 {
+    let kw: ptr<u8> = "function " as ptr<u8>
+    let mut i: i32 = 0
+    while i + 10 < n {
+        let mut j: i32 = 0
+        while j < 9 and src[i + j] == kw[j] {
+            j = j + 1
+        }
+        if j == 9 and (i == 0 or ic_is_ident(src[i - 1] as i32) == false) {
+            let mut k: i32 = i + 9
+            while k < n and (src[k] == 32 or ic_is_ident(src[k] as i32)) {
+                k = k + 1
+            }
+            if k < n and src[k] == 60 {
+                return 1
+            }
+            i = k
+        } else {
+            i = i + 1
+        }
+    }
+    return 0
+}
+
+function ic_add_at(m: ptr<CallMods>, k: i32, arena: AstArena, src: ptr<u8>) {
+    m[0].arena[k] = arena
+    m[0].src[k] = src
+    let mut i: i32 = 0
+    while i < arena.len and m[0].ngen < IC_GENS {
+        if arena.nodes[i].kind == AST_FN and arena.nodes[i].ival > 0 and arena.nodes[i].name_start >= 0 {
+            m[0].gen_mod[m[0].ngen] = k
+            m[0].gen_node[m[0].ngen] = i
+            m[0].ngen = m[0].ngen + 1
+        }
+        i = i + 1
+    }
+}
+
+# Add an imported module.
+export function flowc_call_mods_add(m: ptr<CallMods>, arena: AstArena, src: ptr<u8>) {
+    if m[0].n < IC_MODS {
+        ic_add_at(m, m[0].n, arena, src)
+        m[0].n = m[0].n + 1
+    }
+}
+
+# Set module 0, the source being expanded.
+export function flowc_call_mods_main(m: ptr<CallMods>, arena: AstArena, src: ptr<u8>) {
+    ic_add_at(m, 0, arena, src)
+}
+
+function ic_names_generic(m: ptr<CallMods>, ns: i32, ne: i32) -> bool {
+    let mut g: i32 = 0
+    while g < m[0].ngen {
+        let k: i32 = m[0].gen_mod[g]
+        let f: i32 = m[0].gen_node[g]
+        if ic_same(m[0].src[0], ns, ne, m[0].src[k], m[0].arena[k].nodes[f].name_start, m[0].arena[k].nodes[f].name_end) {
+            return true
+        }
+        g = g + 1
+    }
+    return false
+}
+
+# The `<A, B>` call e needs, or "".
+function ic_call_args(m: ptr<CallMods>, e: i32) -> string {
+    let ne: i32 = m[0].arena[0].nodes[e].name_end
+    let ns: i32 = m[0].arena[0].nodes[e].name_start
+    # A method call starts after its name.
+    if m[0].arena[0].nodes[e].b != AST_NONE or m[0].arena[0].nodes[e].start > ns or ne <= ns or m[0].src[0][ne] != 40 {
+        return ""
+    }
+    if ic_names_generic(m, ns, ne) == false {
+        return ""
+    }
+    let mut k: i32 = 0
+    let d: i32 = ic_callee(m, e, &k)
+    if d == AST_NONE or m[0].arena[k].nodes[d].ival <= 0 or ic_decl(m, ns, ne, ns) != AST_NONE {
+        return ""
+    }
+    let b: ptr<Binds> = ic_binds_new()
+    ic_bind_call(m, e, k, d, b, 0)
+    if ic_all_bound(b) == false {
+        return ""
+    }
+    let mut out: string = "<"
+    let mut i: i32 = 0
+    while i < b[0].n {
+        if i > 0 {
+            out = out + ", "
+        }
+        out = out + b[0].ty[i]
+        i = i + 1
+    }
+    return out + ">"
+}
+
+# Write out the inferred type arguments of the calls in module 0, whose text
+# is src[0, n) in a buffer of cap bytes. Returns the new length, or -1 when
+# it does not fit.
+export function flowc_infer_calls(m: ptr<CallMods>, src: ptr<u8>, n: i32, cap: i32) -> i32 {
+    let at: ptr<i32> = malloc(((IC_MAX_EDITS + 1) * 4) as i64) as ptr<i32>
+    let text: ptr<string> = malloc(((IC_MAX_EDITS + 1) * 8) as i64) as ptr<string>
+    let mut count: i32 = 0
+    let mut grow: i32 = 0
+    let mut i: i32 = 0
+    while i < m[0].arena[0].len and count < IC_MAX_EDITS {
+        if m[0].arena[0].nodes[i].kind == AST_CALL {
+            let args: string = ic_call_args(m, i)
+            if sem_s_len(args) > 0 {
+                # Kept in source order.
+                let pos: i32 = m[0].arena[0].nodes[i].name_end
+                let mut j: i32 = count
+                while j > 0 and at[j - 1] > pos {
+                    at[j] = at[j - 1]
+                    text[j] = text[j - 1]
+                    j = j - 1
+                }
+                if j == 0 or at[j - 1] != pos {
+                    at[j] = pos
+                    text[j] = args
+                    count = count + 1
+                    grow = grow + sem_s_len(args)
+                } else {
+                    # Two nodes for one call: undo the shift.
+                    while j < count {
+                        at[j] = at[j + 1]
+                        text[j] = text[j + 1]
+                        j = j + 1
+                    }
+                }
+            }
+        }
+        i = i + 1
+    }
+    let mut result: i32 = n + grow
+    if n + grow + 1 > cap {
+        result = 0 - 1
+    } else {
+        # From the end, so nothing is overwritten before it moves.
+        src[n + grow] = 0
+        let mut from: i32 = n
+        let mut to: i32 = n + grow
+        let mut e: i32 = count - 1
+        while e >= 0 {
+            while from > at[e] {
+                from = from - 1
+                to = to - 1
+                src[to] = src[from]
+            }
+            let p: ptr<u8> = text[e] as ptr<u8>
+            let mut q: i32 = sem_s_len(text[e])
+            while q > 0 {
+                q = q - 1
+                to = to - 1
+                src[to] = p[q]
+            }
+            e = e - 1
+        }
+    }
+    free(at as ptr<u8>)
+    free(text as ptr<u8>)
+    return result
+}

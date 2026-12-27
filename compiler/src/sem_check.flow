@@ -2496,6 +2496,27 @@ function sem_check_span_arguments(c: ptr<Sem>, name: string, args: ptr<SemIntVec
     return sem_sv_len(c.errors) > before
 }
 
+# A generic call whose type arguments its arguments do not give. No instance
+# exists to link against, so this stops a lenient build too.
+function sem_err_not_inferred(c: ptr<Sem>, name: string, gfi: i32, arg_types: ptr<SemIntVec>) {
+    let tps: ptr<SemStrVec> = sem_sv_new()
+    let mut i: i32 = 0
+    while i < sem_fi_ntparams(c, gfi) {
+        sem_sv_push(tps, sem_fi_tparam(c, gfi, i))
+        i = i + 1
+    }
+    let shown: ptr<SemStrVec> = sem_sv_new()
+    i = 0
+    while i < arg_types.len {
+        sem_sv_push(shown, sem_tstr(c, arg_types.data[i]))
+        i = i + 1
+    }
+    let list: string = sem_sv_join(tps, ", ")
+    let msg: string = "cannot infer " + list + " for '" + name + "' from arguments (" + sem_sv_join(shown, ", ") + "): write " + name + "<" + list + ">(...) with the types"
+    sem_err(c, msg)
+    sem_sv_add(c.fatal, msg)
+}
+
 # _check_function_call(FunctionCall(name, args)). `node` is the call node
 # (for location suffixes), `stmt` the statement it forms, or -1.
 function sem_check_function_call(c: ptr<Sem>, name: string, args: ptr<SemIntVec>, node: i32, stmt: i32) -> i32 {
@@ -2669,6 +2690,12 @@ function sem_check_function_call(c: ptr<Sem>, name: string, args: ptr<SemIntVec>
     while k < args.len {
         sem_iv_push(arg_types, sem_check_expression(c, args.data[k]))
         k = k + 1
+    }
+    # infer_calls.flow writes the type arguments it can find into the call.
+    let gfi: i32 = sem_sm_get(c.generic_function_decls, name)
+    if gfi >= 0 and cands.len == 1 and node >= 0 and sem_nk(c, node) == AST_CALL and sem_nb(c, node) == AST_NONE {
+        sem_err_not_inferred(c, name, gfi, arg_types)
+        return tys.ret[cands.data[0]]
     }
     let vfi: i32 = sem_sm_get(c.function_decls, name)
     let mut variadic: bool = false
