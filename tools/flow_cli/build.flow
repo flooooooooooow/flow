@@ -1236,6 +1236,7 @@ export function generate_mlir(args: ptr<ProcStrs>) -> i32 {
     let mut wasm32: bool = false
     let mut llvm: bool = false
     let mut jit: bool = false
+    let mut hot: bool = false
     let mut shape_spec: string = ""
     let mut spirv_out: string = ""
     let mut out_path: string = ""
@@ -1345,8 +1346,11 @@ export function generate_mlir(args: ptr<ProcStrs>) -> i32 {
             llvm = true
         } elif s_starts(a, "--shape-spec=") {
             shape_spec = s_from(a, 13)
-        } elif s_eq(a, "--jit") or s_eq(a, "--hot-reload") {
+        } elif s_eq(a, "--jit") {
             jit = true
+        } elif s_eq(a, "--hot-reload") {
+            jit = true
+            hot = true
         } elif s_eq(a, "-o") or s_eq(a, "--output") {
             out_path = sl_get(args, i + 1)
             i = i + 1
@@ -1384,7 +1388,9 @@ export function generate_mlir(args: ptr<ProcStrs>) -> i32 {
         cli_exit(1)
     }
     if jit {
-        return run_flow_jit(jit_request(program, shape_spec))
+        let mut request: JitRequest = jit_request(program, shape_spec)
+        request.hot = hot
+        return run_flow_jit(request)
     }
     let basename: string = path_stem(program, ".flow")
     let build_dir: string = build_root()

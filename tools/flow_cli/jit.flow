@@ -345,7 +345,9 @@ function ir_from_mlir(r: JitRequest, work: string, t: ptr<Timings>) -> string {
     }
 
     let t1: i64 = proc_now_ms()
-    let mut level: string = "O2"
+    # O1 has no inline pass. MLIR's inlines every call it can, which made 50 MB
+    # of IR from one test. LLVM inlines later and weighs the cost.
+    let mut level: string = "O1"
     if file_size(r.program) < 4096 {
         level = "O0"
     }
@@ -557,8 +559,12 @@ export function run_flow_jit(asked: JitRequest) -> i32 {
         return 1
     }
     let driver: string = flow_resolve_flowc()
+    if s_len(driver) == 0 {
+        error("flow jit: no Flow compiler. FLOWC_BIN is '" + env("FLOWC_BIN") + "'")
+        return 1
+    }
     let runner: string = tool_build("jit")
-    if s_len(driver) == 0 or s_len(runner) == 0 {
+    if s_len(runner) == 0 {
         return 1
     }
     let path: string = env("PATH")

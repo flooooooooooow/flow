@@ -546,6 +546,41 @@ export function lower_thread_locals(ctx: ptr<void>, module: ptr<void>) -> string
 }
 
 # ---------------------------------------------------------------------------
+# Locals
+# ---------------------------------------------------------------------------
+
+# Give every local of a fixed size one place for the whole call, as the C
+# backend does. The MLIR backend allocates at the point of declaration, so a
+# local in a loop took more stack each time round until the stack ran out.
+# LLVM keeps a local in a register only when the entry block allocates it.
+export function hoist_locals(ctx: ptr<void>, module: ptr<void>) {
+    let operand: cfn(ptr<void>, i32) -> ptr<void> = api("LLVMGetOperand") as cfn(ptr<void>, i32) -> ptr<void>
+    let b: ptr<void> = pp("LLVMCreateBuilderInContext", ctx)
+    let mut f: ptr<void> = first_function(module)
+    while f != null {
+        if not is_declaration(f) {
+            let entry: ptr<void> = pp("LLVMGetEntryBasicBlock", f)
+            vpp("LLVMPositionBuilderBefore", b, pp("LLVMGetFirstInstruction", entry))
+            let mut block: ptr<void> = pp("LLVMGetNextBasicBlock", entry)
+            while block != null {
+                let mut at: ptr<void> = pp("LLVMGetFirstInstruction", block)
+                while at != null {
+                    let next: ptr<void> = pp("LLVMGetNextInstruction", at)
+                    if pp("LLVMIsAAllocaInst", at) != null and pp("LLVMIsAConstantInt", operand(at, 0)) != null {
+                        vp("LLVMInstructionRemoveFromParent", at)
+                        vpp("LLVMInsertIntoBuilder", b, at)
+                    }
+                    at = next
+                }
+                block = pp("LLVMGetNextBasicBlock", block)
+            }
+        }
+        f = next_function(f)
+    }
+    vp("LLVMDisposeBuilder", b)
+}
+
+# ---------------------------------------------------------------------------
 # Uses
 # ---------------------------------------------------------------------------
 

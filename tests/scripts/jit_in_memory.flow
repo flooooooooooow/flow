@@ -48,9 +48,30 @@ function check_arguments(backend: string) -> i32 {
 }
 
 # The program's process is the JIT: no executable of its own was started.
+# 200,000 times round a loop that declares 512 bytes: 100 MB if each time
+# takes its own stack.
+const LOOP: string = "extern { function memset(p: ptr<u8>, v: i32, n: i64) -> ptr<u8> }
+function main() -> i32 {
+    let mut sum: i64 = 0
+    let mut i: i32 = 0
+    while i < 200000 {
+        let mut local: array<u8, 512> = []
+        let _p: ptr<u8> = memset(&local[0], i % 7, 512)
+        sum = sum + (local[511] as i64)
+        i = i + 1
+    }
+    return if sum == 599994 { 0 } else { 1 }
+}
+"
+
 const PROCESS: string = "extern { function system(command: string) -> i32 }
 function main() -> i32 { return system(\"ps -o comm= -p $PPID\") }
 "
+
+function check_locals_in_a_loop() -> i32 {
+    if not a_eq_int(jit("mlir", program_file("loop.flow", LOOP), null), 0, "exit status") { return T_FAIL }
+    return T_PASS
+}
 
 function check_same_process() -> i32 {
     if t_need("ps") != T_PASS { return T_SKIP }
@@ -139,6 +160,8 @@ function main() -> i32 {
     t_end("arguments_mlir", check_arguments("mlir"))
     t_start()
     t_end("same_process", check_same_process())
+    t_start()
+    t_end("locals_in_a_loop", check_locals_in_a_loop())
     t_start()
     t_end("thread_locals", check_thread_locals())
     t_start()

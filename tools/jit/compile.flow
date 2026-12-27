@@ -43,6 +43,7 @@ export function compile_ir(ir: string, with_ir: string, c_file: string, support:
     set_machine(module, machine)
     prefer_support(module, support)
     collect_constructors(ctx, module)
+    hoist_locals(ctx, module)
     let mut e: string = lower_thread_locals(ctx, module)
     if s_len(e) == 0 {
         if s_len(c_file) > 0 {
