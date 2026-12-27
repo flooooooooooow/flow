@@ -11629,6 +11629,10 @@ function mlg_emit_let(m: ptr<Mlg>, st: i32) {
     if it == MT_NONE {
         it = mlg_expr_mt(m, init)
     }
+    if it == MT_PTR and mlg_vllarr(m, v) != 0 and mlg_is_memref_mt(vt) == 1 {
+        # The copy of an !llvm.array is one too, as for a literal.
+        vt = MT_PTR
+    }
     if it != vt {
         v = mlg_cast(m, v, it, vt)
     }
@@ -19654,6 +19658,8 @@ function mn_scan_expr(m: ptr<Mlg>, mo: ptr<Mono>, e: i32) {
             mn_scan_expr(m, mo, m[0].arena.nodes[f].a)
             f = m[0].arena.nodes[f].next
         }
+        # The base of `S { ..base, b: 8 }`.
+        mn_scan_expr(m, mo, m[0].arena.nodes[e].c)
         return
     }
     if k == AST_BINOP {

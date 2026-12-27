@@ -1,6 +1,14 @@
 # `let` copies an array, with its type written or not.
 struct S { v: array<i32, 2>, g: array<array<i32, 2>, 2> }
 
+function first(a: array<i32>) -> i32 { return a[0] }
+
+function sum(xs: &[i32]) -> i32 {
+    let mut t = 0
+    for x in xs { t += x }
+    return t
+}
+
 function main() -> i32 {
     let a: array<i32, 2> = [1, 2]
     let mut b = a
@@ -21,5 +29,10 @@ function main() -> i32 {
     let mut f = e
     f[0] = 6
     println(e[0], f[0])
+    # A copy is an argument like any other array.
+    let short: array<i32, 5> = [3, 2]
+    let g: array<i32, 5> = short
+    let h = g
+    println(first(g) + first(h) + first(f), sum(g), sum(h), sum(d))
     return 0
 }
