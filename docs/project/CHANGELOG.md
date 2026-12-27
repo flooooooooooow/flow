@@ -4,6 +4,11 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- Compiler (C and MLIR backends): leaving a `handle` block by `return`, `break`, `continue` or `?` puts
+  the previous handler back. It used to stay installed, so the caller's next operation went to the
+  handler of a block that was over. A pending `defer` from outside the block runs under the outer
+  handler. On MLIR, a lambda written inside a `handle` uses the handler in force when it is called, as
+  on C, and its `return` no longer runs the defers of the function around it.
 - Compiler (MLIR backend): three things that only built on the C backend now build. A generic struct
   literal takes its type arguments from its fields or annotation, as in `Box { value: 1.5 }`. A
   parameter may be typed by an effect, `c: Counter` or `c: capability Counter`, and a call inside a
