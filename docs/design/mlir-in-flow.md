@@ -152,18 +152,11 @@ of an `extern const`. `mlg_write_cembed` writes them to one C file named by
 
 ### Known gaps
 
-What `mlir_vs_c.flow` still reports, apart from programs whose output varies
-between two runs of the same build:
+Every well typed program that the C backend builds runs the same on the MLIR
+backend, apart from programs whose output varies between two runs of the same
+build. `mlir_vs_c.flow` counts a program the type checker rejects as
+`ill-typed` when its lenient builds disagree. The known limits are:
 
-* Signed overflow. clang takes it to be undefined in the C build, and the MLIR
-  build wraps. `apps/flowdb`, `hash_table.flow` and the programs that draw from
-  `stdlib/tensor.flow` differ. They agree when the C is built with `-fwrapv`.
-* A byte read from a string is signed on the C backend
-  (`compiler/fixtures/mlir/string_index.flow`).
-* Fixtures under `compiler/fixtures/typecheck_rules` that hold a type error.
-  The gate builds them in lenient mode, and what a wrongly typed program does
-  is not defined.
-* `register_tile_probe` needs `FLOWC_MLIR_REGISTER_TILES`.
 * `tensor_f32` exists on the MLIR backend only. The C backend says so.
 * Both backends refuse a `?` in a defer, since the function is already
   returning when a defer runs.

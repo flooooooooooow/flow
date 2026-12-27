@@ -34,6 +34,9 @@
 #   run-exit      both build, the exit codes differ
 #   run-stdout    both build, same exit code, stdout differs
 #   run-timeout   the MLIR build times out and the C build does not
+#   ill-typed     the two builds disagree, and the type checker rejects the
+#                 program (FLOWC_LENIENT=0). The builds here are lenient, and
+#                 what a wrongly typed program does is not defined (not gated)
 # and for the rest:
 #   c-fail        the C backend does not build it (not gated)
 #   c-fail-mlir   the C backend does not build it, the MLIR backend does
@@ -115,6 +118,12 @@ function build(backend: string, file: string, dir: string) -> string {
     let argv: ptr<ProcStrs> = sl_of2("./flow", "compile")
     if s_eq(backend, "mlir") {
         sl_push(argv, "--backend=mlir")
+        # The register tile probe is lowered only when asked for.
+        if s_eq(base, "register_tile_probe") {
+            env_set("FLOWC_MLIR_REGISTER_TILES", "1")
+        } else {
+            env_unset("FLOWC_MLIR_REGISTER_TILES")
+        }
     }
     sl_push(argv, file)
     let rc: i32 = gl_run_file(argv, dir + "/build.log", GL_ERR_TO_OUT, BUILD_SECS)
@@ -169,6 +178,16 @@ function first_diff_line(a: string, b: string) -> string {
     return ""
 }
 
+# True when the type checker rejects the program. Asked only about a program
+# whose lenient builds disagree.
+function ill_typed(file: string, dir: string) -> bool {
+    env_set("FLOW_BUILD_ROOT", dir)
+    env_set("FLOWC_LENIENT", "0")
+    let rc: i32 = gl_run_file(sl_of3("./flow", "compile", file), dir + "/strict.log", GL_ERR_TO_OUT, BUILD_SECS)
+    env_unset("FLOWC_LENIENT")
+    return rc != 0 and rc != 124 and rc != 137
+}
+
 # One TSV record: path status c-exit mlir-exit cause.
 function worker(file: string, work: string, nondet: ptr<GlMap>, root: string) -> string {
     let dir: string = mktemp_dir(work + "/job.XXXXXX")
@@ -187,7 +206,11 @@ function worker(file: string, work: string, nondet: ptr<GlMap>, root: string) ->
         return rec
     }
     if not s_empty(m_stage) {
-        let rec2: string = file + "\t" + m_stage + "\t-\t-\t" + pick_cause(dir + "/m/build.log", m_stage, root) + "\n"
+        let mut ms: string = m_stage
+        if ill_typed(file, dir + "/c") {
+            ms = "ill-typed"
+        }
+        let rec2: string = file + "\t" + ms + "\t-\t-\t" + pick_cause(dir + "/m/build.log", m_stage, root) + "\n"
         rm_rf(dir)
         return rec2
     }
@@ -217,6 +240,9 @@ function worker(file: string, work: string, nondet: ptr<GlMap>, root: string) ->
                 why = "stdout differs (one is a prefix of the other)"
             }
         }
+    }
+    if is_failure(st) and ill_typed(file, dir + "/c") {
+        st = "ill-typed"
     }
     rm_rf(dir)
     return file + "\t" + st + "\t" + ce + "\t" + me + "\t" + why + "\n"
@@ -267,7 +293,7 @@ function count_status(rows: ptr<ProcStrs>, st: string) -> i32 {
 }
 
 function is_failure(st: string) -> bool {
-    return not (s_eq(st, "same") or s_eq(st, "nondet") or s_eq(st, "c-fail") or s_eq(st, "c-fail-mlir"))
+    return not (s_eq(st, "same") or s_eq(st, "nondet") or s_eq(st, "c-fail") or s_eq(st, "c-fail-mlir") or s_eq(st, "ill-typed"))
 }
 
 # The header comment of this program.
@@ -429,7 +455,7 @@ function main() -> i32 {
         let row: string = sl_get(joined, k)
         let st: string = gl_field(row, 1)
         sl_push(statuses, st)
-        if not (s_eq(st, "c-fail") or s_eq(st, "c-fail-mlir")) {
+        if not (s_eq(st, "c-fail") or s_eq(st, "c-fail-mlir") or s_eq(st, "ill-typed")) {
             c_built = c_built + 1
         }
         if s_eq(st, "same") or s_eq(st, "nondet") or s_starts(st, "run-") {

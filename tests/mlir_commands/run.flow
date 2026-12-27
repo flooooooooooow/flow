@@ -321,6 +321,29 @@ function with_prefix(dir: string, prefix: string) -> ptr<ProcStrs> {
     return found
 }
 
+# Cases that compare exact bytes from LLVM's own back ends, which change
+# between LLVM releases. CI has LLVM 22 and always runs them.
+function pinned_to_llvm22(name: string) -> bool {
+    return s_eq(name, "spirv_gpu_kernels") or s_eq(name, "wasm32_increment")
+}
+
+# The major version of the mlir-opt in use, such as "22".
+function llvm_major() -> string {
+    let mut opt: string = "mlir-opt"
+    if s_len(env("LLVM_PATH")) > 0 {
+        opt = env("LLVM_PATH") + "/mlir-opt"
+    }
+    let c: ptr<ProcCmd> = cmd(sl_of2(opt, "--version"))
+    cmd_quiet_err(c)
+    let t: string = capture(c)
+    let at: i32 = s_find(t, "LLVM version ", 0)
+    if at < 0 {
+        return "unknown"
+    }
+    let from: i32 = at + s_len("LLVM version ")
+    return s_slice(t, from, s_find(t, ".", from))
+}
+
 function main() -> i32 {
     let repo: string = tr_enter_root()
     let here: string = repo + "/tests/mlir_commands"
@@ -420,6 +443,13 @@ function main() -> i32 {
                 sl_push(failed, name)
             }
             continue
+        }
+        if not record and sl_len(only) == 0 and pinned_to_llvm22(name) and not env_isset("CI") {
+            let v: string = llvm_major()
+            if not s_eq(v, "22") {
+                outln("SKIP " + name + " (its bytes are pinned to LLVM 22; this is LLVM " + v + ")")
+                continue
+            }
         }
         run_case(root, name, kind, sl_tail(words, 2))
         let mut gold: string = name
