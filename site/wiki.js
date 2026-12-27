@@ -354,7 +354,16 @@ function renderTabs() {
 function setTab(tabId) {
     activeTab = tabId;
     renderTabs();
-    renderSidebar();
+    const landing = navData.sections
+        .filter((section) => section.tab === tabId)
+        .flatMap((section) => section.items || [])
+        .find((item) => !item.external);
+    if (landing) {
+        loadDoc(landing.path);
+        closeMobileSidebar();
+    } else {
+        renderSidebar();
+    }
 }
 
 function tabForPath(path) {

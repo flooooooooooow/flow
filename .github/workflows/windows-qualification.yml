@@ -5,6 +5,8 @@ on:
   pull_request:
     paths:
       - 'compiler/**'
+      - 'lib/stdlib/os.flow'
+      - 'tests/lang/test_os_signals.flow'
       - '.github/workflows/windows-qualification.yml'
   workflow_dispatch:
 
@@ -105,6 +107,12 @@ jobs:
             diff -u "$stem-c.normalized" "$stem-mlir.normalized"
             cat "$stem-mlir.normalized"
           done
+      - name: Run native signal registration regression
+        run: |
+          set -euo pipefail
+          FLOWC_BUNDLE=1 FLOWC_DIR=. FLOWC_IN=tests/lang/test_os_signals.flow FLOWC_OUT=build/windows-signals.c ./build/flowc-windows.exe
+          clang -O1 build/windows-signals.c -o build/windows-signals.exe -lm
+          ./build/windows-signals.exe
       - name: Exercise Windows memory and compile profiling
         run: |
           set -euo pipefail
