@@ -1,6 +1,8 @@
 # @module flowc.cgen
 # @means  Stage-A C emitter: lower a tiny AST subset into a C source buffer.
 
+import .fileio { flowc_env_replace, flowc_stderr_write }
+
 import .token {
     TOK_EQEQ, TOK_NE, TOK_LT, TOK_GT, TOK_LE, TOK_GE,
     TOK_PLUS, TOK_MINUS, TOK_STAR, TOK_SLASH, TOK_PERCENT, TOK_BANG, TOK_AMP,
@@ -88,9 +90,7 @@ extern {
     function malloc(n: i32) -> ptr<u8>
     function free(p: ptr<u8>) -> void
     function getenv(name: string) -> string
-    function setenv(name: string, value: string, overwrite: i32) -> i32
     function atoi(s: string) -> i32
-    function write(fd: i32, buf: string, n: i64) -> i64
     function snprintf(buf: ptr<u8>, n: i64, fmt: string, ...) -> i32
     function strtod(s: ptr<u8>, end: ptr<u8>) -> f64
     function strcmp(a: string, b: string) -> i32
@@ -7061,15 +7061,15 @@ function flowc_cgen_plan_choose(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, 
         flowc_plan_puts(&et, "C generation error: ")
         flowc_plan_puts(&et, choice.reason)
         flowc_plan_puts(&et, "\n")
-        let _we: i64 = write(2, et.buf as string, et.len as i64)
+        let _we: i64 = flowc_stderr_write(et.buf as string, et.len as i64)
         w[0].err = 1
         return PlanChoice { plan: FLOWC_PLAN_INSERTION, reason: choice.reason }
     }
     if report != null {
-        let _wr: i64 = write(2, rep.buf as string, rep.len as i64)
+        let _wr: i64 = flowc_stderr_write(rep.buf as string, rep.len as i64)
         let nb: array<u8, 16> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
         let _sn: i32 = snprintf(&nb[0], 16, "%d", index)
-        let _se: i32 = setenv("FLOWC_EXPLAIN_SITES", &nb[0] as string, 1)
+        let _se: i32 = flowc_env_replace("FLOWC_EXPLAIN_SITES", &nb[0] as string)
     }
     return choice
 }
@@ -14146,6 +14146,8 @@ function flowc_cgen_is_libc_fn(arena: AstArena, src: ptr<u8>, id: i32) -> i32 {
     if flowc_cgen_span_is(src, ns, ne, "flowc_write_file") == 1 { return 1 }
     if flowc_cgen_span_is(src, ns, ne, "flowc_io_remove") == 1 { return 1 }
     if flowc_cgen_span_is(src, ns, ne, "flowc_io_mkdir") == 1 { return 1 }
+    if flowc_cgen_span_is(src, ns, ne, "flowc_env_replace") == 1 { return 1 }
+    if flowc_cgen_span_is(src, ns, ne, "flowc_stderr_write") == 1 { return 1 }
     if flowc_cgen_span_is(src, ns, ne, "flowc_io_exists") == 1 { return 1 }
     if flowc_cgen_span_is(src, ns, ne, "flowc_io_file_size") == 1 { return 1 }
     if flowc_cgen_span_is(src, ns, ne, "flowc_io_popen_read") == 1 { return 1 }
@@ -15702,7 +15704,7 @@ export function flowc_cgen_bundle_mode() -> i32 {
 # is runtime accounting only; it does not implement #669 static lifetime
 # analysis.
 function flowc_cgen_emit_mem_profile(w: ptr<CgenBuf>) {
-    flowc_cgen_puts(w, "#include <sys/resource.h>\n")
+    flowc_cgen_puts(w, "#if defined(_WIN32)\n#include <windows.h>\n#include <psapi.h>\n#undef cdecl\n#else\n#include <sys/resource.h>\n#endif\n")
     flowc_cgen_puts(w, "#ifndef FLOWC_MEM_PROFILE\n#define FLOWC_MEM_PROFILE\n")
     flowc_cgen_puts(w, "static int flow_mem_profile_on = 0;\n")
     flowc_cgen_puts(w, "static int flow_mem_inited = 0;\n")
@@ -15850,16 +15852,20 @@ function flowc_cgen_emit_mem_profile(w: ptr<CgenBuf>) {
     flowc_cgen_puts(w, "static inline void* flow_mem_memcpy(void* d, const void* s, size_t n) {\n")
     flowc_cgen_puts(w, "  return flow_mem_memcpy_site(d, s, n, FLOW_MEM_SITE_COPY);\n}\n")
     flowc_cgen_puts(w, "static void flow_mem_report(void) {\n")
-    flowc_cgen_puts(w, "  FILE* fp; const char* path; struct rusage ru; long long peak_rss_kb; int si;\n")
+    flowc_cgen_puts(w, "  FILE* fp; const char* path; long long peak_rss_kb; int si;\n")
     flowc_cgen_puts(w, "  unsigned long long promo;\n")
     flowc_cgen_puts(w, "  int sj;\n")
     flowc_cgen_puts(w, "  if (!flow_mem_profile_on) return;\n")
-    flowc_cgen_puts(w, "  peak_rss_kb = 0; if (getrusage(0, &ru) == 0) {\n")
+    flowc_cgen_puts(w, "  peak_rss_kb = 0;\n#if defined(_WIN32)\n")
+    flowc_cgen_puts(w, "  PROCESS_MEMORY_COUNTERS counters;\n")
+    flowc_cgen_puts(w, "  if (K32GetProcessMemoryInfo(GetCurrentProcess(), &counters, sizeof(counters))) {\n")
+    flowc_cgen_puts(w, "    peak_rss_kb = (long long)(counters.PeakWorkingSetSize / 1024);\n  }\n#else\n")
+    flowc_cgen_puts(w, "  struct rusage ru; if (getrusage(0, &ru) == 0) {\n")
     flowc_cgen_puts(w, "#if defined(__APPLE__)\n")
     flowc_cgen_puts(w, "    peak_rss_kb = (long long)ru.ru_maxrss / 1024;\n")
     flowc_cgen_puts(w, "#else\n")
     flowc_cgen_puts(w, "    peak_rss_kb = (long long)ru.ru_maxrss;\n")
-    flowc_cgen_puts(w, "#endif\n  }\n")
+    flowc_cgen_puts(w, "#endif\n  }\n#endif\n")
     flowc_cgen_puts(w, "  promo = flow_mem_stack_bytes + flow_mem_arena_bytes;\n")
     flowc_cgen_puts(w, "  path = getenv(\"FLOW_MEM_PROFILE_OUT\"); fp = stderr;\n")
     flowc_cgen_puts(w, "  if (path != 0 && path[0] != 0) { FILE* out = fopen(path, \"w\"); if (out) fp = out; }\n")
@@ -16756,6 +16762,10 @@ function flowc_cgen_emit_module(
         # Runtime helper functions for file/process operations.
         # Guarded with #ifndef to avoid redefinition when a module also defines them.
         flowc_cgen_puts(&w, "#include <sys/stat.h>\n")
+        flowc_cgen_puts(&w, "#ifndef FLOWC_HOST_IO\n#define FLOWC_HOST_IO\n")
+        flowc_cgen_puts(&w, "static inline int32_t flowc_env_replace(const char* name, const char* value) {\n")
+        flowc_cgen_puts(&w, "#if defined(_WIN32)\n  return _putenv_s(name, value) == 0 ? 0 : -1;\n#else\n  return setenv(name, value, 1);\n#endif\n}\n")
+        flowc_cgen_puts(&w, "static inline int64_t flowc_stderr_write(const char* text, int64_t size) {\n  if (size < 0) return -1;\n  size_t written = fwrite(text, 1, (size_t)size, stderr);\n  fflush(stderr);\n  return (int64_t)written;\n}\n#endif\n")
         flowc_cgen_puts(&w, "#ifndef FLOWC_IO_FOPEN\n#define FLOWC_IO_FOPEN\n")
         flowc_cgen_puts(&w, "static inline void* flowc_io_fopen(const char* path, const char* mode) { return fopen(path, mode); }\n")
         flowc_cgen_puts(&w, "#endif\n")
@@ -16784,8 +16794,10 @@ function flowc_cgen_emit_module(
         flowc_cgen_puts(&w, "static inline int32_t flowc_io_remove(const char* path) { return remove(path); }\n")
         flowc_cgen_puts(&w, "#endif\n")
         flowc_cgen_puts(&w, "#ifndef FLOWC_IO_MKDIR\n#define FLOWC_IO_MKDIR\n")
+        flowc_cgen_puts(&w, "#if defined(_WIN32)\n#include <direct.h>\n")
+        flowc_cgen_puts(&w, "static inline int32_t flowc_io_mkdir(const char* path) { return _mkdir(path); }\n#else\n")
         flowc_cgen_puts(&w, "static inline int32_t flowc_io_mkdir(const char* path) { return mkdir(path, 493); }\n")
-        flowc_cgen_puts(&w, "#endif\n")
+        flowc_cgen_puts(&w, "#endif\n#endif\n")
         flowc_cgen_puts(&w, "#ifndef FLOWC_IO_EXISTS\n#define FLOWC_IO_EXISTS\n")
         flowc_cgen_puts(&w, "static inline int32_t flowc_io_exists(const char* path) { struct stat st; return stat(path, &st) == 0 ? 1 : 0; }\n")
         flowc_cgen_puts(&w, "#endif\n")
@@ -17275,7 +17287,11 @@ while item != AST_NONE {
                 if arena.nodes[ef].kind == AST_FN {
                     if flowc_cgen_is_libc_fn(arena, src, ef) == 0 {
                         if flowc_cgen_is_cembed_fn(&w, src, arena.nodes[ef].name_start, arena.nodes[ef].name_end) == 0 {
+                            # Windows headers declare write with the native CRT ABI.
+                            let native_write: i32 = flowc_cgen_span_is(src, arena.nodes[ef].name_start, arena.nodes[ef].name_end, "write")
+                            if native_write == 1 { flowc_cgen_puts(&w, "#if !defined(_WIN32)\n") }
                             flowc_cgen_emit_fn(&w, arena, src, ef)
+                            if native_write == 1 { flowc_cgen_puts(&w, "#endif\n") }
                         }
                     }
                 }
