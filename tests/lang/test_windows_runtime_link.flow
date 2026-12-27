@@ -1,0 +1,36 @@
+# Native Windows runtime archive selection and real C/LLVM links.
+import "tools/flow_cli/toolchain.flow"
+import "tools/flow_cli/sys.flow"
+
+function main() -> i32 {
+    if not s_eq(uname_s(), "Windows") { return 0 }
+    toolchain_init(env_or("FLOW_REPO_ROOT", cwd_physical()))
+    env_set("CC", "clang")
+    env_unset("FLOWC_NO_RUNTIME")
+    let dir: string = mktemp_dir_default()
+    if s_len(dir) == 0 { return 1 }
+    on_exit_remove(dir)
+    let c: string = dir + "/time.c"
+    let ll: string = dir + "/time.ll"
+    let c_exe: string = dir + "/time-c.exe"
+    let ll_exe: string = dir + "/time-mlir.exe"
+    if not write_text(c, "extern double jit_time(void);\nint main(void) { double a = jit_time(), b = jit_time(); return !(a > 0.0 && b >= a); }\n") { cli_exit(2) }
+    if not write_text(ll, "declare double @jit_time()\ndefine i32 @main() {\nentry:\n  %a = call double @jit_time()\n  %b = call double @jit_time()\n  %positive = fcmp ogt double %a, 0.000000e+00\n  %ordered = fcmp oge double %b, %a\n  %ok = and i1 %positive, %ordered\n  %bad = xor i1 %ok, true\n  %result = zext i1 %bad to i32\n  ret i32 %result\n}\n") { cli_exit(3) }
+    if flowc_link_c(c, c_exe, "") != 0 or run_argv(sl_of1(c_exe)) != 0 { cli_exit(4) }
+    let archive: string = rt_archive()
+    if not is_file(archive) { cli_exit(5) }
+    if flow_link_mlir_ll(ll, ll_exe, "", "") != 0 or run_argv(sl_of1(ll_exe)) != 0 { cli_exit(6) }
+    if not s_eq(archive, rt_archive()) { cli_exit(7) }
+    env_set("FLOWC_NO_RUNTIME", "1")
+    if flowc_link_c(c, dir + "/missing-c.exe", "") == 0 { cli_exit(8) }
+    if flow_link_mlir_ll(ll, dir + "/missing-mlir.exe", "", "") == 0 { cli_exit(9) }
+    env_unset("FLOWC_NO_RUNTIME")
+    if not write_text(c, "extern int flow_fiber_maxprocs(void);\nint main(void) { return flow_fiber_maxprocs(); }\n") { cli_exit(10) }
+    if not write_text(ll, "declare i32 @flow_fiber_maxprocs()\ndefine i32 @main() {\nentry:\n  %value = call i32 @flow_fiber_maxprocs()\n  ret i32 %value\n}\n") { cli_exit(11) }
+    let bad_c: string = dir + "/unsupported-c.exe"
+    let bad_ll: string = dir + "/unsupported-mlir.exe"
+    if flowc_link_c(c, bad_c, "") == 0 or is_file(bad_c) { cli_exit(12) }
+    if flow_link_mlir_ll(ll, bad_ll, "", "") == 0 or is_file(bad_ll) { cli_exit(13) }
+    rm_rf(dir)
+    return 0
+}
