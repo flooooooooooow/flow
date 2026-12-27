@@ -1,0 +1,15 @@
+# hand-lowered dyn
+struct Sq { s: i32 }
+struct Area_dyn { self: ptr<void>, area: (ptr<void>) -> i32 }
+function Sq_area(p: Sq) -> i32 { return p.s * p.s }
+function Sq_thunk(p: ptr<void>) -> i32 { return Sq_area((p as ptr<Sq>)[0]) }
+function Sq_dyn(p: ptr<Sq>) -> Area_dyn { return Area_dyn { self: p as ptr<void>, area: Sq_thunk } }
+function area(a: Area_dyn) -> i32 { let f: (ptr<void>) -> i32 = a.area return f(a.self) }
+function main() -> i32 {
+    let mut s: Sq = Sq { s: 4 }
+    let d: Area_dyn = Sq_dyn(&s)
+    println(area(d))
+    let xs: array<Area_dyn, 2> = [d, Sq_dyn(&s)]
+    println(area(xs[1]))
+    return 0
+}

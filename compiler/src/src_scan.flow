@@ -1,0 +1,281 @@
+# @module compiler.src_scan
+# @means  Reads Flow source as text: words, strings, brackets, types. For the
+#         rewrites that run before the program is parsed.
+#
+# [s, e) is a range of src, n where src ends.
+
+import .sem_util { sem_s_len }
+
+extern {
+    function malloc(size: i64) -> ptr<u8>
+}
+
+export function scan_is_ident(c: i32) -> bool {
+    return (c >= 97 and c <= 122) or (c >= 65 and c <= 90) or (c >= 48 and c <= 57) or c == 95
+}
+
+export function scan_is_space(c: i32) -> bool {
+    return c == 32 or c == 9 or c == 10 or c == 13
+}
+
+export function scan_text(src: ptr<u8>, s: i32, e: i32) -> string {
+    if e <= s {
+        return ""
+    }
+    let p: ptr<u8> = malloc((e - s + 1) as i64)
+    let mut i: i32 = 0
+    while i < e - s {
+        p[i] = src[s + i]
+        i = i + 1
+    }
+    p[e - s] = 0
+    return p as string
+}
+
+export function scan_ident_end(src: ptr<u8>, i: i32, n: i32) -> i32 {
+    let mut k: i32 = i
+    while k < n and scan_is_ident(src[k] as i32) {
+        k = k + 1
+    }
+    return k
+}
+
+# Past the string that opens at i.
+export function scan_string_end(src: ptr<u8>, i: i32, n: i32) -> i32 {
+    let mut k: i32 = i + 1
+    while k < n and src[k] != 34 {
+        if src[k] == 92 {
+            k = k + 1
+        }
+        k = k + 1
+    }
+    return k + 1
+}
+
+# Past the comment, string or character literal at i, or i when none is there.
+export function scan_opaque_end(src: ptr<u8>, i: i32, n: i32) -> i32 {
+    if src[i] == 35 {
+        let mut k: i32 = i
+        while k < n and src[k] != 10 {
+            k = k + 1
+        }
+        return k
+    }
+    if src[i] == 34 {
+        return scan_string_end(src, i, n)
+    }
+    if src[i] == 39 and i + 2 < n {
+        if src[i + 1] == 92 and i + 3 < n and src[i + 3] == 39 {
+            return i + 4
+        }
+        if src[i + 2] == 39 {
+            return i + 3
+        }
+    }
+    return i
+}
+
+# Past spaces, newlines and comments.
+export function scan_skip(src: ptr<u8>, i: i32, n: i32) -> i32 {
+    let mut k: i32 = i
+    while k < n {
+        if scan_is_space(src[k] as i32) {
+            k = k + 1
+        } elif src[k] == 35 {
+            k = scan_opaque_end(src, k, n)
+        } else {
+            return k
+        }
+    }
+    return k
+}
+
+# The end of [s, e) without trailing spaces.
+export function scan_trim(src: ptr<u8>, s: i32, e: i32) -> i32 {
+    let mut k: i32 = e
+    while k > s and scan_is_space(src[k - 1] as i32) {
+        k = k - 1
+    }
+    return k
+}
+
+export function scan_word_is(src: ptr<u8>, i: i32, n: i32, w: string) -> bool {
+    let e: i32 = scan_ident_end(src, i, n)
+    if e - i != sem_s_len(w) {
+        return false
+    }
+    let p: ptr<u8> = w as ptr<u8>
+    let mut k: i32 = 0
+    while k < e - i {
+        if src[i + k] != p[k] {
+            return false
+        }
+        k = k + 1
+    }
+    return true
+}
+
+# Past the bracket that closes the one at i: (), [], {} count together.
+export function scan_close(src: ptr<u8>, i: i32, n: i32) -> i32 {
+    let mut depth: i32 = 0
+    let mut k: i32 = i
+    while k < n {
+        let q: i32 = scan_opaque_end(src, k, n)
+        if q > k {
+            k = q
+            continue
+        }
+        let c: i32 = src[k] as i32
+        if c == 40 or c == 91 or c == 123 {
+            depth = depth + 1
+        }
+        if c == 41 or c == 93 or c == 125 {
+            depth = depth - 1
+            if depth == 0 {
+                return k + 1
+            }
+        }
+        k = k + 1
+    }
+    return n
+}
+
+# Past the `>` that closes the `<` at i, or i when the text between cannot be
+# type arguments.
+export function scan_angle_end(src: ptr<u8>, i: i32, n: i32) -> i32 {
+    let mut depth: i32 = 0
+    let mut k: i32 = i
+    while k < n {
+        let c: i32 = src[k] as i32
+        if c == 60 {
+            depth = depth + 1
+        } elif c == 62 {
+            if k > 0 and src[k - 1] == 45 {
+                depth = depth + 0
+            } else {
+                depth = depth - 1
+                if depth == 0 {
+                    return k + 1
+                }
+            }
+        } elif scan_is_ident(c) == false and c != 32 and c != 44 and c != 40 and c != 41 and c != 45 and c != 91 and c != 93 and c != 38 and c != 59 {
+            return i
+        }
+        k = k + 1
+    }
+    return i
+}
+
+# Where the type at i ends: a `=`, `{`, `,`, `)`, `;` or newline outside its
+# own brackets.
+export function scan_type_end(src: ptr<u8>, i: i32, n: i32) -> i32 {
+    let mut depth: i32 = 0
+    let mut k: i32 = i
+    while k < n {
+        let c: i32 = src[k] as i32
+        if c == 60 or c == 40 or c == 91 {
+            depth = depth + 1
+        } elif c == 62 and k > 0 and src[k - 1] == 45 {
+            depth = depth + 0
+        } elif c == 62 or c == 41 or c == 93 {
+            if depth == 0 {
+                return scan_trim(src, i, k)
+            }
+            depth = depth - 1
+        } elif depth == 0 and (c == 61 or c == 123 or c == 125 or c == 44 or c == 59 or c == 10 or c == 35 or c == 124) {
+            return scan_trim(src, i, k)
+        }
+        k = k + 1
+    }
+    return scan_trim(src, i, k)
+}
+
+# The end of the item at i in a list of [i, e): the next `sep` outside
+# brackets, or e.
+export function scan_item_end(src: ptr<u8>, i: i32, e: i32, sep: i32) -> i32 {
+    let mut k: i32 = i
+    while k < e {
+        let q: i32 = scan_opaque_end(src, k, e)
+        if q > k {
+            k = q
+            continue
+        }
+        let c: i32 = src[k] as i32
+        if c == sep {
+            return k
+        }
+        if c == 40 or c == 91 or c == 123 {
+            k = scan_close(src, k, e)
+            continue
+        }
+        if c == 60 and sep == 44 {
+            let a: i32 = scan_angle_end(src, k, e)
+            if a > k {
+                k = a
+                continue
+            }
+        }
+        k = k + 1
+    }
+    return e
+}
+
+# The previous byte that is not a space, before i.
+export function scan_before(src: ptr<u8>, i: i32) -> i32 {
+    let mut k: i32 = i - 1
+    while k >= 0 and scan_is_space(src[k] as i32) {
+        k = k - 1
+    }
+    return k
+}
+
+# Where the operand that ends at `end` starts: a name, a call, an index or a
+# bracketed expression, with every `.` step before it. `a.b(1)[2]` is one.
+export function scan_operand_start(src: ptr<u8>, end: i32) -> i32 {
+    let mut k: i32 = end
+    while k > 0 {
+        let c: i32 = src[k - 1] as i32
+        if c == 41 or c == 93 or (c == 62 and k > 1 and src[k - 2] != 45) {
+            let mut depth: i32 = 0
+            let mut j: i32 = k
+            while j > 0 {
+                j = j - 1
+                let d: i32 = src[j] as i32
+                if d == 34 {
+                    j = j - 1
+                    while j > 0 and (src[j] != 34 or src[j - 1] == 92) {
+                        j = j - 1
+                    }
+                } elif d == 41 or d == 93 or d == 125 or (d == 62 and c == 62) {
+                    depth = depth + 1
+                } elif d == 40 or d == 91 or d == 123 or (d == 60 and c == 62) {
+                    depth = depth - 1
+                    if depth == 0 {
+                        break
+                    }
+                }
+            }
+            k = j
+            # What a bracket follows directly is what it applies to.
+            if k > 0 and (scan_is_ident(src[k - 1] as i32) or src[k - 1] == 41 or src[k - 1] == 93 or src[k - 1] == 62) {
+                continue
+            }
+        } elif c == 34 {
+            k = k - 1
+            while k > 0 and (src[k - 1] != 34 or (k > 1 and src[k - 2] == 92)) {
+                k = k - 1
+            }
+            k = k - 1
+        } else {
+            while k > 0 and scan_is_ident(src[k - 1] as i32) {
+                k = k - 1
+            }
+        }
+        let b: i32 = scan_before(src, k)
+        if b < 0 or src[b] != 46 or (b > 0 and src[b - 1] == 46) {
+            return k
+        }
+        k = scan_before(src, b) + 1
+    }
+    return k
+}

@@ -26,6 +26,11 @@ import .sem_util {
     sem_s_len, sem_s_eq, sem_s_starts, sem_s_slice, sem_s_itoa
 }
 
+import .src_scan {
+    scan_angle_end, scan_before, scan_close, scan_ident_end, scan_is_ident, scan_is_space, scan_item_end,
+    scan_opaque_end, scan_skip, scan_text, scan_trim, scan_type_end, scan_word_is
+}
+
 extern {
     function malloc(size: i64) -> ptr<u8>
     function calloc(n: i64, size: i64) -> ptr<u8>
@@ -91,218 +96,6 @@ struct EnumPat {
     n: i32
 }
 
-# --- Text -------------------------------------------------------------------
-
-function en_is_ident(c: i32) -> bool {
-    return (c >= 97 and c <= 122) or (c >= 65 and c <= 90) or (c >= 48 and c <= 57) or c == 95
-}
-
-function en_is_space(c: i32) -> bool {
-    return c == 32 or c == 9 or c == 10 or c == 13
-}
-
-function en_text(src: ptr<u8>, s: i32, e: i32) -> string {
-    if e <= s {
-        return ""
-    }
-    let p: ptr<u8> = malloc((e - s + 1) as i64)
-    let mut i: i32 = 0
-    while i < e - s {
-        p[i] = src[s + i]
-        i = i + 1
-    }
-    p[e - s] = 0
-    return p as string
-}
-
-function en_ident_end(src: ptr<u8>, i: i32, n: i32) -> i32 {
-    let mut k: i32 = i
-    while k < n and en_is_ident(src[k] as i32) {
-        k = k + 1
-    }
-    return k
-}
-
-# Past the string that opens at i.
-function en_string_end(src: ptr<u8>, i: i32, n: i32) -> i32 {
-    let mut k: i32 = i + 1
-    while k < n and src[k] != 34 {
-        if src[k] == 92 {
-            k = k + 1
-        }
-        k = k + 1
-    }
-    return k + 1
-}
-
-# Past the comment, string or character literal at i, or i when none is there.
-function en_opaque_end(src: ptr<u8>, i: i32, n: i32) -> i32 {
-    if src[i] == 35 {
-        let mut k: i32 = i
-        while k < n and src[k] != 10 {
-            k = k + 1
-        }
-        return k
-    }
-    if src[i] == 34 {
-        return en_string_end(src, i, n)
-    }
-    if src[i] == 39 and i + 2 < n {
-        if src[i + 1] == 92 and i + 3 < n and src[i + 3] == 39 {
-            return i + 4
-        }
-        if src[i + 2] == 39 {
-            return i + 3
-        }
-    }
-    return i
-}
-
-# Past spaces, newlines and comments.
-function en_skip(src: ptr<u8>, i: i32, n: i32) -> i32 {
-    let mut k: i32 = i
-    while k < n {
-        if en_is_space(src[k] as i32) {
-            k = k + 1
-        } elif src[k] == 35 {
-            k = en_opaque_end(src, k, n)
-        } else {
-            return k
-        }
-    }
-    return k
-}
-
-# The end of [s, e) without trailing spaces.
-function en_trim(src: ptr<u8>, s: i32, e: i32) -> i32 {
-    let mut k: i32 = e
-    while k > s and en_is_space(src[k - 1] as i32) {
-        k = k - 1
-    }
-    return k
-}
-
-function en_word_is(src: ptr<u8>, i: i32, n: i32, w: string) -> bool {
-    let e: i32 = en_ident_end(src, i, n)
-    if e - i != sem_s_len(w) {
-        return false
-    }
-    let p: ptr<u8> = w as ptr<u8>
-    let mut k: i32 = 0
-    while k < e - i {
-        if src[i + k] != p[k] {
-            return false
-        }
-        k = k + 1
-    }
-    return true
-}
-
-# Past the bracket that closes the one at i: (), [], {} count together.
-function en_close(src: ptr<u8>, i: i32, n: i32) -> i32 {
-    let mut depth: i32 = 0
-    let mut k: i32 = i
-    while k < n {
-        let q: i32 = en_opaque_end(src, k, n)
-        if q > k {
-            k = q
-            continue
-        }
-        let c: i32 = src[k] as i32
-        if c == 40 or c == 91 or c == 123 {
-            depth = depth + 1
-        }
-        if c == 41 or c == 93 or c == 125 {
-            depth = depth - 1
-            if depth == 0 {
-                return k + 1
-            }
-        }
-        k = k + 1
-    }
-    return n
-}
-
-# Past the `>` that closes the `<` at i, or i when the text between cannot be
-# type arguments.
-function en_angle_end(src: ptr<u8>, i: i32, n: i32) -> i32 {
-    let mut depth: i32 = 0
-    let mut k: i32 = i
-    while k < n {
-        let c: i32 = src[k] as i32
-        if c == 60 {
-            depth = depth + 1
-        } elif c == 62 {
-            if k > 0 and src[k - 1] == 45 {
-                depth = depth + 0
-            } else {
-                depth = depth - 1
-                if depth == 0 {
-                    return k + 1
-                }
-            }
-        } elif en_is_ident(c) == false and c != 32 and c != 44 and c != 40 and c != 41 and c != 45 and c != 91 and c != 93 and c != 38 and c != 59 {
-            return i
-        }
-        k = k + 1
-    }
-    return i
-}
-
-# Where the type at i ends: a `=`, `{`, `,`, `)`, `;` or newline outside its
-# own brackets.
-function en_type_end(src: ptr<u8>, i: i32, n: i32) -> i32 {
-    let mut depth: i32 = 0
-    let mut k: i32 = i
-    while k < n {
-        let c: i32 = src[k] as i32
-        if c == 60 or c == 40 or c == 91 {
-            depth = depth + 1
-        } elif c == 62 and k > 0 and src[k - 1] == 45 {
-            depth = depth + 0
-        } elif c == 62 or c == 41 or c == 93 {
-            if depth == 0 {
-                return en_trim(src, i, k)
-            }
-            depth = depth - 1
-        } elif depth == 0 and (c == 61 or c == 123 or c == 125 or c == 44 or c == 59 or c == 10 or c == 35 or c == 124) {
-            return en_trim(src, i, k)
-        }
-        k = k + 1
-    }
-    return en_trim(src, i, k)
-}
-
-# The end of the item at i in a list of [i, e): the next `sep` outside
-# brackets, or e.
-function en_item_end(src: ptr<u8>, i: i32, e: i32, sep: i32) -> i32 {
-    let mut k: i32 = i
-    while k < e {
-        let q: i32 = en_opaque_end(src, k, e)
-        if q > k {
-            k = q
-            continue
-        }
-        let c: i32 = src[k] as i32
-        if c == sep {
-            return k
-        }
-        if c == 40 or c == 91 or c == 123 {
-            k = en_close(src, k, e)
-            continue
-        }
-        if c == 60 and sep == 44 {
-            let a: i32 = en_angle_end(src, k, e)
-            if a > k {
-                k = a
-                continue
-            }
-        }
-        k = k + 1
-    }
-    return e
-}
-
 # --- Declarations -----------------------------------------------------------
 
 export function enum_table_new() -> ptr<EnumTable> {
@@ -328,7 +121,7 @@ export function enum_table_merge(t: ptr<EnumTable>, from: ptr<EnumTable>) {
 function en_find(t: ptr<EnumTable>, src: ptr<u8>, s: i32, e: i32) -> ptr<EnumDecl> {
     let mut i: i32 = 0
     while i < t[0].n {
-        if en_word_is(src, s, e, t[0].e[i][0].name) {
+        if scan_word_is(src, s, e, t[0].e[i][0].name) {
             return t[0].e[i]
         }
         i = i + 1
@@ -339,7 +132,7 @@ function en_find(t: ptr<EnumTable>, src: ptr<u8>, s: i32, e: i32) -> ptr<EnumDec
 function en_variant(d: ptr<EnumDecl>, src: ptr<u8>, s: i32, e: i32) -> i32 {
     let mut i: i32 = 0
     while i < d[0].n {
-        if en_word_is(src, s, e, d[0].variant[i]) {
+        if scan_word_is(src, s, e, d[0].variant[i]) {
             return i
         }
         i = i + 1
@@ -349,17 +142,17 @@ function en_variant(d: ptr<EnumDecl>, src: ptr<u8>, s: i32, e: i32) -> i32 {
 
 # True when the word at i starts an enum declaration.
 function en_at_decl(src: ptr<u8>, i: i32, n: i32) -> bool {
-    if en_word_is(src, i, n, "enum") == false {
+    if scan_word_is(src, i, n, "enum") == false {
         return false
     }
-    let s: i32 = en_skip(src, i + 4, n)
-    let e: i32 = en_ident_end(src, s, n)
+    let s: i32 = scan_skip(src, i + 4, n)
+    let e: i32 = scan_ident_end(src, s, n)
     if e == s {
         return false
     }
-    let mut k: i32 = en_skip(src, e, n)
+    let mut k: i32 = scan_skip(src, e, n)
     if k < n and src[k] == 60 {
-        k = en_skip(src, en_angle_end(src, k, n), n)
+        k = scan_skip(src, scan_angle_end(src, k, n), n)
     }
     return k < n and src[k] == 123
 }
@@ -368,46 +161,46 @@ function en_at_decl(src: ptr<u8>, i: i32, n: i32) -> bool {
 # this pass can read; the parser then reports it.
 function en_read(src: ptr<u8>, i: i32, n: i32, end: ptr<i32>) -> ptr<EnumDecl> {
     let d: ptr<EnumDecl> = calloc(1, sizeof<EnumDecl>()) as ptr<EnumDecl>
-    let s: i32 = en_skip(src, i + 4, n)
-    let e: i32 = en_ident_end(src, s, n)
-    d[0].name = en_text(src, s, e)
+    let s: i32 = scan_skip(src, i + 4, n)
+    let e: i32 = scan_ident_end(src, s, n)
+    d[0].name = scan_text(src, s, e)
     d[0].params = ""
-    let mut k: i32 = en_skip(src, e, n)
+    let mut k: i32 = scan_skip(src, e, n)
     if src[k] == 60 {
-        let a: i32 = en_angle_end(src, k, n)
-        d[0].params = en_text(src, k, a)
+        let a: i32 = scan_angle_end(src, k, n)
+        d[0].params = scan_text(src, k, a)
         d[0].generic = true
-        k = en_skip(src, a, n)
+        k = scan_skip(src, a, n)
     }
-    let stop: i32 = en_close(src, k, n) - 1
+    let stop: i32 = scan_close(src, k, n) - 1
     end[0] = stop + 1
-    k = en_skip(src, k + 1, stop)
+    k = scan_skip(src, k + 1, stop)
     while k < stop {
-        let ve: i32 = en_ident_end(src, k, stop)
+        let ve: i32 = scan_ident_end(src, k, stop)
         if ve == k or d[0].n >= EN_VARIANTS {
             return null
         }
         let v: i32 = d[0].n
-        d[0].variant[v] = en_text(src, k, ve)
+        d[0].variant[v] = scan_text(src, k, ve)
         d[0].n = v + 1
-        k = en_skip(src, ve, stop)
+        k = scan_skip(src, ve, stop)
         if k < stop and src[k] == 40 {
-            let close: i32 = en_close(src, k, stop) - 1
-            let mut p: i32 = en_skip(src, k + 1, close)
+            let close: i32 = scan_close(src, k, stop) - 1
+            let mut p: i32 = scan_skip(src, k + 1, close)
             while p < close {
-                let pe: i32 = en_item_end(src, p, close, 44)
+                let pe: i32 = scan_item_end(src, p, close, 44)
                 if d[0].nvalue[v] >= EN_VALUES {
                     return null
                 }
-                d[0].ty[v * EN_VALUES + d[0].nvalue[v]] = en_text(src, p, en_trim(src, p, pe))
+                d[0].ty[v * EN_VALUES + d[0].nvalue[v]] = scan_text(src, p, scan_trim(src, p, pe))
                 d[0].nvalue[v] = d[0].nvalue[v] + 1
                 d[0].carries = true
-                p = en_skip(src, pe + 1, close)
+                p = scan_skip(src, pe + 1, close)
             }
-            k = en_skip(src, close + 1, stop)
+            k = scan_skip(src, close + 1, stop)
         }
         if k < stop and src[k] == 44 {
-            k = en_skip(src, k + 1, stop)
+            k = scan_skip(src, k + 1, stop)
         }
     }
     return d
@@ -417,13 +210,13 @@ function en_read(src: ptr<u8>, i: i32, n: i32, end: ptr<i32>) -> ptr<EnumDecl> {
 export function enum_table_scan(t: ptr<EnumTable>, src: ptr<u8>, n: i32) {
     let mut i: i32 = 0
     while i < n {
-        let q: i32 = en_opaque_end(src, i, n)
+        let q: i32 = scan_opaque_end(src, i, n)
         if q > i {
             i = q
             continue
         }
-        if en_is_ident(src[i] as i32) {
-            let e: i32 = en_ident_end(src, i, n)
+        if scan_is_ident(src[i] as i32) {
+            let e: i32 = scan_ident_end(src, i, n)
             if en_at_decl(src, i, n) {
                 let end: array<i32, 1> = [0]
                 let d: ptr<EnumDecl> = en_read(src, i, n, &end[0] as ptr<i32>)
@@ -532,15 +325,6 @@ function en_rewrite(p: ptr<EnumPass>, s: i32, e: i32)
 
 # --- Constructors -----------------------------------------------------------
 
-# The previous byte that is not a space, before i.
-function en_before(src: ptr<u8>, i: i32) -> i32 {
-    let mut k: i32 = i - 1
-    while k >= 0 and en_is_space(src[k] as i32) {
-        k = k - 1
-    }
-    return k
-}
-
 # `Name<...>` for a type text `t` that is an instance of d, else "".
 function en_instance(d: ptr<EnumDecl>, t: string) -> string {
     if sem_s_starts(t, d[0].name + "<") {
@@ -552,15 +336,15 @@ function en_instance(d: ptr<EnumDecl>, t: string) -> string {
 # The declared type of the name [ns, ne) nearest before `at`: the text after
 # its last `name:`.
 function en_declared(src: ptr<u8>, ns: i32, ne: i32, at: i32) -> string {
-    let name: string = en_text(src, ns, ne)
+    let name: string = scan_text(src, ns, ne)
     let len: i32 = ne - ns
     let mut k: i32 = at - len
     while k > 0 {
-        if en_is_ident(src[k - 1] as i32) == false and src[k - 1] != 46 and en_word_is(src, k, at, name) {
-            let c: i32 = en_skip(src, k + len, at)
+        if scan_is_ident(src[k - 1] as i32) == false and src[k - 1] != 46 and scan_word_is(src, k, at, name) {
+            let c: i32 = scan_skip(src, k + len, at)
             if c < at and src[c] == 58 {
-                let ts: i32 = en_skip(src, c + 1, at)
-                return en_text(src, ts, en_type_end(src, ts, at))
+                let ts: i32 = scan_skip(src, c + 1, at)
+                return scan_text(src, ts, scan_type_end(src, ts, at))
             }
         }
         k = k - 1
@@ -572,7 +356,7 @@ function en_declared(src: ptr<u8>, ns: i32, ne: i32, at: i32) -> string {
 # to or of the function returning it, else "".
 function en_wanted(p: ptr<EnumPass>, i: i32) -> string {
     let src: ptr<u8> = p[0].src
-    let b: i32 = en_before(src, i)
+    let b: i32 = scan_before(src, i)
     if b < 0 {
         return ""
     }
@@ -587,12 +371,12 @@ function en_wanted(p: ptr<EnumPass>, i: i32) -> string {
             c = c + 1
         }
         if c < b {
-            let ts: i32 = en_skip(src, c + 1, b)
-            return en_text(src, ts, en_trim(src, ts, b))
+            let ts: i32 = scan_skip(src, c + 1, b)
+            return scan_text(src, ts, scan_trim(src, ts, b))
         }
-        let e: i32 = en_trim(src, 0, b)
+        let e: i32 = scan_trim(src, 0, b)
         let mut s: i32 = e
-        while s > 0 and en_is_ident(src[s - 1] as i32) {
+        while s > 0 and scan_is_ident(src[s - 1] as i32) {
             s = s - 1
         }
         if s < e and (s == 0 or src[s - 1] != 46) {
@@ -600,7 +384,7 @@ function en_wanted(p: ptr<EnumPass>, i: i32) -> string {
         }
         return ""
     }
-    if b >= 5 and en_word_is(src, b - 5, b + 1, "return") and (b == 5 or en_is_ident(src[b - 6] as i32) == false) and p[0].depth > 0 {
+    if b >= 5 and scan_word_is(src, b - 5, b + 1, "return") and (b == 5 or scan_is_ident(src[b - 6] as i32) == false) and p[0].depth > 0 {
         return p[0].ret[p[0].depth - 1]
     }
     return ""
@@ -612,9 +396,9 @@ function en_names_all(d: ptr<EnumDecl>, v: i32) -> bool {
     let n: i32 = sem_s_len(d[0].params)
     let mut i: i32 = 0
     while i < n {
-        if en_is_ident(q[i] as i32) {
-            let e: i32 = en_ident_end(q, i, n)
-            let one: string = en_text(q, i, e)
+        if scan_is_ident(q[i] as i32) {
+            let e: i32 = scan_ident_end(q, i, n)
+            let one: string = scan_text(q, i, e)
             let mut hit: bool = false
             let mut k: i32 = 0
             while k < d[0].nvalue[v] {
@@ -623,11 +407,11 @@ function en_names_all(d: ptr<EnumDecl>, v: i32) -> bool {
                 let tp: ptr<u8> = t as ptr<u8>
                 let mut j: i32 = 0
                 while j < tn {
-                    if en_is_ident(tp[j] as i32) {
-                        if en_word_is(tp, j, tn, one) {
+                    if scan_is_ident(tp[j] as i32) {
+                        if scan_word_is(tp, j, tn, one) {
                             hit = true
                         }
-                        j = en_ident_end(tp, j, tn)
+                        j = scan_ident_end(tp, j, tn)
                     } else {
                         j = j + 1
                     }
@@ -652,27 +436,27 @@ function en_names_all(d: ptr<EnumDecl>, v: i32) -> bool {
 # struct literal and returns the end of the form, or i when it is not one.
 function en_construct(p: ptr<EnumPass>, d: ptr<EnumDecl>, i: i32, stop: i32) -> i32 {
     let src: ptr<u8> = p[0].src
-    let mut k: i32 = en_ident_end(src, i, stop)
+    let mut k: i32 = scan_ident_end(src, i, stop)
     let mut targs: string = ""
     if k < stop and src[k] == 60 {
-        let a: i32 = en_angle_end(src, k, stop)
+        let a: i32 = scan_angle_end(src, k, stop)
         if a == k {
             return i
         }
-        targs = en_text(src, k, a)
+        targs = scan_text(src, k, a)
         k = a
     }
     if k >= stop or src[k] != 46 {
         return i
     }
-    let ve: i32 = en_ident_end(src, k + 1, stop)
+    let ve: i32 = scan_ident_end(src, k + 1, stop)
     let v: i32 = en_variant(d, src, k + 1, ve)
     if v < 0 {
         return i
     }
     k = ve
     # `x == Enum.Variant` compares tags.
-    let b: i32 = en_before(src, i)
+    let b: i32 = scan_before(src, i)
     if b > 0 and src[b] == 61 and (src[b - 1] == 61 or src[b - 1] == 33) {
         if k < stop and src[k] == 40 {
             en_error(p, i, "compare with " + d[0].name + "." + d[0].variant[v] + " by a match: it carries a value")
@@ -683,8 +467,8 @@ function en_construct(p: ptr<EnumPass>, d: ptr<EnumDecl>, i: i32, stop: i32) -> 
             at = at - 1
         }
         at = at - 2
-        let rest: string = en_text(tail[0].out, at, tail[0].o)
-        while at > 0 and en_is_space(tail[0].out[at - 1] as i32) {
+        let rest: string = scan_text(tail[0].out, at, tail[0].o)
+        while at > 0 and scan_is_space(tail[0].out[at - 1] as i32) {
             at = at - 1
         }
         p[0].o = at
@@ -707,10 +491,10 @@ function en_construct(p: ptr<EnumPass>, d: ptr<EnumDecl>, i: i32, stop: i32) -> 
     }
     let mut given: i32 = 0
     if k < stop and src[k] == 40 {
-        let close: i32 = en_close(src, k, stop) - 1
+        let close: i32 = scan_close(src, k, stop) - 1
         let mut a: i32 = k + 1
-        while en_skip(src, a, close) < close {
-            let ae: i32 = en_item_end(src, a, close, 44)
+        while scan_skip(src, a, close) < close {
+            let ae: i32 = scan_item_end(src, a, close, 44)
             if given < d[0].nvalue[v] {
                 en_puts(p, ", " + en_field(d, v, given) + ": ")
                 en_rewrite(p, a, ae)
@@ -736,7 +520,7 @@ function en_const(p: ptr<EnumPass>, s: i32, e: i32, which: ptr<ptr<EnumDecl>>) -
     while i < p[0].t[0].n {
         let d: ptr<EnumDecl> = p[0].t[0].e[i]
         let l: i32 = sem_s_len(d[0].name)
-        if d[0].carries and e - s > l + 1 and p[0].src[s + l] == 95 and en_word_is(p[0].src, s, s + l, d[0].name) {
+        if d[0].carries and e - s > l + 1 and p[0].src[s + l] == 95 and scan_word_is(p[0].src, s, s + l, d[0].name) {
             let v: i32 = en_variant(d, p[0].src, s + l + 1, e)
             if v >= 0 {
                 which[0] = d
@@ -751,23 +535,23 @@ function en_const(p: ptr<EnumPass>, s: i32, e: i32, which: ptr<ptr<EnumDecl>>) -
 # `Enum.Variant` at i: the variant, with its enum in *which and the end of the
 # name in *end. -1 when it is not one.
 function en_path(p: ptr<EnumPass>, i: i32, stop: i32, which: ptr<ptr<EnumDecl>>, end: ptr<i32>) -> i32 {
-    let mut k: i32 = en_ident_end(p[0].src, i, stop)
+    let mut k: i32 = scan_ident_end(p[0].src, i, stop)
     let d: ptr<EnumDecl> = en_find(p[0].t, p[0].src, i, k)
     if d == null {
         return 0 - 1
     }
     if k < stop and p[0].src[k] == 60 {
-        k = en_angle_end(p[0].src, k, stop)
+        k = scan_angle_end(p[0].src, k, stop)
     }
     if k >= stop or p[0].src[k] != 46 {
         return 0 - 1
     }
-    let e: i32 = en_ident_end(p[0].src, k + 1, stop)
+    let e: i32 = scan_ident_end(p[0].src, k + 1, stop)
     let v: i32 = en_variant(d, p[0].src, k + 1, e)
     which[0] = d
     end[0] = e
     if v < 0 {
-        en_error(p, i, d[0].name + " has no variant " + en_text(p[0].src, k + 1, e))
+        en_error(p, i, d[0].name + " has no variant " + scan_text(p[0].src, k + 1, e))
         return 0
     }
     return v
@@ -785,22 +569,22 @@ function en_pattern(p: ptr<EnumPass>, q: ptr<EnumPat>, s: i32, e: i32, val: stri
 # The values of variant v, listed at the `(` at k, matched against `val`.
 function en_values(p: ptr<EnumPass>, q: ptr<EnumPat>, d: ptr<EnumDecl>, v: i32, k: i32, e: i32, val: string) {
     let src: ptr<u8> = p[0].src
-    let at: i32 = en_skip(src, k, e)
+    let at: i32 = scan_skip(src, k, e)
     let mut given: i32 = 0
     if at < e and src[at] == 40 {
-        let close: i32 = en_close(src, at, e) - 1
-        let mut a: i32 = en_skip(src, at + 1, close)
+        let close: i32 = scan_close(src, at, e) - 1
+        let mut a: i32 = scan_skip(src, at + 1, close)
         while a < close {
-            let ae: i32 = en_item_end(src, a, close, 44)
+            let ae: i32 = scan_item_end(src, a, close, 44)
             if given < d[0].nvalue[v] {
                 let mut ty: string = ""
                 if d[0].generic == false {
                     ty = d[0].ty[v * EN_VALUES + given]
                 }
-                en_pattern(p, q, a, en_trim(src, a, ae), val + "." + en_field(d, v, given), ty)
+                en_pattern(p, q, a, scan_trim(src, a, ae), val + "." + en_field(d, v, given), ty)
             }
             given = given + 1
-            a = en_skip(src, ae + 1, close)
+            a = scan_skip(src, ae + 1, close)
         }
         if given != d[0].nvalue[v] {
             en_error(p, k, d[0].name + "." + d[0].variant[v] + " carries " + sem_s_itoa(d[0].nvalue[v] as i64) + " value(s), the pattern has " + sem_s_itoa(given as i64))
@@ -815,8 +599,8 @@ function en_pattern(p: ptr<EnumPass>, q: ptr<EnumPat>, s: i32, e: i32, val: stri
         return
     }
     let c: i32 = src[s] as i32
-    if en_is_ident(c) == false or (c >= 48 and c <= 57) or en_word_is(src, s, e, "true") or en_word_is(src, s, e, "false") {
-        en_and(q, val + " == " + en_text(src, s, e))
+    if scan_is_ident(c) == false or (c >= 48 and c <= 57) or scan_word_is(src, s, e, "true") or scan_word_is(src, s, e, "false") {
+        en_and(q, val + " == " + scan_text(src, s, e))
         return
     }
     let which: array<ptr<EnumDecl>, 1> = [null]
@@ -827,11 +611,11 @@ function en_pattern(p: ptr<EnumPass>, q: ptr<EnumPat>, s: i32, e: i32, val: stri
         en_values(p, q, which[0], v, end[0], e, val)
         return
     }
-    if en_ident_end(src, s, e) != e or q[0].n >= EN_PARTS {
+    if scan_ident_end(src, s, e) != e or q[0].n >= EN_PARTS {
         en_error(p, s, "this pattern is not supported inside a variant: use a name, `_`, a literal or another variant")
         return
     }
-    q[0].name[q[0].n] = en_text(src, s, e)
+    q[0].name[q[0].n] = scan_text(src, s, e)
     q[0].where[q[0].n] = val
     q[0].ty[q[0].n] = ty
     q[0].n = q[0].n + 1
@@ -842,18 +626,18 @@ function en_guard(p: ptr<EnumPass>, q: ptr<EnumPat>, s: i32, e: i32) {
     let src: ptr<u8> = p[0].src
     let mut i: i32 = s
     while i < e {
-        let o: i32 = en_opaque_end(src, i, e)
+        let o: i32 = scan_opaque_end(src, i, e)
         if o > i {
             en_copy(p, i, o)
             i = o
             continue
         }
-        if en_is_ident(src[i] as i32) {
-            let w: i32 = en_ident_end(src, i, e)
+        if scan_is_ident(src[i] as i32) {
+            let w: i32 = scan_ident_end(src, i, e)
             let mut hit: i32 = 0 - 1
             let mut k: i32 = 0
             while k < q[0].n {
-                if (i == 0 or src[i - 1] != 46) and en_word_is(src, i, e, q[0].name[k]) {
+                if (i == 0 or src[i - 1] != 46) and scan_word_is(src, i, e, q[0].name[k]) {
                     hit = k
                 }
                 k = k + 1
@@ -888,7 +672,7 @@ struct EnumArms {
 function en_arrow(src: ptr<u8>, i: i32, stop: i32) -> i32 {
     let mut k: i32 = i
     while k + 1 < stop {
-        let q: i32 = en_opaque_end(src, k, stop)
+        let q: i32 = scan_opaque_end(src, k, stop)
         if q > k {
             k = q
             continue
@@ -897,7 +681,7 @@ function en_arrow(src: ptr<u8>, i: i32, stop: i32) -> i32 {
             return k
         }
         if src[k] == 40 or src[k] == 91 or src[k] == 123 {
-            k = en_close(src, k, stop)
+            k = scan_close(src, k, stop)
             continue
         }
         k = k + 1
@@ -908,7 +692,7 @@ function en_arrow(src: ptr<u8>, i: i32, stop: i32) -> i32 {
 # Split the arms between the braces [s, stop). False when the text is not in a
 # form this pass reads.
 function en_arms(src: ptr<u8>, s: i32, stop: i32, a: ptr<EnumArms>) -> bool {
-    let mut i: i32 = en_skip(src, s, stop)
+    let mut i: i32 = scan_skip(src, s, stop)
     while i < stop {
         if a[0].n >= EN_ARMS {
             return false
@@ -918,57 +702,57 @@ function en_arms(src: ptr<u8>, s: i32, stop: i32, a: ptr<EnumArms>) -> bool {
         a[0].gs[k] = 0
         a[0].ge[k] = 0
         let mut b: i32 = 0
-        if en_word_is(src, i, stop, "default") {
+        if scan_word_is(src, i, stop, "default") {
             a[0].pe[k] = i + 7
-            b = en_skip(src, i + 7, stop)
+            b = scan_skip(src, i + 7, stop)
         } else {
             let arrow: i32 = en_arrow(src, i, stop)
             if arrow < 0 {
                 return false
             }
-            a[0].pe[k] = en_trim(src, i, arrow)
+            a[0].pe[k] = scan_trim(src, i, arrow)
             # The guard: `if` as a word outside brackets.
             let mut g: i32 = i
             while g < arrow {
-                let q: i32 = en_opaque_end(src, g, arrow)
+                let q: i32 = scan_opaque_end(src, g, arrow)
                 if q > g {
                     g = q
                 } elif src[g] == 40 or src[g] == 91 {
-                    g = en_close(src, g, arrow)
-                } elif en_is_ident(src[g] as i32) {
-                    if en_word_is(src, g, arrow, "if") {
-                        a[0].pe[k] = en_trim(src, i, g)
+                    g = scan_close(src, g, arrow)
+                } elif scan_is_ident(src[g] as i32) {
+                    if scan_word_is(src, g, arrow, "if") {
+                        a[0].pe[k] = scan_trim(src, i, g)
                         a[0].gs[k] = g + 2
                         a[0].ge[k] = arrow
                         g = arrow
                     } else {
-                        g = en_ident_end(src, g, arrow)
+                        g = scan_ident_end(src, g, arrow)
                     }
                 } else {
                     g = g + 1
                 }
             }
-            b = en_skip(src, arrow + 2, stop)
+            b = scan_skip(src, arrow + 2, stop)
         }
         if b >= stop {
             return false
         }
         if src[b] == 123 {
             a[0].bs[k] = b + 1
-            a[0].be[k] = en_close(src, b, stop) - 1
+            a[0].be[k] = scan_close(src, b, stop) - 1
             i = a[0].be[k] + 1
         } else {
             # One statement: to the end of its line.
             let mut e: i32 = b
             while e < stop and src[e] != 10 and src[e] != 44 {
-                let q: i32 = en_opaque_end(src, e, stop)
+                let q: i32 = scan_opaque_end(src, e, stop)
                 if src[e] == 61 and e + 1 < stop and src[e + 1] == 62 and a[0].run_on == 0 {
                     a[0].run_on = b
                 }
                 if q > e {
                     e = q
                 } elif src[e] == 40 or src[e] == 91 or src[e] == 123 {
-                    e = en_close(src, e, stop)
+                    e = scan_close(src, e, stop)
                 } else {
                     e = e + 1
                 }
@@ -978,9 +762,9 @@ function en_arms(src: ptr<u8>, s: i32, stop: i32, a: ptr<EnumArms>) -> bool {
             i = e
         }
         a[0].n = k + 1
-        i = en_skip(src, i, stop)
+        i = scan_skip(src, i, stop)
         if i < stop and src[i] == 44 {
-            i = en_skip(src, i + 1, stop)
+            i = scan_skip(src, i + 1, stop)
         }
     }
     return true
@@ -990,7 +774,7 @@ function en_arms(src: ptr<u8>, s: i32, stop: i32, a: ptr<EnumArms>) -> bool {
 function en_is_place(src: ptr<u8>, s: i32, e: i32) -> bool {
     let mut i: i32 = s
     while i < e {
-        if en_is_ident(src[i] as i32) == false and src[i] != 46 {
+        if scan_is_ident(src[i] as i32) == false and src[i] != 46 {
             return false
         }
         i = i + 1
@@ -1017,14 +801,14 @@ function en_body(p: ptr<EnumPass>, q: ptr<EnumPat>, a: ptr<EnumArms>, k: i32) {
 # The match at i, when its arms name variants. Returns its end, or i.
 function en_match(p: ptr<EnumPass>, i: i32, stop: i32) -> i32 {
     let src: ptr<u8> = p[0].src
-    let s: i32 = en_skip(src, i + 5, stop)
+    let s: i32 = scan_skip(src, i + 5, stop)
     let mut open: i32 = s
     while open < stop and src[open] != 123 {
-        let q: i32 = en_opaque_end(src, open, stop)
+        let q: i32 = scan_opaque_end(src, open, stop)
         if q > open {
             open = q
         } elif src[open] == 40 or src[open] == 91 {
-            open = en_close(src, open, stop)
+            open = scan_close(src, open, stop)
         } else {
             open = open + 1
         }
@@ -1032,7 +816,7 @@ function en_match(p: ptr<EnumPass>, i: i32, stop: i32) -> i32 {
     if open >= stop or open == s {
         return i
     }
-    let end: i32 = en_close(src, open, stop)
+    let end: i32 = scan_close(src, open, stop)
     let a: ptr<EnumArms> = calloc(1, sizeof<EnumArms>()) as ptr<EnumArms>
     if en_arms(src, open + 1, end - 1, a) == false {
         free(a as ptr<u8>)
@@ -1048,7 +832,7 @@ function en_match(p: ptr<EnumPass>, i: i32, stop: i32) -> i32 {
         if en_path(p, ps, a[0].pe[k], &which[0] as ptr<ptr<EnumDecl>>, &pend[0] as ptr<i32>) >= 0 {
             dotted = true
         } else {
-            let _c: i32 = en_const(p, ps, en_ident_end(src, ps, a[0].pe[k]), &which[0] as ptr<ptr<EnumDecl>>)
+            let _c: i32 = en_const(p, ps, scan_ident_end(src, ps, a[0].pe[k]), &which[0] as ptr<ptr<EnumDecl>>)
         }
         k = k + 1
     }
@@ -1063,10 +847,10 @@ function en_match(p: ptr<EnumPass>, i: i32, stop: i32) -> i32 {
         return end
     }
     # The value matched: a place is read where it is, anything else once.
-    let mut se: i32 = en_trim(src, s, open)
+    let mut se: i32 = scan_trim(src, s, open)
     let mut val: string = ""
     if en_is_place(src, s, se) {
-        val = en_text(src, s, se)
+        val = scan_text(src, s, se)
         let n: i32 = sem_s_len(val)
         if n > 4 and sem_s_eq(sem_s_slice(val, n - 4, n), ".tag") {
             val = sem_s_slice(val, 0, n - 4)
@@ -1092,15 +876,15 @@ function en_match(p: ptr<EnumPass>, i: i32, stop: i32) -> i32 {
         en_puts(p, " ")
         let mut alt: i32 = a[0].ps[k]
         while alt < a[0].pe[k] {
-            let ae: i32 = en_item_end(src, alt, a[0].pe[k], 124)
-            let te: i32 = en_trim(src, alt, ae)
+            let ae: i32 = scan_item_end(src, alt, a[0].pe[k], 124)
+            let te: i32 = scan_trim(src, alt, ae)
             let q: ptr<EnumPat> = calloc(1, sizeof<EnumPat>()) as ptr<EnumPat>
             q[0].cond = ""
             let other: array<ptr<EnumDecl>, 1> = [null]
             let ve: array<i32, 1> = [0]
             let mut v: i32 = en_path(p, alt, te, &other[0] as ptr<ptr<EnumDecl>>, &ve[0] as ptr<i32>)
             if v < 0 {
-                ve[0] = en_ident_end(src, alt, te)
+                ve[0] = scan_ident_end(src, alt, te)
                 v = en_const(p, alt, ve[0], &other[0] as ptr<ptr<EnumDecl>>)
             }
             if v >= 0 and sem_s_eq(other[0][0].name, d[0].name) == false {
@@ -1109,11 +893,11 @@ function en_match(p: ptr<EnumPass>, i: i32, stop: i32) -> i32 {
             let guarded: bool = a[0].gs[k] > 0
             if v >= 0 {
                 en_values(p, q, d, v, ve[0], te, val)
-            } elif en_word_is(src, alt, te, "default") == false and (te - alt == 1 and src[alt] == 95) == false {
-                if en_ident_end(src, alt, te) != te {
+            } elif scan_word_is(src, alt, te, "default") == false and (te - alt == 1 and src[alt] == 95) == false {
+                if scan_ident_end(src, alt, te) != te {
                     en_error(p, alt, "a pattern in a match on " + d[0].name + " is a variant, a name or `_`")
                 }
-                q[0].name[0] = en_text(src, alt, te)
+                q[0].name[0] = scan_text(src, alt, te)
                 q[0].where[0] = val
                 q[0].ty[0] = ""
                 q[0].n = 1
@@ -1141,15 +925,15 @@ function en_match(p: ptr<EnumPass>, i: i32, stop: i32) -> i32 {
                         en_puts(p, " and ")
                     }
                     en_puts(p, "(")
-                    let gs: i32 = en_skip(src, a[0].gs[k], a[0].ge[k])
-                    en_guard(p, q, gs, en_trim(src, gs, a[0].ge[k]))
+                    let gs: i32 = scan_skip(src, a[0].gs[k], a[0].ge[k])
+                    en_guard(p, q, gs, scan_trim(src, gs, a[0].ge[k]))
                     en_puts(p, ")")
                 }
             }
             en_puts(p, " => ")
             en_body(p, q, a, k)
             free(q as ptr<u8>)
-            alt = en_skip(src, ae + 1, a[0].pe[k] + 1)
+            alt = scan_skip(src, ae + 1, a[0].pe[k] + 1)
             if alt < a[0].pe[k] {
                 en_puts(p, " ")
             }
@@ -1184,8 +968,8 @@ function en_match(p: ptr<EnumPass>, i: i32, stop: i32) -> i32 {
 # The declaration at i as a struct and its tag constants. `exported` when the
 # word before it is `export`.
 function en_declare(p: ptr<EnumPass>, d: ptr<EnumDecl>, i: i32, end: i32) {
-    let b: i32 = en_before(p[0].src, i)
-    let exported: bool = b >= 5 and en_word_is(p[0].src, b - 5, b + 1, "export")
+    let b: i32 = scan_before(p[0].src, i)
+    let exported: bool = b >= 5 and scan_word_is(p[0].src, b - 5, b + 1, "export")
     en_puts(p, "struct " + d[0].name + d[0].params + " { tag: i32")
     if en_tries(d) {
         en_puts(p, ", is_ok: bool")
@@ -1216,7 +1000,7 @@ function en_rewrite(p: ptr<EnumPass>, s: i32, e: i32) {
     let src: ptr<u8> = p[0].src
     let mut i: i32 = s
     while i < e {
-        let q: i32 = en_opaque_end(src, i, e)
+        let q: i32 = scan_opaque_end(src, i, e)
         if q > i {
             en_copy(p, i, q)
             i = q
@@ -1225,10 +1009,10 @@ function en_rewrite(p: ptr<EnumPass>, s: i32, e: i32) {
         let c: i32 = src[i] as i32
         if c == 45 and i + 1 < e and src[i + 1] == 62 {
             # `-> Type {`: the return type inside the next brace.
-            let ts: i32 = en_skip(src, i + 2, e)
-            let te: i32 = en_type_end(src, ts, e)
-            if en_skip(src, te, e) < e and src[en_skip(src, te, e)] == 123 {
-                p[0].next_ret = en_text(src, ts, te)
+            let ts: i32 = scan_skip(src, i + 2, e)
+            let te: i32 = scan_type_end(src, ts, e)
+            if scan_skip(src, te, e) < e and src[scan_skip(src, te, e)] == 123 {
+                p[0].next_ret = scan_text(src, ts, te)
             }
             en_copy(p, i, te)
             i = te
@@ -1250,12 +1034,12 @@ function en_rewrite(p: ptr<EnumPass>, s: i32, e: i32) {
         if c == 125 and p[0].depth > 0 {
             p[0].depth = p[0].depth - 1
         }
-        if en_is_ident(c) == false {
+        if scan_is_ident(c) == false {
             en_byte(p, src[i])
             i = i + 1
             continue
         }
-        let w: i32 = en_ident_end(src, i, e)
+        let w: i32 = scan_ident_end(src, i, e)
         let member: bool = i > 0 and src[i - 1] == 46
         if member == false and en_at_decl(src, i, e) {
             let end: array<i32, 1> = [0]
@@ -1266,7 +1050,7 @@ function en_rewrite(p: ptr<EnumPass>, s: i32, e: i32) {
                 continue
             }
         }
-        if member == false and en_word_is(src, i, e, "match") {
+        if member == false and scan_word_is(src, i, e, "match") {
             let end: i32 = en_match(p, i, e)
             if end > i {
                 i = end
@@ -1282,14 +1066,14 @@ function en_rewrite(p: ptr<EnumPass>, s: i32, e: i32) {
                     continue
                 }
             }
-            if en_word_is(src, i, e, "import") {
+            if scan_word_is(src, i, e, "import") {
                 # The names an import lists stay as they are.
                 let mut stop: i32 = i
                 while stop < e and src[stop] != 10 and src[stop] != 123 {
                     stop = stop + 1
                 }
                 if stop < e and src[stop] == 123 {
-                    stop = en_close(src, stop, e)
+                    stop = scan_close(src, stop, e)
                 }
                 en_copy(p, i, stop)
                 i = stop

@@ -1,0 +1,20 @@
+struct Box<T> { v: T, next: ptr<Box<T>>, tag: Tag }
+struct Holder { b: Box<Pt>, many: array<Box<i32>, 2>, f: (ptr<Holder>, i32) -> i32, s: &[Pt], p: ptr<Box<Late>> }
+struct Late { h: ptr<Holder>, k: Box<f64> }
+struct Tag { n: i32 }
+struct Pt { x: i32, y: i32 }
+type Id = i32
+struct WithAlias { id: Id }
+function g(h: ptr<Holder>, k: i32) -> i32 { return h.b.v.x + k }
+function main() -> i32 {
+    let pts: array<Pt, 2> = [Pt { x: 1, y: 2 }, Pt { x: 3, y: 4 }]
+    let bi: Box<i32> = Box<i32> { v: 5, next: null, tag: Tag { n: 9 } }
+    let mut h: Holder = Holder { b: Box<Pt> { v: pts[1], next: null, tag: Tag { n: 1 } }, many: [bi, bi], f: g, s: pts, p: null }
+    let f: (ptr<Holder>, i32) -> i32 = h.f
+    println(f(&h, 10))
+    println(h.many[1].tag.n)
+    println(h.s[1].y)
+    let w: WithAlias = WithAlias { id: 3 }
+    println(w.id)
+    return 0
+}

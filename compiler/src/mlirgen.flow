@@ -4891,8 +4891,63 @@ function mlg_ptr_struct_type(m: ptr<Mlg>, r: i32) -> i32 {
     return m[0].arena.nodes[m[0].l_ft[l]].a
 }
 
-# Plain call t of method m on receiver recv: when `impl Trait for Type` gives
-# the receiver's struct exactly one m, t calls that `Type_Trait_m`.
+# The one function `Type_Trait_m` that an impl gives type [ts, te) for method
+# [ns, ne), or AST_NONE. For an instance such as Pair_i32 it is the instance
+# of the generic impl's method, Pair_Trait_m_i32.
+function mlg_find_impl_method(m: ptr<Mlg>, ts: i32, te: i32, ns: i32, ne: i32) -> i32 {
+    let mut found: i32 = AST_NONE
+    let mut i: i32 = 0
+    while i < m[0].nfn {
+        let f: i32 = m[0].fn_node[i]
+        let s: i32 = mlg_ns(m, f)
+        let e: i32 = mlg_ne(m, f)
+        let mut hit: i32 = 0
+        let ms: i32 = e - (ne - ns)
+        if e - s > te - ts + ne - ns + 2 and mlg_span_eq(m, s, s + te - ts, ts, te) == 1 and mlg_span_eq(m, ms, e, ns, ne) == 1 {
+            if m[0].src[s + te - ts] == 95 and m[0].src[ms - 1] == 95 {
+                hit = mlg_is_trait_name(m, s + te - ts + 1, ms - 1)
+            }
+        }
+        if hit == 0 and e - s > te - ts + ne - ns + 2 {
+            # Pair + _i32: the type's own name ends at some `_`.
+            let mut b: i32 = ts + 1
+            while b < te and hit == 0 {
+                let tail: i32 = te - b
+                if m[0].src[b] == 95 and mlg_span_eq(m, e - tail, e, b, te) == 1 and mlg_span_eq(m, s, s + b - ts, ts, b) == 1 and m[0].src[s + b - ts] == 95 {
+                    let tr: i32 = mlg_impl_trait_end(m, ts, b, s + b - ts + 1)
+                    if tr > 0 and e - tail - tr - 1 == ne - ns and mlg_span_eq(m, tr + 1, e - tail, ns, ne) == 1 {
+                        hit = 1
+                    }
+                }
+                b = b + 1
+            }
+        }
+        if hit == 1 {
+            if found != AST_NONE {
+                return AST_NONE
+            }
+            found = f
+        }
+        i = i + 1
+    }
+    return found
+}
+
+# The name of number type mt, bool or string, as an impl of it writes it.
+function mlg_prim_name(mt: i32) -> string {
+    if mt == MT_I8 { return "i8" }
+    if mt == MT_I16 { return "i16" }
+    if mt == MT_I32 or mt == MT_INDEX { return "i32" }
+    if mt == MT_I64 { return "i64" }
+    if mt == MT_F32 { return "f32" }
+    if mt == MT_F64 { return "f64" }
+    if mt == MT_I1 { return "bool" }
+    return ""
+}
+
+# Plain call t of method m on receiver recv: when an impl gives the
+# receiver's type exactly one m, t calls that function. The receiver is read
+# through a pointer, or lent, as the method's `self` wants it.
 function mlg_settle_trait_call(m: ptr<Mlg>, t: i32) {
     let recv: i32 = m[0].arena.nodes[t].a
     if recv == AST_NONE {
@@ -4900,43 +4955,60 @@ function mlg_settle_trait_call(m: ptr<Mlg>, t: i32) {
     }
     let mut ts: i32 = 0
     let mut te: i32 = 0
+    let mut by_ptr: i32 = 0
+    let ft: i32 = mlg_expr_ft(m, recv)
     let pt: i32 = mlg_ptr_struct_type(m, recv)
     if pt != AST_NONE {
         ts = mlg_ns(m, pt)
         te = mlg_ne(m, pt)
+        by_ptr = 1
+    } elif ft >= 0 and mlg_ft_name_is(m, ft, "ptr") == 1 and m[0].arena.nodes[ft].a != AST_NONE {
+        ts = mlg_ns(m, m[0].arena.nodes[ft].a)
+        te = mlg_ne(m, m[0].arena.nodes[ft].a)
+        by_ptr = 1
     } else {
         let mt: i32 = mlg_expr_mt(m, recv)
-        if mlg_is_struct_mt(mt) == 0 {
-            return
-        }
-        let st: i32 = m[0].st_node[mt - MT_STRUCT]
-        ts = mlg_ns(m, st)
-        te = mlg_ne(m, st)
-    }
-    let ns: i32 = mlg_ns(m, t)
-    let ne: i32 = mlg_ne(m, t)
-    let mut found: i32 = AST_NONE
-    let mut i: i32 = 0
-    while i < m[0].nfn {
-        let f: i32 = m[0].fn_node[i]
-        let s: i32 = mlg_ns(m, f)
-        let e: i32 = mlg_ne(m, f)
-        let ms: i32 = e - (ne - ns)
-        if e - s > te - ts + ne - ns + 2 and mlg_span_eq(m, s, s + te - ts, ts, te) == 1 and mlg_span_eq(m, ms, e, ns, ne) == 1 {
-            if m[0].src[s + te - ts] == 95 and m[0].src[ms - 1] == 95 and mlg_is_trait_name(m, s + te - ts + 1, ms - 1) == 1 {
-                if found != AST_NONE {
-                    return
-                }
-                found = f
+        if mlg_is_struct_mt(mt) == 1 {
+            let st: i32 = m[0].st_node[mt - MT_STRUCT]
+            ts = mlg_ns(m, st)
+            te = mlg_ne(m, st)
+        } elif ft >= 0 and m[0].arena.nodes[ft].a == AST_NONE {
+            ts = mlg_ns(m, ft)
+            te = mlg_ne(m, ft)
+        } else {
+            let nm: string = mlg_prim_name(mt)
+            let n: i32 = strlen(nm) as i32
+            if n == 0 {
+                return
             }
+            ts = mlg_xput(m, nm as ptr<u8>, n)
+            te = ts + n
         }
-        i = i + 1
     }
+    if te <= ts {
+        return
+    }
+    let found: i32 = mlg_find_impl_method(m, ts, te, mlg_ns(m, t), mlg_ne(m, t))
     if found == AST_NONE {
         return
     }
-    if pt != AST_NONE {
-        # self is passed by value.
+    let first: i32 = m[0].arena.nodes[found].a
+    let mut wants_ptr: i32 = 0
+    if first != AST_NONE and m[0].arena.nodes[first].a != AST_NONE {
+        wants_ptr = mlg_ft_name_is(m, m[0].arena.nodes[first].a, "ptr")
+    }
+    if by_ptr == 0 and wants_ptr == 1 {
+        let d: i32 = mlg_new_node(m, AST_UNARY, m[0].arena.nodes[recv].start)
+        if d == AST_NONE {
+            return
+        }
+        m[0].arena.nodes[d].ival = TOK_AMP
+        m[0].arena.nodes[d].next = m[0].arena.nodes[recv].next
+        m[0].arena.nodes[recv].next = AST_NONE
+        m[0].arena.nodes[d].a = recv
+        m[0].arena.nodes[t].a = d
+    }
+    if by_ptr == 1 and wants_ptr == 0 {
         let d: i32 = mlg_new_node(m, AST_INDEX, m[0].arena.nodes[recv].start)
         let zero: i32 = mlg_new_node(m, AST_INT, m[0].arena.nodes[recv].start)
         let zs: ptr<u8> = "0"
@@ -18608,6 +18680,48 @@ function mn_name_from_chain(m: ptr<Mlg>, mo: ptr<Mono>, e: i32, a: i32) -> i32 {
     return 1
 }
 
+# An instance of generic struct g has the methods that `impl<T> Trait for g<T>`
+# gives it: a function bounded by the trait may call them.
+function mn_request_impls(m: ptr<Mlg>, mo: ptr<Mono>, g: i32, targs: ptr<i32>, n: i32) {
+    let ts: i32 = mlg_ns(m, mo[0].gs[g])
+    let te: i32 = mlg_ne(m, mo[0].gs[g])
+    let mut f: i32 = 0
+    while f < mo[0].ngf {
+        let s: i32 = mlg_ns(m, mo[0].gf[f])
+        let e: i32 = mlg_ne(m, mo[0].gf[f])
+        let own: bool = e - s > te - ts + 2 and mlg_span_eq(m, s, s + te - ts, ts, te) == 1 and m[0].src[s + te - ts] == 95
+        if own and mo[0].gf_ntp[f] == n and mlg_impl_trait_end(m, ts, te, s + te - ts + 1) > 0 {
+            let _r: i32 = mn_request(m, mo, 1, f, targs, n)
+        }
+        f = f + 1
+    }
+}
+
+# Where the trait's name ends when [ts, te) has an impl of a trait that the
+# text at `at` starts with, as in `Pair_Area_area`; else 0. `#fim Pair Area`
+# is the comment impl_lower.flow leaves for each impl.
+function mlg_impl_trait_end(m: ptr<Mlg>, ts: i32, te: i32, at: i32) -> i32 {
+    let mut i: i32 = 0
+    while m[0].src[i] != 0 {
+        if m[0].src[i] == 35 and mlg_span_is(m, i, i + 5, "#fim ") == 1 {
+            let t: i32 = i + 5
+            let r: i32 = t + te - ts + 1
+            if mlg_span_eq(m, t, t + te - ts, ts, te) == 1 and m[0].src[r - 1] == 32 {
+                let mut e: i32 = r
+                while mlg_is_name_char(m[0].src[e] as i32) == 1 {
+                    e = e + 1
+                }
+                let same: i32 = mlg_span_eq(m, r, e, at, at + e - r)
+                if same == 1 and m[0].src[at + e - r] == 95 and mlg_span_eq(m, r, e, ts, te) == 0 {
+                    return at + e - r
+                }
+            }
+        }
+        i = i + 1
+    }
+    return 0
+}
+
 # Record a request (kind 0 struct, 1 function) unless one of that name
 # exists. Returns the request index.
 function mn_request(m: ptr<Mlg>, mo: ptr<Mono>, kind: i32, g: i32, targs: ptr<i32>, n: i32) -> i32 {
@@ -18681,6 +18795,7 @@ function mn_request(m: ptr<Mlg>, mo: ptr<Mono>, kind: i32, g: i32, targs: ptr<i3
         mo[0].sr_arg[cnt] = base2
         mo[0].sr_nargs[cnt] = n
         mo[0].nsr = cnt + 1
+        mn_request_impls(m, mo, g, targs, n)
     } else {
         mo[0].fr_gen[cnt] = g
         mo[0].fr_ns[cnt] = s
@@ -19441,7 +19556,10 @@ function mn_subst_expr(m: ptr<Mlg>, mo: ptr<Mono>, e: i32, tps: ptr<i32>, ntp: i
     let k: i32 = mlg_kind(m, e)
     if k == AST_CALL {
         if m[0].arena.nodes[e].start != m[0].arena.nodes[e].name_start {
-            return e
+            # A method call: each instance settles its own copy.
+            let mc: i32 = mn_copy(m, e)
+            m[0].arena.nodes[mc].a = mn_subst_expr_chain(m, mo, m[0].arena.nodes[e].a, tps, ntp, targs)
+            return mc
         }
         let c: i32 = mn_copy(m, e)
         m[0].arena.nodes[c].a = mn_subst_expr_chain(m, mo, m[0].arena.nodes[e].a, tps, ntp, targs)
@@ -19912,34 +20030,40 @@ function mn_generate_structs(m: ptr<Mlg>, mo: ptr<Mono>, from: i32) {
 # function can be the first to name a struct, `make<f64>` returning Box<T>,
 # so the requests the functions make are generated after them.
 function mn_generate(m: ptr<Mlg>, mo: ptr<Mono>) {
-    mn_generate_structs(m, mo, 0)
-    let structs: i32 = mo[0].nsr
+    let mut structs: i32 = 0
+    let mut fns: i32 = 0
     let pend: ptr<i32> = mlg_alloc_i32(MN_MAX * 8)
-    let mut np: i32 = 0
-    let mut i: i32 = 0
-    while i < mo[0].nfr {
-        pend[np] = i
-        np = np + 1
-        i = i + 1
-    }
-    while np > 0 and m[0].err == 0 {
-        np = np - 1
-        let r2: i32 = pend[np]
-        if mn_generated_fn(m, mo, r2) == 0 {
-            let before2: i32 = mo[0].nfr
-            mo[0].depth = mo[0].depth + 1
-            mn_gen_fn(m, mo, r2)
-            mo[0].depth = mo[0].depth - 1
-            let mut k2: i32 = before2
-            while k2 < mo[0].nfr and np < MN_MAX * 8 {
-                pend[np] = k2
-                np = np + 1
-                k2 = k2 + 1
+    # A struct can bring the methods of its impls, and those more structs.
+    while m[0].err == 0 and (structs < mo[0].nsr or fns < mo[0].nfr) {
+        let from: i32 = structs
+        structs = mo[0].nsr
+        mn_generate_structs(m, mo, from)
+        let mut np: i32 = 0
+        let mut i: i32 = fns
+        fns = mo[0].nfr
+        while i < fns {
+            pend[np] = i
+            np = np + 1
+            i = i + 1
+        }
+        while np > 0 and m[0].err == 0 {
+            np = np - 1
+            let r2: i32 = pend[np]
+            if mn_generated_fn(m, mo, r2) == 0 {
+                let before2: i32 = mo[0].nfr
+                mo[0].depth = mo[0].depth + 1
+                mn_gen_fn(m, mo, r2)
+                mo[0].depth = mo[0].depth - 1
+                let mut k2: i32 = before2
+                while k2 < mo[0].nfr and np < MN_MAX * 8 {
+                    pend[np] = k2
+                    np = np + 1
+                    k2 = k2 + 1
+                }
             }
         }
     }
     mlg_free_i32(pend)
-    mn_generate_structs(m, mo, structs)
 }
 
 # ---- rewriting non-generic declarations (Python _rewrite_*) --------------

@@ -1,0 +1,50 @@
+trait Area {
+    function area(self) -> i32
+    function scaled(self, by: f64) -> f64
+    function grow(&self, by: i32)
+}
+struct Sq { s: i32 }
+struct Pair<T> { a: T, b: T }
+impl Area for Sq {
+    function area(self) -> i32 { return self.s * self.s }
+    function scaled(self, by: f64) -> f64 { return (self.area() as f64) * by }
+    function grow(&self, by: i32) { self.s = self.s + by }
+}
+impl Area for i32 {
+    function area(self) -> i32 { return self }
+    function scaled(self, by: f64) -> f64 { return (self as f64) * by }
+    function grow(&self, by: i32) { }
+}
+impl<T> Area for Pair<T> {
+    function area(self) -> i32 { return 100 }
+    function scaled(self, by: f64) -> f64 { return by }
+    function grow(&self, by: i32) { }
+}
+function twice<T: Area>(x: T) -> i32 { return x.area() * 2 }
+function both<T: Area, U: Area>(x: T, y: ptr<U>) -> f64 {
+    let a = x.scaled(0.5)
+    y.grow(1)
+    let b = y.scaled(2.0)
+    println(a)
+    return a + b
+}
+function total<T: Area>(xs: &[T]) -> i32 {
+    let mut sum: i32 = 0
+    for i in 0..xs.len {
+        sum = sum + xs[i].area() + twice(xs[i])
+    }
+    return sum
+}
+function main() -> i32 {
+    let mut q: Sq = Sq { s: 3 }
+    println(twice(q))
+    println(twice(21))
+    println(both(5, &q))
+    let xs: array<Sq, 2> = [q, Sq { s: 1 }]
+    println(total(xs))
+    println(q.scaled(0.25))
+    let p: Pair<i32> = Pair<i32> { a: 1, b: 2 }
+    println(p.area())
+    println(twice(p))
+    return 0
+}

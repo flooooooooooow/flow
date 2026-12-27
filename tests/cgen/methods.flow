@@ -1,0 +1,60 @@
+extern {
+    function malloc(n: i64) -> ptr<u8>
+    function free(p: ptr<u8>)
+}
+struct Counter { n: i32 }
+impl Counter {
+    function new(start: i32) -> Self { return Self { n: start } }
+    function bump(&self) { self.n = self.n + 1 }
+    function add(&self, k: i32) -> ptr<Counter> { self.n = self.n + k return self }
+    function get(self) -> i32 { return self.n }
+}
+struct Stack<T> { data: ptr<T>, len: i32, cap: i32 }
+impl<T> Stack<T> {
+    function push(&self, v: T) {
+        if self.len == self.cap {
+            self.grow()
+        }
+        self.data[self.len] = v
+        self.len = self.len + 1
+    }
+    function grow(&self) {
+        self.cap = self.cap * 2 + 4
+        let next: ptr<T> = malloc((self.cap as i64) * sizeof<T>()) as ptr<T>
+        for i in 0..self.len {
+            next[i] = self.data[i]
+        }
+        self.data = next
+    }
+    function at(self, i: i32) -> T { return self.data[i] }
+    function map<U>(self, f: (T) -> U) -> Stack<U> {
+        let mut out: Stack<U> = Stack<U> { data: null, len: 0, cap: 0 }
+        for i in 0..self.len {
+            out.push(f(self.data[i]))
+        }
+        return out
+    }
+}
+struct Holder { s: Stack<i32>, c: Counter }
+function main() -> i32 {
+    let mut c: Counter = Counter { n: 1 }
+    c.bump()
+    c.add(2).add(3).bump()
+    println(c.get())
+    let mut s: Stack<i32> = Stack<i32> { data: null, len: 0, cap: 0 }
+    for i in 0..9 {
+        s.push(i * i)
+    }
+    println(s.at(8))
+    let t = s.map(|x: i32| -> f64 { return x as f64 / 2.0 })
+    println(t.at(3))
+    let mut h: Holder = Holder { s: s, c: c }
+    h.c.bump()
+    h.s.push(h.c.get())
+    println(h.s.at(h.s.len - 1))
+    let names: ptr<Stack<string>> = malloc(64) as ptr<Stack<string>>
+    names[0] = Stack<string> { data: null, len: 0, cap: 0 }
+    names.push("a" + "b")
+    println(names.at(0))
+    return 0
+}

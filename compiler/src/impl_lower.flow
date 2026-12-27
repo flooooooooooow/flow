@@ -1,0 +1,331 @@
+# @module compiler.impl_lower
+# @means  Rewrites the methods of `impl Type`, `impl<T> Type<T>` and
+#         `impl<T> Trait for Type<T>` into functions, before the program is
+#         parsed for good. infer_calls.flow then turns `x.m(a)` into a call.
+#
+#   impl<T> Stack<T> {                          #fim Stack Stack
+#       function push(&self, v: T) { ... }      function Stack_Stack_push<T>(self: ptr<Stack<T>>, v: T) { ... }
+#       function new() -> Self { ... }          function Stack_Stack_new<T>() -> Stack<T> { ... }
+#   }
+#
+# `self` alone is the value, `&self` a pointer to it, and `Self` the type.
+# `impl Trait for Type` keeps its header for resolve.flow, which names its
+# methods `Type_Trait_m` and which every backend knows.
+#
+# The comment `#fim Type Trait` says which functions are methods. An inherent
+# impl has its own type in the place of the trait.
+#
+# Every newline stays where it was, so line numbers stay put.
+
+import .sem_util { sem_s_len, sem_s_eq }
+import .src_scan {
+    scan_is_ident, scan_is_space, scan_text, scan_ident_end, scan_opaque_end, scan_skip, scan_word_is, scan_close,
+    scan_angle_end
+}
+
+extern {
+    function malloc(size: i64) -> ptr<u8>
+    function calloc(n: i64, size: i64) -> ptr<u8>
+    function realloc(p: ptr<u8>, size: i64) -> ptr<u8>
+    function free(p: ptr<u8>) -> void
+    function puts(s: string) -> i32
+}
+
+# One `impl` header. args is the `<T>` after the type, params the `<T: A>`
+# after `impl`. own is true for an impl of the type itself.
+struct ImplHead {
+    ty: string,
+    args: string,
+    trait_name: string,
+    params: string,
+    own: bool,
+    body: i32
+}
+
+struct ImplOut {
+    p: ptr<u8>,
+    n: i32,
+    cap: i32
+}
+
+function im_byte(o: ptr<ImplOut>, c: u8) {
+    if o[0].n + 2 >= o[0].cap {
+        o[0].cap = o[0].cap * 2
+        o[0].p = realloc(o[0].p, o[0].cap as i64)
+    }
+    o[0].p[o[0].n] = c
+    o[0].n = o[0].n + 1
+}
+
+function im_puts(o: ptr<ImplOut>, s: string) {
+    let b: ptr<u8> = s as ptr<u8>
+    let mut i: i32 = 0
+    while b[i] != 0 {
+        im_byte(o, b[i])
+        i = i + 1
+    }
+}
+
+function im_copy(o: ptr<ImplOut>, src: ptr<u8>, s: i32, e: i32) {
+    let mut i: i32 = s
+    while i < e {
+        im_byte(o, src[i])
+        i = i + 1
+    }
+}
+
+# Read the header at i. False when it is not an impl.
+function im_head(src: ptr<u8>, i: i32, n: i32, h: ptr<ImplHead>) -> bool {
+    if scan_word_is(src, i, n, "impl") == false {
+        return false
+    }
+    h[0].params = ""
+    h[0].args = ""
+    h[0].own = true
+    let mut k: i32 = scan_skip(src, i + 4, n)
+    if k < n and src[k] == 60 {
+        let a: i32 = scan_angle_end(src, k, n)
+        h[0].params = im_bounds_end(src, k, n, &k)
+        if sem_s_len(h[0].params) == 0 and a == k {
+            return false
+        }
+        k = scan_skip(src, k, n)
+    }
+    let mut e: i32 = scan_ident_end(src, k, n)
+    if e == k {
+        return false
+    }
+    h[0].ty = scan_text(src, k, e)
+    h[0].trait_name = h[0].ty
+    k = scan_skip(src, e, n)
+    if scan_word_is(src, k, n, "for") {
+        h[0].own = false
+        k = scan_skip(src, k + 3, n)
+        e = scan_ident_end(src, k, n)
+        if e == k {
+            return false
+        }
+        h[0].ty = scan_text(src, k, e)
+        k = scan_skip(src, e, n)
+    }
+    if k < n and src[k] == 60 {
+        let a: i32 = scan_angle_end(src, k, n)
+        if a == k {
+            return false
+        }
+        h[0].args = scan_text(src, k, a)
+        k = scan_skip(src, a, n)
+    }
+    h[0].body = k
+    return k < n and src[k] == 123
+}
+
+# The `<T: Bound, U>` at i. *end is set past it.
+function im_bounds_end(src: ptr<u8>, i: i32, n: i32, end: ptr<i32>) -> string {
+    let mut k: i32 = i
+    while k < n and src[k] != 62 and src[k] != 123 {
+        k = k + 1
+    }
+    if k >= n or src[k] != 62 {
+        return ""
+    }
+    end[0] = k + 1
+    return scan_text(src, i, k + 1)
+}
+
+# `<T>` and `<U>` as `<T, U>`.
+function im_join(a: string, b: string) -> string {
+    if sem_s_len(a) == 0 {
+        return b
+    }
+    if sem_s_len(b) == 0 {
+        return a
+    }
+    let p: ptr<u8> = a as ptr<u8>
+    let q: ptr<u8> = b as ptr<u8>
+    return scan_text(p, 0, sem_s_len(a) - 1) + ", " + scan_text(q, 1, sem_s_len(b))
+}
+
+# Past the `function name<...>(self` at k, written out for the impl h.
+function im_method(o: ptr<ImplOut>, src: ptr<u8>, k: i32, n: i32, h: ptr<ImplHead>, rename: bool) -> i32 {
+    let ns: i32 = scan_skip(src, k + 8, n)
+    let ne: i32 = scan_ident_end(src, ns, n)
+    let mut at: i32 = ne
+    let whole: string = h[0].ty + h[0].args
+    if rename {
+        im_copy(o, src, k, ns)
+        im_puts(o, h[0].ty + "_" + h[0].trait_name + "_")
+        im_copy(o, src, ns, ne)
+        let mut own: string = ""
+        if at < n and src[at] == 60 {
+            own = im_bounds_end(src, at, n, &at)
+        }
+        im_puts(o, im_join(h[0].params, own))
+    } else {
+        im_copy(o, src, k, ne)
+    }
+    let lp: i32 = scan_skip(src, at, n)
+    if lp >= n or src[lp] != 40 {
+        return at
+    }
+    im_copy(o, src, at, lp + 1)
+    let mut s: i32 = scan_skip(src, lp + 1, n)
+    im_copy(o, src, lp + 1, s)
+    let by_ref: bool = src[s] == 38 and scan_word_is(src, s + 1, n, "self")
+    if by_ref {
+        s = s + 1
+    }
+    if scan_word_is(src, s, n, "self") == false {
+        return s
+    }
+    let after: i32 = scan_skip(src, s + 4, n)
+    if src[after] == 58 {
+        return s
+    }
+    if by_ref {
+        im_puts(o, "self: ptr<" + whole + ">")
+    } elif rename {
+        im_puts(o, "self: " + whole)
+    } else {
+        im_puts(o, "self")
+    }
+    return s + 4
+}
+
+# Rewrite the impl blocks of src[0, n) in its buffer of cap bytes. Returns the
+# new length, or -1 when it does not fit.
+export function impl_lower_in_place(src: ptr<u8>, n: i32, cap: i32) -> i32 {
+    let h: ptr<ImplHead> = calloc(1, sizeof<ImplHead>()) as ptr<ImplHead>
+    let mut i: i32 = 0
+    let mut found: bool = false
+    let mut start: bool = true
+    while i < n and found == false {
+        if start and src[i] == 105 and im_head(src, i, n, h) {
+            found = true
+        }
+        if src[i] == 10 {
+            start = true
+        } elif scan_is_space(src[i] as i32) == false {
+            start = false
+        }
+        i = i + 1
+    }
+    if found == false {
+        free(h as ptr<u8>)
+        return n
+    }
+    let o: ptr<ImplOut> = calloc(1, sizeof<ImplOut>()) as ptr<ImplOut>
+    o[0].cap = n * 2 + 4096
+    o[0].p = malloc(o[0].cap as i64)
+    i = 0
+    start = true
+    while i < n {
+        let q: i32 = scan_opaque_end(src, i, n)
+        if q > i {
+            im_copy(o, src, i, q)
+            start = false
+            i = q
+            continue
+        }
+        if start and src[i] == 105 and im_head(src, i, n, h) {
+            i = im_block(o, src, i, n, h)
+            start = false
+            continue
+        }
+        if src[i] == 10 {
+            start = true
+        } elif scan_is_space(src[i] as i32) == false {
+            start = false
+        }
+        im_byte(o, src[i])
+        i = i + 1
+    }
+    let mut result: i32 = o[0].n
+    if result + 1 > cap {
+        puts("flowc: impl lowering overflowed the source buffer")
+        result = 0 - 1
+    } else {
+        i = 0
+        while i < result {
+            src[i] = o[0].p[i]
+            i = i + 1
+        }
+        src[result] = 0
+    }
+    free(o[0].p)
+    free(o as ptr<u8>)
+    free(h as ptr<u8>)
+    return result
+}
+
+# Write the impl at i, whose header is h. Returns its end.
+function im_block(o: ptr<ImplOut>, src: ptr<u8>, i: i32, n: i32, h: ptr<ImplHead>) -> i32 {
+    # `impl Trait for Type` stays for resolve.flow.
+    let rename: bool = h[0].own or sem_s_len(h[0].args) > 0 or sem_s_len(h[0].params) > 0
+    let end: i32 = scan_close(src, h[0].body, n)
+    let mut marker: string = ""
+    if rename {
+        marker = "#fim " + h[0].ty + " " + h[0].trait_name + " "
+        let mut k: i32 = i
+        while k <= h[0].body {
+            if src[k] == 10 {
+                im_byte(o, 10)
+            }
+            k = k + 1
+        }
+    } else {
+        im_copy(o, src, i, h[0].body + 1)
+    }
+    let mut depth: i32 = 0
+    let mut k: i32 = h[0].body + 1
+    while k < end {
+        if src[k] == 10 and sem_s_len(marker) > 0 {
+            im_puts(o, " " + marker)
+            marker = ""
+        }
+        let q: i32 = scan_opaque_end(src, k, end)
+        if q > k {
+            im_copy(o, src, k, q)
+            k = q
+            continue
+        }
+        let c: i32 = src[k] as i32
+        if scan_is_ident(c) {
+            if depth == 0 and scan_word_is(src, k, end, "function") {
+                k = im_method(o, src, k, end, h, rename)
+                continue
+            }
+            let e: i32 = scan_ident_end(src, k, end)
+            if scan_word_is(src, k, end, "Self") {
+                im_puts(o, h[0].ty + h[0].args)
+            } else {
+                im_copy(o, src, k, e)
+            }
+            k = e
+            continue
+        }
+        if c == 123 {
+            depth = depth + 1
+        }
+        if c == 125 {
+            depth = depth - 1
+            if depth < 0 and rename {
+                k = k + 1
+                continue
+            }
+        }
+        im_byte(o, src[k])
+        k = k + 1
+    }
+    if sem_s_len(marker) > 0 {
+        # The whole impl is on one line: the comment ends that line.
+        k = end
+        while k < n and src[k] != 10 {
+            im_byte(o, src[k])
+            k = k + 1
+        }
+        im_puts(o, " " + marker)
+        return k
+    }
+    return end
+}

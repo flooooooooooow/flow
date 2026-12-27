@@ -1,0 +1,6 @@
+exit 0
+stdout 8
+stdout 64
+stdout 4.500000
+stdout 9
+stdout ab
