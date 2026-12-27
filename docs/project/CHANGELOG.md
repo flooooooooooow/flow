@@ -22,6 +22,10 @@ All notable changes to FLOW will be documented in this file.
   struct types.
 - Compiler (both backends): a type function called in a generic answers for the
   type of the call. It used to answer for the name of the type parameter.
+- Compiler (C backend): a generic function that returns a struct links in a program with no
+  imports on the C backend. The call used the name without its type
+  suffix. The struct is also defined when only the generic function
+  names it, as in `let b = make<f64>(2.5)`.
 - Compiler (MLIR backend): several programs that built and gave wrong results
   now match the C backend. An array bound to a second name is a copy; `&a` of
   an array is its address; a struct local with no initializer has storage;
