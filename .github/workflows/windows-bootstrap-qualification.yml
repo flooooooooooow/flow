@@ -1,0 +1,98 @@
+# ACTIONS-INTENDED: public repository; standard free Windows runner.
+# Depends on #2146 and the subsequent Stage-A snapshot refresh.
+# A stale or incompatible checked-in snapshot must fail this gate.
+name: Windows shipped bootstrap qualification
+
+on:
+  pull_request:
+    paths:
+      - 'compiler/bootstrap/flowc_stage_a.c'
+      - 'compiler/bootstrap/flowc_stage_a.srchash'
+      - 'compiler/fixtures/mlir/**'
+      - '.github/workflows/windows-bootstrap-qualification.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'compiler/bootstrap/flowc_stage_a.c'
+      - 'compiler/bootstrap/flowc_stage_a.srchash'
+      - 'compiler/fixtures/mlir/**'
+      - '.github/workflows/windows-bootstrap-qualification.yml'
+  merge_group:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-bootstrap-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native:
+    name: Native Windows shipped bootstrap
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - name: Preserve checked-in source bytes
+        shell: pwsh
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+      - uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2
+        with:
+          msystem: CLANG64
+          update: true
+          install: >-
+            diffutils
+            mingw-w64-clang-x86_64-clang
+            mingw-w64-clang-x86_64-llvm
+            mingw-w64-clang-x86_64-mlir
+      - name: Require native tools and record versions
+        run: |
+          set -euo pipefail
+          case "$(clang -dumpmachine)" in
+            x86_64-*-windows-gnu*|x86_64-*-mingw32) ;;
+            *) echo 'Expected native x86-64 Windows Clang'; exit 1 ;;
+          esac
+          clang --version
+          mlir-opt --version
+          mlir-translate --version
+      - name: Build and self-test the checked-in bootstrap
+        run: |
+          set -euo pipefail
+          mkdir -p build/windows-bootstrap
+          sha256sum compiler/bootstrap/flowc_stage_a.c
+          clang -O1 compiler/bootstrap/flowc_stage_a.c -o build/windows-bootstrap/flowc.exe -lm
+          llvm-readobj --file-headers --coff-imports build/windows-bootstrap/flowc.exe > build/windows-bootstrap/pe.log
+          cat build/windows-bootstrap/pe.log
+          grep -F 'IMAGE_FILE_MACHINE_AMD64' build/windows-bootstrap/pe.log
+          if grep -Fi 'msys-2.0.dll' build/windows-bootstrap/pe.log; then exit 1; fi
+          ./build/windows-bootstrap/flowc.exe | tr -d '\r' | tee build/windows-bootstrap/selftest.log
+          grep -Fx 'flowc: PASS' build/windows-bootstrap/selftest.log
+      - name: Compile and execute C and MLIR fixtures with the shipped bootstrap
+        run: |
+          set -euo pipefail
+          for fixture in arith arrays control; do
+            input="compiler/fixtures/mlir/$fixture.flow"
+            stem="build/windows-bootstrap/$fixture"
+            FLOWC_IN="$input" FLOWC_OUT="$stem.c" ./build/windows-bootstrap/flowc.exe
+            clang -O1 "$stem.c" -o "$stem-c.exe" -lm
+            "$stem-c.exe" > "$stem-c.out"
+            FLOWC_IN="$input" FLOWC_OUT="$stem.mlir" FLOWC_EMIT=mlir ./build/windows-bootstrap/flowc.exe
+            mlir-opt "$stem.mlir" --convert-linalg-to-loops --convert-vector-to-scf --convert-math-to-llvm --convert-scf-to-cf --memref-expand --convert-vector-to-llvm --convert-arith-to-llvm --convert-index-to-llvm --convert-cf-to-llvm --convert-func-to-llvm --finalize-memref-to-llvm --reconcile-unrealized-casts -o "$stem.lowered.mlir"
+            mlir-translate --mlir-to-llvmir "$stem.lowered.mlir" -o "$stem.ll"
+            clang -O1 "$stem.ll" -o "$stem-mlir.exe" -lm
+            "$stem-mlir.exe" > "$stem-mlir.out"
+            # Native Windows stdio uses CRLF; compare logical lines.
+            tr -d '\r' < "$stem-c.out" > "$stem-c.normalized"
+            tr -d '\r' < "$stem-mlir.out" > "$stem-mlir.normalized"
+            tr -d '\r' < "compiler/fixtures/mlir/$fixture.out" > "$stem.expected"
+            printf 'exit=0\n' >> "$stem-c.normalized"
+            printf 'exit=0\n' >> "$stem-mlir.normalized"
+            diff -u "$stem.expected" "$stem-c.normalized"
+            diff -u "$stem-c.normalized" "$stem-mlir.normalized"
+            cat "$stem-mlir.normalized"
+          done
+          git diff --exit-code -- compiler/bootstrap/flowc_stage_a.c compiler/bootstrap/flowc_stage_a.srchash
