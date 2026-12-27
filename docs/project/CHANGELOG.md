@@ -4,6 +4,12 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- Compiler (MLIR backend): `r?` is lowered. A program with a `FiberAsync` or
+  `FiberCont` capability runs `main` on a fiber, so `delay` and a continuation
+  shift suspend it. `type_family_id<T>()` and the other type functions link for
+  struct types.
+- Compiler (both backends): a type function called in a generic answers for the
+  type of the call. It used to answer for the name of the type parameter.
 - Compiler (C backend): a generic function that returns a struct links in a program with no
   imports on the C backend. The call used the name without its type
   suffix. The struct is also defined when only the generic function

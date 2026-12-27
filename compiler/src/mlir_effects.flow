@@ -11,7 +11,7 @@
 import .ast { AST_NONE }
 import .mlir_core {
     Mlg, MLG_MAX_ENUMS, MT_PTR,
-    mlg_refuse, mlg_new_val, mlg_ns, mlg_ne, mlg_span_eq,
+    mlg_refuse, mlg_new_val, mlg_ns, mlg_ne, mlg_span_eq, mlg_span_is,
     mlg_intern, mlg_intern_lit, mlg_line, mlg_v, mlg_s, mlg_i, mlg_nl
 }
 
@@ -43,6 +43,21 @@ export function mlg_find_cap(m: ptr<Mlg>, ns: i32, ne: i32) -> i32 {
         i = i + 1
     }
     return AST_NONE
+}
+
+# 1 when the program has a FiberAsync or FiberCont capability
+# (flowc_eff_has_fiber_cap in the C backend).
+export function mlg_has_fiber_cap(m: ptr<Mlg>) -> i32 {
+    let mut i: i32 = 0
+    while i < m[0].ncap {
+        let ns: i32 = mlg_ns(m, m[0].cap_node[i])
+        let ne: i32 = mlg_ne(m, m[0].cap_node[i])
+        if mlg_span_is(m, ns, ne, "FiberAsync") == 1 or mlg_span_is(m, ns, ne, "FiberCont") == 1 {
+            return 1
+        }
+        i = i + 1
+    }
+    return 0
 }
 
 # The node in chain c (effect ops, capability methods, effect names) named

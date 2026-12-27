@@ -2,7 +2,7 @@
 
 Flow is a statically typed, compiled language for programs and systems that
 change over time. The book starts with small executable programs. Later parts
-cover the full v0.11.1 language, numerical models, native runtimes, testing,
+cover the language, numerical models, native runtimes, testing,
 and deployment.
 
 Most rules are shown with a complete program. Source files for the numbered
@@ -23,11 +23,17 @@ Earlier editions had a second, Python-hosted C compiler. It is retired.
 
 ## Coverage contract
 
-The book accounts for every public feature listed by the v0.11.1 language
-specification and command-line interface. Each feature is classified as full,
+Use the [language specification](../LANGUAGE_SPEC.md) for language rules and
+the [command reference](appendix-c-command-reference.md) for CLI options. Each feature is classified as full,
 partial, target-dependent, host-dependent, or planned in the
 [feature coverage index](appendix-b-feature-coverage.md). Standard-library
 families are mapped separately. The generated API lists individual functions.
+
+## Practice
+
+Use the [exercise map](../tutorials/README.md) to find practice for each chapter.
+For installation, follow [Install and run Flow](../getting-started.md).
+For a task in a particular domain, use [Build with Flow](../guides/README.md).
 
 ## Contents
 
