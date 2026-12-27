@@ -1219,10 +1219,6 @@ function proc_handle_tick(h: ptr<ProcHandle>, timeout_ms: i32) -> bool {
     if h.deadline > 0 and flow_proc_now_ms() >= h.deadline {
         # A caller may wait after the command already completed. Observe
         # that exit without reaping, then check EOF after the bounded read.
-        if h.in_fd >= 0 and flow_proc_exited(h.pid) > 0 {
-            let _input: i32 = flow_proc_close(h.in_fd)
-            h.in_fd = 0 - 1
-        }
         n = 0
         if h.out_fd >= 0 { fds[n] = h.out_fd; evs[n] = 1; n = n + 1 }
         if h.err_fd >= 0 { fds[n] = h.err_fd; evs[n] = 1; n = n + 1 }
@@ -1240,6 +1236,10 @@ function proc_handle_tick(h: ptr<ProcHandle>, timeout_ms: i32) -> bool {
                 }
             }
             j = j + 1
+        }
+        if h.in_fd >= 0 and h.out_fd < 0 and h.err_fd < 0 and flow_proc_exited(h.pid) > 0 {
+            let _input: i32 = flow_proc_close(h.in_fd)
+            h.in_fd = 0 - 1
         }
     }
     let code: ptr<i32> = malloc(4) as ptr<i32>
