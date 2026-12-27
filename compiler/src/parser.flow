@@ -652,6 +652,21 @@ function flowc_parse_match_arm_ext(p: ptr<Parser>) -> i32
 function flowc_parser_at_unit_decl(p: Parser) -> i32
 function flowc_parse_unit_decl(p: ptr<Parser>) -> i32
 
+# Whether the name that ends at k is called there: `f(` or `f<T>(`.
+function flowc_parser_calls_at(src: ptr<u8>, k: i32) -> bool {
+    let mut i: i32 = k
+    if src[i] == 60 {
+        let mut depth: i32 = 0
+        while src[i] != 0 and src[i] != 10 {
+            if src[i] == 60 { depth = depth + 1 }
+            if src[i] == 62 { depth = depth - 1 }
+            i = i + 1
+            if depth == 0 { break }
+        }
+    }
+    return src[i] == 40
+}
+
 # Quantity literal: a number followed on the same line by an identifier
 # that starts with an uppercase letter (`1000.0 Hertz`, `100 Meter`) is the
 # number cast to that unit, as on the Python host (parser.py). `lit` is the
@@ -672,6 +687,10 @@ function flowc_parse_quantity(p: ptr<Parser>, lit: i32, lit_end: i32) -> i32 {
             return lit
         }
         k = k + 1
+    }
+    if flowc_parser_calls_at(inp, ue) {
+        # `n = 1 Counter_next(&c)`: the next statement on the same line.
+        return lit
     }
     let ty: i32 = flowc_ast_alloc(&p[0].arena, AST_TYPE, us, ue)
     if ty == AST_NONE {
@@ -1169,12 +1188,44 @@ function flowc_parse_atom(p: ptr<Parser>) -> i32 {
 }
 
 # atom (.field | [index])*
+# `base?` at the `?`: the value of a Result, or an early return. `base?:R` is
+# what infer_calls.flow writes when the function returns the other type R.
+function flowc_parse_try(p: ptr<Parser>, base: i32) -> i32 {
+    let id: i32 = flowc_ast_alloc(&p[0].arena, AST_TRY, p[0].cur.start, p[0].cur.end)
+    if id == AST_NONE {
+        flowc_parser_fail(p)
+        return AST_NONE
+    }
+    p[0].arena.nodes[id].a = base
+    flowc_parser_advance(p)
+    if flowc_parser_check(p[0], TOK_COLON) == 1 and p[0].cur.start == p[0].arena.nodes[id].end {
+        flowc_parser_advance(p)
+        let ty: i32 = flowc_parse_type(p)
+        let cast: i32 = flowc_ast_alloc(&p[0].arena, AST_CAST, p[0].arena.nodes[id].start, p[0].arena.nodes[id].end)
+        if ty == AST_NONE or cast == AST_NONE {
+            flowc_parser_fail(p)
+            return AST_NONE
+        }
+        p[0].arena.nodes[cast].a = base
+        p[0].arena.nodes[cast].b = ty
+        p[0].arena.nodes[id].a = cast
+    }
+    return id
+}
+
 function flowc_parse_postfix(p: ptr<Parser>) -> i32 {
     let mut base: i32 = flowc_parse_atom(p)
     if base == AST_NONE {
         return AST_NONE
     }
     while 1 == 1 {
+        if flowc_parser_check(p[0], TOK_QUESTION) == 1 {
+            base = flowc_parse_try(p, base)
+            if base == AST_NONE {
+                return AST_NONE
+            }
+            continue
+        }
         if flowc_parser_check(p[0], TOK_DOT) == 1 {
             flowc_parser_advance(p)
             if flowc_parser_check(p[0], TOK_IDENT) == 0 {
@@ -1629,17 +1680,6 @@ function flowc_parse_cast_nested(p: ptr<Parser>) -> i32 {
         p[0].arena.nodes[id].a = base
         p[0].arena.nodes[id].b = ty
         base = id
-    }
-    # expr? — Result propagation (parse-only AST_TRY).
-    while flowc_parser_check(p[0], TOK_QUESTION) == 1 {
-        let tid: i32 = flowc_ast_alloc(&p[0].arena, AST_TRY, p[0].cur.start, p[0].cur.end)
-        if tid == AST_NONE {
-            flowc_parser_fail(p)
-            return AST_NONE
-        }
-        p[0].arena.nodes[tid].a = base
-        flowc_parser_advance(p)
-        base = tid
     }
     return base
 }

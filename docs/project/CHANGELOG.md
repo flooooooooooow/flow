@@ -4,6 +4,24 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- Compiler: `?` works in a function that returns a result with another value type, as long as the
+  error type is the same, and `f()?.field` reads a field of the value. A different error type is an
+  error at the `?`. Covered by `tests/cgen/try_types.flow` and `tests/cgen/try_other_error.flow`.
+- Compiler: `List.new()` and `Option.None` take their type arguments from a struct field, an
+  argument, an assignment, a `return` or an `if` value. When
+  nothing says, the error asks for them. Covered by `tests/cgen/infer_wanted.flow` and
+  `tests/cgen/infer_open.flow`.
+- Compiler: pointers are type arguments, `List<ptr<Node>>` and `Map<string, ptr<Node>>`.
+- Compiler: a file of a package may import a sibling by the package's own name, `import app.lexer`.
+- Compiler: `<`, `<=`, `>` and `>=` order strings by their bytes, as `sort` does. They used to
+  compare addresses. The C backend also compared addresses with `==` when a string came out of a
+  generic call, as in `xs.at(0).name == "a"`. Covered by `tests/cgen/open_compare.flow`.
+- Compiler: a module static can have any integer type. It was limited to `i32`, `i64`, `u8` and
+  `u32`. Covered by `tests/cgen/static_widths.flow`.
+- Compiler: a struct named like a type parameter, `struct T` in a `List<T>`, no longer crashes the
+  C backend.
+- Compiler: the cache of parsed files belongs to one build of the compiler. A new build used to read
+  the trees of an old one.
 - Compiler: `using xs = List.new()` declares a local that is freed when its block ends. Returning a
   local that `using` or `defer` frees is an error. See `docs/library/memory.md`. Covered by
   `tests/cgen/using_value.flow` and `tests/cgen/using_returned.flow`.

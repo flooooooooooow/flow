@@ -55,7 +55,8 @@ import verify.nat { nat_zero_add }
 Resolution order:
 
 1. **Built-in `std`**: ships with the compiler (`lib/stdlib/` today)
-2. **Current package roots**: declared in `flow.toml [paths]`
+2. **Current package roots**: declared in `flow.toml [paths]`, and `src/` under the package's own
+   name, so that `import app.lexer` is `src/lexer.flow` in the package `app`
 3. **Dependencies**: declared in `flow.toml [dependencies]`
 4. **Relative sibling**: `import .sibling` or `import .derived.nat_add_zero` *within the same package only*
 

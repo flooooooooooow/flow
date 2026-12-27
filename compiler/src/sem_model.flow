@@ -141,6 +141,8 @@ export struct Sem {
     sf_domains: ptr<SemIntVec>,
     struct_types: ptr<SemStrMap>,
     generic_struct_types: ptr<SemStrMap>,
+    # Every spelled type with parts, by its mangled name.
+    pt_known: ptr<SemStrMap>,
     opaque_c_types: ptr<SemStrMap>,
     generic_function_decls: ptr<SemStrMap>,
     active_type_params: ptr<SemStrVec>,
@@ -375,6 +377,7 @@ export function sem_new(strict: bool) -> ptr<Sem> {
     c.sf_domains = sem_iv_new()
     c.struct_types = sem_sm_new()
     c.generic_struct_types = sem_sm_new()
+    c.pt_known = sem_sm_new()
     c.opaque_c_types = sem_sm_new()
     c.generic_function_decls = sem_sm_new()
     c.active_type_params = sem_sv_new()
@@ -991,7 +994,7 @@ function sem_pt_join_names(c: ptr<Sem>, args: ptr<SemIntVec>) -> string {
 }
 
 # The parser's Type for the AST_TYPE `ty` of the current module, or -1.
-export function sem_pt_of_ast(c: ptr<Sem>, ty: i32) -> i32 {
+function sem_pt_build(c: ptr<Sem>, ty: i32) -> i32 {
     if ty < 0 {
         return 0 - 1
     }
@@ -1135,6 +1138,24 @@ export function sem_pt_of_ast(c: ptr<Sem>, ty: i32) -> i32 {
     return id
 }
 
+export function sem_pt_of_ast(c: ptr<Sem>, t: i32) -> i32 {
+    return sem_pt_learn(c, sem_pt_build(c, t))
+}
+
+# Keep a type with parts, so that its mangled name leads back to it.
+function sem_pt_learn(c: ptr<Sem>, pt: i32) -> i32 {
+    if pt >= 0 and (c.t.pt_elem[pt] >= 0 or sem_pt_nargs(c.t, pt) > 0) {
+        sem_sm_put(c.pt_known, sem_pt_name(c.t, pt), pt)
+    }
+    return pt
+}
+
+# The type with the mangled name: `ptr_u8` is a pointer.
+export function sem_pt_from_name(c: ptr<Sem>, name: string) -> i32 {
+    let known: i32 = sem_sm_get(c.pt_known, name)
+    return if known >= 0 { known } else { sem_pt_mk(c.t, name) }
+}
+
 # ---------------------------------------------------------------------------
 # _parse_type and generic instantiation
 # ---------------------------------------------------------------------------
@@ -1234,7 +1255,7 @@ export function sem_substitute_pt(c: ptr<Sem>, pt: i32, map_names: ptr<SemStrVec
             i = i + 1
         }
     }
-    return id2
+    return sem_pt_learn(c, id2)
 }
 
 # Where the first of `n` type arguments mangled in s[from..] ends, so that the
@@ -1285,16 +1306,21 @@ function sem_generic_args_from_name(c: ptr<Sem>, name: string, out_base: ptr<Sem
     if g < 0 {
         return false
     }
-    let mut n: i32 = sem_iv_get(c.se_tplen, g)
-    let rest: string = sem_s_from(name, us + 1)
     sem_sv_push(out_base, base)
+    return sem_mangled_args(c, sem_s_from(name, us + 1), sem_iv_get(c.se_tplen, g), out_args)
+}
+
+# The `count` type arguments mangled in rest. False when no split names known
+# types.
+export function sem_mangled_args(c: ptr<Sem>, rest: string, count: i32, out_args: ptr<SemIntVec>) -> bool {
+    let mut n: i32 = count
     let mut at: i32 = 0
     while n > 0 {
         let e: i32 = sem_mangled_arg_end(c, rest, at, n)
         if e <= at {
             return false
         }
-        sem_iv_push(out_args, sem_pt_mk(c.t, sem_s_slice(rest, at, e)))
+        sem_iv_push(out_args, sem_pt_from_name(c, sem_s_slice(rest, at, e)))
         at = e + 1
         n = n - 1
     }

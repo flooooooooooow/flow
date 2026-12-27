@@ -1,0 +1,7 @@
+exit 0
+stdout p1 5.000000
+stdout no point at 4
+stdout no point at 4
+stdout 2 x1 none
+stdout 7 z
+stdout no point at 4

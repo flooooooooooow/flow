@@ -3366,6 +3366,14 @@ function mlg_int_value(m: ptr<Mlg>, e: i32, ok: ptr<i32>) -> i64 {
     return val
 }
 
+# The same for a literal that may need all 64 bits: 18446744073709551615 is -1.
+function mlg_int_word(m: ptr<Mlg>, e: i32, ok: ptr<i32>) -> i64 {
+    let mut cls: i32 = 0
+    let bits: u64 = mlg_int_bits(m, e, &cls)
+    ok[0] = if cls == 3 { 0 } else { 1 }
+    return bits as i64
+}
+
 # An integer literal's bits as u64, and its class: 0 fits i32, 1 fits
 # i64, 2 fits u64 only, 3 wider than 64 bits (the bits are then wrong).
 function mlg_int_bits(m: ptr<Mlg>, e: i32, cls: ptr<i32>) -> u64 {
@@ -8362,6 +8370,25 @@ function mlg_emit_binop(m: ptr<Mlg>, e: i32) -> i32 {
         let sr: i32 = mlg_emit_str_operand(m, r)
         mlg_hp_use(m, HP_CONCAT)
         return mlg_call_helper(m, "__flow_str_concat", sl, MT_PTR, sr, MT_PTR, MT_PTR)
+    }
+    if (op == TOK_LT or op == TOK_LE or op == TOK_GT or op == TOK_GE) and mlg_expr_is_string(m, l) == 1 and mlg_expr_is_string(m, r) == 1 {
+        # Strings are ordered by their bytes, as sort does.
+        let ol: i32 = mlg_emit_str_operand(m, l)
+        let or_: i32 = mlg_emit_str_operand(m, r)
+        let ord: i32 = mlg_sort_ord(m, e, ol, or_, MT_PTR, 0, 1)
+        let zero: i32 = mlg_const_int(m, 0, MT_I32)
+        let res: i32 = mlg_new_val(m, MT_I1)
+        mlg_line(m)
+        mlg_v(m, res)
+        mlg_s(m, " = arith.cmpi ")
+        mlg_s(m, if op == TOK_LT { "slt" } else { if op == TOK_LE { "sle" } else { if op == TOK_GT { "sgt" } else { "sge" } } })
+        mlg_s(m, ", ")
+        mlg_v(m, ord)
+        mlg_s(m, ", ")
+        mlg_v(m, zero)
+        mlg_s(m, " : i32")
+        mlg_nl(m)
+        return res
     }
     if (op == TOK_EQEQ or op == TOK_NE) and mlg_expr_is_string(m, l) == 1 and mlg_expr_is_string(m, r) == 1 {
         # String `==` compares contents (#1037).
@@ -17097,7 +17124,7 @@ function mlg_emit_const(m: ptr<Mlg>, c: i32) {
                 }
                 if fk == AST_INT {
                     let mut iok2: i32 = 1
-                    let mut n2: i64 = mlg_int_value(m, u, &iok2)
+                    let mut n2: i64 = mlg_int_word(m, u, &iok2)
                     if iok2 == 0 {
                         mlg_refuse(m, c, "const integer literal form")
                         return
@@ -17170,7 +17197,7 @@ function mlg_emit_const(m: ptr<Mlg>, c: i32) {
     }
     if lk == AST_INT {
         let mut ok: i32 = 1
-        let mut n: i64 = mlg_int_value(m, lit, &ok)
+        let mut n: i64 = mlg_int_word(m, lit, &ok)
         if ok == 0 {
             mlg_refuse(m, c, "const integer literal form")
             return
@@ -19063,16 +19090,6 @@ function mn_chain_has_app(m: ptr<Mlg>, b: i32) -> i32 {
     return 0
 }
 
-# 1 when an instance's name has to come from the type nodes of its chain: one
-# has arguments of its own, or there are several, which a name joined with `_`
-# does not keep apart.
-function mn_chain_by_node(m: ptr<Mlg>, b: i32) -> i32 {
-    if b != AST_NONE and m[0].arena.nodes[b].next != AST_NONE {
-        return 1
-    }
-    return mn_chain_has_app(m, b)
-}
-
 # Type t with each generic struct application in it requested and replaced by
 # the name of its specialization: Box<f64> is Box_f64.
 function mn_canon(m: ptr<Mlg>, mo: ptr<Mono>, t: i32) -> i32 {
@@ -19597,7 +19614,7 @@ function mn_scan_expr(m: ptr<Mlg>, mo: ptr<Mono>, e: i32) {
             # a method call (Python MethodCall) is not scanned
             return
         }
-        if b == AST_NONE or mn_chain_by_node(m, b) == 0 or mn_name_from_chain(m, mo, e, b) == 0 {
+        if b == AST_NONE or mn_name_from_chain(m, mo, e, b) == 0 {
             mn_request_call(m, mo, e)
         }
         let mut x: i32 = a
@@ -19614,7 +19631,7 @@ function mn_scan_expr(m: ptr<Mlg>, mo: ptr<Mono>, e: i32) {
         while us < t and m[0].src[us] != 95 {
             us = us + 1
         }
-        if b != AST_NONE and mn_chain_by_node(m, b) == 1 and mn_name_from_chain(m, mo, e, b) == 1 {
+        if b != AST_NONE and mn_name_from_chain(m, mo, e, b) == 1 {
             us = t
         }
         if us < t {
@@ -20022,8 +20039,12 @@ function mn_subst_expr(m: ptr<Mlg>, mo: ptr<Mono>, e: i32, tps: ptr<i32>, ntp: i
             return c
         }
         let targ_chain: i32 = m[0].arena.nodes[e].b
+        if targ_chain != AST_NONE and mlg_span_is(m, mlg_ns(m, e), mlg_ne(m, e), "sizeof") == 1 {
+            mn_name_sizeof(m, c, mn_subst_type(m, mo, targ_chain, tps, ntp, targs))
+            return c
+        }
         # `set<K, V>` or `push<Box<T>>`: the name comes from all of them.
-        if targ_chain != AST_NONE and mn_chain_by_node(m, targ_chain) == 1 {
+        if targ_chain != AST_NONE {
             if mn_name_from_chain(m, mo, c, mn_subst_chain(m, mo, targ_chain, tps, ntp, targs)) == 1 {
                 return c
             }
@@ -20113,7 +20134,7 @@ function mn_subst_expr(m: ptr<Mlg>, mo: ptr<Mono>, e: i32, tps: ptr<i32>, ntp: i
             m[0].arena.nodes[c2].c = mn_subst_expr(m, mo, m[0].arena.nodes[e].c, tps, ntp, targs)
         }
         let lit_chain: i32 = m[0].arena.nodes[e].b
-        if lit_chain != AST_NONE and mn_chain_by_node(m, lit_chain) == 1 {
+        if lit_chain != AST_NONE {
             if mn_name_from_chain(m, mo, c2, mn_subst_chain(m, mo, lit_chain, tps, ntp, targs)) == 1 {
                 return c2
             }
@@ -20596,6 +20617,20 @@ function mn_rewrite_type(m: ptr<Mlg>, mo: ptr<Mono>, t: i32) -> i32 {
     return t
 }
 
+# `sizeof<T>()` as `sizeof_T()`, T being the name of its instance.
+function mn_name_sizeof(m: ptr<Mlg>, e: i32, t: i32) {
+    let buf: ptr<u8> = malloc(MN_NAME as i64)
+    let mut n: i32 = 0
+    mn_puts(buf, &n, "sizeof_")
+    mn_py_name(m, t, buf, &n)
+    let mut s: i32 = 0
+    m[0].arena.nodes[e].name_end = mn_intern(m, buf, n, &s)
+    m[0].arena.nodes[e].name_start = s
+    m[0].arena.nodes[e].start = s
+    m[0].arena.nodes[e].b = AST_NONE
+    free(buf)
+}
+
 function mn_rewrite_children(m: ptr<Mlg>, mo: ptr<Mono>, e: i32)
 
 function mn_rewrite_expr(m: ptr<Mlg>, mo: ptr<Mono>, e: i32) {
@@ -20607,6 +20642,10 @@ function mn_rewrite_expr(m: ptr<Mlg>, mo: ptr<Mono>, e: i32) {
     if k == AST_CALL {
         if m[0].arena.nodes[e].start != m[0].arena.nodes[e].name_start {
             return
+        }
+        let of: i32 = m[0].arena.nodes[e].b
+        if of != AST_NONE and mlg_span_is(m, mlg_ns(m, e), mlg_ne(m, e), "sizeof") == 1 {
+            mn_name_sizeof(m, e, mn_rewrite_type(m, mo, of))
         }
         let mut x: i32 = a
         while x != AST_NONE {
@@ -20637,7 +20676,12 @@ function mn_rewrite_expr(m: ptr<Mlg>, mo: ptr<Mono>, e: i32) {
         }
         return
     }
-    if k == AST_UNARY or k == AST_FIELD_ACCESS or k == AST_CAST {
+    if k == AST_CAST {
+        mn_rewrite_expr(m, mo, a)
+        m[0].arena.nodes[e].b = mn_rewrite_type(m, mo, m[0].arena.nodes[e].b)
+        return
+    }
+    if k == AST_UNARY or k == AST_FIELD_ACCESS {
         mn_rewrite_expr(m, mo, a)
         return
     }
@@ -20804,7 +20848,10 @@ function mn_parser_names(m: ptr<Mlg>) {
             let is_ctor: i32 = if k == AST_CALL and mlg_span_is(m, s, e, "array") == 1 { 1 } else { 0 }
             # type_family_id<T>() and its kin are read from their type argument.
             let is_meta: i32 = if k == AST_CALL and mlg_type_meta_kind(m, i) != FLOWC_TID_NONE { 1 } else { 0 }
-            let nested: i32 = if mn_chain_by_node(m, b) == 1 and mn_names_generic(m, k, s, e) == 1 { 1 } else { 0 }
+            # A generic's instance is named from the type nodes, and so is the
+            # size of one: a name joined with `_` does not keep types apart.
+            let sizes: bool = k == AST_CALL and mlg_span_is(m, s, e, "sizeof") == 1 and mn_chain_has_app(m, b) == 1
+            let nested: i32 = if sizes or mn_names_generic(m, k, s, e) == 1 { 1 } else { 0 }
             if nested == 0 and is_ctor == 0 and is_meta == 0 and (k == AST_STRUCT_LIT or m[0].arena.nodes[i].ival == 0) {
                 let buf: ptr<u8> = malloc(MN_NAME as i64)
                 let mut bl: i32 = 0

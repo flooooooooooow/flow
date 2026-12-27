@@ -24,7 +24,7 @@ import .ast {
     AST_EXTERN, AST_TYPE, AST_STRUCT, AST_FIELD, AST_BREAK, AST_CONTINUE, AST_MATCH,
     AST_MATCH_ARM, AST_TYPE_ALIAS, AST_EXTERN_TYPE, AST_DEFER, AST_ENUM, AST_ENUM_VARIANT,
     AST_IF_EXPR, AST_EFFECT, AST_CAPABILITY, AST_HANDLE, AST_EFFECT_OP, AST_CAP_METHOD,
-    AST_MATCH_ARM_EXT, AST_LAYOUT, AST_TRY, AST_VECTOR_LIT, AST_SORT_BY, AST_PIPE_BLOCK,
+    AST_MATCH_ARM_EXT, AST_LAYOUT, AST_TRY, flowc_ast_try_operand, AST_VECTOR_LIT, AST_SORT_BY, AST_PIPE_BLOCK,
     AST_IDENT_FORK_SRC, AST_IDENT_SORT_MOD, AST_C_IMPORT, PIPE_BLOCK_FORK, PIPE_BLOCK_CHOOSE, PIPE_BLOCK_STAGE
 }
 import .token { TOK_EOF, TOK_STRING, Lexer, Token }
@@ -81,7 +81,7 @@ import .sem_model {
     sem_sym_type, sem_sym_kind, sem_decl_add, sem_fi_new, sem_fi_add_param, sem_fi_param_name, sem_fi_param_type,
     sem_fi_nparams, sem_fi_attr, sem_fi_nattrs, sem_fi_has_attr, sem_fi_effect, sem_fi_neffects, sem_fi_ntparams,
     sem_fi_tparam, sem_fi_tbound, sem_se_new, sem_se_add_field, sem_se_nfields, sem_se_field_name, sem_se_field_type,
-    sem_se_field_domain, sem_se_set_field_domain, sem_struct_entry, sem_pt_of_ast, sem_parse_named_scalar, sem_substitute_pt, sem_ensure_generic_struct_instance,
+    sem_se_field_domain, sem_se_set_field_domain, sem_struct_entry, sem_pt_of_ast, sem_parse_named_scalar, sem_substitute_pt, sem_ensure_generic_struct_instance, sem_mangled_args, sem_pt_from_name,
     sem_parse_type, sem_parse_type_name, sem_unit_dims_of_name, sem_set_unit_dims, sem_dims_of, sem_is_radian,
     sem_unit_result_type, sem_is_numeric, sem_is_integer, sem_is_float, sem_is_span, sem_tkind, sem_tstr, sem_is_dual,
     sem_is_tensor, sem_integer_bit_width, sem_numeric_common_type, sem_is_type_param, sem_borrow_compatible,
@@ -1025,10 +1025,15 @@ function sem_match_generic_function(c: ptr<Sem>, call_name: string, args: ptr<Se
                         best = i
                         best_len = sem_s_len(name)
                         best_args = sem_iv_new()
-                        sem_iv_push(best_args, sem_pt_mk(c.t, suffix))
+                        sem_iv_push(best_args, sem_pt_from_name(c, suffix))
                     } else {
                         let parts: ptr<SemStrVec> = sem_s_split(suffix, 95)
-                        if parts.len == np {
+                        let split: ptr<SemIntVec> = sem_iv_new()
+                        if sem_mangled_args(c, suffix, np, split) {
+                            best = i
+                            best_len = sem_s_len(name)
+                            best_args = split
+                        } elif parts.len == np {
                             best = i
                             best_len = sem_s_len(name)
                             best_args = sem_iv_new()
@@ -3605,9 +3610,17 @@ function sem_check_if_expr(c: ptr<Sem>, e: i32) -> i32 {
 }
 
 function sem_check_try(c: ptr<Sem>, e: i32) -> i32 {
-    let ot: i32 = sem_check_expression(c, sem_na(c, e))
+    let ot: i32 = sem_check_expression(c, flowc_ast_try_operand(c.ar, e))
     if ot < 0 {
         return ot
+    }
+    if sem_tkind(c, ot) == TK_STRUCT {
+        sem_check_try_return(c, e, ot)
+        # Any struct with `is_ok` and `value` propagates; `value` is the result.
+        let value: i32 = sem_struct_field_type(c, ot, "value")
+        if value >= 0 {
+            return value
+        }
     }
     if sem_tkind(c, ot) == TK_STRUCT and sem_s_starts(sem_tname(c, ot), "Result_") {
         let parts: ptr<SemStrVec> = sem_s_split(sem_tname(c, ot), 95)
@@ -3619,23 +3632,49 @@ function sem_check_try(c: ptr<Sem>, e: i32) -> i32 {
             return sem_tmk(c, TK_I32)
         }
     }
-    if sem_tkind(c, ot) == TK_STRUCT {
-        # Any struct with `is_ok` and `value` propagates; `value` is the result.
-        let se: i32 = sem_struct_entry(c, sem_tname(c, ot))
-        if se >= 0 and sem_iv_get(c.se_kind, se) == SE_STRUCT {
-            let mut i: i32 = 0
-            while i < sem_se_nfields(c, se) {
-                if sem_s_eq(sem_se_field_name(c, se, i), "value") {
-                    return sem_parse_type(c, sem_se_field_type(c, se, i))
-                }
-                i = i + 1
-            }
-        }
-    }
     if c.strict {
         sem_err(c, "Try operator '?' requires Result type, got " + sem_tstr(c, ot))
     }
     return sem_tmk(c, TK_VOID)
+}
+
+# The type of a field of struct type ty, or -1.
+function sem_struct_field_type(c: ptr<Sem>, ty: i32, field: string) -> i32 {
+    let se: i32 = sem_struct_entry(c, sem_tname(c, ty))
+    if se < 0 or sem_iv_get(c.se_kind, se) != SE_STRUCT {
+        return 0 - 1
+    }
+    let mut i: i32 = 0
+    while i < sem_se_nfields(c, se) {
+        if sem_s_eq(sem_se_field_name(c, se, i), field) {
+            return sem_parse_type(c, sem_se_field_type(c, se, i))
+        }
+        i = i + 1
+    }
+    return 0 - 1
+}
+
+# A failure of `e?` leaves the function, so it has to fit what that returns:
+# every field but `value` is the same in both types.
+function sem_check_try_return(c: ptr<Sem>, e: i32, ot: i32) {
+    let rt: i32 = c.current_return_type
+    if rt < 0 or sem_struct_field_type(c, ot, "is_ok") < 0 {
+        return
+    }
+    let mut fits: bool = sem_tkind(c, rt) == TK_STRUCT and sem_struct_field_type(c, rt, "is_ok") >= 0
+    let se: i32 = if fits { sem_struct_entry(c, sem_tname(c, rt)) } else { 0 - 1 }
+    let mut i: i32 = 0
+    while fits and i < sem_se_nfields(c, se) {
+        let field: string = sem_se_field_name(c, se, i)
+        let have: i32 = sem_struct_field_type(c, ot, field)
+        if sem_s_eq(field, "value") == false and (have < 0 or sem_ty_eq(c.t, have, sem_struct_field_type(c, rt, field)) == false) {
+            fits = false
+        }
+        i = i + 1
+    }
+    if fits == false {
+        sem_err(c, "'?' returns a failed " + sem_tstr(c, ot) + " from a function that returns " + sem_tstr(c, rt))
+    }
 }
 
 # A lambda is a compile-time callable with its own RT summary. Calls in
@@ -3761,7 +3800,13 @@ function sem_check_lambda(c: ptr<Sem>, e: i32) -> i32 {
     }
     let saved_sink: ptr<SemIntVec> = c.return_sink
     c.return_sink = sem_iv_new()
+    let saved_return: i32 = c.current_return_type
+    c.current_return_type = 0 - 1
+    if sem_nb(c, e) != AST_NONE {
+        c.current_return_type = sem_parse_type(c, sem_pt_of_ast(c, sem_nb(c, e)))
+    }
     sem_check_block(c, sem_ncc(c, e))
+    c.current_return_type = saved_return
     c.return_sink = saved_sink
     sem_walk_lambda_captures(c, sem_ncc(c, e), cname, mark)
     sem_pop_scope(c)
@@ -5362,6 +5407,9 @@ function sem_check_const(c: ptr<Sem>, d: i32) {
 }
 
 function sem_is_static_primitive(n: string) -> bool {
+    if sem_s_eq(n, "i8") or sem_s_eq(n, "i16") or sem_s_eq(n, "u16") or sem_s_eq(n, "u64") {
+        return true
+    }
     return sem_s_eq(n, "i32") or sem_s_eq(n, "i64") or sem_s_eq(n, "u8") or sem_s_eq(n, "u32") or sem_s_eq(n, "f32") or sem_s_eq(n, "f64") or sem_s_eq(n, "c64") or sem_s_eq(n, "c128") or sem_s_eq(n, "bool") or sem_s_eq(n, "string")
 }
 
@@ -5464,7 +5512,7 @@ function sem_check_static(c: ptr<Sem>, d: i32) {
     if is_fixed {
         let en: string = sem_pt_name(c.t, tys.pt_elem[pt])
         if sem_is_static_primitive(en) == false and sem_ty_kind(c.t, sem_parse_type(c, tys.pt_elem[pt])) != TK_STRUCT {
-            sem_err(c, "Module static '" + name + "' has unsupported array element type '" + en + "': static arrays may only hold primitives (i32/i64/u8/u32/f32/f64/c64/c128/bool)")
+            sem_err(c, "Module static '" + name + "' has unsupported array element type '" + en + "': static arrays may only hold primitives (i8/i16/i32/i64/u8/u16/u32/u64/f32/f64/c64/c128/bool)")
             return
         }
         if sem_nk(c, value) != AST_ARRAY_LIT {
@@ -5490,7 +5538,7 @@ function sem_check_static(c: ptr<Sem>, d: i32) {
             return
         }
     } else {
-        sem_err(c, "Module static '" + name + "' has unsupported type '" + tn + "': module statics must be a primitive (i32/i64/u8/u32/f32/f64/c64/c128/bool/string), a fixed array of primitives or structs, a struct, or ptr<T>")
+        sem_err(c, "Module static '" + name + "' has unsupported type '" + tn + "': module statics must be a primitive (i8/i16/i32/i64/u8/u16/u32/u64/f32/f64/c64/c128/bool/string), a fixed array of primitives or structs, a struct, or ptr<T>")
         return
     }
     let et: i32 = sem_check_expression(c, value)

@@ -534,6 +534,10 @@ export function clang_warning_flags() -> ptr<ProcStrs> {
     sl_push(f, "-Wno-logical-op-parentheses")
     sl_push(f, "-Wno-parentheses")
     sl_push(f, "-Wno-pointer-sign")
+    # `f()?` as a statement leaves its value.
+    sl_push(f, "-Wno-unused-value")
+    # A loop clang could not vectorize is news for the compiler. The user did not ask for it.
+    sl_push(f, "-Wno-pass-failed")
     sl_push(f, "-Wno-error=implicit-function-declaration")
     sl_push(f, "-Wno-error=int-conversion")
     let profile: string = env("FLOW_PROFILE")

@@ -5,7 +5,8 @@ import "tests/scripts/harness.flow"
 import std.process { ProcCmd, ProcResult, ProcStrs, proc_spawn, proc_timeout_ms, proc_wait }
 
 extern {
-    function creat(path: string, mode: u32) -> i32
+    function fopen(path: string, mode: string) -> ptr<void>
+    function fileno(f: ptr<void>) -> i32
 }
 
 const FIXTURES: string = "tests/scripts/fixtures/c_effects_restore/"
@@ -106,7 +107,8 @@ function replay(model: string, ids: string, trace: string, offered: string, stat
 # Preserve the exact child stdout bytes, including bytes the text harness
 # cannot capture. proc_spawn owns and closes the attached descriptor.
 function capture_stdout(c: ptr<ProcCmd>, path: string, label: string) -> bool {
-    c.out_fd = creat(path, 384)
+    # creat takes a 16-bit mode on macOS and a 32-bit one on Linux.
+    c.out_fd = fileno(fopen(path, "wb"))
     if not a_true("open capture for " + label, c.out_fd >= 0) { return false }
     let result: ptr<ProcResult> = proc_wait(proc_spawn(c))
     if a_eq_int(result.exit_code, 0, label) and a_eq(result.stderr, "", label + " stderr") { return true }

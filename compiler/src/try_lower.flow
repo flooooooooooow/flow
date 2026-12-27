@@ -27,7 +27,7 @@ import .ast {
     AST_WHILE, AST_BINOP, AST_UNARY, AST_IDENT, AST_TYPE, AST_ASSIGN,
     AST_EXPR_STMT, AST_BOOL, AST_FOR, AST_FIELD, AST_FIELD_ACCESS, AST_BREAK,
     AST_MATCH, AST_MATCH_ARM_EXT, AST_IF_EXPR, AST_HANDLE, AST_TRY,
-    flowc_ast_alloc, flowc_ast_may_call
+    AST_STRUCT, AST_STRUCT_LIT, flowc_ast_alloc, flowc_ast_may_call, flowc_ast_try_as, flowc_ast_try_operand
 }
 import .token { TOK_BANG, TOK_AMPAMP, TOK_BARBAR }
 
@@ -147,6 +147,80 @@ function try_field(t: ptr<TryLower>, let_id: i32, name: string, at: i32) -> i32 
         try_name(t, f, name, 0 - 1)
     }
     return f
+}
+
+# The struct named as type ty, or AST_NONE.
+function try_struct(t: ptr<TryLower>, ty: i32) -> i32 {
+    let ar: ptr<AstArena> = t[0].arena
+    let s: i32 = ar[0].nodes[ty].name_start
+    let n: i32 = ar[0].nodes[ty].name_end - s
+    let mut i: i32 = 0
+    while i < ar[0].len {
+        if ar[0].nodes[i].kind == AST_STRUCT and ar[0].nodes[i].name_end - ar[0].nodes[i].name_start == n {
+            let mut k: i32 = 0
+            while k < n and t[0].src[ar[0].nodes[i].name_start + k] == t[0].src[s + k] {
+                k = k + 1
+            }
+            if k == n {
+                return i
+            }
+        }
+        i = i + 1
+    }
+    return AST_NONE
+}
+
+function try_name_is(t: ptr<TryLower>, id: i32, name: string) -> bool {
+    let p: ptr<u8> = name
+    let s: i32 = t[0].arena[0].nodes[id].name_start
+    let n: i32 = t[0].arena[0].nodes[id].name_end - s
+    let mut i: i32 = 0
+    while i < n and p[i] != 0 and p[i] == t[0].src[s + i] {
+        i = i + 1
+    }
+    return i == n and p[i] == 0
+}
+
+# The failed temporary as what the function returns: itself, or a value of
+# type ty with all its fields but `value`.
+function try_failure(t: ptr<TryLower>, let_id: i32, ty: i32, at: i32) -> i32 {
+    let ar: ptr<AstArena> = t[0].arena
+    let st: i32 = if ty == AST_NONE { AST_NONE } else { try_struct(t, ty) }
+    if st == AST_NONE {
+        return try_use(t, let_id, at)
+    }
+    let made: i32 = try_node(t, AST_STRUCT_LIT, at)
+    if made == AST_NONE {
+        return AST_NONE
+    }
+    ar[0].nodes[made].name_start = ar[0].nodes[ty].name_start
+    ar[0].nodes[made].name_end = ar[0].nodes[ty].name_end
+    let mut tail: i32 = AST_NONE
+    let mut f: i32 = ar[0].nodes[st].a
+    while f != AST_NONE {
+        if try_name_is(t, f, "value") == false {
+            let one: i32 = try_node(t, AST_FIELD, at)
+            let from: i32 = try_node(t, AST_FIELD_ACCESS, at)
+            if one == AST_NONE or from == AST_NONE {
+                return made
+            }
+            let base: i32 = try_use(t, let_id, at)
+            ar[0].nodes[from].a = base
+            ar[0].nodes[from].name_start = ar[0].nodes[f].name_start
+            ar[0].nodes[from].name_end = ar[0].nodes[f].name_end
+            ar[0].nodes[one].name_start = ar[0].nodes[f].name_start
+            ar[0].nodes[one].name_end = ar[0].nodes[f].name_end
+            ar[0].nodes[one].a = from
+            if tail == AST_NONE {
+                ar[0].nodes[made].a = one
+            } else {
+                ar[0].nodes[tail].next = one
+            }
+            tail = one
+        }
+        f = ar[0].nodes[f].next
+    }
+    return made
 }
 
 function try_not(t: ptr<TryLower>, e: i32, at: i32) -> i32 {
@@ -295,13 +369,14 @@ function try_expr(t: ptr<TryLower>, h: ptr<TryHoist>, e: i32) -> i32 {
         return e
     }
     if k == AST_TRY {
-        let value: i32 = try_expr(t, h, ar[0].nodes[e].a)
+        let as_type: i32 = flowc_ast_try_as(ar[0], e)
+        let value: i32 = try_expr(t, h, flowc_ast_try_operand(ar[0], e))
         let l: i32 = try_temp(t, h, value, e)
         let ret: i32 = try_node(t, AST_RETURN, e)
         if ret == AST_NONE {
             return e
         }
-        let failed: i32 = try_use(t, l, e)
+        let failed: i32 = try_failure(t, l, as_type, e)
         ar[0].nodes[ret].a = failed
         let ok: i32 = try_field(t, l, "is_ok", e)
         let bad: i32 = try_not(t, ok, e)
@@ -421,6 +496,7 @@ function try_copy(t: ptr<TryLower>, e: i32) -> i32 {
     ar[0].nodes[n].c = c
     if k == AST_TRY {
         ar[0].nodes[n].kind = AST_FIELD_ACCESS
+        ar[0].nodes[n].a = flowc_ast_try_operand(ar[0], n)
         try_name(t, n, "value", 0 - 1)
     }
     return n

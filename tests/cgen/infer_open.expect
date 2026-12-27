@@ -1,0 +1,1 @@
+reject infer_open.flow:3:13: error: cannot tell the type arguments of Option

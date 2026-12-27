@@ -1,0 +1,5 @@
+import std.option { Option }
+function main() -> i32 {
+    println(Option.None.is_some())
+    return 0
+}

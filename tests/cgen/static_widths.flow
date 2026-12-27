@@ -1,0 +1,25 @@
+# A module static of every integer width.
+let mut a: u64 = 0
+let mut b: u16 = 65535
+let mut c: i16 = -5
+let mut d: i8 = -7
+let mut table: array<u64, 3> = [1, 2, 3]
+let mut small: array<u16, 4> = [0; 4]
+const BIG: u64 = 18446744073709551615
+
+function step() {
+    a = a - 1
+    b = b + 1
+    c = c * 2
+    d = d - 1
+    table[1] = BIG
+    small[3] = 40000
+}
+
+function main() -> i32 {
+    step()
+    println(a, b, c, d)
+    println(table[0], table[1], table[2], small[3], small[0])
+    println(a == BIG, a / 2)
+    return 0
+}

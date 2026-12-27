@@ -216,6 +216,9 @@ export const AST_IDENT_LOOP_BOUND: i32 = 3
 # AST_STRUCT_LIT: name_* = type, a = AST_FIELD chain (a child = field expr).
 # AST_CONST: name_* = name, a = type (AST_TYPE), b = init expr, ival = 1 if export else 0.
 # AST_CAST: a = expr, b = target type (AST_TYPE).
+# AST_TRY: `a?`. infer_calls.flow writes `a?:R` where the function returns
+#   another type R than a has: a is then an AST_CAST to R around the operand. The
+#   failure becomes an R, and the value is still that of the operand.
 # AST_ASSIGN: a = lhs expr (IDENT / FIELD_ACCESS / INDEX), b = rhs expr.
 # AST_ARRAY_LIT: a = element expr chain (via next); b = count expr for
 #   the repeat form [value; N] (a is then the single value), else AST_NONE.
@@ -665,4 +668,22 @@ export function flowc_ast_chain_len(arena: AstArena, head: i32) -> i32 {
         cur = arena.nodes[cur].next
     }
     return n
+}
+
+# What `e?` looks at, without the type its failure is returned as.
+export function flowc_ast_try_operand(arena: AstArena, e: i32) -> i32 {
+    let a: i32 = arena.nodes[e].a
+    if a != AST_NONE and arena.nodes[a].kind == AST_CAST {
+        return arena.nodes[a].a
+    }
+    return a
+}
+
+# The type a failure of `e?` is returned as, when it is not that of e.
+export function flowc_ast_try_as(arena: AstArena, e: i32) -> i32 {
+    let a: i32 = arena.nodes[e].a
+    if a != AST_NONE and arena.nodes[a].kind == AST_CAST {
+        return arena.nodes[a].b
+    }
+    return AST_NONE
 }

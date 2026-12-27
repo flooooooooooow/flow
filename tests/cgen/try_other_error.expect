@@ -1,0 +1,1 @@
+reject try_other_error.flow:4:13: error: '?' returns a failed Result_i32_i32 from a function that returns Result_f64_string

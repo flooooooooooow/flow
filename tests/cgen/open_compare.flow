@@ -1,0 +1,25 @@
+# Strings compare by content, wherever they come from: a field of what a generic
+# method returns, an element of a span a method returns, a plain local.
+import std.list { List }
+
+# Named like the type parameter of List.
+struct T { text: string, k: i32 }
+struct P { xs: List<T> }
+
+function same(p: P, i: i32, s: string) -> bool { return p.xs.at(i).text == s }
+function first(p: P) -> T { return p.xs.at(0) }
+
+function main() -> i32 {
+    let mut p = P { xs: List.new() }
+    p.xs.push(T { text: "a" + "b", k: 1 })
+    p.xs.push(T { text: "ab" + "", k: 2 })
+    println(p.xs.at(0).text == "ab", same(p, 0, "ab"), p.xs.at(0).text == p.xs.at(1).text, p.xs.at(0).text != "ab", first(p).text == "ab")
+    let t = p.xs.at(0)
+    println(t.text == "ab", p.xs.items()[0].text == "ab", p.xs.items()[1].k == 2, p.xs.at(0).k < p.xs.at(1).k)
+    println(t.text < "b", p.xs.at(0).text < p.xs.at(1).text, p.xs.at(0).text <= p.xs.at(1).text, "b" > t.text, "a" >= t.text)
+    # Two statements on a line, the second of them a method call.
+    let mut n: i32 = 0
+    while p.xs.len > 0 { n = n + 1 p.xs.pop() }
+    println(n, p.xs.len)
+    return 0
+}

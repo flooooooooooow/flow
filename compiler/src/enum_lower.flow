@@ -17,8 +17,8 @@
 #
 # The type arguments of a constructor come from the text around it: written
 # out (`Option<i32>.None`), the declared type of the variable it is given to,
-# or the return type of the function that returns it. When its values name
-# every type parameter the struct literal pass finds them.
+# or the return type of the function that returns it. In any other place
+# infer_calls.flow finds them, from its values or from what it is given to.
 #
 # Every newline stays where it was, so line numbers stay put.
 
@@ -395,48 +395,6 @@ function en_wanted(p: ptr<EnumPass>, i: i32) -> string {
     return ""
 }
 
-# True when the values of variant v name every type parameter of d.
-function en_names_all(d: ptr<EnumDecl>, v: i32) -> bool {
-    let q: ptr<u8> = d[0].params as ptr<u8>
-    let n: i32 = sem_s_len(d[0].params)
-    let mut i: i32 = 0
-    while i < n {
-        if scan_is_ident(q[i] as i32) {
-            let e: i32 = scan_ident_end(q, i, n)
-            let one: string = scan_text(q, i, e)
-            let mut hit: bool = false
-            let mut k: i32 = 0
-            while k < d[0].nvalue[v] {
-                let t: string = d[0].ty[v * EN_VALUES + k]
-                let tn: i32 = sem_s_len(t)
-                let tp: ptr<u8> = t as ptr<u8>
-                let mut j: i32 = 0
-                while j < tn {
-                    if scan_is_ident(tp[j] as i32) {
-                        if scan_word_is(tp, j, tn, one) {
-                            hit = true
-                        }
-                        j = scan_ident_end(tp, j, tn)
-                    } else {
-                        j = j + 1
-                    }
-                }
-                k = k + 1
-            }
-            if hit == false {
-                return false
-            }
-            i = e
-            # A bound is not a parameter.
-            while i < n and q[i] != 44 {
-                i = i + 1
-            }
-        }
-        i = i + 1
-    }
-    return true
-}
-
 # `Enum.Variant`, `Enum<A>.Variant` or either with `(values)` at i. Writes the
 # struct literal and returns the end of the form, or i when it is not one.
 function en_construct(p: ptr<EnumPass>, d: ptr<EnumDecl>, i: i32, stop: i32) -> i32 {
@@ -482,9 +440,6 @@ function en_construct(p: ptr<EnumPass>, d: ptr<EnumDecl>, i: i32, stop: i32) -> 
     }
     if d[0].generic and sem_s_len(targs) == 0 {
         targs = en_instance(d[0].name, en_wanted(p, i))
-        if sem_s_len(targs) == 0 and en_names_all(d, v) == false {
-            en_error(p, i, "cannot tell the type arguments of " + d[0].name + "." + d[0].variant[v] + ": write " + d[0].name + "<...>." + d[0].variant[v] + " with the types")
-        }
     }
     en_puts(p, d[0].name + targs + " { tag: " + sem_s_itoa(v as i64))
     if en_tries(d) {

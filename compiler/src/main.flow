@@ -48,7 +48,7 @@ import .rust_ffi { flowc_rust_ffi_emit, flowc_c_header_emit, flowc_ffi_bundle_em
 import .resolve {
     flowc_resolve_sibling_path, flowc_bundle_emit, flowc_bundle_typecheck, flowc_bundle_typecheck_fatal,
     flowc_resolve_dirname, flowc_expand_module_in_place, flowc_expand_stages_in_place,
-    flowc_semcheck_imports, flowc_expand_for_mlir_in_place
+    flowc_semcheck_imports, flowc_expand_for_mlir_in_place, flowc_ast_cache_set_compiler
 }
 import .type_id {
     flowc_type_family_id, flowc_type_schema_id, flowc_type_transport_safe,
@@ -2977,7 +2977,8 @@ function test_profile_report() -> i32 {
     return 1
 }
 
-function main() -> i32 {
+function main(argc: i32, argv: ptr<ptr<u8>>) -> i32 {
+    if argc > 0 { flowc_ast_cache_set_compiler(argv[0] as string) }
     if flowc_env_set("FLOWC_PROOF_DOC") == 1 {
         return flowc_proof_doc_mode()
     }

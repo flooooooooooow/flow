@@ -1,0 +1,46 @@
+# Type arguments that come from what a value is given to.
+import std.list { List }
+import std.map { Map }
+import std.option { Option }
+import std.result { Result }
+
+struct Node { name: string, kids: List<ptr<Node>>, best: Option<ptr<Node>>, seen: Map<string, ptr<Node>> }
+
+struct Pair<T> { a: Option<T>, b: Option<T> }
+
+function make(name: string) -> Node {
+    return Node { name: name, kids: List.new(), best: Option.None, seen: Map.new() }
+}
+
+function count(xs: List<i64>, extra: Option<i64>) -> i64 { return xs.len as i64 + extra.value_or(100) }
+
+function pick(on: bool) -> Option<string> { return if on { Option.Some("on") } else { Option.None } }
+
+function parse(ok: bool) -> Result<List<ptr<u8>>, string> {
+    if not ok { return Result.Err("bad") }
+    return Result.Ok(List.new())
+}
+
+function main() -> i32 {
+    let mut root: Node = make("root")
+    let mut kid: Node = make("kid")
+    root.kids.push(&kid)
+    root.seen.set("kid", &kid)
+    root.best = Option.Some(root.kids.at(0))
+    for k in root.kids.items() { println(k[0].name) }
+    match root.best { Option.Some(n) => println("best " + n[0].name), Option.None => println("none") }
+    root.best = Option.None
+    println(root.best.is_none(), root.seen.get("kid").is_some(), root.seen.has("x"))
+    println(count(List.new(), Option.None), count(List.new(), Option.Some(5)))
+    println(pick(true).value_or("off"), pick(false).value_or("off"))
+    println(parse(true).is_ok(), parse(false).is_ok())
+    let p: Pair<f64> = Pair { a: Option.None, b: Option.Some(2.5) }
+    println(p.a.value_or(1.5) + p.b.value_or(0.0))
+    let mut all: List<Option<i32>> = List.new()
+    all.push(Option.None)
+    all.push(Option.Some(7))
+    for x in all.items() { println(x.value_or(-1)) }
+    let deep: ptr<ptr<Node>> = root.kids.ref(0)
+    println(deep[0][0].name)
+    return 0
+}

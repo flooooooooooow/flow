@@ -21,7 +21,8 @@
 import .ast {
     AstArena, AST_NONE, AST_FN, AST_PARAM, AST_BLOCK, AST_LET, AST_BINOP, AST_UNARY, AST_CALL, AST_IDENT,
     AST_INT, AST_TYPE, AST_BOOL, AST_FOR, AST_STRUCT, AST_FIELD_ACCESS, AST_INDEX, AST_STRUCT_LIT,
-    AST_STRING, AST_CONST, AST_CAST, AST_ARRAY_LIT, AST_FLOAT, AST_IF_EXPR, AST_TYPE_SPAN_MUTABLE, AST_TYPE_CAPABILITY
+    AST_STRING, AST_CONST, AST_CAST, AST_ARRAY_LIT, AST_FLOAT, AST_IF_EXPR, AST_TYPE_SPAN_MUTABLE, AST_TYPE_CAPABILITY,
+    AST_ASSIGN, AST_RETURN, AST_TRY, flowc_ast_try_operand
 }
 import .token {
     TOK_MINUS, TOK_PLUS, TOK_STAR, TOK_AMP, TOK_BANG, TOK_EQEQ, TOK_NE, TOK_LT, TOK_LE, TOK_GT, TOK_GE,
@@ -76,6 +77,8 @@ export struct CallMods {
     path: string,
     tag: i32,
     dyn_text: string,
+    # The type each node of module 0 is wanted as, "" where nothing says.
+    want: ptr<string>,
     dyn_for: array<string, 256>,
     ndyn: i32,
     bad: i32
@@ -141,6 +144,11 @@ function ic_find(b: ptr<Binds>, name: string) -> i32 {
 
 # The text of type node t of module k, with b's parameters replaced. "" when
 # it cannot be written or names an unbound parameter.
+# The type node e is wanted as, or "".
+function ic_want(m: ptr<CallMods>, e: i32) -> string {
+    return if m[0].want == null { "" } else { m[0].want[e] }
+}
+
 function ic_type(m: ptr<CallMods>, k: i32, t: i32, b: ptr<Binds>) -> string {
     if t == AST_NONE or t < 0 or m[0].arena[k].nodes[t].kind != AST_TYPE {
         return ""
@@ -820,6 +828,13 @@ function ic_ident(m: ptr<CallMods>, e: i32, depth: i32) -> string {
 }
 
 # The type of expression e of module 0 as text, "" when it is not known here.
+# What the arguments of call e leave open, the type it is wanted as decides.
+function ic_bind_want(m: ptr<CallMods>, e: i32, k: i32, d: i32, b: ptr<Binds>) {
+    if ic_all_bound(b) == false {
+        ic_match(m, k, m[0].arena[k].nodes[d].b, ic_want(m, e), b)
+    }
+}
+
 function ic_expr(m: ptr<CallMods>, e: i32, depth: i32) -> string {
     if e == AST_NONE or e < 0 or depth > IC_DEPTH {
         return ""
@@ -856,6 +871,9 @@ function ic_expr(m: ptr<CallMods>, e: i32, depth: i32) -> string {
     }
     if kind == AST_IF_EXPR {
         return ic_expr(m, m[0].arena[0].nodes[e].b, depth + 1)
+    }
+    if kind == AST_TRY {
+        return ic_field_of(m, ic_expr(m, flowc_ast_try_operand(m[0].arena[0], e), depth + 1), "value")
     }
     if kind == AST_INDEX {
         let el: string = ic_elem(ic_expr(m, a, depth + 1))
@@ -927,6 +945,7 @@ function ic_expr(m: ptr<CallMods>, e: i32, depth: i32) -> string {
         }
         let b: ptr<Binds> = ic_binds_new()
         ic_bind_call(m, e, k, d, b, depth)
+        ic_bind_want(m, e, k, d, b)
         return if ic_all_bound(b) { ic_type(m, k, m[0].arena[k].nodes[d].b, b) } else { "" }
     }
     return ""
@@ -949,7 +968,7 @@ function ic_let_type(m: ptr<CallMods>, e: i32) -> string {
         if m[0].arena[0].nodes[d].kind == AST_LET and m[0].arena[0].nodes[d].a == AST_NONE {
             return ic_let_type(m, m[0].arena[0].nodes[d].b)
         }
-    } elif kind != AST_CALL and kind != AST_INDEX and kind != AST_FIELD_ACCESS {
+    } elif kind != AST_CALL and kind != AST_INDEX and kind != AST_FIELD_ACCESS and kind != AST_TRY {
         return ""
     }
     let t: string = ic_expr(m, e, 0)
@@ -966,6 +985,214 @@ function ic_let_type(m: ptr<CallMods>, e: i32) -> string {
     }
     let mut mod: i32 = 0
     return if ic_struct(m, sem_s_slice(t, 0, k), &mod) != AST_NONE { t } else { "" }
+}
+
+# What the innermost function around `at` returns.
+function ic_return_type(m: ptr<CallMods>, at: i32) -> string {
+    let mut best: i32 = AST_NONE
+    let mut f: i32 = 0
+    while f < m[0].arena[0].len {
+        if m[0].arena[0].nodes[f].kind == AST_FN and m[0].arena[0].nodes[f].start <= at and at < m[0].arena[0].nodes[f].end {
+            if best == AST_NONE or m[0].arena[0].nodes[f].start > m[0].arena[0].nodes[best].start {
+                best = f
+            }
+        }
+        f = f + 1
+    }
+    return if best == AST_NONE { "" } else { ic_type(m, 0, m[0].arena[0].nodes[best].b, null) }
+}
+
+# b gets the parameters of struct `st` as the type `have` gives them:
+# `Name<A, B>`. False when it gives none.
+function ic_bind_struct(m: ptr<CallMods>, k: i32, st: i32, have: string, b: ptr<Binds>) -> bool {
+    ic_params(m, k, st, b)
+    let mut at: i32 = sem_s_len(ic_name(m, k, st)) + 1
+    let mut p: i32 = 0
+    while p < b[0].n and at < sem_s_len(have) {
+        let e: i32 = ic_type_end(have, at)
+        b[0].ty[p] = sem_s_slice(have, at, e)
+        at = e + 2
+        p = p + 1
+    }
+    return p == b[0].n
+}
+
+# The type of a field of the struct that type `have` names, or "".
+function ic_field_of(m: ptr<CallMods>, have: string, field: string) -> string {
+    let p: ptr<u8> = have as ptr<u8>
+    let mut n: i32 = 0
+    while ic_is_ident(p[n] as i32) {
+        n = n + 1
+    }
+    let mut k: i32 = 0
+    let st: i32 = ic_struct(m, sem_s_slice(have, 0, n), &k)
+    if st == AST_NONE {
+        return ""
+    }
+    let b: ptr<Binds> = ic_binds_new()
+    if ic_bind_struct(m, k, st, have, b) == false {
+        return ""
+    }
+    let mut f: i32 = m[0].arena[k].nodes[st].a
+    while f != AST_NONE {
+        if sem_s_eq(ic_name(m, k, f), field) {
+            return ic_type(m, k, m[0].arena[k].nodes[f].a, b)
+        }
+        f = m[0].arena[k].nodes[f].next
+    }
+    return ""
+}
+
+# `a?` in a function that returns another type than a has: `a?:R`.
+function ic_try(m: ptr<CallMods>, e: i32, w: ptr<IcEdits>) {
+    let a: i32 = m[0].arena[0].nodes[e].a
+    if a == AST_NONE or m[0].arena[0].nodes[a].kind == AST_CAST {
+        return
+    }
+    let at: i32 = m[0].arena[0].nodes[e].start
+    let have: string = ic_expr(m, a, 0)
+    let gives: string = ic_return_type(m, at)
+    if sem_s_len(have) == 0 or sem_s_len(gives) == 0 or sem_s_eq(have, gives) or sem_s_len(ic_field_of(m, gives, "is_ok")) == 0 {
+        return
+    }
+    ic_edit(w, m[0].arena[0].nodes[e].end, 0, 0, ":" + gives)
+}
+
+# --- Wanted types ---------------------------------------------------------------
+
+# Only these can use the type they are wanted as.
+function ic_asks(m: ptr<CallMods>, e: i32) -> bool {
+    if e == AST_NONE or e < 0 or sem_s_len(m[0].want[e]) > 0 {
+        return false
+    }
+    let kind: i32 = m[0].arena[0].nodes[e].kind
+    return kind == AST_CALL or kind == AST_STRUCT_LIT or kind == AST_IF_EXPR
+}
+
+function ic_want_let(m: ptr<CallMods>, i: i32) {
+    if m[0].arena[0].nodes[i].a != AST_NONE and ic_asks(m, m[0].arena[0].nodes[i].b) {
+        m[0].want[m[0].arena[0].nodes[i].b] = ic_type(m, 0, m[0].arena[0].nodes[i].a, null)
+    }
+}
+
+function ic_want_assign(m: ptr<CallMods>, i: i32) {
+    if ic_asks(m, m[0].arena[0].nodes[i].b) {
+        m[0].want[m[0].arena[0].nodes[i].b] = ic_expr(m, m[0].arena[0].nodes[i].a, 0)
+    }
+}
+
+function ic_want_return(m: ptr<CallMods>, i: i32) {
+    let e: i32 = m[0].arena[0].nodes[i].a
+    if ic_asks(m, e) {
+        m[0].want[e] = ic_return_type(m, m[0].arena[0].nodes[i].start)
+    }
+}
+
+function ic_want_if(m: ptr<CallMods>, i: i32) {
+    if ic_asks(m, m[0].arena[0].nodes[i].b) {
+        m[0].want[m[0].arena[0].nodes[i].b] = m[0].want[i]
+    }
+    if ic_asks(m, m[0].arena[0].nodes[i].c) {
+        m[0].want[m[0].arena[0].nodes[i].c] = m[0].want[i]
+    }
+}
+
+function ic_any_asks(m: ptr<CallMods>, head: i32, fields: bool) -> bool {
+    let mut x: i32 = head
+    while x != AST_NONE {
+        if ic_asks(m, if fields { m[0].arena[0].nodes[x].a } else { x }) {
+            return true
+        }
+        x = m[0].arena[0].nodes[x].next
+    }
+    return false
+}
+
+function ic_want_fields(m: ptr<CallMods>, i: i32) {
+    if ic_any_asks(m, m[0].arena[0].nodes[i].a, true) == false {
+        return
+    }
+    let mut k: i32 = 0
+    let st: i32 = ic_struct(m, ic_name(m, 0, i), &k)
+    if st == AST_NONE {
+        return
+    }
+    let b: ptr<Binds> = ic_binds_new()
+    ic_bind_struct(m, k, st, ic_expr(m, i, 0), b)
+    let mut lf: i32 = m[0].arena[0].nodes[i].a
+    while lf != AST_NONE {
+        let value: i32 = m[0].arena[0].nodes[lf].a
+        let mut f: i32 = if ic_asks(m, value) { m[0].arena[k].nodes[st].a } else { AST_NONE }
+        while f != AST_NONE {
+            if sem_s_eq(ic_name(m, k, f), ic_name(m, 0, lf)) {
+                m[0].want[value] = ic_type(m, k, m[0].arena[k].nodes[f].a, b)
+            }
+            f = m[0].arena[k].nodes[f].next
+        }
+        lf = m[0].arena[0].nodes[lf].next
+    }
+}
+
+function ic_want_args(m: ptr<CallMods>, i: i32) {
+    if ic_any_asks(m, m[0].arena[0].nodes[i].a, false) == false {
+        return
+    }
+    let mut k: i32 = 0
+    let mut d: i32 = AST_NONE
+    let recv: i32 = ic_receiver(m, i)
+    if recv != AST_NONE and m[0].nim > 0 {
+        let mut by_fn: i32 = 0
+        d = ic_method(m, i, ic_expr(m, recv, 0), &k, &by_fn)
+    }
+    if d == AST_NONE {
+        d = ic_callee(m, i, &k)
+    }
+    if d == AST_NONE {
+        return
+    }
+    let mut b: ptr<Binds> = null
+    if m[0].arena[k].nodes[d].ival > 0 {
+        b = ic_binds_new()
+        ic_bind_call(m, i, k, d, b, 0)
+        ic_bind_want(m, i, k, d, b)
+    }
+    let mut pa: i32 = m[0].arena[k].nodes[d].a
+    let mut arg: i32 = m[0].arena[0].nodes[i].a
+    while pa != AST_NONE and arg != AST_NONE {
+        if arg != recv and ic_asks(m, arg) {
+            m[0].want[arg] = ic_type(m, k, m[0].arena[k].nodes[pa].a, b)
+        }
+        pa = m[0].arena[k].nodes[pa].next
+        arg = m[0].arena[0].nodes[arg].next
+    }
+}
+
+# Fill `want`: from the variable, field, parameter or function that a value is
+# given to. A value inside another one can need that one first, so the passes
+# go from the outside in.
+function ic_wants(m: ptr<CallMods>) {
+    let n: i32 = m[0].arena[0].len
+    m[0].want = malloc((n as i64 + 1) * 8) as ptr<string>
+    let mut i: i32 = 0
+    while i < n {
+        m[0].want[i] = ""
+        i = i + 1
+    }
+    let mut pass: i32 = 0
+    while pass < 4 {
+        i = 0
+        while i < n {
+            let kind: i32 = m[0].arena[0].nodes[i].kind
+            if kind == AST_LET or kind == AST_CONST { ic_want_let(m, i) }
+            if kind == AST_ASSIGN { ic_want_assign(m, i) }
+            if kind == AST_RETURN { ic_want_return(m, i) }
+            if kind == AST_IF_EXPR { ic_want_if(m, i) }
+            if kind == AST_STRUCT_LIT { ic_want_fields(m, i) }
+            if kind == AST_CALL { ic_want_args(m, i) }
+            i = i + 1
+        }
+        pass = pass + 1
+    }
 }
 
 # --- The rewrite ------------------------------------------------------------
@@ -1100,6 +1327,10 @@ function ic_lit_args(m: ptr<CallMods>, e: i32, depth: i32) -> string {
     if st == AST_NONE or m[0].arena[k].nodes[st].b == AST_NONE {
         return ""
     }
+    let head: string = ic_name(m, 0, e) + "<"
+    if sem_s_starts(ic_want(m, e), head) {
+        return sem_s_from(ic_want(m, e), sem_s_len(head) - 1)
+    }
     let b: ptr<Binds> = ic_binds_new()
     ic_params(m, k, st, b)
     let mut pass: i32 = 0
@@ -1154,6 +1385,7 @@ function ic_call_args(m: ptr<CallMods>, e: i32) -> string {
     }
     let b: ptr<Binds> = ic_binds_new()
     ic_bind_call(m, e, k, d, b, 0)
+    ic_bind_want(m, e, k, d, b)
     return ic_bound_args(b)
 }
 
@@ -1253,6 +1485,7 @@ function ic_plain_call(m: ptr<CallMods>, e: i32, w: ptr<IcEdits>) -> bool {
         let given: i32 = m[0].arena[0].nodes[e].b
         m[0].arena[0].nodes[e].b = AST_NONE
         ic_bind_call(m, e, k, d, b, 0)
+        ic_bind_want(m, e, k, d, b)
         m[0].arena[0].nodes[e].b = given
         # `<U>` written at the call are the method's own parameters, the last.
         let mut ta: i32 = given
@@ -1452,9 +1685,24 @@ function ic_dyn_cast(m: ptr<CallMods>, e: i32, w: ptr<IcEdits>) {
 # Write out the inferred type arguments of the calls in module 0, whose text
 # is src[0, n) in a buffer of cap bytes. Returns the new length, or -1 when
 # it does not fit.
+# `Option.None` where nothing tells the type of the value it could hold.
+function ic_open_enum(m: ptr<CallMods>, e: i32) {
+    let first: i32 = m[0].arena[0].nodes[e].a
+    if m[0].arena[0].nodes[e].b != AST_NONE or first == AST_NONE or sem_s_eq(ic_name(m, 0, first), "tag") == false {
+        return
+    }
+    let name: string = ic_name(m, 0, e)
+    let mut k: i32 = 0
+    let st: i32 = ic_struct(m, name, &k)
+    if st != AST_NONE and m[0].arena[k].nodes[st].b != AST_NONE {
+        ic_error(m, m[0].arena[0].nodes[e].start, "cannot tell the type arguments of " + name + ": write them, " + name + "<...>")
+    }
+}
+
 export function flowc_infer_calls(m: ptr<CallMods>, src: ptr<u8>, n: i32, cap: i32) -> i32 {
     let w: ptr<IcEdits> = ic_edits_new()
     m[0].dyn_text = ""
+    ic_wants(m)
     let mut i: i32 = 0
     while i < m[0].arena[0].len {
         let kind: i32 = m[0].arena[0].nodes[i].kind
@@ -1468,7 +1716,12 @@ export function flowc_infer_calls(m: ptr<CallMods>, src: ptr<u8>, n: i32, cap: i
             let args: string = ic_lit_args(m, i, 0)
             if sem_s_len(args) > 0 {
                 ic_edit(w, m[0].arena[0].nodes[i].name_end, 0, 0, args)
+            } else {
+                ic_open_enum(m, i)
             }
+        }
+        if kind == AST_TRY {
+            ic_try(m, i, w)
         }
         if kind == AST_CAST {
             ic_dyn_cast(m, i, w)
@@ -1547,5 +1800,7 @@ export function flowc_infer_calls(m: ptr<CallMods>, src: ptr<u8>, n: i32, cap: i
         free(out)
     }
     ic_edits_free(w)
+    free(m[0].want as ptr<u8>)
+    m[0].want = null
     return result
 }

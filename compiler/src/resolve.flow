@@ -2167,6 +2167,20 @@ function flowc_resolve_try_under(root: string, src: ptr<u8>, s: i32, e: i32, out
     return 0 - 1
 }
 
+# 1 when src[s..e) is the name under [package] in flow.toml.
+function flowc_resolve_is_own_name(toml: ptr<u8>, n: i32, src: ptr<u8>, s: i32, e: i32) -> i32 {
+    let name: ptr<u8> = malloc(FLOWC_RESOLVE_PATH_CAP as i64)
+    let len: i32 = flowc_resolve_toml_string_value(toml, n, "package", "name" as ptr<u8>, 0, 4, name, FLOWC_RESOLVE_PATH_CAP)
+    let mut same: i32 = if len == e - s { 1 } else { 0 }
+    let mut i: i32 = 0
+    while same == 1 and i < len {
+        if name[i] != src[s + i] { same = 0 }
+        i = i + 1
+    }
+    free(name)
+    return same
+}
+
 # Resolve a dotted import against the project's flow_packages/.
 # Returns the path length; -1 when the first segment is not a declared
 # dependency (the caller falls back to the other rules); -2 when it is one
@@ -2208,12 +2222,15 @@ export function flowc_resolve_package_path(
     toml[n] = 0
     let declared: i32 = flowc_resolve_toml_declares(toml, n, "dependencies", src, name_start, first_end)
     let is_path: i32 = flowc_resolve_toml_declares(toml, n, "paths", src, name_start, first_end)
+    # The project's own name is its src directory, so that its tests and
+    # examples can say `import app.shapes`.
+    let own: i32 = flowc_resolve_is_own_name(toml, n, src, name_start, first_end)
     # A [paths] key maps the first segment to a directory under the project:
     # `json = "../../registry/packages/json/src"` resolves `import json.lib`
     # to that directory's lib.flow, as the Python host's module resolver does.
-    if is_path == 1 {
+    if is_path == 1 or (own == 1 and declared == 0) {
         let pval: ptr<u8> = malloc(FLOWC_RESOLVE_PATH_CAP as i64)
-        let plen: i32 = flowc_resolve_toml_string_value(toml, n, "paths", src, name_start, first_end, pval, FLOWC_RESOLVE_PATH_CAP)
+        let plen: i32 = if is_path == 0 { flowc_resolve_put(pval, 0, FLOWC_RESOLVE_PATH_CAP, "src") } else { flowc_resolve_toml_string_value(toml, n, "paths", src, name_start, first_end, pval, FLOWC_RESOLVE_PATH_CAP) }
         free(toml)
         if plen <= 0 or first_end >= name_end {
             free(pval)
@@ -3109,8 +3126,8 @@ function flowc_u64_to_hex(v: u64, buf: ptr<u8>) {
 
 # Parsed-declaration cache (#736 first slice).
 #
-# Key = schema + compiler version + node size + parse-affecting config +
-# optional FLOW_CACHE_SALT + source bytes. A schema or salt change makes
+# Key = schema + compiler version and bytes + node size + parse-affecting
+# config + optional FLOW_CACHE_SALT + source bytes. A schema or salt change makes
 # older records unreachable.
 #
 # Persistence is a non-executable integer record (magic/schema/node size/
@@ -3214,12 +3231,46 @@ function flowc_ast_cache_parse_config() -> u64 {
     return h
 }
 
+# The bytes of the running compiler, as a number. Two builds of one version
+# may parse differently, and records of the one are no good to the other.
+let mut flowc_ast_cache_compiler: i64 = 0
+
+# `path` is argv[0]. A bare name came from PATH, which only an installed
+# release does, and its version is in the key.
+export function flowc_ast_cache_set_compiler(path: string) {
+    let name: ptr<u8> = path
+    let mut slash: i32 = 0
+    let mut k: i32 = 0
+    while name != null and name[k] != 0 {
+        if name[k] == 47 or name[k] == 92 { slash = 1 }
+        k = k + 1
+    }
+    if slash == 0 { return }
+    let f: ptr<void> = flowc_io_fopen(path, "rb")
+    if f == null { return }
+    let words: ptr<u64> = malloc(65536) as ptr<u64>
+    let mut h: u64 = 1469598103934665603
+    let mut got: i64 = 8192
+    while words != null and got == 8192 {
+        got = flowc_io_fread(words as ptr<u8>, 8, 8192, f) as i64
+        let mut i: i64 = 0
+        while i < got {
+            h = (h ^ words[i]) * 1099511628211
+            i = i + 1
+        }
+    }
+    free(words as ptr<u8>)
+    flowc_io_fclose(f)
+    flowc_ast_cache_compiler = h as i64
+}
+
 function flowc_ast_cache_salt() -> u64 {
     let mut salt: u64 = FLOWC_AST_CACHE_SCHEMA as u64
     salt = flowc_den_mix(salt, FLOWC_VERSION_MAJOR as u64)
     salt = flowc_den_mix(salt, FLOWC_VERSION_MINOR as u64)
     salt = flowc_den_mix(salt, FLOWC_VERSION_PATCH as u64)
     salt = flowc_den_mix(salt, FLOWC_AST_NODE_SIZE as u64)
+    salt = flowc_den_mix(salt, flowc_ast_cache_compiler as u64)
     salt = flowc_den_mix(salt, flowc_ast_cache_parse_config())
     if flowc_ast_cache_env_nonempty("FLOW_CACHE_SALT") == 1 {
         let env_salt: string = getenv("FLOW_CACHE_SALT")

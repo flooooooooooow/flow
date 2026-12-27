@@ -1,0 +1,56 @@
+# `?` in a function that returns another type than its operand has.
+import std.list { List }
+import std.option { Option }
+import std.result { Result }
+
+struct Point { x: i32, y: f64 }
+
+struct Reader { at: i32, stop: i32 }
+
+impl Reader {
+    function point(&self) -> Result<Point, string> {
+        if self.at >= self.stop { return Result.Err("no point at " + self.at) }
+        self.at = self.at + 1
+        return Result.Ok(Point { x: self.at, y: 0.5 })
+    }
+
+    function name(&self) -> Result<string, string> {
+        let p = self.point()?
+        return Result.Ok("p" + p.x)
+    }
+
+    function sum(&self) -> Result<f64, string> {
+        let first: Point = self.point()?
+        return Result.Ok(first.y + self.point()?.y + self.point()?.x as f64)
+    }
+
+    function all(&self) -> Result<List<Point>, string> {
+        let mut out: List<Point> = List.new()
+        out.push(self.point()?)
+        out.push(self.point()?)
+        return Result.Ok(out)
+    }
+}
+
+function first(xs: List<Point>) -> Option<string> {
+    let p = xs.first()?
+    return Option.Some("x" + p.x)
+}
+
+function pass<T, U>(r: Result<T, string>, other: U) -> Result<U, string> {
+    let _v: T = r?
+    return Result.Ok(other)
+}
+
+function main() -> i32 {
+    let mut r = Reader { at: 0, stop: 4 }
+    println(r.name().value_or("-"), r.sum().value_or(0.0))
+    match r.sum() { Result.Ok(v) => println(v), Result.Err(e) => println(e) }
+    match r.name() { Result.Ok(v) => println(v), Result.Err(e) => println(e) }
+    r.at = 0
+    let xs = r.all().must("points")
+    println(xs.len, first(xs).value_or("none"), first(List<Point>.new()).value_or("none"))
+    println(pass(r.point(), 7).value_or(0), pass(r.name(), "z").value_or("-"))
+    match pass(r.point(), 7) { Result.Ok(v) => println(v), Result.Err(e) => println(e) }
+    return 0
+}

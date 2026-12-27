@@ -7,7 +7,8 @@ import "tests/scripts/harness.flow"
 import std.process { ProcCmd, ProcResult, ProcStrs, proc_spawn, proc_timeout_ms, proc_wait }
 
 extern {
-    function creat(path: string, mode: u32) -> i32
+    function fopen(path: string, mode: string) -> ptr<void>
+    function fileno(f: ptr<void>) -> i32
 }
 
 const SOURCE: string = "tests/cgen/float_reduction_order.flow"
@@ -128,7 +129,8 @@ function golden(stem: string, adapter: string, cc: string) -> bool {
 
 # Capture the observer output verbatim. proc_spawn owns the attached descriptor.
 function capture(c: ptr<ProcCmd>, path: string, label: string, may_skip: bool) -> i32 {
-    c.out_fd = creat(path, 384)
+    # creat takes a 16-bit mode on macOS and a 32-bit one on Linux.
+    c.out_fd = fileno(fopen(path, "wb"))
     if not a_true("open raw capture for " + label, c.out_fd >= 0) { return T_FAIL }
     let result: ptr<ProcResult> = proc_wait(proc_spawn(c))
     if may_skip and result.exit_code == T_SKIP and s_eq(result.stderr, UNSUPPORTED) and read_bytes(path).len == 0 {
@@ -252,6 +254,7 @@ function inputs_stable() -> bool {
 function run_check() -> i32 {
     let need: i32 = t_need("cc")
     if need != T_PASS { return need }
+    if not s_eq(uname_m(), "x86_64") { return t_skip("the recorded sums are those of x86-64") }
     let cc: string = which("cc")
     if not copy_inputs() or
         not step(command(sl_of3("./flow", "tool", "compiler/scripts/flowc_host.flow")), 0, "build current Flow compiler") {

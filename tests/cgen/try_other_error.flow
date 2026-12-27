@@ -1,0 +1,7 @@
+import std.result { Result }
+function a() -> Result<i32, i32> { return Result.Err(4) }
+function b() -> Result<f64, string> {
+    let x = a()?
+    return Result.Ok(x as f64)
+}
+function main() -> i32 { return if b().is_ok() { 0 } else { 1 } }

@@ -43,12 +43,20 @@ function first(xs: &[i32]) -> Found<i32> {
 }
 ```
 
-The type arguments of a constructor come from its values, from the declared type of the variable
-it is given to, or from the return type of the function. Anywhere else, write them:
-`Found<i32>.None`.
+The type arguments of a constructor come from its values, or from where it goes: a declared
+variable, a struct field, an argument, an assignment or the return type of the function. Anywhere
+else, write them: `Found<i32>.None`.
 
 An enum with type parameters and a variant `Ok(T)` or `Some(T)` works with `?`. The operator
-gives the value of that variant, and returns the enum from the function for any other.
+gives the value of that variant, and returns the enum from the function for any other. The function
+may return another value type, with the same error type:
+
+```flow
+function half(text: string) -> Result<f64, string> {
+    let n: i32 = read_int(text)?
+    return Result.Ok(n as f64 / 2.0)
+}
+```
 
 ## Layout
 

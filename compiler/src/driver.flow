@@ -15,7 +15,7 @@ import .cgen { flowc_cgen_emit }
 import .typecheck { flowc_typecheck, flowc_typecheck_ex }
 import .resolve {
     flowc_bundle_emit, flowc_bundle_typecheck, flowc_resolve_dirname,
-    flowc_expand_module_in_place
+    flowc_expand_module_in_place, flowc_ast_cache_set_compiler
 }
 
 extern {
@@ -229,6 +229,7 @@ function flowc_driver_run(in_path: string, out_path: string) -> i32 {
 
 # Stage-A cgen maps this to int main(int argc, char **argv).
 function main(argc: i32, argv: ptr<ptr<u8>>) -> i32 {
+    if argc > 0 { flowc_ast_cache_set_compiler(argv[0] as string) }
     if argc == 3 {
         return flowc_driver_run(argv[1] as string, argv[2] as string)
     }
