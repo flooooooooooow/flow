@@ -1,0 +1,79 @@
+# Flow-native language test: a lambda copies the names bound in the function
+# around it, with their own types, and reaches module names directly. A
+# module variable written in a lambda used to change a copy, and a constant
+# or an unannotated local that is no i32 used to be read as one.
+# Exit 0 on success; a nonzero exit identifies the failing check.
+
+import "tests/fixtures/lambda_captures/left.flow"
+
+let mut hits: i32 = 0
+let mut level: f64 = 1.5
+const STEP: f64 = 0.5
+
+function scale(v: i32) -> i32 {
+    return v * 10
+}
+
+function callf(f: (f64) -> f64, v: f64) -> f64 {
+    return f(v)
+}
+
+# `scale` here is the parameter, which hides the function above.
+function shadowed(scale: i32) -> i32 {
+    return call_with(|v: i32| -> i32 { return v + scale }, 1)
+}
+
+function main() -> i32 {
+    call_with(|v: i32| -> i32 {
+        hits = hits + v
+        return 0
+    }, 3)
+    if hits != 3 {
+        return 1
+    }
+    if callf(|v: f64| -> f64 { return v + level }, 1.0) != 2.5 {
+        return 2
+    }
+    if callf(|v: f64| -> f64 { return v + RATIO + STEP }, 1.0) != 1.75 {
+        return 3
+    }
+    let k = 2.5
+    if callf(|v: f64| -> f64 { return v + k }, 1.0) != 3.5 {
+        return 4
+    }
+    if call_with(|v: i32| -> i32 { return LABEL[v] as i32 }, 1) != 101 {
+        return 5
+    }
+
+    let mut sum: i32 = 0
+    for i in 0 to 4 {
+        sum = sum + call_with(|v: i32| -> i32 { return v + i }, 10)
+    }
+    if sum != 46 {
+        return 6
+    }
+    if shadowed(6) != 7 {
+        return 7
+    }
+
+    # The inner lambda takes the outer one's parameter and local.
+    let base: i32 = 100
+    let nested: i32 = call_with(|v: i32| -> i32 {
+        let twice: i32 = v * 2
+        return call_with(|u: i32| -> i32 { return base + v + twice + u }, 1)
+    }, 5)
+    if nested != 116 {
+        return 8
+    }
+
+    let picked: i32 = 7
+    match picked {
+        3 => { return 9 }
+        other => {
+            if call_with(|v: i32| -> i32 { return v + other }, 1) != 8 {
+                return 10
+            }
+        }
+    }
+    return 0
+}

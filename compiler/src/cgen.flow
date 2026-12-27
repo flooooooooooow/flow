@@ -3795,15 +3795,13 @@ function flowc_cgen_sig_is_string(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>
 # parameter in one function never decides the type of a same-named variable
 # in another (#957, #993).
 
-# Latest `let` named like `use_id` in the subtree at `node` that ends
-# before the use, plus lambda parameters whose lambda contains the use.
+# Latest `let` named like the use at src[ns..ne] in the subtree at `node`
+# that ends before the use, plus lambda parameters whose lambda contains the use.
 # Blocks that do not contain the use are skipped.
-function flowc_cgen_find_let(arena: AstArena, src: ptr<u8>, node: i32, use_id: i32, best: i32, depth: i32) -> i32 {
+function flowc_cgen_find_let(arena: AstArena, src: ptr<u8>, node: i32, ns: i32, ne: i32, best: i32, depth: i32) -> i32 {
     let mut b: i32 = best
     let mut cur: i32 = node
-    let use_pos: i32 = arena.nodes[use_id].name_start
-    let ns: i32 = arena.nodes[use_id].name_start
-    let ne: i32 = arena.nodes[use_id].name_end
+    let use_pos: i32 = ns
     while cur != AST_NONE {
         if cur < 0 or cur >= arena.len or depth > 400 {
             return b
@@ -3839,9 +3837,9 @@ function flowc_cgen_find_let(arena: AstArena, src: ptr<u8>, node: i32, use_id: i
             }
         }
         if descend == 1 {
-            b = flowc_cgen_find_let(arena, src, arena.nodes[cur].a, use_id, b, depth + 1)
-            b = flowc_cgen_find_let(arena, src, arena.nodes[cur].b, use_id, b, depth + 1)
-            b = flowc_cgen_find_let(arena, src, arena.nodes[cur].c, use_id, b, depth + 1)
+            b = flowc_cgen_find_let(arena, src, arena.nodes[cur].a, ns, ne, b, depth + 1)
+            b = flowc_cgen_find_let(arena, src, arena.nodes[cur].b, ns, ne, b, depth + 1)
+            b = flowc_cgen_find_let(arena, src, arena.nodes[cur].c, ns, ne, b, depth + 1)
         }
         cur = arena.nodes[cur].next
     }
@@ -3863,12 +3861,28 @@ function flowc_cgen_scoped_decl_of(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8
     if use_pos < arena.nodes[fn].start or use_pos >= arena.nodes[fn].end {
         return AST_NONE
     }
-    let found: i32 = flowc_cgen_find_let(arena, src, arena.nodes[fn].c, id, AST_NONE, 0)
+    let ns: i32 = arena.nodes[id].name_start
+    let ne: i32 = arena.nodes[id].name_end
+    let found: i32 = flowc_cgen_fn_decl(arena, src, fn, ns, ne)
+    if found != AST_NONE or arena.nodes[fn].name_start >= 0 {
+        return found
+    }
+    # A lambda reaches the names of the functions around it. A `for` or
+    # `match` name there has no type node, so only a let or a param counts.
+    let outer: i32 = flowc_cgen_captured_decl(arena, src, ns, ne)
+    if outer != AST_NONE and (arena.nodes[outer].kind == AST_LET or arena.nodes[outer].kind == AST_PARAM) {
+        return outer
+    }
+    return AST_NONE
+}
+
+# The let or param of `fn`, or of a lambda in it, that the use at
+# src[ns..ne] refers to, else AST_NONE.
+function flowc_cgen_fn_decl(arena: AstArena, src: ptr<u8>, fn: i32, ns: i32, ne: i32) -> i32 {
+    let found: i32 = flowc_cgen_find_let(arena, src, arena.nodes[fn].c, ns, ne, AST_NONE, 0)
     if found != AST_NONE {
         return found
     }
-    let ns: i32 = arena.nodes[id].name_start
-    let ne: i32 = arena.nodes[id].name_end
     let mut prm: i32 = arena.nodes[fn].a
     while prm != AST_NONE {
         if arena.nodes[prm].kind == AST_PARAM {
@@ -3879,6 +3893,47 @@ function flowc_cgen_scoped_decl_of(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8
         prm = arena.nodes[prm].next
     }
     return AST_NONE
+}
+
+# The binding a lambda captures for the use at src[ns..ne]: a let, a param,
+# a `for` variable or a name bound by a match arm of the function around it.
+# AST_NONE means the name belongs to a module (a function, a constant, a
+# static), which every function reaches by itself.
+function flowc_cgen_captured_decl(arena: AstArena, src: ptr<u8>, ns: i32, ne: i32) -> i32 {
+    let fn: i32 = flowc_cgen_enclosing_fn(arena, ns)
+    if fn == AST_NONE {
+        return AST_NONE
+    }
+    let found: i32 = flowc_cgen_fn_decl(arena, src, fn, ns, ne)
+    if found != AST_NONE {
+        return found
+    }
+    let mut best: i32 = AST_NONE
+    let mut i: i32 = 0
+    while i < arena.len {
+        let k: i32 = arena.nodes[i].kind
+        if (k == AST_FOR or k == AST_MATCH_ARM) and arena.nodes[i].start <= ns and ns < arena.nodes[i].end {
+            let mut hit: i32 = 0
+            if k == AST_FOR or arena.nodes[i].ival == 2 {
+                hit = flowc_cgen_span_eq(src, ns, ne, arena.nodes[i].name_start, arena.nodes[i].name_end)
+            }
+            # A struct or list pattern: its names are a chain of idents.
+            if k == AST_MATCH_ARM and (arena.nodes[i].ival == 5 or arena.nodes[i].ival == 6) {
+                let mut b: i32 = arena.nodes[i].a
+                while b != AST_NONE {
+                    if arena.nodes[b].kind == AST_IDENT and flowc_cgen_span_eq(src, ns, ne, arena.nodes[b].name_start, arena.nodes[b].name_end) == 1 {
+                        hit = 1
+                    }
+                    b = arena.nodes[b].next
+                }
+            }
+            if hit == 1 and (best == AST_NONE or arena.nodes[i].start > arena.nodes[best].start) {
+                best = i
+            }
+        }
+        i = i + 1
+    }
+    return best
 }
 
 # The AST_LET or AST_PARAM an identifier refers to inside the function being
@@ -5929,13 +5984,11 @@ function flowc_cgen_scan_captures(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>
         if flowc_cgen_is_effect_name(w, src, ns, ne) == 1 {
             is_param = 1
         }
-        # Skip module-level function names unless an enclosing binding
-        # shadows them (e.g. a parameter also named `f`).
-        if is_param == 0 and flowc_cgen_find_fn(arena, src, ns, ne) != AST_NONE {
-            let parent_fn: i32 = flowc_cgen_enclosing_fn(arena, ns)
-            if flowc_cgen_fn_binding_ty(arena, src, parent_fn, ns, ne, ns) == AST_NONE {
-                is_param = 1
-            }
+        # Only a name bound in the function around the lambda is a capture.
+        # Module functions, constants and statics, of this module or of an
+        # imported one, are reached directly.
+        if is_param == 0 and flowc_cgen_captured_decl(arena, src, ns, ne) == AST_NONE {
+            is_param = 1
         }
         if is_param == 0 {
             # Check if already in captured list (by text comparison).
@@ -5958,8 +6011,9 @@ function flowc_cgen_scan_captures(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>
             flowc_cgen_scan_captures(w, arena, src, arena.nodes[id].a, param_spans, nparams)
             flowc_cgen_scan_captures(w, arena, src, arena.nodes[id].b, param_spans, nparams)
             flowc_cgen_scan_captures(w, arena, src, arena.nodes[id].c, param_spans, nparams)
-            flowc_cgen_scan_captures(w, arena, src, arena.nodes[id].next, param_spans, nparams)
         }
+        # The next argument, for a call and a bare name alike.
+        flowc_cgen_scan_captures(w, arena, src, arena.nodes[id].next, param_spans, nparams)
         return
     }
     # Recurse into children.
@@ -6025,6 +6079,7 @@ function flowc_cgen_scan_lambda_caps(
                 }
             }
         }
+        let mut total: i32 = count
         let mut is_param: i32 = 0
         if method_call == 1 {
             is_param = 1
@@ -6036,12 +6091,11 @@ function flowc_cgen_scan_lambda_caps(
             }
             i = i + 2
         }
-        # Skip module-level function names unless an enclosing binding shadows them.
-        if is_param == 0 and flowc_cgen_find_fn(arena, src, ns, ne) != AST_NONE {
-            let parent_fn: i32 = flowc_cgen_enclosing_fn(arena, ns)
-            if flowc_cgen_fn_binding_ty(arena, src, parent_fn, ns, ne, ns) == AST_NONE {
-                is_param = 1
-            }
+        # Only a name bound in the function around the lambda is a capture.
+        # Module functions, constants and statics, of this module or of an
+        # imported one, are reached directly.
+        if is_param == 0 and flowc_cgen_captured_decl(arena, src, ns, ne) == AST_NONE {
+            is_param = 1
         }
         if is_param == 0 {
             # Check if already in this buffer.
@@ -6053,28 +6107,19 @@ function flowc_cgen_scan_lambda_caps(
                 }
                 j = j + 1
             }
-            if found == 0 and count < 16 {
-                buf[count * 2] = ns
-                buf[count * 2 + 1] = ne
-                let mut c3: i32 = count + 1
-                # For AST_CALL, still recurse into arguments.
-                if kind == AST_CALL {
-                    c3 = flowc_cgen_scan_lambda_caps(arena, src, arena.nodes[id].a, buf, c3, param_spans, nparams)
-                    c3 = flowc_cgen_scan_lambda_caps(arena, src, arena.nodes[id].b, buf, c3, param_spans, nparams)
-                    c3 = flowc_cgen_scan_lambda_caps(arena, src, arena.nodes[id].c, buf, c3, param_spans, nparams)
-                    c3 = flowc_cgen_scan_lambda_caps(arena, src, arena.nodes[id].next, buf, c3, param_spans, nparams)
-                }
-                return c3
+            if found == 0 and total < 16 {
+                buf[total * 2] = ns
+                buf[total * 2 + 1] = ne
+                total = total + 1
             }
         }
-        # For AST_CALL, recurse even if the callee was already captured.
         if kind == AST_CALL {
-            let mut c4: i32 = flowc_cgen_scan_lambda_caps(arena, src, arena.nodes[id].a, buf, count, param_spans, nparams)
-            c4 = flowc_cgen_scan_lambda_caps(arena, src, arena.nodes[id].b, buf, c4, param_spans, nparams)
-            c4 = flowc_cgen_scan_lambda_caps(arena, src, arena.nodes[id].c, buf, c4, param_spans, nparams)
-            return flowc_cgen_scan_lambda_caps(arena, src, arena.nodes[id].next, buf, c4, param_spans, nparams)
+            total = flowc_cgen_scan_lambda_caps(arena, src, arena.nodes[id].a, buf, total, param_spans, nparams)
+            total = flowc_cgen_scan_lambda_caps(arena, src, arena.nodes[id].b, buf, total, param_spans, nparams)
+            total = flowc_cgen_scan_lambda_caps(arena, src, arena.nodes[id].c, buf, total, param_spans, nparams)
         }
-        return count
+        # The next argument, for a call and a bare name alike.
+        return flowc_cgen_scan_lambda_caps(arena, src, arena.nodes[id].next, buf, total, param_spans, nparams)
     }
     let mut acc: i32 = flowc_cgen_scan_lambda_caps(arena, src, arena.nodes[id].a, buf, count, param_spans, nparams)
     acc = flowc_cgen_scan_lambda_caps(arena, src, arena.nodes[id].b, buf, acc, param_spans, nparams)
@@ -7383,7 +7428,8 @@ function flowc_cgen_put_env_init(w: ptr<CgenBuf>, src: ptr<u8>, lam_id: i32) {
             flowc_cgen_putc(w, 46)
             flowc_cgen_put_span(w, src, w[0].lambda_cap_start[ci], w[0].lambda_cap_end[ci])
             flowc_cgen_puts(w, " = ")
-            if w[0].in_lambda != 0 {
+            # Its own parameters and locals are plain C names.
+            if w[0].in_lambda != 0 and flowc_cgen_is_captured(w, src, w[0].lambda_cap_start[ci], w[0].lambda_cap_end[ci]) == 1 {
                 flowc_cgen_puts(w, "_env->")
             }
             flowc_cgen_put_span(w, src, w[0].lambda_cap_start[ci], w[0].lambda_cap_end[ci])
@@ -8623,26 +8669,7 @@ function flowc_cgen_emit_expr_inner(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
             flowc_cgen_put_i32(w, lam_id)
             flowc_cgen_puts(w, ", .env = { ")
             
-            ci = 0
-            let mut first_snap: i32 = 1
-            while ci < w[0].lambda_cap_count {
-                if w[0].lambda_cap_lambda[ci] == lam_id {
-                    if first_snap == 0 {
-                        flowc_cgen_puts(w, ", ")
-                    }
-                    first_snap = 0
-                    flowc_cgen_putc(w, 46) # '.'
-                    flowc_cgen_put_span(w, src, w[0].lambda_cap_start[ci], w[0].lambda_cap_end[ci])
-                    flowc_cgen_puts(w, " = ")
-                    # Inside a lambda body, read from the outer lambda's capture environment.
-                    if w[0].in_lambda != 0 {
-                        flowc_cgen_puts(w, "_env->")
-                    }
-                    flowc_cgen_put_span(w, src, w[0].lambda_cap_start[ci], w[0].lambda_cap_end[ci])
-                }
-                ci = ci + 1
-            }
-            
+            flowc_cgen_put_env_init(w, src, lam_id)
             flowc_cgen_puts(w, " } })")
         } else {
             flowc_cgen_puts(w, "&__flowc_lambda_")
@@ -16270,6 +16297,33 @@ function flowc_cgen_emit_span_typedefs(w: ptr<CgenBuf>, arena: AstArena, src: pt
     }
 }
 
+# `#define name __flowc_static_name` (open 1) or `#undef name` (open 0) for
+# each module variable named like a C library function the preamble declares,
+# such as `log` or `index`.
+function flowc_cgen_libc_static_renames(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, root: i32, open: i32) {
+    let mut item: i32 = arena.nodes[root].a
+    while item != AST_NONE {
+        let v: i32 = flowc_cgen_unwrap(arena, item, AST_LET)
+        if v != AST_NONE {
+            let ns: i32 = arena.nodes[v].name_start
+            let ne: i32 = arena.nodes[v].name_end
+            if flowc_cgen_is_libc_fn(arena, src, v) == 1 or flowc_cgen_is_libc_clash(src, ns, ne) == 1 {
+                flowc_cgen_puts(w, "#undef ")
+                flowc_cgen_put_span(w, src, ns, ne)
+                flowc_cgen_putc(w, 10)
+                if open == 1 {
+                    flowc_cgen_puts(w, "#define ")
+                    flowc_cgen_put_span(w, src, ns, ne)
+                    flowc_cgen_puts(w, " __flowc_static_")
+                    flowc_cgen_put_span(w, src, ns, ne)
+                    flowc_cgen_putc(w, 10)
+                }
+            }
+        }
+        item = arena.nodes[item].next
+    }
+}
+
 function flowc_cgen_emit_module(
     arena: AstArena,
     root: i32,
@@ -16740,6 +16794,10 @@ while item != AST_NONE {
         item = arena.nodes[item].next
     }
 
+    # The same for a module variable. It is private to this module, so the
+    # rename ends with the module: a later one may call the C function.
+    flowc_cgen_libc_static_renames(&w, arena, src, root, 1)
+
     # Pass 0.9: `unit Name` declarations are f64 at run time; struct fields
     # may use them, so they come first.
     item = arena.nodes[root].a
@@ -16897,16 +16955,30 @@ while item != AST_NONE {
                         let mut vty: i32 = AST_NONE
                         let vns: i32 = w.lambda_cap_start[ci2]
                         let vne: i32 = w.lambda_cap_end[ci2]
-                        # Resolve the capture's type from the enclosing function's
-                        # bindings only. Never search the arena by name: a
-                        # same-spelling binding in another function must not win.
-                        let lam_pos: i32 = arena.nodes[li2].start
-                        let parent_fn: i32 = flowc_cgen_enclosing_fn(arena, lam_pos)
-                        vty = flowc_cgen_fn_binding_ty(arena, src, parent_fn, vns, vne, lam_pos)
+                        # The type comes from the binding the scan found, never
+                        # from a same-spelling name in another function. A `let`
+                        # with no annotation is typed as its own declaration is.
+                        let decl: i32 = flowc_cgen_captured_decl(arena, src, vns, vne)
+                        let mut wrote: i32 = 0
                         flowc_cgen_puts(&w, "  ")
+                        if decl != AST_NONE and (arena.nodes[decl].kind == AST_LET or arena.nodes[decl].kind == AST_PARAM) {
+                            vty = flowc_cgen_var_decl_ty(arena, decl)
+                            if vty == AST_NONE and arena.nodes[decl].kind == AST_LET {
+                                let dinit: i32 = arena.nodes[decl].b
+                                w.cur_fn = flowc_cgen_enclosing_fn(arena, vns)
+                                vty = flowc_cgen_infer_type_node(arena, src, dinit)
+                                if vty == AST_NONE {
+                                    vty = flowc_cgen_infer_value_type(&w, arena, src, dinit, 0)
+                                }
+                                if vty == AST_NONE {
+                                    wrote = flowc_cgen_write_lit_type(&w, arena, src, dinit)
+                                }
+                                w.cur_fn = AST_NONE
+                            }
+                        }
                         if vty != AST_NONE {
                             flowc_cgen_emit_type(&w, arena, src, vty)
-                        } else {
+                        } elif wrote == 0 {
                             flowc_cgen_puts(&w, "int32_t")
                         }
                         flowc_cgen_putc(&w, 32)
@@ -17252,6 +17324,7 @@ while item != AST_NONE {
 
     # --export aliases (FLOWC_EXPORT, #1030) close the unit.
     flowc_cgen_emit_export_aliases(&w, arena, src, root)
+    flowc_cgen_libc_static_renames(&w, arena, src, root, 0)
 
     if w.eff != null {
         free(w.eff)

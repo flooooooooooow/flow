@@ -3125,65 +3125,65 @@ function flowc_resolve_needs_rename(buf: ptr<u8>, len: i32, e: i32) -> i32 {
     return 0
 }
 
-# Write `#define name __flowc_m<mi>_name` (undef == 0) or `#undef name`
-# (undef == 1) for each renamed private function of module `mi`. Returns
-# bytes written, or -1 if `out` is too small.
+# Append `text` at out[n]. Returns the new length.
+function flowc_resolve_put_text(out: ptr<u8>, n: i32, text: string) -> i32 {
+    let tp: ptr<u8> = text
+    let mut k: i32 = 0
+    while tp[k] != 0 {
+        out[n + k] = tp[k]
+        k = k + 1
+    }
+    return n + k
+}
+
+# One line: `#define <prefix>name __flowc_m<mi>_<prefix>name` (undef == 0) or
+# `#undef <prefix>name` (undef == 1).
+function flowc_resolve_put_rename(out: ptr<u8>, at: i32, prefix: string, name: string, mi: i32, undef: i32) -> i32 {
+    let mut n: i32 = at
+    if undef == 1 {
+        n = flowc_resolve_put_text(out, n, "#undef ")
+    } else {
+        n = flowc_resolve_put_text(out, n, "#define ")
+    }
+    n = flowc_resolve_put_text(out, n, prefix)
+    n = flowc_resolve_put_text(out, n, name)
+    if undef == 0 {
+        n = flowc_resolve_put_text(out, n, " __flowc_m")
+        if mi >= 100 {
+            out[n] = 48 + mi / 100
+            n = n + 1
+        }
+        if mi >= 10 {
+            out[n] = 48 + (mi / 10) % 10
+            n = n + 1
+        }
+        out[n] = 48 + mi % 10
+        out[n + 1] = 95
+        n = flowc_resolve_put_text(out, n + 2, prefix)
+        n = flowc_resolve_put_text(out, n, name)
+    }
+    out[n] = 10
+    return n + 1
+}
+
+# The rename lines of each renamed private function of module `mi`: its own
+# name, and the two names code generation derives from it, the closure
+# adapter and the proven-call clone. Returns bytes written, or -1 if `out`
+# is too small.
 function flowc_resolve_emit_renames(buf: ptr<u8>, len: i32, mi: i32, undef: i32, out: ptr<u8>, cap: i32) -> i32 {
     let mut n: i32 = 0
     let mut e: i32 = 0
     while e < len {
         let em: i32 = buf[e]
         if em == mi and flowc_resolve_needs_rename(buf, len, e) == 1 {
-            let mut nl: i32 = 0
-            while buf[e + 2 + nl] != 0 {
-                nl = nl + 1
-            }
-            if n + 2 * nl + 48 >= cap {
+            let name: string = (buf + (e + 2)) as string
+            let nl: i32 = strlen(name) as i32
+            if n + 6 * nl + 192 >= cap {
                 return 0 - 1
             }
-            let mut head: string = "#define "
-            if undef == 1 {
-                head = "#undef "
-            }
-            let hp: ptr<u8> = head
-            let mut k: i32 = 0
-            while hp[k] != 0 {
-                out[n] = hp[k]
-                n = n + 1
-                k = k + 1
-            }
-            k = 0
-            while k < nl {
-                out[n] = buf[e + 2 + k]
-                n = n + 1
-                k = k + 1
-            }
-            if undef == 0 {
-                let mid: string = " __flowc_m"
-                let mp: ptr<u8> = mid
-                k = 0
-                while mp[k] != 0 {
-                    out[n] = mp[k]
-                    n = n + 1
-                    k = k + 1
-                }
-                if mi >= 10 {
-                    out[n] = 48 + mi / 10
-                    n = n + 1
-                }
-                out[n] = 48 + mi % 10
-                n = n + 1
-                out[n] = 95
-                n = n + 1
-                k = 0
-                while k < nl {
-                    out[n] = buf[e + 2 + k]
-                    n = n + 1
-                    k = k + 1
-                }
-            }
-            out[n] = 10
-            n = n + 1
+            n = flowc_resolve_put_rename(out, n, "", name, mi, undef)
+            n = flowc_resolve_put_rename(out, n, "__flowc_fnadapt_", name, mi, undef)
+            n = flowc_resolve_put_rename(out, n, "__flowc_na_", name, mi, undef)
         }
         e = flowc_resolve_next_entry(buf, e)
     }
