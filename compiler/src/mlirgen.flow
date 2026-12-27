@@ -41,6 +41,7 @@ import .noalias {
     flowc_noalias_local_restrict,
     flowc_noalias_fn_needs_clone,
     flowc_noalias_call_use_clone,
+    flowc_noalias_callee,
     flowc_noalias_span_data_restrict
 }
 import .token {
@@ -1539,6 +1540,28 @@ function mlg_add_local(m: ptr<Mlg>, ns: i32, ne: i32, mt: i32, ft: i32, ssa: i32
     m[0].l_llarr[k] = 0
     m[0].nloc = k + 1
     return k
+}
+
+# flowc_noalias_fn_needs_clone, asked once for each function of a module. It
+# reads every call in the module, and it used to run for each call emitted.
+# The index the C backend answers it from is stale here, because lowering adds
+# nodes. 0 is unknown, else the answer plus 1.
+function mlg_fn_needs_clone(m: ptr<Mlg>, fn: i32) -> i32 {
+    if fn == AST_NONE {
+        return 0
+    }
+    if m[0].clone_src != m[0].src or fn >= m[0].clone_len {
+        if m[0].clone_memo != null {
+            free(m[0].clone_memo as ptr<u8>)
+        }
+        m[0].clone_len = m[0].arena.len
+        m[0].clone_memo = mlg_alloc_i32(m[0].clone_len)
+        m[0].clone_src = m[0].src
+    }
+    if m[0].clone_memo[fn] == 0 {
+        m[0].clone_memo[fn] = 1 + flowc_noalias_fn_needs_clone(m[0].arena, m[0].src, fn)
+    }
+    return m[0].clone_memo[fn] - 1
 }
 
 function mlg_libc_mode(m: ptr<Mlg>, k: i32) -> i32
@@ -5488,7 +5511,7 @@ function mlg_emit_call(m: ptr<Mlg>, e: i32, want_value: i32) -> i32 {
     } else {
         mlg_s(m, "func.call @")
     }
-    if flowc_noalias_call_use_clone(m[0].arena, m[0].src, e) == 1 {
+    if mlg_fn_needs_clone(m, flowc_noalias_callee(m[0].arena, m[0].src, e)) == 1 and flowc_noalias_call_use_clone(m[0].arena, m[0].src, e) == 1 {
         mlg_s(m, "__flowc_na_")
     }
     mlg_put_fn_sym(m, k, mlg_libc_mode(m, k))
@@ -23651,7 +23674,7 @@ function mlg_emit_decls(m: ptr<Mlg>, root: i32) {
             let fk: i32 = mlg_fn_entry_of(m, d)
             if fk >= 0 and mlg_item_dropped(m, item) == 0 and mlg_off_cpu(m, item) == 0 and mlg_libc_mode(m, fk) != 1 {
                 mlg_emit_function(m, d)
-                if flowc_noalias_fn_needs_clone(m[0].arena, m[0].src, d) == 1 {
+                if mlg_fn_needs_clone(m, d) == 1 {
                     m[0].na_clone = 1
                     mlg_emit_function(m, d)
                     m[0].na_clone = 0
@@ -24505,6 +24528,7 @@ export function flowc_mlirgen_emit_modules(arena: AstArena, root: i32, src: ptr<
         xsrc: src_len + 1, xsrc_end: src_cap,
         mod_start: mod_start, nmods: nmods, mod_names: mod_names, mod_stride: mod_stride,
         sv_node: mlg_alloc_i32(MLG_MAX_FNS), nsv: 0,
+        clone_memo: null, clone_src: null, clone_len: 0,
         span_st: 0 - 1, sp_elem: mlg_alloc_i32(MLG_MAX_FNS), sp_node: mlg_alloc_i32(MLG_MAX_FNS),
         nsp: 0, i64_ft: AST_NONE, sft: mlg_alloc_i32(8),
         clo_st: 0 - 1, lam_buf: malloc(MLG_SIDE_CAP as i64), lam_len: 0,
