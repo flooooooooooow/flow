@@ -18,7 +18,7 @@ import .token { TOK_MINUS }
 import .parser {
     flowc_parser_new, flowc_parser_free, flowc_parse_program, flowc_parser_print_error, Parser
 }
-import .fileio { flowc_read_file, flowc_write_file, flowc_src_cap, flowc_ast_cap, flowc_io_exists, flowc_io_mkdir, flowc_io_fopen, flowc_io_fread, flowc_io_fwrite, flowc_io_fclose }
+import .fileio { flowc_env_replace, flowc_read_file, flowc_write_file, flowc_src_cap, flowc_ast_cap, flowc_io_exists, flowc_io_mkdir, flowc_io_fopen, flowc_io_fread, flowc_io_fwrite, flowc_io_fclose }
 import .denotation { flowc_den_hash_bytes, flowc_den_mix }
 import .version { FLOWC_VERSION_MAJOR, FLOWC_VERSION_MINOR, FLOWC_VERSION_PATCH }
 import .field_dsl { flowc_field_expand_in_place }
@@ -53,7 +53,6 @@ extern {
     function strlen(s: string) -> i64
     function puts(s: string) -> i32
     function printf(fmt: string, val: i32) -> i32
-    function setenv(name: string, value: string, overwrite: i32) -> i32
     function putchar(c: i32) -> i32
     function getenv(name: string) -> string
 }
@@ -2972,7 +2971,7 @@ function flowc_resolve_emit_one(
     }
     flowc_fuse_pipelines(&p.arena, src)
     # The file this module's #line directives name (FLOWC_DEBUG_INFO=1).
-    let _setf: i32 = setenv("FLOWC_CGEN_FILE", path, 1)
+    let _setf: i32 = flowc_env_replace("FLOWC_CGEN_FILE", path)
     let m0: i64 = flowc_prof_phase_ns(FLOWC_PROF_MONO)
     let l0: i64 = flowc_prof_phase_ns(FLOWC_PROF_LOWERING)
     let t_gen: i64 = flowc_prof_span_begin()

@@ -342,7 +342,7 @@ export function self_emit_plan() -> ptr<ProcStrs> {
     sl_push(p, "H fileio")
     sl_push(p, "E deploy ast fileio")
     sl_push(p, "H deploy")
-    sl_push(p, "E cgen token ast ast_index effects proof_lower attributes sort_plans sort_sites type_id noalias region deploy")
+    sl_push(p, "E cgen token ast ast_index fileio effects proof_lower attributes sort_plans sort_sites type_id noalias region deploy")
     sl_push(p, "E overload")
     sl_push(p, "E overload_table")
     sl_push(p, "E type_name ast")
