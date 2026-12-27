@@ -33,6 +33,12 @@ export function root() -> string {
     return TC_ROOT
 }
 
+export function flow_driver() -> string {
+    let native: string = native_cli_path()
+    if s_len(native) > 0 { return native }
+    return TC_ROOT + "/flow"
+}
+
 export function build_root() -> string {
     return TC_BUILD_ROOT
 }
@@ -206,7 +212,7 @@ export function flow_build_flow_tool(name: string, entry: string, deps: ptr<Proc
     if s_len(dir) == 0 {
         return ""
     }
-    let bin: string = dir + "/" + name
+    let bin: string = native_executable(dir + "/" + name)
     let fb: string = env("FLOWC_BIN")
     let mut driver: string = ""
     if s_len(fb) > 0 and is_exec(fb) {
@@ -237,7 +243,7 @@ export function flow_build_flow_tool(name: string, entry: string, deps: ptr<Proc
     if not mkdir_p(dir) {
         return ""
     }
-    let tmp: string = dir + "/" + name + ".tmp." + s_itoa(pid())
+    let tmp: string = native_executable(dir + "/" + name + ".tmp." + s_itoa(pid()))
     let fc: ptr<ProcCmd> = cmd(sl_of1(driver))
     cmd_cwd(fc, TC_ROOT)
     cmd_env(fc, "FLOWC_BUNDLE", "1")
@@ -338,7 +344,7 @@ export function flow_flowc_main() -> string {
         return flowc_host(TC_ROOT)
     }
     let boot_c: string = TC_ROOT + "/compiler/bootstrap/flowc_stage_a.c"
-    let bin: string = TC_ROOT + "/compiler/build/flowc_bootstrap"
+    let bin: string = native_executable(TC_ROOT + "/compiler/build/flowc_bootstrap")
     if not is_exec(bin) or newer(boot_c, bin) {
         let _m: bool = mkdir_p(TC_ROOT + "/compiler/build")
         let argv: ptr<ProcStrs> = sl_of3(cc_default(), "-O2", "-o")
@@ -453,7 +459,7 @@ export function flow_native_tool(name: string) -> string {
     if s_len(cache) == 0 {
         return ""
     }
-    let bin: string = cache + "/flow-" + name
+    let bin: string = native_executable(cache + "/flow-" + name)
     if is_exec(bin) {
         let bm: i64 = mtime(bin)
         let dirs: ptr<ProcStrs> = sl_of3("tools/" + name, "tools/hostlib", "tools/lsp")
@@ -488,7 +494,7 @@ export function flow_native_tool(name: string) -> string {
         error_to(2, "flowc could not build " + src)
         return ""
     }
-    let tmp: string = bin + ".tmp." + s_itoa(pid())
+    let tmp: string = native_executable(bin + ".tmp." + s_itoa(pid()))
     let argv: ptr<ProcStrs> = sl_of3(cc_default(), "-O2", "-w")
     sl_push2(argv, "-o", tmp)
     sl_push(argv, bin + ".c")
@@ -1115,7 +1121,9 @@ export function flow_pkg_native_link_args(program: string, cc: string) -> ptr<Pr
         if s_eq(dir, "/") {
             return args
         }
-        dir = path_dirname(dir)
+        let parent: string = path_dirname(dir)
+        if s_eq(parent, dir) { return args }
+        dir = parent
     }
     let mut any: bool = declares_native(read_text(dir + "/flow.toml"))
     let pkgs: ptr<ProcStrs> = list_dir(dir + "/flow_packages")
@@ -1360,8 +1368,10 @@ export function check_mlir_deps() {
     env_set("LLVM_PATH", TC_LLVM)
     if is_dir(TC_LLVM) {
         let path: string = env("PATH")
-        if not s_contains(":" + path + ":", ":" + TC_LLVM + ":") {
-            env_set("PATH", TC_LLVM + ":" + path)
+        let mut separator: string = ":"
+        if s_eq(uname_s(), "Windows") { separator = ";" }
+        if not s_contains(separator + path + separator, separator + TC_LLVM + separator) {
+            env_set("PATH", TC_LLVM + separator + path)
         }
     }
     if not is_exec(TC_LLVM + "/mlir-opt") {
@@ -1396,7 +1406,7 @@ export function compile_program_flowc(program: string) -> i32 {
             error("C compilation/linking failed (headless graphics recorder)")
             return 1
         }
-    } elif flowc_link_c(c_file, build_dir + "/" + basename, program) != 0 {
+    } elif flowc_link_c(c_file, native_executable(build_dir + "/" + basename), program) != 0 {
         return 1
     }
     success("C → Executable: " + basename)

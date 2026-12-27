@@ -36,12 +36,16 @@ function find_root() -> string {
     if s_len(from_env) > 0 {
         return from_env
     }
-    let mut dir: string = abs_dir_physical(path_dirname(proc_argv(0)))
+    let mut image: string = native_cli_path()
+    if s_len(image) == 0 { image = proc_argv(0) }
+    let mut dir: string = abs_dir_physical(path_dirname(image))
     while s_len(dir) > 1 {
         if is_file(dir + "/compiler/bootstrap/flowc_stage_a.c") {
             return dir
         }
-        dir = path_dirname(dir)
+        let parent: string = path_dirname(dir)
+        if s_eq(parent, dir) { break }
+        dir = parent
     }
     return cwd_physical()
 }
@@ -68,7 +72,7 @@ function cmd_test(args: ptr<ProcStrs>) -> i32 {
     if not project {
         return run_tests(rest)
     }
-    env_set("FLOW_TEST_DRIVER", root() + "/flow")
+    env_set("FLOW_TEST_DRIVER", flow_driver())
     env_set("FLOW_TEST_BUILD_DIR", root() + "/build")
     return cmd_project_test(rest)
 }

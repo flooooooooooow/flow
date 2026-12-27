@@ -9,12 +9,230 @@
 # drops trailing newlines as `$(...)` does, and exit statuses are the
 # shell's (128 + N for a child killed by signal N).
 #
-# The shim includes the POSIX headers itself. Nothing in this program may
-# declare a POSIX function through `extern` with Flow types, or the C
+# The shim includes each platform's headers itself. Nothing in this program may
+# declare an OS function through `extern` with Flow types, or the C
 # prototypes would clash; that is why this module does not import
 # scripts/tools/lib/text.flow, whose `write` does.
 
 @cEmbed("#include <errno.h>
+#if defined(_WIN32)
+#include <windows.h>
+#include <io.h>
+#include <direct.h>
+#include <process.h>
+#include <wchar.h>
+static wchar_t *flow_cli_wide(const char *p) {
+  int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, p, -1, 0, 0);
+  if (!n) { errno = EINVAL; return 0; }
+  wchar_t *w = (wchar_t *)malloc((size_t)n * sizeof(wchar_t));
+  if (!w) { errno = ENOMEM; return 0; }
+  if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, p, -1, w, n)) { free(w); errno = EINVAL; return 0; }
+  return w;
+}
+static char *flow_cli_utf8(const wchar_t *w, int path) {
+  int n = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, w, -1, 0, 0, 0, 0);
+  if (!n) { return 0; }
+  char *p = (char *)malloc((size_t)n);
+  if (!p || !WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, w, -1, p, n, 0, 0)) { free(p); return 0; }
+  if (path) { for (int i = 0; p[i]; i++) { if (p[i] == '\\\\') { p[i] = '/'; } } }
+  return p;
+}
+static HANDLE flow_cli_open_info(const char *p, int link) {
+  wchar_t *w = flow_cli_wide(p); if (!w) { return INVALID_HANDLE_VALUE; }
+  HANDLE h = CreateFileW(w, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+    0, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | (link ? FILE_FLAG_OPEN_REPARSE_POINT : 0), 0);
+  free(w); return h;
+}
+static int32_t flow_cli_kind(const char *p) {
+  HANDLE h = flow_cli_open_info(p, 0); BY_HANDLE_FILE_INFORMATION info;
+  if (h == INVALID_HANDLE_VALUE) { return 0; }
+  BOOL ok = GetFileInformationByHandle(h, &info); CloseHandle(h);
+  if (!ok) { return 0; }
+  return info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY ? 2 : 1;
+}
+static int32_t flow_cli_is_link(const char *p) {
+  wchar_t *w = flow_cli_wide(p); if (!w) { return 0; }
+  DWORD a = GetFileAttributesW(w); free(w);
+  return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+}
+static int32_t flow_cli_lexists(const char *p) {
+  wchar_t *w = flow_cli_wide(p); if (!w) { return 0; }
+  DWORD a = GetFileAttributesW(w); free(w); return a != INVALID_FILE_ATTRIBUTES;
+}
+static int64_t flow_cli_mtime_ns(const char *p) {
+  HANDLE h = flow_cli_open_info(p, 0); FILETIME t;
+  if (h == INVALID_HANDLE_VALUE) { return -1; }
+  BOOL ok = GetFileTime(h, 0, 0, &t); CloseHandle(h); if (!ok) { return -1; }
+  uint64_t ticks = ((uint64_t)t.dwHighDateTime << 32) | t.dwLowDateTime;
+  return ((int64_t)ticks - 116444736000000000LL) * 100;
+}
+static int64_t flow_cli_size(const char *p) {
+  HANDLE h = flow_cli_open_info(p, 0); LARGE_INTEGER n;
+  if (h == INVALID_HANDLE_VALUE) { return -1; }
+  BOOL ok = GetFileSizeEx(h, &n); CloseHandle(h); return ok ? n.QuadPart : -1;
+}
+static int32_t flow_cli_access(const char *p, int32_t mode) {
+  wchar_t *w = flow_cli_wide(p); if (!w) { return 0; }
+  DWORD a = GetFileAttributesW(w);
+  if (a == INVALID_FILE_ATTRIBUTES || (mode == 1 && (a & FILE_ATTRIBUTE_DIRECTORY))) { free(w); return 0; }
+  if (mode == 2 && (a & FILE_ATTRIBUTE_READONLY) && !(a & FILE_ATTRIBUTE_DIRECTORY)) { free(w); return 0; }
+  DWORD access = mode == 1 ? FILE_EXECUTE : mode == 2 ? ((a & FILE_ATTRIBUTE_DIRECTORY) ? FILE_ADD_FILE : FILE_WRITE_DATA) : FILE_READ_ATTRIBUTES;
+  HANDLE h = CreateFileW(w, access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+    0, OPEN_EXISTING, (a & FILE_ATTRIBUTE_DIRECTORY) ? FILE_FLAG_BACKUP_SEMANTICS : 0, 0);
+  free(w); if (h == INVALID_HANDLE_VALUE) { return 0; } CloseHandle(h); return 1;
+}
+static int32_t flow_cli_mkdir(const char *p) {
+  wchar_t *w = flow_cli_wide(p); if (!w) { return -1; }
+  BOOL ok = CreateDirectoryW(w, 0); DWORD e = GetLastError(); free(w);
+  return ok || (e == ERROR_ALREADY_EXISTS && flow_cli_kind(p) == 2) ? 0 : -1;
+}
+static int32_t flow_cli_rmdir(const char *p) {
+  wchar_t *w = flow_cli_wide(p); if (!w) { return -1; }
+  BOOL ok = RemoveDirectoryW(w); free(w); return ok ? 0 : -1;
+}
+static int32_t flow_cli_unlink(const char *p) {
+  wchar_t *w = flow_cli_wide(p); if (!w) { return -1; }
+  DWORD a = GetFileAttributesW(w); BOOL ok = FALSE;
+  if (a != INVALID_FILE_ATTRIBUTES) {
+    if ((a & FILE_ATTRIBUTE_DIRECTORY) && (a & FILE_ATTRIBUTE_REPARSE_POINT)) { ok = RemoveDirectoryW(w); }
+    else if (!(a & FILE_ATTRIBUTE_DIRECTORY)) { ok = DeleteFileW(w); }
+  }
+  free(w); return ok ? 0 : -1;
+}
+static int32_t flow_cli_rename(const char *a, const char *b) {
+  wchar_t *wa = flow_cli_wide(a), *wb = flow_cli_wide(b);
+  BOOL ok = wa && wb && MoveFileExW(wa, wb, MOVEFILE_REPLACE_EXISTING);
+  free(wa); free(wb); return ok ? 0 : -1;
+}
+static int32_t flow_cli_chmod(const char *p, int32_t mode) {
+  wchar_t *w = flow_cli_wide(p); if (!w) { return -1; }
+  int rc = _wchmod(w, _S_IREAD | ((mode & 0200) ? _S_IWRITE : 0)); free(w); return rc;
+}
+static int32_t flow_cli_umask_mode(void) { int m = _umask(0); _umask(m); return m; }
+static const char *flow_cli_temp(const char *tmpl, int directory) {
+  size_t n = strlen(tmpl), count = 0;
+  while (count < n && tmpl[n - count - 1] == 'X') { count++; }
+  if (count < 6) { errno = EINVAL; return 0; }
+  HMODULE bcrypt = LoadLibraryW(L\"bcrypt.dll\");
+  if (!bcrypt) { return 0; }
+  typedef LONG (WINAPI *random_fn)(void *, unsigned char *, unsigned long, unsigned long);
+  random_fn random_bytes = (random_fn)(void *)GetProcAddress(bcrypt, \"BCryptGenRandom\");
+  char *p = (char *)malloc(n + 1); unsigned char *bytes = (unsigned char *)malloc(count);
+  if (!random_bytes || !p || !bytes) { free(p); free(bytes); FreeLibrary(bcrypt); return 0; }
+  memcpy(p, tmpl, n + 1);
+  for (int attempt = 0; attempt < 128; attempt++) {
+    if (random_bytes(0, bytes, (unsigned long)count, 2) < 0) { break; }
+    for (size_t i = 0; i < count; i++) { p[n - count + i] = \"abcdefghijklmnopqrstuvwxyz0123456789\"[bytes[i] % 36]; }
+    wchar_t *w = flow_cli_wide(p); if (!w) { break; }
+    BOOL ok;
+    if (directory) { ok = CreateDirectoryW(w, 0); }
+    else {
+      HANDLE h = CreateFileW(w, GENERIC_READ | GENERIC_WRITE, 0, 0, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, 0);
+      ok = h != INVALID_HANDLE_VALUE; if (ok) { CloseHandle(h); }
+    }
+    DWORD e = GetLastError(); free(w);
+    if (ok) { free(bytes); FreeLibrary(bcrypt); return p; }
+    if (e != ERROR_ALREADY_EXISTS && e != ERROR_FILE_EXISTS) { break; }
+  }
+  free(p); free(bytes); FreeLibrary(bcrypt); return 0;
+}
+static const char *flow_cli_mkdtemp(const char *p) { return flow_cli_temp(p, 1); }
+static const char *flow_cli_mkstemp(const char *p) { return flow_cli_temp(p, 0); }
+static const char *flow_cli_uname(int32_t which) {
+  if (!which) { return \"Windows\"; }
+  SYSTEM_INFO info; GetNativeSystemInfo(&info);
+  switch (info.wProcessorArchitecture) {
+    case PROCESSOR_ARCHITECTURE_AMD64: return \"x86_64\";
+    case PROCESSOR_ARCHITECTURE_ARM64: return \"aarch64\";
+    case PROCESSOR_ARCHITECTURE_INTEL: return \"i686\";
+    default: return \"unknown\";
+  }
+}
+static int32_t flow_cli_isatty(int32_t fd) { return _isatty(fd) ? 1 : 0; }
+static int64_t flow_cli_write(int32_t fd, uint8_t *buf, int64_t n) {
+  int64_t off = 0;
+  while (off < n) {
+    unsigned int count = n - off > INT32_MAX ? INT32_MAX : (unsigned int)(n - off);
+    int got = _write(fd, buf + off, count);
+    if (got <= 0) { if (got < 0 && errno == EINTR) { continue; } return -1; }
+    off += got;
+  }
+  return off;
+}
+static int32_t flow_cli_execvp(const char **argv) {
+  size_t n = 0; while (argv[n]) { n++; }
+  wchar_t **args = (wchar_t **)calloc(n + 1, sizeof(wchar_t *));
+  if (!args) { return ENOMEM; }
+  for (size_t i = 0; i < n; i++) {
+    args[i] = flow_cli_wide(argv[i]);
+    if (!args[i]) { for (size_t j = 0; j < i; j++) { free(args[j]); } free(args); return EINVAL; }
+  }
+  _wexecvp(args[0], (const wchar_t *const *)args);
+  int e = errno;
+  for (size_t i = 0; i < n; i++) { free(args[i]); }
+  free(args); return e;
+}
+typedef struct { HANDLE h; WIN32_FIND_DATAW entry; int first; char *name; } flow_cli_dir;
+static void *flow_cli_opendir(const char *p) {
+  if (flow_cli_kind(p) != 2) { return 0; }
+  wchar_t *w = flow_cli_wide(p); if (!w) { return 0; }
+  size_t n = wcslen(w); wchar_t *pattern = (wchar_t *)malloc((n + 3) * sizeof(wchar_t));
+  if (!pattern) { free(w); return 0; }
+  memcpy(pattern, w, n * sizeof(wchar_t)); pattern[n] = L'\\\\'; pattern[n + 1] = L'*'; pattern[n + 2] = 0; free(w);
+  flow_cli_dir *d = (flow_cli_dir *)calloc(1, sizeof(flow_cli_dir));
+  if (!d) { free(pattern); return 0; }
+  d->h = FindFirstFileW(pattern, &d->entry); free(pattern);
+  if (d->h == INVALID_HANDLE_VALUE) { free(d); return 0; }
+  d->first = 1; return d;
+}
+static const char *flow_cli_readdir(void *handle) {
+  flow_cli_dir *d = (flow_cli_dir *)handle; free(d->name); d->name = 0;
+  if (!d->first && !FindNextFileW(d->h, &d->entry)) { return 0; }
+  d->first = 0; d->name = flow_cli_utf8(d->entry.cFileName, 0); return d->name;
+}
+static void flow_cli_closedir(void *handle) {
+  flow_cli_dir *d = (flow_cli_dir *)handle; FindClose(d->h); free(d->name); free(d);
+}
+static FILE *flow_cli_fopen(const char *p, const char *mode) {
+  wchar_t *w = flow_cli_wide(p), *m = flow_cli_wide(mode);
+  FILE *f = w && m ? _wfopen(w, m) : 0; free(w); free(m); return f;
+}
+static const char *flow_cli_realpath(const char *p) {
+  HANDLE h = flow_cli_open_info(p, 0); if (h == INVALID_HANDLE_VALUE) { return 0; }
+  DWORD n = GetFinalPathNameByHandleW(h, 0, 0, FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
+  wchar_t *w = n ? (wchar_t *)malloc(((size_t)n + 1) * sizeof(wchar_t)) : 0;
+  DWORD got = w ? GetFinalPathNameByHandleW(h, w, n + 1, FILE_NAME_NORMALIZED | VOLUME_NAME_DOS) : 0;
+  CloseHandle(h);
+  if (!got || got > n) { free(w); return 0; }
+  wchar_t *start = w;
+  if (wcsncmp(w, L\"\\\\\\\\?\\\\UNC\\\\\", 8) == 0) { w[6] = L'\\\\'; start = w + 6; }
+  else if (wcsncmp(w, L\"\\\\\\\\?\\\\\", 4) == 0) { start = w + 4; }
+  char *r = flow_cli_utf8(start, 1); free(w); return r;
+}
+static const char *flow_cli_tmpbase(void) {
+  DWORD n = GetTempPathW(0, 0); if (!n) { return \"\"; }
+  wchar_t *w = (wchar_t *)malloc(((size_t)n + 1) * sizeof(wchar_t)); if (!w) { return \"\"; }
+  DWORD got = GetTempPathW(n + 1, w);
+  char *p = got && got <= n ? flow_cli_utf8(w, 1) : 0; free(w); return p ? p : \"\";
+}
+static const char *flow_cli_fullpath(const char *p) {
+  wchar_t *w = flow_cli_wide(p); if (!w) { return 0; }
+  DWORD n = GetFullPathNameW(w, 0, 0, 0);
+  wchar_t *out = n ? (wchar_t *)malloc(((size_t)n + 1) * sizeof(wchar_t)) : 0;
+  DWORD got = out ? GetFullPathNameW(w, n + 1, out, 0) : 0; free(w);
+  char *r = got && got <= n ? flow_cli_utf8(out, 1) : 0; free(out); return r;
+}
+static int32_t flow_cli_windows(void) { return 1; }
+static const char *flow_cli_image_path(void) {
+  for (DWORD n = 256; n <= 32768; n *= 2) {
+    wchar_t *w = (wchar_t *)malloc((size_t)n * sizeof(wchar_t)); if (!w) { return \"\"; }
+    DWORD got = GetModuleFileNameW(0, w, n);
+    if (got && got < n) { char *p = flow_cli_utf8(w, 1); free(w); return p ? p : \"\"; }
+    free(w); if (!got) { return \"\"; }
+  }
+  return \"\";
+}
+#else
 #include <dirent.h>
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -90,15 +308,22 @@ static int64_t flow_cli_write(int32_t fd, uint8_t *buf, int64_t n) {
   return off;
 }
 static int32_t flow_cli_execvp(const char **argv) { execvp(argv[0], (char *const *)argv); return errno; }
-static const char *flow_cli_strerror(int32_t e) { return strerror(e); }
 static void *flow_cli_opendir(const char *p) { return (void *)opendir(p); }
 static const char *flow_cli_readdir(void *d) {
   struct dirent *e = readdir((DIR *)d);
   return e == 0 ? 0 : e->d_name;
 }
 static void flow_cli_closedir(void *d) { closedir((DIR *)d); }
+static FILE *flow_cli_fopen(const char *p, const char *mode) { return fopen(p, mode); }
+static const char *flow_cli_realpath(const char *p) { return realpath(p, 0); }
+static const char *flow_cli_tmpbase(void) { return \"/tmp\"; }
+static const char *flow_cli_fullpath(const char *p) { return realpath(p, 0); }
+static int32_t flow_cli_windows(void) { return 0; }
+static const char *flow_cli_image_path(void) { return \"\"; }
+#endif
+static const char *flow_cli_strerror(int32_t e) { return strerror(e); }
 static uint8_t *flow_cli_read_bytes(const char *p, int64_t *len) {
-  FILE *fp = fopen(p, \"rb\");
+  FILE *fp = flow_cli_fopen(p, \"rb\");
   *len = -1;
   if (fp == 0) { return 0; }
   size_t cap = 65536, n = 0; uint8_t *buf = (uint8_t *)malloc(cap + 1);
@@ -111,15 +336,11 @@ static uint8_t *flow_cli_read_bytes(const char *p, int64_t *len) {
   return buf;
 }
 static int32_t flow_cli_write_bytes(const char *p, uint8_t *buf, int64_t n, int32_t append) {
-  FILE *fp = fopen(p, append ? \"ab\" : \"wb\");
+  FILE *fp = flow_cli_fopen(p, append ? \"ab\" : \"wb\");
   if (fp == 0) { return -1; }
   size_t w = n > 0 ? fwrite(buf, 1, (size_t)n, fp) : 0;
   fclose(fp);
   return (int64_t)w == n ? 0 : -1;
-}
-static const char *flow_cli_realpath(const char *p) {
-  char *r = realpath(p, 0);
-  return r;
 }
 static void flow_cli_exit(int32_t code) { exit(code); }
 ")
@@ -152,6 +373,10 @@ extern {
     function flow_cli_read_bytes(p: string, len: ptr<i64>) -> ptr<u8>
     function flow_cli_write_bytes(p: string, buf: ptr<u8>, n: i64, append: i32) -> i32
     function flow_cli_realpath(p: string) -> string
+    function flow_cli_tmpbase() -> string
+    function flow_cli_fullpath(p: string) -> string
+    function flow_cli_windows() -> i32
+    function flow_cli_image_path() -> string
     function flow_cli_exit(code: i32) -> void
     function malloc(size: i64) -> ptr<void>
     function strlen(s: string) -> i64
@@ -839,16 +1064,46 @@ export function env_unset(name: string) {
 # ---------------------------------------------------------------------------
 
 export function is_abs(p: string) -> bool {
+    if flow_cli_windows() != 0 {
+        let s: string = s_replace(p, "\\", "/")
+        if s_starts(s, "/") { return true }
+        let b: ptr<u8> = s as ptr<u8>
+        return s_len(s) >= 3 and b[1] == 58 and b[2] == 47
+    }
     return s_starts(p, "/")
+}
+
+function path_platform(p: string) -> string {
+    if flow_cli_windows() != 0 { return s_replace(p, "\\", "/") }
+    return p
+}
+
+function path_root_len(p: string) -> i32 {
+    if flow_cli_windows() != 0 {
+        let b: ptr<u8> = p as ptr<u8>
+        let n: i32 = s_len(p)
+        if n >= 3 and b[1] == 58 and b[2] == 47 { return 3 }
+        if s_starts(p, "//") {
+            let mut i: i32 = 2
+            while i < n and b[i] != 47 { i = i + 1 }
+            if i < n { i = i + 1 }
+            while i < n and b[i] != 47 { i = i + 1 }
+            return i
+        }
+    }
+    if s_starts(p, "/") { return 1 }
+    return 0
 }
 
 # POSIX dirname(1).
 export function path_dirname(p: string) -> string {
-    let mut s: string = p
-    while s_len(s) > 1 and s_ends(s, "/") {
+    let mut s: string = path_platform(p)
+    let root_len: i32 = path_root_len(s)
+    while s_len(s) > root_len and s_ends(s, "/") {
         s = s_slice(s, 0, s_len(s) - 1)
     }
     let i: i32 = s_rfind_byte(s, 47)
+    if root_len > 0 and i < root_len { return s_slice(s, 0, root_len) }
     if i < 0 {
         return "."
     }
@@ -864,12 +1119,13 @@ export function path_dirname(p: string) -> string {
 
 # POSIX basename(1).
 export function path_basename(p: string) -> string {
-    let mut s: string = p
-    while s_len(s) > 1 and s_ends(s, "/") {
+    let mut s: string = path_platform(p)
+    let root_len: i32 = path_root_len(s)
+    while s_len(s) > root_len and s_ends(s, "/") {
         s = s_slice(s, 0, s_len(s) - 1)
     }
     let i: i32 = s_rfind_byte(s, 47)
-    if i < 0 or s_eq(s, "/") {
+    if i < 0 or (root_len > 0 and s_len(s) <= root_len) {
         return s
     }
     return s_from(s, i + 1)
@@ -905,6 +1161,11 @@ export function path_ext(p: string) -> string {
 # Lexical normalisation of an absolute path, as `cd` does it in logical
 # mode: "." and empty segments go, ".." drops the segment before it.
 export function path_norm_abs(p: string) -> string {
+    if flow_cli_windows() != 0 {
+        let r: string = flow_cli_fullpath(p)
+        if (r as ptr<u8>) == null { return "" }
+        return r
+    }
     let parts: ptr<ProcStrs> = s_split(p, 47)
     let keep: ptr<ProcStrs> = proc_strs_new()
     let mut i: i32 = 0
@@ -929,7 +1190,7 @@ export function path_norm_abs(p: string) -> string {
 # The shell's logical working directory ($PWD when it names ".").
 export function cwd_logical() -> string {
     let pwd: string = env("PWD")
-    let phys: string = proc_getcwd()
+    let phys: string = path_platform(proc_getcwd())
     if is_abs(pwd) {
         let a: string = flow_cli_realpath(pwd)
         if (a as ptr<u8>) != null and s_eq(a, phys) {
@@ -940,7 +1201,7 @@ export function cwd_logical() -> string {
 }
 
 export function cwd_physical() -> string {
-    return proc_getcwd()
+    return path_platform(proc_getcwd())
 }
 
 # "$(cd "$d" && pwd)", or "" when `d` is not a directory.
@@ -948,6 +1209,7 @@ export function abs_dir(d: string) -> string {
     if not is_dir(d) {
         return ""
     }
+    if flow_cli_windows() != 0 { return path_norm_abs(d) }
     if is_abs(d) {
         return path_norm_abs(d)
     }
@@ -997,7 +1259,21 @@ export function is_link(p: string) -> bool {
 
 # [ -x p ]
 export function is_exec(p: string) -> bool {
+    if flow_cli_windows() != 0 and not exists(p) {
+        return flow_cli_access(native_executable(p), 1) == 1
+    }
     return flow_cli_access(p, 1) == 1
+}
+
+# Include the native suffix before compilation so rename and timestamp
+# operations address the file the linker wrote.
+export function native_executable(p: string) -> string {
+    if flow_cli_windows() != 0 and not s_ends(p, ".exe") { return p + ".exe" }
+    return p
+}
+
+export function native_cli_path() -> string {
+    return flow_cli_image_path()
 }
 
 # [ -w p ]
@@ -1142,8 +1418,8 @@ export function mktemp_file(template: string) -> string {
 
 # The directory mktemp uses without a template: $TMPDIR or /tmp.
 export function tmp_base() -> string {
-    let mut t: string = env_or("TMPDIR", "/tmp")
-    while s_len(t) > 1 and s_ends(t, "/") {
+    let mut t: string = path_platform(env_or("TMPDIR", flow_cli_tmpbase()))
+    while s_len(t) > path_root_len(t) and s_ends(t, "/") {
         t = s_slice(t, 0, s_len(t) - 1)
     }
     return t
@@ -1235,6 +1511,8 @@ export function head_lines(p: string, n: i32) -> string {
     return s_slice(text, 0, i)
 }
 
+# Windows maps owner-write to the file read-only attribute. It does not
+# change the DACL or create Unix execute permission bits.
 export function set_mode(p: string, mode: i32) -> bool {
     return flow_cli_chmod(p, mode) == 0
 }
@@ -1491,9 +1769,17 @@ export function capture_merged(c: ptr<ProcCmd>) -> string {
     return s_chomp_all(r.stdout)
 }
 
-# `exec cmd`: replace this process. Returns only when exec fails, after
-# printing why; the caller exits.
+# POSIX replaces this process. Windows waits for a separate child and
+# exits with its status, keeping inherited streams and skipping CLI cleanup.
+# Both return only when launch fails, after printing why.
 export function exec_argv(argv: ptr<ProcStrs>) -> i32 {
+    if flow_cli_windows() != 0 {
+        let r: ptr<ProcResult> = proc_run(cmd(argv))
+        if s_len(r.error) == 0 { flow_cli_exit(r.exit_code) }
+        errln("flow: " + r.error)
+        if s_eq(r.error, proc_strs_get(argv, 0) + ": " + flow_cli_strerror(2)) { return 127 }
+        return 126
+    }
     let e: i32 = flow_cli_execvp(argv.items)
     let prog: string = proc_strs_get(argv, 0)
     errln("flow: " + prog + ": " + flow_cli_strerror(e))

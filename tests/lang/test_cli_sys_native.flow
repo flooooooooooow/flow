@@ -1,0 +1,124 @@
+import "tools/flow_cli/sys.flow"
+import std.process { proc_argv, proc_argc, proc_cmd, proc_arg, proc_input, proc_timeout_ms, proc_run, proc_cwd, proc_env }
+
+@cEmbed("static int32_t cli_test_link(const char *target, const char *link, int32_t directory) {
+#if defined(_WIN32)
+  wchar_t *t = flow_cli_wide(target), *l = flow_cli_wide(link);
+  BOOL ok = t && l && CreateSymbolicLinkW(l, t, (directory ? 1 : 0) | 2);
+  if (!ok && GetLastError() == ERROR_INVALID_PARAMETER) { ok = t && l && CreateSymbolicLinkW(l, t, directory ? 1 : 0); }
+  free(t); free(l); return ok ? 0 : -1;
+#else
+  (void)directory; return symlink(target, link);
+#endif
+}
+static int32_t cli_test_leaf(void) {
+  char b[64]; size_t n = fread(b, 1, sizeof b, stdin);
+  if (n != 10 || memcmp(b, \"input-data\", 10) != 0) { return 71; }
+  fputs(\"leaf-output\", stdout); fputs(\"leaf-error\", stderr); return 23;
+}")
+extern {
+    function cli_test_link(target: string, link: string, directory: i32) -> i32
+    function cli_test_leaf() -> i32
+}
+
+function main() -> i32 {
+    if proc_argc() > 1 {
+        let mode: string = proc_argv(1)
+        if s_eq(mode, "--leaf") {
+            if not s_eq(proc_argv(2), "space quote\" café") { return 70 }
+            if not s_eq(env("FLOW_CLI_NATIVE_CHILD"), "present") { return 72 }
+            if not s_eq(path_norm_abs(cwd_physical()), env("FLOW_CLI_NATIVE_CWD")) { return 73 }
+            return cli_test_leaf()
+        }
+        if s_eq(mode, "--exec") {
+            on_exit_remove(env("FLOW_CLI_NATIVE_MARKER"))
+            let argv = sl_of3(proc_argv(0), "--leaf", "space quote\" café")
+            let rc: i32 = exec_argv(argv)
+            return rc + 100
+        }
+        if s_eq(mode, "--missing") { return exec_argv(sl_of1("flow-cli-image-that-does-not-exist")) }
+        if s_eq(mode, "--invalid") { return exec_argv(sl_of1(proc_argv(2))) }
+        if s_eq(mode, "--exit-259") { return 259 }
+        if s_eq(mode, "--exit-minus-one") { return 0 - 1 }
+        if s_eq(mode, "--exec-code") { return exec_argv(sl_of2(proc_argv(0), proc_argv(2))) }
+    }
+    let windows: bool = s_eq(uname_s(), "Windows")
+    let self: string = abs_file_physical(proc_argv(0))
+    let dir: string = mktemp_dir_default()
+    if s_len(dir) == 0 or not is_dir(dir) or not is_abs(dir) { return 1 }
+    on_exit_remove(dir)
+    let nested: string = dir + "/space café/sub"
+    if not mkdir_p(nested) or not is_dir(nested) { cli_exit(2) }
+    let a: string = nested + "/a café.txt"
+    let b: string = nested + "/b.txt"
+    if not write_text(a, "one") or not append_text(a, " two") { cli_exit(3) }
+    if not s_eq(read_text(a), "one two") or file_size(a) != 7 or not nonempty(a) { cli_exit(4) }
+    if not is_writable(a) or not is_writable(nested) { cli_exit(5) }
+    if mtime(a) <= 0 or not newer(a, b) { cli_exit(6) }
+    if not write_text(b, "old") or not move_file(a, b) or exists(a) or not s_eq(read_text(b), "one two") { cli_exit(7) }
+    if not copy_file(b, a) or not same_bytes(a, b) { cli_exit(8) }
+    let names = list_dir(nested)
+    if sl_len(names) != 2 { cli_exit(9) }
+    sl_sort(names, false)
+    if not s_eq(sl_get(names, 0), "a café.txt") or not s_eq(sl_get(names, 1), "b.txt") { cli_exit(31) }
+    if not s_eq(abs_dir_physical(nested + "/.."), abs_dir_physical(dir + "/space café")) { cli_exit(10) }
+    if is_dir(dir + "/missing") or file_size(dir + "/missing") != 0 - 1 { cli_exit(11) }
+    let temp_a: string = mktemp_file(nested + "/temp.XXXXXX")
+    let temp_b: string = mktemp_file(nested + "/temp.XXXXXX")
+    if s_len(temp_a) == 0 or s_eq(temp_a, temp_b) or not is_file(temp_a) or file_size(temp_a) != 0 { cli_exit(12) }
+    if s_len(mktemp_file(nested + "/missing/temp.XXXXXX")) > 0 { cli_exit(13) }
+    if not set_mode(a, 292) or is_writable(a) { cli_exit(14) }
+    if not set_mode(a, 493) or not is_writable(a) { cli_exit(15) }
+    let link: string = dir + "/link"
+    if cli_test_link(nested, link, 1) != 0 or not is_link(link) or not is_dir(link) { cli_exit(16) }
+    rm_rf(link)
+    if exists(link) or not is_file(a) { cli_exit(17) }
+    if cli_test_link(dir + "/missing", link, 0) != 0 or not is_link(link) or exists(link) { cli_exit(18) }
+    rm_rf(link)
+    if is_link(link) { cli_exit(19) }
+    if windows {
+        if not is_abs("C:\\space\\file") or is_abs("C:relative") { cli_exit(20) }
+        if not s_eq(path_dirname("C:\\"), "C:/") or not s_eq(path_dirname("C:\\a"), "C:/") { cli_exit(21) }
+        if not s_eq(path_dirname("\\\\server\\share"), "//server/share") { cli_exit(22) }
+        if not s_eq(path_dirname("\\\\server\\share\\file"), "//server/share") { cli_exit(23) }
+        if not s_eq(path_norm_abs("C:\\a\\..\\b"), "C:/b") { cli_exit(24) }
+        if not s_eq(path_basename("C:\\space\\a.flow"), "a.flow") { cli_exit(25) }
+    }
+    let child = proc_cmd(self)
+    proc_arg(child, "--exec")
+    proc_input(child, "input-data")
+    proc_env(child, "FLOW_CLI_NATIVE_CHILD", "present")
+    proc_env(child, "FLOW_CLI_NATIVE_CWD", abs_dir_physical(nested))
+    proc_env(child, "FLOW_CLI_NATIVE_MARKER", b)
+    proc_cwd(child, nested)
+    proc_timeout_ms(child, 5000)
+    let r: ptr<ProcResult> = proc_run(child)
+    if r.exit_code != 23 or not s_eq(r.stdout, "leaf-output") or not s_eq(r.stderr, "leaf-error") { cli_exit(26) }
+    if not is_file(b) { cli_exit(32) }
+    let high = proc_cmd(self)
+    proc_arg(high, "--exec-code")
+    proc_arg(high, "--exit-259")
+    let hr: ptr<ProcResult> = proc_run(high)
+    if windows { if hr.exit_code != 259 { cli_exit(33) } }
+    else { if hr.exit_code != 3 { cli_exit(33) } }
+    let minus = proc_cmd(self)
+    proc_arg(minus, "--exec-code")
+    proc_arg(minus, "--exit-minus-one")
+    let nr: ptr<ProcResult> = proc_run(minus)
+    if windows { if nr.exit_code != 0 - 1 { cli_exit(34) } }
+    else { if nr.exit_code != 255 { cli_exit(34) } }
+    let missing = proc_cmd(self)
+    proc_arg(missing, "--missing")
+    let mr: ptr<ProcResult> = proc_run(missing)
+    if mr.exit_code != 127 or not s_starts(mr.stderr, "flow: ") { cli_exit(27) }
+    let bad: string = nested + "/text.exe"
+    if not write_text(bad, "invalid executable") { cli_exit(28) }
+    let invalid = proc_cmd(self)
+    proc_arg(invalid, "--invalid")
+    proc_arg(invalid, bad)
+    let ir: ptr<ProcResult> = proc_run(invalid)
+    if ir.exit_code != 126 or not s_starts(ir.stderr, "flow: ") { cli_exit(29) }
+    rm_rf(dir)
+    if exists(dir) { return 30 }
+    return 0
+}

@@ -244,13 +244,13 @@ function tree_newer(dir: string, reference: string) -> bool {
 # compiler/build/flowc_bootstrap from the checked-in C with cc alone,
 # written under a temporary name first.
 function build_bootstrap(root: string) -> bool {
-    let bin: string = root + "/" + BOOT_BIN
+    let bin: string = native_executable(root + "/" + BOOT_BIN)
     let boot_c: string = root + "/" + BOOT_C
     if is_exec(bin) and not newer(boot_c, bin) {
         return true
     }
     errln("ensure_flowc: building flowc_bootstrap from checked-in C (cc only)...")
-    let tmp: string = bin + ".tmp." + s_itoa(pid())
+    let tmp: string = native_executable(bin + ".tmp." + s_itoa(pid()))
     let argv: ptr<ProcStrs> = sl_of1(env_or("CC", "cc"))
     sl_extend(argv, s_words(env_or("CFLAGS", "-O2")))
     sl_push2(argv, "-o", tmp)
@@ -286,7 +286,7 @@ export function flowc_ensure(root: string, cc_only: bool) -> string {
         return flowc_host(root)
     }
     if build_bootstrap(root) {
-        return BOOT_BIN
+        return native_executable(BOOT_BIN)
     }
     errln("ensure_flowc: bootstrap C did not build")
     return ""
@@ -307,7 +307,7 @@ export function flowc_host(root: string) -> string {
     sl_extend(files, glob_sorted(root + "/compiler/src", ".flow"))
     let key: string = cksum_key(files)
     let dir: string = "compiler/build/flowc_host/" + key
-    let bin: string = dir + "/flowc"
+    let bin: string = native_executable(dir + "/flowc")
     if is_exec(root + "/" + bin) {
         return root + "/" + bin
     }
@@ -321,7 +321,7 @@ export function flowc_host(root: string) -> string {
         errln("mkdir: " + root + "/" + dir + ": cannot create directory")
         return ""
     }
-    let tmp: string = root + "/" + dir + "/flowc.tmp." + s_itoa(pid())
+    let tmp: string = native_executable(root + "/" + dir + "/flowc.tmp." + s_itoa(pid()))
     let em: ptr<ProcCmd> = cmd(sl_of1(boot_abs))
     cmd_cwd(em, root)
     cmd_env(em, "FLOWC_BUNDLE", "1")

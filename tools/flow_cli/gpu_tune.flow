@@ -203,7 +203,7 @@ function gt_eval(v: ptr<GtVar>, chip_file: string, ulp: i32, sample: i32, measur
     let _d: bool = mkdir_p(dir)
     let prog: string = dir + "/variant.flow"
     let _w: bool = write_text(prog, v[0].source)
-    let argv: ptr<ProcStrs> = sl_of3(root() + "/flow", "gpu-report", prog)
+    let argv: ptr<ProcStrs> = sl_of3(flow_driver(), "gpu-report", prog)
     sl_push2(argv, "--chip-file", chip_file)
     sl_push2(argv, "--ulp", s_itoa(ulp))
     sl_push2(argv, "-o", dir)

@@ -10,6 +10,10 @@ on:
       - 'tests/lang/test_c_stdio_field_names.flow'
       - 'lib/stdlib/os.flow'
       - 'tests/lang/test_os_signals.flow'
+      - 'tools/flow_cli/**'
+      - 'tests/lang/test_cli_sys_native.flow'
+      - 'tests/lang/test_const_array_mlir_regression.flow'
+      - 'tests/lang/test_mlir_const_f32_array.flow'
       - '.github/workflows/windows-qualification.yml'
   workflow_dispatch:
 
@@ -132,6 +136,68 @@ jobs:
           FLOWC_BUNDLE=1 FLOWC_DIR=. FLOWC_IN=tests/lang/test_os_signals.flow FLOWC_OUT=build/windows-signals.c ./build/flowc-windows.exe
           clang -O1 build/windows-signals.c -o build/windows-signals.exe -lm
           ./build/windows-signals.exe
+      - name: Build native CLI and system helper regression
+        run: |
+          set -euo pipefail
+          mkdir -p 'build/native cli'
+          FLOWC_BUNDLE=1 FLOWC_DIR=. FLOWC_IN=tools/flow_cli/main.flow FLOWC_OUT=build/windows-cli.c ./build/flowc-windows.exe
+          clang -O1 build/windows-cli.c -o 'build/native cli/flow.exe' -lm
+          llvm-readobj --file-headers --coff-imports 'build/native cli/flow.exe' > build/windows-cli-pe.log
+          grep -F 'IMAGE_FILE_MACHINE_AMD64' build/windows-cli-pe.log
+          if grep -Fi 'msys-2.0.dll' build/windows-cli-pe.log; then exit 1; fi
+          FLOWC_BUNDLE=1 FLOWC_DIR=. FLOWC_IN=tests/lang/test_cli_sys_native.flow FLOWC_OUT=build/windows-cli-sys.c ./build/flowc-windows.exe
+          clang -O1 build/windows-cli-sys.c -o 'build/native cli/System Probe.exe' -lm
+          cygpath -w "$MINGW_PREFIX/bin" >> "$GITHUB_PATH"
+      - name: Execute native CLI directly from PowerShell
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $repo = (Get-Location).Path
+          $cliDir = Join-Path $repo 'build\native cli'
+          $cli = Join-Path $cliDir 'flow.exe'
+          & (Join-Path $cliDir 'System Probe.exe')
+          if ($LASTEXITCODE -ne 0) { throw "System regression failed: $LASTEXITCODE" }
+          $env:PATH = "$cliDir;$env:PATH"
+          Remove-Item Env:FLOW_CLI_ROOT -ErrorAction SilentlyContinue
+          $env:FLOWC_BIN = Join-Path $repo 'build\flowc-windows.exe'
+          $env:FLOWC_NO_RUNTIME = '1'
+          $env:CC = 'clang'
+          $env:FLOW_OPT_LEVEL = '1'
+          $work = Join-Path $env:RUNNER_TEMP 'Flow CLI workspace with spaces'
+          New-Item -ItemType Directory -Force $work | Out-Null
+          Push-Location $work
+          try {
+            $version = & flow.exe --version
+            if ($LASTEXITCODE -ne 0 -or ($version -join [Environment]::NewLine) -notmatch 'host: flowc') { throw 'Native version failed' }
+            $help = & flow.exe help
+            if ($LASTEXITCODE -ne 0 -or ($help -join [Environment]::NewLine) -notmatch 'compile') { throw 'Native help failed' }
+            Copy-Item (Join-Path $repo 'tests\cli\fixtures\hello.flow') (Join-Path $work 'hello space.flow')
+            Copy-Item (Join-Path $repo 'tests\cli\fixtures\bad_syntax.flow') (Join-Path $work 'bad syntax.flow')
+            foreach ($fixture in @('test_const_array_mlir_regression', 'test_mlir_const_f32_array')) {
+              Copy-Item (Join-Path $repo "tests\lang\$fixture.flow") (Join-Path $work "$fixture.flow")
+            }
+            foreach ($backend in @('c', 'mlir')) {
+              $env:FLOW_BUILD_ROOT = Join-Path $work "build $backend"
+              & flow.exe compile "--backend=$backend" (Join-Path $work 'hello space.flow')
+              if ($LASTEXITCODE -ne 0) { throw "Native $backend compile failed" }
+              $out = & (Join-Path $env:FLOW_BUILD_ROOT 'hello space.exe')
+              if ($LASTEXITCODE -ne 0 -or ($out -join [Environment]::NewLine) -ne 'hello from the cli goldens') { throw "Native $backend output failed" }
+              $run = & flow.exe run "--backend=$backend" (Join-Path $work 'hello space.flow')
+              if ($LASTEXITCODE -ne 0 -or ($run -join [Environment]::NewLine) -notmatch 'hello from the cli goldens') { throw "Native $backend run failed" }
+              foreach ($fixture in @('test_const_array_mlir_regression', 'test_mlir_const_f32_array')) {
+                & flow.exe compile "--backend=$backend" (Join-Path $work "$fixture.flow")
+                if ($LASTEXITCODE -ne 0) { throw "$backend $fixture compile failed" }
+                $arrayOut = & (Join-Path $env:FLOW_BUILD_ROOT "$fixture.exe")
+                if ($LASTEXITCODE -ne 0 -or ($arrayOut -join '') -ne '') { throw "$backend $fixture execution failed" }
+              }
+              & flow.exe compile "--backend=$backend" (Join-Path $work 'bad syntax.flow')
+              if ($LASTEXITCODE -eq 0) { throw "Native $backend accepted invalid source" }
+            }
+          } finally {
+            Pop-Location
+            Remove-Item -Recurse -Force $work
+          }
+          $global:LASTEXITCODE = 0
       - name: Exercise Windows memory and compile profiling
         run: |
           set -euo pipefail

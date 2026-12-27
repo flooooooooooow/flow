@@ -599,7 +599,7 @@ function lang_pool(programs: ptr<ProcStrs>, conc: bool, build_dir: string, opts:
         if s_len(program) > 0 and imports_concurrent(program) == conc {
             let dir: string = build_dir + "/w" + s_itoa(k)
             let _m: bool = mkdir_p(dir)
-            let argv: ptr<ProcStrs> = sl_of3(root() + "/flow", "test-lang", "--worker-dir=" + dir)
+            let argv: ptr<ProcStrs> = sl_of3(flow_driver(), "test-lang", "--worker-dir=" + dir)
             sl_extend(argv, opts)
             sl_push(argv, program)
             which[sl_len(logs)] = k
@@ -953,7 +953,7 @@ export function run_mlir_tests() -> i32 {
 # ---------------------------------------------------------------------------
 
 export function run_script_tests(args: ptr<ProcStrs>) -> i32 {
-    let argv: ptr<ProcStrs> = sl_of3(root() + "/flow", "tool", root() + "/tests/scripts/run.flow")
+    let argv: ptr<ProcStrs> = sl_of3(flow_driver(), "tool", root() + "/tests/scripts/run.flow")
     sl_extend(argv, args)
     return run_argv(argv)
 }
@@ -993,7 +993,7 @@ export function run_gpu_tests(args: ptr<ProcStrs>) -> i32 {
             rm_f(root() + "/build/gpu/" + sl_get(want, j) + ".metal")
             j = j + 1
         }
-        let c: ptr<ProcCmd> = cmd(sl_of3(root() + "/flow", "gpu", root() + "/" + prog))
+        let c: ptr<ProcCmd> = cmd(sl_of3(flow_driver(), "gpu", root() + "/" + prog))
         cmd_quiet(c)
         if run(c) != 0 {
             error("flow gpu failed: " + prog)

@@ -544,7 +544,7 @@ export function run_project_example(name: string) -> i32 {
         cli_exit(1)
     }
     info("Running project example '" + name + "'...")
-    let c: ptr<ProcCmd> = cmd(sl_of3(root() + "/flow", "run", entry))
+    let c: ptr<ProcCmd> = cmd(sl_of3(flow_driver(), "run", entry))
     cmd_cwd(c, example_dir)
     return run(c)
 }
@@ -1029,7 +1029,7 @@ export function cmd_dap(args: ptr<ProcStrs>) -> i32 {
     }
     require_flow_file(program)
     if is_tty(0) {
-        return exec_argv(sl_of3(root() + "/flow", "debug", program))
+        return exec_argv(sl_of3(flow_driver(), "debug", program))
     }
     let bin: string = flow_native_tool("dap")
     if s_len(bin) == 0 {

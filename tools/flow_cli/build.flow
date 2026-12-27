@@ -118,7 +118,9 @@ function package_root(program: string) -> string {
         if s_eq(dir, "/") {
             return ""
         }
-        dir = path_dirname(dir)
+        let parent: string = path_dirname(dir)
+        if s_eq(parent, dir) { return "" }
+        dir = parent
     }
     return dir
 }
@@ -233,7 +235,7 @@ export function run_program(args: ptr<ProcStrs>) -> i32 {
     }
     on_exit_remove(run_root)
     set_build_root(run_root)
-    let executable: string = run_root + "/" + basename
+    let executable: string = native_executable(run_root + "/" + basename)
     if s_eq(p.backend, "mlir") {
         check(compile_program_mlir(program))
     } else {
