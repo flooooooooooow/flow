@@ -413,6 +413,7 @@ export function jit_start(support: string) -> string {
             return s
         }
     }
+    load_maths()
     return add_search("LLVMOrcCreateDynamicLibrarySearchGeneratorForProcess", "", prefix)
 }
 

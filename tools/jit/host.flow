@@ -18,6 +18,13 @@ export function open_library(path: string) -> ptr<void> {
     return dlopen(path, NOW)
 }
 
+# Every executable flow links names the maths library. Linux keeps it apart from
+# libc, and this process may not have it. 256 is RTLD_GLOBAL there, which lets
+# a search of the process find what it defines. No other system has the file.
+export function load_maths() {
+    let _m: ptr<void> = dlopen("libm.so.6", NOW | 256)
+}
+
 export function library_symbol(lib: ptr<void>, name: string) -> ptr<void> {
     return dlsym(lib, name)
 }
