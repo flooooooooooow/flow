@@ -4,6 +4,13 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- Compiler (C backend): a local or parameter that holds a function wins over a builtin of the same
+  name. With `let print: (i32) -> i32 = f`, the call `print(1)` printed 1 and returned printf's
+  count. `find`, `sort` and `len` gave C that did not compile.
+- Compiler (C backend): `ptr<cfn(A) -> B>` gives valid C.
+- Compiler: calling the result of a call or an index, as in `make()(5)` or `table[0](5)`, is a parse
+  error. `make()(5)` used to compile as `make(5)`. Give the function a name first:
+  `let f: (i32) -> i32 = make()`.
 - Compiler (C and MLIR backends): a generic struct is defined wherever generic code needs it. MLIR
   refused a program where only a generic function names one, as in `let b = make<f64>(2.5)`. C did
   not compile a generic struct whose field is another generic struct that the program had not named
