@@ -47,6 +47,12 @@ function tool_cache_name(rel: string) -> string {
     return s_replace(s_replace(s, "/", "_"), ".", "_")
 }
 
+# True when the program imports a shared helper as `import .name`.
+function imports_shared(file: string) -> bool {
+    let text: string = read_text(file)
+    return s_starts(text, "import .") or s_contains(text, "\nimport .")
+}
+
 # The source for `spec`, or a ToolSpec with src "" when there is none.
 function tool_resolve(spec: string) -> ptr<ToolSpec> {
     let t: ptr<ToolSpec> = malloc(24) as ptr<ToolSpec>
@@ -73,6 +79,11 @@ function tool_resolve(spec: string) -> ptr<ToolSpec> {
         }
         t.src = abs
         t.name = tool_cache_name(rel)
+        # A program that writes `import .text` gets the directory that
+        # `flow tool NAME` gives it; one that imports by path needs the root.
+        if s_starts(rel, "scripts/tools/") and imports_shared(abs) {
+            t.lib = root() + "/scripts/tools/lib"
+        }
         return t
     }
     if s_contains(spec, "/") or s_len(spec) == 0 {
