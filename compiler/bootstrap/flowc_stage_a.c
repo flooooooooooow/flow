@@ -106060,7 +106060,7 @@ int32_t flowc_ast_cache_dir(uint8_t* dir, int32_t cap);
 int32_t flowc_parse_cached(Parser* p, uint8_t* src, int32_t nsrc);
 int32_t flowc_resolve_topo(uint8_t* all_store, int32_t all_n, const char* search_dir, const char* project_root, uint8_t* out_store);
 int32_t flowc_resolve_add_templates(AstArena arena, int32_t root, uint8_t* src, int32_t own_len, uint8_t* tpl, int32_t tpl_cap, int32_t tpl_len);
-int32_t flowc_resolve_add_decls(AstArena arena, int32_t root, uint8_t* src, int32_t own_len, uint8_t* decl, int32_t decl_cap, int32_t decl_len);
+int32_t flowc_resolve_add_decls(AstArena arena, int32_t root, uint8_t* src, int32_t own_len, uint8_t* decl, int32_t decl_cap, int32_t decl_len, int32_t structs);
 void flowc_resolve_unlink_from(AstArena arena, int32_t root, int32_t from);
 int32_t flowc_resolve_emit_one(const char* path, uint8_t* out, int32_t out_cap, int32_t flags, uint8_t* sigs, int32_t sigcap, int32_t* siglen, uint8_t* tpl, int32_t tpl_cap, int32_t* tpl_len, uint8_t* decl, int32_t decl_cap, int32_t* decl_len);
 int32_t flowc_resolve_list_fns(const char* path, int32_t mi, uint8_t* buf, int32_t cap, int32_t len);
@@ -108523,7 +108523,7 @@ int32_t flowc_resolve_add_templates(AstArena arena, int32_t root, uint8_t* src, 
   return n;
 }
 
-int32_t flowc_resolve_add_decls(AstArena arena, int32_t root, uint8_t* src, int32_t own_len, uint8_t* decl, int32_t decl_cap, int32_t decl_len) {
+int32_t flowc_resolve_add_decls(AstArena arena, int32_t root, uint8_t* src, int32_t own_len, uint8_t* decl, int32_t decl_cap, int32_t decl_len, int32_t structs) {
   int32_t n = decl_len;
   int32_t item = ((arena).nodes[root]).a;
   while (item != AST_NONE) {
@@ -108533,7 +108533,14 @@ int32_t flowc_resolve_add_decls(AstArena arena, int32_t root, uint8_t* src, int3
 }
   int32_t s = ((arena).nodes[d]).start;
   int32_t e = ((arena).nodes[d]).end;
-  if (((arena).nodes[d]).kind == AST_STRUCT && ((arena).nodes[d]).b == AST_NONE && s >= 0 && e > s && e <= own_len && ((n + (e - s)) + 2) < decl_cap) {
+  int32_t forward = 0;
+  if (structs == 1 && ((arena).nodes[d]).kind == AST_STRUCT && ((arena).nodes[d]).b == AST_NONE) {
+  forward = 1;
+}
+  if (((arena).nodes[d]).kind == AST_ENUM) {
+  forward = 1;
+}
+  if (forward == 1 && s >= 0 && e > s && e <= own_len && ((n + (e - s)) + 2) < decl_cap) {
   decl[n] = 10;
   n = (n + 1);
   int32_t i = s;
@@ -108623,13 +108630,13 @@ int32_t flowc_resolve_emit_one(const char* path, uint8_t* out, int32_t out_cap, 
 }
   flowc_prof_note_source(src, nsrc, ((p).arena).len);
   if (tpl != NULL) {
-  { __typeof__(tpl_len[0]) __flowc_st12503 = flowc_resolve_add_templates((p).arena, root, src, own, tpl, tpl_cap, tpl_len[0]); tpl_len[0] = __flowc_st12503; }
+  { __typeof__(tpl_len[0]) __flowc_st12532 = flowc_resolve_add_templates((p).arena, root, src, own, tpl, tpl_cap, tpl_len[0]); tpl_len[0] = __flowc_st12532; }
 }
   if (nsrc > ext0) {
   flowc_resolve_unlink_from((p).arena, root, ext0);
 }
   if (decl != NULL) {
-  { __typeof__(decl_len[0]) __flowc_st12534 = flowc_resolve_add_decls((p).arena, root, src, own, decl, decl_cap, decl_len[0]); decl_len[0] = __flowc_st12534; }
+  { __typeof__(decl_len[0]) __flowc_st12564 = flowc_resolve_add_decls((p).arena, root, src, own, decl, decl_cap, decl_len[0], 1); decl_len[0] = __flowc_st12564; }
 }
   flowc_fuse_pipelines((&(p).arena), src);
   int32_t _setf = flowc_env_replace("FLOWC_CGEN_FILE", path);
@@ -108640,8 +108647,8 @@ int32_t flowc_resolve_emit_one(const char* path, uint8_t* out, int32_t out_cap, 
   flowc_prof_span_end(FLOWC_PROF_CODEGEN, t_gen);
   flowc_prof_carve(FLOWC_PROF_CODEGEN, FLOWC_PROF_MONO, m0, FLOWC_PROF_LOWERING, l0);
   if (sigs != NULL) {
-  { __typeof__(siglen[0]) __flowc_st12600 = flowc_cgen_collect_sigs((p).arena, root, src, sigs, sigcap, siglen[0]); siglen[0] = __flowc_st12600; }
-  { __typeof__(siglen[0]) __flowc_st12614 = flowc_eff_collect((p).arena, root, src, sigs, sigcap, siglen[0]); siglen[0] = __flowc_st12614; }
+  { __typeof__(siglen[0]) __flowc_st12630 = flowc_cgen_collect_sigs((p).arena, root, src, sigs, sigcap, siglen[0]); siglen[0] = __flowc_st12630; }
+  { __typeof__(siglen[0]) __flowc_st12644 = flowc_eff_collect((p).arena, root, src, sigs, sigcap, siglen[0]); siglen[0] = __flowc_st12644; }
 }
   flowc_parser_free(p);
   flow_mem_free(src);
@@ -108915,8 +108922,8 @@ int32_t flowc_bundle_semcheck(uint8_t* all_store, int32_t all_n, const char* sea
 }
   sem_check_program(c);
   sem_report(c);
-  { __typeof__(counts[0]) __flowc_st14063 = sem_error_count(c); counts[0] = __flowc_st14063; }
-  { __typeof__(counts[1]) __flowc_st14069 = sem_fatal_count(c); counts[1] = __flowc_st14069; }
+  { __typeof__(counts[0]) __flowc_st14093 = sem_error_count(c); counts[0] = __flowc_st14093; }
+  { __typeof__(counts[1]) __flowc_st14099 = sem_fatal_count(c); counts[1] = __flowc_st14099; }
   return 0;
 }
 
@@ -109007,6 +109014,8 @@ int32_t flowc_bundle_typecheck_fatal(const char* entry_path, const char* search_
 }
   int32_t total_err = 0;
   int32_t ctx_fatal = 0;
+  uint8_t* enums = (uint8_t*)(flow_mem_malloc_at((int64_t)(FLOWC_RESOLVE_TPL_CAP), "compiler/src/resolve.flow"));
+  int32_t enums_len = 0;
   int32_t mi = 0;
   for (; mi < (norder); mi = mi + 1) {
   uint8_t* slot = (uint8_t*)((order_store + (mi * FLOWC_RESOLVE_PATH_CAP)));
@@ -109029,11 +109038,29 @@ int32_t flowc_bundle_typecheck_fatal(const char* entry_path, const char* search_
   flow_mem_free(path_store);
   return 1;
 }
-  src[nsrc] = 0;
+  int32_t own = nsrc;
+  int32_t plen = nsrc;
+  if (enums != NULL && enums_len > 0 && (nsrc + enums_len) < (flowc_resolve_src_cap - 1)) {
+  int32_t ei = 0;
+#if defined(__clang__)
+#pragma clang loop vectorize(enable) interleave(enable)
+#endif
+  for (; ei < (enums_len); ei = ei + 1) {
+  src[(nsrc + ei)] = enums[ei];
+}
+  plen = (nsrc + enums_len);
+}
+  src[plen] = 0;
   int64_t t_parse = flowc_prof_span_begin();
-  Parser p = flowc_parser_new(src, nsrc, flowc_ast_cap(nsrc, FLOWC_RESOLVE_AST_CAP));
-  int32_t root = flowc_parse_cached((&p), src, nsrc);
+  Parser p = flowc_parser_new(src, plen, flowc_ast_cap(plen, FLOWC_RESOLVE_AST_CAP));
+  int32_t root = flowc_parse_cached((&p), src, plen);
   flowc_prof_span_end(FLOWC_PROF_PARSE, t_parse);
+  if (root >= 0 && (p).err == 0 && enums != NULL) {
+  if (plen > own) {
+  flowc_resolve_unlink_from((p).arena, root, own);
+}
+  enums_len = flowc_resolve_add_decls((p).arena, root, src, own, enums, FLOWC_RESOLVE_TPL_CAP, enums_len, 0);
+}
   if (root < 0 || (p).err != 0) {
   flowc_parser_print_error(p, mpath);
   flowc_parser_free(p);
@@ -109058,6 +109085,7 @@ int32_t flowc_bundle_typecheck_fatal(const char* entry_path, const char* search_
   flowc_tc_seed_export((&ctx), (p).arena, root, src);
   flowc_parser_free(p);
 }
+  flow_mem_free(enums);
   ctx_fatal = (ctx).fatal;
   int64_t t_sem = flowc_prof_span_begin();
   int32_t sc[2] = { 0, 0 };
