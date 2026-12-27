@@ -785,7 +785,7 @@ jobs:
 
   mlir-vs-c-floor:
     name: MLIR vs C parity floor
-    runs-on: ubuntu-24.04
+    runs-on: *flow-runner
     timeout-minutes: 15
     needs: [changes, mlir-vs-c]
     if: needs.changes.outputs.goldens == 'true'

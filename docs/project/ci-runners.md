@@ -9,8 +9,9 @@ The CI workflow (`.github/workflows/ci.yml`) runs on two pools.
 - **flow-vps-1 and flow-vps-2**, self-hosted, labels `self-hosted`, `linux`,
   `x64` and `flow-vps`. The light jobs: Detect changes, the checks job (Doc
   links), the small report jobs that carry required check names, Doc
-  examples, Smoke and CI, and Language tests (with Runtime tests), which
-  measured faster here: about 50 s against 80 s on the hosted pool. The long
+  examples, Smoke, the MLIR parity summary and CI, and Language tests (with
+  Runtime tests), which measured faster here: about 50 s against 80 s on the
+  hosted pool. The long
   jobs stay hosted so they never hold up the two VPS runners that every run
   needs for Detect changes and CI.
 
