@@ -1,0 +1,43 @@
+# Every file that a flow.toml in the repository names under [native] sources
+# exists. A demo moved one folder deeper kept its old "../../lib" paths, which
+# only showed as undefined symbols at link time.
+#
+#   ./flow tool scripts/check_native_sources.flow
+
+import "tools/flow_cli/sys.flow"
+import "scripts/check_lib.flow"
+import std.process { ProcStrs }
+
+function main() -> i32 {
+    let root: string = chk_enter()
+    let files: ptr<ProcStrs> = s_lines(capture(cmd(sl_of3("git", "ls-files", "*flow.toml"))))
+    let mut seen: i32 = 0
+    let mut bad: i32 = 0
+    for i in 0 to sl_len(files) {
+        let file: string = sl_get(files, i)
+        let lines: ptr<ProcStrs> = s_lines(read_text(root + "/" + file))
+        for j in 0 to sl_len(lines) {
+            let line: string = sl_get(lines, j)
+            if s_starts(line, "sources") {
+                # The strings of the list are the odd parts between quotes.
+                let parts: ptr<ProcStrs> = s_split(line, 34)
+                let mut k: i32 = 1
+                while k < sl_len(parts) {
+                    let src: string = root + "/" + path_dirname(file) + "/" + sl_get(parts, k)
+                    seen = seen + 1
+                    if not is_file(src) {
+                        errln(file + ": no such source: " + sl_get(parts, k))
+                        bad = bad + 1
+                    }
+                    k = k + 2
+                }
+            }
+        }
+    }
+    if seen == 0 {
+        errln("check_native_sources: found no sources to check")
+        return 1
+    }
+    outln("check_native_sources: " + s_itoa(seen) + " sources, " + s_itoa(bad) + " missing")
+    return if bad == 0 { 0 } else { 1 }
+}

@@ -100,7 +100,7 @@ function main() -> i32 {
     let width: i32 = 960
     let height: i32 = 640
     flow_vk_set_window_scale(1.0, 0)
-    if flow_vk_2048_init(width, height, "Flow Vulkan Layout UI", 1500) != 0 {
+    if flow_vk_2048_init(width, height, "Flow Vulkan Layout UI", 2048) != 0 {
         return 1
     }
     let renderer: AbiRenderer = abi_renderer_init()
@@ -109,8 +109,9 @@ function main() -> i32 {
     upload_quad_mesh(renderer)
     upload_white_texture(renderer)
 
-    let inst_handle: i32 = abi_renderer_create_instance_buffer(renderer, 1500)
-    let instances: array<f32, 18000> = [0.0]
+    # 2018 tiles, twelve numbers each.
+    let inst_handle: i32 = abi_renderer_create_instance_buffer(renderer, 2048)
+    let instances: array<f32, 24576> = [0.0]
     let count: i32 = layout_ui(instances, i32_to_f32(width), i32_to_f32(height))
 
     while flow_vk_2048_should_close() == 0 && abi_renderer_begin_frame(renderer) == 1 {

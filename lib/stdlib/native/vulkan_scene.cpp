@@ -286,9 +286,13 @@ static std::string pickFileDialog(const char* title) {
     std::vector<std::string> args = {
         "osascript",
         "-e",
+        "on run argv",
+        "-e",
         "set theFile to choose file with prompt (item 1 of argv)",
         "-e",
-        "POSIX path of theFile",
+        "return POSIX path of theFile",
+        "-e",
+        "end run",
         "--",
         prompt
     };
@@ -1646,14 +1650,16 @@ private:
         vkUnmapMemory(device, stagingBufferMemory);
 
         if (needRecreate) {
-            if (textureImageView) {
-                vkDestroyImageView(device, textureImageView, nullptr);
-                textureImageView = VK_NULL_HANDLE;
-            }
+            // The second texture is often the first one again: compare the
+            // two before the first is cleared, or the view is destroyed twice.
             if (textureImageView2 && textureImageView2 != textureImageView) {
                 vkDestroyImageView(device, textureImageView2, nullptr);
             }
             textureImageView2 = VK_NULL_HANDLE;
+            if (textureImageView) {
+                vkDestroyImageView(device, textureImageView, nullptr);
+                textureImageView = VK_NULL_HANDLE;
+            }
             if (textureImage) {
                 vkDestroyImage(device, textureImage, nullptr);
                 textureImage = VK_NULL_HANDLE;

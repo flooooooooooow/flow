@@ -709,6 +709,9 @@ jobs:
       - name: Package dependency goldens (install, sync, add, search, info)
         run: ./flow tool scripts/check_pkg_parity.flow
 
+      - name: Native sources named by flow.toml exist
+        run: ./flow tool scripts/check_native_sources.flow
+
       - name: GPU shader goldens (flow gpu)
         run: ./flow tool tests/gpu/run.flow
 

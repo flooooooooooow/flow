@@ -11,6 +11,10 @@
 #include <string>
 #include <vector>
 
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
 namespace {
 
 struct Config {
@@ -23,6 +27,25 @@ struct Config {
 };
 
 Config g_config;
+
+// Compile a shader when its .spv is missing or older than the source.
+static void ensureShader(const std::string& src) {
+    const std::string spv = src + ".spv";
+    struct stat a{};
+    struct stat b{};
+    if (stat(src.c_str(), &a) != 0 || (stat(spv.c_str(), &b) == 0 && a.st_mtime <= b.st_mtime)) {
+        return;
+    }
+    const pid_t pid = fork();
+    if (pid == 0) {
+        execlp("glslangValidator", "glslangValidator", "-V", src.c_str(), "-o", spv.c_str(), static_cast<char*>(nullptr));
+        _exit(127);
+    }
+    int status = 0;
+    if (pid < 0 || waitpid(pid, &status, 0) < 0 || !WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+        throw std::runtime_error("failed to compile " + src + " with glslangValidator");
+    }
+}
 
 const std::vector<const char*> kValidationLayers = {
     "VK_LAYER_KHRONOS_validation",
@@ -484,6 +507,8 @@ private:
     }
 
     void createGraphicsPipeline() {
+        ensureShader("examples/demos/vulkan_triangle/shaders/triangle.vert");
+        ensureShader("examples/demos/vulkan_triangle/shaders/triangle.frag");
         auto vertShaderCode = readFile("examples/demos/vulkan_triangle/shaders/triangle.vert.spv");
         auto fragShaderCode = readFile("examples/demos/vulkan_triangle/shaders/triangle.frag.spv");
 
