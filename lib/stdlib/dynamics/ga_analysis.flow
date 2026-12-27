@@ -11,6 +11,11 @@ import "stdlib/dynamics/gramian.flow"
 
 extern {
     function sqrt(x: f64) -> f64
+    function fabs(x: f64) -> f64
+    function log(x: f64) -> f64
+    function exp(x: f64) -> f64
+    function calloc(n: i64, size: i64) -> ptr<void>
+    function free(p: ptr<void>)
 }
 
 struct GAAnalysisReport {
@@ -69,6 +74,50 @@ function matrix_spectral_radius_2x2(m: Matrix) -> f64 {
     if a2 < 0.0 { a2 = 0.0 - a2 }
     if a1 > a2 { return a1 }
     return a2
+}
+
+# Spectral radius of a square matrix of any size. For more than two states
+# it squares the matrix 48 times, scaling by the Frobenius norm each time:
+# the norm of A^k, to the power 1/k, tends to the spectral radius.
+function matrix_spectral_radius(m: Matrix) -> f64 {
+    let n: i32 = m.rows
+    if n <= 0 { return 0.0 }
+    if n == 1 { return fabs(matrix_get(m, 0, 0)) }
+    if n == 2 { return matrix_spectral_radius_2x2(m) }
+    let size: i32 = n * n
+    let cur: ptr<f64> = calloc(size as i64, 8) as ptr<f64>
+    let next: ptr<f64> = calloc(size as i64, 8) as ptr<f64>
+    for i in 0 to size { cur[i] = m.data[i] }
+    let mut log_radius: f64 = 0.0
+    let mut weight: f64 = 1.0
+    let mut zero: i32 = 0
+    let mut step: i32 = 0
+    while step < 48 and zero == 0 {
+        let mut sum: f64 = 0.0
+        for i in 0 to size { sum = sum + cur[i] * cur[i] }
+        let norm: f64 = sqrt(sum)
+        if norm == 0.0 {
+            # A power of the matrix is zero, so every eigenvalue is.
+            zero = 1
+        } else {
+            log_radius = log_radius + weight * log(norm)
+            weight = weight * 0.5
+            for i in 0 to size { cur[i] = cur[i] / norm }
+            for r in 0 to n {
+                for c in 0 to n {
+                    let mut dot: f64 = 0.0
+                    for k in 0 to n { dot = dot + cur[r * n + k] * cur[k * n + c] }
+                    next[r * n + c] = dot
+                }
+            }
+            for i in 0 to size { cur[i] = next[i] }
+        }
+        step = step + 1
+    }
+    free(cur as ptr<void>)
+    free(next as ptr<void>)
+    if zero == 1 { return 0.0 }
+    return exp(log_radius)
 }
 
 # Evolve GA gains while recording per-generation best cost history.
@@ -180,10 +229,10 @@ function ga_analyze_control_search(
     let evolved: f64 = ga_rollout_cost(plant, best_k1[0], best_k2[0], steps)
 
     let controllable: i32 = is_controllable(plant, ctrl_buf, ap_buf, blk_buf, na_buf, rk_buf)
-    let rho_open: f64 = matrix_spectral_radius_2x2(plant.A)
+    let rho_open: f64 = matrix_spectral_radius(plant.A)
 
     let closed: DynamicalSystem = ga_closed_loop_matrix(plant, best_k1[0], best_k2[0], acl_buf, bk_buf)
-    let rho_closed: f64 = matrix_spectral_radius_2x2(closed.A)
+    let rho_closed: f64 = matrix_spectral_radius(closed.A)
     let mut stable: i32 = 0
     if rho_closed < 1.0 {
         stable = 1

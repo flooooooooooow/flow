@@ -56,7 +56,7 @@ function main() -> i32 {
     let mut lin_ok: i32 = 0
     lin_ok = is_controllable(__dsys_Pendulum_lin, __dsys_b5, __dsys_b6, __dsys_b7, __dsys_b8, __dsys_b9)
     let mut lin_rho: f64 = 0.0
-    lin_rho = matrix_spectral_radius_2x2(__dsys_Pendulum_lin.A)
+    lin_rho = matrix_spectral_radius(__dsys_Pendulum_lin.A)
     # --- end dsys DSL expansion ---
 
     println("")

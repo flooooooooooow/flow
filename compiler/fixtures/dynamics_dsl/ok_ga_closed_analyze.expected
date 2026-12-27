@@ -24,11 +24,11 @@ function main() -> i32 {
     let __dsys_b0: array<f64, 4> = [0.0, 0.0, 0.0, 0.0]
     let __dsys_b1: array<f64, 4> = [0.0, 0.0, 0.0, 0.0]
     let __cl_plant: DynamicalSystem = ga_closed_loop_matrix(__dsys_plant, k1, k2, __dsys_b0, __dsys_b1)
-    let mut rho_cl: f64 = matrix_spectral_radius_2x2(__cl_plant.A)
+    let mut rho_cl: f64 = matrix_spectral_radius(__cl_plant.A)
     let mut E_cl: f64 = ga_closed_loop_energy(__cl_plant, 50)
     let mut E_missing: f64 = ga_closed_loop_energy(__cl_plant, 50)
     let mut stable_cl: i32 = 0
-    if matrix_spectral_radius_2x2(__cl_plant.A) < 1.0 { stable_cl = 1 }
+    if matrix_spectral_radius(__cl_plant.A) < 1.0 { stable_cl = 1 }
     let mut report: GAAnalysisReport = GAAnalysisReport {
         plant_controllable: 0, plant_spectral_radius: 0.0,
         closed_spectral_radius: 0.0, gramian_open_finite: 0.0,

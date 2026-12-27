@@ -281,6 +281,7 @@ struct GAAnalysisReport {
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `ga_closed_loop_matrix` | `(sys: DynamicalSystem, k1: f64, k2: f64, acl_buf, bk_buf: ptr<f64>) -> DynamicalSystem` | Closed loop `x+ = (A - B K) x` for `K = [k1, k2]` |
+| `matrix_spectral_radius` | `(m: Matrix) -> f64` | Spectral radius of a square matrix of any size |
 | `matrix_spectral_radius_2x2` | `(m: Matrix) -> f64` | Exact spectral radius of a 2x2 (handles complex pairs) |
 | `ga_evolve_traced` | `(sys, steps, cfg, k1_pop, k2_pop, fit_pop, best_k1, best_k2, cost_history) -> f64` | `ga_evolve_control` + per-generation best-cost history |
 | `ga_closed_loop_energy` | `(closed: DynamicalSystem, steps: i32) -> f64` | `sum(x'x)` from `x0 = [1, 0]` under zero input |
@@ -295,7 +296,7 @@ let mut acl: array<f64, 4> = [0.0, 0.0, 0.0, 0.0]
 let mut bk: array<f64, 4> = [0.0, 0.0, 0.0, 0.0]
 
 let closed: DynamicalSystem = ga_closed_loop_matrix(sys, 2.5, 3.5, acl, bk)
-let rho: f64 = matrix_spectral_radius_2x2(closed.A)   # < 1.0 → stable
+let rho: f64 = matrix_spectral_radius(closed.A)   # < 1.0 → stable
 ```
 
 Full demo: [`examples/dynamics/ga_full_analysis.flow`](../../examples/dynamics/ga_full_analysis.flow).

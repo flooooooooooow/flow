@@ -42,7 +42,7 @@ function main() -> i32 {
     let mut plant_ok: i32 = 0
     plant_ok = is_controllable(__dsys_plant, __dsys_b5, __dsys_b6, __dsys_b7, __dsys_b8, __dsys_b9)
     let mut rho_open: f64 = 0.0
-    rho_open = matrix_spectral_radius_2x2(__dsys_plant.A)
+    rho_open = matrix_spectral_radius(__dsys_plant.A)
     let __dsys_b10: array<f64, 4> = [0.0, 0.0, 0.0, 0.0]
     let __dsys_b11: array<f64, 4> = [0.0, 0.0, 0.0, 0.0]
     let __dsys_b12: array<f64, 4> = [0.0, 0.0, 0.0, 0.0]
@@ -65,10 +65,10 @@ function main() -> i32 {
     let __dsys_b14: array<f64, 4> = [0.0, 0.0, 0.0, 0.0]
     let __dsys_b15: array<f64, 4> = [0.0, 0.0, 0.0, 0.0]
     let __cl_plant: DynamicalSystem = ga_closed_loop_matrix(__dsys_plant, k1, k2, __dsys_b14, __dsys_b15)
-    let mut rho_cl: f64 = matrix_spectral_radius_2x2(__cl_plant.A)
+    let mut rho_cl: f64 = matrix_spectral_radius(__cl_plant.A)
     let mut E_cl: f64 = ga_closed_loop_energy(__cl_plant, 60)
     let mut stable_cl: i32 = 0
-    if matrix_spectral_radius_2x2(__cl_plant.A) < 1.0 { stable_cl = 1 }
+    if matrix_spectral_radius(__cl_plant.A) < 1.0 { stable_cl = 1 }
     # --- end dsys DSL expansion ---
 
     println("")

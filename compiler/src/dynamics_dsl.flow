@@ -3716,7 +3716,7 @@ function dy_compile(c: ptr<DyC>, g: ptr<Dp>, b: ptr<ByteBuf>) -> i32 {
                 dy_pn(b, c, var)
                 bb_puts(b, ": f64 = 0.0\n    ")
                 dy_pn(b, c, var)
-                bb_puts(b, " = matrix_spectral_radius_2x2(__dsys_")
+                bb_puts(b, " = matrix_spectral_radius(__dsys_")
                 dy_pn(b, c, sys)
                 bb_puts(b, ".A)\n")
             }
@@ -3832,14 +3832,14 @@ function dy_compile(c: ptr<DyC>, g: ptr<Dp>, b: ptr<ByteBuf>) -> i32 {
             if kind3 == 5 {
                 bb_puts(b, "    let mut ")
                 dy_pn(b, c, var3)
-                bb_puts(b, ": f64 = matrix_spectral_radius_2x2(__cl_")
+                bb_puts(b, ": f64 = matrix_spectral_radius(__cl_")
                 dy_pn(b, c, sys3)
                 bb_puts(b, ".A)\n")
             }
             if kind3 == 6 {
                 bb_puts(b, "    let mut ")
                 dy_pn(b, c, var3)
-                bb_puts(b, ": i32 = 0\n    if matrix_spectral_radius_2x2(__cl_")
+                bb_puts(b, ": i32 = 0\n    if matrix_spectral_radius(__cl_")
                 dy_pn(b, c, sys3)
                 bb_puts(b, ".A) < 1.0 { ")
                 dy_pn(b, c, var3)
