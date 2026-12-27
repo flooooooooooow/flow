@@ -4,6 +4,8 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- Compiler (C backend): indexing a string gives a `u8`, as the type checker and the MLIR backend have
+  it. The C read a plain `char`, so on most targets a byte above 127 came out negative.
 - Compiler (C and MLIR backends): a generic struct is defined wherever generic code needs it. MLIR
   refused a program where only a generic function names one, as in `let b = make<f64>(2.5)`. C did
   not compile a generic struct whose field is another generic struct that the program had not named

@@ -9271,6 +9271,12 @@ function flowc_cgen_emit_expr_inner(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
             flowc_cgen_putc(w, 93)
             return
         }
+        # A string is a `const char*` in C, and char may be signed. Its
+        # elements are u8.
+        let string_byte: i32 = if idx_lv == 0 { flowc_cgen_expr_is_string(w, arena, src, arena.nodes[id].a) } else { 0 }
+        if string_byte == 1 {
+            flowc_cgen_puts(w, "((uint8_t)")
+        }
         # `(p as ptr<T>)[i]`: the cast needs its own parentheses, or C
         # indexes before it casts.
         if arena.nodes[arena.nodes[id].a].kind == AST_CAST {
@@ -9296,6 +9302,9 @@ function flowc_cgen_emit_expr_inner(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
         flowc_cgen_emit_expr(w, arena, src, arena.nodes[id].b)
         w[0].lval = idx_lv
         flowc_cgen_putc(w, 93)
+        if string_byte == 1 {
+            flowc_cgen_putc(w, 41)
+        }
         return
     }
     if kind == AST_CALL {
