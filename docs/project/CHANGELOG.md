@@ -4,6 +4,10 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- C backend: signed integers wrap on overflow, as they do on the MLIR backend. C leaves signed
+  overflow undefined, so at `-O2` clang could decide that `x + 1 > x` always holds. The `flow`
+  commands now pass `-fwrapv`. `FLOW_SANITIZE=ub` leaves the flag out and still reports overflow.
+  Pass `-fwrapv` when you compile emitted C yourself.
 - Compiler: a generic call can leave out its type arguments. `wrap(7)` means `wrap<i32>(7)`, for a
   function of the module or an imported one. When the arguments do not give a type parameter, the
   checker says which one and how to write the call. Covered by
