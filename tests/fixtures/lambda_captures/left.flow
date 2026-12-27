@@ -26,3 +26,8 @@ export function left_paint(v: i32) -> i32 {
 export const RATIO: f64 = 0.25
 
 export const LABEL: string = "left"
+
+# A plain call of the private function, with no closure in between.
+export function left_direct(v: i32) -> i32 {
+    return paint(v) * 10
+}
