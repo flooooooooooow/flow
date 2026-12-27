@@ -18,5 +18,11 @@ function main() -> i32 {
     if right_direct(10) != 120 {
         return 4
     }
+    if left_box(7) != 7 {
+        return 5
+    }
+    if right_box(8) != 8 {
+        return 6
+    }
     return 0
 }

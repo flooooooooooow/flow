@@ -4,6 +4,32 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- Compiler (C and MLIR backends): a generic struct is defined wherever generic code needs it. MLIR
+  refused a program where only a generic function names one, as in `let b = make<f64>(2.5)`. C did
+  not compile a generic struct whose field is another generic struct that the program had not named
+  earlier.
+- Compiler (C and MLIR backends): leaving a `handle` block by `return`, `break`, `continue` or `?` puts
+  the previous handler back. It used to stay installed, so the caller's next operation went to the
+  handler of a block that was over. A pending `defer` from outside the block runs under the outer
+  handler. On MLIR, a lambda written inside a `handle` uses the handler in force when it is called, as
+  on C, and its `return` no longer runs the defers of the function around it.
+- Compiler (MLIR backend): three things that only built on the C backend now build. A generic struct
+  literal takes its type arguments from its fields or annotation, as in `Box { value: 1.5 }`. A
+  parameter may be typed by an effect, `c: Counter` or `c: capability Counter`, and a call inside a
+  `handle` may leave it out. `extern const` reads a C macro or expression through the C compiled next
+  to the program.
+- Compiler (C backend): a call that leaves out a capability parameter compiles when the function
+  returns a struct, and the C expression of an `extern const` may hold a quoted string.
+- Compiler (MLIR backend): `r?` is lowered. A program with a `FiberAsync` or
+  `FiberCont` capability runs `main` on a fiber, so `delay` and a continuation
+  shift suspend it. `type_family_id<T>()` and the other type functions link for
+  struct types.
+- Compiler (both backends): a type function called in a generic answers for the
+  type of the call. It used to answer for the name of the type parameter.
+- Compiler (C backend): a generic function that returns a struct links in a program with no
+  imports on the C backend. The call used the name without its type
+  suffix. The struct is also defined when only the generic function
+  names it, as in `let b = make<f64>(2.5)`.
 - Compiler (MLIR backend): several programs that built and gave wrong results
   now match the C backend. An array bound to a second name is a copy; `&a` of
   an array is its address; a struct local with no initializer has storage;

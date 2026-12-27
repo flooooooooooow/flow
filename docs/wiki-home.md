@@ -41,73 +41,33 @@ C / MLIR backends.
 
 ## Documentation
 
-Choose a path by what you want to do. Learning, reference material, interactive examples and project information have distinct entry points.
+Choose a destination for your next task.
 
 <nav class="wiki-doc-index" aria-label="Documentation sections">
 
-<a class="wiki-doc" href="README.md">
-<strong>Documentation guide</strong>
-<span>Find the right learning path, language reference, live environment or contribution guide without browsing the entire sidebar.</span>
+<a class="wiki-doc" href="getting-started.md">
+<strong>Start</strong>
+<span>Install Flow and run a first program.</span>
 </a>
 
 <a class="wiki-doc" href="book/README.md">
-<strong>The Flow Book</strong>
-<span>Guided chapters from first program through effects, evolution, autodiff, and media.</span>
+<strong>Learn</strong>
+<span>Follow the book and practise with chapter exercises.</span>
 </a>
 
-<a class="wiki-doc" href="tutorials/index.html">
-<strong>Interactive tutorials</strong>
-<span>Browser lessons with a live runner: beginner tracks through graphics, shaders, and RT audio.</span>
+<a class="wiki-doc" href="guides/README.md">
+<strong>Build</strong>
+<span>Find guides for simulations, audio, graphics, GPU work, ML, and systems.</span>
 </a>
 
-<a class="wiki-doc" href="getting-started.md">
-<strong>Install &amp; quick start</strong>
-<span>Clone, compile <code>hello_world</code>, open a native window, run the test suite.</span>
+<a class="wiki-doc" href="language/README.md">
+<strong>Reference</strong>
+<span>Look up language rules, library functions, and commands.</span>
 </a>
 
-<a class="wiki-doc" href="start-here.md">
-<strong>Start here (beginners)</strong>
-<span>Zero-to-running path for people new to programming or new to Flow.</span>
-</a>
-
-<a class="wiki-doc" href="effects-showcase.md">
-<strong>Effects &amp; capabilities cookbook</strong>
-<span>24 concrete patterns: handler swaps, nested scopes, multi-effect capabilities, DI, testing, strict rows, state policy, retry, timeout, and async.</span>
-</a>
-
-<a class="wiki-doc" href="demos/overview.md">
-<strong>Demo showcase</strong>
-<span>A visual front door into shaders, games, 3D, morphogenesis, neuroscience, planets, evolution and live WASM.</span>
-</a>
-
-<a class="wiki-doc" href="language/spec-index.md">
-<strong>Language reference</strong>
-<span>Spec index, syntax, types, modules, grammar, spans, WASM, graphics.</span>
-</a>
-
-<a class="wiki-doc" href="library/stdlib-reference.md">
-<strong>Standard library</strong>
-<span>Core APIs, autodiff, audio DSP, RT safety, and memory helpers.</span>
-</a>
-
-<a class="wiki-doc" href="DEVELOPMENT.md">
-<strong>CLI &amp; tooling</strong>
-<span>Commands, LSP, targets, and how to work on the compiler itself.</span>
-</a>
-
-<a class="wiki-doc" href="vision.md">
-<strong>Vision</strong>
-<span>Why evolution is the primary abstraction, and what that buys you at compile time.</span>
-</a>
-
-<a class="wiki-doc" href="comparison.md">
-<strong>Comparison</strong>
-<span>Flow vs C, Rust, Zig, Mojo, and the MATLAB / Simulink lane.</span>
-</a>
-
-<a class="wiki-doc" href="third-party/flow-verify.md">
-<strong>Optional proofs</strong>
-<span>flow-verify is third-party. Useful for formal claims; not required to write Flow.</span>
+<a class="wiki-doc" href="project/README.md">
+<strong>Contribute</strong>
+<span>Work on the compiler, documentation, or project tools.</span>
 </a>
 
 </nav>
@@ -197,7 +157,7 @@ let q: Dual = quadratic(x, 2.0, 3.0, 1.0)
 # q.val = 15, q.grad = 11
 ```
 
-<p class="wiki-showcase-more"><a href="library/autodiff-guide.md">Autodiff guide →</a></p>
+<p class="wiki-showcase-more"><a href="library/autodiff.md">Autodiff guide →</a></p>
 </div>
 
 </div>
@@ -268,7 +228,7 @@ cd flow
 ./flow test --strict --tier2                    # type-check + corpus
 ```
 
-More detail: [Quick start](getting-started.md) · [CLI reference](DEVELOPMENT.md) · [Start here](start-here.md)
+More detail: [Quick start](getting-started.md) · [CLI reference](book/appendix-c-command-reference.md) · [Terminal help](start-here.md)
 
 Everyday commands:
 
