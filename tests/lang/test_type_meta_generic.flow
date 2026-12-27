@@ -1,0 +1,32 @@
+# type_family_id<T>() and its kin inside a generic function answer for the type
+# the call was made with. Returns 0, or the number of the failing check.
+
+struct Pixel {
+    x: i32
+    y: i32
+}
+
+struct Wide {
+    n: i64
+    flag: bool
+}
+
+function family<T>(value: T) -> u64 {
+    return type_family_id<T>()
+}
+
+function alignment<T>(value: T) -> i64 {
+    return alignof<T>()
+}
+
+function main() -> i32 {
+    let p: Pixel = Pixel { x: 1, y: 2 }
+    let w: Wide = Wide { n: 3, flag: true }
+    if family<Pixel>(p) != type_family_id<Pixel>() { return 1 }
+    if family<Wide>(w) != type_family_id<Wide>() { return 2 }
+    if family<Pixel>(p) == family<Wide>(w) { return 3 }
+    if alignment<Pixel>(p) != 4 { return 4 }
+    if alignment<Wide>(w) != 8 { return 5 }
+    if type_member_count<Wide>() != 2 { return 6 }
+    return 0
+}
