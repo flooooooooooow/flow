@@ -25,6 +25,10 @@ jobs:
         env:
           CFLAGS: -O0
         run: ./compiler/scripts/bootstrap_from_c.sh --regen
+      - name: Verify Linux generated-C fingerprints
+        run: ./flow tool tests/cli/run.flow compile_hello compile_isolated_root python_source
+      - name: Verify native channel replay after prelude changes
+        run: ./flow test-scripts channel_fifo_replay
       - uses: actions/upload-artifact@v4
         with:
           name: windows-compiler-source

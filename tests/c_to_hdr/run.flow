@@ -1,8 +1,9 @@
 # Golden check for scripts/tools/c_to_hdr, the header derivation that
 # compiler/scripts/roundtrip.flow runs on each Stage-A module.
 #
-# Each NAME.c here has NAME.h.expect, the header the retired
-# compiler/scripts/flowc_c_to_hdr.py wrote for it. token_flowc.c and
+# Each NAME.c here has NAME.h.expect. The fixtures originated with the
+# retired compiler/scripts/flowc_c_to_hdr.py and now preserve include guards.
+# token_flowc.c and
 # overload_table_flowc.c are real roundtrip emits; the others cover CRLF
 # input, a missing final newline, an empty file, Unicode line breaks and the
 # edge cases of the three patterns. Also checks the usage error (exit 2) and
