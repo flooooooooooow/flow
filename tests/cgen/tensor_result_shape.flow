@@ -1,0 +1,35 @@
+# A tensor returned by a library call keeps every field. The MLIR backend
+# dropped the last two dimensions of a tensor_matmul result, so the next
+# tensor sized from it was allocated from an undefined value.
+import "stdlib/tensor.flow"
+
+function show(name: string, t: Tensor) -> void {
+    print(name)
+    print(" size ")
+    print(t.size)
+    print(" dims ")
+    print(t.dim0)
+    print(" ")
+    print(t.dim1)
+    print(" ")
+    print(t.dim2)
+    print(" ")
+    print(t.dim3)
+    print(" last ")
+    println(t.data[t.size - 1])
+}
+
+function main() -> i32 {
+    let a: Tensor = tensor_fill(2, 3, 1, 1, 2.0)
+    let b: Tensor = tensor_fill(3, 5, 1, 1, 0.5)
+    let c: Tensor = tensor_matmul(a, b)
+    show("matmul", c)
+    let r: Tensor = tensor_relu(c)
+    show("relu", r)
+    let d: Tensor = tensor_matmul(r, tensor_fill(5, 4, 1, 1, 1.0))
+    show("again", d)
+    show("add", tensor_add(c, r))
+    show("scale", tensor_scale(c, 3.0))
+    show("shift", tensor_add_scalar(tensor_mul(c, r), 1.0))
+    return c.dim2 * 10 + r.dim3
+}

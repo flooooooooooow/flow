@@ -1,0 +1,12 @@
+# Module arrays: `[v; N]`, and a short literal over a large array. The MLIR
+# backend refused the first and wrote out every element of the second.
+
+let mut frame: array<u8, 786432> = [0, 0, 0, 0]
+let mut ones: array<i32, 1000> = [1; 1000]
+let mut part: array<i32, 8> = [5, 6]
+let mut fl: array<f64, 500> = [0.5; 500]
+
+function main() -> i32 {
+    println(frame[786431] as i32, ones[0], ones[999], part[1], part[7], fl[499])
+    return 0
+}

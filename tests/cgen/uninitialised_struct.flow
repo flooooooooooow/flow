@@ -1,0 +1,43 @@
+# A local declared without a value has storage: its fields and elements are
+# written one at a time, in loops as well.
+
+struct Row {
+    cells: array<f32, 8>,
+    n: i32
+}
+
+struct Big {
+    data: array<f64, 20000>,
+    n: i32
+}
+
+function filled() -> Row {
+    let mut r: Row;
+    let mut i: i32 = 0
+    while i < 8 {
+        r.cells[i] = (i as f32) * 0.5
+        i = i + 1
+    }
+    r.n = i
+    return r
+}
+
+function main() -> i32 {
+    let r: Row = filled()
+    println(r.cells[0], r.cells[3], r.cells[7], r.n)
+
+    let mut last: i32;
+    for i in 0..5 {
+        last = i * i
+    }
+    println(last)
+
+    let mut big: Big;
+    big.n = 0
+    for i in 0..20000 {
+        big.data[i] = i as f64
+        big.n = big.n + 1
+    }
+    println(big.data[19999], big.n)
+    return 0
+}

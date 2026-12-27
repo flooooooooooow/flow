@@ -1,0 +1,17 @@
+# A struct field that holds a function: a named one, a lambda and a lambda
+# with a capture.
+struct Op { f: (i32) -> i32, seed: i32 }
+function twice(x: i32) -> i32 { return x * 2 }
+function main() -> i32 {
+    let a: Op = Op { f: twice, seed: 21 }
+    let g: (i32) -> i32 = a.f
+    println(g(a.seed))
+    let k: i32 = 3
+    let b: Op = Op { f: |x: i32| -> i32 { return x + k }, seed: 5 }
+    let h: (i32) -> i32 = b.f
+    println(h(b.seed))
+    let c: Op = Op { f: |x: i32| -> i32 { return x - 1 }, seed: 5 }
+    let m: (i32) -> i32 = c.f
+    println(m(c.seed))
+    return 0
+}

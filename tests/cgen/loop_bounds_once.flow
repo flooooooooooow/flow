@@ -1,0 +1,84 @@
+# The ends of a range are read once, before the loop.
+
+struct Box {
+    n: i32
+}
+
+let mut calls: i32 = 0
+let mut shared: i32 = 4
+
+function limit(n: i32) -> i32 {
+    calls = calls + 1
+    return n
+}
+
+function shrink() {
+    shared = shared - 1
+}
+
+function report(name: string, turns: i32) {
+    println(name, turns, "calls", calls)
+    calls = 0
+}
+
+function through_pointer(b: ptr<Box>) -> i32 {
+    let mut turns: i32 = 0
+    for i in 0..b.n {
+        b.n = b.n - 1
+        turns = turns + 1
+    }
+    return turns
+}
+
+function main() -> i32 {
+    let mut n: i32 = 6
+    let mut turns: i32 = 0
+    for i in 0..n {
+        n = n - 1
+        turns = turns + 1
+    }
+    report("variable", turns)
+
+    turns = 0
+    for i in limit(1)..limit(5) {
+        turns = turns + 1
+    }
+    report("calls", turns)
+
+    turns = 0
+    for i in 0 to limit(12) step 3 {
+        turns = turns + 1
+    }
+    report("stepped", turns)
+
+    let mut b: Box = Box { n: 4 }
+    turns = 0
+    for i in 0..b.n {
+        b.n = b.n + 1
+        turns = turns + 1
+        if turns > 50 {
+            break
+        }
+    }
+    report("field", turns)
+    b.n = 6
+    report("pointer", through_pointer(&b))
+
+    turns = 0
+    for i in 0..shared {
+        shrink()
+        turns = turns + 1
+    }
+    report("module", turns)
+
+    let mut m: i32 = 3
+    turns = 0
+    for i in m..0 {
+        m = m - 1
+        for k in 0..m {
+            turns = turns + 1
+        }
+    }
+    report("nested", turns)
+    return 0
+}

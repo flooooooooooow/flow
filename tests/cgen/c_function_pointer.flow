@@ -1,0 +1,27 @@
+# cfn(A) -> R is a plain C function pointer: from dlsym or a Flow function,
+# reassigned, and passed on.
+
+extern {
+    function dlsym(handle: ptr<void>, name: ptr<u8>) -> ptr<void>
+    function dlopen(path: ptr<u8>, mode: i32) -> ptr<void>
+}
+
+let LABEL: string = "result"
+
+function twice(x: f64) -> f64 {
+    return x * 2.0
+}
+
+function apply(f: cfn(f64) -> f64, x: f64) -> f64 {
+    return f(f(x))
+}
+
+function main() -> i32 {
+    let this_program: ptr<void> = dlopen(null as ptr<u8>, 1)
+    let root: cfn(f64) -> f64 = dlsym(this_program, "sqrt") as cfn(f64) -> f64
+    println(LABEL, root(49.0), apply(root, 81.0))
+    let mut f: cfn(f64) -> f64 = root
+    f = twice as ptr<void> as cfn(f64) -> f64
+    println(LABEL, f(4.0), apply(f, 1.5))
+    return 0
+}

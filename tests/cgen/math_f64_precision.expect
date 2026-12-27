@@ -1,0 +1,8 @@
+# f64 arguments call the double functions, f32 arguments the float ones.
++ show(sin(x));
++ sinf(narrow)
+- sinf(x)
+- fabsf(
+- sqrtf(
+- powf(
+- expf(

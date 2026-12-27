@@ -1,0 +1,51 @@
+exit 0
+stdout get 4
+stdout get 5
+stdout nested ok 5
+stdout get -4
+stdout nested failed negative
+stdout note 1
+stdout get 2
+stdout note 3
+stdout note 6
+stdout get 3
+stdout ordered ok 9
+stdout note 1
+stdout get -1
+stdout ordered failed negative
+stdout get 6
+stdout used 6
+stdout closed 6
+stdout deferred ok 6
+stdout get -6
+stdout closed -6
+stdout deferred failed negative
+stdout branches ok 100
+stdout get 5
+stdout branches ok 200
+stdout get 6
+stdout branches ok 300
+stdout get -5
+stdout branches failed negative
+stdout or
+stdout sides ok 7
+stdout get 30
+stdout get 21
+stdout get 0
+stdout sides ok 0
+stdout get 3
+stdout and
+stdout get -6
+stdout sides failed negative
+stdout get 0
+stdout get 1
+stdout get 2
+stdout get 3
+stdout get 3
+stdout get 0
+stdout get 1
+stdout get 2
+stdout count ok 34
+stdout get 0
+stdout get -1
+stdout count failed negative

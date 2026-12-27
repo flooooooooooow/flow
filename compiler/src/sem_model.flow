@@ -1990,6 +1990,10 @@ export function sem_can_cast(c: ptr<Sem>, actual: i32, target: i32) -> bool {
     if sem_ty_eq(c.t, actual, target) {
         return true
     }
+    # `v as f64` for a T: the instantiation decides.
+    if sem_is_type_param(c, actual) or sem_is_type_param(c, target) {
+        return true
+    }
     let ad: ptr<SemIntVec> = sem_dims_of(c, actual)
     let td: ptr<SemIntVec> = sem_dims_of(c, target)
     if ad != null and td != null {

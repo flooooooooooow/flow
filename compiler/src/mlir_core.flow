@@ -227,6 +227,8 @@ export struct Mlg {
     # undeclared callees (mlg_emit_unknown_call): name, parameter types
     # (16 per callee) and result
     uk_ns: ptr<i32>,
+    # 1 for the float form (sinf) of a math call.
+    uk_f32: ptr<i32>,
     uk_ne: ptr<i32>,
     uk_np: ptr<i32>,
     uk_rt: ptr<i32>,

@@ -1,0 +1,23 @@
+# `_ui_state`, the implicit layout pointer, can be read and assigned.
+
+extern {
+    function malloc(size: i64) -> ptr<i32>
+}
+
+function counter() -> ptr<i32> {
+    if _ui_state == null {
+        let p: ptr<i32> = malloc(4)
+        p[0] = 0
+        _ui_state = p
+    }
+    return _ui_state as ptr<i32>
+}
+
+function main() -> i32 {
+    for i in 0..3 {
+        let c: ptr<i32> = counter()
+        c[0] = c[0] + 1
+    }
+    println("count", counter()[0])
+    return 0
+}

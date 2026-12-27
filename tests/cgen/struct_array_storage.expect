@@ -1,0 +1,5 @@
+exit 0
+stdout 168
+stdout returned 1.500000 4 3.500000 6 20 8.500000
+stdout assigned 2.500000 3.500000 6
+stdout big 49995000 0.500000 4

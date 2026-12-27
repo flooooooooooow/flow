@@ -1,0 +1,69 @@
+# Every call in a field or index chain runs once.
+
+struct Leaf {
+    n: i32,
+    m: i32
+}
+
+struct Box {
+    inner: Leaf,
+    link: ptr<Leaf>,
+    row: array<i32, 4>
+}
+
+let mut calls: i32 = 0
+let mut leaf: Leaf = Leaf { n: 1, m: 2 }
+
+function next() -> i32 {
+    calls = calls + 1
+    return calls % 2
+}
+
+function at() -> ptr<Leaf> {
+    calls = calls + 1
+    return &leaf
+}
+
+function whole() -> Leaf {
+    calls = calls + 1
+    return leaf
+}
+
+function box_at(b: ptr<Box>) -> ptr<Box> {
+    calls = calls + 1
+    return b
+}
+
+function counted(name: string, value: i32) {
+    println(name, value, "calls", calls)
+    calls = 0
+}
+
+function main() -> i32 {
+    let mut leaves: array<Leaf, 2> = [Leaf { n: 10, m: 11 }, Leaf { n: 20, m: 21 }]
+    let mut boxes: array<Box, 2> = [
+        Box { inner: Leaf { n: 3, m: 4 }, link: &leaf, row: [1, 2, 3, 4] },
+        Box { inner: Leaf { n: 5, m: 6 }, link: &leaf, row: [5, 6, 7, 8] }]
+    let b: ptr<Box> = &boxes[0]
+
+    counted("index", leaves[next()].n)
+    counted("pointer", at().m)
+    counted("cast", (at() as ptr<Leaf>).n)
+    counted("value", whole().m)
+    counted("nested", boxes[next()].inner.m)
+    counted("link", boxes[next()].link.m)
+    counted("row", boxes[next()].row[next()])
+    counted("chain", box_at(b).inner.n)
+    counted("chain link", box_at(b).link.m)
+    counted("chain row", box_at(b).row[2])
+
+    leaves[next()].n = 30
+    counted("store index", leaves[1].n)
+    at().m = 7
+    counted("store pointer", leaf.m)
+    box_at(b).inner.m = 8
+    counted("store chain", boxes[0].inner.m)
+    box_at(b).row[next()] = 9
+    counted("store row", boxes[0].row[0])
+    return 0
+}

@@ -1,0 +1,14 @@
+# A deferred expression runs while the function returns, so a `?` in it has
+# nowhere to return to. The C backend overflowed its stack on one.
+struct Result_i32_string { is_ok: bool, value: i32, error: string }
+function get(n: i32) -> Result_i32_string {
+    return Result_i32_string { is_ok: n > 0, value: n, error: "" }
+}
+function run(n: i32) -> Result_i32_string {
+    defer println(get(n)?)
+    return get(n)
+}
+function main() -> i32 {
+    println(run(0).is_ok)
+    return 0
+}

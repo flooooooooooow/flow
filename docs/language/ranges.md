@@ -34,6 +34,10 @@ function main() -> i32 {
 }
 ```
 
+Both ends and the step are read once, before the loop starts. Changing `n`
+inside `for i in 0..n` does not change how many times the body runs, and
+`for i in 0..f()` calls `f` once.
+
 ## sum
 
 `sum` takes a range and returns the total of its elements without iterating.
@@ -48,7 +52,7 @@ function main() -> i32 {
 }
 ```
 
-The native parser records the range as a special call, not a folded literal.
+The native parser records the range as a special call. It is never folded to a literal.
 The C emitter generates a closed-form helper call; MLIR emission has a
 literal-folding path and a runtime helper path. Each bound expression is
 passed as a single argument on the C path:

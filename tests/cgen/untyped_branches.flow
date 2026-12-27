@@ -1,0 +1,21 @@
+# An if expression between two number types has the wider one. An untyped let
+# of one was cut to 32 bits by the C backend and refused by the MLIR one.
+function big() -> i64 { return 5000000000 }
+function half() -> f64 { return 0.5 }
+function sel(c: bool) -> i64 { return if c { 0 } else { big() } }
+function main() -> i32 {
+    let k: f64 = 1.5
+    let c: bool = false
+    let a = if c { 0 } else { big() }
+    let b = if c { 1 } else { half() }
+    let d: i64 = big()
+    let e = if true { d } else { 2 }
+    println(a, b, e, sel(false))
+    println(if c { 0 } else { big() })
+    println(if c { 0 } else { half() })
+    let g = |x: f64| -> f64 { return x * k }
+    println(g(2.5))
+    let h = |x: i64| -> i64 { return x + d }
+    println(h(6000000000))
+    return 0
+}

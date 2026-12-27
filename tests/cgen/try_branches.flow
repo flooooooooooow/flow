@@ -1,0 +1,92 @@
+# `expr?` in an if expression anywhere a value goes, and in a match guard.
+# The MLIR backend refused these. A guard runs only when its pattern matched.
+
+struct Result_i32_string {
+    is_ok: bool,
+    value: i32,
+    error: string
+}
+
+struct Wide {
+    is_ok: bool,
+    value: i64
+}
+
+function get(n: i32) -> Result_i32_string {
+    println("get", n)
+    return Result_i32_string { is_ok: n >= 0, value: n, error: "negative" }
+}
+
+function wide(n: i32) -> Wide {
+    return Wide { is_ok: n >= 0, value: (n as i64) * 5000000000 }
+}
+
+function ok(n: i32) -> Result_i32_string {
+    return Result_i32_string { is_ok: true, value: n, error: "" }
+}
+
+function add(a: i32, b: i32) -> i32 { return a + b }
+
+function untyped(c: bool, n: i32) -> Result_i32_string {
+    let v = if c { get(n)? } else { 40 }
+    return ok(v + 1)
+}
+
+function argument(c: bool, n: i32) -> Result_i32_string {
+    return ok(add(get(1)?, if c { 7 } else { get(n)? * 2 }))
+}
+
+function in_return(c: bool, n: i32) -> Wide {
+    let w = if c { 0 } else { wide(n)? }
+    return Wide { is_ok: true, value: w + 1 }
+}
+
+function assigned(c: bool, n: i32) -> Result_i32_string {
+    let mut v: i32 = 5
+    v = 100 + (if c { if n == 2 { get(n)? } else { get(n + 1)? } } else { v })
+    return ok(v)
+}
+
+function guarded(x: i32, n: i32) -> Result_i32_string {
+    match x {
+        1 if get(n)? > 3 => { return ok(111) }
+        1 => { return ok(1) }
+        k if k > 5 and get(n + 1)? == 0 => { return ok(k) }
+        _ => { return ok(0) }
+    }
+    return ok(0 - 1)
+}
+
+function quiet(x: i32, d: i32) -> i32 {
+    match x {
+        3 if 12 / d == 4 => { return 1 }
+        4 if add(x, d) == 4 => { return 2 }
+        _ => { return 3 }
+    }
+    return 0
+}
+
+function show(r: Result_i32_string) {
+    if r.is_ok { println("ok", r.value) } else { println("error", r.error) }
+}
+
+function main() -> i32 {
+    show(untyped(true, 3))
+    show(untyped(true, 0 - 3))
+    show(untyped(false, 0 - 3))
+    show(argument(false, 9))
+    show(argument(false, 0 - 9))
+    show(argument(true, 0 - 9))
+    println(in_return(false, 2).value, in_return(true, 2).value, in_return(false, 0 - 2).is_ok)
+    show(assigned(true, 2))
+    show(assigned(true, 0 - 4))
+    show(assigned(false, 2))
+    show(guarded(1, 4))
+    show(guarded(1, 2))
+    show(guarded(1, 0 - 1))
+    show(guarded(9, 0 - 1))
+    show(guarded(9, 0 - 5))
+    show(guarded(2, 0 - 5))
+    println(quiet(3, 3), quiet(4, 0), quiet(5, 0))
+    return 0
+}

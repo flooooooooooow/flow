@@ -1,0 +1,115 @@
+# `expr?` in every place a statement can carry it, with the order in which
+# its neighbours run.
+
+struct Result_i32_string {
+    is_ok: bool,
+    value: i32,
+    error: string
+}
+
+let mut left: i32 = 0
+
+function get(n: i32) -> Result_i32_string {
+    println("get", n)
+    if n < 0 {
+        return Result_i32_string { is_ok: false, value: 0, error: "negative" }
+    }
+    return Result_i32_string { is_ok: true, value: n, error: "" }
+}
+
+function note(n: i32) -> i32 {
+    println("note", n)
+    return n
+}
+
+function add(a: i32, b: i32) -> i32 {
+    return a + b
+}
+
+function ok(n: i32) -> Result_i32_string {
+    return Result_i32_string { is_ok: true, value: n, error: "" }
+}
+
+function nested(n: i32) -> Result_i32_string {
+    return ok(get(value_plus(get(n)?, 1))?)
+}
+
+function value_plus(a: i32, b: i32) -> i32 {
+    return a + b
+}
+
+function ordered(n: i32) -> Result_i32_string {
+    let sum: i32 = note(1) + get(n)? + note(3)
+    return ok(add(note(sum), get(n + 1)?))
+}
+
+function deferred(n: i32) -> Result_i32_string {
+    defer println("closed", n)
+    let v: i32 = get(n)?
+    println("used", v)
+    return ok(v)
+}
+
+function branches(n: i32) -> Result_i32_string {
+    if n == 0 {
+        return ok(100)
+    } elif get(n)? == 5 {
+        return ok(200)
+    } else {
+        return ok(300)
+    }
+}
+
+function count(limit: i32) -> Result_i32_string {
+    let mut i: i32 = 0
+    let mut total: i32 = 0
+    while get(i)? < limit {
+        i = i + 1
+        if i == 2 {
+            continue
+        }
+        total = total + i
+    }
+    for k in 0..get(limit)? {
+        total = total + get(k)? * 10
+    }
+    return ok(total)
+}
+
+function sides(n: i32) -> Result_i32_string {
+    if n > 0 and get(n)? == 3 {
+        println("and")
+    }
+    if n == 0 or get(n - 9)? == 0 - 1 {
+        println("or")
+    }
+    let v: i32 = if n == 0 { 7 } else { get(n - 30)? }
+    return ok(v)
+}
+
+function show(name: string, r: Result_i32_string) {
+    if r.is_ok {
+        println(name, "ok", r.value)
+    } else {
+        println(name, "failed", r.error)
+    }
+}
+
+function main() -> i32 {
+    show("nested", nested(4))
+    show("nested", nested(0 - 4))
+    show("ordered", ordered(2))
+    show("ordered", ordered(0 - 1))
+    show("deferred", deferred(6))
+    show("deferred", deferred(0 - 6))
+    show("branches", branches(0))
+    show("branches", branches(5))
+    show("branches", branches(6))
+    show("branches", branches(0 - 5))
+    show("sides", sides(0))
+    show("sides", sides(30))
+    show("sides", sides(3))
+    show("count", count(3))
+    show("count", count(0 - 1))
+    return 0
+}

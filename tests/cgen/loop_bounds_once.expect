@@ -1,0 +1,8 @@
+exit 0
+stdout variable 6 calls 0
+stdout calls 4 calls 2
+stdout stepped 4 calls 1
+stdout field 4 calls 0
+stdout pointer 6 calls 0
+stdout module 4 calls 0
+stdout nested 3 calls 0

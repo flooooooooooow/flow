@@ -1,0 +1,5 @@
+# A returned tensor keeps every field. Runs on both backends in mlir_vs_c_runtime.
+exit 11
+stdout matmul size 10 dims 2 5 1 1 last 3.000000
+stdout relu size 10 dims 2 5 1 1 last 3.000000
+stdout again size 8 dims 2 4 1 1 last 15.000000

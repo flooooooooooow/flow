@@ -199,6 +199,11 @@ export const AST_IDENT_SORT_MOD: i32 = 1
 # holds the enclosing AST_PIPE_BLOCK's id + 1, which names the hoisted source.
 export const AST_IDENT_FORK_SRC: i32 = 2
 
+# AST_IDENT.ival marker the C backend puts on a loop bound it has moved into a
+# temporary, for as long as it emits that loop. `end` holds the bound's node
+# id + 1, which names the temporary.
+export const AST_IDENT_LOOP_BOUND: i32 = 3
+
 # a/b/c = children; next = sibling chain; ival = int literal or binop token kind;
 # name_start/name_end = identifier/type span into source. aux_id = semantic
 # declaration binding for AST_CALL, or AST_NONE when unresolved.
@@ -496,9 +501,52 @@ export function flowc_ast_reject_unsupported(arena: AstArena, src: ptr<u8>, who:
     return flowc_ast_reject_unsupported_but(arena, src, who, AST_NONE)
 }
 
+# 1 when expression e holds a `?` of the function it is written in.
+function flowc_ast_holds_try(arena: AstArena, e: i32) -> i32 {
+    if e < 0 {
+        return 0
+    }
+    let k: i32 = arena.nodes[e].kind
+    if k == AST_TRY {
+        return 1
+    }
+    if k == AST_FN or k == AST_TYPE or k == AST_BLOCK {
+        return 0
+    }
+    let kids: array<i32, 3> = [arena.nodes[e].a, arena.nodes[e].b, arena.nodes[e].c]
+    let mut i: i32 = 0
+    while i < 3 {
+        let mut c: i32 = kids[i]
+        while c >= 0 {
+            if flowc_ast_holds_try(arena, c) == 1 {
+                return 1
+            }
+            c = arena.nodes[c].next
+        }
+        i = i + 1
+    }
+    return 0
+}
+
+# The first deferred expression with a `?`, or AST_NONE. The function is
+# already returning when it runs, so the `?` has nowhere to return to.
+function flowc_ast_try_in_defer(arena: AstArena) -> i32 {
+    let mut i: i32 = 0
+    while i < arena.len {
+        if arena.nodes[i].kind == AST_DEFER and flowc_ast_holds_try(arena, arena.nodes[i].a) == 1 {
+            return i
+        }
+        i = i + 1
+    }
+    return AST_NONE
+}
+
 # The same, passing over nodes of kind `allow`.
 export function flowc_ast_reject_unsupported_but(arena: AstArena, src: ptr<u8>, who: string, allow: i32) -> i32 {
-    let bad: i32 = flowc_ast_first_unsupported_but(arena, allow)
+    let mut bad: i32 = flowc_ast_first_unsupported_but(arena, allow)
+    if bad == AST_NONE {
+        bad = flowc_ast_try_in_defer(arena)
+    }
     if bad == AST_NONE {
         return 0
     }
@@ -515,6 +563,10 @@ function flowc_ast_reject_at(arena: AstArena, src: ptr<u8>, who: string, bad: i3
             line = line + 1
         }
         i = i + 1
+    }
+    if arena.nodes[bad].kind == AST_DEFER {
+        printf("%s: line %d: `?` in a defer: the function is already returning when a defer runs\n", who, line)
+        return 1
     }
     if arena.nodes[bad].kind == AST_PIPE_BLOCK {
         # Flow-stage parameters outside a flow `output` have no meaning to
@@ -545,6 +597,10 @@ export function flowc_ast_reject_unsupported_with_deploy(arena: AstArena, src: p
             }
         }
         i = i + 1
+    }
+    let late: i32 = flowc_ast_try_in_defer(arena)
+    if late != AST_NONE {
+        return flowc_ast_reject_at(arena, src, who, late)
     }
     return 0
 }
@@ -583,6 +639,22 @@ export function flowc_ast_chain_push(arena: ptr<AstArena>, head: i32, node: i32)
     }
     arena[0].nodes[cur].next = node
     return head
+}
+
+# 1 when evaluating expression id may call something, so that it has to be
+# evaluated exactly once. Forms not listed count as calls.
+export function flowc_ast_may_call(arena: AstArena, id: i32) -> i32 {
+    if id == AST_NONE { return 0 }
+    let k: i32 = arena.nodes[id].kind
+    if k == AST_IDENT or k == AST_INT or k == AST_FLOAT or k == AST_STRING or k == AST_BOOL { return 0 }
+    if k == AST_BINOP or k == AST_INDEX {
+        if flowc_ast_may_call(arena, arena.nodes[id].a) == 1 { return 1 }
+        return flowc_ast_may_call(arena, arena.nodes[id].b)
+    }
+    if k == AST_UNARY or k == AST_CAST or k == AST_FIELD_ACCESS {
+        return flowc_ast_may_call(arena, arena.nodes[id].a)
+    }
+    return 1
 }
 
 export function flowc_ast_chain_len(arena: AstArena, head: i32) -> i32 {

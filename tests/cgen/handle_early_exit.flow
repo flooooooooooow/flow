@@ -1,0 +1,62 @@
+# Leaving a handle block with return, break or continue puts the outer
+# handler back. `say` looks the handler up when it runs.
+
+effect Log {
+    put(v: i32) -> void
+}
+
+capability Outer {
+    effect Log
+
+    function put(v: i32) -> void { println("outer", v) }
+}
+
+capability Inner {
+    effect Log
+
+    function put(v: i32) -> void { println("inner", v) }
+}
+
+function say(v: i32) -> void with Log {
+    Log.put(v)
+}
+
+function early(n: i32) -> i32 {
+    handle Log with Inner {
+        say(1)
+        if n > 0 { return 5 }
+        say(2)
+    }
+    return 6
+}
+
+function always() -> i32 {
+    handle Log with Inner {
+        defer say(4)
+        handle Log with Outer {
+            return 7
+        }
+    }
+    return 8
+}
+
+function main() -> i32 {
+    handle Log with Outer {
+        let a: i32 = early(1)
+        say(10 + a)
+        let b: i32 = early(0)
+        say(10 + b)
+        let c: i32 = always()
+        say(10 + c)
+        for i in 0 to 4 {
+            handle Log with Inner {
+                if i == 0 { continue }
+                if i == 2 { break }
+                say(20 + i)
+            }
+            say(30 + i)
+        }
+        say(40)
+    }
+    return 0
+}

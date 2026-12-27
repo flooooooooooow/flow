@@ -1,0 +1,63 @@
+# A `capability E` value names an effect: it can be a parameter, a local and
+# an argument, and `r.op()` reaches the handler in force. The MLIR backend
+# refused the type.
+
+effect Counter {
+    function bump(by: i32) -> i32
+    function label() -> string
+}
+
+effect Log {
+    function note(n: i32) -> void
+}
+
+let mut total: i32 = 0
+
+capability Plain {
+    effect Counter,
+    effect Log,
+
+    function bump(by: i32) -> i32 {
+        total = total + by
+        return total
+    }
+    function label() -> string { return "plain" }
+    function note(n: i32) -> void { println("note", n) }
+}
+
+capability Double {
+    effect Counter,
+
+    function bump(by: i32) -> i32 {
+        total = total + by * 2
+        return total
+    }
+    function label() -> string { return "double" }
+}
+
+function step(c: capability Counter, log: capability Log, n: i32) -> i32 {
+    log.note(n)
+    let r: i32 = c.bump(n)
+    if r > 100 {
+        return r
+    }
+    return c.bump(1)
+}
+
+function twice(c: capability Counter, log: capability Log) -> i32 {
+    println(c.label())
+    return step(c, log, 5) + step(c, log, 6)
+}
+
+function main() -> i32 {
+    let c: capability Counter = 0
+    let log: capability Log = 0
+    handle Counter, Log with Plain {
+        println(twice(c, log))
+        handle Counter with Double {
+            println(twice(c, log))
+        }
+        println(c.bump(0), c.label())
+    }
+    return 0
+}

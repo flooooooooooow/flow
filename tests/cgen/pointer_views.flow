@@ -1,0 +1,44 @@
+# A pointer steps by the type it is declared with, whatever it points into.
+
+extern {
+    function printf(fmt: string, ...) -> i32
+}
+
+struct Tracer {
+    x: f64,
+    active: i32
+}
+
+let mut current: ptr<Tracer> = null
+
+function total_active(p: ptr<Tracer>, n: i32) -> i32 {
+    let mut total: i32 = 0
+    for i in 0 to n {
+        let t: ptr<Tracer> = p + i
+        total = total + t.active
+    }
+    return total
+}
+
+function main() -> i32 {
+    # A byte view of an array of words.
+    let words: array<u32, 4> = [0, 0, 0, 0]
+    let view: ptr<u32> = words
+    let bytes: ptr<u8> = view
+    bytes[1] = 0x80
+    bytes[7] = 0x18
+    printf("words %d %d\n", words[0] as i32, words[1] as i32)
+    printf("bytes %d %d %d\n", bytes[0] as i32, bytes[1] as i32, bytes[7] as i32)
+
+    # A pointer moved by a loop variable.
+    let tracers: array<Tracer, 4> = [
+        Tracer { x: 1.0, active: 1 }, Tracer { x: 2.0, active: 2 },
+        Tracer { x: 3.0, active: 3 }, Tracer { x: 4.0, active: 4 }]
+    printf("active %d\n", total_active(&tracers[0], 4))
+
+    # Fields through a pointer at module scope.
+    current = &tracers[2]
+    current.active = 30
+    printf("current %d %.1f %d\n", current.active, current.x, tracers[2].active)
+    return 0
+}

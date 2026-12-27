@@ -1,0 +1,15 @@
+exit 0
+stdout index 20 calls 1
+stdout pointer 2 calls 1
+stdout cast 1 calls 1
+stdout value 2 calls 1
+stdout nested 6 calls 1
+stdout link 2 calls 1
+stdout row 5 calls 2
+stdout chain 3 calls 1
+stdout chain link 2 calls 1
+stdout chain row 3 calls 1
+stdout store index 30 calls 1
+stdout store pointer 7 calls 1
+stdout store chain 8 calls 1
+stdout store row 9 calls 2

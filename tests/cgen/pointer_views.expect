@@ -1,0 +1,5 @@
+exit 0
+stdout words 32768 402653184
+stdout bytes 0 128 24
+stdout active 10
+stdout current 30 3.0 30

@@ -1,0 +1,46 @@
+# Arrays of structs keep every byte of every element: returned from a
+# function, assigned, and past the size that moves them to the heap.
+
+struct Point {
+    x: f64,
+    y: i32
+}
+
+function make(k: i32) -> array<Point, 3> {
+    let r: array<Point, 3> = [Point { x: 1.5, y: k }, Point { x: 2.5, y: k + 1 }, Point { x: 3.5, y: k + 2 }]
+    return r
+}
+
+function literal(k: i32) -> array<Point, 2> {
+    return [Point { x: 9.5, y: k }, Point { x: 8.5, y: k + 1 }]
+}
+
+# Reuses the stack the arrays above were built on.
+function noise(n: i32) -> i32 {
+    let q: array<i64, 40> = [7, 7, 7, 7, 7, 7, 7, 7]
+    let mut s: i32 = 0
+    for i in 0 to 40 { s = s + (q[i] as i32) * n }
+    return s
+}
+
+function main() -> i32 {
+    let a: array<Point, 3> = make(4)
+    let b: array<Point, 2> = literal(20)
+    println(noise(3))
+    println("returned", a[0].x, a[0].y, a[2].x, a[2].y, b[0].y, b[1].x)
+
+    let mut c: array<Point, 3> = [Point { x: 0.0, y: 0 }, Point { x: 0.0, y: 0 }, Point { x: 0.0, y: 0 }]
+    c = a
+    println("assigned", c[1].x, c[2].x, c[2].y)
+
+    let mut big: array<Point, 10000>
+    for i in 0 to 10000 {
+        big[i].x = 0.5
+        big[i].y = i
+    }
+    let after: array<Point, 10000> = [Point { x: 4.0, y: 4 }]
+    let mut total: i64 = 0
+    for i in 0 to 10000 { total = total + big[i].y as i64 }
+    println("big", total, big[9999].x, after[0].y)
+    return 0
+}

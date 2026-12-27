@@ -1,0 +1,8 @@
+exit 0
+stdout plain
+stdout note 5
+stdout note 6
+stdout 19
+stdout double
+stdout 64
+stdout 39 plain

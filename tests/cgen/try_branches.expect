@@ -1,0 +1,32 @@
+exit 0
+stdout get 3
+stdout ok 4
+stdout get -3
+stdout error negative
+stdout ok 41
+stdout get 1
+stdout get 9
+stdout ok 19
+stdout get 1
+stdout get -9
+stdout error negative
+stdout get 1
+stdout ok 8
+stdout 10000000001 1 0
+stdout get 2
+stdout ok 102
+stdout get -3
+stdout error negative
+stdout ok 105
+stdout get 4
+stdout ok 111
+stdout get 2
+stdout ok 1
+stdout get -1
+stdout error negative
+stdout get 0
+stdout ok 9
+stdout get -4
+stdout error negative
+stdout ok 0
+stdout 1 2 3

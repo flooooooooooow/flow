@@ -1,0 +1,661 @@
+# @module flowc.try_lower
+# @means  Rewrite `expr?` into statements, for a backend with no statement
+#         expressions.
+#
+# `let v = f(g()?)?` becomes
+#
+#   let __flow_try_0 = g()
+#   if !__flow_try_0.is_ok { return __flow_try_0 }
+#   let __flow_try_1 = f(__flow_try_0.value)
+#   if !__flow_try_1.is_ok { return __flow_try_1 }
+#   let v = __flow_try_1.value
+#
+# The `return` is an ordinary one, so pending defers and effect handlers run
+# as they do for any early return. Calls written to the left of a `?` in the
+# same expression move into temporaries too, so the order of evaluation is
+# the source order.
+#
+# `a and f()?` becomes `let mut t = a` and `if t { ... t = f's value }`, and
+# `if c { f()? } else { g }` a variable assigned in each branch of an `if`.
+# A match guard with a `?` becomes a block that ends in the guard's value.
+#
+# A `?` in an if expression without else has no value to give. It is left in
+# place and reported through `bad`. The driver refuses a `?` in a defer.
+
+import .ast {
+    AstArena, AST_NONE, AST_FN, AST_BLOCK, AST_LET, AST_RETURN, AST_IF,
+    AST_WHILE, AST_BINOP, AST_UNARY, AST_IDENT, AST_TYPE, AST_ASSIGN,
+    AST_EXPR_STMT, AST_BOOL, AST_FOR, AST_FIELD, AST_FIELD_ACCESS, AST_BREAK,
+    AST_MATCH, AST_MATCH_ARM_EXT, AST_IF_EXPR, AST_HANDLE, AST_TRY,
+    flowc_ast_alloc, flowc_ast_may_call
+}
+import .token { TOK_BANG, TOK_AMPAMP, TOK_BARBAR }
+
+# arena: the program. src: its text, with room for new names at
+# src[*name_at .. name_end). made: temporaries so far. bad: the first `?`
+# that cannot be moved, or AST_NONE. full: 1 when the arena or the name
+# space ran out.
+export struct TryLower {
+    arena: ptr<AstArena>,
+    src: ptr<u8>,
+    name_at: ptr<i32>,
+    name_end: i32,
+    made: i32,
+    bad: i32,
+    full: i32
+}
+
+# The statements to run ahead of the current one, as a chain.
+struct TryHoist {
+    head: i32,
+    tail: i32
+}
+
+function try_expr(t: ptr<TryLower>, h: ptr<TryHoist>, e: i32) -> i32
+function try_block(t: ptr<TryLower>, block: i32)
+function try_choose(t: ptr<TryLower>, h: ptr<TryHoist>, st: i32, e: i32) -> i32
+function try_copy(t: ptr<TryLower>, e: i32) -> i32
+function try_copy_chain(t: ptr<TryLower>, head: i32) -> i32
+
+function try_node(t: ptr<TryLower>, kind: i32, at: i32) -> i32 {
+    let ar: ptr<AstArena> = t[0].arena
+    let start: i32 = ar[0].nodes[at].start
+    let id: i32 = flowc_ast_alloc(ar, kind, start, ar[0].nodes[at].end)
+    if id == AST_NONE {
+        t[0].full = 1
+    }
+    return id
+}
+
+# Put text (and a number, unless it is negative) in the name space and make
+# it the name of node id.
+function try_name(t: ptr<TryLower>, id: i32, text: string, number: i32) {
+    if id == AST_NONE {
+        return
+    }
+    let p: ptr<u8> = text
+    let at: i32 = t[0].name_at[0]
+    if at + 40 >= t[0].name_end {
+        t[0].full = 1
+        return
+    }
+    let mut n: i32 = 0
+    while p[n] != 0 {
+        t[0].src[at + n] = p[n]
+        n = n + 1
+    }
+    if number >= 0 {
+        let mut div: i32 = 1
+        while number / div >= 10 {
+            div = div * 10
+        }
+        while div > 0 {
+            t[0].src[at + n] = (48 + (number / div) % 10) as u8
+            n = n + 1
+            div = div / 10
+        }
+    }
+    t[0].src[at + n] = 0
+    t[0].name_at[0] = at + n + 1
+    t[0].arena[0].nodes[id].name_start = at
+    t[0].arena[0].nodes[id].name_end = at + n
+}
+
+function try_push(h: ptr<TryHoist>, t: ptr<TryLower>, st: i32) {
+    if st == AST_NONE {
+        return
+    }
+    if h[0].head == AST_NONE {
+        h[0].head = st
+    } else {
+        t[0].arena[0].nodes[h[0].tail].next = st
+    }
+    h[0].tail = st
+}
+
+# A use of the temporary `let` made for node at.
+function try_use(t: ptr<TryLower>, let_id: i32, at: i32) -> i32 {
+    let id: i32 = try_node(t, AST_IDENT, at)
+    if id != AST_NONE and let_id != AST_NONE {
+        t[0].arena[0].nodes[id].name_start = t[0].arena[0].nodes[let_id].name_start
+        t[0].arena[0].nodes[id].name_end = t[0].arena[0].nodes[let_id].name_end
+    }
+    return id
+}
+
+# `let __flow_try_N = value`, hoisted. Returns the let.
+function try_temp(t: ptr<TryLower>, h: ptr<TryHoist>, value: i32, at: i32) -> i32 {
+    let l: i32 = try_node(t, AST_LET, at)
+    if l == AST_NONE {
+        return AST_NONE
+    }
+    try_name(t, l, "__flow_try_", t[0].made)
+    t[0].made = t[0].made + 1
+    t[0].arena[0].nodes[l].b = value
+    if value != AST_NONE {
+        t[0].arena[0].nodes[value].next = AST_NONE
+    }
+    try_push(h, t, l)
+    return l
+}
+
+function try_field(t: ptr<TryLower>, let_id: i32, name: string, at: i32) -> i32 {
+    let f: i32 = try_node(t, AST_FIELD_ACCESS, at)
+    if f != AST_NONE {
+        let base: i32 = try_use(t, let_id, at)
+        t[0].arena[0].nodes[f].a = base
+        try_name(t, f, name, 0 - 1)
+    }
+    return f
+}
+
+function try_not(t: ptr<TryLower>, e: i32, at: i32) -> i32 {
+    let n: i32 = try_node(t, AST_UNARY, at)
+    if n != AST_NONE {
+        t[0].arena[0].nodes[n].a = e
+        t[0].arena[0].nodes[n].ival = TOK_BANG
+    }
+    return n
+}
+
+function try_block_of(t: ptr<TryLower>, first: i32, at: i32) -> i32 {
+    let b: i32 = try_node(t, AST_BLOCK, at)
+    if b != AST_NONE {
+        t[0].arena[0].nodes[b].a = first
+    }
+    return b
+}
+
+# `if cond { body }`
+function try_if(t: ptr<TryLower>, cond: i32, body: i32, at: i32) -> i32 {
+    let i: i32 = try_node(t, AST_IF, at)
+    if i != AST_NONE {
+        let then_block: i32 = try_block_of(t, body, at)
+        t[0].arena[0].nodes[i].a = cond
+        t[0].arena[0].nodes[i].b = then_block
+        t[0].arena[0].nodes[i].c = AST_NONE
+    }
+    return i
+}
+
+# 1 when e holds a `?` of the function it is written in.
+function try_in(t: ptr<TryLower>, e: i32) -> i32 {
+    if e == AST_NONE or e < 0 {
+        return 0
+    }
+    let ar: ptr<AstArena> = t[0].arena
+    let k: i32 = ar[0].nodes[e].kind
+    if k == AST_TRY {
+        return 1
+    }
+    if k == AST_TYPE or k == AST_FN or k == AST_BLOCK {
+        return 0
+    }
+    let kids: array<i32, 3> = [ar[0].nodes[e].a, ar[0].nodes[e].b, ar[0].nodes[e].c]
+    let mut i: i32 = 0
+    while i < 3 {
+        let mut c: i32 = kids[i]
+        while c != AST_NONE and c >= 0 {
+            if try_in(t, c) == 1 {
+                return 1
+            }
+            c = ar[0].nodes[c].next
+        }
+        i = i + 1
+    }
+    return 0
+}
+
+# The first `?` in e, to blame.
+function try_blame(t: ptr<TryLower>, e: i32) {
+    if t[0].bad == AST_NONE and try_in(t, e) == 1 {
+        t[0].bad = e
+    }
+}
+
+# e rewritten; when something later in the same expression has a `?`, a call
+# in e moves ahead of it.
+function try_operand(t: ptr<TryLower>, h: ptr<TryHoist>, e: i32, later: i32) -> i32 {
+    if e == AST_NONE {
+        return e
+    }
+    let next: i32 = t[0].arena[0].nodes[e].next
+    let mut r: i32 = try_expr(t, h, e)
+    if later == 1 and t[0].arena[0].nodes[e].kind != AST_TYPE and flowc_ast_may_call(t[0].arena[0], r) == 1 {
+        let l: i32 = try_temp(t, h, r, e)
+        r = try_use(t, l, e)
+    }
+    if r != AST_NONE {
+        t[0].arena[0].nodes[r].next = next
+    }
+    return r
+}
+
+# A chain of operands (call arguments, array elements, struct fields).
+function try_chain(t: ptr<TryLower>, h: ptr<TryHoist>, head: i32) -> i32 {
+    let ar: ptr<AstArena> = t[0].arena
+    let mut first: i32 = head
+    let mut prev: i32 = AST_NONE
+    let mut cur: i32 = head
+    while cur != AST_NONE {
+        let next: i32 = ar[0].nodes[cur].next
+        let mut later: i32 = 0
+        let mut q: i32 = next
+        while q != AST_NONE and later == 0 {
+            later = try_in(t, q)
+            q = ar[0].nodes[q].next
+        }
+        let mut r: i32 = cur
+        if ar[0].nodes[cur].kind == AST_FIELD {
+            let v: i32 = try_operand(t, h, ar[0].nodes[cur].a, later)
+            ar[0].nodes[cur].a = v
+        } else {
+            r = try_operand(t, h, cur, later)
+        }
+        if r == AST_NONE {
+            return first
+        }
+        if prev == AST_NONE {
+            first = r
+        } else {
+            ar[0].nodes[prev].next = r
+        }
+        prev = r
+        cur = next
+    }
+    return first
+}
+
+function try_expr(t: ptr<TryLower>, h: ptr<TryHoist>, e: i32) -> i32 {
+    if e == AST_NONE or e < 0 or t[0].full == 1 {
+        return e
+    }
+    let ar: ptr<AstArena> = t[0].arena
+    let k: i32 = ar[0].nodes[e].kind
+    if k == AST_FN {
+        # A lambda returns from itself.
+        try_block(t, ar[0].nodes[e].c)
+        return e
+    }
+    if try_in(t, e) == 0 {
+        # Lambdas further down still have bodies of their own.
+        if k != AST_TYPE and k != AST_BLOCK {
+            let mut i: i32 = 0
+            while i < 3 {
+                let mut c: i32 = ar[0].nodes[e].a
+                if i == 1 { c = ar[0].nodes[e].b }
+                if i == 2 { c = ar[0].nodes[e].c }
+                while c != AST_NONE and c >= 0 {
+                    let _same: i32 = try_expr(t, h, c)
+                    c = ar[0].nodes[c].next
+                }
+                i = i + 1
+            }
+        }
+        return e
+    }
+    if k == AST_TRY {
+        let value: i32 = try_expr(t, h, ar[0].nodes[e].a)
+        let l: i32 = try_temp(t, h, value, e)
+        let ret: i32 = try_node(t, AST_RETURN, e)
+        if ret == AST_NONE {
+            return e
+        }
+        let failed: i32 = try_use(t, l, e)
+        ar[0].nodes[ret].a = failed
+        let ok: i32 = try_field(t, l, "is_ok", e)
+        let bad: i32 = try_not(t, ok, e)
+        try_push(h, t, try_if(t, bad, ret, e))
+        return try_field(t, l, "value", e)
+    }
+    if k == AST_BINOP {
+        let op: i32 = ar[0].nodes[e].ival
+        if op == TOK_AMPAMP or op == TOK_BARBAR {
+            return try_logical(t, h, e, op)
+        }
+    }
+    if k == AST_IF_EXPR {
+        if ar[0].nodes[e].c == AST_NONE {
+            try_blame(t, ar[0].nodes[e].b)
+        } elif try_in(t, ar[0].nodes[e].b) == 1 or try_in(t, ar[0].nodes[e].c) == 1 {
+            # A variable of the expression's type, given its value by an `if`.
+            let like: i32 = try_copy(t, e)
+            let l: i32 = try_temp(t, h, AST_NONE, e)
+            if l == AST_NONE {
+                return e
+            }
+            ar[0].nodes[l].ival = 1
+            ar[0].nodes[l].c = like
+            try_push(h, t, try_choose(t, h, l, e))
+            return try_use(t, l, e)
+        }
+        let cond: i32 = try_expr(t, h, ar[0].nodes[e].a)
+        ar[0].nodes[e].a = cond
+        return e
+    }
+    # a, b, then c, each before the next.
+    let in_b: i32 = try_any(t, ar[0].nodes[e].b)
+    let in_c: i32 = try_any(t, ar[0].nodes[e].c)
+    let a: i32 = try_child(t, h, ar[0].nodes[e].a, if in_b == 1 { 1 } else { in_c })
+    ar[0].nodes[e].a = a
+    let b: i32 = try_child(t, h, ar[0].nodes[e].b, in_c)
+    ar[0].nodes[e].b = b
+    let c: i32 = try_child(t, h, ar[0].nodes[e].c, 0)
+    ar[0].nodes[e].c = c
+    return e
+}
+
+# `target = value` as a statement.
+function try_assign(t: ptr<TryLower>, target: i32, value: i32, at: i32) -> i32 {
+    let s: i32 = try_node(t, AST_ASSIGN, at)
+    if s != AST_NONE {
+        t[0].arena[0].nodes[s].a = target
+        t[0].arena[0].nodes[s].b = value
+        if value != AST_NONE {
+            t[0].arena[0].nodes[value].next = AST_NONE
+        }
+    }
+    return s
+}
+
+# `a and b` or `a or b`: b, with what it hoists, runs only when a does not
+# settle the answer.
+function try_logical(t: ptr<TryLower>, h: ptr<TryHoist>, e: i32, op: i32) -> i32 {
+    let ar: ptr<AstArena> = t[0].arena
+    let right: i32 = ar[0].nodes[e].b
+    let left: i32 = try_expr(t, h, ar[0].nodes[e].a)
+    if try_in(t, right) == 0 {
+        ar[0].nodes[e].a = left
+        return e
+    }
+    # The answer is a bool whatever the operands are: `!!a`.
+    let l: i32 = try_temp(t, h, try_not(t, try_not(t, left, e), e), e)
+    if l == AST_NONE {
+        return e
+    }
+    ar[0].nodes[l].ival = 1
+    let mut inner: TryHoist = TryHoist { head: AST_NONE, tail: AST_NONE }
+    let value: i32 = try_expr(t, &inner, right)
+    let as_bool: i32 = try_not(t, try_not(t, value, e), e)
+    try_push(&inner, t, try_assign(t, try_use(t, l, e), as_bool, e))
+    let mut cond: i32 = try_use(t, l, e)
+    if op == TOK_BARBAR {
+        cond = try_not(t, cond, e)
+    }
+    try_push(h, t, try_if(t, cond, inner.head, e))
+    return try_use(t, l, e)
+}
+
+# The block that assigns branch value v of an if expression to the variable
+# of statement st. An `else if` nests.
+function try_branch(t: ptr<TryLower>, st: i32, v: i32) -> i32 {
+    let ar: ptr<AstArena> = t[0].arena
+    let mut inner: TryHoist = TryHoist { head: AST_NONE, tail: AST_NONE }
+    if ar[0].nodes[v].kind == AST_IF_EXPR {
+        try_push(&inner, t, try_choose(t, &inner, st, v))
+    } else {
+        let value: i32 = try_expr(t, &inner, v)
+        try_push(&inner, t, try_assign(t, try_use(t, st, v), value, v))
+    }
+    return try_block_of(t, inner.head, v)
+}
+
+# A copy of e with `x?` as `x.value`, to read a type from.
+function try_copy(t: ptr<TryLower>, e: i32) -> i32 {
+    let ar: ptr<AstArena> = t[0].arena
+    let k: i32 = ar[0].nodes[e].kind
+    if k == AST_TYPE or k == AST_FN or k == AST_BLOCK {
+        return e
+    }
+    let n: i32 = try_node(t, k, e)
+    if n == AST_NONE {
+        return e
+    }
+    ar[0].nodes[n] = ar[0].nodes[e]
+    ar[0].nodes[n].next = AST_NONE
+    let a: i32 = try_copy_chain(t, ar[0].nodes[e].a)
+    ar[0].nodes[n].a = a
+    let b: i32 = try_copy_chain(t, ar[0].nodes[e].b)
+    ar[0].nodes[n].b = b
+    let c: i32 = try_copy_chain(t, ar[0].nodes[e].c)
+    ar[0].nodes[n].c = c
+    if k == AST_TRY {
+        ar[0].nodes[n].kind = AST_FIELD_ACCESS
+        try_name(t, n, "value", 0 - 1)
+    }
+    return n
+}
+
+function try_copy_chain(t: ptr<TryLower>, head: i32) -> i32 {
+    let ar: ptr<AstArena> = t[0].arena
+    let mut first: i32 = head
+    let mut prev: i32 = AST_NONE
+    let mut c: i32 = head
+    while c != AST_NONE and c >= 0 and t[0].full == 0 {
+        let n: i32 = try_copy(t, c)
+        if n == c {
+            # Shared, with the rest of its chain.
+            return first
+        }
+        if prev == AST_NONE {
+            first = n
+        } else {
+            ar[0].nodes[prev].next = n
+        }
+        ar[0].nodes[n].next = ar[0].nodes[c].next
+        prev = n
+        c = ar[0].nodes[c].next
+    }
+    return first
+}
+
+# If expression e as an `if` statement that assigns the variable of st.
+function try_choose(t: ptr<TryLower>, h: ptr<TryHoist>, st: i32, e: i32) -> i32 {
+    let ar: ptr<AstArena> = t[0].arena
+    let cond: i32 = try_expr(t, h, ar[0].nodes[e].a)
+    let i: i32 = try_node(t, AST_IF, e)
+    if i == AST_NONE {
+        return i
+    }
+    let yes: i32 = try_branch(t, st, ar[0].nodes[e].b)
+    let no: i32 = try_branch(t, st, ar[0].nodes[e].c)
+    ar[0].nodes[i].a = cond
+    ar[0].nodes[i].b = yes
+    ar[0].nodes[i].c = no
+    return i
+}
+
+# 1 when any node of the chain holds a `?`.
+function try_any(t: ptr<TryLower>, head: i32) -> i32 {
+    let mut c: i32 = head
+    while c != AST_NONE and c >= 0 {
+        if try_in(t, c) == 1 {
+            return 1
+        }
+        c = t[0].arena[0].nodes[c].next
+    }
+    return 0
+}
+
+function try_child(t: ptr<TryLower>, h: ptr<TryHoist>, head: i32, later: i32) -> i32 {
+    if head == AST_NONE or head < 0 {
+        return head
+    }
+    if t[0].arena[0].nodes[head].next == AST_NONE {
+        return try_chain_one(t, h, head, later)
+    }
+    return try_chain(t, h, head)
+}
+
+function try_chain_one(t: ptr<TryLower>, h: ptr<TryHoist>, e: i32, later: i32) -> i32 {
+    if t[0].arena[0].nodes[e].kind == AST_FIELD {
+        let v: i32 = try_operand(t, h, t[0].arena[0].nodes[e].a, later)
+        t[0].arena[0].nodes[e].a = v
+        return e
+    }
+    return try_operand(t, h, e, later)
+}
+
+# `while c { body }` with a `?` in c: `while true { <hoist> if !c { break } body }`.
+function try_while(t: ptr<TryLower>, st: i32) {
+    let ar: ptr<AstArena> = t[0].arena
+    let mut h: TryHoist = TryHoist { head: AST_NONE, tail: AST_NONE }
+    let cond: i32 = try_expr(t, &h, ar[0].nodes[st].a)
+    let stop: i32 = try_node(t, AST_BREAK, st)
+    let leave: i32 = try_not(t, cond, st)
+    try_push(&h, t, try_if(t, leave, stop, st))
+    let forever: i32 = try_node(t, AST_BOOL, st)
+    if forever == AST_NONE or t[0].full == 1 {
+        return
+    }
+    ar[0].nodes[forever].ival = 1
+    ar[0].nodes[st].a = forever
+    let body: i32 = ar[0].nodes[st].b
+    ar[0].nodes[h.tail].next = ar[0].nodes[body].a
+    ar[0].nodes[body].a = h.head
+}
+
+# Rewrite statement st; what must run first goes in h.
+function try_stmt(t: ptr<TryLower>, h: ptr<TryHoist>, st: i32) {
+    let ar: ptr<AstArena> = t[0].arena
+    let k: i32 = ar[0].nodes[st].kind
+    if k == AST_LET {
+        let init: i32 = ar[0].nodes[st].b
+        if ar[0].nodes[st].a != AST_NONE and init != AST_NONE and ar[0].nodes[init].kind == AST_IF_EXPR and ar[0].nodes[init].c != AST_NONE {
+            if try_in(t, ar[0].nodes[init].b) == 1 or try_in(t, ar[0].nodes[init].c) == 1 {
+                # The declaration, then the `if` that gives it its value.
+                let choose: i32 = try_choose(t, h, st, init)
+                ar[0].nodes[st].b = AST_NONE
+                ar[0].nodes[st].ival = 1
+                if choose != AST_NONE {
+                    ar[0].nodes[choose].next = ar[0].nodes[st].next
+                    ar[0].nodes[st].next = choose
+                }
+                return
+            }
+        }
+        let v: i32 = try_expr(t, h, ar[0].nodes[st].b)
+        ar[0].nodes[st].b = v
+        return
+    }
+    if k == AST_ASSIGN {
+        let later: i32 = try_in(t, ar[0].nodes[st].b)
+        if later == 1 {
+            # The target's own index may call something.
+            let target: i32 = ar[0].nodes[st].a
+            if flowc_ast_may_call(ar[0], target) == 1 {
+                let sub: i32 = ar[0].nodes[target].b
+                if sub != AST_NONE and flowc_ast_may_call(ar[0], ar[0].nodes[target].a) == 0 {
+                    let ix: i32 = try_operand(t, h, sub, 1)
+                    ar[0].nodes[target].b = ix
+                }
+            }
+        }
+        let lhs: i32 = try_expr(t, h, ar[0].nodes[st].a)
+        ar[0].nodes[st].a = lhs
+        let rhs: i32 = try_expr(t, h, ar[0].nodes[st].b)
+        ar[0].nodes[st].b = rhs
+        return
+    }
+    if k == AST_RETURN or k == AST_EXPR_STMT {
+        let v: i32 = try_expr(t, h, ar[0].nodes[st].a)
+        ar[0].nodes[st].a = v
+        return
+    }
+    if k == AST_BLOCK {
+        try_block(t, st)
+        return
+    }
+    if k == AST_HANDLE {
+        try_block(t, ar[0].nodes[st].a)
+        return
+    }
+    if k == AST_IF {
+        let cond: i32 = try_expr(t, h, ar[0].nodes[st].a)
+        ar[0].nodes[st].a = cond
+        try_block(t, ar[0].nodes[st].b)
+        let mut other: i32 = ar[0].nodes[st].c
+        if other != AST_NONE and ar[0].nodes[other].kind == AST_IF {
+            # An elif: its condition is only evaluated when it is reached.
+            if try_in(t, ar[0].nodes[other].a) == 1 {
+                other = try_block_of(t, other, other)
+                ar[0].nodes[st].c = other
+                try_block(t, other)
+            } else {
+                let mut none: TryHoist = TryHoist { head: AST_NONE, tail: AST_NONE }
+                try_stmt(t, &none, other)
+            }
+        } else {
+            try_block(t, other)
+        }
+        return
+    }
+    if k == AST_WHILE {
+        try_block(t, ar[0].nodes[st].b)
+        if try_in(t, ar[0].nodes[st].a) == 1 {
+            try_while(t, st)
+        }
+        return
+    }
+    if k == AST_FOR {
+        let hi_try: i32 = try_in(t, ar[0].nodes[st].b)
+        let lo: i32 = try_operand(t, h, ar[0].nodes[st].a, hi_try)
+        ar[0].nodes[st].a = lo
+        let hi: i32 = try_expr(t, h, ar[0].nodes[st].b)
+        ar[0].nodes[st].b = hi
+        try_block(t, ar[0].nodes[st].c)
+        return
+    }
+    if k == AST_MATCH {
+        let subject: i32 = try_expr(t, h, ar[0].nodes[st].a)
+        ar[0].nodes[st].a = subject
+        let mut arm: i32 = ar[0].nodes[st].b
+        while arm != AST_NONE {
+            if ar[0].nodes[arm].kind == AST_MATCH_ARM_EXT and try_in(t, ar[0].nodes[arm].c) == 1 {
+                let guard: i32 = ar[0].nodes[arm].c
+                let mut inner: TryHoist = TryHoist { head: AST_NONE, tail: AST_NONE }
+                let value: i32 = try_expr(t, &inner, guard)
+                let last: i32 = try_node(t, AST_EXPR_STMT, guard)
+                if last != AST_NONE {
+                    ar[0].nodes[last].a = value
+                    try_push(&inner, t, last)
+                    let steps: i32 = try_block_of(t, inner.head, guard)
+                    ar[0].nodes[arm].c = steps
+                }
+            }
+            try_block(t, ar[0].nodes[arm].b)
+            arm = ar[0].nodes[arm].next
+        }
+    }
+}
+
+function try_block(t: ptr<TryLower>, block: i32) {
+    if block == AST_NONE {
+        return
+    }
+    let ar: ptr<AstArena> = t[0].arena
+    if ar[0].nodes[block].kind != AST_BLOCK {
+        return
+    }
+    let mut prev: i32 = AST_NONE
+    let mut st: i32 = ar[0].nodes[block].a
+    while st != AST_NONE and t[0].full == 0 {
+        let mut h: TryHoist = TryHoist { head: AST_NONE, tail: AST_NONE }
+        try_stmt(t, &h, st)
+        if h.head != AST_NONE {
+            if prev == AST_NONE {
+                ar[0].nodes[block].a = h.head
+            } else {
+                ar[0].nodes[prev].next = h.head
+            }
+            ar[0].nodes[h.tail].next = st
+        }
+        prev = st
+        st = ar[0].nodes[st].next
+    }
+}
+
+# Rewrite every `?` in the function body `block`.
+export function flowc_try_lower(t: ptr<TryLower>, block: i32) {
+    try_block(t, block)
+}
