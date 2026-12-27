@@ -1,0 +1,233 @@
+# List<T>: a growable array of any type.
+#
+#   import std.list { List }
+#
+#   let mut xs: List<i32> = List.new()
+#   defer xs.free()
+#   xs.push(3)
+#   xs.push(4)
+#   for x in xs.items() { println(x) }
+#   println(xs.at(0), xs.len)
+#
+# at, set, insert and remove stop the program when the index is outside the
+# list. get and pop give an Option.
+#
+# A List has a pointer to its items: a copy shares them until one of the two
+# grows. Pass `&xs` to a function that adds to it, and call free once.
+
+import .option { Option }
+
+extern {
+    function malloc(size: i64) -> ptr<u8>
+    function free(p: ptr<u8>) -> void
+    function memmove(dst: ptr<u8>, from: ptr<u8>, size: i64) -> ptr<u8>
+}
+
+export struct List<T> {
+    data: ptr<T>,
+    len: i32,
+    cap: i32
+}
+
+impl<T> List<T> {
+    # An empty list. It takes no memory until the first push.
+    function new() -> List<T> {
+        return List<T> { data: null, len: 0, cap: 0 }
+    }
+
+    # A list with the items of a span or an array.
+    function of(items: &[T]) -> List<T> {
+        let mut xs: List<T> = List<T> { data: null, len: 0, cap: 0 }
+        xs.extend(items)
+        return xs
+    }
+
+    # Room for n items in all, so that pushes up to n do not move them.
+    function reserve(&self, n: i32) {
+        if n <= self.cap { return }
+        let mut cap: i32 = self.cap * 2
+        if cap < 8 { cap = 8 }
+        if cap < n { cap = n }
+        let data: ptr<T> = malloc((cap as i64) * sizeof<T>()) as ptr<T>
+        if data == null { flow_panic("List: out of memory") }
+        if self.len > 0 {
+            memmove(data as ptr<u8>, self.data as ptr<u8>, (self.len as i64) * sizeof<T>())
+        }
+        free(self.data as ptr<u8>)
+        self.data = data
+        self.cap = cap
+    }
+
+    function push(&self, x: T) {
+        if self.len == self.cap { self.reserve(self.len + 1) }
+        self.data[self.len] = x
+        self.len = self.len + 1
+    }
+
+    function extend(&self, items: &[T]) {
+        self.reserve(self.len + (items.len as i32))
+        for i in 0..items.len {
+            self.data[self.len] = items[i]
+            self.len = self.len + 1
+        }
+    }
+
+    # The last item, taken off the list.
+    function pop(&self) -> Option<T> {
+        if self.len == 0 { return Option.None }
+        self.len = self.len - 1
+        return Option.Some(self.data[self.len])
+    }
+
+    function check(self, i: i32) {
+        if i < 0 or i >= self.len { flow_panic("List: index out of range") }
+    }
+
+    function at(self, i: i32) -> T {
+        self.check(i)
+        return self.data[i]
+    }
+
+    # The item in place, to change it: valid until the list grows.
+    function ref(self, i: i32) -> ptr<T> {
+        self.check(i)
+        return self.data + i
+    }
+
+    function get(self, i: i32) -> Option<T> {
+        if i < 0 or i >= self.len { return Option.None }
+        return Option.Some(self.data[i])
+    }
+
+    function first(self) -> Option<T> { return self.get(0) }
+
+    function last(self) -> Option<T> { return self.get(self.len - 1) }
+
+    function set(&self, i: i32, x: T) {
+        self.check(i)
+        self.data[i] = x
+    }
+
+    # Put x at i and move what follows up by one.
+    function insert(&self, i: i32, x: T) {
+        if i < 0 or i > self.len { flow_panic("List: index out of range") }
+        self.reserve(self.len + 1)
+        let mut k: i32 = self.len
+        while k > i {
+            self.data[k] = self.data[k - 1]
+            k = k - 1
+        }
+        self.data[i] = x
+        self.len = self.len + 1
+    }
+
+    # Take the item at i out and close the gap.
+    function remove(&self, i: i32) -> T {
+        self.check(i)
+        let x: T = self.data[i]
+        for k in i..self.len - 1 {
+            self.data[k] = self.data[k + 1]
+        }
+        self.len = self.len - 1
+        return x
+    }
+
+    # Drop all items and keep the memory.
+    function clear(&self) { self.len = 0 }
+
+    function is_empty(self) -> bool { return self.len == 0 }
+
+    # The items as a span, for `for x in` and for functions that take one.
+    function items(self) -> &[T] { return self.data[0..self.len] }
+
+    function reverse(&self) {
+        for i in 0..self.len / 2 {
+            let x: T = self.data[i]
+            self.data[i] = self.data[self.len - 1 - i]
+            self.data[self.len - 1 - i] = x
+        }
+    }
+
+    # f of each item, in a new list.
+    function map<U>(self, f: (T) -> U) -> List<U> {
+        let mut out: List<U> = List<U> { data: null, len: 0, cap: 0 }
+        out.reserve(self.len)
+        for i in 0..self.len {
+            out.push(f(self.data[i]))
+        }
+        return out
+    }
+
+    # The items that keep says true for, in a new list.
+    function filter(self, keep: (T) -> bool) -> List<T> {
+        let mut out: List<T> = List<T> { data: null, len: 0, cap: 0 }
+        for i in 0..self.len {
+            if keep(self.data[i]) { out.push(self.data[i]) }
+        }
+        return out
+    }
+
+    # f(f(f(start, x0), x1), x2) and so on.
+    function fold<U>(self, start: U, f: (U, T) -> U) -> U {
+        let mut acc: U = start
+        for i in 0..self.len {
+            acc = f(acc, self.data[i])
+        }
+        return acc
+    }
+
+    # The first index that is says true for, or -1.
+    function index_where(self, is: (T) -> bool) -> i32 {
+        for i in 0..self.len {
+            if is(self.data[i]) { return i }
+        }
+        return -1
+    }
+
+    # Sort by `before`, true when its first value goes before the second.
+    # Equal items keep their order. Merge sort.
+    function sort(&self, before: (T, T) -> bool) {
+        if self.len < 2 { return }
+        let n: i32 = self.len
+        let mut from: ptr<T> = self.data
+        let room: ptr<T> = malloc((n as i64) * sizeof<T>()) as ptr<T>
+        if room == null { flow_panic("List: out of memory") }
+        let mut into: ptr<T> = room
+        let mut run: i32 = 1
+        while run < n {
+            let mut s: i32 = 0
+            while s < n {
+                let mid: i32 = if n - s < run { n } else { s + run }
+                let end: i32 = if n - mid < run { n } else { mid + run }
+                let mut a: i32 = s
+                let mut b: i32 = mid
+                for k in s..end {
+                    if a < mid and (b >= end or before(from[b], from[a]) == false) {
+                        into[k] = from[a]
+                        a = a + 1
+                    } else {
+                        into[k] = from[b]
+                        b = b + 1
+                    }
+                }
+                s = end
+            }
+            let swap: ptr<T> = from
+            from = into
+            into = swap
+            if run > n / 2 { run = n } else { run = run * 2 }
+        }
+        if from != self.data {
+            memmove(self.data as ptr<u8>, from as ptr<u8>, (n as i64) * sizeof<T>())
+        }
+        free(room as ptr<u8>)
+    }
+
+    # Give the memory back. The list is empty after it and can be used again.
+    function free(&self) {
+        free(self.data as ptr<u8>)
+        self.data = null
+        self.len = 0
+        self.cap = 0
+    }
+}

@@ -2187,7 +2187,8 @@ function sem_check_unary_op(c: ptr<Sem>, e: i32) -> i32 {
         return sem_tmk(c, TK_BOOL)
     }
     if sem_s_eq(op, "&") {
-        if ok == TK_POINTER {
+        # `&names[0]` is how an array of pointers is passed on.
+        if ok == TK_POINTER and sem_nk(c, sem_na(c, e)) != AST_INDEX {
             sem_warn(c, "Taking the address of a pointer (got " + sem_tstr(c, ot) + "); this produces ptr<ptr<T>> - ensure the callee expects a pointer-to-pointer")
         }
         return sem_ty_ptr(c.t, ot)

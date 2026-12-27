@@ -1,0 +1,18 @@
+struct En<K, V> { key: K, value: V }
+struct Mp<K, V> { es: ptr<En<K, V>>, len: i32 }
+impl<K, V> Mp<K, V> {
+    function items(self) -> &[En<K, V>] { return self.es[0..self.len] }
+    function ref(self, i: i32) -> ptr<V> { return &self.es[i].value }
+}
+
+function whole(ys: &[f64]) -> f64 { let e = ys return e[1] }
+function main() -> i32 {
+    let mut arr: array<En<string, i32>, 2> = [En<string, i32> { key: "a", value: 1 }, En<string, i32> { key: "b", value: 2 }]
+    let m: Mp<string, i32> = Mp<string, i32> { es: &arr[0], len: 2 }
+    m.ref(1)[0] = 9
+    let es = m.items()
+    for i in 0..es.len { println(es[i].key, es[i].value) }
+    let fs: array<f64, 2> = [0.5, 1.5]
+    println(whole(fs), 13787848793156543929 as u64)
+    return 0
+}

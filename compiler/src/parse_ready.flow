@@ -1,0 +1,28 @@
+# @module compiler.parse_ready
+# @means  Rewrites source text to what the parser reads, for the tools that
+#         parse one file on its own: the language server, `flow run --predict`
+#         and the documentation checker.
+#
+# These are the first stages of flowc_expand_all_in_place in resolve.flow:
+# the Field DSL, the dynamics DSL, flow blocks and loops over items. Every
+# declaration keeps its line.
+
+import .field_dsl { flowc_field_expand_in_place }
+import .dynamics_dsl { flowc_dynamics_expand_in_place }
+import .flow_blocks { flowc_flow_blocks_expand_in_place }
+import .each_lower { each_lower_in_place }
+
+# Returns the new length, or -1 when a stage reports an error.
+export function flowc_parse_ready_in_place(src: ptr<u8>, n: i32, cap: i32) -> i32 {
+    let mut m: i32 = flowc_field_expand_in_place(src, n, cap)
+    if m >= 0 {
+        m = flowc_dynamics_expand_in_place(src, m, cap)
+    }
+    if m >= 0 {
+        m = flowc_flow_blocks_expand_in_place(src, m, cap)
+    }
+    if m >= 0 {
+        m = each_lower_in_place(src, m, cap)
+    }
+    return m
+}

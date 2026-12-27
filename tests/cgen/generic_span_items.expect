@@ -1,0 +1,4 @@
+exit 0
+stdout a 1
+stdout b 9
+stdout 1.500000 13787848793156543929

@@ -11,6 +11,7 @@ import "tools/hostlib/text.flow"
 import "tools/lsp/text.flow"
 import "compiler/src/parser.flow"
 import "compiler/src/fmt.flow"
+import "compiler/src/each_lower.flow"
 
 extern {
     function calloc(n: i64, size: i64) -> ptr<void>
@@ -22,7 +23,15 @@ function flowc_format(text: string) -> string {
     let n: i32 = t_len(text)
     let src: ptr<u8> = calloc((n + 1) as i64, 1) as ptr<u8>
     memcpy(src as ptr<void>, text as ptr<void>, n as i64)
-    let mut p: Parser = flowc_parser_new(src, n, n + 4096)
+    # The parser reads loops over items in their lowered form.
+    let check_cap: i32 = n * 2 + 65536
+    let check: ptr<u8> = calloc(check_cap as i64, 1) as ptr<u8>
+    memcpy(check as ptr<void>, text as ptr<void>, n as i64)
+    let nc: i32 = each_lower_in_place(check, n, check_cap)
+    if nc < 0 {
+        return ""
+    }
+    let mut p: Parser = flowc_parser_new(check, nc, nc + 4096)
     let root: i32 = flowc_parse_program(&p)
     let mut result: string = ""
     if root >= 0 and p.err == 0 {

@@ -5,7 +5,8 @@ hello_json|tests/flow_run/progs/hello.flow --json
 exit42_json|tests/flow_run/progs/exit42.flow --json
 transpile_fail|tests/flow_run/progs/bad.flow --json
 transpile_fail_text|tests/flow_run/progs/bad.flow --keep build/flow-run-tests/keep0
-compile_fail|tests/flow_run/progs/cfail.flow --json
+check_fail|tests/flow_run/progs/cfail.flow --json
+compile_fail|tests/flow_run/progs/cfail.flow --lenient --json
 segv|tests/flow_run/progs/segv.flow --json
 missing|/nonexistent.flow --json
 auto|tests/flow_run/progs/hello.flow --backend=auto --json

@@ -1,0 +1,258 @@
+# Map<K, V>: values found by key, and Set<K>: keys without values.
+#
+#   import std.map { Map }
+#
+#   let mut ages: Map<string, i32> = Map.new()
+#   defer ages.free()
+#   ages.set("ada", 36)
+#   println(ages.get("ada").value_or(0))
+#   for e in ages.items() { println(e.key, e.value) }
+#
+# Items stay in the order they were added. remove moves the last item into the
+# gap. A key can be any type with the trait Key: strings, integers and bools
+# have it here, and `impl Key for T` adds it to another type.
+#
+# A Map keeps a string key as the pointer it was given: the text has to live
+# and stay the same for as long as the map does. A copy of a Map shares its
+# items: pass `&m` to a function that changes it, and call free once.
+
+import .option { Option }
+
+extern {
+    function malloc(size: i64) -> ptr<u8>
+    function free(p: ptr<u8>) -> void
+    function memmove(dst: ptr<u8>, from: ptr<u8>, size: i64) -> ptr<u8>
+}
+
+export trait Key {
+    # Equal keys give equal numbers.
+    function hash(self) -> u64
+    function same(self, other: Self) -> bool
+}
+
+# Spread the bits of x, so that keys in a row land far apart.
+export function key_mix(x: u64) -> u64 {
+    let mut h: u64 = x
+    h = (h ^ (h >> 30)) * (13787848793156543929 as u64)
+    h = (h ^ (h >> 27)) * (10723151780598845931 as u64)
+    return h ^ (h >> 31)
+}
+
+impl Key for string {
+    function hash(self) -> u64 {
+        let p: ptr<u8> = self as ptr<u8>
+        let mut h: u64 = 14695981039346656037 as u64
+        let mut i: i64 = 0
+        while p[i] != 0 {
+            h = (h ^ (p[i] as u64)) * (1099511628211 as u64)
+            i = i + 1
+        }
+        return key_mix(h)
+    }
+    function same(self, other: string) -> bool { return self == other }
+}
+
+impl Key for i32 {
+    function hash(self) -> u64 { return key_mix(self as u64) }
+    function same(self, other: i32) -> bool { return self == other }
+}
+
+impl Key for i64 {
+    function hash(self) -> u64 { return key_mix(self as u64) }
+    function same(self, other: i64) -> bool { return self == other }
+}
+
+impl Key for u32 {
+    function hash(self) -> u64 { return key_mix(self as u64) }
+    function same(self, other: u32) -> bool { return self == other }
+}
+
+impl Key for u64 {
+    function hash(self) -> u64 { return key_mix(self) }
+    function same(self, other: u64) -> bool { return self == other }
+}
+
+impl Key for u8 {
+    function hash(self) -> u64 { return key_mix(self as u64) }
+    function same(self, other: u8) -> bool { return self == other }
+}
+
+impl Key for bool {
+    function hash(self) -> u64 { return if self { 2 as u64 } else { 1 as u64 } }
+    function same(self, other: bool) -> bool { return self == other }
+}
+
+export struct Entry<K, V> {
+    key: K,
+    value: V,
+    hash: u64
+}
+
+# slots holds, for each hash position, 1 + the index of an entry, or 0. There
+# are twice as many slots as entries can be.
+export struct Map<K, V> {
+    entries: ptr<Entry<K, V>>,
+    slots: ptr<i32>,
+    len: i32,
+    cap: i32
+}
+
+impl<K: Key, V> Map<K, V> {
+    # An empty map. It takes no memory until the first set.
+    function new() -> Map<K, V> {
+        return Map<K, V> { entries: null, slots: null, len: 0, cap: 0 }
+    }
+
+    # The slot of the key, or the free slot where it goes. Needs cap > 0.
+    function slot(self, key: K, hash: u64) -> i32 {
+        let mask: i32 = self.cap * 2 - 1
+        let mut s: i32 = (hash & (mask as u64)) as i32
+        while self.slots[s] != 0 {
+            let e: ptr<Entry<K, V>> = self.entries + (self.slots[s] - 1)
+            if e.hash == hash and key.same(e.key) { return s }
+            s = (s + 1) & mask
+        }
+        return s
+    }
+
+    # The index of the key in items(), or -1.
+    function index_of(self, key: K) -> i32 {
+        if self.len == 0 { return -1 }
+        return self.slots[self.slot(key, key.hash())] - 1
+    }
+
+    # Room for n items in all.
+    function reserve(&self, n: i32) {
+        if n <= self.cap { return }
+        let mut cap: i32 = 8
+        while cap < n { cap = cap * 2 }
+        let entries: ptr<Entry<K, V>> = malloc((cap as i64) * sizeof<Entry<K, V>>()) as ptr<Entry<K, V>>
+        let slots: ptr<i32> = malloc((cap as i64) * 8) as ptr<i32>
+        if entries == null or slots == null { flow_panic("Map: out of memory") }
+        if self.len > 0 {
+            memmove(entries as ptr<u8>, self.entries as ptr<u8>, (self.len as i64) * sizeof<Entry<K, V>>())
+        }
+        let mask: i32 = cap * 2 - 1
+        for i in 0..mask + 1 { slots[i] = 0 }
+        for i in 0..self.len {
+            let mut s: i32 = (entries[i].hash & (mask as u64)) as i32
+            while slots[s] != 0 { s = (s + 1) & mask }
+            slots[s] = i + 1
+        }
+        free(self.entries as ptr<u8>)
+        free(self.slots as ptr<u8>)
+        self.entries = entries
+        self.slots = slots
+        self.cap = cap
+    }
+
+    # Give the key this value, in place of the one it had.
+    function set(&self, key: K, value: V) {
+        self.reserve(self.len + 1)
+        let hash: u64 = key.hash()
+        let s: i32 = self.slot(key, hash)
+        if self.slots[s] != 0 {
+            self.entries[self.slots[s] - 1].value = value
+            return
+        }
+        self.entries[self.len] = Entry<K, V> { key: key, value: value, hash: hash }
+        self.len = self.len + 1
+        self.slots[s] = self.len
+    }
+
+    function get(self, key: K) -> Option<V> {
+        let i: i32 = self.index_of(key)
+        if i < 0 { return Option.None }
+        return Option.Some(self.entries[i].value)
+    }
+
+    # The value in place, to change it, or null. Valid until the next set or
+    # remove.
+    function ref(self, key: K) -> ptr<V> {
+        let i: i32 = self.index_of(key)
+        if i < 0 { return null }
+        return &self.entries[i].value
+    }
+
+    function has(self, key: K) -> bool { return self.index_of(key) >= 0 }
+
+    # Take the key out. False when it is not there.
+    function remove(&self, key: K) -> bool {
+        if self.len == 0 { return false }
+        let mask: i32 = self.cap * 2 - 1
+        let mut hole: i32 = self.slot(key, key.hash())
+        if self.slots[hole] == 0 { return false }
+        let i: i32 = self.slots[hole] - 1
+        # Close the gap in the slots: move back each one after it that a
+        # search would no longer reach.
+        let mut s: i32 = (hole + 1) & mask
+        while self.slots[s] != 0 {
+            let home: i32 = (self.entries[self.slots[s] - 1].hash & (mask as u64)) as i32
+            if ((s - home) & mask) >= ((s - hole) & mask) {
+                self.slots[hole] = self.slots[s]
+                hole = s
+            }
+            s = (s + 1) & mask
+        }
+        self.slots[hole] = 0
+        self.len = self.len - 1
+        if i < self.len {
+            let last: Entry<K, V> = self.entries[self.len]
+            let at: i32 = self.slot(last.key, last.hash)
+            self.entries[i] = last
+            self.slots[at] = i + 1
+        }
+        return true
+    }
+
+    # Drop all items and keep the memory.
+    function clear(&self) {
+        for i in 0..self.cap * 2 { self.slots[i] = 0 }
+        self.len = 0
+    }
+
+    function is_empty(self) -> bool { return self.len == 0 }
+
+    # The items, each with a key and a value.
+    function items(self) -> &[Entry<K, V>] { return self.entries[0..self.len] }
+
+    # Give the memory back. The map is empty after it and can be used again.
+    function free(&self) {
+        free(self.entries as ptr<u8>)
+        free(self.slots as ptr<u8>)
+        self.entries = null
+        self.slots = null
+        self.len = 0
+        self.cap = 0
+    }
+}
+
+export struct Set<K> {
+    map: Map<K, bool>
+}
+
+impl<K: Key> Set<K> {
+    function new() -> Set<K> {
+        return Set<K> { map: Map<K, bool> { entries: null, slots: null, len: 0, cap: 0 } }
+    }
+
+    # True when the key was not there yet.
+    function add(&self, key: K) -> bool {
+        let before: i32 = self.map.len
+        self.map.set(key, true)
+        return self.map.len > before
+    }
+
+    function has(self, key: K) -> bool { return self.map.has(key) }
+
+    function remove(&self, key: K) -> bool { return self.map.remove(key) }
+
+    function size(self) -> i32 { return self.map.len }
+
+    # The keys, each as `.key`, in the order they were added.
+    function items(self) -> &[Entry<K, bool>] { return self.map.items() }
+
+    function clear(&self) { self.map.clear() }
+
+    function free(&self) { self.map.free() }
+}

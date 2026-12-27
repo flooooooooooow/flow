@@ -95,23 +95,21 @@ define i32 @shape_code({ i32, i32 } %0) {
   %9 = icmp eq i32 %8, 0
   br i1 %9, label %10, label %12
 
-10:                                               ; preds = %16, %12, %1
-  %11 = phi i32 [ 3, %16 ], [ 2, %12 ], [ 1, %1 ]
+10:                                               ; preds = %14, %12, %1
+  %11 = phi i32 [ 3, %14 ], [ 2, %12 ], [ 1, %1 ]
   ret i32 %11
 
 12:                                               ; preds = %1
-  %13 = getelementptr { i32, i32 }, ptr %2, i32 0, i32 0
-  %14 = load i32, ptr %13, align 4
-  %15 = icmp eq i32 %14, 1
-  br i1 %15, label %10, label %16
+  %13 = icmp eq i32 %8, 1
+  br i1 %13, label %10, label %14
 
-16:                                               ; preds = %12
-  br i1 true, label %10, label %17
+14:                                               ; preds = %12
+  br i1 true, label %10, label %15
 
-17:                                               ; preds = %16
-  br label %18
+15:                                               ; preds = %14
+  br label %16
 
-18:                                               ; preds = %17
+16:                                               ; preds = %15
   unreachable
 }
 

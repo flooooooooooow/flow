@@ -176,12 +176,11 @@ function run_c(c: string, res: string, m: string) {
 function flowc_result(f: string, res: string, m: string) {
     let g: ptr<Gate> = G
     let d: string = path_dirname(res)
-    let mut strict: string = "0"
-    if s_eq(m, "strict") {
-        strict = "1"
-    }
     let c: ptr<ProcCmd> = pl_cmd1(g.bin)
-    cmd_env(c, "FLOWC_STRICT_EFFECTS", strict)
+    # Left alone, flowc rejects an effect nobody handles; "0" makes it a warning.
+    if s_eq(m, "strict") {
+        cmd_env(c, "FLOWC_STRICT_EFFECTS", "1")
+    }
     if s_eq(m, "permissive") {
         cmd_env(c, "FLOWC_PERMISSIVE_EFFECTS", "1")
     } elif s_eq(m, "runtime-strict") {

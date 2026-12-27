@@ -1,0 +1,18 @@
+exit 0
+stdout 4
+stdout tail
+stdout 0 2
+stdout 1 3
+stdout 2 91
+stdout same 1
+stdout same 2
+stdout 0.500000
+stdout 1.500000
+stdout 2.500000
+stdout 91
+stdout to
+stdout in
+stdout 0
+stdout 1
+stdout tail
+stdout 3 2

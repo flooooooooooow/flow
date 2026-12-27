@@ -1,0 +1,41 @@
+# `for x in xs` over a span, an array, a field, a call and a slice.
+struct Grid { cells: array<f64, 3> }
+
+function total(xs: &[i32]) -> i32 {
+    let mut sum: i32 = 0
+    for x in xs {
+        if x == 2 { continue }
+        if x > 90 { break }
+        sum = sum + x
+    }
+    return sum
+}
+
+function tail(xs: &[i32]) -> &[i32] {
+    println("tail")
+    return xs[1..xs.len]
+}
+
+function largest<T>(xs: &[T], bigger: (T, T) -> bool) -> T {
+    let mut best: T = xs[0]
+    for x in xs { if bigger(x, best) { best = x } }
+    return best
+}
+
+function main() -> i32 {
+    let xs: array<i32, 4> = [1, 2, 3, 91]
+    println(total(xs))
+    for i, x in tail(xs) { println(i, x) }
+    for x in xs[0..2] {
+        for y in xs { if y == x { println("same", y) } }
+    }
+    let g: Grid = Grid { cells: [0.5, 1.5, 2.5] }
+    for c in g.cells { println(c) }
+    println(largest(xs, |a: i32, b: i32| -> bool { return a > b }))
+    let names: array<string, 2> = ["to", "in"]
+    for name in names { println(name) }
+    for i in 0 to 2 { println(i) }
+    let view = tail(xs)
+    println(view.len, view[0])
+    return 0
+}

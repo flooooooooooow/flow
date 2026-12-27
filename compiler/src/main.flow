@@ -26,6 +26,7 @@ import .sort_plans { PlanText, flowc_plan_text_new, flowc_plan_report_header, fl
 import .jsgen { flowc_jsgen_emit }
 import .mlirgen { flowc_mlirgen_emit }
 import .mlir_bundle { flowc_mlir_emit_program, flowc_mlir_wants_modules }
+import .each_lower { each_lower_in_place }
 import .fmt { flowc_fmt_emit, flowc_fmt_source, flowc_fmt_token_dump }
 import .wasm_gen { flowc_wasm_gen_compile }
 import .bpf_gen { flowc_bpf_gen_compile }
@@ -653,15 +654,37 @@ function flowc_fmt_mode(in_path: string, dump: i32) -> i32 {
     }
     src[nsrc] = 0
     if dump == 0 {
-        let mut p: Parser = flowc_parser_new(src, nsrc, nsrc + 4096)
-        let root: i32 = flowc_parse_program(&p)
-        if root < 0 or p.err != 0 {
-            flowc_parser_print_error(p, in_path)
-            flowc_parser_free(p)
+        # The parser reads loops over items in their lowered form.
+        let check_cap: i32 = nsrc * 2 + 65536
+        let check: ptr<u8> = malloc(check_cap as i64)
+        if check == null {
+            puts("flowc fmt: malloc src failed")
             free(src)
             return 1
         }
+        let mut b: i32 = 0
+        while b <= nsrc {
+            check[b] = src[b]
+            b = b + 1
+        }
+        let ncheck: i32 = each_lower_in_place(check, nsrc, check_cap)
+        if ncheck < 0 {
+            free(check)
+            free(src)
+            return 1
+        }
+        let mut p: Parser = flowc_parser_new(check, ncheck, ncheck + 4096)
+        let root: i32 = flowc_parse_program(&p)
+        let bad: bool = root < 0 or p.err != 0
+        if bad {
+            flowc_parser_print_error(p, in_path)
+        }
         flowc_parser_free(p)
+        free(check)
+        if bad {
+            free(src)
+            return 1
+        }
     }
     # Indentation can grow a line; every token keeps its bytes.
     let out_cap: i32 = nsrc * 4 + 65536

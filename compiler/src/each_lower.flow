@@ -1,0 +1,184 @@
+# @module compiler.each_lower
+# @means  Lowers `for x in xs { ... }`, a loop over the items of an array or a
+#         span, to a loop over the indexes before the program is parsed.
+#
+#   for x in xs { s = s + x }
+#   for i, x in names() { println(i, x) }
+#
+# become, each on its own line as before,
+#
+#   for each_i1 in 0..len(xs) { let x = xs[each_i1] s = s + x }
+#   let each_s2 = names() for i in 0..len(each_s2) { let x = each_s2[i] println(i, x) }
+#
+# `for i in a..b` and `for i in a to b` are left as they are.
+
+import .src_scan { scan_ident_end, scan_is_ident, scan_is_space, scan_opaque_end, scan_skip, scan_trim, scan_word_is }
+import .bytebuf { ByteBuf, bb_new, bb_free, bb_putc, bb_puts, bb_put_i32, bb_put_span }
+
+extern {
+    function puts(s: string) -> i32
+}
+
+# The parts of a loop over items. name is the item, index the name before the
+# comma or empty, [s, e) the expression, and body the `{`.
+struct EachHead {
+    index_s: i32,
+    index_e: i32,
+    name_s: i32,
+    name_e: i32,
+    s: i32,
+    e: i32,
+    body: i32,
+    # The expression is a name or a field, which can be read many times.
+    place: bool
+}
+
+# Read the loop whose `for` is at src[i]. False when it counts over a range.
+function ea_head(src: ptr<u8>, i: i32, n: i32, h: ptr<EachHead>) -> bool {
+    h.name_s = scan_skip(src, i + 3, n)
+    h.name_e = scan_ident_end(src, h.name_s, n)
+    h.index_s = 0
+    h.index_e = 0
+    let mut k: i32 = scan_skip(src, h.name_e, n)
+    if k < n and src[k] == 44 {
+        h.index_s = h.name_s
+        h.index_e = h.name_e
+        h.name_s = scan_skip(src, k + 1, n)
+        h.name_e = scan_ident_end(src, h.name_s, n)
+        k = scan_skip(src, h.name_e, n)
+    }
+    if h.name_e == h.name_s or scan_word_is(src, k, n, "in") == false {
+        return false
+    }
+    h.s = scan_skip(src, k + 2, n)
+    h.place = true
+    let mut depth: i32 = 0
+    k = h.s
+    while k < n {
+        let past: i32 = scan_opaque_end(src, k, n)
+        if past > k {
+            h.place = false
+            k = past
+            continue
+        }
+        let c: i32 = src[k] as i32
+        if depth == 0 and c == 123 {
+            h.body = k
+            h.e = scan_trim(src, h.s, k)
+            return h.e > h.s
+        }
+        if c == 40 or c == 91 or c == 123 {
+            depth = depth + 1
+        } elif c == 41 or c == 93 or c == 125 {
+            depth = depth - 1
+            if depth < 0 {
+                return false
+            }
+        }
+        if depth == 0 and c == 46 and k + 1 < n and src[k + 1] == 46 {
+            return false
+        }
+        if scan_is_ident(c) {
+            if depth == 0 and scan_word_is(src, k, n, "to") {
+                return false
+            }
+            k = scan_ident_end(src, k, n)
+            continue
+        }
+        if c != 46 and scan_is_space(c) == false {
+            h.place = false
+        }
+        k = k + 1
+    }
+    return false
+}
+
+# Rewrite every loop over items in src[0..n]. Returns the new length, or -1
+# after a message when src has no room.
+export function each_lower_in_place(src: ptr<u8>, n: i32, cap: i32) -> i32 {
+    let mut h: EachHead = EachHead { index_s: 0, index_e: 0, name_s: 0, name_e: 0, s: 0, e: 0, body: 0, place: false }
+    let mut out: ptr<ByteBuf> = null
+    let mut count: i32 = 0
+    # Up to where src is copied.
+    let mut done: i32 = 0
+    let mut i: i32 = 0
+    while i < n {
+        let past: i32 = scan_opaque_end(src, i, n)
+        if past > i {
+            i = past
+            continue
+        }
+        if scan_is_ident(src[i] as i32) == false {
+            i = i + 1
+            continue
+        }
+        if scan_word_is(src, i, n, "for") == false or ea_head(src, i, n, &h) == false {
+            i = scan_ident_end(src, i, n)
+            continue
+        }
+        if out == null {
+            out = bb_new(n + 4096)
+        }
+        count = count + 1
+        bb_put_span(out, src, done, i)
+        if h.place == false {
+            bb_puts(out, "let each_s")
+            bb_put_i32(out, count)
+            bb_puts(out, " = ")
+            bb_put_span(out, src, h.s, h.e)
+            bb_putc(out, 32)
+        }
+        bb_puts(out, "for ")
+        ea_index(out, src, &h, count)
+        bb_puts(out, " in 0..len(")
+        ea_items(out, src, &h, count)
+        bb_puts(out, ") { let ")
+        bb_put_span(out, src, h.name_s, h.name_e)
+        bb_puts(out, " = ")
+        ea_items(out, src, &h, count)
+        bb_puts(out, "[")
+        ea_index(out, src, &h, count)
+        bb_puts(out, "]")
+        done = h.body + 1
+        i = done
+        if i < n and src[i] != 10 {
+            bb_putc(out, 32)
+        }
+    }
+    if out == null {
+        return n
+    }
+    bb_put_span(out, src, done, n)
+    let m: i32 = out.len
+    if m + 1 > cap {
+        puts("flowc: loop lowering overflowed the source buffer")
+        bb_free(out)
+        return 0 - 1
+    }
+    i = 0
+    while i < m {
+        src[i] = out.p[i]
+        i = i + 1
+    }
+    src[m] = 0
+    bb_free(out)
+    return m
+}
+
+function ea_index(out: ptr<ByteBuf>, src: ptr<u8>, h: ptr<EachHead>, count: i32) {
+    if h.index_e > h.index_s {
+        bb_put_span(out, src, h.index_s, h.index_e)
+    } else {
+        bb_puts(out, "each_i")
+        bb_put_i32(out, count)
+    }
+}
+
+function ea_items(out: ptr<ByteBuf>, src: ptr<u8>, h: ptr<EachHead>, count: i32) {
+    if h.place {
+        bb_put_span(out, src, h.s, h.e)
+    } else {
+        bb_puts(out, "each_s")
+        bb_put_i32(out, count)
+    }
+}

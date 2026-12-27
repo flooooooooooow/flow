@@ -380,6 +380,10 @@ function flowc_cgen_emit_int_literal(w: ptr<CgenBuf>, src: ptr<u8>, start: i32, 
     }
     if hi == 0 {
         flowc_cgen_put_span(w, src, start, end)
+        # Above the largest i64, C wants the literal marked unsigned.
+        if (lo >> 63) != 0 {
+            flowc_cgen_puts(w, "ULL")
+        }
         return
     }
     flowc_cgen_puts(w, "((__int128)0x")
@@ -2619,6 +2623,24 @@ function flowc_cgen_emit_prim_span(w: ptr<CgenBuf>, src: ptr<u8>, s: i32, e: i32
     }
 }
 
+# The C type of ty as one word: `const char*` is `const_char_`.
+function flowc_cgen_put_type_word(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, ty: i32) {
+    let mut i: i32 = w[0].len
+    flowc_cgen_emit_type(w, arena, src, ty)
+    while i < w[0].len {
+        if w[0].out[i] == 32 or w[0].out[i] == 42 {
+            w[0].out[i] = 95
+        }
+        i = i + 1
+    }
+}
+
+# The name of the struct that a span of ty is in C.
+function flowc_cgen_put_span_name(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, ty: i32) {
+    flowc_cgen_puts(w, "flowc_span_")
+    flowc_cgen_put_type_word(w, arena, src, ty)
+}
+
 function flowc_cgen_emit_type(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, ty: i32) {
     if ty == AST_NONE or arena.nodes[ty].kind != AST_TYPE {
         flowc_cgen_puts(w, "int32_t")
@@ -2733,8 +2755,7 @@ function flowc_cgen_emit_type(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, ty
         if arena.nodes[inner].kind == AST_TYPE {
             # Inner is itself a type node (e.g. i32). Check it has a name.
             if arena.nodes[inner].name_start > 0 {
-                flowc_cgen_puts(w, "flowc_span_")
-                flowc_cgen_emit_type(w, arena, src, inner)
+                flowc_cgen_put_span_name(w, arena, src, inner)
                 return
             }
         }
@@ -2759,8 +2780,7 @@ function flowc_cgen_emit_type(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, ty
     }
     # span<T> → flowc_span_T (a struct with data pointer + len).
     if inner != AST_NONE and flowc_cgen_span_is(src, ns, ne, "span") == 1 {
-        flowc_cgen_puts(w, "flowc_span_")
-        flowc_cgen_emit_type(w, arena, src, inner)
+        flowc_cgen_put_span_name(w, arena, src, inner)
         return
     }
     if flowc_cgen_is_struct_type(arena, src, ty) == 1 {
@@ -9559,11 +9579,11 @@ function flowc_cgen_emit_expr_inner(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
                     base_span = 1
                 }
             }
-            flowc_cgen_puts(w, "((flowc_span_")
+            flowc_cgen_puts(w, "((")
             if elem != AST_NONE {
-                flowc_cgen_emit_type(w, arena, src, elem)
+                flowc_cgen_put_span_name(w, arena, src, elem)
             } else {
-                flowc_cgen_puts(w, "int32_t")
+                flowc_cgen_puts(w, "flowc_span_int32_t")
             }
             flowc_cgen_puts(w, "){ (")
             if elem != AST_NONE {
@@ -17385,16 +17405,36 @@ function flowc_cgen_is_span_node(arena: AstArena, src: ptr<u8>, t: i32) -> i32 {
     return 0
 }
 
+# 1 when the type names a struct of the program, generic or plain.
+function flowc_cgen_names_struct(arena: AstArena, src: ptr<u8>, t: i32) -> i32 {
+    let ix: ptr<AstIndex> = flowc_ast_ix(arena, src)
+    let ns: i32 = arena.nodes[t].name_start
+    let ne: i32 = arena.nodes[t].name_end
+    if ix == null or ne <= ns {
+        return 0
+    }
+    return (flowc_ast_ix_find(ix, arena, AST_STRUCT, ns, ne) != AST_NONE) as i32
+}
+
 # The guarded typedef of a span of `inner`: #ifndef FLOWC_SPAN_int32_t.
 function flowc_cgen_put_span_typedef(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, inner: i32) {
     flowc_cgen_puts(w, "#ifndef FLOWC_SPAN_")
-    flowc_cgen_emit_type(w, arena, src, inner)
+    flowc_cgen_put_type_word(w, arena, src, inner)
     flowc_cgen_puts(w, "\n#define FLOWC_SPAN_")
+    flowc_cgen_put_type_word(w, arena, src, inner)
+    flowc_cgen_putc(w, 10)
+    # An instance of a generic struct may not be defined yet.
+    if arena.nodes[inner].a != AST_NONE and flowc_cgen_names_struct(arena, src, inner) == 1 {
+        flowc_cgen_puts(w, "typedef struct ")
+        flowc_cgen_emit_type(w, arena, src, inner)
+        flowc_cgen_putc(w, 32)
+        flowc_cgen_emit_type(w, arena, src, inner)
+        flowc_cgen_puts(w, ";\n")
+    }
+    flowc_cgen_puts(w, "typedef struct { ")
     flowc_cgen_emit_type(w, arena, src, inner)
-    flowc_cgen_puts(w, "\ntypedef struct { ")
-    flowc_cgen_emit_type(w, arena, src, inner)
-    flowc_cgen_puts(w, "* data; int32_t len; } flowc_span_")
-    flowc_cgen_emit_type(w, arena, src, inner)
+    flowc_cgen_puts(w, "* data; int32_t len; } ")
+    flowc_cgen_put_span_name(w, arena, src, inner)
     flowc_cgen_puts(w, ";\n#endif\n")
 }
 

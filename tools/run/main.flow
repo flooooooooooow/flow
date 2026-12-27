@@ -25,9 +25,7 @@ import "scripts/tools/lib/json.flow"
 import "compiler/src/ast.flow"
 import "compiler/src/token.flow"
 import "compiler/src/parser.flow"
-import "compiler/src/field_dsl.flow"
-import "compiler/src/dynamics_dsl.flow"
-import "compiler/src/flow_blocks.flow"
+import "compiler/src/parse_ready.flow"
 
 extern {
     function malloc(size: i64) -> ptr<void>
@@ -210,13 +208,7 @@ function predict(path: string) -> string {
     let cap: i32 = n * 2 + 65536
     let buf: ptr<u8> = calloc((cap + 1) as i64, 1) as ptr<u8>
     memcpy(buf as ptr<void>, text as ptr<void>, n as i64)
-    let mut m: i32 = flowc_field_expand_in_place(buf, n, cap)
-    if m >= 0 {
-        m = flowc_dynamics_expand_in_place(buf, m, cap)
-    }
-    if m >= 0 {
-        m = flowc_flow_blocks_expand_in_place(buf, m, cap)
-    }
+    let m: i32 = flowc_parse_ready_in_place(buf, n, cap)
     if m < 0 {
         return "c"
     }

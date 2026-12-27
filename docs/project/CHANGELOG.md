@@ -4,6 +4,20 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- Standard library: `List<T>` in `std.list`, `Map<K, V>` and `Set<K>` in `std.map`, `Option<T>` in
+  `std.option` and `Result<T, E>` in `std.result`. The functions for single types, as `some_i32`,
+  work on the generic types. See `docs/library/collections.md`. Covered by
+  `tests/cgen/std_list.flow`, `tests/cgen/std_map.flow` and `tests/cgen/std_list_range.flow`.
+- Compiler: `for x in xs` and `for i, x in xs` go over the items of an array or a span. Covered by
+  `tests/cgen/for_each.flow`.
+- Compiler: an untyped `let` takes the type of a span, a pointer or a struct, also one that comes out
+  of a generic function. Covered by `tests/cgen/generic_span_items.flow`.
+- Compiler (C backend): the last generic function of an imported module was left out of the program.
+  An integer literal above the largest `i64` is written as unsigned.
+- Compiler (MLIR backend): programs with imports go through the same type checker as on the C
+  backend. A store through a pointer that a generic function returns works, and so do generic
+  functions with several type parameters that call each other. Covered by
+  `tests/cgen/store_through_call.flow` and `tests/cgen/std_map.flow`.
 - CLI: a type error stops the build. `flow run`, `flow build`, `flow compile` and `flow test` used to
   print it as a warning and hand the program to clang. `--lenient` or `FLOWC_LENIENT=1` brings the
   warnings back, for a program that is being ported. An effect that no caller handles is a warning,

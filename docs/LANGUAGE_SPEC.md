@@ -834,6 +834,18 @@ parallel for i in 0 to 1000 {
 }
 ```
 
+A `for` can also go over the items of an array or a span. The expression is
+evaluated once. With two names, the first is the index.
+
+```flow
+function main() -> i32 {
+    let names: array<string, 3> = ["ada", "bo", "cy"]
+    for name in names { println(name) }
+    for i, name in names[1..3] { println(i, name) }
+    return 0
+}
+```
+
 ### 5.5 Return Statement
 
 **Grammar:**

@@ -1,174 +1,116 @@
-# Result Type
-# Represents either success (Ok(value)) or failure (Err(error))
+# Result<T, E>: a value, or the reason there is none.
 #
-# Usage:
-#   import "stdlib/result.flow"
-#   let res: Result_i32_string = ok_i32(42)
-#   if is_ok_i32(res) { ... }
+#   import std.result { Result }
 #
-# Generic syntax is parsed but not yet fully implemented.
-# For now, use concrete types: Result_i32_string, Result_f32_string, etc.
+#   function div(a: i32, b: i32) -> Result<i32, string> {
+#       if b == 0 { return Result.Err("division by zero") }
+#       return Result.Ok(a / b)
+#   }
+#
+#   # `?` gives the value, or returns the Err from the function it is in.
+#   function half_of(a: i32, b: i32) -> Result<i32, string> {
+#       let q: i32 = div(a, b)?
+#       return Result.Ok(q / 2)
+#   }
+#
+# The functions for i32, f32, f64 and bool at the end came before the generic
+# type and stay for the programs that call them.
 
-# Result<i32, string> - integer result with string error
-struct Result_i32_string {
-    is_ok: bool
-    value: i32
-    error: string
+import .option { Option }
+
+export enum Result<T, E> {
+    Ok(T),
+    Err(E)
 }
 
-# Result<f32, string>
-struct Result_f32_string {
-    is_ok: bool
-    value: f32
-    error: string
-}
-
-# Result<f64, string>
-struct Result_f64_string {
-    is_ok: bool
-    value: f64
-    error: string
-}
-
-# Result<bool, string>
-struct Result_bool_string {
-    is_ok: bool
-    value: bool
-    error: string
-}
-
-# Result<i32, i32> - integer result with error code
-struct Result_i32_i32 {
-    is_ok: bool
-    value: i32
-    error: i32
-}
-
-# Constructors for Result<i32, string>
-function ok_i32(value: i32) -> Result_i32_string {
-    return Result_i32_string { is_ok: true, value: value, error: "" }
-}
-
-function err_i32(error: string) -> Result_i32_string {
-    return Result_i32_string { is_ok: false, value: 0, error: error }
-}
-
-function is_ok_i32(res: Result_i32_string) -> bool {
-    return res.is_ok
-}
-
-function is_err_i32(res: Result_i32_string) -> bool {
-    return res.is_ok == false
-}
-
-function unwrap_result_i32(res: Result_i32_string) -> i32 {
-    # Unsafe: panics if Err
-    return res.value
-}
-
-function unwrap_err_i32(res: Result_i32_string) -> string {
-    # Unsafe: panics if Ok
-    return res.error
-}
-
-function unwrap_or_result_i32(res: Result_i32_string, default_val: i32) -> i32 {
-    if res.is_ok {
-        return res.value
+impl<T, E> Result<T, E> {
+    function is_ok(self) -> bool {
+        match self {
+            Result.Ok(_) => { return true }
+            Result.Err(_) => { return false }
+        }
     }
-    return default_val
-}
 
-# Constructors for Result<f32, string>
-function ok_f32(value: f32) -> Result_f32_string {
-    return Result_f32_string { is_ok: true, value: value, error: "" }
-}
-
-function err_f32(error: string) -> Result_f32_string {
-    return Result_f32_string { is_ok: false, value: 0.0, error: error }
-}
-
-function is_ok_f32(res: Result_f32_string) -> bool {
-    return res.is_ok
-}
-
-function is_err_f32(res: Result_f32_string) -> bool {
-    return res.is_ok == false
-}
-
-function unwrap_result_f32(res: Result_f32_string) -> f32 {
-    return res.value
-}
-
-function unwrap_or_result_f32(res: Result_f32_string, default_val: f32) -> f32 {
-    if res.is_ok {
-        return res.value
+    function is_err(self) -> bool {
+        return self.is_ok() == false
     }
-    return default_val
-}
 
-# Constructors for Result<f64, string>
-function ok_f64(value: f64) -> Result_f64_string {
-    return Result_f64_string { is_ok: true, value: value, error: "" }
-}
-
-function err_f64(error: string) -> Result_f64_string {
-    return Result_f64_string { is_ok: false, value: 0.0, error: error }
-}
-
-function is_ok_f64(res: Result_f64_string) -> bool {
-    return res.is_ok
-}
-
-function is_err_f64(res: Result_f64_string) -> bool {
-    return res.is_ok == false
-}
-
-function unwrap_result_f64(res: Result_f64_string) -> f64 {
-    return res.value
-}
-
-function unwrap_err_f64(res: Result_f64_string) -> string {
-    return res.error
-}
-
-function unwrap_or_result_f64(res: Result_f64_string, default_val: f64) -> f64 {
-    if res.is_ok {
-        return res.value
+    # The value, or `other` for an Err.
+    function value_or(self, other: T) -> T {
+        match self {
+            Result.Ok(v) => { return v }
+            Result.Err(_) => { return other }
+        }
     }
-    return default_val
+
+    # The value. Stops the program with `message` for an Err.
+    function must(self, message: string) -> T {
+        match self {
+            Result.Ok(v) => { return v }
+            Result.Err(_) => { flow_panic(message) }
+        }
+        return self.must(message)
+    }
+
+    # The value as an Option.
+    function ok(self) -> Option<T> {
+        match self {
+            Result.Ok(v) => { return Option.Some(v) }
+            Result.Err(_) => { return Option.None }
+        }
+    }
+
+    # The error as an Option.
+    function err(self) -> Option<E> {
+        match self {
+            Result.Ok(_) => { return Option.None }
+            Result.Err(e) => { return Option.Some(e) }
+        }
+    }
+
+    # f of the value; an Err stays as it is.
+    function map<U>(self, f: (T) -> U) -> Result<U, E> {
+        match self {
+            Result.Ok(v) => { return Result.Ok(f(v)) }
+            Result.Err(e) => { return Result.Err(e) }
+        }
+    }
 }
 
-# Constructors for Result<i32, i32> (error codes)
-function ok_i32_code(value: i32) -> Result_i32_i32 {
-    return Result_i32_i32 { is_ok: true, value: value, error: 0 }
-}
+function ok_i32(value: i32) -> Result<i32, string> { return Result.Ok(value) }
+function err_i32(error: string) -> Result<i32, string> { return Result.Err(error) }
+function is_ok_i32(res: Result<i32, string>) -> bool { return res.is_ok() }
+function is_err_i32(res: Result<i32, string>) -> bool { return res.is_err() }
+function unwrap_result_i32(res: Result<i32, string>) -> i32 { return res.must("unwrap_result_i32: there is no value") }
+function unwrap_err_i32(res: Result<i32, string>) -> string { return res.err().must("unwrap_err_i32: there is no error") }
+function unwrap_or_result_i32(res: Result<i32, string>, default_val: i32) -> i32 { return res.value_or(default_val) }
+function ok_f32(value: f32) -> Result<f32, string> { return Result.Ok(value) }
+function err_f32(error: string) -> Result<f32, string> { return Result.Err(error) }
+function is_ok_f32(res: Result<f32, string>) -> bool { return res.is_ok() }
+function is_err_f32(res: Result<f32, string>) -> bool { return res.is_err() }
+function unwrap_result_f32(res: Result<f32, string>) -> f32 { return res.must("unwrap_result_f32: there is no value") }
+function unwrap_or_result_f32(res: Result<f32, string>, default_val: f32) -> f32 { return res.value_or(default_val) }
+function ok_f64(value: f64) -> Result<f64, string> { return Result.Ok(value) }
+function err_f64(error: string) -> Result<f64, string> { return Result.Err(error) }
+function is_ok_f64(res: Result<f64, string>) -> bool { return res.is_ok() }
+function is_err_f64(res: Result<f64, string>) -> bool { return res.is_err() }
+function unwrap_result_f64(res: Result<f64, string>) -> f64 { return res.must("unwrap_result_f64: there is no value") }
+function unwrap_err_f64(res: Result<f64, string>) -> string { return res.err().must("unwrap_err_f64: there is no error") }
+function unwrap_or_result_f64(res: Result<f64, string>, default_val: f64) -> f64 { return res.value_or(default_val) }
+function ok_i32_code(value: i32) -> Result<i32, i32> { return Result.Ok(value) }
+function err_i32_code(error: i32) -> Result<i32, i32> { return Result.Err(error) }
+function is_ok_i32_code(res: Result<i32, i32>) -> bool { return res.is_ok() }
+function unwrap_result_i32_code(res: Result<i32, i32>) -> i32 { return res.must("unwrap_result_i32_code: there is no value") }
+function unwrap_err_i32_code(res: Result<i32, i32>) -> i32 { return res.err().must("unwrap_err_i32_code: there is no error") }
 
-function err_i32_code(error: i32) -> Result_i32_i32 {
-    return Result_i32_i32 { is_ok: false, value: 0, error: error }
-}
-
-function is_ok_i32_code(res: Result_i32_i32) -> bool {
-    return res.is_ok
-}
-
-function unwrap_result_i32_code(res: Result_i32_i32) -> i32 {
-    return res.value
-}
-
-function unwrap_err_i32_code(res: Result_i32_i32) -> i32 {
-    return res.error
-}
-
-# Example: safe division
-function safe_divide(a: f64, b: f64) -> Result_f64_string {
+function safe_divide(a: f64, b: f64) -> Result<f64, string> {
     if b == 0.0 {
         return err_f64("division by zero")
     }
     return ok_f64(a / b)
 }
 
-# Example: safe array access (conceptual - arrays not fully implemented)
-function safe_get_i32(arr: array<i32>, index: i32, len: i32) -> Result_i32_string {
+function safe_get_i32(arr: array<i32>, index: i32, len: i32) -> Result<i32, string> {
     if index < 0 {
         return err_i32("index out of bounds: negative index")
     }

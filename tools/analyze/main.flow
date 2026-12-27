@@ -29,6 +29,7 @@ import "compiler/src/token.flow"
 import "compiler/src/parser.flow"
 import "compiler/src/flow_blocks.flow"
 import "compiler/src/resolve.flow"
+import "compiler/src/each_lower.flow"
 import "compiler/src/wcet.flow"
 import "compiler/src/misra_scan.flow"
 
@@ -807,6 +808,9 @@ function parse_text(text: string) -> Parsed {
     let mut n: i32 = flowc_flow_blocks_expand_in_place(buf, n0, cap)
     if n >= 0 {
         n = flowc_impl_expand_in_place(buf, n, cap)
+    }
+    if n >= 0 {
+        n = each_lower_in_place(buf, n, cap)
     }
     if n < 0 {
         quiet_end(saved)

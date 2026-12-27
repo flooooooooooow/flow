@@ -1,0 +1,7 @@
+import std.list { List }
+
+function main() -> i32 {
+    let xs: List<i32> = List.new()
+    println("before")
+    return xs.at(0)
+}

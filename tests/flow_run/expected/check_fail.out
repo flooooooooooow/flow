@@ -1,0 +1,12 @@
+{
+  "stdout": "",
+  "stderr": "",
+  "exit_code": 1,
+  "timing": {
+    "transpile_s": 0,
+    "compile_s": 0,
+    "run_s": 0,
+    "total_s": 0.0785
+  },
+  "error": "transpile failed: ROOT/tests/flow_run/progs/cfail.flow:2:12: error: Undefined variable 'missing_name'\nflowc emit: typecheck failed\nflowc emit: tc_errs=1"
+}

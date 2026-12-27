@@ -1,149 +1,86 @@
-# Option Type
-# Represents an optional value: either Some(value) or None
-# 
-# Usage:
-#   import "stdlib/option.flow"
-#   let opt: Option_i32 = some_i32(42)
-#   if is_some_i32(opt) { ... }
+# Option<T>: a value that may be missing.
 #
-# Generic syntax is parsed but not yet fully implemented.
-# For now, use concrete types: Option_i32, Option_f32, Option_f64, etc.
+#   import std.option { Option }
+#
+#   function find(xs: &[i32], x: i32) -> Option<i32> {
+#       for i in 0..xs.len {
+#           if xs[i] == x { return Option.Some(i) }
+#       }
+#       return Option.None
+#   }
+#
+#   match find(xs, 3) {
+#       Option.Some(i) => println(i)
+#       Option.None => println("missing")
+#   }
+#   let i: i32 = find(xs, 3).value_or(0)
+#
+# The functions named for a type, as some_i32, came before the generic type
+# and stay for the programs that call them.
 
-struct Option_i32 {
-    has_value: bool
-    value: i32
+export enum Option<T> {
+    Some(T),
+    None
 }
 
-struct Option_i64 {
-    has_value: bool
-    value: i64
-}
-
-struct Option_f32 {
-    has_value: bool
-    value: f32
-}
-
-struct Option_f64 {
-    has_value: bool
-    value: f64
-}
-
-struct Option_bool {
-    has_value: bool
-    value: bool
-}
-
-struct Option_string {
-    has_value: bool
-    value: string
-}
-
-# Constructors for i32
-function some_i32(value: i32) -> Option_i32 {
-    return Option_i32 { has_value: true, value: value }
-}
-
-function none_i32() -> Option_i32 {
-    return Option_i32 { has_value: false, value: 0 }
-}
-
-function is_some_i32(opt: Option_i32) -> bool {
-    return opt.has_value
-}
-
-function is_none_i32(opt: Option_i32) -> bool {
-    return opt.has_value == false
-}
-
-function unwrap_i32(opt: Option_i32) -> i32 {
-    # Unsafe: panics if None
-    return opt.value
-}
-
-function unwrap_or_i32(opt: Option_i32, default_val: i32) -> i32 {
-    if opt.has_value {
-        return opt.value
+impl<T> Option<T> {
+    function is_some(self) -> bool {
+        match self {
+            Option.Some(_) => { return true }
+            Option.None => { return false }
+        }
     }
-    return default_val
-}
 
-# Constructors for f32
-function some_f32(value: f32) -> Option_f32 {
-    return Option_f32 { has_value: true, value: value }
-}
-
-function none_f32() -> Option_f32 {
-    return Option_f32 { has_value: false, value: 0.0 }
-}
-
-function is_some_f32(opt: Option_f32) -> bool {
-    return opt.has_value
-}
-
-function is_none_f32(opt: Option_f32) -> bool {
-    return opt.has_value == false
-}
-
-function unwrap_f32(opt: Option_f32) -> f32 {
-    return opt.value
-}
-
-function unwrap_or_f32(opt: Option_f32, default_val: f32) -> f32 {
-    if opt.has_value {
-        return opt.value
+    function is_none(self) -> bool {
+        return self.is_some() == false
     }
-    return default_val
-}
 
-# Constructors for f64
-function some_f64(value: f64) -> Option_f64 {
-    return Option_f64 { has_value: true, value: value }
-}
-
-function none_f64() -> Option_f64 {
-    return Option_f64 { has_value: false, value: 0.0 }
-}
-
-function is_some_f64(opt: Option_f64) -> bool {
-    return opt.has_value
-}
-
-function is_none_f64(opt: Option_f64) -> bool {
-    return opt.has_value == false
-}
-
-function unwrap_f64(opt: Option_f64) -> f64 {
-    return opt.value
-}
-
-function unwrap_or_f64(opt: Option_f64, default_val: f64) -> f64 {
-    if opt.has_value {
-        return opt.value
+    # The value, or `other` when there is none.
+    function value_or(self, other: T) -> T {
+        match self {
+            Option.Some(v) => { return v }
+            Option.None => { return other }
+        }
     }
-    return default_val
-}
 
-# Constructors for bool
-function some_bool(value: bool) -> Option_bool {
-    return Option_bool { has_value: true, value: value }
-}
-
-function none_bool() -> Option_bool {
-    return Option_bool { has_value: false, value: false }
-}
-
-function is_some_bool(opt: Option_bool) -> bool {
-    return opt.has_value
-}
-
-function unwrap_bool(opt: Option_bool) -> bool {
-    return opt.value
-}
-
-function unwrap_or_bool(opt: Option_bool, default_val: bool) -> bool {
-    if opt.has_value {
-        return opt.value
+    # The value. Stops the program with `message` when there is none.
+    function must(self, message: string) -> T {
+        match self {
+            Option.Some(v) => { return v }
+            Option.None => { flow_panic(message) }
+        }
+        return self.must(message)
     }
-    return default_val
+
+    # f of the value, or None.
+    function map<U>(self, f: (T) -> U) -> Option<U> {
+        match self {
+            Option.Some(v) => { return Option.Some(f(v)) }
+            Option.None => { return Option.None }
+        }
+    }
 }
+
+function some_i32(value: i32) -> Option<i32> { return Option.Some(value) }
+function none_i32() -> Option<i32> { return Option.None }
+function is_some_i32(opt: Option<i32>) -> bool { return opt.is_some() }
+function is_none_i32(opt: Option<i32>) -> bool { return opt.is_none() }
+function unwrap_i32(opt: Option<i32>) -> i32 { return opt.must("unwrap_i32: there is no value") }
+function unwrap_or_i32(opt: Option<i32>, default_val: i32) -> i32 { return opt.value_or(default_val) }
+function some_f32(value: f32) -> Option<f32> { return Option.Some(value) }
+function none_f32() -> Option<f32> { return Option.None }
+function is_some_f32(opt: Option<f32>) -> bool { return opt.is_some() }
+function is_none_f32(opt: Option<f32>) -> bool { return opt.is_none() }
+function unwrap_f32(opt: Option<f32>) -> f32 { return opt.must("unwrap_f32: there is no value") }
+function unwrap_or_f32(opt: Option<f32>, default_val: f32) -> f32 { return opt.value_or(default_val) }
+function some_f64(value: f64) -> Option<f64> { return Option.Some(value) }
+function none_f64() -> Option<f64> { return Option.None }
+function is_some_f64(opt: Option<f64>) -> bool { return opt.is_some() }
+function is_none_f64(opt: Option<f64>) -> bool { return opt.is_none() }
+function unwrap_f64(opt: Option<f64>) -> f64 { return opt.must("unwrap_f64: there is no value") }
+function unwrap_or_f64(opt: Option<f64>, default_val: f64) -> f64 { return opt.value_or(default_val) }
+function some_bool(value: bool) -> Option<bool> { return Option.Some(value) }
+function none_bool() -> Option<bool> { return Option.None }
+function is_some_bool(opt: Option<bool>) -> bool { return opt.is_some() }
+function unwrap_bool(opt: Option<bool>) -> bool { return opt.must("unwrap_bool: there is no value") }
+function unwrap_or_bool(opt: Option<bool>, default_val: bool) -> bool { return opt.value_or(default_val) }

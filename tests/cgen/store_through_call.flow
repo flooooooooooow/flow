@@ -1,0 +1,24 @@
+struct P { a: i32 }
+struct Bx<T> { p: ptr<T> }
+impl<T> Bx<T> {
+    function ref(self, i: i32) -> ptr<T> { return self.p + i }
+}
+
+function at<T>(p: ptr<T>, i: i32) -> ptr<T> { return p + i }
+function plain(p: ptr<i32>) -> ptr<i32> { return p }
+function pp(p: ptr<P>) -> ptr<P> { return p }
+function main() -> i32 {
+    let mut arr: array<i32, 2> = [1, 2]
+    let mut ps: array<P, 2> = [P { a: 1 }, P { a: 2 }]
+    let b: Bx<i32> = Bx<i32> { p: &arr[0] }
+    let q: Bx<P> = Bx<P> { p: &ps[0] }
+    println(b.ref(1)[0])
+    println(q.ref(1).a)
+    plain(&arr[0])[1] = 8
+    pp(&ps[0]).a = 7
+    at(&arr[0], 0)[0] = 5
+    b.ref(1)[0] = 9
+    q.ref(1).a = 4
+    println(arr[0], arr[1], ps[0].a, ps[1].a)
+    return 0
+}

@@ -18,7 +18,7 @@ import .parser {
 import .fileio { flowc_read_file, flowc_src_cap, flowc_ast_cap }
 import .resolve {
     flowc_expand_for_mlir_in_place, flowc_resolve_project_root, flowc_resolve_dirname,
-    flowc_resolve_module_import
+    flowc_resolve_module_import, flowc_semcheck_imports
 }
 import .typecheck {
     TcCtx,
@@ -384,11 +384,17 @@ export function flowc_mlir_wants_modules(in_path: string) -> i32 {
 # The Stage-A typecheck of each module in order, dependencies first, with
 # the exports of the modules before it in scope (flowc_bundle_typecheck's
 # rules over this module list). Returns the error count.
-function mb_typecheck(b: ptr<MlirBundle>, fatal_out: ptr<i32>) -> i32 {
+function mb_typecheck(b: ptr<MlirBundle>, in_path: string, fatal_out: ptr<i32>) -> i32 {
     fatal_out[0] = 1
+    # The semantic check, as the C bundle has it.
+    let sem: array<i32, 2> = [0, 0]
+    if flowc_semcheck_imports(in_path, &sem[0] as ptr<i32>) != 0 {
+        return 1
+    }
     let no_src: ptr<u8> = null
     let mut ctx: TcCtx = flowc_tc_init(no_src)
     ctx.lenient = 1
+    ctx.sem_on = 1
     if ctx.ns == null {
         return 1
     }
@@ -428,9 +434,9 @@ function mb_typecheck(b: ptr<MlirBundle>, fatal_out: ptr<i32>) -> i32 {
         i = i + 1
     }
     free(src)
-    fatal_out[0] = ctx.fatal
+    fatal_out[0] = ctx.fatal + sem[1]
     flowc_tc_free(&ctx)
-    return total
+    return total + sem[0]
 }
 
 # Emit MLIR for the program at in_path and every module it imports. Returns
@@ -478,7 +484,7 @@ export function flowc_mlir_emit_program(in_path: string, out: ptr<u8>, out_cap: 
     mb.starts[mb.norder] = mb.all_len
     if typecheck == 1 {
         let tc_fatal: array<i32, 1> = [0]
-        let tc_errs: i32 = mb_typecheck(b, &tc_fatal[0] as ptr<i32>)
+        let tc_errs: i32 = mb_typecheck(b, in_path, &tc_fatal[0] as ptr<i32>)
         # FLOWC_LENIENT=1 (Python --lenient): errors that are not fatal are
         # warnings.
         let lenient_ok: i32 = if tc_fatal[0] == 0 and mb_env_is("FLOWC_LENIENT", "1") == 1 { 1 } else { 0 }

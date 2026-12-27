@@ -1,0 +1,59 @@
+# List, Option and Result with numbers, strings, structs and lists in them.
+import std.option { Option }
+import std.result { Result }
+import std.list { List }
+struct P { name: string, age: i32 }
+function div(a: i32, b: i32) -> Result<i32, string> {
+    if b == 0 { return Result.Err("zero") }
+    return Result.Ok(a / b)
+}
+
+function half(a: i32, b: i32) -> Result<i32, string> {
+    let q: i32 = div(a, b)?
+    return Result.Ok(q / 2)
+}
+
+function fill(xs: ptr<List<i32>>, n: i32) { for i in 0..n { xs.push(i * i) } }
+function sum(xs: &[i32]) -> i32 { let mut s: i32 = 0 for x in xs { s = s + x } return s }
+function main() -> i32 {
+    let mut xs: List<i32> = List.new()
+    defer xs.free()
+    fill(&xs, 20)
+    println(xs.len, xs.at(19), sum(xs.items()))
+    xs.insert(0, 7)
+    println(xs.remove(3), xs.at(0), xs.len)
+    xs.sort(|a: i32, b: i32| -> bool { return a > b })
+    println(xs.at(0), xs.at(1), xs.at(xs.len - 1))
+    let ev: List<i32> = xs.filter(|x: i32| -> bool { return x % 2 == 0 })
+    println(ev.len, ev.fold(0, |a: i32, x: i32| -> i32 { return a + x }))
+    let ss: List<string> = ev.map(|x: i32| -> string { return "n" })
+    println(ss.len, ss.at(0))
+    for x in ev.items() { println(x) }
+    match xs.pop() { Option.Some(v) => println("pop", v), Option.None => println("empty") }
+    println(xs.get(99).value_or(-5))
+    let mut ps: List<P> = List.new()
+    ps.push(P { name: "bo", age: 40 })
+    ps.push(P { name: "al", age: 30 })
+    ps.push(P { name: "cy", age: 40 })
+    ps.sort(|a: P, b: P| -> bool { return a.age < b.age })
+    for i, p in ps.items() { println(i, p.name, p.age) }
+    ps.ref(0).age = 31
+    println(ps.at(0).age, ps.index_where(|p: P| -> bool { return p.name == "cy" }))
+    let mut grid: List<List<f64>> = List.new()
+    for r in 0..3 {
+        let mut row: List<f64> = List.new()
+        row.push(r as f64)
+        row.push(0.5)
+        grid.push(row)
+    }
+    grid.ref(1).push(9.0)
+    println(grid.at(1).len, grid.at(1).at(2), grid.at(2).at(0))
+    println(half(20, 2).value_or(-1), half(2, 0).err().value_or("fine"), half(4, 1).ok().is_some())
+    let q: Result<f64, string> = half(20, 2).map(|x: i32| -> f64 { return x as f64 + 0.25 })
+    println(q.must("bad"))
+    let arr: array<i32, 3> = [3, 1, 2]
+    let mut zs: List<i32> = List.of(arr)
+    zs.reverse()
+    println(zs.at(0), zs.first().value_or(0), zs.last().value_or(0), zs.is_empty())
+    return 0
+}

@@ -1,0 +1,25 @@
+exit 0
+stdout 20 361 2470
+stdout 4 7 20
+stdout 361 324 0
+stdout 9 1136
+stdout 9 n
+stdout 324
+stdout 256
+stdout 196
+stdout 144
+stdout 100
+stdout 64
+stdout 36
+stdout 16
+stdout 0
+stdout pop 0
+stdout -5
+stdout 0 al 30
+stdout 1 bo 40
+stdout 2 cy 40
+stdout 31 2
+stdout 3 9.000000 2.000000
+stdout 5 zero 1
+stdout 5.250000
+stdout 2 2 3 0

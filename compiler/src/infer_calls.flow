@@ -932,6 +932,42 @@ function ic_expr(m: ptr<CallMods>, e: i32, depth: i32) -> string {
     return ""
 }
 
+# The type to write on `let x = e`, or "" to leave it. Backends type numbers
+# and strings themselves: this is for spans, pointers, generic structs and
+# structs, which can come from a type that only this pass follows. An array
+# literal stays an array.
+function ic_let_type(m: ptr<CallMods>, e: i32) -> string {
+    if e == AST_NONE {
+        return ""
+    }
+    let kind: i32 = m[0].arena[0].nodes[e].kind
+    if kind == AST_IDENT {
+        let d: i32 = ic_decl(m, m[0].arena[0].nodes[e].name_start, m[0].arena[0].nodes[e].name_end, m[0].arena[0].nodes[e].start)
+        if d == AST_NONE or m[0].arena[0].nodes[d].kind == AST_FOR {
+            return ""
+        }
+        if m[0].arena[0].nodes[d].kind == AST_LET and m[0].arena[0].nodes[d].a == AST_NONE {
+            return ic_let_type(m, m[0].arena[0].nodes[d].b)
+        }
+    } elif kind != AST_CALL and kind != AST_INDEX and kind != AST_FIELD_ACCESS {
+        return ""
+    }
+    let t: string = ic_expr(m, e, 0)
+    if sem_s_starts(t, "&") or sem_s_starts(t, "span<") or sem_s_starts(t, "ptr<") {
+        return t
+    }
+    let p: ptr<u8> = t as ptr<u8>
+    let mut k: i32 = 0
+    while ic_is_ident(p[k] as i32) {
+        k = k + 1
+    }
+    if k == 0 or (p[k] != 0 and p[k] != 60) {
+        return ""
+    }
+    let mut mod: i32 = 0
+    return if ic_struct(m, sem_s_slice(t, 0, k), &mod) != AST_NONE { t } else { "" }
+}
+
 # --- The rewrite ------------------------------------------------------------
 
 # 1 when src declares a generic function: `function name<`.
@@ -1436,6 +1472,29 @@ export function flowc_infer_calls(m: ptr<CallMods>, src: ptr<u8>, n: i32, cap: i
         }
         if kind == AST_CAST {
             ic_dyn_cast(m, i, w)
+        }
+        if kind == AST_LET and m[0].arena[0].nodes[i].a == AST_NONE {
+            let at: i32 = m[0].arena[0].nodes[i].name_end
+            let eq: i32 = scan_skip(m[0].src[0], at, n)
+            if eq < n and m[0].src[0][eq] == 61 {
+                let t: string = ic_let_type(m, m[0].arena[0].nodes[i].b)
+                if sem_s_len(t) > 0 {
+                    ic_edit(w, at, 0, 0, ": " + t)
+                }
+            }
+        }
+        # `self.items[a..b]`, where the field has a type of the struct's
+        # parameters: the C backend needs the element's type on the spot.
+        if kind == AST_INDEX and m[0].arena[0].nodes[i].ival == 1 {
+            let base: i32 = m[0].arena[0].nodes[i].a
+            if base != AST_NONE and m[0].arena[0].nodes[base].kind == AST_FIELD_ACCESS {
+                let t: string = ic_expr(m, base, 0)
+                if ic_is_ptr(t) {
+                    let end: i32 = m[0].arena[0].nodes[base].name_end
+                    ic_edit(w, scan_operand_start(m[0].src[0], end), 0, 0, "(")
+                    ic_edit(w, end, 0, 0, " as " + t + ")")
+                }
+            }
         }
         i = i + 1
     }

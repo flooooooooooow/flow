@@ -1,0 +1,38 @@
+# Map and Set, with a struct as a key and many removals.
+import std.option { Option }
+import std.map { Map, Set, Key, Entry, key_mix }
+struct Pt { x: i32, y: i32 }
+impl Key for Pt {
+    function hash(self) -> u64 { return key_mix(((self.x as u64) << 32) ^ (self.y as u64)) }
+    function same(self, other: Pt) -> bool { return self.x == other.x and self.y == other.y }
+}
+
+function main() -> i32 {
+    let mut m: Map<string, i32> = Map.new()
+    defer m.free()
+    m.set("a", 1)
+    m.set("b", 2)
+    m.set("a" + "", 5)
+    println(m.len, m.get("a").value_or(-1), m.get("z").value_or(-1), m.has("b"))
+    m.ref("b")[0] = 9
+    println(m.get("b").must("b"))
+    let mut n: Map<i32, i64> = Map.new()
+    for i in 0..5000 { n.set(i * 7, i as i64) }
+    let mut bad: i32 = 0
+    for i in 0..5000 { if n.get(i * 7).value_or(-1) != (i as i64) { bad = bad + 1 } }
+    for i in 0..2500 { if n.remove(i * 14) == false { bad = bad + 1 } }
+    for i in 0..5000 {
+        let want: i64 = if i % 2 == 0 { -1 as i64 } else { i as i64 }
+        if n.get(i * 7).value_or(-1) != want { bad = bad + 1 }
+    }
+    println(n.len, bad, n.remove(3))
+    let mut g: Map<Pt, string> = Map.new()
+    g.set(Pt { x: 1, y: 2 }, "p")
+    println(g.get(Pt { x: 1, y: 2 }).value_or("?"), g.get(Pt { x: 2, y: 1 }).value_or("?"))
+    let mut s: Set<string> = Set.new()
+    println(s.add("q"), s.add("q"), s.size(), s.has("r"))
+    for e in m.items() { println(e.key, e.value) }
+    n.clear()
+    println(n.is_empty(), n.has(7))
+    return 0
+}

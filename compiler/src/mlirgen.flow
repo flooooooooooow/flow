@@ -11850,7 +11850,9 @@ function mlg_emit_assign(m: ptr<Mlg>, st: i32) {
         }
         let la: i32 = mlg_arr_llarr(m, arr, av)
         let ef: i32 = mlg_expr_ft(m, target)
-        if la != MT_NONE or mlg_is_ptr_array(m, arr, av) == 1 {
+        # A call that returns a pointer has the type it declares.
+        let by_type: bool = mlg_kind(m, arr) == AST_CALL and aft != FT_NONE and mlg_ft_to_mt(m, aft, st) == MT_PTR
+        if la != MT_NONE or by_type or mlg_is_ptr_array(m, arr, av) == 1 {
             if ef == FT_NONE {
                 mlg_refuse(m, st, "store through a pointer of unknown element type")
                 return
@@ -18622,6 +18624,16 @@ function mn_chain_has_app(m: ptr<Mlg>, b: i32) -> i32 {
     return 0
 }
 
+# 1 when an instance's name has to come from the type nodes of its chain: one
+# has arguments of its own, or there are several, which a name joined with `_`
+# does not keep apart.
+function mn_chain_by_node(m: ptr<Mlg>, b: i32) -> i32 {
+    if b != AST_NONE and m[0].arena.nodes[b].next != AST_NONE {
+        return 1
+    }
+    return mn_chain_has_app(m, b)
+}
+
 # Type t with each generic struct application in it requested and replaced by
 # the name of its specialization: Box<f64> is Box_f64.
 function mn_canon(m: ptr<Mlg>, mo: ptr<Mono>, t: i32) -> i32 {
@@ -19146,7 +19158,7 @@ function mn_scan_expr(m: ptr<Mlg>, mo: ptr<Mono>, e: i32) {
             # a method call (Python MethodCall) is not scanned
             return
         }
-        if b == AST_NONE or mn_chain_has_app(m, b) == 0 or mn_name_from_chain(m, mo, e, b) == 0 {
+        if b == AST_NONE or mn_chain_by_node(m, b) == 0 or mn_name_from_chain(m, mo, e, b) == 0 {
             mn_request_call(m, mo, e)
         }
         let mut x: i32 = a
@@ -19163,7 +19175,7 @@ function mn_scan_expr(m: ptr<Mlg>, mo: ptr<Mono>, e: i32) {
         while us < t and m[0].src[us] != 95 {
             us = us + 1
         }
-        if b != AST_NONE and mn_chain_has_app(m, b) == 1 and mn_name_from_chain(m, mo, e, b) == 1 {
+        if b != AST_NONE and mn_chain_by_node(m, b) == 1 and mn_name_from_chain(m, mo, e, b) == 1 {
             us = t
         }
         if us < t {
@@ -19249,6 +19261,9 @@ function mn_scan_stmt(m: ptr<Mlg>, mo: ptr<Mono>, st: i32) {
     }
     if k == AST_ASSIGN {
         mn_scan_expr(m, mo, b)
+        if mlg_kind(m, a) != AST_IDENT {
+            mn_scan_expr(m, mo, a)
+        }
         return
     }
     if k == AST_IF {
@@ -19568,15 +19583,33 @@ function mn_subst_expr(m: ptr<Mlg>, mo: ptr<Mono>, e: i32, tps: ptr<i32>, ntp: i
             return c
         }
         let targ_chain: i32 = m[0].arena.nodes[e].b
-        if targ_chain != AST_NONE and mn_chain_has_app(m, targ_chain) == 1 {
+        # `set<K, V>` or `push<Box<T>>`: the name comes from all of them.
+        if targ_chain != AST_NONE and mn_chain_by_node(m, targ_chain) == 1 {
             if mn_name_from_chain(m, mo, c, mn_subst_chain(m, mo, targ_chain, tps, ntp, targs)) == 1 {
                 return c
             }
         }
-        # name ending `_<T>`: the concrete name, and a request when the base
-        # is a generic function
         let s: i32 = mlg_ns(m, e)
         let t: i32 = mlg_ne(m, e)
+        # `sizeof_Entry_K_V`: every parameter in the name of the type.
+        if mlg_span_prefix(m, s, t, "sizeof_") == 1 {
+            let was: ptr<u8> = malloc(MN_NAME as i64)
+            let mut wl: i32 = 0
+            mn_put_span(m, was, &wl, s, t)
+            let now: ptr<u8> = malloc(MN_NAME as i64)
+            let mut nl: i32 = 0
+            if mn_rewrite_mangled(m, tps, ntp, targs, was, wl, now, &nl) == 1 {
+                let mut zs: i32 = 0
+                m[0].arena.nodes[c].name_end = mn_intern(m, now, nl, &zs)
+                m[0].arena.nodes[c].name_start = zs
+                m[0].arena.nodes[c].start = zs
+            }
+            free(was)
+            free(now)
+            return c
+        }
+        # name ending `_<T>`: the concrete name, and a request when the base
+        # is a generic function
         let used: ptr<i32> = mlg_alloc_i32(16)
         let mut done: i32 = 0
         let mut hit: i32 = 0
@@ -19641,7 +19674,7 @@ function mn_subst_expr(m: ptr<Mlg>, mo: ptr<Mono>, e: i32, tps: ptr<i32>, ntp: i
             m[0].arena.nodes[c2].c = mn_subst_expr(m, mo, m[0].arena.nodes[e].c, tps, ntp, targs)
         }
         let lit_chain: i32 = m[0].arena.nodes[e].b
-        if lit_chain != AST_NONE and mn_chain_has_app(m, lit_chain) == 1 {
+        if lit_chain != AST_NONE and mn_chain_by_node(m, lit_chain) == 1 {
             if mn_name_from_chain(m, mo, c2, mn_subst_chain(m, mo, lit_chain, tps, ntp, targs)) == 1 {
                 return c2
             }
@@ -20332,7 +20365,7 @@ function mn_parser_names(m: ptr<Mlg>) {
             let is_ctor: i32 = if k == AST_CALL and mlg_span_is(m, s, e, "array") == 1 { 1 } else { 0 }
             # type_family_id<T>() and its kin are read from their type argument.
             let is_meta: i32 = if k == AST_CALL and mlg_type_meta_kind(m, i) != FLOWC_TID_NONE { 1 } else { 0 }
-            let nested: i32 = if mn_chain_has_app(m, b) == 1 and mn_names_generic(m, k, s, e) == 1 { 1 } else { 0 }
+            let nested: i32 = if mn_chain_by_node(m, b) == 1 and mn_names_generic(m, k, s, e) == 1 { 1 } else { 0 }
             if nested == 0 and is_ctor == 0 and is_meta == 0 and (k == AST_STRUCT_LIT or m[0].arena.nodes[i].ival == 0) {
                 let buf: ptr<u8> = malloc(MN_NAME as i64)
                 let mut bl: i32 = 0
