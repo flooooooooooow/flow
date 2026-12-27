@@ -132,6 +132,11 @@ export function named_global(m: ptr<void>, name: string) -> ptr<void> {
     return f(m, name)
 }
 
+export function named_function(m: ptr<void>, name: string) -> ptr<void> {
+    let f: cfn(ptr<void>, string) -> ptr<void> = api("LLVMGetNamedFunction") as cfn(ptr<void>, string) -> ptr<void>
+    return f(m, name)
+}
+
 export function value_name(v: ptr<void>) -> string {
     let mut n: i64 = 0
     let f: cfn(ptr<void>, ptr<i64>) -> string = api("LLVMGetValueName2") as cfn(ptr<void>, ptr<i64>) -> string
@@ -491,4 +496,71 @@ export function lower_thread_locals(ctx: ptr<void>, module: ptr<void>) -> string
     }
     vp("LLVMDisposeBuilder", b)
     return ""
+}
+
+# ---------------------------------------------------------------------------
+# Uses
+# ---------------------------------------------------------------------------
+
+# The function whose code refers to `v`, directly or through a constant.
+export function user_function(v: ptr<void>) -> ptr<void> {
+    let mut use: ptr<void> = pp("LLVMGetFirstUse", v)
+    while use != null {
+        let user: ptr<void> = pp("LLVMGetUser", use)
+        if pp("LLVMIsAInstruction", user) != null {
+            return pp("LLVMGetBasicBlockParent", pp("LLVMGetInstructionParent", user))
+        }
+        let f: ptr<void> = user_function(user)
+        if f != null {
+            return f
+        }
+        use = pp("LLVMGetNextUse", use)
+    }
+    return null
+}
+
+# True when the program can only read `v`: every use loads from it, copies out
+# of it, or computes an address that is itself only read.
+export function only_read(v: ptr<void>) -> bool {
+    let operand: cfn(ptr<void>, i32) -> ptr<void> = api("LLVMGetOperand") as cfn(ptr<void>, i32) -> ptr<void>
+    let mut use: ptr<void> = pp("LLVMGetFirstUse", v)
+    while use != null {
+        let user: ptr<void> = pp("LLVMGetUser", use)
+        use = pp("LLVMGetNextUse", use)
+        if pp("LLVMIsALoadInst", user) != null {
+            continue
+        }
+        if pp("LLVMIsAGetElementPtrInst", user) != null or pp("LLVMIsAConstantExpr", user) != null {
+            if only_read(user) {
+                continue
+            }
+            return false
+        }
+        if pp("LLVMIsAMemCpyInst", user) != null and operand(user, 1) == v and operand(user, 0) != v {
+            continue
+        }
+        return false
+    }
+    return true
+}
+
+# The number a global starts with, as text, or "" when it holds anything else.
+export function starting_number(g: ptr<void>) -> string {
+    let v: ptr<void> = pp("LLVMGetInitializer", g)
+    if v == null {
+        return ""
+    }
+    if pp("LLVMIsAConstantInt", v) == null and pp("LLVMIsAConstantFP", v) == null {
+        return ""
+    }
+    let f: cfn(ptr<void>) -> string = api("LLVMPrintValueToString") as cfn(ptr<void>) -> string
+    return f(v)
+}
+
+export function initializer(g: ptr<void>) -> ptr<void> { return pp("LLVMGetInitializer", g) }
+export function set_constant(g: ptr<void>) { vpi("LLVMSetGlobalConstant", g, 1) }
+
+export function type_size(module: ptr<void>, t: ptr<void>) -> i64 {
+    let size_of: cfn(ptr<void>, ptr<void>) -> i64 = api("LLVMABISizeOfType") as cfn(ptr<void>, ptr<void>) -> i64
+    return size_of(pp("LLVMGetModuleDataLayout", module), t)
 }

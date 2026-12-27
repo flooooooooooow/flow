@@ -1,0 +1,289 @@
+# `flow jit --hot-reload` replaces a running program's code and keeps its
+# data. One program runs through the whole test and prints its state over and
+# over; each check edits its source and waits for the line that proves the
+# edit took effect. The counter only ever grows, except across a restart.
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+import std.process { ProcHandle, ProcResult, ProcStrs, proc_now_ms, proc_sleep_ms, proc_spawn, proc_wait }
+
+# Longer than a slow machine needs for one build.
+const WAIT_MS: i64 = 20000
+
+let mut DIR: string = ""
+let mut RUNNING: ptr<ProcHandle> = null
+
+const PART: string = "export function label(n: i32) -> i32 { return n + 100 }\n"
+
+const PROGRAM: string = "import \"part.flow\"
+extern {
+    function usleep(us: u32) -> i32
+    function fflush(f: ptr<void>) -> i32
+    function access(path: string, mode: i32) -> i32
+}
+struct Box { size: i32 }
+effect Say {
+    word(x: i32) -> i32,
+}
+capability Loud {
+    effect Say,
+    function word(x: i32) -> i32 { return x * 10 }
+}
+let mut count: i32 = 0
+let mut step: i32 = 1
+let mut box: Box = Box { size: 7 }
+let NAME: string = \"one\"
+let TABLE: [i32; 3] = [1, 2, 3]
+
+function tick(x: i32) -> i32 { return x + 1 }
+function scaled(x: i32) -> i32 { return x * 2 }
+function hold(k: i32) -> (i32) -> i32 {
+    return |v: i32| -> i32 { return v * 2 + k }
+}
+function field(name: string, value: i32) -> void {
+    print(\" \")
+    print(name)
+    print(\"=\")
+    print(value)
+}
+function show(cb: (i32) -> i32, held: (i32) -> i32) -> void with Say {
+    count = count + step
+    print(NAME)
+    field(\"tick\", cb(0))
+    field(\"held\", held(1))
+    field(\"said\", Say.word(1))
+    field(\"label\", label(0))
+    field(\"scaled\", scaled(4))
+    field(\"table\", TABLE[1])
+    field(\"box\", box.size)
+    field(\"count\", count)
+    println(\";\")
+    let _f: i32 = fflush(null)
+}
+function main() -> i32 {
+    let cb: (i32) -> i32 = tick
+    let held: (i32) -> i32 = hold(5)
+    handle Say with Loud {
+        while access(\"stop\", 0) != 0 {
+            show(cb, held)
+            let _u: i32 = usleep(20000)
+        }
+    }
+    return 3
+}
+"
+
+function edit(file: string, old: string, new: string) -> bool {
+    let path: string = DIR + "/" + file
+    let text: string = read_text(path)
+    if not s_contains(text, old) {
+        return false
+    }
+    return write_text(path, s_replace(text, old, new))
+}
+
+function output() -> string {
+    return read_text(DIR + "/out")
+}
+
+function last_line_with(text: string) -> string {
+    let lines: ptr<ProcStrs> = s_lines(output())
+    let mut found: string = ""
+    for i in 0 to sl_len(lines) {
+        if s_contains(sl_get(lines, i), text) and s_ends(sl_get(lines, i), ";") {
+            found = sl_get(lines, i)
+        }
+    }
+    return found
+}
+
+# Wait for a line that holds `text`.
+function wait_for(text: string) -> bool {
+    let until: i64 = proc_now_ms() + WAIT_MS
+    while proc_now_ms() < until {
+        if s_contains(output(), text) {
+            return true
+        }
+        if s_contains(output(), "\nended\n") {
+            break
+        }
+        proc_sleep_ms(30)
+    }
+    errln("no line with '" + text + "'. The output is:")
+    errln(messages())
+    return false
+}
+
+# The output without the program's repeated state lines, and the last of those.
+function messages() -> string {
+    let lines: ptr<ProcStrs> = s_lines(output())
+    let mut text: string = ""
+    let mut state: string = ""
+    for i in 0 to sl_len(lines) {
+        let l: string = sl_get(lines, i)
+        if s_ends(l, ";") and s_contains(l, " count=") {
+            state = l
+        } else {
+            text = text + l + "\n"
+        }
+    }
+    return text + state
+}
+
+function count_in(line: string) -> i32 {
+    let at: i32 = s_find(line, "count=", 0)
+    if at < 0 {
+        return 0 - 1
+    }
+    let rest: string = s_from(line, at + 6)
+    return s_atoi(s_slice(rest, 0, s_find_byte(rest, 59, 0)), 0 - 1)
+}
+
+function check_starts() -> i32 {
+    DIR = t_tmp() + "/hot"
+    let _d: bool = mkdir_p(DIR)
+    let _a: bool = write_text(DIR + "/main.flow", PROGRAM)
+    let _b: bool = write_text(DIR + "/part.flow", PART)
+    let c: ptr<ProcCmd> = cmd(sl_of3("sh", "-c", "cd \"$1\" && \"$2\" jit --hot-reload main.flow > out 2>&1; echo ended >> out"))
+    sl_push2(c.argv, "sh", DIR)
+    sl_push(c.argv, cwd_physical() + "/flow")
+    cmd_no_stdin(c)
+    RUNNING = proc_spawn(c)
+    if not wait_for("one tick=1 held=7 said=10 label=100 scaled=8 table=2 box=7 count=3;") { return T_FAIL }
+    return T_PASS
+}
+
+# A function handed out before the edit, a lambda with captured values and a
+# string constant, all in one save.
+function check_stored_callbacks() -> i32 {
+    let before: i32 = count_in(last_line_with("one "))
+    if not edit("main.flow", "return x + 1 }", "return x + 41 }") { return T_FAIL }
+    if not wait_for("one tick=41 ") { return T_FAIL }
+    if not edit("main.flow", "return v * 2 + k", "return v * 3 + k") { return T_FAIL }
+    if not wait_for("tick=41 held=8 ") { return T_FAIL }
+    if not edit("main.flow", "\"one\"", "\"two\"") { return T_FAIL }
+    if not wait_for("two tick=41 held=8 said=10 ") { return T_FAIL }
+    if count_in(last_line_with("two ")) <= before { return T_FAIL }
+    return T_PASS
+}
+
+function check_imported_module() -> i32 {
+    if not edit("part.flow", "n + 100", "n + 200") { return T_FAIL }
+    if not wait_for(" label=200 ") { return T_FAIL }
+    return T_PASS
+}
+
+# The handler was installed by `main`, which is still running its first version.
+function check_effect_handler() -> i32 {
+    if not edit("main.flow", "return x * 10 }", "return x * 30 }") { return T_FAIL }
+    if not wait_for(" said=30 ") { return T_FAIL }
+    return T_PASS
+}
+
+function check_broken_edit() -> i32 {
+    if not edit("main.flow", "return x + 41 }", "return x + }") { return T_FAIL }
+    if not wait_for("does not compile") { return T_FAIL }
+    let then: i32 = count_in(last_line_with("two "))
+    proc_sleep_ms(200)
+    if count_in(last_line_with("two tick=41 ")) <= then { return T_FAIL }
+    if not edit("main.flow", "return x + }", "return x + 77 }") { return T_FAIL }
+    if not wait_for(" tick=77 ") { return T_FAIL }
+    return T_PASS
+}
+
+# Callers of the old signature and of the new one both exist for a while.
+function check_signature_change() -> i32 {
+    if not edit("main.flow", "function scaled(x: i32) -> i32 { return x * 2 }", "function scaled(x: i32, by: i32) -> i32 { return x * by }") { return T_FAIL }
+    if not wait_for("does not compile") { return T_FAIL }
+    if not edit("main.flow", "scaled(4)", "scaled(4, 9)") { return T_FAIL }
+    if not wait_for(" scaled=36 ") { return T_FAIL }
+    if not edit("main.flow", "return x * by }", "return x * by + 1 }") { return T_FAIL }
+    if not wait_for(" scaled=37 ") { return T_FAIL }
+    return T_PASS
+}
+
+# A lambda is named by its place in the file, which this edit moves. The one
+# `main` holds must stay itself.
+function check_lambda_moves() -> i32 {
+    let extra: string = "function other() -> (i32) -> i32 {\n    let far: i64 = 1000\n    return |v: i32| -> i32 { return v + (far as i32) }\n}\n"
+    if not edit("main.flow", "function hold(", extra + "function hold(") { return T_FAIL }
+    if not edit("main.flow", "field(\"box\"", "let apart: (i32) -> i32 = other()\n    field(\"other\", apart(1))\n    field(\"box\"") { return T_FAIL }
+    if not wait_for(" other=1001 ") { return T_FAIL }
+    if not s_contains(last_line_with(" other=1001 "), " held=8 ") { return T_FAIL }
+    if not edit("main.flow", "return v * 3 + k", "return v * 4 + k") { return T_FAIL }
+    if not wait_for(" held=9 ") { return T_FAIL }
+    return T_PASS
+}
+
+function check_data() -> i32 {
+    # A constant table comes from the new code; so does an edited number.
+    if not edit("main.flow", "[1, 2, 3]", "[1, 20, 3]") { return T_FAIL }
+    if not wait_for(" table=20 ") { return T_FAIL }
+    if not edit("main.flow", "step: i32 = 1\n", "step: i32 = 100000\n") { return T_FAIL }
+    let until: i64 = proc_now_ms() + WAIT_MS
+    while count_in(last_line_with("two ")) < 100000 {
+        if proc_now_ms() > until { return T_FAIL }
+        proc_sleep_ms(30)
+    }
+    # A new variable starts as written.
+    if not edit("main.flow", "let mut step", "let mut added: i32 = 55\nlet mut step") { return T_FAIL }
+    if not edit("main.flow", "field(\"box\"", "added = added + 0\n    field(\"added\", added)\n    field(\"box\"") { return T_FAIL }
+    if not wait_for(" added=55 ") { return T_FAIL }
+    if count_in(last_line_with(" added=55 ")) < 100000 { return T_FAIL }
+    return T_PASS
+}
+
+# The old Box is too small for the new code, so the program starts again.
+function check_layout_change() -> i32 {
+    if not edit("main.flow", "step: i32 = 100000", "step: i32 = 1") { return T_FAIL }
+    if not edit("main.flow", "struct Box { size: i32 }", "struct Box { depth: i64, size: i32 }") { return T_FAIL }
+    if not edit("main.flow", "Box { size: 7 }", "Box { depth: 1, size: 8 }") { return T_FAIL }
+    if not wait_for("the type Box changed. Starting again.") { return T_FAIL }
+    if not wait_for(" box=8 count=1;") { return T_FAIL }
+    # The restarted program reloads too.
+    if not edit("main.flow", "return x + 77 }", "return x + 5 }") { return T_FAIL }
+    if not wait_for("two tick=5 ") { return T_FAIL }
+    return T_PASS
+}
+
+function check_exit_status() -> i32 {
+    let _w: bool = write_text(DIR + "/stop", "")
+    let _r: ptr<ProcResult> = proc_wait(RUNNING)
+    if not wait_for("JIT finished with exit code: 3") { return T_FAIL }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("jit_hot_reload")
+    let need: i32 = t_need("mlir-opt clang")
+    if need != T_PASS {
+        t_end("starts", need)
+        t_done()
+        return 0
+    }
+    t_start()
+    let started: i32 = check_starts()
+    t_end("starts", started)
+    if started == T_PASS {
+        t_start()
+        t_end("stored_callbacks", check_stored_callbacks())
+        t_start()
+        t_end("imported_module", check_imported_module())
+        t_start()
+        t_end("effect_handler", check_effect_handler())
+        t_start()
+        t_end("broken_edit", check_broken_edit())
+        t_start()
+        t_end("signature_change", check_signature_change())
+        t_start()
+        t_end("lambda_moves", check_lambda_moves())
+        t_start()
+        t_end("data", check_data())
+        t_start()
+        t_end("layout_change", check_layout_change())
+    }
+    t_start()
+    t_end("exit_status", check_exit_status())
+    t_done()
+    return 0
+}

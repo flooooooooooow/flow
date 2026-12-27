@@ -93,3 +93,27 @@ export function provide_thread_locals(slot: ptr<void>) {
     let at: ptr<ptr<void>> = slot as ptr<ptr<void>>
     at[0] = address as ptr<void>
 }
+
+# ---------------------------------------------------------------------------
+# Threads
+# ---------------------------------------------------------------------------
+
+export function start_thread(work: cfn(ptr<void>) -> ptr<void>) -> bool {
+    let mut thread: i64 = 0
+    let create: cfn(ptr<i64>, ptr<void>, cfn(ptr<void>) -> ptr<void>, ptr<void>) -> i32 = system_function("pthread_create") as cfn(ptr<i64>, ptr<void>, cfn(ptr<void>) -> ptr<void>, ptr<void>) -> i32
+    return create(&thread, null, work, null) == 0
+}
+
+export function pause_ms(ms: i32) {
+    let rest: cfn(u32) -> i32 = system_function("usleep") as cfn(u32) -> i32
+    let _r: i32 = rest((ms * 1000) as u32)
+}
+
+# End the process from a thread other than the program's: write out what the
+# program has printed and skip its exit handlers, which belong to its thread.
+export function leave(code: i32) {
+    let flush: cfn(ptr<void>) -> i32 = system_function("fflush") as cfn(ptr<void>) -> i32
+    let _f: i32 = flush(null)
+    let end: cfn(i32) -> void = system_function("_exit") as cfn(i32) -> void
+    end(code)
+}

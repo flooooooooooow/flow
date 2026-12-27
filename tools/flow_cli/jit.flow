@@ -21,7 +21,8 @@ export struct JitRequest {
     args: ptr<ProcStrs>,      # the program's own arguments
     shape_spec: string,
     backend: string,          # auto, mlir or c
-    raw: bool                 # print the program's output and nothing else
+    raw: bool,                # print the program's output and nothing else
+    hot: bool                 # reload the program when its files change
 }
 
 struct Timings {
@@ -33,16 +34,17 @@ struct Timings {
 }
 
 export function jit_request(program: string, shape_spec: string) -> JitRequest {
-    return JitRequest { program: program, args: sl_new(), shape_spec: shape_spec, backend: "auto", raw: s_eq(env("FLOW_JIT_RAW"), "1") }
+    return JitRequest { program: program, args: sl_new(), shape_spec: shape_spec, backend: "auto", raw: s_eq(env("FLOW_JIT_RAW"), "1"), hot: false }
 }
 
 function usage() {
-    error("Usage: flow jit [--backend=auto|mlir|c] [--shape-spec=SPEC] <program.flow> [args...]")
+    error("Usage: flow jit [--hot-reload] [--backend=auto|mlir|c] [--shape-spec=SPEC] <program.flow> [args...]")
 }
 
 # flow jit ...
 export function cmd_jit(args: ptr<ProcStrs>) -> i32 {
     let mut r: JitRequest = jit_request("", "")
+    let mut emit_only: string = ""
     let mut i: i32 = 0
     while i < sl_len(args) {
         let a: string = sl_get(args, i)
@@ -53,6 +55,11 @@ export function cmd_jit(args: ptr<ProcStrs>) -> i32 {
         }
         if s_starts(a, "--shape-spec=") {
             r.shape_spec = s_from(a, 13)
+        } elif s_eq(a, "--hot-reload") {
+            r.hot = true
+        } elif s_starts(a, "--emit-only=") {
+            # The running program asks for its next version.
+            emit_only = s_from(a, 12)
         } elif s_starts(a, "--backend=") {
             r.backend = s_from(a, 10)
             if not (s_eq(r.backend, "auto") or s_eq(r.backend, "mlir") or s_eq(r.backend, "c")) {
@@ -75,6 +82,13 @@ export function cmd_jit(args: ptr<ProcStrs>) -> i32 {
     }
     require_flow_file(r.program)
     check_deps()
+    if s_len(emit_only) > 0 {
+        return emit_version(r.program, emit_only)
+    }
+    if r.hot and s_eq(r.backend, "mlir") {
+        error("--hot-reload uses the C backend")
+        return 1
+    }
     info("JIT compiling " + r.program + "...")
     return run_flow_jit(r)
 }
@@ -82,6 +96,12 @@ export function cmd_jit(args: ptr<ProcStrs>) -> i32 {
 # ---------------------------------------------------------------------------
 # LLVM
 # ---------------------------------------------------------------------------
+
+# Find LLVM. Its tools are run by full path from here on.
+function use_llvm() {
+    resolve_llvm_path()
+    env_set("LLVM_PATH", llvm_path())
+}
 
 # The libLLVM beside the LLVM tools, or "". FLOW_LIBLLVM names another.
 function find_libllvm() -> string {
@@ -167,13 +187,22 @@ function gfx_inputs(work: string, headless: bool) -> ptr<ProcStrs> {
     return a
 }
 
-# The compiler for native code. LLVM's own clang emits Objective-C calls that
+# Take the directories that hold an LLVM toolchain off PATH. On macOS the
+# runtime is built with Apple's clang: LLVM's emits Objective-C calls that
 # Apple's linker does not provide.
-function native_cc() -> string {
-    if s_eq(uname_s(), "Darwin") and is_exec("/usr/bin/clang") and s_starts(which("clang"), llvm_path()) {
-        return "/usr/bin/clang"
+function leave_llvm_path() {
+    if not s_eq(uname_s(), "Darwin") or not is_exec("/usr/bin/clang") {
+        return
     }
-    return cc_bin()
+    let kept: ptr<ProcStrs> = sl_new()
+    let dirs: ptr<ProcStrs> = s_split(env("PATH"), 58)
+    for i in 0 to sl_len(dirs) {
+        let d: string = sl_get(dirs, i)
+        if not (is_exec(d + "/clang") and is_exec(d + "/llvm-config")) {
+            sl_push(kept, d)
+        }
+    }
+    env_set("PATH", sl_join(kept, ":"))
 }
 
 # Which files a build used, and when they last changed.
@@ -200,7 +229,7 @@ function support_library(program: string, gfx: bool, work: string) -> string {
         set_skip_audio_stub()
     }
     collect_cflags()
-    let cc: string = native_cc()
+    let cc: string = cc_bin()
     let driver: string = flow_resolve_flowc()
     if s_len(driver) == 0 or not flowc_runtime_archive(driver, cc) {
         error("flowc could not build the Flow runtime (lib/runtime/*.flow)")
@@ -350,8 +379,11 @@ function ir_from_c(program: string, work: string, t: ptr<Timings>) -> i32 {
     return rc
 }
 
-# Write work/program.ll, and the modules it came from to work/deps.
+# Write work/program.ll, the modules it came from to work/deps, and
+# work/stamp, a file dated before the sources were read. An edit made
+# meanwhile is newer than the stamp.
 function make_ir(r: JitRequest, work: string, t: ptr<Timings>) -> i32 {
+    let _s: bool = write_text(work + "/stamp", "")
     env_set("FLOWC_DEPS", work + "/deps")
     let mut rc: i32 = 1
     let mut use_c: bool = s_eq(r.backend, "c")
@@ -369,7 +401,22 @@ function make_ir(r: JitRequest, work: string, t: ptr<Timings>) -> i32 {
         rc = ir_from_c(r.program, work, t)
     }
     env_unset("FLOWC_DEPS")
+    let _d: bool = write_text(work + "/deps", absolute_lines(work + "/deps"))
     return rc
+}
+
+# Leave program.c, program.ll, deps and stamp in `dir`, for a reload.
+function emit_version(program: string, dir: string) -> i32 {
+    use_llvm()
+    leave_llvm_path()
+    let mut t: Timings = Timings { emit_ms: 0, optimize_ms: 0, lower_ms: 0, link_ms: 0, run_ms: 0 }
+    return make_ir(jit_c_request(program), dir, &t)
+}
+
+function jit_c_request(program: string) -> JitRequest {
+    let mut r: JitRequest = jit_request(program, "")
+    r.backend = "c"
+    return r
 }
 
 # ---------------------------------------------------------------------------
@@ -386,7 +433,8 @@ struct Entry {
 function cache_entry(r: JitRequest, driver: string, llvm: string) -> Entry {
     let none: Entry = Entry { object: "", deps: "", support: "", stamp: "" }
     # A shape spec changes the program without changing its files.
-    if s_len(r.shape_spec) > 0 {
+    # A program that reloads is built with a stub for each function.
+    if s_len(r.shape_spec) > 0 or r.hot {
         return none
     }
     let dir: string = env_or("XDG_CACHE_HOME", env("HOME") + "/.cache") + "/flow/jit"
@@ -475,14 +523,17 @@ function links_runtime() -> bool {
     return not (s_eq(v, "0") or s_eq(v, "false") or s_eq(v, "no") or s_eq(v, "off"))
 }
 
-export function run_flow_jit(r: JitRequest) -> i32 {
+export function run_flow_jit(asked: JitRequest) -> i32 {
+    let mut r: JitRequest = asked
+    if r.hot {
+        r.backend = "c"
+    }
     let name: string = path_basename(r.program)
     if s_len(env("FLOW_SANITIZE")) > 0 {
         error("flow jit does not run sanitizers. Use: flow run --sanitize=" + env("FLOW_SANITIZE") + " " + r.program)
         return 1
     }
-    resolve_llvm_path()
-    env_set("LLVM_PATH", llvm_path())
+    use_llvm()
     let llvm: string = find_libllvm()
     if s_len(llvm) == 0 {
         error("flow jit needs LLVM's shared library (libLLVM). Run './flow install' or brew install llvm, or set FLOW_LIBLLVM.")
@@ -493,6 +544,7 @@ export function run_flow_jit(r: JitRequest) -> i32 {
     if s_len(driver) == 0 or s_len(runner) == 0 {
         return 1
     }
+    let path: string = env("PATH")
     let work: string = mktemp_dir(tmp_base() + "/flow_jit_XXXXXX")
     if s_len(work) == 0 {
         return 1
@@ -512,12 +564,10 @@ export function run_flow_jit(r: JitRequest) -> i32 {
         }
         sl_push2(argv, "--object", entry.object)
     } else {
+        leave_llvm_path()
         if not r.raw {
             outln("🔥 JIT compiling " + name + "...")
         }
-        # Dated before the sources are read, so an edit made meanwhile counts
-        # as newer.
-        let _s: bool = write_text(work + "/stamp", "")
         if make_ir(r, work, &t) != 0 {
             return 1
         }
@@ -535,6 +585,10 @@ export function run_flow_jit(r: JitRequest) -> i32 {
             sl_push2(argv, "--save", entry.object)
         }
     }
+    if r.hot {
+        sl_push2(argv, "--watch", root() + "/flow")
+        sl_push2(argv, "--work", work)
+    }
     if not s_eq(support, "none") {
         sl_push2(argv, "--support", support)
     }
@@ -544,8 +598,13 @@ export function run_flow_jit(r: JitRequest) -> i32 {
     if s_contains(read_text(r.program), "effects-mode: permissive") {
         env_set("FLOW_PERMISSIVE_EFFECTS", "1")
     }
+    env_set("PATH", path)
     let t0: i64 = proc_now_ms()
     let code: i32 = run_jit(argv)
+    if is_file(work + "/restart") {
+        rm_rf(work)
+        return run_flow_jit(asked)
+    }
     let spent: ptr<ProcStrs> = s_words(read_text(work + "/timings"))
     t.link_ms = (s_atoi(sl_get(spent, 0), 0) + s_atoi(sl_get(spent, 1), 0)) as i64
     t.run_ms = proc_now_ms() - t0 - t.link_ms
@@ -572,7 +631,7 @@ export function run_flow_jit(r: JitRequest) -> i32 {
 # Record what the machine code about to be saved was made from.
 function keep(e: Entry, work: string, support: string) {
     rm_f(e.object)
-    let _d: bool = write_text(e.deps, absolute_lines(work + "/deps"))
+    let _d: bool = copy_file(work + "/deps", e.deps)
     let _s: bool = write_text(e.support, support + "\n")
     let _m: bool = move_file(work + "/stamp", e.stamp)
 }

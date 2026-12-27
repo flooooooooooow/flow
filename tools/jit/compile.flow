@@ -1,0 +1,57 @@
+# @module tools.jit.compile
+# @means  From LLVM IR to machine code in memory.
+
+import "tools/flow_cli/sys.flow"
+import "tools/jit/llvm.flow"
+import "tools/jit/host.flow"
+import "tools/jit/reload.flow"
+
+const WEAK_ANY: i32 = 5
+
+# A weak function in the program is a fallback: the runtime's own definition
+# wins, as it does when both are linked into an executable.
+function prefer_support(module: ptr<void>, support: string) {
+    if s_len(support) == 0 {
+        return
+    }
+    let lib: ptr<void> = open_library(support)
+    if lib == null {
+        return
+    }
+    let mut f: ptr<void> = first_function(module)
+    while f != null {
+        if not is_declaration(f) and linkage(f) == WEAK_ANY and library_symbol(lib, value_name(f)) != null {
+            drop_body(f)
+        }
+        f = next_function(f)
+    }
+}
+
+# The machine code of an IR file, or null after printing why. A program that
+# can be reloaded names the C the IR came from, and its version from 1.
+export function compile_ir(ir: string, c_file: string, support: string, level: i32, version: i32) -> ptr<void> {
+    let ctx: ptr<void> = llvm_context()
+    let module: ptr<void> = llvm_parse(ctx, ir)
+    let machine: ptr<void> = host_machine(level)
+    if module == null or machine == null {
+        return null
+    }
+    set_machine(module, machine)
+    prefer_support(module, support)
+    collect_constructors(ctx, module)
+    let mut e: string = lower_thread_locals(ctx, module)
+    if s_len(e) == 0 {
+        if s_len(c_file) > 0 {
+            prepare_version(ctx, module, c_file, version)
+        }
+        e = llvm_verify(module)
+    }
+    if s_len(e) == 0 {
+        e = optimize(module, machine, level)
+    }
+    if s_len(e) > 0 {
+        errln("flow jit: " + e)
+        return null
+    }
+    return emit_object(module, machine)
+}
