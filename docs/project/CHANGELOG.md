@@ -15,6 +15,10 @@ All notable changes to FLOW will be documented in this file.
   return the address of its own stack frame.
 - `scale_note` in `lib/stdlib/audio/livecode.flow` uses the five notes of the pentatonic scale. It
   used to read two values past the end.
+- Compiler (C and MLIR backends): a generic struct can be the type argument of another, as in
+  `Box<Box<f64>>`, in a declaration, a field, a literal, a call or the body of a generic function.
+  Neither backend compiled it. On C, two such types that differ only in the inner argument shared one
+  name.
 - Compiler (C and MLIR backends): a generic struct is defined wherever generic code needs it. MLIR
   refused a program where only a generic function names one, as in `let b = make<f64>(2.5)`. C did
   not compile a generic struct whose field is another generic struct that the program had not named
