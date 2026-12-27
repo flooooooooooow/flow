@@ -16694,34 +16694,51 @@ function mlg_gpu_fns(m: ptr<Mlg>, count: ptr<i32>) -> ptr<i32> {
     return out
 }
 
-# 2 when the item is an @gpu function (it leaves the CPU module), else 0.
-# 1 when a call to the @gpu function d appears outside every @gpu
-# function's body, that is, when host code calls the kernel directly.
-function mlg_host_calls(m: ptr<Mlg>, gpu_fns: ptr<i32>, ngpu: i32, d: i32) -> i32 {
-    let ns: i32 = mlg_ns(m, d)
-    let ne: i32 = mlg_ne(m, d)
-    let mut i: i32 = 0
-    while i < m[0].arena.len {
-        if m[0].arena.nodes[i].kind == AST_CALL and mlg_span_eq(m, mlg_ns(m, i), mlg_ne(m, i), ns, ne) == 1 {
-            let at: i32 = m[0].arena.nodes[i].name_start
-            let mut inside: i32 = 0
-            let mut j: i32 = 0
-            while j < ngpu {
-                let g: i32 = gpu_fns[j]
-                if at >= m[0].arena.nodes[g].start and at < m[0].arena.nodes[g].end {
-                    inside = 1
-                }
-                j = j + 1
+# The @gpu functions that host code calls by name, or that such a function calls:
+# keep[i] is 1 when gpu_fns[i] is also needed in the CPU module. The C backend
+# compiles every kernel for the CPU, where gpu_thread_id() is 0.
+function mlg_cpu_kernels(m: ptr<Mlg>, gpu_fns: ptr<i32>, ngpu: i32) -> ptr<i32> {
+    let keep: ptr<i32> = mlg_alloc_i32(ngpu + 1)
+    let mut g: i32 = 0
+    while g < ngpu {
+        keep[g] = 0
+        g = g + 1
+    }
+    let mut again: i32 = ngpu
+    while again > 0 {
+        again = 0
+        let mut i: i32 = 0
+        while i < m[0].arena.len {
+            let mut callee: i32 = -1
+            let mut caller: i32 = -1
+            g = 0
+            while g < ngpu and mlg_kind(m, i) == AST_CALL {
+                let f: i32 = gpu_fns[g]
+                if mlg_span_eq(m, mlg_ns(m, i), mlg_ne(m, i), mlg_ns(m, f), mlg_ne(m, f)) == 1 { callee = g }
+                if m[0].arena.nodes[i].start >= m[0].arena.nodes[f].start and m[0].arena.nodes[i].start < m[0].arena.nodes[f].end { caller = g }
+                g = g + 1
             }
-            if inside == 0 {
-                return 1
+            if callee >= 0 and keep[callee] == 0 and (caller < 0 or keep[caller] == 1) {
+                keep[callee] = 1
+                again = 1
             }
+            i = i + 1
         }
-        i = i + 1
+    }
+    return keep
+}
+
+# 1 when mlg_cpu_kernels keeps the @gpu function d.
+function mlg_fn_kept(gpu_fns: ptr<i32>, keep: ptr<i32>, ngpu: i32, d: i32) -> i32 {
+    let mut g: i32 = 0
+    while g < ngpu {
+        if gpu_fns[g] == d { return keep[g] }
+        g = g + 1
     }
     return 0
 }
 
+# 2 when the item is an @gpu function (it leaves the CPU module), else 0.
 function mlg_check_attrs(m: ptr<Mlg>, gpu_fns: ptr<i32>, ngpu: i32, item: i32) -> i32 {
     let d: i32 = mlg_unwrap(m, item)
     if mlg_kind(m, d) != AST_FN {
@@ -21591,15 +21608,16 @@ function mlg_collect(m: ptr<Mlg>, root: i32) {
     let mut item: i32 = m[0].arena.nodes[root].a
     let mut ngpu: i32 = 0
     let gpu_fns: ptr<i32> = mlg_gpu_fns(m, &ngpu)
+    let on_cpu: ptr<i32> = mlg_cpu_kernels(m, gpu_fns, ngpu)
     while item != AST_NONE {
         let mut off_cpu: i32 = mlg_check_attrs(m, gpu_fns, ngpu, item)
         # Without a kernel module (FLOWC_MLIR_GPU unset) an @gpu function
-        # that host code calls stays an ordinary CPU function, as in the C
-        # backend. A kernel file's main() calls it once per thread id as
+        # that host code calls, or that such a function calls, stays an
+        # ordinary CPU function, as in the C backend. A kernel file's main() calls it once per thread id as
         # the CPU build, and dropping it left that call undefined at link
         # time. A kernel no host code calls is still dropped: it may use
         # device-only types or builtins.
-        if off_cpu == 2 and mlg_want_gpu() == 0 and mlg_host_calls(m, gpu_fns, ngpu, mlg_unwrap(m, item)) == 1 {
+        if off_cpu == 2 and mlg_want_gpu() == 0 and mlg_fn_kept(gpu_fns, on_cpu, ngpu, mlg_unwrap(m, item)) == 1 {
             off_cpu = 0
         }
         if off_cpu != 0 {

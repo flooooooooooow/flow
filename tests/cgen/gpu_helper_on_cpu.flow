@@ -1,0 +1,21 @@
+# main() calls an @gpu function, which calls another. Both are also needed in
+# the CPU build. The MLIR backend kept the first and dropped the second, so the
+# program did not link.
+@gpu
+function halve(v: f32) -> f32 {
+    return v * 0.5
+}
+
+@gpu
+function shrink(v: f32) -> f32 {
+    let mut x: f32 = v
+    while x >= 2.0 {
+        x = halve(x)
+    }
+    return x
+}
+
+function main() -> i32 {
+    println(shrink(24.0))
+    return 0
+}

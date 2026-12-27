@@ -34,6 +34,13 @@ All notable changes to FLOW will be documented in this file.
   are declared with, and a `tensor_matmul` result keeps all four dimensions. Covered by
   `tests/cgen/struct_array_storage.flow`, `tests/cgen/pointer_views.flow` and
   `tests/cgen/tensor_result_shape.flow`.
+- Compiler (MLIR backend): functions a C header defines `static inline` link, an index into an array
+  literal has the type of its row, and an `@gpu` function called only from another kept `@gpu`
+  function stays in the CPU build. Covered by `tests/cgen/gpu_helper_on_cpu.flow`.
+- Compiler (MLIR backend): emission no longer slows down with the square of the program size. The
+  compiler emits its own MLIR in 13 s. It took more than 280 s.
+- Compiler (C backend): a `for` loop whose step is a variable compiles. It carried an OpenMP hint that
+  clang rejects.
 - CLI: `flow run --backend=mlir` links the cached runtime archive in place of compiling the runtime on
   each run. The OpenSSL and OpenMP checks are cached too (`FLOW_PROBE_CACHE=0` checks afresh). Links
   no longer warn about a duplicate `-lomp`.

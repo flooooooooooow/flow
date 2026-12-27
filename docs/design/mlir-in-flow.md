@@ -140,32 +140,33 @@ migration moved each digest to its own file with the same value.
   linalg rewrite of pointer loops (its casts do not lower), the
   module-wide array name cache.
 
+### C beside the MLIR
+
+Some of a program only a C compiler can supply: `@cEmbed` functions, the
+functions an included header defines (`static inline` ones too) and the value
+of an `extern const`. `mlg_write_cembed` writes them to one C file named by
+`FLOWC_CEMBED_OUT`, and the driver compiles it next to the lowered IR.
+
+`expr?` is rewritten into a temporary, a test and a `return` by
+`compiler/src/try_lower.flow` before any MLIR is written.
+
 ### Known gaps
 
-What the gate still reports, largest first:
+What `mlir_vs_c.flow` still reports, apart from programs whose output varies
+between two runs of the same build:
 
-* Types that only a C header defines. `stdlib/concurrent.flow` holds
-  `pthread_mutex_t` and its kin by value from `<pthread.h>` (16
-  programs); `c64` complex numbers, `stdlib/rf.flow` and a few fixtures
-  name types the emitter has no layout for (12); `extern type` handles
-  and helpers defined in an included header (3).
-* Forms the emitter refuses: `impl Trait for Type` methods, which the
-  parser skips; fields of a generic struct inferred at the call; two
-  lowered forms of `test_lowered_forms.flow`; SIMD vector ops that
-  mlir-opt does not know.
-* A C-side reference that is itself undefined. Signed overflow in the
-  LCGs of `stdlib/tensor.flow`, `examples/ml` and `hash_table.flow`
-  (clang assumes it cannot happen, the MLIR build wraps); the GA history
-  buffer the dynamics DSL sizes at 32 for 40 generations
-  (`spring_mass_control`); reads past an array in `ok_namespaced`,
-  `matmul_benchmark` and `livecode_demo`; type-error fixtures whose C
-  build crashes.
-* Floating point that still parts in the last bits and then grows:
-  `double_pendulum` (chaotic) and `policy_pong`.
-* Build-mode guards: `test_only_guard` expects the C build's modes, and
-  the MLIR build runs under `mlir`.
-* Concurrency and network examples whose C build waits past the timeout
-  or whose output depends on scheduling.
+* Signed overflow. clang takes it to be undefined in the C build, and the MLIR
+  build wraps. `apps/flowdb`, `hash_table.flow` and the programs that draw from
+  `stdlib/tensor.flow` differ. They agree when the C is built with `-fwrapv`.
+* A byte read from a string is signed on the C backend
+  (`compiler/fixtures/mlir/string_index.flow`).
+* Fixtures under `compiler/fixtures/typecheck_rules` that hold a type error.
+  The gate builds them in lenient mode, and what a wrongly typed program does
+  is not defined.
+* `register_tile_probe` needs `FLOWC_MLIR_REGISTER_TILES`.
+* `tensor_f32` exists on the MLIR backend only. The C backend says so.
+* Both backends refuse a `?` in a defer, since the function is already
+  returning when a defer runs.
 
 ## Finished: the Python MLIR stack is deleted
 
