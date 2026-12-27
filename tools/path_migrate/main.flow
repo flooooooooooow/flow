@@ -1,0 +1,587 @@
+# Rewrite `Enum_Variant` to `Enum.Variant` in tracked .flow files (#2184).
+#
+#   ./flow tool path_migrate [--write] [--check] [--dir DIR]
+#
+# With no option it prints each edit it would make and changes nothing.
+# --write applies the edits. --check exits 1 when an old spelling is left.
+# --dir DIR works on the git checkout in DIR; the default is this repository.
+#
+# The tool reads every tracked .flow file outside third_party/ and
+# flow_packages/. It collects each `enum Name { A, B }` declaration, then
+# rewrites an identifier `Name_A` in a file that declares `Name` or reaches
+# the declaring file through its imports. The edit changes one byte, the
+# underscore after the enum name, so line and column positions stay put.
+#
+# An identifier is left alone and reported when the file gives the name
+# another meaning:
+#
+#   declared   `let Name_A`, `function Name_A`, a parameter or a field
+#   shadowed   the file binds a variable called `Name`, so `Name.A` would
+#              read a field of it
+#
+# A name after a dot is a field and is skipped without a report. Comments
+# and string literals are never edited. tools/path_migrate/keep.txt lists
+# files the tool does not open, one path per line. A line that ends with /
+# names a directory.
+#
+# Exit codes: 0 done, 1 a report was printed or --check found an old
+# spelling, 2 usage or input error.
+
+import "tools/flow_cli/sys.flow"
+import std.process { ProcCmd, ProcStrs, proc_argc, proc_argv, proc_chdir }
+
+extern {
+    function malloc(size: i64) -> ptr<void>
+    function free(p: ptr<void>)
+}
+
+const KEEP_FILE: string = "tools/path_migrate/keep.txt"
+
+# Tracked files, and per file the stems it imports joined by newlines.
+let mut FILES: ptr<ProcStrs> = null
+let mut STEMS: ptr<ProcStrs> = null
+let mut IMPORTS: ptr<ProcStrs> = null
+# One row per enum declaration: its name and the index of its file.
+let mut E_NAME: ptr<ProcStrs> = null
+let mut E_FILE: ptr<i32> = null
+let mut E_COUNT: i32 = 0
+# One row per variant: `Name_A` and the index of its enum row.
+let mut V_FULL: ptr<ProcStrs> = null
+let mut V_ENUM: ptr<i32> = null
+let mut V_COUNT: i32 = 0
+
+const ROW_CAP: i32 = 65536
+
+# The token scanner. tok_next reads the token at T_POS into T_A..T_B.
+# T_KIND: 0 end of file, 1 identifier, 2 one byte of punctuation,
+# 3 a string, character or number literal. T_NL: a newline came before it.
+let mut T_POS: i32 = 0
+let mut T_A: i32 = 0
+let mut T_B: i32 = 0
+let mut T_KIND: i32 = 0
+let mut T_NL: bool = false
+
+function bt(d: ptr<u8>, i: i32) -> i32 {
+    return d[i] as i32
+}
+
+function ident_start(c: i32) -> bool {
+    return (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or c == 95
+}
+
+function ident_char(c: i32) -> bool {
+    return ident_start(c) or (c >= 48 and c <= 57)
+}
+
+function tok_next(d: ptr<u8>, n: i32) {
+    T_NL = false
+    while T_POS < n {
+        let c: i32 = bt(d, T_POS)
+        if c == 10 {
+            T_NL = true
+            T_POS = T_POS + 1
+        } elif c == 32 or c == 9 or c == 13 {
+            T_POS = T_POS + 1
+        } elif c == 35 {
+            while T_POS < n and bt(d, T_POS) != 10 {
+                T_POS = T_POS + 1
+            }
+        } else {
+            break
+        }
+    }
+    T_A = T_POS
+    if T_POS >= n {
+        T_KIND = 0
+        T_B = T_POS
+        return
+    }
+    let c0: i32 = bt(d, T_POS)
+    if ident_start(c0) {
+        while T_POS < n and ident_char(bt(d, T_POS)) {
+            T_POS = T_POS + 1
+        }
+        T_KIND = 1
+    } elif c0 == 34 {
+        T_POS = T_POS + 1
+        while T_POS < n and bt(d, T_POS) != 34 {
+            if bt(d, T_POS) == 92 {
+                T_POS = T_POS + 1
+            }
+            T_POS = T_POS + 1
+        }
+        T_POS = T_POS + 1
+        T_KIND = 3
+    } elif c0 == 39 {
+        if T_POS + 3 < n and bt(d, T_POS + 1) == 92 and bt(d, T_POS + 3) == 39 {
+            T_POS = T_POS + 4
+        } elif T_POS + 2 < n and bt(d, T_POS + 2) == 39 {
+            T_POS = T_POS + 3
+        } else {
+            T_POS = T_POS + 1
+        }
+        T_KIND = 3
+    } elif c0 >= 48 and c0 <= 57 {
+        while T_POS < n and ident_char(bt(d, T_POS)) {
+            T_POS = T_POS + 1
+        }
+        T_KIND = 3
+    } else {
+        T_POS = T_POS + 1
+        T_KIND = 2
+    }
+    if T_POS > n {
+        T_POS = n
+    }
+    T_B = T_POS
+}
+
+function span(d: ptr<u8>, a: i32, b: i32) -> string {
+    let o: ptr<u8> = malloc((b - a + 1) as i64) as ptr<u8>
+    let mut i: i32 = 0
+    while i < b - a {
+        o[i] = d[a + i]
+        i = i + 1
+    }
+    o[b - a] = 0
+    return o as string
+}
+
+function span_eq(d: ptr<u8>, a: i32, b: i32, s: string) -> bool {
+    if s_len(s) != b - a {
+        return false
+    }
+    let mut i: i32 = 0
+    while i < b - a {
+        if bt(d, a + i) != s_byte(s, i) {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+function tok_is(d: ptr<u8>, s: string) -> bool {
+    return T_KIND == 1 and span_eq(d, T_A, T_B, s)
+}
+
+function tok_punct(d: ptr<u8>, c: i32) -> bool {
+    return T_KIND == 2 and bt(d, T_A) == c
+}
+
+function usage() {
+    errln("usage: ./flow tool path_migrate [--write] [--check] [--dir DIR]")
+    cli_exit(2)
+}
+
+function skipped_path(p: string, keep: ptr<ProcStrs>) -> bool {
+    if s_starts(p, "third_party/") or s_contains(p, "/third_party/") {
+        return true
+    }
+    if s_starts(p, "flow_packages/") or s_contains(p, "/flow_packages/") {
+        return true
+    }
+    let mut k: i32 = 0
+    while k < sl_len(keep) {
+        let line: string = sl_get(keep, k)
+        if s_eq(line, p) or (s_ends(line, "/") and s_starts(p, line)) {
+            return true
+        }
+        k = k + 1
+    }
+    return false
+}
+
+# The module a file names after `import`: the file stem of a quoted path, or
+# the last name of a dotted one. T_POS is just past `import`.
+function import_stem(d: ptr<u8>, n: i32) -> string {
+    let mut last: string = ""
+    while true {
+        let save: i32 = T_POS
+        tok_next(d, n)
+        if T_KIND == 0 or T_NL {
+            T_POS = save
+            break
+        }
+        if T_KIND == 3 {
+            if T_B - T_A >= 2 {
+                last = path_stem(span(d, T_A + 1, T_B - 1), ".flow")
+            }
+            break
+        }
+        if T_KIND == 1 {
+            if span_eq(d, T_A, T_B, "as") {
+                break
+            }
+            last = span(d, T_A, T_B)
+        } elif not tok_punct(d, 46) {
+            T_POS = save
+            break
+        }
+    }
+    return last
+}
+
+# `enum Name { A, B = 2 }` with T_POS just past `enum`. Records the enum
+# and its variants. Anything else after `enum` is left for the caller.
+function read_enum(d: ptr<u8>, n: i32, file: i32) {
+    let save: i32 = T_POS
+    tok_next(d, n)
+    if T_KIND != 1 {
+        T_POS = save
+        return
+    }
+    let name: string = span(d, T_A, T_B)
+    tok_next(d, n)
+    if not tok_punct(d, 123) {
+        T_POS = save
+        return
+    }
+    if E_COUNT >= ROW_CAP {
+        return
+    }
+    let row: i32 = E_COUNT
+    sl_push(E_NAME, name)
+    E_FILE[row] = file
+    E_COUNT = E_COUNT + 1
+    let mut fresh: bool = true
+    while true {
+        tok_next(d, n)
+        if T_KIND == 0 or tok_punct(d, 125) {
+            break
+        }
+        if T_NL {
+            fresh = true
+        }
+        if tok_punct(d, 44) {
+            fresh = true
+        } elif T_KIND == 1 and fresh {
+            if V_COUNT < ROW_CAP {
+                sl_push(V_FULL, name + "_" + span(d, T_A, T_B))
+                V_ENUM[V_COUNT] = row
+                V_COUNT = V_COUNT + 1
+            }
+            fresh = false
+        } else {
+            fresh = false
+        }
+    }
+}
+
+function collect(file: i32) {
+    let path: string = sl_get(FILES, file)
+    let b: Bytes = read_bytes(path)
+    let mut imports: string = ""
+    if b.len > 0 {
+        let d: ptr<u8> = b.data
+        let n: i32 = b.len as i32
+        T_POS = 0
+        while true {
+            tok_next(d, n)
+            if T_KIND == 0 {
+                break
+            }
+            if tok_is(d, "import") {
+                let stem: string = import_stem(d, n)
+                if not s_empty(stem) {
+                    imports = imports + stem + "\n"
+                }
+            } elif tok_is(d, "enum") {
+                read_enum(d, n, file)
+            }
+        }
+        free(d as ptr<void>)
+    }
+    sl_push(IMPORTS, imports)
+}
+
+# seen[g] becomes 1 for every file reachable from `file` through imports.
+function reach(file: i32, seen: ptr<i32>) {
+    let nf: i32 = sl_len(FILES)
+    let queue: ptr<i32> = malloc(((nf + 1) * 4) as i64) as ptr<i32>
+    let mut i: i32 = 0
+    while i < nf {
+        seen[i] = 0
+        i = i + 1
+    }
+    let mut head: i32 = 0
+    let mut tail: i32 = 1
+    queue[0] = file
+    seen[file] = 1
+    while head < tail {
+        let stems: ptr<ProcStrs> = s_lines(sl_get(IMPORTS, queue[head]))
+        head = head + 1
+        let mut s: i32 = 0
+        while s < sl_len(stems) {
+            let want: string = sl_get(stems, s)
+            let mut g: i32 = 0
+            while g < nf {
+                if seen[g] == 0 and s_eq(sl_get(STEMS, g), want) {
+                    seen[g] = 1
+                    queue[tail] = g
+                    tail = tail + 1
+                }
+                g = g + 1
+            }
+            s = s + 1
+        }
+    }
+    free(queue as ptr<void>)
+}
+
+function line_of(d: ptr<u8>, pos: i32) -> i32 {
+    let mut line: i32 = 1
+    let mut i: i32 = 0
+    while i < pos {
+        if bt(d, i) == 10 {
+            line = line + 1
+        }
+        i = i + 1
+    }
+    return line
+}
+
+# The variant row whose `Name_A` is the token, or -1.
+function variant_at(d: ptr<u8>) -> i32 {
+    let mut v: i32 = 0
+    while v < V_COUNT {
+        if span_eq(d, T_A, T_B, sl_get(V_FULL, v)) {
+            return v
+        }
+        v = v + 1
+    }
+    return 0 - 1
+}
+
+# The same, for an enum declared in a file that `seen` marks. Several files
+# may declare an enum under one name.
+function visible_variant_at(d: ptr<u8>, seen: ptr<i32>) -> i32 {
+    let mut v: i32 = 0
+    while v < V_COUNT {
+        if seen[E_FILE[V_ENUM[v]]] == 1 and span_eq(d, T_A, T_B, sl_get(V_FULL, v)) {
+            return v
+        }
+        v = v + 1
+    }
+    return 0 - 1
+}
+
+function binds(d: ptr<u8>, a: i32, b: i32) -> bool {
+    return span_eq(d, a, b, "let") or span_eq(d, a, b, "mut") or span_eq(d, a, b, "const") or span_eq(d, a, b, "for") or span_eq(d, a, b, "function") or span_eq(d, a, b, "struct") or span_eq(d, a, b, "enum")
+}
+
+# True when the token after T_POS is a colon. T_POS is restored.
+function colon_follows(d: ptr<u8>, n: i32) -> bool {
+    let sp: i32 = T_POS
+    let sa: i32 = T_A
+    let sb: i32 = T_B
+    let sk: i32 = T_KIND
+    let sn: bool = T_NL
+    tok_next(d, n)
+    let yes: bool = tok_punct(d, 58)
+    T_POS = sp
+    T_A = sa
+    T_B = sb
+    T_KIND = sk
+    T_NL = sn
+    return yes
+}
+
+let mut EDITS: i32 = 0
+let mut EDITED_FILES: i32 = 0
+let mut REPORTS: i32 = 0
+
+# Rewrite one file. Returns the number of edits.
+function migrate(file: i32, seen: ptr<i32>, write: bool) -> i32 {
+    let path: string = sl_get(FILES, file)
+    let b: Bytes = read_bytes(path)
+    if b.len <= 0 {
+        return 0
+    }
+    let d: ptr<u8> = b.data
+    let n: i32 = b.len as i32
+
+    # Does the file use a variant name at all? Most do not.
+    let mut any: bool = false
+    T_POS = 0
+    while not any {
+        tok_next(d, n)
+        if T_KIND == 0 {
+            break
+        }
+        if T_KIND == 1 and variant_at(d) >= 0 {
+            any = true
+        }
+    }
+    if not any {
+        free(d as ptr<void>)
+        return 0
+    }
+    reach(file, seen)
+
+    # Enum names the file binds as a variable.
+    let shadowed: ptr<ProcStrs> = sl_new()
+    let mut pa: i32 = 0
+    let mut pb: i32 = 0
+    let mut pk: i32 = 0
+    T_POS = 0
+    while true {
+        tok_next(d, n)
+        if T_KIND == 0 {
+            break
+        }
+        if T_KIND == 1 {
+            let mut e: i32 = 0
+            while e < E_COUNT {
+                if seen[E_FILE[e]] == 1 and span_eq(d, T_A, T_B, sl_get(E_NAME, e)) {
+                    let as_var: bool = pk == 1 and (span_eq(d, pa, pb, "let") or span_eq(d, pa, pb, "mut") or span_eq(d, pa, pb, "const") or span_eq(d, pa, pb, "for"))
+                    if (as_var or colon_follows(d, n)) and not sl_has(shadowed, sl_get(E_NAME, e)) {
+                        sl_push(shadowed, sl_get(E_NAME, e))
+                    }
+                    break
+                }
+                e = e + 1
+            }
+        }
+        pa = T_A
+        pb = T_B
+        pk = T_KIND
+    }
+
+    let mut edits: i32 = 0
+    pa = 0
+    pb = 0
+    pk = 0
+    T_POS = 0
+    while true {
+        tok_next(d, n)
+        if T_KIND == 0 {
+            break
+        }
+        if T_KIND == 1 and not (pk == 2 and bt(d, pa) == 46) {
+            let v: i32 = visible_variant_at(d, seen)
+            if v >= 0 {
+                let ename: string = sl_get(E_NAME, V_ENUM[v])
+                let full: string = sl_get(V_FULL, v)
+                let dotted: string = ename + "." + s_from(full, s_len(ename) + 1)
+                let loc: string = path + ":" + s_itoa(line_of(d, T_A)) + ": "
+                if (pk == 1 and binds(d, pa, pb)) or colon_follows(d, n) {
+                    outln(loc + "declared: " + full + " is declared here; left as written")
+                    REPORTS = REPORTS + 1
+                } elif sl_has(shadowed, ename) {
+                    outln(loc + "shadowed: this file binds a variable named " + ename + "; " + full + " left as written")
+                    REPORTS = REPORTS + 1
+                } else {
+                    outln(loc + full + " -> " + dotted)
+                    d[T_A + s_len(ename)] = 46
+                    edits = edits + 1
+                }
+            }
+        }
+        pa = T_A
+        pb = T_B
+        pk = T_KIND
+    }
+    if edits > 0 and write {
+        if not write_bytes(path, d, b.len) {
+            errln("path_migrate: cannot write " + path)
+            cli_exit(2)
+        }
+    }
+    free(d as ptr<void>)
+    return edits
+}
+
+function main() -> i32 {
+    let mut dir: string = env("FLOW_REPO_ROOT")
+    let mut write: bool = false
+    let mut check_only: bool = false
+    let mut a: i32 = 1
+    while a < proc_argc() {
+        let arg: string = proc_argv(a)
+        if s_eq(arg, "--write") {
+            write = true
+        } elif s_eq(arg, "--check") {
+            check_only = true
+        } elif s_eq(arg, "--dir") and a + 1 < proc_argc() {
+            a = a + 1
+            dir = proc_argv(a)
+        } else {
+            usage()
+        }
+        a = a + 1
+    }
+    if write and check_only {
+        usage()
+    }
+    if s_empty(dir) or not proc_chdir(dir) {
+        errln("path_migrate: cannot enter " + dir)
+        cli_exit(2)
+    }
+
+    let keep: ptr<ProcStrs> = sl_new()
+    if is_file(KEEP_FILE) {
+        let lines: ptr<ProcStrs> = s_lines(read_text(KEEP_FILE))
+        let mut k: i32 = 0
+        while k < sl_len(lines) {
+            let line: string = s_chomp_all(sl_get(lines, k))
+            if not s_empty(line) and not s_starts(line, "#") {
+                sl_push(keep, line)
+            }
+            k = k + 1
+        }
+    }
+
+    let listed: string = capture(cmd(sl_of3("git", "ls-files", "*.flow")))
+    let all: ptr<ProcStrs> = s_lines(listed)
+    FILES = sl_new()
+    STEMS = sl_new()
+    IMPORTS = sl_new()
+    E_NAME = sl_new()
+    V_FULL = sl_new()
+    E_FILE = malloc((ROW_CAP * 4) as i64) as ptr<i32>
+    V_ENUM = malloc((ROW_CAP * 4) as i64) as ptr<i32>
+    let mut i: i32 = 0
+    while i < sl_len(all) {
+        let p: string = sl_get(all, i)
+        if not s_empty(p) and not skipped_path(p, keep) and is_file(p) {
+            sl_push(FILES, p)
+            sl_push(STEMS, path_stem(p, ".flow"))
+        }
+        i = i + 1
+    }
+    let nf: i32 = sl_len(FILES)
+    if nf == 0 {
+        errln("path_migrate: no tracked .flow file in " + dir)
+        cli_exit(2)
+    }
+    i = 0
+    while i < nf {
+        collect(i)
+        i = i + 1
+    }
+
+    let seen: ptr<i32> = malloc(((nf + 1) * 4) as i64) as ptr<i32>
+    i = 0
+    while i < nf {
+        let got: i32 = migrate(i, seen, write)
+        if got > 0 {
+            EDITS = EDITS + got
+            EDITED_FILES = EDITED_FILES + 1
+        }
+        i = i + 1
+    }
+
+    let mut verb: string = "would change"
+    if write {
+        verb = "changed"
+    }
+    outln("path_migrate: " + s_itoa(E_COUNT) + " enums, " + s_itoa(V_COUNT) + " variants; " + verb + " " + s_itoa(EDITS) + " names in " + s_itoa(EDITED_FILES) + " files; " + s_itoa(REPORTS) + " left as written")
+    if REPORTS > 0 {
+        return 1
+    }
+    if check_only and EDITS > 0 {
+        return 1
+    }
+    return 0
+}

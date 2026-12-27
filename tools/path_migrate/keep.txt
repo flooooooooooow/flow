@@ -1,0 +1,18 @@
+# Files path_migrate does not open. A line that ends with / names a directory.
+
+# The tool's own fixtures.
+tests/fixtures/path_migrate/
+
+# These keep the Enum_Variant spelling on purpose: it still compiles.
+tests/lang/test_enum.flow
+tests/lang/test_enum_match_imported.flow
+
+# Binds a variable under an enum's name.
+tests/lang/test_enum_name_shadowed.flow
+
+# Collision fixtures (#2188).
+compiler/fixtures/typecheck_rules/derived_name_enum_variant.flow
+compiler/fixtures/typecheck_rules/derived_name_two_enums.flow
+compiler/fixtures/typecheck_rules/derived_name_generic_function.flow
+compiler/fixtures/typecheck_rules/derived_name_generic_struct.flow
+compiler/fixtures/typecheck_rules/derived_name_no_collision.flow

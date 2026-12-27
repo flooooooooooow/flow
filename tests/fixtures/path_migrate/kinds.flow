@@ -1,0 +1,7 @@
+# An enum for the path_migrate fixtures.
+
+export enum Kind {
+    A,
+    B,
+    C
+}

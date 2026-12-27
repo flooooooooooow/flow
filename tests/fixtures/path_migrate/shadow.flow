@@ -1,0 +1,13 @@
+# A file that binds a variable under the enum's name.
+
+import tests.fixtures.path_migrate.kinds { Kind }
+
+struct Pair {
+    B: i32
+}
+
+function main() -> i32 {
+    let Kind: Pair = Pair { B: 1 }
+    let k: i32 = Kind_B as i32
+    return Kind.B - k
+}

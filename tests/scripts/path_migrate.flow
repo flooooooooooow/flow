@@ -1,0 +1,109 @@
+# `./flow tool path_migrate` on tests/fixtures/path_migrate.
+#
+# The dry run lists the two names it would rewrite and reports the three it
+# leaves. The write run works on a copy in a new git checkout.
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+import std.process { ProcCmd, ProcStrs }
+
+function fixtures() -> string {
+    return t_root() + "/tests/fixtures/path_migrate"
+}
+
+function run_tool(dir: string, mode: string) -> i32 {
+    let argv: ptr<ProcStrs> = sl_of3(t_root() + "/flow", "tool", "path_migrate")
+    if not s_empty(mode) {
+        sl_push(argv, mode)
+    }
+    sl_push2(argv, "--dir", dir)
+    return t_run(t_cmd(argv))
+}
+
+function check_dry_run() -> i32 {
+    if run_tool(fixtures(), "") != 1 {
+        outln("expected exit 1: the fixtures hold names the tool leaves")
+        t_cat(t_out())
+        return T_FAIL
+    }
+    let log: string = read_text(t_out())
+    let want: ptr<ProcStrs> = sl_new()
+    sl_push(want, "uses.flow:12: Kind_A -> Kind.A")
+    sl_push(want, "uses.flow:23: Kind_B -> Kind.B")
+    sl_push(want, "uses.flow:6: declared: Kind_C is declared here; left as written")
+    sl_push(want, "uses.flow:22: declared: Kind_C is declared here; left as written")
+    sl_push(want, "shadow.flow:11: shadowed: this file binds a variable named Kind; Kind_B left as written")
+    sl_push(want, "path_migrate: 1 enums, 3 variants; would change 2 names in 1 files; 3 left as written")
+    let mut i: i32 = 0
+    while i < sl_len(want) {
+        if not a_contains(log, sl_get(want, i)) {
+            return T_FAIL
+        }
+        i = i + 1
+    }
+    if not a_not_contains(log, "unrelated.flow") {
+        return T_FAIL
+    }
+    if not a_file_contains(fixtures() + "/uses.flow", "Kind_A => {") {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function git_in(dir: string, a: string, b: string) -> i32 {
+    let argv: ptr<ProcStrs> = sl_of3("git", "-C", dir)
+    sl_push(argv, a)
+    if not s_empty(b) {
+        sl_push(argv, b)
+    }
+    return t_run(t_cmd(argv))
+}
+
+function check_write() -> i32 {
+    let dir: string = t_tmp() + "/checkout"
+    mkdir_p_or_exit(dir)
+    let names: ptr<ProcStrs> = sl_of3("kinds.flow", "uses.flow", "shadow.flow")
+    let mut i: i32 = 0
+    while i < sl_len(names) {
+        if not copy_file(fixtures() + "/" + sl_get(names, i), dir + "/" + sl_get(names, i)) {
+            return T_FAIL
+        }
+        i = i + 1
+    }
+    if git_in(dir, "init", "-q") != 0 or git_in(dir, "add", ".") != 0 {
+        t_cat(t_err())
+        return T_FAIL
+    }
+    if run_tool(dir, "--write") != 1 {
+        t_cat(t_out())
+        return T_FAIL
+    }
+    let uses: string = dir + "/uses.flow"
+    if not a_file_contains(uses, "Kind.A => {") or not a_file_contains(uses, "pick(Kind.B)") {
+        return T_FAIL
+    }
+    if not a_file_contains(uses, "# Kind_A in a comment") or not a_file_contains(uses, "\"Kind_A\"") {
+        return T_FAIL
+    }
+    if not a_file_contains(uses, "b.Kind_C - 3") or not a_file_contains(dir + "/shadow.flow", "Kind_B as i32") {
+        return T_FAIL
+    }
+    # A second run finds nothing to rewrite.
+    if run_tool(dir, "") != 1 {
+        return T_FAIL
+    }
+    if not a_contains(read_text(t_out()), "would change 0 names in 0 files") {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("path_migrate")
+    t_start()
+    t_end("dry_run_lists_edits_and_reports", check_dry_run())
+    t_start()
+    t_end("write_rewrites_only_code", check_write())
+    t_done()
+    return 0
+}

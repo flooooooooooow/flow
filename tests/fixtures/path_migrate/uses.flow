@@ -1,0 +1,27 @@
+# Kind_A in a comment stays as written.
+
+import tests.fixtures.path_migrate.kinds { Kind }
+
+struct Box {
+    Kind_C: i32
+}
+
+function pick(k: Kind) -> i32 {
+    let label: string = "Kind_A"
+    match k {
+        Kind_A => {
+            return strlen(label) as i32
+        }
+        _ => {
+            return 2
+        }
+    }
+}
+
+function main() -> i32 {
+    let b: Box = Box { Kind_C: 3 }
+    if pick(Kind_B) != 2 {
+        return 1
+    }
+    return b.Kind_C - 3
+}
