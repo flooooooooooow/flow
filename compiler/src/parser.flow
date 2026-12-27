@@ -79,6 +79,10 @@ export struct Parser {
     # `import M as name` aliases seen so far: a chain of AST_IDENT nodes
     # (linked by next) naming each alias. `name.f` then parses as `f`.
     aliases: i32,
+    # 1: leave the source text as written. `Enum.Variant` is otherwise
+    # rewritten to `Enum_Variant` in it (#2184). The formatter prints from
+    # the same buffer it parsed, so it sets this.
+    keep_source: i32,
     # Nesting of expressions, blocks and types being parsed; see
     # FLOWC_PARSE_MAX_DEPTH.
     depth: i32
@@ -144,7 +148,7 @@ export function flowc_parser_new(input: ptr<u8>, len: i32, ast_cap: i32) -> Pars
     let mut lex: Lexer = flowc_lexer_new(input, len)
     let cur: Token = flowc_lexer_next(&lex)
     let arena: AstArena = flowc_ast_new(ast_cap)
-    return Parser { lex: lex, cur: cur, arena: arena, err: 0, err_tok: cur, aliases: AST_NONE, depth: 0 }
+    return Parser { lex: lex, cur: cur, arena: arena, err: 0, err_tok: cur, aliases: AST_NONE, keep_source: 0, depth: 0 }
 }
 
 # Flag a parse error. The first one wins, so the report points at the token
@@ -2640,7 +2644,9 @@ function flowc_parse_stmt_inner(p: ptr<Parser>) -> i32 {
                                 flowc_parser_fail(p)
                                 return AST_NONE
                             }
-                            p[0].lex.input[bind_e] = 95
+                            if p[0].keep_source == 0 {
+                                p[0].lex.input[bind_e] = 95
+                            }
                             bind_e = p[0].cur.end
                             flowc_parser_advance(p)
                             is_path = 1
@@ -5840,6 +5846,9 @@ export function flowc_parse_program(p: ptr<Parser>) -> i32 {
 # name every later pass knows the constant by, and the dot is rewritten in
 # the source text (#2184). The path must be written without spaces.
 function flowc_parse_resolve_enum_paths(p: ptr<Parser>) {
+    if p[0].keep_source == 1 {
+        return
+    }
     let src: ptr<u8> = p[0].lex.input
     let n: i32 = p[0].arena.len
     let mut i: i32 = 0
