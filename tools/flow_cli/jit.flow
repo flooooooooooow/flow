@@ -104,6 +104,35 @@ function use_llvm() {
     env_set("LLVM_PATH", llvm_path())
 }
 
+# A library named by version in `dir`: libLLVM-22.so or libLLVM.so.22.1. Any
+# version when `major` is "".
+function versioned_libllvm(dir: string, major: string) -> string {
+    let all: ptr<ProcStrs> = list_dir(dir)
+    sl_sort(all, false)
+    for i in 0 to sl_len(all) {
+        let n: string = sl_get(all, i)
+        if s_starts(n, "libLLVM-" + major) or s_starts(n, "libLLVM.so." + major) {
+            if s_contains(n, ".so") {
+                return dir + "/" + n
+            }
+        }
+    }
+    return ""
+}
+
+# The major version of the LLVM tools in use, such as "22", or "".
+function llvm_major() -> string {
+    let c: ptr<ProcCmd> = cmd(sl_of2(llvm_path() + "/mlir-opt", "--version"))
+    cmd_quiet_err(c)
+    let words: ptr<ProcStrs> = s_words(capture(c))
+    for i in 1 to sl_len(words) {
+        if s_eq(sl_get(words, i - 1), "version") {
+            return sl_get(s_split(sl_get(words, i), 46), 0)
+        }
+    }
+    return ""
+}
+
 # The libLLVM beside the LLVM tools, or "". FLOW_LIBLLVM names another.
 function find_libllvm() -> string {
     let chosen: string = env("FLOW_LIBLLVM")
@@ -126,15 +155,27 @@ function find_libllvm() -> string {
             return dir + "/" + sl_get(names, i)
         }
     }
-    # Distributions name it by version: libLLVM-22.so, libLLVM.so.22.1.
-    let all: ptr<ProcStrs> = list_dir(dir)
-    sl_sort(all, false)
-    for i in 0 to sl_len(all) {
-        let n: string = sl_get(all, i)
-        if s_starts(n, "libLLVM-") or s_starts(n, "libLLVM.so.") {
-            if s_contains(n, ".so") {
-                return dir + "/" + n
-            }
+    let beside: string = versioned_libllvm(dir, "")
+    if s_len(beside) > 0 or s_eq(uname_s(), "Darwin") {
+        return beside
+    }
+    # Debian's runtime package puts it with the system's libraries, where other
+    # versions may be too. It has to be the version of the tools.
+    let major: string = llvm_major()
+    if s_len(major) == 0 {
+        return ""
+    }
+    let places: ptr<ProcStrs> = sl_of2("/usr/lib64", "/usr/lib")
+    let under: ptr<ProcStrs> = list_dir("/usr/lib")
+    for i in 0 to sl_len(under) {
+        if s_ends(sl_get(under, i), "-linux-gnu") {
+            sl_push(places, "/usr/lib/" + sl_get(under, i))
+        }
+    }
+    for i in 0 to sl_len(places) {
+        let found: string = versioned_libllvm(sl_get(places, i), major)
+        if s_len(found) > 0 {
+            return found
         }
     }
     return ""
