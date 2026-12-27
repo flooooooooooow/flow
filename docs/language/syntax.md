@@ -135,3 +135,26 @@ the result is an ordinary value that flows on to later stages. The source is
 evaluated once, like a fork. `choose` is contextual: `x |> choose(a, b)` and a
 bare `x |> choose` stay ordinary calls. Only `choose selector { … }` is the
 stage form.
+
+## Generic calls
+
+A generic function takes its type arguments from the call, or from the
+arguments when the call leaves them out.
+
+```flow
+struct Box<T> { value: T }
+
+function wrap<T>(v: T) -> Box<T> {
+    return Box<T> { value: v }
+}
+
+function main() -> i32 {
+    println(wrap(7).value, wrap<f64>(1.5).value)
+    return 0
+}
+```
+
+A bare integer literal is an `i32` and a bare float literal an `f64`, unless
+another argument gives the type: in `maxof(n, 6)` with an `i64` `n`, `T` is
+`i64`. When no argument names a type parameter, write it out. The checker
+reports the call otherwise.

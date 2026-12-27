@@ -4,6 +4,47 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- Compiler: a generic call can leave out its type arguments. `wrap(7)` means `wrap<i32>(7)`, for a
+  function of the module or an imported one. When the arguments do not give a type parameter, the
+  checker says which one and how to write the call. Covered by
+  `tests/cgen/generic_inferred_calls.flow`.
+- Compiler (C and MLIR backends): function types and spans that name a type parameter work as
+  parameters, fields and arguments, and a lambda inside a generic function is emitted once per
+  instantiation. Covered by `tests/cgen/generic_function_types.flow` and
+  `tests/cgen/generic_lambda.flow`.
+- Compiler (C and MLIR backends): `?` works in any if expression with an else and in a match guard. In
+  a defer it is refused with a message. Covered by `tests/cgen/try_branches.flow` and
+  `tests/cgen/try_in_defer.flow`.
+- Compiler (C and MLIR backends): a negative index into a span or a sized array stops the program,
+  like one past the end. An `i64` index is checked in full. Covered by
+  `tests/cgen/negative_index_span.flow` and `tests/cgen/negative_index_array.flow`.
+- Compiler (C and MLIR backends): a math function called with `f32` arguments uses the float function,
+  and `f64` arguments keep their precision when `std.math` is imported. Covered by
+  `tests/cgen/math_f32_precision.flow` and `tests/cgen/math_f64_precision.flow`.
+- Compiler (C backend): the ends of a `for` range are read once, before the loop, as on the MLIR
+  backend. Covered by `tests/cgen/loop_bounds_once.flow`.
+- Compiler (C backend): an untyped `let` of `e?` or of an if expression has the type of its value. It
+  was always an `i32`. Covered by `tests/cgen/untyped_try.flow` and
+  `tests/cgen/untyped_branches.flow`.
+- Compiler (C backend): a sort after `sort unique` runs. It was skipped, which left `1 2 3 2 3`.
+  Covered by `tests/cgen/sort_after_unique.flow`.
+- Compiler (C backend): a program that names `tensor_f32` is refused with a message that points to the
+  MLIR backend. It used to reach the C compiler.
+- Compiler (MLIR backend): a returned array of structs keeps every byte, pointers step by the type they
+  are declared with, and a `tensor_matmul` result keeps all four dimensions. Covered by
+  `tests/cgen/struct_array_storage.flow`, `tests/cgen/pointer_views.flow` and
+  `tests/cgen/tensor_result_shape.flow`.
+- CLI: `flow run --backend=mlir` links the cached runtime archive in place of compiling the runtime on
+  each run. The OpenSSL and OpenMP checks are cached too (`FLOW_PROBE_CACHE=0` checks afresh). Links
+  no longer warn about a duplicate `-lomp`.
+- CLI: a plain `flow run` or `flow compile` links programs that use windows, SDL2, GPU audio or BLAS, on
+  both backends.
+- Packages: `flow add`, `install`, `info` and the project commands exit 1 when they report an error.
+- Dynamics: `spectral` and `stable` work for a system of any size. Covered by
+  `tests/stdlib/test_spectral_radius.flow`.
+- Examples: the packages under `examples/demos` find their native sources, and
+  `scripts/check_native_sources.flow` checks that they do. `vulkan_layout_flow` wrote past its
+  instance array and crashed.
 - Compiler (C and MLIR backends): a generic struct can be the type argument of another, as in
   `Box<Box<f64>>`, in a declaration, a field, a literal, a call or the body of a generic function.
   Neither backend compiled it. On C, two such types that differ only in the inner argument shared one

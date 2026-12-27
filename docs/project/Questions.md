@@ -11,6 +11,35 @@ Format:
 
 ## Open Questions
 
+### How should byte arithmetic and inferred locals narrow? (#2116)
+
+The C and typed MLIR backends disagree on byte arithmetic followed by a
+comparison, and on the width of an inferred local before a shift. The
+counterexamples and exhaustive results are in
+[issue #2116](https://github.com/flooooooooooow/flow/issues/2116).
+
+The operator delegated this decision. Use the existing C behavior: promote
+`u8` operands to `i32` when combined with another `u8` or an `i32` literal, and
+narrow an inferred `u8` local on assignment. Add C and MLIR parity tests
+over all 256 input values before expanding the verified-program profile.
+
+Mixed signedness, wider operands and explicit casts are answered below.
+Signed overflow wraps (decided 2026-12-26, in the archive below).
+
+**Answer:** The operator delegated this decision on 2026-12-27. Not implemented yet.
+
+- Integers narrower than 32 bits promote to `i32` before arithmetic, bitwise operations and
+  comparisons. After that the wider operand wins, and at equal width unsigned wins:
+  `u8` with `u32` is `u32`, `i64` with `u32` is `i64`, `i64` with `u64` is `u64`.
+- Each operand extends by its own signedness. Comparisons, division and remainder use the
+  signedness of the result.
+- A shift takes its width and signedness from the promoted left operand.
+- An explicit cast converts at once and keeps the low bits when it narrows. Later operations
+  promote again.
+- An inferred local of mixed operand types has the promoted type.
+
+Test all 256 values and all 65,536 byte pairs on both backends against an independent oracle.
+
 ### When are constant array initializers evaluated? (#2126)
 
 The type checker accepts a constant array initializer that calls a function.
@@ -79,7 +108,10 @@ is held as a reviewed pull request rather than applied autonomously. The
 request to call into; the missing piece is the cgen emission hook and the
 regen, both gated on the decision above.
 
-**Answer:** _(pending human decision)_
+**Answer:** The operator delegated this decision on 2026-12-27. Option 3: hold until the symbol and ABI milestone of #1980 has
+passed human review. Then add opt-in renaming of internal symbols through one mapping that the
+C and MLIR backends share. Exports, externs, entry points and named ABI symbols keep their names.
+Representation diversification stays a separate switch, off by default.
 
 ### 2026-12-15: Per-partition C translation units and flags
 
@@ -806,6 +838,10 @@ macOS would turn the Linux job red, so the four are left as they are on `main`.
   reordering of independent SSA ops, from any other cause, still changes a
   digest.
 
+**Follow-up answer:** The operator delegated this decision on 2026-12-27. Option 2 is rejected. Instruction order stays
+significant in the gate, since it is what caught the host difference. A semantic comparison may
+explain a failure and may not turn one green.
+
 ### 2026-10-08: Float literals in f32 arithmetic: f32 or f64?
 
 **Context:** #729 lists "unnecessary f32<->f64 promotion" as a codegen tax.
@@ -843,7 +879,16 @@ double semantics.
 graphics, ML), and the type checker already promises f32. It needs an owner
 decision because it changes output bits.
 
-**Status:** Open.
+**Answer:** The operator delegated this decision on 2026-12-27. Option 1, behind an edition or compatibility setting first,
+with a diagnostic that lists the affected expressions. Not implemented yet.
+
+- An unsuffixed float literal takes the precision of the typed operand it meets, through nested
+  literals and parentheses: in `y32 * (0.1 + 0.2)` everything is `f32`.
+- With no typed operand it is `f64`. `let k = 0.1` is an `f64`, and `y32 * k` is then `f64`.
+- `let k: f32 = 0.1` and `0.1 as f64` fix the precision. An assignment never narrows an operand
+  that already has a type.
+- Constant folding, scalar code and vector code round the literal the same way.
+- `y32 * (0.1 as f64)` keeps the old result.
 
 ---
 
@@ -877,6 +922,10 @@ plans a scheduler or exception encoding on top of `handle`.
 rejection of `resume` / `resume_multi` in capability methods + tests.
 Options 2 and 3 remain open for post-2.0 design decisions.
 
+**Answer:** The operator delegated this decision on 2026-12-27. Option 1 stays the language rule. Abort is a `Result` or a
+status, retry is a loop in the caller, and there is no multi-shot capture. Abort alone can be
+proposed again when an application needs it, with rules for `defer` and handler restoration.
+
 ---
 
 ### 2026-08-04: Declarative ordering: Phase 2 scope and semantics follow-ups
@@ -899,11 +948,26 @@ semantic design questions from Phase 1 remain open for human resolution.
 advertising `unique` widely; defer GPU/distributed until adaptive selector
 exists.
 
-**Status:** Open follow-ups awaiting human decision.
+**Answer:** The operator delegated this decision on 2026-12-27. Not implemented yet, except the correction in the last point.
+
+1. `unique` compacts in place and gives a borrowed `span<T>` of the survivors. The first element
+   of each equal run is kept.
+2. Entropy is an optional integer seed. Without one the result is deterministic.
+3. No `order { }` block. The pipeline and its `order` alias stay.
+4. `sort` stays in place. A separate `sorted` returns a copy.
+5. After `unique` the whole array is not sorted, only the survivors. The C backend assumed
+   otherwise and skipped a later sort. Fixed, see `tests/cgen/sort_after_unique.flow`.
 
 ---
 
 ## Resolved Questions (Archive)
+
+### 2026-12-26: Does signed integer overflow wrap?
+
+**Answer:** Yes. The operator chose wrapping on 2026-12-26. Signed integers wrap in two's
+complement on every backend. The C backend passes `-fwrapv` (`collect_cflags` in
+`tools/flow_cli/toolchain.flow`). No profile traps overflow: the safety profile's
+guards were removed in #402. `--sanitize=ub` reports it.
 
 ### 2026-12-24: Type aliases in span elements for Rust bindings and C header (#2109)
 
