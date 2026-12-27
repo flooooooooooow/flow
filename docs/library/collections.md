@@ -127,6 +127,34 @@ Both have `value_or(other)`, `must(message)`, which stops the program when there
 `map(f)`. An `Option` has `is_some()` and `is_none()`. A `Result` has `is_ok()`, `is_err()`, `ok()`
 and `err()`.
 
+## Strings
+
+`std.strings` cuts, searches and joins text. Positions count bytes.
+
+```flow
+import std.strings { Text, join, split, trim }
+
+function main() -> i32 {
+    using parts = split("red, green, blue", ",")
+    using out = Text.new()
+    for i, part in parts.items() {
+        out.add_int(i as i64)
+        out.add(trim(part))
+    }
+    println(out.view())             # 0red1green2blue
+    println(join(parts.items(), ";"))
+    return 0
+}
+```
+
+The functions are `length`, `byte_at`, `slice`, `find`, `find_from`, `contains`, `starts_with`,
+`ends_with`, `trim`, `upper`, `lower`, `same_word`, `compare`, `split`, `lines`, `join`, `replace`,
+`repeat`, `pad_left`, `pad_right`, `is_space`, `is_digit` and `is_letter`.
+
+`Text` builds a string piece by piece: `add`, `add_byte`, `add_int`, `add_float`, `fill`, `clear`.
+`view()` reads the text until the next change. `copy()` makes a string of its own. `free()` gives the
+memory back, or `using` does it.
+
 ## Copies and memory
 
 A `List` or a `Map` holds a pointer to its items. A copy points to the same ones until one of the two

@@ -1,0 +1,29 @@
+# std.strings: slices, searches, splits and the Text buffer.
+import std.strings {
+    Text, compare, contains, ends_with, find, find_from, join, lines, lower, pad_left, pad_right, repeat, replace,
+    same_word, slice, split, starts_with, trim, upper
+}
+
+function main() -> i32 {
+    println(slice("abcdef", 2, 4), slice("abc", -3, 99), "[" + slice("abc", 3, 1) + "]")
+    println(find("banana", "an"), find_from("banana", "an", 2), find("banana", "x"), contains("abc", "bc"))
+    println(starts_with("abc", "ab"), starts_with("a", "ab"), ends_with("abc", "bc"), ends_with("c", "bc"))
+    println("[" + trim("  a b \n") + "]", "[" + trim("   ") + "]", upper("aZ-9z"), lower("aZ-9Z"))
+    println(same_word("Select", "SELECT"), same_word("a", "ab"), compare("a", "b") < 0, compare("ab", "a") > 0, compare("x", "x"))
+    using parts = split("a,,b,", ",")
+    println(parts.len, join(parts.items(), "|"))
+    using rows = lines("one\r\ntwo\n\nfour\n")
+    println(rows.len, join(rows.items(), "/"))
+    println(replace("a-b-c", "-", "+"), repeat("ab", 3), "[" + pad_left("7", 3) + pad_right("x", 3) + "]")
+    using out = Text.new()
+    out.add_int(0)
+    out.add_byte(32)
+    out.add_int(-9223372036854775807 - 1)
+    out.add_byte(32)
+    out.add_float(0.1, 6)
+    out.fill(33, 40)
+    println(out.view(), out.len)
+    out.clear()
+    println("[" + out.view() + "]")
+    return 0
+}

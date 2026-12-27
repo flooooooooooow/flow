@@ -21,7 +21,7 @@ host_auto_version env=FLOW_HOST=auto -- version
 # run
 run_hello -- run tests/cli/fixtures/hello.flow
 run_exit3 -- run tests/cli/fixtures/exit3.flow
-run_noargs -- run
+run_noargs cwd=empty -- run
 run_missing -- run tests/cli/fixtures/missing.flow
 run_notflow -- run tests/cli/fixtures/notflow.txt
 run_nomain -- run tests/cli/fixtures/nomain.flow
@@ -37,10 +37,11 @@ run_json -- run tests/cli/fixtures/hello.flow --json
 run_sanitize_bad -- run --sanitize=bogus tests/cli/fixtures/hello.flow
 run_mlir -- run --backend=mlir tests/cli/fixtures/hello.flow
 run_project cwd=proj -- run src/main.flow
+run_project_noargs cwd=proj -- run
 
 # compile / show-flags
 compile_hello files=build/hello.c,build/hello -- compile tests/cli/fixtures/hello.flow
-compile_noargs -- compile
+compile_noargs cwd=empty -- compile
 compile_bad_syntax -- compile tests/cli/fixtures/bad_syntax.flow
 compile_show_flags -- compile --show-flags
 compile_profile_safety -- compile --profile=safety --show-flags
@@ -61,7 +62,7 @@ fmt_rewrite cwd=empty -- fmt ../../missing_dir/none.flow
 
 # explain / know / doc
 explain_hello -- explain tests/cli/fixtures/hello.flow
-explain_noargs -- explain
+explain_noargs cwd=empty -- explain
 know_noargs -- know
 know_help -- know --help
 know_claim -- know Nat/+.zero-right
@@ -96,17 +97,17 @@ fir_bad -- fir-g notaflag
 
 # debug / window / gfx / record / audio / dap / patch
 debug_help -- debug --help
-debug_noargs -- debug
+debug_noargs cwd=empty -- debug
 debug_bad_opt -- debug tests/cli/fixtures/hello.flow --frob
 debug_bad_break -- debug tests/cli/fixtures/hello.flow --break
 debug_no_launch files=build/hello.debug -- debug tests/cli/fixtures/hello.flow --no-launch
-window_noargs -- window
-gfx_noargs -- gfx
+window_noargs cwd=empty -- window
+gfx_noargs cwd=empty -- gfx
 gfx_missing -- gfx tests/cli/fixtures/missing.flow
 record_bad_flag -- record tests/cli/fixtures/hello.flow --frob
 record_frames_noval -- record tests/cli/fixtures/hello.flow --frames
-audio_noargs -- audio
-compile_audio_noargs -- compile-audio
+audio_noargs cwd=empty -- audio
+compile_audio_noargs cwd=empty -- compile-audio
 dap_noargs -- dap
 dap_missing -- dap tests/cli/fixtures/missing.flow
 patch_noargs -- patch
@@ -135,8 +136,8 @@ test_project_list cwd=proj -- test --list
 pkg_noargs -- pkg
 info_noargs -- info
 add_noargs -- add
-init_empty cwd=empty files=flow.toml,src/main.flow -- init
-init_named cwd=empty files=flow.toml,src/main.flow,demo -- init demo
+init_empty cwd=empty files=flow.toml,src/main.flow,tests/test_main.flow -- init
+init_named cwd=empty files=flow.toml,src/main.flow,tests/test_main.flow,demo -- init demo
 sync_proj cwd=proj files=flow.lock -- sync
 build_proj cwd=proj -- build
 clean_proj cwd=proj -- clean

@@ -1,0 +1,282 @@
+# @module stdlib.strings
+# @means  Everyday work with text: slices, searches, splits and `Text`, a
+#         buffer that builds a string piece by piece.
+#
+#   import std.strings { split, trim, Text }
+#
+#   using parts = split("a, b", ",")
+#   using out = Text.new()
+#   for part in parts.items() { out.add(trim(part)) }
+#   println(out.view())
+#
+# Positions and lengths count bytes. A function that answers with a string
+# makes a new one, which the caller may free with `free(s as ptr<u8>)`.
+
+import .list { List }
+
+extern {
+    function malloc(size: i64) -> ptr<u8>
+    function free(p: ptr<u8>) -> void
+    function strlen(s: string) -> i64
+    function memcpy(dst: ptr<u8>, src: ptr<u8>, n: i64) -> ptr<u8>
+    function memcmp(a: ptr<u8>, b: ptr<u8>, n: i64) -> i32
+    function snprintf(buf: ptr<u8>, size: i64, fmt: string, digits: i32, val: f64) -> i32
+}
+
+export function length(s: string) -> i32 { return strlen(s) as i32 }
+
+# The byte at i.
+export function byte_at(s: string, i: i32) -> i32 {
+    let p: ptr<u8> = s as ptr<u8>
+    return p[i] as i32
+}
+
+# A new string of n bytes at p.
+export function text_of(p: ptr<u8>, n: i32) -> string {
+    let out: ptr<u8> = malloc(n as i64 + 1)
+    memcpy(out, p, n as i64)
+    out[n] = 0
+    return out as string
+}
+
+# The bytes from `start` up to `end`. Positions outside s mean its ends.
+export function slice(s: string, start: i32, end: i32) -> string {
+    let n: i32 = length(s)
+    let a: i32 = if start < 0 { 0 } elif start > n { n } else { start }
+    let b: i32 = if end > n { n } elif end < a { a } else { end }
+    let p: ptr<u8> = s as ptr<u8>
+    return text_of(p + a, b - a)
+}
+
+# Where `part` first starts at or after `start`, or -1.
+export function find_from(s: string, part: string, start: i32) -> i32 {
+    let n: i32 = length(s)
+    let m: i32 = length(part)
+    let a: ptr<u8> = s as ptr<u8>
+    let b: ptr<u8> = part as ptr<u8>
+    let mut i: i32 = if start < 0 { 0 } else { start }
+    while i + m <= n {
+        if memcmp(a + i, b, m as i64) == 0 { return i }
+        i = i + 1
+    }
+    return -1
+}
+
+export function find(s: string, part: string) -> i32 { return find_from(s, part, 0) }
+
+export function contains(s: string, part: string) -> bool { return find_from(s, part, 0) >= 0 }
+
+export function starts_with(s: string, part: string) -> bool {
+    let m: i32 = length(part)
+    return length(s) >= m and memcmp(s as ptr<u8>, part as ptr<u8>, m as i64) == 0
+}
+
+export function ends_with(s: string, part: string) -> bool {
+    let n: i32 = length(s)
+    let m: i32 = length(part)
+    let p: ptr<u8> = s as ptr<u8>
+    return n >= m and memcmp(p + (n - m), part as ptr<u8>, m as i64) == 0
+}
+
+export function is_space(c: i32) -> bool { return c == 32 or (c >= 9 and c <= 13) }
+
+export function is_digit(c: i32) -> bool { return c >= 48 and c <= 57 }
+
+export function is_letter(c: i32) -> bool { return (c >= 65 and c <= 90) or (c >= 97 and c <= 122) }
+
+# s without the spaces at its ends.
+export function trim(s: string) -> string {
+    let mut a: i32 = 0
+    let mut b: i32 = length(s)
+    while a < b and is_space(byte_at(s, a)) { a = a + 1 }
+    while b > a and is_space(byte_at(s, b - 1)) { b = b - 1 }
+    return slice(s, a, b)
+}
+
+# s with the ASCII letters from `first` on for 26 moved by `by`.
+function shifted(s: string, first: i32, by: i32) -> string {
+    let n: i32 = length(s)
+    let out: ptr<u8> = text_of(s as ptr<u8>, n) as ptr<u8>
+    for i in 0..n {
+        let c: i32 = out[i] as i32
+        if c >= first and c < first + 26 { out[i] = (c + by) as u8 }
+    }
+    return out as string
+}
+
+export function upper(s: string) -> string { return shifted(s, 97, -32) }
+
+export function lower(s: string) -> string { return shifted(s, 65, 32) }
+
+# True when a and b differ at most in the case of ASCII letters.
+export function same_word(a: string, b: string) -> bool {
+    let n: i32 = length(a)
+    if length(b) != n { return false }
+    for i in 0..n {
+        let x: i32 = byte_at(a, i)
+        let y: i32 = byte_at(b, i)
+        let fx: i32 = if x >= 65 and x <= 90 { x + 32 } else { x }
+        let fy: i32 = if y >= 65 and y <= 90 { y + 32 } else { y }
+        if fx != fy { return false }
+    }
+    return true
+}
+
+# Below 0 when a sorts before b by bytes, 0 when equal, above 0 after.
+export function compare(a: string, b: string) -> i32 {
+    let n: i32 = length(a)
+    let m: i32 = length(b)
+    let c: i32 = memcmp(a as ptr<u8>, b as ptr<u8>, (if n < m { n } else { m }) as i64)
+    return if c != 0 { c } else { n - m }
+}
+
+# The parts of s between the separators, empty ones too.
+export function split(s: string, by: string) -> List<string> {
+    let mut parts: List<string> = List.new()
+    let m: i32 = length(by)
+    let mut start: i32 = 0
+    let mut at: i32 = if m > 0 { find(s, by) } else { -1 }
+    while at >= 0 {
+        parts.push(slice(s, start, at))
+        start = at + m
+        at = find_from(s, by, start)
+    }
+    parts.push(slice(s, start, length(s)))
+    return parts
+}
+
+# The lines of s, without their ends. A last newline starts no line.
+export function lines(s: string) -> List<string> {
+    let mut out: List<string> = List.new()
+    let n: i32 = length(s)
+    let mut start: i32 = 0
+    while start < n {
+        let at: i32 = find_from(s, "\n", start)
+        let end: i32 = if at < 0 { n } else { at }
+        let cut: i32 = if end > start and byte_at(s, end - 1) == 13 { end - 1 } else { end }
+        out.push(slice(s, start, cut))
+        start = end + 1
+    }
+    return out
+}
+
+export function join(parts: &[string], by: string) -> string {
+    using out = Text.new()
+    for i, part in parts {
+        if i > 0 { out.add(by) }
+        out.add(part)
+    }
+    return out.copy()
+}
+
+export function replace(s: string, old: string, new_part: string) -> string {
+    using parts = split(s, old)
+    return join(parts.items(), new_part)
+}
+
+export function repeat(s: string, times: i32) -> string {
+    using out = Text.new()
+    for i in 0..times { out.add(s) }
+    return out.copy()
+}
+
+# s with spaces after it, or before it, to fill `width` bytes.
+export function pad_right(s: string, width: i32) -> string {
+    using out = Text.new()
+    out.add(s)
+    out.fill(32, width - length(s))
+    return out.copy()
+}
+
+export function pad_left(s: string, width: i32) -> string {
+    using out = Text.new()
+    out.fill(32, width - length(s))
+    out.add(s)
+    return out.copy()
+}
+
+# A string under construction.
+export struct Text {
+    data: ptr<u8>,
+    len: i32,
+    cap: i32
+}
+
+impl Text {
+    function new() -> Text {
+        let data: ptr<u8> = malloc(32)
+        data[0] = 0
+        return Text { data: data, len: 0, cap: 32 }
+    }
+
+    function reserve(&self, more: i32) {
+        if self.len + more + 1 <= self.cap { return }
+        let mut cap: i32 = self.cap * 2
+        while cap < self.len + more + 1 { cap = cap * 2 }
+        let data: ptr<u8> = malloc(cap as i64)
+        memcpy(data, self.data, self.len as i64 + 1)
+        free(self.data)
+        self.data = data
+        self.cap = cap
+    }
+
+    function add_bytes(&self, p: ptr<u8>, n: i32) {
+        self.reserve(n)
+        memcpy(self.data + self.len, p, n as i64)
+        self.len = self.len + n
+        self.data[self.len] = 0
+    }
+
+    function add(&self, s: string) { self.add_bytes(s as ptr<u8>, length(s)) }
+
+    function add_byte(&self, c: i32) {
+        self.reserve(1)
+        self.data[self.len] = c as u8
+        self.len = self.len + 1
+        self.data[self.len] = 0
+    }
+
+    # n times the byte c. Nothing when n is not above 0.
+    function fill(&self, c: i32, n: i32) {
+        for i in 0..n { self.add_byte(c) }
+    }
+
+    function add_int(&self, v: i64) {
+        let mut digits: array<u8, 24> = [0; 24]
+        let mut n: i32 = 24
+        # Negative numbers reach one further than positive ones.
+        let mut left: i64 = if v > 0 { 0 - v } else { v }
+        while left != 0 or n == 24 {
+            n = n - 1
+            digits[n] = (48 - (left % 10) as i32) as u8
+            left = left / 10
+        }
+        if v < 0 { self.add_byte(45) }
+        self.add_bytes(&digits[n], 24 - n)
+    }
+
+    # v with `digits` significant digits at most, as C's %g.
+    function add_float(&self, v: f64, digits: i32) {
+        let mut buf: array<u8, 64> = [0; 64]
+        let n: i32 = snprintf(&buf[0], 64, "%.*g", digits, v)
+        self.add_bytes(&buf[0], n)
+    }
+
+    function clear(&self) {
+        self.len = 0
+        self.data[0] = 0
+    }
+
+    # The text so far. It is valid until the next change.
+    function view(self) -> string { return self.data as string }
+
+    # The text so far as a string of its own.
+    function copy(self) -> string { return text_of(self.data, self.len) }
+
+    function free(&self) {
+        free(self.data)
+        self.data = null
+        self.len = 0
+        self.cap = 0
+    }
+}

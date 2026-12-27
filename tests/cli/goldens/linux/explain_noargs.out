@@ -1,1 +1,2 @@
 [0;31m❌ Usage: flow <command> <program.flow>[0m
+[0;34mℹ️  Inside a project the program can be left out: flow.toml names it.[0m

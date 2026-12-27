@@ -1,0 +1,11 @@
+exit 0
+stdout cd abc []
+stdout 1 3 -1 1
+stdout 1 0 1 0
+stdout [a b] [] AZ-9Z az-9z
+stdout 1 0 1 1 0
+stdout 4 a||b|
+stdout 4 one/two//four
+stdout a+b+c ababab [  7x  ]
+stdout 0 -9223372036854775808 0.1!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!! 66
+stdout []

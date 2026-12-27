@@ -529,6 +529,11 @@ export function clang_warning_flags() -> ptr<ProcStrs> {
     sl_push(f, "-Wno-unused-function")
     sl_push(f, "-Wno-unused-variable")
     sl_push(f, "-Wno-unused-parameter")
+    # Flow has settled these before C sees them: how `and` binds in `or`, and
+    # that a ptr<u8> is a string to C.
+    sl_push(f, "-Wno-logical-op-parentheses")
+    sl_push(f, "-Wno-parentheses")
+    sl_push(f, "-Wno-pointer-sign")
     sl_push(f, "-Wno-error=implicit-function-declaration")
     sl_push(f, "-Wno-error=int-conversion")
     let profile: string = env("FLOW_PROFILE")

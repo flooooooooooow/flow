@@ -12,6 +12,8 @@ All notable changes to FLOW will be documented in this file.
   `# lint: allow` on a line accepts it. Covered by `tests/cgen/lint_findings.flow`.
 - CLI: `./flow` shows the compiler's messages when the command itself does not build.
 - Compiler: arrays of arrays with named sizes work as struct fields.
+- Library: `std.strings` has slices, searches, `split`, `join`, `trim` and `Text`, a string builder.
+  See `docs/library/collections.md`. Covered by `tests/cgen/std_strings.flow`.
 - Compiler: modules can declare the same name. Two files may each have a `const LIMIT`, a
   `struct Node` or an `enum Kind`, exported or private. A name means the module's own declaration,
   then the one an import lists in braces, then the nearest along the imports. A name that two imports
