@@ -85,8 +85,8 @@ function nested(o: Outer) -> i32 {
 
 function pick(m: Mode, x: i32) -> i32 {
     return x |> choose m.tag {
-        Mode_Double => twice,
-        Mode_Triple => triple,
+        Mode.Double => twice,
+        Mode.Triple => triple,
     }
 }
 
@@ -117,8 +117,8 @@ function main() -> i32 {
     if s.doubled != 12 or s.squared != 36 {
         return 3
     }
-    let d: Mode = Mode { tag: Mode_Double }
-    let t: Mode = Mode { tag: Mode_Triple }
+    let d: Mode = Mode { tag: Mode.Double }
+    let t: Mode = Mode { tag: Mode.Triple }
     if pick(d, 5) != 10 or pick(t, 5) != 15 {
         return 4
     }

@@ -25,25 +25,25 @@ enum Option_i32 {
 
 function classify(c: Color) -> i32 {
     match c.tag {
-        Color_Red => { return 1 }
-        Color_Green => { return 2 }
-        Color_Blue => { return 3 }
+        Color.Red => { return 1 }
+        Color.Green => { return 2 }
+        Color.Blue => { return 3 }
     }
     return -1
 }
 
 function test_classify_red() -> bool {
-    let c: Color = Color { tag: Color_Red }
+    let c: Color = Color { tag: Color.Red }
     return classify(c) == 1
 }
 
 function test_classify_green() -> bool {
-    let c: Color = Color { tag: Color_Green }
+    let c: Color = Color { tag: Color.Green }
     return classify(c) == 2
 }
 
 function test_classify_blue() -> bool {
-    let c: Color = Color { tag: Color_Blue }
+    let c: Color = Color { tag: Color.Blue }
     return classify(c) == 3
 }
 
@@ -51,19 +51,19 @@ function test_classify_blue() -> bool {
 
 function is_some(opt: Option_i32) -> bool {
     match opt {
-        Option_i32_Some => { return true }
-        Option_i32_None => { return false }
+        Option_i32.Some => { return true }
+        Option_i32.None => { return false }
     }
     return false
 }
 
 function test_is_some_true() -> bool {
-    let opt: Option_i32 = Option_i32 { tag: Option_i32_Some }
+    let opt: Option_i32 = Option_i32 { tag: Option_i32.Some }
     return is_some(opt)
 }
 
 function test_is_some_false() -> bool {
-    let opt: Option_i32 = Option_i32 { tag: Option_i32_None }
+    let opt: Option_i32 = Option_i32 { tag: Option_i32.None }
     return !is_some(opt)
 }
 
@@ -71,20 +71,20 @@ function test_is_some_false() -> bool {
 
 function describe(c: Color) -> i32 {
     match c.tag {
-        Color_Red if 1 == 2 => { return 100 }   # guard always false
-        Color_Red => { return 1 }
+        Color.Red if 1 == 2 => { return 100 }   # guard always false
+        Color.Red => { return 1 }
         _ => { return 0 }
     }
     return -1
 }
 
 function test_guard_false_falls_through() -> bool {
-    let c: Color = Color { tag: Color_Red }
+    let c: Color = Color { tag: Color.Red }
     return describe(c) == 1
 }
 
 function test_wildcard_catches_rest() -> bool {
-    let c: Color = Color { tag: Color_Blue }
+    let c: Color = Color { tag: Color.Blue }
     return describe(c) == 0
 }
 

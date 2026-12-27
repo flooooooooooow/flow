@@ -7,8 +7,8 @@ enum Color {
 
 function classify(c: Color) -> i32 {
     match c.tag {
-        Color_Red => { return 1 }
-        Color_Green => { return 2 }
+        Color.Red => { return 1 }
+        Color.Green => { return 2 }
     }
     return 0
 }

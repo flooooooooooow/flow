@@ -16,31 +16,31 @@ enum Option_i32 {
 
 # Helper constructors (use struct-like syntax for now)
 function make_red() -> Color {
-    let c: Color = Color { tag: Color_Red }
+    let c: Color = Color { tag: Color.Red }
     return c
 }
 
 function make_green() -> Color {
-    let c: Color = Color { tag: Color_Green }
+    let c: Color = Color { tag: Color.Green }
     return c
 }
 
 function some_i32(value: i32) -> Option_i32 {
-    let opt: Option_i32 = Option_i32 { tag: Option_i32_Some }
+    let opt: Option_i32 = Option_i32 { tag: Option_i32.Some }
     return opt
 }
 
 function none_i32() -> Option_i32 {
-    let opt: Option_i32 = Option_i32 { tag: Option_i32_None }
+    let opt: Option_i32 = Option_i32 { tag: Option_i32.None }
     return opt
 }
 
 function is_some(opt: Option_i32) -> bool {
-    return opt.tag == Option_i32_Some
+    return opt.tag == Option_i32.Some
 }
 
 function is_none(opt: Option_i32) -> bool {
-    return opt.tag == Option_i32_None
+    return opt.tag == Option_i32.None
 }
 
 function main() -> i32 {

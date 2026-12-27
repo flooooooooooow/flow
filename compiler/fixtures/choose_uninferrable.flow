@@ -4,11 +4,11 @@
 enum Mode { A, B }
 
 function main() -> i32 {
-    let m: Mode = Mode { tag: Mode_A }
+    let m: Mode = Mode { tag: Mode.A }
     let x: i32 = 2
     let y: i32 = x |> choose m.tag {
-        Mode_A => g1,
-        Mode_B => g2,
+        Mode.A => g1,
+        Mode.B => g2,
     }
     return 0
 }

@@ -5,7 +5,7 @@ function g(x: i32) -> i32 { return x * 3 }
 function norm(x: i32) -> i32 { return x + 1 }
 function choose(x: i32) -> i32 { return x }
 function main() -> i32 {
-    let m: Mode = Mode { tag: Mode_Slow }
-    let r = 5 |> choose m.tag { Mode_Slow => f, Mode_Fast => g }
+    let m: Mode = Mode { tag: Mode.Slow }
+    let r = 5 |> choose m.tag { Mode.Slow => f, Mode.Fast => g }
     return 0
 }

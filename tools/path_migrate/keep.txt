@@ -6,6 +6,7 @@ tests/fixtures/path_migrate/
 # These keep the Enum_Variant spelling on purpose: it still compiles.
 tests/lang/test_enum.flow
 tests/lang/test_enum_match_imported.flow
+tests/lang/test_enum_variant_path.flow
 
 # Binds a variable under an enum's name.
 tests/lang/test_enum_name_shadowed.flow

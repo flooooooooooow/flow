@@ -36,14 +36,14 @@ function two_operands(op: string, inst: BoolInstruction) -> string {
 # literal, and each opcode contributes exactly its active fields.
 function instruction_line(inst: BoolInstruction) -> string {
     let tag: i32 = inst.op.tag
-    if tag == BoolOp_False { return "i false bool\n" }
-    if tag == BoolOp_True { return "i true bool\n" }
-    if tag == BoolOp_Param { return "i param bool " + s_itoa(inst.left) + "\n" }
-    if tag == BoolOp_Not { return "i not bool " + s_itoa(inst.left) + "\n" }
-    if tag == BoolOp_And { return two_operands("and", inst) + "\n" }
-    if tag == BoolOp_Or { return two_operands("or", inst) + "\n" }
-    if tag == BoolOp_Eq { return two_operands("eq", inst) + "\n" }
-    if tag == BoolOp_Ne { return two_operands("ne", inst) + "\n" }
+    if tag == BoolOp.False { return "i false bool\n" }
+    if tag == BoolOp.True { return "i true bool\n" }
+    if tag == BoolOp.Param { return "i param bool " + s_itoa(inst.left) + "\n" }
+    if tag == BoolOp.Not { return "i not bool " + s_itoa(inst.left) + "\n" }
+    if tag == BoolOp.And { return two_operands("and", inst) + "\n" }
+    if tag == BoolOp.Or { return two_operands("or", inst) + "\n" }
+    if tag == BoolOp.Eq { return two_operands("eq", inst) + "\n" }
+    if tag == BoolOp.Ne { return two_operands("ne", inst) + "\n" }
     return two_operands("if", inst) + " " + s_itoa(inst.otherwise) + "\n"
 }
 

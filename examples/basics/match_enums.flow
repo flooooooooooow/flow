@@ -9,16 +9,16 @@ enum TrafficLight {
 
 function wait_seconds(light: TrafficLight) -> i32 {
     match light.tag {
-        TrafficLight_Red => { return 30 }
-        TrafficLight_Yellow => { return 5 }
-        TrafficLight_Green => { return 25 }
+        TrafficLight.Red => { return 30 }
+        TrafficLight.Yellow => { return 5 }
+        TrafficLight.Green => { return 25 }
     }
     return -1
 }
 
 function main() -> i32 {
-    let stop: TrafficLight = TrafficLight { tag: TrafficLight_Red }
-    let go: TrafficLight = TrafficLight { tag: TrafficLight_Green }
+    let stop: TrafficLight = TrafficLight { tag: TrafficLight.Red }
+    let go: TrafficLight = TrafficLight { tag: TrafficLight.Green }
     printf("red waits %d s\n", wait_seconds(stop))
     printf("green waits %d s\n", wait_seconds(go))
     return 0

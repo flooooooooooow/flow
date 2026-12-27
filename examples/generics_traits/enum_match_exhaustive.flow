@@ -15,9 +15,9 @@ enum Option_i32 {
 function classify(c: Color) -> i32 {
     # Exhaustive: every variant covered, no wildcard needed.
     match c.tag {
-        Color_Red => { return 1 }
-        Color_Green => { return 2 }
-        Color_Blue => { return 3 }
+        Color.Red => { return 1 }
+        Color.Green => { return 2 }
+        Color.Blue => { return 3 }
     }
     return -1
 }
@@ -25,20 +25,20 @@ function classify(c: Color) -> i32 {
 function is_some(opt: Option_i32) -> bool {
     # Matching directly on the enum value (not just `.tag`) also works.
     match opt {
-        Option_i32_Some => { return true }
-        Option_i32_None => { return false }
+        Option_i32.Some => { return true }
+        Option_i32.None => { return false }
     }
     return false
 }
 
 function main() -> i32 {
-    let red: Color = Color { tag: Color_Red }
-    let blue: Color = Color { tag: Color_Blue }
+    let red: Color = Color { tag: Color.Red }
+    let blue: Color = Color { tag: Color.Blue }
     printf("classify(red) = %d\n", classify(red))
     printf("classify(blue) = %d\n", classify(blue))
 
-    let some_val: Option_i32 = Option_i32 { tag: Option_i32_Some }
-    let none_val: Option_i32 = Option_i32 { tag: Option_i32_None }
+    let some_val: Option_i32 = Option_i32 { tag: Option_i32.Some }
+    let none_val: Option_i32 = Option_i32 { tag: Option_i32.None }
     printf("is_some(some_val) = %d\n", is_some(some_val))
     printf("is_some(none_val) = %d\n", is_some(none_val))
 
