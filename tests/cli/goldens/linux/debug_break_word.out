@@ -4,4 +4,4 @@
 [0;32m✅ Built debug binary: <ROOT>/build/hello.debug[0m
 [0;34mℹ️  Source maps: #line → <ROOT>/tests/cli/fixtures/hello.flow (statement-level)[0m
 [0;34mℹ️  C mapping file: <ROOT>/build/hello.debug.c[0m
-[0;31m❌ --break expects 'main' or a numeric Flow line[0m
+[0;31m❌ --break expects 'main', a line or FILE:LINE[0m

@@ -1,0 +1,7 @@
+env FLOWC_DEBUG_INFO=1
+~ #line 5 ".*cycle_paint.flow"
+~ #line 9 ".*cycle_shapes.flow"
+~ #line 12 ".*cycle_paint.flow"
+# The body of the generic function.
+~ #line 7 ".*debug_pick.flow"
+exit 30

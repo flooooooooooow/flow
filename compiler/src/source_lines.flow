@@ -1,0 +1,98 @@
+# @module compiler.source_lines
+# @means  The file and line a place in the source text comes from, for #line.
+#
+# One text can hold several files: modules that import each other are read as
+# one, and generic functions of earlier modules are added at the end. With
+# FLOWC_DEBUG_INFO=1 a comment line `#@line N PATH` stands before each such
+# part. The line after it is line N of PATH.
+
+import .src_scan { scan_word_is }
+
+extern {
+    function getenv(name: string) -> string
+}
+
+# Bytes a marker takes besides its path.
+export const MARK_ROOM: i32 = 24
+
+# A place in the text and what is known about it. The path is [path_s, path_e) of the
+# text; an empty one is the file the text itself is named after.
+export struct SourcePlace {
+    pos: i32,
+    line: i32,
+    path_s: i32,
+    path_e: i32
+}
+
+export function source_start() -> SourcePlace {
+    return SourcePlace { pos: 0, line: 1, path_s: 0, path_e: 0 }
+}
+
+export function debug_lines_on() -> bool {
+    let v: ptr<u8> = getenv("FLOWC_DEBUG_INFO") as ptr<u8>
+    return v != null and v[0] == 49 and v[1] == 0
+}
+
+# Move p to pos. Going on from the last place is short, going back is not.
+export function source_seek(src: ptr<u8>, p: ptr<SourcePlace>, pos: i32) {
+    if pos < p[0].pos {
+        p[0] = source_start()
+    }
+    let mut i: i32 = p[0].pos
+    while i < pos and src[i] != 0 {
+        if src[i] == 35 and src[i + 1] == 64 and (i == 0 or src[i - 1] == 10) and scan_word_is(src, i + 2, i + 6, "line") {
+            let mut line: i32 = 0
+            i = i + 7
+            while src[i] >= 48 and src[i] <= 57 {
+                line = line * 10 + src[i] as i32 - 48
+                i = i + 1
+            }
+            p[0].path_s = i + 1
+            while src[i] != 0 and src[i] != 10 {
+                i = i + 1
+            }
+            p[0].path_e = i
+            p[0].line = line - 1
+            if src[i] == 0 {
+                break
+            }
+        }
+        if src[i] == 10 {
+            p[0].line = p[0].line + 1
+        }
+        i = i + 1
+    }
+    p[0].pos = i
+}
+
+# Write a marker at out[n], which starts a line: line `line` of the file path[s..e).
+# Returns the new length.
+export function source_mark(out: ptr<u8>, n: i32, line: i32, path: ptr<u8>, s: i32, e: i32) -> i32 {
+    let head: ptr<u8> = "#@line " as ptr<u8>
+    let mut w: i32 = n
+    let mut i: i32 = 0
+    while i < 7 {
+        out[w] = head[i]
+        w = w + 1
+        i = i + 1
+    }
+    let mut unit: i32 = 1
+    while line / unit >= 10 {
+        unit = unit * 10
+    }
+    while unit > 0 {
+        out[w] = (48 + line / unit % 10) as u8
+        w = w + 1
+        unit = unit / 10
+    }
+    out[w] = 32
+    w = w + 1
+    i = s
+    while i < e {
+        out[w] = path[i]
+        w = w + 1
+        i = i + 1
+    }
+    out[w] = 10
+    return w + 1
+}

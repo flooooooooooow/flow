@@ -29,6 +29,7 @@ import .shader_dsl { flowc_shader_expand_in_place }
 import .cgen { flowc_cgen_emit_sigs, flowc_cgen_collect_sigs, flowc_cgen_export_missing }
 import .effects { flowc_eff_collect }
 import .strutil { flowc_strdup }
+import .source_lines { MARK_ROOM, SourcePlace, debug_lines_on, source_mark, source_seek, source_start }
 import .src_scan { scan_text }
 import .import_names { ModuleNames, module_names, module_has_name }
 import .enum_lower { EnumTable, enum_table_new, enum_table_scan, enum_table_merge, enum_lower_in_place }
@@ -916,10 +917,15 @@ function flowc_resolve_read_source(path: string, src: ptr<u8>, cap: i32) -> i32 
 function flowc_resolve_read_group(paths: ptr<u8>, count: i32, src: ptr<u8>) -> i32 {
     let ends: ptr<i32> = calloc(count as i64, 4) as ptr<i32>
     defer free(ends as ptr<u8>)
+    let mark: bool = count > 1 and debug_lines_on()
     let mut n: i32 = 0
     let mut i: i32 = 0
     while i < count {
-        let got: i32 = flowc_resolve_read_source((paths + (i * FLOWC_RESOLVE_PATH_CAP)) as string, src + n, flowc_resolve_src_cap - 2)
+        let path: string = (paths + (i * FLOWC_RESOLVE_PATH_CAP)) as string
+        if mark {
+            n = source_mark(src, n, 1, path as ptr<u8>, 0, strlen(path) as i32)
+        }
+        let got: i32 = flowc_resolve_read_source(path, src + n, flowc_resolve_src_cap - 2 - FLOWC_RESOLVE_PATH_CAP - MARK_ROOM)
         if got <= 0 {
             return got
         }
@@ -3466,7 +3472,9 @@ export function flowc_resolve_topo(
 # later module's source, so its monomorphizer sees the templates; the cgen
 # guards each instantiation so two modules using `Chan<i32>` define it once.
 # The Python host sees one merged program, so this matches it.
-function flowc_resolve_add_templates(arena: AstArena, root: i32, src: ptr<u8>, own_len: i32, tpl: ptr<u8>, tpl_cap: i32, tpl_len: i32) -> i32 {
+function flowc_resolve_add_templates(path: string, arena: AstArena, root: i32, src: ptr<u8>, own_len: i32, tpl: ptr<u8>, tpl_cap: i32, tpl_len: i32) -> i32 {
+    let mark: bool = debug_lines_on()
+    let mut at: SourcePlace = source_start()
     let mut n: i32 = tpl_len
     let mut item: i32 = arena.nodes[root].a
     while item != AST_NONE {
@@ -3485,9 +3493,13 @@ function flowc_resolve_add_templates(arena: AstArena, root: i32, src: ptr<u8>, o
         let s: i32 = arena.nodes[d].start
         # The last item ends where the text added after this module begins.
         let e: i32 = if s < own_len and arena.nodes[d].end > own_len { own_len } else { arena.nodes[d].end }
-        if is_tpl == 1 and s >= 0 and e > s and e <= own_len and n + (e - s) + 2 < tpl_cap {
+        if is_tpl == 1 and s >= 0 and e > s and e <= own_len and n + (e - s) + 2 + FLOWC_RESOLVE_PATH_CAP + MARK_ROOM < tpl_cap {
             tpl[n] = 10
             n = n + 1
+            if mark {
+                source_seek(src, &at, s)
+                n = if at.path_e > at.path_s { source_mark(tpl, n, at.line, src, at.path_s, at.path_e) } else { source_mark(tpl, n, at.line, path as ptr<u8>, 0, strlen(path) as i32) }
+            }
             let mut i: i32 = s
             while i < e {
                 tpl[n] = src[i]
@@ -3503,6 +3515,22 @@ function flowc_resolve_add_templates(arena: AstArena, root: i32, src: ptr<u8>, o
     return n
 }
 
+function flowc_has_text(src: ptr<u8>, w: string) -> bool {
+    let p: ptr<u8> = w as ptr<u8>
+    let mut i: i32 = 0
+    while src[i] != 0 {
+        let mut k: i32 = 0
+        while p[k] != 0 and src[i + k] == p[k] {
+            k = k + 1
+        }
+        if p[k] == 0 {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
 # Plain struct declarations across modules. cgen types a field access
 # `a.cfg.wire` by finding the struct each step names, and a struct another
 # module declares was not in the arena, so the chain lost its type: `.`
@@ -3512,6 +3540,7 @@ function flowc_resolve_add_templates(arena: AstArena, root: i32, src: ptr<u8>, o
 # them from the program's item list, so lookups that scan the arena find
 # them and nothing that walks the items emits them twice.
 function flowc_resolve_add_decls(arena: AstArena, root: i32, src: ptr<u8>, own_len: i32, decl: ptr<u8>, decl_cap: i32, decl_len: i32) -> i32 {
+    let has_impl: bool = flowc_has_text(src, "#mpl ")
     let mut n: i32 = decl_len
     let mut item: i32 = arena.nodes[root].a
     while item != AST_NONE {
@@ -3521,7 +3550,7 @@ function flowc_resolve_add_decls(arena: AstArena, root: i32, src: ptr<u8>, own_l
         }
         let s: i32 = arena.nodes[d].start
         let e: i32 = if s < own_len and arena.nodes[d].end > own_len { own_len } else { arena.nodes[d].end }
-        if arena.nodes[d].kind == AST_FN and arena.nodes[d].c != AST_NONE and s >= 0 and e <= own_len {
+        if has_impl and arena.nodes[d].kind == AST_FN and arena.nodes[d].c != AST_NONE and s >= 0 and e <= own_len {
             n = flowc_resolve_add_impl_decl(arena, src, d, decl, decl_cap, n)
         }
         if arena.nodes[d].kind == AST_STRUCT and arena.nodes[d].b == AST_NONE and s >= 0 and e > s and e <= own_len and n + (e - s) + 2 < decl_cap {
@@ -3670,7 +3699,7 @@ function flowc_resolve_emit_one(
     flowc_prof_note_source(src, nsrc, p.arena.len)
 
     if tpl != null {
-        tpl_len[0] = flowc_resolve_add_templates(p.arena, root, src, own, tpl, tpl_cap, tpl_len[0])
+        tpl_len[0] = flowc_resolve_add_templates(path, p.arena, root, src, own, tpl, tpl_cap, tpl_len[0])
     }
     if nsrc > ext0 {
         flowc_resolve_unlink_from(p.arena, root, ext0)

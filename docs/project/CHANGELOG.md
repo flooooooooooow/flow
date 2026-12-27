@@ -53,6 +53,9 @@ All notable changes to FLOW will be documented in this file.
   `tests/cgen/comment_before_call.flow`.
 - Compiler: large programs compile faster. The compiler's own 143,000 lines take 11 s in place of
   31 s to turn into C.
+- Debugger: a breakpoint works in modules that import each other and in generic functions of an
+  imported module. Their lines used to name another file. `flow debug --break lexer.flow:42` breaks
+  in an imported file. Covered by `tests/cgen/debug_info_modules.flow`.
 - CLI: `--backend mlir` finds the standard library from any directory.
 - CLI: warnings of the C compiler about generated code are not shown.
 - Examples: `examples/database` is an SQL database of 6,600 lines. Its tests compare it with

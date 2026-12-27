@@ -2,6 +2,8 @@
 # @means  Stage-A C emitter: lower a tiny AST subset into a C source buffer.
 
 import .fileio { flowc_env_replace, flowc_stderr_write }
+import .source_lines { SourcePlace, source_seek, source_start }
+import .src_scan { scan_text }
 
 import .token {
     TOK_EQEQ, TOK_NE, TOK_LT, TOK_GT, TOK_LE, TOK_GE,
@@ -185,8 +187,7 @@ export struct CgenBuf {
     # when off), and the last offset and line counted in the source, so
     # counting lines stays linear over a function body.
     dbg_file: string,
-    dbg_pos: i32,
-    dbg_line: i32,
+    dbg_at: SourcePlace,
     # Ordering provenance per node id for `|> sort` / `|> find` sites
     # (sort_sites.flow), and which sites the explain report already holds.
     # Null when the module has no site.
@@ -253,7 +254,7 @@ export struct CgenBuf {
 }
 
 function flowc_cgen_buf_init(out: ptr<u8>, cap: i32) -> CgenBuf {
-    return CgenBuf { out: out, cap: cap, len: 0, err: 0, sigs: null, sigs_len: 0, cembed_names: null, cembed_offs: null, cembed_lens: null, cembed_count: 0, cap_starts: null, cap_ends: null, cap_count: 0, in_lambda: 0, lambda_cap_lambda: null, lambda_cap_start: null, lambda_cap_end: null, lambda_cap_count: 0, mono_tp_starts: null, mono_tp_ends: null, mono_tp_concrete: null, mono_ntp: 0, spare_nodes: 0, cur_fn: AST_NONE, defer_ids: null, defer_len: 0, loop_defer_base: 0, tail_fn: AST_NONE, eff: null, eff_len: 0, fiber_main: 0, checks: 0, safety: 0, lval: 0, dbg_file: null as string, dbg_pos: 0, dbg_line: 1, plan_order: null, plan_has: null, plan_lo: null, plan_hi: null, plan_seen: null, explain: 0, perf_report: 0, handle_ids: null, handle_len: 0, bounds_loop_start: -1, bounds_loop_end: -1, bounds_span_start: -1, bounds_span_end: -1, len_hoist_span_start: -1, len_hoist_span_end: -1, len_hoist_id: AST_NONE, bounds_hi_val: -1, bounds_hi_body: AST_NONE, root: AST_NONE, na_clone: 0, deploy_blocks: 0, sret: 0, sig_head: null, sig_next: null, sig_off: null, sig_mask: 0, mono_phase: 0, st_done: null, mono_hashes: null, mono_count: 0 }
+    return CgenBuf { out: out, cap: cap, len: 0, err: 0, sigs: null, sigs_len: 0, cembed_names: null, cembed_offs: null, cembed_lens: null, cembed_count: 0, cap_starts: null, cap_ends: null, cap_count: 0, in_lambda: 0, lambda_cap_lambda: null, lambda_cap_start: null, lambda_cap_end: null, lambda_cap_count: 0, mono_tp_starts: null, mono_tp_ends: null, mono_tp_concrete: null, mono_ntp: 0, spare_nodes: 0, cur_fn: AST_NONE, defer_ids: null, defer_len: 0, loop_defer_base: 0, tail_fn: AST_NONE, eff: null, eff_len: 0, fiber_main: 0, checks: 0, safety: 0, lval: 0, dbg_file: null as string, dbg_at: source_start(), plan_order: null, plan_has: null, plan_lo: null, plan_hi: null, plan_seen: null, explain: 0, perf_report: 0, handle_ids: null, handle_len: 0, bounds_loop_start: -1, bounds_loop_end: -1, bounds_span_start: -1, bounds_span_end: -1, len_hoist_span_start: -1, len_hoist_span_end: -1, len_hoist_id: AST_NONE, bounds_hi_val: -1, bounds_hi_body: AST_NONE, root: AST_NONE, na_clone: 0, deploy_blocks: 0, sret: 0, sig_head: null, sig_next: null, sig_off: null, sig_mask: 0, mono_phase: 0, st_done: null, mono_hashes: null, mono_count: 0 }
 }
 
 function flowc_cgen_putc(w: ptr<CgenBuf>, c: i32) {
@@ -13925,24 +13926,15 @@ function flowc_cgen_uses_ui_state(arena: AstArena, src: ptr<u8>) -> i32 {
 # maps the C back to the .flow source, as the Python host's --debug-info
 # did. The directive starts on a fresh line wherever the statement lands.
 function flowc_cgen_line_directive(w: ptr<CgenBuf>, src: ptr<u8>, pos: i32) {
-    let mut i: i32 = 0
-    let mut line: i32 = 1
-    if pos >= w[0].dbg_pos {
-        i = w[0].dbg_pos
-        line = w[0].dbg_line
-    }
-    while i < pos and src[i] != 0 {
-        if src[i] == 10 {
-            line = line + 1
-        }
-        i = i + 1
-    }
-    w[0].dbg_pos = i
-    w[0].dbg_line = line
+    source_seek(src, &w[0].dbg_at, pos)
     flowc_cgen_puts(w, "\n#line ")
-    flowc_cgen_put_i32(w, line)
+    flowc_cgen_put_i32(w, w[0].dbg_at.line)
     flowc_cgen_puts(w, " \"")
-    flowc_cgen_puts(w, w[0].dbg_file)
+    if w[0].dbg_at.path_e > w[0].dbg_at.path_s {
+        flowc_cgen_puts(w, scan_text(src, w[0].dbg_at.path_s, w[0].dbg_at.path_e))
+    } else {
+        flowc_cgen_puts(w, w[0].dbg_file)
+    }
     flowc_cgen_puts(w, "\"\n")
 }
 

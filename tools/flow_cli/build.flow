@@ -324,17 +324,18 @@ export function debug_program(args: ptr<ProcStrs>) -> i32 {
         if s_eq(a, "--break") {
             break_spec = sl_get(args, i + 1)
             if s_len(break_spec) == 0 {
-                error("--break requires a line number or 'main'")
+                error("--break requires a line, FILE:LINE or 'main'")
                 cli_exit(1)
             }
             i = i + 1
         } elif s_eq(a, "--no-launch") or s_eq(a, "--keep") {
             no_launch = true
         } elif s_eq(a, "-h") or s_eq(a, "--help") {
-            outln("Usage: flow debug <program.flow> [--break N|--break main] [--no-launch]")
-            outln("  --break N     Break at Flow source line N (LLDB/GDB)")
-            outln("  --break main  Break at main (default)")
-            outln("  --no-launch   Build only; print paths and exit")
+            outln("Usage: flow debug <program.flow> [--break N|FILE:N|main] [--no-launch]")
+            outln("  --break N       Break at Flow source line N (LLDB/GDB)")
+            outln("  --break FILE:N  Break at line N of an imported file")
+            outln("  --break main    Break at main (default)")
+            outln("  --no-launch     Build only; print paths and exit")
             cli_exit(0)
         } elif s_starts(a, "-") {
             error("Unknown debug option: " + a)
@@ -407,8 +408,13 @@ export function debug_program(args: ptr<ProcStrs>) -> i32 {
     } elif s_is_digits(break_spec) {
         break_cmd = "breakpoint set --file \"" + abs_program + "\" --line " + break_spec
         gdb_break = "break " + abs_program + ":" + break_spec
+    } elif s_rfind_byte(break_spec, 58) > 0 and s_is_digits(s_slice(break_spec, s_rfind_byte(break_spec, 58) + 1, s_len(break_spec))) {
+        # FILE:LINE
+        let colon: i32 = s_rfind_byte(break_spec, 58)
+        break_cmd = "breakpoint set --file \"" + s_slice(break_spec, 0, colon) + "\" --line " + s_slice(break_spec, colon + 1, s_len(break_spec))
+        gdb_break = "break " + break_spec
     } else {
-        error("--break expects 'main' or a numeric Flow line")
+        error("--break expects 'main', a line or FILE:LINE")
         cli_exit(1)
     }
     if have("lldb") {

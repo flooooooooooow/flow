@@ -76,7 +76,7 @@ Historical Vulkan and UI command aliases remain accepted.
 | `flow version` | print compiler version |
 | `flow help` | print command help |
 
-`debug` accepts `--break N`, `--break main`, and `--no-launch`.
+`debug` accepts `--break N`, `--break FILE:N`, `--break main`, and `--no-launch`.
 `analyze` accepts `--standard=misra-c-2024|cert-c` and
 `--fail-on-violation`. `fir-g` accepts calibration and optimisation options.
 

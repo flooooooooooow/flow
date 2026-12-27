@@ -1,0 +1,10 @@
+# `#line` names the file a statement is in: for modules that import each other,
+# and for a generic function another module calls.
+import .lib.cycle_shapes { Shape, Scene, scene_area }
+import .lib.cycle_paint { Brush, paint_scene }
+import .lib.debug_pick { pick }
+
+function main() -> i32 {
+    let scene: Scene = Scene { shapes: [Shape { w: 2, h: 3 }, Shape { w: 4, h: 5 }], brush: Brush { size: 2 } }
+    return pick<i32>(scene_area(&scene), paint_scene(&scene, 2)) - 100
+}

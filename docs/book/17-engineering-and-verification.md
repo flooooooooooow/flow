@@ -35,6 +35,7 @@ before working through later errors.
 ./flow debug program.flow
 ./flow debug program.flow --break main
 ./flow debug program.flow --break 42
+./flow debug program.flow --break lexer.flow:42
 ./flow debug program.flow --no-launch
 ```
 
