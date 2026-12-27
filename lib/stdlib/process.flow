@@ -343,6 +343,11 @@ static int64_t flow_proc_read(int32_t fd, uint8_t *buf, int64_t n) {
   if (!ReadFile(h, buf, count, &got, 0)) { errno = flow_proc_win_error(GetLastError()); return -1; }
   return (int64_t)got;
 }
+static int64_t flow_proc_available(int32_t fd) {
+  DWORD n = 0;
+  if (PeekNamedPipe((HANDLE)flow_win_handle(fd), 0, 0, 0, &n, 0)) { return (int64_t)n; }
+  return GetLastError() == ERROR_BROKEN_PIPE ? 0 : -1;
+}
 static int64_t flow_proc_write(int32_t fd, uint8_t *buf, int64_t off, int64_t n) {
   struct flow_proc_writer *w = flow_proc_writer_get(fd, 1);
   if (!w) { errno = ENOMEM; return -1; }
@@ -576,6 +581,7 @@ static void flow_proc_release(int32_t pid) {
 #include <spawn.h>
 #include <signal.h>
 #include <sys/wait.h>
+#include <sys/ioctl.h>
 #if defined(__APPLE__)
 #include <crt_externs.h>
 #endif
@@ -592,6 +598,7 @@ extern char *flow_proc_c_getcwd(char *, unsigned long) __asm__(FLOW_PROC_SYM(get
 extern int flow_proc_c_chdir(const char *) __asm__(FLOW_PROC_SYM(chdir));
 extern int flow_proc_c_getpid(void) __asm__(FLOW_PROC_SYM(getpid));
 extern int flow_proc_c_kill(int, int) __asm__(FLOW_PROC_SYM(kill));
+extern int flow_proc_c_ioctl(int, unsigned long, ...) __asm__(FLOW_PROC_SYM(ioctl));
 struct flow_proc_pollfd { int fd; short events; short revents; };
 #if defined(__APPLE__)
 extern int flow_proc_c_poll(struct flow_proc_pollfd *, unsigned int, int) __asm__(FLOW_PROC_SYM(poll));
@@ -645,6 +652,10 @@ static int32_t flow_proc_pipe(int32_t *fds) {
 static int32_t flow_proc_close(int32_t fd) { return (int32_t)flow_proc_c_close(fd); }
 static int64_t flow_proc_read(int32_t fd, uint8_t *buf, int64_t n) {
   for (;;) { long got = flow_proc_c_read(fd, buf, (unsigned long)n); if (got >= 0 || errno != EINTR) { return (int64_t)got; } }
+}
+static int64_t flow_proc_available(int32_t fd) {
+  int n = 0;
+  return flow_proc_c_ioctl(fd, FIONREAD, &n) == 0 ? (int64_t)n : -1;
 }
 static int64_t flow_proc_write(int32_t fd, uint8_t *buf, int64_t off, int64_t n) {
   void (*old)(int) = signal(SIGPIPE, SIG_IGN);
@@ -766,6 +777,7 @@ extern {
     function flow_proc_pipe(fds: ptr<i32>) -> i32
     function flow_proc_close(fd: i32) -> i32
     function flow_proc_read(fd: i32, buf: ptr<u8>, n: i64) -> i64
+    function flow_proc_available(fd: i32) -> i64
     function flow_proc_write(fd: i32, buf: ptr<u8>, off: i64, n: i64) -> i64
     function flow_proc_poll(fds: ptr<i32>, events: ptr<i32>, revents: ptr<i32>, n: i32, timeout_ms: i32) -> i32
     function flow_proc_sleep_ms(ms: i32) -> i32
@@ -1125,6 +1137,31 @@ function proc_drain(fd: i32, b: ptr<ByteBuf>, chunk: ptr<u8>) -> bool {
     return true
 }
 
+# Drain only the bytes already available, then make one ready EOF probe.
+# An active descendant cannot extend this tick by continually writing.
+function proc_drain_available(fd: i32, b: ptr<ByteBuf>, chunk: ptr<u8>, fds: ptr<i32>, evs: ptr<i32>, rev: ptr<i32>) -> bool {
+    let mut remaining: i64 = flow_proc_available(fd)
+    while remaining > 0 {
+        let mut count: i64 = remaining
+        if count > 65536 { count = 65536 }
+        let got: i64 = flow_proc_read(fd, chunk, count)
+        if got == 0 - 2 { break }
+        if got <= 0 { return false }
+        bb_put_bytes(b, chunk, got as i32)
+        remaining = remaining - got
+    }
+    fds[0] = fd
+    evs[0] = 1
+    let ready: i32 = flow_proc_poll(fds, evs, rev, 1, 0)
+    if ready > 0 and rev[0] != 0 {
+        let got: i64 = flow_proc_read(fd, chunk, 1)
+        if got == 0 - 2 { return true }
+        if got <= 0 { return false }
+        bb_put_bytes(b, chunk, got as i32)
+    }
+    return true
+}
+
 # Wait for the child to exit, up to `deadline` (0: no limit). Kills it
 # when the deadline passes. Returns the exit code.
 function proc_reap(pid: i32, group: bool, deadline: i64, r: ptr<ProcResult>) -> i32 {
@@ -1222,23 +1259,13 @@ function proc_handle_tick(h: ptr<ProcHandle>, timeout_ms: i32) -> bool {
     if h.deadline > 0 and flow_proc_now_ms() >= h.deadline {
         # A caller may wait after the command already completed. Observe
         # that exit without reaping, then check EOF after the bounded read.
-        n = 0
-        if h.out_fd >= 0 { fds[n] = h.out_fd; evs[n] = 1; n = n + 1 }
-        if h.err_fd >= 0 { fds[n] = h.err_fd; evs[n] = 1; n = n + 1 }
-        let _probe: i32 = flow_proc_poll(fds, evs, rev, n, 0)
-        let mut j: i32 = 0
-        while j < n {
-            if rev[j] != 0 {
-                let mut open: bool = true
-                if fds[j] == h.out_fd { open = proc_drain(fds[j], h.out_b, h.chunk) }
-                if fds[j] == h.err_fd { open = proc_drain(fds[j], h.err_b, h.chunk) }
-                if not open {
-                    let _eof: i32 = flow_proc_close(fds[j])
-                    if fds[j] == h.out_fd { h.out_fd = 0 - 1 }
-                    if fds[j] == h.err_fd { h.err_fd = 0 - 1 }
-                }
-            }
-            j = j + 1
+        if h.out_fd >= 0 and not proc_drain_available(h.out_fd, h.out_b, h.chunk, fds, evs, rev) {
+            let _out: i32 = flow_proc_close(h.out_fd)
+            h.out_fd = 0 - 1
+        }
+        if h.err_fd >= 0 and not proc_drain_available(h.err_fd, h.err_b, h.chunk, fds, evs, rev) {
+            let _err: i32 = flow_proc_close(h.err_fd)
+            h.err_fd = 0 - 1
         }
         if h.in_fd >= 0 and h.out_fd < 0 and h.err_fd < 0 and flow_proc_exited(h.pid) > 0 {
             let _input: i32 = flow_proc_close(h.in_fd)
