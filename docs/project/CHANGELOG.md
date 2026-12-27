@@ -4,10 +4,6 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
-- C backend: signed integers wrap on overflow, as they do on the MLIR backend. C leaves signed
-  overflow undefined, so at `-O2` clang could decide that `x + 1 > x` always holds. The `flow`
-  commands now pass `-fwrapv`. `FLOW_SANITIZE=ub` leaves the flag out and still reports overflow.
-  Pass `-fwrapv` when you compile emitted C yourself.
 - Compiler (C and MLIR backends): a generic struct is defined wherever generic code needs it. MLIR
   refused a program where only a generic function names one, as in `let b = make<f64>(2.5)`. C did
   not compile a generic struct whose field is another generic struct that the program had not named
@@ -28,6 +24,10 @@ All notable changes to FLOW will be documented in this file.
   `FiberCont` capability runs `main` on a fiber, so `delay` and a continuation
   shift suspend it. `type_family_id<T>()` and the other type functions link for
   struct types.
+- C backend: signed integers wrap on overflow, as they do on the MLIR backend. C leaves signed
+  overflow undefined, so at `-O2` clang could decide that `x + 1 > x` always holds. The `flow`
+  commands now pass `-fwrapv`. `FLOW_SANITIZE=ub` leaves the flag out and still reports overflow.
+  Pass `-fwrapv` when you compile emitted C yourself.
 - Compiler (both backends): a type function called in a generic answers for the
   type of the call. It used to answer for the name of the type parameter.
 - Compiler (C backend): a generic function that returns a struct links in a program with no
