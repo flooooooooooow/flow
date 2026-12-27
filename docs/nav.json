@@ -1152,6 +1152,7 @@
     "research/schur_lattice_allpass/README.md": "Maintainer material linked from project/README.md.",
     "research/compiler-optimization-2026.md": "Maintainer material linked from project/README.md.",
     "language/spec-index.md": "Detailed specification index linked from language/README.md.",
-    "library/autodiff-guide.md": "Compatibility page for library/autodiff.md."
+    "library/autodiff-guide.md": "Compatibility page for library/autodiff.md.",
+    "design/flow-model-dot-calls.md": "Proposed model-call syntax, linked from project/Questions.md."
   }
 }

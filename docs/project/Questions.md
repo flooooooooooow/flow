@@ -11,6 +11,12 @@ Format:
 
 ## Open Questions
 
+### Model construction and stepping with dot calls
+
+Should Flow add `Model.new()` and `model.step(dt)` as additive spellings for generated flow-model operations? The [proposal](../design/flow-model-dot-calls.md) recommends a mutable local receiver, unchanged numerical behavior and ABI, and continued support for existing `_new` and `_step` calls. Name collisions and receiver rules need a recorded decision before implementation.
+
+Answer: pending design review.
+
 ### When are constant array initializers evaluated? (#2126)
 
 The type checker accepts a constant array initializer that calls a function.
