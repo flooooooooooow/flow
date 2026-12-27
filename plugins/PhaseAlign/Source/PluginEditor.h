@@ -3,7 +3,7 @@
 #include <JuceHeader.h>
 #include "PluginProcessor.h"
 #include "PresetToolbar.h"
-#include "SchurLookAndFeel.h"   // shared look-and-feel (../SchurPhaser/Source)
+#include "SchurLookAndFeel.h"
 #include "CorrelationMeter.h"   // shared correlation meter
 #include "PluginTopBar.h"       // shared house-style top bar
 #include "ScopeView.h"

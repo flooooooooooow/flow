@@ -8,17 +8,18 @@ Two audio plugins for macOS, built with JUCE 8: **Schur Phase** and **Phase Alig
 plugins/
 ├── FlowPlugin.cmake        # JUCE dependency and plugin targets
 ├── shared/                 # toolbar, presets and validation
+│   ├── SchurLookAndFeel.h  # controls and palette
+│   ├── ResponseScope.h     # display modes, log axis and spectrum plot
+│   ├── SpectrumEngine.h    # FFT and magnitude smoothing
+│   ├── CorrelationMeter.h  # L/R correlation meter
+│   └── AudioTap.h          # lock-free post-processing tap
 ├── SchurPhaser/            # many-pole spectral all-pass phaser (modulation)
 │   ├── Source/
 │   │   ├── SchurLatticeDSP.{h,cpp}   # shared DSP engine (also used by PhaseAlign)
 │   │   ├── PluginProcessor.{h,cpp}   # APVTS, presets, audio-thread design
 │   │   ├── PluginEditor.cpp          # controls + visualiser wiring
-│   │   ├── PhaseScope.{h,cpp}        # 417-line spectrum/phase/scope UI
-│   │   ├── PluginTopBar.h            # shared look-and-feel + bypass/AB bar
-│   │   ├── SchurLookAndFeel.h        # custom paint (knobs, panel, graphs)
-│   │   ├── SpectrumEngine.h          # FFT/magnitude analysis for the scope
-│   │   ├── CorrelationMeter.h        # L/R correlation meter
-│   │   └── AudioTap.h                # lock-free post-processing tap
+│   │   ├── PhaseScope.{h,cpp}        # modulated response and notch overlay
+│   │   └── PluginTopBar.h            # bypass and A/B bar
 │   └── tests/dsp_test.cpp            # correctness tests, no JUCE needed
 └── PhaseAlign/             # corrective phase rotator + time alignment
     └── Source/

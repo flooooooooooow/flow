@@ -1,6 +1,6 @@
 #include "PluginEditor.h"
 #include <iostream>
-#include "EditorTest.h"
+#include "VisualsTest.h"
 
 int main (int argc, char** argv)
 {
@@ -52,6 +52,7 @@ int main (int argc, char** argv)
     check (menu->getSelectedId() == 2, "Preset label after restore");
     auto image = editor->createComponentSnapshot (editor->getLocalBounds());
     check (image.isValid(), "Offscreen editor");
+    visualTests::testEditor (*editor, processor.tap);
     editor.reset();
     dispatch (60);
     std::cout << "Phase Align processor and editor checks passed\n";

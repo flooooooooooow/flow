@@ -1,5 +1,5 @@
 #include "PluginEditor.h"
-#include "EditorTest.h"
+#include "VisualsTest.h"
 
 int main (int argc, char** argv)
 {
@@ -50,6 +50,7 @@ int main (int argc, char** argv)
     controls.click ("bypass");
     processor.processBlock (audio, midi);
     check (std::abs (audio.getSample (0, 0) - 1.0f) > 0.001f, "Active phaser");
+    visualTests::testEditor (*editor, processor.tap);
     editor.reset();
     dispatch();
 }
