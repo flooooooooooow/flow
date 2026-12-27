@@ -4,17 +4,6 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
-- `flow jit` compiles and runs a program in memory with LLVM's ORC JIT. It used to link an executable
-  with clang and start that. The program gets its own arguments, may use the package's `[native]`
-  code and may open windows. `--backend=c` compiles through the C backend, and the default turns to C
-  for a program the MLIR backend does not support, or one that passes structs of a kilobyte or more
-  by value. The cache notices an edit to any imported module,
-  including one found through `[paths]`. `FLOW_JIT_ASAN` is gone: use `flow run --sanitize=asan`.
-  `FLOW_JIT_TIMEOUT` is gone too, and a program now runs for as long as it likes.
-- `flow jit --hot-reload` watches the program's files and swaps changed functions into the running
-  program. Module variables keep their values, and callbacks and lambdas handed out earlier run the
-  new code.
-- Compiler: `FLOWC_DEPS=FILE` writes the path of every module a bundle read, one a line.
 - Compiler (C and MLIR backends): a generic struct is defined wherever generic code needs it. MLIR
   refused a program where only a generic function names one, as in `let b = make<f64>(2.5)`. C did
   not compile a generic struct whose field is another generic struct that the program had not named
@@ -60,6 +49,17 @@ All notable changes to FLOW will be documented in this file.
   variable may be named like a C library function, such as `log`.
 - Runtime: the #740 memory profiler attributes user `malloc`/`memcpy` calls to the Flow source path in a capped source-site map (`src:` / `src_map_overflow`). Record-update, struct-literal array fields, and proven span copies go through `flow_mem_memcpy_site`. SIMD type-pun copies stay unrouted. Covered by `tests/scripts/mem_profile.flow` and `tests/cgen/mem_profile.expect`.
 - Compiler: semantic analysis reserved its module tables for 64 modules while the resolver bundles up to 128, so a program whose import chain passed the 64th module wrote past the end of four tables and killed flowc with SIGBUS. Both now use the same capacity; covered by `tests/scripts/sem_module_capacity.flow`.
+- `flow jit` compiles and runs a program in memory with LLVM's ORC JIT. It used to link an executable
+  with clang and start that. The program gets its own arguments, may use the package's `[native]`
+  code and may open windows. `--backend=c` compiles through the C backend, and the default turns to C
+  for a program the MLIR backend does not support, or one that passes structs of a kilobyte or more
+  by value. The cache notices an edit to any imported module,
+  including one found through `[paths]`. `FLOW_JIT_ASAN` is gone: use `flow run --sanitize=asan`.
+  `FLOW_JIT_TIMEOUT` is gone too, and a program now runs for as long as it likes.
+- `flow jit --hot-reload` watches the program's files and swaps changed functions into the running
+  program. Module variables keep their values, and callbacks and lambdas handed out earlier run the
+  new code.
+- Compiler: `FLOWC_DEPS=FILE` writes the path of every module a bundle read, one a line.
 - CLI: `flow run <program> -- <args>` passes the arguments to the program; a word after
   the program path is passed the same way, where it used to be an "Unexpected argument"
   error. The MLIR backend now links a program's `flow.toml` `[native]` sources, libraries
