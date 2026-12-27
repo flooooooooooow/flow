@@ -1,0 +1,64 @@
+# extern const at each kind of type, and in the value of a Flow const.
+# Exit 0 on success; a nonzero exit identifies the failing check.
+
+@cEmbed("#include <limits.h>
+#define EC_NAME \"flow\"
+#define EC_HALF 0.5
+#define EC_THIRD 0.25f
+#define EC_ON 1
+#define EC_BIG 4000000000u
+#define EC_WIDE 5000000000LL
+#define EC_SMALL 200
+")
+
+extern {
+    function strcmp(a: string, b: string) -> i32
+    const EC_NAME: string
+    const EC_HALF: f64
+    const EC_THIRD: f32
+    const EC_ON: bool
+    const EC_BIG: u32
+    const EC_WIDE: i64
+    const EC_SMALL: u8
+    const EC_TWICE: i64 = "EC_WIDE * 2"
+    const EC_NEXT: i64 = "EC_TWICE + 1"
+    const EC_QUOTED: string = "\"a b\""
+    # No header here defines this one, and nothing reads it.
+    const EC_MISSING: i32
+}
+
+const DOUBLED: i64 = EC_WIDE * 2
+
+function main() -> i32 {
+    if strcmp(EC_NAME, "flow") != 0 {
+        return 1
+    }
+    if EC_HALF != 0.5 {
+        return 2
+    }
+    if EC_THIRD as f64 != 0.25 {
+        return 3
+    }
+    if not EC_ON {
+        return 4
+    }
+    if EC_BIG as i64 != 4000000000 {
+        return 5
+    }
+    if EC_WIDE != 5000000000 {
+        return 6
+    }
+    if EC_SMALL as i32 != 200 {
+        return 7
+    }
+    if EC_TWICE != 10000000000 or EC_NEXT != 10000000001 {
+        return 8
+    }
+    if strcmp(EC_QUOTED, "a b") != 0 {
+        return 9
+    }
+    if DOUBLED != EC_TWICE {
+        return 10
+    }
+    return 0
+}

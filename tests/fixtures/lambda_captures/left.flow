@@ -26,3 +26,23 @@ export function left_paint(v: i32) -> i32 {
 export const RATIO: f64 = 0.25
 
 export const LABEL: string = "left"
+
+# A plain call of the private function, with no closure in between.
+export function left_direct(v: i32) -> i32 {
+    return paint(v) * 10
+}
+
+struct LeftBox {
+    pad: i32
+    held: i32
+}
+
+# Private to each module, over a pointer to the module's own struct.
+function read_box(b: ptr<LeftBox>) -> i32 {
+    return b.held
+}
+
+export function left_box(v: i32) -> i32 {
+    let mut b: LeftBox = LeftBox { pad: 0 - 1, held: v }
+    return read_box(&b)
+}

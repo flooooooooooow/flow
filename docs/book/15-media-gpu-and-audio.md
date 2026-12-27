@@ -128,3 +128,7 @@ On macOS the Vulkan demos use MoltenVK.
 Split update/draw logic for a moving object; record a deterministic animation; estimate GPU crossover for a small kernel; and design setup/callback/teardown phases for an audio effect.
 
 Next: [Compilation targets and distribution](16-targets-and-distribution.md).
+
+## Practice
+
+Exercises: [gfx basics](../tutorials/gfx-basics.md), [shaders](../tutorials/shaders.md), [audio basics](../tutorials/audio-basics.md). See the [exercise map](../tutorials/README.md) for the full sequence.

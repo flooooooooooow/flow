@@ -1,0 +1,49 @@
+# A generic struct that only a generic function names. `make<f64>` is the one
+# use of Box<f64> here, and `wrap<f64>` the one use of Outer<f64>, whose
+# field needs Inner<f64>. Outer<i64> is annotated, and Inner<i64> is named
+# only inside it. Returns 0, or the number of the failing check.
+
+struct Box<T> {
+    value: T
+}
+
+struct Inner<T> {
+    value: T
+    count: i32
+}
+
+struct Outer<T> {
+    inner: Inner<T>
+    tag: i32
+}
+
+function make<T>(v: T) -> Box<T> {
+    return Box<T> { value: v }
+}
+
+function wrap<T>(v: T, tag: i32) -> Outer<T> {
+    return Outer<T> { inner: Inner<T> { value: v, count: 3 }, tag: tag }
+}
+
+function main() -> i32 {
+    let a = make<f64>(2.5)
+    if a.value != 2.5 {
+        return 1
+    }
+    let b: Box<i32> = make<i32>(9)
+    if b.value != 9 {
+        return 2
+    }
+    let c = wrap<f64>(4.5, 7)
+    if c.inner.value != 4.5 or c.inner.count != 3 {
+        return 3
+    }
+    if c.tag != 7 {
+        return 4
+    }
+    let d: Outer<i64> = Outer<i64> { inner: Inner<i64> { value: 11, count: 1 }, tag: 2 }
+    if d.inner.value != 11 or d.tag != 2 {
+        return 5
+    }
+    return 0
+}

@@ -1,5 +1,5 @@
-# Flow-native language test: two modules may each pass a private function of
-# the same name as a function value.
+# Flow-native language test: two modules may each call a private function of
+# the same name, and pass it as a function value.
 # Exit 0 on success; a nonzero exit identifies the failing check.
 
 import "tests/fixtures/lambda_captures/left.flow"
@@ -11,6 +11,18 @@ function main() -> i32 {
     }
     if right_paint(10) != 12 {
         return 2
+    }
+    if left_direct(10) != 110 {
+        return 3
+    }
+    if right_direct(10) != 120 {
+        return 4
+    }
+    if left_box(7) != 7 {
+        return 5
+    }
+    if right_box(8) != 8 {
+        return 6
     }
     return 0
 }

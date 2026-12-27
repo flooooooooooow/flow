@@ -7,3 +7,22 @@ function paint(v: i32) -> i32 {
 export function right_paint(v: i32) -> i32 {
     return call_with(paint, v)
 }
+
+# A plain call of the private function, with no closure in between.
+export function right_direct(v: i32) -> i32 {
+    return paint(v) * 10
+}
+
+struct RightBox {
+    held: i32
+    pad: i32
+}
+
+function read_box(b: ptr<RightBox>) -> i32 {
+    return b.held
+}
+
+export function right_box(v: i32) -> i32 {
+    let mut b: RightBox = RightBox { held: v, pad: 0 - 1 }
+    return read_box(&b)
+}

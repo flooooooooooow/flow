@@ -5,6 +5,21 @@
 # conflicting prototypes (stdio.h already provides them).
 
 extern {
+    function setenv(name: string, value: string, overwrite: i32) -> i32
+    function write(fd: i32, text: string, size: i64) -> i64
+}
+
+# Compiler configuration paths and switches are nonempty on every platform.
+# C generation supplies host implementations alongside the other IO helpers.
+export function flowc_env_replace(name: string, value: string) -> i32 {
+    return setenv(name, value, 1)
+}
+
+export function flowc_stderr_write(text: string, size: i64) -> i64 {
+    return write(2, text, size)
+}
+
+extern {
     function fopen(path: string, mode: string) -> ptr<void>
     function fclose(fp: ptr<void>) -> i32
     function fread(buf: ptr<u8>, size: i32, n: i32, fp: ptr<void>) -> i32
