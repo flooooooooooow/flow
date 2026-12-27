@@ -86,7 +86,7 @@ Project / packages:
   search [query]    Search the Flow package registry
   info <package>    Show package versions / source
   publish           Register package in local registry/index.json
-  build             Build the project to build/<name>
+  build [--release] [--backend=c|mlir]  Build the project to build/<name>
   build-native      Build with native sources (uses flow.toml)
   run-native        Build and run with native sources
   clean             Clean build artifacts

@@ -56,6 +56,8 @@ All notable changes to FLOW will be documented in this file.
 - Debugger: a breakpoint works in modules that import each other and in generic functions of an
   imported module. Their lines used to name another file. `flow debug --break lexer.flow:42` breaks
   in an imported file. Covered by `tests/cgen/debug_info_modules.flow`.
+- Packages: a dependency with a `path` or `git` address, or one the registry has, is installed from
+  there also when the standard library has a module of that name.
 - CLI: `--backend mlir` finds the standard library from any directory.
 - CLI: warnings of the C compiler about generated code are not shown.
 - Examples: `examples/database` is an SQL database of 6,600 lines. Its tests compare it with

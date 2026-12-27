@@ -417,6 +417,14 @@ function cases_build() {
     run0(argsw("pkg build --release"))
     finish()
 
+    # A dependency at a path that is named like a module of the standard library.
+    begin("install_like_stdlib")
+    manifest("likestd", "\n[dependencies]\nlist = { path = \"mine\" }\n")
+    mkdir_p_or_exit(CASE_DIR + "/mine/src")
+    let _m: bool = write_text(CASE_DIR + "/mine/src/lib.flow", "export function mine() -> i32 { return 5 }\n")
+    run0(args1("install"))
+    finish()
+
     begin("pkg_run")
     manifest("runs", "")
     hello_main()

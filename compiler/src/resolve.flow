@@ -4295,8 +4295,9 @@ export function flowc_bundle_typecheck_fatal(entry_path: string, search_dir: str
 # module this way). The imports resolve as in bundle mode, so imported
 # names are known, as they were on the Python host. counts[0] = errors,
 # counts[1] = the errors that stop the compile. Returns 1 when the imports
-# do not resolve; the caller then checks the module alone.
-export function flowc_semcheck_imports(entry_path: string, counts: ptr<i32>) -> i32 {
+# do not resolve; the caller then checks the module alone. root is where imports
+# are searched for when no distribution is set, "" for the directory of the entry.
+export function flowc_semcheck_imports(entry_path: string, root: string, counts: ptr<i32>) -> i32 {
     flowc_resolve_size_for(entry_path)
     let psz: i32 = FLOWC_RESOLVE_MAX_MODS * FLOWC_RESOLVE_PATH_CAP
     let path_store: ptr<u8> = calloc(psz as i64, 1)
@@ -4309,6 +4310,8 @@ export function flowc_semcheck_imports(entry_path: string, counts: ptr<i32>) -> 
     let fd: string = flowc_distribution_root()
     if strlen(fd) > 0 {
         search_dir = fd
+    } elif strlen(root) > 0 {
+        search_dir = root
     } elif flowc_resolve_dirname(entry_path, dir_buf, FLOWC_RESOLVE_PATH_CAP) > 0 {
         search_dir = dir_buf as string
     }

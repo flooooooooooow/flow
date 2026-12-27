@@ -520,7 +520,7 @@ function flowc_emit_body() -> i32 {
             # A module with imports is checked with them resolved.
             let mut sem_done: bool = false
             if flowc_ast_count_kind(p.arena, AST_IMPORT) > 0 {
-                sem_done = flowc_semcheck_imports(getenv("FLOWC_IN"), &sem[0] as ptr<i32>) == 0
+                sem_done = flowc_semcheck_imports(getenv("FLOWC_IN"), "", &sem[0] as ptr<i32>) == 0
             }
             if sem_done == false {
                 sem[0] = 0

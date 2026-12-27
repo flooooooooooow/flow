@@ -1,0 +1,34 @@
+$ flow install
+[94mInstalling dependencies...[0m
+[92m✓ Installed list from @ROOT@/build/pkg-commands/install_like_stdlib/mine[0m
+
+[92m✓ All dependencies installed (flow.lock updated)[0m
+[exit 0]
+== files
+F ./flow.lock
+  | {
+  |   "version": 1,
+  |   "packages": {
+  |     "list": {
+  |       "version": {
+  |         "path": "mine"
+  |       },
+  |       "source": "path"
+  |     }
+  |   }
+  | }
+F ./flow.toml
+  | [package]
+  | name = "likestd"
+  | version = "0.3.1"
+  | description = "Test package likestd"
+  | license = "Apache-2.0"
+  | entry = "src/main.flow"
+  | 
+  | 
+  | [dependencies]
+  | list = { path = "mine" }
+D ./mine
+D ./mine/src
+F ./mine/src/lib.flow
+  | export function mine() -> i32 { return 5 }

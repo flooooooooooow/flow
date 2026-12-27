@@ -1085,6 +1085,15 @@ function with_flow_suffix(p: string) -> string {
     return str_cat(p, ".flow")
 }
 
+# True when a dependency means the module of the standard library: it has that
+# name, no path or git address is given, and the registry has no such package.
+function is_stdlib_dep(pm: ptr<Pm>, name: string, spec: i32) -> bool {
+    if jd_kind(pm[0].d, spec) == JV_OBJ or path_exists(stdlib_file(pm, name)) == false {
+        return false
+    }
+    return reg_resolve(pm, name, "*") < 0
+}
+
 # Install one package from stdlib, a local path, git or the registry.
 export function install_package(pm: ptr<Pm>, name: string, spec: i32) -> bool {
     let d: ptr<JDoc> = pm[0].d
@@ -1094,7 +1103,7 @@ export function install_package(pm: ptr<Pm>, name: string, spec: i32) -> bool {
     }
 
     let stdlib_path: string = stdlib_file(pm, name)
-    if path_exists(stdlib_path) {
+    if is_stdlib_dep(pm, name, spec) {
         let _c: i32 = copy_file(pm, stdlib_path, path_join(pdir, str_cat(name, ".flow")))
         say_color(GREEN, str_cat3(CHECK, " Installed ", str_cat(name, " from stdlib")))
         return true
@@ -1201,7 +1210,7 @@ export function pm_install(pm: ptr<Pm>) -> bool {
         let mut resolved: i32 = -1
         let mut locked_ver: i32 = spec
         let mut source: string = "registry"
-        if path_exists(stdlib_file(pm, name)) and spec_is_dict == false {
+        if is_stdlib_dep(pm, name, spec) {
             source = "stdlib"
         } else {
             if spec_is_dict and jd_has(d, spec, "path") {

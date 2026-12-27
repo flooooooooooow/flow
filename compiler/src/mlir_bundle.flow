@@ -389,7 +389,7 @@ function mb_typecheck(b: ptr<MlirBundle>, in_path: string, fatal_out: ptr<i32>) 
     fatal_out[0] = 1
     # The semantic check, as the C bundle has it.
     let sem: array<i32, 2> = [0, 0]
-    if flowc_semcheck_imports(in_path, &sem[0] as ptr<i32>) != 0 {
+    if flowc_semcheck_imports(in_path, b[0].search_dir as string, &sem[0] as ptr<i32>) != 0 {
         return 1
     }
     let no_src: ptr<u8> = null

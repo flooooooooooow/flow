@@ -52,6 +52,13 @@ gives the value of that variant, and returns the enum from the function for any 
 may return another value type, with the same error type:
 
 ```flow
+import std.result { Result }
+
+function read_int(text: string) -> Result<i32, string> {
+    if text == "" { return Result.Err("empty") }
+    return Result.Ok(atoi(text))
+}
+
 function half(text: string) -> Result<f64, string> {
     let n: i32 = read_int(text)?
     return Result.Ok(n as f64 / 2.0)
