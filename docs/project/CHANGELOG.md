@@ -4,6 +4,8 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- Compiler (C backend): indexing a string gives a `u8`, as the type checker and the MLIR backend have
+  it. The C read a plain `char`, so on most targets a byte above 127 came out negative.
 - C backend: signed integers wrap on overflow, as they do on the MLIR backend. C leaves signed
   overflow undefined, so at `-O2` clang could decide that `x + 1 > x` always holds. The `flow`
   commands now pass `-fwrapv`. `FLOW_SANITIZE=ub` leaves the flag out and still reports overflow.
