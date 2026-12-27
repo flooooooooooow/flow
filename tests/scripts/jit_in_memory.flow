@@ -138,6 +138,14 @@ function check_missing_symbol() -> i32 {
     return T_PASS
 }
 
+# What the compiler says about a program it refuses, on either route.
+function check_compile_error(backend: string) -> i32 {
+    let p: string = program_file("refused.flow", "function main() -> i32 {\n    return 1 + }\n}\n")
+    if jit(backend, p, null) == 0 { return T_FAIL }
+    if not a_contains(read_text(t_err()) + output(), "refused.flow:2:16: parse error") { return T_FAIL }
+    return T_PASS
+}
+
 function check_crash() -> i32 {
     let p: string = program_file("crash.flow", "extern { function abort() -> void }\nfunction main() -> i32 {\n    abort()\n    return 0\n}\n")
     if not a_eq_int(jit("c", p, null), 134, "exit status") { return T_FAIL }
@@ -200,6 +208,10 @@ function main() -> i32 {
     t_end("large_values", check_large_values())
     t_start()
     t_end("missing_symbol", check_missing_symbol())
+    t_start()
+    t_end("compile_error_auto", check_compile_error("auto"))
+    t_start()
+    t_end("compile_error_mlir", check_compile_error("mlir"))
     t_start()
     t_end("crash", check_crash())
     t_start()

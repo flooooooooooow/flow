@@ -183,6 +183,7 @@ function check_effect_handler() -> i32 {
 function check_broken_edit() -> i32 {
     if not edit("main.flow", "return x + 41 }", "return x + }") { return T_FAIL }
     if not wait_for("does not compile") { return T_FAIL }
+    if not a_contains(output(), "parse error") { return T_FAIL }
     let then: i32 = count_in(last_line_with("two "))
     proc_sleep_ms(200)
     if count_in(last_line_with("two tick=41 ")) <= then { return T_FAIL }

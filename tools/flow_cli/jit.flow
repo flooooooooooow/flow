@@ -426,8 +426,13 @@ function ir_from_c(program: string, work: string, t: ptr<Timings>) -> i32 {
     let t0: i64 = proc_now_ms()
     let emitted: i32 = flowc_emit_to_c_env(program, c_file, sl_new())
     t.emit_ms = proc_now_ms() - t0
-    let _o: string = sink_pop()
+    let said: ptr<ProcStrs> = s_lines(sink_pop())
     if emitted != 0 {
+        for i in 0 to sl_len(said) {
+            if not s_contains(sl_get(said, i), "flowc emit via ") {
+                errln(sl_get(said, i))
+            }
+        }
         return emitted
     }
     let t1: i64 = proc_now_ms()
