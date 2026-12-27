@@ -4,6 +4,49 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- Compiler (C and MLIR backends): a generic struct is defined wherever generic code needs it. MLIR
+  refused a program where only a generic function names one, as in `let b = make<f64>(2.5)`. C did
+  not compile a generic struct whose field is another generic struct that the program had not named
+  earlier.
+- Compiler (C and MLIR backends): leaving a `handle` block by `return`, `break`, `continue` or `?` puts
+  the previous handler back. It used to stay installed, so the caller's next operation went to the
+  handler of a block that was over. A pending `defer` from outside the block runs under the outer
+  handler. On MLIR, a lambda written inside a `handle` uses the handler in force when it is called, as
+  on C, and its `return` no longer runs the defers of the function around it.
+- Compiler (MLIR backend): three things that only built on the C backend now build. A generic struct
+  literal takes its type arguments from its fields or annotation, as in `Box { value: 1.5 }`. A
+  parameter may be typed by an effect, `c: Counter` or `c: capability Counter`, and a call inside a
+  `handle` may leave it out. `extern const` reads a C macro or expression through the C compiled next
+  to the program.
+- Compiler (C backend): a call that leaves out a capability parameter compiles when the function
+  returns a struct, and the C expression of an `extern const` may hold a quoted string.
+- Compiler (MLIR backend): `r?` is lowered. A program with a `FiberAsync` or
+  `FiberCont` capability runs `main` on a fiber, so `delay` and a continuation
+  shift suspend it. `type_family_id<T>()` and the other type functions link for
+  struct types.
+- Compiler (both backends): a type function called in a generic answers for the
+  type of the call. It used to answer for the name of the type parameter.
+- Compiler (C backend): a generic function that returns a struct links in a program with no
+  imports on the C backend. The call used the name without its type
+  suffix. The struct is also defined when only the generic function
+  names it, as in `let b = make<f64>(2.5)`.
+- Compiler (MLIR backend): several programs that built and gave wrong results
+  now match the C backend. An array bound to a second name is a copy; `&a` of
+  an array is its address; a struct local with no initializer has storage;
+  a store through a cast, such as `(p as ptr<Box>).inner.n = 42`, is kept, and
+  a store the emitter cannot place is an error. Sizes of structs and lambda
+  environments follow the C ABI. Two modules may define private functions of
+  one name. `\x` takes two digits and `$${` spells `${`. Arrays of structs with
+  no initializer, `alignof<T>()` and the arena hook of `stdlib/memory.flow` now
+  build.
+- Compiler (C backend): a lambda captures only the names bound in the function
+  around it, each with its own type. Writing a module variable in a lambda used
+  to change a copy, and an f64 constant, module variable or unannotated local
+  used to be truncated to i32, both with no diagnostic. A captured name after
+  the first argument of a call, an imported function, a field behind a captured
+  pointer, and the outer lambda's parameters in a nested one now compile. Two
+  modules may pass private functions of the same name as closures, and a module
+  variable may be named like a C library function, such as `log`.
 - Runtime: the #740 memory profiler attributes user `malloc`/`memcpy` calls to the Flow source path in a capped source-site map (`src:` / `src_map_overflow`). Record-update, struct-literal array fields, and proven span copies go through `flow_mem_memcpy_site`. SIMD type-pun copies stay unrouted. Covered by `tests/scripts/mem_profile.flow` and `tests/cgen/mem_profile.expect`.
 - Compiler: semantic analysis reserved its module tables for 64 modules while the resolver bundles up to 128, so a program whose import chain passed the 64th module wrote past the end of four tables and killed flowc with SIGBUS. Both now use the same capacity; covered by `tests/scripts/sem_module_capacity.flow`.
 - CLI: `flow run <program> -- <args>` passes the arguments to the program; a word after

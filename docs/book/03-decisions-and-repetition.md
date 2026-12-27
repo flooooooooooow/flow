@@ -148,3 +148,7 @@ Source: [`examples/book/03_control.flow`](../../examples/book/03_control.flow)
 Sum all multiples of three below `100`; count how many divisions by two reduce `1024` to `1`; extend `gcd` with a negative-input policy; then write and test a three-way `classify(x)` function.
 
 Next: [Functions](04-functions.md).
+
+## Practice
+
+Exercises: [control](../tutorials/control.md), [algorithms](../tutorials/algorithms.md). See the [exercise map](../tutorials/README.md) for the full sequence.

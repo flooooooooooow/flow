@@ -115,6 +115,10 @@ export struct Mlg {
     # 1 when the name has several definitions: the symbol is mangled
     # name_T1_T2 as the C backend mangles overloads
     fn_ovl: ptr<i32>,
+    # 1 when exported; module index + 1 when a private function shares its
+    # name and parameter types with another module's (0 otherwise)
+    fn_exp: ptr<i32>,
+    fn_mod: ptr<i32>,
     nfn: i32,
     declared: ptr<i32>,
     # locals (innermost last)
@@ -142,8 +146,11 @@ export struct Mlg {
     # the per-array-SSA !llvm.array tag (Python _llvm_array_types)
     v_llarr: ptr<i32>,
     a_llarr: ptr<i32>,
-    # module consts (AST_CONST nodes)
+    # module consts (AST_CONST nodes), and per const whether it is emitted
+    # as an LLVM global array: 0 unknown, 1 eligible, 2 fallback,
+    # 3 eligible and used by a direct read (stable module decision)
     c_node: ptr<i32>,
+    c_glob: ptr<i32>,
     nconst: i32,
     # locals carried through each open loop (Python loop_carried_vars)
     lp_carry: ptr<i32>,
@@ -234,6 +241,10 @@ export struct Mlg {
     ncap: i32,
     hs_ef: ptr<i32>,
     hs_cap: ptr<i32>,
+    # the slot that holds the effect's handler and the handler it held
+    # before, as SSA values; hs_cur is V_NONE when nothing was installed
+    hs_prev: ptr<i32>,
+    hs_cur: ptr<i32>,
     nhs: i32,
     # method calls already rewritten (call node -> plain call node)
     mc_e: ptr<i32>,

@@ -18,7 +18,7 @@ import .token { TOK_MINUS }
 import .parser {
     flowc_parser_new, flowc_parser_free, flowc_parse_program, flowc_parser_print_error, Parser
 }
-import .fileio { flowc_read_file, flowc_write_file, flowc_src_cap, flowc_ast_cap, flowc_io_exists, flowc_io_mkdir, flowc_io_fopen, flowc_io_fread, flowc_io_fwrite, flowc_io_fclose }
+import .fileio { flowc_env_replace, flowc_read_file, flowc_write_file, flowc_src_cap, flowc_ast_cap, flowc_io_exists, flowc_io_mkdir, flowc_io_fopen, flowc_io_fread, flowc_io_fwrite, flowc_io_fclose }
 import .denotation { flowc_den_hash_bytes, flowc_den_mix }
 import .version { FLOWC_VERSION_MAJOR, FLOWC_VERSION_MINOR, FLOWC_VERSION_PATCH }
 import .field_dsl { flowc_field_expand_in_place }
@@ -53,7 +53,6 @@ extern {
     function strlen(s: string) -> i64
     function puts(s: string) -> i32
     function printf(fmt: string, val: i32) -> i32
-    function setenv(name: string, value: string, overwrite: i32) -> i32
     function putchar(c: i32) -> i32
     function getenv(name: string) -> string
 }
@@ -333,7 +332,8 @@ export function flowc_expand_stages_in_place(src: ptr<u8>, n: i32, cap: i32, sta
     return m
 }
 
-# Every source expansion, for the compile paths.
+# Every source expansion, for the compile paths. The MLIR path adds the
+# range helpers (flowc_expand_for_mlir_in_place).
 export function flowc_expand_all_in_place(src: ptr<u8>, n: i32, cap: i32) -> i32 {
     let m: i32 = flowc_expand_stages_in_place(src, n, cap, 15)
     if m < 0 {
@@ -346,21 +346,14 @@ export function flowc_expand_all_in_place(src: ptr<u8>, n: i32, cap: i32) -> i32
     return flowc_mono_lit_expand_in_place(src, m2, cap)
 }
 
-# The expansions the MLIR path runs: every DSL and impl blocks, but not
-# the generic struct literal inference, which Python's MLIR path never had
-# (a bare `Box { .. }` stays bare there).
+# The expansions the MLIR path runs: the same ones, then the helpers a
+# sum over a range calls.
 export function flowc_expand_for_mlir_in_place(src: ptr<u8>, n: i32, cap: i32) -> i32 {
-    let m: i32 = flowc_expand_stages_in_place(src, n, cap, 15)
+    let m: i32 = flowc_expand_all_in_place(src, n, cap)
     if m < 0 {
         return m
     }
-    # impl methods become the top-level Type_Trait_method functions, as
-    # on the C path (flowc_expand_all_in_place).
-    let m2: i32 = flowc_impl_expand_in_place(src, m, cap)
-    if m2 < 0 {
-        return m2
-    }
-    return flowc_append_range_helpers(src, m2, cap)
+    return flowc_append_range_helpers(src, m, cap)
 }
 
 # The range-sum helpers of src/flow/range_sums.py (HELPER_SOURCE, then
@@ -2978,7 +2971,7 @@ function flowc_resolve_emit_one(
     }
     flowc_fuse_pipelines(&p.arena, src)
     # The file this module's #line directives name (FLOWC_DEBUG_INFO=1).
-    let _setf: i32 = setenv("FLOWC_CGEN_FILE", path, 1)
+    let _setf: i32 = flowc_env_replace("FLOWC_CGEN_FILE", path)
     let m0: i64 = flowc_prof_phase_ns(FLOWC_PROF_MONO)
     let l0: i64 = flowc_prof_phase_ns(FLOWC_PROF_LOWERING)
     let t_gen: i64 = flowc_prof_span_begin()
@@ -3125,65 +3118,65 @@ function flowc_resolve_needs_rename(buf: ptr<u8>, len: i32, e: i32) -> i32 {
     return 0
 }
 
-# Write `#define name __flowc_m<mi>_name` (undef == 0) or `#undef name`
-# (undef == 1) for each renamed private function of module `mi`. Returns
-# bytes written, or -1 if `out` is too small.
+# Append `text` at out[n]. Returns the new length.
+function flowc_resolve_put_text(out: ptr<u8>, n: i32, text: string) -> i32 {
+    let tp: ptr<u8> = text
+    let mut k: i32 = 0
+    while tp[k] != 0 {
+        out[n + k] = tp[k]
+        k = k + 1
+    }
+    return n + k
+}
+
+# One line: `#define <prefix>name __flowc_m<mi>_<prefix>name` (undef == 0) or
+# `#undef <prefix>name` (undef == 1).
+function flowc_resolve_put_rename(out: ptr<u8>, at: i32, prefix: string, name: string, mi: i32, undef: i32) -> i32 {
+    let mut n: i32 = at
+    if undef == 1 {
+        n = flowc_resolve_put_text(out, n, "#undef ")
+    } else {
+        n = flowc_resolve_put_text(out, n, "#define ")
+    }
+    n = flowc_resolve_put_text(out, n, prefix)
+    n = flowc_resolve_put_text(out, n, name)
+    if undef == 0 {
+        n = flowc_resolve_put_text(out, n, " __flowc_m")
+        if mi >= 100 {
+            out[n] = 48 + mi / 100
+            n = n + 1
+        }
+        if mi >= 10 {
+            out[n] = 48 + (mi / 10) % 10
+            n = n + 1
+        }
+        out[n] = 48 + mi % 10
+        out[n + 1] = 95
+        n = flowc_resolve_put_text(out, n + 2, prefix)
+        n = flowc_resolve_put_text(out, n, name)
+    }
+    out[n] = 10
+    return n + 1
+}
+
+# The rename lines of each renamed private function of module `mi`: its own
+# name, and the two names code generation derives from it, the closure
+# adapter and the proven-call clone. Returns bytes written, or -1 if `out`
+# is too small.
 function flowc_resolve_emit_renames(buf: ptr<u8>, len: i32, mi: i32, undef: i32, out: ptr<u8>, cap: i32) -> i32 {
     let mut n: i32 = 0
     let mut e: i32 = 0
     while e < len {
         let em: i32 = buf[e]
         if em == mi and flowc_resolve_needs_rename(buf, len, e) == 1 {
-            let mut nl: i32 = 0
-            while buf[e + 2 + nl] != 0 {
-                nl = nl + 1
-            }
-            if n + 2 * nl + 48 >= cap {
+            let name: string = (buf + (e + 2)) as string
+            let nl: i32 = strlen(name) as i32
+            if n + 6 * nl + 192 >= cap {
                 return 0 - 1
             }
-            let mut head: string = "#define "
-            if undef == 1 {
-                head = "#undef "
-            }
-            let hp: ptr<u8> = head
-            let mut k: i32 = 0
-            while hp[k] != 0 {
-                out[n] = hp[k]
-                n = n + 1
-                k = k + 1
-            }
-            k = 0
-            while k < nl {
-                out[n] = buf[e + 2 + k]
-                n = n + 1
-                k = k + 1
-            }
-            if undef == 0 {
-                let mid: string = " __flowc_m"
-                let mp: ptr<u8> = mid
-                k = 0
-                while mp[k] != 0 {
-                    out[n] = mp[k]
-                    n = n + 1
-                    k = k + 1
-                }
-                if mi >= 10 {
-                    out[n] = 48 + mi / 10
-                    n = n + 1
-                }
-                out[n] = 48 + mi % 10
-                n = n + 1
-                out[n] = 95
-                n = n + 1
-                k = 0
-                while k < nl {
-                    out[n] = buf[e + 2 + k]
-                    n = n + 1
-                    k = k + 1
-                }
-            }
-            out[n] = 10
-            n = n + 1
+            n = flowc_resolve_put_rename(out, n, "", name, mi, undef)
+            n = flowc_resolve_put_rename(out, n, "__flowc_fnadapt_", name, mi, undef)
+            n = flowc_resolve_put_rename(out, n, "__flowc_na_", name, mi, undef)
         }
         e = flowc_resolve_next_entry(buf, e)
     }

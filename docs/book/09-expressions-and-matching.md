@@ -297,3 +297,7 @@ Run the complete demonstrations:
 4. Sort an already sorted array and a reversed one, and time both.
 
 Next: [Memory, spans, and lifetime domains](10-memory-and-lifetimes.md).
+
+## Practice
+
+Exercises: [advanced](../tutorials/advanced.md). See the [exercise map](../tutorials/README.md) for the full sequence.
