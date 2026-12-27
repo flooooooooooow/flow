@@ -122,7 +122,11 @@ function versioned_libllvm(dir: string, major: string) -> string {
 
 # The major version of the LLVM tools in use, such as "22", or "".
 function llvm_major() -> string {
-    let c: ptr<ProcCmd> = cmd(sl_of2(llvm_path() + "/mlir-opt", "--version"))
+    let tool: string = llvm_path() + "/mlir-opt"
+    if not is_exec(tool) {
+        return ""
+    }
+    let c: ptr<ProcCmd> = cmd(sl_of2(tool, "--version"))
     cmd_quiet_err(c)
     let words: ptr<ProcStrs> = s_words(capture(c))
     for i in 1 to sl_len(words) {
