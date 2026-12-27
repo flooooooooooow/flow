@@ -550,7 +550,13 @@ function absolute_lines(path: string) -> string {
     let lines: ptr<ProcStrs> = s_lines(read_text(path))
     let mut s: string = ""
     for i in 0 to sl_len(lines) {
-        s = s + abs_file(sl_get(lines, i)) + "\n"
+        # flowc runs in Flow's own directory and names its library from there.
+        let from_root: string = root() + "/" + sl_get(lines, i)
+        if is_file(from_root) {
+            s = s + from_root + "\n"
+        } else {
+            s = s + abs_file(sl_get(lines, i)) + "\n"
+        }
     }
     return s
 }

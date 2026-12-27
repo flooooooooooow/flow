@@ -15,7 +15,8 @@ let mut RUNNING: ptr<ProcHandle> = null
 
 const PART: string = "export function label(n: i32) -> i32 { return n + 100 }\n"
 
-const PROGRAM: string = "import \"part.flow\"
+const PROGRAM: string = "import \"stdlib/result.flow\"
+import \"part.flow\"
 extern {
     function usleep(us: u32) -> i32
     function fflush(f: ptr<void>) -> i32

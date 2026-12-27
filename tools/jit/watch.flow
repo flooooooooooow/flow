@@ -31,15 +31,12 @@ function note(text: string) {
 }
 
 # The watched file that changed since the last build, or "". A file that is
-# missing is being replaced by an editor, so it has not changed yet.
+# missing, as while an editor replaces it, counts once it is back.
 function changed_file() -> string {
     let mut found: string = ""
     for i in 0 to sl_len(W.files) {
         let f: string = sl_get(W.files, i)
-        if not is_file(f) {
-            return ""
-        }
-        if newer(f, W.since) {
+        if is_file(f) and newer(f, W.since) {
             found = f
         }
     }
