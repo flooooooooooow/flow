@@ -76,4 +76,12 @@ code, for example once per loop of a server. A handler installed with
 work is allowed. The watch functions return false for a signal that cannot
 be caught (`SIGKILL`, `SIGSTOP`).
 
-The tests are `tests/lang/test_extern_const.flow`.
+On Windows, registration uses the C runtime signal API and preserves the
+handler across repeated deliveries. Unsupported signal numbers return false.
+Signal constants are available when the platform's headers define them.
+`os_raise(SIGINT)` and `os_raise(SIGTERM)` deliver signals to the calling
+process. Windows console events and external process termination have separate
+platform semantics.
+
+The tests are `tests/lang/test_extern_const.flow` and
+`tests/lang/test_os_signals.flow`.
