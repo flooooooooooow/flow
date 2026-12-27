@@ -1,0 +1,9 @@
+# tcp_echo.flow calls flow_net_yield and flow_demo_port. The browser build
+# (scripts/tools/wasm_crossings) compiles the same file with emcc.
+[package]
+name = "wasm_examples"
+version = "0.1.0"
+entry = "tcp_echo.flow"
+
+[native]
+sources = ["../../wasm/crossing_assets/net_yield_shim.c"]

@@ -788,6 +788,8 @@ export function gpu_link_flags() {
         sl_push(GPU_SOURCES, TC_ROOT + "/runtime/gpu_metal.m")
         sl_push(GPU_SOURCES, TC_ROOT + "/runtime/gpu_metal_graph.m")
         sl_push(GPU_SOURCES, TC_ROOT + "/runtime/gpu_metal_host.m")
+        # stdlib/audio/gpu.flow. A build that names the file itself wins.
+        sl_push(GPU_SOURCES, TC_ROOT + "/runtime/audio_gpu_metal.m")
         sl_push2(GPU_LDFLAGS, "-framework", "Metal")
         sl_push2(GPU_LDFLAGS, "-framework", "Foundation")
         sl_push2(GPU_LDFLAGS, "-framework", "QuartzCore")
@@ -1220,18 +1222,51 @@ function link_cc_base(cc: string, opt: string, inc: ptr<ProcStrs>, native: ptr<P
     return a
 }
 
-# Link generated C with the runtime archive. Status.
+# What a program that calls SDL2 (lib/stdlib/sdl2.flow) links. `text` is its
+# generated C or LLVM IR. Empty when it makes no SDL call or pkg-config does
+# not know SDL2; the linker then names the missing functions.
+function sdl_link_args(text: string) -> ptr<ProcStrs> {
+    if not s_contains(text, "SDL_Init(") or not have("pkg-config") {
+        return sl_new()
+    }
+    let probe: ptr<ProcCmd> = cmd(sl_of3("pkg-config", "--exists", "sdl2"))
+    cmd_quiet(probe)
+    if run(probe) != 0 {
+        return sl_new()
+    }
+    return s_words(capture(cmd(sl_of3("pkg-config", "--libs", "sdl2"))))
+}
+
+# Link generated C with the runtime archive, the program's [native] sources
+# and the window backend or SDL2 when it calls them. Status.
 export function flowc_link_c(c_file: string, exe_file: string, program: string) -> i32 {
+    let native: ptr<ProcStrs> = flow_pkg_native_link_args(program, cc_bin())
+    if native == null {
+        error("C compilation/linking failed (flowc host)")
+        return 1
+    }
+    let text: string = read_text(c_file)
+    sl_extend(native, sdl_link_args(text))
+    if not s_contains(text, "flow_gfx_") {
+        return link_c_with(c_file, exe_file, program, native)
+    }
+    let host: ptr<ProcStrs> = objc_inputs(gfx_backend_sources(), exe_file, null)
+    if host == null {
+        return 1
+    }
+    sl_extend(native, host)
+    sl_extend(native, gfx_backend_ldflags())
+    let rc: i32 = link_c_with(c_file, exe_file, program, native)
+    gpu_link_cleanup(host)
+    return rc
+}
+
+function link_c_with(c_file: string, exe_file: string, program: string, native: ptr<ProcStrs>) -> i32 {
     collect_cflags()
     let cc: string = cc_bin()
     let inc: ptr<ProcStrs> = sl_new()
     if s_len(program) > 0 {
         sl_push(inc, "-I" + path_dirname(program))
-    }
-    let native: ptr<ProcStrs> = flow_pkg_native_link_args(program, cc)
-    if native == null {
-        error("C compilation/linking failed (flowc host)")
-        return 1
     }
     let opt: string = "-O" + env_or("FLOW_OPT_LEVEL", "2")
     if s_eq(env("FLOWC_NO_RUNTIME"), "1") {
@@ -1592,7 +1627,9 @@ export function flow_link_mlir_ll(ll: string, exe: string, embed: string, progra
     sl_extend(a, rtf)
     # A program that opens a window calls the gfx backend, which the runtime does not
     # hold: the link failed with every flow_gfx_* undefined.
-    let gfx: bool = s_contains(read_text(ll), "@flow_gfx_")
+    let ir: string = read_text(ll)
+    let gfx: bool = s_contains(ir, "@flow_gfx_")
+    sl_extend(native, sdl_link_args(ir))
     let headless_gfx: bool = gfx and s_eq(env("FLOW_GFX_HEADLESS"), "1")
     if headless_gfx {
         let rec_c: string = path_dirname(exe) + "/runtime_flow/gfx_record.c"

@@ -64,4 +64,10 @@ int32_t flow_gl_overlay_begin(void *c) { (void)c; return -1; }
 int32_t flow_gl_overlay_present(int32_t x, int32_t y, int32_t w, int32_t h) { (void)x; (void)y; (void)w; (void)h; return -1; }
 const char *flow_gl_pass_label(int32_t i) { (void)i; return ""; }
 
+/* stdlib/audio/gpu.flow: no GPU here, so it takes its CPU path. Weak, since an
+ * audio build may link runtime/audio_gpu_metal.m as well. */
+__attribute__((weak)) int32_t flow_audio_metal_available(void) { return 0; }
+__attribute__((weak)) int32_t flow_audio_metal_gain_f32(float *d, int32_t n, int32_t c, float g) { (void)d; (void)n; (void)c; (void)g; return -1; }
+__attribute__((weak)) int32_t flow_audio_metal_convolution_f32(float *d, int32_t n, int32_t c, const float *h, int32_t k) { (void)d; (void)n; (void)c; (void)h; (void)k; return -1; }
+
 #endif
