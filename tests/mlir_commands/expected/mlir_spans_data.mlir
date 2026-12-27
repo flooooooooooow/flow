@@ -355,7 +355,7 @@ cf.cond_br %v18, ^b2, ^b3
 %v21 = llvm.load %v6 : !llvm.ptr -> i32
 %v22 = llvm.extractvalue %v20[1] : !llvm.struct<(!llvm.ptr, i64)>
 %v23 = arith.extsi %v21 : i32 to i64
-%v24 = arith.cmpi sge, %v23, %v22 : i64
+%v24 = arith.cmpi uge, %v23, %v22 : i64
 scf.if %v24 {
 %v25 = llvm.mlir.addressof @str_2 : !llvm.ptr
 func.call @__flow_fault(%v25) : (!llvm.ptr) -> ()
@@ -449,7 +449,7 @@ llvm.store %v85, %v80 : !llvm.struct<(!llvm.ptr, i64)>, !llvm.ptr
 %v87 = arith.constant 0 : i32
 %v88 = llvm.extractvalue %v86[1] : !llvm.struct<(!llvm.ptr, i64)>
 %v89 = arith.extsi %v87 : i32 to i64
-%v90 = arith.cmpi sge, %v89, %v88 : i64
+%v90 = arith.cmpi uge, %v89, %v88 : i64
 scf.if %v90 {
 %v91 = llvm.mlir.addressof @str_2 : !llvm.ptr
 func.call @__flow_fault(%v91) : (!llvm.ptr) -> ()
@@ -462,7 +462,7 @@ func.call @__flow_fault(%v91) : (!llvm.ptr) -> ()
 %v97 = arith.constant 3 : i32
 %v98 = llvm.extractvalue %v96[1] : !llvm.struct<(!llvm.ptr, i64)>
 %v99 = arith.extsi %v97 : i32 to i64
-%v100 = arith.cmpi sge, %v99, %v98 : i64
+%v100 = arith.cmpi uge, %v99, %v98 : i64
 scf.if %v100 {
 %v101 = llvm.mlir.addressof @str_2 : !llvm.ptr
 func.call @__flow_fault(%v101) : (!llvm.ptr) -> ()
