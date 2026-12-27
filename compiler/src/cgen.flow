@@ -15511,15 +15511,36 @@ function flowc_cgen_emit_eff_call(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>
 
 # `_prev_E_handler`, the handler of effect en that a handle block at the
 # given nesting depth replaced. An exit restores several blocks from inside
-# the innermost, so a nested one adds its depth to the name.
+# the innermost, so one nested in a block for the same effect adds its depth
+# to the name.
 function flowc_cgen_put_prev_handler(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, en: i32, depth: i32) {
     flowc_cgen_puts(w, "_prev_")
     flowc_cgen_put_span(w, src, arena.nodes[en].name_start, arena.nodes[en].name_end)
     flowc_cgen_puts(w, "_handler")
-    if depth > 0 {
+    if flowc_cgen_effect_handled_above(w, arena, src, en, depth) == 1 {
         flowc_cgen_putc(w, 95)
         flowc_cgen_put_i32(w, depth)
     }
+}
+
+# 1 when one of the `depth` handle blocks around this one names effect en.
+function flowc_cgen_effect_handled_above(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, en: i32, depth: i32) -> i32 {
+    let mut d: i32 = 0
+    while d < depth {
+        # Blocks past the table are not recorded, so assume they do.
+        if d >= FLOWC_HANDLE_MAX {
+            return 1
+        }
+        let mut e: i32 = arena.nodes[w[0].handle_ids[d]].b
+        while e != AST_NONE {
+            if flowc_cgen_span_eq(src, arena.nodes[en].name_start, arena.nodes[en].name_end, arena.nodes[e].name_start, arena.nodes[e].name_end) == 1 {
+                return 1
+            }
+            e = arena.nodes[e].next
+        }
+        d = d + 1
+    }
+    return 0
 }
 
 # Put back the handlers block id replaced, last effect first.
