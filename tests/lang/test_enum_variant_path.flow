@@ -1,8 +1,9 @@
 # `Enum.Variant` names an enum variant (#2184).
 #
 # The path works where the constant `Enum_Variant` works: as a value, as a
-# call argument, in a comparison and as a match pattern. A pattern written
-# as a path is a variant and never a binding. Exit 0 on success.
+# call argument, in a comparison, as a match pattern, in an or-pattern and
+# in a choose stage. A pattern written as a path is a variant and never a
+# binding. Exit 0 on success.
 
 enum Kind { A, B, C }
 
@@ -12,6 +13,24 @@ function pick(k: i32) -> i32 {
         Kind.B => { return 20 }
         _ => { return 30 }
     }
+}
+
+function either(k: i32) -> i32 {
+    match k {
+        Kind.A | Kind.B => { return 1 }
+        _ => { return 2 }
+    }
+}
+
+function double(x: i32) -> i32 { return x * 2 }
+function triple(x: i32) -> i32 { return x * 3 }
+
+function scale(x: i32, k: i32) -> i32 {
+    return x
+        |> choose k {
+            Kind.A => double,
+            Kind.B => triple,
+        }
 }
 
 function main() -> i32 {
@@ -30,6 +49,12 @@ function main() -> i32 {
     }
     if pick(Kind.C) != 30 {
         return 5
+    }
+    if either(Kind.A) != 1 or either(Kind.B) != 1 or either(Kind.C) != 2 {
+        return 6
+    }
+    if scale(5, Kind.A) != 10 or scale(5, Kind.B) != 15 {
+        return 7
     }
     return 0
 }

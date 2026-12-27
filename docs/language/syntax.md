@@ -122,8 +122,8 @@ the computation can depend on state:
 ```flow-pseudocode
 return x
     |> choose mode.tag {
-        Mode_Double => double,
-        Mode_Triple => triple,
+        Mode.Double => double,
+        Mode.Triple => triple,
     }
     |> normalize
 ```
