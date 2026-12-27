@@ -1,0 +1,92 @@
+# `r?` yields the value of a Result, or returns the Result from the function.
+# Returns 0, or the number of the failing check.
+
+struct Result_i32_string {
+    is_ok: bool
+    value: i32
+    error: string
+}
+
+let mut calls: i32 = 0
+let mut closed: i32 = 0
+
+function ok(v: i32) -> Result_i32_string {
+    return Result_i32_string { is_ok: true, value: v, error: "" }
+}
+
+function parse(v: i32) -> Result_i32_string {
+    calls = calls + 1
+    if v < 0 {
+        return Result_i32_string { is_ok: false, value: v, error: "negative" }
+    }
+    return ok(v * 10)
+}
+
+function close() -> void {
+    closed = closed + 1
+}
+
+function sum(a: i32, b: i32) -> Result_i32_string {
+    return ok(parse(a)? + parse(b)?)
+}
+
+function nested(v: i32) -> Result_i32_string {
+    return parse(parse(v)? - 20)
+}
+
+function in_a_loop(limit: i32) -> Result_i32_string {
+    let mut total: i32 = 0
+    for i in 0 to 5 {
+        total = total + parse(limit - i)?
+    }
+    return ok(total)
+}
+
+function in_a_branch(v: i32, take: bool) -> Result_i32_string {
+    let mut out: i32 = 1
+    if take {
+        out = parse(v)?
+    } else {
+        out = 2
+    }
+    if parse(out)? > 50 {
+        return ok(99)
+    }
+    return ok(out)
+}
+
+function with_defer(v: i32) -> Result_i32_string {
+    defer close()
+    let w: i32 = parse(v)?
+    return ok(w + 1)
+}
+
+function main() -> i32 {
+    let s: Result_i32_string = sum(1, 2)
+    if !s.is_ok or s.value != 30 { return 1 }
+
+    # The second operand is not read once the first has failed.
+    calls = 0
+    let f: Result_i32_string = sum(0 - 1, 2)
+    if f.is_ok or f.value != 0 - 1 or strcmp(f.error, "negative") != 0 { return 2 }
+    if calls != 1 { return 3 }
+
+    let n: Result_i32_string = nested(3)
+    if !n.is_ok or n.value != 100 { return 4 }
+    if nested(1).is_ok { return 5 }
+
+    let l: Result_i32_string = in_a_loop(6)
+    if !l.is_ok or l.value != 200 { return 6 }
+    calls = 0
+    if in_a_loop(2).is_ok or calls != 4 { return 7 }
+
+    if in_a_branch(0 - 1, true).is_ok { return 8 }
+    let b: Result_i32_string = in_a_branch(0 - 1, false)
+    if !b.is_ok or b.value != 2 { return 9 }
+    if in_a_branch(1, true).value != 99 { return 10 }
+
+    let d: Result_i32_string = with_defer(4)
+    if d.value != 41 or closed != 1 { return 11 }
+    if with_defer(0 - 4).is_ok or closed != 2 { return 12 }
+    return 0
+}

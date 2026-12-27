@@ -16,25 +16,14 @@ FLOW is a statically-typed, systems programming language with first-class suppor
 ## Quick Reference
 
 ### Commands
-```bash
-flow run <file.flow>      # Compile and run with flowc
-flow run <file.flow> -- a b   # The same, passing a and b to the program
-flow compile <file.flow>  # Compile to executable
-flow fmt <file.flow>      # Format source code
-flow test                 # Run all tests
-flow jit <file.flow>      # MLIR JIT (requires LLVM/MLIR toolchain)
-flow gfx <file.flow>      # Native graphics programs
-flow shader <file.flow>   # Fill-shader surface → Metal / C
-flow debug <file.flow>    # Launch with debugger (#line maps)
-```
 
----
+Installation is documented in [Install and run Flow](getting-started.md).
+Command options are maintained in the
+[command reference](book/appendix-c-command-reference.md).
 
-> **AUTHORITATIVE REFERENCE**: This document is the single source of truth for the FLOW language.
-> All other documentation references this spec. Features marked ✅ are implemented, ⚠️ are partial, ❌ are planned.
-> Focused pages under [docs/language/](language/) are preferred for learning; this file owns status matrices and edge cases.
-
----
+This specification owns syntax and semantics. Focused guides provide examples
+and implementation detail; [the Flow Book](book/README.md) provides the learning
+sequence. Target support must be checked against the relevant backend tests.
 
 ## Table of Contents
 
@@ -1423,132 +1412,30 @@ function main() -> i32 {
 
 ## Appendix A: AST Node Reference
 
-Complete list of AST nodes defined by the retired Python parser (`src/flow/parser.py`, deleted). The parser today is `compiler/src/parser.flow`, whose nodes are Flow values rather than these Python classes:
-
-| Node | Purpose | Fields |
-|------|---------|--------|
-| `Token` | Lexer token | type, value, line, column |
-| `Type` | Type annotation | name, is_pointer, is_reference, size, element_type |
-| `Parameter` | Function parameter | name, type |
-| `FunctionDecl` | Function definition | name, parameters, return_type, body, effects |
-| `VarDecl` | Variable declaration | name, type, initializer |
-| `Block` | Statement block | statements |
-| `IfStatement` | Conditional | condition, then_block, elif_blocks, else_block |
-| `WhileStatement` | While loop | condition, body |
-| `ForStatement` | For loop | variable, range_start, range_end, step, is_parallel, body |
-| `ReturnStatement` | Return | value |
-| `Assignment` | Assignment | target, target_expr, value |
-| `FunctionCall` | Function call | name, arguments |
-| `BinaryOperation` | Binary op | operator, left, right |
-| `UnaryOperation` | Unary op | operator, operand |
-| `Literal` | Literal value | value, type |
-| `Variable` | Variable reference | name |
-| `StructLiteral` | Struct instantiation | struct_name, fields |
-| `FieldAccess` | Field access | object, field |
-| `ArrayLiteral` | Array literal | elements |
-| `VectorLiteral` | SIMD vector | elements |
-| `ArrayAccess` | Array index | array, index |
-| `SliceExpr` | Slice / borrow `a[i..j]` | base, start, end |
-| `StructDecl` | Struct definition | name, fields |
-| `EffectDecl` | Effect definition | name, operations |
-| `EffectOperation` | Effect method signature | name, parameters, return_type |
-| `CapabilityDecl` | Capability definition | name, effect, methods |
-| `CapabilityMethod` | Capability method | name, parameters, return_type, body |
-| `EffectCall` | Effect method call | effect, operation, arguments |
-| `HandleStatement` | Handle block | effect, handler, body |
-| `MatchStatement` | Match expression | value, cases |
-| `MatchCase` | Match case | pattern, body, guard |
-| `StructPattern` | Struct pattern | struct_name, bindings, field_literals |
-| `OrPattern` | `\|`-alternation of literal patterns | patterns |
-| `ImportDecl` | Import statement | path |
-| `ConstDecl` | Constant declaration | name, type, value |
-| `Lambda` | Lambda / closure | parameters, return_type, body, captures |
-
----
+The compiler's AST is defined in [ast.flow](../compiler/src/ast.flow).
+[parser.flow](../compiler/src/parser.flow) constructs those nodes.
+For the compiler reading order, see [Compiler development](DEVELOPMENT.md).
 
 ## Appendix B: C Generator Capabilities
 
-Methods in the retired Python C generator (`src/flow/c_generator.py`, deleted), kept for reference. The C emitter today is `compiler/src/cgen.flow`:
-
-| Generator Method | Handles |
-|------------------|---------|
-| `_gen_function` | Function declarations |
-| `_gen_block` | Statement blocks |
-| `_gen_statement` | Statement dispatch |
-| `_gen_if` | If/elif/else |
-| `_gen_while` | While loops |
-| `_gen_for` | For loops |
-| `_gen_handle` | Effect handle blocks |
-| `_gen_expr` | Expression dispatch |
-| `_gen_effect_call` | Effect method calls |
-| `_gen_array_access` | Array indexing (arrays, pointers, spans) |
-| `_gen_span_borrow` | Auto-borrow at call sites; slice lowering |
-| `_ensure_span_typedef` | Two-word span view typedefs |
-| `_gen_array_literal` | Array literals |
-| `_gen_effect_runtime_types` | Effect vtable structs |
-| `_gen_capability_method` | Capability method implementations |
-| `_gen_effect_vtables` | Vtable initialization |
-
----
+The C emitter lives in [cgen.flow](../compiler/src/cgen.flow).
+Its regression cases live in [tests/cgen](../tests/cgen/), with executable
+language cases in [tests/lang](../tests/lang/).
 
 ## Appendix C: Feature Implementation Matrix
 
-| Feature | Parser | C Gen | MLIR Gen | Docs |
-|---------|--------|-------|----------|------|
-| Functions | ✅ | ✅ | ✅ | ✅ |
-| Variables (`let` / `mut`) | ✅ | ✅ | ✅ | ✅ |
-| Constants | ✅ | ✅ | ✅ | ✅ |
-| Structs | ✅ | ✅ | ✅ | ✅ |
-| Enums / traits / impl | ✅ | ⚠️ | ⚠️ | ⚠️ |
-| Units of measure | ✅ | ✅ | ❌ | ✅ |
-| Arrays | ✅ | ✅ | ✅ | ✅ |
-| Spans (`span<T>` / `&[T]`, concrete elements) | ✅ | ✅ | ❌ | ✅ |
-| Spans (bare `span`, trait-shaped, dependent extents) | ❌ | ❌ | ❌ | ✅ (documented gap) |
-| Lifetime domains (`@lifetime(...)`, 5 rules) | ✅ | ✅ (erased) | ✅ (erased) | ✅ |
-| Local region inference (non-aliasing proofs) | ✅ | ✅ (`memcpy` when proven) | ❌ | ✅ |
-| If/Else | ✅ | ✅ | ✅ | ✅ |
-| While | ✅ | ✅ | ✅ | ✅ |
-| For (`to` / `..` / `step`) | ✅ | ✅ | ✅ | ✅ |
-| `break` / `continue` / `defer` | ✅ | ✅ | ✅ | ⚠️ |
-| Effects | ✅ | ✅ | ⚠️ | ✅ |
-| Capabilities | ✅ | ✅ | ⚠️ | ✅ |
-| Handle | ✅ | ✅ | ⚠️ | ✅ |
-| Import | ✅ | ✅ | ✅ | ✅ |
-| Export | ✅ | ✅ | ✅ | ✅ |
-| Extern | ✅ | ✅ | ✅ | ⚠️ |
-| Match | ✅ | ⚠️ | ✅ | ✅ |
-| Parallel | ✅ | ✅ | ⚠️ (scf.parallel, runs serially) | ✅ (OpenMP / serial) |
-| SIMD Vec | ✅ | ⚠️ | ⚠️ | ⚠️ |
-| Pointers (`&` / `*` / `ptr[i].field`) | ✅ | ✅ | ⚠️ | ✅ |
-| Lambdas / captures | ✅ | ✅ | ❌ | ✅ |
-| Postfix chaining | ✅ | ✅ | ✅ | ✅ |
-| Pipe / `sort` / `sortBy` | ✅ | ✅ | ❌ | ✅ |
-| `flow` / evolves / phase_portrait | ✅ | ✅ | ❌ | ✅ |
-| Dynamics / LQR / `field` PDE | ✅ (expander) | ✅ | ❌ | ✅ |
-| Fill shaders / gfx | ✅ | ✅ | ❌ | ✅ |
-| `module` (flatten only) | ✅ | ✅ | ✅ | ⚠️ |
-| Binary `0b…` literals | ❌ | ❌ | ❌ | ✅ (documented gap) |
-| Dual / Tensor ops | ✅ | ✅ | ⚠️ | ⚠️ |
+Use the [feature coverage index](book/appendix-b-feature-coverage.md) to find
+where a feature is taught and which limits the book records. Backend support
+is verified by the relevant test suite:
 
-The MLIR Gen column is measured by execution, not by inspecting the emitted
-IR. `tests/unit/test_backend_parity.py` compiles the same program through
-both backends and requires the same exit code, and for `defer` and `break`
-the same stdout. A row is ✅ only when a parity case covers it.
+| Surface | Evidence |
+|---|---|
+| Language programs | [tests/lang](../tests/lang/), run with `./flow test-lang` |
+| C generation | [tests/cgen](../tests/cgen/), run with `./flow tool tests/cgen/run.flow` |
+| MLIR output | [MLIR parity gate](../compiler/scripts/parity_mlir.flow) |
+| MLIR execution and commands | [tests/mlir_commands](../tests/mlir_commands/) |
+| GPU targets | [GPU lowering pipeline](gpu/lowering-pipeline.md) and its measured cases |
+| Documentation examples | `./flow tool doc_examples` |
 
-Known MLIR gaps behind the remaining ⚠️ marks:
-
-- `break` / `continue` inside a `parallel for` body have no legal cf edge out
-  of the `scf.parallel` region; the generator raises instead of emitting
-  wrong code.
-- `parallel for` lowers to `scf.parallel`, which the current pass pipeline
-  serializes. Results are correct; there is no parallel execution.
-
-Match stays ⚠️ for C Gen because `break` inside a match arm lowers to a C
-`switch`, where `break` leaves the switch rather than the enclosing loop. The
-MLIR lowering branches to the loop's exit block and gets this right, so the
-two backends disagree on that one shape.
-
----
-
-*Last updated: 2026-08-06*
-*Version: 2.0.0*
+Record the backend and toolchain when reporting a result. A passing example
+establishes behaviour for that case; wider support needs its own evidence.

@@ -131,3 +131,7 @@ State persists and is advanced by the solver. Parameters configure the model. In
 Run the Euler decay with half the step size; add a nonnegative-state check; express `dx/dt = v`, `dv/dt = -4x - 0.2v` as a `flow`; identify its state and derived energy; then compare Euler and RK4 results.
 
 Return to the [book contents](README.md).
+
+## Practice
+
+Exercises: [evolution](../tutorials/evolution.md). See the [exercise map](../tutorials/README.md) for the full sequence.
