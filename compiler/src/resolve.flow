@@ -2480,7 +2480,9 @@ function flowc_u64_to_hex(v: u64, buf: ptr<u8>) {
 # frontend change is not already visible as a version bump. Mixed into
 # every key so older entries become unreachable.
 # 2: a u64 payload checksum follows the five-word header (#736).
-const FLOWC_AST_CACHE_SCHEMA: i32 = 2
+# 3: `Enum.Variant` parses to the variant constant (#2184). A tree cached
+#    by an older flowc holds a field access there.
+const FLOWC_AST_CACHE_SCHEMA: i32 = 3
 
 # ASCII "FCAC" as a little-endian i32. Identifies a non-executable record.
 const FLOWC_AST_CACHE_MAGIC: i32 = 1128350534
