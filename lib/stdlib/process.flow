@@ -156,14 +156,16 @@ static char **flow_proc_env_v;
 static int32_t flow_proc_env_n;
 static wchar_t *flow_proc_env_snapshot;
 static size_t flow_proc_env_size;
+static SRWLOCK flow_proc_env_lock = SRWLOCK_INIT;
 static int32_t flow_proc_environ_count(void) {
+  AcquireSRWLockExclusive(&flow_proc_env_lock);
   wchar_t *block = GetEnvironmentStringsW();
-  if (!block) { return 0; }
+  if (!block) { ReleaseSRWLockExclusive(&flow_proc_env_lock); return 0; }
   int n = 0; size_t units = 1;
   for (wchar_t *p = block; *p; p += wcslen(p) + 1) { n++; units += wcslen(p) + 1; }
   if (flow_proc_env_snapshot && flow_proc_env_size == units &&
       memcmp(flow_proc_env_snapshot, block, units * sizeof(wchar_t)) == 0) {
-    FreeEnvironmentStringsW(block); return flow_proc_env_n;
+    FreeEnvironmentStringsW(block); ReleaseSRWLockExclusive(&flow_proc_env_lock); return flow_proc_env_n;
   }
   for (int i = 0; i < flow_proc_env_n; i++) { free(flow_proc_env_v[i]); }
   free(flow_proc_env_v); flow_proc_env_v = 0; flow_proc_env_n = 0;
@@ -176,7 +178,8 @@ static int32_t flow_proc_environ_count(void) {
     }
     flow_proc_env_v = v;
   }
-  return flow_proc_env_n;
+  int32_t count = flow_proc_env_n;
+  ReleaseSRWLockExclusive(&flow_proc_env_lock); return count;
 }
 static const char *flow_proc_environ_at(int32_t i) { return flow_proc_env_v[i]; }
 static size_t flow_proc_wkey(const wchar_t *s) {

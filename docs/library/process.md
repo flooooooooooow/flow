@@ -86,9 +86,10 @@ Only the child's three standard stream handles are inherited.
 
 A command with a timeout or `proc_new_group` joins a Windows job before
 its first thread resumes. A timeout terminates that job, including its
-descendants. The library reports its own timeout termination as exit code
-`-9` with `timed_out` set. Other Windows exit codes retain their signed
-32-bit representation. POSIX signal exit codes keep their existing meaning.
+descendants. A direct child terminated by the timeout has exit code `-9`.
+If it already exited while a descendant retained a stream, its exit code
+is preserved and `timed_out` is set. Other Windows exit codes retain their
+signed 32-bit representation. POSIX signal exit codes keep their existing meaning.
 
 Process, job, pipe and writer handles are released after the command
 finishes. A completed `ProcHandle` retains its result for repeated waits.
