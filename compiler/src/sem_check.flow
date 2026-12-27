@@ -36,6 +36,7 @@ import .token {
 }
 import .parser { Parser, flowc_parser_new, flowc_parse_expr }
 import .sem_cheader { sem_header_names }
+import .sem_lint { sem_lint_on, sem_lint_program, sem_own_check, sem_own_let }
 import .sem_util {
     SemIntVec, SemStrVec, SemStrMap, SemPtrVec,
     sem_s_len, sem_s_eq, sem_s_starts, sem_s_ends, sem_s_byte, sem_s_slice, sem_s_from, sem_s_span, sem_s_span_is,
@@ -4280,6 +4281,9 @@ function sem_check_var_decl(c: ptr<Sem>, s: i32) -> i32 {
         }
     }
     let ek: i32 = sem_tkind(c, expected2)
+    if ek == TK_STRUCT and sem_nk(c, init) == AST_CALL {
+        sem_own_let(c, s, sem_tstr(c, expected2))
+    }
     if ek == TK_SPAN or ek == TK_POINTER {
         let origin: string = sem_local_borrow_origin(c, init)
         if origin as ptr<u8> != null {
@@ -5311,6 +5315,7 @@ function sem_check_function(c: ptr<Sem>, fi: i32) {
     sem_check_block(c, sem_iv_get(c.fi_body, fi))
     let returns: ptr<SemIntVec> = c.return_sink
     c.return_sink = prev_sink
+    sem_own_check(c, sem_iv_get(c.fi_body, fi))
     let expected: i32 = sem_parse_type(c, sem_iv_get(c.fi_ret, fi))
     sem_set_pos(c, sem_iv_get(c.fi_node, fi))
     i = 0
@@ -6228,6 +6233,7 @@ function sem_verify_region_aliasing(c: ptr<Sem>) {
 }
 
 export function sem_check_program(c: ptr<Sem>) {
+    c.lint = sem_lint_on()
     sem_read_cimports(c)
     sem_check_string_escapes(c)
     sem_collect_types(c)
@@ -6251,6 +6257,7 @@ export function sem_check_program(c: ptr<Sem>) {
     if c.flight_profile {
         sem_verify_flight_profile(c)
     }
+    sem_lint_program(c)
 }
 
 function sem_verify_flight_profile(c: ptr<Sem>) {
@@ -6339,8 +6346,12 @@ function sem_werror() -> bool {
 # A warning inside the standard library (lib/stdlib, lib/runtime) is not
 # the program's to fix, so it is not shown, as a C compiler keeps quiet about
 # system headers. FLOWC_WARNINGS=all shows those too.
+# `flow lint` reads one file at a time, so it shows only that file's.
 function sem_warning_shown(c: ptr<Sem>, i: i32) -> bool {
     let m: i32 = sem_iv_get(c.warn_mod, i)
+    if c.lint {
+        return m == c.root_mod
+    }
     if m < 0 {
         return true
     }
@@ -6356,7 +6367,7 @@ function sem_warning_shown(c: ptr<Sem>, i: i32) -> bool {
 }
 
 function sem_werror_count(c: ptr<Sem>) -> i32 {
-    if sem_werror() == false {
+    if sem_werror() == false and c.lint == false {
         return 0
     }
     let mut n: i32 = 0

@@ -1,0 +1,49 @@
+# `using` frees a value when its block ends, last one first.
+import std.list { List }
+
+struct Tag { id: i32 }
+impl Tag {
+    function make(id: i32) -> Tag { return Tag { id: id } }
+    function free(self) { println("free", self.id) }
+}
+
+struct Pool { items: List<i32> }
+impl Pool {
+    function make(n: i32) -> Pool {
+        let mut items: List<i32> = List.new()
+        for i in 0..n { items.push(i * i) }
+        return Pool { items: items }
+    }
+    function total(self) -> i32 {
+        let mut s: i32 = 0
+        for x in self.items.items() { s = s + x }
+        return s
+    }
+    function free(&self) { self.items.free() println("pool") }
+}
+
+function early(n: i32) -> i32 {
+    using t = Tag.make(n)   # freed on both paths
+    if n > 5 { return t.id * 2 }
+    using u = Tag.make(n + 100)
+    return u.id
+}
+
+function sum(n: i32) -> i32 {
+    using p = Pool
+        .make(n)
+    return p.total()
+}
+
+function main() -> i32 {
+    println(early(9))
+    println(early(1))
+    println(sum(4))
+    for i in 0..2 { using t = Tag.make(i) println("in", t.id) }
+    using xs: List<i32> = List.new()
+    xs.push(4)
+    # The word is still a name.
+    let using = 3
+    println(xs.at(0) + using)
+    return 0
+}

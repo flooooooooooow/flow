@@ -1,0 +1,37 @@
+# What flow lint finds, and what it leaves alone.
+import std.list { List }
+import std.option { Option }
+import std.map { Map }
+
+struct Bag { items: List<i32> }
+
+function load() -> List<i32> {
+    let mut xs: List<i32> = List.new()
+    xs.push(1)
+    return xs
+}
+
+function idle(n: i32) -> i32 {
+    return n
+}
+
+function keep() -> Bag {
+    let items: List<i32> = List.new()
+    return Bag { items: items }
+}
+
+function main() -> i32 {
+    let a = load()
+    println(a.len)
+    let spare = 3
+    let mut fixed = 4
+    let mut n = 1
+    n += fixed
+    using b = load()
+    let kept = keep()
+    println(b.len, n, kept.items.len)
+    let c = load()  # lint: allow
+    println("{c.len}")
+    return 0
+    println(1)
+}

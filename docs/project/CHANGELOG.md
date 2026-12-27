@@ -4,6 +4,14 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- Compiler: `using xs = List.new()` declares a local that is freed when its block ends. Returning a
+  local that `using` or `defer` frees is an error. See `docs/library/memory.md`. Covered by
+  `tests/cgen/using_value.flow` and `tests/cgen/using_returned.flow`.
+- CLI: `flow lint` type-checks files and reports values that are never freed, unused locals, imports
+  and functions, `let mut` on a local that never changes, and statements that are never reached.
+  `# lint: allow` on a line accepts it. Covered by `tests/cgen/lint_findings.flow`.
+- CLI: `./flow` shows the compiler's messages when the command itself does not build.
+- Compiler: arrays of arrays with named sizes work as struct fields.
 - CLI: inside a project, `flow run`, `flow compile`, `flow debug`, `flow gfx` and `flow window` take
   the program from `flow.toml` when none is named. Build files go to the project's own `build/`, and
   `flow build` names the program after the package and shows the compiler's messages when it fails.

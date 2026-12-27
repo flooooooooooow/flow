@@ -1,0 +1,13 @@
+exit 0
+stdout free 9
+stdout 18
+stdout free 101
+stdout free 1
+stdout 101
+stdout pool
+stdout 14
+stdout in 0
+stdout free 0
+stdout in 1
+stdout free 1
+stdout 7

@@ -21,6 +21,7 @@ import "tools/flow_cli/toolchain.flow"
 import "tools/flow_cli/build.flow"
 import "tools/flow_cli/tests.flow"
 import "tools/flow_cli/commands.flow"
+import "tools/flow_cli/lint.flow"
 import "tools/flow_cli/help.flow"
 import "tools/flow_cli/tool.flow"
 import "tools/flow_cli/mlir_tools.flow"
@@ -250,6 +251,8 @@ function dispatch(c: string, args: ptr<ProcStrs>) -> i32 {
         return cmd_version()
     } elif is(c, "check") {
         return cmd_check(args)
+    } elif is(c, "lint") {
+        return cmd_lint(args)
     } elif is(c, "run") {
         return cmd_run(args)
     } elif is(c, "sync") {

@@ -1,0 +1,1 @@
+reject using_returned.flow:7:12: error: 'xs' is freed when its block ends

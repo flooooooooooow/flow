@@ -24,6 +24,53 @@ function main() -> i32 {
 
 Every successful heap allocation must be released exactly once unless ownership is transferred to an arena or another explicit owner.
 
+## Who frees a value
+
+A struct that holds memory has a method `free`. `List`, `Map` and `Set` have one. The code that makes
+such a value frees it, or hands it to code that does.
+
+`using` declares a local that is freed when its block ends, also after an early `return`, a `break` or
+a `?`. The last one declared is freed first.
+
+```flow
+import std.list { List }
+
+struct Scores { items: List<i32> }
+
+impl Scores {
+    function read(n: i32) -> Scores {
+        let mut items: List<i32> = List.new()
+        for i in 0..n { items.push(i * i) }
+        return Scores { items: items }
+    }
+    function best(self) -> i32 {
+        let mut top: i32 = 0
+        for x in self.items.items() { if x > top { top = x } }
+        return top
+    }
+    function free(&self) { self.items.free() }
+}
+
+function main() -> i32 {
+    using scores = Scores.read(5)
+    println(scores.best())
+    return 0
+}
+```
+
+`using name = value` means `let mut name = value` and `defer name.free()`.
+
+Three rules cover most programs:
+
+1. A local that stays in its block is declared with `using`.
+2. A function that returns the value, or stores it in another struct, declares it with `let mut`. The
+   caller or that struct frees it. `Scores.read` above does both.
+3. A function that only reads or changes the value takes it as `&xs`, and frees nothing.
+
+The compiler refuses to return a local that `using` or `defer` frees. `flow lint` reports a local that
+is never freed and never handed on. Neither follows a copy: after `let ys = xs`, the two share their
+memory, and one of them frees it.
+
 ## API surface
 
 The libc layer exposes `malloc`, `calloc`, `realloc`, and `free`. Typed helpers include `alloc_bytes`, `alloc_zeroed`, `alloc_i32`, `alloc_f32`, `alloc_f64`, memory copy/zero helpers, and layout helpers.

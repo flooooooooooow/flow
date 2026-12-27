@@ -1,0 +1,95 @@
+# @module compiler.using_lower
+# @means  Reads `using xs = List.new()`, a local that is freed when its block
+#         ends. each_lower.flow writes it, on its own line as before, as
+#
+#   let mut xs = List.new() defer xs.free()
+#
+# `using` stays an ordinary name everywhere else.
+
+import .src_scan {
+    scan_before, scan_ident_end, scan_is_ident, scan_opaque_end, scan_skip, scan_trim, scan_type_end,
+    scan_word_is
+}
+
+export struct UsingHead {
+    name_s: i32,
+    name_e: i32,
+    # Where the `defer` goes: past the value.
+    end: i32
+}
+
+# Read the declaration whose `using` is at src[i]. False when the word is
+# only a name.
+export function using_head(src: ptr<u8>, i: i32, n: i32, h: ptr<UsingHead>) -> bool {
+    let b: i32 = scan_before(src, i)
+    if b >= 0 and line_between(src, b, i) == false and src[b] != 123 and src[b] != 125 and src[b] != 59 {
+        return false
+    }
+    h.name_s = scan_skip(src, i + 5, n)
+    h.name_e = scan_ident_end(src, h.name_s, n)
+    if h.name_e == h.name_s or h.name_s == i + 5 or scan_word_is(src, h.name_s, n, "in") {
+        return false
+    }
+    let mut k: i32 = scan_skip(src, h.name_e, n)
+    if k < n and src[k] == 58 {
+        k = scan_skip(src, scan_type_end(src, k + 1, n), n)
+    }
+    if k + 1 >= n or src[k] != 61 or src[k + 1] == 61 {
+        return false
+    }
+    h.end = value_end(src, scan_skip(src, k + 1, n), n)
+    return true
+}
+
+# A newline sits between src[b] and src[i].
+function line_between(src: ptr<u8>, b: i32, i: i32) -> bool {
+    let mut k: i32 = b
+    while k < i {
+        if src[k] == 10 {
+            return true
+        }
+        k = k + 1
+    }
+    return false
+}
+
+# The end of the value that starts at s: its line, and the lines after it
+# while a bracket is open or an operator joins them.
+function value_end(src: ptr<u8>, s: i32, n: i32) -> i32 {
+    let mut depth: i32 = 0
+    let mut k: i32 = s
+    while k < n {
+        let c: i32 = src[k] as i32
+        if depth == 0 and (c == 35 or c == 59 or c == 125) {
+            break
+        }
+        let past: i32 = scan_opaque_end(src, k, n)
+        if past > k {
+            k = past
+            continue
+        }
+        if c == 40 or c == 91 or c == 123 {
+            depth = depth + 1
+        } elif c == 41 or c == 93 or c == 125 {
+            depth = depth - 1
+        } elif c == 10 and depth == 0 and joins(src, s, k, n) == false {
+            break
+        }
+        k = k + 1
+    }
+    return scan_trim(src, s, k)
+}
+
+# The line that ends at k goes on: it ends in an operator, or the next one
+# starts with `.` or `|>`.
+function joins(src: ptr<u8>, s: i32, k: i32, n: i32) -> bool {
+    let b: i32 = scan_before(src, k)
+    if b >= s {
+        let c: i32 = src[b] as i32
+        if c == 43 or c == 45 or c == 42 or c == 47 or c == 37 or c == 38 or c == 124 or c == 94 or c == 61 or c == 46 or c == 44 or c == 60 {
+            return true
+        }
+    }
+    let q: i32 = scan_skip(src, k, n)
+    return q + 1 < n and ((src[q] == 46 and scan_is_ident(src[q + 1] as i32)) or (src[q] == 124 and src[q + 1] == 62))
+}

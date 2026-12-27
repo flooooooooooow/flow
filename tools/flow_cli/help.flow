@@ -65,6 +65,7 @@ export function show_help() {
     outln("  transpile <program> [args...]  Run the Python MLIR transpiler (advanced flags)")
     outln("  fmt [--check] <files...>  Format FLOW source files in place")
     outln("                    (--check: list files that would change, exit 1)")
+    outln("  lint [FILE | DIR ...]  Type-check files and report leaks and dead code")
     outln("")
     outln("Testing:")
     outln("  test [flags]      Run FLOW tests (flowc + clang validate)")

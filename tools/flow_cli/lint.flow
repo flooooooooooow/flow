@@ -1,0 +1,125 @@
+# @module tools.flow_cli.lint
+# @means  `flow lint [FILE | DIR ...]`: type-check each file and report what
+#         compiler/src/sem_lint.flow finds in it. Without arguments it reads
+#         every .flow file of the project's src and tests.
+#
+# Exit 0 when nothing was found, 1 when something was, 2 on bad usage.
+
+import "tools/flow_cli/sys.flow"
+import "tools/flow_cli/toolchain.flow"
+import std.process { ProcCmd, ProcStrs }
+
+function lint_usage() {
+    outln("usage: flow lint [FILE | DIR ...]")
+    outln("")
+    outln("Type-check Flow files and report leaks and dead code in them:")
+    outln("  unfreed          a local that owns memory and is never freed")
+    outln("  unused-local     a local that is never read")
+    outln("  unused-import    an imported name that is never used")
+    outln("  unused-function  a function neither exported nor called")
+    outln("  needless-mut     `let mut` on a local that never changes")
+    outln("  unreachable      a statement after return, break or continue")
+    outln("")
+    outln("Without arguments: every file in the project's src and tests.")
+    outln("`# lint: allow` on a line accepts what that line does.")
+}
+
+function lint_collect(dir: string, into: ptr<ProcStrs>) {
+    let names: ptr<ProcStrs> = list_dir(dir)
+    let mut i: i32 = 0
+    while i < sl_len(names) {
+        let name: string = sl_get(names, i)
+        let p: string = dir + "/" + name
+        if is_dir(p) and not is_link(p) {
+            if not s_eq(name, "build") and not s_eq(name, "flow_packages") and not s_starts(name, ".") {
+                lint_collect(p, into)
+            }
+        } elif s_ends(name, ".flow") {
+            sl_push(into, p)
+        }
+        i = i + 1
+    }
+}
+
+# The findings in one file, printed. Their number.
+function lint_one(driver: string, file: string) -> i32 {
+    let here: string = cwd_physical()
+    let path: string = if s_starts(file, "/") { file } else { here + "/" + file }
+    let c: ptr<ProcCmd> = cmd(sl_of2(driver, "emit"))
+    cmd_env(c, "FLOWC_LINT", "1")
+    cmd_env(c, "FLOWC_BUNDLE", "1")
+    cmd_env(c, "FLOWC_TYPECHECK", "1")
+    cmd_env(c, "FLOWC_DIR", root())
+    cmd_env(c, "FLOWC_IN", path)
+    cmd_env(c, "FLOWC_OUT", "/dev/null")
+    let text: string = capture_merged(c)
+    let failed: bool = last_status() != 0
+    let lines: ptr<ProcStrs> = s_lines(text)
+    let mut n: i32 = 0
+    let mut i: i32 = 0
+    while i < sl_len(lines) {
+        let l: string = sl_get(lines, i)
+        i = i + 1
+        if s_len(l) == 0 or s_starts(l, "flowc ") {
+            continue
+        }
+        outln(if s_starts(l, here + "/") { s_from(l, s_len(here) + 1) } else { l })
+        n = n + 1
+    }
+    if failed and n == 0 {
+        outln(file + ": the compiler stopped without a message")
+        n = 1
+    }
+    return if failed { n } else { 0 }
+}
+
+export function cmd_lint(args: ptr<ProcStrs>) -> i32 {
+    let files: ptr<ProcStrs> = sl_new()
+    let mut i: i32 = 0
+    while i < sl_len(args) {
+        let a: string = sl_get(args, i)
+        i = i + 1
+        if s_eq(a, "-h") or s_eq(a, "--help") {
+            lint_usage()
+            return 0
+        }
+        if is_dir(a) {
+            lint_collect(a, files)
+        } elif is_file(a) and s_ends(a, ".flow") {
+            sl_push(files, a)
+        } else {
+            error("Not a .flow file or a directory: " + a)
+            return 2
+        }
+    }
+    if sl_len(args) == 0 {
+        let dir: string = project_dir()
+        if s_len(dir) == 0 {
+            error("No flow.toml here: name the files to lint.")
+            return 2
+        }
+        let at: string = if s_eq(dir, cwd_physical()) { "" } else { dir + "/" }
+        if is_dir(at + "src") {
+            lint_collect(at + "src", files)
+        }
+        if is_dir(at + "tests") {
+            lint_collect(at + "tests", files)
+        }
+    }
+    let driver: string = flow_resolve_flowc()
+    if s_len(driver) == 0 {
+        return 1
+    }
+    let mut n: i32 = 0
+    i = 0
+    while i < sl_len(files) {
+        n = n + lint_one(driver, sl_get(files, i))
+        i = i + 1
+    }
+    if n > 0 {
+        error(s_itoa(n) + " finding(s) in " + s_itoa(sl_len(files)) + " file(s)")
+        return 1
+    }
+    success(s_itoa(sl_len(files)) + " file(s), nothing found")
+    return 0
+}

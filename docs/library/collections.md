@@ -130,5 +130,5 @@ and `err()`.
 ## Copies and memory
 
 A `List` or a `Map` holds a pointer to its items. A copy points to the same ones until one of the two
-grows. Pass `&xs` to a function that changes the collection, and call `free` once. `defer xs.free()`
-right after the `let` does that on every way out of the function.
+grows. Pass `&xs` to a function that changes the collection, and call `free` once. `using xs = List.new()` does
+that when the block ends. See [Who frees a value](memory.md#who-frees-a-value).

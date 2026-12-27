@@ -10,7 +10,8 @@
 #   ~ REGEX    a line of the emitted C matches REGEX
 #   exit N     the C builds with cc and the program exits with N
 #   stdout T   ... and its stdout contains the line T (needs an exit line)
-#   reject T   flowc refuses the program and its output contains T
+#   reject T   flowc refuses the program and its output contains T; more
+#              than one line asks for each
 #   flags F    pass F to flowc_emit (--strict, --no-checks)
 #   env K=V    set K=V for flowc (FLOWC_DEBUG_INFO=1)
 #   explain F  the `flow explain` report (FLOWC_EXPLAIN=1, on stderr)
@@ -86,7 +87,7 @@ function main() -> i32 {
         let lines: ptr<ProcStrs> = s_lines(read_text(exp_path))
         let flags: ptr<ProcStrs> = sl_new()
         let envs: ptr<ProcStrs> = sl_new()
-        let mut reject: string = ""
+        let reject: ptr<ProcStrs> = sl_new()
         let mut li: i32 = 0
         while li < sl_len(lines) {
             let line: string = sl_get(lines, li)
@@ -94,7 +95,7 @@ function main() -> i32 {
             if s_starts(line, "flags ") {
                 sl_extend(flags, s_words(s_from(line, 6)))
             } elif s_starts(line, "reject ") {
-                reject = s_from(line, 7)
+                sl_push(reject, s_from(line, 7))
             } elif s_starts(line, "env ") {
                 sl_push(envs, s_from(line, 4))
             }
@@ -102,17 +103,22 @@ function main() -> i32 {
 
         let rc: i32 = run_to_file(emit_cmd(flags, envs, src, c), log, true)
         let bad: ptr<ProcStrs> = sl_new()
-        if s_len(reject) > 0 {
+        if sl_len(reject) > 0 {
             if rc == 0 {
-                sl_push(bad, "flowc accepted the program (want: reject " + reject + ")")
-            } elif not s_contains(read_text(log), reject) {
-                sl_push(bad, "rejection does not mention: " + reject)
+                sl_push(bad, "flowc accepted the program (want: reject " + sl_get(reject, 0) + ")")
+            } else {
+                let said: string = read_text(log)
+                for want in 0..sl_len(reject) {
+                    if not s_contains(said, sl_get(reject, want)) {
+                        sl_push(bad, "rejection does not mention: " + sl_get(reject, want))
+                    }
+                }
             }
         } elif rc != 0 {
             sl_push(bad, "flowc failed: " + tr_nl_to_space(tr_tail(read_text(log), 3)))
         }
 
-        if sl_len(bad) == 0 and s_len(reject) == 0 {
+        if sl_len(bad) == 0 and sl_len(reject) == 0 {
             let ctext: string = read_text(c)
             let mut built: bool = false
             let mut run_rc: string = ""

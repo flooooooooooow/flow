@@ -55,6 +55,7 @@ Options:
   transpile <program> [args...]  Run the Python MLIR transpiler (advanced flags)
   fmt [--check] <files...>  Format FLOW source files in place
                     (--check: list files that would change, exit 1)
+  lint [FILE | DIR ...]  Type-check files and report leaks and dead code
 
 Testing:
   test [flags]      Run FLOW tests (flowc + clang validate)

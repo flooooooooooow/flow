@@ -1,0 +1,9 @@
+env FLOWC_LINT=1
+reject 'a' is never freed: write `using a = ...`, or call a.free() [unfreed]
+reject 'Option' is imported and never used [unused-import]
+reject 'Map' is imported and never used [unused-import]
+reject function 'idle' is never called and is not exported [unused-function]
+reject 'spare' is never used [unused-local]
+reject 'fixed' never changes: write `let fixed` [needless-mut]
+reject this is never reached [unreachable]
+reject tc_errs=7

@@ -1,0 +1,624 @@
+# @module flowc.sem_lint
+# @means  What the checker says about values that own memory, and the other
+#         findings of `flow lint` (FLOWC_LINT=1).
+#
+# A local owns memory when its struct has a method `free` and a call made it.
+# Returning one that a `defer` or `using` frees is an error in every build.
+#
+# FLOWC_LINT=1 adds, for the program's own file:
+#
+#   unfreed          an owned local that is never freed or handed on
+#   unused-local     a local that is never read
+#   unused-import    an imported name that is never used
+#   unused-function  a function neither exported nor called
+#   needless-mut     `let mut` on a local that never changes
+#   unreachable      a statement after return, break or continue
+#
+# `# lint: allow` on a line accepts what that line does. A name that starts
+# with `_` is meant to be unused.
+#
+# Uses are read from the source text of the block that holds the local, so a
+# doubtful one counts as a use and stays quiet.
+
+import .ast {
+    AST_NONE, AST_FN, AST_BLOCK, AST_LET, AST_CALL, AST_IMPORT, AST_RETURN, AST_BREAK, AST_CONTINUE,
+    AST_EXPORT, AST_ATTR, AST_ARRAY_LIT
+}
+import .sem_model { Sem, sem_err, sem_warn, sem_set_mod, sem_nk, sem_na, sem_nb, sem_nstart, sem_nend, sem_nname, sem_nnext, sem_nival }
+import .sem_util {
+    SemIntVec, sem_iv_get, sem_iv_len, sem_iv_push, sem_iv_has, sem_s_ends, sem_s_eq, sem_s_find, sem_s_len, sem_s_slice, sem_s_starts,
+    sem_sv_get, sem_sv_len, sem_sv_push, sem_sv_setlen, sem_sm_get, sem_sm_has, sem_sm_put
+}
+import .src_scan { scan_before, scan_ident_end, scan_is_ident, scan_opaque_end, scan_skip, scan_text, scan_word_is }
+
+extern {
+    function getenv(name: string) -> string
+    function malloc(size: i64) -> ptr<u8>
+    function fopen(path: string, mode: string) -> ptr<void>
+    function fseek(fp: ptr<void>, at: i64, whence: i32) -> i32
+    function ftell(fp: ptr<void>) -> i64
+    function fread(p: ptr<u8>, size: i64, n: i64, fp: ptr<void>) -> i64
+    function fclose(fp: ptr<void>) -> i32
+}
+
+export function sem_lint_on() -> bool {
+    let v: string = getenv("FLOWC_LINT")
+    return v as ptr<u8> != null and sem_s_eq(v, "1")
+}
+
+# --- Text -------------------------------------------------------------------
+
+function lint_allowed(c: ptr<Sem>, pos: i32) -> bool {
+    let mut e: i32 = pos
+    while c.src[e] != 0 and c.src[e] != 10 {
+        e = e + 1
+    }
+    return sem_s_find(scan_text(c.src, pos, e), "lint: allow", 0) >= 0
+}
+
+function lint_say(c: ptr<Sem>, pos: i32, msg: string) {
+    if lint_allowed(c, pos) == false {
+        c.pos = pos
+        sem_warn(c, msg)
+    }
+}
+
+# The next use of `name` as a whole word in [i, e), or -1. A field `.name` or
+# a label `name:` of a struct literal is another thing.
+function lint_next(src: ptr<u8>, i: i32, e: i32, name: string) -> i32 {
+    let mut k: i32 = i
+    while k < e {
+        let past: i32 = scan_opaque_end(src, k, e)
+        if past > k {
+            # Interpolation reads names inside a string.
+            if src[k] != 35 {
+                let at: i32 = lint_in_string(src, k + 1, past - 1, name)
+                if at >= 0 {
+                    return at
+                }
+            }
+            k = past
+            continue
+        }
+        if scan_is_ident(src[k] as i32) == false {
+            k = k + 1
+            continue
+        }
+        let w: i32 = scan_ident_end(src, k, e)
+        if scan_word_is(src, k, w, name) {
+            let b: i32 = scan_before(src, k)
+            let field: bool = b >= 0 and src[b] == 46 and (b == 0 or src[b - 1] != 46)
+            let a: i32 = scan_skip(src, w, e)
+            let label: bool = a < e and src[a] == 58 and b >= 0 and (src[b] == 123 or src[b] == 44)
+            if field == false and label == false {
+                return k
+            }
+        }
+        k = w
+    }
+    return 0 - 1
+}
+
+function lint_in_string(src: ptr<u8>, s: i32, e: i32, name: string) -> i32 {
+    let mut depth: i32 = 0
+    let mut k: i32 = s
+    while k < e {
+        if src[k] == 123 {
+            depth = depth + 1
+        } elif src[k] == 125 {
+            depth = depth - 1
+        } elif depth > 0 and scan_is_ident(src[k] as i32) {
+            let w: i32 = scan_ident_end(src, k, e)
+            if scan_word_is(src, k, w, name) {
+                return k
+            }
+            k = w
+            continue
+        }
+        k = k + 1
+    }
+    return 0 - 1
+}
+
+# The end of the block that holds position i.
+function lint_scope_end(src: ptr<u8>, i: i32, e: i32) -> i32 {
+    let mut depth: i32 = 0
+    let mut k: i32 = i
+    while k < e {
+        let past: i32 = scan_opaque_end(src, k, e)
+        if past > k {
+            k = past
+            continue
+        }
+        if src[k] == 123 {
+            depth = depth + 1
+        } elif src[k] == 125 {
+            depth = depth - 1
+            if depth < 0 {
+                return k
+            }
+        }
+        k = k + 1
+    }
+    return e
+}
+
+# --- Ownership --------------------------------------------------------------
+
+# T has a method `free`: impl_lower.flow made it a function T_<impl>_free.
+function lint_has_free(c: ptr<Sem>, ty: string) -> bool {
+    if sem_sm_has(c.own_types, ty) {
+        return sem_sm_get(c.own_types, ty) == 1
+    }
+    let head: string = ty + "_"
+    let mut found: i32 = 0
+    let mut i: i32 = 0
+    while i < sem_sv_len(c.fi_name) and found == 0 {
+        let f: string = sem_sv_get(c.fi_name, i)
+        if sem_s_ends(f, "_free") and sem_s_starts(f, head) and sem_s_len(f) > sem_s_len(ty) + 6 {
+            found = 1
+        }
+        i = i + 1
+    }
+    sem_sm_put(c.own_types, ty, found)
+    return found == 1
+}
+
+# The struct with a method `free` that type `ty` is made of, or "". A generic
+# struct is spelled with its arguments: `List_i32` for `List<i32>`.
+function lint_owner(c: ptr<Sem>, ty: string) -> string {
+    let mut n: i32 = sem_s_len(ty)
+    let src: ptr<u8> = ty as ptr<u8>
+    while n > 0 {
+        let base: string = sem_s_slice(ty, 0, n)
+        if lint_has_free(c, base) {
+            return base
+        }
+        n = n - 1
+        while n > 0 and src[n] != 95 {
+            n = n - 1
+        }
+    }
+    return ""
+}
+
+# The call `e` makes a value, where a method that answers with a part of its
+# receiver lends one.
+function lint_makes(c: ptr<Sem>, e: i32) -> bool {
+    if e == AST_NONE or sem_nk(c, e) != AST_CALL {
+        return false
+    }
+    let name: string = sem_nname(c, e)
+    let mut i: i32 = 0
+    while i < sem_sv_len(c.fi_name) {
+        if sem_s_eq(sem_sv_get(c.fi_name, i), name) {
+            let body: i32 = sem_iv_get(c.fi_body, i)
+            if body < 0 {
+                return false
+            }
+            let m: i32 = sem_iv_get(c.fi_mod, i)
+            let src: ptr<u8> = c.m_src[m]
+            let text: string = scan_text(src, c.m_ar[m].nodes[body].start, c.m_ar[m].nodes[body].end)
+            return sem_s_find(text, "return self", 0) < 0
+        }
+        i = i + 1
+    }
+    return false
+}
+
+# sem_check_var_decl found a local of type `ty`: remember it when it may own
+# memory. sem_own_check looks at its uses once the function is checked.
+export function sem_own_let(c: ptr<Sem>, s: i32, ty: string) {
+    let base: string = lint_owner(c, ty)
+    if sem_s_len(base) > 0 and sem_iv_has(c.own_lets, s) == false and lint_makes(c, sem_nb(c, s)) {
+        sem_iv_push(c.own_lets, s)
+        sem_sv_push(c.own_names, base)
+    }
+}
+
+const USE_NONE: i32 = 0
+const USE_FREED: i32 = 1
+const USE_MOVED: i32 = 2
+const USE_RETURNED: i32 = 3
+
+# The name of the call whose arguments hold position k, or "".
+function lint_callee(src: ptr<u8>, k: i32, stop: i32) -> string {
+    let mut depth: i32 = 0
+    let mut i: i32 = k - 1
+    while i > stop {
+        let c: i32 = src[i] as i32
+        if c == 41 or c == 93 or c == 125 {
+            depth = depth + 1
+        } elif c == 40 or c == 91 or c == 123 {
+            depth = depth - 1
+            if depth < 0 {
+                if c != 40 {
+                    return ""
+                }
+                let mut e: i32 = i
+                if src[e - 1] == 62 {
+                    let mut angle: i32 = 0
+                    while e > stop {
+                        e = e - 1
+                        if src[e] == 62 {
+                            angle = angle + 1
+                        } elif src[e] == 60 {
+                            angle = angle - 1
+                            if angle == 0 {
+                                break
+                            }
+                        }
+                    }
+                }
+                let mut b: i32 = e
+                while b > stop and scan_is_ident(src[b - 1] as i32) {
+                    b = b - 1
+                }
+                return scan_text(src, b, e)
+            }
+        } elif depth == 0 and c == 10 {
+            return ""
+        }
+        i = i - 1
+    }
+    return ""
+}
+
+function lint_frees(callee: string) -> bool {
+    return sem_s_ends(callee, "free") or sem_s_find(callee, "destroy", 0) >= 0 or sem_s_find(callee, "drop", 0) >= 0 or sem_s_find(callee, "close", 0) >= 0 or sem_s_find(callee, "release", 0) >= 0
+}
+
+# The word `w` stands before position k on its line.
+function lint_line_word(src: ptr<u8>, k: i32, w: string) -> bool {
+    let mut s: i32 = k
+    while s > 0 and src[s - 1] != 10 {
+        s = s - 1
+    }
+    let mut i: i32 = s
+    while i < k {
+        if scan_is_ident(src[i] as i32) {
+            let e: i32 = scan_ident_end(src, i, k)
+            if scan_word_is(src, i, e, w) {
+                return true
+            }
+            i = e
+            continue
+        }
+        i = i + 1
+    }
+    return false
+}
+
+# What the use of a local of type `ty` at [k, e) does with its memory.
+function lint_use(src: ptr<u8>, k: i32, e: i32, lo: i32, hi: i32, ty: string) -> i32 {
+    let callee: string = lint_callee(src, k, lo)
+    let b: i32 = scan_before(src, k)
+    let a: i32 = scan_skip(src, e, hi)
+    if sem_s_len(callee) > 0 and lint_frees(callee) {
+        return USE_FREED
+    }
+    if a + 1 < hi and src[a] == 46 and src[a + 1] != 46 {
+        # A field: its pointer may be handed on.
+        let f: i32 = scan_ident_end(src, a + 1, hi)
+        if scan_word_is(src, a + 1, f, "free") {
+            return USE_FREED
+        }
+        return if sem_s_len(callee) == 0 and (lint_line_word(src, k, "return") or (b >= 0 and src[b] == 61)) { USE_MOVED } else { USE_NONE }
+    }
+    if b >= 0 and src[b] == 38 {
+        return USE_NONE
+    }
+    if sem_s_starts(callee, ty + "_") {
+        return USE_NONE
+    }
+    if sem_s_len(callee) == 0 and lint_line_word(src, k, "return") {
+        return USE_RETURNED
+    }
+    return USE_MOVED
+}
+
+# Look at the uses of every local sem_own_let kept.
+export function sem_own_check(c: ptr<Sem>, body: i32) {
+    let lets: ptr<SemIntVec> = c.own_lets
+    let hi: i32 = if body >= 0 { sem_nend(c, body) } else { 0 }
+    let mut i: i32 = 0
+    while i < sem_iv_len(lets) {
+        let s: i32 = sem_iv_get(lets, i)
+        let name: string = sem_nname(c, s)
+        let ty: string = sem_sv_get(c.own_names, i)
+        let from: i32 = sem_nend(c, s)
+        let end: i32 = lint_scope_end(c.src, from, hi)
+        let mut deferred: i32 = 0 - 1
+        let mut seen: i32 = USE_NONE
+        let mut k: i32 = lint_next(c.src, from, end, name)
+        while k >= 0 {
+            let e: i32 = k + sem_s_len(name)
+            let use: i32 = lint_use(c.src, k, e, sem_nstart(c, s), end, ty)
+            if use == USE_FREED and deferred < 0 and lint_line_word(c.src, k, "defer") {
+                deferred = k
+            }
+            if use == USE_RETURNED and deferred >= 0 and lint_allowed(c, k) == false {
+                c.pos = k
+                sem_err(c, "'" + name + "' is freed when its block ends, so it cannot be returned: declare it with `let mut` and leave out the `defer`, and the caller frees it")
+            }
+            if use > seen {
+                seen = use
+            }
+            k = lint_next(c.src, e, end, name)
+        }
+        if seen == USE_NONE and c.lint and c.cm == c.root_mod {
+            lint_say(c, sem_nstart(c, s), "'" + name + "' is never freed: write `using " + name + " = ...`, or call " + name + ".free() [unfreed]")
+        }
+        i = i + 1
+    }
+    lets.len = 0
+    sem_sv_setlen(c.own_names, 0)
+}
+
+# --- The other findings -----------------------------------------------------
+
+# The file at `path` as it was written, 0-terminated, or null.
+function lint_file(path: string) -> ptr<u8> {
+    let fp: ptr<void> = fopen(path, "rb")
+    if fp == null {
+        return null
+    }
+    let _s: i32 = fseek(fp, 0, 2)
+    let size: i64 = ftell(fp)
+    let _r: i32 = fseek(fp, 0, 0)
+    let text: ptr<u8> = malloc(size + 1)
+    let got: i64 = fread(text, 1, size, fp)
+    text[got] = 0
+    let _c: i32 = fclose(fp)
+    return text
+}
+
+# `name` stands in the file outside its imports. The checked text will not do:
+# a constant that sizes an array and the trait of an `impl` are gone from it.
+# imports true: the imports count too.
+function lint_named(src: ptr<u8>, name: string, imports: bool) -> bool {
+    let mut e: i32 = 0
+    while src[e] != 0 {
+        e = e + 1
+    }
+    let mut k: i32 = 0
+    while k < e {
+        if src[k] == 35 {
+            k = scan_opaque_end(src, k, e)
+            continue
+        }
+        if scan_is_ident(src[k] as i32) == false {
+            k = k + 1
+            continue
+        }
+        let w: i32 = scan_ident_end(src, k, e)
+        if imports == false and scan_word_is(src, k, w, "import") and (k == 0 or src[k - 1] == 10) {
+            k = w
+            while k < e and src[k] != 10 and src[k] != 123 {
+                k = k + 1
+            }
+            while k < e and src[k] != 125 and lint_in_braces(src, w, k + 1) {
+                k = k + 1
+            }
+            continue
+        }
+        if scan_word_is(src, k, w, name) {
+            return true
+        }
+        k = w
+    }
+    return false
+}
+
+# A `{` in [s, k) is still open at k.
+function lint_in_braces(src: ptr<u8>, s: i32, k: i32) -> bool {
+    let mut i: i32 = k - 1
+    while i >= s {
+        if src[i] == 125 {
+            return false
+        }
+        if src[i] == 123 {
+            return true
+        }
+        i = i - 1
+    }
+    return false
+}
+
+# The names in the braces of the import at node `im`.
+function lint_import(c: ptr<Sem>, im: i32, written: ptr<u8>) {
+    let e: i32 = sem_nend(c, im)
+    let mut k: i32 = sem_nstart(c, im)
+    while k < e and c.src[k] != 123 and c.src[k] != 10 {
+        k = k + 1
+    }
+    if k >= e or c.src[k] != 123 {
+        return
+    }
+    k = scan_skip(c.src, k + 1, e)
+    while k < e and c.src[k] != 125 {
+        if scan_is_ident(c.src[k] as i32) == false {
+            k = scan_skip(c.src, k + 1, e)
+            continue
+        }
+        let at: i32 = k
+        let w: i32 = scan_ident_end(c.src, k, e)
+        k = scan_skip(c.src, w, e)
+        let name: string = scan_text(c.src, at, w)
+        if lint_named(written, name, true) and lint_named(written, name, false) == false {
+            lint_say(c, at, "'" + name + "' is imported and never used [unused-import]")
+        }
+    }
+}
+
+# A local declared by the compiler for a rewritten statement.
+function lint_made(name: string) -> bool {
+    return sem_s_starts(name, "_") or sem_s_starts(name, "each_") or sem_s_find(name, "__", 0) >= 0
+}
+
+# The local whose name ends at e is written, or its address is taken, at k.
+function lint_changes(src: ptr<u8>, k: i32, e: i32, hi: i32) -> bool {
+    let b: i32 = scan_before(src, k)
+    if b >= 0 and src[b] == 38 {
+        return true
+    }
+    let mut i: i32 = e
+    while i < hi {
+        i = scan_skip(src, i, hi)
+        if i >= hi {
+            return false
+        }
+        if src[i] == 91 {
+            let mut depth: i32 = 0
+            while i < hi {
+                if src[i] == 91 {
+                    depth = depth + 1
+                } elif src[i] == 93 {
+                    depth = depth - 1
+                    if depth == 0 {
+                        break
+                    }
+                }
+                i = i + 1
+            }
+            i = i + 1
+            continue
+        }
+        if src[i] == 46 and i + 1 < hi and scan_is_ident(src[i + 1] as i32) {
+            i = scan_ident_end(src, i + 1, hi)
+            # A method that is still a method may change its receiver.
+            if i < hi and src[i] == 40 {
+                return true
+            }
+            continue
+        }
+        break
+    }
+    if i + 1 >= hi {
+        return false
+    }
+    if src[i] == 61 {
+        return src[i + 1] != 61
+    }
+    # `x += 1` and its kind.
+    let o: i32 = src[i] as i32
+    return src[i + 1] == 61 and (o == 43 or o == 45 or o == 42 or o == 47 or o == 37 or o == 38 or o == 124 or o == 94)
+}
+
+function lint_local(c: ptr<Sem>, s: i32, hi: i32) {
+    let name: string = sem_nname(c, s)
+    if lint_made(name) {
+        return
+    }
+    let from: i32 = sem_nend(c, s)
+    let end: i32 = lint_scope_end(c.src, from, hi)
+    let mut k: i32 = lint_next(c.src, from, end, name)
+    if k < 0 {
+        lint_say(c, sem_nstart(c, s), "'" + name + "' is never used [unused-local]")
+        return
+    }
+    if sem_nival(c, s) != 1 or sem_nb(c, s) == AST_NONE {
+        return
+    }
+    while k >= 0 {
+        let e: i32 = k + sem_s_len(name)
+        # A store through an array reaches it by any call that takes it, and
+        # `using` always writes `let mut`.
+        if lint_line_word(c.src, k, "defer") or lint_changes(c.src, k, e, end) or sem_nk(c, sem_nb(c, s)) == AST_ARRAY_LIT {
+            return
+        }
+        k = lint_next(c.src, e, end, name)
+    }
+    lint_say(c, sem_nstart(c, s), "'" + name + "' never changes: write `let " + name + "` [needless-mut]")
+}
+
+function lint_unreachable(c: ptr<Sem>, block: i32) {
+    let mut s: i32 = sem_na(c, block)
+    while s != AST_NONE {
+        let k: i32 = sem_nk(c, s)
+        let next: i32 = sem_nnext(c, s)
+        if next != AST_NONE and (k == AST_RETURN or k == AST_BREAK or k == AST_CONTINUE) {
+            lint_say(c, sem_nstart(c, next), "this is never reached [unreachable]")
+            return
+        }
+        s = next
+    }
+}
+
+# The function `f` carries an attribute, so something outside may call it.
+function lint_has_attr(c: ptr<Sem>, f: i32) -> bool {
+    let mut i: i32 = 0
+    while i < c.ar.len {
+        if sem_nk(c, i) == AST_ATTR and sem_nb(c, i) == f {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+function lint_function(c: ptr<Sem>, f: i32, len: i32) {
+    let name: string = sem_nname(c, f)
+    if sem_s_eq(name, "main") or sem_s_starts(name, "test") or sem_s_starts(name, "_") or lint_has_attr(c, f) {
+        return
+    }
+    let at: i32 = c.ar.nodes[f].name_start
+    if lint_line_word(c.src, at, "export") {
+        return
+    }
+    if lint_next(c.src, 0, at, name) < 0 and lint_next(c.src, at + sem_s_len(name), len, name) < 0 {
+        lint_say(c, sem_nstart(c, f), "function '" + name + "' is never called and is not exported [unused-function]")
+    }
+}
+
+# A method: its name is made of its type's, and a trait may ask for it.
+function lint_is_method(c: ptr<Sem>, f: i32) -> bool {
+    let mut s: i32 = sem_nstart(c, f)
+    while s > 0 and c.src[s - 1] != 10 {
+        s = s - 1
+    }
+    return c.src[s] == 32 or c.src[s] == 9
+}
+
+# FLOWC_LINT=1: the findings about the program's own file.
+export function sem_lint_program(c: ptr<Sem>) {
+    if c.lint == false or c.root_mod < 0 {
+        return
+    }
+    sem_set_mod(c, c.root_mod)
+    let mut len: i32 = 0
+    while c.src[len] != 0 {
+        len = len + 1
+    }
+    let written: ptr<u8> = lint_file(c.m_path[c.root_mod])
+    let mut exports: bool = false
+    let mut has_main: bool = false
+    let mut i: i32 = 0
+    while i < c.ar.len {
+        if sem_nk(c, i) == AST_EXPORT {
+            exports = true
+        }
+        if sem_nk(c, i) == AST_FN and sem_s_eq(sem_nname(c, i), "main") {
+            has_main = true
+        }
+        i = i + 1
+    }
+    i = 0
+    while i < c.ar.len {
+        let k: i32 = sem_nk(c, i)
+        if k == AST_IMPORT and written != null {
+            lint_import(c, i, written)
+        } elif k == AST_BLOCK {
+            lint_unreachable(c, i)
+        } elif k == AST_FN {
+            let body: i32 = c.ar.nodes[i].c
+            # A file that exports nothing lends every name to its importers.
+            if body != AST_NONE and (exports or has_main) and lint_is_method(c, i) == false {
+                lint_function(c, i, len)
+            }
+        } elif k == AST_LET {
+            lint_local(c, i, len)
+        }
+        i = i + 1
+    }
+}

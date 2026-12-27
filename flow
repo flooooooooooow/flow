@@ -23,7 +23,12 @@ if [ ! -x "$bin" ] || [ -n "$(find "$root/tools/flow_cli" "$root/lib/stdlib/proc
         mv -f "$boot.tmp.$$" "$boot"
     fi
     (cd "$root" && FLOWC_BUNDLE=1 FLOWC_DIR=. FLOWC_TYPECHECK=1 FLOWC_IN=tools/flow_cli/main.flow \
-        FLOWC_OUT="$bin.tmp.$$.c" "$boot" >/dev/null)
+        FLOWC_OUT="$bin.tmp.$$.c" "$boot" >"$bin.tmp.$$.log") || {
+        cat "$bin.tmp.$$.log" >&2
+        rm -f "$bin.tmp.$$.log" "$bin.tmp.$$.c"
+        exit 1
+    }
+    rm -f "$bin.tmp.$$.log"
     "${CC:-cc}" -O1 -w -o "$bin.tmp.$$" "$bin.tmp.$$.c" -lm
     rm -f "$bin.tmp.$$.c"
     mv -f "$bin.tmp.$$" "$bin"

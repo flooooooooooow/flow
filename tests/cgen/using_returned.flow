@@ -1,0 +1,17 @@
+# A value that is freed when its block ends cannot be returned.
+import std.list { List }
+
+function numbers() -> List<i32> {
+    using xs: List<i32> = List.new()
+    xs.push(1)
+    return xs
+}
+
+function size() -> i32 {
+    using xs = numbers()
+    return xs.len
+}
+
+function main() -> i32 {
+    return size()
+}

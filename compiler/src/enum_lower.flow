@@ -526,10 +526,12 @@ function en_static(p: ptr<EnumPass>, i: i32, stop: i32) -> i32 {
     if k < stop and src[k] == 60 {
         k = scan_angle_end(src, k, stop)
     }
-    if k >= stop or src[k] != 46 {
+    # The `.` may start the next line; what is between is kept before the name.
+    let dot: i32 = scan_skip(src, k, stop)
+    if dot >= stop or src[dot] != 46 {
         return i
     }
-    let ns: i32 = k + 1
+    let ns: i32 = dot + 1
     let ne: i32 = scan_ident_end(src, ns, stop)
     if ne >= stop or (src[ne] != 40 and src[ne] != 60) {
         return i
@@ -542,6 +544,7 @@ function en_static(p: ptr<EnumPass>, i: i32, stop: i32) -> i32 {
             if s[0].generic[j] == 1 and sem_s_len(targs) == 0 {
                 targs = en_instance(s[0].ty[j], en_wanted(p, i))
             }
+            en_puts(p, scan_text(src, k, dot))
             if src[ne] == 60 and sem_s_len(targs) > 0 {
                 # Its own type arguments come after those of the type.
                 let a: i32 = scan_angle_end(src, ne, stop)
