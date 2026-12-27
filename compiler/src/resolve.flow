@@ -478,6 +478,12 @@ function flowc_impl_put_span(out: ptr<u8>, o: i32, cap: i32, src: ptr<u8>, s: i3
     return k
 }
 
+# ` #mpl Trait for Type {` for the header src[s, e).
+function flowc_impl_put_marker(out: ptr<u8>, o0: i32, cap: i32, src: ptr<u8>, s: i32, e: i32) -> i32 {
+    let o: i32 = flowc_impl_put(out, flowc_impl_put(out, o0, cap, 32), cap, 35)
+    return flowc_impl_put_span(out, o, cap, src, s + 1, e)
+}
+
 export function flowc_impl_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> i32 {
     # Nothing to do unless some line starts with `impl`.
     let mut found: i32 = 0
@@ -505,6 +511,8 @@ export function flowc_impl_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> i3
         return n
     }
     let mut o: i32 = 0
+    let mut late_s: i32 = 0
+    let mut late_e: i32 = 0
     i = 0
     bol = 1
     while i < n and o >= 0 {
@@ -558,6 +566,17 @@ export function flowc_impl_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> i3
                             one_line = 0
                         }
                         h = h + 1
+                    }
+                    # A method on the header's own line would vanish into the
+                    # comment: then the marker goes to the end of that line.
+                    h = lb + 1
+                    while h < n and (src[h] == 32 or src[h] == 9) {
+                        h = h + 1
+                    }
+                    if one_line == 1 and h < n and src[h] != 10 and src[h] != 13 and src[h] != 35 {
+                        one_line = 0
+                        late_s = i
+                        late_e = lb + 1
                     }
                     h = i
                     while h <= lb {
@@ -646,6 +665,10 @@ export function flowc_impl_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> i3
                             }
                             continue
                         }
+                        if d == 10 and late_e > 0 {
+                            o = flowc_impl_put_marker(out, o, cap, src, late_s, late_e)
+                            late_e = 0
+                        }
                         o = flowc_impl_put(out, o, cap, src[k])
                         k = k + 1
                     }
@@ -656,6 +679,10 @@ export function flowc_impl_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> i3
             }
         }
         if done == 0 {
+            if c == 10 and late_e > 0 {
+                o = flowc_impl_put_marker(out, o, cap, src, late_s, late_e)
+                late_e = 0
+            }
             o = flowc_impl_put(out, o, cap, src[i])
             if c == 10 {
                 bol = 1
@@ -2859,6 +2886,9 @@ function flowc_resolve_add_decls(arena: AstArena, root: i32, src: ptr<u8>, own_l
         }
         let s: i32 = arena.nodes[d].start
         let e: i32 = arena.nodes[d].end
+        if arena.nodes[d].kind == AST_FN and arena.nodes[d].c != AST_NONE and s >= 0 and e <= own_len {
+            n = flowc_resolve_add_impl_decl(arena, src, d, decl, decl_cap, n)
+        }
         if arena.nodes[d].kind == AST_STRUCT and arena.nodes[d].b == AST_NONE and s >= 0 and e > s and e <= own_len and n + (e - s) + 2 < decl_cap {
             decl[n] = 10
             n = n + 1
@@ -2875,6 +2905,45 @@ function flowc_resolve_add_decls(arena: AstArena, root: i32, src: ptr<u8>, own_l
         item = arena.nodes[item].next
     }
     return n
+}
+
+# When function f came from an `impl Trait for Type` block, append its marker
+# and its header, so a later module can call it as a method.
+function flowc_resolve_add_impl_decl(arena: AstArena, src: ptr<u8>, f: i32, decl: ptr<u8>, decl_cap: i32, len: i32) -> i32 {
+    let fs: i32 = arena.nodes[f].name_start
+    let fe: i32 = arena.nodes[f].name_end
+    let mut i: i32 = 0
+    while src[i] != 0 {
+        if src[i] == 35 and src[i + 1] == 109 and src[i + 2] == 112 and src[i + 3] == 108 and src[i + 4] == 32 {
+            let mut n: i32 = i
+            while src[n] != 0 {
+                n = n + 1
+            }
+            let ts: i32 = flowc_impl_skip_ws(src, i + 5, n)
+            let te: i32 = flowc_impl_ident_end(src, ts, n)
+            let ys: i32 = flowc_impl_skip_ws(src, flowc_impl_skip_ws(src, te, n) + 3, n)
+            let ye: i32 = flowc_impl_ident_end(src, ys, n)
+            let tr: i32 = fs + ye - ys + 1
+            if te > ts and ye > ys and tr + te - ts < fe and src[tr - 1] == 95 and src[tr + te - ts] == 95 {
+                if flowc_resolve_span_eq(src, fs, tr - 1, src, ys, ye) == 1 and flowc_resolve_span_eq(src, tr, tr + te - ts, src, ts, te) == 1 {
+                    let hs: i32 = arena.nodes[f].start
+                    let he: i32 = arena.nodes[arena.nodes[f].c].start
+                    if len + (ye - i) + (he - hs) + 6 >= decl_cap {
+                        return len
+                    }
+                    let mut o: i32 = flowc_impl_put(decl, len, decl_cap, 10)
+                    o = flowc_impl_put_span(decl, o, decl_cap, src, i, ye)
+                    o = flowc_impl_put(decl, o, decl_cap, 10)
+                    o = flowc_impl_put_span(decl, o, decl_cap, src, hs, he)
+                    o = flowc_impl_put(decl, o, decl_cap, 10)
+                    decl[o] = 0
+                    return o
+                }
+            }
+        }
+        i = i + 1
+    }
+    return len
 }
 
 # Drop the program items that start at or after `from`: the declarations

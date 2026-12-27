@@ -1,0 +1,8 @@
+# Trait methods whose impl is in an imported module.
+import "tests/fixtures/trait_import/shapes.flow"
+function use_ptr(p: ptr<Sq>) -> f64 { return p.area() }
+function main() -> i32 {
+    let mut a: Sq = mk(3.0)
+    println(a.area(), mk(2.0).area(), use_ptr(&a))
+    return 0
+}

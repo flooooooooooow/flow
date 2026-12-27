@@ -160,9 +160,10 @@ function sem_set_pos(c: ptr<Sem>, node: i32) {
 function sem_impl_markers(c: ptr<Sem>, offs: ptr<SemIntVec>, traits: ptr<SemStrVec>, types: ptr<SemStrVec>) {
     let src: ptr<u8> = c.src
     let mut i: i32 = 0
+    let mut line: i32 = 0
     let mut bol: bool = true
     while src[i] != 0 {
-        if bol and src[i] == 35 and src[i + 1] == 109 and src[i + 2] == 112 and src[i + 3] == 108 and src[i + 4] == 32 {
+        if src[i] == 35 and src[i + 1] == 109 and src[i + 2] == 112 and src[i + 3] == 108 and src[i + 4] == 32 {
             # #mpl Trait for Type {
             let mut k: i32 = i + 5
             let ts: i32 = k
@@ -182,13 +183,15 @@ function sem_impl_markers(c: ptr<Sem>, offs: ptr<SemIntVec>, traits: ptr<SemStrV
                 while sem_s_is_alpha(src[k] as i32) or sem_s_is_digit(src[k] as i32) {
                     k = k + 1
                 }
-                sem_iv_push(offs, i)
+                # A marker after the methods of its line covers the line.
+                sem_iv_push(offs, if bol { i } else { line })
                 sem_sv_push(traits, sem_s_span(src, ts, te))
                 sem_sv_push(types, sem_s_span(src, ys, k))
             }
         }
         if src[i] == 10 {
             bol = true
+            line = i
         } elif src[i] != 32 and src[i] != 9 {
             bol = false
         }
@@ -2697,7 +2700,13 @@ function sem_check_function_call(c: ptr<Sem>, name: string, args: ptr<SemIntVec>
             if fits {
                 let mut j: i32 = 0
                 while j < np and j < arg_types.len and fits {
-                    if sem_is_compatible(c, arg_types.data[j], sem_ty_param(c.t, cand, j)) == false {
+                    let want: i32 = sem_ty_param(c.t, cand, j)
+                    if j == 0 and recv_call and sem_tkind(c, arg_types.data[j]) == TK_POINTER and sem_sm_has(c.impl_fn_trait, name) and sem_ty_eq(c.t, sem_telem(c, arg_types.data[j]), want) {
+                        # `p.m()` on a ptr<T> passes *p to an impl's self.
+                        fits = true
+                    } elif sem_literal_fits_span(c, args.data[j], arg_types.data[j], want) {
+                        fits = true
+                    } elif sem_is_compatible(c, arg_types.data[j], want) == false {
                         fits = false
                     } elif (j > 0 or recv_call == false) and sem_struct_for_pointer(c, arg_types.data[j], sem_ty_param(c.t, cand, j)) {
                         fits = false
@@ -2877,6 +2886,24 @@ function sem_struct_for_pointer(c: ptr<Sem>, actual: i32, expected: i32) -> bool
         return false
     }
     return true
+}
+
+# True for an array literal of numbers given for a span of the same family:
+# `[1.0, 2.0]` for a span<f64>. The literal takes the element type wanted.
+function sem_literal_fits_span(c: ptr<Sem>, arg: i32, actual: i32, expected: i32) -> bool {
+    if sem_nk(c, arg) != AST_ARRAY_LIT or sem_is_span(c, expected) == false or sem_tkind(c, actual) != TK_ARRAY {
+        return false
+    }
+    let mut el: i32 = sem_na(c, arg)
+    while el != AST_NONE {
+        if sem_nk(c, el) != AST_FLOAT and sem_nk(c, el) != AST_INT {
+            return false
+        }
+        el = sem_nnext(c, el)
+    }
+    let ka: i32 = sem_tkind(c, sem_telem(c, actual))
+    let ke: i32 = sem_tkind(c, sem_telem(c, expected))
+    return (sem_tk_is_float(ka) and sem_tk_is_float(ke)) or (sem_tk_is_int(ka) and sem_tk_is_int(ke))
 }
 
 # A MethodCall: receiver = the first argument.
@@ -3423,6 +3450,19 @@ function sem_check_try(c: ptr<Sem>, e: i32) -> i32 {
                 return sc
             }
             return sem_tmk(c, TK_I32)
+        }
+    }
+    if sem_tkind(c, ot) == TK_STRUCT {
+        # Any struct with `is_ok` and `value` propagates; `value` is the result.
+        let se: i32 = sem_struct_entry(c, sem_tname(c, ot))
+        if se >= 0 and sem_iv_get(c.se_kind, se) == SE_STRUCT {
+            let mut i: i32 = 0
+            while i < sem_se_nfields(c, se) {
+                if sem_s_eq(sem_se_field_name(c, se, i), "value") {
+                    return sem_parse_type(c, sem_se_field_type(c, se, i))
+                }
+                i = i + 1
+            }
         }
     }
     if c.strict {

@@ -4754,6 +4754,104 @@ function mlg_is_import_alias(m: ptr<Mlg>, ns: i32, ne: i32) -> i32 {
     return 0
 }
 
+# The type node of a local or parameter that holds a ptr<Struct>, else NONE.
+function mlg_ptr_struct_type(m: ptr<Mlg>, r: i32) -> i32 {
+    if mlg_kind(m, r) != AST_IDENT {
+        return AST_NONE
+    }
+    let l: i32 = mlg_find_local(m, mlg_ns(m, r), mlg_ne(m, r))
+    if l < 0 or m[0].l_ft[l] < 0 or mlg_ft_name_is(m, m[0].l_ft[l], "ptr") == 0 {
+        return AST_NONE
+    }
+    return m[0].arena.nodes[m[0].l_ft[l]].a
+}
+
+# Plain call t of method m on receiver recv: when `impl Trait for Type` gives
+# the receiver's struct exactly one m, t calls that `Type_Trait_m`.
+function mlg_settle_trait_call(m: ptr<Mlg>, t: i32) {
+    let recv: i32 = m[0].arena.nodes[t].a
+    if recv == AST_NONE {
+        return
+    }
+    let mut ts: i32 = 0
+    let mut te: i32 = 0
+    let pt: i32 = mlg_ptr_struct_type(m, recv)
+    if pt != AST_NONE {
+        ts = mlg_ns(m, pt)
+        te = mlg_ne(m, pt)
+    } else {
+        let mt: i32 = mlg_expr_mt(m, recv)
+        if mlg_is_struct_mt(mt) == 0 {
+            return
+        }
+        let st: i32 = m[0].st_node[mt - MT_STRUCT]
+        ts = mlg_ns(m, st)
+        te = mlg_ne(m, st)
+    }
+    let ns: i32 = mlg_ns(m, t)
+    let ne: i32 = mlg_ne(m, t)
+    let mut found: i32 = AST_NONE
+    let mut i: i32 = 0
+    while i < m[0].nfn {
+        let f: i32 = m[0].fn_node[i]
+        let s: i32 = mlg_ns(m, f)
+        let e: i32 = mlg_ne(m, f)
+        let ms: i32 = e - (ne - ns)
+        if e - s > te - ts + ne - ns + 2 and mlg_span_eq(m, s, s + te - ts, ts, te) == 1 and mlg_span_eq(m, ms, e, ns, ne) == 1 {
+            if m[0].src[s + te - ts] == 95 and m[0].src[ms - 1] == 95 and mlg_is_trait_name(m, s + te - ts + 1, ms - 1) == 1 {
+                if found != AST_NONE {
+                    return
+                }
+                found = f
+            }
+        }
+        i = i + 1
+    }
+    if found == AST_NONE {
+        return
+    }
+    if pt != AST_NONE {
+        # self is passed by value.
+        let d: i32 = mlg_new_node(m, AST_INDEX, m[0].arena.nodes[recv].start)
+        let zero: i32 = mlg_new_node(m, AST_INT, m[0].arena.nodes[recv].start)
+        let zs: ptr<u8> = "0"
+        let z: i32 = mlg_xput(m, zs, 1)
+        if d == AST_NONE or zero == AST_NONE or z < 0 {
+            return
+        }
+        m[0].arena.nodes[zero].name_start = z
+        m[0].arena.nodes[zero].name_end = z + 1
+        m[0].arena.nodes[zero].ival = 0
+        m[0].arena.nodes[d].next = m[0].arena.nodes[recv].next
+        m[0].arena.nodes[recv].next = AST_NONE
+        m[0].arena.nodes[d].a = recv
+        m[0].arena.nodes[d].b = zero
+        m[0].arena.nodes[t].a = d
+    }
+    m[0].arena.nodes[t].start = mlg_ns(m, found)
+    m[0].arena.nodes[t].name_start = mlg_ns(m, found)
+    m[0].arena.nodes[t].name_end = mlg_ne(m, found)
+}
+
+# 1 when the source has the line `#mpl [ns, ne) for ...`, left by the impl
+# expansion (resolve.flow) in place of an impl header.
+function mlg_is_trait_name(m: ptr<Mlg>, ns: i32, ne: i32) -> i32 {
+    let mut i: i32 = 0
+    while m[0].src[i] != 0 {
+        if m[0].src[i] == 35 and mlg_span_is(m, i, i + 5, "#mpl ") == 1 {
+            let mut t: i32 = i + 5
+            while m[0].src[t] == 32 or m[0].src[t] == 9 {
+                t = t + 1
+            }
+            if mlg_span_eq(m, t, t + ne - ns, ns, ne) == 1 and mlg_is_name_char(m[0].src[t + ne - ns] as i32) == 0 {
+                return 1
+            }
+        }
+        i = i + 1
+    }
+    return 0
+}
+
 function mlg_method_call_node0(m: ptr<Mlg>, e: i32) -> i32 {
     let ns: i32 = mlg_ns(m, e)
     let ne: i32 = mlg_ne(m, e)
@@ -4790,6 +4888,7 @@ function mlg_method_call_node0(m: ptr<Mlg>, e: i32) -> i32 {
     let mut ok: i32 = 0
     let ei: i32 = mlg_effect_receiver(m, recv, &ok)
     if ok == 0 {
+        mlg_settle_trait_call(m, t)
         return t
     }
     m[0].arena.nodes[t].a = m[0].arena.nodes[recv].next

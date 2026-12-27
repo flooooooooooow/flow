@@ -1,0 +1,42 @@
+# Trait methods called on a value: on a local, a pointer, a field, a call result
+# and self, with two types and two traits, and a free function of the same name.
+trait Shape {
+    function area(self) -> f64
+    function scaled(self, k: f64) -> f64
+    function grown(self, k: f64) -> Grown
+}
+struct Grown { v: f64 }
+struct Square { side: f64 }
+struct Rect { w: f64, h: f64 }
+trait Label { function tag(self) -> i32 function two(self) -> i32 }
+impl Shape for Square {
+    function area(self) -> f64 { return self.side * self.side }
+    function scaled(self, k: f64) -> f64 { return self.area() * k }
+    function grown(self, k: f64) -> Grown { return Grown { v: self.side + k } }
+}
+impl Shape for Rect {
+    function area(self) -> f64 { return self.w * self.h }
+    function scaled(self, k: f64) -> f64 { return self.area() * k }
+    function grown(self, k: f64) -> Grown { return Grown { v: self.w + k } }
+}
+impl Label for Rect { function tag(self) -> i32 { return 7 } function two(self) -> i32 { return 22 } }
+impl Label for Grown { function tag(self) -> i32 { return self.v as i32 }
+    function two(self) -> i32 { return 2 }
+}
+struct Room { floor: Rect }
+function via(p: ptr<Square>) -> f64 { return p.area() }
+function area(x: i32) -> i32 { return x + 100 }
+function main() -> i32 {
+    let s: Square = Square { side: 3.0 }
+    let mut r: Rect = Rect { w: 2.0, h: 5.0 }
+    println(s.area(), r.area(), r.scaled(0.5), s.scaled(2.0))
+    println(r.tag(), r.two(), r.grown(4.0).tag(), r.grown(4.0).two())
+    let room: Room = Room { floor: r }
+    println(room.floor.area())
+    let mut q: Square = s
+    q.side = 4.0
+    println(via(&q))
+    let a = r.area()
+    println(a, area(1))
+    return 0
+}

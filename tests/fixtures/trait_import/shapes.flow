@@ -1,0 +1,7 @@
+# Imported by tests/cgen/trait_import.flow.
+trait HasArea { function area(self) -> f64 }
+export struct Sq { s: f64 }
+impl HasArea for Sq {
+    function area(self) -> f64 { return self.s * self.s }
+}
+export function mk(s: f64) -> Sq { return Sq { s: s } }

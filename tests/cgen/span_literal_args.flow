@@ -1,0 +1,22 @@
+# An array literal or a module array given where a span is wanted, enum values
+# with a payload, and a closure that captures a variable named like a C keyword.
+enum Shape { Circle(i32), Square(f64), Named(string), Line }
+let mut table: array<f64, 3> = [1.5, 2.5, 3.0]
+function sum(v: &[f64]) -> f64 {
+    let mut s: f64 = 0.0
+    for i in 0 to v.len { s = s + v[i] }
+    return s
+}
+function ends(v: span<i32>) -> i32 { return v[0] + v[v.len - 1] + v.len }
+function first<T>(v: &[T]) -> T { return v[0] }
+function main() -> i32 {
+    println(sum(table), sum([1.0, 2.0]), sum([0.5; 6]))
+    println(ends([4, 5, 9]), first<i32>([8, 1]), first<f64>(table))
+    let c: Shape = Shape { tag: Shape_Square, Square_value: 2.25 }
+    let n: Shape = Shape { tag: Shape_Named, Named_value: "abc" }
+    println(c.Square_value, n.Named_value, c.tag == Shape_Square)
+    let double: (i32) -> i32 = |x: i32| -> i32 { return x * 2 }
+    let quad: (i32) -> i32 = |x: i32| -> i32 { return double(double(x)) }
+    println(quad(5))
+    return 0
+}
