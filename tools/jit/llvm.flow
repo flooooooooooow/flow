@@ -1,0 +1,494 @@
+# @module tools.jit.llvm
+# @means  The parts of LLVM's C API the JIT uses, loaded from libLLVM at run
+#         time so that `flow` itself needs no LLVM to build.
+#
+# Each wrapper looks its function up by name. The API is documented in
+# llvm-c/Core.h, IRReader.h, TargetMachine.h, Transforms/PassBuilder.h,
+# LLJIT.h and Orc.h.
+
+import "tools/flow_cli/sys.flow"
+import "tools/jit/host.flow"
+
+extern {
+    function dlerror() -> string
+}
+
+let mut LIB: ptr<void> = null
+
+export function llvm_load(path: string) -> bool {
+    LIB = open_library(path)
+    if LIB == null {
+        errln("flow jit: cannot load " + path + ": " + dlerror())
+        return false
+    }
+    return library_symbol(LIB, "LLVMOrcCreateLLJIT") != null
+}
+
+function api(name: string) -> ptr<void> {
+    let f: ptr<void> = library_symbol(LIB, name)
+    if f == null {
+        errln("flow jit: this libLLVM has no " + name)
+        cli_exit(1)
+    }
+    return f
+}
+
+# Calls that share a C signature.
+function pp(name: string, a: ptr<void>) -> ptr<void> {
+    let f: cfn(ptr<void>) -> ptr<void> = api(name) as cfn(ptr<void>) -> ptr<void>
+    return f(a)
+}
+
+function ppp(name: string, a: ptr<void>, b: ptr<void>) -> ptr<void> {
+    let f: cfn(ptr<void>, ptr<void>) -> ptr<void> = api(name) as cfn(ptr<void>, ptr<void>) -> ptr<void>
+    return f(a, b)
+}
+
+function vp(name: string, a: ptr<void>) {
+    let f: cfn(ptr<void>) -> void = api(name) as cfn(ptr<void>) -> void
+    f(a)
+}
+
+function vpp(name: string, a: ptr<void>, b: ptr<void>) {
+    let f: cfn(ptr<void>, ptr<void>) -> void = api(name) as cfn(ptr<void>, ptr<void>) -> void
+    f(a, b)
+}
+
+function ip(name: string, a: ptr<void>) -> i32 {
+    let f: cfn(ptr<void>) -> i32 = api(name) as cfn(ptr<void>) -> i32
+    return f(a)
+}
+
+function vpi(name: string, a: ptr<void>, n: i32) {
+    let f: cfn(ptr<void>, i32) -> void = api(name) as cfn(ptr<void>, i32) -> void
+    f(a, n)
+}
+
+# The message of a failed call, or "" for success.
+export function llvm_error(e: ptr<void>) -> string {
+    if e == null {
+        return ""
+    }
+    let f: cfn(ptr<void>) -> string = api("LLVMGetErrorMessage") as cfn(ptr<void>) -> string
+    return f(e)
+}
+
+# ---------------------------------------------------------------------------
+# Modules
+# ---------------------------------------------------------------------------
+
+export function llvm_context() -> ptr<void> {
+    let f: cfn() -> ptr<void> = api("LLVMContextCreate") as cfn() -> ptr<void>
+    return f()
+}
+
+export function llvm_context_dispose(c: ptr<void>) { vp("LLVMContextDispose", c) }
+
+export function llvm_buffer_from_file(path: string) -> ptr<void> {
+    let mut buffer: ptr<void> = null
+    let mut message: string = ""
+    let f: cfn(string, ptr<ptr<void>>, ptr<string>) -> i32 = api("LLVMCreateMemoryBufferWithContentsOfFile") as cfn(string, ptr<ptr<void>>, ptr<string>) -> i32
+    if f(path, &buffer, &message) != 0 {
+        errln("flow jit: " + message)
+        return null
+    }
+    return buffer
+}
+
+# Parse textual IR or bitcode.
+export function llvm_parse(ctx: ptr<void>, path: string) -> ptr<void> {
+    let buffer: ptr<void> = llvm_buffer_from_file(path)
+    if buffer == null {
+        return null
+    }
+    let mut module: ptr<void> = null
+    let mut message: string = ""
+    let f: cfn(ptr<void>, ptr<void>, ptr<ptr<void>>, ptr<string>) -> i32 = api("LLVMParseIRInContext") as cfn(ptr<void>, ptr<void>, ptr<ptr<void>>, ptr<string>) -> i32
+    if f(ctx, buffer, &module, &message) != 0 {
+        errln("flow jit: " + message)
+        return null
+    }
+    return module
+}
+
+# "" when the module is well formed.
+export function llvm_verify(module: ptr<void>) -> string {
+    let mut message: string = ""
+    # 2 is LLVMReturnStatusAction.
+    let f: cfn(ptr<void>, i32, ptr<string>) -> i32 = api("LLVMVerifyModule") as cfn(ptr<void>, i32, ptr<string>) -> i32
+    if f(module, 2, &message) != 0 {
+        return message
+    }
+    return ""
+}
+
+export function first_function(m: ptr<void>) -> ptr<void> { return pp("LLVMGetFirstFunction", m) }
+export function next_function(f: ptr<void>) -> ptr<void> { return pp("LLVMGetNextFunction", f) }
+export function first_global(m: ptr<void>) -> ptr<void> { return pp("LLVMGetFirstGlobal", m) }
+export function next_global(g: ptr<void>) -> ptr<void> { return pp("LLVMGetNextGlobal", g) }
+
+export function named_global(m: ptr<void>, name: string) -> ptr<void> {
+    let f: cfn(ptr<void>, string) -> ptr<void> = api("LLVMGetNamedGlobal") as cfn(ptr<void>, string) -> ptr<void>
+    return f(m, name)
+}
+
+export function value_name(v: ptr<void>) -> string {
+    let mut n: i64 = 0
+    let f: cfn(ptr<void>, ptr<i64>) -> string = api("LLVMGetValueName2") as cfn(ptr<void>, ptr<i64>) -> string
+    return s_slice(f(v, &n), 0, n as i32)
+}
+
+export function set_value_name(v: ptr<void>, name: string) {
+    let f: cfn(ptr<void>, string, i64) -> void = api("LLVMSetValueName2") as cfn(ptr<void>, string, i64) -> void
+    f(v, name, s_len(name) as i64)
+}
+
+export function is_declaration(v: ptr<void>) -> bool { return ip("LLVMIsDeclaration", v) != 0 }
+export function is_constant(g: ptr<void>) -> bool { return ip("LLVMIsGlobalConstant", g) != 0 }
+export function is_thread_local(g: ptr<void>) -> bool { return ip("LLVMIsThreadLocal", g) != 0 }
+
+# LLVMLinkage values.
+export const EXTERNAL: i32 = 0
+export const INTERNAL: i32 = 8
+
+export function linkage(v: ptr<void>) -> i32 { return ip("LLVMGetLinkage", v) }
+export function set_linkage(v: ptr<void>, l: i32) { vpi("LLVMSetLinkage", v, l) }
+export function set_default_visibility(v: ptr<void>) { vpi("LLVMSetVisibility", v, 0) }
+export function set_initializer(g: ptr<void>, v: ptr<void>) { vpp("LLVMSetInitializer", g, v) }
+export function replace_uses(old: ptr<void>, new: ptr<void>) { vpp("LLVMReplaceAllUsesWith", old, new) }
+
+# The type of a global's or a function's value.
+export function global_type(v: ptr<void>) -> ptr<void> { return pp("LLVMGlobalGetValueType", v) }
+
+export function type_text(t: ptr<void>) -> string {
+    let f: cfn(ptr<void>) -> string = api("LLVMPrintTypeToString") as cfn(ptr<void>) -> string
+    return f(t)
+}
+
+export function pointer_type(ctx: ptr<void>) -> ptr<void> {
+    let f: cfn(ptr<void>, i32) -> ptr<void> = api("LLVMPointerTypeInContext") as cfn(ptr<void>, i32) -> ptr<void>
+    return f(ctx, 0)
+}
+
+export function add_global(m: ptr<void>, t: ptr<void>, name: string) -> ptr<void> {
+    let f: cfn(ptr<void>, ptr<void>, string) -> ptr<void> = api("LLVMAddGlobal") as cfn(ptr<void>, ptr<void>, string) -> ptr<void>
+    return f(m, t, name)
+}
+
+export function add_function(m: ptr<void>, name: string, t: ptr<void>) -> ptr<void> {
+    let f: cfn(ptr<void>, string, ptr<void>) -> ptr<void> = api("LLVMAddFunction") as cfn(ptr<void>, string, ptr<void>) -> ptr<void>
+    return f(m, name, t)
+}
+
+export function is_variadic(t: ptr<void>) -> bool { return ip("LLVMIsFunctionVarArg", t) != 0 }
+
+# Copy the ABI attributes (sret, byval, signext ...) of `source` to function
+# `target_fn`, or to call instruction `call`. Function level attributes go to a
+# function only.
+export function copy_attributes(source: ptr<void>, target_fn: ptr<void>, call: ptr<void>) {
+    let count: cfn(ptr<void>, i32) -> i32 = api("LLVMGetAttributeCountAtIndex") as cfn(ptr<void>, i32) -> i32
+    let read: cfn(ptr<void>, i32, ptr<ptr<void>>) -> void = api("LLVMGetAttributesAtIndex") as cfn(ptr<void>, i32, ptr<ptr<void>>) -> void
+    let mut add: cfn(ptr<void>, i32, ptr<void>) -> void = api("LLVMAddAttributeAtIndex") as cfn(ptr<void>, i32, ptr<void>) -> void
+    let mut target: ptr<void> = target_fn
+    let mut index: i32 = 0 - 1
+    if call != null {
+        add = api("LLVMAddCallSiteAttribute") as cfn(ptr<void>, i32, ptr<void>) -> void
+        target = call
+        index = 0
+    }
+    let last: i32 = ip("LLVMCountParams", source)
+    while index <= last {
+        let n: i32 = count(source, index)
+        if n > 0 {
+            let attributes: ptr<ptr<void>> = calloc(n as i64, 8) as ptr<ptr<void>>
+            read(source, index, attributes)
+            for i in 0 to n {
+                add(target, index, attributes[i])
+            }
+            free(attributes as ptr<void>)
+        }
+        index = index + 1
+    }
+}
+
+extern {
+    function calloc(n: i64, size: i64) -> ptr<void>
+    function free(p: ptr<void>) -> void
+}
+
+# Give `f` a body that jumps to the function whose address `slot` holds. The
+# call is a guaranteed tail call, so every argument arrives as it was passed.
+export function build_jump(ctx: ptr<void>, f: ptr<void>, slot: ptr<void>, like: ptr<void>) {
+    let t: ptr<void> = global_type(f)
+    let block_of: cfn(ptr<void>, ptr<void>, string) -> ptr<void> = api("LLVMAppendBasicBlockInContext") as cfn(ptr<void>, ptr<void>, string) -> ptr<void>
+    let load: cfn(ptr<void>, ptr<void>, ptr<void>, string) -> ptr<void> = api("LLVMBuildLoad2") as cfn(ptr<void>, ptr<void>, ptr<void>, string) -> ptr<void>
+    let call_of: cfn(ptr<void>, ptr<void>, ptr<void>, ptr<ptr<void>>, i32, string) -> ptr<void> = api("LLVMBuildCall2") as cfn(ptr<void>, ptr<void>, ptr<void>, ptr<ptr<void>>, i32, string) -> ptr<void>
+    let param: cfn(ptr<void>, i32) -> ptr<void> = api("LLVMGetParam") as cfn(ptr<void>, i32) -> ptr<void>
+
+    let b: ptr<void> = pp("LLVMCreateBuilderInContext", ctx)
+    vpp("LLVMPositionBuilderAtEnd", b, block_of(ctx, f, "entry"))
+    let address: ptr<void> = load(b, pointer_type(ctx), slot, "")
+    let n: i32 = ip("LLVMCountParams", f)
+    let args: ptr<ptr<void>> = calloc((n + 1) as i64, 8) as ptr<ptr<void>>
+    for i in 0 to n {
+        args[i] = param(f, i)
+    }
+    let call: ptr<void> = call_of(b, t, address, args, n, "")
+    copy_attributes(like, null, call)
+    vpi("LLVMSetInstructionCallConv", call, ip("LLVMGetFunctionCallConv", like))
+    # 2 is LLVMTailCallKindMustTail.
+    vpi("LLVMSetTailCallKind", call, 2)
+    # 0 is LLVMVoidTypeKind.
+    if ip("LLVMGetTypeKind", pp("LLVMGetReturnType", t)) == 0 {
+        let _v: ptr<void> = pp("LLVMBuildRetVoid", b)
+    } else {
+        let _r: ptr<void> = ppp("LLVMBuildRet", b, call)
+    }
+    free(args as ptr<void>)
+    vp("LLVMDisposeBuilder", b)
+}
+
+export function copy_call_conv(source: ptr<void>, target: ptr<void>) {
+    vpi("LLVMSetFunctionCallConv", target, ip("LLVMGetFunctionCallConv", source))
+}
+
+# ---------------------------------------------------------------------------
+# Code generation
+# ---------------------------------------------------------------------------
+
+function init_target(arch: string) {
+    let parts: ptr<ProcStrs> = s_words("TargetInfo Target TargetMC AsmPrinter")
+    for i in 0 to sl_len(parts) {
+        let f: cfn() -> void = api("LLVMInitialize" + arch + sl_get(parts, i)) as cfn() -> void
+        f()
+    }
+}
+
+# A machine for this computer's processor. level is 0 to 3.
+export function host_machine(level: i32) -> ptr<void> {
+    let m: string = uname_m()
+    if s_eq(m, "arm64") or s_eq(m, "aarch64") {
+        init_target("AArch64")
+    } else {
+        init_target("X86")
+    }
+    let text: cfn() -> string = api("LLVMGetDefaultTargetTriple") as cfn() -> string
+    let triple: string = text()
+    let cpu: cfn() -> string = api("LLVMGetHostCPUName") as cfn() -> string
+    let features: cfn() -> string = api("LLVMGetHostCPUFeatures") as cfn() -> string
+    let mut target: ptr<void> = null
+    let mut message: string = ""
+    let target_of: cfn(string, ptr<ptr<void>>, ptr<string>) -> i32 = api("LLVMGetTargetFromTriple") as cfn(string, ptr<ptr<void>>, ptr<string>) -> i32
+    if target_of(triple, &target, &message) != 0 {
+        errln("flow jit: " + message)
+        return null
+    }
+    let create: cfn(ptr<void>, string, string, string, i32, i32, i32) -> ptr<void> = api("LLVMCreateTargetMachine") as cfn(ptr<void>, string, string, string, i32, i32, i32) -> ptr<void>
+    # Position independent code (2), the default code model (0).
+    return create(target, triple, cpu(), features(), level, 2, 0)
+}
+
+# Set the module's triple and data layout to the machine's.
+export function set_machine(module: ptr<void>, machine: ptr<void>) {
+    let text: cfn() -> string = api("LLVMGetDefaultTargetTriple") as cfn() -> string
+    let set: cfn(ptr<void>, string) -> void = api("LLVMSetTarget") as cfn(ptr<void>, string) -> void
+    set(module, text())
+    vpp("LLVMSetModuleDataLayout", module, pp("LLVMCreateTargetDataLayout", machine))
+}
+
+# Run the standard pipeline of `flow run`'s C compiler at this level.
+export function optimize(module: ptr<void>, machine: ptr<void>, level: i32) -> string {
+    let make: cfn() -> ptr<void> = api("LLVMCreatePassBuilderOptions") as cfn() -> ptr<void>
+    let options: ptr<void> = make()
+    let run_passes: cfn(ptr<void>, string, ptr<void>, ptr<void>) -> ptr<void> = api("LLVMRunPasses") as cfn(ptr<void>, string, ptr<void>, ptr<void>) -> ptr<void>
+    let e: string = llvm_error(run_passes(module, "default<O" + s_itoa(level) + ">", machine, options))
+    vp("LLVMDisposePassBuilderOptions", options)
+    return e
+}
+
+# The module as an object file in memory, or null after printing why.
+export function emit_object(module: ptr<void>, machine: ptr<void>) -> ptr<void> {
+    let mut buffer: ptr<void> = null
+    let mut message: string = ""
+    let f: cfn(ptr<void>, ptr<void>, i32, ptr<string>, ptr<ptr<void>>) -> i32 = api("LLVMTargetMachineEmitToMemoryBuffer") as cfn(ptr<void>, ptr<void>, i32, ptr<string>, ptr<ptr<void>>) -> i32
+    # 1 is LLVMObjectFile.
+    if f(machine, module, 1, &message, &buffer) != 0 {
+        errln("flow jit: " + message)
+        return null
+    }
+    return buffer
+}
+
+export function save_buffer(buffer: ptr<void>, path: string) -> bool {
+    let start: ptr<u8> = pp("LLVMGetBufferStart", buffer) as ptr<u8>
+    let size: cfn(ptr<void>) -> i64 = api("LLVMGetBufferSize") as cfn(ptr<void>) -> i64
+    return write_bytes(path, start, size(buffer))
+}
+
+# ---------------------------------------------------------------------------
+# ORC
+# ---------------------------------------------------------------------------
+
+let mut JIT: ptr<void> = null
+let mut DYLIB: ptr<void> = null
+
+function add_search(name: string, path: string, prefix: i32) -> string {
+    let mut generator: ptr<void> = null
+    let mut e: string = ""
+    if s_len(path) > 0 {
+        let f: cfn(ptr<ptr<void>>, string, i8, ptr<void>, ptr<void>) -> ptr<void> = api(name) as cfn(ptr<ptr<void>>, string, i8, ptr<void>, ptr<void>) -> ptr<void>
+        e = llvm_error(f(&generator, path, prefix as i8, null, null))
+    } else {
+        let g: cfn(ptr<ptr<void>>, i8, ptr<void>, ptr<void>) -> ptr<void> = api(name) as cfn(ptr<ptr<void>>, i8, ptr<void>, ptr<void>) -> ptr<void>
+        e = llvm_error(g(&generator, prefix as i8, null, null))
+    }
+    if s_len(e) == 0 {
+        vpp("LLVMOrcJITDylibAddGenerator", DYLIB, generator)
+    }
+    return e
+}
+
+# Start the JIT. Names a module leaves undefined are looked up in `support`
+# and then in this process. "" on success.
+export function jit_start(support: string) -> string {
+    let mut j: ptr<void> = null
+    let e: string = llvm_error(ppp("LLVMOrcCreateLLJIT", &j as ptr<void>, null))
+    if s_len(e) > 0 {
+        return e
+    }
+    JIT = j
+    DYLIB = pp("LLVMOrcLLJITGetMainJITDylib", JIT)
+    let prefix_of: cfn(ptr<void>) -> i8 = api("LLVMOrcLLJITGetGlobalPrefix") as cfn(ptr<void>) -> i8
+    let prefix: i32 = prefix_of(JIT) as i32
+    if s_len(support) > 0 {
+        let s: string = add_search("LLVMOrcCreateDynamicLibrarySearchGeneratorForPath", support, prefix)
+        if s_len(s) > 0 {
+            return s
+        }
+    }
+    return add_search("LLVMOrcCreateDynamicLibrarySearchGeneratorForProcess", "", prefix)
+}
+
+# Link an object into the running process. Takes the buffer.
+export function jit_add(object: ptr<void>) -> string {
+    let f: cfn(ptr<void>, ptr<void>, ptr<void>) -> ptr<void> = api("LLVMOrcLLJITAddObjectFile") as cfn(ptr<void>, ptr<void>, ptr<void>) -> ptr<void>
+    return llvm_error(f(JIT, DYLIB, object))
+}
+
+# The address of `name`, or null after printing why.
+export function jit_lookup(name: string) -> ptr<void> {
+    let mut address: ptr<void> = null
+    let f: cfn(ptr<void>, ptr<ptr<void>>, string) -> ptr<void> = api("LLVMOrcLLJITLookup") as cfn(ptr<void>, ptr<ptr<void>>, string) -> ptr<void>
+    let e: string = llvm_error(f(JIT, &address, name))
+    if s_len(e) > 0 {
+        errln("flow jit: " + e)
+        return null
+    }
+    return address
+}
+
+# ---------------------------------------------------------------------------
+# Constructors
+# ---------------------------------------------------------------------------
+
+export const CONSTRUCTORS: string = "__flow_jit_constructors"
+
+# Gather the module's constructors into one function of (argc, argv, envp).
+# The caller runs it with the program's own arguments, as the C runtime does.
+export function collect_constructors(ctx: ptr<void>, module: ptr<void>) {
+    let int_of: cfn(ptr<void>) -> ptr<void> = api("LLVMInt32TypeInContext") as cfn(ptr<void>) -> ptr<void>
+    let fn_type: cfn(ptr<void>, ptr<ptr<void>>, i32, i32) -> ptr<void> = api("LLVMFunctionType") as cfn(ptr<void>, ptr<ptr<void>>, i32, i32) -> ptr<void>
+    let operand: cfn(ptr<void>, i32) -> ptr<void> = api("LLVMGetOperand") as cfn(ptr<void>, i32) -> ptr<void>
+    let block_of: cfn(ptr<void>, ptr<void>, string) -> ptr<void> = api("LLVMAppendBasicBlockInContext") as cfn(ptr<void>, ptr<void>, string) -> ptr<void>
+    let call_of: cfn(ptr<void>, ptr<void>, ptr<void>, ptr<ptr<void>>, i32, string) -> ptr<void> = api("LLVMBuildCall2") as cfn(ptr<void>, ptr<void>, ptr<void>, ptr<ptr<void>>, i32, string) -> ptr<void>
+    let param: cfn(ptr<void>, i32) -> ptr<void> = api("LLVMGetParam") as cfn(ptr<void>, i32) -> ptr<void>
+
+    let mut slots: [ptr<void>; 3] = [null, null, null]
+    slots[0] = int_of(ctx)
+    slots[1] = pointer_type(ctx)
+    slots[2] = pointer_type(ctx)
+    let t: ptr<void> = fn_type(pp("LLVMVoidTypeInContext", ctx), &slots[0], 3, 0)
+    let all: ptr<void> = add_function(module, CONSTRUCTORS, t)
+    let b: ptr<void> = pp("LLVMCreateBuilderInContext", ctx)
+    vpp("LLVMPositionBuilderAtEnd", b, block_of(ctx, all, "entry"))
+    let list: ptr<void> = named_global(module, "llvm.global_ctors")
+    if list != null {
+        for i in 0 to 3 {
+            slots[i] = param(all, i)
+        }
+        let entries: ptr<void> = pp("LLVMGetInitializer", list)
+        for i in 0 to ip("LLVMGetNumOperands", entries) {
+            let _c: ptr<void> = call_of(b, t, operand(operand(entries, i), 1), &slots[0], 3, "")
+        }
+        vp("LLVMDeleteGlobal", list)
+    }
+    let _r: ptr<void> = pp("LLVMBuildRetVoid", b)
+    vp("LLVMDisposeBuilder", b)
+}
+
+# Drop the body of `f`, leaving a declaration that the linker resolves.
+export function drop_body(f: ptr<void>) {
+    let mut block: ptr<void> = pp("LLVMGetFirstBasicBlock", f)
+    while block != null {
+        let next: ptr<void> = pp("LLVMGetNextBasicBlock", block)
+        vp("LLVMDeleteBasicBlock", block)
+        block = next
+    }
+    set_linkage(f, EXTERNAL)
+}
+
+# ---------------------------------------------------------------------------
+# Thread-local variables
+# ---------------------------------------------------------------------------
+
+export const THREAD_LOCAL_ADDRESS: string = "__flow_jit_thread_local"
+
+# Replace each thread-local variable `v` with an ordinary template of its
+# starting value. Code that asked for this thread's `v` now calls the function
+# that THREAD_LOCAL_ADDRESS points to with (template, size). The caller stores
+# that function's address before running the program.
+export function lower_thread_locals(ctx: ptr<void>, module: ptr<void>) -> string {
+    let int_of: cfn(ptr<void>) -> ptr<void> = api("LLVMInt64TypeInContext") as cfn(ptr<void>) -> ptr<void>
+    let int_const: cfn(ptr<void>, i64, i32) -> ptr<void> = api("LLVMConstInt") as cfn(ptr<void>, i64, i32) -> ptr<void>
+    let fn_type: cfn(ptr<void>, ptr<ptr<void>>, i32, i32) -> ptr<void> = api("LLVMFunctionType") as cfn(ptr<void>, ptr<ptr<void>>, i32, i32) -> ptr<void>
+    let load: cfn(ptr<void>, ptr<void>, ptr<void>, string) -> ptr<void> = api("LLVMBuildLoad2") as cfn(ptr<void>, ptr<void>, ptr<void>, string) -> ptr<void>
+    let call_of: cfn(ptr<void>, ptr<void>, ptr<void>, ptr<ptr<void>>, i32, string) -> ptr<void> = api("LLVMBuildCall2") as cfn(ptr<void>, ptr<void>, ptr<void>, ptr<ptr<void>>, i32, string) -> ptr<void>
+    let size_of: cfn(ptr<void>, ptr<void>) -> i64 = api("LLVMABISizeOfType") as cfn(ptr<void>, ptr<void>) -> i64
+
+    let p: ptr<void> = pointer_type(ctx)
+    let slot: ptr<void> = add_global(module, p, THREAD_LOCAL_ADDRESS)
+    set_initializer(slot, pp("LLVMConstNull", p))
+    let mut slots: [ptr<void>; 2] = [null, null]
+    slots[0] = p
+    slots[1] = int_of(ctx)
+    let t: ptr<void> = fn_type(p, &slots[0], 2, 0)
+    let layout: ptr<void> = pp("LLVMGetModuleDataLayout", module)
+    let b: ptr<void> = pp("LLVMCreateBuilderInContext", ctx)
+    let mut g: ptr<void> = first_global(module)
+    while g != null {
+        if is_thread_local(g) {
+            if is_declaration(g) {
+                return "thread-local variable " + value_name(g) + " is defined outside the program"
+            }
+            let mut use: ptr<void> = pp("LLVMGetFirstUse", g)
+            while use != null {
+                let at: ptr<void> = pp("LLVMGetUser", use)
+                use = pp("LLVMGetNextUse", use)
+                # Every use is a call of llvm.threadlocal.address.
+                if pp("LLVMIsACallInst", at) == null {
+                    return "thread-local variable " + value_name(g) + " is used in a constant"
+                }
+                vpp("LLVMPositionBuilderBefore", b, at)
+                slots[0] = g
+                slots[1] = int_const(int_of(ctx), size_of(layout, global_type(g)), 0)
+                let here: ptr<void> = call_of(b, t, load(b, p, slot, ""), &slots[0], 2, "")
+                replace_uses(at, here)
+                vp("LLVMInstructionEraseFromParent", at)
+            }
+            vpi("LLVMSetThreadLocal", g, 0)
+        }
+        g = next_global(g)
+    }
+    vp("LLVMDisposeBuilder", b)
+    return ""
+}

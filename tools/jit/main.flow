@@ -1,0 +1,179 @@
+# @module tools.jit
+# @means  Runs a Flow program from LLVM IR inside this process: optimize,
+#         generate machine code in memory, link it with ORC, call main.
+#
+# `flow jit` starts it (tools/flow_cli/jit.flow). Arguments before `--`:
+#   --llvm LIB       libLLVM to load
+#   --support LIB    shared library with the Flow runtime and native code
+#   --ir FILE        the program as LLVM IR or bitcode, or
+#   --object FILE    machine code saved by --save
+#   --save FILE      keep the machine code for the next run
+#   --opt N          0 to 3, default 2
+#   --timings FILE   write the milliseconds spent on each step
+# The program's name and its own arguments follow `--`.
+
+import "tools/flow_cli/sys.flow"
+import "tools/jit/llvm.flow"
+import "tools/jit/host.flow"
+import std.process
+
+extern {
+    function exit(code: i32) -> void
+    function calloc(n: i64, size: i64) -> ptr<void>
+}
+
+const WEAK_ANY: i32 = 5
+
+struct Options {
+    llvm: string,
+    support: string,
+    ir: string,
+    object: string,
+    save: string,
+    timings: string,
+    level: i32,
+    args: ptr<ProcStrs>
+}
+
+function read_options() -> Options {
+    let mut o: Options = Options { llvm: "", support: "", ir: "", object: "", save: "", timings: "", level: 2, args: sl_new() }
+    let mut i: i32 = 1
+    while i < proc_argc() {
+        let a: string = proc_argv(i)
+        if s_eq(a, "--") {
+            i = i + 1
+            while i < proc_argc() {
+                sl_push(o.args, proc_argv(i))
+                i = i + 1
+            }
+            return o
+        }
+        let v: string = proc_argv(i + 1)
+        if s_eq(a, "--llvm") {
+            o.llvm = v
+        } elif s_eq(a, "--support") {
+            o.support = v
+        } elif s_eq(a, "--ir") {
+            o.ir = v
+        } elif s_eq(a, "--object") {
+            o.object = v
+        } elif s_eq(a, "--save") {
+            o.save = v
+        } elif s_eq(a, "--timings") {
+            o.timings = v
+        } elif s_eq(a, "--opt") {
+            o.level = s_atoi(v, 2)
+        }
+        i = i + 2
+    }
+    return o
+}
+
+# A weak function in the program is a fallback: the runtime's own definition
+# wins, as it does when both are linked into an executable.
+function prefer_support(module: ptr<void>, support: string) {
+    if s_len(support) == 0 {
+        return
+    }
+    let lib: ptr<void> = open_library(support)
+    if lib == null {
+        return
+    }
+    let mut f: ptr<void> = first_function(module)
+    while f != null {
+        if not is_declaration(f) and linkage(f) == WEAK_ANY and library_symbol(lib, value_name(f)) != null {
+            drop_body(f)
+        }
+        f = next_function(f)
+    }
+}
+
+# The program's machine code, or null after printing why.
+function compile(o: Options) -> ptr<void> {
+    let ctx: ptr<void> = llvm_context()
+    let module: ptr<void> = llvm_parse(ctx, o.ir)
+    if module == null {
+        return null
+    }
+    let machine: ptr<void> = host_machine(o.level)
+    if machine == null {
+        return null
+    }
+    set_machine(module, machine)
+    prefer_support(module, o.support)
+    collect_constructors(ctx, module)
+    let threads: string = lower_thread_locals(ctx, module)
+    if s_len(threads) > 0 {
+        errln("flow jit: " + threads)
+        return null
+    }
+    let bad: string = llvm_verify(module)
+    if s_len(bad) > 0 {
+        errln("flow jit: " + bad)
+        return null
+    }
+    let e: string = optimize(module, machine, o.level)
+    if s_len(e) > 0 {
+        errln("flow jit: " + e)
+        return null
+    }
+    let object: ptr<void> = emit_object(module, machine)
+    if object != null and s_len(o.save) > 0 {
+        let part: string = o.save + ".tmp." + s_itoa(pid())
+        if save_buffer(object, part) {
+            let _m: bool = move_file(part, o.save)
+        }
+    }
+    return object
+}
+
+function main() -> i32 {
+    let o: Options = read_options()
+    if not llvm_load(o.llvm) {
+        return 1
+    }
+    let t0: i64 = proc_now_ms()
+    let mut object: ptr<void> = null
+    if s_len(o.object) > 0 {
+        let _m: ptr<void> = host_machine(o.level)
+        object = llvm_buffer_from_file(o.object)
+    } else {
+        object = compile(o)
+    }
+    if object == null {
+        return 1
+    }
+    let t1: i64 = proc_now_ms()
+    let mut e: string = jit_start(o.support)
+    if s_len(e) == 0 {
+        e = jit_add(object)
+    }
+    if s_len(e) > 0 {
+        errln("flow jit: " + e)
+        return 1
+    }
+    let entry: ptr<void> = jit_lookup("main")
+    let setup: ptr<void> = jit_lookup(CONSTRUCTORS)
+    let threads: ptr<void> = jit_lookup(THREAD_LOCAL_ADDRESS)
+    if entry == null or setup == null or threads == null {
+        return 1
+    }
+    provide_thread_locals(threads)
+    let t2: i64 = proc_now_ms()
+    if s_len(o.timings) > 0 {
+        let _w: bool = write_text(o.timings, s_itoa((t1 - t0) as i32) + " " + s_itoa((t2 - t1) as i32) + "\n")
+    }
+
+    # The program sees its own arguments.
+    let n: i32 = sl_len(o.args)
+    let args: ptr<string> = calloc((n + 1) as i64, 8) as ptr<string>
+    for i in 0 to n {
+        args[i] = sl_get(o.args, i)
+    }
+    set_process_args(n, args)
+    let construct: cfn(i32, ptr<string>, ptr<void>) -> void = setup as cfn(i32, ptr<string>, ptr<void>) -> void
+    construct(n, args, null)
+    let run_main: cfn(i32, ptr<string>) -> i32 = entry as cfn(i32, ptr<string>) -> i32
+    exit(run_main(n, args))
+    return 0
+}

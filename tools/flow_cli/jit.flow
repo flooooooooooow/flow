@@ -1,0 +1,578 @@
+# @module tools.flow_cli.jit
+# @means  `flow jit`: compile a program to LLVM IR, then hand it to
+#         tools/jit, which generates machine code in memory and runs it.
+#
+# The IR comes from the MLIR backend, or from the C backend through clang when
+# the MLIR backend refuses the program. The Flow runtime and the package's
+# [native] code live in one cached shared library that the JIT links against.
+# The machine code of the last build is kept, so an unchanged program starts
+# without compiling.
+
+import "tools/flow_cli/sys.flow"
+import "tools/flow_cli/toolchain.flow"
+import "tools/flow_cli/flowc_build.flow"
+import "tools/flow_cli/tool.flow"
+import "tools/flow_cli/mlir_tools.flow"
+import std.process { ProcCmd, ProcStrs, proc_now_ms }
+import std.os { os_signal_watch, os_signal_take, SIGINT, SIGTERM }
+
+export struct JitRequest {
+    program: string,
+    args: ptr<ProcStrs>,      # the program's own arguments
+    shape_spec: string,
+    backend: string,          # auto, mlir or c
+    raw: bool                 # print the program's output and nothing else
+}
+
+struct Timings {
+    emit_ms: i64,
+    optimize_ms: i64,
+    lower_ms: i64,
+    link_ms: i64,
+    run_ms: i64
+}
+
+export function jit_request(program: string, shape_spec: string) -> JitRequest {
+    return JitRequest { program: program, args: sl_new(), shape_spec: shape_spec, backend: "auto", raw: s_eq(env("FLOW_JIT_RAW"), "1") }
+}
+
+function usage() {
+    error("Usage: flow jit [--backend=auto|mlir|c] [--shape-spec=SPEC] <program.flow> [args...]")
+}
+
+# flow jit ...
+export function cmd_jit(args: ptr<ProcStrs>) -> i32 {
+    let mut r: JitRequest = jit_request("", "")
+    let mut i: i32 = 0
+    while i < sl_len(args) {
+        let a: string = sl_get(args, i)
+        i = i + 1
+        if s_eq(a, "--") {
+            sl_extend(r.args, sl_tail(args, i))
+            break
+        }
+        if s_starts(a, "--shape-spec=") {
+            r.shape_spec = s_from(a, 13)
+        } elif s_starts(a, "--backend=") {
+            r.backend = s_from(a, 10)
+            if not (s_eq(r.backend, "auto") or s_eq(r.backend, "mlir") or s_eq(r.backend, "c")) {
+                error("Unknown backend: " + r.backend + " (expected auto|mlir|c)")
+                return 1
+            }
+        } elif s_len(r.program) > 0 {
+            sl_push(r.args, a)
+        } elif s_starts(a, "-") {
+            error("Unknown option: " + a)
+            usage()
+            return 1
+        } else {
+            r.program = a
+        }
+    }
+    if s_len(r.program) == 0 {
+        usage()
+        return 1
+    }
+    require_flow_file(r.program)
+    check_deps()
+    info("JIT compiling " + r.program + "...")
+    return run_flow_jit(r)
+}
+
+# ---------------------------------------------------------------------------
+# LLVM
+# ---------------------------------------------------------------------------
+
+# The libLLVM beside the LLVM tools, or "". FLOW_LIBLLVM names another.
+function find_libllvm() -> string {
+    let chosen: string = env("FLOW_LIBLLVM")
+    if s_len(chosen) > 0 {
+        return chosen
+    }
+    let mut dir: string = path_dirname(llvm_path()) + "/lib"
+    let config: string = llvm_path() + "/llvm-config"
+    if is_exec(config) {
+        let c: ptr<ProcCmd> = cmd(sl_of2(config, "--libdir"))
+        cmd_quiet_err(c)
+        let said: string = capture(c)
+        if s_len(said) > 0 {
+            dir = said
+        }
+    }
+    let names: ptr<ProcStrs> = s_words("libLLVM.dylib libLLVM-C.dylib libLLVM.so")
+    for i in 0 to sl_len(names) {
+        if is_file(dir + "/" + sl_get(names, i)) {
+            return dir + "/" + sl_get(names, i)
+        }
+    }
+    # Distributions name it by version: libLLVM-22.so, libLLVM.so.22.1.
+    let all: ptr<ProcStrs> = list_dir(dir)
+    sl_sort(all, false)
+    for i in 0 to sl_len(all) {
+        let n: string = sl_get(all, i)
+        if s_starts(n, "libLLVM-") or s_starts(n, "libLLVM.so.") {
+            if s_contains(n, ".so") {
+                return dir + "/" + n
+            }
+        }
+    }
+    return ""
+}
+
+# The clang that writes IR this libLLVM can read.
+function llvm_clang() -> string {
+    let beside: string = llvm_path() + "/clang"
+    if is_exec(beside) {
+        return beside
+    }
+    return "clang"
+}
+
+# ---------------------------------------------------------------------------
+# The support library
+# ---------------------------------------------------------------------------
+
+function support_suffix() -> string {
+    if s_eq(uname_s(), "Darwin") {
+        return ".dylib"
+    }
+    return ".so"
+}
+
+# The window backend for a program that calls flow_gfx_*, as `flow gfx` links
+# it, or the headless recorder under FLOW_GFX_HEADLESS=1. null on failure.
+function gfx_inputs(work: string, headless: bool) -> ptr<ProcStrs> {
+    let a: ptr<ProcStrs> = sl_new()
+    if headless {
+        let recorder: string = work + "/gfx_record_flow.c"
+        if flowc_emit_runtime_module(root() + "/lib/runtime/gfx_record.flow", recorder) != 0 {
+            return null
+        }
+        sl_push2(a, recorder, root() + "/runtime/gfx_record.c")
+    } else {
+        let backend: ptr<ProcStrs> = objc_inputs(gfx_backend_sources(), work + "/gfx", null)
+        if backend == null {
+            return null
+        }
+        sl_extend(a, backend)
+        sl_extend(a, gfx_backend_ldflags())
+    }
+    if is_file(root() + "/third_party/miniaudio.h") {
+        sl_push2(a, "-I" + root() + "/third_party", "-DFLOW_AUDIO_BACKEND_MINIAUDIO")
+        sl_push(a, root() + "/runtime/audio_miniaudio.c")
+        if s_eq(uname_s(), "Darwin") {
+            sl_extend(a, s_words("-framework CoreAudio -framework AudioToolbox -framework AudioUnit"))
+        }
+    }
+    return a
+}
+
+# The compiler for native code. LLVM's own clang emits Objective-C calls that
+# Apple's linker does not provide.
+function native_cc() -> string {
+    if s_eq(uname_s(), "Darwin") and is_exec("/usr/bin/clang") and s_starts(which("clang"), llvm_path()) {
+        return "/usr/bin/clang"
+    }
+    return cc_bin()
+}
+
+# Which files a build used, and when they last changed.
+function input_stamp(args: ptr<ProcStrs>) -> string {
+    let mut s: string = ""
+    for i in 0 to sl_len(args) {
+        let a: string = sl_get(args, i)
+        s = s + a + "\n"
+        if is_file(a) {
+            s = s + s_itoa((mtime(a) % 1000000007) as i32) + " " + s_itoa(file_size(a) as i32) + "\n"
+        }
+    }
+    return s
+}
+
+# The shared library that holds the Flow runtime and the program's native
+# code, built when its inputs changed. "" after printing why.
+function support_library(program: string, gfx: bool, work: string) -> string {
+    if not s_eq(uname_s(), "Darwin") {
+        env_set("FLOW_CFLAGS", env("FLOW_CFLAGS") + " -fPIC")
+    }
+    let headless: bool = gfx and s_eq(env("FLOW_GFX_HEADLESS"), "1")
+    if gfx and is_file(root() + "/third_party/miniaudio.h") {
+        set_skip_audio_stub()
+    }
+    collect_cflags()
+    let cc: string = native_cc()
+    let driver: string = flow_resolve_flowc()
+    if s_len(driver) == 0 or not flowc_runtime_archive(driver, cc) {
+        error("flowc could not build the Flow runtime (lib/runtime/*.flow)")
+        return ""
+    }
+    let native: ptr<ProcStrs> = flow_pkg_native_link_args(program, cc)
+    if native == null {
+        return ""
+    }
+    let libs: ptr<ProcStrs> = sl_copy(native)
+    if s_contains(read_text(program), "stdlib/blas.flow") {
+        if s_eq(uname_s(), "Darwin") {
+            sl_push2(libs, "-framework", "Accelerate")
+        } else {
+            sl_push(libs, "-lopenblas")
+        }
+    }
+    let mut kind: string = "plain"
+    if headless {
+        kind = "headless"
+    } elif gfx {
+        kind = "window"
+    }
+    let inputs: ptr<ProcStrs> = sl_of3(cc, rt_archive(), kind)
+    sl_push(inputs, abs_dir_physical("."))
+    sl_extend(inputs, libs)
+    if gfx {
+        sl_extend(inputs, sl_of2(root() + "/runtime/gfx_macos.m", root() + "/runtime/gfx_record.c"))
+        sl_extend(inputs, sl_of2(root() + "/runtime/gfx_linux.c", root() + "/runtime/audio_miniaudio.c"))
+    }
+    let dir: string = cache_dir("jit_support")
+    if s_len(dir) == 0 {
+        return ""
+    }
+    let path: string = dir + "/" + cksum_text(input_stamp(inputs)) + support_suffix()
+    if is_file(path) {
+        return path
+    }
+    let a: ptr<ProcStrs> = sl_of1(cc)
+    sl_extend(a, collected_cflags())
+    sl_push2(a, "-w", "-O2")
+    sl_extend(a, conc_cflags())
+    sl_push(a, "-I" + root() + "/runtime")
+    # Every member of every archive: the program that uses them is compiled later.
+    if s_eq(uname_s(), "Darwin") {
+        sl_push2(a, "-dynamiclib", "-Wl,-all_load")
+    } else {
+        sl_push2(a, "-shared", "-Wl,--no-as-needed")
+        sl_push(a, "-Wl,--whole-archive")
+    }
+    sl_push(a, rt_archive())
+    sl_extend(a, libs)
+    if not s_eq(uname_s(), "Darwin") {
+        sl_push(a, "-Wl,--no-whole-archive")
+    }
+    if gfx {
+        let g: ptr<ProcStrs> = gfx_inputs(work, headless)
+        if g == null {
+            return ""
+        }
+        sl_extend(a, g)
+    }
+    sl_extend(a, gpu_ldflags())
+    sl_extend(a, conc_ldflags())
+    sl_extend(a, collected_ldflags())
+    let tmp: string = path + ".tmp." + s_itoa(pid())
+    sl_push2(a, "-lm", "-o")
+    sl_push(a, tmp)
+    if run_argv(a) != 0 or not move_file(tmp, path) {
+        rm_f(tmp)
+        error("flow jit: the runtime and native code could not be linked into a library")
+        return ""
+    }
+    return path
+}
+
+# ---------------------------------------------------------------------------
+# LLVM IR
+# ---------------------------------------------------------------------------
+
+# Through the MLIR backend. "" when it worked, else what it said.
+function ir_from_mlir(r: JitRequest, work: string, t: ptr<Timings>) -> string {
+    let module: string = work + "/program.mlir"
+    sink_push(SINK_FD, SINK_BUF)
+    let t0: i64 = proc_now_ms()
+    let e: ptr<ProcStrs> = sl_of1("--jit")
+    if s_len(r.shape_spec) > 0 {
+        sl_push(e, "--shape-spec=" + r.shape_spec)
+    }
+    sl_push2(e, r.program, module)
+    let emitted: i32 = flow_emit_mlir(e)
+    t.emit_ms = proc_now_ms() - t0
+    let _o: string = sink_pop()
+    if emitted != 0 {
+        return s_chomp_all(sink_err()) + "\n❌ JIT error: MLIR generation failed for " + path_basename(r.program)
+    }
+
+    let t1: i64 = proc_now_ms()
+    let mut level: string = "O2"
+    if file_size(r.program) < 4096 {
+        level = "O0"
+    }
+    let o: ptr<ProcStrs> = sl_of3("--opt-level", level, module)
+    sl_push(o, module)
+    if mlir_optimize(o) != 0 {
+        return "MLIR optimization failed"
+    }
+    t.optimize_ms = proc_now_ms() - t1
+
+    sink_push(SINK_FD, SINK_BUF)
+    let t2: i64 = proc_now_ms()
+    let lowered: i32 = mlir_lower(sl_of2(module, work + "/program.ll"))
+    t.lower_ms = proc_now_ms() - t2
+    let _l: string = sink_pop()
+    if lowered != 0 {
+        return "MLIR lowering (mlir-opt) failed: " + s_chomp_all(sink_err())
+    }
+    return ""
+}
+
+# Through the C backend. clang stops before its optimizer, which runs inside
+# the JIT. Status.
+function ir_from_c(program: string, work: string, t: ptr<Timings>) -> i32 {
+    let c_file: string = work + "/program.c"
+    sink_push(SINK_BUF, SINK_FD)
+    let t0: i64 = proc_now_ms()
+    let emitted: i32 = flowc_emit_to_c_env(program, c_file, sl_of1("FLOWC_MODE=jit"))
+    t.emit_ms = proc_now_ms() - t0
+    let _o: string = sink_pop()
+    if emitted != 0 {
+        return emitted
+    }
+    let t1: i64 = proc_now_ms()
+    collect_cflags()
+    concurrency_flags()
+    let a: ptr<ProcStrs> = sl_of1(llvm_clang())
+    sl_extend(a, collected_cflags())
+    sl_push2(a, "-w", "-O2")
+    sl_push(a, "-fwrapv")
+    sl_extend(a, s_words("-Xclang -disable-llvm-passes -emit-llvm -c"))
+    sl_extend(a, conc_cflags())
+    sl_push2(a, "-I" + root() + "/runtime", "-I" + path_dirname(program))
+    sl_push2(a, c_file, "-o")
+    sl_push(a, work + "/program.ll")
+    let rc: i32 = run_argv(a)
+    t.lower_ms = proc_now_ms() - t1
+    return rc
+}
+
+# Write work/program.ll, and the modules it came from to work/deps.
+function make_ir(r: JitRequest, work: string, t: ptr<Timings>) -> i32 {
+    env_set("FLOWC_DEPS", work + "/deps")
+    let mut rc: i32 = 1
+    let mut use_c: bool = s_eq(r.backend, "c")
+    if not use_c {
+        let why: string = ir_from_mlir(r, work, t)
+        if s_len(why) == 0 {
+            rc = 0
+        } elif s_eq(r.backend, "auto") and s_len(r.shape_spec) == 0 {
+            use_c = true
+        } else {
+            outln(why)
+        }
+    }
+    if use_c {
+        rc = ir_from_c(r.program, work, t)
+    }
+    env_unset("FLOWC_DEPS")
+    return rc
+}
+
+# ---------------------------------------------------------------------------
+# The cache
+# ---------------------------------------------------------------------------
+
+struct Entry {
+    object: string,      # machine code
+    deps: string,        # the modules it was compiled from
+    support: string,     # the path of the support library
+    stamp: string        # as old as the start of the compile
+}
+
+function cache_entry(r: JitRequest, driver: string, llvm: string) -> Entry {
+    let none: Entry = Entry { object: "", deps: "", support: "", stamp: "" }
+    # A shape spec changes the program without changing its files.
+    if s_len(r.shape_spec) > 0 {
+        return none
+    }
+    let dir: string = env_or("XDG_CACHE_HOME", env("HOME") + "/.cache") + "/flow/jit"
+    if not mkdir_p(dir) {
+        return none
+    }
+    let mut key: string = abs_file_physical(r.program) + "\n" + r.backend + "\n" + driver + "\n" + llvm + "\n"
+    let settings: ptr<ProcStrs> = s_words("FLOW_OPT_LEVEL FLOW_CFLAGS FLOW_PROFILE FLOW_GFX_HEADLESS FLOW_JIT_LINK_RUNTIME FLOWC_PERMISSIVE_EFFECTS FLOWC_STRICT FLOWC_MODE")
+    for i in 0 to sl_len(settings) {
+        key = key + env(sl_get(settings, i)) + "\n"
+    }
+    let stem: string = dir + "/" + cksum_text(key) + "_" + path_stem(r.program, ".flow")
+    return Entry { object: stem + ".o", deps: stem + ".deps", support: stem + ".support", stamp: stem + ".stamp" }
+}
+
+function any_newer(files: ptr<ProcStrs>, reference: string) -> bool {
+    for i in 0 to sl_len(files) {
+        let f: string = sl_get(files, i)
+        if not is_file(f) or newer(f, reference) {
+            return true
+        }
+    }
+    return false
+}
+
+# The support library of a build that is still good, or "".
+function cached_support(e: Entry, driver: string, runner: string) -> string {
+    if s_len(e.object) == 0 or not is_file(e.object) or not is_file(e.stamp) or not is_file(e.deps) {
+        return ""
+    }
+    if any_newer(s_lines(read_text(e.deps)), e.stamp) or any_newer(sl_of2(driver, runner), e.stamp) {
+        return ""
+    }
+    let suffixes: ptr<ProcStrs> = s_words(".flow .c .h .m")
+    for i in 0 to sl_len(suffixes) {
+        if any_newer(glob_suffix(root() + "/runtime", sl_get(suffixes, i)), e.stamp) or any_newer(glob_suffix(root() + "/lib/runtime", sl_get(suffixes, i)), e.stamp) {
+            return ""
+        }
+    }
+    return s_chomp_all(read_text(e.support))
+}
+
+function absolute_lines(path: string) -> string {
+    let lines: ptr<ProcStrs> = s_lines(read_text(path))
+    let mut s: string = ""
+    for i in 0 to sl_len(lines) {
+        s = s + abs_file(sl_get(lines, i)) + "\n"
+    }
+    return s
+}
+
+# ---------------------------------------------------------------------------
+# Running
+# ---------------------------------------------------------------------------
+
+function is_crash(code: i32) -> bool {
+    return code < 0 or code == 134 or code == 138 or code == 139
+}
+
+# Run the JIT, holding off Ctrl-C here so that it reaches the program and
+# this process can still clean up.
+function run_jit(argv: ptr<ProcStrs>) -> i32 {
+    let _a: bool = os_signal_watch(SIGINT)
+    let _b: bool = os_signal_watch(SIGTERM)
+    let rc: i32 = run_argv(argv)
+    let _c: i32 = os_signal_take(SIGINT)
+    let _d: i32 = os_signal_take(SIGTERM)
+    return rc
+}
+
+function print_timings(t: ptr<Timings>, cached: bool) {
+    outln("== timings ==")
+    if cached {
+        outln("  (warm cache, compilation skipped)")
+    } else {
+        outln("  emit:     " + s_itoa(t.emit_ms as i32) + " ms")
+        outln("  optimize: " + s_itoa(t.optimize_ms as i32) + " ms")
+        outln("  lower:    " + s_itoa(t.lower_ms as i32) + " ms")
+        outln("  link:     " + s_itoa(t.link_ms as i32) + " ms")
+    }
+    outln("  run:      " + s_itoa(t.run_ms as i32) + " ms")
+}
+
+function links_runtime() -> bool {
+    let v: string = s_lower(env_or("FLOW_JIT_LINK_RUNTIME", "1"))
+    return not (s_eq(v, "0") or s_eq(v, "false") or s_eq(v, "no") or s_eq(v, "off"))
+}
+
+export function run_flow_jit(r: JitRequest) -> i32 {
+    let name: string = path_basename(r.program)
+    if s_len(env("FLOW_SANITIZE")) > 0 {
+        error("flow jit does not run sanitizers. Use: flow run --sanitize=" + env("FLOW_SANITIZE") + " " + r.program)
+        return 1
+    }
+    resolve_llvm_path()
+    env_set("LLVM_PATH", llvm_path())
+    let llvm: string = find_libllvm()
+    if s_len(llvm) == 0 {
+        error("flow jit needs LLVM's shared library (libLLVM). Run './flow install' or brew install llvm, or set FLOW_LIBLLVM.")
+        return 1
+    }
+    let driver: string = flow_resolve_flowc()
+    let runner: string = tool_build("jit")
+    if s_len(driver) == 0 or s_len(runner) == 0 {
+        return 1
+    }
+    let work: string = mktemp_dir(tmp_base() + "/flow_jit_XXXXXX")
+    if s_len(work) == 0 {
+        return 1
+    }
+    on_exit_remove(work)
+
+    let mut t: Timings = Timings { emit_ms: 0, optimize_ms: 0, lower_ms: 0, link_ms: 0, run_ms: 0 }
+    let entry: Entry = cache_entry(r, driver, llvm)
+    let mut support: string = cached_support(entry, driver, runner)
+    let cached: bool = s_len(support) > 0
+    let argv: ptr<ProcStrs> = sl_of3(runner, "--llvm", llvm)
+    sl_push2(argv, "--timings", work + "/timings")
+    sl_push2(argv, "--opt", env_or("FLOW_OPT_LEVEL", "2"))
+    if cached {
+        if not r.raw {
+            outln("🔥 JIT running cached " + name + "...")
+        }
+        sl_push2(argv, "--object", entry.object)
+    } else {
+        if not r.raw {
+            outln("🔥 JIT compiling " + name + "...")
+        }
+        # Dated before the sources are read, so an edit made meanwhile counts
+        # as newer.
+        let _s: bool = write_text(work + "/stamp", "")
+        if make_ir(r, work, &t) != 0 {
+            return 1
+        }
+        support = "none"
+        if links_runtime() {
+            let gfx: bool = s_contains(read_text(work + "/program.ll"), "flow_gfx_") or s_contains(read_text(work + "/program.c"), "flow_gfx_")
+            support = support_library(r.program, gfx, work)
+            if s_len(support) == 0 {
+                return 1
+            }
+        }
+        sl_push2(argv, "--ir", work + "/program.ll")
+        if s_len(entry.object) > 0 {
+            keep(entry, work, support)
+            sl_push2(argv, "--save", entry.object)
+        }
+    }
+    if not s_eq(support, "none") {
+        sl_push2(argv, "--support", support)
+    }
+    sl_push2(argv, "--", r.program)
+    sl_extend(argv, r.args)
+
+    if s_contains(read_text(r.program), "effects-mode: permissive") {
+        env_set("FLOW_PERMISSIVE_EFFECTS", "1")
+    }
+    let t0: i64 = proc_now_ms()
+    let code: i32 = run_jit(argv)
+    let spent: ptr<ProcStrs> = s_words(read_text(work + "/timings"))
+    t.link_ms = (s_atoi(sl_get(spent, 0), 0) + s_atoi(sl_get(spent, 1), 0)) as i64
+    t.run_ms = proc_now_ms() - t0 - t.link_ms
+
+    if is_crash(code) {
+        outln("❌ JIT crashed (exit " + s_itoa(code) + "): a fault in the native code")
+    } elif not r.raw {
+        if code != 0 {
+            outln("❌ JIT finished with exit code: " + s_itoa(code))
+        } else {
+            outln("✅ JIT finished with exit code: 0")
+        }
+    }
+    if r.raw {
+        return code & 255
+    }
+    print_timings(&t, cached)
+    if code != 0 {
+        return 1
+    }
+    return 0
+}
+
+# Record what the machine code about to be saved was made from.
+function keep(e: Entry, work: string, support: string) {
+    rm_f(e.object)
+    let _d: bool = write_text(e.deps, absolute_lines(work + "/deps"))
+    let _s: bool = write_text(e.support, support + "\n")
+    let _m: bool = move_file(work + "/stamp", e.stamp)
+}
