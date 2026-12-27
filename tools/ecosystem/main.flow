@@ -1,0 +1,631 @@
+# Dependency configuration check for the packages that build with Flow.
+#
+#   ./flow tool ecosystem check [--offline]
+#   ./flow tool ecosystem layers [--offline]
+#
+# tools/ecosystem/registry.txt names each package and its repository. `check`
+# clones each one under build/ecosystem (a shallow clone, refreshed on every
+# run; --offline reads the clones as they are), reads its flow.toml, and
+# reports every rule below that a package breaks. `layers` prints the
+# dependency layers as a Markdown table.
+#
+# A language change is propagated layer by layer. That is only safe when each
+# dependency has one source and one pinned release, so these are the rules:
+#
+#   manifest    the package has a flow.toml
+#   lockfile    a package with dependencies commits flow.lock
+#   toolchain   [toolchain] flow names the Flow version the package builds with
+#   pin         a dependency is pinned by tag
+#   current     a pinned tag is the dependency's newest tag
+#   released    a package that others depend on has a tag
+#   used        a declared dependency is read by a [paths] entry
+#   declared    a [paths] entry under flow_packages/ names a declared dependency
+#   exported    such an entry repeats the dependency's own [paths] entry
+#   vendored    no [paths] entry reads a copy of a registry package in third_party/
+#   agreed      every package pins one dependency at one revision
+#   acyclic     the dependencies form no cycle
+#
+# Env: FLOW_ECOSYSTEM_REGISTRY=<file> reads another registry, and
+# FLOW_ECOSYSTEM_CACHE=<dir> another clone directory. The test uses both with
+# --offline to check fixture packages.
+#
+# Exit codes: 0 every rule holds, 1 a rule is broken, 2 usage or input error.
+
+import "tools/flow_cli/sys.flow"
+import "compiler/src/pkg_json.flow"
+import std.process { ProcCmd, ProcStrs, proc_argc, proc_argv, proc_chdir }
+
+let mut ROOT: string = ""
+let mut CACHE: string = ""
+let mut OFFLINE: bool = false
+
+# The registry.
+let mut NAMES: ptr<ProcStrs> = null
+let mut URLS: ptr<ProcStrs> = null
+# Per package, by registry index: "1" or "", and the newest tag or "".
+let mut HAS_MANIFEST: ptr<ProcStrs> = null
+let mut HAS_LOCK: ptr<ProcStrs> = null
+let mut TOOLCHAIN: ptr<ProcStrs> = null
+let mut NEWEST_TAG: ptr<ProcStrs> = null
+# One row per [dependencies] entry.
+let mut D_PKG: ptr<ProcStrs> = null
+let mut D_NAME: ptr<ProcStrs> = null
+let mut D_KIND: ptr<ProcStrs> = null
+let mut D_REF: ptr<ProcStrs> = null
+# One row per [paths] entry.
+let mut P_PKG: ptr<ProcStrs> = null
+let mut P_KEY: ptr<ProcStrs> = null
+let mut P_VAL: ptr<ProcStrs> = null
+
+let mut FINDINGS: ptr<ProcStrs> = null
+
+function finding(pkg: string, rule: string, msg: string) {
+    sl_push(FINDINGS, pkg + ": " + rule + ": " + msg)
+}
+
+function index_of(l: ptr<ProcStrs>, s: string) -> i32 {
+    let mut i: i32 = 0
+    while i < sl_len(l) {
+        if s_eq(sl_get(l, i), s) {
+            return i
+        }
+        i = i + 1
+    }
+    return 0 - 1
+}
+
+function git(args: ptr<ProcStrs>) -> string {
+    let argv: ptr<ProcStrs> = sl_of1("git")
+    sl_extend(argv, args)
+    let c: ptr<ProcCmd> = cmd(argv)
+    cmd_quiet_err(c)
+    return capture(c)
+}
+
+# ---------------------------------------------------------------------------
+# Reading the registry and the packages
+# ---------------------------------------------------------------------------
+
+function read_registry() {
+    let path: string = env_or("FLOW_ECOSYSTEM_REGISTRY", ROOT + "/tools/ecosystem/registry.txt")
+    if not is_file(path) {
+        errln("ecosystem: cannot read " + path)
+        cli_exit(2)
+    }
+    let lines: ptr<ProcStrs> = s_lines(read_text(path))
+    let mut i: i32 = 0
+    while i < sl_len(lines) {
+        let words: ptr<ProcStrs> = s_words(sl_get(lines, i))
+        if sl_len(words) > 0 and not s_starts(sl_get(words, 0), "#") {
+            if sl_len(words) != 2 {
+                errln("ecosystem: registry.txt line " + s_itoa(i + 1) + ": expected NAME URL")
+                cli_exit(2)
+            }
+            sl_push(NAMES, sl_get(words, 0))
+            sl_push(URLS, sl_get(words, 1))
+        }
+        i = i + 1
+    }
+}
+
+function pkg_dir(name: string) -> string {
+    return CACHE + "/" + name
+}
+
+function sync_pkg(name: string, url: string) {
+    let dir: string = pkg_dir(name)
+    if is_dir(dir + "/.git") {
+        let f: ptr<ProcStrs> = sl_of3("-C", dir, "fetch")
+        sl_push2(f, "-q", "--depth")
+        sl_push2(f, "1", "origin")
+        sl_push(f, "HEAD")
+        let _a: string = git(f)
+        let r: ptr<ProcStrs> = sl_of3("-C", dir, "reset")
+        sl_push2(r, "-q", "--hard")
+        sl_push(r, "FETCH_HEAD")
+        let _b: string = git(r)
+    } else {
+        let c: ptr<ProcStrs> = sl_of3("clone", "-q", "--depth")
+        sl_push2(c, "1", url)
+        sl_push(c, dir)
+        let _c: string = git(c)
+    }
+}
+
+# The numeric parts of a tag `v1.2.3` or `1.2.3`, or an empty list.
+function tag_parts(tag: string) -> ptr<ProcStrs> {
+    let mut t: string = tag
+    if s_starts(t, "v") {
+        t = s_from(t, 1)
+    }
+    let parts: ptr<ProcStrs> = s_split(t, 46)
+    let mut i: i32 = 0
+    while i < sl_len(parts) {
+        if not s_is_digits(sl_get(parts, i)) {
+            return sl_new()
+        }
+        i = i + 1
+    }
+    return parts
+}
+
+function tag_newer(a: string, b: string) -> bool {
+    let pa: ptr<ProcStrs> = tag_parts(a)
+    let pb: ptr<ProcStrs> = tag_parts(b)
+    let mut i: i32 = 0
+    while i < sl_len(pa) or i < sl_len(pb) {
+        let mut x: i32 = 0
+        let mut y: i32 = 0
+        if i < sl_len(pa) {
+            x = s_atoi(sl_get(pa, i), 0)
+        }
+        if i < sl_len(pb) {
+            y = s_atoi(sl_get(pb, i), 0)
+        }
+        if x != y {
+            return x > y
+        }
+        i = i + 1
+    }
+    return false
+}
+
+# The newest version tag of the repository at `url`, or "".
+function newest_tag(url: string) -> string {
+    let a: ptr<ProcStrs> = sl_of3("ls-remote", "--tags", "--refs")
+    sl_push(a, url)
+    let lines: ptr<ProcStrs> = s_lines(git(a))
+    let mut best: string = ""
+    let mut i: i32 = 0
+    while i < sl_len(lines) {
+        let l: string = sl_get(lines, i)
+        let at: i32 = s_find(l, "refs/tags/", 0)
+        if at >= 0 {
+            let tag: string = s_from(l, at + 10)
+            if sl_len(tag_parts(tag)) > 0 {
+                if s_empty(best) or tag_newer(tag, best) {
+                    best = tag
+                }
+            }
+        }
+        i = i + 1
+    }
+    return best
+}
+
+function str_member(d: ptr<JDoc>, obj: i32, key: string) -> string {
+    let v: i32 = jd_get(d, obj, key)
+    if v >= 0 and jd_is_str(d, v) {
+        return jd_sval(d, v)
+    }
+    return ""
+}
+
+function read_pkg(name: string) {
+    let dir: string = pkg_dir(name)
+    let manifest: string = dir + "/flow.toml"
+    if not is_file(manifest) {
+        sl_push(HAS_MANIFEST, "")
+        sl_push(HAS_LOCK, "")
+        sl_push(TOOLCHAIN, "")
+        return
+    }
+    sl_push(HAS_MANIFEST, "1")
+    if is_file(dir + "/flow.lock") {
+        sl_push(HAS_LOCK, "1")
+    } else {
+        sl_push(HAS_LOCK, "")
+    }
+    let d: ptr<JDoc> = jd_new()
+    let root: i32 = jd_parse_toml(d, read_text(manifest))
+    if root < 0 {
+        sl_push(TOOLCHAIN, "")
+        finding(name, "manifest", "flow.toml does not parse")
+        return
+    }
+    let tc: i32 = jd_get(d, root, "toolchain")
+    if tc >= 0 and jd_is_obj(d, tc) {
+        sl_push(TOOLCHAIN, str_member(d, tc, "flow"))
+    } else {
+        sl_push(TOOLCHAIN, "")
+    }
+    let deps: i32 = jd_get(d, root, "dependencies")
+    if deps >= 0 and jd_is_obj(d, deps) {
+        let mut m: i32 = jd_first(d, deps)
+        while m >= 0 {
+            let v: i32 = jd_mem_val(d, m)
+            let mut kind: string = "none"
+            let mut ref: string = ""
+            if jd_is_str(d, v) {
+                kind = "version"
+                ref = jd_sval(d, v)
+            } elif jd_is_obj(d, v) {
+                if not s_empty(str_member(d, v, "tag")) {
+                    kind = "tag"
+                    ref = str_member(d, v, "tag")
+                } elif not s_empty(str_member(d, v, "rev")) {
+                    kind = "rev"
+                    ref = str_member(d, v, "rev")
+                } elif not s_empty(str_member(d, v, "branch")) {
+                    kind = "branch"
+                    ref = str_member(d, v, "branch")
+                } elif not s_empty(str_member(d, v, "version")) {
+                    kind = "version"
+                    ref = str_member(d, v, "version")
+                }
+            }
+            sl_push(D_PKG, name)
+            sl_push(D_NAME, jd_mem_key(d, m))
+            sl_push(D_KIND, kind)
+            sl_push(D_REF, ref)
+            m = jd_next(d, m)
+        }
+    }
+    let paths: i32 = jd_get(d, root, "paths")
+    if paths >= 0 and jd_is_obj(d, paths) {
+        let mut m2: i32 = jd_first(d, paths)
+        while m2 >= 0 {
+            let v2: i32 = jd_mem_val(d, m2)
+            if jd_is_str(d, v2) {
+                sl_push(P_PKG, name)
+                sl_push(P_KEY, jd_mem_key(d, m2))
+                sl_push(P_VAL, jd_sval(d, v2))
+            }
+            m2 = jd_next(d, m2)
+        }
+    }
+}
+
+# ---------------------------------------------------------------------------
+# Lookups over the rows
+# ---------------------------------------------------------------------------
+
+function dep_row(pkg: string, dep: string) -> i32 {
+    let mut i: i32 = 0
+    while i < sl_len(D_PKG) {
+        if s_eq(sl_get(D_PKG, i), pkg) and s_eq(sl_get(D_NAME, i), dep) {
+            return i
+        }
+        i = i + 1
+    }
+    return 0 - 1
+}
+
+function dep_count(pkg: string) -> i32 {
+    let mut n: i32 = 0
+    let mut i: i32 = 0
+    while i < sl_len(D_PKG) {
+        if s_eq(sl_get(D_PKG, i), pkg) {
+            n = n + 1
+        }
+        i = i + 1
+    }
+    return n
+}
+
+# The value of `key` in the [paths] of `pkg`, or "".
+function path_of(pkg: string, key: string) -> string {
+    let mut i: i32 = 0
+    while i < sl_len(P_PKG) {
+        if s_eq(sl_get(P_PKG, i), pkg) and s_eq(sl_get(P_KEY, i), key) {
+            return sl_get(P_VAL, i)
+        }
+        i = i + 1
+    }
+    return ""
+}
+
+# The path segment that follows `marker` in `path`, or "".
+function segment_after(path: string, marker: string) -> string {
+    let at: i32 = s_find(path, marker, 0)
+    if at < 0 {
+        return ""
+    }
+    let start: i32 = at + s_len(marker)
+    let slash: i32 = s_find_byte(path, 47, start)
+    if slash < 0 {
+        return s_from(path, start)
+    }
+    return s_slice(path, start, slash)
+}
+
+function names_of_dependents(dep: string) -> string {
+    let l: ptr<ProcStrs> = sl_new()
+    let mut i: i32 = 0
+    while i < sl_len(D_PKG) {
+        if s_eq(sl_get(D_NAME, i), dep) {
+            sl_push(l, sl_get(D_PKG, i))
+        }
+        i = i + 1
+    }
+    return sl_join(l, ", ")
+}
+
+# ---------------------------------------------------------------------------
+# The rules
+# ---------------------------------------------------------------------------
+
+function check_pkg(pi: i32) {
+    let name: string = sl_get(NAMES, pi)
+    if s_empty(sl_get(HAS_MANIFEST, pi)) {
+        finding(name, "manifest", "no flow.toml at the repository root")
+        return
+    }
+    if dep_count(name) > 0 and s_empty(sl_get(HAS_LOCK, pi)) {
+        finding(name, "lockfile", "has dependencies and commits no flow.lock")
+    }
+    if s_empty(sl_get(TOOLCHAIN, pi)) {
+        finding(name, "toolchain", "does not name the Flow version it builds with; add [toolchain] flow = \"VERSION\"")
+    }
+    let mut i: i32 = 0
+    while i < sl_len(D_PKG) {
+        if s_eq(sl_get(D_PKG, i), name) {
+            let dep: string = sl_get(D_NAME, i)
+            let kind: string = sl_get(D_KIND, i)
+            let ref: string = sl_get(D_REF, i)
+            let di: i32 = index_of(NAMES, dep)
+            if s_eq(kind, "rev") {
+                finding(name, "pin", "pins " + dep + " by commit " + s_slice(ref, 0, 7) + "; pin a tag")
+            } elif s_eq(kind, "branch") or s_eq(kind, "none") {
+                finding(name, "pin", "does not pin " + dep + " to a release")
+            } elif s_eq(kind, "tag") and di >= 0 and not OFFLINE {
+                let newest: string = sl_get(NEWEST_TAG, di)
+                if not s_empty(newest) and not s_eq(newest, ref) {
+                    finding(name, "current", "pins " + dep + " at " + ref + "; its newest tag is " + newest)
+                }
+            }
+            let mut used: bool = false
+            let prefix: string = "flow_packages/" + dep + "/"
+            let mut j: i32 = 0
+            while j < sl_len(P_PKG) {
+                if s_eq(sl_get(P_PKG, j), name) and s_starts(sl_get(P_VAL, j), prefix) {
+                    used = true
+                }
+                j = j + 1
+            }
+            if not used {
+                finding(name, "used", "declares " + dep + " and no [paths] entry reads flow_packages/" + dep)
+            }
+        }
+        i = i + 1
+    }
+    let mut k: i32 = 0
+    while k < sl_len(P_PKG) {
+        if s_eq(sl_get(P_PKG, k), name) {
+            let key: string = sl_get(P_KEY, k)
+            let val: string = sl_get(P_VAL, k)
+            let vend: string = segment_after(val, "third_party/")
+            let owner: string = segment_after(val, "flow_packages/")
+            if not s_empty(vend) and index_of(NAMES, vend) >= 0 {
+                if s_empty(owner) {
+                    finding(name, "vendored", "[paths] " + key + " reads its own copy of " + vend + " in third_party; depend on " + vend + " instead")
+                } else {
+                    finding(name, "vendored", "[paths] " + key + " reads the copy of " + vend + " vendored inside " + owner)
+                }
+            } elif not s_empty(owner) {
+                if dep_row(name, owner) < 0 {
+                    finding(name, "declared", "[paths] " + key + " reads " + owner + ", which is not a declared dependency")
+                } elif index_of(NAMES, owner) >= 0 {
+                    let inner: string = s_from(val, s_len("flow_packages/" + owner + "/"))
+                    let theirs: string = path_of(owner, key)
+                    if s_empty(theirs) {
+                        finding(name, "exported", "[paths] " + key + " reads " + inner + " in " + owner + ", which exports no path named " + key)
+                    } elif not s_eq(theirs, inner) {
+                        finding(name, "exported", "[paths] " + key + " reads " + inner + " in " + owner + ", which exports " + key + " as " + theirs)
+                    }
+                }
+            }
+        }
+        k = k + 1
+    }
+}
+
+function check_released() {
+    if OFFLINE {
+        return
+    }
+    let mut i: i32 = 0
+    while i < sl_len(NAMES) {
+        let name: string = sl_get(NAMES, i)
+        let users: string = names_of_dependents(name)
+        if not s_empty(users) and s_empty(sl_get(NEWEST_TAG, i)) {
+            finding(name, "released", "has no version tag and is a dependency of " + users)
+        }
+        i = i + 1
+    }
+}
+
+function check_agreed() {
+    let seen: ptr<ProcStrs> = sl_new()
+    let mut i: i32 = 0
+    while i < sl_len(D_PKG) {
+        let dep: string = sl_get(D_NAME, i)
+        if not sl_has(seen, dep) {
+            sl_push(seen, dep)
+            let pins: ptr<ProcStrs> = sl_new()
+            let who: ptr<ProcStrs> = sl_new()
+            let mut j: i32 = 0
+            while j < sl_len(D_PKG) {
+                if s_eq(sl_get(D_NAME, j), dep) {
+                    let pin: string = sl_get(D_KIND, j) + " " + sl_get(D_REF, j)
+                    if not sl_has(pins, pin) {
+                        sl_push(pins, pin)
+                        sl_push(who, sl_get(D_PKG, j) + " at " + sl_get(D_REF, j))
+                    }
+                }
+                j = j + 1
+            }
+            if sl_len(pins) > 1 {
+                finding(dep, "agreed", "is pinned at different revisions: " + sl_join(who, ", "))
+            }
+        }
+        i = i + 1
+    }
+}
+
+# The layer of each package: 1 for a package with no registry dependency,
+# else one more than its deepest dependency. Returns null on a cycle.
+function layers() -> ptr<ProcStrs> {
+    let n: i32 = sl_len(NAMES)
+    let layer: ptr<i32> = malloc((n * 4 + 4) as i64) as ptr<i32>
+    let mut i: i32 = 0
+    while i < n {
+        layer[i] = 1
+        i = i + 1
+    }
+    let mut round: i32 = 0
+    let mut changed: bool = true
+    while changed and round <= n {
+        changed = false
+        let mut r: i32 = 0
+        while r < sl_len(D_PKG) {
+            let p: i32 = index_of(NAMES, sl_get(D_PKG, r))
+            let q: i32 = index_of(NAMES, sl_get(D_NAME, r))
+            if p >= 0 and q >= 0 and layer[p] < layer[q] + 1 {
+                layer[p] = layer[q] + 1
+                changed = true
+            }
+            r = r + 1
+        }
+        round = round + 1
+    }
+    if changed {
+        return null
+    }
+    let out: ptr<ProcStrs> = sl_new()
+    i = 0
+    while i < n {
+        sl_push(out, s_itoa(layer[i]))
+        i = i + 1
+    }
+    return out
+}
+
+function deps_text(name: string) -> string {
+    let l: ptr<ProcStrs> = sl_new()
+    let mut i: i32 = 0
+    while i < sl_len(D_PKG) {
+        if s_eq(sl_get(D_PKG, i), name) {
+            sl_push(l, sl_get(D_NAME, i))
+        }
+        i = i + 1
+    }
+    if sl_len(l) == 0 {
+        return "flow"
+    }
+    return sl_join(l, ", ")
+}
+
+function print_layers(layer: ptr<ProcStrs>) {
+    outln("| Layer | Package | Depends on |")
+    outln("|---|---|---|")
+    outln("| 0 | flow | |")
+    let mut depth: i32 = 1
+    let mut printed: i32 = 0
+    while printed < sl_len(NAMES) {
+        let mut i: i32 = 0
+        while i < sl_len(NAMES) {
+            if s_atoi(sl_get(layer, i), 0) == depth {
+                outln("| " + s_itoa(depth) + " | " + sl_get(NAMES, i) + " | " + deps_text(sl_get(NAMES, i)) + " |")
+                printed = printed + 1
+            }
+            i = i + 1
+        }
+        depth = depth + 1
+    }
+}
+
+function usage() {
+    errln("usage: ./flow tool ecosystem check|layers [--offline]")
+    cli_exit(2)
+}
+
+function main() -> i32 {
+    ROOT = env("FLOW_REPO_ROOT")
+    if s_empty(ROOT) {
+        errln("ecosystem: run it with ./flow tool ecosystem (FLOW_REPO_ROOT is not set)")
+        cli_exit(2)
+    }
+    if proc_argc() < 2 {
+        usage()
+    }
+    let command: string = proc_argv(1)
+    if not s_eq(command, "check") and not s_eq(command, "layers") {
+        usage()
+    }
+    let mut a: i32 = 2
+    while a < proc_argc() {
+        if s_eq(proc_argv(a), "--offline") {
+            OFFLINE = true
+        } else {
+            usage()
+        }
+        a = a + 1
+    }
+    CACHE = env_or("FLOW_ECOSYSTEM_CACHE", ROOT + "/build/ecosystem")
+    NAMES = sl_new()
+    URLS = sl_new()
+    HAS_MANIFEST = sl_new()
+    HAS_LOCK = sl_new()
+    TOOLCHAIN = sl_new()
+    NEWEST_TAG = sl_new()
+    D_PKG = sl_new()
+    D_NAME = sl_new()
+    D_KIND = sl_new()
+    D_REF = sl_new()
+    P_PKG = sl_new()
+    P_KEY = sl_new()
+    P_VAL = sl_new()
+    FINDINGS = sl_new()
+
+    read_registry()
+    let _m: bool = mkdir_p(CACHE)
+    let mut i: i32 = 0
+    while i < sl_len(NAMES) {
+        let name: string = sl_get(NAMES, i)
+        if not OFFLINE {
+            sync_pkg(name, sl_get(URLS, i))
+            sl_push(NEWEST_TAG, newest_tag(sl_get(URLS, i)))
+        } else {
+            sl_push(NEWEST_TAG, "")
+        }
+        if not is_dir(pkg_dir(name)) {
+            errln("ecosystem: cannot read " + name + " (" + sl_get(URLS, i) + ")")
+            cli_exit(2)
+        }
+        read_pkg(name)
+        i = i + 1
+    }
+
+    let layer: ptr<ProcStrs> = layers()
+    if s_eq(command, "layers") {
+        if layer == null {
+            errln("ecosystem: the dependencies form a cycle")
+            cli_exit(1)
+        }
+        print_layers(layer)
+        return 0
+    }
+
+    i = 0
+    while i < sl_len(NAMES) {
+        check_pkg(i)
+        i = i + 1
+    }
+    check_released()
+    check_agreed()
+    if layer == null {
+        finding("ecosystem", "acyclic", "the dependencies form a cycle")
+    }
+
+    i = 0
+    while i < sl_len(FINDINGS) {
+        outln("FAIL " + sl_get(FINDINGS, i))
+        i = i + 1
+    }
+    outln("ecosystem check: " + s_itoa(sl_len(NAMES)) + " packages, " + s_itoa(sl_len(FINDINGS)) + " findings")
+    if sl_len(FINDINGS) > 0 {
+        return 1
+    }
+    return 0
+}

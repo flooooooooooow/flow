@@ -1,0 +1,69 @@
+# `./flow tool ecosystem check` on fixture packages (tests/fixtures/ecosystem).
+#
+# The `good` set breaks no rule. The `bad` set breaks one rule per line
+# asserted below. Both run with --offline against the fixture directories,
+# so the test reads no repository.
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+import std.process { ProcCmd, ProcStrs, proc_env }
+
+function run_check(set: string) -> i32 {
+    let dir: string = t_root() + "/tests/fixtures/ecosystem/" + set
+    let argv: ptr<ProcStrs> = sl_of3(t_root() + "/flow", "tool", "ecosystem")
+    sl_push2(argv, "check", "--offline")
+    let c: ptr<ProcCmd> = t_cmd(argv)
+    proc_env(c, "FLOW_ECOSYSTEM_REGISTRY", dir + "/registry.txt")
+    proc_env(c, "FLOW_ECOSYSTEM_CACHE", dir)
+    return t_run(c)
+}
+
+function check_good() -> i32 {
+    if run_check("good") != 0 {
+        outln("expected the good set to pass")
+        t_cat(t_out())
+        return T_FAIL
+    }
+    if not a_contains(read_text(t_out()), "ecosystem check: 2 packages, 0 findings") {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function check_bad() -> i32 {
+    if run_check("bad") != 1 {
+        outln("expected the bad set to exit 1")
+        t_cat(t_out())
+        return T_FAIL
+    }
+    let log: string = read_text(t_out())
+    let want: ptr<ProcStrs> = sl_new()
+    sl_push(want, "FAIL base: toolchain: does not name the Flow version it builds with")
+    sl_push(want, "FAIL mid: vendored: [paths] base reads its own copy of base in third_party; depend on base instead")
+    sl_push(want, "FAIL top: lockfile: has dependencies and commits no flow.lock")
+    sl_push(want, "FAIL top: pin: pins base by commit 0123456; pin a tag")
+    sl_push(want, "FAIL top: used: declares base and no [paths] entry reads flow_packages/base")
+    sl_push(want, "FAIL top: vendored: [paths] base reads the copy of base vendored inside mid")
+    sl_push(want, "FAIL top: exported: [paths] mid reads lib in mid, which exports mid as src")
+    sl_push(want, "FAIL top: declared: [paths] other reads other, which is not a declared dependency")
+    sl_push(want, "FAIL bare: manifest: no flow.toml at the repository root")
+    sl_push(want, "ecosystem check: 4 packages, 9 findings")
+    let mut i: i32 = 0
+    while i < sl_len(want) {
+        if not a_contains(log, sl_get(want, i)) {
+            return T_FAIL
+        }
+        i = i + 1
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("ecosystem_check")
+    t_start()
+    t_end("good_set_passes", check_good())
+    t_start()
+    t_end("bad_set_reports_each_rule", check_bad())
+    t_done()
+    return 0
+}
