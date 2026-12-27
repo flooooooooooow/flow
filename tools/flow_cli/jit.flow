@@ -21,8 +21,9 @@ export struct JitRequest {
     args: ptr<ProcStrs>,      # the program's own arguments
     shape_spec: string,
     backend: string,          # auto, mlir or c
-    raw: bool,                # print the program's output and nothing else
-    hot: bool                 # reload the program when its files change
+    raw: bool,                # leave out the result, the timings and progress
+    hot: bool,                # reload the program when its files change
+    skip_mlir: bool           # auto has found that the MLIR backend cannot build it
 }
 
 struct Timings {
@@ -34,7 +35,7 @@ struct Timings {
 }
 
 export function jit_request(program: string, shape_spec: string) -> JitRequest {
-    return JitRequest { program: program, args: sl_new(), shape_spec: shape_spec, backend: "auto", raw: s_eq(env("FLOW_JIT_RAW"), "1"), hot: false }
+    return JitRequest { program: program, args: sl_new(), shape_spec: shape_spec, backend: "auto", raw: s_eq(env("FLOW_JIT_RAW"), "1"), hot: false, skip_mlir: false }
 }
 
 function usage() {
@@ -310,6 +311,22 @@ function support_library(program: string, gfx: bool, work: string) -> string {
 # LLVM IR
 # ---------------------------------------------------------------------------
 
+# LLVM IR of a C file, before any optimization: that happens inside the JIT.
+function ir_of_c_file(c_file: string, program: string, out_file: string) -> i32 {
+    collect_cflags()
+    concurrency_flags()
+    let a: ptr<ProcStrs> = sl_of1(llvm_clang())
+    sl_extend(a, collected_cflags())
+    sl_push2(a, "-w", "-O2")
+    sl_push(a, "-fwrapv")
+    sl_extend(a, s_words("-Xclang -disable-llvm-passes -emit-llvm -c"))
+    sl_extend(a, conc_cflags())
+    sl_push2(a, "-I" + root() + "/runtime", "-I" + path_dirname(program))
+    sl_push2(a, c_file, "-o")
+    sl_push(a, out_file)
+    return run_argv(a)
+}
+
 # Through the MLIR backend. "" when it worked, else what it said.
 function ir_from_mlir(r: JitRequest, work: string, t: ptr<Timings>) -> string {
     let module: string = work + "/program.mlir"
@@ -347,34 +364,27 @@ function ir_from_mlir(r: JitRequest, work: string, t: ptr<Timings>) -> string {
     if lowered != 0 {
         return "MLIR lowering (mlir-opt) failed: " + s_chomp_all(sink_err())
     }
+    # The program's own C (@cEmbed, extern const), which flowc writes beside
+    # the module.
+    if is_file(module + ".c") and ir_of_c_file(module + ".c", r.program, work + "/embed.ll") != 0 {
+        return "The program's embedded C does not compile"
+    }
     return ""
 }
 
-# Through the C backend. clang stops before its optimizer, which runs inside
-# the JIT. Status.
+# Through the C backend. Status.
 function ir_from_c(program: string, work: string, t: ptr<Timings>) -> i32 {
     let c_file: string = work + "/program.c"
     sink_push(SINK_BUF, SINK_FD)
     let t0: i64 = proc_now_ms()
-    let emitted: i32 = flowc_emit_to_c_env(program, c_file, sl_of1("FLOWC_MODE=jit"))
+    let emitted: i32 = flowc_emit_to_c_env(program, c_file, sl_new())
     t.emit_ms = proc_now_ms() - t0
     let _o: string = sink_pop()
     if emitted != 0 {
         return emitted
     }
     let t1: i64 = proc_now_ms()
-    collect_cflags()
-    concurrency_flags()
-    let a: ptr<ProcStrs> = sl_of1(llvm_clang())
-    sl_extend(a, collected_cflags())
-    sl_push2(a, "-w", "-O2")
-    sl_push(a, "-fwrapv")
-    sl_extend(a, s_words("-Xclang -disable-llvm-passes -emit-llvm -c"))
-    sl_extend(a, conc_cflags())
-    sl_push2(a, "-I" + root() + "/runtime", "-I" + path_dirname(program))
-    sl_push2(a, c_file, "-o")
-    sl_push(a, work + "/program.ll")
-    let rc: i32 = run_argv(a)
+    let rc: i32 = ir_of_c_file(c_file, program, work + "/program.ll")
     t.lower_ms = proc_now_ms() - t1
     return rc
 }
@@ -386,13 +396,14 @@ function make_ir(r: JitRequest, work: string, t: ptr<Timings>) -> i32 {
     let _s: bool = write_text(work + "/stamp", "")
     env_set("FLOWC_DEPS", work + "/deps")
     let mut rc: i32 = 1
-    let mut use_c: bool = s_eq(r.backend, "c")
+    let mut use_c: bool = s_eq(r.backend, "c") or r.skip_mlir
     if not use_c {
         let why: string = ir_from_mlir(r, work, t)
         if s_len(why) == 0 {
             rc = 0
         } elif s_eq(r.backend, "auto") and s_len(r.shape_spec) == 0 {
             use_c = true
+            rm_f(work + "/embed.ll")
         } else {
             outln(why)
         }
@@ -401,7 +412,13 @@ function make_ir(r: JitRequest, work: string, t: ptr<Timings>) -> i32 {
         rc = ir_from_c(r.program, work, t)
     }
     env_unset("FLOWC_DEPS")
-    let _d: bool = write_text(work + "/deps", absolute_lines(work + "/deps"))
+    # flowc lists the modules of a bundle; a program that imports nothing is
+    # its own list.
+    let mut deps: string = absolute_lines(work + "/deps")
+    if s_len(deps) == 0 {
+        deps = abs_file(r.program) + "\n"
+    }
+    let _d: bool = write_text(work + "/deps", deps)
     return rc
 }
 
@@ -565,7 +582,7 @@ export function run_flow_jit(asked: JitRequest) -> i32 {
         sl_push2(argv, "--object", entry.object)
     } else {
         leave_llvm_path()
-        if not r.raw {
+        if not r.raw and not r.skip_mlir {
             outln("🔥 JIT compiling " + name + "...")
         }
         if make_ir(r, work, &t) != 0 {
@@ -580,11 +597,15 @@ export function run_flow_jit(asked: JitRequest) -> i32 {
             }
         }
         sl_push2(argv, "--ir", work + "/program.ll")
+        if is_file(work + "/embed.ll") {
+            sl_push2(argv, "--with", work + "/embed.ll")
+        }
         if s_len(entry.object) > 0 {
             keep(entry, work, support)
             sl_push2(argv, "--save", entry.object)
         }
     }
+    sl_push2(argv, "--unlinked", work + "/unlinked")
     if r.hot {
         sl_push2(argv, "--watch", root() + "/flow")
         sl_push2(argv, "--work", work)
@@ -601,6 +622,17 @@ export function run_flow_jit(asked: JitRequest) -> i32 {
     env_set("PATH", path)
     let t0: i64 = proc_now_ms()
     let code: i32 = run_jit(argv)
+    if is_file(work + "/unlinked") {
+        rm_f(entry.object)
+        # A C function that only a header defines, for one, exists for the C
+        # backend alone.
+        if s_eq(r.backend, "auto") and not r.skip_mlir and s_len(r.shape_spec) == 0 and not is_file(work + "/program.c") {
+            r.skip_mlir = true
+            return run_flow_jit(r)
+        }
+        error("flow jit: " + read_text(work + "/unlinked"))
+        return 1
+    }
     if is_file(work + "/restart") {
         rm_rf(work)
         return run_flow_jit(asked)

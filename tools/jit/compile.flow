@@ -27,13 +27,17 @@ function prefer_support(module: ptr<void>, support: string) {
     }
 }
 
-# The machine code of an IR file, or null after printing why. A program that
-# can be reloaded names the C the IR came from, and its version from 1.
-export function compile_ir(ir: string, c_file: string, support: string, level: i32, version: i32) -> ptr<void> {
+# The machine code of an IR file, or null after printing why. with_ir is a second
+# file to link with it, or "". A program that can be reloaded names the C the
+# IR came from, and its version from 1.
+export function compile_ir(ir: string, with_ir: string, c_file: string, support: string, level: i32, version: i32) -> ptr<void> {
     let ctx: ptr<void> = llvm_context()
     let module: ptr<void> = llvm_parse(ctx, ir)
     let machine: ptr<void> = host_machine(level)
     if module == null or machine == null {
+        return null
+    }
+    if s_len(with_ir) > 0 and not link_ir(ctx, module, with_ir) {
         return null
     }
     set_machine(module, machine)

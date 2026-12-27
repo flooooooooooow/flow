@@ -77,9 +77,26 @@ export function llvm_error(e: ptr<void>) -> string {
 # Modules
 # ---------------------------------------------------------------------------
 
+# LLVM reports to `flow jit` as clang would to the user. Remarks and warnings
+# about its own choices, such as a loop it did not vectorize, are dropped.
+function on_diagnostic(info: ptr<void>, unused: ptr<void>) {
+    # 0 is LLVMDSError.
+    if ip("LLVMGetDiagInfoSeverity", info) == 0 {
+        errln("flow jit: " + llvm_text("LLVMGetDiagInfoDescription", info))
+    }
+}
+
+function llvm_text(name: string, a: ptr<void>) -> string {
+    let f: cfn(ptr<void>) -> string = api(name) as cfn(ptr<void>) -> string
+    return f(a)
+}
+
 export function llvm_context() -> ptr<void> {
     let f: cfn() -> ptr<void> = api("LLVMContextCreate") as cfn() -> ptr<void>
-    return f()
+    let ctx: ptr<void> = f()
+    let listen: cfn(ptr<void>, cfn(ptr<void>, ptr<void>) -> void, ptr<void>) -> void = api("LLVMContextSetDiagnosticHandler") as cfn(ptr<void>, cfn(ptr<void>, ptr<void>) -> void, ptr<void>) -> void
+    listen(ctx, on_diagnostic, null)
+    return ctx
 }
 
 export function llvm_context_dispose(c: ptr<void>) { vp("LLVMContextDispose", c) }
@@ -109,6 +126,20 @@ export function llvm_parse(ctx: ptr<void>, path: string) -> ptr<void> {
         return null
     }
     return module
+}
+
+# Merge the IR of another file into `module`.
+export function link_ir(ctx: ptr<void>, module: ptr<void>, path: string) -> bool {
+    let more: ptr<void> = llvm_parse(ctx, path)
+    if more == null {
+        return false
+    }
+    return link_modules(module, more)
+}
+
+function link_modules(module: ptr<void>, more: ptr<void>) -> bool {
+    let f: cfn(ptr<void>, ptr<void>) -> i32 = api("LLVMLinkModules2") as cfn(ptr<void>, ptr<void>) -> i32
+    return f(module, more) == 0
 }
 
 # "" when the module is well formed.
@@ -337,6 +368,13 @@ export function save_buffer(buffer: ptr<void>, path: string) -> bool {
 let mut JIT: ptr<void> = null
 let mut DYLIB: ptr<void> = null
 
+# What ORC last reported while linking: the names it could not find.
+let mut SESSION_ERROR: string = ""
+
+function on_session_error(unused: ptr<void>, e: ptr<void>) {
+    SESSION_ERROR = llvm_error(e)
+}
+
 function add_search(name: string, path: string, prefix: i32) -> string {
     let mut generator: ptr<void> = null
     let mut e: string = ""
@@ -363,6 +401,8 @@ export function jit_start(support: string) -> string {
     }
     JIT = j
     DYLIB = pp("LLVMOrcLLJITGetMainJITDylib", JIT)
+    let listen: cfn(ptr<void>, cfn(ptr<void>, ptr<void>) -> void, ptr<void>) -> void = api("LLVMOrcExecutionSessionSetErrorReporter") as cfn(ptr<void>, cfn(ptr<void>, ptr<void>) -> void, ptr<void>) -> void
+    listen(pp("LLVMOrcLLJITGetExecutionSession", JIT), on_session_error, null)
     let prefix_of: cfn(ptr<void>) -> i8 = api("LLVMOrcLLJITGetGlobalPrefix") as cfn(ptr<void>) -> i8
     let prefix: i32 = prefix_of(JIT) as i32
     if s_len(support) > 0 {
@@ -380,16 +420,23 @@ export function jit_add(object: ptr<void>) -> string {
     return llvm_error(f(JIT, DYLIB, object))
 }
 
-# The address of `name`, or null after printing why.
+# The address of `name`, or null. link_error says why.
 export function jit_lookup(name: string) -> ptr<void> {
     let mut address: ptr<void> = null
     let f: cfn(ptr<void>, ptr<ptr<void>>, string) -> ptr<void> = api("LLVMOrcLLJITLookup") as cfn(ptr<void>, ptr<ptr<void>>, string) -> ptr<void>
+    SESSION_ERROR = ""
     let e: string = llvm_error(f(JIT, &address, name))
-    if s_len(e) > 0 {
-        errln("flow jit: " + e)
-        return null
+    if s_len(e) == 0 {
+        return address
     }
-    return address
+    if s_len(SESSION_ERROR) == 0 {
+        SESSION_ERROR = e
+    }
+    return null
+}
+
+export function link_error() -> string {
+    return SESSION_ERROR
 }
 
 # ---------------------------------------------------------------------------
