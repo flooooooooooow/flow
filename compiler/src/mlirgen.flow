@@ -19145,11 +19145,11 @@ function mn_generated_fn(m: ptr<Mlg>, mo: ptr<Mono>, r: i32) -> i32 {
     return 0
 }
 
-# Python _generate_specializations: two LIFO worklists, structs first.
-function mn_generate(m: ptr<Mlg>, mo: ptr<Mono>) {
+# Generate the struct requests from index `from` on, and those they make.
+function mn_generate_structs(m: ptr<Mlg>, mo: ptr<Mono>, from: i32) {
     let pend: ptr<i32> = mlg_alloc_i32(MN_MAX * 8)
     let mut np: i32 = 0
-    let mut i: i32 = 0
+    let mut i: i32 = from
     while i < mo[0].nsr {
         pend[np] = i
         np = np + 1
@@ -19169,8 +19169,18 @@ function mn_generate(m: ptr<Mlg>, mo: ptr<Mono>) {
             }
         }
     }
-    np = 0
-    i = 0
+    mlg_free_i32(pend)
+}
+
+# Python _generate_specializations: two LIFO worklists, structs first. A
+# function can be the first to name a struct, `make<f64>` returning Box<T>,
+# so the requests the functions make are generated after them.
+function mn_generate(m: ptr<Mlg>, mo: ptr<Mono>) {
+    mn_generate_structs(m, mo, 0)
+    let structs: i32 = mo[0].nsr
+    let pend: ptr<i32> = mlg_alloc_i32(MN_MAX * 8)
+    let mut np: i32 = 0
+    let mut i: i32 = 0
     while i < mo[0].nfr {
         pend[np] = i
         np = np + 1
@@ -19193,6 +19203,7 @@ function mn_generate(m: ptr<Mlg>, mo: ptr<Mono>) {
         }
     }
     mlg_free_i32(pend)
+    mn_generate_structs(m, mo, structs)
 }
 
 # ---- rewriting non-generic declarations (Python _rewrite_*) --------------

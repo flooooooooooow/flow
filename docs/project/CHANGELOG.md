@@ -4,6 +4,10 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- Compiler (C and MLIR backends): a generic struct is defined wherever generic code needs it. MLIR
+  refused a program where only a generic function names one, as in `let b = make<f64>(2.5)`. C did
+  not compile a generic struct whose field is another generic struct that the program had not named
+  earlier.
 - Compiler (C and MLIR backends): leaving a `handle` block by `return`, `break`, `continue` or `?` puts
   the previous handler back. It used to stay installed, so the caller's next operation went to the
   handler of a block that was over. A pending `defer` from outside the block runs under the outer
