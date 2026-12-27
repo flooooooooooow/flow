@@ -4,8 +4,6 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
-- Compiler (C backend): indexing a string gives a `u8`, as the type checker and the MLIR backend have
-  it. The C read a plain `char`, so on most targets a byte above 127 came out negative.
 - Compiler (C and MLIR backends): a generic struct is defined wherever generic code needs it. MLIR
   refused a program where only a generic function names one, as in `let b = make<f64>(2.5)`. C did
   not compile a generic struct whose field is another generic struct that the program had not named
@@ -22,6 +20,8 @@ All notable changes to FLOW will be documented in this file.
   to the program.
 - Compiler (C backend): a call that leaves out a capability parameter compiles when the function
   returns a struct, and the C expression of an `extern const` may hold a quoted string.
+- Compiler (C backend): indexing a string gives a `u8`, as the type checker and the MLIR backend have
+  it. The C read a plain `char`, so on most targets a byte above 127 came out negative.
 - Compiler (MLIR backend): `r?` is lowered. A program with a `FiberAsync` or
   `FiberCont` capability runs `main` on a fiber, so `delay` and a continuation
   shift suspend it. `type_family_id<T>()` and the other type functions link for
