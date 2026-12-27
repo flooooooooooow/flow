@@ -1,0 +1,29 @@
+# `Enum.Variant` for an enum declared in another module (#2184, #2189).
+# Exit 0 on success.
+
+import tests.fixtures.modules.testlib.kinds { Kind }
+
+function pick(k: i32) -> i32 {
+    match k {
+        Kind.A => { return 10 }
+        Kind.B => { return 20 }
+        _ => { return 30 }
+    }
+}
+
+function main() -> i32 {
+    let c: i32 = Kind.C
+    if c != 2 {
+        return 1
+    }
+    if pick(Kind.A) != 10 {
+        return 2
+    }
+    if pick(Kind.B) != 20 {
+        return 3
+    }
+    if pick(c) != 30 {
+        return 4
+    }
+    return 0
+}

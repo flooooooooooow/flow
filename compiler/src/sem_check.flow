@@ -3185,7 +3185,47 @@ function sem_check_struct_fields(c: ptr<Sem>, name: string, first: i32) -> i32 {
     return sem_ty_struct(c.t, name)
 }
 
+# The current module declares a parameter, a `let`, a loop variable, a
+# constant or a match binding named `name` (flowc_parse_binds_name).
+function sem_module_binds_name(c: ptr<Sem>, name: string) -> bool {
+    let mut i: i32 = 0
+    while i < c.ar.len {
+        let k: i32 = c.ar.nodes[i].kind
+        let mut binds: bool = k == AST_PARAM or k == AST_LET or k == AST_FOR or k == AST_CONST
+        if k == AST_MATCH_ARM and c.ar.nodes[i].ival == 2 {
+            binds = true
+        }
+        if binds and sem_nname_is(c, i, name) {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
 function sem_check_field_access(c: ptr<Sem>, e: i32) -> i32 {
+    # `Enum.Variant` (#2184): the base names an enum and no variable or
+    # constant shadows it. The parser already reads the path as the
+    # identifier `Enum_Variant` when the enum is in the same source text;
+    # this is the path through an enum of another module.
+    let base: i32 = sem_na(c, e)
+    if sem_is_variable(c, base) and sem_sm_has(c.enum_decls, sem_nname(c, base)) {
+        let bsym: i32 = sem_lookup(c, sem_nname(c, base))
+        if bsym < 0 or sem_sym_kind(c, bsym) == SK_TYPE {
+            let vsym: i32 = sem_lookup(c, sem_nname(c, base) + "_" + sem_nname(c, e))
+            if vsym >= 0 and sem_sm_has(c.enum_variant_owner, sem_nname(c, base) + "_" + sem_nname(c, e)) {
+                # The parser leaves the path alone in a file that also
+                # binds a value under the enum's name, and the emitters
+                # would then read a field of that value.
+                if sem_module_binds_name(c, sem_nname(c, base)) {
+                    sem_err(c, "'" + sem_nname(c, base) + "' names an enum, and this file also declares a variable with that name; rename the variable to write " + sem_nname(c, base) + "." + sem_nname(c, e))
+                }
+                return sem_sym_type(c, vsym)
+            }
+            sem_err(c, "enum '" + sem_nname(c, base) + "' has no variant '" + sem_nname(c, e) + "'")
+            return sem_tmk(c, TK_UNKNOWN)
+        }
+    }
     let ot: i32 = sem_check_expression(c, sem_na(c, e))
     let field: string = sem_nname(c, e)
     if ot < 0 {

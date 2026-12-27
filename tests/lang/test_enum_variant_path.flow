@@ -1,0 +1,35 @@
+# `Enum.Variant` names an enum variant (#2184).
+#
+# The path works where the constant `Enum_Variant` works: as a value, as a
+# call argument, in a comparison and as a match pattern. A pattern written
+# as a path is a variant and never a binding. Exit 0 on success.
+
+enum Kind { A, B, C }
+
+function pick(k: i32) -> i32 {
+    match k {
+        Kind.A => { return 10 }
+        Kind.B => { return 20 }
+        _ => { return 30 }
+    }
+}
+
+function main() -> i32 {
+    let b: i32 = Kind.B
+    if b != 1 {
+        return 1
+    }
+    if Kind.C != Kind_C {
+        return 2
+    }
+    if pick(Kind.A) != 10 {
+        return 3
+    }
+    if pick(b) != 20 {
+        return 4
+    }
+    if pick(Kind.C) != 30 {
+        return 5
+    }
+    return 0
+}

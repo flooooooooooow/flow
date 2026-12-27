@@ -16,7 +16,7 @@ import .ast {
 }
 import .token { TOK_MINUS }
 import .parser {
-    flowc_parser_new, flowc_parser_free, flowc_parse_program, flowc_parser_print_error, Parser
+    flowc_parser_new, flowc_parser_free, flowc_parse_program, flowc_parse_patch_paths, flowc_parser_print_error, Parser
 }
 import .fileio { flowc_env_replace, flowc_read_file, flowc_write_file, flowc_src_cap, flowc_ast_cap, flowc_io_exists, flowc_io_mkdir, flowc_io_fopen, flowc_io_fread, flowc_io_fwrite, flowc_io_fclose }
 import .denotation { flowc_den_hash_bytes, flowc_den_mix }
@@ -2682,6 +2682,7 @@ function flowc_parse_cached(
                         if tail == 0 and sum == stored_sum[0] {
                             p[0].arena.len = ast_len
                             p[0].cur.start = nsrc
+                            flowc_parse_patch_paths(p[0].arena, src)
                             flowc_io_fclose(fp)
                             free(cache_dir)
                             flowc_prof_span_end(FLOWC_PROF_CACHE, t_cache)
