@@ -6,7 +6,7 @@
 
 import "tools/flow_cli/sys.flow"
 import "tests/scripts/harness.flow"
-import std.process { ProcCmd, ProcStrs }
+import std.process { ProcCmd, ProcStrs, proc_arg }
 
 function jit(backend: string, program: string, more: ptr<ProcStrs>) -> i32 {
     let a: ptr<ProcStrs> = sl_of3("./flow", "jit", "--backend=" + backend)
@@ -17,6 +17,15 @@ function jit(backend: string, program: string, more: ptr<ProcStrs>) -> i32 {
     let c: ptr<ProcCmd> = t_cmd(a)
     cmd_env(c, "FLOW_JIT_RAW", "1")
     return t_run(c)
+}
+
+# The same with the timings, which tell the two routes apart: only the MLIR
+# one spends time in mlir-opt.
+function used_mlir(backend: string, program: string) -> bool {
+    let c: ptr<ProcCmd> = t_cmd(sl_of3("./flow", "jit", "--backend=" + backend))
+    proc_arg(c, program)
+    let _s: i32 = t_run(c)
+    return s_contains(output(), "optimize: ") and not s_contains(output(), "optimize: 0 ms")
 }
 
 function output() -> string {
@@ -117,11 +126,8 @@ function main() -> i32 {
 
 function check_large_values() -> i32 {
     let p: string = program_file("large.flow", LARGE)
-    if jit("mlir", p, null) != 0 { return T_FAIL }
-    # Only the MLIR backend has this step.
-    if not a_true("mlir spends time in mlir-opt", not s_contains(output(), "optimize: 0 ms")) { return T_FAIL }
-    if jit("auto", p, null) != 0 { return T_FAIL }
-    if not a_contains(output(), "optimize: 0 ms") { return T_FAIL }
+    if not a_true("mlir compiles it", used_mlir("mlir", p) and t_rc() == 0) { return T_FAIL }
+    if not a_true("auto turns to C", not used_mlir("auto", p) and t_rc() == 0) { return T_FAIL }
     return T_PASS
 }
 
