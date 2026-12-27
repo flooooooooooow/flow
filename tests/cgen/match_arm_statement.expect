@@ -1,0 +1,6 @@
+exit 0
+stdout few
+stdout few
+stdout one
+stdout lots
+stdout 11

@@ -1,0 +1,10 @@
+# A match on variants has to cover all of them.
+enum Load { Got(i64), Missing, Bad(string) }
+function main() -> i32 {
+    let l: Load = Load.Missing
+    match l {
+        Load.Got(v) => println(v)
+        Load.Bad(s) => println(s)
+    }
+    return 0
+}

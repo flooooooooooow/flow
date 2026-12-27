@@ -1,0 +1,12 @@
+# `Enum.Variant` for an enum without values.
+enum Color { Red, Green }
+function pick(n: i32) -> Color {
+    if n == 0 { return Color.Red }
+    return Color.Green
+}
+function main() -> i32 {
+    let c: Color = pick(1)
+    match c { Color.Red => { println(1) } Color.Green => { println(2) } }
+    if c == Color.Green { println(3) }
+    return 0
+}

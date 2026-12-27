@@ -1,0 +1,6 @@
+# A constructor takes the values its variant declares.
+enum Load { Got(i64), Missing }
+function main() -> i32 {
+    let l: Load = Load.Got(1, 2)
+    return 0
+}

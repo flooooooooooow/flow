@@ -3227,7 +3227,11 @@ function sem_check_struct_fields(c: ptr<Sem>, name: string, first: i32) -> i32 {
                 # A type an @cImport header declares is opaque to Python;
                 # flowc reads no header, so any undeclared name may be one.
                 let from_header: bool = sem_tkind(c, expected) == TK_UNKNOWN and sem_cimport_knows(c, declared)
-                if sem_sm_has(c.opaque_c_types, declared) == false and from_header == false {
+                # A struct that starts with `tag: i32` holds one of several
+                # variants: a literal gives the fields of its own, and the
+                # rest are zero.
+                let tagged: bool = pnames.len > 0 and sem_s_eq(sem_se_field_name(c, se, 0), "tag") and sem_s_eq(sem_sv_get(pnames, 0), "tag")
+                if tagged == false and sem_sm_has(c.opaque_c_types, declared) == false and from_header == false {
                     sem_err(c, "Struct '" + name + "' missing field '" + fname2 + "'")
                 }
             } elif sem_can_coerce(c, ptypes.data[pi], expected) == false {

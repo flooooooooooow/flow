@@ -1,0 +1,10 @@
+# A pattern names a variant the enum has.
+enum Load { Got(i64), Missing }
+function main() -> i32 {
+    let l: Load = Load.Got(1)
+    match l {
+        Load.Got(v) => println(v)
+        Load.Gone => println(0)
+    }
+    return 0
+}

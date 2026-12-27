@@ -4,6 +4,16 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- Compiler (C and MLIR backends): enums that carry values have constructors and patterns.
+  `Load.Bad("boom")` builds one, `Load.Bad(s) => ...` names its value, and a match that leaves out a
+  variant is an error. Enums can have type parameters, and `?` works on one with an `Ok` or `Some`
+  variant. See `docs/language/enums.md`. Covered by `tests/cgen/enum_values.flow`.
+- Compiler: a match arm can be one statement without braces. Covered by
+  `tests/cgen/match_arm_statement.flow`.
+- Compiler (MLIR backend): `match` works on a `for` variable. Covered by
+  `tests/cgen/match_loop_variable.flow`.
+- Compiler (C backend): an untyped `let` of a generic struct's field has the type of the field. It was
+  always an `i32`, so a string printed as a number. Covered by `tests/cgen/let_generic_field.flow`.
 - Compiler (C backend): indexing a string gives a `u8`, as the type checker and the MLIR backend have
   it. The C read a plain `char`, so on most targets a byte above 127 came out negative.
 - C backend: signed integers wrap on overflow, as they do on the MLIR backend. C leaves signed

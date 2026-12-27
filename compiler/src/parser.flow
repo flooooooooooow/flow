@@ -2117,6 +2117,7 @@ function flowc_parse_apply_pipe(p: ptr<Parser>, left: i32, right: i32) -> i32 {
 }
 
 function flowc_parse_block(p: ptr<Parser>) -> i32
+function flowc_parse_arm_body(p: ptr<Parser>) -> i32
 function flowc_parser_skip_brace_block(p: ptr<Parser>)
 function flowc_parser_skip_paren_block(p: ptr<Parser>)
 function flowc_parse_skip_attrs(p: ptr<Parser>)
@@ -2673,7 +2674,7 @@ function flowc_parse_stmt_inner(p: ptr<Parser>) -> i32 {
                 return AST_NONE
             }
             flowc_parser_advance(p)
-            let body: i32 = flowc_parse_block(p)
+            let body: i32 = flowc_parse_arm_body(p)
             if body == AST_NONE {
                 return AST_NONE
             }
@@ -2877,6 +2878,25 @@ function flowc_parse_block(p: ptr<Parser>) -> i32 {
     }
     flowc_parser_leave(p)
     return node
+}
+
+# The body of a match arm: a block, or one statement, which becomes a block.
+function flowc_parse_arm_body(p: ptr<Parser>) -> i32 {
+    if flowc_parser_check(p[0], TOK_LBRACE) == 1 {
+        return flowc_parse_block(p)
+    }
+    let start: i32 = p[0].cur.start
+    let st: i32 = flowc_parse_stmt(p)
+    if st == AST_NONE {
+        return AST_NONE
+    }
+    let id: i32 = flowc_ast_alloc(&p[0].arena, AST_BLOCK, start, p[0].cur.start)
+    if id == AST_NONE {
+        flowc_parser_fail(p)
+        return AST_NONE
+    }
+    p[0].arena.nodes[id].a = st
+    return id
 }
 
 function flowc_parse_block_nested(p: ptr<Parser>) -> i32 {
@@ -4658,7 +4678,7 @@ function flowc_parse_match_arm_ext(p: ptr<Parser>) -> i32 {
     if flowc_parser_eat(p, TOK_FATARROW) == 0 {
         return AST_NONE
     }
-    let body: i32 = flowc_parse_block(p)
+    let body: i32 = flowc_parse_arm_body(p)
     if body == AST_NONE {
         return AST_NONE
     }

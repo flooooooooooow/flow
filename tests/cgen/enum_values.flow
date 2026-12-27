@@ -1,0 +1,78 @@
+# Enums that carry values: constructors, patterns that bind, guards, `?`.
+import "lib/enum_values_lib.flow"
+
+enum Expr {
+    Num(i64),
+    Add(ptr<Expr>, ptr<Expr>),
+    Neg(ptr<Expr>)
+}
+
+function eval(e: ptr<Expr>) -> i64 {
+    match e[0] {
+        Expr.Num(v) => { return v }
+        Expr.Add(a, b) => { return eval(a) + eval(b) }
+        Expr.Neg(a) => { return 0 - eval(a) }
+    }
+}
+
+function area(s: Shape) -> f64 {
+    match s {
+        Shape.Circle(r) => { return 3.0 * r * r }
+        Shape.Rect(w, h) if w == h => {
+            println("square")
+            return w * w
+        }
+        Shape.Rect(w, h) => { return w * h }
+        Shape.Named(n) => { println(n) return 0.0 }
+        Shape.Empty => { return 0.0 }
+    }
+}
+
+function div(a: i32, b: i32) -> Res<i32, string> {
+    if b == 0 { return Res.Err("div by zero") }
+    return Res.Ok(a / b)
+}
+
+function twice(a: i32, b: i32) -> Res<i32, string> {
+    let q: i32 = div(a, b)?
+    return Res.Ok(q * 2)
+}
+
+function show(r: Res<i32, string>) {
+    match r {
+        Res.Ok(v) => println(v)
+        Res.Err(e) => println(e)
+    }
+}
+
+function or_else<T>(o: Opt<T>, d: T) -> T {
+    match o {
+        Opt.Some(v) => { return v }
+        Opt.None => { return d }
+    }
+}
+
+function main() -> i32 {
+    let mut two: Expr = Expr.Num(2)
+    let mut five: Expr = Expr.Num(5)
+    let mut neg: Expr = Expr.Neg(&two)
+    let mut sum: Expr = Expr.Add(&five, &neg)
+    println(eval(&sum))
+    println(area(Shape.Rect(2.0, 2.0)))
+    println(area(Shape.Rect(2.0, 3.5)))
+    println(area(Shape.Named("hex")))
+    println(area(Shape.Empty))
+    show(twice(9, 2))
+    show(twice(9, 0))
+    let xs: array<i32, 2> = [7, 8]
+    println(or_else(first(xs), 1))
+    let mut o: Opt<i32> = Opt.None
+    println(or_else(o, 11))
+    o = Opt.Some(12)
+    println(or_else(o, 11))
+    let f = Opt.Some(2.5)
+    match f { Opt.Some(2.5) => println("exact"), Opt.Some(_) => println("other"), Opt.None => {} }
+    let n: Opt<Opt<i32>> = Opt.Some(Opt<i32>.Some(3))
+    match n { Opt.Some(Opt.Some(v)) => { println(v) } _ => { println("none") } }
+    return 0
+}

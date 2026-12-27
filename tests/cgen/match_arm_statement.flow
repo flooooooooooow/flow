@@ -1,0 +1,22 @@
+# A match arm can be one statement without braces.
+function name(n: i32) -> string {
+    match n {
+        1 => return "one"
+        2 | 3 => return "few"
+        x if x > 100 => return "lots"
+        _ => return "some"
+    }
+}
+function main() -> i32 {
+    let mut total: i32 = 0
+    for i in 0..4 {
+        match i {
+            0 => total = total + 1, 1 => total = total + 10
+            _ => println(name(i))
+        }
+    }
+    println(name(1))
+    println(name(200))
+    println(total)
+    return 0
+}

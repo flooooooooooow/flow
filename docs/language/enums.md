@@ -1,0 +1,65 @@
+# Enums
+
+An enum is a value that is one of several variants. A variant can carry values.
+
+```flow
+enum Shape {
+    Circle(f64),
+    Rect(f64, f64),
+    Empty
+}
+
+function area(s: Shape) -> f64 {
+    match s {
+        Shape.Circle(r) => { return 3.14 * r * r }
+        Shape.Rect(w, h) if w == h => { return w * w }
+        Shape.Rect(w, h) => { return w * h }
+        Shape.Empty => { return 0.0 }
+    }
+}
+
+function main() -> i32 {
+    println(area(Shape.Rect(2.0, 3.0)))
+    return 0
+}
+```
+
+`Shape.Rect(2.0, 3.0)` builds a value. A pattern `Shape.Rect(w, h)` matches that variant and
+names its values. `_` skips one. A literal or another variant tests it.
+
+A match that names variants has to cover all of them, or have a `_` arm. An arm with a guard
+does not count as covering its variant. The compiler lists what is missing.
+
+`s == Shape.Empty` tests for a variant without values.
+
+## Type parameters
+
+```flow
+enum Found<T> { Some(T), None }
+
+function first(xs: &[i32]) -> Found<i32> {
+    if xs.len == 0 { return Found.None }
+    return Found.Some(xs[0])
+}
+```
+
+The type arguments of a constructor come from its values, from the declared type of the variable
+it is given to, or from the return type of the function. Anywhere else, write them:
+`Found<i32>.None`.
+
+An enum with type parameters and a variant `Ok(T)` or `Some(T)` works with `?`. The operator
+gives the value of that variant, and returns the enum from the function for any other.
+
+## Layout
+
+An enum that carries values is a struct with the field `tag: i32` and one field for each value.
+The value of `Circle` is in `Circle_value`, and a second value in `Rect_value1`. The number of a
+variant is also the constant `Shape_Circle`. The fields of the other variants are zero.
+
+A pointer to the enum's own type can be a value, which gives trees:
+
+```flow
+enum Expr { Num(i64), Add(ptr<Expr>, ptr<Expr>) }
+```
+
+A variant holds at most four values. Use a struct for more.

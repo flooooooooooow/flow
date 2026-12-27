@@ -1,0 +1,20 @@
+# An unannotated `let` of a generic struct field has the type of the field.
+struct R<T, E> { ok: bool, value: T, error: E }
+function show(r: R<i32, string>) {
+    let e = r.error
+    println(e)
+    let v = r.value
+    println(v)
+}
+function gen<T>(r: R<T, string>) {
+    let e = r.error
+    println(e)
+}
+function main() -> i32 {
+    let r: R<i32, string> = R<i32, string> { ok: true, value: 4, error: "bad" }
+    show(r)
+    gen<i32>(r)
+    let f = r.error
+    println(f)
+    return 0
+}

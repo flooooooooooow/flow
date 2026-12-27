@@ -77,10 +77,11 @@ for_stmt       ::= ("parallel")? "for" IDENTIFIER "in" range_expr block
 range_expr     ::= expression "to" expression ("step" expression)?
 handle_stmt    ::= "handle" expression "with" "{" handler_case* "}"
 match_stmt     ::= "match" expression "{" (match_case | default_case)* "}"
-match_case     ::= match_pattern ("if" expression)? "=>" block ","?
+match_case     ::= match_pattern ("if" expression)? "=>" (block | statement) ","?
 default_case   ::= "default" block
 match_pattern  ::= pattern_atom ("|" pattern_atom)*
 pattern_atom   ::= literal | IDENTIFIER | IDENTIFIER "(" pattern_arg ("," pattern_arg)* ")"
+                 | IDENTIFIER "." IDENTIFIER ("(" match_pattern ("," match_pattern)* ")")?
 pattern_arg    ::= literal | IDENTIFIER
 ```
 
@@ -90,6 +91,9 @@ bitwise-OR operator. Alternatives must all be literals. `IDENTIFIER "(" ... ")"`
 is the struct-pattern form (`Point(a, b)`); a `literal` argument in that form
 becomes a nested value check on that field instead of a binding
 (`Point(0, y)`).
+
+`IDENTIFIER "." IDENTIFIER` names a variant of an enum. See [Enums](enums.md).
+Two arms on one line need a comma between them, unless the first has braces.
 
 `let mut` and additional statement forms are documented in [Variables](variables.md) and [Language Spec](../LANGUAGE_SPEC.md).
 

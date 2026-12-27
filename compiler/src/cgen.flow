@@ -3693,6 +3693,20 @@ function flowc_cgen_write_lit_type(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8
         flowc_cgen_puts(w, "__auto_type")
         return 1
     }
+    if kind == AST_FIELD_ACCESS or kind == AST_INDEX {
+        # A field of a generic struct, or an element of one: C knows its type.
+        flowc_cgen_puts(w, "__auto_type")
+        return 1
+    }
+    if kind == AST_IDENT {
+        # A copy of another `let` whose type only C knows.
+        let decl: i32 = flowc_cgen_scoped_decl(w, arena, src, init)
+        if decl != AST_NONE and arena.nodes[decl].kind == AST_LET and arena.nodes[decl].a == AST_NONE {
+            flowc_cgen_puts(w, "__auto_type")
+            return 1
+        }
+        return 0
+    }
     if kind == AST_FLOAT {
         flowc_cgen_puts(w, "double")
         return 1

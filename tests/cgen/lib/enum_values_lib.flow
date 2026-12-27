@@ -1,0 +1,7 @@
+export enum Opt<T> { Some(T), None }
+export enum Res<T, E> { Ok(T), Err(E) }
+export enum Shape { Circle(f64), Rect(f64, f64), Named(string), Empty }
+export function first(xs: &[i32]) -> Opt<i32> {
+    if xs.len == 0 { return Opt.None }
+    return Opt.Some(xs[0])
+}

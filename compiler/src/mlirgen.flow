@@ -13358,13 +13358,22 @@ function mlg_emit_match(m: ptr<Mlg>, st: i32) {
         }
         arm = m[0].arena.nodes[arm].next
     }
-    if nc == 0 or nc > cap {
+    let dflt: i32 = mlg_match_default(m, st)
+    if nc > cap or (nc == 0 and dflt == AST_NONE) {
         mlg_refuse(m, st, "match without cases, or with too many")
         return
     }
-    let dflt: i32 = mlg_match_default(m, st)
-    let val: i32 = mlg_emit_expr(m, scrut)
-    let val_t: i32 = mlg_expr_mt(m, scrut)
+    let mut val: i32 = mlg_emit_expr(m, scrut)
+    if nc == 0 {
+        mlg_emit_block(m, m[0].arena.nodes[dflt].b)
+        return
+    }
+    let mut val_t: i32 = mlg_expr_mt(m, scrut)
+    if mlg_vty(m, val) == MT_INDEX {
+        # A `for` variable.
+        val_t = MT_I32
+        val = mlg_from_index(m, val, MT_I32)
+    }
     let case_l: ptr<i32> = mlg_alloc_i32(nc)
     let next_l: ptr<i32> = mlg_alloc_i32(nc)
     let mut i: i32 = 0

@@ -1,0 +1,21 @@
+# `match` on a `for` variable and on an enum of one variant.
+enum Wrap { Only(i32) }
+function open(w: Wrap) -> i32 {
+    match w {
+        Wrap.Only(v) => return v
+    }
+}
+function main() -> i32 {
+    let mut hits: i32 = 0
+    for i in 0..5 {
+        match i {
+            0 => { hits = hits + 1 }
+            n if n > 3 => { hits = hits + n * 10 }
+            _ => {}
+        }
+    }
+    println(hits)
+    hits = open(Wrap.Only(5))
+    println(hits)
+    return 0
+}

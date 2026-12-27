@@ -1,0 +1,1 @@
+reject enum_bad_count.flow:4:19: error: Load.Got takes 1 value(s), got 2

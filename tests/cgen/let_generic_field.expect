@@ -1,0 +1,5 @@
+exit 0
+stdout bad
+stdout 4
+stdout bad
+stdout bad

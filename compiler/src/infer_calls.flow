@@ -45,7 +45,9 @@ export struct CallMods {
     # The generic functions among them: module and node.
     gen_mod: array<i32, 1024>,
     gen_node: array<i32, 1024>,
-    ngen: i32
+    ngen: i32,
+    # 1 when one of them has a generic struct.
+    generic_struct: i32
 }
 
 # The types bound to one declaration's type parameters; "" is unbound.
@@ -443,6 +445,7 @@ function ic_decl(m: ptr<CallMods>, ns: i32, ne: i32, pos: i32) -> i32 {
 # --- Expressions ------------------------------------------------------------
 
 function ic_expr(m: ptr<CallMods>, e: i32, depth: i32) -> string
+function ic_lit_args(m: ptr<CallMods>, e: i32, depth: i32) -> string
 
 # 1 when e is made of integer literals, 2 when a float literal is among them,
 # 0 when anything else is.
@@ -747,7 +750,14 @@ function ic_expr(m: ptr<CallMods>, e: i32, depth: i32) -> string {
         }
         let mut k: i32 = 0
         let st: i32 = ic_struct(m, name, &k)
-        return if st != AST_NONE and m[0].arena[k].nodes[st].b == AST_NONE { name } else { "" }
+        if st == AST_NONE {
+            return ""
+        }
+        if m[0].arena[k].nodes[st].b == AST_NONE {
+            return name
+        }
+        let found: string = ic_lit_args(m, e, depth)
+        return if sem_s_len(found) > 0 { name + found } else { "" }
     }
     if kind == AST_CALL {
         let mut k: i32 = 0
@@ -797,6 +807,9 @@ function ic_add_at(m: ptr<CallMods>, k: i32, arena: AstArena, src: ptr<u8>) {
     m[0].src[k] = src
     let mut i: i32 = 0
     while i < arena.len and m[0].ngen < IC_GENS {
+        if arena.nodes[i].kind == AST_STRUCT and arena.nodes[i].b != AST_NONE {
+            m[0].generic_struct = 1
+        }
         if arena.nodes[i].kind == AST_FN and arena.nodes[i].ival > 0 and arena.nodes[i].name_start >= 0 {
             m[0].gen_mod[m[0].ngen] = k
             m[0].gen_node[m[0].ngen] = i
@@ -817,6 +830,57 @@ export function flowc_call_mods_add(m: ptr<CallMods>, arena: AstArena, src: ptr<
 # Set module 0, the source being expanded.
 export function flowc_call_mods_main(m: ptr<CallMods>, arena: AstArena, src: ptr<u8>) {
     ic_add_at(m, 0, arena, src)
+}
+
+# The type arguments bound in b as `<A, B>`, or "" when one is missing.
+function ic_bound_args(b: ptr<Binds>) -> string {
+    if ic_all_bound(b) == false {
+        return ""
+    }
+    let mut out: string = "<"
+    let mut i: i32 = 0
+    while i < b[0].n {
+        if i > 0 {
+            out = out + ", "
+        }
+        out = out + b[0].ty[i]
+        i = i + 1
+    }
+    return out + ">"
+}
+
+# The `<A, B>` that literal e of a generic struct needs, or "". The values
+# given to its fields decide them, typed ones before number literals.
+function ic_lit_args(m: ptr<CallMods>, e: i32, depth: i32) -> string {
+    if m[0].arena[0].nodes[e].b != AST_NONE {
+        return ""
+    }
+    let mut k: i32 = 0
+    let st: i32 = ic_struct(m, ic_name(m, 0, e), &k)
+    if st == AST_NONE or m[0].arena[k].nodes[st].b == AST_NONE {
+        return ""
+    }
+    let b: ptr<Binds> = ic_binds_new()
+    ic_params(m, k, st, b)
+    let mut pass: i32 = 0
+    while pass < 2 {
+        let mut lf: i32 = m[0].arena[0].nodes[e].a
+        while lf != AST_NONE {
+            let value: i32 = m[0].arena[0].nodes[lf].a
+            if (ic_literal(m, value) == 0) == (pass == 0) and (pass == 0 or ic_all_bound(b) == false) {
+                let mut f: i32 = m[0].arena[k].nodes[st].a
+                while f != AST_NONE {
+                    if sem_s_eq(ic_name(m, k, f), ic_name(m, 0, lf)) {
+                        ic_match(m, k, m[0].arena[k].nodes[f].a, ic_expr(m, value, depth + 1), b)
+                    }
+                    f = m[0].arena[k].nodes[f].next
+                }
+            }
+            lf = m[0].arena[0].nodes[lf].next
+        }
+        pass = pass + 1
+    }
+    return ic_bound_args(b)
 }
 
 function ic_names_generic(m: ptr<CallMods>, ns: i32, ne: i32) -> bool {
@@ -850,19 +914,7 @@ function ic_call_args(m: ptr<CallMods>, e: i32) -> string {
     }
     let b: ptr<Binds> = ic_binds_new()
     ic_bind_call(m, e, k, d, b, 0)
-    if ic_all_bound(b) == false {
-        return ""
-    }
-    let mut out: string = "<"
-    let mut i: i32 = 0
-    while i < b[0].n {
-        if i > 0 {
-            out = out + ", "
-        }
-        out = out + b[0].ty[i]
-        i = i + 1
-    }
-    return out + ">"
+    return ic_bound_args(b)
 }
 
 # Write out the inferred type arguments of the calls in module 0, whose text
@@ -875,8 +927,9 @@ export function flowc_infer_calls(m: ptr<CallMods>, src: ptr<u8>, n: i32, cap: i
     let mut grow: i32 = 0
     let mut i: i32 = 0
     while i < m[0].arena[0].len and count < IC_MAX_EDITS {
-        if m[0].arena[0].nodes[i].kind == AST_CALL {
-            let args: string = ic_call_args(m, i)
+        let kind: i32 = m[0].arena[0].nodes[i].kind
+        if kind == AST_CALL or kind == AST_STRUCT_LIT {
+            let args: string = if kind == AST_CALL { ic_call_args(m, i) } else { ic_lit_args(m, i, 0) }
             if sem_s_len(args) > 0 {
                 # Kept in source order.
                 let pos: i32 = m[0].arena[0].nodes[i].name_end

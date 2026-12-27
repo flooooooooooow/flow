@@ -1,0 +1,15 @@
+exit 0
+stdout 3
+stdout square
+stdout 4.000000
+stdout 7.000000
+stdout hex
+stdout 0.000000
+stdout 0.000000
+stdout 8
+stdout div by zero
+stdout 7
+stdout 11
+stdout 12
+stdout exact
+stdout 3
