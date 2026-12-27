@@ -466,7 +466,7 @@ function verify_reader_navigation(c: ptr<Cdp>, failures: ptr<StrList>, theme: st
     while i < ft_list_len(tabs) {
         let tab: string = ft_list_get(tabs, i)
         let _click: ptr<Json> = eval_ok(c,
-            "document.querySelector('[data-tab=\"" + tab + "\"]').click(); document.querySelector('#sidebarNav .sidebar-items a').click()", tag)
+            "document.querySelector('[data-tab=\"" + tab + "\"]').click()", tag)
         cdp_sleep(c, 600)
         check(failures, theme, tab + " landing page", eval_bool(c,
             "currentPath === '" + ft_list_get(paths, i) + "' && document.getElementById('docTitle').textContent.trim().length > 0 && !document.getElementById('markdownContent').textContent.includes('Failed to load')", tag) == 1, "")
