@@ -113,7 +113,7 @@ static const char *flow_cli_temp(const char *tmpl, int directory) {
   size_t n = strlen(tmpl), count = 0;
   while (count < n && tmpl[n - count - 1] == 'X') { count++; }
   if (count < 6) { errno = EINVAL; return 0; }
-  HMODULE bcrypt = LoadLibraryW(L\"bcrypt.dll\");
+  HMODULE bcrypt = LoadLibraryExW(L\"bcrypt.dll\", 0, LOAD_LIBRARY_SEARCH_SYSTEM32);
   if (!bcrypt) { return 0; }
   typedef LONG (WINAPI *random_fn)(void *, unsigned char *, unsigned long, unsigned long);
   random_fn random_bytes = (random_fn)(void *)GetProcAddress(bcrypt, \"BCryptGenRandom\");
