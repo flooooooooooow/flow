@@ -249,7 +249,7 @@ export function flow_build_flow_tool(name: string, entry: string, deps: ptr<Proc
     let mut ok: bool = run(fc) == 0
     if ok {
         let argv: ptr<ProcStrs> = sl_of3(cc_default(), "-std=c11", "-D_DEFAULT_SOURCE")
-        sl_push(argv, "-O2")
+        sl_push2(argv, "-O2", WRAP_FLAG)
         sl_push2(argv, "-o", tmp)
         sl_push(argv, tmp + ".c")
         let cc: ptr<ProcCmd> = cmd(argv)
@@ -490,6 +490,7 @@ export function flow_native_tool(name: string) -> string {
     }
     let tmp: string = bin + ".tmp." + s_itoa(pid())
     let argv: ptr<ProcStrs> = sl_of3(cc_default(), "-O2", "-w")
+    sl_push(argv, WRAP_FLAG)
     sl_push2(argv, "-o", tmp)
     sl_push(argv, bin + ".c")
     sl_push(argv, "-lm")
@@ -579,6 +580,10 @@ function apply_sanitize(cflags: ptr<ProcStrs>, ldflags: ptr<ProcStrs>) {
     }
 }
 
+# Flow's signed integers wrap on overflow, as the MLIR backend computes them.
+# C leaves that undefined, so C compiled from Flow is built with this flag.
+export const WRAP_FLAG: string = "-fwrapv"
+
 # FLOW_COLLECTED_CFLAGS / FLOW_COLLECTED_LDFLAGS
 let mut COLLECTED_CFLAGS: ptr<ProcStrs> = null
 let mut COLLECTED_LDFLAGS: ptr<ProcStrs> = null
@@ -587,6 +592,11 @@ export function collect_cflags() {
     COLLECTED_CFLAGS = clang_warning_flags()
     COLLECTED_LDFLAGS = sl_new()
     apply_sanitize(COLLECTED_CFLAGS, COLLECTED_LDFLAGS)
+    # -fwrapv turns the sanitizer's signed overflow check off, so a build that
+    # asks for the check does without it.
+    if not s_eq(TC_SAN_UB, "1") {
+        sl_push(COLLECTED_CFLAGS, WRAP_FLAG)
+    }
     let extra: string = env("FLOW_CFLAGS")
     if s_len(extra) > 0 {
         sl_extend(COLLECTED_CFLAGS, s_words(extra))
