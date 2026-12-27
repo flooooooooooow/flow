@@ -566,7 +566,8 @@ function buildPageToc(container) {
     const tocCol = document.getElementById('tocColumn');
     const tocNav = document.getElementById('pageToc');
     assignHeadingIds(container);
-    const headings = [...container.querySelectorAll('h2, h3')];
+    const headingSelector = container.querySelector('.comparison-menu') ? 'h2' : 'h2, h3';
+    const headings = [...container.querySelectorAll(headingSelector)];
 
     tocObserver?.disconnect();
     tocObserver = null;

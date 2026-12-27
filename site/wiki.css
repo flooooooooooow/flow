@@ -2415,3 +2415,35 @@ html, body { overflow-x: clip; }
     opacity: 0.55;
     font-size: 0.85em;
 }
+
+/* One scrollable index for the consolidated comparison page. */
+.comparison-menu {
+    position: sticky;
+    top: var(--chrome-h);
+    z-index: 20;
+    display: flex;
+    gap: 0.5rem;
+    overflow-x: auto;
+    max-width: 100%;
+    padding: 0.75rem 0;
+    margin: 1rem 0 2rem;
+    background: var(--surface);
+    scrollbar-width: thin;
+}
+.markdown-body:has(.comparison-menu) h2,
+.markdown-body:has(.comparison-menu) h3 {
+    scroll-margin-top: calc(var(--chrome-h) + 5.5rem);
+}
+.comparison-menu a {
+    flex: 0 0 auto;
+    padding: 0.55rem 0.85rem;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius);
+    background: var(--surface-2);
+    color: var(--text);
+    text-decoration: none;
+}
+.comparison-menu a:hover, .comparison-menu a:focus-visible {
+    border-color: var(--accent);
+    color: var(--accent);
+}
