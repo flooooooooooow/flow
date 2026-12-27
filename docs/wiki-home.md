@@ -1,34 +1,53 @@
 <div class="wiki-hero">
 
 <h1 class="wiki-hero-brand">Flow</h1>
-<p class="wiki-hero-eyebrow">v2.0.0 · systems through time</p>
+<p class="wiki-hero-eyebrow">v2.0.0 · compiled systems language</p>
 
-<p class="wiki-hero-title">Write with effects.<br>Compile like C.</p>
+<p class="wiki-hero-title">The model is<br>the program.</p>
 
 <p class="wiki-hero-lead">
-A statically typed language where evolution through time is the primary
-abstraction: dynamics, algebraic effects, and built-in autodiff on dual
-C / MLIR backends.
+Flow is a compiled language for systems that evolve through time.
+Write a simulation or audio model as typed state and equations, then run it
+as a native program. Ordinary functions and C interop handle the rest of
+the application.
 </p>
 
 <div class="wiki-hero-actions">
-  <a href="start-here.md" class="wiki-cta wiki-cta-primary">Start here</a>
-  <a href="demos/overview.md" class="wiki-cta">Showcase</a>
-  <a href="effects-showcase.md" class="wiki-cta">Effects &amp; capabilities</a>
+  <a href="book/07-from-updates-to-flows.md" class="wiki-cta wiki-cta-primary">Run your first model</a>
+  <a href="guides/README.md" class="wiki-cta">Build</a>
   <a href="getting-started.md" class="wiki-cta">Install</a>
-  <a href="tutorials/index.html" class="wiki-cta">Interactive tutorials</a>
+  <a href="language/README.md" class="wiki-cta">Reference</a>
 </div>
 
-<pre class="wiki-hero-code"><code class="language-flow">flow Pendulum {
+<pre class="wiki-hero-code"><code class="language-flow">extern {
+    function sin(x: f64) -> f64
+}
+
+flow Pendulum {
     state angle: f64 = 0.5
     state velocity: f64 = 0.0
     param damping: f64 = 0.3
 
     angle evolves as velocity
     velocity evolves as -9.81 * sin(angle) - damping * velocity
+}
+
+function main() -> i32 {
+    let mut p: Pendulum = Pendulum_new()
+    for step in 0..10000 {
+        Pendulum_step(&amp;p, 0.001)
+    }
+    printf("angle after 10 seconds: %.4f rad\n", p.angle)
+    return 0
 }</code></pre>
 
+<p>Save as <code>pendulum.flow</code> and run <code>flow run pendulum.flow</code>.
+<a href="book/07-from-updates-to-flows.md">From update loops to flows</a>.</p>
+
 </div>
+
+<p>Flow has a self-hosted compiler with a portable C backend. GPU and MLIR paths
+are available as <a href="../STABILITY.md">Experimental surfaces</a>.</p>
 
 <div class="wiki-stat-row" aria-label="Documentation at a glance">
 <span><strong>19</strong> book chapters</span>
@@ -144,17 +163,18 @@ flow Pendulum {
 </div>
 
 <div class="wiki-showcase-item">
-<p class="wiki-showcase-label">Built-in autodiff</p>
-<p class="wiki-showcase-desc">Forward mode with dual numbers built into the language rather than a bolted-on library.</p>
+<p class="wiki-showcase-label">Automatic differentiation</p>
+<p class="wiki-showcase-desc">The standard library carries values and derivatives through dual-number operations. Gradient code generation and ML examples cover further training paths.</p>
 
-```flow-pseudocode
-function quadratic(x: Dual, a: f32, b: f32, c: f32) -> Dual {
-    return a * x * x + b * x + c
+```flow
+import "stdlib/autodiff.flow"
+
+function main() -> i32 {
+    let x: Dual = dual_var(3.0)
+    let y: Dual = dual_sq(x)
+    printf("x*x = %.1f, derivative = %.1f\n", y.val, y.grad)
+    return 0
 }
-
-let x: Dual = dx(2.0)
-let q: Dual = quadratic(x, 2.0, 3.0, 1.0)
-# q.val = 15, q.grad = 11
 ```
 
 <p class="wiki-showcase-more"><a href="library/autodiff.md">Autodiff guide →</a></p>

@@ -537,6 +537,34 @@ async function docsBrowserCheck(wikiRoot, opts) {
             if (await page.locator('#markdownContent .not-found-panel').count()) {
                 throw new Error('Wiki could not render Start Here');
             }
+            const landings = {
+                start: 'wiki-home.md',
+                learn: 'book/README.md',
+                build: 'guides/README.md',
+                reference: 'language/README.md',
+                contribute: 'project/README.md',
+            };
+            for (const [tab, path] of Object.entries(landings)) {
+                await page.locator('#tabBar [data-tab="' + tab + '"]').click();
+                await page.waitForFunction(expected =>
+                    decodeURIComponent(location.hash.slice(1)) === expected &&
+                    document.getElementById('docTitle')?.textContent.trim() &&
+                    !document.querySelector('#markdownContent .not-found-panel'),
+                path, { timeout: opts.timeout });
+            }
+            await page.goto(base + '/index.html#book/04-functions.md', {
+                waitUntil: 'domcontentloaded', timeout: opts.timeout,
+            });
+            await page.waitForFunction(() =>
+                document.querySelector('#tabBar [data-tab="learn"].active') &&
+                document.getElementById('docTitle')?.textContent.trim(),
+            null, { timeout: opts.timeout });
+            await page.locator('#tabBar [data-tab="learn"]').press('Enter');
+            await page.waitForFunction(() =>
+                decodeURIComponent(location.hash.slice(1)) === 'book/README.md',
+            null, { timeout: opts.timeout });
+            await page.evaluate(() => new Promise(resolve =>
+                requestAnimationFrame(() => requestAnimationFrame(resolve))));
             await page.locator('#searchTrigger').click();
             await page.locator('#searchInput').fill('memory');
             await page.locator('#searchResults li').first().waitFor({ timeout: opts.timeout });
