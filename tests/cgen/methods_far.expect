@@ -1,0 +1,4 @@
+exit 0
+stdout 4
+stdout 9
+stdout 12.000000

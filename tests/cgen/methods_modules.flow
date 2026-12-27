@@ -1,0 +1,32 @@
+import .lib.shapes_lib { Counter, Bag, Circle, Shape, Light }
+struct Sq { s: f64 }
+impl Shape for Sq {
+    function area(self) -> f64 { return self.s * self.s }
+    function name(self) -> string { return "square" }
+}
+
+function describe<T: Shape>(x: T) -> f64 {
+    println(x.name())
+    return x.area()
+}
+
+function main() -> i32 {
+    let mut c: Counter = Counter.new(4)
+    println(c.bump())
+    let mut b: Bag<i32> = Bag<i32>.new()
+    defer b.drop()
+    b.push(7)
+    b.push(8)
+    println(b.at(1) + b.len)
+    let mut w: Bag<f64> = Bag.new()
+    w.push(2.5)
+    println(w.at(0))
+    let v = Bag.with(3)
+    println(v.at(0))
+    println(Circle { r: 2.0 }.area())
+    println(describe(Circle { r: 1.0 }))
+    println(describe(Sq { s: 3.0 }))
+    let l: Light = Light.Wait(5)
+    println(l.secs() + Light.Red.secs())
+    return 0
+}

@@ -359,6 +359,11 @@ function flowc_parse_type(p: ptr<Parser>) -> i32 {
 }
 
 function flowc_parse_type_nested(p: ptr<Parser>) -> i32 {
+    # `dyn Trait`: dyn_lower.flow has made it a struct in what is compiled.
+    # The formatter and the language server see it as written.
+    if flowc_parser_ident_is(p[0], "dyn") == 1 and flowc_parser_next_is_ident(p[0]) == 1 {
+        flowc_parser_advance(p)
+    }
     # Reference type: &[T] or &T or &mut [T]
     if flowc_parser_check(p[0], TOK_AMP) == 1 {
         let start: i32 = p[0].cur.start
@@ -3915,6 +3920,22 @@ function flowc_parse_const(p: ptr<Parser>, is_export: i32) -> i32 {
     return id
 }
 
+# A trait, impl or test block. The passes before the parse have rewritten the
+# ones that matter; the rest is skipped.
+function flowc_parse_skipped_block(p: ptr<Parser>) -> i32 {
+    let start: i32 = p[0].cur.start
+    flowc_parser_advance(p)
+    if flowc_parser_check(p[0], TOK_IDENT) == 1 {
+        flowc_parser_advance(p)
+    }
+    # An impl may have `Trait for Type`.
+    while flowc_parser_check(p[0], TOK_LBRACE) == 0 and flowc_parser_check(p[0], TOK_EOF) == 0 {
+        flowc_parser_advance(p)
+    }
+    flowc_parser_skip_brace_block(p)
+    return flowc_ast_alloc(&p[0].arena, AST_EXPR_STMT, start, p[0].cur.start)
+}
+
 # export function ... | export struct ... | export enum ... | export const ... | export a, b
 # a = AST_FN / AST_STRUCT, or AST_IDENT chain when ival=1 (bare list)
 # export const returns AST_CONST with ival=1 (not wrapped in AST_EXPORT)
@@ -3922,6 +3943,9 @@ function flowc_parse_export(p: ptr<Parser>) -> i32 {
     let start: i32 = p[0].cur.start
     if flowc_parser_eat_kw(p, KW_EXPORT) == 0 {
         return AST_NONE
+    }
+    if flowc_parser_check_kw(p[0], KW_TRAIT) == 1 {
+        return flowc_parse_skipped_block(p)
     }
     if flowc_parser_check_kw(p[0], KW_IMPORT) == 1 {
         return flowc_parse_import(p)
@@ -5766,20 +5790,7 @@ export function flowc_parse_program(p: ptr<Parser>) -> i32 {
                                                 p[0].arena.nodes[tfn].c = tbody
                                                 item = tfn
                                             } elif flowc_parser_check_kw(p[0], KW_TRAIT) == 1 or flowc_parser_check_kw(p[0], KW_IMPL) == 1 or flowc_parser_check_kw(p[0], KW_TEST) == 1 {
-                                                # Skip trait/impl/test blocks: the Python compiler
-                                                # handles full semantics. The self-hosted parser
-                                                # just skips them.
-                                                let ti_start: i32 = p[0].cur.start
-                                                flowc_parser_advance(p)
-                                                if flowc_parser_check(p[0], TOK_IDENT) == 1 {
-                                                    flowc_parser_advance(p)
-                                                }
-                                                # impl may have "Trait for Type" - skip until {
-                                                while flowc_parser_check(p[0], TOK_LBRACE) == 0 and flowc_parser_check(p[0], TOK_EOF) == 0 {
-                                                    flowc_parser_advance(p)
-                                                }
-                                                flowc_parser_skip_brace_block(p)
-                                                item = flowc_ast_alloc(&p[0].arena, AST_EXPR_STMT, ti_start, p[0].cur.start)
+                                                item = flowc_parse_skipped_block(p)
                                             } else {
                                                 flowc_parser_fail(p)
                                                 return AST_NONE

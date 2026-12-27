@@ -1,0 +1,63 @@
+import .lib.shapes_lib { Circle, Shape }
+struct Sq { s: f64 }
+impl Shape for Sq {
+    function area(self) -> f64 { return self.s * self.s }
+    function name(self) -> string { return "square" }
+}
+
+trait Node {
+    function add(&self, n: i32, by: i32) -> i32
+    function reset(&self)
+}
+
+struct Acc { total: i32 }
+struct Keep<T> { last: T, n: i32 }
+impl Node for Acc {
+    function add(&self, n: i32, by: i32) -> i32 {
+        self.total = self.total + n * by
+        return self.total
+    }
+    function reset(&self) { self.total = 0 }
+}
+
+impl<T> Node for Keep<T> {
+    function add(&self, n: i32, by: i32) -> i32 {
+        self.n = n
+        return self.n + by
+    }
+    function reset(&self) { self.n = 0 }
+}
+
+struct Scene { shapes: array<dyn Shape, 3>, best: dyn Shape }
+function total(shapes: &[dyn Shape]) -> f64 {
+    let mut sum: f64 = 0.0
+    for i in 0..shapes.len {
+        println(shapes[i].name())
+        sum = sum + shapes[i].area()
+    }
+    return sum
+}
+
+function twice<T: Shape>(x: T) -> f64 { return x.area() * 2.0 }
+function run(n: dyn Node) -> i32 {
+    n.reset()
+    let _a: i32 = n.add(2, 3)
+    return n.add(1, 10)
+}
+
+function main() -> i32 {
+    let mut a: Sq = Sq { s: 2.0 }
+    let c: Circle = Circle { r: 1.0 }
+    let list: array<dyn Shape, 3> = [&a as dyn Shape, &c as dyn Shape, &a as dyn Shape]
+    println(total(list))
+    a.s = 3.0
+    let sc: Scene = Scene { shapes: list, best: list[1] }
+    println(sc.shapes[0].area() + sc.best.area())
+    println(twice(sc.best))
+    let mut acc: Acc = Acc { total: 50 }
+    let mut keep: Keep<f64> = Keep<f64> { last: 1.0, n: 9 }
+    println(run(&acc as dyn Node))
+    println(run(&keep as dyn Node))
+    println(acc.total + keep.n)
+    return 0
+}

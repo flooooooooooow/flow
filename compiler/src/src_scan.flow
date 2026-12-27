@@ -235,7 +235,7 @@ export function scan_operand_start(src: ptr<u8>, end: i32) -> i32 {
     let mut k: i32 = end
     while k > 0 {
         let c: i32 = src[k - 1] as i32
-        if c == 41 or c == 93 or (c == 62 and k > 1 and src[k - 2] != 45) {
+        if c == 41 or c == 93 or c == 125 or (c == 62 and k > 1 and src[k - 2] != 45) {
             let mut depth: i32 = 0
             let mut j: i32 = k
             while j > 0 {
@@ -256,6 +256,11 @@ export function scan_operand_start(src: ptr<u8>, end: i32) -> i32 {
                 }
             }
             k = j
+            if c == 125 {
+                # `Name { ... }`
+                k = scan_before(src, k) + 1
+                continue
+            }
             # What a bracket follows directly is what it applies to.
             if k > 0 and (scan_is_ident(src[k - 1] as i32) or src[k - 1] == 41 or src[k - 1] == 93 or src[k - 1] == 62) {
                 continue

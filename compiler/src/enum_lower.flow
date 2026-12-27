@@ -26,6 +26,7 @@ import .sem_util {
     sem_s_len, sem_s_eq, sem_s_starts, sem_s_slice, sem_s_itoa
 }
 
+import .impl_lower { StaticTable, static_table_merge, static_table_scan }
 import .src_scan {
     scan_angle_end, scan_before, scan_close, scan_ident_end, scan_is_ident, scan_is_space, scan_item_end,
     scan_opaque_end, scan_skip, scan_text, scan_trim, scan_type_end, scan_word_is
@@ -66,7 +67,9 @@ export struct EnumDecl {
 # The enums a module can name: its own and those of its imports.
 export struct EnumTable {
     e: array<ptr<EnumDecl>, 1024>,
-    n: i32
+    n: i32,
+    # The functions called as `Type.name(args)`.
+    statics: StaticTable
 }
 
 # The text being written and what is known at this point of the source.
@@ -116,6 +119,7 @@ export function enum_table_merge(t: ptr<EnumTable>, from: ptr<EnumTable>) {
         enum_table_add(t, from[0].e[i])
         i = i + 1
     }
+    static_table_merge(&t[0].statics, &from[0].statics)
 }
 
 function en_find(t: ptr<EnumTable>, src: ptr<u8>, s: i32, e: i32) -> ptr<EnumDecl> {
@@ -206,8 +210,9 @@ function en_read(src: ptr<u8>, i: i32, n: i32, end: ptr<i32>) -> ptr<EnumDecl> {
     return d
 }
 
-# Add every enum that src[0, n) declares.
+# Add every enum that src[0, n) declares, and its functions without `self`.
 export function enum_table_scan(t: ptr<EnumTable>, src: ptr<u8>, n: i32) {
+    static_table_scan(&t[0].statics, src, n)
     let mut i: i32 = 0
     while i < n {
         let q: i32 = scan_opaque_end(src, i, n)
@@ -325,10 +330,10 @@ function en_rewrite(p: ptr<EnumPass>, s: i32, e: i32)
 
 # --- Constructors -----------------------------------------------------------
 
-# `Name<...>` for a type text `t` that is an instance of d, else "".
-function en_instance(d: ptr<EnumDecl>, t: string) -> string {
-    if sem_s_starts(t, d[0].name + "<") {
-        return sem_s_slice(t, sem_s_len(d[0].name), sem_s_len(t))
+# `<...>` for a type text `t` that is an instance of generic type `name`, else "".
+function en_instance(name: string, t: string) -> string {
+    if sem_s_starts(t, name + "<") {
+        return sem_s_slice(t, sem_s_len(name), sem_s_len(t))
     }
     return ""
 }
@@ -476,7 +481,7 @@ function en_construct(p: ptr<EnumPass>, d: ptr<EnumDecl>, i: i32, stop: i32) -> 
         return k
     }
     if d[0].generic and sem_s_len(targs) == 0 {
-        targs = en_instance(d, en_wanted(p, i))
+        targs = en_instance(d[0].name, en_wanted(p, i))
         if sem_s_len(targs) == 0 and en_names_all(d, v) == false {
             en_error(p, i, "cannot tell the type arguments of " + d[0].name + "." + d[0].variant[v] + ": write " + d[0].name + "<...>." + d[0].variant[v] + " with the types")
         }
@@ -509,6 +514,46 @@ function en_construct(p: ptr<EnumPass>, d: ptr<EnumDecl>, i: i32, stop: i32) -> 
     }
     en_puts(p, " }")
     return k
+}
+
+# `Type.name(` or `Type<A>.name(` at i for a method without `self`. Writes the
+# function it became, with the type arguments the context gives, and returns
+# the end of the name; i when it is not one.
+function en_static(p: ptr<EnumPass>, i: i32, stop: i32) -> i32 {
+    let src: ptr<u8> = p[0].src
+    let te: i32 = scan_ident_end(src, i, stop)
+    let mut k: i32 = te
+    if k < stop and src[k] == 60 {
+        k = scan_angle_end(src, k, stop)
+    }
+    if k >= stop or src[k] != 46 {
+        return i
+    }
+    let ns: i32 = k + 1
+    let ne: i32 = scan_ident_end(src, ns, stop)
+    if ne >= stop or (src[ne] != 40 and src[ne] != 60) {
+        return i
+    }
+    let s: ptr<StaticTable> = &p[0].t[0].statics
+    let mut j: i32 = 0
+    while j < s[0].n {
+        if scan_word_is(src, i, te, s[0].ty[j]) and scan_word_is(src, ns, ne, s[0].name[j]) {
+            let mut targs: string = scan_text(src, te, k)
+            if s[0].generic[j] == 1 and sem_s_len(targs) == 0 {
+                targs = en_instance(s[0].ty[j], en_wanted(p, i))
+            }
+            if src[ne] == 60 and sem_s_len(targs) > 0 {
+                # Its own type arguments come after those of the type.
+                let a: i32 = scan_angle_end(src, ne, stop)
+                en_puts(p, s[0].fn[j] + sem_s_slice(targs, 0, sem_s_len(targs) - 1) + ", " + scan_text(src, ne + 1, a))
+                return a
+            }
+            en_puts(p, s[0].fn[j] + targs)
+            return ne
+        }
+        j = j + 1
+    }
+    return i
 }
 
 # --- Match ------------------------------------------------------------------
@@ -1066,6 +1111,13 @@ function en_rewrite(p: ptr<EnumPass>, s: i32, e: i32) {
                     continue
                 }
             }
+            if p[0].t[0].statics.n > 0 {
+                let end: i32 = en_static(p, i, e)
+                if end > i {
+                    i = end
+                    continue
+                }
+            }
             if scan_word_is(src, i, e, "import") {
                 # The names an import lists stay as they are.
                 let mut stop: i32 = i
@@ -1097,7 +1149,7 @@ function en_rewrite(p: ptr<EnumPass>, s: i32, e: i32) {
 # Rewrite src[0, n), the module at path, in its buffer of cap bytes. Returns
 # the new length, or -1 after printing what is wrong.
 export function enum_lower_in_place(t: ptr<EnumTable>, path: string, src: ptr<u8>, n: i32, cap: i32) -> i32 {
-    if t[0].n == 0 {
+    if t[0].n == 0 and t[0].statics.n == 0 {
         return n
     }
     let p: ptr<EnumPass> = calloc(1, sizeof<EnumPass>()) as ptr<EnumPass>

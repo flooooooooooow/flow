@@ -42,6 +42,19 @@ struct ImplHead {
     body: i32
 }
 
+# The methods without `self`, called as `Type.name(args)`. fn is the function
+# each became.
+export struct StaticTable {
+    ty: array<string, 1024>,
+    name: array<string, 1024>,
+    fn: array<string, 1024>,
+    # 1 when the impl has type parameters.
+    generic: array<i32, 1024>,
+    n: i32
+}
+
+const IM_STATICS: i32 = 1024
+
 struct ImplOut {
     p: ptr<u8>,
     n: i32,
@@ -328,4 +341,88 @@ function im_block(o: ptr<ImplOut>, src: ptr<u8>, i: i32, n: i32, h: ptr<ImplHead
         return k
     }
     return end
+}
+
+# Add the methods without `self` of the impls that src[0, n) has.
+export function static_table_scan(t: ptr<StaticTable>, src: ptr<u8>, n: i32) {
+    let h: ptr<ImplHead> = calloc(1, sizeof<ImplHead>()) as ptr<ImplHead>
+    let mut i: i32 = 0
+    let mut start: bool = true
+    while i < n {
+        let q: i32 = scan_opaque_end(src, i, n)
+        if q > i {
+            start = false
+            i = q
+            continue
+        }
+        if start and src[i] == 105 and im_head(src, i, n, h) {
+            let end: i32 = scan_close(src, h[0].body, n)
+            im_statics(t, src, h[0].body + 1, end, h)
+            start = false
+            i = end
+            continue
+        }
+        if src[i] == 10 {
+            start = true
+        } elif scan_is_space(src[i] as i32) == false {
+            start = false
+        }
+        i = i + 1
+    }
+    free(h as ptr<u8>)
+}
+
+# Those of the impl body [s, e) with header h.
+function im_statics(t: ptr<StaticTable>, src: ptr<u8>, s: i32, e: i32, h: ptr<ImplHead>) {
+    let mut k: i32 = s
+    while k < e {
+        let q: i32 = scan_opaque_end(src, k, e)
+        if q > k {
+            k = q
+            continue
+        }
+        if src[k] == 123 {
+            k = scan_close(src, k, e)
+            continue
+        }
+        if scan_is_ident(src[k] as i32) == false {
+            k = k + 1
+            continue
+        }
+        if scan_word_is(src, k, e, "function") == false {
+            k = scan_ident_end(src, k, e)
+            continue
+        }
+        let ns: i32 = scan_skip(src, k + 8, e)
+        let ne: i32 = scan_ident_end(src, ns, e)
+        k = ne
+        while k < e and src[k] != 40 {
+            k = k + 1
+        }
+        let mut a: i32 = scan_skip(src, k + 1, e)
+        if a < e and src[a] == 38 {
+            a = a + 1
+        }
+        if scan_word_is(src, a, e, "self") == false and t[0].n < IM_STATICS {
+            let name: string = scan_text(src, ns, ne)
+            t[0].ty[t[0].n] = h[0].ty
+            t[0].name[t[0].n] = name
+            t[0].fn[t[0].n] = h[0].ty + "_" + h[0].trait_name + "_" + name
+            t[0].generic[t[0].n] = if sem_s_len(h[0].params) > 0 { 1 } else { 0 }
+            t[0].n = t[0].n + 1
+        }
+        k = scan_close(src, k, e)
+    }
+}
+
+export function static_table_merge(t: ptr<StaticTable>, from: ptr<StaticTable>) {
+    let mut i: i32 = 0
+    while i < from[0].n and t[0].n < IM_STATICS {
+        t[0].ty[t[0].n] = from[0].ty[i]
+        t[0].name[t[0].n] = from[0].name[i]
+        t[0].fn[t[0].n] = from[0].fn[i]
+        t[0].generic[t[0].n] = from[0].generic[i]
+        t[0].n = t[0].n + 1
+        i = i + 1
+    }
 }

@@ -1,0 +1,55 @@
+export struct Counter { n: i32 }
+impl Counter {
+    function new(start: i32) -> Counter { return Counter { n: start } }
+    function bump(&self) -> i32 { self.n = self.n + 1
+        return self.n }
+}
+
+export struct Bag<T> { items: ptr<T>, len: i32, cap: i32 }
+extern {
+    function malloc(n: i64) -> ptr<u8>
+    function realloc(p: ptr<u8>, n: i64) -> ptr<u8>
+    function free(p: ptr<u8>) -> void
+}
+
+impl<T> Bag<T> {
+    function new() -> Bag<T> { return Bag<T> { items: null, len: 0, cap: 0 } }
+    function with(x: T) -> Bag<T> {
+        let mut b: Bag<T> = Bag<T>.new()
+        b.push(x)
+        return b
+    }
+    function push(&self, x: T) {
+        if self.len == self.cap {
+            self.cap = self.cap * 2 + 4
+            self.items = realloc(self.items as ptr<u8>, (self.cap as i64) * (sizeof<T>() as i64)) as ptr<T>
+        }
+        self.items[self.len] = x
+        self.len = self.len + 1
+    }
+    function at(&self, i: i32) -> T { return self.items[i] }
+    function drop(&self) { free(self.items as ptr<u8>) }
+}
+
+export trait Shape {
+    function area(self) -> f64
+    function name(self) -> string
+}
+
+export struct Circle { r: f64 }
+impl Shape for Circle {
+    function area(self) -> f64 { return 3.0 * self.r * self.r }
+    function name(self) -> string { return "circle" }
+}
+
+export enum Light { Red, Green, Wait(i32) }
+impl Light {
+    function secs(self) -> i32 {
+        match self {
+            Light.Red => { return 30 }
+            Light.Green => { return 20 }
+            Light.Wait(n) => { return n }
+        }
+        return 0
+    }
+}

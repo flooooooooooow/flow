@@ -27,13 +27,15 @@ import .token {
     TOK_MINUS, TOK_PLUS, TOK_STAR, TOK_AMP, TOK_BANG, TOK_EQEQ, TOK_NE, TOK_LT, TOK_LE, TOK_GT, TOK_GE,
     TOK_AMPAMP, TOK_BARBAR
 }
-import .src_scan { scan_operand_start, scan_text, scan_ident_end, scan_skip, scan_angle_end, scan_before }
+import .src_scan { scan_operand_start, scan_text, scan_ident_end, scan_skip, scan_angle_end, scan_before, scan_word_is }
 import .sem_util { sem_s_eq, sem_s_len, sem_s_from, sem_s_starts, sem_s_itoa, sem_s_slice }
 
 extern {
     function malloc(n: i64) -> ptr<u8>
     function calloc(n: i64, size: i64) -> ptr<u8>
+    function realloc(p: ptr<u8>, n: i64) -> ptr<u8>
     function free(p: ptr<u8>)
+    function printf(fmt: string, ...) -> i32
 }
 
 # Module 0 is the source being expanded; the rest are its imports.
@@ -43,6 +45,7 @@ const IC_DEPTH: i32 = 12
 const IC_MAX_EDITS: i32 = 4096
 const IC_GENS: i32 = 1024
 const IC_IMPLS: i32 = 1024
+const IC_HASH: i32 = 4096
 
 export struct CallMods {
     arena: array<AstArena, 256>,
@@ -58,8 +61,24 @@ export struct CallMods {
     im_tr: array<string, 1024>,
     im_fn: array<i32, 1024>,
     nim: i32,
+    # The functions and structs by name: a chain for each hash.
+    ix_head: array<i32, 4096>,
+    ix_next: ptr<i32>,
+    ix_mod: ptr<i32>,
+    ix_node: ptr<i32>,
+    ix_n: i32,
+    ix_cap: i32,
     # 1 when one of them has a generic struct.
-    generic_struct: i32
+    generic_struct: i32,
+    # The functions written for `&x as dyn Trait`, to add to the module, and
+    # the pairs of type and trait they are for. tag keeps their names apart
+    # from those of other modules.
+    path: string,
+    tag: i32,
+    dyn_text: string,
+    dyn_for: array<string, 256>,
+    ndyn: i32,
+    bad: i32
 }
 
 # The types bound to one declaration's type parameters; "" is unbound.
@@ -378,34 +397,78 @@ function ic_chain_len(m: ptr<CallMods>, k: i32, head: i32) -> i32 {
     return n
 }
 
+function ic_hash(src: ptr<u8>, s: i32, e: i32) -> i32 {
+    let mut h: i32 = 7
+    let mut i: i32 = s
+    while i < e {
+        h = (h * 33 + (src[i] as i32)) % 1048573
+        i = i + 1
+    }
+    return h % IC_HASH
+}
+
+function ic_index(m: ptr<CallMods>, k: i32, node: i32) {
+    if m[0].ix_n >= m[0].ix_cap {
+        m[0].ix_cap = m[0].ix_cap * 2 + 4096
+        let bytes: i64 = (m[0].ix_cap as i64) * 4
+        m[0].ix_next = realloc(m[0].ix_next as ptr<u8>, bytes) as ptr<i32>
+        m[0].ix_mod = realloc(m[0].ix_mod as ptr<u8>, bytes) as ptr<i32>
+        m[0].ix_node = realloc(m[0].ix_node as ptr<u8>, bytes) as ptr<i32>
+    }
+    let h: i32 = ic_hash(m[0].src[k], m[0].arena[k].nodes[node].name_start, m[0].arena[k].nodes[node].name_end)
+    let i: i32 = m[0].ix_n
+    m[0].ix_mod[i] = k
+    m[0].ix_node[i] = node
+    # 0 ends a chain.
+    m[0].ix_next[i] = m[0].ix_head[h]
+    m[0].ix_head[h] = i + 1
+    m[0].ix_n = i + 1
+}
+
+# The first function or struct called name at or after index entry i, or -1.
+# Start with i from ic_first, go on with ix_next[i] - 1.
+function ic_seek(m: ptr<CallMods>, from: i32, kind: i32, name: string) -> i32 {
+    let mut i: i32 = from
+    while i >= 0 {
+        let k: i32 = m[0].ix_mod[i]
+        let d: i32 = m[0].ix_node[i]
+        if m[0].arena[k].nodes[d].kind == kind and scan_word_is(m[0].src[k], m[0].arena[k].nodes[d].name_start, m[0].arena[k].nodes[d].name_end, name) {
+            return i
+        }
+        i = m[0].ix_next[i] - 1
+    }
+    return 0 - 1
+}
+
+function ic_first(m: ptr<CallMods>, kind: i32, name: string) -> i32 {
+    return ic_seek(m, m[0].ix_head[ic_hash(name as ptr<u8>, 0, sem_s_len(name))] - 1, kind, name)
+}
+
 # The function that call e of module 0 names. Its module goes to `mod`.
 # AST_NONE when there is none, or several that take as many arguments.
 function ic_callee(m: ptr<CallMods>, e: i32, mod: ptr<i32>) -> i32 {
-    let ns: i32 = m[0].arena[0].nodes[e].name_start
-    let ne: i32 = m[0].arena[0].nodes[e].name_end
     let nargs: i32 = ic_chain_len(m, 0, m[0].arena[0].nodes[e].a)
-    let mut k: i32 = 0
-    while k < m[0].n {
-        let mut found: i32 = AST_NONE
-        let mut count: i32 = 0
-        let mut i: i32 = 0
-        while i < m[0].arena[k].len {
-            if m[0].arena[k].nodes[i].kind == AST_FN and ic_same(m[0].src[0], ns, ne, m[0].src[k], m[0].arena[k].nodes[i].name_start, m[0].arena[k].nodes[i].name_end) {
-                if ic_chain_len(m, k, m[0].arena[k].nodes[i].a) == nargs {
-                    found = i
-                    count = count + 1
-                }
-            }
-            i = i + 1
-        }
+    let name: string = ic_name(m, 0, e)
+    let mut found: i32 = AST_NONE
+    let mut count: i32 = 0
+    let mut best: i32 = IC_MODS
+    let mut i: i32 = ic_first(m, AST_FN, name)
+    while i >= 0 {
+        let k: i32 = m[0].ix_mod[i]
+        let d: i32 = m[0].ix_node[i]
         # The module's own function hides an imported one.
-        if count > 0 {
-            mod[0] = k
-            return if count == 1 { found } else { AST_NONE }
+        if k <= best and ic_chain_len(m, k, m[0].arena[k].nodes[d].a) == nargs {
+            count = if k < best { 1 } else { count + 1 }
+            best = k
+            found = d
         }
-        k = k + 1
+        i = ic_seek(m, m[0].ix_next[i] - 1, AST_FN, name)
     }
-    return AST_NONE
+    if count != 1 {
+        return AST_NONE
+    }
+    mod[0] = best
+    return found
 }
 
 # The receiver of method call e, else AST_NONE.
@@ -424,6 +487,11 @@ function ic_receiver(m: ptr<CallMods>, e: i32) -> i32 {
 # The function of module *mod that call e reaches as a method of a value of
 # type ty. *by_fn is 1 when the call has to be written as a plain one.
 function ic_method(m: ptr<CallMods>, e: i32, ty: string, mod: ptr<i32>, by_fn: ptr<i32>) -> i32 {
+    return ic_method_of(m, ic_name(m, 0, e), "", ty, mod, by_fn)
+}
+
+# The same for the method called `name`, of trait `tr` when it is given.
+function ic_method_of(m: ptr<CallMods>, method: string, tr: string, ty: string, mod: ptr<i32>, by_fn: ptr<i32>) -> i32 {
     let mut base: string = ty
     if ic_is_ptr(ty) {
         base = ic_elem(ty)
@@ -433,23 +501,17 @@ function ic_method(m: ptr<CallMods>, e: i32, ty: string, mod: ptr<i32>, by_fn: p
     let mut found: i32 = AST_NONE
     let mut g: i32 = 0
     while g < m[0].nim and sem_s_len(head) > 0 {
-        if sem_s_eq(m[0].im_ty[g], head) {
-            let name: string = head + "_" + m[0].im_tr[g] + "_" + ic_name(m, 0, e)
-            let mut k: i32 = 0
-            while k < m[0].n {
-                let mut i: i32 = 0
-                while i < m[0].arena[k].len {
-                    if m[0].arena[k].nodes[i].kind == AST_FN and m[0].arena[k].nodes[i].name_start > 0 and sem_s_eq(ic_name(m, k, i), name) {
-                        if found != AST_NONE and (found != i or mod[0] != k) {
-                            return AST_NONE
-                        }
-                        found = i
-                        mod[0] = k
-                        by_fn[0] = m[0].im_fn[g]
-                    }
-                    i = i + 1
+        if sem_s_eq(m[0].im_ty[g], head) and (sem_s_len(tr) == 0 or sem_s_eq(m[0].im_tr[g], tr)) {
+            let name: string = head + "_" + m[0].im_tr[g] + "_" + method
+            let mut i: i32 = ic_first(m, AST_FN, name)
+            while i >= 0 {
+                if found != AST_NONE and (found != m[0].ix_node[i] or mod[0] != m[0].ix_mod[i]) {
+                    return AST_NONE
                 }
-                k = k + 1
+                found = m[0].ix_node[i]
+                mod[0] = m[0].ix_mod[i]
+                by_fn[0] = m[0].im_fn[g]
+                i = ic_seek(m, m[0].ix_next[i] - 1, AST_FN, name)
             }
         }
         g = g + 1
@@ -477,19 +539,16 @@ function ic_self_type(m: ptr<CallMods>, k: i32, d: i32, have: string) -> string 
 }
 
 function ic_struct(m: ptr<CallMods>, name: string, mod: ptr<i32>) -> i32 {
-    let mut k: i32 = 0
-    while k < m[0].n {
-        let mut i: i32 = 0
-        while i < m[0].arena[k].len {
-            if m[0].arena[k].nodes[i].kind == AST_STRUCT and sem_s_eq(ic_name(m, k, i), name) {
-                mod[0] = k
-                return i
-            }
-            i = i + 1
+    let mut found: i32 = AST_NONE
+    let mut i: i32 = ic_first(m, AST_STRUCT, name)
+    while i >= 0 {
+        if found == AST_NONE or m[0].ix_mod[i] < mod[0] {
+            found = m[0].ix_node[i]
+            mod[0] = m[0].ix_mod[i]
         }
-        k = k + 1
+        i = ic_seek(m, m[0].ix_next[i] - 1, AST_STRUCT, name)
     }
-    return AST_NONE
+    return found
 }
 
 # True when a lambda or block around `decl` has ended by pos.
@@ -941,17 +1000,27 @@ function ic_add_at(m: ptr<CallMods>, k: i32, arena: AstArena, src: ptr<u8>) {
     m[0].src[k] = src
     ic_add_impls(m, src)
     let mut i: i32 = 0
-    while i < arena.len and m[0].ngen < IC_GENS {
+    while i < arena.len {
+        if (arena.nodes[i].kind == AST_STRUCT or arena.nodes[i].kind == AST_FN) and arena.nodes[i].name_start > 0 {
+            ic_index(m, k, i)
+        }
         if arena.nodes[i].kind == AST_STRUCT and arena.nodes[i].b != AST_NONE {
             m[0].generic_struct = 1
         }
-        if arena.nodes[i].kind == AST_FN and arena.nodes[i].ival > 0 and arena.nodes[i].name_start >= 0 {
+        if arena.nodes[i].kind == AST_FN and arena.nodes[i].ival > 0 and arena.nodes[i].name_start >= 0 and m[0].ngen < IC_GENS {
             m[0].gen_mod[m[0].ngen] = k
             m[0].gen_node[m[0].ngen] = i
             m[0].ngen = m[0].ngen + 1
         }
         i = i + 1
     }
+}
+
+export function flowc_call_mods_free(m: ptr<CallMods>) {
+    free(m[0].ix_next as ptr<u8>)
+    free(m[0].ix_mod as ptr<u8>)
+    free(m[0].ix_node as ptr<u8>)
+    free(m as ptr<u8>)
 }
 
 # Add an imported module.
@@ -1107,8 +1176,7 @@ function ic_edit(w: ptr<IcEdits>, at: i32, del: i32, rank: i32, text: string) {
     w[0].n = w[0].n + 1
 }
 
-# Write method call e as a plain one. False when it is not a method that
-# impl_lower.flow made a function.
+# Write method call e as a plain one. False when no impl has the method.
 function ic_plain_call(m: ptr<CallMods>, e: i32, w: ptr<IcEdits>) -> bool {
     if m[0].nim == 0 {
         return false
@@ -1124,7 +1192,7 @@ function ic_plain_call(m: ptr<CallMods>, e: i32, w: ptr<IcEdits>) -> bool {
     let mut k: i32 = 0
     let mut by_fn: i32 = 0
     let d: i32 = ic_method(m, e, have, &k, &by_fn)
-    if d == AST_NONE or by_fn == 0 {
+    if d == AST_NONE {
         return false
     }
     let src: ptr<u8> = m[0].src[0]
@@ -1185,11 +1253,172 @@ function ic_plain_call(m: ptr<CallMods>, e: i32, w: ptr<IcEdits>) -> bool {
     return true
 }
 
+# The module whose mistakes were printed last: one compile may expand it twice.
+let mut ic_reported: string = ""
+
+function ic_error(m: ptr<CallMods>, at: i32, msg: string) {
+    m[0].bad = 1
+    if sem_s_eq(ic_reported, m[0].path) {
+        return
+    }
+    let mut line: i32 = 1
+    let mut col: i32 = 1
+    let mut i: i32 = 0
+    while i < at {
+        col = col + 1
+        if m[0].src[0][i] == 10 {
+            line = line + 1
+            col = 1
+        }
+        i = i + 1
+    }
+    printf("%s:%d:%d: error: %s\n", m[0].path, line, col, msg)
+}
+
+# The function that makes a `Trait_dyn` from a pointer to `ty`, written once
+# for each type. st is the struct, in module k. "" after an error.
+function ic_dyn_maker(m: ptr<CallMods>, ty: string, tr: string, k: i32, st: i32, at: i32) -> string {
+    let pair: string = ty + " " + tr
+    let base: string = "dyn_" + sem_s_itoa(m[0].tag as i64) + "_"
+    let mut i: i32 = 0
+    while i < m[0].ndyn {
+        if sem_s_eq(m[0].dyn_for[i], pair) {
+            return base + sem_s_itoa(i as i64)
+        }
+        i = i + 1
+    }
+    if i >= 256 {
+        ic_error(m, at, "too many types used as dyn in one module")
+        return ""
+    }
+    let me: string = base + sem_s_itoa(i as i64)
+    let mut text: string = ""
+    let mut fields: string = ""
+    let mut f: i32 = m[0].arena[k].nodes[m[0].arena[k].nodes[st].a].next
+    while f != AST_NONE {
+        let name: string = ic_name(m, k, f)
+        let mut mk: i32 = 0
+        let mut by_fn: i32 = 0
+        let d: i32 = ic_method_of(m, name, tr, ty, &mk, &by_fn)
+        if d == AST_NONE {
+            ic_error(m, at, ty + " cannot be used as dyn " + tr + ": it has no impl of " + tr + " with a method " + name)
+            return ""
+        }
+        # `(ptr<void>, i32) -> f64`
+        let sig: string = ic_type(m, k, m[0].arena[k].nodes[f].a, null)
+        let close: i32 = ic_type_end(sem_s_slice(sig, 1, sem_s_len(sig)), 0)
+        let mut list: string = sem_s_slice(sig, 1, sem_s_len(sig))
+        let ret: string = sem_s_slice(sig, ic_ret_start(sig), sem_s_len(sig))
+        let mut params: string = ""
+        let mut args: string = ""
+        let mut p0: i32 = close
+        let mut c: i32 = 0
+        while (list as ptr<u8>)[p0] == 44 {
+            let rest: string = sem_s_slice(list, p0 + 2, sem_s_len(list))
+            let one: i32 = ic_type_end(rest, 0)
+            let a: string = "a" + sem_s_itoa(c as i64)
+            params = params + ", " + a + ": " + sem_s_slice(rest, 0, one)
+            args = args + ", " + a
+            p0 = p0 + 2 + one
+            c = c + 1
+        }
+        let first: i32 = m[0].arena[mk].nodes[m[0].arena[mk].nodes[d].a].a
+        let whole: bool = first != AST_NONE and sem_s_eq(ic_name(m, mk, first), "ptr")
+        let p: ptr<u8> = ty as ptr<u8>
+        let targs: string = sem_s_slice(ty, scan_ident_end(p, 0, sem_s_len(ty)), sem_s_len(ty))
+        text = text + "\nfunction " + me + "_" + name + "(p: ptr<void>" + params + ")"
+        let mut back: string = "return "
+        if sem_s_eq(ret, "void") {
+            back = ""
+        } else {
+            text = text + " -> " + ret
+        }
+        let mut q: string = "q[0]"
+        if whole {
+            q = "q"
+        }
+        text = text + " {\n    let q: ptr<" + ty + "> = p as ptr<" + ty + ">\n    " + back + ic_name(m, mk, d) + targs + "(" + q + args + ")\n}"
+        fields = fields + ", " + name + ": " + me + "_" + name
+        f = m[0].arena[k].nodes[f].next
+    }
+    text = text + "\nfunction " + me + "(p: ptr<" + ty + ">) -> " + tr + "_dyn {\n    return " + tr + "_dyn { dyn_self: p as ptr<void>" + fields + " }\n}\n"
+    m[0].dyn_text = m[0].dyn_text + text
+    m[0].dyn_for[i] = pair
+    m[0].ndyn = i + 1
+    return me
+}
+
+# Where the return type of function type t starts.
+function ic_ret_start(t: string) -> i32 {
+    let p: ptr<u8> = t as ptr<u8>
+    let mut depth: i32 = 0
+    let mut i: i32 = 0
+    while p[i] != 0 {
+        if p[i] == 40 {
+            depth = depth + 1
+        }
+        if p[i] == 41 {
+            depth = depth - 1
+            if depth == 0 {
+                return i + 5
+            }
+        }
+        i = i + 1
+    }
+    return i
+}
+
+# Write cast e to `Trait_dyn` as a call that makes one.
+function ic_dyn_cast(m: ptr<CallMods>, e: i32, w: ptr<IcEdits>) {
+    let t: i32 = m[0].arena[0].nodes[e].b
+    if t == AST_NONE {
+        return
+    }
+    let name: string = ic_name(m, 0, t)
+    let n: i32 = sem_s_len(name)
+    if n < 5 or sem_s_eq(sem_s_slice(name, n - 4, n), "_dyn") == false {
+        return
+    }
+    let mut k: i32 = 0
+    let st: i32 = ic_struct(m, name, &k)
+    if st == AST_NONE {
+        return
+    }
+    let have: string = ic_expr(m, m[0].arena[0].nodes[e].a, 0)
+    if sem_s_eq(have, name) {
+        return
+    }
+    let tr: string = sem_s_slice(name, 0, n - 4)
+    if ic_is_ptr(have) == false {
+        ic_error(m, m[0].arena[0].nodes[t].name_start, "`as dyn " + tr + "` takes a pointer, as in `&x as dyn " + tr + "`, and got " + (if sem_s_len(have) > 0 { have } else { "a value of unknown type" }))
+        return
+    }
+    let maker: string = ic_dyn_maker(m, ic_elem(have), tr, k, st, m[0].arena[0].nodes[t].name_start)
+    if sem_s_len(maker) == 0 {
+        return
+    }
+    let src: ptr<u8> = m[0].src[0]
+    let ts: i32 = m[0].arena[0].nodes[t].name_start
+    # `x as T`: back over `as`.
+    let end: i32 = scan_before(src, scan_before(src, ts) - 1) + 1
+    let mut s: i32 = scan_operand_start(src, end)
+    let mut b: i32 = scan_before(src, s)
+    if b >= 2 and src[b] == 116 and src[b - 1] == 117 and src[b - 2] == 109 and src[scan_before(src, b - 2)] == 38 {
+        b = scan_before(src, b - 2)
+    }
+    if b >= 0 and src[b] == 38 {
+        s = b
+    }
+    ic_edit(w, s, 0, ts, maker + "(")
+    ic_edit(w, end, m[0].arena[0].nodes[t].name_end - end, ts, ")")
+}
+
 # Write out the inferred type arguments of the calls in module 0, whose text
 # is src[0, n) in a buffer of cap bytes. Returns the new length, or -1 when
 # it does not fit.
 export function flowc_infer_calls(m: ptr<CallMods>, src: ptr<u8>, n: i32, cap: i32) -> i32 {
     let w: ptr<IcEdits> = ic_edits_new()
+    m[0].dyn_text = ""
     let mut i: i32 = 0
     while i < m[0].arena[0].len {
         let kind: i32 = m[0].arena[0].nodes[i].kind
@@ -1205,7 +1434,18 @@ export function flowc_infer_calls(m: ptr<CallMods>, src: ptr<u8>, n: i32, cap: i
                 ic_edit(w, m[0].arena[0].nodes[i].name_end, 0, 0, args)
             }
         }
+        if kind == AST_CAST {
+            ic_dyn_cast(m, i, w)
+        }
         i = i + 1
+    }
+    if m[0].bad == 1 {
+        ic_reported = sem_s_slice(m[0].path, 0, sem_s_len(m[0].path))
+        ic_edits_free(w)
+        return 0 - 1
+    }
+    if m[0].ndyn > 0 {
+        ic_edit(w, n, 0, 0, m[0].dyn_text)
     }
     let mut result: i32 = n
     i = 0

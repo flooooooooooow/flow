@@ -1,0 +1,4 @@
+import .shapes_lib { Counter, Circle, Shape }
+export struct Pairing { c: Counter, s: dyn Shape }
+export function start(n: i32) -> Counter { return Counter.new(n) }
+export function pairing(c: ptr<Circle>) -> Pairing { return Pairing { c: start(8), s: c as dyn Shape } }

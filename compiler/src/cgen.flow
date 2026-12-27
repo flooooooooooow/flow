@@ -18006,8 +18006,17 @@ while item != AST_NONE {
     w.st_done = malloc((arena.len + 1) as i64)
     let mut sdi: i32 = 0
     while sdi < arena.len {
-        w.st_done[sdi] = 0
+        # The arena also has the structs of imports, defined by their modules.
+        w.st_done[sdi] = 1
         sdi = sdi + 1
+    }
+    item = arena.nodes[root].a
+    while item != AST_NONE {
+        let own: i32 = flowc_cgen_unwrap(arena, item, AST_STRUCT)
+        if own != AST_NONE {
+            w.st_done[own] = 0
+        }
+        item = arena.nodes[item].next
     }
     w.mono_hashes = malloc((FLOWC_MONO_MAX * 4) as i64) as ptr<i32>
     w.mono_count = 0

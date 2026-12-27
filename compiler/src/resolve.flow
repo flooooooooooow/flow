@@ -31,7 +31,8 @@ import .effects { flowc_eff_collect }
 import .strutil { flowc_strdup }
 import .enum_lower { EnumTable, enum_table_new, enum_table_scan, enum_table_merge, enum_lower_in_place }
 import .impl_lower { impl_lower_in_place }
-import .infer_calls { CallMods, flowc_call_mods_add, flowc_call_mods_main, flowc_has_generic_fn, flowc_infer_calls }
+import .dyn_lower { TraitTable, trait_table_new, trait_table_scan, trait_table_merge, dyn_lower_in_place }
+import .infer_calls { CallMods, flowc_call_mods_add, flowc_call_mods_free, flowc_call_mods_main, flowc_has_generic_fn, flowc_infer_calls }
 import .sem_model { Sem, sem_new, sem_add_module }
 import .sem_check { sem_build_module, sem_check_program, sem_report, sem_error_count, sem_fatal_count }
 import .typecheck {
@@ -63,7 +64,17 @@ extern {
 # `flowc gather: <module>: cannot resolve import <text>`: an import no search
 # path finds.
 function flowc_generic_calls_in_place(path: string, src: ptr<u8>, n: i32, cap: i32) -> i32
-function flowc_enums_in_place(path: string, src: ptr<u8>, n: i32, cap: i32) -> i32
+
+# What the module being expanded can name: the enums, functions without `self`
+# and traits it and its imports declare.
+struct ModuleDecls {
+    enums: ptr<EnumTable>,
+    traits: ptr<TraitTable>,
+    own_traits: i32,
+    has_dyn: i32
+}
+
+function flowc_module_decls(path: string, src: ptr<u8>, n: i32) -> ptr<ModuleDecls>
 
 function flowc_resolve_import_error(mpath: string, src: ptr<u8>, s: i32, e: i32) {
     let mp: ptr<u8> = mpath
@@ -345,13 +356,20 @@ function flowc_expand_all_in_place(path: string, src: ptr<u8>, n: i32, cap: i32)
     if m < 0 {
         return m
     }
+    let decls: ptr<ModuleDecls> = flowc_module_decls(path, src, m)
     let mut m2: i32 = impl_lower_in_place(src, m, cap)
+    if m2 > 0 and (decls[0].traits[0].n > 0 or decls[0].has_dyn == 1) {
+        m2 = dyn_lower_in_place(decls[0].traits, decls[0].own_traits, path, src, m2, cap)
+    }
     if m2 > 0 {
         m2 = flowc_impl_expand_in_place(src, m2, cap)
     }
     if m2 > 0 {
-        m2 = flowc_enums_in_place(path, src, m2, cap)
+        m2 = enum_lower_in_place(decls[0].enums, path, src, m2, cap)
     }
+    free(decls[0].enums as ptr<u8>)
+    free(decls[0].traits as ptr<u8>)
+    free(decls as ptr<u8>)
     if m2 < 0 {
         return m2
     }
@@ -2316,13 +2334,17 @@ struct GenericMods {
     path: array<string, 1024>,
     src: array<ptr<u8>, 1024>,
     arena: array<AstArena, 1024>,
+    # 1 once read with `all`.
+    whole: array<i32, 1024>,
     n: i32
 }
+
 const GM_CAP: i32 = 1024
 let mut flowc_generic_mods: ptr<GenericMods> = null
 
-# The entry for the module at path, read on first use; -1 when full.
-function flowc_generic_mod(path: string) -> i32 {
+# The entry for the module at path, read on first use; -1 when full. With
+# `all` a module that has nothing generic is kept too.
+function flowc_generic_mod(path: string, all: bool) -> i32 {
     if flowc_generic_mods == null {
         flowc_generic_mods = calloc(1, sizeof<GenericMods>()) as ptr<GenericMods>
     }
@@ -2330,20 +2352,29 @@ function flowc_generic_mod(path: string) -> i32 {
     let mut i: i32 = 0
     while i < g[0].n {
         if flowc_resolve_cstr_eq(g[0].path[i] as ptr<u8>, path as ptr<u8>) == 1 {
-            return i
+            if all == false or g[0].whole[i] == 1 {
+                return i
+            }
+            break
         }
         i = i + 1
     }
     if i >= GM_CAP {
         return 0 - 1
     }
-    g[0].n = i + 1
-    g[0].path[i] = flowc_strdup(path)
-    g[0].src[i] = null
+    if i == g[0].n {
+        g[0].n = i + 1
+        g[0].path[i] = flowc_strdup(path)
+        g[0].src[i] = null
+    }
+    g[0].whole[i] = if all { 1 } else { 0 }
+    if g[0].src[i] != null {
+        return i
+    }
     let cap: i32 = flowc_src_cap(path, 65536)
     let src: ptr<u8> = calloc(cap as i64, 1)
     let mut n: i32 = flowc_read_file(path, src, cap - 1)
-    if n > 0 and (flowc_has_generic_fn(src, n) == 1 or mli_has_generic_struct(src, n) == 1 or flowc_has_generic_enum(src, n) == 1 or flowc_has_impl(src, n) == 1) {
+    if n > 0 and (all or flowc_has_generic_fn(src, n) == 1 or mli_has_generic_struct(src, n) == 1 or flowc_has_generic_enum(src, n) == 1 or flowc_has_impl(src, n) == 1 or flowc_has_word(src, n, "trait") == 1) {
         n = flowc_expand_all_in_place(path, src, n, cap)
         if n > 0 {
             let mut p: Parser = flowc_parser_new(src, n, n * 2 + 4096)
@@ -2366,6 +2397,7 @@ struct ImportPaths {
     path: array<string, 512>,
     n: i32
 }
+
 const IMPORT_PATHS_CAP: i32 = 512
 
 function flowc_import_paths(path: string, src: ptr<u8>, n: i32, found: ptr<ImportPaths>) {
@@ -2437,66 +2469,126 @@ function flowc_import_paths(path: string, src: ptr<u8>, n: i32, found: ptr<Impor
     free(imp)
 }
 
-# Add the imported modules that have generic functions, structs or enums.
+# Add the imported modules that have generic functions, structs or enums. Those
+# that only other imports reach come after, for the methods of their types:
+# a value can have a type its module does not import.
 function flowc_generic_imports(path: string, src: ptr<u8>, n: i32, mods: ptr<CallMods>) {
     let found: ptr<ImportPaths> = calloc(1, sizeof<ImportPaths>()) as ptr<ImportPaths>
     flowc_import_paths(path, src, n, found)
+    let seen: ptr<u8> = calloc(GM_CAP as i64, 1)
+    let queue: ptr<i32> = calloc(GM_CAP as i64, 4) as ptr<i32>
+    let mut qn: i32 = 0
     let mut i: i32 = 0
     while i < found[0].n {
-        let g: i32 = flowc_generic_mod(found[0].path[i])
-        if g >= 0 and flowc_generic_mods[0].src[g] != null {
-            flowc_call_mods_add(mods, flowc_generic_mods[0].arena[g], flowc_generic_mods[0].src[g])
+        let f: i32 = flowc_decl_file(found[0].path[i])
+        if f >= 0 and seen[f] == 0 {
+            seen[f] = 1
+            queue[qn] = f
+            qn = qn + 1
         }
         i = i + 1
     }
+    let direct: i32 = qn
+    let mut impls: i32 = flowc_has_impl(src, n)
+    i = 0
+    while i < qn {
+        let deps: ptr<ImportPaths> = flowc_decl_files[0].imports[queue[i]]
+        impls = impls + flowc_decl_files[0].impls[queue[i]]
+        let mut k: i32 = 0
+        while k < deps[0].n {
+            let d: i32 = flowc_decl_file(deps[0].path[k])
+            if d >= 0 and seen[d] == 0 {
+                seen[d] = 1
+                queue[qn] = d
+                qn = qn + 1
+            }
+            k = k + 1
+        }
+        i = i + 1
+    }
+    i = 0
+    while i < qn and (i < direct or impls > 0) {
+        let dpath: string = flowc_decl_files[0].path[queue[i]]
+        if flowc_resolve_cstr_eq(dpath as ptr<u8>, path as ptr<u8>) == 0 {
+            # A receiver can be a call to, or hold a struct of, any of them.
+            let g: i32 = flowc_generic_mod(dpath, impls > 0)
+            if g >= 0 and flowc_generic_mods[0].src[g] != null {
+                flowc_call_mods_add(mods, flowc_generic_mods[0].arena[g], flowc_generic_mods[0].src[g])
+            }
+        }
+        i = i + 1
+    }
+    free(seen)
+    free(queue as ptr<u8>)
     free(found as ptr<u8>)
 }
 
-# --- enums ------------------------------------------------------------------
-# enum_lower.flow rewrites them; this finds the ones a module imports.
+# --- enums and traits ------------------------------------------------------------------
+# enum_lower.flow and dyn_lower.flow rewrite them; this finds the ones a module
+# imports.
 
-# The enums each file declares, by path.
-struct EnumFiles {
+# What each file declares, by path.
+struct DeclFiles {
     path: array<string, 1024>,
-    table: array<ptr<EnumTable>, 1024>,
+    enums: array<ptr<EnumTable>, 1024>,
+    traits: array<ptr<TraitTable>, 1024>,
+    imports: array<ptr<ImportPaths>, 1024>,
+    # 1 for a file with an impl or a trait.
+    impls: array<i32, 1024>,
     n: i32
 }
-let mut flowc_enum_files: ptr<EnumFiles> = null
 
-# The enums the file at path declares, read on first use.
-function flowc_enum_file(path: string) -> ptr<EnumTable> {
-    if flowc_enum_files == null {
-        flowc_enum_files = calloc(1, sizeof<EnumFiles>()) as ptr<EnumFiles>
+let mut flowc_decl_files: ptr<DeclFiles> = null
+
+# The entry for the file at path, read on first use; -1 when full.
+function flowc_decl_file(path: string) -> i32 {
+    if flowc_decl_files == null {
+        flowc_decl_files = calloc(1, sizeof<DeclFiles>()) as ptr<DeclFiles>
     }
-    let g: ptr<EnumFiles> = flowc_enum_files
+    let g: ptr<DeclFiles> = flowc_decl_files
     let mut i: i32 = 0
     while i < g[0].n {
         if flowc_resolve_cstr_eq(g[0].path[i] as ptr<u8>, path as ptr<u8>) == 1 {
-            return g[0].table[i]
+            return i
         }
         i = i + 1
     }
+    if i >= GM_CAP {
+        return 0 - 1
+    }
     let t: ptr<EnumTable> = enum_table_new()
+    let tr: ptr<TraitTable> = trait_table_new()
+    let deps: ptr<ImportPaths> = calloc(1, sizeof<ImportPaths>()) as ptr<ImportPaths>
     let cap: i32 = flowc_src_cap(path, 65536)
     let src: ptr<u8> = calloc(cap as i64, 1)
     let n: i32 = flowc_read_file(path, src, cap - 1)
-    if n > 0 and flowc_has_enum(src, n) == 1 {
-        enum_table_scan(t, src, n)
+    let mut has_impl: i32 = 0
+    if n > 0 {
+        has_impl = flowc_has_word(src, n, "impl") + flowc_has_word(src, n, "trait")
+        flowc_import_paths(path, src, n, deps)
+        if flowc_has_word(src, n, "enum") == 1 or flowc_has_word(src, n, "impl") == 1 {
+            enum_table_scan(t, src, n)
+        }
+        if flowc_has_word(src, n, "trait") == 1 {
+            trait_table_scan(tr, src, n)
+        }
     }
     free(src)
-    if g[0].n < GM_CAP {
-        g[0].path[g[0].n] = flowc_strdup(path)
-        g[0].table[g[0].n] = t
-        g[0].n = g[0].n + 1
-    }
-    return t
+    g[0].path[i] = flowc_strdup(path)
+    g[0].enums[i] = t
+    g[0].traits[i] = tr
+    g[0].imports[i] = deps
+    g[0].impls[i] = has_impl
+    g[0].n = i + 1
+    return i
 }
 
-# 1 when src has the word `enum`.
-function flowc_has_enum(src: ptr<u8>, n: i32) -> i32 {
+# 1 when src has the word w.
+function flowc_has_word(src: ptr<u8>, n: i32, w: string) -> i32 {
+    let first: u8 = (w as ptr<u8>)[0]
     let mut i: i32 = 0
-    while i + 4 < n {
-        if src[i] == 101 and flowc_impl_at_kw(src, i, n, "enum") == 1 and (i == 0 or flowc_impl_is_ident(src[i - 1] as i32) == 0) {
+    while i < n {
+        if src[i] == first and flowc_impl_at_kw(src, i, n, w) == 1 and (i == 0 or flowc_impl_is_ident(src[i - 1] as i32) == 0) {
             return 1
         }
         i = i + 1
@@ -2535,21 +2627,42 @@ function flowc_has_generic_enum(src: ptr<u8>, n: i32) -> i32 {
     return 0
 }
 
-function flowc_enums_in_place(path: string, src: ptr<u8>, n: i32, cap: i32) -> i32 {
-    let t: ptr<EnumTable> = enum_table_new()
-    # The module's own enums come first: they hide imported ones.
-    enum_table_scan(t, src, n)
+function flowc_module_decls(path: string, src: ptr<u8>, n: i32) -> ptr<ModuleDecls> {
+    let d: ptr<ModuleDecls> = calloc(1, sizeof<ModuleDecls>()) as ptr<ModuleDecls>
+    d[0].enums = enum_table_new()
+    d[0].traits = trait_table_new()
+    # The module's own come first: they hide imported ones.
+    enum_table_scan(d[0].enums, src, n)
+    if flowc_has_word(src, n, "trait") == 1 {
+        trait_table_scan(d[0].traits, src, n)
+    }
+    d[0].own_traits = d[0].traits[0].n
+    d[0].has_dyn = flowc_has_word(src, n, "dyn")
     let found: ptr<ImportPaths> = calloc(1, sizeof<ImportPaths>()) as ptr<ImportPaths>
     flowc_import_paths(path, src, n, found)
     let mut i: i32 = 0
     while i < found[0].n {
-        enum_table_merge(t, flowc_enum_file(found[0].path[i]))
+        let f: i32 = flowc_decl_file(found[0].path[i])
+        if f >= 0 {
+            enum_table_merge(d[0].enums, flowc_decl_files[0].enums[f])
+            trait_table_merge(d[0].traits, flowc_decl_files[0].traits[f])
+        }
         i = i + 1
     }
     free(found as ptr<u8>)
-    let m: i32 = enum_lower_in_place(t, path, src, n, cap)
-    free(t as ptr<u8>)
-    return m
+    return d
+}
+
+# A number that tells the module at path from the others, for names.
+function flowc_path_tag(path: string) -> i32 {
+    let p: ptr<u8> = path as ptr<u8>
+    let mut h: i32 = 17
+    let mut i: i32 = 0
+    while p[i] != 0 {
+        h = (h * 31 + (p[i] as i32)) % 16777213
+        i = i + 1
+    }
+    return h
 }
 
 function flowc_generic_calls_in_place(path: string, src: ptr<u8>, n: i32, cap: i32) -> i32 {
@@ -2558,7 +2671,7 @@ function flowc_generic_calls_in_place(path: string, src: ptr<u8>, n: i32, cap: i
     mods[0].n = 1
     flowc_generic_imports(path, src, n, mods)
     if mods[0].ngen == 0 and mods[0].generic_struct == 0 and mods[0].nim == 0 and flowc_has_generic_fn(src, n) == 0 and flowc_has_impl(src, n) == 0 {
-        free(mods as ptr<u8>)
+        flowc_call_mods_free(mods)
         return n
     }
     let mut p: Parser = flowc_parser_new(src, n, n * 2 + 4096)
@@ -2573,12 +2686,14 @@ function flowc_generic_calls_in_place(path: string, src: ptr<u8>, n: i32, cap: i
             i = i + 1
         }
         text[n] = 0
+        mods[0].path = path
+        mods[0].tag = flowc_path_tag(path)
         flowc_call_mods_main(mods, p.arena, text)
         result = flowc_infer_calls(mods, src, n, cap)
         free(text)
     }
     flowc_parser_free(p)
-    free(mods as ptr<u8>)
+    flowc_call_mods_free(mods)
     return result
 }
 
@@ -2703,7 +2818,6 @@ export function flowc_resolve_gather(
     free(src)
     return n
 }
-
 
 # True if every in-bundle import of `path` is already present in `out_store[0..out_n)`.
 function flowc_resolve_deps_ready(

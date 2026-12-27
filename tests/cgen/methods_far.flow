@@ -1,0 +1,11 @@
+import .lib.shapes_make { start, pairing }
+import .lib.shapes_lib { Circle }
+function main() -> i32 {
+    let mut c = start(3)
+    println(c.bump())
+    let k: Circle = Circle { r: 2.0 }
+    let mut p = pairing(&k)
+    println(p.c.bump())
+    println(p.s.area())
+    return 0
+}

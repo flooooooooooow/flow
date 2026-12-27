@@ -4,6 +4,20 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- Compiler (C and MLIR backends): `impl Type` gives a type methods, `impl<T> Type<T>` and
+  `impl<T> Trait for Type<T>` do so for a generic one, and `&self` takes the receiver by pointer.
+  A method without `self` is called as `Type.new()`. A method call works on any expression, and on a
+  type that only an import of an import declares. See `docs/language/traits.md`. Covered by
+  `tests/cgen/methods.flow`, `tests/cgen/methods_modules.flow` and `tests/cgen/methods_far.flow`.
+- Compiler (C and MLIR backends): `dyn Trait` holds a value of any type with the trait, and
+  `export trait` gives it to other modules. Covered by `tests/cgen/dyn_trait.flow`,
+  `tests/cgen/dyn_missing_impl.flow` and `tests/cgen/dyn_needs_self.flow`.
+- Compiler: a method call on a `T: Trait` parameter calls the method of each instance's type. The C
+  backend left the bare name, and the MLIR backend gave every instance the first one's method.
+  Covered by `tests/cgen/trait_bounds.flow`.
+- Compiler (C backend): structs are defined in the order their fields need, so a struct can hold a
+  generic one by value and the other way round. Covered by `tests/cgen/struct_order.flow` and
+  `tests/cgen/fn_field_order.flow`.
 - Compiler (C and MLIR backends): enums that carry values have constructors and patterns.
   `Load.Bad("boom")` builds one, `Load.Bad(s) => ...` names its value, and a match that leaves out a
   variant is an error. Enums can have type parameters, and `?` works on one with an `Ok` or `Some`

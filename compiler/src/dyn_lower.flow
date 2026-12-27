@@ -1,0 +1,428 @@
+# @module compiler.dyn_lower
+# @means  Lowers `dyn Trait`, a value of any type that implements the trait, to
+#         a plain struct before the program is parsed for good.
+#
+#   trait Shape {                       export struct Shape_dyn {
+#       function area(self) -> f64          dyn_self: ptr<void>,
+#   }                                       area: (ptr<void>) -> f64
+#                                       }
+#                                       function Shape_dyn_Shape_area(self: Shape_dyn) -> f64 { ... }
+#
+# `dyn Shape` becomes `Shape_dyn`, which implements the trait by calling the
+# functions it holds. infer_calls.flow writes `&sq as dyn Shape`, where the
+# type of `sq` is known.
+#
+# A trait can be used this way when every method takes `self`, has no type
+# parameters and does not name `Self`. The struct is written for an exported
+# trait, and for one the module itself uses with `dyn`. It goes to the end of
+# the module, so line numbers stay put.
+
+import .sem_util { sem_s_len, sem_s_eq, sem_s_slice }
+import .src_scan {
+    scan_is_ident, scan_is_space, scan_text, scan_ident_end, scan_opaque_end, scan_skip, scan_word_is, scan_close,
+    scan_item_end, scan_type_end, scan_trim, scan_before
+}
+
+extern {
+    function malloc(size: i64) -> ptr<u8>
+    function calloc(n: i64, size: i64) -> ptr<u8>
+    function free(p: ptr<u8>) -> void
+    function printf(fmt: string, ...) -> i32
+    function puts(s: string) -> i32
+}
+
+const DY_METHODS: i32 = 64
+const DY_TRAITS: i32 = 512
+
+let mut dy_reported: string = ""
+
+# One trait. params[i] is the text after `self,` and names[i] the names in it.
+# why says what keeps it from being used as `dyn`, or is "".
+export struct TraitDecl {
+    name: string,
+    exported: bool,
+    why: string,
+    n: i32,
+    method: array<string, 64>,
+    params: array<string, 64>,
+    names: array<string, 64>,
+    types: array<string, 64>,
+    ret: array<string, 64>
+}
+
+export struct TraitTable {
+    t: array<ptr<TraitDecl>, 512>,
+    n: i32
+}
+
+export function trait_table_new() -> ptr<TraitTable> {
+    return calloc(1, sizeof<TraitTable>()) as ptr<TraitTable>
+}
+
+function dy_add(t: ptr<TraitTable>, d: ptr<TraitDecl>) {
+    if t[0].n < DY_TRAITS {
+        t[0].t[t[0].n] = d
+        t[0].n = t[0].n + 1
+    }
+}
+
+# Add the exported traits of `from`.
+export function trait_table_merge(t: ptr<TraitTable>, from: ptr<TraitTable>) {
+    let mut i: i32 = 0
+    while i < from[0].n {
+        if from[0].t[i][0].exported {
+            dy_add(t, from[0].t[i])
+        }
+        i = i + 1
+    }
+}
+
+function dy_find(t: ptr<TraitTable>, src: ptr<u8>, s: i32, e: i32) -> ptr<TraitDecl> {
+    let mut i: i32 = 0
+    while i < t[0].n {
+        if scan_word_is(src, s, e, t[0].t[i][0].name) {
+            return t[0].t[i]
+        }
+        i = i + 1
+    }
+    return null
+}
+
+# True when text has the word w.
+function dy_names(text: string, w: string) -> bool {
+    let p: ptr<u8> = text as ptr<u8>
+    let n: i32 = sem_s_len(text)
+    let mut i: i32 = 0
+    while i < n {
+        if scan_is_ident(p[i] as i32) {
+            if scan_word_is(p, i, n, w) {
+                return true
+            }
+            i = scan_ident_end(p, i, n)
+        } else {
+            i = i + 1
+        }
+    }
+    return false
+}
+
+# Read the method whose `function` is at k. Returns the end of its signature.
+function dy_method(d: ptr<TraitDecl>, src: ptr<u8>, k: i32, stop: i32) -> i32 {
+    let s: i32 = scan_skip(src, k + 8, stop)
+    let e: i32 = scan_ident_end(src, s, stop)
+    let name: string = scan_text(src, s, e)
+    let lp: i32 = scan_skip(src, e, stop)
+    if lp >= stop or src[lp] != 40 {
+        d[0].why = "method " + name + " has type parameters"
+        return e
+    }
+    let close: i32 = scan_close(src, lp, stop) - 1
+    let mut a: i32 = scan_skip(src, lp + 1, close)
+    if a < close and src[a] == 38 {
+        a = a + 1
+    }
+    if scan_word_is(src, a, close, "self") == false {
+        d[0].why = "method " + name + " does not take self"
+        return close + 1
+    }
+    a = scan_item_end(src, a, close, 44) + 1
+    let mut params: string = ""
+    let mut names: string = ""
+    let mut types: string = ""
+    while scan_skip(src, a, close) < close {
+        let ae: i32 = scan_item_end(src, a, close, 44)
+        let ps: i32 = scan_skip(src, a, ae)
+        let pe: i32 = scan_ident_end(src, ps, ae)
+        let c: i32 = scan_skip(src, pe, ae)
+        if c >= ae or src[c] != 58 {
+            d[0].why = "a parameter of method " + name + " has no type"
+            return close + 1
+        }
+        let ty: string = scan_text(src, scan_skip(src, c + 1, ae), scan_trim(src, c + 1, ae))
+        params = params + ", " + scan_text(src, ps, pe) + ": " + ty
+        names = names + ", " + scan_text(src, ps, pe)
+        types = types + ", " + ty
+        a = ae + 1
+    }
+    let mut end: i32 = close + 1
+    let mut ret: string = ""
+    let r: i32 = scan_skip(src, end, stop)
+    if r + 1 < stop and src[r] == 45 and src[r + 1] == 62 {
+        let ts: i32 = scan_skip(src, r + 2, stop)
+        end = scan_type_end(src, ts, stop)
+        ret = scan_text(src, ts, end)
+        if sem_s_eq(ret, "void") {
+            ret = ""
+        }
+    }
+    if dy_names(params + " " + ret, "Self") {
+        d[0].why = "method " + name + " names Self"
+    }
+    if d[0].n < DY_METHODS {
+        let m: i32 = d[0].n
+        d[0].method[m] = name
+        d[0].params[m] = params
+        d[0].names[m] = names
+        d[0].types[m] = types
+        d[0].ret[m] = ret
+        d[0].n = m + 1
+    }
+    return end
+}
+
+# The trait whose keyword is at i, with the end of its block in *end; null
+# when it is not a declaration.
+function dy_read(src: ptr<u8>, i: i32, n: i32, end: ptr<i32>) -> ptr<TraitDecl> {
+    let s: i32 = scan_skip(src, i + 5, n)
+    let e: i32 = scan_ident_end(src, s, n)
+    if scan_word_is(src, i, n, "trait") == false or e == s {
+        return null
+    }
+    let d: ptr<TraitDecl> = calloc(1, sizeof<TraitDecl>()) as ptr<TraitDecl>
+    d[0].name = scan_text(src, s, e)
+    d[0].why = ""
+    let b: i32 = scan_before(src, i)
+    d[0].exported = b >= 5 and scan_word_is(src, b - 5, b + 1, "export")
+    let mut k: i32 = scan_skip(src, e, n)
+    if k < n and src[k] == 60 {
+        d[0].why = "it has type parameters"
+        while k < n and src[k] != 123 {
+            k = k + 1
+        }
+    }
+    if k >= n or src[k] != 123 {
+        free(d as ptr<u8>)
+        return null
+    }
+    let stop: i32 = scan_close(src, k, n) - 1
+    end[0] = stop + 1
+    k = k + 1
+    while k < stop {
+        let q: i32 = scan_opaque_end(src, k, stop)
+        if q > k {
+            k = q
+        } elif src[k] == 123 {
+            k = scan_close(src, k, stop)
+        } elif scan_word_is(src, k, stop, "function") {
+            k = dy_method(d, src, k, stop)
+        } elif scan_is_ident(src[k] as i32) {
+            k = scan_ident_end(src, k, stop)
+        } else {
+            k = k + 1
+        }
+    }
+    if d[0].n == 0 and sem_s_len(d[0].why) == 0 {
+        d[0].why = "it has no methods"
+    }
+    return d
+}
+
+# Add every trait that src[0, n) declares.
+export function trait_table_scan(t: ptr<TraitTable>, src: ptr<u8>, n: i32) {
+    let mut i: i32 = 0
+    while i < n {
+        let q: i32 = scan_opaque_end(src, i, n)
+        if q > i {
+            i = q
+            continue
+        }
+        if scan_is_ident(src[i] as i32) {
+            let end: array<i32, 1> = [0]
+            let d: ptr<TraitDecl> = dy_read(src, i, n, &end[0] as ptr<i32>)
+            if d != null {
+                dy_add(t, d)
+                i = end[0]
+                continue
+            }
+            i = scan_ident_end(src, i, n)
+            continue
+        }
+        i = i + 1
+    }
+}
+
+# The struct and methods of `dyn d`.
+function dy_items(d: ptr<TraitDecl>) -> string {
+    let ty: string = d[0].name + "_dyn"
+    let mut s: string = "\nexport struct " + ty + " { dyn_self: ptr<void>"
+    let mut i: i32 = 0
+    while i < d[0].n {
+        let mut ret: string = d[0].ret[i]
+        if sem_s_len(ret) == 0 {
+            ret = "void"
+        }
+        s = s + ", " + d[0].method[i] + ": (ptr<void>" + d[0].types[i] + ") -> " + ret
+        i = i + 1
+    }
+    s = s + " }\n#fim " + ty + " " + d[0].name + " \n"
+    i = 0
+    while i < d[0].n {
+        let name: string = d[0].method[i]
+        let mut ret: string = d[0].ret[i]
+        let mut head: string = ""
+        let mut back: string = ""
+        if sem_s_len(ret) == 0 {
+            ret = "void"
+        } else {
+            head = " -> " + ret
+            back = "return "
+        }
+        s = s + "export function " + ty + "_" + d[0].name + "_" + name + "(self: " + ty + d[0].params[i] + ")" + head
+        s = s + " {\n    let dyn_fn: (ptr<void>" + d[0].types[i] + ") -> " + ret + " = self." + name
+        s = s + "\n    " + back + "dyn_fn(self.dyn_self" + d[0].names[i] + ")\n}\n"
+        i = i + 1
+    }
+    return s
+}
+
+struct DynOut {
+    p: ptr<u8>,
+    n: i32,
+    cap: i32,
+    bad: bool
+}
+
+function dy_put(o: ptr<DynOut>, src: ptr<u8>, s: i32, e: i32) {
+    let mut i: i32 = s
+    while i < e {
+        if o[0].n + 1 < o[0].cap {
+            o[0].p[o[0].n] = src[i]
+            o[0].n = o[0].n + 1
+        } else {
+            o[0].bad = true
+        }
+        i = i + 1
+    }
+}
+
+function dy_error(path: string, src: ptr<u8>, at: i32, msg: string) {
+    if sem_s_eq(dy_reported, path) {
+        return
+    }
+    let mut line: i32 = 1
+    let mut col: i32 = 1
+    let mut i: i32 = 0
+    while i < at {
+        col = col + 1
+        if src[i] == 10 {
+            line = line + 1
+            col = 1
+        }
+        i = i + 1
+    }
+    printf("%s:%d:%d: error: %s\n", path, line, col, msg)
+}
+
+# Rewrite src[0, n), the module at path, in its buffer of cap bytes. `own` is
+# how many of the first traits in t the module declares itself. Returns the
+# new length, or -1 after printing what is wrong.
+export function dyn_lower_in_place(t: ptr<TraitTable>, own: i32, path: string, src: ptr<u8>, n: i32, cap: i32) -> i32 {
+    let o: ptr<DynOut> = calloc(1, sizeof<DynOut>()) as ptr<DynOut>
+    o[0].cap = cap
+    o[0].p = malloc(cap as i64)
+    let mut uses: bool = false
+    let mut errors: i32 = 0
+    let mut i: i32 = 0
+    while i < n {
+        let q: i32 = scan_opaque_end(src, i, n)
+        if q > i {
+            dy_put(o, src, i, q)
+            i = q
+            continue
+        }
+        if scan_is_ident(src[i] as i32) == false {
+            dy_put(o, src, i, i + 1)
+            i = i + 1
+            continue
+        }
+        let e: i32 = scan_ident_end(src, i, n)
+        let next: i32 = scan_skip(src, e, n)
+        if scan_word_is(src, i, n, "export") and scan_word_is(src, next, n, "trait") {
+            # The parser takes `trait` alone.
+            let blank: string = "      "
+            dy_put(o, blank as ptr<u8>, 0, 6)
+            i = e
+            continue
+        }
+        if scan_word_is(src, i, n, "import") {
+            i = dy_import(t, own, o, src, i, n)
+            continue
+        }
+        if scan_word_is(src, i, n, "dyn") and next > e and next < n and scan_is_ident(src[next] as i32) and src[e] != 10 {
+            let te: i32 = scan_ident_end(src, next, n)
+            let d: ptr<TraitDecl> = dy_find(t, src, next, te)
+            let name: string = scan_text(src, next, te)
+            if d == null {
+                dy_error(path, src, i, "dyn " + name + ": no trait of that name is declared here or exported by an import")
+                errors = errors + 1
+            } elif sem_s_len(d[0].why) > 0 {
+                dy_error(path, src, i, "dyn " + name + " is not possible: " + d[0].why)
+                errors = errors + 1
+            }
+            uses = true
+            let full: string = name + "_dyn"
+            dy_put(o, full as ptr<u8>, 0, sem_s_len(full))
+            i = te
+            continue
+        }
+        dy_put(o, src, i, e)
+        i = e
+    }
+    i = 0
+    while i < own {
+        let d: ptr<TraitDecl> = t[0].t[i]
+        if sem_s_len(d[0].why) == 0 and (d[0].exported or uses) {
+            let s: string = dy_items(d)
+            dy_put(o, s as ptr<u8>, 0, sem_s_len(s))
+        }
+        i = i + 1
+    }
+    let mut result: i32 = o[0].n
+    if errors > 0 {
+        dy_reported = sem_s_slice(path, 0, sem_s_len(path))
+        result = 0 - 1
+    } elif o[0].bad {
+        puts("flowc: dyn lowering overflowed the source buffer")
+        result = 0 - 1
+    } else {
+        i = 0
+        while i < result {
+            src[i] = o[0].p[i]
+            i = i + 1
+        }
+        src[result] = 0
+    }
+    free(o[0].p)
+    free(o as ptr<u8>)
+    return result
+}
+
+# Copy the import at i, where an imported trait's name means its struct.
+function dy_import(t: ptr<TraitTable>, own: i32, o: ptr<DynOut>, src: ptr<u8>, i: i32, n: i32) -> i32 {
+    let mut stop: i32 = i
+    while stop < n and src[stop] != 10 and src[stop] != 123 {
+        stop = stop + 1
+    }
+    dy_put(o, src, i, stop)
+    if stop >= n or src[stop] != 123 {
+        return stop
+    }
+    let end: i32 = scan_close(src, stop, n)
+    let mut k: i32 = stop
+    while k < end {
+        if scan_is_ident(src[k] as i32) == false {
+            dy_put(o, src, k, k + 1)
+            k = k + 1
+            continue
+        }
+        let e: i32 = scan_ident_end(src, k, end)
+        dy_put(o, src, k, e)
+        let d: ptr<TraitDecl> = dy_find(t, src, k, e)
+        if d != null and sem_s_len(d[0].why) == 0 {
+            let tail: string = "_dyn"
+            dy_put(o, tail as ptr<u8>, 0, 4)
+        }
+        k = e
+    }
+    return end
+}

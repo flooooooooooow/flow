@@ -2,6 +2,7 @@ extern {
     function malloc(n: i64) -> ptr<u8>
     function free(p: ptr<u8>)
 }
+
 struct Counter { n: i32 }
 impl Counter {
     function new(start: i32) -> Self { return Self { n: start } }
@@ -9,6 +10,7 @@ impl Counter {
     function add(&self, k: i32) -> ptr<Counter> { self.n = self.n + k return self }
     function get(self) -> i32 { return self.n }
 }
+
 struct Stack<T> { data: ptr<T>, len: i32, cap: i32 }
 impl<T> Stack<T> {
     function push(&self, v: T) {
@@ -35,6 +37,7 @@ impl<T> Stack<T> {
         return out
     }
 }
+
 struct Holder { s: Stack<i32>, c: Counter }
 function main() -> i32 {
     let mut c: Counter = Counter { n: 1 }

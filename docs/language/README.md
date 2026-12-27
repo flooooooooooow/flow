@@ -22,7 +22,7 @@
 
 | Topic | Focused guides |
 |---|---|
-| Values and declarations | [Types](types.md), [enums](enums.md), [variables](variables.md), [functions](functions.md), [type identity](type-identity.md) |
+| Values and declarations | [Types](types.md), [enums](enums.md), [methods and traits](traits.md), [variables](variables.md), [functions](functions.md), [type identity](type-identity.md) |
 | Expressions and iteration | [Syntax](syntax.md), [ranges](ranges.md), [ordering](ordering.md) |
 | Modules | [Imports and exports](modules.md), [namespacing](modules-namespacing.md) |
 | Memory | [Value semantics](value-semantics.md), [spans](spans.md), [lifetime domains](lifetime-domains.md), [region inference](region-inference.md) |

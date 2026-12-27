@@ -1,0 +1,11 @@
+exit 0
+stdout 5
+stdout 10
+stdout 2.500000
+stdout 3
+stdout 12.000000
+stdout circle
+stdout 3.000000
+stdout square
+stdout 9.000000
+stdout 35

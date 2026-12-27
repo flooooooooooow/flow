@@ -1,0 +1,8 @@
+import .lib.shapes_lib { Circle, Shape }
+struct Sq { s: f64 }
+function main() -> i32 {
+    let a: Sq = Sq { s: 2.0 }
+    let d: dyn Shape = &a as dyn Shape
+    println(d.area())
+    return 0
+}
