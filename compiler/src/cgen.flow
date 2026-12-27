@@ -1466,6 +1466,8 @@ function flowc_cgen_call_sret_fn(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>,
     return fn
 }
 
+function flowc_cgen_emit_implicit_caps(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, fn: i32, from: i32, first: i32)
+
 # Emit `name(&dest, args)` for a pointer-ABI sret call. dest_kind 0 is
 # `&__flowc_sr<dest_id>`, 1 is `&ident`, 2 is `__flowc_sret`.
 function flowc_cgen_try_sret_call_into(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, call: i32, dest_kind: i32, dest_id: i32, dest_ns: i32, dest_ne: i32) -> i32 {
@@ -1501,6 +1503,8 @@ function flowc_cgen_try_sret_call_into(w: ptr<CgenBuf>, arena: AstArena, src: pt
         arg = arena.nodes[arg].next
         param_idx = param_idx + 1
     }
+    # The destination comes first, so a token always needs its comma.
+    flowc_cgen_emit_implicit_caps(w, arena, src, fn, param_idx, 0)
     flowc_cgen_putc(w, 41)
     return 1
 }
@@ -17202,7 +17206,7 @@ while item != AST_NONE {
                     flowc_cgen_putc(&w, 32)
                     flowc_cgen_put_span(&w, src, arena.nodes[ef].name_start, arena.nodes[ef].name_end)
                     flowc_cgen_puts(&w, " = (")
-                    flowc_cgen_put_span(&w, src, arena.nodes[cx].name_start + 1, arena.nodes[cx].name_end - 1)
+                    flowc_cgen_put_cembed(&w, src, arena.nodes[cx].name_start + 1, arena.nodes[cx].name_end - 1)
                     flowc_cgen_puts(&w, ");\n")
                 }
                 ef = arena.nodes[ef].next

@@ -109,7 +109,10 @@ import .mlir_symbol {
     mlg_find_fn, mlg_same_params, mlg_put_fn_sym, mlg_fn_entry_of,
     mlg_add_fn, mlg_is_name_char
 }
-import .mlir_clayout { MLG_C_PREAMBLE, mlg_ctype_mt }
+import .mlir_clayout { MLG_C_PREAMBLE, mlg_ctype_mt, mlg_ct_puts, mlg_ct_put }
+import .mlir_extern_const {
+    mlg_lower_extern_consts, mlg_put_extern_consts, mlg_extern_consts_size
+}
 
 extern {
     function strlen(s: string) -> i64
@@ -1122,10 +1125,9 @@ function mlg_ft_to_mt(m: ptr<Mlg>, ft: i32, at: i32) -> i32 {
         return MT_PTR
     }
     if m[0].arena.nodes[ft].c == AST_TYPE_CAPABILITY {
-        # A capability value has no MLIR lowering (#1063; it was
-        # memref<16xi8>, which nothing reads).
-        mlg_refuse(m, at, "capability-typed value")
-        return MT_NONE
+        # A capability value holds nothing: its operations go to the
+        # handler in force. It is passed as a null pointer.
+        return MT_PTR
     }
     let fixed: i32 = mlg_ft_is_fixed(m, ft)
     if fixed == 0 and (ival < 0 or ne <= ns or m[0].arena.nodes[ft].c != AST_NONE) {
@@ -1272,6 +1274,10 @@ function mlg_ft_to_mt(m: ptr<Mlg>, ft: i32, at: i32) -> i32 {
         let ct: i32 = mlg_ctype_mt(m, ns, ne)
         if ct != MT_NONE {
             return ct
+        }
+        if mlg_find_effect(m, ns, ne) >= 0 and m[0].arena.nodes[ft].a == AST_NONE {
+            # `gpu: GPU` is `gpu: capability GPU`.
+            return MT_PTR
         }
         # A name that is no type the emitter knows (a generic parameter
         # left over, a misspelling) is refused; it used to become
@@ -4638,6 +4644,20 @@ function mlg_find_fn_join(m: ptr<Mlg>, a0: i32, a1: i32, b0: i32, b1: i32) -> i3
     return 0 - 1
 }
 
+# 1 when type node ft is `capability E`, or the bare name of an effect.
+function mlg_ft_is_capability(m: ptr<Mlg>, ft: i32) -> i32 {
+    if ft < 0 or mlg_kind(m, ft) != AST_TYPE {
+        return 0
+    }
+    if m[0].arena.nodes[ft].c == AST_TYPE_CAPABILITY {
+        return 1
+    }
+    if m[0].arena.nodes[ft].a == AST_NONE and mlg_find_effect(m, mlg_ns(m, ft), mlg_ne(m, ft)) >= 0 {
+        return 1
+    }
+    return 0
+}
+
 # The effect a method-call receiver names (Python _method_call_as_effect_call
 # and _resolve_effect_name): *ok gets 1 when the receiver is an effect or a
 # capability-typed local; the result is the effect index, or -1 when the
@@ -4653,14 +4673,9 @@ function mlg_effect_receiver(m: ptr<Mlg>, r: i32, ok: ptr<i32>) -> i32 {
     if l >= 0 {
         let ft: i32 = m[0].l_ft[l]
         if ft >= 0 and mlg_kind(m, ft) == AST_TYPE {
-            if m[0].arena.nodes[ft].c == AST_TYPE_CAPABILITY {
+            if mlg_ft_is_capability(m, ft) == 1 {
                 ok[0] = 1
                 return mlg_find_effect(m, mlg_ns(m, ft), mlg_ne(m, ft))
-            }
-            let te: i32 = mlg_find_effect(m, mlg_ns(m, ft), mlg_ne(m, ft))
-            if te >= 0 and m[0].arena.nodes[ft].a == AST_NONE {
-                ok[0] = 1
-                return te
             }
         }
         return 0 - 1
@@ -5359,6 +5374,17 @@ function mlg_emit_call(m: ptr<Mlg>, e: i32, want_value: i32) -> i32 {
             }
         }
         j = j + 1
+    }
+    # Trailing capability parameters a call leaves out come from the
+    # handlers in force (flowc_cgen_emit_implicit_caps in the C backend).
+    while nmin == j and j < np and mlg_ft_is_capability(m, m[0].arena.nodes[mlg_chain_at(m, params, j)].a) == 1 {
+        vals[j] = mlg_new_val(m, MT_PTR)
+        mlg_line(m)
+        mlg_v(m, vals[j])
+        mlg_s(m, " = llvm.mlir.zero : !llvm.ptr")
+        mlg_nl(m)
+        j = j + 1
+        nmin = j
     }
     if composite == 1 {
         let mut q: i32 = 0
@@ -11983,6 +12009,9 @@ function mlg_stmt_always_returns(m: ptr<Mlg>, st: i32) -> i32 {
     }
     if k == AST_BLOCK {
         return mlg_block_always_returns(m, st)
+    }
+    if k == AST_HANDLE {
+        return mlg_block_always_returns(m, m[0].arena.nodes[st].a)
     }
     if k == AST_MATCH {
         return mlg_match_always_returns(m, st)
@@ -24212,7 +24241,8 @@ function mlg_put_helpers(m: ptr<Mlg>) {
     }
 }
 
-# Write the program's @cEmbed C to FLOWC_CEMBED_OUT, after the headers the
+# Write the program's @cEmbed C and the accessors of its extern consts
+# (mlir_extern_const.flow) to FLOWC_CEMBED_OUT, after the headers the
 # C backend's preamble includes, so the driver can compile it next to the
 # lowered MLIR. Nothing is written when the program has none. Returns -1
 # when the file cannot be written.
@@ -24222,12 +24252,14 @@ function mlg_write_cembed(m: ptr<Mlg>, root: i32) -> i32 {
     if pp == null {
         return 0
     }
-    let mut total: i32 = 0
+    let ec_size: i32 = mlg_extern_consts_size(m)
+    let mut total: i32 = ec_size
     let mut item: i32 = m[0].arena.nodes[root].a
     while item != AST_NONE {
         let d: i32 = mlg_unwrap(m, item)
-        if mlg_kind(m, d) == AST_C_EMBED {
-            total = total + (mlg_ne(m, d) - mlg_ns(m, d)) + 1
+        let dk: i32 = mlg_kind(m, d)
+        if dk == AST_C_EMBED or (ec_size > 0 and (dk == AST_C_IMPORT or dk == AST_C_INCLUDE)) {
+            total = total + (mlg_ne(m, d) - mlg_ns(m, d)) + 16
         }
         item = m[0].arena.nodes[item].next
     }
@@ -24246,6 +24278,12 @@ function mlg_write_cembed(m: ptr<Mlg>, root: i32) -> i32 {
     item = m[0].arena.nodes[root].a
     while item != AST_NONE {
         let d2: i32 = mlg_unwrap(m, item)
+        if ec_size > 0 and (mlg_kind(m, d2) == AST_C_IMPORT or mlg_kind(m, d2) == AST_C_INCLUDE) {
+            # A header an extern const may name.
+            n = mlg_ct_puts(buf, n, total + pl + 16, "#include \"")
+            n = mlg_ct_put(buf, n, total + pl + 16, &m[0].src[mlg_ns(m, d2) + 1], mlg_ne(m, d2) - mlg_ns(m, d2) - 2)
+            n = mlg_ct_puts(buf, n, total + pl + 16, "\"\n")
+        }
         if mlg_kind(m, d2) == AST_C_EMBED {
             # The quoted text, quotes stripped and \\ and \" unescaped, as the
             # C backend writes it (flowc_cgen_put_cembed), except that `static`
@@ -24289,6 +24327,7 @@ function mlg_write_cembed(m: ptr<Mlg>, root: i32) -> i32 {
         }
         item = m[0].arena.nodes[item].next
     }
+    n = mlg_put_extern_consts(m, buf, n, total + pl + 16)
     let rc: i32 = flowc_write_file(path, buf, n)
     free(buf)
     if rc != 0 {
@@ -24455,6 +24494,7 @@ export function flowc_mlirgen_emit_modules(arena: AstArena, root: i32, src: ptr<
     mlg_desugar_forks(m, root)
     mlg_name_tests(m, root)
     mrs_prune_helpers(m, root)
+    mlg_lower_extern_consts(m, root)
     let _mono: i32 = mlg_mono(m, root)
     mlg_aosoa(m, root)
     mlg_collect(m, root)
