@@ -37,27 +37,27 @@ struct Pair {
     b: i32
 }
 
-function named(n: i32, c: Counter) -> i32 {
+function named(n: i32, c: Counter) -> i32 with Counter {
     return c.bump(n)
 }
 
-function spelled(n: i32, c: capability Counter) -> i32 {
+function spelled(n: i32, c: capability Counter) -> i32 with Counter {
     return c.bump(n)
 }
 
-function only(c: Counter) -> i32 {
+function only(c: Counter) -> i32 with Counter {
     return c.bump(4)
 }
 
-function two(n: i32, c: Counter, who: Name) -> i32 {
+function two(n: i32, c: Counter, who: Name) -> i32 with Counter, Name {
     return c.bump(n) + who.get()
 }
 
-function pair(n: i32, c: Counter) -> Pair {
+function pair(n: i32, c: Counter) -> Pair with Counter {
     return Pair { a: n, b: c.bump(n) }
 }
 
-function pass_on(n: i32, c: Counter) -> i32 {
+function pass_on(n: i32, c: Counter) -> i32 with Counter {
     return named(n, c) + 1
 }
 
