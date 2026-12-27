@@ -4,6 +4,8 @@ import .lib.size_names { COLS, KB }
 const D: i32 = 4
 const EDGE: i32 = (D + 1) * 2
 
+struct Grid { cells: array<array<i32, COLS>, D> }
+
 struct Page { row: array<i32, COLS>, bytes: array<u8, KB> }
 
 let mut table: array<i32, EDGE> = [7; EDGE]
@@ -21,5 +23,9 @@ function main() -> i32 {
     let mut p: Page = Page { row: [0; COLS], bytes: [0; KB] }
     p.row[COLS - 1] = 9
     println(p.row[5], len(p.row), len(p.bytes), sizeof<Page>())
+    let mut g: Grid = Grid { cells: [[0; COLS]; D] }
+    g.cells[D - 1][COLS - 1] = 4
+    let row: array<i32, COLS> = g.cells[3]
+    println(g.cells[3][5], row[5], g.cells[2][5], sizeof<Grid>())
     return 0
 }

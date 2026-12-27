@@ -32,7 +32,7 @@ import .sem_types {
     TK_VOID, TK_BOOL, TK_I8, TK_I16, TK_I32, TK_I64, TK_I128, TK_U8, TK_U16, TK_U32,
     TK_U64, TK_U128, TK_F32, TK_F64, TK_C64, TK_C128, TK_STRING, TK_STRUCT, TK_ARRAY,
     TK_SPAN, TK_POINTER, TK_FUNCTION, TK_NULL, TK_TYPE_ALIAS, TK_DISTINCT, TK_UNKNOWN,
-    sem_tys_new, sem_ty_mk, sem_ty_named, sem_ty_ptr, sem_ty_array, sem_ty_struct, sem_ty_unknown, sem_ty_kind, sem_ty_name,
+    sem_tys_new, sem_ty_mk, sem_ty_named, sem_ty_ptr, sem_ty_array, sem_ty_array_size_fits, sem_ty_settle, sem_ty_struct, sem_ty_unknown, sem_ty_kind, sem_ty_name,
     sem_ty_nparams, sem_ty_param, sem_ty_add_param, sem_ty_neffects, sem_ty_effect, sem_ty_add_effect, sem_ty_str, sem_ty_eq,
     sem_tk_is_int, sem_tk_is_float, sem_tk_is_numeric, sem_tk_is_complex,
     sem_span_is_mutable, sem_is_span_type_name, sem_span_element_name, sem_format_span_type,
@@ -791,7 +791,7 @@ export function sem_scope_define(c: ptr<Sem>, sym: i32) {
 }
 
 export function sem_define_var(c: ptr<Sem>, name: string, ty: i32, mutable: bool) -> i32 {
-    let s: i32 = sem_sym_new(c, name, ty, SK_VARIABLE)
+    let s: i32 = sem_sym_new(c, name, sem_ty_settle(c.t, ty), SK_VARIABLE)
     if mutable {
         sem_iv_set(c.sy_mut, s, 1)
     }
@@ -1841,6 +1841,9 @@ export function sem_can_coerce(c: ptr<Sem>, actual: i32, expected: i32) -> bool 
         if tys.size[actual] == 0 {
             return true
         }
+        if sem_ty_array_size_fits(c.t, actual, expected) == false {
+            return false
+        }
         if tys.elem[actual] >= 0 and tys.elem[expected] >= 0 {
             return sem_can_coerce(c, tys.elem[actual], tys.elem[expected])
         }
@@ -2002,6 +2005,9 @@ export function sem_is_compatible(c: ptr<Sem>, actual: i32, expected: i32) -> bo
         }
     }
     if ka == TK_ARRAY and ke == TK_ARRAY {
+        if sem_ty_array_size_fits(c.t, actual, expected) == false {
+            return false
+        }
         if sem_ty_eq(c.t, tys.elem[actual], tys.elem[expected]) {
             return true
         }

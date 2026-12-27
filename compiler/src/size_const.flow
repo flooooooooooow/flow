@@ -311,10 +311,14 @@ export function size_const_lower_in_place(t: ptr<SizeConsts>, src: ptr<u8>, n: i
     let out: ptr<ByteBuf> = bb_new(n + 4096)
     defer bb_free(out)
     let mut done: i32 = 0
+    let mut again: bool = false
     let mut i: i32 = sc_next(src, 0, n, &at[0])
     while i < n {
         let mut value: i64 = 0
-        if at[0] >= done and sc_value(src, at[0], at[1], t, &value) and value >= 0 {
+        if at[0] < done {
+            # The size of an element type, inside what has been copied.
+            again = true
+        } elif sc_value(src, at[0], at[1], t, &value) and value >= 0 {
             bb_put_span(out, src, done, at[0])
             bb_put_i64(out, value)
             done = at[1]
@@ -332,5 +336,5 @@ export function size_const_lower_in_place(t: ptr<SizeConsts>, src: ptr<u8>, n: i
         src[k] = out.p[k]
     }
     src[out.len] = 0
-    return out.len
+    return if again { size_const_lower_in_place(t, src, out.len, cap) } else { out.len }
 }

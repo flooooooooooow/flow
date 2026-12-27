@@ -127,6 +127,24 @@ All notable changes to FLOW will be documented in this file.
 - Examples: the packages under `examples/demos` find their native sources, and
   `scripts/check_native_sources.flow` checks that they do. `vulkan_layout_flow` wrote past its
   instance array and crashed.
+- Compiler (C and MLIR backends): a sized array can be stored in every place that has its type. This
+  adds assignment to an array field of a struct or to a row of a nested array, array variables and
+  calls used as rows of an array literal, array fields set by a record update, and array fields of
+  generic structs. Each store copies the elements.
+- Compiler (C backend): an array literal can be passed to a generic function or to a function of
+  another module. The C did not compile. A struct field set from a call that returns an array gets
+  the elements, where it used to get other bytes.
+- Type checker: the size of an array is part of its type. An array from a variable or a function
+  must have the declared number of elements. Before, `let b: array<i32, 7> = five()` was accepted
+  and read past the end of the five elements. A literal may be shorter than the array it fills, and
+  the rest is zero. A literal that is too long is an error.
+- Compiler (C and MLIR backends): a short array literal passed as an argument is padded to the size
+  of the parameter. The function used to read past its end. On MLIR this also covers a literal that
+  is returned or assigned, and `[v; 2]` in a longer array.
+- Compiler (MLIR backend): a function that returns an array of structs returns a copy. It used to
+  return the address of its own stack frame.
+- `scale_note` in `lib/stdlib/audio/livecode.flow` uses the five notes of the pentatonic scale. It
+  used to read two values past the end.
 - Compiler (C and MLIR backends): a generic struct can be the type argument of another, as in
   `Box<Box<f64>>`, in a declaration, a field, a literal, a call or the body of a generic function.
   Neither backend compiled it. On C, two such types that differ only in the inner argument shared one
