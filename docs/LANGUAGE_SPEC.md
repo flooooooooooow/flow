@@ -1283,16 +1283,41 @@ Full description: [region-inference.md](language/region-inference.md).
 
 ### 9.4 JIT Execution
 
-**Status:** ✅ MLIR JIT via `flow jit` (requires LLVM/MLIR toolchain)
+**Status:** ✅ `flow jit` compiles a program and runs it in memory with LLVM's ORC JIT
 
-- Pipeline: Flow → MLIR → `mlir-opt` → `mlir-translate` → LLVM IR → `clang -shared` → in-memory execution via `ctypes`
-- Commands: `flow jit <file>`, `transpiler --jit`, `transpiler --hot-reload`
-- Hot reload watches `.flow` files and re-JITs on save (`FlowJITRunner` + `MLIRJIT`)
-- Fallback: `flow run` uses the portable C backend (not JIT)
+```
+flow jit [--hot-reload] [--backend=auto|mlir|c] [--shape-spec=SPEC] <program.flow> [args...]
+```
 
-**Requirements:** `mlir-opt`, `mlir-translate`, and `clang` on `PATH` (e.g. `brew install llvm` on macOS)
+- Flow becomes LLVM IR, the JIT turns the IR into machine code in memory, links it there and
+  calls `main`. No executable is written.
+- `--backend=mlir` takes the IR from the MLIR backend (`mlir-opt`, `mlir-translate`).
+  `--backend=c` takes it from the C backend through LLVM's clang. `auto`, the default, uses MLIR
+  and turns to C for a program the MLIR backend does not support.
+- The Flow runtime and the package's `[native]` sources and libraries are linked into one shared
+  library, which is cached and loaded into the process.
+- The machine code is cached. An unchanged program starts without compiling. An edit to any
+  module the program imports compiles it again.
+- The program runs in the JIT's process, so sanitizers are left to `flow run --sanitize`.
 
-**Related (AOT, not in-memory JIT):** `flow mlir-run` lowers MLIR → LLVM object file → links and runs
+**Hot reload.** With `--hot-reload` the program keeps running while its files are watched. When one
+changes, the new version is compiled and linked beside the old one, and calls go to the new
+functions from then on.
+
+- A function that was handed out earlier, such as a callback a window holds, runs its new code. So
+  does a lambda, which keeps the values it captured.
+- Module variables keep their values. A `let mut` number whose starting value was edited takes the
+  new value. Data the program never writes comes from the new version.
+- A call already under way finishes in the version it started in. `main` runs once, so an edit to
+  `main` shows after a restart. A window shows new drawing code the next time it paints.
+- When a type's layout changes, the program starts again, since its live data has the old layout.
+- When the edit does not compile, the errors are printed and the program keeps running.
+- Edits to `[native]` sources are read at the next start.
+
+**Requirements:** LLVM with its shared library (`libLLVM`), for example `brew install llvm` on macOS.
+`FLOW_LIBLLVM` names the library when it is installed elsewhere.
+
+**Related:** `flow mlir-run` lowers MLIR to an object file, links an executable and runs it.
 
 ---
 
