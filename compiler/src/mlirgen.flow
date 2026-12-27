@@ -123,6 +123,7 @@ extern {
     function malloc(size: i64) -> ptr<u8>
     function free(p: ptr<u8>) -> void
     function memcpy(dst: ptr<u8>, src: ptr<u8>, n: i64) -> ptr<u8>
+    function memmove(dst: ptr<u8>, src: ptr<u8>, n: i64) -> ptr<u8>
     function printf(fmt: string, ...) -> i32
     function puts(s: string) -> i32
     function snprintf(buf: ptr<u8>, n: i64, fmt: string, ...) -> i32
@@ -25147,6 +25148,7 @@ function mlg_write_cembed(m: ptr<Mlg>, root: i32) -> i32 {
     }
     let mut needed: i32 = ec_size
     let mut kept: i32 = 0
+    let first: i32 = n
     let mut inc: i32 = m[0].arena.nodes[root].a
     while inc != AST_NONE {
         let h: i32 = mlg_unwrap(m, inc)
@@ -25212,6 +25214,12 @@ function mlg_write_cembed(m: ptr<Mlg>, root: i32) -> i32 {
     if needed + kept == 0 {
         free(buf)
         return 0
+    }
+    if ec_size == 0 and kept == 0 {
+        # Only @cEmbed C, which goes without the headers: one may define a
+        # macro named like an embedded function, as Python.h does.
+        let _mv: ptr<u8> = memmove(&buf[first], &buf[top], (n - top) as i64)
+        n = n - (top - first)
     }
     let rc: i32 = flowc_write_file(path, buf, n)
     free(buf)
