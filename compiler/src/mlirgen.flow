@@ -109,7 +109,10 @@ import .mlir_symbol {
     mlg_find_fn, mlg_same_params, mlg_put_fn_sym, mlg_fn_entry_of,
     mlg_add_fn, mlg_is_name_char
 }
-import .mlir_clayout { MLG_C_PREAMBLE, mlg_ctype_mt }
+import .mlir_clayout { MLG_C_PREAMBLE, mlg_ctype_mt, mlg_ct_puts, mlg_ct_put }
+import .mlir_extern_const {
+    mlg_lower_extern_consts, mlg_put_extern_consts, mlg_extern_consts_size
+}
 
 extern {
     function strlen(s: string) -> i64
@@ -23613,7 +23616,8 @@ function mlg_put_helpers(m: ptr<Mlg>) {
     }
 }
 
-# Write the program's @cEmbed C to FLOWC_CEMBED_OUT, after the headers the
+# Write the program's @cEmbed C and the accessors of its extern consts
+# (mlir_extern_const.flow) to FLOWC_CEMBED_OUT, after the headers the
 # C backend's preamble includes, so the driver can compile it next to the
 # lowered MLIR. Nothing is written when the program has none. Returns -1
 # when the file cannot be written.
@@ -23623,12 +23627,14 @@ function mlg_write_cembed(m: ptr<Mlg>, root: i32) -> i32 {
     if pp == null {
         return 0
     }
-    let mut total: i32 = 0
+    let ec_size: i32 = mlg_extern_consts_size(m)
+    let mut total: i32 = ec_size
     let mut item: i32 = m[0].arena.nodes[root].a
     while item != AST_NONE {
         let d: i32 = mlg_unwrap(m, item)
-        if mlg_kind(m, d) == AST_C_EMBED {
-            total = total + (mlg_ne(m, d) - mlg_ns(m, d)) + 1
+        let dk: i32 = mlg_kind(m, d)
+        if dk == AST_C_EMBED or (ec_size > 0 and (dk == AST_C_IMPORT or dk == AST_C_INCLUDE)) {
+            total = total + (mlg_ne(m, d) - mlg_ns(m, d)) + 16
         }
         item = m[0].arena.nodes[item].next
     }
@@ -23647,6 +23653,12 @@ function mlg_write_cembed(m: ptr<Mlg>, root: i32) -> i32 {
     item = m[0].arena.nodes[root].a
     while item != AST_NONE {
         let d2: i32 = mlg_unwrap(m, item)
+        if ec_size > 0 and (mlg_kind(m, d2) == AST_C_IMPORT or mlg_kind(m, d2) == AST_C_INCLUDE) {
+            # A header an extern const may name.
+            n = mlg_ct_puts(buf, n, total + pl + 16, "#include \"")
+            n = mlg_ct_put(buf, n, total + pl + 16, &m[0].src[mlg_ns(m, d2) + 1], mlg_ne(m, d2) - mlg_ns(m, d2) - 2)
+            n = mlg_ct_puts(buf, n, total + pl + 16, "\"\n")
+        }
         if mlg_kind(m, d2) == AST_C_EMBED {
             # The quoted text, quotes stripped and \\ and \" unescaped, as the
             # C backend writes it (flowc_cgen_put_cembed), except that `static`
@@ -23690,6 +23702,7 @@ function mlg_write_cembed(m: ptr<Mlg>, root: i32) -> i32 {
         }
         item = m[0].arena.nodes[item].next
     }
+    n = mlg_put_extern_consts(m, buf, n, total + pl + 16)
     let rc: i32 = flowc_write_file(path, buf, n)
     free(buf)
     if rc != 0 {
@@ -23856,6 +23869,7 @@ export function flowc_mlirgen_emit_modules(arena: AstArena, root: i32, src: ptr<
     mlg_desugar_forks(m, root)
     mlg_name_tests(m, root)
     mrs_prune_helpers(m, root)
+    mlg_lower_extern_consts(m, root)
     let _mono: i32 = mlg_mono(m, root)
     mlg_aosoa(m, root)
     mlg_collect(m, root)

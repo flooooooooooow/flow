@@ -17206,7 +17206,7 @@ while item != AST_NONE {
                     flowc_cgen_putc(&w, 32)
                     flowc_cgen_put_span(&w, src, arena.nodes[ef].name_start, arena.nodes[ef].name_end)
                     flowc_cgen_puts(&w, " = (")
-                    flowc_cgen_put_span(&w, src, arena.nodes[cx].name_start + 1, arena.nodes[cx].name_end - 1)
+                    flowc_cgen_put_cembed(&w, src, arena.nodes[cx].name_start + 1, arena.nodes[cx].name_end - 1)
                     flowc_cgen_puts(&w, ");\n")
                 }
                 ef = arena.nodes[ef].next
