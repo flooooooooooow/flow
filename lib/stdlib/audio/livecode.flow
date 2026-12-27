@@ -261,7 +261,8 @@ export function scale_note(root: i32, scale_type: i32, degree: i32) -> i32 {
     } elif scale_type == 3 {
         scale = scale_mixolydian(root)
     } else {
-        scale = scale_pentatonic_major(root)
+        let penta: array<i32, 5> = scale_pentatonic_major(root)
+        return penta[degree % 5]
     }
 
     return scale[degree % 7]

@@ -4,6 +4,17 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- Type checker: the size of an array is part of its type. An array from a variable or a function
+  must have the declared number of elements. Before, `let b: array<i32, 7> = five()` was accepted
+  and read past the end of the five elements. A literal may be shorter than the array it fills, and
+  the rest is zero. A literal that is too long is an error.
+- Compiler (C and MLIR backends): a short array literal passed as an argument is padded to the size
+  of the parameter. The function used to read past its end. On MLIR this also covers a literal that
+  is returned or assigned, and `[v; 2]` in a longer array.
+- Compiler (MLIR backend): a function that returns an array of structs returns a copy. It used to
+  return the address of its own stack frame.
+- `scale_note` in `lib/stdlib/audio/livecode.flow` uses the five notes of the pentatonic scale. It
+  used to read two values past the end.
 - Compiler (C and MLIR backends): a generic struct is defined wherever generic code needs it. MLIR
   refused a program where only a generic function names one, as in `let b = make<f64>(2.5)`. C did
   not compile a generic struct whose field is another generic struct that the program had not named

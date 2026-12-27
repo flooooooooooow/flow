@@ -49,7 +49,7 @@ import .sem_types {
     TK_VOID, TK_BOOL, TK_I8, TK_I16, TK_I32, TK_I64, TK_I128, TK_U8, TK_U16, TK_U32,
     TK_U64, TK_U128, TK_F32, TK_F64, TK_C64, TK_C128, TK_STRING, TK_STRUCT, TK_ARRAY,
     TK_SPAN, TK_POINTER, TK_FUNCTION, TK_NULL, TK_TYPE_ALIAS, TK_DISTINCT, TK_UNKNOWN,
-    sem_ty_mk, sem_ty_named, sem_ty_ptr, sem_ty_array, sem_ty_struct, sem_ty_unknown, sem_ty_kind, sem_ty_name,
+    sem_ty_mk, sem_ty_named, sem_ty_ptr, sem_ty_array, sem_ty_array_literal, sem_ty_settle, sem_ty_struct, sem_ty_unknown, sem_ty_kind, sem_ty_name,
     sem_ty_nparams, sem_ty_param, sem_ty_add_param, sem_ty_neffects, sem_ty_effect, sem_ty_add_effect, sem_ty_str, sem_ty_eq,
     sem_tk_is_int, sem_tk_is_float, sem_tk_is_numeric,
     sem_span_is_mutable, sem_is_span_type_name, sem_span_element_name, sem_format_span_type,
@@ -3570,6 +3570,23 @@ function sem_check_lambda(c: ptr<Sem>, e: i32) -> i32 {
     return f
 }
 
+# The row type of a nested array literal: as long as its longest row. A
+# shorter row is padded with zeros, whether or not it is itself a literal.
+function sem_check_literal_rows(c: ptr<Sem>, e: i32, first: i32) -> i32 {
+    let mut size: i32 = sem_tsize(c, first)
+    if sem_nb(c, e) == AST_NONE and size != NO_SIZE {
+        let mut row: i32 = sem_nnext(c, sem_na(c, e))
+        while row != AST_NONE {
+            let rt: i32 = sem_infer_type_quiet(c, row)
+            if sem_tkind(c, rt) == TK_ARRAY and sem_tsize(c, rt) > size {
+                size = sem_tsize(c, rt)
+            }
+            row = sem_nnext(c, row)
+        }
+    }
+    return sem_ty_array_literal(c.t, sem_telem(c, first), size)
+}
+
 function sem_check_array_literal(c: ptr<Sem>, e: i32) -> i32 {
     let first: i32 = sem_na(c, e)
     let mut el: i32 = 0 - 1
@@ -3578,7 +3595,10 @@ function sem_check_array_literal(c: ptr<Sem>, e: i32) -> i32 {
     } else {
         el = sem_tmk(c, TK_I32)
     }
-    return sem_ty_array(c.t, el, sem_array_lit_len(c, e))
+    if sem_tkind(c, el) == TK_ARRAY {
+        el = sem_check_literal_rows(c, e, el)
+    }
+    return sem_ty_array_literal(c.t, el, sem_array_lit_len(c, e))
 }
 
 function sem_check_vector_literal(c: ptr<Sem>, e: i32) -> i32 {

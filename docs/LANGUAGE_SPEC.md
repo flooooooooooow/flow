@@ -208,6 +208,17 @@ Rationale, alternatives considered, and the implementation are in
 | Span (static extent) | `span<T, N>`, `&[T; N]` | ✅ length checked at the call site |
 | Span (inferred) | `span`, `span<mut>`, `span<number>` | ❌ layer 2: parser reports "not yet implemented" |
 
+The size of `array<T, N>` is part of its type. An array held in a variable or
+returned by a function can only be used where an array of the same size is
+expected. An array literal may be shorter than the array it fills, and the
+remaining elements are zero. A longer literal is an error. `array<T>` accepts
+any size.
+
+```flow
+let a: array<i32, 3> = [1, 2, 3]
+let b: array<i32, 5> = [1, 2]    # 1, 2, 0, 0, 0
+```
+
 ### 2.3 Type Syntax
 
 ```flow-pseudocode
