@@ -1,0 +1,25 @@
+# A type argument that is itself generic, and spans of a type parameter.
+struct Box<T> { value: T }
+struct Pair<A, B> { first: A, second: B }
+function wrap<T>(v: T) -> Box<T> { return Box<T> { value: v } }
+function deep<T>(v: T) -> T {
+    let b: Box<Box<T>> = Box<Box<T>> { value: Box<T> { value: v } }
+    return b.value.value
+}
+function swap<A, B>(p: Pair<A, B>) -> Pair<B, A> { return Pair<B, A> { first: p.second, second: p.first } }
+function total<T>(xs: &[T]) -> T {
+    let mut t: T = xs[0]
+    for i in 1 to xs.len { t = t + xs[i] }
+    return t
+}
+function maxof<T>(a: T, b: T) -> T { return if a > b { a } else { b } }
+function main() -> i32 {
+    println(wrap<i32>(4).value, deep<i32>(5), deep<f64>(2.5))
+    let p: Pair<f64, i32> = swap<i32, f64>(Pair<i32, f64> { first: 3, second: 0.5 })
+    println(p.first, p.second)
+    let xs: array<f64, 3> = [0.5, 1.0, 2.0]
+    println(total<f64>(xs), maxof<i64>(5000000000, 6))
+    let bb: Box<Box<i32>> = Box<Box<i32>> { value: Box<i32> { value: 9 } }
+    println(bb.value.value)
+    return 0
+}

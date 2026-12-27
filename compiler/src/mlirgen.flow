@@ -18696,6 +18696,15 @@ function mn_scan_type(m: ptr<Mlg>, mo: ptr<Mono>, t: i32, fg: i32, sg: i32) {
         return
     }
     let a: i32 = m[0].arena.nodes[t].a
+    if m[0].arena.nodes[t].ival == 0 - 1 or m[0].arena.nodes[t].ival == 0 - 2 {
+        let mut p: i32 = a
+        while p != AST_NONE {
+            mn_scan_type(m, mo, p, fg, sg)
+            p = m[0].arena.nodes[p].next
+        }
+        mn_scan_type(m, mo, m[0].arena.nodes[t].b, fg, sg)
+        return
+    }
     if mn_is_app(m, t) == 1 {
         let buf: ptr<u8> = malloc(MN_NAME as i64)
         let mut bl: i32 = 0
@@ -18740,12 +18749,49 @@ function mn_call_name(m: ptr<Mlg>, e: i32, buf: ptr<u8>, len: ptr<i32>) {
     mn_put_span(m, buf, len, mlg_ns(m, e), mlg_ne(m, e))
 }
 
+# The declared type of the parameter or annotated `let` that name e refers
+# to: the last one of that name before it in its function. AST_NONE for
+# another binding.
+function mn_ident_type(m: ptr<Mlg>, e: i32) -> i32 {
+    let pos: i32 = m[0].arena.nodes[e].start
+    let fn: i32 = mlg_fn_of_node(m, e)
+    if fn == AST_NONE {
+        return AST_NONE
+    }
+    let mut best: i32 = AST_NONE
+    let mut p: i32 = m[0].arena.nodes[fn].a
+    while p != AST_NONE {
+        if mlg_span_eq(m, mlg_ns(m, p), mlg_ne(m, p), mlg_ns(m, e), mlg_ne(m, e)) == 1 {
+            best = p
+        }
+        p = m[0].arena.nodes[p].next
+    }
+    let mut i: i32 = 0
+    while i < m[0].arena.len {
+        if m[0].arena.nodes[i].kind == AST_LET and m[0].arena.nodes[i].start >= m[0].arena.nodes[fn].start and m[0].arena.nodes[i].end <= pos {
+            if mlg_span_eq(m, mlg_ns(m, i), mlg_ne(m, i), mlg_ns(m, e), mlg_ne(m, e)) == 1 {
+                if best == AST_NONE or m[0].arena.nodes[i].start >= m[0].arena.nodes[best].start {
+                    best = i
+                }
+            }
+        }
+        i = i + 1
+    }
+    if best == AST_NONE {
+        return AST_NONE
+    }
+    return m[0].arena.nodes[best].a
+}
+
 # Python _expr_type for argument inference.
 function mn_expr_type(m: ptr<Mlg>, e: i32) -> i32 {
     let k: i32 = mlg_kind(m, e)
     let buf: ptr<u8> = malloc(MN_NAME as i64)
     let mut bl: i32 = 0
     let mut r: i32 = AST_NONE
+    if k == AST_IDENT {
+        r = mn_ident_type(m, e)
+    }
     if k == AST_INT {
         mn_puts(buf, &bl, "i32")
         r = mn_flat_buf(m, buf, bl)
@@ -18870,6 +18916,48 @@ function mn_request_call(m: ptr<Mlg>, mo: ptr<Mono>, e: i32) {
     mlg_free_i32(targs)
 }
 
+# 1 for a statement or expression kind whose a, b and c are all child nodes,
+# with nothing of its own to rewrite: `match` and its arms, `defer`, an if
+# expression, `handle`, a lambda (AST_FN). The generic passes go through these.
+function mn_plain_kind(k: i32) -> i32 {
+    if k == AST_MATCH or k == AST_MATCH_ARM or k == AST_MATCH_ARM_EXT or k == AST_DEFER or k == AST_IF_EXPR { return 1 }
+    if k == AST_HANDLE or k == AST_FN or k == AST_PARAM or k == AST_FIELD or k == AST_TRY or k == AST_LAYOUT { return 1 }
+    if k == AST_VECTOR_LIT { return 1 }
+    return 0
+}
+
+function mn_stmt_kind(k: i32) -> i32 {
+    if k == AST_LET or k == AST_RETURN or k == AST_ASSIGN or k == AST_EXPR_STMT { return 1 }
+    if k == AST_IF or k == AST_WHILE or k == AST_FOR or k == AST_BLOCK { return 1 }
+    return 0
+}
+
+function mn_scan_stmt(m: ptr<Mlg>, mo: ptr<Mono>, st: i32)
+function mn_scan_expr(m: ptr<Mlg>, mo: ptr<Mono>, e: i32)
+
+function mn_scan_chain(m: ptr<Mlg>, mo: ptr<Mono>, head: i32) {
+    let mut x: i32 = head
+    while x != AST_NONE and x >= 0 {
+        let k: i32 = mlg_kind(m, x)
+        if k == AST_TYPE {
+            mn_scan_type(m, mo, x, 0 - 1, 0 - 1)
+        } elif mn_stmt_kind(k) == 1 {
+            mn_scan_stmt(m, mo, x)
+        } else {
+            mn_scan_expr(m, mo, x)
+        }
+        x = m[0].arena.nodes[x].next
+    }
+}
+
+function mn_scan_children(m: ptr<Mlg>, mo: ptr<Mono>, e: i32) {
+    if mn_plain_kind(mlg_kind(m, e)) == 1 {
+        mn_scan_chain(m, mo, m[0].arena.nodes[e].a)
+        mn_scan_chain(m, mo, m[0].arena.nodes[e].b)
+        mn_scan_chain(m, mo, m[0].arena.nodes[e].c)
+    }
+}
+
 # Python _scan_expression.
 function mn_scan_expr(m: ptr<Mlg>, mo: ptr<Mono>, e: i32) {
     if e == AST_NONE or e < 0 {
@@ -18955,6 +19043,7 @@ function mn_scan_expr(m: ptr<Mlg>, mo: ptr<Mono>, e: i32) {
         mn_scan_type(m, mo, b, 0 - 1, 0 - 1)
         return
     }
+    mn_scan_children(m, mo, e)
 }
 
 # Python _scan_block / _scan_statement.
@@ -19014,12 +19103,10 @@ function mn_scan_stmt(m: ptr<Mlg>, mo: ptr<Mono>, st: i32) {
         return
     }
     if k == AST_EXPR_STMT {
-        let ek: i32 = mlg_kind(m, a)
-        if ek == AST_CALL or ek == AST_BINOP or ek == AST_UNARY or ek == AST_FIELD_ACCESS or ek == AST_INDEX or ek == AST_STRUCT_LIT or ek == AST_CAST or ek == AST_IDENT or ek == AST_INT or ek == AST_FLOAT or ek == AST_BOOL or ek == AST_STRING {
-            mn_scan_expr(m, mo, a)
-        }
+        mn_scan_expr(m, mo, a)
         return
     }
+    mn_scan_children(m, mo, st)
 }
 
 # ---- substitution (Python _substitute_*) ----------------------------------
@@ -19160,6 +19247,15 @@ function mn_subst_type(m: ptr<Mlg>, mo: ptr<Mono>, t: i32, tps: ptr<i32>, ntp: i
             return c
         }
     }
+    if m[0].arena.nodes[t].ival == 0 - 1 or m[0].arena.nodes[t].ival == 0 - 2 {
+        # `(T) -> T`: its parameters and its result.
+        let f: i32 = mn_type_like(m, t, mn_subst_chain(m, mo, a, tps, ntp, targs))
+        if f != AST_NONE {
+            let r: i32 = mn_subst_type(m, mo, m[0].arena.nodes[t].b, tps, ntp, targs)
+            m[0].arena.nodes[f].b = r
+        }
+        return f
+    }
     if mn_is_app(m, t) == 1 {
         let gs: i32 = mn_find_gs(m, mo, mlg_ns(m, t), mlg_ne(m, t))
         if gs >= 0 {
@@ -19274,6 +19370,8 @@ function mn_copy(m: ptr<Mlg>, n: i32) -> i32 {
     m[0].arena.nodes[c].next = AST_NONE
     return c
 }
+
+function mn_subst_children(m: ptr<Mlg>, mo: ptr<Mono>, e: i32, tps: ptr<i32>, ntp: i32, targs: ptr<i32>) -> i32
 
 # Python _substitute_expression. Kinds it does not rebuild are shared.
 function mn_subst_expr(m: ptr<Mlg>, mo: ptr<Mono>, e: i32, tps: ptr<i32>, ntp: i32, targs: ptr<i32>) -> i32 {
@@ -19398,7 +19496,53 @@ function mn_subst_expr(m: ptr<Mlg>, mo: ptr<Mono>, e: i32, tps: ptr<i32>, ntp: i
         m[0].arena.nodes[c6].b = mn_subst_type(m, mo, m[0].arena.nodes[e].b, tps, ntp, targs)
         return c6
     }
-    return e
+    return mn_subst_children(m, mo, e, tps, ntp, targs)
+}
+
+function mn_subst_stmt(m: ptr<Mlg>, mo: ptr<Mono>, st: i32, tps: ptr<i32>, ntp: i32, targs: ptr<i32>) -> i32
+
+# A copy of the chain, each node by its own rule.
+function mn_subst_any_chain(m: ptr<Mlg>, mo: ptr<Mono>, a: i32, tps: ptr<i32>, ntp: i32, targs: ptr<i32>) -> i32 {
+    let mut head: i32 = AST_NONE
+    let mut tail: i32 = AST_NONE
+    let mut x: i32 = a
+    while x != AST_NONE and x >= 0 {
+        let k: i32 = mlg_kind(m, x)
+        let mut c: i32 = x
+        if k == AST_TYPE {
+            c = mn_subst_type(m, mo, x, tps, ntp, targs)
+        } elif mn_stmt_kind(k) == 1 {
+            c = mn_subst_stmt(m, mo, x, tps, ntp, targs)
+        } else {
+            c = mn_subst_expr(m, mo, x, tps, ntp, targs)
+        }
+        # Chains share no nodes: a type argument can stand in several places.
+        if c == x or k == AST_TYPE {
+            c = mn_copy(m, c)
+        }
+        if head == AST_NONE {
+            head = c
+        } else {
+            m[0].arena.nodes[tail].next = c
+        }
+        tail = c
+        x = m[0].arena.nodes[x].next
+    }
+    return head
+}
+
+function mn_subst_children(m: ptr<Mlg>, mo: ptr<Mono>, e: i32, tps: ptr<i32>, ntp: i32, targs: ptr<i32>) -> i32 {
+    if mn_plain_kind(mlg_kind(m, e)) == 0 {
+        return e
+    }
+    let n: i32 = mn_copy(m, e)
+    let a: i32 = mn_subst_any_chain(m, mo, m[0].arena.nodes[e].a, tps, ntp, targs)
+    let b: i32 = mn_subst_any_chain(m, mo, m[0].arena.nodes[e].b, tps, ntp, targs)
+    let c: i32 = mn_subst_any_chain(m, mo, m[0].arena.nodes[e].c, tps, ntp, targs)
+    m[0].arena.nodes[n].a = a
+    m[0].arena.nodes[n].b = b
+    m[0].arena.nodes[n].c = c
+    return n
 }
 
 function mn_subst_expr_chain(m: ptr<Mlg>, mo: ptr<Mono>, a: i32, tps: ptr<i32>, ntp: i32, targs: ptr<i32>) -> i32 {
@@ -19508,12 +19652,6 @@ function mn_subst_stmt(m: ptr<Mlg>, mo: ptr<Mono>, st: i32, tps: ptr<i32>, ntp: 
         return n
     }
     if k == AST_RETURN or k == AST_EXPR_STMT {
-        if k == AST_EXPR_STMT {
-            let ek: i32 = mlg_kind(m, a)
-            if ek != AST_CALL and ek != AST_BINOP and ek != AST_UNARY and ek != AST_FIELD_ACCESS and ek != AST_INDEX and ek != AST_STRUCT_LIT and ek != AST_CAST and ek != AST_IDENT and ek != AST_INT and ek != AST_FLOAT and ek != AST_BOOL and ek != AST_STRING {
-                return st
-            }
-        }
         let n2: i32 = mn_copy(m, st)
         m[0].arena.nodes[n2].a = mn_subst_expr(m, mo, a, tps, ntp, targs)
         return n2
@@ -19554,7 +19692,7 @@ function mn_subst_stmt(m: ptr<Mlg>, mo: ptr<Mono>, st: i32, tps: ptr<i32>, ntp: 
     if k == AST_BLOCK {
         return mn_subst_block(m, mo, st, tps, ntp, targs)
     }
-    return st
+    return mn_subst_children(m, mo, st, tps, ntp, targs)
 }
 
 # ---- generation -------------------------------------------------------------
@@ -19751,6 +19889,26 @@ function mn_rewrite_type(m: ptr<Mlg>, mo: ptr<Mono>, t: i32) -> i32 {
         return t
     }
     let a: i32 = m[0].arena.nodes[t].a
+    if m[0].arena.nodes[t].ival == 0 - 1 or m[0].arena.nodes[t].ival == 0 - 2 {
+        # `(Box<i32>) -> Box<i32>`: its parameters and its result.
+        let mut head: i32 = AST_NONE
+        let mut tail: i32 = AST_NONE
+        let mut p: i32 = a
+        while p != AST_NONE {
+            let c: i32 = mn_copy(m, mn_rewrite_type(m, mo, p))
+            if head == AST_NONE {
+                head = c
+            } else {
+                m[0].arena.nodes[tail].next = c
+            }
+            tail = c
+            p = m[0].arena.nodes[p].next
+        }
+        let f: i32 = mn_type_like(m, t, head)
+        let r: i32 = mn_rewrite_type(m, mo, m[0].arena.nodes[t].b)
+        m[0].arena.nodes[f].b = r
+        return f
+    }
     if mn_is_app(m, t) == 1 {
         let buf: ptr<u8> = malloc(MN_NAME as i64)
         let mut bl: i32 = 0
@@ -19781,6 +19939,8 @@ function mn_rewrite_type(m: ptr<Mlg>, mo: ptr<Mono>, t: i32) -> i32 {
     }
     return t
 }
+
+function mn_rewrite_children(m: ptr<Mlg>, mo: ptr<Mono>, e: i32)
 
 function mn_rewrite_expr(m: ptr<Mlg>, mo: ptr<Mono>, e: i32) {
     if e == AST_NONE or e < 0 {
@@ -19832,6 +19992,40 @@ function mn_rewrite_expr(m: ptr<Mlg>, mo: ptr<Mono>, e: i32) {
             y = m[0].arena.nodes[y].next
         }
         return
+    }
+    mn_rewrite_children(m, mo, e)
+}
+
+function mn_rewrite_stmt(m: ptr<Mlg>, mo: ptr<Mono>, st: i32)
+
+# Chain `head` rewritten in place; a type can be replaced, so its new head.
+function mn_rewrite_chain(m: ptr<Mlg>, mo: ptr<Mono>, head: i32) -> i32 {
+    if head == AST_NONE or head < 0 {
+        return head
+    }
+    if mlg_kind(m, head) == AST_TYPE {
+        return mn_rewrite_type(m, mo, head)
+    }
+    let mut x: i32 = head
+    while x != AST_NONE {
+        if mn_stmt_kind(mlg_kind(m, x)) == 1 {
+            mn_rewrite_stmt(m, mo, x)
+        } else {
+            mn_rewrite_expr(m, mo, x)
+        }
+        x = m[0].arena.nodes[x].next
+    }
+    return head
+}
+
+function mn_rewrite_children(m: ptr<Mlg>, mo: ptr<Mono>, e: i32) {
+    if mn_plain_kind(mlg_kind(m, e)) == 1 {
+        let a: i32 = mn_rewrite_chain(m, mo, m[0].arena.nodes[e].a)
+        let b: i32 = mn_rewrite_chain(m, mo, m[0].arena.nodes[e].b)
+        let c: i32 = mn_rewrite_chain(m, mo, m[0].arena.nodes[e].c)
+        m[0].arena.nodes[e].a = a
+        m[0].arena.nodes[e].b = b
+        m[0].arena.nodes[e].c = c
     }
 }
 
@@ -19905,6 +20099,11 @@ function mn_rewrite_stmt(m: ptr<Mlg>, mo: ptr<Mono>, st: i32) {
         mn_rewrite_block(m, mo, st)
         return
     }
+    if k == AST_EXPR_STMT {
+        mn_rewrite_expr(m, mo, a)
+        return
+    }
+    mn_rewrite_children(m, mo, st)
 }
 
 function mn_rewrite_fn(m: ptr<Mlg>, mo: ptr<Mono>, d: i32) {

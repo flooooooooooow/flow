@@ -1,0 +1,8 @@
+exit 0
+stdout 3
+stdout 1.250000
+stdout 0.750000 0.750000 0.750000
+stdout 8 8
+stdout 12
+stdout -1
+stdout 4

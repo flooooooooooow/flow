@@ -1,0 +1,32 @@
+# Lambdas inside generic functions: one per instantiation.
+struct Box<T> { value: T }
+
+function plain(x: i32) -> i32 { return x * 3 }
+
+function dbl<T>(v: T) -> T {
+    let g = |x: T| -> T { return x + v }
+    return g(v)
+}
+
+function apply<T>(f: (T) -> T, v: T) -> T { return f(v) }
+
+function twice<T>(v: T) -> T {
+    let one = |x: T| -> T { return x + x }
+    println(plain(2))
+    return one(one(v))
+}
+
+function chain<T>(v: T, k: T) -> T {
+    let add = |x: T| -> T { return x + k }
+    let a: T = add(v)
+    return apply<T>(|y: T| -> T { return y * k }, a)
+}
+
+function main() -> i32 {
+    println(dbl<i32>(4), dbl<f64>(1.5))
+    println(twice<i32>(3), twice<f64>(0.25))
+    println(chain<i32>(2, 5), chain<f64>(1.0, 0.5))
+    let h = |x: i32| -> i32 { return x - 1 }
+    println(h(10))
+    return 0
+}

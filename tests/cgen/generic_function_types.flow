@@ -1,0 +1,32 @@
+# Function types that name a type parameter, as parameters, struct fields and
+# arguments, and a generic function that uses what is declared after it. The
+# C backend had no typedef for these and no declaration for `helper`.
+struct Op<T> { f: (T) -> T, seed: T }
+struct Pt { x: f64, y: f64 }
+let mut calls: i32 = 0
+function helper(x: f64) -> f64 { calls = calls + 1; return x * 0.5 }
+function half<T>(v: T) -> f64 { return helper(v as f64) }
+function run_op<T>(o: Op<T>) -> T { let g: (T) -> T = o.f; return g(o.seed) }
+function fold<T, U>(xs: ptr<T>, n: i32, init: U, f: (U, T) -> U) -> U {
+    let mut acc: U = init
+    for i in 0 to n { acc = f(acc, xs[i]) }
+    return acc
+}
+function scale_all<T>(xs: ptr<T>, n: i32, k: T) {
+    let s = |x: T| -> T { return x * k }
+    for i in 0 to n { xs[i] = s(xs[i]) }
+}
+function twice(x: i32) -> i32 { return x * 2 }
+function apply<T>(f: (T) -> T, v: T) -> T { return f(v) }
+function main() -> i32 {
+    println(half<i32>(7), half<f64>(3.0), calls)
+    println(run_op<i32>(Op<i32> { f: twice, seed: 21 }))
+    println(run_op<f64>(Op<f64> { f: |x: f64| -> f64 { return x + 0.25 }, seed: 1.5 }))
+    let xs: array<f64, 3> = [0.5, 1.5, 2.0]
+    scale_all<f64>(&xs[0], 3, 2.0)
+    println(fold<f64, f64>(&xs[0], 3, 0.0, |a: f64, b: f64| -> f64 { return a + b }))
+    println(fold<f64, i32>(&xs[0], 3, 0, |a: i32, b: f64| -> i32 { return a + (b as i32) }))
+    let k: i32 = 5
+    println(apply<i32>(|x: i32| -> i32 { return x + k }, 1), apply<i32>(twice, 4))
+    return 0
+}

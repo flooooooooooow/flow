@@ -1,0 +1,29 @@
+# Nested generic types through calls, pointers and closures.
+struct Box<T> { value: T }
+struct Pair<A, B> { first: A, second: B }
+function inner<T>(b: Box<Box<T>>) -> Box<T> { return b.value }
+function rewrap<T>(v: T) -> Pair<Box<T>, T> {
+    return Pair<Box<T>, T> { first: Box<T> { value: v }, second: v }
+}
+function first_of<T>(p: ptr<Pair<Box<T>, T>>) -> T { return p.first.value }
+function pick<T>(xs: &[T], f: (T) -> bool, other: T) -> T {
+    for i in 0 to xs.len {
+        if f(xs[i]) { return xs[i] }
+    }
+    return other
+}
+function main() -> i32 {
+    println(inner<i32>(Box<Box<i32>> { value: Box<i32> { value: 3 } }).value)
+    println(inner<f64>(Box<Box<f64>> { value: Box<f64> { value: 1.25 } }).value)
+    let mut p: Pair<Box<f64>, f64> = rewrap<f64>(0.75)
+    println(p.first.value, p.second, first_of<f64>(&p))
+    let q: Pair<Box<i32>, i32> = rewrap<i32>(8)
+    println(q.first.value, q.second)
+    let xs: array<i32, 4> = [1, 5, 12, 7]
+    let lim: i32 = 6
+    println(pick<i32>(xs, |x: i32| -> bool { return x > lim }, 0))
+    println(pick<i32>(xs, |x: i32| -> bool { return x > 99 }, 0 - 1))
+    let bbb: Box<Box<Box<i32>>> = Box<Box<Box<i32>>> { value: Box<Box<i32>> { value: Box<i32> { value: 4 } } }
+    println(bbb.value.value.value)
+    return 0
+}
