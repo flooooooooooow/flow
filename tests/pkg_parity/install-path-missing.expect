@@ -1,5 +1,5 @@
 $ flow_pkg install
-[exit 0]
+[exit 1]
 == stdout
 [94mInstalling dependencies...[0m
 [91mPath dependency not found: @WORK@/cases/install-path-missing/does_not_exist[0m

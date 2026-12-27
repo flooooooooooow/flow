@@ -1,6 +1,6 @@
 $ flow build-native nosuch.flow
 [91mEntry file not found: nosuch.flow[0m
-[exit 0]
+[exit 1]
 == files
 F ./flow.toml
   | [package]

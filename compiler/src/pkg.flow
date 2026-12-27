@@ -1343,7 +1343,7 @@ export function pm_add(pm: ptr<Pm>, package_name: string, o: ptr<AddOpts>) -> bo
     let deps: i32 = cfg_table(pm, cfg, "dependencies")
     if jd_has(d, deps, name) {
         say_color(YELLOW, str_cat(name, " already in dependencies"))
-        return false
+        return true
     }
 
     let mut spec: i32 = -1

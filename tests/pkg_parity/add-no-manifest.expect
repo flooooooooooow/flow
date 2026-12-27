@@ -1,5 +1,5 @@
 $ flow_pkg add json
-[exit 0]
+[exit 1]
 == stdout
 [91mNo flow.toml found. Run 'flow init' first.[0m
 == flow.toml

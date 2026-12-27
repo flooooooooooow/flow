@@ -1,5 +1,5 @@
 $ flow_pkg install
-[exit 0]
+[exit 1]
 == stdout
 [94mInstalling dependencies...[0m
 [91mGit dependency sub: subdir 'nope' not found in repo[0m

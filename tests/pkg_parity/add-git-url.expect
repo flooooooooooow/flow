@@ -1,5 +1,5 @@
 $ flow_pkg add git+file://@WORK@/gitsrc/mylib.git#main --tag v1
-[exit 0]
+[exit 1]
 == stdout
 [92m✓ Added mylib.git#main = { git = "file://@WORK@/gitsrc/mylib.git#main", tag = "v1" }[0m
 [91mGit dependency install failed for mylib.git#main: Command '['git', 'clone', '--depth', '1', '--branch', 'v1', 'file://@WORK@/gitsrc/mylib.git#main', '<proj>/flow_packages/mylib.git#main']' returned non-zero exit status 128. — Cloning into '<proj>/flow_packages/mylib.git#main'...

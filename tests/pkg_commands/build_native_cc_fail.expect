@@ -14,7 +14,7 @@ $ flow build-native
       |              ^
 3 errors generated.
 
-[exit 0]
+[exit 1]
 == files
 F ./bad.c
   | int broken( {

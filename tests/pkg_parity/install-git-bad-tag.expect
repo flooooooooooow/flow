@@ -1,5 +1,5 @@
 $ flow_pkg install
-[exit 0]
+[exit 1]
 == stdout
 [94mInstalling dependencies...[0m
 [91mGit dependency install failed for mylib: Command '['git', 'clone', '--depth', '1', '--branch', 'v404', 'file://@WORK@/gitsrc/mylib', '<proj>/flow_packages/mylib']' returned non-zero exit status 128. — Cloning into '<proj>/flow_packages/mylib'...
