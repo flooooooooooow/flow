@@ -17526,8 +17526,8 @@ function flowc_cgen_write_generic_ret(w: ptr<CgenBuf>, arena: AstArena, src: ptr
 # Define the generic structs that generic function fn_id names through its
 # type parameters, at the types those stand for: `make<f64>` returning
 # Box<T> needs Box_f64, which nothing else may name. The guard keeps one
-# definition of each.
-function flowc_cgen_mono_fn_structs(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, fn_id: i32, starts: ptr<i32>, ends: ptr<i32>, conc: ptr<i32>, ntp: i32) {
+# definition of each across modules, and `hashes` one within a module.
+function flowc_cgen_mono_fn_structs(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, fn_id: i32, starts: ptr<i32>, ends: ptr<i32>, conc: ptr<i32>, ntp: i32, hashes: ptr<i32>, count: ptr<i32>) {
     let mut i: i32 = 0
     while i < arena.len {
         if arena.nodes[i].kind == AST_TYPE and arena.nodes[i].a != AST_NONE and arena.nodes[i].ival == 0 and arena.nodes[i].start >= arena.nodes[fn_id].start and arena.nodes[i].start < arena.nodes[fn_id].end {
@@ -17559,7 +17559,7 @@ function flowc_cgen_mono_fn_structs(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
                     np = np + 1
                     tp = arena.nodes[tp].next
                 }
-                if np == n {
+                if np == n and flowc_cgen_mono_first(arena, src, ns, ne, &args[0], n, hashes, count) == 1 {
                     flowc_cgen_mono_guard_types(w, arena, src, "st", ns, ne, &args[0], n)
                     flowc_cgen_emit_struct_mono(w, arena, src, st, &sp[0], &ep[0], &args[0], n)
                     flowc_cgen_puts(w, "#endif\n")
@@ -17568,6 +17568,33 @@ function flowc_cgen_mono_fn_structs(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
         }
         i = i + 1
     }
+}
+
+# 1 the first time [ns, ne) is seen at these n type nodes, which records it
+# under the hash flowc_cgen_mono_hash gives, else 0.
+function flowc_cgen_mono_first(arena: AstArena, src: ptr<u8>, ns: i32, ne: i32, args: ptr<i32>, n: i32, hashes: ptr<i32>, count: ptr<i32>) -> i32 {
+    let mut h: i32 = flowc_cgen_mono_hash(src, ns, ne, AST_NONE, arena)
+    let mut i: i32 = 0
+    while i < n {
+        let mut j: i32 = arena.nodes[args[i]].name_start
+        while j < arena.nodes[args[i]].name_end {
+            h = h * 31 + src[j]
+            j = j + 1
+        }
+        i = i + 1
+    }
+    i = 0
+    while i < count[0] {
+        if hashes[i] == h {
+            return 0
+        }
+        i = i + 1
+    }
+    if count[0] < 256 {
+        hashes[count[0]] = h
+        count[0] = count[0] + 1
+    }
+    return 1
 }
 
 # The generic struct named [ns, ne), or AST_NONE.
@@ -17673,7 +17700,7 @@ function flowc_cgen_mono_fn(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, ns: 
         }
         k = k + 1
     }
-    flowc_cgen_mono_fn_structs(w, arena, src, fn_id, &tp_starts[0], &tp_ends[0], &tp_concrete[0], ntp_names)
+    flowc_cgen_mono_fn_structs(w, arena, src, fn_id, &tp_starts[0], &tp_ends[0], &tp_concrete[0], ntp_names, hashes, count)
     # Emit this instantiation.
     let save_ntp: i32 = w[0].mono_ntp
     let save_s: ptr<i32> = w[0].mono_tp_starts
