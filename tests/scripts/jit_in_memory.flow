@@ -48,19 +48,16 @@ function check_arguments(backend: string) -> i32 {
 }
 
 # The program's process is the JIT: no executable of its own was started.
-# 200,000 times round a loop that declares 512 bytes: 100 MB if each time
-# takes its own stack.
-const LOOP: string = "extern { function memset(p: ptr<u8>, v: i32, n: i64) -> ptr<u8> }
-function main() -> i32 {
+# An array literal used as a value takes stack where it stands in the MLIR, so
+# this loop asks for 48 MB unless each literal has one place for the call.
+const LOOP: string = "function main() -> i32 {
     let mut sum: i64 = 0
     let mut i: i32 = 0
-    while i < 200000 {
-        let mut local: array<u8, 512> = []
-        let _p: ptr<u8> = memset(&local[0], i % 7, 512)
-        sum = sum + (local[511] as i64)
+    while i < 3000000 {
+        sum = sum + ([i % 7, 1, 2, 3][i % 4] as i64)
         i = i + 1
     }
-    return if sum == 599994 { 0 } else { 1 }
+    return if sum == 6750000 { 0 } else { 1 }
 }
 "
 
