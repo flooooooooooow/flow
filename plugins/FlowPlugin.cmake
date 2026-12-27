@@ -81,7 +81,9 @@ function(flow_plugin target product code category view parameter_count)
                 "$<TARGET_BUNDLE_DIR:${target}_AU>" ${code} ${parameter_count})
         endif()
         add_dependencies(check_plugins ${target}_VST3)
+        # JUCE stores the plugin root separately from the Linux shared object.
+        get_target_property(vst3_path ${target}_VST3 JUCE_PLUGIN_ARTEFACT_FILE)
         add_test(NAME ${target}VST3 COMMAND "${PLUGINVAL_EXECUTABLE}"
-            --strictness-level 5 --skip-gui-tests --validate "$<TARGET_BUNDLE_DIR:${target}_VST3>")
+            --strictness-level 5 --skip-gui-tests --validate "${vst3_path}")
     endif()
 endfunction()
