@@ -666,6 +666,13 @@ function probe(argv: ptr<ProcStrs>) -> bool {
 
 export function concurrency_flags() {
     let rt: string = TC_ROOT + "/runtime/"
+    if s_eq(uname_s(), "Windows") {
+        # Only verified native modules enter the Windows runtime archive.
+        CONC_SOURCES = sl_of1(rt + "flow_rt_support.c")
+        CONC_CFLAGS = sl_of1("-I" + TC_ROOT + "/runtime")
+        CONC_LDFLAGS = sl_of1("-pthread")
+        return
+    }
     CONC_SOURCES = sl_new()
     let names: ptr<ProcStrs> = s_words("flow_concurrency.c flow_fiber.c flow_fctx_init.c flow_netpoll.c flow_netpoll_fiber.c flow_http_bench.c flow_tcp.c flow_race.c flow_cont.c flow_rt_support.c flow_rt_task_store.c flow_rt_fiber_async.c flow_rt_parallel.c flow_rt_cchan.c flow_rt_sysinfo.c flow_rt_crypto.c flow_tls.c")
     let mut i: i32 = 0
@@ -855,9 +862,11 @@ function u32_str(v: u64) -> string {
 export function flowc_runtime_archive(driver: string, cc_bin: string) -> bool {
     concurrency_flags()
     gpu_link_flags()
-    let c_srcs: ptr<ProcStrs> = sl_of1(TC_ROOT + "/runtime/flow_python_embed.c")
+    let windows: bool = s_eq(uname_s(), "Windows")
+    let c_srcs: ptr<ProcStrs> = sl_new()
+    if not windows { sl_push(c_srcs, TC_ROOT + "/runtime/flow_python_embed.c") }
     sl_extend(c_srcs, CONC_SOURCES)
-    sl_extend(c_srcs, GPU_SOURCES)
+    if not windows { sl_extend(c_srcs, GPU_SOURCES) }
     let flow_srcs: ptr<ProcStrs> = sl_new()
     let all: ptr<ProcStrs> = glob_suffix(TC_ROOT + "/lib/runtime", ".flow")
     let darwin: bool = s_eq(uname_s(), "Darwin")
@@ -866,6 +875,7 @@ export function flowc_runtime_archive(driver: string, cc_bin: string) -> bool {
         let f: string = sl_get(all, i)
         let base: string = path_stem(f, ".flow")
         let mut skip: bool = false
+        if windows and not s_eq(base, "time") { skip = true }
         if s_eq(base, "gpu_memory_stub") and darwin {
             skip = true
         }
@@ -971,7 +981,8 @@ export function flowc_runtime_archive(driver: string, cc_bin: string) -> bool {
         m = m + 1
     }
     rm_f(tmp + "/libflowrt.a")
-    let ar: ptr<ProcStrs> = sl_of3("ar", "rcs", tmp + "/libflowrt.a")
+    let archiver: string = if windows { "llvm-ar" } else { "ar" }
+    let ar: ptr<ProcStrs> = sl_of3(archiver, "rcs", tmp + "/libflowrt.a")
     sl_extend(ar, objs)
     if run_argv(ar) != 0 {
         rm_rf(tmp)
@@ -1265,6 +1276,14 @@ export function flowc_link_c(c_file: string, exe_file: string, program: string) 
     if not flowc_runtime_archive(driver, cc) {
         error("C compilation/linking failed (flowc host): no runtime archive")
         return 1
+    }
+
+    if s_eq(uname_s(), "Windows") {
+        let a: ptr<ProcStrs> = link_cc_base(cc, opt, inc, native, c_file, exe_file)
+        sl_extend(a, CONC_LDFLAGS)
+        sl_extend(a, COLLECTED_LDFLAGS)
+        sl_push(a, "-lm")
+        return run_argv(a)
     }
 
     # Probe link (#746): drop Metal/Foundation/OpenSSL load commands (and
@@ -1589,6 +1608,24 @@ export function flow_link_mlir_ll(ll: string, exe: string, embed: string, progra
         sl_push2(standalone, "-lm", "-o")
         sl_push(standalone, exe)
         return run_argv(standalone)
+    }
+    if s_eq(uname_s(), "Windows") {
+        collect_cflags()
+        let native: ptr<ProcStrs> = sl_new()
+        if embed as ptr<u8> != null and is_file(embed) { sl_push(native, embed) }
+        let package_inputs: ptr<ProcStrs> = flow_pkg_native_link_args(program, "clang")
+        if package_inputs == null { return 1 }
+        sl_extend(native, package_inputs)
+        let driver: string = flow_resolve_flowc()
+        if s_len(driver) == 0 or not flowc_runtime_archive(driver, "clang") { return 1 }
+        let inc: ptr<ProcStrs> = sl_new()
+        if s_len(program) > 0 { sl_push(inc, "-I" + path_dirname(program)) }
+        let a: ptr<ProcStrs> = link_cc_base("clang", "-O" + env_or("FLOW_OPT_LEVEL", "2"), inc, native, ll, exe)
+        sl_push2(a, "-fno-omit-frame-pointer", "-Wno-override-module")
+        sl_extend(a, CONC_LDFLAGS)
+        sl_extend(a, COLLECTED_LDFLAGS)
+        sl_push(a, "-lm")
+        return run_argv(a)
     }
     gpu_link_flags()
     concurrency_flags()

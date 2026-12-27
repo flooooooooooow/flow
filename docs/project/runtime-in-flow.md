@@ -53,6 +53,14 @@ links. Generated embedded C, package native inputs, `FLOW_CFLAGS` and
 those implementations or the link fails. This option can qualify standalone
 programs on a new platform before its full runtime is available.
 
+The native Windows C and MLIR links share a runtime archive containing
+`time.flow` and `flow_rt_support.c`. This provides `jit_time` and the support
+helpers through the native MinGW toolchain, including its winpthreads library.
+Fiber, networking, GPU and Python modules are excluded until their Windows
+ports pass runtime tests. Unresolved runtime calls fail at link time.
+Full runtime qualification is tracked in
+[#2181](https://github.com/flooooooooooow/flow/issues/2181).
+
 ## Phase 3: push the boundary (planned)
 
 Rewrite order, respecting the stay-native table above. Each step keeps the

@@ -6,12 +6,15 @@ on:
     paths:
       - 'compiler/**'
       - 'lib/stdlib/process.flow'
+      - 'lib/runtime/time.flow'
+      - 'runtime/flow_rt_support.c'
       - 'tests/lang/test_process_native.flow'
       - 'tests/lang/test_c_stdio_field_names.flow'
       - 'lib/stdlib/os.flow'
       - 'tests/lang/test_os_signals.flow'
       - 'tools/flow_cli/**'
       - 'tests/lang/test_cli_sys_native.flow'
+      - 'tests/lang/test_windows_runtime_link.flow'
       - 'tests/lang/test_const_array_mlir_regression.flow'
       - 'tests/lang/test_mlir_const_f32_array.flow'
       - '.github/workflows/windows-qualification.yml'
@@ -147,6 +150,8 @@ jobs:
           if grep -Fi 'msys-2.0.dll' build/windows-cli-pe.log; then exit 1; fi
           FLOWC_BUNDLE=1 FLOWC_DIR=. FLOWC_IN=tests/lang/test_cli_sys_native.flow FLOWC_OUT=build/windows-cli-sys.c ./build/flowc-windows.exe
           clang -O1 build/windows-cli-sys.c -o 'build/native cli/System Probe.exe' -lm
+          FLOWC_BUNDLE=1 FLOWC_DIR=. FLOWC_IN=tests/lang/test_windows_runtime_link.flow FLOWC_OUT=build/windows-runtime-link.c ./build/flowc-windows.exe
+          clang -O1 build/windows-runtime-link.c -o 'build/native cli/Runtime Probe.exe' -lm
           cygpath -w "$MINGW_PREFIX/bin" >> "$GITHUB_PATH"
       - name: Execute native CLI directly from PowerShell
         shell: pwsh
@@ -160,6 +165,9 @@ jobs:
           $env:PATH = "$cliDir;$env:PATH"
           Remove-Item Env:FLOW_CLI_ROOT -ErrorAction SilentlyContinue
           $env:FLOWC_BIN = Join-Path $repo 'build\flowc-windows.exe'
+          $env:FLOW_REPO_ROOT = $repo
+          & (Join-Path $cliDir 'Runtime Probe.exe')
+          if ($LASTEXITCODE -ne 0) { throw "Runtime regression failed: $LASTEXITCODE" }
           $env:FLOWC_NO_RUNTIME = '1'
           $env:CC = 'clang'
           $env:FLOW_OPT_LEVEL = '1'
@@ -192,6 +200,19 @@ jobs:
               }
               & flow.exe compile "--backend=$backend" (Join-Path $work 'bad syntax.flow')
               if ($LASTEXITCODE -eq 0) { throw "Native $backend accepted invalid source" }
+            }
+            Remove-Item Env:FLOWC_NO_RUNTIME -ErrorAction SilentlyContinue
+            Copy-Item (Join-Path $repo 'tests\core\test_extern.flow') (Join-Path $work 'runtime time.flow')
+            foreach ($backend in @('c', 'mlir')) {
+              $env:FLOW_BUILD_ROOT = Join-Path $work "runtime $backend"
+              & flow.exe compile "--backend=$backend" (Join-Path $work 'runtime time.flow')
+              if ($LASTEXITCODE -ne 0) { throw "Native $backend runtime compile failed" }
+              $runtimePe = (& llvm-readobj --file-headers --coff-imports (Join-Path $env:FLOW_BUILD_ROOT 'runtime time.exe')) -join [Environment]::NewLine
+              if ($LASTEXITCODE -ne 0 -or $runtimePe -notmatch 'IMAGE_FILE_MACHINE_AMD64' -or $runtimePe -match 'msys-2\.0\.dll') { throw "Native $backend runtime image failed" }
+              $timeOutput = & (Join-Path $env:FLOW_BUILD_ROOT 'runtime time.exe')
+              if ($LASTEXITCODE -ne 0) { throw "Native $backend runtime execution failed" }
+              $timeValue = [double]::Parse(($timeOutput -join ''), [Globalization.CultureInfo]::InvariantCulture)
+              if (-not ($timeValue -gt 0) -or [double]::IsInfinity($timeValue)) { throw "Native $backend runtime time failed" }
             }
           } finally {
             Pop-Location
