@@ -54,10 +54,27 @@ struct WasmTools {
     node: string,
 }
 
+# PATH without the directories that hold wasm-opt. clang runs any wasm-opt it
+# finds after linking, and that rewrites the bytes this test checks.
+function path_without_wasm_opt() -> string {
+    let dirs: ptr<ProcStrs> = s_split(env("PATH"), 58)
+    let mut kept: string = ""
+    let mut i: i32 = 0
+    while i < sl_len(dirs) {
+        let d: string = sl_get(dirs, i)
+        if !is_exec(d + "/wasm-opt") {
+            if s_len(kept) > 0 { kept = kept + ":" }
+            kept = kept + d
+        }
+        i = i + 1
+    }
+    return kept
+}
+
 function clean_command_at(args: ptr<ProcStrs>, work: string) -> ptr<ProcCmd> {
     let command: ptr<ProcCmd> = t_cmd(args)
     proc_env_clear(command)
-    proc_env(command, "PATH", env("PATH"))
+    proc_env(command, "PATH", path_without_wasm_opt())
     proc_env(command, "LD_LIBRARY_PATH", env("LD_LIBRARY_PATH"))
     proc_env(command, "LC_ALL", "C")
     proc_env(command, "TMPDIR", work)
@@ -83,9 +100,14 @@ function command_output(command: ptr<ProcCmd>, label: string) -> string {
 function version(path: string, expected: string) -> string {
     if !is_exec(path) { return "" }
     let result: string = command_output(clean_command(sl_of2(path, "--version")), path)
-    let first: string = sl_get(s_lines(result), 0)
-    if !s_contains(first, expected) { return "" }
-    return first
+    # LLVM's own builds name the project first and the version on the next line.
+    let lines: ptr<ProcStrs> = s_lines(result)
+    let mut i: i32 = 0
+    while i < sl_len(lines) and i < 2 {
+        if s_contains(sl_get(lines, i), expected) { return s_trim(sl_get(lines, i)) }
+        i = i + 1
+    }
+    return ""
 }
 
 function resolve_wasm_tools(tools: ptr<WasmTools>) -> bool {
