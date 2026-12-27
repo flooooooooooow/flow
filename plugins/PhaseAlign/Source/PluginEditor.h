@@ -2,12 +2,13 @@
 
 #include <JuceHeader.h>
 #include "PluginProcessor.h"
+#include "PresetToolbar.h"
 #include "SchurLookAndFeel.h"   // shared look-and-feel (../SchurPhaser/Source)
 #include "CorrelationMeter.h"   // shared correlation meter
 #include "PluginTopBar.h"       // shared house-style top bar
 #include "ScopeView.h"
 
-class PhaseAlignAudioProcessorEditor : public juce::AudioProcessorEditor, private juce::Timer
+class PhaseAlignAudioProcessorEditor : public juce::AudioProcessorEditor
 {
 public:
     explicit PhaseAlignAudioProcessorEditor (PhaseAlignAudioProcessor&);
@@ -22,12 +23,8 @@ private:
 
     ScopeView scope;
     schurUi::CorrelationMeter meter;
-    juce::ComboBox presets;
-    juce::TextButton compare, bypass, undo, redo, load, save;
-    std::unique_ptr<juce::FileChooser> chooser;
-    void choosePreset (bool saving);
-    void timerCallback() override;
-    void beginEdit();
+    std::unique_ptr<juce::ParameterAttachment> invertWatch;
+    schurUi::PresetToolbar toolbar;
     schurUi::PluginTopBar     topBar;      // transparent strip: title + view tabs
 
     void toggleInvert();

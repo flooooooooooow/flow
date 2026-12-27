@@ -9,13 +9,11 @@ static constexpr auto stages = "stages";
 static constexpr auto spread = "spread";
 static constexpr auto invert = "invert";
 static constexpr auto mix    = "mix";
-static constexpr const char* all[] { delay, freq, stages, spread, invert, mix };
 } // namespace IDs
 
 namespace
 {
-struct PresetVal { const char* id; float value; };
-struct Preset    { const char* name; std::vector<PresetVal> vals; };
+using schurUi::Preset;
 
 const std::vector<Preset>& presets()
 {
@@ -41,10 +39,7 @@ inline float coeffForFreq (float fc, double sr) noexcept
 } // namespace
 
 PhaseAlignAudioProcessor::PhaseAlignAudioProcessor()
-    : AudioProcessor (BusesProperties()
-                        .withInput  ("Input",  juce::AudioChannelSet::stereo(), true)
-                        .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
-      apvts (*this, &history, "PARAMS", createParameterLayout())
+    : PresetProcessor (createParameterLayout(), presets())
 {
     rebuildDesign();
 }
@@ -91,65 +86,6 @@ PhaseAlignAudioProcessor::createParameterLayout()
         juce::NormalisableRange<float> { 0.0f, 1.0f, 0.001f }, 1.0f));
 
     return { params.begin(), params.end() };
-}
-
-int PhaseAlignAudioProcessor::getNumPrograms() { return (int) presets().size(); }
-
-const juce::String PhaseAlignAudioProcessor::getProgramName (int index)
-{
-    return juce::isPositiveAndBelow (index, (int) presets().size())
-             ? juce::String (presets()[(size_t) index].name) : juce::String();
-}
-
-void PhaseAlignAudioProcessor::setCurrentProgram (int index)
-{
-    if (! juce::isPositiveAndBelow (index, (int) presets().size())) return;
-    currentProgram = index;
-    for (const auto& pv : presets()[(size_t) index].vals)
-        if (auto* p = apvts.getParameter (pv.id))
-            p->setValueNotifyingHost (p->convertTo0to1 (pv.value));
-}
-
-int PhaseAlignAudioProcessor::matchingProgram() const
-{
-    for (size_t i = 0; i < presets().size(); ++i)
-    {
-        const auto& values = presets()[i].vals;
-        if (std::all_of (values.begin(), values.end(), [this] (const PresetVal& v)
-            { return std::abs (apvts.getRawParameterValue (v.id)->load() - v.value) < 0.0001f; }))
-            return (int) i;
-    }
-    return -1;
-}
-
-juce::var PhaseAlignAudioProcessor::snapshot() const
-{
-    juce::var result (new juce::DynamicObject());
-    for (const auto* id : IDs::all)
-        result.getDynamicObject()->setProperty (id, apvts.getParameter (id)->getValue());
-    return result;
-}
-
-bool PhaseAlignAudioProcessor::applySnapshot (const juce::var& values)
-{
-    if (! values.isObject()) return false;
-    // Validate the entire preset before changing any parameter.
-    for (const auto* id : IDs::all)
-    {
-        const auto value = values[id];
-        if (! (value.isDouble() || value.isInt()) || ! ((double) value >= 0 && (double) value <= 1))
-            return false;
-    }
-    for (const auto* id : IDs::all)
-    {
-        auto* parameter = apvts.getParameter (id);
-        parameter->beginChangeGesture();
-        parameter->setValueNotifyingHost ((float) values[id]);
-        parameter->endChangeGesture();
-    }
-    const int program = matchingProgram();
-    if (program >= 0) currentProgram = program;
-    return true;
 }
 
 void PhaseAlignAudioProcessor::rebuildDesign()

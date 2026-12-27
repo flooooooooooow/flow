@@ -1,6 +1,6 @@
 #pragma once
 
-#include <JuceHeader.h>
+#include "PresetProcessor.h"
 #include <vector>
 #include <cmath>
 #include <algorithm>
@@ -45,7 +45,7 @@ private:
 };
 
 //==============================================================================
-class PhaseAlignAudioProcessor : public juce::AudioProcessor
+class PhaseAlignAudioProcessor : public schurUi::PresetProcessor
 {
 public:
     PhaseAlignAudioProcessor();
@@ -65,17 +65,9 @@ public:
     bool isMidiEffect() const override { return false; }
     double getTailLengthSeconds() const override { return 0.05; }
 
-    int getNumPrograms() override;
-    int getCurrentProgram() override { return currentProgram; }
-    void setCurrentProgram (int) override;
-    const juce::String getProgramName (int) override;
-    void changeProgramName (int, const juce::String&) override {}
-
     void getStateInformation (juce::MemoryBlock& destData) override;
     void setStateInformation (const void* data, int sizeInBytes) override;
 
-    juce::UndoManager history;
-    juce::AudioProcessorValueTreeState apvts;
     void rebuildDesign();
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
 
@@ -91,13 +83,6 @@ public:
 
     schurUi::AudioTap tap;                            // post-processing samples for the analyser
 
-    int matchingProgram() const;
-    juce::var snapshot() const;
-    bool applySnapshot (const juce::var&);
-    juce::var alternate;
-    bool usingB = false;
-    std::atomic<bool> bypassed { false };
-
 private:
     void maybeRebuild();
 
@@ -107,7 +92,6 @@ private:
     // Per-sample smoothing (zipper-free) + audio-thread design rebuild (race-free).
     juce::LinearSmoothedValue<float> mixSm, delaySm;
     float lastStages = -1.0f, lastFreq = -1.0f, lastSpread = -1.0f;
-    std::atomic<int> currentProgram { 0 };
 
     double currentSampleRate = 48000.0;
 

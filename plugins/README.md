@@ -6,6 +6,8 @@ Two audio plugins for macOS, built with JUCE 8: **Schur Phase** and **Phase Alig
 
 ```
 plugins/
+├── FlowPlugin.cmake        # JUCE dependency and plugin targets
+├── shared/                 # toolbar, presets and validation
 ├── SchurPhaser/            # many-pole spectral all-pass phaser (modulation)
 │   ├── Source/
 │   │   ├── SchurLatticeDSP.{h,cpp}   # shared DSP engine (also used by PhaseAlign)
@@ -89,20 +91,42 @@ A corrective phase rotator with time alignment, for fixing phase cancellation on
 
 ## Build
 
-Schur Phase requires CMake 3.22 or later and a C++17 toolchain. CMake fetches JUCE 8.0.6. Set `QUILIO_SDK` to a directory containing the local `quilio_ui/components/TopBar.h` and `TopBar.cpp` files. These files are untracked in the original SDK checkout. A clean QuilioSDK checkout at `v2.0` lacks them.
+Both plugins use CMake 3.22 or later and a C++17 compiler. CMake fetches JUCE 8.0.6.
+For a local JUCE checkout, add `-DFETCHCONTENT_SOURCE_DIR_JUCE=/path/to/JUCE`.
+
+The shared toolbar stores A/B settings per instance. Save and Load use
+`.schurphaser` or `.phasealign` files with normalized parameter values.
+
+### Validate both plugins on macOS
+
+Install pluginval in Applications or pass its executable path with
+`-DPLUGINVAL_EXECUTABLE=/path/to/pluginval`. Run these commands from the repository root.
 
 ```bash
-cmake -S plugins/SchurPhaser -B build/schur -DCMAKE_BUILD_TYPE=Release -DQUILIO_SDK=/path/to/QuilioSDK
-cmake --build build/schur --config Release
+cmake -S plugins -B build/plugins -DCMAKE_BUILD_TYPE=Release \
+  -DFLOW_COPY_PLUGINS=OFF -DFLOW_PLUGIN_TESTS=ON -DFLOW_PLUGINVAL=ON
+cmake --build build/plugins --config Release --target check_plugins
 ```
 
-Phase Align uses JUCE controls and the shared Schur sources. CMake fetches JUCE 8.0.6. See the [Phase Align build and test instructions](PhaseAlign/README.md#build).
+CTest exercises each editor offscreen. It loads each AU from the build directory
+and runs pluginval at level 5 on each VST3 with GUI tests disabled.
+Omit `-DFLOW_PLUGINVAL=ON` to run only the processor and editor tests.
+
+### Build for installation
+
+Use a separate build directory for normal release builds. To build one plugin,
+replace `plugins` after `-S` with `plugins/SchurPhaser` or `plugins/PhaseAlign`.
+
+```bash
+cmake -S plugins -B build/release -DCMAKE_BUILD_TYPE=Release
+cmake --build build/release --config Release
+```
 
 Install targets:
 
 - AU: `~/Library/Audio/Plug-Ins/Components/`
 - VST3: `~/Library/Audio/Plug-Ins/VST3/`
-- Standalone app under `build/<name>_artefacts/Release/Standalone/`
+- Standalone apps under `build/release/<name>/<name>_artefacts/Release/Standalone/`
 
 ## What's done so far
 
