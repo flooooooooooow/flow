@@ -4,6 +4,8 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- Compiler (MLIR backend): a module array may be written `[value; count]`, as in
+  `let mut trail: array<Point, 3000> = [Point { x: 0.0, y: 0.0 }; 3000]`. It used to be refused.
 - Compiler (C and MLIR backends): a generic struct is defined wherever generic code needs it. MLIR
   refused a program where only a generic function names one, as in `let b = make<f64>(2.5)`. C did
   not compile a generic struct whose field is another generic struct that the program had not named

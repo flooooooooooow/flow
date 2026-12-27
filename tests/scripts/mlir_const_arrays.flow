@@ -307,6 +307,26 @@ function check_effectful_initializer() -> i32 {
     return T_PASS
 }
 
+# A module array written `[value; count]`: zeros cost nothing, a number is one
+# constant, and the whole program gives the C backend's answer.
+function check_static_repeat() -> i32 {
+    let source: string = t_root() + "/tests/lang/test_static_repeat.flow"
+    let output: string = t_tmp() + "/static_repeat.mlir"
+    let c: ptr<ProcCmd> = cmd(sl_of3(t_root() + "/flow", "flow-to-mlir", source))
+    proc_arg(c, output)
+    cmd_cwd(c, t_root())
+    if t_run(c) != 0 { t_cat(t_err()) return T_FAIL }
+    let mlir: string = read_text(output)
+    if a_true("a repeated number is one constant", s_contains(mlir, "dense<-7> : tensor<5000xi32>")) == false { return T_FAIL }
+    if a_true("3000 zero structs add no text", s_len(mlir) < 200000) == false { return T_FAIL }
+    if t_need("mlir-opt mlir-translate clang") != T_PASS { return T_PASS }
+    let r: ptr<ProcCmd> = cmd(sl_of3(t_root() + "/flow", "run", "--backend=mlir"))
+    proc_arg(r, source)
+    cmd_cwd(r, t_root())
+    if a_eq_int(t_run(r), 0, "exit status on the MLIR backend") == false { return T_FAIL }
+    return T_PASS
+}
+
 function main() -> i32 {
     t_begin("mlir_const_arrays")
     t_start()
@@ -332,6 +352,8 @@ function main() -> i32 {
     t_end("many_distinct_const_array_extents_compile_in_c", check_many_distinct_extents_c())
     t_end("many_distinct_const_array_extents_use_only_read_global", check_many_distinct_extents_mlir())
     t_end("many_distinct_const_array_extents_program_runs", check_many_distinct_extents_execution())
+    t_start()
+    t_end("static_repeat", check_static_repeat())
     t_done()
     return 0
 }
