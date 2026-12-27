@@ -4,7 +4,7 @@ import std.list { List }
 import std.strings { Text, byte_at, is_digit, is_letter, length, same_word }
 import .arena { Arena }
 
-export enum Kind { Word, Quoted, Number, String, Symbol, Bad, End }
+export enum Kind { Word, Quoted, Number, String, Blob, Symbol, Bad, End }
 
 export struct Token {
     kind: Kind,
@@ -94,7 +94,7 @@ impl Lexer {
         let a: i32 = self.peek(0)
         let b: i32 = self.peek(1)
         let two: bool = (a == 60 and (b == 61 or b == 62)) or (a == 62 and b == 61) or (a == 33 and b == 61)
-            or (a == 61 and b == 61) or (a == 124 and b == 124)
+            or (a == 61 and b == 61) or (a == 124 and b == 124) or (a == 60 and b == 60) or (a == 62 and b == 62)
         self.i = self.i + (if two { 2 } else { 1 })
         let known: bool = two or is_symbol(a)
         self.push(if known { Kind.Symbol } else { Kind.Bad }, self.cut(start), start)
@@ -104,7 +104,10 @@ impl Lexer {
         self.skip_blank()
         while self.i < self.n {
             let c: i32 = self.peek(0)
-            if is_letter(c) or c == 95 or c >= 128 {
+            if (c == 120 or c == 88) and self.peek(1) == QUOTE {
+                self.i = self.i + 1
+                self.quoted(QUOTE, Kind.Blob)
+            } elif is_letter(c) or c == 95 or c >= 128 {
                 let start: i32 = self.i
                 while in_word(self.peek(0)) { self.i = self.i + 1 }
                 self.push(Kind.Word, self.cut(start), start)
@@ -140,6 +143,9 @@ function is_symbol(c: i32) -> bool {
         61 => { return true }
         62 => { return true }
         37 => { return true }
+        38 => { return true }
+        124 => { return true }
+        126 => { return true }
         _ => { return false }
     }
 }
@@ -180,9 +186,9 @@ export function is_reserved(word: string) -> bool {
     return false
 }
 
-let RESERVED: array<string, 49> = [
+let RESERVED: array<string, 50> = [
     "all", "and", "as", "asc", "between", "by", "case", "check", "collate", "create", "cross", "delete", "desc", "distinct",
     "drop", "else", "end", "except", "exists", "from", "group", "having", "in", "index", "inner", "insert",
     "intersect", "into", "is", "join", "left", "like", "limit", "not", "null", "offset", "on", "or", "order",
-    "primary", "select", "set", "table", "then", "union", "unique", "update", "values", "when"
+    "primary", "select", "set", "table", "then", "union", "unique", "update", "values", "when", "where"
 ]

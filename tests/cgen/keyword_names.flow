@@ -1,0 +1,37 @@
+# Keywords as names: any of them after a dot, and as a plain name the ones that
+# no expression starts with.
+struct Token { type: i32, test: i32, default: i32, to: i32, in: i32, match: i32, register: i32 }
+
+impl Token {
+    function sum(self) -> i32 { return self.type + self.test + self.default + self.to + self.in + self.match }
+}
+
+extern { function abs(to: i32) -> i32 }
+
+enum Shape { Dot, Box(i32) }
+
+function twice(type: i32) -> i32 { return type * 2 }
+
+function main() -> i32 {
+    let mut t = Token { type: 1, test: 2, default: 3, to: 4, in: 5, match: 6, register: 7 }
+    t.type = t.type + 10
+    println(t.sum(), t.default, t.in, t.register)
+    let test: i32 = twice(4)
+    let mut default: i32 = test + 1
+    default = default + test
+    let type: i32 = if default > 3 { default } else { 0 }
+    let to: i32 = 3
+    let effect: i32 = to
+    for i in 0 to to { println(i, type, effect) }
+    match type {
+        17 => println("seventeen")
+        _ => println("other")
+    }
+    let f = |to: i32, test: i32| -> i32 { return to * test }
+    let s: Shape = Shape.Box(5)
+    match s {
+        Shape.Box(unit) => { println(f(unit, abs(-3))) }
+        _ => {}
+    }
+    return 0
+}

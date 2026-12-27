@@ -12,6 +12,7 @@ examples/
 ├── audio/            # Real-time audio DSP (@rt_safe demos)
 ├── compilers/        # Language implementation demos
 ├── concurrency/      # Channels / pipelines (Go-style runtime)
+├── database/         # An SQL database in 21 modules: a whole project
 ├── crypto/           # Cryptographic algorithms
 ├── data/             # Data processing
 ├── dynamics/         # Dynamical systems, control, GA search (dsys DSL)
@@ -346,6 +347,9 @@ declarative `dsys` surface syntax (see [dynamics/README.md](dynamics/README.md))
 - `gramian_demo.flow` - Finite vs infinite horizon Gramians
 - `ga_full_analysis.flow` - GA control search with unified analysis report
 - `lorenz_attractor.flow` - Chaos detection via Lyapunov separation proxy
+
+### Database (`database/`)
+An SQL database in one file, with a shell. See `database/README.md`.
 
 ### Concurrency (`concurrency/`)
 Beat-Go track, see `docs/language/concurrency-vs-go.md`:

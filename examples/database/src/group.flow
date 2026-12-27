@@ -1,0 +1,264 @@
+# GROUP BY and the functions over many rows.
+
+import std.list { List }
+import std.strings { Text }
+import .arena { Arena }
+import .ast { Expr }
+import .eval { eval }
+import .plan { Run, Step, indent }
+import .record { as_text }
+import .rowtable { RowTable, keep_value }
+import .steps { Slots }
+import .value { Value, read_number }
+
+export enum Total { None, CountRows, Count, Sum, Total, Avg, Min, Max, Concat }
+
+export function find_total(name: string, args: i32, star: bool) -> Total {
+    match name {
+        "count" => { return if star or args == 0 { Total.CountRows } elif args == 1 { Total.Count } else { Total.None } }
+        "sum" => { return if args == 1 { Total.Sum } else { Total.None } }
+        "total" => { return if args == 1 { Total.Total } else { Total.None } }
+        "avg" => { return if args == 1 { Total.Avg } else { Total.None } }
+        "min" => { return if args == 1 { Total.Min } else { Total.None } }
+        "max" => { return if args == 1 { Total.Max } else { Total.None } }
+        "group_concat" => { return if args == 1 or args == 2 { Total.Concat } else { Total.None } }
+        _ => { return Total.None }
+    }
+}
+
+# One such function in a query: where it reads and where its value goes.
+export struct Spec { does: Total, arg: ptr<Expr>, between: ptr<Expr>, distinct: bool, out: ptr<Value> }
+
+# What it has seen so far in one group.
+struct State {
+    count: i64,
+    whole: i64,
+    # A sum of reals, and what was lost in rounding.
+    real: f64,
+    lost: f64,
+    has_real: bool,
+    overflow: bool,
+    best: Value,
+    text: Text,
+    seen: ptr<RowTable>
+}
+
+# A text adds as an integer only when all of it is one.
+function summed(v: Value) -> Value {
+    match v {
+        Value.Str(s) => { return if read_number(s).whole { read_number(s).value } else { Value.Real(v.real()) } }
+        Value.Blob(_) => { return Value.Real(v.real()) }
+        _ => { return v }
+    }
+}
+
+function add_real(s: ptr<State>, r: f64) {
+    let sum: f64 = s[0].real + r
+    let big: bool = (if s[0].real < 0.0 { 0.0 - s[0].real } else { s[0].real }) > (if r < 0.0 { 0.0 - r } else { r })
+    s[0].lost = s[0].lost + (if big { (s[0].real - sum) + r } else { (r - sum) + s[0].real })
+    s[0].real = sum
+}
+
+export struct Group {
+    run: ptr<Run>,
+    child: dyn Step,
+    keys: List<ptr<Expr>>,
+    specs: List<Spec>,
+    # The slots of the tables: a column outside of a function is that of one
+    # row of the group.
+    source: List<Slots>,
+    groups: RowTable,
+    space: ptr<Value>,
+    states: List<ptr<State>>,
+    samples: List<ptr<Value>>,
+    order: List<i32>,
+    at: i32
+}
+
+impl Group {
+    function sample(self) -> ptr<Value> {
+        let mut n: i32 = 1
+        for s in self.source.items() { n = n + s.n }
+        let row: ptr<Value> = self.run[0].arena[0].many(n, self.space)
+        let mut at: i32 = 0
+        for s in self.source.items() {
+            for i in 0..s.n {
+                row[at] = keep_value(self.run[0].arena, s.at[i])
+                at = at + 1
+            }
+        }
+        return row
+    }
+
+    function start_group(&self) -> i32 {
+        let arena: ptr<Arena> = self.run[0].arena
+        let states: ptr<State> = arena[0].bytes(sizeof<State>() * (self.specs.len + 1) as i64) as ptr<State>
+        for i in 0..self.specs.len {
+            states[i].best = Value.Null
+            states[i].text = Text.new()
+            if self.specs.at(i).distinct { states[i].seen = arena[0].make(RowTable.new(arena, 1, 1)) }
+        }
+        self.states.push(states)
+        self.samples.push(self.sample())
+        return self.states.len - 1
+    }
+
+    function add_row(&self, group: i32) {
+        for i in 0..self.specs.len {
+            let spec: Spec = self.specs.at(i)
+            let s: ptr<State> = self.states.at(group) + i
+            if spec.does == Total.CountRows {
+                s[0].count = s[0].count + 1
+                continue
+            }
+            let v: Value = eval(self.run, spec.arg)
+            if v.is_null() { continue }
+            if spec.distinct {
+                let key: array<Value, 1> = [v]
+                if not s[0].seen[0].add_once(&key[0]) { continue }
+            }
+            let better: bool = s[0].count == 0 or (if spec.does == Total.Min { v.order(s[0].best) < 0 } else { v.order(s[0].best) > 0 })
+            match spec.does {
+                Total.Min => {
+                    if better {
+                        s[0].best = keep_value(self.run[0].arena, v)
+                        if self.specs.len == 1 { self.samples.set(group, self.sample()) }
+                    }
+                }
+                Total.Max => {
+                    if better {
+                        s[0].best = keep_value(self.run[0].arena, v)
+                        if self.specs.len == 1 { self.samples.set(group, self.sample()) }
+                    }
+                }
+                Total.Concat => {
+                    if s[0].count > 0 {
+                        if spec.between == null {
+                            s[0].text.add(",")
+                        } else {
+                            s[0].text.add(as_text(eval(self.run, spec.between), self.run[0].arena))
+                        }
+                    }
+                    v.show(&s[0].text)
+                }
+                Total.Count => {}
+                _ => {
+                    match summed(v) {
+                        Value.Int(x) => {
+                            let sum: i64 = s[0].whole + x
+                            if ((s[0].whole ^ sum) & (x ^ sum)) < 0 { s[0].overflow = true }
+                            s[0].whole = sum
+                            add_real(s, x as f64)
+                        }
+                        Value.Real(r) => {
+                            s[0].has_real = true
+                            add_real(s, r)
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            s[0].count = s[0].count + 1
+        }
+    }
+
+    function result(&self, spec: Spec, s: ptr<State>) -> Value {
+        let real: f64 = if s[0].lost == s[0].lost and s[0].lost - s[0].lost == 0.0 { s[0].real + s[0].lost } else { s[0].real }
+        match spec.does {
+            Total.CountRows => { return Value.Int(s[0].count) }
+            Total.Count => { return Value.Int(s[0].count) }
+            Total.Min => { return s[0].best }
+            Total.Max => { return s[0].best }
+            Total.Total => { return Value.Real(real) }
+            _ => {}
+        }
+        if s[0].count == 0 { return Value.Null }
+        match spec.does {
+            Total.Avg => { return Value.Real(real / s[0].count as f64) }
+            Total.Concat => { return Value.Str(self.run[0].arena[0].keep(s[0].text.view())) }
+            _ => {
+                if s[0].has_real { return Value.Real(real) }
+                if s[0].overflow { self.run[0].fail("integer overflow") }
+                return Value.Int(s[0].whole)
+            }
+        }
+    }
+
+    function clear(&self) {
+        for states in self.states.items() {
+            for i in 0..self.specs.len {
+                states[i].text.free()
+                if states[i].seen != null { states[i].seen[0].free() }
+            }
+        }
+        self.states.clear()
+        self.samples.clear()
+        self.order.clear()
+        self.groups.clear()
+    }
+}
+
+impl Step for Group {
+    function open(&self) {
+        self.clear()
+        self.at = 0
+        self.child.open()
+        while self.child.next() {
+            for i in 0..self.keys.len { self.space[i] = eval(self.run, self.keys.at(i)) }
+            let mut group: i32 = if self.keys.len == 0 { self.states.len - 1 } else { self.groups.find(self.space) }
+            if group < 0 {
+                group = self.start_group()
+                if self.keys.len > 0 { self.groups.add(self.space) }
+            }
+            self.add_row(group)
+        }
+        if self.keys.len == 0 and self.states.len == 0 {
+            # No rows still make one group, whose columns are NULL.
+            for s in self.source.items() { for i in 0..s.n { s.at[i] = Value.Null } }
+            self.start_group()
+        }
+        for i in 0..self.states.len { self.order.push(i) }
+        let rows: List<ptr<Value>> = self.groups.rows
+        let keys: i32 = self.keys.len
+        self.order.sort(|a: i32, b: i32| -> bool {
+            for i in 0..keys {
+                let c: i32 = rows.at(a)[i].order(rows.at(b)[i])
+                if c != 0 { return c < 0 }
+            }
+            return false
+        })
+    }
+
+    function next(&self) -> bool {
+        if self.at >= self.order.len or self.run[0].error != "" { return false }
+        let group: i32 = self.order.at(self.at)
+        self.at = self.at + 1
+        let row: ptr<Value> = self.samples.at(group)
+        let mut k: i32 = 0
+        for s in self.source.items() {
+            for i in 0..s.n {
+                s.at[i] = row[k]
+                k = k + 1
+            }
+        }
+        for i in 0..self.specs.len {
+            let spec: Spec = self.specs.at(i)
+            spec.out[0] = self.result(spec, self.states.at(group) + i)
+        }
+        return true
+    }
+
+    function close(&self) {
+        self.clear()
+        self.states.free()
+        self.samples.free()
+        self.order.free()
+        self.groups.free()
+    }
+
+    function explain(&self, out: ptr<Text>, depth: i32) {
+        indent(out, depth)
+        out[0].add(if self.keys.len == 0 { "total\n" } else { "group\n" })
+        self.child.explain(out, depth + 1)
+    }
+}

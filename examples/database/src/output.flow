@@ -1,0 +1,169 @@
+# How the shell shows rows.
+
+import std.list { List }
+import std.strings { Text, byte_at, length }
+import .database { Sink }
+import .value { Value }
+
+extern {
+    function fputs(s: string, f: ptr<void>) -> i32
+    function fwrite(p: ptr<u8>, size: i64, n: i64, f: ptr<void>) -> i64
+    function free(p: ptr<u8>) -> void
+}
+
+export enum Mode { List, Csv, Column, Insert }
+
+export struct Printer {
+    out: ptr<void>,
+    mode: Mode,
+    headers: bool,
+    # The table that `insert` mode writes to.
+    table: string,
+    line: Text,
+    # The names and the texts of a table in `column` mode, which waits for the
+    # last row to know how wide its columns are.
+    names: List<string>,
+    cells: List<string>,
+    numbers: List<bool>
+}
+
+impl Printer {
+    function new(out: ptr<void>) -> Printer {
+        return Printer {
+            out: out, mode: Mode.List, headers: false, table: "t", line: Text.new(), names: List.new(), cells: List.new(), numbers: List.new()
+        }
+    }
+
+    function write_line(&self) {
+        self.line.add_byte(10)
+        fwrite(self.line.data, 1, self.line.len as i64, self.out)
+        self.line.clear()
+    }
+
+    # Writes the table that waits, if there is one.
+    function finish(&self) {
+        let n: i32 = self.names.len
+        if n > 0 and self.cells.len > 0 {
+            using widths: List<i32> = List.new()
+            for name in self.names.items() { widths.push(shown_width(name)) }
+            for i in 0..self.cells.len {
+                let w: i32 = shown_width(self.cells.at(i))
+                if w > widths.at(i % n) { widths.set(i % n, w) }
+            }
+            if self.headers {
+                for i in 0..n { self.cell(self.names.at(i), widths.at(i), false, i == n - 1) }
+                self.write_line()
+                for i in 0..n {
+                    if i > 0 { self.line.add("  ") }
+                    self.line.fill(45, widths.at(i))
+                }
+                self.write_line()
+            }
+            for i in 0..self.cells.len {
+                self.cell(self.cells.at(i), widths.at(i % n), self.numbers.at(i), i % n == n - 1)
+                if i % n == n - 1 { self.write_line() }
+            }
+        }
+        for name in self.names.items() { free(name as ptr<u8>) }
+        for text in self.cells.items() { free(text as ptr<u8>) }
+        self.names.clear()
+        self.cells.clear()
+        self.numbers.clear()
+    }
+
+    function cell(&self, text: string, width: i32, right: bool, last: bool) {
+        let pad: i32 = width - shown_width(text)
+        if right { self.line.fill(32, pad) }
+        self.line.add(text)
+        if not last {
+            if not right { self.line.fill(32, pad) }
+            self.line.add("  ")
+        }
+    }
+
+    function free(&self) {
+        self.finish()
+        self.line.free()
+        self.names.free()
+        self.cells.free()
+        self.numbers.free()
+    }
+}
+
+# The characters of a text: the bytes that start one.
+function shown_width(s: string) -> i32 {
+    let mut n: i32 = 0
+    for i in 0..length(s) { if (byte_at(s, i) & 192) != 128 { n = n + 1 } }
+    return n
+}
+
+# A field with a comma, a quote or a line end goes in quotes.
+function add_csv(out: ptr<Text>, s: string) {
+    let mut plain: bool = true
+    for i in 0..length(s) {
+        let c: i32 = byte_at(s, i)
+        if c == 44 or c == 34 or c == 10 or c == 13 or c == 32 or c == 39 { plain = false }
+    }
+    if plain {
+        out[0].add(s)
+        return
+    }
+    out[0].add_byte(34)
+    for i in 0..length(s) {
+        let c: i32 = byte_at(s, i)
+        if c == 34 { out[0].add_byte(34) }
+        out[0].add_byte(c)
+    }
+    out[0].add_byte(34)
+}
+
+impl Sink for Printer {
+    function columns(&self, names: &[string]) {
+        self.finish()
+        if self.mode == Mode.Column {
+            for name in names { self.names.push(copy_text(name)) }
+            return
+        }
+        if not self.headers or self.mode == Mode.Insert { return }
+        for i in 0..names.len as i32 {
+            if i > 0 { self.line.add(if self.mode == Mode.Csv { "," } else { "|" }) }
+            if self.mode == Mode.Csv { add_csv(&self.line, names[i]) } else { self.line.add(names[i]) }
+        }
+        self.write_line()
+    }
+
+    function row(&self, values: &[Value]) {
+        if self.mode == Mode.Column {
+            for v in values {
+                using text = Text.new()
+                v.show(&text)
+                self.cells.push(text.copy())
+                self.numbers.push(v.rank() == 1)
+            }
+            return
+        }
+        if self.mode == Mode.Insert { self.line.add("INSERT INTO " + self.table + " VALUES(") }
+        for i in 0..values.len as i32 {
+            if i > 0 { self.line.add(if self.mode == Mode.List { "|" } else { "," }) }
+            match self.mode {
+                Mode.Insert => { values[i].quoted(&self.line) }
+                Mode.Csv => {
+                    using text = Text.new()
+                    values[i].show(&text)
+                    add_csv(&self.line, text.view())
+                }
+                _ => { values[i].show(&self.line) }
+            }
+        }
+        if self.mode == Mode.Insert { self.line.add(");") }
+        self.write_line()
+    }
+
+    function note(&self, text: string) { fputs(text, self.out) }
+}
+
+function copy_text(s: string) -> string {
+    using text = Text.new()
+    text.add(s)
+    return text.copy()
+}

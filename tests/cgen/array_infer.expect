@@ -1,0 +1,14 @@
+exit 0
+stdout ada
+stdout bob
+stdout 2.500000 3 6.500000
+stdout 7 3
+stdout 6 3 2
+stdout 2
+stdout 12
+stdout one
+stdout two
+stdout 30
+stdout 2
+stdout end of the block
+stdout 1

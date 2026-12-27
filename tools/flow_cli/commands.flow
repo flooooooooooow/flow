@@ -1097,3 +1097,33 @@ export function cmd_analyze(args: ptr<ProcStrs>) -> i32 {
     sl_extend(ta, args)
     return exec_tool(bin, ta, false)
 }
+
+# flow build [--release] [--backend=c|mlir] ...: the project here, with the
+# options of `flow compile`. A program after it is compiled on its own.
+export function build_project(args: ptr<ProcStrs>) -> i32 {
+    let rest: ptr<ProcStrs> = sl_new()
+    let mut file: bool = false
+    let mut i: i32 = 0
+    while i < sl_len(args) {
+        let a: string = sl_get(args, i)
+        if s_eq(a, "-h") or s_eq(a, "--help") {
+            outln("Usage: flow build [--release] [--backend=c|mlir] [--sanitize=...] [--profile=safety] [-O0..-O3]")
+            return 0
+        }
+        if s_eq(a, "-r") or s_eq(a, "--release") {
+            env_set("FLOW_OPT_LEVEL", "3")
+        } else {
+            sl_push(rest, a)
+            file = file or s_ends(a, ".flow")
+        }
+        i = i + 1
+    }
+    if file {
+        return compile_program_cli(rest)
+    }
+    if sl_len(rest) > 0 {
+        # Leaves the options in the environment, where the build finds them.
+        let _p: Parsed = parse_program_backend(rest)
+    }
+    return flow_pkg_native(sl_of1("build"))
+}

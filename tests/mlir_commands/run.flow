@@ -248,6 +248,21 @@ function run_case(root: string, name: string, kind: string, raw_args: ptr<ProcSt
         tr_cmd_cd(c, root)
         let rc: i32 = tr_run_cmd_files(c, g + ".txt", d + "/log")
         let _r: bool = write_text(g + ".rc", s_itoa(rc) + "\n")
+    } elif s_eq(kind, "away") {
+        let c: ptr<ProcCmd> = cmd(sl_of1(root + "/flow"))
+        for i in 1..sl_len(args) {
+            proc_arg(c, sl_get(args, i))
+        }
+        let _p: bool = copy_file(root + "/" + sl_get(args, 0), d + "/" + path_basename(sl_get(args, 0)))
+        cmd_cwd(c, d)
+        cmd_env(c, "PWD", d)
+        cmd_no_stdin(c)
+        proc_timeout_ms(c, 600000)
+        cmd_capture_out(c)
+        cmd_merge_err(c)
+        let r: ptr<ProcResult> = run_result(c)
+        let _o: bool = write_text(g + ".out", filter(r.stdout))
+        let _r: bool = write_text(g + ".rc", s_itoa(r.exit_code) + "\n")
     } elif s_eq(kind, "out") {
         let mut rt: string = JIT_RT
         if s_ends(name, "_rt") {

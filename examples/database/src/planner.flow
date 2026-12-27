@@ -1,0 +1,712 @@
+# From a query to its steps.
+#
+# The tests of WHERE and ON are split at AND. Each goes to the first place where
+# all its columns are known, or tells how to find the rows: by rowid, by an
+# index, or in a hash table. Tables are joined in the order that finds the most
+# rows this way.
+
+import std.list { List }
+import std.option { Option }
+import std.result { Result }
+import std.strings { same_word }
+import .arena { Arena }
+import .ast { Affinity, Expr, Op, OrderTerm, Query, QueryPart, ResultItem, Select, SetOp, Source }
+import .binder { Binder, Item, Queries, Scope, kind_of }
+import .catalog { Catalog, Index, Table }
+import .group { Group }
+import .plan { Plan, Run, Step }
+import .record { Buffer }
+import .rowtable { RowTable }
+import .steps {
+    Distinct, Filter, HashScan, IndexScan, Limit, Loop, One, PlanScan, Project, Range, Rows, SetStep, Slots, Sort, TableScan
+}
+import .value { Value }
+
+export struct Planner { run: ptr<Run>, catalog: ptr<Catalog>, depth: i32 }
+
+# One test, bound, and the items on each side when it is a comparison.
+export struct Test {
+    expr: ptr<Expr>,
+    mask: i64,
+    left_mask: i64,
+    right_mask: i64,
+    reaches_out: bool,
+    used: bool
+}
+
+# A comparison of a column of an item with something that is known before it.
+struct Probe { test: i32, column: i32, op: Op, other: ptr<Expr> }
+
+# How to read one item, and how good that is.
+struct Access {
+    score: i32,
+    index: ptr<Index>,
+    by_rowid: bool,
+    by_hash: bool,
+    exact: List<Probe>,
+    low: Option<Probe>,
+    high: Option<Probe>
+}
+
+const MOST_ITEMS: i32 = 60
+const DEEPEST: i32 = 60
+
+impl Queries for Planner {
+    function plan(&self, q: ptr<Query>, around: ptr<Scope>, reaches_out: ptr<bool>) -> Result<ptr<Plan>, string> {
+        if self.depth >= DEEPEST { return Result.Err("the query is nested too deeply") }
+        self.depth = self.depth + 1
+        let made = self.query(q, around, reaches_out)
+        self.depth = self.depth - 1
+        return made
+    }
+}
+
+function new_scope(around: ptr<Scope>) -> Scope {
+    return Scope {
+        items: List.new(), around: around, mask: 0, reaches_out: false, results: List.new(), specs: List.new(), totals: false
+    }
+}
+
+impl Planner {
+    function arena(self) -> ptr<Arena> { return self.run[0].arena }
+
+    # Keeps a step in the arena, and closes it when the statement ends.
+    function step<S: Step>(&self, s: S) -> dyn Step { return self.run[0].add(self.arena()[0].make(s) as dyn Step) }
+
+    function binder(&self, scope: ptr<Scope>) -> Binder {
+        return Binder { arena: self.arena(), scope: scope, queries: self as dyn Queries }
+    }
+
+    # --- Queries ----------------------------------------------------------------
+
+    function query(&self, q: ptr<Query>, around: ptr<Scope>, reaches_out: ptr<bool>) -> Result<ptr<Plan>, string> {
+        let single: bool = q[0].parts.len == 1
+        let none: List<OrderTerm> = List.new()
+        let mut plan: ptr<Plan> = self.part(q[0].parts.at(0), if single { q[0].order } else { none }, around, reaches_out)?
+        for i in 1..q[0].parts.len {
+            let next: QueryPart = q[0].parts.at(i)
+            let right: ptr<Plan> = self.part(next, none, around, reaches_out)?
+            if right[0].names.len != plan[0].names.len {
+                return Result.Err("SELECTs to the left and right of " + set_name(next.op) + " do not have the same number of result columns")
+            }
+            plan = self.joined(next.op, plan, right, if i == q[0].parts.len - 1 { q[0].order.len } else { 0 })
+        }
+        if not single and q[0].order.len > 0 { self.sort_joined(plan, q[0].order)? }
+        if q[0].limit != null {
+            let mut scope: Scope = new_scope(around)
+            let mut b: Binder = self.binder(&scope)
+            let limit: ptr<Expr> = b.bind(q[0].limit)?
+            let offset: ptr<Expr> = b.bind(q[0].offset)?
+            if scope.reaches_out { reaches_out[0] = true }
+            plan[0].root = self.step(Limit { run: self.run, child: plan[0].root, limit: limit, offset: offset, left: 0, skip: 0 })
+        }
+        return Result.Ok(plan)
+    }
+
+    # `extra` slots after the columns are for the keys of a sort.
+    function joined(&self, op: SetOp, left: ptr<Plan>, right: ptr<Plan>, extra: i32) -> ptr<Plan> {
+        let n: i32 = left[0].names.len
+        let out: ptr<Value> = self.arena()[0].many(n + extra, left[0].out)
+        let step: dyn Step = self.step(SetStep {
+            run: self.run, op: op, left: left, right: right, out: out, seen: RowTable.new(self.arena(), n, n),
+            others: RowTable.new(self.arena(), n, n), on_right: false
+        })
+        return self.arena()[0].make(Plan { root: step, out: out, names: left[0].names, kinds: left[0].kinds })
+    }
+
+    # ORDER BY after UNION: only columns of the result, by number or by name.
+    function sort_joined(&self, plan: ptr<Plan>, order: List<OrderTerm>) -> Result<bool, string> {
+        let n: i32 = plan[0].names.len
+        using keys: List<ptr<Expr>> = List.new()
+        for i in 0..n { keys.push(self.arena()[0].make(Expr.Slot(plan[0].out + i, Affinity.Computed))) }
+        using down: List<bool> = List.new()
+        for i in 0..order.len {
+            let mut at: i32 = -1
+            match order.at(i).expr[0] {
+                Expr.Literal(v) => { at = number_of_column(v, i, n)? }
+                Expr.Name(table, name, _) => {
+                    if table == "" { for k in 0..n { if at < 0 and same_word(plan[0].names.at(k), name) { at = k } } }
+                }
+                _ => {}
+            }
+            if at < 0 { return Result.Err(ordinal(i + 1) + " ORDER BY term does not match any column in the result set") }
+            keys.push(keys.at(at))
+            down.push(order.at(i).down)
+        }
+        let all: List<ptr<Expr>> = self.arena()[0].list(keys.items())
+        let child: dyn Step = self.step(Project { run: self.run, child: plan[0].root, exprs: all, out: plan[0].out })
+        plan[0].root = self.step(Sort {
+            run: self.run, child: child, out: plan[0].out, keys: n, down: self.arena()[0].list(down.items()), rows: List.new(), at: 0
+        })
+        return Result.Ok(true)
+    }
+
+    function part(&self, p: QueryPart, order: List<OrderTerm>, around: ptr<Scope>, reaches_out: ptr<bool>) -> Result<ptr<Plan>, string> {
+        let scope: ptr<Scope> = self.arena()[0].make(new_scope(around))
+        defer free_scope(scope)
+        let plan: ptr<Plan> = if p.select == null { self.values(p.rows, order, scope)? } else { self.select(p.select, order, scope)? }
+        if scope[0].reaches_out { reaches_out[0] = true }
+        return Result.Ok(plan)
+    }
+
+    function values(&self, rows: ptr<List<ptr<List<ptr<Expr>>>>>, order: List<OrderTerm>, scope: ptr<Scope>) -> Result<ptr<Plan>, string> {
+        let n: i32 = rows[0].at(0)[0].len
+        let mut b: Binder = self.binder(scope)
+        using bound: List<ptr<List<ptr<Expr>>>> = List.new()
+        for row in rows[0].items() { bound.push(self.arena()[0].make(b.bind_all(row[0])?)) }
+        using names: List<string> = List.new()
+        using kinds: List<Affinity> = List.new()
+        for i in 0..n {
+            names.push(self.arena()[0].keep("column" + (i + 1)))
+            kinds.push(Affinity.Computed)
+        }
+        let out: ptr<Value> = self.slots(n + order.len)
+        let all = self.arena()[0].make(self.arena()[0].list(bound.items()))
+        let plan: ptr<Plan> = self.arena()[0].make(Plan {
+            root: self.step(Rows { run: self.run, rows: all, out: out, at: 0 }), out: out,
+            names: self.arena()[0].list(names.items()), kinds: self.arena()[0].list(kinds.items())
+        })
+        if order.len > 0 { self.sort_joined(plan, order)? }
+        return Result.Ok(plan)
+    }
+
+    function slots(&self, n: i32) -> ptr<Value> {
+        let out: ptr<Value> = self.arena()[0].bytes(sizeof<Value>() * (n + 1) as i64) as ptr<Value>
+        for i in 0..n { out[i] = Value.Null }
+        return out
+    }
+
+    function select(&self, s: ptr<Select>, order: List<OrderTerm>, scope: ptr<Scope>) -> Result<ptr<Plan>, string> {
+        using tests: List<Test> = List.new()
+        if s[0].from_part != null { self.collect(s[0].from_part, false, null, scope)? }
+        let items: List<ResultItem> = self.star_items(s[0].items, scope)?
+        scope[0].results = items
+
+        # WHERE, and the ON of every inner join.
+        self.split(s[0].filter, scope, &tests)?
+        for i in 0..scope[0].items.len {
+            if not scope[0].items.at(i).outer { self.split(scope[0].items.at(i).on, scope, &tests)? }
+        }
+
+        # The columns, the keys of the order, the groups and HAVING.
+        let mut b: Binder = self.binder(scope)
+        let n: i32 = items.len
+        using exprs: List<ptr<Expr>> = List.new()
+        using names: List<string> = List.new()
+        using kinds: List<Affinity> = List.new()
+        scope[0].results = List.new()
+        scope[0].totals = true
+        for item in items.items() {
+            let e: ptr<Expr> = b.bind(item.expr)?
+            exprs.push(e)
+            names.push(if item.alias != "" { item.alias } else { item.text })
+            kinds.push(kind_of(e).value_or(Affinity.Computed))
+        }
+        scope[0].results = items
+        let having: ptr<Expr> = b.bind(s[0].having)?
+        using down: List<bool> = List.new()
+        for i in 0..order.len {
+            down.push(order.at(i).down)
+            exprs.push(self.order_key(order.at(i).expr, i, items, exprs, &b)?)
+        }
+        scope[0].totals = false
+        using keys: List<ptr<Expr>> = List.new()
+        for g in s[0].groups.items() {
+            match g[0] {
+                Expr.Literal(v) => {
+                    let at: i32 = number_of_column(v, -1, n)?
+                    keys.push(if at >= 0 { b.bind(items.at(at).expr)? } else { g })
+                }
+                _ => { keys.push(b.bind(g)?) }
+            }
+        }
+
+        let mut root: dyn Step = self.source(scope, &tests)?
+        if keys.len > 0 or scope[0].specs.len > 0 {
+            root = self.group(root, keys, scope)
+        } elif having != null {
+            return Result.Err("a GROUP BY clause is required before HAVING")
+        }
+        if having != null { root = self.filter(root, [having]) }
+
+        let out: ptr<Value> = self.slots(exprs.len)
+        root = self.step(Project { run: self.run, child: root, exprs: self.arena()[0].list(exprs.items()), out: out })
+        if s[0].distinct {
+            root = self.step(Distinct { child: root, out: out, seen: RowTable.new(self.arena(), n, n) })
+        }
+        if order.len > 0 {
+            root = self.step(Sort {
+                run: self.run, child: root, out: out, keys: n, down: self.arena()[0].list(down.items()), rows: List.new(), at: 0
+            })
+        }
+        return Result.Ok(self.arena()[0].make(Plan {
+            root: root, out: out, names: self.arena()[0].list(names.items()), kinds: self.arena()[0].list(kinds.items())
+        }))
+    }
+
+    # A term of ORDER BY is the number or the name of a column of the result,
+    # or an expression.
+    function order_key(&self, e: ptr<Expr>, i: i32, items: List<ResultItem>, bound: List<ptr<Expr>>, b: ptr<Binder>) -> Result<ptr<Expr>, string> {
+        match e[0] {
+            Expr.Literal(v) => {
+                let at: i32 = number_of_column(v, i, items.len)?
+                return if at >= 0 { Result.Ok(bound.at(at)) } else { Result.Ok(e) }
+            }
+            Expr.Name(table, name, _) => {
+                if table == "" {
+                    for k in 0..items.len { if same_word(items.at(k).alias, name) { return Result.Ok(bound.at(k)) } }
+                }
+            }
+            _ => {}
+        }
+        return b[0].bind(e)
+    }
+
+    function group(&self, child: dyn Step, keys: List<ptr<Expr>>, scope: ptr<Scope>) -> dyn Step {
+        using source: List<Slots> = List.new()
+        for item in scope[0].items.items() { source.push(slots_of(item)) }
+        return self.step(Group {
+            run: self.run, child: child, keys: self.arena()[0].list(keys.items()), specs: self.arena()[0].list(scope[0].specs.items()),
+            source: self.arena()[0].list(source.items()), groups: RowTable.new(self.arena(), keys.len, keys.len),
+            space: self.slots(keys.len), states: List.new(), samples: List.new(), order: List.new(), at: 0
+        })
+    }
+
+    function filter(&self, child: dyn Step, tests: &[ptr<Expr>]) -> dyn Step {
+        if tests.len == 0 { return child }
+        return self.step(Filter { run: self.run, child: child, tests: self.arena()[0].list(tests) })
+    }
+
+    # `*` and `table.*` become the columns that they stand for.
+    function star_items(&self, items: List<ResultItem>, scope: ptr<Scope>) -> Result<List<ResultItem>, string> {
+        using out: List<ResultItem> = List.new()
+        for r in items.items() {
+            if r.expr != null {
+                out.push(self.named(r))
+                continue
+            }
+            let before: i32 = out.len
+            for item in scope[0].items.items() {
+                if r.table != "" and not same_word(r.table, item.alias) { continue }
+                for i in 0..item.names.len {
+                    let e: ptr<Expr> = self.arena()[0].make(Expr.Slot(item.slots + i, item.kinds.at(i)))
+                    out.push(ResultItem { expr: e, table: "", alias: item.names.at(i), text: "" })
+                }
+            }
+            if out.len == before {
+                return Result.Err(if r.table == "" { "no tables specified" } else { "no such table: " + r.table })
+            }
+        }
+        return Result.Ok(self.arena()[0].list(out.items()))
+    }
+
+    # A plain column is named like the column.
+    function named(&self, r: ResultItem) -> ResultItem {
+        if r.alias != "" { return r }
+        match r.expr[0] {
+            Expr.Name(_, name, _) => { return ResultItem { expr: r.expr, table: "", alias: "", text: name } }
+            _ => { return r }
+        }
+    }
+
+    # --- FROM -------------------------------------------------------------------
+
+    function collect(&self, s: ptr<Source>, outer: bool, on: ptr<Expr>, scope: ptr<Scope>) -> Result<bool, string> {
+        if scope[0].items.len >= MOST_ITEMS { return Result.Err("at most 60 tables in a join") }
+        match s[0] {
+            Source.Join(j) => {
+                if outer { return Result.Err("a join in brackets after LEFT JOIN is not supported") }
+                self.collect(j[0].left, false, null, scope)?
+                let first: i32 = scope[0].items.len
+                self.collect(j[0].right, j[0].outer, j[0].on, scope)?
+                # An inner join in brackets: its ON is one more test.
+                match j[0].right[0] {
+                    Source.Join(_) => { self.add_on(first, j[0].on, scope) }
+                    _ => {}
+                }
+            }
+            Source.Table(name, alias, _) => {
+                let t: ptr<Table> = self.catalog[0].find(name)
+                if t == null { return Result.Err("no such table: " + name) }
+                scope[0].items.push(self.table_item(t, alias, outer, on))
+            }
+            Source.Query(q, alias) => {
+                let mut reaches: bool = false
+                let plan: ptr<Plan> = self.plan(q, scope[0].around, &reaches)?
+                if reaches { scope[0].reaches_out = true }
+                scope[0].items.push(Item {
+                    alias: alias, names: plan[0].names, kinds: plan[0].kinds, slots: self.slots(plan[0].names.len), table: null,
+                    plan: plan, correlated: reaches, outer: outer, on: on
+                })
+            }
+        }
+        return Result.Ok(true)
+    }
+
+    function add_on(&self, at: i32, on: ptr<Expr>, scope: ptr<Scope>) {
+        if on == null { return }
+        let mut item: Item = scope[0].items.at(at)
+        item.on = if item.on == null { on } else { self.arena()[0].make(Expr.Binary(Op.And, item.on, on)) }
+        scope[0].items.set(at, item)
+    }
+
+    function table_item(&self, t: ptr<Table>, alias: string, outer: bool, on: ptr<Expr>) -> Item {
+        using names: List<string> = List.new()
+        using kinds: List<Affinity> = List.new()
+        for c in t[0].columns.items() {
+            names.push(c.name)
+            kinds.push(c.affinity)
+        }
+        return Item {
+            alias: alias, names: self.arena()[0].list(names.items()), kinds: self.arena()[0].list(kinds.items()),
+            slots: self.slots(names.len + 1), table: t, plan: null, correlated: false, outer: outer, on: on
+        }
+    }
+
+    # The scope of a statement about one table, and its rows that pass a test.
+    function table_scope(&self, item: Item) -> Scope {
+        let mut scope: Scope = new_scope(null)
+        scope.items.push(item)
+        return scope
+    }
+
+    function table_rows(&self, scope: ptr<Scope>, filter: ptr<Expr>) -> Result<dyn Step, string> {
+        using tests: List<Test> = List.new()
+        self.split(filter, scope, &tests)?
+        return self.source(scope, &tests)
+    }
+
+    # --- Tests ------------------------------------------------------------------
+
+    # Splits e at AND, and binds each part on its own to see what it reads.
+    function split(&self, e: ptr<Expr>, scope: ptr<Scope>, tests: ptr<List<Test>>) -> Result<bool, string> {
+        if e == null { return Result.Ok(true) }
+        let mut b: Binder = self.binder(scope)
+        let reached: bool = scope[0].reaches_out
+        scope[0].reaches_out = false
+        scope[0].mask = 0
+        let mut left_mask: i64 = 0
+        match e[0] {
+            Expr.Binary(op, x, y) => {
+                if op == Op.And {
+                    scope[0].reaches_out = reached
+                    self.split(x, scope, tests)?
+                    return self.split(y, scope, tests)
+                }
+                # Bound once more below, as one test.
+                b.bind(x)?
+                left_mask = scope[0].mask
+                scope[0].mask = 0
+                b.bind(y)?
+            }
+            _ => {}
+        }
+        let right_mask: i64 = scope[0].mask
+        let bound: ptr<Expr> = b.bind(e)?
+        tests[0].push(Test {
+            expr: bound, mask: left_mask | scope[0].mask, left_mask: left_mask, right_mask: right_mask, reaches_out: scope[0].reaches_out,
+            used: false
+        })
+        scope[0].reaches_out = scope[0].reaches_out or reached
+        return Result.Ok(true)
+    }
+
+    # --- Joins ------------------------------------------------------------------
+
+    function source(&self, scope: ptr<Scope>, tests: ptr<List<Test>>) -> Result<dyn Step, string> {
+        let n: i32 = scope[0].items.len
+        if n == 0 { return Result.Ok(self.filter_ready(self.step(One { given: false }), 0, tests)) }
+        # Inner joins may change places until the first LEFT JOIN.
+        let mut free_items: i32 = 0
+        while free_items < n and not scope[0].items.at(free_items).outer { free_items = free_items + 1 }
+        let mut placed: i64 = 0
+        let mut root: dyn Step = self.step(One { given: false })
+        for round in 0..n {
+            let mut at: i32 = round
+            if round < free_items {
+                let mut best: i32 = -1
+                for i in 0..free_items {
+                    if ((placed >> i) & 1) == 1 { continue }
+                    let score: i32 = self.access(scope[0].items.at(i), i, placed, tests).score
+                    if score > best {
+                        best = score
+                        at = i
+                    }
+                }
+            }
+            let item: Item = scope[0].items.at(at)
+            let bit: i64 = 1 as i64 << at
+            if item.outer {
+                using own: List<Test> = List.new()
+                self.split(item.on, scope, &own)?
+                let mut right: dyn Step = self.read_item(item, at, placed, &own)
+                right = self.filter_ready(right, placed | bit, &own)
+                for t in own.items() { if not t.used { return Result.Err("ON names a table that comes after it") } }
+                root = self.step(Loop { left: root, right: right, outer: true, slots: slots_of(item), inside: false, matched: false })
+                placed = placed | bit
+                root = self.filter_ready(root, placed, tests)
+                continue
+            }
+            let right: dyn Step = self.read_item(item, at, placed, tests)
+            placed = placed | bit
+            let kept: dyn Step = self.filter_ready(right, placed, tests)
+            root = if round == 0 { kept } else {
+                self.step(Loop { left: root, right: kept, outer: false, slots: slots_of(item), inside: false, matched: false })
+            }
+        }
+        return Result.Ok(root)
+    }
+
+    # A filter with the tests that read only placed items, which are then used.
+    function filter_ready(&self, child: dyn Step, placed: i64, tests: ptr<List<Test>>) -> dyn Step {
+        using ready: List<ptr<Expr>> = List.new()
+        for i in 0..tests[0].len {
+            let t: ptr<Test> = tests[0].ref(i)
+            if t[0].used or (t[0].mask & ~placed) != 0 { continue }
+            t[0].used = true
+            ready.push(t[0].expr)
+        }
+        return self.filter(child, ready.items())
+    }
+
+    # Test number i as `column op known`, if it is that.
+    function probe(&self, i: i32, t: Test, item: Item, bit: i64, placed: i64) -> Option<Probe> {
+        if t.used { return Option.None }
+        match t.expr[0] {
+            Expr.Binary(op, x, y) => {
+                if op != Op.Eq and op != Op.Lt and op != Op.Le and op != Op.Gt and op != Op.Ge { return Option.None }
+                if t.left_mask == bit and (t.right_mask & ~placed) == 0 {
+                    let column: i32 = column_of(x, item)
+                    if column != -1 { return Option.Some(Probe { test: i, column: column, op: op, other: y }) }
+                }
+                if t.right_mask == bit and (t.left_mask & ~placed) == 0 {
+                    let column: i32 = column_of(y, item)
+                    if column != -1 { return Option.Some(Probe { test: i, column: column, op: turned(op), other: x }) }
+                }
+            }
+            _ => {}
+        }
+        return Option.None
+    }
+
+    # The best way to read the item when the placed ones are known.
+    function access(&self, item: Item, at: i32, placed: i64, tests: ptr<List<Test>>) -> Access {
+        let bit: i64 = 1 as i64 << at
+        let mut best: Access = Access {
+            score: 0, index: null, by_rowid: false, by_hash: false, exact: List.new(), low: Option.None, high: Option.None
+        }
+        using probes: List<Probe> = List.new()
+        for i in 0..tests[0].len {
+            match self.probe(i, tests[0].at(i), item, bit, placed) {
+                Option.Some(p) => { probes.push(p) }
+                Option.None => {}
+            }
+        }
+        if item.table != null {
+            let id: i32 = item.table[0].rowid_column
+            let own: i32 = item.names.len
+            let mut a: Access = Access {
+                score: 0, index: null, by_rowid: true, by_hash: false, exact: List.new(), low: Option.None, high: Option.None
+            }
+            for p in probes.items() {
+                if p.column != own and p.column != id { continue }
+                if p.op == Op.Eq { if a.exact.len == 0 { a.exact = self.arena()[0].list([p]) } } else { add_bound(&a, p) }
+            }
+            # One row at most: a range next to it is only a test.
+            if a.exact.len > 0 {
+                a.low = Option.None
+                a.high = Option.None
+            }
+            a.score = if a.exact.len > 0 { 100 } elif a.low.is_some() or a.high.is_some() { 40 } else { 0 }
+            if a.score > best.score { best = a }
+            for index in item.table[0].indexes.items() {
+                let b: Access = self.index_access(index, probes)
+                if b.score > best.score { best = b }
+            }
+        }
+        if best.score > 0 or placed == 0 or item.correlated { return best }
+        # A comparison of any two sides is enough for a hash table.
+        using exact: List<Probe> = List.new()
+        for i in 0..tests[0].len {
+            let t: Test = tests[0].at(i)
+            if t.used or t.reaches_out { continue }
+            match t.expr[0] {
+                Expr.Binary(op, x, y) => {
+                    if op != Op.Eq { continue }
+                    if t.left_mask == bit and t.right_mask != 0 and (t.right_mask & ~placed) == 0 {
+                        exact.push(Probe { test: i, column: 0, op: op, other: y })
+                    } elif t.right_mask == bit and t.left_mask != 0 and (t.left_mask & ~placed) == 0 {
+                        exact.push(Probe { test: i, column: 1, op: op, other: x })
+                    }
+                }
+                _ => {}
+            }
+        }
+        if exact.len > 0 {
+            best.score = 20
+            best.by_hash = true
+            best.exact = self.arena()[0].list(exact.items())
+        }
+        return best
+    }
+
+    function index_access(&self, index: ptr<Index>, probes: List<Probe>) -> Access {
+        let mut a: Access = Access {
+            score: 0, index: index, by_rowid: false, by_hash: false, exact: List.new(), low: Option.None, high: Option.None
+        }
+        using exact: List<Probe> = List.new()
+        for column in index[0].columns.items() {
+            let before: i32 = exact.len
+            for p in probes.items() {
+                if p.column == column and p.op == Op.Eq and exact.len == before { exact.push(p) }
+            }
+            if exact.len > before { continue }
+            for p in probes.items() { if p.column == column and p.op != Op.Eq { add_bound(&a, p) } }
+            break
+        }
+        let ranged: bool = a.low.is_some() or a.high.is_some()
+        a.exact = self.arena()[0].list(exact.items())
+        if exact.len == index[0].columns.len and index[0].is_unique {
+            a.score = 90
+        } elif exact.len > 0 {
+            a.score = 50 + exact.len * 2 + (if ranged { 1 } else { 0 })
+        } elif ranged {
+            a.score = 30
+        }
+        return a
+    }
+
+    function read_item(&self, item: Item, at: i32, placed: i64, tests: ptr<List<Test>>) -> dyn Step {
+        let a: Access = self.access(item, at, placed, tests)
+        let mut range: Range = Range { exact: List.new(), low: null, high: null }
+        if not a.by_hash {
+            using exact: List<ptr<Expr>> = List.new()
+            for p in a.exact.items() {
+                exact.push(p.other)
+                tests[0].ref(p.test)[0].used = true
+            }
+            range.exact = self.arena()[0].list(exact.items())
+            # The tests of a range stay: its ends may let one row too many in.
+            range.low = bound_of(a.low)
+            range.high = bound_of(a.high)
+        }
+        if a.index != null {
+            return self.step(IndexScan {
+                run: self.run, table: item.table, index: a.index, slots: item.slots, range: range, entries: a.index[0].tree.cursor(),
+                rows: item.table[0].tree.cursor(), prefix: Buffer.new(), limit: Buffer.new(), key: Buffer.new(), state: 0
+            })
+        }
+        let mut read: dyn Step = if item.table != null {
+            self.step(TableScan {
+                run: self.run, table: item.table, slots: item.slots, range: range, cursor: item.table[0].tree.cursor(), last: 0, state: 0
+            })
+        } else {
+            self.step(PlanScan {
+                run: self.run, plan: item.plan, name: item.alias, slots: item.slots, correlated: item.correlated, ready: false,
+                rows: List.new(), at: 0
+            })
+        }
+        if not a.by_hash { return read }
+        # The tests of this item alone go below the hash table, which is made once.
+        using alone: List<ptr<Expr>> = List.new()
+        for i in 0..tests[0].len {
+            let t: ptr<Test> = tests[0].ref(i)
+            if t[0].used or t[0].reaches_out or t[0].mask != 1 as i64 << at { continue }
+            t[0].used = true
+            alone.push(t[0].expr)
+        }
+        read = self.filter(read, alone.items())
+        using own: List<ptr<Expr>> = List.new()
+        using wanted: List<ptr<Expr>> = List.new()
+        for p in a.exact.items() {
+            let t: ptr<Test> = tests[0].ref(p.test)
+            t[0].used = true
+            match t[0].expr[0] {
+                Expr.Binary(_, x, y) => {
+                    own.push(if p.column == 0 { x } else { y })
+                    wanted.push(p.other)
+                }
+                _ => {}
+            }
+        }
+        let slots: Slots = slots_of(item)
+        let width: i32 = own.len + slots.n
+        return self.step(HashScan {
+            run: self.run, child: read, slots: slots, own: self.arena()[0].list(own.items()), wanted: self.arena()[0].list(wanted.items()),
+            table: RowTable.new(self.arena(), width, own.len), space: self.slots(width), ready: false, at: -1
+        })
+    }
+}
+
+function set_name(op: SetOp) -> string {
+    match op {
+        SetOp.Union => { return "UNION" }
+        SetOp.UnionAll => { return "UNION ALL" }
+        SetOp.Except => { return "EXCEPT" }
+        SetOp.Intersect => { return "INTERSECT" }
+    }
+}
+
+function free_scope(s: ptr<Scope>) {
+    s[0].items.free()
+    s[0].specs.free()
+}
+
+export function slots_of(item: Item) -> Slots {
+    return Slots { at: item.slots, n: item.names.len + (if item.table != null { 1 } else { 0 }) }
+}
+
+# The column of the item that e is, or -1.
+function column_of(e: ptr<Expr>, item: Item) -> i32 {
+    match e[0] {
+        Expr.Slot(p, _) => { for i in 0..slots_of(item).n { if item.slots + i == p { return i } } }
+        _ => {}
+    }
+    return -1
+}
+
+function turned(op: Op) -> Op {
+    match op {
+        Op.Lt => { return Op.Gt }
+        Op.Le => { return Op.Ge }
+        Op.Gt => { return Op.Lt }
+        Op.Ge => { return Op.Le }
+        _ => { return op }
+    }
+}
+
+function add_bound(a: ptr<Access>, p: Probe) {
+    if p.op == Op.Gt or p.op == Op.Ge {
+        if a[0].low.is_none() { a[0].low = Option.Some(p) }
+    } elif a[0].high.is_none() {
+        a[0].high = Option.Some(p)
+    }
+}
+
+function bound_of(p: Option<Probe>) -> ptr<Expr> {
+    match p {
+        Option.Some(found) => { return found.other }
+        Option.None => { return null }
+    }
+}
+
+function ordinal(n: i32) -> string {
+    let tens: i32 = n % 100
+    if tens >= 11 and tens <= 13 { return "" + n + "th" }
+    return "" + n + (if n % 10 == 1 { "st" } elif n % 10 == 2 { "nd" } elif n % 10 == 3 { "rd" } else { "th" })
+}
+
+# A whole number in ORDER BY or GROUP BY is a column of the result, from 1.
+# Any other literal is -1. `i` is the term of ORDER BY, or -1 for GROUP BY.
+function number_of_column(v: Value, i: i32, n: i32) -> Result<i32, string> {
+    match v {
+        Value.Int(x) => {
+            if x < 1 or x > n as i64 {
+                let clause: string = if i < 0 { "GROUP BY term" } else { ordinal(i + 1) + " ORDER BY term" }
+                return Result.Err(clause + " out of range - should be between 1 and " + n)
+            }
+            return Result.Ok(x as i32 - 1)
+        }
+        _ => { return Result.Ok(-1) }
+    }
+}

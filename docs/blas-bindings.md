@@ -39,7 +39,7 @@ function main() -> i32 {
 FLOW_LDFLAGS="-framework Accelerate" ./flow run myfile.flow
 
 # Or compile to C, then link yourself:
-./flow build myfile.flow --c -o build/myfile.c
+./flow compile myfile.flow
 clang -O3 build/myfile.c -framework Accelerate -o myfile
 
 # Linux (uses OpenBLAS)

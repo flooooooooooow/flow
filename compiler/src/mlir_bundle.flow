@@ -17,7 +17,7 @@ import .parser {
 }
 import .fileio { flowc_src_cap, flowc_ast_cap }
 import .resolve {
-    flowc_expand_for_mlir_in_place, flowc_program_begin, flowc_read_module, flowc_resolve_project_root, flowc_resolve_dirname,
+    flowc_distribution_root, flowc_expand_for_mlir_in_place, flowc_program_begin, flowc_read_module, flowc_resolve_project_root, flowc_resolve_dirname,
     flowc_resolve_module_import, flowc_semcheck_imports
 }
 import .typecheck {
@@ -454,15 +454,9 @@ export function flowc_mlir_emit_program(in_path: string, out: ptr<u8>, out_cap: 
     mb_zero(mb.all, MB_ALL_CAP)
     mb_zero(mb.project_root, MB_PATH)
     mb_zero(mb.search_dir, MB_PATH)
-    # The C bundle searches FLOWC_DIR, which `flow compile` sets to the
-    # distribution root; the MLIR driver passes that root as FLOWC_ROOT.
-    let mut sdir: string = getenv("FLOWC_DIR")
-    let mut sdp: ptr<u8> = sdir
-    if sdp == null or sdp[0] == 0 {
-        sdir = getenv("FLOWC_ROOT")
-        sdp = sdir
-    }
-    if sdp == null or sdp[0] == 0 {
+    let mut sdir: string = flowc_distribution_root()
+    let sdp: ptr<u8> = sdir
+    if sdp[0] == 0 {
         sdir = "."
     }
     mb_puts(mb.search_dir, 0, MB_PATH, sdir)

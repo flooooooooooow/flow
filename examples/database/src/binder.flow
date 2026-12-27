@@ -1,0 +1,309 @@
+# Names become slots. A scope has the tables of one SELECT, and the scope of the
+# query around it. Binding copies the tree, so one expression can be bound twice.
+
+import std.list { List }
+import std.option { Option }
+import std.result { Result }
+import std.strings { same_word }
+import .arena { Arena }
+import .ast { Affinity, CallExpr, CaseExpr, Expr, Op, Query, ResultItem, Subquery }
+import .catalog { Table }
+import .eval { FuncRule, find_function }
+import .ast { Func }
+import .group { Spec, Total, find_total }
+import .plan { Plan }
+import .value { Value }
+
+# A table or a query in FROM.
+export struct Item {
+    alias: string,
+    names: List<string>,
+    kinds: List<Affinity>,
+    # One for each name, and for a table one more: the rowid.
+    slots: ptr<Value>,
+    # One of these is set.
+    table: ptr<Table>,
+    plan: ptr<Plan>,
+    # The query reads columns of a query around it.
+    correlated: bool,
+    # The right side of a LEFT JOIN, and its ON.
+    outer: bool,
+    on: ptr<Expr>
+}
+
+export struct Scope {
+    items: List<Item>,
+    around: ptr<Scope>,
+    # The items that were named since the mask was last cleared, a bit for each.
+    mask: i64,
+    # A name was found in a scope around this one.
+    reaches_out: bool,
+    # Names that the result gives, for the other clauses.
+    results: List<ResultItem>,
+    specs: List<Spec>,
+    # Whether sum() and the like are allowed here.
+    totals: bool
+}
+
+# Makes the plan of a query inside an expression. The planner is one.
+export trait Queries {
+    function plan(&self, q: ptr<Query>, around: ptr<Scope>, reaches_out: ptr<bool>) -> Result<ptr<Plan>, string>
+}
+
+export struct Binder { arena: ptr<Arena>, scope: ptr<Scope>, queries: dyn Queries }
+
+impl Binder {
+    function node(&self, e: Expr) -> ptr<Expr> { return self.arena[0].make(e) }
+
+    function bind_all(&self, all: List<ptr<Expr>>) -> Result<List<ptr<Expr>>, string> {
+        using out: List<ptr<Expr>> = List.new()
+        for e in all.items() { out.push(self.bind(e)?) }
+        return Result.Ok(self.arena[0].list(out.items()))
+    }
+
+    function bind(&self, e: ptr<Expr>) -> Result<ptr<Expr>, string> {
+        if e == null { return Result.Ok(e) }
+        match e[0] {
+            Expr.Literal(_) => { return Result.Ok(e) }
+            Expr.Slot(_, _) => { return Result.Ok(e) }
+            Expr.Name(table, name, _) => { return self.name(table, name) }
+            Expr.Taken(a, kind) => {
+                let x: ptr<Expr> = self.bind(a)?
+                return Result.Ok(self.node(Expr.Taken(x, kind)))
+            }
+            Expr.Binary(op, a, b) => {
+                let x: ptr<Expr> = self.bind(a)?
+                let y: ptr<Expr> = self.bind(b)?
+                return Result.Ok(self.binary(op, x, y))
+            }
+            Expr.Negate(a) => {
+                let x: ptr<Expr> = self.bind(a)?
+                return Result.Ok(self.node(Expr.Negate(x)))
+            }
+            Expr.Flip(a) => {
+                let x: ptr<Expr> = self.bind(a)?
+                return Result.Ok(self.node(Expr.Flip(x)))
+            }
+            Expr.Not(a) => {
+                let x: ptr<Expr> = self.bind(a)?
+                return Result.Ok(self.node(Expr.Not(x)))
+            }
+            Expr.Like(a, b, c) => {
+                let x: ptr<Expr> = self.bind(a)?
+                let y: ptr<Expr> = self.bind(b)?
+                let z: ptr<Expr> = self.bind(c)?
+                return Result.Ok(self.node(Expr.Like(x, y, z)))
+            }
+            Expr.In(a, list) => {
+                let x: ptr<Expr> = self.bind(a)?
+                # The kind of x decides. What kind a column in the list has does not.
+                let kind: Affinity = shared_kind(kind_of(x), Option.None)
+                using items: List<ptr<Expr>> = List.new()
+                for item in list[0].items() { items.push(self.node(Expr.Taken(self.bind(item)?, kind))) }
+                return Result.Ok(self.node(Expr.In(x, self.arena[0].make(self.arena[0].list(items.items())))))
+            }
+            Expr.InQuery(a, q) => {
+                let x: ptr<Expr> = self.bind(a)?
+                let sub: ptr<Subquery> = self.subquery(q)?
+                let plan: ptr<Plan> = sub[0].plan as ptr<Plan>
+                if plan[0].names.len != 1 {
+                    return Result.Err("sub-select returns " + plan[0].names.len + " columns - expected 1")
+                }
+                # As in `x = column`.
+                sub[0].taken = shared_kind(kind_of(x), known_kind(plan[0].kinds.at(0)))
+                return Result.Ok(self.node(Expr.InQuery(self.node(Expr.Taken(x, sub[0].taken)), sub)))
+            }
+            Expr.Exists(q) => {
+                let sub: ptr<Subquery> = self.subquery(q)?
+                return Result.Ok(self.node(Expr.Exists(sub)))
+            }
+            Expr.Scalar(q) => {
+                let sub: ptr<Subquery> = self.subquery(q)?
+                let plan: ptr<Plan> = sub[0].plan as ptr<Plan>
+                if plan[0].names.len != 1 {
+                    return Result.Err("sub-select returns " + plan[0].names.len + " columns - expected 1")
+                }
+                return Result.Ok(self.node(Expr.Scalar(sub)))
+            }
+            Expr.Case(c) => { return self.case_of(c) }
+            Expr.Cast(a, kind) => {
+                let x: ptr<Expr> = self.bind(a)?
+                return Result.Ok(self.node(Expr.Cast(x, kind)))
+            }
+            Expr.Call(c) => { return self.call(c) }
+        }
+    }
+
+    function binary(&self, op: Op, x: ptr<Expr>, y: ptr<Expr>) -> ptr<Expr> {
+        match op {
+            Op.Eq => {}
+            Op.Ne => {}
+            Op.Lt => {}
+            Op.Le => {}
+            Op.Gt => {}
+            Op.Ge => {}
+            Op.Is => {}
+            Op.IsNot => {}
+            _ => { return self.node(Expr.Binary(op, x, y)) }
+        }
+        return self.node(Expr.Binary(op, self.taken_like(x, y), self.taken_like(y, x)))
+    }
+
+    # x as it is compared with y: next to a column of numbers a text is read as
+    # a number, and next to a column of text a plain value is taken as text.
+    function taken_like(&self, x: ptr<Expr>, y: ptr<Expr>) -> ptr<Expr> {
+        let own: Option<Affinity> = kind_of(x)
+        match kind_of(y) {
+            Option.None => { return x }
+            Option.Some(kind) => {
+                if is_number_kind(kind) {
+                    match own {
+                        Option.Some(k) => { if is_number_kind(k) { return x } }
+                        Option.None => {}
+                    }
+                    return self.node(Expr.Taken(x, Affinity.Numeric))
+                }
+                if kind == Affinity.Text and own.is_none() { return self.node(Expr.Taken(x, Affinity.Text)) }
+                return x
+            }
+        }
+    }
+
+    function subquery(&self, q: ptr<Subquery>) -> Result<ptr<Subquery>, string> {
+        let mut reaches: bool = false
+        let plan: ptr<Plan> = self.queries.plan(q[0].query, self.scope, &reaches)?
+        return Result.Ok(self.arena[0].make(Subquery {
+            query: q[0].query, plan: plan as ptr<u8>, correlated: reaches, rows: null, done: false, value: Value.Null, taken: Affinity.Computed
+        }))
+    }
+
+    # `CASE x WHEN y` becomes `CASE WHEN x = y`.
+    function case_of(&self, c: ptr<CaseExpr>) -> Result<ptr<Expr>, string> {
+        let subject: ptr<Expr> = self.bind(c[0].subject)?
+        using whens: List<ptr<Expr>> = List.new()
+        for w in c[0].whens.items() {
+            let x: ptr<Expr> = self.bind(w)?
+            whens.push(if subject == null { x } else { self.binary(Op.Eq, subject, x) })
+        }
+        let thens: List<ptr<Expr>> = self.bind_all(c[0].thens)?
+        let other: ptr<Expr> = self.bind(c[0].other)?
+        return Result.Ok(self.node(Expr.Case(self.arena[0].make(CaseExpr {
+            subject: null, whens: self.arena[0].list(whens.items()), thens: thens, other: other
+        }))))
+    }
+
+    function call(&self, c: ptr<CallExpr>) -> Result<ptr<Expr>, string> {
+        let total: Total = find_total(c[0].name, c[0].args.len, c[0].star)
+        if total != Total.None { return self.total_call(c, total) }
+        let rule: FuncRule = find_function(c[0].name)
+        if rule.does == Func.Unknown {
+            if find_total(c[0].name, 1, false) != Total.None {
+                return Result.Err("wrong number of arguments to function " + c[0].name + "()")
+            }
+            return Result.Err("no such function: " + c[0].name)
+        }
+        if c[0].star or c[0].args.len < rule.least or c[0].args.len > rule.most {
+            return Result.Err("wrong number of arguments to function " + c[0].name + "()")
+        }
+        let args: List<ptr<Expr>> = self.bind_all(c[0].args)?
+        return Result.Ok(self.node(Expr.Call(self.arena[0].make(CallExpr {
+            name: c[0].name, args: args, star: false, distinct: false, at: c[0].at, does: rule.does
+        }))))
+    }
+
+    # sum(x) becomes the slot that the grouping puts it in.
+    function total_call(&self, c: ptr<CallExpr>, does: Total) -> Result<ptr<Expr>, string> {
+        if not self.scope[0].totals { return Result.Err("misuse of aggregate: " + c[0].name + "()") }
+        self.scope[0].totals = false
+        let args: List<ptr<Expr>> = self.bind_all(c[0].args)?
+        self.scope[0].totals = true
+        let out: ptr<Value> = self.arena[0].make(Value.Null)
+        self.scope[0].specs.push(Spec {
+            does: does, arg: if args.len > 0 { args.at(0) } else { null }, between: if args.len > 1 { args.at(1) } else { null },
+            distinct: c[0].distinct, out: out
+        })
+        return Result.Ok(self.node(Expr.Slot(out, Affinity.Computed)))
+    }
+
+    function name(&self, table: string, name: string) -> Result<ptr<Expr>, string> {
+        let mut scope: ptr<Scope> = self.scope
+        while scope != null {
+            let mut found: ptr<Expr> = null
+            for i in 0..scope[0].items.len {
+                let item: Item = scope[0].items.at(i)
+                if table != "" and not same_word(item.alias, table) { continue }
+                let at: i32 = find_column(item, name)
+                if at < 0 { continue }
+                if found != null { return Result.Err("ambiguous column name: " + full_name(table, name)) }
+                let kind: Affinity = if at < item.kinds.len { item.kinds.at(at) } else { Affinity.Integer }
+                found = self.node(Expr.Slot(item.slots + at, kind))
+                scope[0].mask = scope[0].mask | (1 as i64 << i)
+            }
+            if found != null {
+                let mut s: ptr<Scope> = self.scope
+                while s != scope {
+                    s[0].reaches_out = true
+                    s = s[0].around
+                }
+                return Result.Ok(found)
+            }
+            if scope == self.scope and table == "" {
+                for r in scope[0].results.items() {
+                    if r.expr == null or not same_word(r.alias, name) { continue }
+                    # The names of the result are not seen inside of it.
+                    let results: List<ResultItem> = scope[0].results
+                    scope[0].results = List.new()
+                    let bound = self.bind(r.expr)
+                    scope[0].results = results
+                    return bound
+                }
+            }
+            scope = scope[0].around
+        }
+        return Result.Err("no such column: " + full_name(table, name))
+    }
+}
+
+function full_name(table: string, name: string) -> string { return if table == "" { name } else { table + "." + name } }
+
+# The place of a column among the slots of the item, or -1. The rowid is after
+# the last one.
+export function find_column(item: Item, name: string) -> i32 {
+    for i in 0..item.names.len { if same_word(item.names.at(i), name) { return i } }
+    if item.table != null and (same_word(name, "rowid") or same_word(name, "oid") or same_word(name, "_rowid_")) { return item.names.len }
+    return -1
+}
+
+export function is_number_kind(k: Affinity) -> bool {
+    match k {
+        Affinity.Integer => { return true }
+        Affinity.Real => { return true }
+        Affinity.Numeric => { return true }
+        _ => { return false }
+    }
+}
+
+function known_kind(k: Affinity) -> Option<Affinity> { return if k == Affinity.Computed { Option.None } else { Option.Some(k) } }
+
+# How two values are taken before they are compared, when a and b are the kinds
+# of their columns.
+function shared_kind(a: Option<Affinity>, b: Option<Affinity>) -> Affinity {
+    let x: Affinity = a.value_or(Affinity.Computed)
+    let y: Affinity = b.value_or(Affinity.Computed)
+    if is_number_kind(x) or is_number_kind(y) { return Affinity.Numeric }
+    if a.is_none() { return y }
+    return if b.is_none() { x } else { Affinity.Any }
+}
+
+# The kind of the column that an expression is. A computed value has none.
+export function kind_of(e: ptr<Expr>) -> Option<Affinity> {
+    match e[0] {
+        Expr.Slot(_, kind) => { return known_kind(kind) }
+        Expr.Cast(_, kind) => { return Option.Some(kind) }
+        Expr.Scalar(q) => {
+            let plan: ptr<Plan> = q[0].plan as ptr<Plan>
+            return known_kind(plan[0].kinds.at(0))
+        }
+        _ => { return Option.None }
+    }
+}

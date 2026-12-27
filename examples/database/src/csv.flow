@@ -1,0 +1,105 @@
+# Reads a CSV file into a table.
+
+import std.list { List }
+import std.result { Result }
+import std.strings { Text, length }
+import .arena { Arena }
+import .catalog { Table }
+import .database { Database, Sink }
+
+# The fields of a CSV text, one record at a time. Quotes hold commas, line ends
+# and doubled quotes.
+export struct CsvReader { text: string, at: i32, n: i32 }
+
+impl CsvReader {
+    function new(text: string) -> CsvReader { return CsvReader { text: text, at: 0, n: length(text) } }
+
+    # The next record, with fields in the arena, or an empty list at the end.
+    function record(&self, arena: ptr<Arena>, out: ptr<List<string>>) -> bool {
+        out[0].clear()
+        if self.at >= self.n { return false }
+        let p: ptr<u8> = self.text as ptr<u8>
+        using field = Text.new()
+        while true {
+            field.clear()
+            if self.at < self.n and p[self.at] == 34 {
+                self.at = self.at + 1
+                while self.at < self.n {
+                    let c: i32 = p[self.at] as i32
+                    self.at = self.at + 1
+                    if c == 34 {
+                        if self.at >= self.n or p[self.at] != 34 { break }
+                        self.at = self.at + 1
+                    }
+                    field.add_byte(c)
+                }
+            }
+            while self.at < self.n and p[self.at] != 44 and p[self.at] != 10 {
+                if p[self.at] != 13 { field.add_byte(p[self.at] as i32) }
+                self.at = self.at + 1
+            }
+            out[0].push(arena[0].keep(field.view()))
+            let more: bool = self.at < self.n and p[self.at] == 44
+            self.at = self.at + 1
+            if not more { return true }
+        }
+        return true
+    }
+}
+
+function quoted(text: string, mark: i32, out: ptr<Text>) {
+    out[0].add_byte(mark)
+    let p: ptr<u8> = text as ptr<u8>
+    for i in 0..length(text) {
+        if p[i] as i32 == mark { out[0].add_byte(mark) }
+        out[0].add_byte(p[i] as i32)
+    }
+    out[0].add_byte(mark)
+}
+
+# Adds the records to the table. A table that is not there is made, and the
+# first record names its columns. The whole file goes in, or nothing does.
+export function import_csv(db: ptr<Database>, text: string, table: string, sink: dyn Sink) -> Result<i64, string> {
+    using arena = Arena.new()
+    using fields: List<string> = List.new()
+    using sql = Text.new()
+    let mut reader: CsvReader = CsvReader.new(text)
+    let own: bool = not db[0].in_transaction
+    if own { db[0].run("BEGIN", sink)? }
+    if db[0].catalog[0].find(table) == null {
+        if not reader.record(&arena, &fields) { return Result.Err("the file is empty") }
+        sql.add("CREATE TABLE ")
+        quoted(table, 34, &sql)
+        sql.add("(")
+        for i in 0..fields.len {
+            if i > 0 { sql.add(", ") }
+            quoted(fields.at(i), 34, &sql)
+            sql.add(" TEXT")
+        }
+        sql.add(")")
+        db[0].run(sql.view(), sink)?
+    }
+    let t: ptr<Table> = db[0].catalog[0].find(table)
+    let width: i32 = t[0].columns.len
+    let mut count: i64 = 0
+    while reader.record(&arena, &fields) {
+        sql.clear()
+        sql.add("INSERT INTO ")
+        quoted(table, 34, &sql)
+        sql.add(" VALUES(")
+        for i in 0..width {
+            if i > 0 { sql.add(",") }
+            if i < fields.len { quoted(fields.at(i), 39, &sql) } else { sql.add("NULL") }
+        }
+        sql.add(")")
+        match db[0].run(sql.view(), sink) {
+            Result.Ok(_) => { count = count + 1 }
+            Result.Err(e) => {
+                if own { db[0].run("ROLLBACK", sink)? }
+                return Result.Err("record " + (count + 1) + ": " + e)
+            }
+        }
+    }
+    if own { db[0].run("COMMIT", sink)? }
+    return Result.Ok(count)
+}

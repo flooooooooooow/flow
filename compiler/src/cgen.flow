@@ -298,7 +298,30 @@ function flowc_cgen_puts(w: ptr<CgenBuf>, s: string) {
     }
 }
 
+# 1 for a C keyword that no Flow type or operator is written as.
+function flowc_cgen_is_c_word(src: ptr<u8>, s: i32, e: i32) -> i32 {
+    let c: u8 = src[s]
+    # a c d e g i l r s t u v
+    if c == 97 { return flowc_cgen_span_is(src, s, e, "auto") }
+    if c == 99 { return flowc_cgen_span_is(src, s, e, "case") + flowc_cgen_span_is(src, s, e, "char") }
+    if c == 100 { return flowc_cgen_span_is(src, s, e, "default") + flowc_cgen_span_is(src, s, e, "do") }
+    if c == 103 { return flowc_cgen_span_is(src, s, e, "goto") }
+    if c == 105 { return flowc_cgen_span_is(src, s, e, "int") + flowc_cgen_span_is(src, s, e, "inline") }
+    if c == 108 { return flowc_cgen_span_is(src, s, e, "long") }
+    if c == 114 { return flowc_cgen_span_is(src, s, e, "register") }
+    if c == 115 { return flowc_cgen_span_is(src, s, e, "short") + flowc_cgen_span_is(src, s, e, "signed") + flowc_cgen_span_is(src, s, e, "static") + flowc_cgen_span_is(src, s, e, "switch") }
+    if c == 116 { return flowc_cgen_span_is(src, s, e, "typedef") }
+    if c == 117 { return flowc_cgen_span_is(src, s, e, "union") + flowc_cgen_span_is(src, s, e, "unsigned") }
+    if c == 118 { return flowc_cgen_span_is(src, s, e, "volatile") }
+    return 0
+}
+
+# A C keyword that Flow uses as a name gets `_flow_` in front, wherever it is
+# written.
 function flowc_cgen_put_span(w: ptr<CgenBuf>, src: ptr<u8>, start: i32, end: i32) {
+    if end - start >= 2 and end - start <= 8 and flowc_cgen_is_c_word(src, start, end) == 1 {
+        flowc_cgen_puts(w, "_flow_")
+    }
     let mut i: i32 = start
     while i < end {
         flowc_cgen_putc(w, src[i])

@@ -6,6 +6,7 @@
 #   spirv     `flow mlir <args>` with --emit-spirv; exit status and SPIR-V bytes
 #   pipeline  the mlir-opt --pass-pipeline for the flags (--print-pass-pipeline)
 #   out       `flow <args>`; filtered stdout and stderr, and the exit status
+#   away      copies the first argument to @WORK@ and runs `flow <the rest>` there
 #   native-x86  `flow <args>`; assertions and build evidence on Linux x86-64
 # @WORK@ is replaced by the case's scratch directory.
 
@@ -116,3 +117,6 @@ x86_authored_scalar_loop native-x86 tool tests/mlir_commands/x86_authored_scalar
 x86_authored_import native-x86 tool tests/mlir_commands/x86_authored_import.flow
 quotient_llvm_lowering native-x86 tool tests/mlir_commands/quotient_llvm_lowering.flow
 wasm32_increment out tool tests/mlir_commands/wasm32_increment.flow --evidence @WORK@/evidence.txt
+
+# The standard library is found from a directory outside the repository.
+run_away away tests/cgen/std_list.flow run --backend mlir std_list.flow

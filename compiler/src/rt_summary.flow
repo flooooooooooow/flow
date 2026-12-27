@@ -682,6 +682,30 @@ export function flowc_rt_summary_collect(arena: AstArena, root: i32, src: ptr<u8
         }
         item = arena.nodes[item].next
     }
+    # Where the bits of each call come from: a function here, or the known
+    # bits of an imported one. Names are looked up once.
+    let to: ptr<i32> = malloc((RT_MAX_FN * RT_MAX_CALLS * 4) as i64) as ptr<i32>
+    let known: ptr<i32> = malloc((RT_MAX_FN * RT_MAX_CALLS * 4) as i64) as ptr<i32>
+    let mut f0: i32 = 0
+    while f0 < nfn {
+        let mut c0: i32 = f0 * RT_MAX_CALLS
+        let last: i32 = c0 + ncall[f0]
+        while c0 < last {
+            known[c0] = 0
+            to[c0] = rt_local_index(src, ns, ne, nfn, call_s[c0], call_e[c0])
+            if to[c0] < 0 {
+                to[c0] = rt_method_index(src, ns, ne, nfn, call_s[c0], call_e[c0])
+            }
+            if to[c0] < 0 {
+                let off: i32 = flowc_rt_summary_find(buf, len, src, call_s[c0], call_e[c0])
+                if off >= 0 {
+                    known[c0] = flowc_rt_summary_bits(buf, off)
+                }
+            }
+            c0 = c0 + 1
+        }
+        f0 = f0 + 1
+    }
     let mut changed: i32 = 1
     let mut guard: i32 = 0
     while changed == 1 and guard < 5 * nfn + 1 {
@@ -693,21 +717,8 @@ export function flowc_rt_summary_collect(arena: AstArena, root: i32, src: ptr<u8
             let ce: ptr<i32> = call_e + (i * RT_MAX_CALLS)
             let mut j: i32 = 0
             while j < ncall[i] {
-                let mut add: i32 = 0
-                let loc: i32 = rt_local_index(src, ns, ne, nfn, cs[j], ce[j])
-                if loc >= 0 {
-                    add = bits[loc]
-                } else {
-                    let meth: i32 = rt_method_index(src, ns, ne, nfn, cs[j], ce[j])
-                    if meth >= 0 {
-                        add = bits[meth]
-                    } else {
-                        let off: i32 = flowc_rt_summary_find(buf, len, src, cs[j], ce[j])
-                        if off >= 0 {
-                            add = flowc_rt_summary_bits(buf, off)
-                        }
-                    }
-                }
+                let target: i32 = to[i * RT_MAX_CALLS + j]
+                let add: i32 = if target >= 0 { bits[target] } else { known[i * RT_MAX_CALLS + j] }
                 if add != 0 and (bits[i] & add) != add {
                     if bits[i] == 0 {
                         ps[i] = cs[j]
@@ -727,6 +738,8 @@ export function flowc_rt_summary_collect(arena: AstArena, root: i32, src: ptr<u8
         n = rt_put_one(buf, cap, n, src, ns[k], ne[k], bits[k], domain[k], ps[k], pe[k])
         k = k + 1
     }
+    free(to as ptr<u8>)
+    free(known as ptr<u8>)
     free(raw_ns)
     free(raw_ne)
     free(raw_bits)

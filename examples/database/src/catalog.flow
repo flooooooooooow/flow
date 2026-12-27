@@ -4,10 +4,10 @@
 
 import std.list { List }
 import std.result { Result }
-import std.strings { length, same_word }
+import std.strings { same_word }
 import .arena { Arena }
-import .ast { Affinity, ColumnDef, CreateIndex, CreateTable, Statement }
-import .btree { Bytes, Cursor, Tree }
+import .ast { ColumnDef, CreateIndex, CreateTable, Statement }
+import .btree { Cursor, Tree }
 import .pager { Pager }
 import .parser { parse }
 import .record { Buffer, read_record, rowid_at }
@@ -179,7 +179,7 @@ impl Catalog {
         self.write("table", t[0].name, t[0].name, Tree.create(self.pager).root, sql)
         for i in 0..keys.len {
             keys.at(i).free()
-            let mut number: string = "" + (i + 1)
+            let number: string = "" + (i + 1)
             self.write("index", "autoindex_" + t[0].name + "_" + number, t[0].name, Tree.create(self.pager).root, "")
         }
         return Result.Ok(true)

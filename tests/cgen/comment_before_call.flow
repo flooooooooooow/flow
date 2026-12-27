@@ -1,0 +1,27 @@
+# A comment that ends in a full stop, right before a method call.
+import std.list { List }
+
+struct Box { xs: List<i32> }
+
+impl Box {
+    function add(&self, n: i32) -> i32 {
+        let last: i32 = n
+        # This one goes in.
+        self.xs.push(last)
+        # So does this one, "twice".
+        self.put(n)
+        let text: string = "# no comment."
+        self.put(n) # a comment.
+        self.put(n)
+        return self.xs.len
+    }
+    function put(&self, n: i32) { self.xs.push(n) }
+}
+
+function main() -> i32 {
+    let mut b = Box { xs: List.new() }
+    println(b.add(3))
+    # Done.
+    b.xs.free()
+    return 0
+}

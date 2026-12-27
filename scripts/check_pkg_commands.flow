@@ -403,6 +403,14 @@ function cases_build() {
     run0(args1("build"))
     finish()
 
+    # The project is outside the repository and one option is a wrong one.
+    begin_outside("build_options")
+    manifest("options", "")
+    hello_main()
+    run0(argsw("build -O3 --release"))
+    run0(argsw("build --backend nothing"))
+    finish()
+
     begin("pkg_build_release")
     manifest("relbuild", "")
     hello_main()

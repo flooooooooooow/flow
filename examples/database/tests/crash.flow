@@ -1,0 +1,84 @@
+# A process that is killed in the middle of its transactions leaves a database
+# with all of a transaction or none of it. Each one moves money between two
+# accounts, so the sum stays.
+
+import database.database { Database, Sink }
+import database.value { Value }
+
+extern {
+    function fork() -> i32
+    function kill(pid: i32, signal: i32) -> i32
+    function waitpid(pid: i32, status: ptr<i32>, options: i32) -> i32
+    function usleep(us: i32) -> i32
+    function _exit(code: i32) -> void
+    function remove(path: string) -> i32
+}
+
+const PATH: string = "crash_test.db"
+const ROUNDS: i32 = 25
+
+struct Last { value: i64 }
+
+impl Sink for Last {
+    function columns(&self, names: &[string]) {}
+    function row(&self, values: &[Value]) { self.value = values[0].int() }
+    function note(&self, text: string) {}
+}
+
+function ask(db: ptr<Database>, sql: string) -> i64 {
+    let mut last: Last = Last { value: -1 }
+    db[0].run(sql, &last as dyn Sink).must(sql)
+    return last.value
+}
+
+function move_money(seed: i32) {
+    using db = Database.open(PATH).must("open in the child")
+    let mut n: i32 = seed
+    while true {
+        n = (n * 1103 + 12345) % 1000003
+        let from: string = "" + (n % 300 + 1)
+        let to: string = "" + (n / 7 % 300 + 1)
+        ask(&db, "BEGIN")
+        ask(&db, "UPDATE account SET cents = cents - 5, note = note || 'x' WHERE id = " + from)
+        ask(&db, "UPDATE account SET cents = cents + 5 WHERE id = " + to)
+        ask(&db, "INSERT INTO moved(a, b) VALUES(" + from + ", " + to + ")")
+        ask(&db, "COMMIT")
+    }
+}
+
+function main() -> i32 {
+    remove(PATH)
+    let mut bad: i32 = 0
+    let mut moves: i64 = 0
+    {
+        using db = Database.open(PATH).must("open")
+        ask(&db, "CREATE TABLE account(id INTEGER PRIMARY KEY, cents INT, note TEXT); CREATE TABLE moved(a INT, b INT); CREATE INDEX by_note ON account(note)")
+        ask(&db, "BEGIN")
+        for i in 0..300 { ask(&db, "INSERT INTO account(cents, note) VALUES(1000, 'account " + i + "')") }
+        ask(&db, "COMMIT")
+    }
+    for round in 0..ROUNDS {
+        let child: i32 = fork()
+        if child == 0 {
+            move_money(round * 7919 + 1)
+            _exit(0)
+        }
+        usleep(15000 + round * 1777 % 9000)
+        kill(child, 9)
+        waitpid(child, null, 0)
+        using db = Database.open(PATH).must("open after a crash")
+        let sum: i64 = ask(&db, "SELECT sum(cents) FROM account")
+        let problem: string = db.check()
+        let now: i64 = ask(&db, "SELECT count(*) FROM moved")
+        if sum != 300000 or problem != "" or now < moves {
+            println("round " + round + ": the sum is " + sum + ", " + now + " moves after " + moves + " " + problem)
+            bad = bad + 1
+        }
+        moves = now
+    }
+    if moves == 0 { println("no transaction was finished") bad = bad + 1 }
+    remove(PATH)
+    remove(PATH + "-journal")
+    println(if bad == 0 { "crash ok" } else { "crash failed" })
+    return bad
+}

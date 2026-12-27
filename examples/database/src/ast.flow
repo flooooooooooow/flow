@@ -4,7 +4,7 @@
 import std.list { List }
 import .value { Value }
 
-export enum Op { Add, Sub, Mul, Div, Mod, Concat, Eq, Ne, Lt, Le, Gt, Ge, And, Or, Is, IsNot }
+export enum Op { Add, Sub, Mul, Div, Mod, Concat, Eq, Ne, Lt, Le, Gt, Ge, And, Or, Is, IsNot, BitAnd, BitOr, Shl, Shr }
 
 export enum Expr {
     Literal(Value),
@@ -17,6 +17,7 @@ export enum Expr {
     Taken(ptr<Expr>, Affinity),
     Binary(Op, ptr<Expr>, ptr<Expr>),
     Negate(ptr<Expr>),
+    Flip(ptr<Expr>),
     Not(ptr<Expr>),
     # the text, the pattern and an escape character or null
     Like(ptr<Expr>, ptr<Expr>, ptr<Expr>),
@@ -30,7 +31,9 @@ export enum Expr {
 }
 
 # What a column makes of the values stored in it.
-export enum Affinity { Integer, Real, Text, Numeric, Any }
+# What the declared type of a column does to its values. Any leaves them alone,
+# and so does Computed, which is no column at all.
+export enum Affinity { Integer, Real, Text, Numeric, Any, Computed }
 
 export struct CaseExpr {
     # null for `CASE WHEN test THEN ...`
@@ -64,7 +67,9 @@ export struct Subquery {
     # A ptr<RowTable> with what it gave, for IN.
     rows: ptr<u8>,
     done: bool,
-    value: Value
+    value: Value,
+    # How IN takes the rows before it compares.
+    taken: Affinity
 }
 
 export struct OrderTerm { expr: ptr<Expr>, down: bool }

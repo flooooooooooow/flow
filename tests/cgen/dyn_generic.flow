@@ -1,0 +1,57 @@
+# `dyn` made inside a generic function, from a type that is only known by its
+# trait, and a function kept in a local without a type.
+trait Step {
+    function go(&self, n: i32) -> i32
+    function name(self) -> string
+    function reset(&self)
+}
+
+struct Add { x: i32 }
+struct Mul { y: i32 }
+struct Pair<T> { a: T, b: T }
+
+impl Step for Add {
+    function go(&self, n: i32) -> i32 {
+        self.x = self.x + n
+        return self.x
+    }
+    function name(self) -> string { return "add" }
+    function reset(&self) { self.x = 0 }
+}
+
+impl Step for Mul {
+    function go(&self, n: i32) -> i32 {
+        self.y = self.y * n
+        return self.y
+    }
+    function name(self) -> string { return "mul" }
+    function reset(&self) { self.y = 1 }
+}
+
+impl<T> Step for Pair<T> {
+    function go(&self, n: i32) -> i32 { return n + (sizeof<T>() as i32) }
+    function name(self) -> string { return "pair" }
+    function reset(&self) {}
+}
+
+function boxed<S: Step>(s: ptr<S>) -> dyn Step { return s as dyn Step }
+
+function pair_of<T>(p: ptr<Pair<T>>) -> dyn Step { return p as dyn Step }
+
+function double(n: i32) -> i32 { return n * 2 }
+
+struct Hook { f: (i32) -> i32 }
+
+function main() -> i32 {
+    let mut a = Add { x: 3 }
+    let mut m = Mul { y: 3 }
+    let mut p = Pair<f64> { a: 1.0, b: 2.0 }
+    let steps: array<dyn Step, 3> = [boxed(&a), boxed(&m), pair_of(&p)]
+    for s in steps { println(s.name(), s.go(5)) }
+    steps[1].reset()
+    println(a.x, m.y)
+    let h = Hook { f: double }
+    let f = h.f
+    println(f(21))
+    return 0
+}

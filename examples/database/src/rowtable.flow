@@ -3,7 +3,7 @@
 
 import std.list { List }
 import .arena { Arena }
-import .value { Value, hash_value }
+import .value { Blob, Value, hash_value }
 
 export struct RowTable {
     arena: ptr<Arena>,
@@ -127,6 +127,7 @@ export function copy_row(arena: ptr<Arena>, row: ptr<Value>, n: i32) -> ptr<Valu
 export function keep_value(arena: ptr<Arena>, v: Value) -> Value {
     match v {
         Value.Str(s) => { return Value.Str(arena[0].keep(s)) }
+        Value.Blob(b) => { return Value.Blob(Blob { data: arena[0].text(b.data, b.len) as ptr<u8>, len: b.len }) }
         _ => { return v }
     }
 }

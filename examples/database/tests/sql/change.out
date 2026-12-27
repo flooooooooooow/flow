@@ -1,0 +1,56 @@
+1|x|1.0|7|real|integer
+2|y|2.5|7|real|integer
+3|z|3.0|42|real|integer
+Error: UNIQUE constraint failed: t.b
+Error: CHECK constraint failed: c > 0
+Error: NOT NULL constraint failed: t.d
+Error: UNIQUE constraint failed: t.a
+Error: datatype mismatch
+Error: UNIQUE constraint failed: t.b
+3
+Error: table t has no column named nope
+Error: table t has 4 columns but 2 values were supplied
+Error: 1 values for 2 columns
+Error: no such table: nope
+1|y|9.0|7
+3|z|3.0|42
+1|y!|18.0|7
+3|z|3.0|42
+Error: UNIQUE constraint failed: t.b
+11|y!|18.0|7
+13|z|3.0|42
+13
+11|y!|18.0|7
+2
+1
+2
+0
+Error: UNIQUE constraint failed: u.x
+Error: index uy already exists
+2|two
+1|one
+2|two
+1|1|one
+2|2|two
+3|2|deux
+4|11|one
+5|12|two
+6|12|deux
+2|two
+12|two
+Error: no such table: u
+Error: table t already exists
+Error: UNIQUE constraint failed: v.b
+|3
+|4
+1|1
+1|2
+2|
+2|
+Error: no such column: nope
+Error: no such column: v.nope
+Error: no such function: nope
+Error: near "FROM": syntax error
+Error: near ";": syntax error
+Error: cannot commit - no transaction is active
+Error: cannot rollback - no transaction is active

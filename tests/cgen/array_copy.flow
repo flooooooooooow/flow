@@ -1,0 +1,25 @@
+# `let` copies an array, with its type written or not.
+struct S { v: array<i32, 2>, g: array<array<i32, 2>, 2> }
+
+function main() -> i32 {
+    let a: array<i32, 2> = [1, 2]
+    let mut b = a
+    b[0] = 9
+    println(a[0], b[0], len(b))
+    let s = S { v: a, g: [[1, 2], [3, 4]] }
+    let mut c = s.v
+    c[1] = 5
+    println(s.v[1], c[1])
+    let mut row = s.g[1]
+    row[0] = 7
+    println(s.g[1][0], row[0])
+    let p: ptr<S> = &s
+    let mut d = p[0].v
+    d[0] = 8
+    println(s.v[0], d[0])
+    let e = [4, 5]
+    let mut f = e
+    f[0] = 6
+    println(e[0], f[0])
+    return 0
+}

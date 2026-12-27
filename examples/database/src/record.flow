@@ -1,7 +1,7 @@
 # Rows and index keys as bytes.
 #
-# A record is one part for each value: a tag, then its bytes. Text ends with a
-# zero byte, so that a value read from a page can point into the page.
+# A record is one part for each value: a tag, then its bytes. A text and a blob
+# end with a zero byte, so that a value read from a page can point into the page.
 #
 # An index key keeps the order of its values under memcmp. A number is its
 # whole part and the rest, so 1 and 1.0 have the same key and large integers
@@ -10,7 +10,7 @@
 import .ast { Affinity }
 import .btree { Bytes }
 import .pager { get_u32, set_u32 }
-import .value { Value, real_to_int, read_number, show_real }
+import .value { Blob, Value, real_to_int, read_number }
 import .arena { Arena }
 import std.strings { Text, length }
 
@@ -27,12 +27,14 @@ const T_I32: i32 = 2
 const T_I64: i32 = 3
 const T_REAL: i32 = 4
 const T_TEXT: i32 = 5
+const T_BLOB: i32 = 6
 
 const K_NULL: i32 = 8
 const K_LOW: i32 = 16
 const K_NUMBER: i32 = 17
 const K_HIGH: i32 = 18
 const K_TEXT: i32 = 32
+const K_BLOB: i32 = 40
 
 const TWO_63: f64 = 9223372036854775808.0
 
@@ -93,6 +95,12 @@ impl Buffer {
                 set_u32(self.grow(4), 0, n)
                 memcpy(self.grow(n + 1), s as ptr<u8>, n as i64 + 1)
             }
+            Value.Blob(b) => {
+                self.byte(T_BLOB)
+                set_u32(self.grow(4), 0, b.len)
+                memcpy(self.grow(b.len), b.data, b.len as i64)
+                self.byte(0)
+            }
         }
     }
 
@@ -121,6 +129,16 @@ impl Buffer {
                 self.byte(K_TEXT)
                 let n: i32 = length(s)
                 memcpy(self.grow(n + 1), s as ptr<u8>, n as i64 + 1)
+            }
+            # Two zero bytes end it, so a zero byte inside gets 255 behind it.
+            Value.Blob(b) => {
+                self.byte(K_BLOB)
+                for i in 0..b.len {
+                    self.byte(b.data[i] as i32)
+                    if b.data[i] == 0 { self.byte(255) }
+                }
+                self.byte(0)
+                self.byte(0)
             }
         }
     }
@@ -185,6 +203,9 @@ export function read_record(record: Bytes, out: ptr<Value>, n: i32) {
         } elif tag == T_TEXT {
             out[i] = Value.Str((p + (at + 4)) as string)
             at = at + 5 + get_u32(p, at)
+        } elif tag == T_BLOB {
+            out[i] = Value.Blob(Blob { data: p + (at + 4), len: get_u32(p, at) })
+            at = at + 5 + get_u32(p, at)
         } else {
             out[i] = Value.Null
         }
@@ -199,6 +220,7 @@ function whole_number(r: f64) -> bool { return r >= -9e15 and r <= 9e15 and r ==
 export function take_as(v: Value, kind: Affinity, arena: ptr<Arena>) -> Value {
     match kind {
         Affinity.Any => { return v }
+        Affinity.Computed => { return v }
         Affinity.Text => {
             match v {
                 Value.Int(_) => { return Value.Str(as_text(v, arena)) }
@@ -231,15 +253,27 @@ export function take_as(v: Value, kind: Affinity, arena: ptr<Arena>) -> Value {
 export function cast_to(v: Value, kind: Affinity, arena: ptr<Arena>) -> Value {
     if v.is_null() { return v }
     match kind {
-        Affinity.Any => { return v }
+        Affinity.Any => { return Value.Blob(as_blob(v, arena)) }
+        Affinity.Computed => { return v }
         Affinity.Text => { return Value.Str(as_text(v, arena)) }
         Affinity.Integer => { return Value.Int(v.int()) }
         Affinity.Real => { return Value.Real(v.real()) }
         Affinity.Numeric => {
             match v {
-                Value.Str(s) => { return take_as(read_number(s).value, kind, arena) }
-                _ => { return v }
+                Value.Int(_) => { return v }
+                Value.Real(_) => { return v }
+                _ => { return take_as(v.number(), kind, arena) }
             }
+        }
+    }
+}
+
+export function as_blob(v: Value, arena: ptr<Arena>) -> Blob {
+    match v {
+        Value.Blob(b) => { return b }
+        _ => {
+            let s: string = as_text(v, arena)
+            return Blob { data: s as ptr<u8>, len: length(s) }
         }
     }
 }
@@ -247,6 +281,7 @@ export function cast_to(v: Value, kind: Affinity, arena: ptr<Arena>) -> Value {
 export function as_text(v: Value, arena: ptr<Arena>) -> string {
     match v {
         Value.Str(s) => { return s }
+        Value.Blob(b) => { return b.text() }
         _ => {}
     }
     using out = Text.new()

@@ -1,0 +1,26 @@
+$ flow build -O3 --release
+[94mBuilding options...[0m
+[92m✓ Built build/options[0m
+[exit 0]
+$ flow build --backend nothing
+[0;31m❌ Unknown backend: nothing (expected c|mlir)[0m
+[exit 1]
+== files
+D ./build
+F ./build/main.c
+F ./build/options
+F ./flow.toml
+  | [package]
+  | name = "options"
+  | version = "0.3.1"
+  | description = "Test package options"
+  | license = "Apache-2.0"
+  | entry = "src/main.flow"
+  | 
+  | 
+D ./src
+F ./src/main.flow
+  | function main() -> i32 {
+  |     printf("hello from the project\n")
+  |     return 0
+  | }

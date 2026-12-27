@@ -1,0 +1,6 @@
+exit 0
+stdout add 8
+stdout mul 15
+stdout pair 13
+stdout 8 1
+stdout 42

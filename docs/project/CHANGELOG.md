@@ -38,6 +38,25 @@ All notable changes to FLOW will be documented in this file.
   list is an error. Covered by `tests/cgen/shared_names.flow`.
 - Compiler: the first value of a module static may name constants, `let mut left: i32 = WIDTH - 1`.
   Covered by `tests/cgen/static_consts.flow`.
+- Compiler: an untyped `let` takes the type of a list of values: `let names = ["a", "b"]`, and so
+  `for x in [2, 3, 5]`. The C backend did not compile these, and the MLIR backend printed the strings
+  as numbers. An untyped `let` of an array is a copy, as a typed one is. Covered by
+  `tests/cgen/array_infer.flow` and `tests/cgen/array_copy.flow`.
+- Compiler: `{ ... }` is a statement. Its names, `using` and `defer` end with it. Covered by
+  `tests/cgen/array_infer.flow`.
+- Compiler: words with a meaning in one place, such as `test`, `type`, `default` and `to`, are names
+  everywhere else, and any keyword is a field name after a dot. C keywords are names too. Covered by
+  `tests/cgen/keyword_names.flow`.
+- Compiler: `&x as dyn Trait` works in a generic function whose type parameter has the trait. Covered
+  by `tests/cgen/dyn_generic.flow`.
+- Compiler: a comment that ends in a dot no longer breaks a method call on the next line. Covered by
+  `tests/cgen/comment_before_call.flow`.
+- Compiler: large programs compile faster. The compiler's own 143,000 lines take 11 s in place of
+  31 s to turn into C.
+- CLI: `--backend mlir` finds the standard library from any directory.
+- CLI: warnings of the C compiler about generated code are not shown.
+- Examples: `examples/database` is an SQL database of 6,600 lines. Its tests compare it with
+  `sqlite3`, and kill it in the middle of transactions.
 - Compiler: `if a { x } elif b { y } else { z }` works as a value. Covered by
   `tests/cgen/if_value_elif.flow`.
 - Compiler: a program may have 256 modules, from 128, and paths of 1023 bytes, from 255.
@@ -46,7 +65,8 @@ All notable changes to FLOW will be documented in this file.
 - Compiler (MLIR backend): a `bool` constant is valid MLIR.
 - CLI: inside a project, `flow run`, `flow compile`, `flow debug`, `flow gfx` and `flow window` take
   the program from `flow.toml` when none is named. Build files go to the project's own `build/`, and
-  `flow build` names the program after the package and shows the compiler's messages when it fails.
+  `flow build` takes the options of `flow compile`, such as `--backend mlir` and `--sanitize`, and
+  `--release`. It names the program after the package and shows the compiler's messages when it fails.
   `flow init name` makes the directory `name` and adds a first test.
 - CLI: `flow run` and `flow compile` take `-O0` to `-O3`, `--lenient` and `--strict`.
 - CLI: the generated C is compiled once per build. Before, a program that needs the GPU, OpenSSL or

@@ -1,0 +1,7 @@
+exit 0
+stdout 31 3 5 7
+stdout 0 17 3
+stdout 1 17 3
+stdout 2 17 3
+stdout seventeen
+stdout 15

@@ -1,0 +1,313 @@
+# INSERT, UPDATE and DELETE. Rows are first collected and then changed, so a
+# statement never reads what it has written.
+
+import std.list { List }
+import std.result { Result }
+import std.strings { same_word }
+import .arena { Arena }
+import .ast { ColumnDef, Delete, Expr, Insert, Update }
+import .binder { Binder, Item, Queries, Scope }
+import .btree { Bytes, Cursor }
+import .catalog { Index, Table }
+import .eval { eval }
+import .plan { Plan, Run, Step }
+import .planner { Planner }
+import .record { Buffer, rowid_at, take_as }
+import .rowtable { copy_row }
+import .steps { read_row, rowid_key, starts_with_bytes }
+import .value { Value }
+
+# A row of a table that is about to be written.
+struct Writer {
+    run: ptr<Run>,
+    table: ptr<Table>,
+    replace: bool,
+    # The columns and the rowid.
+    row: ptr<Value>,
+    # Bound to `row`, one for each column, or null.
+    checks: List<ptr<Expr>>,
+    key: Buffer,
+    record: Buffer,
+    rows: Cursor,
+    entries: Cursor,
+    old: ptr<Value>
+}
+
+impl Writer {
+    function open(planner: ptr<Planner>, t: ptr<Table>, replace: bool) -> Result<Writer, string> {
+        let n: i32 = t[0].columns.len + 1
+        let arena: ptr<Arena> = planner[0].arena()
+        let item: Item = planner[0].table_item(t, t[0].name, false, null)
+        let mut scope: Scope = planner[0].table_scope(item)
+        let mut b: Binder = planner[0].binder(&scope)
+        using checks: List<ptr<Expr>> = List.new()
+        for c in t[0].columns.items() { checks.push(b.bind(c.check)?) }
+        scope.items.free()
+        return Result.Ok(Writer {
+            run: planner[0].run, table: t, replace: replace, row: item.slots, checks: arena[0].list(checks.items()), key: Buffer.new(),
+            record: Buffer.new(), rows: t[0].tree.cursor(), entries: t[0].tree.cursor(), old: planner[0].slots(n)
+        })
+    }
+
+    function rowid(self) -> i64 { return self.row[self.table[0].columns.len].int() }
+
+    # Gives every value the kind of its column, and tests NOT NULL and CHECK.
+    function prepare(&self) -> Result<bool, string> {
+        let t: ptr<Table> = self.table
+        for i in 0..t[0].columns.len {
+            let c: ColumnDef = t[0].columns.at(i)
+            self.row[i] = take_as(self.row[i], c.affinity, self.run[0].arena)
+            if i == t[0].rowid_column {
+                match self.row[i] {
+                    Value.Int(_) => { self.row[t[0].columns.len] = self.row[i] }
+                    Value.Null => {}
+                    _ => { return Result.Err("datatype mismatch") }
+                }
+            } elif c.not_null and self.row[i].is_null() {
+                return Result.Err("NOT NULL constraint failed: " + t[0].name + "." + c.name)
+            }
+        }
+        for i in 0..t[0].columns.len {
+            if self.checks.at(i) == null { continue }
+            let v: Value = eval(self.run, self.checks.at(i))
+            if not v.is_null() and not v.is_true() { return Result.Err("CHECK constraint failed: " + t[0].columns.at(i).check_text) }
+        }
+        return Result.Ok(true)
+    }
+
+    # The rowid after the largest one.
+    function next_rowid(&self) -> i64 {
+        self.rows.last()
+        return if self.rows.valid() { rowid_at(self.rows.key().data, 0) + 1 } else { 1 }
+    }
+
+    # The key of the row in an index, without the rowid. False when a column is
+    # NULL: such a row equals no other.
+    function index_key(&self, index: ptr<Index>, row: ptr<Value>) -> bool {
+        self.key.clear()
+        let mut full: bool = true
+        for c in index[0].columns.items() {
+            if row[c].is_null() { full = false }
+            self.key.add_key(row[c])
+        }
+        return full
+    }
+
+    # Looks for rows that the new one collides with. REPLACE removes them.
+    function make_room(&self) -> Result<bool, string> {
+        let t: ptr<Table> = self.table
+        let id: i64 = self.rowid()
+        if t[0].tree.get(rowid_key(&self.key, id), &self.rows) {
+            if not self.replace {
+                let name: string = if t[0].rowid_column >= 0 { t[0].columns.at(t[0].rowid_column).name } else { "rowid" }
+                return Result.Err("UNIQUE constraint failed: " + t[0].name + "." + name)
+            }
+            self.remove(id)
+        }
+        # The newest index first, as in sqlite3: it decides which mistake is told.
+        for k in 0..t[0].indexes.len {
+            let index: ptr<Index> = t[0].indexes.at(t[0].indexes.len - 1 - k)
+            if not index[0].is_unique or not self.index_key(index, self.row) { continue }
+            self.entries.tree = index[0].tree
+            self.entries.seek(self.key.view())
+            if not self.entries.valid() or not starts_with_bytes(self.entries.key(), self.key.view()) { continue }
+            if not self.replace { return Result.Err("UNIQUE constraint failed: " + column_names(t, index)) }
+            let key: Bytes = self.entries.key()
+            self.remove(rowid_at(key.data, key.len - 8))
+        }
+        return Result.Ok(true)
+    }
+
+    # Writes the row and its index entries.
+    function put(&self) -> Result<bool, string> {
+        self.make_room()?
+        let t: ptr<Table> = self.table
+        let id: i64 = self.rowid()
+        self.record.clear()
+        for i in 0..t[0].columns.len {
+            # The rowid is in the key.
+            self.record.add_value(if i == t[0].rowid_column { Value.Null } else { self.row[i] })
+        }
+        t[0].tree.put(rowid_key(&self.key, id), self.record.view())
+        for index in t[0].indexes.items() { self.put_entry(index, self.row, id)? }
+        return Result.Ok(true)
+    }
+
+    function put_entry(&self, index: ptr<Index>, row: ptr<Value>, id: i64) -> Result<bool, string> {
+        self.index_key(index, row)
+        self.key.add_rowid(id)
+        if self.key.len > 900 { return Result.Err("a value is too long for the index " + index[0].name) }
+        index[0].tree.put(self.key.view(), Bytes { data: self.key.data, len: 0 })
+        return Result.Ok(true)
+    }
+
+    # Removes a row and its index entries.
+    function remove(&self, id: i64) -> bool {
+        let t: ptr<Table> = self.table
+        if not t[0].tree.get(rowid_key(&self.key, id), &self.rows) { return false }
+        read_row(t, id, self.rows.value(), self.old)
+        for index in t[0].indexes.items() {
+            self.index_key(index, self.old)
+            self.key.add_rowid(id)
+            index[0].tree.remove(self.key.view())
+        }
+        t[0].tree.remove(rowid_key(&self.key, id))
+        return true
+    }
+
+    function free(&self) {
+        self.key.free()
+        self.record.free()
+        self.rows.free()
+        self.entries.free()
+    }
+}
+
+function column_names(t: ptr<Table>, index: ptr<Index>) -> string {
+    let mut out: string = ""
+    for c in index[0].columns.items() {
+        if out != "" { out = out + ", " }
+        out = out + t[0].name + "." + t[0].columns.at(c).name
+    }
+    return out
+}
+
+export function insert_rows(planner: ptr<Planner>, s: ptr<Insert>) -> Result<bool, string> {
+    let run: ptr<Run> = planner[0].run
+    let t: ptr<Table> = planner[0].catalog[0].find(s[0].table)
+    if t == null { return Result.Err("no such table: " + s[0].table) }
+    let n: i32 = t[0].columns.len
+
+    # Where each value of the query goes.
+    using places: List<i32> = List.new()
+    for name in s[0].columns.items() {
+        let at: i32 = if same_word(name, "rowid") and t[0].column(name) < 0 { n } else { t[0].column(name) }
+        if at < 0 { return Result.Err("table " + t[0].name + " has no column named " + name) }
+        places.push(at)
+    }
+    if s[0].columns.len == 0 { for i in 0..n { places.push(i) } }
+
+    let mut reaches: bool = false
+    let plan: ptr<Plan> = planner[0].plan(s[0].query, null, &reaches)?
+    let given: i32 = plan[0].names.len
+    if given != places.len {
+        if s[0].columns.len == 0 {
+            return Result.Err("table " + t[0].name + " has " + n + " columns but " + given + " values were supplied")
+        }
+        return Result.Err("" + given + " values for " + places.len + " columns")
+    }
+
+    # Presets name no columns.
+    let mut nothing: Scope = planner[0].table_scope(planner[0].table_item(t, "", false, null))
+    nothing.items.clear()
+    let mut b: Binder = planner[0].binder(&nothing)
+    using presets: List<ptr<Expr>> = List.new()
+    for c in t[0].columns.items() { presets.push(b.bind(c.preset)?) }
+    nothing.items.free()
+
+    using rows: List<ptr<Value>> = List.new()
+    plan[0].root.open()
+    while plan[0].root.next() { rows.push(copy_row(run[0].arena, plan[0].out, given)) }
+    if run[0].error != "" { return Result.Err(run[0].error) }
+
+    using w = Writer.open(planner, t, s[0].replace)?
+    for row in rows.items() {
+        for i in 0..n { w.row[i] = if presets.at(i) == null { Value.Null } else { eval(run, presets.at(i)) } }
+        w.row[n] = Value.Null
+        for i in 0..given { w.row[places.at(i)] = row[i] }
+        if t[0].rowid_column >= 0 and not w.row[n].is_null() { w.row[t[0].rowid_column] = w.row[n] }
+        w.prepare()?
+        if w.row[n].is_null() {
+            w.row[n] = Value.Int(w.next_rowid())
+            if t[0].rowid_column >= 0 { w.row[t[0].rowid_column] = w.row[n] }
+        }
+        w.put()?
+        run[0].last_id = w.rowid()
+        run[0].changes = run[0].changes + 1
+    }
+    return Result.Ok(true)
+}
+
+export function delete_rows(planner: ptr<Planner>, s: ptr<Delete>) -> Result<bool, string> {
+    let run: ptr<Run> = planner[0].run
+    let t: ptr<Table> = planner[0].catalog[0].find(s[0].table)
+    if t == null { return Result.Err("no such table: " + s[0].table) }
+    let item: Item = planner[0].table_item(t, t[0].name, false, null)
+    let mut scope: Scope = planner[0].table_scope(item)
+    defer scope.items.free()
+    let step: dyn Step = planner[0].table_rows(&scope, s[0].filter)?
+    using ids: List<i64> = List.new()
+    step.open()
+    while step.next() { ids.push(item.slots[item.names.len].int()) }
+    if run[0].error != "" { return Result.Err(run[0].error) }
+    using w = Writer.open(planner, t, false)?
+    for id in ids.items() { w.remove(id) }
+    run[0].changes = run[0].changes + ids.len as i64
+    return Result.Ok(true)
+}
+
+export function update_rows(planner: ptr<Planner>, s: ptr<Update>) -> Result<bool, string> {
+    let run: ptr<Run> = planner[0].run
+    let t: ptr<Table> = planner[0].catalog[0].find(s[0].table)
+    if t == null { return Result.Err("no such table: " + s[0].table) }
+    let n: i32 = t[0].columns.len
+    let item: Item = planner[0].table_item(t, t[0].name, false, null)
+    let mut scope: Scope = planner[0].table_scope(item)
+    defer scope.items.free()
+    let mut b: Binder = planner[0].binder(&scope)
+    using places: List<i32> = List.new()
+    using exprs: List<ptr<Expr>> = List.new()
+    for a in s[0].sets.items() {
+        let at: i32 = t[0].column(a.column)
+        if at < 0 { return Result.Err("no such column: " + a.column) }
+        places.push(at)
+        exprs.push(b.bind(a.value)?)
+    }
+    let step: dyn Step = planner[0].table_rows(&scope, s[0].filter)?
+
+    # The rowid, then the new row.
+    using rows: List<ptr<Value>> = List.new()
+    let space: ptr<Value> = planner[0].slots(n + 1)
+    step.open()
+    while step.next() {
+        space[0] = item.slots[n]
+        for i in 0..n { space[i + 1] = item.slots[i] }
+        for i in 0..places.len { space[places.at(i) + 1] = eval(run, exprs.at(i)) }
+        rows.push(copy_row(run[0].arena, space, n + 1))
+    }
+    if run[0].error != "" { return Result.Err(run[0].error) }
+
+    using w = Writer.open(planner, t, false)?
+    for row in rows.items() {
+        for i in 0..n { w.row[i] = row[i + 1] }
+        w.row[n] = row[0]
+        if t[0].rowid_column >= 0 and row[t[0].rowid_column + 1].is_null() { return Result.Err("datatype mismatch") }
+        w.prepare()?
+        w.remove(row[0].int())
+        w.put()?
+    }
+    run[0].changes = run[0].changes + rows.len as i64
+    return Result.Ok(true)
+}
+
+# Fills a new index from the rows that are there.
+export function fill_index(planner: ptr<Planner>, t: ptr<Table>, index: ptr<Index>) -> Result<bool, string> {
+    using w = Writer.open(planner, t, false)?
+    let mut c: Cursor = t[0].tree.cursor()
+    defer c.free()
+    c.first()
+    while c.valid() {
+        let id: i64 = rowid_at(c.key().data, 0)
+        read_row(t, id, c.value(), w.row)
+        if w.index_key(index, w.row) and index[0].is_unique {
+            w.entries.tree = index[0].tree
+            w.entries.seek(w.key.view())
+            if w.entries.valid() and starts_with_bytes(w.entries.key(), w.key.view()) {
+                return Result.Err("UNIQUE constraint failed: " + column_names(t, index))
+            }
+        }
+        w.put_entry(index, w.row, id)?
+        c.next()
+    }
+    return Result.Ok(true)
+}

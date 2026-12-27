@@ -485,6 +485,10 @@ function lint_local(c: ptr<Sem>, s: i32, hi: i32) {
     let from: i32 = sem_nend(c, s)
     let end: i32 = lint_scope_end(c.src, from, hi)
     let mut k: i32 = lint_next(c.src, from, end, name)
+    # A table at the end of a module serves the functions before it.
+    if k < 0 and end >= hi and lint_next(c.src, 0, c.ar.nodes[s].name_start, name) >= 0 {
+        return
+    }
     if k < 0 {
         lint_say(c, sem_nstart(c, s), "'" + name + "' is never used [unused-local]")
         return
@@ -531,6 +535,10 @@ function lint_has_attr(c: ptr<Sem>, f: i32) -> bool {
 
 function lint_function(c: ptr<Sem>, f: i32, len: i32) {
     let name: string = sem_nname(c, f)
+    # A lambda has no name, and is used where it is written.
+    if sem_s_len(name) == 0 {
+        return
+    }
     if sem_s_eq(name, "main") or sem_s_starts(name, "test") or sem_s_starts(name, "_") or lint_has_attr(c, f) {
         return
     }

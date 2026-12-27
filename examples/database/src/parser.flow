@@ -11,7 +11,7 @@ import .ast {
     OrderTerm, Query, QueryPart, ResultItem, Select, SetOp, Source, Statement, Subquery, Update
 }
 import .lexer { Kind, Token, is_reserved, read_tokens }
-import .value { Value, read_number }
+import .value { Blob, Value, read_number }
 
 struct Parser { sql: string, tokens: List<Token>, at: i32, arena: ptr<Arena>, depth: i32 }
 
@@ -60,15 +60,15 @@ impl Parser {
         let t: Token = self.token()
         using out = Text.new()
         match t.kind {
-            Kind.End => out.add("the statement ends too early")
+            Kind.End => out.add("incomplete input")
             _ => {
-                out.add("syntax error near \"")
+                out.add("near \"")
                 out.add(t.text)
-                out.add("\"")
+                out.add("\": syntax error")
             }
         }
         if wanted != "" {
-            out.add(": expected ")
+            out.add(", expected ")
             out.add(wanted)
         }
         return self.arena[0].keep(out.view())
@@ -158,6 +158,10 @@ impl Parser {
             }
             if self.take_word("is") {
                 let op: Op = if self.take_word("not") { Op.IsNot } else { Op.Is }
+                if self.is_word("true") or self.is_word("false") {
+                    left = self.truth_test(left, self.next(), op == Op.IsNot)
+                    continue
+                }
                 let right: ptr<Expr> = self.order_level()?
                 left = self.node(Expr.Binary(op, left, right))
                 continue
@@ -184,6 +188,16 @@ impl Parser {
         return Result.Ok(left)
     }
 
+    # `x IS TRUE` asks if x counts as true, and NULL does not.
+    function truth_test(&self, x: ptr<Expr>, word: Token, flip: bool) -> ptr<Expr> {
+        let subject: ptr<Expr> = if same_word(word.text, "true") { x } else { self.node(Expr.Not(x)) }
+        let yes: ptr<Expr> = self.node(Expr.Literal(Value.Int(if flip { 0 } else { 1 })))
+        let no: ptr<Expr> = self.node(Expr.Literal(Value.Int(if flip { 1 } else { 0 })))
+        return self.node(Expr.Case(self.arena[0].make(CaseExpr {
+            subject: null, whens: self.arena[0].list([subject]), thens: self.arena[0].list([yes]), other: no
+        })))
+    }
+
     function like_rest(&self, text: ptr<Expr>) -> Result<ptr<Expr>, string> {
         let pattern: ptr<Expr> = self.order_level()?
         let mut escape: ptr<Expr> = null
@@ -208,12 +222,23 @@ impl Parser {
     }
 
     function order_level(&self) -> Result<ptr<Expr>, string> {
-        let mut left: ptr<Expr> = self.sum_level()?
+        let mut left: ptr<Expr> = self.bit_level()?
         while true {
             let sign: string = self.token().text
             if not (self.is_symbol("<") or self.is_symbol("<=") or self.is_symbol(">") or self.is_symbol(">=")) { return Result.Ok(left) }
             let op: Op = if sign == "<" { Op.Lt } elif sign == "<=" { Op.Le } elif sign == ">" { Op.Gt } else { Op.Ge }
             self.next()
+            let right: ptr<Expr> = self.bit_level()?
+            left = self.node(Expr.Binary(op, left, right))
+        }
+        return Result.Ok(left)
+    }
+
+    function bit_level(&self) -> Result<ptr<Expr>, string> {
+        let mut left: ptr<Expr> = self.sum_level()?
+        while self.is_symbol("&") or self.is_symbol("|") or self.is_symbol("<<") or self.is_symbol(">>") {
+            let sign: string = self.next().text
+            let op: Op = if sign == "&" { Op.BitAnd } elif sign == "|" { Op.BitOr } elif sign == "<<" { Op.Shl } else { Op.Shr }
             let right: ptr<Expr> = self.sum_level()?
             left = self.node(Expr.Binary(op, left, right))
         }
@@ -262,6 +287,10 @@ impl Parser {
             let number: string = self.arena[0].keep("-" + self.next().text)
             return Result.Ok(self.node(Expr.Literal(read_number(number).value)))
         }
+        if self.take_symbol("~") {
+            let flipped: ptr<Expr> = self.node(Expr.Flip(self.sign_level()?))
+            return Result.Ok(if negative { self.node(Expr.Negate(flipped)) } else { flipped })
+        }
         let e: ptr<Expr> = self.primary()?
         return Result.Ok(if negative { self.node(Expr.Negate(e)) } else { e })
     }
@@ -273,7 +302,7 @@ impl Parser {
         let query: ptr<Query> = self.query()?
         self.need_symbol(")")?
         return Result.Ok(self.arena[0].make(Subquery {
-            query: query, plan: null, correlated: false, rows: null, done: false, value: Value.Null
+            query: query, plan: null, correlated: false, rows: null, done: false, value: Value.Null, taken: Affinity.Computed
         }))
     }
 
@@ -287,6 +316,10 @@ impl Parser {
             Kind.String => {
                 self.next()
                 return Result.Ok(self.node(Expr.Literal(Value.Str(t.text))))
+            }
+            Kind.Blob => {
+                self.next()
+                return self.blob(t.text)
             }
             Kind.Symbol => {
                 if not self.take_symbol("(") { return Result.Err(self.mistake("a value")) }
@@ -302,6 +335,20 @@ impl Parser {
             Kind.Quoted => { return self.name_value() }
             _ => { return Result.Err(self.mistake("a value")) }
         }
+    }
+
+    # The digits of x'0aff'.
+    function blob(&self, digits: string) -> Result<ptr<Expr>, string> {
+        let n: i32 = length(digits)
+        using bytes = Text.new()
+        for i in 0..n {
+            let c: i32 = byte_at(digits, i) | 32
+            let d: i32 = if c >= 48 and c <= 57 { c - 48 } elif c >= 97 and c <= 102 { c - 87 } else { -1 }
+            if d < 0 or n % 2 == 1 { return Result.Err("unrecognized token: \"x'" + digits + "'\"") }
+            if i % 2 == 0 { bytes.add_byte(d << 4) } else { bytes.data[bytes.len - 1] = bytes.data[bytes.len - 1] | d as u8 }
+        }
+        let data: ptr<u8> = self.arena[0].text(bytes.data, bytes.len) as ptr<u8>
+        return Result.Ok(self.node(Expr.Literal(Value.Blob(Blob { data: data, len: n / 2 }))))
     }
 
     function word_value(&self) -> Result<ptr<Expr>, string> {
@@ -709,6 +756,11 @@ impl Parser {
         if self.take_word("explain") {
             let query: ptr<Query> = self.query()?
             return Result.Ok(Statement.Explain(query))
+        }
+        # A setting of another program. A dump may start with one.
+        if self.take_word("pragma") {
+            while self.token().kind != Kind.End and not self.is_symbol(";") { self.next() }
+            return Result.Ok(Statement.Nothing)
         }
         if self.take_word("create") {
             if self.take_word("table") { return self.create_table() }

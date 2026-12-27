@@ -2,13 +2,13 @@
 # false: a comparison with it is NULL, and so are the sums and joins of it.
 
 import std.list { List }
-import std.strings { Text, byte_at, find, is_letter, length, lower, replace, upper }
+import std.strings { Text, byte_at, find, length, lower, replace, upper }
 import .arena { Arena }
-import .ast { Affinity, CallExpr, CaseExpr, Expr, Func, Op, Subquery }
+import .ast { CallExpr, Expr, Func, Op, Subquery }
 import .plan { Plan, Run }
 import .record { as_text, cast_to, take_as }
 import .rowtable { RowTable, keep_value }
-import .value { Value, real_to_int }
+import .value { Blob, Value, add_hex, read_number, real_to_int }
 
 extern {
     function free(p: ptr<u8>) -> void
@@ -32,6 +32,10 @@ export function eval(run: ptr<Run>, e: ptr<Expr>) -> Value {
                 Value.Real(r) => { return Value.Real(0.0 - r) }
                 _ => { return Value.Null }
             }
+        }
+        Expr.Flip(a) => {
+            let v: Value = eval(run, a)
+            return if v.is_null() { v } else { Value.Int(~v.int()) }
         }
         Expr.Not(a) => {
             let v: Value = eval(run, a)
@@ -96,7 +100,10 @@ function in_query(run: ptr<Run>, v: Value, q: ptr<Subquery>) -> Value {
         rows[0].clear()
         let plan: ptr<Plan> = q[0].plan as ptr<Plan>
         plan[0].root.open()
-        while plan[0].root.next() { rows[0].add_once(plan[0].out) }
+        while plan[0].root.next() {
+            let row: array<Value, 1> = [take_as(plan[0].out[0], q[0].taken, run[0].arena)]
+            rows[0].add_once(&row[0])
+        }
         q[0].done = true
     }
     if rows[0].rows.len == 0 { return truth(false) }
@@ -147,8 +154,19 @@ function binary(run: ptr<Run>, op: Op, a: ptr<Expr>, b: ptr<Expr>) -> Value {
             y.show(&out)
             return Value.Str(run[0].arena[0].keep(out.view()))
         }
+        Op.BitAnd => { return Value.Int(x.int() & y.int()) }
+        Op.BitOr => { return Value.Int(x.int() | y.int()) }
+        Op.Shl => { return Value.Int(shift(x.int(), y.int())) }
+        Op.Shr => { return Value.Int(shift(x.int(), if y.int() == SMALLEST { 64 } else { 0 - y.int() })) }
         _ => { return arithmetic(op, x.number(), y.number()) }
     }
+}
+
+# To the left, or to the right when `by` is below 0.
+function shift(a: i64, by: i64) -> i64 {
+    if by >= 64 { return 0 }
+    if by <= -64 { return if a < 0 { -1 } else { 0 } }
+    return if by >= 0 { a << by } else { a >> (0 - by) }
 }
 
 function arithmetic(op: Op, x: Value, y: Value) -> Value {
@@ -333,6 +351,7 @@ function call(run: ptr<Run>, c: ptr<CallExpr>) -> Value {
                 Value.Int(_) => { return Value.Str("integer") }
                 Value.Real(_) => { return Value.Str("real") }
                 Value.Str(_) => { return Value.Str("text") }
+                Value.Blob(_) => { return Value.Str("blob") }
             }
         }
         Func.Quote => {
@@ -348,7 +367,7 @@ function call(run: ptr<Run>, c: ptr<CallExpr>) -> Value {
         }
         _ => {}
     }
-    if a.is_null() { return a }
+    if a.is_null() { return if does == Func.Hex { Value.Str("") } else { a } }
     match does {
         Func.Max => { return extreme(run, c, a, 1) }
         Func.Min => { return extreme(run, c, a, -1) }
@@ -360,14 +379,18 @@ function call(run: ptr<Run>, c: ptr<CallExpr>) -> Value {
                         return Value.Null
                     }
                     let whole: Value = Value.Int(if i < 0 { 0 - i } else { i })
-                    return if is_text(a) { Value.Real(whole.real()) } else { whole }
+                    return if is_text(a) or a.rank() == 3 { Value.Real(whole.real()) } else { whole }
                 }
                 Value.Real(r) => { return Value.Real(if r < 0.0 { 0.0 - r } else { r }) }
                 _ => { return a }
             }
         }
         Func.Sign => {
-            if is_text(a) { return Value.Null }
+            match a {
+                Value.Str(s) => { if not read_number(s).whole { return Value.Null } }
+                Value.Blob(_) => { return Value.Null }
+                _ => {}
+            }
             let r: f64 = a.real()
             return Value.Int(if r > 0.0 { 1 } elif r < 0.0 { -1 } else { 0 })
         }
@@ -375,7 +398,35 @@ function call(run: ptr<Run>, c: ptr<CallExpr>) -> Value {
             if n > 1 and b.is_null() { return b }
             return Value.Real(round_to(a.real(), if n > 1 { b.int() } else { 0 }))
         }
-        _ => { return text_call(run, c, as_text(a, arena), b) }
+        _ => {
+            match a {
+                Value.Blob(x) => { if is_blob_call(does) { return blob_call(run, c, x, b) } }
+                _ => {}
+            }
+            return text_call(run, c, as_text(a, arena), b)
+        }
+    }
+}
+
+# The functions that count the bytes of a blob. To the others it is a text.
+function is_blob_call(does: Func) -> bool { return does == Func.Length or does == Func.Hex or does == Func.Substr }
+
+function blob_call(run: ptr<Run>, c: ptr<CallExpr>, x: Blob, b: Value) -> Value {
+    let arena: ptr<Arena> = run[0].arena
+    match c[0].does {
+        Func.Length => { return Value.Int(x.len as i64) }
+        Func.Hex => {
+            using out = Text.new()
+            add_hex(&out, x)
+            return Value.Str(arena[0].keep(out.view()))
+        }
+        _ => {
+            if x.len == 0 { return Value.Null }
+            let size: Value = if c[0].args.len > 2 { eval(run, c[0].args.at(2)) } else { Value.Int(9223372036854775807) }
+            if b.is_null() or size.is_null() { return Value.Null }
+            let r: Part = part_of(x.len as i64, b.int(), size.int())
+            return Value.Blob(Blob { data: arena[0].text(x.data + r.from, r.count) as ptr<u8>, len: r.count })
+        }
     }
 }
 
@@ -390,10 +441,7 @@ function text_call(run: ptr<Run>, c: ptr<CallExpr>, s: string, b: Value) -> Valu
         Func.Upper => { return own(arena, upper(s)) }
         Func.Hex => {
             using out = Text.new()
-            for i in 0..length(s) {
-                out.add_byte(hex_digit(byte_at(s, i) >> 4))
-                out.add_byte(hex_digit(byte_at(s, i) & 15))
-            }
+            add_hex(&out, Blob { data: s as ptr<u8>, len: length(s) })
             return Value.Str(arena[0].keep(out.view()))
         }
         Func.Unicode => { return if s == "" { Value.Null } else { Value.Int(code_point(s)) } }
@@ -433,8 +481,6 @@ function own(arena: ptr<Arena>, s: string) -> Value {
     return Value.Str(kept)
 }
 
-function hex_digit(d: i32) -> i32 { return if d < 10 { 48 + d } else { 55 + d } }
-
 function code_point(s: string) -> i64 {
     let c: i32 = byte_at(s, 0)
     let size: i32 = char_size(c)
@@ -469,7 +515,9 @@ function extreme(run: ptr<Run>, c: ptr<CallExpr>, first: Value, sign: i32) -> Va
     for i in 1..c[0].args.len {
         let v: Value = eval(run, c[0].args.at(i))
         if v.is_null() { return v }
-        if v.order(best) * sign > 0 { best = v }
+        # Of 1 and 1.0, min takes the last and max the first.
+        let c: i32 = v.order(best) * sign
+        if c > 0 or (c == 0 and sign < 0) { best = v }
     }
     return best
 }
@@ -486,17 +534,18 @@ function round_to(r: f64, digits: i64) -> f64 {
 
 extern { function snprintf(buf: ptr<u8>, size: i64, fmt: string, digits: i32, val: f64) -> i32 }
 
-# From character `start`, counted from 1, or from the end when it is below 0.
-function substr(arena: ptr<Arena>, s: string, start: i64, size: i64) -> Value {
-    let n: i64 = char_count(s) as i64
+struct Part { from: i32, count: i32 }
+
+# What `substr` takes of n characters: from `start`, counted from 1, or from the
+# end when it is below 0.
+function part_of(n: i64, start: i64, size: i64) -> Part {
     let mut from: i64 = start
     let mut count: i64 = size
-    if from > n { return Value.Str("") }
     if from < 0 {
         from = from + n
         if from < 0 {
-            if count > 0 { count = count + from }
-            if count < 0 and size > 0 { count = 0 }
+            count = if count < 0 { 0 } else { count + from }
+            if count < 0 { count = 0 }
             from = 0
         }
     } elif from > 0 {
@@ -506,12 +555,18 @@ function substr(arena: ptr<Arena>, s: string, start: i64, size: i64) -> Value {
     }
     if count < 0 {
         # The characters before the start.
-        count = if 0 - count > from { from } else { 0 - count }
+        count = if count < 0 - from { from } else { 0 - count }
         from = from - count
     }
+    if from >= n { return Part { from: 0, count: 0 } }
     if count > n - from { count = n - from }
-    let a: i32 = char_start(s, from as i32)
-    let b: i32 = char_start(s, (from + count) as i32)
+    return Part { from: from as i32, count: count as i32 }
+}
+
+function substr(arena: ptr<Arena>, s: string, start: i64, size: i64) -> Value {
+    let r: Part = part_of(char_count(s) as i64, start, size)
+    let a: i32 = char_start(s, r.from)
+    let b: i32 = char_start(s, r.from + r.count)
     return Value.Str(arena[0].text((s as ptr<u8>) + a, b - a))
 }
 

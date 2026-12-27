@@ -415,7 +415,7 @@ function dispatch(c: string, args: ptr<ProcStrs>) -> i32 {
         }
         return flow_pkg_native(prepend("add", args))
     } elif is(c, "build") {
-        return flow_pkg_native(sl_of1("build"))
+        return build_project(args)
     } elif is(c, "build-native") {
         return pkg_with_entry("build-native", args)
     } elif is(c, "run-native") {

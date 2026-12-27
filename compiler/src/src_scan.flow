@@ -220,13 +220,36 @@ export function scan_item_end(src: ptr<u8>, i: i32, e: i32, sep: i32) -> i32 {
     return e
 }
 
-# The previous byte that is not a space, before i.
+# The previous byte that is not in a space or a comment, before i. A comment
+# that ends in a full stop is no `.` before the next line.
 export function scan_before(src: ptr<u8>, i: i32) -> i32 {
     let mut k: i32 = i - 1
     while k >= 0 and scan_is_space(src[k] as i32) {
+        if src[k] == 10 {
+            let c: i32 = scan_comment_start(src, k)
+            if c < k {
+                k = c
+            }
+        }
         k = k - 1
     }
     return k
+}
+
+# Where the comment on the line that ends at `end` starts, or `end`.
+function scan_comment_start(src: ptr<u8>, end: i32) -> i32 {
+    let mut k: i32 = end
+    while k > 0 and src[k - 1] != 10 {
+        k = k - 1
+    }
+    while k < end {
+        if src[k] == 35 {
+            return k
+        }
+        let e: i32 = scan_opaque_end(src, k, end)
+        k = if e > k { e } else { k + 1 }
+    }
+    return end
 }
 
 # Where the operand that ends at `end` starts: a name, a call, an index or a

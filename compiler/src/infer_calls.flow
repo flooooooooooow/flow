@@ -49,6 +49,8 @@ const IC_IMPLS: i32 = 1024
 const IC_HASH: i32 = 4096
 
 export struct CallMods {
+    # The declarations and blocks of module 0.
+    names: ptr<Names>,
     arena: array<AstArena, 256>,
     src: array<ptr<u8>, 256>,
     n: i32,
@@ -559,38 +561,130 @@ function ic_struct(m: ptr<CallMods>, name: string, mod: ptr<i32>) -> i32 {
     return found
 }
 
-# True when a lambda or block around `decl` has ended by pos.
-function ic_out_of_scope(m: ptr<CallMods>, decl: i32, pos: i32) -> bool {
-    let at: i32 = m[0].arena[0].nodes[decl].start
+# --- Names of module 0 -------------------------------------------------------
+# What a name means is asked for every name of a module, so the declarations
+# are chained by a hash of their names, and the blocks are kept in the order
+# of the text, each with the block around it.
+
+struct Names {
+    # 0 ends a chain; else a node and one more.
+    head: array<i32, 4096>,
+    next: ptr<i32>,
+    # The nodes of the blocks and functions, and the place in this list of the
+    # one around each, or -1.
+    block: ptr<i32>,
+    around: ptr<i32>,
+    nblock: i32
+}
+
+function ic_names_new(arena: AstArena, src: ptr<u8>) -> ptr<Names> {
+    let t: ptr<Names> = calloc(1, sizeof<Names>()) as ptr<Names>
+    let bytes: i64 = (arena.len as i64 + 1) * 4
+    t[0].next = calloc(1, bytes) as ptr<i32>
+    t[0].block = malloc(bytes) as ptr<i32>
+    t[0].around = malloc(bytes) as ptr<i32>
+    let mut n: i32 = 0
     let mut i: i32 = 0
-    while i < m[0].arena[0].len {
-        let kind: i32 = m[0].arena[0].nodes[i].kind
-        if (kind == AST_BLOCK or kind == AST_FN) and m[0].arena[0].nodes[i].start <= at and at < m[0].arena[0].nodes[i].end and m[0].arena[0].nodes[i].end <= pos {
-            return true
+    while i < arena.len {
+        let kind: i32 = arena.nodes[i].kind
+        if kind == AST_LET or kind == AST_PARAM or kind == AST_CONST or kind == AST_FOR {
+            if arena.nodes[i].name_start >= 0 {
+                let h: i32 = ic_hash(src, arena.nodes[i].name_start, arena.nodes[i].name_end)
+                t[0].next[i] = t[0].head[h]
+                t[0].head[h] = i + 1
+            }
+        }
+        if kind == AST_BLOCK or kind == AST_FN {
+            # Nearly in order as they come. The outer of two that start
+            # together goes first.
+            let mut k: i32 = n
+            while k > 0 and ic_comes_before(arena, i, t[0].block[k - 1]) {
+                t[0].block[k] = t[0].block[k - 1]
+                k = k - 1
+            }
+            t[0].block[k] = i
+            n = n + 1
         }
         i = i + 1
     }
-    return false
+    t[0].nblock = n
+    i = 0
+    while i < n {
+        let mut a: i32 = i - 1
+        while a >= 0 and arena.nodes[t[0].block[a]].end <= arena.nodes[t[0].block[i]].start {
+            a = t[0].around[a]
+        }
+        t[0].around[i] = a
+        i = i + 1
+    }
+    return t
+}
+
+function ic_comes_before(arena: AstArena, a: i32, b: i32) -> bool {
+    if arena.nodes[a].start != arena.nodes[b].start {
+        return arena.nodes[a].start < arena.nodes[b].start
+    }
+    return arena.nodes[a].end > arena.nodes[b].end
+}
+
+function ic_names_free(t: ptr<Names>) {
+    if t == null {
+        return
+    }
+    free(t[0].next as ptr<u8>)
+    free(t[0].block as ptr<u8>)
+    free(t[0].around as ptr<u8>)
+    free(t as ptr<u8>)
+}
+
+# The place in the list of blocks of the innermost one around `at`, or -1.
+function ic_block_at(m: ptr<CallMods>, at: i32) -> i32 {
+    let t: ptr<Names> = m[0].names
+    let mut lo: i32 = 0
+    let mut hi: i32 = t[0].nblock
+    while lo < hi {
+        let mid: i32 = (lo + hi) / 2
+        if m[0].arena[0].nodes[t[0].block[mid]].start <= at {
+            lo = mid + 1
+        } else {
+            hi = mid
+        }
+    }
+    let mut b: i32 = lo - 1
+    while b >= 0 and m[0].arena[0].nodes[t[0].block[b]].end <= at {
+        b = t[0].around[b]
+    }
+    return b
+}
+
+# True when a lambda or block around `decl` has ended by pos.
+function ic_out_of_scope(m: ptr<CallMods>, decl: i32, pos: i32) -> bool {
+    let b: i32 = ic_block_at(m, m[0].arena[0].nodes[decl].start)
+    return b >= 0 and m[0].arena[0].nodes[m[0].names[0].block[b]].end <= pos
 }
 
 # What the name [ns, ne) means at pos: the latest parameter, `let` or loop
 # variable in scope, else a module `let` or constant, else AST_NONE.
 function ic_decl(m: ptr<CallMods>, ns: i32, ne: i32, pos: i32) -> i32 {
+    if ns < 0 {
+        return AST_NONE
+    }
     let mut best: i32 = AST_NONE
-    let mut i: i32 = 0
-    while i < m[0].arena[0].len {
+    let mut i: i32 = m[0].names[0].head[ic_hash(m[0].src[0], ns, ne)] - 1
+    while i >= 0 {
+        let at: i32 = m[0].arena[0].nodes[i].start
         let kind: i32 = m[0].arena[0].nodes[i].kind
-        if kind == AST_LET or kind == AST_PARAM or kind == AST_CONST or (kind == AST_FOR and pos < m[0].arena[0].nodes[i].end) {
-            let at: i32 = m[0].arena[0].nodes[i].start
-            # A `let` is in scope after its own initialiser.
-            let before: bool = if kind == AST_LET { m[0].arena[0].nodes[i].end <= pos } else { at < pos }
-            if before and ic_same(m[0].src[0], ns, ne, m[0].src[0], m[0].arena[0].nodes[i].name_start, m[0].arena[0].nodes[i].name_end) {
-                if (best == AST_NONE or at > m[0].arena[0].nodes[best].start) and ic_out_of_scope(m, i, pos) == false {
-                    best = i
-                }
+        # A `let` is in scope after its own initialiser.
+        let mut before: bool = if kind == AST_LET { m[0].arena[0].nodes[i].end <= pos } else { at < pos }
+        if kind == AST_FOR and pos >= m[0].arena[0].nodes[i].end {
+            before = false
+        }
+        if before and (best == AST_NONE or at > m[0].arena[0].nodes[best].start) {
+            if ic_same(m[0].src[0], ns, ne, m[0].src[0], m[0].arena[0].nodes[i].name_start, m[0].arena[0].nodes[i].name_end) and ic_out_of_scope(m, i, pos) == false {
+                best = i
             }
         }
-        i = i + 1
+        i = m[0].names[0].next[i] - 1
     }
     return best
 }
@@ -960,6 +1054,9 @@ function ic_let_type(m: ptr<CallMods>, e: i32) -> string {
         return ""
     }
     let kind: i32 = m[0].arena[0].nodes[e].kind
+    if kind == AST_ARRAY_LIT {
+        return ic_array_type(m, e)
+    }
     if kind == AST_IDENT {
         let d: i32 = ic_decl(m, m[0].arena[0].nodes[e].name_start, m[0].arena[0].nodes[e].name_end, m[0].arena[0].nodes[e].start)
         if d == AST_NONE or m[0].arena[0].nodes[d].kind == AST_FOR {
@@ -972,7 +1069,11 @@ function ic_let_type(m: ptr<CallMods>, e: i32) -> string {
         return ""
     }
     let t: string = ic_expr(m, e, 0)
-    if sem_s_starts(t, "&") or sem_s_starts(t, "span<") or sem_s_starts(t, "ptr<") {
+    # Written out, an array is copied: the C backend would share it.
+    if sem_s_starts(t, "array<") {
+        return t
+    }
+    if sem_s_starts(t, "&") or sem_s_starts(t, "span<") or sem_s_starts(t, "ptr<") or sem_s_starts(t, "(") {
         return t
     }
     let p: ptr<u8> = t as ptr<u8>
@@ -987,18 +1088,51 @@ function ic_let_type(m: ptr<CallMods>, e: i32) -> string {
     return if ic_struct(m, sem_s_slice(t, 0, k), &mod) != AST_NONE { t } else { "" }
 }
 
+# `array<T, N>` for a list of N values of type T, or "" when the values do not
+# agree. Integers next to a real are reals.
+function ic_array_type(m: ptr<CallMods>, e: i32) -> string {
+    let count: i32 = m[0].arena[0].nodes[e].b
+    let mut el: i32 = m[0].arena[0].nodes[e].a
+    let mut ty: string = ""
+    let mut n: i32 = 0
+    while el != AST_NONE {
+        let t: string = if m[0].arena[0].nodes[el].kind == AST_ARRAY_LIT { ic_array_type(m, el) } else { ic_expr(m, el, 0) }
+        if sem_s_len(t) == 0 {
+            return ""
+        }
+        if n == 0 or (sem_s_eq(ty, "i32") and sem_s_eq(t, "f64")) {
+            ty = t
+        } elif sem_s_eq(ty, t) == false and (sem_s_eq(ty, "f64") and sem_s_eq(t, "i32")) == false {
+            return ""
+        }
+        n = n + 1
+        el = m[0].arena[0].nodes[el].next
+    }
+    if n == 0 {
+        return ""
+    }
+    if count == AST_NONE {
+        return "array<" + ty + ", " + sem_s_itoa(n as i64) + ">"
+    }
+    let k: i32 = m[0].arena[0].nodes[count].kind
+    if k != AST_INT and k != AST_IDENT {
+        return ""
+    }
+    return "array<" + ty + ", " + ic_text(m[0].src[0], m[0].arena[0].nodes[count].start, m[0].arena[0].nodes[count].end) + ">"
+}
+
+# The innermost function around `at`, or AST_NONE.
+function ic_fn_around(m: ptr<CallMods>, at: i32) -> i32 {
+    let mut b: i32 = ic_block_at(m, at)
+    while b >= 0 and m[0].arena[0].nodes[m[0].names[0].block[b]].kind != AST_FN {
+        b = m[0].names[0].around[b]
+    }
+    return if b < 0 { AST_NONE } else { m[0].names[0].block[b] }
+}
+
 # What the innermost function around `at` returns.
 function ic_return_type(m: ptr<CallMods>, at: i32) -> string {
-    let mut best: i32 = AST_NONE
-    let mut f: i32 = 0
-    while f < m[0].arena[0].len {
-        if m[0].arena[0].nodes[f].kind == AST_FN and m[0].arena[0].nodes[f].start <= at and at < m[0].arena[0].nodes[f].end {
-            if best == AST_NONE or m[0].arena[0].nodes[f].start > m[0].arena[0].nodes[best].start {
-                best = f
-            }
-        }
-        f = f + 1
-    }
+    let best: i32 = ic_fn_around(m, at)
     return if best == AST_NONE { "" } else { ic_type(m, 0, m[0].arena[0].nodes[best].b, null) }
 }
 
@@ -1280,6 +1414,7 @@ function ic_add_at(m: ptr<CallMods>, k: i32, arena: AstArena, src: ptr<u8>) {
 }
 
 export function flowc_call_mods_free(m: ptr<CallMods>) {
+    ic_names_free(m[0].names)
     free(m[0].ix_next as ptr<u8>)
     free(m[0].ix_mod as ptr<u8>)
     free(m[0].ix_node as ptr<u8>)
@@ -1297,6 +1432,7 @@ export function flowc_call_mods_add(m: ptr<CallMods>, arena: AstArena, src: ptr<
 # Set module 0, the source being expanded.
 export function flowc_call_mods_main(m: ptr<CallMods>, arena: AstArena, src: ptr<u8>) {
     ic_add_at(m, 0, arena, src)
+    m[0].names = ic_names_new(arena, src)
 }
 
 # The type arguments bound in b as `<A, B>`, or "" when one is missing.
@@ -1544,15 +1680,98 @@ function ic_error(m: ptr<CallMods>, at: i32, msg: string) {
     printf("%s:%d:%d: error: %s\n", m[0].path, line, col, msg)
 }
 
+# Whether type ty names one of the parameters in b.
+function ic_names_param(ty: string, b: ptr<Binds>) -> bool {
+    let p: ptr<u8> = ty as ptr<u8>
+    let n: i32 = sem_s_len(ty)
+    let mut i: i32 = 0
+    while i < n {
+        if ic_is_ident(p[i] as i32) == false {
+            i = i + 1
+            continue
+        }
+        let e: i32 = scan_ident_end(p, i, n)
+        let word: string = sem_s_slice(ty, i, e)
+        let mut k: i32 = 0
+        while k < b[0].n {
+            if sem_s_eq(b[0].name[k], word) {
+                return true
+            }
+            k = k + 1
+        }
+        i = e
+    }
+    return false
+}
+
+# The type parameters of function d as they are written, `<S: Step, T>`.
+function ic_params_text(m: ptr<CallMods>, d: i32) -> string {
+    let src: ptr<u8> = m[0].src[0]
+    let s: i32 = scan_skip(src, m[0].arena[0].nodes[d].name_end, m[0].arena[0].nodes[d].end)
+    # Up to the `(` of the parameters: a bound has a `:`.
+    let mut e: i32 = s
+    while e < m[0].arena[0].nodes[d].end and src[e] != 40 {
+        e = e + 1
+    }
+    return ic_text(src, s, e)
+}
+
+# Whether the parameters `<S: Step, T>` give ty the bound tr.
+function ic_has_bound(params: string, ty: string, tr: string) -> bool {
+    let p: ptr<u8> = params as ptr<u8>
+    let n: i32 = sem_s_len(params)
+    let mut i: i32 = 0
+    let mut inside: bool = false
+    while i < n {
+        if ic_is_ident(p[i] as i32) == false {
+            if p[i] == 44 {
+                inside = false
+            }
+            i = i + 1
+            continue
+        }
+        let e: i32 = scan_ident_end(p, i, n)
+        let word: string = sem_s_slice(params, i, e)
+        if inside and sem_s_eq(word, tr) {
+            return true
+        }
+        if sem_s_eq(word, ty) and p[scan_skip(p, e, n)] == 58 {
+            inside = true
+        }
+        i = e
+    }
+    return false
+}
+
 # The function that makes a `Trait_dyn` from a pointer to `ty`, written once
-# for each type. st is the struct, in module k. "" after an error.
+# for each type. st is the struct, in module k. "" after an error. When ty names
+# a type parameter of the function around the cast, the maker has the same
+# parameters, and is called with them: `dyn_0_2<S, T>`.
 function ic_dyn_maker(m: ptr<CallMods>, ty: string, tr: string, k: i32, st: i32, at: i32) -> string {
-    let pair: string = ty + " " + tr
+    let mut params_text: string = ""
+    let mut given: string = ""
+    let mut pair: string = ty + " " + tr
+    let around: i32 = ic_fn_around(m, at)
+    if around != AST_NONE {
+        let b: ptr<Binds> = ic_binds_new()
+        ic_params(m, 0, around, b)
+        if ic_names_param(ty, b) {
+            params_text = ic_params_text(m, around)
+            pair = pair + " " + sem_s_itoa(around as i64)
+            let mut q: i32 = 0
+            while q < b[0].n {
+                given = given + (if q == 0 { "<" } else { ", " }) + b[0].name[q]
+                q = q + 1
+            }
+            given = given + ">"
+        }
+        free(b as ptr<u8>)
+    }
     let base: string = "dyn_" + sem_s_itoa(m[0].tag as i64) + "_"
     let mut i: i32 = 0
     while i < m[0].ndyn {
         if sem_s_eq(m[0].dyn_for[i], pair) {
-            return base + sem_s_itoa(i as i64)
+            return base + sem_s_itoa(i as i64) + given
         }
         i = i + 1
     }
@@ -1569,7 +1788,8 @@ function ic_dyn_maker(m: ptr<CallMods>, ty: string, tr: string, k: i32, st: i32,
         let mut mk: i32 = 0
         let mut by_fn: i32 = 0
         let d: i32 = ic_method_of(m, name, tr, ty, &mk, &by_fn)
-        if d == AST_NONE {
+        let bounded: bool = d == AST_NONE and ic_has_bound(params_text, ty, tr)
+        if d == AST_NONE and bounded == false {
             ic_error(m, at, ty + " cannot be used as dyn " + tr + ": it has no impl of " + tr + " with a method " + name)
             return ""
         }
@@ -1591,30 +1811,30 @@ function ic_dyn_maker(m: ptr<CallMods>, ty: string, tr: string, k: i32, st: i32,
             p0 = p0 + 2 + one
             c = c + 1
         }
-        let first: i32 = m[0].arena[mk].nodes[m[0].arena[mk].nodes[d].a].a
-        let whole: bool = first != AST_NONE and sem_s_eq(ic_name(m, mk, first), "ptr")
-        let p: ptr<u8> = ty as ptr<u8>
-        let targs: string = sem_s_slice(ty, scan_ident_end(p, 0, sem_s_len(ty)), sem_s_len(ty))
-        text = text + "\nfunction " + me + "_" + name + "(p: ptr<void>" + params + ")"
-        let mut back: string = "return "
-        if sem_s_eq(ret, "void") {
-            back = ""
+        let back: string = if sem_s_eq(ret, "void") { "" } else { "return " }
+        let mut body: string = " {\n    let q: ptr<" + ty + "> = p as ptr<" + ty + ">\n    " + back
+        if bounded {
+            # Which method this is comes out when the type is known.
+            body = body + "q[0]." + name + "(" + (if c > 0 { sem_s_slice(args, 2, sem_s_len(args)) } else { "" }) + ")\n}"
         } else {
-            text = text + " -> " + ret
+            let first: i32 = m[0].arena[mk].nodes[m[0].arena[mk].nodes[d].a].a
+            let whole: bool = first != AST_NONE and sem_s_eq(ic_name(m, mk, first), "ptr")
+            let targs: string = sem_s_slice(ty, scan_ident_end(ty as ptr<u8>, 0, sem_s_len(ty)), sem_s_len(ty))
+            body = body + ic_name(m, mk, d) + targs + "(" + (if whole { "q" } else { "q[0]" }) + args + ")\n}"
         }
-        let mut q: string = "q[0]"
-        if whole {
-            q = "q"
+        if sem_s_len(params_text) > 0 {
+            fields = fields + ", " + name + ": |p: ptr<void>" + params + "| -> " + ret + body
+        } else {
+            text = text + "\nfunction " + me + "_" + name + "(p: ptr<void>" + params + ")" + (if sem_s_eq(ret, "void") { "" } else { " -> " + ret }) + body
+            fields = fields + ", " + name + ": " + me + "_" + name
         }
-        text = text + " {\n    let q: ptr<" + ty + "> = p as ptr<" + ty + ">\n    " + back + ic_name(m, mk, d) + targs + "(" + q + args + ")\n}"
-        fields = fields + ", " + name + ": " + me + "_" + name
         f = m[0].arena[k].nodes[f].next
     }
-    text = text + "\nfunction " + me + "(p: ptr<" + ty + ">) -> " + tr + "_dyn {\n    return " + tr + "_dyn { dyn_self: p as ptr<void>" + fields + " }\n}\n"
+    text = text + "\nfunction " + me + params_text + "(p: ptr<" + ty + ">) -> " + tr + "_dyn {\n    return " + tr + "_dyn { dyn_self: p as ptr<void>" + fields + " }\n}\n"
     m[0].dyn_text = m[0].dyn_text + text
     m[0].dyn_for[i] = pair
     m[0].ndyn = i + 1
-    return me
+    return me + given
 }
 
 # Where the return type of function type t starts.

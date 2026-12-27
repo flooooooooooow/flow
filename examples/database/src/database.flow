@@ -1,0 +1,196 @@
+# A database: one file, its schema and the statements that run on it.
+
+import std.result { Result }
+import std.strings { Text, length }
+import .arena { Arena }
+import .ast { CreateIndex, CreateTable, Query, Statement }
+import .binder { Queries }
+import .btree { check_tree }
+import .catalog { Catalog, Index, Table }
+import .change { delete_rows, fill_index, insert_rows, update_rows }
+import .lexer { statement_end }
+import .pager { Pager }
+import .parser { parse }
+import .plan { Plan, Run }
+import .planner { Planner }
+import .value { Value }
+
+extern {
+    function malloc(size: i64) -> ptr<u8>
+    function free(p: ptr<u8>) -> void
+}
+
+# Where the rows of a query go.
+export trait Sink {
+    function columns(&self, names: &[string])
+    function row(&self, values: &[Value])
+    # A line of a plan.
+    function note(&self, text: string)
+}
+
+export struct Database {
+    pager: ptr<Pager>,
+    catalog: ptr<Catalog>,
+    in_transaction: bool,
+    last_id: i64,
+    # Rows that the last INSERT, UPDATE or DELETE changed.
+    changes: i64
+}
+
+impl Database {
+    function open(path: string) -> Result<Database, string> {
+        # The trees keep a pointer to the pager, so it stays in one place.
+        let pager: ptr<Pager> = malloc(sizeof<Pager>()) as ptr<Pager>
+        pager[0] = Pager.open(path)?
+        let catalog: ptr<Catalog> = malloc(sizeof<Catalog>()) as ptr<Catalog>
+        catalog[0] = Catalog.load(pager)?
+        return Result.Ok(Database { pager: pager, catalog: catalog, in_transaction: false, last_id: 0, changes: 0 })
+    }
+
+    # Runs every statement of sql, up to the first mistake.
+    function run(&self, sql: string, sink: dyn Sink) -> Result<bool, string> {
+        let n: i32 = length(sql)
+        let mut at: i32 = 0
+        while at < n {
+            let found: i32 = statement_end(sql, at)
+            let end: i32 = if found < 0 { n } else { found }
+            self.statement(sql, at, end, sink)?
+            at = end
+        }
+        return Result.Ok(true)
+    }
+
+    function statement(&self, sql: string, start: i32, end: i32, sink: dyn Sink) -> Result<bool, string> {
+        using arena = Arena.new()
+        let text: string = arena.text((sql as ptr<u8>) + start, end - start)
+        using run = Run.new(&arena)
+        match self.execute(text, &run, sink) {
+            Result.Ok(_) => {
+                if self.pager[0].broken != "" { return Result.Err(self.pager[0].broken) }
+                self.pager[0].settle()
+                if not self.in_transaction { self.pager[0].commit()? }
+                return Result.Ok(true)
+            }
+            Result.Err(e) => {
+                self.pager[0].undo()
+                self.catalog[0].reload()?
+                if not self.in_transaction { self.pager[0].rollback() }
+                # The text of the mistake is in the arena, which ends here.
+                return Result.Err("" + e)
+            }
+        }
+    }
+
+    # True when the schema is another one now.
+    function execute(&self, sql: string, run: ptr<Run>, sink: dyn Sink) -> Result<bool, string> {
+        let arena: ptr<Arena> = run[0].arena
+        let mut planner: Planner = Planner { run: run, catalog: self.catalog, depth: 0 }
+        match parse(sql, arena)? {
+            Statement.Nothing => { return Result.Ok(false) }
+            Statement.Select(q) => { return self.select(&planner, q, sink) }
+            Statement.Explain(q) => {
+                let mut reaches: bool = false
+                let plan: ptr<Plan> = planner.plan(q, null, &reaches)?
+                using out = Text.new()
+                plan[0].root.explain(&out, 0)
+                sink.note(out.view())
+                return Result.Ok(false)
+            }
+            Statement.Insert(s) => {
+                insert_rows(&planner, s)?
+                self.last_id = run[0].last_id
+                self.changes = run[0].changes
+            }
+            Statement.Update(s) => {
+                update_rows(&planner, s)?
+                self.changes = run[0].changes
+            }
+            Statement.Delete(s) => {
+                delete_rows(&planner, s)?
+                self.changes = run[0].changes
+            }
+            Statement.CreateTable(t) => {
+                if t[0].if_missing and self.catalog[0].find(t[0].name) != null { return Result.Ok(false) }
+                self.catalog[0].create_table(t, own_text(arena, sql))?
+                return self.catalog[0].reload()
+            }
+            Statement.CreateIndex(i) => {
+                if i[0].if_missing and self.catalog[0].find_index(i[0].name) != null { return Result.Ok(false) }
+                self.catalog[0].create_index(i, own_text(arena, sql))?
+                self.catalog[0].reload()?
+                return fill_index(&planner, self.catalog[0].find(i[0].table), self.catalog[0].find_index(i[0].name))
+            }
+            Statement.DropTable(name, if_there) => {
+                let t: ptr<Table> = self.catalog[0].find(name)
+                if t == null { return if if_there { Result.Ok(false) } else { Result.Err("no such table: " + name) } }
+                self.catalog[0].drop_table(t)
+                return self.catalog[0].reload()
+            }
+            Statement.DropIndex(name, if_there) => {
+                let i: ptr<Index> = self.catalog[0].find_index(name)
+                if i == null { return if if_there { Result.Ok(false) } else { Result.Err("no such index: " + name) } }
+                if i[0].sql == "" { return Result.Err("index associated with UNIQUE or PRIMARY KEY constraint cannot be dropped") }
+                self.catalog[0].drop_index(i)
+                return self.catalog[0].reload()
+            }
+            Statement.Begin => {
+                if self.in_transaction { return Result.Err("cannot start a transaction within a transaction") }
+                self.in_transaction = true
+            }
+            Statement.Commit => {
+                if not self.in_transaction { return Result.Err("cannot commit - no transaction is active") }
+                self.in_transaction = false
+            }
+            Statement.Rollback => {
+                if not self.in_transaction { return Result.Err("cannot rollback - no transaction is active") }
+                self.in_transaction = false
+                self.pager[0].rollback()
+                return self.catalog[0].reload()
+            }
+        }
+        return Result.Ok(false)
+    }
+
+    function select(&self, planner: ptr<Planner>, q: ptr<Query>, sink: dyn Sink) -> Result<bool, string> {
+        let mut reaches: bool = false
+        let plan: ptr<Plan> = planner[0].plan(q, null, &reaches)?
+        let run: ptr<Run> = planner[0].run
+        let n: i32 = plan[0].names.len
+        sink.columns(plan[0].names.items())
+        plan[0].root.open()
+        while run[0].error == "" and plan[0].root.next() { sink.row(plan[0].out[0..n]) }
+        if run[0].error != "" { return Result.Err(run[0].error) }
+        return Result.Ok(false)
+    }
+
+    # Looks at every tree. What is wrong, or "".
+    function check(&self) -> string {
+        for t in self.catalog[0].tables.items() {
+            let problem: string = check_tree(t[0].tree)
+            if problem != "" { return t[0].name + ": " + problem }
+            for i in t[0].indexes.items() {
+                let wrong: string = check_tree(i[0].tree)
+                if wrong != "" { return i[0].name + ": " + wrong }
+            }
+        }
+        return ""
+    }
+
+    function free(&self) {
+        self.pager[0].rollback()
+        self.catalog[0].free()
+        self.pager[0].free()
+        free(self.catalog as ptr<u8>)
+        free(self.pager as ptr<u8>)
+    }
+}
+
+# The statement as the schema keeps it, without the `;`.
+function own_text(arena: ptr<Arena>, sql: string) -> string {
+    let mut n: i32 = length(sql)
+    let p: ptr<u8> = sql as ptr<u8>
+    while n > 0 and (p[n - 1] <= 32 or p[n - 1] == 59) { n = n - 1 }
+    let mut s: i32 = 0
+    while s < n and p[s] <= 32 { s = s + 1 }
+    return arena[0].text(p + s, n - s)
+}

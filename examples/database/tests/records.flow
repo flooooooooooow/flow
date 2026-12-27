@@ -2,7 +2,7 @@
 # table finds what it was given.
 import database.arena { Arena }
 import database.ast { Affinity }
-import database.btree { Bytes, bytes_order }
+import database.btree { bytes_order }
 import database.record { Buffer, read_record, take_as }
 import database.rowtable { RowTable }
 import database.value { Value }

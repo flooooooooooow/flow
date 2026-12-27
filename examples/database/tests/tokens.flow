@@ -1,7 +1,7 @@
 import std.strings { Text }
 import database.arena { Arena }
 import database.lexer { Kind, read_tokens, statement_end, is_reserved }
-import database.ast { Expr, Op, Source, Statement }
+import database.ast { Expr, Op }
 import database.value { Value }
 
 function names(sql: string) -> string {
@@ -14,6 +14,7 @@ function names(sql: string) -> string {
             Kind.Quoted => out.add("q:")
             Kind.Number => out.add("n:")
             Kind.String => out.add("s:")
+            Kind.Blob => out.add("x:")
             Kind.Symbol => out.add("")
             Kind.Bad => out.add("bad:")
             Kind.End => out.add("end")
@@ -27,7 +28,7 @@ function names(sql: string) -> string {
 function main() -> i32 {
     println(names("select a.b, 1.5e3 from \"my t\" -- note\n where x<>'it''s' /* c */ and y>=.5;"))
     println(names("12ab 'open"))
-    println(names("a||b ? c"))
+    println(names("a||b ? c"), names("x'0a' x<<1&2"))
     println(statement_end("select ';' ; x", 0), statement_end("select 1", 0), statement_end("-- ;\n;", 0))
     println(is_reserved("SELECT"), is_reserved("name"))
     using arena = Arena.new()

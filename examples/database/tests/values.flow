@@ -18,7 +18,7 @@ function main() -> i32 {
     let mut bad: i32 = 0
     bad = bad + check(show(read_number("12abc").value), "12")
     bad = bad + check(show(read_number(" -9223372036854775808 ").value), "-9223372036854775808")
-    bad = bad + check(show(read_number("9223372036854775808").value), "9.22337203685478e+18")
+    bad = bad + check(show(read_number("9223372036854775808").value), "9.2233720368547758e+18")
     bad = bad + check(show(read_number("1e3").value), "1000.0")
     bad = bad + check(show(read_number(".5").value), "0.5")
     bad = bad + check(show(read_number("x").value), "0")

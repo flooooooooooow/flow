@@ -1,0 +1,42 @@
+# Writes tests/sql/*.out with sqlite3. Run it from the project after a script
+# has changed: flow run tools/goldens.flow
+
+import std.io { io_read_text, io_write_file }
+import std.process { ProcCmd, ProcResult, proc_input, proc_run, proc_sh }
+import std.strings { Text, find, split, starts_with }
+
+# `Runtime error near line 7: UNIQUE constraint failed: t.a (19)` keeps the
+# message alone.
+function add_line(out: ptr<Text>, line: string) {
+    if not starts_with(line, "Runtime error") and not starts_with(line, "Parse error") {
+        out[0].add(line)
+        out[0].add_byte(10)
+        return
+    }
+    let p: ptr<u8> = line as ptr<u8>
+    let from: i32 = find(line, ": ") + 2
+    let code: i32 = find(line, " (")
+    out[0].add("Error: ")
+    if code > 0 and starts_with(line, "Runtime") { out[0].add_bytes(p + from, code - from) } else { out[0].add((p + from) as string) }
+    out[0].add_byte(10)
+}
+
+function main() -> i32 {
+    for name in ["select", "values", "change", "blobs", "joins"] {
+        let sql: string = io_read_text("tests/sql/" + name + ".sql").data as string
+        let c: ptr<ProcCmd> = proc_sh("sqlite3 :memory: 2>&1")
+        proc_input(c, sql)
+        let r: ptr<ProcResult> = proc_run(c)
+        using out = Text.new()
+        using lines = split(r[0].stdout, "\n")
+        for i, line in lines.items() {
+            # Nothing comes after the last line end.
+            if i == lines.len - 1 and line == "" { break }
+            # The text of the statement and a mark under the mistake.
+            if starts_with(line, "  ") { continue }
+            add_line(&out, line)
+        }
+        io_write_file("tests/sql/" + name + ".out", out.view())
+    }
+    return 0
+}

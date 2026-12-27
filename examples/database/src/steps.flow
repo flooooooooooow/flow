@@ -1,0 +1,594 @@
+# The steps of a plan. Each one pulls rows from the step below it.
+
+import std.list { List }
+import std.strings { Text }
+import .ast { Expr, SetOp }
+import .btree { Bytes, Cursor, bytes_order }
+import .catalog { Index, Table }
+import .eval { eval, passes }
+import .plan { Plan, Run, Step, indent }
+import .record { Buffer, read_record, rowid_at }
+import .rowtable { RowTable, copy_row }
+import .value { Value, real_to_int }
+
+extern { function memcmp(a: ptr<u8>, b: ptr<u8>, n: i64) -> i32 }
+
+const SMALLEST: i64 = -9223372036854775807 - 1
+const LARGEST: i64 = 9223372036854775807
+
+# --- One row, for a SELECT without FROM ------------------------------------------
+
+export struct One { given: bool }
+
+impl Step for One {
+    function open(&self) { self.given = false }
+
+    function next(&self) -> bool {
+        let first: bool = not self.given
+        self.given = true
+        return first
+    }
+
+    function close(&self) {}
+
+    function explain(&self, out: ptr<Text>, depth: i32) {
+        indent(out, depth)
+        out[0].add("one row\n")
+    }
+}
+
+# --- VALUES ----------------------------------------------------------------------
+
+export struct Rows { run: ptr<Run>, rows: ptr<List<ptr<List<ptr<Expr>>>>>, out: ptr<Value>, at: i32 }
+
+impl Step for Rows {
+    function open(&self) { self.at = 0 }
+
+    function next(&self) -> bool {
+        if self.at >= self.rows[0].len or self.run[0].error != "" { return false }
+        let row: ptr<List<ptr<Expr>>> = self.rows[0].at(self.at)
+        for i in 0..row[0].len { self.out[i] = eval(self.run, row[0].at(i)) }
+        self.at = self.at + 1
+        return true
+    }
+
+    function close(&self) {}
+
+    function explain(&self, out: ptr<Text>, depth: i32) {
+        indent(out, depth)
+        out[0].add("" + self.rows[0].len + " rows of values\n")
+    }
+}
+
+# --- Tables ----------------------------------------------------------------------
+
+# Which part of a tree to read. The bounds are only a start and an end: the
+# filter above tests the rows again, so they may let too much through.
+export struct Range {
+    exact: List<ptr<Expr>>,
+    low: ptr<Expr>,
+    high: ptr<Expr>
+}
+
+# The rows of a table, by rowid. The slots are its columns and the rowid.
+export struct TableScan { run: ptr<Run>, table: ptr<Table>, slots: ptr<Value>, range: Range, cursor: Cursor, last: i64, state: i32 }
+
+const READY: i32 = 0
+const MOVING: i32 = 1
+const DONE: i32 = 2
+
+export function read_row(t: ptr<Table>, id: i64, record: Bytes, slots: ptr<Value>) {
+    let n: i32 = t[0].columns.len
+    read_record(record, slots, n)
+    slots[n] = Value.Int(id)
+    if t[0].rowid_column >= 0 { slots[t[0].rowid_column] = Value.Int(id) }
+}
+
+export function rowid_key(key: ptr<Buffer>, id: i64) -> Bytes {
+    key[0].clear()
+    key[0].add_rowid(id)
+    return key[0].view()
+}
+
+impl Step for TableScan {
+    function open(&self) {
+        self.state = READY
+        self.last = LARGEST
+        let mut first: i64 = SMALLEST
+        if self.range.exact.len > 0 {
+            match eval(self.run, self.range.exact.at(0)) {
+                Value.Int(i) => { first = i }
+                Value.Real(r) => {
+                    first = real_to_int(r)
+                    if first as f64 != r { self.state = DONE }
+                }
+                _ => { self.state = DONE }
+            }
+            self.last = first
+        }
+        if self.range.low != null {
+            match eval(self.run, self.range.low) {
+                Value.Int(i) => { first = i }
+                Value.Real(r) => {
+                    let cut: i64 = real_to_int(r)
+                    first = if cut == SMALLEST { cut } else { cut - 1 }
+                }
+                _ => { self.state = DONE }
+            }
+        }
+        if self.range.high != null {
+            match eval(self.run, self.range.high) {
+                Value.Int(i) => { self.last = i }
+                Value.Real(r) => {
+                    let cut: i64 = real_to_int(r)
+                    self.last = if cut == LARGEST { cut } else { cut + 1 }
+                }
+                Value.Null => { self.state = DONE }
+                _ => {}
+            }
+        }
+        if self.state == DONE { return }
+        using key = Buffer.new()
+        self.cursor.seek(rowid_key(&key, first))
+    }
+
+    function next(&self) -> bool {
+        if self.state == DONE { return false }
+        if self.state == MOVING { self.cursor.next() }
+        self.state = MOVING
+        if self.cursor.valid() and self.run[0].error == "" {
+            let id: i64 = rowid_at(self.cursor.key().data, 0)
+            if id <= self.last {
+                read_row(self.table, id, self.cursor.value(), self.slots)
+                return true
+            }
+        }
+        self.state = DONE
+        return false
+    }
+
+    function close(&self) { self.cursor.free() }
+
+    function explain(&self, out: ptr<Text>, depth: i32) {
+        indent(out, depth)
+        if self.range.exact.len > 0 {
+            out[0].add("find " + self.table[0].name + " by rowid\n")
+        } elif self.range.low != null or self.range.high != null {
+            out[0].add("scan " + self.table[0].name + " in a rowid range\n")
+        } else {
+            out[0].add("scan " + self.table[0].name + "\n")
+        }
+    }
+}
+
+# The rows of a table through an index. The first columns of the index have to
+# equal `range.exact`, and the bounds are for the column after them.
+export struct IndexScan {
+    run: ptr<Run>,
+    table: ptr<Table>,
+    index: ptr<Index>,
+    slots: ptr<Value>,
+    range: Range,
+    entries: Cursor,
+    rows: Cursor,
+    prefix: Buffer,
+    limit: Buffer,
+    key: Buffer,
+    state: i32
+}
+
+impl Step for IndexScan {
+    function open(&self) {
+        self.state = READY
+        self.prefix.clear()
+        self.limit.clear()
+        for e in self.range.exact.items() { self.add_bound(&self.prefix, e) }
+        self.key.clear()
+        for e in self.range.exact.items() { self.add_bound(&self.key, e) }
+        if self.range.low != null { self.add_bound(&self.key, self.range.low) }
+        if self.range.high != null {
+            for e in self.range.exact.items() { self.add_bound(&self.limit, e) }
+            self.add_bound(&self.limit, self.range.high)
+        }
+        if self.state != DONE { self.entries.seek(self.key.view()) }
+    }
+
+    # Nothing equals NULL or is above or below it.
+    function add_bound(&self, key: ptr<Buffer>, e: ptr<Expr>) {
+        let v: Value = eval(self.run, e)
+        if v.is_null() { self.state = DONE }
+        key[0].add_key(v)
+    }
+
+    function next(&self) -> bool {
+        if self.state == DONE { return false }
+        if self.state == MOVING { self.entries.next() }
+        self.state = MOVING
+        if self.entries.valid() and self.run[0].error == "" {
+            let key: Bytes = self.entries.key()
+            if starts_with_bytes(key, self.prefix.view()) and not is_beyond(key, self.limit.view()) {
+                let id: i64 = rowid_at(key.data, key.len - 8)
+                if not self.rows.tree.get(rowid_key(&self.key, id), &self.rows) {
+                    self.run[0].fail("the index " + self.index[0].name + " is damaged")
+                    return false
+                }
+                read_row(self.table, id, self.rows.value(), self.slots)
+                return true
+            }
+        }
+        self.state = DONE
+        return false
+    }
+
+    function close(&self) {
+        self.entries.free()
+        self.rows.free()
+        self.prefix.free()
+        self.limit.free()
+        self.key.free()
+    }
+
+    function explain(&self, out: ptr<Text>, depth: i32) {
+        indent(out, depth)
+        out[0].add("find " + self.table[0].name + " by " + self.index[0].name + " (")
+        for i in 0..self.range.exact.len {
+            if i > 0 { out[0].add(", ") }
+            out[0].add(self.table[0].columns.at(self.index[0].columns.at(i)).name + " =")
+        }
+        if self.range.low != null or self.range.high != null {
+            if self.range.exact.len > 0 { out[0].add(", ") }
+            out[0].add(self.table[0].columns.at(self.index[0].columns.at(self.range.exact.len)).name + " in a range")
+        }
+        out[0].add(")\n")
+    }
+}
+
+export function starts_with_bytes(key: Bytes, start: Bytes) -> bool {
+    return key.len >= start.len and memcmp(key.data, start.data, start.len as i64) == 0
+}
+
+# Whether key is above every key that starts with the limit.
+function is_beyond(key: Bytes, limit: Bytes) -> bool {
+    return limit.len > 0 and not starts_with_bytes(key, limit) and bytes_order(key, limit) > 0
+}
+
+# --- A query in FROM -------------------------------------------------------------
+
+# Runs the query once and keeps its rows, unless it depends on a query around it.
+export struct PlanScan {
+    run: ptr<Run>,
+    plan: ptr<Plan>,
+    name: string,
+    slots: ptr<Value>,
+    correlated: bool,
+    ready: bool,
+    rows: List<ptr<Value>>,
+    at: i32
+}
+
+impl Step for PlanScan {
+    function open(&self) {
+        self.at = 0
+        if self.ready and not self.correlated { return }
+        self.ready = true
+        self.rows.clear()
+        self.plan[0].root.open()
+        while self.plan[0].root.next() { self.rows.push(copy_row(self.run[0].arena, self.plan[0].out, self.plan[0].names.len)) }
+    }
+
+    function next(&self) -> bool {
+        if self.at >= self.rows.len { return false }
+        let row: ptr<Value> = self.rows.at(self.at)
+        for i in 0..self.plan[0].names.len { self.slots[i] = row[i] }
+        self.at = self.at + 1
+        return true
+    }
+
+    function close(&self) { self.rows.free() }
+
+    function explain(&self, out: ptr<Text>, depth: i32) {
+        indent(out, depth)
+        out[0].add("query " + self.name + "\n")
+        self.plan[0].root.explain(out, depth + 1)
+    }
+}
+
+# --- Filter ----------------------------------------------------------------------
+
+export struct Filter { run: ptr<Run>, child: dyn Step, tests: List<ptr<Expr>> }
+
+impl Step for Filter {
+    function open(&self) { self.child.open() }
+
+    function next(&self) -> bool {
+        while self.child.next() { if passes(self.run, self.tests) { return true } }
+        return false
+    }
+
+    function close(&self) {}
+
+    function explain(&self, out: ptr<Text>, depth: i32) {
+        indent(out, depth)
+        out[0].add(if self.tests.len == 1 { "filter\n" } else { "filter by " + self.tests.len + " tests\n" })
+        self.child.explain(out, depth + 1)
+    }
+}
+
+# --- Joins -----------------------------------------------------------------------
+
+# A run of slots.
+export struct Slots { at: ptr<Value>, n: i32 }
+
+# For each row of the left side, the right side from its start. The right side
+# reads the slots of the left one in its filters and bounds.
+export struct Loop { left: dyn Step, right: dyn Step, outer: bool, slots: Slots, inside: bool, matched: bool }
+
+impl Step for Loop {
+    function open(&self) {
+        self.left.open()
+        self.inside = false
+    }
+
+    function next(&self) -> bool {
+        while true {
+            if not self.inside {
+                if not self.left.next() { return false }
+                self.inside = true
+                self.matched = false
+                self.right.open()
+            }
+            if self.right.next() {
+                self.matched = true
+                return true
+            }
+            self.inside = false
+            if self.outer and not self.matched {
+                for i in 0..self.slots.n { self.slots.at[i] = Value.Null }
+                return true
+            }
+        }
+        return false
+    }
+
+    function close(&self) {}
+
+    function explain(&self, out: ptr<Text>, depth: i32) {
+        indent(out, depth)
+        out[0].add(if self.outer { "left join\n" } else { "join\n" })
+        self.left.explain(out, depth + 1)
+        self.right.explain(out, depth + 1)
+    }
+}
+
+# The rows of a step that equal the row on the left of the join. The step runs
+# once, into a table of its rows by their keys.
+export struct HashScan {
+    run: ptr<Run>,
+    child: dyn Step,
+    slots: Slots,
+    # The key of a row of the child, and the key that is looked for.
+    own: List<ptr<Expr>>,
+    wanted: List<ptr<Expr>>,
+    table: RowTable,
+    # A key and a row.
+    space: ptr<Value>,
+    ready: bool,
+    at: i32
+}
+
+impl HashScan {
+    # False when a part of the key is NULL, which equals nothing.
+    function fill_key(&self, parts: List<ptr<Expr>>) -> bool {
+        for i in 0..parts.len {
+            self.space[i] = eval(self.run, parts.at(i))
+            if self.space[i].is_null() { return false }
+        }
+        return true
+    }
+}
+
+impl Step for HashScan {
+    function open(&self) {
+        if not self.ready {
+            self.ready = true
+            self.child.open()
+            while self.child.next() {
+                if not self.fill_key(self.own) { continue }
+                for i in 0..self.slots.n { self.space[self.own.len + i] = self.slots.at[i] }
+                self.table.add(self.space)
+            }
+        }
+        self.at = if self.fill_key(self.wanted) { self.table.find(self.space) } else { -1 }
+    }
+
+    function next(&self) -> bool {
+        if self.at < 0 { return false }
+        let row: ptr<Value> = self.table.rows.at(self.at)
+        for i in 0..self.slots.n { self.slots.at[i] = row[self.own.len + i] }
+        self.at = self.table.find_next(self.at, row)
+        return true
+    }
+
+    function close(&self) { self.table.free() }
+
+    function explain(&self, out: ptr<Text>, depth: i32) {
+        indent(out, depth)
+        out[0].add("find in a hash table of\n")
+        self.child.explain(out, depth + 1)
+    }
+}
+
+# --- Results ---------------------------------------------------------------------
+
+# Computes the columns of the result, and the keys to sort by after them.
+export struct Project { run: ptr<Run>, child: dyn Step, exprs: List<ptr<Expr>>, out: ptr<Value> }
+
+impl Step for Project {
+    function open(&self) { self.child.open() }
+
+    function next(&self) -> bool {
+        if not self.child.next() { return false }
+        for i in 0..self.exprs.len { self.out[i] = eval(self.run, self.exprs.at(i)) }
+        return self.run[0].error == ""
+    }
+
+    function close(&self) {}
+
+    function explain(&self, out: ptr<Text>, depth: i32) { self.child.explain(out, depth) }
+}
+
+export struct Distinct { child: dyn Step, out: ptr<Value>, seen: RowTable }
+
+impl Step for Distinct {
+    function open(&self) {
+        self.seen.clear()
+        self.child.open()
+    }
+
+    function next(&self) -> bool {
+        while self.child.next() { if self.seen.add_once(self.out) { return true } }
+        return false
+    }
+
+    function close(&self) { self.seen.free() }
+
+    function explain(&self, out: ptr<Text>, depth: i32) {
+        indent(out, depth)
+        out[0].add("distinct\n")
+        self.child.explain(out, depth + 1)
+    }
+}
+
+# Sorts by the values from `keys` on. Rows with equal keys keep their order.
+export struct Sort {
+    run: ptr<Run>,
+    child: dyn Step,
+    out: ptr<Value>,
+    keys: i32,
+    down: List<bool>,
+    rows: List<ptr<Value>>,
+    at: i32
+}
+
+impl Step for Sort {
+    function open(&self) {
+        self.at = 0
+        self.rows.clear()
+        self.child.open()
+        while self.child.next() { self.rows.push(copy_row(self.run[0].arena, self.out, self.keys + self.down.len)) }
+        let keys: i32 = self.keys
+        let down: List<bool> = self.down
+        self.rows.sort(|a: ptr<Value>, b: ptr<Value>| -> bool {
+            for i in 0..down.len {
+                let c: i32 = a[keys + i].order(b[keys + i])
+                if c != 0 { return if down.at(i) { c > 0 } else { c < 0 } }
+            }
+            return false
+        })
+    }
+
+    function next(&self) -> bool {
+        if self.at >= self.rows.len { return false }
+        let row: ptr<Value> = self.rows.at(self.at)
+        for i in 0..self.keys { self.out[i] = row[i] }
+        self.at = self.at + 1
+        return true
+    }
+
+    function close(&self) { self.rows.free() }
+
+    function explain(&self, out: ptr<Text>, depth: i32) {
+        indent(out, depth)
+        out[0].add("sort\n")
+        self.child.explain(out, depth + 1)
+    }
+}
+
+export struct Limit { run: ptr<Run>, child: dyn Step, limit: ptr<Expr>, offset: ptr<Expr>, left: i64, skip: i64 }
+
+impl Step for Limit {
+    function open(&self) {
+        # Below zero there is no limit.
+        self.left = eval(self.run, self.limit).int()
+        self.skip = if self.offset == null { 0 } else { eval(self.run, self.offset).int() }
+        self.child.open()
+    }
+
+    function next(&self) -> bool {
+        while self.skip > 0 {
+            if not self.child.next() { return false }
+            self.skip = self.skip - 1
+        }
+        if self.left == 0 or not self.child.next() { return false }
+        self.left = self.left - 1
+        return true
+    }
+
+    function close(&self) {}
+
+    function explain(&self, out: ptr<Text>, depth: i32) {
+        indent(out, depth)
+        out[0].add("limit\n")
+        self.child.explain(out, depth + 1)
+    }
+}
+
+# UNION, EXCEPT and INTERSECT of two plans of the same width.
+export struct SetStep {
+    run: ptr<Run>,
+    op: SetOp,
+    left: ptr<Plan>,
+    right: ptr<Plan>,
+    out: ptr<Value>,
+    seen: RowTable,
+    # The rows of the right side, for EXCEPT and INTERSECT.
+    others: RowTable,
+    on_right: bool
+}
+
+impl Step for SetStep {
+    function open(&self) {
+        self.seen.clear()
+        self.others.clear()
+        self.on_right = false
+        if self.op == SetOp.Except or self.op == SetOp.Intersect {
+            self.right[0].root.open()
+            while self.right[0].root.next() { self.others.add_once(self.right[0].out) }
+        }
+        self.left[0].root.open()
+    }
+
+    function next(&self) -> bool {
+        while true {
+            let side: ptr<Plan> = if self.on_right { self.right } else { self.left }
+            if not side[0].root.next() {
+                if self.on_right or self.op == SetOp.Except or self.op == SetOp.Intersect { return false }
+                self.on_right = true
+                self.right[0].root.open()
+                continue
+            }
+            for i in 0..self.left[0].names.len { self.out[i] = side[0].out[i] }
+            if self.op == SetOp.UnionAll { return true }
+            if self.op != SetOp.Union and (self.others.find(self.out) >= 0) != (self.op == SetOp.Intersect) { continue }
+            if self.seen.add_once(self.out) { return true }
+        }
+        return false
+    }
+
+    function close(&self) {
+        self.seen.free()
+        self.others.free()
+    }
+
+    function explain(&self, out: ptr<Text>, depth: i32) {
+        indent(out, depth)
+        match self.op {
+            SetOp.Union => { out[0].add("union\n") }
+            SetOp.UnionAll => { out[0].add("union all\n") }
+            SetOp.Except => { out[0].add("except\n") }
+            SetOp.Intersect => { out[0].add("intersect\n") }
+        }
+        self.left[0].root.explain(out, depth + 1)
+        self.right[0].root.explain(out, depth + 1)
+    }
+}

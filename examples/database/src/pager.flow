@@ -105,6 +105,8 @@ impl Pager {
         let header: ptr<u8> = p.write(0)
         memcpy(header, MAGIC as ptr<u8>, 15)
         set_u32(header, AT_COUNT, 1)
+        # What a rollback of the first transaction goes back to.
+        p.commit()?
         return Result.Ok(p)
     }
 

@@ -291,6 +291,8 @@ export function sem_new(strict: bool) -> ptr<Sem> {
     # 8 KiB covers struct Sem (about 190 fields of at most 8 bytes);
     # sizeof<T>() is flowc-only, and this module keeps to the checker's rules.
     let c: ptr<Sem> = malloc(8192) as ptr<Sem>
+    # Another program's text may lie where the last one's was.
+    sem_pos_src = null
     c.t = sem_tys_new()
     c.strict = strict
     # Stable effect checking is the default. The legacy zero/no-op fallback
@@ -641,6 +643,12 @@ export function sem_col_of(c: ptr<Sem>, m: i32, pos: i32) -> i32 {
     return pos - v.data[ln - 1] + 1
 }
 
+# Where the last call of sem_py_pos was, one token before its end.
+let mut sem_pos_src: ptr<u8> = null
+let mut sem_pos_at: i32 = 0
+let mut sem_pos_line: i32 = 1
+let mut sem_pos_col: i32 = 1
+
 # The line (want_col false) or column the Python lexer gives the token at
 # byte `pos` of module m. That lexer counts a newline only when it starts a
 # run of whitespace: its WHITESPACE pattern `\s+` swallows every newline
@@ -653,7 +661,17 @@ export function sem_py_pos(c: ptr<Sem>, m: i32, pos: i32, want_col: bool) -> i32
     let mut line: i32 = 1
     let mut col: i32 = 1
     let mut i: i32 = 0
+    # Most positions come in the order of the text: go on from the last one.
+    if sem_pos_src == src and sem_pos_at <= pos {
+        line = sem_pos_line
+        col = sem_pos_col
+        i = sem_pos_at
+    }
     while i < pos and src[i] != 0 {
+        sem_pos_src = src
+        sem_pos_at = i
+        sem_pos_line = line
+        sem_pos_col = col
         let ch: i32 = src[i] as i32
         if ch == 35 {
             let mut k: i32 = 0

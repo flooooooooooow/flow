@@ -1,0 +1,39 @@
+# An array without a written type, a loop over a list of values, and a block
+# that stands on its own.
+import std.list { List }
+
+struct Point { x: i32, y: i32 }
+
+const N: i32 = 3
+
+function total(xs: &[f64]) -> f64 {
+    let mut t: f64 = 0.0
+    for x in xs { t = t + x }
+    return t
+}
+
+function main() -> i32 {
+    let names = ["ada", "bob"]
+    for i in 0..len(names) { println(names[i]) }
+    let mix = [1, 2.5, 3]
+    println(mix[1], len(mix), total(mix))
+    let mut zeros = [0; N]
+    zeros[2] = 7
+    println(zeros[0] + zeros[2], len(zeros))
+    let grid = [[1, 2], [3, 4], [5, 6]]
+    println(grid[2][1], len(grid), len(grid[0]))
+    let points = [Point { x: 1, y: 2 }, Point { x: 3, y: 4 }]
+    for p in points { println(p.x * p.y) }
+    for word in ["one", "two"] { println(word) }
+    let mut product = 1
+    for n in [2, 3, 5] { product *= n }
+    println(product)
+    let x: i32 = 1
+    {
+        defer println("end of the block")
+        let x: i32 = 2
+        println(x)
+    }
+    println(x)
+    return 0
+}

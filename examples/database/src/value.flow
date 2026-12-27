@@ -4,13 +4,30 @@ import std.strings { Text, compare, is_digit, is_space, length, byte_at }
 
 extern {
     function strtod(s: string, end: ptr<void>) -> f64
+    function snprintf(buf: ptr<u8>, size: i64, fmt: string, val: f64) -> i32
+    function nextafter(x: f64, to: f64) -> f64
+    function memcmp(a: ptr<u8>, b: ptr<u8>, n: i64) -> i32
 }
 
 export enum Value {
     Null,
     Int(i64),
     Real(f64),
-    Str(string)
+    Str(string),
+    Blob(Blob)
+}
+
+# Bytes of any kind. A zero byte follows them, so they can be read as a text.
+export struct Blob { data: ptr<u8>, len: i32 }
+
+impl Blob {
+    function text(self) -> string { return self.data as string }
+
+    function order(self, other: Blob) -> i32 {
+        let n: i32 = if self.len < other.len { self.len } else { other.len }
+        let c: i32 = memcmp(self.data, other.data, n as i64)
+        return if c != 0 { c } else { self.len - other.len }
+    }
 }
 
 const TWO_63: f64 = 9223372036854775808.0
@@ -72,6 +89,22 @@ export function read_number(s: string) -> Number {
     return Number { value: Value.Int(if negative { whole } else { 0 - whole }), whole: all }
 }
 
+function leading_int(s: string) -> i64 {
+    using digits = Text.new()
+    for i in 0..length(s) {
+        let c: i32 = byte_at(s, i)
+        let sign: bool = (c == 45 or c == 43) and digits.len == 0
+        if is_space(c) and digits.len == 0 { continue }
+        if not sign and not is_digit(c) { break }
+        digits.add_byte(c)
+    }
+    match read_number(digits.view()).value {
+        Value.Int(i) => { return i }
+        Value.Real(r) => { return real_to_int(r) }
+        _ => { return 0 }
+    }
+}
+
 impl Value {
     function is_null(self) -> bool {
         match self {
@@ -80,13 +113,14 @@ impl Value {
         }
     }
 
-    # 0 for NULL, 1 for a number and 2 for text: the order between kinds.
+    # 0 for NULL, 1 for a number, 2 for text and 3 for a blob: the order between kinds.
     function rank(self) -> i32 {
         match self {
             Value.Null => { return 0 }
             Value.Int(_) => { return 1 }
             Value.Real(_) => { return 1 }
             Value.Str(_) => { return 2 }
+            Value.Blob(_) => { return 3 }
         }
     }
 
@@ -94,6 +128,7 @@ impl Value {
     function number(self) -> Value {
         match self {
             Value.Str(s) => { return read_number(s).value }
+            Value.Blob(b) => { return read_number(b.text()).value }
             Value.Null => { return Value.Int(0) }
             _ => { return self }
         }
@@ -107,7 +142,13 @@ impl Value {
         }
     }
 
+    # The digits that a text starts with, so '1e3' and '1.9' are 1.
     function int(self) -> i64 {
+        match self {
+            Value.Str(s) => { return leading_int(s) }
+            Value.Blob(b) => { return leading_int(b.text()) }
+            _ => {}
+        }
         match self.number() {
             Value.Int(i) => { return i }
             Value.Real(r) => { return real_to_int(r) }
@@ -128,6 +169,12 @@ impl Value {
             Value.Str(s) => {
                 match other {
                     Value.Str(t) => { return compare(s, t) }
+                    _ => { return 0 }
+                }
+            }
+            Value.Blob(b) => {
+                match other {
+                    Value.Blob(c) => { return b.order(c) }
                     _ => { return 0 }
                 }
             }
@@ -154,6 +201,7 @@ impl Value {
             Value.Int(i) => { out[0].add_int(i) }
             Value.Real(r) => { show_real(out, r) }
             Value.Str(s) => { out[0].add(s) }
+            Value.Blob(b) => { out[0].add_bytes(b.data, b.len) }
         }
     }
 
@@ -170,8 +218,39 @@ impl Value {
                 }
                 out[0].add_byte(39)
             }
+            Value.Blob(b) => {
+                out[0].add("X'")
+                add_hex(out, b)
+                out[0].add_byte(39)
+            }
+            Value.Real(r) => {
+                using short = Text.new()
+                show_real(&short, r)
+                # 17 digits when 15 are another real.
+                if strtod(short.view(), null) == r { out[0].add(short.view()) } else { add_all_digits(out, r) }
+            }
             _ => { self.show(out) }
         }
+    }
+}
+
+# As sqlite3 writes it: 1.4285714285714285e-01, or 9.0e+999 for what is no number.
+function add_all_digits(out: ptr<Text>, r: f64) {
+    if r - r != 0.0 {
+        out[0].add(if r > 0.0 { "9.0e+999" } else { "-9.0e+999" })
+        return
+    }
+    let mut buf: array<u8, 48> = [0; 48]
+    snprintf(&buf[0], 48, "%.16e", r)
+    out[0].add(&buf[0] as string)
+}
+
+export function add_hex(out: ptr<Text>, b: Blob) {
+    let digits: ptr<u8> = "0123456789ABCDEF" as ptr<u8>
+    for i in 0..b.len {
+        let c: i32 = b.data[i] as i32
+        out[0].add_byte(digits[c >> 4] as i32)
+        out[0].add_byte(digits[c & 15] as i32)
     }
 }
 
@@ -193,8 +272,12 @@ export function show_real(out: ptr<Text>, r: f64) {
         out[0].add(if r > 0.0 { "Inf" } else { "-Inf" })
         return
     }
+    if r == 0.0 {
+        out[0].add("0.0")
+        return
+    }
     using digits = Text.new()
-    digits.add_float(r, 15)
+    digits.add_float(half_up(r), 15)
     let s: string = digits.view()
     let mut dot: bool = false
     for i in 0..length(s) {
@@ -209,6 +292,17 @@ export function show_real(out: ptr<Text>, r: f64) {
     if not dot { out[0].add(".0") }
 }
 
+# printf takes a real that is just between two texts of 15 digits to the even
+# one, and SQL goes away from zero. This moves such a real a little.
+function half_up(r: f64) -> f64 {
+    let mut buf: array<u8, 48> = [0; 48]
+    snprintf(&buf[0], 48, "%.24e", if r < 0.0 { 0.0 - r } else { r })
+    # d.ddd: digit 16 is at 16.
+    if buf[16] != 53 { return r }
+    for i in 17..26 { if buf[i] != 48 { return r } }
+    return nextafter(r, r * 2.0)
+}
+
 # The same for values that are equal, 1 and 1.0 among them.
 export function hash_value(v: Value, seed: u64) -> u64 {
     let mut h: u64 = seed * 1099511628211
@@ -221,6 +315,10 @@ export function hash_value(v: Value, seed: u64) -> u64 {
         }
         Value.Str(s) => {
             for i in 0..length(s) { h = (h ^ byte_at(s, i) as u64) * 1099511628211 }
+        }
+        Value.Blob(b) => {
+            for i in 0..b.len { h = (h ^ b.data[i] as u64) * 1099511628211 }
+            h = h + 11
         }
     }
     return h ^ (h >> 29)

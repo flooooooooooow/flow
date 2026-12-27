@@ -31,7 +31,12 @@ function main() -> i32 {
     let kept = keep()
     println(b.len, n, kept.items.len)
     let c = load()  # lint: allow
-    println(c.len)
+    println(c.len, first())
     return 0
     println(1)
 }
+
+function first() -> string { return NAMES[0] }
+
+# Declared after its use: no finding.
+let NAMES: array<string, 2> = ["a", "b"]
