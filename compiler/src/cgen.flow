@@ -17013,6 +17013,41 @@ function flowc_cgen_put_cembed(w: ptr<CgenBuf>, src: ptr<u8>, start: i32, end: i
     }
 }
 
+# `tensor_f32` and its kind are MLIR tensor values: C has no type for them.
+# Says so and returns 1 when the program names one it does not declare.
+function flowc_cgen_reject_tensor_types(arena: AstArena, src: ptr<u8>) -> i32 {
+    let mut i: i32 = 0
+    while i < arena.len {
+        let ns: i32 = arena.nodes[i].name_start
+        let ne: i32 = arena.nodes[i].name_end
+        if arena.nodes[i].kind == AST_TYPE and arena.nodes[i].a == AST_NONE and (flowc_cgen_span_is(src, ns, ne, "tensor_f32") == 1 or flowc_cgen_span_is(src, ns, ne, "tensor_f64") == 1 or flowc_cgen_span_is(src, ns, ne, "tensor_i32") == 1) {
+            let mut line: i32 = 1
+            let mut own: i32 = 0
+            let mut j: i32 = 0
+            while j < arena.len {
+                let k: i32 = arena.nodes[j].kind
+                if (k == AST_STRUCT or k == AST_TYPE_ALIAS or k == AST_EXTERN_TYPE) and flowc_cgen_span_eq(src, ns, ne, arena.nodes[j].name_start, arena.nodes[j].name_end) == 1 {
+                    own = 1
+                }
+                j = j + 1
+            }
+            j = 0
+            while j < ns {
+                if src[j] == 10 {
+                    line = line + 1
+                }
+                j = j + 1
+            }
+            if own == 0 {
+                printf("flowc cgen: line %d: type %.*s needs the MLIR backend: build with --backend=mlir\n", line, ne - ns, src + ns)
+                return 1
+            }
+        }
+        i = i + 1
+    }
+    return 0
+}
+
 export function flowc_cgen_emit_sigs(
     arena: AstArena,
     root: i32,
@@ -17034,6 +17069,9 @@ export function flowc_cgen_emit_sigs(
     # Record update lowers here (flowc_cgen_emit_expr); the rest refuse.
     if flowc_ast_reject_unsupported_with_deploy(arena, src, "flowc cgen") != 0 {
         flowc_cgen_prof_end(CGEN_PROF_LOWERING, t_low)
+        return 0 - 1
+    }
+    if flowc_cgen_reject_tensor_types(arena, src) == 1 {
         return 0 - 1
     }
     flowc_cgen_prof_end(CGEN_PROF_LOWERING, t_low)
@@ -18354,7 +18392,7 @@ function flowc_cgen_lam_types(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, f:
         if first == 0 {
             flowc_cgen_puts(w, ", ")
         }
-        flowc_cgen_emit_type(w, arena, src, arena.nodes[param].b)
+        flowc_cgen_emit_type(w, arena, src, arena.nodes[param].a)
         first = 0
         param = arena.nodes[param].next
     }
