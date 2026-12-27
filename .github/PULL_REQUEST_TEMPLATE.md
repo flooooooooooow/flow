@@ -4,6 +4,10 @@ Linked issue or roadmap item:
 
 What changed, and why is this the smallest useful change?
 
+## Contributor terms
+
+- [ ] I agree to the [contributor terms](https://github.com/flooooooooooow/flow/blob/main/CONTRIBUTOR_TERMS.md). If an agent opened this pull request, its human owner agrees.
+
 ## Overlap check
 
 - [ ] I searched open pull requests and recent commits for overlapping work.

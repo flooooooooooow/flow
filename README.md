@@ -444,7 +444,8 @@ Priorities: [ROADMAP.md](ROADMAP.md) · [docs/NEXT.md](docs/NEXT.md).
 ## License
 
 Version 2.0.0 and later are proprietary. All rights reserved. See
-[LICENSE](LICENSE).
+[LICENSE](LICENSE). The [contributor terms](CONTRIBUTOR_TERMS.md) give permission
+to contribute to Flow and to use it for your own programs.
 
 Version 1.0.2 and all earlier versions remain available under the MIT License.
 See [licenses/LICENSE-1.x-MIT](licenses/LICENSE-1.x-MIT).
