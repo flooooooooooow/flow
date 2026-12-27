@@ -2,12 +2,16 @@
 #
 #   ./flow tool ecosystem check [--offline]
 #   ./flow tool ecosystem layers [--offline]
+#   ./flow tool ecosystem affected NAME... [--offline]
 #
 # tools/ecosystem/registry.txt names each package and its repository. `check`
 # clones each one under build/ecosystem (a shallow clone, refreshed on every
 # run; --offline reads the clones as they are), reads its flow.toml, and
 # reports every rule below that a package breaks. `layers` prints the
-# dependency layers as a Markdown table.
+# dependency layers as a Markdown table. `affected` prints, in layer order,
+# the packages that depend on any NAME directly or through other packages:
+# the part of the tree a change to NAME has to be carried through. The clones
+# are refreshed in parallel, FLOW_ECOSYSTEM_JOBS at a time (8 by default).
 #
 # A language change is propagated layer by layer. That is only safe when each
 # dependency has one source and one pinned release, so these are the rules:
@@ -34,6 +38,10 @@
 import "tools/flow_cli/sys.flow"
 import "compiler/src/pkg_json.flow"
 import std.process { ProcCmd, ProcStrs, proc_argc, proc_argv, proc_chdir }
+
+extern {
+    function malloc(size: i64) -> ptr<void>
+}
 
 let mut ROOT: string = ""
 let mut CACHE: string = ""
@@ -74,14 +82,6 @@ function index_of(l: ptr<ProcStrs>, s: string) -> i32 {
     return 0 - 1
 }
 
-function git(args: ptr<ProcStrs>) -> string {
-    let argv: ptr<ProcStrs> = sl_of1("git")
-    sl_extend(argv, args)
-    let c: ptr<ProcCmd> = cmd(argv)
-    cmd_quiet_err(c)
-    return capture(c)
-}
-
 # ---------------------------------------------------------------------------
 # Reading the registry and the packages
 # ---------------------------------------------------------------------------
@@ -112,24 +112,67 @@ function pkg_dir(name: string) -> string {
     return CACHE + "/" + name
 }
 
-function sync_pkg(name: string, url: string) {
-    let dir: string = pkg_dir(name)
-    if is_dir(dir + "/.git") {
-        let f: ptr<ProcStrs> = sl_of3("-C", dir, "fetch")
-        sl_push2(f, "-q", "--depth")
-        sl_push2(f, "1", "origin")
-        sl_push(f, "HEAD")
-        let _a: string = git(f)
-        let r: ptr<ProcStrs> = sl_of3("-C", dir, "reset")
-        sl_push2(r, "-q", "--hard")
-        sl_push(r, "FETCH_HEAD")
-        let _b: string = git(r)
-    } else {
-        let c: ptr<ProcStrs> = sl_of3("clone", "-q", "--depth")
-        sl_push2(c, "1", url)
-        sl_push(c, dir)
-        let _c: string = git(c)
+function git_cmd(args: ptr<ProcStrs>) -> ptr<ProcCmd> {
+    let argv: ptr<ProcStrs> = sl_of1("git")
+    sl_extend(argv, args)
+    return cmd(argv)
+}
+
+# Run one git command per package, JOBS at a time. `step` names the log
+# files; a package with a null command is skipped.
+function pool(step: string, cmds: ptr<ptr<ProcCmd>>) {
+    let n: i32 = sl_len(NAMES)
+    let live: ptr<ptr<ProcCmd>> = malloc(((n + 1) * 8) as i64) as ptr<ptr<ProcCmd>>
+    let logs: ptr<ProcStrs> = sl_new()
+    let mut i: i32 = 0
+    while i < n {
+        if cmds[i] != null {
+            live[sl_len(logs)] = cmds[i]
+            sl_push(logs, CACHE + "/." + step + "." + sl_get(NAMES, i) + ".log")
+        }
+        i = i + 1
     }
+    if sl_len(logs) > 0 {
+        let _rc: ptr<i32> = run_pool(live, logs, s_atoi(env_or("FLOW_ECOSYSTEM_JOBS", "8"), 8))
+    }
+}
+
+# Refresh every clone and read every tag list: three rounds, each in
+# parallel across the packages.
+function sync_all() {
+    let n: i32 = sl_len(NAMES)
+    let fetch: ptr<ptr<ProcCmd>> = malloc(((n + 1) * 8) as i64) as ptr<ptr<ProcCmd>>
+    let reset: ptr<ptr<ProcCmd>> = malloc(((n + 1) * 8) as i64) as ptr<ptr<ProcCmd>>
+    let tags: ptr<ptr<ProcCmd>> = malloc(((n + 1) * 8) as i64) as ptr<ptr<ProcCmd>>
+    let mut i: i32 = 0
+    while i < n {
+        let dir: string = pkg_dir(sl_get(NAMES, i))
+        let url: string = sl_get(URLS, i)
+        reset[i] = null
+        if is_dir(dir + "/.git") {
+            let f: ptr<ProcStrs> = sl_of3("-C", dir, "fetch")
+            sl_push2(f, "-q", "--depth")
+            sl_push2(f, "1", "origin")
+            sl_push(f, "HEAD")
+            fetch[i] = git_cmd(f)
+            let r: ptr<ProcStrs> = sl_of3("-C", dir, "reset")
+            sl_push2(r, "-q", "--hard")
+            sl_push(r, "FETCH_HEAD")
+            reset[i] = git_cmd(r)
+        } else {
+            let c: ptr<ProcStrs> = sl_of3("clone", "-q", "--depth")
+            sl_push2(c, "1", url)
+            sl_push(c, dir)
+            fetch[i] = git_cmd(c)
+        }
+        let t: ptr<ProcStrs> = sl_of3("ls-remote", "--tags", "--refs")
+        sl_push(t, url)
+        tags[i] = git_cmd(t)
+        i = i + 1
+    }
+    pool("fetch", fetch)
+    pool("reset", reset)
+    pool("tags", tags)
 }
 
 # The numeric parts of a tag `v1.2.3` or `1.2.3`, or an empty list.
@@ -170,11 +213,10 @@ function tag_newer(a: string, b: string) -> bool {
     return false
 }
 
-# The newest version tag of the repository at `url`, or "".
-function newest_tag(url: string) -> string {
-    let a: ptr<ProcStrs> = sl_of3("ls-remote", "--tags", "--refs")
-    sl_push(a, url)
-    let lines: ptr<ProcStrs> = s_lines(git(a))
+# The newest version tag in the `git ls-remote --tags` output that
+# sync_all wrote for the package, or "".
+function newest_tag(name: string) -> string {
+    let lines: ptr<ProcStrs> = s_lines(read_text(CACHE + "/.tags." + name + ".log"))
     let mut best: string = ""
     let mut i: i32 = 0
     while i < sl_len(lines) {
@@ -535,8 +577,37 @@ function print_layers(layer: ptr<ProcStrs>) {
     }
 }
 
+# Mark every package that depends on a marked package, until none is added.
+function print_affected(layer: ptr<ProcStrs>, roots: ptr<ProcStrs>, all: bool) {
+    let hit: ptr<ProcStrs> = sl_copy(roots)
+    let mut changed: bool = true
+    while changed {
+        changed = false
+        let mut r: i32 = 0
+        while r < sl_len(D_PKG) {
+            if sl_has(hit, sl_get(D_NAME, r)) and not sl_has(hit, sl_get(D_PKG, r)) {
+                sl_push(hit, sl_get(D_PKG, r))
+                changed = true
+            }
+            r = r + 1
+        }
+    }
+    let mut depth: i32 = 1
+    while depth <= sl_len(NAMES) {
+        let mut i: i32 = 0
+        while i < sl_len(NAMES) {
+            let name: string = sl_get(NAMES, i)
+            if s_atoi(sl_get(layer, i), 0) == depth and sl_has(hit, name) and (all or not sl_has(roots, name)) {
+                outln(s_itoa(depth) + " " + name)
+            }
+            i = i + 1
+        }
+        depth = depth + 1
+    }
+}
+
 function usage() {
-    errln("usage: ./flow tool ecosystem check|layers [--offline]")
+    errln("usage: ./flow tool ecosystem check|layers|affected NAME... [--offline]")
     cli_exit(2)
 }
 
@@ -550,17 +621,23 @@ function main() -> i32 {
         usage()
     }
     let command: string = proc_argv(1)
-    if not s_eq(command, "check") and not s_eq(command, "layers") {
+    if not s_eq(command, "check") and not s_eq(command, "layers") and not s_eq(command, "affected") {
         usage()
     }
+    let roots: ptr<ProcStrs> = sl_new()
     let mut a: i32 = 2
     while a < proc_argc() {
         if s_eq(proc_argv(a), "--offline") {
             OFFLINE = true
+        } elif s_eq(command, "affected") and not s_starts(proc_argv(a), "-") {
+            sl_push(roots, proc_argv(a))
         } else {
             usage()
         }
         a = a + 1
+    }
+    if s_eq(command, "affected") and sl_len(roots) == 0 {
+        usage()
     }
     CACHE = env_or("FLOW_ECOSYSTEM_CACHE", ROOT + "/build/ecosystem")
     NAMES = sl_new()
@@ -580,12 +657,14 @@ function main() -> i32 {
 
     read_registry()
     let _m: bool = mkdir_p(CACHE)
+    if not OFFLINE {
+        sync_all()
+    }
     let mut i: i32 = 0
     while i < sl_len(NAMES) {
         let name: string = sl_get(NAMES, i)
         if not OFFLINE {
-            sync_pkg(name, sl_get(URLS, i))
-            sl_push(NEWEST_TAG, newest_tag(sl_get(URLS, i)))
+            sl_push(NEWEST_TAG, newest_tag(name))
         } else {
             sl_push(NEWEST_TAG, "")
         }
@@ -604,6 +683,27 @@ function main() -> i32 {
             cli_exit(1)
         }
         print_layers(layer)
+        return 0
+    }
+    if s_eq(command, "affected") {
+        if layer == null {
+            errln("ecosystem: the dependencies form a cycle")
+            cli_exit(1)
+        }
+        let mut ri: i32 = 0
+        while ri < sl_len(roots) {
+            if index_of(NAMES, sl_get(roots, ri)) < 0 and not s_eq(sl_get(roots, ri), "flow") {
+                errln("ecosystem: " + sl_get(roots, ri) + " is not in the registry")
+                cli_exit(2)
+            }
+            ri = ri + 1
+        }
+        # Every package builds with flow.
+        if sl_has(roots, "flow") {
+            print_affected(layer, sl_copy(NAMES), true)
+            return 0
+        }
+        print_affected(layer, roots, false)
         return 0
     }
 
