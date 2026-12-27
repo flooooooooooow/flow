@@ -1,0 +1,37 @@
+import std.strings { Text }
+import database.arena { Arena }
+import database.value { Value, hash_value, read_number }
+
+function show(v: Value) -> string {
+    using out = Text.new()
+    v.quoted(&out)
+    return out.copy()
+}
+
+function check(got: string, want: string) -> i32 {
+    if got == want { return 0 }
+    println("got " + got + ", want " + want)
+    return 1
+}
+
+function main() -> i32 {
+    let mut bad: i32 = 0
+    bad = bad + check(show(read_number("12abc").value), "12")
+    bad = bad + check(show(read_number(" -9223372036854775808 ").value), "-9223372036854775808")
+    bad = bad + check(show(read_number("9223372036854775808").value), "9.22337203685478e+18")
+    bad = bad + check(show(read_number("1e3").value), "1000.0")
+    bad = bad + check(show(read_number(".5").value), "0.5")
+    bad = bad + check(show(read_number("x").value), "0")
+    bad = bad + check(show(Value.Real(1e20)), "1.0e+20")
+    bad = bad + check(show(Value.Str("it's")), "'it''s'")
+    if Value.Int(9007199254740993).order(Value.Real(9007199254740992.0)) <= 0 { println("large order") bad = bad + 1 }
+    if Value.Null.order(Value.Int(-5)) >= 0 or Value.Str("a").order(Value.Int(5)) <= 0 { println("kinds") bad = bad + 1 }
+    if hash_value(Value.Int(3), 1) != hash_value(Value.Real(3.0), 1) { println("hash") bad = bad + 1 }
+    using arena = Arena.new()
+    let v = arena.make(Value.Int(41))
+    let many = arena.many(3, v)
+    many[2] = Value.Str(arena.keep("kept"))
+    bad = bad + check(show(v[0]) + show(many[1]) + show(many[2]), "41NULL'kept'")
+    println(if bad == 0 { "values ok" } else { "values failed" })
+    return bad
+}

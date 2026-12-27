@@ -1,0 +1,188 @@
+# Splits SQL into tokens.
+
+import std.list { List }
+import std.strings { Text, byte_at, is_digit, is_letter, length, same_word }
+import .arena { Arena }
+
+export enum Kind { Word, Quoted, Number, String, Symbol, Bad, End }
+
+export struct Token {
+    kind: Kind,
+    # The word, the number as written, the text of a string or the symbol.
+    text: string,
+    at: i32
+}
+
+const QUOTE: i32 = 39
+const DOUBLE: i32 = 34
+const NEWLINE: i32 = 10
+
+struct Lexer { sql: string, n: i32, i: i32, arena: ptr<Arena>, tokens: List<Token> }
+
+impl Lexer {
+    function peek(self, ahead: i32) -> i32 {
+        let at: i32 = self.i + ahead
+        return if at < self.n { byte_at(self.sql, at) } else { 0 }
+    }
+
+    function push(&self, kind: Kind, text: string, at: i32) {
+        self.tokens.push(Token { kind: kind, text: text, at: at })
+    }
+
+    function cut(self, start: i32) -> string {
+        let p: ptr<u8> = self.sql as ptr<u8>
+        return self.arena[0].text(p + start, self.i - start)
+    }
+
+    function skip_blank(&self) {
+        while self.i < self.n {
+            let c: i32 = self.peek(0)
+            if c == 45 and self.peek(1) == 45 {
+                while self.i < self.n and self.peek(0) != NEWLINE { self.i = self.i + 1 }
+            } elif c == 47 and self.peek(1) == 42 {
+                self.i = self.i + 2
+                while self.i < self.n and not (self.peek(0) == 42 and self.peek(1) == 47) { self.i = self.i + 1 }
+                self.i = self.i + 2
+            } elif c == 32 or (c >= 9 and c <= 13) {
+                self.i = self.i + 1
+            } else {
+                return
+            }
+        }
+    }
+
+    function number(&self) {
+        let start: i32 = self.i
+        while is_digit(self.peek(0)) { self.i = self.i + 1 }
+        if self.peek(0) == 46 {
+            self.i = self.i + 1
+            while is_digit(self.peek(0)) { self.i = self.i + 1 }
+        }
+        if self.peek(0) == 101 or self.peek(0) == 69 {
+            let sign: i32 = if self.peek(1) == 45 or self.peek(1) == 43 { 1 } else { 0 }
+            if is_digit(self.peek(1 + sign)) {
+                self.i = self.i + 1 + sign
+                while is_digit(self.peek(0)) { self.i = self.i + 1 }
+            }
+        }
+        let bad: bool = in_word(self.peek(0))
+        self.push(if bad { Kind.Bad } else { Kind.Number }, self.cut(start), start)
+    }
+
+    # 'it''s' and "a name". A quote inside is written twice.
+    function quoted(&self, quote: i32, kind: Kind) {
+        let start: i32 = self.i
+        using out = Text.new()
+        self.i = self.i + 1
+        while self.i < self.n {
+            let c: i32 = self.peek(0)
+            self.i = self.i + 1
+            if c == quote {
+                if self.peek(0) != quote {
+                    self.push(kind, self.arena[0].keep(out.view()), start)
+                    return
+                }
+                self.i = self.i + 1
+            }
+            out.add_byte(c)
+        }
+        self.push(Kind.Bad, self.cut(start), start)
+    }
+
+    function symbol(&self) {
+        let start: i32 = self.i
+        let a: i32 = self.peek(0)
+        let b: i32 = self.peek(1)
+        let two: bool = (a == 60 and (b == 61 or b == 62)) or (a == 62 and b == 61) or (a == 33 and b == 61)
+            or (a == 61 and b == 61) or (a == 124 and b == 124)
+        self.i = self.i + (if two { 2 } else { 1 })
+        let known: bool = two or is_symbol(a)
+        self.push(if known { Kind.Symbol } else { Kind.Bad }, self.cut(start), start)
+    }
+
+    function run(&self) {
+        self.skip_blank()
+        while self.i < self.n {
+            let c: i32 = self.peek(0)
+            if is_letter(c) or c == 95 or c >= 128 {
+                let start: i32 = self.i
+                while in_word(self.peek(0)) { self.i = self.i + 1 }
+                self.push(Kind.Word, self.cut(start), start)
+            } elif is_digit(c) or (c == 46 and is_digit(self.peek(1))) {
+                self.number()
+            } elif c == QUOTE {
+                self.quoted(QUOTE, Kind.String)
+            } elif c == DOUBLE {
+                self.quoted(DOUBLE, Kind.Quoted)
+            } else {
+                self.symbol()
+            }
+            self.skip_blank()
+        }
+        self.push(Kind.End, "", self.n)
+    }
+}
+
+function in_word(c: i32) -> bool { return is_letter(c) or is_digit(c) or c == 95 or c >= 128 }
+
+function is_symbol(c: i32) -> bool {
+    match c {
+        40 => { return true }
+        41 => { return true }
+        42 => { return true }
+        43 => { return true }
+        44 => { return true }
+        45 => { return true }
+        46 => { return true }
+        47 => { return true }
+        59 => { return true }
+        60 => { return true }
+        61 => { return true }
+        62 => { return true }
+        37 => { return true }
+        _ => { return false }
+    }
+}
+
+# The tokens of sql. The last one is an End.
+export function read_tokens(sql: string, arena: ptr<Arena>) -> List<Token> {
+    let mut lexer: Lexer = Lexer { sql: sql, n: length(sql), i: 0, arena: arena, tokens: List.new() }
+    lexer.run()
+    return lexer.tokens
+}
+
+# Where the statement that starts at `from` ends: past its `;`, or -1 when it
+# has none. Quotes and comments may hold a `;`.
+export function statement_end(sql: string, from: i32) -> i32 {
+    let n: i32 = length(sql)
+    let mut i: i32 = from
+    while i < n {
+        let c: i32 = byte_at(sql, i)
+        if c == 59 { return i + 1 }
+        if c == QUOTE or c == DOUBLE {
+            i = i + 1
+            while i < n and byte_at(sql, i) != c { i = i + 1 }
+        } elif c == 45 and i + 1 < n and byte_at(sql, i + 1) == 45 {
+            while i < n and byte_at(sql, i) != NEWLINE { i = i + 1 }
+        } elif c == 47 and i + 1 < n and byte_at(sql, i + 1) == 42 {
+            i = i + 2
+            while i + 1 < n and not (byte_at(sql, i) == 42 and byte_at(sql, i + 1) == 47) { i = i + 1 }
+            i = i + 1
+        }
+        i = i + 1
+    }
+    return -1
+}
+
+# Words that cannot name a table or a column without quotes.
+export function is_reserved(word: string) -> bool {
+    for w in RESERVED { if same_word(w, word) { return true } }
+    return false
+}
+
+let RESERVED: array<string, 49> = [
+    "all", "and", "as", "asc", "between", "by", "case", "check", "collate", "create", "cross", "delete", "desc", "distinct",
+    "drop", "else", "end", "except", "exists", "from", "group", "having", "in", "index", "inner", "insert",
+    "intersect", "into", "is", "join", "left", "like", "limit", "not", "null", "offset", "on", "or", "order",
+    "primary", "select", "set", "table", "then", "union", "unique", "update", "values", "when"
+]

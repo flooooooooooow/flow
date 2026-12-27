@@ -1,0 +1,132 @@
+# Rows that are found by their first values: for GROUP BY, DISTINCT, IN, the
+# set operators and hash joins. The rows live in the arena.
+
+import std.list { List }
+import .arena { Arena }
+import .value { Value, hash_value }
+
+export struct RowTable {
+    arena: ptr<Arena>,
+    width: i32,
+    # The number of values that make the key.
+    keys: i32,
+    rows: List<ptr<Value>>,
+    hashes: List<u64>,
+    # For each row, the next row in its bucket, or -1.
+    chain: List<i32>,
+    # The first and the last row of each bucket, or -1.
+    heads: List<i32>,
+    tails: List<i32>
+}
+
+impl RowTable {
+    function new(arena: ptr<Arena>, width: i32, keys: i32) -> RowTable {
+        let mut t: RowTable = RowTable {
+            arena: arena, width: width, keys: keys, rows: List.new(), hashes: List.new(), chain: List.new(), heads: List.new(), tails: List.new()
+        }
+        t.empty_buckets(16)
+        return t
+    }
+
+    function hash(self, key: ptr<Value>) -> u64 {
+        let mut h: u64 = 14695981039346656037
+        for i in 0..self.keys { h = hash_value(key[i], h) }
+        return h
+    }
+
+    function same(self, row: i32, key: ptr<Value>, hash: u64) -> bool {
+        if self.hashes.at(row) != hash { return false }
+        let have: ptr<Value> = self.rows.at(row)
+        for i in 0..self.keys { if have[i].order(key[i]) != 0 { return false } }
+        return true
+    }
+
+    # The first row with this key, or -1.
+    function find(self, key: ptr<Value>) -> i32 {
+        let hash: u64 = self.hash(key)
+        return self.match_from(self.heads.at((hash % self.heads.len as u64) as i32), key, hash)
+    }
+
+    # The row with the same key that came after this one, or -1.
+    function find_next(self, row: i32, key: ptr<Value>) -> i32 {
+        return self.match_from(self.chain.at(row), key, self.hashes.at(row))
+    }
+
+    function match_from(self, start: i32, key: ptr<Value>, hash: u64) -> i32 {
+        let mut row: i32 = start
+        while row >= 0 and not self.same(row, key, hash) { row = self.chain.at(row) }
+        return row
+    }
+
+    # Keeps a copy of the row, also when there is one with its key.
+    function add(&self, row: ptr<Value>) -> i32 {
+        if self.rows.len >= self.heads.len * 2 { self.widen() }
+        let n: i32 = self.rows.len
+        let hash: u64 = self.hash(row)
+        let bucket: i32 = (hash % self.heads.len as u64) as i32
+        self.rows.push(copy_row(self.arena, row, self.width))
+        self.hashes.push(hash)
+        self.chain.push(-1)
+        self.append(bucket, n)
+        return n
+    }
+
+    function append(&self, bucket: i32, row: i32) {
+        if self.heads.at(bucket) < 0 { self.heads.set(bucket, row) } else { self.chain.set(self.tails.at(bucket), row) }
+        self.tails.set(bucket, row)
+    }
+
+    function empty_buckets(&self, n: i32) {
+        self.heads.clear()
+        self.tails.clear()
+        for i in 0..n {
+            self.heads.push(-1)
+            self.tails.push(-1)
+        }
+    }
+
+    # Keeps the row when it is new.
+    function add_once(&self, row: ptr<Value>) -> bool {
+        if self.find(row) >= 0 { return false }
+        self.add(row)
+        return true
+    }
+
+    function widen(&self) {
+        let size: i32 = self.heads.len * 4
+        self.empty_buckets(size)
+        for row in 0..self.rows.len {
+            self.chain.set(row, -1)
+            self.append((self.hashes.at(row) % size as u64) as i32, row)
+        }
+    }
+
+    function clear(&self) {
+        self.rows.clear()
+        self.hashes.clear()
+        self.chain.clear()
+        self.empty_buckets(self.heads.len)
+    }
+
+    function free(&self) {
+        self.rows.free()
+        self.hashes.free()
+        self.chain.free()
+        self.heads.free()
+        self.tails.free()
+    }
+}
+
+# A copy with its own texts: a row from a scan is gone when the scan moves on.
+export function copy_row(arena: ptr<Arena>, row: ptr<Value>, n: i32) -> ptr<Value> {
+    let out: ptr<Value> = arena[0].many(n, row)
+    for i in 0..n { out[i] = keep_value(arena, row[i]) }
+    return out
+}
+
+export function keep_value(arena: ptr<Arena>, v: Value) -> Value {
+    match v {
+        Value.Str(s) => { return Value.Str(arena[0].keep(s)) }
+        _ => { return v }
+    }
+}

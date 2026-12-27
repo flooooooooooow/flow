@@ -1,0 +1,533 @@
+# Sorted maps from byte strings to byte strings, in the pages of a file.
+#
+# A leaf holds entries, an inner page holds keys and children: the child of
+# key i has the keys below it, the last child has the rest. The root of a tree
+# never moves, so its page number names the tree.
+#
+#   0  kind (1 leaf, 2 inner)      8  the last child of an inner page
+#   2  number of cells            12  the place of each cell, 2 bytes each
+#   4  where the cells begin      ..  free space
+#   6  bytes lost to removed cells    the cells, from the end down
+#
+# A leaf cell is the length of the key, the length of the value, the key and
+# the value. A long value is in a chain of overflow pages, and the cell has the
+# first of them. An inner cell is the child, the length of the key and the key.
+
+import std.result { Result }
+import .pager { PAGE, Pager, get_u16, get_u32, set_u16, set_u32 }
+
+extern {
+    function malloc(size: i64) -> ptr<u8>
+    function free(p: ptr<u8>) -> void
+    function memcpy(dst: ptr<u8>, from: ptr<u8>, n: i64) -> ptr<u8>
+    function memmove(dst: ptr<u8>, from: ptr<u8>, n: i64) -> ptr<u8>
+    function memset(dst: ptr<u8>, c: i32, n: i64) -> ptr<u8>
+    function memcmp(a: ptr<u8>, b: ptr<u8>, n: i64) -> i32
+}
+
+const LEAF: i32 = 1
+const INNER: i32 = 2
+const HEAD: i32 = 12
+export const MAX_KEY: i32 = 900
+# A cell with its value inside takes at most a quarter of a page.
+const MAX_CELL: i32 = 1000
+const CHAIN: i32 = 8
+const DEEPEST: i32 = 20
+
+# Bytes that someone else owns.
+export struct Bytes { data: ptr<u8>, len: i32 }
+
+export function bytes_order(a: Bytes, b: Bytes) -> i32 {
+    let n: i32 = if a.len < b.len { a.len } else { b.len }
+    let c: i32 = memcmp(a.data, b.data, n as i64)
+    return if c != 0 { c } else { a.len - b.len }
+}
+
+# --- Pages ---------------------------------------------------------------------
+
+function cell_count(p: ptr<u8>) -> i32 { return get_u16(p, 2) }
+
+function cell_at(p: ptr<u8>, i: i32) -> i32 { return get_u16(p, HEAD + 2 * i) }
+
+function start_page(p: ptr<u8>, kind: i32) {
+    memset(p, 0, PAGE as i64)
+    p[0] = kind as u8
+    set_u16(p, 4, PAGE)
+}
+
+function cell_key(p: ptr<u8>, i: i32) -> Bytes {
+    let at: i32 = cell_at(p, i)
+    if p[0] as i32 == LEAF { return Bytes { data: p + (at + 6), len: get_u16(p, at) } }
+    return Bytes { data: p + (at + 6), len: get_u16(p, at + 4) }
+}
+
+function is_inside(key_len: i32, value_len: i32) -> bool { return 6 + key_len + value_len <= MAX_CELL }
+
+function cell_size(p: ptr<u8>, at: i32) -> i32 {
+    if p[0] as i32 == INNER { return 6 + get_u16(p, at + 4) }
+    let key_len: i32 = get_u16(p, at)
+    let value_len: i32 = get_u32(p, at + 2)
+    return 6 + key_len + (if is_inside(key_len, value_len) { value_len } else { 4 })
+}
+
+function child_at(p: ptr<u8>, i: i32) -> i32 {
+    return if i < cell_count(p) { get_u32(p, cell_at(p, i)) } else { get_u32(p, 8) }
+}
+
+function set_child(p: ptr<u8>, i: i32, child: i32) {
+    if i < cell_count(p) { set_u32(p, cell_at(p, i), child) } else { set_u32(p, 8, child) }
+}
+
+# The first cell whose key is not below `key`.
+function lower_cell(p: ptr<u8>, key: Bytes) -> i32 {
+    let mut low: i32 = 0
+    let mut high: i32 = cell_count(p)
+    while low < high {
+        let mid: i32 = (low + high) / 2
+        if bytes_order(cell_key(p, mid), key) < 0 { low = mid + 1 } else { high = mid }
+    }
+    return low
+}
+
+# The child that has `key`: that of the first cell whose key is above it.
+function child_for(p: ptr<u8>, key: Bytes) -> i32 {
+    let i: i32 = lower_cell(p, key)
+    if i < cell_count(p) and bytes_order(cell_key(p, i), key) == 0 { return i + 1 }
+    return i
+}
+
+function room(p: ptr<u8>) -> i32 { return get_u16(p, 4) - (HEAD + 2 * cell_count(p)) }
+
+# Moves the cells together, so that all free bytes are in one place.
+function compact(p: ptr<u8>) {
+    let old: ptr<u8> = memcpy(malloc(PAGE as i64), p, PAGE as i64)
+    let mut top: i32 = PAGE
+    for i in 0..cell_count(p) {
+        let at: i32 = cell_at(old, i)
+        let size: i32 = cell_size(old, at)
+        top = top - size
+        memcpy(p + top, old + at, size as i64)
+        set_u16(p, HEAD + 2 * i, top)
+    }
+    set_u16(p, 4, top)
+    set_u16(p, 6, 0)
+    free(old)
+}
+
+# Puts a cell in place i. False when the page has no room for it.
+function add_cell(p: ptr<u8>, i: i32, cell: Bytes) -> bool {
+    if room(p) < cell.len + 2 {
+        if room(p) + get_u16(p, 6) < cell.len + 2 { return false }
+        compact(p)
+    }
+    let n: i32 = cell_count(p)
+    let top: i32 = get_u16(p, 4) - cell.len
+    memcpy(p + top, cell.data, cell.len as i64)
+    let slot: ptr<u8> = p + (HEAD + 2 * i)
+    memmove(slot + 2, slot, (2 * (n - i)) as i64)
+    set_u16(p, HEAD + 2 * i, top)
+    set_u16(p, 2, n + 1)
+    set_u16(p, 4, top)
+    return true
+}
+
+function drop_cell(p: ptr<u8>, i: i32) {
+    let n: i32 = cell_count(p)
+    set_u16(p, 6, get_u16(p, 6) + cell_size(p, cell_at(p, i)))
+    let slot: ptr<u8> = p + (HEAD + 2 * i)
+    memmove(slot, slot + 2, (2 * (n - i - 1)) as i64)
+    set_u16(p, 2, n - 1)
+}
+
+# --- Long values ---------------------------------------------------------------
+
+function write_chain(pager: ptr<Pager>, value: Bytes) -> i32 {
+    let first: i32 = pager[0].allocate()
+    let mut n: i32 = first
+    let mut done: i32 = 0
+    while true {
+        let left: i32 = value.len - done
+        let part: i32 = if left > PAGE - CHAIN { PAGE - CHAIN } else { left }
+        let next: i32 = if part < left { pager[0].allocate() } else { 0 }
+        let p: ptr<u8> = pager[0].write(n)
+        set_u32(p, 0, next)
+        set_u32(p, 4, part)
+        memcpy(p + CHAIN, value.data + done, part as i64)
+        done = done + part
+        if next == 0 { return first }
+        n = next
+    }
+    return first
+}
+
+function drop_chain(pager: ptr<Pager>, first: i32) {
+    let mut n: i32 = first
+    while n != 0 {
+        let next: i32 = get_u32(pager[0].read(n), 0)
+        pager[0].release(n)
+        n = next
+    }
+}
+
+# Gives back the overflow pages of leaf cell i.
+function drop_value(pager: ptr<Pager>, p: ptr<u8>, i: i32) {
+    let at: i32 = cell_at(p, i)
+    let key_len: i32 = get_u16(p, at)
+    if not is_inside(key_len, get_u32(p, at + 2)) { drop_chain(pager, get_u32(p, at + 6 + key_len)) }
+}
+
+# --- Trees ---------------------------------------------------------------------
+
+export struct Tree { pager: ptr<Pager>, root: i32 }
+
+# A page that became two: `right` has the keys from `key` on.
+struct Split { right: i32, key: Bytes }
+
+impl Tree {
+    function create(pager: ptr<Pager>) -> Tree {
+        let root: i32 = pager[0].allocate()
+        start_page(pager[0].write(root), LEAF)
+        return Tree { pager: pager, root: root }
+    }
+
+    # Adds an entry, or replaces the value of its key.
+    function put(self, key: Bytes, value: Bytes) {
+        let inside: bool = is_inside(key.len, value.len)
+        let size: i32 = 6 + key.len + (if inside { value.len } else { 4 })
+        let data: ptr<u8> = malloc(size as i64)
+        defer free(data)
+        set_u16(data, 0, key.len)
+        set_u32(data, 2, value.len)
+        memcpy(data + 6, key.data, key.len as i64)
+        if inside {
+            memcpy(data + (6 + key.len), value.data, value.len as i64)
+        } else {
+            set_u32(data, 6 + key.len, write_chain(self.pager, value))
+        }
+        let split: Split = self.put_in(self.root, key, Bytes { data: data, len: size })
+        if split.right != 0 { self.raise(split) }
+    }
+
+    # The root split: what it had goes to a new page, and it gets two children.
+    function raise(self, split: Split) {
+        let left: i32 = self.pager[0].allocate()
+        let root: ptr<u8> = self.pager[0].write(self.root)
+        memcpy(self.pager[0].write(left), root, PAGE as i64)
+        start_page(root, INNER)
+        set_u32(root, 8, split.right)
+        add_child_cell(root, 0, left, split.key)
+        free(split.key.data)
+    }
+
+    function put_in(self, n: i32, key: Bytes, cell: Bytes) -> Split {
+        let none: Split = Split { right: 0, key: Bytes { data: null, len: 0 } }
+        let seen: ptr<u8> = self.pager[0].read(n)
+        if seen[0] as i32 == LEAF {
+            let p: ptr<u8> = self.pager[0].write(n)
+            let i: i32 = lower_cell(p, key)
+            if i < cell_count(p) and bytes_order(cell_key(p, i), key) == 0 {
+                drop_value(self.pager, p, i)
+                drop_cell(p, i)
+            }
+            if add_cell(p, i, cell) { return none }
+            return self.split(n, i, cell)
+        }
+        let i: i32 = child_for(seen, key)
+        let below: Split = self.put_in(child_at(seen, i), key, cell)
+        if below.right == 0 { return none }
+        # The child keeps the lower keys: it gets the new key, and what pointed
+        # to it now points to the page on its right.
+        let p: ptr<u8> = self.pager[0].write(n)
+        let left: i32 = child_at(p, i)
+        set_child(p, i, below.right)
+        let size: i32 = 6 + below.key.len
+        let data: ptr<u8> = malloc(size as i64)
+        defer free(data)
+        set_u32(data, 0, left)
+        set_u16(data, 4, below.key.len)
+        memcpy(data + 6, below.key.data, below.key.len as i64)
+        free(below.key.data)
+        let up: Bytes = Bytes { data: data, len: size }
+        if add_cell(p, i, up) { return none }
+        return self.split(n, i, up)
+    }
+
+    # Page n is full, and `cell` belongs in place i of it. Half of the bytes
+    # move to a new page. A cell at the very end moves alone: rows that come in
+    # order then fill their pages.
+    function split(self, n: i32, i: i32, cell: Bytes) -> Split {
+        let right: i32 = self.pager[0].allocate()
+        let p: ptr<u8> = self.pager[0].write(n)
+        let q: ptr<u8> = self.pager[0].write(right)
+        let old: ptr<u8> = memcpy(malloc(PAGE as i64), p, PAGE as i64)
+        defer free(old)
+        let kind: i32 = old[0] as i32
+        let count: i32 = cell_count(old) + 1
+        let mut total: i32 = cell.len
+        for k in 0..count - 1 { total = total + cell_size(old, cell_at(old, k)) }
+        start_page(p, kind)
+        start_page(q, kind)
+        set_u32(q, 8, get_u32(old, 8))
+        let mut used: i32 = 0
+        let mut moved: bool = false
+        let mut up: Bytes = Bytes { data: null, len: 0 }
+        for k in 0..count {
+            let one: Bytes = if k == i { cell } else { old_cell(old, if k < i { k } else { k - 1 }) }
+            let last: bool = k == count - 1
+            let turn: bool = if i == count - 1 { last } else { used > 0 and (used + one.len > total / 2 or last) }
+            if turn and not moved {
+                moved = true
+                up = copy_bytes(entry_key(kind, one))
+                if kind == INNER {
+                    # This key goes up, and its child ends the left page.
+                    set_u32(p, 8, get_u32(one.data, 0))
+                    continue
+                }
+            }
+            used = used + one.len
+            if moved { add_cell(q, cell_count(q), one) } else { add_cell(p, cell_count(p), one) }
+        }
+        return Split { right: right, key: up }
+    }
+
+    # Removes the entry of key. False when there is none.
+    function remove(self, key: Bytes) -> bool {
+        let found: bool = self.remove_in(self.root, key)
+        # A root with a single child takes its place.
+        let mut root: ptr<u8> = self.pager[0].read(self.root)
+        while root[0] as i32 == INNER and cell_count(root) == 0 {
+            let child: i32 = get_u32(root, 8)
+            root = self.pager[0].write(self.root)
+            memcpy(root, self.pager[0].read(child), PAGE as i64)
+            self.pager[0].release(child)
+        }
+        return found
+    }
+
+    # Pages that run empty are given back. Those that are only less full stay
+    # as they are.
+    function remove_in(self, n: i32, key: Bytes) -> bool {
+        let seen: ptr<u8> = self.pager[0].read(n)
+        if seen[0] as i32 == LEAF {
+            let i: i32 = lower_cell(seen, key)
+            if i >= cell_count(seen) or bytes_order(cell_key(seen, i), key) != 0 { return false }
+            let p: ptr<u8> = self.pager[0].write(n)
+            drop_value(self.pager, p, i)
+            drop_cell(p, i)
+            return true
+        }
+        let i: i32 = child_for(seen, key)
+        let child: i32 = child_at(seen, i)
+        if not self.remove_in(child, key) { return false }
+        let c: ptr<u8> = self.pager[0].read(child)
+        let empty: bool = cell_count(c) == 0 and c[0] as i32 == LEAF
+        if not empty and not (c[0] as i32 == INNER and cell_count(c) == 0) { return true }
+        let p: ptr<u8> = self.pager[0].write(n)
+        if not empty {
+            # An inner page with one child left: point to that child.
+            set_child(p, i, get_u32(c, 8))
+            self.pager[0].release(child)
+            return true
+        }
+        let count: i32 = cell_count(p)
+        if count == 0 { return true }
+        if i == count { set_u32(p, 8, child_at(p, count - 1)) }
+        drop_cell(p, if i == count { count - 1 } else { i })
+        self.pager[0].release(child)
+        return true
+    }
+
+    # Gives back every page. The tree is gone after this.
+    function destroy(self) { self.destroy_page(self.root) }
+
+    function destroy_page(self, n: i32) {
+        let p: ptr<u8> = self.pager[0].read(n)
+        for i in 0..cell_count(p) {
+            if p[0] as i32 == LEAF { drop_value(self.pager, p, i) } else { self.destroy_page(child_at(p, i)) }
+        }
+        if p[0] as i32 == INNER { self.destroy_page(get_u32(p, 8)) }
+        self.pager[0].release(n)
+    }
+
+    function get(self, key: Bytes, cursor: ptr<Cursor>) -> bool {
+        cursor[0].seek(key)
+        return cursor[0].valid() and bytes_order(cursor[0].key(), key) == 0
+    }
+
+    function cursor(self) -> Cursor {
+        return Cursor { tree: self, page: [0; 20], slot: [0; 20], depth: 0, buffer: null, room: 0 }
+    }
+}
+
+function add_child_cell(p: ptr<u8>, i: i32, child: i32, key: Bytes) {
+    let size: i32 = 6 + key.len
+    let data: ptr<u8> = malloc(size as i64)
+    set_u32(data, 0, child)
+    set_u16(data, 4, key.len)
+    memcpy(data + 6, key.data, key.len as i64)
+    add_cell(p, i, Bytes { data: data, len: size })
+    free(data)
+}
+
+function old_cell(p: ptr<u8>, i: i32) -> Bytes {
+    let at: i32 = cell_at(p, i)
+    return Bytes { data: p + at, len: cell_size(p, at) }
+}
+
+# The key inside a cell.
+function entry_key(kind: i32, cell: Bytes) -> Bytes {
+    return Bytes { data: cell.data + 6, len: get_u16(cell.data, if kind == LEAF { 0 } else { 4 }) }
+}
+
+function copy_bytes(b: Bytes) -> Bytes { return Bytes { data: memcpy(malloc(b.len as i64 + 1), b.data, b.len as i64), len: b.len } }
+
+# --- Cursors -------------------------------------------------------------------
+
+# A place in a tree. Changing the tree makes it invalid.
+export struct Cursor {
+    tree: Tree,
+    page: array<i32, 20>,
+    slot: array<i32, 20>,
+    # 0 past the end
+    depth: i32,
+    buffer: ptr<u8>,
+    room: i32
+}
+
+impl Cursor {
+    function valid(self) -> bool { return self.depth > 0 }
+
+    function push(&self, n: i32, slot: i32) {
+        if self.depth >= DEEPEST { flow_panic("the database file is damaged: a tree has no end") }
+        self.page[self.depth] = n
+        self.slot[self.depth] = slot
+        self.depth = self.depth + 1
+    }
+
+    # Down to the first entry under page n.
+    function descend(&self, start: i32) {
+        let mut n: i32 = start
+        let mut p: ptr<u8> = self.tree.pager[0].read(n)
+        while p[0] as i32 == INNER {
+            self.push(n, 0)
+            n = child_at(p, 0)
+            p = self.tree.pager[0].read(n)
+        }
+        self.push(n, 0)
+        self.climb()
+    }
+
+    # Off the end of a leaf: to the next one.
+    function climb(&self) {
+        while self.depth > 0 {
+            let at: i32 = self.depth - 1
+            let p: ptr<u8> = self.tree.pager[0].read(self.page[at])
+            if p[0] as i32 == LEAF {
+                if self.slot[at] < cell_count(p) { return }
+            } elif self.slot[at] < cell_count(p) {
+                self.slot[at] = self.slot[at] + 1
+                self.descend(child_at(p, self.slot[at]))
+                return
+            }
+            self.depth = self.depth - 1
+        }
+    }
+
+    function first(&self) {
+        self.depth = 0
+        self.descend(self.tree.root)
+    }
+
+    # To the first entry whose key is not below `key`.
+    function seek(&self, key: Bytes) {
+        self.depth = 0
+        let mut n: i32 = self.tree.root
+        let mut p: ptr<u8> = self.tree.pager[0].read(n)
+        while p[0] as i32 == INNER {
+            let i: i32 = child_for(p, key)
+            self.push(n, i)
+            n = child_at(p, i)
+            p = self.tree.pager[0].read(n)
+        }
+        self.push(n, lower_cell(p, key))
+        self.climb()
+    }
+
+    # To the last entry.
+    function last(&self) {
+        self.depth = 0
+        let mut n: i32 = self.tree.root
+        let mut p: ptr<u8> = self.tree.pager[0].read(n)
+        while p[0] as i32 == INNER {
+            self.push(n, cell_count(p))
+            n = get_u32(p, 8)
+            p = self.tree.pager[0].read(n)
+        }
+        if cell_count(p) == 0 { self.depth = 0 } else { self.push(n, cell_count(p) - 1) }
+    }
+
+    function next(&self) {
+        if self.depth == 0 { return }
+        self.slot[self.depth - 1] = self.slot[self.depth - 1] + 1
+        self.climb()
+    }
+
+    function key(self) -> Bytes {
+        let at: i32 = self.depth - 1
+        return cell_key(self.tree.pager[0].read(self.page[at]), self.slot[at])
+    }
+
+    # The value here. It is valid until the cursor moves.
+    function value(&self) -> Bytes {
+        let top: i32 = self.depth - 1
+        let p: ptr<u8> = self.tree.pager[0].read(self.page[top])
+        let at: i32 = cell_at(p, self.slot[top])
+        let key_len: i32 = get_u16(p, at)
+        let len: i32 = get_u32(p, at + 2)
+        let start: ptr<u8> = p + (at + 6 + key_len)
+        if is_inside(key_len, len) { return Bytes { data: start, len: len } }
+        if len > self.room {
+            free(self.buffer)
+            self.buffer = malloc(len as i64)
+            self.room = len
+        }
+        let mut n: i32 = get_u32(start, 0)
+        let mut done: i32 = 0
+        while n != 0 and done < len {
+            let part: ptr<u8> = self.tree.pager[0].read(n)
+            memcpy(self.buffer + done, part + CHAIN, get_u32(part, 4) as i64)
+            done = done + get_u32(part, 4)
+            n = get_u32(part, 0)
+        }
+        return Bytes { data: self.buffer, len: len }
+    }
+
+    function free(&self) {
+        free(self.buffer)
+        self.buffer = null
+        self.room = 0
+        self.depth = 0
+    }
+}
+
+# --- Checking ------------------------------------------------------------------
+
+# What is wrong with the tree, or "". Every key has to be above the one before
+# it, and every page has to be in one place only.
+export function check_tree(tree: Tree) -> string {
+    let mut c: Cursor = tree.cursor()
+    defer c.free()
+    c.first()
+    let mut before: Bytes = Bytes { data: null, len: 0 }
+    let mut problem: string = ""
+    while c.valid() and problem == "" {
+        let key: Bytes = c.key()
+        if before.data != null and bytes_order(before, key) >= 0 { problem = "keys out of order" }
+        c.value()
+        free(before.data)
+        before = copy_bytes(key)
+        c.next()
+    }
+    free(before.data)
+    return problem
+}

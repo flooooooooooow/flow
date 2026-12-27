@@ -1,0 +1,80 @@
+# Memory that is given back all at once. A statement has one arena: its
+# syntax tree, its plan and the text it makes live there until it ends.
+
+import std.list { List }
+
+extern {
+    function malloc(size: i64) -> ptr<u8>
+    function free(p: ptr<u8>) -> void
+    function memcpy(dst: ptr<u8>, from: ptr<u8>, n: i64) -> ptr<u8>
+    function memset(dst: ptr<u8>, c: i32, n: i64) -> ptr<u8>
+    function strlen(s: string) -> i64
+}
+
+const BLOCK: i64 = 65536
+
+export struct Arena {
+    blocks: List<ptr<u8>>,
+    at: ptr<u8>,
+    left: i64,
+    total: i64
+}
+
+impl Arena {
+    function new() -> Arena {
+        return Arena { blocks: List.new(), at: null, left: 0, total: 0 }
+    }
+
+    # n zeroed bytes, aligned for any value.
+    function bytes(&self, n: i64) -> ptr<u8> {
+        let size: i64 = (n + 15) / 16 * 16
+        if size > self.left {
+            let block: i64 = if size > BLOCK { size } else { BLOCK }
+            self.at = malloc(block)
+            self.left = block
+            self.total = self.total + block
+            self.blocks.push(self.at)
+        }
+        let p: ptr<u8> = self.at
+        self.at = p + size
+        self.left = self.left - size
+        return memset(p, 0, size)
+    }
+
+    # A copy of x that lives as long as the arena.
+    function make<T>(&self, x: T) -> ptr<T> {
+        let p: ptr<T> = self.bytes(sizeof<T>()) as ptr<T>
+        p[0] = x
+        return p
+    }
+
+    # Room for n values of the type that p points to.
+    function many<T>(&self, n: i32, like: ptr<T>) -> ptr<T> {
+        return self.bytes(sizeof<T>() * n as i64) as ptr<T>
+    }
+
+    function text(&self, p: ptr<u8>, n: i32) -> string {
+        let out: ptr<u8> = self.bytes(n as i64 + 1)
+        memcpy(out, p, n as i64)
+        return out as string
+    }
+
+    function keep(&self, s: string) -> string {
+        return self.text(s as ptr<u8>, strlen(s) as i32)
+    }
+
+    # A list with these items. It lives here: do not push to it or free it.
+    function list<T>(&self, items: &[T]) -> List<T> {
+        let n: i32 = items.len as i32
+        let data: ptr<T> = self.bytes(sizeof<T>() * n as i64) as ptr<T>
+        for i in 0..n { data[i] = items[i] }
+        return List<T> { data: data, len: n, cap: n }
+    }
+
+    function free(&self) {
+        for b in self.blocks.items() { free(b) }
+        self.blocks.free()
+        self.at = null
+        self.left = 0
+    }
+}

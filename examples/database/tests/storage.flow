@@ -1,0 +1,115 @@
+# The tree against a plain Map, through many random changes and a reopen.
+import std.map { Map }
+import std.option { Option }
+import std.result { Result }
+import database.btree { Bytes, Tree, check_tree }
+import database.pager { Pager }
+
+extern {
+    function remove(path: string) -> i32
+    function memcmp(a: ptr<u8>, b: ptr<u8>, n: i64) -> i32
+    function strlen(s: string) -> i64
+}
+
+const PATH: string = "build/storage_test.db"
+
+let mut seed: u32 = 12345
+
+function random(n: i32) -> i32 {
+    seed = seed * 1103515245 + 12345
+    return ((seed >> 8) % n as u32) as i32
+}
+
+function fill(buf: ptr<u8>, len: i32, from: i32) { for i in 0..len { buf[i] = (97 + (from + i) % 26) as u8 } }
+
+function key_of(k: i32, buf: ptr<u8>) -> Bytes {
+    # Short and long keys, whose order is not the order of k.
+    let len: i32 = 4 + k % 7 * 40
+    fill(buf, len, k)
+    buf[0] = (k * 7 % 251) as u8
+    buf[1] = (k / 251) as u8
+    buf[2] = (k % 13) as u8
+    buf[3] = (k % 251) as u8
+    return Bytes { data: buf, len: len }
+}
+
+# The length of the value of k when it was written in round r.
+function value_length(k: i32, r: i32) -> i32 { return if (k + r) % 50 == 0 { 9000 + r } else { (k * 31 + r) % 300 } }
+
+function compare_all(tree: Tree, model: ptr<Map<i32, i32>>, keys: ptr<u8>, wanted: ptr<u8>) -> i32 {
+    let mut c = tree.cursor()
+    defer c.free()
+    let mut bad: i32 = 0
+    for e in model[0].items() {
+        let key: Bytes = key_of(e.key, keys)
+        if not tree.get(key, &c) { bad = bad + 1 continue }
+        let v: Bytes = c.value()
+        let n: i32 = value_length(e.key, e.value)
+        fill(wanted, n, e.value)
+        if v.len != n or memcmp(v.data, wanted, n as i64) != 0 { bad = bad + 1 }
+    }
+    let mut n: i32 = 0
+    c.first()
+    while c.valid() { n = n + 1 c.next() }
+    if n != model[0].len { bad = bad + 1 }
+    if check_tree(tree) != "" { bad = bad + 1 }
+    return bad
+}
+
+function main() -> i32 {
+    remove(PATH)
+    let mut bad: i32 = 0
+    let mut keys: array<u8, 1024> = [0; 1024]
+    let mut values: array<u8, 20000> = [0; 20000]
+    using model: Map<i32, i32> = Map.new()
+    let mut root: i32 = 0
+    let mut pages: i32 = 0
+    for round in 0..3 {
+        using pager = Pager.open(PATH).must("open")
+        let tree: Tree = if round == 0 { Tree.create(&pager) } else { Tree { pager: &pager, root: root } }
+        root = tree.root
+        bad = bad + compare_all(tree, &model, &keys[0], &values[0])
+        for step in 0..6000 {
+            let k: i32 = random(3000)
+            let key: Bytes = key_of(k, &keys[0])
+            if random(10) < 6 {
+                let n: i32 = value_length(k, step)
+                fill(&values[0], n, step)
+                tree.put(key, Bytes { data: &values[0], len: n })
+                model.set(k, step)
+            } else {
+                if tree.remove(key) != model.remove(k) { bad = bad + 1 }
+            }
+            pager.settle()
+        }
+        bad = bad + compare_all(tree, &model, &keys[0], &values[0])
+        pager.commit().must("commit")
+        # Changes that are undone leave nothing.
+        for k in 0..500 { tree.remove(key_of(k, &keys[0])) }
+        pager.undo()
+        bad = bad + compare_all(tree, &model, &keys[0], &values[0])
+        for k in 0..3000 { tree.put(key_of(k, &keys[0]), Bytes { data: &values[0], len: 100 }) }
+        pager.rollback()
+        bad = bad + compare_all(tree, &model, &keys[0], &values[0])
+        pages = pager.count()
+    }
+    # A tree that is emptied gives its pages back.
+    using pager = Pager.open(PATH).must("open")
+    let tree: Tree = Tree { pager: &pager, root: root }
+    for k in 0..3000 { tree.remove(key_of(k, &keys[0])) }
+    let mut c = tree.cursor()
+    c.first()
+    if c.valid() { bad = bad + 1 }
+    c.free()
+    let mut reused: i32 = 0
+    while pager.allocate() < pages and reused < pages { reused = reused + 1 }
+    println("reused", reused, "of", pages - 2)
+    match Pager.open(PATH) {
+        Result.Ok(_) => println("opened twice")
+        Result.Err(e) => println(e)
+    }
+    println(if bad == 0 { "storage ok" } else { "storage failed" }, bad, model.len)
+    pager.rollback()
+    remove(PATH)
+    return bad
+}

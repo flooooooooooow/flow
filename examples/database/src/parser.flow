@@ -1,0 +1,766 @@
+# Reads one SQL statement into the tree of ast.flow.
+#
+# Every function returns a Result: `?` hands the first mistake to the caller.
+
+import std.list { List }
+import std.result { Result }
+import std.strings { Text, byte_at, contains, length, lower, same_word, slice, trim }
+import .arena { Arena }
+import .ast {
+    Affinity, Assignment, CallExpr, CaseExpr, ColumnDef, CreateIndex, CreateTable, Delete, Expr, Func, Insert, JoinSource, Op,
+    OrderTerm, Query, QueryPart, ResultItem, Select, SetOp, Source, Statement, Subquery, Update
+}
+import .lexer { Kind, Token, is_reserved, read_tokens }
+import .value { Value, read_number }
+
+struct Parser { sql: string, tokens: List<Token>, at: i32, arena: ptr<Arena>, depth: i32 }
+
+const DEEPEST: i32 = 200
+
+impl Parser {
+    function token(self) -> Token { return self.tokens.at(self.at) }
+
+    function next(&self) -> Token {
+        let t: Token = self.token()
+        if self.at + 1 < self.tokens.len { self.at = self.at + 1 }
+        return t
+    }
+
+    function is_word(self, word: string) -> bool {
+        let t: Token = self.token()
+        return t.kind == Kind.Word and same_word(t.text, word)
+    }
+
+    function next_is_word(self, word: string) -> bool {
+        if self.at + 1 >= self.tokens.len { return false }
+        let t: Token = self.tokens.at(self.at + 1)
+        return t.kind == Kind.Word and same_word(t.text, word)
+    }
+
+    function is_symbol(self, symbol: string) -> bool {
+        let t: Token = self.token()
+        return t.kind == Kind.Symbol and t.text == symbol
+    }
+
+    # Steps over the word when it is next.
+    function take_word(&self, word: string) -> bool {
+        if not self.is_word(word) { return false }
+        self.next()
+        return true
+    }
+
+    function take_symbol(&self, symbol: string) -> bool {
+        if not self.is_symbol(symbol) { return false }
+        self.next()
+        return true
+    }
+
+    # What is wrong at the next token.
+    function mistake(self, wanted: string) -> string {
+        let t: Token = self.token()
+        using out = Text.new()
+        match t.kind {
+            Kind.End => out.add("the statement ends too early")
+            _ => {
+                out.add("syntax error near \"")
+                out.add(t.text)
+                out.add("\"")
+            }
+        }
+        if wanted != "" {
+            out.add(": expected ")
+            out.add(wanted)
+        }
+        return self.arena[0].keep(out.view())
+    }
+
+    function need_word(&self, word: string) -> Result<bool, string> {
+        if self.take_word(word) { return Result.Ok(true) }
+        return Result.Err(self.mistake(word))
+    }
+
+    function need_symbol(&self, symbol: string) -> Result<bool, string> {
+        if self.take_symbol(symbol) { return Result.Ok(true) }
+        return Result.Err(self.mistake("\"" + symbol + "\""))
+    }
+
+    # A name of a table, a column or an index.
+    function name(&self, what: string) -> Result<string, string> {
+        let t: Token = self.token()
+        if t.kind == Kind.Quoted or (t.kind == Kind.Word and not is_reserved(t.text)) {
+            self.next()
+            return Result.Ok(t.text)
+        }
+        return Result.Err(self.mistake(what))
+    }
+
+    function node(self, e: Expr) -> ptr<Expr> { return self.arena[0].make(e) }
+
+    # The text from token `from` up to the current one.
+    function source_text(self, from: i32) -> string {
+        let start: i32 = self.tokens.at(from).at
+        let text: string = trim(slice(self.sql, start, self.token().at))
+        return self.arena[0].keep(text)
+    }
+
+    # --- Expressions ---------------------------------------------------------
+
+    function expr(&self) -> Result<ptr<Expr>, string> {
+        if self.depth >= DEEPEST { return Result.Err("the expression is nested too deeply") }
+        self.depth = self.depth + 1
+        let e: Result<ptr<Expr>, string> = self.or_level()
+        self.depth = self.depth - 1
+        return e
+    }
+
+    function or_level(&self) -> Result<ptr<Expr>, string> {
+        let mut left: ptr<Expr> = self.and_level()?
+        while self.take_word("or") {
+            let right: ptr<Expr> = self.and_level()?
+            left = self.node(Expr.Binary(Op.Or, left, right))
+        }
+        return Result.Ok(left)
+    }
+
+    function and_level(&self) -> Result<ptr<Expr>, string> {
+        let mut left: ptr<Expr> = self.not_level()?
+        while self.take_word("and") {
+            let right: ptr<Expr> = self.not_level()?
+            left = self.node(Expr.Binary(Op.And, left, right))
+        }
+        return Result.Ok(left)
+    }
+
+    function not_level(&self) -> Result<ptr<Expr>, string> {
+        let mut flips: i32 = 0
+        while self.is_word("not") and not self.next_is_word("exists") {
+            self.next()
+            flips = flips + 1
+        }
+        let mut e: ptr<Expr> = self.test_level()?
+        for i in 0..flips { e = self.node(Expr.Not(e)) }
+        return Result.Ok(e)
+    }
+
+    # =, <>, IS, LIKE, IN, BETWEEN
+    function test_level(&self) -> Result<ptr<Expr>, string> {
+        let mut left: ptr<Expr> = self.order_level()?
+        while true {
+            if self.take_symbol("=") or self.take_symbol("==") {
+                let right: ptr<Expr> = self.order_level()?
+                left = self.node(Expr.Binary(Op.Eq, left, right))
+                continue
+            }
+            if self.take_symbol("<>") or self.take_symbol("!=") {
+                let right: ptr<Expr> = self.order_level()?
+                left = self.node(Expr.Binary(Op.Ne, left, right))
+                continue
+            }
+            if self.take_word("is") {
+                let op: Op = if self.take_word("not") { Op.IsNot } else { Op.Is }
+                let right: ptr<Expr> = self.order_level()?
+                left = self.node(Expr.Binary(op, left, right))
+                continue
+            }
+            let flip: bool = self.is_word("not") and (self.next_is_word("like") or self.next_is_word("in") or self.next_is_word("between"))
+            if flip { self.next() }
+            let mut found: bool = false
+            if self.take_word("like") {
+                left = self.like_rest(left)?
+                found = true
+            } elif self.take_word("between") {
+                let low: ptr<Expr> = self.order_level()?
+                self.need_word("and")?
+                let high: ptr<Expr> = self.order_level()?
+                left = self.node(Expr.Binary(Op.And, self.node(Expr.Binary(Op.Ge, left, low)), self.node(Expr.Binary(Op.Le, left, high))))
+                found = true
+            } elif self.take_word("in") {
+                left = self.in_rest(left)?
+                found = true
+            }
+            if flip { left = self.node(Expr.Not(left)) }
+            if not found { return Result.Ok(left) }
+        }
+        return Result.Ok(left)
+    }
+
+    function like_rest(&self, text: ptr<Expr>) -> Result<ptr<Expr>, string> {
+        let pattern: ptr<Expr> = self.order_level()?
+        let mut escape: ptr<Expr> = null
+        if self.take_word("escape") { escape = self.order_level()? }
+        return Result.Ok(self.node(Expr.Like(text, pattern, escape)))
+    }
+
+    function in_rest(&self, value: ptr<Expr>) -> Result<ptr<Expr>, string> {
+        self.need_symbol("(")?
+        if self.at_query() {
+            let sub: ptr<Subquery> = self.subquery()?
+            return Result.Ok(self.node(Expr.InQuery(value, sub)))
+        }
+        using items: List<ptr<Expr>> = List.new()
+        while not self.is_symbol(")") {
+            items.push(self.expr()?)
+            if not self.take_symbol(",") { break }
+        }
+        self.need_symbol(")")?
+        let kept: ptr<List<ptr<Expr>>> = self.arena[0].make(self.arena[0].list(items.items()))
+        return Result.Ok(self.node(Expr.In(value, kept)))
+    }
+
+    function order_level(&self) -> Result<ptr<Expr>, string> {
+        let mut left: ptr<Expr> = self.sum_level()?
+        while true {
+            let sign: string = self.token().text
+            if not (self.is_symbol("<") or self.is_symbol("<=") or self.is_symbol(">") or self.is_symbol(">=")) { return Result.Ok(left) }
+            let op: Op = if sign == "<" { Op.Lt } elif sign == "<=" { Op.Le } elif sign == ">" { Op.Gt } else { Op.Ge }
+            self.next()
+            let right: ptr<Expr> = self.sum_level()?
+            left = self.node(Expr.Binary(op, left, right))
+        }
+        return Result.Ok(left)
+    }
+
+    function sum_level(&self) -> Result<ptr<Expr>, string> {
+        let mut left: ptr<Expr> = self.product_level()?
+        while self.is_symbol("+") or self.is_symbol("-") {
+            let op: Op = if self.next().text == "+" { Op.Add } else { Op.Sub }
+            let right: ptr<Expr> = self.product_level()?
+            left = self.node(Expr.Binary(op, left, right))
+        }
+        return Result.Ok(left)
+    }
+
+    function product_level(&self) -> Result<ptr<Expr>, string> {
+        let mut left: ptr<Expr> = self.concat_level()?
+        while self.is_symbol("*") or self.is_symbol("/") or self.is_symbol("%") {
+            let sign: string = self.next().text
+            let op: Op = if sign == "*" { Op.Mul } elif sign == "/" { Op.Div } else { Op.Mod }
+            let right: ptr<Expr> = self.concat_level()?
+            left = self.node(Expr.Binary(op, left, right))
+        }
+        return Result.Ok(left)
+    }
+
+    function concat_level(&self) -> Result<ptr<Expr>, string> {
+        let mut left: ptr<Expr> = self.sign_level()?
+        while self.take_symbol("||") {
+            let right: ptr<Expr> = self.sign_level()?
+            left = self.node(Expr.Binary(Op.Concat, left, right))
+        }
+        return Result.Ok(left)
+    }
+
+    function sign_level(&self) -> Result<ptr<Expr>, string> {
+        let mut negative: bool = false
+        let mut signs: bool = false
+        while self.is_symbol("-") or self.is_symbol("+") {
+            if self.next().text == "-" { negative = not negative }
+            signs = true
+        }
+        # -9223372036854775808 is one number.
+        if negative and self.token().kind == Kind.Number {
+            let number: string = self.arena[0].keep("-" + self.next().text)
+            return Result.Ok(self.node(Expr.Literal(read_number(number).value)))
+        }
+        let e: ptr<Expr> = self.primary()?
+        return Result.Ok(if negative { self.node(Expr.Negate(e)) } else { e })
+    }
+
+    function at_query(self) -> bool { return self.is_word("select") or self.is_word("values") }
+
+    # The query and the `)` after it.
+    function subquery(&self) -> Result<ptr<Subquery>, string> {
+        let query: ptr<Query> = self.query()?
+        self.need_symbol(")")?
+        return Result.Ok(self.arena[0].make(Subquery {
+            query: query, plan: null, correlated: false, rows: null, done: false, value: Value.Null
+        }))
+    }
+
+    function primary(&self) -> Result<ptr<Expr>, string> {
+        let t: Token = self.token()
+        match t.kind {
+            Kind.Number => {
+                self.next()
+                return Result.Ok(self.node(Expr.Literal(read_number(t.text).value)))
+            }
+            Kind.String => {
+                self.next()
+                return Result.Ok(self.node(Expr.Literal(Value.Str(t.text))))
+            }
+            Kind.Symbol => {
+                if not self.take_symbol("(") { return Result.Err(self.mistake("a value")) }
+                if self.at_query() {
+                    let sub: ptr<Subquery> = self.subquery()?
+                    return Result.Ok(self.node(Expr.Scalar(sub)))
+                }
+                let e: ptr<Expr> = self.expr()?
+                self.need_symbol(")")?
+                return Result.Ok(e)
+            }
+            Kind.Word => { return self.word_value() }
+            Kind.Quoted => { return self.name_value() }
+            _ => { return Result.Err(self.mistake("a value")) }
+        }
+    }
+
+    function word_value(&self) -> Result<ptr<Expr>, string> {
+        if self.take_word("null") { return Result.Ok(self.node(Expr.Literal(Value.Null))) }
+        if self.take_word("true") { return Result.Ok(self.node(Expr.Literal(Value.Int(1)))) }
+        if self.take_word("false") { return Result.Ok(self.node(Expr.Literal(Value.Int(0)))) }
+        if self.take_word("case") { return self.case_rest() }
+        if self.is_word("exists") or self.is_word("not") {
+            let flip: bool = self.take_word("not")
+            self.need_word("exists")?
+            self.need_symbol("(")?
+            let sub: ptr<Subquery> = self.subquery()?
+            let e: ptr<Expr> = self.node(Expr.Exists(sub))
+            return Result.Ok(if flip { self.node(Expr.Not(e)) } else { e })
+        }
+        if self.is_word("cast") {
+            self.next()
+            self.need_symbol("(")?
+            let e: ptr<Expr> = self.expr()?
+            self.need_word("as")?
+            let type_name: string = self.type_name()
+            self.need_symbol(")")?
+            return Result.Ok(self.node(Expr.Cast(e, affinity_of(type_name))))
+        }
+        let after: Token = self.tokens.at(if self.at + 1 < self.tokens.len { self.at + 1 } else { self.at })
+        if after.kind == Kind.Symbol and after.text == "(" and not is_reserved(self.token().text) { return self.call() }
+        return self.name_value()
+    }
+
+    # `column` or `table.column`
+    function name_value(&self) -> Result<ptr<Expr>, string> {
+        let at: i32 = self.token().at
+        let first: string = self.name("a value")?
+        if self.take_symbol(".") {
+            let column: string = self.name("a column")?
+            return Result.Ok(self.node(Expr.Name(first, column, at)))
+        }
+        return Result.Ok(self.node(Expr.Name("", first, at)))
+    }
+
+    function call(&self) -> Result<ptr<Expr>, string> {
+        let t: Token = self.next()
+        self.need_symbol("(")?
+        let star: bool = self.take_symbol("*")
+        let distinct: bool = not star and self.take_word("distinct")
+        using args: List<ptr<Expr>> = List.new()
+        while not star and not self.is_symbol(")") {
+            args.push(self.expr()?)
+            if not self.take_symbol(",") { break }
+        }
+        self.need_symbol(")")?
+        let name: string = lower(t.text)
+        let call: CallExpr = CallExpr {
+            name: self.arena[0].keep(name), args: self.arena[0].list(args.items()), star: star, distinct: distinct, at: t.at, does: Func.Unknown
+        }
+        return Result.Ok(self.node(Expr.Call(self.arena[0].make(call))))
+    }
+
+    function case_rest(&self) -> Result<ptr<Expr>, string> {
+        let mut subject: ptr<Expr> = null
+        if not self.is_word("when") { subject = self.expr()? }
+        using whens: List<ptr<Expr>> = List.new()
+        using thens: List<ptr<Expr>> = List.new()
+        while self.take_word("when") {
+            whens.push(self.expr()?)
+            self.need_word("then")?
+            thens.push(self.expr()?)
+        }
+        if whens.len == 0 { return Result.Err(self.mistake("WHEN")) }
+        let mut other: ptr<Expr> = null
+        if self.take_word("else") { other = self.expr()? }
+        self.need_word("end")?
+        let made: CaseExpr = CaseExpr {
+            subject: subject, whens: self.arena[0].list(whens.items()), thens: self.arena[0].list(thens.items()), other: other
+        }
+        return Result.Ok(self.node(Expr.Case(self.arena[0].make(made))))
+    }
+
+    # --- Queries -------------------------------------------------------------
+
+    function query(&self) -> Result<ptr<Query>, string> {
+        if self.depth >= DEEPEST { return Result.Err("the query is nested too deeply") }
+        self.depth = self.depth + 1
+        using parts: List<QueryPart> = List.new()
+        let mut op: SetOp = SetOp.Union
+        while true {
+            parts.push(self.query_part(op)?)
+            if self.take_word("union") {
+                op = if self.take_word("all") { SetOp.UnionAll } else { SetOp.Union }
+            } elif self.take_word("except") {
+                op = SetOp.Except
+            } elif self.take_word("intersect") {
+                op = SetOp.Intersect
+            } else {
+                break
+            }
+        }
+        using order: List<OrderTerm> = List.new()
+        if self.take_word("order") {
+            self.need_word("by")?
+            while true {
+                let e: ptr<Expr> = self.expr()?
+                let down: bool = self.take_word("desc")
+                if not down { self.take_word("asc") }
+                order.push(OrderTerm { expr: e, down: down })
+                if not self.take_symbol(",") { break }
+            }
+        }
+        let mut limit: ptr<Expr> = null
+        let mut offset: ptr<Expr> = null
+        if self.take_word("limit") {
+            limit = self.expr()?
+            if self.take_word("offset") {
+                offset = self.expr()?
+            } elif self.take_symbol(",") {
+                offset = limit
+                limit = self.expr()?
+            }
+        }
+        self.depth = self.depth - 1
+        return Result.Ok(self.arena[0].make(Query {
+            parts: self.arena[0].list(parts.items()), order: self.arena[0].list(order.items()), limit: limit, offset: offset
+        }))
+    }
+
+    function query_part(&self, op: SetOp) -> Result<QueryPart, string> {
+        if self.take_word("values") {
+            using rows: List<ptr<List<ptr<Expr>>>> = List.new()
+            while true {
+                self.need_symbol("(")?
+                using row: List<ptr<Expr>> = List.new()
+                while true {
+                    row.push(self.expr()?)
+                    if not self.take_symbol(",") { break }
+                }
+                self.need_symbol(")")?
+                if rows.len > 0 and rows.at(0)[0].len != row.len {
+                    return Result.Err("all VALUES must have the same number of terms")
+                }
+                rows.push(self.arena[0].make(self.arena[0].list(row.items())))
+                if not self.take_symbol(",") { break }
+            }
+            return Result.Ok(QueryPart { op: op, select: null, rows: self.arena[0].make(self.arena[0].list(rows.items())) })
+        }
+        self.need_word("select")?
+        let select: Select = self.select_rest()?
+        return Result.Ok(QueryPart { op: op, select: self.arena[0].make(select), rows: null })
+    }
+
+    function select_rest(&self) -> Result<Select, string> {
+        let distinct: bool = self.take_word("distinct")
+        if not distinct { self.take_word("all") }
+        using items: List<ResultItem> = List.new()
+        while true {
+            items.push(self.result_item()?)
+            if not self.take_symbol(",") { break }
+        }
+        let mut from_part: ptr<Source> = null
+        if self.take_word("from") { from_part = self.sources()? }
+        let mut filter: ptr<Expr> = null
+        if self.take_word("where") { filter = self.expr()? }
+        using groups: List<ptr<Expr>> = List.new()
+        if self.take_word("group") {
+            self.need_word("by")?
+            while true {
+                groups.push(self.expr()?)
+                if not self.take_symbol(",") { break }
+            }
+        }
+        let mut having: ptr<Expr> = null
+        if self.take_word("having") { having = self.expr()? }
+        return Result.Ok(Select {
+            distinct: distinct, items: self.arena[0].list(items.items()), from_part: from_part, filter: filter,
+            groups: self.arena[0].list(groups.items()), having: having
+        })
+    }
+
+    function result_item(&self) -> Result<ResultItem, string> {
+        let start: i32 = self.at
+        if self.take_symbol("*") { return Result.Ok(ResultItem { expr: null, table: "", alias: "", text: "*" }) }
+        let t: Token = self.token()
+        if t.kind == Kind.Word or t.kind == Kind.Quoted {
+            if start + 2 < self.tokens.len and self.tokens.at(start + 1).text == "." and self.tokens.at(start + 2).text == "*" {
+                self.at = start + 3
+                return Result.Ok(ResultItem { expr: null, table: t.text, alias: "", text: "*" })
+            }
+        }
+        let e: ptr<Expr> = self.expr()?
+        let text: string = self.source_text(start)
+        let alias: string = self.alias()?
+        return Result.Ok(ResultItem { expr: e, table: "", alias: alias, text: text })
+    }
+
+    # `AS name`, `name`, or "" when there is none.
+    function alias(&self) -> Result<string, string> {
+        if self.take_word("as") {
+            let t: Token = self.token()
+            if t.kind == Kind.String {
+                self.next()
+                return Result.Ok(t.text)
+            }
+            return self.name("a name")
+        }
+        let t: Token = self.token()
+        if t.kind == Kind.Quoted or (t.kind == Kind.Word and not is_reserved(t.text)) {
+            self.next()
+            return Result.Ok(t.text)
+        }
+        return Result.Ok("")
+    }
+
+    function sources(&self) -> Result<ptr<Source>, string> {
+        let mut left: ptr<Source> = self.source()?
+        while true {
+            let mut outer: bool = false
+            let comma: bool = self.take_symbol(",")
+            if not comma {
+                if self.take_word("left") {
+                    self.take_word("outer")
+                    outer = true
+                    self.need_word("join")?
+                } elif self.take_word("inner") or self.take_word("cross") {
+                    self.need_word("join")?
+                } elif not self.take_word("join") {
+                    return Result.Ok(left)
+                }
+            }
+            let right: ptr<Source> = self.source()?
+            let mut on: ptr<Expr> = null
+            if not comma and self.take_word("on") { on = self.expr()? }
+            let join: JoinSource = JoinSource { left: left, right: right, outer: outer, on: on }
+            left = self.arena[0].make(Source.Join(self.arena[0].make(join)))
+        }
+        return Result.Ok(left)
+    }
+
+    function source(&self) -> Result<ptr<Source>, string> {
+        if self.take_symbol("(") {
+            if self.at_query() {
+                let query: ptr<Query> = self.query()?
+                self.need_symbol(")")?
+                let alias: string = self.alias()?
+                return Result.Ok(self.arena[0].make(Source.Query(query, alias)))
+            }
+            let inside: ptr<Source> = self.sources()?
+            self.need_symbol(")")?
+            return Result.Ok(inside)
+        }
+        let at: i32 = self.token().at
+        let name: string = self.name("a table")?
+        let alias: string = self.alias()?
+        return Result.Ok(self.arena[0].make(Source.Table(name, if alias == "" { name } else { alias }, at)))
+    }
+
+    # --- Statements ----------------------------------------------------------
+
+    # Words up to `,`, `)` or a word that starts a constraint, and a size.
+    function type_name(&self) -> string {
+        using out = Text.new()
+        while self.token().kind == Kind.Word and not is_reserved(self.token().text) and not self.is_word("default") {
+            if out.len > 0 { out.add_byte(32) }
+            out.add(self.next().text)
+        }
+        if out.len > 0 and self.take_symbol("(") {
+            while not self.is_symbol(")") and self.token().kind != Kind.End { self.next() }
+            self.take_symbol(")")
+        }
+        return self.arena[0].keep(out.view())
+    }
+
+    function names_in_brackets(&self) -> Result<List<string>, string> {
+        self.need_symbol("(")?
+        using names: List<string> = List.new()
+        while true {
+            names.push(self.name("a column")?)
+            if not self.take_word("asc") { self.take_word("desc") }
+            if not self.take_symbol(",") { break }
+        }
+        self.need_symbol(")")?
+        return Result.Ok(self.arena[0].list(names.items()))
+    }
+
+    function if_exists(&self, wanted: bool) -> Result<bool, string> {
+        if not self.take_word("if") { return Result.Ok(false) }
+        if not wanted { self.need_word("not")? }
+        self.need_word("exists")?
+        return Result.Ok(true)
+    }
+
+    function column_def(&self) -> Result<ColumnDef, string> {
+        let name: string = self.name("a column")?
+        let type_name: string = self.type_name()
+        let mut c: ColumnDef = ColumnDef {
+            name: name, type_name: type_name, affinity: affinity_of(type_name), primary: false, not_null: false,
+            is_unique: false, preset: null, check: null, check_text: ""
+        }
+        while true {
+            if self.take_word("primary") {
+                self.need_word("key")?
+                self.take_word("autoincrement")
+                c.primary = true
+            } elif self.take_word("not") {
+                self.need_word("null")?
+                c.not_null = true
+            } elif self.take_word("null") {
+                c.not_null = false
+            } elif self.take_word("unique") {
+                c.is_unique = true
+            } elif self.take_word("default") {
+                c.preset = self.sign_level()?
+            } elif self.take_word("check") {
+                self.need_symbol("(")?
+                let start: i32 = self.at
+                c.check = self.expr()?
+                c.check_text = self.source_text(start)
+                self.need_symbol(")")?
+            } else {
+                return Result.Ok(c)
+            }
+        }
+        return Result.Ok(c)
+    }
+
+    function create_table(&self) -> Result<Statement, string> {
+        let if_missing: bool = self.if_exists(false)?
+        let name: string = self.name("a table")?
+        self.need_symbol("(")?
+        using columns: List<ColumnDef> = List.new()
+        using keys: List<ptr<List<string>>> = List.new()
+        let mut primary_key: i32 = -1
+        while true {
+            if self.is_word("primary") or self.is_word("unique") {
+                if self.take_word("primary") {
+                    self.need_word("key")?
+                    primary_key = keys.len
+                } else {
+                    self.next()
+                }
+                let names: List<string> = self.names_in_brackets()?
+                keys.push(self.arena[0].make(names))
+            } else {
+                columns.push(self.column_def()?)
+            }
+            if not self.take_symbol(",") { break }
+        }
+        self.need_symbol(")")?
+        return Result.Ok(Statement.CreateTable(self.arena[0].make(CreateTable {
+            name: name, if_missing: if_missing, columns: self.arena[0].list(columns.items()), keys: self.arena[0].list(keys.items()),
+            primary_key: primary_key
+        })))
+    }
+
+    function create_index(&self, is_unique: bool) -> Result<Statement, string> {
+        let if_missing: bool = self.if_exists(false)?
+        let name: string = self.name("an index")?
+        self.need_word("on")?
+        let table: string = self.name("a table")?
+        let columns: List<string> = self.names_in_brackets()?
+        return Result.Ok(Statement.CreateIndex(self.arena[0].make(CreateIndex {
+            name: name, table: table, columns: columns, is_unique: is_unique, if_missing: if_missing
+        })))
+    }
+
+    function insert(&self, replace: bool) -> Result<Statement, string> {
+        self.need_word("into")?
+        let table: string = self.name("a table")?
+        let mut columns: List<string> = List.new()
+        if self.is_symbol("(") { columns = self.names_in_brackets()? }
+        let query: ptr<Query> = self.query()?
+        return Result.Ok(Statement.Insert(self.arena[0].make(Insert { table: table, columns: columns, query: query, replace: replace })))
+    }
+
+    function where_part(&self) -> Result<ptr<Expr>, string> {
+        if not self.take_word("where") { return Result.Ok(null) }
+        return self.expr()
+    }
+
+    function update(&self) -> Result<Statement, string> {
+        let table: string = self.name("a table")?
+        self.need_word("set")?
+        using sets: List<Assignment> = List.new()
+        while true {
+            let column: string = self.name("a column")?
+            self.need_symbol("=")?
+            let value: ptr<Expr> = self.expr()?
+            sets.push(Assignment { column: column, value: value })
+            if not self.take_symbol(",") { break }
+        }
+        let filter: ptr<Expr> = self.where_part()?
+        return Result.Ok(Statement.Update(self.arena[0].make(Update { table: table, sets: self.arena[0].list(sets.items()), filter: filter })))
+    }
+
+    function delete_rows(&self) -> Result<Statement, string> {
+        self.need_word("from")?
+        let table: string = self.name("a table")?
+        let filter: ptr<Expr> = self.where_part()?
+        return Result.Ok(Statement.Delete(self.arena[0].make(Delete { table: table, filter: filter })))
+    }
+
+    function statement(&self) -> Result<Statement, string> {
+        if self.at_query() {
+            let query: ptr<Query> = self.query()?
+            return Result.Ok(Statement.Select(query))
+        }
+        if self.take_word("explain") {
+            let query: ptr<Query> = self.query()?
+            return Result.Ok(Statement.Explain(query))
+        }
+        if self.take_word("create") {
+            if self.take_word("table") { return self.create_table() }
+            let is_unique: bool = self.take_word("unique")
+            self.need_word("index")?
+            return self.create_index(is_unique)
+        }
+        if self.take_word("drop") {
+            let table: bool = self.take_word("table")
+            if not table { self.need_word("index")? }
+            let if_there: bool = self.if_exists(true)?
+            let name: string = self.name("a name")?
+            return Result.Ok(if table { Statement.DropTable(name, if_there) } else { Statement.DropIndex(name, if_there) })
+        }
+        if self.take_word("insert") {
+            let replace: bool = self.take_word("or")
+            if replace { self.need_word("replace")? }
+            return self.insert(replace)
+        }
+        if self.take_word("replace") { return self.insert(true) }
+        if self.take_word("update") { return self.update() }
+        if self.take_word("delete") { return self.delete_rows() }
+        if self.take_word("begin") {
+            self.take_word("transaction")
+            return Result.Ok(Statement.Begin)
+        }
+        if self.take_word("commit") or self.take_word("end") { return Result.Ok(Statement.Commit) }
+        if self.take_word("rollback") { return Result.Ok(Statement.Rollback) }
+        if self.token().kind == Kind.End or self.is_symbol(";") { return Result.Ok(Statement.Nothing) }
+        return Result.Err(self.mistake("a statement"))
+    }
+}
+
+# What a column of this type makes of its values.
+export function affinity_of(type_name: string) -> Affinity {
+    let name: string = lower(type_name)
+    defer free(name as ptr<u8>)
+    if contains(name, "int") { return Affinity.Integer }
+    if contains(name, "char") or contains(name, "text") or contains(name, "clob") { return Affinity.Text }
+    if name == "" or contains(name, "blob") { return Affinity.Any }
+    if contains(name, "real") or contains(name, "floa") or contains(name, "doub") { return Affinity.Real }
+    return Affinity.Numeric
+}
+
+extern { function free(p: ptr<u8>) -> void }
+
+# The statement in sql. Its tree and the text of a mistake live in the arena.
+export function parse(sql: string, arena: ptr<Arena>) -> Result<Statement, string> {
+    using tokens = read_tokens(sql, arena)
+    let mut p: Parser = Parser { sql: sql, tokens: tokens, at: 0, arena: arena, depth: 0 }
+    let statement: Statement = p.statement()?
+    p.take_symbol(";")
+    if p.token().kind != Kind.End { return Result.Err(p.mistake("")) }
+    return Result.Ok(statement)
+}

@@ -1,0 +1,227 @@
+# The values a column can hold, and how they compare, convert and print.
+
+import std.strings { Text, compare, is_digit, is_space, length, byte_at }
+
+extern {
+    function strtod(s: string, end: ptr<void>) -> f64
+}
+
+export enum Value {
+    Null,
+    Int(i64),
+    Real(f64),
+    Str(string)
+}
+
+const TWO_63: f64 = 9223372036854775808.0
+
+export function real_to_int(x: f64) -> i64 {
+    if x >= TWO_63 { return 9223372036854775807 }
+    if x < 0.0 - TWO_63 { return -9223372036854775807 - 1 }
+    if x != x { return 0 }
+    return x as i64
+}
+
+# The number that a text starts with. `whole` tells if it is all of the text.
+export struct Number { value: Value, whole: bool }
+
+export function read_number(s: string) -> Number {
+    let n: i32 = length(s)
+    let mut i: i32 = 0
+    while i < n and is_space(byte_at(s, i)) { i = i + 1 }
+    let start: i32 = i
+    let negative: bool = i < n and byte_at(s, i) == 45
+    if i < n and (byte_at(s, i) == 45 or byte_at(s, i) == 43) { i = i + 1 }
+    let digits: i32 = i
+    let mut whole: i64 = 0
+    let mut fits: bool = true
+    while i < n and is_digit(byte_at(s, i)) {
+        let d: i64 = (byte_at(s, i) - 48) as i64
+        # Counted below zero, where there is one more number.
+        if whole < (-9223372036854775807 - 1 + d) / 10 { fits = false }
+        if fits { whole = whole * 10 - d }
+        i = i + 1
+    }
+    let mut count: i32 = i - digits
+    let mut real: bool = false
+    if i < n and byte_at(s, i) == 46 {
+        let dot: i32 = i
+        i = i + 1
+        while i < n and is_digit(byte_at(s, i)) { i = i + 1 count = count + 1 }
+        real = true
+        if count == 0 { i = dot }
+    }
+    if count == 0 { return Number { value: Value.Int(0), whole: false } }
+    if i < n and (byte_at(s, i) == 101 or byte_at(s, i) == 69) {
+        let mut j: i32 = i + 1
+        if j < n and (byte_at(s, j) == 45 or byte_at(s, j) == 43) { j = j + 1 }
+        if j < n and is_digit(byte_at(s, j)) {
+            while j < n and is_digit(byte_at(s, j)) { j = j + 1 }
+            i = j
+            real = true
+        }
+    }
+    let mut rest: i32 = i
+    while rest < n and is_space(byte_at(s, rest)) { rest = rest + 1 }
+    let all: bool = rest == n
+    if not real and not negative and whole == -9223372036854775807 - 1 { fits = false }
+    if real or not fits {
+        let bytes: ptr<u8> = s as ptr<u8>
+        return Number { value: Value.Real(strtod((bytes + start) as string, null)), whole: all }
+    }
+    return Number { value: Value.Int(if negative { whole } else { 0 - whole }), whole: all }
+}
+
+impl Value {
+    function is_null(self) -> bool {
+        match self {
+            Value.Null => { return true }
+            _ => { return false }
+        }
+    }
+
+    # 0 for NULL, 1 for a number and 2 for text: the order between kinds.
+    function rank(self) -> i32 {
+        match self {
+            Value.Null => { return 0 }
+            Value.Int(_) => { return 1 }
+            Value.Real(_) => { return 1 }
+            Value.Str(_) => { return 2 }
+        }
+    }
+
+    # Text and NULL as a number.
+    function number(self) -> Value {
+        match self {
+            Value.Str(s) => { return read_number(s).value }
+            Value.Null => { return Value.Int(0) }
+            _ => { return self }
+        }
+    }
+
+    function real(self) -> f64 {
+        match self.number() {
+            Value.Int(i) => { return i as f64 }
+            Value.Real(r) => { return r }
+            _ => { return 0.0 }
+        }
+    }
+
+    function int(self) -> i64 {
+        match self.number() {
+            Value.Int(i) => { return i }
+            Value.Real(r) => { return real_to_int(r) }
+            _ => { return 0 }
+        }
+    }
+
+    function is_true(self) -> bool { return self.real() != 0.0 }
+
+    # Below 0, 0 or above 0. NULL comes first and equals itself here; the
+    # operators of SQL look for NULL before they ask.
+    function order(self, other: Value) -> i32 {
+        let a: i32 = self.rank()
+        let b: i32 = other.rank()
+        if a != b { return a - b }
+        match self {
+            Value.Null => { return 0 }
+            Value.Str(s) => {
+                match other {
+                    Value.Str(t) => { return compare(s, t) }
+                    _ => { return 0 }
+                }
+            }
+            Value.Int(x) => {
+                match other {
+                    Value.Int(y) => { return if x < y { -1 } elif x > y { 1 } else { 0 } }
+                    Value.Real(y) => { return order_mixed(x, y) }
+                    _ => { return 0 }
+                }
+            }
+            Value.Real(x) => {
+                match other {
+                    Value.Int(y) => { return 0 - order_mixed(y, x) }
+                    Value.Real(y) => { return if x < y { -1 } elif x > y { 1 } else { 0 } }
+                    _ => { return 0 }
+                }
+            }
+        }
+    }
+
+    function show(self, out: ptr<Text>) {
+        match self {
+            Value.Null => {}
+            Value.Int(i) => { out[0].add_int(i) }
+            Value.Real(r) => { show_real(out, r) }
+            Value.Str(s) => { out[0].add(s) }
+        }
+    }
+
+    # As SQL that reads back as the same value.
+    function quoted(self, out: ptr<Text>) {
+        match self {
+            Value.Null => { out[0].add("NULL") }
+            Value.Str(s) => {
+                out[0].add_byte(39)
+                for i in 0..length(s) {
+                    let c: i32 = byte_at(s, i)
+                    if c == 39 { out[0].add_byte(39) }
+                    out[0].add_byte(c)
+                }
+                out[0].add_byte(39)
+            }
+            _ => { self.show(out) }
+        }
+    }
+}
+
+# An integer against a real. The real is cut to an integer first, so that
+# large integers keep all their digits.
+function order_mixed(x: i64, y: f64) -> i32 {
+    if y >= TWO_63 { return -1 }
+    if y < 0.0 - TWO_63 { return 1 }
+    let cut: i64 = y as i64
+    if x != cut { return if x < cut { -1 } else { 1 } }
+    let rest: f64 = y - cut as f64
+    return if rest > 0.0 { -1 } elif rest < 0.0 { 1 } else { 0 }
+}
+
+# 15 digits, and always a sign that this is no integer: 2.0, 1.0e+20.
+export function show_real(out: ptr<Text>, r: f64) {
+    if r != r { return }
+    if r - r != 0.0 {
+        out[0].add(if r > 0.0 { "Inf" } else { "-Inf" })
+        return
+    }
+    using digits = Text.new()
+    digits.add_float(r, 15)
+    let s: string = digits.view()
+    let mut dot: bool = false
+    for i in 0..length(s) {
+        let c: i32 = byte_at(s, i)
+        if c == 46 { dot = true }
+        if c == 101 and not dot {
+            out[0].add(".0")
+            dot = true
+        }
+        out[0].add_byte(c)
+    }
+    if not dot { out[0].add(".0") }
+}
+
+# The same for values that are equal, 1 and 1.0 among them.
+export function hash_value(v: Value, seed: u64) -> u64 {
+    let mut h: u64 = seed * 1099511628211
+    match v {
+        Value.Null => { h = h + 7 }
+        Value.Int(i) => { h = h ^ (i as u64 * 11400714819323198485) }
+        Value.Real(r) => {
+            let i: i64 = real_to_int(r)
+            h = h ^ (i as u64 * 11400714819323198485)
+        }
+        Value.Str(s) => {
+            for i in 0..length(s) { h = (h ^ byte_at(s, i) as u64) * 1099511628211 }
+        }
+    }
+    return h ^ (h >> 29)
+}

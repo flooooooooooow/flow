@@ -1,0 +1,38 @@
+import std.strings { Text }
+import database.arena { Arena }
+import database.lexer { Kind, read_tokens, statement_end, is_reserved }
+import database.ast { Expr, Op, Source, Statement }
+import database.value { Value }
+
+function names(sql: string) -> string {
+    using arena = Arena.new()
+    using tokens = read_tokens(sql, &arena)
+    using out = Text.new()
+    for t in tokens.items() {
+        match t.kind {
+            Kind.Word => out.add("w:")
+            Kind.Quoted => out.add("q:")
+            Kind.Number => out.add("n:")
+            Kind.String => out.add("s:")
+            Kind.Symbol => out.add("")
+            Kind.Bad => out.add("bad:")
+            Kind.End => out.add("end")
+        }
+        out.add(t.text)
+        out.add_byte(32)
+    }
+    return out.copy()
+}
+
+function main() -> i32 {
+    println(names("select a.b, 1.5e3 from \"my t\" -- note\n where x<>'it''s' /* c */ and y>=.5;"))
+    println(names("12ab 'open"))
+    println(names("a||b ? c"))
+    println(statement_end("select ';' ; x", 0), statement_end("select 1", 0), statement_end("-- ;\n;", 0))
+    println(is_reserved("SELECT"), is_reserved("name"))
+    using arena = Arena.new()
+    let one = arena.make(Expr.Literal(Value.Int(1)))
+    let sum = arena.make(Expr.Binary(Op.Add, one, one))
+    match sum[0] { Expr.Binary(Op.Add, a, _) => { match a[0] { Expr.Literal(v) => println(v.int()), _ => println("?") } } _ => println("?") }
+    return 0
+}

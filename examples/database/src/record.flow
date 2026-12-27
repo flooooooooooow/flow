@@ -1,0 +1,255 @@
+# Rows and index keys as bytes.
+#
+# A record is one part for each value: a tag, then its bytes. Text ends with a
+# zero byte, so that a value read from a page can point into the page.
+#
+# An index key keeps the order of its values under memcmp. A number is its
+# whole part and the rest, so 1 and 1.0 have the same key and large integers
+# keep all their digits.
+
+import .ast { Affinity }
+import .btree { Bytes }
+import .pager { get_u32, set_u32 }
+import .value { Value, real_to_int, read_number, show_real }
+import .arena { Arena }
+import std.strings { Text, length }
+
+extern {
+    function malloc(size: i64) -> ptr<u8>
+    function realloc(p: ptr<u8>, size: i64) -> ptr<u8>
+    function free(p: ptr<u8>) -> void
+    function memcpy(dst: ptr<u8>, from: ptr<u8>, n: i64) -> ptr<u8>
+}
+
+const T_NULL: i32 = 0
+const T_I8: i32 = 1
+const T_I32: i32 = 2
+const T_I64: i32 = 3
+const T_REAL: i32 = 4
+const T_TEXT: i32 = 5
+
+const K_NULL: i32 = 8
+const K_LOW: i32 = 16
+const K_NUMBER: i32 = 17
+const K_HIGH: i32 = 18
+const K_TEXT: i32 = 32
+
+const TWO_63: f64 = 9223372036854775808.0
+
+# Bytes that grow. One of these is used again and again.
+export struct Buffer { data: ptr<u8>, len: i32, cap: i32 }
+
+impl Buffer {
+    function new() -> Buffer { return Buffer { data: null, len: 0, cap: 0 } }
+
+    function clear(&self) { self.len = 0 }
+
+    function view(self) -> Bytes { return Bytes { data: self.data, len: self.len } }
+
+    # Room for n more bytes, and where they go.
+    function grow(&self, n: i32) -> ptr<u8> {
+        if self.len + n > self.cap {
+            self.cap = (self.len + n) * 2 + 64
+            self.data = realloc(self.data, self.cap as i64)
+        }
+        let at: ptr<u8> = self.data + self.len
+        self.len = self.len + n
+        return at
+    }
+
+    function byte(&self, b: i32) { self.grow(1)[0] = b as u8 }
+
+    # Most significant byte first, for memcmp.
+    function word(&self, w: u64) {
+        let p: ptr<u8> = self.grow(8)
+        for i in 0..8 { p[i] = (w >> ((7 - i) * 8)) as u8 }
+    }
+
+    # --- Records --------------------------------------------------------------
+
+    function add_value(&self, v: Value) {
+        match v {
+            Value.Null => { self.byte(T_NULL) }
+            Value.Int(i) => {
+                if i >= -128 and i <= 127 {
+                    self.byte(T_I8)
+                    self.byte((i & 255) as i32)
+                } elif i >= -2147483648 and i <= 2147483647 {
+                    self.byte(T_I32)
+                    set_u32(self.grow(4), 0, i as i32)
+                } else {
+                    self.byte(T_I64)
+                    self.word(i as u64)
+                }
+            }
+            Value.Real(r) => {
+                self.byte(T_REAL)
+                let copy: array<f64, 1> = [r]
+                memcpy(self.grow(8), &copy[0] as ptr<u8>, 8)
+            }
+            Value.Str(s) => {
+                let n: i32 = length(s)
+                self.byte(T_TEXT)
+                set_u32(self.grow(4), 0, n)
+                memcpy(self.grow(n + 1), s as ptr<u8>, n as i64 + 1)
+            }
+        }
+    }
+
+    # --- Keys -----------------------------------------------------------------
+
+    function add_rowid(&self, id: i64) { self.word(id as u64 ^ 9223372036854775808) }
+
+    function add_key(&self, v: Value) {
+        match v {
+            Value.Null => { self.byte(K_NULL) }
+            Value.Int(i) => { self.add_number(i, 0.0) }
+            Value.Real(r) => {
+                if r >= TWO_63 {
+                    self.byte(K_HIGH)
+                    self.add_real(r)
+                } elif r < 0.0 - TWO_63 {
+                    self.byte(K_LOW)
+                    self.add_real(r)
+                } else {
+                    let cut: i64 = real_to_int(r)
+                    let whole: i64 = if cut as f64 > r { cut - 1 } else { cut }
+                    self.add_number(whole, r - whole as f64)
+                }
+            }
+            Value.Str(s) => {
+                self.byte(K_TEXT)
+                let n: i32 = length(s)
+                memcpy(self.grow(n + 1), s as ptr<u8>, n as i64 + 1)
+            }
+        }
+    }
+
+    function add_number(&self, whole: i64, rest: f64) {
+        self.byte(K_NUMBER)
+        self.add_rowid(whole)
+        self.add_real(rest)
+    }
+
+    # The bits of a real, turned so that they sort as the real does.
+    function add_real(&self, r: f64) {
+        let copy: array<f64, 1> = [r]
+        let mut w: array<u64, 1> = [0]
+        memcpy(&w[0] as ptr<u8>, &copy[0] as ptr<u8>, 8)
+        self.word(if r < 0.0 { ~w[0] } else { w[0] | 9223372036854775808 })
+    }
+
+    function free(&self) {
+        free(self.data)
+        self.data = null
+        self.len = 0
+        self.cap = 0
+    }
+}
+
+function get_word(p: ptr<u8>, at: i32) -> u64 {
+    let mut w: u64 = 0
+    for i in 0..8 { w = (w << 8) | p[at + i] as u64 }
+    return w
+}
+
+export function rowid_at(p: ptr<u8>, at: i32) -> i64 { return (get_word(p, at) ^ 9223372036854775808) as i64 }
+
+# The first n values of a record into out. What the record lacks is NULL.
+# Texts point into the record.
+export function read_record(record: Bytes, out: ptr<Value>, n: i32) {
+    let p: ptr<u8> = record.data
+    let mut at: i32 = 0
+    for i in 0..n {
+        if at >= record.len {
+            out[i] = Value.Null
+            continue
+        }
+        let tag: i32 = p[at] as i32
+        at = at + 1
+        if tag == T_I8 {
+            let b: i32 = p[at] as i32
+            out[i] = Value.Int((if b > 127 { b - 256 } else { b }) as i64)
+            at = at + 1
+        } elif tag == T_I32 {
+            out[i] = Value.Int(get_u32(p, at) as i64)
+            at = at + 4
+        } elif tag == T_I64 {
+            out[i] = Value.Int(get_word(p, at) as i64)
+            at = at + 8
+        } elif tag == T_REAL {
+            let mut copy: array<f64, 1> = [0.0]
+            memcpy(&copy[0] as ptr<u8>, p + at, 8)
+            out[i] = Value.Real(copy[0])
+            at = at + 8
+        } elif tag == T_TEXT {
+            out[i] = Value.Str((p + (at + 4)) as string)
+            at = at + 5 + get_u32(p, at)
+        } else {
+            out[i] = Value.Null
+        }
+    }
+}
+
+# --- Affinity ------------------------------------------------------------------
+
+function whole_number(r: f64) -> bool { return r >= -9e15 and r <= 9e15 and r == real_to_int(r) as f64 }
+
+# v as a column of this kind stores it. Text that is no number stays text.
+export function take_as(v: Value, kind: Affinity, arena: ptr<Arena>) -> Value {
+    match kind {
+        Affinity.Any => { return v }
+        Affinity.Text => {
+            match v {
+                Value.Int(_) => { return Value.Str(as_text(v, arena)) }
+                Value.Real(_) => { return Value.Str(as_text(v, arena)) }
+                _ => { return v }
+            }
+        }
+        _ => {}
+    }
+    let mut x: Value = v
+    match v {
+        Value.Str(s) => {
+            let n = read_number(s)
+            if not n.whole { return v }
+            x = n.value
+        }
+        _ => {}
+    }
+    match x {
+        Value.Int(i) => { return if kind == Affinity.Real { Value.Real(i as f64) } else { x } }
+        Value.Real(r) => {
+            if kind != Affinity.Real and whole_number(r) { return Value.Int(real_to_int(r)) }
+            return x
+        }
+        _ => { return x }
+    }
+}
+
+# CAST: always gives the kind.
+export function cast_to(v: Value, kind: Affinity, arena: ptr<Arena>) -> Value {
+    if v.is_null() { return v }
+    match kind {
+        Affinity.Any => { return v }
+        Affinity.Text => { return Value.Str(as_text(v, arena)) }
+        Affinity.Integer => { return Value.Int(v.int()) }
+        Affinity.Real => { return Value.Real(v.real()) }
+        Affinity.Numeric => {
+            match v {
+                Value.Str(s) => { return take_as(read_number(s).value, kind, arena) }
+                _ => { return v }
+            }
+        }
+    }
+}
+
+export function as_text(v: Value, arena: ptr<Arena>) -> string {
+    match v {
+        Value.Str(s) => { return s }
+        _ => {}
+    }
+    using out = Text.new()
+    v.show(&out)
+    return arena[0].keep(out.view())
+}

@@ -1,0 +1,529 @@
+# The value of an expression whose names are bound. NULL is neither true nor
+# false: a comparison with it is NULL, and so are the sums and joins of it.
+
+import std.list { List }
+import std.strings { Text, byte_at, find, is_letter, length, lower, replace, upper }
+import .arena { Arena }
+import .ast { Affinity, CallExpr, CaseExpr, Expr, Func, Op, Subquery }
+import .plan { Plan, Run }
+import .record { as_text, cast_to, take_as }
+import .rowtable { RowTable, keep_value }
+import .value { Value, real_to_int }
+
+extern {
+    function free(p: ptr<u8>) -> void
+    function fmod(a: f64, b: f64) -> f64
+    function strtod(s: string, end: ptr<void>) -> f64
+}
+
+const SMALLEST: i64 = -9223372036854775807 - 1
+
+export function truth(b: bool) -> Value { return Value.Int(if b { 1 } else { 0 }) }
+
+export function eval(run: ptr<Run>, e: ptr<Expr>) -> Value {
+    match e[0] {
+        Expr.Literal(v) => { return v }
+        Expr.Slot(p, _) => { return p[0] }
+        Expr.Taken(a, kind) => { return take_as(eval(run, a), kind, run[0].arena) }
+        Expr.Binary(op, a, b) => { return binary(run, op, a, b) }
+        Expr.Negate(a) => {
+            match eval(run, a).number_or_null() {
+                Value.Int(i) => { return if i == SMALLEST { Value.Real(9223372036854775808.0) } else { Value.Int(0 - i) } }
+                Value.Real(r) => { return Value.Real(0.0 - r) }
+                _ => { return Value.Null }
+            }
+        }
+        Expr.Not(a) => {
+            let v: Value = eval(run, a)
+            return if v.is_null() { v } else { truth(not v.is_true()) }
+        }
+        Expr.Like(a, pattern, mark) => { return like(run, a, pattern, mark) }
+        Expr.In(a, items) => {
+            let v: Value = eval(run, a)
+            if items[0].len == 0 { return truth(false) }
+            if v.is_null() { return v }
+            let mut unsure: bool = false
+            for item in items[0].items() {
+                let w: Value = eval(run, item)
+                if w.is_null() { unsure = true } elif v.order(w) == 0 { return truth(true) }
+            }
+            return if unsure { Value.Null } else { truth(false) }
+        }
+        Expr.InQuery(a, q) => { return in_query(run, eval(run, a), q) }
+        Expr.Exists(q) => {
+            if not q[0].done or q[0].correlated {
+                let plan: ptr<Plan> = q[0].plan as ptr<Plan>
+                plan[0].root.open()
+                q[0].value = truth(plan[0].root.next())
+                q[0].done = true
+            }
+            return q[0].value
+        }
+        Expr.Scalar(q) => {
+            if not q[0].done or q[0].correlated {
+                let plan: ptr<Plan> = q[0].plan as ptr<Plan>
+                plan[0].root.open()
+                q[0].value = if plan[0].root.next() { keep_value(run[0].arena, plan[0].out[0]) } else { Value.Null }
+                q[0].done = true
+            }
+            return q[0].value
+        }
+        Expr.Case(c) => {
+            for i in 0..c[0].whens.len {
+                if eval(run, c[0].whens.at(i)).is_true() { return eval(run, c[0].thens.at(i)) }
+            }
+            return if c[0].other == null { Value.Null } else { eval(run, c[0].other) }
+        }
+        Expr.Call(c) => { return call(run, c) }
+        Expr.Cast(a, kind) => { return cast_to(eval(run, a), kind, run[0].arena) }
+        Expr.Name(_, name, _) => {
+            run[0].fail("no such column: " + name)
+            return Value.Null
+        }
+    }
+}
+
+# A test of WHERE, ON or HAVING: NULL does not pass.
+export function passes(run: ptr<Run>, tests: List<ptr<Expr>>) -> bool {
+    for t in tests.items() { if not eval(run, t).is_true() { return false } }
+    return true
+}
+
+function in_query(run: ptr<Run>, v: Value, q: ptr<Subquery>) -> Value {
+    if q[0].rows == null { q[0].rows = run[0].arena[0].make(RowTable.new(run[0].arena, 1, 1)) as ptr<u8> }
+    let rows: ptr<RowTable> = q[0].rows as ptr<RowTable>
+    if not q[0].done or q[0].correlated {
+        rows[0].clear()
+        let plan: ptr<Plan> = q[0].plan as ptr<Plan>
+        plan[0].root.open()
+        while plan[0].root.next() { rows[0].add_once(plan[0].out) }
+        q[0].done = true
+    }
+    if rows[0].rows.len == 0 { return truth(false) }
+    if v.is_null() { return v }
+    let key: array<Value, 1> = [v]
+    if rows[0].find(&key[0]) >= 0 { return truth(true) }
+    let none: array<Value, 1> = [Value.Null]
+    return if rows[0].find(&none[0]) >= 0 { Value.Null } else { truth(false) }
+}
+
+# --- Operators -----------------------------------------------------------------
+
+impl Value {
+    function number_or_null(self) -> Value { return if self.is_null() { self } else { self.number() } }
+}
+
+function binary(run: ptr<Run>, op: Op, a: ptr<Expr>, b: ptr<Expr>) -> Value {
+    let x: Value = eval(run, a)
+    if op == Op.And {
+        if not x.is_null() and not x.is_true() { return truth(false) }
+        let y: Value = eval(run, b)
+        if not y.is_null() and not y.is_true() { return truth(false) }
+        return if x.is_null() or y.is_null() { Value.Null } else { truth(true) }
+    }
+    if op == Op.Or {
+        if x.is_true() { return truth(true) }
+        let y: Value = eval(run, b)
+        if y.is_true() { return truth(true) }
+        return if x.is_null() or y.is_null() { Value.Null } else { truth(false) }
+    }
+    let y: Value = eval(run, b)
+    match op {
+        Op.Is => { return truth(x.order(y) == 0) }
+        Op.IsNot => { return truth(x.order(y) != 0) }
+        _ => {}
+    }
+    if x.is_null() or y.is_null() { return Value.Null }
+    match op {
+        Op.Eq => { return truth(x.order(y) == 0) }
+        Op.Ne => { return truth(x.order(y) != 0) }
+        Op.Lt => { return truth(x.order(y) < 0) }
+        Op.Le => { return truth(x.order(y) <= 0) }
+        Op.Gt => { return truth(x.order(y) > 0) }
+        Op.Ge => { return truth(x.order(y) >= 0) }
+        Op.Concat => {
+            using out = Text.new()
+            x.show(&out)
+            y.show(&out)
+            return Value.Str(run[0].arena[0].keep(out.view()))
+        }
+        _ => { return arithmetic(op, x.number(), y.number()) }
+    }
+}
+
+function arithmetic(op: Op, x: Value, y: Value) -> Value {
+    if op == Op.Mod {
+        let d: i64 = y.int()
+        if d == 0 { return Value.Null }
+        let m: i64 = if d == -1 { 0 } else { x.int() % d }
+        return if is_int(x) and is_int(y) { Value.Int(m) } else { Value.Real(m as f64) }
+    }
+    if is_int(x) and is_int(y) {
+        let a: i64 = x.int()
+        let b: i64 = y.int()
+        match op {
+            Op.Add => {
+                let c: i64 = a + b
+                # Wrapped when both signs differ from that of the sum.
+                if ((a ^ c) & (b ^ c)) >= 0 { return Value.Int(c) }
+            }
+            Op.Sub => {
+                let c: i64 = a - b
+                if ((a ^ b) & (a ^ c)) >= 0 { return Value.Int(c) }
+            }
+            Op.Mul => { if product_fits(a, b) { return Value.Int(a * b) } }
+            _ => {
+                if b == 0 { return Value.Null }
+                if a != SMALLEST or b != -1 { return Value.Int(a / b) }
+            }
+        }
+    }
+    let a: f64 = x.real()
+    let b: f64 = y.real()
+    match op {
+        Op.Add => { return real_value(a + b) }
+        Op.Sub => { return real_value(a - b) }
+        Op.Mul => { return real_value(a * b) }
+        _ => { return if b == 0.0 { Value.Null } else { real_value(a / b) } }
+    }
+}
+
+# What is no number, such as Inf - Inf, is NULL.
+function real_value(r: f64) -> Value { return if r != r { Value.Null } else { Value.Real(r) } }
+
+function is_int(v: Value) -> bool {
+    match v {
+        Value.Int(_) => { return true }
+        _ => { return false }
+    }
+}
+
+function product_fits(a: i64, b: i64) -> bool {
+    if a == 0 or b == 0 { return true }
+    if a == SMALLEST or b == SMALLEST { return a == 1 or b == 1 }
+    return a * b / b == a and a * b != SMALLEST
+}
+
+function like(run: ptr<Run>, a: ptr<Expr>, pattern: ptr<Expr>, mark: ptr<Expr>) -> Value {
+    let x: Value = eval(run, a)
+    let p: Value = eval(run, pattern)
+    if x.is_null() or p.is_null() { return Value.Null }
+    let mut escape: i32 = -1
+    if mark != null {
+        let m: Value = eval(run, mark)
+        if m.is_null() { return m }
+        let text: string = as_text(m, run[0].arena)
+        if length(text) != 1 {
+            run[0].fail("ESCAPE expression must be a single character")
+            return Value.Null
+        }
+        escape = byte_at(text, 0)
+    }
+    return truth(matches(as_text(x, run[0].arena), 0, as_text(p, run[0].arena), 0, escape))
+}
+
+function folded(c: i32) -> i32 { return if c >= 65 and c <= 90 { c + 32 } else { c } }
+
+# `%` is any text, `_` one character, and letters match in both cases.
+function matches(s: string, from: i32, p: string, p_from: i32, escape: i32) -> bool {
+    let n: i32 = length(s)
+    let m: i32 = length(p)
+    let mut i: i32 = from
+    let mut k: i32 = p_from
+    while k < m {
+        let c: i32 = byte_at(p, k)
+        if c == escape and k + 1 < m {
+            if i >= n or folded(byte_at(s, i)) != folded(byte_at(p, k + 1)) { return false }
+            k = k + 2
+            i = i + 1
+            continue
+        }
+        if c == 37 {
+            while k < m and byte_at(p, k) == 37 { k = k + 1 }
+            if k == m { return true }
+            for at in i..n + 1 { if matches(s, at, p, k, escape) { return true } }
+            return false
+        }
+        if i >= n { return false }
+        if c != 95 and folded(c) != folded(byte_at(s, i)) { return false }
+        k = k + 1
+        i = i + char_size(byte_at(s, i))
+    }
+    return i == n
+}
+
+# --- Functions -----------------------------------------------------------------
+
+# The bytes of the UTF-8 character that starts with c.
+function char_size(c: i32) -> i32 { return if c < 192 { 1 } elif c < 224 { 2 } elif c < 240 { 3 } else { 4 } }
+
+function char_count(s: string) -> i32 {
+    let mut n: i32 = 0
+    for i in 0..length(s) { if (byte_at(s, i) & 192) != 128 { n = n + 1 } }
+    return n
+}
+
+# Where character number `count` from 0 starts.
+function char_start(s: string, count: i32) -> i32 {
+    let mut i: i32 = 0
+    let mut left: i32 = count
+    let n: i32 = length(s)
+    while left > 0 and i < n {
+        i = i + 1
+        while i < n and (byte_at(s, i) & 192) == 128 { i = i + 1 }
+        left = left - 1
+    }
+    return i
+}
+
+export struct FuncRule { does: Func, least: i32, most: i32 }
+
+export function find_function(name: string) -> FuncRule {
+    match name {
+        "abs" => { return FuncRule { does: Func.Abs, least: 1, most: 1 } }
+        "char" => { return FuncRule { does: Func.Char, least: 0, most: 99 } }
+        "coalesce" => { return FuncRule { does: Func.Coalesce, least: 2, most: 99 } }
+        "ifnull" => { return FuncRule { does: Func.Coalesce, least: 2, most: 2 } }
+        "hex" => { return FuncRule { does: Func.Hex, least: 1, most: 1 } }
+        "iif" => { return FuncRule { does: Func.Iif, least: 3, most: 3 } }
+        "instr" => { return FuncRule { does: Func.Instr, least: 2, most: 2 } }
+        "length" => { return FuncRule { does: Func.Length, least: 1, most: 1 } }
+        "lower" => { return FuncRule { does: Func.Lower, least: 1, most: 1 } }
+        "ltrim" => { return FuncRule { does: Func.Ltrim, least: 1, most: 2 } }
+        "max" => { return FuncRule { does: Func.Max, least: 2, most: 99 } }
+        "min" => { return FuncRule { does: Func.Min, least: 2, most: 99 } }
+        "nullif" => { return FuncRule { does: Func.Nullif, least: 2, most: 2 } }
+        "quote" => { return FuncRule { does: Func.Quote, least: 1, most: 1 } }
+        "replace" => { return FuncRule { does: Func.Replace, least: 3, most: 3 } }
+        "round" => { return FuncRule { does: Func.Round, least: 1, most: 2 } }
+        "rtrim" => { return FuncRule { does: Func.Rtrim, least: 1, most: 2 } }
+        "sign" => { return FuncRule { does: Func.Sign, least: 1, most: 1 } }
+        "substr" => { return FuncRule { does: Func.Substr, least: 2, most: 3 } }
+        "substring" => { return FuncRule { does: Func.Substr, least: 2, most: 3 } }
+        "trim" => { return FuncRule { does: Func.Trim, least: 1, most: 2 } }
+        "typeof" => { return FuncRule { does: Func.Typeof, least: 1, most: 1 } }
+        "unicode" => { return FuncRule { does: Func.Unicode, least: 1, most: 1 } }
+        "upper" => { return FuncRule { does: Func.Upper, least: 1, most: 1 } }
+        _ => { return FuncRule { does: Func.Unknown, least: 0, most: 0 } }
+    }
+}
+
+function call(run: ptr<Run>, c: ptr<CallExpr>) -> Value {
+    let arena: ptr<Arena> = run[0].arena
+    let does: Func = c[0].does
+    # These look at their arguments one by one.
+    if does == Func.Coalesce {
+        for a in c[0].args.items() {
+            let v: Value = eval(run, a)
+            if not v.is_null() { return v }
+        }
+        return Value.Null
+    }
+    if does == Func.Iif {
+        let yes: bool = eval(run, c[0].args.at(0)).is_true()
+        return eval(run, c[0].args.at(if yes { 1 } else { 2 }))
+    }
+    let n: i32 = c[0].args.len
+    let a: Value = if n > 0 { eval(run, c[0].args.at(0)) } else { Value.Null }
+    let b: Value = if n > 1 { eval(run, c[0].args.at(1)) } else { Value.Null }
+    match does {
+        Func.Typeof => {
+            match a {
+                Value.Null => { return Value.Str("null") }
+                Value.Int(_) => { return Value.Str("integer") }
+                Value.Real(_) => { return Value.Str("real") }
+                Value.Str(_) => { return Value.Str("text") }
+            }
+        }
+        Func.Quote => {
+            using out = Text.new()
+            a.quoted(&out)
+            return Value.Str(arena[0].keep(out.view()))
+        }
+        Func.Nullif => { return if not b.is_null() and a.order(b) == 0 { Value.Null } else { a } }
+        Func.Char => {
+            using out = Text.new()
+            for x in c[0].args.items() { add_char(&out, eval(run, x).int()) }
+            return Value.Str(arena[0].keep(out.view()))
+        }
+        _ => {}
+    }
+    if a.is_null() { return a }
+    match does {
+        Func.Max => { return extreme(run, c, a, 1) }
+        Func.Min => { return extreme(run, c, a, -1) }
+        Func.Abs => {
+            match a.number() {
+                Value.Int(i) => {
+                    if i == SMALLEST {
+                        run[0].fail("integer overflow")
+                        return Value.Null
+                    }
+                    let whole: Value = Value.Int(if i < 0 { 0 - i } else { i })
+                    return if is_text(a) { Value.Real(whole.real()) } else { whole }
+                }
+                Value.Real(r) => { return Value.Real(if r < 0.0 { 0.0 - r } else { r }) }
+                _ => { return a }
+            }
+        }
+        Func.Sign => {
+            if is_text(a) { return Value.Null }
+            let r: f64 = a.real()
+            return Value.Int(if r > 0.0 { 1 } elif r < 0.0 { -1 } else { 0 })
+        }
+        Func.Round => {
+            if n > 1 and b.is_null() { return b }
+            return Value.Real(round_to(a.real(), if n > 1 { b.int() } else { 0 }))
+        }
+        _ => { return text_call(run, c, as_text(a, arena), b) }
+    }
+}
+
+# The functions of a text.
+function text_call(run: ptr<Run>, c: ptr<CallExpr>, s: string, b: Value) -> Value {
+    let arena: ptr<Arena> = run[0].arena
+    let n: i32 = c[0].args.len
+    if n > 1 and b.is_null() { return b }
+    match c[0].does {
+        Func.Length => { return Value.Int(char_count(s) as i64) }
+        Func.Lower => { return own(arena, lower(s)) }
+        Func.Upper => { return own(arena, upper(s)) }
+        Func.Hex => {
+            using out = Text.new()
+            for i in 0..length(s) {
+                out.add_byte(hex_digit(byte_at(s, i) >> 4))
+                out.add_byte(hex_digit(byte_at(s, i) & 15))
+            }
+            return Value.Str(arena[0].keep(out.view()))
+        }
+        Func.Unicode => { return if s == "" { Value.Null } else { Value.Int(code_point(s)) } }
+        Func.Instr => {
+            let at: i32 = find(s, as_text(b, arena))
+            if at < 0 { return Value.Int(0) }
+            return Value.Int(char_count(arena[0].text(s as ptr<u8>, at)) as i64 + 1)
+        }
+        Func.Replace => {
+            let new_part: Value = eval(run, c[0].args.at(2))
+            if new_part.is_null() { return new_part }
+            let old: string = as_text(b, arena)
+            return if old == "" { Value.Str(s) } else { own(arena, replace(s, old, as_text(new_part, arena))) }
+        }
+        Func.Substr => {
+            let size: Value = if n > 2 { eval(run, c[0].args.at(2)) } else { Value.Int(9223372036854775807) }
+            return if size.is_null() { size } else { substr(arena, s, b.int(), size.int()) }
+        }
+        Func.Trim => { return trimmed(arena, s, if n > 1 { as_text(b, arena) } else { " " }, true, true) }
+        Func.Ltrim => { return trimmed(arena, s, if n > 1 { as_text(b, arena) } else { " " }, true, false) }
+        Func.Rtrim => { return trimmed(arena, s, if n > 1 { as_text(b, arena) } else { " " }, false, true) }
+        _ => { return Value.Null }
+    }
+}
+
+function is_text(v: Value) -> bool {
+    match v {
+        Value.Str(_) => { return true }
+        _ => { return false }
+    }
+}
+
+# Moves a text that std.strings made to the arena.
+function own(arena: ptr<Arena>, s: string) -> Value {
+    let kept: string = arena[0].keep(s)
+    free(s as ptr<u8>)
+    return Value.Str(kept)
+}
+
+function hex_digit(d: i32) -> i32 { return if d < 10 { 48 + d } else { 55 + d } }
+
+function code_point(s: string) -> i64 {
+    let c: i32 = byte_at(s, 0)
+    let size: i32 = char_size(c)
+    if size == 1 { return c as i64 }
+    let mut code: i32 = c & (127 >> size)
+    for i in 1..size { code = (code << 6) | (byte_at(s, i) & 63) }
+    return code as i64
+}
+
+function add_char(out: ptr<Text>, code: i64) {
+    let c: i32 = if code < 0 or code > 1114111 { 65533 } else { code as i32 }
+    if c < 128 {
+        out[0].add_byte(c)
+    } elif c < 2048 {
+        out[0].add_byte(192 | (c >> 6))
+        out[0].add_byte(128 | (c & 63))
+    } elif c < 65536 {
+        out[0].add_byte(224 | (c >> 12))
+        out[0].add_byte(128 | ((c >> 6) & 63))
+        out[0].add_byte(128 | (c & 63))
+    } else {
+        out[0].add_byte(240 | (c >> 18))
+        out[0].add_byte(128 | ((c >> 12) & 63))
+        out[0].add_byte(128 | ((c >> 6) & 63))
+        out[0].add_byte(128 | (c & 63))
+    }
+}
+
+# min and max of a row: NULL if any value is NULL.
+function extreme(run: ptr<Run>, c: ptr<CallExpr>, first: Value, sign: i32) -> Value {
+    let mut best: Value = first
+    for i in 1..c[0].args.len {
+        let v: Value = eval(run, c[0].args.at(i))
+        if v.is_null() { return v }
+        if v.order(best) * sign > 0 { best = v }
+    }
+    return best
+}
+
+# Rounds on the decimal digits, as printf does.
+function round_to(r: f64, digits: i64) -> f64 {
+    let d: i32 = if digits < 0 { 0 } elif digits > 30 { 30 } else { digits as i32 }
+    if r > 4503599627370496.0 or r < -4503599627370496.0 { return r }
+    if d == 0 { return real_to_int(if r < 0.0 { r - 0.5 } else { r + 0.5 }) as f64 }
+    let mut buf: array<u8, 400> = [0; 400]
+    snprintf(&buf[0], 400, "%.*f", d, r)
+    return strtod(&buf[0] as string, null)
+}
+
+extern { function snprintf(buf: ptr<u8>, size: i64, fmt: string, digits: i32, val: f64) -> i32 }
+
+# From character `start`, counted from 1, or from the end when it is below 0.
+function substr(arena: ptr<Arena>, s: string, start: i64, size: i64) -> Value {
+    let n: i64 = char_count(s) as i64
+    let mut from: i64 = start
+    let mut count: i64 = size
+    if from > n { return Value.Str("") }
+    if from < 0 {
+        from = from + n
+        if from < 0 {
+            if count > 0 { count = count + from }
+            if count < 0 and size > 0 { count = 0 }
+            from = 0
+        }
+    } elif from > 0 {
+        from = from - 1
+    } elif count > 0 {
+        count = count - 1
+    }
+    if count < 0 {
+        # The characters before the start.
+        count = if 0 - count > from { from } else { 0 - count }
+        from = from - count
+    }
+    if count > n - from { count = n - from }
+    let a: i32 = char_start(s, from as i32)
+    let b: i32 = char_start(s, (from + count) as i32)
+    return Value.Str(arena[0].text((s as ptr<u8>) + a, b - a))
+}
+
+function trimmed(arena: ptr<Arena>, s: string, set: string, left: bool, right: bool) -> Value {
+    let mut a: i32 = 0
+    let mut b: i32 = length(s)
+    while left and a < b and has_byte(set, byte_at(s, a)) { a = a + 1 }
+    while right and b > a and has_byte(set, byte_at(s, b - 1)) { b = b - 1 }
+    return Value.Str(arena[0].text((s as ptr<u8>) + a, b - a))
+}
+
+function has_byte(set: string, c: i32) -> bool {
+    for i in 0..length(set) { if byte_at(set, i) == c { return true } }
+    return false
+}

@@ -1,0 +1,52 @@
+# What the planner makes and what runs: a tree of steps. A step puts its row in
+# the slots it was given when it was planned, and the expressions above it read
+# them there.
+
+import std.list { List }
+import std.strings { Text }
+import .arena { Arena }
+import .ast { Affinity }
+import .value { Value }
+
+export trait Step {
+    # Starts from the first row. A step may be opened again and again.
+    function open(&self)
+    # The next row is in the slots, or there is none. Its texts are valid until
+    # the next call.
+    function next(&self) -> bool
+    # Gives back memory that is not in the arena.
+    function close(&self)
+    function explain(&self, out: ptr<Text>, depth: i32)
+}
+
+export struct Plan { root: dyn Step, out: ptr<Value>, names: List<string>, kinds: List<Affinity> }
+
+# One statement that runs.
+export struct Run {
+    arena: ptr<Arena>,
+    # The first thing that went wrong, or "".
+    error: string,
+    steps: List<dyn Step>,
+    last_id: i64,
+    changes: i64
+}
+
+impl Run {
+    function new(arena: ptr<Arena>) -> Run {
+        return Run { arena: arena, error: "", steps: List.new(), last_id: 0, changes: 0 }
+    }
+
+    function fail(&self, message: string) { if self.error == "" { self.error = message } }
+
+    function add(&self, step: dyn Step) -> dyn Step {
+        self.steps.push(step)
+        return step
+    }
+
+    function free(&self) {
+        for step in self.steps.items() { step.close() }
+        self.steps.free()
+    }
+}
+
+export function indent(out: ptr<Text>, depth: i32) { out[0].fill(32, depth * 2) }

@@ -1,0 +1,59 @@
+# Records read back as they were, index keys sort as their values do, and a row
+# table finds what it was given.
+import database.arena { Arena }
+import database.ast { Affinity }
+import database.btree { Bytes, bytes_order }
+import database.record { Buffer, read_record, take_as }
+import database.rowtable { RowTable }
+import database.value { Value }
+
+function sign(n: i32) -> i32 { return if n < 0 { -1 } elif n > 0 { 1 } else { 0 } }
+
+function main() -> i32 {
+    using arena = Arena.new()
+    let mut bad: i32 = 0
+    let values: array<Value, 16> = [
+        Value.Null, Value.Real(-1.5e300), Value.Int(-9223372036854775807), Value.Real(-2.5), Value.Int(-2), Value.Real(-0.5),
+        Value.Int(0), Value.Real(0.25), Value.Real(0.5), Value.Int(1), Value.Int(300), Value.Int(9007199254740993),
+        Value.Int(9223372036854775807), Value.Real(1e300), Value.Str(""), Value.Str("abc")
+    ]
+    using record = Buffer.new()
+    for v in values { record.add_value(v) }
+    let mut back: array<Value, 17> = [Value.Int(9); 17]
+    read_record(record.view(), &back[0], 17)
+    for i in 0..16 { if back[i].order(values[i]) != 0 or back[i].rank() != values[i].rank() { bad = bad + 1 } }
+    if not back[16].is_null() { bad = bad + 1 }
+
+    using a = Buffer.new()
+    using b = Buffer.new()
+    for i in 0..16 {
+        for k in 0..16 {
+            a.clear()
+            b.clear()
+            a.add_key(values[i])
+            b.add_key(values[k])
+            if sign(bytes_order(a.view(), b.view())) != sign(values[i].order(values[k])) {
+                println("order", i, k)
+                bad = bad + 1
+            }
+        }
+    }
+
+    using table = RowTable.new(&arena, 2, 1)
+    for i in 0..1000 {
+        let row: array<Value, 2> = [Value.Int((i % 100) as i64), Value.Int(i as i64)]
+        table.add(&row[0])
+    }
+    let key: array<Value, 1> = [Value.Real(7.0)]
+    let mut at: i32 = table.find(&key[0])
+    let mut n: i32 = 0
+    while at >= 0 {
+        if table.rows.at(at)[1].int() != (n * 100 + 7) as i64 { bad = bad + 1 }
+        n = n + 1
+        at = table.find_next(at, &key[0])
+    }
+    println("matches", n)
+    println(take_as(Value.Str(" 12 "), Affinity.Integer, &arena).int(), take_as(Value.Str("1x"), Affinity.Integer, &arena).rank())
+    println(if bad == 0 { "records ok" } else { "records failed" }, bad)
+    return bad
+}

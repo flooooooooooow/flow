@@ -1,0 +1,304 @@
+# Fixed-size pages of one file, with transactions.
+#
+# A page is read once and stays in memory. The first change to a page in a
+# transaction keeps a copy of how it was (`before`), and the first change in a
+# statement another (`saved`), so that either can be undone.
+#
+# A commit writes the old pages to a journal file, then the new pages to the
+# database, then removes the journal. A journal that is still there when the
+# database is opened belongs to a commit that did not finish: its pages are put
+# back.
+
+import std.list { List }
+import std.map { Map }
+import std.option { Option }
+import std.result { Result }
+
+extern {
+    function malloc(size: i64) -> ptr<u8>
+    function calloc(n: i64, size: i64) -> ptr<u8>
+    function free(p: ptr<u8>) -> void
+    function memcpy(dst: ptr<u8>, from: ptr<u8>, n: i64) -> ptr<u8>
+    function memset(dst: ptr<u8>, c: i32, n: i64) -> ptr<u8>
+    function memcmp(a: ptr<u8>, b: ptr<u8>, n: i64) -> i32
+    function fopen(path: string, mode: string) -> ptr<void>
+    function fclose(f: ptr<void>) -> i32
+    function fread(p: ptr<u8>, size: i64, n: i64, f: ptr<void>) -> i64
+    function fwrite(p: ptr<u8>, size: i64, n: i64, f: ptr<void>) -> i64
+    function fseek(f: ptr<void>, at: i64, whence: i32) -> i32
+    function ftell(f: ptr<void>) -> i64
+    function fflush(f: ptr<void>) -> i32
+    function fileno(f: ptr<void>) -> i32
+    function fsync(fd: i32) -> i32
+    function flock(fd: i32, how: i32) -> i32
+    function remove(path: string) -> i32
+}
+
+export const PAGE: i32 = 4096
+
+# Page 0 holds the header: the magic text, the number of pages, the first free
+# page and the root of the schema.
+const MAGIC: string = "flow database 1"
+const AT_COUNT: i32 = 16
+const AT_FREE: i32 = 20
+const AT_SCHEMA: i32 = 24
+# LOCK_EX | LOCK_NB
+const LOCK: i32 = 6
+# Clean pages beyond this number are dropped between statements.
+const CACHE_PAGES: i32 = 4000
+
+export function get_u16(p: ptr<u8>, at: i32) -> i32 { return p[at] as i32 | (p[at + 1] as i32 << 8) }
+
+export function set_u16(p: ptr<u8>, at: i32, v: i32) {
+    p[at] = (v & 255) as u8
+    p[at + 1] = ((v >> 8) & 255) as u8
+}
+
+export function get_u32(p: ptr<u8>, at: i32) -> i32 { return get_u16(p, at) | (get_u16(p, at + 2) << 16) }
+
+export function set_u32(p: ptr<u8>, at: i32, v: i32) {
+    set_u16(p, at, v & 65535)
+    set_u16(p, at + 2, (v >> 16) & 65535)
+}
+
+struct Page { number: i32, data: ptr<u8>, before: ptr<u8>, saved: ptr<u8> }
+
+export struct Pager {
+    # null for a database in memory
+    file: ptr<void>,
+    journal: string,
+    pages: Map<i32, ptr<Page>>,
+    # Pages with a `before`, and pages with a `saved`.
+    changed: List<ptr<Page>>,
+    touched: List<ptr<Page>>,
+    # The first read that failed, or "".
+    broken: string
+}
+
+impl Pager {
+    # Opens or creates the database at path. ":memory:" has no file.
+    function open(path: string) -> Result<Pager, string> {
+        let mut p: Pager = Pager {
+            file: null, journal: path + "-journal", pages: Map.new(), changed: List.new(), touched: List.new(), broken: ""
+        }
+        if path != ":memory:" {
+            p.file = fopen(path, "r+b")
+            if p.file == null { p.file = fopen(path, "w+b") }
+            if p.file == null {
+                p.free()
+                return Result.Err("cannot open " + path)
+            }
+            if flock(fileno(p.file), LOCK) != 0 {
+                p.free()
+                return Result.Err(path + " is in use")
+            }
+            p.recover()
+        }
+        fseek_end(p.file)
+        if p.file != null and ftell(p.file) > 0 {
+            if memcmp(p.read(0), MAGIC as ptr<u8>, 15) != 0 {
+                p.free()
+                return Result.Err(path + " is no database of this program")
+            }
+            return Result.Ok(p)
+        }
+        let header: ptr<u8> = p.write(0)
+        memcpy(header, MAGIC as ptr<u8>, 15)
+        set_u32(header, AT_COUNT, 1)
+        return Result.Ok(p)
+    }
+
+    function find(&self, n: i32) -> ptr<Page> {
+        match self.pages.get(n) {
+            Option.Some(page) => { return page }
+            Option.None => {}
+        }
+        let page: ptr<Page> = calloc(1, sizeof<Page>()) as ptr<Page>
+        page[0].number = n
+        page[0].data = calloc(1, PAGE as i64)
+        if self.file != null {
+            fseek(self.file, n as i64 * PAGE as i64, 0)
+            let got: i64 = fread(page[0].data, 1, PAGE as i64, self.file)
+            if got != 0 and got != PAGE as i64 { self.broken = "the database file is cut short" }
+        }
+        self.pages.set(n, page)
+        return page
+    }
+
+    # The bytes of page n, to look at. They stay in place until `settle`.
+    function read(&self, n: i32) -> ptr<u8> { return self.find(n)[0].data }
+
+    # The bytes of page n, to change.
+    function write(&self, n: i32) -> ptr<u8> {
+        let page: ptr<Page> = self.find(n)
+        if page[0].before == null {
+            page[0].before = copy_page(page[0].data)
+            self.changed.push(page)
+        }
+        if page[0].saved == null {
+            page[0].saved = copy_page(page[0].data)
+            self.touched.push(page)
+        }
+        return page[0].data
+    }
+
+    function count(&self) -> i32 { return get_u32(self.read(0), AT_COUNT) }
+
+    function schema_root(&self) -> i32 { return get_u32(self.read(0), AT_SCHEMA) }
+
+    function set_schema_root(&self, root: i32) { set_u32(self.write(0), AT_SCHEMA, root) }
+
+    # A page of zeros that nothing uses.
+    function allocate(&self) -> i32 {
+        let header: ptr<u8> = self.write(0)
+        let reused: i32 = get_u32(header, AT_FREE)
+        if reused != 0 {
+            let data: ptr<u8> = self.write(reused)
+            set_u32(header, AT_FREE, get_u32(data, 0))
+            memset(data, 0, PAGE as i64)
+            return reused
+        }
+        let n: i32 = get_u32(header, AT_COUNT)
+        set_u32(header, AT_COUNT, n + 1)
+        memset(self.write(n), 0, PAGE as i64)
+        return n
+    }
+
+    # Gives page n back. The free pages are a chain from the header.
+    function release(&self, n: i32) {
+        let header: ptr<u8> = self.write(0)
+        let data: ptr<u8> = self.write(n)
+        memset(data, 0, PAGE as i64)
+        set_u32(data, 0, get_u32(header, AT_FREE))
+        set_u32(header, AT_FREE, n)
+    }
+
+    # --- Statements and transactions ------------------------------------------
+
+    # Ends a statement: its changes stay. `undo` drops them.
+    function settle(&self) {
+        for page in self.touched.items() {
+            free(page[0].saved)
+            page[0].saved = null
+        }
+        self.touched.clear()
+    }
+
+    function undo(&self) {
+        for page in self.touched.items() { memcpy(page[0].data, page[0].saved, PAGE as i64) }
+        self.settle()
+    }
+
+    function rollback(&self) {
+        self.settle()
+        for page in self.changed.items() { memcpy(page[0].data, page[0].before, PAGE as i64) }
+        self.forget()
+    }
+
+    # The changed pages are now as they are on disk.
+    function forget(&self) {
+        for page in self.changed.items() {
+            free(page[0].before)
+            page[0].before = null
+        }
+        self.changed.clear()
+        self.trim()
+    }
+
+    function commit(&self) -> Result<bool, string> {
+        self.settle()
+        if self.changed.len == 0 { return Result.Ok(false) }
+        if self.file != null {
+            if not self.write_journal() { return Result.Err("cannot write " + self.journal) }
+            for page in self.changed.items() {
+                fseek(self.file, page[0].number as i64 * PAGE as i64, 0)
+                if fwrite(page[0].data, 1, PAGE as i64, self.file) != PAGE as i64 {
+                    return Result.Err("cannot write the database, its last state is in " + self.journal)
+                }
+            }
+            if fflush(self.file) != 0 or fsync(fileno(self.file)) != 0 { return Result.Err("cannot write the database to disk") }
+            remove(self.journal)
+        }
+        self.forget()
+        return Result.Ok(true)
+    }
+
+    # The number of pages, then the number and the old bytes of each, then a
+    # sum over all of it: a journal without its sum was never finished.
+    function write_journal(&self) -> bool {
+        let f: ptr<void> = fopen(self.journal, "wb")
+        if f == null { return false }
+        let mut head: array<u8, 4> = [0; 4]
+        set_u32(&head[0], 0, self.changed.len)
+        let mut sum: u32 = add_sum(1, &head[0], 4)
+        let mut good: bool = fwrite(&head[0], 1, 4, f) == 4
+        for page in self.changed.items() {
+            set_u32(&head[0], 0, page[0].number)
+            sum = add_sum(add_sum(sum, &head[0], 4), page[0].before, PAGE)
+            good = good and fwrite(&head[0], 1, 4, f) == 4 and fwrite(page[0].before, 1, PAGE as i64, f) == PAGE as i64
+        }
+        set_u32(&head[0], 0, sum as i32)
+        good = good and fwrite(&head[0], 1, 4, f) == 4 and fflush(f) == 0 and fsync(fileno(f)) == 0
+        fclose(f)
+        return good
+    }
+
+    # Puts back the pages of a journal that is complete.
+    function recover(&self) {
+        let f: ptr<void> = fopen(self.journal, "rb")
+        if f == null { return }
+        fseek_end(f)
+        let size: i64 = ftell(f)
+        fseek(f, 0, 0)
+        let data: ptr<u8> = malloc(size + 8)
+        let got: i64 = fread(data, 1, size, f)
+        fclose(f)
+        let n: i32 = if got >= 8 { get_u32(data, 0) } else { 0 }
+        let whole: i64 = 8 + n as i64 * (PAGE + 4) as i64
+        if n > 0 and got == whole and add_sum(1, data, (whole - 4) as i32) == get_u32(data + (whole - 4), 0) as u32 {
+            for i in 0..n {
+                let one: ptr<u8> = data + (4 + i * (PAGE + 4))
+                fseek(self.file, get_u32(one, 0) as i64 * PAGE as i64, 0)
+                fwrite(one + 4, 1, PAGE as i64, self.file)
+            }
+            fflush(self.file)
+            fsync(fileno(self.file))
+        }
+        free(data)
+        remove(self.journal)
+    }
+
+    # Drops pages when there are many. Only between statements: whoever holds
+    # the bytes of a page must be done with them.
+    function trim(&self) {
+        if self.file == null or self.pages.len <= CACHE_PAGES or self.changed.len > 0 { return }
+        for entry in self.pages.items() { drop_page(entry.value) }
+        self.pages.clear()
+    }
+
+    function free(&self) {
+        for entry in self.pages.items() { drop_page(entry.value) }
+        self.pages.free()
+        self.changed.free()
+        self.touched.free()
+        if self.file != null { fclose(self.file) }
+        self.file = null
+    }
+}
+
+function drop_page(page: ptr<Page>) {
+    free(page[0].data)
+    free(page[0].before)
+    free(page[0].saved)
+    free(page as ptr<u8>)
+}
+
+function copy_page(data: ptr<u8>) -> ptr<u8> { return memcpy(malloc(PAGE as i64), data, PAGE as i64) }
+
+function fseek_end(f: ptr<void>) { if f != null { fseek(f, 0, 2) } }
+
+function add_sum(start: u32, p: ptr<u8>, n: i32) -> u32 {
+    let mut sum: u32 = start
+    for i in 0..n { sum = sum * 16777619 ^ p[i] as u32 }
+    return sum
+}

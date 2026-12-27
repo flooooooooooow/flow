@@ -1,0 +1,266 @@
+# The tables and indexes of a database. They are rows of the schema tree: the
+# kind, the name, the table, the root page and the SQL that made it. The SQL is
+# parsed again when the database is opened and after every change to the schema.
+
+import std.list { List }
+import std.result { Result }
+import std.strings { length, same_word }
+import .arena { Arena }
+import .ast { Affinity, ColumnDef, CreateIndex, CreateTable, Statement }
+import .btree { Bytes, Cursor, Tree }
+import .pager { Pager }
+import .parser { parse }
+import .record { Buffer, read_record, rowid_at }
+import .value { Value }
+
+export struct Index {
+    name: string,
+    columns: List<i32>,
+    is_unique: bool,
+    tree: Tree,
+    # Its row in the schema tree.
+    id: i64,
+    # "" for the index of a UNIQUE or PRIMARY KEY.
+    sql: string
+}
+
+export struct Table {
+    name: string,
+    columns: List<ColumnDef>,
+    # The INTEGER PRIMARY KEY, which is the key of the tree, or -1.
+    rowid_column: i32,
+    indexes: List<ptr<Index>>,
+    tree: Tree,
+    id: i64,
+    sql: string
+}
+
+impl Table {
+    # The place of a column, or -1.
+    function column(self, name: string) -> i32 {
+        for i in 0..self.columns.len { if same_word(self.columns.at(i).name, name) { return i } }
+        return -1
+    }
+}
+
+export struct Catalog { pager: ptr<Pager>, arena: Arena, tables: List<ptr<Table>> }
+
+impl Catalog {
+    function load(pager: ptr<Pager>) -> Result<Catalog, string> {
+        let mut c: Catalog = Catalog { pager: pager, arena: Arena.new(), tables: List.new() }
+        c.reload()?
+        return Result.Ok(c)
+    }
+
+    function schema(self) -> Tree { return Tree { pager: self.pager, root: self.pager[0].schema_root() } }
+
+    function reload(&self) -> Result<bool, string> {
+        self.arena.free()
+        self.arena = Arena.new()
+        self.tables.clear()
+        if self.pager[0].schema_root() == 0 { return Result.Ok(true) }
+        let mut c: Cursor = self.schema().cursor()
+        defer c.free()
+        c.first()
+        while c.valid() {
+            let id: i64 = rowid_at(c.key().data, 0)
+            let mut row: array<Value, 5> = [Value.Null; 5]
+            read_record(c.value(), &row[0], 5)
+            self.add(id, text_in(row[0]), text_in(row[1]), text_in(row[2]), row[3].int() as i32, text_in(row[4]))?
+            c.next()
+        }
+        return Result.Ok(true)
+    }
+
+    # Tables come before their indexes, and those of keys in the order of the keys.
+    function add(&self, id: i64, kind: string, name: string, table: string, root: i32, sql: string) -> Result<bool, string> {
+        let tree: Tree = Tree { pager: self.pager, root: root }
+        let kept: string = self.arena.keep(sql)
+        let own_name: string = self.arena.keep(name)
+        if kind == "table" {
+            match parse(kept, &self.arena)? {
+                Statement.CreateTable(t) => {
+                    self.tables.push(self.arena.make(Table {
+                        name: own_name, columns: t[0].columns, rowid_column: rowid_column(t), indexes: List.new(), tree: tree, id: id,
+                        sql: kept
+                    }))
+                    return Result.Ok(true)
+                }
+                _ => {}
+            }
+            return Result.Err("the schema is damaged at " + name)
+        }
+        let t: ptr<Table> = self.find(table)
+        if t == null { return Result.Err("the schema is damaged at " + name) }
+        let mut columns: List<i32> = List.new()
+        let mut is_unique: bool = true
+        if sql == "" {
+            columns = self.key_columns(t, t[0].indexes.len)?
+        } else {
+            match parse(kept, &self.arena)? {
+                Statement.CreateIndex(i) => {
+                    is_unique = i[0].is_unique
+                    for c in i[0].columns.items() { columns.push(t[0].column(c)) }
+                }
+                _ => {}
+            }
+        }
+        let own: List<i32> = self.arena.list(columns.items())
+        columns.free()
+        let index: ptr<Index> = self.arena.make(Index { name: own_name, columns: own, is_unique: is_unique, tree: tree, id: id, sql: kept })
+        # The list of the table is remade in the arena, which owns it.
+        using all: List<ptr<Index>> = List.of(t[0].indexes.items())
+        all.push(index)
+        t[0].indexes = self.arena.list(all.items())
+        return Result.Ok(true)
+    }
+
+    # The columns of key number n of the table that has an index.
+    function key_columns(&self, t: ptr<Table>, n: i32) -> Result<List<i32>, string> {
+        match parse(t[0].sql, &self.arena)? {
+            Statement.CreateTable(c) => {
+                using keys = table_keys(c)?
+                let mut out: List<i32> = List.new()
+                for i in 0..keys.len {
+                    if i == n { out.extend(keys.at(i).items()) }
+                    keys.at(i).free()
+                }
+                return Result.Ok(out)
+            }
+            _ => { return Result.Err("the schema is damaged at " + t[0].name) }
+        }
+    }
+
+    # null when there is no such table.
+    function find(self, name: string) -> ptr<Table> {
+        for t in self.tables.items() { if same_word(t[0].name, name) { return t } }
+        return null
+    }
+
+    function find_index(self, name: string) -> ptr<Index> {
+        for t in self.tables.items() {
+            for i in t[0].indexes.items() { if same_word(i[0].name, name) { return i } }
+        }
+        return null
+    }
+
+    # --- Changes ----------------------------------------------------------------
+    #
+    # Each writes the schema tree. The caller calls `reload` after the last one.
+
+    function write(&self, kind: string, name: string, table: string, root: i32, sql: string) {
+        if self.pager[0].schema_root() == 0 { self.pager[0].set_schema_root(Tree.create(self.pager).root) }
+        let tree: Tree = self.schema()
+        let mut c: Cursor = tree.cursor()
+        defer c.free()
+        c.last()
+        let id: i64 = if c.valid() { rowid_at(c.key().data, 0) + 1 } else { 1 }
+        using key = Buffer.new()
+        using record = Buffer.new()
+        key.add_rowid(id)
+        record.add_value(Value.Str(kind))
+        record.add_value(Value.Str(name))
+        record.add_value(Value.Str(table))
+        record.add_value(Value.Int(root as i64))
+        record.add_value(Value.Str(sql))
+        tree.put(key.view(), record.view())
+    }
+
+    function create_table(&self, t: ptr<CreateTable>, sql: string) -> Result<bool, string> {
+        if self.find(t[0].name) != null { return Result.Err("table " + t[0].name + " already exists") }
+        for i in 0..t[0].columns.len {
+            for k in 0..i {
+                if same_word(t[0].columns.at(i).name, t[0].columns.at(k).name) {
+                    return Result.Err("duplicate column name: " + t[0].columns.at(i).name)
+                }
+            }
+        }
+        using keys = table_keys(t)?
+        self.write("table", t[0].name, t[0].name, Tree.create(self.pager).root, sql)
+        for i in 0..keys.len {
+            keys.at(i).free()
+            let mut number: string = "" + (i + 1)
+            self.write("index", "autoindex_" + t[0].name + "_" + number, t[0].name, Tree.create(self.pager).root, "")
+        }
+        return Result.Ok(true)
+    }
+
+    function create_index(&self, i: ptr<CreateIndex>, sql: string) -> Result<bool, string> {
+        if self.find_index(i[0].name) != null { return Result.Err("index " + i[0].name + " already exists") }
+        let t: ptr<Table> = self.find(i[0].table)
+        if t == null { return Result.Err("no such table: " + i[0].table) }
+        for c in i[0].columns.items() {
+            if t[0].column(c) < 0 { return Result.Err("no such column: " + c) }
+        }
+        self.write("index", i[0].name, t[0].name, Tree.create(self.pager).root, sql)
+        return Result.Ok(true)
+    }
+
+    function forget(&self, id: i64) {
+        using key = Buffer.new()
+        key.add_rowid(id)
+        self.schema().remove(key.view())
+    }
+
+    function drop_index(&self, i: ptr<Index>) {
+        i[0].tree.destroy()
+        self.forget(i[0].id)
+    }
+
+    function drop_table(&self, t: ptr<Table>) {
+        for i in t[0].indexes.items() { self.drop_index(i) }
+        t[0].tree.destroy()
+        self.forget(t[0].id)
+    }
+
+    function free(&self) {
+        self.tables.free()
+        self.arena.free()
+    }
+}
+
+function text_in(v: Value) -> string {
+    match v {
+        Value.Str(s) => { return s }
+        _ => { return "" }
+    }
+}
+
+# The one column of the primary key when its type is INTEGER, or -1.
+function rowid_column(t: ptr<CreateTable>) -> i32 {
+    for i in 0..t[0].columns.len {
+        let c: ColumnDef = t[0].columns.at(i)
+        if c.primary and same_word(c.type_name, "integer") { return i }
+    }
+    if t[0].primary_key >= 0 {
+        let names: ptr<List<string>> = t[0].keys.at(t[0].primary_key)
+        if names[0].len == 1 {
+            for i in 0..t[0].columns.len {
+                let c: ColumnDef = t[0].columns.at(i)
+                if same_word(c.name, names[0].at(0)) and same_word(c.type_name, "integer") { return i }
+            }
+        }
+    }
+    return -1
+}
+
+# The columns of each UNIQUE and PRIMARY KEY that needs an index.
+function table_keys(t: ptr<CreateTable>) -> Result<List<List<i32>>, string> {
+    let own: i32 = rowid_column(t)
+    let mut out: List<List<i32>> = List.new()
+    for i in 0..t[0].columns.len {
+        let c: ColumnDef = t[0].columns.at(i)
+        if (c.primary or c.is_unique) and i != own { out.push(List.of([i])) }
+    }
+    for names in t[0].keys.items() {
+        let mut key: List<i32> = List.new()
+        for name in names[0].items() {
+            let mut at: i32 = -1
+            for i in 0..t[0].columns.len { if same_word(t[0].columns.at(i).name, name) { at = i } }
+            if at < 0 { return Result.Err("no such column: " + name) }
+            key.push(at)
+        }
+        if key.len == 1 and key.at(0) == own { key.free() } else { out.push(key) }
+    }
+    return Result.Ok(out)
+}

@@ -1,0 +1,37 @@
+import std.result { Result }
+import database.arena { Arena }
+import database.ast { Statement }
+import database.parser { parse }
+
+function show(sql: string) {
+    using arena = Arena.new()
+    match parse(sql, &arena) {
+        Result.Ok(s) => {
+            match s {
+                Statement.Select(q) => println("select", q[0].parts.len, q[0].order.len)
+                Statement.CreateTable(t) => println("table " + t[0].name, t[0].columns.len, t[0].keys.len)
+                Statement.Insert(i) => println("insert " + i[0].table, i[0].columns.len)
+                Statement.Update(u) => println("update " + u[0].table, u[0].sets.len)
+                Statement.Nothing => println("nothing")
+                _ => println("other")
+            }
+        }
+        Result.Err(e) => println("error: " + e)
+    }
+}
+
+function main() -> i32 {
+    show("select a, b as c from t join u on t.x = u.x where a in (1,2) and not b like 'x%' order by 1 desc, 2 limit 3 offset 1;")
+    show("select 1 union all values (2), (3)")
+    show("create table if not exists t (id integer primary key, name varchar(20) not null default 'x', unique (name))")
+    show("insert into t (a, b) values (1, -2.5), (3, null)")
+    show("update t set a = a + 1, b = case when a > 3 then 'x' else 'y' end where id between 3 and 4")
+    show(" ; ")
+    show("select from t")
+    show("select 1 +")
+    show("select (select 1")
+    show("selec 1")
+    show("select 1 2")
+    show("values (1), (1, 2)")
+    return 0
+}

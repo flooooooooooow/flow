@@ -1,0 +1,10 @@
+[package]
+name = "database"
+version = "0.1.0"
+description = "A small SQL database: one file, B-trees, transactions and a shell"
+author = "Flow Contributors"
+license = "MIT"
+entry = "src/main.flow"
+
+[build]
+host = "flowc"
