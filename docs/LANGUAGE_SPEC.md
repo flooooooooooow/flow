@@ -1293,7 +1293,8 @@ flow jit [--hot-reload] [--backend=auto|mlir|c] [--shape-spec=SPEC] <program.flo
   calls `main`. No executable is written.
 - `--backend=mlir` takes the IR from the MLIR backend (`mlir-opt`, `mlir-translate`).
   `--backend=c` takes it from the C backend through LLVM's clang. `auto`, the default, uses MLIR
-  and turns to C for a program the MLIR backend does not support.
+  and turns to C for a program the MLIR backend does not support, or one that passes structs of
+  a kilobyte or more by value, which LLVM compiles very slowly from MLIR.
 - The Flow runtime and the package's `[native]` sources and libraries are linked into one shared
   library, which is cached and loaded into the process.
 - The machine code is cached. An unchanged program starts without compiling. An edit to any

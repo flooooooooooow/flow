@@ -612,6 +612,10 @@ export function run_flow_jit(asked: JitRequest) -> i32 {
         }
     }
     sl_push2(argv, "--unlinked", work + "/unlinked")
+    let may_use_c: bool = s_eq(r.backend, "auto") and not r.skip_mlir and s_len(r.shape_spec) == 0 and not is_file(work + "/program.c")
+    if may_use_c {
+        sl_push2(argv, "--refusal", work + "/unlinked")
+    }
     if r.hot {
         sl_push2(argv, "--watch", root() + "/flow")
         sl_push2(argv, "--work", work)
@@ -632,7 +636,7 @@ export function run_flow_jit(asked: JitRequest) -> i32 {
         rm_f(entry.object)
         # A C function that only a header defines, for one, exists for the C
         # backend alone.
-        if s_eq(r.backend, "auto") and not r.skip_mlir and s_len(r.shape_spec) == 0 and not is_file(work + "/program.c") {
+        if may_use_c {
             r.skip_mlir = true
             return run_flow_jit(r)
         }

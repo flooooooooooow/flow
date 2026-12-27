@@ -4,6 +4,7 @@
 import "tools/flow_cli/sys.flow"
 import "tools/jit/llvm.flow"
 import "tools/jit/host.flow"
+import "tools/jit/memory.flow"
 import "tools/jit/reload.flow"
 
 const WEAK_ANY: i32 = 5
@@ -29,8 +30,9 @@ function prefer_support(module: ptr<void>, support: string) {
 
 # The machine code of an IR file, or null after printing why. with_ir is a second
 # file to link with it, or "". A program that can be reloaded names the C the
-# IR came from, and its version from 1.
-export function compile_ir(ir: string, with_ir: string, c_file: string, support: string, level: i32, version: i32) -> ptr<void> {
+# IR came from, and its version from 1. With `refusal`, a program that would
+# take minutes is refused, and the reason is written to that file.
+export function compile_ir(ir: string, with_ir: string, c_file: string, support: string, level: i32, version: i32, refusal: string) -> ptr<void> {
     let ctx: ptr<void> = llvm_context()
     let module: ptr<void> = llvm_parse(ctx, ir)
     let machine: ptr<void> = host_machine(level)
@@ -41,6 +43,13 @@ export function compile_ir(ir: string, with_ir: string, c_file: string, support:
         return null
     }
     set_machine(module, machine)
+    if s_len(refusal) > 0 {
+        let name: string = passes_large_value(module)
+        if s_len(name) > 0 {
+            let _w: bool = write_text(refusal, name + " takes or returns a large struct by value")
+            return null
+        }
+    }
     prefer_support(module, support)
     collect_constructors(ctx, module)
     hoist_locals(ctx, module)

@@ -11,6 +11,8 @@
 #   --save FILE      keep the machine code for the next run
 #   --opt N          0 to 3, default 2
 #   --timings FILE   write the milliseconds spent on each step
+#   --refusal FILE   do not compile a program that moves large structs by
+#                    value, and write the reason there
 #   --unlinked FILE  write the reason there when the code cannot be linked,
 #                    instead of printing it
 #   --watch FLOW     keep watching the program's files, and reload it with the
@@ -42,6 +44,7 @@ struct Options {
     save: string,
     timings: string,
     unlinked: string,
+    refusal: string,
     watch: string,
     work: string,
     level: i32,
@@ -49,7 +52,7 @@ struct Options {
 }
 
 function read_options() -> Options {
-    let mut o: Options = Options { llvm: "", support: "", ir: "", with_ir: "", object: "", save: "", timings: "", unlinked: "", watch: "", work: "", level: 2, args: sl_new() }
+    let mut o: Options = Options { llvm: "", support: "", ir: "", with_ir: "", object: "", save: "", timings: "", unlinked: "", refusal: "", watch: "", work: "", level: 2, args: sl_new() }
     let mut i: i32 = 1
     while i < proc_argc() {
         let a: string = proc_argv(i)
@@ -76,6 +79,8 @@ function read_options() -> Options {
             o.save = v
         } elif s_eq(a, "--timings") {
             o.timings = v
+        } elif s_eq(a, "--refusal") {
+            o.refusal = v
         } elif s_eq(a, "--unlinked") {
             o.unlinked = v
         } elif s_eq(a, "--watch") {
@@ -102,7 +107,7 @@ function main() -> i32 {
         object = llvm_buffer_from_file(o.object)
     } else {
         let c_file: string = if s_len(o.watch) > 0 { o.work + "/program.c" } else { "" }
-        object = compile_ir(o.ir, o.with_ir, c_file, o.support, o.level, 1)
+        object = compile_ir(o.ir, o.with_ir, c_file, o.support, o.level, 1, o.refusal)
         if object != null and s_len(o.save) > 0 {
             let part: string = o.save + ".tmp." + s_itoa(pid())
             if save_buffer(object, part) {

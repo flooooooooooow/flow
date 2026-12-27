@@ -81,7 +81,7 @@ function reload(file: string) {
         restart("the type " + conflict + " changed")
         return
     }
-    let object: ptr<void> = compile_ir(dir + "/program.ll", "", c_file, W.support, W.level, next)
+    let object: ptr<void> = compile_ir(dir + "/program.ll", "", c_file, W.support, W.level, next, "")
     let mut e: string = "no machine code"
     if object != null {
         e = jit_add(object)
