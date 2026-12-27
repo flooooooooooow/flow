@@ -11737,6 +11737,22 @@ function mlg_store_base(m: ptr<Mlg>, e: i32, sk: ptr<i32>) -> i32 {
     return mlg_struct_gep(m, outer, osk, idx)
 }
 
+# 1 when ft is a sized array whose elements are numbers.
+function mlg_ft_scalar_row(m: ptr<Mlg>, ft: i32) -> i32 {
+    if ft < 0 or mlg_ft_is_array(m, ft) == 0 or mlg_ft_is_span(m, ft) == 1 {
+        return 0
+    }
+    let mt: i32 = mlg_ft_to_mt(m, ft, ft)
+    if mlg_is_memref_mt(mt) == 0 {
+        return 0
+    }
+    let et: i32 = m[0].mr_elem[mt - MT_MEMREF]
+    if mlg_is_int_mt(et) == 1 or mlg_is_float_mt(et) == 1 {
+        return 1
+    }
+    return 0
+}
+
 function mlg_emit_assign(m: ptr<Mlg>, st: i32) {
     let target: i32 = m[0].arena.nodes[st].a
     let rhs: i32 = m[0].arena.nodes[st].b
@@ -11785,6 +11801,11 @@ function mlg_emit_assign(m: ptr<Mlg>, st: i32) {
         }
         v = mlg_emit_llarr_value(m, rhs, fla)
         mlg_set_vty(m, v, fla)
+    } elif mlg_kind(m, rhs) == AST_ARRAY_LIT and tk == AST_INDEX and mlg_ft_scalar_row(m, mlg_expr_ft(m, target)) == 1 {
+        # The rows of a nested array are memrefs.
+        let row: i32 = mlg_ft_to_mt(m, mlg_expr_ft(m, target), st)
+        m[0].lit_want = m[0].mr_n[row - MT_MEMREF]
+        v = mlg_emit_memref_lit(m, rhs, m[0].mr_elem[row - MT_MEMREF])
     } elif mlg_kind(m, rhs) == AST_ARRAY_LIT {
         v = mlg_emit_sized(m, rhs, mlg_expr_ft(m, target))
     } else {
