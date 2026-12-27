@@ -1,0 +1,124 @@
+# ACTIONS-INTENDED: public repository; standard free Windows runner.
+name: Windows compiler qualification
+
+on:
+  pull_request:
+    paths:
+      - 'compiler/**'
+      - '.github/workflows/windows-qualification.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-qualification-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  source-snapshot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Regenerate compiler from the bootstrap seed
+        env:
+          CFLAGS: -O0
+        run: ./compiler/scripts/bootstrap_from_c.sh --regen
+      - name: Verify Linux generated-C fingerprints
+        run: ./flow tool tests/cli/run.flow compile_hello compile_isolated_root python_source
+      - name: Verify native channel replay after prelude changes
+        run: ./flow test-scripts channel_fifo_replay
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-compiler-source
+          path: compiler/bootstrap/flowc_stage_a.c
+          retention-days: 1
+
+  native:
+    name: Native Windows C and MLIR
+    needs: source-snapshot
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - name: Keep source bytes identical to the Linux preparation job
+        shell: pwsh
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-compiler-source
+          path: build/windows-source
+      - uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2
+        with:
+          msystem: CLANG64
+          update: true
+          install: >-
+            diffutils
+            mingw-w64-clang-x86_64-clang
+            mingw-w64-clang-x86_64-llvm
+            mingw-w64-clang-x86_64-mlir
+      - name: Require native tools and record versions
+        run: |
+          set -euo pipefail
+          case "$(clang -dumpmachine)" in
+            x86_64-*-windows-gnu*|x86_64-*-mingw32) ;;
+            *) echo 'Expected native x86-64 Windows Clang'; exit 1 ;;
+          esac
+          clang --version
+          mlir-opt --version
+          mlir-translate --version
+      - name: Build and self-test native current-source compiler
+        run: |
+          set -euo pipefail
+          clang -O1 build/windows-source/flowc_stage_a.c -o build/flowc-windows.exe -lm
+          llvm-readobj --file-headers --coff-imports build/flowc-windows.exe > build/windows-pe.log
+          cat build/windows-pe.log
+          grep -F 'IMAGE_FILE_MACHINE_AMD64' build/windows-pe.log
+          if grep -Fi 'msys-2.0.dll' build/windows-pe.log; then exit 1; fi
+          ./build/flowc-windows.exe | tr -d '\r' | tee build/windows-selftest.log
+          grep -Fx 'flowc: PASS' build/windows-selftest.log
+      - name: Compile and execute C and MLIR fixtures
+        run: |
+          set -euo pipefail
+          for fixture in arith arrays control; do
+            input="compiler/fixtures/mlir/$fixture.flow"
+            stem="build/windows-$fixture"
+            FLOWC_IN="$input" FLOWC_OUT="$stem.c" ./build/flowc-windows.exe
+            clang -O1 "$stem.c" -o "$stem-c.exe" -lm
+            "$stem-c.exe" > "$stem-c.out"
+            FLOWC_IN="$input" FLOWC_OUT="$stem.mlir" FLOWC_EMIT=mlir ./build/flowc-windows.exe
+            mlir-opt "$stem.mlir" --convert-linalg-to-loops --convert-vector-to-scf --convert-math-to-llvm --convert-scf-to-cf --memref-expand --convert-vector-to-llvm --convert-arith-to-llvm --convert-index-to-llvm --convert-cf-to-llvm --convert-func-to-llvm --finalize-memref-to-llvm --reconcile-unrealized-casts -o "$stem.lowered.mlir"
+            mlir-translate --mlir-to-llvmir "$stem.lowered.mlir" -o "$stem.ll"
+            clang -O1 "$stem.ll" -o "$stem-mlir.exe" -lm
+            "$stem-mlir.exe" > "$stem-mlir.out"
+            # Native Windows stdio uses CRLF; compare logical lines.
+            tr -d '\r' < "$stem-c.out" > "$stem-c.normalized"
+            tr -d '\r' < "$stem-mlir.out" > "$stem-mlir.normalized"
+            tr -d '\r' < "compiler/fixtures/mlir/$fixture.out" > "$stem.expected"
+            printf 'exit=0\n' >> "$stem-c.normalized"
+            printf 'exit=0\n' >> "$stem-mlir.normalized"
+            diff -u "$stem.expected" "$stem-c.normalized"
+            diff -u "$stem-c.normalized" "$stem-mlir.normalized"
+            cat "$stem-mlir.normalized"
+          done
+      - name: Exercise Windows memory and compile profiling
+        run: |
+          set -euo pipefail
+          FLOWC_PROFILE=json FLOWC_IN=tests/cgen/mem_profile.flow FLOWC_OUT=build/windows-profile.c ./build/flowc-windows.exe 2> build/windows-compile-profile.log
+          grep -F 'flow-compile-profile/1' build/windows-compile-profile.log
+          clang -O1 build/windows-profile.c -o build/windows-profile.exe -lm
+          FLOW_MEM_PROFILE=1 ./build/windows-profile.exe 2> build/windows-memory-profile.log
+          cat build/windows-memory-profile.log
+          grep -E 'peak RSS \(kB\) *: [1-9][0-9]*' build/windows-memory-profile.log
+      - name: Rebuild the compiler from Flow on Windows
+        run: |
+          set -euo pipefail
+          FLOWC_PERMISSIVE_EFFECTS=1 FLOWC_BUNDLE=1 FLOWC_DIR=compiler/src FLOWC_IN=compiler/src/main.flow FLOWC_OUT=build/windows-selfhost.c ./build/flowc-windows.exe
+          cmp build/windows-source/flowc_stage_a.c build/windows-selfhost.c
+          clang -O1 build/windows-selfhost.c -o build/flowc-windows-selfhost.exe -lm
+          ./build/flowc-windows-selfhost.exe | tr -d '\r' | tee build/windows-selfhost.log
+          grep -Fx 'flowc: PASS' build/windows-selfhost.log

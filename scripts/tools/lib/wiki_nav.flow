@@ -334,6 +334,9 @@ export function wn_category_for(j: ptr<Json>, path: string) -> string {
                         return own
                     }
                     let tab: string = wn_text(j, json_get(j, s, "tab"))
+                    if ft_eq(tab, "learn") {
+                        return "tutorial"
+                    }
                     if ft_eq(tab, "reference") {
                         return "reference"
                     }
@@ -346,6 +349,9 @@ export function wn_category_for(j: ptr<Json>, path: string) -> string {
             }
         }
         s = json_next(j, s)
+    }
+    if ft_starts(path, "tutorials/") {
+        return "tutorial"
     }
     return "guide"
 }

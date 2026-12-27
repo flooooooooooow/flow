@@ -1,0 +1,28 @@
+const BASE: i32 = 7
+const FRACTION: f32 = 1.5
+const VALUES: [i32; 2] = [BASE, BASE + 1]
+const FLOATS: [f32; 2] = [FRACTION, FRACTION]
+const REPEAT: [i32; 2] = [2; 2]
+const SMALL_EXPR: [i32; 3] = [BASE + 1; 3]
+const BIG: [i32; 20000] = [2; 20000]
+const BIG_FLOAT: [f32; 20000] = [1.0; 20000]
+const BIG_BYTE: [u8; 70000] = [300; 70000]
+const BIG_REF: [i32; 20000] = [BASE; 20000]
+const DIVS: [i32; 3] = [10 / 2, -9 / 2, -9 % 2]
+
+function main() -> i32 {
+    let mut i: i32 = 0
+    let mut total: i32 = 0
+    while i < 100 {
+        total = total + VALUES[0] + VALUES[1] + REPEAT[0] + BIG[19999]
+        if FLOATS[1] != 1.5 { return 1 }
+        if BIG_FLOAT[19999] != 1.0 { return 3 }
+        if BIG_BYTE[69999] != 44 { return 4 }
+        if BIG_REF[19999] != 7 { return 5 }
+        if DIVS[0] != 5 or DIVS[1] != -4 or DIVS[2] != -1 { return 6 }
+        if SMALL_EXPR[2] != 8 { return 7 }
+        i = i + 1
+    }
+    if total != 1900 { return 2 }
+    return 0
+}

@@ -1,0 +1,9 @@
+const EXPR_TABLE: [i32; 2] = [1 + 1, 3 * 2]
+
+function main() -> i32 {
+    let mut copy: [i32; 2] = EXPR_TABLE
+    copy[0] = 7
+    if EXPR_TABLE[0] != 2 or EXPR_TABLE[1] != 6 { return 1 }
+    if copy[0] != 7 or copy[1] != 6 { return 2 }
+    return 0
+}

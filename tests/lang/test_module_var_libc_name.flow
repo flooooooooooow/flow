@@ -1,0 +1,27 @@
+# Flow-native language test: a module variable may share its name with a C
+# library function.
+# Exit 0 on success; a nonzero exit identifies the failing check.
+
+struct Log {
+    lines: i32
+}
+
+let mut log: Log = Log { lines: 0 }
+let mut index: i32 = 4
+
+function note() -> void {
+    log.lines = log.lines + 1
+    index = index + 1
+}
+
+function main() -> i32 {
+    note()
+    note()
+    if log.lines != 2 {
+        return 1
+    }
+    if index != 6 {
+        return 2
+    }
+    return 0
+}
