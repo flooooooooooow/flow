@@ -301,6 +301,8 @@ export struct Mlg {
     fk_mod: i32,
     # 1 while emitting `__flowc_na_<name>` (#731 mixed-site clone).
     na_clone: i32,
+    # The indexed copy of the arena the alias questions read (mlg_na_begin).
+    na_snap: AstArena,
     # C types from the program's headers (mlg_ctype_mt): name span and
     # MLIR type, MT_NONE for a name the headers do not define
     ct_ns: ptr<i32>,

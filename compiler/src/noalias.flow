@@ -58,10 +58,11 @@ import .ast_index {
     AST_IX_EXPORTED, AST_IX_FLOW_API, AST_IX_MEMO_SLOTS
 }
 
-# With an index attached (cgen), the whole-arena scans below become hash
-# lookups and per-function range walks, and the per-function answers are
-# memoised in these index slots (#1445). Without one (mlirgen edits nodes
-# in place) every query scans, as before. Both give the same answer.
+# With an index attached (cgen, and mlirgen's copy of the arena), the
+# whole-arena scans below become hash lookups and per-function range walks,
+# and the per-function answers are memoised in these index slots (#1445).
+# Without one (nodes mlirgen made while emitting) every query scans. Both
+# give the same answer.
 const NA_MEMO_SPEC: i32 = 0
 const NA_MEMO_PROVEN: i32 = 1
 const NA_MEMO_UNPROVEN: i32 = 2

@@ -50,7 +50,9 @@ import .token {
     TOK_AMPAMP, TOK_BARBAR, TOK_AMP, TOK_BAR, TOK_CARET, TOK_SHL, TOK_SHR,
     TOK_TILDE, TOK_IN, KW_DBG, KW_EXPECT
 }
+import .ast_index { flowc_ast_index_build, flowc_ast_index_free }
 import .ast {
+    FLOWC_AST_NODE_SIZE,
     AstArena, AST_NONE, flowc_ast_let_is_shared,
     AST_PROGRAM, AST_FN, AST_PARAM, AST_BLOCK, AST_LET, AST_RETURN,
     AST_IF, AST_WHILE, AST_BINOP, AST_UNARY, AST_CALL, AST_IDENT, AST_INT,
@@ -110,6 +112,7 @@ import .mlir_symbol {
     mlg_find_fn, mlg_same_params, mlg_put_fn_sym, mlg_fn_entry_of,
     mlg_add_fn, mlg_is_name_char
 }
+import .mlir_header_fns { mlg_hdr_preprocess, mlg_hdr_defines }
 import .mlir_clayout { MLG_C_PREAMBLE, mlg_ctype_mt, mlg_ct_puts, mlg_ct_put }
 import .mlir_extern_const {
     mlg_lower_extern_consts, mlg_put_extern_consts, mlg_extern_consts_size
@@ -2131,6 +2134,19 @@ function mlg_find_fn_call(m: ptr<Mlg>, e: i32, k: i32) -> i32 {
     return best
 }
 
+# The array literal whose elements `e[i]` reads, for e a literal or a row of a
+# nested one ([[1, 2], [3, 4]][1]); AST_NONE otherwise.
+function mlg_literal_row(m: ptr<Mlg>, e: i32) -> i32 {
+    let mut lit: i32 = AST_NONE
+    if mlg_kind(m, e) == AST_ARRAY_LIT { lit = e }
+    if mlg_kind(m, e) == AST_INDEX and m[0].arena.nodes[e].ival == 0 {
+        let outer: i32 = mlg_literal_row(m, m[0].arena.nodes[e].a)
+        if outer != AST_NONE and mlg_kind(m, m[0].arena.nodes[outer].a) == AST_ARRAY_LIT { lit = m[0].arena.nodes[outer].a }
+    }
+    if lit != AST_NONE and m[0].arena.nodes[lit].a == AST_NONE { return AST_NONE }
+    return lit
+}
+
 function mlg_expr_ft(m: ptr<Mlg>, e: i32) -> i32 {
     mlg_sugar_rewrite(m, e)
     let kind: i32 = mlg_kind(m, e)
@@ -2214,6 +2230,10 @@ function mlg_expr_ft(m: ptr<Mlg>, e: i32) -> i32 {
         return m[0].arena.nodes[f].a
     }
     if kind == AST_INDEX {
+        let row: i32 = mlg_literal_row(m, m[0].arena.nodes[e].a)
+        if row != AST_NONE and m[0].arena.nodes[e].ival == 0 {
+            return mlg_expr_ft(m, m[0].arena.nodes[row].a)
+        }
         let arr: i32 = mlg_expr_ft(m, m[0].arena.nodes[e].a)
         if arr == FT_NONE {
             return FT_NONE
@@ -5691,7 +5711,7 @@ function mlg_emit_call(m: ptr<Mlg>, e: i32, want_value: i32) -> i32 {
     } else {
         mlg_s(m, "func.call @")
     }
-    if flowc_noalias_call_use_clone(m[0].arena, m[0].src, e) == 1 {
+    if flowc_noalias_call_use_clone(mlg_na_arena(m, e), m[0].src, e) == 1 {
         mlg_s(m, "__flowc_na_")
     }
     mlg_put_fn_sym(m, k, mlg_libc_mode(m, k))
@@ -11146,7 +11166,7 @@ function mlg_emit_let(m: ptr<Mlg>, st: i32) {
     }
     if vt == MT_PTR {
         let fn: i32 = mlg_fn_of_node(m, st)
-        if fn != AST_NONE and flowc_noalias_local_restrict(m[0].arena, m[0].src, fn, st) == 1 {
+        if fn != AST_NONE and flowc_noalias_local_restrict(mlg_na_arena(m, st), m[0].src, fn, st) == 1 {
             mlg_line(m)
             mlg_s(m, "// flowc.noalias ")
             mlg_span(m, mlg_ns(m, st), mlg_ne(m, st))
@@ -15508,9 +15528,9 @@ function mlg_emit_function(m: ptr<Mlg>, f: i32) {
         if pt == MT_PTR {
             let mut na_r: i32 = 0
             if m[0].na_clone == 1 {
-                na_r = flowc_noalias_param_restrict_clone(m[0].arena, m[0].src, f, p)
+                na_r = flowc_noalias_param_restrict_clone(mlg_na_arena(m, f), m[0].src, f, p)
             } else {
-                na_r = flowc_noalias_param_restrict(m[0].arena, m[0].src, f, p)
+                na_r = flowc_noalias_param_restrict(mlg_na_arena(m, f), m[0].src, f, p)
             }
             if na_r == 1 {
                 mlg_s(m, " {llvm.noalias}")
@@ -15535,7 +15555,7 @@ function mlg_emit_function(m: ptr<Mlg>, f: i32) {
     m[0].ind = m[0].ind + 1
     p = params
     while p != AST_NONE {
-        if flowc_noalias_span_data_restrict(m[0].arena, m[0].src, f, p, m[0].na_clone) == 1 {
+        if flowc_noalias_span_data_restrict(mlg_na_arena(m, f), m[0].src, f, p, m[0].na_clone) == 1 {
             mlg_line(m)
             mlg_s(m, "// flowc.noalias ")
             mlg_span(m, mlg_ns(m, p), mlg_ne(m, p))
@@ -24318,6 +24338,46 @@ function mlg_off_cpu(m: ptr<Mlg>, item: i32) -> i32 {
     return 0
 }
 
+# The alias questions (noalias.flow) are about the whole program and are asked
+# at every call. Emission rewrites nodes in place, so an index over the live
+# arena would go stale. They are answered from a copy of the arena taken here,
+# which has an index and remembers its answers. Without memory for the copy
+# they scan the live arena.
+function mlg_na_begin(m: ptr<Mlg>) {
+    let n: i32 = m[0].arena.len
+    let size: i64 = (n as i64) * (FLOWC_AST_NODE_SIZE as i64)
+    let raw: ptr<u8> = malloc(size)
+    if raw == null {
+        return
+    }
+    memcpy(raw, m[0].arena.nodes as ptr<u8>, size)
+    m[0].na_snap.nodes = raw as ptr<AstNode>
+    m[0].na_snap.len = n
+    m[0].na_snap.cap = n
+    m[0].na_snap.ix = flowc_ast_index_build(m[0].na_snap, m[0].src)
+}
+
+function mlg_na_end(m: ptr<Mlg>) {
+    flowc_ast_index_free(m[0].na_snap.ix)
+    m[0].na_snap.ix = null
+    if m[0].na_snap.nodes != null {
+        free(m[0].na_snap.nodes as ptr<u8>)
+        m[0].na_snap.nodes = null
+    }
+}
+
+# The arena to ask about node id: the copy, or the live one for a node that
+# emission made or rewrote since.
+function mlg_na_arena(m: ptr<Mlg>, id: i32) -> AstArena {
+    if m[0].na_snap.ix == null or id < 0 or id >= m[0].na_snap.len {
+        return m[0].arena
+    }
+    if m[0].na_snap.nodes[id].kind != m[0].arena.nodes[id].kind or m[0].na_snap.nodes[id].name_start != m[0].arena.nodes[id].name_start {
+        return m[0].arena
+    }
+    return m[0].na_snap
+}
+
 function mlg_emit_decls(m: ptr<Mlg>, root: i32) {
     # Enum variant tag globals lead the declarations (Python
     # _emit_enum_tag_globals).
@@ -24355,7 +24415,7 @@ function mlg_emit_decls(m: ptr<Mlg>, root: i32) {
             let fk: i32 = mlg_fn_entry_of(m, d)
             if fk >= 0 and mlg_item_dropped(m, item) == 0 and mlg_off_cpu(m, item) == 0 and mlg_libc_mode(m, fk) != 1 {
                 mlg_emit_function(m, d)
-                if flowc_noalias_fn_needs_clone(m[0].arena, m[0].src, d) == 1 {
+                if flowc_noalias_fn_needs_clone(mlg_na_arena(m, d), m[0].src, d) == 1 {
                     m[0].na_clone = 1
                     mlg_emit_function(m, d)
                     m[0].na_clone = 0
@@ -24985,9 +25045,38 @@ function mlg_put_helpers(m: ptr<Mlg>) {
     }
 }
 
+# For every extern function a header defines, keep the header's copy and make
+# its symbol visible to the MLIR object: `static inline` would drop it.
+# headers is how much of buf holds the includes.
+function mlg_c_inlines(m: ptr<Mlg>, buf: ptr<u8>, cap: i32, at: i32, headers: i32, count: ptr<i32>) -> i32 {
+    let mut len: i32 = 0
+    let text: ptr<u8> = mlg_hdr_preprocess(buf, headers, &len)
+    if text == null {
+        return at
+    }
+    let mut n: i32 = at
+    let mut k: i32 = 0
+    while k < m[0].nfn {
+        let f: i32 = m[0].fn_node[k]
+        if m[0].fn_ext[k] == 1 and mlg_libc_mode(m, k) == 0 and mlg_hdr_defines(m, text, len, mlg_ns(m, f), mlg_ne(m, f)) == 1 {
+            if count[0] == 0 {
+                n = mlg_ct_puts(buf, n, cap, "#define FLOWC_STR_(x) #x\n#define FLOWC_STR(x) FLOWC_STR_(x)\n#define FLOWC_KEEP(f) __attribute__((used)) static void *const __flowc_keep_##f = (void *)f; __asm__(\".globl \" FLOWC_STR(__USER_LABEL_PREFIX__) #f);\n")
+            }
+            n = mlg_ct_puts(buf, n, cap, "FLOWC_KEEP(")
+            n = mlg_ct_put(buf, n, cap, &m[0].src[mlg_ns(m, f)], mlg_ne(m, f) - mlg_ns(m, f))
+            n = mlg_ct_puts(buf, n, cap, ")\n")
+            count[0] = count[0] + 1
+        }
+        k = k + 1
+    }
+    free(text)
+    return n
+}
+
 # Write the program's @cEmbed C and the accessors of its extern consts
 # (mlir_extern_const.flow) to FLOWC_CEMBED_OUT, after the headers the
-# C backend's preamble includes, so the driver can compile it next to the
+# C backend's preamble includes, with the
+# functions those headers define, so the driver can compile it next to the
 # lowered MLIR. Nothing is written when the program has none. Returns -1
 # when the file cannot be written.
 function mlg_write_cembed(m: ptr<Mlg>, root: i32) -> i32 {
@@ -24998,11 +25087,15 @@ function mlg_write_cembed(m: ptr<Mlg>, root: i32) -> i32 {
     }
     let ec_size: i32 = mlg_extern_consts_size(m)
     let mut total: i32 = ec_size
+    let mut headers: i32 = 0
     let mut item: i32 = m[0].arena.nodes[root].a
     while item != AST_NONE {
         let d: i32 = mlg_unwrap(m, item)
         let dk: i32 = mlg_kind(m, d)
-        if dk == AST_C_EMBED or (ec_size > 0 and (dk == AST_C_IMPORT or dk == AST_C_INCLUDE)) {
+        if dk == AST_C_IMPORT or dk == AST_C_INCLUDE {
+            headers = headers + 1
+        }
+        if dk == AST_C_EMBED or dk == AST_C_IMPORT or dk == AST_C_INCLUDE {
             total = total + (mlg_ne(m, d) - mlg_ns(m, d)) + 16
         }
         item = m[0].arena.nodes[item].next
@@ -25010,6 +25103,8 @@ function mlg_write_cembed(m: ptr<Mlg>, root: i32) -> i32 {
     if total == 0 {
         return 0
     }
+    # Room to keep every extern function a header may define.
+    total = total + 512 + m[0].nfn * 160
     let pre: string = MLG_C_PREAMBLE
     let pl: i32 = strlen(pre) as i32
     let buf: ptr<u8> = malloc((total + pl + 16) as i64)
@@ -25019,16 +25114,24 @@ function mlg_write_cembed(m: ptr<Mlg>, root: i32) -> i32 {
         buf[n] = prp[n]
         n = n + 1
     }
+    let mut needed: i32 = ec_size
+    let mut kept: i32 = 0
+    let mut inc: i32 = m[0].arena.nodes[root].a
+    while inc != AST_NONE {
+        let h: i32 = mlg_unwrap(m, inc)
+        if mlg_kind(m, h) == AST_C_IMPORT or mlg_kind(m, h) == AST_C_INCLUDE {
+            n = mlg_ct_puts(buf, n, total + pl + 16, "#include \"")
+            n = mlg_ct_put(buf, n, total + pl + 16, &m[0].src[mlg_ns(m, h) + 1], mlg_ne(m, h) - mlg_ns(m, h) - 2)
+            n = mlg_ct_puts(buf, n, total + pl + 16, "\"\n")
+        }
+        inc = m[0].arena.nodes[inc].next
+    }
+    let top: i32 = n
     item = m[0].arena.nodes[root].a
     while item != AST_NONE {
         let d2: i32 = mlg_unwrap(m, item)
-        if ec_size > 0 and (mlg_kind(m, d2) == AST_C_IMPORT or mlg_kind(m, d2) == AST_C_INCLUDE) {
-            # A header an extern const may name.
-            n = mlg_ct_puts(buf, n, total + pl + 16, "#include \"")
-            n = mlg_ct_put(buf, n, total + pl + 16, &m[0].src[mlg_ns(m, d2) + 1], mlg_ne(m, d2) - mlg_ns(m, d2) - 2)
-            n = mlg_ct_puts(buf, n, total + pl + 16, "\"\n")
-        }
         if mlg_kind(m, d2) == AST_C_EMBED {
+            needed = needed + 1
             # The quoted text, quotes stripped and \\ and \" unescaped, as the
             # C backend writes it (flowc_cgen_put_cembed), except that `static`
             # and `inline` opening a line are dropped: the lowered MLIR calls
@@ -25072,6 +25175,13 @@ function mlg_write_cembed(m: ptr<Mlg>, root: i32) -> i32 {
         item = m[0].arena.nodes[item].next
     }
     n = mlg_put_extern_consts(m, buf, n, total + pl + 16)
+    if headers > 0 {
+        n = mlg_c_inlines(m, buf, total + pl + 16, n, top, &kept)
+    }
+    if needed + kept == 0 {
+        free(buf)
+        return 0
+    }
     let rc: i32 = flowc_write_file(path, buf, n)
     free(buf)
     if rc != 0 {
@@ -25231,7 +25341,7 @@ export function flowc_mlirgen_emit_modules(arena: AstArena, root: i32, src: ptr<
         vraw: mlg_alloc_i32(MLG_VAL_CAP), rawbuf: malloc(MLG_RAW_CAP as i64), rawlen: 0,
         vtx: mlg_alloc_i32(MLG_VAL_CAP), vtxi: mlg_alloc_i32(MLG_VAL_CAP),
         vc_elem: mlg_alloc_i32(MLG_MAX_ARRS), vc_n: mlg_alloc_i32(MLG_MAX_ARRS), nvc: 0,
-        fk_root: AST_NONE, fk_mod: 0, na_clone: 0,
+        fk_root: AST_NONE, fk_mod: 0, na_clone: 0, na_snap: AstArena { nodes: null, len: 0, cap: 0, ix: null },
         ct_ns: mlg_alloc_i32(MLG_MAX_CTYPES), ct_ne: mlg_alloc_i32(MLG_MAX_CTYPES), ct_mt: mlg_alloc_i32(MLG_MAX_CTYPES), nct: 0
     }
     let m: ptr<Mlg> = &mg
@@ -25245,7 +25355,9 @@ export function flowc_mlirgen_emit_modules(arena: AstArena, root: i32, src: ptr<
     mlg_aosoa(m, root)
     mlg_collect(m, root)
     if mg.err == 0 {
+        mlg_na_begin(m)
         mlg_emit_decls(m, root)
+        mlg_na_end(m)
     }
     let mut n: i32 = 0 - 1
     if mg.err == 0 {

@@ -13930,10 +13930,12 @@ function flowc_cgen_emit_stmt(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id
         if flowc_cgen_try_emit_vector_kernel(w, arena, src, id) == 1 {
             return
         }
-        if flowc_cgen_loop_body_is_simple(arena, src, arena.nodes[id].c) == 1 {
-            flowc_cgen_emit_simd_pragmas(w, arena, src, arena.nodes[id].c, id)
-        } else {
+        # OpenMP takes only loops with one direction, so a step whose sign is
+        # known at run time gets no hint: clang rejects `omp simd` on it.
+        if flowc_cgen_loop_body_is_simple(arena, src, arena.nodes[id].c) == 0 {
             flowc_cgen_perf_remark(w, arena, src, id, "loop-not-vectorized", "loop stays scalar", 0)
+        } elif flowc_cgen_step_is_literal(arena, arena.nodes[id].ival) == 1 {
+            flowc_cgen_emit_simd_pragmas(w, arena, src, arena.nodes[id].c, id)
         }
         # A step that is not a literal takes its direction from its sign at
         # run time, as on the Python host (#1053). Literal steps keep the
