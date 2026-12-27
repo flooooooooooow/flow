@@ -129,21 +129,16 @@ export function flowc_key_range_i64(values: ptr<i64>, len: i32) -> FlowcKeyRange
     return FlowcKeyRange { valid: 1, lo: lo, hi: hi }
 }
 
-# Equivalent to _straight_line_sort_target's produced order.
-# Multi-key sorts intentionally yield unknown because whole-element order is
-# not established by the pass.
+# The order of the whole array after a sort statement. Multi-key sorts yield
+# unknown because whole-element order is not established by the pass. So does
+# `unique`: it compacts the survivors to the front and leaves stale elements
+# behind them, so [1, 1, 1, 2, 3] becomes [1, 2, 3, 2, 3].
 export function flowc_order_after_sort(descending: i32, unique: i32, has_keys: i32) -> i32 {
-    if has_keys == 1 {
+    if has_keys == 1 or unique == 1 {
         return FLOWC_ORDER_UNKNOWN
     }
     if descending == 1 {
-        if unique == 1 {
-            return FLOWC_ORDER_DESC_STRICT
-        }
         return FLOWC_ORDER_DESC
-    }
-    if unique == 1 {
-        return FLOWC_ORDER_ASC_STRICT
     }
     return FLOWC_ORDER_ASC
 }

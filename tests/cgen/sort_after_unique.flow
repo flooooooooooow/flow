@@ -1,0 +1,13 @@
+# `sort unique` leaves stale elements after the survivors, so the array is not
+# sorted and a later sort has to run. The C backend skipped it.
+function main() -> i32 {
+    let mut a: array<i32, 5> = [3, 1, 2, 1, 1]
+    a |> sort unique
+    a |> sort
+    println(a[0], a[1], a[2], a[3], a[4])
+    let mut b: array<i32, 6> = [5, 5, 5, 1, 9, 9]
+    b |> sort descending unique
+    b |> sort descending
+    println(b[0], b[1], b[2], b[3], b[4], b[5])
+    return 0
+}
