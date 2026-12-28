@@ -10,7 +10,7 @@ const FIXTURES: string = "tests/scripts/fixtures/channel_fifo_replay/"
 const CFLAGS: string = "-std=c11 -D_DEFAULT_SOURCE -O0 -ffunction-sections -fdata-sections -Wl,--gc-sections -pthread"
 const INPUTS: string = "runner.flow subject.flow dependency.flow runtime.c flow_race.h runtime.a model.flow observe.c corpus.txt plans.txt toolchain.txt"
 # Includes the Windows profiling and host-IO prelude. Channel bodies are unchanged.
-const LAYOUT_HASH: string = "a77d431f389cca9e0f58de6c5951c322af140c846b19d07fde91fd85b71178bc"
+const LAYOUT_HASH: string = "d4647802a29296311db131a92ed59c3be675a82f3498e8b521b7d843d50af7cf"
 const TAIL_ADVANCE: string = "  ch->tail = FLOW_CHECKED_MOD(((ch->tail + 1)), (ch->capacity));"
 const STALLED_TAIL: string = "  ch->tail = ch->tail;"
 const CLOSED_RECV: string = "  if (ch->closed || ch->size == 0) {"

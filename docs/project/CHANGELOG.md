@@ -4,6 +4,10 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- Compiler (C backend): a checked `/`, `%`, `<<` or `>>` evaluates each operand once, left before
+  right. An operand with an effect, such as a call that reads the next byte of a stream, used to run
+  twice on the left of `<<` and up to three times on the right of any of the four, so
+  `read_byte(s) << 8` consumed two bytes.
 - Compiler (C and MLIR backends): a generic struct is defined wherever generic code needs it. MLIR
   refused a program where only a generic function names one, as in `let b = make<f64>(2.5)`. C did
   not compile a generic struct whose field is another generic struct that the program had not named
