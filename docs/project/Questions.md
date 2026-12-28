@@ -95,9 +95,10 @@ line counts as they fall.
      A task is a call with any arguments, built as a closure with no
      parameters, and `tasks_real_time(true)` runs the same rules on the
      wall clock.
-     Open for the owner: a block that returns its tasks' typed results as
-     a tuple, and whether `Async` should carry cancellation so the two
-     meet.
+     A block gives its tasks' values to typed names, `let (a: T, b: U) =
+     all { f(), g() }`, with one name for the winner of a race.
+     Open for the owner: whether `Async` should carry cancellation so the
+     two meet.
 5. **Handlers with state and parameters.** Blood's
    `layer Trace.Recorder(t0: u64): Trace { let starts = ... }`. A Flow
    `capability` has no fields, and `async-effects.md` lists stateful handlers
@@ -140,6 +141,23 @@ line counts as they fall.
      compilers skip the block when the file is compiled directly.
 
 **Answer:** decided by the owner on 2026-12-28. See the decision above.
+
+### Should `flow run` and `flow compile` stop at a type error by default? (#2276)
+
+**Context:** A plain `flow run` or `flow compile` reports a type error as a
+warning and builds the program: `FLOWC_LENIENT` defaults to 1. `flow
+test-lang`, `flow test --strict` and the MLIR path are strict, so a program
+can pass `flow run` and fail the test suite on its first type error. The
+lifetime rules for spans and pointers run in strict mode only.
+
+- Option A: strict by default, with `--lenient` for the old behaviour. It
+  is a compatibility break: a program that builds today with a type warning
+  stops building.
+- Option B: keep the default and add `--strict` to both commands.
+- Recommended: A, after one release in which B has shipped and the warning
+  says the default will change.
+
+B is built (#2288). A needs the owner's decision.
 
 ### When are constant array initializers evaluated? (#2126)
 

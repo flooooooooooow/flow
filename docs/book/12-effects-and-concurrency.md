@@ -195,6 +195,39 @@ imports it: `import "stdlib/tasks.flow"`. `all { f(a), g(b) }` is
 functions build a group whose size is known only when the program runs.
 Tasks are separated by commas or line ends, and `fork` may stand before one.
 
+A block also gives back what its tasks return. Write typed names in
+parentheses and the tasks may return any type:
+
+```flow
+import "stdlib/tasks.flow"
+
+struct Reading { site: i32, level: f64 }
+
+function size_of(site: i32, ms: i64) -> i64 {
+    let _slept: bool = task_sleep(ms)
+    return (site as i64) * 100
+}
+
+function read_at(site: i32) -> Reading {
+    let _slept: bool = task_sleep(1)
+    return Reading { site: site, level: 2.5 }
+}
+
+function main() -> i32 {
+    tasks_reset_clock()
+    let (bytes: i64, r: Reading) = all { size_of(3, 5), read_at(7) }
+    if bytes != 300 or r.site != 7 { return 1 }
+    let (first: i64) = race { size_of(1, 9), size_of(2, 4) }
+    if first != 200 { return 2 }
+    return 0
+}
+```
+
+Over `all` and `scope` there is one name for each task. Over `race` and
+`race_ok` there is one name, and the task that finishes first fills it: a
+task that was cancelled does not write. The name's type is checked against
+what the task returns.
+
 Time is virtual. `tasks_now_ms()` reads the clock, and a sleep advances it
 without waiting, so a test of a timeout is exact and takes no real time.
 Tasks that wake at the same instant run in the order they were added. A task
