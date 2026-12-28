@@ -4153,7 +4153,16 @@ function flowc_cgen_expr_type_node(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8
     if kind == AST_IDENT {
         let decl: i32 = flowc_cgen_scoped_decl(w, arena, src, id)
         if decl != AST_NONE {
-            return flowc_cgen_decl_type(arena, decl)
+            let dt: i32 = flowc_cgen_decl_type(arena, decl)
+            # `let m = make()` then `m.field`: an unannotated let bound to a
+            # call has the call's return type.
+            if dt == AST_NONE and arena.nodes[decl].kind == AST_LET and arena.nodes[decl].a == AST_NONE {
+                let init: i32 = arena.nodes[decl].b
+                if init != AST_NONE and arena.nodes[init].kind == AST_CALL {
+                    return flowc_cgen_expr_type_node(w, arena, src, init)
+                }
+            }
+            return dt
         }
         let c: i32 = flowc_cgen_find_const(arena, src, id)
         if c != AST_NONE {

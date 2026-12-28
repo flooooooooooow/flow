@@ -1,7 +1,8 @@
 # An unannotated `let` takes the type of a generic struct's field.
 #
 # `let d = b.value` with `b: Box<Door>` is a Door. The C backend used to
-# declare `d` as int32_t, and the program failed to compile.
+# declare `d` as int32_t, and the program failed to compile. The same held
+# for a field read from a `let` bound to a call.
 
 struct Box<T> {
     value: T,
@@ -15,6 +16,10 @@ struct Pair<A, B> {
 
 struct Door {
     id: i32
+}
+
+function boxed(id: i32) -> Box<Door> {
+    return Box { value: Door { id: id }, count: 1 }
 }
 
 function main() -> i32 {
@@ -44,6 +49,13 @@ function main() -> i32 {
     let e = q.value
     if e.id != 7 {
         return 5
+    }
+    # A let bound to a call has the call's return type, so a second let can
+    # read a field of it.
+    let made = boxed(11)
+    let inner = made.value
+    if inner.id != 11 {
+        return 6
     }
     return 0
 }
