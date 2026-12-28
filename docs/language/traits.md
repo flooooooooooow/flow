@@ -91,7 +91,7 @@ function main() -> i32 {
     let s: Square = Square { side: 2.0 }
     let c: Circle = Circle { r: 1.0 }
     println(describe(s))
-    let all: array<dyn Shape, 2> = [&s as dyn Shape, &c as dyn Shape]
+    let all: array<dyn Shape, 2> = [&s, &c]
     println(largest(all))
     return 0
 }
@@ -100,8 +100,10 @@ function main() -> i32 {
 ## Values of any type with a trait
 
 `dyn Shape` holds a value of any type that implements `Shape`. The type is chosen while the program
-runs, so one array can mix them. `&s as dyn Shape` makes one from a pointer. It keeps the
-pointer: the value has to live as long as the `dyn` does, and a change to it is seen through it.
+runs, so one array can mix them. A pointer becomes one where a `dyn Shape` is wanted: in an
+argument, a field, a list, a return or a variable with that type. `&s as dyn Shape` makes one
+anywhere else. It keeps the pointer: the value has to live as long as the `dyn` does, and a change
+to it is seen through it.
 
 A trait can be used as `dyn` when each method takes `self`, has no type parameters of its own and
 does not name `Self`. Use `export trait` to make it available to the modules that import it.

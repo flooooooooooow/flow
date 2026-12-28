@@ -1,0 +1,7 @@
+exit 0
+stdout hello
+stdout 1 who: bob
+stdout 1 0 2
+stdout undo 2
+stdout undo 1
+stdout undo 0

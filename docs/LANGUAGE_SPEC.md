@@ -301,7 +301,7 @@ let v: Velocity = d / t
 ```
 
 - Bare `unit Name` declares a base dimension; `unit Name = expr` derives via `*`, `/`, and integer `^`.
-- Literals take a unit with `as`. Addition/subtraction require matching dimensions; `*`/`/` compose them.
+- Literals take a unit with `as`, or with the unit's name after the number on the same line: `100.0 Meter`. Addition/subtraction require matching dimensions; `*`/`/` compose them.
 - `Radian` may pass through trig builtins as dimensionless.
 - Focused write-up: [types.md: Units](language/types.md); example: `examples/evolution/units_kinematics.flow`; design: [north-star.md](vision/north-star.md).
 
@@ -711,6 +711,22 @@ function main() -> i32 {
     let e = Event { name: "add", run: |x: i32| -> i32 { return x + k } }
     let ops: array<(i32, i32) -> i32, 2> = [add, mul]
     println(e.run(1), ops[1](3, 4))   # 11 12
+    return 0
+}
+```
+
+A function type can be a type argument, so a list or a map can hold functions:
+
+```flow
+import std.list { List }
+
+function times(k: i32) -> (i32) -> i32 { return |x: i32| -> i32 { return x * k } }
+
+function main() -> i32 {
+    let mut fs: List<(i32) -> i32> = List.new()
+    for k in 1..4 { fs.push(times(k)) }
+    for f in fs { print(f(10), "") }   # 10 20 30
+    println(fs[1](7))                  # 14
     return 0
 }
 ```

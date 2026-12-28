@@ -1,0 +1,26 @@
+# `|| -> void { ... }`, a closure without parameters, in a map and a list.
+import std.map { Map }
+import std.option { Option }
+import std.list { List }
+struct App { on: Map<string, () -> void>, count: i32 }
+impl App {
+    function bind(&self, name: string, f: () -> void) { self.on.set(name, f) self.count += 1 }
+    function fire(self, name: string) -> bool {
+        match self.on.get(name) {
+            Option.Some(f) => { f() return true },
+            Option.None => { return false }
+        }
+    }
+}
+function hello() { println("hello") }
+function main() -> i32 {
+    let mut app = App { on: Map.new(), count: 0 }
+    app.bind("hi", hello)
+    let who = "bob"
+    app.bind("who", || -> void { println("who:", who) })
+    println(app.fire("hi"), app.fire("who"), app.fire("x"), app.count)
+    let mut undo: List<() -> void> = List.new()
+    for i in 0..3 { undo.push(|| -> void { println("undo", i) }) }
+    while undo.len > 0 { match undo.pop() { Option.Some(f) => f(), Option.None => {} } }
+    return 0
+}

@@ -4,6 +4,23 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- Compiler: a match can be part of a larger expression, `println("got", match e { ... })`. It runs
+  before the rest of its statement, so it cannot follow a call, a `?`, an `and` or an `or` there.
+  Covered by `tests/cgen/match_inside.flow`.
+- Compiler: `|| -> void { ... }` is a closure without parameters. It needed a space, `| |`. Covered
+  by `tests/cgen/closure_no_params.flow`.
+- Compiler: a trait method can be called on the item of a loop, `for x in xs { x.area() }`, and a
+  trait can be implemented for `List<T>` and `Option<T>` at once. Covered by
+  `tests/cgen/trait_on_items.flow` and `tests/cgen/trait_on_generic.flow`.
+- Compiler: a function type can be a type argument: `List<(i32) -> i32>`, `Map<string, () -> void>`,
+  a field of type `T`. A closure can return a closure. Covered by
+  `tests/cgen/function_type_args.flow`.
+- Compiler: a pointer becomes a `dyn Trait` where one is wanted, `show([&a, &b])`, with no cast.
+  Covered by `tests/cgen/dyn_given.flow`.
+- Compiler: a number may end a statement when the next one on the line starts with a capital
+  letter, `n += 1 Point { x: n }`. It was read as a number with a unit. Covered by
+  `tests/cgen/number_then_name.flow`.
+- Compiler: `[1.5, -9.25]` can go where a span of `f64` is wanted. A negative number made it `f32`.
 - Compiler: a program gives the same MLIR and C names wherever its folder is. They used to be made
   from the full path of each module. `parity_mlir` compares a program with a copy in another folder.
 - `flow test --timeout` limits the test. Compiling a case has its own limit of at least 60 seconds,

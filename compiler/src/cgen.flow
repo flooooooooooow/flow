@@ -432,6 +432,7 @@ function flowc_cgen_emit_expr(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id
 function flowc_cgen_emit_stmt(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32)
 function flowc_cgen_emit_block(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32)
 function flowc_cgen_emit_typed_value(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, expr: i32, fty: i32, decl: i32, args: i32) -> i32
+function flowc_cgen_arg_for_param(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, fty: i32, decl: i32, args: i32) -> i32
 function flowc_cgen_unbind_type(arena: AstArena, ids: ptr<i32>, saved: ptr<AstNode>, n: i32)
 function flowc_cgen_bind_type_at(arena: AstArena, src: ptr<u8>, ty: i32, starts: ptr<i32>, ends: ptr<i32>, conc: ptr<i32>, ntp: i32, ids: ptr<i32>, saved: ptr<AstNode>, cap: i32, n0: i32) -> i32
 function flowc_cgen_fn_tp_names(src: ptr<u8>, fn_id: i32, arena: AstArena, starts: ptr<i32>, ends: ptr<i32>) -> i32
@@ -445,6 +446,7 @@ function flowc_cgen_mp_arm_cond(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, 
 function flowc_cgen_emit_defers_to(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, base: i32)
 function flowc_cgen_expr_is_string(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) -> i32
 function flowc_cgen_ident_is_string(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) -> i32
+function flowc_cgen_bound_is_string(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) -> bool
 function flowc_cgen_is_fiber_main(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) -> i32
 
 # Compare two source spans for equal content.
@@ -2710,6 +2712,9 @@ function flowc_cgen_emit_array_dims(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
     }
 }
 
+function flowc_cgen_is_fat_ty(arena: AstArena, ty: i32) -> i32
+function flowc_cgen_put_fat_name(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, ty: i32)
+
 # Identifier-safe spelling of a type for wrapper names: i32_3, i32_3_4.
 function flowc_cgen_put_type_mangle(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, ty: i32) {
     if ty == AST_NONE or arena.nodes[ty].kind != AST_TYPE {
@@ -2720,6 +2725,10 @@ function flowc_cgen_put_type_mangle(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
         flowc_cgen_put_type_mangle(w, arena, src, arena.nodes[ty].a)
         flowc_cgen_putc(w, 95)
         flowc_cgen_put_i32(w, arena.nodes[ty].ival)
+        return
+    }
+    if flowc_cgen_is_fat_ty(arena, ty) == 1 {
+        flowc_cgen_put_fat_name(w, arena, src, ty)
         return
     }
     # Inside an instantiation, a type parameter names its type.
@@ -5233,6 +5242,9 @@ function flowc_cgen_expr_is_string(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8
         return flowc_cgen_expr_is_string(w, arena, src, arena.nodes[id].b)
     }
     if kind == AST_CALL {
+        if flowc_cgen_bound_is_string(w, arena, src, id) {
+            return 1
+        }
         let fn: i32 = flowc_cgen_find_fn(arena, src, arena.nodes[id].name_start, arena.nodes[id].name_end)
         if fn != AST_NONE {
             return flowc_cgen_type_is_string(arena, src, arena.nodes[fn].b)
@@ -7267,7 +7279,7 @@ function flowc_cgen_array_var_size(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8
 
 # The function type of the struct field that `field` of literal lit fills,
 # else AST_NONE.
-function flowc_cgen_sl_fat_type(arena: AstArena, src: ptr<u8>, lit: i32, field: i32) -> i32 {
+function flowc_cgen_sl_fat_type(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, lit: i32, field: i32) -> i32 {
     let st: i32 = flowc_cgen_find_struct(arena, src, arena.nodes[lit].name_start, arena.nodes[lit].name_end)
     if st == AST_NONE {
         return AST_NONE
@@ -7275,7 +7287,10 @@ function flowc_cgen_sl_fat_type(arena: AstArena, src: ptr<u8>, lit: i32, field: 
     let mut f: i32 = arena.nodes[st].a
     while f != AST_NONE {
         if flowc_cgen_span_eq(src, arena.nodes[f].name_start, arena.nodes[f].name_end, arena.nodes[field].name_start, arena.nodes[field].name_end) == 1 {
-            return if flowc_cgen_is_fat_ty(arena, arena.nodes[f].a) == 1 { arena.nodes[f].a } else { AST_NONE }
+            # Itself a function type, or a parameter that stands for one.
+            let ty: i32 = arena.nodes[f].a
+            let given: i32 = flowc_cgen_arg_for_param(w, arena, src, ty, st, arena.nodes[lit].b)
+            return if flowc_cgen_is_fat_ty(arena, ty) == 1 or flowc_cgen_is_fat_ty(arena, given) == 1 { ty } else { AST_NONE }
         }
         f = arena.nodes[f].next
     }
@@ -8517,10 +8532,34 @@ function flowc_cgen_bind_args(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, de
     return if n == ntp { n } else { 0 }
 }
 
+# The type argument that `args` gives the parameter of decl that type fty
+# names, or AST_NONE.
+function flowc_cgen_arg_for_param(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, fty: i32, decl: i32, args: i32) -> i32 {
+    if fty == AST_NONE or decl == AST_NONE or args == AST_NONE or arena.nodes[fty].a != AST_NONE {
+        return AST_NONE
+    }
+    let mut starts: array<i32, 8> = [0, 0, 0, 0, 0, 0, 0, 0]
+    let mut ends: array<i32, 8> = [0, 0, 0, 0, 0, 0, 0, 0]
+    let mut conc: array<i32, 8> = [0, 0, 0, 0, 0, 0, 0, 0]
+    let mut ids: array<i32, 32> = []
+    let mut nsaved: i32 = 0
+    let saved: ptr<AstNode> = malloc(32 * FLOWC_AST_NODE_SIZE) as ptr<AstNode>
+    let n: i32 = flowc_cgen_bind_args(w, arena, src, decl, args, &starts[0], &ends[0], &conc[0], &ids[0], saved, &nsaved)
+    let at: i32 = flowc_cgen_find_tp(src, arena.nodes[fty].name_start, arena.nodes[fty].name_end, &starts[0], &ends[0], n)
+    flowc_cgen_unbind_type(arena, &ids[0], saved, nsaved)
+    free(saved)
+    return if at >= 0 { conc[at] } else { AST_NONE }
+}
+
 # `expr` where decl, a generic function or struct given the type arguments
 # `args`, wants a value of type fty: a closure for a function type, a span for
 # an array literal or variable. 1 when written.
 function flowc_cgen_emit_typed_value(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, expr: i32, fty: i32, decl: i32, args: i32) -> i32 {
+    let given: i32 = flowc_cgen_arg_for_param(w, arena, src, fty, decl, args)
+    if flowc_cgen_is_fat_ty(arena, given) == 1 {
+        flowc_cgen_emit_as_fat(w, arena, src, expr, given)
+        return 1
+    }
     let fat: i32 = flowc_cgen_is_fat_ty(arena, fty)
     let span: i32 = flowc_cgen_type_is_span(arena, src, fty)
     if fat == 0 and span == 0 {
@@ -11284,7 +11323,7 @@ function flowc_cgen_emit_expr_inner(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
         let mut first: i32 = 1
         while field != AST_NONE {
             let span_ty: i32 = flowc_cgen_sl_span_type(w, arena, src, id, field)
-            let fat_ty: i32 = flowc_cgen_sl_fat_type(arena, src, id, field)
+            let fat_ty: i32 = flowc_cgen_sl_fat_type(w, arena, src, id, field)
             if span_ty != AST_NONE or flowc_cgen_sl_array_copy(w, arena, src, arena.nodes[field].a) == 0 {
                 if first == 0 {
                     flowc_cgen_puts(w, ", ")
@@ -14559,7 +14598,7 @@ function flowc_cgen_emit_stmt(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id
         }
         # A function-typed return is a closure value.
         let mut ret_fat: i32 = AST_NONE
-        if w[0].cur_fn != AST_NONE and w[0].in_lambda == 0 {
+        if w[0].cur_fn != AST_NONE {
             if flowc_cgen_is_fat_ty(arena, arena.nodes[w[0].cur_fn].b) == 1 {
                 ret_fat = arena.nodes[w[0].cur_fn].b
             }
@@ -16356,6 +16395,15 @@ function flowc_cgen_bound_call(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, i
         }
     }
     return 1
+}
+
+# Whether call id is a method of a bounded type parameter that gives a string.
+function flowc_cgen_bound_is_string(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) -> bool {
+    let mut b: BoundCall = BoundCall { ty: 0, bs: 0, be: 0, fn: 0, deref: 0 }
+    if w[0].mono_ntp <= 0 or flowc_cgen_bound_call(w, arena, src, id, w[0].mono_tp_starts, w[0].mono_tp_ends, w[0].mono_tp_concrete, w[0].mono_ntp, &b) == 0 {
+        return false
+    }
+    return b.fn != AST_NONE and flowc_cgen_type_is_string(arena, src, arena.nodes[b.fn].b) == 1
 }
 
 # True when type ty is a struct, or a type parameter that stands for one.
@@ -19244,6 +19292,13 @@ function flowc_cgen_hash_type(arena: AstArena, src: ptr<u8>, ty: i32, h0: i32) -
     }
     if arena.nodes[ty].ival > 0 {
         h = h * 31 + arena.nodes[ty].ival
+    }
+    # `(A) -> R` and `cfn(A) -> R`: the result counts too.
+    if arena.nodes[ty].ival < 0 {
+        h = h * 31 - arena.nodes[ty].ival
+        if arena.nodes[ty].b != AST_NONE {
+            h = flowc_cgen_hash_type(arena, src, arena.nodes[ty].b, h * 31 + 62)
+        }
     }
     return h
 }

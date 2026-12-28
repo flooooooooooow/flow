@@ -1,0 +1,56 @@
+# A pointer becomes a `dyn` where one is wanted, with no cast.
+import std.list { List }
+
+trait Shape {
+    function area(self) -> f64
+    function name(self) -> string
+}
+struct Square { side: f64 }
+struct Circle { r: f64 }
+struct Scene { main: dyn Shape, rest: List<dyn Shape> }
+
+impl Shape for Square {
+    function area(self) -> f64 { return self.side * self.side }
+    function name(self) -> string { return "square" }
+}
+impl Shape for Circle {
+    function area(self) -> f64 { return 3.0 * self.r * self.r }
+    function name(self) -> string { return "circle" }
+}
+
+function show(s: dyn Shape) { println(s.name(), s.area()) }
+function total(xs: &[dyn Shape]) -> f64 {
+    let mut t = 0.0
+    for x in xs { t += x.area() }
+    return t
+}
+function pick(big: bool, a: ptr<Square>, b: ptr<Circle>) -> dyn Shape {
+    if big { return a }
+    return b
+}
+
+function main() -> i32 {
+    let mut a = Square { side: 2.0 }
+    let c = Circle { r: 1.0 }
+    show(&a)
+    show(&c as dyn Shape)
+    println(total([&a, &c]), total([&a, &a, &a]))
+    let list: array<dyn Shape, 2> = [&c, &a]
+    println(total(list), list[1].name())
+    let one: dyn Shape = &c
+    show(one)
+    let mut now: dyn Shape = &a
+    now = &c
+    show(now)
+    let mut scene = Scene { main: &a, rest: List.new() }
+    scene.rest.push(&c)
+    scene.rest.push(&a)
+    scene.main = &c
+    a.side = 5.0
+    show(scene.main)
+    for x in scene.rest { show(x) }
+    show(pick(true, &a, &c))
+    show(pick(false, &a, &c))
+    show(if a.side > 9.0 { &a } else { &a })
+    return 0
+}

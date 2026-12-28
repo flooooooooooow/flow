@@ -3020,7 +3020,8 @@ function sem_literal_fits_span(c: ptr<Sem>, arg: i32, actual: i32, expected: i32
     }
     let mut el: i32 = sem_na(c, arg)
     while el != AST_NONE {
-        if sem_nk(c, el) != AST_FLOAT and sem_nk(c, el) != AST_INT {
+        let v: i32 = if sem_nk(c, el) == AST_UNARY and sem_nival(c, el) == TOK_MINUS { sem_na(c, el) } else { el }
+        if sem_nk(c, v) != AST_FLOAT and sem_nk(c, v) != AST_INT {
             return false
         }
         el = sem_nnext(c, el)

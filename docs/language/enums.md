@@ -61,8 +61,20 @@ function size(n: i32) -> string {
 ```
 
 The value of an arm is its expression, or the last one of its block. An arm may also `return`,
-`break` or `continue`. The match needs an arm for every case, and the arms have one type. Inside a
-larger expression, give the match to a `let` first.
+`break` or `continue`. The match needs an arm for every case, and the arms have one type.
+
+A match can be part of a larger expression:
+
+```flow
+function main() -> i32 {
+    let n = 1
+    println("found", match n { 0 => "none", 1 => "one", _ => "some" })
+    return 0
+}
+```
+
+It runs before the rest of its statement. After a call, a `?`, an `and` or an `or` in the same
+statement, and in the condition of an `if` or a `while`, give the match to a `let` first.
 
 ## Type parameters
 

@@ -20,7 +20,7 @@ options:
   --profile {safety,flight}
   --host {flowc,python,auto}
                         override FLOW_HOST for compilation
-  --timeout TIMEOUT     per compile/run timeout in seconds
+  --timeout TIMEOUT     seconds a test may run; compiling gets at least 60
   --fail-fast
   --keep                keep generated native-test wrappers/artifacts
   -v, --verbose

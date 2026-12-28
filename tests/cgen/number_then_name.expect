@@ -1,0 +1,5 @@
+exit 0
+stdout left 1
+stdout stay
+stdout 1 7 4 5
+stdout 1 0

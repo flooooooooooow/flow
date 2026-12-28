@@ -4226,6 +4226,7 @@ function mlg_sizeof_mt(m: ptr<Mlg>, e: i32) -> i32 {
     if mlg_span_is(m, s, ne, "f32") == 1 { return MT_F32 }
     if mlg_span_is(m, s, ne, "f64") == 1 { return MT_F64 }
     if mlg_span_is(m, s, ne, "string") == 1 or mlg_span_prefix(m, s, ne, "ptr") == 1 { return MT_PTR }
+    if mlg_span_prefix(m, s, ne, "fn_") == 1 { return mlg_clo_mt(m, e) }
     let k: i32 = mlg_struct_index(m, s, ne)
     if k >= 0 {
         return MT_STRUCT + k
@@ -18993,6 +18994,19 @@ function mn_py_name(m: ptr<Mlg>, t: i32, buf: ptr<u8>, len: ptr<i32>) {
         mn_py_name(m, a, buf, len)
         return
     }
+    if mlg_ft_is_fn(m, t) == 1 {
+        # fn_A_B__R, as the C backend names its closure struct.
+        mn_puts(buf, len, "fn")
+        let mut x: i32 = a
+        while x != AST_NONE {
+            mn_put(buf, len, 95)
+            mn_py_name(m, x, buf, len)
+            x = m[0].arena.nodes[x].next
+        }
+        mn_puts(buf, len, if a == AST_NONE { "___" } else { "__" })
+        mn_py_name(m, m[0].arena.nodes[t].b, buf, len)
+        return
+    }
     mn_put_span(m, buf, len, mlg_ns(m, t), mlg_ne(m, t))
     if mn_is_app(m, t) == 1 {
         let mut x: i32 = a
@@ -19164,6 +19178,8 @@ function mn_chain_has_app(m: ptr<Mlg>, b: i32) -> i32 {
     return 0
 }
 
+function mn_fits(m: ptr<Mlg>, mo: ptr<Mono>, f: i32, targs: ptr<i32>, n: i32) -> bool
+
 # Type t with each generic struct application in it requested and replaced by
 # the name of its specialization: Box<f64> is Box_f64.
 function mn_canon(m: ptr<Mlg>, mo: ptr<Mono>, t: i32) -> i32 {
@@ -19222,6 +19238,83 @@ function mn_name_from_chain(m: ptr<Mlg>, mo: ptr<Mono>, e: i32, a: i32) -> i32 {
     return 1
 }
 
+# Past the spaces at i.
+function mlg_skip_ws(m: ptr<Mlg>, i: i32) -> i32 {
+    let mut k: i32 = i
+    while m[0].src[k] == 32 or m[0].src[k] == 9 or m[0].src[k] == 10 {
+        k = k + 1
+    }
+    return k
+}
+
+# Whether the source has an impl of trait [bs, be) for type [ts, te), or for
+# any type when te is ts.
+function mn_has_impl(m: ptr<Mlg>, bs: i32, be: i32, ts: i32, te: i32) -> bool {
+    let mut i: i32 = 0
+    while m[0].src[i] != 0 {
+        if m[0].src[i] == 35 and mlg_span_is(m, i, i + 5, "#mpl ") == 1 {
+            let t: i32 = i + 5 + be - bs
+            if mlg_span_eq(m, i + 5, t, bs, be) == 1 and mlg_span_is(m, t, t + 5, " for ") == 1 {
+                let e: i32 = t + 5 + te - ts
+                if te == ts or (mlg_span_eq(m, t + 5, e, ts, te) == 1 and mlg_is_name_char(m[0].src[e] as i32) == 0) {
+                    return true
+                }
+            }
+        }
+        i = i + 1
+    }
+    return false
+}
+
+# Whether type t has the methods of trait [bs, be). An instance of a generic
+# type has them when its own type arguments fit the impl's bounds.
+function mn_meets(m: ptr<Mlg>, mo: ptr<Mono>, t: i32, bs: i32, be: i32) -> bool {
+    let ts: i32 = mlg_ns(m, t)
+    let te: i32 = mlg_ne(m, t)
+    let mut r: i32 = 0
+    while r < mo[0].nsr and mlg_span_eq(m, mo[0].sr_ns[r], mo[0].sr_ne[r], ts, te) == 0 {
+        r = r + 1
+    }
+    if r == mo[0].nsr {
+        # A trait that only generic types have shows no impl here.
+        return mn_has_impl(m, bs, be, ts, te) or mn_has_impl(m, bs, be, 0, 0) == false
+    }
+    let g: i32 = mo[0].gs[mo[0].sr_gen[r]]
+    let gn: i32 = mlg_ne(m, g) - mlg_ns(m, g)
+    let mut f: i32 = 0
+    while f < mo[0].ngf {
+        let s: i32 = mlg_ns(m, mo[0].gf[f])
+        let b: i32 = s + gn + 1
+        let e: i32 = b + be - bs
+        if e < mlg_ne(m, mo[0].gf[f]) and mlg_span_eq(m, s, b - 1, mlg_ns(m, g), mlg_ne(m, g)) == 1 and m[0].src[b - 1] == 95 and mlg_span_eq(m, b, e, bs, be) == 1 and m[0].src[e] == 95 {
+            return mn_fits(m, mo, f, mo[0].args + mo[0].sr_arg[r], mo[0].sr_nargs[r])
+        }
+        f = f + 1
+    }
+    return false
+}
+
+# Whether the types fit the bounds of generic function f, `<T: A + B, U>`.
+function mn_fits(m: ptr<Mlg>, mo: ptr<Mono>, f: i32, targs: ptr<i32>, n: i32) -> bool {
+    let mut k: i32 = 0
+    while k < n and k < mo[0].gf_ntp[f] {
+        let mut i: i32 = mlg_skip_ws(m, mo[0].gf_tp[f * 16 + 2 * k + 1])
+        while m[0].src[i] == 58 or m[0].src[i] == 43 {
+            let s: i32 = mlg_skip_ws(m, i + 1)
+            let mut e: i32 = s
+            while mlg_is_name_char(m[0].src[e] as i32) == 1 {
+                e = e + 1
+            }
+            if e > s and mn_meets(m, mo, targs[k], s, e) == false {
+                return false
+            }
+            i = mlg_skip_ws(m, e)
+        }
+        k = k + 1
+    }
+    return true
+}
+
 # An instance of generic struct g has the methods that `impl<T> Trait for g<T>`
 # gives it: a function bounded by the trait may call them.
 function mn_request_impls(m: ptr<Mlg>, mo: ptr<Mono>, g: i32, targs: ptr<i32>, n: i32) {
@@ -19232,7 +19325,7 @@ function mn_request_impls(m: ptr<Mlg>, mo: ptr<Mono>, g: i32, targs: ptr<i32>, n
         let s: i32 = mlg_ns(m, mo[0].gf[f])
         let e: i32 = mlg_ne(m, mo[0].gf[f])
         let own: bool = e - s > te - ts + 2 and mlg_span_eq(m, s, s + te - ts, ts, te) == 1 and m[0].src[s + te - ts] == 95
-        if own and mo[0].gf_ntp[f] == n and mlg_impl_trait_end(m, ts, te, s + te - ts + 1) > 0 {
+        if own and mo[0].gf_ntp[f] == n and mlg_impl_trait_end(m, ts, te, s + te - ts + 1) > 0 and mn_fits(m, mo, f, targs, n) {
             let _r: i32 = mn_request(m, mo, 1, f, targs, n)
         }
         f = f + 1

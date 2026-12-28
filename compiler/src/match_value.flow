@@ -1,0 +1,262 @@
+# @module compiler.match_value
+# @means  Names the value of a match that is part of a larger expression, so
+#         that the match itself is what a `let` is given.
+#
+#   println("got", match e { Load.Got(v) => v, _ => 0 })
+#
+# becomes, on the same line,
+#
+#   let __value1 = match e { Load.Got(v) => v, _ => 0 } println("got", __value1)
+#
+# The match then runs before the rest of its statement. That is only done when
+# nothing before it in the statement can tell: a call, a `?`, an `and` or an
+# `or` in front of it leaves it as it is, and so does a condition. Those are
+# reported where the match is read.
+
+import .src_scan { scan_before, scan_close, scan_ident_end, scan_is_ident, scan_opaque_end, scan_operand_start, scan_skip, scan_type_end, scan_word_is }
+import .bytebuf { ByteBuf, bb_new, bb_free, bb_puts, bb_put_i32, bb_put_span }
+
+extern {
+    function calloc(n: i64, size: i64) -> ptr<u8>
+    function free(p: ptr<u8>) -> void
+}
+
+# The brackets open at a place, the innermost last.
+struct OpenBrackets {
+    at: array<i32, 256>,
+    n: i32
+}
+
+function mv_is_op(c: i32) -> bool {
+    return c == 43 or c == 45 or c == 42 or c == 47 or c == 37
+}
+
+# Whether the word that ends at b, its last byte, is w.
+function mv_word_ends(src: ptr<u8>, b: i32, w: string, len: i32) -> bool {
+    return b + 1 >= len and scan_word_is(src, b + 1 - len, b + 1, w) and (b + 1 == len or scan_is_ident(src[b - len] as i32) == false)
+}
+
+# The words that make what follows part of something larger.
+function mv_word_joins(src: ptr<u8>, b: i32) -> bool {
+    return mv_word_ends(src, b, "if", 2) or mv_word_ends(src, b, "elif", 4) or mv_word_ends(src, b, "while", 5) or mv_word_ends(src, b, "and", 3) or mv_word_ends(src, b, "or", 2) or mv_word_ends(src, b, "not", 3) or mv_word_ends(src, b, "in", 2) or mv_word_ends(src, b, "match", 5) or mv_word_ends(src, b, "defer", 5) or mv_word_ends(src, b, "else", 4)
+}
+
+# Whether the match at i is part of a larger expression.
+export function match_is_inner(src: ptr<u8>, i: i32) -> bool {
+    let b: i32 = scan_before(src, i)
+    if b < 0 {
+        return false
+    }
+    let c: i32 = src[b] as i32
+    if c == 40 or c == 91 or c == 44 or c == 58 or mv_is_op(c) {
+        return true
+    }
+    return mv_word_ends(src, b, "if", 2) or mv_word_ends(src, b, "elif", 4) or mv_word_ends(src, b, "while", 5) or mv_word_ends(src, b, "and", 3) or mv_word_ends(src, b, "or", 2) or mv_word_ends(src, b, "not", 3)
+}
+
+# Where the `let` starts whose `=` is at eq, or -1 when that is no let.
+function mv_let(src: ptr<u8>, eq: i32, n: i32) -> i32 {
+    let mut i: i32 = eq - 1
+    while i > 0 and src[i] != 10 {
+        if scan_word_is(src, i, n, "let") and scan_is_ident(src[i - 1] as i32) == false {
+            let mut k: i32 = scan_skip(src, i + 3, n)
+            if scan_word_is(src, k, n, "mut") {
+                k = scan_skip(src, k + 3, n)
+            }
+            k = scan_skip(src, scan_ident_end(src, k, n), n)
+            if k < n and src[k] == 58 {
+                k = scan_skip(src, scan_type_end(src, scan_skip(src, k + 1, n), n), n)
+            }
+            return if k == eq { i } else { 0 - 1 }
+        }
+        i = i - 1
+    }
+    return 0 - 1
+}
+
+# Where the statement around the match at i starts, or -1 when the match has
+# to stay. `open` holds the brackets open at i.
+function mv_statement(src: ptr<u8>, i: i32, n: i32, open: ptr<OpenBrackets>) -> i32 {
+    # The outermost `(` or `[` of the expression.
+    let mut start: i32 = i
+    let mut k: i32 = open.n
+    while k > 0 and src[open.at[k - 1]] != 123 {
+        k = k - 1
+        start = open.at[k]
+    }
+    let nested: i32 = open.n - k
+    if start < i and start > 0 and (scan_is_ident(src[start - 1] as i32) or src[start - 1] == 62 or src[start - 1] == 41 or src[start - 1] == 93) {
+        if mv_word_joins(src, start - 1) {
+            return 0 - 1
+        }
+        if mv_word_ends(src, start - 1, "return", 6) == false {
+            start = scan_operand_start(src, start)
+        }
+    }
+    let mut steps: i32 = 0
+    let mut found: bool = false
+    while found == false {
+        steps = steps + 1
+        let b: i32 = scan_before(src, start)
+        if b < 0 or steps > 64 {
+            return 0 - 1
+        }
+        let c: i32 = src[b] as i32
+        let mut line: bool = false
+        let mut j: i32 = b + 1
+        while j < start {
+            line = line or src[j] == 10
+            j = j + 1
+        }
+        if c == 123 or c == 125 or c == 59 {
+            found = true
+        } elif c == 61 {
+            let was: u8 = src[b - 1]
+            if was == 61 or was == 33 or was == 60 or was == 62 {
+                return 0 - 1
+            }
+            let at: i32 = mv_let(src, b, n)
+            let mut end: i32 = b
+            if at < 0 and mv_is_op(was as i32) {
+                end = b - 1
+            }
+            start = if at >= 0 { at } else { scan_operand_start(src, scan_before(src, end) + 1) }
+            found = true
+        } elif mv_word_ends(src, b, "return", 6) {
+            start = b - 5
+            found = true
+        } elif mv_is_op(c) {
+            let end: i32 = scan_before(src, b) + 1
+            let at: i32 = scan_operand_start(src, end)
+            if at >= end {
+                return 0 - 1
+            }
+            start = at
+        } elif mv_word_joins(src, b) or c == 62 or c == 60 or c == 44 or c == 58 or c == 40 or c == 91 or c == 124 or c == 38 or c == 33 {
+            return 0 - 1
+        } elif line or scan_is_ident(c) or c == 41 or c == 93 or c == 34 or c == 63 {
+            found = true
+        } else {
+            return 0 - 1
+        }
+    }
+    # What runs before the match.
+    let mut calls: i32 = 0
+    let mut j: i32 = start
+    while j < i {
+        let past: i32 = scan_opaque_end(src, j, i)
+        if past > j {
+            j = past
+            continue
+        }
+        if src[j] == 40 {
+            calls = calls + 1
+        }
+        if src[j] == 63 or src[j] == 38 or src[j] == 124 or src[j] == 123 {
+            return 0 - 1
+        }
+        if scan_is_ident(src[j] as i32) {
+            if scan_word_is(src, j, n, "and") or scan_word_is(src, j, n, "or") or scan_word_is(src, j, n, "if") {
+                return 0 - 1
+            }
+            j = scan_ident_end(src, j, n)
+            continue
+        }
+        j = j + 1
+    }
+    # Those the match is an argument of start after it.
+    k = open.n - nested
+    while k < open.n {
+        if src[open.at[k]] == 40 {
+            calls = calls - 1
+        }
+        k = k + 1
+    }
+    return if calls > 0 { 0 - 1 } else { start }
+}
+
+# The end of the match at i, or i when it has no arms.
+function mv_end(src: ptr<u8>, i: i32, n: i32) -> i32 {
+    let mut k: i32 = scan_skip(src, i + 5, n)
+    while k < n and src[k] != 123 {
+        let past: i32 = scan_opaque_end(src, k, n)
+        if past > k {
+            k = past
+        } elif src[k] == 40 or src[k] == 91 {
+            k = scan_close(src, k, n)
+        } else {
+            k = k + 1
+        }
+    }
+    return if k < n { scan_close(src, k, n) } else { i }
+}
+
+# Name the inner matches of src[0..n]. Returns the new length, or -1 when src
+# has no room.
+export function match_value_in_place(src: ptr<u8>, n0: i32, cap: i32) -> i32 {
+    let open: ptr<OpenBrackets> = calloc(1, sizeof<OpenBrackets>()) as ptr<OpenBrackets>
+    let mut n: i32 = n0
+    let mut count: i32 = 0
+    let mut i: i32 = 0
+    while i < n {
+        let past: i32 = scan_opaque_end(src, i, n)
+        if past > i {
+            i = past
+            continue
+        }
+        let c: i32 = src[i] as i32
+        if (c == 40 or c == 91 or c == 123) and open.n < 256 {
+            open.at[open.n] = i
+            open.n = open.n + 1
+        }
+        if (c == 41 or c == 93 or c == 125) and open.n > 0 {
+            open.n = open.n - 1
+        }
+        if scan_is_ident(c) == false {
+            i = i + 1
+            continue
+        }
+        if scan_word_is(src, i, n, "match") == false or match_is_inner(src, i) == false {
+            i = scan_ident_end(src, i, n)
+            continue
+        }
+        let end: i32 = mv_end(src, i, n)
+        let start: i32 = if end > i { mv_statement(src, i, n, open) } else { 0 - 1 }
+        if start < 0 {
+            i = scan_ident_end(src, i, n)
+            continue
+        }
+        count = count + 1
+        let out: ptr<ByteBuf> = bb_new(n + 256)
+        bb_put_span(out, src, 0, start)
+        bb_puts(out, "let __value")
+        bb_put_i32(out, count)
+        bb_puts(out, " = ")
+        bb_put_span(out, src, i, end)
+        bb_puts(out, " ")
+        bb_put_span(out, src, start, i)
+        bb_puts(out, "__value")
+        bb_put_i32(out, count)
+        bb_put_span(out, src, end, n)
+        if out.len + 1 > cap {
+            bb_free(out)
+            free(open as ptr<u8>)
+            return 0 - 1
+        }
+        n = out.len
+        let mut k: i32 = 0
+        while k < n {
+            src[k] = out.p[k]
+            k = k + 1
+        }
+        src[n] = 0
+        bb_free(out)
+        # On from the `let`, inside the match and then in the statement.
+        while open.n > 0 and open.at[open.n - 1] >= start {
+            open.n = open.n - 1
+        }
+        i = start + 3
+    }
+    free(open as ptr<u8>)
+    return n
+}

@@ -1,0 +1,57 @@
+# A trait for List<T> and Option<T> whose items have the trait, nested.
+import std.list { List }
+import std.map { Map }
+import std.option { Option }
+import std.result { Result }
+trait Codec { function write(self) -> string }
+impl Codec for i32 { function write(self) -> string { return "i" + self } }
+impl Codec for string { function write(self) -> string { return "s'" + self + "'" } }
+impl<T: Codec> Codec for List<T> {
+    function write(self) -> string {
+        let mut out = "["
+        for x in self { out += x.write() }
+        return out + "]"
+    }
+}
+impl<T: Codec> Codec for Option<T> {
+    function write(self) -> string {
+        return match self { Option.Some(v) => v.write(), Option.None => "-" }
+    }
+}
+function save<T: Codec>(x: T) -> string { return "<" + x.write() + ">" }
+struct Table<R> { rows: List<R>, by: Map<string, i32> }
+impl<R> Table<R> {
+    function new() -> Table<R> { return Table { rows: List.new(), by: Map.new() } }
+    function put(&self, key: string, r: R) -> Result<i32, string> {
+        if self.by.has(key) { return Result.Err("dup " + key) }
+        self.by.set(key, self.rows.len)
+        self.rows.push(r)
+        return Result.Ok(self.rows.len)
+    }
+    function get(self, key: string) -> Option<R> {
+        return match self.by.get(key) { Option.Some(i) => Option.Some(self.rows[i]), Option.None => Option.None }
+    }
+    function where(self, f: (R) -> bool) -> List<R> {
+        let mut out: List<R> = List.new()
+        for r in self.rows { if f(r) { out.push(r) } }
+        return out
+    }
+}
+struct User { name: string, age: i32 }
+function load(t: ptr<Table<User>>) -> Result<i32, string> {
+    t.put("a", User { name: "Ann", age: 31 })?
+    t.put("b", User { name: "Bo", age: 17 })?
+    let n = t.put("c", User { name: "Cy", age: 45 })?
+    t.put("a", User { name: "Al", age: 1 })?
+    return Result.Ok(n)
+}
+function main() -> i32 {
+    let mut xs: List<List<i32>> = List.new()
+    for i in 1..3 { let mut row: List<i32> = List.new() for j in 0..i { row.push(j * i) } xs.push(row) }
+    println(save(xs), save(7), save("x"), save(xs[1].at(0)))
+    let mut t: Table<User> = Table.new()
+    match load(&t) { Result.Ok(n) => println("loaded", n), Result.Err(e) => println("failed", e) }
+    for u in t.where(|u: User| -> bool { return u.age >= 18 }) { println(u.name, u.age) }
+    println(match t.get("b") { Option.Some(u) => u.name, Option.None => "?" }, t.get("z").is_some())
+    return 0
+}

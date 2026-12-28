@@ -1,0 +1,12 @@
+exit 0
+stdout one
+stdout get 3
+stdout got 3 5
+stdout get 4
+stdout 47
+stdout get 0
+stdout 41 412 4 18 a one z a more z
+stdout 0 zero
+stdout 1 some
+stdout over lines both
+stdout said one

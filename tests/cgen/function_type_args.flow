@@ -1,0 +1,49 @@
+# A function type as a type argument, and closures that make closures.
+import std.list { List }
+import std.map { Map }
+import std.option { Option }
+
+struct Box<T> { v: T }
+struct Two<A, B> { a: A, b: B }
+
+function mk(k: i32) -> (i32) -> i32 { return |x: i32| -> i32 { return x * k } }
+function half(x: i32) -> f64 { return (x as f64) / 2.0 }
+function apply<T, U>(x: T, f: (T) -> U) -> U { return f(x) }
+function map_all<T, U>(xs: &[T], f: (T) -> U) -> List<U> {
+    let mut out: List<U> = List.new()
+    for x in xs { out.push(f(x)) }
+    return out
+}
+
+function main() -> i32 {
+    # Two boxes whose functions differ in the result alone are two types.
+    let b: Box<(i32) -> i32> = Box { v: |x: i32| -> i32 { return x + 1 } }
+    let h: Box<(i32) -> f64> = Box { v: half }
+    println(b.v(4), h.v(5))
+    let t: Two<(i32) -> i32, string> = Two { a: mk(3), b: "three" }
+    println(t.a(5), t.b)
+
+    let mut fs: List<(i32) -> i32> = List.new()
+    for i in 1..4 { fs.push(mk(i)) }
+    let base = 100
+    fs.push(|x: i32| -> i32 { return x + base })
+    for f in fs { print(f(10), "") }
+    println(fs[1](7), fs.len)
+
+    let mut ops: Map<string, (i32, i32) -> i32> = Map.new()
+    ops.set("add", |a: i32, b: i32| -> i32 { return a + b })
+    ops.set("mul", |a: i32, b: i32| -> i32 { return a * b })
+    for name in ["add", "mul"] {
+        match ops.get(name) {
+            Option.Some(f) => println(name, f(6, 7)),
+            Option.None => println(name, "missing")
+        }
+    }
+
+    let scaled = |k: i32| -> (i32) -> i32 { return |x: i32| -> i32 { return x * k + base } }
+    let g = scaled(3)
+    println(g(4), apply(5, scaled)(2), apply(4, mk)(4))
+    for f in map_all([1, 2], scaled) { print(f(10), "") }
+    println("")
+    return 0
+}

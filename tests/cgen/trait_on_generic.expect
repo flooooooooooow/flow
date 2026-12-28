@@ -1,0 +1,6 @@
+exit 0
+stdout <[[i0][i0i2]]> <i7> <s'x'> <i0>
+stdout failed dup a
+stdout Ann 31
+stdout Cy 45
+stdout Bo 0

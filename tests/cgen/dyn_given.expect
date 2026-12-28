@@ -1,0 +1,13 @@
+exit 0
+stdout square 4.000000
+stdout circle 3.000000
+stdout 7.000000 12.000000
+stdout 7.000000 square
+stdout circle 3.000000
+stdout circle 3.000000
+stdout circle 3.000000
+stdout circle 3.000000
+stdout square 25.000000
+stdout square 25.000000
+stdout circle 3.000000
+stdout square 25.000000

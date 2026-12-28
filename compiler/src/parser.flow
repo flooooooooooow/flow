@@ -694,8 +694,43 @@ function flowc_parse_match_arm_ext(p: ptr<Parser>) -> i32
 function flowc_parser_at_unit_decl(p: Parser) -> i32
 function flowc_parse_unit_decl(p: ptr<Parser>) -> i32
 
-# Whether the name that ends at k is called there: `f(` or `f<T>(`.
-function flowc_parser_calls_at(src: ptr<u8>, k: i32) -> bool {
+# Whether the `(` at k starts a function type, `(A, B) -> R`, and no value.
+function flowc_parser_fn_type_at(src: ptr<u8>, k: i32) -> bool {
+    let mut depth: i32 = 0
+    let mut i: i32 = k
+    while src[i] != 0 and src[i] != 10 {
+        if src[i] == 40 { depth = depth + 1 }
+        if src[i] == 41 { depth = depth - 1 }
+        i = i + 1
+        if depth == 0 { break }
+    }
+    while src[i] == 32 or src[i] == 9 {
+        i = i + 1
+    }
+    return src[i] == 45 and src[i + 1] == 62
+}
+
+# Whether a type argument in an expression starts at the current token.
+function flowc_parser_at_type_arg(p: Parser) -> bool {
+    if flowc_parser_check(p, TOK_IDENT) == 1 {
+        return true
+    }
+    return flowc_parser_check(p, TOK_LPAREN) == 1 and flowc_parser_fn_type_at(p.lex.input, p.cur.start)
+}
+
+# The first byte at or after k that is no space or tab.
+function flowc_parser_past_blanks(src: ptr<u8>, k: i32) -> i32 {
+    let mut i: i32 = k
+    while src[i] == 32 or src[i] == 9 {
+        i = i + 1
+    }
+    return i
+}
+
+# Whether a statement starts with the name that ends at k: `f(`, `f<T>(`,
+# `P { x: 1 }`, `Kind.One` or `Total = 2`. A unit has none of these after it: the
+# brace after `10 Meter` opens a block, and no block starts with `name:`.
+function flowc_parser_starts_here(src: ptr<u8>, k: i32) -> bool {
     let mut i: i32 = k
     if src[i] == 60 {
         let mut depth: i32 = 0
@@ -706,7 +741,30 @@ function flowc_parser_calls_at(src: ptr<u8>, k: i32) -> bool {
             if depth == 0 { break }
         }
     }
-    return src[i] == 40
+    if src[i] == 40 {
+        return true
+    }
+    if src[i] == 46 {
+        return src[i + 1] != 46
+    }
+    i = flowc_parser_past_blanks(src, i)
+    if src[i] == 61 {
+        return src[i + 1] != 61 and src[i + 1] != 62
+    }
+    if src[i] != 123 {
+        return false
+    }
+    i = i + 1
+    while src[i] == 10 or src[i] == 13 or src[i] == 32 or src[i] == 9 {
+        i = i + 1
+    }
+    let first: i32 = i
+    while flowc_lex_is_alnum(src[i] as i32) == 1 or src[i] == 95 {
+        i = i + 1
+    }
+    let named: bool = i > first
+    i = flowc_parser_past_blanks(src, i)
+    return named and src[i] == 58
 }
 
 # Quantity literal: a number followed on the same line by an identifier
@@ -730,7 +788,7 @@ function flowc_parse_quantity(p: ptr<Parser>, lit: i32, lit_end: i32) -> i32 {
         }
         k = k + 1
     }
-    if flowc_parser_calls_at(inp, ue) {
+    if flowc_parser_starts_here(inp, ue) {
         # `n = 1 Counter_next(&c)`: the next statement on the same line.
         return lit
     }
@@ -906,7 +964,7 @@ function flowc_parse_atom(p: ptr<Parser>) -> i32 {
                             if flowc_parser_check(p[0], TOK_COMMA) == 1 {
                                 flowc_parser_advance(p)
                             } else {
-                                if flowc_parser_check(p[0], TOK_IDENT) == 1 {
+                                if flowc_parser_at_type_arg(p[0]) {
                                     let ty: i32 = flowc_parse_type(p)
                                     if ty != AST_NONE {
                                         pending_type_args = flowc_ast_chain_push(&p[0].arena, pending_type_args, ty)
@@ -1064,12 +1122,14 @@ function flowc_parse_atom(p: ptr<Parser>) -> i32 {
     # Lambda: |params| -> ret_type { body }
     # Stage-A: parse and lower to a static function, return an AST_IDENT
     # referencing the generated function name.
-    if tok.kind == TOK_BAR {
+    # `||` where a value starts is a lambda without parameters.
+    if tok.kind == TOK_BAR or tok.kind == TOK_BARBAR {
         let lam_start: i32 = tok.start
+        let bare: bool = tok.kind == TOK_BARBAR
         flowc_parser_advance(p)
         # Parse parameters: |x: i32, y: i32|
         let mut params: i32 = AST_NONE
-        if flowc_parser_check(p[0], TOK_BAR) == 0 {
+        if bare == false and flowc_parser_check(p[0], TOK_BAR) == 0 {
             let mut loop: i32 = 1
             while loop == 1 {
                 if flowc_parser_is_name(p[0]) == 0 {
@@ -1106,7 +1166,7 @@ function flowc_parse_atom(p: ptr<Parser>) -> i32 {
                 }
             }
         }
-        if flowc_parser_eat(p, TOK_BAR) == 0 {
+        if bare == false and flowc_parser_eat(p, TOK_BAR) == 0 {
             return AST_NONE
         }
         # Optional return type: -> type
@@ -1327,7 +1387,7 @@ function flowc_parse_postfix(p: ptr<Parser>) -> i32 {
                         flowc_parser_advance(p)
                     } elif flowc_parser_check(p[0], TOK_COMMA) == 1 {
                         flowc_parser_advance(p)
-                    } elif flowc_parser_check(p[0], TOK_IDENT) == 1 {
+                    } elif flowc_parser_at_type_arg(p[0]) {
                         let ty: i32 = flowc_parse_type(p)
                         if ty != AST_NONE {
                             type_args = flowc_ast_chain_push(&p[0].arena, type_args, ty)

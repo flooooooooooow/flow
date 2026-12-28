@@ -1,0 +1,37 @@
+# A match as part of a larger expression.
+import std.option { Option }
+
+struct P { x: i32, y: i32 }
+
+function get(n: i32) -> Option<i32> {
+    println("get", n)
+    return if n > 0 { Option.Some(n) } else { Option.None }
+}
+function two(a: i32, b: i32) -> i32 { return a * 10 + b }
+function word(k: i32) -> string {
+    return "a " + match k { 1 => "one", _ => "more" } + " z"
+}
+
+function main() -> i32 {
+    let k = 1
+    println(match k { 1 => "one", _ => "more" })
+    println("got", match get(3) { Option.Some(u) => u, Option.None => 0 }, 5)
+    println(two(match get(4) { Option.Some(u) => u, Option.None => 0 }, 7))
+    let a = 1 + match get(0) { Option.Some(u) => u, Option.None => 40 }
+    let b: i32 = two(a, match k { 1 => 2, _ => 3 })
+    let v = [match k { 1 => 4, _ => 5 }, 3]
+    let mut t = 0
+    t += two(1, match k { 1 => 8, _ => 9 })
+    println(a, b, v[0], t, word(1), word(2))
+    for i in 0..2 { println(i, match i { 0 => "zero", _ => "some" }) }
+    println(
+        "over lines",
+        match k {
+            1 => match a { 41 => "both", _ => "first" },
+            _ => "none"
+        }
+    )
+    let say = || -> void { println("said", match k { 1 => "one", _ => "more" }) }
+    say()
+    return 0
+}

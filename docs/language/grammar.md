@@ -77,7 +77,7 @@ for_stmt       ::= ("parallel")? "for" IDENTIFIER "in" range_expr block
 range_expr     ::= expression "to" expression ("step" expression)?
 handle_stmt    ::= "handle" expression "with" "{" handler_case* "}"
 match_stmt     ::= "match" expression "{" (match_case | default_case)* "}"
-match_value    ::= match_stmt            # after `let x =`, `x =` and `return`
+match_value    ::= match_stmt            # after `let x =`, `x =` and `return`, and inside an expression
 match_case     ::= match_pattern ("if" expression)? "=>" (block | statement) ","?
 default_case   ::= "default" block
 match_pattern  ::= pattern_atom ("|" pattern_atom)*

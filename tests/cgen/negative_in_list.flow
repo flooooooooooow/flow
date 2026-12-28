@@ -1,0 +1,15 @@
+# A list with a negative number has the type its other numbers give it.
+function largest<T>(xs: &[T]) -> T {
+    let mut m = xs[0]
+    for x in xs { if x > m { m = x } }
+    return m
+}
+function total(xs: &[f64]) -> f64 {
+    let mut t = 0.0
+    for x in xs { t += x }
+    return t
+}
+function main() -> i32 {
+    println(largest([1.5, -9.25]), largest([-3, -7]), total([-0.5, 2.0, -1.0]))
+    return 0
+}

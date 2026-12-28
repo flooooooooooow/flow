@@ -1,0 +1,45 @@
+# A number that ends a statement, with a name that starts the next one on the
+# same line. A name after a number is a unit only when nothing starts with it.
+unit Meter
+
+struct Point { x: i32 }
+struct Pair<T> { a: T, b: T }
+enum Move { Left(i32), Stay }
+
+let mut Total: i32 = 0
+
+function step(n: i32) -> Move {
+    let mut b = 0
+    return match n {
+        0 => { b += 1 Move.Left(b) },
+        _ => { b = 2 Move.Stay }
+    }
+}
+
+function point(n: i32) -> Point {
+    let mut b = 0
+    return match n {
+        0 => { b += 1 Point { x: b } },
+        _ => { b = 7 Point { x: b } }
+    }
+}
+
+function pair(n: i32) -> Pair<i32> {
+    let mut b = n
+    b += 1 Total = 5
+    return Pair { a: b, b: Total }
+}
+
+function near(d: Meter) -> bool {
+    if d < 10.0 Meter { return true }
+    return false
+}
+
+function main() -> i32 {
+    match step(0) { Move.Left(n) => println("left", n), Move.Stay => println("stay") }
+    match step(1) { Move.Left(n) => println("left", n), Move.Stay => println("stay") }
+    let p = pair(3)
+    println(point(0).x, point(1).x, p.a, p.b)
+    println(near(3.0 Meter), near(30.0 Meter))
+    return 0
+}

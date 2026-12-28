@@ -1,0 +1,28 @@
+# Trait methods of a loop item, an element and a copy, all of a bounded type.
+import std.list { List }
+import std.option { Option }
+trait Area { function area(self) -> f64 function name(self) -> string }
+struct Sq { s: f64 }
+struct Ci { r: f64 }
+impl Area for Sq { function area(self) -> f64 { return self.s * self.s } function name(self) -> string { return "sq" } }
+impl Area for Ci { function area(self) -> f64 { return self.r * 3.0 } function name(self) -> string { return "ci" } }
+function biggest<T: Area>(xs: &[T]) -> Option<T> {
+    if len(xs) == 0 { return Option.None }
+    let mut best = xs[0]
+    for x in xs { if x.area() > best.area() { best = x } }
+    return Option.Some(best)
+}
+function names<T: Area>(xs: List<T>) -> string {
+    let mut s = ""
+    for i, x in xs { if i > 0 { s += "," } s += x.name() + x.area() }
+    let first = xs[0]
+    let same = first
+    return s + ":" + same.name()
+}
+function main() -> i32 {
+    match biggest([Sq { s: 2.0 }, Sq { s: 5.0 }, Sq { s: 1.0 }]) { Option.Some(b) => println(b.s), Option.None => println("none") }
+    let mut cs: List<Ci> = List.new()
+    cs.push(Ci { r: 1.0 }) cs.push(Ci { r: 2.0 })
+    println(names(cs))
+    return 0
+}

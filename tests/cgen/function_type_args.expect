@@ -1,0 +1,8 @@
+exit 0
+stdout 5 2.500000
+stdout 15 three
+stdout 10 20 30 110 14 4
+stdout add 13
+stdout mul 42
+stdout 112 110 16
+stdout 110 120 

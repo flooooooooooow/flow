@@ -27,6 +27,7 @@ import .sem_util {
 }
 
 import .impl_lower { StaticTable, static_table_merge, static_table_scan }
+import .match_value { match_is_inner }
 import .src_scan {
     scan_angle_end, scan_before, scan_close, scan_ident_end, scan_is_ident, scan_is_space, scan_item_end,
     scan_opaque_end, scan_skip, scan_text, scan_trim, scan_type_end, scan_word_is
@@ -852,6 +853,11 @@ function en_match(p: ptr<EnumPass>, i: i32, stop: i32) -> i32 {
     if dotted == false and en_is_int(en_declared(src, s, scan_trim(src, s, open), i)) {
         free(a as ptr<u8>)
         return i
+    }
+    if match_is_inner(src, i) {
+        en_error(p, i, "a match gives its value to a `let`, an assignment or a `return`: put it in a `let` first")
+        free(a as ptr<u8>)
+        return end
     }
     if a[0].run_on > 0 {
         en_error(p, a[0].run_on, "arms on one line need a comma between them, or braces around each")
