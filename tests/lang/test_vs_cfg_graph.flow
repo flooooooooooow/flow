@@ -23,6 +23,8 @@ function main() -> i32 {
     if validate_graph(&g) { return 4 }
     g.right[branch] = condition
     if validate_graph(&g) { return 5 }
+    g.right[branch] = branch
+    if validate_graph(&g) { return 13 }
     g.right[branch] = alternate
     g.left[branch] = x
     if validate_graph(&g) { return 6 }

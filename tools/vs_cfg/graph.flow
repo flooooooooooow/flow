@@ -120,7 +120,7 @@ export function validate_graph(g: ptr<CfgGraph>) -> bool {
             result = TYPE_BOOL
         } elif op == CFG_NOT && ta == TYPE_BOOL && b == 0 {
             result = TYPE_BOOL
-        } elif op == CFG_BRANCH && ta == TYPE_BOOL && b > pc + 1 {
+        } elif op == CFG_BRANCH && ta == TYPE_BOOL && b >= pc + 1 {
             if !cfg_edge(pc, b, g.count, available, &reached[0], &incoming[0]) { return false }
         } elif op == CFG_JUMP && b == 0 {
             if !cfg_edge(pc, a, g.count, available, &reached[0], &incoming[0]) { return false }
