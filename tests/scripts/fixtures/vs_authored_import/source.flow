@@ -1,6 +1,8 @@
 import "compiler/src/lexer.flow"
 import "compiler/src/token.flow"
 import "tests/mlir_commands/typed_increment_certificate_format.flow"
+import "tests/scripts/fixtures/vs_executable_x86/authored_assertions.flow"
+import "tests/scripts/fixtures/vs_executable_x86/authored_expression.flow"
 import "tools/flow_cli/sys.flow"
 import "tools/vs_executable/io.flow"
 
@@ -11,6 +13,9 @@ export struct ImportFunction {
     parameter: string,
     callee: string,
     literal: i32,
+    start: i32,
+    end: i32,
+    assertions: AuthoredExpression,
 }
 
 export struct ImportClosure {
@@ -97,11 +102,15 @@ function import_read_function(source: Bytes, dependency: string, op: string, f: 
     let mut r: ImportReader = ImportReader { lex: lex, next: next }
     if dependency != "" && (!import_take(&r, "import") || r.next.kind != TOK_STRING ||
         !import_take(&r, "\"" + dependency + "\"")) { return false }
+    let start: i32 = r.next.start
     if !import_words(&r, "export function") { return false }
     let symbol: string = import_name(&r)
     if symbol == "" || symbol == "main" || !import_take(&r, "(") { return false }
     let parameter: string = import_name(&r)
     if parameter == "" || parameter == "result" || !import_words(&r, ": u8 ) -> u8 {") { return false }
+    f.assertions.count = 0
+    f.assertions.assertion_count = 0
+    if !authored_byte_assertions(&r.lex, &r.next, &f.assertions, parameter, "") { return false }
     let mut callee: string = ""
     let mut local: string = ""
     if dependency == "" {
@@ -116,13 +125,20 @@ function import_read_function(source: Bytes, dependency: string, op: string, f: 
     if r.next.kind != TOK_INT || literal < 0 { return false }
     import_advance(&r)
     if dependency != "" {
-        if !import_take(&r, "return") { return false }
+        if !authored_byte_assertions(&r.lex, &r.next, &f.assertions, parameter, local) ||
+            !import_take(&r, "return") { return false }
         callee = import_name(&r)
         if callee == "" || callee == local || callee == parameter ||
             !import_words(&r, "( " + local + " )") { return false }
     }
+    let end: i32 = r.next.end
     if !import_take(&r, "}") || r.next.kind != TOK_EOF || r.next.start != source.len as i32 { return false }
-    f[0] = ImportFunction { symbol: symbol, parameter: parameter, callee: callee, literal: literal }
+    f.symbol = symbol
+    f.parameter = parameter
+    f.callee = callee
+    f.literal = literal
+    f.start = start
+    f.end = end
     return true
 }
 
@@ -169,6 +185,9 @@ export function import_scan(root: string, approval: Bytes, c: ptr<ImportClosure>
         let op: string = if i == 0 { "+" } else { "^" }
         if !import_read_function(c.sources[i], dependency, op, &c.functions[i]) {
             return "unsupported source or import at " + c.names[i]
+        }
+        if !authored_module_assertions_match(c.sources[i], dependency != "", &c.functions[i].assertions) {
+            return "compiler and checker source assertions differ at " + c.names[i]
         }
         for j in 0..i {
             if c.functions[j].symbol == c.functions[i].symbol { return "duplicate function symbol" }

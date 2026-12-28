@@ -4,7 +4,7 @@ import std.process { ProcCmd, ProcResult, proc_arg, proc_argc, proc_argv, proc_c
 
 const FRAME_BYTES: i32 = 64
 const FRAMES: i32 = 10368
-const LAYOUT_HASH: string = "a77d431f389cca9e0f58de6c5951c322af140c846b19d07fde91fd85b71178bc"
+const LAYOUT_HASH: string = "aa30f2b3070c6fb85d37817e843e109b808b3637a9b3ca20c53e7943968cc58d"
 const TAIL_ADVANCE: string = "  ch->tail = FLOW_CHECKED_MOD(((ch->tail + 1)), (ch->capacity));"
 const STALLED_TAIL: string = "  ch->tail = ch->tail;"
 
