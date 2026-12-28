@@ -127,8 +127,18 @@ struct DvStruct {
     fdef_e: [i32; 64],
     path_s: i32,
     path_e: i32,
-    fomit: [i32; 64]
+    fomit: [i32; 64],
+    # `@attr(name, name: value)` on a field, for templates: how many the
+    # field has, and for attribute k of field f the spans of its name and
+    # its value at [f * 4 + k]. A value span is empty for a bare name.
+    fa_n: [i32; 64],
+    fa_ns: [i32; 256],
+    fa_ne: [i32; 256],
+    fa_vs: [i32; 256],
+    fa_ve: [i32; 256]
 }
+
+const DV_MAX_ATTRS: i32 = 4
 
 function dv_is_ident(c: i32) -> i32 {
     if c >= 97 and c <= 122 { return 1 }
@@ -497,6 +507,11 @@ function dv_tpl_test(tb: ptr<u8>, s0: i32, e0: i32, src: ptr<u8>, st: ptr<DvStru
     }
     let ts: i32 = st[0].ftype_s[f]
     let te: i32 = st[0].ftype_e[f]
+    # `attr name`: the field carries that name in an @attr.
+    if e - s > 5 and dv_at(tb, s, e, "attr ") == 1 {
+        if dv_attr_find(tb, s + 5, e, src, st, f) >= 0 { return 1 }
+        return 0
+    }
     # On an enum: a variant with a payload, or one without.
     if dv_span_is(tb, s, e, "payload") == 1 { if dv_on_enum == 1 and ts >= 0 { return 1 } return 0 }
     if dv_span_is(tb, s, e, "unit") == 1 { if dv_on_enum == 1 and ts < 0 { return 1 } return 0 }
@@ -616,7 +631,7 @@ function dv_tpl_emit(out: ptr<u8>, o0: i32, cap: i32, tb: ptr<u8>, s: i32, e: i3
                 continue
             }
             if f < 0 {
-                puts("flowc: derive template: $field, $type, $index, $sep and $if go inside $each { }, and the other placeholders are $Name, $count and $$")
+                puts("flowc: derive template: $field, $type, $index, $attr, $sep and $if go inside $each { }, and the other placeholders are $Name, $count and $$")
                 return 0 - 2
             }
             if dv_at(tb, k + 1, e, "field") == 1 {
@@ -632,6 +647,21 @@ function dv_tpl_emit(out: ptr<u8>, o0: i32, cap: i32, tb: ptr<u8>, s: i32, e: i3
             if dv_at(tb, k + 1, e, "index") == 1 {
                 o = dv_put_int(out, o, cap, f)
                 k = k + 6
+                continue
+            }
+            if dv_at(tb, k + 1, e, "attr(") == 1 {
+                # The value the field gives that name in its @attr, or
+                # nothing when it gives none.
+                let arp: i32 = dv_close(tb, k + 5, e)
+                if arp < 0 {
+                    puts("flowc: derive template: $attr( has no closing parenthesis")
+                    return 0 - 2
+                }
+                let which: i32 = dv_attr_find(tb, k + 6, arp, src, st, f)
+                if which >= 0 {
+                    o = dv_span(out, o, cap, src, st[0].fa_vs[f * 4 + which], st[0].fa_ve[f * 4 + which])
+                }
+                k = arp + 1
                 continue
             }
             if dv_at(tb, k + 1, e, "args") == 1 {
@@ -689,7 +719,7 @@ function dv_tpl_emit(out: ptr<u8>, o0: i32, cap: i32, tb: ptr<u8>, s: i32, e: i3
                         }
                         holds = dv_tpl_test(tb, at + 4, rp, src, st, f)
                         if holds < 0 {
-                            puts("flowc: derive template: $if( ) tests string, bool, integer, float, number, struct, payload, unit, first, last, type == T or field == name, and ! turns a test around")
+                            puts("flowc: derive template: $if( ) tests string, bool, integer, float, number, struct, payload, unit, first, last, attr name, type == T or field == name, and ! turns a test around")
                             return 0 - 2
                         }
                         lb = dv_skip_blank(tb, rp + 1, e)
@@ -755,7 +785,7 @@ function dv_tpl_emit(out: ptr<u8>, o0: i32, cap: i32, tb: ptr<u8>, s: i32, e: i3
                 k = rp + 1
                 continue
             }
-            puts("flowc: derive template: the placeholders are $Name, $count, $each { }, $field, $type, $index, $args, $sep( ), $if( ) { } $else { } and $$")
+            puts("flowc: derive template: the placeholders are $Name, $count, $each { }, $field, $type, $index, $args, $attr( ), $sep( ), $if( ) { } $else { } and $$")
             return 0 - 2
         }
         if in_str == 1 {
@@ -814,6 +844,101 @@ function dv_tpl_emit(out: ptr<u8>, o0: i32, cap: i32, tb: ptr<u8>, s: i32, e: i3
     return o
 }
 
+# Parse the inside of `@attr(` for field f, from src[i]: names, each alone
+# or with `: value`, separated by commas. A value is a string or runs to
+# the next comma. Returns the index past the `)`, or -1 after printing why.
+function dv_parse_attr(src: ptr<u8>, i: i32, n: i32, st: ptr<DvStruct>, f: i32) -> i32 {
+    let mut j: i32 = i
+    while true {
+        j = dv_skip_ws(src, j, n)
+        if j >= n or src[j] == 10 {
+            return dv_fail("flowc: @derive: @attr(...) is not closed")
+        }
+        if src[j] == 41 {
+            return j + 1
+        }
+        if src[j] == 44 {
+            j = j + 1
+            continue
+        }
+        let ns: i32 = j
+        let ne: i32 = dv_ident_end(src, ns, n)
+        if ne == ns {
+            return dv_fail("flowc: @derive: write @attr(name) or @attr(name: value)")
+        }
+        let k: i32 = st[0].fa_n[f]
+        if k >= DV_MAX_ATTRS {
+            return dv_fail("flowc: @derive: a field takes at most 4 names in @attr")
+        }
+        let mut vs: i32 = ne
+        let mut ve: i32 = ne
+        j = dv_skip_ws(src, ne, n)
+        if j < n and src[j] == 58 {
+            j = dv_skip_ws(src, j + 1, n)
+            if j < n and src[j] == 34 {
+                # A string: the value is what is between the quotes.
+                j = j + 1
+                vs = j
+                while j < n and src[j] != 34 and src[j] != 10 {
+                    if src[j] == 92 {
+                        j = j + 1
+                    }
+                    j = j + 1
+                }
+                if j >= n or src[j] != 34 {
+                    return dv_fail("flowc: @derive: a string in @attr(...) is not closed")
+                }
+                ve = j
+                j = j + 1
+            } else {
+                vs = j
+                while j < n and src[j] != 44 and src[j] != 41 and src[j] != 10 {
+                    j = j + 1
+                }
+                ve = j
+                while ve > vs and (src[ve - 1] == 32 or src[ve - 1] == 9) {
+                    ve = ve - 1
+                }
+                if ve == vs {
+                    return dv_fail("flowc: @derive: write @attr(name: value)")
+                }
+            }
+        }
+        st[0].fa_ns[f * 4 + k] = ns
+        st[0].fa_ne[f * 4 + k] = ne
+        st[0].fa_vs[f * 4 + k] = vs
+        st[0].fa_ve[f * 4 + k] = ve
+        st[0].fa_n[f] = k + 1
+    }
+    return 0 - 1
+}
+
+# Which @attr name of field f is tb[s, e), or -1.
+function dv_attr_find(tb: ptr<u8>, s0: i32, e0: i32, src: ptr<u8>, st: ptr<DvStruct>, f: i32) -> i32 {
+    let s: i32 = dv_skip_blank(tb, s0, e0)
+    let e: i32 = dv_ident_end(tb, s, e0)
+    let mut k: i32 = 0
+    while k < st[0].fa_n[f] {
+        let ns: i32 = st[0].fa_ns[f * 4 + k]
+        let ne: i32 = st[0].fa_ne[f * 4 + k]
+        if ne - ns == e - s {
+            let mut same: i32 = 1
+            let mut q: i32 = 0
+            while q < e - s {
+                if src[ns + q] != tb[s + q] {
+                    same = 0
+                }
+                q = q + 1
+            }
+            if same == 1 {
+                return k
+            }
+        }
+        k = k + 1
+    }
+    return 0 - 1
+}
+
 # Parse the fields of the struct whose `{` is at src[lb], recording the span
 # of each field's `@json(...)` attributes. Returns the index past the closing `}`, or
 # -1 after printing why.
@@ -842,14 +967,27 @@ function dv_parse_fields(src: ptr<u8>, lb: i32, n: i32, st: ptr<DvStruct>) -> i3
         st[0].fshort_e[f] = 0 - 1
         st[0].fdef_s[f] = 0 - 1
         st[0].fdef_e[f] = 0 - 1
+        st[0].fa_n[f] = 0
         while j < n and src[j] == 64 {
             let attr: i32 = j
+            if dv_at(src, j, n, "@attr(") == 1 {
+                j = dv_parse_attr(src, j + 6, n, st, f)
+                if j < 0 {
+                    return 0 - 1
+                }
+                if st[0].fattr_s[f] < 0 {
+                    st[0].fattr_s[f] = attr
+                }
+                st[0].fattr_e[f] = j
+                j = dv_skip_blank(src, j, n)
+                continue
+            }
             if dv_at(src, j, n, "@json(") == 1 {
                 j = j + 6
             } elif dv_at(src, j, n, "@cli(") == 1 {
                 j = j + 5
             } else {
-                return dv_fail("flowc: @derive: a field takes @json(rename: \"key\", omit_empty) or @cli(short: \"n\", default: 1)")
+                return dv_fail("flowc: @derive: a field takes @json(rename: \"key\", omit_empty), @cli(short: \"n\", default: 1) or @attr(name, name: value)")
             }
             let mut closed: i32 = 0
             while closed == 0 {
@@ -1594,6 +1732,7 @@ function dv_parse_variants(src: ptr<u8>, lb: i32, n: i32, st: ptr<DvStruct>) -> 
         st[0].ftype_e[f] = 0 - 1
         st[0].fattr_s[f] = 0 - 1
         st[0].fattr_e[f] = 0 - 1
+        st[0].fa_n[f] = 0
         j = dv_skip_ws(src, ne, n)
         if j < n and src[j] == 40 {
             let ts: i32 = j + 1

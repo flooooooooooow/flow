@@ -53,8 +53,10 @@ line counts as they fall.
      through overloads, or with `$if(test) { } $else { }` on the field's
      type class, exact type, name or position. A template goes on an enum
      as well: a variant is a field, `$args` writes its pattern's binders,
-     and `payload` and `unit` are tests. Open for the owner: a test on a
-     field's attribute, and derives that run Flow code at compile time.
+     and `payload` and `unit` are tests. A field carries `@attr(name,
+     name: value)` for templates: `$if(attr name)` tests it and
+     `$attr(name)` writes its value. Open for the owner: derives that run
+     Flow code at compile time.
 2. **Refinement types.** `type Month = u8 where self >= 1 && self <= 12`.
    - Option A: integer range refinements only. A literal outside the range is
      a type error, `match` exhaustiveness uses the range, and a

@@ -469,6 +469,7 @@ function derive_your_own() -> i32 {
 | `$each { ... }` | The text between the braces, once for each field |
 | `$field`, `$type`, `$index` | Inside `$each`: the field's name, its type and its number from 0 |
 | `$sep(text)` | Inside `$each`: `text`, left out for the last field |
+| `$attr(name)` | Inside `$each`: the value the field gives `name` in its `@attr`, or nothing |
 | `$if(test) { ... }` | Inside `$each`: the text, when the test holds for the field. `$else $if(test) { ... }` and `$else { ... }` may follow |
 | `$$` | A dollar sign |
 
@@ -508,6 +509,7 @@ function main() -> i32 {
 | `type == T` | It is exactly `T` |
 | `field == name` | The field has that name |
 | `first`, `last` | The field is the first or the last |
+| `attr name` | The field has `name` in its `@attr` |
 | `payload`, `unit` | On an enum: the variant has a payload, or has none |
 | `!test` | The test does not hold |
 
@@ -536,6 +538,51 @@ enum Action { Deposit(u8), Withdraw(u8), Lock }
 function main() -> i32 {
     if strcmp(Action_name(Action.Withdraw(4)), "Withdraw") != 0 { return 1 }
     if strcmp(Action_name(Action.Lock), "Lock") != 0 { return 2 }
+    return 0
+}
+```
+
+A field says more to a template with `@attr(name)` or `@attr(name: value)`.
+A value is a string, a number or a word, and a field takes up to four names.
+The template tests for a name with `$if(attr name)` and writes its value
+with `$attr(name)`. The attribute is removed before the struct is compiled.
+
+```flow
+extern {
+    function strcmp(a: string, b: string) -> i32
+}
+
+derive Header {
+    function $Name_header() -> string {
+        let mut out: string = ""
+        $each {
+            $if(!attr skip) {
+                if strlen(out) > 0 { out = out + "," }
+                $if(attr label) { out = out + "$attr(label)" }
+                $else { out = out + "$field" }
+            }
+        }
+        return out
+    }
+}
+
+derive Limits {
+    function $Name_in_range(v: $Name) -> bool {
+        $each { $if(attr max) { if v.$field > $attr(max) { return false } } }
+        return true
+    }
+}
+
+@derive(Header, Limits)
+struct Moon {
+    @attr(skip) id: i32,
+    @attr(label: "Body") name: string,
+    @attr(max: 360) phase: i32
+}
+
+function main() -> i32 {
+    if strcmp(Moon_header(), "Body,phase") != 0 { return 1 }
+    if Moon_in_range(Moon { id: 1, name: "Rhea", phase: 400 }) { return 2 }
     return 0
 }
 ```
