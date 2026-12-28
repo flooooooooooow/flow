@@ -46,10 +46,13 @@ host = "flowc"
 == flow_packages
 D flow_packages
 D flow_packages/image
-F flow_packages/image/flow.toml -rw-r--r-- 2958219220 277
+F flow_packages/image/flow.toml -rw-r--r-- 2747227943 288
 D flow_packages/image/native
-F flow_packages/image/native/flow_image.c -rw-r--r-- 3071950777 5788
-F flow_packages/image/native/flow_image.h -rw-r--r-- 1712476626 1703
+F flow_packages/image/native/flow_image.c -rw-r--r-- 3657841239 4920
+F flow_packages/image/native/flow_image.h -rw-r--r-- 621261332 1594
 F flow_packages/image/native/stb_image.h -rw-r--r-- 3934085198 283010
 D flow_packages/image/src
-F flow_packages/image/src/lib.flow -rw-r--r-- 3458643682 2619
+F flow_packages/image/src/bytes.flow -rw-r--r-- 4156029041 5719
+F flow_packages/image/src/inflate.flow -rw-r--r-- 2076254599 20361
+F flow_packages/image/src/lib.flow -rw-r--r-- 1537508757 3519
+F flow_packages/image/src/png.flow -rw-r--r-- 2929959098 22164

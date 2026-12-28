@@ -1,13 +1,18 @@
-# image — PPM P6 + PNG decode via stb_image (RGBA8)
+# image: decode PNG, PPM P6 and other formats to RGBA8.
+#
+# PNG is decoded in Flow by image.png, with no native code. The other formats
+# stb_image reads (JPEG, BMP, GIF and more) still go through native/.
+#
+#     import image.lib { image_alloc, image_decode, image_free, FlowImage }
+
+import .bytes { img_alloc_raw, img_free }
+import .png { img_png_is, img_png_decode }
 
 extern {
     function flow_image_decode_ppm(bytes: ptr<i8>, len: i64, w: ptr<i32>, h: ptr<i32>, out_rgba: ptr<i8>, out_cap: i64) -> i32
     function flow_image_decode(bytes: ptr<i8>, len: i64, w: ptr<i32>, h: ptr<i32>, out_rgba: ptr<i8>, out_cap: i64) -> i32
     function flow_image_load_test_pattern(w: ptr<i32>, h: ptr<i32>, out_rgba: ptr<i8>, out_cap: i64) -> i32
     function flow_image_decode_embedded_ppm(w: ptr<i32>, h: ptr<i32>, out_rgba: ptr<i8>, out_cap: i64) -> i32
-    function flow_image_decode_embedded_png(w: ptr<i32>, h: ptr<i32>, out_rgba: ptr<i8>, out_cap: i64) -> i32
-    function malloc(size: i64) -> ptr<i8>
-    function free(p: ptr<i8>) -> void
 }
 
 export struct FlowImage {
@@ -16,12 +21,13 @@ export struct FlowImage {
     ok: i32
 }
 
+# `size` bytes for pixels or file data. The contents are not cleared.
 export function image_alloc(size: i64) -> ptr<i8> {
-    return malloc(size)
+    return img_alloc_raw(size) as ptr<i8>
 }
 
 export function image_free(p: ptr<i8>) -> void {
-    free(p)
+    img_free(p as ptr<u8>)
 }
 
 export function image_decode_ppm(bytes: ptr<i8>, len: i64, out_rgba: ptr<i8>, out_cap: i64) -> FlowImage {
@@ -38,7 +44,12 @@ export function image_decode_ppm(bytes: ptr<i8>, len: i64, out_rgba: ptr<i8>, ou
 export function image_decode(bytes: ptr<i8>, len: i64, out_rgba: ptr<i8>, out_cap: i64) -> FlowImage {
     let mut w: i32 = 0
     let mut h: i32 = 0
-    let rc: i32 = flow_image_decode(bytes, len, &w, &h, out_rgba, out_cap)
+    let mut rc: i32 = 0
+    if img_png_is(bytes as ptr<u8>, len) {
+        rc = img_png_decode(bytes as ptr<u8>, len, &w, &h, out_rgba as ptr<u8>, out_cap)
+    } else {
+        rc = flow_image_decode(bytes, len, &w, &h, out_rgba, out_cap)
+    }
     let mut ok: i32 = 0
     if rc == 0 {
         ok = 1
@@ -68,13 +79,18 @@ export function image_decode_embedded_ppm(out_rgba: ptr<i8>, out_cap: i64) -> Fl
     return FlowImage { width: w, height: h, ok: ok }
 }
 
+# Decodes the package's embedded 2x2 RGBA PNG (red, green / blue, white)
+# with the Flow decoder.
 export function image_decode_embedded_png(out_rgba: ptr<i8>, out_cap: i64) -> FlowImage {
-    let mut w: i32 = 0
-    let mut h: i32 = 0
-    let rc: i32 = flow_image_decode_embedded_png(&w, &h, out_rgba, out_cap)
-    let mut ok: i32 = 0
-    if rc == 0 {
-        ok = 1
-    }
-    return FlowImage { width: w, height: h, ok: ok }
+    let png_arr: array<u8, 75> = [
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+        0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x02,
+        0x08, 0x06, 0x00, 0x00, 0x00, 0x72, 0xb6, 0x0d, 0x24, 0x00, 0x00, 0x00,
+        0x12, 0x49, 0x44, 0x41, 0x54, 0x78, 0xda, 0x63, 0xf8, 0xcf, 0xc0, 0xf0,
+        0x1f, 0x0c, 0x81, 0x34, 0x18, 0x00, 0x00, 0x49, 0xc8, 0x09, 0xf7, 0x03,
+        0xd9, 0x64, 0xf1, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae,
+        0x42, 0x60, 0x82
+    ]
+    let png: ptr<u8> = png_arr
+    return image_decode(png as ptr<i8>, 75, out_rgba, out_cap)
 }

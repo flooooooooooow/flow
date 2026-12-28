@@ -4,6 +4,10 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- Packages: `image` decodes PNG in Flow (`image.png`, `image.inflate`), with no native code on that
+  path. It reads every colour type and bit depth and Adam7 interlacing, and checks each chunk CRC and
+  the zlib Adler-32, which stb_image does not. JPEG and the other stb_image formats still use the
+  native decoder.
 - Compiler (C and MLIR backends): a generic struct is defined wherever generic code needs it. MLIR
   refused a program where only a generic function names one, as in `let b = make<f64>(2.5)`. C did
   not compile a generic struct whose field is another generic struct that the program had not named
