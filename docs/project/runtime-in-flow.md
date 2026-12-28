@@ -47,6 +47,12 @@ Thin forever C: `flow_rt_support.c`, `flow_rt_task_store.c`, `flow_rt_fiber_asyn
 `./flow` transpiles `lib/runtime/*.flow` with `--c --library --lenient` and links them
 into every binary. `FLOW_SKIP_AUDIO_STUB=1` when `./flow audio` links miniaudio.
 
+`FLOWC_NO_RUNTIME=1` explicitly omits the bundled runtime for both C and MLIR
+links. Generated embedded C, package native inputs, `FLOW_CFLAGS` and
+`FLOW_LDFLAGS` still apply. Programs that call runtime functions need to supply
+those implementations or the link fails. This option can qualify standalone
+programs on a new platform before its full runtime is available.
+
 ## Phase 3: push the boundary (planned)
 
 Rewrite order, respecting the stay-native table above. Each step keeps the
