@@ -25,7 +25,7 @@ Anomaly.
 <div class="echo-stats">
 <div><strong>11 / 11</strong><span>of blood's published examples ported, with the same assertions.</span></div>
 <div><strong>26, 20, 34, 56 ms</strong><span>blood's four concurrency timelines, reproduced to the millisecond.</span></div>
-<div><strong>6</strong><span>derives in the compiler: Json, SoA, Cli, Url, Draw and Show. a program writes more as templates. the model checker, the property tester, the task runner, the effect handlers and a 32-byte vector are in the standard library.</span></div>
+<div><strong>6</strong><span>derives in the compiler: Json, SoA, Cli, Url, Draw and Show. a program writes more as templates, or as functions the compiler runs. the model checker, the property tester, the task runner, the effect handlers and a 32-byte vector are in the standard library.</span></div>
 <div><strong>542 / 555</strong><span>lines of flow against lines of blood for the same eleven examples. the first ports took 1,595. four ports are shorter than blood's, and six more are within three lines.</span></div>
 <div><strong>6</strong><span>programs past the originals, two of them on a <code>flow</code> block.</span></div>
 <div><strong>4 of 7</strong><span>of blood's benchmarks run in flow. two match blood's margin over the same rival, one is level with the rival, one is behind it.</span></div>
@@ -36,7 +36,9 @@ Anomaly.
 Blood: "`@derive` calls a Blood function to generate code at compile time."
 Flow has six derives built into the compiler: `Json`, `SoA`, `Cli`, `Url`,
 `Draw` and `Show`. A program adds its own with `derive Name { }`, a template
-that is written out once for each struct that names it.
+that is written out once for each struct that names it, or with
+`derive function Name(t: Type) -> string { }`, Flow that the compiler runs
+on the type.
 
 ### json
 
@@ -1038,6 +1040,34 @@ flow Chamber {
 }
 ```
 
+`derive_function.flow` is a derive that runs at compile time. `Wire` adds up
+the size of each field, so every offset is a constant the compiler worked
+out, and it stops the build on a field with no fixed size.
+
+```flow ignore="excerpt; tests/scripts/blood_examples.flow compiles and runs the file" from="examples/blood/derive_function.flow"
+derive function Wire(t: Type) -> string {
+    let mut consts: string = ""
+    let mut lines: string = ""
+    let mut at: i32 = 0
+    for i in 0 to t.count {
+        let f: Field = t.fields[i]
+        let size: i32 = wire_bytes(f)
+        if size == 0 {
+            fail("Wire: field '" + f.name + "' of " + t.name + " is a " + f.type_name + ", which has no fixed size")
+        }
+        # A field marked @attr(align: 4) starts on a multiple of four.
+        if attr(f, "align") == "4" and at % 4 != 0 {
+            at = at + (4 - at % 4)
+        }
+        consts = consts + t.vis + "const " + upper(t.name) + "_" + upper(f.name) + "_AT: i32 = " + str(at) + "\n"
+        lines = lines + "    puts(" + quote(str(at) + "  " + str(size) + "  " + f.name) + ")\n"
+        at = at + size
+    }
+    consts = consts + t.vis + "const " + upper(t.name) + "_WIRE_BYTES: i32 = " + str(at) + "\n"
+    return consts + t.vis + "function " + t.name + "_layout() -> void {\n    puts(" + quote(t.name + ": " + str(at) + " bytes") + ")\n" + lines + "}\n"
+}
+```
+
 `derive_your_own.flow` writes four derives as templates: a CSV header and
 row, field by field equality, the names of the fields in which two values
 differ, and the sum of the integer fields. Two structs use them.
@@ -1063,7 +1093,7 @@ tears the note.
 
 | Blood | Flow today |
 | --- | --- |
-| `@derive(...)` calls a Blood function at compile time | Six derives built into the compiler, and `derive Name { }` templates a program writes. A template repeats text for each field of a struct or each variant of an enum, and tests a field's type or its `@attr` with `$if`. It runs no code at compile time |
+| `@derive(...)` calls a Blood function at compile time | Six derives built into the compiler, and `derive Name { }` templates a program writes. A template repeats text for each field of a struct or each variant of an enum, and tests a field's type or its `@attr` with `$if`. A `derive function` is Flow that the compiler runs on the type: it loops, computes and calls other derive functions, and returns the text to write. It cannot reach a file, a process or the network, and a run is cut off after 5,000,000 steps |
 | Enums with payloads, generic `Option<T>` | Enums with payloads and type parameters. `std.sum` has `Option<T>` and `Result<T, E>` |
 | `let .Some(d) = ... else`, `?` | `let Option.Some(d) = ... else { }`, and `?` on an `Ok` or a `Some` |
 | `test "..." (seed, random)` in the test runner | `test "..." (random: ptr<Tape>)` in `flow test`, with shrinking. The seed is fixed, and `flow test --seed` sets it |
@@ -1078,11 +1108,10 @@ Each row is tracked in [#2199](https://github.com/flooooooooooow/flow/issues/219
 
 ## when blood is the better choice
 
-Choose Blood today for a derive that has to run code at compile time, or
-for a stale pointer check that also covers a store through a pointer loaded
-from the heap and a call through a function value. Those are in its
-language. Blood is in early pre-alpha, and its site says there is no
-backward compatibility before 1.0.
+Choose Blood today for a stale pointer check that also covers a store
+through a pointer loaded from the heap and a call through a function value.
+That is in its language. Blood is in early pre-alpha, and its site says
+there is no backward compatibility before 1.0.
 
 Choose Flow for systems that evolve in time (dynamics, control, DSP, fields),
 for effect handlers over a C-compatible core, and for the MLIR and GPU

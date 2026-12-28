@@ -1,0 +1,1247 @@
+# @module flowc.derive_fn
+# @means  Runs a `derive function` at compile time.
+#
+# A derive function is ordinary Flow that takes a description of a type and
+# returns the text to write after it:
+#
+#     derive function Describe(t: Type) -> string {
+#         let mut body: string = ""
+#         for i in 0 to t.count {
+#             body = body + "    puts(" + quote(t.fields[i].name) + ")\n"
+#         }
+#         return "function " + t.name + "_describe() -> void {\n" + body + "}\n"
+#     }
+#
+# compiler/src/derive.flow finds the declarations and the structs that name
+# them in `@derive(...)`. This module parses the functions with the
+# compiler's own parser and walks the tree. Nothing is compiled or run as
+# machine code, and the walker has no way to reach a file, a process or the
+# network: a derive function computes text from the type it was given and
+# nothing else.
+#
+# What a derive function may use:
+#
+#   values       integers, booleans, strings, the type and its fields
+#   statements   let, assignment to a variable, if / elif / else, while,
+#                for i in a to b, return, break, continue, a call
+#   operators    + - * / % on integers, + on strings, comparisons on both,
+#                and / or / not on booleans
+#   the type     t.name, t.count, t.fields[i], t.is_enum, t.vis
+#   a field      f.name, f.type_name, f.index, f.kind
+#   functions    str(n), len(s), upper(s), lower(s), quote(s),
+#                substr(s, a, b), starts_with(s, p), ends_with(s, p),
+#                contains(s, p), attr(f, "name"), has_attr(f, "name"),
+#                fail("message"), and any other derive function in reach
+#
+# `t.vis` is "export " when the type is exported and "" otherwise. `f.kind`
+# is one of string, bool, integer, float, pointer, array and struct; on an
+# enum a field is a variant, `f.type_name` is the text between its parentheses,
+# and `f.kind` is payload or unit. `fail` stops the compiler with the
+# message. A run is cut off after DF_MAX_STEPS steps, so a loop that never
+# ends is an error and the build still finishes.
+
+import .ast {
+    AstArena, AST_NONE, AST_FN, AST_EXPORT, AST_BLOCK, AST_LET, AST_RETURN, AST_IF, AST_WHILE, AST_FOR,
+    AST_BINOP, AST_UNARY, AST_CALL, AST_IDENT, AST_INT, AST_BOOL, AST_STRING, AST_ASSIGN, AST_EXPR_STMT,
+    AST_FIELD_ACCESS, AST_INDEX, AST_BREAK, AST_CONTINUE, AST_IF_EXPR, AST_CAST
+}
+import .token {
+    TOK_EQEQ, TOK_NE, TOK_LT, TOK_LE, TOK_GT, TOK_GE, TOK_PLUS, TOK_MINUS, TOK_STAR, TOK_SLASH,
+    TOK_AMPAMP, TOK_BARBAR, TOK_BANG, TOK_PERCENT
+}
+import .parser { Parser, flowc_parser_new, flowc_parse_program, flowc_parser_free, flowc_parser_print_error }
+import .fileio { flowc_ast_cap }
+
+extern {
+    function malloc(size: i64) -> ptr<u8>
+    function free(p: ptr<u8>) -> void
+    function puts(s: string) -> i32
+    function strlen(s: string) -> i64
+    function strcmp(a: string, b: string) -> i32
+}
+
+const DF_MAX_STEPS: i32 = 5000000
+const DF_MAX_DEPTH: i32 = 200
+const DF_MAX_VARS: i32 = 1024
+const DF_MAX_ARGS: i32 = 8
+const DF_MAX_FIELDS: i32 = 64
+const DF_MAX_ATTRS: i32 = 256
+
+# The kinds of value.
+const DF_VOID: i32 = 0
+const DF_INT: i32 = 1
+const DF_BOOL: i32 = 2
+const DF_STR: i32 = 3
+const DF_TYPE: i32 = 4
+const DF_FIELD: i32 = 5
+const DF_FIELDS: i32 = 6
+
+# How a statement ended.
+const DF_NEXT: i32 = 0
+const DF_RETURN: i32 = 1
+const DF_BREAK: i32 = 2
+const DF_CONTINUE: i32 = 3
+
+struct DfVal {
+    k: i32,
+    i: i64,
+    s: string
+}
+
+# The program text, how much of it is the file being compiled (errors in
+# that part name a line), and the tree's root.
+let mut df_src: ptr<u8> = null
+let mut df_own: i32 = 0
+let mut df_root: i32 = 0
+let mut df_entry: string = ""
+
+let mut df_err: i32 = 0
+let mut df_steps: i32 = 0
+let mut df_depth: i32 = 0
+
+# Variables: a stack of names and values. df_fb is where the running
+# function's variables start, so a callee cannot see its caller's.
+let mut df_vn: i32 = 0
+let mut df_fb: i32 = 0
+let mut df_vname: ptr<string> = null
+let mut df_vval: ptr<DfVal> = null
+
+# The value a `return` carries out.
+let mut df_ret_k: i32 = 0
+let mut df_ret_i: i64 = 0
+let mut df_ret_s: string = ""
+
+# The type a derive function is run on.
+let mut df_tname: string = ""
+let mut df_tenum: i32 = 0
+let mut df_tvis: string = ""
+let mut df_nf: i32 = 0
+let mut df_fname: ptr<string> = null
+let mut df_ftype: ptr<string> = null
+let mut df_fattr0: ptr<i32> = null
+let mut df_fattrn: ptr<i32> = null
+let mut df_na: i32 = 0
+let mut df_aname: ptr<string> = null
+let mut df_aval: ptr<string> = null
+
+# ---- strings ------------------------------------------------------------------
+
+function df_slice(p: ptr<u8>, s: i32, e: i32) -> string {
+    let mut n: i32 = e - s
+    if n < 0 {
+        n = 0
+    }
+    let out: ptr<u8> = malloc((n + 1) as i64)
+    let mut i: i32 = 0
+    while i < n {
+        out[i] = p[s + i]
+        i = i + 1
+    }
+    out[n] = 0
+    return out as string
+}
+
+function df_len(s: string) -> i32 {
+    return strlen(s) as i32
+}
+
+function df_itoa(v: i64) -> string {
+    if v == 0 {
+        return "0"
+    }
+    let buf: ptr<u8> = malloc(24)
+    let mut n: i64 = v
+    let mut neg: bool = false
+    if n < 0 {
+        neg = true
+        n = 0 - n
+    }
+    let mut tmp: array<u8, 24> = [0; 24]
+    let mut k: i32 = 0
+    while n > 0 and k < 20 {
+        tmp[k] = (48 + (n % 10)) as u8
+        n = n / 10
+        k = k + 1
+    }
+    let mut o: i32 = 0
+    if neg {
+        buf[0] = 45
+        o = 1
+    }
+    while k > 0 {
+        k = k - 1
+        buf[o] = tmp[k]
+        o = o + 1
+    }
+    buf[o] = 0
+    return buf as string
+}
+
+# 1 when the name of node `id` is `text`.
+function df_name_is(arena: AstArena, id: i32, text: string) -> bool {
+    let s: i32 = arena.nodes[id].name_start
+    let e: i32 = arena.nodes[id].name_end
+    let tp: ptr<u8> = text as ptr<u8>
+    let mut j: i32 = 0
+    while tp[j] != 0 {
+        if s + j >= e or df_src[s + j] != tp[j] {
+            return false
+        }
+        j = j + 1
+    }
+    return s + j == e
+}
+
+function df_name(arena: AstArena, id: i32) -> string {
+    return df_slice(df_src, arena.nodes[id].name_start, arena.nodes[id].name_end)
+}
+
+# The bytes of the string literal at df_src[s, e), quotes included in the span.
+function df_unescape(s0: i32, e0: i32) -> string {
+    let s: i32 = s0 + 1
+    let e: i32 = e0 - 1
+    let mut n: i32 = e - s
+    if n < 0 {
+        n = 0
+    }
+    let out: ptr<u8> = malloc((n + 1) as i64)
+    let mut o: i32 = 0
+    let mut i: i32 = s
+    while i < e {
+        let c: i32 = df_src[i] as i32
+        if c == 92 and i + 1 < e {
+            let d: i32 = df_src[i + 1] as i32
+            let mut w: i32 = d
+            if d == 110 {
+                w = 10
+            } elif d == 116 {
+                w = 9
+            } elif d == 114 {
+                w = 13
+            } elif d == 48 {
+                w = 0
+            }
+            out[o] = w as u8
+            o = o + 1
+            i = i + 2
+        } else {
+            out[o] = c as u8
+            o = o + 1
+            i = i + 1
+        }
+    }
+    out[o] = 0
+    return out as string
+}
+
+# `s` written as a Flow string literal.
+function df_quote(s: string) -> string {
+    let p: ptr<u8> = s as ptr<u8>
+    let n: i32 = df_len(s)
+    let out: ptr<u8> = malloc((n * 2 + 3) as i64)
+    let mut o: i32 = 0
+    out[o] = 34
+    o = o + 1
+    let mut i: i32 = 0
+    while i < n {
+        let c: i32 = p[i] as i32
+        if c == 34 or c == 92 {
+            out[o] = 92
+            out[o + 1] = c as u8
+            o = o + 2
+        } elif c == 10 {
+            out[o] = 92
+            out[o + 1] = 110
+            o = o + 2
+        } elif c == 9 {
+            out[o] = 92
+            out[o + 1] = 116
+            o = o + 2
+        } elif c == 13 {
+            out[o] = 92
+            out[o + 1] = 114
+            o = o + 2
+        } else {
+            out[o] = c as u8
+            o = o + 1
+        }
+        i = i + 1
+    }
+    out[o] = 34
+    out[o + 1] = 0
+    return out as string
+}
+
+function df_case(s: string, up: bool) -> string {
+    let p: ptr<u8> = s as ptr<u8>
+    let n: i32 = df_len(s)
+    let out: ptr<u8> = malloc((n + 1) as i64)
+    let mut i: i32 = 0
+    while i < n {
+        let mut c: i32 = p[i] as i32
+        if up and c >= 97 and c <= 122 {
+            c = c - 32
+        } elif up == false and c >= 65 and c <= 90 {
+            c = c + 32
+        }
+        out[i] = c as u8
+        i = i + 1
+    }
+    out[n] = 0
+    return out as string
+}
+
+# Where `needle` starts in `hay` at or after `from`, or -1.
+function df_find(hay: string, needle: string, from: i32) -> i32 {
+    let h: ptr<u8> = hay as ptr<u8>
+    let d: ptr<u8> = needle as ptr<u8>
+    let hn: i32 = df_len(hay)
+    let dn: i32 = df_len(needle)
+    let mut i: i32 = from
+    while i + dn <= hn {
+        let mut j: i32 = 0
+        while j < dn and h[i + j] == d[j] {
+            j = j + 1
+        }
+        if j == dn {
+            return i
+        }
+        i = i + 1
+    }
+    return 0 - 1
+}
+
+# ---- values -------------------------------------------------------------------
+
+function df_void() -> DfVal {
+    let mut r: DfVal
+    r.k = DF_VOID
+    r.i = 0
+    r.s = ""
+    return r
+}
+
+function df_int(v: i64) -> DfVal {
+    let mut r: DfVal
+    r.k = DF_INT
+    r.i = v
+    r.s = ""
+    return r
+}
+
+function df_bool(v: bool) -> DfVal {
+    let mut r: DfVal
+    r.k = DF_BOOL
+    r.i = 0
+    if v {
+        r.i = 1
+    }
+    r.s = ""
+    return r
+}
+
+function df_str(s: string) -> DfVal {
+    let mut r: DfVal
+    r.k = DF_STR
+    r.i = 0
+    r.s = s
+    return r
+}
+
+function df_handle(kind: i32, index: i32) -> DfVal {
+    let mut r: DfVal
+    r.k = kind
+    r.i = index as i64
+    r.s = ""
+    return r
+}
+
+function df_kind_name(k: i32) -> string {
+    if k == DF_INT {
+        return "an integer"
+    }
+    if k == DF_BOOL {
+        return "a boolean"
+    }
+    if k == DF_STR {
+        return "a string"
+    }
+    if k == DF_TYPE {
+        return "the type"
+    }
+    if k == DF_FIELD {
+        return "a field"
+    }
+    if k == DF_FIELDS {
+        return "the list of fields"
+    }
+    return "nothing"
+}
+
+# ---- errors -------------------------------------------------------------------
+
+# Where node `id` starts. A field access and an index carry no position of
+# their own: take the base's.
+function df_node_pos(arena: AstArena, id0: i32) -> i32 {
+    let mut id: i32 = id0
+    let mut guard: i32 = 0
+    while id >= 0 and guard < 32 and (arena.nodes[id].kind == AST_FIELD_ACCESS or arena.nodes[id].kind == AST_INDEX) {
+        id = arena.nodes[id].a
+        guard = guard + 1
+    }
+    if id < 0 {
+        return 0 - 1
+    }
+    return arena.nodes[id].start
+}
+
+function df_fail(arena: AstArena, id: i32, msg: string) -> void {
+    if df_err != 0 {
+        return
+    }
+    df_err = 1
+    let mut text: string = "flowc: derive function '" + df_entry + "': " + msg
+    let pos: i32 = df_node_pos(arena, id)
+    if pos > 0 and pos < df_own {
+        let mut line: i32 = 1
+        let mut i: i32 = 0
+        while i < pos {
+            if df_src[i] == 10 {
+                line = line + 1
+            }
+            i = i + 1
+        }
+        text = text + " (line " + df_itoa(line as i64) + ")"
+    }
+    puts(text)
+}
+
+# ---- variables ----------------------------------------------------------------
+
+function df_var_find(name: string) -> i32 {
+    let mut i: i32 = df_vn - 1
+    while i >= df_fb {
+        if strcmp(df_vname[i], name) == 0 {
+            return i
+        }
+        i = i - 1
+    }
+    return 0 - 1
+}
+
+function df_var_define(arena: AstArena, at: i32, name: string, v: DfVal) -> void {
+    if df_vn >= DF_MAX_VARS {
+        df_fail(arena, at, "more than 1024 variables are alive at once")
+        return
+    }
+    df_vname[df_vn] = name
+    df_vval[df_vn] = v
+    df_vn = df_vn + 1
+}
+
+# ---- the type -----------------------------------------------------------------
+
+function df_field_kind(f: i32) -> string {
+    let t: string = df_ftype[f]
+    if df_tenum == 1 {
+        if df_len(t) > 0 {
+            return "payload"
+        }
+        return "unit"
+    }
+    if strcmp(t, "string") == 0 {
+        return "string"
+    }
+    if strcmp(t, "bool") == 0 {
+        return "bool"
+    }
+    if strcmp(t, "f32") == 0 or strcmp(t, "f64") == 0 {
+        return "float"
+    }
+    let p: ptr<u8> = t as ptr<u8>
+    let n: i32 = df_len(t)
+    if n >= 2 and n <= 5 and (p[0] == 105 or p[0] == 117) {
+        # i8 to i64, u8 to u64, isize and usize.
+        if p[1] >= 48 and p[1] <= 57 {
+            return "integer"
+        }
+        if strcmp(t, "isize") == 0 or strcmp(t, "usize") == 0 {
+            return "integer"
+        }
+    }
+    if n > 4 and p[0] == 112 and p[1] == 116 and p[2] == 114 and p[3] == 60 {
+        return "pointer"
+    }
+    if n > 0 and p[0] == 91 {
+        return "array"
+    }
+    return "struct"
+}
+
+function df_attr_index(f: i32, name: string) -> i32 {
+    let mut k: i32 = 0
+    while k < df_fattrn[f] {
+        if strcmp(df_aname[df_fattr0[f] + k], name) == 0 {
+            return df_fattr0[f] + k
+        }
+        k = k + 1
+    }
+    return 0 - 1
+}
+
+# Read the description derive.flow wrote: the name, `struct` or `enum`, the
+# export prefix, then one `F<tab>name<tab>type` line for each field, each
+# followed by an `A<tab>name<tab>value` line for each of its attributes.
+function df_info_parse(info: ptr<u8>, n: i32) -> i32 {
+    df_nf = 0
+    df_na = 0
+    let mut i: i32 = 0
+    let mut line: i32 = 0
+    while i < n {
+        let mut e: i32 = i
+        while e < n and info[e] != 10 {
+            e = e + 1
+        }
+        if line == 0 {
+            df_tname = df_slice(info, i, e)
+        } elif line == 1 {
+            df_tenum = 0
+            if e - i == 4 {
+                df_tenum = 1
+            }
+        } elif line == 2 {
+            df_tvis = df_slice(info, i, e)
+        } elif e - i >= 2 {
+            let mut t1: i32 = i + 2
+            while t1 < e and info[t1] != 9 {
+                t1 = t1 + 1
+            }
+            let mut v0: i32 = t1 + 1
+            if v0 > e {
+                v0 = e
+            }
+            if info[i] == 70 {
+                if df_nf >= DF_MAX_FIELDS {
+                    return 0 - 1
+                }
+                df_fname[df_nf] = df_slice(info, i + 2, t1)
+                df_ftype[df_nf] = df_slice(info, v0, e)
+                df_fattr0[df_nf] = df_na
+                df_fattrn[df_nf] = 0
+                df_nf = df_nf + 1
+            } elif info[i] == 65 and df_nf > 0 {
+                if df_na >= DF_MAX_ATTRS {
+                    return 0 - 1
+                }
+                df_aname[df_na] = df_slice(info, i + 2, t1)
+                df_aval[df_na] = df_slice(info, v0, e)
+                df_na = df_na + 1
+                df_fattrn[df_nf - 1] = df_fattrn[df_nf - 1] + 1
+            }
+        }
+        line = line + 1
+        i = e + 1
+    }
+    if line < 3 {
+        return 0 - 1
+    }
+    return 0
+}
+
+# ---- the walker ---------------------------------------------------------------
+
+function df_eval(arena: AstArena, e: i32) -> DfVal
+function df_exec_block(arena: AstArena, b: i32) -> i32
+
+# One step of work. False once the run is over its budget or has failed.
+function df_tick(arena: AstArena, at: i32) -> bool {
+    if df_err != 0 {
+        return false
+    }
+    df_steps = df_steps + 1
+    if df_steps > DF_MAX_STEPS {
+        df_fail(arena, at, "it ran for more than 5000000 steps")
+        return false
+    }
+    return true
+}
+
+function df_want(arena: AstArena, at: i32, v: DfVal, kind: i32, what: string) -> bool {
+    if df_err != 0 {
+        return false
+    }
+    if v.k != kind {
+        df_fail(arena, at, what + " is " + df_kind_name(v.k) + ", and " + df_kind_name(kind) + " is needed")
+        return false
+    }
+    return true
+}
+
+# The function declared as `name`, or -1.
+function df_find_fn(arena: AstArena, name: string) -> i32 {
+    let tp: ptr<u8> = name as ptr<u8>
+    let tn: i32 = df_len(name)
+    let mut it: i32 = arena.nodes[df_root].a
+    while it != AST_NONE {
+        let mut f: i32 = it
+        if arena.nodes[f].kind == AST_EXPORT {
+            f = arena.nodes[f].a
+        }
+        if f >= 0 and arena.nodes[f].kind == AST_FN and arena.nodes[f].c != AST_NONE {
+            let s: i32 = arena.nodes[f].name_start
+            if arena.nodes[f].name_end - s == tn {
+                let mut same: bool = true
+                let mut j: i32 = 0
+                while j < tn {
+                    if df_src[s + j] != tp[j] {
+                        same = false
+                    }
+                    j = j + 1
+                }
+                if same {
+                    return f
+                }
+            }
+        }
+        it = arena.nodes[it].next
+    }
+    return 0 - 1
+}
+
+function df_call_fn(arena: AstArena, at: i32, f: i32, args: ptr<DfVal>, argc: i32) -> DfVal {
+    let mut np: i32 = 0
+    let mut p: i32 = arena.nodes[f].a
+    while p != AST_NONE {
+        np = np + 1
+        p = arena.nodes[p].next
+    }
+    if np != argc {
+        df_fail(arena, at, "'" + df_name(arena, f) + "' takes " + df_itoa(np as i64) + " arguments and was given " + df_itoa(argc as i64))
+        return df_void()
+    }
+    if df_depth >= DF_MAX_DEPTH {
+        df_fail(arena, at, "calls nest more than 200 deep")
+        return df_void()
+    }
+    let keep_vn: i32 = df_vn
+    let keep_fb: i32 = df_fb
+    df_fb = df_vn
+    p = arena.nodes[f].a
+    let mut k: i32 = 0
+    while p != AST_NONE {
+        df_var_define(arena, at, df_name(arena, p), args[k])
+        k = k + 1
+        p = arena.nodes[p].next
+    }
+    df_depth = df_depth + 1
+    let how: i32 = df_exec_block(arena, arena.nodes[f].c)
+    df_depth = df_depth - 1
+    df_vn = keep_vn
+    df_fb = keep_fb
+    if how == DF_RETURN and df_err == 0 {
+        let mut r: DfVal
+        r.k = df_ret_k
+        r.i = df_ret_i
+        r.s = df_ret_s
+        return r
+    }
+    return df_void()
+}
+
+function df_call(arena: AstArena, e: i32) -> DfVal {
+    let args: ptr<DfVal> = malloc(sizeof<DfVal>() * (DF_MAX_ARGS as i64)) as ptr<DfVal>
+    let mut argc: i32 = 0
+    let mut a: i32 = arena.nodes[e].a
+    while a != AST_NONE {
+        if argc >= DF_MAX_ARGS {
+            df_fail(arena, e, "a call takes at most 8 arguments")
+            free(args as ptr<u8>)
+            return df_void()
+        }
+        args[argc] = df_eval(arena, a)
+        argc = argc + 1
+        a = arena.nodes[a].next
+    }
+    if df_err != 0 {
+        free(args as ptr<u8>)
+        return df_void()
+    }
+    let mut out: DfVal = df_void()
+    let mut known: bool = true
+    if df_name_is(arena, e, "str") and argc == 1 {
+        if args[0].k == DF_INT {
+            out = df_str(df_itoa(args[0].i))
+        } elif args[0].k == DF_BOOL {
+            if args[0].i != 0 {
+                out = df_str("true")
+            } else {
+                out = df_str("false")
+            }
+        } elif args[0].k == DF_STR {
+            out = args[0]
+        } else {
+            df_fail(arena, e, "str takes an integer, a boolean or a string")
+        }
+    } elif df_name_is(arena, e, "len") and argc == 1 {
+        if df_want(arena, e, args[0], DF_STR, "the argument of len") {
+            out = df_int(df_len(args[0].s) as i64)
+        }
+    } elif df_name_is(arena, e, "upper") and argc == 1 {
+        if df_want(arena, e, args[0], DF_STR, "the argument of upper") {
+            out = df_str(df_case(args[0].s, true))
+        }
+    } elif df_name_is(arena, e, "lower") and argc == 1 {
+        if df_want(arena, e, args[0], DF_STR, "the argument of lower") {
+            out = df_str(df_case(args[0].s, false))
+        }
+    } elif df_name_is(arena, e, "quote") and argc == 1 {
+        if df_want(arena, e, args[0], DF_STR, "the argument of quote") {
+            out = df_str(df_quote(args[0].s))
+        }
+    } elif df_name_is(arena, e, "substr") and argc == 3 {
+        if df_want(arena, e, args[0], DF_STR, "the first argument of substr") and df_want(arena, e, args[1], DF_INT, "the second argument of substr") and df_want(arena, e, args[2], DF_INT, "the third argument of substr") {
+            let n: i32 = df_len(args[0].s)
+            let mut s: i32 = args[1].i as i32
+            let mut t: i32 = args[2].i as i32
+            if s < 0 {
+                s = 0
+            }
+            if t > n {
+                t = n
+            }
+            if t < s {
+                t = s
+            }
+            out = df_str(df_slice(args[0].s as ptr<u8>, s, t))
+        }
+    } elif df_name_is(arena, e, "starts_with") and argc == 2 {
+        if df_want(arena, e, args[0], DF_STR, "the first argument of starts_with") and df_want(arena, e, args[1], DF_STR, "the second argument of starts_with") {
+            let lead: ptr<u8> = args[0].s as ptr<u8>
+            let want: ptr<u8> = args[1].s as ptr<u8>
+            let wn: i32 = df_len(args[1].s)
+            let mut same: bool = wn <= df_len(args[0].s)
+            let mut q: i32 = 0
+            while same and q < wn {
+                if lead[q] != want[q] {
+                    same = false
+                }
+                q = q + 1
+            }
+            out = df_bool(same)
+        }
+    } elif df_name_is(arena, e, "ends_with") and argc == 2 {
+        if df_want(arena, e, args[0], DF_STR, "the first argument of ends_with") and df_want(arena, e, args[1], DF_STR, "the second argument of ends_with") {
+            let hn: i32 = df_len(args[0].s)
+            let dn: i32 = df_len(args[1].s)
+            out = df_bool(dn <= hn and df_find(args[0].s, args[1].s, hn - dn) == hn - dn)
+        }
+    } elif df_name_is(arena, e, "contains") and argc == 2 {
+        if df_want(arena, e, args[0], DF_STR, "the first argument of contains") and df_want(arena, e, args[1], DF_STR, "the second argument of contains") {
+            out = df_bool(df_find(args[0].s, args[1].s, 0) >= 0)
+        }
+    } elif df_name_is(arena, e, "has_attr") and argc == 2 {
+        if df_want(arena, e, args[0], DF_FIELD, "the first argument of has_attr") and df_want(arena, e, args[1], DF_STR, "the second argument of has_attr") {
+            out = df_bool(df_attr_index(args[0].i as i32, args[1].s) >= 0)
+        }
+    } elif df_name_is(arena, e, "attr") and argc == 2 {
+        if df_want(arena, e, args[0], DF_FIELD, "the first argument of attr") and df_want(arena, e, args[1], DF_STR, "the second argument of attr") {
+            let at: i32 = df_attr_index(args[0].i as i32, args[1].s)
+            if at >= 0 {
+                out = df_str(df_aval[at])
+            } else {
+                out = df_str("")
+            }
+        }
+    } elif df_name_is(arena, e, "fail") and argc == 1 {
+        if df_want(arena, e, args[0], DF_STR, "the argument of fail") {
+            df_fail(arena, e, args[0].s)
+        }
+    } else {
+        known = false
+    }
+    if known == false {
+        let name: string = df_name(arena, e)
+        let f: i32 = df_find_fn(arena, name)
+        if f < 0 {
+            df_fail(arena, e, "'" + name + "' is not a function a derive function can call")
+        } else {
+            out = df_call_fn(arena, e, f, args, argc)
+        }
+    }
+    free(args as ptr<u8>)
+    return out
+}
+
+function df_member(arena: AstArena, e: i32, base: DfVal) -> DfVal {
+    if base.k == DF_TYPE {
+        if df_name_is(arena, e, "name") {
+            return df_str(df_tname)
+        }
+        if df_name_is(arena, e, "count") {
+            return df_int(df_nf as i64)
+        }
+        if df_name_is(arena, e, "fields") {
+            return df_handle(DF_FIELDS, 0)
+        }
+        if df_name_is(arena, e, "is_enum") {
+            return df_bool(df_tenum == 1)
+        }
+        if df_name_is(arena, e, "vis") {
+            return df_str(df_tvis)
+        }
+        df_fail(arena, e, "the type has name, count, fields, is_enum and vis, and no '" + df_name(arena, e) + "'")
+        return df_void()
+    }
+    if base.k == DF_FIELD {
+        let f: i32 = base.i as i32
+        if df_name_is(arena, e, "name") {
+            return df_str(df_fname[f])
+        }
+        if df_name_is(arena, e, "type_name") {
+            return df_str(df_ftype[f])
+        }
+        if df_name_is(arena, e, "index") {
+            return df_int(f as i64)
+        }
+        if df_name_is(arena, e, "kind") {
+            return df_str(df_field_kind(f))
+        }
+        df_fail(arena, e, "a field has name, type_name, index and kind, and no '" + df_name(arena, e) + "'")
+        return df_void()
+    }
+    df_fail(arena, e, "'." + df_name(arena, e) + "' is read from " + df_kind_name(base.k) + ": only the type and a field have members")
+    return df_void()
+}
+
+function df_binop(arena: AstArena, e: i32) -> DfVal {
+    let op: i32 = arena.nodes[e].ival
+    let l: DfVal = df_eval(arena, arena.nodes[e].a)
+    if df_err != 0 {
+        return df_void()
+    }
+    # `and` and `or` leave the right side alone when the left decides.
+    if op == TOK_AMPAMP or op == TOK_BARBAR {
+        if df_want(arena, e, l, DF_BOOL, "the left side of and / or") == false {
+            return df_void()
+        }
+        if op == TOK_AMPAMP and l.i == 0 {
+            return df_bool(false)
+        }
+        if op == TOK_BARBAR and l.i != 0 {
+            return df_bool(true)
+        }
+        let rb: DfVal = df_eval(arena, arena.nodes[e].b)
+        if df_want(arena, e, rb, DF_BOOL, "the right side of and / or") == false {
+            return df_void()
+        }
+        return df_bool(rb.i != 0)
+    }
+    let r: DfVal = df_eval(arena, arena.nodes[e].b)
+    if df_err != 0 {
+        return df_void()
+    }
+    if l.k == DF_INT and r.k == DF_INT {
+        if op == TOK_PLUS {
+            return df_int(l.i + r.i)
+        }
+        if op == TOK_MINUS {
+            return df_int(l.i - r.i)
+        }
+        if op == TOK_STAR {
+            return df_int(l.i * r.i)
+        }
+        if op == TOK_SLASH or op == TOK_PERCENT {
+            if r.i == 0 {
+                df_fail(arena, e, "division by zero")
+                return df_void()
+            }
+            if op == TOK_SLASH {
+                return df_int(l.i / r.i)
+            }
+            return df_int(l.i % r.i)
+        }
+        if op == TOK_EQEQ {
+            return df_bool(l.i == r.i)
+        }
+        if op == TOK_NE {
+            return df_bool(l.i != r.i)
+        }
+        if op == TOK_LT {
+            return df_bool(l.i < r.i)
+        }
+        if op == TOK_LE {
+            return df_bool(l.i <= r.i)
+        }
+        if op == TOK_GT {
+            return df_bool(l.i > r.i)
+        }
+        if op == TOK_GE {
+            return df_bool(l.i >= r.i)
+        }
+    }
+    if l.k == DF_STR and r.k == DF_STR {
+        if op == TOK_PLUS {
+            return df_str(l.s + r.s)
+        }
+        let c: i32 = strcmp(l.s, r.s)
+        if op == TOK_EQEQ {
+            return df_bool(c == 0)
+        }
+        if op == TOK_NE {
+            return df_bool(c != 0)
+        }
+        if op == TOK_LT {
+            return df_bool(c < 0)
+        }
+        if op == TOK_LE {
+            return df_bool(c <= 0)
+        }
+        if op == TOK_GT {
+            return df_bool(c > 0)
+        }
+        if op == TOK_GE {
+            return df_bool(c >= 0)
+        }
+    }
+    if l.k == DF_BOOL and r.k == DF_BOOL {
+        if op == TOK_EQEQ {
+            return df_bool(l.i == r.i)
+        }
+        if op == TOK_NE {
+            return df_bool(l.i != r.i)
+        }
+    }
+    if op == TOK_PLUS and ((l.k == DF_STR and r.k == DF_INT) or (l.k == DF_INT and r.k == DF_STR)) {
+        df_fail(arena, e, "+ joins two strings or adds two integers: write str(n) to put a number in text")
+        return df_void()
+    }
+    df_fail(arena, e, "this operator does not take " + df_kind_name(l.k) + " and " + df_kind_name(r.k))
+    return df_void()
+}
+
+function df_eval(arena: AstArena, e: i32) -> DfVal {
+    if e < 0 or df_tick(arena, e) == false {
+        return df_void()
+    }
+    let k: i32 = arena.nodes[e].kind
+    if k == AST_INT {
+        return df_int(arena.nodes[e].ival as i64)
+    }
+    if k == AST_BOOL {
+        return df_bool(arena.nodes[e].ival != 0)
+    }
+    if k == AST_STRING {
+        return df_str(df_unescape(arena.nodes[e].start, arena.nodes[e].end))
+    }
+    if k == AST_IDENT {
+        let name: string = df_name(arena, e)
+        let at: i32 = df_var_find(name)
+        if at < 0 {
+            df_fail(arena, e, "'" + name + "' is not a variable of this function")
+            return df_void()
+        }
+        return df_vval[at]
+    }
+    if k == AST_BINOP {
+        return df_binop(arena, e)
+    }
+    if k == AST_UNARY {
+        let v: DfVal = df_eval(arena, arena.nodes[e].a)
+        if arena.nodes[e].ival == TOK_MINUS {
+            if df_want(arena, e, v, DF_INT, "the operand of -") {
+                return df_int(0 - v.i)
+            }
+            return df_void()
+        }
+        if arena.nodes[e].ival == TOK_BANG {
+            if df_want(arena, e, v, DF_BOOL, "the operand of not") {
+                return df_bool(v.i == 0)
+            }
+            return df_void()
+        }
+        df_fail(arena, e, "this operator is not available in a derive function")
+        return df_void()
+    }
+    if k == AST_CALL {
+        return df_call(arena, e)
+    }
+    if k == AST_FIELD_ACCESS {
+        let base: DfVal = df_eval(arena, arena.nodes[e].a)
+        if df_err != 0 {
+            return df_void()
+        }
+        return df_member(arena, e, base)
+    }
+    if k == AST_INDEX {
+        if arena.nodes[e].ival == 1 {
+            df_fail(arena, e, "a slice is not available in a derive function: use substr(s, a, b)")
+            return df_void()
+        }
+        let base2: DfVal = df_eval(arena, arena.nodes[e].a)
+        let ix: DfVal = df_eval(arena, arena.nodes[e].b)
+        if df_want(arena, e, ix, DF_INT, "an index") == false {
+            return df_void()
+        }
+        if base2.k == DF_FIELDS {
+            if ix.i < 0 or ix.i >= (df_nf as i64) {
+                df_fail(arena, e, "field " + df_itoa(ix.i) + " is out of range: '" + df_tname + "' has " + df_itoa(df_nf as i64))
+                return df_void()
+            }
+            return df_handle(DF_FIELD, ix.i as i32)
+        }
+        if base2.k == DF_STR {
+            if ix.i < 0 or ix.i >= (df_len(base2.s) as i64) {
+                df_fail(arena, e, "index " + df_itoa(ix.i) + " is outside a string of " + df_itoa(df_len(base2.s) as i64) + " bytes")
+                return df_void()
+            }
+            let bp: ptr<u8> = base2.s as ptr<u8>
+            return df_int(bp[ix.i as i32] as i64)
+        }
+        df_fail(arena, e, "an index is taken of t.fields or of a string")
+        return df_void()
+    }
+    if k == AST_IF_EXPR {
+        let c: DfVal = df_eval(arena, arena.nodes[e].a)
+        if df_want(arena, e, c, DF_BOOL, "the condition of if") == false {
+            return df_void()
+        }
+        if c.i != 0 {
+            return df_eval(arena, arena.nodes[e].b)
+        }
+        return df_eval(arena, arena.nodes[e].c)
+    }
+    if k == AST_CAST {
+        return df_eval(arena, arena.nodes[e].a)
+    }
+    df_fail(arena, e, "this expression is not available in a derive function")
+    return df_void()
+}
+
+function df_exec(arena: AstArena, s: i32) -> i32 {
+    if df_tick(arena, s) == false {
+        return DF_RETURN
+    }
+    let k: i32 = arena.nodes[s].kind
+    if k == AST_LET {
+        if arena.nodes[s].b == AST_NONE {
+            df_fail(arena, s, "a let needs a value")
+            return DF_RETURN
+        }
+        let v: DfVal = df_eval(arena, arena.nodes[s].b)
+        if df_err == 0 {
+            df_var_define(arena, s, df_name(arena, s), v)
+        }
+        return DF_NEXT
+    }
+    if k == AST_ASSIGN {
+        let lhs: i32 = arena.nodes[s].a
+        if lhs < 0 or arena.nodes[lhs].kind != AST_IDENT {
+            df_fail(arena, s, "an assignment in a derive function is to a variable")
+            return DF_RETURN
+        }
+        let name: string = df_name(arena, lhs)
+        let at: i32 = df_var_find(name)
+        if at < 0 {
+            df_fail(arena, lhs, "'" + name + "' is not a variable of this function")
+            return DF_RETURN
+        }
+        let nv: DfVal = df_eval(arena, arena.nodes[s].b)
+        if df_err == 0 {
+            df_vval[at] = nv
+        }
+        return DF_NEXT
+    }
+    if k == AST_EXPR_STMT {
+        if arena.nodes[s].a != AST_NONE {
+            let dropped: DfVal = df_eval(arena, arena.nodes[s].a)
+        }
+        return DF_NEXT
+    }
+    if k == AST_RETURN {
+        let mut rv: DfVal = df_void()
+        if arena.nodes[s].a != AST_NONE {
+            rv = df_eval(arena, arena.nodes[s].a)
+        }
+        df_ret_k = rv.k
+        df_ret_i = rv.i
+        df_ret_s = rv.s
+        return DF_RETURN
+    }
+    if k == AST_IF {
+        let c: DfVal = df_eval(arena, arena.nodes[s].a)
+        if df_want(arena, s, c, DF_BOOL, "the condition of if") == false {
+            return DF_RETURN
+        }
+        if c.i != 0 {
+            return df_exec_block(arena, arena.nodes[s].b)
+        }
+        if arena.nodes[s].c != AST_NONE {
+            return df_exec_block(arena, arena.nodes[s].c)
+        }
+        return DF_NEXT
+    }
+    if k == AST_WHILE {
+        while df_err == 0 {
+            let wc: DfVal = df_eval(arena, arena.nodes[s].a)
+            if df_want(arena, s, wc, DF_BOOL, "the condition of while") == false {
+                return DF_RETURN
+            }
+            if wc.i == 0 {
+                return DF_NEXT
+            }
+            let how: i32 = df_exec_block(arena, arena.nodes[s].b)
+            if how == DF_RETURN {
+                return DF_RETURN
+            }
+            if how == DF_BREAK {
+                return DF_NEXT
+            }
+        }
+        return DF_RETURN
+    }
+    if k == AST_FOR {
+        let lo: DfVal = df_eval(arena, arena.nodes[s].a)
+        let hi: DfVal = df_eval(arena, arena.nodes[s].b)
+        if df_want(arena, s, lo, DF_INT, "the start of for") == false or df_want(arena, s, hi, DF_INT, "the end of for") == false {
+            return DF_RETURN
+        }
+        let mut stride: i64 = 1
+        if arena.nodes[s].ival > 0 {
+            let sv: DfVal = df_eval(arena, arena.nodes[s].ival)
+            if df_want(arena, s, sv, DF_INT, "the step of for") == false {
+                return DF_RETURN
+            }
+            stride = sv.i
+        }
+        if stride <= 0 {
+            df_fail(arena, s, "the step of for is above zero")
+            return DF_RETURN
+        }
+        let keep: i32 = df_vn
+        df_var_define(arena, s, df_name(arena, s), lo)
+        let slot: i32 = df_vn - 1
+        let mut v: i64 = lo.i
+        while v < hi.i and df_err == 0 {
+            df_vval[slot] = df_int(v)
+            let how2: i32 = df_exec_block(arena, arena.nodes[s].c)
+            if how2 == DF_RETURN {
+                df_vn = keep
+                return DF_RETURN
+            }
+            if how2 == DF_BREAK {
+                v = hi.i
+            } else {
+                v = v + stride
+            }
+        }
+        df_vn = keep
+        if df_err != 0 {
+            return DF_RETURN
+        }
+        return DF_NEXT
+    }
+    if k == AST_BREAK {
+        return DF_BREAK
+    }
+    if k == AST_CONTINUE {
+        return DF_CONTINUE
+    }
+    if k == AST_BLOCK {
+        return df_exec_block(arena, s)
+    }
+    df_fail(arena, s, "this statement is not available in a derive function")
+    return DF_RETURN
+}
+
+function df_exec_block(arena: AstArena, b: i32) -> i32 {
+    if b < 0 {
+        return DF_NEXT
+    }
+    let keep: i32 = df_vn
+    let mut s: i32 = arena.nodes[b].a
+    let mut how: i32 = DF_NEXT
+    while s != AST_NONE and how == DF_NEXT {
+        how = df_exec(arena, s)
+        if df_err != 0 {
+            how = DF_RETURN
+        }
+        s = arena.nodes[s].next
+    }
+    df_vn = keep
+    return how
+}
+
+# ---- entry --------------------------------------------------------------------
+
+# Run the derive function named name_buf[name_s, name_e) on the type that
+# `info` describes, and write the text it returns to out[0, cap). `prog` is
+# every derive function in reach: the first `own` bytes are the file being
+# compiled, blanked outside its derive functions so that positions hold.
+# Returns the length of the text, or -1 after printing why.
+export function flowc_derive_fn_eval(prog: ptr<u8>, n: i32, own: i32, name_buf: ptr<u8>, name_s: i32, name_e: i32, info: ptr<u8>, info_len: i32, out: ptr<u8>, cap: i32) -> i32 {
+    df_src = prog
+    df_own = own
+    df_err = 0
+    df_steps = 0
+    df_depth = 0
+    df_vn = 0
+    df_fb = 0
+    df_entry = df_slice(name_buf, name_s, name_e)
+    df_vname = malloc(8 * (DF_MAX_VARS as i64)) as ptr<string>
+    df_vval = malloc(sizeof<DfVal>() * (DF_MAX_VARS as i64)) as ptr<DfVal>
+    df_fname = malloc(8 * (DF_MAX_FIELDS as i64)) as ptr<string>
+    df_ftype = malloc(8 * (DF_MAX_FIELDS as i64)) as ptr<string>
+    df_fattr0 = malloc(4 * (DF_MAX_FIELDS as i64)) as ptr<i32>
+    df_fattrn = malloc(4 * (DF_MAX_FIELDS as i64)) as ptr<i32>
+    df_aname = malloc(8 * (DF_MAX_ATTRS as i64)) as ptr<string>
+    df_aval = malloc(8 * (DF_MAX_ATTRS as i64)) as ptr<string>
+    if df_vname == null or df_vval == null or df_fname == null or df_ftype == null or df_fattr0 == null or df_fattrn == null or df_aname == null or df_aval == null {
+        puts("flowc: derive function: out of memory")
+        return 0 - 1
+    }
+    if df_info_parse(info, info_len) < 0 {
+        puts("flowc: derive function '" + df_entry + "': the type has too many fields or attributes")
+        return 0 - 1
+    }
+    let mut p: Parser = flowc_parser_new(prog, n, flowc_ast_cap(n, 4096))
+    df_root = flowc_parse_program(&p)
+    if df_root < 0 or p.err != 0 {
+        puts("flowc: derive function '" + df_entry + "' does not parse:")
+        flowc_parser_print_error(p, "flowc")
+        flowc_parser_free(p)
+        return 0 - 1
+    }
+    let arena: AstArena = p.arena
+    let f: i32 = df_find_fn(arena, df_entry)
+    let mut wrote: i32 = 0 - 1
+    if f < 0 {
+        puts("flowc: derive function '" + df_entry + "' was not found")
+    } else {
+        let args: ptr<DfVal> = malloc(sizeof<DfVal>()) as ptr<DfVal>
+        args[0] = df_handle(DF_TYPE, 0)
+        let got: DfVal = df_call_fn(arena, f, f, args, 1)
+        free(args as ptr<u8>)
+        if df_err == 0 and got.k != DF_STR {
+            df_fail(arena, f, "it returns " + df_kind_name(got.k) + ", and the text to write is a string")
+        }
+        if df_err == 0 {
+            let text: ptr<u8> = got.s as ptr<u8>
+            let tn: i32 = df_len(got.s)
+            if tn + 1 >= cap {
+                df_fail(arena, f, "the text it returns is longer than " + df_itoa(cap as i64) + " bytes")
+            } else {
+                let mut i: i32 = 0
+                while i < tn {
+                    out[i] = text[i]
+                    i = i + 1
+                }
+                out[tn] = 0
+                wrote = tn
+            }
+        }
+    }
+    flowc_parser_free(p)
+    free(df_vname as ptr<u8>)
+    free(df_vval as ptr<u8>)
+    return wrote
+}

@@ -1,0 +1,24 @@
+# Derive functions for tests/scripts/derive_functions.flow to import.
+
+# One line of the tally for a field. Exported, because `Tally` calls it and
+# a module that imports `Tally` runs both.
+export derive function tally_line(f: Field) -> string {
+    if f.kind == "integer" {
+        return "    n = n + v." + f.name + "\n"
+    }
+    return ""
+}
+
+# NAME_tally(v): the integer fields added up.
+export derive function Tally(t: Type) -> string {
+    let mut body: string = ""
+    for i in 0 to t.count {
+        body = body + tally_line(t.fields[i])
+    }
+    return t.vis + "function " + t.name + "_tally(v: " + t.name + ") -> i32 {\n    let mut n: i32 = 0\n" + body + "    return n\n}\n"
+}
+
+# Not exported: a module that imports this file cannot use it.
+derive function Secret(t: Type) -> string {
+    return "function " + t.name + "_secret() -> i32 {\n    return 1\n}\n"
+}
