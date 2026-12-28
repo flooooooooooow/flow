@@ -1,0 +1,27 @@
+# Exercise the real linker with an install root that has no runtime sources.
+import "tools/flow_cli/toolchain.flow"
+import "tools/flow_cli/sys.flow"
+
+function main() -> i32 {
+    if not have("clang") { return 0 }
+    let dir: string = mktemp_dir_default()
+    if s_len(dir) == 0 { return 1 }
+    on_exit_remove(dir)
+    toolchain_init(dir)
+    env_set("FLOWC_NO_RUNTIME", "1")
+    env_set("FLOW_CFLAGS", "-DFLOW_LINK_TEST_VALUE=23")
+    env_set("FLOW_OPT_LEVEL", "0")
+    let ir: string = dir + "/program.ll"
+    let embed: string = dir + "/embed.c"
+    let exe: string = dir + "/program.exe"
+    if not write_text(ir, "declare i32 @sidecar()\ndefine i32 @main() {\nentry:\n  %value = call i32 @sidecar()\n  ret i32 %value\n}\n") { cli_exit(2) }
+    if not write_text(embed, "int sidecar(void) { return FLOW_LINK_TEST_VALUE; }\n") { cli_exit(3) }
+    if flow_link_mlir_ll(ir, exe, embed, "") != 0 { cli_exit(4) }
+    if run_argv(sl_of1(exe)) != 23 { cli_exit(5) }
+    let broken: string = dir + "/broken.exe"
+    if not write_text(ir, "declare i32 @flow_fiber_maxprocs()\ndefine i32 @main() {\nentry:\n  %value = call i32 @flow_fiber_maxprocs()\n  ret i32 %value\n}\n") { cli_exit(6) }
+    if flow_link_mlir_ll(ir, broken, "", "") == 0 { cli_exit(7) }
+    if is_file(broken) { cli_exit(8) }
+    rm_rf(dir)
+    return 0
+}

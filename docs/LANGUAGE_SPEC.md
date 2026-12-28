@@ -169,6 +169,16 @@ Status: ✅ Hash comments only
 | `void` | 0 bytes | No value | ✅ |
 | `string` | ptr | String literal (const char*) | ✅ |
 
+#### Integer overflow
+
+Integer arithmetic wraps: the largest `i32` plus one is the smallest `i32`. The
+MLIR backend computes this directly. Signed overflow is undefined in C, so the
+`flow` commands compile the C backend's output with `-fwrapv`. Pass the same flag when you compile
+emitted C yourself.
+
+`FLOW_SANITIZE=ub` builds without the flag and reports each signed overflow at
+run time. Test: `tests/scripts/i32_overflow_wraps.flow`.
+
 #### Float comparison: two relations
 
 `f32` and `f64` have two distinct comparison relations, and which one applies
