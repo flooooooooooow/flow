@@ -28,10 +28,18 @@ function same(a: string, b: string) -> bool {
 
 function main() -> i32 {
     # "months map to quarters without a fallback arm"
-    if !same(quarter(1), "Q1") or !same(quarter(2), "Q1") or !same(quarter(3), "Q1") { return 1 }
-    if !same(quarter(4), "Q2") or !same(quarter(5), "Q2") or !same(quarter(6), "Q2") { return 2 }
-    if !same(quarter(7), "Q3") or !same(quarter(8), "Q3") or !same(quarter(9), "Q3") { return 3 }
-    if !same(quarter(10), "Q4") or !same(quarter(11), "Q4") or !same(quarter(12), "Q4") { return 4 }
+    if !same(quarter(1), "Q1") { return 1 }
+    if !same(quarter(2), "Q1") { return 2 }
+    if !same(quarter(3), "Q1") { return 3 }
+    if !same(quarter(4), "Q2") { return 4 }
+    if !same(quarter(5), "Q2") { return 5 }
+    if !same(quarter(6), "Q2") { return 6 }
+    if !same(quarter(7), "Q3") { return 7 }
+    if !same(quarter(8), "Q3") { return 8 }
+    if !same(quarter(9), "Q3") { return 9 }
+    if !same(quarter(10), "Q4") { return 10 }
+    if !same(quarter(11), "Q4") { return 11 }
+    if !same(quarter(12), "Q4") { return 12 }
 
     # "guard narrows u8 at the boundary"
     if !same(quarter_of(0), "") { return 20 }
@@ -43,8 +51,13 @@ function main() -> i32 {
 
     # "Option<Month> fits in one byte": a Month is one byte here too. Flow
     # has no one-byte Option<Month>, so the check is Month.is.
-    if sizeof<u8>() != 1 or sizeof<Month>() != 1 { return 30 }
-    if Month.is(0) or !Month.is(1) or !Month.is(12) or Month.is(13) or Month.is(255) { return 31 }
+    if sizeof<u8>() != 1 { return 30 }
+    if sizeof<Month>() != 1 { return 31 }
+    if Month.is(0) { return 32 }
+    if !Month.is(1) { return 33 }
+    if !Month.is(12) { return 34 }
+    if Month.is(13) { return 35 }
+    if Month.is(255) { return 36 }
 
     println("month 5 is in " + quarter_of(5))
     return 0

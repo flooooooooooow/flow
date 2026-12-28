@@ -5,7 +5,7 @@ Blood's eleven published examples, each beside the Flow program that does the sa
 <div class="echo-hero">
 <p class="echo-word">FLOW</p>
 <p class="echo-lead">a language for things that change over time.<br>typed effects, a model checker and a property tester you can read in one sitting.<br>no garbage collector. compiles to C and MLIR.</p>
-<p class="echo-warning"><strong>the count, up front.</strong> blood's eleven examples take 555 lines. the flow ports take 574. the first ports took 1,595. the last table says where the remaining lines are.</p>
+<p class="echo-warning"><strong>the count, up front.</strong> blood's eleven examples take 555 lines. the flow ports take 555. the first ports took 1,595. the last table says where the remaining lines are.</p>
 </div>
 
 [Blood](https://blood-lang.org/) publishes eleven checked examples on a
@@ -26,7 +26,7 @@ Anomaly.
 <div><strong>11 / 11</strong><span>of blood's published examples ported, with the same assertions.</span></div>
 <div><strong>26, 20, 34, 56 ms</strong><span>blood's four concurrency timelines, reproduced to the millisecond.</span></div>
 <div><strong>6</strong><span>derives in the compiler: Json, SoA, Cli, Url, Draw and Show. the model checker, the property tester, the task runner, the effect handlers and a 32-byte vector are in the standard library.</span></div>
-<div><strong>574 / 555</strong><span>lines of flow against lines of blood for the same eleven examples. the first ports took 1,595. three ports are shorter than blood's, and three more are within two lines.</span></div>
+<div><strong>555 / 555</strong><span>lines of flow against lines of blood for the same eleven examples. the first ports took 1,595. four ports are shorter than blood's, and five more are within three lines.</span></div>
 <div><strong>5</strong><span>programs past the originals, two of them on a <code>flow</code> block.</span></div>
 <div><strong>0</strong><span>speed numbers. blood's page lists seven benchmarks. flow has run none of them yet.</span></div>
 </div>
@@ -314,7 +314,7 @@ Blood derives the builder from a `service` method. Flow derives it from a struct
 
 Blood: "an airlock. its doors must never both be open."
 
-<p class="echo-count">blood 53 lines · flow 61</p>
+<p class="echo-count">blood 53 lines · flow 55</p>
 
 <div class="code-pair">
 <div class="code-pair-side">
@@ -380,25 +380,19 @@ function advance(door: Door, other: Door, interlock: bool) -> Option<Door> {
 
 function next(m: Airlock, s: State, a: Action) -> Option<State> {
     if a == Action.Inner {
-        match advance(s.inner, s.outer, m.interlock) {
-            Option.Some(d) => { return Option.Some(State { inner: d, outer: s.outer }) }
-            Option.None => { return Option.None }
-        }
+        let Option.Some(d) = advance(s.inner, s.outer, m.interlock) else { return Option.None }
+        return Option.Some(State { inner: d, outer: s.outer })
     }
-    match advance(s.outer, s.inner, m.interlock) {
-        Option.Some(d) => { return Option.Some(State { inner: s.inner, outer: d }) }
-        Option.None => { return Option.None }
-    }
+    let Option.Some(d) = advance(s.outer, s.inner, m.interlock) else { return Option.None }
+    return Option.Some(State { inner: s.inner, outer: d })
 }
 ```
 
 ```flow ignore="excerpt; tests/scripts/blood_examples.flow compiles and runs the file" from="examples/blood/airlock.flow"
 function explore(lock: Airlock) -> McReport {
     let step: (i64, i32) -> i64 = |code: i64, a: i32| -> i64 {
-        match next(lock, decode(code), Action { tag: a }) {
-            Option.Some(s) => { return encode(s) }
-            Option.None => { return 0 - 1 }
-        }
+        let Option.Some(s) = next(lock, decode(code), Action { tag: a }) else { return 0 - 1 }
+        return encode(s)
     }
     return mc_explore(encode(State { inner: Door.Shut, outer: Door.Shut }), 2, 9, step, both_open)
 }
@@ -412,7 +406,7 @@ function main() -> i32 {
 </div>
 </div>
 
-Both declare `Door` and match on it, and both return an `Option`. Flow declares `Option<T>` in the file, since its standard library has none yet, and reads one with a `match` where Blood writes `let .Some(d) = ... else`. Blood implements a `verify.Model` trait. Flow passes a step function and an invariant to the checker in `lib/stdlib/modelcheck.flow`, which holds a state as a number, so the port has an `encode` and a `decode`. The Flow program also removes the interlock and checks that the rule breaks four steps in.
+Both declare `Door` and match on it, both return an `Option`, and both read it with a `let ... else`. Flow declares `Option<T>` in the file, since its standard library has none yet. Blood implements a `verify.Model` trait. Flow passes a step function and an invariant to the checker in `lib/stdlib/modelcheck.flow`, which holds a state as a number, so the port has an `encode` and a `decode`. The Flow program also removes the interlock and checks that the rule breaks four steps in.
 
 ## native UI
 
@@ -688,7 +682,7 @@ The program ports directly. Flow has no cache of that kind, so every build check
 
 Blood: "`where` limits the values a type accepts."
 
-<p class="echo-count">blood 53 lines · flow 58</p>
+<p class="echo-count">blood 53 lines · flow 45</p>
 
 <div class="code-pair">
 <div class="code-pair-side">
@@ -724,44 +718,28 @@ fn check_month(n: u8) -> Option<Month> {
 <p class="code-pair-label">Flow · <a href="../../examples/blood/refinements.flow">examples/blood/refinements.flow</a></p>
 
 ```flow ignore="excerpt; tests/scripts/blood_examples.flow compiles and runs the file" from="examples/blood/refinements.flow"
-distinct type Month = u8
+type Month = u8 where self >= 1 and self <= 12
 
-# One byte holds either a month or nothing. Zero is outside 1..12, so it can
-# stand for the empty case and `Option<Month>` needs no second byte.
-distinct type MaybeMonth = u8
-
-function month_check(n: u8) -> MaybeMonth {
-    if n >= 1 and n <= 12 {
-        return n as MaybeMonth
-    }
-    return (0 as u8) as MaybeMonth
-}
-
-function is_month(m: MaybeMonth) -> bool {
-    return (m as u8) != 0
-}
-
-function month_of(m: MaybeMonth) -> Month {
-    return (m as u8) as Month
-}
-
-# Blood needs no fallback arm, because a Month is known to lie in 1..12.
-# Flow sees a u8 here and asks for the `default`.
 function quarter(m: Month) -> string {
-    match m as u8 {
+    match m {
         1 | 2 | 3 => { return "Q1" }
         4 | 5 | 6 => { return "Q2" }
         7 | 8 | 9 => { return "Q3" }
         10 | 11 | 12 => { return "Q4" }
-        default { return "" }
     }
+}
+
+# An empty string is the `None` of this port.
+function quarter_of(n: u8) -> string {
+    let m: Month = n else { return "" }
+    return quarter(m)
 }
 ```
 
 </div>
 </div>
 
-Blood rejects `quarter(13)` at compile time and needs no fallback arm. Flow's `distinct type` keeps a plain `u8` from being used as a `Month`, and `month_check` is the one way in. The literal 13 is accepted, and the `match` keeps its `default`. Both fit an optional month in one byte.
+The declaration is the same, and so is the result: `quarter(13)` does not compile in either, and the `match` needs no fallback arm. Remove the `12` from the last arm and Flow reports `match over Month does not cover 12`. Blood narrows a `u8` inside the `if`. Flow writes the checked conversion, `let m: Month = n else { ... }`. Blood fits `Option<Month>` in one byte. Flow has no such `Option` yet.
 
 ## WebAssembly
 
@@ -1043,9 +1021,9 @@ tears the note.
 | --- | --- |
 | `@derive(...)` calls a Blood function at compile time | Six derives built into the compiler: `Json`, `SoA`, `Cli`, `Url`, `Draw`, `Show` |
 | Enums with payloads, generic `Option<T>` | Enums with payloads and type parameters. A file declares its own `Option<T>`: the standard library has none yet |
-| `let .Some(d) = ... else`, `?` | A `match` with two arms. This is most of what the airlock and the note still add |
+| `let .Some(d) = ... else`, `?` | `let Option.Some(d) = ... else { }`, and `?` on an `Ok` or a `Some` |
 | `test "..." (seed, random)` in the test runner | A call to `prop_check`, and a `main` that reads the report |
-| `type Month = u8 where ...`, checked at compile time | `distinct type` and a checked constructor |
+| `type Month = u8 where ...`, checked at compile time | The same declaration and the same checks. `Option<Month>` is not one byte |
 | `all`, `race`, `race_ok`, `scope` blocks with cancellation | A library on a virtual clock |
 | `layer` handlers with fields and parameters | `capability` with state in module statics |
 | `std.simd` vector types in the language | `U8x32` in the library, compiled to vector instructions by clang |
@@ -1056,9 +1034,8 @@ Each row is tracked in [#2199](https://github.com/flooooooooooow/flow/issues/219
 
 ## when blood is the better choice
 
-Choose Blood today for code that writes its own derives, leans on `?` and
-refinement types, or needs structured concurrency blocks and a lifetime check
-on views. Those are in its language. Blood is in early pre-alpha, and its site says there is no backward
+Choose Blood today for code that writes its own derives, or needs structured
+concurrency blocks and a lifetime check on views. Those are in its language. Blood is in early pre-alpha, and its site says there is no backward
 compatibility before 1.0.
 
 Choose Flow for systems that evolve in time (dynamics, control, DSP, fields),
