@@ -2,8 +2,6 @@
 
 > Auto-generated from `lib/stdlib/` by `./flow tool gen_stdlib_docs`. Per-function docs come from `#` comments immediately above each `export function`.
 
-**140** modules scanned.
-
 ## Modules
 
 ### `ai.flow`
