@@ -27,7 +27,7 @@ Windows, CPython) native.
 | `time.flow` | `jit_time` |
 | `audio_simd.flow` / `audio_spsc.flow` | interleaved f32 + RT ring |
 | `audio_device_stub.flow` | no-backend `flow_audio_*` (skipped when a device backend is linked) |
-| `audio_device_core.flow` | device record, rings, playback pull, capture channel mapping and resampling |
+| `audio_device_core.flow` | device record, rings, playback pull, capture channel mapping, low-pass and resampling |
 | `audio_device_coreaudio.flow` | macOS `flow_audio_*` device API over CoreAudio; replaces `audio_miniaudio.c` there |
 | `gpu_memory_stub.flow` | non-Darwin GPU ABI |
 | `sysinfo_probes.flow` / `sysinfo_print.flow` | host probes + print |
@@ -56,6 +56,8 @@ into every binary. `FLOW_SKIP_AUDIO_STUB=1` when `./flow audio` links a device b
 On macOS the device layer is Flow. `audio_device_coreaudio.flow` opens AUHAL units
 through `extern` declarations of the CoreAudio and AudioToolbox functions and hands
 CoreAudio two `@flow_api` functions as its callbacks. No C file sits in between.
+A third `@flow_api` function listens for a change of default device and moves open
+devices to the new one.
 The audio, gfx and record builds link it in place of `runtime/audio_miniaudio.c`.
 `FLOW_AUDIO_DEVICE=miniaudio` selects the miniaudio build again.
 

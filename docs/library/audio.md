@@ -40,7 +40,11 @@ On macOS `./flow audio`, `./flow gfx` and `./flow record` link
 `lib/runtime/audio_device_coreaudio.flow`. It opens the default output and input
 devices through CoreAudio and needs no C backend file. Playback is converted to the
 device's rate and channel count by the system. Capture runs at the input device's
-rate and is resampled to the rate you asked for by linear interpolation.
+rate and is resampled to the rate you asked for. Lowering the rate goes through a
+low-pass filter first, which removes content above the new Nyquist frequency by more
+than 100 dB and delays the stream by 32 frames. Raising the rate interpolates
+linearly. When the system's default output or input device changes, an open device
+moves to the new default and keeps running.
 Set `FLOW_AUDIO_DEVICE=miniaudio` to build with miniaudio on macOS.
 
 ### Linux and Windows: miniaudio
