@@ -2,7 +2,7 @@
 # element types give two structs.
 + typedef struct Box_Box_f64 {
 + typedef struct Box_Box_i32 {
-+ open_Box_f64(a)
++ open__m0_Box_f64(a)
 + reopen_i32(3)
 - Box_T
 exit 0

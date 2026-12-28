@@ -811,6 +811,33 @@ function en_is_int(t: string) -> bool {
     return sem_s_eq(t, "i32") or sem_s_eq(t, "i64") or sem_s_eq(t, "u8") or sem_s_eq(t, "u32") or sem_s_eq(t, "u64") or sem_s_eq(t, "i8") or sem_s_eq(t, "i16") or sem_s_eq(t, "u16")
 }
 
+# No pattern of the match names an enum that is known here. Report one that
+# takes a variant apart, `Option.Some(x)`: nothing else has that form.
+function en_unknown(p: ptr<EnumPass>, a: ptr<EnumArms>) {
+    let src: ptr<u8> = p[0].src
+    let mut k: i32 = 0
+    while k < a[0].n {
+        let s: i32 = a[0].ps[k]
+        let e: i32 = a[0].pe[k]
+        let dot: i32 = scan_ident_end(src, s, e)
+        if dot > s and dot < e and src[dot] == 46 {
+            let v: i32 = scan_ident_end(src, dot + 1, e)
+            if v > dot + 1 and v < e and src[v] == 40 {
+                let name: string = scan_text(src, s, dot)
+                let mut hint: string = ": declare it, or import it from its module"
+                if sem_s_eq(name, "Option") {
+                    hint = ": add `import std.option { Option }`"
+                } elif sem_s_eq(name, "Result") {
+                    hint = ": add `import std.result { Result }`"
+                }
+                en_error(p, s, "no enum '" + name + "' is known here" + hint)
+                return
+            }
+        }
+        k = k + 1
+    }
+}
+
 function en_match(p: ptr<EnumPass>, i: i32, stop: i32) -> i32 {
     let src: ptr<u8> = p[0].src
     let s: i32 = scan_skip(src, i + 5, stop)
@@ -849,6 +876,9 @@ function en_match(p: ptr<EnumPass>, i: i32, stop: i32) -> i32 {
         k = k + 1
     }
     let d: ptr<EnumDecl> = which[0]
+    if d == null and p[0].bad == false {
+        en_unknown(p, a)
+    }
     if d == null or p[0].bad {
         free(a as ptr<u8>)
         return i

@@ -390,7 +390,7 @@ function flowc_program_module(t: ptr<ProgramNames>, path: string) -> i32 {
     }
     let cap: i32 = flowc_src_cap(path, 65536)
     let src: ptr<u8> = calloc(cap as i64, 1)
-    let n: i32 = flowc_read_file(path, src, cap - 1)
+    let n: i32 = flowc_read_file(flowc_source_file(path), src, cap - 1)
     return program_names_add(t, abs as string, src, if n > 0 { n } else { 0 })
 }
 
@@ -3055,7 +3055,12 @@ export function flowc_resolve_gather(
         }
         let nsrc: i32 = flowc_resolve_read_source(mpath, src, flowc_resolve_src_cap - 1)
         if nsrc <= 0 {
-            puts("flowc gather: read failed")
+            # An error in the text has been printed.
+            if flowc_io_exists(flowc_source_file(mpath)) == 0 {
+                flowc_resolve_putstr(mpath)
+                flowc_resolve_putstr(": ")
+                puts("flowc gather: read failed")
+            }
             free(mod_dir)
             free(imp_path)
             free(src)

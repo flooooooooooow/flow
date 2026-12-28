@@ -48,7 +48,8 @@ import .rust_ffi { flowc_rust_ffi_emit, flowc_c_header_emit, flowc_ffi_bundle_em
 import .resolve {
     flowc_resolve_sibling_path, flowc_bundle_emit, flowc_bundle_typecheck, flowc_bundle_typecheck_fatal,
     flowc_resolve_dirname, flowc_expand_module_in_place, flowc_expand_stages_in_place,
-    flowc_semcheck_imports, flowc_expand_for_mlir_in_place, flowc_ast_cache_set_compiler
+    flowc_semcheck_imports, flowc_expand_for_mlir_in_place, flowc_ast_cache_set_compiler,
+    flowc_program_begin, flowc_read_module
 }
 import .type_id {
     flowc_type_family_id, flowc_type_schema_id, flowc_type_transport_safe,
@@ -458,7 +459,8 @@ function flowc_emit_body() -> i32 {
             zi = zi + 1
         }
         let t_read: i64 = flowc_prof_span_begin()
-        let mut nsrc: i32 = flowc_read_file(in_path, src, src_cap - 1)
+        flowc_program_begin(in_path)
+        let mut nsrc: i32 = flowc_read_module(in_path, src, src_cap - 1)
         flowc_prof_span_end(FLOWC_PROF_SOURCE_READ, t_read)
         # An empty file is an empty program, as on the Python host.
         if nsrc < 0 {

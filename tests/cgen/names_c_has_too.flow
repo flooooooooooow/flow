@@ -1,0 +1,19 @@
+# The program adds a version of a function that the compiler or C has, and
+# still calls the other one.
+struct Dual { v: f64, d: f64 }
+struct P { x: i32, name: string }
+function sqrt(x: Dual) -> Dual { return Dual { v: sqrt(x.v), d: x.d * 0.5 / sqrt(x.v) } }
+function print(p: P) { print("P", p.x, p.name) }
+function println(p: P, end: string) { print(p) println(end) }
+function len(p: P) -> i32 { return p.x }
+function abs(x: Dual) -> Dual { return Dual { v: fabs(x.v), d: x.d } }
+function main() -> i32 {
+    let r = sqrt(Dual { v: 16.0, d: 1.0 })
+    println(r.v, r.d, sqrt(9.0))
+    let p = P { x: 4, name: "four" }
+    print(p)
+    println("")
+    println(p, "!")
+    println(len(p), len("abc"), abs(Dual { v: -1.0, d: 0.0 }).v)
+    return 0
+}

@@ -3,6 +3,5 @@
 # bsearch_ptr_i32_i32_i32.
 - flowc_find_i32(xs
 + find(xs, 5, 15)
-+ #define bsearch __flowc_libc_bsearch
-+ __flowc_libc_bsearch(xs, 5, 23)
++ bsearch__m0(xs, 5, 23)
 exit 0

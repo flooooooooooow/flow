@@ -1,0 +1,8 @@
+# A pattern that takes a variant apart needs the enum it names.
+import std.map { Map }
+function main() -> i32 {
+    let mut m: Map<string, i32> = Map.new()
+    m.set("a", 1)
+    match m.get("a") { Option.Some(v) => println(v), Option.None => println("none") }
+    return 0
+}

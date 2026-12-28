@@ -1,0 +1,1 @@
+reject enum_not_imported.flow:6:24: error: no enum 'Option' is known here: add `import std.option { Option }`

@@ -1,0 +1,6 @@
+# The error is about the function of the program.
+function round(x: i32) -> i32 { return x * 10 }
+function main() -> i32 {
+    println(round("a"))
+    return 0
+}

@@ -19,6 +19,9 @@
 # The rewrite inserts text on the call's own line: line numbers stay put.
 
 import .source_col { source_col }
+import .program_names { pg_taken }
+import .sem_check { sem_builtin_kind }
+import .sem_model { TK_F32, TK_F64 }
 import .ast {
     AstArena, AST_NONE, AST_FN, AST_PARAM, AST_BLOCK, AST_LET, AST_BINOP, AST_UNARY, AST_CALL, AST_IDENT,
     AST_INT, AST_TYPE, AST_BOOL, AST_FOR, AST_STRUCT, AST_FIELD_ACCESS, AST_INDEX, AST_STRUCT_LIT,
@@ -32,7 +35,7 @@ import .token {
 import .src_scan {
     scan_operand_start, scan_text, scan_ident_end, scan_skip, scan_angle_end, scan_before, scan_close, scan_is_space, scan_word_is
 }
-import .sem_util { sem_s_byte, sem_s_eq, sem_s_len, sem_s_from, sem_s_starts, sem_s_itoa, sem_s_slice }
+import .sem_util { sem_s_byte, sem_s_eq, sem_s_len, sem_s_from, sem_s_starts, sem_s_itoa, sem_s_slice, sem_s_find }
 
 extern {
     function malloc(n: i64) -> ptr<u8>
@@ -1916,6 +1919,103 @@ function ic_plain_call(m: ptr<CallMods>, e: i32, w: ptr<IcEdits>) -> bool {
     return true
 }
 
+const IC_KIND_NONE: i32 = 0
+const IC_KIND_NUMBER: i32 = 1
+const IC_KIND_STRING: i32 = 2
+const IC_KIND_ITEMS: i32 = 3
+const IC_KIND_STRUCT: i32 = 4
+
+# What a value of type t is, IC_KIND_NONE when that is not certain.
+function ic_kind(m: ptr<CallMods>, t: string) -> i32 {
+    let c: i32 = sem_s_byte(t, 0)
+    if sem_s_len(t) == 0 or c == 40 {
+        return IC_KIND_NONE
+    }
+    if sem_s_eq(t, "string") {
+        return IC_KIND_STRING
+    }
+    if ic_rank(t) >= 0 {
+        return IC_KIND_NUMBER
+    }
+    if sem_s_len(ic_elem(t)) > 0 {
+        return IC_KIND_ITEMS
+    }
+    return if ic_first(m, AST_STRUCT, ic_head(t)) >= 0 { IC_KIND_STRUCT } else { IC_KIND_NONE }
+}
+
+# `Pair` of `Pair<i32>`.
+function ic_head(t: string) -> string {
+    let p: ptr<u8> = t as ptr<u8>
+    return scan_text(p, 0, scan_ident_end(p, 0, sem_s_len(t)))
+}
+
+# Function d of module k can not take the arguments of call e.
+function ic_refuses(m: ptr<CallMods>, e: i32, k: i32, d: i32) -> bool {
+    let mut arg: i32 = m[0].arena[0].nodes[e].a
+    let mut param: i32 = m[0].arena[k].nodes[d].a
+    if ic_chain_len(m, 0, arg) != ic_chain_len(m, k, param) {
+        return true
+    }
+    let b: ptr<Binds> = ic_binds_new()
+    defer free(b as ptr<u8>)
+    ic_params(m, k, d, b)
+    while arg != AST_NONE {
+        let want: string = ic_type(m, k, m[0].arena[k].nodes[param].a, b)
+        let have: string = ic_expr(m, arg, 0)
+        let wants: i32 = ic_kind(m, want)
+        let has: i32 = ic_kind(m, have)
+        if wants != IC_KIND_NONE and has != IC_KIND_NONE {
+            # A string and its bytes, an address and a number stand for each
+            # other in calls of C.
+            let near: bool = wants == IC_KIND_ITEMS and (has == IC_KIND_STRING or has == IC_KIND_STRUCT)
+            if wants != has and near == false {
+                return true
+            }
+            if wants == IC_KIND_STRUCT and has == IC_KIND_STRUCT and sem_s_eq(ic_head(want), ic_head(have)) == false {
+                return true
+            }
+        }
+        arg = m[0].arena[0].nodes[arg].next
+        param = m[0].arena[k].nodes[param].next
+    }
+    return false
+}
+
+# `sqrt__m0(2.0)`, where the program has only `function sqrt(x: Dual)`, is a
+# call of the `sqrt` of C (see program_names.flow).
+function ic_builtin_call(m: ptr<CallMods>, e: i32, w: ptr<IcEdits>) {
+    let name: string = ic_name(m, 0, e)
+    let cut: i32 = sem_s_find(name, "__m", 0)
+    if cut <= 0 or pg_taken(sem_s_slice(name, 0, cut)) == false {
+        return
+    }
+    let mut i: i32 = ic_first(m, AST_FN, name)
+    if i < 0 {
+        return
+    }
+    let gives: i32 = sem_builtin_kind(sem_s_slice(name, 0, cut))
+    if gives == TK_F32 or gives == TK_F64 {
+        # It takes numbers. Anything else is a mistake in a call of the
+        # program's own.
+        let mut arg: i32 = m[0].arena[0].nodes[e].a
+        while arg != AST_NONE {
+            let have: i32 = ic_kind(m, ic_expr(m, arg, 0))
+            if have != IC_KIND_NONE and have != IC_KIND_NUMBER {
+                return
+            }
+            arg = m[0].arena[0].nodes[arg].next
+        }
+    }
+    while i >= 0 {
+        if ic_refuses(m, e, m[0].ix_mod[i], m[0].ix_node[i]) == false {
+            return
+        }
+        i = ic_seek(m, m[0].ix_next[i] - 1, AST_FN, name)
+    }
+    let at: i32 = m[0].arena[0].nodes[e].name_start + cut
+    ic_edit(w, at, m[0].arena[0].nodes[e].name_end - at, 0, "")
+}
+
 # The module whose mistakes were printed last: one compile may expand it twice.
 let mut ic_reported: string = ""
 
@@ -2724,6 +2824,7 @@ export function flowc_infer_calls(m: ptr<CallMods>, src: ptr<u8>, n: i32, cap: i
     while i < m[0].arena[0].len {
         let kind: i32 = m[0].arena[0].nodes[i].kind
         if kind == AST_CALL {
+            ic_builtin_call(m, i, w)
             ic_span_args(m, i, w)
             ic_span_stored(m, i, w)
         }

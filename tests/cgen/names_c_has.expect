@@ -1,0 +1,6 @@
+exit 0
+stdout log hi 20
+stdout 30 30 0 40 5 3
+stdout 3 round(2)
+stdout a b c
+stdout 2.500000 6 8

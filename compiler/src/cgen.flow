@@ -19584,9 +19584,13 @@ while item != AST_NONE {
                         if flowc_cgen_is_cembed_fn(&w, src, arena.nodes[ef].name_start, arena.nodes[ef].name_end) == 0 {
                             # Windows headers declare write with the native CRT ABI.
                             let native_write: i32 = flowc_cgen_span_is(src, arena.nodes[ef].name_start, arena.nodes[ef].name_end, "write")
-                            if native_write == 1 { flowc_cgen_puts(&w, "#if !defined(_WIN32)\n") }
-                            flowc_cgen_emit_fn(&w, arena, src, ef)
-                            if native_write == 1 { flowc_cgen_puts(&w, "#endif\n") }
+                            if native_write == 1 and flowc_ast_chain_len(arena, arena.nodes[ef].a) == 3 {
+                                # The types of unistd.h, which a C block of
+                                # the program may include.
+                                flowc_cgen_puts(&w, "#if !defined(_WIN32)\nssize_t write(int, const void*, size_t);\n#endif\n")
+                            } else {
+                                flowc_cgen_emit_fn(&w, arena, src, ef)
+                            }
                         }
                     }
                 }

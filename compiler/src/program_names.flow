@@ -12,12 +12,19 @@
 # A name in a module means, in this order: its own declaration, the one an
 # import lists in braces, the nearest one along the imports.
 #
+# A function called `sort`, `sqrt` or `remove` shares its name with one that the
+# compiler or C has. The program means its own, so that one is renamed as well,
+# to `sort__m0`. These keep their name: a function of the standard library, one
+# that an `extern` block or an attribute gives a C name, and what a file without
+# `main` exports. A call that fits only the other one, `sqrt(2.0)` next to
+# `function sqrt(x: Dual)`, gets the plain name back (ic_builtin_call).
+#
 # Private functions of one type are kept apart by the backends and stay as they
 # are, and functions with different parameters are overloads.
 
 import .src_scan { scan_before, scan_close, scan_ident_end, scan_is_ident, scan_is_space, scan_opaque_end, scan_skip, scan_text, scan_type_end, scan_word_is }
 import .bytebuf { ByteBuf, bb_new, bb_free, bb_puts, bb_put_i32, bb_put_span }
-import .sem_util { SemStrMap, sem_s_eq, sem_s_len, sem_sm_get, sem_sm_new, sem_sm_put }
+import .sem_util { SemStrMap, sem_s_contains, sem_s_eq, sem_s_len, sem_s_starts, sem_sm_get, sem_sm_new, sem_sm_put }
 
 extern {
     function calloc(n: i64, size: i64) -> ptr<void>
@@ -40,6 +47,8 @@ struct ProgName {
     module: i32,
     kind: i32,
     exported: bool,
+    # An attribute such as `@c` or `@gpu` makes the name known outside.
+    fixed: bool,
     renamed: bool,
     # The previous declaration of the same name, or -1.
     next: i32
@@ -67,7 +76,9 @@ export struct ProgramNames {
     imports_cap: i32,
     last: ptr<SemStrMap>,
     # Some name was renamed.
-    any: bool
+    any: bool,
+    # A module declares `main`, so this is a program.
+    has_main: bool
 }
 
 export function program_names_new() -> ptr<ProgramNames> {
@@ -123,8 +134,11 @@ export function program_names_import(t: ptr<ProgramNames>, from: i32, target: i3
     t.nimports = t.nimports + 1
 }
 
-function pg_note(t: ptr<ProgramNames>, m: i32, src: ptr<u8>, s: i32, e: i32, n: i32, kind: i32, exported: bool) {
+function pg_note(t: ptr<ProgramNames>, m: i32, src: ptr<u8>, s: i32, e: i32, n: i32, kind: i32, exported: bool, fixed: bool) {
     let name: string = scan_text(src, s, e)
+    if sem_s_eq(name, "main") {
+        t.has_main = true
+    }
     if e == s or sem_s_eq(name, "main") {
         return
     }
@@ -138,7 +152,7 @@ function pg_note(t: ptr<ProgramNames>, m: i32, src: ptr<u8>, s: i32, e: i32, n: 
         params = pg_params(src, e, n)
         result = pg_result(src, e, n)
     }
-    t.names[t.nnames] = ProgName { name: name, params: params, result: result, module: m, kind: kind, exported: exported, renamed: false, next: sem_sm_get(t.last, name) }
+    t.names[t.nnames] = ProgName { name: name, params: params, result: result, module: m, kind: kind, exported: exported, fixed: fixed, renamed: false, next: sem_sm_get(t.last, name) }
     sem_sm_put(t.last, name, t.nnames)
     t.nnames = t.nnames + 1
 }
@@ -195,6 +209,7 @@ function pg_collect(t: ptr<ProgramNames>, m: i32, src: ptr<u8>, n: i32) {
     let mut depth: i32 = 0
     let mut exported: bool = false
     let mut foreign: bool = false
+    let mut fixed: bool = false
     let mut i: i32 = 0
     while i < n {
         let past: i32 = scan_opaque_end(src, i, n)
@@ -220,14 +235,16 @@ function pg_collect(t: ptr<ProgramNames>, m: i32, src: ptr<u8>, n: i32) {
         if foreign and depth <= 1 and function_word {
             let s: i32 = scan_skip(src, e, n)
             i = scan_ident_end(src, s, n)
-            pg_note(t, m, src, s, i, n, PG_EXTERN, false)
+            pg_note(t, m, src, s, i, n, PG_EXTERN, false, true)
             if depth == 0 {
                 foreign = false
             }
             continue
         }
         if depth == 0 {
-            if scan_word_is(src, i, n, "extern") {
+            if i > 0 and src[i - 1] == 64 {
+                fixed = fixed or pg_names_outside(src, i, n)
+            } elif scan_word_is(src, i, n, "extern") {
                 foreign = true
             } elif function_word or pg_declares(src, i, n) {
                 let mut s: i32 = scan_skip(src, e, n)
@@ -238,8 +255,9 @@ function pg_collect(t: ptr<ProgramNames>, m: i32, src: ptr<u8>, n: i32) {
                 # `extern type T` and `extern const N` name C things.
                 let own: i32 = if function_word { PG_FUNCTION } else { PG_OTHER }
                 let kind: i32 = if foreign { PG_EXTERN } else { own }
-                pg_note(t, m, src, s, end, n, kind, exported)
+                pg_note(t, m, src, s, end, n, kind, exported, fixed)
                 exported = false
+                fixed = false
                 foreign = false
                 i = if end > e { end } else { e }
                 continue
@@ -249,6 +267,82 @@ function pg_collect(t: ptr<ProgramNames>, m: i32, src: ptr<u8>, n: i32) {
         }
         i = e
     }
+}
+
+# The attribute at i gives a function a name that something else calls.
+function pg_names_outside(src: ptr<u8>, i: i32, n: i32) -> bool {
+    return scan_word_is(src, i, n, "c") or scan_word_is(src, i, n, "gpu") or scan_word_is(src, i, n, "flow_api") or scan_word_is(src, i, n, "libm") or scan_word_is(src, i, n, "hardware") or scan_word_is(src, i, n, "target")
+}
+
+# The functions of the compiler and of C, and the names C has taken.
+let mut pg_taken_names: ptr<SemStrMap> = null
+
+# The compiler or C has a function called `name`.
+export function pg_taken(name: string) -> bool {
+    if pg_taken_names == null {
+        pg_taken_names = sem_sm_new()
+        let all: string = pg_taken_list()
+        let src: ptr<u8> = all as ptr<u8>
+        let n: i32 = sem_s_len(all)
+        let mut i: i32 = 0
+        while i < n {
+            let e: i32 = scan_ident_end(src, i, n)
+            sem_sm_put(pg_taken_names, scan_text(src, i, e), 1)
+            i = e + 1
+        }
+    }
+    return sem_sm_get(pg_taken_names, name) == 1
+}
+
+function pg_taken_list() -> string {
+    return "EOF I NULL _exit abort abs accept access acos acosf acosh alarm aligned_alloc array_length asin asinf asinh " +
+        "atan atan2 atan2f atanf atanh atexit atof atoi atol atoll bind bsearch cabs cabsf calloc carg cargf cbrt " +
+        "cbrtf ceil ceilf cexp cexpf chdir chown cimag clearerr clock clock_getres clock_gettime clock_gettime_nsec_np " +
+        "clog clogf close complex conj conjf connect copysign cos cosf cosh coshf cpow creal csqrt csqrtf difftime " +
+        "dup dup2 erf erfc errno execv exit exp exp2 exp2f expf expm1 fabs fabsf fclose fdim fdopen feof ferror fflush " +
+        "fgetc fgets fileno floor floorf fma fmax fmaxf fmin fminf fmod fmodf fopen fork fprintf fputc fputs fread free " +
+        "frexp fscanf fseek fstat ftell fwrite gamma get_current_time getc getchar getcwd getenv getpid gets getwd " +
+        "gmtime gmtime_r hypot hypotf index isalnum isalpha isatty isdigit islower isspace isupper jn kill labs ldexp " +
+        "ldiv len lgamma link listen llabs localtime localtime_r log log10 log10f log1p log2 log2f logf longjmp lseek " +
+        "lstat malloc memchr memcmp memcpy memmove memset mkdir mktime modf nan nanosleep open pause pclose perror pipe " +
+        "poll popen pow powf print printf println pthread_cond_broadcast pthread_cond_destroy pthread_cond_init " +
+        "pthread_cond_signal pthread_cond_wait pthread_create pthread_exit pthread_join pthread_mutex_destroy " +
+        "pthread_mutex_init pthread_mutex_lock pthread_mutex_unlock pthread_self putc putchar putenv puts qsort raise " +
+        "rand random read realloc realpath recv remainder remove rename round roundf scanf select send setenv setjmp " +
+        "shutdown signal sin sinf sinh sinhf sleep snprintf socket sort sortBy sprintf sqrt sqrtf srand sscanf stat " +
+        "stderr stdin stdout strcat strchr strcmp strcpy strcspn strdup strerror strftime strlen strncat strncmp " +
+        "strncpy strndup strpbrk strrchr strspn strstr strtod strtof strtok strtol strtold strtoll strtoul strtoull " +
+        "symlink sync system tan tanf tanh tanhf tgamma time tmpfile tolower toupper trunc truncate truncf ungetc " +
+        "unlink unsetenv usleep vfprintf vprintf vsnprintf vsprintf wait write yn "
+}
+
+# Rename the program's own functions whose names are taken.
+function pg_settle_taken(t: ptr<ProgramNames>) {
+    for i in 0..t.nnames {
+        if sem_sm_get(t.last, t.names[i].name) != i or pg_taken(t.names[i].name) == false {
+            continue
+        }
+        let mut foreign: bool = false
+        let mut k: i32 = i
+        while k >= 0 {
+            foreign = foreign or (t.names[k].fixed and pg_is_library(t.paths[t.names[k].module]) == false)
+            k = t.names[k].next
+        }
+        k = if foreign { 0 - 1 } else { i }
+        while k >= 0 {
+            let a: ptr<ProgName> = &t.names[k]
+            if a.kind == PG_FUNCTION and pg_is_library(t.paths[a.module]) == false and (t.has_main or a.exported == false) {
+                a.renamed = true
+                t.any = true
+            }
+            k = a.next
+        }
+    }
+}
+
+# The module at path is one of lib/stdlib or lib/runtime.
+function pg_is_library(path: string) -> bool {
+    return sem_s_contains(path, "/lib/stdlib/") or sem_s_contains(path, "/lib/runtime/") or sem_s_starts(path, "lib/stdlib/") or sem_s_starts(path, "lib/runtime/")
 }
 
 function pg_declares(src: ptr<u8>, i: i32, n: i32) -> bool {
@@ -270,6 +364,7 @@ function pg_collide(a: ptr<ProgName>, b: ptr<ProgName>) -> bool {
 # Choose who keeps each name: the program's own file, then an exported one,
 # then the module read first.
 export function program_names_settle(t: ptr<ProgramNames>) {
+    pg_settle_taken(t)
     for i in 0..t.nnames {
         # Once for each name, from its last declaration.
         if sem_sm_get(t.last, t.names[i].name) != i or t.names[i].next < 0 {

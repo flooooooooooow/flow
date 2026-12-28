@@ -1,0 +1,40 @@
+# A function may have the name of one that the compiler or C has.
+struct P { round: i32, name: string }
+trait Before { function before(self, o: Self) -> bool }
+impl Before for P { function before(self, o: P) -> bool { return self.round < o.round } }
+function round(x: i32) -> i32 { return x * 10 }
+function len(p: P) -> i32 { return p.round }
+function remove(xs: &mut [i32], at: i32) { xs[at] = 0 }
+function apply(f: (i32) -> i32, x: i32) -> i32 { return f(x) }
+function log(msg: string) { println("log", msg, round(2)) }
+function abs(x: i32) -> i32 { return if x < 0 { -x } else { x } }
+function time(xs: &[i32], i: i32) -> i32 { return xs[i] }
+function sort<T: Before>(xs: &mut [T]) {
+    for i in 1..xs.len as i32 {
+        let x = xs[i]
+        let mut j = i
+        while j > 0 and x.before(xs[j - 1]) {
+            xs[j] = xs[j - 1]
+            j -= 1
+        }
+        xs[j] = x
+    }
+}
+
+function sinh(x: f64) -> f64 { return x + 0.5 }
+function exit(code: i32) -> i32 { return code + 1 }
+function write(a: f64, b: i32) { println(a, b, time([7, 8], 1)) }
+function main() -> i32 {
+    let p = P { round: round(3), name: "p" }
+    let mut a = [1, 2, 3]
+    remove(a, 1)
+    log("hi")
+    println(p.round, len(p), a[1], apply(round, 4), abs(-5), a.len)
+    let sqrt = 3
+    println(sqrt, "round(2)")
+    let mut ps = [P { round: 3, name: "c" }, P { round: 1, name: "a" }, P { round: 2, name: "b" }]
+    sort(ps)
+    println(ps[0].name, ps[1].name, ps[2].name)
+    write(sinh(2.0), exit(5))
+    return 0
+}
