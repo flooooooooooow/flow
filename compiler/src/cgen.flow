@@ -4115,6 +4115,35 @@ function flowc_cgen_find_struct(arena: AstArena, src: ptr<u8>, start: i32, end: 
 # Type node of an identifier or a field access, resolved through the
 # current function's declarations, module consts and struct fields.
 # AST_NONE when unknown.
+# The type of a field of the generic struct `st`, read through a value of
+# the type `bt` (`Box<i32>`). A field whose type is a bare type parameter
+# (`value: T`) has the matching type argument of `bt`. A field whose type
+# names no parameter (`count: i32`) has its own type. Anything else, such as
+# `ptr<T>` or `Box<T>`, stays unknown.
+function flowc_cgen_generic_field_type(arena: AstArena, src: ptr<u8>, st: i32, bt: i32, ft: i32) -> i32 {
+    if ft == AST_NONE or arena.nodes[ft].kind != AST_TYPE {
+        return AST_NONE
+    }
+    if arena.nodes[ft].a != AST_NONE or arena.nodes[ft].ival != 0 {
+        return AST_NONE
+    }
+    let mut tp: i32 = arena.nodes[st].b
+    let mut ta: i32 = arena.nodes[bt].a
+    while tp != AST_NONE {
+        if flowc_cgen_span_eq(src, arena.nodes[ft].name_start, arena.nodes[ft].name_end, arena.nodes[tp].name_start, arena.nodes[tp].name_end) == 1 {
+            if ta != AST_NONE and arena.nodes[ta].kind == AST_TYPE {
+                return ta
+            }
+            return AST_NONE
+        }
+        tp = arena.nodes[tp].next
+        if ta != AST_NONE {
+            ta = arena.nodes[ta].next
+        }
+    }
+    return ft
+}
+
 let mut cgen_field_base_depth: i32 = 0
 
 function flowc_cgen_expr_type_node(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) -> i32 {
@@ -4125,7 +4154,16 @@ function flowc_cgen_expr_type_node(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8
     if kind == AST_IDENT {
         let decl: i32 = flowc_cgen_scoped_decl(w, arena, src, id)
         if decl != AST_NONE {
-            return flowc_cgen_decl_type(arena, decl)
+            let dt: i32 = flowc_cgen_decl_type(arena, decl)
+            # `let m = make()` then `m.field`: an unannotated let bound to a
+            # call has the call's return type.
+            if dt == AST_NONE and arena.nodes[decl].kind == AST_LET and arena.nodes[decl].a == AST_NONE {
+                let init: i32 = arena.nodes[decl].b
+                if init != AST_NONE and arena.nodes[init].kind == AST_CALL {
+                    return flowc_cgen_expr_type_node(w, arena, src, init)
+                }
+            }
+            return dt
         }
         let c: i32 = flowc_cgen_find_const(arena, src, id)
         if c != AST_NONE {
@@ -4162,41 +4200,14 @@ function flowc_cgen_expr_type_node(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8
         if st == AST_NONE {
             return AST_NONE
         }
-        if arena.nodes[st].b != AST_NONE {
-            # Generic struct. A field declared as a type parameter has the
-            # type argument that stands for it: `v: T` of a Box<f64> is an
-            # f64. A field of a plain type keeps it. A field whose type
-            # holds a type parameter inside (`ptr<T>`) has no node here.
-            let mut gf: i32 = arena.nodes[st].a
-            while gf != AST_NONE {
-                if arena.nodes[gf].kind == AST_FIELD and flowc_cgen_span_eq(src, arena.nodes[id].name_start, arena.nodes[id].name_end, arena.nodes[gf].name_start, arena.nodes[gf].name_end) == 1 {
-                    let fty: i32 = arena.nodes[gf].a
-                    if fty == AST_NONE or arena.nodes[fty].kind != AST_TYPE or arena.nodes[fty].a != AST_NONE {
-                        return AST_NONE
-                    }
-                    let mut tp: i32 = arena.nodes[st].b
-                    let mut ta: i32 = arena.nodes[bt].a
-                    while tp != AST_NONE and ta != AST_NONE {
-                        if flowc_cgen_span_eq(src, arena.nodes[fty].name_start, arena.nodes[fty].name_end, arena.nodes[tp].name_start, arena.nodes[tp].name_end) == 1 {
-                            return ta
-                        }
-                        tp = arena.nodes[tp].next
-                        ta = arena.nodes[ta].next
-                    }
-                    if tp == AST_NONE and ta == AST_NONE {
-                        return fty
-                    }
-                    return AST_NONE
-                }
-                gf = arena.nodes[gf].next
-            }
-            return AST_NONE
-        }
         let mut f: i32 = arena.nodes[st].a
         while f != AST_NONE {
             if arena.nodes[f].kind == AST_FIELD {
                 if flowc_cgen_span_eq(src, arena.nodes[id].name_start, arena.nodes[id].name_end, arena.nodes[f].name_start, arena.nodes[f].name_end) == 1 {
-                    return arena.nodes[f].a
+                    if arena.nodes[st].b == AST_NONE {
+                        return arena.nodes[f].a
+                    }
+                    return flowc_cgen_generic_field_type(arena, src, st, bt, arena.nodes[f].a)
                 }
             }
             f = arena.nodes[f].next
