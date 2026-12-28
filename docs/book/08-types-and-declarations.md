@@ -332,10 +332,11 @@ function derive_round_trip() -> i32 {
 
 `Json` writes `Reading_json_encode(v) -> string` and
 `Reading_json_decode(text, out) -> bool`. A field is a string, a bool, an
-integer, a float, or another struct that derives `Json`.
-`@json(rename: "key")` sets the key. `@json(omit_empty)` leaves an empty
-string, a zero or a false out of the text, and makes the key optional when
-reading. Decoding returns false on a key the struct has no field for, on a
+integer, a float, an `Option` of one of those, or another struct that
+derives `Json`. `@json(rename: "key")` sets the key. `@json(omit_empty)`
+leaves an empty string, a zero or a false out of the text, and makes the key
+optional when reading. An `Option` field needs no attribute: `None` is left
+out of the text, and an absent key or a `null` reads as `None`. Decoding returns false on a key the struct has no field for, on a
 missing key and on malformed text.
 
 `SoA` writes `struct Reading_SoA` with one growable column for each field, and

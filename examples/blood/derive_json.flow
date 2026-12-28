@@ -1,15 +1,16 @@
 # Port of Blood's JSON derive (blood-lang.org/derive-json.blood.txt).
 #
 # `@derive(Json)` writes `Observation_json_encode` and
-# `Observation_json_decode`. `rename` sets the key, and `omit_empty` leaves an
-# empty crater out of the text and lets the key be absent when reading.
+# `Observation_json_decode`. `rename` sets the key. An `Option` field is left
+# out of the text when it is `None`, and its key may be absent when reading.
+
+import std.sum
 
 @derive(Json)
 struct Observation {
     @json(rename: "target")
     name: string,
-    @json(omit_empty)
-    crater: string
+    crater: Option<string>
 }
 
 function record(o: Observation) -> string {
@@ -18,13 +19,14 @@ function record(o: Observation) -> string {
 
 function main() -> i32 {
     # "a missing crater is absent from the encoded observation"
-    let o: Observation = Observation { name: "Mimas", crater: "" }
+    let o: Observation = Observation { name: "Mimas", crater: Option.None }
     if strcmp(record(o), "{\"target\":\"Mimas\"}") != 0 { return 1 }
-    let tagged: Observation = Observation { name: "Mimas", crater: "Herschel" }
+    let tagged: Observation = Observation { name: "Mimas", crater: Option.Some("Herschel") }
     if strcmp(record(tagged), "{\"target\":\"Mimas\",\"crater\":\"Herschel\"}") != 0 { return 2 }
-    let mut again: Observation = Observation { name: "", crater: "" }
+    let mut again: Observation = o
     if !Observation_json_decode(record(tagged), &again) { return 3 }
-    if strcmp(again.crater, "Herschel") != 0 { return 4 }
+    let Option.Some(crater) = again.crater else { return 4 }
+    if strcmp(crater, "Herschel") != 0 { return 5 }
     println(record(tagged))
     return 0
 }
