@@ -5559,6 +5559,8 @@ function mlg_emit_call(m: ptr<Mlg>, e: i32, want_value: i32) -> i32 {
     let mut cpb_src: array<i32, 8> = [0, 0, 0, 0, 0, 0, 0, 0]
     let mut cpb_tmp: array<i32, 8> = [0, 0, 0, 0, 0, 0, 0, 0]
     let mut cpb_bytes: array<i32, 8> = [0, 0, 0, 0, 0, 0, 0, 0]
+    let mut cpb_rows: array<i32, 8> = [0, 0, 0, 0, 0, 0, 0, 0]
+    let mut cpb_la: array<i32, 8> = [0, 0, 0, 0, 0, 0, 0, 0]
     let mut ncpb: i32 = 0
     let mut c: i32 = 0
     while c < nmin {
@@ -5581,6 +5583,17 @@ function mlg_emit_call(m: ptr<Mlg>, e: i32, want_value: i32) -> i32 {
             ncpb = ncpb + 1
             vals[c] = tmp
             actual = tmt
+        } elif actual == MT_PTR and atag != 0 and ncpb < 8 and mlg_rows_match(m, exp[c], atag) == 1 {
+            # A nested array: its rows are memrefs of their own.
+            let grid: i32 = mlg_emit_memref_buf(m, exp[c], m[0].la_n[atag - MT_LLARR], 0)
+            mlg_copy_rows(m, grid, exp[c], vals[c], atag, 0)
+            cpb_src[ncpb] = vals[c]
+            cpb_tmp[ncpb] = grid
+            cpb_rows[ncpb] = exp[c]
+            cpb_la[ncpb] = atag
+            ncpb = ncpb + 1
+            vals[c] = grid
+            actual = exp[c]
         }
         if actual != exp[c] {
             if (actual == MT_INDEX and exp[c] == MT_I32) or (actual == MT_I32 and exp[c] == MT_INDEX) {
@@ -5671,7 +5684,11 @@ function mlg_emit_call(m: ptr<Mlg>, e: i32, want_value: i32) -> i32 {
     mlg_nl(m)
     let mut cb: i32 = 0
     while cb < ncpb {
-        mlg_emit_memcpy(m, cpb_src[cb], cpb_tmp[cb], cpb_bytes[cb])
+        if cpb_rows[cb] != 0 {
+            mlg_copy_rows(m, cpb_tmp[cb], cpb_rows[cb], cpb_src[cb], cpb_la[cb], 1)
+        } else {
+            mlg_emit_memcpy(m, cpb_src[cb], cpb_tmp[cb], cpb_bytes[cb])
+        }
         cb = cb + 1
     }
     if ret == MT_VOID {
@@ -7153,6 +7170,23 @@ function mlg_emit_field_n(m: ptr<Mlg>, e: i32, obj: i32, fs: i32, fe: i32) -> i3
             }
         }
     }
+    if mlg_ft_is_array(m, fty) == 1 and mlg_llarr_from_field_ft(m, fty, e) != MT_NONE {
+        # `make().a`: an array is used through its address, so it gets one.
+        let la3: i32 = mlg_llarr_from_field_ft(m, fty, e)
+        let whole: i32 = mlg_new_val(m, la3)
+        mlg_line(m)
+        mlg_v(m, whole)
+        mlg_s(m, " = llvm.extractvalue ")
+        mlg_v(m, ov)
+        mlg_s(m, "[")
+        mlg_i(m, idx)
+        mlg_s(m, "] : ")
+        mlg_put_type(m, st)
+        mlg_nl(m)
+        let slot: i32 = mlg_alloca_store(m, whole, la3)
+        m[0].v_llarr[slot] = la3
+        return slot
+    }
     let r2: i32 = mlg_new_val(m, ft3)
     mlg_line(m)
     mlg_v(m, r2)
@@ -7193,6 +7227,8 @@ function mlg_zero(m: ptr<Mlg>, t: i32) -> i32 {
     return v
 }
 
+function mlg_emit_llarr_value(m: ptr<Mlg>, e: i32, la: i32) -> i32
+
 function mlg_emit_llarr_aggregate(m: ptr<Mlg>, lit: i32, la: i32) -> i32 {
     let et: i32 = m[0].la_elem[la - MT_LLARR]
     let mut agg: i32 = mlg_new_val(m, la)
@@ -7209,6 +7245,9 @@ function mlg_emit_llarr_aggregate(m: ptr<Mlg>, lit: i32, la: i32) -> i32 {
         if mlg_is_llarr_mt(et) == 1 and mlg_kind(m, el) == AST_ARRAY_LIT and m[0].arena.nodes[el].b == AST_NONE {
             # A row of an array of arrays (#1861).
             v = mlg_emit_llarr_aggregate(m, el, et)
+            vt = et
+        } elif mlg_is_llarr_mt(et) == 1 {
+            v = mlg_emit_llarr_value(m, el, et)
             vt = et
         } else {
             v = mlg_emit_expr(m, el)
@@ -7234,6 +7273,144 @@ function mlg_emit_llarr_aggregate(m: ptr<Mlg>, lit: i32, la: i32) -> i32 {
         el = m[0].arena.nodes[el].next
     }
     return agg
+}
+
+# Array expression e as a value of type la, an !llvm.array: what a struct field
+# of an array type holds.
+function mlg_emit_llarr_value(m: ptr<Mlg>, e: i32, la: i32) -> i32 {
+    if mlg_kind(m, e) == AST_ARRAY_LIT {
+        if mlg_is_llarr_mt(la) == 0 {
+            mlg_refuse(m, e, "array literal for a struct field of this type")
+            return V_NONE
+        }
+        if m[0].arena.nodes[e].b != AST_NONE {
+            # [v; N]: fill an alloca, load the value.
+            return mlg_load(m, mlg_emit_repeat_fill(m, e, mlg_repeat_count(m, e), MT_NONE, la, -1), la)
+        }
+        # Python _generate_llvm_array_aggregate: an inline array value.
+        return mlg_emit_llarr_aggregate(m, e, la)
+    }
+    let et: i32 = m[0].la_elem[la - MT_LLARR]
+    if mlg_kind(m, e) == AST_IF_EXPR and (mlg_is_int_mt(et) == 1 or mlg_is_float_mt(et) == 1) {
+        # The arms may hold their arrays differently; a memref takes either.
+        let row: i32 = mlg_memref_of(m, et, m[0].la_n[la - MT_LLARR])
+        return mlg_llarr_loaded(m, mlg_emit_if_expr(m, e, row), row, la)
+    }
+    let v: i32 = mlg_emit_expr(m, e)
+    if m[0].err != 0 {
+        return V_NONE
+    }
+    return mlg_llarr_loaded(m, v, mlg_val_mt(m, v, e), la)
+}
+
+function mlg_row_store(m: ptr<Mlg>, dst: i32, mt: i32, ix: i32, value: i32)
+
+# 1 when memref type mt holds rows, itself memrefs, of the sizes and element
+# type of the nested !llvm.array la.
+function mlg_rows_match(m: ptr<Mlg>, mt: i32, la: i32) -> i32 {
+    if mlg_is_memref_mt(mt) == 0 or mlg_is_llarr_mt(la) == 0 or m[0].mr_n[mt - MT_MEMREF] != m[0].la_n[la - MT_LLARR] {
+        return 0
+    }
+    let et: i32 = m[0].mr_elem[mt - MT_MEMREF]
+    let le: i32 = m[0].la_elem[la - MT_LLARR]
+    if mlg_is_memref_mt(et) == 0 or mlg_is_llarr_mt(le) == 0 {
+        return 0
+    }
+    if m[0].mr_elem[et - MT_MEMREF] == m[0].la_elem[le - MT_LLARR] and m[0].mr_n[et - MT_MEMREF] == m[0].la_n[le - MT_LLARR] {
+        return 1
+    }
+    return mlg_rows_match(m, et, le)
+}
+
+# Copy between the array of rows `grid` (type mt) and the storage at p (type
+# la). back 0 allocates each row and fills it; 1 writes the rows to p.
+function mlg_copy_rows(m: ptr<Mlg>, grid: i32, mt: i32, p: i32, la: i32, back: i32) {
+    let et: i32 = m[0].mr_elem[mt - MT_MEMREF]
+    let le: i32 = m[0].la_elem[la - MT_LLARR]
+    let n: i32 = m[0].la_n[le - MT_LLARR]
+    let c0: i32 = mlg_idx_const(m, 0)
+    let cn: i32 = mlg_idx_const(m, m[0].la_n[la - MT_LLARR])
+    let c1: i32 = mlg_idx_const(m, 1)
+    let iv: i32 = mlg_new_val(m, MT_INDEX)
+    mlg_line(m)
+    mlg_s(m, "scf.for ")
+    mlg_v(m, iv)
+    mlg_s(m, " = ")
+    mlg_v(m, c0)
+    mlg_s(m, " to ")
+    mlg_v(m, cn)
+    mlg_s(m, " step ")
+    mlg_v(m, c1)
+    mlg_s(m, " {")
+    mlg_nl(m)
+    m[0].ind = m[0].ind + 1
+    let at: i32 = mlg_cast(m, iv, MT_INDEX, MT_I64)
+    let rp: i32 = mlg_new_val(m, MT_PTR)
+    mlg_line(m)
+    mlg_v(m, rp)
+    mlg_s(m, " = llvm.getelementptr ")
+    mlg_v(m, p)
+    mlg_s(m, "[0, ")
+    mlg_v(m, at)
+    mlg_s(m, "] : (!llvm.ptr, i64) -> !llvm.ptr, ")
+    mlg_put_type(m, la)
+    mlg_nl(m)
+    let mut row: i32 = V_NONE
+    if back == 0 {
+        row = mlg_emit_memref_buf(m, et, n, 0)
+        mlg_row_store(m, grid, mt, iv, row)
+    } else {
+        row = mlg_new_val(m, et)
+        mlg_line(m)
+        mlg_v(m, row)
+        mlg_s(m, " = memref.load ")
+        mlg_v(m, grid)
+        mlg_s(m, "[")
+        mlg_v(m, iv)
+        mlg_s(m, "] : ")
+        mlg_put_type(m, mt)
+        mlg_nl(m)
+    }
+    if mlg_is_llarr_mt(m[0].la_elem[le - MT_LLARR]) == 1 {
+        mlg_copy_rows(m, row, et, rp, le, back)
+    } else {
+        let bytes: i32 = n * mlg_elem_bytes(m, m[0].la_elem[le - MT_LLARR])
+        let flat: i32 = mlg_cast(m, row, et, MT_PTR)
+        if back == 0 {
+            mlg_emit_memcpy(m, flat, rp, bytes)
+        } else {
+            mlg_emit_memcpy(m, rp, flat, bytes)
+        }
+    }
+    m[0].ind = m[0].ind - 1
+    mlg_line(m)
+    mlg_s(m, "}")
+    mlg_nl(m)
+}
+
+# Array v of type vt as a value of type la.
+function mlg_llarr_loaded(m: ptr<Mlg>, v: i32, vt: i32, la: i32) -> i32 {
+    if vt == MT_PTR or mlg_vllarr(m, v) != 0 {
+        # An array value is the address of its storage, whatever type its
+        # expression has.
+        return mlg_load(m, v, la)
+    }
+    let mt: i32 = mlg_vty(m, v)
+    if mlg_is_memref_mt(mt) == 0 or mlg_is_llarr_mt(la) == 0 {
+        return mlg_cast(m, v, vt, la)
+    }
+    let et: i32 = m[0].mr_elem[mt - MT_MEMREF]
+    if mlg_is_memref_mt(et) == 0 {
+        # One contiguous buffer, laid out as the !llvm.array is.
+        return mlg_load(m, mlg_cast(m, v, mt, MT_PTR), la)
+    }
+    if mlg_rows_match(m, mt, la) == 1 {
+        # Rows held by descriptor are gathered into one buffer.
+        let whole_p: i32 = mlg_emit_llarr_buf(m, la)
+        mlg_copy_rows(m, v, mt, whole_p, la, 1)
+        return mlg_load(m, whole_p, la)
+    }
+    return mlg_cast(m, v, mt, la)
 }
 
 # Python generate_struct_literal (LLVM struct path).
@@ -7269,29 +7446,13 @@ function mlg_emit_struct_lit(m: ptr<Mlg>, e: i32) -> i32 {
         let mut val: i32 = V_NONE
         if pv != AST_NONE {
             let mut vt: i32 = MT_NONE
-            if mlg_kind(m, pv) == AST_ARRAY_LIT and m[0].arena.nodes[pv].b != AST_NONE and mlg_is_llarr_mt(fmt) == 1 {
-                # [v; N] for an array field: fill an alloca, load the value.
-                let rp: i32 = mlg_emit_repeat_fill(m, pv, mlg_repeat_count(m, pv), MT_NONE, fmt, -1)
-                val = mlg_load(m, rp, fmt)
+            if mlg_kind(m, pv) == AST_ARRAY_LIT or mlg_is_llarr_mt(fmt) == 1 {
+                val = mlg_emit_llarr_value(m, pv, fmt)
                 vt = fmt
-            } elif mlg_kind(m, pv) == AST_ARRAY_LIT {
-                if mlg_is_llarr_mt(fmt) == 0 or m[0].arena.nodes[pv].b != AST_NONE {
-                    mlg_refuse(m, pv, "array literal for a struct field of this type")
-                    return V_NONE
-                }
-                # Python _generate_llvm_array_aggregate: an inline array value.
-                val = mlg_emit_llarr_aggregate(m, pv, fmt)
-                vt = fmt
+                if m[0].err != 0 { return V_NONE }
             } else {
                 val = mlg_emit_expr(m, pv)
                 vt = mlg_val_mt(m, val, pv)
-                if mlg_is_llarr_mt(fmt) == 1 and (vt == MT_PTR or mlg_vllarr(m, val) != 0) {
-                    # An array value is the address of its storage, whatever
-                    # type its expression has.
-                    let ld: i32 = mlg_load(m, val, fmt)
-                    val = ld
-                    vt = fmt
-                }
             }
             if vt != fmt {
                 val = mlg_cast(m, val, vt, fmt)
@@ -9978,24 +10139,23 @@ function mlg_emit_record_update(m: ptr<Mlg>, e: i32) -> i32 {
     let mut f: i32 = m[0].arena.nodes[e].a
     while f != AST_NONE and m[0].err == 0 {
         let val_e: i32 = m[0].arena.nodes[f].a
-        let mut v: i32 = mlg_emit_expr(m, val_e)
         let mut idx: i32 = 0
         let sf: i32 = mlg_struct_field(m, k, mlg_ns(m, f), mlg_ne(m, f), &idx)
-        let mut vt: i32 = mlg_expr_mt(m, val_e)
-        let mut ft: i32 = vt
-        if sf != AST_NONE {
-            ft = mlg_ft_to_mt(m, m[0].arena.nodes[sf].a, f)
-            let fmt: i32 = mlg_field_member_mt(m, sf)
-            if mlg_is_llarr_mt(fmt) == 1 and mlg_vllarr(m, v) != 0 {
-                # A named array: the field takes the value in its storage.
-                v = mlg_load(m, v, fmt)
-                vt = fmt
-                ft = fmt
-            }
+        let mut v: i32 = V_NONE
+        if sf != AST_NONE and mlg_is_llarr_mt(mlg_field_member_mt(m, sf)) == 1 {
+            # The field takes the array itself.
+            v = mlg_emit_llarr_value(m, val_e, mlg_field_member_mt(m, sf))
         } else {
-            idx = 0
+            v = mlg_emit_expr(m, val_e)
+            let vt: i32 = mlg_expr_mt(m, val_e)
+            let mut ft: i32 = vt
+            if sf != AST_NONE {
+                ft = mlg_ft_to_mt(m, m[0].arena.nodes[sf].a, f)
+            } else {
+                idx = 0
+            }
+            v = mlg_cast(m, v, vt, ft)
         }
-        v = mlg_cast(m, v, vt, ft)
         let nx: i32 = mlg_new_val(m, st)
         mlg_line(m)
         mlg_v(m, nx)
@@ -10367,26 +10527,51 @@ function mlg_fill_row(m: ptr<Mlg>, dst: i32, src: i32, mt: i32, ft: i32) {
         mlg_nl(m)
         return
     }
-    if mlg_is_memref_mt(st) == 0 or m[0].mr_n[st - MT_MEMREF] < 0 or m[0].mr_n[mt - MT_MEMREF] < 0 {
+    let mut ef: i32 = FT_NONE
+    if ft >= 0 and mlg_ft_is_array(m, ft) == 1 { ef = m[0].arena.nodes[ft].a }
+    # A named array is a memref, or the address of an !llvm.array, or a bare
+    # address when it is a parameter. The type checker matched the sizes, so a
+    # source that does not say its own has that of the row.
+    let la: i32 = mlg_vllarr(m, src)
+    let from_ptr: i32 = if mlg_is_memref_mt(st) == 0 and (la != 0 or (st == MT_PTR and ef != FT_NONE)) { 1 } else { 0 }
+    if (mlg_is_memref_mt(st) == 0 and from_ptr == 0) or m[0].mr_n[mt - MT_MEMREF] < 0 {
         mlg_refuse(m, AST_NONE, "nested array row without a fixed extent")
         return
     }
-    let se: i32 = m[0].mr_elem[st - MT_MEMREF]
-    let mut n: i32 = m[0].mr_n[st - MT_MEMREF]
-    if n > m[0].mr_n[mt - MT_MEMREF] { n = m[0].mr_n[mt - MT_MEMREF] }
+    let mut se: i32 = MT_NONE
+    let mut n: i32 = -1
+    if from_ptr == 0 {
+        se = m[0].mr_elem[st - MT_MEMREF]
+        n = m[0].mr_n[st - MT_MEMREF]
+    } elif la != 0 {
+        se = m[0].la_elem[la - MT_LLARR]
+        n = m[0].la_n[la - MT_LLARR]
+    } else {
+        se = mlg_ft_to_mt(m, ef, AST_NONE)
+    }
+    if n < 0 or n > m[0].mr_n[mt - MT_MEMREF] { n = m[0].mr_n[mt - MT_MEMREF] }
     let iv: i32 = mlg_row_loop(m, 0, n)
-    let v: i32 = mlg_new_val(m, se)
-    mlg_line(m)
-    mlg_v(m, v)
-    mlg_s(m, " = memref.load ")
-    mlg_v(m, src)
-    mlg_s(m, "[")
-    mlg_v(m, iv)
-    mlg_s(m, "] : ")
-    mlg_put_type(m, st)
-    mlg_nl(m)
-    let mut ef: i32 = FT_NONE
-    if ft >= 0 and mlg_ft_is_array(m, ft) == 1 { ef = m[0].arena.nodes[ft].a }
+    let mut v: i32 = V_NONE
+    if from_ptr == 1 {
+        let at: i32 = if la != 0 { mlg_llarr_gep(m, src, iv, MT_INDEX, la) } else { mlg_ptr_gep(m, src, iv, MT_INDEX, se) }
+        if mlg_is_llarr_mt(se) == 1 {
+            m[0].v_llarr[at] = se
+            v = at
+        } else {
+            v = mlg_load(m, at, se)
+        }
+    } else {
+        v = mlg_new_val(m, se)
+        mlg_line(m)
+        mlg_v(m, v)
+        mlg_s(m, " = memref.load ")
+        mlg_v(m, src)
+        mlg_s(m, "[")
+        mlg_v(m, iv)
+        mlg_s(m, "] : ")
+        mlg_put_type(m, st)
+        mlg_nl(m)
+    }
     let mut value: i32 = v
     if mlg_is_memref_mt(et) == 1 {
         value = mlg_copy_row(m, v, et, ef)
@@ -10406,11 +10591,12 @@ function mlg_fill_row(m: ptr<Mlg>, dst: i32, src: i32, mt: i32, ft: i32) {
 # elements) an !llvm.array alloca.
 function mlg_emit_repeat_fill(m: ptr<Mlg>, e: i32, rep: i32, hint: i32, la: i32, want: i32) -> i32 {
     let first: i32 = m[0].arena.nodes[e].a
-    let mut v: i32 = mlg_array_item(m, first, hint)
+    let rows: i32 = if la != MT_NONE and mlg_is_llarr_mt(m[0].la_elem[la - MT_LLARR]) == 1 { 1 } else { 0 }
+    let mut v: i32 = if rows == 1 { mlg_emit_llarr_value(m, first, m[0].la_elem[la - MT_LLARR]) } else { mlg_array_item(m, first, hint) }
     if m[0].err != 0 {
         return V_NONE
     }
-    let vt: i32 = mlg_val_mt(m, v, first)
+    let vt: i32 = if rows == 1 { m[0].la_elem[la - MT_LLARR] } else { mlg_val_mt(m, v, first) }
     let mut et: i32 = vt
     if la != MT_NONE {
         et = m[0].la_elem[la - MT_LLARR]
@@ -11274,9 +11460,6 @@ function mlg_try_rupdate_return(m: ptr<Mlg>, st: i32, ret_expr: i32) -> i32 {
     while f != AST_NONE {
         let fns: i32 = mlg_ns(m, f)
         let fne: i32 = mlg_ne(m, f)
-        let v: i32 = mlg_emit_expr(m, m[0].arena.nodes[f].a)
-        if m[0].err != 0 { return 0 }
-        let vt: i32 = mlg_val_mt(m, v, m[0].arena.nodes[f].a)
 
         let sid: i32 = bk - MT_STRUCT
         let st_id: i32 = m[0].st_node[sid]
@@ -11293,9 +11476,16 @@ function mlg_try_rupdate_return(m: ptr<Mlg>, st: i32, ret_expr: i32) -> i32 {
             fp = m[0].arena.nodes[fp].next
         }
 
-        let ft: i32 = m[0].arena.nodes[fp].a
-        let fmt: i32 = mlg_ft_to_mt(m, ft, st_id)
-        let v_cast: i32 = mlg_cast(m, v, vt, fmt)
+        let fmt: i32 = mlg_field_member_mt(m, fp)
+        let mut v_cast: i32 = V_NONE
+        if mlg_is_llarr_mt(fmt) == 1 {
+            v_cast = mlg_emit_llarr_value(m, m[0].arena.nodes[f].a, fmt)
+        } else {
+            let v: i32 = mlg_emit_expr(m, m[0].arena.nodes[f].a)
+            if m[0].err != 0 { return 0 }
+            v_cast = mlg_cast(m, v, mlg_val_mt(m, v, m[0].arena.nodes[f].a), fmt)
+        }
+        if m[0].err != 0 { return 0 }
 
         let ev: i32 = mlg_new_val(m, bk)
         mlg_line(m)
@@ -11623,7 +11813,18 @@ function mlg_emit_assign(m: ptr<Mlg>, st: i32) {
         }
     }
     let mut v: i32 = V_NONE
-    if mlg_kind(m, rhs) == AST_ARRAY_LIT and tk == AST_INDEX and mlg_ft_scalar_row(m, mlg_expr_ft(m, target)) == 1 {
+    let tft: i32 = if tk == AST_FIELD_ACCESS or tk == AST_INDEX { mlg_expr_ft(m, target) } else { FT_NONE }
+    let to_array: i32 = if tft != FT_NONE and mlg_ft_is_array(m, tft) == 1 and mlg_ft_is_span(m, tft) == 0 { 1 } else { 0 }
+    if to_array == 1 and tk == AST_FIELD_ACCESS {
+        # The field holds the array itself.
+        let fla: i32 = mlg_llarr_from_field_ft(m, tft, st)
+        if fla == MT_NONE {
+            mlg_refuse(m, st, "store to an array field of this type")
+            return
+        }
+        v = mlg_emit_llarr_value(m, rhs, fla)
+        mlg_set_vty(m, v, fla)
+    } elif mlg_kind(m, rhs) == AST_ARRAY_LIT and tk == AST_INDEX and mlg_ft_scalar_row(m, mlg_expr_ft(m, target)) == 1 {
         # The rows of a nested array are memrefs.
         let row: i32 = mlg_ft_to_mt(m, mlg_expr_ft(m, target), st)
         m[0].lit_want = m[0].mr_n[row - MT_MEMREF]
@@ -11714,6 +11915,13 @@ function mlg_emit_assign(m: ptr<Mlg>, st: i32) {
                 mlg_refuse(m, st, "store through a pointer of unknown element type")
                 return
             }
+            if la != MT_NONE and mlg_is_llarr_mt(m[0].la_elem[la - MT_LLARR]) == 1 {
+                # A row of an array of arrays is stored whole.
+                let rla: i32 = m[0].la_elem[la - MT_LLARR]
+                let row: i32 = mlg_llarr_loaded(m, v, mlg_val_mt(m, v, rhs), rla)
+                mlg_store(m, row, mlg_llarr_gep(m, av, iv, it, la), rla)
+                return
+            }
             let et: i32 = mlg_ft_to_mt(m, ef, st)
             let mut vt2: i32 = mlg_vty(m, v)
             if vt2 == MT_NONE {
@@ -11742,7 +11950,10 @@ function mlg_emit_assign(m: ptr<Mlg>, st: i32) {
         if vt4 == MT_NONE {
             vt4 = mlg_expr_mt(m, rhs)
         }
-        if vt4 != el {
+        if to_array == 1 and mlg_is_memref_mt(el) == 1 and (mlg_kind(m, rhs) != AST_ARRAY_LIT or vt4 != el) {
+            # The row is a copy: it shares nothing with the array it came from.
+            v = mlg_copy_row(m, v, el, tft)
+        } elif vt4 != el {
             v = mlg_cast(m, v, vt4, el)
         }
         mlg_line(m)
@@ -11770,11 +11981,7 @@ function mlg_emit_assign(m: ptr<Mlg>, st: i32) {
             return
         }
         let fty: i32 = m[0].arena.nodes[f].a
-        if mlg_ft_is_array(m, fty) == 1 {
-            mlg_refuse(m, st, "store to an array field")
-            return
-        }
-        let ft: i32 = mlg_ft_to_mt(m, fty, st)
+        let ft: i32 = mlg_field_member_mt(m, f)
         let mut vt3: i32 = mlg_vty(m, v)
         if vt3 == MT_NONE {
             vt3 = mlg_expr_mt(m, rhs)
