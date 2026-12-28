@@ -1038,9 +1038,9 @@ flow Chamber {
 }
 ```
 
-`derive_your_own.flow` writes three derives as templates: a CSV header and
-row, field by field equality, and the names of the fields in which two
-values differ. Two structs use them.
+`derive_your_own.flow` writes four derives as templates: a CSV header and
+row, field by field equality, the names of the fields in which two values
+differ, and the sum of the integer fields. Two structs use them.
 
 ```flow ignore="excerpt; tests/scripts/blood_examples.flow compiles and runs the file" from="examples/blood/derive_your_own.flow"
 # The names of the fields in which two values differ.
@@ -1063,7 +1063,7 @@ tears the note.
 
 | Blood | Flow today |
 | --- | --- |
-| `@derive(...)` calls a Blood function at compile time | Six derives built into the compiler, and `derive Name { }` templates a program writes. A template repeats text for each field of a struct and cannot compute |
+| `@derive(...)` calls a Blood function at compile time | Six derives built into the compiler, and `derive Name { }` templates a program writes. A template repeats text for each field of a struct and tests a field's type with `$if`. It runs no code at compile time |
 | Enums with payloads, generic `Option<T>` | Enums with payloads and type parameters. `std.sum` has `Option<T>` and `Result<T, E>` |
 | `let .Some(d) = ... else`, `?` | `let Option.Some(d) = ... else { }`, and `?` on an `Ok` or a `Some` |
 | `test "..." (seed, random)` in the test runner | `test "..." (random: ptr<Tape>)` in `flow test`, with shrinking. The seed is fixed, and `flow test --seed` sets it |
@@ -1078,8 +1078,8 @@ Each row is tracked in [#2199](https://github.com/flooooooooooow/flow/issues/219
 
 ## when blood is the better choice
 
-Choose Blood today for a derive that has to compute over a type, or for a
-lifetime check that covers strings and moves. Those are in its language. Blood is in early pre-alpha, and its site says there is no backward
+Choose Blood today for a derive that has to run code at compile time, or for
+a lifetime check that covers strings and moves. Those are in its language. Blood is in early pre-alpha, and its site says there is no backward
 compatibility before 1.0.
 
 Choose Flow for systems that evolve in time (dynamics, control, DSP, fields),

@@ -71,6 +71,14 @@ function check_unknown_placeholder() -> i32 {
     return rejected("unknown_placeholder", "derive Bad {\n    function $Name_bad() -> i32 {\n        $each { let x: i32 = $nope }\n        return 0\n    }\n}\n\n@derive(Bad)\nstruct P { a: i32 }\n", "the placeholders are $Name, $count, $each { }")
 }
 
+function check_unknown_if_test() -> i32 {
+    return rejected("unknown_if_test", "derive Bad {\n    function $Name_bad() -> i32 { return 0 $each { $if(purple) { + 1 } } }\n}\n\n@derive(Bad)\nstruct P { a: i32 }\n", "$if( ) tests string, bool, integer, float, number, struct, first, last")
+}
+
+function check_if_outside_each() -> i32 {
+    return rejected("if_outside_each", "derive Bad {\n    function $Name_bad() -> i32 { return 0 $if(string) { + 1 } }\n}\n\n@derive(Bad)\nstruct P { a: i32 }\n", "go inside $each { }")
+}
+
 function check_template_on_enum() -> i32 {
     return rejected("on_enum", "derive Count {\n    function $Name_count() -> i32 { return $count }\n}\n\n@derive(Count)\nenum Colour { Red, Green }\n", "@derive on an enum takes Draw and Show")
 }
@@ -97,6 +105,8 @@ function main() -> i32 {
     t_end("field_outside_each", check_field_outside_each())
     t_end("unknown_placeholder", check_unknown_placeholder())
     t_end("template_on_enum", check_template_on_enum())
+    t_end("unknown_if_test", check_unknown_if_test())
+    t_end("if_outside_each", check_if_outside_each())
     t_end("private_template_stays_private", check_private_template_stays_private())
     t_end("unused_template", check_unused_template())
     t_done()

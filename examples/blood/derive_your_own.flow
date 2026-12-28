@@ -2,10 +2,12 @@
 #
 # Blood's `@derive` calls a Blood function when the program is compiled, so
 # a library can add a derive. Flow's six built-in derives are in the
-# compiler. This file adds three more, as templates: `derive Name { }`
+# compiler. This file adds four more, as templates: `derive Name { }`
 # holds the text to write for a struct, with `$Name` for the struct and
-# `$each { }` for its fields. A template cannot ask what a field's type is.
-# It calls `cell` or `same`, and the overload for that type is chosen.
+# `$each { }` for its fields. A template picks by field type in two ways.
+# It calls `cell` or `same`, and the overload for that type is chosen. Or
+# it tests the type with `$if`, as `Sum` does to leave out what is not a
+# number.
 
 extern {
     function strcmp(a: string, b: string) -> i32
@@ -44,6 +46,13 @@ derive Diff {
     }
 }
 
+# The integer fields of a value, added up.
+derive Sum {
+    function $Name_sum(v: $Name) -> i64 {
+        return 0 $each { $if(integer) { + (v.$field as i64) } }
+    }
+}
+
 # ---- what the templates call, one definition for each field type -------------
 
 function cell(x: string) -> string { return x }
@@ -59,7 +68,7 @@ function same(a: bool, b: bool) -> bool { return a == b }
 
 # ---- two structs that use them -----------------------------------------------
 
-@derive(Csv, Equal, Diff)
+@derive(Csv, Equal, Diff, Sum)
 struct Moon {
     name: string,
     planet: string,
@@ -67,7 +76,7 @@ struct Moon {
     icy: bool
 }
 
-@derive(Csv, Equal)
+@derive(Csv, Equal, Sum)
 struct Mission {
     name: string,
     year: i32
@@ -94,5 +103,8 @@ function main() -> i32 {
     println(Mission_csv_row(clipper))
     if strcmp(Mission_csv_row(clipper), "Europa Clipper,2024") != 0 { return 7 }
     if !Mission_equal(clipper, clipper) { return 8 }
+
+    println("numbers add up to " + (Moon_sum(europa) + Mission_sum(clipper)))
+    if Moon_sum(europa) != 1561 or Mission_sum(clipper) != 2024 { return 9 }
     return 0
 }
