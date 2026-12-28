@@ -1,0 +1,64 @@
+import "tools/flow_cli/sys.flow"
+
+export const NAMESPACE_INVALID: string = "invalid"
+export const NAMESPACE_STATE: string = "name=published mode=0600 inode=same bytes=006669786564ff0a " +
+    "subject=0 stdout=- stderr=- reader=0 stdout=006669786564ff0a stderr=-"
+
+export function namespace_expected(public_input: i32) -> string {
+    let route: string = if public_input % 2 == 0 { "route-even" } else { "route-odd-A" }
+    return "F1:published,T1:" + route + ",F2:" + route + ",T2:published"
+}
+
+function field(data: ptr<u8>, offset: i32) -> u32 {
+    return (data[offset] as u32) | ((data[offset + 1] as u32) << 8) |
+        ((data[offset + 2] as u32) << 16) | ((data[offset + 3] as u32) << 24)
+}
+
+# The admitted x86-64 inotify read has up to eight 32-byte frames. The
+# controlled names use a 16-byte NUL-padded name field. Keep pair equality and
+# distinct pair identities, then normalize the unstable absolute cookies.
+export function namespace_decode(data: ptr<u8>, length: i32, watch: i32) -> string {
+    if length < 0 or length > 256 or length % 64 != 0 or watch < 0 {
+        return NAMESPACE_INVALID
+    }
+    if length == 0 { return "-" }
+
+    let mut result: string = ""
+    for i in 0..(length / 32) {
+        let offset: i32 = i * 32
+        let from: bool = i % 2 == 0
+        let mask: u32 = if from { 64 } else { 128 }
+        let cookie: u32 = field(data, offset + 8)
+        if field(data, offset) != watch as u32 or field(data, offset + 4) != mask or
+            cookie == 0 or field(data, offset + 12) != 16 {
+            return NAMESPACE_INVALID
+        }
+        if from {
+            for pair in 0..(i / 2) {
+                if cookie == field(data, pair * 64 + 8) { return NAMESPACE_INVALID }
+            }
+        } elif cookie != field(data, offset - 32 + 8) {
+            return NAMESPACE_INVALID
+        }
+        let name: ptr<u8> = data + offset + 16
+        let mut size: i32 = 0
+        while size < 16 and name[size] != 0 {
+            let byte: u8 = name[size]
+            if not ((byte >= 97 and byte <= 122) or byte == 45 or byte == 65 or byte == 66) {
+                return NAMESPACE_INVALID
+            }
+            size = size + 1
+        }
+        if size < 1 or size >= 16 { return NAMESPACE_INVALID }
+        for j in size..16 {
+            if name[j] != 0 { return NAMESPACE_INVALID }
+        }
+        if i > 0 { result = result + "," }
+        result = result + (if from { "F" } else { "T" }) + s_itoa((i / 2) + 1) + ":" + (name as string)
+    }
+    return result
+}
+
+export function namespace_row(public_input: i32, secret_input: i32, events: string) -> string {
+    return s_itoa(public_input) + " " + s_itoa(secret_input) + " " + events + " " + NAMESPACE_STATE + "\n"
+}
