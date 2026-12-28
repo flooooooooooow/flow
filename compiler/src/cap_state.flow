@@ -1,0 +1,983 @@
+# Capability state.
+#
+#   capability Counter(start: i32) {
+#       effect Tally,
+#       state total: i32 = start,
+#       state calls: i32 = 0,
+#       function add(n: i32) -> void {
+#           self.total = self.total + n
+#           self.calls = self.calls + 1
+#       },
+#       function sum() -> i32 { return self.total },
+#   }
+#
+#   handle Tally with Counter(10) { ... }
+#
+# A capability may take parameters and declare `state` fields. Its functions
+# read and write them as `self.name`. A parameter is a field too. Each
+# `handle ... with Counter(arguments)` gives the body fresh state, set from
+# the arguments and the initial values, and puts the state that was there
+# before back when the body ends, however it ends.
+#
+# The state lives in module statics, so it belongs to the thread, like the
+# handler itself. The rewrite is text to text and keeps the line count:
+#
+#   capability Counter__state { effect Tally, function add ... Counter__total ... }
+#   let mut Counter__start: i32 = 0  let mut Counter__total: i32 = 0 ...
+#   struct Counter__Saved { start: i32, total: i32, calls: i32 }
+#   function Counter__save() -> Counter__Saved
+#   function Counter__enter(start: i32) -> void
+#   function Counter__leave(s: Counter__Saved) -> void
+#
+# and
+#
+#   if true { let cs_0_0: Counter__Saved = Counter__save() defer Counter__leave(cs_0_0)
+#             Counter__enter(10) handle Tally with Counter__state { ... } }
+#
+# A capability with state is always installed with an argument list, `Name()`
+# when it takes no parameters: the plain name no longer names a capability.
+# A field is a number, a bool, a string or a pointer.
+
+extern {
+    function malloc(size: i64) -> ptr<u8>
+    function free(p: ptr<u8>) -> void
+    function puts(s: string) -> i32
+    function printf(fmt: string, ...) -> i32
+}
+
+const CS_MAX_FIELDS: i32 = 32
+const CS_MAX_CLOSE: i32 = 64
+
+# The capability being rewritten: its name and its fields, parameters first.
+let mut cs_name_s: i32 = 0
+let mut cs_name_e: i32 = 0
+let mut cs_nparams: i32 = 0
+let mut cs_n: i32 = 0
+let mut cs_fname_s: ptr<i32> = null
+let mut cs_fname_e: ptr<i32> = null
+let mut cs_ftype_s: ptr<i32> = null
+let mut cs_ftype_e: ptr<i32> = null
+let mut cs_finit_s: ptr<i32> = null
+let mut cs_finit_e: ptr<i32> = null
+# Where the construct that was just rewritten ended in the source.
+let mut cs_next: i32 = 0
+# How many handles have been rewritten, for the names of their locals.
+let mut cs_handles: i32 = 0
+
+function cs_tables() -> i32 {
+    if cs_fname_s == null {
+        cs_fname_s = malloc((CS_MAX_FIELDS as i64) * 4) as ptr<i32>
+        cs_fname_e = malloc((CS_MAX_FIELDS as i64) * 4) as ptr<i32>
+        cs_ftype_s = malloc((CS_MAX_FIELDS as i64) * 4) as ptr<i32>
+        cs_ftype_e = malloc((CS_MAX_FIELDS as i64) * 4) as ptr<i32>
+        cs_finit_s = malloc((CS_MAX_FIELDS as i64) * 4) as ptr<i32>
+        cs_finit_e = malloc((CS_MAX_FIELDS as i64) * 4) as ptr<i32>
+    }
+    if cs_fname_s == null or cs_fname_e == null or cs_ftype_s == null or cs_ftype_e == null or cs_finit_s == null or cs_finit_e == null {
+        return 0
+    }
+    return 1
+}
+
+function cs_is_ident(c: i32) -> i32 {
+    if c >= 97 and c <= 122 { return 1 }
+    if c >= 65 and c <= 90 { return 1 }
+    if c >= 48 and c <= 57 { return 1 }
+    if c == 95 { return 1 }
+    return 0
+}
+
+function cs_ident_end(src: ptr<u8>, i: i32, n: i32) -> i32 {
+    let mut k: i32 = i
+    while k < n and cs_is_ident(src[k] as i32) == 1 {
+        k = k + 1
+    }
+    return k
+}
+
+function cs_span_is(src: ptr<u8>, s: i32, e: i32, text: string) -> i32 {
+    let tp: ptr<u8> = text as ptr<u8>
+    let mut j: i32 = 0
+    while s + j < e {
+        if tp[j] == 0 or tp[j] != src[s + j] {
+            return 0
+        }
+        j = j + 1
+    }
+    if tp[j] != 0 {
+        return 0
+    }
+    return 1
+}
+
+function cs_span_eq(src: ptr<u8>, a0: i32, a1: i32, b0: i32, b1: i32) -> i32 {
+    if a1 - a0 != b1 - b0 {
+        return 0
+    }
+    let mut k: i32 = 0
+    while a0 + k < a1 {
+        if src[a0 + k] != src[b0 + k] {
+            return 0
+        }
+        k = k + 1
+    }
+    return 1
+}
+
+# Past blanks on the same line.
+function cs_skip_sp(src: ptr<u8>, i: i32, n: i32) -> i32 {
+    let mut k: i32 = i
+    while k < n and (src[k] == 32 or src[k] == 9) {
+        k = k + 1
+    }
+    return k
+}
+
+# Past blanks, line ends and comments.
+function cs_skip_ws(src: ptr<u8>, i: i32, n: i32) -> i32 {
+    let mut k: i32 = i
+    while k < n {
+        let c: i32 = src[k] as i32
+        if c == 32 or c == 9 or c == 10 or c == 13 {
+            k = k + 1
+        } elif c == 35 {
+            while k < n and src[k] != 10 {
+                k = k + 1
+            }
+        } else {
+            return k
+        }
+    }
+    return k
+}
+
+# The index after the string that opens at src[i].
+function cs_string_end(src: ptr<u8>, i: i32, n: i32) -> i32 {
+    let mut k: i32 = i + 1
+    while k < n and src[k] != 34 and src[k] != 10 {
+        if src[k] == 92 and k + 1 < n {
+            k = k + 1
+        }
+        k = k + 1
+    }
+    if k < n and src[k] == 34 {
+        k = k + 1
+    }
+    return k
+}
+
+# The index of the bracket that closes the one at src[lb], or -1. Strings
+# and comments are skipped.
+function cs_close(src: ptr<u8>, lb: i32, n: i32) -> i32 {
+    let mut depth: i32 = 0
+    let mut k: i32 = lb
+    while k < n {
+        let c: i32 = src[k] as i32
+        if c == 34 {
+            k = cs_string_end(src, k, n)
+            continue
+        }
+        if c == 35 {
+            while k < n and src[k] != 10 {
+                k = k + 1
+            }
+            continue
+        }
+        if c == 40 or c == 91 or c == 123 {
+            depth = depth + 1
+        } elif c == 41 or c == 93 or c == 125 {
+            depth = depth - 1
+            if depth == 0 {
+                return k
+            }
+        }
+        k = k + 1
+    }
+    return 0 - 1
+}
+
+function cs_put(out: ptr<u8>, o: i32, cap: i32, c: u8) -> i32 {
+    if o < 0 or o + 1 >= cap {
+        return 0 - 1
+    }
+    out[o] = c
+    return o + 1
+}
+
+function cs_puts(out: ptr<u8>, o0: i32, cap: i32, text: string) -> i32 {
+    let tp: ptr<u8> = text as ptr<u8>
+    let mut o: i32 = o0
+    let mut j: i32 = 0
+    while tp[j] != 0 and o >= 0 {
+        o = cs_put(out, o, cap, tp[j])
+        j = j + 1
+    }
+    return o
+}
+
+function cs_span(out: ptr<u8>, o0: i32, cap: i32, src: ptr<u8>, s: i32, e: i32) -> i32 {
+    let mut o: i32 = o0
+    let mut k: i32 = s
+    while k < e and o >= 0 {
+        o = cs_put(out, o, cap, src[k])
+        k = k + 1
+    }
+    return o
+}
+
+function cs_put_int(out: ptr<u8>, o0: i32, cap: i32, v: i32) -> i32 {
+    let mut o: i32 = o0
+    if v >= 10 {
+        o = cs_put_int(out, o, cap, v / 10)
+    }
+    return cs_put(out, o, cap, (48 + v % 10) as u8)
+}
+
+# `Name__` and then the field.
+function cs_static(out: ptr<u8>, o0: i32, cap: i32, src: ptr<u8>, f: i32) -> i32 {
+    let mut o: i32 = cs_span(out, o0, cap, src, cs_name_s, cs_name_e)
+    o = cs_puts(out, o, cap, "__")
+    return cs_span(out, o, cap, src, cs_fname_s[f], cs_fname_e[f])
+}
+
+function cs_fail(what: string, src: ptr<u8>, s: i32, e: i32) -> i32 {
+    printf("flowc: capability %.*s: %s\n", e - s, &src[s], what)
+    return 0 - 3
+}
+
+# The value a static of the field's type starts with, or null for a type
+# that state does not take.
+function cs_zero(src: ptr<u8>, s: i32, e: i32) -> string {
+    if cs_span_is(src, s, e, "bool") == 1 { return "false" }
+    if cs_span_is(src, s, e, "string") == 1 { return "\"\"" }
+    if cs_span_is(src, s, e, "f32") == 1 or cs_span_is(src, s, e, "f64") == 1 { return "0.0" }
+    if cs_span_is(src, s, e, "i8") == 1 or cs_span_is(src, s, e, "i16") == 1 or cs_span_is(src, s, e, "i32") == 1 or cs_span_is(src, s, e, "i64") == 1 { return "0" }
+    if cs_span_is(src, s, e, "u8") == 1 or cs_span_is(src, s, e, "u16") == 1 or cs_span_is(src, s, e, "u32") == 1 or cs_span_is(src, s, e, "u64") == 1 { return "0" }
+    if cs_span_is(src, s, e, "usize") == 1 or cs_span_is(src, s, e, "isize") == 1 { return "0" }
+    if e - s > 5 and src[s] == 112 and src[s + 1] == 116 and src[s + 2] == 114 and src[s + 3] == 60 and src[e - 1] == 62 { return "null" }
+    return null as string
+}
+
+# Read `name: type` at src[i], up to `stop` (a `,`, a `=`, a `)` or a line
+# end at bracket depth 0), into field `f`. Returns the index of what stopped
+# it, or -1.
+function cs_name_and_type(src: ptr<u8>, i: i32, n: i32, f: i32) -> i32 {
+    let ns: i32 = cs_skip_ws(src, i, n)
+    let ne: i32 = cs_ident_end(src, ns, n)
+    if ne == ns {
+        return 0 - 1
+    }
+    let colon: i32 = cs_skip_sp(src, ne, n)
+    if colon >= n or src[colon] != 58 {
+        return 0 - 1
+    }
+    let ts: i32 = cs_skip_sp(src, colon + 1, n)
+    let mut k: i32 = ts
+    let mut depth: i32 = 0
+    while k < n {
+        let c: i32 = src[k] as i32
+        if c == 60 or c == 40 or c == 91 {
+            depth = depth + 1
+        } elif c == 62 or c == 93 {
+            depth = depth - 1
+        } elif c == 41 {
+            if depth == 0 {
+                break
+            }
+            depth = depth - 1
+        } elif depth == 0 and (c == 44 or c == 61 or c == 10 or c == 125) {
+            break
+        }
+        k = k + 1
+    }
+    let mut te: i32 = k
+    while te > ts and (src[te - 1] == 32 or src[te - 1] == 9) {
+        te = te - 1
+    }
+    if te == ts {
+        return 0 - 1
+    }
+    cs_fname_s[f] = ns
+    cs_fname_e[f] = ne
+    cs_ftype_s[f] = ts
+    cs_ftype_e[f] = te
+    cs_finit_s[f] = 0
+    cs_finit_e[f] = 0
+    return k
+}
+
+# The end of a state entry's initial value that starts at src[i]: a `,`, a
+# `}` or a line end at bracket depth 0.
+function cs_init_end(src: ptr<u8>, i: i32, n: i32) -> i32 {
+    let mut k: i32 = i
+    let mut depth: i32 = 0
+    while k < n {
+        let c: i32 = src[k] as i32
+        if c == 34 {
+            k = cs_string_end(src, k, n)
+            continue
+        }
+        if c == 40 or c == 91 or c == 123 {
+            depth = depth + 1
+        } elif c == 41 or c == 93 {
+            depth = depth - 1
+        } elif c == 125 {
+            if depth == 0 {
+                return k
+            }
+            depth = depth - 1
+        } elif depth == 0 and (c == 44 or c == 10 or c == 35) {
+            return k
+        }
+        k = k + 1
+    }
+    return k
+}
+
+# The field named src[s, e), or -1.
+function cs_field(src: ptr<u8>, s: i32, e: i32) -> i32 {
+    let mut f: i32 = 0
+    while f < cs_n {
+        if cs_span_eq(src, s, e, cs_fname_s[f], cs_fname_e[f]) == 1 {
+            return f
+        }
+        f = f + 1
+    }
+    return 0 - 1
+}
+
+# 1 when the word src[s, e) starts a statement or an item: only blanks, or
+# `export`, stand between it and the start of its line or a `{`, `}` or `,`.
+function cs_at_start(src: ptr<u8>, s: i32) -> i32 {
+    let mut k: i32 = s
+    while k > 0 and (src[k - 1] == 32 or src[k - 1] == 9) {
+        k = k - 1
+    }
+    if k == 0 {
+        return 1
+    }
+    let c: i32 = src[k - 1] as i32
+    if c == 10 or c == 123 or c == 125 or c == 44 or c == 59 {
+        return 1
+    }
+    if k >= 6 and cs_span_is(src, k - 6, k, "export") == 1 {
+        return 1
+    }
+    return 0
+}
+
+# Rewrite the capability whose keyword is at src[kw, kwe). Returns the new
+# output length and sets cs_next, -1 for one with no state (left alone), -2
+# when the output is full, -3 after printing what is wrong.
+function cs_capability(src: ptr<u8>, n: i32, kw: i32, kwe: i32, out: ptr<u8>, o0: i32, cap: i32) -> i32 {
+    let ns: i32 = cs_skip_sp(src, kwe, n)
+    let ne: i32 = cs_ident_end(src, ns, n)
+    if ne == ns {
+        return 0 - 1
+    }
+    cs_name_s = ns
+    cs_name_e = ne
+    cs_nparams = 0
+    cs_n = 0
+    let mut after: i32 = cs_skip_sp(src, ne, n)
+    let mut has_params: i32 = 0
+    if after < n and src[after] == 40 {
+        has_params = 1
+        let rp: i32 = cs_close(src, after, n)
+        if rp < 0 {
+            return cs_fail("the parameter list has no closing parenthesis", src, ns, ne)
+        }
+        let mut k: i32 = cs_skip_ws(src, after + 1, rp)
+        while k < rp {
+            if cs_n >= CS_MAX_FIELDS {
+                return cs_fail("too many parameters and state fields", src, ns, ne)
+            }
+            let stop: i32 = cs_name_and_type(src, k, rp + 1, cs_n)
+            if stop < 0 or (src[stop] != 44 and src[stop] != 41) {
+                return cs_fail("write each parameter as name: type", src, ns, ne)
+            }
+            cs_n = cs_n + 1
+            k = cs_skip_ws(src, stop + 1, rp)
+            if src[stop] == 41 {
+                k = rp
+            }
+        }
+        cs_nparams = cs_n
+        after = cs_skip_ws(src, rp + 1, n)
+    }
+    let lb: i32 = cs_skip_ws(src, after, n)
+    if lb >= n or src[lb] != 123 {
+        return 0 - 1
+    }
+    let rb: i32 = cs_close(src, lb, n)
+    if rb < 0 {
+        return 0 - 1
+    }
+    # First the state entries, which the functions above them may use.
+    let mut k2: i32 = lb + 1
+    let mut depth: i32 = 0
+    while k2 < rb {
+        let c: i32 = src[k2] as i32
+        if c == 34 {
+            k2 = cs_string_end(src, k2, rb)
+            continue
+        }
+        if c == 35 {
+            while k2 < rb and src[k2] != 10 {
+                k2 = k2 + 1
+            }
+            continue
+        }
+        if c == 123 or c == 40 or c == 91 {
+            depth = depth + 1
+        } elif c == 125 or c == 41 or c == 93 {
+            depth = depth - 1
+        }
+        if depth == 0 and cs_is_ident(c) == 1 {
+            let we: i32 = cs_ident_end(src, k2, rb)
+            if cs_span_is(src, k2, we, "state") == 1 and cs_at_start(src, k2) == 1 {
+                if cs_n >= CS_MAX_FIELDS {
+                    return cs_fail("too many parameters and state fields", src, ns, ne)
+                }
+                let stop2: i32 = cs_name_and_type(src, we, rb, cs_n)
+                if stop2 < 0 or src[stop2] != 61 {
+                    return cs_fail("write state as `state name: type = value`", src, ns, ne)
+                }
+                let is: i32 = cs_skip_sp(src, stop2 + 1, rb)
+                let mut ie: i32 = cs_init_end(src, is, rb)
+                cs_finit_s[cs_n] = is
+                while ie > is and (src[ie - 1] == 32 or src[ie - 1] == 9) {
+                    ie = ie - 1
+                }
+                cs_finit_e[cs_n] = ie
+                if ie == is {
+                    return cs_fail("a state field needs a value", src, ns, ne)
+                }
+                if cs_field(src, cs_fname_s[cs_n], cs_fname_e[cs_n]) >= 0 {
+                    return cs_fail("two fields have the same name", src, ns, ne)
+                }
+                cs_n = cs_n + 1
+                k2 = ie
+                continue
+            }
+            k2 = we
+            continue
+        }
+        k2 = k2 + 1
+    }
+    if cs_n == 0 and has_params == 0 {
+        return 0 - 1
+    }
+    let mut f: i32 = 0
+    while f < cs_n {
+        if cs_zero(src, cs_ftype_s[f], cs_ftype_e[f]) as ptr<u8> == null {
+            return cs_fail("a parameter or a state field is a number, a bool, a string or a pointer", src, ns, ne)
+        }
+        f = f + 1
+    }
+    # 1 when the capability is exported: its helpers are exported with it.
+    let mut exported: i32 = 0
+    let mut back: i32 = kw
+    while back > 0 and (src[back - 1] == 32 or src[back - 1] == 9) {
+        back = back - 1
+    }
+    if back >= 6 and cs_span_is(src, back - 6, back, "export") == 1 {
+        exported = 1
+    }
+    # The capability, renamed, without its parameters and state entries.
+    let mut o: i32 = cs_span(out, o0, cap, src, kw, ne)
+    o = cs_puts(out, o, cap, "__state ")
+    let mut k3: i32 = lb
+    depth = 0
+    while k3 <= rb and o >= 0 {
+        let c: i32 = src[k3] as i32
+        if c == 34 {
+            let se: i32 = cs_string_end(src, k3, rb)
+            o = cs_span(out, o, cap, src, k3, se)
+            k3 = se
+            continue
+        }
+        if c == 35 {
+            while k3 < rb and src[k3] != 10 {
+                o = cs_put(out, o, cap, src[k3])
+                k3 = k3 + 1
+            }
+            continue
+        }
+        if c == 123 or c == 40 or c == 91 {
+            depth = depth + 1
+        } elif c == 125 or c == 41 or c == 93 {
+            depth = depth - 1
+        }
+        if cs_is_ident(c) == 1 {
+            let we2: i32 = cs_ident_end(src, k3, rb)
+            if depth == 1 and cs_span_is(src, k3, we2, "state") == 1 and cs_at_start(src, k3) == 1 {
+                # Leave the entry out, with the comma that ends it.
+                let mut end: i32 = k3
+                let mut g: i32 = 0
+                while g < cs_n {
+                    if g >= cs_nparams and cs_finit_s[g] > k3 and (end == k3 or cs_finit_e[g] < end) {
+                        end = cs_finit_e[g]
+                    }
+                    g = g + 1
+                }
+                let comma: i32 = cs_skip_sp(src, end, rb)
+                if comma < rb and src[comma] == 44 {
+                    end = comma + 1
+                }
+                k3 = end
+                continue
+            }
+            if cs_span_is(src, k3, we2, "self") == 1 and we2 < rb and src[we2] == 46 and (k3 == 0 or src[k3 - 1] != 46) {
+                let fe: i32 = cs_ident_end(src, we2 + 1, rb)
+                let which: i32 = cs_field(src, we2 + 1, fe)
+                if which < 0 {
+                    printf("flowc: capability %.*s has no parameter or state field `%.*s`\n", ne - ns, &src[ns], fe - (we2 + 1), &src[we2 + 1])
+                    return 0 - 3
+                }
+                o = cs_static(out, o, cap, src, which)
+                k3 = fe
+                continue
+            }
+            o = cs_span(out, o, cap, src, k3, we2)
+            k3 = we2
+            continue
+        }
+        o = cs_put(out, o, cap, src[k3])
+        k3 = k3 + 1
+    }
+    # The statics.
+    let mut ex: string = " "
+    if exported == 1 {
+        ex = " export "
+    }
+    f = 0
+    while f < cs_n {
+        o = cs_puts(out, o, cap, " let mut ")
+        o = cs_static(out, o, cap, src, f)
+        o = cs_puts(out, o, cap, ": ")
+        o = cs_span(out, o, cap, src, cs_ftype_s[f], cs_ftype_e[f])
+        o = cs_puts(out, o, cap, " = ")
+        o = cs_puts(out, o, cap, cs_zero(src, cs_ftype_s[f], cs_ftype_e[f]))
+        f = f + 1
+    }
+    # What a handle keeps of the state it replaces.
+    o = cs_puts(out, o, cap, ex)
+    o = cs_puts(out, o, cap, "struct ")
+    o = cs_span(out, o, cap, src, ns, ne)
+    o = cs_puts(out, o, cap, "__Saved { ")
+    f = 0
+    while f < cs_n {
+        if f > 0 {
+            o = cs_puts(out, o, cap, ", ")
+        }
+        o = cs_span(out, o, cap, src, cs_fname_s[f], cs_fname_e[f])
+        o = cs_puts(out, o, cap, ": ")
+        o = cs_span(out, o, cap, src, cs_ftype_s[f], cs_ftype_e[f])
+        f = f + 1
+    }
+    o = cs_puts(out, o, cap, " }")
+    o = cs_puts(out, o, cap, ex)
+    o = cs_puts(out, o, cap, "function ")
+    o = cs_span(out, o, cap, src, ns, ne)
+    o = cs_puts(out, o, cap, "__save() -> ")
+    o = cs_span(out, o, cap, src, ns, ne)
+    o = cs_puts(out, o, cap, "__Saved { return ")
+    o = cs_span(out, o, cap, src, ns, ne)
+    o = cs_puts(out, o, cap, "__Saved { ")
+    f = 0
+    while f < cs_n {
+        if f > 0 {
+            o = cs_puts(out, o, cap, ", ")
+        }
+        o = cs_span(out, o, cap, src, cs_fname_s[f], cs_fname_e[f])
+        o = cs_puts(out, o, cap, ": ")
+        o = cs_static(out, o, cap, src, f)
+        f = f + 1
+    }
+    o = cs_puts(out, o, cap, " } }")
+    # Fresh state: the parameters, then each field's value in order.
+    o = cs_puts(out, o, cap, ex)
+    o = cs_puts(out, o, cap, "function ")
+    o = cs_span(out, o, cap, src, ns, ne)
+    o = cs_puts(out, o, cap, "__enter(")
+    f = 0
+    while f < cs_nparams {
+        if f > 0 {
+            o = cs_puts(out, o, cap, ", ")
+        }
+        o = cs_span(out, o, cap, src, cs_fname_s[f], cs_fname_e[f])
+        o = cs_puts(out, o, cap, ": ")
+        o = cs_span(out, o, cap, src, cs_ftype_s[f], cs_ftype_e[f])
+        f = f + 1
+    }
+    o = cs_puts(out, o, cap, ") -> void {")
+    f = 0
+    while f < cs_n {
+        o = cs_puts(out, o, cap, " ")
+        o = cs_static(out, o, cap, src, f)
+        o = cs_puts(out, o, cap, " = ")
+        if f < cs_nparams {
+            o = cs_span(out, o, cap, src, cs_fname_s[f], cs_fname_e[f])
+        } else {
+            o = cs_span(out, o, cap, src, cs_finit_s[f], cs_finit_e[f])
+        }
+        f = f + 1
+    }
+    o = cs_puts(out, o, cap, " }")
+    o = cs_puts(out, o, cap, ex)
+    o = cs_puts(out, o, cap, "function ")
+    o = cs_span(out, o, cap, src, ns, ne)
+    o = cs_puts(out, o, cap, "__leave(cs_was: ")
+    o = cs_span(out, o, cap, src, ns, ne)
+    o = cs_puts(out, o, cap, "__Saved) -> void {")
+    f = 0
+    while f < cs_n {
+        o = cs_puts(out, o, cap, " ")
+        o = cs_static(out, o, cap, src, f)
+        o = cs_puts(out, o, cap, " = cs_was.")
+        o = cs_span(out, o, cap, src, cs_fname_s[f], cs_fname_e[f])
+        f = f + 1
+    }
+    o = cs_puts(out, o, cap, " }")
+    if o < 0 {
+        return 0 - 2
+    }
+    cs_next = rb + 1
+    return o
+}
+
+# 1 when this text declares a capability named src[s, e) that takes
+# parameters or holds state.
+function cs_declared_with_state(src: ptr<u8>, n: i32, s: i32, e: i32) -> i32 {
+    let mut i: i32 = 0
+    while i < n {
+        let c: i32 = src[i] as i32
+        if c == 34 {
+            i = cs_string_end(src, i, n)
+            continue
+        }
+        if c == 35 {
+            while i < n and src[i] != 10 {
+                i = i + 1
+            }
+            continue
+        }
+        if cs_is_ident(c) == 1 {
+            let we: i32 = cs_ident_end(src, i, n)
+            if cs_span_is(src, i, we, "capability") == 1 and cs_at_start(src, i) == 1 {
+                let ns: i32 = cs_skip_sp(src, we, n)
+                let ne: i32 = cs_ident_end(src, ns, n)
+                if cs_span_eq(src, ns, ne, s, e) == 1 {
+                    let mut k: i32 = cs_skip_sp(src, ne, n)
+                    if k < n and src[k] == 40 {
+                        return 1
+                    }
+                    k = cs_skip_ws(src, k, n)
+                    if k >= n or src[k] != 123 {
+                        return 0
+                    }
+                    let rb: i32 = cs_close(src, k, n)
+                    let mut depth: i32 = 0
+                    while k < rb {
+                        let d: i32 = src[k] as i32
+                        if d == 34 {
+                            k = cs_string_end(src, k, rb)
+                            continue
+                        }
+                        if d == 35 {
+                            while k < rb and src[k] != 10 {
+                                k = k + 1
+                            }
+                            continue
+                        }
+                        if d == 123 or d == 40 or d == 91 {
+                            depth = depth + 1
+                        } elif d == 125 or d == 41 or d == 93 {
+                            depth = depth - 1
+                        }
+                        if cs_is_ident(d) == 1 {
+                            let se: i32 = cs_ident_end(src, k, rb)
+                            if depth == 1 and cs_span_is(src, k, se, "state") == 1 and cs_at_start(src, k) == 1 {
+                                return 1
+                            }
+                            k = se
+                            continue
+                        }
+                        k = k + 1
+                    }
+                    return 0
+                }
+            }
+            i = we
+            continue
+        }
+        i = i + 1
+    }
+    return 0
+}
+
+# Rewrite the head of the handle whose keyword is at src[kw, kwe), up to
+# and with its `{`, when a capability in it is written with arguments.
+# Returns the new output length, sets cs_next to the index after the `{`
+# and close[0] to the index of the `}` that ends the body. -1 for a handle
+# with no such capability, -2 when the output is full, -3 after printing
+# what is wrong.
+function cs_handle(src: ptr<u8>, n: i32, kw: i32, kwe: i32, out: ptr<u8>, o0: i32, cap: i32, close: ptr<i32>) -> i32 {
+    # `with`, then the capabilities, then the body.
+    let mut k: i32 = kwe
+    let mut with_s: i32 = 0 - 1
+    while k < n and src[k] != 123 and src[k] != 10 {
+        if cs_is_ident(src[k] as i32) == 1 {
+            let we: i32 = cs_ident_end(src, k, n)
+            if cs_span_is(src, k, we, "with") == 1 {
+                with_s = k
+                k = we
+                break
+            }
+            k = we
+            continue
+        }
+        k = k + 1
+    }
+    if with_s < 0 {
+        return 0 - 1
+    }
+    let caps_s: i32 = k
+    let mut any: i32 = 0
+    while k < n and src[k] != 123 {
+        if src[k] == 40 {
+            any = 1
+            let rp: i32 = cs_close(src, k, n)
+            if rp < 0 {
+                return 0 - 1
+            }
+            k = rp + 1
+            continue
+        }
+        if src[k] == 10 or src[k] == 35 {
+            return 0 - 1
+        }
+        k = k + 1
+    }
+    if k >= n {
+        return 0 - 1
+    }
+    let lb: i32 = k
+    # A capability with state needs its argument list.
+    k = caps_s
+    while k < lb {
+        if cs_is_ident(src[k] as i32) == 1 {
+            let ne0: i32 = cs_ident_end(src, k, lb)
+            let nx: i32 = cs_skip_sp(src, ne0, lb)
+            if nx < lb and src[nx] == 40 {
+                k = cs_close(src, nx, n) + 1
+                continue
+            }
+            if cs_declared_with_state(src, n, k, ne0) == 1 {
+                printf("flowc: capability %.*s holds state: install it as %.*s(...)\n", ne0 - k, &src[k], ne0 - k, &src[k])
+                return 0 - 3
+            }
+            k = ne0
+            continue
+        }
+        k = k + 1
+    }
+    if any == 0 {
+        return 0 - 1
+    }
+    let rb: i32 = cs_close(src, lb, n)
+    if rb < 0 {
+        return 0 - 1
+    }
+    let id: i32 = cs_handles
+    cs_handles = cs_handles + 1
+    let mut o: i32 = cs_puts(out, o0, cap, "if true { ")
+    # Keep, enter and promise to leave, for each capability with arguments.
+    let mut j: i32 = 0
+    k = caps_s
+    while k < lb {
+        if cs_is_ident(src[k] as i32) == 1 {
+            let ce: i32 = cs_ident_end(src, k, lb)
+            let lp: i32 = cs_skip_sp(src, ce, lb)
+            if lp < lb and src[lp] == 40 {
+                let rp2: i32 = cs_close(src, lp, n)
+                o = cs_puts(out, o, cap, "let cs_")
+                o = cs_put_int(out, o, cap, id)
+                o = cs_puts(out, o, cap, "_")
+                o = cs_put_int(out, o, cap, j)
+                o = cs_puts(out, o, cap, ": ")
+                o = cs_span(out, o, cap, src, k, ce)
+                o = cs_puts(out, o, cap, "__Saved = ")
+                o = cs_span(out, o, cap, src, k, ce)
+                o = cs_puts(out, o, cap, "__save() defer ")
+                o = cs_span(out, o, cap, src, k, ce)
+                o = cs_puts(out, o, cap, "__leave(cs_")
+                o = cs_put_int(out, o, cap, id)
+                o = cs_puts(out, o, cap, "_")
+                o = cs_put_int(out, o, cap, j)
+                o = cs_puts(out, o, cap, ") ")
+                o = cs_span(out, o, cap, src, k, ce)
+                o = cs_puts(out, o, cap, "__enter")
+                o = cs_span(out, o, cap, src, lp, rp2 + 1)
+                o = cs_puts(out, o, cap, " ")
+                j = j + 1
+                k = rp2 + 1
+                continue
+            }
+            k = ce
+            continue
+        }
+        k = k + 1
+    }
+    # The handle itself, with each such capability under its new name.
+    o = cs_span(out, o, cap, src, kw, caps_s)
+    k = caps_s
+    while k < lb and o >= 0 {
+        if cs_is_ident(src[k] as i32) == 1 {
+            let ce2: i32 = cs_ident_end(src, k, lb)
+            let lp2: i32 = cs_skip_sp(src, ce2, lb)
+            o = cs_span(out, o, cap, src, k, ce2)
+            if lp2 < lb and src[lp2] == 40 {
+                o = cs_puts(out, o, cap, "__state")
+                k = cs_close(src, lp2, n) + 1
+                continue
+            }
+            k = ce2
+            continue
+        }
+        o = cs_put(out, o, cap, src[k])
+        k = k + 1
+    }
+    o = cs_put(out, o, cap, 123)
+    if o < 0 {
+        return 0 - 2
+    }
+    close[0] = rb
+    cs_next = lb + 1
+    return o
+}
+
+# 1 when the text may hold capability state: the word `state` or a handle
+# with an argument list. A cheap test that lets most files through untouched.
+function cs_any(src: ptr<u8>, n: i32) -> i32 {
+    let mut i: i32 = 0
+    while i + 9 < n {
+        if src[i] == 99 and src[i + 1] == 97 and src[i + 2] == 112 and src[i + 3] == 97 and src[i + 4] == 98 and src[i + 5] == 105 and src[i + 6] == 108 and src[i + 7] == 105 and src[i + 8] == 116 and src[i + 9] == 121 {
+            return 1
+        }
+        if src[i] == 104 and src[i + 1] == 97 and src[i + 2] == 110 and src[i + 3] == 100 and src[i + 4] == 108 and src[i + 5] == 101 and src[i + 6] == 32 {
+            return 1
+        }
+        i = i + 1
+    }
+    return 0
+}
+
+# Rewrite every capability with state and every handle that installs one in
+# src[0, n). Returns the new length (n when nothing changes), or -1 when the
+# result does not fit in `cap` bytes or a capability is not well formed.
+export function flowc_cap_state_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> i32 {
+    if n <= 0 or cs_any(src, n) == 0 {
+        return n
+    }
+    if cs_tables() == 0 {
+        return 0 - 1
+    }
+    let out: ptr<u8> = malloc(cap as i64)
+    let closes: ptr<i32> = malloc((CS_MAX_CLOSE as i64) * 4) as ptr<i32>
+    let one: ptr<i32> = malloc(4) as ptr<i32>
+    if out == null or closes == null or one == null {
+        return 0 - 1
+    }
+    cs_handles = 0
+    let mut nclose: i32 = 0
+    let mut o: i32 = 0
+    let mut i: i32 = 0
+    let mut changed: i32 = 0
+    let mut failed: i32 = 0
+    while i < n and o >= 0 and failed == 0 {
+        let c: u8 = src[i]
+        if c == 35 {
+            while i < n and src[i] != 10 and o >= 0 {
+                o = cs_put(out, o, cap, src[i])
+                i = i + 1
+            }
+            continue
+        }
+        if c == 34 {
+            let e: i32 = cs_string_end(src, i, n)
+            o = cs_span(out, o, cap, src, i, e)
+            i = e
+            continue
+        }
+        if c == 125 {
+            # The `}` of a rewritten handle also ends the `if true {`.
+            let mut q: i32 = 0
+            let mut extra: i32 = 0
+            while q < nclose {
+                if closes[q] == i {
+                    extra = 1
+                }
+                q = q + 1
+            }
+            o = cs_put(out, o, cap, c)
+            if extra == 1 {
+                o = cs_puts(out, o, cap, " }")
+            }
+            i = i + 1
+            continue
+        }
+        if cs_is_ident(c as i32) == 1 and (i == 0 or cs_is_ident(src[i - 1] as i32) == 0) {
+            let e2: i32 = cs_ident_end(src, i, n)
+            let mut r: i32 = 0 - 1
+            if cs_span_is(src, i, e2, "capability") == 1 and cs_at_start(src, i) == 1 {
+                r = cs_capability(src, n, i, e2, out, o, cap)
+            } elif cs_span_is(src, i, e2, "handle") == 1 and cs_at_start(src, i) == 1 and nclose < CS_MAX_CLOSE {
+                r = cs_handle(src, n, i, e2, out, o, cap, one)
+                if r >= 0 {
+                    closes[nclose] = one[0]
+                    nclose = nclose + 1
+                }
+            }
+            if r >= 0 {
+                o = r
+                i = cs_next
+                changed = 1
+                continue
+            }
+            if r == 0 - 2 {
+                o = 0 - 1
+                continue
+            }
+            if r == 0 - 3 {
+                failed = 1
+                continue
+            }
+            o = cs_span(out, o, cap, src, i, e2)
+            i = e2
+            continue
+        }
+        o = cs_put(out, o, cap, c)
+        i = i + 1
+    }
+    let mut result: i32 = n
+    if failed == 1 {
+        result = 0 - 1
+    } elif o < 0 {
+        puts("flowc: the source is too large to expand its capability state")
+        result = 0 - 1
+    } elif changed == 1 {
+        let mut z: i32 = 0
+        while z < o {
+            src[z] = out[z]
+            z = z + 1
+        }
+        src[o] = 0
+        result = o
+    }
+    free(out)
+    free(closes as ptr<u8>)
+    free(one as ptr<u8>)
+    return result
+}

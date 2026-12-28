@@ -1,0 +1,114 @@
+# A capability with parameters and state.
+#
+# Each `handle ... with Name(arguments)` starts with fresh state. The state
+# that was there before is back when the body ends, on a return out of the
+# body as well.
+
+effect Tally {
+    add(n: i32) -> void,
+    sum() -> i32,
+}
+
+capability Counter(start: i32) {
+    effect Tally,
+    state total: i32 = start,
+    state calls: i32 = 0,
+    function add(n: i32) -> void {
+        self.total = self.total + n
+        self.calls = self.calls + 1
+    },
+    function sum() -> i32 {
+        return self.total * 100 + self.calls
+    },
+}
+
+effect Log {
+    say(text: string) -> void,
+    all() -> string,
+    loud() -> bool,
+}
+
+# No parameters, a string and a bool, and a value computed by a call.
+function opening() -> string {
+    return "["
+}
+
+capability Lines() {
+    effect Log,
+    state text: string = opening(),
+    state spoke: bool = false,
+    function say(text: string) -> void {
+        self.text = self.text + text
+        self.spoke = true
+    },
+    function all() -> string { return self.text + "]" },
+    function loud() -> bool { return self.spoke },
+}
+
+function work() -> i32 with Tally {
+    Tally.add(1)
+    Tally.add(2)
+    return Tally.sum()
+}
+
+function early() -> i32 {
+    handle Tally with Counter(50) {
+        Tally.add(1)
+        return Tally.sum()
+    }
+    return 0 - 1
+}
+
+function main() -> i32 {
+    let mut first: i32 = 0
+    let mut inner: i32 = 0
+    let mut after: i32 = 0
+    let mut second: i32 = 0
+    handle Tally with Counter(10) {
+        first = work()
+        # A nested install has its own state.
+        handle Tally with Counter(0) {
+            inner = work()
+        }
+        # The outer state is back.
+        Tally.add(4)
+        after = Tally.sum()
+    }
+    handle Tally with Counter(0) {
+        second = work()
+    }
+    if first != 1302 { return 1 }
+    if inner != 302 { return 2 }
+    if after != 1703 { return 3 }
+    if second != 302 { return 4 }
+
+    # A return out of the body puts the state back too.
+    handle Tally with Counter(7) {
+        if early() != 5101 { return 5 }
+        if Tally.sum() != 700 { return 6 }
+    }
+
+    # Two capabilities with state in one handle.
+    let mut fail: i32 = 0
+    handle Tally, Log with Counter(1), Lines() {
+        if Log.loud() { fail = 7 }
+        Log.say("a")
+        Tally.add(1)
+        Log.say("b")
+        if strcmp(Log.all(), "[ab]") != 0 { fail = 8 }
+        if !Log.loud() { fail = 9 }
+        if Tally.sum() != 201 { fail = 10 }
+    }
+    if fail != 0 { return fail }
+
+    # In a loop each pass starts again.
+    let mut total: i32 = 0
+    for i in 0 to 3 {
+        handle Tally with Counter(i) {
+            Tally.add(1)
+            total = total + Tally.sum()
+        }
+    }
+    if total != 603 { return 11 }
+    return 0
+}

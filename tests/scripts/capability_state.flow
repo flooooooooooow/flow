@@ -1,0 +1,64 @@
+# A capability with state that is written wrongly must be refused with a
+# line that names the capability and the mistake.
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+const HEAD: string = "effect Tally {\n    add(n: i32) -> void,\n    sum() -> i32,\n}\n\nstruct Pair {\n    x: i32\n}\n\n"
+const GOOD: string = "capability Counter(start: i32) {\n    effect Tally,\n    state total: i32 = start,\n    function add(n: i32) -> void { self.total = self.total + n },\n    function sum() -> i32 { return self.total },\n}\n"
+const USE: string = "\nfunction main() -> i32 {\n    let mut r: i32 = 0\n    handle Tally with Counter(1) { Tally.add(1)  r = Tally.sum() }\n    return r - 2\n}\n"
+
+function check_text(name: string, text: string) -> i32 {
+    let path: string = t_tmp() + "/capability_state_probe_" + name + ".flow"
+    if not write_text(path, HEAD + text) {
+        return 0 - 1
+    }
+    let argv: ptr<ProcStrs> = s_words("./flow test-lang")
+    sl_push(argv, path)
+    return t_run_argv(argv)
+}
+
+function rejected(name: string, text: string, message: string) -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    if check_text(name, text) == 0 {
+        outln(name + ": the compiler accepted the program")
+        return T_FAIL
+    }
+    if not a_file_contains(t_out(), message) and not a_file_contains(t_err(), message) {
+        outln(name + ": the output does not say: " + message)
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function accepted(name: string, text: string) -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    if check_text(name, text) != 0 {
+        outln(name + ": the program was refused")
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("capability_state")
+    t_end("well_formed", accepted("well_formed", GOOD + USE))
+    t_end("unknown_field", rejected("unknown_field", "capability Counter(start: i32) {\n    effect Tally,\n    state total: i32 = start,\n    function add(n: i32) -> void { self.totl = self.total + n },\n    function sum() -> i32 { return self.total },\n}\n" + USE, "capability Counter has no parameter or state field `totl`"))
+    t_end("struct_field", rejected("struct_field", "capability Counter(start: i32) {\n    effect Tally,\n    state total: Pair = Pair { x: 1 },\n    function add(n: i32) -> void { },\n    function sum() -> i32 { return 0 },\n}\n" + USE, "a parameter or a state field is a number, a bool, a string or a pointer"))
+    t_end("no_value", rejected("no_value", "capability Counter(start: i32) {\n    effect Tally,\n    state total: i32,\n    function add(n: i32) -> void { },\n    function sum() -> i32 { return 0 },\n}\n" + USE, "write state as `state name: type = value`"))
+    t_end("same_name_twice", rejected("same_name_twice", "capability Counter(start: i32) {\n    effect Tally,\n    state start: i32 = 0,\n    function add(n: i32) -> void { },\n    function sum() -> i32 { return 0 },\n}\n" + USE, "two fields have the same name"))
+    t_end("no_argument_list", rejected("no_argument_list", GOOD + "\nfunction main() -> i32 {\n    let mut r: i32 = 0\n    handle Tally with Counter { Tally.add(1)  r = Tally.sum() }\n    return r - 2\n}\n", "capability Counter holds state: install it as Counter(...)"))
+    t_end("wrong_arguments", rejected("wrong_arguments", GOOD + "\nfunction main() -> i32 {\n    let mut r: i32 = 0\n    handle Tally with Counter() { Tally.add(1)  r = Tally.sum() }\n    return r - 2\n}\n", "Counter__enter"))
+    t_done()
+    return 0
+}

@@ -6,7 +6,7 @@
 #   effect Stdio   write_out
 #
 #   MemFs          files held in memory
-#   SimFs          MemFs behind a disk that can fail: disk_faults(eio_at, space)
+#   SimFs(eio_at, space)   MemFs behind a disk that can fail
 #                  makes write number `eio_at` return IO_ERROR and refuses a
 #                  body longer than `space` bytes with NO_SPACE
 #   SystemFs       the real file system
@@ -15,9 +15,9 @@
 #   SystemStdio    standard output
 #   CaptureStdio   keeps what was written: stdio_captured(), stdio_reset()
 #
-# Call fs_reset() before a test: it empties the memory files and clears the
-# faults. A capability holds no state of its own, so the files and the fault
-# settings live in this module.
+# MemFs(), SimFs(eio_at, space) and CaptureStdio() hold state. Each
+# `handle Fs with MemFs() { }` starts with no files, and the files are gone
+# when the body ends.
 
 extern {
     function calloc(n: i64, s: i64) -> ptr<void>
@@ -51,16 +51,11 @@ const MAX_FILES: i32 = 16
 
 struct File { used: bool, path: string, body: string }
 
-let mut files: ptr<File> = null
-
-export function fs_reset() -> void {
-    files = calloc(MAX_FILES as i64, sizeof<File>()) as ptr<File>
-    disk_writes = 0
-    disk_eio_at = 0
-    disk_space = 0 - 1
+function fs_fresh() -> ptr<File> {
+    return calloc(MAX_FILES as i64, sizeof<File>()) as ptr<File>
 }
 
-export function fs_find(path: string) -> i32 {
+function fs_find(files: ptr<File>, path: string) -> i32 {
     let mut i: i32 = 0
     while i < MAX_FILES {
         if files[i].used and strcmp(files[i].path, path) == 0 {
@@ -71,8 +66,8 @@ export function fs_find(path: string) -> i32 {
     return 0 - 1
 }
 
-function fs_put(path: string, body: string) -> i32 {
-    let mut at: i32 = fs_find(path)
+function fs_put(files: ptr<File>, path: string, body: string) -> i32 {
+    let mut at: i32 = fs_find(files, path)
     if at < 0 {
         let mut i: i32 = 0
         while i < MAX_FILES and at < 0 {
@@ -91,81 +86,85 @@ function fs_put(path: string, body: string) -> i32 {
     return IO_OK
 }
 
-function fs_get(path: string) -> string {
-    let at: i32 = fs_find(path)
+function fs_get(files: ptr<File>, path: string) -> string {
+    let at: i32 = fs_find(files, path)
     if at < 0 {
         return ""
     }
     return files[at].body
 }
 
-function fs_move(src: string, dst: string) -> i32 {
-    let at: i32 = fs_find(src)
+function fs_move(files: ptr<File>, src: string, dst: string) -> i32 {
+    let at: i32 = fs_find(files, src)
     if at < 0 {
         return IO_ERROR
     }
     let body: string = files[at].body
     files[at].used = false
-    return fs_put(dst, body)
+    return fs_put(files, dst, body)
 }
 
 # ---- MemFs: every write succeeds --------------------------------------------
 
-export capability MemFs {
+export capability MemFs() {
     effect Fs,
+    state files: ptr<File> = fs_fresh(),
     function write(path: string, body: string) -> i32 {
-        return fs_put(path, body)
+        return fs_put(self.files, path, body)
     },
     function write_atomic(path: string, body: string) -> i32 {
-        return fs_put(path, body)
+        return fs_put(self.files, path, body)
     },
     function read_text(path: string) -> string {
-        return fs_get(path)
+        return fs_get(self.files, path)
     },
 }
 
 # ---- SimFs: writes go through a disk that fails on request -------------------
 
-let mut disk_writes: i32 = 0
-let mut disk_eio_at: i32 = 0
-let mut disk_space: i32 = -1
-
-# Fail disk write number `eio_at`, counting from 1 since the last reset. A
-# `space` of 0 or more caps the bytes a write may use.
-export function disk_faults(eio_at: i32, space: i32) -> void {
-    disk_eio_at = eio_at
-    disk_space = space
-}
-
-function disk_write(path: string, body: string) -> i32 {
-    disk_writes = disk_writes + 1
-    if disk_writes == disk_eio_at {
-        return IO_ERROR
-    }
-    if disk_space >= 0 and (strlen(body) as i32) > disk_space {
-        return NO_SPACE
-    }
-    return fs_put(path, body)
-}
-
-export capability SimFs {
+# The disk fails write number `eio_at`, counting from 1 since the handler
+# was installed. A `space` of 0 or more caps the bytes a write may use.
+export capability SimFs(eio_at: i32, space: i32) {
     effect Fs,
+    state files: ptr<File> = fs_fresh(),
+    state writes: i32 = 0,
     function write(path: string, body: string) -> i32 {
-        return disk_write(path, body)
+        self.writes = self.writes + 1
+        if self.writes == self.eio_at {
+            return IO_ERROR
+        }
+        if self.space >= 0 and (strlen(body) as i32) > self.space {
+            return NO_SPACE
+        }
+        return fs_put(self.files, path, body)
     },
     # Write a sibling file, then rename it over the target. A failed write
     # leaves the target as it was.
     function write_atomic(path: string, body: string) -> i32 {
         let tmp: string = path + ".tmp"
-        let err: i32 = disk_write(tmp, body)
+        self.writes = self.writes + 1
+        if self.writes == self.eio_at {
+            return IO_ERROR
+        }
+        if self.space >= 0 and (strlen(body) as i32) > self.space {
+            return NO_SPACE
+        }
+        let err: i32 = fs_put(self.files, tmp, body)
         if err != IO_OK {
             return err
         }
-        return fs_move(tmp, path)
+        return fs_move(self.files, tmp, path)
     },
     function read_text(path: string) -> string {
-        return fs_get(path)
+        return fs_get(self.files, path)
     },
+}
+
+# Change the faults of the SimFs that is installed. Writes are still
+# counted from its install.
+export function disk_faults(eio_at: i32, space: i32) -> void {
+    SimFs__eio_at = eio_at
+    SimFs__space = space
 }
 
 # ---- The real file system ----------------------------------------------------
@@ -252,21 +251,16 @@ export capability SystemStdio {
     },
 }
 
-let mut stdio_text: string = ""
-
-export capability CaptureStdio {
+export capability CaptureStdio() {
     effect Stdio,
+    state text: string = "",
     function write_out(text: string) -> i32 {
-        stdio_text = stdio_text + text
+        self.text = self.text + text
         return 0
     },
 }
 
-# Everything written through CaptureStdio since the last stdio_reset().
+# Everything written through the CaptureStdio that is installed.
 export function stdio_captured() -> string {
-    return stdio_text
-}
-
-export function stdio_reset() -> void {
-    stdio_text = ""
+    return CaptureStdio__text
 }

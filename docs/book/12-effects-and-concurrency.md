@@ -38,6 +38,41 @@ function main() -> i32 {
 
 The effect is the interface, the capability is one implementation, and `handle` installs it for a dynamic scope.
 
+A capability may take parameters and hold state:
+
+```flow
+effect Tally {
+    add(n: i32) -> void,
+    sum() -> i32,
+}
+
+capability Counter(start: i32) {
+    effect Tally,
+    state total: i32 = start,
+
+    function add(n: i32) -> void {
+        self.total = self.total + n
+    },
+
+    function sum() -> i32 {
+        return self.total
+    },
+}
+
+function main() -> i32 {
+    let mut seen: i32 = 0
+    handle Tally with Counter(10) {
+        Tally.add(5)
+        seen = Tally.sum()
+    }
+    return seen - 15
+}
+```
+
+Each `handle Tally with Counter(10)` starts with fresh state: the parameters take the arguments, then each `state` field takes its value, in order. The functions read and write both as `self.name`. When the body ends, by its last statement or by a `return`, the state that was there before the handle is back, so a nested install does not disturb the outer one.
+
+A capability with state is installed with an argument list, `Lines()` when it has no parameters. A parameter or a state field is a number, a bool, a string or a pointer. The state belongs to the thread, like the handler. Inside the capability's module the state of the installed handler is also the static `Counter__total`, which is how `stdio_captured()` in `lib/stdlib/sys.flow` reads what `CaptureStdio()` kept. Import such a module whole, since the rewrite adds names beside the capability.
+
 ## 12.2 Effect rows
 
 The `with` clause records effects a function may perform:

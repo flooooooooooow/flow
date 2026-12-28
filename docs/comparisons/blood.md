@@ -501,7 +501,7 @@ test "a locked balance never decreases" (random: ptr<Tape>) {
 
 Blood: "save_note uses a clock and a file system."
 
-<p class="echo-count">blood 26 lines · flow 32</p>
+<p class="echo-count">blood 26 lines · flow 29</p>
 
 <div class="code-pair">
 <div class="code-pair-side">
@@ -555,8 +555,7 @@ function save_note(path: string, body: string) -> Result<u64, i32> with Fs, Cloc
 
 ```flow ignore="excerpt; tests/scripts/blood_examples.flow compiles and runs the file" from="examples/blood/notes.flow"
     # "save a note"
-    fs_reset()
-    handle Fs, Clock with MemFs, FixedClock {
+    handle Fs, Clock with MemFs(), FixedClock {
         match save_note("/a.txt", "hi") {
             Result.Ok(ts) => { if ts != 0 { fail = 1 } }
             Result.Err(err) => { fail = 2 }
@@ -565,10 +564,8 @@ function save_note(path: string, body: string) -> Result<u64, i32> with Fs, Cloc
     if fail != 0 { return fail }
 
     # "a failed save keeps the original note"
-    fs_reset()
-    handle Fs, Clock with SimFs, FixedClock {
+    handle Fs, Clock with SimFs(2, 0 - 1), FixedClock {     # write 2 fails
         if Fs.write("/note", "first") != IO_OK { fail = 3 }
-        disk_faults(2, 0 - 1)      # the write of "first" was number 1
         match save_note("/note", "second") {
             Result.Ok(ts) => { fail = 4 }
             Result.Err(err) => { if err != IO_ERROR { fail = 5 } }
@@ -584,7 +581,7 @@ function save_note(path: string, body: string) -> Result<u64, i32> with Fs, Cloc
 </div>
 </div>
 
-Blood's `needs { Fs, Clock }` is Flow's `with Fs, Clock`. `provide` is `handle ... with ...`. Blood's `fails { IoError }` is a `Result<u64, i32>` here, the generic enum from `std.sum`, and each `?` is a `match`. The effects and their handlers are in `lib/stdlib/sys.flow`, as Blood's are in `std.sys`. `SimFs` is the disk that fails the write it is told to fail.
+Blood's `needs { Fs, Clock }` is Flow's `with Fs, Clock`. `provide` is `handle ... with ...`. Blood's `fails { IoError }` is a `Result<u64, i32>` here, the generic enum from `std.sum`, and each `?` is a `match`. The effects and their handlers are in `lib/stdlib/sys.flow`, as Blood's are in `std.sys`. `MemFs()` and `SimFs(eio_at, space)` hold state: each install starts with no files, and `SimFs(2, 0 - 1)` fails its second write.
 
 ## incremental compilation
 
@@ -1069,7 +1066,7 @@ tears the note.
 | `test "..." (seed, random)` in the test runner | `test "..." (random: ptr<Tape>)` in `flow test`, with shrinking. The seed is fixed, and `flow test --seed` sets it |
 | `type Month = u8 where ...`, checked at compile time | The same declaration and the same checks. `Option<Month>` is not one byte |
 | `all`, `race`, `race_ok`, `scope` blocks with cancellation | The same four blocks, over fibers on a virtual clock. A task is a call with one `i32` argument |
-| `layer` handlers with fields and parameters | `capability` with state in module statics |
+| `layer` handlers with fields and parameters | `capability Name(parameters) { state field: T = value }`, installed with `handle E with Name(arguments)`. A field is a number, a bool, a string or a pointer |
 | `std.simd` vector types in the language | `U8x32` in the library, compiled to vector instructions by clang |
 | A lifetime check on returned views | Strict mode refuses a span, a pointer or a string into a local that leaves its function, through calls in the same module. A pointer read back out of memory is not followed |
 | Incremental checking | Every build checks the whole file |

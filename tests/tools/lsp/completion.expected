@@ -544,8 +544,7 @@
 9 item {"label": "str_parse_f64", "kind": 3, "detail": "(s: string) -> ParseF64", "documentation": "Parse `s` as a whole, like Python float() on ASCII: leading and trailing\nwhitespace allowed, anything else is an error.\n\nstdlib: lib/stdlib/string.flow"}
 9 item {"label": "str_utf8_next", "kind": 3, "detail": "(s: string, i: i32) -> i32", "documentation": "Byte length of the well-formed UTF-8 sequence at `s[i]`, or 0 when the\nbytes there are not valid UTF-8. Rejects overlong encodings, surrogates\nand values above U+10FFFF. Does not allocate.\n\nstdlib: lib/stdlib/string.flow"}
 9 item {"label": "str_utf8_valid", "kind": 3, "detail": "(s: string) -> bool", "documentation": "True when `s` is well-formed UTF-8 (including the empty string).\nLinear scan; no heap. Invalid bytes fail closed.\n\nstdlib: lib/stdlib/string.flow"}
-9 item {"label": "stdio_captured", "kind": 3, "detail": "() -> string", "documentation": "Everything written through CaptureStdio since the last stdio_reset().\n\nstdlib: lib/stdlib/sys.flow"}
-9 item {"label": "stdio_reset", "kind": 3, "detail": "() -> void", "documentation": "stdlib: lib/stdlib/sys.flow"}
+9 item {"label": "stdio_captured", "kind": 3, "detail": "() -> string", "documentation": "Everything written through the CaptureStdio that is installed.\n\nstdlib: lib/stdlib/sys.flow"}
 9 end ]}
 {"jsonrpc": "2.0", "id": 10, "result": [
 10 item {"label": "discrete", "kind": 14, "detail": "dsys mode", "documentation": "Plant is discrete-time: `x[k+1] = A x[k] + B u[k]`."}
@@ -559,7 +558,7 @@
 10 item {"label": "div", "kind": 3, "detail": "(a: f32, b: Dual) -> Dual", "documentation": "--- div: Division ---\n\nDual\u00f7Dual division (quotient rule). Prefer this name for operator `/` sugar.\n\nstdlib: lib/stdlib/autodiff.flow"}
 10 item {"label": "divs", "kind": 3, "detail": "(a: Dual, b: f32) -> Dual", "documentation": "Divide Dual by scalar; named divs to avoid C div conflict historically.\n\nstdlib: lib/stdlib/autodiff.flow"}
 10 item {"label": "divide", "kind": 3, "detail": "(a: f32, b: f32) -> f32", "documentation": "Divide a by b; returns 0 and prints on division by zero.\n\nstdlib: lib/stdlib/math.flow"}
-10 item {"label": "disk_faults", "kind": 3, "detail": "(eio_at: i32, space: i32) -> void", "documentation": "Fail disk write number `eio_at`, counting from 1 since the last reset. A\n`space` of 0 or more caps the bytes a write may use.\n\nstdlib: lib/stdlib/sys.flow"}
+10 item {"label": "disk_faults", "kind": 3, "detail": "(eio_at: i32, space: i32) -> void", "documentation": "Change the faults of the SimFs that is installed. Writes are still\ncounted from its install.\n\nstdlib: lib/stdlib/sys.flow"}
 10 end ]}
 {"jsonrpc": "2.0", "id": 11, "result": [
 11 item {"label": "dyn.wfc field", "kind": 15, "detail": "dynamics DSL", "documentation": "**`wfc field`** - Wave Function Collapse field (experimental coupling).\n\n```flow\ndyn.wfc field layout { size 4 4  tiles 3  seed 7 }\n```", "insertText": "dyn.wfc field ${1:layout} {\n    size ${2:4} ${3:4}\n    tiles ${4:3}\n    seed ${5:7}\n}", "insertTextFormat": 2}
@@ -656,8 +655,6 @@
 11 item {"label": "fanout2_f32", "kind": 3, "detail": "(f: (f32) -> f32, g: (f32) -> f32, a: f32) -> Fanout2_f32", "documentation": "stdlib: lib/stdlib/orchestrate.flow"}
 11 item {"label": "fanout3_f32", "kind": 3, "detail": "(f: (f32) -> f32, g: (f32) -> f32, h: (f32) -> f32, a: f32) -> Fanout3_f32", "documentation": "stdlib: lib/stdlib/orchestrate.flow"}
 11 item {"label": "fanout2_result_i32", "kind": 3, "detail": "(f: (i32) -> Result_i32_string, g: (i32) -> Result_i32_string, a: i32) -> Fanout2_Result_i32", "documentation": "Runs both branches and keeps both results; the caller picks a join.\n\nstdlib: lib/stdlib/orchestrate.flow"}
-11 item {"label": "fs_reset", "kind": 3, "detail": "() -> void", "documentation": "stdlib: lib/stdlib/sys.flow"}
-11 item {"label": "fs_find", "kind": 3, "detail": "(path: string) -> i32", "documentation": "stdlib: lib/stdlib/sys.flow"}
 11 end ]}
 {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": "file:///t/const_effect.flow", "diagnostics": []}}
 {"jsonrpc": "2.0", "id": 12, "result": [

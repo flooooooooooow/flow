@@ -1340,6 +1340,7 @@ Runtime for @derive.  `@derive(Json)` and `@derive(SoA)` on a struct make flowc 
 | `json_in_key_is` | `(c: ptr<JsonIn>, key: string) -> bool` | - |
 | `json_in_unknown` | `(c: ptr<JsonIn>) -> void` | A key the struct has no field for. |
 | `json_in_string` | `(c: ptr<JsonIn>) -> string` | - |
+| `json_in_null` | `(c: ptr<JsonIn>) -> bool` | True when the next value is `null`, which is then read. An Option field reads `null` as None. |
 | `json_in_bool` | `(c: ptr<JsonIn>) -> bool` | - |
 | `json_in_i64` | `(c: ptr<JsonIn>) -> i64` | - |
 | `json_in_f64` | `(c: ptr<JsonIn>) -> f64` | - |
@@ -3769,11 +3770,8 @@ std.sys: the file system and the clock as effects, with handlers for memory, for
 
 | Name | Signature | Docs |
 |------|-----------|------|
-| `fs_reset` | `() -> void` | - |
-| `fs_find` | `(path: string) -> i32` | - |
-| `disk_faults` | `(eio_at: i32, space: i32) -> void` | Fail disk write number `eio_at`, counting from 1 since the last reset. A `space` of 0 or more caps the bytes a write may use. |
-| `stdio_captured` | `() -> string` | Everything written through CaptureStdio since the last stdio_reset(). |
-| `stdio_reset` | `() -> void` | - |
+| `disk_faults` | `(eio_at: i32, space: i32) -> void` | Change the faults of the SimFs that is installed. Writes are still counted from its install. |
+| `stdio_captured` | `() -> string` | Everything written through the CaptureStdio that is installed. |
 
 ### `sys_info.flow`
 

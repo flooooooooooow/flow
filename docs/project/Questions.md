@@ -98,6 +98,12 @@ line counts as they fall.
    as deferred.
    - Recommended: fields and constructor parameters on `capability`, with the
      instance bound by `handle E with Cap(args)`.
+   - Built as recommended: `capability Cap(params) { state f: T = v }`,
+     functions use `self.f`, and `handle E with Cap(args)` gives the body
+     fresh state and puts the old state back when it ends. The state is in
+     thread statics and a field is a number, a bool, a string or a pointer.
+     Open for the owner: struct and array fields, and whether a handler
+     instance should be a value that can be passed around.
 6. **Typed failure rows.** `fails { IoError }` with `?` and `try`/`catch`.
    - Recommended: decide after item 3, since `?` is sugar over `Result`.
 7. **Property tests in `flow test`.** `test "name" (seed: u64, random: Tape)`
