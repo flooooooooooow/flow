@@ -1910,7 +1910,7 @@ function sem_check_variable(c: ptr<Sem>, e: i32) -> i32 {
         } elif sem_is_gpu_index(name) {
             return sem_tmk(c, TK_I32)
         } elif c.strict {
-            sem_err(c, "Undefined variable '" + name + "'")
+            sem_err(c, if sem_s_eq(name, "assert") { "there is no 'assert': write expect(a == b) in a test" } else { "Undefined variable '" + name + "'" })
             # Of no known type, so that a use of it is no second error.
             return sem_tmk(c, TK_UNKNOWN)
         }

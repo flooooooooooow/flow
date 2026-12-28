@@ -1,0 +1,9 @@
+exit 0
+stdout 3 3
+stdout 50 410
+stdout abb
+stdout 2
+stdout three
+stdout 1
+stdout 10  20  30  
+stdout 21

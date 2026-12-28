@@ -42,6 +42,7 @@ static int32_t fcb_strcoll(const char *a, const char *b) {
 }
 ")
 
+import "tools/flow_cli/cache_sweep.flow"
 import "tools/flow_cli/sys.flow"
 import std.process { ProcCmd, ProcStrs, proc_arg, proc_env_clear, proc_environ }
 
@@ -492,6 +493,7 @@ function abs_from(cwd: string, p: string) -> string {
 # ensure when FLOWC_BIN does not name an executable. `cwd` is the caller's
 # working directory (relative paths are resolved against it).
 export function flowc_emit_plan(root: string, cwd: string, args: ptr<ProcStrs>) -> ptr<EmitPlan> {
+    cache_sweep()
     let mut lenient: string = env_or("FLOWC_LENIENT", "0")
     let mut effects: string = env_or("FLOWC_STRICT_EFFECTS", if env_isset("FLOWC_LENIENT") { "" } else { "0" })
     let mut checks: string = env_or("FLOWC_CHECKS", "1")

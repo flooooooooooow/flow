@@ -18,7 +18,7 @@ import .parser {
 import .fileio { flowc_src_cap, flowc_ast_cap }
 import .resolve {
     flowc_distribution_root, flowc_expand_for_mlir_in_place, flowc_program_begin, flowc_read_module, flowc_resolve_project_root, flowc_resolve_dirname,
-    flowc_resolve_module_import, flowc_semcheck_imports
+    flowc_resolve_import_error, flowc_resolve_module_import, flowc_semcheck_imports
 }
 import .typecheck {
     TcCtx,
@@ -304,6 +304,7 @@ function mb_visit(b: ptr<MlirBundle>, k: i32) {
                 }
             } elif res == 0 {
                 # Report the import as Python would refuse it.
+                flowc_resolve_import_error(path, src, p.arena.nodes[item].name_start, p.arena.nodes[item].name_end)
                 let mut line: i32 = 1
                 let mut q: i32 = 0
                 while q < p.arena.nodes[item].start {

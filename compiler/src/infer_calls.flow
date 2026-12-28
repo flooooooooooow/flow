@@ -2545,7 +2545,8 @@ function ic_stored_call(m: ptr<CallMods>, e: i32, w: ptr<IcEdits>) -> bool {
     let mut open: i32 = m[0].arena[0].nodes[e].start
     if base == AST_NONE {
         open = m[0].arena[0].nodes[e].name_end
-        while scan_is_space(src[open] as i32) {
+        # `(self.on)(1)` has a bracket before the call.
+        while scan_is_space(src[open] as i32) or src[open] == 41 {
             open = open + 1
         }
     }

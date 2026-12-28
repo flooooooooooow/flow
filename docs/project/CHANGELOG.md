@@ -14,8 +14,14 @@ All notable changes to FLOW will be documented in this file.
   call of what a call gives when that is no function. `-x` of an `i8` or an `i16` has the type of `x`
   on the C backend too. Covered by `tests/cgen/span_struct_escape.flow`, `call_of_value.flow` and
   `narrow_negate.flow`.
+- Compiler: an import that no search path finds is reported with its line and column on both
+  backends, and `import src.a` says to use the package name. `flow lint` shows it too.
+- Tools: the cache of parsed files under `~/.cache/flow/ast` stays under 1 GB. It had no limit.
+  Covered by `tests/scripts/cache_sweep.flow`.
 - Tools: the compiler cache keeps the 16 newest builds and those of the last two hours. It kept one
   of 4 MB for every change to the compiler. `parity_mlir` removes its 0.9 GB of output when it passes.
+- Compiler: `(self.on)(1)` calls the function that the field `on` holds, as `self.on(1)` does.
+  Covered by `tests/cgen/stored_call_brackets.flow`.
 - Compiler: a call of a method that does not exist names the type, `i32 has no method 'half'`.
   A field asked of an item of a pointer to a list, and an `impl Stack<T>` without `impl<T>`, say what
   to write. Covered by `tests/cgen/method_mistakes.flow`.

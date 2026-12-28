@@ -1,0 +1,28 @@
+# A function in a field is called with or without brackets around it.
+import std.list { List }
+struct Counter { n: i32, on: (i32) -> bool }
+function make(limit: i32) -> Counter { return Counter { n: 0, on: |x: i32| -> bool { return x < limit } } }
+impl Counter {
+    function step(&self) -> bool { if (self.on)(self.n) { self.n += 1 return true } return false }
+}
+function compose(f: (i32) -> i32, g: (i32) -> i32) -> (i32) -> i32 { return |x: i32| -> i32 { return g(f(x)) } }
+function twice<T>(x: T, f: (T) -> T) -> T { return f(f(x)) }
+function main() -> i32 {
+    let mut c = make(3)
+    let mut k = 0
+    while c.step() { k += 1 }
+    println(k, c.n)
+    let h = compose(|x: i32| -> i32 { return x + 1 }, |x: i32| -> i32 { return x * 10 })
+    println(h(4), twice(3, h))
+    println(twice("a", |s: string| -> string { return s + "b" }))
+    let x = 1
+    if true { let x = 2 println(x) { let x = "three" println(x) } }
+    println(x)
+    let mut fs: List<(i32) -> i32> = List.new()
+    for i in 1..4 { fs.push(|v: i32| -> i32 { return v * i }) }
+    for f in fs { print(f(10), " ") }
+    println("")
+    let fnp = fs[2]
+    println(fnp(7))
+    return 0
+}

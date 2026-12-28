@@ -1,0 +1,1 @@
+reject assert_hint.flow:2:5: error: there is no 'assert': write expect(a == b) in a test

@@ -67,7 +67,8 @@ function lint_one(driver: string, file: string) -> i32 {
         n = n + 1
     }
     if failed and n == 0 {
-        outln(file + ": the compiler stopped without a message")
+        outln(file + ": the compiler stopped")
+        outln(text)
         n = 1
     }
     return if failed { n } else { 0 }

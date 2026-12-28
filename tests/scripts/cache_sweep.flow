@@ -1,0 +1,65 @@
+# Proof for the limit on the compiler's caches, and for the messages about an
+# import that no search path finds.
+#
+# Each build of the compiler leaves the parsed files of the last one behind.
+# Nothing removed them, and work on the compiler wrote 10 GB in a day.
+
+import "tools/flow_cli/sys.flow"
+import "tools/flow_cli/cache_sweep.flow"
+import "tests/scripts/harness.flow"
+import std.process { ProcCmd, proc_arg }
+
+const HOUR_NS: i64 = 3600000000000
+
+function check_sweep() -> i32 {
+    let dir: string = t_work() + "/ast"
+    if not mkdir_p(dir) {
+        return T_FAIL
+    }
+    let old: string = dir + "/aa.ast"
+    let other: string = dir + "/notes.txt"
+    if not write_text(old, "0123456789") or not write_text(other, "0123456789") {
+        return T_FAIL
+    }
+    let made: i64 = mtime(old)
+    # Under the limit everything stays, and so does what was just written.
+    cache_sweep_dir(dir, made + 5 * HOUR_NS, 100)
+    let mut ok: bool = a_true("a small cache is kept", is_file(old))
+    cache_sweep_dir(dir, made + 1, 5)
+    ok = a_true("a new record is kept", is_file(old)) and ok
+    cache_sweep_dir(dir, made + 5 * HOUR_NS, 5)
+    ok = a_true("an old record goes", not is_file(old)) and ok
+    ok = a_true("another file stays", is_file(other)) and ok
+    return if ok { T_PASS } else { T_FAIL }
+}
+
+function check_import() -> i32 {
+    let dir: string = t_work() + "/p"
+    if not mkdir_p(dir) or not write_text(dir + "/a.flow", "# one\nimport src.text.count { count }\nfunction main() -> i32 { return 0 }\n") {
+        return T_FAIL
+    }
+    let want: string = "/a.flow:2:8: error: cannot resolve import src.text.count: a file under src/ is imported by the name of its package"
+    let mut ok: bool = true
+    for backend in ["c", "mlir"] {
+        let c: ptr<ProcCmd> = t_cmd(sl_of3("./flow", "build", "--backend=" + backend))
+        proc_arg(c, dir + "/a.flow")
+        let _r: i32 = t_run(c)
+        ok = a_true("the build fails", t_rc() != 0) and ok
+        ok = a_contains(read_text(t_out()) + read_text(t_err()), want) and ok
+    }
+    let l: ptr<ProcCmd> = t_cmd(sl_of3("./flow", "lint", dir + "/a.flow"))
+    let _l: i32 = t_run(l)
+    ok = a_true("lint fails", t_rc() != 0) and ok
+    ok = a_contains(read_text(t_out()), want) and ok
+    return if ok { T_PASS } else { T_FAIL }
+}
+
+function main() -> i32 {
+    t_begin("cache_sweep")
+    t_start()
+    t_end("sweep", check_sweep())
+    t_start()
+    t_end("unresolved_import", check_import())
+    t_done()
+    return 0
+}

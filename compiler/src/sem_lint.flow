@@ -319,7 +319,9 @@ export function sem_own_check(c: ptr<Sem>, body: i32) {
             k = lint_next(c.src, e, end, name)
         }
         if seen == USE_NONE and c.lint and c.cm == c.root_mod {
-            lint_say(c, sem_nstart(c, s), "'" + name + "' is never freed: write `using " + name + " = ...`, or call " + name + ".free() [unfreed]")
+            # `for x in names()` keeps what names() gives in a local of its own.
+            let hidden: bool = sem_s_starts(name, "each_s")
+            lint_say(c, sem_nstart(c, s), if hidden { "what this loop goes over is never freed: give it a name with `using` before the loop [unfreed]" } else { "'" + name + "' is never freed: write `using " + name + " = ...`, or call " + name + ".free() [unfreed]" })
         }
         i = i + 1
     }

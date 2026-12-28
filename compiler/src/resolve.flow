@@ -73,8 +73,8 @@ extern {
     function getenv(name: string) -> string
 }
 
-# `flowc gather: <module>: cannot resolve import <text>`: an import no search
-# path finds.
+# `<module>:<line>:<column>: error: cannot resolve import <text>`: an import no
+# search path finds.
 function flowc_generic_calls_in_place(path: string, src: ptr<u8>, n: i32, cap: i32) -> i32
 
 # What the module being expanded can name: the enums, functions without `self`
@@ -89,32 +89,37 @@ struct ModuleDecls {
 function flowc_module_decls(path: string, src: ptr<u8>, n: i32) -> ptr<ModuleDecls>
 function flowc_aliases_in_place(path: string, src: ptr<u8>, n: i32, cap: i32) -> i32
 
-function flowc_resolve_import_error(mpath: string, src: ptr<u8>, s: i32, e: i32) {
-    let mp: ptr<u8> = mpath
-    let n: i32 = strlen(mpath) as i32
-    let pre: string = "flowc gather: "
-    let pp: ptr<u8> = pre
+function flowc_resolve_putstr(s: string)
+
+export function flowc_resolve_import_error(mpath: string, src: ptr<u8>, s: i32, e: i32) {
+    let mut line: i32 = 1
+    let mut col: i32 = 1
     let mut i: i32 = 0
-    while pp[i] != 0 {
-        putchar(pp[i] as i32)
+    while i < s {
+        col = col + 1
+        if src[i] == 10 {
+            line = line + 1
+            col = 1
+        }
         i = i + 1
     }
-    i = 0
-    while i < n {
-        putchar(mp[i] as i32)
-        i = i + 1
-    }
-    let mid: string = ": cannot resolve import "
-    let mdp: ptr<u8> = mid
-    i = 0
-    while mdp[i] != 0 {
-        putchar(mdp[i] as i32)
-        i = i + 1
-    }
+    flowc_resolve_putstr(mpath)
+    printf(":%d", line)
+    printf(":%d: error: cannot resolve import ", col)
     i = s
     while i < e {
         putchar(src[i] as i32)
         i = i + 1
+    }
+    # `src.text.count`: src/ is not a part of the name.
+    if e - s > 4 and src[s] == 115 and src[s + 1] == 114 and src[s + 2] == 99 and src[s + 3] == 46 {
+        flowc_resolve_putstr(": a file under src/ is imported by the name of its package in flow.toml, as in `import mypackage")
+        i = s + 3
+        while i < e {
+            putchar(src[i] as i32)
+            i = i + 1
+        }
+        putchar(96)
     }
     putchar(10)
 }
