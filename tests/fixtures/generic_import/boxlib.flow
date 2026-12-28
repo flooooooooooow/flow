@@ -1,0 +1,31 @@
+# Generic declarations for test_generic_import_inference.flow.
+
+export struct Box<T> {
+    value: T
+}
+
+export struct Pair<A, B> {
+    first: A,
+    second: B
+}
+
+export function unwrap<T>(b: Box<T>) -> T {
+    return b.value
+}
+
+export function id<T>(x: T) -> T {
+    return x
+}
+
+export function swap_second<A, B>(p: Pair<A, B>, second: B) -> Pair<A, B> {
+    return Pair<A, B> { first: p.first, second: second }
+}
+
+export function boxed<T>(x: T) -> Box<T> {
+    return Box<T> { value: x }
+}
+
+# Shares its name with the plain function in plain.flow.
+export function twice<T>(x: T) -> T {
+    return x
+}
