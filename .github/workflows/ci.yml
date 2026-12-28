@@ -1093,8 +1093,11 @@ jobs:
           ./flow run examples/basics/hello_world.flow
           ./flow compile examples/basics/fibonacci.flow
 
+      # Half an hour on the merge queue's runners, so a batch leaves it to the
+      # pull request and to main.
       - name: Biological simulation corpus
         if: >-
+          github.event_name != 'merge_group' &&
           needs.changes.outputs.examples == 'true' &&
           !(github.event_name == 'pull_request' && needs.changes.outputs.script_sources == 'true')
         run: ./flow tool tests/scripts/biology_corpus.flow
