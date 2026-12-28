@@ -1,0 +1,22 @@
+# Public-only reference for the eight measured zero-secret anchors.
+# This model never supplies the process input or its capture.
+import "tools/flow_cli/sys.flow"
+
+export function expected_stdin(public_value: i32) -> string {
+    match public_value {
+        0 => { return "" }
+        1 => { return "q" }
+        2 => { return "ends\n" }
+        3 => { return "two\nlines" }
+        4 => { return " a\t\r " }
+        5 => { return "a|b" }
+        7 => { return "late=A\n" }
+        _ => {
+            let tens: string = "abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij"
+            let mut result: string = ""
+            for i in 0 to 10 { result = result + tens }
+            return result + "\n"
+        }
+    }
+    return ""
+}
