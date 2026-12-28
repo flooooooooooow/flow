@@ -18354,7 +18354,9 @@ struct Mono {
     resolved: ptr<i32>,
     nresolved: i32,
     # instantiation depth guard
-    depth: i32
+    depth: i32,
+    # the program node, for the declarations the source wrote
+    root: i32
 }
 
 # A scratch text buffer: text in buf[0..len[0]).
@@ -18626,6 +18628,23 @@ function mn_find_gs(m: ptr<Mlg>, mo: ptr<Mono>, s: i32, e: i32) -> i32 {
         i = i + 1
     }
     return 0 - 1
+}
+
+# 1 when the program declares a struct without type parameters, or an enum,
+# named src[s..e).
+function mn_declares_plain(m: ptr<Mlg>, mo: ptr<Mono>, s: i32, e: i32) -> i32 {
+    let mut item: i32 = m[0].arena.nodes[mo[0].root].a
+    while item != AST_NONE {
+        let d: i32 = mlg_unwrap(m, item)
+        let k: i32 = mlg_kind(m, d)
+        if (k == AST_STRUCT and m[0].arena.nodes[d].b == AST_NONE) or k == AST_ENUM {
+            if mlg_span_eq(m, mlg_ns(m, d), mlg_ne(m, d), s, e) == 1 {
+                return 1
+            }
+        }
+        item = m[0].arena.nodes[item].next
+    }
+    return 0
 }
 
 function mn_find_gf(m: ptr<Mlg>, mo: ptr<Mono>, s: i32, e: i32) -> i32 {
@@ -19109,7 +19128,9 @@ function mn_scan_expr(m: ptr<Mlg>, mo: ptr<Mono>, e: i32) {
         if b != AST_NONE and mn_chain_has_app(m, b) == 1 and mn_name_from_chain(m, mo, e, b) == 1 {
             us = t
         }
-        if us < t {
+        # A literal of a declared struct or enum is that type, whatever
+        # generic struct its name starts with (mn_resolve_lit_name).
+        if us < t and mn_declares_plain(m, mo, s, t) == 0 {
             let g: i32 = mn_find_gs(m, mo, s, us)
             if g >= 0 {
                 let np: i32 = mn_gs_ntp(m, mo, g)
@@ -19482,6 +19503,72 @@ function mn_copy(m: ptr<Mlg>, n: i32) -> i32 {
 }
 
 # Python _substitute_expression. Kinds it does not rebuild are shared.
+# A call name that carries two or more type arguments, inside a generic
+# function with two or more type parameters: `sizeof<Pair<A, B>>()` is the
+# name sizeof_Pair_A_B and `make<A, B>(x)` is make_A_B. mn_subst_expr
+# replaces the last segment only, which left sizeof_Pair_A_f64. Here every
+# segment after the prefix that names a type parameter is replaced, and a
+# generic function is requested at all its type arguments. The prefix is
+# `sizeof_` or the longest generic function name followed by `_`.
+function mn_subst_call_name_all(m: ptr<Mlg>, mo: ptr<Mono>, c: i32, s: i32, t: i32, tps: ptr<i32>, ntp: i32, targs: ptr<i32>) {
+    let mut pre: i32 = 0 - 1
+    let mut g: i32 = 0 - 1
+    if mlg_span_prefix(m, s, t, "sizeof_") == 1 and t - s > 7 {
+        pre = 7
+    } else {
+        let mut i: i32 = 0
+        while i < mo[0].ngf {
+            let d: i32 = mo[0].gf[i]
+            let gl: i32 = mlg_ne(m, d) - mlg_ns(m, d)
+            if t - s > gl + 1 and gl + 1 > pre and m[0].src[s + gl] == 95 and mlg_span_eq(m, s, s + gl, mlg_ns(m, d), mlg_ne(m, d)) == 1 {
+                pre = gl + 1
+                g = i
+            }
+            i = i + 1
+        }
+    }
+    if pre < 0 {
+        return
+    }
+    let whole: ptr<u8> = malloc(MN_NAME as i64)
+    let mut wl: i32 = 0
+    mn_put_span(m, whole, &wl, s, t)
+    let rest: ptr<u8> = malloc(MN_NAME as i64)
+    let mut rl: i32 = 0
+    if mn_rewrite_mangled(m, tps, ntp, targs, whole + pre, wl - pre, rest, &rl) == 1 {
+        let full: ptr<u8> = malloc(MN_NAME as i64)
+        let mut fl: i32 = 0
+        mn_put_span(m, full, &fl, s, s + pre)
+        let mut q: i32 = 0
+        while q < rl {
+            mn_put(full, &fl, rest[q])
+            q = q + 1
+        }
+        let mut ns: i32 = 0
+        let ne: i32 = mn_intern(m, full, fl, &ns)
+        free(full)
+        m[0].arena.nodes[c].name_start = ns
+        m[0].arena.nodes[c].name_end = ne
+        m[0].arena.nodes[c].start = ns
+        if g >= 0 {
+            let np: i32 = mo[0].gf_ntp[g]
+            let tmp: ptr<i32> = mlg_alloc_i32(16)
+            if np == 1 {
+                tmp[0] = mn_flat_buf(m, rest, rl)
+                let _r: i32 = mn_request(m, mo, 1, g, tmp, 1)
+            } else {
+                let parts: i32 = mn_split_flat(m, rest, rl, tmp, 16)
+                if parts == np {
+                    let _r2: i32 = mn_request(m, mo, 1, g, tmp, np)
+                }
+            }
+            mlg_free_i32(tmp)
+        }
+    }
+    free(rest)
+    free(whole)
+}
+
 function mn_subst_expr(m: ptr<Mlg>, mo: ptr<Mono>, e: i32, tps: ptr<i32>, ntp: i32, targs: ptr<i32>) -> i32 {
     if e == AST_NONE or e < 0 {
         return e
@@ -19547,6 +19634,9 @@ function mn_subst_expr(m: ptr<Mlg>, mo: ptr<Mono>, e: i32, tps: ptr<i32>, ntp: i
             }
         }
         mlg_free_i32(used)
+        if ntp > 1 {
+            mn_subst_call_name_all(m, mo, c, s, t, tps, ntp, targs)
+        }
         return c
     }
     if k == AST_STRUCT_LIT {
@@ -19638,6 +19728,12 @@ function mn_resolve_lit_name(m: ptr<Mlg>, mo: ptr<Mono>, lit: i32, tps: ptr<i32>
             return
         }
         q = q + 1
+    }
+    # `Pair_Info { ... }` beside `struct Pair<T>` names the declared
+    # Pair_Info. Only a name the program does not declare is read as the
+    # mangled name of an instantiation.
+    if mn_declares_plain(m, mo, s, t) == 1 {
+        return
     }
     let mut us: i32 = s
     while us < t and m[0].src[us] != 95 {
@@ -20251,7 +20347,7 @@ function mlg_mono(m: ptr<Mlg>, root: i32) -> i32 {
         args: mlg_alloc_i32(MN_ARGS), nargs: 0,
         gens: mlg_alloc_i32(MN_MAX), ngens: 0, genf: mlg_alloc_i32(MN_MAX), ngenf: 0,
         genf_req: mlg_alloc_i32(MN_MAX),
-        resolved: mlg_alloc_i32(MN_MAX), nresolved: 0, depth: 0
+        resolved: mlg_alloc_i32(MN_MAX), nresolved: 0, depth: 0, root: root
     }
     let mo_p: ptr<Mono> = &mo
     # Phase 1: generic definitions and concrete function names.

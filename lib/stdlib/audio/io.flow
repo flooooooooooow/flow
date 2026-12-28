@@ -1,6 +1,7 @@
 # Audio I/O Module (Real-Time)
 #
-# Cross-platform audio I/O facade. Backend implemented in runtime (C).
+# Cross-platform audio I/O facade. The backend is Flow on macOS
+# (lib/runtime/audio_device_coreaudio.flow) and C elsewhere (runtime/).
 # Design: pull/push via ring buffers so Flow never needs function pointers.
 #
 # Usage:

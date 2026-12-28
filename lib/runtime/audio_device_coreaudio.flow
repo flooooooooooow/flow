@@ -1,0 +1,806 @@
+# Flow runtime: macOS audio device backend (CoreAudio through AUHAL units).
+#
+# Implements the flow_audio_* device API of runtime/audio_common.h on macOS.
+# Linked by the audio and gfx builds on Darwin in place of
+# runtime/audio_miniaudio.c. The device record, rings and sample conversion
+# live in lib/runtime/audio_device_core.flow.
+#
+# One AUHAL output unit plays and a second AUHAL unit captures. The output
+# unit converts sample rate and channel count itself. AUHAL does not resample
+# capture, so the capture unit runs at the input device's own rate and
+# flow_adev_capture converts.
+#
+# The two audio callbacks below run on CoreAudio's real-time thread. They take
+# no locks and allocate nothing.
+#
+# When the system's default output or input device changes, CoreAudio calls
+# flow_ca_default_changed on one of its notification threads. It stops each
+# open device's unit for that direction, opens a unit on the new default and
+# starts it again if the device was running. CA_LOCK keeps that apart from
+# open, start, stop and close on the program's thread. The audio thread never
+# takes it.
+
+extern {
+    function calloc(count: i64, size: i64) -> ptr<void>
+    function free(p: ptr<void>) -> void
+    function snprintf(buf: string, cap: i64, fmt: string, ...) -> i32
+
+    function AudioComponentFindNext(after: ptr<void>, desc: ptr<u32>) -> ptr<void>
+    function AudioComponentInstanceNew(comp: ptr<void>, out_unit: ptr<ptr<void> >) -> i32
+    function AudioComponentInstanceDispose(unit: ptr<void>) -> i32
+    function AudioUnitInitialize(unit: ptr<void>) -> i32
+    function AudioUnitUninitialize(unit: ptr<void>) -> i32
+    function AudioUnitSetProperty(unit: ptr<void>, id: u32, scope: u32, element: u32, data: ptr<void>, size: u32) -> i32
+    function AudioUnitRender(unit: ptr<void>, flags: ptr<u32>, stamp: ptr<void>, bus: u32, frames: u32, buffers: ptr<void>) -> i32
+    function AudioOutputUnitStart(unit: ptr<void>) -> i32
+    function AudioOutputUnitStop(unit: ptr<void>) -> i32
+    function AudioObjectGetPropertyDataSize(object: u32, address: ptr<u32>, qualifier_size: u32, qualifier: ptr<void>, out_size: ptr<u32>) -> i32
+    function AudioObjectGetPropertyData(object: u32, address: ptr<u32>, qualifier_size: u32, qualifier: ptr<void>, io_size: ptr<u32>, out_data: ptr<void>) -> i32
+    function AudioObjectAddPropertyListener(object: u32, address: ptr<u32>, listener: ptr<void>, client: ptr<void>) -> i32
+    function AudioObjectRemovePropertyListener(object: u32, address: ptr<u32>, listener: ptr<void>, client: ptr<void>) -> i32
+    function os_unfair_lock_lock(lock: ptr<u32>) -> void
+    function os_unfair_lock_unlock(lock: ptr<u32>) -> void
+
+    function flow_adev_new(channels: i32, sample_rate: i32, frames_per_buffer: i32, has_input: i32, has_output: i32) -> ptr<void>
+    function flow_adev_free(dev: ptr<void>) -> void
+    function flow_adev_drop_input(dev: ptr<void>) -> void
+    function flow_adev_render(dev: ptr<void>, out: ptr<f32>, frames: i32) -> i32
+    function flow_adev_capture(dev: ptr<void>, input: ptr<f32>, frames: i32, src_ch: i32, src_rate: i32) -> i32
+    function flow_adev_capture_prepare(dev: ptr<void>, src_rate: i32) -> void
+    function flow_adev_read(dev: ptr<void>, out: ptr<f32>, frames: i32) -> i32
+    function flow_adev_write(dev: ptr<void>, input: ptr<f32>, frames: i32) -> i32
+    function flow_adev_available_read(dev: ptr<void>) -> i32
+    function flow_adev_available_write(dev: ptr<void>) -> i32
+    function flow_adev_has_input(dev: ptr<void>) -> i32
+    function flow_adev_has_output(dev: ptr<void>) -> i32
+    function flow_adev_channels(dev: ptr<void>) -> i32
+    function flow_adev_sample_rate(dev: ptr<void>) -> i32
+    function flow_adev_frames_per_buffer(dev: ptr<void>) -> i32
+    function flow_adev_error_buf(dev: ptr<void>) -> ptr<u8>
+}
+
+# Four-character codes from the CoreAudio and AudioToolbox headers.
+const CA_TYPE_OUTPUT: u32 = 0x61756f75          # 'auou'
+const CA_SUBTYPE_HAL: u32 = 0x6168616c          # 'ahal'
+const CA_MAKER_APPLE: u32 = 0x6170706c          # 'appl'
+const CA_FORMAT_LPCM: u32 = 0x6c70636d          # 'lpcm'
+const CA_FLAGS_F32_PACKED: u32 = 9              # float | packed, interleaved
+const CA_PROP_STREAM_FORMAT: u32 = 8
+const CA_PROP_RENDER_CALLBACK: u32 = 23
+const CA_PROP_CURRENT_DEVICE: u32 = 2000
+const CA_PROP_ENABLE_IO: u32 = 2003
+const CA_PROP_INPUT_CALLBACK: u32 = 2005
+const CA_PROP_BUFFER_FRAMES: u32 = 0x6673697a   # 'fsiz'
+const CA_SCOPE_GLOBAL: u32 = 0
+const CA_SCOPE_INPUT: u32 = 1
+const CA_SCOPE_OUTPUT: u32 = 2
+const CA_SYSTEM_OBJECT: u32 = 1
+const CA_HW_DEVICES: u32 = 0x64657623           # 'dev#'
+const CA_HW_DEFAULT_INPUT: u32 = 0x64496e20     # 'dIn '
+const CA_HW_DEFAULT_OUTPUT: u32 = 0x644f7574    # 'dOut'
+const CA_DEV_STREAM_CONFIG: u32 = 0x736c6179    # 'slay'
+const CA_DEV_NOMINAL_RATE: u32 = 0x6e737274     # 'nsrt'
+const CA_OBJ_SCOPE_GLOBAL: u32 = 0x676c6f62     # 'glob'
+const CA_OBJ_SCOPE_INPUT: u32 = 0x696e7074      # 'inpt'
+const CA_OBJ_SCOPE_OUTPUT: u32 = 0x6f757470     # 'outp'
+
+# Most source frames one capture callback may deliver.
+const CA_CAPTURE_FRAMES: i32 = 8192
+
+struct CaDev {
+    core: ptr<void>,
+    out_unit: ptr<void>,
+    in_unit: ptr<void>,
+    cap_buf: ptr<f32>,
+    cap_abl: ptr<u8>,
+    src_ch: i32,
+    src_rate: i32,
+    # Callback counters, read by tests and diagnostics.
+    render_calls: i32,
+    render_frames: i32,
+    capture_calls: i32,
+    capture_frames: i32,
+    # Set between start and stop. Guarded by CA_LOCK.
+    running: i32,
+    # Times a unit of this device was moved to a new default device.
+    rebinds: i32,
+    # Next open device. Guarded by CA_LOCK.
+    next: ptr<CaDev>,
+}
+
+let mut CA_GLOBAL_ERR: ptr<u8> = null
+
+# An os_unfair_lock, which is one zeroed u32. Guards the list of open devices,
+# each device's units and its running flag.
+let mut CA_LOCK: u32 = 0
+let mut CA_DEVICES: ptr<CaDev> = null
+# 1 while the default-device listeners are registered with CoreAudio.
+let mut CA_LISTENING: i32 = 0
+
+function ca_global_err() -> ptr<u8> {
+    if CA_GLOBAL_ERR == null {
+        CA_GLOBAL_ERR = calloc(1, 1024) as ptr<u8>
+    }
+    return CA_GLOBAL_ERR
+}
+
+# Record `msg` with an OSStatus on the device (when there is one) and globally.
+function ca_fail(d: ptr<CaDev>, msg: string, status: i32) -> void {
+    let g: ptr<u8> = ca_global_err()
+    if g != null {
+        snprintf(g as string, 256, "audio: %s (OSStatus %d)", msg, status)
+    }
+    if d != null and d.core != null {
+        let e: ptr<u8> = flow_adev_error_buf(d.core)
+        if e != null {
+            snprintf(e as string, 256, "audio: %s (OSStatus %d)", msg, status)
+        }
+    }
+}
+
+function ca_clear_error(d: ptr<CaDev>) -> void {
+    let g: ptr<u8> = ca_global_err()
+    if g != null {
+        g[0] = 0
+    }
+    let e: ptr<u8> = flow_adev_error_buf(d.core)
+    if e != null {
+        e[0] = 0
+    }
+}
+
+# ---------------------------------------------------------------------------
+# Hardware queries
+# ---------------------------------------------------------------------------
+
+# Read a fixed-size property of an audio object into `out`. OSStatus.
+function ca_get(object: u32, selector: u32, scope: u32, out: ptr<void>, size: u32) -> i32 {
+    let addr: [u32; 3] = [selector, scope, 0]
+    let a: ptr<u32> = addr
+    let mut io: u32 = size
+    return AudioObjectGetPropertyData(object, a, 0, null, &io, out)
+}
+
+function ca_default_device(selector: u32) -> u32 {
+    let mut id: u32 = 0
+    if ca_get(CA_SYSTEM_OBJECT, selector, CA_OBJ_SCOPE_GLOBAL, &id as ptr<void>, 4) != 0 {
+        return 0
+    }
+    return id
+}
+
+# Buffers and channels the device has in `scope`. The stream configuration is
+# an AudioBufferList: a u32 count, then 16-byte entries from offset 8 whose
+# first u32 is the channel count. Returns the channel total, and the buffer
+# count through `buffers`. Both are 0 when the device has nothing there.
+function ca_stream_config(device: u32, scope: u32, buffers: ptr<i32>) -> i32 {
+    buffers[0] = 0
+    let addr: [u32; 3] = [CA_DEV_STREAM_CONFIG, scope, 0]
+    let a: ptr<u32> = addr
+    let mut size: u32 = 0
+    if AudioObjectGetPropertyDataSize(device, a, 0, null, &size) != 0 or size < 8 {
+        return 0
+    }
+    let raw: ptr<u32> = calloc(1, (size as i64) + 16) as ptr<u32>
+    if raw == null {
+        return 0
+    }
+    let mut total: i32 = 0
+    if AudioObjectGetPropertyData(device, a, 0, null, &size, raw as ptr<void>) == 0 {
+        let count: i32 = raw[0] as i32
+        let mut i: i32 = 0
+        while i < count and (8 + (i + 1) * 16) as u32 <= size {
+            total = total + (raw[2 + i * 4] as i32)
+            i = i + 1
+        }
+        buffers[0] = count
+    }
+    free(raw as ptr<void>)
+    return total
+}
+
+@flow_api
+export function flow_audio_probe_devices() -> string {
+    let g: ptr<u8> = ca_global_err()
+    if g == null {
+        return "audio: out of memory"
+    }
+    let addr: [u32; 3] = [CA_HW_DEVICES, CA_OBJ_SCOPE_GLOBAL, 0]
+    let a: ptr<u32> = addr
+    let mut size: u32 = 0
+    let mut st: i32 = AudioObjectGetPropertyDataSize(CA_SYSTEM_OBJECT, a, 0, null, &size)
+    if st != 0 {
+        snprintf(g as string, 1024, "audio: device enumeration failed (OSStatus %d)", st)
+        return g as string
+    }
+    let ids: ptr<u32> = calloc(1, (size as i64) + 4) as ptr<u32>
+    if ids == null {
+        return "audio: out of memory"
+    }
+    st = AudioObjectGetPropertyData(CA_SYSTEM_OBJECT, a, 0, null, &size, ids as ptr<void>)
+    if st != 0 {
+        free(ids as ptr<void>)
+        snprintf(g as string, 1024, "audio: device enumeration failed (OSStatus %d)", st)
+        return g as string
+    }
+    let n: i32 = (size / 4) as i32
+    let mut playback: i32 = 0
+    let mut capture: i32 = 0
+    let mut i: i32 = 0
+    while i < n {
+        let mut bufs: i32 = 0
+        ca_stream_config(ids[i], CA_OBJ_SCOPE_OUTPUT, &bufs)
+        if bufs > 0 {
+            playback = playback + 1
+        }
+        ca_stream_config(ids[i], CA_OBJ_SCOPE_INPUT, &bufs)
+        if bufs > 0 {
+            capture = capture + 1
+        }
+        i = i + 1
+    }
+    free(ids as ptr<void>)
+    snprintf(g as string, 1024, "playback=%u capture=%u", playback, capture)
+    return g as string
+}
+
+# ---------------------------------------------------------------------------
+# Real-time callbacks
+# ---------------------------------------------------------------------------
+
+# AURenderCallback for playback. `buffers` is an AudioBufferList with one
+# interleaved buffer whose data pointer sits at byte 16.
+@flow_api
+export function flow_ca_render_cb(refcon: ptr<void>, flags: ptr<u32>, stamp: ptr<void>, bus: u32, frames: u32, buffers: ptr<void>) -> i32 {
+    if refcon == null or buffers == null {
+        return 0
+    }
+    let d: ptr<CaDev> = refcon as ptr<CaDev>
+    let slot: ptr<ptr<f32> > = (buffers as ptr<u8> + 16) as ptr<ptr<f32> >
+    flow_adev_render(d.core, slot[0], frames as i32)
+    d.render_calls = d.render_calls + 1
+    d.render_frames = d.render_frames + (frames as i32)
+    return 0
+}
+
+# AURenderCallback for capture. AUHAL passes no buffers here: the callback
+# pulls the frames from input bus 1 into the device's own buffer.
+@flow_api
+export function flow_ca_input_cb(refcon: ptr<void>, flags: ptr<u32>, stamp: ptr<void>, bus: u32, frames: u32, buffers: ptr<void>) -> i32 {
+    if refcon == null {
+        return 0
+    }
+    let d: ptr<CaDev> = refcon as ptr<CaDev>
+    let n: i32 = frames as i32
+    if n <= 0 or n > CA_CAPTURE_FRAMES {
+        return 0
+    }
+    let abl: ptr<u32> = d.cap_abl as ptr<u32>
+    abl[0] = 1
+    abl[2] = d.src_ch as u32
+    abl[3] = (n * d.src_ch * 4) as u32
+    let slot: ptr<ptr<f32> > = (d.cap_abl + 16) as ptr<ptr<f32> >
+    slot[0] = d.cap_buf
+    if AudioUnitRender(d.in_unit, flags, stamp, 1, frames, d.cap_abl as ptr<void>) != 0 {
+        return 0
+    }
+    flow_adev_capture(d.core, d.cap_buf, n, d.src_ch, d.src_rate)
+    d.capture_calls = d.capture_calls + 1
+    d.capture_frames = d.capture_frames + n
+    return 0
+}
+
+# ---------------------------------------------------------------------------
+# Units
+# ---------------------------------------------------------------------------
+
+function ca_new_hal_unit() -> ptr<void> {
+    let desc: [u32; 5] = [CA_TYPE_OUTPUT, CA_SUBTYPE_HAL, CA_MAKER_APPLE, 0, 0]
+    let dp: ptr<u32> = desc
+    let comp: ptr<void> = AudioComponentFindNext(null, dp)
+    if comp == null {
+        return null
+    }
+    let mut unit: ptr<void> = null
+    if AudioComponentInstanceNew(comp, &unit) != 0 {
+        return null
+    }
+    return unit
+}
+
+# Write an AudioStreamBasicDescription for interleaved f32 into 40 bytes.
+function ca_fill_format(asbd: ptr<u8>, rate: i32, channels: i32) -> void {
+    let r: ptr<f64> = asbd as ptr<f64>
+    r[0] = rate as f64
+    let w: ptr<u32> = asbd as ptr<u32>
+    w[2] = CA_FORMAT_LPCM
+    w[3] = CA_FLAGS_F32_PACKED
+    w[4] = (channels * 4) as u32    # bytes per packet
+    w[5] = 1                        # frames per packet
+    w[6] = (channels * 4) as u32    # bytes per frame
+    w[7] = channels as u32
+    w[8] = 32                       # bits per channel
+    w[9] = 0
+}
+
+function ca_set_u32(unit: ptr<void>, id: u32, scope: u32, element: u32, value: u32) -> i32 {
+    let mut v: u32 = value
+    return AudioUnitSetProperty(unit, id, scope, element, &v as ptr<void>, 4)
+}
+
+function ca_set_callback(unit: ptr<void>, id: u32, scope: u32, cb: ptr<void>, refcon: ptr<void>) -> i32 {
+    let pair: [ptr<void>; 2] = [cb, refcon]
+    let p: ptr<ptr<void> > = pair
+    return AudioUnitSetProperty(unit, id, scope, 0, p as ptr<void>, 16)
+}
+
+function ca_dispose(unit: ptr<void>) -> void {
+    if unit != null {
+        AudioUnitUninitialize(unit)
+        AudioComponentInstanceDispose(unit)
+    }
+}
+
+# Open the playback unit on the default output device. OSStatus-style: 0 ok.
+function ca_open_output(d: ptr<CaDev>) -> i32 {
+    let device: u32 = ca_default_device(CA_HW_DEFAULT_OUTPUT)
+    if device == 0 {
+        ca_fail(d, "no default output device", 0)
+        return -1
+    }
+    let unit: ptr<void> = ca_new_hal_unit()
+    if unit == null {
+        ca_fail(d, "output unit not available", 0)
+        return -1
+    }
+    let mut st: i32 = ca_set_u32(unit, CA_PROP_CURRENT_DEVICE, CA_SCOPE_GLOBAL, 0, device)
+    if st == 0 {
+        # Period size is a request. The device may keep its own.
+        ca_set_u32(unit, CA_PROP_BUFFER_FRAMES, CA_SCOPE_GLOBAL, 0, flow_adev_frames_per_buffer(d.core) as u32)
+        let asbd: ptr<u8> = calloc(1, 40) as ptr<u8>
+        if asbd == null {
+            st = -1
+        } else {
+            ca_fill_format(asbd, flow_adev_sample_rate(d.core), flow_adev_channels(d.core))
+            st = AudioUnitSetProperty(unit, CA_PROP_STREAM_FORMAT, CA_SCOPE_INPUT, 0, asbd as ptr<void>, 40)
+            free(asbd as ptr<void>)
+        }
+    }
+    if st == 0 {
+        st = ca_set_callback(unit, CA_PROP_RENDER_CALLBACK, CA_SCOPE_INPUT, flow_ca_render_cb as ptr<void>, d as ptr<void>)
+    }
+    if st == 0 {
+        st = AudioUnitInitialize(unit)
+    }
+    if st != 0 {
+        ca_fail(d, "output device init failed", st)
+        AudioComponentInstanceDispose(unit)
+        return -1
+    }
+    d.out_unit = unit
+    return 0
+}
+
+# Open the capture unit on the default input device at that device's rate.
+function ca_open_input(d: ptr<CaDev>) -> i32 {
+    let device: u32 = ca_default_device(CA_HW_DEFAULT_INPUT)
+    if device == 0 {
+        ca_fail(d, "no default input device", 0)
+        return -1
+    }
+    let mut bufs: i32 = 0
+    let dev_ch: i32 = ca_stream_config(device, CA_OBJ_SCOPE_INPUT, &bufs)
+    let mut rate: f64 = 0.0
+    if dev_ch <= 0 or ca_get(device, CA_DEV_NOMINAL_RATE, CA_OBJ_SCOPE_GLOBAL, &rate as ptr<void>, 8) != 0 or rate < 1.0 {
+        ca_fail(d, "input device has no usable format", 0)
+        return -1
+    }
+    let want_ch: i32 = flow_adev_channels(d.core)
+    let mut src_ch: i32 = want_ch
+    if src_ch > dev_ch {
+        src_ch = dev_ch
+    }
+    d.src_ch = src_ch
+    d.src_rate = rate as i32
+    d.cap_buf = calloc((CA_CAPTURE_FRAMES as i64) * (src_ch as i64), 4) as ptr<f32>
+    d.cap_abl = calloc(1, 24) as ptr<u8>
+    if d.cap_buf == null or d.cap_abl == null {
+        ca_fail(d, "out of memory", 0)
+        return -1
+    }
+    # The source may have changed rate, so the resampler starts clean.
+    flow_adev_capture_prepare(d.core, d.src_rate)
+    let unit: ptr<void> = ca_new_hal_unit()
+    if unit == null {
+        ca_fail(d, "input unit not available", 0)
+        return -1
+    }
+    let mut st: i32 = ca_set_u32(unit, CA_PROP_ENABLE_IO, CA_SCOPE_INPUT, 1, 1)
+    if st == 0 {
+        st = ca_set_u32(unit, CA_PROP_ENABLE_IO, CA_SCOPE_OUTPUT, 0, 0)
+    }
+    if st == 0 {
+        st = ca_set_u32(unit, CA_PROP_CURRENT_DEVICE, CA_SCOPE_GLOBAL, 0, device)
+    }
+    if st == 0 {
+        ca_set_u32(unit, CA_PROP_BUFFER_FRAMES, CA_SCOPE_GLOBAL, 0, flow_adev_frames_per_buffer(d.core) as u32)
+        let asbd: ptr<u8> = calloc(1, 40) as ptr<u8>
+        if asbd == null {
+            st = -1
+        } else {
+            ca_fill_format(asbd, d.src_rate, src_ch)
+            st = AudioUnitSetProperty(unit, CA_PROP_STREAM_FORMAT, CA_SCOPE_OUTPUT, 1, asbd as ptr<void>, 40)
+            free(asbd as ptr<void>)
+        }
+    }
+    if st == 0 {
+        st = ca_set_callback(unit, CA_PROP_INPUT_CALLBACK, CA_SCOPE_GLOBAL, flow_ca_input_cb as ptr<void>, d as ptr<void>)
+    }
+    if st == 0 {
+        st = AudioUnitInitialize(unit)
+    }
+    if st != 0 {
+        ca_fail(d, "input device init failed", st)
+        AudioComponentInstanceDispose(unit)
+        return -1
+    }
+    d.in_unit = unit
+    return 0
+}
+
+# ---------------------------------------------------------------------------
+# Default device changes
+# ---------------------------------------------------------------------------
+
+# Move the playback unit to the current default output. Caller holds CA_LOCK.
+# AudioOutputUnitStop returns once the render callback has finished, so the
+# old unit is idle when it is disposed.
+function ca_rebind_output(d: ptr<CaDev>) -> void {
+    if d.out_unit != null {
+        AudioOutputUnitStop(d.out_unit)
+        ca_dispose(d.out_unit)
+        d.out_unit = null
+    }
+    if ca_open_output(d) != 0 {
+        return
+    }
+    d.rebinds = d.rebinds + 1
+    if d.running != 0 {
+        let st: i32 = AudioOutputUnitStart(d.out_unit)
+        if st != 0 {
+            ca_fail(d, "output device restart failed", st)
+        }
+    }
+}
+
+# Move the capture unit to the current default input. Caller holds CA_LOCK.
+# The capture buffers are sized for the old device, so they are replaced
+# while no callback can run.
+function ca_rebind_input(d: ptr<CaDev>) -> void {
+    if d.in_unit != null {
+        AudioOutputUnitStop(d.in_unit)
+        ca_dispose(d.in_unit)
+        d.in_unit = null
+    }
+    free(d.cap_buf as ptr<void>)
+    free(d.cap_abl as ptr<void>)
+    d.cap_buf = null
+    d.cap_abl = null
+    if ca_open_input(d) != 0 {
+        return
+    }
+    d.rebinds = d.rebinds + 1
+    if d.running != 0 {
+        let st: i32 = AudioOutputUnitStart(d.in_unit)
+        if st != 0 {
+            ca_fail(d, "input device restart failed", st)
+        }
+    }
+}
+
+# AudioObjectPropertyListenerProc for the two default-device properties of the
+# system object. `addresses` holds `count` entries of three u32 each, selector
+# first. Runs on a CoreAudio notification thread, never the audio thread.
+@flow_api
+export function flow_ca_default_changed(object: u32, count: u32, addresses: ptr<u32>, client: ptr<void>) -> i32 {
+    let mut out_changed: bool = false
+    let mut in_changed: bool = false
+    let mut i: i32 = 0
+    while addresses != null and i < (count as i32) {
+        let selector: u32 = addresses[i * 3]
+        if selector == CA_HW_DEFAULT_OUTPUT {
+            out_changed = true
+        }
+        if selector == CA_HW_DEFAULT_INPUT {
+            in_changed = true
+        }
+        i = i + 1
+    }
+    if not out_changed and not in_changed {
+        return 0
+    }
+    os_unfair_lock_lock(&CA_LOCK)
+    let mut d: ptr<CaDev> = CA_DEVICES
+    while d != null {
+        if out_changed and flow_adev_has_output(d.core) != 0 {
+            ca_rebind_output(d)
+        }
+        if in_changed and flow_adev_has_input(d.core) != 0 {
+            ca_rebind_input(d)
+        }
+        d = d.next
+    }
+    os_unfair_lock_unlock(&CA_LOCK)
+    return 0
+}
+
+function ca_listen(selector: u32, add: bool) -> i32 {
+    let addr: [u32; 3] = [selector, CA_OBJ_SCOPE_GLOBAL, 0]
+    let a: ptr<u32> = addr
+    if add {
+        return AudioObjectAddPropertyListener(CA_SYSTEM_OBJECT, a, flow_ca_default_changed as ptr<void>, null)
+    }
+    return AudioObjectRemovePropertyListener(CA_SYSTEM_OBJECT, a, flow_ca_default_changed as ptr<void>, null)
+}
+
+# Put an opened device on the list. The first one registers the listeners.
+function ca_register(d: ptr<CaDev>) -> void {
+    os_unfair_lock_lock(&CA_LOCK)
+    if CA_DEVICES == null and CA_LISTENING == 0 {
+        let a: i32 = ca_listen(CA_HW_DEFAULT_OUTPUT, true)
+        let b: i32 = ca_listen(CA_HW_DEFAULT_INPUT, true)
+        if a == 0 and b == 0 {
+            CA_LISTENING = 1
+        } else {
+            if a == 0 {
+                ca_listen(CA_HW_DEFAULT_OUTPUT, false)
+            }
+            if b == 0 {
+                ca_listen(CA_HW_DEFAULT_INPUT, false)
+            }
+        }
+    }
+    d.next = CA_DEVICES
+    CA_DEVICES = d
+    os_unfair_lock_unlock(&CA_LOCK)
+}
+
+# Take a device off the list. The last one removes the listeners. After this
+# returns no listener call can reach the device: one that was already running
+# held CA_LOCK and has finished.
+function ca_unregister(d: ptr<CaDev>) -> void {
+    os_unfair_lock_lock(&CA_LOCK)
+    if CA_DEVICES == d {
+        CA_DEVICES = d.next
+    } else {
+        let mut p: ptr<CaDev> = CA_DEVICES
+        while p != null and p.next != d {
+            p = p.next
+        }
+        if p != null {
+            p.next = d.next
+        }
+    }
+    d.next = null
+    d.running = 0
+    if CA_DEVICES == null and CA_LISTENING != 0 {
+        ca_listen(CA_HW_DEFAULT_OUTPUT, false)
+        ca_listen(CA_HW_DEFAULT_INPUT, false)
+        CA_LISTENING = 0
+    }
+    os_unfair_lock_unlock(&CA_LOCK)
+}
+
+function ca_free(d: ptr<CaDev>) -> void {
+    ca_dispose(d.out_unit)
+    ca_dispose(d.in_unit)
+    free(d.cap_buf as ptr<void>)
+    free(d.cap_abl as ptr<void>)
+    flow_adev_free(d.core)
+    free(d as ptr<void>)
+}
+
+# ---------------------------------------------------------------------------
+# flow_audio_* device API (runtime/audio_common.h)
+# ---------------------------------------------------------------------------
+
+# FlowAudioConfig: three i32, then two bool bytes at offsets 12 and 13.
+@flow_api
+export function flow_audio_open(config: ptr<void>, out_dev: ptr<ptr<void> >) -> i32 {
+    if config == null or out_dev == null {
+        return -1
+    }
+    let ci: ptr<i32> = config as ptr<i32>
+    let cb: ptr<u8> = config as ptr<u8>
+    let want_in: bool = cb[12] != 0
+    # With neither side asked for, open playback, as the miniaudio path does.
+    let want_out: bool = cb[13] != 0 or not want_in
+    let d: ptr<CaDev> = calloc(1, 128) as ptr<CaDev>
+    if d == null {
+        return -1
+    }
+    let mut in_flag: i32 = 0
+    if want_in {
+        in_flag = 1
+    }
+    let mut out_flag: i32 = 0
+    if want_out {
+        out_flag = 1
+    }
+    d.core = flow_adev_new(ci[1], ci[0], ci[2], in_flag, out_flag)
+    if d.core == null {
+        ca_fail(null, "bad device config or out of memory", 0)
+        free(d as ptr<void>)
+        return -1
+    }
+    if want_out and ca_open_output(d) != 0 {
+        ca_free(d)
+        return -1
+    }
+    if want_in and ca_open_input(d) != 0 {
+        if not want_out {
+            ca_free(d)
+            return -1
+        }
+        # Duplex with no usable input falls back to playback only.
+        flow_adev_drop_input(d.core)
+    }
+    ca_clear_error(d)
+    ca_register(d)
+    out_dev[0] = d as ptr<void>
+    return 0
+}
+
+@flow_api
+export function flow_audio_start(dev: ptr<void>) -> i32 {
+    if dev == null {
+        return -1
+    }
+    let d: ptr<CaDev> = dev as ptr<CaDev>
+    let mut rc: i32 = 0
+    os_unfair_lock_lock(&CA_LOCK)
+    if d.in_unit != null {
+        let st: i32 = AudioOutputUnitStart(d.in_unit)
+        if st != 0 {
+            ca_fail(d, "input device start failed", st)
+            rc = -1
+        }
+    }
+    if rc == 0 and d.out_unit != null {
+        let st2: i32 = AudioOutputUnitStart(d.out_unit)
+        if st2 != 0 {
+            ca_fail(d, "output device start failed", st2)
+            rc = -1
+        }
+    }
+    if rc == 0 {
+        d.running = 1
+    }
+    os_unfair_lock_unlock(&CA_LOCK)
+    return rc
+}
+
+@flow_api
+export function flow_audio_stop(dev: ptr<void>) -> i32 {
+    if dev == null {
+        return -1
+    }
+    let d: ptr<CaDev> = dev as ptr<CaDev>
+    os_unfair_lock_lock(&CA_LOCK)
+    d.running = 0
+    if d.out_unit != null {
+        AudioOutputUnitStop(d.out_unit)
+    }
+    if d.in_unit != null {
+        AudioOutputUnitStop(d.in_unit)
+    }
+    os_unfair_lock_unlock(&CA_LOCK)
+    return 0
+}
+
+@flow_api
+export function flow_audio_close(dev: ptr<void>) -> void {
+    if dev == null {
+        return
+    }
+    flow_audio_stop(dev)
+    ca_unregister(dev as ptr<CaDev>)
+    ca_free(dev as ptr<CaDev>)
+}
+
+@flow_api
+export function flow_audio_read_f32(dev: ptr<void>, out: ptr<f32>, frames: i32) -> i32 {
+    if dev == null {
+        return 0
+    }
+    let d: ptr<CaDev> = dev as ptr<CaDev>
+    return flow_adev_read(d.core, out, frames)
+}
+
+@flow_api
+export function flow_audio_write_f32(dev: ptr<void>, input: ptr<f32>, frames: i32) -> i32 {
+    if dev == null {
+        return 0
+    }
+    let d: ptr<CaDev> = dev as ptr<CaDev>
+    return flow_adev_write(d.core, input, frames)
+}
+
+@flow_api
+export function flow_audio_available_read(dev: ptr<void>) -> i32 {
+    if dev == null {
+        return 0
+    }
+    let d: ptr<CaDev> = dev as ptr<CaDev>
+    return flow_adev_available_read(d.core)
+}
+
+@flow_api
+export function flow_audio_available_write(dev: ptr<void>) -> i32 {
+    if dev == null {
+        return 0
+    }
+    let d: ptr<CaDev> = dev as ptr<CaDev>
+    return flow_adev_available_write(d.core)
+}
+
+@flow_api
+export function flow_audio_last_error(dev: ptr<void>) -> string {
+    if dev == null {
+        let g: ptr<u8> = ca_global_err()
+        if g != null and g[0] != 0 {
+            return g as string
+        }
+        return "audio: device not initialized"
+    }
+    let d: ptr<CaDev> = dev as ptr<CaDev>
+    return flow_adev_error_buf(d.core) as string
+}
+
+@flow_api
+export function flow_audio_has_input(dev: ptr<void>) -> i32 {
+    if dev == null {
+        return 0
+    }
+    let d: ptr<CaDev> = dev as ptr<CaDev>
+    return flow_adev_has_input(d.core)
+}
+
+@flow_api
+export function flow_audio_has_output(dev: ptr<void>) -> i32 {
+    if dev == null {
+        return 0
+    }
+    let d: ptr<CaDev> = dev as ptr<CaDev>
+    return flow_adev_has_output(d.core)
+}
+
+# Counters for tests and diagnostics: 0 render calls, 1 render frames,
+# 2 capture calls, 3 capture frames, 4 moves to a new default device,
+# 5 whether the default-device listeners are registered.
+@flow_api
+export function flow_audio_coreaudio_stat(dev: ptr<void>, which: i32) -> i32 {
+    if dev == null {
+        return 0
+    }
+    let d: ptr<CaDev> = dev as ptr<CaDev>
+    if which == 0 {
+        return d.render_calls
+    }
+    if which == 1 {
+        return d.render_frames
+    }
+    if which == 2 {
+        return d.capture_calls
+    }
+    if which == 3 {
+        return d.capture_frames
+    }
+    if which == 4 {
+        return d.rebinds
+    }
+    if which == 5 {
+        return CA_LISTENING
+    }
+    return 0
+}

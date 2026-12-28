@@ -1,0 +1,644 @@
+# image/inflate: zlib (RFC 1950) and DEFLATE (RFC 1951) decoder in Flow.
+#
+# The output buffer is supplied by the caller and is never grown. Every read
+# checks the input length and every write checks the output capacity. The
+# Adler-32 trailer is verified.
+#
+# Huffman decoding looks up the next 10 bits in a table. Codes longer than 10
+# bits take the canonical bit-by-bit path.
+
+import .bytes { img_alloc, img_free, img_fill, img_be32, img_le64, img_put_le64, img_adler32 }
+
+# Error results. All are negative.
+export const IMG_INF_BAD_HEADER: i64 = -1
+export const IMG_INF_TRUNCATED: i64 = -2
+export const IMG_INF_BAD_BLOCK: i64 = -3
+export const IMG_INF_BAD_CODE: i64 = -4
+export const IMG_INF_BAD_DISTANCE: i64 = -5
+export const IMG_INF_OUTPUT_FULL: i64 = -6
+export const IMG_INF_BAD_CHECKSUM: i64 = -7
+export const IMG_INF_NO_MEMORY: i64 = -8
+
+# Workspace layout, in i16 entries. A table is count[16], fast[1024] and
+# symbol[n], in that order.
+const IMG_INF_FAST: i32 = 16
+const IMG_INF_SYMBOL: i32 = 1040
+const IMG_INF_LIT: i32 = 0
+const IMG_INF_DIST: i32 = 1328
+const IMG_INF_LENGTHS: i32 = 2398
+const IMG_INF_OFFS: i32 = 2718
+const IMG_INF_WORDS: i64 = 2734
+
+struct ImgBits {
+    src: ptr<u8>,
+    len: i64,
+    pos: i64,
+    buf: u64,
+    cnt: i32,
+    err: i64
+}
+
+# Tops the bit buffer up to at least 56 bits while input remains. Past the end
+# of the input the buffer is padded with zero bits, and `img_bits_drop` reports
+# any attempt to use them.
+function img_bits_refill(b: ptr<ImgBits>) -> void {
+    if b[0].cnt > 56 {
+        return
+    }
+    if b[0].pos + 8 <= b[0].len {
+        # Eight bytes at once. Bits above `cnt` are a preview of bytes that
+        # have not been counted yet, and the next refill loads them again.
+        b[0].buf = b[0].buf | (img_le64(b[0].src, b[0].pos) << (b[0].cnt as u64))
+        let adv: i32 = (63 - b[0].cnt) >> 3
+        b[0].pos = b[0].pos + (adv as i64)
+        b[0].cnt = b[0].cnt + adv * 8
+        return
+    }
+    while b[0].cnt <= 56 and b[0].pos < b[0].len {
+        b[0].buf = b[0].buf | ((b[0].src[b[0].pos] as u64) << (b[0].cnt as u64))
+        b[0].pos = b[0].pos + 1
+        b[0].cnt = b[0].cnt + 8
+    }
+}
+
+function img_bits_drop(b: ptr<ImgBits>, n: i32) -> void {
+    if n > b[0].cnt {
+        if b[0].err == 0 {
+            b[0].err = IMG_INF_TRUNCATED
+        }
+        b[0].buf = 0
+        b[0].cnt = 0
+        return
+    }
+    b[0].buf = b[0].buf >> (n as u64)
+    b[0].cnt = b[0].cnt - n
+}
+
+# The next `n` bits, least significant first. `n` is at most 16.
+function img_bits_take(b: ptr<ImgBits>, n: i32) -> i32 {
+    img_bits_refill(b)
+    let mask: u64 = ((1 as u64) << (n as u64)) - 1
+    let v: i32 = (b[0].buf & mask) as i32
+    img_bits_drop(b, n)
+    return v
+}
+
+# Builds the table at `base` from `n` code lengths starting at `ws[lens]`.
+# Returns 0 for a complete code, a positive count of unused codes for an
+# incomplete one, and a negative value for an over-subscribed one.
+function img_huff_build(ws: ptr<i16>, base: i32, lens: i32, n: i32) -> i32 {
+    let mut len: i32 = 0
+    while len < 16 {
+        ws[base + len] = 0
+        len = len + 1
+    }
+    let mut sym: i32 = 0
+    while sym < n {
+        let l: i32 = ws[lens + sym] as i32
+        ws[base + l] = ws[base + l] + 1
+        sym = sym + 1
+    }
+    let mut i: i32 = 0
+    while i < 1024 {
+        ws[base + IMG_INF_FAST + i] = 0
+        i = i + 1
+    }
+    if (ws[base] as i32) == n {
+        return 0
+    }
+
+    let mut left: i32 = 1
+    len = 1
+    while len < 16 {
+        left = left << 1
+        left = left - (ws[base + len] as i32)
+        if left < 0 {
+            return left
+        }
+        len = len + 1
+    }
+
+    ws[IMG_INF_OFFS + 1] = 0
+    len = 1
+    while len < 15 {
+        ws[IMG_INF_OFFS + len + 1] = ws[IMG_INF_OFFS + len] + ws[base + len]
+        len = len + 1
+    }
+    sym = 0
+    while sym < n {
+        let l: i32 = ws[lens + sym] as i32
+        if l != 0 {
+            let at: i32 = ws[IMG_INF_OFFS + l] as i32
+            ws[base + IMG_INF_SYMBOL + at] = sym as i16
+            ws[IMG_INF_OFFS + l] = (at + 1) as i16
+        }
+        sym = sym + 1
+    }
+
+    # Fast table. Canonical codes are assigned in symbol order within each
+    # length. DEFLATE sends a code most significant bit first, so the code is
+    # bit-reversed to index by the next bits of the stream.
+    let mut code: i32 = 0
+    let mut index: i32 = 0
+    len = 1
+    while len <= 10 {
+        let cnt: i32 = ws[base + len] as i32
+        let mut k: i32 = 0
+        while k < cnt {
+            let s: i32 = ws[base + IMG_INF_SYMBOL + index + k] as i32
+            let mut rev: i32 = 0
+            let mut c: i32 = code
+            let mut bit: i32 = 0
+            while bit < len {
+                rev = (rev << 1) | (c & 1)
+                c = c >> 1
+                bit = bit + 1
+            }
+            let entry: i16 = ((len << 9) | s) as i16
+            let step: i32 = 1 << len
+            let mut slot: i32 = rev
+            while slot < 1024 {
+                ws[base + IMG_INF_FAST + slot] = entry
+                slot = slot + step
+            }
+            code = code + 1
+            k = k + 1
+        }
+        index = index + cnt
+        code = code << 1
+        len = len + 1
+    }
+    return left
+}
+
+# Decodes one symbol bit by bit, for codes longer than the fast table. The
+# caller has refilled the buffer. Returns -1 when the bits match no code or
+# the input has run out.
+function img_huff_slow(b: ptr<ImgBits>, ws: ptr<i16>, base: i32) -> i32 {
+    let mut bits: u64 = b[0].buf
+    let mut code: i32 = 0
+    let mut first: i32 = 0
+    let mut index: i32 = 0
+    let mut len: i32 = 1
+    while len < 16 {
+        code = code | ((bits & 1) as i32)
+        bits = bits >> 1
+        let cnt: i32 = ws[base + len] as i32
+        if code - cnt < first {
+            img_bits_drop(b, len)
+            if b[0].err != 0 {
+                return -1
+            }
+            return ws[base + IMG_INF_SYMBOL + index + (code - first)] as i32
+        }
+        index = index + cnt
+        first = (first + cnt) << 1
+        code = code << 1
+        len = len + 1
+    }
+    return -1
+}
+
+# Decodes one symbol with the table at `base`. Returns -1 when the bits match
+# no code or the input has run out.
+function img_huff_decode(b: ptr<ImgBits>, ws: ptr<i16>, base: i32) -> i32 {
+    img_bits_refill(b)
+    let entry: i32 = ws[base + IMG_INF_FAST + ((b[0].buf & 1023) as i32)] as i32
+    if entry != 0 {
+        img_bits_drop(b, entry >> 9)
+        if b[0].err != 0 {
+            return -1
+        }
+        return entry & 511
+    }
+    return img_huff_slow(b, ws, base)
+}
+
+# A stored block: LEN, its complement, then LEN literal bytes. Returns the new
+# output length or an error.
+function img_inflate_stored(b: ptr<ImgBits>, dst: ptr<u8>, cap: i64, out: i64) -> i64 {
+    # Stored data is byte aligned. Hand back the whole bytes still buffered.
+    img_bits_drop(b, b[0].cnt % 8)
+    b[0].pos = b[0].pos - ((b[0].cnt / 8) as i64)
+    b[0].buf = 0
+    b[0].cnt = 0
+    let p: i64 = b[0].pos
+    if p + 4 > b[0].len {
+        return IMG_INF_TRUNCATED
+    }
+    let n: i32 = (b[0].src[p] as i32) | ((b[0].src[p + 1] as i32) << 8)
+    let nn: i32 = (b[0].src[p + 2] as i32) | ((b[0].src[p + 3] as i32) << 8)
+    if n != ((~nn) & 0xffff) {
+        return IMG_INF_BAD_BLOCK
+    }
+    let start: i64 = p + 4
+    if start + (n as i64) > b[0].len {
+        return IMG_INF_TRUNCATED
+    }
+    if out + (n as i64) > cap {
+        return IMG_INF_OUTPUT_FULL
+    }
+    let mut i: i64 = 0
+    while i < (n as i64) {
+        dst[out + i] = b[0].src[start + i]
+        i = i + 1
+    }
+    b[0].pos = start + (n as i64)
+    return out + (n as i64)
+}
+
+# Code lengths for the fixed tables of block type 1.
+function img_inflate_fixed(ws: ptr<i16>) -> void {
+    let mut sym: i32 = 0
+    while sym < 144 {
+        ws[IMG_INF_LENGTHS + sym] = 8
+        sym = sym + 1
+    }
+    while sym < 256 {
+        ws[IMG_INF_LENGTHS + sym] = 9
+        sym = sym + 1
+    }
+    while sym < 280 {
+        ws[IMG_INF_LENGTHS + sym] = 7
+        sym = sym + 1
+    }
+    while sym < 288 {
+        ws[IMG_INF_LENGTHS + sym] = 8
+        sym = sym + 1
+    }
+    img_huff_build(ws, IMG_INF_LIT, IMG_INF_LENGTHS, 288)
+    sym = 0
+    while sym < 30 {
+        ws[IMG_INF_LENGTHS + sym] = 5
+        sym = sym + 1
+    }
+    img_huff_build(ws, IMG_INF_DIST, IMG_INF_LENGTHS, 30)
+}
+
+# Reads the code lengths of a dynamic block and builds both tables. Returns 0
+# or an error.
+function img_inflate_dynamic(b: ptr<ImgBits>, ws: ptr<i16>) -> i64 {
+    let order_arr: array<i32, 19> = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]
+    let order: ptr<i32> = order_arr
+
+    let nlen: i32 = img_bits_take(b, 5) + 257
+    let ndist: i32 = img_bits_take(b, 5) + 1
+    let ncode: i32 = img_bits_take(b, 4) + 4
+    if b[0].err != 0 {
+        return b[0].err
+    }
+    if nlen > 286 or ndist > 30 {
+        return IMG_INF_BAD_BLOCK
+    }
+
+    let mut i: i32 = 0
+    while i < 19 {
+        ws[IMG_INF_LENGTHS + i] = 0
+        i = i + 1
+    }
+    i = 0
+    while i < ncode {
+        ws[IMG_INF_LENGTHS + order[i]] = img_bits_take(b, 3) as i16
+        i = i + 1
+    }
+    if b[0].err != 0 {
+        return b[0].err
+    }
+    if img_huff_build(ws, IMG_INF_LIT, IMG_INF_LENGTHS, 19) != 0 {
+        return IMG_INF_BAD_CODE
+    }
+
+    let total: i32 = nlen + ndist
+    let mut index: i32 = 0
+    while index < total {
+        let sym: i32 = img_huff_decode(b, ws, IMG_INF_LIT)
+        if sym < 0 {
+            if b[0].err != 0 {
+                return b[0].err
+            }
+            return IMG_INF_BAD_CODE
+        }
+        if sym < 16 {
+            ws[IMG_INF_LENGTHS + index] = sym as i16
+            index = index + 1
+        } else {
+            let mut value: i16 = 0
+            let mut repeat: i32 = 0
+            if sym == 16 {
+                if index == 0 {
+                    return IMG_INF_BAD_CODE
+                }
+                value = ws[IMG_INF_LENGTHS + index - 1]
+                repeat = 3 + img_bits_take(b, 2)
+            } elif sym == 17 {
+                repeat = 3 + img_bits_take(b, 3)
+            } else {
+                repeat = 11 + img_bits_take(b, 7)
+            }
+            if b[0].err != 0 {
+                return b[0].err
+            }
+            if index + repeat > total {
+                return IMG_INF_BAD_CODE
+            }
+            while repeat > 0 {
+                ws[IMG_INF_LENGTHS + index] = value
+                index = index + 1
+                repeat = repeat - 1
+            }
+        }
+    }
+
+    # The end-of-block symbol must have a code.
+    if ws[IMG_INF_LENGTHS + 256] == 0 {
+        return IMG_INF_BAD_CODE
+    }
+
+    # A code with one symbol is incomplete and still valid. Any other
+    # incomplete code is an error.
+    let mut left: i32 = img_huff_build(ws, IMG_INF_LIT, IMG_INF_LENGTHS, nlen)
+    if left < 0 {
+        return IMG_INF_BAD_CODE
+    }
+    if left > 0 and nlen != ((ws[IMG_INF_LIT] as i32) + (ws[IMG_INF_LIT + 1] as i32)) {
+        return IMG_INF_BAD_CODE
+    }
+    left = img_huff_build(ws, IMG_INF_DIST, IMG_INF_LENGTHS + nlen, ndist)
+    if left < 0 {
+        return IMG_INF_BAD_CODE
+    }
+    if left > 0 and ndist != ((ws[IMG_INF_DIST] as i32) + (ws[IMG_INF_DIST + 1] as i32)) {
+        return IMG_INF_BAD_CODE
+    }
+    return 0
+}
+
+# Copies a match of `length` bytes from `dist` bytes back. The caller has
+# checked that `dist <= out` and `out + length <= cap`.
+function img_inflate_match(dst: ptr<u8>, cap: i64, out: i64, dist: i64, length: i64) -> void {
+    let from: i64 = out - dist
+    let mut k: i64 = 0
+    if dist == 1 and length >= 32 {
+        # A long run of one byte.
+        img_fill(dst + out, dst[from], length)
+        return
+    }
+    if out + length + 8 <= cap {
+        # Eight bytes per step. The source of each step must end before its
+        # destination starts, so a short distance is widened to its smallest
+        # multiple of at least 8. The output repeats with period `dist`, which
+        # makes the widened source hold the same bytes.
+        let mut wide: i64 = dist
+        if dist < 8 {
+            wide = dist * ((7 + dist) / dist)
+        }
+        let lead: i64 = wide - dist
+        while k < lead and k < length {
+            dst[out + k] = dst[from + k]
+            k = k + 1
+        }
+        while k < length {
+            # Reading further back, once enough has been written, stops each
+            # load from waiting on the store just before it.
+            if wide < 64 and k >= wide * 2 - dist {
+                wide = wide * 2
+            }
+            img_put_le64(dst, out + k, img_le64(dst, out + k - wide))
+            k = k + 8
+        }
+        return
+    }
+    # Near the end of the buffer: one byte at a time, in order, because a
+    # match may overlap its own output.
+    while k < length {
+        dst[out + k] = dst[from + k]
+        k = k + 1
+    }
+}
+
+# Decodes literals and matches until the end-of-block symbol. Returns the new
+# output length or an error.
+function img_inflate_codes(b: ptr<ImgBits>, ws: ptr<i16>, dst: ptr<u8>, cap: i64, start: i64) -> i64 {
+    let lbase_arr: array<i32, 29> = [
+        3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31,
+        35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258
+    ]
+    let lext_arr: array<i32, 29> = [
+        0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2,
+        3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0
+    ]
+    let dbase_arr: array<i32, 30> = [
+        1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193,
+        257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145,
+        8193, 12289, 16385, 24577
+    ]
+    let dext_arr: array<i32, 30> = [
+        0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6,
+        7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13
+    ]
+    let lbase: ptr<i32> = lbase_arr
+    let lext: ptr<i32> = lext_arr
+    let dbase: ptr<i32> = dbase_arr
+    let dext: ptr<i32> = dext_arr
+
+    # The bit state lives in locals inside this loop. Output bytes are
+    # written through a u8 pointer, which a C compiler must assume can alias
+    # the state struct.
+    let src: ptr<u8> = b[0].src
+    let len: i64 = b[0].len
+    let mut pos: i64 = b[0].pos
+    let mut buf: u64 = b[0].buf
+    let mut cnt: i32 = b[0].cnt
+
+    let mut out: i64 = start
+    let mut rc: i64 = 0
+    let mut done: bool = false
+    while not done {
+        # One refill covers a whole literal or match: 15 + 5 + 15 + 13 bits.
+        if cnt <= 56 {
+            if pos + 8 <= len {
+                buf = buf | (img_le64(src, pos) << (cnt as u64))
+                let adv: i32 = (63 - cnt) >> 3
+                pos = pos + (adv as i64)
+                cnt = cnt + adv * 8
+            } else {
+                while cnt <= 56 and pos < len {
+                    buf = buf | ((src[pos] as u64) << (cnt as u64))
+                    pos = pos + 1
+                    cnt = cnt + 8
+                }
+            }
+        }
+
+        let mut sym: i32 = 0
+        let entry: i32 = ws[IMG_INF_LIT + IMG_INF_FAST + ((buf & 1023) as i32)] as i32
+        if entry != 0 {
+            let n: i32 = entry >> 9
+            if n > cnt {
+                rc = IMG_INF_TRUNCATED
+                done = true
+            }
+            buf = buf >> (n as u64)
+            cnt = cnt - n
+            sym = entry & 511
+        } else {
+            b[0].pos = pos
+            b[0].buf = buf
+            b[0].cnt = cnt
+            sym = img_huff_slow(b, ws, IMG_INF_LIT)
+            pos = b[0].pos
+            buf = b[0].buf
+            cnt = b[0].cnt
+            if sym < 0 {
+                rc = IMG_INF_BAD_CODE
+                if b[0].err != 0 {
+                    rc = b[0].err
+                }
+                done = true
+            }
+        }
+
+        if done {
+            sym = 256
+        }
+        if sym < 256 {
+            if out >= cap {
+                rc = IMG_INF_OUTPUT_FULL
+                done = true
+            } else {
+                dst[out] = sym as u8
+                out = out + 1
+            }
+        } elif sym == 256 {
+            done = true
+        } elif sym >= 286 {
+            rc = IMG_INF_BAD_CODE
+            done = true
+        } else {
+            let ls: i32 = sym - 257
+            let le: i32 = lext[ls]
+            let length: i64 = (lbase[ls] + ((buf & (((1 as u64) << (le as u64)) - 1)) as i32)) as i64
+            buf = buf >> (le as u64)
+            cnt = cnt - le
+
+            let mut ds: i32 = 0
+            let dentry: i32 = ws[IMG_INF_DIST + IMG_INF_FAST + ((buf & 1023) as i32)] as i32
+            if dentry != 0 {
+                let n: i32 = dentry >> 9
+                buf = buf >> (n as u64)
+                cnt = cnt - n
+                ds = dentry & 511
+            } else {
+                b[0].pos = pos
+                b[0].buf = buf
+                b[0].cnt = cnt
+                ds = img_huff_slow(b, ws, IMG_INF_DIST)
+                pos = b[0].pos
+                buf = b[0].buf
+                cnt = b[0].cnt
+            }
+            if ds < 0 or ds >= 30 {
+                rc = IMG_INF_BAD_CODE
+                if cnt < 0 or b[0].err != 0 {
+                    rc = IMG_INF_TRUNCATED
+                }
+                done = true
+            } else {
+                let de: i32 = dext[ds]
+                let dist: i64 = (dbase[ds] + ((buf & (((1 as u64) << (de as u64)) - 1)) as i32)) as i64
+                buf = buf >> (de as u64)
+                cnt = cnt - de
+                # A negative count means the match used bits past the end of
+                # the input, which read as zero.
+                if cnt < 0 {
+                    rc = IMG_INF_TRUNCATED
+                    done = true
+                } elif dist > out {
+                    rc = IMG_INF_BAD_DISTANCE
+                    done = true
+                } elif out + length > cap {
+                    rc = IMG_INF_OUTPUT_FULL
+                    done = true
+                } else {
+                    img_inflate_match(dst, cap, out, dist, length)
+                    out = out + length
+                }
+            }
+        }
+    }
+    b[0].pos = pos
+    b[0].buf = buf
+    b[0].cnt = cnt
+    if rc < 0 {
+        return rc
+    }
+    return out
+}
+
+function img_inflate_blocks(b: ptr<ImgBits>, ws: ptr<i16>, dst: ptr<u8>, cap: i64) -> i64 {
+    let mut out: i64 = 0
+    let mut last: i32 = 0
+    while last == 0 {
+        last = img_bits_take(b, 1)
+        let kind: i32 = img_bits_take(b, 2)
+        if b[0].err != 0 {
+            return b[0].err
+        }
+        if kind == 0 {
+            out = img_inflate_stored(b, dst, cap, out)
+        } elif kind == 1 {
+            img_inflate_fixed(ws)
+            out = img_inflate_codes(b, ws, dst, cap, out)
+        } elif kind == 2 {
+            let rc: i64 = img_inflate_dynamic(b, ws)
+            if rc < 0 {
+                return rc
+            }
+            out = img_inflate_codes(b, ws, dst, cap, out)
+        } else {
+            return IMG_INF_BAD_BLOCK
+        }
+        if out < 0 {
+            return out
+        }
+    }
+    return out
+}
+
+# Inflates the zlib stream `src[0..len]` into `dst[0..cap]`. Returns the
+# number of bytes written, or a negative IMG_INF_* error. Nothing is written
+# past `cap`.
+export function img_inflate_zlib(src: ptr<u8>, len: i64, dst: ptr<u8>, cap: i64) -> i64 {
+    if src == null or dst == null or len < 6 or cap < 0 {
+        return IMG_INF_BAD_HEADER
+    }
+    let cmf: i32 = src[0] as i32
+    let flg: i32 = src[1] as i32
+    # Method 8 (deflate), window of at most 32 KiB, no preset dictionary, and
+    # the header check bits.
+    if (cmf & 15) != 8 or (cmf >> 4) > 7 or (flg & 32) != 0 or ((cmf * 256 + flg) % 31) != 0 {
+        return IMG_INF_BAD_HEADER
+    }
+
+    let raw: ptr<u8> = img_alloc(IMG_INF_WORDS * 2)
+    if raw == null {
+        return IMG_INF_NO_MEMORY
+    }
+    let ws: ptr<i16> = raw as ptr<i16>
+    let mut b: ImgBits = ImgBits { src: src, len: len, pos: 2, buf: 0, cnt: 0, err: 0 }
+    let out: i64 = img_inflate_blocks(&b, ws, dst, cap)
+    img_free(raw)
+    if out < 0 {
+        return out
+    }
+
+    # The Adler-32 follows the last block on a byte boundary.
+    let at: i64 = b.pos - ((b.cnt / 8) as i64)
+    if at + 4 > len {
+        return IMG_INF_TRUNCATED
+    }
+    if img_be32(src, at) != img_adler32(dst, out) {
+        return IMG_INF_BAD_CHECKSUM
+    }
+    return out
+}

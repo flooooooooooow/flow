@@ -1,5 +1,6 @@
 # Flow runtime: lock-free SPSC float ring (RT-safe hot path).
-# Used by runtime/audio_miniaudio.c device callback / read/write facade.
+# Used by the device callbacks and read/write facade of
+# lib/runtime/audio_device_core.flow and runtime/audio_miniaudio.c.
 # Indices are i32; callers use flow_atomic_* for visibility.
 
 extern {
@@ -9,7 +10,8 @@ extern {
     function memset(dst: ptr<void>, val: i32, n: i64) -> ptr<void>
 }
 
-# Layout must match FlowSpscRingF32 in audio_miniaudio.c (after Flow rewrite).
+# Layout must match FlowSpscRingF32 in audio_miniaudio.c and AdevRing in
+# audio_device_core.flow.
 struct FlowSpscRingF32 {
     data: ptr<f32>,
     capacity: i32,

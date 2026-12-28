@@ -1,0 +1,94 @@
+# UCRT expands stream names to function calls, including record fields.
+# Reproduce those macros on every host and keep the real streams usable.
+@cEmbed("static FILE *flow_test_stream(int n) { return n == 0 ? stdin : (n == 1 ? stdout : stderr); }
+#undef stdin
+#undef stdout
+#undef stderr
+#define stdin (flow_test_stream(0))
+#define stdout (flow_test_stream(1))
+#define stderr (flow_test_stream(2))
+static int flow_test_streams_valid(void) { return stdin != NULL && stdout != NULL && stderr != NULL; }
+struct NativeFieldNames { int32_t _flow_field_stdout; };
+static struct NativeFieldNames flow_native_fields = { 17 };
+static int flow_test_native_fields(void) { return flow_native_fields._flow_field_stdout; }
+")
+
+extern {
+    function flow_test_streams_valid() -> i32
+    function flow_test_native_fields() -> i32
+}
+
+struct StreamFields {
+    stdin: i32
+    stdout: i32
+    stderr: array<i32, 2>
+    _flow_field_stdout: i32
+    _flow_field__flow_field_stdout: i32
+}
+
+struct GenericStream<T> {
+    stdout: T
+}
+
+struct StreamPair { stdout: i32, stderr: i32 }
+struct StreamOuter { stdout: StreamPair }
+struct StreamLinks { stdin: array<ptr<StreamLinks>, 2> }
+
+function twice(x: i32) -> i32 { return x * 2 }
+function triple(x: i32) -> i32 { return x * 3 }
+
+function nested_streams(s: StreamOuter) -> i32 {
+    match s {
+        StreamOuter(StreamPair(8, value)) => { return value }
+        default { return 0 }
+    }
+}
+
+const INITIAL: StreamFields = StreamFields {
+    stdin: 1, stdout: 2, stderr: [3, 4],
+    _flow_field_stdout: 5, _flow_field__flow_field_stdout: 6
+}
+
+function update(s: StreamFields) -> StreamFields {
+    return StreamFields { ..s, stdout: 9 }
+}
+
+function main() -> i32 {
+    let mut s: StreamFields = INITIAL
+    if s.stdin != 1 or s.stdout != 2 or s.stderr[1] != 4 { return 1 }
+    if s._flow_field_stdout != 5 or s._flow_field__flow_field_stdout != 6 { return 2 }
+    let p: ptr<StreamFields> = &s
+    p.stdout = 7
+    p.stderr[0] = 8
+    if s.stdout != 7 or s.stderr[0] != 8 { return 3 }
+    let u: StreamFields = update(s)
+    if u.stdout != 9 or u.stdin != 1 or u._flow_field_stdout != 5 { return 4 }
+    let fresh: array<i32, 2> = [10, 11]
+    let v: StreamFields = StreamFields { ..u, stderr: fresh }
+    if v.stderr[0] != 10 or v.stderr[1] != 11 { return 5 }
+    let copied: StreamFields = StreamFields {
+        stdin: 12, stdout: 13, stderr: fresh,
+        _flow_field_stdout: 14, _flow_field__flow_field_stdout: 15
+    }
+    if copied.stderr[1] != 11 { return 6 }
+    let g: GenericStream<i32> = GenericStream<i32> { stdout: 16 }
+    if g.stdout != 16 { return 7 }
+    if flow_test_native_fields() != 17 { return 8 }
+    if flow_test_streams_valid() != 1 { return 9 }
+    let paired: StreamPair = 4 |> StreamPair { stdout = twice, stderr = triple }
+    if paired.stdout != 8 or paired.stderr != 12 { return 10 }
+    let anonymous = 3 |> { stdout = twice, stderr = triple }
+    if anonymous.stdout != 6 or anonymous.stderr != 9 { return 11 }
+    if nested_streams(StreamOuter { stdout: paired }) != 12 { return 12 }
+    let mut rows: array<StreamPair, 3> = [
+        StreamPair { stdout: 1, stderr: 7 },
+        StreamPair { stdout: 2, stderr: 9 },
+        StreamPair { stdout: 2, stderr: 3 }
+    ]
+    rows |> sortBy [desc .stdout, asc .stderr]
+    if rows[0].stderr != 3 or rows[1].stderr != 9 or rows[2].stdout != 1 { return 13 }
+    let mut links: StreamLinks = StreamLinks { stdin: [0 as ptr<StreamLinks>, 0 as ptr<StreamLinks>] }
+    links.stdin[0] = &links
+    if links.stdin[0] != &links { return 14 }
+    return 0
+}

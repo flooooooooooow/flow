@@ -86,6 +86,14 @@ All notable changes to FLOW will be documented in this file.
   pointer, and the outer lambda's parameters in a nested one now compile. Two
   modules may pass private functions of the same name as closures, and a module
   variable may be named like a C library function, such as `log`.
+- Packages: `image` decodes every format in Flow, and the bundled `stb_image.h` and the package's
+  C file are removed. The package has no native code. The modules are `image.png` with
+  `image.inflate`, `image.jpeg`, `image.bmp`, `image.gif`, `image.tga`, `image.psd`, `image.pic`,
+  `image.pnm` and `image.hdr`. Pixels match stb_image 2.30 except where each module notes a
+  difference. PNG checks every chunk CRC and the zlib Adler-32. JPEG refuses a scan that uses a
+  table the file never defined, and a file with no scan. A PNM file with a maxval other than 255 is
+  scaled to 0..255. An image of zero width or height is refused. Files for which stb_image returned
+  memory it never wrote are refused or decode to a defined result.
 - Runtime: the #740 memory profiler attributes user `malloc`/`memcpy` calls to the Flow source path in a capped source-site map (`src:` / `src_map_overflow`). Record-update, struct-literal array fields, and proven span copies go through `flow_mem_memcpy_site`. SIMD type-pun copies stay unrouted. Covered by `tests/scripts/mem_profile.flow` and `tests/cgen/mem_profile.expect`.
 - Compiler (MLIR backend): emitting a large program no longer reads every call of a module again for
   each call it emits. `tests/lang/test_vs_fir_fold.flow` went from 136 s to 19 s.
@@ -149,6 +157,14 @@ All notable changes to FLOW will be documented in this file.
   programs under `examples/gpu/vgpu/` and `render-job` cases of
   `flow gpu test --suite vgpu`. `GpuTextureBinding` states how a stage
   reaches a texture.
+- Audio: on macOS the device layer is written in Flow. `lib/runtime/audio_device_coreaudio.flow`
+  opens the default output and input devices through CoreAudio and replaces `runtime/audio_miniaudio.c`
+  in `flow audio`, `flow gfx` and `flow record` builds. `lib/runtime/audio_device_core.flow` holds the
+  part every backend shares: the rings, the playback pull and the capture conversion. The
+  `stdlib/audio/io.flow` API is unchanged. Capture at a rate below the input device's goes through a
+  windowed-sinc low-pass filter, and capture at a higher rate is interpolated linearly. An open device
+  follows a change of the system's default output or input device. Linux and Windows still use
+  miniaudio, and `FLOW_AUDIO_DEVICE=miniaudio` selects it on macOS.
 - C SIMD hints (#739): `#pragma omp simd` and `#pragma GCC ivdep` are emitted only for a loop body that is one reduction whose other operand does not read the accumulator, or one store (or select `if`) into `dst[i]` where the noalias analysis made `dst` restrict and every expression in the body reads `dst` only at `[i]`. Rotated while loops use the same rule for `ivdep`. Other elementwise loops keep only the clang vectorize request, because `dst[i] = src[i] + 1` may alias a shifted `src`.
 - MLIR tuner: analytic cost model, genetic and Bayesian search over tile schedules, `unroll` transform strategy, and IPC / stalled-cycle PMU events (#668)
 - `parity_mlir.flow` tests the compiler in `compiler/src`. When the bootstrap snapshot was behind it, the
@@ -172,6 +188,9 @@ All notable changes to FLOW will be documented in this file.
   writing function is unannotated. A parameter or local arena keeps the
   writer-domain rule; `malloc` is unchanged. (#690)
 - Cold start (#746): `flow compile` probe-links without optional Python/GPU/OpenSSL load commands when the program reaches none of their symbols (`FLOW_NO_LINK_TRIM=1` keeps the full link). `./flow tool compile_bench --python-code` records `python_ms`, `run_vs_python_x100` and `bin_bytes` next to `run_ms`.
+- License: version 2.0.0 and later are now under the PolyForm Perimeter License 1.0.0, with an added
+  permission for compiled programs. You may use, change and share Flow for any purpose except
+  providing a product that competes with it. See `LICENSE` and `CONTRIBUTOR_TERMS.md`.
 - Effects (#564): handlers are the 1.0 tail-resumptive model. A capability
   method is an ordinary call that returns to the operation site; `resume` and
   `resume_multi` in a handler are rejected. Abort, retry, and multi-shot

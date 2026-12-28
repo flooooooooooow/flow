@@ -1,10 +1,12 @@
 # Runtime-in-Flow
 
 > Status: Phases 0–2 + follow-on (async, parallel, benches, tape, cont/http/tcp,
-> sysinfo, crypto, audio stub, live stubs, threads/race wrappers) landed.
+> sysinfo, crypto, audio stub, live stubs, threads/race wrappers, macOS audio
+> device) landed.
 
 Flow moves **logic** into always-linked modules under [`lib/runtime/`](../../lib/runtime/),
-keeping **kernels** (asm, OS, Metal/Cocoa/SDL, miniaudio device, CPython) native.
+keeping **kernels** (asm, OS, Metal/Cocoa/SDL, the miniaudio device on Linux and
+Windows, CPython) native.
 
 ## Boundary
 
@@ -18,13 +20,15 @@ keeping **kernels** (asm, OS, Metal/Cocoa/SDL, miniaudio device, CPython) native
 | Channel/sum **hot loops** in `flow_rt_cchan.c` | Must stay tight C |
 | Parallel-for **worker loop** in `flow_rt_parallel.c` | fn-pointer invoke |
 | HTTP/TCP sockets + parse/snprintf | BSD sockets |
-| `flow_netpoll*.c`, Metal/Cocoa/SDL, miniaudio device, Python embed | platform |
+| `flow_netpoll*.c`, Metal/Cocoa/SDL, Python embed | platform |
 
 | Flow runtime modules | Replaces / owns |
 |---|---|
 | `time.flow` | `jit_time` |
 | `audio_simd.flow` / `audio_spsc.flow` | interleaved f32 + RT ring |
-| `audio_device_stub.flow` | no-backend `flow_audio_*` (skipped when miniaudio linked) |
+| `audio_device_stub.flow` | no-backend `flow_audio_*` (skipped when a device backend is linked) |
+| `audio_device_core.flow` | device record, rings, playback pull, capture channel mapping, low-pass and resampling |
+| `audio_device_coreaudio.flow` | macOS `flow_audio_*` device API over CoreAudio; replaces `audio_miniaudio.c` there |
 | `gpu_memory_stub.flow` | non-Darwin GPU ABI |
 | `sysinfo_probes.flow` / `sysinfo_print.flow` | host probes + print |
 | `concurrency_async.flow` / `fiber_async.flow` | ThreadedAsync / FiberAsync |
@@ -45,7 +49,21 @@ Thin forever C: `flow_rt_support.c`, `flow_rt_task_store.c`, `flow_rt_fiber_asyn
 ## Build
 
 `./flow` transpiles `lib/runtime/*.flow` with `--c --library --lenient` and links them
-into every binary. `FLOW_SKIP_AUDIO_STUB=1` when `./flow audio` links miniaudio.
+into every binary. `FLOW_SKIP_AUDIO_STUB=1` when `./flow audio` links a device backend.
+
+## Audio device
+
+On macOS the device layer is Flow. `audio_device_coreaudio.flow` opens AUHAL units
+through `extern` declarations of the CoreAudio and AudioToolbox functions and hands
+CoreAudio two `@flow_api` functions as its callbacks. No C file sits in between.
+A third `@flow_api` function listens for a change of default device and moves open
+devices to the new one.
+The audio, gfx and record builds link it in place of `runtime/audio_miniaudio.c`.
+`FLOW_AUDIO_DEVICE=miniaudio` selects the miniaudio build again.
+
+Linux and Windows still build `runtime/audio_miniaudio.c`. A backend for either one
+needs its OS calls and a thread or callback that runs `flow_adev_render` and
+`flow_adev_capture` from `audio_device_core.flow`.
 
 `FLOWC_NO_RUNTIME=1` explicitly omits the bundled runtime for both C and MLIR
 links. Generated embedded C, package native inputs, `FLOW_CFLAGS` and
@@ -93,7 +111,7 @@ Progress (2026-08-05, evening): all planned waves have landed.
 
 Stays native regardless: fctx asm + init, fiber worker loop, pthread/atomic
 kernels, race TLS tables, cchan and parallel-for hot loops, netpoll kqueue/epoll,
-Metal/Cocoa/SDL, miniaudio device, CPython embed.
+Metal/Cocoa/SDL, the miniaudio device on Linux and Windows, CPython embed.
 
 ## Gates
 

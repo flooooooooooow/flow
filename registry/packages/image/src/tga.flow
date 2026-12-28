@@ -1,0 +1,359 @@
+# image/tga: TGA decoder in Flow, a port of stbi__tga_test and stbi__tga_load
+# from stb_image 2.30.
+#
+# Decodes Truevision TGA to 8-bit RGBA in row order, top row first: image
+# types 1, 2 and 3 and their run-length forms 9, 10 and 11. Pixels are 8-bit
+# grey, 16-bit grey with alpha, 15 or 16-bit RGB, 24-bit BGR or 32-bit BGRA.
+# Palette images use 8 or 16-bit indices into a palette of any of those
+# entry sizes.
+#
+# TGA has no signature, so `img_tga_is` is a weak test and belongs last in
+# the order of formats, as it is in stb_image.
+#
+# A file both decoders accept gives the same pixels. That includes these
+# stb_image behaviours:
+#   - bit 5 of the descriptor byte picks the top or bottom row first. Bit 4,
+#     the right-to-left flag, is ignored.
+#   - 15 and 16-bit pixels have no alpha
+#   - the "first palette entry" field is skipped as that many bytes before
+#     the palette
+#   - a palette index past the end of the palette reads entry 0
+#   - a run may cross the end of a row
+#   - run-length, palette and 15 or 16-bit data that ends early reads as zero
+#     bytes
+#
+# Files stb_image accepts and this decoder refuses:
+#   - more than 268,435,456 pixels
+#
+# One case where stb_image returns memory it never wrote: uncompressed data
+# of 8, 24 or 32 bits per pixel, or 16-bit grey, that ends early. stb_image
+# copies only the rows that are wholly present. This decoder accepts the file
+# and reads each missing row as zero bytes. That gives black, opaque for 8
+# and 24 bits and transparent for the other two.
+#
+# The size and capacity checks run first. Nothing is allocated: pixels go
+# straight into the output and palette entries are read from the input. The
+# decoder keeps no global state, so decodes can run on separate threads.
+
+const IMG_TGA_OK: i32 = 0
+const IMG_TGA_ERR_ARGS: i32 = 1
+const IMG_TGA_ERR_DECODE: i32 = 2
+const IMG_TGA_ERR_CAPACITY: i32 = 4
+
+# Largest pixel count that will be decoded. A side is at most 65,535.
+const IMG_TGA_MAX_PIXELS: i64 = 268435456
+
+# How a pixel or palette entry is stored.
+const IMG_TGA_GREY: i32 = 1
+const IMG_TGA_GREY_ALPHA: i32 = 2
+const IMG_TGA_BGR: i32 = 3
+const IMG_TGA_BGRA: i32 = 4
+const IMG_TGA_RGB16: i32 = 5
+
+# The byte at `at`, or 0 past the end of the input, as stbi__get8 gives.
+@always_inline
+function img_tga_u8(b: ptr<u8>, len: i64, at: i64) -> u32 {
+    if at >= 0 and at < len {
+        return b[at] as u32
+    }
+    return 0
+}
+
+@always_inline
+function img_tga_u16(b: ptr<u8>, len: i64, at: i64) -> u32 {
+    return img_tga_u8(b, len, at) | (img_tga_u8(b, len, at + 1) << 8)
+}
+
+function img_tga_depth_ok(bits: u32) -> bool {
+    return bits == 8 or bits == 15 or bits == 16 or bits == 24 or bits == 32
+}
+
+# True for the bytes stbi__tga_test accepts. Bytes past the end of the input
+# read as zero.
+export function img_tga_is(bytes: ptr<u8>, len: i64) -> bool {
+    if bytes == null or len <= 0 {
+        return false
+    }
+    let color_type: u32 = img_tga_u8(bytes, len, 1)
+    if color_type > 1 {
+        return false
+    }
+    let kind: u32 = img_tga_u8(bytes, len, 2)
+    if color_type == 1 {
+        if kind != 1 and kind != 9 {
+            return false
+        }
+        if not img_tga_depth_ok(img_tga_u8(bytes, len, 7)) {
+            return false
+        }
+    } elif kind != 2 and kind != 3 and kind != 10 and kind != 11 {
+        return false
+    }
+    if img_tga_u16(bytes, len, 12) < 1 or img_tga_u16(bytes, len, 14) < 1 {
+        return false
+    }
+    let bits: u32 = img_tga_u8(bytes, len, 16)
+    if color_type == 1 and bits != 8 and bits != 16 {
+        return false
+    }
+    return img_tga_depth_ok(bits)
+}
+
+# stbi__tga_get_comp: the layout for a pixel or palette entry of `bits` bits.
+function img_tga_layout(bits: u32, grey: bool) -> i32 {
+    if bits == 8 {
+        return IMG_TGA_GREY
+    } elif bits == 16 and grey {
+        return IMG_TGA_GREY_ALPHA
+    } elif bits == 15 or bits == 16 {
+        return IMG_TGA_RGB16
+    } elif bits == 24 {
+        return IMG_TGA_BGR
+    } elif bits == 32 {
+        return IMG_TGA_BGRA
+    }
+    return 0
+}
+
+function img_tga_layout_bytes(layout: i32) -> i64 {
+    if layout == IMG_TGA_RGB16 {
+        return 2
+    }
+    return layout as i64
+}
+
+# The RGBA value, red in the low byte, of the pixel or palette entry stored
+# at `at`. Bytes past the end of the input read as zero.
+@always_inline
+function img_tga_rgba(b: ptr<u8>, len: i64, at: i64, layout: i32) -> u32 {
+    let opaque: u32 = 255
+    if layout == IMG_TGA_GREY {
+        let g: u32 = img_tga_u8(b, len, at)
+        return g | (g << 8) | (g << 16) | (opaque << 24)
+    } elif layout == IMG_TGA_GREY_ALPHA {
+        let g: u32 = img_tga_u8(b, len, at)
+        return g | (g << 8) | (g << 16) | (img_tga_u8(b, len, at + 1) << 24)
+    } elif layout == IMG_TGA_RGB16 {
+        let px: u32 = img_tga_u16(b, len, at)
+        let r: u32 = (((px >> 10) & 31) * 255) / 31
+        let g: u32 = (((px >> 5) & 31) * 255) / 31
+        let bl: u32 = ((px & 31) * 255) / 31
+        return r | (g << 8) | (bl << 16) | (opaque << 24)
+    }
+    let mut a: u32 = 255
+    if layout == IMG_TGA_BGRA {
+        a = img_tga_u8(b, len, at + 3)
+    }
+    return img_tga_u8(b, len, at + 2) | (img_tga_u8(b, len, at + 1) << 8)
+         | (img_tga_u8(b, len, at) << 16) | (a << 24)
+}
+
+@always_inline
+function img_tga_put(out: ptr<u8>, at: i64, v: u32) -> void {
+    out[at] = v as u8
+    out[at + 1] = (v >> 8) as u8
+    out[at + 2] = (v >> 16) as u8
+    out[at + 3] = (v >> 24) as u8
+}
+
+# Uncompressed pixels with no palette, in whole bytes per channel. `rows` rows are
+# wholly inside the input. The rest are written as zero bytes.
+function img_tga_raw(bytes: ptr<u8>, at: i64, w: i64, h: i64, rows: i64, layout: i32,
+                     bottom_first: bool, out: ptr<u8>) -> void {
+    let px: i64 = layout as i64
+    let mut i: i64 = 0
+    while i < h {
+        let mut row: i64 = i
+        if bottom_first {
+            row = h - 1 - i
+        }
+        let o: ptr<u8> = out + row * w * 4
+        let mut x: i64 = 0
+        if i >= rows {
+            let mut a: u8 = 255
+            if layout == IMG_TGA_GREY_ALPHA or layout == IMG_TGA_BGRA {
+                a = 0
+            }
+            while x < w {
+                o[x * 4] = 0
+                o[x * 4 + 1] = 0
+                o[x * 4 + 2] = 0
+                o[x * 4 + 3] = a
+                x = x + 1
+            }
+        } else {
+            let s: ptr<u8> = bytes + at + i * w * px
+            if layout == IMG_TGA_BGR {
+                while x < w {
+                    o[x * 4] = s[x * 3 + 2]
+                    o[x * 4 + 1] = s[x * 3 + 1]
+                    o[x * 4 + 2] = s[x * 3]
+                    o[x * 4 + 3] = 255
+                    x = x + 1
+                }
+            } elif layout == IMG_TGA_BGRA {
+                while x < w {
+                    o[x * 4] = s[x * 4 + 2]
+                    o[x * 4 + 1] = s[x * 4 + 1]
+                    o[x * 4 + 2] = s[x * 4]
+                    o[x * 4 + 3] = s[x * 4 + 3]
+                    x = x + 1
+                }
+            } elif layout == IMG_TGA_GREY {
+                while x < w {
+                    let g: u8 = s[x]
+                    o[x * 4] = g
+                    o[x * 4 + 1] = g
+                    o[x * 4 + 2] = g
+                    o[x * 4 + 3] = 255
+                    x = x + 1
+                }
+            } else {
+                while x < w {
+                    let g: u8 = s[x * 2]
+                    o[x * 4] = g
+                    o[x * 4 + 1] = g
+                    o[x * 4 + 2] = g
+                    o[x * 4 + 3] = s[x * 2 + 1]
+                    x = x + 1
+                }
+            }
+        }
+        i = i + 1
+    }
+}
+
+# Decodes a TGA to RGBA8, top row first. Returns 0 and writes `w` and `h`, or
+# returns 1 for bad arguments, 2 for a file that cannot be decoded, or 4 when
+# `out_cap` is below width * height * 4. `w` and `h` are left alone on error.
+export function img_tga_decode(bytes: ptr<u8>, len: i64, w: ptr<i32>, h: ptr<i32>,
+                               out: ptr<u8>, out_cap: i64) -> i32 {
+    if bytes == null or len <= 0 or w == null or h == null or out == null or out_cap <= 0 {
+        return IMG_TGA_ERR_ARGS
+    }
+    if not img_tga_is(bytes, len) {
+        return IMG_TGA_ERR_DECODE
+    }
+    let id_len: i64 = img_tga_u8(bytes, len, 0) as i64
+    let indexed: bool = img_tga_u8(bytes, len, 1) != 0
+    let mut kind: u32 = img_tga_u8(bytes, len, 2)
+    let pal_start: i64 = img_tga_u16(bytes, len, 3) as i64
+    let pal_len: i64 = img_tga_u16(bytes, len, 5) as i64
+    let pal_bits: u32 = img_tga_u8(bytes, len, 7)
+    let width: i64 = img_tga_u16(bytes, len, 12) as i64
+    let height: i64 = img_tga_u16(bytes, len, 14) as i64
+    let bits: u32 = img_tga_u8(bytes, len, 16)
+    let bottom_first: bool = ((img_tga_u8(bytes, len, 17) >> 5) & 1) == 0
+    let mut rle: bool = false
+    if kind >= 8 {
+        kind = kind - 8
+        rle = true
+    }
+    let mut layout: i32 = 0
+    if indexed {
+        layout = img_tga_layout(pal_bits, false)
+    } else {
+        layout = img_tga_layout(bits, kind == 3)
+    }
+    if layout == 0 or width < 1 or height < 1 {
+        return IMG_TGA_ERR_DECODE
+    }
+    let pixels: i64 = width * height
+    if pixels > IMG_TGA_MAX_PIXELS {
+        return IMG_TGA_ERR_DECODE
+    }
+    if pixels * 4 > out_cap {
+        return IMG_TGA_ERR_CAPACITY
+    }
+    let unit: i64 = img_tga_layout_bytes(layout)
+    let mut pos: i64 = 18 + id_len
+
+    if not indexed and not rle and layout != IMG_TGA_RGB16 {
+        let row_bytes: i64 = width * unit
+        let mut rows: i64 = 0
+        if pos <= len {
+            rows = (len - pos) / row_bytes
+        }
+        if rows > height {
+            rows = height
+        }
+        img_tga_raw(bytes, pos, width, height, rows, layout, bottom_first, out)
+        w[0] = width as i32
+        h[0] = height as i32
+        return IMG_TGA_OK
+    }
+
+    let mut pal_at: i64 = 0
+    # Bytes one stored pixel takes: an index, or a pixel in `layout`.
+    let mut step: i64 = unit
+    if indexed {
+        if pal_len == 0 {
+            return IMG_TGA_ERR_DECODE
+        }
+        pal_at = pos + pal_start
+        # A palette of whole bytes must be wholly present. A 15 or 16-bit
+        # palette may end early and reads as zero from there.
+        if layout != IMG_TGA_RGB16 and pal_at + pal_len * unit > len {
+            return IMG_TGA_ERR_DECODE
+        }
+        pos = pal_at + pal_len * unit
+        step = 1
+        if bits != 8 {
+            step = 2
+        }
+    }
+
+    let mut count: i64 = 0
+    let mut repeating: bool = false
+    let mut value: u32 = 0
+    let mut row: i64 = 0
+    let mut o: i64 = 0
+    if bottom_first {
+        o = (height - 1) * width * 4
+    }
+    while row < height {
+        let mut x: i64 = 0
+        while x < width {
+            let mut fetch: bool = true
+            if rle {
+                if count == 0 {
+                    let cmd: u32 = img_tga_u8(bytes, len, pos)
+                    pos = pos + 1
+                    count = 1 + ((cmd & 127) as i64)
+                    repeating = (cmd >> 7) != 0
+                } elif repeating {
+                    fetch = false
+                }
+                count = count - 1
+            }
+            if fetch {
+                if indexed {
+                    let mut index: i64 = 0
+                    if step == 1 {
+                        index = img_tga_u8(bytes, len, pos) as i64
+                    } else {
+                        index = img_tga_u16(bytes, len, pos) as i64
+                    }
+                    if index >= pal_len {
+                        index = 0
+                    }
+                    value = img_tga_rgba(bytes, len, pal_at + index * unit, layout)
+                } else {
+                    value = img_tga_rgba(bytes, len, pos, layout)
+                }
+                pos = pos + step
+            }
+            img_tga_put(out, o + x * 4, value)
+            x = x + 1
+        }
+        if bottom_first {
+            o = o - width * 4
+        } else {
+            o = o + width * 4
+        }
+        row = row + 1
+    }
+    w[0] = width as i32
+    h[0] = height as i32
+    return IMG_TGA_OK
+}
