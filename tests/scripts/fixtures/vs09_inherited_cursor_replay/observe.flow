@@ -1,0 +1,84 @@
+import "tools/flow_cli/sys.flow"
+import std.bytebuf { bb_len }
+import std.process { ProcCmd, ProcHandle, ProcResult, proc_arg, proc_cmd, proc_env_clear, proc_spawn,
+    proc_stdin, proc_timeout_ms, proc_wait, PROC_INHERIT }
+
+extern {
+    function open(path: string, flags: i32, ...) -> i32
+    function close(fd: i32) -> i32
+    function dup2(old: i32, new: i32) -> i32
+    function fcntl(fd: i32, command: i32, ...) -> i32
+    function lseek(fd: i32, offset: i64, whence: i32) -> i64
+    function read(fd: i32, buf: ptr<void>, count: u64) -> i64
+}
+
+const CURSOR_SET: i32 = 0
+const CURSOR_CURRENT: i32 = 1
+# Linux x86-64 O_RDONLY | O_CLOEXEC and F_DUPFD_CLOEXEC.
+const CURSOR_READ_CLOEXEC: i32 = 524288
+const CURSOR_DUP_CLOEXEC: i32 = 1030
+
+struct CursorObservation {
+    valid: bool,
+    offset: i32,
+    continuation: string,
+    reopened: string,
+}
+
+function cursor_observe(subject: string, input: string, p: string, s: string) -> CursorObservation {
+    let invalid: CursorObservation = CursorObservation { valid: false, offset: -1, continuation: "", reopened: "" }
+    let saved: i32 = fcntl(0, CURSOR_DUP_CLOEXEC, 3)
+    if saved < 0 { return invalid }
+    let fd: i32 = open(input, CURSOR_READ_CLOEXEC)
+    if fd < 0 or lseek(fd, 2, CURSOR_SET) != 2 or dup2(fd, 0) != 0 {
+        if fd >= 0 { let _close_input: i32 = close(fd) }
+        let _close_saved: i32 = close(saved)
+        return invalid
+    }
+
+    let command: ptr<ProcCmd> = proc_cmd(subject)
+    proc_arg(command, p)
+    proc_arg(command, s)
+    proc_env_clear(command)
+    proc_stdin(command, PROC_INHERIT)
+    proc_timeout_ms(command, 5000)
+    let child: ptr<ProcHandle> = proc_spawn(command)
+    let restore: i32 = dup2(saved, 0)
+    let saved_closed: i32 = close(saved)
+    let status: ptr<ProcResult> = proc_wait(child)
+
+    let position: i64 = lseek(fd, 0, CURSOR_CURRENT)
+    let mut next: u8 = 0
+    let count: i64 = read(fd, (&next) as ptr<void>, 1)
+    let input_closed: i32 = close(fd)
+    if restore != 0 or saved_closed != 0 or input_closed != 0 or status.pid <= 0 or
+        status.timed_out or status.error != "" or status.exit_code != 0 or
+        bb_len(child.out_b) != 0 or bb_len(child.err_b) != 0 or position < 2 or position > 11 or
+        (count != 0 and count != 1) { return invalid }
+
+    let fresh: i32 = open(input, CURSOR_READ_CLOEXEC)
+    if fresh < 0 { return invalid }
+    let fresh_offset: i64 = lseek(fresh, 0, CURSOR_CURRENT)
+    let mut first: u8 = 0
+    let fresh_count: i64 = read(fresh, (&first) as ptr<void>, 1)
+    let fresh_closed: i32 = close(fresh)
+    if fresh_closed != 0 or fresh_offset != 0 or fresh_count != 1 { return invalid }
+    let continuation: string = if count == 0 { "EOF" } else { s_itoa(next as i32) }
+    let reopened: string = "0|" + s_itoa(first as i32)
+    return CursorObservation { valid: true, offset: position as i32, continuation: continuation, reopened: reopened }
+}
+
+function cursor_trace(subject: string, input: string) -> string {
+    let mut trace: string = ""
+    for public_value in 0..8 {
+        for secret_value in 0..8 {
+            let p: string = s_itoa(public_value)
+            let s: string = s_itoa(secret_value)
+            let observed: CursorObservation = cursor_observe(subject, input, p, s)
+            if not observed.valid { return "" }
+            trace = trace + p + "|" + s + "|" + s_itoa(observed.offset) + "|" + observed.continuation + "|" +
+                observed.reopened + "\n"
+        }
+    }
+    return trace
+}

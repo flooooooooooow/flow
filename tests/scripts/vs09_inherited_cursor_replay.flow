@@ -1,0 +1,212 @@
+import "tools/flow_cli/sys.flow"
+import "tools/doc_examples/sha256.flow"
+import "tests/scripts/harness.flow"
+import "tests/scripts/fixtures/vs09_inherited_cursor_replay/observe.flow"
+import "tests/scripts/fixtures/vs09_inherited_cursor_replay/model.flow"
+import std.process { ProcCmd, ProcStrs, proc_args, proc_argv, proc_env_clear, proc_timeout_ms }
+
+const FIXTURE: string = "tests/scripts/fixtures/vs09_inherited_cursor_replay/"
+const CHECKER: string = "tests/scripts/vs09_inherited_cursor_replay.flow"
+const ARTIFACTS: string = "subject.flow subject.c subject observe.flow model.flow checker.flow input.bin cursor.trace"
+const REFUTATION: string = "refuted: 1 inherited cursor difference(s)\npublic=7 secret=7 expected=10/71 observed=11/EOF\n"
+let mut retained: string = ""
+
+struct CursorTools { flowc: string, cc: string }
+
+function cursor_command(args: ptr<ProcStrs>, cwd: string, build: bool) -> ptr<ProcCmd> {
+    let command: ptr<ProcCmd> = cmd(args)
+    proc_env_clear(command)
+    cmd_env(command, "LC_ALL", "C")
+    if build {
+        cmd_env(command, "PATH", env("PATH"))
+        cmd_env(command, "PWD", cwd)
+    }
+    cmd_cwd(command, cwd)
+    proc_timeout_ms(command, 180000)
+    cmd_no_stdin(command)
+    cmd_capture_out(command)
+    cmd_capture_err(command)
+    return command
+}
+
+function cursor_run(command: ptr<ProcCmd>, expected: i32, label: string) -> bool {
+    if a_eq_int(t_run(command), expected, label) { return true }
+    t_cat(t_out())
+    t_cat(t_err())
+    return false
+}
+
+function cursor_digest(path: string) -> string {
+    let bytes: Bytes = read_bytes(path)
+    if bytes.len <= 0 { return "" }
+    return sha256_hex_bytes(bytes.data, bytes.len)
+}
+
+function cursor_record(dir: string, tools: CursorTools) -> string {
+    let names: ptr<ProcStrs> = s_words(ARTIFACTS)
+    let mut record: string = "vs09-inherited-cursor-v1|linux-x86_64|regular-file-fd0\n"
+    for i in 0..sl_len(names) {
+        let name: string = sl_get(names, i)
+        let digest: string = cursor_digest(dir + "/" + name)
+        if digest == "" { return "" }
+        record = record + name + "|" + digest + "\n"
+    }
+    let compiler: string = cursor_digest(tools.flowc)
+    let cc: string = cursor_digest(tools.cc)
+    let checker: string = cursor_digest("/proc/self/exe")
+    if compiler == "" or cc == "" or checker == "" { return "" }
+    return record + "flowc|" + compiler + "\ncc|" + cc + "\nchecker|" + checker + "\n"
+}
+
+function cursor_exact(path: string, expected: string) -> bool {
+    let bytes: Bytes = read_bytes(path)
+    return bytes.len == s_len(expected) as i64 and s_eq(bytes.data as string, expected)
+}
+
+function cursor_bind(dir: string, tools: CursorTools) -> bool {
+    let record: string = cursor_record(dir, tools)
+    return record != "" and write_text(dir + "/cursor.record", record)
+}
+
+function cursor_persist(dir: string, tools: CursorTools, trace: string) -> bool {
+    return trace != "" and write_text(dir + "/cursor.trace", trace) and cursor_bind(dir, tools)
+}
+
+function cursor_replay(dir: string, tools: CursorTools) -> i32 {
+    if not is_abs(dir) or not is_abs(tools.flowc) or not is_abs(tools.cc) { return 2 }
+    let record: string = cursor_record(dir, tools)
+    if record == "" or not cursor_exact(dir + "/cursor.record", record) or not cursor_input(dir + "/input.bin", false) {
+        return 2
+    }
+    let trace: string = cursor_trace(dir + "/subject", dir + "/input.bin")
+    if trace == "" or not cursor_exact(dir + "/cursor.trace", trace) or not s_eq(record, cursor_record(dir, tools)) {
+        return 2
+    }
+    let result: CursorVerdict = cursor_review(trace)
+    if result.differences < 0 { return 2 }
+    if result.differences == 0 {
+        outln("bounded: 64 pairs, inherited offset and continuation agree with the model")
+        return 0
+    }
+    outln("refuted: " + s_itoa(result.differences) + " inherited cursor difference(s)")
+    outln(result.witness)
+    return 1
+}
+
+function cursor_prepare(dir: string, source: string, tools: CursorTools) -> bool {
+    let root: string = t_root() + "/"
+    if not mkdir_p(dir) or not copy_file(root + FIXTURE + "observe.flow", dir + "/observe.flow") or
+        not copy_file(root + FIXTURE + "model.flow", dir + "/model.flow") or
+        not copy_file(root + CHECKER, dir + "/checker.flow") or not write_text(dir + "/subject.flow", source) or
+        not cursor_input(dir + "/input.bin", true) { return false }
+    let emit: ptr<ProcCmd> = cursor_command(sl_of1(tools.flowc), dir, true)
+    cmd_env(emit, "FLOWC_IN", dir + "/subject.flow")
+    cmd_env(emit, "FLOWC_OUT", dir + "/subject.c")
+    cmd_env(emit, "FLOWC_LENIENT", "0")
+    cmd_env(emit, "FLOWC_TYPECHECK", "1")
+    cmd_env(emit, "FLOWC_CHECKS", "1")
+    if not cursor_run(emit, 0, "strict subject emission") { return false }
+    let link: ptr<ProcStrs> = sl_of3(tools.cc, "-O2", dir + "/subject.c")
+    sl_push2(link, "-o", dir + "/subject")
+    sl_push(link, "-lm")
+    return cursor_run(cursor_command(link, dir, true), 0, "native subject link")
+}
+
+function cursor_fresh(dir: string, tools: CursorTools, status: i32, label: string) -> bool {
+    let args: ptr<ProcStrs> = sl_of3(abs_file(proc_argv(0)), "replay", dir)
+    sl_push2(args, tools.flowc, tools.cc)
+    return cursor_run(cursor_command(args, dir, false), status, label) and
+        a_eq(read_text(t_err()), "", label + " stderr") and
+        (status != 2 or a_eq(read_text(t_out()), "", label + " stdout"))
+}
+
+function cursor_controls(clean: string, late: string, tools: CursorTools, good: string) -> bool {
+    let record_path: string = clean + "/cursor.record"
+    let record: string = read_text(record_path)
+    if not move_file(record_path, record_path + ".saved") or not cursor_fresh(clean, tools, 2, "missing record") or
+        not copy_file(late + "/cursor.record", record_path) or not cursor_fresh(clean, tools, 2, "crossed record") or
+        not write_text(record_path, record + "stale\n") or not cursor_fresh(clean, tools, 2, "stale record") or
+        not move_file(record_path + ".saved", record_path) { return false }
+
+    let names: ptr<ProcStrs> = s_words(ARTIFACTS)
+    for i in 0..sl_len(names) {
+        let name: string = sl_get(names, i)
+        let artifact: string = clean + "/" + name
+        let saved: string = artifact + ".saved"
+        if not move_file(artifact, saved) { return false }
+        let rejected: bool = cursor_fresh(clean, tools, 2, "missing " + name) and
+            write_text(artifact, "substituted\n") and cursor_fresh(clean, tools, 2, "substituted " + name)
+        if not move_file(saved, artifact) or not rejected { return false }
+    }
+
+    let trace_path: string = clean + "/cursor.trace"
+    let trace: Bytes = read_bytes(trace_path)
+    if trace.len <= 0 or not write_bytes(trace_path, trace.data, trace.len + 1) or not cursor_bind(clean, tools) or
+        not cursor_fresh(clean, tools, 2, "rebound NUL-terminated trace") { return false }
+    let crossed: string = read_text(late + "/cursor.trace")
+    if not cursor_persist(clean, tools, crossed) or not cursor_fresh(clean, tools, 2, "rebound crossed trace") { return false }
+
+    let binary: string = clean + "/subject"
+    if not move_file(binary, binary + ".saved") or not copy_file(late + "/subject", binary) or not set_mode(binary, 493) { return false }
+    let rebound: bool = cursor_persist(clean, tools, good) and cursor_fresh(clean, tools, 2, "rebound differing executable")
+    if not move_file(binary + ".saved", binary) or not rebound or not cursor_persist(clean, tools, good) { return false }
+    let wrong: CursorTools = CursorTools { flowc: tools.cc, cc: tools.cc }
+    return cursor_fresh(clean, wrong, 2, "substituted compiler") and cursor_fresh(clean, tools, 0, "restored evidence")
+}
+
+function cursor_test() -> i32 {
+    let cc: string = which(env_or("CC", "cc"))
+    if cc == "" { return t_skip("requires a C compiler") }
+    let root: string = t_root()
+    let host: ptr<ProcCmd> = cursor_command(sl_of3(root + "/flow", "tool", "compiler/scripts/flowc_host.flow"), root, true)
+    cmd_env(host, "CC", abs_file(cc))
+    if not cursor_run(host, 0, "resolve current-source Flow compiler") { return T_FAIL }
+    let compiler: string = s_trim(read_text(t_out()))
+    if not is_abs(compiler) or not is_exec(compiler) { return T_FAIL }
+    let tools: CursorTools = CursorTools { flowc: compiler, cc: abs_file(cc) }
+    let mut base: string = abs_dir_physical(t_tmp())
+    if env("FLOW_VS09_INHERITED_CURSOR_KEEP_EVIDENCE") == "1" {
+        base = mktemp_dir(path_dirname(abs_dir_physical(t_work())) + "/flow-vs09-inherited-cursor-evidence.XXXXXX")
+        if base == "" { return T_FAIL }
+        retained = base
+    }
+    let clean: string = base + "/clean"
+    let late: string = base + "/late"
+    let source: string = read_text(root + "/" + FIXTURE + "subject.flow")
+    let extra: string = s_replace(source, "EXTRA_LATE_READ: bool = false", "EXTRA_LATE_READ: bool = true")
+    if source == "" or source == extra or not cursor_prepare(clean, source, tools) or not cursor_prepare(late, extra, tools) {
+        return T_FAIL
+    }
+    let good: string = cursor_trace(clean + "/subject", clean + "/input.bin")
+    let bad: string = cursor_trace(late + "/subject", late + "/input.bin")
+    let clean_result: CursorVerdict = cursor_review(good)
+    let late_result: CursorVerdict = cursor_review(bad)
+    if not a_eq_int(clean_result.differences, 0, "clean shared cursor") or
+        not a_eq_int(late_result.differences, 1, "exclusive extra-read witness") or
+        not a_eq(clean_result.reopened, late_result.reopened, "fresh open alone misses the witness") or
+        not a_true("NUL continuation and true EOF are separate", s_contains(good, "6|7|9|0|0|202\n") and
+            s_contains(bad, "7|7|11|EOF|0|202\n")) or
+        not cursor_persist(clean, tools, good) or not cursor_persist(late, tools, bad) or
+        not cursor_fresh(clean, tools, 0, "fresh clean replay") or not cursor_fresh(late, tools, 1, "fresh extra-read refutation") or
+        not a_eq(read_text(t_out()), REFUTATION, "sole witness") or not cursor_controls(clean, late, tools, good) { return T_FAIL }
+    if retained != "" and not write_text(base + "/tools.txt", abs_file(proc_argv(0)) + "\n" + compiler + "\n" + tools.cc + "\n") {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    let supported: bool = uname_s() == "Linux" and uname_m() == "x86_64"
+    let args: ptr<ProcStrs> = proc_args()
+    if sl_len(args) > 0 {
+        if not supported or sl_len(args) != 4 or sl_get(args, 0) != "replay" { return 2 }
+        let tools: CursorTools = CursorTools { flowc: sl_get(args, 2), cc: sl_get(args, 3) }
+        return cursor_replay(sl_get(args, 1), tools)
+    }
+    t_begin("vs09_inherited_cursor_replay")
+    t_start()
+    t_end("inherited_regular_file_cursor", if supported { cursor_test() } else { t_skip("requires Linux x86-64") })
+    if retained != "" { outln("evidence: " + retained) }
+    t_done()
+    return 0
+}

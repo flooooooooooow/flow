@@ -1,0 +1,21 @@
+extern {
+    function read(fd: i32, buf: ptr<void>, count: u64) -> i64
+}
+
+const EXTRA_LATE_READ: bool = false
+
+export function main(argc: i32, argv: ptr<ptr<u8>>) -> i32 {
+    if argc != 3 { return 80 }
+    let public_digit: u8 = argv[1][0]
+    let secret_digit: u8 = argv[2][0]
+    if public_digit < 48 or public_digit > 55 or secret_digit < 48 or secret_digit > 55 { return 80 }
+    if argv[1][1] != 0 or argv[2][1] != 0 { return 80 }
+
+    let mut prefix: [u8; 8] = [0, 0, 0, 0, 0, 0, 0, 0]
+    let count: i64 = (public_digit as i64) - 47
+    if read(0, (&prefix[0]) as ptr<void>, count as u64) != count { return 81 }
+    if EXTRA_LATE_READ and public_digit == 55 and secret_digit == 55 {
+        if read(0, (&prefix[0]) as ptr<void>, 1) != 1 { return 81 }
+    }
+    return 0
+}
