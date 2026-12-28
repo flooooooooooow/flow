@@ -48,17 +48,33 @@ on:
   # above does not fire for it.
   workflow_dispatch:
 
-# A new push to a pull request cancels the run on its previous head. Pushes
-# to main and merge queue batches are grouped by commit, so each one gets a
-# complete run.
+# A new push to a pull request cancels the run on its previous head. Each
+# merge queue batch is a group of its own. Pushes to main share one group:
+# one run works, the newest push waits, and a push that arrives after it takes
+# its place. The waiting run covers every commit since the last green one.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.sha }}
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || (github.event_name == 'push' && 'main' || github.sha) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
   pull-requests: read
+  # Detect changes reads which run on main was the last green one.
+  actions: read
 
+# What runs when. The same job list serves three levels:
+#   - merge queue: the checks job, Language tests with Runtime tests, and
+#     Smoke. This decides what lands.
+#   - pull request: those, and Doc examples, tier-2, the goldens with the MLIR
+#     digests, and the parity gates. Native tools runs when tools/ changed,
+#     and the seed check when the Stage-A snapshot changed.
+#   - push to main, or a run started by hand: everything.
+# A job left out at a level is skipped, and a skipped job counts as passing
+# for a required check. A job that fails on main is traced to the merges since
+# it last passed by .github/workflows/main-trace.yml. For everything on a
+# branch before it merges:
+#   gh workflow run ci.yml --ref BRANCH -R flooooooooooow/flow
+#
 # Job layout. Runner slots are the scarce resource (20 concurrent jobs for
 # the whole repository), so small checks share a job:
 #   - `checks` (Doc links) runs the version, ratchet, link, coverage, lint,
@@ -73,16 +89,14 @@ permissions:
 # runs, and fails, when its step failed or never ran. So it needs no runner
 # on a green run.
 #
-# Runners. The light jobs (Detect changes, the checks job and the small
-# report jobs, Doc examples, Smoke and CI) and Language tests run on two
-# self-hosted runners, flow-vps-1 and flow-vps-2 (labels self-hosted and
-# flow-vps), to take load off the hosted pool. Language tests is there
-# because it measured faster on the VPS (about 50 s against 80 s). The long
-# jobs stay on ubuntu-24.04, where they do not hold up the two VPS runners
-# that every run needs for Detect changes and CI.
+# Runners. A merge queue batch runs its jobs on two self-hosted runners,
+# flow-vps-1 and flow-vps-2 (labels self-hosted and flow-vps), so it never
+# waits for the hosted pool. The two share 1.5 cores and 4.5 GB, and one
+# flowc self-compile takes about 2.5 GB of that. The queue therefore builds
+# one batch at a time, and runs on main use the hosted pool.
 #
 # Every routed job uses the `&flow-runner` anchor on `changes`, which picks
-# the VPS only for trusted events: a push to main, and a merge queue batch.
+# the VPS only for a merge queue batch.
 # Pull requests, including those from branches of this repository, run exclusively
 # on ubuntu-24.04 to ensure untrusted code never executes on privileged self-hosted runners.
 #
@@ -109,9 +123,11 @@ jobs:
   # them again and report the error where it matters.
   changes:
     name: Detect changes
-    runs-on: &flow-runner ${{ vars.FLOW_VPS_RUNNERS != 'off' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'merge_group') && fromJSON('["self-hosted","flow-vps"]') || 'ubuntu-24.04' }}
-    timeout-minutes: 15
+    runs-on: &flow-runner ${{ vars.FLOW_VPS_RUNNERS != 'off' && github.event_name == 'merge_group' && fromJSON('["self-hosted","flow-vps"]') || 'ubuntu-24.04' }}
+    timeout-minutes: 25
     outputs:
+      full: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
+      snapshot: ${{ steps.filter.outputs.snapshot || 'false' }}
       src: ${{ steps.filter.outcome == 'success' && steps.filter.outputs.src || 'true' }}
       compiler: ${{ steps.filter.outcome == 'success' && steps.filter.outputs.compiler || 'true' }}
       docs: ${{ steps.filter.outcome == 'success' && steps.filter.outputs.docs || 'true' }}
@@ -129,11 +145,25 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # A run on main covers every commit since the last green run on main,
+      # because runs for the commits between may have been replaced. With no
+      # green run to be found the filter compares with the previous push.
+      - name: Find the last green commit on main
+        id: green
+        if: github.event_name == 'push'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=$GITHUB_REF_NAME&event=push&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // empty')"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "last green: ${sha:-none}"
+
       - uses: dorny/paths-filter@v4
         id: filter
         continue-on-error: true
         with:
-          base: ${{ github.event.merge_group.base_sha || '' }}
+          base: ${{ github.event.merge_group.base_sha || steps.green.outputs.sha || '' }}
           filters: |
             src:
               - 'compiler/src/**'
@@ -407,8 +437,10 @@ jobs:
     timeout-minutes: 40
     needs: changes
     if: |
-      needs.changes.outputs.src == 'true' ||
-      needs.changes.outputs.docs == 'true'
+      github.event_name != 'merge_group' && (
+        needs.changes.outputs.src == 'true' ||
+        needs.changes.outputs.docs == 'true'
+      )
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/flow-bin-cache
@@ -432,11 +464,13 @@ jobs:
     runs-on: ubuntu-24.04
     needs: changes
     if: |
-      needs.changes.outputs.src == 'true' ||
-      needs.changes.outputs.tests == 'true' ||
-      needs.changes.outputs.examples == 'true' ||
-      needs.changes.outputs.libs == 'true' ||
-      needs.changes.outputs.runtime == 'true'
+      github.event_name != 'merge_group' && (
+        needs.changes.outputs.src == 'true' ||
+        needs.changes.outputs.tests == 'true' ||
+        needs.changes.outputs.examples == 'true' ||
+        needs.changes.outputs.libs == 'true' ||
+        needs.changes.outputs.runtime == 'true'
+      )
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/flow-bin-cache
@@ -461,8 +495,10 @@ jobs:
     runs-on: ubuntu-24.04
     needs: changes
     if: |
-      needs.changes.outputs.compiler == 'true' ||
-      needs.changes.outputs.workflow == 'true'
+      needs.changes.outputs.full == 'true' && (
+        needs.changes.outputs.compiler == 'true' ||
+        needs.changes.outputs.workflow == 'true'
+      )
     env:
       # The runner has four CPUs. selfcompile_audit (inside the roundtrip)
       # and parity_proofs default to half of them; both print their results
@@ -558,8 +594,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     needs: changes
     if: |
-      needs.changes.outputs.compiler == 'true' ||
-      needs.changes.outputs.workflow == 'true'
+      (needs.changes.outputs.full == 'true' || (github.event_name == 'pull_request' && needs.changes.outputs.snapshot == 'true')) && (
+        needs.changes.outputs.compiler == 'true' ||
+        needs.changes.outputs.workflow == 'true'
+      )
     strategy:
       fail-fast: false
       matrix:
@@ -589,8 +627,10 @@ jobs:
     runs-on: ubuntu-24.04
     needs: changes
     if: |
-      needs.changes.outputs.compiler == 'true' ||
-      needs.changes.outputs.workflow == 'true'
+      needs.changes.outputs.full == 'true' && (
+        needs.changes.outputs.compiler == 'true' ||
+        needs.changes.outputs.workflow == 'true'
+      )
     env:
       # selfcompile_audit audits four modules at a time on the four-CPU
       # runner and prints them in input order.
@@ -675,7 +715,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     needs: changes
-    if: needs.changes.outputs.goldens == 'true'
+    if: github.event_name != 'merge_group' && needs.changes.outputs.goldens == 'true'
     env:
       FLOW_GATE_JOBS: '4'
     steps:
@@ -760,7 +800,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     needs: changes
-    if: needs.changes.outputs.goldens == 'true'
+    if: needs.changes.outputs.full == 'true' && needs.changes.outputs.goldens == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -788,7 +828,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     needs: [changes, mlir-vs-c]
-    if: needs.changes.outputs.goldens == 'true'
+    if: needs.changes.outputs.full == 'true' && needs.changes.outputs.goldens == 'true'
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/flow-bin-cache
@@ -808,12 +848,14 @@ jobs:
     runs-on: ubuntu-24.04
     needs: changes
     if: |
-      needs.changes.outputs.tools == 'true' ||
-      needs.changes.outputs.compiler == 'true' ||
-      needs.changes.outputs.tests == 'true' ||
-      needs.changes.outputs.libs == 'true' ||
-      needs.changes.outputs.runtime == 'true' ||
-      needs.changes.outputs.workflow == 'true'
+      (needs.changes.outputs.full == 'true' || (github.event_name == 'pull_request' && needs.changes.outputs.tools == 'true')) && (
+        needs.changes.outputs.tools == 'true' ||
+        needs.changes.outputs.compiler == 'true' ||
+        needs.changes.outputs.tests == 'true' ||
+        needs.changes.outputs.libs == 'true' ||
+        needs.changes.outputs.runtime == 'true' ||
+        needs.changes.outputs.workflow == 'true'
+      )
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/flow-bin-cache
@@ -851,12 +893,14 @@ jobs:
     timeout-minutes: 60
     needs: changes
     if: |
-      needs.changes.outputs.tools == 'true' ||
-      needs.changes.outputs.compiler == 'true' ||
-      needs.changes.outputs.tests == 'true' ||
-      needs.changes.outputs.libs == 'true' ||
-      needs.changes.outputs.runtime == 'true' ||
-      needs.changes.outputs.workflow == 'true'
+      needs.changes.outputs.full == 'true' && (
+        needs.changes.outputs.tools == 'true' ||
+        needs.changes.outputs.compiler == 'true' ||
+        needs.changes.outputs.tests == 'true' ||
+        needs.changes.outputs.libs == 'true' ||
+        needs.changes.outputs.runtime == 'true' ||
+        needs.changes.outputs.workflow == 'true'
+      )
     strategy:
       fail-fast: false
       matrix:
@@ -880,12 +924,14 @@ jobs:
     runs-on: ubuntu-24.04
     needs: changes
     if: |
-      needs.changes.outputs.compiler == 'true' ||
-      needs.changes.outputs.tests == 'true' ||
-      needs.changes.outputs.examples == 'true' ||
-      needs.changes.outputs.libs == 'true' ||
-      needs.changes.outputs.workflow == 'true' ||
-      needs.changes.outputs.flowfiles == 'true'
+      github.event_name != 'merge_group' && (
+        needs.changes.outputs.compiler == 'true' ||
+        needs.changes.outputs.tests == 'true' ||
+        needs.changes.outputs.examples == 'true' ||
+        needs.changes.outputs.libs == 'true' ||
+        needs.changes.outputs.workflow == 'true' ||
+        needs.changes.outputs.flowfiles == 'true'
+      )
     outputs:
       parse: ${{ steps.parse.outcome }}
     steps:
@@ -939,8 +985,10 @@ jobs:
     runs-on: ubuntu-24.04
     needs: changes
     if: |
-      needs.changes.outputs.compiler == 'true' ||
-      needs.changes.outputs.workflow == 'true'
+      needs.changes.outputs.full == 'true' && (
+        needs.changes.outputs.compiler == 'true' ||
+        needs.changes.outputs.workflow == 'true'
+      )
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/flow-bin-cache
@@ -1037,8 +1085,10 @@ jobs:
           ./flow run examples/basics/hello_world.flow
           ./flow compile examples/basics/fibonacci.flow
 
+      # Half an hour on the merge queue's runners, so a batch leaves it to the
+      # pull request and to main.
       - name: Biological simulation corpus
-        if: needs.changes.outputs.examples == 'true'
+        if: github.event_name != 'merge_group' && needs.changes.outputs.examples == 'true'
         run: ./flow tool tests/scripts/biology_corpus.flow
 
       - name: Build and run Schur DSP correctness tests
@@ -1052,8 +1102,10 @@ jobs:
     runs-on: windows-latest
     needs: changes
     if: |
-      needs.changes.outputs.runtime == 'true' ||
-      needs.changes.outputs.workflow == 'true'
+      needs.changes.outputs.full == 'true' && (
+        needs.changes.outputs.runtime == 'true' ||
+        needs.changes.outputs.workflow == 'true'
+      )
     steps:
       - uses: actions/checkout@v5
 
