@@ -1,0 +1,17 @@
+# C-owned fields retain the header's spelling in lenient interop code.
+@cEmbed("#undef stdout
+struct NativeStreamFields { int32_t stdout; int32_t _flow_field_stdout; };
+static struct NativeStreamFields flow_native_stream_fields = { 17, 18 };
+static struct NativeStreamFields *flow_get_native_stream_fields(void) { return &flow_native_stream_fields; }
+")
+
+extern type NativeStreamFields
+extern {
+    function flow_get_native_stream_fields() -> ptr<NativeStreamFields>
+}
+
+function main() -> i32 {
+    let native: ptr<NativeStreamFields> = flow_get_native_stream_fields()
+    if native.stdout != 17 or native._flow_field_stdout != 18 { return 1 }
+    return 0
+}
