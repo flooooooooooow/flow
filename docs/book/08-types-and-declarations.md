@@ -189,7 +189,8 @@ Before parsing, flowc rewrites the declaration into a tag enum
 `Withdraw_0`) and one constructor function for each variant
 (`Action_Deposit`). The bytes of the fields a variant leaves unused are zero.
 
-An enum is lowered this way once its file writes `Enum.Variant` somewhere.
+An enum is lowered this way once its file writes `Enum.Variant` somewhere or
+exports the enum.
 A file that declares payloads and only ever uses the tags (`Option_i32 { tag:
 Option_i32_Some }`) keeps a plain enum, as before.
 
@@ -261,13 +262,14 @@ function quarter_or_zero(n: i32) -> i32 {
 `?` operator reads a variant named `Ok` or `Some` that carries one value, in
 a function that returns the same enum type. On an `Option` it returns `None`.
 
-Limits today. The `Enum.Variant` spelling works in the file that declares the
-enum. Another module imports the constructor functions and reads the tag and
-fields. An arm needs a block. The compared variant goes on the right of `==`. The
-value of a `let ... else` is a name, a field or a call.
-A generic function does not yet infer `T` from an `Option<T>` argument
-([#2219](https://github.com/flooooooooooow/flow/issues/2219)), so such a call
-states it: `unwrap<i32>(x)`.
+An enum that another module exports is used the same way. A module that
+imports the file builds a variant with `Shape.Rect(2.0, 3.0)`, matches on it,
+and reads it with `?` or `let ... else`. The import takes the whole module or
+lists the enum by name.
+
+Limits today. An arm needs a block. The compared variant goes on the right of
+`==`. The value of a `let ... else` is a name, a field or a call. The MLIR
+backend does not lower an enum with type parameters yet.
 
 ### Derive
 

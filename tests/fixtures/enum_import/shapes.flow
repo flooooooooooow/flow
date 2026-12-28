@@ -1,0 +1,27 @@
+# Payload enums for test_enum_import.flow.
+
+export enum Option<T> { None, Some(T) }
+
+export enum Shape { Circle(f64), Rect(f64, f64), Dot }
+
+export enum Door { Open, Closed }
+
+export function area(s: Shape) -> f64 {
+    match s {
+        Shape.Circle(r) => { return 3.0 * r * r }
+        Shape.Rect(w, h) => { return w * h }
+        Shape.Dot => { return 0.0 }
+    }
+    return 0.0
+}
+
+export function unit_square() -> Shape {
+    return Shape.Rect(1.0, 1.0)
+}
+
+export enum Result<T, E> { Ok(T), Err(E) }
+
+export function checked_div(a: i32, b: i32) -> Result<i32, string> {
+    if b == 0 { return Result.Err("divide by zero") }
+    return Result.Ok(a / b)
+}

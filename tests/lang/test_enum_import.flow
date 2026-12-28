@@ -1,0 +1,88 @@
+# A payload enum that another module exports: this file builds its
+# variants, matches on them and returns them, with no declaration of its
+# own.
+
+import "tests/fixtures/enum_import/shapes.flow"
+
+extern {
+    function strcmp(a: string, b: string) -> i32
+}
+
+function half(n: i32) -> Option<i32> {
+    if n % 2 != 0 { return Option.None }
+    return Option.Some(n / 2)
+}
+
+function widest(s: Shape) -> f64 {
+    match s {
+        Shape.Rect(w, h) => {
+            if w > h { return w }
+            return h
+        }
+        Shape.Circle(r) => { return 2.0 * r }
+        Shape.Dot => { return 0.0 }
+    }
+    return 0.0
+}
+
+# `?` reads an imported enum's Ok or Some and returns the rest.
+function quarter(n: i32) -> Option<i32> {
+    let h: i32 = half(n)?
+    return half(h)
+}
+
+function div_twice(a: i32, b: i32) -> Result<i32, string> {
+    let first: i32 = checked_div(a, b)?
+    return checked_div(first, b)
+}
+
+# `let ... else` on an imported enum.
+function side_or_zero(s: Shape) -> f64 {
+    let Shape.Rect(w, h) = s else { return 0.0 }
+    return w
+}
+
+function main() -> i32 {
+    # Built here, read in the module that declares it.
+    let s: Shape = Shape.Rect(2.0, 3.0)
+    if area(s) != 6.0 { return 1 }
+
+    # Built there, matched here.
+    if widest(unit_square()) != 1.0 { return 2 }
+    if widest(Shape.Circle(2.0)) != 4.0 { return 3 }
+    if widest(Shape.Dot) != 0.0 { return 4 }
+
+    # A generic enum.
+    match half(8) {
+        Option.Some(v) => { if v != 4 { return 5 } }
+        Option.None => { return 6 }
+    }
+    match half(7) {
+        Option.Some(v) => { return 7 }
+        Option.None => { }
+    }
+
+    # An enum with no payloads.
+    let d: Door = Door.Closed
+    if d == Door.Open { return 8 }
+
+    match quarter(12) {
+        Option.Some(v) => { if v != 3 { return 9 } }
+        Option.None => { return 10 }
+    }
+    match quarter(6) {
+        Option.Some(v) => { return 11 }
+        Option.None => { }
+    }
+    match div_twice(100, 5) {
+        Result.Ok(v) => { if v != 4 { return 12 } }
+        Result.Err(e) => { return 13 }
+    }
+    match div_twice(1, 0) {
+        Result.Ok(v) => { return 14 }
+        Result.Err(e) => { if strcmp(e, "divide by zero") != 0 { return 15 } }
+    }
+    if side_or_zero(Shape.Rect(5.0, 1.0)) != 5.0 { return 16 }
+    if side_or_zero(Shape.Dot) != 0.0 { return 17 }
+    return 0
+}

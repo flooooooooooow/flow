@@ -26,7 +26,7 @@ import .dynamics_dsl { flowc_dynamics_expand_in_place }
 import .flow_blocks { flowc_flow_blocks_expand_in_place }
 import .pipeline_fusion { flowc_fuse_pipelines }
 import .shader_dsl { flowc_shader_expand_in_place }
-import .enum_payload { flowc_ep_expand_local_in_place }
+import .enum_payload { flowc_ep_expand_local_in_place, flowc_ep_expand_with_in_place, flowc_ep_exported_decls }
 import .derive { flowc_derive_expand_in_place }
 import .refine { flowc_refine_expand_in_place }
 import .cgen { flowc_cgen_emit_sigs, flowc_cgen_collect_sigs, flowc_cgen_export_missing }
@@ -338,6 +338,12 @@ export function flowc_expand_stages_in_place(src: ptr<u8>, n: i32, cap: i32, sta
 # Every source expansion, for the compile paths. The MLIR path adds the
 # range helpers (flowc_expand_for_mlir_in_place).
 export function flowc_expand_all_in_place(src: ptr<u8>, n: i32, cap: i32) -> i32 {
+    return flowc_expand_all_at("", src, n, cap)
+}
+
+# The same for the module at `path`, whose imports are read for the enums
+# they export. An empty path expands the text by itself.
+function flowc_expand_all_at(path: string, src: ptr<u8>, n: i32, cap: i32) -> i32 {
     let m: i32 = flowc_expand_stages_in_place(src, n, cap, 15)
     if m < 0 {
         return m
@@ -359,8 +365,25 @@ export function flowc_expand_all_in_place(src: ptr<u8>, n: i32, cap: i32) -> i32
     if m3 < 0 {
         return m3
     }
-    # Enums with payloads become a tag enum, a struct and constructors.
-    let m4: i32 = flowc_ep_expand_local_in_place(src, m3, cap)
+    # Enums with payloads become a tag enum, a struct and constructors. The
+    # uses of an enum that an imported module exports are rewritten too.
+    let mut m4: i32 = 0
+    let mut ilen: i32 = 0
+    let mut imported: ptr<u8> = null
+    if flowc_xenum_on == 1 and strlen(path) > 0 {
+        imported = malloc(FLOWC_XENUM_IMPORT_CAP as i64)
+        if imported != null {
+            ilen = flowc_xenum_imported(path, src, m3, imported, FLOWC_XENUM_IMPORT_CAP)
+        }
+    }
+    if ilen > 0 {
+        m4 = flowc_ep_expand_with_in_place(src, m3, cap, imported, ilen)
+    } else {
+        m4 = flowc_ep_expand_local_in_place(src, m3, cap)
+    }
+    if imported != null {
+        free(imported)
+    }
     if m4 < 0 {
         return m4
     }
@@ -375,6 +398,230 @@ export function flowc_expand_for_mlir_in_place(src: ptr<u8>, n: i32, cap: i32) -
         return m
     }
     return flowc_append_range_helpers(src, m, cap)
+}
+
+# The same for a module of the MLIR bundle, which resolves imports against
+# search_dir and project_root.
+export function flowc_expand_for_mlir_at(path: string, src: ptr<u8>, n: i32, cap: i32, search_dir: string, project_root: string) -> i32 {
+    flowc_xenum_set_dirs(search_dir, project_root)
+    let m: i32 = flowc_expand_all_at(path, src, n, cap)
+    if m < 0 {
+        return m
+    }
+    return flowc_append_range_helpers(src, m, cap)
+}
+
+# --- payload enums across modules -------------------------------------------
+# `Shape.Rect(2.0, 3.0)` and `match s { Shape.Rect(w, h) => ... }` are
+# rewritten before the parser runs, from a table of the enums in reach. An
+# enum that another module exports is in reach of a module that imports it.
+#
+# The expansion therefore reads the import statements of the text it is
+# given, before any parse of the whole module: it parses those statements
+# alone, resolves each as the gather pass would, and takes the exported
+# enum declarations of each file. flowc_xenum_dep keeps the declarations of
+# a file by its path, so each file is read once.
+const FLOWC_XENUM_IMPORT_CAP: i32 = 131072
+const FLOWC_XENUM_TEXT_CAP: i32 = 524288
+const FLOWC_XENUM_MAX_DEPS: i32 = 512
+
+let mut flowc_xenum_on: i32 = 0
+let mut flowc_xenum_search: ptr<u8> = null
+let mut flowc_xenum_root: ptr<u8> = null
+let mut flowc_xenum_paths: ptr<u8> = null
+let mut flowc_xenum_ndeps: i32 = 0
+let mut flowc_xenum_text: ptr<u8> = null
+let mut flowc_xenum_tlen: i32 = 0
+let mut flowc_xenum_off: ptr<i32> = null
+let mut flowc_xenum_len: ptr<i32> = null
+
+# The directories imports resolve against. A change of either forgets the
+# files read so far.
+function flowc_xenum_set_dirs(search_dir: string, project_root: string) -> void {
+    if flowc_xenum_search == null {
+        flowc_xenum_search = malloc(FLOWC_RESOLVE_PATH_CAP as i64)
+        flowc_xenum_root = malloc(FLOWC_RESOLVE_PATH_CAP as i64)
+        flowc_xenum_paths = malloc((FLOWC_XENUM_MAX_DEPS * FLOWC_RESOLVE_PATH_CAP) as i64)
+        flowc_xenum_text = malloc(FLOWC_XENUM_TEXT_CAP as i64)
+        flowc_xenum_off = malloc((FLOWC_XENUM_MAX_DEPS as i64) * 4) as ptr<i32>
+        flowc_xenum_len = malloc((FLOWC_XENUM_MAX_DEPS as i64) * 4) as ptr<i32>
+        if flowc_xenum_search == null or flowc_xenum_root == null or flowc_xenum_paths == null or flowc_xenum_text == null or flowc_xenum_off == null or flowc_xenum_len == null {
+            flowc_xenum_on = 0
+            return
+        }
+        flowc_xenum_search[0] = 0
+        flowc_xenum_root[0] = 0
+    }
+    if flowc_xenum_search == null or flowc_xenum_root == null or flowc_xenum_paths == null or flowc_xenum_text == null or flowc_xenum_off == null or flowc_xenum_len == null {
+        return
+    }
+    let sd: ptr<u8> = search_dir
+    let pr: ptr<u8> = project_root
+    if flowc_xenum_on == 1 and flowc_resolve_cstr_eq(flowc_xenum_search, sd) == 1 and flowc_resolve_cstr_eq(flowc_xenum_root, pr) == 1 {
+        return
+    }
+    if flowc_resolve_copy_cstr(search_dir, flowc_xenum_search, FLOWC_RESOLVE_PATH_CAP) < 0 or flowc_resolve_copy_cstr(project_root, flowc_xenum_root, FLOWC_RESOLVE_PATH_CAP) < 0 {
+        flowc_xenum_on = 0
+        return
+    }
+    flowc_xenum_ndeps = 0
+    flowc_xenum_tlen = 0
+    flowc_xenum_on = 1
+}
+
+# The row of the file at `path` in the table of exported enum
+# declarations, reading the file the first time. -1 when the table is full
+# or the path is too long.
+function flowc_xenum_dep(path: ptr<u8>) -> i32 {
+    let mut i: i32 = 0
+    while i < flowc_xenum_ndeps {
+        if flowc_resolve_cstr_eq(flowc_xenum_paths + (i * FLOWC_RESOLVE_PATH_CAP), path) == 1 {
+            return i
+        }
+        i = i + 1
+    }
+    if flowc_xenum_ndeps >= FLOWC_XENUM_MAX_DEPS {
+        return 0 - 1
+    }
+    let row: i32 = flowc_xenum_ndeps
+    let ps: string = path as string
+    if flowc_resolve_copy_cstr(ps, flowc_xenum_paths + (row * FLOWC_RESOLVE_PATH_CAP), FLOWC_RESOLVE_PATH_CAP) < 0 {
+        return 0 - 1
+    }
+    flowc_xenum_off[row] = flowc_xenum_tlen
+    flowc_xenum_len[row] = 0
+    flowc_xenum_ndeps = flowc_xenum_ndeps + 1
+    let cap: i32 = flowc_src_cap(ps, 65536)
+    let buf: ptr<u8> = malloc(cap as i64)
+    if buf == null {
+        return row
+    }
+    let n: i32 = flowc_read_file(ps, buf, cap - 1)
+    if n > 0 {
+        buf[n] = 0
+        let room: i32 = FLOWC_XENUM_TEXT_CAP - flowc_xenum_tlen
+        if room > 16 {
+            let w: i32 = flowc_ep_exported_decls(buf, n, flowc_xenum_text + flowc_xenum_tlen, room)
+            flowc_xenum_len[row] = w
+            flowc_xenum_tlen = flowc_xenum_tlen + w
+        }
+    }
+    free(buf)
+    return row
+}
+
+# The import statements of src[0, n) copied into out, one after another.
+# An import starts a line and runs to the end of the line, or to the
+# closing brace of its name list. Returns the length.
+function flowc_xenum_import_lines(src: ptr<u8>, n: i32, out: ptr<u8>, cap: i32) -> i32 {
+    let mut o: i32 = 0
+    let mut i: i32 = 0
+    while i < n {
+        let mut is_import: i32 = 0
+        if i + 7 < n and src[i] == 105 and src[i + 1] == 109 and src[i + 2] == 112 and src[i + 3] == 111 and src[i + 4] == 114 and src[i + 5] == 116 and (src[i + 6] == 32 or src[i + 6] == 9) {
+            is_import = 1
+        }
+        if is_import == 1 {
+            let mut open: i32 = 0
+            let mut done: i32 = 0
+            while i < n and done == 0 {
+                let c: i32 = src[i] as i32
+                if c == 123 {
+                    open = 1
+                }
+                if c == 125 {
+                    open = 0
+                }
+                if o + 2 < cap {
+                    out[o] = src[i]
+                    o = o + 1
+                }
+                i = i + 1
+                if c == 10 and open == 0 {
+                    done = 1
+                }
+            }
+            if o > 0 and out[o - 1] != 10 and o + 2 < cap {
+                out[o] = 10
+                o = o + 1
+            }
+        } else {
+            while i < n and src[i] != 10 {
+                i = i + 1
+            }
+            i = i + 1
+        }
+    }
+    if cap > 0 {
+        out[o] = 0
+    }
+    return o
+}
+
+# The exported enum declarations of every module that the module at
+# `mpath` imports, into out. src[0, n) is the module's text. Returns the
+# length, 0 when it imports no enum.
+function flowc_xenum_imported(mpath: string, src: ptr<u8>, n: i32, out: ptr<u8>, cap: i32) -> i32 {
+    if flowc_xenum_on == 0 or n <= 0 {
+        return 0
+    }
+    let lcap: i32 = n + 16
+    let lines: ptr<u8> = malloc(lcap as i64)
+    if lines == null {
+        return 0
+    }
+    let ln: i32 = flowc_xenum_import_lines(src, n, lines, lcap)
+    if ln <= 0 {
+        free(lines)
+        return 0
+    }
+    let imp_path: ptr<u8> = malloc(FLOWC_RESOLVE_PATH_CAP as i64)
+    let mod_dir: ptr<u8> = malloc(FLOWC_RESOLVE_PATH_CAP as i64)
+    if imp_path == null or mod_dir == null {
+        if imp_path != null {
+            free(imp_path)
+        }
+        if mod_dir != null {
+            free(mod_dir)
+        }
+        free(lines)
+        return 0
+    }
+    let search: string = flowc_xenum_search as string
+    let root: string = flowc_xenum_root as string
+    let mut mod_search: string = search
+    if flowc_resolve_dirname(mpath, mod_dir, FLOWC_RESOLVE_PATH_CAP) > 0 {
+        mod_search = mod_dir as string
+    }
+    let mut o: i32 = 0
+    let mut p: Parser = flowc_parser_new(lines, ln, flowc_ast_cap(ln, 4096))
+    let root_node: i32 = flowc_parse_program(&p)
+    if root_node >= 0 and p.err == 0 {
+        let mut i: i32 = 0
+        while i < p.arena.len {
+            if p.arena.nodes[i].kind == AST_IMPORT {
+                let plen: i32 = flowc_resolve_import_at(lines, p.arena.nodes[i].name_start, p.arena.nodes[i].name_end, p.arena.nodes[i].ival, mod_search, search, root, imp_path)
+                if plen > 0 {
+                    let d: i32 = flowc_xenum_dep(imp_path)
+                    if d >= 0 and flowc_xenum_len[d] > 0 and o + flowc_xenum_len[d] + 2 < cap {
+                        let mut k: i32 = 0
+                        while k < flowc_xenum_len[d] {
+                            out[o] = flowc_xenum_text[flowc_xenum_off[d] + k]
+                            o = o + 1
+                            k = k + 1
+                        }
+                    }
+                }
+            }
+            i = i + 1
+        }
+    }
+    flowc_parser_free(p)
+    free(mod_dir)
+    free(imp_path)
+    free(lines)
+    out[o] = 0
+    return o
 }
 
 # The range-sum helpers of src/flow/range_sums.py (HELPER_SOURCE, then
@@ -886,7 +1133,7 @@ function flowc_resolve_read_source(path: string, src: ptr<u8>, cap: i32) -> i32 
     if n <= 0 {
         return n
     }
-    let m: i32 = flowc_expand_all_in_place(src, n, cap)
+    let m: i32 = flowc_expand_all_at(path, src, n, cap)
     if m <= 0 {
         return m
     }
@@ -2858,6 +3105,7 @@ export function flowc_resolve_gather(
         return 0 - 1
     }
     flowc_xgen_begin()
+    flowc_xenum_set_dirs(search_dir, project_root)
 
     let src: ptr<u8> = malloc(flowc_resolve_src_cap as i64)
     let imp_path: ptr<u8> = malloc(FLOWC_RESOLVE_PATH_CAP as i64)
@@ -3055,7 +3303,8 @@ function flowc_u64_to_hex(v: u64, buf: ptr<u8>) {
 # frontend change is not already visible as a version bump. Mixed into
 # every key so older entries become unreachable.
 # 2: a u64 payload checksum follows the five-word header (#736).
-const FLOWC_AST_CACHE_SCHEMA: i32 = 2
+# 3: a match arm named `<Enum>__Tag_<Variant>` is a value pattern.
+const FLOWC_AST_CACHE_SCHEMA: i32 = 3
 
 # ASCII "FCAC" as a little-endian i32. Identifies a non-executable record.
 const FLOWC_AST_CACHE_MAGIC: i32 = 1128350534

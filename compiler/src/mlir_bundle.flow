@@ -18,7 +18,8 @@ import .parser {
 import .fileio { flowc_read_file, flowc_src_cap, flowc_ast_cap }
 import .resolve {
     flowc_expand_for_mlir_in_place, flowc_resolve_project_root, flowc_resolve_dirname,
-    flowc_resolve_module_import, flowc_resolve_generic_decls, flowc_resolve_infer_below
+    flowc_resolve_module_import, flowc_resolve_generic_decls, flowc_resolve_infer_below,
+    flowc_expand_for_mlir_at
 }
 import .typecheck {
     TcCtx,
@@ -302,7 +303,7 @@ function mb_visit(b: ptr<MlirBundle>, k: i32) {
         return
     }
     src[n] = 0
-    n = flowc_expand_for_mlir_in_place(src, n, cap)
+    n = flowc_expand_for_mlir_at(path, src, n, cap, b[0].search_dir as string, b[0].project_root as string)
     if n < 0 {
         b[0].err = 1
         free(src)
@@ -461,6 +462,18 @@ export function flowc_mlir_wants_modules(in_path: string) -> i32 {
                 found = 1
             }
             item = p.arena.nodes[item].next
+        }
+    } else {
+        # The text may not parse alone: a use of an enum that an import
+        # exports is rewritten only when the bundle reads that import. A
+        # line that starts with `import ` sends the program to the bundle,
+        # which reports any real parse error.
+        let mut i: i32 = 0
+        while i + 7 < n and found == 0 {
+            if (i == 0 or src[i - 1] == 10) and src[i] == 105 and src[i + 1] == 109 and src[i + 2] == 112 and src[i + 3] == 111 and src[i + 4] == 114 and src[i + 5] == 116 and src[i + 6] == 32 {
+                found = 1
+            }
+            i = i + 1
         }
     }
     flowc_parser_free(p)

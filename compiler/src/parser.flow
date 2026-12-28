@@ -5839,6 +5839,16 @@ function flowc_parse_resolve_enum_arms(p: ptr<Parser>) {
             let ns: i32 = p[0].arena.nodes[i].name_start
             let ne: i32 = p[0].arena.nodes[i].name_end
             let mut hit: i32 = 0
+            # `Shape__Tag_Rect`: the tag constant the payload enum lowering
+            # writes. The enum may be declared in an imported module, where
+            # the scan below does not see it.
+            let mut q: i32 = ns
+            while q + 6 <= ne and hit == 0 {
+                if src[q] == 95 and src[q + 1] == 95 and src[q + 2] == 84 and src[q + 3] == 97 and src[q + 4] == 103 and src[q + 5] == 95 and q > ns and q + 6 < ne {
+                    hit = 1
+                }
+                q = q + 1
+            }
             let mut j: i32 = 0
             while j < n and hit == 0 {
                 if p[0].arena.nodes[j].kind == AST_ENUM {

@@ -52,6 +52,15 @@
 #
 # The table holds copies of the names and payload types, so declarations
 # scanned from an imported file outlive that file's buffer.
+#
+# An exported enum is in reach of every module that imports its file.
+# resolve.flow reads the import statements of a module before it parses the
+# module, collects the exported enum declarations of each imported file
+# (flowc_ep_exported_decls) and passes that text to
+# flowc_ep_expand_with_in_place. The importing module gets its uses
+# rewritten; the declaration is written once, in the file that has it. An
+# exported payload enum is lowered even when its own file never writes
+# `Enum.Variant`.
 
 extern {
     function malloc(size: i64) -> ptr<u8>
@@ -1354,6 +1363,15 @@ function ep_keep_used(t: ptr<EpTable>, src: ptr<u8>, n: i32) -> void {
             i = i + 1
         }
     }
+    # An exported payload enum of this file is kept whether or not the file
+    # writes its variants: a module that imports it does.
+    k = 0
+    while k < t[0].n_en {
+        if t[0].en[k * EP_ENUM_W + 4] == 1 and t[0].en[k * EP_ENUM_W + 5] == 1 and t[0].en[k * EP_ENUM_W + 8] == 0 {
+            used[k] = 1
+        }
+        k = k + 1
+    }
     let mut w: i32 = 0
     k = 0
     while k < t[0].n_en {
@@ -1369,6 +1387,58 @@ function ep_keep_used(t: ptr<EpTable>, src: ptr<u8>, n: i32) -> void {
     }
     t[0].n_en = w
     free(used)
+}
+
+# The text of every exported enum declaration in src[0, n), one after
+# another, into out. A module that imports this file scans that text to
+# learn the enums it can name. Returns the length written.
+export function flowc_ep_exported_decls(src: ptr<u8>, n: i32, out: ptr<u8>, cap: i32) -> i32 {
+    let mut t: EpTable = flowc_ep_table_new()
+    flowc_ep_scan(&t, src, n, 0)
+    let o: i32 = ep_copy_decls(&t, src, out, cap)
+    flowc_ep_table_free(&t)
+    return o
+}
+
+function ep_copy_decls(t: ptr<EpTable>, src: ptr<u8>, out: ptr<u8>, cap: i32) -> i32 {
+    let mut o: i32 = 0
+    let mut k: i32 = 0
+    while k < t[0].n_en {
+        let s: i32 = t[0].en[k * EP_ENUM_W + 6]
+        let e: i32 = t[0].en[k * EP_ENUM_W + 7]
+        if e > s and o + (e - s) + 2 < cap {
+            let mut i: i32 = s
+            while i < e {
+                out[o] = src[i]
+                o = o + 1
+                i = i + 1
+            }
+            out[o] = 10
+            o = o + 1
+        }
+        k = k + 1
+    }
+    if cap > 0 {
+        out[o] = 0
+    }
+    return o
+}
+
+# Expand a file that declares payload enums and also names the ones in
+# imported[0, ilen): the exported enum declarations of the modules it
+# imports, as flowc_ep_exported_decls wrote them. The file's own enums are
+# declared here; an imported one only has its uses rewritten.
+export function flowc_ep_expand_with_in_place(src: ptr<u8>, n: i32, cap: i32, imported: ptr<u8>, ilen: i32) -> i32 {
+    if imported == null or ilen <= 0 {
+        return flowc_ep_expand_local_in_place(src, n, cap)
+    }
+    let mut t: EpTable = flowc_ep_table_new()
+    flowc_ep_scan(&t, src, n, 1)
+    flowc_ep_scan(&t, imported, ilen, 0)
+    ep_keep_used(&t, src, n)
+    let m: i32 = flowc_ep_expand_in_place(src, n, cap, &t)
+    flowc_ep_table_free(&t)
+    return m
 }
 
 # Expand a file that declares its own payload enums and imports none.
