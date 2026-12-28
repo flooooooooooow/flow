@@ -11,6 +11,16 @@ Format:
 
 ## Open Questions
 
+### How should byte arithmetic and inferred locals narrow? (#2116)
+
+The operator delegated this decision. Use the existing C behavior: promote
+`u8` operands to `i32` when combined with another `u8` or an `i32` literal,
+and narrow an inferred `u8` local on assignment. Check both backends over all
+256 input values before expanding the verified-program profile.
+
+Rules for mixed signedness, wider operands, overflow, and explicit casts
+remain open.
+
 ### When are constant array initializers evaluated? (#2126)
 
 The type checker accepts a constant array initializer that calls a function.
