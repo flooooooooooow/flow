@@ -1,0 +1,37 @@
+import "tools/flow_cli/sys.flow"
+import std.process { ProcStrs }
+
+struct StreamVerdict {
+    differences: i32,
+    witness: string,
+}
+
+function stream_review(trace: string) -> StreamVerdict {
+    let invalid: StreamVerdict = StreamVerdict { differences: -1, witness: "" }
+    let rows: ptr<ProcStrs> = s_lines(trace)
+    if sl_len(rows) != 64 or not s_ends(trace, "\n") { return invalid }
+    let mut result: StreamVerdict = StreamVerdict { differences: 0, witness: "" }
+    for public_value in 0..8 {
+        let p: string = s_itoa(public_value)
+        let out: string = "A" + p + "C" + p
+        let err: string = "B" + p + "D" + p
+        let expected: string = "A" + p + "B" + p + "C" + p + "D" + p
+        for secret_value in 0..8 {
+            let s: string = s_itoa(secret_value)
+            let fields: ptr<ProcStrs> = s_split(sl_get(rows, public_value * 8 + secret_value), 124)
+            if sl_len(fields) != 6 or sl_get(fields, 0) != p or sl_get(fields, 1) != s or
+                sl_get(fields, 2) != p or sl_get(fields, 3) != out or sl_get(fields, 4) != err {
+                return invalid
+            }
+            let merged: string = sl_get(fields, 5)
+            if s_len(merged) != 8 { return invalid }
+            if merged != expected {
+                if result.differences == 0 {
+                    result.witness = "public=" + p + " secret=" + s + " expected=" + expected + " observed=" + merged
+                }
+                result.differences = result.differences + 1
+            }
+        }
+    }
+    return result
+}
