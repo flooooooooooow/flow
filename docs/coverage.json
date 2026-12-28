@@ -173,6 +173,7 @@
     "stdlib:control": "AI_FLOW_HANDBOOK.md",
     "stdlib:core": "language/math-proof-book.md",
     "stdlib:crypto": "project/runtime-in-flow.md",
+    "stdlib:deflate": "library/stdlib-api.md",
     "stdlib:delay": "library/stdlib-api.md",
     "stdlib:delay_line": "library/stdlib-api.md",
     "stdlib:dsp": "library/stdlib-api.md",

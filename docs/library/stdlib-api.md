@@ -2,7 +2,7 @@
 
 > Auto-generated from `lib/stdlib/` by `./flow tool gen_stdlib_docs`. Per-function docs come from `#` comments immediately above each `export function`.
 
-**139** modules scanned.
+**140** modules scanned.
 
 ## Modules
 
@@ -1305,6 +1305,36 @@ FLOW Concurrency Standard Library Threads, mutexes, channels, atomics. Real pthr
 flow:lenient - cast arrays to ptrs Cryptographic primitives (FFI to platform or bundled implementations)
 
 *No `export` items found (internal / extern-only module).*
+
+### `deflate.flow`
+
+std.deflate: DEFLATE (RFC 1951), with the gzip (RFC 1952) and zlib (RFC 1950) containers around it.
+
+**Constants:**
+
+- `DF_BAD_DATA: i64`
+- `DF_NO_SPACE: i64`
+- `DF_BAD_CHECK: i64`
+- `DF_TOO_BIG: i64`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `inflate_raw_used` | `(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64, used: ptr<i64>) -> i64` | Decompress the raw DEFLATE stream src[0 .. n) into dst[0 .. cap). The number of bytes written, or a negative DF_ code. `used`, when it is not null, receives the number of input bytes the stream took. |
+| `inflate_raw` | `(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64) -> i64` | - |
+| `deflate_bound` | `(n: i64) -> i64` | A dst size that deflate_raw never overruns for n bytes of input, at any level. |
+| `deflate_raw` | `(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64, level: i32) -> i64` | Compress src[0 .. n) into dst[0 .. cap) as a raw DEFLATE stream. Level 0 stores, 1 is the fastest that compresses, 6 is the usual choice and 9 searches longest. The number of bytes written, or a negative DF_ code. |
+| `crc32_update` | `(crc: u32, p: ptr<u8>, n: i64) -> u32` | CRC-32 (the gzip and zip polynomial) of p[0 .. n), continuing from `crc`. Start with 0. |
+| `crc32_bytes` | `(p: ptr<u8>, n: i64) -> u32` | - |
+| `adler32_update` | `(adler: u32, p: ptr<u8>, n: i64) -> u32` | Adler-32 (the zlib checksum) of p[0 .. n), continuing from `adler`. Start with 1. |
+| `adler32_bytes` | `(p: ptr<u8>, n: i64) -> u32` | - |
+| `gzip_bound` | `(n: i64) -> i64` | A dst size that gzip_compress and zlib_compress never overrun. |
+| `gzip_compress` | `(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64, level: i32) -> i64` | Compress src[0 .. n) into dst[0 .. cap) as one gzip member, with no file name and no time, so equal input gives equal output. The number of bytes written, or a negative DF_ code. |
+| `gzip_decompress` | `(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64) -> i64` | Decompress the gzip data src[0 .. n) into dst[0 .. cap). A file of several members decompresses to their contents joined, as gzip gives. The number of bytes written, or a negative DF_ code. |
+| `gzip_size` | `(src: ptr<u8>, n: i64) -> i64` | The size the last gzip member in src[0 .. n) says it decompresses to, modulo 4 GiB, or -1 when src is too short to be gzip. For a file of one member under 4 GiB, this is the dst size gzip_decompress needs. |
+| `zlib_compress` | `(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64, level: i32) -> i64` | Compress src[0 .. n) into dst[0 .. cap) as a zlib stream. The number of bytes written, or a negative DF_ code. |
+| `zlib_decompress` | `(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64) -> i64` | Decompress the zlib stream src[0 .. n) into dst[0 .. cap). The number of bytes written, or a negative DF_ code. A stream that asks for a preset dictionary is DF_BAD_DATA. |
 
 ### `dsp.flow`
 
