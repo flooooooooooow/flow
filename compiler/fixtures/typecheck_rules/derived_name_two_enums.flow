@@ -1,0 +1,5 @@
+# expect: enum variant 'A_B_C' is defined by two enums; variant 'B_C' of 'A' has the same name as a variant of another enum
+# Two enums whose variants spell one global: A_B_C (#2184).
+enum A_B { C }
+enum A { B_C }
+function main() -> i32 { return A_B_C }
