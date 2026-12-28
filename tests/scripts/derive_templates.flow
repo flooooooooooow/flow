@@ -72,7 +72,7 @@ function check_unknown_placeholder() -> i32 {
 }
 
 function check_unknown_if_test() -> i32 {
-    return rejected("unknown_if_test", "derive Bad {\n    function $Name_bad() -> i32 { return 0 $each { $if(purple) { + 1 } } }\n}\n\n@derive(Bad)\nstruct P { a: i32 }\n", "$if( ) tests string, bool, integer, float, number, struct, first, last")
+    return rejected("unknown_if_test", "derive Bad {\n    function $Name_bad() -> i32 { return 0 $each { $if(purple) { + 1 } } }\n}\n\n@derive(Bad)\nstruct P { a: i32 }\n", "$if( ) tests string, bool, integer, float, number, struct, payload, unit, first, last")
 }
 
 function check_if_outside_each() -> i32 {
@@ -80,7 +80,17 @@ function check_if_outside_each() -> i32 {
 }
 
 function check_template_on_enum() -> i32 {
-    return rejected("on_enum", "derive Count {\n    function $Name_count() -> i32 { return $count }\n}\n\n@derive(Count)\nenum Colour { Red, Green }\n", "@derive on an enum takes Draw and Show")
+    return accepted("on_enum", "derive Count {\n    function $Name_count() -> i32 { return $count }\n}\n\n@derive(Count)\nenum Colour { Red, Green }\n")
+}
+
+# A built-in derive that reads fields is still for structs.
+function check_json_on_enum() -> i32 {
+    return rejected("json_on_enum", "@derive(Json)\nenum Colour { Red, Green }\n", "@derive on an enum takes Draw, Show and templates")
+}
+
+# `$args` writes the binders of a variant's pattern, so it needs an enum.
+function check_args_on_struct() -> i32 {
+    return rejected("args_on_struct", "derive Bad {\n    function $Name_bad() -> i32 { return 0 $each { $args } }\n}\n\n@derive(Bad)\nstruct P { a: i32 }\n", "$args is for a template on an enum")
 }
 
 # The fixture exports `Total` and keeps `Hidden` to itself.
@@ -105,6 +115,8 @@ function main() -> i32 {
     t_end("field_outside_each", check_field_outside_each())
     t_end("unknown_placeholder", check_unknown_placeholder())
     t_end("template_on_enum", check_template_on_enum())
+    t_end("json_on_enum", check_json_on_enum())
+    t_end("args_on_struct", check_args_on_struct())
     t_end("unknown_if_test", check_unknown_if_test())
     t_end("if_outside_each", check_if_outside_each())
     t_end("private_template_stays_private", check_private_template_stays_private())

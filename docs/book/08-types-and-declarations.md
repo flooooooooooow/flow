@@ -508,12 +508,37 @@ function main() -> i32 {
 | `type == T` | It is exactly `T` |
 | `field == name` | The field has that name |
 | `first`, `last` | The field is the first or the last |
+| `payload`, `unit` | On an enum: the variant has a payload, or has none |
 | `!test` | The test does not hold |
 
 `export derive` makes the template usable in a module that imports the file.
-A template goes on a struct, and can sit beside built-in derives:
-`@derive(Json, Equal)`. The text is written on the struct's last line, so a
-type error inside it is reported there.
+A template can sit beside built-in derives: `@derive(Json, Equal)`. The text
+is written on the declaration's last line, so a type error inside it is
+reported there.
+
+A template goes on an enum too. Each variant is a field: `$field` is its
+name, `$index` its position and `$type` its payload. `$args` writes the
+binders of its pattern, `(a0, a1)` for two payload values and nothing for a
+variant without a payload, so one line matches every variant:
+
+```flow
+derive Named {
+    function $Name_name(v: $Name) -> string {
+        match v {
+            $each { $Name.$field$args => { return "$field" } }
+        }
+    }
+}
+
+@derive(Named)
+enum Action { Deposit(u8), Withdraw(u8), Lock }
+
+function main() -> i32 {
+    if strcmp(Action_name(Action.Withdraw(4)), "Withdraw") != 0 { return 1 }
+    if strcmp(Action_name(Action.Lock), "Lock") != 0 { return 2 }
+    return 0
+}
+```
 
 ## 8.8 Generics
 

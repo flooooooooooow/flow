@@ -51,9 +51,10 @@ line counts as they fall.
      `$Name`, `$count` and `$each { }` over the fields
      (`compiler/src/derive.flow`). A template picks behaviour by field type
      through overloads, or with `$if(test) { } $else { }` on the field's
-     type class, exact type, name or position. Open for the owner:
-     templates on enums, a test on a field's attribute, and derives that
-     run Flow code at compile time.
+     type class, exact type, name or position. A template goes on an enum
+     as well: a variant is a field, `$args` writes its pattern's binders,
+     and `payload` and `unit` are tests. Open for the owner: a test on a
+     field's attribute, and derives that run Flow code at compile time.
 2. **Refinement types.** `type Month = u8 where self >= 1 && self <= 12`.
    - Option A: integer range refinements only. A literal outside the range is
      a type error, `match` exhaustiveness uses the range, and a

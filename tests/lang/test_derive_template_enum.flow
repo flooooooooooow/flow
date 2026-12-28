@@ -1,0 +1,72 @@
+# A derive template on an enum. Each variant is a field: `$field` is its
+# name, `$index` its position, `$type` its payload and `$args` the binders
+# of its pattern. `$if(payload)` and `$if(unit)` tell the two kinds apart.
+
+extern {
+    function strcmp(a: string, b: string) -> i32
+}
+
+# The name of a value's variant, and how many variants there are.
+derive Named {
+    function $Name_name(v: $Name) -> string {
+        match v {
+            $each { $Name.$field$args => { return "$field" } }
+        }
+    }
+    function $Name_variants() -> i32 { return $count }
+    function $Name_with_payload() -> i32 { return 0 $each { $if(payload) { + 1 } } }
+    function $Name_plain() -> i32 { return 0 $each { $if(unit) { + 1 } } }
+}
+
+# The position of a value's variant, and the variant at a position.
+derive Ordinal {
+    function $Name_ordinal(v: $Name) -> i32 {
+        match v {
+            $each { $Name.$field$args => { return $index } }
+        }
+    }
+    function $Name_label(at: i32) -> string {
+        $each { if at == $index { return "$field" } }
+        return "?"
+    }
+}
+
+# A test on the payload's type.
+derive Weigh {
+    function $Name_weight(v: $Name) -> i32 {
+        match v {
+            $each {
+                $if(type == u8) { $Name.$field(n) => { return n as i32 } }
+                $else $if(payload) { $Name.$field$args => { return 100 } }
+                $else { $Name.$field => { return 0 } }
+            }
+        }
+    }
+}
+
+@derive(Named, Ordinal, Weigh)
+enum Action { Deposit(u8), Withdraw(u8), Move(i32, i32), Lock }
+
+@derive(Named, Ordinal)
+enum Door { Shut, Cleared, Open }
+
+function main() -> i32 {
+    if strcmp(Action_name(Action.Deposit(3)), "Deposit") != 0 { return 1 }
+    if strcmp(Action_name(Action.Move(1, 2)), "Move") != 0 { return 2 }
+    if strcmp(Action_name(Action.Lock), "Lock") != 0 { return 3 }
+    if Action_variants() != 4 { return 4 }
+    if Action_with_payload() != 3 { return 5 }
+    if Action_plain() != 1 { return 6 }
+    if Action_ordinal(Action.Withdraw(9)) != 1 { return 7 }
+    if Action_ordinal(Action.Lock) != 3 { return 8 }
+    if strcmp(Action_label(2), "Move") != 0 { return 9 }
+    if Action_weight(Action.Deposit(7)) != 7 { return 10 }
+    if Action_weight(Action.Move(4, 5)) != 100 { return 11 }
+    if Action_weight(Action.Lock) != 0 { return 12 }
+    # An enum with no payloads.
+    if strcmp(Door_name(Door.Cleared), "Cleared") != 0 { return 13 }
+    if Door_ordinal(Door.Open) != 2 { return 14 }
+    if Door_variants() != 3 or Door_with_payload() != 0 or Door_plain() != 3 { return 15 }
+    if strcmp(Door_label(0), "Shut") != 0 { return 16 }
+    return 0
+}
