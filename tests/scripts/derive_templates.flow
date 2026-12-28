@@ -93,6 +93,33 @@ function check_args_on_struct() -> i32 {
     return rejected("args_on_struct", "derive Bad {\n    function $Name_bad() -> i32 { return 0 $each { $args } }\n}\n\n@derive(Bad)\nstruct P { a: i32 }\n", "$args is for a template on an enum")
 }
 
+# `@attr` on a field: a template reads it, and a malformed one is refused.
+const ATTR_HEAD: string = "derive Label {\n    function $Name_label() -> string {\n        $each { $if(attr label) { return \"$attr(label)\" } }\n        return \"\"\n    }\n}\n\n@derive(Label)\n"
+
+function check_attr_read() -> i32 {
+    return accepted("attr_read", ATTR_HEAD + "struct P {\n    @attr(label: \"Mass\", skip) a: i32\n}\n")
+}
+
+function check_attr_not_closed() -> i32 {
+    return rejected("attr_open", ATTR_HEAD + "struct P {\n    @attr(label: \"Mass\" a: i32\n}\n", "@attr(...) is not closed")
+}
+
+function check_attr_bad_name() -> i32 {
+    return rejected("attr_name", ATTR_HEAD + "struct P {\n    @attr(\"label\") a: i32\n}\n", "write @attr(name) or @attr(name: value)")
+}
+
+function check_attr_too_many() -> i32 {
+    return rejected("attr_many", ATTR_HEAD + "struct P {\n    @attr(a, b, c, d, e) a: i32\n}\n", "a field takes at most 4 names in @attr")
+}
+
+function check_attr_outside_each() -> i32 {
+    return rejected("attr_outside", "derive Bad {\n    function $Name_bad() -> string { return \"$attr(label)\" }\n}\n\n@derive(Bad)\nstruct P { a: i32 }\n", "go inside $each { }")
+}
+
+function check_unknown_field_attribute() -> i32 {
+    return rejected("attr_unknown", "@derive(Json)\nstruct P {\n    @nope(x) a: i32\n}\n", "or @attr(name, name: value)")
+}
+
 # The fixture exports `Total` and keeps `Hidden` to itself.
 function check_private_template_stays_private() -> i32 {
     let head: string = "import \"tests/fixtures/derive_template/shapes.flow\"\n\n"
@@ -121,6 +148,12 @@ function main() -> i32 {
     t_end("if_outside_each", check_if_outside_each())
     t_end("private_template_stays_private", check_private_template_stays_private())
     t_end("unused_template", check_unused_template())
+    t_end("attr_read", check_attr_read())
+    t_end("attr_not_closed", check_attr_not_closed())
+    t_end("attr_bad_name", check_attr_bad_name())
+    t_end("attr_too_many", check_attr_too_many())
+    t_end("attr_outside_each", check_attr_outside_each())
+    t_end("unknown_field_attribute", check_unknown_field_attribute())
     t_done()
     return 0
 }
