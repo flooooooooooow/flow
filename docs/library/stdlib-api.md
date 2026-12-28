@@ -435,7 +435,7 @@ Audio Graph Scheduler  Fixed-size node graph with per-node state and block proce
 
 ### `audio/io.flow`
 
-Audio I/O Module (Real-Time)  Cross-platform audio I/O facade. Backend implemented in runtime (C).
+Audio I/O Module (Real-Time)  Cross-platform audio I/O facade. The backend is Flow on macOS
 
 **Structs:** `AudioDeviceConfig`, `AudioDevice`
 
