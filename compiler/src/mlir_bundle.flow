@@ -18,7 +18,8 @@ import .parser {
 import .fileio { flowc_read_file, flowc_src_cap, flowc_ast_cap }
 import .resolve {
     flowc_expand_for_mlir_in_place, flowc_resolve_project_root, flowc_resolve_dirname,
-    flowc_resolve_module_import, flowc_resolve_generic_decls, flowc_resolve_infer_below
+    flowc_resolve_module_import, flowc_resolve_generic_decls, flowc_resolve_infer_below,
+    flowc_resolve_record_dep
 }
 import .typecheck {
     TcCtx,
@@ -291,6 +292,7 @@ function mb_visit(b: ptr<MlirBundle>, k: i32) {
     }
     b[0].state[k] = 1
     let path: string = (b[0].paths + k * MB_PATH) as string
+    flowc_resolve_record_dep(path, if k == 0 { 1 } else { 0 })
     let cap: i32 = flowc_src_cap(path, MB_SRC_CAP)
     let src: ptr<u8> = malloc(cap as i64)
     mb_zero(src, cap)

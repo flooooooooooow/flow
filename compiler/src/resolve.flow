@@ -26,6 +26,7 @@ import .dynamics_dsl { flowc_dynamics_expand_in_place }
 import .flow_blocks { flowc_flow_blocks_expand_in_place }
 import .pipeline_fusion { flowc_fuse_pipelines }
 import .shader_dsl { flowc_shader_expand_in_place }
+import .enum_payload { flowc_ep_expand_local_in_place }
 import .cgen { flowc_cgen_emit_sigs, flowc_cgen_collect_sigs, flowc_cgen_export_missing }
 import .effects { flowc_eff_collect }
 import .strutil { flowc_strdup }
@@ -343,7 +344,12 @@ export function flowc_expand_all_in_place(src: ptr<u8>, n: i32, cap: i32) -> i32
     if m2 < 0 {
         return m2
     }
-    return flowc_mono_lit_expand_in_place(src, m2, cap)
+    # Enums with payloads become a tag enum, a struct and constructors.
+    let m3: i32 = flowc_ep_expand_local_in_place(src, m2, cap)
+    if m3 < 0 {
+        return m3
+    }
+    return flowc_mono_lit_expand_in_place(src, m3, cap)
 }
 
 # The expansions the MLIR path runs: the same ones, then the helpers a
@@ -2824,6 +2830,33 @@ function flowc_resolve_append_path(store: ptr<u8>, n: i32, path: string) -> i32 
     return n + 1
 }
 
+# FLOWC_DEPS names a file that receives the path of every module a bundle
+# reads, one a line, the entry first. A module that does not parse is listed
+# too, so a tool that watches these files sees it being repaired. `first` is 1
+# for the entry, which starts the list afresh.
+export function flowc_resolve_record_dep(path: string, first: i32) {
+    let list: string = getenv("FLOWC_DEPS")
+    if list as ptr<u8> == null {
+        return
+    }
+    if strlen(list) == 0 {
+        return
+    }
+    let mut mode: string = "ab"
+    if first == 1 {
+        mode = "wb"
+    }
+    let fp: ptr<void> = flowc_io_fopen(list, mode)
+    if fp == null {
+        return
+    }
+    let text: ptr<u8> = path
+    let newline: ptr<u8> = "\n"
+    let _p: i32 = flowc_io_fwrite(text, 1, strlen(path) as i32, fp)
+    let _n: i32 = flowc_io_fwrite(newline, 1, 1, fp)
+    let _c: i32 = flowc_io_fclose(fp)
+}
+
 # BFS-gather entry + relative/string imports into path_store (entry first).
 # Returns module count, or -1 on failure.
 export function flowc_resolve_gather(
@@ -2858,6 +2891,7 @@ export function flowc_resolve_gather(
     while qi < n {
         let slot: ptr<u8> = path_store + (qi * FLOWC_RESOLVE_PATH_CAP)
         let mpath: string = slot as string
+        flowc_resolve_record_dep(mpath, if qi == 0 { 1 } else { 0 })
 
         let mut zi: i32 = 0
         while zi < flowc_resolve_src_cap {
@@ -3403,7 +3437,7 @@ function flowc_resolve_add_templates(arena: AstArena, root: i32, src: ptr<u8>, o
 # modules' source after the templates. emit_one parses them and unlinks
 # them from the program's item list, so lookups that scan the arena find
 # them and nothing that walks the items emits them twice.
-function flowc_resolve_add_decls(arena: AstArena, root: i32, src: ptr<u8>, own_len: i32, decl: ptr<u8>, decl_cap: i32, decl_len: i32) -> i32 {
+function flowc_resolve_add_decls(arena: AstArena, root: i32, src: ptr<u8>, own_len: i32, decl: ptr<u8>, decl_cap: i32, decl_len: i32, structs: i32) -> i32 {
     let mut n: i32 = decl_len
     let mut item: i32 = arena.nodes[root].a
     while item != AST_NONE {
@@ -3413,7 +3447,16 @@ function flowc_resolve_add_decls(arena: AstArena, root: i32, src: ptr<u8>, own_l
         }
         let s: i32 = arena.nodes[d].start
         let e: i32 = arena.nodes[d].end
-        if arena.nodes[d].kind == AST_STRUCT and arena.nodes[d].b == AST_NONE and s >= 0 and e > s and e <= own_len and n + (e - s) + 2 < decl_cap {
+        # A plain struct, or an enum: a later module's match must see the
+        # enum to test `Kind_B` as a constant instead of binding it (#2189).
+        let mut forward: i32 = 0
+        if structs == 1 and arena.nodes[d].kind == AST_STRUCT and arena.nodes[d].b == AST_NONE {
+            forward = 1
+        }
+        if arena.nodes[d].kind == AST_ENUM {
+            forward = 1
+        }
+        if forward == 1 and s >= 0 and e > s and e <= own_len and n + (e - s) + 2 < decl_cap {
             decl[n] = 10
             n = n + 1
             let mut i: i32 = s
@@ -3521,7 +3564,7 @@ function flowc_resolve_emit_one(
         flowc_resolve_unlink_from(p.arena, root, ext0)
     }
     if decl != null {
-        decl_len[0] = flowc_resolve_add_decls(p.arena, root, src, own, decl, decl_cap, decl_len[0])
+        decl_len[0] = flowc_resolve_add_decls(p.arena, root, src, own, decl, decl_cap, decl_len[0], 1)
     }
     flowc_fuse_pipelines(&p.arena, src)
     # The file this module's #line directives name (FLOWC_DEBUG_INFO=1).
@@ -3954,6 +3997,11 @@ export function flowc_bundle_typecheck_fatal(entry_path: string, search_dir: str
 
     let mut total_err: i32 = 0
     let mut ctx_fatal: i32 = 0
+    # Earlier modules' enums, appended to each later module's source so the
+    # parser reads `Kind_B` in a match arm as a variant, as the emit pass
+    # does (#2189). They are unlinked before the check.
+    let enums: ptr<u8> = malloc(FLOWC_RESOLVE_TPL_CAP as i64)
+    let mut enums_len: i32 = 0
     # Deps-first topo order (shared imports before dependents).
     let mut mi: i32 = 0
     while mi < norder {
@@ -3976,12 +4024,28 @@ export function flowc_bundle_typecheck_fatal(entry_path: string, search_dir: str
             free(path_store)
             return 1
         }
-        src[nsrc] = 0
+        let own: i32 = nsrc
+        let mut plen: i32 = nsrc
+        if enums != null and enums_len > 0 and nsrc + enums_len < flowc_resolve_src_cap - 1 {
+            let mut ei: i32 = 0
+            while ei < enums_len {
+                src[nsrc + ei] = enums[ei]
+                ei = ei + 1
+            }
+            plen = nsrc + enums_len
+        }
+        src[plen] = 0
 
         let t_parse: i64 = flowc_prof_span_begin()
-        let mut p: Parser = flowc_parser_new(src, nsrc, flowc_ast_cap(nsrc, FLOWC_RESOLVE_AST_CAP))
-        let root: i32 = flowc_parse_cached(&p, src, nsrc)
+        let mut p: Parser = flowc_parser_new(src, plen, flowc_ast_cap(plen, FLOWC_RESOLVE_AST_CAP))
+        let root: i32 = flowc_parse_cached(&p, src, plen)
         flowc_prof_span_end(FLOWC_PROF_PARSE, t_parse)
+        if root >= 0 and p.err == 0 and enums != null {
+            if plen > own {
+                flowc_resolve_unlink_from(p.arena, root, own)
+            }
+            enums_len = flowc_resolve_add_decls(p.arena, root, src, own, enums, FLOWC_RESOLVE_TPL_CAP, enums_len, 0)
+        }
         if root < 0 or p.err != 0 {
             flowc_parser_print_error(p, mpath)
             flowc_parser_free(p)
@@ -4011,6 +4075,7 @@ export function flowc_bundle_typecheck_fatal(entry_path: string, search_dir: str
         flowc_parser_free(p)
         mi = mi + 1
     }
+    free(enums)
 
     ctx_fatal = ctx.fatal
     # The semantic check (the Python host's type checker) over the bundle.

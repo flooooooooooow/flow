@@ -1,0 +1,25 @@
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+function check_run() -> i32 {
+    if t_run_argv(sl_of3("./flow", "mlir-lower", "--tools")) != 0 {
+        return t_skip("MLIR execution requires mlir-opt and mlir-translate")
+    }
+    let c: ptr<ProcCmd> = cmd(sl_of3(t_root() + "/flow", "run", "--backend=mlir"))
+    proc_arg(c, t_root() + "/tests/scripts/fixtures/mlir_f32_decimal.flow")
+    cmd_cwd(c, t_root())
+    if t_run(c) != 0 {
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("mlir_f32_decimal")
+    t_start()
+    t_end("run", check_run())
+    t_done()
+    return 0
+}
