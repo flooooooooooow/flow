@@ -1,0 +1,94 @@
+# A function may hand a local's address to another function. The strict
+# checker refuses it when the callee stores the pointer where it outlives
+# the local (tests/scripts/pointer_escape.flow has those). These are the
+# calls that are sound and must compile: both ends are local, the callee
+# reads through the pointer, or the caller puts the old value back.
+
+struct Holder {
+    p: ptr<i32>,
+    n: i32,
+}
+
+function keep(out: ptr<Holder>, v: ptr<i32>) -> void {
+    out.p = v
+}
+
+function read_into(out: ptr<Holder>, v: ptr<i32>) -> void {
+    out.n = v[0]
+}
+
+# Both live in this function: nothing leaves.
+function local_pair() -> i32 {
+    let mut x: i32 = 7
+    let mut h: Holder = Holder { p: null, n: 0 }
+    keep(&h, &x)
+    return h.p[0]
+}
+
+# The callee reads through the pointer and stores a number.
+function copies(out: ptr<Holder>) -> void {
+    let mut x: i32 = 5
+    read_into(out, &x)
+}
+
+# Lend a local for a call, then put the old value back.
+function lends(out: ptr<Holder>) -> i32 {
+    let old: ptr<i32> = out.p
+    let mut x: i32 = 9
+    keep(out, &x)
+    let got: i32 = out.p[0]
+    keep(out, old)
+    return got
+}
+
+# The callee lends its argument to `out` and restores what was there, so
+# it stores nothing a caller can see.
+function borrows(out: ptr<Holder>, v: ptr<i32>) -> i32 {
+    let old: ptr<i32> = out.p
+    out.p = v
+    let got: i32 = out.p[0]
+    out.p = old
+    return got
+}
+
+function through_a_borrow(out: ptr<Holder>) -> i32 {
+    let mut x: i32 = 11
+    return borrows(out, &x)
+}
+
+# A struct a callee wrote a number into may be returned.
+function makes() -> Holder {
+    let mut x: i32 = 3
+    let mut h: Holder = Holder { p: null, n: 0 }
+    read_into(&h, &x)
+    return h
+}
+
+function main() -> i32 {
+    let mut base: i32 = 1
+    let mut h: Holder = Holder { p: &base, n: 0 }
+    if local_pair() != 7 {
+        return 1
+    }
+    copies(&h)
+    if h.n != 5 {
+        return 2
+    }
+    if lends(&h) != 9 {
+        return 3
+    }
+    if h.p[0] != 1 {
+        return 4
+    }
+    if through_a_borrow(&h) != 11 {
+        return 6
+    }
+    if h.p[0] != 1 {
+        return 7
+    }
+    let m: Holder = makes()
+    if m.n != 3 {
+        return 5
+    }
+    return 0
+}
