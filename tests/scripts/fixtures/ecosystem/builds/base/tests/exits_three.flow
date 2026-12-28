@@ -1,0 +1,4 @@
+# This program compiles and exits 3: only a build with --run fails on it.
+function main() -> i32 {
+    return 3
+}
