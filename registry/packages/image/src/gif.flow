@@ -1,0 +1,526 @@
+# image/gif: GIF decoder in Flow (GIF87a and GIF89a).
+#
+# Decodes the first frame of a GIF to 8-bit RGBA in row order, with global
+# and local colour tables, interlacing and the transparent index of a graphic
+# control extension. A frame smaller than the canvas is placed at its offset.
+#
+# The decoder follows stb_image 2.30 (stbi__gif_load), so a file both accept
+# gives the same pixels:
+#   - a pixel of the transparent index, or of an index outside the colour
+#     table, is left as it was
+#   - with a background index of 0, a pixel the frame does not paint is
+#     transparent black
+#   - with a background index above 0, a pixel the frame does not paint takes
+#     the background entry of the global table with alpha 255. stb_image
+#     copies that entry in its stored order, which is blue, green, red, so
+#     the red and blue of the background are swapped. That is kept.
+#   - data that ends early still decodes, and the pixels read so far are
+#     returned
+#   - the code table holds 8192 entries, and a stream that fills it without a
+#     clear code is refused
+#
+# Rules that differ from stb_image:
+#   - a width or height of zero is refused (stb_image returns an empty image)
+#   - more than 268,435,456 pixels is refused (stb_image allows 536,870,911)
+#
+# The size and capacity checks run before the one allocation, a workspace of
+# fixed size. Pixels are decoded straight into the caller's buffer. A code
+# string is painted with a loop, where stb_image recurses once per pixel of
+# the string. The decoder keeps no global state.
+
+import .bytes { img_alloc, img_free, img_fill }
+
+const IMG_GIF_OK: i32 = 0
+const IMG_GIF_ERR_ARGS: i32 = 1
+const IMG_GIF_ERR_DECODE: i32 = 2
+const IMG_GIF_ERR_CAPACITY: i32 = 4
+
+const IMG_GIF_MAX_PIXELS: i64 = 268435456
+const IMG_GIF_MAX_CODES: i64 = 8192
+
+# Byte offsets inside the workspace block. The two colour tables hold 256
+# entries of blue, green, red, alpha, the order stb_image stores.
+const IMG_GIF_AT_PAL: i64 = 0
+const IMG_GIF_AT_LPAL: i64 = 1024
+const IMG_GIF_AT_SUFFIX: i64 = 2048
+const IMG_GIF_AT_FIRST: i64 = 10240
+const IMG_GIF_AT_STACK: i64 = 18432
+const IMG_GIF_AT_PREFIX: i64 = 26624
+const IMG_GIF_AT_LENGTH: i64 = 43008
+const IMG_GIF_WORK_BYTES: i64 = 59392
+
+struct ImgGif {
+    src: ptr<u8>,
+    len: i64,
+    # Never above `len`.
+    pos: i64,
+    width: i64,
+    height: i64,
+    flags: i32,
+    bgindex: i32,
+    # The transparent index, or -1.
+    transparent: i32,
+    eflags: i32,
+    pal: ptr<u8>,
+    lpal: ptr<u8>,
+    # The table the frame uses: `pal` or `lpal`.
+    table: ptr<u8>,
+    # The code table: for each code its prefix code (-1 for a root), the
+    # first index of its string, the last, and the length of the string.
+    prefix: ptr<i16>,
+    first: ptr<u8>,
+    suffix: ptr<u8>,
+    length: ptr<u16>,
+    # One code string, last index first.
+    stack: ptr<u8>,
+    out: ptr<u8>,
+    # Frame rectangle and write position, as byte offsets into `out`. The x
+    # values are offsets inside a row and the y values are row starts.
+    line_size: i64,
+    start_x: i64,
+    start_y: i64,
+    max_x: i64,
+    max_y: i64,
+    cur_x: i64,
+    cur_y: i64,
+    # Row step, and the interlace passes left.
+    step: i64,
+    parse: i32,
+    # When set, a visited pixel that stays transparent gets alpha 1, so the
+    # background fill can tell it from a pixel the frame never reached.
+    mark: bool
+}
+
+# "GIF87a" or "GIF89a".
+export function img_gif_is(bytes: ptr<u8>, len: i64) -> bool {
+    if bytes == null or len < 6 {
+        return false
+    }
+    return bytes[0] == 0x47 and bytes[1] == 0x49 and bytes[2] == 0x46 and bytes[3] == 0x38
+       and (bytes[4] == 0x39 or bytes[4] == 0x37) and bytes[5] == 0x61
+}
+
+# The next byte, or 0 at the end of the input.
+@always_inline
+function img_gif_get8(g: ptr<ImgGif>) -> i32 {
+    let p: i64 = g[0].pos
+    if p < g[0].len {
+        g[0].pos = p + 1
+        return g[0].src[p] as i32
+    }
+    return 0
+}
+
+function img_gif_get16(g: ptr<ImgGif>) -> i32 {
+    let lo: i32 = img_gif_get8(g)
+    let hi: i32 = img_gif_get8(g)
+    return lo + (hi << 8)
+}
+
+# Moves forward `n` bytes and stops at the end of the input.
+function img_gif_skip(g: ptr<ImgGif>, n: i64) -> void {
+    if n > g[0].len - g[0].pos {
+        g[0].pos = g[0].len
+    } else {
+        g[0].pos = g[0].pos + n
+    }
+}
+
+# Skips data sub-blocks up to and including the empty one that ends them.
+function img_gif_skip_blocks(g: ptr<ImgGif>) -> void {
+    let mut n: i32 = img_gif_get8(g)
+    while n != 0 {
+        img_gif_skip(g, n as i64)
+        n = img_gif_get8(g)
+    }
+}
+
+# Reads `count` red, green, blue entries into `table`. Entry `transparent`
+# gets alpha 0 and the others 255.
+function img_gif_table(g: ptr<ImgGif>, table: ptr<u8>, count: i64, transparent: i32) -> void {
+    let mut i: i64 = 0
+    while i < count {
+        table[i * 4 + 2] = img_gif_get8(g) as u8
+        table[i * 4 + 1] = img_gif_get8(g) as u8
+        table[i * 4] = img_gif_get8(g) as u8
+        if transparent as i64 == i {
+            table[i * 4 + 3] = 0
+        } else {
+            table[i * 4 + 3] = 255
+        }
+        i = i + 1
+    }
+}
+
+# Moves the write position to the start of the next row of the frame. At the
+# end of an interlace pass it starts the next one.
+function img_gif_next_row(g: ptr<ImgGif>) -> void {
+    g[0].cur_x = g[0].start_x
+    g[0].cur_y = g[0].cur_y + g[0].step
+    while g[0].cur_y >= g[0].max_y and g[0].parse > 0 {
+        g[0].step = ((1 as i64) << (g[0].parse as i64)) * g[0].line_size
+        g[0].cur_y = g[0].start_y + (g[0].step >> 1)
+        g[0].parse = g[0].parse - 1
+    }
+}
+
+# Paints one index at `p`. A transparent index, or one outside the colour
+# table, leaves the pixel alone.
+@always_inline
+function img_gif_put(table: ptr<u8>, index: u8, p: ptr<u8>, mark: bool) -> void {
+    let c: ptr<u8> = table + (index as i64) * 4
+    if c[3] > 128 {
+        p[0] = c[2]
+        p[1] = c[1]
+        p[2] = c[0]
+        p[3] = c[3]
+    } elif mark and p[3] == 0 {
+        p[3] = 1
+    }
+}
+
+# Paints the string of `code` at the write position. Indices that fall after
+# the last row of the frame are dropped.
+@always_inline
+function img_gif_emit(g: ptr<ImgGif>, code: i32) -> void {
+    if g[0].cur_y >= g[0].max_y {
+        return
+    }
+    let prefix: ptr<i16> = g[0].prefix
+    let suffix: ptr<u8> = g[0].suffix
+    let table: ptr<u8> = g[0].table
+    let mark: bool = g[0].mark
+    let n: i64 = g[0].length[code] as i64
+    let room: i64 = (g[0].max_x - g[0].cur_x) >> 2
+    let mut at: i32 = code
+    if n <= room {
+        # The string fits in the row: paint it from its last index back. Every
+        # prefix is below its own code, so the walk ends at a root.
+        let mut p: ptr<u8> = g[0].out + (g[0].cur_y + g[0].cur_x + n * 4)
+        let mut k: i64 = n
+        while k > 0 and at >= 0 {
+            p = p - 4
+            img_gif_put(table, suffix[at], p, mark)
+            at = prefix[at] as i32
+            k = k - 1
+        }
+        g[0].cur_x = g[0].cur_x + n * 4
+        if n == room {
+            img_gif_next_row(g)
+        }
+        return
+    }
+    # The string crosses a row end: unpack it onto the stack, last index
+    # first, then paint it row by row.
+    let stack: ptr<u8> = g[0].stack
+    let mut k: i64 = 0
+    while at >= 0 and k < IMG_GIF_MAX_CODES {
+        stack[k] = suffix[at]
+        k = k + 1
+        at = prefix[at] as i32
+    }
+    while k > 0 and g[0].cur_y < g[0].max_y {
+        let mut run: i64 = (g[0].max_x - g[0].cur_x) >> 2
+        if run > k {
+            run = k
+        }
+        let mut p: ptr<u8> = g[0].out + (g[0].cur_y + g[0].cur_x)
+        let stop: i64 = k - run
+        while k > stop {
+            k = k - 1
+            img_gif_put(table, stack[k], p, mark)
+            p = p + 4
+        }
+        g[0].cur_x = g[0].cur_x + run * 4
+        if g[0].cur_x >= g[0].max_x {
+            img_gif_next_row(g)
+        }
+    }
+}
+
+# Decodes the LZW data of the frame. False for a stream stb_image refuses.
+function img_gif_raster(g: ptr<ImgGif>) -> bool {
+    let lzw_cs: i32 = img_gif_get8(g)
+    if lzw_cs > 12 {
+        return false
+    }
+    let prefix: ptr<i16> = g[0].prefix
+    let first: ptr<u8> = g[0].first
+    let suffix: ptr<u8> = g[0].suffix
+    let length: ptr<u16> = g[0].length
+    let src: ptr<u8> = g[0].src
+    let len: i64 = g[0].len
+    let mut pos: i64 = g[0].pos
+    let clear: i32 = 1 << lzw_cs
+    let mut seen_clear: bool = false
+    let mut codesize: i32 = lzw_cs + 1
+    let mut codemask: u32 = ((1 << codesize) - 1) as u32
+    let mut bits: u32 = 0
+    let mut valid_bits: i32 = 0
+    let mut i: i32 = 0
+    while i < clear {
+        prefix[i] = -1
+        first[i] = i as u8
+        suffix[i] = i as u8
+        length[i] = 1
+        i = i + 1
+    }
+    let mut avail: i32 = clear + 2
+    let mut oldcode: i32 = -1
+    # Bytes left in the current data sub-block.
+    let mut block: i32 = 0
+    while true {
+        if valid_bits < codesize {
+            # One more byte. Past the end of the input every byte reads as 0,
+            # and so does the length of the next sub-block.
+            if block == 0 {
+                if pos < len {
+                    block = src[pos] as i32
+                    pos = pos + 1
+                }
+                if block == 0 {
+                    g[0].pos = pos
+                    return true
+                }
+            }
+            block = block - 1
+            let mut byte: u32 = 0
+            if pos < len {
+                byte = src[pos] as u32
+                pos = pos + 1
+            }
+            bits = bits | (byte << (valid_bits as u32))
+            valid_bits = valid_bits + 8
+            # Take more bytes of this sub-block while they fit. The codes
+            # come out the same, with fewer trips round the loop.
+            while valid_bits <= 24 and block > 0 and pos < len {
+                let more: u32 = src[pos] as u32
+                bits = bits | (more << (valid_bits as u32))
+                pos = pos + 1
+                block = block - 1
+                valid_bits = valid_bits + 8
+            }
+        } else {
+            let code: i32 = (bits & codemask) as i32
+            bits = bits >> (codesize as u32)
+            valid_bits = valid_bits - codesize
+            if code == clear {
+                codesize = lzw_cs + 1
+                codemask = ((1 << codesize) - 1) as u32
+                avail = clear + 2
+                oldcode = -1
+                seen_clear = true
+            } elif code == clear + 1 {
+                # End of the stream: skip the rest of the sub-blocks.
+                g[0].pos = pos
+                img_gif_skip(g, block as i64)
+                img_gif_skip_blocks(g)
+                return true
+            } elif code <= avail {
+                if not seen_clear {
+                    return false
+                }
+                if oldcode >= 0 {
+                    if avail as i64 >= IMG_GIF_MAX_CODES {
+                        return false
+                    }
+                    # The new entry is the previous string plus the first
+                    # index of this one. When `code` is the new entry itself,
+                    # its first index was set on the line before.
+                    prefix[avail] = oldcode as i16
+                    first[avail] = first[oldcode]
+                    suffix[avail] = first[code]
+                    length[avail] = length[oldcode] + 1
+                    avail = avail + 1
+                } elif code == avail {
+                    return false
+                }
+                img_gif_emit(g, code)
+                if (avail & (codemask as i32)) == 0 and avail <= 0x0fff {
+                    codesize = codesize + 1
+                    codemask = ((1 << codesize) - 1) as u32
+                }
+                oldcode = code
+            } else {
+                return false
+            }
+        }
+    }
+    return false
+}
+
+# Reads the image descriptor at the read position and decodes the frame.
+function img_gif_frame(g: ptr<ImgGif>) -> bool {
+    let x: i64 = img_gif_get16(g) as i64
+    let y: i64 = img_gif_get16(g) as i64
+    let fw: i64 = img_gif_get16(g) as i64
+    let fh: i64 = img_gif_get16(g) as i64
+    if x + fw > g[0].width or y + fh > g[0].height {
+        return false
+    }
+    g[0].line_size = g[0].width * 4
+    g[0].start_x = x * 4
+    g[0].start_y = y * g[0].line_size
+    g[0].max_x = g[0].start_x + fw * 4
+    g[0].max_y = g[0].start_y + fh * g[0].line_size
+    g[0].cur_x = g[0].start_x
+    g[0].cur_y = g[0].start_y
+    # A frame of no width paints nothing.
+    if fw == 0 {
+        g[0].cur_y = g[0].max_y
+    }
+    let lflags: i32 = img_gif_get8(g)
+    if (lflags & 0x40) != 0 {
+        # Interlaced: every eighth row first.
+        g[0].step = 8 * g[0].line_size
+        g[0].parse = 3
+    } else {
+        g[0].step = g[0].line_size
+        g[0].parse = 0
+    }
+    if (lflags & 0x80) != 0 {
+        let mut transparent: i32 = -1
+        if (g[0].eflags & 1) != 0 {
+            transparent = g[0].transparent
+        }
+        img_gif_table(g, g[0].lpal, (2 as i64) << ((lflags & 7) as i64), transparent)
+        g[0].table = g[0].lpal
+    } elif (g[0].flags & 0x80) != 0 {
+        g[0].table = g[0].pal
+    } else {
+        return false
+    }
+    return img_gif_raster(g)
+}
+
+# Gives every pixel the frame did not reach the background entry of the
+# global table, and clears the marks `img_gif_emit` left.
+function img_gif_background(g: ptr<ImgGif>) -> void {
+    let bg: ptr<u8> = g[0].pal + (g[0].bgindex as i64) * 4
+    let out: ptr<u8> = g[0].out
+    let total: i64 = g[0].width * g[0].height * 4
+    let mut i: i64 = 0
+    while i < total {
+        let a: u8 = out[i + 3]
+        if a == 0 {
+            out[i] = bg[0]
+            out[i + 1] = bg[1]
+            out[i + 2] = bg[2]
+            out[i + 3] = 255
+        } elif a == 1 {
+            out[i + 3] = 0
+        }
+        i = i + 4
+    }
+}
+
+# Walks the blocks after the header up to the first image and decodes it.
+function img_gif_blocks(g: ptr<ImgGif>) -> bool {
+    while true {
+        let tag: i32 = img_gif_get8(g)
+        if tag == 0x2c {
+            if not img_gif_frame(g) {
+                return false
+            }
+            if g[0].bgindex > 0 {
+                img_gif_background(g)
+            }
+            return true
+        } elif tag == 0x21 {
+            let ext: i32 = img_gif_get8(g)
+            let mut skip_blocks: bool = true
+            if ext == 0xf9 {
+                # Graphic control extension: flags, delay, transparent index.
+                let n: i32 = img_gif_get8(g)
+                if n == 4 {
+                    g[0].eflags = img_gif_get8(g)
+                    img_gif_get16(g)
+                    # The alpha of an earlier transparent index comes back.
+                    if g[0].transparent >= 0 {
+                        g[0].pal[(g[0].transparent as i64) * 4 + 3] = 255
+                    }
+                    if (g[0].eflags & 1) != 0 {
+                        g[0].transparent = img_gif_get8(g)
+                        g[0].pal[(g[0].transparent as i64) * 4 + 3] = 0
+                    } else {
+                        img_gif_skip(g, 1)
+                        g[0].transparent = -1
+                    }
+                } else {
+                    # Another length: stb_image skips that many bytes and
+                    # reads the next byte as a block tag.
+                    img_gif_skip(g, n as i64)
+                    skip_blocks = false
+                }
+            }
+            if skip_blocks {
+                img_gif_skip_blocks(g)
+            }
+        } else {
+            # The trailer 0x3b before any image, or an unknown block.
+            return false
+        }
+    }
+    return false
+}
+
+# Decodes the first frame of a GIF to RGBA8 at `out`, which holds `out_cap`
+# bytes. Returns 0 on success, 1 for bad arguments, 2 when the file cannot be
+# decoded and 4 when `out_cap` is too small. `w` and `h` are written on
+# success only. On error the contents of `out` are unspecified.
+export function img_gif_decode(bytes: ptr<u8>, len: i64, w: ptr<i32>, h: ptr<i32>,
+                               out: ptr<u8>, out_cap: i64) -> i32 {
+    if bytes == null or len <= 0 or w == null or h == null or out == null or out_cap <= 0 {
+        return IMG_GIF_ERR_ARGS
+    }
+    if not img_gif_is(bytes, len) {
+        return IMG_GIF_ERR_DECODE
+    }
+    let mut gif: ImgGif = ImgGif {
+        src: bytes, len: len, pos: 6,
+        width: 0, height: 0, flags: 0, bgindex: 0, transparent: -1, eflags: 0,
+        pal: null, lpal: null, table: null,
+        prefix: null, first: null, suffix: null, length: null, stack: null,
+        out: out,
+        line_size: 0, start_x: 0, start_y: 0, max_x: 0, max_y: 0, cur_x: 0, cur_y: 0,
+        step: 0, parse: 0, mark: false
+    }
+    let g: ptr<ImgGif> = &gif
+    # The logical screen: width, height, flags, background index, ratio.
+    gif.width = img_gif_get16(g) as i64
+    gif.height = img_gif_get16(g) as i64
+    gif.flags = img_gif_get8(g)
+    gif.bgindex = img_gif_get8(g)
+    img_gif_get8(g)
+    if gif.width == 0 or gif.height == 0 or gif.width * gif.height > IMG_GIF_MAX_PIXELS {
+        return IMG_GIF_ERR_DECODE
+    }
+    let total: i64 = gif.width * gif.height * 4
+    if total > out_cap {
+        return IMG_GIF_ERR_CAPACITY
+    }
+    let work: ptr<u8> = img_alloc(IMG_GIF_WORK_BYTES)
+    if work == null {
+        return IMG_GIF_ERR_DECODE
+    }
+    gif.pal = work + IMG_GIF_AT_PAL
+    gif.lpal = work + IMG_GIF_AT_LPAL
+    gif.first = work + IMG_GIF_AT_FIRST
+    gif.suffix = work + IMG_GIF_AT_SUFFIX
+    gif.stack = work + IMG_GIF_AT_STACK
+    gif.prefix = (work + IMG_GIF_AT_PREFIX) as ptr<i16>
+    gif.length = (work + IMG_GIF_AT_LENGTH) as ptr<u16>
+    gif.mark = gif.bgindex > 0
+    if (gif.flags & 0x80) != 0 {
+        img_gif_table(g, gif.pal, (2 as i64) << ((gif.flags & 7) as i64), -1)
+    }
+    img_fill(out, 0, total)
+    let ok: bool = img_gif_blocks(g)
+    img_free(work)
+    if not ok {
+        return IMG_GIF_ERR_DECODE
+    }
+    w[0] = gif.width as i32
+    h[0] = gif.height as i32
+    return IMG_GIF_OK
+}

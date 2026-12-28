@@ -1,5 +1,6 @@
 # Flow runtime: no-backend audio device stubs (always-linked).
-# Skipped when ./flow audio links miniaudio (FLOW_SKIP_AUDIO_STUB=1).
+# Skipped when ./flow audio links a device backend (FLOW_SKIP_AUDIO_STUB=1):
+# audio_device_coreaudio.flow on macOS, runtime/audio_miniaudio.c elsewhere.
 
 extern {
     function malloc(size: i64) -> ptr<void>

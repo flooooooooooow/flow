@@ -2,7 +2,7 @@
 
 > Auto-generated from `lib/stdlib/` by `./flow tool gen_stdlib_docs`. Per-function docs come from `#` comments immediately above each `export function`.
 
-**139** modules scanned.
+**140** modules scanned.
 
 ## Modules
 
@@ -435,7 +435,7 @@ Audio Graph Scheduler  Fixed-size node graph with per-node state and block proce
 
 ### `audio/io.flow`
 
-Audio I/O Module (Real-Time)  Cross-platform audio I/O facade. Backend implemented in runtime (C).
+Audio I/O Module (Real-Time)  Cross-platform audio I/O facade. The backend is Flow on macOS
 
 **Structs:** `AudioDeviceConfig`, `AudioDevice`
 
@@ -1190,6 +1190,25 @@ BLAS/LAPACK bindings via Apple Accelerate (or OpenBLAS on Linux) Import: import 
 | `eye` | `(n: i32) -> Mat` | n×n identity matrix (ones on diagonal). |
 | `zeros` | `(rows: i32, cols: i32) -> Mat` | rows×cols zero matrix (alias for mat_new). |
 | `ones` | `(rows: i32, cols: i32) -> Mat` | rows×cols matrix filled with 1.0. |
+
+### `byte_dfa.flow`
+
+std.byte_dfa: a regular expression compiled to a byte table, for searching lines in large inputs.
+
+**Structs:** `ByteDfa`, `LineHit`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `bd_compile` | `(pattern: string) -> ptr<ByteDfa>` | - |
+| `bd_ok` | `(d: ptr<ByteDfa>) -> bool` | - |
+| `bd_prefix_len` | `(d: ptr<ByteDfa>) -> i32` | - |
+| `bd_state_count` | `(d: ptr<ByteDfa>) -> i32` | - |
+| `bd_literal_skips` | `(d: ptr<ByteDfa>) -> i32` | How many states search for a whole literal: see bd_mark_literal. |
+| `bd_find` | `(d: ptr<ByteDfa>, buf: ptr<u8>, from: i64, n: i64) -> i64` | Offset of the byte that completes the first match at or after `from`, or -1. bd_next_line widens the offset to its line. |
+| `bd_next_line` | `(d: ptr<ByteDfa>, buf: ptr<u8>, from: i64, n: i64) -> LineHit` | The first line at or after `from` that has a match: `start` is its first byte and `end` is the offset of its newline, or n when the last line has none. Search again from `end + 1`. |
+| `bd_count_lines` | `(d: ptr<ByteDfa>, buf: ptr<u8>, n: i64) -> i64` | The number of lines in buf[0 .. n) that have a match. |
 
 ### `bytebuf.flow`
 
@@ -2507,7 +2526,15 @@ GPU tensors over the shared GpuBuffer resource model (#814).  Import: import "st
 
 Hardware / RTL Module - Clock Domains and Partitions  Primitives for physical hardware deployment, clock domain crossing (CDC),
 
-*No `export` items found (internal / extern-only module).*
+**Structs:** `ClockDomain`, `Register`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `register_new` | `<T>(initial: T) -> Register<T>` | - |
+| `register_read` | `<T>(reg: Register<T>) -> T` | - |
+| `cdc_sync` | `<TargetRate, T>(val: T) -> T` | Emulate a clock domain crossing (CDC) synchronizer. In a software simulation, this is a pass-through. In an RTL backend, this lowers to a multi-stage flip-flop synchronizer bridging the source clock domain to the `TargetRate` clock domain. |
 
 ### `interrupt.flow`
 
@@ -3344,6 +3371,8 @@ Result Type Represents either success (Ok(value)) or failure (Err(error))
 
 RF / SDR Module - IQ Samples and Rate-Typed Signals  Complex baseband processing primitives for software-defined radio.
 
+**Structs:** `Signal`
+
 **Functions:**
 
 | Name | Signature | Docs |
@@ -3352,6 +3381,15 @@ RF / SDR Module - IQ Samples and Rate-Typed Signals  Complex baseband processing
 | `iq_from_real` | `(re: f32) -> IQ` | - |
 | `iq_sample` | `(re: f32, im: f32) -> IQSample` | - |
 | `iq_sample_from_iq` | `(z: IQ) -> IQSample` | - |
+| `signal_new` | `<R>(length: i32, rate: u32) -> Signal<R>` | Create a new signal with the given rate marker and runtime sample rate. The rate parameter populates the runtime field; R provides compile-time safety. |
+| `signal_free` | `<R>(s: Signal<R>) -> void` | - |
+| `signal_rate` | `<R>(s: Signal<R>) -> u32` | - |
+| `signal_length` | `<R>(s: Signal<R>) -> i32` | - |
+| `signal_set` | `<R>(s: Signal<R>, index: i32, value: c64) -> void` | Signal operations |
+| `signal_get` | `<R>(s: Signal<R>, index: i32) -> c64` | - |
+| `signal_mix` | `<R>(a: Signal<R>, b: Signal<R>) -> Signal<R>` | Mix two signals: multiply sample-by-sample. Both signals must have the same rate type R. This is enforced at compile time. |
+| `signal_scale` | `<R>(s: Signal<R>, gain: f32) -> void` | Scale a signal by a real scalar (amplitude gain). |
+| `signal_magnitude_spectrum` | `<R>(s: Signal<R>, out: ptr<f64>) -> void` | Compute the magnitude spectrum (\|X[k]\|) of a signal. Uses a naive DFT: O(N^2). Fine for small N; use FFT for real work. |
 
 ### `rtos.flow`
 

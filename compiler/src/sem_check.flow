@@ -49,7 +49,7 @@ import .sem_types {
     TK_VOID, TK_BOOL, TK_I8, TK_I16, TK_I32, TK_I64, TK_I128, TK_U8, TK_U16, TK_U32,
     TK_U64, TK_U128, TK_F32, TK_F64, TK_C64, TK_C128, TK_STRING, TK_STRUCT, TK_ARRAY,
     TK_SPAN, TK_POINTER, TK_FUNCTION, TK_NULL, TK_TYPE_ALIAS, TK_DISTINCT, TK_UNKNOWN,
-    sem_ty_mk, sem_ty_named, sem_ty_ptr, sem_ty_array, sem_ty_struct, sem_ty_unknown, sem_ty_kind, sem_ty_name,
+    sem_ty_mk, sem_ty_named, sem_ty_ptr, sem_ty_array, sem_ty_array_literal, sem_ty_settle, sem_ty_struct, sem_ty_unknown, sem_ty_kind, sem_ty_name,
     sem_ty_nparams, sem_ty_param, sem_ty_add_param, sem_ty_neffects, sem_ty_effect, sem_ty_add_effect, sem_ty_str, sem_ty_eq,
     sem_tk_is_int, sem_tk_is_float, sem_tk_is_numeric,
     sem_span_is_mutable, sem_is_span_type_name, sem_span_element_name, sem_format_span_type,
@@ -3612,6 +3612,23 @@ function sem_check_lambda(c: ptr<Sem>, e: i32) -> i32 {
     return f
 }
 
+# The row type of a nested array literal: as long as its longest row. A
+# shorter row is padded with zeros, whether or not it is itself a literal.
+function sem_check_literal_rows(c: ptr<Sem>, e: i32, first: i32) -> i32 {
+    let mut size: i32 = sem_tsize(c, first)
+    if sem_nb(c, e) == AST_NONE and size != NO_SIZE {
+        let mut row: i32 = sem_nnext(c, sem_na(c, e))
+        while row != AST_NONE {
+            let rt: i32 = sem_infer_type_quiet(c, row)
+            if sem_tkind(c, rt) == TK_ARRAY and sem_tsize(c, rt) > size {
+                size = sem_tsize(c, rt)
+            }
+            row = sem_nnext(c, row)
+        }
+    }
+    return sem_ty_array_literal(c.t, sem_telem(c, first), size)
+}
+
 function sem_check_array_literal(c: ptr<Sem>, e: i32) -> i32 {
     let first: i32 = sem_na(c, e)
     let mut el: i32 = 0 - 1
@@ -3620,7 +3637,10 @@ function sem_check_array_literal(c: ptr<Sem>, e: i32) -> i32 {
     } else {
         el = sem_tmk(c, TK_I32)
     }
-    return sem_ty_array(c.t, el, sem_array_lit_len(c, e))
+    if sem_tkind(c, el) == TK_ARRAY {
+        el = sem_check_literal_rows(c, e, el)
+    }
+    return sem_ty_array_literal(c.t, el, sem_array_lit_len(c, e))
 }
 
 function sem_check_vector_literal(c: ptr<Sem>, e: i32) -> i32 {
@@ -5168,7 +5188,7 @@ function sem_check_const(c: ptr<Sem>, d: i32) {
 }
 
 function sem_is_static_primitive(n: string) -> bool {
-    return sem_s_eq(n, "i32") or sem_s_eq(n, "i64") or sem_s_eq(n, "u8") or sem_s_eq(n, "u32") or sem_s_eq(n, "f32") or sem_s_eq(n, "f64") or sem_s_eq(n, "c64") or sem_s_eq(n, "c128") or sem_s_eq(n, "bool") or sem_s_eq(n, "string")
+    return sem_s_eq(n, "i8") or sem_s_eq(n, "i16") or sem_s_eq(n, "i32") or sem_s_eq(n, "i64") or sem_s_eq(n, "u8") or sem_s_eq(n, "u16") or sem_s_eq(n, "u32") or sem_s_eq(n, "u64") or sem_s_eq(n, "f32") or sem_s_eq(n, "f64") or sem_s_eq(n, "c64") or sem_s_eq(n, "c128") or sem_s_eq(n, "bool") or sem_s_eq(n, "string")
 }
 
 # _is_const_scalar
@@ -5266,7 +5286,7 @@ function sem_check_static(c: ptr<Sem>, d: i32) {
     if is_fixed {
         let en: string = sem_pt_name(c.t, tys.pt_elem[pt])
         if sem_is_static_primitive(en) == false and sem_ty_kind(c.t, sem_parse_type(c, tys.pt_elem[pt])) != TK_STRUCT {
-            sem_err(c, "Module static '" + name + "' has unsupported array element type '" + en + "': static arrays may only hold primitives (i32/i64/u8/u32/f32/f64/c64/c128/bool)")
+            sem_err(c, "Module static '" + name + "' has unsupported array element type '" + en + "': static arrays may only hold primitives (i8/i16/i32/i64/u8/u16/u32/u64/f32/f64/c64/c128/bool)")
             return
         }
         if sem_nk(c, value) != AST_ARRAY_LIT {
@@ -5292,7 +5312,7 @@ function sem_check_static(c: ptr<Sem>, d: i32) {
             return
         }
     } else {
-        sem_err(c, "Module static '" + name + "' has unsupported type '" + tn + "': module statics must be a primitive (i32/i64/u8/u32/f32/f64/c64/c128/bool/string), a fixed array of primitives or structs, a struct, or ptr<T>")
+        sem_err(c, "Module static '" + name + "' has unsupported type '" + tn + "': module statics must be a primitive (i8/i16/i32/i64/u8/u16/u32/u64/f32/f64/c64/c128/bool/string), a fixed array of primitives or structs, a struct, or ptr<T>")
         return
     }
     let et: i32 = sem_check_expression(c, value)
