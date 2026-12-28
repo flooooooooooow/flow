@@ -273,8 +273,10 @@ function task_entry(arg: ptr<void>) -> void {
     let t: i32 = (arg as i64) as i32
     let mut got: i32 = TASK_FAILED
     if tasks[t].body == null {
-        let run: () -> i32 = task_jobs[t].run
-        got = run()
+        # The name carries the module's prefix: the effect check finds a
+        # call by name, and a program may have a function called `run`.
+        let tasks_job_fn: () -> i32 = task_jobs[t].run
+        got = tasks_job_fn()
     } else {
         got = flow_rt_call_task_fn(tasks[t].body, tasks[t].arg)
     }
