@@ -1,0 +1,12 @@
+# A literal size of at most 16 bytes: a plain memcpy.
++ memcpy((void*)((&b)), (void*)((&a)), 8)
+- flow_mem_memcpy_at((void*)((&b))
+# A size known only at run time, or above 16: the wrapper.
++ flow_mem_memcpy_at((void*)(dst), (void*)(src), n,
++ flow_mem_memcpy_at((void*)(big), (void*)(other), 32,
+# The wrappers and the counting hooks test one flag when profiling is off.
++ static int flow_mem_off = 0;
++ flow_mem_off = !flow_mem_profile_on;
++ if (flow_mem_off) return memcpy(d, s, n);
++ if (flow_mem_off) return;
+exit 0
