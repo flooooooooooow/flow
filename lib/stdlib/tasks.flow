@@ -115,7 +115,7 @@ struct Group {
 
 let mut clock_ms: i64 = 0
 let mut tasks: ptr<Task> = null
-let mut jobs: ptr<TaskJob> = null
+let mut task_jobs: ptr<TaskJob> = null
 let mut ntasks: i32 = 0
 let mut groups: ptr<Group> = null
 let mut ngroups: i32 = 0
@@ -128,7 +128,7 @@ let mut nready: i32 = 0
 
 # The wall clock in milliseconds. A timeval is two words. On macOS the
 # second holds a 32-bit count, so only its low half is read.
-function wall_ms() -> i64 {
+function tasks_wall_ms() -> i64 {
     let tv: array<i64, 2> = [0, 0]
     gettimeofday(&tv[0], null)
     return tv[0] * 1000 + (tv[1] & 4294967295) / 1000
@@ -138,9 +138,9 @@ let mut real_time: bool = false
 let mut real_start: i64 = 0
 
 # The time now. On the real clock it follows the wall clock.
-function now_ms() -> i64 {
+function tasks_clock_ms() -> i64 {
     if real_time {
-        let wall: i64 = wall_ms() - real_start
+        let wall: i64 = tasks_wall_ms() - real_start
         if wall > clock_ms {
             clock_ms = wall
         }
@@ -151,12 +151,12 @@ function now_ms() -> i64 {
 # Start the clock again from 0.
 export function tasks_reset_clock() -> void {
     clock_ms = 0
-    real_start = wall_ms()
+    real_start = tasks_wall_ms()
 }
 
 # Milliseconds since the last tasks_reset_clock().
 export function tasks_now_ms() -> i64 {
-    return now_ms()
+    return tasks_clock_ms()
 }
 
 # Choose the clock, and start it from 0. On the real clock a sleep takes
@@ -168,12 +168,12 @@ export function tasks_real_time(on: bool) -> void {
 }
 
 # Outside any task: let `ms` pass.
-function idle(ms: i64) -> void {
+function tasks_idle(ms: i64) -> void {
     if real_time {
         if ms > 0 {
             usleep((ms * 1000) as u32)
         }
-        now_ms()
+        tasks_clock_ms()
     } else {
         clock_ms = clock_ms + ms
     }
@@ -186,7 +186,7 @@ function tables() -> void {
     flow_fiber_set_maxprocs(1)
     flow_fiber_init()
     tasks = calloc(MAX_TASKS as i64, sizeof<Task>()) as ptr<Task>
-    jobs = calloc(MAX_TASKS as i64, sizeof<TaskJob>()) as ptr<TaskJob>
+    task_jobs = calloc(MAX_TASKS as i64, sizeof<TaskJob>()) as ptr<TaskJob>
     groups = calloc(MAX_GROUPS as i64, sizeof<Group>()) as ptr<Group>
     finished = calloc(MAX_TASKS as i64, 4) as ptr<i32>
     ready = calloc(MAX_TASKS as i64, 4) as ptr<i32>
@@ -216,14 +216,14 @@ function current_task() -> i32 {
 export function task_sleep(ms: i64) -> bool {
     let t: i32 = current_task()
     if t < 0 {
-        idle(ms)
+        tasks_idle(ms)
         return true
     }
     if tasks[t].cancelled {
         return false
     }
     tasks[t].phase = SLEEPING
-    tasks[t].wake = now_ms() + ms
+    tasks[t].wake = tasks_clock_ms() + ms
     flow_fiber_park()
     return !tasks[t].cancelled
 }
@@ -233,11 +233,11 @@ export function task_sleep(ms: i64) -> bool {
 export function task_pause(ms: i64) -> void {
     let t: i32 = current_task()
     if t < 0 {
-        idle(ms)
+        tasks_idle(ms)
         return
     }
     tasks[t].phase = PAUSED
-    tasks[t].wake = now_ms() + ms
+    tasks[t].wake = tasks_clock_ms() + ms
     flow_fiber_park()
 }
 
@@ -273,7 +273,7 @@ function task_entry(arg: ptr<void>) -> void {
     let t: i32 = (arg as i64) as i32
     let mut got: i32 = TASK_FAILED
     if tasks[t].body == null {
-        let run: () -> i32 = jobs[t].run
+        let run: () -> i32 = task_jobs[t].run
         got = run()
     } else {
         got = flow_rt_call_task_fn(tasks[t].body, tasks[t].arg)
@@ -443,11 +443,11 @@ function drive(g: i32) -> void {
             }
             if real_time {
                 # Wait for it on the wall clock.
-                let wait: i64 = next - now_ms()
+                let wait: i64 = next - tasks_clock_ms()
                 if wait > 0 {
                     usleep((wait * 1000) as u32)
                 }
-                now_ms()
+                tasks_clock_ms()
             }
             if clock_ms < next {
                 clock_ms = next
@@ -519,7 +519,7 @@ export function group_add_job(g: i32, job: () -> i32) -> i32 {
         group: g, index: groups[g].count, body: null, arg: 0, fiber: 0 - 1,
         phase: WAITING, wake: 0, cancelled: false, outcome: 0, value: 0
     }
-    jobs[t] = TaskJob { run: job }
+    task_jobs[t] = TaskJob { run: job }
     groups[g].count = groups[g].count + 1
     return g
 }
