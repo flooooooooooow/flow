@@ -5188,7 +5188,7 @@ function sem_check_const(c: ptr<Sem>, d: i32) {
 }
 
 function sem_is_static_primitive(n: string) -> bool {
-    return sem_s_eq(n, "i32") or sem_s_eq(n, "i64") or sem_s_eq(n, "u8") or sem_s_eq(n, "u32") or sem_s_eq(n, "f32") or sem_s_eq(n, "f64") or sem_s_eq(n, "c64") or sem_s_eq(n, "c128") or sem_s_eq(n, "bool") or sem_s_eq(n, "string")
+    return sem_s_eq(n, "i8") or sem_s_eq(n, "i16") or sem_s_eq(n, "i32") or sem_s_eq(n, "i64") or sem_s_eq(n, "u8") or sem_s_eq(n, "u16") or sem_s_eq(n, "u32") or sem_s_eq(n, "u64") or sem_s_eq(n, "f32") or sem_s_eq(n, "f64") or sem_s_eq(n, "c64") or sem_s_eq(n, "c128") or sem_s_eq(n, "bool") or sem_s_eq(n, "string")
 }
 
 # _is_const_scalar
@@ -5286,7 +5286,7 @@ function sem_check_static(c: ptr<Sem>, d: i32) {
     if is_fixed {
         let en: string = sem_pt_name(c.t, tys.pt_elem[pt])
         if sem_is_static_primitive(en) == false and sem_ty_kind(c.t, sem_parse_type(c, tys.pt_elem[pt])) != TK_STRUCT {
-            sem_err(c, "Module static '" + name + "' has unsupported array element type '" + en + "': static arrays may only hold primitives (i32/i64/u8/u32/f32/f64/c64/c128/bool)")
+            sem_err(c, "Module static '" + name + "' has unsupported array element type '" + en + "': static arrays may only hold primitives (i8/i16/i32/i64/u8/u16/u32/u64/f32/f64/c64/c128/bool)")
             return
         }
         if sem_nk(c, value) != AST_ARRAY_LIT {
@@ -5312,7 +5312,7 @@ function sem_check_static(c: ptr<Sem>, d: i32) {
             return
         }
     } else {
-        sem_err(c, "Module static '" + name + "' has unsupported type '" + tn + "': module statics must be a primitive (i32/i64/u8/u32/f32/f64/c64/c128/bool/string), a fixed array of primitives or structs, a struct, or ptr<T>")
+        sem_err(c, "Module static '" + name + "' has unsupported type '" + tn + "': module statics must be a primitive (i8/i16/i32/i64/u8/u16/u32/u64/f32/f64/c64/c128/bool/string), a fixed array of primitives or structs, a struct, or ptr<T>")
         return
     }
     let et: i32 = sem_check_expression(c, value)
