@@ -1,0 +1,6 @@
+@flow_api
+function public_buffer(lanes: span<mut i32>, input_public: i32, input_secret: i32) -> i32 {
+    lanes[0] = 2 * input_public + 10
+    lanes[1] = 5 - 3 * input_public
+    return 7 * input_public - 11
+}

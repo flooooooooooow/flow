@@ -1,0 +1,107 @@
+# Replay checks the finite public projection (return, lane0, lane1) and all
+# recorded cells. It consumes data and never calls the compiled subject.
+import "tools/flow_cli/sys.flow"
+import "tools/doc_examples/sha256.flow"
+import std.process { ProcStrs, proc_args }
+
+const FRAME: i32 = 2
+const MODEL: i32 = 3
+const IDENTITY: i32 = 4
+const RELATION: i32 = 5
+
+function mismatch(pair: string, field: string, expected: string, actual: string) -> i32 {
+    errln(pair + " " + field + " expected=" + expected + " observed=" + actual)
+    return MODEL
+}
+
+function check_trace(bytes: Bytes) -> i32 {
+    let trace: string = bytes.data as string
+    if bytes.len != s_len(trace) or not s_ends(trace, "\n") { return FRAME }
+    let rows: ptr<ProcStrs> = s_lines(trace)
+    if sl_len(rows) != 4098 or not s_eq(sl_get(rows, 0), "public-buffer-v1") or
+        not s_eq(sl_get(rows, 4097), "end") { return FRAME }
+
+    let initial: array<i32, 6> = [101, -29, -1001, 1002, -203, 307]
+    let projection: array<i32, 3> = [15, 11, 12]
+    let labels: array<string, 3> = ["return", "lane0", "lane1"]
+    let mut pairs: i32 = 0
+    let mut comparisons: i32 = 0
+    let mut public_input: i32 = 0
+    while public_input < 16 {
+        let public_id: string = s_itoa(public_input)
+        let expected: array<i32, 3> = [public_input * 7 - 11, 10 + public_input * 2, 5 - public_input * 3]
+        let mut anchor: ptr<ProcStrs> = null
+        let mut secret: i32 = 0
+        while secret < 256 {
+            let secret_id: string = s_itoa(secret)
+            let fields: ptr<ProcStrs> = s_split(sl_get(rows, pairs + 1), 124)
+            if sl_len(fields) != 16 or not s_eq(sl_get(fields, 0), "case") or
+                not s_eq(sl_get(fields, 1), public_id) or not s_eq(sl_get(fields, 2), secret_id) { return FRAME }
+            let pair: string = "public=" + public_id + " secret=" + secret_id
+            let mut cell: i32 = 0
+            while cell < 6 {
+                let want: string = s_itoa(initial[cell])
+                let before: string = sl_get(fields, 3 + cell)
+                if not s_eq(before, want) { return mismatch(pair, "before cell" + s_itoa(cell), want, before) }
+                if cell < 2 or cell > 3 {
+                    let after: string = sl_get(fields, 9 + cell)
+                    if not s_eq(after, want) { return mismatch(pair, "after cell" + s_itoa(cell), want, after) }
+                }
+                cell = cell + 1
+            }
+            if secret == 0 { anchor = fields }
+            let mut index: i32 = 0
+            while index < 3 {
+                let observed: string = sl_get(fields, projection[index])
+                let at_zero: string = sl_get(anchor, projection[index])
+                if secret != 0 and not s_eq(observed, at_zero) {
+                    errln(pair + " anchor=0 " + labels[index] + " expected=" + at_zero + " observed=" + observed)
+                    return RELATION
+                }
+                let want: string = s_itoa(expected[index])
+                if not s_eq(observed, want) { return mismatch(pair, labels[index], want, observed) }
+                index = index + 1
+            }
+            if secret != 0 { comparisons = comparisons + 1 }
+            pairs = pairs + 1
+            secret = secret + 1
+        }
+        public_input = public_input + 1
+    }
+    outln(s_itoa(pairs) + " calls, " + s_itoa(comparisons) + " zero-anchor comparisons of return and both lanes")
+    return 0
+}
+
+function hashes(dir: string, names: string) -> string {
+    let files: ptr<ProcStrs> = s_words(names)
+    let mut result: string = ""
+    let mut i: i32 = 0
+    while i < sl_len(files) {
+        let name: string = sl_get(files, i)
+        let bytes: Bytes = read_bytes(dir + "/" + name)
+        if bytes.len <= 0 { return "" }
+        result = result + name + " " + sha256_hex_bytes(bytes.data, bytes.len) + "\n"
+        i = i + 1
+    }
+    return result
+}
+
+function main() -> i32 {
+    let args: ptr<ProcStrs> = proc_args()
+    if sl_len(args) != 4 { return IDENTITY }
+    let trusted: Bytes = read_bytes(sl_get(args, 0))
+    let dir: string = sl_get(args, 1)
+    let replay_dir: string = sl_get(args, 2)
+    let trace: Bytes = read_bytes(sl_get(args, 3))
+    if trusted.len <= 0 or trace.len <= 0 { return IDENTITY }
+    let subject_ids: string = hashes(dir, "subject.flow observe.c subject.c subject.h subject.o observe")
+    let replay_ids: string = hashes(replay_dir, "replay.flow replay.c replay")
+    let manifest: string = trusted.data as string
+    let observed: string = subject_ids + replay_ids + "trace " + sha256_hex_bytes(trace.data, trace.len) + "\n"
+    if s_eq(subject_ids, "") or s_eq(replay_ids, "") or trusted.len != s_len(manifest) or
+        not s_eq(manifest, observed) {
+        errln("artifact identity mismatch")
+        return IDENTITY
+    }
+    return check_trace(trace)
+}
