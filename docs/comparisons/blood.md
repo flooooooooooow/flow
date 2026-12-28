@@ -902,7 +902,7 @@ function test_all() -> i32 {
 </div>
 </div>
 
-Flow has the same four blocks: `all { }`, `race { }`, `race_ok { }` and `scope(n) { }`. Each task runs on its own fiber, sleeps with `task_sleep`, and cleans up with `defer` when it is cancelled. The blocks are short for calls of `lib/stdlib/tasks.flow`, which schedules the fibers on a virtual clock. The two services are Flow effects. All four of Blood's timelines are asserted to the millisecond: 26, 20, 34 and 56 ms. Two limits remain. A task is a call of a function that takes one `i32` and returns a status, where Blood takes any expression and gives back a tuple of typed values. The clock is virtual only, where Blood can swap in a real one.
+Flow has the same four blocks: `all { }`, `race { }`, `race_ok { }` and `scope(n) { }`. Each task runs on its own fiber, sleeps with `task_sleep`, and cleans up with `defer` when it is cancelled. The blocks are short for calls of `lib/stdlib/tasks.flow`, which schedules the fibers on a virtual clock. The two services are Flow effects. All four of Blood's timelines are asserted to the millisecond: 26, 20, 34 and 56 ms. Two limits remain: a task is a call of a function that takes one `i32` and returns a status, where Blood takes any expression and gives back a tuple of typed values, and the clock is virtual only, where Blood can swap in a real one.
 
 ## zero unsafe
 
