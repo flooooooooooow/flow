@@ -19,6 +19,14 @@ the ports. Each one below adds syntax or semantics, so each needs a decision
 before work on the compiler starts. The full list, with the file that shows
 each gap, is in [#2199](https://github.com/flooooooooooow/flow/issues/2199).
 
+**Decision (owner, 2026-12-28):** build all of them, with syntax where syntax
+makes the program shorter. The owner's words: "we want to improve flow so
+that there is absolutely NO reason to use blood over flow. make syntax changes
+so we can beat blood as well." The recommendation under each item is the
+starting design. Item 4 goes straight to block syntax. Each item ships as its
+own pull request against #2199, and `docs/comparisons/blood.md` records the
+line counts as they fall.
+
 1. **Derive.** Blood's `@derive(std.Json)` runs a function at compile time
    that reads a struct's fields and writes code.
    - Option A: a fixed set of built-in derives (`Json`, `SoA`, `Eq`, `Cli`),
