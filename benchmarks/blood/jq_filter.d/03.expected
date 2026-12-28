@@ -1,0 +1,99 @@
+{
+  "id": 1,
+  "level": "info",
+  "status": 500,
+  "ms": 601,
+  "user": "u52692",
+  "path": "/api/v1/items/800",
+  "shard": 48,
+  "ok": false,
+  "message": "request 1 completed"
+}
+{
+  "id": 2,
+  "level": "error",
+  "status": 200,
+  "ms": 143,
+  "user": "u52288",
+  "path": "/api/v1/items/3742",
+  "shard": 38,
+  "ok": true,
+  "message": "request 2 completed"
+}
+{
+  "id": 3,
+  "level": "error",
+  "status": 500,
+  "ms": 431,
+  "user": "u14326",
+  "path": "/api/v1/items/3530",
+  "shard": 26,
+  "ok": false,
+  "message": "request 3 completed"
+}
+{
+  "id": 4,
+  "level": "error",
+  "status": 200,
+  "ms": 719,
+  "user": "u56158",
+  "path": "/api/v1/items/4218",
+  "shard": 2,
+  "ok": true,
+  "message": "request 4 completed"
+}
+{
+  "id": 5,
+  "level": "warn",
+  "status": 200,
+  "ms": 494,
+  "user": "u23272",
+  "path": "/api/v1/items/2093",
+  "shard": 37,
+  "ok": true,
+  "message": "request 5 completed"
+}
+{
+  "id": 6,
+  "level": "warn",
+  "status": 200,
+  "ms": 794,
+  "user": "u62740",
+  "path": "/api/v1/items/4793",
+  "shard": 41,
+  "ok": true,
+  "message": "request 6 completed"
+}
+{
+  "s": "tab\there \"q\" é 😀 \u0001",
+  "arr": [
+    1,
+    [
+      2,
+      {}
+    ],
+    []
+  ],
+  "o": {},
+  "n": -1.50,
+  "t": true,
+  "z": null
+}
+"top"
+[
+  1,
+  "two",
+  null,
+  {
+    "id": 9,
+    "status": 503
+  }
+]
+17
+{
+  "id": 7,
+  "status": 200,
+  "level": "info",
+  "ms": 5,
+  "ok": true
+}
