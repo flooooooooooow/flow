@@ -87,6 +87,7 @@ run_mlir_arith out mlir-run compiler/fixtures/mlir/arith.flow
 run_mlir_control out mlir-run compiler/fixtures/mlir/control.flow
 run_mlir_loops out mlir-run compiler/fixtures/mlir/loops.flow
 run_mlir_closures out mlir-run compiler/fixtures/mlir/closures.flow
+run_mlir_literal_beside_generic out mlir-run tests/mlir_commands/fixtures/literal_beside_generic.flow
 run_mlir_effects out mlir-run compiler/fixtures/mlir/effects.flow
 run_mlir_match out mlir-run compiler/fixtures/mlir/match_enums.flow
 # A program with @cEmbed C: the link takes the C file written beside the .mlir.
