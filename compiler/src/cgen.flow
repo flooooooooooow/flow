@@ -3155,10 +3155,20 @@ function flowc_cgen_infer_arg_type(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8
     # A field, an element, a call: the type the emitter works out for the
     # expression. A module of a bundle has no bound overload from the type
     # checker to go by, so `same(a.name, b.name)` is picked here.
-    if kind == AST_FIELD_ACCESS or kind == AST_INDEX or kind == AST_CALL or kind == AST_UNARY {
+    if kind == AST_FIELD_ACCESS or kind == AST_INDEX or kind == AST_CALL {
         let ety: i32 = flowc_cgen_expr_type_node(w, arena, src, arg_id)
         if ety != AST_NONE and arena.nodes[ety].kind == AST_TYPE {
             return ety
+        }
+    }
+    # -x has the type of x, and !x is a bool.
+    if kind == AST_UNARY {
+        if arena.nodes[arg_id].ival == TOK_MINUS {
+            return flowc_cgen_infer_arg_type(w, arena, src, arena.nodes[arg_id].a)
+        }
+        if arena.nodes[arg_id].ival == TOK_BANG or arena.nodes[arg_id].ival == KW_NOT {
+            let bool_name: array<u8, 5> = [98, 111, 111, 108, 0]
+            return flowc_cgen_find_type_by_name(arena, src, &bool_name[0])
         }
     }
     return AST_NONE
