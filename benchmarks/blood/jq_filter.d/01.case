@@ -1,0 +1,3 @@
+-c
+0
+select(.status >= 400) | {id, level, ms}

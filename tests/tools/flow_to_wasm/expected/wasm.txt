@@ -9,4 +9,4 @@
 --- exit 0
 --- emcc
 argv: [--version]
-argv: [out/wasm/hello.c] [-o] [out/wasm/hello.js] [-s] [WASM=1] [-s] [EXPORTED_FUNCTIONS=['_main']] [-s] [EXPORTED_RUNTIME_METHODS=['ccall','cwrap']] [-s] [ALLOW_MEMORY_GROWTH=1] [-O3]
+argv: [out/wasm/hello.c] [-o] [out/wasm/hello.js] [-s] [WASM=1] [-s] [EXPORTED_FUNCTIONS=['_main']] [-s] [EXPORTED_RUNTIME_METHODS=['ccall','cwrap']] [-s] [ALLOW_MEMORY_GROWTH=1] [-O3] [-fwrapv]

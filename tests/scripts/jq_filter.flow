@@ -1,0 +1,102 @@
+# benchmarks/blood/jq_filter.flow is a jq subset. Its output is checked
+# against what jq printed.
+#
+# benchmarks/blood/jq_filter.d/ holds one input and a set of cases. A
+# `.case` file has three lines: the options (or `-` for none), the exit
+# status and the filter. The `.expected` file beside it is the stdout of jq
+# 1.7.1 for that filter on input.json. The input has records with escapes,
+# nested arrays and objects, and values that are not objects, so a filter
+# that indexes them fails part of the way through as jq's does.
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+const CASES: string = "benchmarks/blood/jq_filter.d"
+
+# Run one case; T_PASS when the status and the bytes of stdout are jq's.
+function run_case(path: string) -> i32 {
+    let lines: ptr<ProcStrs> = s_lines(read_text(path))
+    if sl_len(lines) < 3 {
+        outln(path + ": expected three lines")
+        return T_FAIL
+    }
+    let argv: ptr<ProcStrs> = s_words("./flow tool benchmarks/blood/jq_filter.flow")
+    if not s_eq(sl_get(lines, 0), "-") {
+        sl_push(argv, sl_get(lines, 0))
+    }
+    sl_push(argv, sl_get(lines, 2))
+    sl_push(argv, CASES + "/input.json")
+    let rc: i32 = t_run_argv(argv)
+    if rc != s_atoi(sl_get(lines, 1), 0 - 1) {
+        outln(path + ": status " + s_itoa(rc) + ", jq's was " + sl_get(lines, 1))
+        t_cat(t_err())
+        return T_FAIL
+    }
+    if not a_file_is(t_out(), read_text(s_replace(path, ".case", ".expected"))) {
+        outln(path + ": output differs from jq's for " + sl_get(lines, 2))
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function check_every_case_matches_jq() -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    let cases: ptr<ProcStrs> = glob_suffix(CASES, ".case")
+    if sl_len(cases) < 19 {
+        outln("expected at least 19 cases in " + CASES + ", found " + s_itoa(sl_len(cases)))
+        return T_FAIL
+    }
+    let mut i: i32 = 0
+    while i < sl_len(cases) {
+        if run_case(sl_get(cases, i)) != T_PASS {
+            return T_FAIL
+        }
+        i = i + 1
+    }
+    return T_PASS
+}
+
+# Run with one filter and check the status alone.
+function status_of(filter: string, file: string) -> i32 {
+    let argv: ptr<ProcStrs> = s_words("./flow tool benchmarks/blood/jq_filter.flow")
+    sl_push(argv, filter)
+    sl_push(argv, file)
+    return t_run_argv(argv)
+}
+
+# A filter outside the subset is refused with status 3, input that is not
+# JSON with status 2, and neither prints a result.
+function check_refusals() -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    if not a_eq_int(status_of(".a + 1", CASES + "/input.json"), 3, "arithmetic is not in the subset") {
+        return T_FAIL
+    }
+    if not a_file_is(t_out(), "") {
+        return T_FAIL
+    }
+    if not a_eq_int(status_of("map(.id)", CASES + "/input.json"), 3, "map is not in the subset") {
+        return T_FAIL
+    }
+    let bad: string = t_tmp() + "/bad.json"
+    let _w: bool = write_text(bad, "{\"a\": }\n")
+    if not a_eq_int(status_of(".", bad), 2, "input that is not JSON") {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("jq_filter")
+    t_start()
+    t_end("every_case_matches_jq", check_every_case_matches_jq())
+    t_start()
+    t_end("refusals", check_refusals())
+    t_done()
+    return 0
+}

@@ -1,7 +1,10 @@
 import "tests/scripts/fixtures/vs_authored_import/source.flow"
 import "tests/scripts/fixtures/vs_executable_x86/authored_typed.flow"
 import "tests/scripts/fixtures/vs_executable_x86/authored_llvm.flow"
+import "tests/scripts/fixtures/vs_executable_x86/authored_machine.flow"
 import "tools/flow_cli/sys.flow"
+import "tools/vs_executable/io.flow"
+import "tools/vs_executable_x86/elf.flow"
 
 export const IMPORT_DOMAIN: i32 = 256
 export const IMPORT_ROW_SIZE: i32 = 4
@@ -93,6 +96,42 @@ function import_compare(c: ptr<ImportClosure>, source: ptr<ImportValues>, other:
     return ""
 }
 
+export function import_assertion_count(c: ptr<ImportClosure>) -> i32 {
+    let mut count: i32 = 0
+    for i in 0..c.count { count = count + c.functions[i].assertions.assertion_count }
+    return count
+}
+
+function import_assertion_witness(c: ptr<ImportClosure>, source: ptr<ImportValues>) -> string {
+    for i in 0..c.count {
+        let f: ptr<ImportFunction> = &c.functions[i]
+        let sig: AuthoredSignature = AuthoredSignature { symbol: f.symbol, parameter: f.parameter, second: "" }
+        for input in 0..IMPORT_DOMAIN {
+            let narrowed: i32 = source.arguments[i * IMPORT_DOMAIN + input] as i32
+            let witness: string = authored_assertion_witness_pair(&f.assertions, input, narrowed, sig)
+            if witness != "" {
+                return "assertion " + c.names[i] + " " + f.symbol + " " + s_from(witness, s_len("refuted: "))
+            }
+        }
+    }
+    return ""
+}
+
+export function import_native(c: ptr<ImportClosure>, elf: Bytes) -> string {
+    let span: X86ElfSpan = x86_elf_named_span(elf.data, elf.len, c.functions[0].symbol)
+    if span.offset < 0 { return "unsupported linked ELF entry: " + span.error }
+    for input in 0..IMPORT_DOMAIN {
+        let observed: i32 = authored_machine_eval(&elf.data[span.offset], span.size, input as u8)
+        if observed < 0 { return "unsupported x86-64 entry instructions" }
+        let expected: i32 = import_approved_result(c, input)
+        if observed != expected {
+            return "linked entry return " + import_witness(c, 0, input) +
+                ": expected " + s_itoa(expected) + ", observed " + s_itoa(observed)
+        }
+    }
+    return ""
+}
+
 export function import_model(c: ptr<ImportClosure>, mlir: Bytes, raw: Bytes, rows: Bytes) -> string {
     let mut symbols: [string; 3]
     for i in 0..c.count { symbols[i] = c.functions[c.count - 1 - i].symbol }
@@ -104,6 +143,8 @@ export function import_model(c: ptr<ImportClosure>, mlir: Bytes, raw: Bytes, row
     let mut typed_values: ImportValues
     let mut llvm_values: ImportValues
     import_source_values(c, &source)
+    let proof: string = import_assertion_witness(c, &source)
+    if proof != "" { return proof }
     import_ir_values(c, &typed[0], &llvm[0], &typed_values, &llvm_values)
     let typed_error: string = import_compare(c, &source, &typed_values, "typed")
     if typed_error != "" { return typed_error }
