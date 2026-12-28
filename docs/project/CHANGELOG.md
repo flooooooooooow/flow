@@ -482,6 +482,9 @@ All notable changes to FLOW will be documented in this file.
   error. The MLIR backend now links a program's `flow.toml` `[native]` sources, libraries
   and frameworks, as the C backend does, and honours `FLOW_OPT_LEVEL` in its link step,
   which a hardcoded `-O2` overrode. Covered by `tests/scripts/run_program_args.flow`.
+- Compiler: flowc reads a module of ordinary size in less time and memory. It used to fill in 262,144
+  empty syntax tree nodes before parsing each one. A program of 16 modules compiles to C in about 125 ms,
+  from 190.
 - GPU: `flow gpu-tune SPEC` expands a `.flow.in` kernel template over
   every combination of its `param` values, soft-runs each variant against
   its own CPU build, ranks the passing ones by the `flow gpu-report` model,
