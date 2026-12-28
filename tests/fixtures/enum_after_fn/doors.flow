@@ -1,0 +1,12 @@
+# A function, then an enum, then a caller of the function, for the MLIR
+# case run_mlir_enum_after_fn. The module has no extern block.
+
+export function one() -> i32 {
+    return 1
+}
+
+export enum Door { Open, Closed }
+
+export function door_count() -> i32 {
+    return one() + one()
+}
