@@ -18634,6 +18634,40 @@ function mn_scan_expr(m: ptr<Mlg>, mo: ptr<Mono>, e: i32) {
 }
 
 # Python _scan_block / _scan_statement.
+# 1 when a match arm's body `n` is a statement the walkers below handle as
+# one. A block and an expression are told apart from these by the caller.
+function mn_arm_is_stmt(m: ptr<Mlg>, n: i32) -> i32 {
+    let k: i32 = mlg_kind(m, n)
+    if k == AST_LET or k == AST_RETURN or k == AST_ASSIGN or k == AST_IF or k == AST_WHILE or k == AST_FOR or k == AST_EXPR_STMT or k == AST_MATCH {
+        return 1
+    }
+    return 0
+}
+
+# A `match` statement: the scrutinee, each arm's guard and each arm's body.
+# Without this a generic call, literal or type inside an arm was never
+# requested.
+function mn_scan_match(m: ptr<Mlg>, mo: ptr<Mono>, st: i32) {
+    mn_scan_expr(m, mo, m[0].arena.nodes[st].a)
+    let mut arm: i32 = m[0].arena.nodes[st].b
+    while arm != AST_NONE {
+        if mlg_kind(m, arm) == AST_MATCH_ARM_EXT {
+            mn_scan_expr(m, mo, m[0].arena.nodes[arm].c)
+        }
+        let body: i32 = m[0].arena.nodes[arm].b
+        if body != AST_NONE and body >= 0 {
+            if mlg_kind(m, body) == AST_BLOCK {
+                mn_scan_block(m, mo, body)
+            } elif mn_arm_is_stmt(m, body) == 1 {
+                mn_scan_stmt(m, mo, body)
+            } else {
+                mn_scan_expr(m, mo, body)
+            }
+        }
+        arm = m[0].arena.nodes[arm].next
+    }
+}
+
 function mn_scan_block(m: ptr<Mlg>, mo: ptr<Mono>, blk: i32) {
     if blk == AST_NONE or blk < 0 {
         return
@@ -18689,8 +18723,16 @@ function mn_scan_stmt(m: ptr<Mlg>, mo: ptr<Mono>, st: i32) {
         mn_scan_block(m, mo, st)
         return
     }
+    if k == AST_MATCH {
+        mn_scan_match(m, mo, st)
+        return
+    }
     if k == AST_EXPR_STMT {
         let ek: i32 = mlg_kind(m, a)
+        if ek == AST_MATCH {
+            mn_scan_match(m, mo, a)
+            return
+        }
         if ek == AST_CALL or ek == AST_BINOP or ek == AST_UNARY or ek == AST_FIELD_ACCESS or ek == AST_INDEX or ek == AST_STRUCT_LIT or ek == AST_CAST or ek == AST_IDENT or ek == AST_INT or ek == AST_FLOAT or ek == AST_BOOL or ek == AST_STRING {
             mn_scan_expr(m, mo, a)
         }
@@ -19142,6 +19184,42 @@ function mn_subst_block(m: ptr<Mlg>, mo: ptr<Mono>, blk: i32, tps: ptr<i32>, ntp
     return nb
 }
 
+# A `match` statement inside a generic function: a copy whose scrutinee,
+# guards and arm bodies carry the instantiation's types. The patterns are
+# shared. Without this an arm kept `make<T>(x)` as written.
+function mn_subst_match(m: ptr<Mlg>, mo: ptr<Mono>, st: i32, tps: ptr<i32>, ntp: i32, targs: ptr<i32>) -> i32 {
+    let nm: i32 = mn_copy(m, st)
+    m[0].arena.nodes[nm].a = mn_subst_expr(m, mo, m[0].arena.nodes[st].a, tps, ntp, targs)
+    let mut head: i32 = AST_NONE
+    let mut tail: i32 = AST_NONE
+    let mut arm: i32 = m[0].arena.nodes[st].b
+    while arm != AST_NONE {
+        let ac: i32 = mn_copy(m, arm)
+        if mlg_kind(m, arm) == AST_MATCH_ARM_EXT {
+            m[0].arena.nodes[ac].c = mn_subst_expr(m, mo, m[0].arena.nodes[arm].c, tps, ntp, targs)
+        }
+        let body: i32 = m[0].arena.nodes[arm].b
+        if body != AST_NONE and body >= 0 {
+            if mlg_kind(m, body) == AST_BLOCK {
+                m[0].arena.nodes[ac].b = mn_subst_block(m, mo, body, tps, ntp, targs)
+            } elif mn_arm_is_stmt(m, body) == 1 {
+                m[0].arena.nodes[ac].b = mn_subst_stmt(m, mo, body, tps, ntp, targs)
+            } else {
+                m[0].arena.nodes[ac].b = mn_subst_expr(m, mo, body, tps, ntp, targs)
+            }
+        }
+        if head == AST_NONE {
+            head = ac
+        } else {
+            m[0].arena.nodes[tail].next = ac
+        }
+        tail = ac
+        arm = m[0].arena.nodes[arm].next
+    }
+    m[0].arena.nodes[nm].b = head
+    return nm
+}
+
 function mn_subst_stmt(m: ptr<Mlg>, mo: ptr<Mono>, st: i32, tps: ptr<i32>, ntp: i32, targs: ptr<i32>) -> i32 {
     let k: i32 = mlg_kind(m, st)
     let a: i32 = m[0].arena.nodes[st].a
@@ -19153,9 +19231,17 @@ function mn_subst_stmt(m: ptr<Mlg>, mo: ptr<Mono>, st: i32, tps: ptr<i32>, ntp: 
         m[0].arena.nodes[n].b = mn_subst_expr(m, mo, b, tps, ntp, targs)
         return n
     }
+    if k == AST_MATCH {
+        return mn_subst_match(m, mo, st, tps, ntp, targs)
+    }
     if k == AST_RETURN or k == AST_EXPR_STMT {
         if k == AST_EXPR_STMT {
             let ek: i32 = mlg_kind(m, a)
+            if ek == AST_MATCH {
+                let nm: i32 = mn_copy(m, st)
+                m[0].arena.nodes[nm].a = mn_subst_match(m, mo, a, tps, ntp, targs)
+                return nm
+            }
             if ek != AST_CALL and ek != AST_BINOP and ek != AST_UNARY and ek != AST_FIELD_ACCESS and ek != AST_INDEX and ek != AST_STRUCT_LIT and ek != AST_CAST and ek != AST_IDENT and ek != AST_INT and ek != AST_FLOAT and ek != AST_BOOL and ek != AST_STRING {
                 return st
             }
@@ -19550,6 +19636,36 @@ function mn_rewrite_stmt(m: ptr<Mlg>, mo: ptr<Mono>, st: i32) {
     if k == AST_BLOCK {
         mn_rewrite_block(m, mo, st)
         return
+    }
+    if k == AST_MATCH {
+        mn_rewrite_match(m, mo, st)
+        return
+    }
+    if k == AST_EXPR_STMT and a != AST_NONE and mlg_kind(m, a) == AST_MATCH {
+        mn_rewrite_match(m, mo, a)
+        return
+    }
+}
+
+# A `match` statement in a function that is not generic (mn_scan_match).
+function mn_rewrite_match(m: ptr<Mlg>, mo: ptr<Mono>, st: i32) {
+    mn_rewrite_expr(m, mo, m[0].arena.nodes[st].a)
+    let mut arm: i32 = m[0].arena.nodes[st].b
+    while arm != AST_NONE {
+        if mlg_kind(m, arm) == AST_MATCH_ARM_EXT {
+            mn_rewrite_expr(m, mo, m[0].arena.nodes[arm].c)
+        }
+        let body: i32 = m[0].arena.nodes[arm].b
+        if body != AST_NONE and body >= 0 {
+            if mlg_kind(m, body) == AST_BLOCK {
+                mn_rewrite_block(m, mo, body)
+            } elif mn_arm_is_stmt(m, body) == 1 {
+                mn_rewrite_stmt(m, mo, body)
+            } else {
+                mn_rewrite_expr(m, mo, body)
+            }
+        }
+        arm = m[0].arena.nodes[arm].next
     }
 }
 
