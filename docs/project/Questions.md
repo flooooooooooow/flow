@@ -135,6 +135,23 @@ line counts as they fall.
 
 **Answer:** decided by the owner on 2026-12-28. See the decision above.
 
+### Should `flow run` and `flow compile` stop at a type error by default? (#2276)
+
+**Context:** A plain `flow run` or `flow compile` reports a type error as a
+warning and builds the program: `FLOWC_LENIENT` defaults to 1. `flow
+test-lang`, `flow test --strict` and the MLIR path are strict, so a program
+can pass `flow run` and fail the test suite on its first type error. The
+lifetime rules for spans and pointers run in strict mode only.
+
+- Option A: strict by default, with `--lenient` for the old behaviour. It
+  is a compatibility break: a program that builds today with a type warning
+  stops building.
+- Option B: keep the default and add `--strict` to both commands.
+- Recommended: A, after one release in which B has shipped and the warning
+  says the default will change.
+
+B is built (#2288). A needs the owner's decision.
+
 ### When are constant array initializers evaluated? (#2126)
 
 The type checker accepts a constant array initializer that calls a function.
