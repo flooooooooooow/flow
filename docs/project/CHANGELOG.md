@@ -4,6 +4,21 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- Language: a `List`, or any type with `items()`, can be given to a parameter `&[T]`, and `s.len` is
+  the length of a string. `(*xs)[i]` with `xs` a pointer to a list is an item of it. Covered by
+  `tests/cgen/list_as_span.flow`.
+- Compiler: `xs[a..b]` stops the program when it does not lie inside `xs`, as `xs[i]` does. Covered
+  by `tests/cgen/slice_bounds.flow` and `slice_out_of_bounds.flow`.
+- Compiler: a `List<&[T]>` works on both backends. Covered by `tests/cgen/list_of_spans.flow`.
+- Compiler: `return s`, with `s` a struct that holds a span of a local array, is an error. So is a
+  call of what a call gives when that is no function. `-x` of an `i8` or an `i16` has the type of `x`
+  on the C backend too. Covered by `tests/cgen/span_struct_escape.flow`, `call_of_value.flow` and
+  `narrow_negate.flow`.
+- Tools: the compiler cache keeps the 16 newest builds and those of the last two hours. It kept one
+  of 4 MB for every change to the compiler. `parity_mlir` removes its 0.9 GB of output when it passes.
+- Compiler: a call of a method that does not exist names the type, `i32 has no method 'half'`.
+  A field asked of an item of a pointer to a list, and an `impl Stack<T>` without `impl<T>`, say what
+  to write. Covered by `tests/cgen/method_mistakes.flow`.
 - Compiler: a function that gives a value and can end without a `return` is an error. The C backend
   warned and the MLIR backend said nothing. A struct with two fields of one name, an enum with two
   variants of one name and a struct that holds itself are errors too. `&T` as a parameter type was

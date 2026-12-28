@@ -1,0 +1,4 @@
+struct S { xs: &[i32] }
+function bad() -> S { let local = [1, 2, 3] let s = S { xs: local } return s }
+function good(xs: &[i32]) -> S { let s = S { xs: xs } return s }
+function main() -> i32 { return 0 }

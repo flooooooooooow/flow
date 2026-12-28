@@ -2,9 +2,9 @@ module {
 llvm.func @printf(!llvm.ptr, ...) -> i32
 llvm.mlir.global internal constant @str_0("%d\0A\00") {addr_space = 0 : i32} : !llvm.array<4 x i8>
 func.func @merges(%arg0: i32) -> i32 {
-%v1 = llvm.mlir.undef : i32
+%v1 = llvm.mlir.zero : i32
 %v2 = arith.constant 0 : i32
-%v3 = llvm.mlir.undef : i32
+%v3 = llvm.mlir.zero : i32
 %v4 = arith.constant 0 : i32
 cf.br ^b1(%v2, %v4 : i32, i32)
 ^b1(%v5: i32, %v6: i32):
@@ -103,7 +103,7 @@ cf.br ^b18(%v72 : i32)
 func.return %v73 : i32
 }
 func.func @pick(%arg0: i32) -> i32 {
-%v74 = llvm.mlir.undef : i32
+%v74 = llvm.mlir.zero : i32
 %v75 = arith.constant 2 : i32
 %v76 = arith.cmpi sgt, %arg0, %v75 : i32
 %v77 = scf.if %v76 -> (i32) {

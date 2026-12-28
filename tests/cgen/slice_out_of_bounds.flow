@@ -1,0 +1,10 @@
+struct Row { xs: array<i32, 4> }
+function sum(s: &[i32]) -> i32 { let mut t = 0 for x in s { t += x } return t }
+function cut(s: &[i32], a: i32, b: i32) -> i32 { return sum(s[a..b]) }
+function main() -> i32 {
+    let a = [1, 2, 3, 4]
+    let r = Row { xs: [5, 6, 7, 8] }
+    let n = 5
+    println(cut(a[..2], 0, 3))
+    return 0
+}

@@ -1,0 +1,6 @@
+exit 0
+stdout 2 2 2
+stdout 3
+stdout 3
+stdout 3
+stdout 2

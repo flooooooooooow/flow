@@ -1,0 +1,4 @@
+exit 0
+stdout -128 neg
+stdout -200 -128 -1 -128 -5 -128 5
+stdout -128 -127

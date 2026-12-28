@@ -38,6 +38,7 @@ import .parser { Parser, flowc_parser_new, flowc_parse_expr }
 import .sem_cheader { sem_header_names }
 import .program_names { program_names_plain }
 import .sem_lint { sem_lint_on, sem_lint_program, sem_own_check, sem_own_let }
+import .src_scan { scan_skip, scan_word_is }
 import .sem_util {
     SemIntVec, SemStrVec, SemStrMap, SemPtrVec,
     sem_s_len, sem_s_eq, sem_s_starts, sem_s_ends, sem_s_byte, sem_s_slice, sem_s_from, sem_s_span, sem_s_span_is,
@@ -2767,7 +2768,7 @@ function sem_check_function_call(c: ptr<Sem>, name: string, args: ptr<SemIntVec>
             }
             return 0 - 1
         } elif c.strict {
-            sem_err(c, "Undefined function '" + name + "'")
+            sem_no_function(c, name, args)
         }
         # Unknown, so that a use of the result is not a second error.
         return 0 - 1
@@ -3498,7 +3499,15 @@ function sem_check_field_access(c: ptr<Sem>, e: i32) -> i32 {
         }
     }
     if c.strict {
-        sem_err(c, "Field '" + field + "' not found on type " + sem_tstr(c, ot))
+        let mut hint: string = ""
+        let of: i32 = sem_na(c, e)
+        if sem_nk(c, of) == AST_INDEX and sem_nk(c, sem_na(c, of)) == AST_IDENT {
+            let through: i32 = sem_check_expression(c, sem_na(c, of))
+            if through >= 0 and sem_tkind(c, through) == TK_POINTER and sem_s_starts(sem_tstr(c, ot), "List_") {
+                hint = ": '" + sem_nname(c, sem_na(c, of)) + "' is a pointer to a list, so an item is `(*" + sem_nname(c, sem_na(c, of)) + ")[i]`"
+            }
+        }
+        sem_err(c, "Field '" + field + "' not found on type " + sem_tstr(c, ot) + hint)
     }
     return sem_tmk(c, TK_UNKNOWN)
 }
@@ -4150,6 +4159,15 @@ function sem_check_expression_stmt(c: ptr<Sem>, e: i32, stmt: i32) -> i32 {
         return sem_check_unary_op(c, e)
     }
     if k == AST_CALL {
+        # `g(1)(2)`. Inference has rewritten the calls of what is a function.
+        let of: i32 = sem_ncc(c, e)
+        if of != AST_NONE and sem_nk(c, of) == AST_CALL {
+            let t: i32 = sem_check_expression(c, of)
+            if t >= 0 and sem_tkind(c, t) != TK_FUNCTION and sem_tkind(c, t) != TK_UNKNOWN {
+                sem_err(c, "this call gives " + sem_tstr(c, t) + ", which cannot be called")
+                return 0 - 1
+            }
+        }
         return sem_check_call(c, e, stmt)
     }
     if k == AST_STRUCT_LIT {
@@ -4388,6 +4406,26 @@ function sem_record_rt_safe_binding(c: ptr<Sem>, expr: i32, actual: i32, expecte
 # ---------------------------------------------------------------------------
 
 # A block with a scope of its own: its names end with it.
+# `name(args)` calls nothing. Written `x.name()`, x has no such method.
+function sem_no_function(c: ptr<Sem>, name: string, args: ptr<SemIntVec>) {
+    if args.len > 0 {
+        let at: i32 = c.ar.nodes[args.data[0]].end
+        let mut i: i32 = scan_skip(c.src, at, at + 256)
+        if c.src[i] == 46 and scan_word_is(c.src, scan_skip(c.src, i + 1, i + 256), i + 256, name) {
+            let had: i32 = sem_sv_len(c.errors)
+            let ty: i32 = sem_check_expression(c, args.data[0])
+            if sem_sv_len(c.errors) > had {
+                return
+            }
+            if ty >= 0 and sem_tkind(c, ty) != TK_UNKNOWN {
+                sem_err(c, sem_tstr(c, ty) + " has no method '" + name + "'")
+                return
+            }
+        }
+    }
+    sem_err(c, "Undefined function '" + name + "'")
+}
+
 # Whether a loop over block b can be left with a `break` of its own.
 function sem_breaks(c: ptr<Sem>, s: i32) -> bool {
     if s < 0 or s == AST_NONE {
@@ -4545,7 +4583,12 @@ function sem_undeclared_in(c: ptr<Sem>, ty: i32) -> string {
 function sem_check_named_type(c: ptr<Sem>, ty: i32, what: string) {
     let und: string = sem_undeclared_in(c, ty)
     if sem_s_len(und) > 0 {
-        sem_err(c, what + " unknown type '" + und + "', which is not declared in this scope")
+        # `impl Stack<T>` declares no T.
+        let one: bool = sem_s_len(und) == 1 and sem_s_byte(und, 0) >= 65 and sem_s_byte(und, 0) <= 90
+        let fname: string = if c.current_function_name as ptr<u8> == null { "" } else { c.current_function_name }
+        let own: string = sem_s_slice(fname, 0, sem_s_index_byte(fname, 95) + 1)
+        let method: bool = sem_s_len(own) > 0 and sem_s_starts(fname, own + own)
+        sem_err(c, what + " unknown type '" + und + "', which is not declared in this scope" + (if one and method { ": write `impl<" + und + ">` before the type" } else { "" }))
     }
 }
 
@@ -4699,6 +4742,15 @@ function sem_check_returned_spans(c: ptr<Sem>, s: i32, v: i32, want: i32) {
             sem_err(c, "this list ends with the function, and a span of it is returned: return an array or a List")
         } elif origin as ptr<u8> != null {
             sem_err(c, "span outlives borrowed storage `" + origin + "`" + sem_location_suffix(c, s))
+        }
+        return
+    }
+    if v != AST_NONE and sem_nk(c, v) == AST_IDENT {
+        # `let s = S { xs: local }` and then `return s`.
+        let sym: i32 = sem_lookup(c, sem_nname(c, v))
+        let made: i32 = if sym >= 0 { sem_iv_get(c.sy_init, sym) } else { 0 - 1 }
+        if made >= 0 and made != AST_NONE and sem_iv_get(c.sy_init_mod, sym) == c.cm and sem_nk(c, made) == AST_STRUCT_LIT {
+            sem_check_returned_spans(c, s, made, want)
         }
         return
     }
@@ -5730,7 +5782,8 @@ function sem_check_function(c: ptr<Sem>, fi: i32) {
             let und: string = sem_undeclared_type_name(c, expected, rt)
             if sem_s_len(und) > 0 {
                 sem_err(c, "Function '" + fname + "' is declared to return unknown type '" + und + "', which is not declared in this scope")
-            } else {
+            } elif rt < 0 or sem_tkind(c, rt) != TK_UNKNOWN or sem_sv_len(c.errors) == 0 {
+                # An unknown one has had its error.
                 sem_err(c, "Function '" + fname + "' returns " + sem_tstr(c, rt) + " but should return " + sem_tstr(c, expected))
             }
         }

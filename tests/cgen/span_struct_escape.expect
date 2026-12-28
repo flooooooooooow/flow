@@ -1,0 +1,1 @@
+reject span_struct_escape.flow:2:91: error: span outlives borrowed storage `local` at line 2, column 84

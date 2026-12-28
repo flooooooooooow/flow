@@ -1,0 +1,15 @@
+# -x has the type of x, also when C would widen it.
+struct N { a: i8, b: u16 }
+function neg(x: i8) -> i8 { return -x }
+function main() -> i32 {
+    let c: i8 = -128
+    println(-c, if -c > 0 { "pos" } else { "neg" })
+    let d: u8 = 200
+    let n = N { a: -128, b: 1 }
+    let xs: array<i8, 2> = [-128, 5]
+    println(-d, -n.a, -n.b, -xs[0], -xs[1], neg(-128), -neg(5))
+    let mut t: i32 = 0
+    t += -n.a
+    println(t, -n.a as i32 + 1)
+    return 0
+}

@@ -5,7 +5,8 @@ flags --strict
 + int32_t total(flowc_span_int32_t values)
 # A fixed array auto-borrows with its static length.
 + total(((flowc_span_int32_t){ xs, 8 }))
-# Literal and runtime slice bounds lower to the same pointer offset form.
+# Literal and runtime slice bounds lower to the same pointer offset form. A
+# runtime one is checked against the length.
 + (int32_t*)xs + 2, 5 - 2}
-+ (int32_t*)xs + lo, hi - lo}
++ (int32_t*)xs + lo, flow_slice_len(lo, hi, 8)}
 exit 23

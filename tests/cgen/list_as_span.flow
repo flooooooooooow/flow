@@ -1,0 +1,26 @@
+# A List is lent as its items where a span is read.
+import std.list { List }
+import std.strings { join }
+struct Bag { names: List<string>, tag: string }
+function sum(xs: &[i32]) -> i32 { let mut t = 0 for x in xs { t += x } return t }
+function most<T>(xs: &[T], n: i32) -> i64 { return xs.len + n as i64 }
+function head(xs: ptr<List<i32>>) -> i32 { return (*xs)[0] + (*xs)[4] }
+function made() -> List<i32> { let mut v: List<i32> = List.new() v.push(20) return v }
+function zero(xs: &mut [i32]) { xs[0] = 0 }
+function main() -> i32 {
+    let mut a: List<i32> = List.new()
+    for i in 0..5 { a.push(i) }
+    println(sum(a), sum(a.items()), sum(made()), sum([1, 2]))
+    println(most(a, 10))
+    let mut b = Bag { names: List.new(), tag: "xyz" }
+    b.names.push("p")
+    b.names.push("q")
+    println(join(b.names, "+"), b.tag.len, "four".len)
+    zero(a.items_mut())
+    a[1] = 9
+    println(a[0], sum(a))
+    println(head(&a))
+    let s = "hello"
+    for i in 0..s.len { if s[i] == 108 { println(i) } }
+    return 0
+}

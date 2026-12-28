@@ -299,6 +299,33 @@ export function flowc_ensure(root: string, cc_only: bool) -> string {
 # host
 # ---------------------------------------------------------------------------
 
+# Every change to compiler/src makes one more compiler of 4 MB. Of those in
+# dir, the KEEP_HOSTS newest stay, and what was built in the two
+# hours before `made`, which another run may be using.
+const KEEP_HOSTS: i32 = 16
+
+function flowc_host_prune(dir: string, made: string) {
+    let all: ptr<ProcStrs> = list_dir(dir)
+    let now: i64 = mtime(made)
+    let recent: i64 = 7200 as i64 * 1000000000 as i64
+    let mut i: i32 = 0
+    while i < sl_len(all) {
+        let one: string = dir + "/" + sl_get(all, i) + "/flowc"
+        let mut after: i32 = 0
+        let mut j: i32 = 0
+        while j < sl_len(all) {
+            if newer(dir + "/" + sl_get(all, j) + "/flowc", one) {
+                after = after + 1
+            }
+            j = j + 1
+        }
+        if is_exec(one) and after >= KEEP_HOSTS and now - mtime(one) > recent {
+            rm_rf(dir + "/" + sl_get(all, i))
+        }
+        i = i + 1
+    }
+}
+
 # A flowc built from the current compiler/src; "" after printing why not.
 # $FLOWC_HOST_BIN when set (returned as is).
 export function flowc_host(root: string) -> string {
@@ -357,6 +384,7 @@ export function flowc_host(root: string) -> string {
     if not move_file(tmp, root + "/" + bin) {
         return ""
     }
+    flowc_host_prune(root + "/compiler/build/flowc_host", root + "/" + bin)
     return root + "/" + bin
 }
 

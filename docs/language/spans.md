@@ -154,7 +154,8 @@ A slice expression produces a span directly:
 let middle: span<f32> = samples[128..256]
 ```
 
-Bounds are ordinary expressions and may be runtime values. Literal bounds on
+Bounds are ordinary expressions and may be runtime values. A slice of an array
+or a span that does not lie inside it stops the program. Literal bounds on
 a fixed array give the slice a compile-time extent, which is what makes a
 `span<T, N>` parameter checkable.
 

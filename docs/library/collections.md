@@ -32,7 +32,7 @@ function main() -> i32 {
 | `pop()`, `remove(i)`, `clear()` | Take items out |
 | `at(i)`, `set(i, x)`, `ref(i)` | Read, write or point at an item. The program stops when `i` is outside the list |
 | `get(i)`, `first()`, `last()` | An `Option` with the item |
-| `items()` | The items as a span, for `for x in` and for functions that take one |
+| `items()` | The items as a span. A function that takes `&[T]` can be given the list itself |
 | `items_mut()` | The same span, to change the items in place or sort them |
 | `map(f)`, `filter(f)` | A new list |
 | `fold(start, f)`, `index_where(f)` | One value |
@@ -160,7 +160,7 @@ function main() -> i32 {
         out.add(trim(part))
     }
     println(out.view())             # 0red1green2blue
-    println(join(parts.items(), ";"))
+    println(join(parts, ";"))
     return 0
 }
 ```

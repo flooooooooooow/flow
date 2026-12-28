@@ -1,0 +1,8 @@
+exit 0
+stdout 10 10 20 3
+stdout 15
+stdout p+q 3 4
+stdout 0 18
+stdout 4
+stdout 2
+stdout 3

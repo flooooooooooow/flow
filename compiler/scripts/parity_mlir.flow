@@ -589,6 +589,7 @@ function mode_record(fixtures: ptr<ProcStrs>) -> i32 {
     if removed != 0 {
         outln("removed " + s_itoa(removed) + " digest files of programs that left the corpus")
     }
+    rm_rf(WORK)
     outln("recorded goldens for " + s_itoa(sl_len(fixtures)) + " fixtures and " + s_itoa(sl_len(rows)) + " corpus programs from flowc")
     return 0
 }
@@ -983,6 +984,8 @@ function main() -> i32 {
         outln("parity_mlir: FAIL (" + s_itoa(fail) + ")")
         return 1
     }
+    # 0.9 GB that only a failure needs.
+    rm_rf(WORK)
     outln("parity_mlir: PASS")
     return 0
 }

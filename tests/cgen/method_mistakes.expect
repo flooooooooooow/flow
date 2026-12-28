@@ -1,0 +1,6 @@
+reject method_mistakes.flow:10:13: error: i32 has no method 'half'
+reject method_mistakes.flow:10:23: error: string has no method 'find'
+reject method_mistakes.flow:12:5: error: P has no method 'show'
+reject method_mistakes.flow:13:5: error: Undefined function 'nope'
+reject method_mistakes.flow:5:5: error: Parameter 'x' of function 'Pile.put' has unknown type 'T', which is not declared in this scope: write `impl<T>` before the type
+reject method_mistakes.flow:7:50: error: Field 'x' not found on type List_P: 'xs' is a pointer to a list, so an item is `(*xs)[i]`

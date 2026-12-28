@@ -1,0 +1,14 @@
+# A List may hold spans.
+import std.list { List }
+function main() -> i32 {
+    let local = [1, 2, 3]
+    let mut a: List<&[i32]> = List.new()
+    a.push(local)
+    a.push(local[1..])
+    println(a.len, a.at(1).len, a.at(1)[0])
+    let s = a[1]
+    println(s[1])
+    println(a[0][2])
+    for r in a { println(r.len) }
+    return 0
+}

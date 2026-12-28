@@ -4259,6 +4259,7 @@ function mlg_named_mt(m: ptr<Mlg>, e: i32, s: i32, ne: i32) -> i32 {
     if mlg_span_is(m, s, ne, "f64") == 1 { return MT_F64 }
     if mlg_span_is(m, s, ne, "string") == 1 or mlg_span_prefix(m, s, ne, "ptr") == 1 { return MT_PTR }
     if mlg_span_prefix(m, s, ne, "fn_") == 1 { return mlg_clo_mt(m, e) }
+    if mlg_span_prefix(m, s, ne, "span_") == 1 { return mlg_span_mt(m, e) }
     if mlg_span_prefix(m, s, ne, "array_") == 1 {
         # `array_3_f64`: the count, then the element.
         let mut i: i32 = s + 6
@@ -6443,8 +6444,33 @@ function mlg_slice_len(m: ptr<Mlg>, e: i32, v: i32, ft: i32) -> i32 {
     if mlg_vllarr(m, v) != 0 {
         return mlg_const_int(m, m[0].la_n[mlg_vllarr(m, v) - MT_LLARR], MT_I64)
     }
-    mlg_refuse(m, e, "a slice without an end, of a value whose length is not known")
     return V_NONE
+}
+
+# Trap when `xs[lo..hi]` is not inside xs, as the C backend's flow_slice_len.
+function mlg_check_slice(m: ptr<Mlg>, e: i32, bv: i32, bft: i32, lo: i32, hi: i32) {
+    if mlg_checks(m) == 0 {
+        return
+    }
+    let se: i32 = m[0].arena.nodes[e].b
+    let ee: i32 = m[0].arena.nodes[e].c
+    let span: bool = mlg_ft_is_span(m, bft) == 1
+    let size: i32 = if span == false and mlg_ft_is_array(m, bft) == 1 { m[0].arena.nodes[bft].ival } else { 0 }
+    if span == false and size <= 0 {
+        return
+    }
+    if (se == AST_NONE or mlg_kind(m, se) == AST_INT) and (ee == AST_NONE or mlg_kind(m, ee) == AST_INT) {
+        let from: i32 = if se == AST_NONE { 0 } else { m[0].arena.nodes[se].ival }
+        if ee == AST_NONE and (from == 0 or from <= size) {
+            return
+        }
+        if ee != AST_NONE and from <= m[0].arena.nodes[ee].ival and m[0].arena.nodes[ee].ival <= size {
+            return
+        }
+    }
+    let n: i32 = mlg_slice_len(m, e, bv, bft)
+    mlg_emit_fault_if(m, mlg_emit_cmpi(m, "ugt", hi, n, MT_I64), "\"slice out of bounds\"")
+    mlg_emit_fault_if(m, mlg_emit_cmpi(m, "ugt", lo, hi, MT_I64), "\"slice out of bounds\"")
 }
 
 # Whether nothing can write to array e: a literal, or a constant.
@@ -6493,9 +6519,13 @@ function mlg_emit_slice(m: ptr<Mlg>, e: i32) -> i32 {
     }
     let s64: i32 = mlg_slice_bound(m, se)
     let e64: i32 = if ee == AST_NONE { mlg_slice_len(m, e, bv, bft) } else { mlg_slice_bound(m, ee) }
+    if m[0].err == 0 and e64 == V_NONE {
+        mlg_refuse(m, e, "a slice without an end, of a value whose length is not known")
+    }
     if m[0].err != 0 {
         return V_NONE
     }
+    mlg_check_slice(m, e, bv, bft, s64, e64)
     let mut et: i32 = MT_I8
     if eft != AST_NONE {
         et = mlg_elem_mt(m, eft, e)

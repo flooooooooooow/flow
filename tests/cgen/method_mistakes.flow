@@ -1,0 +1,15 @@
+import std.list { List }
+struct P { x: i32 }
+struct Pile<T> { top: T }
+impl Pile<T> {
+    function put(&self, x: T) { self.top = x }
+}
+function first(xs: ptr<List<P>>) -> i32 { return xs[0].x }
+function main() -> i32 {
+    let n = 5
+    println(n.half(), "a".find("a"))
+    let p = P { x: 1 }
+    p.show(3)
+    nope(p)
+    return 0
+}
