@@ -28,7 +28,7 @@ Anomaly.
 <div><strong>6</strong><span>derives in the compiler: Json, SoA, Cli, Url, Draw and Show. the model checker, the property tester, the task runner, the effect handlers and a 32-byte vector are in the standard library.</span></div>
 <div><strong>555 / 555</strong><span>lines of flow against lines of blood for the same eleven examples. the first ports took 1,595. four ports are shorter than blood's, and five more are within three lines.</span></div>
 <div><strong>5</strong><span>programs past the originals, two of them on a <code>flow</code> block.</span></div>
-<div><strong>0</strong><span>speed numbers. blood's page lists seven benchmarks. flow has run none of them yet.</span></div>
+<div><strong>4 of 7</strong><span>of blood's benchmarks run in flow. two match blood's margin over the same rival, one is level with the rival, one is behind it.</span></div>
 </div>
 
 ## metaprogramming
@@ -958,6 +958,30 @@ function has_byte(data: ptr<u8>, len: i32, b: u8) -> bool {
 </div>
 
 Blood's `std.simd.u8x32` is a vector type in the language. Flow's `U8x32` is a library type in `lib/stdlib/simd.flow`: each operation is a fixed loop over 32 bytes, and clang compiles `has_byte` to two `cmeq.16b` for each block on arm64.
+
+## speed
+
+Blood's page lists seven results against C and Rust libraries. Flow has run
+four of them. Blood's figures are the ones on its page, from its machine.
+Flow's are from an Apple M4 Max with other work running, against the rival
+as Homebrew builds it. Each Flow program's output was compared with the
+rival's, byte for byte.
+
+| Blood's page | Flow, measured | With |
+| --- | --- | --- |
+| 2.37x ripgrep, a regex through a 50 MB log | 2.3x ripgrep 15.1.0 on one thread: 19.4 ms against 45 ms | `std.byte_dfa` |
+| 15x jq, a filter over 15 MB of JSON | 16x jq 1.7.1 on an array (15.5 ms against 250 ms), 14x on NDJSON | `benchmarks/blood/jq_filter.flow` |
+| 1.40x fast_float, map coordinates | Level with fast_float 9.0.2 in the same loop, 1.2x ahead of its line-split loop, 2x `strtod` | `std.float_parse` |
+| 1.38x libdeflate at level 6 | Behind. Compressing takes 1.1 to 1.3 times libdeflate's time, and decompressing 1.1 to 1.2 times. Compressing is 1.5 to 2.6 times faster than zlib | `std.deflate` |
+| 1.42x simdjson | Not run | |
+| 1.23x libjpeg-turbo, a 4K JPEG | Not run | |
+| 1.36x smaller wasm than Rust | Not run | |
+
+Blood's benchmark repository marks its own float result as needing a rerun,
+and withdraws an earlier decompression figure.
+
+The four programs and modules are in pull requests of their own and are
+tracked in [#2199](https://github.com/flooooooooooow/flow/issues/2199).
 
 ## what flow adds
 
