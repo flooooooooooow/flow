@@ -14,9 +14,8 @@ Version 1.0.2 and all earlier versions were released under the MIT License and
 remain available under those terms. See licenses/LICENSE-1.x-MIT. Rights already granted
 under the MIT License for those versions are not affected.
 
-Third-party files in this repository keep their own terms, which each file
-states. They are third_party/miniaudio.h and
-registry/packages/image/native/stb_image.h.
+Third-party files in this repository keep their own terms. They include
+third_party/miniaudio.h and the files under site/vendor/.
 
 2. Additional permission for compiled programs
 
