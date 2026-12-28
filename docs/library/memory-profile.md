@@ -68,6 +68,12 @@ still count toward the compiler-site totals and leave the source map empty
 for that event. SIMD type-pun `memcpy` in vector loops stays unrouted so
 the inner loop has no profiler branch.
 
+A `memcpy` whose size is an integer literal from 1 to 16 is a word copy or
+a type pun: reading a `u64` from bytes, or the bits of a double. It stays a
+plain `memcpy`, which the C compiler turns into a register move, and the
+profile does not count it. With `FLOW_MEM_PROFILE` unset every other hook
+tests one flag and returns.
+
 ## Backends
 
 The C backend emits the full prelude in every program. The MLIR backend
