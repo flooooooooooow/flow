@@ -61,6 +61,22 @@ function check_the_page_has_no_module_count() -> i32 {
     return T_PASS
 }
 
+# An exported function with type parameters is listed with them, and a
+# generic struct is named. The generator used to skip both, and a module
+# with nothing else showed as having no exports.
+function check_generic_exports_are_listed() -> i32 {
+    let page: string = read_text("docs/library/stdlib-api.md")
+    if not s_contains(page, "| `register_new` | `<T>(initial: T) -> Register<T>` |") {
+        outln("the page does not list register_new<T> with its type parameter")
+        return T_FAIL
+    }
+    if not s_contains(page, "`Register`") {
+        outln("the page does not name the generic struct Register")
+        return T_FAIL
+    }
+    return T_PASS
+}
+
 function main() -> i32 {
     t_begin("stdlib_api_drift")
     t_start()
@@ -71,6 +87,8 @@ function main() -> i32 {
     t_end("the_page_has_no_date", check_the_page_has_no_date())
     t_start()
     t_end("the_page_has_no_module_count", check_the_page_has_no_module_count())
+    t_start()
+    t_end("generic_exports_are_listed", check_generic_exports_are_listed())
     t_done()
     return 0
 }
