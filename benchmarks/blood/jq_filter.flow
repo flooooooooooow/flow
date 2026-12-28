@@ -18,7 +18,10 @@
 #   1.5  "text"  true  false  null    literals
 #
 # The file is a stream of JSON values, as jq reads it. Each value is parsed
-# to the node table of tools/lsp/json.flow and the filter runs over it.
+# to the node table of tools/lsp/json.flow and the filter runs over it. One
+# table serves every value. When the filter starts with `.[]`, an array is
+# read one element at a time, so the table holds an element and stays in
+# cache.
 # Output is jq's: two-space indentation, or one line for each result with
 # -c, and strings without quotes with -r. Numbers are printed as the input
 # wrote them.
@@ -28,7 +31,9 @@
 # objects, and comparing a string that has an escape in it. jq rewrites a
 # number that has an exponent (1e3 becomes 1E+3); this program prints it as
 # written. The status is 3 for a filter it cannot compile and 5 when the last
-# value could not be filtered, as jq's is.
+# value could not be filtered, as jq's is. Input that is not JSON ends the
+# run with status 2; with a filter that starts with `.[]`, the elements
+# before the bad place have been printed by then.
 
 import "tools/lsp/json.flow"
 import "benchmarks/blood/mapfile.flow"
@@ -941,31 +946,60 @@ function main() -> i32 {
     let mut pos: i64 = 0
     let mut rc: i32 = 0
     let mut failed: bool = false
+    # One node table for every value read.
+    let mut d: JDoc = json_doc()
+    # When the filter starts with `.[]`, an array is read one element at a
+    # time: the table holds an element, never the whole array.
+    let by_element: bool = p.ns > 0 and p.sk[0] == S_ITER
+    let mut in_array: bool = false
     while pos < f.len and rc == 0 {
         let c: i32 = f.data[pos] as i32
         if c == 32 or c == 10 or c == 13 or c == 9 {
             pos = pos + 1
+        } elif in_array and c == 93 {
+            in_array = false
+            pos = pos + 1
+        } elif in_array and c == 44 {
+            pos = pos + 1
+        } elif by_element and in_array == false and c == 91 {
+            in_array = true
+            failed = false
+            pos = pos + 1
         } else {
-            let mut d: JDoc = json_parse_prefix(&f.data[pos], (f.len - pos) as i32)
+            json_parse_into(&d, &f.data[pos], (f.len - pos) as i32)
             if d.err != 0 {
                 ob_flush(p.out)
                 complain("the input is not JSON")
                 rc = 2
             } else {
-                run(p, &d, 0, node_val(d.root))
                 # As jq does: report it and go on to the next value. The
                 # status is 5 when the last value failed.
-                failed = strlen(p.fail) > 0
-                if failed {
+                if in_array {
+                    # An element that fails ends the array: jq reads the
+                    # whole array as one value and stops at the error.
+                    if failed == false {
+                        run(p, &d, 1, node_val(d.root))
+                        if strlen(p.fail) > 0 { failed = true }
+                    }
+                } else {
+                    run(p, &d, 0, node_val(d.root))
+                    failed = strlen(p.fail) > 0
+                }
+                if strlen(p.fail) > 0 {
                     ob_flush(p.out)
                     complain(p.fail)
                     p.fail = ""
                 }
                 pos = pos + (d.pos as i64)
             }
-            json_free(&d)
         }
     }
+    if in_array and rc == 0 {
+        ob_flush(p.out)
+        complain("the input is not JSON")
+        rc = 2
+    }
+    json_free(&d)
     ob_flush(p.out)
     if rc == 0 and failed {
         return 5

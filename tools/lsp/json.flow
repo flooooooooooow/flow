@@ -281,6 +281,33 @@ export function json_parse_prefix(src: ptr<u8>, len: i32) -> JDoc {
     return d
 }
 
+# An empty document whose node table json_parse_into fills.
+export function json_doc() -> JDoc {
+    let cap: i32 = 64
+    return JDoc {
+        src: null as ptr<u8>,
+        len: 0,
+        nodes: calloc(cap as i64, sizeof<JNode>() as i64) as ptr<JNode>,
+        n: 0,
+        cap: cap,
+        pos: 0,
+        err: 0,
+        root: J_NONE
+    }
+}
+
+# json_parse_prefix into a document that already has a node table. The
+# nodes of the last value are overwritten, so a reader of many values keeps
+# one table.
+export function json_parse_into(d: ptr<JDoc>, src: ptr<u8>, len: i32) {
+    d.src = src
+    d.len = len
+    d.n = 0
+    d.pos = 0
+    d.err = 0
+    d.root = jd_value(d, 0)
+}
+
 # Parse `len` bytes at `src`: one value. doc.err != 0 when the text is not
 # JSON, or when anything but whitespace follows the value.
 export function json_parse(src: ptr<u8>, len: i32) -> JDoc {
