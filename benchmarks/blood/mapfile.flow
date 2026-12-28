@@ -1,0 +1,40 @@
+# Map a whole file read-only. The Blood comparison programs use this in
+# place of std.io's io_read_file: the kernel's page cache is read in place,
+# with no malloc of the file size and no copy.
+#
+# The prototypes and the constants (O_RDONLY, PROT_READ, MAP_PRIVATE,
+# and friends) come from the system headers through @cImport.
+
+@cImport("fcntl.h")
+@cImport("sys/mman.h")
+
+# close and lseek are declared by hand: tools/hostlib/text.flow declares
+# read and write itself, and @cImport("unistd.h") would conflict with it.
+extern {
+    function close(fd: i32) -> i32
+    function lseek(fd: i32, offset: i64, whence: i32) -> i64
+}
+
+export struct MappedFile {
+    data: ptr<u8>,
+    len: i64,
+    ok: bool
+}
+
+export function map_file(path: string) -> MappedFile {
+    let fd: i32 = open(path, O_RDONLY)
+    if fd < 0 {
+        return MappedFile { data: null as ptr<u8>, len: 0, ok: false }
+    }
+    let size: i64 = lseek(fd, 0, 2)
+    if size <= 0 {
+        let _c: i32 = close(fd)
+        return MappedFile { data: null as ptr<u8>, len: 0, ok: size == 0 }
+    }
+    let p: ptr<void> = mmap(null, size, PROT_READ, MAP_PRIVATE, fd, 0)
+    let _c2: i32 = close(fd)
+    if (p as i64) == 0 - 1 {
+        return MappedFile { data: null as ptr<u8>, len: 0, ok: false }
+    }
+    return MappedFile { data: p as ptr<u8>, len: size, ok: true }
+}
