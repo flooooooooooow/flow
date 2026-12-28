@@ -1,0 +1,51 @@
+function choose(x: u8) -> i32 { return 8 }
+function choose(x: i32) -> i32 { return 32 }
+function choose_wide(x: i32) -> i32 { return 32 }
+function choose_wide(x: u8) -> i32 { return 8 }
+
+function select_int(x: i32) -> i32 { return x }
+function select_int(x: i64) -> i32 { return -1 }
+function select_int(x: u32) -> i32 { return -2 }
+function select_int(x: f32) -> i32 { return -3 }
+function select_long(x: i64) -> i32 { return (x >> 32) as i32 }
+function select_long(x: i32) -> i32 { return -1 }
+function select_float(x: f32) -> i32 { return (x * 2.0) as i32 }
+function select_float(x: i32) -> i32 { return -1 }
+function select_short(x: i16) -> i32 { return 16 }
+function select_short(x: i32) -> i32 { return 32 }
+
+function check(x: u8, p: bool) -> i32 {
+    let y = -x
+    if choose(-x) != 8 or choose(~x) != 8 or choose(y) != 8 { return 1 }
+    let z = if p { x } else { x }
+    let alias = z
+    let g = |a: i32| -> i32 { return choose(z) + a }
+    if choose(z) != 8 or choose(alias) + g(1) != 17 { return 2 }
+    let a = x + 255
+    let b = a + a
+    let c = a + x
+    if choose_wide(a) != 32 or choose_wide(b) != 32 or choose_wide(c) != 32 { return 3 }
+    let d = x + x
+    if choose_wide(x + x) != 32 or choose_wide(d) != 32 { return 4 }
+    # The first compatible overload receives the converted conditional.
+    # The selected overload must not change the branch computation.
+    let expected: i32 = if p { a as i32 } else { 300 }
+    if select_int(if p { a } else { 300 as i64 }) != expected { return 5 }
+    if select_int(if p { a } else { 300 as u32 }) != expected { return 6 }
+    if select_int(if p { a } else { 300.5 as f32 }) != expected { return 7 }
+    if select_long(if p { a } else { 4294967296 as i64 }) != (if p { 0 } else { 1 }) { return 8 }
+    if select_float(if p { a } else { 300.5 as f32 }) != (if p { expected * 2 } else { 601 }) { return 9 }
+    if choose_wide(if p { x } else { 300 as i64 }) != 32 { return 10 }
+    let mixed = if p { x } else { 300 }
+    if select_short(mixed + x) != 16 or select_short(a + mixed) != 16 { return 11 }
+    if select_short(mixed + 1) != 16 { return 12 }
+    return 0
+}
+
+function main() -> i32 {
+    for i in 0 to 256 step 1 {
+        if check(i as u8, true) != 0 { return 1 }
+        if check(i as u8, false) != 0 { return 2 }
+    }
+    return 0
+}

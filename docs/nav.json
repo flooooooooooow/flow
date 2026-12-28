@@ -62,36 +62,8 @@
           "path": "tutorials/first-window.md"
         },
         {
-          "label": "Flow vs C",
-          "path": "comparisons/c.md"
-        },
-        {
-          "label": "Flow vs C++",
-          "path": "comparisons/cpp.md"
-        },
-        {
-          "label": "Flow vs Rust",
-          "path": "comparisons/rust.md"
-        },
-        {
-          "label": "Flow vs Zig",
-          "path": "comparisons/zig.md"
-        },
-        {
-          "label": "Flow vs Go",
-          "path": "comparisons/go.md"
-        },
-        {
-          "label": "Flow vs Python",
-          "path": "comparisons/python.md"
-        },
-        {
-          "label": "Flow vs Julia",
-          "path": "comparisons/julia.md"
-        },
-        {
-          "label": "Flow vs Mojo",
-          "path": "comparisons/mojo.md"
+          "label": "Compare languages",
+          "path": "comparison.md"
         }
       ]
     },
@@ -922,10 +894,6 @@
           "path": "language/language_design.md"
         },
         {
-          "label": "Comparison",
-          "path": "comparison.md"
-        },
-        {
           "label": "Concurrency vs Go",
           "path": "language/concurrency-vs-go.md"
         },
@@ -1153,6 +1121,14 @@
     "research/compiler-optimization-2026.md": "Maintainer material linked from project/README.md.",
     "language/spec-index.md": "Detailed specification index linked from language/README.md.",
     "library/autodiff-guide.md": "Compatibility page for library/autodiff.md.",
-    "design/flow-model-dot-calls.md": "Proposed model-call syntax, linked from project/Questions.md."
+    "design/flow-model-dot-calls.md": "Proposed model-call syntax, linked from project/Questions.md.",
+    "comparisons/c.md": "Compatibility link to the consolidated comparisons page.",
+    "comparisons/cpp.md": "Compatibility link to the consolidated comparisons page.",
+    "comparisons/rust.md": "Compatibility link to the consolidated comparisons page.",
+    "comparisons/zig.md": "Compatibility link to the consolidated comparisons page.",
+    "comparisons/go.md": "Compatibility link to the consolidated comparisons page.",
+    "comparisons/python.md": "Compatibility link to the consolidated comparisons page.",
+    "comparisons/julia.md": "Compatibility link to the consolidated comparisons page.",
+    "comparisons/mojo.md": "Compatibility link to the consolidated comparisons page."
   }
 }

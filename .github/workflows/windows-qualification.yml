@@ -2,9 +2,19 @@
 name: Windows compiler qualification
 
 on:
+  # A pull request runs this for the files that are about Windows. A compiler
+  # change is qualified on main, and main-trace.yml traces a failure.
   pull_request:
     paths:
+      - 'lib/stdlib/os.flow'
+      - 'tests/lang/test_os_signals.flow'
+      - '.github/workflows/windows-qualification.yml'
+  push:
+    branches: [main]
+    paths:
       - 'compiler/**'
+      - 'lib/stdlib/os.flow'
+      - 'tests/lang/test_os_signals.flow'
       - '.github/workflows/windows-qualification.yml'
   workflow_dispatch:
 
@@ -13,7 +23,7 @@ permissions:
 
 concurrency:
   group: windows-qualification-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   source-snapshot:
@@ -105,6 +115,12 @@ jobs:
             diff -u "$stem-c.normalized" "$stem-mlir.normalized"
             cat "$stem-mlir.normalized"
           done
+      - name: Run native signal registration regression
+        run: |
+          set -euo pipefail
+          FLOWC_BUNDLE=1 FLOWC_DIR=. FLOWC_IN=tests/lang/test_os_signals.flow FLOWC_OUT=build/windows-signals.c ./build/flowc-windows.exe
+          clang -O1 build/windows-signals.c -o build/windows-signals.exe -lm
+          ./build/windows-signals.exe
       - name: Exercise Windows memory and compile profiling
         run: |
           set -euo pipefail
