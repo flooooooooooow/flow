@@ -1,7 +1,7 @@
 # Files path_migrate does not open. A line that ends with / names a directory.
 
 # The tool's own fixtures.
-tests/fixtures/path_migrate/
+tests/scripts/fixtures/path_migrate/
 
 # These keep the Enum_Variant spelling on purpose: it still compiles.
 tests/lang/test_enum.flow

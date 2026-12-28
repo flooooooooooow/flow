@@ -1,6 +1,6 @@
 # Kind_A in a comment stays as written.
 
-import tests.fixtures.path_migrate.kinds { Kind }
+import tests.scripts.fixtures.path_migrate.kinds { Kind }
 
 struct Box {
     Kind_C: i32

@@ -1,4 +1,4 @@
-# `./flow tool path_migrate` on tests/fixtures/path_migrate.
+# `./flow tool path_migrate` on tests/scripts/fixtures/path_migrate.
 #
 # The dry run lists the two names it would rewrite and reports the three it
 # leaves. The write run works on a copy in a new git checkout.
@@ -8,7 +8,7 @@ import "tests/scripts/harness.flow"
 import std.process { ProcCmd, ProcStrs }
 
 function fixtures() -> string {
-    return t_root() + "/tests/fixtures/path_migrate"
+    return t_root() + "/tests/scripts/fixtures/path_migrate"
 }
 
 function run_tool(dir: string, mode: string) -> i32 {
