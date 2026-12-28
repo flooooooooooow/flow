@@ -1,0 +1,54 @@
+# An overload picked by an argument that is a field, an element, a call or
+# a negation, in a program that imports a module. The C backend emits each
+# module of such a program on its own, with no overload bound by the type
+# checker, and chose from literals, casts and plain names only. Any other
+# argument left the call as the unmangled name, which does not link.
+
+import "tests/fixtures/overload_import/shapes.flow"
+
+function kind(x: i32) -> i32 { return 1 }
+function kind(x: bool) -> i32 { return 2 }
+function kind(x: f64) -> i32 { return 3 }
+function kind(x: string) -> i32 { return 4 }
+
+struct Planet {
+    name: string,
+    moons: i32,
+    ringed: bool,
+    mass: f64
+}
+
+function moons_of(p: Planet) -> i32 { return p.moons }
+function is_ringed(p: Planet) -> bool { return p.ringed }
+
+function by_field(p: Planet) -> i32 {
+    return kind(p.name) * 1000 + kind(p.moons) * 100 + kind(p.ringed) * 10 + kind(p.mass)
+}
+
+function by_pointer_field(p: ptr<Planet>) -> i32 {
+    return kind(p.moons) * 10 + kind(p.mass)
+}
+
+function by_element(xs: ptr<f64>, flags: ptr<bool>) -> i32 {
+    return kind(xs[0]) * 10 + kind(flags[1])
+}
+
+function by_call(p: Planet) -> i32 {
+    return kind(moons_of(p)) * 10 + kind(is_ringed(p))
+}
+
+function by_negation(p: Planet) -> i32 {
+    return kind(!p.ringed) * 10 + kind(-p.moons)
+}
+
+function main() -> i32 {
+    let mut p: Planet = Planet { name: "saturn", moons: 146, ringed: true, mass: 5.68 }
+    if by_field(p) != 4123 { return 1 }
+    if by_pointer_field(&p) != 13 { return 2 }
+    let mut xs: [f64; 2] = [1.0, 2.0]
+    let mut flags: [bool; 2] = [true, false]
+    if by_element(&xs[0], &flags[0]) != 32 { return 3 }
+    if by_call(p) != 12 { return 4 }
+    if by_negation(p) != 21 { return 5 }
+    return 0
+}
