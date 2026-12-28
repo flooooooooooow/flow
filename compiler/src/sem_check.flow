@@ -1590,7 +1590,285 @@ function sem_domain_escape_to_heap(c: ptr<Sem>, stmt: i32, value: i32, target: s
 
 # Record each parameter that `value`, a returned reference, is rooted in.
 # `if c { x } else { y }` is rooted in both.
-function sem_mark_returned_params(c: ptr<Sem>, value: i32, depth: i32) {
+# ---- a pointer or a string into a local ------------------------------------
+
+function sem_strip_casts(c: ptr<Sem>, e0: i32) -> i32 {
+    let mut e: i32 = e0
+    while e >= 0 and sem_nk(c, e) == AST_CAST {
+        e = sem_na(c, e)
+    }
+    return e
+}
+
+function sem_ptr_origin_get(c: ptr<Sem>, name: string) -> string {
+    let k: i32 = sem_sm_get(c.ptr_origin, name)
+    if k < 0 {
+        return null as string
+    }
+    return sem_sv_get(c.origin_pool, k)
+}
+
+function sem_ptr_origin_set(c: ptr<Sem>, name: string, origin: string) {
+    if origin as ptr<u8> != null {
+        sem_sm_put(c.ptr_origin, name, sem_sv_len(c.origin_pool))
+        sem_sv_push(c.origin_pool, origin)
+    } elif sem_sm_has(c.ptr_origin, name) {
+        sem_sm_put(c.ptr_origin, name, 0 - 1)
+    }
+}
+
+# The local whose storage the place `e` lies in: `x`, `buf[i]` and `rec.f`
+# of a local array or struct. A place reached through a pointer or a span
+# lies where that points. Null when it is not a local's, or not known.
+function sem_place_origin(c: ptr<Sem>, e: i32, depth: i32) -> string {
+    if e < 0 or depth > 12 {
+        return null as string
+    }
+    if sem_is_variable(c, e) {
+        let nm: string = sem_nname(c, e)
+        if sem_sm_has(c.static_names, nm) == false and sem_sv_has(c.local_storage, nm) {
+            return nm
+        }
+        return null as string
+    }
+    if (sem_nk(c, e) == AST_INDEX and sem_is_slice(c, e) == false) or sem_nk(c, e) == AST_FIELD_ACCESS {
+        let base: i32 = sem_na(c, e)
+        let tk: i32 = sem_tkind(c, sem_place_type(c, base, 0))
+        if tk == TK_ARRAY or tk == TK_STRUCT {
+            return sem_place_origin(c, base, depth + 1)
+        }
+        # Through a pointer, a string or a span the place lies where that
+        # points. One read out of memory is not followed.
+        if sem_is_variable(c, base) {
+            if tk == TK_POINTER or tk == TK_STRING {
+                return sem_ptr_origin_get(c, sem_nname(c, base))
+            }
+            if tk == TK_SPAN {
+                return sem_span_origin_get(c, sem_nname(c, base))
+            }
+        }
+    }
+    return null as string
+}
+
+# The type of a place made of variables, fields and elements, or -1.
+function sem_place_type(c: ptr<Sem>, e: i32, depth: i32) -> i32 {
+    if e < 0 or depth > 12 {
+        return 0 - 1
+    }
+    if sem_is_variable(c, e) {
+        let sym: i32 = sem_lookup(c, sem_nname(c, e))
+        if sym < 0 {
+            return 0 - 1
+        }
+        return sem_sym_type(c, sym)
+    }
+    let k: i32 = sem_nk(c, e)
+    if k == AST_INDEX and sem_is_slice(c, e) == false {
+        let bt: i32 = sem_place_type(c, sem_na(c, e), depth + 1)
+        let bk: i32 = sem_tkind(c, bt)
+        if bt >= 0 and (bk == TK_POINTER or bk == TK_SPAN or bk == TK_ARRAY) {
+            return c.t.elem[bt]
+        }
+        return 0 - 1
+    }
+    if k == AST_FIELD_ACCESS {
+        let mut st: i32 = sem_place_type(c, sem_na(c, e), depth + 1)
+        if st >= 0 and sem_tkind(c, st) == TK_POINTER {
+            st = c.t.elem[st]
+        }
+        if st < 0 or sem_tkind(c, st) != TK_STRUCT {
+            return 0 - 1
+        }
+        let tn: string = sem_tname(c, st)
+        if tn as ptr<u8> == null {
+            return 0 - 1
+        }
+        let se: i32 = sem_struct_entry(c, tn)
+        if se < 0 {
+            return 0 - 1
+        }
+        let fname: string = sem_nname(c, e)
+        let mut i: i32 = 0
+        while i < sem_se_nfields(c, se) {
+            if sem_s_eq(sem_se_field_name(c, se, i), fname) {
+                return sem_parse_type(c, sem_se_field_type(c, se, i))
+            }
+            i = i + 1
+        }
+    }
+    return 0 - 1
+}
+
+# The parameter of the current function that the variable `e` is, or that
+# it was given a pointer into. -1 for any other variable.
+function sem_var_param(c: ptr<Sem>, e: i32) -> i32 {
+    let pi: i32 = sem_root_parameter_index(c, e)
+    if pi >= 0 {
+        return pi
+    }
+    return sem_sm_get(c.ptr_param, sem_nname(c, e))
+}
+
+# The parameter whose storage the place `e` lies in: an element or a field
+# reached through a pointer, string or span parameter. A parameter's own
+# storage is the function's, so `&p` is -1.
+function sem_place_param(c: ptr<Sem>, e: i32, depth: i32) -> i32 {
+    if e < 0 or depth > 12 or sem_is_variable(c, e) {
+        return 0 - 1
+    }
+    if (sem_nk(c, e) == AST_INDEX and sem_is_slice(c, e) == false) or sem_nk(c, e) == AST_FIELD_ACCESS {
+        let base: i32 = sem_na(c, e)
+        let tk: i32 = sem_tkind(c, sem_place_type(c, base, 0))
+        if tk == TK_ARRAY or tk == TK_STRUCT {
+            return sem_place_param(c, base, depth + 1)
+        }
+        if (tk == TK_POINTER or tk == TK_STRING or tk == TK_SPAN) and sem_is_variable(c, base) {
+            return sem_var_param(c, base)
+        }
+    }
+    return 0 - 1
+}
+
+# The parameter that the pointer, string or span value `e0` points into.
+function sem_value_param(c: ptr<Sem>, e0: i32, depth: i32) -> i32 {
+    let e: i32 = sem_strip_casts(c, e0)
+    if e < 0 or depth > 12 {
+        return 0 - 1
+    }
+    if sem_is_unary_op(c, e, TOK_AMP) {
+        return sem_place_param(c, sem_na(c, e), depth + 1)
+    }
+    if sem_is_slice(c, e) {
+        let base: i32 = sem_na(c, e)
+        let tk: i32 = sem_tkind(c, sem_place_type(c, base, 0))
+        if sem_is_variable(c, base) {
+            if tk == TK_POINTER or tk == TK_STRING or tk == TK_SPAN {
+                return sem_var_param(c, base)
+            }
+            return 0 - 1
+        }
+        if sem_is_slice(c, base) {
+            return sem_value_param(c, base, depth + 1)
+        }
+        # A slice of an array that sits inside what a parameter points to.
+        if tk == TK_ARRAY {
+            return sem_place_param(c, base, depth + 1)
+        }
+        return 0 - 1
+    }
+    if sem_is_variable(c, e) {
+        let vk: i32 = sem_tkind(c, sem_place_type(c, e, 0))
+        if vk == TK_POINTER or vk == TK_STRING or vk == TK_SPAN {
+            return sem_var_param(c, e)
+        }
+    }
+    return 0 - 1
+}
+
+# A function returns `e0`. Record the parameter the result points into, or
+# for a returned call, which of the callee's parameters each of ours feeds.
+function sem_mark_exact_returns(c: ptr<Sem>, e0: i32, depth: i32) {
+    let e: i32 = sem_strip_casts(c, e0)
+    if e < 0 or depth > 8 {
+        return
+    }
+    if sem_nk(c, e) == AST_IF_EXPR {
+        sem_mark_exact_returns(c, sem_nb(c, e), depth + 1)
+        sem_mark_exact_returns(c, c.ar.nodes[e].c, depth + 1)
+        return
+    }
+    if sem_is_function_call(c, e) {
+        let callee: string = sem_nname(c, e)
+        let mut arg: i32 = sem_na(c, e)
+        let mut idx: i32 = 0
+        while arg != AST_NONE {
+            let fed: i32 = sem_value_param(c, arg, 0)
+            if fed >= 0 {
+                sem_sv_push(c.pedge_from, callee + "\x01" + sem_s_itoa(idx as i64))
+                sem_sv_push(c.pedge_to, c.current_function_name + "\x01" + sem_s_itoa(fed as i64))
+            }
+            arg = sem_nnext(c, arg)
+            idx = idx + 1
+        }
+        return
+    }
+    let pi: i32 = sem_value_param(c, e, 0)
+    if pi >= 0 {
+        sem_sm_put(c.ret_exact, c.current_function_name + "\x01" + sem_s_itoa(pi as i64), 1)
+    }
+}
+
+# The local a pointer or string value points into: `&place`, through any
+# cast, or a local pointer that was given such a value. Null for a value
+# read from memory, a call's result and anything else.
+function sem_value_origin(c: ptr<Sem>, e0: i32, depth: i32) -> string {
+    let e: i32 = sem_strip_casts(c, e0)
+    if e < 0 or depth > 12 {
+        return null as string
+    }
+    if sem_is_unary_op(c, e, TOK_AMP) {
+        return sem_place_origin(c, sem_na(c, e), depth + 1)
+    }
+    if sem_is_variable(c, e) {
+        return sem_ptr_origin_get(c, sem_nname(c, e))
+    }
+    if sem_nk(c, e) == AST_IF_EXPR {
+        let first: string = sem_value_origin(c, sem_nb(c, e), depth + 1)
+        if first as ptr<u8> != null {
+            return first
+        }
+        return sem_value_origin(c, c.ar.nodes[e].c, depth + 1)
+    }
+    return null as string
+}
+
+# A function returns `e0` as a pointer or a string. When `e0` is a call, or
+# a local that a call made, record each argument that points into a local.
+# The entry counts once the callee is known to return that parameter
+# (sem_verify_returned_borrows).
+function sem_pret_record(c: ptr<Sem>, e0: i32, what: string, depth: i32) {
+    let mut e: i32 = sem_strip_casts(c, e0)
+    if e < 0 or depth > 8 {
+        return
+    }
+    if sem_nk(c, e) == AST_IF_EXPR {
+        sem_pret_record(c, sem_nb(c, e), what, depth + 1)
+        sem_pret_record(c, c.ar.nodes[e].c, what, depth + 1)
+        return
+    }
+    if sem_is_variable(c, e) {
+        let made_by: i32 = sem_sm_get(c.span_init, sem_nname(c, e))
+        if made_by < 0 {
+            return
+        }
+        e = made_by
+    }
+    if sem_is_function_call(c, e) == false {
+        return
+    }
+    let callee: string = sem_nname(c, e)
+    if sem_is_arena_alloc_name(callee) {
+        return
+    }
+    let mut arg: i32 = sem_na(c, e)
+    let mut idx: i32 = 0
+    while arg != AST_NONE {
+        let origin: string = sem_value_origin(c, arg, 0)
+        if origin as ptr<u8> != null {
+            sem_sv_push(c.pret_key, callee + "\x01" + sem_s_itoa(idx as i64))
+            sem_sv_push(c.pret_origin, origin)
+            sem_sv_push(c.pret_what, what)
+            sem_iv_push(c.pret_mod, c.cm)
+            sem_iv_push(c.pret_pos, c.pos)
+        }
+        arg = sem_nnext(c, arg)
+        idx = idx + 1
+    }
+}
+
+function sem_mark_returned_params(c: ptr<Sem>, value0: i32, depth: i32) {
+    let value: i32 = sem_strip_casts(c, value0)
     if value < 0 or depth > 8 {
         return
     }
@@ -1653,8 +1931,9 @@ function sem_ret_walk(c: ptr<Sem>, e: i32, parent: i32, cond: string, depth: i32
 
 # _check_domain_escape_by_return
 function sem_domain_escape_by_return(c: ptr<Sem>, stmt: i32, value: i32) -> bool {
-    if c.current_function_name as ptr<u8> != null and sem_is_reference_type(c, c.current_return_type) {
+    if c.current_function_name as ptr<u8> != null and (sem_is_reference_type(c, c.current_return_type) or sem_tkind(c, c.current_return_type) == TK_STRING) {
         sem_mark_returned_params(c, value, 0)
+        sem_mark_exact_returns(c, value, 0)
     }
     if c.current_domain < 0 or value < 0 {
         return false
@@ -4180,12 +4459,19 @@ function sem_check_var_decl(c: ptr<Sem>, s: i32) -> i32 {
         }
     }
     let ek: i32 = sem_tkind(c, expected2)
-    if ek == TK_SPAN {
-        if init >= 0 and sem_is_function_call(c, init) {
-            sem_sm_put(c.span_init, name, init)
+    if ek == TK_SPAN or ek == TK_POINTER or ek == TK_STRING {
+        let made: i32 = sem_strip_casts(c, init)
+        if made >= 0 and sem_is_function_call(c, made) {
+            sem_sm_put(c.span_init, name, made)
         } elif sem_sm_has(c.span_init, name) {
             sem_sm_put(c.span_init, name, 0 - 1)
         }
+    }
+    if (ek == TK_POINTER or ek == TK_STRING) and c.current_function_name as ptr<u8> != null {
+        sem_ptr_origin_set(c, name, sem_value_origin(c, init, 0))
+    }
+    if (ek == TK_POINTER or ek == TK_STRING or ek == TK_SPAN) and c.current_function_name as ptr<u8> != null {
+        sem_sm_put(c.ptr_param, name, sem_value_param(c, init, 0))
     }
     if ek == TK_SPAN or ek == TK_POINTER {
         let origin: string = sem_local_borrow_origin(c, init)
@@ -4252,6 +4538,29 @@ function sem_check_return_stmt(c: ptr<Sem>, s: i32) -> i32 {
                 sem_err(c, "span outlives borrowed storage `" + origin + "`" + sem_location_suffix(c, s))
             } else {
                 sem_ret_walk(c, v, 0 - 1, "", 0)
+            }
+        }
+        let rk: i32 = sem_tkind(c, c.current_return_type)
+        if reported == false and c.current_function_name as ptr<u8> != null and (rk == TK_POINTER or rk == TK_STRING) {
+            let mut what: string = "pointer"
+            if rk == TK_STRING {
+                what = "string"
+            }
+            let into: string = sem_value_origin(c, v, 0)
+            if into as ptr<u8> != null {
+                sem_err(c, what + " outlives local `" + into + "`" + sem_location_suffix(c, s))
+            } else {
+                sem_pret_record(c, v, what, 0)
+            }
+        }
+        if reported == false and c.current_function_name as ptr<u8> != null and rk == TK_STRUCT and sem_nk(c, v) == AST_STRUCT_LIT {
+            let mut fld: i32 = sem_na(c, v)
+            while fld != AST_NONE {
+                let held: string = sem_value_origin(c, sem_na(c, fld), 0)
+                if held as ptr<u8> != null {
+                    sem_err(c, "pointer outlives local `" + held + "`: it leaves in field '" + sem_nname(c, fld) + "'" + sem_location_suffix(c, s))
+                }
+                fld = sem_nnext(c, fld)
             }
         }
     } else {
@@ -4343,6 +4652,26 @@ function sem_check_assignment(c: ptr<Sem>, s: i32) -> i32 {
     }
     let et2: i32 = sem_check_expression(c, value)
     let st: i32 = sem_sym_type(c, sym)
+    # A local given a new value points where that value points.
+    if c.current_function_name as ptr<u8> != null and sem_sm_has(c.static_names, target) == false {
+        let stk: i32 = sem_tkind(c, st)
+        if stk == TK_POINTER or stk == TK_STRING {
+            sem_ptr_origin_set(c, target, sem_value_origin(c, value, 0))
+        }
+        if stk == TK_POINTER or stk == TK_STRING or stk == TK_SPAN {
+            if sem_root_parameter_index(c, lhs) < 0 {
+                sem_sm_put(c.ptr_param, target, sem_value_param(c, value, 0))
+            }
+        }
+        if sem_sm_has(c.span_init, target) {
+            let made2: i32 = sem_strip_casts(c, value)
+            if made2 >= 0 and sem_is_function_call(c, made2) and (stk == TK_POINTER or stk == TK_STRING or stk == TK_SPAN) {
+                sem_sm_put(c.span_init, target, made2)
+            } else {
+                sem_sm_put(c.span_init, target, 0 - 1)
+            }
+        }
+    }
     if sem_is_reference_type(c, st) and sem_expr_is_heap_root(c, value) {
         sem_mark_heap_root(c, target)
     }
@@ -5200,11 +5529,15 @@ function sem_check_function(c: ptr<Sem>, fi: i32) {
     let prev_storage: ptr<SemStrVec> = c.local_storage
     let prev_origin: ptr<SemStrMap> = c.span_origin
     let prev_init: ptr<SemStrMap> = c.span_init
+    let prev_ptr: ptr<SemStrMap> = c.ptr_origin
+    let prev_pparam: ptr<SemStrMap> = c.ptr_param
     let prev_heap: ptr<SemStrMap> = c.heap_roots
     let prev_ret: i32 = c.current_return_type
     c.local_storage = sem_sv_new()
     c.span_origin = sem_sm_new()
     c.span_init = sem_sm_new()
+    c.ptr_origin = sem_sm_new()
+    c.ptr_param = sem_sm_new()
     c.heap_roots = sem_sm_new()
     c.current_return_type = sem_parse_type(c, sem_iv_get(c.fi_ret, fi))
     i = 0
@@ -5244,6 +5577,8 @@ function sem_check_function(c: ptr<Sem>, fi: i32) {
     c.local_storage = prev_storage
     c.span_origin = prev_origin
     c.span_init = prev_init
+    c.ptr_origin = prev_ptr
+    c.ptr_param = prev_pparam
     c.heap_roots = prev_heap
     c.current_return_type = prev_ret
     c.active_type_params = prev_tparams
@@ -5476,7 +5811,7 @@ function sem_ret_entry_counts(c: ptr<Sem>, i: i32) -> bool {
     let mut hops: i32 = 0
     while k >= 0 and hops < 64 {
         let cond: string = sem_sv_get(c.ret_cond, k)
-        if sem_s_len(cond) > 0 and sem_sm_has(c.esc_return, cond) == false {
+        if sem_s_len(cond) > 0 and sem_sm_has(c.ret_exact, cond) == false {
             return false
         }
         k = sem_iv_get(c.ret_parent, k)
@@ -5488,10 +5823,44 @@ function sem_ret_entry_counts(c: ptr<Sem>, i: i32) -> bool {
 # A local's storage passed to a parameter that the callee returns, in a call
 # whose result the caller returns as a span: the span outlives the local.
 function sem_verify_returned_borrows(c: ptr<Sem>) {
+    # `return g(p)` returns into p when g returns into its parameter.
+    let mut grew: bool = true
+    while grew {
+        grew = false
+        let mut ed: i32 = 0
+        while ed < sem_sv_len(c.pedge_from) {
+            if sem_sm_has(c.ret_exact, sem_sv_get(c.pedge_from, ed)) and sem_sm_has(c.ret_exact, sem_sv_get(c.pedge_to, ed)) == false {
+                sem_sm_put(c.ret_exact, sem_sv_get(c.pedge_to, ed), 1)
+                grew = true
+            }
+            ed = ed + 1
+        }
+    }
+    # A pointer or a string: the callee returns the parameter that was
+    # given a local's storage, and the caller returns the result.
+    let mut p: i32 = 0
+    while p < sem_sv_len(c.pret_key) {
+        let pk: string = sem_sv_get(c.pret_key, p)
+        if sem_sm_has(c.ret_exact, pk) {
+            let seen: string = pk + "\x01pret\x01" + sem_sv_get(c.pret_origin, p) + "\x01" + sem_s_itoa(sem_iv_get(c.pret_pos, p) as i64)
+            if sem_sm_has(c.domain_reported, seen) == false {
+                sem_sm_put(c.domain_reported, seen, 1)
+                let cut: i32 = sem_s_index_byte(pk, 1)
+                let keep_mod2: i32 = c.cm
+                let keep_pos2: i32 = c.pos
+                c.cm = sem_iv_get(c.pret_mod, p)
+                c.pos = sem_iv_get(c.pret_pos, p)
+                sem_err(c, sem_sv_get(c.pret_what, p) + " outlives local `" + sem_sv_get(c.pret_origin, p) + "`: '" + sem_s_slice(pk, 0, cut) + "' returns its argument, and the result is returned")
+                c.cm = keep_mod2
+                c.pos = keep_pos2
+            }
+        }
+        p = p + 1
+    }
     let mut i: i32 = 0
     while i < sem_sv_len(c.ref_key) {
         let key: string = sem_sv_get(c.ref_callee, i) + "\x01" + sem_s_itoa(sem_iv_get(c.ref_idx, i) as i64)
-        if sem_sm_has(c.esc_return, key) {
+        if sem_sm_has(c.ret_exact, key) {
             let ck: string = sem_sv_get(c.ref_key, i)
             let mut r: i32 = 0
             let mut hit: i32 = 0 - 1

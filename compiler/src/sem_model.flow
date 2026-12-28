@@ -246,6 +246,27 @@ export struct Sem {
     ret_pos: ptr<SemIntVec>,
     # In the current function: a span local and the call that made it.
     span_init: ptr<SemStrMap>,
+    # In the current function: a pointer or string local and the local
+    # whose storage it points into (an index into origin_pool, -1 for none).
+    ptr_origin: ptr<SemStrMap>,
+    # Calls a function returns as a pointer or a string, with a local's
+    # storage as an argument: "callee\x01index", the local, "pointer" or
+    # "string", and where the return statement is.
+    # "function\x01index" for a parameter whose storage the function's
+    # result points into: `return p`, `return &p[1]`, `return x[1..]`. A
+    # pointer read out of the argument (`return p.next`) does not count.
+    ret_exact: ptr<SemStrMap>,
+    # `return g(.., p, ..)`: the caller's parameter counts when g's does.
+    pedge_from: ptr<SemStrVec>,
+    pedge_to: ptr<SemStrVec>,
+    # In the current function: a pointer, string or span local and the
+    # parameter it points into (-1 for none).
+    ptr_param: ptr<SemStrMap>,
+    pret_key: ptr<SemStrVec>,
+    pret_origin: ptr<SemStrVec>,
+    pret_what: ptr<SemStrVec>,
+    pret_mod: ptr<SemIntVec>,
+    pret_pos: ptr<SemIntVec>,
     prop_keys: ptr<SemStrVec>,
     prop_index: ptr<SemStrMap>,
     prop_sets: ptr<SemPtrVec>,
@@ -460,6 +481,16 @@ export function sem_new(strict: bool) -> ptr<Sem> {
     c.ret_mod = sem_iv_new()
     c.ret_pos = sem_iv_new()
     c.span_init = sem_sm_new()
+    c.ptr_origin = sem_sm_new()
+    c.ret_exact = sem_sm_new()
+    c.pedge_from = sem_sv_new()
+    c.pedge_to = sem_sv_new()
+    c.ptr_param = sem_sm_new()
+    c.pret_key = sem_sv_new()
+    c.pret_origin = sem_sv_new()
+    c.pret_what = sem_sv_new()
+    c.pret_mod = sem_iv_new()
+    c.pret_pos = sem_iv_new()
     c.prop_keys = sem_sv_new()
     c.prop_index = sem_sm_new()
     c.prop_sets = sem_pv_new()

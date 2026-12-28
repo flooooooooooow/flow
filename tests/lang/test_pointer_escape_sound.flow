@@ -1,0 +1,117 @@
+# Shapes the strict pointer rule must accept. A pointer or a string into a
+# local may be used inside its function, and a pointer to storage that
+# outlives the function may leave it. tests/scripts/pointer_escape.flow has
+# the shapes that are refused.
+
+extern {
+    function malloc(n: i64) -> ptr<u8>
+    function strcmp(a: string, b: string) -> i32
+}
+
+struct Node {
+    value: i32,
+    next: ptr<Node>
+}
+
+struct Buffer {
+    data: ptr<u8>,
+    len: i32
+}
+
+let mut g_slot: i32 = 5
+
+function same(p: ptr<i32>) -> ptr<i32> {
+    return p
+}
+
+# A pointer into the heap, kept in a local and returned.
+function heap_cell(v: i32) -> ptr<i32> {
+    let p: ptr<i32> = malloc(4) as ptr<i32>
+    p[0] = v
+    return p
+}
+
+# Declared with no value, then given heap storage.
+function later(v: i32) -> ptr<i32> {
+    let mut p: ptr<i32>
+    p = malloc(4) as ptr<i32>
+    p[0] = v
+    return p
+}
+
+# Points at a local first, at the heap when it leaves.
+function local_then_heap() -> ptr<i32> {
+    let mut x: i32 = 3
+    let mut p: ptr<i32> = &x
+    p[0] = 4
+    let seen: i32 = p[0]
+    p = malloc(4) as ptr<i32>
+    p[0] = seen
+    return p
+}
+
+# A place reached through a parameter lies in the caller's storage.
+function second(p: ptr<i32>) -> ptr<i32> {
+    return &p[1]
+}
+
+function next_of(n: ptr<Node>) -> ptr<Node> {
+    return n.next
+}
+
+# A pointer read out of a local struct points where the struct's field did.
+function data_of(v: i32) -> ptr<u8> {
+    let b: Buffer = Buffer { data: malloc(8), len: 8 }
+    b.data[0] = v as u8
+    let d: ptr<u8> = b.data
+    return d
+}
+
+# Walking a list that starts at a local head ends in heap nodes.
+function last(head: ptr<Node>) -> ptr<Node> {
+    let mut cur: ptr<Node> = head
+    while cur.next != null {
+        cur = cur.next
+    }
+    return cur
+}
+
+function static_slot() -> ptr<i32> {
+    return &g_slot
+}
+
+# A call that returns its argument, used inside the function.
+function inside() -> i32 {
+    let mut x: i32 = 6
+    let p: ptr<i32> = same(&x)
+    p[0] = p[0] + 1
+    return x
+}
+
+function literal() -> string {
+    let s: string = "fixed"
+    return s
+}
+
+function pick(flag: bool, a: string, b: string) -> string {
+    let chosen: string = if flag { a } else { b }
+    return chosen
+}
+
+function main() -> i32 {
+    if heap_cell(1)[0] != 1 { return 1 }
+    if later(2)[0] != 2 { return 2 }
+    if local_then_heap()[0] != 4 { return 3 }
+    let mut pair: [i32; 2] = [10, 20]
+    if second(&pair[0])[0] != 20 { return 4 }
+    let mut tail: Node = Node { value: 2, next: null }
+    let mut head: Node = Node { value: 1, next: &tail }
+    if next_of(&head).value != 2 { return 5 }
+    if last(&head).value != 2 { return 6 }
+    if data_of(9)[0] != 9 { return 7 }
+    if static_slot()[0] != 5 { return 8 }
+    if inside() != 7 { return 9 }
+    if strcmp(literal(), "fixed") != 0 { return 10 }
+    if strcmp(pick(false, "a", "b"), "b") != 0 { return 11 }
+    return 0
+}
