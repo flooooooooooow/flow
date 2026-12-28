@@ -1,0 +1,62 @@
+# A call to a generic function whose arguments do not name a type parameter
+# takes it from the type its surroundings ask for: a `let` annotation, the
+# place it is assigned to, a struct literal's field, the function's return
+# type, or the parameter it is passed to.
+
+struct Box<T> {
+    at: ptr<T>,
+    full: bool
+}
+
+struct Pair<A, B> {
+    first: ptr<A>,
+    second: ptr<B>
+}
+
+function empty<T>() -> Box<T> {
+    return Box<T> { at: null, full: false }
+}
+
+function blank<A, B>() -> Pair<A, B> {
+    return Pair<A, B> { first: null, second: null }
+}
+
+struct Reading {
+    depth: Box<i32>,
+    scale: Box<f64>,
+    both: Pair<i32, f64>
+}
+
+function fresh() -> Box<i32> {
+    return empty()
+}
+
+function is_empty(b: Box<f64>) -> i32 {
+    if b.full { return 0 }
+    return 1
+}
+
+function clear(r: ptr<Reading>) -> void {
+    r.depth = empty()
+    r.scale = empty()
+}
+
+function main() -> i32 {
+    let a: Box<i32> = empty()
+    if a.full or a.at != null { return 1 }
+    let mut r: Reading = Reading { depth: empty(), scale: empty(), both: blank() }
+    if r.depth.full or r.scale.full { return 2 }
+    if r.both.first != null or r.both.second != null { return 3 }
+    let mut four: i32 = 4
+    let mut half: f64 = 1.5
+    r.depth = Box<i32> { at: &four, full: true }
+    r.scale = Box<f64> { at: &half, full: true }
+    if r.depth.at[0] != 4 { return 4 }
+    r.depth = empty()
+    if r.depth.full { return 5 }
+    clear(&r)
+    if r.scale.full { return 6 }
+    if fresh().full { return 7 }
+    if is_empty(empty()) != 1 { return 8 }
+    return 0
+}
