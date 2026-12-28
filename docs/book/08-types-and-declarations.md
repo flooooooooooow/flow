@@ -139,6 +139,8 @@ function inferred_answer() -> i32 {
 
 This holds for a generic struct or function that another module declares, when the import takes the whole module or lists the name. Write the type arguments when no argument fixes a type parameter.
 
+An argument can be a generic call of its own. With a `pack<T>(x: T) -> Crate<T>`, the call `open_crate(pack(42))` reads the return type of `pack` and takes `T` from the inner call.
+
 ## 8.9 Function overloading
 
 ```flow

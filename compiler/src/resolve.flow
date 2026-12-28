@@ -1426,6 +1426,85 @@ function mli_names_tparam(arena: AstArena, src: ptr<u8>, fn: i32, pool: ptr<u8>,
     return 0
 }
 
+# The argument `arg` is a call of a generic function, as in
+# `is_some(to_option(r))`. Match the parameter type `pt` against that
+# function's return type, here `Option<T>` against `Option<T>`, and append
+# what stands for the type parameter [ts, te) to the pool: the callee's own
+# type argument at that place, written in the call or inferred for it.
+# Returns the new length, or -1.
+function mli_bind_generic_call(arena: AstArena, src: ptr<u8>, pt: i32, arg: i32, ts: i32, te: i32, pool: ptr<u8>, len: i32) -> i32 {
+    if arg == AST_NONE or arg < 0 or arg >= arena.len or arena.nodes[arg].kind != AST_CALL or len < 0 {
+        return 0 - 1
+    }
+    if arena.nodes[arg].name_end <= arena.nodes[arg].name_start {
+        return 0 - 1
+    }
+    let g: i32 = mli_find_generic_fn(arena, src, arena.nodes[arg].name_start, arena.nodes[arg].name_end)
+    if g == AST_NONE {
+        return 0 - 1
+    }
+    let bound: i32 = mli_bind(arena, src, pt, arena.nodes[g].b, ts, te, 0)
+    if bound == AST_NONE or mli_plain_type(arena, bound) == 0 {
+        return 0 - 1
+    }
+    let mut gs: array<i32, 8> = [0, 0, 0, 0, 0, 0, 0, 0]
+    let mut ge: array<i32, 8> = [0, 0, 0, 0, 0, 0, 0, 0]
+    let gcount: i32 = mli_fn_tparams(arena, src, g, &gs[0], &ge[0])
+    let mut which: i32 = 0 - 1
+    let mut j: i32 = 0
+    while j < gcount {
+        if mli_span_eq(src, arena.nodes[bound].name_start, arena.nodes[bound].name_end, gs[j], ge[j]) == 1 {
+            which = j
+        }
+        j = j + 1
+    }
+    if which < 0 {
+        # The return type names a concrete type at that place.
+        return mli_pool_span(pool, len, src, arena.nodes[bound].name_start, arena.nodes[bound].name_end)
+    }
+    # Type arguments written in the call.
+    if arena.nodes[arg].b != AST_NONE {
+        let mut ta: i32 = arena.nodes[arg].b
+        let mut idx: i32 = 0
+        while ta != AST_NONE and idx < which {
+            ta = arena.nodes[ta].next
+            idx = idx + 1
+        }
+        if ta == AST_NONE or mli_plain_type(arena, ta) == 0 {
+            return 0 - 1
+        }
+        return mli_pool_span(pool, len, src, arena.nodes[ta].name_start, arena.nodes[ta].name_end)
+    }
+    # Inferred for the inner call: `<A, B>` goes into the pool at `len`, and
+    # the piece at `which` moves down to `len`.
+    let end: i32 = mli_infer_call_args(arena, src, g, arg, pool, len)
+    if end < 0 {
+        return 0 - 1
+    }
+    let mut piece: i32 = 0
+    let mut q: i32 = len + 1
+    let mut o: i32 = len
+    while q < end - 1 {
+        if pool[q] == 44 {
+            piece = piece + 1
+            q = q + 1
+            while q < end - 1 and pool[q] == 32 {
+                q = q + 1
+            }
+        } else {
+            if piece == which {
+                pool[o] = pool[q]
+                o = o + 1
+            }
+            q = q + 1
+        }
+    }
+    if o == len {
+        return 0 - 1
+    }
+    return o
+}
+
 # Append `<T0, T1>` for the call `call` of generic function `gf` to the
 # pool. Returns the new length, or -1 when some type argument is not known.
 function mli_infer_call_args(arena: AstArena, src: ptr<u8>, gf: i32, call: i32, pool: ptr<u8>, len: i32) -> i32 {
@@ -1468,7 +1547,7 @@ function mli_infer_call_args(arena: AstArena, src: ptr<u8>, gf: i32, call: i32, 
                     if bound != AST_NONE and mli_plain_type(arena, bound) == 1 {
                         o3 = mli_pool_span(pool, o3, src, arena.nodes[bound].name_start, arena.nodes[bound].name_end)
                     } else {
-                        o3 = 0 - 1
+                        o3 = mli_bind_generic_call(arena, src, pty, arg, starts[k], ends[k], pool, o3)
                     }
                 }
                 if o3 >= 0 {
