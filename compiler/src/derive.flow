@@ -1,0 +1,1117 @@
+# @module flowc.derive
+# @means  @derive(Json, SoA, Cli, Url) on a struct, as a source expansion
+#         before parse.
+#
+#     @derive(Json, SoA)
+#     struct Observation {
+#         @json(rename: "target")
+#         name: string,
+#         @json(omit_empty)
+#         crater: string
+#     }
+#
+# Json writes, after the struct:
+#
+#     Observation_json_write(w: ptr<JsonOut>, v: Observation)
+#     Observation_json_encode(v: Observation) -> string
+#     Observation_json_read(c: ptr<JsonIn>, out: ptr<Observation>)
+#     Observation_json_decode(text: string, out: ptr<Observation>) -> bool
+#
+# A field is a string, a bool, an integer, a float, or another struct that
+# derives Json. `rename` sets the key. `omit_empty` leaves an empty string, a
+# zero or a false out of the text and makes the key optional when reading.
+# Reading fails on a key the struct has no field for and on a missing key.
+#
+# SoA writes a struct of columns and its functions:
+#
+#     struct Observation_SoA { len: i32, cap: i32, name: ptr<string>, ... }
+#     Observation_SoA_new() -> Observation_SoA
+#     Observation_SoA_push(s: ptr<Observation_SoA>, row: Observation)
+#     Observation_SoA_get(s: ptr<Observation_SoA>, i: i32) -> Observation
+#
+# Cli reads a command line into the struct. A bool field is a flag and any
+# other field takes a value. `@cli(short: "n", default: 1)` gives a field a
+# one-letter option and a starting value.
+#
+#     struct Orbit_Cli { status: i32, value: Orbit, message: string }
+#     Orbit_cli_parse(args: ptr<string>, count: i32) -> Orbit_Cli
+#     Orbit_cli_help(program: string) -> string
+#     Orbit_cli_env(program, version, args, count, out: ptr<Orbit>) -> i32
+#
+# `Orbit_cli_env` is the whole front of a program. It prints the answer to
+# --help and --version and returns 0, prints a usage error and returns 2, or
+# fills `out` and returns -1 for the program to carry on.
+#
+# Url writes `Chart_url(v: Chart) -> string` from `@url(path: "/charts/{name}")`
+# on the line after the derive. Each `{field}` becomes that field as one
+# escaped path segment.
+#
+# The generated functions call lib/stdlib/derive.flow, which is imported in
+# place of the first `@derive`. The attributes are blanked and the generated
+# text follows the struct's closing brace on the same line, so the line
+# count is unchanged.
+
+extern {
+    function malloc(size: i64) -> ptr<u8>
+    function free(p: ptr<u8>) -> void
+    function puts(s: string) -> i32
+}
+
+const DV_MAX_FIELDS: i32 = 64
+
+# One parsed struct. Spans index the source being expanded.
+struct DvStruct {
+    name_s: i32,
+    name_e: i32,
+    n: i32,
+    fname_s: [i32; 64],
+    fname_e: [i32; 64],
+    ftype_s: [i32; 64],
+    ftype_e: [i32; 64],
+    fkey_s: [i32; 64],
+    fkey_e: [i32; 64],
+    fattr_s: [i32; 64],
+    fattr_e: [i32; 64],
+    fshort_s: [i32; 64],
+    fshort_e: [i32; 64],
+    fdef_s: [i32; 64],
+    fdef_e: [i32; 64],
+    path_s: i32,
+    path_e: i32,
+    fomit: [i32; 64]
+}
+
+function dv_is_ident(c: i32) -> i32 {
+    if c >= 97 and c <= 122 { return 1 }
+    if c >= 65 and c <= 90 { return 1 }
+    if c >= 48 and c <= 57 { return 1 }
+    if c == 95 { return 1 }
+    return 0
+}
+
+function dv_ident_end(src: ptr<u8>, i: i32, n: i32) -> i32 {
+    let mut k: i32 = i
+    while k < n and dv_is_ident(src[k] as i32) == 1 {
+        k = k + 1
+    }
+    return k
+}
+
+function dv_skip_ws(src: ptr<u8>, i: i32, n: i32) -> i32 {
+    let mut k: i32 = i
+    while k < n and (src[k] == 32 or src[k] == 9) {
+        k = k + 1
+    }
+    return k
+}
+
+# Past spaces, tabs, line ends and `#` comments.
+function dv_skip_blank(src: ptr<u8>, i: i32, n: i32) -> i32 {
+    let mut k: i32 = i
+    while k < n {
+        let c: i32 = src[k] as i32
+        if c == 32 or c == 9 or c == 10 or c == 13 {
+            k = k + 1
+        } elif c == 35 {
+            while k < n and src[k] != 10 {
+                k = k + 1
+            }
+        } else {
+            return k
+        }
+    }
+    return k
+}
+
+function dv_at(src: ptr<u8>, i: i32, n: i32, text: string) -> i32 {
+    let tp: ptr<u8> = text as ptr<u8>
+    let mut j: i32 = 0
+    while tp[j] != 0 {
+        if i + j >= n or src[i + j] != tp[j] {
+            return 0
+        }
+        j = j + 1
+    }
+    return 1
+}
+
+function dv_at_kw(src: ptr<u8>, i: i32, n: i32, kw: string) -> i32 {
+    if dv_at(src, i, n, kw) == 0 {
+        return 0
+    }
+    let mut len: i32 = 0
+    let kp: ptr<u8> = kw as ptr<u8>
+    while kp[len] != 0 {
+        len = len + 1
+    }
+    if i + len < n and dv_is_ident(src[i + len] as i32) == 1 {
+        return 0
+    }
+    return 1
+}
+
+function dv_span_is(src: ptr<u8>, s: i32, e: i32, text: string) -> i32 {
+    let tp: ptr<u8> = text as ptr<u8>
+    let mut j: i32 = 0
+    while s + j < e {
+        if tp[j] == 0 or tp[j] != src[s + j] {
+            return 0
+        }
+        j = j + 1
+    }
+    if tp[j] != 0 {
+        return 0
+    }
+    return 1
+}
+
+function dv_put(out: ptr<u8>, o: i32, cap: i32, c: u8) -> i32 {
+    if o < 0 or o + 1 >= cap {
+        return 0 - 1
+    }
+    out[o] = c
+    return o + 1
+}
+
+function dv_span(out: ptr<u8>, o: i32, cap: i32, src: ptr<u8>, s: i32, e: i32) -> i32 {
+    let mut k: i32 = o
+    let mut i: i32 = s
+    while i < e and k >= 0 {
+        k = dv_put(out, k, cap, src[i])
+        i = i + 1
+    }
+    return k
+}
+
+function dv_puts(out: ptr<u8>, o: i32, cap: i32, text: string) -> i32 {
+    let tp: ptr<u8> = text as ptr<u8>
+    let mut k: i32 = o
+    let mut i: i32 = 0
+    while tp[i] != 0 and k >= 0 {
+        k = dv_put(out, k, cap, tp[i])
+        i = i + 1
+    }
+    return k
+}
+
+function dv_put_int(out: ptr<u8>, o: i32, cap: i32, v: i32) -> i32 {
+    let mut k: i32 = o
+    if v >= 10 {
+        k = dv_put_int(out, k, cap, v / 10)
+    }
+    return dv_put(out, k, cap, (48 + v % 10) as u8)
+}
+
+# How Json carries a field of the type src[s..e): 1 string, 2 bool,
+# 3 integer, 4 float, 5 another struct, 0 a type it cannot carry.
+function dv_json_kind(src: ptr<u8>, s: i32, e: i32) -> i32 {
+    if dv_span_is(src, s, e, "string") == 1 { return 1 }
+    if dv_span_is(src, s, e, "bool") == 1 { return 2 }
+    if dv_span_is(src, s, e, "i8") == 1 or dv_span_is(src, s, e, "i16") == 1 or dv_span_is(src, s, e, "i32") == 1 or dv_span_is(src, s, e, "i64") == 1 { return 3 }
+    if dv_span_is(src, s, e, "u8") == 1 or dv_span_is(src, s, e, "u16") == 1 or dv_span_is(src, s, e, "u32") == 1 or dv_span_is(src, s, e, "u64") == 1 { return 3 }
+    if dv_span_is(src, s, e, "f32") == 1 or dv_span_is(src, s, e, "f64") == 1 { return 4 }
+    let mut i: i32 = s
+    while i < e {
+        if dv_is_ident(src[i] as i32) == 0 {
+            return 0
+        }
+        i = i + 1
+    }
+    if e > s and src[s] >= 65 and src[s] <= 90 {
+        return 5
+    }
+    return 0
+}
+
+function dv_fail(what: string) -> i32 {
+    puts(what)
+    return 0 - 1
+}
+
+# Parse the fields of the struct whose `{` is at src[lb], recording the span
+# of each field's `@json(...)` attributes. Returns the index past the closing `}`, or
+# -1 after printing why.
+function dv_parse_fields(src: ptr<u8>, lb: i32, n: i32, st: ptr<DvStruct>) -> i32 {
+    let mut j: i32 = lb + 1
+    st[0].n = 0
+    let mut more: bool = true
+    while more {
+        j = dv_skip_blank(src, j, n)
+        if j >= n {
+            return dv_fail("flowc: @derive: the struct has no closing brace")
+        }
+        if src[j] == 125 {
+            return j + 1
+        }
+        if st[0].n >= DV_MAX_FIELDS {
+            return dv_fail("flowc: @derive: a struct may have at most 64 fields")
+        }
+        let f: i32 = st[0].n
+        st[0].fkey_s[f] = 0 - 1
+        st[0].fkey_e[f] = 0 - 1
+        st[0].fomit[f] = 0
+        st[0].fattr_s[f] = 0 - 1
+        st[0].fattr_e[f] = 0 - 1
+        st[0].fshort_s[f] = 0 - 1
+        st[0].fshort_e[f] = 0 - 1
+        st[0].fdef_s[f] = 0 - 1
+        st[0].fdef_e[f] = 0 - 1
+        while j < n and src[j] == 64 {
+            let attr: i32 = j
+            if dv_at(src, j, n, "@json(") == 1 {
+                j = j + 6
+            } elif dv_at(src, j, n, "@cli(") == 1 {
+                j = j + 5
+            } else {
+                return dv_fail("flowc: @derive: a field takes @json(rename: \"key\", omit_empty) or @cli(short: \"n\", default: 1)")
+            }
+            let mut closed: i32 = 0
+            while closed == 0 {
+                j = dv_skip_ws(src, j, n)
+                if j >= n or src[j] == 10 {
+                    return dv_fail("flowc: @derive: @json(...) is not closed")
+                }
+                if src[j] == 41 {
+                    closed = 1
+                    j = j + 1
+                } elif src[j] == 44 {
+                    j = j + 1
+                } elif dv_at_kw(src, j, n, "omit_empty") == 1 {
+                    st[0].fomit[f] = 1
+                    j = j + 10
+                } elif dv_at_kw(src, j, n, "rename") == 1 {
+                    j = dv_skip_ws(src, j + 6, n)
+                    if j >= n or src[j] != 58 {
+                        return dv_fail("flowc: @derive: write @json(rename: \"key\")")
+                    }
+                    j = dv_skip_ws(src, j + 1, n)
+                    if j >= n or src[j] != 34 {
+                        return dv_fail("flowc: @derive: write @json(rename: \"key\")")
+                    }
+                    j = j + 1
+                    st[0].fkey_s[f] = j
+                    while j < n and src[j] != 34 and src[j] != 10 and src[j] != 92 {
+                        j = j + 1
+                    }
+                    if j >= n or src[j] != 34 {
+                        return dv_fail("flowc: @derive: the key in @json(rename: ...) is a plain string")
+                    }
+                    st[0].fkey_e[f] = j
+                    j = j + 1
+                } elif dv_at_kw(src, j, n, "short") == 1 {
+                    j = dv_skip_ws(src, j + 5, n)
+                    if j >= n or src[j] != 58 {
+                        return dv_fail("flowc: @derive: write @cli(short: \"n\")")
+                    }
+                    j = dv_skip_ws(src, j + 1, n)
+                    if j + 2 >= n or src[j] != 34 or src[j + 2] != 34 or dv_is_ident(src[j + 1] as i32) == 0 {
+                        return dv_fail("flowc: @derive: the short option in @cli(short: ...) is one letter or digit")
+                    }
+                    st[0].fshort_s[f] = j + 1
+                    st[0].fshort_e[f] = j + 2
+                    j = j + 3
+                } elif dv_at_kw(src, j, n, "default") == 1 {
+                    j = dv_skip_ws(src, j + 7, n)
+                    if j >= n or src[j] != 58 {
+                        return dv_fail("flowc: @derive: write @cli(default: value)")
+                    }
+                    j = dv_skip_ws(src, j + 1, n)
+                    st[0].fdef_s[f] = j
+                    if j < n and src[j] == 34 {
+                        j = j + 1
+                        while j < n and src[j] != 34 and src[j] != 10 {
+                            if src[j] == 92 {
+                                j = j + 1
+                            }
+                            j = j + 1
+                        }
+                        j = j + 1
+                    } else {
+                        while j < n and src[j] != 44 and src[j] != 41 and src[j] != 10 {
+                            j = j + 1
+                        }
+                    }
+                    let mut de: i32 = j
+                    while de > st[0].fdef_s[f] and (src[de - 1] == 32 or src[de - 1] == 9) {
+                        de = de - 1
+                    }
+                    if de == st[0].fdef_s[f] {
+                        return dv_fail("flowc: @derive: write @cli(default: value)")
+                    }
+                    st[0].fdef_e[f] = de
+                } else {
+                    return dv_fail("flowc: @derive: @json takes rename and omit_empty, @cli takes short and default")
+                }
+            }
+            if st[0].fattr_s[f] < 0 {
+                st[0].fattr_s[f] = attr
+            }
+            st[0].fattr_e[f] = j
+            j = dv_skip_blank(src, j, n)
+        }
+        let ns: i32 = j
+        let ne: i32 = dv_ident_end(src, ns, n)
+        j = dv_skip_ws(src, ne, n)
+        if ne == ns or j >= n or src[j] != 58 {
+            return dv_fail("flowc: @derive: expected `name: type` in the struct")
+        }
+        let ts: i32 = dv_skip_ws(src, j + 1, n)
+        let mut depth: i32 = 0
+        j = ts
+        while j < n and (depth > 0 or (src[j] != 44 and src[j] != 10 and src[j] != 125 and src[j] != 35)) {
+            if src[j] == 60 or src[j] == 40 or src[j] == 91 {
+                depth = depth + 1
+            } elif src[j] == 62 or src[j] == 41 or src[j] == 93 {
+                depth = depth - 1
+            }
+            j = j + 1
+        }
+        let mut te: i32 = j
+        while te > ts and (src[te - 1] == 32 or src[te - 1] == 9 or src[te - 1] == 13) {
+            te = te - 1
+        }
+        if te == ts {
+            return dv_fail("flowc: @derive: expected `name: type` in the struct")
+        }
+        st[0].fname_s[f] = ns
+        st[0].fname_e[f] = ne
+        st[0].ftype_s[f] = ts
+        st[0].ftype_e[f] = te
+        if st[0].fkey_s[f] < 0 {
+            st[0].fkey_s[f] = ns
+            st[0].fkey_e[f] = ne
+        }
+        st[0].n = f + 1
+        if j < n and src[j] == 44 {
+            j = j + 1
+        }
+    }
+    return 0 - 1
+}
+
+function dv_name(out: ptr<u8>, o: i32, cap: i32, src: ptr<u8>, st: ptr<DvStruct>) -> i32 {
+    return dv_span(out, o, cap, src, st[0].name_s, st[0].name_e)
+}
+
+function dv_field(out: ptr<u8>, o: i32, cap: i32, src: ptr<u8>, st: ptr<DvStruct>, f: i32) -> i32 {
+    return dv_span(out, o, cap, src, st[0].fname_s[f], st[0].fname_e[f])
+}
+
+function dv_type(out: ptr<u8>, o: i32, cap: i32, src: ptr<u8>, st: ptr<DvStruct>, f: i32) -> i32 {
+    return dv_span(out, o, cap, src, st[0].ftype_s[f], st[0].ftype_e[f])
+}
+
+# `json_out_key(w, "key") ` for field f.
+function dv_json_key(out: ptr<u8>, o0: i32, cap: i32, src: ptr<u8>, st: ptr<DvStruct>, f: i32) -> i32 {
+    let mut o: i32 = dv_puts(out, o0, cap, "json_out_key(w, \"")
+    o = dv_span(out, o, cap, src, st[0].fkey_s[f], st[0].fkey_e[f])
+    return dv_puts(out, o, cap, "\") ")
+}
+
+# The four Json functions of the struct.
+function dv_emit_json(out: ptr<u8>, o0: i32, cap: i32, src: ptr<u8>, st: ptr<DvStruct>, ex: string) -> i32 {
+    let mut o: i32 = o0
+    let mut f: i32 = 0
+    while f < st[0].n {
+        if dv_json_kind(src, st[0].ftype_s[f], st[0].ftype_e[f]) == 0 {
+            return dv_fail("flowc: @derive(Json): a field is a string, a bool, an integer, a float or a struct that derives Json")
+        }
+        f = f + 1
+    }
+    # write
+    o = dv_puts(out, o, cap, " ")
+    o = dv_puts(out, o, cap, ex)
+    o = dv_puts(out, o, cap, "function ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, "_json_write(w: ptr<JsonOut>, v: ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, ") -> void { json_out_open(w) ")
+    f = 0
+    while f < st[0].n {
+        let kind: i32 = dv_json_kind(src, st[0].ftype_s[f], st[0].ftype_e[f])
+        let omit: i32 = st[0].fomit[f]
+        if omit == 1 and kind != 5 {
+            o = dv_puts(out, o, cap, "if ")
+            if kind == 1 {
+                o = dv_puts(out, o, cap, "!json_empty(v.")
+                o = dv_field(out, o, cap, src, st, f)
+                o = dv_puts(out, o, cap, ")")
+            } elif kind == 2 {
+                o = dv_puts(out, o, cap, "v.")
+                o = dv_field(out, o, cap, src, st, f)
+            } else {
+                o = dv_puts(out, o, cap, "v.")
+                o = dv_field(out, o, cap, src, st, f)
+                o = dv_puts(out, o, cap, " != 0")
+            }
+            o = dv_puts(out, o, cap, " { ")
+        }
+        o = dv_json_key(out, o, cap, src, st, f)
+        if kind == 1 {
+            o = dv_puts(out, o, cap, "json_out_string(w, v.")
+            o = dv_field(out, o, cap, src, st, f)
+            o = dv_puts(out, o, cap, ") ")
+        } elif kind == 2 {
+            o = dv_puts(out, o, cap, "json_out_bool(w, v.")
+            o = dv_field(out, o, cap, src, st, f)
+            o = dv_puts(out, o, cap, ") ")
+        } elif kind == 3 {
+            o = dv_puts(out, o, cap, "json_out_i64(w, v.")
+            o = dv_field(out, o, cap, src, st, f)
+            o = dv_puts(out, o, cap, " as i64) ")
+        } elif kind == 4 {
+            o = dv_puts(out, o, cap, "json_out_f64(w, v.")
+            o = dv_field(out, o, cap, src, st, f)
+            o = dv_puts(out, o, cap, " as f64) ")
+        } else {
+            o = dv_type(out, o, cap, src, st, f)
+            o = dv_puts(out, o, cap, "_json_write(w, v.")
+            o = dv_field(out, o, cap, src, st, f)
+            o = dv_puts(out, o, cap, ") ")
+        }
+        if omit == 1 and kind != 5 {
+            o = dv_puts(out, o, cap, "} ")
+        }
+        f = f + 1
+    }
+    o = dv_puts(out, o, cap, "json_out_close(w) } ")
+    # encode
+    o = dv_puts(out, o, cap, ex)
+    o = dv_puts(out, o, cap, "function ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, "_json_encode(v: ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, ") -> string { let mut w: JsonOut = json_out_new() ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, "_json_write(&w, v) return json_out_text(&w) } ")
+    # read
+    o = dv_puts(out, o, cap, ex)
+    o = dv_puts(out, o, cap, "function ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, "_json_read(c: ptr<JsonIn>, out: ptr<")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, ">) -> void { ")
+    f = 0
+    while f < st[0].n {
+        if st[0].fomit[f] == 0 {
+            o = dv_puts(out, o, cap, "let mut dv_s")
+            o = dv_put_int(out, o, cap, f)
+            o = dv_puts(out, o, cap, ": bool = false ")
+        }
+        f = f + 1
+    }
+    o = dv_puts(out, o, cap, "json_in_open(c) while json_in_next_key(c) { ")
+    f = 0
+    while f < st[0].n {
+        let kind: i32 = dv_json_kind(src, st[0].ftype_s[f], st[0].ftype_e[f])
+        if f > 0 {
+            o = dv_puts(out, o, cap, "el")
+        }
+        o = dv_puts(out, o, cap, "if json_in_key_is(c, \"")
+        o = dv_span(out, o, cap, src, st[0].fkey_s[f], st[0].fkey_e[f])
+        o = dv_puts(out, o, cap, "\") { ")
+        if kind == 5 {
+            o = dv_type(out, o, cap, src, st, f)
+            o = dv_puts(out, o, cap, "_json_read(c, &out.")
+            o = dv_field(out, o, cap, src, st, f)
+            o = dv_puts(out, o, cap, ") ")
+        } else {
+            o = dv_puts(out, o, cap, "out.")
+            o = dv_field(out, o, cap, src, st, f)
+            if kind == 1 {
+                o = dv_puts(out, o, cap, " = json_in_string(c) ")
+            } elif kind == 2 {
+                o = dv_puts(out, o, cap, " = json_in_bool(c) ")
+            } elif kind == 3 {
+                o = dv_puts(out, o, cap, " = json_in_i64(c) as ")
+                o = dv_type(out, o, cap, src, st, f)
+                o = dv_puts(out, o, cap, " ")
+            } else {
+                o = dv_puts(out, o, cap, " = json_in_f64(c) as ")
+                o = dv_type(out, o, cap, src, st, f)
+                o = dv_puts(out, o, cap, " ")
+            }
+        }
+        if st[0].fomit[f] == 0 {
+            o = dv_puts(out, o, cap, "dv_s")
+            o = dv_put_int(out, o, cap, f)
+            o = dv_puts(out, o, cap, " = true ")
+        }
+        o = dv_puts(out, o, cap, "} ")
+        f = f + 1
+    }
+    if st[0].n > 0 {
+        o = dv_puts(out, o, cap, "else { json_in_unknown(c) } } ")
+    } else {
+        o = dv_puts(out, o, cap, "json_in_unknown(c) } ")
+    }
+    f = 0
+    while f < st[0].n {
+        if st[0].fomit[f] == 0 {
+            o = dv_puts(out, o, cap, "if !dv_s")
+            o = dv_put_int(out, o, cap, f)
+            o = dv_puts(out, o, cap, " { json_in_unknown(c) } ")
+        }
+        f = f + 1
+    }
+    o = dv_puts(out, o, cap, "} ")
+    # decode
+    o = dv_puts(out, o, cap, ex)
+    o = dv_puts(out, o, cap, "function ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, "_json_decode(text: string, out: ptr<")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, ">) -> bool { let mut c: JsonIn = json_in_new(text) ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, "_json_read(&c, out) return json_in_end(&c) }")
+    return o
+}
+
+# The column struct of the struct and its three functions.
+function dv_emit_soa(out: ptr<u8>, o0: i32, cap: i32, src: ptr<u8>, st: ptr<DvStruct>, ex: string) -> i32 {
+    let mut o: i32 = dv_puts(out, o0, cap, " ")
+    o = dv_puts(out, o, cap, ex)
+    o = dv_puts(out, o, cap, "struct ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, "_SoA { len: i32, cap: i32")
+    let mut f: i32 = 0
+    while f < st[0].n {
+        o = dv_puts(out, o, cap, ", ")
+        o = dv_field(out, o, cap, src, st, f)
+        o = dv_puts(out, o, cap, ": ptr<")
+        o = dv_type(out, o, cap, src, st, f)
+        o = dv_puts(out, o, cap, ">")
+        f = f + 1
+    }
+    o = dv_puts(out, o, cap, " } ")
+    # new
+    o = dv_puts(out, o, cap, ex)
+    o = dv_puts(out, o, cap, "function ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, "_SoA_new() -> ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, "_SoA { return ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, "_SoA { len: 0, cap: 0")
+    f = 0
+    while f < st[0].n {
+        o = dv_puts(out, o, cap, ", ")
+        o = dv_field(out, o, cap, src, st, f)
+        o = dv_puts(out, o, cap, ": null as ptr<")
+        o = dv_type(out, o, cap, src, st, f)
+        o = dv_puts(out, o, cap, ">")
+        f = f + 1
+    }
+    o = dv_puts(out, o, cap, " } } ")
+    # push
+    o = dv_puts(out, o, cap, ex)
+    o = dv_puts(out, o, cap, "function ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, "_SoA_push(s: ptr<")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, "_SoA>, row: ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, ") -> void { if s.len == s.cap { s.cap = s.cap * 2 + 8 ")
+    f = 0
+    while f < st[0].n {
+        o = dv_puts(out, o, cap, "s.")
+        o = dv_field(out, o, cap, src, st, f)
+        o = dv_puts(out, o, cap, " = derive_grow(s.")
+        o = dv_field(out, o, cap, src, st, f)
+        o = dv_puts(out, o, cap, " as ptr<u8>, (s.cap as i64) * sizeof<")
+        o = dv_type(out, o, cap, src, st, f)
+        o = dv_puts(out, o, cap, ">()) as ptr<")
+        o = dv_type(out, o, cap, src, st, f)
+        o = dv_puts(out, o, cap, "> ")
+        f = f + 1
+    }
+    o = dv_puts(out, o, cap, "} ")
+    f = 0
+    while f < st[0].n {
+        o = dv_puts(out, o, cap, "s.")
+        o = dv_field(out, o, cap, src, st, f)
+        o = dv_puts(out, o, cap, "[s.len] = row.")
+        o = dv_field(out, o, cap, src, st, f)
+        o = dv_puts(out, o, cap, " ")
+        f = f + 1
+    }
+    o = dv_puts(out, o, cap, "s.len = s.len + 1 } ")
+    # get
+    o = dv_puts(out, o, cap, ex)
+    o = dv_puts(out, o, cap, "function ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, "_SoA_get(s: ptr<")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, "_SoA>, i: i32) -> ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, " { return ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, " { ")
+    f = 0
+    while f < st[0].n {
+        if f > 0 {
+            o = dv_puts(out, o, cap, ", ")
+        }
+        o = dv_field(out, o, cap, src, st, f)
+        o = dv_puts(out, o, cap, ": s.")
+        o = dv_field(out, o, cap, src, st, f)
+        o = dv_puts(out, o, cap, "[i]")
+        f = f + 1
+    }
+    o = dv_puts(out, o, cap, " } }")
+    return o
+}
+
+# How Cli reads a field of the type src[s..e): 1 string, 2 flag, 3 signed
+# integer, 4 float, 6 unsigned integer, 0 a type it cannot read.
+function dv_cli_kind(src: ptr<u8>, s: i32, e: i32) -> i32 {
+    let k: i32 = dv_json_kind(src, s, e)
+    if k == 3 and src[s] == 117 {
+        return 6
+    }
+    if k == 5 {
+        return 0
+    }
+    return k
+}
+
+# `"-n", "--moons"` for field f: the short and long spellings as two string
+# literals. A field with no short option gets an empty first string.
+function dv_cli_names(out: ptr<u8>, o0: i32, cap: i32, src: ptr<u8>, st: ptr<DvStruct>, f: i32) -> i32 {
+    let mut o: i32 = dv_puts(out, o0, cap, "\"")
+    if st[0].fshort_s[f] >= 0 {
+        o = dv_puts(out, o, cap, "-")
+        o = dv_span(out, o, cap, src, st[0].fshort_s[f], st[0].fshort_e[f])
+    }
+    o = dv_puts(out, o, cap, "\", \"--")
+    o = dv_field(out, o, cap, src, st, f)
+    return dv_puts(out, o, cap, "\"")
+}
+
+# The result struct, the usage line and the parser of the struct.
+function dv_emit_cli(out: ptr<u8>, o0: i32, cap: i32, src: ptr<u8>, st: ptr<DvStruct>, ex: string) -> i32 {
+    let mut o: i32 = o0
+    let mut f: i32 = 0
+    while f < st[0].n {
+        if dv_cli_kind(src, st[0].ftype_s[f], st[0].ftype_e[f]) == 0 {
+            return dv_fail("flowc: @derive(Cli): a field is a bool, an integer, a float or a string")
+        }
+        f = f + 1
+    }
+    o = dv_puts(out, o, cap, " ")
+    o = dv_puts(out, o, cap, ex)
+    o = dv_puts(out, o, cap, "struct ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, "_Cli { status: i32, value: ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, ", message: string } ")
+    # help
+    o = dv_puts(out, o, cap, ex)
+    o = dv_puts(out, o, cap, "function ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, "_cli_help(program: string) -> string { return \"usage: \" + program + \"")
+    f = 0
+    while f < st[0].n {
+        let kind: i32 = dv_cli_kind(src, st[0].ftype_s[f], st[0].ftype_e[f])
+        o = dv_puts(out, o, cap, " [")
+        if st[0].fshort_s[f] >= 0 {
+            o = dv_puts(out, o, cap, "-")
+            o = dv_span(out, o, cap, src, st[0].fshort_s[f], st[0].fshort_e[f])
+            o = dv_puts(out, o, cap, ", ")
+        }
+        o = dv_puts(out, o, cap, "--")
+        o = dv_field(out, o, cap, src, st, f)
+        if kind != 2 {
+            o = dv_puts(out, o, cap, " <")
+            o = dv_type(out, o, cap, src, st, f)
+            o = dv_puts(out, o, cap, ">")
+        }
+        o = dv_puts(out, o, cap, "]")
+        f = f + 1
+    }
+    o = dv_puts(out, o, cap, "\" } ")
+    # parse
+    o = dv_puts(out, o, cap, ex)
+    o = dv_puts(out, o, cap, "function ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, "_cli_parse(args: ptr<string>, count: i32) -> ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, "_Cli { let mut r: ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, "_Cli = ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, "_Cli { status: CLI_OK, value: ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, " { ")
+    f = 0
+    while f < st[0].n {
+        let kind: i32 = dv_cli_kind(src, st[0].ftype_s[f], st[0].ftype_e[f])
+        if f > 0 {
+            o = dv_puts(out, o, cap, ", ")
+        }
+        o = dv_field(out, o, cap, src, st, f)
+        o = dv_puts(out, o, cap, ": ")
+        if st[0].fdef_s[f] >= 0 {
+            o = dv_span(out, o, cap, src, st[0].fdef_s[f], st[0].fdef_e[f])
+        } elif kind == 1 {
+            o = dv_puts(out, o, cap, "\"\"")
+        } elif kind == 2 {
+            o = dv_puts(out, o, cap, "false")
+        } elif kind == 4 {
+            o = dv_puts(out, o, cap, "0.0")
+        } else {
+            o = dv_puts(out, o, cap, "0")
+        }
+        f = f + 1
+    }
+    o = dv_puts(out, o, cap, " }, message: \"\" } let mut i: i32 = 0 while i < count and r.status == CLI_OK { let arg: string = args[i] ")
+    f = 0
+    while f < st[0].n {
+        let kind: i32 = dv_cli_kind(src, st[0].ftype_s[f], st[0].ftype_e[f])
+        if f > 0 {
+            o = dv_puts(out, o, cap, "el")
+        }
+        o = dv_puts(out, o, cap, "if cli_is(arg, ")
+        o = dv_cli_names(out, o, cap, src, st, f)
+        o = dv_puts(out, o, cap, ") { ")
+        if kind == 2 {
+            o = dv_puts(out, o, cap, "r.value.")
+            o = dv_field(out, o, cap, src, st, f)
+            o = dv_puts(out, o, cap, " = true } ")
+        } else {
+            o = dv_puts(out, o, cap, "if i + 1 >= count { r.status = CLI_USAGE r.message = \"option \" + arg + \" needs a value\" } else { i = i + 1 ")
+            if kind == 1 {
+                o = dv_puts(out, o, cap, "r.value.")
+                o = dv_field(out, o, cap, src, st, f)
+                o = dv_puts(out, o, cap, " = args[i] ")
+            } else {
+                if kind == 4 {
+                    o = dv_puts(out, o, cap, "let mut dv_x: f64 = 0.0 if cli_float(args[i], &dv_x) { ")
+                } elif kind == 6 {
+                    o = dv_puts(out, o, cap, "let mut dv_x: i64 = 0 if cli_int(args[i], &dv_x, true) { ")
+                } else {
+                    o = dv_puts(out, o, cap, "let mut dv_x: i64 = 0 if cli_int(args[i], &dv_x, false) { ")
+                }
+                o = dv_puts(out, o, cap, "r.value.")
+                o = dv_field(out, o, cap, src, st, f)
+                o = dv_puts(out, o, cap, " = dv_x as ")
+                o = dv_type(out, o, cap, src, st, f)
+                o = dv_puts(out, o, cap, " } else { r.status = CLI_USAGE r.message = \"option \" + arg + \": '\" + args[i] + \"' is not a ")
+                o = dv_type(out, o, cap, src, st, f)
+                o = dv_puts(out, o, cap, "\" } ")
+            }
+            o = dv_puts(out, o, cap, "} } ")
+        }
+        f = f + 1
+    }
+    if st[0].n > 0 {
+        o = dv_puts(out, o, cap, "el")
+    }
+    o = dv_puts(out, o, cap, "if cli_is(arg, \"-h\", \"--help\") { r.status = CLI_HELP } elif cli_is(arg, \"\", \"--version\") { r.status = CLI_VERSION } else { r.status = CLI_USAGE r.message = \"unknown option '\" + arg + \"'\" } i = i + 1 } return r } ")
+    # env: parse, and answer --help, --version and a usage error here.
+    o = dv_puts(out, o, cap, ex)
+    o = dv_puts(out, o, cap, "function ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, "_cli_env(program: string, version: string, args: ptr<string>, count: i32, out: ptr<")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, ">) -> i32 { let r: ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, "_Cli = ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, "_cli_parse(args, count) if r.status == CLI_HELP { println(")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, "_cli_help(program)) return 0 } if r.status == CLI_VERSION { println(program + \" \" + version) return 0 } if r.status == CLI_USAGE { println(program + \": \" + r.message) println(")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, "_cli_help(program)) return 2 } out[0] = r.value return 0 - 1 }")
+    return o
+}
+
+# The index of the field named src[s..e), or -1.
+function dv_find_field(src: ptr<u8>, st: ptr<DvStruct>, s: i32, e: i32) -> i32 {
+    let mut f: i32 = 0
+    while f < st[0].n {
+        if st[0].fname_e[f] - st[0].fname_s[f] == e - s {
+            let mut same: i32 = 1
+            let mut i: i32 = 0
+            while i < e - s {
+                if src[st[0].fname_s[f] + i] != src[s + i] {
+                    same = 0
+                }
+                i = i + 1
+            }
+            if same == 1 {
+                return f
+            }
+        }
+        f = f + 1
+    }
+    return 0 - 1
+}
+
+# `Name_url(v) -> string`: the path of @url(path: "..."), with each `{field}`
+# replaced by that field as one escaped path segment.
+function dv_emit_url(out: ptr<u8>, o0: i32, cap: i32, src: ptr<u8>, st: ptr<DvStruct>, ex: string) -> i32 {
+    if st[0].path_s < 0 {
+        return dv_fail("flowc: @derive(Url) needs @url(path: \"/a/{field}\") on the next line")
+    }
+    let mut o: i32 = dv_puts(out, o0, cap, " ")
+    o = dv_puts(out, o, cap, ex)
+    o = dv_puts(out, o, cap, "function ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, "_url(v: ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, ") -> string { return \"")
+    let mut i: i32 = st[0].path_s
+    while i < st[0].path_e {
+        if src[i] == 123 {
+            let fs: i32 = i + 1
+            let fe: i32 = dv_ident_end(src, fs, st[0].path_e)
+            let f: i32 = dv_find_field(src, st, fs, fe)
+            if f < 0 or fe >= st[0].path_e or src[fe] != 125 {
+                return dv_fail("flowc: @derive(Url): each {name} in the path is a field of the struct")
+            }
+            let kind: i32 = dv_json_kind(src, st[0].ftype_s[f], st[0].ftype_e[f])
+            if kind == 1 {
+                o = dv_puts(out, o, cap, "\" + url_segment(v.")
+                o = dv_field(out, o, cap, src, st, f)
+                o = dv_puts(out, o, cap, ") + \"")
+            } elif kind == 3 {
+                o = dv_puts(out, o, cap, "\" + url_int(v.")
+                o = dv_field(out, o, cap, src, st, f)
+                o = dv_puts(out, o, cap, " as i64) + \"")
+            } else {
+                return dv_fail("flowc: @derive(Url): a path field is a string or an integer")
+            }
+            i = fe + 1
+        } else {
+            o = dv_put(out, o, cap, src[i])
+            i = i + 1
+        }
+    }
+    return dv_puts(out, o, cap, "\" }")
+}
+
+# Expand every `@derive(...)` in src, in place. Returns the new length, or
+# -1 after printing why.
+export function flowc_derive_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> i32 {
+    # Nothing to do unless some line starts with `@derive(`.
+    let mut found: i32 = 0
+    let mut i: i32 = 0
+    let mut bol: i32 = 1
+    while i < n and found == 0 {
+        let c: i32 = src[i] as i32
+        if bol == 1 and c == 64 and dv_at(src, i, n, "@derive(") == 1 {
+            found = 1
+        }
+        if c == 10 {
+            bol = 1
+        } elif c != 32 and c != 9 {
+            bol = 0
+        }
+        i = i + 1
+    }
+    if found == 0 {
+        return n
+    }
+    let out: ptr<u8> = malloc(cap as i64)
+    let stp: ptr<DvStruct> = malloc(sizeof<DvStruct>()) as ptr<DvStruct>
+    if out == null or stp == null {
+        return n
+    }
+    let mut imported: i32 = 0
+    let mut o: i32 = 0
+    let mut bad: i32 = 0
+    i = 0
+    bol = 1
+    while i < n and o >= 0 and bad == 0 {
+        let c: i32 = src[i] as i32
+        if c == 35 {
+            while i < n and src[i] != 10 {
+                o = dv_put(out, o, cap, src[i])
+                i = i + 1
+            }
+            continue
+        }
+        if c == 34 {
+            o = dv_put(out, o, cap, src[i])
+            i = i + 1
+            while i < n and src[i] != 34 and src[i] != 10 {
+                if src[i] == 92 and i + 1 < n {
+                    o = dv_put(out, o, cap, src[i])
+                    i = i + 1
+                }
+                o = dv_put(out, o, cap, src[i])
+                i = i + 1
+            }
+            if i < n and src[i] == 34 {
+                o = dv_put(out, o, cap, src[i])
+                i = i + 1
+            }
+            bol = 0
+            continue
+        }
+        if bol == 1 and c == 64 and dv_at(src, i, n, "@derive(") == 1 {
+            let mut want_json: i32 = 0
+            let mut want_soa: i32 = 0
+            let mut want_cli: i32 = 0
+            let mut want_url: i32 = 0
+            let mut j: i32 = i + 8
+            let mut closed: i32 = 0
+            while closed == 0 and bad == 0 {
+                j = dv_skip_ws(src, j, n)
+                let e: i32 = dv_ident_end(src, j, n)
+                if j < n and src[j] == 41 {
+                    closed = 1
+                    j = j + 1
+                } elif j < n and src[j] == 44 {
+                    j = j + 1
+                } elif dv_span_is(src, j, e, "Json") == 1 {
+                    want_json = 1
+                    j = e
+                } elif dv_span_is(src, j, e, "SoA") == 1 {
+                    want_soa = 1
+                    j = e
+                } elif dv_span_is(src, j, e, "Cli") == 1 {
+                    want_cli = 1
+                    j = e
+                } elif dv_span_is(src, j, e, "Url") == 1 {
+                    want_url = 1
+                    j = e
+                } else {
+                    puts("flowc: @derive knows Json, SoA, Cli and Url")
+                    bad = 1
+                }
+            }
+            if bad == 1 {
+                continue
+            }
+            let mut k: i32 = dv_skip_blank(src, j, n)
+            # An optional `@url(path: "...")` line between the derive and the
+            # struct. It is written back as spaces.
+            stp[0].path_s = 0 - 1
+            stp[0].path_e = 0 - 1
+            let mut url_s: i32 = 0 - 1
+            let mut url_e: i32 = 0 - 1
+            if dv_at(src, k, n, "@url(") == 1 {
+                url_s = k
+                let mut u: i32 = dv_skip_ws(src, k + 5, n)
+                if dv_at_kw(src, u, n, "path") == 1 {
+                    u = dv_skip_ws(src, u + 4, n)
+                    if u < n and src[u] == 58 {
+                        u = dv_skip_ws(src, u + 1, n)
+                        if u < n and src[u] == 34 {
+                            stp[0].path_s = u + 1
+                            u = u + 1
+                            while u < n and src[u] != 34 and src[u] != 10 and src[u] != 92 {
+                                u = u + 1
+                            }
+                            stp[0].path_e = u
+                            u = dv_skip_ws(src, u + 1, n)
+                        }
+                    }
+                }
+                if stp[0].path_s < 0 or u >= n or src[u] != 41 {
+                    puts("flowc: @derive: write @url(path: \"/a/{field}\")")
+                    bad = 1
+                    continue
+                }
+                url_e = u + 1
+                k = dv_skip_blank(src, url_e, n)
+            }
+            let decl: i32 = k
+            let mut exported: i32 = 0
+            if dv_at_kw(src, k, n, "export") == 1 {
+                exported = 1
+                k = dv_skip_ws(src, k + 6, n)
+            }
+            if dv_at_kw(src, k, n, "struct") == 0 {
+                puts("flowc: @derive goes on the line before a struct")
+                bad = 1
+                continue
+            }
+            let ns: i32 = dv_skip_ws(src, k + 6, n)
+            let ne: i32 = dv_ident_end(src, ns, n)
+            let lb: i32 = dv_skip_ws(src, ne, n)
+            if ne == ns or lb >= n or src[lb] != 123 {
+                puts("flowc: @derive takes a struct with no type parameters")
+                bad = 1
+                continue
+            }
+            stp[0].name_s = ns
+            stp[0].name_e = ne
+            let end: i32 = dv_parse_fields(src, lb, n, stp)
+            if end < 0 {
+                bad = 1
+                continue
+            }
+            # The runtime import takes the place of the first attribute.
+            if imported == 0 {
+                o = dv_puts(out, o, cap, "import \"stdlib/derive.flow\"")
+                imported = 1
+            }
+            # The struct, with its field attributes written as spaces.
+            let mut q: i32 = j
+            while q < end {
+                let mut inside: i32 = 0
+                let mut af: i32 = 0
+                while af < stp[0].n {
+                    if q >= stp[0].fattr_s[af] and q < stp[0].fattr_e[af] {
+                        inside = 1
+                    }
+                    af = af + 1
+                }
+                if q >= url_s and q < url_e {
+                    inside = 1
+                }
+                if inside == 1 and src[q] != 10 {
+                    o = dv_put(out, o, cap, 32)
+                } else {
+                    o = dv_put(out, o, cap, src[q])
+                }
+                q = q + 1
+            }
+            if exported == 1 {
+                if want_json == 1 { o = dv_emit_json(out, o, cap, src, stp, "export ") }
+                if want_soa == 1 and o >= 0 { o = dv_emit_soa(out, o, cap, src, stp, "export ") }
+                if want_cli == 1 and o >= 0 { o = dv_emit_cli(out, o, cap, src, stp, "export ") }
+                if want_url == 1 and o >= 0 { o = dv_emit_url(out, o, cap, src, stp, "export ") }
+            } else {
+                if want_json == 1 { o = dv_emit_json(out, o, cap, src, stp, "") }
+                if want_soa == 1 and o >= 0 { o = dv_emit_soa(out, o, cap, src, stp, "") }
+                if want_cli == 1 and o >= 0 { o = dv_emit_cli(out, o, cap, src, stp, "") }
+                if want_url == 1 and o >= 0 { o = dv_emit_url(out, o, cap, src, stp, "") }
+            }
+            if o < 0 and decl >= 0 {
+                # Either the buffer is full or a field type was refused; the
+                # second case has printed its reason.
+                bad = 2
+            }
+            i = end
+            bol = 0
+            continue
+        }
+        if c == 10 {
+            bol = 1
+        } elif c != 32 and c != 9 {
+            bol = 0
+        }
+        o = dv_put(out, o, cap, src[i])
+        i = i + 1
+    }
+    free(stp as ptr<u8>)
+    if bad != 0 or o < 0 {
+        free(out)
+        if bad == 0 {
+            puts("flowc: @derive expansion overflowed the source buffer")
+        }
+        return 0 - 1
+    }
+    let mut z: i32 = 0
+    while z < o {
+        src[z] = out[z]
+        z = z + 1
+    }
+    src[o] = 0
+    free(out)
+    return o
+}

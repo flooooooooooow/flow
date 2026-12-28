@@ -1346,6 +1346,50 @@ flow:lenient - cast arrays to ptrs Cryptographic primitives (FFI to platform or 
 
 *No `export` items found (internal / extern-only module).*
 
+### `derive.flow`
+
+Runtime for @derive.  `@derive(Json)` and `@derive(SoA)` on a struct make flowc write functions
+
+**Structs:** `JsonOut`, `JsonIn`
+
+**Constants:**
+
+- `CLI_OK: i32`
+- `CLI_HELP: i32`
+- `CLI_VERSION: i32`
+- `CLI_USAGE: i32`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `derive_grow` | `(p: ptr<u8>, bytes: i64) -> ptr<u8>` | - |
+| `json_empty` | `(text: string) -> bool` | - |
+| `json_out_new` | `() -> JsonOut` | - |
+| `json_out_open` | `(w: ptr<JsonOut>) -> void` | - |
+| `json_out_close` | `(w: ptr<JsonOut>) -> void` | - |
+| `json_out_string` | `(w: ptr<JsonOut>, text: string) -> void` | - |
+| `json_out_key` | `(w: ptr<JsonOut>, key: string) -> void` | The key of the next member, with the comma that separates it from the one before. |
+| `json_out_bool` | `(w: ptr<JsonOut>, v: bool) -> void` | - |
+| `json_out_i64` | `(w: ptr<JsonOut>, v: i64) -> void` | - |
+| `json_out_f64` | `(w: ptr<JsonOut>, v: f64) -> void` | - |
+| `json_out_text` | `(w: ptr<JsonOut>) -> string` | - |
+| `json_in_new` | `(text: string) -> JsonIn` | - |
+| `json_in_open` | `(c: ptr<JsonIn>) -> void` | The `{` that opens an object. |
+| `json_in_next_key` | `(c: ptr<JsonIn>) -> bool` | Move to the next member of the open object and remember its key. Returns false at the closing `}` or after a fault. |
+| `json_in_key_is` | `(c: ptr<JsonIn>, key: string) -> bool` | - |
+| `json_in_unknown` | `(c: ptr<JsonIn>) -> void` | A key the struct has no field for. |
+| `json_in_string` | `(c: ptr<JsonIn>) -> string` | - |
+| `json_in_bool` | `(c: ptr<JsonIn>) -> bool` | - |
+| `json_in_i64` | `(c: ptr<JsonIn>) -> i64` | - |
+| `json_in_f64` | `(c: ptr<JsonIn>) -> f64` | - |
+| `json_in_end` | `(c: ptr<JsonIn>) -> bool` | True when the whole text was one well-formed value with nothing after it. |
+| `cli_is` | `(arg: string, short: string, long: string) -> bool` | True when `arg` is the short or the long spelling of an option. An empty spelling matches nothing. |
+| `cli_int` | `(text: string, out: ptr<i64>, unsigned: bool) -> bool` | Read a whole decimal integer. `unsigned` refuses a minus sign. |
+| `cli_float` | `(text: string, out: ptr<f64>) -> bool` | Read a whole decimal number. |
+| `url_segment` | `(text: string) -> string` | `text` as one path segment: every byte outside A-Z a-z 0-9 - . _ ~ is percent-encoded, so a slash or a question mark cannot leave the segment. |
+| `url_int` | `(v: i64) -> string` | - |
+
 ### `dsp.flow`
 
 DSP Pipeline Module  Functional DSP primitives that compose with the |> operator.

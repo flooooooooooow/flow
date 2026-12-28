@@ -413,9 +413,14 @@ function word_then_space(s: string, word: string) -> bool {
 #   ^[[:space:]]*(field|boundary)[[:space:]]
 #   ^[[:space:]]*((dyn|dynamics)\.)?(dsys|horizon|...)[[:space:]]
 #   ^[[:space:]]*(dyn|dynamics)[[:space:]]*\{
+#   ^[[:space:]]*@derive\(
 function line_needs_bundle(line: string) -> bool {
     let s: string = after_indent(line)
     if word_then_space(s, "import") or word_then_space(s, "field") or word_then_space(s, "boundary") {
+        return true
+    }
+    # @derive writes calls into lib/stdlib/derive.flow, which it imports.
+    if s_starts(s, "@derive(") {
         return true
     }
     let mut rest: string = s

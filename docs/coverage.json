@@ -177,6 +177,7 @@
     "stdlib:crypto": "project/runtime-in-flow.md",
     "stdlib:delay": "library/stdlib-api.md",
     "stdlib:delay_line": "library/stdlib-api.md",
+    "stdlib:derive": "library/stdlib-api.md",
     "stdlib:dsp": "library/stdlib-api.md",
     "stdlib:dynamics": "library/dynamics.md",
     "stdlib:effects": "effects-showcase.md",

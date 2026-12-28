@@ -1,0 +1,160 @@
+# @derive(Json), @derive(SoA), @derive(Cli) and @derive(Url) write functions
+# for a struct.
+
+@derive(Json)
+struct Site {
+    lat: f64,
+    lon: f64
+}
+
+@derive(Json, SoA)
+struct Observation {
+    @json(rename: "target")
+    name: string,
+    @json(omit_empty)
+    crater: string,
+    count: i32,
+    @json(omit_empty)
+    confirmed: bool,
+    site: Site
+}
+
+@derive(SoA)
+struct Star { x: u8, y: u8 }
+
+@derive(Cli)
+struct Orbit {
+    @cli(short: "n", default: 1)
+    moons: u64,
+    @cli(short: "r")
+    rings: bool,
+    @cli(default: "saturn")
+    planet: string,
+    tilt: f64,
+    @cli(short: "s")
+    shift: i32
+}
+
+@derive(Url)
+@url(path: "/charts/{name}/page/{page}")
+struct Chart { name: string, page: i32 }
+
+function parse3(a: string, b: string, c: string) -> Orbit_Cli {
+    let args: [string; 3] = [a, b, c]
+    return Orbit_cli_parse(&args[0], 3)
+}
+
+function same(a: string, b: string) -> bool {
+    return strcmp(a, b) == 0
+}
+
+function blank() -> Observation {
+    return Observation { name: "", crater: "", count: 0, confirmed: false, site: Site { lat: 0.0, lon: 0.0 } }
+}
+
+function main() -> i32 {
+    let o: Observation = Observation { name: "Mimas", crater: "", count: -3, confirmed: false, site: Site { lat: 1.5, lon: -2.25 } }
+    # An empty crater and a false flag are left out, and the key is renamed.
+    if !same(Observation_json_encode(o), "{\"target\":\"Mimas\",\"count\":-3,\"site\":{\"lat\":1.5,\"lon\":-2.25}}") { return 1 }
+
+    let tagged: Observation = Observation { name: "Mimas", crater: "Herschel", count: 7, confirmed: true, site: Site { lat: 0.0, lon: 0.0 } }
+    let text: string = Observation_json_encode(tagged)
+    if !same(text, "{\"target\":\"Mimas\",\"crater\":\"Herschel\",\"count\":7,\"confirmed\":true,\"site\":{\"lat\":0,\"lon\":0}}") { return 2 }
+
+    let mut back: Observation = blank()
+    if !Observation_json_decode(text, &back) { return 3 }
+    if !same(back.name, "Mimas") or !same(back.crater, "Herschel") or back.count != 7 or !back.confirmed { return 4 }
+
+    # The first text has no crater: it still decodes, and the nested struct
+    # comes back.
+    let mut plain: Observation = blank()
+    if !Observation_json_decode(Observation_json_encode(o), &plain) { return 5 }
+    if !same(plain.crater, "") or plain.count != -3 or plain.site.lat != 1.5 or plain.site.lon != -2.25 { return 6 }
+
+    # Quotes, backslashes and a newline survive the trip.
+    let odd: Observation = Observation { name: "the \"death star\" moon\n", crater: "a\\b", count: 0, confirmed: false, site: Site { lat: 0.0, lon: 0.0 } }
+    let mut odd_back: Observation = blank()
+    if !Observation_json_decode(Observation_json_encode(odd), &odd_back) { return 7 }
+    if !same(odd_back.name, odd.name) or !same(odd_back.crater, "a\\b") { return 8 }
+
+    # Keys in another order and spaces between tokens.
+    let mut loose: Observation = blank()
+    if !Observation_json_decode(" { \"site\" : { \"lon\" : 4 , \"lat\" : 3 } , \"count\" : 2 , \"target\" : \"Io\" } ", &loose) { return 9 }
+    if !same(loose.name, "Io") or loose.count != 2 or loose.site.lat != 3.0 or loose.site.lon != 4.0 { return 10 }
+
+    # Faults: a missing key, an unknown key, an open object, a doubled comma,
+    # a trailing comma, text after the value, and a wrong value type.
+    let mut junk: Observation = blank()
+    if Observation_json_decode("{\"crater\":\"Herschel\",\"count\":1,\"site\":{\"lat\":0,\"lon\":0}}", &junk) { return 11 }
+    if Observation_json_decode("{\"target\":\"Mimas\",\"count\":1,\"site\":{\"lat\":0,\"lon\":0},\"moon\":\"x\"}", &junk) { return 12 }
+    if Observation_json_decode("{\"target\":\"Mimas\",\"count\":1,\"site\":{\"lat\":0,\"lon\":0}", &junk) { return 13 }
+    if Observation_json_decode("{\"target\":\"Mimas\",,\"count\":1,\"site\":{\"lat\":0,\"lon\":0}}", &junk) { return 14 }
+    if Observation_json_decode("{\"target\":\"Mimas\",\"count\":1,\"site\":{\"lat\":0,\"lon\":0},}", &junk) { return 15 }
+    if Observation_json_decode("{\"target\":\"Mimas\",\"count\":1,\"site\":{\"lat\":0,\"lon\":0}} x", &junk) { return 16 }
+    if Observation_json_decode("{\"target\":5,\"count\":1,\"site\":{\"lat\":0,\"lon\":0}}", &junk) { return 17 }
+    if Observation_json_decode("{\"target\":\"Mimas\",\"count\":1,\"site\":{\"lat\":0}}", &junk) { return 18 }
+
+    # SoA: one column for each field, in row order, past the first growth.
+    let mut stars: Star_SoA = Star_SoA_new()
+    let mut i: i32 = 0
+    while i < 20 {
+        Star_SoA_push(&stars, Star { x: i as u8, y: (i * 2) as u8 })
+        i = i + 1
+    }
+    if stars.len != 20 or stars.x[0] != 0 or stars.x[19] != 19 or stars.y[19] != 38 { return 19 }
+    let row: Star = Star_SoA_get(&stars, 7)
+    if row.x != 7 or row.y != 14 { return 20 }
+
+    let mut obs: Observation_SoA = Observation_SoA_new()
+    Observation_SoA_push(&obs, o)
+    Observation_SoA_push(&obs, tagged)
+    if obs.len != 2 or !same(obs.crater[1], "Herschel") or obs.count[0] != -3 or obs.site[0].lat != 1.5 { return 21 }
+
+    # Cli: defaults when nothing is given.
+    let none: [string; 1] = [""]
+    let base: Orbit_Cli = Orbit_cli_parse(&none[0], 0)
+    if base.status != CLI_OK or base.value.moons != 1 or base.value.rings or !same(base.value.planet, "saturn") { return 22 }
+    if base.value.tilt != 0.0 or base.value.shift != 0 { return 23 }
+    # Short and long spellings, a flag and values.
+    let saturn: Orbit_Cli = parse3("-n", "3", "--rings")
+    if saturn.status != CLI_OK or saturn.value.moons != 3 or !saturn.value.rings { return 24 }
+    let more: Orbit_Cli = parse3("--moons", "5", "-r")
+    if more.status != CLI_OK or more.value.moons != 5 or !more.value.rings { return 25 }
+    let named: Orbit_Cli = parse3("--planet", "mars", "-r")
+    if !same(named.value.planet, "mars") { return 26 }
+    let tilted: Orbit_Cli = parse3("--tilt", "26.7", "-r")
+    if tilted.value.tilt != 26.7 { return 27 }
+    let back_shift: Orbit_Cli = parse3("-s", "-4", "-r")
+    if back_shift.status != CLI_OK or back_shift.value.shift != 0 - 4 { return 28 }
+    # Faults: a missing value, a value of the wrong kind, a negative count,
+    # an unknown option.
+    let args2: [string; 2] = ["-r", "-n"]
+    let short: Orbit_Cli = Orbit_cli_parse(&args2[0], 2)
+    if short.status != CLI_USAGE or !same(short.message, "option -n needs a value") { return 29 }
+    let word: Orbit_Cli = parse3("-n", "many", "-r")
+    if word.status != CLI_USAGE or !same(word.message, "option -n: 'many' is not a u64") { return 30 }
+    let minus: Orbit_Cli = parse3("--moons", "-2", "-r")
+    if minus.status != CLI_USAGE { return 31 }
+    let odd_flag: Orbit_Cli = parse3("-r", "--comets", "-r")
+    if odd_flag.status != CLI_USAGE or !same(odd_flag.message, "unknown option '--comets'") { return 32 }
+    let help: [string; 1] = ["--help"]
+    if Orbit_cli_parse(&help[0], 1).status != CLI_HELP { return 33 }
+    let version: [string; 1] = ["--version"]
+    if Orbit_cli_parse(&version[0], 1).status != CLI_VERSION { return 34 }
+    if !same(Orbit_cli_help("orbit"), "usage: orbit [-n, --moons <u64>] [-r, --rings] [--planet <string>] [--tilt <f64>] [-s, --shift <i32>]") { return 35 }
+
+    # The front of a program: -1 to carry on, 0 after --version, 2 after a
+    # usage error.
+    let mut got: Orbit = Orbit { moons: 0, rings: false, planet: "", tilt: 0.0, shift: 0 }
+    let go: [string; 3] = ["-n", "7", "-r"]
+    if Orbit_cli_env("orbit", "0.1.0", &go[0], 3, &got) != 0 - 1 or got.moons != 7 or !got.rings { return 39 }
+    if Orbit_cli_env("orbit", "0.1.0", &version[0], 1, &got) != 0 { return 40 }
+    let stray: [string; 1] = ["--comets"]
+    if Orbit_cli_env("orbit", "0.1.0", &stray[0], 1, &got) != 2 or got.moons != 7 { return 41 }
+
+    # Url: a name stays in one path segment.
+    if !same(Chart_url(Chart { name: "Lyra", page: 2 }), "/charts/Lyra/page/2") { return 36 }
+    if !same(Chart_url(Chart { name: "Ursa Major", page: 10 }), "/charts/Ursa%20Major/page/10") { return 37 }
+    if !same(Chart_url(Chart { name: "../admin?x=1#top", page: 0 }), "/charts/..%2Fadmin%3Fx%3D1%23top/page/0") { return 38 }
+    return 0
+}

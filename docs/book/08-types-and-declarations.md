@@ -152,6 +152,99 @@ enum. Another module imports the constructor functions and reads the tag and
 fields. An arm that binds values needs a block. A generic enum with payloads
 is left for a later change.
 
+### Derive
+
+`@derive(...)` on the line before a struct makes the compiler write functions
+for it. Four derives exist: `Json`, `SoA`, `Cli` and `Url`.
+
+```flow
+@derive(Json, SoA)
+struct Reading {
+    @json(rename: "sensor")
+    name: string,
+    @json(omit_empty)
+    note: string,
+    value: f64
+}
+
+function derive_round_trip() -> i32 {
+    let r: Reading = Reading { name: "t1", note: "", value: 21.5 }
+    let text: string = Reading_json_encode(r)
+    # text is {"sensor":"t1","value":21.5}
+
+    let mut back: Reading = Reading { name: "", note: "", value: 0.0 }
+    if !Reading_json_decode(text, &back) {
+        return 1
+    }
+
+    let mut column: Reading_SoA = Reading_SoA_new()
+    Reading_SoA_push(&column, back)
+    if column.len != 1 or column.value[0] != 21.5 {
+        return 2
+    }
+    return 0
+}
+```
+
+`Json` writes `Reading_json_encode(v) -> string` and
+`Reading_json_decode(text, out) -> bool`. A field is a string, a bool, an
+integer, a float, or another struct that derives `Json`.
+`@json(rename: "key")` sets the key. `@json(omit_empty)` leaves an empty
+string, a zero or a false out of the text, and makes the key optional when
+reading. Decoding returns false on a key the struct has no field for, on a
+missing key and on malformed text.
+
+`SoA` writes `struct Reading_SoA` with one growable column for each field, and
+`Reading_SoA_new()`, `Reading_SoA_push(s, row)` and `Reading_SoA_get(s, i)`.
+
+`Cli` reads a command line into the struct, and `Url` writes a path from it.
+
+```flow
+@derive(Cli)
+struct Orbit {
+    @cli(short: "n", default: 1)
+    moons: u64,
+    @cli(short: "r")
+    rings: bool
+}
+
+@derive(Url)
+@url(path: "/charts/{name}")
+struct Chart { name: string }
+
+function derive_cli_url() -> i32 {
+    let args: [string; 3] = ["-n", "3", "--rings"]
+    let parsed: Orbit_Cli = Orbit_cli_parse(&args[0], 3)
+    if parsed.status != CLI_OK or parsed.value.moons != 3 or !parsed.value.rings {
+        return 1
+    }
+    # "/charts/Ursa%20Major"
+    let link: string = Chart_url(Chart { name: "Ursa Major" })
+    if strlen(link) != 20 {
+        return 2
+    }
+    return 0
+}
+```
+
+With `Cli`, a bool field is a flag and any other field takes a value: an
+integer, a float or a string. Each field is `--name`, and
+`@cli(short: "n", default: 1)` adds `-n` and a starting value.
+`Orbit_cli_parse` returns the struct with a status: `CLI_OK`, `CLI_HELP` for
+`--help`, `CLI_VERSION` for `--version`, or `CLI_USAGE` with a message.
+`Orbit_cli_help(program)` returns the usage line.
+`Orbit_cli_env(program, version, args, count, &orbit)` is the front of a
+program: it prints the answer to `--help` and `--version` and returns 0,
+prints a usage error and returns 2, or fills the struct and returns -1.
+
+With `Url`, `@url(path: ...)` on the line after the derive gives the path.
+Each `{field}` is replaced by that field as one percent-encoded segment, so a
+slash in a name cannot leave its segment.
+
+The generated functions call `lib/stdlib/derive.flow`, which the compiler
+imports for a file that derives. Arrays, generic structs and derives written
+in Flow are not supported.
+
 ## 8.8 Generics
 
 ```flow
