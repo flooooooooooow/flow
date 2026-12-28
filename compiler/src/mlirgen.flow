@@ -19022,6 +19022,37 @@ function mn_subst_expr(m: ptr<Mlg>, mo: ptr<Mono>, e: i32, tps: ptr<i32>, ntp: i
             }
         }
         mlg_free_i32(used)
+        # `sizeof<Pair<A, B>>()` reaches here as the name sizeof_Pair_A_B.
+        # The loop above replaces the last segment only, which left
+        # sizeof_Pair_A_string. Replace every segment that is a type
+        # parameter.
+        let cs: i32 = m[0].arena.nodes[c].name_start
+        let ce: i32 = m[0].arena.nodes[c].name_end
+        if ntp > 1 and mlg_span_prefix(m, s, t, "sizeof_") == 1 and ce - cs > 7 {
+            let whole: ptr<u8> = malloc(MN_NAME as i64)
+            let mut wl: i32 = 0
+            mn_put_span(m, whole, &wl, cs, ce)
+            let rest: ptr<u8> = malloc(MN_NAME as i64)
+            let mut rl: i32 = 0
+            if mn_rewrite_mangled(m, tps, ntp, targs, whole + 7, wl - 7, rest, &rl) == 1 {
+                let full: ptr<u8> = malloc(MN_NAME as i64)
+                let mut fl: i32 = 0
+                mn_puts(full, &fl, "sizeof_")
+                let mut i: i32 = 0
+                while i < rl {
+                    mn_put(full, &fl, rest[i])
+                    i = i + 1
+                }
+                let mut ns2: i32 = 0
+                let ne2: i32 = mn_intern(m, full, fl, &ns2)
+                free(full)
+                m[0].arena.nodes[c].name_start = ns2
+                m[0].arena.nodes[c].name_end = ne2
+                m[0].arena.nodes[c].start = ns2
+            }
+            free(rest)
+            free(whole)
+        }
         return c
     }
     if k == AST_STRUCT_LIT {
@@ -24665,13 +24696,13 @@ export function flowc_mlirgen_emit_modules(arena: AstArena, root: i32, src: ptr<
     if arena.nodes[root].kind != AST_PROGRAM {
         return 0 - 1
     }
+    # The proof layer (theorems, assume, therefore, claim references) has
+    # no runtime behaviour. Erase it before checking unsupported nodes:
+    # the bundle AST was reparsed after the per-module typecheck.
+    flowc_proof_erase(arena, root)
     if flowc_ast_reject_unsupported_with_deploy(arena, src, "flowc mlir") != 0 {
         return 0 - 1
     }
-    # The proof layer (theorems, assume, therefore, claim references) has
-    # no runtime behaviour: it is erased as for the C backend, into
-    # unlinked AST_ERROR nodes. A proof node left anywhere else is refused.
-    flowc_proof_erase(arena, root)
     let mut pi: i32 = 0
     while pi < arena.len {
         let pk: i32 = arena.nodes[pi].kind
