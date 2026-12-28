@@ -5971,6 +5971,58 @@ function sem_c_escape_len(src: ptr<u8>, i: i32, end: i32) -> i32 {
 # flowc's own sources use C's escapes (`"\x01"`, `"\033"`), so an escape C
 # defines is accepted (sem_c_escape_len). What is left is an escape C has no
 # meaning for: `\x` with no hex digit after it, `\q`, a short `\u`.
+# `impl Type { ... }` (#2184). resolve.flow leaves the comment `#mpl Type {`
+# where the header stood, and leaves a header it cannot read as written.
+# Report a block whose type is not a struct or an enum, and a header of
+# another shape, which the parser would skip with every function in it.
+function sem_check_impl_headers(c: ptr<Sem>) {
+    let saved: i32 = c.cm
+    let saved_pos: i32 = c.pos
+    let mut m: i32 = 0
+    while m < c.nm {
+        let src: ptr<u8> = c.m_src[m]
+        let mut i: i32 = 0
+        let mut bol: bool = true
+        while src[i] != 0 {
+            if bol and src[i] == 35 and src[i + 1] == 109 and src[i + 2] == 112 and src[i + 3] == 108 and src[i + 4] == 32 {
+                let mut k: i32 = i + 5
+                while src[k] == 32 {
+                    k = k + 1
+                }
+                let ts: i32 = k
+                while sem_s_is_alpha(src[k] as i32) or sem_s_is_digit(src[k] as i32) {
+                    k = k + 1
+                }
+                let te: i32 = k
+                while src[k] == 32 {
+                    k = k + 1
+                }
+                if te > ts and src[k] == 123 {
+                    let tn: string = sem_s_span(src, ts, te)
+                    if sem_sm_has(c.struct_types, tn) == false and sem_sm_has(c.enum_decls, tn) == false {
+                        sem_set_mod(c, m)
+                        c.pos = i
+                        sem_err(c, "impl " + tn + ": '" + tn + "' is not a struct or an enum declared or imported in this file")
+                    }
+                }
+            } elif bol and src[i] == 105 and src[i + 1] == 109 and src[i + 2] == 112 and src[i + 3] == 108 and (src[i + 4] == 32 or src[i + 4] == 9) {
+                sem_set_mod(c, m)
+                c.pos = i
+                sem_err(c, "an impl block is written 'impl Type {' or 'impl Trait for Type {'")
+            }
+            if src[i] == 10 {
+                bol = true
+            } elif src[i] != 32 and src[i] != 9 {
+                bol = false
+            }
+            i = i + 1
+        }
+        m = m + 1
+    }
+    sem_set_mod(c, saved)
+    c.pos = saved_pos
+}
+
 function sem_check_string_escapes(c: ptr<Sem>) {
     let saved: i32 = c.cm
     let mut m: i32 = 0
@@ -6059,6 +6111,7 @@ export function sem_check_program(c: ptr<Sem>) {
     sem_read_cimports(c)
     sem_check_string_escapes(c)
     sem_collect_types(c)
+    sem_check_impl_headers(c)
     sem_collect_symbols(c)
     sem_collect_lifetime_domains(c)
     sem_init_rt_summaries(c)

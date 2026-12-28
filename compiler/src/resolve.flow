@@ -419,6 +419,11 @@ function flowc_append_range_helpers(src: ptr<u8>, n: i32, cap: i32) -> i32 {
 # host's c_generator does (a bare `self` is typed as the implementing type).
 # The rewrite keeps every line where it was: the `impl ... {` header and its
 # closing `}` become blanks, and each method is renamed in place.
+#
+# `impl Type { function f(a: A) -> R { ... } }` declares the associated
+# functions of a type (#2184): each becomes the top-level function `Type_f`,
+# which a caller writes `Type.f(a)`. A bare `self` is typed as `Type` here
+# too.
 
 function flowc_impl_is_ident(c: i32) -> i32 {
     if (c >= 97 and c <= 122) or (c >= 65 and c <= 90) or (c >= 48 and c <= 57) or c == 95 {
@@ -537,15 +542,27 @@ export function flowc_impl_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> i3
         }
         let mut done: i32 = 0
         if bol == 1 and flowc_impl_at_kw(src, i, n, "impl") == 1 {
-            # impl Trait for Type {
+            # impl Trait for Type {   (kind 1)
+            # impl Type {             (kind 2)
             let ts: i32 = flowc_impl_skip_ws(src, i + 4, n)
             let te: i32 = flowc_impl_ident_end(src, ts, n)
             let fs: i32 = flowc_impl_skip_ws(src, te, n)
+            let mut ys: i32 = ts
+            let mut ye: i32 = te
+            let mut lb: i32 = fs
+            let mut kind: i32 = 0
             if te > ts and flowc_impl_at_kw(src, fs, n, "for") == 1 {
-                let ys: i32 = flowc_impl_skip_ws(src, fs + 3, n)
-                let ye: i32 = flowc_impl_ident_end(src, ys, n)
-                let lb: i32 = flowc_impl_skip_ws(src, ye, n)
+                ys = flowc_impl_skip_ws(src, fs + 3, n)
+                ye = flowc_impl_ident_end(src, ys, n)
+                lb = flowc_impl_skip_ws(src, ye, n)
                 if ye > ys and lb < n and src[lb] == 123 {
+                    kind = 1
+                }
+            } elif te > ts and fs < n and src[fs] == 123 {
+                kind = 2
+            }
+            if te > ts {
+                if kind != 0 {
                     # A one-line header becomes the comment `#mpl Trait for
                     # Type {`, same length, which the semantic checker
                     # (sem_check.flow) reads back to know the methods below
@@ -617,14 +634,17 @@ export function flowc_impl_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> i3
                             prev_ident = flowc_impl_is_ident(src[k - 1] as i32)
                         }
                         if depth == 1 and prev_ident == 0 and flowc_impl_at_kw(src, k, n, "function") == 1 {
-                            # function NAME(  ->  function Type_Trait_NAME(
+                            # function NAME(  ->  function Type_Trait_NAME(,
+                            # or function Type_NAME( with no trait.
                             let ns: i32 = flowc_impl_skip_ws(src, k + 8, n)
                             let ne: i32 = flowc_impl_ident_end(src, ns, n)
                             o = flowc_impl_put_span(out, o, cap, src, k, ns)
                             o = flowc_impl_put_span(out, o, cap, src, ys, ye)
                             o = flowc_impl_put(out, o, cap, 95)
-                            o = flowc_impl_put_span(out, o, cap, src, ts, te)
-                            o = flowc_impl_put(out, o, cap, 95)
+                            if kind == 1 {
+                                o = flowc_impl_put_span(out, o, cap, src, ts, te)
+                                o = flowc_impl_put(out, o, cap, 95)
+                            }
                             o = flowc_impl_put_span(out, o, cap, src, ns, ne)
                             k = ne
                             let lp: i32 = flowc_impl_skip_ws(src, k, n)
@@ -2483,7 +2503,9 @@ function flowc_u64_to_hex(v: u64, buf: ptr<u8>) {
 # 3: `Enum.Variant` parses to the variant constant (#2184). A tree cached
 #    by an older flowc holds a field access there.
 # 4: `Type.fn(args)` parses to the call `Type_fn(args)` (#2184).
-const FLOWC_AST_CACHE_SCHEMA: i32 = 4
+# 5: `impl Type { function f ... }` declares `Type_f` (#2184). An older
+#    flowc skipped the block.
+const FLOWC_AST_CACHE_SCHEMA: i32 = 5
 
 # ASCII "FCAC" as a little-endian i32. Identifies a non-executable record.
 const FLOWC_AST_CACHE_MAGIC: i32 = 1128350534

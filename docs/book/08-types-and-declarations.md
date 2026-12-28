@@ -128,6 +128,34 @@ function main() -> i32 {
 its meaning: `v.len()` is `len(v)`. A file that binds a variable named `Vec2`
 cannot use the path.
 
+An `impl` block declares the functions of a type in one place:
+
+```flow
+struct Rect {
+    w: i32,
+    h: i32
+}
+
+impl Rect {
+    function new(w: i32, h: i32) -> Rect {
+        return Rect { w: w, h: h }
+    }
+
+    function area(self) -> i32 {
+        return self.w * self.h
+    }
+}
+
+function main() -> i32 {
+    let r: Rect = Rect.new(3, 4)
+    return Rect.area(r) - 12
+}
+```
+
+`function new` inside `impl Rect` declares `Rect_new`, and a bare `self` has
+the type `Rect`. The block works for a struct or an enum without type
+parameters.
+
 ## 8.8 Generics
 
 ```flow

@@ -1,0 +1,10 @@
+# expect: impl Nothing: 'Nothing' is not a struct or an enum declared or imported in this file
+impl Nothing {
+    function make(v: i32) -> i32 {
+        return v
+    }
+}
+
+function main() -> i32 {
+    return Nothing_make(0)
+}
