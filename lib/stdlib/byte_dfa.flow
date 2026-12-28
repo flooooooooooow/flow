@@ -20,11 +20,13 @@
 # Anchors, backreferences and lookaround are not handled. Matching is on
 # bytes. No class matches a newline, so a match never crosses a line.
 #
-# Two things keep the search off the table for most bytes. When every match
-# starts with the same literal, a block scan finds the next candidate and the
-# table runs from there. A state that stays where it is on every byte but
-# one or two, as `.*` does while it waits for the next literal, is a skip
-# state: a block scan finds the next of those bytes.
+# Three things keep the search off the table for most bytes. When every
+# match starts with the same literal, a block scan finds the next candidate
+# and the table runs from there. A state that stays where it is on every
+# byte but one or two is a skip state: a scan finds the next of those bytes.
+# When the bytes after a skip state have to spell a literal, as `ms=` after
+# `.*` in `.*ms=[89]`, the scan looks for the whole literal or the end of
+# the line.
 
 extern {
     function malloc(size: i64) -> ptr<void>
@@ -82,7 +84,11 @@ export struct ByteDfa {
     prefix_len: i32,
     skip: ptr<u8>,
     skip0: ptr<u8>,
-    skip1: ptr<u8>
+    skip1: ptr<u8>,
+    after_prefix: i32,
+    lit: ptr<u8>,
+    lit_len: ptr<u8>,
+    lit_after: ptr<i32>
 }
 
 function bd_node(d: ptr<ByteDfa>, kind: i32, a: i32, b: i32) -> i32 {
@@ -606,6 +612,15 @@ export function bd_compile(pattern: string) -> ptr<ByteDfa> {
     let _p: bool = bd_prefix_walk(d, root)
     bd_build(d, mstate, d.prefix_len == 0)
     bd_mark_skips(d)
+    # The state the table is in once the prefix has been read. A search
+    # that found the prefix with a block scan starts there.
+    let mut ps: i32 = d.start
+    for k in 0 to d.prefix_len {
+        if ps > S_ACCEPT {
+            ps = d.trans[ps + (d.prefix[k] as i32)]
+        }
+    }
+    d.after_prefix = ps
     return d
 }
 
@@ -616,6 +631,9 @@ function bd_mark_skips(d: ptr<ByteDfa>) -> void {
     d.skip = calloc(DFA_CAP as i64, 1) as ptr<u8>
     d.skip0 = calloc(DFA_CAP as i64, 1) as ptr<u8>
     d.skip1 = calloc(DFA_CAP as i64, 1) as ptr<u8>
+    d.lit = calloc(DFA_CAP as i64, 8) as ptr<u8>
+    d.lit_len = calloc(DFA_CAP as i64, 1) as ptr<u8>
+    d.lit_after = calloc(DFA_CAP as i64, 4) as ptr<i32>
     let mut st: i32 = 2
     while st < d.nstates {
         let base: i32 = st * 256
@@ -635,30 +653,151 @@ function bd_mark_skips(d: ptr<ByteDfa>) -> void {
             d.skip0[st] = e0 as u8
             d.skip1[st] = e1 as u8
         }
+        # Exits on a newline, which ends the search of the line, and on one
+        # other byte: see whether that byte starts a literal.
+        if exits == 2 and (e0 == 10 or e1 == 10) and d.trans[base + 10] == S_DEAD {
+            let first: i32 = if e0 == 10 { e1 } else { e0 }
+            bd_mark_literal(d, st, first)
+        }
         st = st + 1
     }
 }
 
-# The index of the first byte of buf[p .. p + 16) that is c0 or c1, or 16.
-# No early exit: clang compiles the loop to two vector compares and a
-# minimum over the lanes.
-function bd_block_first2(buf: ptr<u8>, p: i64, c0: i32, c1: i32) -> i32 {
-    let mut first: i32 = 16
-    for i in 0 to 16 {
-        let x: i32 = buf[p + (i as i64)] as i32
-        let at: i32 = if x == c0 or x == c1 { i } else { 16 }
-        if at < first { first = at }
+# The length of the longest prefix of lit[0 .. k) + b that is also a suffix
+# of it: the state a literal matcher falls back to when it has read k bytes
+# and sees b. `k + 1` when b is the next byte of the literal.
+function bd_fallback(lit: ptr<u8>, k: i32, b: i32) -> i32 {
+    let mut len: i32 = k + 1
+    while len > 0 {
+        # Does lit[0 .. len) equal the last len bytes of lit[0 .. k) + b?
+        let mut same: bool = (lit[len - 1] as i32) == b
+        let mut i: i32 = 0
+        while same and i < len - 1 {
+            if lit[i] != lit[k - (len - 1) + i] { same = false }
+            i = i + 1
+        }
+        if same { return len }
+        len = len - 1
     }
-    return first
+    return 0
 }
 
-# Offset of the first byte at or after `at` that is c0 or c1, or n.
+# Skip state `st` leaves on `first`. Follow the bytes that have to come
+# next: while a state has one byte that moves on and every other byte falls
+# back the way a matcher of the literal would, the byte joins the literal.
+# With two bytes or more, the search can look for the whole literal from
+# `st` and continue in the state after it. The rows are checked against
+# bd_fallback, so the table between `st` and that state is the literal's
+# matcher and nothing else: the first time it leaves is the end of the first
+# occurrence.
+function bd_mark_literal(d: ptr<ByteDfa>, st: i32, first: i32) -> void {
+    let lit: ptr<u8> = &d.lit[st * 8]
+    let mut q: array<i32, 9> = [0, 0, 0, 0, 0, 0, 0, 0, 0]
+    q[0] = st * 256
+    lit[0] = first as u8
+    let mut len: i32 = 0
+    let mut growing: bool = true
+    while growing and len < 8 {
+        # lit[len] is proposed; q[len] is the state that reads it.
+        let next: i32 = d.trans[q[len] + (lit[len] as i32)]
+        if next <= S_ACCEPT and next != S_ACCEPT { growing = false }
+        # Every other byte has to fall back as the matcher does.
+        let mut b: i32 = 0
+        while growing and b < 256 {
+            if b != (lit[len] as i32) {
+                let to: i32 = d.trans[q[len] + b]
+                if b == 10 {
+                    if to != S_DEAD { growing = false }
+                } else {
+                    let f: i32 = bd_fallback(lit, len, b)
+                    if f > len or to != q[f] { growing = false }
+                }
+            }
+            b = b + 1
+        }
+        if growing {
+            len = len + 1
+            q[len] = next
+            # The next byte of the literal: the one byte that leaves the
+            # states so far. More than one, or an accepting state, ends it.
+            if next == S_ACCEPT or len == 8 {
+                growing = false
+            } else {
+                let mut forward: i32 = 0
+                let mut fb: i32 = 0
+                for c in 0 to 256 {
+                    let to2: i32 = d.trans[next + c]
+                    let mut known: bool = to2 == S_DEAD
+                    for k in 0 to len + 1 {
+                        if to2 == q[k] { known = true }
+                    }
+                    if known == false {
+                        forward = forward + 1
+                        fb = c
+                    }
+                }
+                if forward == 1 {
+                    lit[len] = fb as u8
+                } else {
+                    growing = false
+                }
+            }
+        }
+    }
+    if len >= 2 {
+        d.skip[st] = 2
+        d.lit_len[st] = len as u8
+        d.lit_after[st] = q[len]
+    }
+}
+
+# The eight bytes at buf[p], first byte lowest. clang compiles the shifts to
+# one load.
+@always_inline
+function bd_word(buf: ptr<u8>, p: i64) -> u64 {
+    return (buf[p] as u64) | ((buf[p + 1] as u64) << 8) | ((buf[p + 2] as u64) << 16) | ((buf[p + 3] as u64) << 24) | ((buf[p + 4] as u64) << 32) | ((buf[p + 5] as u64) << 40) | ((buf[p + 6] as u64) << 48) | ((buf[p + 7] as u64) << 56)
+}
+
+# A word with the top bit of a byte set where w has the byte that fills
+# `pat`. The lowest set bit is exact: the borrow of the subtraction can
+# only mark bytes above the first one that matches.
+@always_inline
+function bd_eq_bytes(w: u64, pat: u64) -> u64 {
+    let x: u64 = w ^ pat
+    return (x - 0x0101010101010101) & (x ^ 0xFFFFFFFFFFFFFFFF) & 0x8080808080808080
+}
+
+# The number of the lowest byte of m that is not zero. m is not zero.
+# The loop counts the bits from the lowest set one up; clang compiles it to
+# a bit reverse and a count of leading zeros.
+@always_inline
+function bd_first_byte(m: u64) -> i64 {
+    let mut v: u64 = m
+    let mut used: i64 = 0
+    while v != 0 {
+        v = v << 1
+        used = used + 1
+    }
+    return (64 - used) >> 3
+}
+
+# Offset of the first byte at or after `at` that is c0 or c1, or n. Sixteen
+# bytes are tested as two words.
+@always_inline
 function bd_skip_to(buf: ptr<u8>, at: i64, n: i64, c0: i32, c1: i32) -> i64 {
+    let p0: u64 = (c0 as u64) * 0x0101010101010101
+    let p1: u64 = (c1 as u64) * 0x0101010101010101
     let mut p: i64 = at
     while p + 16 <= n {
-        let k: i32 = bd_block_first2(buf, p, c0, c1)
-        if k < 16 {
-            return p + (k as i64)
+        let w0: u64 = bd_word(buf, p)
+        let w1: u64 = bd_word(buf, p + 8)
+        let m0: u64 = bd_eq_bytes(w0, p0) | bd_eq_bytes(w0, p1)
+        let m1: u64 = bd_eq_bytes(w1, p0) | bd_eq_bytes(w1, p1)
+        if (m0 | m1) != 0 {
+            if m0 != 0 {
+                return p + bd_first_byte(m0)
+            }
+            return p + 8 + bd_first_byte(m1)
         }
         p = p + 16
     }
@@ -666,6 +805,55 @@ function bd_skip_to(buf: ptr<u8>, at: i64, n: i64, c0: i32, c1: i32) -> i64 {
         p = p + 1
     }
     return p
+}
+
+# Offset of the first newline at or after `at`, or of the first place the
+# `len` bytes of lit start, whichever comes first, or n. A place is tested
+# on the first and last byte of the literal a word at a time, then compared.
+@always_inline
+function bd_skip_lit(buf: ptr<u8>, at: i64, n: i64, lit: ptr<u8>, len: i64) -> i64 {
+    let off: i64 = len - 1
+    let c0: i32 = lit[0] as i32
+    let p0: u64 = (c0 as u64) * 0x0101010101010101
+    let p1: u64 = (lit[off] as u64) * 0x0101010101010101
+    let nl: u64 = 0x0A0A0A0A0A0A0A0A
+    let mut p: i64 = at
+    while p + 8 + off <= n {
+        let w: u64 = bd_word(buf, p)
+        let m: u64 = bd_eq_bytes(w, nl) | (bd_eq_bytes(w, p0) & bd_eq_bytes(bd_word(buf, p + off), p1))
+        if m == 0 {
+            p = p + 8
+        } else {
+            p = p + bd_first_byte(m)
+            if (buf[p] as i32) == 10 {
+                return p
+            }
+            let mut k: i64 = 0
+            while k < len and buf[p + k] == lit[k] {
+                k = k + 1
+            }
+            if k >= len {
+                return p
+            }
+            p = p + 1
+        }
+    }
+    while p < n {
+        if (buf[p] as i32) == 10 {
+            return p
+        }
+        if (buf[p] as i32) == c0 and p + len <= n {
+            let mut k2: i64 = 0
+            while k2 < len and buf[p + k2] == lit[k2] {
+                k2 = k2 + 1
+            }
+            if k2 >= len {
+                return p
+            }
+        }
+        p = p + 1
+    }
+    return n
 }
 
 export function bd_ok(d: ptr<ByteDfa>) -> bool {
@@ -680,10 +868,19 @@ export function bd_state_count(d: ptr<ByteDfa>) -> i32 {
     return d.nstates
 }
 
-# The first i in [0, 32) with buf[p + i] == c0 and buf[p + i + off] == c1,
-# or 32. The loop has no early exit, so clang compiles it to vector
-# compares and a minimum over the lanes: this is the block test a SIMD
-# memmem makes.
+# How many states search for a whole literal: see bd_mark_literal.
+export function bd_literal_skips(d: ptr<ByteDfa>) -> i32 {
+    let mut count: i32 = 0
+    for st in 2 to d.nstates {
+        if (d.skip[st] as i32) == 2 { count = count + 1 }
+    }
+    return count
+}
+
+# True when some i in [0, 32) has buf[p + i] == c0 and buf[p + i + off] ==
+# c1. The loop has no early exit, so clang compiles it to vector compares:
+# this is the block test a SIMD memmem makes.
+@always_inline
 function bd_block_any(buf: ptr<u8>, p: i64, off: i64, c0: i32, c1: i32) -> bool {
     let mut hit: i32 = 0
     for i in 0 to 32 {
@@ -693,29 +890,43 @@ function bd_block_any(buf: ptr<u8>, p: i64, off: i64, c0: i32, c1: i32) -> bool 
     return hit != 0
 }
 
-function bd_block_hit(buf: ptr<u8>, p: i64, off: i64, c0: i32, c1: i32) -> i32 {
-    let mut first: i32 = 32
-    for i in 0 to 32 {
-        let x: i32 = ((buf[p + (i as i64)] as i32) ^ c0) | ((buf[p + (i as i64) + off] as i32) ^ c1)
-        let at: i32 = if x == 0 { i } else { 32 }
-        if at < first { first = at }
+# A candidate i in [0, 32) for buf[p + i] == c0 and buf[p + i + off] == c1,
+# taken a word at a time, or 32. Each byte test is exact only at its lowest
+# bit, so the caller compares the bytes.
+@always_inline
+function bd_block_where(buf: ptr<u8>, p: i64, off: i64, p0: u64, p1: u64) -> i64 {
+    let mut w: i64 = 0
+    while w < 32 {
+        let m: u64 = bd_eq_bytes(bd_word(buf, p + w), p0) & bd_eq_bytes(bd_word(buf, p + w + off), p1)
+        if m != 0 {
+            return w + bd_first_byte(m)
+        }
+        w = w + 8
     }
-    return first
+    return 32
 }
 
 # Offset of the next occurrence of the literal prefix at or after `at`, or
 # -1. Blocks are tested on the first and last prefix byte together; only a
-# block that passes is checked byte by byte.
+# block that passes is looked at more closely.
+@always_inline
 function bd_next_prefix(d: ptr<ByteDfa>, buf: ptr<u8>, at: i64, n: i64) -> i64 {
     let plen: i64 = d.prefix_len as i64
     let off: i64 = plen - 1
     let c0: i32 = d.prefix[0] as i32
     let c1: i32 = d.prefix[off] as i32
+    let p0: u64 = (c0 as u64) * 0x0101010101010101
+    let p1: u64 = (c1 as u64) * 0x0101010101010101
+    let pre: ptr<u8> = d.prefix
     let mut p: i64 = at
-    while p + 32 + off <= n {
+    while p + 40 + off <= n {
         if bd_block_any(buf, p, off, c0, c1) {
-            p = p + (bd_block_hit(buf, p, off, c0, c1) as i64)
-            if memcmp(&buf[p], d.prefix, plen) == 0 {
+            p = p + bd_block_where(buf, p, off, p0, p1)
+            let mut k: i64 = 0
+            while k < plen and buf[p + k] == pre[k] {
+                k = k + 1
+            }
+            if k >= plen {
                 return p
             }
             p = p + 1
@@ -747,6 +958,8 @@ export function bd_find(d: ptr<ByteDfa>, buf: ptr<u8>, from: i64, n: i64) -> i64
         let mut i: i64 = from
         let mut s: i32 = start
         while i < n {
+            # A literal skip counts as a plain one here: its two exit bytes
+            # are still the newline and the literal's first byte.
             if (d.skip[s >> 8] as i32) != 0 {
                 i = bd_skip_to(buf, i, n, d.skip0[s >> 8] as i32, d.skip1[s >> 8] as i32)
                 if i >= n {
@@ -762,21 +975,45 @@ export function bd_find(d: ptr<ByteDfa>, buf: ptr<u8>, from: i64, n: i64) -> i64
         return 0 - 1
     }
     let plen: i64 = d.prefix_len as i64
+    let after: i32 = d.after_prefix
+    let sk: ptr<u8> = d.skip
+    let sk0: ptr<u8> = d.skip0
+    let sk1: ptr<u8> = d.skip1
+    let lits: ptr<u8> = d.lit
+    let ll: ptr<u8> = d.lit_len
+    let la: ptr<i32> = d.lit_after
     let mut at: i64 = from
     while at < n {
         let p: i64 = bd_next_prefix(d, buf, at, n)
         if p < 0 {
             return 0 - 1
         }
-        let mut j: i64 = p
-        let mut s2: i32 = start
+        let mut j: i64 = p + plen
+        let mut s2: i32 = after
         while j < n and s2 > S_ACCEPT {
-            if (d.skip[s2 >> 8] as i32) != 0 {
-                j = bd_skip_to(buf, j, n, d.skip0[s2 >> 8] as i32, d.skip1[s2 >> 8] as i32)
-            }
-            if j < n {
-                s2 = t[s2 + (buf[j] as i32)]
-                j = j + 1
+            let si: i32 = s2 >> 8
+            let kind: i32 = sk[si] as i32
+            if kind == 2 {
+                # Look for the whole literal, or the end of the line.
+                let len: i64 = ll[si] as i64
+                j = bd_skip_lit(buf, j, n, &lits[si * 8], len)
+                if j < n {
+                    if (buf[j] as i32) == 10 {
+                        s2 = S_DEAD
+                        j = j + 1
+                    } else {
+                        s2 = la[si]
+                        j = j + len
+                    }
+                }
+            } else {
+                if kind == 1 {
+                    j = bd_skip_to(buf, j, n, sk0[si] as i32, sk1[si] as i32)
+                }
+                if j < n {
+                    s2 = t[s2 + (buf[j] as i32)]
+                    j = j + 1
+                }
             }
         }
         if s2 == S_ACCEPT {
