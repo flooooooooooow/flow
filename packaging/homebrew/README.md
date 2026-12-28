@@ -67,16 +67,13 @@ After cutting a new **non-RC** release:
    ```bash
    ./flow tool sync_version --homebrew --sha256 <digest>
    ```
-4. From 2.0.0 on, `LICENSE` is proprietary and `licenses/LICENSE-1.x-MIT` covers
-   1.x only. When the formula first moves to a 2.x archive, replace
-   `license "MIT"` with `license :cannot_represent`, which is Homebrew's
-   value for a license with no SPDX identifier.
+4. Keep `license :cannot_represent`. Flow 2.0.0 and later are proprietary, and
+   this is Homebrew's value for a license with no SPDX identifier.
 5. Re-run `--check-formula`, then sync the tap (below).
 
-The formula picks its install layout from the archive: an archive with a
-`VERSION` file (2.x, HEAD) installs the self-hosted CLI with `tools/`; the
-v1.0.1 archive installs the Python `src/` tree. A 2.x archive therefore needs
-no change to `install` beyond the url, sha256 and license.
+The formula builds `flowc` from the checked-in bootstrap C, then builds the
+`flow` command, as `packaging/nix/default.nix` does. It installs 2.x archives
+and HEAD.
 
 ## Publishing / updating the tap
 

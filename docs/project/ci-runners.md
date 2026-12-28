@@ -1,26 +1,48 @@
 # CI runners
 
-The CI workflow (`.github/workflows/ci.yml`) runs on two pools.
+## What runs when
 
-- **ubuntu-24.04**, GitHub-hosted. The heavy jobs: self-host, roundtrip,
-  goldens and MLIR, parity gates, corpus parity, native tools, tier-2 and
-  the Windows smoke. The free plan allows 20 of these at a
-  time for the whole repository.
+| Level | Jobs |
+|-------|------|
+| Merge queue | the checks job (Doc links), Language tests with Runtime tests, Smoke |
+| Pull request | those, and Doc examples, tier-2, the goldens with the MLIR digests, and the parity gates. Native tools when `tools/` changed. |
+| Push to `main` | every job |
+
+The queue decides what lands. `main` runs everything afterwards. One run on
+`main` works at a time and the newest push waits, so a run covers all merges
+since the last green one.
+
+`.github/workflows/main-trace.yml` reads each run on `main`. When a job
+failed, `flow tool main_trace` finds the last run in which that job passed
+and lists the merges since then in the issue `Main is failing: CI`. The issue
+closes when a run passes. It does the same for the Windows and Tier 1
+workflows, which run on `main` for compiler changes.
+
+To run every job on a branch before it merges:
+
+```
+gh workflow run ci.yml --ref BRANCH -R flooooooooooow/flow
+```
+
+## The two pools
+
+- **ubuntu-24.04**, GitHub-hosted. Pull requests and `main`. The free plan
+  allows 20 of these at a time for the whole repository.
 - **flow-vps-1 and flow-vps-2**, self-hosted, labels `self-hosted`, `linux`,
-  `x64` and `flow-vps`. The light jobs: Detect changes, the checks job (Doc
-  links), the small report jobs that carry required check names, Doc
-  examples, Smoke and CI, and Language tests (with Runtime tests), which
-  measured faster here: about 50 s against 80 s on the hosted pool. The long
-  jobs stay hosted so they never hold up the two VPS runners that every run
-  needs for Detect changes and CI.
+  `x64` and `flow-vps`. Merge queue batches, so a batch never waits for the
+  hosted pool.
+
+The queue builds one batch at a time (`max_entries_to_build` in the ruleset
+`main merge queue`). One flowc self-compile takes about 2.5 GB, and the two
+runners share 4.5 GB. Two at once slowed each other until both timed out.
 
 ## Which events use the VPS
 
 Every routed job takes its `runs-on` from the `&flow-runner` anchor on the
-`changes` job. It picks the VPS when all of these hold:
+`changes` job. It picks the VPS when both of these hold:
 
 - the repository variable `FLOW_VPS_RUNNERS` is not `off`;
-- the event is a push to `main` or a merge queue batch.
+- the event is a merge queue batch.
 
 Every pull request runs on ubuntu-24.04, whether its head branch is in this
 repository or in a fork. Code that has not passed the pull request checks
