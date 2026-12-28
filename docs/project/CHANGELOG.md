@@ -185,6 +185,9 @@ All notable changes to FLOW will be documented in this file.
   independently of shader windows. The gradient case is byte-for-byte against
   the captured upstream image; MNIST/depth report `UNSUPPORTED` until tensor
   execution lands. (#813)
+- Compiler (MLIR backend): an `extern` that takes or returns a struct by value follows the C convention
+  of the target. The fields used to go in registers one by one, so C read other bytes from a struct
+  such as `{ a: i32, b: f32 }` or one larger than 16 bytes, and from the arguments after it.
 - Type checker: memory from `arena_alloc` / `frame_alloc_*` of a module-static
   arena carries that arena's declared `@lifetime(D)` (default `application`).
   Storing it in a longer-lived static is an LD1 domain escape even when the

@@ -5200,6 +5200,10 @@ function mlg_emit_tensor_scalar(m: ptr<Mlg>, e: i32, op: i32) -> i32 {
     return r
 }
 
+function mlg_abi_shim(m: ptr<Mlg>, k: i32) -> i32
+
+function mlg_emit_abi_call(m: ptr<Mlg>, k: i32, vals: ptr<i32>, exp: ptr<i32>, n: i32, ret: i32) -> i32
+
 function mlg_emit_call(m: ptr<Mlg>, e: i32, want_value: i32) -> i32 {
     if mlg_is_array_ctor(m, e) == 1 {
         return mlg_emit_array_ctor(m, e)
@@ -5629,59 +5633,63 @@ function mlg_emit_call(m: ptr<Mlg>, e: i32, want_value: i32) -> i32 {
         c = c + 1
     }
     let mut r: i32 = V_NONE
-    mlg_line(m)
-    if ret != MT_VOID {
-        r = mlg_new_val(m, ret)
-        mlg_v(m, r)
-        mlg_s(m, " = ")
-    }
-    if variadic == 1 {
-        mlg_s(m, "llvm.call @")
+    if nmin == np and mlg_abi_shim(m, k) == 1 {
+        r = mlg_emit_abi_call(m, k, &vals[0], &exp[0], np, ret)
     } else {
-        mlg_s(m, "func.call @")
-    }
-    if mlg_fn_needs_clone(m, flowc_noalias_callee(m[0].arena, m[0].src, e)) == 1 and flowc_noalias_call_use_clone(m[0].arena, m[0].src, e) == 1 {
-        mlg_s(m, "__flowc_na_")
-    }
-    mlg_put_fn_sym(m, k, mlg_libc_mode(m, k))
-    mlg_s(m, "(")
-    # Python zips the arguments with the parameter types: extra arguments
-    # are evaluated but not passed.
-    let mut w: i32 = 0
-    while w < nmin {
-        if w > 0 {
-            mlg_s(m, ", ")
+        mlg_line(m)
+        if ret != MT_VOID {
+            r = mlg_new_val(m, ret)
+            mlg_v(m, r)
+            mlg_s(m, " = ")
         }
-        mlg_v(m, vals[w])
-        w = w + 1
-    }
-    if variadic == 1 {
-        # Python _llvm_var_callee_type.
-        mlg_s(m, ") vararg(!llvm.func<")
-        mlg_put_llvm_fn_part(m, ret)
-        mlg_s(m, " (")
-        let mut pv: i32 = params
-        let mut vi: i32 = 0
-        while vi < np {
-            mlg_put_llvm_fn_part(m, mlg_ext_param_mt(m, fnode, vi, pv))
-            mlg_s(m, ", ")
-            pv = m[0].arena.nodes[pv].next
-            vi = vi + 1
+        if variadic == 1 {
+            mlg_s(m, "llvm.call @")
+        } else {
+            mlg_s(m, "func.call @")
         }
-        mlg_s(m, "...)>")
-    }
-    mlg_s(m, ") : (")
-    let mut w2: i32 = 0
-    while w2 < ntypes {
-        if w2 > 0 {
-            mlg_s(m, ", ")
+        if mlg_fn_needs_clone(m, flowc_noalias_callee(m[0].arena, m[0].src, e)) == 1 and flowc_noalias_call_use_clone(m[0].arena, m[0].src, e) == 1 {
+            mlg_s(m, "__flowc_na_")
         }
-        mlg_put_type(m, exp[w2])
-        w2 = w2 + 1
+        mlg_put_fn_sym(m, k, mlg_libc_mode(m, k))
+        mlg_s(m, "(")
+        # Python zips the arguments with the parameter types: extra arguments
+        # are evaluated but not passed.
+        let mut w: i32 = 0
+        while w < nmin {
+            if w > 0 {
+                mlg_s(m, ", ")
+            }
+            mlg_v(m, vals[w])
+            w = w + 1
+        }
+        if variadic == 1 {
+            # Python _llvm_var_callee_type.
+            mlg_s(m, ") vararg(!llvm.func<")
+            mlg_put_llvm_fn_part(m, ret)
+            mlg_s(m, " (")
+            let mut pv: i32 = params
+            let mut vi: i32 = 0
+            while vi < np {
+                mlg_put_llvm_fn_part(m, mlg_ext_param_mt(m, fnode, vi, pv))
+                mlg_s(m, ", ")
+                pv = m[0].arena.nodes[pv].next
+                vi = vi + 1
+            }
+            mlg_s(m, "...)>")
+        }
+        mlg_s(m, ") : (")
+        let mut w2: i32 = 0
+        while w2 < ntypes {
+            if w2 > 0 {
+                mlg_s(m, ", ")
+            }
+            mlg_put_type(m, exp[w2])
+            w2 = w2 + 1
+        }
+        mlg_s(m, ") -> ")
+        mlg_put_type(m, ret)
+        mlg_nl(m)
     }
-    mlg_s(m, ") -> ")
-    mlg_put_type(m, ret)
-    mlg_nl(m)
     let mut cb: i32 = 0
     while cb < ncpb {
         if cpb_rows[cb] != 0 {
@@ -15835,6 +15843,354 @@ function mlg_ext_param_mt(m: ptr<Mlg>, f: i32, i: i32, p: i32) -> i32 {
     return mlg_ft_to_mt(m, m[0].arena.nodes[p].a, p)
 }
 
+# ---------------------------------------------------------------------------
+# Structs passed to C by value
+# ---------------------------------------------------------------------------
+# LLVM passes a struct value field by field, each in a register of its own. C
+# does so only for some structs, and which ones depends on the processor: the
+# rest are packed into registers, or copied to memory and passed by address. An
+# extern that takes or returns such a struct is called through a function in the
+# C the driver compiles next to the lowered MLIR (FLOWC_CEMBED_OUT):
+#
+#     void __flow_abi_area(double* out, FlowAbi4* a0, int a1) {
+#         *out = __flow_c_area(*a0, a1);
+#     }
+#
+# The C compiler then applies the rules of the target.
+
+let mut abi_buf: ptr<u8> = null
+let mut abi_len: i32 = 0
+let mut abi_cap: i32 = 0
+let mut abi_seen: ptr<u8> = null
+
+function abi_byte(b: u8) {
+    if abi_len + 1 >= abi_cap {
+        let cap: i32 = abi_cap * 2 + 4096
+        let nb: ptr<u8> = malloc(cap as i64)
+        for i in 0 to abi_len {
+            nb[i] = abi_buf[i]
+        }
+        if abi_buf != null {
+            free(abi_buf)
+        }
+        abi_buf = nb
+        abi_cap = cap
+    }
+    abi_buf[abi_len] = b
+    abi_len = abi_len + 1
+}
+
+function abi_s(text: string) {
+    let t: ptr<u8> = text
+    let mut i: i32 = 0
+    while t[i] != 0 {
+        abi_byte(t[i])
+        i = i + 1
+    }
+}
+
+function abi_int(n: i32) {
+    if n >= 10 {
+        abi_int(n / 10)
+    }
+    abi_byte((48 + n % 10) as u8)
+}
+
+function abi_span(m: ptr<Mlg>, ns: i32, ne: i32) {
+    for i in ns to ne {
+        abi_byte(m[0].src[i])
+    }
+}
+
+# Count the scalars of t: in n[0] all of them, in n[1] the 64-bit integers and
+# pointers, in n[2] the doubles, in n[3] those with no C type here.
+function abi_count(m: ptr<Mlg>, t: i32, n: ptr<i32>) {
+    if mlg_is_struct_mt(t) == 1 {
+        for i in 0 to mlg_struct_nfields(m, t - MT_STRUCT) {
+            abi_count(m, mlg_field_member_mt(m, mlg_struct_field_at(m, t - MT_STRUCT, i)), n)
+        }
+        return
+    }
+    if mlg_is_llarr_mt(t) == 1 {
+        let mut one: array<i32, 4> = [0, 0, 0, 0]
+        abi_count(m, m[0].la_elem[t - MT_LLARR], &one[0])
+        for i in 0 to 4 {
+            n[i] = n[i] + one[i] * m[0].la_n[t - MT_LLARR]
+        }
+        return
+    }
+    n[0] = n[0] + 1
+    if t == MT_I64 or t == MT_PTR {
+        n[1] = n[1] + 1
+    }
+    if t == MT_F64 {
+        n[2] = n[2] + 1
+    }
+    if t < MT_I1 or t > MT_PTR or t == MT_INDEX {
+        n[3] = n[3] + 1
+    }
+}
+
+# 0 when LLVM and C pass t the same way on every target, 1 when they may not,
+# 2 when t has no C type here.
+function abi_differs(m: ptr<Mlg>, t: i32) -> i32 {
+    if mlg_is_struct_mt(t) == 0 {
+        return 0
+    }
+    let mut n: array<i32, 4> = [0, 0, 0, 0]
+    abi_count(m, t, &n[0])
+    if n[0] == 0 or n[3] > 0 or mlg_is_tensor_mt(m, t) == 1 {
+        return 2
+    }
+    if n[0] == 1 or (n[0] == 2 and (n[1] == 2 or n[2] == 2)) {
+        return 0
+    }
+    return 1
+}
+
+# 1 when extern k is called through a C function.
+function mlg_abi_shim(m: ptr<Mlg>, k: i32) -> i32 {
+    if m[0].fn_ext[k] != 1 or mlg_st32(m) == 1 or mlg_fn_variadic(m, k) == 1 or mlg_libc_mode(m, k) == 1 {
+        return 0
+    }
+    let f: i32 = m[0].fn_node[k]
+    let mut need: i32 = 0
+    if m[0].arena.nodes[f].b != AST_NONE {
+        need = abi_differs(m, mlg_fn_ret_mt(m, k))
+    }
+    let mut p: i32 = m[0].arena.nodes[f].a
+    let mut i: i32 = 0
+    while p != AST_NONE and need != 2 {
+        let t: i32 = mlg_ext_param_mt(m, f, i, p)
+        if t == MT_NONE or t > MT_PTR and mlg_is_struct_mt(t) == 0 {
+            return 0
+        }
+        let d: i32 = abi_differs(m, t)
+        if d > need {
+            need = d
+        }
+        p = m[0].arena.nodes[p].next
+        i = i + 1
+    }
+    return if need == 1 { 1 } else { 0 }
+}
+
+# The C type of t. A struct is defined first by abi_define.
+function abi_type(t: i32, unsigned: i32) {
+    if mlg_is_struct_mt(t) == 1 {
+        abi_s("FlowAbi")
+        abi_int(t - MT_STRUCT)
+        return
+    }
+    if unsigned == 1 and t >= MT_I8 and t <= MT_I64 {
+        abi_s("unsigned ")
+    }
+    if t == MT_I1 { abi_s("_Bool") }
+    if t == MT_I8 { abi_s(if unsigned == 1 { "char" } else { "signed char" }) }
+    if t == MT_I16 { abi_s("short") }
+    if t == MT_I32 or t == MT_INDEX { abi_s("int") }
+    if t == MT_I64 { abi_s("long long") }
+    if t == MT_F32 { abi_s("float") }
+    if t == MT_F64 { abi_s("double") }
+    if t == MT_PTR { abi_s("void*") }
+    if t == MT_VOID { abi_s("void") }
+}
+
+# Define struct t in C, after the structs it holds.
+function abi_define(m: ptr<Mlg>, t: i32) {
+    if mlg_is_llarr_mt(t) == 1 {
+        abi_define(m, m[0].la_elem[t - MT_LLARR])
+        return
+    }
+    if mlg_is_struct_mt(t) == 0 {
+        return
+    }
+    if abi_seen == null {
+        abi_seen = calloc((MT_LLARR - MT_STRUCT) as i64, 1)
+    }
+    if abi_seen[t - MT_STRUCT] != 0 {
+        return
+    }
+    abi_seen[t - MT_STRUCT] = 1
+    let n: i32 = mlg_struct_nfields(m, t - MT_STRUCT)
+    for i in 0 to n {
+        abi_define(m, mlg_field_member_mt(m, mlg_struct_field_at(m, t - MT_STRUCT, i)))
+    }
+    abi_s("typedef struct {")
+    for i in 0 to n {
+        let field: i32 = mlg_field_member_mt(m, mlg_struct_field_at(m, t - MT_STRUCT, i))
+        let mut inner: i32 = field
+        while mlg_is_llarr_mt(inner) == 1 {
+            inner = m[0].la_elem[inner - MT_LLARR]
+        }
+        abi_s(" ")
+        abi_type(inner, 0)
+        abi_s(" f")
+        abi_int(i)
+        let mut a: i32 = field
+        while mlg_is_llarr_mt(a) == 1 {
+            abi_s("[")
+            abi_int(m[0].la_n[a - MT_LLARR])
+            abi_s("]")
+            a = m[0].la_elem[a - MT_LLARR]
+        }
+        abi_s(";")
+    }
+    abi_s(" } FlowAbi")
+    abi_int(t - MT_STRUCT)
+    abi_s(";\n")
+}
+
+# The parameters of extern f. Between them the structs are values, or with
+# `by_address` pointers; `names` numbers them.
+function abi_params(m: ptr<Mlg>, f: i32, by_address: i32) {
+    let mut p: i32 = m[0].arena.nodes[f].a
+    let mut i: i32 = 0
+    while p != AST_NONE {
+        let t: i32 = mlg_ext_param_mt(m, f, i, p)
+        if i > 0 {
+            abi_s(", ")
+        }
+        abi_type(t, mlg_ft_unsigned(m, m[0].arena.nodes[p].a))
+        if by_address == 1 {
+            abi_s(if mlg_is_struct_mt(t) == 1 { "* a" } else { " a" })
+            abi_int(i)
+        }
+        p = m[0].arena.nodes[p].next
+        i = i + 1
+    }
+    if i == 0 and by_address == 0 {
+        abi_s("void")
+    }
+}
+
+# The C function that calls extern k, and its declaration in the module.
+function mlg_emit_abi_shim(m: ptr<Mlg>, k: i32) {
+    let f: i32 = m[0].fn_node[k]
+    let ns: i32 = mlg_ns(m, f)
+    let ne: i32 = mlg_ne(m, f)
+    let ret: i32 = if m[0].arena.nodes[f].b == AST_NONE { MT_VOID } else { mlg_fn_ret_mt(m, k) }
+    let runs: i32 = if ret == MT_VOID { 0 } else { mlg_ft_unsigned(m, m[0].arena.nodes[f].b) }
+    let out: i32 = mlg_is_struct_mt(ret)
+    if abi_len == 0 {
+        # The extern goes by another name in this file, where a header may
+        # declare it with the program's own types.
+        abi_s("\n#define FLOW_ABI_TEXT(x) #x\n#define FLOW_ABI_PREFIX(x) FLOW_ABI_TEXT(x)\n")
+    }
+    abi_define(m, ret)
+    let mut p: i32 = m[0].arena.nodes[f].a
+    let mut i: i32 = 0
+    while p != AST_NONE {
+        abi_define(m, mlg_ext_param_mt(m, f, i, p))
+        p = m[0].arena.nodes[p].next
+        i = i + 1
+    }
+    let count: i32 = i
+    abi_s("extern ")
+    abi_type(ret, runs)
+    abi_s(" __flow_c_")
+    abi_span(m, ns, ne)
+    abi_s("(")
+    abi_params(m, f, 0)
+    abi_s(") __asm__(FLOW_ABI_PREFIX(__USER_LABEL_PREFIX__) \"")
+    abi_span(m, ns, ne)
+    abi_s("\");\n")
+    abi_type(if out == 1 { MT_VOID } else { ret }, runs)
+    abi_s(" __flow_abi_")
+    abi_span(m, ns, ne)
+    abi_s("(")
+    if out == 1 {
+        abi_type(ret, 0)
+        abi_s(if count > 0 { "* out, " } else { "* out" })
+    }
+    abi_params(m, f, 1)
+    abi_s(") { ")
+    if out == 1 {
+        abi_s("*out = ")
+    } elif ret != MT_VOID {
+        abi_s("return ")
+    }
+    abi_s("__flow_c_")
+    abi_span(m, ns, ne)
+    abi_s("(")
+    mlg_line(m)
+    mlg_s(m, "func.func private @__flow_abi_")
+    mlg_span(m, ns, ne)
+    mlg_s(m, "(")
+    if out == 1 {
+        mlg_put_type(m, MT_PTR)
+    }
+    p = m[0].arena.nodes[f].a
+    for q in 0 to count {
+        let t: i32 = mlg_ext_param_mt(m, f, q, p)
+        let by_address: i32 = mlg_is_struct_mt(t)
+        if q > 0 {
+            abi_s(", ")
+        }
+        abi_s(if by_address == 1 { "*a" } else { "a" })
+        abi_int(q)
+        if q > 0 or out == 1 {
+            mlg_s(m, ", ")
+        }
+        mlg_put_type(m, if by_address == 1 { MT_PTR } else { t })
+        p = m[0].arena.nodes[p].next
+    }
+    abi_s("); }\n")
+    mlg_s(m, ") -> ")
+    mlg_put_type(m, if out == 1 { MT_VOID } else { ret })
+    mlg_nl(m)
+}
+
+# Call extern k through its C function with the values `vals` of types `exp`.
+function mlg_emit_abi_call(m: ptr<Mlg>, k: i32, vals: ptr<i32>, exp: ptr<i32>, n: i32, ret: i32) -> i32 {
+    let mut passed: array<i32, 32> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    for i in 0 to n {
+        passed[i] = if mlg_is_struct_mt(exp[i]) == 1 { mlg_alloca_store(m, vals[i], exp[i]) } else { vals[i] }
+    }
+    let out: i32 = mlg_is_struct_mt(ret)
+    let mut place: i32 = V_NONE
+    if out == 1 {
+        place = mlg_new_val(m, MT_PTR)
+        mlg_alloca1(m, place, ret)
+    }
+    let mut r: i32 = V_NONE
+    mlg_line(m)
+    if ret != MT_VOID and out == 0 {
+        r = mlg_new_val(m, ret)
+        mlg_v(m, r)
+        mlg_s(m, " = ")
+    }
+    mlg_s(m, "func.call @__flow_abi_")
+    mlg_put_fn_sym(m, k, 0)
+    mlg_s(m, "(")
+    if out == 1 {
+        mlg_v(m, place)
+    }
+    for i in 0 to n {
+        if i > 0 or out == 1 {
+            mlg_s(m, ", ")
+        }
+        mlg_v(m, passed[i])
+    }
+    mlg_s(m, ") : (")
+    if out == 1 {
+        mlg_put_type(m, MT_PTR)
+    }
+    for i in 0 to n {
+        if i > 0 or out == 1 {
+            mlg_s(m, ", ")
+        }
+        mlg_put_type(m, if mlg_is_struct_mt(exp[i]) == 1 { MT_PTR } else { exp[i] })
+    }
+    mlg_s(m, ") -> ")
+    mlg_put_type(m, if out == 1 { MT_VOID } else { ret })
+    mlg_nl(m)
+    if out == 1 {
+        r = mlg_load(m, place, ret)
+    }
+    return r
+}
+
 function mlg_emit_extern_fn(m: ptr<Mlg>, f0: i32) {
     let ns: i32 = mlg_ns(m, f0)
     let ne: i32 = mlg_ne(m, f0)
@@ -15916,6 +16272,9 @@ function mlg_emit_extern_fn(m: ptr<Mlg>, f0: i32) {
         mlg_put_type(m, rt)
     }
     mlg_nl(m)
+    if mlg_abi_shim(m, k) == 1 {
+        mlg_emit_abi_shim(m, k)
+    }
 }
 
 function mlg_emit_struct(m: ptr<Mlg>, s: i32) {
@@ -25138,8 +25497,8 @@ function mlg_put_helpers(m: ptr<Mlg>) {
     }
 }
 
-# Write the program's @cEmbed C and the accessors of its extern consts
-# (mlir_extern_const.flow) to FLOWC_CEMBED_OUT, after the headers the
+# Write the program's @cEmbed C, the accessors of its extern consts
+# (mlir_extern_const.flow) and the C functions that pass structs by value to FLOWC_CEMBED_OUT, after the headers the
 # C backend's preamble includes, so the driver can compile it next to the
 # lowered MLIR. Nothing is written when the program has none. Returns -1
 # when the file cannot be written.
@@ -25150,7 +25509,7 @@ function mlg_write_cembed(m: ptr<Mlg>, root: i32) -> i32 {
         return 0
     }
     let ec_size: i32 = mlg_extern_consts_size(m)
-    let mut total: i32 = ec_size
+    let mut total: i32 = ec_size + abi_len
     let mut item: i32 = m[0].arena.nodes[root].a
     while item != AST_NONE {
         let d: i32 = mlg_unwrap(m, item)
@@ -25225,6 +25584,7 @@ function mlg_write_cembed(m: ptr<Mlg>, root: i32) -> i32 {
         item = m[0].arena.nodes[item].next
     }
     n = mlg_put_extern_consts(m, buf, n, total + pl + 16)
+    n = mlg_ct_put(buf, n, total + pl + 16, abi_buf, abi_len)
     let rc: i32 = flowc_write_file(path, buf, n)
     free(buf)
     if rc != 0 {
