@@ -1560,6 +1560,24 @@ export function gfx_backend_ldflags() -> ptr<ProcStrs> {
     return sl_of1("-lSDL2")
 }
 
+# `ll` compiled by the clang that came with the mlir-translate that wrote it, or
+# `ll` itself when that clang is missing or fails. LLVM's text is only sure to be
+# read by the same LLVM: Apple's clang refuses `float 3.333300e-03`, which LLVM 23
+# prints for an f32.
+function mlir_ll_object(ll: string) -> string {
+    resolve_llvm_path()
+    let own: string = TC_LLVM + "/clang"
+    if s_len(TC_LLVM) == 0 or not is_exec(own) {
+        return ll
+    }
+    let object: string = ll + ".o"
+    let a: ptr<ProcStrs> = sl_of3(own, "-c", "-O" + env_or("FLOW_OPT_LEVEL", "2"))
+    sl_push2(a, "-fno-omit-frame-pointer", "-Wno-override-module")
+    sl_push2(a, ll, "-o")
+    sl_push(a, object)
+    return if run_argv(a) == 0 { object } else { ll }
+}
+
 export function flow_link_mlir_ll(ll: string, exe: string, embed: string, program: string) -> i32 {
     gpu_link_flags()
     concurrency_flags()
@@ -1583,7 +1601,7 @@ export function flow_link_mlir_ll(ll: string, exe: string, embed: string, progra
     sl_extend(a, py_cflags())
     sl_extend(a, CONC_CFLAGS)
     sl_push(a, "-I" + TC_ROOT + "/runtime")
-    sl_push(a, ll)
+    sl_push(a, mlir_ll_object(ll))
     if embed as ptr<u8> != null and is_file(embed) {
         sl_push(a, embed)
     }
