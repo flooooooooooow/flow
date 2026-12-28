@@ -4,6 +4,8 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- Compiler (MLIR backend): a local without a type annotation in an `@gpu` kernel no longer makes the
+  compiler read outside its syntax tree. The read could crash it.
 - Compiler (C and MLIR backends): a generic struct is defined wherever generic code needs it. MLIR
   refused a program where only a generic function names one, as in `let b = make<f64>(2.5)`. C did
   not compile a generic struct whose field is another generic struct that the program had not named

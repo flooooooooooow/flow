@@ -23342,7 +23342,7 @@ function mlg_gpu_stmt(m: ptr<Mlg>, st: i32) {
         let mut dt: i32 = 0
         if mlg_kind(m, anno) == AST_TYPE {
             dt = mlg_gpu_type_of(m, anno)
-        } elif mlg_span_is(m, mlg_ns(m, anno), mlg_ne(m, anno), "f64") == 1 {
+        } elif anno != AST_NONE and mlg_span_is(m, mlg_ns(m, anno), mlg_ne(m, anno), "f64") == 1 {
             dt = GT_F64
         }
         if mlg_gpu_is_float(dt) == 1 {
