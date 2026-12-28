@@ -40,7 +40,7 @@ that is written out once for each struct that names it.
 
 ### json
 
-<p class="echo-count">blood 19 lines · flow 21</p>
+<p class="echo-count">blood 19 lines · flow 22</p>
 
 <div class="code-pair">
 <div class="code-pair-side">
@@ -75,15 +75,16 @@ test "a missing crater is absent from the encoded observation" {
 
 ```flow ignore="excerpt; tests/scripts/blood_examples.flow compiles and runs the file" from="examples/blood/derive_json.flow"
 # `@derive(Json)` writes `Observation_json_encode` and
-# `Observation_json_decode`. `rename` sets the key, and `omit_empty` leaves an
-# empty crater out of the text and lets the key be absent when reading.
+# `Observation_json_decode`. `rename` sets the key. An `Option` field is left
+# out of the text when it is `None`, and its key may be absent when reading.
+
+import std.sum
 
 @derive(Json)
 struct Observation {
     @json(rename: "target")
     name: string,
-    @json(omit_empty)
-    crater: string
+    crater: Option<string>
 }
 
 function record(o: Observation) -> string {
@@ -92,19 +93,20 @@ function record(o: Observation) -> string {
 
 function main() -> i32 {
     # "a missing crater is absent from the encoded observation"
-    let o: Observation = Observation { name: "Mimas", crater: "" }
+    let o: Observation = Observation { name: "Mimas", crater: Option.None }
     if strcmp(record(o), "{\"target\":\"Mimas\"}") != 0 { return 1 }
-    let tagged: Observation = Observation { name: "Mimas", crater: "Herschel" }
+    let tagged: Observation = Observation { name: "Mimas", crater: Option.Some("Herschel") }
     if strcmp(record(tagged), "{\"target\":\"Mimas\",\"crater\":\"Herschel\"}") != 0 { return 2 }
-    let mut again: Observation = Observation { name: "", crater: "" }
+    let mut again: Observation = o
     if !Observation_json_decode(record(tagged), &again) { return 3 }
-    if strcmp(again.crater, "Herschel") != 0 { return 4 }
+    let Option.Some(crater) = again.crater else { return 4 }
+    if strcmp(crater, "Herschel") != 0 { return 5 }
 ```
 
 </div>
 </div>
 
-`@derive(Json)` writes `Observation_json_encode` and `Observation_json_decode`. Blood holds the optional crater in an `Option<str>`. In the Flow port an empty string stands for a missing crater, because `@derive(Json)` does not read an `Option` field yet.
+`@derive(Json)` writes `Observation_json_encode` and `Observation_json_decode`. Both hold the optional crater in an `Option`. Flow needs no `omit_empty` on it: a `None` is left out of the text, and an absent key or a `null` reads back as `None`. `Option.None` in the struct literal takes its type from the field.
 
 ### a command line
 
