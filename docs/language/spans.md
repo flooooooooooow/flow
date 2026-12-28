@@ -250,10 +250,37 @@ error: pointer outlives local `x`: it leaves in field 'at' at line 7, column 5
 ```
 
 A local pointer that is given a new value points where that value points,
-so a pointer that held a local's address and then heap storage may leave. A
-pointer read out of memory (`node.next`, `table[i]`) is not followed, and
-the check does not look inside a struct value that is built in one
-statement and returned in another. Lifetime domains
+so a pointer that held a local's address and then heap storage may leave.
+
+A local's address may not be stored where it outlives the function either:
+in what a pointer parameter points to, in a global, or in a local struct
+that is then returned.
+
+```flow expect-error
+struct Holder { at: ptr<i32> }
+
+function invalid(out: ptr<Holder>) -> void {
+    let mut x: i32 = 1
+    out.at = &x
+}
+```
+
+```text
+error: pointer outlives local `x`: it is stored in what 'out' points to, which the caller keeps at line 5, column 5
+error: pointer outlives local `x`: it leaves in 'h' at line 5, column 5
+```
+
+A function may lend a local to what a parameter points to and put the old
+value back: the store is an error only when no later assignment in the
+function gives that place another value. A function with a declared
+lifetime domain is checked by the [domain rules](domain-fields.md) instead.
+
+A local struct may hold a local's address while the function runs. The
+check tracks each field of a struct variable, so another field of the same
+struct may leave, and a field that is given a new value holds that value.
+A pointer read out of an array or out of the heap (`table[i]`,
+`node.next`) is not followed, and neither is a store made by a callee.
+Lifetime domains
 do follow a borrow through a static-rooted field path, an annotated field,
 and a struct or array literal; see
 [domain-fields.md](domain-fields.md). Other escapes compile today and are
