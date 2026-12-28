@@ -2125,6 +2125,12 @@ function sem_binary_types(c: ptr<Sem>, e: i32, op: string, lt: i32, rt: i32) -> 
     if sem_s_eq(op, "in") {
         return sem_tmk(c, TK_BOOL)
     }
+    # Neither backend compares two structs: C has no `==` on a struct and
+    # MLIR has no integer compare on one. Say so here, by the type's name.
+    if sem_is_compare_op(op) and lk == TK_STRUCT and rk == TK_STRUCT and sem_is_tensor(c, lt) == false and sem_is_tensor(c, rt) == false {
+        sem_err(c, "'" + op + "' is not defined for struct '" + sem_tstr(c, lt) + "': compare its fields")
+        return sem_tmk(c, TK_BOOL)
+    }
     let mut common: i32 = lt
     if sem_is_numeric(c, lt) and sem_is_numeric(c, rt) {
         common = sem_numeric_common_type(c, lt, rt)

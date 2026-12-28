@@ -1,0 +1,62 @@
+# `==` between two structs has no meaning in either backend (#2240). The
+# checker must say so by the struct's name, in place of an error from the C
+# compiler or from mlir-opt. Comparing fields must still pass.
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+const HEAD: string = "struct Two {\n    a: i32,\n    b: i32\n}\n\nfunction main() -> i32 {\n    let x: Two = Two { a: 1, b: 2 }\n    let y: Two = Two { a: 1, b: 2 }\n"
+const TAIL: string = "    return 1\n}\n"
+
+function check_text(name: string, text: string) -> i32 {
+    let path: string = t_tmp() + "/struct_compare_probe_" + name + ".flow"
+    if not write_text(path, HEAD + text + TAIL) {
+        return 0 - 1
+    }
+    let argv: ptr<ProcStrs> = s_words("./flow test-lang")
+    sl_push(argv, path)
+    return t_run_argv(argv)
+}
+
+function rejected(name: string, text: string, message: string) -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    if check_text(name, text) == 0 {
+        outln(name + ": the compiler accepted the program")
+        return T_FAIL
+    }
+    if not a_file_contains(t_out(), message) and not a_file_contains(t_err(), message) {
+        outln(name + ": the output does not say: " + message)
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function accepted(name: string, text: string) -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    if check_text(name, text) != 0 {
+        outln(name + ": the program was refused")
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("struct_compare_refused")
+    t_end("equal", rejected("equal", "    if x == y { return 0 }\n", "'==' is not defined for struct 'Two': compare its fields"))
+    t_end("not_equal", rejected("not_equal", "    if x != y { return 1 }\n    return 0\n", "'!=' is not defined for struct 'Two': compare its fields"))
+    t_end("less", rejected("less", "    if x < y { return 1 }\n    return 0\n", "'<' is not defined for struct 'Two': compare its fields"))
+    t_end("fields", accepted("fields", "    if x.a == y.a and x.b == y.b { return 0 }\n"))
+    t_end("pointers", accepted("pointers", "    let p: ptr<Two> = &x\n    let q: ptr<Two> = &x\n    if p == q { return 0 }\n"))
+    t_done()
+    return 0
+}
