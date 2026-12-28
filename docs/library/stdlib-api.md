@@ -2,7 +2,7 @@
 
 > Auto-generated from `lib/stdlib/` by `./flow tool gen_stdlib_docs`. Per-function docs come from `#` comments immediately above each `export function`.
 
-**139** modules scanned.
+**140** modules scanned.
 
 ## Modules
 
@@ -1158,6 +1158,29 @@ Bitfield operations
 | `bitfield_insert_u32` | `(val: u32, offset: u32, width: u32, field_val: u32) -> u32` | - |
 | `bitfield_extract_u64` | `(val: u64, offset: u32, width: u32) -> u64` | - |
 | `bitfield_insert_u64` | `(val: u64, offset: u32, width: u32, field_val: u64) -> u64` | - |
+
+### `bits.flow`
+
+std.bits: the bit operations a processor has an instruction for.  bits_ctz64(x), bits_ctz32(x)            zero bits below the lowest set bit
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `bits_ctz64` | `(x: u64) -> i32` | - |
+| `bits_clz64` | `(x: u64) -> i32` | - |
+| `bits_ctz32` | `(x: u32) -> i32` | - |
+| `bits_clz32` | `(x: u32) -> i32` | - |
+| `bits_popcount64` | `(x: u64) -> i32` | - |
+| `bits_popcount32` | `(x: u32) -> i32` | - |
+| `bits_width64` | `(x: u64) -> i32` | - |
+| `bits_width32` | `(x: u32) -> i32` | - |
+| `bits_rotl64` | `(x: u64, k: i32) -> u64` | - |
+| `bits_rotr64` | `(x: u64, k: i32) -> u64` | - |
+| `bits_rotl32` | `(x: u32, k: i32) -> u32` | - |
+| `bits_rotr32` | `(x: u32, k: i32) -> u32` | - |
+| `bits_bswap64` | `(x: u64) -> u64` | - |
+| `bits_bswap32` | `(x: u32) -> u32` | - |
 
 ### `blas.flow`
 
