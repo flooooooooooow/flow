@@ -13,8 +13,7 @@ static constexpr auto mix    = "mix";
 
 namespace
 {
-struct PresetVal { const char* id; float value; };
-struct Preset    { const char* name; std::vector<PresetVal> vals; };
+using schurUi::Preset;
 
 const std::vector<Preset>& presets()
 {
@@ -40,23 +39,9 @@ inline float coeffForFreq (float fc, double sr) noexcept
 } // namespace
 
 PhaseAlignAudioProcessor::PhaseAlignAudioProcessor()
-    : AudioProcessor (BusesProperties()
-                        .withInput  ("Input",  juce::AudioChannelSet::stereo(), true)
-                        .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
-      apvts (*this, nullptr, "PARAMS", createParameterLayout())
+    : PresetProcessor (createParameterLayout(), presets())
 {
     rebuildDesign();
-
-    std::vector<PresetManager::Factory> fac;
-    for (const auto& p : presets())
-    {
-        PresetManager::Factory f;
-        f.name = p.name;
-        for (const auto& v : p.vals) f.values.push_back ({ juce::String (v.id), v.value });
-        fac.push_back (std::move (f));
-    }
-    presetManager = std::make_unique<PresetManager> (apvts, std::move (fac), "PhaseAlign");
-    abSystem      = std::make_unique<ABSystem> (apvts, 2);
 }
 
 void PhaseAlignAudioProcessor::maybeRebuild()
@@ -103,23 +88,6 @@ PhaseAlignAudioProcessor::createParameterLayout()
     return { params.begin(), params.end() };
 }
 
-int PhaseAlignAudioProcessor::getNumPrograms() { return (int) presets().size(); }
-
-const juce::String PhaseAlignAudioProcessor::getProgramName (int index)
-{
-    return juce::isPositiveAndBelow (index, (int) presets().size())
-             ? juce::String (presets()[(size_t) index].name) : juce::String();
-}
-
-void PhaseAlignAudioProcessor::setCurrentProgram (int index)
-{
-    if (! juce::isPositiveAndBelow (index, (int) presets().size())) return;
-    currentProgram = index;
-    for (const auto& pv : presets()[(size_t) index].vals)
-        if (auto* p = apvts.getParameter (pv.id))
-            p->setValueNotifyingHost (p->convertTo0to1 (pv.value));
-}
-
 void PhaseAlignAudioProcessor::rebuildDesign()
 {
     const int   stages = (int) *apvts.getRawParameterValue (IDs::stages);
@@ -138,7 +106,7 @@ void PhaseAlignAudioProcessor::rebuildDesign()
     }
 
     for (auto& e : engines)
-        e.updateReflections (k, n);   // no state reset — click-free live changes
+        e.updateReflections (k, n);   // Keep the existing filter state.
 
     // publish snapshot
     snapOrder.store (n, std::memory_order_relaxed);
@@ -164,7 +132,7 @@ void PhaseAlignAudioProcessor::prepareToPlay (double sampleRate, int)
     tap.prepare (1 << 15);
 
     mixSm.reset (sampleRate, 0.02);
-    delaySm.reset (sampleRate, 0.05);   // slower ramp — retuning the delay glides cleanly
+    delaySm.reset (sampleRate, 0.05);   // Smooth delay changes over 50 ms.
     mixSm.setCurrentAndTargetValue (*apvts.getRawParameterValue (IDs::mix));
     delaySm.setCurrentAndTargetValue (*apvts.getRawParameterValue (IDs::delay) * 0.001f * (float) sampleRate);
 
@@ -177,7 +145,7 @@ void PhaseAlignAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, j
     juce::ScopedNoDenormals noDenormals;
 
     if (bypassed.load (std::memory_order_relaxed))
-        return;   // soft bypass — dry passthrough
+        return;   // Pass the dry signal through.
 
     const int numSamples = buffer.getNumSamples();
     const int numCh = juce::jmin (2, buffer.getNumChannels());

@@ -298,6 +298,15 @@ admitted input. Each candidate must permit at least one output per input.
 A newly permitted output yields a witness. The reference and candidate
 must both be defined throughout the admitted domain.
 
+When the input domains differ, run
+`./flow tool vs_scalar_contract refines REFERENCE_PRE REFERENCE_POST CANDIDATE_PRE CANDIDATE_POST`.
+Both preconditions must be defined for every byte input. The reference must
+admit at least one input, and the candidate must admit each reference input.
+The candidate postcondition must be defined for every byte output on each
+candidate input, with at least one permitted output per input. The checker
+compares postconditions only on reference inputs. The success counts cover
+the candidate domain and its permitted pairs.
+
 ## Checking a linked arm64 function
 
 The experimental `vs_executable` tool checks this contract: for each
