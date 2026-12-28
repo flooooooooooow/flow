@@ -3317,6 +3317,13 @@ function flowc_cgen_emit_type(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, ty
             }
         }
     }
+    if inner != AST_NONE and flowc_cgen_span_is(src, ns, ne, "ptr") == 1 and arena.nodes[inner].kind == AST_TYPE and arena.nodes[inner].ival == 0 - 2 {
+        # C has no `R (*)(A)*`: the inner type goes in a __typeof__.
+        flowc_cgen_puts(w, "__typeof__(")
+        flowc_cgen_emit_type(w, arena, src, inner)
+        flowc_cgen_puts(w, ")*")
+        return
+    }
     if inner != AST_NONE and flowc_cgen_span_is(src, ns, ne, "ptr") == 1 {
         flowc_cgen_emit_elem_type(w, arena, src, inner)
         flowc_cgen_putc(w, 42)
@@ -8732,6 +8739,21 @@ function flowc_cgen_lam_generic(arena: AstArena, f: i32) -> i32 {
     return 0
 }
 
+# The type of the local or parameter a call goes through when that holds a C
+# function pointer, else AST_NONE. The name may also be a builtin's, such as
+# `find`: the local wins.
+function flowc_cgen_local_cfn_ty(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, call: i32) -> i32 {
+    let decl: i32 = flowc_cgen_scoped_decl_of(w, arena, src, call, AST_CALL)
+    if decl == AST_NONE {
+        return AST_NONE
+    }
+    let ty: i32 = flowc_cgen_var_decl_ty(arena, decl)
+    if ty == AST_NONE or arena.nodes[ty].kind != AST_TYPE or arena.nodes[ty].ival != 0 - 2 {
+        return AST_NONE
+    }
+    return ty
+}
+
 # `lambda_N_env` initializer fields `.x = x, ...` from the enclosing scope.
 function flowc_cgen_put_env_init(w: ptr<CgenBuf>, src: ptr<u8>, lam_id: i32) {
     let mut ci: i32 = 0
@@ -10928,6 +10950,65 @@ function flowc_cgen_emit_expr_inner(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
             flowc_cgen_emit_eff_call(w, arena, src, id, espan[0], espan[1])
             return
         }
+        # A call through a closure-typed binding: f.fn(f.env, args...).
+        # Resolve by binding (lambda param, capture, enclosing scope) before
+        # any builtin or module-level function of the same name.
+        let fat_callee: i32 = flowc_cgen_fat_decl_ty(w, arena, src, id)
+        if fat_callee != AST_NONE {
+            let fns: i32 = arena.nodes[id].name_start
+            let fne: i32 = arena.nodes[id].name_end
+            let mut fpre: string = ""
+            if w[0].in_lambda != 0 and flowc_cgen_is_captured(w, src, fns, fne) == 1 {
+                fpre = "_env->"
+            }
+            flowc_cgen_puts(w, fpre)
+            flowc_cgen_put_ident(w, src, fns, fne)
+            flowc_cgen_puts(w, ".fn(")
+            flowc_cgen_puts(w, fpre)
+            flowc_cgen_put_ident(w, src, fns, fne)
+            flowc_cgen_puts(w, ".env")
+            let mut farg: i32 = arena.nodes[id].a
+            let mut fpty: i32 = arena.nodes[fat_callee].a
+            while farg != AST_NONE {
+                flowc_cgen_puts(w, ", ")
+                if flowc_cgen_is_fat_ty(arena, fpty) == 1 {
+                    flowc_cgen_emit_as_fat(w, arena, src, farg, fpty)
+                } else {
+                    flowc_cgen_emit_expr(w, arena, src, farg)
+                }
+                farg = arena.nodes[farg].next
+                if fpty != AST_NONE {
+                    fpty = arena.nodes[fpty].next
+                }
+            }
+            flowc_cgen_puts(w, ")")
+            return
+        }
+        if flowc_cgen_local_cfn_ty(w, arena, src, id) != AST_NONE {
+            if w[0].in_lambda != 0 and flowc_cgen_is_captured(w, src, arena.nodes[id].name_start, arena.nodes[id].name_end) == 1 {
+                flowc_cgen_puts(w, "_env->")
+            }
+            flowc_cgen_put_ident(w, src, arena.nodes[id].name_start, arena.nodes[id].name_end)
+            flowc_cgen_putc(w, 40)
+            let mut carg: i32 = arena.nodes[id].a
+            let mut cpty: i32 = arena.nodes[flowc_cgen_local_cfn_ty(w, arena, src, id)].a
+            while carg != AST_NONE {
+                if flowc_cgen_is_fat_ty(arena, cpty) == 1 {
+                    flowc_cgen_emit_as_fat(w, arena, src, carg, cpty)
+                } else {
+                    flowc_cgen_emit_expr(w, arena, src, carg)
+                }
+                carg = arena.nodes[carg].next
+                if carg != AST_NONE {
+                    flowc_cgen_puts(w, ", ")
+                }
+                if cpty != AST_NONE {
+                    cpty = arena.nodes[cpty].next
+                }
+            }
+            flowc_cgen_putc(w, 41)
+            return
+        }
         # Pointer-ABI sret call in expression position: construct into a
         # temporary and yield it (#732). Let/assign/return pass a dest.
         let sret_fn: i32 = flowc_cgen_call_sret_fn(w, arena, src, id)
@@ -11282,40 +11363,6 @@ function flowc_cgen_emit_expr_inner(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
                 arg = arena.nodes[arg].next
                 if gprm != AST_NONE {
                     gprm = arena.nodes[gprm].next
-                }
-            }
-            flowc_cgen_puts(w, ")")
-            return
-        }
-        # A call through a closure-typed binding: f.fn(f.env, args...).
-        # Resolve by binding (lambda param, capture, enclosing scope) before
-        # any module-level function of the same name.
-        let fat_callee: i32 = flowc_cgen_fat_decl_ty(w, arena, src, id)
-        if fat_callee != AST_NONE {
-            let fns: i32 = arena.nodes[id].name_start
-            let fne: i32 = arena.nodes[id].name_end
-            let mut fpre: string = ""
-            if w[0].in_lambda != 0 and flowc_cgen_is_captured(w, src, fns, fne) == 1 {
-                fpre = "_env->"
-            }
-            flowc_cgen_puts(w, fpre)
-            flowc_cgen_put_ident(w, src, fns, fne)
-            flowc_cgen_puts(w, ".fn(")
-            flowc_cgen_puts(w, fpre)
-            flowc_cgen_put_ident(w, src, fns, fne)
-            flowc_cgen_puts(w, ".env")
-            let mut farg: i32 = arena.nodes[id].a
-            let mut fpty: i32 = arena.nodes[fat_callee].a
-            while farg != AST_NONE {
-                flowc_cgen_puts(w, ", ")
-                if flowc_cgen_is_fat_ty(arena, fpty) == 1 {
-                    flowc_cgen_emit_as_fat(w, arena, src, farg, fpty)
-                } else {
-                    flowc_cgen_emit_expr(w, arena, src, farg)
-                }
-                farg = arena.nodes[farg].next
-                if fpty != AST_NONE {
-                    fpty = arena.nodes[fpty].next
                 }
             }
             flowc_cgen_puts(w, ")")

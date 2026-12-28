@@ -32,7 +32,7 @@ All notable changes to FLOW will be documented in this file.
   `Json` enum with a `Map<string, Json>`. Covered by `tests/cgen/recursive_generic_structs.flow`.
 - MLIR backend: a match arm `Kind_B` tests a variant of an enum from another module, as on the C backend.
   Covered by `tests/lang/test_enum_match_imported.flow`.
-- Tools: `doc_links` skips fenced code, where `fs[1](7)` is a call.
+- Tools: `doc_links` skips fenced code, where brackets before parentheses are a call.
 - Compiler: an import of a name that its module does not have suggests one that it has, and the uses of the
   name give no more errors. Covered by `tests/cgen/import_near_name.flow`.
 - Compiler: an undefined name or type that the standard library has says which import to add, and an error is
@@ -372,6 +372,12 @@ All notable changes to FLOW will be documented in this file.
 - Examples: the packages under `examples/demos` find their native sources, and
   `scripts/check_native_sources.flow` checks that they do. `vulkan_layout_flow` wrote past its
   instance array and crashed.
+- Compiler (C backend): a local or parameter that holds a function wins over a builtin of the same
+  name. With `let print: (i32) -> i32 = f`, the call `print(1)` printed 1 and returned printf's
+  count. `find`, `sort` and `len` gave C that did not compile.
+- Compiler (C backend): `ptr<cfn(A) -> B>` gives valid C.
+- Compiler: `make()(5)` calls the function that `make()` gives. It used to compile as `make(5)`. When
+  the result is no function it is an error. Covered by `tests/scripts/call_of_a_result.flow`.
 - Compiler (C and MLIR backends): a sized array can be stored in every place that has its type. This
   adds assignment to an array field of a struct or to a row of a nested array, array variables and
   calls used as rows of an array literal, array fields set by a record update, and array fields of
