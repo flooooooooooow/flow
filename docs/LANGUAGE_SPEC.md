@@ -574,6 +574,15 @@ code per failing check.
 
 Enums (`enum`), traits (`trait` / `impl`), and `flow` / `unit` declarations are covered in §1.1 and §10; full field grammars live in the focused pages and EBNF.
 
+An enum variant can carry values: `enum Action { Deposit(u8), Withdraw(u8), Lock }`.
+`Action.Deposit(5)` builds a value and `Action.Lock` needs no parentheses. In
+`match action { Action.Deposit(n) => { ... } ... }` each arm binds the values of
+its variant by position, and `_` skips one. flowc lowers the declaration before
+parsing (`compiler/src/enum_payload.flow`) to a tag enum `Action__Tag`, a struct
+`Action` with one field for each value and a constructor function for each
+variant, so both backends see ordinary declarations. The limits are listed in
+[chapter 8.7 of the book](book/08-types-and-declarations.md).
+
 ---
 
 ## 4. Expressions
