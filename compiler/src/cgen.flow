@@ -1477,12 +1477,81 @@ function flowc_cgen_fn_used_as_value(arena: AstArena, src: ptr<u8>, fn: i32) -> 
     return 0
 }
 
-# 1 when `fn` returns a named user struct (sret candidate type).
+# The AST_TYPE_ALIAS node named src[ts..te), or AST_NONE.
+function flowc_cgen_find_alias(arena: AstArena, src: ptr<u8>, ts: i32, te: i32) -> i32 {
+    let ix: ptr<AstIndex> = flowc_ast_ix(arena, src)
+    if ix != null and te > ts and ts >= 0 {
+        return flowc_ast_ix_find(ix, arena, AST_TYPE_ALIAS, ts, te)
+    }
+    let mut i: i32 = 0
+    while i < arena.len {
+        if arena.nodes[i].kind == AST_TYPE_ALIAS {
+            if flowc_cgen_span_eq(src, ts, te, arena.nodes[i].name_start, arena.nodes[i].name_end) == 1 {
+                return i
+            }
+        }
+        i = i + 1
+    }
+    return AST_NONE
+}
+
+# 1 when src[ts..te) names an integer, float or bool type.
+function flowc_cgen_span_is_scalar_name(src: ptr<u8>, ts: i32, te: i32) -> i32 {
+    if flowc_cgen_span_is(src, ts, te, "i8") == 1 or flowc_cgen_span_is(src, ts, te, "i16") == 1 { return 1 }
+    if flowc_cgen_span_is(src, ts, te, "i32") == 1 or flowc_cgen_span_is(src, ts, te, "i64") == 1 { return 1 }
+    if flowc_cgen_span_is(src, ts, te, "u8") == 1 or flowc_cgen_span_is(src, ts, te, "u16") == 1 { return 1 }
+    if flowc_cgen_span_is(src, ts, te, "u32") == 1 or flowc_cgen_span_is(src, ts, te, "u64") == 1 { return 1 }
+    if flowc_cgen_span_is(src, ts, te, "f32") == 1 or flowc_cgen_span_is(src, ts, te, "f64") == 1 { return 1 }
+    if flowc_cgen_span_is(src, ts, te, "bool") == 1 { return 1 }
+    return 0
+}
+
+# 1 when `ty` names an alias or distinct type of a scalar: `type Meters =
+# f64`, `distinct type Month = u8`, a unit, or an alias of one of those. The
+# C type is a typedef of a scalar, which a function returns in a register.
+function flowc_cgen_is_scalar_alias_type(arena: AstArena, src: ptr<u8>, ty: i32) -> i32 {
+    let mut t: i32 = ty
+    let mut depth: i32 = 0
+    while depth < 8 {
+        if t == AST_NONE or arena.nodes[t].kind != AST_TYPE {
+            return 0
+        }
+        # A type with arguments (ptr<T>, array<T, N>) is not a scalar name.
+        if arena.nodes[t].a != AST_NONE or arena.nodes[t].ival != 0 {
+            return 0
+        }
+        let ts: i32 = arena.nodes[t].name_start
+        let te: i32 = arena.nodes[t].name_end
+        if depth > 0 and flowc_cgen_span_is_scalar_name(src, ts, te) == 1 {
+            return 1
+        }
+        let al: i32 = flowc_cgen_find_alias(arena, src, ts, te)
+        if al == AST_NONE {
+            return 0
+        }
+        # A unit has no base type and is a double.
+        if arena.nodes[al].a == AST_NONE {
+            return 1
+        }
+        t = arena.nodes[al].a
+        depth = depth + 1
+    }
+    return 0
+}
+
+# 1 when `fn` returns a named user struct (sret candidate type). An alias
+# of a scalar is a named type too, and is returned by value.
 function flowc_cgen_fn_ret_is_struct(arena: AstArena, src: ptr<u8>, fn: i32) -> i32 {
     if fn == AST_NONE {
         return 0
     }
-    return flowc_cgen_is_struct_type(arena, src, arena.nodes[fn].b)
+    if flowc_cgen_is_struct_type(arena, src, arena.nodes[fn].b) == 0 {
+        return 0
+    }
+    if flowc_cgen_is_scalar_alias_type(arena, src, arena.nodes[fn].b) == 1 {
+        return 0
+    }
+    return 1
 }
 
 # 1 when `fn` is the inner node of an `export function` item.
@@ -4367,6 +4436,35 @@ function flowc_cgen_find_struct(arena: AstArena, src: ptr<u8>, start: i32, end: 
 # Type node of an identifier or a field access, resolved through the
 # current function's declarations, module consts and struct fields.
 # AST_NONE when unknown.
+# The type of a field of the generic struct `st`, read through a value of
+# the type `bt` (`Box<i32>`). A field whose type is a bare type parameter
+# (`value: T`) has the matching type argument of `bt`. A field whose type
+# names no parameter (`count: i32`) has its own type. Anything else, such as
+# `ptr<T>` or `Box<T>`, stays unknown.
+function flowc_cgen_generic_field_type(arena: AstArena, src: ptr<u8>, st: i32, bt: i32, ft: i32) -> i32 {
+    if ft == AST_NONE or arena.nodes[ft].kind != AST_TYPE {
+        return AST_NONE
+    }
+    if arena.nodes[ft].a != AST_NONE or arena.nodes[ft].ival != 0 {
+        return AST_NONE
+    }
+    let mut tp: i32 = arena.nodes[st].b
+    let mut ta: i32 = arena.nodes[bt].a
+    while tp != AST_NONE {
+        if flowc_cgen_span_eq(src, arena.nodes[ft].name_start, arena.nodes[ft].name_end, arena.nodes[tp].name_start, arena.nodes[tp].name_end) == 1 {
+            if ta != AST_NONE and arena.nodes[ta].kind == AST_TYPE {
+                return ta
+            }
+            return AST_NONE
+        }
+        tp = arena.nodes[tp].next
+        if ta != AST_NONE {
+            ta = arena.nodes[ta].next
+        }
+    }
+    return ft
+}
+
 function flowc_cgen_expr_type_node(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) -> i32 {
     if id == AST_NONE {
         return AST_NONE
@@ -4375,7 +4473,16 @@ function flowc_cgen_expr_type_node(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8
     if kind == AST_IDENT {
         let decl: i32 = flowc_cgen_scoped_decl(w, arena, src, id)
         if decl != AST_NONE {
-            return flowc_cgen_decl_type(arena, decl)
+            let dt: i32 = flowc_cgen_decl_type(arena, decl)
+            # `let m = make()` then `m.field`: an unannotated let bound to a
+            # call has the call's return type.
+            if dt == AST_NONE and arena.nodes[decl].kind == AST_LET and arena.nodes[decl].a == AST_NONE {
+                let init: i32 = arena.nodes[decl].b
+                if init != AST_NONE and arena.nodes[init].kind == AST_CALL {
+                    return flowc_cgen_expr_type_node(w, arena, src, init)
+                }
+            }
+            return dt
         }
         let c: i32 = flowc_cgen_find_const(arena, src, id)
         if c != AST_NONE {
@@ -4404,15 +4511,14 @@ function flowc_cgen_expr_type_node(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8
         if st == AST_NONE {
             return AST_NONE
         }
-        if arena.nodes[st].b != AST_NONE {
-            # Generic struct: field types name type parameters.
-            return AST_NONE
-        }
         let mut f: i32 = arena.nodes[st].a
         while f != AST_NONE {
             if arena.nodes[f].kind == AST_FIELD {
                 if flowc_cgen_span_eq(src, arena.nodes[id].name_start, arena.nodes[id].name_end, arena.nodes[f].name_start, arena.nodes[f].name_end) == 1 {
-                    return arena.nodes[f].a
+                    if arena.nodes[st].b == AST_NONE {
+                        return arena.nodes[f].a
+                    }
+                    return flowc_cgen_generic_field_type(arena, src, st, bt, arena.nodes[f].a)
                 }
             }
             f = arena.nodes[f].next
