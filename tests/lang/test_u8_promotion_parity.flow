@@ -1,0 +1,211 @@
+function comparison(x: u8) -> u8 {
+    return ((x - 100) < 10) as u8
+}
+
+function shifted_local(x: u8) -> u8 {
+    let y = x + 255
+    return y >> 3
+}
+
+function shifted_left_literal(x: u8) -> u8 {
+    let y = 255 + x
+    return y >> 3
+}
+
+function shifted_two_bytes(x: u8, y: u8) -> u8 {
+    let z = x + y
+    return z >> 3
+}
+
+function shifted_inline(x: u8) -> u8 {
+    return ((x + 255) >> 3) as u8
+}
+
+function shifted_wide(x: u8) -> u8 {
+    let y: i32 = x + 255
+    return (y >> 3) as u8
+}
+
+function shifted_if(x: u8) -> u8 {
+    let y = (if x == 0 { x } else { x }) + 255
+    return (y >> 3) as u8
+}
+
+function wide_unsigned(x: u32) -> bool {
+    return x > 2147483647
+}
+
+function shifted_negative(x: u8) -> i32 {
+    return (x - 100) >> (1 as u32)
+}
+
+function division_compare(x: u8, d: u8) -> bool {
+    return (x / d) - 100 < 0
+}
+
+function division_signed(x: u8, d: u8) -> i32 {
+    return (x - 100) / d
+}
+
+function division_mixed(x: i8, d: u8) -> i32 {
+    return x / d
+}
+
+function unary_negative(x: u8) -> i32 {
+    return (-x) + 0
+}
+
+function unary_sign(x: u8) -> bool {
+    return (-x) < 0
+}
+
+function unary_complement(x: u8) -> i64 {
+    return (~x) as i64
+}
+
+function unary_shift(x: u8) -> i32 {
+    return (-x) >> 1
+}
+
+function mutable_byte(x: u8) -> i32 {
+    let mut y = x + 255
+    return y
+}
+
+function conditional_local_add(x: u8, p: bool) -> i32 {
+    let z = if p { x } else { x }
+    let w = z + 255
+    return w
+}
+
+function if_result(x: u8, p: bool) -> i32 {
+    let y = x + 255
+    return if p { y } else { x }
+}
+
+function if_result_mixed(x: u8, p: bool) -> i32 {
+    let y = x + 255
+    return if p { y } else { 300 }
+}
+
+function if_result_expression(x: u8, p: bool) -> i32 {
+    let y = x + 255
+    return if p { y } else { x + x + x }
+}
+
+function if_result_negative(x: u8, p: bool) -> i64 {
+    let y = x + 255
+    return (if p { y } else { -1 }) as i64
+}
+
+function if_result_wide(x: u8, p: bool) -> i64 {
+    let y = x + 255
+    return if p { y } else { -1 as i64 }
+}
+
+function if_result_unsigned(x: u8, p: bool) -> i64 {
+    let y = x + 255
+    return (if p { y } else { 65537 as u32 }) as i64
+}
+
+function if_local(x: u8, p: bool) -> i32 {
+    let y = x + 255
+    let z = if p { y } else { 300 as i64 }
+    return z
+}
+
+function if_local_unsigned(x: u8, p: bool) -> i64 {
+    let y = x + 255
+    let z = if p { y } else { 0xFFFFFFFF as u32 }
+    return z
+}
+
+function if_large_negative(x: u8, p: bool) -> i64 {
+    return if p { x } else { -4294967296 }
+}
+
+function if_large_unsigned_negative(x: u8, p: bool) -> bool {
+    return (if p { x } else { 0xFFFFFFFFFFFFFFFF }) < 0
+}
+
+function if_large_expression(x: u8, p: bool) -> i64 {
+    let y = x + 255
+    return if p { y } else { 4294967296 - 4294966996 }
+}
+
+function if_large_unsigned_expression_negative(x: u8, p: bool) -> bool {
+    let y = x + 255
+    return (if p { y } else { 0xFFFFFFFFFFFFFFFF - 1 }) < 0
+}
+
+function shifted_difference_negative(x: u8, y: u8) -> bool {
+    return ((x - y) >> (1 as u32)) < 0
+}
+
+function if_result_short(x: u8, p: bool) -> i32 {
+    let y = x + 255
+    return if p { y } else { 300 as i16 }
+}
+
+function if_result_i128(x: u8, p: bool) -> i32 {
+    let y = x + 255
+    return (if p { y } else { 300 as i128 }) as i32
+}
+
+function if_result_u128(x: u8, p: bool) -> i32 {
+    let y = x + 255
+    return (if p { y } else { 300 as u128 }) as i32
+}
+
+function if_result_float(x: u8, p: bool) -> f64 {
+    let y = x + 255
+    return (if p { y } else { 300.5 as f32 }) as f64
+}
+
+function main() -> i32 {
+    for i in 0 to 256 step 1 {
+        let x: u8 = i as u8
+        let mut expected: u8 = 0
+        if i < 110 { expected = 1 }
+        if comparison(x) != expected { return 1 }
+        let shifted: u8 = (((i + 255) & 255) >> 3) as u8
+        if shifted_local(x) != shifted { return 2 }
+        if shifted_left_literal(x) != shifted { return 3 }
+        if shifted_two_bytes(x, 255 as u8) != shifted { return 7 }
+        let wide: u8 = ((i + 255) >> 3) as u8
+        if shifted_inline(x) != wide { return 4 }
+        if shifted_wide(x) != wide { return 5 }
+        if shifted_if(x) != wide { return 8 }
+        if unary_negative(x) != 0 - i { return 10 }
+        if unary_sign(x) != (i != 0) { return 11 }
+        if unary_complement(x) != (0 - i - 1) as i64 { return 12 }
+        if unary_shift(x) != ((0 - i) >> 1) { return 14 }
+        if division_compare(x, 1 as u8) != (i < 100) { return 39 }
+        if mutable_byte(x) != ((i + 255) & 255) { return 13 }
+        if if_result(x, true) != ((i + 255) & 255) { return 16 }
+        if if_result_mixed(x, false) != 300 { return 17 }
+        if if_result_expression(x, false) != i + i + i { return 18 }
+        if if_result_negative(x, false) != -1 as i64 { return 19 }
+        if if_result_wide(x, false) != -1 as i64 { return 20 }
+        if if_result_wide(x, true) != (((i + 255) & 255) as i64) { return 23 }
+        if if_result_unsigned(x, false) != 65537 as i64 { return 21 }
+        if if_result_unsigned(x, true) != (((i + 255) & 255) as i64) { return 24 }
+        if if_local(x, false) != 300 { return 22 }
+        if if_local_unsigned(x, false) != -1 as i64 { return 25 }
+        if if_large_negative(x, false) != -4294967296 { return 26 }
+        if if_large_unsigned_negative(x, false) { return 27 }
+        if if_large_expression(x, false) != 300 as i64 { return 35 }
+        if if_large_unsigned_expression_negative(x, false) { return 36 }
+        if if_result_short(x, false) != 300 { return 29 }
+        if if_result_i128(x, false) != 300 { return 37 }
+        if if_result_u128(x, false) != 300 { return 38 }
+        if if_result_float(x, false) != 300.5 { return 30 }
+        if conditional_local_add(x, true) != i + 255 { return 32 }
+    }
+    if not wide_unsigned(0xFFFFFFFF as u32) { return 6 }
+    if shifted_negative(0 as u8) != -50 { return 9 }
+    if division_signed(0 as u8, 2 as u8) != -50 { return 40 }
+    if division_mixed(-5 as i8, 2 as u8) != -2 { return 41 }
+    if not shifted_difference_negative(0 as u8, 2 as u8) { return 28 }
+    return 0
+}

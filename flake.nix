@@ -6,7 +6,11 @@
   outputs = { self, nixpkgs }:
     let
       systems = [ "x86_64-linux" "aarch64-linux" "x86_64-darwin" "aarch64-darwin" ];
-      forAllSystems = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
+      forAllSystems = f: nixpkgs.lib.genAttrs systems (system: f (import nixpkgs {
+        inherit system;
+        # Flow uses PolyForm Perimeter with added terms, which Nix calls unfree.
+        config.allowUnfreePredicate = p: nixpkgs.lib.getName p == "flow";
+      }));
     in
     {
       # The package itself is packaging/nix/default.nix.
