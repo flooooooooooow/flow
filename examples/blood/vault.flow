@@ -1,9 +1,8 @@
 # Port of Blood's shrinking example (blood-lang.org/shrinking.blood.txt).
 # A bank vault. Once locked, its balance must never go down.
 #
-# `apply` has a bug: Withdraw does not look at the lock. Blood's test fails
-# on purpose and its runner shrinks the failing input. This program runs the
-# same property, expects the failure, and checks the shrunk input is the
+# `apply` has a bug: Withdraw does not look at the lock. The test fails on
+# purpose, as Blood's does. `flow test` shrinks the failing input to the
 # smallest one there is: deposit 1, lock, withdraw 1.
 
 @derive(Draw, Show)
@@ -25,31 +24,14 @@ function apply(v: ptr<Vault>, action: Action) -> void {
     }
 }
 
-# "a locked balance never decreases"
-function locked_balance_never_decreases(random: ptr<Tape>) -> bool {
+test "a locked balance never decreases" (random: ptr<Tape>) {
     let mut v: Vault = Vault { balance: 0, locked: false }
     let steps: i32 = tape_pick(random, 10) as i32
     for i in 0 to steps {
         let before: Vault = v
-        apply(&v, Action_draw(random))
-        if before.locked and v.balance < before.balance { return false }
+        let action: Action = Action_draw(random)
+        prop_note(random, Action_show(action))
+        apply(&v, action)
+        expect !before.locked or v.balance >= before.balance
     }
-    return true
-}
-
-function main() -> i32 {
-    # Blood's test fails on purpose. This one expects the failure and reads
-    # the shrunk input back from the tape.
-    let mut report: PropReport = prop_check(42, 1000, locked_balance_never_decreases)
-    if !report.failed { return 1 }
-    println("case " + report.failing_case + " failed, shrunk in " + report.shrinks
-            + " steps (" + report.replays + " replays)")
-    let random: ptr<Tape> = &report.tape
-    if tape_pick(random, 10) != 3 { return 2 }
-    let a: string = Action_show(Action_draw(random))
-    let b: string = Action_show(Action_draw(random))
-    let c: string = Action_show(Action_draw(random))
-    println("  " + a + ", " + b + ", " + c)
-    if strcmp(a, "Deposit(1)") != 0 or strcmp(b, "Lock") != 0 or strcmp(c, "Withdraw(1)") != 0 { return 3 }
-    return 0
 }

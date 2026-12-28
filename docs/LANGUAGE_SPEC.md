@@ -566,12 +566,17 @@ The Python packaging target goes through the C backend, so it inherits the C
 behaviour. `expect` requires a `bool` condition in every backend; that check is
 in the type checker.
 
-`test` blocks are the honest gap. A block parses into an ordinary
-`bool`-returning function carrying the `test` attribute, and nothing calls it:
-no backend emits a driver and no harness collects it. A failing body is never
-reached. Flow's own test suites are `tests/lang/*.flow` programs run by
-`./flow test-lang`, where `main` returns 0 on success and a distinct nonzero
-code per failing check.
+A `test` block is run by `flow test`, the project test runner. It rewrites
+each block of a file into a function, adds a `main` that calls the selected
+one, and compiles and runs that program, so a failing `expect` fails the
+case. Outside `flow test` a block is inert: `flow compile` and `flow run`
+never call it. A block that takes a tape,
+`test "name" (random: ptr<Tape>) { ... }`, is a property: the runner calls
+it on random tapes and shrinks a failing one. Both compilers skip such a
+block when the file is compiled directly. See
+[testing](language/testing.md). Flow's own language suite is the
+`tests/lang/*.flow` programs run by `./flow test-lang`, where `main` returns
+0 on success and a distinct nonzero code per failing check.
 
 Enums (`enum`), traits (`trait` / `impl`), and `flow` / `unit` declarations are covered in §1.1 and §10; full field grammars live in the focused pages and EBNF.
 

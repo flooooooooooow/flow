@@ -3166,6 +3166,8 @@ Property testing with shrinking.  A property is a function from a tape of random
 | `tape_int` | `(t: ptr<Tape>, bits: i32) -> i64` | A signed value of `bits` bits. The choices run 0, -1, 1, -2, 2, so it shrinks toward 0 from either side. |
 | `tape_bool` | `(t: ptr<Tape>) -> bool` | False or true. It shrinks toward false. |
 | `prop_check` | `(seed: u64, cases: i32, prop: (ptr<Tape>) -> bool) -> PropReport` | Run `prop` on up to `cases` random tapes. The report's tape is the shrunk failing input, in replay mode and ready to be read again. |
+| `prop_note` | `(t: ptr<Tape>, text: string) -> void` | Say what a property drew. Prints only while prop_run replays the shrunk failing tape, so a passing run and the search stay quiet. |
+| `prop_run` | `(seed: u64, cases: i32, prop: (ptr<Tape>) -> bool) -> i32` | Check a property and report. `flow test` calls this for a test block that takes a tape: test "name" (random: ptr<Tape>) { ... }. Returns 0 when every case passes. On a failure it prints the case, the shrunk choices, the notes of one last replay and the line of the failing expect, then |
 
 ### `psychstats.flow`
 

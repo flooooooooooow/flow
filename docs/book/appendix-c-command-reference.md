@@ -118,6 +118,10 @@ and `-v/--verbose`. Existing standalone test programs whose `main()` returns
 zero remain valid. Exact output/expected-failure tests can use sibling
 `.expected`, `.expected-stderr`, and `.exitcode` files.
 
+A test block that takes a tape, `test "name" (random: ptr<Tape>) { ... }`, is
+a property. `flow test` runs it on 1,000 random tapes and shrinks a failing
+one. `FLOW_TEST_SEED` and `FLOW_TEST_CASES` set the seed and the count.
+
 See [`../language/testing.md`](../language/testing.md) for the complete project
 testing contract.
 

@@ -5721,11 +5721,14 @@ export function flowc_parse_program(p: ptr<Parser>) -> i32 {
                                         } elif flowc_parser_check_kw(p[0], KW_CAPABILITY) == 1 {
                                             item = flowc_parse_capability_decl(p)
                                         } else {
-                                            if flowc_parser_check_kw(p[0], KW_TEST) == 1 and flowc_parser_mlir_mode() == 1 and flowc_parser_peek(p[0], 1).kind == TOK_STRING {
+                                            if flowc_parser_check_kw(p[0], KW_TEST) == 1 and flowc_parser_mlir_mode() == 1 and flowc_parser_peek(p[0], 1).kind == TOK_STRING and flowc_parser_peek(p[0], 2).kind != TOK_LPAREN {
                                                 # `test "name" { .. }` as a function whose name span
                                                 # is the string literal; the MLIR emitter names it
                                                 # test_<name> and types it bool, as Python's
-                                                # parse_test does.
+                                                # parse_test does. A property,
+                                                # `test "name" (random: ptr<Tape>) { .. }`, is
+                                                # skipped below on both backends: `flow test`
+                                                # rewrites it into a function before compiling.
                                                 let tk_start: i32 = p[0].cur.start
                                                 flowc_parser_advance(p)
                                                 let tns: i32 = p[0].cur.start

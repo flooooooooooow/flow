@@ -17,7 +17,11 @@ export struct Tape {
     len: i32,
     pos: i32,
     replay: bool,
-    rng: u64
+    rng: u64,
+    # Set by prop_run for the last replay of a failing tape: prop_note prints.
+    show: bool,
+    # The line of the `expect` that failed in a `test` block, or 0.
+    failed_line: i32
 }
 
 export struct PropReport {
@@ -32,7 +36,7 @@ export struct PropReport {
 function tape_new(seed: u64) -> Tape {
     return Tape {
         data: calloc(TAPE_CAP as i64, 8) as ptr<u64>,
-        len: 0, pos: 0, replay: false, rng: seed
+        len: 0, pos: 0, replay: false, rng: seed, show: false, failed_line: 0
     }
 }
 
@@ -237,4 +241,47 @@ export function prop_check(seed: u64, cases: i32, prop: (ptr<Tape>) -> bool) -> 
         report.tape.pos = 0
     }
     return report
+}
+
+# Say what a property drew. Prints only while prop_run replays the shrunk
+# failing tape, so a passing run and the search stay quiet.
+export function prop_note(t: ptr<Tape>, text: string) -> void {
+    if t.show {
+        println("  " + text)
+    }
+}
+
+# Check a property and report. `flow test` calls this for a test block that
+# takes a tape: test "name" (random: ptr<Tape>) { ... }. Returns 0 when
+# every case passes. On a failure it prints the case, the shrunk choices,
+# the notes of one last replay and the line of the failing expect, then
+# returns 1.
+export function prop_run(seed: u64, cases: i32, prop: (ptr<Tape>) -> bool) -> i32 {
+    let mut report: PropReport = prop_check(seed, cases, prop)
+    if !report.failed {
+        free(report.tape.data as ptr<void>)
+        return 0
+    }
+    let mut steps: string = " steps"
+    if report.shrinks == 1 {
+        steps = " step"
+    }
+    println("property failed: case " + report.failing_case + ", seed " + (seed as i64)
+            + ", shrunk in " + report.shrinks + steps)
+    let mut draws: string = "  choices:"
+    let mut i: i32 = 0
+    while i < report.tape.len {
+        draws = draws + " " + (report.tape.data[i] as i64)
+        i = i + 1
+    }
+    println(draws)
+    report.tape.show = true
+    report.tape.failed_line = 0
+    report.tape.pos = 0
+    let _again: bool = prop(&report.tape)
+    if report.tape.failed_line > 0 {
+        println("  expect failed (line " + report.tape.failed_line + ")")
+    }
+    free(report.tape.data as ptr<void>)
+    return 1
 }

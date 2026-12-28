@@ -9,19 +9,22 @@ Blood source.
 
 Every program here is a test. `main` returns 0 when all its checks hold and
 the number of the first failed check otherwise. The checks are the
-assertions of the Blood test, with the same values.
+assertions of the Blood test, with the same values. `vault.flow` has no
+`main`: it is a property in a `test` block, and `flow test` runs it.
 
 ## Running
 
 ```
 ./flow run examples/blood/airlock.flow
 ./flow run examples/blood/orbit.flow -- -n 3 --rings
-./flow test-lang examples/blood/*.flow
+./flow test --project examples/blood/vault.flow
 ./flow tool tests/scripts/blood_examples.flow
 ```
 
-`test-lang` runs all of them in strict mode and compares each program's
-output with its `.expected` file.
+The last command runs every program in strict mode and compares its output
+with its `.expected` file. It runs the vault's property with `flow test`,
+which checks the shrunk input against
+`vault.a_locked_balance_never_decreases.expected`.
 
 ## The eleven ports
 
@@ -38,7 +41,7 @@ output with its `.expected` file.
 | [concurrency](https://blood-lang.org/concurrency.blood.txt) | `concurrency.flow` | `all`, `race`, `race_ok` and a bounded scope. Every time in Blood's four tests is asserted, to the millisecond. |
 | [incremental](https://blood-lang.org/incremental.blood.txt) | `order.flow` | The order program and its three tests. |
 | [refinements](https://blood-lang.org/refinements.blood.txt) | `refinements.flow` | A month in one byte, checked on the way in. |
-| [shrinking](https://blood-lang.org/shrinking.blood.txt) | `vault.flow` | A property test finds the vault bug and shrinks the input to deposit 1, lock, withdraw 1. |
+| [shrinking](https://blood-lang.org/shrinking.blood.txt) | `vault.flow` | A property in a `test` block. `flow test` finds the vault bug and shrinks the input to deposit 1, lock, withdraw 1. |
 | [airlock](https://blood-lang.org/airlock.blood.txt) | `airlock.flow` | A model checker proves both doors are never open, and finds the 4-step path when the interlock is removed. |
 
 Blood's `examples` file holds three programs. They are three files here.

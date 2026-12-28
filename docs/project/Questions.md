@@ -84,10 +84,18 @@ line counts as they fall.
    while a view of it is alive.
    - Recommended: defer. Region inference covers local cases today, and a
      borrow check is a large change to the ownership rules.
+9. **Property tests in the test runner.** Blood writes
+   `test "name" (seed: u64, mut random: std.Tape) { ... }` and its runner
+   shrinks a failing input.
+   - Built: `test "name" (random: ptr<Tape>) { ... }` in `flow test`. The
+     runner rewrites the block into a function over the tape, turns each
+     `expect` that starts a line into a recorded failure, and hands the
+     function to `prop_run` in `lib/stdlib/proptest.flow`. The seed and the
+     case count come from `FLOW_TEST_SEED` and `FLOW_TEST_CASES`. Both
+     compilers skip the block when the file is compiled directly.
 
-**Answer:** _(pending human decision)_
+**Answer:** decided by the owner on 2026-12-28. See the decision above.
 
-||||||| ee85560d6
 ### When are constant array initializers evaluated? (#2126)
 
 The type checker accepts a constant array initializer that calls a function.

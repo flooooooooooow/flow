@@ -5,7 +5,7 @@ Blood's eleven published examples, each beside the Flow program that does the sa
 <div class="echo-hero">
 <p class="echo-word">FLOW</p>
 <p class="echo-lead">a language for things that change over time.<br>typed effects, a model checker and a property tester you can read in one sitting.<br>no garbage collector. compiles to C and MLIR.</p>
-<p class="echo-warning"><strong>the count, up front.</strong> blood's eleven examples take 555 lines. the flow ports take 555. the first ports took 1,595. the last table says where the remaining lines are.</p>
+<p class="echo-warning"><strong>the count, up front.</strong> blood's eleven examples take 555 lines. the flow ports take 542. the first ports took 1,595. the last table says what blood still has that flow lacks.</p>
 </div>
 
 [Blood](https://blood-lang.org/) publishes eleven checked examples on a
@@ -26,7 +26,7 @@ Anomaly.
 <div><strong>11 / 11</strong><span>of blood's published examples ported, with the same assertions.</span></div>
 <div><strong>26, 20, 34, 56 ms</strong><span>blood's four concurrency timelines, reproduced to the millisecond.</span></div>
 <div><strong>6</strong><span>derives in the compiler: Json, SoA, Cli, Url, Draw and Show. the model checker, the property tester, the task runner, the effect handlers and a 32-byte vector are in the standard library.</span></div>
-<div><strong>555 / 555</strong><span>lines of flow against lines of blood for the same eleven examples. the first ports took 1,595. four ports are shorter than blood's, and five more are within three lines.</span></div>
+<div><strong>542 / 555</strong><span>lines of flow against lines of blood for the same eleven examples. the first ports took 1,595. four ports are shorter than blood's, and six more are within three lines.</span></div>
 <div><strong>5</strong><span>programs past the originals, two of them on a <code>flow</code> block.</span></div>
 <div><strong>4 of 7</strong><span>of blood's benchmarks run in flow. two match blood's margin over the same rival, one is level with the rival, one is behind it.</span></div>
 </div>
@@ -417,7 +417,7 @@ unpublished, so there is nothing to set beside it.
 
 Blood: "a bank vault." Once locked, its balance must never go down.
 
-<p class="echo-count">blood 24 lines · flow 39</p>
+<p class="echo-count">blood 24 lines · flow 26</p>
 
 <div class="code-pair">
 <div class="code-pair-side">
@@ -476,37 +476,23 @@ function apply(v: ptr<Vault>, action: Action) -> void {
     }
 }
 
-# "a locked balance never decreases"
-function locked_balance_never_decreases(random: ptr<Tape>) -> bool {
+test "a locked balance never decreases" (random: ptr<Tape>) {
     let mut v: Vault = Vault { balance: 0, locked: false }
     let steps: i32 = tape_pick(random, 10) as i32
     for i in 0 to steps {
         let before: Vault = v
-        apply(&v, Action_draw(random))
-        if before.locked and v.balance < before.balance { return false }
+        let action: Action = Action_draw(random)
+        prop_note(random, Action_show(action))
+        apply(&v, action)
+        expect !before.locked or v.balance >= before.balance
     }
-    return true
 }
 ```
 
-```flow ignore="excerpt; tests/scripts/blood_examples.flow compiles and runs the file" from="examples/blood/vault.flow"
-    let mut report: PropReport = prop_check(42, 1000, locked_balance_never_decreases)
-    if !report.failed { return 1 }
-    println("case " + report.failing_case + " failed, shrunk in " + report.shrinks
-            + " steps (" + report.replays + " replays)")
-    let random: ptr<Tape> = &report.tape
-    if tape_pick(random, 10) != 3 { return 2 }
-    let a: string = Action_show(Action_draw(random))
-    let b: string = Action_show(Action_draw(random))
-    let c: string = Action_show(Action_draw(random))
-    println("  " + a + ", " + b + ", " + c)
-    if strcmp(a, "Deposit(1)") != 0 or strcmp(b, "Lock") != 0 or strcmp(c, "Withdraw(1)") != 0 { return 3 }
-```
-
 </div>
 </div>
 
-`@derive(Draw)` writes the random generator in both. Blood's test runner supplies the seed and the tape. Flow calls `prop_check` from `lib/stdlib/proptest.flow`. Blood's test fails on purpose. The Flow program expects the failure and reads the shrunk input back with the derived `Action_show`: Deposit(1), Lock, Withdraw(1).
+`@derive(Draw)` writes the random generator in both, and in both the test runner supplies the tape. `flow test` runs the block on 1,000 random tapes from a fixed seed (`FLOW_TEST_SEED`, `FLOW_TEST_CASES`). The test fails on purpose in both. Flow shrinks the failing tape, replays it once with `prop_note` printing, and reports: Deposit(1), Lock, Withdraw(1), then the line of the failed `expect`.
 
 ## effects
 
@@ -1046,7 +1032,7 @@ tears the note.
 | `@derive(...)` calls a Blood function at compile time | Six derives built into the compiler: `Json`, `SoA`, `Cli`, `Url`, `Draw`, `Show` |
 | Enums with payloads, generic `Option<T>` | Enums with payloads and type parameters. A file declares its own `Option<T>`: the standard library has none yet |
 | `let .Some(d) = ... else`, `?` | `let Option.Some(d) = ... else { }`, and `?` on an `Ok` or a `Some` |
-| `test "..." (seed, random)` in the test runner | A call to `prop_check`, and a `main` that reads the report |
+| `test "..." (seed, random)` in the test runner | `test "..." (random: ptr<Tape>)` in `flow test`, with shrinking. The seed comes from the environment |
 | `type Month = u8 where ...`, checked at compile time | The same declaration and the same checks. `Option<Month>` is not one byte |
 | `all`, `race`, `race_ok`, `scope` blocks with cancellation | A library on a virtual clock |
 | `layer` handlers with fields and parameters | `capability` with state in module statics |

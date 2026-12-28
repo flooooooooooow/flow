@@ -1,7 +1,8 @@
 # The Blood ports in examples/blood/ are checked programs. Each one exits
 # nonzero at its first failed check and prints the text in its .expected
 # file. These checks run them all, and run the two command-line programs
-# with real arguments.
+# with real arguments. The vault port has no main: it is a property in a
+# `test` block, and `flow test` runs it.
 
 import "tools/flow_cli/sys.flow"
 import "tests/scripts/harness.flow"
@@ -18,14 +19,19 @@ function check_every_example_passes() -> i32 {
         return T_FAIL
     }
     let argv: ptr<ProcStrs> = s_words("./flow test-lang")
+    let mut programs: i32 = 0
     let mut i: i32 = 0
     while i < sl_len(files) {
         let path: string = sl_get(files, i)
-        if not exists(s_replace(path, ".flow", ".expected")) {
-            outln("no expected output beside " + path)
-            return T_FAIL
+        # A file of test blocks is run by check_vault_property_shrinks.
+        if s_contains(read_text(path), "function main(") {
+            if not exists(s_replace(path, ".flow", ".expected")) {
+                outln("no expected output beside " + path)
+                return T_FAIL
+            }
+            sl_push(argv, path)
+            programs = programs + 1
         }
-        sl_push(argv, path)
         i = i + 1
     }
     if t_run_argv(argv) != 0 {
@@ -33,8 +39,30 @@ function check_every_example_passes() -> i32 {
         t_cat(t_err())
         return T_FAIL
     }
-    if not a_file_contains(t_out(), "All " + s_itoa(sl_len(files)) + " language tests passed") {
+    if not a_file_contains(t_out(), "All " + s_itoa(programs) + " language tests passed") {
         t_cat(t_out())
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+# The vault's property fails on purpose. `flow test` shrinks the input and
+# prints it; the expected text and exit code sit beside the file, so the
+# test passes only when the shrunk input is deposit 1, lock, withdraw 1.
+function check_vault_property_shrinks() -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    let rc: i32 = t_run_argv(s_words("./flow test --project examples/blood/vault.flow"))
+    if rc != 0 or not a_file_contains(t_out(), "1 passed; 0 failed") {
+        outln("flow test examples/blood/vault.flow: status " + s_itoa(rc))
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    if not a_file_contains("examples/blood/vault.a_locked_balance_never_decreases.expected", "  Deposit(1)\n  Lock\n  Withdraw(1)\n") {
+        outln("the vault's expected output no longer names the shrunk input")
         return T_FAIL
     }
     return T_PASS
@@ -89,6 +117,8 @@ function main() -> i32 {
     t_begin("blood_examples")
     t_start()
     t_end("every_example_passes", check_every_example_passes())
+    t_start()
+    t_end("vault_property_shrinks", check_vault_property_shrinks())
     t_start()
     t_end("orbit_reads_the_command_line", check_orbit_reads_the_command_line())
     t_start()
