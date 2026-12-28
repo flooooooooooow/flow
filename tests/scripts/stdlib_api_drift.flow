@@ -49,6 +49,18 @@ function check_the_page_has_no_date() -> i32 {
     return T_PASS
 }
 
+# The page carries no module count. Two pull requests that each add a module
+# would write the same number, merge without a conflict, and leave the page
+# one short of the library.
+function check_the_page_has_no_module_count() -> i32 {
+    let head: string = head_text(read_text("docs/library/stdlib-api.md"), 8)
+    if s_contains(head, "modules scanned") {
+        outln("the generated header counts the modules: " + head)
+        return T_FAIL
+    }
+    return T_PASS
+}
+
 function main() -> i32 {
     t_begin("stdlib_api_drift")
     t_start()
@@ -57,6 +69,8 @@ function main() -> i32 {
     t_end("a_stale_page_fails", check_a_stale_page_fails())
     t_start()
     t_end("the_page_has_no_date", check_the_page_has_no_date())
+    t_start()
+    t_end("the_page_has_no_module_count", check_the_page_has_no_module_count())
     t_done()
     return 0
 }
