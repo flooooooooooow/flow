@@ -1,6 +1,7 @@
 # Rewrite `Enum_Variant` to `Enum.Variant` in tracked .flow files (#2184).
+# With --functions, rewrite the call `Type_fn(args)` to `Type.fn(args)`.
 #
-#   ./flow tool path_migrate [--write] [--check] [--dir DIR]
+#   ./flow tool path_migrate [--functions] [--write] [--check] [--dir DIR]
 #
 # With no option it prints each edit it would make and changes nothing.
 # --write applies the edits. --check exits 1 when an old spelling is left.
@@ -23,6 +24,15 @@
 # and string literals are never edited. tools/path_migrate/keep.txt lists
 # files the tool does not open, one path per line. A line that ends with /
 # names a directory.
+#
+# --functions works on calls in place of variants. It collects each plain
+# `struct Name { ... }` (one with no type parameters) beside the enums, and
+# each `function` whose name starts with `Name_`. A call `Name_fn(...)` is
+# rewritten when the file reaches the type and the function through its own
+# text or its imports. With several types that fit, the longest name wins.
+# The declaration `function Name_fn` keeps its spelling. A call is left as
+# written and not reported when it follows `|>`, because a pipeline passes
+# its left side as the first argument of the call on its right.
 #
 # Exit codes: 0 done, 1 a report was printed or --check found an old
 # spelling, 2 usage or input error.
@@ -51,6 +61,22 @@ let mut V_ENUM: ptr<i32> = null
 let mut V_COUNT: i32 = 0
 
 const ROW_CAP: i32 = 65536
+
+# --functions. One row per type (an enum or a plain struct) and one per
+# function whose name starts with a type's name and an underscore. Both are
+# found through a hash of the name: HEAD holds the first row of a bucket,
+# NEXT the row after it.
+const HASH_SIZE: i32 = 65536
+let mut TY_NAME: ptr<ProcStrs> = null
+let mut TY_FILE: ptr<i32> = null
+let mut TY_NEXT: ptr<i32> = null
+let mut TY_HEAD: ptr<i32> = null
+let mut TY_COUNT: i32 = 0
+let mut FN_NAME: ptr<ProcStrs> = null
+let mut FN_FILE: ptr<i32> = null
+let mut FN_NEXT: ptr<i32> = null
+let mut FN_HEAD: ptr<i32> = null
+let mut FN_COUNT: i32 = 0
 
 # The token scanner. tok_next reads the token at T_POS into T_A..T_B.
 # T_KIND: 0 end of file, 1 identifier, 2 one byte of punctuation,
@@ -170,8 +196,85 @@ function tok_punct(d: ptr<u8>, c: i32) -> bool {
 }
 
 function usage() {
-    errln("usage: ./flow tool path_migrate [--write] [--check] [--dir DIR]")
+    errln("usage: ./flow tool path_migrate [--functions] [--write] [--check] [--dir DIR]")
     cli_exit(2)
+}
+
+# The bucket of the name at d[a .. b).
+function hash_span(d: ptr<u8>, a: i32, b: i32) -> i32 {
+    let mut h: i32 = 5381
+    let mut i: i32 = a
+    while i < b {
+        h = ((h * 33) + bt(d, i)) & 16777215
+        i = i + 1
+    }
+    return h & (HASH_SIZE - 1)
+}
+
+function hash_str(s: string) -> i32 {
+    return hash_span(s as ptr<u8>, 0, s_len(s))
+}
+
+function add_type(name: string, file: i32) {
+    if TY_COUNT >= ROW_CAP {
+        return
+    }
+    let h: i32 = hash_str(name)
+    sl_push(TY_NAME, name)
+    TY_FILE[TY_COUNT] = file
+    TY_NEXT[TY_COUNT] = TY_HEAD[h]
+    TY_HEAD[h] = TY_COUNT
+    TY_COUNT = TY_COUNT + 1
+}
+
+function add_function(name: string, file: i32) {
+    if FN_COUNT >= ROW_CAP {
+        return
+    }
+    let h: i32 = hash_str(name)
+    sl_push(FN_NAME, name)
+    FN_FILE[FN_COUNT] = file
+    FN_NEXT[FN_COUNT] = FN_HEAD[h]
+    FN_HEAD[h] = FN_COUNT
+    FN_COUNT = FN_COUNT + 1
+}
+
+# True when a type named d[a .. b) is declared: in any file when `seen` is
+# null, else in a file that `seen` marks.
+function type_named(d: ptr<u8>, a: i32, b: i32, seen: ptr<i32>) -> bool {
+    let mut r: i32 = TY_HEAD[hash_span(d, a, b)]
+    while r >= 0 {
+        if (seen == null or seen[TY_FILE[r]] == 1) and span_eq(d, a, b, sl_get(TY_NAME, r)) {
+            return true
+        }
+        r = TY_NEXT[r]
+    }
+    return false
+}
+
+# The same for a function whose name starts with a type's name.
+function function_named(d: ptr<u8>, a: i32, b: i32, seen: ptr<i32>) -> bool {
+    let mut r: i32 = FN_HEAD[hash_span(d, a, b)]
+    while r >= 0 {
+        if (seen == null or seen[FN_FILE[r]] == 1) and span_eq(d, a, b, sl_get(FN_NAME, r)) {
+            return true
+        }
+        r = FN_NEXT[r]
+    }
+    return false
+}
+
+# The length of the longest type name T such that d[a .. b) is `T_rest`
+# with a nonempty rest, or 0.
+function type_prefix(d: ptr<u8>, a: i32, b: i32, seen: ptr<i32>) -> i32 {
+    let mut cut: i32 = b - 2
+    while cut > a {
+        if bt(d, cut) == 95 and type_named(d, a, cut, seen) {
+            return cut - a
+        }
+        cut = cut - 1
+    }
+    return 0
 }
 
 function skipped_path(p: string, keep: ptr<ProcStrs>) -> bool {
@@ -244,6 +347,7 @@ function read_enum(d: ptr<u8>, n: i32, file: i32) {
     sl_push(E_NAME, name)
     E_FILE[row] = file
     E_COUNT = E_COUNT + 1
+    add_type(name, file)
     let mut fresh: bool = true
     while true {
         tok_next(d, n)
@@ -288,11 +392,49 @@ function collect(file: i32) {
                 }
             } elif tok_is(d, "enum") {
                 read_enum(d, n, file)
+            } elif tok_is(d, "struct") {
+                # A plain struct: its name, then `{`. One with type
+                # parameters has `<` there and is not a path type.
+                let save: i32 = T_POS
+                tok_next(d, n)
+                if T_KIND == 1 {
+                    let name: string = span(d, T_A, T_B)
+                    tok_next(d, n)
+                    if tok_punct(d, 123) {
+                        add_type(name, file)
+                    }
+                }
+                T_POS = save
             }
         }
         free(d as ptr<void>)
     }
     sl_push(IMPORTS, imports)
+}
+
+# Record each `function Name_fn` of a file, for a type `Name` of any file.
+# Runs after every file's types are known.
+function collect_functions(file: i32) {
+    let b: Bytes = read_bytes(sl_get(FILES, file))
+    if b.len <= 0 {
+        return
+    }
+    let d: ptr<u8> = b.data
+    let n: i32 = b.len as i32
+    T_POS = 0
+    while true {
+        tok_next(d, n)
+        if T_KIND == 0 {
+            break
+        }
+        if tok_is(d, "function") {
+            tok_next(d, n)
+            if T_KIND == 1 and type_prefix(d, T_A, T_B, null) > 0 {
+                add_function(span(d, T_A, T_B), file)
+            }
+        }
+    }
+    free(d as ptr<void>)
 }
 
 # seen[g] becomes 1 for every file reachable from `file` through imports.
@@ -492,15 +634,136 @@ function migrate(file: i32, seen: ptr<i32>, write: bool) -> i32 {
     return edits
 }
 
+# True when the token after T_POS is `(`. T_POS is restored.
+function paren_follows(d: ptr<u8>, n: i32) -> bool {
+    let sp: i32 = T_POS
+    let sa: i32 = T_A
+    let sb: i32 = T_B
+    let sk: i32 = T_KIND
+    let sn: bool = T_NL
+    tok_next(d, n)
+    let yes: bool = tok_punct(d, 40)
+    T_POS = sp
+    T_A = sa
+    T_B = sb
+    T_KIND = sk
+    T_NL = sn
+    return yes
+}
+
+# Rewrite the calls `Type_fn(...)` of one file. Returns the number of edits.
+function migrate_calls(file: i32, seen: ptr<i32>, write: bool) -> i32 {
+    let path: string = sl_get(FILES, file)
+    let b: Bytes = read_bytes(path)
+    if b.len <= 0 {
+        return 0
+    }
+    let d: ptr<u8> = b.data
+    let n: i32 = b.len as i32
+
+    # Does the file name a function of a type at all? Most do not.
+    let mut any: bool = false
+    T_POS = 0
+    while not any {
+        tok_next(d, n)
+        if T_KIND == 0 {
+            break
+        }
+        if T_KIND == 1 and function_named(d, T_A, T_B, null) {
+            any = true
+        }
+    }
+    if not any {
+        free(d as ptr<void>)
+        return 0
+    }
+    reach(file, seen)
+
+    # Type names the file binds as a variable, a parameter or a field.
+    let shadowed: ptr<ProcStrs> = sl_new()
+    let mut pa: i32 = 0
+    let mut pb: i32 = 0
+    let mut pk: i32 = 0
+    T_POS = 0
+    while true {
+        tok_next(d, n)
+        if T_KIND == 0 {
+            break
+        }
+        if T_KIND == 1 and type_named(d, T_A, T_B, seen) {
+            let as_var: bool = pk == 1 and (span_eq(d, pa, pb, "let") or span_eq(d, pa, pb, "mut") or span_eq(d, pa, pb, "const") or span_eq(d, pa, pb, "for"))
+            if as_var or colon_follows(d, n) {
+                let name: string = span(d, T_A, T_B)
+                if not sl_has(shadowed, name) {
+                    sl_push(shadowed, name)
+                }
+            }
+        }
+        pa = T_A
+        pb = T_B
+        pk = T_KIND
+    }
+
+    let mut edits: i32 = 0
+    pa = 0
+    pb = 0
+    pk = 0
+    # The token before the previous one starts at qa: `|` of a `|>`.
+    let mut qa: i32 = 0
+    let mut qk: i32 = 0
+    T_POS = 0
+    while true {
+        tok_next(d, n)
+        if T_KIND == 0 {
+            break
+        }
+        let after_dot: bool = pk == 2 and bt(d, pa) == 46
+        let after_pipe: bool = pk == 2 and bt(d, pa) == 62 and qk == 2 and bt(d, qa) == 124 and qa + 1 == pa
+        let declared: bool = pk == 1 and binds(d, pa, pb)
+        if T_KIND == 1 and not after_dot and not after_pipe and not declared and paren_follows(d, n) and function_named(d, T_A, T_B, seen) {
+            let cut: i32 = type_prefix(d, T_A, T_B, seen)
+            if cut > 0 {
+                let tname: string = span(d, T_A, T_A + cut)
+                let full: string = span(d, T_A, T_B)
+                let loc: string = path + ":" + s_itoa(line_of(d, T_A)) + ": "
+                if sl_has(shadowed, tname) {
+                    outln(loc + "shadowed: this file binds a variable named " + tname + "; " + full + " left as written")
+                    REPORTS = REPORTS + 1
+                } else {
+                    outln(loc + full + "( -> " + tname + "." + s_from(full, cut + 1) + "(")
+                    d[T_A + cut] = 46
+                    edits = edits + 1
+                }
+            }
+        }
+        qa = pa
+        qk = pk
+        pa = T_A
+        pb = T_B
+        pk = T_KIND
+    }
+    if edits > 0 and write {
+        if not write_bytes(path, d, b.len) {
+            errln("path_migrate: cannot write " + path)
+            cli_exit(2)
+        }
+    }
+    free(d as ptr<void>)
+    return edits
+}
+
 function main() -> i32 {
     let mut dir: string = env("FLOW_REPO_ROOT")
     let mut write: bool = false
+    let mut functions: bool = false
     let mut check_only: bool = false
     let mut a: i32 = 1
     while a < proc_argc() {
         let arg: string = proc_argv(a)
         if s_eq(arg, "--write") {
             write = true
+        } elif s_eq(arg, "--functions") {
+            functions = true
         } elif s_eq(arg, "--check") {
             check_only = true
         } elif s_eq(arg, "--dir") and a + 1 < proc_argc() {
@@ -541,6 +804,20 @@ function main() -> i32 {
     V_FULL = sl_new()
     E_FILE = malloc((ROW_CAP * 4) as i64) as ptr<i32>
     V_ENUM = malloc((ROW_CAP * 4) as i64) as ptr<i32>
+    TY_NAME = sl_new()
+    FN_NAME = sl_new()
+    TY_FILE = malloc((ROW_CAP * 4) as i64) as ptr<i32>
+    TY_NEXT = malloc((ROW_CAP * 4) as i64) as ptr<i32>
+    TY_HEAD = malloc((HASH_SIZE * 4) as i64) as ptr<i32>
+    FN_FILE = malloc((ROW_CAP * 4) as i64) as ptr<i32>
+    FN_NEXT = malloc((ROW_CAP * 4) as i64) as ptr<i32>
+    FN_HEAD = malloc((HASH_SIZE * 4) as i64) as ptr<i32>
+    let mut hb: i32 = 0
+    while hb < HASH_SIZE {
+        TY_HEAD[hb] = 0 - 1
+        FN_HEAD[hb] = 0 - 1
+        hb = hb + 1
+    }
     let mut i: i32 = 0
     while i < sl_len(all) {
         let p: string = sl_get(all, i)
@@ -561,10 +838,23 @@ function main() -> i32 {
         i = i + 1
     }
 
+    if functions {
+        i = 0
+        while i < nf {
+            collect_functions(i)
+            i = i + 1
+        }
+    }
+
     let seen: ptr<i32> = malloc(((nf + 1) * 4) as i64) as ptr<i32>
     i = 0
     while i < nf {
-        let got: i32 = migrate(i, seen, write)
+        let mut got: i32 = 0
+        if functions {
+            got = migrate_calls(i, seen, write)
+        } else {
+            got = migrate(i, seen, write)
+        }
         if got > 0 {
             EDITS = EDITS + got
             EDITED_FILES = EDITED_FILES + 1
@@ -576,7 +866,11 @@ function main() -> i32 {
     if write {
         verb = "changed"
     }
-    outln("path_migrate: " + s_itoa(E_COUNT) + " enums, " + s_itoa(V_COUNT) + " variants; " + verb + " " + s_itoa(EDITS) + " names in " + s_itoa(EDITED_FILES) + " files; " + s_itoa(REPORTS) + " left as written")
+    if functions {
+        outln("path_migrate: " + s_itoa(TY_COUNT) + " types, " + s_itoa(FN_COUNT) + " functions; " + verb + " " + s_itoa(EDITS) + " calls in " + s_itoa(EDITED_FILES) + " files; " + s_itoa(REPORTS) + " left as written")
+    } else {
+        outln("path_migrate: " + s_itoa(E_COUNT) + " enums, " + s_itoa(V_COUNT) + " variants; " + verb + " " + s_itoa(EDITS) + " names in " + s_itoa(EDITED_FILES) + " files; " + s_itoa(REPORTS) + " left as written")
+    }
     if REPORTS > 0 {
         return 1
     }

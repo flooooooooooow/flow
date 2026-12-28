@@ -98,12 +98,90 @@ function check_write() -> i32 {
     return T_PASS
 }
 
+# --functions on tests/scripts/fixtures/path_migrate/functions: three calls
+# to rewrite in calls.flow, two left in the file that binds `Rect`.
+function check_functions_dry_run() -> i32 {
+    let argv: ptr<ProcStrs> = sl_of3(t_root() + "/flow", "tool", "path_migrate")
+    sl_push(argv, "--functions")
+    sl_push2(argv, "--dir", fixtures() + "/functions")
+    if t_run(t_cmd(argv)) != 1 {
+        outln("expected exit 1: the fixtures hold calls the tool leaves")
+        t_cat(t_out())
+        return T_FAIL
+    }
+    let log: string = read_text(t_out())
+    let want: ptr<ProcStrs> = sl_new()
+    sl_push(want, "calls.flow:7: Rect_area( -> Rect.area(")
+    sl_push(want, "calls.flow:11: Rect_new( -> Rect.new(")
+    sl_push(want, "calls.flow:15: Rect_twice( -> Rect.twice(")
+    sl_push(want, "shadowed.flow:7: shadowed: this file binds a variable named Rect; Rect_area left as written")
+    sl_push(want, "shadowed.flow:7: shadowed: this file binds a variable named Rect; Rect_new left as written")
+    sl_push(want, "path_migrate: 1 types, 4 functions; would change 3 calls in 1 files; 2 left as written")
+    let mut i: i32 = 0
+    while i < sl_len(want) {
+        if not a_contains(log, sl_get(want, i)) {
+            return T_FAIL
+        }
+        i = i + 1
+    }
+    # A struct with a type parameter is no path type, a call after `|>`
+    # keeps its spelling, and a file that reaches no `Rect` is not read.
+    if not a_not_contains(log, "Box_of") or not a_not_contains(log, "calls.flow:13") or not a_not_contains(log, "unreached.flow") {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function check_functions_write() -> i32 {
+    let dir: string = t_tmp() + "/fn_checkout"
+    mkdir_p_or_exit(dir)
+    let names: ptr<ProcStrs> = sl_of3("shapes.flow", "calls.flow", "shadowed.flow")
+    sl_push(names, "unreached.flow")
+    let mut i: i32 = 0
+    while i < sl_len(names) {
+        if not copy_file(fixtures() + "/functions/" + sl_get(names, i), dir + "/" + sl_get(names, i)) {
+            return T_FAIL
+        }
+        i = i + 1
+    }
+    if git_in(dir, "init", "-q") != 0 or git_in(dir, "add", ".") != 0 {
+        t_cat(t_err())
+        return T_FAIL
+    }
+    let argv: ptr<ProcStrs> = sl_of3(t_root() + "/flow", "tool", "path_migrate")
+    sl_push2(argv, "--functions", "--write")
+    sl_push2(argv, "--dir", dir)
+    if t_run(t_cmd(argv)) != 1 {
+        t_cat(t_out())
+        return T_FAIL
+    }
+    let calls: string = dir + "/calls.flow"
+    if not a_file_contains(calls, "return Rect.area(r) * 2") or not a_file_contains(calls, "let r: Rect = Rect.new(2, 3)") or not a_file_contains(calls, "return Rect.twice(r) - 12") {
+        return T_FAIL
+    }
+    # The declaration, the comment, the string and the piped call stay.
+    if not a_file_contains(calls, "function Rect_twice(r: Rect)") or not a_file_contains(calls, "# Rect_new(1, 2) in a comment") or not a_file_contains(calls, "\"Rect_new(2, 3)\"") or not a_file_contains(calls, "r |> Rect_area()") {
+        return T_FAIL
+    }
+    if not a_file_contains(dir + "/shadowed.flow", "Rect_area(Rect_new(2, 3))") or not a_file_contains(dir + "/unreached.flow", "return Rect_new(0)") {
+        return T_FAIL
+    }
+    if not a_file_contains(dir + "/shapes.flow", "export function Rect_new(w: i32, h: i32)") {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
 function main() -> i32 {
     t_begin("path_migrate")
     t_start()
     t_end("dry_run_lists_edits_and_reports", check_dry_run())
     t_start()
     t_end("write_rewrites_only_code", check_write())
+    t_start()
+    t_end("functions_dry_run_lists_calls", check_functions_dry_run())
+    t_start()
+    t_end("functions_write_rewrites_calls", check_functions_write())
     t_done()
     return 0
 }

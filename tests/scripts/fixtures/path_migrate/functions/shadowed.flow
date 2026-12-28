@@ -1,0 +1,8 @@
+# A file that binds a variable under the type's name.
+
+import tests.scripts.fixtures.path_migrate.functions.shapes { Rect, Rect_area, Rect_new }
+
+function main() -> i32 {
+    let Rect: i32 = 6
+    return Rect_area(Rect_new(2, 3)) - Rect
+}
