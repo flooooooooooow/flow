@@ -1,0 +1,5 @@
+# expect: 'Kind_B' is declared, and is also a variant of enum 'Kind'; rename the declaration
+# A function named like an enum variant: both are the global Kind_B (#2184).
+enum Kind { A, B }
+function Kind_B() -> i32 { return 7 }
+function main() -> i32 { return Kind_B() }
