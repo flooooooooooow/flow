@@ -104,7 +104,7 @@ void LatticeEngine::designFromPoles (const float* poles, int count) noexcept
 
     float k[kMaxOrder] {};
     schurStepDown (acc, ord, k);
-    updateReflections (k, ord);   // no state reset — safe for live audio-thread rebuilds
+    updateReflections (k, ord);   // Preserve filter state during live updates.
 }
 
 void LatticeEngine::designPolesFromParams (int orderIn,
