@@ -1,0 +1,121 @@
+# Dotted enum forms, and enums with type parameters.
+#
+# A plain enum is written `Door.Open`, matched with `Door.Open => { }` and
+# compared with `==`. Its value is still `Door { tag: Door_Open }`.
+#
+# `enum Option<T> { None, Some(T) }` is generic. `Option.Some(x)` takes its
+# type from `x`. `Option.None` takes it from a `: Option<T> =` annotation on
+# the line or, after `return`, from the function's return type.
+# `Option<T>.None` states it.
+
+enum Door { Shut, Cleared, Open }
+
+enum Option<T> { None, Some(T) }
+
+enum Result<T, E> { Ok(T), Err(E) }
+
+struct State { inner: Door, outer: Door }
+
+let mut calls: i32 = 0
+
+function advance(door: Door, other: Door) -> Option<Door> {
+    calls = calls + 1
+    match door {
+        Door.Shut => {
+            if other == Door.Open { return Option.None }
+            return Option.Some(Door.Cleared)
+        }
+        Door.Cleared => { return Option.Some(Door.Open) }
+        Door.Open => { return Option.Some(Door.Shut) }
+    }
+}
+
+function step(s: State) -> Option<State> {
+    # The scrutinee is a call. It runs once.
+    match advance(s.inner, s.outer) {
+        Option.Some(d) => { return Option.Some(State { inner: d, outer: s.outer }) }
+        Option.None => { return Option.None }
+    }
+}
+
+function name(d: Door) -> string {
+    match d {
+        Door.Shut => { return "shut" }
+        Door.Cleared => { return "cleared" }
+        Door.Open => { return "open" }
+    }
+}
+
+function half(n: i32) -> Result<i32, string> {
+    if n % 2 != 0 { return Result<i32, string>.Err("odd") }
+    return Result<i32, string>.Ok(n / 2)
+}
+
+function main() -> i32 {
+    # A plain enum: the dotted value is the tagged struct.
+    let d: Door = Door.Open
+    if d.tag != Door_Open { return 1 }
+    if d != Door.Open { return 2 }
+    if d == Door.Shut { return 3 }
+    if strcmp(name(Door.Cleared), "cleared") != 0 { return 4 }
+    let legacy: Door = Door { tag: Door_Shut }
+    if legacy != Door.Shut { return 5 }
+    let s: State = State { inner: Door.Shut, outer: Door.Open }
+    if s.outer != Door.Open or s.inner == Door.Open { return 6 }
+
+    # Option<T>: Some takes its type from the value.
+    let before: i32 = calls
+    let moved: Option<State> = step(State { inner: Door.Shut, outer: Door.Shut })
+    if calls != before + 1 { return 7 }
+    match moved {
+        Option.Some(next) => {
+            if next.inner != Door.Cleared or next.outer != Door.Shut { return 8 }
+        }
+        Option.None => { return 9 }
+    }
+    # None from the return type, and compared by tag.
+    let blocked: Option<State> = step(s)
+    if blocked != Option.None { return 10 }
+    if moved == Option.None { return 11 }
+
+    # None from the annotation, and stated outright.
+    let empty: Option<i32> = Option.None
+    if empty != Option.None { return 12 }
+    let also: Option<f64> = Option<f64>.None
+    if also != Option.None { return 13 }
+    let seven: Option<i32> = Option<i32>.Some(7)
+    match seven {
+        Option.Some(v) => { if v != 7 { return 14 } }
+        Option.None => { return 15 }
+    }
+    let wide: Option<f64> = Option.Some(2.5)
+    match wide {
+        Option.Some(v) => { if v != 2.5 { return 16 } }
+        Option.None => { return 17 }
+    }
+
+    # Two parameters, written out.
+    match half(10) {
+        Result.Ok(v) => { if v != 5 { return 18 } }
+        Result.Err(why) => { return 19 }
+    }
+    match half(7) {
+        Result.Ok(v) => { return 20 }
+        Result.Err(why) => { if strcmp(why, "odd") != 0 { return 21 } }
+    }
+
+    # A match inside an arm.
+    let mut seen: i32 = 0
+    match moved {
+        Option.Some(next) => {
+            match next.inner {
+                Door.Cleared => { seen = 1 }
+                Door.Shut => { seen = 2 }
+                Door.Open => { seen = 3 }
+            }
+        }
+        Option.None => { seen = 4 }
+    }
+    if seen != 1 { return 22 }
+    return 0
+}

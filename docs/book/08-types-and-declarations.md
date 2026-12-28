@@ -143,10 +143,53 @@ An enum is lowered this way once its file writes `Enum.Variant` somewhere.
 A file that declares payloads and only ever uses the tags (`Option_i32 { tag:
 Option_i32_Some }`) keeps a plain enum, as before.
 
+An enum can take type parameters. `Option.Some(x)` takes its type from `x`.
+`Option.None` has no value to read a type from. It takes one from a
+`: Option<T> =` annotation on the same line or, after `return`, from the
+function's return type. Anywhere else, write the type out: `Option<Door>.None`.
+
+```flow
+enum Door { Shut, Cleared, Open }
+
+enum Option<T> { None, Some(T) }
+
+function advance(door: Door, other: Door) -> Option<Door> {
+    match door {
+        Door.Shut => {
+            if other == Door.Open { return Option.None }
+            return Option.Some(Door.Cleared)
+        }
+        Door.Cleared => { return Option.Some(Door.Open) }
+        Door.Open => { return Option.Some(Door.Shut) }
+    }
+}
+
+function door_after_one_step() -> i32 {
+    match advance(Door.Shut, Door.Shut) {
+        Option.Some(d) => {
+            if d == Door.Cleared { return 0 }
+            return 1
+        }
+        Option.None => { return 2 }
+    }
+}
+```
+
+The same spelling works for an enum with no payloads, as `Door` shows:
+`Door.Open` is the value `Door { tag: Door_Open }`, a `match` arm is
+`Door.Open => { ... }`, and `x == Door.Open` and `x != Door.Open` compare
+tags. Comparing with a variant that carries no value works for an enum with
+payloads too: `result == Option.None`.
+
+A `match` whose scrutinee is a call, as in `door_after_one_step`, runs the
+call once.
+
 Limits today. The `Enum.Variant` spelling works in the file that declares the
 enum. Another module imports the constructor functions and reads the tag and
-fields. An arm that binds values needs a block. A generic enum with payloads
-is left for a later change.
+fields. An arm needs a block. The compared variant goes on the right of `==`.
+A generic function does not yet infer `T` from an `Option<T>` argument
+([#2219](https://github.com/flooooooooooow/flow/issues/2219)), so such a call
+states it: `unwrap<i32>(x)`.
 
 ### Derive
 

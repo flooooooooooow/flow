@@ -580,8 +580,11 @@ An enum variant can carry values: `enum Action { Deposit(u8), Withdraw(u8), Lock
 its variant by position, and `_` skips one. flowc lowers the declaration before
 parsing (`compiler/src/enum_payload.flow`) to a tag enum `Action__Tag`, a struct
 `Action` with one field for each value and a constructor function for each
-variant, so both backends see ordinary declarations. The limits are listed in
-[chapter 8.7 of the book](book/08-types-and-declarations.md).
+variant, so both backends see ordinary declarations. An enum can take type
+parameters: `enum Option<T> { None, Some(T) }`, built with `Option.Some(x)`,
+`Option.None` or `Option<T>.None`. An enum with no payloads accepts the same
+spelling: `Door.Open`, `Door.Open => { ... }` and `x == Door.Open`. The limits
+are listed in [chapter 8.7 of the book](book/08-types-and-declarations.md).
 
 ---
 
