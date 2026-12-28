@@ -1,0 +1,38 @@
+# A lambda with no parameters: `|| -> i32 { ... }` (#2257). The lexer reads
+# `||` as the logical or, and the parser took it for an operator with no
+# left operand. Where an expression starts it is an empty parameter list.
+# Exit 0 on success; a nonzero exit identifies the failing check.
+
+function run(job: () -> i32) -> i32 {
+    return job()
+}
+
+function twice(job: () -> i32) -> i32 {
+    return job() + job()
+}
+
+function main() -> i32 {
+    # As an argument.
+    if run(|| -> i32 { return 7 }) != 7 { return 1 }
+    # Bound to a name, and capturing a local.
+    let base: i32 = 40
+    let job = || -> i32 { return base + 2 }
+    if run(job) != 42 { return 2 }
+    if twice(job) != 84 { return 3 }
+    # After `return`.
+    if run(pick(true)) != 1 { return 4 }
+    if run(pick(false)) != 2 { return 5 }
+    # `||` after an operand is still the logical or.
+    let a: bool = false
+    let b: bool = true
+    if !(a || b) { return 6 }
+    if a || run(|| -> i32 { return 0 }) != 0 { return 7 }
+    return 0
+}
+
+function pick(flag: bool) -> () -> i32 {
+    if flag {
+        return || -> i32 { return 1 }
+    }
+    return || -> i32 { return 2 }
+}

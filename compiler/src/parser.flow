@@ -999,12 +999,15 @@ function flowc_parse_atom(p: ptr<Parser>) -> i32 {
     # Lambda: |params| -> ret_type { body }
     # Stage-A: parse and lower to a static function, return an AST_IDENT
     # referencing the generated function name.
-    if tok.kind == TOK_BAR {
+    # `||` where an expression starts is an empty parameter list. As the
+    # logical or it follows an operand, so the two readings do not meet.
+    if tok.kind == TOK_BAR or tok.kind == TOK_BARBAR {
         let lam_start: i32 = tok.start
+        let no_params: bool = tok.kind == TOK_BARBAR
         flowc_parser_advance(p)
         # Parse parameters: |x: i32, y: i32|
         let mut params: i32 = AST_NONE
-        if flowc_parser_check(p[0], TOK_BAR) == 0 {
+        if no_params == false and flowc_parser_check(p[0], TOK_BAR) == 0 {
             let mut loop: i32 = 1
             while loop == 1 {
                 if flowc_parser_check(p[0], TOK_IDENT) == 0 {
@@ -1041,7 +1044,7 @@ function flowc_parse_atom(p: ptr<Parser>) -> i32 {
                 }
             }
         }
-        if flowc_parser_eat(p, TOK_BAR) == 0 {
+        if no_params == false and flowc_parser_eat(p, TOK_BAR) == 0 {
             return AST_NONE
         }
         # Optional return type: -> type
@@ -2266,7 +2269,7 @@ function flowc_parse_stmt_inner(p: ptr<Parser>) -> i32 {
         let mut val: i32 = AST_NONE
         let k: i32 = p[0].cur.kind
         let mut is_expr: i32 = 0
-        if k == TOK_INT or k == TOK_FLOAT or k == TOK_STRING or k == TOK_IDENT or k == TOK_LPAREN or k == TOK_LBRACK or k == TOK_BAR {
+        if k == TOK_INT or k == TOK_FLOAT or k == TOK_STRING or k == TOK_IDENT or k == TOK_LPAREN or k == TOK_LBRACK or k == TOK_BAR or k == TOK_BARBAR {
             is_expr = 1
         }
         if k == TOK_BANG or k == TOK_MINUS or k == TOK_AMP or k == TOK_TILDE or k == TOK_STAR {
