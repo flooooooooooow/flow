@@ -1,0 +1,11 @@
+import std.process { proc_argv }
+
+extern {
+    function strcmp(a: string, b: string) -> i32
+    function raise(sig: i32) -> i32
+}
+
+function main() -> i32 {
+    if strcmp(proc_argv(1), "7") != 0 { return 0 }
+    return 143
+}

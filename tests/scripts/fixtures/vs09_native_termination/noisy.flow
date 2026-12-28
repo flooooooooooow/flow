@@ -1,0 +1,16 @@
+import std.process { proc_argv }
+
+extern {
+    function strcmp(a: string, b: string) -> i32
+    function write(fd: i32, bytes: ptr<u8>, count: i64) -> i64
+}
+
+function main() -> i32 {
+    if strcmp(proc_argv(1), "0") == 0 { return 0 }
+    let mut fd: i32 = 1
+    if strcmp(proc_argv(1), "2") == 0 { fd = 2 }
+    let mut byte: u8 = 120
+    if strcmp(proc_argv(2), "1") == 0 { byte = 0 }
+    if write(fd, &byte, 1) != 1 { return 17 }
+    return 0
+}
