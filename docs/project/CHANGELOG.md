@@ -4,6 +4,20 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- Compiler (C backend): a local or parameter that holds a function wins over a builtin of the same
+  name. With `let print: (i32) -> i32 = f`, the call `print(1)` printed 1 and returned printf's
+  count. `find`, `sort` and `len` gave C that did not compile.
+- Compiler (C backend): `ptr<cfn(A) -> B>` gives valid C.
+- Compiler: calling the result of a call, as in `make()(5)`, or an element of an array is a parse
+  error. `make()(5)` used to compile as `make(5)`. Give the function a name first:
+  `let f: (i32) -> i32 = make()`.
+- Compiler (C and MLIR backends): a sized array can be stored in every place that has its type. This
+  adds assignment to an array field of a struct or to a row of a nested array, array variables and
+  calls used as rows of an array literal, array fields set by a record update, and array fields of
+  generic structs. Each store copies the elements.
+- Compiler (C backend): an array literal can be passed to a generic function or to a function of
+  another module. The C did not compile. A struct field set from a call that returns an array gets
+  the elements, where it used to get other bytes.
 - Type checker: the size of an array is part of its type. An array from a variable or a function
   must have the declared number of elements. Before, `let b: array<i32, 7> = five()` was accepted
   and read past the end of the five elements. A literal may be shorter than the array it fills, and
@@ -134,6 +148,9 @@ All notable changes to FLOW will be documented in this file.
   reaches a texture.
 - C SIMD hints (#739): `#pragma omp simd` and `#pragma GCC ivdep` are emitted only for a loop body that is one reduction whose other operand does not read the accumulator, or one store (or select `if`) into `dst[i]` where the noalias analysis made `dst` restrict and every expression in the body reads `dst` only at `[i]`. Rotated while loops use the same rule for `ivdep`. Other elementwise loops keep only the clang vectorize request, because `dst[i] = src[i] + 1` may alias a shifted `src`.
 - MLIR tuner: analytic cost model, genetic and Bayesian search over tile schedules, `unroll` transform strategy, and IPC / stalled-cycle PMU events (#668)
+- `parity_mlir.flow` tests the compiler in `compiler/src`. When the bootstrap snapshot was behind it, the
+  gate compared the snapshot with goldens recorded from newer source and reported failures that were not
+  there.
 - CI: the merge queue runs a short set of checks, and `main` runs all of them after the merge.
   `./flow tool main_trace` lists the merges that can have caused a failure on `main`.
 - Release qualification: `./flow tool qualify_release` writes source archives, SHA-256 sums and an RC-promotion record for an exact commit without tagging or publishing. `--check-formula` validates the in-repo Homebrew formula; `--publish` is refused. Hosted dry-run is `.github/workflows/release-qualify.yml`; `release.yml` no longer publishes RC tags (`-rc`) or `qualify_only` dispatches. (#652)
