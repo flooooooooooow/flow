@@ -119,12 +119,13 @@ Track `main` with `brew install --HEAD flow`. Formula: [`packaging/homebrew`](pa
 ```bash
 git clone https://github.com/flooooooooooow/flow.git
 cd flow
-./flow run examples/basics/hello_world.flow
+./flow install --path
+flow run examples/basics/hello_world.flow
 ```
 
 The compiler needs a conforming C11 toolchain and nothing else: flowc builds from checked-in C. The MLIR backend also needs `mlir-opt` and `mlir-translate` (LLVM). The canonical execution host is the C toolchain.
 
-Optional: `./flow install` puts `flow` on your PATH (`~/.local/bin`).
+`./flow install --path` links `flow` and `flow-lsp` into `~/.local/bin`. If that directory is missing from your PATH, the command prints the line to add.
 
 Longer walkthrough: [Getting started](docs/getting-started.md).
 
@@ -184,15 +185,15 @@ Each GIF is a recording of the compiled program. Frames come from the real `gfx`
 | Adaptive FMM | Voter model | Majority rule |
 
 ```bash
-./flow gfx examples/games/tetris_gfx.flow
-./flow gfx examples/evolution/lorenz_gfx.flow
-./flow run examples/ml/models/mlp_xor.flow
-./flow gfx examples/morphogenesis/gray_scott.flow
-./flow gfx examples/neuro/hodgkin_huxley.flow
-./flow gfx examples/evoleco/lotka_volterra_gfx.flow
-./flow gfx examples/planet/planet_biomes.flow
-./flow gfx examples/procgen/wfc_dungeon.flow
-./flow gfx examples/threed/voxel_world.flow
+flow gfx examples/games/tetris_gfx.flow
+flow gfx examples/evolution/lorenz_gfx.flow
+flow run examples/ml/models/mlp_xor.flow
+flow gfx examples/morphogenesis/gray_scott.flow
+flow gfx examples/neuro/hodgkin_huxley.flow
+flow gfx examples/evoleco/lotka_volterra_gfx.flow
+flow gfx examples/planet/planet_biomes.flow
+flow gfx examples/procgen/wfc_dungeon.flow
+flow gfx examples/threed/voxel_world.flow
 ```
 
 | Domain | Gallery | Index |
@@ -309,7 +310,7 @@ Site: [flooooooooooow.github.io/flow](https://flooooooooooow.github.io/flow/)
 ## Self-hosting status
 
 The self-hosted compiler (`compiler/src/`, written in Flow) is the only C
-compiler. `./flow run`, `compile`, `test`, `gfx` and the other C commands all
+compiler. `flow run`, `compile`, `test`, `gfx` and the other C commands all
 use it. It compiles itself end to end: three
 consecutive generation fixed-points are byte-identical, and a clean checkout
 builds a working compiler using only cc.
@@ -330,32 +331,32 @@ to build the wheel. See
 ## Build and develop
 
 ```bash
-./flow run <file>              # Compile and run with flowc
-./flow run <file> -- <args>    # Arguments after -- go to the program
-./flow compile <file>          # Compile only → build/
-./flow test                    # Test suite (strict by default)
-./flow test --strict --tier2   # + transpile / clang compile checks
-./flow fmt <file>              # Format
-./flow repl                    # Interactive mode
-./flow lsp                     # Language server (native, tools/lsp/main.flow; ./flow-lsp runs it too)
-./flow gfx <file>              # Compile and run with graphics
-./flow mlir <file>             # Emit MLIR (requires LLVM/MLIR tools)
+flow run <file>              # Compile and run with flowc
+flow run <file> -- <args>    # Arguments after -- go to the program
+flow compile <file>          # Compile only → build/
+flow test                    # Test suite (strict by default)
+flow test --strict --tier2   # + transpile / clang compile checks
+flow fmt <file>              # Format
+flow repl                    # Interactive mode
+flow lsp                     # Language server (native, tools/lsp/main.flow; flow-lsp runs it too)
+flow gfx <file>              # Compile and run with graphics
+flow mlir <file>             # Emit MLIR (requires LLVM/MLIR tools)
 ```
 
-`FLOWC_BIN=<path>` picks a flowc binary. `./flow tool compiler/scripts/flowc_emit.flow IN.flow OUT.c` writes C only.
+`FLOWC_BIN=<path>` picks a flowc binary. `flow tool compiler/scripts/flowc_emit.flow IN.flow OUT.c` writes C only.
 
 ```bash
 # Fuzz the compiler
-./flow tool tests/fuzz/run.flow --seconds 30
+flow tool tests/fuzz/run.flow --seconds 30
 
 # Regenerate examples compile-status table
-./flow tool verify_examples
+flow tool verify_examples
 ```
 
 ### Editor support
 
 ```bash
-./flow tool scripts/publish_vscode_extension.flow --install
+flow tool scripts/publish_vscode_extension.flow --install
 # Or: cursor --install-extension quilio.flow-language
 ```
 
@@ -374,7 +375,7 @@ External recognition status and upstream acceptance criteria: [docs/project/ecos
 ### Python wheels from Flow
 
 ```bash
-./flow python mylib.flow --name mylib
+flow python mylib.flow --name mylib
 pip install dist/mylib-*.whl
 ```
 

@@ -243,9 +243,10 @@ This is the curated **showcase**. The full example bank is larger. Each tile ope
 ```bash
 git clone https://github.com/flooooooooooow/flow.git
 cd flow
-./flow run examples/basics/hello_world.flow
-./flow gfx examples/evolution/lorenz_gfx.flow   # native window
-./flow test --strict --tier2                    # type-check + corpus
+./flow install --path
+flow run examples/basics/hello_world.flow
+flow gfx examples/evolution/lorenz_gfx.flow   # native window
+flow test --strict --tier2                    # type-check + corpus
 ```
 
 More detail: [Quick start](getting-started.md) · [CLI reference](book/appendix-c-command-reference.md) · [Terminal help](start-here.md)
@@ -253,9 +254,9 @@ More detail: [Quick start](getting-started.md) · [CLI reference](book/appendix-
 Everyday commands:
 
 ```bash
-./flow run program.flow        # C backend (default)
-./flow mlir-run program.flow   # MLIR pipeline
-./flow lsp                     # editor support
+flow run program.flow        # C backend (default)
+flow mlir-run program.flow   # MLIR pipeline
+flow lsp                     # editor support
 ```
 
 ---

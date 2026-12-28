@@ -1,7 +1,7 @@
 # Appendix C. Command reference
 
-Commands are shown from the repository root. An installed release may omit the
-leading `./`.
+Commands are shown from the repository root, with `flow` on your PATH. A
+source checkout puts it there with `./flow install --path`.
 
 ## Compile and run
 
@@ -133,7 +133,7 @@ The program is compiled with the Stage-A flowc built from the checked-in
 bootstrap C, cached in `build/flow-tools`, and run in the current directory
 with `FLOW_REPO_ROOT` set to the repository root. The repository's checks,
 gates and generators are Flow programs run this way; for example
-`./flow tool shell_ratchet` and `./flow tool python_ratchet`.
+`flow tool shell_ratchet` and `flow tool python_ratchet`.
 
 ## MLIR toolchain steps
 
@@ -170,6 +170,7 @@ The tools are found through `MLIR_OPT`, `MLIR_TRANSLATE`, `SPIRV_CROSS` and
 | `flow run-native` | build and execute with native sources |
 | `flow clean` | remove project build artifacts |
 | `flow install` | install project deps, or tools outside a project |
+| `flow install --path` | link `flow` and `flow-lsp` into `~/.local/bin` or `$FLOW_INSTALL_BIN` |
 | `flow setup` | install LLVM/compiler tooling |
 
 ## WebAssembly options

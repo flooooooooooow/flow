@@ -101,16 +101,16 @@ Run these commands from the repository root:
 
 | Surface | Gate |
 |---|---|
-| Language programs | `./flow test-lang` |
-| C generation | `./flow tool tests/cgen/run.flow` |
-| MLIR fixtures | `./flow tool compiler/scripts/parity_mlir.flow` |
-| MLIR commands | `./flow tool tests/mlir_commands/run.flow` |
-| CLI behaviour | `./flow tool tests/cli/run.flow` |
-| Repository tools | `./flow test-scripts` |
-| Script references | `./flow tool script_refs` |
+| Language programs | `flow test-lang` |
+| C generation | `flow tool tests/cgen/run.flow` |
+| MLIR fixtures | `flow tool compiler/scripts/parity_mlir.flow` |
+| MLIR commands | `flow tool tests/mlir_commands/run.flow` |
+| CLI behaviour | `flow tool tests/cli/run.flow` |
+| Repository tools | `flow test-scripts` |
+| Script references | `flow tool script_refs` |
 | Bootstrap C fixed point | `./compiler/scripts/bootstrap_from_c.sh --verify` |
-| Full self-hosting | `./flow tool compiler/scripts/self_host_full.flow` |
-| Compiler roundtrip | `./flow tool compiler/scripts/roundtrip.flow` |
+| Full self-hosting | `flow tool compiler/scripts/self_host_full.flow` |
+| Compiler roundtrip | `flow tool compiler/scripts/roundtrip.flow` |
 
 Language regression programs belong in `tests/lang/`. They return zero on
 success and a nonzero check number on failure. Use the existing test harness
@@ -119,9 +119,11 @@ and a regression introduced by your patch.
 
 ## CLI and repository tools
 
-`./flow` builds the CLI from checked-in bootstrap C on first use.
+`flow` builds the CLI from checked-in bootstrap C on first use.
+`flow` on your PATH runs the checkout it was linked from. In a second clone
+or a git worktree, run that tree's own launcher as `./flow`.
 The CLI implementation lives in [tools/flow_cli](../tools/flow_cli/main.flow).
-Run a repository tool with `./flow tool NAME` or `./flow tool PATH.flow`.
+Run a repository tool with `flow tool NAME` or `flow tool PATH.flow`.
 Use `std.process` argument vectors when a Flow tool starts an external command.
 
 New code and tests are written in Flow. The Python and shell ratchets enforce
