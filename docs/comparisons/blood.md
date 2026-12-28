@@ -777,7 +777,16 @@ function main() -> i32 {
 </div>
 </div>
 
-Blood proves the view cannot outlive what it borrows, and rejects a move of the borrowed value while the view is alive. Flow returns the same view and makes no such proof.
+Blood proves the view cannot outlive what it borrows, and rejects a move of the borrowed value while the view is alive. Flow checks the first half for spans. In strict mode a span of a local cannot leave its function, directly or through a call that returns its argument:
+
+```flow ignore="excerpt; tests/scripts/blood_examples.flow compiles and runs the file" from="examples/blood/views.flow"
+# The same function over spans, which the strict checker follows.
+function longer_bytes(x: span<u8>, y: span<u8>) -> span<u8> {
+    return if x.len >= y.len { x } else { y }
+}
+```
+
+Returning `longer_bytes(orbit[0..5], sun[0..3])` for two local arrays is refused with "span outlives borrowed storage `orbit`". The check follows calls inside one module. A `string` and a pointer are not followed, and Flow has no rule about moving a borrowed value.
 
 ## concurrency
 
@@ -1060,7 +1069,7 @@ tears the note.
 | `all`, `race`, `race_ok`, `scope` blocks with cancellation | The same four blocks, over fibers on a virtual clock. A task is a call with one `i32` argument |
 | `layer` handlers with fields and parameters | `capability` with state in module statics |
 | `std.simd` vector types in the language | `U8x32` in the library, compiled to vector instructions by clang |
-| A lifetime check on returned views | The view is returned unchecked |
+| A lifetime check on returned views | Strict mode refuses a span of a local that leaves its function, through calls in the same module. Strings and pointers are unchecked |
 | Incremental checking | Every build checks the whole file |
 
 Each row is tracked in [#2199](https://github.com/flooooooooooow/flow/issues/2199).
@@ -1068,7 +1077,7 @@ Each row is tracked in [#2199](https://github.com/flooooooooooow/flow/issues/219
 ## when blood is the better choice
 
 Choose Blood today for a derive that has to compute over a type, or for a
-lifetime check on views. Those are in its language. Blood is in early pre-alpha, and its site says there is no backward
+lifetime check that covers strings and moves. Those are in its language. Blood is in early pre-alpha, and its site says there is no backward
 compatibility before 1.0.
 
 Choose Flow for systems that evolve in time (dynamics, control, DSP, fields),
