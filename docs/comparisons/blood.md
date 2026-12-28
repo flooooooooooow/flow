@@ -662,7 +662,7 @@ function main() -> i32 {
 </div>
 </div>
 
-The program ports directly. Flow has no cache of that kind, so every build checks the whole file.
+The program ports directly. flowc keeps a parse cache for each module, keyed on the file's bytes: a rebuild of this program reads 18 records and parses nothing, and an edit parses the one module that changed. Type checking and C generation run on the whole program every build. With `FLOWC_PROFILE=text` flowc reports 20 ms for this file on an arm64 Mac. Blood's cache works for each definition.
 
 ## refinement types
 
@@ -1071,15 +1071,15 @@ tears the note.
 | `all`, `race`, `race_ok`, `scope` blocks with cancellation | The same four blocks, over fibers on a virtual or a real clock. A task is a call with any arguments. Its result leaves through a pointer argument, and Blood's block returns a typed tuple |
 | `layer` handlers with fields and parameters | `capability Name(parameters) { state field: T = value }`, installed with `handle E with Name(arguments)`. A field is a number, a bool, a string or a pointer |
 | `std.simd` vector types in the language | `U8x32` in the library, compiled to vector instructions by clang |
-| A lifetime check on returned views | Strict mode refuses a span, a pointer or a string into a local that leaves its function, through calls in the same module. A pointer read back out of memory is not followed |
-| Incremental checking | Every build checks the whole file |
+| A lifetime check on returned views | Strict mode refuses a span, a pointer or a string into a local that leaves its function, through calls in the same module. It refuses a local's address stored in what a parameter points to, in a global, or in a struct that is returned. A store made by a callee is not followed |
+| Incremental checking for each definition | A parse cache for each module, keyed on its bytes. Type checking and code generation run on the whole program every build |
 
 Each row is tracked in [#2199](https://github.com/flooooooooooow/flow/issues/2199).
 
 ## when blood is the better choice
 
 Choose Blood today for a derive that has to run code at compile time, or for
-a lifetime check that follows a pointer stored in memory. Those are in its language. Blood is in early pre-alpha, and its site says there is no backward
+a lifetime check that follows a pointer a callee stores. Those are in its language. Blood is in early pre-alpha, and its site says there is no backward
 compatibility before 1.0.
 
 Choose Flow for systems that evolve in time (dynamics, control, DSP, fields),

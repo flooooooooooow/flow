@@ -1,0 +1,82 @@
+# Strict mode refuses a pointer into a local that is stored where it
+# outlives the function: in what a parameter points to, in a global, or in
+# a struct that is returned. These are the stores it must still accept,
+# among them a store the function undoes before it returns.
+# tests/scripts/pointer_escape.flow holds the ones it refuses.
+
+struct Holder {
+    p: ptr<i32>,
+    q: ptr<i32>
+}
+
+let mut slot: i32 = 3
+let mut keep: ptr<i32> = null
+
+# A caller's pointer stored through a parameter, and a global's address in
+# a global.
+function link(out: ptr<Holder>, from: ptr<i32>) -> void {
+    out.p = from
+    out.q = out.p
+    keep = &slot
+}
+
+# A local struct may hold a local's address while the function runs.
+function local_use() -> i32 {
+    let mut x: i32 = 7
+    let mut h: Holder = Holder { p: null, q: null }
+    h.p = &x
+    let r: ptr<i32> = h.p
+    return r[0]
+}
+
+# The other field of that struct may leave.
+function pick(from: ptr<i32>) -> ptr<i32> {
+    let mut x: i32 = 7
+    let mut h: Holder = Holder { p: null, q: from }
+    h.p = &x
+    return h.q
+}
+
+# A field that was given something else no longer holds the local.
+function cleared(from: ptr<i32>) -> ptr<i32> {
+    let mut x: i32 = 7
+    let mut h: Holder = Holder { p: &x, q: from }
+    h.p = from
+    return h.p
+}
+
+# A local lent to what a parameter points to for one call, and the old
+# value put back before the function returns.
+function lend(out: ptr<Holder>) -> i32 {
+    let mut x: i32 = 40
+    let saved: ptr<i32> = out.p
+    out.p = &x
+    let got: i32 = out.p[0] + 2
+    out.p = saved
+    return got
+}
+
+# A struct of caller pointers is returned by value.
+function pair(a: ptr<i32>, b: ptr<i32>) -> Holder {
+    let mut h: Holder = Holder { p: a, q: null }
+    h.q = b
+    return h
+}
+
+function main() -> i32 {
+    let mut y: i32 = 1
+    let mut h: Holder = Holder { p: null, q: null }
+    link(&h, &y)
+    if h.p[0] != 1 or h.q[0] != 1 { return 1 }
+    if keep[0] != 3 { return 2 }
+    if local_use() != 7 { return 3 }
+    let a: ptr<i32> = pick(&y)
+    if a[0] != 1 { return 4 }
+    let b: ptr<i32> = cleared(&y)
+    if b[0] != 1 { return 5 }
+    let both: Holder = pair(&y, &slot)
+    if both.p[0] != 1 or both.q[0] != 3 { return 6 }
+    if lend(&h) != 42 { return 7 }
+    if h.p[0] != 1 { return 8 }
+    return 0
+}

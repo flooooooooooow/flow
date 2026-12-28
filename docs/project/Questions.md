@@ -121,6 +121,13 @@ line counts as they fall.
    while a view of it is alive.
    - Recommended: defer. Region inference covers local cases today, and a
      borrow check is a large change to the ownership rules.
+   - Done under the owner's decision above, without a borrow check: strict
+     mode refuses a span, a pointer or a string into a local that leaves
+     through a return, through a call that returns its argument, or
+     through a store into what a parameter points to, a global or a
+     returned struct. The store rule follows the 2026-10-10 decision
+     below, applied to every function. Open: a store made by a callee, and
+     a pointer read back from an array or the heap.
 9. **Property tests in the test runner.** Blood writes
    `test "name" (seed: u64, mut random: std.Tape) { ... }` and its runner
    shrinks a failing input.
