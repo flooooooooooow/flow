@@ -607,7 +607,11 @@ export function compile_audio_program(program: string, backend: string) -> i32 {
         }
         success("FLOW → C: " + basename + ".c")
     }
-    if is_file(root() + "/third_party/miniaudio.h") {
+    if audio_device_in_flow() {
+        # macOS: lib/runtime/audio_device_coreaudio.flow, from the runtime archive.
+        audio_sources = sl_new()
+        set_skip_audio_stub()
+    } elif is_file(root() + "/third_party/miniaudio.h") {
         sl_push2(audio_cflags, "-I" + root() + "/third_party", "-DFLOW_AUDIO_BACKEND_MINIAUDIO")
         set_skip_audio_stub()
     } else {
@@ -794,8 +798,12 @@ export function c_uses_gfx(c_file: string) -> bool {
 # "-g3". The linker's stderr goes to `link_err`. Status.
 export function link_gfx_program(c_file: string, exe_file: string, opt: string, extra: ptr<ProcStrs>, link_err: string) -> i32 {
     let audio_cflags: ptr<ProcStrs> = sl_new()
-    let audio_sources: ptr<ProcStrs> = sl_of1(root() + "/runtime/audio_miniaudio.c")
-    if is_file(root() + "/third_party/miniaudio.h") {
+    let mut audio_sources: ptr<ProcStrs> = sl_of1(root() + "/runtime/audio_miniaudio.c")
+    if audio_device_in_flow() {
+        # macOS: lib/runtime/audio_device_coreaudio.flow, from the runtime archive.
+        audio_sources = sl_new()
+        set_skip_audio_stub()
+    } elif is_file(root() + "/third_party/miniaudio.h") {
         sl_push2(audio_cflags, "-I" + root() + "/third_party", "-DFLOW_AUDIO_BACKEND_MINIAUDIO")
         set_skip_audio_stub()
     }

@@ -157,6 +157,14 @@ All notable changes to FLOW will be documented in this file.
   programs under `examples/gpu/vgpu/` and `render-job` cases of
   `flow gpu test --suite vgpu`. `GpuTextureBinding` states how a stage
   reaches a texture.
+- Audio: on macOS the device layer is written in Flow. `lib/runtime/audio_device_coreaudio.flow`
+  opens the default output and input devices through CoreAudio and replaces `runtime/audio_miniaudio.c`
+  in `flow audio`, `flow gfx` and `flow record` builds. `lib/runtime/audio_device_core.flow` holds the
+  part every backend shares: the rings, the playback pull and the capture conversion. The
+  `stdlib/audio/io.flow` API is unchanged. Capture at a rate below the input device's goes through a
+  windowed-sinc low-pass filter, and capture at a higher rate is interpolated linearly. An open device
+  follows a change of the system's default output or input device. Linux and Windows still use
+  miniaudio, and `FLOW_AUDIO_DEVICE=miniaudio` selects it on macOS.
 - C SIMD hints (#739): `#pragma omp simd` and `#pragma GCC ivdep` are emitted only for a loop body that is one reduction whose other operand does not read the accumulator, or one store (or select `if`) into `dst[i]` where the noalias analysis made `dst` restrict and every expression in the body reads `dst` only at `[i]`. Rotated while loops use the same rule for `ivdep`. Other elementwise loops keep only the clang vectorize request, because `dst[i] = src[i] + 1` may alias a shifted `src`.
 - MLIR tuner: analytic cost model, genetic and Bayesian search over tile schedules, `unroll` transform strategy, and IPC / stalled-cycle PMU events (#668)
 - `parity_mlir.flow` tests the compiler in `compiler/src`. When the bootstrap snapshot was behind it, the
