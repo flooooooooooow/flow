@@ -24,6 +24,8 @@ All notable changes to FLOW will be documented in this file.
   name.
 - Compiler (C backend): a call that leaves out a capability parameter compiles when the function
   returns a struct, and the C expression of an `extern const` may hold a quoted string.
+- Compiler (C backend): indexing a string gives a `u8`, as the type checker and the MLIR backend have
+  it. The C read a plain `char`, so on most targets a byte above 127 came out negative.
 - Compiler (MLIR backend): `r?` is lowered. A program with a `FiberAsync` or
   `FiberCont` capability runs `main` on a fiber, so `delay` and a continuation
   shift suspend it. `type_family_id<T>()` and the other type functions link for
