@@ -59,6 +59,8 @@ export struct SemTys {
     elem: ptr<i32>,
     base: ptr<i32>,
     size: ptr<i32>,
+    # 1 for the type of an array literal, which may fill a longer array
+    lit: ptr<i32>,
     ret: ptr<i32>,
     params: ptr<ptr<SemIntVec>>,
     effects: ptr<ptr<SemStrVec>>,
@@ -87,6 +89,7 @@ export function sem_tys_new() -> ptr<SemTys> {
     t.elem = malloc(4096) as ptr<i32>
     t.base = malloc(4096) as ptr<i32>
     t.size = malloc(4096) as ptr<i32>
+    t.lit = malloc(4096) as ptr<i32>
     t.ret = malloc(4096) as ptr<i32>
     t.params = malloc(8192) as ptr<ptr<SemIntVec>>
     t.effects = malloc(8192) as ptr<ptr<SemStrVec>>
@@ -113,6 +116,7 @@ function sem_ty_grow(t: ptr<SemTys>) {
     t.elem = realloc(t.elem as ptr<void>, n4) as ptr<i32>
     t.base = realloc(t.base as ptr<void>, n4) as ptr<i32>
     t.size = realloc(t.size as ptr<void>, n4) as ptr<i32>
+    t.lit = realloc(t.lit as ptr<void>, n4) as ptr<i32>
     t.ret = realloc(t.ret as ptr<void>, n4) as ptr<i32>
     t.params = realloc(t.params as ptr<void>, n8) as ptr<ptr<SemIntVec>>
     t.effects = realloc(t.effects as ptr<void>, n8) as ptr<ptr<SemStrVec>>
@@ -131,6 +135,7 @@ export function sem_ty_mk(t: ptr<SemTys>, kind: i32) -> i32 {
     t.elem[id] = 0 - 1
     t.base[id] = 0 - 1
     t.size[id] = NO_SIZE
+    t.lit[id] = 0
     t.ret[id] = 0 - 1
     t.params[id] = null
     t.effects[id] = null
@@ -160,6 +165,34 @@ export function sem_ty_array(t: ptr<SemTys>, elem: i32, size: i32) -> i32 {
     t.elem[id] = elem
     t.size[id] = size
     return id
+}
+
+# The type of an array literal with `size` elements.
+export function sem_ty_array_literal(t: ptr<SemTys>, elem: i32, size: i32) -> i32 {
+    let id: i32 = sem_ty_array(t, elem, size)
+    t.lit[id] = 1
+    return id
+}
+
+# The type a name takes from its initializer. `let a = [1, 2, 3]` makes `a`
+# an array of three elements, which can no longer fill a longer one.
+export function sem_ty_settle(t: ptr<SemTys>, id: i32) -> i32 {
+    if id < 0 or t.kind[id] != TK_ARRAY or t.lit[id] == 0 {
+        return id
+    }
+    return sem_ty_array(t, sem_ty_settle(t, t.elem[id]), t.size[id])
+}
+
+# Whether a value of array type `actual` has the elements `expected` needs.
+# A literal may be shorter: the rest of the array is zero. An array whose
+# size is unknown, or 0 for the empty literal, is accepted.
+export function sem_ty_array_size_fits(t: ptr<SemTys>, actual: i32, expected: i32) -> bool {
+    let have: i32 = t.size[actual]
+    let want: i32 = t.size[expected]
+    if have <= 0 or want <= 0 or have == want {
+        return true
+    }
+    return t.lit[actual] == 1 and have < want
 }
 
 export function sem_ty_struct(t: ptr<SemTys>, name: string) -> i32 {

@@ -1,0 +1,11 @@
+# expect: ok
+function first(a: array<i32>) -> i32 {
+    return a[0]
+}
+
+function main() -> i32 {
+    let a: array<i32, 5> = [1, 2]
+    let b: array<i32, 5> = a
+    let c: array<i32, 3> = []
+    return first(b) + first(c)
+}
