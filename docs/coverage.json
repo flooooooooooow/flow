@@ -182,6 +182,7 @@
     "stdlib:experiment": "library/stdlib-api.md",
     "stdlib:filters": "language/modules.md",
     "stdlib:fixed_point": "library/stdlib-api.md",
+    "stdlib:float_parse": "library/stdlib-api.md",
     "stdlib:fmm2d": "library/fmm2d.md",
     "stdlib:font": "library/stdlib-api.md",
     "stdlib:fsm": "library/stdlib-api.md",
