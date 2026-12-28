@@ -115,6 +115,9 @@ All notable changes to FLOW will be documented in this file.
   and with `--measure` times the best few through Metal. Results are
   cached by variant source and chip. Example: `tools/gpu_tune/scale.spec`.
   Checked by `./flow tool tests/gpu_tune/run.flow`. See docs/gpu/gpu-tune.md.
+- `flow compile --backend=mlir` and `flow run --backend=mlir` compile the lowered LLVM IR with the
+  clang of the LLVM that wrote it. Apple's clang cannot read some of the text LLVM 23 prints, such as
+  `float 3.333300e-03`, and the build failed.
 - GPU: `flow gpu-report PROGRAM` runs the kernel module `flow gpu-lower`
   builds in a SIMT interpreter, checks its buffers against the CPU build,
   counts each dispatch's warp instructions, FLOPs, global sectors, shared
