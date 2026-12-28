@@ -1,9 +1,17 @@
-# Payload enums with no type parameters, for the MLIR case
-# run_mlir_enum_import. The MLIR backend does not lower a generic enum yet.
+# Payload enums for the MLIR case run_mlir_enum_import.
 
 export enum Shape { Circle(f64), Rect(f64, f64), Dot }
 
 export enum Door { Open, Closed }
+
+export enum Option<T> { None, Some(T) }
+
+export enum Result<T, E> { Ok(T), Err(E) }
+
+export function checked_div(a: i32, b: i32) -> Result<i32, string> {
+    if b == 0 { return Result.Err("divide by zero") }
+    return Result.Ok(a / b)
+}
 
 export function area(s: Shape) -> f64 {
     match s {

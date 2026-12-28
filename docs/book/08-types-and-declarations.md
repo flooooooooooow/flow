@@ -268,8 +268,7 @@ and reads it with `?` or `let ... else`. The import takes the whole module or
 lists the enum by name.
 
 Limits today. An arm needs a block. The compared variant goes on the right of
-`==`. The value of a `let ... else` is a name, a field or a call. The MLIR
-backend does not lower an enum with type parameters yet.
+`==`. The value of a `let ... else` is a name, a field or a call.
 
 ### Derive
 

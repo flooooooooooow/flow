@@ -20,6 +20,21 @@ function side_or_zero(s: Shape) -> f64 {
     return w
 }
 
+function half(n: i32) -> Option<i32> {
+    if n % 2 != 0 { return Option.None }
+    return Option.Some(n / 2)
+}
+
+function quarter(n: i32) -> Option<i32> {
+    let h: i32 = half(n)?
+    return half(h)
+}
+
+function div_twice(a: i32, b: i32) -> Result<i32, string> {
+    let first: i32 = checked_div(a, b)?
+    return checked_div(first, b)
+}
+
 function main() -> i32 {
     let s: Shape = Shape.Rect(2.0, 3.0)
     if area(s) != 6.0 { return 1 }
@@ -30,5 +45,23 @@ function main() -> i32 {
     if d == Door.Open { return 5 }
     if side_or_zero(Shape.Rect(5.0, 1.0)) != 5.0 { return 6 }
     if side_or_zero(Shape.Dot) != 0.0 { return 7 }
+
+    # Enums with type parameters.
+    match quarter(12) {
+        Option.Some(v) => { if v != 3 { return 8 } }
+        Option.None => { return 9 }
+    }
+    match quarter(6) {
+        Option.Some(v) => { return 10 }
+        Option.None => { }
+    }
+    match div_twice(100, 5) {
+        Result.Ok(v) => { if v != 4 { return 11 } }
+        Result.Err(e) => { return 12 }
+    }
+    match div_twice(1, 0) {
+        Result.Ok(v) => { return 13 }
+        Result.Err(e) => { }
+    }
     return 0
 }
