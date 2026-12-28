@@ -474,6 +474,81 @@ export function flowc_derive_exported_templates(src: ptr<u8>, n: i32, out: ptr<u
     return o
 }
 
+# The test of a `$if( )`, tb[s, e), for field `f` of `st`: 1 when it holds,
+# 0 when it does not, -1 when it is not a test. A test is a class of type
+# (string, bool, integer, float, number, struct), `first` or `last`, or
+# `type == T` and `field == name`. A leading `!` turns it around.
+function dv_tpl_test(tb: ptr<u8>, s0: i32, e0: i32, src: ptr<u8>, st: ptr<DvStruct>, f: i32) -> i32 {
+    let mut s: i32 = dv_skip_blank(tb, s0, e0)
+    let mut e: i32 = e0
+    while e > s and (tb[e - 1] == 32 or tb[e - 1] == 9 or tb[e - 1] == 10 or tb[e - 1] == 13) {
+        e = e - 1
+    }
+    if s < e and tb[s] == 33 {
+        let inner: i32 = dv_tpl_test(tb, s + 1, e, src, st, f)
+        if inner < 0 {
+            return inner
+        }
+        return 1 - inner
+    }
+    let ts: i32 = st[0].ftype_s[f]
+    let te: i32 = st[0].ftype_e[f]
+    let kind: i32 = dv_json_kind(src, ts, te)
+    if dv_span_is(tb, s, e, "string") == 1 { if kind == 1 { return 1 } return 0 }
+    if dv_span_is(tb, s, e, "bool") == 1 { if kind == 2 { return 1 } return 0 }
+    if dv_span_is(tb, s, e, "integer") == 1 { if kind == 3 { return 1 } return 0 }
+    if dv_span_is(tb, s, e, "float") == 1 { if kind == 4 { return 1 } return 0 }
+    if dv_span_is(tb, s, e, "number") == 1 { if kind == 3 or kind == 4 { return 1 } return 0 }
+    if dv_span_is(tb, s, e, "struct") == 1 { if kind == 5 { return 1 } return 0 }
+    if dv_span_is(tb, s, e, "first") == 1 { if f == 0 { return 1 } return 0 }
+    if dv_span_is(tb, s, e, "last") == 1 { if f + 1 == st[0].n { return 1 } return 0 }
+    # `type == T` or `field == name`, with or without the `$`.
+    if s < e and tb[s] == 36 {
+        s = s + 1
+    }
+    let we: i32 = dv_ident_end(tb, s, e)
+    let mut ls: i32 = 0 - 1
+    let mut le: i32 = 0
+    if dv_span_is(tb, s, we, "type") == 1 {
+        ls = ts
+        le = te
+    } elif dv_span_is(tb, s, we, "field") == 1 {
+        ls = st[0].fname_s[f]
+        le = st[0].fname_e[f]
+    }
+    let eq: i32 = dv_skip_blank(tb, we, e)
+    if ls < 0 or eq + 1 >= e or tb[eq] != 61 or tb[eq + 1] != 61 {
+        return 0 - 1
+    }
+    let rs: i32 = dv_skip_blank(tb, eq + 2, e)
+    if rs >= e {
+        return 0 - 1
+    }
+    # Compared without blanks, so `ptr< u8 >` is `ptr<u8>`.
+    let mut a: i32 = ls
+    let mut b: i32 = rs
+    while true {
+        while a < le and (src[a] == 32 or src[a] == 9) {
+            a = a + 1
+        }
+        while b < e and (tb[b] == 32 or tb[b] == 9) {
+            b = b + 1
+        }
+        if a >= le or b >= e {
+            break
+        }
+        if src[a] != tb[b] {
+            return 0
+        }
+        a = a + 1
+        b = b + 1
+    }
+    if a >= le and b >= e {
+        return 1
+    }
+    return 0
+}
+
 # Write tb[s, e), a template or part of one, for the struct `st` of `src`.
 # `f` is the field of the enclosing $each, -1 outside one. At the top of a
 # template (`top` 1) for an exported struct, a declaration gains `export`.
@@ -527,7 +602,7 @@ function dv_tpl_emit(out: ptr<u8>, o0: i32, cap: i32, tb: ptr<u8>, s: i32, e: i3
                 continue
             }
             if f < 0 {
-                puts("flowc: derive template: $field, $type, $index and $sep go inside $each { }, and the other placeholders are $Name, $count and $$")
+                puts("flowc: derive template: $field, $type, $index, $sep and $if go inside $each { }, and the other placeholders are $Name, $count and $$")
                 return 0 - 2
             }
             if dv_at(tb, k + 1, e, "field") == 1 {
@@ -543,6 +618,59 @@ function dv_tpl_emit(out: ptr<u8>, o0: i32, cap: i32, tb: ptr<u8>, s: i32, e: i3
             if dv_at(tb, k + 1, e, "index") == 1 {
                 o = dv_put_int(out, o, cap, f)
                 k = k + 6
+                continue
+            }
+            if dv_at(tb, k + 1, e, "if(") == 1 and in_str == 0 {
+                # $if(test) { } then any number of $else $if(test) { }, then
+                # an optional $else { }. The first branch that holds is
+                # written.
+                let mut at: i32 = k
+                let mut taken: i32 = 0
+                let mut more: i32 = 1
+                while more == 1 {
+                    let mut holds: i32 = 1
+                    let mut lb: i32 = dv_skip_blank(tb, at, e)
+                    if dv_at(tb, at, e, "$if(") == 1 {
+                        let rp: i32 = dv_close(tb, at + 3, e)
+                        if rp < 0 {
+                            puts("flowc: derive template: $if( has no closing parenthesis")
+                            return 0 - 2
+                        }
+                        holds = dv_tpl_test(tb, at + 4, rp, src, st, f)
+                        if holds < 0 {
+                            puts("flowc: derive template: $if( ) tests string, bool, integer, float, number, struct, first, last, type == T or field == name, and ! turns a test around")
+                            return 0 - 2
+                        }
+                        lb = dv_skip_blank(tb, rp + 1, e)
+                    } else {
+                        more = 0
+                    }
+                    if lb >= e or tb[lb] != 123 {
+                        puts("flowc: derive template: write $if(test) { ... } and $else { ... }")
+                        return 0 - 2
+                    }
+                    let rb: i32 = dv_close(tb, lb, e)
+                    if rb < 0 {
+                        puts("flowc: derive template: $if has no closing brace")
+                        return 0 - 2
+                    }
+                    if holds == 1 and taken == 0 {
+                        taken = 1
+                        o = dv_tpl_emit(out, o, cap, tb, lb + 1, rb, src, st, f, 0, 0)
+                        if o == 0 - 2 {
+                            return o
+                        }
+                    }
+                    k = rb + 1
+                    if more == 1 {
+                        let nx: i32 = dv_skip_blank(tb, rb + 1, e)
+                        if dv_at(tb, nx, e, "$else") == 1 {
+                            at = dv_skip_blank(tb, nx + 5, e)
+                        } else {
+                            more = 0
+                        }
+                    }
+                }
                 continue
             }
             if dv_at(tb, k + 1, e, "sep(") == 1 and in_str == 1 {
@@ -576,7 +704,7 @@ function dv_tpl_emit(out: ptr<u8>, o0: i32, cap: i32, tb: ptr<u8>, s: i32, e: i3
                 k = rp + 1
                 continue
             }
-            puts("flowc: derive template: the placeholders are $Name, $count, $each { }, $field, $type, $index, $sep( ) and $$")
+            puts("flowc: derive template: the placeholders are $Name, $count, $each { }, $field, $type, $index, $sep( ), $if( ) { } $else { } and $$")
             return 0 - 2
         }
         if in_str == 1 {

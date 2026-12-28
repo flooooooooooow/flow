@@ -1,0 +1,66 @@
+# `$if(test) { } $else { }` inside the `$each` of a derive template writes
+# the first branch whose test holds for the field. A test is a class of
+# type (string, bool, integer, float, number, struct), `first` or `last`,
+# `type == T` or `field == name`, and `!` turns a test around.
+
+extern {
+    function strcmp(a: string, b: string) -> i32
+}
+
+function yes_no(b: bool) -> string {
+    if b { return "yes" }
+    return "no"
+}
+
+derive Describe {
+    function $Name_describe(v: $Name) -> string {
+        let mut out: string = "$Name("
+        $each {
+            $if(string) { out = out + "$field=" + v.$field }
+            $else $if(bool) { out = out + "$field=" + yes_no(v.$field) }
+            $else $if(integer) { out = out + "$field=" + ("" + (v.$field as i64)) }
+            $else $if(float) { out = out + "$field~" + ("" + ((v.$field * 10.0) as i64)) }
+            $else { out = out + "$field=" + $type_describe(v.$field) }
+            $if(!last) { out = out + ", " }
+        }
+        return out + ")"
+    }
+}
+
+derive Census {
+    function $Name_strings() -> i32 { return 0 $each { $if(string) { + 1 } } }
+    function $Name_numbers() -> i32 { return 0 $each { $if(number) { + 1 } } }
+    function $Name_bytes() -> i32 { return 0 $each { $if(type == u8) { + 1 } } }
+    function $Name_named_id() -> i32 { return 0 $each { $if($field == id) { + 1 } } }
+    function $Name_first_is_string() -> i32 { return 0 $each { $if(first) { $if(string) { + 1 } } } }
+    function $Name_structs() -> i32 { return 0 $each { $if(struct) { + 1 } $else { + 0 } } }
+}
+
+@derive(Describe, Census)
+struct Site {
+    name: string,
+    lat: f64
+}
+
+@derive(Describe, Census)
+struct Reading {
+    id: i32,
+    label: string,
+    ok: bool,
+    level: u8,
+    site: Site
+}
+
+function main() -> i32 {
+    let home: Site = Site { name: "Mimas", lat: 1.5 }
+    let r: Reading = Reading { id: 7, label: "north", ok: true, level: 3, site: home }
+    if strcmp(Site_describe(home), "Site(name=Mimas, lat~15)") != 0 { return 1 }
+    if strcmp(Reading_describe(r), "Reading(id=7, label=north, ok=yes, level=3, site=Site(name=Mimas, lat~15))") != 0 { return 2 }
+    if Reading_strings() != 1 or Site_strings() != 1 { return 3 }
+    if Reading_numbers() != 2 or Site_numbers() != 1 { return 4 }
+    if Reading_bytes() != 1 or Site_bytes() != 0 { return 5 }
+    if Reading_named_id() != 1 or Site_named_id() != 0 { return 6 }
+    if Reading_first_is_string() != 0 or Site_first_is_string() != 1 { return 7 }
+    if Reading_structs() != 1 or Site_structs() != 0 { return 8 }
+    return 0
+}

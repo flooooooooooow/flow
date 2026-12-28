@@ -50,9 +50,10 @@ line counts as they fall.
      template whose text is written after each struct that names it, with
      `$Name`, `$count` and `$each { }` over the fields
      (`compiler/src/derive.flow`). A template picks behaviour by field type
-     through overloads. Open for the owner: templates on enums, a
-     conditional on a field's type or attribute, and derives that run Flow
-     code at compile time.
+     through overloads, or with `$if(test) { } $else { }` on the field's
+     type class, exact type, name or position. Open for the owner:
+     templates on enums, a test on a field's attribute, and derives that
+     run Flow code at compile time.
 2. **Refinement types.** `type Month = u8 where self >= 1 && self <= 12`.
    - Option A: integer range refinements only. A literal outside the range is
      a type error, `match` exhaustiveness uses the range, and a

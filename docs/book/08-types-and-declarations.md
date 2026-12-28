@@ -469,12 +469,46 @@ function derive_your_own() -> i32 {
 | `$each { ... }` | The text between the braces, once for each field |
 | `$field`, `$type`, `$index` | Inside `$each`: the field's name, its type and its number from 0 |
 | `$sep(text)` | Inside `$each`: `text`, left out for the last field |
+| `$if(test) { ... }` | Inside `$each`: the text, when the test holds for the field. `$else $if(test) { ... }` and `$else { ... }` may follow |
 | `$$` | A dollar sign |
 
 A placeholder ends where its word ends, so `$Name_equal` is `Moon_equal`.
-Placeholders are filled in inside string literals too. A template cannot ask
-what a field's type is. It calls a function that has one definition for each
-type, `same` above, and the call picks the definition.
+Placeholders are filled in inside string literals too.
+
+A template picks by field type in two ways. It calls a function that has one
+definition for each type, `same` above, and the call picks the definition.
+Or it tests the type with `$if`:
+
+```flow
+derive Sum {
+    function $Name_sum(v: $Name) -> i64 {
+        return 0 $each { $if(integer) { + (v.$field as i64) } }
+    }
+}
+
+@derive(Sum)
+struct Mission {
+    name: string,
+    year: i32,
+    crew: i32
+}
+
+function main() -> i32 {
+    let m: Mission = Mission { name: "Apollo 11", year: 1969, crew: 3 }
+    if Mission_sum(m) != 1972 { return 1 }
+    return 0
+}
+```
+
+| Test | Holds when |
+| --- | --- |
+| `string`, `bool`, `integer`, `float` | The field's type is of that class |
+| `number` | It is an integer or a float |
+| `struct` | It is a named type |
+| `type == T` | It is exactly `T` |
+| `field == name` | The field has that name |
+| `first`, `last` | The field is the first or the last |
+| `!test` | The test does not hold |
 
 `export derive` makes the template usable in a module that imports the file.
 A template goes on a struct, and can sit beside built-in derives:
