@@ -55,35 +55,47 @@ function close_ms(m: i32) -> i64 {
 
 # ---- fetch -------------------------------------------------------------------
 
-# The start of Blood's `fetch`: note the start, ask the network, and hand
-# the runner the sleep, the outcome and the cleanup time.
-function fetch_start(m: i32) -> TaskSpec with Network, Trace {
-    Trace.started(m)
-    let r: Reply = Network.reply(m)
-    return TaskSpec { work_ms: r.ms, fails: r.down, close_ms: close_ms(m) }
+# Blood's `defer` block: cleanup takes time, and then the mirror is closed.
+# Cancellation does not cut it short.
+function close(m: i32) -> void with Trace {
+    task_pause(close_ms(m))
+    Trace.closed(m)
 }
 
-# The rest of `fetch`: its `catch`, its `fail` and its `defer`.
-function fetch_event(m: i32, event: i32) -> void with Trace {
-    if event == EVENT_FAILED { Trace.failed(m) }
-    if event == EVENT_CANCELLED { Trace.cancelled(m) }
-    if event == EVENT_CLOSED { Trace.closed(m) }
+function fetch(m: i32) -> i32 with Network, Trace {
+    Trace.started(m)
+    defer close(m)
+    let r: Reply = Network.reply(m)
+    if !task_sleep(r.ms) {
+        Trace.cancelled(m)
+        return TASK_CANCELLED
+    }
+    if r.down {
+        Trace.failed(m)
+        return TASK_FAILED
+    }
+    return TASK_OK
 }
 
 function sync_all() -> GroupResult with Network, Trace {
-    return tasks_run(GROUP_ALL, 4, 0, fetch_start, fetch_event)
+    return all { fetch(EAST), fetch(EU), fetch(WEST), fetch(ASIA) }
 }
 
 function first_reply() -> GroupResult with Network, Trace {
-    return tasks_run(GROUP_RACE, 4, 0, fetch_start, fetch_event)
+    return race { fetch(EAST), fetch(EU), fetch(WEST), fetch(ASIA) }
 }
 
 function first_ok() -> GroupResult with Network, Trace {
-    return tasks_run(GROUP_RACE_OK, 4, 0, fetch_start, fetch_event)
+    return race_ok { fetch(EAST), fetch(EU), fetch(WEST), fetch(ASIA) }
 }
 
 function fetch_bounded() -> GroupResult with Network, Trace {
-    return tasks_run(GROUP_SCOPE, 4, 2, fetch_start, fetch_event)
+    return scope(2) {
+        fork fetch(EAST)
+        fork fetch(EU)
+        fork fetch(WEST)
+        fork fetch(ASIA)
+    }
 }
 
 # ---- Network layers ----------------------------------------------------------
@@ -180,7 +192,7 @@ function same_log(a: TraceLog, b: TraceLog) -> bool {
 # "all: eu fails at 16 ms, west and asia cancel, all cleanup finishes before return"
 function test_all() -> i32 {
     recorder_reset()
-    let mut r: GroupResult = GroupResult { decided_by: 0 - 1, outcome: 0, outcomes: null, peak: 0 }
+    let mut r: GroupResult = GroupResult { decided_by: 0 - 1, outcome: 0, outcomes: null, values: null, peak: 0 }
     handle Network, Trace with EuDown, Recorder {
         r = sync_all()
     }
@@ -199,7 +211,7 @@ function test_all() -> i32 {
 # "race: east answers first, the rest cancel, all cleanup finishes before return"
 function test_race() -> i32 {
     recorder_reset()
-    let mut r: GroupResult = GroupResult { decided_by: 0 - 1, outcome: 0, outcomes: null, peak: 0 }
+    let mut r: GroupResult = GroupResult { decided_by: 0 - 1, outcome: 0, outcomes: null, values: null, peak: 0 }
     handle Network, Trace with Healthy, Recorder {
         r = first_reply()
     }
@@ -218,7 +230,7 @@ function test_race() -> i32 {
 # "race_ok: east fails first and is ignored, eu wins, west and asia cancel"
 function test_race_ok() -> i32 {
     recorder_reset()
-    let mut r: GroupResult = GroupResult { decided_by: 0 - 1, outcome: 0, outcomes: null, peak: 0 }
+    let mut r: GroupResult = GroupResult { decided_by: 0 - 1, outcome: 0, outcomes: null, values: null, peak: 0 }
     handle Network, Trace with EastDown, Recorder {
         r = first_ok()
     }
@@ -237,7 +249,7 @@ function test_race_ok() -> i32 {
 # "scope: at most two run at once and all four succeed"
 function test_scope() -> i32 {
     recorder_reset()
-    let mut r: GroupResult = GroupResult { decided_by: 0 - 1, outcome: 0, outcomes: null, peak: 0 }
+    let mut r: GroupResult = GroupResult { decided_by: 0 - 1, outcome: 0, outcomes: null, values: null, peak: 0 }
     handle Network, Trace with EastSlow, Recorder {
         r = fetch_bounded()
     }
