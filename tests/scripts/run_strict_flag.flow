@@ -1,0 +1,114 @@
+# `flow run --strict` and `flow compile --strict` stop at a type error
+# (#2276). Without the option the error is a warning and the build goes on,
+# which is the default this test pins as well.
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+const WRONG: string = "function main() -> i32 {\n    let x: i32 = \"text\"\n    return 0\n}\n"
+const RIGHT: string = "function main() -> i32 {\n    let x: i32 = 3\n    return x - 3\n}\n"
+const MESSAGE: string = "Variable 'x' initialized with string but annotated as i32"
+
+function program(name: string, text: string) -> string {
+    let path: string = t_tmp() + "/run_strict_" + name + ".flow"
+    let _w: bool = write_text(path, text)
+    return path
+}
+
+function said(text: string) -> bool {
+    return a_file_contains(t_out(), text) or a_file_contains(t_err(), text)
+}
+
+function check_strict_run_stops() -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS { return need }
+    let argv: ptr<ProcStrs> = sl_of3("./flow", "run", "--strict")
+    sl_push(argv, program("wrong_run", WRONG))
+    if t_run_argv(argv) == 0 {
+        outln("flow run --strict built a program with a type error")
+        return T_FAIL
+    }
+    if not said("error: " + MESSAGE) {
+        outln("flow run --strict did not report the type error as an error")
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    if said("Running ") {
+        outln("flow run --strict ran the program")
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function check_strict_compile_stops() -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS { return need }
+    let argv: ptr<ProcStrs> = sl_of3("./flow", "compile", "--strict")
+    sl_push(argv, program("wrong_compile", WRONG))
+    let rc: i32 = t_run_argv(argv)
+    rm_rf("build/run_strict_wrong_compile")
+    rm_rf("build/run_strict_wrong_compile.c")
+    if rc == 0 {
+        outln("flow compile --strict built a program with a type error")
+        return T_FAIL
+    }
+    if not said("error: " + MESSAGE) { return T_FAIL }
+    return T_PASS
+}
+
+function check_strict_accepts_a_sound_program() -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS { return need }
+    let argv: ptr<ProcStrs> = sl_of3("./flow", "run", "--strict")
+    sl_push(argv, program("right", RIGHT))
+    if not a_eq_int(t_run_argv(argv), 0, "exit status") {
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+# The default: the same message as a warning, and the program is built.
+function check_default_warns() -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS { return need }
+    let argv: ptr<ProcStrs> = sl_of3("./flow", "compile", program("wrong_default", WRONG))
+    let rc: i32 = t_run_argv(argv)
+    rm_rf("build/run_strict_wrong_default")
+    rm_rf("build/run_strict_wrong_default.c")
+    rm_rf("build/run_strict_wrong_default.link_trim.err")
+    if not a_eq_int(rc, 0, "exit status") { return T_FAIL }
+    if not said("warning: " + MESSAGE) {
+        outln("the default build did not warn")
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+# --lenient after --strict puts the default back.
+function check_lenient_wins_when_last() -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS { return need }
+    let argv: ptr<ProcStrs> = sl_of3("./flow", "compile", "--strict")
+    sl_push(argv, "--lenient")
+    sl_push(argv, program("wrong_lenient", WRONG))
+    let rc: i32 = t_run_argv(argv)
+    rm_rf("build/run_strict_wrong_lenient")
+    rm_rf("build/run_strict_wrong_lenient.c")
+    rm_rf("build/run_strict_wrong_lenient.link_trim.err")
+    if not a_eq_int(rc, 0, "exit status") { return T_FAIL }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("run_strict_flag")
+    t_end("strict_run_stops", check_strict_run_stops())
+    t_end("strict_compile_stops", check_strict_compile_stops())
+    t_end("strict_accepts_a_sound_program", check_strict_accepts_a_sound_program())
+    t_end("default_warns", check_default_warns())
+    t_end("lenient_wins_when_last", check_lenient_wins_when_last())
+    t_done()
+    return 0
+}

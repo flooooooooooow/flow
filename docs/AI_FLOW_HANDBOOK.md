@@ -195,6 +195,15 @@ For C only, without linking, use
 ./flow run examples/evolution/pendulum_evolves.flow
 ```
 
+A plain `run` or `compile` reports a type error as a warning and builds the
+program anyway. `--strict` makes it an error that stops the build, as
+`flow test-lang` does:
+
+```bash
+./flow run --strict program.flow
+./flow compile --strict program.flow
+```
+
 ### 2.2 C is the default portable backend
 
 The C route is the normal baseline. It is easy to inspect, compile, link, and
