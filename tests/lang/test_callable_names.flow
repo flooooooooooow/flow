@@ -1,0 +1,40 @@
+# Function values where the C backend lost track of them: a pointer to a C
+# function pointer, and a local or parameter named like a builtin. The number
+# returned names the failing check.
+
+function add(a: i32, b: i32) -> i32 { return a + b }
+function times(a: i32, b: i32) -> i32 { return a * b }
+
+function adder(k: i32) -> (i32) -> i32 {
+    return |v: i32| -> i32 { return v + k }
+}
+
+function call_find(find: cfn(i32, i32) -> i32) -> i32 { return find(5, 6) }
+
+function store(at: ptr<cfn(i32, i32) -> i32>, f: cfn(i32, i32) -> i32) -> void {
+    at[0] = f
+}
+
+function main() -> i32 {
+    let mut slot: cfn(i32, i32) -> i32 = add
+    let at: ptr<cfn(i32, i32) -> i32> = &slot
+    let first: cfn(i32, i32) -> i32 = at[0]
+    if first(2, 3) != 5 { return 1 }
+    store(at, times)
+    if slot(2, 3) != 6 { return 2 }
+
+    let find: cfn(i32, i32) -> i32 = add
+    if find(2, 3) != 5 { return 3 }
+    let sort: (i32) -> i32 = adder(10)
+    if sort(1) != 11 { return 4 }
+    if call_find(times) != 30 { return 5 }
+    let len: (i32) -> i32 = adder(20)
+    if len(1) != 21 { return 6 }
+    let print: (i32) -> i32 = adder(30)
+    if print(1) != 31 { return 7 }
+    let sqrt: cfn(f64) -> f64 = twice
+    if sqrt(4.0) != 8.0 { return 8 }
+    return 0
+}
+
+function twice(x: f64) -> f64 { return x * 2.0 }

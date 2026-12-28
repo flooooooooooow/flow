@@ -35,6 +35,47 @@ immutable globals and preserve the existing behavior for the rest.
 
 **Answer:** _(pending human decision)_
 
+### How long do the underscore spellings warn, and do exported C names change? (#2184)
+
+The path operator decision of 2026-12-27 left two points open. Step 5 of its
+rollout makes `Enum_Variant`, `name_T(...)` and `Type_Trait_method(...)` warn
+for one release and then fail. The length of that release window is not
+set. The same step mangles emitted names with `__`, which changes the C name
+of every exported function of a type. A C caller of a Flow library links
+against those names.
+
+Options for the names: change them all in the release that ends the window,
+or keep the current C name for a function marked `@export` and mangle the
+rest.
+
+Until this is decided, flowc accepts both spellings without a warning and
+emits the current C names.
+
+**Answer:** _(pending human decision)_
+
+### Who releases a package after a language change, and may a tool merge there? (#2186)
+
+`./flow tool ecosystem` checks the manifests of the packages that build with
+Flow and builds them against a candidate compiler. Its third command,
+`propagate`, would walk the layers bottom up: apply the compiler's edits to
+a package, run its tests, open a pull request, tag a release after the
+merge, and raise the pin in each package above.
+
+Tagging a release and merging in a package repository are release policy.
+Three points need a decision:
+
+1. Who tags a package release: the tool, or the package's owner after the
+   tool opens the pull request.
+2. Whether the tool may merge its own pull request in a package repository
+   when that repository's checks pass.
+3. Which version a tag gets when the only change is a spelling migration.
+
+Until this is decided, `propagate` is not written. `check` and `build`
+report what a change breaks, and each package is updated by a pull request
+that a person merges.
+
+**Answer:** _(pending human decision)_
+
 ### Which evidence discharges a named assumption in a checked theorem?
 
 The parser stores `assume` as a claim reference with arguments. Extending

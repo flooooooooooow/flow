@@ -1,0 +1,11 @@
+# An alias of a scalar is returned by value.
++ Month month_of(uint8_t n) {
++ Meters metres(double x) {
++ Span2 twice(Meters x) {
+- Month* __flowc_sret
+- Meters* __flowc_sret
+- Span2* __flowc_sret
+# A struct, and an alias of a struct, keep the result pointer.
++ void pair_of(Pair* __flowc_sret, int32_t a, int32_t b) {
++ void duo_of(Duo* __flowc_sret, int32_t a) {
+exit 0
