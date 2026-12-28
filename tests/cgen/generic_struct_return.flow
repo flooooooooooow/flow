@@ -1,0 +1,47 @@
+# A generic function that returns a struct, in a program with no imports.
+# Such a program passes a large return through a hidden pointer. The call
+# used that form with the bare name, `make(&m, 9)`, and did not link.
+struct Box<T> { value: T }
+
+struct Trio {
+    a: i64,
+    b: i64,
+    c: i64
+}
+
+function make<T>(v: T) -> Box<T> {
+    return Box { value: v }
+}
+
+function trio_of<T>(v: T, n: i64) -> Trio {
+    return Trio { a: n, b: 2, c: 3 }
+}
+
+# A plain function keeps the hidden pointer.
+function plain(v: i64) -> Trio {
+    return Trio { a: v, b: 5, c: 6 }
+}
+
+function main() -> i32 {
+    let m: Box<i32> = make<i32>(9)
+    if m.value != 9 {
+        return 1
+    }
+    let d = make<f64>(2.5)
+    if d.value != 2.5 {
+        return 2
+    }
+    let t: Trio = trio_of<i32>(0, 4)
+    if t.a != 4 or t.c != 3 {
+        return 3
+    }
+    let u: Trio = Trio { ..trio_of<i32>(0, 7), b: 8 }
+    if u.a != 7 or u.b != 8 or u.c != 3 {
+        return 4
+    }
+    let p: Trio = plain(1)
+    if p.a != 1 or p.c != 6 {
+        return 5
+    }
+    return 0
+}

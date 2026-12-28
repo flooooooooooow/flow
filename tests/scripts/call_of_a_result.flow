@@ -1,0 +1,53 @@
+# `make()(5)` compiled as `make(5)`: a call node names its callee, and the
+# second call took the first one's name. It is a parse error now, and so is a
+# call of an indexed value.
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+import std.process { ProcCmd, proc_env }
+
+let mut COMPILER: string = ""
+
+const MAKE: string = "function make(k: i32) -> i32 { return k }\n"
+
+# Compile a program whose main returns `value`, with no typechecker to hide
+# what the parser did.
+function emit(value: string) -> i32 {
+    let src: string = t_tmp() + "/program.flow"
+    if not write_text(src, MAKE + "function main() -> i32 {\n    let xs: array<i32, 2> = [1, 2]\n    return " + value + "\n}\n") {
+        return -1
+    }
+    let c: ptr<ProcCmd> = t_cmd(sl_of1(COMPILER))
+    proc_env(c, "FLOWC_IN", src)
+    proc_env(c, "FLOWC_OUT", t_tmp() + "/program.c")
+    return t_run(c)
+}
+
+function refused(value: string) -> i32 {
+    if not a_true(value + " is refused", emit(value) != 0) { return T_FAIL }
+    let said: string = read_text(t_out()) + read_text(t_err())
+    if not a_contains(said, "program.flow:4") { return T_FAIL }
+    if not a_contains(said, "parse error: unexpected token '('") { return T_FAIL }
+    return T_PASS
+}
+
+function accepted(value: string) -> i32 {
+    if not a_eq_int(emit(value), 0, value + " compiles") { return T_FAIL }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("call_of_a_result")
+    let _host: i32 = t_run(t_cmd(sl_of3("./flow", "tool", "compiler/scripts/flowc_host.flow")))
+    COMPILER = s_chomp_all(read_text(t_out()))
+    t_start()
+    t_end("call_of_a_call", refused("make(1)(5)"))
+    t_start()
+    t_end("call_of_an_empty_call", refused("make()(5)"))
+    t_start()
+    t_end("call_of_an_index", refused("xs[0](5)"))
+    t_start()
+    t_end("nested_call", accepted("make(make(5))"))
+    t_done()
+    return 0
+}

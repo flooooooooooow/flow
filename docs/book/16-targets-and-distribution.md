@@ -49,9 +49,18 @@ lowering.
 ./flow jit program.flow
 ```
 
-The JIT uses the MLIR/LLVM toolchain and runs generated machine code without a
-separate persistent executable. JIT execution suits iterative numeric work but
-inherits the MLIR feature matrix and requires installed LLVM tools.
+The JIT compiles the program with LLVM and runs the machine code inside its own
+process. It writes no executable. It needs an installed LLVM. The program comes
+through the MLIR backend, or through the C backend when it uses something MLIR
+does not support.
+
+```bash
+./flow jit --hot-reload program.flow
+```
+
+This keeps watching the program's files. Save an edit and the running program
+continues with the new functions and its present data. The
+[specification](../LANGUAGE_SPEC.md#94-jit-execution) lists what carries over.
 
 Build guards can select JIT-specific implementations:
 
@@ -183,3 +192,7 @@ does not test parity with the native backends.
    backend before implementation.
 
 Next: [Engineering, diagnostics, safety, and verification](17-engineering-and-verification.md).
+
+## Practice
+
+Exercises: [wasm](../tutorials/wasm.md). See the [exercise map](../tutorials/README.md) for the full sequence.

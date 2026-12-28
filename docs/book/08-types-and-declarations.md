@@ -101,6 +101,53 @@ function north_tag() -> i32 {
 }
 ```
 
+A variant can carry values. `Enum.Variant(args)` builds one, and a `match`
+arm binds the values of its variant by position. `_` skips a value.
+
+```flow
+enum Action { Deposit(u8), Withdraw(u8), Lock }
+
+struct Vault { balance: u64, locked: bool }
+
+function apply(v: ptr<Vault>, action: Action) -> void {
+    match action {
+        Action.Deposit(n) => {
+            if !v.locked { v.balance = v.balance + (n as u64) }
+        }
+        Action.Withdraw(n) => {
+            let m: u64 = n as u64
+            if v.balance >= m { v.balance = v.balance - m }
+        }
+        Action.Lock => { v.locked = true }
+    }
+}
+
+function vault_after_three() -> u64 {
+    let mut v: Vault = Vault { balance: 0, locked: false }
+    apply(&v, Action.Deposit(5))
+    apply(&v, Action.Lock)
+    apply(&v, Action.Withdraw(3))
+    return v.balance
+}
+```
+
+The compiler warns when a `match` leaves a variant without an arm, as it does
+for a plain enum.
+
+Before parsing, flowc rewrites the declaration into a tag enum
+(`Action__Tag`), a struct with one field for each value (`Deposit_0`,
+`Withdraw_0`) and one constructor function for each variant
+(`Action_Deposit`). The bytes of the fields a variant leaves unused are zero.
+
+An enum is lowered this way once its file writes `Enum.Variant` somewhere.
+A file that declares payloads and only ever uses the tags (`Option_i32 { tag:
+Option_i32_Some }`) keeps a plain enum, as before.
+
+Limits today. The `Enum.Variant` spelling works in the file that declares the
+enum. Another module imports the constructor functions and reads the tag and
+fields. An arm that binds values needs a block. A generic enum with payloads
+is left for a later change.
+
 ## 8.8 Generics
 
 ```flow
@@ -186,3 +233,7 @@ On the C backend `dbg` writes a diagnostic and yields its operand; `expect` abor
 Define distinct input/output index types; derive dimensions for mass and force; instantiate generic containers with several types; and compare generic/enum behavior across compiler hosts.
 
 Next: [Expressions, matching, and declarative operations](09-expressions-and-matching.md).
+
+## Practice
+
+Exercises: [intermediate](../tutorials/intermediate.md). See the [exercise map](../tutorials/README.md) for the full sequence.

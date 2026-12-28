@@ -25,7 +25,8 @@ import .mlir_obligations {
 }
 import .resolve {
     flowc_expand_for_mlir_in_place, flowc_resolve_project_root, flowc_resolve_dirname,
-    flowc_resolve_module_import
+    flowc_resolve_module_import,
+    flowc_resolve_record_dep
 }
 import .typecheck {
     TcCtx,
@@ -319,6 +320,7 @@ function mb_visit(b: ptr<MlirBundle>, k: i32) {
     }
     b[0].state[k] = 1
     let path: string = (b[0].paths + k * MB_PATH) as string
+    flowc_resolve_record_dep(path, if k == 0 { 1 } else { 0 })
     let retaining: bool = b[0].obligation_path != null
     let cap: i32 = if retaining { MB_SRC_CAP } else { flowc_src_cap(path, MB_SRC_CAP) }
     let src: ptr<u8> = malloc(cap as i64)

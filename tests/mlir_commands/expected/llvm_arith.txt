@@ -58,7 +58,7 @@ define i8 @umod(i8 %0, i8 %1) {
   br label %7
 
 7:                                                ; preds = %6, %2
-  %8 = urem i32 %3, %4
+  %8 = srem i32 %3, %4
   %9 = trunc i32 %8 to i8
   ret i8 %9
 }

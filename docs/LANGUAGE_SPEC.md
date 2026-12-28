@@ -16,25 +16,14 @@ FLOW is a statically-typed, systems programming language with first-class suppor
 ## Quick Reference
 
 ### Commands
-```bash
-flow run <file.flow>      # Compile and run with flowc
-flow run <file.flow> -- a b   # The same, passing a and b to the program
-flow compile <file.flow>  # Compile to executable
-flow fmt <file.flow>      # Format source code
-flow test                 # Run all tests
-flow jit <file.flow>      # MLIR JIT (requires LLVM/MLIR toolchain)
-flow gfx <file.flow>      # Native graphics programs
-flow shader <file.flow>   # Fill-shader surface → Metal / C
-flow debug <file.flow>    # Launch with debugger (#line maps)
-```
 
----
+Installation is documented in [Install and run Flow](getting-started.md).
+Command options are maintained in the
+[command reference](book/appendix-c-command-reference.md).
 
-> **AUTHORITATIVE REFERENCE**: This document is the single source of truth for the FLOW language.
-> All other documentation references this spec. Features marked ✅ are implemented, ⚠️ are partial, ❌ are planned.
-> Focused pages under [docs/language/](language/) are preferred for learning; this file owns status matrices and edge cases.
-
----
+This specification owns syntax and semantics. Focused guides provide examples
+and implementation detail; [the Flow Book](book/README.md) provides the learning
+sequence. Target support must be checked against the relevant backend tests.
 
 ## Table of Contents
 
@@ -180,6 +169,16 @@ Status: ✅ Hash comments only
 | `void` | 0 bytes | No value | ✅ |
 | `string` | ptr | String literal (const char*) | ✅ |
 
+#### Integer overflow
+
+Integer arithmetic wraps: the largest `i32` plus one is the smallest `i32`. The
+MLIR backend computes this directly. Signed overflow is undefined in C, so the
+`flow` commands compile the C backend's output with `-fwrapv`. Pass the same flag when you compile
+emitted C yourself.
+
+`FLOW_SANITIZE=ub` builds without the flag and reports each signed overflow at
+run time. Test: `tests/scripts/i32_overflow_wraps.flow`.
+
 #### Float comparison: two relations
 
 `f32` and `f64` have two distinct comparison relations, and which one applies
@@ -218,6 +217,17 @@ Rationale, alternatives considered, and the implementation are in
 | Span (mutable view) | `span<mut T>`, `&mut [T]` | ✅ concrete element types |
 | Span (static extent) | `span<T, N>`, `&[T; N]` | ✅ length checked at the call site |
 | Span (inferred) | `span`, `span<mut>`, `span<number>` | ❌ layer 2: parser reports "not yet implemented" |
+
+The size of `array<T, N>` is part of its type. An array held in a variable or
+returned by a function can only be used where an array of the same size is
+expected. An array literal may be shorter than the array it fills, and the
+remaining elements are zero. A longer literal is an error. `array<T>` accepts
+any size.
+
+```flow
+let a: array<i32, 3> = [1, 2, 3]
+let b: array<i32, 5> = [1, 2]    # 1, 2, 0, 0, 0
+```
 
 ### 2.3 Type Syntax
 
@@ -584,6 +594,15 @@ reached. Flow's own test suites are `tests/lang/*.flow` programs run by
 code per failing check.
 
 Enums (`enum`), traits (`trait` / `impl`), and `flow` / `unit` declarations are covered in §1.1 and §10; full field grammars live in the focused pages and EBNF.
+
+An enum variant can carry values: `enum Action { Deposit(u8), Withdraw(u8), Lock }`.
+`Action.Deposit(5)` builds a value and `Action.Lock` needs no parentheses. In
+`match action { Action.Deposit(n) => { ... } ... }` each arm binds the values of
+its variant by position, and `_` skips one. flowc lowers the declaration before
+parsing (`compiler/src/enum_payload.flow`) to a tag enum `Action__Tag`, a struct
+`Action` with one field for each value and a constructor function for each
+variant, so both backends see ordinary declarations. The limits are listed in
+[chapter 8.7 of the book](book/08-types-and-declarations.md).
 
 ---
 
@@ -1294,16 +1313,42 @@ Full description: [region-inference.md](language/region-inference.md).
 
 ### 9.4 JIT Execution
 
-**Status:** ✅ MLIR JIT via `flow jit` (requires LLVM/MLIR toolchain)
+**Status:** ✅ `flow jit` compiles a program and runs it in memory with LLVM's ORC JIT
 
-- Pipeline: Flow → MLIR → `mlir-opt` → `mlir-translate` → LLVM IR → `clang -shared` → in-memory execution via `ctypes`
-- Commands: `flow jit <file>`, `transpiler --jit`, `transpiler --hot-reload`
-- Hot reload watches `.flow` files and re-JITs on save (`FlowJITRunner` + `MLIRJIT`)
-- Fallback: `flow run` uses the portable C backend (not JIT)
+```
+flow jit [--hot-reload] [--backend=auto|mlir|c] [--shape-spec=SPEC] <program.flow> [args...]
+```
 
-**Requirements:** `mlir-opt`, `mlir-translate`, and `clang` on `PATH` (e.g. `brew install llvm` on macOS)
+- Flow becomes LLVM IR, the JIT turns the IR into machine code in memory, links it there and
+  calls `main`. No executable is written.
+- `--backend=mlir` takes the IR from the MLIR backend (`mlir-opt`, `mlir-translate`).
+  `--backend=c` takes it from the C backend through LLVM's clang. `auto`, the default, uses MLIR
+  and turns to C for a program the MLIR backend does not support, or one that passes structs of
+  a kilobyte or more by value, which LLVM compiles very slowly from MLIR.
+- The Flow runtime and the package's `[native]` sources and libraries are linked into one shared
+  library, which is cached and loaded into the process.
+- The machine code is cached. An unchanged program starts without compiling. An edit to any
+  module the program imports compiles it again.
+- The program runs in the JIT's process, so sanitizers are left to `flow run --sanitize`.
 
-**Related (AOT, not in-memory JIT):** `flow mlir-run` lowers MLIR → LLVM object file → links and runs
+**Hot reload.** With `--hot-reload` the program keeps running while its files are watched. When one
+changes, the new version is compiled and linked beside the old one, and calls go to the new
+functions from then on.
+
+- A function that was handed out earlier, such as a callback a window holds, runs its new code. So
+  does a lambda, which keeps the values it captured.
+- Module variables keep their values. A `let mut` number whose starting value was edited takes the
+  new value. Data the program never writes comes from the new version.
+- A call already under way finishes in the version it started in. `main` runs once, so an edit to
+  `main` shows after a restart. A window shows new drawing code the next time it paints.
+- When a type's layout changes, the program starts again, since its live data has the old layout.
+- When the edit does not compile, the errors are printed and the program keeps running.
+- Edits to `[native]` sources are read at the next start.
+
+**Requirements:** LLVM with its shared library (`libLLVM`), for example `brew install llvm` on macOS.
+`FLOW_LIBLLVM` names the library when it is installed elsewhere.
+
+**Related:** `flow mlir-run` lowers MLIR to an object file, links an executable and runs it.
 
 ---
 
@@ -1423,132 +1468,30 @@ function main() -> i32 {
 
 ## Appendix A: AST Node Reference
 
-Complete list of AST nodes defined by the retired Python parser (`src/flow/parser.py`, deleted). The parser today is `compiler/src/parser.flow`, whose nodes are Flow values rather than these Python classes:
-
-| Node | Purpose | Fields |
-|------|---------|--------|
-| `Token` | Lexer token | type, value, line, column |
-| `Type` | Type annotation | name, is_pointer, is_reference, size, element_type |
-| `Parameter` | Function parameter | name, type |
-| `FunctionDecl` | Function definition | name, parameters, return_type, body, effects |
-| `VarDecl` | Variable declaration | name, type, initializer |
-| `Block` | Statement block | statements |
-| `IfStatement` | Conditional | condition, then_block, elif_blocks, else_block |
-| `WhileStatement` | While loop | condition, body |
-| `ForStatement` | For loop | variable, range_start, range_end, step, is_parallel, body |
-| `ReturnStatement` | Return | value |
-| `Assignment` | Assignment | target, target_expr, value |
-| `FunctionCall` | Function call | name, arguments |
-| `BinaryOperation` | Binary op | operator, left, right |
-| `UnaryOperation` | Unary op | operator, operand |
-| `Literal` | Literal value | value, type |
-| `Variable` | Variable reference | name |
-| `StructLiteral` | Struct instantiation | struct_name, fields |
-| `FieldAccess` | Field access | object, field |
-| `ArrayLiteral` | Array literal | elements |
-| `VectorLiteral` | SIMD vector | elements |
-| `ArrayAccess` | Array index | array, index |
-| `SliceExpr` | Slice / borrow `a[i..j]` | base, start, end |
-| `StructDecl` | Struct definition | name, fields |
-| `EffectDecl` | Effect definition | name, operations |
-| `EffectOperation` | Effect method signature | name, parameters, return_type |
-| `CapabilityDecl` | Capability definition | name, effect, methods |
-| `CapabilityMethod` | Capability method | name, parameters, return_type, body |
-| `EffectCall` | Effect method call | effect, operation, arguments |
-| `HandleStatement` | Handle block | effect, handler, body |
-| `MatchStatement` | Match expression | value, cases |
-| `MatchCase` | Match case | pattern, body, guard |
-| `StructPattern` | Struct pattern | struct_name, bindings, field_literals |
-| `OrPattern` | `\|`-alternation of literal patterns | patterns |
-| `ImportDecl` | Import statement | path |
-| `ConstDecl` | Constant declaration | name, type, value |
-| `Lambda` | Lambda / closure | parameters, return_type, body, captures |
-
----
+The compiler's AST is defined in [ast.flow](../compiler/src/ast.flow).
+[parser.flow](../compiler/src/parser.flow) constructs those nodes.
+For the compiler reading order, see [Compiler development](DEVELOPMENT.md).
 
 ## Appendix B: C Generator Capabilities
 
-Methods in the retired Python C generator (`src/flow/c_generator.py`, deleted), kept for reference. The C emitter today is `compiler/src/cgen.flow`:
-
-| Generator Method | Handles |
-|------------------|---------|
-| `_gen_function` | Function declarations |
-| `_gen_block` | Statement blocks |
-| `_gen_statement` | Statement dispatch |
-| `_gen_if` | If/elif/else |
-| `_gen_while` | While loops |
-| `_gen_for` | For loops |
-| `_gen_handle` | Effect handle blocks |
-| `_gen_expr` | Expression dispatch |
-| `_gen_effect_call` | Effect method calls |
-| `_gen_array_access` | Array indexing (arrays, pointers, spans) |
-| `_gen_span_borrow` | Auto-borrow at call sites; slice lowering |
-| `_ensure_span_typedef` | Two-word span view typedefs |
-| `_gen_array_literal` | Array literals |
-| `_gen_effect_runtime_types` | Effect vtable structs |
-| `_gen_capability_method` | Capability method implementations |
-| `_gen_effect_vtables` | Vtable initialization |
-
----
+The C emitter lives in [cgen.flow](../compiler/src/cgen.flow).
+Its regression cases live in [tests/cgen](../tests/cgen/), with executable
+language cases in [tests/lang](../tests/lang/).
 
 ## Appendix C: Feature Implementation Matrix
 
-| Feature | Parser | C Gen | MLIR Gen | Docs |
-|---------|--------|-------|----------|------|
-| Functions | ✅ | ✅ | ✅ | ✅ |
-| Variables (`let` / `mut`) | ✅ | ✅ | ✅ | ✅ |
-| Constants | ✅ | ✅ | ✅ | ✅ |
-| Structs | ✅ | ✅ | ✅ | ✅ |
-| Enums / traits / impl | ✅ | ⚠️ | ⚠️ | ⚠️ |
-| Units of measure | ✅ | ✅ | ❌ | ✅ |
-| Arrays | ✅ | ✅ | ✅ | ✅ |
-| Spans (`span<T>` / `&[T]`, concrete elements) | ✅ | ✅ | ❌ | ✅ |
-| Spans (bare `span`, trait-shaped, dependent extents) | ❌ | ❌ | ❌ | ✅ (documented gap) |
-| Lifetime domains (`@lifetime(...)`, 5 rules) | ✅ | ✅ (erased) | ✅ (erased) | ✅ |
-| Local region inference (non-aliasing proofs) | ✅ | ✅ (`memcpy` when proven) | ❌ | ✅ |
-| If/Else | ✅ | ✅ | ✅ | ✅ |
-| While | ✅ | ✅ | ✅ | ✅ |
-| For (`to` / `..` / `step`) | ✅ | ✅ | ✅ | ✅ |
-| `break` / `continue` / `defer` | ✅ | ✅ | ✅ | ⚠️ |
-| Effects | ✅ | ✅ | ⚠️ | ✅ |
-| Capabilities | ✅ | ✅ | ⚠️ | ✅ |
-| Handle | ✅ | ✅ | ⚠️ | ✅ |
-| Import | ✅ | ✅ | ✅ | ✅ |
-| Export | ✅ | ✅ | ✅ | ✅ |
-| Extern | ✅ | ✅ | ✅ | ⚠️ |
-| Match | ✅ | ⚠️ | ✅ | ✅ |
-| Parallel | ✅ | ✅ | ⚠️ (scf.parallel, runs serially) | ✅ (OpenMP / serial) |
-| SIMD Vec | ✅ | ⚠️ | ⚠️ | ⚠️ |
-| Pointers (`&` / `*` / `ptr[i].field`) | ✅ | ✅ | ⚠️ | ✅ |
-| Lambdas / captures | ✅ | ✅ | ❌ | ✅ |
-| Postfix chaining | ✅ | ✅ | ✅ | ✅ |
-| Pipe / `sort` / `sortBy` | ✅ | ✅ | ❌ | ✅ |
-| `flow` / evolves / phase_portrait | ✅ | ✅ | ❌ | ✅ |
-| Dynamics / LQR / `field` PDE | ✅ (expander) | ✅ | ❌ | ✅ |
-| Fill shaders / gfx | ✅ | ✅ | ❌ | ✅ |
-| `module` (flatten only) | ✅ | ✅ | ✅ | ⚠️ |
-| Binary `0b…` literals | ❌ | ❌ | ❌ | ✅ (documented gap) |
-| Dual / Tensor ops | ✅ | ✅ | ⚠️ | ⚠️ |
+Use the [feature coverage index](book/appendix-b-feature-coverage.md) to find
+where a feature is taught and which limits the book records. Backend support
+is verified by the relevant test suite:
 
-The MLIR Gen column is measured by execution, not by inspecting the emitted
-IR. `tests/unit/test_backend_parity.py` compiles the same program through
-both backends and requires the same exit code, and for `defer` and `break`
-the same stdout. A row is ✅ only when a parity case covers it.
+| Surface | Evidence |
+|---|---|
+| Language programs | [tests/lang](../tests/lang/), run with `./flow test-lang` |
+| C generation | [tests/cgen](../tests/cgen/), run with `./flow tool tests/cgen/run.flow` |
+| MLIR output | [MLIR parity gate](../compiler/scripts/parity_mlir.flow) |
+| MLIR execution and commands | [tests/mlir_commands](../tests/mlir_commands/) |
+| GPU targets | [GPU lowering pipeline](gpu/lowering-pipeline.md) and its measured cases |
+| Documentation examples | `./flow tool doc_examples` |
 
-Known MLIR gaps behind the remaining ⚠️ marks:
-
-- `break` / `continue` inside a `parallel for` body have no legal cf edge out
-  of the `scf.parallel` region; the generator raises instead of emitting
-  wrong code.
-- `parallel for` lowers to `scf.parallel`, which the current pass pipeline
-  serializes. Results are correct; there is no parallel execution.
-
-Match stays ⚠️ for C Gen because `break` inside a match arm lowers to a C
-`switch`, where `break` leaves the switch rather than the enclosing loop. The
-MLIR lowering branches to the loop's exit block and gets this right, so the
-two backends disagree on that one shape.
-
----
-
-*Last updated: 2026-08-06*
-*Version: 2.0.0*
+Record the backend and toolchain when reporting a result. A passing example
+establishes behaviour for that case; wider support needs its own evidence.

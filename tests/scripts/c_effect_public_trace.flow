@@ -1,0 +1,216 @@
+# Bounded replay of two explicit Log events and the complete scalar return.
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+import std.process { ProcCmd, ProcResult, ProcStrs, proc_spawn, proc_timeout_ms, proc_wait }
+
+extern {
+    function creat(path: string, mode: u32) -> i32
+}
+
+const SOURCE: string = "tests/scripts/fixtures/c_effect_public_trace/subject.flow"
+const FRAME_SIZE: i32 = 28
+const FRAME_COUNT: i32 = 4096
+const COMPARISON_COUNT: i32 = 4080
+
+let mut EVIDENCE: string = ""
+
+struct Replay {
+    frames: i32,
+    comparisons: i32,
+    differences: i32,
+    witness: string,
+}
+
+function at(name: string) -> string {
+    return t_tmp() + "/" + name
+}
+
+function command(args: ptr<ProcStrs>) -> ptr<ProcCmd> {
+    let c: ptr<ProcCmd> = t_cmd(args)
+    proc_timeout_ms(c, 120000)
+    cmd_no_stdin(c)
+    return c
+}
+
+function succeeds(c: ptr<ProcCmd>, label: string) -> bool {
+    if a_eq_int(t_run(c), 0, label) { return true }
+    t_cat(t_out())
+    t_cat(t_err())
+    return false
+}
+
+function capture(driver: string, cc: string, source: string, stem: string) -> bool {
+    let c_path: string = at(stem + ".c")
+    let binary: string = at(stem)
+    let args: ptr<ProcStrs> = sl_of3("./flow", "tool", "compiler/scripts/flowc_emit.flow")
+    sl_push(args, "--strict")
+    sl_push2(args, source, c_path)
+    let emit: ptr<ProcCmd> = command(args)
+    cmd_env(emit, "FLOWC_BIN", driver)
+    if not succeeds(emit, "emit " + stem) { return false }
+
+    let link: ptr<ProcStrs> = sl_of1(cc)
+    sl_extend(link, s_words("-std=c11 -D_DEFAULT_SOURCE -O0 -Iruntime -o"))
+    sl_push2(link, binary, c_path)
+    sl_push(link, "-lm")
+    if not succeeds(command(link), "link " + stem) { return false }
+
+    # The process owns the descriptor. Preserve exact stdout bytes for EOF.
+    let run: ptr<ProcCmd> = command(sl_of1(binary))
+    run.out_fd = creat(at(stem + ".trace"), 384)
+    if not a_true("open trace for " + stem, run.out_fd >= 0) { return false }
+    let result: ptr<ProcResult> = proc_wait(proc_spawn(run))
+    if not a_eq_int(result.exit_code, 0, "execute " + stem) or
+        not a_eq(result.stderr, "", stem + " stderr") {
+        errln(result.error + result.stderr)
+        return false
+    }
+    return true
+}
+
+# Three decimal bytes, including leading zeroes. No text conversion can hide
+# embedded NULs, partial records or bytes after the last frame.
+function decimal(data: ptr<u8>, start: i32) -> i32 {
+    let mut value: i32 = 0
+    for i in start to start + 3 {
+        let byte: i32 = data[i] as i32
+        if byte < 48 or byte > 57 { return -1 }
+        value = value * 10 + byte - 48
+    }
+    return value
+}
+
+function record(data: ptr<u8>, start: i32, tag: u8) -> i32 {
+    if data[start] != tag or data[start + 1] != 124 or data[start + 5] != 10 { return -1 }
+    return decimal(data, start + 2)
+}
+
+function replay(trace: Bytes, result: ptr<Replay>) -> bool {
+    if trace.len != (FRAME_COUNT * FRAME_SIZE) as i64 { return false }
+    let data: ptr<u8> = trace.data
+    for public_value in 0 to 16 {
+        let mut anchor: [i32; 3] = [0, 0, 0]
+        for secret_value in 0 to 256 {
+            let start: i32 = result.frames * FRAME_SIZE
+            if data[start] != 70 or data[start + 1] != 124 or data[start + 5] != 124 or
+                data[start + 9] != 10 or decimal(data, start + 2) != public_value or
+                decimal(data, start + 6) != secret_value {
+                return false
+            }
+            # A frame must have both ordered events followed by its return.
+            let direct: i32 = record(data, start + 10, 68)
+            let helper: i32 = record(data, start + 16, 72)
+            let returned: i32 = record(data, start + 22, 82)
+            if direct < 0 or direct > 255 or helper < 0 or helper > 255 or returned < 0 {
+                return false
+            }
+            let observed: [i32; 3] = [direct, helper, returned]
+            if secret_value == 0 {
+                if direct != public_value or helper != public_value * 2 + 1 or returned != 256 + public_value {
+                    return false
+                }
+                anchor = observed
+            } else {
+                for field in 0 to 3 {
+                    if observed[field] != anchor[field] {
+                        if result.differences == 0 {
+                            let fields: [string; 3] = ["D payload", "H payload", "return"]
+                            result.witness = "public=" + s_itoa(public_value) + " secret=" + s_itoa(secret_value) +
+                                " " + fields[field] + " expected=" + s_itoa(anchor[field]) +
+                                " observed=" + s_itoa(observed[field])
+                        }
+                        result.differences = result.differences + 1
+                    }
+                }
+                result.comparisons = result.comparisons + 1
+            }
+            result.frames = result.frames + 1
+        }
+    }
+    return true
+}
+
+function compare(trace: Bytes, expected_differences: i32, witness: string) -> bool {
+    let mut result: Replay = Replay { frames: 0, comparisons: 0, differences: 0, witness: "" }
+    return a_true("complete, ordered trace", replay(trace, &result)) and
+        a_eq_int(result.frames, FRAME_COUNT, "frame count") and
+        a_eq_int(result.comparisons, COMPARISON_COUNT, "comparison count") and
+        a_eq_int(result.differences, expected_differences, "field differences") and
+        a_eq(result.witness, witness, "first difference")
+}
+
+function reject(data: ptr<u8>, len: i64, label: string) -> bool {
+    let mut result: Replay = Replay { frames: 0, comparisons: 0, differences: 0, witness: "" }
+    return a_true("reject " + label, not replay(Bytes { data: data, len: len }, &result))
+}
+
+function reject_text(trace: string, label: string) -> bool {
+    return reject(trace as ptr<u8>, s_len(trace) as i64, label)
+}
+
+function controls(trace: Bytes) -> bool {
+    let content: string = trace.data as string
+    let first: string = s_slice(content, 0, FRAME_SIZE)
+    let second: string = s_slice(content, FRAME_SIZE, 2 * FRAME_SIZE)
+    let rest: string = s_from(content, 2 * FRAME_SIZE)
+    let header: string = s_slice(content, 0, 10)
+    let direct: string = s_slice(content, 10, 16)
+    let helper: string = s_slice(content, 16, 22)
+    let after_events: string = s_from(content, 22)
+    return reject(trace.data, trace.len - 1, "truncated last record") and
+        reject(trace.data, trace.len + 1, "trailing NUL") and
+        reject_text(content + first, "extra frame") and
+        reject_text(first + first + rest, "duplicate frame") and
+        reject_text(second + first + rest, "reordered frames") and
+        reject_text(header + after_events, "missing events") and
+        reject_text(header + direct + direct + after_events, "duplicate event") and
+        reject_text(header + helper + direct + after_events, "reordered events")
+}
+
+function negative_subject() -> bool {
+    let source: string = read_text(SOURCE)
+    let line: string = "    log_from_helper(payload)\n"
+    let at_line: i32 = s_find(source, line, 0)
+    if not a_true("unique helper call for source control",
+        at_line >= 0 and s_find(source, line, at_line + 1) < 0) {
+        return false
+    }
+    let mutation: string = "    if public_value == 15 and secret_value == 255 {\n" +
+        "        log_from_helper(payload + 1)\n" +
+        "    } else {\n        log_from_helper(payload)\n    }\n"
+    return write_text(at("negative.flow"), s_replace(source, line, mutation))
+}
+
+function run_check() -> i32 {
+    let need: i32 = t_need("cc")
+    if need != T_PASS { return need }
+    let cc: string = which("cc")
+    if not succeeds(command(sl_of3("./flow", "tool", "compiler/scripts/flowc_host.flow")), "build host flowc") {
+        return T_FAIL
+    }
+    let driver: string = s_trim(read_text(t_out()))
+    if not a_true("host flowc executable", is_file(driver) and is_exec(driver)) {
+        return T_FAIL
+    }
+    if not capture(driver, cc, SOURCE, "positive") { return T_FAIL }
+    let positive: Bytes = read_bytes(at("positive.trace"))
+    if not compare(positive, 0, "") or not controls(positive) { return T_FAIL }
+
+    let witness: string = "public=15 secret=255 H payload expected=31 observed=32"
+    if not negative_subject() or not capture(driver, cc, at("negative.flow"), "negative") or
+        not compare(read_bytes(at("negative.trace")), 1, witness) {
+        return T_FAIL
+    }
+    EVIDENCE = "4096 frames, 4080 zero-secret comparisons, two ordered events per frame\n" +
+        "Negative witness: " + witness + "\n"
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("c_effect_public_trace")
+    t_start()
+    t_end("replay", run_check())
+    if not s_eq(EVIDENCE, "") { out(EVIDENCE) }
+    t_done()
+    return 0
+}

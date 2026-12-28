@@ -41,6 +41,7 @@ import .noalias {
     flowc_noalias_local_restrict,
     flowc_noalias_fn_needs_clone,
     flowc_noalias_call_use_clone,
+    flowc_noalias_callee,
     flowc_noalias_span_data_restrict
 }
 import .token {
@@ -63,7 +64,7 @@ import .ast {
     AST_ERROR, AST_THEOREM, AST_CLAIM_REF,
     AST_TYPE_FIXED_ARRAY, AST_TYPE_CAPABILITY, AST_TYPE_SPAN_MUTABLE,
     flowc_ast_reject_unsupported_with_deploy, AST_RECORD_UPDATE, AST_GPU_FRAME, AST_ATTR, AST_LAYOUT,
-    AST_PIPE_BLOCK, PIPE_BLOCK_FORK, PIPE_BLOCK_CHOOSE, AST_IDENT_FORK_SRC, AST_VECTOR_LIT,
+    AST_PIPE_BLOCK, AST_TRY, PIPE_BLOCK_FORK, PIPE_BLOCK_CHOOSE, AST_IDENT_FORK_SRC, AST_VECTOR_LIT,
     AST_SORT_BY, AST_CALL_PIPE_FIND
 }
 import .mlir_core {
@@ -90,7 +91,7 @@ import .mlir_type {
 }
 import .mlir_cast { mlg_cast_scalar }
 import .mlir_effects {
-    mlg_find_effect, mlg_find_cap, mlg_chain_named, mlg_add_effect,
+    mlg_find_effect, mlg_find_cap, mlg_has_fiber_cap, mlg_chain_named, mlg_add_effect,
     mlg_add_capability, mlg_intern_eff_op, mlg_emit_unhandled_call,
     mlg_put_unhandled_effect
 }
@@ -105,10 +106,14 @@ import .mlir_complex {
     mlg_complex_builtin_value, mlg_complex_zero
 }
 import .mlir_symbol {
+    mlg_module_of,
     mlg_find_fn, mlg_same_params, mlg_put_fn_sym, mlg_fn_entry_of,
     mlg_add_fn, mlg_is_name_char
 }
-import .mlir_clayout { MLG_C_PREAMBLE, mlg_ctype_mt }
+import .mlir_clayout { MLG_C_PREAMBLE, mlg_ctype_mt, mlg_ct_puts, mlg_ct_put }
+import .mlir_extern_const {
+    mlg_lower_extern_consts, mlg_put_extern_consts, mlg_extern_consts_size
+}
 
 extern {
     function strlen(s: string) -> i64
@@ -162,19 +167,6 @@ function mlg_ptr_bytes(m: ptr<Mlg>) -> i32 {
         return 4
     }
     return 8
-}
-
-# Module holding source offset pos (0 when there is one source).
-function mlg_module_of(m: ptr<Mlg>, pos: i32) -> i32 {
-    let mut k: i32 = 0
-    let mut i: i32 = 0
-    while i < m[0].nmods {
-        if m[0].mod_start[i] <= pos {
-            k = i
-        }
-        i = i + 1
-    }
-    return k
 }
 
 function mlg_node_line(m: ptr<Mlg>, node: i32) -> i32 {
@@ -1134,10 +1126,9 @@ function mlg_ft_to_mt(m: ptr<Mlg>, ft: i32, at: i32) -> i32 {
         return MT_PTR
     }
     if m[0].arena.nodes[ft].c == AST_TYPE_CAPABILITY {
-        # A capability value has no MLIR lowering (#1063; it was
-        # memref<16xi8>, which nothing reads).
-        mlg_refuse(m, at, "capability-typed value")
-        return MT_NONE
+        # A capability value holds nothing: its operations go to the
+        # handler in force. It is passed as a null pointer.
+        return MT_PTR
     }
     let fixed: i32 = mlg_ft_is_fixed(m, ft)
     if fixed == 0 and (ival < 0 or ne <= ns or m[0].arena.nodes[ft].c != AST_NONE) {
@@ -1284,6 +1275,10 @@ function mlg_ft_to_mt(m: ptr<Mlg>, ft: i32, at: i32) -> i32 {
         let ct: i32 = mlg_ctype_mt(m, ns, ne)
         if ct != MT_NONE {
             return ct
+        }
+        if mlg_find_effect(m, ns, ne) >= 0 and m[0].arena.nodes[ft].a == AST_NONE {
+            # `gpu: GPU` is `gpu: capability GPU`.
+            return MT_PTR
         }
         # A name that is no type the emitter knows (a generic parameter
         # left over, a misspelling) is refused; it used to become
@@ -1461,6 +1456,10 @@ function mlg_put_c_string(m: ptr<Mlg>, p: ptr<u8>, n: i32) -> i32 {
     let mut count: i32 = 0
     while i < n {
         let c: i32 = p[i] as i32
+        if c == 36 and i + 2 < n and p[i + 1] == 36 and p[i + 2] == 123 {
+            # `$${` spells a literal `${`.
+            i = i + 1
+        }
         if c != 92 or i + 1 >= n {
             mlg_put_str_byte(m, c)
             count = count + 1
@@ -1480,10 +1479,13 @@ function mlg_put_c_string(m: ptr<Mlg>, p: ptr<u8>, n: i32) -> i32 {
                 b = b % 256
             } else {
                 if d == 120 {
+                    # At most two digits: "\x01A" is the byte 1, then `A`.
                     b = 0
-                    while i < n and mlg_hex_val(p[i] as i32) >= 0 {
-                        b = (b * 16 + mlg_hex_val(p[i] as i32)) % 256
+                    let mut h: i32 = 0
+                    while i < n and h < 2 and mlg_hex_val(p[i] as i32) >= 0 {
+                        b = b * 16 + mlg_hex_val(p[i] as i32)
                         i = i + 1
+                        h = h + 1
                     }
                 } else {
                     if d == 110 { b = 10 }
@@ -1533,11 +1535,34 @@ function mlg_add_local(m: ptr<Mlg>, ns: i32, ne: i32, mt: i32, ft: i32, ssa: i32
     m[0].l_ne[k] = ne
     m[0].l_mt[k] = mt
     m[0].l_ft[k] = ft
+    m[0].l_source_ft[k] = ft
     m[0].l_ssa[k] = ssa
     m[0].l_alloca[k] = V_NONE
     m[0].l_llarr[k] = 0
     m[0].nloc = k + 1
     return k
+}
+
+# flowc_noalias_fn_needs_clone, asked once for each function of a module. It
+# reads every call in the module, and it used to run for each call emitted.
+# The index the C backend answers it from is stale here, because lowering adds
+# nodes. 0 is unknown, else the answer plus 1.
+function mlg_fn_needs_clone(m: ptr<Mlg>, fn: i32) -> i32 {
+    if fn == AST_NONE {
+        return 0
+    }
+    if m[0].clone_src != m[0].src or fn >= m[0].clone_len {
+        if m[0].clone_memo != null {
+            free(m[0].clone_memo as ptr<u8>)
+        }
+        m[0].clone_len = m[0].arena.len
+        m[0].clone_memo = mlg_alloc_i32(m[0].clone_len)
+        m[0].clone_src = m[0].src
+    }
+    if m[0].clone_memo[fn] == 0 {
+        m[0].clone_memo[fn] = 1 + flowc_noalias_fn_needs_clone(m[0].arena, m[0].src, fn)
+    }
+    return m[0].clone_memo[fn] - 1
 }
 
 function mlg_libc_mode(m: ptr<Mlg>, k: i32) -> i32
@@ -1997,105 +2022,72 @@ function mlg_fn_ret_mt(m: ptr<Mlg>, k: i32) -> i32 {
 # ---------------------------------------------------------------------------
 function mlg_expr_mt(m: ptr<Mlg>, e: i32) -> i32
 
+function mlg_expr_ft(m: ptr<Mlg>, e: i32) -> i32
+function mlg_u8_binding_ft(m: ptr<Mlg>, e: i32) -> i32
 
-function mlg_emit_try(m: ptr<Mlg>, e: i32) -> i32 {
-    let a: i32 = m[0].arena.nodes[e].a
-    if a == AST_NONE { return V_NONE }
-
-    let try_v: i32 = mlg_emit_expr(m, a)
-    let try_mt: i32 = mlg_expr_ft(m, a)
-
-    let nfields: i32 = mlg_struct_nfields(m, try_mt)
-    let mut fi_is_ok: i32 = AST_NONE
-    let mut fi_value: i32 = AST_NONE
-
-    let mut i: i32 = 0
-    while i < nfields {
-        let f: i32 = mlg_struct_field_at(m, try_mt, i)
-        let name_start: i32 = m[0].arena.nodes[f].name_start
-        let name_end: i32 = m[0].arena.nodes[f].name_end
-        if mlg_span_is(m, name_start, name_end, "is_ok") == 1 {
-            fi_is_ok = i
-        } elif mlg_span_is(m, name_start, name_end, "value") == 1 {
-            fi_value = i
-        }
-        i = i + 1
+function mlg_source_arg_node(m: ptr<Mlg>, e: i32) -> i32 {
+    let mut probe: i32 = e
+    while (mlg_kind(m, probe) == AST_UNARY and (m[0].arena.nodes[probe].ival == TOK_MINUS or m[0].arena.nodes[probe].ival == TOK_TILDE)) or mlg_kind(m, probe) == AST_IF_EXPR {
+        if mlg_kind(m, probe) == AST_IF_EXPR { probe = m[0].arena.nodes[probe].b } else { probe = m[0].arena.nodes[probe].a }
     }
-
-    if fi_is_ok == AST_NONE or fi_value == AST_NONE {
-        mlg_refuse(m, e, "try over a struct without is_ok and value fields")
-        return V_NONE
-    }
-
-    let is_ok_v: i32 = mlg_new_val(m, MT_I1)
-    mlg_line(m)
-    mlg_v(m, is_ok_v)
-    mlg_s(m, " = llvm.extractvalue ")
-    mlg_v(m, try_v)
-    mlg_s(m, "[")
-    mlg_i(m, fi_is_ok)
-    mlg_s(m, "] : ")
-    mlg_put_type(m, try_mt)
-    mlg_nl(m)
-
-    # scf.if %is_ok -> value_type
-    let v_field: i32 = mlg_struct_field_at(m, try_mt, fi_value)
-    let vt: i32 = mlg_field_member_mt(m, v_field)
-
-    let if_res: i32 = mlg_new_val(m, vt)
-    mlg_line(m)
-    mlg_v(m, if_res)
-    mlg_s(m, " = scf.if ")
-    mlg_v(m, is_ok_v)
-    mlg_s(m, " -> ")
-    mlg_put_type(m, vt)
-    mlg_s(m, " {\n")
-
-    let ok_val: i32 = mlg_new_val(m, vt)
-    mlg_line(m)
-    mlg_v(m, ok_val)
-    mlg_s(m, " = llvm.extractvalue ")
-    mlg_v(m, try_v)
-    mlg_s(m, "[")
-    mlg_i(m, fi_value)
-    mlg_s(m, "] : ")
-    mlg_put_type(m, try_mt)
-    mlg_nl(m)
-
-    mlg_line(m)
-    mlg_s(m, "scf.yield ")
-    mlg_v(m, ok_val)
-    mlg_s(m, " : ")
-    mlg_put_type(m, vt)
-    mlg_s(m, "\n} else {\n")
-
-    # The else branch -> early return
-    # we just func.return the error.
-    mlg_line(m)
-    mlg_s(m, "func.return ")
-    mlg_v(m, try_v)
-    mlg_s(m, " : ")
-    mlg_put_type(m, try_mt)
-    mlg_s(m, "\n")
-
-    # Since we abort (func.return), we need a dummy yield to satisfy scf.if types
-    let dummy: i32 = mlg_new_val(m, vt)
-    mlg_line(m)
-    mlg_v(m, dummy)
-    mlg_s(m, " = llvm.mlir.undef : ")
-    mlg_put_type(m, vt)
-    mlg_nl(m)
-    mlg_line(m)
-    mlg_s(m, "scf.yield ")
-    mlg_v(m, dummy)
-    mlg_s(m, " : ")
-    mlg_put_type(m, vt)
-    mlg_s(m, "\n}\n")
-
-    return if_res
+    return probe
 }
 
-function mlg_expr_ft(m: ptr<Mlg>, e: i32) -> i32
+function mlg_source_arg_ft(m: ptr<Mlg>, e: i32) -> i32 {
+    let probe: i32 = mlg_source_arg_node(m, e)
+    if mlg_kind(m, probe) == AST_IDENT {
+        let l: i32 = mlg_find_local(m, mlg_ns(m, probe), mlg_ne(m, probe))
+        if l >= 0 { return m[0].l_source_ft[l] }
+    }
+    let ft: i32 = mlg_expr_ft(m, probe)
+    if ft == FT_NONE and mlg_kind(m, probe) == AST_BINOP {
+        let lf: i32 = mlg_source_arg_ft(m, m[0].arena.nodes[probe].a)
+        let rf: i32 = mlg_source_arg_ft(m, m[0].arena.nodes[probe].b)
+        if mlg_ft_name_is(m, lf, "i32") == 1 { return lf }
+        if mlg_ft_name_is(m, rf, "i32") == 1 { return rf }
+        if mlg_ft_name_is(m, lf, "u8") == 1 and mlg_ft_name_is(m, rf, "u8") == 1 { return mlg_named_ft(m, 1, "i32") }
+    }
+    if ft == FT_NONE { return mlg_u8_binding_ft(m, probe) }
+    return ft
+}
+
+# A byte can be promoted in an expression or stored in an inferred i32
+# local. An explicit cast starts a new source type for overload selection.
+function mlg_byte_overload_arg(m: ptr<Mlg>, e: i32) -> bool {
+    let probe: i32 = mlg_source_arg_node(m, e)
+    let k: i32 = mlg_kind(m, probe)
+    if k == AST_BINOP {
+        let op: i32 = m[0].arena.nodes[probe].ival
+        if mlg_is_cmp_op(op) == 1 or op == TOK_AMPAMP or op == TOK_BARBAR { return false }
+        return mlg_byte_overload_arg(m, m[0].arena.nodes[probe].a) or mlg_byte_overload_arg(m, m[0].arena.nodes[probe].b)
+    }
+    if k == AST_IDENT {
+        let l: i32 = mlg_find_local(m, mlg_ns(m, probe), mlg_ne(m, probe))
+        if l >= 0 and mlg_ft_name_is(m, m[0].l_source_ft[l], "u8") == 1 { return true }
+    }
+    return mlg_ft_name_is(m, mlg_expr_ft(m, probe), "u8") == 1
+}
+
+function mlg_i64_expr_unsigned(m: ptr<Mlg>, e: i32) -> i32 {
+    let kind: i32 = mlg_kind(m, e)
+    if kind == AST_INT {
+        let mut cls: i32 = 0
+        let bits: u64 = mlg_int_bits(m, e, &cls)
+        if cls == 2 { return 1 }
+        return 0
+    }
+    if kind == AST_UNARY { return mlg_i64_expr_unsigned(m, m[0].arena.nodes[e].a) }
+    if kind == AST_BINOP {
+        let op: i32 = m[0].arena.nodes[e].ival
+        let l: i32 = m[0].arena.nodes[e].a
+        if mlg_i64_expr_unsigned(m, l) == 1 { return 1 }
+        if op != TOK_SHL and op != TOK_SHR { return mlg_i64_expr_unsigned(m, m[0].arena.nodes[e].b) }
+        return 0
+    }
+    let ft: i32 = mlg_expr_ft(m, e)
+    if mlg_ft_name_is(m, ft, "u64") == 1 { return 1 }
+    return 0
+}
 
 function mlg_method_call_node(m: ptr<Mlg>, e: i32) -> i32
 
@@ -2136,21 +2128,43 @@ function mlg_is_span_len(m: ptr<Mlg>, e: i32) -> i32 {
     return mlg_ft_is_span(m, mlg_expr_ft(m, m[0].arena.nodes[e].a))
 }
 
+# How many levels of types a and b agree by name, from the outside in:
+# `ptr<Lexer>` and `ptr<Token>` agree on one.
+function mlg_ft_agree(m: ptr<Mlg>, a: i32, b: i32) -> i32 {
+    let mut x: i32 = a
+    let mut y: i32 = b
+    let mut n: i32 = 0
+    while x >= 0 and y >= 0 and x != AST_NONE and y != AST_NONE {
+        if mlg_kind(m, x) != AST_TYPE or mlg_kind(m, y) != AST_TYPE or mlg_span_eq(m, mlg_ns(m, x), mlg_ne(m, x), mlg_ns(m, y), mlg_ne(m, y)) == 0 {
+            return n
+        }
+        n = n + 1
+        x = m[0].arena.nodes[x].a
+        y = m[0].arena.nodes[y].a
+    }
+    return n
+}
+
 # The overload of function k (a table entry for the call's name) that call
 # e fits best: an argument whose MLIR type equals the parameter's scores
-# 10, plus 1 when the Flow type names agree; an integer literal fits i32
-# best. Ties go to the earlier definition. k itself when not overloaded.
+# 10, plus 1 when the Flow type names agree and 1 more for each level of
+# pointee that does; an integer literal fits i32 best. Ties go to the
+# caller's own module, then to the earlier definition. k itself when not
+# overloaded.
 function mlg_find_fn_call(m: ptr<Mlg>, e: i32, k: i32) -> i32 {
     if k < 0 or m[0].fn_ovl[k] == 0 {
         return k
     }
     let f0: i32 = m[0].fn_node[k]
+    let here: i32 = mlg_module_of(m, mlg_ns(m, e)) + 1
     let mut best: i32 = k
     let mut best_score: i32 = 0 - 1
-    let mut q: i32 = k
+    let mut best_own: i32 = 0
+    let mut q: i32 = 0
     while q < m[0].nfn {
         let g: i32 = m[0].fn_node[q]
-        if m[0].fn_ext[q] == 0 and mlg_span_eq(m, mlg_ns(m, f0), mlg_ne(m, f0), mlg_ns(m, g), mlg_ne(m, g)) == 1 {
+        # Another module's private function is no candidate.
+        if m[0].fn_ext[q] == 0 and (m[0].fn_mod[q] == 0 or m[0].fn_mod[q] == here) and mlg_span_eq(m, mlg_ns(m, f0), mlg_ne(m, f0), mlg_ns(m, g), mlg_ne(m, g)) == 1 {
             let mut score: i32 = 0
             let mut a: i32 = m[0].arena.nodes[e].a
             let mut p: i32 = m[0].arena.nodes[g].a
@@ -2165,7 +2179,8 @@ function mlg_find_fn_call(m: ptr<Mlg>, e: i32, k: i32) -> i32 {
                 p = m[0].arena.nodes[p].next
             }
             if na == np {
-                score = 1
+                # Outweighs any types: another count cannot be called.
+                score = 100000
             }
             a = m[0].arena.nodes[e].a
             p = m[0].arena.nodes[g].a
@@ -2173,7 +2188,19 @@ function mlg_find_fn_call(m: ptr<Mlg>, e: i32, k: i32) -> i32 {
                 let pt: i32 = m[0].arena.nodes[p].a
                 let pmt: i32 = mlg_param_mt(m, pt, p)
                 let amt: i32 = mlg_expr_mt(m, a)
-                if amt == pmt {
+                let aft: i32 = mlg_expr_ft(m, a)
+                let source_ft: i32 = mlg_source_arg_ft(m, a)
+                # sem_check_if_expr uses the then arm for overload selection.
+                # Byte expressions can have i32 source type and u8 storage.
+                # All compatible numeric parameters tie in declaration order
+                # before the chosen argument is converted to its parameter.
+                let byte_arg: bool = mlg_ft_name_is(m, source_ft, "u8") == 1 or
+                    (mlg_ft_name_is(m, source_ft, "i32") == 1 and mlg_byte_overload_arg(m, a))
+                if byte_arg {
+                    if (mlg_is_int_mt(pmt) == 1 and pmt != MT_I1) or mlg_is_float_mt(pmt) == 1 {
+                        score = score + 10
+                    }
+                } elif amt == pmt {
                     score = score + 10
                 } elif mlg_kind(m, a) == AST_FLOAT and mlg_is_float_mt(pmt) == 1 {
                     # A float literal fits f32 as well as f64, as in C.
@@ -2183,21 +2210,18 @@ function mlg_find_fn_call(m: ptr<Mlg>, e: i32, k: i32) -> i32 {
                     # mangled overload takes it with a cast.
                     score = score + 5
                 }
-                if mlg_kind(m, a) == AST_INT and mlg_ft_name_is(m, pt, "i32") == 1 {
+                if !byte_arg and mlg_kind(m, a) == AST_INT and mlg_ft_name_is(m, pt, "i32") == 1 {
                     score = score + 1
                 }
-                let aft: i32 = mlg_expr_ft(m, a)
-                if aft >= 0 and pt != AST_NONE and mlg_kind(m, aft) == AST_TYPE {
-                    if mlg_span_eq(m, mlg_ns(m, aft), mlg_ne(m, aft), mlg_ns(m, pt), mlg_ne(m, pt)) == 1 {
-                        score = score + 1
-                    }
-                }
+                if !byte_arg { score = score + mlg_ft_agree(m, aft, pt) }
                 a = m[0].arena.nodes[a].next
                 p = m[0].arena.nodes[p].next
             }
-            if score > best_score {
+            let own: i32 = if mlg_module_of(m, m[0].arena.nodes[g].start) + 1 == here { 1 } else { 0 }
+            if score > best_score or (score == best_score and own > best_own) {
                 best = q
                 best_score = score
+                best_own = own
             }
         }
         q = q + 1
@@ -2247,12 +2271,38 @@ function mlg_expr_ft(m: ptr<Mlg>, e: i32) -> i32 {
             return mlg_named_ft(m, 4, "bool")
         }
         if uop == TOK_MINUS or uop == TOK_TILDE {
-            return mlg_expr_ft(m, m[0].arena.nodes[e].a)
+            let operand_ft: i32 = mlg_expr_ft(m, m[0].arena.nodes[e].a)
+            if mlg_ft_name_is(m, operand_ft, "u8") == 1 {
+                return mlg_named_ft(m, 1, "i32")
+            }
+            return operand_ft
         }
         return FT_NONE
     }
     if kind == AST_IF_EXPR {
-        return mlg_expr_ft(m, m[0].arena.nodes[e].b)
+        let then_ft: i32 = mlg_expr_ft(m, m[0].arena.nodes[e].b)
+        let else_node: i32 = m[0].arena.nodes[e].c
+        if mlg_ft_name_is(m, then_ft, "u8") == 1 and else_node != AST_NONE {
+            let else_ft: i32 = mlg_expr_ft(m, else_node)
+            if mlg_ft_name_is(m, else_ft, "i8") == 1 or mlg_ft_name_is(m, else_ft, "i16") == 1 or mlg_ft_name_is(m, else_ft, "u16") == 1 { return mlg_named_ft(m, 1, "i32") }
+            if mlg_ft_name_is(m, else_ft, "f32") == 1 or mlg_ft_name_is(m, else_ft, "f64") == 1 { return else_ft }
+            if mlg_ft_name_is(m, else_ft, "u32") == 1 or mlg_ft_name_is(m, else_ft, "i64") == 1 or mlg_ft_name_is(m, else_ft, "u64") == 1 or mlg_ft_name_is(m, else_ft, "i128") == 1 or mlg_ft_name_is(m, else_ft, "u128") == 1 { return else_ft }
+            let mut literal: i32 = else_node
+            if mlg_kind(m, literal) == AST_UNARY and m[0].arena.nodes[literal].ival == TOK_MINUS { literal = m[0].arena.nodes[literal].a }
+            if mlg_kind(m, literal) == AST_INT and mlg_expr_mt(m, literal) == MT_I64 {
+                let mut cls: i32 = 0
+                let bits: u64 = mlg_int_bits(m, literal, &cls)
+                if cls == 2 { return mlg_named_ft(m, 8, "u64") }
+                return mlg_i64_ft(m)
+            }
+            if mlg_ft_name_is(m, else_ft, "i32") == 1 and (mlg_kind(m, else_node) != AST_INT or mlg_expr_mt(m, else_node) == MT_I32) { return mlg_named_ft(m, 1, "i32") }
+            if else_ft == FT_NONE and mlg_expr_mt(m, else_node) == MT_I32 { return mlg_named_ft(m, 1, "i32") }
+            if else_ft == FT_NONE and mlg_expr_mt(m, else_node) == MT_I64 {
+                if mlg_i64_expr_unsigned(m, else_node) == 1 { return mlg_named_ft(m, 8, "u64") }
+                return mlg_i64_ft(m)
+            }
+        }
+        return then_ft
     }
     if kind == AST_IDENT {
         let l: i32 = mlg_find_local(m, mlg_ns(m, e), mlg_ne(m, e))
@@ -2485,6 +2535,9 @@ function mlg_ctor_mt(m: ptr<Mlg>, e: i32) -> i32
 function mlg_libc_sig(m: ptr<Mlg>, ns: i32, ne: i32, pts: ptr<i32>, np: ptr<i32>) -> i32
 function mlg_call_is_libc(m: ptr<Mlg>, e: i32, k: i32) -> i32
 function mlg_sizeof_mt(m: ptr<Mlg>, e: i32) -> i32
+
+function mlg_type_meta_kind(m: ptr<Mlg>, e: i32) -> i32
+function mlg_type_meta_mt(m: ptr<Mlg>, e: i32) -> i32
 function mlg_len_mt(m: ptr<Mlg>, e: i32) -> i32
 
 function mlg_expr_mt(m: ptr<Mlg>, e: i32) -> i32 {
@@ -2506,7 +2559,12 @@ function mlg_expr_mt(m: ptr<Mlg>, e: i32) -> i32 {
     if kind == AST_IF_EXPR {
         # the type mlg_emit_if_expr yields: its then arm's (it was i32, so
         # `(if c { 1.0 - t } else { t }) * w` multiplied with arith.muli)
-        return mlg_expr_mt(m, m[0].arena.nodes[e].b)
+        let then_mt: i32 = mlg_expr_mt(m, m[0].arena.nodes[e].b)
+        if then_mt == MT_I8 {
+            let result_ft: i32 = mlg_expr_ft(m, e)
+            if result_ft >= 0 { return mlg_ft_to_mt(m, result_ft, e) }
+        }
+        return then_mt
     }
     if kind == AST_IDENT {
         if mlg_is_null(m, e) == 1 {
@@ -2567,6 +2625,10 @@ function mlg_expr_mt(m: ptr<Mlg>, e: i32) -> i32 {
         if m[0].arena.nodes[e].ival == TOK_AMP {
             return MT_PTR
         }
+        let uop: i32 = m[0].arena.nodes[e].ival
+        if (uop == TOK_MINUS or uop == TOK_TILDE) and mlg_ft_name_is(m, mlg_expr_ft(m, m[0].arena.nodes[e].a), "u8") == 1 {
+            return MT_I32
+        }
         return mlg_expr_mt(m, m[0].arena.nodes[e].a)
     }
     if kind == AST_CALL and mlg_is_array_ctor(m, e) == 1 {
@@ -2617,6 +2679,10 @@ function mlg_expr_mt(m: ptr<Mlg>, e: i32) -> i32 {
         if mlg_sizeof_mt(m, e) != MT_NONE {
             return MT_I64
         }
+        let meta: i32 = mlg_type_meta_mt(m, e)
+        if meta != MT_NONE {
+            return meta
+        }
         if mlg_span_is(m, mlg_ns(m, e), mlg_ne(m, e), "i32_to_f32") == 1 {
             return MT_F32
         }
@@ -2642,6 +2708,10 @@ function mlg_expr_mt(m: ptr<Mlg>, e: i32) -> i32 {
         }
         # A memref local's element type (Python _memref_element_type).
         let arr: i32 = m[0].arena.nodes[e].a
+        if mlg_kind(m, arr) == AST_ARRAY_LIT or mlg_kind(m, arr) == AST_INDEX {
+            let amt: i32 = mlg_expr_mt(m, arr)
+            if mlg_is_memref_mt(amt) == 1 { return m[0].mr_elem[amt - MT_MEMREF] }
+        }
         if mlg_kind(m, arr) == AST_IDENT {
             let al: i32 = mlg_find_local(m, mlg_ns(m, arr), mlg_ne(m, arr))
             if al >= 0 and mlg_is_memref_mt(m[0].l_mt[al]) == 1 {
@@ -2942,6 +3012,8 @@ function mlg_emit_block(m: ptr<Mlg>, b: i32)
 function mlg_emit_stmt(m: ptr<Mlg>, st: i32)
 
 function mlg_emit_defers(m: ptr<Mlg>, lo: i32, hi: i32)
+
+function mlg_emit_handle_restore(m: ptr<Mlg>, lo: i32, hi: i32)
 
 function mlg_capture_return_defers(m: ptr<Mlg>)
 
@@ -3924,8 +3996,9 @@ function mlg_chain_at(m: ptr<Mlg>, head: i32, idx: i32) -> i32 {
 # Python generate_function_call (user and extern functions).
 function mlg_emit_span_borrow(m: ptr<Mlg>, a: i32) -> i32
 function mlg_emit_memref_lit(m: ptr<Mlg>, e: i32, hint: i32) -> i32
+function mlg_emit_sized(m: ptr<Mlg>, e: i32, ft: i32) -> i32
 function mlg_repeat_count(m: ptr<Mlg>, e: i32) -> i32
-function mlg_emit_repeat_fill(m: ptr<Mlg>, e: i32, rep: i32, hint: i32, la: i32) -> i32
+function mlg_emit_repeat_fill(m: ptr<Mlg>, e: i32, rep: i32, hint: i32, la: i32, want: i32) -> i32
 function mlg_emit_fat_call(m: ptr<Mlg>, e: i32, l: i32, want_value: i32) -> i32
 function mlg_emit_callback_closure(m: ptr<Mlg>, k: i32) -> i32
 function mlg_fn_variadic(m: ptr<Mlg>, k: i32) -> i32
@@ -4089,9 +4162,74 @@ function mlg_sizeof_mt(m: ptr<Mlg>, e: i32) -> i32 {
     return MT_NONE
 }
 
-# sizeof<T>() as i64, the C backend's (int64_t)sizeof(T): the offset of
-# element 1 of a T array based at null.
+# `n` rounded up to a multiple of `al`.
+function mlg_align_up(n: i64, al: i32) -> i64 {
+    let a: i64 = al as i64
+    return (n + a - 1) / a * a
+}
+
+# The size in bytes of a value of type t under the C ABI, and its alignment
+# in al[0]. 0 for a type with no storage layout here (memref, tensor, vector).
+function mlg_layout(m: ptr<Mlg>, t: i32, al: ptr<i32>) -> i64 {
+    al[0] = 1
+    if mlg_is_struct_mt(t) == 1 {
+        let n: i32 = mlg_struct_nfields(m, t - MT_STRUCT)
+        let mut size: i64 = 0
+        let mut widest: i32 = 1
+        let mut i: i32 = 0
+        while i < n {
+            let mut fal: i32 = 1
+            let fsz: i64 = mlg_layout(m, mlg_field_member_mt(m, mlg_struct_field_at(m, t - MT_STRUCT, i)), &fal)
+            if fsz == 0 {
+                return 0
+            }
+            size = mlg_align_up(size, fal) + fsz
+            if fal > widest {
+                widest = fal
+            }
+            i = i + 1
+        }
+        al[0] = widest
+        return mlg_align_up(size, widest)
+    }
+    if mlg_is_llarr_mt(t) == 1 {
+        let esz: i64 = mlg_layout(m, m[0].la_elem[t - MT_LLARR], al)
+        return esz * (m[0].la_n[t - MT_LLARR] as i64)
+    }
+    if t == MT_NONE or t == MT_VOID or t > MT_I128 {
+        return 0
+    }
+    let mut size1: i32 = mlg_mt_bytes(t)
+    if t == MT_PTR and mlg_st32(m) == 1 {
+        size1 = 4
+    }
+    al[0] = size1
+    return size1 as i64
+}
+
+# Bytes per element of an array whose elements have type t.
+function mlg_elem_bytes(m: ptr<Mlg>, t: i32) -> i32 {
+    let mut al: i32 = 1
+    let n: i64 = mlg_layout(m, t, &al)
+    if n == 0 {
+        return mlg_mt_bytes(t)
+    }
+    return n as i32
+}
+
+# sizeof<T>() as i64, the C backend's (int64_t)sizeof(T). On a 64-bit target
+# it is a constant: the module names no data layout, so mlir-translate would
+# fold the size with LLVM's default one, which aligns i64 to 4 bytes. The
+# wasm32 module does name one; there it is the offset of element 1 of a T
+# array based at null.
 function mlg_emit_sizeof(m: ptr<Mlg>, t: i32) -> i32 {
+    if mlg_st32(m) == 0 {
+        let mut al: i32 = 1
+        let n: i64 = mlg_layout(m, t, &al)
+        if n > 0 {
+            return mlg_const_int(m, n as i32, MT_I64)
+        }
+    }
     let z: i32 = mlg_new_val(m, MT_PTR)
     mlg_line(m)
     mlg_v(m, z)
@@ -4196,6 +4334,29 @@ function mlg_alignof_ty(m: ptr<Mlg>, ty: i32) -> i64 {
     return 1
 }
 
+# The FLOWC_TID_* builtin call e names, else FLOWC_TID_NONE.
+function mlg_type_meta_kind(m: ptr<Mlg>, e: i32) -> i32 {
+    return flowc_type_id_builtin_kind(m[0].src, mlg_ns(m, e), mlg_ne(m, e))
+}
+
+# The type of the constant mlg_emit_type_meta gives for call e, else MT_NONE.
+function mlg_type_meta_mt(m: ptr<Mlg>, e: i32) -> i32 {
+    if m[0].arena.nodes[e].b == AST_NONE {
+        return MT_NONE
+    }
+    let kind: i32 = mlg_type_meta_kind(m, e)
+    if kind == FLOWC_TID_NONE {
+        return MT_NONE
+    }
+    if kind == FLOWC_TID_TRANSPORT {
+        return MT_I1
+    }
+    if kind == FLOWC_TID_REVISION or kind == FLOWC_TID_MEMBERS {
+        return MT_I32
+    }
+    return MT_I64
+}
+
 # type identity, member tables, and native64/wasm32 layout certificates (#775).
 # Identity and layout certs are the same constants the C backend emits.
 function mlg_emit_type_meta(m: ptr<Mlg>, e: i32) -> i32 {
@@ -4203,7 +4364,7 @@ function mlg_emit_type_meta(m: ptr<Mlg>, e: i32) -> i32 {
     if ty == AST_NONE {
         return V_NONE
     }
-    let kind: i32 = flowc_type_id_builtin_kind(m[0].src, mlg_ns(m, e), mlg_ne(m, e))
+    let kind: i32 = mlg_type_meta_kind(m, e)
     if kind == FLOWC_TID_NONE {
         return V_NONE
     }
@@ -4625,6 +4786,20 @@ function mlg_find_fn_join(m: ptr<Mlg>, a0: i32, a1: i32, b0: i32, b1: i32) -> i3
     return 0 - 1
 }
 
+# 1 when type node ft is `capability E`, or the bare name of an effect.
+function mlg_ft_is_capability(m: ptr<Mlg>, ft: i32) -> i32 {
+    if ft < 0 or mlg_kind(m, ft) != AST_TYPE {
+        return 0
+    }
+    if m[0].arena.nodes[ft].c == AST_TYPE_CAPABILITY {
+        return 1
+    }
+    if m[0].arena.nodes[ft].a == AST_NONE and mlg_find_effect(m, mlg_ns(m, ft), mlg_ne(m, ft)) >= 0 {
+        return 1
+    }
+    return 0
+}
+
 # The effect a method-call receiver names (Python _method_call_as_effect_call
 # and _resolve_effect_name): *ok gets 1 when the receiver is an effect or a
 # capability-typed local; the result is the effect index, or -1 when the
@@ -4640,14 +4815,9 @@ function mlg_effect_receiver(m: ptr<Mlg>, r: i32, ok: ptr<i32>) -> i32 {
     if l >= 0 {
         let ft: i32 = m[0].l_ft[l]
         if ft >= 0 and mlg_kind(m, ft) == AST_TYPE {
-            if m[0].arena.nodes[ft].c == AST_TYPE_CAPABILITY {
+            if mlg_ft_is_capability(m, ft) == 1 {
                 ok[0] = 1
                 return mlg_find_effect(m, mlg_ns(m, ft), mlg_ne(m, ft))
-            }
-            let te: i32 = mlg_find_effect(m, mlg_ns(m, ft), mlg_ne(m, ft))
-            if te >= 0 and m[0].arena.nodes[ft].a == AST_NONE {
-                ok[0] = 1
-                return te
             }
         }
         return 0 - 1
@@ -5040,6 +5210,10 @@ function mlg_emit_call(m: ptr<Mlg>, e: i32, want_value: i32) -> i32 {
     if mlg_is_pipe_find(m, e) == 1 {
         return mlg_emit_pipe_find(m, e)
     }
+    let tmv: i32 = mlg_emit_type_meta(m, e)
+    if tmv != V_NONE {
+        return tmv
+    }
     if m[0].arena.nodes[e].b != AST_NONE or m[0].arena.nodes[e].ival != 0 {
         mlg_refuse(m, e, "generic call or range sum")
         return V_NONE
@@ -5173,10 +5347,6 @@ function mlg_emit_call(m: ptr<Mlg>, e: i32, want_value: i32) -> i32 {
         let szt: i32 = mlg_sizeof_mt(m, e)
         if szt != MT_NONE {
             return mlg_emit_sizeof(m, szt)
-        }
-        let tmv: i32 = mlg_emit_type_meta(m, e)
-        if tmv != V_NONE {
-            return tmv
         }
         if mlg_span_is(m, ns, ne, "flow_panic") == 1 and mlg_chain_len(m, m[0].arena.nodes[e].a) == 1 {
             # The trap an invariant lowers to: the message on stderr, exit 1.
@@ -5335,9 +5505,9 @@ function mlg_emit_call(m: ptr<Mlg>, e: i32, want_value: i32) -> i32 {
                         # `recv.f(...)` where f takes `self: ptr<S>`: the
                         # receiver is passed by address, as in C.
                         vals[ai] = mlg_emit_addr(m, an)
-                    } elif ai < np and mlg_kind(m, an) == AST_ARRAY_LIT and mlg_is_memref_mt(exp[ai]) == 1 {
-                        # The literal takes the parameter's element type.
-                        vals[ai] = mlg_emit_memref_lit(m, an, m[0].mr_elem[exp[ai] - MT_MEMREF])
+                    } elif ai < np and mlg_kind(m, an) == AST_ARRAY_LIT {
+                        # The callee reads the parameter's full size.
+                        vals[ai] = mlg_emit_sized(m, an, m[0].arena.nodes[pn2].a)
                     } else {
                         vals[ai] = mlg_emit_expr(m, an)
                     }
@@ -5345,6 +5515,17 @@ function mlg_emit_call(m: ptr<Mlg>, e: i32, want_value: i32) -> i32 {
             }
         }
         j = j + 1
+    }
+    # Trailing capability parameters a call leaves out come from the
+    # handlers in force (flowc_cgen_emit_implicit_caps in the C backend).
+    while nmin == j and j < np and mlg_ft_is_capability(m, m[0].arena.nodes[mlg_chain_at(m, params, j)].a) == 1 {
+        vals[j] = mlg_new_val(m, MT_PTR)
+        mlg_line(m)
+        mlg_v(m, vals[j])
+        mlg_s(m, " = llvm.mlir.zero : !llvm.ptr")
+        mlg_nl(m)
+        j = j + 1
+        nmin = j
     }
     if composite == 1 {
         let mut q: i32 = 0
@@ -5378,6 +5559,8 @@ function mlg_emit_call(m: ptr<Mlg>, e: i32, want_value: i32) -> i32 {
     let mut cpb_src: array<i32, 8> = [0, 0, 0, 0, 0, 0, 0, 0]
     let mut cpb_tmp: array<i32, 8> = [0, 0, 0, 0, 0, 0, 0, 0]
     let mut cpb_bytes: array<i32, 8> = [0, 0, 0, 0, 0, 0, 0, 0]
+    let mut cpb_rows: array<i32, 8> = [0, 0, 0, 0, 0, 0, 0, 0]
+    let mut cpb_la: array<i32, 8> = [0, 0, 0, 0, 0, 0, 0, 0]
     let mut ncpb: i32 = 0
     let mut c: i32 = 0
     while c < nmin {
@@ -5392,7 +5575,7 @@ function mlg_emit_call(m: ptr<Mlg>, e: i32, want_value: i32) -> i32 {
             let tmt: i32 = mlg_memref_of(m, m[0].la_elem[atag - MT_LLARR], an)
             let tmp: i32 = mlg_emit_memref_buf(m, tmt, an, 0)
             let tptr: i32 = mlg_cast(m, tmp, tmt, MT_PTR)
-            let nbytes: i32 = an * mlg_mt_bytes(m[0].la_elem[atag - MT_LLARR])
+            let nbytes: i32 = an * mlg_elem_bytes(m, m[0].la_elem[atag - MT_LLARR])
             mlg_emit_memcpy(m, tptr, vals[c], nbytes)
             cpb_src[ncpb] = vals[c]
             cpb_tmp[ncpb] = tptr
@@ -5400,6 +5583,17 @@ function mlg_emit_call(m: ptr<Mlg>, e: i32, want_value: i32) -> i32 {
             ncpb = ncpb + 1
             vals[c] = tmp
             actual = tmt
+        } elif actual == MT_PTR and atag != 0 and ncpb < 8 and mlg_rows_match(m, exp[c], atag) == 1 {
+            # A nested array: its rows are memrefs of their own.
+            let grid: i32 = mlg_emit_memref_buf(m, exp[c], m[0].la_n[atag - MT_LLARR], 0)
+            mlg_copy_rows(m, grid, exp[c], vals[c], atag, 0)
+            cpb_src[ncpb] = vals[c]
+            cpb_tmp[ncpb] = grid
+            cpb_rows[ncpb] = exp[c]
+            cpb_la[ncpb] = atag
+            ncpb = ncpb + 1
+            vals[c] = grid
+            actual = exp[c]
         }
         if actual != exp[c] {
             if (actual == MT_INDEX and exp[c] == MT_I32) or (actual == MT_I32 and exp[c] == MT_INDEX) {
@@ -5446,7 +5640,7 @@ function mlg_emit_call(m: ptr<Mlg>, e: i32, want_value: i32) -> i32 {
     } else {
         mlg_s(m, "func.call @")
     }
-    if flowc_noalias_call_use_clone(m[0].arena, m[0].src, e) == 1 {
+    if mlg_fn_needs_clone(m, flowc_noalias_callee(m[0].arena, m[0].src, e)) == 1 and flowc_noalias_call_use_clone(m[0].arena, m[0].src, e) == 1 {
         mlg_s(m, "__flowc_na_")
     }
     mlg_put_fn_sym(m, k, mlg_libc_mode(m, k))
@@ -5490,7 +5684,11 @@ function mlg_emit_call(m: ptr<Mlg>, e: i32, want_value: i32) -> i32 {
     mlg_nl(m)
     let mut cb: i32 = 0
     while cb < ncpb {
-        mlg_emit_memcpy(m, cpb_src[cb], cpb_tmp[cb], cpb_bytes[cb])
+        if cpb_rows[cb] != 0 {
+            mlg_copy_rows(m, cpb_tmp[cb], cpb_rows[cb], cpb_src[cb], cpb_la[cb], 1)
+        } else {
+            mlg_emit_memcpy(m, cpb_src[cb], cpb_tmp[cb], cpb_bytes[cb])
+        }
         cb = cb + 1
     }
     if ret == MT_VOID {
@@ -6691,12 +6889,33 @@ function mlg_emit_in(m: ptr<Mlg>, e: i32, l: i32, r: i32, lv: i32, rv: i32) -> i
     return res
 }
 
+function mlg_const_array_global(m: ptr<Mlg>, c: i32) -> i32
+function mlg_const_array_mark_used(m: ptr<Mlg>, c: i32)
+
 function mlg_emit_index(m: ptr<Mlg>, e: i32) -> i32 {
     if m[0].arena.nodes[e].ival != 0 {
         return mlg_emit_slice(m, e)
     }
     let arr: i32 = m[0].arena.nodes[e].a
-    let av: i32 = mlg_emit_expr(m, arr)
+    let mut av: i32 = V_NONE
+    if mlg_kind(m, arr) == AST_IDENT and mlg_find_local(m, mlg_ns(m, arr), mlg_ne(m, arr)) < 0 {
+        let ck: i32 = mlg_find_const(m, mlg_ns(m, arr), mlg_ne(m, arr))
+        if ck >= 0 {
+            let c: i32 = m[0].c_node[ck]
+            if mlg_const_array_global(m, c) == 1 {
+                mlg_const_array_mark_used(m, c)
+                av = mlg_new_val(m, MT_PTR)
+                mlg_line(m)
+                mlg_v(m, av)
+                mlg_s(m, " = llvm.mlir.addressof @")
+                mlg_span(m, mlg_ns(m, c), mlg_ne(m, c))
+                mlg_s(m, " : !llvm.ptr")
+                mlg_nl(m)
+                m[0].v_llarr[av] = mlg_llarr_from_ft(m, m[0].arena.nodes[c].a, c)
+            }
+        }
+    }
+    if av == V_NONE { av = mlg_emit_expr(m, arr) }
     let ie: i32 = m[0].arena.nodes[e].b
     let iv: i32 = mlg_emit_expr(m, ie)
     let it: i32 = mlg_index_type(m, ie, iv)
@@ -6951,6 +7170,23 @@ function mlg_emit_field_n(m: ptr<Mlg>, e: i32, obj: i32, fs: i32, fe: i32) -> i3
             }
         }
     }
+    if mlg_ft_is_array(m, fty) == 1 and mlg_llarr_from_field_ft(m, fty, e) != MT_NONE {
+        # `make().a`: an array is used through its address, so it gets one.
+        let la3: i32 = mlg_llarr_from_field_ft(m, fty, e)
+        let whole: i32 = mlg_new_val(m, la3)
+        mlg_line(m)
+        mlg_v(m, whole)
+        mlg_s(m, " = llvm.extractvalue ")
+        mlg_v(m, ov)
+        mlg_s(m, "[")
+        mlg_i(m, idx)
+        mlg_s(m, "] : ")
+        mlg_put_type(m, st)
+        mlg_nl(m)
+        let slot: i32 = mlg_alloca_store(m, whole, la3)
+        m[0].v_llarr[slot] = la3
+        return slot
+    }
     let r2: i32 = mlg_new_val(m, ft3)
     mlg_line(m)
     mlg_v(m, r2)
@@ -6991,6 +7227,8 @@ function mlg_zero(m: ptr<Mlg>, t: i32) -> i32 {
     return v
 }
 
+function mlg_emit_llarr_value(m: ptr<Mlg>, e: i32, la: i32) -> i32
+
 function mlg_emit_llarr_aggregate(m: ptr<Mlg>, lit: i32, la: i32) -> i32 {
     let et: i32 = m[0].la_elem[la - MT_LLARR]
     let mut agg: i32 = mlg_new_val(m, la)
@@ -7007,6 +7245,9 @@ function mlg_emit_llarr_aggregate(m: ptr<Mlg>, lit: i32, la: i32) -> i32 {
         if mlg_is_llarr_mt(et) == 1 and mlg_kind(m, el) == AST_ARRAY_LIT and m[0].arena.nodes[el].b == AST_NONE {
             # A row of an array of arrays (#1861).
             v = mlg_emit_llarr_aggregate(m, el, et)
+            vt = et
+        } elif mlg_is_llarr_mt(et) == 1 {
+            v = mlg_emit_llarr_value(m, el, et)
             vt = et
         } else {
             v = mlg_emit_expr(m, el)
@@ -7032,6 +7273,144 @@ function mlg_emit_llarr_aggregate(m: ptr<Mlg>, lit: i32, la: i32) -> i32 {
         el = m[0].arena.nodes[el].next
     }
     return agg
+}
+
+# Array expression e as a value of type la, an !llvm.array: what a struct field
+# of an array type holds.
+function mlg_emit_llarr_value(m: ptr<Mlg>, e: i32, la: i32) -> i32 {
+    if mlg_kind(m, e) == AST_ARRAY_LIT {
+        if mlg_is_llarr_mt(la) == 0 {
+            mlg_refuse(m, e, "array literal for a struct field of this type")
+            return V_NONE
+        }
+        if m[0].arena.nodes[e].b != AST_NONE {
+            # [v; N]: fill an alloca, load the value.
+            return mlg_load(m, mlg_emit_repeat_fill(m, e, mlg_repeat_count(m, e), MT_NONE, la, -1), la)
+        }
+        # Python _generate_llvm_array_aggregate: an inline array value.
+        return mlg_emit_llarr_aggregate(m, e, la)
+    }
+    let et: i32 = m[0].la_elem[la - MT_LLARR]
+    if mlg_kind(m, e) == AST_IF_EXPR and (mlg_is_int_mt(et) == 1 or mlg_is_float_mt(et) == 1) {
+        # The arms may hold their arrays differently; a memref takes either.
+        let row: i32 = mlg_memref_of(m, et, m[0].la_n[la - MT_LLARR])
+        return mlg_llarr_loaded(m, mlg_emit_if_expr(m, e, row), row, la)
+    }
+    let v: i32 = mlg_emit_expr(m, e)
+    if m[0].err != 0 {
+        return V_NONE
+    }
+    return mlg_llarr_loaded(m, v, mlg_val_mt(m, v, e), la)
+}
+
+function mlg_row_store(m: ptr<Mlg>, dst: i32, mt: i32, ix: i32, value: i32)
+
+# 1 when memref type mt holds rows, itself memrefs, of the sizes and element
+# type of the nested !llvm.array la.
+function mlg_rows_match(m: ptr<Mlg>, mt: i32, la: i32) -> i32 {
+    if mlg_is_memref_mt(mt) == 0 or mlg_is_llarr_mt(la) == 0 or m[0].mr_n[mt - MT_MEMREF] != m[0].la_n[la - MT_LLARR] {
+        return 0
+    }
+    let et: i32 = m[0].mr_elem[mt - MT_MEMREF]
+    let le: i32 = m[0].la_elem[la - MT_LLARR]
+    if mlg_is_memref_mt(et) == 0 or mlg_is_llarr_mt(le) == 0 {
+        return 0
+    }
+    if m[0].mr_elem[et - MT_MEMREF] == m[0].la_elem[le - MT_LLARR] and m[0].mr_n[et - MT_MEMREF] == m[0].la_n[le - MT_LLARR] {
+        return 1
+    }
+    return mlg_rows_match(m, et, le)
+}
+
+# Copy between the array of rows `grid` (type mt) and the storage at p (type
+# la). back 0 allocates each row and fills it; 1 writes the rows to p.
+function mlg_copy_rows(m: ptr<Mlg>, grid: i32, mt: i32, p: i32, la: i32, back: i32) {
+    let et: i32 = m[0].mr_elem[mt - MT_MEMREF]
+    let le: i32 = m[0].la_elem[la - MT_LLARR]
+    let n: i32 = m[0].la_n[le - MT_LLARR]
+    let c0: i32 = mlg_idx_const(m, 0)
+    let cn: i32 = mlg_idx_const(m, m[0].la_n[la - MT_LLARR])
+    let c1: i32 = mlg_idx_const(m, 1)
+    let iv: i32 = mlg_new_val(m, MT_INDEX)
+    mlg_line(m)
+    mlg_s(m, "scf.for ")
+    mlg_v(m, iv)
+    mlg_s(m, " = ")
+    mlg_v(m, c0)
+    mlg_s(m, " to ")
+    mlg_v(m, cn)
+    mlg_s(m, " step ")
+    mlg_v(m, c1)
+    mlg_s(m, " {")
+    mlg_nl(m)
+    m[0].ind = m[0].ind + 1
+    let at: i32 = mlg_cast(m, iv, MT_INDEX, MT_I64)
+    let rp: i32 = mlg_new_val(m, MT_PTR)
+    mlg_line(m)
+    mlg_v(m, rp)
+    mlg_s(m, " = llvm.getelementptr ")
+    mlg_v(m, p)
+    mlg_s(m, "[0, ")
+    mlg_v(m, at)
+    mlg_s(m, "] : (!llvm.ptr, i64) -> !llvm.ptr, ")
+    mlg_put_type(m, la)
+    mlg_nl(m)
+    let mut row: i32 = V_NONE
+    if back == 0 {
+        row = mlg_emit_memref_buf(m, et, n, 0)
+        mlg_row_store(m, grid, mt, iv, row)
+    } else {
+        row = mlg_new_val(m, et)
+        mlg_line(m)
+        mlg_v(m, row)
+        mlg_s(m, " = memref.load ")
+        mlg_v(m, grid)
+        mlg_s(m, "[")
+        mlg_v(m, iv)
+        mlg_s(m, "] : ")
+        mlg_put_type(m, mt)
+        mlg_nl(m)
+    }
+    if mlg_is_llarr_mt(m[0].la_elem[le - MT_LLARR]) == 1 {
+        mlg_copy_rows(m, row, et, rp, le, back)
+    } else {
+        let bytes: i32 = n * mlg_elem_bytes(m, m[0].la_elem[le - MT_LLARR])
+        let flat: i32 = mlg_cast(m, row, et, MT_PTR)
+        if back == 0 {
+            mlg_emit_memcpy(m, flat, rp, bytes)
+        } else {
+            mlg_emit_memcpy(m, rp, flat, bytes)
+        }
+    }
+    m[0].ind = m[0].ind - 1
+    mlg_line(m)
+    mlg_s(m, "}")
+    mlg_nl(m)
+}
+
+# Array v of type vt as a value of type la.
+function mlg_llarr_loaded(m: ptr<Mlg>, v: i32, vt: i32, la: i32) -> i32 {
+    if vt == MT_PTR or mlg_vllarr(m, v) != 0 {
+        # An array value is the address of its storage, whatever type its
+        # expression has.
+        return mlg_load(m, v, la)
+    }
+    let mt: i32 = mlg_vty(m, v)
+    if mlg_is_memref_mt(mt) == 0 or mlg_is_llarr_mt(la) == 0 {
+        return mlg_cast(m, v, vt, la)
+    }
+    let et: i32 = m[0].mr_elem[mt - MT_MEMREF]
+    if mlg_is_memref_mt(et) == 0 {
+        # One contiguous buffer, laid out as the !llvm.array is.
+        return mlg_load(m, mlg_cast(m, v, mt, MT_PTR), la)
+    }
+    if mlg_rows_match(m, mt, la) == 1 {
+        # Rows held by descriptor are gathered into one buffer.
+        let whole_p: i32 = mlg_emit_llarr_buf(m, la)
+        mlg_copy_rows(m, v, mt, whole_p, la, 1)
+        return mlg_load(m, whole_p, la)
+    }
+    return mlg_cast(m, v, mt, la)
 }
 
 # Python generate_struct_literal (LLVM struct path).
@@ -7067,27 +7446,13 @@ function mlg_emit_struct_lit(m: ptr<Mlg>, e: i32) -> i32 {
         let mut val: i32 = V_NONE
         if pv != AST_NONE {
             let mut vt: i32 = MT_NONE
-            if mlg_kind(m, pv) == AST_ARRAY_LIT and m[0].arena.nodes[pv].b != AST_NONE and mlg_is_llarr_mt(fmt) == 1 {
-                # [v; N] for an array field: fill an alloca, load the value.
-                let rp: i32 = mlg_emit_repeat_fill(m, pv, mlg_repeat_count(m, pv), MT_NONE, fmt)
-                val = mlg_load(m, rp, fmt)
+            if mlg_kind(m, pv) == AST_ARRAY_LIT or mlg_is_llarr_mt(fmt) == 1 {
+                val = mlg_emit_llarr_value(m, pv, fmt)
                 vt = fmt
-            } elif mlg_kind(m, pv) == AST_ARRAY_LIT {
-                if mlg_is_llarr_mt(fmt) == 0 or m[0].arena.nodes[pv].b != AST_NONE {
-                    mlg_refuse(m, pv, "array literal for a struct field of this type")
-                    return V_NONE
-                }
-                # Python _generate_llvm_array_aggregate: an inline array value.
-                val = mlg_emit_llarr_aggregate(m, pv, fmt)
-                vt = fmt
+                if m[0].err != 0 { return V_NONE }
             } else {
                 val = mlg_emit_expr(m, pv)
                 vt = mlg_val_mt(m, val, pv)
-                if mlg_is_llarr_mt(fmt) == 1 and vt == MT_PTR {
-                    let ld: i32 = mlg_load(m, val, fmt)
-                    val = ld
-                    vt = fmt
-                }
             }
             if vt != fmt {
                 val = mlg_cast(m, val, vt, fmt)
@@ -7252,6 +7617,11 @@ function mlg_emit_logic(m: ptr<Mlg>, e: i32, is_or: i32) -> i32 {
 function mlg_is_unsigned_expr(m: ptr<Mlg>, e: i32, v: i32) -> i32 {
     if mlg_vuns(m, v) == 1 {
         return 1
+    }
+    if mlg_kind(m, e) == AST_BINOP and (m[0].arena.nodes[e].ival == TOK_SHL or m[0].arena.nodes[e].ival == TOK_SHR) {
+        let lhs: i32 = m[0].arena.nodes[e].a
+        if mlg_expr_mt(m, lhs) == MT_I8 { return 0 }
+        return mlg_is_unsigned_expr(m, lhs, V_NONE)
     }
     return mlg_ft_unsigned(m, mlg_expr_ft(m, e))
 }
@@ -7836,6 +8206,9 @@ function mlg_emit_binop(m: ptr<Mlg>, e: i32) -> i32 {
     }
     let lt: i32 = mlg_expr_mt(m, l)
     let rt: i32 = mlg_expr_mt(m, r)
+    # Both operands promote to nonnegative i32 values. Their quotient is
+    # identical for signed and unsigned division when the divisor is nonzero.
+    let byte_division: i32 = if op == TOK_SLASH and lt == MT_I8 and rt == MT_I8 and mlg_vty(m, lv) == MT_I8 and mlg_vty(m, rv) == MT_I8 and mlg_vuns(m, lv) == 1 and mlg_vuns(m, rv) == 1 { 1 } else { 0 }
     let mut is_float: i32 = 0
     if mlg_text_has_f3264(m, lt, 0) == 1 or mlg_text_has_f3264(m, rt, 0) == 1 {
         is_float = 1
@@ -7858,6 +8231,8 @@ function mlg_emit_binop(m: ptr<Mlg>, e: i32) -> i32 {
             }
         }
     } else {
+        if lt == MT_I8 and mlg_kind(m, l) != AST_UNARY and mlg_ft_unsigned(m, mlg_expr_ft(m, l)) == 1 { mlg_set_vuns(m, lv, 1) }
+        if rt == MT_I8 and mlg_kind(m, r) != AST_UNARY and mlg_ft_unsigned(m, mlg_expr_ft(m, r)) == 1 { mlg_set_vuns(m, rv, 1) }
         if lt != ot {
             lv = mlg_cast(m, lv, lt, ot)
         }
@@ -7866,8 +8241,12 @@ function mlg_emit_binop(m: ptr<Mlg>, e: i32) -> i32 {
         }
     }
     let mut uns: i32 = 0
-    if mlg_is_unsigned_expr(m, l, lv) == 1 or mlg_is_unsigned_expr(m, r, rv) == 1 {
+    if (mlg_is_unsigned_expr(m, l, lv) == 1 and (lt != MT_I8 or ot != MT_I32)) or (mlg_is_unsigned_expr(m, r, rv) == 1 and (rt != MT_I8 or ot != MT_I32)) {
         uns = 1
+    }
+    if op == TOK_SHL or op == TOK_SHR {
+        uns = 0
+        if mlg_is_unsigned_expr(m, l, lv) == 1 and (lt != MT_I8 or ot != MT_I32) { uns = 1 }
     }
     if mlg_checks(m) == 1 and is_float == 0 and is_vec == 0 and mlg_is_int_mt(ot) == 1 and ot != MT_I1 {
         # The C backend's FLOW_CHECKED_DIV / _MOD / _SHL / _SHR.
@@ -7966,7 +8345,7 @@ function mlg_emit_binop(m: ptr<Mlg>, e: i32) -> i32 {
                         if is_float == 1 {
                             mlg_s(m, "arith.divf ")
                         } else {
-                            if uns == 1 { mlg_s(m, "arith.divui ") } else { mlg_s(m, "arith.divsi ") }
+                            if uns == 1 or byte_division == 1 { mlg_s(m, "arith.divui ") } else { mlg_s(m, "arith.divsi ") }
                         }
                     } else {
                         if op == TOK_PERCENT {
@@ -8031,8 +8410,14 @@ function mlg_emit_unary(m: ptr<Mlg>, e: i32) -> i32 {
         mlg_refuse(m, e, "dbg or expect")
         return V_NONE
     }
-    let av: i32 = mlg_emit_expr(m, a)
-    let t: i32 = mlg_val_mt(m, av, a)
+    let mut av: i32 = mlg_emit_expr(m, a)
+    let mut t: i32 = mlg_val_mt(m, av, a)
+    if (op == TOK_MINUS or op == TOK_TILDE) and t == MT_I8 and mlg_ft_name_is(m, mlg_expr_ft(m, a), "u8") == 1 {
+        mlg_set_vuns(m, av, 1)
+        av = mlg_cast(m, av, t, MT_I32)
+        t = MT_I32
+        mlg_set_vuns(m, av, 0)
+    }
     if op == TOK_MINUS and mlg_cplx_kind(m, t) != 0 {
         let ce: i32 = mlg_cplx_elem(m, t)
         let nr: i32 = mlg_cplx_op(m, "arith.negf", mlg_cplx_part(m, av, t, 0), V_NONE, ce)
@@ -8271,6 +8656,14 @@ function mlg_emit_addr(m: ptr<Mlg>, a: i32) -> i32 {
         let ne: i32 = mlg_ne(m, a)
         let l: i32 = mlg_find_local(m, ns, ne)
         if l >= 0 {
+            if m[0].l_llarr[l] != 0 and m[0].l_mt[l] == MT_PTR and mlg_ft_is_array(m, m[0].l_ft[l]) == 1 {
+                # The local holds the address of the array's storage, and
+                # that is what `&a` means in C.
+                if m[0].l_alloca[l] != V_NONE {
+                    return mlg_load(m, m[0].l_alloca[l], MT_PTR)
+                }
+                return m[0].l_ssa[l]
+            }
             if m[0].l_alloca[l] != V_NONE {
                 return m[0].l_alloca[l]
             }
@@ -8327,7 +8720,7 @@ function mlg_emit_cast_expr(m: ptr<Mlg>, e: i32) -> i32 {
         mlg_refuse(m, e, "cast target type")
         return V_NONE
     }
-    if mlg_ft_unsigned(m, mlg_expr_ft(m, a)) == 1 {
+    if mlg_is_unsigned_expr(m, a, v) == 1 {
         mlg_set_vuns(m, v, 1)
     }
     let tu: i32 = mlg_ft_unsigned(m, tt)
@@ -8388,7 +8781,19 @@ function mlg_load_const(m: ptr<Mlg>, k: i32) -> i32 {
     if mlg_const_inline(m, c) == 1 {
         let init: i32 = m[0].arena.nodes[c].b
         let want: i32 = mlg_const_mt(m, k)
-        let iv: i32 = mlg_emit_expr(m, init)
+        let mut iv: i32 = V_NONE
+        # A module const initializer resolves names at module scope, never
+        # through an inner local that shadows a name in the initializer.
+        let saved_nloc: i32 = m[0].nloc
+        m[0].nloc = 0
+        if mlg_kind(m, init) == AST_ARRAY_LIT and mlg_is_memref_mt(want) == 1 {
+            m[0].lit_want = m[0].mr_n[want - MT_MEMREF]
+            iv = mlg_emit_memref_lit(m, init, m[0].mr_elem[want - MT_MEMREF])
+            m[0].lit_want = 0 - 1
+        } else {
+            iv = mlg_emit_expr(m, init)
+        }
+        m[0].nloc = saved_nloc
         let mut it: i32 = mlg_vty(m, iv)
         if it == MT_NONE {
             it = mlg_expr_mt(m, init)
@@ -8478,7 +8883,20 @@ function mlg_if_expr_num(t: i32) -> i32 {
     return 0
 }
 
-function mlg_emit_if_expr(m: ptr<Mlg>, e: i32) -> i32 {
+function mlg_array_item(m: ptr<Mlg>, e: i32, hint: i32) -> i32
+function mlg_fill_row(m: ptr<Mlg>, dst: i32, src: i32, mt: i32, ft: i32)
+
+# Both arms must yield the declared row type. A named source may need
+# conversion even though a literal arm already took the contextual type.
+function mlg_if_arm(m: ptr<Mlg>, e: i32, row: i32) -> i32 {
+    let v: i32 = mlg_array_item(m, e, row)
+    if row == MT_NONE or mlg_vty(m, v) == row or m[0].err != 0 { return v }
+    let tmp: i32 = mlg_emit_memref_buf(m, row, m[0].mr_n[row - MT_MEMREF], 0)
+    mlg_fill_row(m, tmp, v, row, mlg_expr_ft(m, e))
+    return tmp
+}
+
+function mlg_emit_if_expr(m: ptr<Mlg>, e: i32, row: i32) -> i32 {
     let ce: i32 = m[0].arena.nodes[e].a
     let te: i32 = m[0].arena.nodes[e].b
     let ee: i32 = m[0].arena.nodes[e].c
@@ -8505,7 +8923,7 @@ function mlg_emit_if_expr(m: ptr<Mlg>, e: i32) -> i32 {
         mlg_nl(m)
         cv = c
     }
-    let rt: i32 = mlg_expr_mt(m, te)
+    let rt: i32 = if row != MT_NONE { row } else { mlg_expr_mt(m, e) }
     let res: i32 = mlg_new_val(m, rt)
     mlg_line(m)
     mlg_v(m, res)
@@ -8516,7 +8934,7 @@ function mlg_emit_if_expr(m: ptr<Mlg>, e: i32) -> i32 {
     mlg_s(m, ") {")
     mlg_nl(m)
     m[0].ind = m[0].ind + 1
-    let mut tv: i32 = mlg_emit_expr(m, te)
+    let mut tv: i32 = mlg_if_arm(m, te, row)
     let mut tt: i32 = mlg_vty(m, tv)
     if tt == MT_NONE {
         tt = rt
@@ -8524,6 +8942,7 @@ function mlg_emit_if_expr(m: ptr<Mlg>, e: i32) -> i32 {
     # Both arms yield the result type: a literal arm such as `0.0` is f64
     # while the other reads an f32 (`if p != null { a[i] } else { 0.0 }`).
     if tt != rt and mlg_if_expr_num(tt) == 1 and mlg_if_expr_num(rt) == 1 {
+        if mlg_ft_unsigned(m, mlg_expr_ft(m, te)) == 1 { mlg_set_vuns(m, tv, 1) }
         tv = mlg_cast(m, tv, tt, rt)
         tt = rt
     }
@@ -8538,12 +8957,13 @@ function mlg_emit_if_expr(m: ptr<Mlg>, e: i32) -> i32 {
     mlg_s(m, "} else {")
     mlg_nl(m)
     m[0].ind = m[0].ind + 1
-    let mut ev: i32 = mlg_emit_expr(m, ee)
+    let mut ev: i32 = mlg_if_arm(m, ee, row)
     let mut et: i32 = mlg_vty(m, ev)
     if et == MT_NONE {
         et = tt
     }
     if et != tt and mlg_if_expr_num(et) == 1 and mlg_if_expr_num(tt) == 1 {
+        if mlg_ft_unsigned(m, mlg_expr_ft(m, ee)) == 1 { mlg_set_vuns(m, ev, 1) }
         ev = mlg_cast(m, ev, et, tt)
         et = tt
     }
@@ -8558,6 +8978,7 @@ function mlg_emit_if_expr(m: ptr<Mlg>, e: i32) -> i32 {
     mlg_s(m, "}")
     mlg_nl(m)
     mlg_set_vty(m, res, tt)
+    if mlg_ft_unsigned(m, mlg_expr_ft(m, e)) == 1 { mlg_set_vuns(m, res, 1) }
     return res
 }
 
@@ -8804,13 +9225,19 @@ function mlg_capture_info(m: ptr<Mlg>, ns: i32, ne: i32, mt: ptr<i32>, ft: ptr<i
     return 0
 }
 
+function mlg_load_local(m: ptr<Mlg>, l: i32) -> i32 {
+    if m[0].l_alloca[l] != V_NONE {
+        let v: i32 = mlg_load(m, m[0].l_alloca[l], m[0].l_mt[l])
+        if mlg_ft_name_is(m, m[0].l_ft[l], "u8") == 1 { mlg_set_vuns(m, v, 1) }
+        return v
+    }
+    return m[0].l_ssa[l]
+}
+
 function mlg_capture_value(m: ptr<Mlg>, ns: i32, ne: i32) -> i32 {
     let l: i32 = mlg_find_local(m, ns, ne)
     if l >= 0 {
-        if m[0].l_alloca[l] != V_NONE {
-            return mlg_load(m, m[0].l_alloca[l], m[0].l_mt[l])
-        }
-        return m[0].l_ssa[l]
+        return mlg_load_local(m, l)
     }
     let ck: i32 = mlg_find_const(m, ns, ne)
     if ck >= 0 {
@@ -9002,7 +9429,7 @@ function mlg_emit_callback_closure(m: ptr<Mlg>, k: i32) -> i32 {
         m[0].len = 0
         m[0].cap = 65536
         mlg_s(m, "  func.func @__flow_callback_")
-        mlg_span(m, mlg_ns(m, f), mlg_ne(m, f))
+        mlg_put_fn_sym(m, k, 0)
         mlg_s(m, "(%env: !llvm.ptr")
         let mut p: i32 = m[0].arena.nodes[f].a
         let mut i: i32 = 0
@@ -9064,7 +9491,7 @@ function mlg_emit_callback_closure(m: ptr<Mlg>, k: i32) -> i32 {
     mlg_line(m)
     mlg_v(m, fv)
     mlg_s(m, " = func.constant @__flow_callback_")
-    mlg_span(m, mlg_ns(m, f), mlg_ne(m, f))
+    mlg_put_fn_sym(m, k, 0)
     mlg_s(m, " : ")
     mlg_put_fn_sym_type(m, k, 1)
     mlg_nl(m)
@@ -9264,6 +9691,52 @@ function mlg_emit_fat_call(m: ptr<Mlg>, e: i32, l: i32, want_value: i32) -> i32 
     return r
 }
 
+# The bytes of an environment holding n captures of types ts, as a size_t of
+# type szt (see mlg_emit_sizeof on why a 64-bit target gets a constant).
+function mlg_emit_env_size(m: ptr<Mlg>, ts: ptr<i32>, n: i32, szt: i32, szs: string) -> i32 {
+    let mut size: i64 = 0
+    let mut widest: i32 = 1
+    let mut known: i32 = if mlg_st32(m) == 0 { 1 } else { 0 }
+    let mut i: i32 = 0
+    while i < n {
+        let mut al: i32 = 1
+        let one: i64 = mlg_layout(m, ts[i], &al)
+        if one == 0 {
+            known = 0
+        }
+        size = mlg_align_up(size, al) + one
+        if al > widest {
+            widest = al
+        }
+        i = i + 1
+    }
+    if known == 1 {
+        return mlg_const_int(m, mlg_align_up(size, widest) as i32, szt)
+    }
+    let nul: i32 = mlg_new_val(m, MT_PTR)
+    mlg_line(m)
+    mlg_v(m, nul)
+    mlg_s(m, " = llvm.mlir.zero : !llvm.ptr")
+    mlg_nl(m)
+    let endp: i32 = mlg_new_val(m, MT_PTR)
+    mlg_line(m)
+    mlg_v(m, endp)
+    mlg_s(m, " = llvm.getelementptr ")
+    mlg_v(m, nul)
+    mlg_s(m, "[1] : (!llvm.ptr) -> !llvm.ptr, ")
+    mlg_put_env_type(m, ts, n)
+    mlg_nl(m)
+    let sz: i32 = mlg_new_val(m, szt)
+    mlg_line(m)
+    mlg_v(m, sz)
+    mlg_s(m, " = llvm.ptrtoint ")
+    mlg_v(m, endp)
+    mlg_s(m, " : !llvm.ptr to ")
+    mlg_s(m, szs)
+    mlg_nl(m)
+    return sz
+}
+
 # Python _generate_lambda_with_fat_closure: lift the lambda to
 # `func.func private @lambda_N(%env, params...)` ahead of the declarations
 # and build its {code, env} value here. Captures are the lambda's free
@@ -9333,19 +9806,6 @@ function mlg_emit_lambda(m: ptr<Mlg>, f: i32) -> i32 {
     # The environment.
     let mut env: i32 = V_NONE
     if nf > 0 {
-        let nul: i32 = mlg_new_val(m, MT_PTR)
-        mlg_line(m)
-        mlg_v(m, nul)
-        mlg_s(m, " = llvm.mlir.zero : !llvm.ptr")
-        mlg_nl(m)
-        let endp: i32 = mlg_new_val(m, MT_PTR)
-        mlg_line(m)
-        mlg_v(m, endp)
-        mlg_s(m, " = llvm.getelementptr ")
-        mlg_v(m, nul)
-        mlg_s(m, "[1] : (!llvm.ptr) -> !llvm.ptr, ")
-        mlg_put_env_type(m, cmt, nf)
-        mlg_nl(m)
         # size_t: i32 under wasm32
         let mut szt: i32 = MT_I64
         let mut szs: string = "i64"
@@ -9353,14 +9813,7 @@ function mlg_emit_lambda(m: ptr<Mlg>, f: i32) -> i32 {
             szt = MT_I32
             szs = "i32"
         }
-        let sz: i32 = mlg_new_val(m, szt)
-        mlg_line(m)
-        mlg_v(m, sz)
-        mlg_s(m, " = llvm.ptrtoint ")
-        mlg_v(m, endp)
-        mlg_s(m, " : !llvm.ptr to ")
-        mlg_s(m, szs)
-        mlg_nl(m)
+        let sz: i32 = mlg_emit_env_size(m, cmt, nf, szt, szs)
         env = mlg_new_val(m, MT_PTR)
         # The environment is malloc'd and counted by the #740 wrappers.
         mlg_lc_use(m, LC_MALLOC)
@@ -9438,6 +9891,7 @@ function mlg_emit_lambda(m: ptr<Mlg>, f: i32) -> i32 {
     let saved_nloc: i32 = m[0].nloc
     let saved_nlp: i32 = m[0].nlp
     let saved_ndf: i32 = m[0].ndf
+    let saved_nhs: i32 = m[0].nhs
     let saved_scf: i32 = m[0].inside_scf_for
     let saved_rt: i32 = m[0].ret_mt
     let saved_rft: i32 = m[0].ret_ft
@@ -9458,6 +9912,10 @@ function mlg_emit_lambda(m: ptr<Mlg>, f: i32) -> i32 {
     m[0].cap = MLG_SIDE_CAP
     m[0].ind = 1
     m[0].nlp = 0
+    # The enclosing function's defers are not the lambda's to run, and its
+    # handlers may be gone when the lambda is called.
+    m[0].ndf = 0
+    m[0].nhs = 0
     m[0].inside_scf_for = 0
     m[0].ret_mt = rt
     m[0].ret_ft = m[0].arena.nodes[f].b
@@ -9501,7 +9959,9 @@ function mlg_emit_lambda(m: ptr<Mlg>, f: i32) -> i32 {
         mlg_put_env_type(m, cmt, nf)
         mlg_nl(m)
         let lv: i32 = mlg_load(m, fp2, cmt[i])
+        let outer: i32 = mlg_find_local(m, fs[i], fe[i])
         let l2: i32 = mlg_add_local(m, fs[i], fe[i], cmt[i], cft[i], lv)
+        if outer >= 0 and m[0].err == 0 { m[0].l_source_ft[l2] = m[0].l_source_ft[outer] }
         m[0].l_alloca[l2] = fp2
         i = i + 1
     }
@@ -9553,6 +10013,7 @@ function mlg_emit_lambda(m: ptr<Mlg>, f: i32) -> i32 {
     m[0].nloc = saved_nloc
     m[0].nlp = saved_nlp
     m[0].ndf = saved_ndf
+    m[0].nhs = saved_nhs
     m[0].inside_scf_for = saved_scf
     m[0].ret_mt = saved_rt
     m[0].ret_ft = saved_rft
@@ -9678,17 +10139,23 @@ function mlg_emit_record_update(m: ptr<Mlg>, e: i32) -> i32 {
     let mut f: i32 = m[0].arena.nodes[e].a
     while f != AST_NONE and m[0].err == 0 {
         let val_e: i32 = m[0].arena.nodes[f].a
-        let mut v: i32 = mlg_emit_expr(m, val_e)
         let mut idx: i32 = 0
         let sf: i32 = mlg_struct_field(m, k, mlg_ns(m, f), mlg_ne(m, f), &idx)
-        let vt: i32 = mlg_expr_mt(m, val_e)
-        let mut ft: i32 = vt
-        if sf != AST_NONE {
-            ft = mlg_ft_to_mt(m, m[0].arena.nodes[sf].a, f)
+        let mut v: i32 = V_NONE
+        if sf != AST_NONE and mlg_is_llarr_mt(mlg_field_member_mt(m, sf)) == 1 {
+            # The field takes the array itself.
+            v = mlg_emit_llarr_value(m, val_e, mlg_field_member_mt(m, sf))
         } else {
-            idx = 0
+            v = mlg_emit_expr(m, val_e)
+            let vt: i32 = mlg_expr_mt(m, val_e)
+            let mut ft: i32 = vt
+            if sf != AST_NONE {
+                ft = mlg_ft_to_mt(m, m[0].arena.nodes[sf].a, f)
+            } else {
+                idx = 0
+            }
+            v = mlg_cast(m, v, vt, ft)
         }
-        v = mlg_cast(m, v, vt, ft)
         let nx: i32 = mlg_new_val(m, st)
         mlg_line(m)
         mlg_v(m, nx)
@@ -9774,10 +10241,7 @@ function mlg_emit_expr(m: ptr<Mlg>, e: i32) -> i32 {
             # `# Undefined variable: <name>`, typed i32.
             return mlg_raw_val(m, "# Undefined variable: ", mlg_ns(m, e), mlg_ne(m, e), MT_I32)
         }
-        if m[0].l_alloca[l] != V_NONE {
-            return mlg_load(m, m[0].l_alloca[l], m[0].l_mt[l])
-        }
-        return m[0].l_ssa[l]
+        return mlg_load_local(m, l)
     }
     if kind == AST_BINOP {
         return mlg_emit_binop(m, e)
@@ -9804,7 +10268,7 @@ function mlg_emit_expr(m: ptr<Mlg>, e: i32) -> i32 {
         return mlg_emit_struct_lit(m, e)
     }
     if kind == AST_IF_EXPR {
-        return mlg_emit_if_expr(m, e)
+        return mlg_emit_if_expr(m, e, MT_NONE)
     }
     if kind == AST_ARRAY_LIT {
         return mlg_emit_memref_lit(m, e, MT_NONE)
@@ -9925,7 +10389,7 @@ function mlg_szs(m: ptr<Mlg>) -> string
 # malloc, for the reason mlg_emit_memref_buf gives.
 function mlg_emit_llarr_buf(m: ptr<Mlg>, la: i32) -> i32 {
     let k: i32 = la - MT_LLARR
-    let bytes: i64 = (m[0].la_n[k] as i64) * (mlg_mt_bytes(m[0].la_elem[k]) as i64)
+    let bytes: i64 = (m[0].la_n[k] as i64) * (mlg_elem_bytes(m, m[0].la_elem[k]) as i64)
     let p: i32 = mlg_new_val(m, MT_PTR)
     if bytes > 65536 {
         mlg_lc_use(m, LC_MALLOC)
@@ -9969,17 +10433,170 @@ function mlg_emit_llarr_buf(m: ptr<Mlg>, la: i32) -> i32 {
     return p
 }
 
+# A row literal takes the declared element type and length, including in
+# conditional arms. Other expressions already have an SSA type.
+function mlg_array_item(m: ptr<Mlg>, e: i32, hint: i32) -> i32 {
+    if mlg_is_memref_mt(hint) == 1 {
+        if mlg_kind(m, e) == AST_ARRAY_LIT {
+            m[0].lit_want = m[0].mr_n[hint - MT_MEMREF]
+            return mlg_emit_memref_lit(m, e, m[0].mr_elem[hint - MT_MEMREF])
+        }
+        if mlg_kind(m, e) == AST_IF_EXPR {
+            return mlg_emit_if_expr(m, e, hint)
+        }
+    }
+    return mlg_emit_expr(m, e)
+}
+
+function mlg_row_loop(m: ptr<Mlg>, lo: i32, hi: i32) -> i32 {
+    let start: i32 = mlg_idx_const(m, lo)
+    let end: i32 = mlg_idx_const(m, hi)
+    let step: i32 = mlg_idx_const(m, 1)
+    let iv: i32 = mlg_new_val(m, MT_INDEX)
+    mlg_line(m)
+    mlg_s(m, "scf.for ")
+    mlg_v(m, iv)
+    mlg_s(m, " = ")
+    mlg_v(m, start)
+    mlg_s(m, " to ")
+    mlg_v(m, end)
+    mlg_s(m, " step ")
+    mlg_v(m, step)
+    mlg_s(m, " {")
+    mlg_nl(m)
+    m[0].ind = m[0].ind + 1
+    return iv
+}
+
+function mlg_row_store(m: ptr<Mlg>, dst: i32, mt: i32, ix: i32, value: i32) {
+    mlg_line(m)
+    mlg_s(m, "memref.store ")
+    mlg_v(m, value)
+    mlg_s(m, ", ")
+    mlg_v(m, dst)
+    mlg_s(m, "[")
+    mlg_v(m, ix)
+    mlg_s(m, "] : ")
+    mlg_put_type(m, mt)
+    mlg_nl(m)
+}
+
+function mlg_copy_row(m: ptr<Mlg>, src: i32, mt: i32, ft: i32) -> i32 {
+    let dst: i32 = mlg_new_val(m, mt)
+    mlg_line(m)
+    mlg_v(m, dst)
+    mlg_s(m, " = memref.alloc() : ")
+    mlg_put_type(m, mt)
+    mlg_nl(m)
+    mlg_fill_row(m, dst, src, mt, ft)
+    return dst
+}
+
+# Allocate each omitted row inside the loop so writes to one row cannot
+# change another. A memref descriptor itself has no scalar zero value.
+function mlg_pad_rows(m: ptr<Mlg>, dst: i32, mt: i32, start: i32) {
+    let n: i32 = m[0].mr_n[mt - MT_MEMREF]
+    if start >= n { return }
+    let et: i32 = m[0].mr_elem[mt - MT_MEMREF]
+    let iv: i32 = mlg_row_loop(m, start, n)
+    let value: i32 = if mlg_is_memref_mt(et) == 1 { mlg_copy_row(m, V_NONE, et, FT_NONE) } else { mlg_zero(m, et) }
+    mlg_row_store(m, dst, mt, iv, value)
+    mlg_close_region(m)
+}
+
+# Nested arrays own their rows. Copy identical scalar rows directly.
+# A row of descriptors needs a fresh copy of each child, and a differing
+# source shape must be read using its actual type before conversion.
+function mlg_fill_row(m: ptr<Mlg>, dst: i32, src: i32, mt: i32, ft: i32) {
+    if src == V_NONE {
+        mlg_pad_rows(m, dst, mt, 0)
+        return
+    }
+    let st: i32 = mlg_vty(m, src)
+    let et: i32 = m[0].mr_elem[mt - MT_MEMREF]
+    if st == mt and mlg_is_memref_mt(et) == 0 {
+        mlg_line(m)
+        mlg_s(m, "memref.copy ")
+        mlg_v(m, src)
+        mlg_s(m, ", ")
+        mlg_v(m, dst)
+        mlg_s(m, " : ")
+        mlg_put_type(m, mt)
+        mlg_s(m, " to ")
+        mlg_put_type(m, mt)
+        mlg_nl(m)
+        return
+    }
+    let mut ef: i32 = FT_NONE
+    if ft >= 0 and mlg_ft_is_array(m, ft) == 1 { ef = m[0].arena.nodes[ft].a }
+    # A named array is a memref, or the address of an !llvm.array, or a bare
+    # address when it is a parameter. The type checker matched the sizes, so a
+    # source that does not say its own has that of the row.
+    let la: i32 = mlg_vllarr(m, src)
+    let from_ptr: i32 = if mlg_is_memref_mt(st) == 0 and (la != 0 or (st == MT_PTR and ef != FT_NONE)) { 1 } else { 0 }
+    if (mlg_is_memref_mt(st) == 0 and from_ptr == 0) or m[0].mr_n[mt - MT_MEMREF] < 0 {
+        mlg_refuse(m, AST_NONE, "nested array row without a fixed extent")
+        return
+    }
+    let mut se: i32 = MT_NONE
+    let mut n: i32 = -1
+    if from_ptr == 0 {
+        se = m[0].mr_elem[st - MT_MEMREF]
+        n = m[0].mr_n[st - MT_MEMREF]
+    } elif la != 0 {
+        se = m[0].la_elem[la - MT_LLARR]
+        n = m[0].la_n[la - MT_LLARR]
+    } else {
+        se = mlg_ft_to_mt(m, ef, AST_NONE)
+    }
+    if n < 0 or n > m[0].mr_n[mt - MT_MEMREF] { n = m[0].mr_n[mt - MT_MEMREF] }
+    let iv: i32 = mlg_row_loop(m, 0, n)
+    let mut v: i32 = V_NONE
+    if from_ptr == 1 {
+        let at: i32 = if la != 0 { mlg_llarr_gep(m, src, iv, MT_INDEX, la) } else { mlg_ptr_gep(m, src, iv, MT_INDEX, se) }
+        if mlg_is_llarr_mt(se) == 1 {
+            m[0].v_llarr[at] = se
+            v = at
+        } else {
+            v = mlg_load(m, at, se)
+        }
+    } else {
+        v = mlg_new_val(m, se)
+        mlg_line(m)
+        mlg_v(m, v)
+        mlg_s(m, " = memref.load ")
+        mlg_v(m, src)
+        mlg_s(m, "[")
+        mlg_v(m, iv)
+        mlg_s(m, "] : ")
+        mlg_put_type(m, st)
+        mlg_nl(m)
+    }
+    let mut value: i32 = v
+    if mlg_is_memref_mt(et) == 1 {
+        value = mlg_copy_row(m, v, et, ef)
+    } elif se != et {
+        if mlg_ft_unsigned(m, ef) == 1 { mlg_set_vuns(m, v, 1) }
+        value = mlg_cast(m, v, se, et)
+        if mlg_vty(m, value) != et { mlg_refuse(m, AST_NONE, "nested array element conversion") }
+    }
+    mlg_row_store(m, dst, mt, iv, value)
+    mlg_close_region(m)
+    mlg_pad_rows(m, dst, mt, n)
+}
+
 # [v; N]: v is evaluated once, as C does, and an scf.for stores it N times
 # (writing N stores out made programs with large buffers hundreds of
 # megabytes of MLIR). A memref<NxT>, or with `la` (or struct and pointer
 # elements) an !llvm.array alloca.
-function mlg_emit_repeat_fill(m: ptr<Mlg>, e: i32, rep: i32, hint: i32, la: i32) -> i32 {
+function mlg_emit_repeat_fill(m: ptr<Mlg>, e: i32, rep: i32, hint: i32, la: i32, want: i32) -> i32 {
     let first: i32 = m[0].arena.nodes[e].a
-    let mut v: i32 = mlg_emit_expr(m, first)
+    let rows: i32 = if la != MT_NONE and mlg_is_llarr_mt(m[0].la_elem[la - MT_LLARR]) == 1 { 1 } else { 0 }
+    let mut v: i32 = if rows == 1 { mlg_emit_llarr_value(m, first, m[0].la_elem[la - MT_LLARR]) } else { mlg_array_item(m, first, hint) }
     if m[0].err != 0 {
         return V_NONE
     }
-    let vt: i32 = mlg_val_mt(m, v, first)
+    let vt: i32 = if rows == 1 { m[0].la_elem[la - MT_LLARR] } else { mlg_val_mt(m, v, first) }
     let mut et: i32 = vt
     if la != MT_NONE {
         et = m[0].la_elem[la - MT_LLARR]
@@ -9988,24 +10605,37 @@ function mlg_emit_repeat_fill(m: ptr<Mlg>, e: i32, rep: i32, hint: i32, la: i32)
             et = hint
         }
     }
-    if vt != et {
+    if vt != et and mlg_is_memref_mt(et) == 0 {
         v = mlg_cast(m, v, vt, et)
     }
-    let c0: i32 = mlg_idx_const(m, 0)
-    let cn: i32 = mlg_idx_const(m, rep)
-    let c1: i32 = mlg_idx_const(m, 1)
     let use_mem: i32 = if la == MT_NONE and mlg_is_struct_mt(et) == 0 and et != MT_PTR { 1 } else { 0 }
+    let mut cap: i32 = if use_mem == 1 and want >= 0 { want } else { rep }
+    if la != MT_NONE { cap = m[0].la_n[la - MT_LLARR] }
+    let count: i32 = if cap < rep { cap } else { rep }
+    let c0: i32 = mlg_idx_const(m, 0)
+    let cn: i32 = mlg_idx_const(m, count)
+    let c1: i32 = mlg_idx_const(m, 1)
     let mut dst: i32 = V_NONE
     let mut arr: i32 = la
     let mut mt: i32 = MT_NONE
     if use_mem == 1 {
-        mt = mlg_memref_of(m, et, rep)
-        dst = mlg_emit_memref_buf(m, mt, rep, 0)
+        mt = mlg_memref_of(m, et, cap)
+        dst = mlg_emit_memref_buf(m, mt, cap, 0)
     } else {
         if arr == MT_NONE {
             arr = mlg_llarr_of(m, et, rep)
         }
         dst = mlg_emit_llarr_buf(m, arr)
+        if cap > count {
+            # `[v; 2]` in a longer array: the rest is zero, as in C.
+            let z: i32 = mlg_new_val(m, arr)
+            mlg_line(m)
+            mlg_v(m, z)
+            mlg_s(m, " = llvm.mlir.zero : ")
+            mlg_put_type(m, arr)
+            mlg_nl(m)
+            mlg_store(m, z, dst, arr)
+        }
     }
     let iv: i32 = mlg_new_val(m, MT_INDEX)
     mlg_line(m)
@@ -10021,16 +10651,10 @@ function mlg_emit_repeat_fill(m: ptr<Mlg>, e: i32, rep: i32, hint: i32, la: i32)
     mlg_nl(m)
     m[0].ind = m[0].ind + 1
     if use_mem == 1 {
-        mlg_line(m)
-        mlg_s(m, "memref.store ")
-        mlg_v(m, v)
-        mlg_s(m, ", ")
-        mlg_v(m, dst)
-        mlg_s(m, "[")
-        mlg_v(m, iv)
-        mlg_s(m, "] : ")
-        mlg_put_type(m, mt)
-        mlg_nl(m)
+        if mlg_is_memref_mt(et) == 1 {
+            v = mlg_copy_row(m, v, et, mlg_expr_ft(m, first))
+        }
+        mlg_row_store(m, dst, mt, iv, v)
     } else {
         let ii: i32 = mlg_cast(m, iv, MT_INDEX, MT_I64)
         let g: i32 = mlg_new_val(m, MT_PTR)
@@ -10045,10 +10669,8 @@ function mlg_emit_repeat_fill(m: ptr<Mlg>, e: i32, rep: i32, hint: i32, la: i32)
         mlg_nl(m)
         mlg_store(m, v, g, et)
     }
-    m[0].ind = m[0].ind - 1
-    mlg_line(m)
-    mlg_s(m, "}")
-    mlg_nl(m)
+    mlg_close_region(m)
+    if use_mem == 1 and cap > count { mlg_pad_rows(m, dst, mt, count) }
     return dst
 }
 
@@ -10060,7 +10682,7 @@ function mlg_emit_memref_lit(m: ptr<Mlg>, e: i32, hint: i32) -> i32 {
         return V_NONE
     }
     if rep >= 0 {
-        return mlg_emit_repeat_fill(m, e, rep, hint, MT_NONE)
+        return mlg_emit_repeat_fill(m, e, rep, hint, MT_NONE, want)
     }
     let mut total: i32 = rep
     if rep < 0 {
@@ -10070,7 +10692,7 @@ function mlg_emit_memref_lit(m: ptr<Mlg>, e: i32, hint: i32) -> i32 {
     let mut n: i32 = 0
     let mut el: i32 = m[0].arena.nodes[e].a
     while n < total and m[0].err == 0 {
-        vals[n] = mlg_emit_expr(m, el)
+        vals[n] = mlg_array_item(m, el, hint)
         n = n + 1
         if rep < 0 {
             el = m[0].arena.nodes[el].next
@@ -10084,12 +10706,12 @@ function mlg_emit_memref_lit(m: ptr<Mlg>, e: i32, hint: i32) -> i32 {
     if first != AST_NONE {
         et = mlg_expr_mt(m, first)
     }
-    if hint != MT_NONE and hint != et {
+    if hint != MT_NONE {
         let mut i: i32 = 0
         el = first
         while i < n {
             let st: i32 = mlg_val_mt(m, vals[i], el)
-            if st != hint {
+            if st != hint and mlg_is_memref_mt(hint) == 0 {
                 vals[i] = mlg_cast(m, vals[i], st, hint)
             }
             i = i + 1
@@ -10103,25 +10725,12 @@ function mlg_emit_memref_lit(m: ptr<Mlg>, e: i32, hint: i32) -> i32 {
         # Rows of a nested array are values, as C copies them: each row is
         # its own heap copy, so the literal outlives the frame and shares
         # no row with a local it was built from.
+        if want >= 0 and n > want { n = want }
         let mut ri: i32 = 0
+        el = first
         while ri < n {
-            let h: i32 = mlg_new_val(m, et)
-            mlg_line(m)
-            mlg_v(m, h)
-            mlg_s(m, " = memref.alloc() : ")
-            mlg_put_type(m, et)
-            mlg_nl(m)
-            mlg_line(m)
-            mlg_s(m, "memref.copy ")
-            mlg_v(m, vals[ri])
-            mlg_s(m, ", ")
-            mlg_v(m, h)
-            mlg_s(m, " : ")
-            mlg_put_type(m, et)
-            mlg_s(m, " to ")
-            mlg_put_type(m, et)
-            mlg_nl(m)
-            vals[ri] = h
+            vals[ri] = mlg_copy_row(m, vals[ri], et, mlg_expr_ft(m, el))
+            el = m[0].arena.nodes[el].next
             ri = ri + 1
         }
     }
@@ -10166,10 +10775,11 @@ function mlg_emit_memref_lit(m: ptr<Mlg>, e: i32, hint: i32) -> i32 {
     let mut zero: i32 = 0
     if want > n {
         cap = want
-        zero = 1
+        if mlg_is_memref_mt(et) == 0 { zero = 1 }
     }
     let mt: i32 = mlg_memref_of(m, et, cap)
     let a: i32 = mlg_emit_memref_buf(m, mt, cap, zero)
+    if cap > n and mlg_is_memref_mt(et) == 1 { mlg_pad_rows(m, a, mt, n) }
     let mut k: i32 = 0
     while k < n {
         let ix: i32 = mlg_new_val(m, MT_INDEX)
@@ -10197,6 +10807,24 @@ function mlg_emit_memref_lit(m: ptr<Mlg>, e: i32, hint: i32) -> i32 {
 }
 
 # Python generate_array_literal with an !llvm.array hint.
+# The value e where one of type ft is wanted. An array literal is built at
+# the size and element type of ft, so that a short one is padded with zeros.
+function mlg_emit_sized(m: ptr<Mlg>, e: i32, ft: i32) -> i32 {
+    if mlg_kind(m, e) != AST_ARRAY_LIT or ft < 0 {
+        return mlg_emit_expr(m, e)
+    }
+    let la: i32 = mlg_llarr_from_ft(m, ft, e)
+    if la != MT_NONE {
+        return mlg_emit_array_lit(m, e, la)
+    }
+    let mt: i32 = mlg_ft_to_mt(m, ft, e)
+    if mlg_is_memref_mt(mt) == 0 {
+        return mlg_emit_expr(m, e)
+    }
+    m[0].lit_want = m[0].mr_n[mt - MT_MEMREF]
+    return mlg_emit_memref_lit(m, e, m[0].mr_elem[mt - MT_MEMREF])
+}
+
 function mlg_emit_array_lit(m: ptr<Mlg>, e: i32, la: i32) -> i32 {
     # [value; N]: Python's parser writes the literal out N times.
     let rep: i32 = mlg_repeat_count(m, e)
@@ -10204,7 +10832,7 @@ function mlg_emit_array_lit(m: ptr<Mlg>, e: i32, la: i32) -> i32 {
         return V_NONE
     }
     if rep >= 0 {
-        return mlg_emit_repeat_fill(m, e, rep, MT_NONE, la)
+        return mlg_emit_repeat_fill(m, e, rep, MT_NONE, la, -1)
     }
     let mut total: i32 = rep
     if rep < 0 {
@@ -10425,6 +11053,15 @@ function mlg_emit_let_uninit(m: ptr<Mlg>, st: i32, ty: i32) {
         # name, `memref<16xu8>`, which is no MLIR type).
         let amt: i32 = mlg_ft_to_mt(m, ty, st)
         let et: i32 = m[0].arena.nodes[ty].a
+        let la: i32 = mlg_llarr_from_ft(m, ty, st)
+        if la != MT_NONE and (mlg_is_struct_mt(m[0].la_elem[la - MT_LLARR]) == 1 or m[0].la_elem[la - MT_LLARR] == MT_PTR) {
+            # Structs and pointers live in an !llvm.array, as for a literal.
+            let sp: i32 = mlg_emit_llarr_buf(m, la)
+            m[0].v_llarr[sp] = la
+            let sl: i32 = mlg_add_local(m, mlg_ns(m, st), mlg_ne(m, st), MT_PTR, ty, sp)
+            m[0].l_llarr[sl] = la
+            return
+        }
         if mlg_is_memref_mt(amt) == 0 or mlg_kind(m, et) != AST_TYPE or m[0].arena.nodes[et].a != AST_NONE {
             mlg_refuse(m, st, "uninitialized array local of this element type")
             return
@@ -10444,7 +11081,11 @@ function mlg_emit_let_uninit(m: ptr<Mlg>, st: i32, ty: i32) {
     mlg_s(m, " = llvm.mlir.undef : ")
     mlg_put_type(m, mt)
     mlg_nl(m)
-    mlg_add_local(m, mlg_ns(m, st), mlg_ne(m, st), mt, ty, v)
+    let ul: i32 = mlg_add_local(m, mlg_ns(m, st), mlg_ne(m, st), mt, ty, v)
+    if mlg_is_struct_mt(mt) == 1 and mlg_uses_alloca_storage(m, mt, 1) == 1 {
+        # `let mut g: S` then `g.field = v` needs the struct in memory.
+        m[0].l_alloca[ul] = mlg_alloca_store(m, v, mt)
+    }
 }
 
 # A synthesized function type `(P1, P2) -> R` for lambda f: copies of its
@@ -10495,6 +11136,40 @@ function mlg_lambda_fn_ft(m: ptr<Mlg>, f: i32) -> i32 {
 }
 
 # Python generate_var_decl.
+function mlg_u8_integer_literal(m: ptr<Mlg>, e: i32) -> i32 {
+    if mlg_kind(m, e) == AST_INT { return 1 }
+    if mlg_kind(m, e) == AST_UNARY and m[0].arena.nodes[e].ival == TOK_MINUS {
+        return mlg_u8_integer_literal(m, m[0].arena.nodes[e].a)
+    }
+    return 0
+}
+
+function mlg_u8_binding_ft(m: ptr<Mlg>, e: i32) -> i32 {
+    let kind: i32 = mlg_kind(m, e)
+    if kind == AST_UNARY and (m[0].arena.nodes[e].ival == TOK_MINUS or m[0].arena.nodes[e].ival == TOK_TILDE) {
+        return mlg_u8_binding_ft(m, m[0].arena.nodes[e].a)
+    }
+    if kind == AST_BINOP {
+        let op: i32 = m[0].arena.nodes[e].ival
+        if op != TOK_PLUS and op != TOK_MINUS and op != TOK_STAR and op != TOK_SLASH and op != TOK_PERCENT and op != TOK_AMP and op != TOK_BAR and op != TOK_CARET and op != TOK_SHL and op != TOK_SHR {
+            return FT_NONE
+        }
+        let l: i32 = m[0].arena.nodes[e].a
+        let r: i32 = m[0].arena.nodes[e].b
+        if mlg_u8_integer_literal(m, r) == 1 { return mlg_u8_binding_ft(m, l) }
+        if op != TOK_SHL and op != TOK_SHR and mlg_u8_integer_literal(m, l) == 1 { return mlg_u8_binding_ft(m, r) }
+        let lf: i32 = mlg_u8_binding_ft(m, l)
+        if lf != FT_NONE and (op == TOK_SHL or op == TOK_SHR or mlg_u8_binding_ft(m, r) != FT_NONE) { return lf }
+        return FT_NONE
+    }
+    if kind != AST_IDENT and kind != AST_FIELD_ACCESS and kind != AST_INDEX and kind != AST_CAST and kind != AST_CALL {
+        return FT_NONE
+    }
+    let ft: i32 = mlg_expr_ft(m, e)
+    if mlg_ft_name_is(m, ft, "u8") == 1 { return ft }
+    return FT_NONE
+}
+
 function mlg_emit_let(m: ptr<Mlg>, st: i32) {
     let mut ty: i32 = m[0].arena.nodes[st].a
     let init: i32 = m[0].arena.nodes[st].b
@@ -10530,6 +11205,9 @@ function mlg_emit_let(m: ptr<Mlg>, st: i32) {
     if ty == FT_AUTO {
         # `let x = e`: x takes the type of e.
         ty = mlg_expr_ft(m, init)
+        if mlg_kind(m, init) == AST_IF_EXPR and mlg_ft_name_is(m, mlg_expr_ft(m, m[0].arena.nodes[init].b), "u8") == 1 { ty = mlg_named_ft(m, 1, "i32") }
+        let byte_ty: i32 = mlg_u8_binding_ft(m, init)
+        if byte_ty != FT_NONE { ty = byte_ty }
         if mlg_ft_plain(m, ty) == 0 {
             ty = FT_NONE
         }
@@ -10578,6 +11256,7 @@ function mlg_emit_let(m: ptr<Mlg>, st: i32) {
     if m[0].err != 0 {
         return
     }
+    v = mlg_copy_array_init(m, init, ty, v)
     let mut it: i32 = mlg_vty(m, v)
     if it == MT_NONE {
         it = mlg_expr_mt(m, init)
@@ -10585,6 +11264,7 @@ function mlg_emit_let(m: ptr<Mlg>, st: i32) {
     if it != vt {
         v = mlg_cast(m, v, it, vt)
     }
+    if mlg_kind(m, init) == AST_IF_EXPR and mlg_ft_name_is(m, ty, "i32") == 1 { mlg_set_vuns(m, v, 0) }
     mlg_set_vty(m, v, vt)
     if mlg_ft_unsigned(m, ty) == 1 {
         mlg_set_vuns(m, v, 1)
@@ -10600,7 +11280,9 @@ function mlg_emit_let(m: ptr<Mlg>, st: i32) {
             mlg_nl(m)
         }
     }
+    let source_ft: i32 = if m[0].arena.nodes[st].a == AST_NONE { mlg_source_arg_ft(m, init) } else { ty }
     let l: i32 = mlg_add_local(m, mlg_ns(m, st), mlg_ne(m, st), vt, ty, v)
+    if source_ft != FT_NONE and m[0].err == 0 { m[0].l_source_ft[l] = source_ft }
     let is_mut: i32 = m[0].arena.nodes[st].ival
     # Python _uses_alloca_storage: aggregates always, except under wasm32
     # (flow#467); mutable non-memref locals too. Tensor dialect values stay
@@ -10624,6 +11306,43 @@ function mlg_emit_let(m: ptr<Mlg>, st: i32) {
     }
 }
 
+
+# `let b = a` with a an array copies it: b must not share a's storage. The
+# same for an array read from a field or an element. v is the value of init;
+# the result is v itself when init is anything else.
+function mlg_copy_array_init(m: ptr<Mlg>, init: i32, ty: i32, v: i32) -> i32 {
+    let k: i32 = mlg_kind(m, init)
+    if k != AST_IDENT and k != AST_FIELD_ACCESS and k != AST_INDEX {
+        return v
+    }
+    if mlg_ft_is_array(m, ty) == 0 or mlg_ft_is_span(m, ty) == 1 {
+        return v
+    }
+    let la: i32 = mlg_vllarr(m, v)
+    if la != 0 {
+        let to: i32 = mlg_emit_llarr_buf(m, la)
+        mlg_emit_memcpy(m, to, v, m[0].la_n[la - MT_LLARR] * mlg_elem_bytes(m, m[0].la_elem[la - MT_LLARR]))
+        m[0].v_llarr[to] = la
+        mlg_set_vty(m, to, MT_PTR)
+        return to
+    }
+    let mt: i32 = mlg_vty(m, v)
+    if mlg_is_memref_mt(mt) == 1 {
+        let to2: i32 = mlg_emit_memref_buf(m, mt, m[0].mr_n[mt - MT_MEMREF], 0)
+        mlg_line(m)
+        mlg_s(m, "memref.copy ")
+        mlg_v(m, v)
+        mlg_s(m, ", ")
+        mlg_v(m, to2)
+        mlg_s(m, " : ")
+        mlg_put_type(m, mt)
+        mlg_s(m, " to ")
+        mlg_put_type(m, mt)
+        mlg_nl(m)
+        return to2
+    }
+    return v
+}
 
 function mlg_expr_uses_name(m: ptr<Mlg>, id: i32, ns: i32, ne: i32) -> i32 {
     if id == AST_NONE or id < 0 {
@@ -10741,9 +11460,6 @@ function mlg_try_rupdate_return(m: ptr<Mlg>, st: i32, ret_expr: i32) -> i32 {
     while f != AST_NONE {
         let fns: i32 = mlg_ns(m, f)
         let fne: i32 = mlg_ne(m, f)
-        let v: i32 = mlg_emit_expr(m, m[0].arena.nodes[f].a)
-        if m[0].err != 0 { return 0 }
-        let vt: i32 = mlg_val_mt(m, v, m[0].arena.nodes[f].a)
 
         let sid: i32 = bk - MT_STRUCT
         let st_id: i32 = m[0].st_node[sid]
@@ -10760,9 +11476,16 @@ function mlg_try_rupdate_return(m: ptr<Mlg>, st: i32, ret_expr: i32) -> i32 {
             fp = m[0].arena.nodes[fp].next
         }
 
-        let ft: i32 = m[0].arena.nodes[fp].a
-        let fmt: i32 = mlg_ft_to_mt(m, ft, st_id)
-        let v_cast: i32 = mlg_cast(m, v, vt, fmt)
+        let fmt: i32 = mlg_field_member_mt(m, fp)
+        let mut v_cast: i32 = V_NONE
+        if mlg_is_llarr_mt(fmt) == 1 {
+            v_cast = mlg_emit_llarr_value(m, m[0].arena.nodes[f].a, fmt)
+        } else {
+            let v: i32 = mlg_emit_expr(m, m[0].arena.nodes[f].a)
+            if m[0].err != 0 { return 0 }
+            v_cast = mlg_cast(m, v, mlg_val_mt(m, v, m[0].arena.nodes[f].a), fmt)
+        }
+        if m[0].err != 0 { return 0 }
 
         let ev: i32 = mlg_new_val(m, bk)
         mlg_line(m)
@@ -10790,6 +11513,32 @@ function mlg_try_rupdate_return(m: ptr<Mlg>, st: i32, ret_expr: i32) -> i32 {
     mlg_nl(m)
 
     return 1
+}
+
+# A heap copy of the !llvm.array la at v.
+function mlg_heap_llarr(m: ptr<Mlg>, v: i32, la: i32) -> i32 {
+    let k: i32 = la - MT_LLARR
+    mlg_lc_use(m, LC_MALLOC)
+    let nb: i32 = mlg_new_val(m, MT_I64)
+    mlg_line(m)
+    mlg_v(m, nb)
+    mlg_s(m, " = arith.constant ")
+    mlg_i64(m, (m[0].la_n[k] as i64) * (mlg_elem_bytes(m, m[0].la_elem[k]) as i64))
+    mlg_s(m, " : ")
+    mlg_s(m, mlg_szs(m))
+    mlg_nl(m)
+    let p: i32 = mlg_new_val(m, MT_PTR)
+    mlg_line(m)
+    mlg_v(m, p)
+    mlg_mem_use(m)
+    mlg_s(m, " = func.call @flow_mem_malloc(")
+    mlg_v(m, nb)
+    mlg_s(m, ") : (")
+    mlg_s(m, mlg_szs(m))
+    mlg_s(m, ") -> !llvm.ptr")
+    mlg_nl(m)
+    mlg_emit_memcpy(m, p, v, m[0].la_n[k] * mlg_elem_bytes(m, m[0].la_elem[k]))
+    return p
 }
 
 function mlg_emit_return(m: ptr<Mlg>, st: i32) {
@@ -10841,11 +11590,17 @@ function mlg_emit_return(m: ptr<Mlg>, st: i32) {
         mlg_nl(m)
         return
     }
-    let mut v: i32 = mlg_emit_expr(m, e)
+    let mut v: i32 = mlg_emit_sized(m, e, m[0].ret_ft)
     if m[0].err != 0 {
         return
     }
     let vt: i32 = mlg_val_mt(m, v, e)
+    if vt == MT_PTR and rt == MT_PTR and mlg_kind(m, e) != AST_CALL {
+        # An array of structs is returned by address. Its storage is this
+        # frame's, so the caller gets a heap copy, as for other arrays.
+        let ra: i32 = mlg_llarr_from_ft(m, m[0].ret_ft, e)
+        if ra != MT_NONE { v = mlg_heap_llarr(m, v, ra) }
+    }
     if vt == MT_PTR and mlg_is_memref_mt(rt) == 1 and m[0].mr_n[rt - MT_MEMREF] >= 0 {
         # A sized array local held as an !llvm.array: copy its bytes into a
         # heap memref of the return type.
@@ -10966,6 +11721,61 @@ function mlg_emit_return(m: ptr<Mlg>, st: i32) {
 }
 
 # Python generate_assignment.
+# The address of the struct that expression e, the left of `e.field = v`,
+# denotes, and the struct's index in sk[0]. Beyond the places mlg_struct_addr
+# knows, e may be any expression whose value is a pointer to a struct, such
+# as `(p as ptr<Box>)` or `make_box().inner`.
+function mlg_store_base(m: ptr<Mlg>, e: i32, sk: ptr<i32>) -> i32 {
+    let p: i32 = mlg_struct_addr(m, e, sk)
+    if p != V_NONE or m[0].err != 0 {
+        return p
+    }
+    let ft: i32 = mlg_expr_ft(m, e)
+    if ft != FT_NONE and mlg_ft_is_pointer(m, ft) == 1 {
+        let k: i32 = mlg_ft_struct(m, m[0].arena.nodes[ft].a)
+        if k < 0 {
+            return V_NONE
+        }
+        sk[0] = k
+        return mlg_emit_expr(m, e)
+    }
+    if mlg_kind(m, e) != AST_FIELD_ACCESS {
+        return V_NONE
+    }
+    let mut osk: i32 = 0
+    let outer: i32 = mlg_store_base(m, m[0].arena.nodes[e].a, &osk)
+    if outer == V_NONE {
+        return V_NONE
+    }
+    let mut idx: i32 = 0
+    let f: i32 = mlg_struct_field(m, osk, mlg_ns(m, e), mlg_ne(m, e), &idx)
+    if f == AST_NONE {
+        return V_NONE
+    }
+    let k2: i32 = mlg_ft_struct(m, m[0].arena.nodes[f].a)
+    if k2 < 0 {
+        return V_NONE
+    }
+    sk[0] = k2
+    return mlg_struct_gep(m, outer, osk, idx)
+}
+
+# 1 when ft is a sized array whose elements are numbers.
+function mlg_ft_scalar_row(m: ptr<Mlg>, ft: i32) -> i32 {
+    if ft < 0 or mlg_ft_is_array(m, ft) == 0 or mlg_ft_is_span(m, ft) == 1 {
+        return 0
+    }
+    let mt: i32 = mlg_ft_to_mt(m, ft, ft)
+    if mlg_is_memref_mt(mt) == 0 {
+        return 0
+    }
+    let et: i32 = m[0].mr_elem[mt - MT_MEMREF]
+    if mlg_is_int_mt(et) == 1 or mlg_is_float_mt(et) == 1 {
+        return 1
+    }
+    return 0
+}
+
 function mlg_emit_assign(m: ptr<Mlg>, st: i32) {
     let target: i32 = m[0].arena.nodes[st].a
     let rhs: i32 = m[0].arena.nodes[st].b
@@ -11002,9 +11812,28 @@ function mlg_emit_assign(m: ptr<Mlg>, st: i32) {
             return
         }
     }
-    let amark: i32 = m[0].len
-    let amark_line: i32 = m[0].last_line
-    let mut v: i32 = mlg_emit_expr(m, rhs)
+    let mut v: i32 = V_NONE
+    let tft: i32 = if tk == AST_FIELD_ACCESS or tk == AST_INDEX { mlg_expr_ft(m, target) } else { FT_NONE }
+    let to_array: i32 = if tft != FT_NONE and mlg_ft_is_array(m, tft) == 1 and mlg_ft_is_span(m, tft) == 0 { 1 } else { 0 }
+    if to_array == 1 and tk == AST_FIELD_ACCESS {
+        # The field holds the array itself.
+        let fla: i32 = mlg_llarr_from_field_ft(m, tft, st)
+        if fla == MT_NONE {
+            mlg_refuse(m, st, "store to an array field of this type")
+            return
+        }
+        v = mlg_emit_llarr_value(m, rhs, fla)
+        mlg_set_vty(m, v, fla)
+    } elif mlg_kind(m, rhs) == AST_ARRAY_LIT and tk == AST_INDEX and mlg_ft_scalar_row(m, mlg_expr_ft(m, target)) == 1 {
+        # The rows of a nested array are memrefs.
+        let row: i32 = mlg_ft_to_mt(m, mlg_expr_ft(m, target), st)
+        m[0].lit_want = m[0].mr_n[row - MT_MEMREF]
+        v = mlg_emit_memref_lit(m, rhs, m[0].mr_elem[row - MT_MEMREF])
+    } elif mlg_kind(m, rhs) == AST_ARRAY_LIT {
+        v = mlg_emit_sized(m, rhs, mlg_expr_ft(m, target))
+    } else {
+        v = mlg_emit_expr(m, rhs)
+    }
     if m[0].err != 0 {
         return
     }
@@ -11023,7 +11852,7 @@ function mlg_emit_assign(m: ptr<Mlg>, st: i32) {
             # A sized array local is assigned by copy, as a C array
             # assignment is: memcpy into its storage.
             mlg_lc_use(m, LC_MEMCPY)
-            let bytes: i64 = (m[0].la_n[lla - MT_LLARR] as i64) * (mlg_mt_bytes(m[0].la_elem[lla - MT_LLARR]) as i64)
+            let bytes: i64 = (m[0].la_n[lla - MT_LLARR] as i64) * (mlg_elem_bytes(m, m[0].la_elem[lla - MT_LLARR]) as i64)
             let nb: i32 = mlg_new_val(m, MT_I64)
             mlg_line(m)
             mlg_v(m, nb)
@@ -11086,6 +11915,13 @@ function mlg_emit_assign(m: ptr<Mlg>, st: i32) {
                 mlg_refuse(m, st, "store through a pointer of unknown element type")
                 return
             }
+            if la != MT_NONE and mlg_is_llarr_mt(m[0].la_elem[la - MT_LLARR]) == 1 {
+                # A row of an array of arrays is stored whole.
+                let rla: i32 = m[0].la_elem[la - MT_LLARR]
+                let row: i32 = mlg_llarr_loaded(m, v, mlg_val_mt(m, v, rhs), rla)
+                mlg_store(m, row, mlg_llarr_gep(m, av, iv, it, la), rla)
+                return
+            }
             let et: i32 = mlg_ft_to_mt(m, ef, st)
             let mut vt2: i32 = mlg_vty(m, v)
             if vt2 == MT_NONE {
@@ -11114,7 +11950,10 @@ function mlg_emit_assign(m: ptr<Mlg>, st: i32) {
         if vt4 == MT_NONE {
             vt4 = mlg_expr_mt(m, rhs)
         }
-        if vt4 != el {
+        if to_array == 1 and mlg_is_memref_mt(el) == 1 and (mlg_kind(m, rhs) != AST_ARRAY_LIT or vt4 != el) {
+            # The row is a copy: it shares nothing with the array it came from.
+            v = mlg_copy_row(m, v, el, tft)
+        } elif vt4 != el {
             v = mlg_cast(m, v, vt4, el)
         }
         mlg_line(m)
@@ -11131,29 +11970,18 @@ function mlg_emit_assign(m: ptr<Mlg>, st: i32) {
     }
     if tk == AST_FIELD_ACCESS {
         let mut sk: i32 = 0
-        let base: i32 = mlg_struct_addr(m, m[0].arena.nodes[target].a, &sk)
+        let base: i32 = mlg_store_base(m, m[0].arena.nodes[target].a, &sk)
         let mut idx: i32 = 0
         let mut f: i32 = AST_NONE
         if base != V_NONE {
             f = mlg_struct_field(m, sk, mlg_ns(m, target), mlg_ne(m, target), &idx)
         }
         if base == V_NONE or f == AST_NONE {
-            # Python _generate_field_store gives up: the statement is only
-            # this comment (the value's ops are dropped, its effects on the
-            # generator's state are not).
-            m[0].len = amark
-            m[0].last_line = amark_line
-            mlg_line(m)
-            mlg_s(m, "// Unsupported assignment target expression")
-            mlg_nl(m)
+            mlg_refuse(m, st, "store to a field of a value whose type is not known")
             return
         }
         let fty: i32 = m[0].arena.nodes[f].a
-        if mlg_ft_is_array(m, fty) == 1 {
-            mlg_refuse(m, st, "store to an array field")
-            return
-        }
-        let ft: i32 = mlg_ft_to_mt(m, fty, st)
+        let ft: i32 = mlg_field_member_mt(m, f)
         let mut vt3: i32 = mlg_vty(m, v)
         if vt3 == MT_NONE {
             vt3 = mlg_expr_mt(m, rhs)
@@ -11690,6 +12518,9 @@ function mlg_stmt_always_returns(m: ptr<Mlg>, st: i32) -> i32 {
     }
     if k == AST_BLOCK {
         return mlg_block_always_returns(m, st)
+    }
+    if k == AST_HANDLE {
+        return mlg_block_always_returns(m, m[0].arena.nodes[st].a)
     }
     if k == AST_MATCH {
         return mlg_match_always_returns(m, st)
@@ -14049,9 +14880,6 @@ function mlg_emit_handle(m: ptr<Mlg>, st: i32) {
         return
     }
     let base: i32 = m[0].nhs
-    let saved_prev: ptr<i32> = mlg_alloc_i32(ne_ + 1)
-    let saved_cur: ptr<i32> = mlg_alloc_i32(ne_ + 1)
-    let mut nr: i32 = 0
     let mut e: i32 = effs
     let mut h: i32 = hs
     while e != AST_NONE and m[0].err == 0 {
@@ -14063,7 +14891,7 @@ function mlg_emit_handle(m: ptr<Mlg>, st: i32) {
         }
         m[0].hs_ef[m[0].nhs] = ei
         m[0].hs_cap[m[0].nhs] = cap
-        m[0].nhs = m[0].nhs + 1
+        m[0].hs_cur[m[0].nhs] = V_NONE
         if ei >= 0 and cap != AST_NONE and mlg_chain_named(m, m[0].arena.nodes[cap].a, mlg_ns(m, e), mlg_ne(m, e)) != AST_NONE {
             let vt: i32 = mlg_new_val(m, MT_PTR)
             mlg_line(m)
@@ -14083,27 +14911,40 @@ function mlg_emit_handle(m: ptr<Mlg>, st: i32) {
             mlg_nl(m)
             let prev: i32 = mlg_load(m, cur, MT_PTR)
             mlg_store(m, vt, cur, MT_PTR)
-            saved_prev[nr] = prev
-            saved_cur[nr] = cur
-            nr = nr + 1
+            m[0].hs_prev[m[0].nhs] = prev
+            m[0].hs_cur[m[0].nhs] = cur
         }
+        m[0].nhs = m[0].nhs + 1
         e = m[0].arena.nodes[e].next
         if nh > 1 {
             h = m[0].arena.nodes[h].next
         }
     }
+    if m[0].ndf >= MLG_MAX_DEFERS {
+        mlg_refuse(m, st, "handle nesting")
+        return
+    }
+    # On the defer stack, so an exit from inside the block restores too.
+    m[0].df[m[0].ndf] = st
+    m[0].ndf = m[0].ndf + 1
     let mark: i32 = m[0].len
     mlg_emit_block(m, m[0].arena.nodes[st].a)
-    m[0].nhs = base
+    m[0].ndf = m[0].ndf - 1
     if m[0].err == 0 and mlg_has_terminator(m, mark) == 0 {
-        let mut r: i32 = nr - 1
-        while r >= 0 {
-            mlg_store(m, saved_prev[r], saved_cur[r], MT_PTR)
-            r = r - 1
-        }
+        mlg_emit_handle_restore(m, base, m[0].nhs)
     }
-    mlg_free_i32(saved_prev)
-    mlg_free_i32(saved_cur)
+    m[0].nhs = base
+}
+
+# Put back the handlers that slots hs[lo..hi) replaced, last first.
+function mlg_emit_handle_restore(m: ptr<Mlg>, lo: i32, hi: i32) {
+    let mut r: i32 = hi - 1
+    while r >= lo {
+        if m[0].hs_cur[r] != V_NONE {
+            mlg_store(m, m[0].hs_prev[r], m[0].hs_cur[r], MT_PTR)
+        }
+        r = r - 1
+    }
 }
 
 function mlg_emit_stmt(m: ptr<Mlg>, st: i32) {
@@ -14252,12 +15093,15 @@ function mlg_emit_block(m: ptr<Mlg>, b: i32) {
                     m[0].ndf = scope
                 }
             }
+            let before: i32 = m[0].len
             mlg_emit_stmt(m, st)
             if k == AST_RETURN or k == AST_BREAK or k == AST_CONTINUE {
                 exited = 1
                 st = AST_NONE
             } else {
                 if mlg_stmt_always_returns(m, st) == 1 {
+                    # The return inside ran the pending defers.
+                    exited = mlg_has_terminator(m, before)
                     st = AST_NONE
                 } else {
                     st = m[0].arena.nodes[st].next
@@ -14273,18 +15117,26 @@ function mlg_emit_block(m: ptr<Mlg>, b: i32) {
 }
 
 # Deferred expressions df[hi-1] down to df[lo] (Python _generate_defers,
-# LIFO).
+# LIFO). A `handle` block the exit leaves is on the stack too: its handlers
+# are put back, and a defer from outside the block runs under the outer ones.
 function mlg_emit_defers(m: ptr<Mlg>, lo: i32, hi: i32) {
+    let handlers: i32 = m[0].nhs
     let mut i: i32 = hi - 1
     while i >= lo and m[0].err == 0 {
-        let e: i32 = m[0].arena.nodes[m[0].df[i]].a
-        if mlg_kind(m, e) == AST_CALL {
+        let d: i32 = m[0].df[i]
+        let e: i32 = m[0].arena.nodes[d].a
+        if mlg_kind(m, d) == AST_HANDLE {
+            let base: i32 = m[0].nhs - mlg_chain_len(m, m[0].arena.nodes[d].b)
+            mlg_emit_handle_restore(m, base, m[0].nhs)
+            m[0].nhs = base
+        } elif mlg_kind(m, e) == AST_CALL {
             mlg_emit_call(m, e, 0)
         } else {
             mlg_emit_expr(m, e)
         }
         i = i - 1
     }
+    m[0].nhs = handlers
 }
 
 # Every pending defer, generated now for the `return` that follows. Python
@@ -14747,10 +15599,15 @@ function mlg_emit_function(m: ptr<Mlg>, f: i32) {
     if m[0].na_clone == 1 {
         mlg_s(m, "__flowc_na_")
     }
-    if fk >= 0 {
-        mlg_put_fn_sym(m, fk, mlg_libc_mode(m, fk))
+    let on_fiber: i32 = mlg_is_fiber_main(m, f)
+    if on_fiber == 1 {
+        mlg_s(m, "__flow_main_body")
     } else {
-        mlg_span(m, mlg_ns(m, f), mlg_ne(m, f))
+        if fk >= 0 {
+            mlg_put_fn_sym(m, fk, mlg_libc_mode(m, fk))
+        } else {
+            mlg_span(m, mlg_ns(m, f), mlg_ne(m, f))
+        }
     }
     mlg_s(m, "(")
     let mut p: i32 = params
@@ -14861,6 +15718,48 @@ function mlg_emit_function(m: ptr<Mlg>, f: i32) {
     mlg_line(m)
     mlg_s(m, "}")
     mlg_nl(m)
+    if on_fiber == 1 {
+        mlg_emit_fiber_main(m)
+    }
+}
+
+# 1 when function f is a `main` that runs on a fiber, so that a park suspends
+# its frame: the program has a FiberAsync or FiberCont capability, as in the C
+# backend.
+function mlg_is_fiber_main(m: ptr<Mlg>, f: i32) -> i32 {
+    if m[0].arena.nodes[f].a != AST_NONE or m[0].ret_mt != MT_I32 or mlg_span_is(m, mlg_ns(m, f), mlg_ne(m, f), "main") == 0 {
+        return 0
+    }
+    return mlg_has_fiber_cap(m)
+}
+
+# The process entry of such a program: it hands the body to the runtime.
+function mlg_emit_fiber_main(m: ptr<Mlg>) {
+    let runner: string = "flow_fiber_run_main"
+    let s: i32 = mlg_xput(m, runner, strlen(runner) as i32)
+    if mlg_find_fn(m, s, s + (strlen(runner) as i32)) < 0 {
+        mlg_line(m)
+        mlg_s(m, "func.func private @flow_fiber_run_main(!llvm.ptr) -> i32")
+        mlg_nl(m)
+    }
+    mlg_line(m)
+    mlg_s(m, "func.func @main() -> i32 {")
+    mlg_nl(m)
+    mlg_line(m)
+    mlg_s(m, "  %body = func.constant @__flow_main_body : () -> i32")
+    mlg_nl(m)
+    mlg_line(m)
+    mlg_s(m, "  %entry = builtin.unrealized_conversion_cast %body : () -> i32 to !llvm.ptr")
+    mlg_nl(m)
+    mlg_line(m)
+    mlg_s(m, "  %code = func.call @flow_fiber_run_main(%entry) : (!llvm.ptr) -> i32")
+    mlg_nl(m)
+    mlg_line(m)
+    mlg_s(m, "  func.return %code : i32")
+    mlg_nl(m)
+    mlg_line(m)
+    mlg_s(m, "}")
+    mlg_nl(m)
 }
 
 # 1 when the parameter list holds `...` (comments after the signature do
@@ -14949,6 +15848,11 @@ function mlg_emit_extern_fn(m: ptr<Mlg>, f0: i32) {
     }
     let k: i32 = mlg_find_fn(m, ns, ne)
     if k < 0 or m[0].fn_ext[k] != 1 or mlg_libc_mode(m, k) == 1 {
+        return
+    }
+    if mlg_span_is(m, ns, ne, "flow_mem_note_arena") == 1 or mlg_span_is(m, ns, ne, "flow_mem_note_stack") == 1 {
+        # The memory profiler this module carries defines them.
+        mlg_mem_use(m)
         return
     }
     if m[0].declared[k] == 1 {
@@ -15094,6 +15998,504 @@ function mlg_fold_binop(m: ptr<Mlg>, e: i32, ok: ptr<i32>) -> i64 {
 # 1 when const node c has a value the module global cannot hold as a
 # literal (an expression over other consts, a float expression, a struct or
 # array literal): every use evaluates the initializer instead (#1063).
+function mlg_const_eval(m: ptr<Mlg>, e: i32, ok: ptr<i32>) -> i64
+function mlg_const_eval_f(m: ptr<Mlg>, e: i32, ok: ptr<i32>, depth: i32) -> f64
+function mlg_static_expr(m: ptr<Mlg>, e: i32, t: i32) -> i32
+function mlg_static_array_expr(m: ptr<Mlg>, e: i32, la: i32) -> i32
+function mlg_llvm_zero(m: ptr<Mlg>, t: i32) -> i32
+
+# 1 for a scalar integer or float MLIR type (numeric global array elements).
+function mlg_static_scalar_mt(m: ptr<Mlg>, t: i32) -> i32 {
+    if mlg_is_int_mt(t) == 1 or mlg_is_float_mt(t) == 1 { return 1 }
+    return 0
+}
+
+# 1 when the ordinary lowering of e would use llvm.intr.fmuladd. Global
+# initializer regions cannot translate an fmuladd, and replacing it with a
+# separate multiply and add could change the rounded value.
+function mlg_static_fma_risk(m: ptr<Mlg>, e: i32) -> i32 {
+    let op: i32 = m[0].arena.nodes[e].ival
+    if op != TOK_PLUS and op != TOK_MINUS { return 0 }
+    let l: i32 = m[0].arena.nodes[e].a
+    let r: i32 = m[0].arena.nodes[e].b
+    let lt: i32 = mlg_expr_mt(m, l)
+    let rt: i32 = mlg_expr_mt(m, r)
+    let t: i32 = mlg_resolve_operand(lt, rt)
+    if t != MT_F32 and t != MT_F64 { return 0 }
+    if mlg_static_is_fmul(m, l, t) == 1 { return 1 }
+    if mlg_static_is_fmul(m, r, t) == 1 { return 1 }
+    return 0
+}
+
+function mlg_static_is_fmul(m: ptr<Mlg>, x: i32, t: i32) -> i32 {
+    if mlg_kind(m, x) != AST_BINOP or m[0].arena.nodes[x].ival != TOK_STAR { return 0 }
+    if mlg_expr_mt(m, x) != t { return 0 }
+    return 1
+}
+
+function mlg_static_binop_op(op: i32) -> i32 {
+    if mlg_is_cmp_op(op) == 1 { return 1 }
+    if op == TOK_PLUS or op == TOK_MINUS or op == TOK_STAR or op == TOK_SLASH or op == TOK_PERCENT { return 1 }
+    if op == TOK_AMP or op == TOK_BAR or op == TOK_CARET or op == TOK_SHL or op == TOK_SHR { return 1 }
+    return 0
+}
+
+# Safe pure numeric expressions for an LLVM global initializer. Only the
+# nodes whose lowering emits pure arith, LLVM casts and constants qualify.
+# Integer division and remainder qualify when the divisor is a positive
+# i32 literal. Shifts and float-to-integer casts fall back because invalid
+# operands can make arith poison.
+function mlg_static_num_check(m: ptr<Mlg>, e: i32, depth: i32) -> i32 {
+    if depth > 32 or e == AST_NONE or m[0].err != 0 { return 0 }
+    let k: i32 = mlg_kind(m, e)
+    if k == AST_INT or k == AST_FLOAT or k == AST_BOOL { return 1 }
+    if k == AST_IDENT {
+        let ns: i32 = mlg_ns(m, e)
+        let ne: i32 = mlg_ne(m, e)
+        if mlg_find_local(m, ns, ne) >= 0 { return 0 }
+        let ck: i32 = mlg_find_const(m, ns, ne)
+        if ck < 0 { return 0 }
+        let c: i32 = m[0].c_node[ck]
+        # A non-inlined scalar is loaded from its module global by ordinary
+        # lowering. That global has its own literal and folding rules. Do not
+        # re-evaluate folded or cast initializers with different semantics.
+        let init: i32 = m[0].arena.nodes[c].b
+        if mlg_const_inline(m, c) == 0 {
+            let ik: i32 = mlg_kind(m, init)
+            if ik != AST_INT and ik != AST_FLOAT and ik != AST_BOOL { return 0 }
+            let ct: i32 = mlg_const_mt(m, ck)
+            if ik == AST_INT and mlg_is_int_mt(ct) == 0 { return 0 }
+            if ik == AST_FLOAT {
+                if mlg_is_float_mt(ct) == 0 { return 0 }
+                if ct == MT_F32 {
+                    # Direct f32 globals parse a literal at f32. Inlining
+                    # parses it at f64 first, then narrows it. Only use the
+                    # latter when the f64 value is exactly representable.
+                    let mut okf: i32 = 1
+                    let x: f64 = mlg_const_eval_f(m, init, &okf, 0)
+                    if okf == 0 or (x as f32) as f64 != x { return 0 }
+                }
+            }
+        }
+        if mlg_static_scalar_mt(m, mlg_const_mt(m, ck)) == 0 { return 0 }
+        return mlg_static_num_check(m, init, depth + 1)
+    }
+    if k == AST_UNARY {
+        let op: i32 = m[0].arena.nodes[e].ival
+        if op != TOK_MINUS and op != TOK_BANG and op != TOK_TILDE { return 0 }
+        let a: i32 = m[0].arena.nodes[e].a
+        if mlg_static_num_check(m, a, depth + 1) == 0 { return 0 }
+        let t: i32 = mlg_expr_mt(m, a)
+        if mlg_static_scalar_mt(m, t) == 0 { return 0 }
+        if (op == TOK_BANG or op == TOK_TILDE) and mlg_is_int_mt(t) == 0 { return 0 }
+        return 1
+    }
+    if k == AST_CAST {
+        let a2: i32 = m[0].arena.nodes[e].a
+        if mlg_static_num_check(m, a2, depth + 1) == 0 { return 0 }
+        let src: i32 = mlg_expr_mt(m, a2)
+        let dst: i32 = mlg_ft_to_mt(m, m[0].arena.nodes[e].b, e)
+        if mlg_static_scalar_mt(m, src) == 0 or mlg_static_scalar_mt(m, dst) == 0 { return 0 }
+        if mlg_is_float_mt(src) == 1 and mlg_is_int_mt(dst) == 1 { return 0 }
+        return 1
+    }
+    if k == AST_BINOP {
+        let op2: i32 = m[0].arena.nodes[e].ival
+        if mlg_static_binop_op(op2) == 0 { return 0 }
+        let l: i32 = m[0].arena.nodes[e].a
+        let r: i32 = m[0].arena.nodes[e].b
+        if mlg_static_num_check(m, l, depth + 1) == 0 { return 0 }
+        if mlg_static_num_check(m, r, depth + 1) == 0 { return 0 }
+        let lt: i32 = mlg_expr_mt(m, l)
+        let rt: i32 = mlg_expr_mt(m, r)
+        if mlg_static_scalar_mt(m, lt) == 0 or mlg_static_scalar_mt(m, rt) == 0 { return 0 }
+        if mlg_is_float_mt(lt) == 1 or mlg_is_float_mt(rt) == 1 {
+            if op2 == TOK_AMP or op2 == TOK_BAR or op2 == TOK_CARET or op2 == TOK_SHL or op2 == TOK_SHR { return 0 }
+            if (op2 == TOK_PLUS or op2 == TOK_MINUS) and mlg_static_fma_risk(m, e) == 1 { return 0 }
+            return 1
+        }
+        if op2 == TOK_SLASH or op2 == TOK_PERCENT {
+            if mlg_resolve_operand(lt, rt) == MT_I1 or mlg_kind(m, r) != AST_INT { return 0 }
+            let mut cls: i32 = 0
+            let divisor: u64 = mlg_int_bits(m, r, &cls)
+            if cls != 0 or divisor == 0 { return 0 }
+        }
+        if op2 == TOK_SHL or op2 == TOK_SHR { return 0 }
+        return 1
+    }
+    return 0
+}
+
+# Emit a checked numeric expression using only pure arith and LLVM
+# constants, with the same operations and signedness as mlg_emit_expr.
+function mlg_static_num_emit(m: ptr<Mlg>, e: i32, depth: i32) -> i32 {
+    if depth > 32 or e == AST_NONE or m[0].err != 0 { return V_NONE }
+    let k: i32 = mlg_kind(m, e)
+    if k == AST_INT { return mlg_emit_int_lit(m, e) }
+    if k == AST_FLOAT { return mlg_emit_float_lit(m, e) }
+    if k == AST_BOOL { return mlg_const_int(m, m[0].arena.nodes[e].ival, MT_I1) }
+    if k == AST_IDENT {
+        let ck: i32 = mlg_find_const(m, mlg_ns(m, e), mlg_ne(m, e))
+        if ck < 0 { return V_NONE }
+        let c: i32 = m[0].c_node[ck]
+        let init: i32 = m[0].arena.nodes[c].b
+        let iv: i32 = mlg_static_num_emit(m, init, depth + 1)
+        if m[0].err != 0 { return V_NONE }
+        let mut it: i32 = mlg_vty(m, iv)
+        if it == MT_NONE { it = mlg_expr_mt(m, init) }
+        let want: i32 = mlg_const_mt(m, ck)
+        let cv: i32 = mlg_cast(m, iv, it, want)
+        if mlg_ft_unsigned(m, m[0].arena.nodes[c].a) == 1 { mlg_set_vuns(m, cv, 1) }
+        return cv
+    }
+    if k == AST_UNARY {
+        let op: i32 = m[0].arena.nodes[e].ival
+        let a: i32 = m[0].arena.nodes[e].a
+        let av: i32 = mlg_static_num_emit(m, a, depth + 1)
+        if m[0].err != 0 { return V_NONE }
+        let t: i32 = mlg_val_mt(m, av, a)
+        if op == TOK_MINUS {
+            if mlg_text_has_f3264(m, t, 0) == 1 {
+                let r: i32 = mlg_new_val(m, t)
+                mlg_line(m)
+                mlg_v(m, r)
+                mlg_s(m, " = arith.negf ")
+                mlg_v(m, av)
+                mlg_s(m, " : ")
+                mlg_put_type(m, t)
+                mlg_nl(m)
+                return r
+            }
+            let z: i32 = mlg_const_int(m, 0, t)
+            let r2: i32 = mlg_new_val(m, t)
+            mlg_line(m)
+            mlg_v(m, r2)
+            mlg_s(m, " = arith.subi ")
+            mlg_v(m, z)
+            mlg_s(m, ", ")
+            mlg_v(m, av)
+            mlg_s(m, " : ")
+            mlg_put_type(m, t)
+            mlg_nl(m)
+            return r2
+        }
+        if op == TOK_BANG {
+            let mut ov: i32 = av
+            if mlg_text_has_i1(m, t, 0) == 0 {
+                let z2: i32 = mlg_const_int(m, 0, t)
+                let c2: i32 = mlg_new_val(m, MT_I1)
+                mlg_line(m)
+                mlg_v(m, c2)
+                mlg_s(m, " = arith.cmpi ne, ")
+                mlg_v(m, av)
+                mlg_s(m, ", ")
+                mlg_v(m, z2)
+                mlg_s(m, " : ")
+                mlg_put_type(m, t)
+                mlg_nl(m)
+                ov = c2
+            }
+            let one: i32 = mlg_const_int(m, 1, MT_I1)
+            let r3: i32 = mlg_new_val(m, MT_I1)
+            mlg_line(m)
+            mlg_v(m, r3)
+            mlg_s(m, " = arith.xori ")
+            mlg_v(m, ov)
+            mlg_s(m, ", ")
+            mlg_v(m, one)
+            mlg_s(m, " : i1")
+            mlg_nl(m)
+            return r3
+        }
+        let ones: i32 = mlg_const_int(m, 0 - 1, t)
+        let r4: i32 = mlg_new_val(m, t)
+        mlg_line(m)
+        mlg_v(m, r4)
+        mlg_s(m, " = arith.xori ")
+        mlg_v(m, av)
+        mlg_s(m, ", ")
+        mlg_v(m, ones)
+        mlg_s(m, " : ")
+        mlg_put_type(m, t)
+        mlg_nl(m)
+        if mlg_vuns(m, av) == 1 { mlg_set_vuns(m, r4, 1) }
+        return r4
+    }
+    if k == AST_CAST {
+        let a: i32 = m[0].arena.nodes[e].a
+        let tt: i32 = m[0].arena.nodes[e].b
+        let v: i32 = mlg_static_num_emit(m, a, depth + 1)
+        if m[0].err != 0 { return V_NONE }
+        let from: i32 = mlg_expr_mt(m, a)
+        let dst: i32 = mlg_ft_to_mt(m, tt, e)
+        if mlg_ft_unsigned(m, mlg_expr_ft(m, a)) == 1 { mlg_set_vuns(m, v, 1) }
+        let tu: i32 = mlg_ft_unsigned(m, tt)
+        let mut from_eff: i32 = mlg_vty(m, v)
+        if from_eff == MT_NONE { from_eff = from }
+        if from_eff == dst {
+            let vuns_v: i32 = mlg_vuns(m, v)
+            let mut tu_val: i32 = 0
+            if tu != 0 { tu_val = 1 }
+            let mut vuns_val: i32 = 0
+            if vuns_v != 0 { vuns_val = 1 }
+            if tu_val == vuns_val { return v }
+            if mlg_is_int_mt(dst) == 1 {
+                let cu: i32 = mlg_new_val(m, dst)
+                mlg_line(m)
+                mlg_v(m, cu)
+                mlg_s(m, " = arith.ori ")
+                mlg_v(m, v)
+                mlg_s(m, ", ")
+                mlg_v(m, v)
+                mlg_s(m, " : ")
+                mlg_put_type(m, dst)
+                mlg_nl(m)
+                mlg_set_vuns(m, cu, tu)
+                return cu
+            }
+            return v
+        }
+        if tu == 1 and mlg_is_float_mt(from_eff) == 1 and mlg_starts_i(dst) == 1 {
+            let cu2: i32 = mlg_new_val(m, dst)
+            mlg_line(m)
+            mlg_v(m, cu2)
+            mlg_s(m, " = arith.fptoui ")
+            mlg_v(m, v)
+            mlg_s(m, " : ")
+            mlg_put_type(m, from_eff)
+            mlg_s(m, " to ")
+            mlg_put_type(m, dst)
+            mlg_nl(m)
+            mlg_set_vuns(m, cu2, 1)
+            return cu2
+        }
+        let c: i32 = mlg_cast(m, v, from, dst)
+        if tu == 1 { mlg_set_vuns(m, c, 1) }
+        return c
+    }
+    if k == AST_BINOP {
+        let op: i32 = m[0].arena.nodes[e].ival
+        let l: i32 = m[0].arena.nodes[e].a
+        let r: i32 = m[0].arena.nodes[e].b
+        let mut lv: i32 = mlg_static_num_emit(m, l, depth + 1)
+        if m[0].err != 0 { return V_NONE }
+        let mut rv: i32 = mlg_static_num_emit(m, r, depth + 1)
+        if m[0].err != 0 { return V_NONE }
+        let lt: i32 = mlg_expr_mt(m, l)
+        let rt: i32 = mlg_expr_mt(m, r)
+        let mut is_float: i32 = 0
+        if mlg_text_has_f3264(m, lt, 0) == 1 or mlg_text_has_f3264(m, rt, 0) == 1 { is_float = 1 }
+        let ot: i32 = mlg_resolve_operand(lt, rt)
+        if lt != ot { lv = mlg_cast(m, lv, lt, ot) }
+        if rt != ot { rv = mlg_cast(m, rv, rt, ot) }
+        let mut uns: i32 = 0
+        if mlg_is_unsigned_expr(m, l, lv) == 1 or mlg_is_unsigned_expr(m, r, rv) == 1 { uns = 1 }
+        let is_cmp: i32 = mlg_is_cmp_op(op)
+        let mut res_t: i32 = ot
+        if is_cmp == 1 { res_t = MT_I1 }
+        let res: i32 = mlg_new_val(m, res_t)
+        mlg_line(m)
+        mlg_v(m, res)
+        mlg_s(m, " = ")
+        if is_cmp == 1 {
+            if is_float == 1 {
+                mlg_s(m, "arith.cmpf ")
+                if op == TOK_EQEQ { mlg_s(m, "oeq") }
+                if op == TOK_NE { mlg_s(m, "une") }
+                if op == TOK_LT { mlg_s(m, "olt") }
+                if op == TOK_LE { mlg_s(m, "ole") }
+                if op == TOK_GT { mlg_s(m, "ogt") }
+                if op == TOK_GE { mlg_s(m, "oge") }
+                mlg_s(m, ", ")
+            } else {
+                mlg_s(m, "arith.cmpi ")
+                if op == TOK_EQEQ { mlg_s(m, "eq") }
+                if op == TOK_NE { mlg_s(m, "ne") }
+                if uns == 1 {
+                    if op == TOK_LT { mlg_s(m, "ult") }
+                    if op == TOK_LE { mlg_s(m, "ule") }
+                    if op == TOK_GT { mlg_s(m, "ugt") }
+                    if op == TOK_GE { mlg_s(m, "uge") }
+                } else {
+                    if op == TOK_LT { mlg_s(m, "slt") }
+                    if op == TOK_LE { mlg_s(m, "sle") }
+                    if op == TOK_GT { mlg_s(m, "sgt") }
+                    if op == TOK_GE { mlg_s(m, "sge") }
+                }
+                mlg_s(m, ", ")
+            }
+        } else {
+            if op == TOK_PLUS {
+                if is_float == 1 { mlg_s(m, "arith.addf ") } else { mlg_s(m, "arith.addi ") }
+            } elif op == TOK_MINUS {
+                if is_float == 1 { mlg_s(m, "arith.subf ") } else { mlg_s(m, "arith.subi ") }
+            } elif op == TOK_STAR {
+                if is_float == 1 { mlg_s(m, "arith.mulf ") } else { mlg_s(m, "arith.muli ") }
+            } elif op == TOK_SLASH {
+                if is_float == 1 { mlg_s(m, "arith.divf ") } else {
+                    if uns == 1 { mlg_s(m, "arith.divui ") } else { mlg_s(m, "arith.divsi ") }
+                }
+            } elif op == TOK_PERCENT {
+                if is_float == 1 { mlg_s(m, "arith.remf ") } else {
+                    if uns == 1 { mlg_s(m, "arith.remui ") } else { mlg_s(m, "arith.remsi ") }
+                }
+            } elif op == TOK_AMP {
+                mlg_s(m, "arith.andi ")
+            } elif op == TOK_BAR {
+                mlg_s(m, "arith.ori ")
+            } elif op == TOK_CARET {
+                mlg_s(m, "arith.xori ")
+            } elif op == TOK_SHL {
+                mlg_s(m, "arith.shli ")
+            } elif op == TOK_SHR {
+                if uns == 1 { mlg_s(m, "arith.shrui ") } else { mlg_s(m, "arith.shrsi ") }
+            } else {
+                mlg_refuse(m, e, "binary operator")
+                return V_NONE
+            }
+        }
+        mlg_v(m, lv)
+        mlg_s(m, ", ")
+        mlg_v(m, rv)
+        mlg_s(m, " : ")
+        mlg_put_type(m, ot)
+        mlg_nl(m)
+        if uns == 1 and is_cmp == 0 { mlg_set_vuns(m, res, 1) }
+        return res
+    }
+    return V_NONE
+}
+
+function mlg_static_array_elem(m: ptr<Mlg>, e: i32, t: i32) -> i32 {
+    let mut v: i32 = mlg_static_num_emit(m, e, 0)
+    if m[0].err != 0 { return V_NONE }
+    let vt: i32 = mlg_val_mt(m, v, e)
+    if vt != t { v = mlg_cast(m, v, vt, t) }
+    return v
+}
+
+function mlg_const_slot(m: ptr<Mlg>, c: i32) -> i32 {
+    let mut i: i32 = 0
+    while i < m[0].nconst {
+        if m[0].c_node[i] == c { return i }
+        i = i + 1
+    }
+    return 0 - 1
+}
+
+# Scalar numeric MLIR type named by ft without interning an array, memref
+# or vector tag. Returns MT_NONE for any other type, so eligibility falls
+# back safely instead of growing the shared type tables for unread arrays.
+function mlg_const_array_scalar_ft(m: ptr<Mlg>, ft: i32, depth: i32) -> i32 {
+    if depth > 16 or ft < 0 or mlg_kind(m, ft) != AST_TYPE { return MT_NONE }
+    let ns: i32 = mlg_ns(m, ft)
+    let ne: i32 = mlg_ne(m, ft)
+    if mlg_span_is(m, ns, ne, "u8") == 1 or mlg_span_is(m, ns, ne, "i8") == 1 { return MT_I8 }
+    if mlg_span_is(m, ns, ne, "u16") == 1 or mlg_span_is(m, ns, ne, "i16") == 1 { return MT_I16 }
+    if mlg_span_is(m, ns, ne, "u32") == 1 or mlg_span_is(m, ns, ne, "i32") == 1 { return MT_I32 }
+    if mlg_span_is(m, ns, ne, "u64") == 1 or mlg_span_is(m, ns, ne, "i64") == 1 { return MT_I64 }
+    if mlg_span_is(m, ns, ne, "u128") == 1 or mlg_span_is(m, ns, ne, "i128") == 1 { return MT_I128 }
+    if mlg_span_is(m, ns, ne, "f32") == 1 { return MT_F32 }
+    if mlg_span_is(m, ns, ne, "f64") == 1 { return MT_F64 }
+    if mlg_span_is(m, ns, ne, "bool") == 1 { return MT_I1 }
+    if m[0].arena.nodes[ft].a == AST_NONE {
+        let mut ai: i32 = 0
+        while ai < m[0].nal {
+            let al: i32 = m[0].al_node[ai]
+            if mlg_span_eq(m, ns, ne, mlg_ns(m, al), mlg_ne(m, al)) == 1 {
+                let base: i32 = m[0].arena.nodes[al].a
+                if base == AST_NONE { return MT_F64 }
+                return mlg_const_array_scalar_ft(m, base, depth + 1)
+            }
+            ai = ai + 1
+        }
+    }
+    return MT_NONE
+}
+
+# Values whose repeated initializer can be written as a compact dense
+# attribute without changing the source conversion to the element type.
+function mlg_static_repeat_splat_node(m: ptr<Mlg>, first: i32, et: i32) -> i32 {
+    let mut node: i32 = first
+    if mlg_kind(m, first) == AST_IDENT {
+        let ck: i32 = mlg_find_const(m, mlg_ns(m, first), mlg_ne(m, first))
+        if ck < 0 or mlg_const_mt(m, ck) != et { return AST_NONE }
+        node = m[0].arena.nodes[m[0].c_node[ck]].b
+    }
+    if mlg_kind(m, node) == AST_INT and mlg_is_int_mt(et) == 1 and et != MT_I1 {
+        let mut cls: i32 = 0
+        let bits: u64 = mlg_int_bits(m, node, &cls)
+        if cls == 0 { return node }
+    }
+    if mlg_kind(m, node) == AST_FLOAT and mlg_is_float_mt(et) == 1 {
+        if mlg_span_is(m, mlg_ns(m, node), mlg_ne(m, node), "0.0") == 1 { return node }
+        if mlg_span_is(m, mlg_ns(m, node), mlg_ne(m, node), "1.0") == 1 { return node }
+    }
+    return AST_NONE
+}
+
+# The eligibility decision itself. It inspects the declaration without
+# interning an LLVM array type. The caller caches it, so an inner local that
+# shadows an element name cannot make a direct read fall back to the inlined
+# initializer.
+function mlg_const_array_global_compute(m: ptr<Mlg>, c: i32) -> i32 {
+    let init: i32 = m[0].arena.nodes[c].b
+    if mlg_kind(m, init) != AST_ARRAY_LIT {
+        return 0
+    }
+    let ft: i32 = m[0].arena.nodes[c].a
+    if mlg_ft_is_array(m, ft) == 0 or mlg_ft_is_span(m, ft) == 1 { return 0 }
+    let et: i32 = mlg_const_array_scalar_ft(m, m[0].arena.nodes[ft].a, 0)
+    if mlg_is_int_mt(et) == 0 and mlg_is_float_mt(et) == 0 { return 0 }
+    let rep: i32 = mlg_repeat_count(m, init)
+    if m[0].err != 0 { return 0 }
+    if rep > 256 {
+        # A dense literal splat stays small for large arrays. Other repeated
+        # expressions use the ordinary lowering until they can be folded.
+        let first: i32 = m[0].arena.nodes[init].a
+        if rep != m[0].arena.nodes[ft].ival or mlg_static_repeat_splat_node(m, first, et) == AST_NONE { return 0 }
+    }
+    let mut el: i32 = m[0].arena.nodes[init].a
+    while el != AST_NONE {
+        if mlg_static_num_check(m, el, 0) == 0 { return 0 }
+        let et_expr: i32 = mlg_expr_mt(m, el)
+        if mlg_static_scalar_mt(m, et_expr) == 0 { return 0 }
+        if mlg_is_float_mt(et_expr) == 1 and mlg_is_int_mt(et) == 1 { return 0 }
+        el = m[0].arena.nodes[el].next
+    }
+    return 1
+}
+
+# Only constants that the LLVM global initializer can represent are moved.
+function mlg_const_array_global(m: ptr<Mlg>, c: i32) -> i32 {
+    let slot: i32 = mlg_const_slot(m, c)
+    if slot >= 0 {
+        if m[0].c_glob[slot] == 1 or m[0].c_glob[slot] == 3 { return 1 }
+        if m[0].c_glob[slot] == 2 { return 0 }
+    }
+    # Eligibility is a property of the declaration: evaluate it with no
+    # locals in scope, then cache it so a local shadow cannot change it.
+    let saved_nloc: i32 = m[0].nloc
+    m[0].nloc = 0
+    let d: i32 = mlg_const_array_global_compute(m, c)
+    m[0].nloc = saved_nloc
+    if slot >= 0 {
+        if d == 1 {
+            m[0].c_glob[slot] = 1
+        } else {
+            m[0].c_glob[slot] = 2
+        }
+    }
+    return d
+}
+
+function mlg_const_array_mark_used(m: ptr<Mlg>, c: i32) {
+    let slot: i32 = mlg_const_slot(m, c)
+    if slot >= 0 and m[0].c_glob[slot] == 1 {
+        m[0].c_glob[slot] = 3
+    }
+}
+
 function mlg_const_inline(m: ptr<Mlg>, c: i32) -> i32 {
     let v: i32 = m[0].arena.nodes[c].b
     let vk: i32 = mlg_kind(m, v)
@@ -15122,6 +16524,41 @@ function mlg_const_inline(m: ptr<Mlg>, c: i32) -> i32 {
         }
     }
     return 1
+}
+
+# Emit the LLVM global for a const array that a direct read uses. Unread
+# const arrays stay inlined and do not intern an LLVM array type.
+function mlg_emit_const_array_global(m: ptr<Mlg>, c: i32) {
+    let ty: i32 = m[0].arena.nodes[c].a
+    let v: i32 = m[0].arena.nodes[c].b
+    let ns: i32 = mlg_ns(m, c)
+    let ne: i32 = mlg_ne(m, c)
+    let la: i32 = mlg_llarr_from_ft(m, ty, c)
+    if la == MT_NONE { return }
+    mlg_line(m)
+    mlg_s(m, "llvm.mlir.global internal constant @")
+    mlg_span(m, ns, ne)
+    mlg_s(m, "() : ")
+    mlg_put_type(m, la)
+    mlg_s(m, " {")
+    mlg_nl(m)
+    m[0].ind = m[0].ind + 1
+    # Global initializers resolve module names independently of whichever
+    # function was emitted last, including its parameter and local names.
+    let saved_nloc: i32 = m[0].nloc
+    m[0].nloc = 0
+    let value: i32 = mlg_static_array_expr(m, v, la)
+    m[0].nloc = saved_nloc
+    mlg_line(m)
+    mlg_s(m, "llvm.return ")
+    mlg_v(m, value)
+    mlg_s(m, " : ")
+    mlg_put_type(m, la)
+    mlg_nl(m)
+    m[0].ind = m[0].ind - 1
+    mlg_line(m)
+    mlg_s(m, "}")
+    mlg_nl(m)
 }
 
 function mlg_emit_const(m: ptr<Mlg>, c: i32) {
@@ -15579,6 +17016,64 @@ function mlg_llvm_zero(m: ptr<Mlg>, t: i32) -> i32 {
     return v
 }
 
+function mlg_static_array_expr(m: ptr<Mlg>, e: i32, la: i32) -> i32 {
+    let et: i32 = m[0].la_elem[la - MT_LLARR]
+    let n: i32 = m[0].la_n[la - MT_LLARR]
+    let rep: i32 = mlg_repeat_count(m, e)
+    if rep > 256 {
+        let first: i32 = mlg_static_repeat_splat_node(m, m[0].arena.nodes[e].a, et)
+        let splat: i32 = mlg_new_val(m, la)
+        mlg_line(m)
+        mlg_v(m, splat)
+        mlg_s(m, " = llvm.mlir.constant(dense<")
+        if mlg_kind(m, first) == AST_FLOAT {
+            mlg_put_float_text(m, first, et, 0)
+        } else {
+            let mut cls: i32 = 0
+            let bits: u64 = mlg_int_bits(m, first, &cls)
+            let mut value: i64 = bits as i64
+            if et == MT_I8 { value = (bits & 255) as i64 }
+            if et == MT_I16 { value = (bits & 65535) as i64 }
+            mlg_i64(m, value)
+        }
+        mlg_s(m, "> : tensor<")
+        mlg_i(m, n)
+        mlg_s(m, "x")
+        mlg_put_type(m, et)
+        mlg_s(m, ">) : ")
+        mlg_put_type(m, la)
+        mlg_nl(m)
+        return splat
+    }
+    let mut acc: i32 = mlg_llvm_zero(m, la)
+    let mut el: i32 = m[0].arena.nodes[e].a
+    let mut i: i32 = 0
+    let mut value: i32 = V_NONE
+    if rep >= 0 and rep > 0 { value = mlg_static_array_elem(m, el, et) }
+    while i < n and el != AST_NONE and (rep < 0 or i < rep) and m[0].err == 0 {
+        let mut val: i32 = value
+        if rep < 0 {
+            val = mlg_static_array_elem(m, el, et)
+            el = m[0].arena.nodes[el].next
+        }
+        let nx: i32 = mlg_new_val(m, la)
+        mlg_line(m)
+        mlg_v(m, nx)
+        mlg_s(m, " = llvm.insertvalue ")
+        mlg_v(m, val)
+        mlg_s(m, ", ")
+        mlg_v(m, acc)
+        mlg_s(m, "[")
+        mlg_i(m, i)
+        mlg_s(m, "] : ")
+        mlg_put_type(m, la)
+        mlg_nl(m)
+        acc = nx
+        i = i + 1
+    }
+    return acc
+}
+
 # An integer expression folded with C semantics: literals, bools, null,
 # consts (through their values), unary and binary operators. *ok is 0 when
 # it does not fold.
@@ -15713,7 +17208,7 @@ function mlg_const_eval_f(m: ptr<Mlg>, e: i32, ok: ptr<i32>, depth: i32) -> f64 
         return mlg_const_eval_f(m, m[0].arena.nodes[e].a, ok, depth + 1)
     }
     if k == AST_UNARY and m[0].arena.nodes[e].ival == TOK_MINUS {
-        return 0.0 - mlg_const_eval_f(m, m[0].arena.nodes[e].a, ok, depth + 1)
+        return -mlg_const_eval_f(m, m[0].arena.nodes[e].a, ok, depth + 1)
     }
     if k == AST_BINOP {
         let l: f64 = mlg_const_eval_f(m, m[0].arena.nodes[e].a, ok, depth + 1)
@@ -15765,6 +17260,139 @@ function mlg_put_f64(m: ptr<Mlg>, x: f64) {
 }
 
 function mlg_static_struct_lit(m: ptr<Mlg>, e: i32, t: i32) -> i32
+function mlg_static_expr(m: ptr<Mlg>, e: i32, t: i32) -> i32
+
+# 1 when static expression e is all zero bits, which the llvm.mlir.zero base
+# of an aggregate already holds. 0 when that is not known.
+function mlg_static_is_zero(m: ptr<Mlg>, e: i32) -> i32 {
+    let k: i32 = mlg_kind(m, e)
+    if mlg_is_null(m, e) == 1 {
+        return 1
+    }
+    if k == AST_STRUCT_LIT {
+        if m[0].arena.nodes[e].c != AST_NONE {
+            return 0
+        }
+        let mut f: i32 = m[0].arena.nodes[e].a
+        while f != AST_NONE {
+            if mlg_static_is_zero(m, m[0].arena.nodes[f].a) == 0 {
+                return 0
+            }
+            f = m[0].arena.nodes[f].next
+        }
+        return 1
+    }
+    if k == AST_ARRAY_LIT {
+        let mut el: i32 = m[0].arena.nodes[e].a
+        while el != AST_NONE {
+            if mlg_static_is_zero(m, el) == 0 {
+                return 0
+            }
+            el = m[0].arena.nodes[el].next
+        }
+        return 1
+    }
+    if k == AST_STRING {
+        return 0
+    }
+    let mut ok: i32 = 1
+    let i: i64 = mlg_const_eval(m, e, &ok)
+    if ok == 1 {
+        return if i == 0 { 1 } else { 0 }
+    }
+    ok = 1
+    let x: f64 = mlg_const_eval_f(m, e, &ok, 0)
+    # -0.0 equals zero and has its sign bit set.
+    if ok == 1 and x == 0.0 and 1.0 / x > 0.0 {
+        return 1
+    }
+    return 0
+}
+
+# Past this many copies of a struct or an array the module text is too large.
+const MLG_STATIC_REPEAT_MAX: i32 = 100000
+
+# `[v; n]` as a static of array type t.
+function mlg_static_repeat(m: ptr<Mlg>, e: i32, t: i32) -> i32 {
+    let et: i32 = m[0].la_elem[t - MT_LLARR]
+    let mut n: i32 = m[0].la_n[t - MT_LLARR]
+    let value: i32 = m[0].arena.nodes[e].a
+    let mut ok: i32 = 1
+    let count: i64 = mlg_const_eval(m, m[0].arena.nodes[e].b, &ok)
+    if ok == 0 {
+        mlg_refuse(m, e, "repeat count of a static that is not a constant")
+        return V_NONE
+    }
+    if count < n as i64 {
+        n = count as i32
+    }
+    if n <= 0 or mlg_static_is_zero(m, value) == 1 {
+        return mlg_llvm_zero(m, t)
+    }
+    if n == m[0].la_n[t - MT_LLARR] and (mlg_starts_i(et) == 1 or mlg_is_float_mt(et) == 1) {
+        let v: i32 = mlg_static_splat(m, value, et, n, t)
+        if v != V_NONE {
+            return v
+        }
+    }
+    if n > MLG_STATIC_REPEAT_MAX {
+        mlg_refuse(m, e, "repeat array literal of more than 100000 structs or arrays for a static")
+        return V_NONE
+    }
+    let val: i32 = mlg_static_expr(m, value, et)
+    let mut acc: i32 = mlg_llvm_zero(m, t)
+    let mut i: i32 = 0
+    while i < n and m[0].err == 0 {
+        let nx: i32 = mlg_new_val(m, t)
+        mlg_line(m)
+        mlg_v(m, nx)
+        mlg_s(m, " = llvm.insertvalue ")
+        mlg_v(m, val)
+        mlg_s(m, ", ")
+        mlg_v(m, acc)
+        mlg_s(m, "[")
+        mlg_i(m, i)
+        mlg_s(m, "] : ")
+        mlg_put_type(m, t)
+        mlg_nl(m)
+        acc = nx
+        i = i + 1
+    }
+    return acc
+}
+
+# n copies of a number as one dense constant. V_NONE when `value` is not a
+# constant number.
+function mlg_static_splat(m: ptr<Mlg>, value: i32, et: i32, n: i32, t: i32) -> i32 {
+    let mut ok: i32 = 1
+    let mut whole: i64 = 0
+    let mut real: f64 = 0.0
+    if mlg_is_float_mt(et) == 1 {
+        real = mlg_const_eval_f(m, value, &ok, 0)
+    } else {
+        whole = mlg_const_eval(m, value, &ok)
+    }
+    if ok == 0 {
+        return V_NONE
+    }
+    let v: i32 = mlg_new_val(m, t)
+    mlg_line(m)
+    mlg_v(m, v)
+    mlg_s(m, " = llvm.mlir.constant(dense<")
+    if mlg_is_float_mt(et) == 1 {
+        mlg_put_f64(m, real)
+    } else {
+        mlg_i64(m, whole)
+    }
+    mlg_s(m, "> : tensor<")
+    mlg_i(m, n)
+    mlg_s(m, "x")
+    mlg_put_type(m, et)
+    mlg_s(m, ">) : ")
+    mlg_put_type(m, t)
+    mlg_nl(m)
+    return v
+}
 
 # Python _emit_llvm_static_expr: expression e as a value of type t inside a
 # global's initializer region.
@@ -15782,8 +17410,7 @@ function mlg_static_expr(m: ptr<Mlg>, e: i32, t: i32) -> i32 {
     }
     if k == AST_ARRAY_LIT and mlg_is_llarr_mt(t) == 1 {
         if m[0].arena.nodes[e].b != AST_NONE {
-            mlg_refuse(m, e, "repeat array literal for a static")
-            return V_NONE
+            return mlg_static_repeat(m, e, t)
         }
         let et: i32 = m[0].la_elem[t - MT_LLARR]
         let n: i32 = m[0].la_n[t - MT_LLARR]
@@ -15932,13 +17559,9 @@ function mlg_emit_static(m: ptr<Mlg>, d: i32) {
     let ne: i32 = mlg_ne(m, d)
     let la: i32 = mlg_static_llarr(m, k)
     if la != MT_NONE {
-        let mut elems: i32 = AST_NONE
-        if mlg_kind(m, init) == AST_ARRAY_LIT {
-            if m[0].arena.nodes[init].b != AST_NONE {
-                mlg_refuse(m, init, "repeat array literal for a static")
-                return
-            }
-            elems = m[0].arena.nodes[init].a
+        let mut listed: i32 = 0
+        if mlg_kind(m, init) == AST_ARRAY_LIT and m[0].arena.nodes[init].a != AST_NONE {
+            listed = 1
         }
         let et: i32 = m[0].la_elem[la - MT_LLARR]
         mlg_line(m)
@@ -15953,35 +17576,14 @@ function mlg_emit_static(m: ptr<Mlg>, d: i32) {
         mlg_s(m, " {")
         mlg_nl(m)
         m[0].ind = m[0].ind + 1
-        let mut acc: i32 = mlg_llvm_zero(m, la)
-        if elems != AST_NONE {
-            let n: i32 = m[0].la_n[la - MT_LLARR]
-            let mut i: i32 = 0
-            let mut el: i32 = elems
+        let mut acc: i32 = V_NONE
+        if listed == 1 {
             # Only the elements the literal lists get an insertvalue. The
             # llvm.mlir.zero base already holds the zero padding, so the
             # output does not grow with the array length (#1866).
-            while i < n and el != AST_NONE and m[0].err == 0 {
-                let val: i32 = mlg_static_expr(m, el, et)
-                let nx: i32 = mlg_new_val(m, la)
-                mlg_line(m)
-                mlg_v(m, nx)
-                mlg_s(m, " = llvm.insertvalue ")
-                mlg_v(m, val)
-                mlg_s(m, ", ")
-                mlg_v(m, acc)
-                mlg_s(m, "[")
-                mlg_i(m, i)
-                mlg_s(m, "] : ")
-                mlg_put_type(m, la)
-                mlg_nl(m)
-                acc = nx
-                if el != AST_NONE {
-                    el = m[0].arena.nodes[el].next
-                }
-                i = i + 1
-            }
+            acc = mlg_static_expr(m, init, la)
         } else {
+            acc = mlg_llvm_zero(m, la)
             if mlg_is_struct_mt(et) == 0 and et != MT_PTR and mlg_starts_i(et) == 0 and mlg_is_float_mt(et) == 0 {
                 mlg_refuse(m, d, "array static of this element type")
                 return
@@ -16185,7 +17787,7 @@ function mlg_synth_fn2(m: ptr<Mlg>, a0: i32, a1: i32, b0: i32, b1: i32, params: 
     return f
 }
 
-function mlg_add_fn(m: ptr<Mlg>, f: i32, ext: i32)
+function mlg_add_fn(m: ptr<Mlg>, f: i32, ext: i32, exported: i32)
 
 # After every declaration is collected: the dispatch functions `E_op` and
 # the capability methods `C_m` join the function table, as Python adds them
@@ -16200,7 +17802,7 @@ function mlg_register_effects(m: ptr<Mlg>) {
             if f == AST_NONE {
                 return
             }
-            mlg_add_fn(m, f, 2)
+            mlg_add_fn(m, f, 2, 1)
             op = m[0].arena.nodes[op].next
         }
         i = i + 1
@@ -16214,7 +17816,7 @@ function mlg_register_effects(m: ptr<Mlg>) {
             if f2 == AST_NONE {
                 return
             }
-            mlg_add_fn(m, f2, 3)
+            mlg_add_fn(m, f2, 3, 1)
             mt = m[0].arena.nodes[mt].next
         }
         j = j + 1
@@ -17069,9 +18671,97 @@ function mn_gs_ntp(m: ptr<Mlg>, mo: ptr<Mono>, g: i32) -> i32 {
     return mlg_chain_len(m, m[0].arena.nodes[mo[0].gs[g]].b)
 }
 
+# 1 when type t, or a type inside it, is a generic application.
+function mn_has_app(m: ptr<Mlg>, t: i32) -> i32 {
+    if t == AST_NONE or t < 0 or mlg_kind(m, t) != AST_TYPE or m[0].arena.nodes[t].ival < 0 {
+        return 0
+    }
+    if mn_is_app(m, t) == 1 {
+        return 1
+    }
+    return mn_has_app(m, m[0].arena.nodes[t].a)
+}
+
+# 1 when a type argument in the chain from b is or holds a generic
+# application, as in Box<Box<f64>>. Such a chain stays on its call or literal:
+# the flat name Box_Box_f64 cannot be split back into its arguments.
+function mn_chain_has_app(m: ptr<Mlg>, b: i32) -> i32 {
+    let mut x: i32 = b
+    while x != AST_NONE {
+        if mn_has_app(m, x) == 1 {
+            return 1
+        }
+        x = m[0].arena.nodes[x].next
+    }
+    return 0
+}
+
+# Type t with each generic struct application in it requested and replaced by
+# the name of its specialization: Box<f64> is Box_f64.
+function mn_canon(m: ptr<Mlg>, mo: ptr<Mono>, t: i32) -> i32 {
+    if mn_has_app(m, t) == 0 {
+        return t
+    }
+    if mn_is_app(m, t) == 0 {
+        return mn_type_like(m, t, mn_canon(m, mo, m[0].arena.nodes[t].a))
+    }
+    let g: i32 = mn_find_gs(m, mo, mlg_ns(m, t), mlg_ne(m, t))
+    if g < 0 {
+        return t
+    }
+    let r: i32 = mn_request_chain(m, mo, 0, g, m[0].arena.nodes[t].a)
+    if r < 0 {
+        return t
+    }
+    return mn_flat(m, mo[0].sr_ns[r], mo[0].sr_ne[r])
+}
+
+# A request for generic g at the type arguments chained from a.
+function mn_request_chain(m: ptr<Mlg>, mo: ptr<Mono>, kind: i32, g: i32, a: i32) -> i32 {
+    let targs: ptr<i32> = mlg_alloc_i32(16)
+    let mut n: i32 = 0
+    let mut x: i32 = a
+    while x != AST_NONE and n < 16 {
+        targs[n] = x
+        n = n + 1
+        x = m[0].arena.nodes[x].next
+    }
+    let r: i32 = mn_request(m, mo, kind, g, targs, n)
+    mlg_free_i32(targs)
+    return r
+}
+
+# Request the specialization that call or struct literal e names with the type
+# arguments in chain a, and give e its name. 1 when e names a generic.
+function mn_name_from_chain(m: ptr<Mlg>, mo: ptr<Mono>, e: i32, a: i32) -> i32 {
+    let is_call: i32 = if mlg_kind(m, e) == AST_CALL { 1 } else { 0 }
+    let s: i32 = mlg_ns(m, e)
+    let t: i32 = mlg_ne(m, e)
+    let g: i32 = if is_call == 1 { mn_find_gf(m, mo, s, t) } else { mn_find_gs(m, mo, s, t) }
+    if g < 0 {
+        return 0
+    }
+    let r: i32 = mn_request_chain(m, mo, is_call, g, a)
+    if r < 0 {
+        return 0
+    }
+    m[0].arena.nodes[e].name_start = if is_call == 1 { mo[0].fr_ns[r] } else { mo[0].sr_ns[r] }
+    m[0].arena.nodes[e].name_end = if is_call == 1 { mo[0].fr_ne[r] } else { mo[0].sr_ne[r] }
+    if is_call == 1 {
+        m[0].arena.nodes[e].start = m[0].arena.nodes[e].name_start
+    }
+    m[0].arena.nodes[e].b = AST_NONE
+    return 1
+}
+
 # Record a request (kind 0 struct, 1 function) unless one of that name
 # exists. Returns the request index.
 function mn_request(m: ptr<Mlg>, mo: ptr<Mono>, kind: i32, g: i32, targs: ptr<i32>, n: i32) -> i32 {
+    let mut c: i32 = 0
+    while c < n {
+        targs[c] = mn_canon(m, mo, targs[c])
+        c = c + 1
+    }
     let buf: ptr<u8> = malloc(MN_NAME as i64)
     let mut bl: i32 = 0
     let d: i32 = if kind == 0 { mo[0].gs[g] } else { mo[0].gf[g] }
@@ -17189,6 +18879,21 @@ function mn_is_tp(m: ptr<Mlg>, mo: ptr<Mono>, fg: i32, sg: i32, t: i32) -> i32 {
     return 0
 }
 
+# 1 when type t is or holds one of those type parameters.
+function mn_has_tp(m: ptr<Mlg>, mo: ptr<Mono>, fg: i32, sg: i32, t: i32) -> i32 {
+    if m[0].arena.nodes[t].a == AST_NONE {
+        return mn_is_tp(m, mo, fg, sg, t)
+    }
+    let mut x: i32 = m[0].arena.nodes[t].a
+    while x != AST_NONE {
+        if mn_has_tp(m, mo, fg, sg, x) == 1 {
+            return 1
+        }
+        x = m[0].arena.nodes[x].next
+    }
+    return 0
+}
+
 function mn_scan_type(m: ptr<Mlg>, mo: ptr<Mono>, t: i32, fg: i32, sg: i32) {
     if t == AST_NONE or t < 0 or mlg_kind(m, t) != AST_TYPE {
         return
@@ -17209,9 +18914,7 @@ function mn_scan_type(m: ptr<Mlg>, mo: ptr<Mono>, t: i32, fg: i32, sg: i32) {
             let mut n: i32 = 0
             let mut x: i32 = a
             while x != AST_NONE {
-                # Python checks arg.name against the type parameters; only a
-                # plain name can equal one.
-                if mn_is_tp(m, mo, fg, sg, x) == 1 {
+                if mn_has_tp(m, mo, fg, sg, x) == 1 {
                     all = 0
                 }
                 if n < 16 {
@@ -17386,7 +19089,9 @@ function mn_scan_expr(m: ptr<Mlg>, mo: ptr<Mono>, e: i32) {
             # a method call (Python MethodCall) is not scanned
             return
         }
-        mn_request_call(m, mo, e)
+        if b == AST_NONE or mn_chain_has_app(m, b) == 0 or mn_name_from_chain(m, mo, e, b) == 0 {
+            mn_request_call(m, mo, e)
+        }
         let mut x: i32 = a
         while x != AST_NONE {
             mn_scan_expr(m, mo, x)
@@ -17400,6 +19105,9 @@ function mn_scan_expr(m: ptr<Mlg>, mo: ptr<Mono>, e: i32) {
         let mut us: i32 = s
         while us < t and m[0].src[us] != 95 {
             us = us + 1
+        }
+        if b != AST_NONE and mn_chain_has_app(m, b) == 1 and mn_name_from_chain(m, mo, e, b) == 1 {
+            us = t
         }
         if us < t {
             let g: i32 = mn_find_gs(m, mo, s, us)
@@ -17658,6 +19366,16 @@ function mn_subst_type(m: ptr<Mlg>, mo: ptr<Mono>, t: i32, tps: ptr<i32>, ntp: i
             return c
         }
     }
+    if mn_is_app(m, t) == 1 {
+        let gs: i32 = mn_find_gs(m, mo, mlg_ns(m, t), mlg_ne(m, t))
+        if gs >= 0 {
+            let r0: i32 = mn_request_chain(m, mo, 0, gs, mn_subst_chain(m, mo, a, tps, ntp, targs))
+            if r0 < 0 {
+                return t
+            }
+            return mn_flat(m, mo[0].sr_ns[r0], mo[0].sr_ne[r0])
+        }
+    }
     let buf: ptr<u8> = malloc(MN_NAME as i64)
     let mut bl: i32 = 0
     mn_py_name(m, t, buf, &bl)
@@ -17775,6 +19493,16 @@ function mn_subst_expr(m: ptr<Mlg>, mo: ptr<Mono>, e: i32, tps: ptr<i32>, ntp: i
         }
         let c: i32 = mn_copy(m, e)
         m[0].arena.nodes[c].a = mn_subst_expr_chain(m, mo, m[0].arena.nodes[e].a, tps, ntp, targs)
+        if m[0].arena.nodes[e].b != AST_NONE and mlg_type_meta_kind(m, e) != FLOWC_TID_NONE {
+            m[0].arena.nodes[c].b = mn_subst_type(m, mo, m[0].arena.nodes[e].b, tps, ntp, targs)
+            return c
+        }
+        let targ_chain: i32 = m[0].arena.nodes[e].b
+        if targ_chain != AST_NONE and mn_chain_has_app(m, targ_chain) == 1 {
+            if mn_name_from_chain(m, mo, c, mn_subst_chain(m, mo, targ_chain, tps, ntp, targs)) == 1 {
+                return c
+            }
+        }
         # name ending `_<T>`: the concrete name, and a request when the base
         # is a generic function
         let s: i32 = mlg_ns(m, e)
@@ -17842,6 +19570,12 @@ function mn_subst_expr(m: ptr<Mlg>, mo: ptr<Mono>, e: i32, tps: ptr<i32>, ntp: i
         if m[0].arena.nodes[e].c != AST_NONE {
             m[0].arena.nodes[c2].c = mn_subst_expr(m, mo, m[0].arena.nodes[e].c, tps, ntp, targs)
         }
+        let lit_chain: i32 = m[0].arena.nodes[e].b
+        if lit_chain != AST_NONE and mn_chain_has_app(m, lit_chain) == 1 {
+            if mn_name_from_chain(m, mo, c2, mn_subst_chain(m, mo, lit_chain, tps, ntp, targs)) == 1 {
+                return c2
+            }
+        }
         mn_resolve_lit_name(m, mo, c2, tps, ntp, targs)
         return c2
     }
@@ -17897,6 +19631,14 @@ function mn_subst_expr_chain(m: ptr<Mlg>, mo: ptr<Mono>, a: i32, tps: ptr<i32>, 
 function mn_resolve_lit_name(m: ptr<Mlg>, mo: ptr<Mono>, lit: i32, tps: ptr<i32>, ntp: i32, targs: ptr<i32>) {
     let s: i32 = mlg_ns(m, lit)
     let t: i32 = mlg_ne(m, lit)
+    # A literal that a request named has that request's span.
+    let mut q: i32 = 0
+    while q < mo[0].nsr {
+        if mo[0].sr_ns[q] == s and mo[0].sr_ne[q] == t {
+            return
+        }
+        q = q + 1
+    }
     let mut us: i32 = s
     while us < t and m[0].src[us] != 95 {
         us = us + 1
@@ -18147,11 +19889,11 @@ function mn_generated_fn(m: ptr<Mlg>, mo: ptr<Mono>, r: i32) -> i32 {
     return 0
 }
 
-# Python _generate_specializations: two LIFO worklists, structs first.
-function mn_generate(m: ptr<Mlg>, mo: ptr<Mono>) {
+# Generate the struct requests from index `from` on, and those they make.
+function mn_generate_structs(m: ptr<Mlg>, mo: ptr<Mono>, from: i32) {
     let pend: ptr<i32> = mlg_alloc_i32(MN_MAX * 8)
     let mut np: i32 = 0
-    let mut i: i32 = 0
+    let mut i: i32 = from
     while i < mo[0].nsr {
         pend[np] = i
         np = np + 1
@@ -18171,8 +19913,18 @@ function mn_generate(m: ptr<Mlg>, mo: ptr<Mono>) {
             }
         }
     }
-    np = 0
-    i = 0
+    mlg_free_i32(pend)
+}
+
+# Python _generate_specializations: two LIFO worklists, structs first. A
+# function can be the first to name a struct, `make<f64>` returning Box<T>,
+# so the requests the functions make are generated after them.
+function mn_generate(m: ptr<Mlg>, mo: ptr<Mono>) {
+    mn_generate_structs(m, mo, 0)
+    let structs: i32 = mo[0].nsr
+    let pend: ptr<i32> = mlg_alloc_i32(MN_MAX * 8)
+    let mut np: i32 = 0
+    let mut i: i32 = 0
     while i < mo[0].nfr {
         pend[np] = i
         np = np + 1
@@ -18195,6 +19947,7 @@ function mn_generate(m: ptr<Mlg>, mo: ptr<Mono>) {
         }
     }
     mlg_free_i32(pend)
+    mn_generate_structs(m, mo, structs)
 }
 
 # ---- rewriting non-generic declarations (Python _rewrite_*) --------------
@@ -18217,7 +19970,7 @@ function mn_rewrite_type(m: ptr<Mlg>, mo: ptr<Mono>, t: i32) -> i32 {
             let mut x: i32 = a
             while x != AST_NONE {
                 mn_put(buf, &nl, 95)
-                mn_type_str(m, x, buf, &nl)
+                mn_type_str(m, mn_rewrite_type(m, mo, x), buf, &nl)
                 x = m[0].arena.nodes[x].next
             }
             let r: i32 = mn_flat_buf(m, buf, nl)
@@ -18372,6 +20125,22 @@ function mn_rewrite_fn(m: ptr<Mlg>, mo: ptr<Mono>, d: i32) {
 
 # ---- parser names -----------------------------------------------------------
 
+# 1 when src[s..e) names a generic function (for an AST_CALL) or a generic
+# struct (for an AST_STRUCT_LIT).
+function mn_names_generic(m: ptr<Mlg>, kind: i32, s: i32, e: i32) -> i32 {
+    let mut i: i32 = 0
+    while i < m[0].arena.len {
+        let k: i32 = m[0].arena.nodes[i].kind
+        let is_fn: i32 = if kind == AST_CALL and k == AST_FN and m[0].arena.nodes[i].ival > 0 { 1 } else { 0 }
+        let is_st: i32 = if kind == AST_STRUCT_LIT and k == AST_STRUCT and m[0].arena.nodes[i].b != AST_NONE { 1 } else { 0 }
+        if (is_fn == 1 or is_st == 1) and mlg_span_eq(m, mlg_ns(m, i), mlg_ne(m, i), s, e) == 1 {
+            return 1
+        }
+        i = i + 1
+    }
+    return 0
+}
+
 # Python's parser names `f<A, B>(..)` `f_A_B` and `S<A> { .. }` `S_A`. The
 # array<T>(n) constructors keep their own path.
 function mn_parser_names(m: ptr<Mlg>) {
@@ -18384,7 +20153,10 @@ function mn_parser_names(m: ptr<Mlg>) {
             let s: i32 = m[0].arena.nodes[i].name_start
             let e: i32 = m[0].arena.nodes[i].name_end
             let is_ctor: i32 = if k == AST_CALL and mlg_span_is(m, s, e, "array") == 1 { 1 } else { 0 }
-            if is_ctor == 0 and (k == AST_STRUCT_LIT or m[0].arena.nodes[i].ival == 0) {
+            # type_family_id<T>() and its kin are read from their type argument.
+            let is_meta: i32 = if k == AST_CALL and mlg_type_meta_kind(m, i) != FLOWC_TID_NONE { 1 } else { 0 }
+            let nested: i32 = if mn_chain_has_app(m, b) == 1 and mn_names_generic(m, k, s, e) == 1 { 1 } else { 0 }
+            if nested == 0 and is_ctor == 0 and is_meta == 0 and (k == AST_STRUCT_LIT or m[0].arena.nodes[i].ival == 0) {
                 let buf: ptr<u8> = malloc(MN_NAME as i64)
                 let mut bl: i32 = 0
                 mn_put_span(m, buf, &bl, s, e)
@@ -18639,7 +20411,12 @@ struct Fork {
     mod_cur: i32,
     # statements hoisted ahead of the current one
     hoist: ptr<i32>,
-    nhoist: i32
+    nhoist: i32,
+    # `?`: its counter, the enclosing function's return type, and the depth of
+    # positions that may not run exactly once before the statement
+    ntry: i32,
+    ret: i32,
+    maybe: i32
 }
 
 function mfk_xname(m: ptr<Mlg>, prefix: string, n: i32, out_e: ptr<i32>) -> i32 {
@@ -18743,6 +20520,7 @@ function mfk_call_ret(m: ptr<Mlg>, v: i32) -> i32 {
 }
 
 function mfk_resolve(m: ptr<Mlg>, fk: ptr<Fork>, e: i32, can_hoist: i32) -> i32
+function mfk_member(m: ptr<Mlg>, s: i32, e: i32, name: string) -> i32
 
 function mfk_resolve_chain(m: ptr<Mlg>, fk: ptr<Fork>, head: i32, can_hoist: i32) -> i32 {
     if head == AST_NONE or head < 0 {
@@ -18927,6 +20705,62 @@ function mfk_lower_choose(m: ptr<Mlg>, fk: ptr<Fork>, id: i32, can_hoist: i32) -
     return mfk_ident(m, tns, tne)
 }
 
+# `r?`: `let __try_N = r` and `if !__try_N.is_ok { return __try_N }` ahead of
+# the statement, and `__try_N.value` in its place.
+function mfk_lower_try(m: ptr<Mlg>, fk: ptr<Fork>, e: i32) -> i32 {
+    let operand: i32 = mfk_resolve(m, fk, m[0].arena.nodes[e].a, 1)
+    if fk[0].maybe > 0 {
+        mlg_refuse(m, e, "? where it may not run, or may run more than once")
+        return e
+    }
+    if fk[0].ret == AST_NONE {
+        mlg_refuse(m, e, "? in a function with no declared return type")
+        return e
+    }
+    let at: i32 = m[0].arena.nodes[e].start
+    let mut te: i32 = 0
+    let ts: i32 = mfk_xname(m, "__try_", fk[0].ntry, &te)
+    fk[0].ntry = fk[0].ntry + 1
+    let lt: i32 = mlg_new_node(m, AST_LET, at)
+    m[0].arena.nodes[lt].name_start = ts
+    m[0].arena.nodes[lt].name_end = te
+    m[0].arena.nodes[lt].a = fk[0].ret
+    m[0].arena.nodes[lt].b = operand
+    mfk_push_hoist(m, fk, lt)
+
+    let failed: i32 = mlg_new_node(m, AST_UNARY, at)
+    m[0].arena.nodes[failed].ival = TOK_BANG
+    m[0].arena.nodes[failed].a = mfk_member(m, ts, te, "is_ok")
+    let back: i32 = mlg_new_node(m, AST_RETURN, at)
+    m[0].arena.nodes[back].a = mfk_ident(m, ts, te)
+    let blk: i32 = mlg_new_node(m, AST_BLOCK, at)
+    m[0].arena.nodes[blk].a = back
+    let guard: i32 = mlg_new_node(m, AST_IF, at)
+    m[0].arena.nodes[guard].a = failed
+    m[0].arena.nodes[guard].b = blk
+    mfk_push_hoist(m, fk, guard)
+    return mfk_member(m, ts, te, "value")
+}
+
+# The field access `src[s..e].name`.
+function mfk_member(m: ptr<Mlg>, s: i32, e: i32, name: string) -> i32 {
+    let n: i32 = strlen(name) as i32
+    let ns: i32 = mlg_xput(m, name, n)
+    let f: i32 = mlg_new_node(m, AST_FIELD_ACCESS, s)
+    m[0].arena.nodes[f].a = mfk_ident(m, s, e)
+    m[0].arena.nodes[f].name_start = ns
+    m[0].arena.nodes[f].name_end = ns + n
+    return f
+}
+
+# mfk_resolve over an operand that may not run exactly once.
+function mfk_resolve_maybe(m: ptr<Mlg>, fk: ptr<Fork>, e: i32, can_hoist: i32) -> i32 {
+    fk[0].maybe = fk[0].maybe + 1
+    let v: i32 = mfk_resolve(m, fk, e, can_hoist)
+    fk[0].maybe = fk[0].maybe - 1
+    return v
+}
+
 # fork_records._resolve over an expression (children first).
 function mfk_resolve(m: ptr<Mlg>, fk: ptr<Fork>, e: i32, can_hoist: i32) -> i32 {
     if e == AST_NONE or e < 0 or m[0].err != 0 {
@@ -18950,19 +20784,33 @@ function mfk_resolve(m: ptr<Mlg>, fk: ptr<Fork>, e: i32, can_hoist: i32) -> i32 
         let src: i32 = mfk_source(m, fk, src0, can_hoist)
         return mfk_lower_fork(m, fk, e, src)
     }
+    if k == AST_TRY {
+        return mfk_lower_try(m, fk, e)
+    }
     if k == AST_BLOCK or k == AST_TYPE or k == AST_FN {
         # nested blocks (lambda bodies) are statement lists of their own
         if k == AST_FN {
+            let ret: i32 = fk[0].ret
+            let maybe: i32 = fk[0].maybe
+            fk[0].ret = m[0].arena.nodes[e].b
+            fk[0].maybe = 0
             mfk_block(m, fk, m[0].arena.nodes[e].c)
+            fk[0].ret = ret
+            fk[0].maybe = maybe
         }
         return e
     }
     if k == AST_CALL or k == AST_BINOP or k == AST_UNARY or k == AST_FIELD_ACCESS or k == AST_INDEX or k == AST_CAST or k == AST_STRUCT_LIT or k == AST_ARRAY_LIT or k == AST_IF_EXPR or k == AST_FIELD {
         m[0].arena.nodes[e].a = mfk_resolve_chain(m, fk, m[0].arena.nodes[e].a, can_hoist)
-        if k == AST_BINOP or k == AST_INDEX or k == AST_IF_EXPR {
+        let op: i32 = m[0].arena.nodes[e].ival
+        if k == AST_IF_EXPR or (k == AST_BINOP and (op == TOK_AMPAMP or op == TOK_BARBAR)) {
+            m[0].arena.nodes[e].b = mfk_resolve_maybe(m, fk, m[0].arena.nodes[e].b, can_hoist)
+        } elif k == AST_BINOP or k == AST_INDEX {
             m[0].arena.nodes[e].b = mfk_resolve(m, fk, m[0].arena.nodes[e].b, can_hoist)
         }
-        if k == AST_INDEX or k == AST_IF_EXPR or k == AST_STRUCT_LIT {
+        if k == AST_IF_EXPR {
+            m[0].arena.nodes[e].c = mfk_resolve_maybe(m, fk, m[0].arena.nodes[e].c, can_hoist)
+        } elif k == AST_INDEX or k == AST_STRUCT_LIT {
             m[0].arena.nodes[e].c = mfk_resolve(m, fk, m[0].arena.nodes[e].c, can_hoist)
         }
         return e
@@ -19006,7 +20854,11 @@ function mfk_stmt(m: ptr<Mlg>, fk: ptr<Fork>, st: i32) {
         m[0].arena.nodes[st].b = mfk_resolve(m, fk, m[0].arena.nodes[st].b, 1)
         return
     }
-    if k == AST_RETURN or k == AST_EXPR_STMT or k == AST_DEFER {
+    if k == AST_DEFER {
+        m[0].arena.nodes[st].a = mfk_resolve_maybe(m, fk, m[0].arena.nodes[st].a, 1)
+        return
+    }
+    if k == AST_RETURN or k == AST_EXPR_STMT {
         m[0].arena.nodes[st].a = mfk_resolve(m, fk, m[0].arena.nodes[st].a, 1)
         return
     }
@@ -19015,7 +20867,11 @@ function mfk_stmt(m: ptr<Mlg>, fk: ptr<Fork>, st: i32) {
         return
     }
     if k == AST_IF or k == AST_WHILE {
-        m[0].arena.nodes[st].a = mfk_resolve(m, fk, m[0].arena.nodes[st].a, 1)
+        if k == AST_WHILE {
+            m[0].arena.nodes[st].a = mfk_resolve_maybe(m, fk, m[0].arena.nodes[st].a, 1)
+        } else {
+            m[0].arena.nodes[st].a = mfk_resolve(m, fk, m[0].arena.nodes[st].a, 1)
+        }
         mfk_block(m, fk, m[0].arena.nodes[st].b)
         if k == AST_IF {
             mfk_block(m, fk, m[0].arena.nodes[st].c)
@@ -19052,7 +20908,7 @@ function mlg_desugar_forks(m: ptr<Mlg>, root: i32) {
     let mut any: i32 = 0
     let mut i: i32 = 0
     while i < m[0].arena.len {
-        if m[0].arena.nodes[i].kind == AST_PIPE_BLOCK {
+        if m[0].arena.nodes[i].kind == AST_PIPE_BLOCK or m[0].arena.nodes[i].kind == AST_TRY {
             any = 1
         }
         i = i + 1
@@ -19064,7 +20920,7 @@ function mlg_desugar_forks(m: ptr<Mlg>, root: i32) {
     let mut fk: Fork = Fork {
         tmp: mlg_alloc_i32(nm), chs: mlg_alloc_i32(nm), nrec: mlg_alloc_i32(nm),
         rec_node: mlg_alloc_i32(256), rec_mod: mlg_alloc_i32(256), nrecs: 0, mod_cur: 0,
-        hoist: mlg_alloc_i32(256), nhoist: 0
+        hoist: mlg_alloc_i32(256), nhoist: 0, ntry: 0, ret: AST_NONE, maybe: 0
     }
     let fkp: ptr<Fork> = &fk
     m[0].fk_root = root
@@ -19074,6 +20930,7 @@ function mlg_desugar_forks(m: ptr<Mlg>, root: i32) {
         fk.mod_cur = mlg_module_of(m, m[0].arena.nodes[item].start)
         m[0].fk_mod = fk.mod_cur
         if mlg_kind(m, d) == AST_FN {
+            fk.ret = m[0].arena.nodes[d].b
             mfk_block(m, fkp, m[0].arena.nodes[d].c)
         }
         item = m[0].arena.nodes[item].next
@@ -19815,7 +21672,7 @@ function mlg_collect(m: ptr<Mlg>, root: i32) {
                     mlg_refuse(m, d, "generic function")
                     return
                 }
-                mlg_add_fn(m, d, 0)
+                mlg_add_fn(m, d, 0, if mlg_kind(m, item) == AST_EXPORT { 1 } else { 0 })
             } else {
                 if k == AST_EXTERN {
                     let mut ef: i32 = m[0].arena.nodes[d].a
@@ -19826,7 +21683,7 @@ function mlg_collect(m: ptr<Mlg>, root: i32) {
                     while ef != AST_NONE {
                         let ek: i32 = mlg_kind(m, ef)
                         if ek == AST_FN {
-                            mlg_add_fn(m, ef, 1)
+                            mlg_add_fn(m, ef, 1, 1)
                         } elif ek != AST_EXTERN_TYPE {
                             # An opaque `type X` needs no declaration: a
                             # ptr<X> is !llvm.ptr whatever X is.
@@ -21909,7 +23766,7 @@ function mlg_gpu_stmt(m: ptr<Mlg>, st: i32) {
         let mut dt: i32 = 0
         if mlg_kind(m, anno) == AST_TYPE {
             dt = mlg_gpu_type_of(m, anno)
-        } elif mlg_span_is(m, mlg_ns(m, anno), mlg_ne(m, anno), "f64") == 1 {
+        } elif anno != AST_NONE and mlg_span_is(m, mlg_ns(m, anno), mlg_ne(m, anno), "f64") == 1 {
             dt = GT_F64
         }
         if mlg_gpu_is_float(dt) == 1 {
@@ -22555,7 +24412,7 @@ function mlg_emit_decls(m: ptr<Mlg>, root: i32) {
             let fk: i32 = mlg_fn_entry_of(m, d)
             if fk >= 0 and mlg_item_dropped(m, item) == 0 and mlg_off_cpu(m, item) == 0 and mlg_libc_mode(m, fk) != 1 {
                 mlg_emit_function(m, d)
-                if flowc_noalias_fn_needs_clone(m[0].arena, m[0].src, d) == 1 {
+                if mlg_fn_needs_clone(m, d) == 1 {
                     m[0].na_clone = 1
                     mlg_emit_function(m, d)
                     m[0].na_clone = 0
@@ -22589,6 +24446,14 @@ function mlg_emit_decls(m: ptr<Mlg>, root: i32) {
             mlg_emit_capability(m, d)
         }
         item = m[0].arena.nodes[item].next
+    }
+    # Emit array globals only for constants that a direct read uses.
+    let mut gi: i32 = 0
+    while gi < m[0].nconst and m[0].err == 0 {
+        if m[0].c_glob[gi] == 3 {
+            mlg_emit_const_array_global(m, m[0].c_node[gi])
+        }
+        gi = gi + 1
     }
     if m[0].nef > 0 and m[0].ncap > 0 and m[0].err == 0 {
         mlg_emit_effects_init(m)
@@ -23177,7 +25042,8 @@ function mlg_put_helpers(m: ptr<Mlg>) {
     }
 }
 
-# Write the program's @cEmbed C to FLOWC_CEMBED_OUT, after the headers the
+# Write the program's @cEmbed C and the accessors of its extern consts
+# (mlir_extern_const.flow) to FLOWC_CEMBED_OUT, after the headers the
 # C backend's preamble includes, so the driver can compile it next to the
 # lowered MLIR. Nothing is written when the program has none. Returns -1
 # when the file cannot be written.
@@ -23187,12 +25053,14 @@ function mlg_write_cembed(m: ptr<Mlg>, root: i32) -> i32 {
     if pp == null {
         return 0
     }
-    let mut total: i32 = 0
+    let ec_size: i32 = mlg_extern_consts_size(m)
+    let mut total: i32 = ec_size
     let mut item: i32 = m[0].arena.nodes[root].a
     while item != AST_NONE {
         let d: i32 = mlg_unwrap(m, item)
-        if mlg_kind(m, d) == AST_C_EMBED {
-            total = total + (mlg_ne(m, d) - mlg_ns(m, d)) + 1
+        let dk: i32 = mlg_kind(m, d)
+        if dk == AST_C_EMBED or (ec_size > 0 and (dk == AST_C_IMPORT or dk == AST_C_INCLUDE)) {
+            total = total + (mlg_ne(m, d) - mlg_ns(m, d)) + 16
         }
         item = m[0].arena.nodes[item].next
     }
@@ -23211,6 +25079,12 @@ function mlg_write_cembed(m: ptr<Mlg>, root: i32) -> i32 {
     item = m[0].arena.nodes[root].a
     while item != AST_NONE {
         let d2: i32 = mlg_unwrap(m, item)
+        if ec_size > 0 and (mlg_kind(m, d2) == AST_C_IMPORT or mlg_kind(m, d2) == AST_C_INCLUDE) {
+            # A header an extern const may name.
+            n = mlg_ct_puts(buf, n, total + pl + 16, "#include \"")
+            n = mlg_ct_put(buf, n, total + pl + 16, &m[0].src[mlg_ns(m, d2) + 1], mlg_ne(m, d2) - mlg_ns(m, d2) - 2)
+            n = mlg_ct_puts(buf, n, total + pl + 16, "\"\n")
+        }
         if mlg_kind(m, d2) == AST_C_EMBED {
             # The quoted text, quotes stripped and \\ and \" unescaped, as the
             # C backend writes it (flowc_cgen_put_cembed), except that `static`
@@ -23254,6 +25128,7 @@ function mlg_write_cembed(m: ptr<Mlg>, root: i32) -> i32 {
         }
         item = m[0].arena.nodes[item].next
     }
+    n = mlg_put_extern_consts(m, buf, n, total + pl + 16)
     let rc: i32 = flowc_write_file(path, buf, n)
     free(buf)
     if rc != 0 {
@@ -23369,10 +25244,10 @@ export function flowc_mlirgen_emit_modules(arena: AstArena, root: i32, src: ptr<
         st_node: mlg_alloc_i32(MLG_MAX_STRUCTS), nst: 0, sugar: 0 - 1,
         la_elem: mlg_alloc_i32(MLG_MAX_ARRS), la_n: mlg_alloc_i32(MLG_MAX_ARRS), nla: 0,
         mr_elem: mlg_alloc_i32(MLG_MAX_ARRS), mr_n: mlg_alloc_i32(MLG_MAX_ARRS), nmr: 0,
-        fn_node: mlg_alloc_i32(MLG_MAX_FNS), fn_ext: mlg_alloc_i32(MLG_MAX_FNS), fn_ovl: mlg_alloc_i32(MLG_MAX_FNS), nfn: 0,
+        fn_node: mlg_alloc_i32(MLG_MAX_FNS), fn_ext: mlg_alloc_i32(MLG_MAX_FNS), fn_ovl: mlg_alloc_i32(MLG_MAX_FNS), fn_exp: mlg_alloc_i32(MLG_MAX_FNS), fn_mod: mlg_alloc_i32(MLG_MAX_FNS), nfn: 0,
         declared: mlg_alloc_i32(MLG_MAX_FNS),
         l_ns: mlg_alloc_i32(MLG_MAX_LOCALS), l_ne: mlg_alloc_i32(MLG_MAX_LOCALS),
-        l_mt: mlg_alloc_i32(MLG_MAX_LOCALS), l_ft: mlg_alloc_i32(MLG_MAX_LOCALS),
+        l_mt: mlg_alloc_i32(MLG_MAX_LOCALS), l_ft: mlg_alloc_i32(MLG_MAX_LOCALS), l_source_ft: mlg_alloc_i32(MLG_MAX_LOCALS),
         l_ssa: mlg_alloc_i32(MLG_MAX_LOCALS), l_alloca: mlg_alloc_i32(MLG_MAX_LOCALS),
         l_llarr: mlg_alloc_i32(MLG_MAX_LOCALS), nloc: 0,
         ret_mt: MT_VOID, ret_ft: AST_NONE, inside_scf_for: 0,
@@ -23380,7 +25255,7 @@ export function flowc_mlirgen_emit_modules(arena: AstArena, root: i32, src: ptr<
         lp_end: mlg_alloc_i32(MLG_MAX_LOOPS), lp_iv: mlg_alloc_i32(MLG_MAX_LOOPS),
         lp_step: mlg_alloc_i32(MLG_MAX_LOOPS), lp_df: mlg_alloc_i32(MLG_MAX_LOOPS), nlp: 0,
         v_llarr: mlg_alloc_i32(MLG_VAL_CAP), a_llarr: mlg_alloc_i32(MLG_MAX_ARGS),
-        c_node: mlg_alloc_i32(MLG_MAX_FNS), nconst: 0,
+        c_node: mlg_alloc_i32(MLG_MAX_FNS), c_glob: mlg_alloc_i32(MLG_MAX_FNS), nconst: 0,
         lp_carry: mlg_alloc_i32(MLG_MAX_LOOPS * MLG_MAX_MERGE), lp_ncarry: mlg_alloc_i32(MLG_MAX_LOOPS),
         df: mlg_alloc_i32(MLG_MAX_DEFERS), ndf: 0, dscope: mlg_alloc_i32(MLG_MAX_DEFERS), ndscope: 0,
         rdf: null, rdf_len: 0,
@@ -23391,8 +25266,9 @@ export function flowc_mlirgen_emit_modules(arena: AstArena, root: i32, src: ptr<
         xsrc: src_len + 1, xsrc_end: src_cap,
         mod_start: mod_start, nmods: nmods, mod_names: mod_names, mod_stride: mod_stride,
         sv_node: mlg_alloc_i32(MLG_MAX_FNS), nsv: 0,
+        clone_memo: null, clone_src: null, clone_len: 0,
         span_st: 0 - 1, sp_elem: mlg_alloc_i32(MLG_MAX_FNS), sp_node: mlg_alloc_i32(MLG_MAX_FNS),
-        nsp: 0, i64_ft: AST_NONE, sft: mlg_alloc_i32(8),
+        nsp: 0, i64_ft: AST_NONE, sft: mlg_alloc_i32(9),
         clo_st: 0 - 1, lam_buf: malloc(MLG_SIDE_CAP as i64), lam_len: 0,
         cb_buf: malloc(MLG_SIDE_CAP as i64), cb_len: 0,
         cb_fn: mlg_alloc_i32(MLG_MAX_FNS), ncb: 0, nlambda: 0,
@@ -23403,6 +25279,7 @@ export function flowc_mlirgen_emit_modules(arena: AstArena, root: i32, src: ptr<
         ef_node: mlg_alloc_i32(MLG_MAX_ENUMS), nef: 0,
         cap_node: mlg_alloc_i32(MLG_MAX_ENUMS), ncap: 0,
         hs_ef: mlg_alloc_i32(MLG_MAX_DEFERS), hs_cap: mlg_alloc_i32(MLG_MAX_DEFERS), nhs: 0,
+        hs_prev: mlg_alloc_i32(MLG_MAX_DEFERS), hs_cur: mlg_alloc_i32(MLG_MAX_DEFERS),
         mc_e: mlg_alloc_i32(MLG_MAX_LOCALS), mc_t: mlg_alloc_i32(MLG_MAX_LOCALS), nmc: 0,
         dropf: mlg_alloc_i32(MLG_MAX_FNS), ndropf: 0,
         gpuf: mlg_alloc_i32(MLG_MAX_FNS), ngpuf: 0, gpu_ssa: 0, gpu_idepth: 0, gpu_want: 0,
@@ -23420,6 +25297,7 @@ export function flowc_mlirgen_emit_modules(arena: AstArena, root: i32, src: ptr<
     mlg_desugar_forks(m, root)
     mlg_name_tests(m, root)
     mrs_prune_helpers(m, root)
+    mlg_lower_extern_consts(m, root)
     let _mono: i32 = mlg_mono(m, root)
     mlg_aosoa(m, root)
     mlg_collect(m, root)
@@ -23452,6 +25330,8 @@ export function flowc_mlirgen_emit_modules(arena: AstArena, root: i32, src: ptr<
             printf("flowc mlir: unsupported: %s at line %d\n", mg.why, mlg_node_line(m, mg.why_node))
         }
     }
+    mlg_free_i32(mg.l_source_ft)
+    mlg_free_i32(mg.c_glob)
     free(body)
     free(mg.pool)
     return n

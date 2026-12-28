@@ -1,0 +1,47 @@
+# A program outside the checkout imports one stdlib module under two
+# spellings (#2216).
+#
+# `import "stdlib/string.flow"` resolves to a path relative to the checkout,
+# and `lib/stdlib/io.flow` imports `std.string`, which resolves to the
+# absolute path of the same file. flowc compares the two against $PWD, so
+# the command runs as a shell would run it after `cd`: with its working
+# directory and PWD both naming the program's directory.
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+import std.process { ProcCmd, ProcStrs, proc_cwd, proc_env }
+
+function check_compiles() -> i32 {
+    if t_need_cc() != T_PASS {
+        return T_SKIP
+    }
+    let dir: string = t_tmp() + "/outside"
+    if not mkdir_p(dir) {
+        return T_FAIL
+    }
+    let program: string = "import \"stdlib/io.flow\"\nimport \"stdlib/string.flow\"\n\nfunction main() -> i32 {\n    return 0\n}\n"
+    if not write_text(dir + "/two_spellings.flow", program) {
+        return T_FAIL
+    }
+    let argv: ptr<ProcStrs> = sl_of3(t_root() + "/flow", "run", "two_spellings.flow")
+    let c: ptr<ProcCmd> = t_cmd(argv)
+    proc_cwd(c, dir)
+    proc_env(c, "PWD", dir)
+    if t_run(c) != 0 {
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    if not a_not_contains(read_text(t_out()) + read_text(t_err()), "already declared") {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("import_outside_checkout")
+    t_start()
+    t_end("stdlib_module_loads_once", check_compiles())
+    t_done()
+    return 0
+}
