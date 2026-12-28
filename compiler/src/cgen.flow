@@ -42,7 +42,7 @@ import .sort_sites { flowc_sort_sites_hints, flowc_sort_sites_is_site }
 import .attributes { flowc_attr_args_from_span, flowc_validate_target_spec, flowc_normalize_target_spec }
 import .effects {
     FLOWC_EFF_EFFECT, flowc_eff_collect, flowc_eff_has_fiber_cap, flowc_eff_copy_entries, flowc_eff_find,
-    flowc_eff_is_effect, flowc_eff_is_cap, flowc_eff_cap_has_method
+    flowc_eff_is_effect, flowc_eff_is_cap, flowc_eff_cap_has_method, flowc_eff_field, flowc_eff_item_len
 }
 import .proof_lower { flowc_proof_erase }
 import .deploy { flowc_deploy_member_where }
@@ -381,6 +381,7 @@ function flowc_cgen_emit_int_literal(w: ptr<CgenBuf>, src: ptr<u8>, start: i32, 
 }
 
 function flowc_cgen_emit_expr(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32)
+function flowc_cgen_eff_call_prim(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, call: i32) -> i32
 function flowc_cgen_emit_stmt(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32)
 function flowc_cgen_emit_block(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32)
 function flowc_cgen_emit_mem_name(w: ptr<CgenBuf>, src: ptr<u8>, ns: i32, ne: i32) -> i32
@@ -4946,6 +4947,15 @@ function flowc_cgen_expr_is_string(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8
         return flowc_cgen_expr_is_string(w, arena, src, arena.nodes[id].b)
     }
     if kind == AST_CALL {
+        # `E.op(...)` has the type the effect declares, whatever a function
+        # that shares the operation's name returns (#2214).
+        let ek: i32 = flowc_cgen_eff_call_prim(w, arena, src, id)
+        if ek >= 0 {
+            if ek == FLOWC_PRIM_STRING {
+                return 1
+            }
+            return 0
+        }
         let fn: i32 = flowc_cgen_find_fn(arena, src, arena.nodes[id].name_start, arena.nodes[id].name_end)
         if fn != AST_NONE {
             return flowc_cgen_type_is_string(arena, src, arena.nodes[fn].b)
@@ -5238,6 +5248,10 @@ function flowc_cgen_expr_prim(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id
         return FLOWC_PRIM_UNKNOWN
     }
     if kind == AST_CALL {
+        let ek: i32 = flowc_cgen_eff_call_prim(w, arena, src, id)
+        if ek >= 0 {
+            return ek
+        }
         let fn: i32 = flowc_cgen_find_fn(arena, src, arena.nodes[id].name_start, arena.nodes[id].name_end)
         if fn != AST_NONE {
             return flowc_cgen_prim_of_type(arena, src, arena.nodes[fn].b)
@@ -15972,6 +15986,25 @@ function flowc_cgen_eff_call_effect(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
         return 1
     }
     return 0
+}
+
+# Kind of the value `recv.op(...)` returns when the call performs an effect
+# operation, or -1 when it is not an effect call. The declared return type
+# is the second field of the operation's entry in the effect table,
+# "<arity>|<ret>|<params>". Without this the call was typed by a lookup of
+# a function named `op`, found none, and a u64 result was handed to string
+# concatenation as a pointer (#2214).
+function flowc_cgen_eff_call_prim(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, call: i32) -> i32 {
+    let espan: array<i32, 2> = []
+    if flowc_cgen_eff_call_effect(w, arena, src, call, &espan[0]) == 0 {
+        return 0 - 1
+    }
+    let off: i32 = flowc_eff_find(w[0].eff, w[0].eff_len, FLOWC_EFF_EFFECT, src, espan[0], espan[1], arena.nodes[call].name_start, arena.nodes[call].name_end)
+    if off < 0 {
+        return FLOWC_PRIM_UNKNOWN
+    }
+    let p: i32 = flowc_eff_field(w[0].eff, off, 1)
+    return flowc_cgen_prim_of_span(w[0].eff, p, p + flowc_eff_item_len(w[0].eff, p))
 }
 
 const FLOWC_HANDLE_MAX: i32 = 256
