@@ -569,6 +569,35 @@ export function user_function(v: ptr<void>) -> ptr<void> {
     return null
 }
 
+# True when the source asks for `f` to be compiled into its callers.
+export function wants_inlining(f: ptr<void>) -> bool {
+    let kind_of: cfn(string, i64) -> i32 = api("LLVMGetEnumAttributeKindForName") as cfn(string, i64) -> i32
+    let attribute: cfn(ptr<void>, u32, i32) -> ptr<void> = api("LLVMGetEnumAttributeAtIndex") as cfn(ptr<void>, u32, i32) -> ptr<void>
+    # 0xFFFFFFFF is LLVMAttributeFunctionIndex.
+    let whole: u32 = 4294967295
+    return attribute(f, whole, kind_of("inlinehint", 10)) != null or attribute(f, whole, kind_of("alwaysinline", 12)) != null
+}
+
+# True when every use of `f` is a call of it.
+export function only_called(f: ptr<void>) -> bool {
+    let mut use: ptr<void> = pp("LLVMGetFirstUse", f)
+    while use != null {
+        let user: ptr<void> = pp("LLVMGetUser", use)
+        if pp("LLVMIsACallInst", user) == null or pp("LLVMGetCalledValue", user) != f {
+            return false
+        }
+        # As an argument of a call it is an address.
+        for i in 0 to ip("LLVMGetNumArgOperands", user) {
+            let operand: cfn(ptr<void>, i32) -> ptr<void> = api("LLVMGetOperand") as cfn(ptr<void>, i32) -> ptr<void>
+            if operand(user, i) == f {
+                return false
+            }
+        }
+        use = pp("LLVMGetNextUse", use)
+    }
+    return true
+}
+
 # True when the program can only read `v`: every use loads from it, copies out
 # of it, or computes an address that is itself only read.
 export function only_read(v: ptr<void>) -> bool {

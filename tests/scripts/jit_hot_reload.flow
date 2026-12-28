@@ -38,6 +38,10 @@ let TABLE: [i32; 3] = [1, 2, 3]
 
 function tick(x: i32) -> i32 { return x + 1 }
 function scaled(x: i32) -> i32 { return x * 2 }
+@inline
+function more(x: i32) -> i32 { return x + 3 }
+@inline
+export function most(x: i32) -> i32 { return more(x) * 2 }
 function hold(k: i32) -> (i32) -> i32 {
     return |v: i32| -> i32 { return v * 2 + k }
 }
@@ -55,6 +59,7 @@ function show(cb: (i32) -> i32, held: (i32) -> i32) -> void with Say {
     field(\"said\", Say.word(1))
     field(\"label\", label(0))
     field(\"scaled\", scaled(4))
+    field(\"most\", most(1))
     field(\"table\", TABLE[1])
     field(\"box\", box.size)
     field(\"count\", count)
@@ -150,7 +155,7 @@ function check_starts() -> i32 {
     sl_push(c.argv, cwd_physical() + "/flow")
     cmd_no_stdin(c)
     RUNNING = proc_spawn(c)
-    if not wait_for("one tick=1 held=7 said=10 label=100 scaled=8 table=2 box=7 count=3;") { return T_FAIL }
+    if not wait_for("one tick=1 held=7 said=10 label=100 scaled=8 most=8 table=2 box=7 count=3;") { return T_FAIL }
     return T_PASS
 }
 
@@ -194,6 +199,15 @@ function check_dependents() -> i32 {
     if not wait_for(" odd=300 capped=3 ") { return T_FAIL }
     if not edit("main.flow", "count = count + step\n", "count = count + step\n    limit = 6\n") { return T_FAIL }
     if not wait_for(" odd=300 capped=6 ") { return T_FAIL }
+    return T_PASS
+}
+
+# An inlined function is part of whatever calls it, through another one too.
+function check_inline() -> i32 {
+    if not edit("main.flow", "return x + 3 }", "return x + 4 }") { return T_FAIL }
+    if not wait_for(" most=10 ") { return T_FAIL }
+    if not edit("main.flow", "return more(x) * 2 }", "return more(x) * 3 }") { return T_FAIL }
+    if not wait_for(" most=15 ") { return T_FAIL }
     return T_PASS
 }
 
@@ -302,6 +316,8 @@ function main() -> i32 {
         t_end("compiles_the_edit", check_compiles_the_edit())
         t_start()
         t_end("dependents", check_dependents())
+        t_start()
+        t_end("inline", check_inline())
         t_start()
         t_end("imported_module", check_imported_module())
         t_start()

@@ -287,6 +287,19 @@ function share_variables(module: ptr<void>, version: i32) {
     }
 }
 
+# A function marked @inline belongs to its callers. Each version has its own
+# copy, and an edit to it compiles the callers again.
+function keep_inline(module: ptr<void>) {
+    let mut f: ptr<void> = first_function(module)
+    while f != null {
+        if not is_declaration(f) and linkage(f) != INTERNAL and wants_inlining(f) and only_called(f) {
+            set_default_visibility(f)
+            set_linkage(f, INTERNAL)
+        }
+        f = next_function(f)
+    }
+}
+
 # Make `module` version `version` of the running program, from 1.
 export function prepare_version(ctx: ptr<void>, module: ptr<void>, c_file: string, version: i32) {
     if FUNCTIONS == null {
@@ -297,6 +310,7 @@ export function prepare_version(ctx: ptr<void>, module: ptr<void>, c_file: strin
     CHANGE_COUNT = 0
     name_lambdas(module, read_layouts(c_file))
     share_variables(module, version)
+    keep_inline(module)
     split_functions(ctx, module, version)
 }
 
