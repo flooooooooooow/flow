@@ -782,7 +782,7 @@ Blood proves the view cannot outlive what it borrows, and rejects a move of the 
 
 Blood: "run tasks together, or race them and cancel the rest."
 
-<p class="echo-count">blood 241 lines · flow 213</p>
+<p class="echo-count">blood 241 lines · flow 226</p>
 
 <div class="code-pair">
 <div class="code-pair-side">
@@ -851,23 +851,30 @@ test "all: eu fails at 16 ms, west and asia cancel, all cleanup finishes before 
 <p class="code-pair-label">Flow · <a href="../../examples/blood/concurrency.flow">examples/blood/concurrency.flow</a></p>
 
 ```flow ignore="excerpt; tests/scripts/blood_examples.flow compiles and runs the file" from="examples/blood/concurrency.flow"
-# The start of Blood's `fetch`: note the start, ask the network, and hand
-# the runner the sleep, the outcome and the cleanup time.
-function fetch_start(m: i32) -> TaskSpec with Network, Trace {
-    Trace.started(m)
-    let r: Reply = Network.reply(m)
-    return TaskSpec { work_ms: r.ms, fails: r.down, close_ms: close_ms(m) }
+# Blood's `defer` block: cleanup takes time, and then the mirror is closed.
+# Cancellation does not cut it short.
+function close(m: i32) -> void with Trace {
+    task_pause(close_ms(m))
+    Trace.closed(m)
 }
 
-# The rest of `fetch`: its `catch`, its `fail` and its `defer`.
-function fetch_event(m: i32, event: i32) -> void with Trace {
-    if event == EVENT_FAILED { Trace.failed(m) }
-    if event == EVENT_CANCELLED { Trace.cancelled(m) }
-    if event == EVENT_CLOSED { Trace.closed(m) }
+function fetch(m: i32) -> i32 with Network, Trace {
+    Trace.started(m)
+    defer close(m)
+    let r: Reply = Network.reply(m)
+    if !task_sleep(r.ms) {
+        Trace.cancelled(m)
+        return TASK_CANCELLED
+    }
+    if r.down {
+        Trace.failed(m)
+        return TASK_FAILED
+    }
+    return TASK_OK
 }
 
 function sync_all() -> GroupResult with Network, Trace {
-    return tasks_run(GROUP_ALL, 4, 0, fetch_start, fetch_event)
+    return all { fetch(EAST), fetch(EU), fetch(WEST), fetch(ASIA) }
 }
 ```
 
@@ -875,7 +882,7 @@ function sync_all() -> GroupResult with Network, Trace {
 # "all: eu fails at 16 ms, west and asia cancel, all cleanup finishes before return"
 function test_all() -> i32 {
     recorder_reset()
-    let mut r: GroupResult = GroupResult { decided_by: 0 - 1, outcome: 0, outcomes: null, peak: 0 }
+    let mut r: GroupResult = GroupResult { decided_by: 0 - 1, outcome: 0, outcomes: null, values: null, peak: 0 }
     handle Network, Trace with EuDown, Recorder {
         r = sync_all()
     }
@@ -895,7 +902,7 @@ function test_all() -> i32 {
 </div>
 </div>
 
-Blood has `all { }`, `race { }`, `race_ok { }` and `scope { fork { } }` as blocks over real tasks. Flow has no such blocks. The port gives the four rules to a runner on a virtual clock (`lib/stdlib/tasks.flow`), and a fetch is a plan the runner executes. The two services are Flow effects. All four of Blood's timelines are asserted to the millisecond: 26, 20, 34 and 56 ms.
+Flow has the same four blocks: `all { }`, `race { }`, `race_ok { }` and `scope(n) { }`. Each task runs on its own fiber, sleeps with `task_sleep`, and cleans up with `defer` when it is cancelled. The blocks are short for calls of `lib/stdlib/tasks.flow`, which schedules the fibers on a virtual clock. The two services are Flow effects. All four of Blood's timelines are asserted to the millisecond: 26, 20, 34 and 56 ms. Two limits remain. A task is a call of a function that takes one `i32` and returns a status, where Blood takes any expression and gives back a tuple of typed values. The clock is virtual only, where Blood can swap in a real one.
 
 ## zero unsafe
 
@@ -1034,7 +1041,7 @@ tears the note.
 | `let .Some(d) = ... else`, `?` | `let Option.Some(d) = ... else { }`, and `?` on an `Ok` or a `Some` |
 | `test "..." (seed, random)` in the test runner | `test "..." (random: ptr<Tape>)` in `flow test`, with shrinking. The seed comes from the environment |
 | `type Month = u8 where ...`, checked at compile time | The same declaration and the same checks. `Option<Month>` is not one byte |
-| `all`, `race`, `race_ok`, `scope` blocks with cancellation | A library on a virtual clock |
+| `all`, `race`, `race_ok`, `scope` blocks with cancellation | The same four blocks, over fibers on a virtual clock. A task is a call with one `i32` argument |
 | `layer` handlers with fields and parameters | `capability` with state in module statics |
 | `std.simd` vector types in the language | `U8x32` in the library, compiled to vector instructions by clang |
 | A lifetime check on returned views | The view is returned unchecked |
@@ -1044,8 +1051,8 @@ Each row is tracked in [#2199](https://github.com/flooooooooooow/flow/issues/219
 
 ## when blood is the better choice
 
-Choose Blood today for code that writes its own derives, or needs structured
-concurrency blocks and a lifetime check on views. Those are in its language. Blood is in early pre-alpha, and its site says there is no backward
+Choose Blood today for code that writes its own derives, or needs a lifetime
+check on views. Those are in its language. Blood is in early pre-alpha, and its site says there is no backward
 compatibility before 1.0.
 
 Choose Flow for systems that evolve in time (dynamics, control, DSP, fields),

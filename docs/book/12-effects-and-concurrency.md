@@ -106,6 +106,64 @@ or resume it more than once. See
 
 Effects and channels do not make unrelated shared mutation safe. A `parallel for` should write disjoint storage or use explicit synchronization. ThreadSanitizer can be enabled where the platform toolchain supports it.
 
+## 12.9 Task groups
+
+Four blocks run tasks together and wait for all of them to finish.
+
+| Block | Rule |
+| --- | --- |
+| `all { }` | Every task must succeed. The first failure cancels the rest. |
+| `race { }` | The first task to finish decides. The rest are cancelled. |
+| `race_ok { }` | The first success decides. Failures are ignored. |
+| `scope(n) { }` | Nothing is cancelled. At most `n` tasks run at once. |
+
+A task is a call of a function that takes one `i32` and returns a status:
+`TASK_OK`, `TASK_FAILED` or `TASK_CANCELLED`. Each task runs on its own fiber.
+`task_sleep(ms)` returns `false` when the group cancelled the task during the
+sleep. A `defer` in the task still runs, and `task_pause(ms)` is the sleep
+that cancellation does not cut short. The block returns a `GroupResult` once
+every task has finished its cleanup.
+
+```flow ignore="excerpt; tests/scripts/blood_examples.flow compiles and runs the file" from="examples/blood/concurrency.flow"
+function close(m: i32) -> void with Trace {
+    task_pause(close_ms(m))
+    Trace.closed(m)
+}
+
+function fetch(m: i32) -> i32 with Network, Trace {
+    Trace.started(m)
+    defer close(m)
+    let r: Reply = Network.reply(m)
+    if !task_sleep(r.ms) {
+        Trace.cancelled(m)
+        return TASK_CANCELLED
+    }
+    if r.down {
+        Trace.failed(m)
+        return TASK_FAILED
+    }
+    return TASK_OK
+}
+
+function sync_all() -> GroupResult with Network, Trace {
+    return all { fetch(EAST), fetch(EU), fetch(WEST), fetch(ASIA) }
+}
+```
+
+The blocks are short for calls of `lib/stdlib/tasks.flow`, so the module
+imports it: `import "stdlib/tasks.flow"`. `all { f(a), g(b) }` is
+`group_join` over `group_add` over `group_new(GROUP_ALL, 0)`, and those
+functions build a group whose size is known only when the program runs.
+Tasks are separated by commas or line ends, and `fork` may stand before one.
+
+Time is virtual. `tasks_now_ms()` reads the clock, and a sleep advances it
+without waiting, so a test of a timeout is exact and takes no real time.
+Tasks that wake at the same instant run in the order they were added. A task
+can run a group of its own, and cancelling the task cancels that group.
+
+The four words are read as blocks only where an expression starts and a `{`
+follows. `if all { }` still tests a variable named `all`.
+
 ## Exercises
 
 Implement two capabilities for one effect, run the same async operation under different handlers, design a producer/consumer close protocol, and replace a racy parallel reduction with disjoint partial results.
