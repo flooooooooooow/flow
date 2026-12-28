@@ -107,9 +107,6 @@ All notable changes to FLOW will be documented in this file.
 - MLIR tuner: analytic cost model, genetic and Bayesian search over tile schedules, `unroll` transform strategy, and IPC / stalled-cycle PMU events (#668)
 - CI: the merge queue runs a short set of checks, and `main` runs all of them after the merge.
   `./flow tool main_trace` lists the merges that can have caused a failure on `main`.
-- License: version 2.0.0 and later are now under the PolyForm Perimeter License 1.0.0, with an added
-  permission for compiled programs. You may use, change and share Flow for any purpose except
-  providing a product that competes with it. See `LICENSE` and `CONTRIBUTOR_TERMS.md`.
 - Release qualification: `./flow tool qualify_release` writes source archives, SHA-256 sums and an RC-promotion record for an exact commit without tagging or publishing. `--check-formula` validates the in-repo Homebrew formula; `--publish` is refused. Hosted dry-run is `.github/workflows/release-qualify.yml`; `release.yml` no longer publishes RC tags (`-rc`) or `qualify_only` dispatches. (#652)
 - GPU: `flow gpu test --suite vgpu [--backend … | --all-backends]` is a real
   exact-pixel / tolerance / numerical conformance runner. It reads
@@ -126,6 +123,9 @@ All notable changes to FLOW will be documented in this file.
   writing function is unannotated. A parameter or local arena keeps the
   writer-domain rule; `malloc` is unchanged. (#690)
 - Cold start (#746): `flow compile` probe-links without optional Python/GPU/OpenSSL load commands when the program reaches none of their symbols (`FLOW_NO_LINK_TRIM=1` keeps the full link). `./flow tool compile_bench --python-code` records `python_ms`, `run_vs_python_x100` and `bin_bytes` next to `run_ms`.
+- License: version 2.0.0 and later are now under the PolyForm Perimeter License 1.0.0, with an added
+  permission for compiled programs. You may use, change and share Flow for any purpose except
+  providing a product that competes with it. See `LICENSE` and `CONTRIBUTOR_TERMS.md`.
 - Effects (#564): handlers are the 1.0 tail-resumptive model. A capability
   method is an ordinary call that returns to the operation site; `resume` and
   `resume_multi` in a handler are rejected. Abort, retry, and multi-shot
