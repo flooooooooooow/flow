@@ -2,7 +2,7 @@
 
 > Auto-generated from `lib/stdlib/` by `./flow tool gen_stdlib_docs`. Per-function docs come from `#` comments immediately above each `export function`.
 
-**145** modules scanned.
+**146** modules scanned.
 
 ## Modules
 
@@ -3731,6 +3731,25 @@ FLOW String Utilities  Linear scans stay on the caller's buffer: parse, format a
 | `str_parse_f64` | `(s: string) -> ParseF64` | Parse `s` as a whole, like Python float() on ASCII: leading and trailing whitespace allowed, anything else is an error. |
 | `str_utf8_next` | `(s: string, i: i32) -> i32` | Byte length of the well-formed UTF-8 sequence at `s[i]`, or 0 when the bytes there are not valid UTF-8. Rejects overlong encodings, surrogates and values above U+10FFFF. Does not allocate. |
 | `str_utf8_valid` | `(s: string) -> bool` | True when `s` is well-formed UTF-8 (including the empty string). Linear scan; no heap. Invalid bytes fail closed. |
+
+### `sum.flow`
+
+Flow Standard Library: Option and Result  Two sum types with type parameters, and the functions most programs want
+
+**Enums:** `Option`, `Result`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `is_some` | `<T>(o: Option<T>) -> bool` | True when the option holds a value. |
+| `is_none` | `<T>(o: Option<T>) -> bool` | True when the option is empty. |
+| `unwrap_or` | `<T>(o: Option<T>, fallback: T) -> T` | The held value, or `fallback` when the option is empty. |
+| `is_ok` | `<T, E>(r: Result<T, E>) -> bool` | True when the result is Ok. |
+| `is_err` | `<T, E>(r: Result<T, E>) -> bool` | True when the result is Err. |
+| `ok_or` | `<T, E>(r: Result<T, E>, fallback: T) -> T` | The Ok value, or `fallback` when the result is Err. |
+| `to_option` | `<T, E>(r: Result<T, E>) -> Option<T>` | The Ok value as an option. An Err becomes None. |
+| `to_result` | `<T, E>(o: Option<T>, error: E) -> Result<T, E>` | The held value as a result. An empty option becomes Err(error). |
 
 ### `sys.flow`
 

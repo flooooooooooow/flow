@@ -267,6 +267,32 @@ imports the file builds a variant with `Shape.Rect(2.0, 3.0)`, matches on it,
 and reads it with `?` or `let ... else`. The import takes the whole module or
 lists the enum by name.
 
+The standard library module `std.sum` declares `Option<T>` and
+`Result<T, E>`, with the functions `is_some`, `is_none`, `unwrap_or`,
+`is_ok`, `is_err`, `ok_or`, `to_option` and `to_result`:
+
+```flow
+import std.sum
+
+function half(n: i32) -> Option<i32> {
+    if n % 2 != 0 { return Option.None }
+    return Option.Some(n / 2)
+}
+
+function quarter(n: i32) -> Option<i32> {
+    let h: i32 = half(n)?
+    return half(h)
+}
+
+function main() -> i32 {
+    return unwrap_or(quarter(12), 0) - 3
+}
+```
+
+The older `stdlib/option.flow` and `stdlib/result.flow` declare one struct
+for each element type, such as `Option_i32`. A program uses those or
+`std.sum`.
+
 Limits today. An arm needs a block. The compared variant goes on the right of
 `==`. The value of a `let ... else` is a name, a field or a call.
 
