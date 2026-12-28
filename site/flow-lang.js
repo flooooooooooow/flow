@@ -16,7 +16,7 @@
         'target', 'test', 'assert', 'unsafe', 'sizeof', 'and', 'or', 'not',
     ];
 
-    // Dynamics DSL — Flow's signature surface, worth its own token colour.
+    // Dynamics DSL: Flow's signature surface, worth its own token colour.
     const DYNAMICS = [
         'flow', 'state', 'param', 'input', 'output',
         'evolves', 'represent', 'connect', 'always', 'observe', 'derive',
@@ -103,4 +103,7 @@
     for (const alias of ['flowlang', 'flow-lang']) {
         try { hljs.registerAliases(alias, { languageName: 'flow' }); } catch (_) { /* older hljs */ }
     }
+    // Blood (docs/comparisons/blood.md) reads close enough to Rust to share
+    // its grammar; the block keeps its own "blood" label.
+    try { hljs.registerAliases('blood', { languageName: 'rust' }); } catch (_) { /* older hljs */ }
 })();

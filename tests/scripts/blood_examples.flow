@@ -1,0 +1,98 @@
+# The Blood ports in examples/blood/ are checked programs. Each one exits
+# nonzero at its first failed check and prints the text in its .expected
+# file. These checks run them all, and run the two command-line programs
+# with real arguments.
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+# Every example passes in strict mode with its expected output.
+function check_every_example_passes() -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    let files: ptr<ProcStrs> = glob_suffix("examples/blood", ".flow")
+    if sl_len(files) < 18 {
+        outln("expected at least 18 programs in examples/blood, found " + s_itoa(sl_len(files)))
+        return T_FAIL
+    }
+    let argv: ptr<ProcStrs> = s_words("./flow test-lang")
+    let mut i: i32 = 0
+    while i < sl_len(files) {
+        let path: string = sl_get(files, i)
+        if not exists(s_replace(path, ".flow", ".expected")) {
+            outln("no expected output beside " + path)
+            return T_FAIL
+        }
+        sl_push(argv, path)
+        i = i + 1
+    }
+    if t_run_argv(argv) != 0 {
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    if not a_file_contains(t_out(), "All " + s_itoa(sl_len(files)) + " language tests passed") {
+        t_cat(t_out())
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+# `./flow run PROGRAM -- ARGS` and check the status and a line of output.
+function run_with(program: string, args: string, status: i32, line: string) -> i32 {
+    let argv: ptr<ProcStrs> = s_words("./flow run examples/blood/" + program + ".flow -- " + args)
+    let rc: i32 = t_run_argv(argv)
+    if rc != status {
+        outln(program + " " + args + ": status " + s_itoa(rc) + ", expected " + s_itoa(status))
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    if not a_file_contains(t_out(), line) {
+        outln(program + " " + args + ": no line '" + line + "'")
+        t_cat(t_out())
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+# The orbit program reads its options from the real command line.
+function check_orbit_reads_the_command_line() -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    if run_with("orbit", "-n 3 --rings", 0, "3 moons, rings on") != T_PASS {
+        return T_FAIL
+    }
+    if run_with("orbit", "--moons 1", 0, "1 moon, rings off") != T_PASS {
+        return T_FAIL
+    }
+    return run_with("orbit", "--comets", 2, "orbit: unknown option '--comets'")
+}
+
+# The Kepler program runs one orbit for each moon asked for.
+function check_kepler_runs_each_moon() -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    if run_with("kepler", "-n 3 --rings", 0, "moon 3: axis 3.000000, period 32.648389") != T_PASS {
+        return T_FAIL
+    }
+    return run_with("kepler", "-n 9", 2, "kepler: between 1 and 8 moons")
+}
+
+function main() -> i32 {
+    t_begin("blood_examples")
+    t_start()
+    t_end("every_example_passes", check_every_example_passes())
+    t_start()
+    t_end("orbit_reads_the_command_line", check_orbit_reads_the_command_line())
+    t_start()
+    t_end("kepler_runs_each_moon", check_kepler_runs_each_moon())
+    t_done()
+    return 0
+}
