@@ -229,7 +229,7 @@ A failing property prints its seed, so `--seed` with that number runs the
 same cases again. `FLOW_TEST_SEED` and `FLOW_TEST_CASES` set the same two
 values, and an option wins over its variable.
 
-Three limits. The parameter is one `name: ptr<Tape>` on the header line. An
+There are three limits. The parameter is one `name: ptr<Tape>` on the header line. An
 `expect` is shrunk only when it starts a line of the block: one inside a
 helper function ends the process as it does in a plain test, and the failure
 is reported without a shrunk input. The block ends at the first `}` at the
