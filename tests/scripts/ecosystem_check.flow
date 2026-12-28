@@ -83,7 +83,7 @@ function check_affected() -> i32 {
 function run_build(set: string, run_too: bool) -> i32 {
     let dir: string = t_tmp() + "/" + set
     rm_rf(dir)
-    let cp: ptr<ProcStrs> = sl_of3("cp", "-R", t_root() + "/tests/fixtures/ecosystem/" + set)
+    let cp: ptr<ProcStrs> = sl_of3("cp", "-R", t_root() + "/tests/scripts/fixtures/ecosystem/" + set)
     sl_push(cp, dir)
     if run_argv(cp) != 0 {
         return 99
