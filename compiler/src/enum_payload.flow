@@ -37,6 +37,16 @@
 # A scrutinee that is not a plain path is read once into a local when the
 # `match` starts a statement.
 #
+# A variant named `Ok` or `Some` with one value is the one the `?` operator
+# reads: its slot is the field `value` and the struct has an `is_ok` flag.
+# `let n: i32 = half(x)?` then works in a function that returns the same
+# enum type.
+#
+# `let Option.Some(d) = value else { return Option.None }` reads the value
+# into a local, runs the else block when it is another variant, and binds
+# the names after the block. The else block has to leave: return, break or
+# continue.
+#
 # The generated text replaces the declaration on its own line and keeps the
 # line count, so every diagnostic after it still points at the right line.
 #
@@ -590,7 +600,29 @@ function ep_put_field_type(t: ptr<EpTable>, out: ptr<u8>, o: i32, cap: i32, f: i
 }
 
 # The slot name of payload f of variant v: `<Variant>_<index>`.
+# 1 when variant v is the one the `?` operator reads: named `Ok` or `Some`,
+# with one value. Its slot is the field `value`, and the struct carries an
+# `is_ok` flag that only this variant's constructor sets.
+function ep_is_try_variant(t: ptr<EpTable>, v: i32) -> i32 {
+    let r: i32 = v * EP_VAR_W
+    if t[0].va[r + 3] != 1 {
+        return 0
+    }
+    let off: i32 = t[0].va[r]
+    let len: i32 = t[0].va[r + 1]
+    if len == 2 and t[0].pool[off] == 79 and t[0].pool[off + 1] == 107 {
+        return 1
+    }
+    if len == 4 and t[0].pool[off] == 83 and t[0].pool[off + 1] == 111 and t[0].pool[off + 2] == 109 and t[0].pool[off + 3] == 101 {
+        return 1
+    }
+    return 0
+}
+
 function ep_put_slot(t: ptr<EpTable>, out: ptr<u8>, o: i32, cap: i32, v: i32, f: i32) -> i32 {
+    if ep_is_try_variant(t, v) == 1 {
+        return ep_puts(out, o, cap, "value")
+    }
     let mut k: i32 = ep_put_var_name(t, out, o, cap, v)
     k = ep_put(out, k, cap, 95)
     return ep_put_int(out, k, cap, f)
@@ -621,6 +653,16 @@ function ep_put_decl(t: ptr<EpTable>, out: ptr<u8>, o0: i32, cap: i32, k: i32) -
     o = ep_puts(out, o, cap, " { tag: ")
     o = ep_put_enum_name(t, out, o, cap, k)
     o = ep_puts(out, o, cap, "__Tag")
+    # `is_ok`, for the `?` operator, when a variant is `Ok(x)` or `Some(x)`.
+    let mut tries: i32 = 0
+    v = first
+    while v < first + count {
+        tries = tries + ep_is_try_variant(t, v)
+        v = v + 1
+    }
+    if tries == 1 {
+        o = ep_puts(out, o, cap, ", is_ok: bool")
+    }
     v = first
     while v < first + count {
         let ff: i32 = t[0].va[v * EP_VAR_W + 2]
@@ -682,6 +724,9 @@ function ep_put_decl(t: ptr<EpTable>, out: ptr<u8>, o0: i32, cap: i32, k: i32) -
             o = ep_puts(out, o, cap, " = a")
             o = ep_put_int(out, o, cap, f)
             f = f + 1
+        }
+        if tries == 1 and ep_is_try_variant(t, v) == 1 {
+            o = ep_puts(out, o, cap, " ep_e.is_ok = true")
         }
         o = ep_puts(out, o, cap, " return ep_e }")
         v = v + 1
@@ -760,6 +805,18 @@ export function flowc_ep_expand_in_place(src: ptr<u8>, n: i32, cap: i32, t: ptr<
     # path, or -1.
     let mut m_hoist: [i32; 32]
     let mut hoists: i32 = 0
+    # One entry for each open `let Enum.Variant(x) = value else { ... }`:
+    # the index of its `else`, the brace depth of the else block (-1 until
+    # the `else` is reached), the enum and variant, the local that holds
+    # the value, and the span of the names it binds.
+    let mut le_else: [i32; 8]
+    let mut le_depth: [i32; 8]
+    let mut le_k: [i32; 8]
+    let mut le_v: [i32; 8]
+    let mut le_local: [i32; 8]
+    let mut le_bs: [i32; 8]
+    let mut le_be: [i32; 8]
+    let mut le_sp: i32 = 0
     # The return type of the function being read, as a span of src.
     let mut ret_s: i32 = 0 - 1
     let mut ret_e: i32 = 0 - 1
@@ -801,9 +858,43 @@ export function flowc_ep_expand_in_place(src: ptr<u8>, n: i32, cap: i32, t: ptr<
             if sp > 0 and m_depth[sp - 1] == depth {
                 sp = sp - 1
             }
-            depth = depth - 1
             o = ep_put(out, o, cap, src[i])
             i = i + 1
+            if le_sp > 0 and le_depth[le_sp - 1] == depth {
+                # The else block of a let-else has closed: bind the names.
+                let lt: i32 = le_sp - 1
+                let lk: i32 = le_k[lt]
+                let lv: i32 = le_v[lt]
+                let mut lf: i32 = 0
+                let mut lp: i32 = le_bs[lt]
+                while lp < le_be[lt] {
+                    let bs: i32 = ep_skip_ws(src, lp, le_be[lt])
+                    let be: i32 = ep_ident_end(src, bs, le_be[lt])
+                    if be == bs {
+                        lp = le_be[lt]
+                    } else {
+                        if (be - bs == 1 and src[bs] == 95) == false {
+                            o = ep_puts(out, o, cap, " let ")
+                            o = ep_put_span(out, o, cap, src, bs, be)
+                            if t[0].en[lk * EP_ENUM_W + 10] == 0 {
+                                o = ep_puts(out, o, cap, ": ")
+                                o = ep_put_field_type(t, out, o, cap, t[0].va[lv * EP_VAR_W + 2] + lf)
+                            }
+                            o = ep_puts(out, o, cap, " = ep_l")
+                            o = ep_put_int(out, o, cap, le_local[lt])
+                            o = ep_put(out, o, cap, 46)
+                            o = ep_put_slot(t, out, o, cap, lv, lf)
+                        }
+                        lf = lf + 1
+                        lp = ep_skip_ws(src, be, le_be[lt])
+                        if lp < le_be[lt] and src[lp] == 44 {
+                            lp = lp + 1
+                        }
+                    }
+                }
+                le_sp = le_sp - 1
+            }
+            depth = depth - 1
             continue
         }
         let starts_name: bool = ep_is_ident(c) == 1 and (c < 48 or c > 57) and (i == 0 or (ep_is_ident(src[i - 1] as i32) == 0 and src[i - 1] != 46))
@@ -829,6 +920,100 @@ export function flowc_ep_expand_in_place(src: ptr<u8>, n: i32, cap: i32, t: ptr<
                 i = end
                 continue
             }
+        }
+        # The `else` of a let-else: test the tag, then the block follows.
+        if le_sp > 0 and le_depth[le_sp - 1] < 0 and i == le_else[le_sp - 1] {
+            let lt: i32 = le_sp - 1
+            o = ep_puts(out, o, cap, " if ep_l")
+            o = ep_put_int(out, o, cap, le_local[lt])
+            if t[0].en[le_k[lt] * EP_ENUM_W + 8] == 1 {
+                o = ep_puts(out, o, cap, ".tag != ")
+                o = ep_put_enum_name(t, out, o, cap, le_k[lt])
+                o = ep_put(out, o, cap, 95)
+            } else {
+                o = ep_puts(out, o, cap, ".tag.tag != ")
+                o = ep_put_enum_name(t, out, o, cap, le_k[lt])
+                o = ep_puts(out, o, cap, "__Tag_")
+            }
+            o = ep_put_var_name(t, out, o, cap, le_v[lt])
+            le_depth[lt] = depth + 1
+            i = e
+            continue
+        }
+        # `let Enum.Variant(x) = value else { ... }`: the value is read into
+        # a local, the else block runs when it is another variant, and the
+        # names are bound after the block.
+        if e - i == 3 and ep_at_kw(src, i, n, "let") == 1 {
+            let ps: i32 = ep_skip_ws(src, e, n)
+            let pe: i32 = ep_ident_end(src, ps, n)
+            let pk: i32 = ep_find_enum(t, src, ps, pe)
+            if pk >= 0 and pe < n and src[pe] == 46 {
+                let pvs: i32 = pe + 1
+                let pve: i32 = ep_ident_end(src, pvs, n)
+                let pv: i32 = ep_find_variant(t, pk, src, pvs, pve)
+                let mut q: i32 = pve
+                let mut bs0: i32 = pve
+                let mut be0: i32 = pve
+                if q < n and src[q] == 40 {
+                    bs0 = q + 1
+                    while q < n and src[q] != 41 and src[q] != 10 {
+                        q = q + 1
+                    }
+                    be0 = q
+                    q = q + 1
+                }
+                q = ep_skip_ws(src, q, n)
+                if pv >= 0 and q + 1 < n and src[q] == 61 and src[q + 1] != 61 {
+                    # Find ` else {` at depth 0 on this line.
+                    let vs0: i32 = ep_skip_ws(src, q + 1, n)
+                    let mut x: i32 = vs0
+                    let mut xd: i32 = 0
+                    let mut at_else: i32 = 0 - 1
+                    while x < n and src[x] != 10 and at_else < 0 {
+                        let xc: i32 = src[x] as i32
+                        if xc == 34 {
+                            x = ep_string_end(src, x, n) - 1
+                        } elif xc == 40 or xc == 91 or xc == 123 {
+                            xd = xd + 1
+                        } elif xc == 41 or xc == 93 or xc == 125 {
+                            xd = xd - 1
+                        } elif xd == 0 and xc == 101 and ep_at_kw(src, x, n, "else") == 1 and ep_is_ident(src[x - 1] as i32) == 0 {
+                            let after: i32 = ep_skip_ws(src, x + 4, n)
+                            if after < n and src[after] == 123 {
+                                at_else = x
+                            }
+                        }
+                        x = x + 1
+                    }
+                    if at_else < 0 {
+                        puts("flowc: let Enum.Variant(x) = value needs an else block on the same line: else { ... }")
+                        bad = 1
+                        continue
+                    }
+                    if le_sp >= 8 {
+                        puts("flowc: let-else is nested too deep")
+                        bad = 1
+                        continue
+                    }
+                    le_else[le_sp] = at_else
+                    le_depth[le_sp] = 0 - 1
+                    le_k[le_sp] = pk
+                    le_v[le_sp] = pv
+                    le_local[le_sp] = hoists
+                    le_bs[le_sp] = bs0
+                    le_be[le_sp] = be0
+                    le_sp = le_sp + 1
+                    o = ep_puts(out, o, cap, "let ep_l")
+                    o = ep_put_int(out, o, cap, hoists)
+                    o = ep_puts(out, o, cap, " = ")
+                    hoists = hoists + 1
+                    i = vs0
+                    continue
+                }
+            }
+            o = ep_put_span(out, o, cap, src, i, e)
+            i = e
+            continue
         }
         # A function header: remember its return type, which gives a bare
         # `return Option.None` its type arguments.

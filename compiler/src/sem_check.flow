@@ -3425,6 +3425,29 @@ function sem_check_try(c: ptr<Sem>, e: i32) -> i32 {
             return sem_tmk(c, TK_I32)
         }
     }
+    # Any struct with an `is_ok` flag and a `value` field is a result: `?`
+    # yields the value. An enum with an `Ok(x)` or `Some(x)` variant lowers
+    # to such a struct.
+    if sem_tkind(c, ot) == TK_STRUCT {
+        let se: i32 = sem_struct_entry(c, sem_tname(c, ot))
+        if se >= 0 and sem_iv_get(c.se_kind, se) == SE_STRUCT {
+            let mut has_flag: bool = false
+            let mut value_at: i32 = 0 - 1
+            let mut i: i32 = 0
+            while i < sem_se_nfields(c, se) {
+                if sem_s_eq(sem_se_field_name(c, se, i), "is_ok") {
+                    has_flag = true
+                }
+                if sem_s_eq(sem_se_field_name(c, se, i), "value") {
+                    value_at = i
+                }
+                i = i + 1
+            }
+            if has_flag and value_at >= 0 {
+                return sem_parse_type(c, sem_se_field_type(c, se, value_at))
+            }
+        }
+    }
     if c.strict {
         sem_err(c, "Try operator '?' requires Result type, got " + sem_tstr(c, ot))
     }

@@ -184,9 +184,37 @@ payloads too: `result == Option.None`.
 A `match` whose scrutinee is a call, as in `door_after_one_step`, runs the
 call once.
 
+`let` with an `else` block reads one variant and leaves on any other. The
+names are bound for the rest of the scope. The else block has to leave with
+`return`, `break` or `continue`, and it sits on the same line as the `let`.
+
+```flow
+enum Result<T, E> { Ok(T), Err(E) }
+
+function half(n: i32) -> Result<i32, string> {
+    if n % 2 != 0 { return Result.Err("odd") }
+    return Result.Ok(n / 2)
+}
+
+function quarter(n: i32) -> Result<i32, string> {
+    let h: i32 = half(n)?
+    return half(h)
+}
+
+function quarter_or_zero(n: i32) -> i32 {
+    let Result.Ok(q) = quarter(n) else { return 0 }
+    return q
+}
+```
+
+`half(n)?` is the value of an `Ok`, or returns the `Err` from `quarter`. The
+`?` operator reads a variant named `Ok` or `Some` that carries one value, in
+a function that returns the same enum type. On an `Option` it returns `None`.
+
 Limits today. The `Enum.Variant` spelling works in the file that declares the
 enum. Another module imports the constructor functions and reads the tag and
-fields. An arm needs a block. The compared variant goes on the right of `==`.
+fields. An arm needs a block. The compared variant goes on the right of `==`. The
+value of a `let ... else` is a name, a field or a call.
 A generic function does not yet infer `T` from an `Option<T>` argument
 ([#2219](https://github.com/flooooooooooow/flow/issues/2219)), so such a call
 states it: `unwrap<i32>(x)`.

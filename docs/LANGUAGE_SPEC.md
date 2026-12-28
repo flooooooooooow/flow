@@ -583,7 +583,10 @@ parsing (`compiler/src/enum_payload.flow`) to a tag enum `Action__Tag`, a struct
 variant, so both backends see ordinary declarations. An enum can take type
 parameters: `enum Option<T> { None, Some(T) }`, built with `Option.Some(x)`,
 `Option.None` or `Option<T>.None`. An enum with no payloads accepts the same
-spelling: `Door.Open`, `Door.Open => { ... }` and `x == Door.Open`. The limits
+spelling: `Door.Open`, `Door.Open => { ... }` and `x == Door.Open`.
+`let Option.Some(d) = value else { return ... }` binds one variant and leaves
+on any other. `value?` yields the value of an `Ok(x)` or `Some(x)` and returns
+any other variant from the function. The limits
 are listed in [chapter 8.7 of the book](book/08-types-and-declarations.md).
 
 ---
