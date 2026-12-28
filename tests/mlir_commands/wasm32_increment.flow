@@ -4,11 +4,24 @@ import "tests/scripts/harness.flow"
 import "tools/doc_examples/sha256.flow"
 import "tools/vs_executable/io.flow"
 import "tools/vs_executable_wasm32/module.flow"
-import std.process { ProcCmd, ProcStrs, proc_env, proc_env_clear, proc_timeout_ms }
+import std.process { ProcCmd, ProcStrs, ProcResult, proc_env, proc_env_clear, proc_input, proc_run, proc_timeout_ms }
 
 const SOURCE: string = "tests/scripts/fixtures/vs_executable_x86/increment.flow"
 const REVIEWED_SOURCE: string = "export function increment(x: u8) -> u8 { return x + 1 }\n"
 const CONTRACT: string = "u8-add-one-mod-256\ninput=zero-extended-u8\noutput=low-eight-bits-of-i32\n"
+const LLVM_CAP: i64 = 1024
+const LLVM_WORK: string = "FLOW_TEST_WASM_INCREMENT_WORK"
+const LLVM_CLANG: string = "FLOW_TEST_WASM_INCREMENT_CLANG"
+const LLVM_ROWS: string = "llvm-input result-u8\n"
+const LLVM_HEADER: string = "; ModuleID = 'LLVMDialectModule'\n"
+    + "source_filename = \"LLVMDialectModule\"\n"
+    + "target datalayout = \"e-m:e-p:32:32-i64:64-n32:64-S128\"\n"
+    + "target triple = \"wasm32-unknown-emscripten\"\n\n"
+    + "define i8 @increment(i8 %0) {\n"
+    + "  %2 = zext i8 %0 to i32\n"
+const LLVM_FOOTER: string = "  ret i8 %4\n}\n\n"
+    + "!llvm.module.flags = !{!0}\n\n"
+    + "!0 = !{i32 2, !\"Debug Info Version\", i32 3}\n"
 const ENGINE: string = "const fs = require('node:fs');\n"
     + "const crypto = require('node:crypto');\n"
     + "const [file, digest, size] = process.argv.slice(1);\n"
@@ -41,16 +54,20 @@ struct WasmTools {
     node: string,
 }
 
-function clean_command(args: ptr<ProcStrs>) -> ptr<ProcCmd> {
+function clean_command_at(args: ptr<ProcStrs>, work: string) -> ptr<ProcCmd> {
     let command: ptr<ProcCmd> = t_cmd(args)
     proc_env_clear(command)
     proc_env(command, "PATH", env("PATH"))
     proc_env(command, "LD_LIBRARY_PATH", env("LD_LIBRARY_PATH"))
     proc_env(command, "LC_ALL", "C")
-    proc_env(command, "TMPDIR", t_work())
+    proc_env(command, "TMPDIR", work)
     cmd_no_stdin(command)
     proc_timeout_ms(command, 300000)
     return command
+}
+
+function clean_command(args: ptr<ProcStrs>) -> ptr<ProcCmd> {
+    return clean_command_at(args, t_work())
 }
 
 function command_output(command: ptr<ProcCmd>, label: string) -> string {
@@ -101,7 +118,7 @@ function resolve_wasm_tools(tools: ptr<WasmTools>) -> bool {
     # Clang's actual driver trace can select a versioned name on PATH that
     # differs from the result of -print-prog-name=wasm-ld.
     let argv: ptr<ProcStrs> = sl_of1(tools.clang)
-    sl_extend(argv, s_words("-### --target=wasm32-unknown-unknown -x ir -O2 -nostdlib /dev/null -Wl,--no-entry -Wl,--export=increment -Wl,--allow-undefined -Wl,--export-memory -o"))
+    sl_extend(argv, s_words("-### --target=wasm32-unknown-unknown -x ir -O2 -nostdlib - -Wl,--no-entry -Wl,--export=increment -Wl,--allow-undefined -Wl,--export-memory -o"))
     sl_push(argv, t_work() + "/increment.wasm")
     if t_run(clean_command(argv)) != 0 { return false }
     let trace: ptr<ProcStrs> = s_lines(read_text(t_err()))
@@ -151,7 +168,7 @@ function evidence_tools(tools: ptr<WasmTools>, checker: string) -> string {
     return sl_join(identities, "\n") + "\n"
 }
 
-function build_wasm(tools: ptr<WasmTools>, source: string, module_path: string) -> bool {
+function build_wasm(tools: ptr<WasmTools>, checker: string, source: string, module_path: string) -> bool {
     let args: ptr<ProcStrs> = sl_of3("./flow", "wasm32", source)
     sl_extend(args, s_words("--export increment -O O2 -o"))
     sl_push(args, module_path)
@@ -161,7 +178,9 @@ function build_wasm(tools: ptr<WasmTools>, source: string, module_path: string) 
     proc_env(command, "FLOWC_CHECKS", "1")
     proc_env(command, "MLIR_OPT", tools.mlir_opt)
     proc_env(command, "MLIR_TRANSLATE", tools.mlir_translate)
-    proc_env(command, "FLOW_WASM_CLANG", tools.clang)
+    proc_env(command, "FLOW_WASM_CLANG", checker)
+    proc_env(command, LLVM_WORK, t_work())
+    proc_env(command, LLVM_CLANG, tools.clang)
     if t_run(command) == 0 { return true }
     t_cat(t_out())
     t_cat(t_err())
@@ -182,6 +201,132 @@ function hex_width(value: u32, width: i32) -> string {
         shift = shift - 4
     }
     return result
+}
+
+# This reader admits one complete LLVM module envelope and one SSA chain.
+# The constant and truncation flag are decoded before evaluating the chain.
+function check_llvm(bytes: Bytes, rows: ptr<string>) -> string {
+    if bytes.data == null || bytes.len < 1 || bytes.len > LLVM_CAP { return "LLVM snapshot extent" }
+    let ir: string = bytes.data as string
+    if s_len(ir) as i64 != bytes.len || !s_ends(ir, "\n") { return "LLVM text or final newline" }
+    if !s_starts(ir, LLVM_HEADER) { return "LLVM module header or zext" }
+    let body: string = s_from(ir, s_len(LLVM_HEADER))
+    let add: string = "  %3 = add i32 %2, "
+    let operand: i32 = s_len(add)
+    if !s_starts(body, add) || s_len(body) <= operand + 1 { return "LLVM add" }
+    let amount: i32 = s_byte(body, operand) - 48
+    if amount < 0 || amount > 9 || s_byte(body, operand + 1) != 10 { return "LLVM add" }
+    let tail: string = s_from(body, operand + 2)
+    let plain: string = "  %4 = trunc i32 %3 to i8\n"
+    let nuw: string = "  %4 = trunc nuw i32 %3 to i8\n"
+    let no_unsigned_wrap: bool = s_starts(tail, nuw)
+    let trunc: string = if no_unsigned_wrap { nuw } else { plain }
+    if !s_starts(tail, trunc) { return "LLVM truncation or unsupported instruction" }
+    if s_from(tail, s_len(trunc)) != LLVM_FOOTER { return "LLVM return, module flags or trailing bytes" }
+
+    let results: ptr<ProcStrs> = sl_new()
+    let mut mismatch: string = ""
+    let mut x: i32 = 0
+    while x < 256 {
+        # zext takes the byte as unsigned. The admitted add cannot overflow i32.
+        let sum: i32 = x + amount
+        if no_unsigned_wrap && sum > 255 { return "LLVM trunc nuw poison at x=" + s_itoa(x) }
+        let result: u32 = (sum & 255) as u32
+        if mismatch == "" && result != ((x + 1) % 256) as u32 {
+            mismatch = "LLVM byte postcondition at x=" + s_itoa(x)
+        }
+        sl_push(results, hex_width(x as u32, 2) + " " + hex_width(result, 2))
+        x = x + 1
+    }
+    if mismatch != "" { return mismatch }
+    if no_unsigned_wrap { return "LLVM unsupported truncation flag" }
+    *rows = sl_join(results, "\n")
+    return ""
+}
+
+function llvm_control(controls: ptr<ProcStrs>, label: string, bytes: Bytes, expected: string) -> bool {
+    let mut ignored: string = ""
+    if !a_eq(check_llvm(bytes, &ignored), expected, label) { return false }
+    sl_push(controls, label + "=" + expected + " llvm-sha256=" + digest_bytes(bytes))
+    return true
+}
+
+function text_bytes(ir: string) -> Bytes {
+    return Bytes { data: ir as ptr<u8>, len: s_len(ir) as i64 }
+}
+
+function llvm_controls(bytes: Bytes, controls: ptr<ProcStrs>) -> bool {
+    let ir: string = bytes.data as string
+    return llvm_control(controls, "poisoning truncation",
+            text_bytes(s_replace(ir, "trunc i32", "trunc nuw i32")), "LLVM trunc nuw poison at x=255") &&
+        llvm_control(controls, "changed LLVM arithmetic",
+            text_bytes(s_replace(ir, "add i32 %2, 1", "add i32 %2, 2")), "LLVM byte postcondition at x=0") &&
+        llvm_control(controls, "LLVM call",
+            text_bytes(s_replace(ir, "trunc i32 %3 to i8", "call i8 @increment(i8 %0)")), "LLVM truncation or unsupported instruction") &&
+        llvm_control(controls, "LLVM memory access",
+            text_bytes(s_replace(ir, "trunc i32 %3 to i8", "load i8, ptr null")), "LLVM truncation or unsupported instruction") &&
+        llvm_control(controls, "LLVM trailing declaration",
+            text_bytes(ir + "declare void @extra()\n"), "LLVM return, module flags or trailing bytes") &&
+        llvm_control(controls, "LLVM missing final newline",
+            text_bytes(s_slice(ir, 0, s_len(ir) - 1)), "LLVM text or final newline") &&
+        llvm_control(controls, "LLVM embedded NUL",
+            changed(bytes, bytes.len - 1, 10, 0), "LLVM text or final newline")
+}
+
+# The production route closes its module.ll before invoking its Clang
+# override. Check that full snapshot, then pass the same bytes over stdin
+# with explicit -x ir. Only the accepted snapshot can reach real Clang.
+function clang_adapter(argc: i32, argv: ptr<ptr<u8>>, work: string) -> i32 {
+    let flags: ptr<ProcStrs> = s_words("--target=wasm32-unknown-unknown -x ir -O2 -nostdlib INPUT -Wl,--no-entry -Wl,--export=increment -Wl,--allow-undefined -Wl,--export-memory -o")
+    if argc != 13 || (argv[12] as string) != work + "/increment.wasm" { return reject("Clang output or argument count") }
+    let input: string = argv[6] as string
+    let parent: string = path_dirname(input)
+    if path_basename(input) != "module.ll" || path_dirname(parent) != work ||
+        !s_starts(path_basename(parent), "flow_wasm_") { return reject("Clang input path") }
+    let args: ptr<ProcStrs> = sl_of1(env(LLVM_CLANG))
+    let mut i: i32 = 0
+    while i < sl_len(flags) {
+        let flag: string = sl_get(flags, i)
+        if i != 5 && (argv[i + 1] as string) != flag { return reject("Clang argument " + s_itoa(i + 1)) }
+        sl_push(args, if i == 5 { "-" } else { flag })
+        i = i + 1
+    }
+    sl_push(args, argv[12] as string)
+    let bytes: Bytes = snapshot(input, LLVM_CAP)
+    let mut rows: string = ""
+    let reason: string = check_llvm(bytes, &rows)
+    if reason != "" { return reject(reason) }
+    if bytes.len != 360 { return reject("LLVM reviewed snapshot size") }
+    let controls: ptr<ProcStrs> = sl_new()
+    if !llvm_controls(bytes, controls) { return 1 }
+
+    let command: ptr<ProcCmd> = clean_command_at(args, work)
+    proc_input(command, bytes.data as string)
+    let result: ptr<ProcResult> = proc_run(command)
+    if result.exit_code != 0 {
+        errln(result.stderr)
+        return 1
+    }
+    let record: string = "clang-input=-x ir -\nllvm-sha256=" + digest_bytes(bytes) + "\nllvm-size=" + s_itoa(bytes.len as i32) +
+        "\nllvm-controls=" + s_itoa(sl_len(controls)) + "\n" + sl_join(controls, "\n") + "\n" + LLVM_ROWS + rows + "\n"
+    return if write_text(work + "/increment.llvm.evidence", record) { 0 } else { 1 }
+}
+
+function check_projections(record: string, rows: string) -> bool {
+    let start: i32 = s_find(record, LLVM_ROWS, 0)
+    if start < 0 { return false }
+    let llvm: ptr<ProcStrs> = s_lines(s_from(record, start + s_len(LLVM_ROWS)))
+    let linked: ptr<ProcStrs> = s_lines(rows)
+    if sl_len(llvm) != 256 || sl_len(linked) != 256 { return false }
+    let mut i: i32 = 0
+    while i < 256 {
+        let row: string = sl_get(linked, i)
+        if !a_eq(sl_get(llvm, i), s_slice(row, 0, 3) + s_from(row, 12), "LLVM and linked byte at x=" + s_itoa(i)) {
+            return false
+        }
+        i = i + 1
+    }
+    return true
 }
 
 # The adapter passes an unsigned byte as i32, then projects the low eight
@@ -279,6 +424,8 @@ function controls_for(bytes: Bytes, digest: string, parsed: ptr<IncrementWasm>, 
 }
 
 function main(argc: i32, argv: ptr<ptr<u8>>) -> i32 {
+    let adapter_work: string = env(LLVM_WORK)
+    if adapter_work != "" { return clang_adapter(argc, argv, adapter_work) }
     if argc != 1 && (argc != 3 || (argv[1] as string) != "--evidence") {
         errln("usage: ./flow tool tests/mlir_commands/wasm32_increment.flow [--evidence PATH]")
         return 2
@@ -296,7 +443,7 @@ function main(argc: i32, argv: ptr<ptr<u8>>) -> i32 {
     let source_digest: string = digest_bytes(original)
     let source_path: string = t_work() + "/increment.flow"
     let module_path: string = t_work() + "/increment.wasm"
-    if !write_bytes(source_path, original.data, original.len) || !build_wasm(&tools, source_path, module_path) ||
+    if !write_bytes(source_path, original.data, original.len) || !build_wasm(&tools, self, source_path, module_path) ||
         !a_eq(file_digest(source_path), source_digest, "compiler input identity") ||
         !a_eq(evidence_tools(&tools, self), tool_identity, "unchanged tool identities") { return 1 }
 
@@ -306,6 +453,8 @@ function main(argc: i32, argv: ptr<ptr<u8>>) -> i32 {
     let mut parsed: IncrementWasm
     let mut rows: string = ""
     if !a_eq(check_wasm(bytes, module_digest, &parsed, &rows), "", "linked model") { return 1 }
+    let llvm: string = read_text(t_work() + "/increment.llvm.evidence")
+    if !a_true("all LLVM and linked model byte observations agree", check_projections(llvm, rows)) { return 1 }
     let controls: ptr<ProcStrs> = sl_new()
     if !controls_for(bytes, module_digest, &parsed, controls) { return 1 }
 
@@ -326,14 +475,15 @@ function main(argc: i32, argv: ptr<ptr<u8>>) -> i32 {
     let record: string = tool_identity + "source-sha256=" + source_digest +
         "\ncontract-sha256=" + sha256_hex(CONTRACT) + "\nmodule-sha256=" + module_digest +
         "\nengine-script-sha256=" + sha256_hex(ENGINE) + "\nmodule-size=" + s_itoa(bytes.len as i32) +
-        "\nbody=" + body + "\n" + sl_join(controls, "\n") + "\ninput raw-i32-bits projected-u8\n" + actual + "\n"
+        "\nbody=" + body + "\n" + sl_join(controls, "\n") + "\n" + llvm + "input raw-i32-bits projected-u8\n" + actual + "\n"
     if argc == 3 {
         if !write_text(argv[2] as string, record) { return 1 }
     } else {
         outln(s_chomp_all(record))
     }
     let raw: u32 = increment_wasm_raw(&parsed, 255)
-    outln("wasm32 increment(u8)->u8: 256 model inputs, 256 Node inputs, " + s_itoa(sl_len(controls)) + " rejected controls")
+    outln("wasm32 increment(u8)->u8: 256 LLVM inputs, 256 linked model inputs, 256 Node inputs, 7 LLVM controls, " +
+        s_itoa(sl_len(controls)) + " linked controls")
     outln("input 255: raw i32 " + s_itoa(raw as i32) + ", projected u8 " + s_itoa((raw & 255) as i32))
     return 0
 }

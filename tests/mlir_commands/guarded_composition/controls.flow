@@ -1,0 +1,194 @@
+# All adverse subjects are only passed to bounded byte readers and the model.
+import "tests/mlir_commands/guarded_composition/format.flow"
+import "tests/mlir_commands/guarded_composition/model.flow"
+import "tests/mlir_commands/guarded_call_typed.flow"
+import "tests/scripts/harness.flow"
+import "tools/flow_cli/sys.flow"
+
+const LINK_KEY: string = "callee-claim-sha256="
+const CALLEE_MARK: string = "callee=@increment(i8)->i8\n"
+
+function model(inputs: ComposeInputs, record: string) -> string {
+    return compose_check(inputs, compose_bytes(record))
+}
+
+function change(inputs: ComposeInputs, record: string, before: string, after: string, want: string) -> bool {
+    let changed: string = s_replace(record, before, after)
+    return a_true("certificate control changes " + before, changed != record) &&
+        a_eq(model(inputs, changed), want, "certificate control " + before)
+}
+
+function get_link(record: string) -> string {
+    let start: i32 = s_find(record, LINK_KEY, 0)
+    if start < 0 { return "" }
+    return s_slice(record, start, s_find_byte(record, 10, start) + 1)
+}
+
+function relink(record: string) -> string {
+    let start: i32 = s_find(record, LINK_KEY, 0)
+    if start < 0 { return "" }
+    return s_replace(record, get_link(record), compose_link(compose_bytes(s_slice(record, 0, start))))
+}
+
+function rebind(inputs: ComposeInputs, record: string) -> string {
+    let start: i32 = s_find(record, CALLEE_MARK, 0)
+    if start < 0 { return "" }
+    return relink(compose_header(inputs) + s_from(record, start))
+}
+
+function check_premise(inputs: ComposeInputs, record: string) -> bool {
+    let link: string = get_link(record)
+    let raw: string = inputs.ir.data as string
+    let mut spaced: ComposeInputs = inputs
+    spaced.ir = compose_bytes(s_replace(raw, "\n  func.func", "\t  func.func"))
+    let other: string = rebind(spaced, record)
+    let other_link: string = get_link(other)
+    let spoofed: string = relink(s_replace(record, "callee-allows=1,2\n", "callee-allows=1,0\n"))
+    return a_true("two distinct exact raw subjects and callee links",
+            spaced.ir.len == inputs.ir.len && other != record && link != "" && other_link != "" && link != other_link) &&
+        a_eq(model(spaced, record), "certificate binding differs", "stale raw MLIR") &&
+        a_eq(model(inputs, other), "certificate binding differs", "record rebound to different raw MLIR") &&
+        a_eq(model(spaced, other), "", "rehashed spacing still satisfies the model") &&
+        a_eq(compose_check_emission(spaced.ir, inputs.ir), "raw typed MLIR differs from fresh strict emission",
+            "rehashed spacing fails emission binding") &&
+        change(inputs, record, link, other_link, "checked callee claim link differs") &&
+        change(spaced, other, other_link, link, "checked callee claim link differs") &&
+        change(inputs, record, link, "", "checked callee claim link differs") &&
+        change(inputs, record, link, LINK_KEY + compose_id(compose_bytes("caller")) + "\n",
+            "checked callee claim link differs") &&
+        a_eq(model(inputs, spoofed), "callee-allows row differs at 1,2", "self-consistent forged callee premise")
+}
+
+function contract_change(inputs: ComposeInputs, record: string, before: string, after: string, want: string) -> bool {
+    let old: string = inputs.contract.data as string
+    let altered: string = s_replace(old, before, after)
+    let mut changed: ComposeInputs = inputs
+    changed.contract = compose_bytes(altered)
+    return a_true("contract changed", altered != old && !compose_reviewed_contract(changed.contract)) &&
+        a_eq(model(changed, record), "certificate binding differs", "stale contract") &&
+        a_eq(model(changed, rebind(changed, record)), want, "contract control " + after)
+}
+
+function check_contracts(inputs: ComposeInputs, record: string) -> bool {
+    let first: string = "x0 0 == not\n"
+    let second: string = "x0 1 + x1 ==\n"
+    let widened: string = "x0 1 + x1 == x0 1 == x1 0 == and or\n"
+    let widened_rows: string = s_replace(s_replace(record, "callee-allows=1,2\n",
+        "callee-allows=1,0\ncallee-allows=1,2\n"), "callee-permitted=255\n", "callee-permitted=256\n")
+    let mut malformed: ComposeInputs = inputs
+    malformed.contract.len = malformed.contract.len + 1
+    return contract_change(inputs, record, first, "false\n", "callee precondition fails at direct call x=1") &&
+        contract_change(inputs, record, first, GUARDED_TIGHT_PRE + "\n", "callee precondition fails at direct call x=1") &&
+        contract_change(inputs, record, first, "true\n", "callee-pre domain differs at x=0") &&
+        contract_change(inputs, record, "\ntrue\n", "\nfalse\n", "caller-pre domain differs at x=0") &&
+        contract_change(inputs, widened_rows, second, widened, "callee premise does not entail caller post at x,y=1,0") &&
+        a_eq(model(malformed, record), "invalid four-clause contract", "contract with NUL")
+}
+
+function ir_change(inputs: ComposeInputs, record: string, before: string, after: string, want: string) -> bool {
+    let original: string = inputs.ir.data as string
+    return ir_mutant(inputs, record, s_replace(original, before, after), before, want)
+}
+
+function ir_mutant(inputs: ComposeInputs, record: string, changed: string, label: string, want: string) -> bool {
+    let mut other: ComposeInputs = inputs
+    other.ir = compose_bytes(changed)
+    return a_true("typed control changes " + label, changed != (inputs.ir.data as string)) &&
+        a_eq(model(other, record), "certificate binding differs", "stale binding for altered typed MLIR") &&
+        a_eq(model(other, rebind(other, record)), want, "rehashed typed control " + label)
+}
+
+function check_subjects(inputs: ComposeInputs, record: string) -> bool {
+    let raw: string = inputs.ir.data as string
+    let body: string = s_slice(raw, s_find(raw, "  func.func @increment", 0), s_find(raw, "  func.func @guarded", 0))
+    let decoy: string = s_replace(body, "@increment", "@duplicate")
+    let call: string = "%9 = func.call @increment(%arg0) : (i8) -> i8"
+    let with_decoy: string = s_replace(raw, "  }\n}\n", "  }\n" + decoy + "}\n")
+    let redirected: string = s_replace(with_decoy, "func.call @increment", "func.call @duplicate")
+    let inline: string = "%10 = arith.constant 1 : i32\n    %11 = arith.extui %arg0 : i8 to i32\n" +
+        "    %12 = arith.addi %11, %10 : i32\n    %9 = arith.trunci %12 : i32 to i8"
+    let mut altered_source: ComposeInputs = inputs
+    altered_source.source = compose_bytes(s_replace(inputs.source.data as string, "return x + 1", "return x + 2"))
+    let mut nul_ir: ComposeInputs = inputs
+    nul_ir.ir.len = nul_ir.ir.len + 1
+    return a_true("source byte mutation", !s_eq(compose_id(altered_source.source), compose_id(inputs.source))) &&
+        a_eq(model(altered_source, record), "source differs from reviewed fixture", "stale source") &&
+        a_eq(model(altered_source, rebind(altered_source, record)), "source differs from reviewed fixture", "rehashed source") &&
+        a_eq(model(nul_ir, rebind(nul_ir, record)), "trailing typed MLIR bytes", "typed IR with NUL") &&
+        ir_change(inputs, record, "%0 = arith.constant 1", "%0 = arith.constant 2", "typed callee postcondition at x=1") &&
+        ir_change(inputs, record, "%7 = arith.constant 0", "%7 = arith.constant 1", "typed caller postcondition at x=0") &&
+        ir_change(inputs, record, "%4 = arith.constant 0", "%4 = arith.constant 255", "typed guard selects the wrong arm at x=0") &&
+        ir_change(inputs, record, call, "%9 = func.call @increment(%8) : (i8) -> i8", "typed call operand or return") &&
+        ir_change(inputs, record, call, "%9 = func.call @other(%arg0) : (i8) -> i8", "typed direct callee is not @increment") &&
+        ir_change(inputs, record, call, inline, "typed call SSA") &&
+        ir_mutant(inputs, record, with_decoy, "extra duplicate body", "typed module has extra or missing operations") &&
+        ir_mutant(inputs, record, redirected, "redirected call to identical body", "typed direct callee is not @increment")
+}
+
+function check_binding(inputs: ComposeInputs, record: string) -> bool {
+    let fields = s_words("profile target assumptions dependencies FLOWC_EMIT FLOWC_TYPECHECK FLOWC_CHECKS settings-sha256 source-sha256 raw-mlir-sha256 contract-sha256 compiler-sha256 checker-sha256")
+    let mut i: i32 = 0
+    while i < sl_len(fields) {
+        let key: string = "\n" + sl_get(fields, i) + "="
+        if !change(inputs, record, key, key + "wrong-", "certificate binding differs") { return false }
+        i = i + 1
+    }
+    let mut other: ComposeInputs = inputs
+    other.checker_id = compose_id(compose_bytes("different checker"))
+    if !a_eq(model(inputs, rebind(other, record)), "certificate binding differs", "wrong checker subject") { return false }
+    other = inputs
+    other.compiler_id = compose_id(compose_bytes("different compiler"))
+    return a_eq(model(inputs, rebind(other, record)), "certificate binding differs", "wrong compiler subject") &&
+        change(inputs, record, "certificate/1\n", "certificate/2\n", "certificate binding differs")
+}
+
+function check_rows(inputs: ComposeInputs, record: string) -> bool {
+    let no_row: string = ""
+    let swapped: string = s_replace(record, "fallback=0,0\n", "call=0,0\n")
+    return change(inputs, record, "callee-pre=20,1\n", no_row, "callee-pre row differs at x=20") &&
+        change(inputs, record, "caller-pre=20,1\n", "caller-pre=20,1\ncaller-pre=20,1\n", "caller-pre row differs at x=21") &&
+        change(inputs, record, "callee-allows=1,2\ncallee-allows=2,3\n",
+            "callee-allows=2,3\ncallee-allows=1,2\n", "callee-allows row differs at 1,2") &&
+        change(inputs, record, "caller-allows=1,2\n", no_row, "caller-allows row differs at 1,2") &&
+        change(inputs, record, "callee-candidates=65280\n", "callee-candidates=65536\n", "callee-allows counts differ") &&
+        change(inputs, record, "call-target=@increment\n", "call-target=@duplicate\n", "call edge target or counts differ") &&
+        change(inputs, record, "call=255,255\n", "call=255,0\n", "call row differs at x=255") &&
+        change(inputs, record, "fallback=0,0\n", "call=0,0\n", "fallback row differs at x=0") &&
+        change(inputs, record, "call=255,255\n", "fallback=255,0\n", "call row differs at x=255") &&
+        change(inputs, swapped, "call=255,255\n", "fallback=255,0\n", "fallback row differs at x=0") &&
+        change(inputs, record, "callee-outside-pre-value=0,1\n", "callee-value=0,1\n", "callee-outside-pre-value row differs at x=0") &&
+        change(inputs, record, "caller-value=255,0\n", "caller-value=255,00\n", "caller-value row differs at x=255")
+}
+
+function check_extent(inputs: ComposeInputs, record: Bytes) -> bool {
+    let mut data: [u8; 49153]
+    let mut i: i64 = 0
+    while i < record.len {
+        data[i] = record.data[i]
+        i = i + 1
+    }
+    data[i] = 0
+    let mut bytes: Bytes = Bytes { data: &data[0], len: i + 1 }
+    if !a_eq(compose_check(inputs, bytes), "trailing certificate bytes", "trailing NUL") { return false }
+    bytes.len = i
+    data[i - 2] = 0
+    if !a_eq(compose_check(inputs, bytes), "caller-value row differs at x=255", "interior NUL") { return false }
+    data[i - 2] = record.data[i - 2]
+    bytes.len = i - 1
+    if !a_eq(compose_check(inputs, bytes), "caller-value row differs at x=255", "truncated certificate") { return false }
+    bytes.len = 0
+    if !a_eq(compose_check(inputs, bytes), "certificate extent", "empty certificate") { return false }
+    bytes.len = COMPOSE_RECORD_CAP + 1
+    if !a_eq(compose_check(inputs, bytes), "certificate extent", "oversized certificate") { return false }
+    bytes.len = 1
+    bytes.data = null
+    return a_eq(compose_check(inputs, bytes), "certificate extent", "missing certificate") &&
+        a_eq(model(inputs, (record.data as string) + "\n"), "trailing certificate bytes", "trailing newline")
+}
+
+export function compose_controls(inputs: ComposeInputs, record: Bytes) -> bool {
+    if !compose_within(record, COMPOSE_RECORD_CAP) { return false }
+    let text: string = record.data as string
+    return check_premise(inputs, text) && check_contracts(inputs, text) && check_subjects(inputs, text) &&
+        check_binding(inputs, text) && check_rows(inputs, text) && check_extent(inputs, record)
+}

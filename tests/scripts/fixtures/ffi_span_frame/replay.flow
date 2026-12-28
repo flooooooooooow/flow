@@ -1,0 +1,117 @@
+# Independent finite model. Replay reads data files and invokes no ABI code.
+import "tools/flow_cli/sys.flow"
+import "tools/doc_examples/sha256.flow"
+import std.process { ProcStrs, proc_args }
+
+const FRAME: i32 = 2
+const CONTRACT: i32 = 3
+const IDENTITY: i32 = 4
+
+function mismatch(place: string, expected: string, actual: string) -> i32 {
+    errln(place + ": expected " + expected + ", observed " + actual)
+    return CONTRACT
+}
+
+function check_lane(path: string, lane: string) -> i32 {
+    let bytes: Bytes = read_bytes(path)
+    if bytes.len <= 0 { return FRAME }
+    let trace: string = bytes.data as string
+    # Detect binary suffixes that could be hidden by a C string terminator.
+    if bytes.len != s_len(trace) or not s_ends(trace, "\n") { return FRAME }
+    let rows: ptr<ProcStrs> = s_lines(trace)
+    if sl_len(rows) != 22 or not s_eq(sl_get(rows, 0), "span-frame-v1|" + lane) or
+        not s_eq(sl_get(rows, 21), "end|" + lane) { return FRAME }
+
+    let initial: array<i32, 8> = [101, -9, 2, 17, -6, 5, -203, 307]
+    let offsets: array<i32, 4> = [3, 4, 3, 1]
+    let lengths: array<i32, 4> = [0, 1, 2, 4]
+    let fills: array<i32, 4> = [23, -13, 29, 7]
+    let phases: ptr<ProcStrs> = s_words("before pre-sum post-fill post-sum")
+    let mut changed: i32 = 0
+    let mut summary: string = ""
+    let mut row: i32 = 1
+    let mut case_index: i32 = 0
+    while case_index < 4 {
+        let first: i32 = offsets[case_index]
+        let len: i32 = lengths[case_index]
+        let end: i32 = first + len
+        let fill: i32 = fills[case_index]
+        let place: string = lane + "/len" + s_itoa(len)
+        let range: string = "case|" + s_itoa(first) + "|" + s_itoa(len) + "|" + s_itoa(fill)
+        let call: string = sl_get(rows, row)
+        if not s_starts(call, "case|") or sl_len(s_split(call, 124)) != 4 { return FRAME }
+        if not s_eq(call, range) { return mismatch(place + "/range", range, call) }
+        row = row + 1
+        let mut phase_index: i32 = 0
+        while phase_index < 4 {
+            let phase: string = sl_get(phases, phase_index)
+            let event: string = place + "/" + phase
+            let fields: ptr<ProcStrs> = s_split(sl_get(rows, row), 124)
+            if sl_len(fields) != 10 or not s_eq(sl_get(fields, 0), phase) { return FRAME }
+            let mut cell: i32 = 0
+            let mut sum: i32 = 0
+            while cell < 8 {
+                let inside: bool = first <= cell and cell < end
+                let mut expected: i32 = initial[cell]
+                if inside and phase_index >= 2 {
+                    expected = fill
+                    if phase_index == 2 and expected != initial[cell] { changed = changed + 1 }
+                }
+                if inside { sum = sum + expected }
+                let actual: string = sl_get(fields, cell + 2)
+                if not s_eq(actual, s_itoa(expected)) {
+                    return mismatch(event + " cell" + s_itoa(cell), s_itoa(expected), actual)
+                }
+                cell = cell + 1
+            }
+            let mut value: i32 = sum
+            if phase_index == 0 { value = 0 }
+            if phase_index == 2 { value = fill }
+            let actual_value: string = sl_get(fields, 1)
+            if not s_eq(actual_value, s_itoa(value)) {
+                return mismatch(event + " value", s_itoa(value), actual_value)
+            }
+            if phase_index == 1 { summary = summary + s_itoa(sum) + "->" }
+            if phase_index == 3 { summary = summary + s_itoa(sum) + " " }
+            phase_index = phase_index + 1
+            row = row + 1
+        }
+        case_index = case_index + 1
+    }
+    if changed != 7 { return CONTRACT }
+    outln(lane + ": 4 traces, 16 snapshots, 128 word observations, 8 sums, 4 fills, " +
+        s_itoa(changed) + " changed words, sums " + s_slice(summary, 0, s_len(summary) - 1))
+    return 0
+}
+
+function trace_id(path: string) -> string {
+    let bytes: Bytes = read_bytes(path)
+    if bytes.len <= 0 { return "" }
+    return sha256_hex_bytes(bytes.data, bytes.len)
+}
+
+function main() -> i32 {
+    let args: ptr<ProcStrs> = proc_args()
+    let lanes: i32 = sl_len(args) - 2
+    if lanes != 1 and lanes != 2 { return FRAME }
+    let trusted_bytes: Bytes = read_bytes(sl_get(args, 0))
+    let candidate_bytes: Bytes = read_bytes(sl_get(args, 1))
+    if trusted_bytes.len <= 0 or candidate_bytes.len <= 0 { return IDENTITY }
+    let trusted: string = trusted_bytes.data as string
+    let candidate: string = candidate_bytes.data as string
+    if trusted_bytes.len != s_len(trusted) or candidate_bytes.len != s_len(candidate) { return IDENTITY }
+    let c: string = sl_get(args, 2)
+    let c_id: string = trace_id(c)
+    if s_eq(trusted, "") or s_eq(c_id, "") { return IDENTITY }
+    let mut expected: string = trusted + "c-trace-sha256=" + c_id + "\n"
+    let rust: string = sl_get(args, 3)
+    if lanes == 2 {
+        let rust_id: string = trace_id(rust)
+        if s_eq(rust_id, "") { return IDENTITY }
+        expected = expected + "rust-trace-sha256=" + rust_id + "\n"
+    }
+    if not s_eq(candidate, expected) { return IDENTITY }
+    let result: i32 = check_lane(c, "c")
+    if result != 0 or lanes == 1 { return result }
+    return check_lane(rust, "rust")
+}

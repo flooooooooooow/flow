@@ -1,0 +1,39 @@
+import "tests/mlir_commands/typed_increment_certificate_format.flow"
+import "tests/scripts/fixtures/vs_executable_x86/authored_assertions.flow"
+import "tests/scripts/fixtures/vs_executable_x86/authored_expression.flow"
+
+function main() -> i32 {
+    let prefix: string = "export function mine(value: u8) -> u8 { "
+    let suffix: string = " return next }"
+    let local: string = "let next: u8 = value + 1 "
+    let good: string = prefix + "therefore value == value " + local + "therefore next == next" + suffix
+    let bad: string = prefix + "therefore value == value " + local + "therefore next == value" + suffix
+    let mut expr: AuthoredExpression
+    let source = typed_cert_text(good)
+    if !authored_source(source, &expr) || !authored_assertions_match(source, &expr) { return 1 }
+    if expr.assertion_count != 2 || expr.assertions[0].locals != 0 || expr.assertions[1].locals != 1 { return 2 }
+    for i in 0..256 {
+        if authored_assertion_witness(&expr, i, "value") != "" { return 3 }
+    }
+    expr.assertion_count = 1
+    if authored_assertions_match(source, &expr) { return 4 }
+    expr.assertion_count = 2
+    let first: AuthoredAssertion = expr.assertions[0]
+    expr.assertions[0] = expr.assertions[1]
+    expr.assertions[1] = first
+    if authored_assertions_match(source, &expr) { return 4 }
+    let mutant = typed_cert_text(bad)
+    if !authored_source(mutant, &expr) || !authored_assertions_match(mutant, &expr) ||
+        authored_assertions_match(source, &expr) { return 5 }
+    if authored_assertion_witness(&expr, 0, "value") == "" || authored_expr_eval(&expr, 0, true) != 1 { return 6 }
+    if authored_source(typed_cert_text(prefix + "therefore next == value " + local + suffix), &expr) ||
+        authored_source(typed_cert_text(prefix + "assume lemma(value) " + local + suffix), &expr) ||
+        authored_source(typed_cert_text(prefix + local + "therefore next == next by exhaustive" + suffix), &expr) ||
+        authored_source(typed_cert_text(prefix + local + "therefore next == value + 1" + suffix), &expr) { return 7 }
+    let constant: string = prefix + "therefore 255 == 255 " + local + suffix
+    let literals = typed_cert_text(constant)
+    if !authored_source(literals, &expr) || !authored_assertions_match(literals, &expr) { return 8 }
+    expr.assertions[0].left_literal = 254
+    if authored_assertions_match(literals, &expr) { return 9 }
+    return 0
+}

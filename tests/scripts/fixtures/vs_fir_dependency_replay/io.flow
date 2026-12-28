@@ -1,0 +1,44 @@
+# Bounded byte reads compatible with the FIR host library's native bindings.
+import "tools/hostlib/text.flow"
+
+extern {
+    function malloc(size: i64) -> ptr<void>
+    function free(p: ptr<void>) -> void
+    function fopen(path: string, mode: string) -> ptr<void>
+    function fclose(fp: ptr<void>) -> i32
+    function fread(buf: ptr<u8>, size: i64, count: i64, fp: ptr<void>) -> i64
+    function feof(fp: ptr<void>) -> i32
+    function ferror(fp: ptr<void>) -> i32
+    function memcmp(a: ptr<u8>, b: ptr<u8>, n: i64) -> i32
+}
+
+export struct FdBytes {
+    data: ptr<u8>,
+    len: i64
+}
+
+export function fd_snapshot(path: string, limit: i64) -> FdBytes {
+    let bad: FdBytes = FdBytes { data: null, len: -1 }
+    let file: ptr<void> = fopen(path, "rb")
+    if file == null { return bad }
+    let data: ptr<u8> = malloc(limit + 1) as ptr<u8>
+    if data == null {
+        let _closed: i32 = fclose(file)
+        return bad
+    }
+    let length: i64 = fread(data, 1, limit + 1, file)
+    let accepted: bool = length > 0 && length <= limit && feof(file) != 0 && ferror(file) == 0
+    let _closed: i32 = fclose(file)
+    if !accepted {
+        free(data as ptr<void>)
+        return bad
+    }
+    data[length] = 0
+    return FdBytes { data: data, len: length }
+}
+
+export function fd_reject(reason: string) -> i32 {
+    let message: string = "unsupported: " + reason + "\n"
+    t_write_fd(2, message as ptr<u8>, t_len(message))
+    return 2
+}

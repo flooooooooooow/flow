@@ -1,0 +1,205 @@
+import "tests/mlir_commands/typed_increment_certificate_format.flow"
+import "tests/scripts/fixtures/vs_authored_import/build.flow"
+import "tests/scripts/fixtures/vs_authored_import/model.flow"
+import "tests/scripts/fixtures/vs_authored_import/source.flow"
+import "tests/scripts/fixtures/vs_executable_x86/authored_build.flow"
+import "tests/scripts/fixtures/vs_executable_x86/authored_llvm.flow"
+import "tests/scripts/harness.flow"
+import "tools/flow_cli/sys.flow"
+import "tools/vs_executable/io.flow"
+import std.process { ProcStrs }
+
+const FIXTURES: string = "tests/scripts/fixtures/vs_authored_import"
+const CONTRACT: string = "/program.contract"
+
+function run(args: ptr<ProcStrs>, code: i32, message: string) -> bool {
+    if a_eq_int(t_run_argv(args), code, message) { return true }
+    t_cat(t_out())
+    t_cat(t_err())
+    return false
+}
+
+function tool(path: string) -> string {
+    let args = sl_of3("./flow", "tool", "--path")
+    sl_push(args, path)
+    return if run(args, 0, "build " + path) { sl_get(s_lines(read_text(t_out())), 0) } else { "" }
+}
+
+function propose(producer: string, root: string, compiler: string, checker: string, directory: string) -> bool {
+    let args = sl_of3(producer, root, root + CONTRACT)
+    sl_push2(args, compiler, checker)
+    sl_push(args, directory)
+    return run(args, 0, "produce evidence for " + root)
+}
+
+function replay(checker: string, root: string, compiler: string, directory: string, code: i32, message: string) -> bool {
+    let args = sl_of3(checker, root, root + CONTRACT)
+    sl_push2(args, compiler, directory)
+    return run(args, code, message) && a_contains(read_text(t_out()) + read_text(t_err()), message)
+}
+
+function trace_only(e: ptr<ImportEvidence>, stages: ImportStages, rows: Bytes,
+                    checker: string, compiler: string, root: string, repeat: string) -> bool {
+    let changed: Bytes = typed_cert_text(s_replace(stages.mlir.data as string, "arith.constant 13 : i32",
+        "arith.constant 141 : i32"))
+    if typed_cert_same(stages.mlir, changed) { return false }
+    let alternate: Bytes = authored_translate(changed, e.tools, t_tmp(), t_tmp() + "/alternate.ll")
+    if alternate.len <= 0 || typed_cert_same(stages.llvm, alternate) { return false }
+    if !a_eq(import_model(&e.closure, changed, stages.llvm, rows),
+            "typed call argument transform next=0: expected 13, observed 141", "typed call-argument witness") ||
+        !a_eq(import_model(&e.closure, stages.mlir, alternate, rows),
+            "raw LLVM call argument transform next=0: expected 13, observed 141", "raw LLVM call-argument witness") { return false }
+    let symbols: [string; 3] = ["worker", "transform", "dispatch"]
+    let mut original: [AuthoredLlvm; 3]
+    let mut mutant: [AuthoredLlvm; 3]
+    if !authored_import_llvm(stages.llvm, &symbols[0], 3, &original[0]) ||
+        !authored_import_llvm(alternate, &symbols[0], 3, &mutant[0]) { return false }
+    for input in 0..IMPORT_DOMAIN {
+        let base_arg: i32 = authored_llvm_eval(&original[1], input as u8)
+        let changed_arg: i32 = authored_llvm_eval(&mutant[1], input as u8)
+        if (base_arg ^ changed_arg) != 128 ||
+            authored_llvm_eval(&original[0], base_arg as u8) != authored_llvm_eval(&mutant[0], changed_arg as u8) {
+            return false
+        }
+    }
+    let forged: ImportStages = ImportStages { mlir: stages.mlir, llvm: alternate }
+    if !write_bytes(repeat + IMPORT_LLVM, alternate.data, alternate.len) ||
+        !write_receipt(repeat + IMPORT_RECEIPT, import_header(e, forged), rows) ||
+        !replay(checker, root, compiler, repeat, 2, "fresh compiler artifacts differed") { return false }
+
+    let wrong_target: Bytes = typed_cert_text(s_replace(stages.mlir.data as string, "func.call @transform(",
+        "func.call @worker("))
+    let target_raw: Bytes = authored_translate(wrong_target, e.tools, t_tmp(), t_tmp() + "/target.ll")
+    return target_raw.len > 0 &&
+        a_eq(import_model(&e.closure, wrong_target, target_raw, rows),
+            "unsupported typed call chain", "typed same-signature target substitution") &&
+        a_eq(import_model(&e.closure, stages.mlir, target_raw, rows),
+            "unsupported raw LLVM call chain", "raw LLVM same-signature target substitution")
+}
+
+function closure_controls(producer: string, checker: string, compiler: string, root: string,
+                          claimed: string) -> bool {
+    let alternate: string = mktemp_dir(t_tmp() + "/source.XXXXXX")
+    if alternate == "" { return false }
+    let entry: string = read_text(root + "/entry.flow")
+    let middle: string = read_text(root + "/middle.flow")
+    let worker: string = read_text(root + "/worker.flow")
+    let approval: string = read_text(root + CONTRACT)
+    if !write_text(alternate + CONTRACT, approval) || !write_text(alternate + "/entry.flow", entry) ||
+        !write_text(alternate + "/middle.flow", middle) || !write_text(alternate + "/worker.flow", worker + "\n") {
+        return false
+    }
+    let whitespace: string = t_tmp() + "/whitespace"
+    if !propose(producer, alternate, compiler, checker, whitespace) ||
+        !a_true("leaf whitespace preserves typed artifact", typed_cert_same(snapshot(claimed + IMPORT_MLIR, 4096),
+            snapshot(whitespace + IMPORT_MLIR, 4096))) ||
+        !a_true("leaf whitespace preserves LLVM artifact", typed_cert_same(snapshot(claimed + IMPORT_LLVM, 4096),
+            snapshot(whitespace + IMPORT_LLVM, 4096))) ||
+        !replay(checker, alternate, compiler, claimed, 2, "evidence identity differed") ||
+        !replay(checker, alternate, compiler, whitespace, 0, "768 function inputs and 512 call arguments") {
+        return false
+    }
+    let wrong: string = t_tmp() + "/wrong"
+    if !write_text(alternate + "/worker.flow", s_replace(worker, "y * 2", "y * 3")) ||
+        !propose(producer, alternate, compiler, checker, wrong) ||
+        !replay(checker, alternate, compiler, wrong, 1, "approved return dispatch value=0: expected 238, observed 229") ||
+        !write_text(alternate + "/worker.flow", worker) { return false }
+    let bad_imports: [string; 3] = ["../worker.flow", "entry.flow", "unbound.flow"]
+    if !write_text(alternate + "/unbound.flow", worker) { return false }
+    for i in 0..3 {
+        if !write_text(alternate + "/middle.flow", s_replace(middle, "worker.flow", bad_imports[i])) ||
+            !replay(checker, alternate, compiler, claimed, 2, "unsupported source or import at middle.flow") {
+            return false
+        }
+    }
+    if !write_text(alternate + "/middle.flow", middle) ||
+        !write_text(alternate + CONTRACT, s_replace(approval, "worker.flow", "entry.flow")) ||
+        !replay(checker, alternate, compiler, claimed, 2, "unsupported approved closure") ||
+        !write_text(alternate + CONTRACT, approval) ||
+        !write_text(alternate + "/middle.flow", s_replace(middle, "return worker", "return unbound")) ||
+        !replay(checker, alternate, compiler, claimed, 2, "call does not resolve to the approved import") {
+        return false
+    }
+    return true
+}
+
+function write_receipt(path: string, header: string, rows: Bytes) -> bool {
+    let size: i64 = s_len(header) as i64
+    let data: ptr<u8> = malloc(size + rows.len) as ptr<u8>
+    if data == null { return false }
+    defer free(data)
+    for i in 0..size { data[i] = s_byte(header, i as i32) as u8 }
+    for i in 0..rows.len { data[size + i] = rows.data[i] }
+    return write_bytes(path, data, size + rows.len)
+}
+
+function receipt_controls(checker: string, compiler: string, root: string, directory: string,
+                          header: string, rows: Bytes) -> bool {
+    let path: string = directory + IMPORT_RECEIPT
+    let edge_a: string = "edge=entry.flow,middle.flow,transform\n"
+    let edge_b: string = "edge=middle.flow,worker.flow,worker\n"
+    let edge_pair: string = edge_a + edge_b
+    let mutations: [string; 3] = [edge_b, edge_b + edge_a, edge_a + edge_a]
+    for i in 0..3 {
+        let changed: string = s_replace(header, edge_pair, mutations[i])
+        if changed == header || !write_receipt(path, changed, rows) ||
+            !replay(checker, root, compiler, directory, 2, "evidence identity differed") { return false }
+    }
+    let missing: Bytes = Bytes { data: rows.data, len: rows.len - IMPORT_ROW_SIZE as i64 }
+    if !write_receipt(path, header, missing) ||
+        !replay(checker, root, compiler, directory, 2, "receipt row count or EOF differed") { return false }
+    let mut first: [u8; 4]
+    for i in 0..IMPORT_ROW_SIZE {
+        first[i] = rows.data[i]
+        rows.data[i] = rows.data[IMPORT_ROW_SIZE + i]
+        rows.data[IMPORT_ROW_SIZE + i] = first[i]
+    }
+    if !write_receipt(path, header, rows) ||
+        !replay(checker, root, compiler, directory, 2, "receipt row differed at 0") { return false }
+    for i in 0..IMPORT_ROW_SIZE {
+        rows.data[i] = first[i]
+        rows.data[IMPORT_ROW_SIZE + i] = first[i]
+    }
+    return write_receipt(path, header, rows) &&
+        replay(checker, root, compiler, directory, 2, "receipt row differed at 1")
+}
+
+function check() -> bool {
+    if !run(sl_of3("./flow", "tool", "compiler/scripts/flowc_host.flow"), 0, "build Stage-A compiler") { return false }
+    let compiler: string = sl_get(s_lines(read_text(t_out())), 0)
+    let producer: string = tool(FIXTURES + "/produce.flow")
+    let checker: string = tool(FIXTURES + "/replay.flow")
+    if !is_exec(compiler) || !is_exec(producer) || !is_exec(checker) { return false }
+    let direct: string = FIXTURES + "/direct"
+    let root: string = FIXTURES + "/transitive"
+    let claimed: string = t_tmp() + "/transitive"
+    if !propose(producer, direct, compiler, checker, t_tmp() + "/direct") ||
+        !replay(checker, direct, compiler, t_tmp() + "/direct", 0, "512 function inputs and 256 call arguments") ||
+        !propose(producer, root, compiler, checker, claimed) ||
+        !replay(checker, root, compiler, claimed, 0, "768 function inputs and 512 call arguments") { return false }
+    let repeat: string = t_tmp() + "/repeat"
+    let receipt: Bytes = snapshot(claimed + IMPORT_RECEIPT, IMPORT_RECORD_CAP)
+    if !propose(producer, root, compiler, checker, repeat) ||
+        !a_true("deterministic candidate receipt", typed_cert_same(receipt, snapshot(repeat + IMPORT_RECEIPT, IMPORT_RECORD_CAP))) ||
+        !replay(checker, direct, compiler, claimed, 2, "evidence identity differed") { return false }
+    let mut evidence: ImportEvidence
+    if import_evidence(root, root + CONTRACT, compiler, checker, &evidence) != "" { return false }
+    let stages: ImportStages = ImportStages {
+        mlir: snapshot(claimed + IMPORT_MLIR, TYPED_CERT_INPUT_CAP),
+        llvm: snapshot(claimed + IMPORT_LLVM, AUTHORED_LLVM_CAP),
+    }
+    let header: string = import_header(&evidence, stages)
+    let size: i64 = s_len(header) as i64
+    if receipt.len <= size { return false }
+    let rows: Bytes = Bytes { data: &receipt.data[size], len: receipt.len - size }
+    return trace_only(&evidence, stages, rows, checker, compiler, root, repeat) &&
+        closure_controls(producer, checker, compiler, root, claimed) &&
+        receipt_controls(checker, compiler, root, claimed, header, rows)
+}
+
+function main() -> i32 {
+    t_begin("x86_authored_import")
+    if !check() { return 1 }
+    outln("PASS x86_authored_import")
+    return 0
+}

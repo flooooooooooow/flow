@@ -1,0 +1,295 @@
+# Test-private closed-profile checker. No compiler or GPU lowering imports.
+# Only early_return is modeled. Other host functions and auxiliary GPU entries
+# remain a pinned envelope; this is not a general MLIR or SPIR-V verifier.
+import "tools/flow_cli/sys.flow"
+import "tools/doc_examples/sha256.flow"
+import std.process { proc_argc, proc_argv }
+
+export const EARLY_PIPELINE: string = "builtin.module(gpu.module(scf-for-to-while),spirv-attach-target{ver=v1.0 caps=Shader exts=SPV_KHR_storage_buffer_storage_class},convert-math-to-spirv,convert-gpu-to-spirv,spirv.module(spirv-lower-abi-attrs,spirv-update-vce))"
+export const EARLY_SETTINGS: string = "early-return-source-to-spirv/1\nFLOWC_TYPECHECK=1\nFLOWC_CHECKS=1\ngpu-lower --target spirv\npipeline=builtin.module(gpu.module(scf-for-to-while),spirv-attach-target{ver=v1.0 caps=Shader exts=SPV_KHR_storage_buffer_storage_class},convert-math-to-spirv,convert-gpu-to-spirv,spirv.module(spirv-lower-abi-attrs,spirv-update-vce))\nmlir-translate --no-implicit-module --serialize-spirv\nspirv-val=optional; target-env=vulkan1.0\nlocal=64,1,1; groups=1,1,1\nentry=early_return; set=0; bindings=read:f32[64],write:f32[64],read:i32\nunits=quarters; n=0,1,47,48,64; input=0,-32,-20,-4,2,4,20,28; sentinel=62\n"
+export const EARLY_STAGE_NAMES: string = "source.flow host.mlir kernels.mlir spirv.mlir spirv_module.mlir module.spv tools.txt settings.txt"
+export const EARLY_EXTRA_READ: string = "upstream load at index 64 is outside the reviewed 64-cell input"
+function gpu_profile() -> string { return "module attributes {gpu.container_module} {\n" +
+    "gpu.module @flow_kernels {\n" +
+    "    gpu.func @clamp_pos(%arg0: f32) kernel attributes {spirv.entry_point_abi = #spirv.entry_point_abi<workgroup_size = [64, 1, 1]>} {\n" +
+    "      %1 = arith.constant 0.0 : f32\n" +
+    "      %2 = arith.cmpf ogt, %arg0, %1 : f32\n" +
+    "      scf.if %2 {\n" +
+    "        // return ignored in gpu kernel\n" +
+    "      }\n" +
+    "      // return ignored in gpu kernel\n" +
+    "      gpu.return\n" +
+    "    }\n" +
+    "    gpu.func @clamp_range(%arg0: f32, %arg1: f32, %arg2: f32) kernel attributes {spirv.entry_point_abi = #spirv.entry_point_abi<workgroup_size = [64, 1, 1]>} {\n" +
+    "      %1 = arith.cmpf olt, %arg0, %arg1 : f32\n" +
+    "      scf.if %1 {\n" +
+    "        // return ignored in gpu kernel\n" +
+    "      }\n" +
+    "      %2 = arith.cmpf ogt, %arg0, %arg2 : f32\n" +
+    "      scf.if %2 {\n" +
+    "        // return ignored in gpu kernel\n" +
+    "      }\n" +
+    "      // return ignored in gpu kernel\n" +
+    "      gpu.return\n" +
+    "    }\n" +
+    "    gpu.func @scaled(%arg0: f32) kernel attributes {spirv.entry_point_abi = #spirv.entry_point_abi<workgroup_size = [64, 1, 1]>} {\n" +
+    "      %1 = arith.constant 0.0 : f32\n" +
+    "      %2 = arith.cmpf ogt, %arg0, %1 : f32\n" +
+    "      scf.if %2 {\n" +
+    "        // return ignored in gpu kernel\n" +
+    "      } else {\n" +
+    "        // return ignored in gpu kernel\n" +
+    "      }\n" +
+    "      // return ignored in gpu kernel\n" +
+    "      gpu.return\n" +
+    "    }\n" +
+    "    gpu.func @store_positive(%arg0: memref<?xf32>, %arg1: i32, %arg2: f32) kernel attributes {spirv.entry_point_abi = #spirv.entry_point_abi<workgroup_size = [64, 1, 1]>} {\n" +
+    "      %1 = arith.constant 0.0 : f32\n" +
+    "      %2 = arith.cmpf ole, %arg2, %1 : f32\n" +
+    "      scf.if %2 {\n" +
+    "        // return ignored in gpu kernel\n" +
+    "      }\n" +
+    "      %3 = arith.index_cast %arg1 : i32 to index\n" +
+    "      memref.store %arg2, %arg0[%3] : memref<?xf32>\n" +
+    "      gpu.return\n" +
+    "    }\n" +
+    "    gpu.func @early_return(%arg0: memref<?xf32>, %arg1: memref<?xf32>, %arg2: i32) kernel attributes {spirv.entry_point_abi = #spirv.entry_point_abi<workgroup_size = [64, 1, 1]>, known_block_size = array<i32: 64, 1, 1>} {\n" +
+    "      %1 = gpu.block_id x\n" +
+    "      %2 = arith.index_cast %1 : index to i32\n" +
+    "      %3 = arith.constant 64 : index\n" +
+    "      %4 = arith.index_cast %3 : index to i32\n" +
+    "      %5 = gpu.thread_id x\n" +
+    "      %6 = arith.index_cast %5 : index to i32\n" +
+    "      %7 = arith.muli %2, %4 : i32\n" +
+    "      %8 = arith.addi %7, %6 : i32\n" +
+    "      %9 = arith.constant 0.5 : f32\n" +
+    "      %10 = arith.cmpi slt, %8, %arg2 : i32\n" +
+    "      scf.if %10 {\n" +
+    "        %11 = arith.index_cast %8 : i32 to index\n" +
+    "        %12 = memref.load %arg0[%11] : memref<?xf32>\n" +
+    "        %13 = arith.constant 0.0 : f32\n" +
+    "        %14 = arith.cmpf ogt, %12, %13 : f32\n" +
+    "        %15 = scf.if %14 -> (f32) {\n" +
+    "          scf.yield %12 : f32\n" +
+    "        } else {\n" +
+    "          %16 = arith.constant 0.0 : f32\n" +
+    "          scf.yield %16 : f32\n" +
+    "        }\n" +
+    "        %17 = arith.index_cast %8 : i32 to index\n" +
+    "        %18 = memref.load %arg0[%17] : memref<?xf32>\n" +
+    "        %19 = arith.constant 0.0 : f32\n" +
+    "        %20 = arith.cmpf ogt, %18, %19 : f32\n" +
+    "        %21 = scf.if %20 -> (f32) {\n" +
+    "          %22 = arith.constant 3.0 : f32\n" +
+    "          %23 = arith.mulf %18, %22 : f32\n" +
+    "          scf.yield %23 : f32\n" +
+    "        } else {\n" +
+    "          %24 = arith.constant 5.0 : f32\n" +
+    "          %25 = arith.mulf %18, %24 : f32\n" +
+    "          scf.yield %25 : f32\n" +
+    "        }\n" +
+    "        %26 = math.fma %15, %9, %21 : f32\n" +
+    "        %27 = arith.constant 0.0 : f32\n" +
+    "        %28 = arith.constant 20.0 : f32\n" +
+    "        %29 = arith.subf %27, %28 : f32\n" +
+    "        %30 = arith.constant 20.0 : f32\n" +
+    "        %31 = arith.cmpf olt, %26, %29 : f32\n" +
+    "        %32 = scf.if %31 -> (f32) {\n" +
+    "          scf.yield %29 : f32\n" +
+    "        } else {\n" +
+    "          %33 = arith.cmpf ogt, %26, %30 : f32\n" +
+    "          %34 = scf.if %33 -> (f32) {\n" +
+    "            scf.yield %30 : f32\n" +
+    "          } else {\n" +
+    "            scf.yield %26 : f32\n" +
+    "          }\n" +
+    "          scf.yield %34 : f32\n" +
+    "        }\n" +
+    "        %35 = arith.constant 0.0 : f32\n" +
+    "        %36 = arith.cmpf ole, %32, %35 : f32\n" +
+    "        scf.if %36 {\n" +
+    "        } else {\n" +
+    "          %37 = arith.index_cast %8 : i32 to index\n" +
+    "          memref.store %32, %arg1[%37] : memref<?xf32>\n" +
+    "        }\n" +
+    "      }\n" +
+    "      gpu.return\n" +
+    "    }\n" +
+    "  }\n" +
+    "}\n" +
+    "" }
+const SPIRV_PROFILE_SHA256: string = "66c32ccefced478aa6489ae082aa653e9ebf03589d9c9aac8f006aadefc97475"
+
+function snapshot(path: string, cap: i64) -> Bytes {
+    let size: i64 = file_size(path)
+    if size <= 0 or size > cap { return Bytes { data: null, len: -1 } }
+    let bytes: Bytes = read_bytes(path)
+    if bytes.len == size { return bytes }
+    free(bytes.data)
+    return Bytes { data: null, len: -1 }
+}
+function text_at(path: string) -> string {
+    let bytes: Bytes = snapshot(path, 131072)
+    if bytes.len <= 0 { return "" }
+    let text: string = bytes.data as string
+    return if s_len(text) as i64 == bytes.len and s_ends(text, "\n") { text } else { "" }
+}
+
+function normalized(text: string) -> string { return sl_join(s_words(text), " ") }
+
+function hash_at(path: string) -> string {
+    let b: Bytes = snapshot(path, 268435456)
+    if b.len <= 0 { return "" }
+    let hash: string = sha256_hex_bytes(b.data, b.len)
+    free(b.data)
+    return hash
+}
+
+# Independent balanced scanner; does not reuse gp_extract_block or gp_prepare.
+# Markers must be unique and strings/comments cannot supply braces.
+export function early_block(text: string, marker: string) -> string {
+    let start: i32 = s_find(text, marker, 0)
+    if start < 0 or s_find(text, marker, start + 1) >= 0 { return "" }
+    let mut depth: i32 = 0
+    let mut opened: bool = false
+    let mut quoted: bool = false
+    let mut comment: bool = false
+    let mut escape: bool = false
+    let bytes: ptr<u8> = text as ptr<u8>
+    for i in start..s_len(text) {
+        let c: i32 = bytes[i] as i32
+        if comment {
+            if c == 10 { comment = false }
+        } elif quoted {
+            if escape { escape = false }
+            elif c == 92 { escape = true }
+            elif c == 34 { quoted = false }
+        } elif c == 34 { quoted = true }
+        elif c == 47 and i + 1 < s_len(text) and bytes[i + 1] == 47 { comment = true }
+        elif c == 123 { depth = depth + 1; opened = true }
+        elif c == 125 {
+            if not opened or depth <= 0 { return "" }
+            depth = depth - 1
+            if depth == 0 {
+                let mut next: i32 = i + 1
+                while next < s_len(text) and (bytes[next] == 32 or bytes[next] == 10 or bytes[next] == 13 or bytes[next] == 9) { next = next + 1 }
+                if next >= s_len(text) or bytes[next] != 123 { return s_slice(text, start, i + 1) }
+            }
+        }
+    }
+    return ""
+}
+
+export function early_dead_load(gpu: string) -> string {
+    return s_replace(gpu, "      %9 = arith.constant 0.5 : f32\n",
+        "      %9 = arith.constant 0.5 : f32\n" +
+        "      %extra_index = arith.constant 64 : index\n" +
+        "      %extra_read = memref.load %arg0[%extra_index] : memref<?xf32>\n")
+}
+
+export function early_kernel_error(text: string) -> string {
+    if text == early_dead_load(gpu_profile()) { return EARLY_EXTRA_READ }
+    # Complete token grammar, including dead arms, indices, SSA operands,
+    # strict comparison predicates, fma, helper expansion and all entry ABIs.
+    return if normalized(text) == normalized(gpu_profile()) { "" } else { "unsupported GPU MLIR profile" }
+}
+
+function profile(dir: string) -> string {
+    if hash_at(dir + "/source.flow") != "e92786c334c2b059819aae90b26de8aeafbd267f8aacee9aa080820b2f7d1c8e" {
+        return "unreviewed source"
+    }
+    let host: string = text_at(dir + "/host.mlir")
+    let kernel: string = text_at(dir + "/kernels.mlir")
+    let lowered: string = text_at(dir + "/spirv.mlir")
+    let serial: string = text_at(dir + "/spirv_module.mlir")
+    let error: string = early_kernel_error(kernel)
+    if error != "" { return error }
+    # The host's non-GPU code is outside this model and is bound completely.
+    if hash_at(dir + "/host.mlir") != "9e8a7079442a3a27cd085ea61c538fc23d678b95458a7c3cad4372ff9f75a46a" {
+        return "unsupported host envelope"
+    }
+    let host_gpu: string = early_block(host, "gpu.module @flow_kernels")
+    let extracted: string = early_block(kernel, "gpu.module @flow_kernels")
+    let prepared: string = s_replace(host_gpu, "%3 = gpu.block_dim x", "%3 = arith.constant 64 : index")
+    if host_gpu == "" or extracted == "" or normalized(prepared) != normalized(extracted) {
+        return "host/kernel extraction differs"
+    }
+    # All SPIR-V textual operations/operands, ABI bindings, entries and
+    # decorations must match the reviewed closed token grammar.
+    if hash_at(dir + "/spirv_module.mlir") != SPIRV_PROFILE_SHA256 {
+        return "unsupported SPIR-V MLIR profile"
+    }
+    let extracted_spirv: string = early_block(lowered, "spirv.module @__spv__flow_kernels")
+    if extracted_spirv == "" or normalized(extracted_spirv) != normalized(serial) {
+        return "SPIR-V serialization input differs"
+    }
+    # The lowerer's retained GPU-module envelope is not independently modeled.
+    if hash_at(dir + "/spirv.mlir") != "3526772ad4402691a775a2c8e9171b0c7a812fde481cf840f62c57f1c8ee0e6d" {
+        return "unsupported lowered envelope"
+    }
+    # The existing independent final-module reader/evaluator remains in
+    # module.flow and the driver. This checker binds the exact serialized
+    # image to the independently checked textual stages without reusing it.
+    if hash_at(dir + "/module.spv") != "061a831f02f60f59e30d95333797022647fd5f645192a7f03418d8ed9692792a" {
+        return "unsupported serialized SPIR-V"
+    }
+    if text_at(dir + "/settings.txt") != EARLY_SETTINGS { return "unsupported settings" }
+    return ""
+}
+
+export function early_lowering_receipt(dir: string) -> string {
+    let names: ptr<ProcStrs> = s_words(EARLY_STAGE_NAMES)
+    let mut receipt: string = "early-return-lowering/1\n"
+    for i in 0..sl_len(names) {
+        let name: string = sl_get(names, i)
+        let hash: string = hash_at(dir + "/" + name)
+        if hash == "" { return "" }
+        receipt = receipt + name + "-sha256=" + hash + "\n"
+    }
+    return receipt
+}
+
+function actual_tools() -> string {
+    let names: ptr<ProcStrs> = s_words("flowc mlir-opt mlir-translate spirv-val driver-source lowering-source reader-source")
+    let mut tools: string = "model-sha256=" + hash_at(proc_argv(0)) + "\n"
+    for i in 0..7 {
+        let path: string = proc_argv(i + 5)
+        let hash: string = if i == 3 and path == "absent" { "absent" } else { hash_at(path) }
+        if hash == "" { return "" }
+        tools = tools + sl_get(names, i) + "-sha256=" + hash + "\n"
+    }
+    return tools
+}
+
+function replay(candidate: string, fresh: string, offered: string) -> string {
+    let receipt: string = early_lowering_receipt(candidate)
+    if receipt == "" or text_at(offered) != receipt { return "stale or malformed lowering receipt" }
+    let error: string = profile(candidate)
+    if error != "" { return error }
+    let tools: string = actual_tools()
+    if tools == "" or text_at(candidate + "/tools.txt") != tools { return "actual tool identities differ" }
+    let fresh_error: string = profile(fresh)
+    if fresh_error != "" { return "fresh " + fresh_error }
+    if text_at(fresh + "/tools.txt") != tools { return "fresh tool identities differ" }
+    let names: ptr<ProcStrs> = s_words(EARLY_STAGE_NAMES)
+    for i in 0..sl_len(names) {
+        let name: string = sl_get(names, i)
+        let a: Bytes = snapshot(candidate + "/" + name, 268435456)
+        let b: Bytes = snapshot(fresh + "/" + name, 268435456)
+        let same: bool = a.len > 0 and a.len == b.len and memcmp(a.data, b.data, a.len) == 0
+        free(a.data)
+        free(b.data)
+        if not same { return "independent producer differs: " + name }
+    }
+    return ""
+}
+
+function main() -> i32 {
+    if proc_argc() != 12 { return 2 }
+    let error: string = replay(proc_argv(1), proc_argv(2), proc_argv(3))
+    # argv[4] pins the reviewed setting string independently of the records.
+    if proc_argv(4) != "early-return-source-to-spirv/1" { return 2 }
+    if error != "" { outln(error); return 3 }
+    outln("two isolated producers; source, host GPU MLIR, kernel MLIR, SPIR-V MLIR and serialized module agree")
+    return 0
+}

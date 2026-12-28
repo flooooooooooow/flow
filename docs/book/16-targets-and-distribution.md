@@ -183,3 +183,7 @@ does not test parity with the native backends.
    backend before implementation.
 
 Next: [Engineering, diagnostics, safety, and verification](17-engineering-and-verification.md).
+
+## Practice
+
+Exercises: [wasm](../tutorials/wasm.md). See the [exercise map](../tutorials/README.md) for the full sequence.

@@ -1,0 +1,341 @@
+# Check the Dynamics DSL finite Gramian expansion and native results against rational closed forms.
+import "tools/flow_cli/sys.flow"
+import "tools/doc_examples/sha256.flow"
+import "tests/scripts/harness.flow"
+import std.process { ProcCmd, ProcStrs, proc_env_clear, proc_timeout_ms }
+
+const SOURCE: string = "compiler/fixtures/dynamics_dsl/ok_discrete.flow"
+const GOLDEN: string = "compiler/fixtures/dynamics_dsl/ok_discrete.expected"
+const LIB: string = "lib/stdlib/dynamics/"
+const MODULES: string = "ga_analysis.flow ga.flow gramian.flow state_space.flow core.flow linalg.flow"
+const MODULE_HASHES: string = "743d6dedab1d5198c4c96ac07a92176def94a24d2827359bebc768ce4711c8d1 " +
+    "acf05a1d338563eadff74577b836fa6d077ea03d103b5e32143e71dc530329ea " +
+    "7613a263ad366fd393f5ceb19409568c8004966a5202d0af3a13853d430ac221 " +
+    "9e7e016322da31a96faffe7644e509ae0be6a5ddad2deeeabe363e98a3d4bf57 " +
+    "600ec6442ef091236f1b2ba2c24d892f3262cd0f807d33ea549117973b6d9cea " +
+    "e846c2d201a47d80979a8a51b7c3b12401506bed1215c405f0cd2513ac7e2915"
+const FIXTURES: string = "tests/scripts/fixtures/dynamics_gramian_replay/"
+const CFLAGS: string = "-std=c11 -D_DEFAULT_SOURCE -O0 -fno-fast-math -ffp-contract=off"
+
+let mut evidence: string = ""
+
+function at(name: string) -> string { return t_tmp() + "/" + name }
+
+function digest(path: string) -> string {
+    let bytes: Bytes = read_bytes(path)
+    if bytes.len <= 0 { return "" }
+    return sha256_hex_bytes(bytes.data, bytes.len)
+}
+
+function identify(name: string, path: string) -> string {
+    let hash: string = digest(path)
+    if not a_true("identify " + name, s_len(hash) == 64) { return "" }
+    return name + "-sha256=" + hash + "\n"
+}
+
+function identities(names: string) -> string {
+    let entries: ptr<ProcStrs> = s_words(names)
+    let mut result: string = ""
+    for i in 0..sl_len(entries) {
+        let name: string = sl_get(entries, i)
+        let id: string = identify(name, at(name))
+        if s_eq(id, "") { return "" }
+        result = result + id
+    }
+    return result
+}
+
+function isolated_command(args: ptr<ProcStrs>, cwd: string) -> ptr<ProcCmd> {
+    let c: ptr<ProcCmd> = t_cmd(args)
+    proc_timeout_ms(c, 120000)
+    cmd_no_stdin(c)
+    proc_env_clear(c)
+    cmd_env(c, "PATH", env("PATH"))
+    cmd_env(c, "LC_ALL", "C")
+    cmd_env(c, "TMPDIR", t_tmp())
+    cmd_cwd(c, cwd)
+    return c
+}
+
+function local_command(args: ptr<ProcStrs>) -> ptr<ProcCmd> {
+    return isolated_command(args, t_tmp())
+}
+
+# Tool discovery and compilation must ignore caller-supplied compiler overrides.
+function repo_command(args: ptr<ProcStrs>) -> ptr<ProcCmd> {
+    return isolated_command(args, t_root())
+}
+
+function expect_status(c: ptr<ProcCmd>, expected: i32, label: string) -> bool {
+    if a_eq_int(t_run(c), expected, label) { return true }
+    t_cat(t_out())
+    t_cat(t_err())
+    return false
+}
+
+function compiler(flowc: string, input: string, output: string, raw: bool) -> ptr<ProcCmd> {
+    let c: ptr<ProcCmd> = local_command(sl_of1(flowc))
+    cmd_env(c, "FLOWC_IN", at(input))
+    cmd_env(c, "FLOWC_OUT", at(output))
+    if raw {
+        cmd_env(c, "FLOWC_EXPAND_ONLY", "dynamics")
+    } else {
+        cmd_env(c, "FLOWC_BUNDLE", "1")
+        cmd_env(c, "FLOWC_DIR", at("closure"))
+        cmd_env(c, "FLOWC_TYPECHECK", "1")
+        cmd_env(c, "FLOWC_CHECKS", "1")
+    }
+    return c
+}
+
+function toolchain(cc: string, linker: string) -> bool {
+    if not expect_status(local_command(sl_of2(cc, "--version")), 0, "identify C compiler version") { return false }
+    let version: string = read_text(t_out())
+    if not expect_status(local_command(sl_of2(cc, "-dumpmachine")), 0, "identify C compiler target") { return false }
+    let target: string = read_text(t_out())
+    if not expect_status(local_command(sl_of2(which("uname"), "-srm")), 0, "identify host") { return false }
+    let host: string = read_text(t_out())
+    return s_len(version) > 0 and s_len(target) > 0 and s_len(host) > 0 and
+        write_text(at("toolchain.txt"), "cc=" + cc + "\n" + version + "target=" + target + "host=" + host + "linker=" + linker + "\n") and
+        write_text(at("flags.txt"),
+            "expand=FLOWC_EXPAND_ONLY=dynamics\nemit=FLOWC_BUNDLE=1 FLOWC_TYPECHECK=1 FLOWC_CHECKS=1 FLOWC_DIR=<private closure>\n" +
+            "corpus=fixed plant; horizons 0..50 plus actual generated N=50; absolute tolerance 1e-12\n" +
+            "legacy=" + CFLAGS + " <lane>.c -o <lane>-legacy -lm\n" +
+            "observer=" + CFLAGS + " -DREPLAY_C=\"<lane>.observed.c\" observe.c -o <lane>-observe -lm\nrecord=<lane>-observe <fresh trace path>\n")
+}
+
+function build(cc: string, lane: string, observer: bool) -> bool {
+    let args: ptr<ProcStrs> = sl_of1(cc)
+    sl_extend(args, s_words(CFLAGS))
+    let mut program: string = lane + "-legacy"
+    if observer {
+        sl_push2(args, "-DREPLAY_C=\"" + lane + ".observed.c\"", "observe.c")
+        program = lane + "-observe"
+    } else {
+        sl_push(args, lane + ".c")
+    }
+    sl_push2(args, "-o", program)
+    sl_push(args, "-lm")
+    return expect_status(local_command(args), 0, "compile " + program)
+}
+
+function bind_trace(ids: string, trace: string) -> string {
+    let id: string = identify("trace", trace)
+    if s_eq(ids, "") or s_eq(id, "") { return "" }
+    return ids + id
+}
+
+function replay(model: string, ids: string, trace: string, offered: string, expected: i32, label: string) -> bool {
+    if s_eq(ids, "") or s_eq(offered, "") or
+        not write_text(at("trusted.binding"), ids) or not write_text(at("offered.binding"), offered) { return false }
+    let args: ptr<ProcStrs> = sl_of3(model, trace, at("trusted.binding"))
+    sl_push(args, at("offered.binding"))
+    return expect_status(local_command(args), expected, label)
+}
+
+function snapshot() -> bool {
+    if not mkdir_p(at("closure/" + LIB)) or not copy_file(SOURCE, at("source.flow")) or
+        not copy_file(GOLDEN, at("expected.flow")) or not copy_file(FIXTURES + "observe.c", at("observe.c")) or
+        not copy_file(FIXTURES + "model.flow", at("model.flow")) or
+        not a_eq(digest(at("source.flow")), "bbcf4432678b11b3112a4fcfa01b47bbeac264ff0f3abe84ac6577c17de8511f", "reviewed source") or
+        not a_eq(digest(at("expected.flow")), "3667fa13809684037878fc0470d99a6f92a723abe121621a47e5299a9841a0fb", "reviewed complete expansion") {
+        return false
+    }
+    let files: ptr<ProcStrs> = s_words(MODULES)
+    let hashes: ptr<ProcStrs> = s_words(MODULE_HASHES)
+    for i in 0..sl_len(files) {
+        let file: string = LIB + sl_get(files, i)
+        let snapshot_path: string = at("closure/" + file)
+        if not copy_file(file, snapshot_path) or
+            not a_eq(digest(snapshot_path), sl_get(hashes, i), "reviewed closure " + file) { return false }
+    }
+    return true
+}
+
+function closure_names() -> string {
+    let files: ptr<ProcStrs> = s_words(MODULES)
+    let mut names: string = ""
+    for i in 0..sl_len(files) {
+        names = names + " closure/" + LIB + sl_get(files, i)
+    }
+    return names
+}
+
+function expansion(flowc: string) -> bool {
+    return expect_status(compiler(flowc, "source.flow", "raw.flow", true), 0, "dynamics expansion") and
+        a_true("complete expansion matches reviewed golden", same_bytes(at("raw.flow"), at("expected.flow"))) and
+        expect_status(compiler(flowc, "source.flow", "clean.c", false), 0, "emit checked C") and
+        expect_status(compiler(flowc, "raw.flow", "from-raw.c", false), 0, "emit checked C from raw expansion") and
+        a_true("both routes emit identical C", same_bytes(at("clean.c"), at("from-raw.c")))
+}
+
+function replace_once(text: string, before: string, after: string) -> string {
+    let start: i32 = s_find(text, before, 0)
+    if start < 0 or s_find(text, before, start + 1) >= 0 { return "" }
+    return s_slice(text, 0, start) + after + s_from(text, start + s_len(before))
+}
+
+function checked_text(path: string) -> string {
+    let bytes: Bytes = read_bytes(path)
+    if bytes.len <= 0 { return "" }
+    let text: string = bytes.data as string
+    return if bytes.len == s_len(text) { text } else { "" }
+}
+
+function private_mutant() -> bool {
+    let text: string = checked_text(at("clean.c"))
+    let signature: string = "Matrix gramian_finite_horizon(DynamicalSystem sys, Horizon h, double* W_buf, double* a_pow_buf, double* block_buf, double* next_a_buf) {"
+    let start: i32 = s_find(text, signature, 0)
+    let end: i32 = s_find(text, "\n}", start + s_len(signature))
+    # The first inner brace belongs to the increasing loop. Edit its unique
+    # bound inside this function, leaving the negative-horizon lane alone.
+    if start < 0 or end <= start or s_find(text, signature, start + 1) >= 0 { return false }
+    let bound: string = "k < (steps);"
+    let prefix: string = s_slice(text, start, end)
+    let changed: string = replace_once(prefix, bound, "k < (steps - 1);")
+    return a_true("one finite Gramian loop bound changed", changed != "") and
+        write_text(at("short.c"), s_slice(text, 0, start) + changed + s_from(text, end))
+}
+
+function instrument(lane: string) -> bool {
+    let text: string = checked_text(at(lane + ".c"))
+    let main_decl: string = "int32_t main();"
+    let decls: string = "static void gramian_before(DynamicalSystem sys);\n" +
+        "static void gramian_after(DynamicalSystem sys, int32_t steps, Matrix W, double trace);\n"
+    let with_decls: string = replace_once(text, main_decl, decls + main_decl)
+    let finite: string = "  Matrix __W_W_fin = gramian_finite_horizon(__dsys_plant, h_rollout, __dsys_b5, __dsys_b6, __dsys_b7, __dsys_b8);"
+    let before: string = replace_once(with_decls, finite, "  gramian_before(__dsys_plant);\n" + finite)
+    let result: string = "  W_fin = matrix_trace(__W_W_fin);"
+    let after: string = replace_once(before, result, result +
+        "\n  gramian_after(__dsys_plant, h_rollout.steps, __W_W_fin, W_fin);")
+    return a_true("unique generated finite call and trace: " + lane, after != "") and
+        write_text(at(lane + ".observed.c"), after)
+}
+
+function run_observer(args: ptr<ProcStrs>, label: string) -> bool {
+    return expect_status(local_command(args), 0, label) and a_file_is(t_out(), "1\n") and a_file_is(t_err(), "")
+}
+
+function record(cc: string, lane: string) -> string {
+    if not instrument(lane) { return "" }
+    let files: string = lane + ".c " + lane + ".observed.c observe.c flags.txt toolchain.txt"
+    let inputs: string = identities(files)
+    if s_eq(inputs, "") or not build(cc, lane, false) or not build(cc, lane, true) { return "" }
+    let programs: string = lane + "-legacy " + lane + "-observe"
+    let executables: string = identities(programs)
+    if s_eq(executables, "") or
+        not expect_status(local_command(sl_of1(at(lane + "-legacy"))), 0, "unchanged fixture main exits 0 for " + lane) or
+        not a_file_is(t_out(), "1\n") or not a_file_is(t_err(), "") or
+        not run_observer(sl_of2(at(lane + "-observe"), at(lane + ".trace")), "observe finite Gramian: " + lane) or
+        not a_eq(inputs, identities(files), "stable native inputs") or
+        not a_eq(executables, identities(programs), "stable native executables") { return "" }
+    return identities(lane + ".c " + lane + ".observed.c " + programs)
+}
+
+function raw_nul_control(model: string, ids: string, clean: string) -> bool {
+    let observer: string = at("clean-observe")
+    let binary: string = at("nul.trace")
+    if not run_observer(sl_of3(observer, binary, "--nul-suffix"), "observer writes raw NUL and suffix") { return false }
+    let valid: Bytes = read_bytes(clean)
+    let invalid: Bytes = read_bytes(binary)
+    let suffix: string = "suffix"
+    if not a_true("raw file retains the full trace, NUL, and suffix",
+        valid.len > 0 and invalid.len == valid.len + 1 + s_len(suffix) and invalid.data[valid.len] == 0) {
+        return false
+    }
+    let suffix_bytes: ptr<u8> = suffix
+    for i in 0..s_len(suffix) {
+        if invalid.data[valid.len + 1 + i] != suffix_bytes[i] { return false }
+    }
+    for i in 0..valid.len {
+        if valid.data[i] != invalid.data[i] { return false }
+    }
+    return replay(model, ids, binary, bind_trace(ids, binary), 2, "reject observer NUL and suffix with updated digest")
+}
+
+function controls(model: string, ids: string, clean: string, bound: string) -> bool {
+    let corrupt: string = at("corrupt.trace")
+    let short: string = at("truncated.trace")
+    let bytes: Bytes = read_bytes(clean)
+    if bytes.len != 2496 or not write_bytes(short, bytes.data, bytes.len - 1) or
+        not replay(model, ids, short, bind_trace(ids, short), 2, "truncated raw frame") or
+        not raw_nul_control(model, ids, clean) { return false }
+    # Only the actual generated N=50 trace is made a NaN.
+    # All ladder records still agree with the model.
+    for i in 2488..2496 { bytes.data[i] = 255 }
+    if not write_bytes(corrupt, bytes.data, bytes.len) or
+        not replay(model, ids, corrupt, bind_trace(ids, corrupt), 3, "rebound nonfinite fixture observation") or
+        not a_true("actual generated trace is checked", s_starts(read_text(t_out()), "kind=1 N=50 cell=4 ")) or
+        not replay(model, ids, corrupt, bound, 4, "stale trace digest") or
+        not replay(model, ids, clean, bound + "\n", 4, "trailing record bytes") { return false }
+    let entries: ptr<ProcStrs> = s_lines(ids)
+    for i in 0..sl_len(entries) {
+        let entry: string = sl_get(entries, i)
+        let key: string = s_slice(entry, 0, s_find_byte(entry, 61, 0) + 1)
+        if not replay(model, ids, clean, s_replace(bound, entry, key + sha256_hex("stale " + key)), 4,
+            "stale " + key) { return false }
+    }
+    return true
+}
+
+function run_check() -> i32 {
+    let cc: string = which("cc")
+    if not a_true("requires local cc and uname", cc != "" and which("uname") != "") or
+        not expect_status(local_command(sl_of2(cc, "-print-prog-name=ld")), 0, "locate selected linker") {
+        return T_FAIL
+    }
+    let linker_name: string = s_trim(read_text(t_out()))
+    let linker: string = if s_starts(linker_name, "/") { linker_name } else { which(linker_name) }
+    if not a_true("requires identifiable native linker", linker != "") or
+        not snapshot() or not toolchain(cc, linker) or
+        not expect_status(repo_command(sl_of3("./flow", "tool", "compiler/scripts/flowc_host.flow")), 0, "build current flowc") {
+        return T_FAIL
+    }
+    let flowc: string = s_trim(read_text(t_out()))
+    let args: ptr<ProcStrs> = sl_of3("./flow", "tool", "--path")
+    sl_push(args, FIXTURES + "model.flow")
+    if not expect_status(repo_command(args), 0, "build independent rational Gramian model") { return T_FAIL }
+    let model: string = s_trim(read_text(t_out()))
+    let fixed_names: string = "source.flow expected.flow model.flow observe.c flags.txt toolchain.txt" + closure_names()
+    let fixed: string = identities(fixed_names)
+    let tools_id: string = identify("flowc", flowc) + identify("cc", cc) + identify("ld", linker) + identify("model", model)
+    if s_eq(fixed, "") or sl_len(s_lines(tools_id)) != 4 or not expansion(flowc) or not private_mutant() { return T_FAIL }
+    let raw: string = identities("raw.flow from-raw.c")
+    let clean: string = record(cc, "clean")
+    let mutant: string = record(cc, "short")
+    if s_eq(raw, "") or s_eq(clean, "") or s_eq(mutant, "") { return T_FAIL }
+    let shared: string = fixed + tools_id + raw
+    let good_trace: string = at("clean.trace")
+    let bad_trace: string = at("short.trace")
+    let good_bound: string = bind_trace(shared + clean, good_trace)
+    let bad_bound: string = bind_trace(shared + mutant, bad_trace)
+    let witness: string = "kind=0 N=1 cell=3 expected=0.01 observed=0\ngenerated N=50 trace 4.2924000000\n"
+    if not replay(model, shared + clean, good_trace, good_bound, 0, "replay all clean frames") or
+        not a_file_is(t_err(), "") { return T_FAIL }
+    let measurement: string = read_text(t_out())
+    if not s_starts(measurement, "generated N=50 trace 4.5425000000\n52 frames, 208 matrix cells, 52 traces; max absolute error ") or
+        not replay(model, shared + mutant, bad_trace, bad_bound, 3, "last finite iteration omitted") or
+        not a_file_is(t_out(), witness) or
+        not replay(model, shared + clean, bad_trace, bad_bound, 4, "crossed native lane") or
+        not controls(model, shared + clean, good_trace, good_bound) or
+        not a_eq(good_bound, bind_trace(shared + identities("clean.c clean.observed.c clean-legacy clean-observe"), good_trace), "clean evidence stable") or
+        not a_eq(bad_bound, bind_trace(shared + identities("short.c short.observed.c short-legacy short-observe"), bad_trace), "mutant evidence stable") or
+        not a_eq(fixed, identities(fixed_names), "fixed identities stable") or
+        not a_eq(raw, identities("raw.flow from-raw.c"), "raw identities stable") or
+        not a_eq(tools_id, identify("flowc", flowc) + identify("cc", cc) + identify("ld", linker) + identify("model", model), "tool identities stable") {
+        return T_FAIL
+    }
+    evidence = measurement + "Legacy fixture passed for both builds.\n" +
+        "Replay rejected an observer trace with a raw NUL and suffix.\n" +
+        witness + shared + clean + mutant + identities("clean.trace short.trace nul.trace")
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("dynamics_gramian_replay")
+    t_start()
+    t_end("finite_horizon_gramian", run_check())
+    if not s_eq(evidence, "") { out(evidence) }
+    t_done()
+    return 0
+}

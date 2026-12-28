@@ -1,0 +1,38 @@
+# The candidate producer is outside the replay trust boundary.
+import "tests/scripts/fixtures/vs_authored_import/build.flow"
+import "tests/scripts/fixtures/vs_authored_import/model.flow"
+import "tools/flow_cli/sys.flow"
+import "tools/vs_executable/io.flow"
+import std.process { proc_argc, proc_argv }
+
+function produce(e: ptr<ImportEvidence>, output: string) -> bool {
+    let work: string = mktemp_dir(output + ".XXXXXX")
+    if work == "" { return false }
+    defer rm_rf(work)
+    let mut stages: ImportStages
+    if !import_build(e, work, &stages) { return false }
+    let header: string = import_header(e, stages)
+    let size: i64 = s_len(header) as i64
+    let rows: i64 = (e.closure.count * IMPORT_DOMAIN * IMPORT_ROW_SIZE) as i64
+    let record: ptr<u8> = malloc(size + rows) as ptr<u8>
+    if record == null { return false }
+    defer free(record)
+    for i in 0..size { record[i] = s_byte(header, i as i32) as u8 }
+    let mut source: ImportValues
+    import_source_values(&e.closure, &source)
+    import_write_rows(&e.closure, &source, &record[size])
+    return write_bytes(work + IMPORT_RECEIPT, record, size + rows) && move_file(work, output)
+}
+
+function main() -> i32 {
+    if proc_argc() != 6 { return reject("expected SOURCE_ROOT APPROVED_CONTRACT COMPILER CHECKER NEW_EVIDENCE_DIR") }
+    if uname_s() != "Linux" || uname_m() != "x86_64" { return reject("expected native Linux x86-64") }
+    let mut evidence: ImportEvidence
+    let error: string = import_evidence(proc_argv(1), proc_argv(2), proc_argv(3), proc_argv(4), &evidence)
+    if error != "" { return reject(error) }
+    let output: string = proc_argv(5)
+    if output == "" || s_ends(output, "/") || exists(output) || is_link(output) || !produce(&evidence, output) {
+        return reject("could not produce new evidence directory")
+    }
+    return 0
+}

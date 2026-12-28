@@ -1,0 +1,103 @@
+# Independent scanner for this test's two exact sibling-import chains. The
+# leaf admits decimal operand changes and one whitespace variation for the
+# model-only controls. Nothing here invokes the compiler.
+import "tests/scripts/fixtures/vs_fir_dependency_replay/format.flow"
+
+const ENTRY: string = "fold.flow"
+const BRIDGE: string = "fold_bridge.flow"
+const LEAF: string = "fold_dependency.flow"
+const LEAF_HEAD: string = "export function imported_sum() -> i32 { return "
+const LEAF_TAIL: string = " }\n"
+
+export struct FdClosure {
+    paths: [string; 3],
+    sources: [FdBytes; 3],
+    count: i32,
+    left: i32,
+    right: i32
+}
+
+function source_error(source: FdBytes) -> string {
+    if source.len <= 0 { return "source outside byte budget or unavailable" }
+    if t_len(source.data as string) as i64 != source.len { return "source contains NUL" }
+    return ""
+}
+
+# The path is accepted before it is joined with a test-owned directory.
+function single_import(text: string, remainder: string) -> string {
+    let prefix: string = "import \""
+    let start: i32 = t_len(prefix)
+    if !t_starts_with(text, prefix) { return "" }
+    let end: i32 = t_find_from(text, "\"\n", start)
+    if end < 0 || !t_eq(t_sub(text, end + 2, t_len(text)), remainder) { return "" }
+    return t_sub(text, start, end)
+}
+
+function decimal(text: string) -> i32 {
+    let length: i32 = t_len(text)
+    if length == 0 || length > 3 || (length > 1 && t_at(text, 0) == 48) { return -1 }
+    let mut value: i32 = 0
+    for i in 0..length {
+        let digit: i32 = t_at(text, i) - 48
+        if digit < 0 || digit > 9 { return -1 }
+        value = value * 10 + digit
+    }
+    return value
+}
+
+function scan_leaf(text: string, closure: ptr<FdClosure>) -> bool {
+    if !t_starts_with(text, LEAF_HEAD) || !t_ends_with(text, LEAF_TAIL) { return false }
+    let expr: string = t_sub(text, t_len(LEAF_HEAD), t_len(text) - t_len(LEAF_TAIL))
+    let plus: i32 = t_find_from(expr, "+ ", 0)
+    if plus < 2 { return false }
+    let gap: i32 = t_at(expr, plus - 1)
+    if gap != 32 && gap != 9 { return false }
+    closure.left = decimal(t_sub(expr, 0, plus - 1))
+    closure.right = decimal(t_sub(expr, plus + 2, t_len(expr)))
+    return closure.left >= 0 && closure.right >= 0
+}
+
+export function fd_scan(root: string, closure: ptr<FdClosure>) -> string {
+    closure.paths[0] = ENTRY
+    closure.sources[0] = fd_snapshot(root + "/" + ENTRY, FD_SOURCE_LIMIT)
+    let entry_error: string = source_error(closure.sources[0])
+    if t_len(entry_error) != 0 { return entry_error }
+    let first: string = single_import(closure.sources[0].data as string,
+        "function main() -> i32 { return imported_sum() }\n")
+    closure.count = 2
+    if t_eq(first, BRIDGE) {
+        closure.count = 3
+        closure.paths[1] = BRIDGE
+        closure.sources[1] = fd_snapshot(root + "/" + BRIDGE, FD_SOURCE_LIMIT)
+        let bridge_error: string = source_error(closure.sources[1])
+        if t_len(bridge_error) != 0 { return bridge_error }
+        if !t_eq(single_import(closure.sources[1].data as string, ""), LEAF) {
+            return "source outside import/addition grammar"
+        }
+    } elif !t_eq(first, LEAF) {
+        return "source outside import/addition grammar"
+    }
+    let index: i32 = closure.count - 1
+    closure.paths[index] = LEAF
+    closure.sources[index] = fd_snapshot(root + "/" + LEAF, FD_SOURCE_LIMIT)
+    let leaf_error: string = source_error(closure.sources[index])
+    if t_len(leaf_error) != 0 { return leaf_error }
+    if !scan_leaf(closure.sources[index].data as string, closure) { return "source outside import/addition grammar" }
+    return ""
+}
+
+export function fd_closure_wire(closure: ptr<FdClosure>) -> string {
+    let mut result: string = "files=" + t_int(closure.count) + "\n"
+    for i in 0..closure.count {
+        result = result + fd_file_row(closure.paths[i], closure.sources[i])
+    }
+    result = result + "edges=" + t_int(closure.count - 1) + "\n"
+    for i in 0..(closure.count - 1) {
+        result = result + "edge " + closure.paths[i] + " " + closure.paths[i + 1] + "\n"
+    }
+    return result
+}
+
+export function fd_reviewed_leaf(closure: ptr<FdClosure>) -> bool {
+    return t_eq(closure.sources[closure.count - 1].data as string, LEAF_HEAD + "254 + 1" + LEAF_TAIL)
+}

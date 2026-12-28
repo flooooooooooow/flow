@@ -1,0 +1,179 @@
+# Independent model of the complete LLVM 22 printer form for this fixture.
+# The only variable operands admitted are canonical byte literals and the
+# original call argument. Fixed SSA use sites, widths and CFG edges make
+# every use defined on its path. No poison-producing flags are admitted.
+import "tools/flow_cli/sys.flow"
+import "tools/vs_scalar_check/core.flow"
+import "tests/mlir_commands/guarded_call_typed.flow"
+import std.process { ProcStrs }
+
+export const GUARDED_LLVM_CAP: i64 = 4096
+const ORIGINAL_ARGUMENT: i32 = 256
+
+extern {
+    function free(data: ptr<void>)
+}
+
+export struct GuardedLLVMCounts {
+    caller_returns: i32,
+    callee_returns: i32,
+    calls: i32,
+    fallbacks: i32,
+}
+
+struct GuardedLLVMProgram {
+    addend: i32,
+    compare: i32,
+    fallback: i32,
+    fallback_call: bool,
+    call_argument: i32,
+}
+
+struct GuardedLLVMLines {
+    lines: ptr<ProcStrs>,
+    next: i32,
+}
+
+function llvm_line(reader: ptr<GuardedLLVMLines>) -> string {
+    if reader.next >= sl_len(reader.lines) { return "missing LLVM line" }
+    let line: string = sl_get(reader.lines, reader.next)
+    reader.next = reader.next + 1
+    return line
+}
+
+function llvm_byte(text: string) -> i32 {
+    if s_len(text) == 0 || s_len(text) > 3 { return -1 }
+    let value: i32 = s_atoi(text, -1)
+    return if value >= 0 && value < 256 && text == s_itoa(value) { value } else { -1 }
+}
+
+function llvm_immediate(line: string, prefix: string) -> i32 {
+    return if s_starts(line, prefix) { llvm_byte(s_from(line, s_len(prefix))) } else { -1 }
+}
+
+function llvm_lines(input: Bytes) -> ptr<ProcStrs> {
+    if input.data[input.len - 1] != 10 { return null }
+    let text: ptr<u8> = malloc(input.len + 1) as ptr<u8>
+    if text == null { return null }
+    let mut i: i64 = 0
+    while i < input.len {
+        let byte: u8 = input.data[i]
+        if byte == 0 {
+            free(text as ptr<void>)
+            return null
+        }
+        text[i] = byte
+        i = i + 1
+    }
+    text[input.len] = 0
+    let lines: ptr<ProcStrs> = s_lines(text as string)
+    free(text as ptr<void>)
+    return lines
+}
+
+# Parse even the unused fallback call in the counterexample so evaluation
+# can refuse its actual call at x=0, where the reviewed contract excludes it.
+function read_llvm(input: Bytes, noinline: bool, p: ptr<GuardedLLVMProgram>) -> string {
+    if input.data == null || input.len <= 0 || input.len > GUARDED_LLVM_CAP { return "LLVM extent" }
+    let lines: ptr<ProcStrs> = llvm_lines(input)
+    if lines == null { return "LLVM text or final newline" }
+    let mut reader: GuardedLLVMLines = GuardedLLVMLines { lines: lines, next: 0 }
+    let origin: string = if noinline { "guarded.ll" } else { "LLVMDialectModule" }
+    if llvm_line(&reader) != "; ModuleID = '" + origin + "'" ||
+        llvm_line(&reader) != "source_filename = \"LLVMDialectModule\"" ||
+        llvm_line(&reader) != "" { return "LLVM module header" }
+
+    let signature_suffix: string = if noinline { " #0 {" } else { " {" }
+    if (noinline && llvm_line(&reader) != "; Function Attrs: noinline") ||
+        llvm_line(&reader) != "define i8 @increment(i8 %0)" + signature_suffix ||
+        llvm_line(&reader) != "  %2 = zext i8 %0 to i32" { return "LLVM increment signature or extension" }
+    p.addend = llvm_immediate(llvm_line(&reader), "  %3 = add i32 %2, ")
+    if p.addend < 0 || llvm_line(&reader) != "  %4 = trunc i32 %3 to i8" ||
+        llvm_line(&reader) != "  ret i8 %4" || llvm_line(&reader) != "}" ||
+        llvm_line(&reader) != "" { return "LLVM increment arithmetic or return" }
+
+    if llvm_line(&reader) != "define i8 @guarded(i8 %0) {" ||
+        llvm_line(&reader) != "  %2 = zext i8 %0 to i32" { return "LLVM guarded signature or extension" }
+    p.compare = llvm_immediate(llvm_line(&reader), "  %3 = icmp eq i32 %2, ")
+    if p.compare < 0 || llvm_line(&reader) != "  br i1 %3, label %4, label %5" ||
+        llvm_line(&reader) != "" ||
+        llvm_line(&reader) != "4:                                                ; preds = %1" { return "LLVM guard or fallback edge" }
+    let fallback: string = llvm_line(&reader)
+    p.fallback_call = fallback == "  %unused = call i8 @increment(i8 0)"
+    p.fallback = llvm_immediate(if p.fallback_call { llvm_line(&reader) } else { fallback }, "  ret i8 ")
+    if p.fallback < 0 || llvm_line(&reader) != "" ||
+        llvm_line(&reader) != "5:                                                ; preds = %1" ||
+        llvm_line(&reader) != "  br label %6" || llvm_line(&reader) != "" ||
+        llvm_line(&reader) != "6:                                                ; preds = %5" { return "LLVM fallback or forwarding edge" }
+
+    let call: string = llvm_line(&reader)
+    let prefix: string = "  %7 = call i8 @increment(i8 "
+    if !s_starts(call, prefix) || !s_ends(call, ")") { return "LLVM direct callee is not @increment or has unsupported call syntax" }
+    let operand: string = s_slice(call, s_len(prefix), s_len(call) - 1)
+    p.call_argument = if operand == "%0" { ORIGINAL_ARGUMENT } else { llvm_byte(operand) }
+    if p.call_argument < 0 || llvm_line(&reader) != "  ret i8 %7" ||
+        llvm_line(&reader) != "}" || llvm_line(&reader) != "" { return "LLVM call operand or return" }
+
+    if noinline && (llvm_line(&reader) != "attributes #0 = { noinline }" ||
+        llvm_line(&reader) != "") { return "LLVM noinline attribute group" }
+    if llvm_line(&reader) != "!llvm.module.flags = !{!0}" || llvm_line(&reader) != "" ||
+        llvm_line(&reader) != "!0 = !{i32 2, !\"Debug Info Version\", i32 3}" ||
+        reader.next != sl_len(reader.lines) { return "LLVM module flags or trailing bytes" }
+    return ""
+}
+
+export function guarded_llvm_check(input: Bytes, noinline: bool, c: GuardedContracts,
+                                    typed: ptr<GuardedTyped>, counts: ptr<GuardedLLVMCounts>) -> string {
+    let mut program: GuardedLLVMProgram
+    let problem: string = read_llvm(input, noinline, &program)
+    if problem != "" { return problem }
+    let mut vals: [i32; 2]
+    let mut x: i32 = 0
+    let mut admitted: i32 = 0
+    let mut calls: i32 = 0
+    let mut fallbacks: i32 = 0
+    while x < 256 {
+        let at: string = " at x=" + s_itoa(x)
+        vals[0] = x
+        let admits: i32 = evaluate(&c.callee_pre, &vals[0])
+        if evaluate(&c.caller_pre, &vals[0]) != 1 || admits != (if x == 0 { 0 } else { 1 }) {
+            return "LLVM caller or callee admission" + at
+        }
+        # zext and unflagged i32 add are defined; truncation keeps the low byte.
+        let callee: i32 = (x + program.addend) % 256
+        if admits == 1 {
+            vals[1] = callee
+            if evaluate(&c.callee_post, &vals[0]) != 1 { return "LLVM callee postcondition" + at }
+            if typed.callee[x] != callee { return "typed and LLVM callee returns differ" + at }
+            admitted = admitted + 1
+        }
+
+        let fallback: bool = x == program.compare
+        let called: bool = !fallback || program.fallback_call
+        let forwarded: i32 = if program.call_argument == ORIGINAL_ARGUMENT { x } else { program.call_argument }
+        let argument: i32 = if fallback { 0 } else { forwarded }
+        if called {
+            vals[0] = argument
+            if evaluate(&c.callee_pre, &vals[0]) != 1 { return "callee precondition at LLVM direct call" + at }
+            if !typed.took_call[x] || argument != typed.call_argument[x] {
+                return "typed and LLVM call argument or path differs" + at
+            }
+            calls = calls + 1
+        }
+        if fallback { fallbacks = fallbacks + 1 }
+        if called != typed.took_call[x] || fallback != (x == 0) { return "LLVM fallback or call path differs" + at }
+        let result: i32 = if fallback { program.fallback } else { (argument + program.addend) % 256 }
+        vals[0] = x
+        vals[1] = result
+        if evaluate(&c.caller_post, &vals[0]) != 1 { return "LLVM caller postcondition" + at }
+        if typed.caller[x] != result { return "typed and LLVM caller returns differ" + at }
+        x = x + 1
+    }
+    if admitted != 255 || calls != 255 || fallbacks != 1 || calls != typed.calls ||
+        fallbacks != typed.fallbacks { return "LLVM admission or path counts" }
+    counts.caller_returns = x
+    counts.callee_returns = admitted
+    counts.calls = calls
+    counts.fallbacks = fallbacks
+    return ""
+}

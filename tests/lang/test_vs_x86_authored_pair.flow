@@ -1,0 +1,54 @@
+import "tools/flow_cli/sys.flow"
+import "tests/mlir_commands/typed_increment_certificate_format.flow"
+import "tests/scripts/fixtures/vs_executable_x86/authored_expression.flow"
+import "tests/scripts/fixtures/vs_executable_x86/authored_assertions.flow"
+import "tests/scripts/fixtures/vs_executable_x86/authored_typed.flow"
+import "tests/scripts/fixtures/vs_executable_x86/authored_llvm.flow"
+import "tests/scripts/fixtures/vs_executable_x86/authored_machine.flow"
+
+const SOURCE: string = "export function byte_distance(left: u8, right: u8) -> u8 { let distance: u8 = left - right therefore right == right return distance }"
+const POSTCONDITION: string = "ensures result == (left - right) % 256\n"
+const TYPED: string = "module { func.func @byte_distance(%arg0: i8, %arg1: i8) -> i8 { %0 = arith.extui %arg0 : i8 to i32 %1 = arith.extui %arg1 : i8 to i32 %2 = arith.subi %0, %1 : i32 %3 = arith.trunci %2 : i32 to i8 func.return %3 : i8 } }"
+const LLVM: string = "; ModuleID = 'LLVMDialectModule'\nsource_filename = \"LLVMDialectModule\"\n\ndefine i8 @byte_distance(i8 %0, i8 %1) {\n  %3 = zext i8 %0 to i32\n  %4 = zext i8 %1 to i32\n  %5 = sub i32 %3, %4\n  %6 = trunc i32 %5 to i8\n  ret i8 %6\n}\n\n!llvm.module.flags = !{!0}\n\n!0 = !{i32 2, !\"Debug Info Version\", i32 3}\n"
+
+function main() -> i32 {
+    let sig: AuthoredSignature = authored_signature(typed_cert_text(SOURCE))
+    let mut source: AuthoredExpression
+    let mut claim: AuthoredExpression
+    if sig.parameter != "left" || sig.second != "right" ||
+        !authored_source(typed_cert_text(SOURCE), &source) ||
+        !authored_assertions_match(typed_cert_text(SOURCE), &source) ||
+        !authored_postcondition_pair(typed_cert_text(POSTCONDITION), sig.parameter, sig.second, &claim) { return 1 }
+    let mut typed: AuthoredTyped
+    let mut llvm: AuthoredLlvm
+    if !authored_typed_arity(typed_cert_text(TYPED), sig.symbol, 2, &typed) ||
+        !authored_llvm_arity(typed_cert_text(LLVM), sig.symbol, 2, &llvm) { return 2 }
+    let mut code: [u8; 5] = [0x89, 0xf8, 0x29, 0xf0, 0xc3]
+    let mut byte_code: [u8; 6] = [0x89, 0xf8, 0x40, 0x28, 0xf0, 0xc3]
+    for x in 0..256 {
+        for y in 0..256 {
+            let result: i32 = (x - y) & 255
+            if authored_expr_eval_pair(&source, x, y, true) != result ||
+                authored_expr_eval_pair(&claim, x, y, false) != result ||
+                authored_assertion_witness_pair(&source, x, y, sig) != "" ||
+                authored_typed_eval_pair(&typed, x as u8, y as u8) != result ||
+                authored_llvm_eval_pair(&llvm, x as u8, y as u8) != result ||
+                authored_machine_eval_pair(&code[0], 5, x as u8, y) != result ||
+                authored_machine_eval_pair(&byte_code[0], 6, x as u8, y) != result { return 3 }
+        }
+    }
+    if authored_machine_eval(&code[0], 5, 0) >= 0 ||
+        authored_machine_eval_pair(&code[0], 5, 1, 0) != 1 { return 4 }
+    if authored_typed(typed_cert_text(TYPED), sig.symbol, &typed) ||
+        authored_typed_arity(typed_cert_text(s_replace(TYPED, "%arg1: i8", "%arg0: i8")), sig.symbol, 2, &typed) ||
+        authored_llvm(typed_cert_text(LLVM), sig.symbol, &llvm) ||
+        authored_llvm_arity(typed_cert_text(s_replace(LLVM, "zext i8 %1", "zext i8 %2")), sig.symbol, 2, &llvm) { return 5 }
+    if !authored_typed_arity(typed_cert_text(s_replace(TYPED, "subi %0, %1", "subi %1, %0")), sig.symbol, 2, &typed) ||
+        !authored_llvm_arity(typed_cert_text(s_replace(LLVM, "sub i32 %3, %4", "sub i32 %4, %3")), sig.symbol, 2, &llvm) ||
+        authored_typed_eval_pair(&typed, 0, 1) != 1 || authored_llvm_eval_pair(&llvm, 0, 1) != 1 { return 6 }
+    if authored_source(typed_cert_text(s_replace(SOURCE, "right: u8", "left: u8")), &source) ||
+        authored_source(typed_cert_text(s_replace(SOURCE, "right: u8", "right: u8, other: u8")), &source) ||
+        authored_source(typed_cert_text(s_replace(SOURCE, "distance: u8", "right: u8")), &source) ||
+        authored_postcondition(typed_cert_text(POSTCONDITION), sig.parameter, &claim) { return 7 }
+    return 0
+}

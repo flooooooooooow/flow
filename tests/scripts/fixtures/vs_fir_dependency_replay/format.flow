@@ -1,0 +1,29 @@
+# Private wire framing shared by the two executables. No source or FIR model.
+import "tests/scripts/fixtures/vs_fir_dependency_replay/io.flow"
+import "tools/doc_examples/sha256.flow"
+
+export const FD_PROFILE: string = "reviewed-imported-fir-add"
+export const FD_RECORD_LIMIT: i64 = 4096
+export const FD_SOURCE_LIMIT: i64 = 256
+export const FD_IMAGE_LIMIT: i64 = 16777216
+
+export function fd_header(checker: string, closure: string) -> string {
+    let settings: string = "fir-graphify;stages=15;project=none;imports=sibling-only;order=relative-path;" +
+        "arithmetic=i32;files=3;source-bytes=" + t_int(FD_SOURCE_LIMIT as i32) +
+        ";record-bytes=" + t_int(FD_RECORD_LIMIT as i32) + ";image-bytes=" + t_int(FD_IMAGE_LIMIT as i32)
+    return "fir-dependency-certificate/1\nprofile=" + FD_PROFILE +
+        "\ntarget=fir-g/i32\nassumptions=none\nsettings-sha256=" + sha256_hex(settings) +
+        "\nchecker-sha256=" + checker + "\nclosure-sha256=" + closure + "\n"
+}
+
+export function fd_file_row(path: string, source: FdBytes) -> string {
+    let digits: string = "0123456789abcdef"
+    let mut encoded: TBuf = tb_new()
+    for i in 0..(source.len as i32) {
+        let byte: i32 = source.data[i] as i32
+        tb_putc(&encoded, t_at(digits, byte / 16))
+        tb_putc(&encoded, t_at(digits, byte % 16))
+    }
+    return "file " + path + " " + t_int(source.len as i32) + " " +
+        sha256_hex_bytes(source.data, source.len) + " " + tb_str(&encoded) + "\n"
+}

@@ -1,0 +1,40 @@
+# Fresh private replay subprocess. The harness selects a trusted Flow compiler.
+import "tests/mlir_commands/guarded_composition/emit.flow"
+import "tests/mlir_commands/guarded_composition/format.flow"
+import "tests/mlir_commands/guarded_composition/model.flow"
+import "tools/flow_cli/sys.flow"
+import "tools/vs_executable/io.flow"
+import std.process { proc_argc, proc_argv }
+
+function main() -> i32 {
+    if proc_argc() != 6 { return reject("expected SOURCE RAW_MLIR CONTRACT COMPILER CERTIFICATE") }
+    if uname_s() != "Linux" || uname_m() != "x86_64" { return reject("expected native Linux x86-64") }
+    let compiler: Bytes = snapshot(proc_argv(4), COMPOSE_TOOL_CAP)
+    let inputs: ComposeInputs = ComposeInputs {
+        source: snapshot(proc_argv(1), COMPOSE_SOURCE_CAP),
+        ir: snapshot(proc_argv(2), COMPOSE_IR_CAP),
+        contract: snapshot(proc_argv(3), COMPOSE_CONTRACT_CAP),
+        compiler_id: compose_id(compiler),
+        checker_id: compose_id(snapshot("/proc/self/exe", COMPOSE_TOOL_CAP)),
+    }
+    if !compose_reviewed_contract(inputs.contract) { return reject("contract differs from four reviewed clauses") }
+    let record: Bytes = snapshot(proc_argv(5), COMPOSE_RECORD_CAP)
+    let failure: string = compose_check(inputs, record)
+    if failure != "" { return reject(failure) }
+
+    let dir: string = mktemp_dir_default()
+    if dir == "" { return reject("cannot create re-emission directory") }
+    let output: string = dir + "/fresh-guarded.mlir"
+    let ok: bool = compose_emit(inputs.source, compiler, output)
+    let emitted: Bytes = snapshot(output, COMPOSE_IR_CAP)
+    rm_rf(dir)
+    if !ok { return reject("strict sealed re-emission failed") }
+    let binding: string = compose_check_emission(inputs.ir, emitted)
+    if binding != "" { return reject(binding) }
+
+    outln("guarded composition replayed: pre=256+256, admitted=255+256, candidate pairs=65280+65536, permitted=255+256")
+    outln("call entailments=255, fallback=1, implementation values=256+256")
+    outln("x=0 result=0 edge=fallback; x=255 result=0 edge=call @increment argument=255")
+    outln("certificate-sha256=" + compose_id(record))
+    return 0
+}

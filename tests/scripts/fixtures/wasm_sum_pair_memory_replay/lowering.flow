@@ -1,0 +1,113 @@
+import "tools/flow_cli/sys.flow"
+import "tools/doc_examples/sha256.flow"
+import "tests/scripts/fixtures/wasm_sum_pair_memory_replay/module.flow"
+import "tools/vs_executable/io.flow"
+
+export const SUM_PAIR_SOURCE: string = "export function sum_pair(values: ptr<f32>) -> f32 {\n    return values[0] + values[1]\n}\n"
+export const SUM_PAIR_EXTRA_READ: string = "raw LLVM third f32 load starts at 131072 for the valid pair at 131064"
+
+const TYPED: string = "module attributes {llvm.data_layout = \"e-m:e-p:32:32-i64:64-n32:64-S128\", llvm.target_triple = \"wasm32-unknown-emscripten\"} {\n" +
+    "  func.func @sum_pair(%arg0: !llvm.ptr) -> f32 {\n" +
+    "    %0 = arith.constant 0 : i32\n" +
+    "    %1 = arith.extsi %0 : i32 to i64\n" +
+    "    %2 = llvm.getelementptr %arg0[%1] : (!llvm.ptr, i64) -> !llvm.ptr, f32\n" +
+    "    %3 = llvm.load %2 : !llvm.ptr -> f32\n" +
+    "    %4 = arith.constant 1 : i32\n" +
+    "    %5 = arith.extsi %4 : i32 to i64\n" +
+    "    %6 = llvm.getelementptr %arg0[%5] : (!llvm.ptr, i64) -> !llvm.ptr, f32\n" +
+    "    %7 = llvm.load %6 : !llvm.ptr -> f32\n" +
+    "    %8 = arith.addf %3, %7 : f32\n" +
+    "    func.return %8 : f32\n" +
+    "  }\n}\n"
+
+const RAW: string = "; ModuleID = 'LLVMDialectModule'\n" +
+    "source_filename = \"LLVMDialectModule\"\n" +
+    "target datalayout = \"e-m:e-p:32:32-i64:64-n32:64-S128\"\n" +
+    "target triple = \"wasm32-unknown-emscripten\"\n\n" +
+    "define float @sum_pair(ptr %0) {\n" +
+    "  %2 = load float, ptr %0, align 4\n" +
+    "  %3 = getelementptr float, ptr %0, i32 1\n" +
+    "  %4 = load float, ptr %3, align 4\n" +
+    "  %5 = fadd float %2, %4\n" +
+    "  ret float %5\n}\n\n" +
+    "!llvm.module.flags = !{!0}\n\n" +
+    "!0 = !{i32 2, !\"Debug Info Version\", i32 3}\n"
+
+export struct SumPairStages {
+    source: Bytes,
+    typed: Bytes,
+    raw: Bytes,
+    clang_input: Bytes,
+    image: Bytes,
+    tools: string,
+    settings: string,
+}
+
+export function sum_pair_text(text: string) -> Bytes {
+    return Bytes { data: text as ptr<u8>, len: s_len(text) as i64 }
+}
+
+function bounded_text(bytes: Bytes) -> string {
+    if bytes.data == null || bytes.len <= 0 || bytes.len > 4096 { return "" }
+    let text: string = bytes.data as string
+    return if s_len(text) as i64 == bytes.len && s_ends(text, "\n") { text } else { "" }
+}
+
+export function sum_pair_same_bytes(a: Bytes, b: Bytes) -> bool {
+    if a.data == null || b.data == null || a.len <= 0 || a.len != b.len { return false }
+    return memcmp(a.data, b.data, a.len) == 0
+}
+
+export function sum_pair_typed_error(typed: Bytes) -> string {
+    # Closed grammar: two plain f32 loads using the wasm32 pointer
+    # layout and indices zero and one, then plain binary32 add and return.
+    let text: string = bounded_text(typed)
+    return if sl_join(s_words(text), " ") == sl_join(s_words(TYPED), " ") { "" } else { "unsupported typed MLIR footprint" }
+}
+
+export function sum_pair_dead_load(raw: string) -> string {
+    return s_replace(raw, "  ret float %5\n",
+        "  %6 = getelementptr float, ptr %0, i32 2\n  %7 = load float, ptr %6, align 4\n  ret float %5\n")
+}
+
+export function sum_pair_raw_error(raw: Bytes) -> string {
+    let text: string = bounded_text(raw)
+    let normalized: string = sl_join(s_words(text), " ")
+    if normalized == sl_join(s_words(RAW), " ") { return "" }
+    if normalized == sl_join(s_words(sum_pair_dead_load(RAW)), " ") { return SUM_PAIR_EXTRA_READ }
+    return "unsupported raw LLVM footprint"
+}
+
+function stage_digest(bytes: Bytes) -> string {
+    return if bytes.data == null || bytes.len <= 0 { "" } else { sha256_hex_bytes(bytes.data, bytes.len) }
+}
+
+export function sum_pair_stage_receipt(stages: SumPairStages) -> string {
+    return "sum-pair-source-to-wasm/1\n" +
+        "source-sha256=" + stage_digest(stages.source) + "\ntyped-mlir-sha256=" + stage_digest(stages.typed) +
+        "\nraw-llvm-sha256=" + stage_digest(stages.raw) + "\nclang-stdin-sha256=" + stage_digest(stages.clang_input) +
+        "\nlinked-wasm-sha256=" + stage_digest(stages.image) +
+        "\ntools-sha256=" + sha256_hex(stages.tools) + "\nsettings-sha256=" + sha256_hex(stages.settings) + "\n"
+}
+
+# Fresh comes from a separate producer invocation reading the reviewed
+# source and tool images again. Candidate semantics run before comparison.
+export function replay_sum_pair_stages(receipt: Bytes, candidate: SumPairStages, fresh: SumPairStages) -> string {
+    if !sum_pair_same_bytes(receipt, sum_pair_text(sum_pair_stage_receipt(candidate))) { return "stale lowering receipt" }
+    if !sum_pair_same_bytes(candidate.source, sum_pair_text(SUM_PAIR_SOURCE)) { return "unreviewed sum_pair source" }
+    let typed: string = sum_pair_typed_error(candidate.typed)
+    if typed != "" { return typed }
+    let raw: string = sum_pair_raw_error(candidate.raw)
+    if raw != "" { return raw }
+    if !sum_pair_same_bytes(candidate.raw, candidate.clang_input) { return "Clang stdin differs from checked LLVM" }
+    let mut image: SumWasm
+    if !sum_wasm(candidate.image, &image) || image.mask { return "unsupported linked sum_pair profile" }
+    if !sum_pair_same_bytes(candidate.source, fresh.source) { return "derived source differs" }
+    if !sum_pair_same_bytes(candidate.typed, fresh.typed) { return "derived typed MLIR differs" }
+    if !sum_pair_same_bytes(candidate.raw, fresh.raw) { return "derived raw LLVM differs" }
+    if !sum_pair_same_bytes(candidate.clang_input, fresh.clang_input) { return "derived Clang input differs" }
+    if !sum_pair_same_bytes(candidate.image, fresh.image) { return "derived linked module differs" }
+    if candidate.tools != fresh.tools { return "derived tool identities differ" }
+    if candidate.settings != fresh.settings { return "derived settings differ" }
+    return ""
+}

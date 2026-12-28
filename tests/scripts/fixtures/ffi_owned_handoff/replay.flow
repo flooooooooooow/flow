@@ -82,33 +82,67 @@ function refusal(case_row: ptr<ProcStrs>, addresses: ptr<ProcStrs>) -> string {
         "|" + sl_get(case_row, 1) + "|0|0|0|0|0|0|0"
 }
 
-function check_call(row: string, name: string, phase: string, fields: string) -> i32 {
+function check_call(row: string, location: string, phase: string, fields: string) -> i32 {
     let prefix: string = "call|" + phase + "|"
-    if not s_starts(row, prefix) or sl_len(s_split(row, 124)) != 36 {
-        errln("invalid call row for " + name + "/" + phase)
+    let actual: ptr<ProcStrs> = s_split(row, 124)
+    if not s_starts(row, prefix) or sl_len(actual) != 36 {
+        errln("invalid call row for " + location + "/" + phase)
         return FRAME_ERROR
     }
-    if not s_eq(row, prefix + fields + PAYLOAD) {
-        errln("contract mismatch for " + name + "/" + phase)
+    let expected_row: string = prefix + fields + PAYLOAD
+    if not s_eq(row, expected_row) {
+        let expected: ptr<ProcStrs> = s_split(expected_row, 124)
+        let mut column: i32 = 2
+        while column < sl_len(expected) {
+            if not s_eq(sl_get(actual, column), sl_get(expected, column)) {
+                errln("contract mismatch for " + location + "/" + phase +
+                    ", column " + s_itoa(column) + ": expected " + sl_get(expected, column) +
+                    ", observed " + sl_get(actual, column))
+                return CONTRACT_ERROR
+            }
+            column = column + 1
+        }
         return CONTRACT_ERROR
     }
     return 0
 }
 
-function check_trace(trace: string) -> i32 {
+function check_lane(rows: ptr<ProcStrs>, start: i32, location: string,
+    case_row: ptr<ProcStrs>, addresses: ptr<ProcStrs>) -> i32 {
+    let seed: string = success(sl_get(addresses, 2), "4", sl_get(addresses, 7), sl_get(addresses, 8))
+    let mut rc: i32 = check_call(sl_get(rows, start), location, "seed", seed)
+    if rc != 0 { return rc }
+    rc = check_call(sl_get(rows, start + 1), location, "reject", refusal(case_row, addresses))
+    if rc != 0 { return rc }
+    let retry: string = success(sl_get(addresses, 4), "8", sl_get(addresses, 11), sl_get(addresses, 12))
+    return check_call(sl_get(rows, start + 2), location, "retry", retry)
+}
+
+function check_trace(trace: string, paired: bool) -> i32 {
     let rows: ptr<ProcStrs> = s_lines(trace)
     let cases: ptr<ProcStrs> = s_lines(CASES)
-    if sl_len(rows) != 38 or not s_ends(trace, "\n") or
-        not s_eq(sl_get(rows, 0), "flow-ffi-owned-handoff-v1|1") or
-        not s_eq(sl_get(rows, 37), "end|9|27") {
+    let mut header: string = "flow-ffi-owned-handoff-v1|1"
+    let mut footer: string = "end|9|27"
+    let mut case_offset: i32 = 0
+    let mut case_width: i32 = 4
+    if paired {
+        header = "flow-ffi-checked-own-v1|1|1"
+        footer = "end|7|42"
+        case_offset = 2
+        case_width = 9
+    }
+    let case_count: i32 = sl_len(cases) - case_offset
+    let end_row: i32 = 1 + case_count * case_width
+    if sl_len(rows) != end_row + 1 or not s_eq(trace, sl_join(rows, "\n") + "\n") or
+        not s_eq(sl_get(rows, 0), header) or not s_eq(sl_get(rows, end_row), footer) {
         errln("invalid trace framing or counts")
         return FRAME_ERROR
     }
 
     let mut i: i32 = 0
-    while i < sl_len(cases) {
-        let start: i32 = 1 + 4 * i
-        let case_row: ptr<ProcStrs> = s_split(sl_get(cases, i), 124)
+    while i < case_count {
+        let start: i32 = 1 + case_width * i
+        let case_row: ptr<ProcStrs> = s_split(sl_get(cases, i + case_offset), 124)
         let name: string = sl_get(case_row, 0)
         let addresses: ptr<ProcStrs> = s_split(sl_get(rows, start), 124)
         if sl_len(addresses) != 13 or not s_eq(sl_get(addresses, 0), "case") or
@@ -121,20 +155,26 @@ function check_trace(trace: string) -> i32 {
             return CONTRACT_ERROR
         }
 
-        let seed: string = success(sl_get(addresses, 2), "4",
-            sl_get(addresses, 7), sl_get(addresses, 8))
-        let mut rc: i32 = check_call(sl_get(rows, start + 1), name, "seed", seed)
-        if rc != 0 { return rc }
-        rc = check_call(sl_get(rows, start + 2), name, "reject", refusal(case_row, addresses))
-        if rc != 0 { return rc }
-        let retry: string = success(sl_get(addresses, 4), "8",
-            sl_get(addresses, 11), sl_get(addresses, 12))
-        rc = check_call(sl_get(rows, start + 3), name, "retry", retry)
-        if rc != 0 { return rc }
-
+        if paired {
+            if not s_eq(sl_get(rows, start + 1), "lane|c") or not s_eq(sl_get(rows, start + 5), "lane|flow") {
+                errln("invalid lane order for " + name)
+                return FRAME_ERROR
+            }
+            let c_status: i32 = check_lane(rows, start + 2, name + "/c", case_row, addresses)
+            if c_status != 0 { return c_status }
+            let flow_status: i32 = check_lane(rows, start + 6, name + "/flow", case_row, addresses)
+            if flow_status != 0 { return flow_status }
+        } else {
+            let status: i32 = check_lane(rows, start + 1, name, case_row, addresses)
+            if status != 0 { return status }
+        }
         i = i + 1
     }
-    outln("9 traces, 27 native observations, 18 OWN successes, 9 refusals")
+    if paired {
+        outln("7 paired traces, 42 native observations, 28 OWN successes, 14 refusals")
+    } else {
+        outln("9 traces, 27 native observations, 18 OWN successes, 9 refusals")
+    }
     return 0
 }
 
@@ -161,5 +201,5 @@ function main() -> i32 {
         errln("invalid trace bytes")
         return FRAME_ERROR
     }
-    return check_trace(content)
+    return check_trace(content, s_starts(identities, "profile=paired\n"))
 }

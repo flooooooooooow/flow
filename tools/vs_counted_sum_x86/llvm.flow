@@ -1,0 +1,197 @@
+import "tools/flow_cli/sys.flow"
+import "tools/vs_counted_sum_x86/affine.flow"
+
+export const RAW_SUM_CAP: i64 = 4096
+
+const RAW_UNSUPPORTED: string = "unsupported raw counted_sum LLVM IR"
+
+# The complete LLVM 22 envelope and the fixed operations of the admitted CFG.
+# SSA identities and predecessor edges are explicit. The comments at block
+# labels are checked as printer text, with edges checked by the branches.
+const RAW_ENTRY: string = "; ModuleID = 'LLVMDialectModule'\n"
+    + "source_filename = \"LLVMDialectModule\"\n\n"
+    + "@str_0 = internal constant [7 x i8] c\"flow: \\00\"\n"
+    + "@str_1 = internal constant [2 x i8] c\"\\0A\\00\"\n"
+    + "@str_2 = internal constant [26 x i8] c\"array index out of bounds\\00\"\n\n"
+    + "declare i64 @strlen(ptr)\n\n"
+    + "declare i64 @write(i32, ptr, i64)\n\n"
+    + "declare void @abort()\n\n"
+    + "define void @__flow_fault(ptr %0) {\n"
+    + "  %2 = call i64 @write(i32 2, ptr @str_0, i64 6)\n"
+    + "  %3 = call i64 @strlen(ptr %0)\n"
+    + "  %4 = call i64 @write(i32 2, ptr %0, i64 %3)\n"
+    + "  %5 = call i64 @write(i32 2, ptr @str_1, i64 1)\n"
+    + "  call void @abort()\n"
+    + "  ret void\n}\n\n"
+    + "define i32 @counted_sum(ptr %0) {\n"
+    + "  %2 = alloca i32, i64 1, align 4\n"
+    + "  %3 = alloca i32, i64 1, align 4\n"
+    + "  store i32 0, ptr %2, align 4\n"
+    + "  store i32 0, ptr %3, align 4\n"
+
+const RAW_HEAD: string = "  br label %4\n\n"
+    + "4:                                                ; preds = %12, %1\n"
+    + "  %5 = load i32, ptr %2, align 4\n"
+    + "  %6 = icmp "
+
+const RAW_GUARD: string = "\n  br i1 %6, label %7, label %20\n\n"
+    + "7:                                                ; preds = %4\n"
+    + "  %8 = load i32, ptr %3, align 4\n"
+    + "  %9 = load i32, ptr %2, align 4\n"
+    + "  %10 = icmp uge i32 %9, "
+
+const RAW_BODY: string = "\n  br i1 %10, label %11, label %12\n\n"
+    + "11:                                               ; preds = %7\n"
+    + "  call void @__flow_fault(ptr @str_2)\n"
+    + "  br label %12\n\n"
+    + "12:                                               ; preds = %11, %7\n"
+    + "  %13 = sext i32 %9 to i64\n"
+    + "  %14 = getelementptr [4 x i8], ptr %0, i32 0, i64 %13\n"
+    + "  %15 = load i8, ptr %14, align 1\n"
+    + "  %16 = zext i8 %15 to i32\n"
+    + "  %17 = add i32 %8, %16\n"
+    + "  store i32 %17, ptr %3, align 4\n"
+    + "  %18 = load i32, ptr %2, align 4\n"
+    + "  %19 = add i32 %18, "
+
+const RAW_EXIT: string = "\n  store i32 %19, ptr %2, align 4\n"
+    + "  br label %4\n\n"
+    + "20:                                               ; preds = %4\n"
+    + "  %21 = load i32, ptr %3, align 4\n"
+    + "  ret i32 %21\n}\n\n"
+    + "!llvm.module.flags = !{!0}\n\n"
+    + "!0 = !{i32 2, !\"Debug Info Version\", i32 3}\n"
+
+export const RAW_SUM_UNUSED_READ: string = "  %unused = load i8, ptr %0, align 1\n"
+
+struct RawCursor {
+    input: Bytes,
+    at: i64,
+}
+
+struct RawLoop {
+    limit: i32,
+    inclusive: bool,
+    guard: i32,
+    step: i32,
+    extra_read: bool,
+}
+
+export struct RawSumProof {
+    sum: ByteSum,
+    loads: i32,
+    trips: i32,
+    tests: i32,
+    assignments: i64,
+}
+
+function raw_take(cursor: ptr<RawCursor>, expected: string) -> bool {
+    let size: i64 = s_len(expected) as i64
+    if size > cursor.input.len - cursor.at { return false }
+    let bytes: ptr<u8> = expected as ptr<u8>
+    let mut i: i64 = 0
+    while i < size {
+        if cursor.input.data[cursor.at + i] != bytes[i] { return false }
+        i = i + 1
+    }
+    cursor.at = cursor.at + size
+    return true
+}
+
+function raw_number(cursor: ptr<RawCursor>) -> i32 {
+    if cursor.at >= cursor.input.len { return -1 }
+    let digit: i32 = cursor.input.data[cursor.at] as i32 - 48
+    if digit < 0 || digit > 9 { return -1 }
+    cursor.at = cursor.at + 1
+    return digit
+}
+
+function read_raw_sum(input: Bytes, loop: ptr<RawLoop>) -> bool {
+    if input.data == null || input.len <= 0 || input.len > RAW_SUM_CAP { return false }
+    let mut cursor: RawCursor = RawCursor { input: input, at: 0 }
+    if !raw_take(&cursor, RAW_ENTRY) { return false }
+    loop.extra_read = raw_take(&cursor, RAW_SUM_UNUSED_READ)
+    if !raw_take(&cursor, RAW_HEAD) { return false }
+    loop.inclusive = raw_take(&cursor, "sle i32 %5, ")
+    if !loop.inclusive && !raw_take(&cursor, "slt i32 %5, ") { return false }
+    loop.limit = raw_number(&cursor)
+    if loop.limit < 0 || !raw_take(&cursor, RAW_GUARD) { return false }
+    loop.guard = raw_number(&cursor)
+    if loop.guard < 0 || !raw_take(&cursor, RAW_BODY) { return false }
+    loop.step = raw_number(&cursor)
+    return loop.step >= 0 && raw_take(&cursor, RAW_EXIT) && cursor.at == input.len
+}
+
+# The prefix histogram groups assignments by sum. Extend every populated
+# bin with each possible next byte. Each tuple contributes to exactly one
+# bin, and the nonempty bins establish the whole result range.
+function raw_assignment_count(trips: i32) -> i64 {
+    let mut counts: [i64; 1021]
+    let mut next: [i64; 1021]
+    counts[0] = 1
+    let mut prefix: i32 = 0
+    while prefix < trips {
+        let mut total: i32 = 0
+        while total <= 255 * (prefix + 1) {
+            next[total] = 0
+            total = total + 1
+        }
+        total = 0
+        while total <= 255 * prefix {
+            let mut byte: i32 = 0
+            while byte < 256 {
+                next[total + byte] = next[total + byte] + counts[total]
+                byte = byte + 1
+            }
+            total = total + 1
+        }
+        total = 0
+        while total <= 255 * (prefix + 1) {
+            if next[total] <= 0 { return 0 }
+            counts[total] = next[total]
+            total = total + 1
+        }
+        prefix = prefix + 1
+    }
+    let mut covered: i64 = 0
+    let mut total: i32 = 0
+    while total <= 255 * trips {
+        covered = covered + counts[total]
+        total = total + 1
+    }
+    return covered
+}
+
+export function check_raw_counted_sum(input: Bytes, proof: ptr<RawSumProof>) -> string {
+    let mut loop: RawLoop
+    if !read_raw_sum(input, &loop) { return RAW_UNSUPPORTED }
+    if loop.step != 1 { return "raw counted_sum step is not +1" }
+
+    # Entry stores initialize distinct four-aligned, nonescaping i32 slots.
+    # The concrete index determines the entire CFG path for all inputs.
+    let mut index: i32 = 0
+    proof.sum = byte_sum_zero()
+    proof.loads = if loop.extra_read { 1 } else { 0 }
+    proof.trips = 0
+    proof.tests = 1
+    proof.assignments = 0
+    while index < loop.limit || (loop.inclusive && index == loop.limit) {
+        if (index as u32) >= (loop.guard as u32) { return "reachable raw LLVM fault at index " + s_itoa(index) }
+        # Sext preserves this nonnegative i32 index. A zero outer index and
+        # an i8 element size give the byte offset from the original pointer.
+        if index < 0 || index >= 4 { return "raw LLVM byte read outside contract at index " + s_itoa(index) }
+        # Zext gives the corresponding variable in 0..255. The prefix
+        # bound and concrete index prove neither i32 addition wraps.
+        if !byte_sum_add_load(&proof.sum, index, proof.trips) { return "wrong raw LLVM offset or affine sum" }
+        proof.loads = proof.loads + 1
+        proof.trips = proof.trips + 1
+        index = index + loop.step
+        proof.tests = proof.tests + 1
+    }
+    if index != 4 || proof.trips != 4 || proof.tests != 5 || !byte_sum_prefix(&proof.sum, 4) {
+        return "raw LLVM loop does not return the four-byte sum"
+    }
+    if proof.loads != 4 { return "raw LLVM input footprint is not exactly four byte reads" }
+    proof.assignments = raw_assignment_count(proof.trips)
+    return if proof.assignments == 4294967296 { "" } else { "incomplete raw LLVM byte domain" }
+}

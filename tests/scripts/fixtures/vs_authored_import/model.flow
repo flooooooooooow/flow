@@ -1,0 +1,130 @@
+import "tests/scripts/fixtures/vs_authored_import/source.flow"
+import "tests/scripts/fixtures/vs_executable_x86/authored_typed.flow"
+import "tests/scripts/fixtures/vs_executable_x86/authored_llvm.flow"
+import "tools/flow_cli/sys.flow"
+
+export const IMPORT_DOMAIN: i32 = 256
+export const IMPORT_ROW_SIZE: i32 = 4
+
+export struct ImportValues {
+    arguments: [u8; 768],
+    returns: [u8; 768],
+}
+
+export function import_source_values(c: ptr<ImportClosure>, values: ptr<ImportValues>) {
+    for depth in 0..c.count {
+        let i: i32 = c.count - 1 - depth
+        let literal: i32 = c.functions[i].literal
+        for input in 0..IMPORT_DOMAIN {
+            let row: i32 = i * IMPORT_DOMAIN + input
+            if depth == 0 {
+                values.arguments[row] = 0
+                values.returns[row] = (input * literal % 256) as u8
+            } else {
+                let argument: i32 = if i == 0 { (input + literal) % 256 } else { input ^ literal }
+                values.arguments[row] = argument as u8
+                values.returns[row] = values.returns[(i + 1) * IMPORT_DOMAIN + argument]
+            }
+        }
+    }
+}
+
+function import_ir_values(c: ptr<ImportClosure>, typed: ptr<AuthoredTyped>, llvm: ptr<AuthoredLlvm>,
+                          typed_values: ptr<ImportValues>, llvm_values: ptr<ImportValues>) {
+    for depth in 0..c.count {
+        let i: i32 = c.count - 1 - depth
+        for input in 0..IMPORT_DOMAIN {
+            let row: i32 = i * IMPORT_DOMAIN + input
+            let t: i32 = authored_typed_eval(&typed[depth], input as u8)
+            let l: i32 = authored_llvm_eval(&llvm[depth], input as u8)
+            if depth == 0 {
+                typed_values.arguments[row] = 0
+                llvm_values.arguments[row] = 0
+                typed_values.returns[row] = t as u8
+                llvm_values.returns[row] = l as u8
+            } else {
+                typed_values.arguments[row] = t as u8
+                llvm_values.arguments[row] = l as u8
+                typed_values.returns[row] = typed_values.returns[(i + 1) * IMPORT_DOMAIN + t]
+                llvm_values.returns[row] = llvm_values.returns[(i + 1) * IMPORT_DOMAIN + l]
+            }
+        }
+    }
+}
+
+export function import_write_rows(c: ptr<ImportClosure>, values: ptr<ImportValues>, rows: ptr<u8>) {
+    for i in 0..c.count {
+        for input in 0..IMPORT_DOMAIN {
+            let row: i32 = i * IMPORT_DOMAIN + input
+            let at: i32 = row * IMPORT_ROW_SIZE
+            rows[at] = i as u8
+            rows[at + 1] = input as u8
+            rows[at + 2] = values.arguments[row]
+            rows[at + 3] = values.returns[row]
+        }
+    }
+}
+
+function import_witness(c: ptr<ImportClosure>, i: i32, input: i32) -> string {
+    return c.functions[i].symbol + " " + c.functions[i].parameter + "=" + s_itoa(input)
+}
+
+function import_compare(c: ptr<ImportClosure>, source: ptr<ImportValues>, other: ptr<ImportValues>,
+                        stage: string) -> string {
+    for depth in 1..c.count {
+        let i: i32 = c.count - 1 - depth
+        for input in 0..IMPORT_DOMAIN {
+            let row: i32 = i * IMPORT_DOMAIN + input
+            if source.arguments[row] != other.arguments[row] {
+                return stage + " call argument " + import_witness(c, i, input) + ": expected " +
+                    s_itoa(source.arguments[row] as i32) + ", observed " + s_itoa(other.arguments[row] as i32)
+            }
+        }
+    }
+    for i in 0..c.count {
+        for input in 0..IMPORT_DOMAIN {
+            let row: i32 = i * IMPORT_DOMAIN + input
+            if source.returns[row] != other.returns[row] {
+                return stage + " return " + import_witness(c, i, input) + ": expected " +
+                    s_itoa(source.returns[row] as i32) + ", observed " + s_itoa(other.returns[row] as i32)
+            }
+        }
+    }
+    return ""
+}
+
+export function import_model(c: ptr<ImportClosure>, mlir: Bytes, raw: Bytes, rows: Bytes) -> string {
+    let mut symbols: [string; 3]
+    for i in 0..c.count { symbols[i] = c.functions[c.count - 1 - i].symbol }
+    let mut typed: [AuthoredTyped; 3]
+    let mut llvm: [AuthoredLlvm; 3]
+    if !authored_import_typed(mlir, &symbols[0], c.count, &typed[0]) { return "unsupported typed call chain" }
+    if !authored_import_llvm(raw, &symbols[0], c.count, &llvm[0]) { return "unsupported raw LLVM call chain" }
+    let mut source: ImportValues
+    let mut typed_values: ImportValues
+    let mut llvm_values: ImportValues
+    import_source_values(c, &source)
+    import_ir_values(c, &typed[0], &llvm[0], &typed_values, &llvm_values)
+    let typed_error: string = import_compare(c, &source, &typed_values, "typed")
+    if typed_error != "" { return typed_error }
+    let llvm_error: string = import_compare(c, &source, &llvm_values, "raw LLVM")
+    if llvm_error != "" { return llvm_error }
+    for input in 0..IMPORT_DOMAIN {
+        let expected: i32 = import_approved_result(c, input)
+        let observed: i32 = source.returns[input] as i32
+        if expected != observed {
+            return "approved return " + import_witness(c, 0, input) + ": expected " +
+                s_itoa(expected) + ", observed " + s_itoa(observed)
+        }
+    }
+    let count: i32 = c.count * IMPORT_DOMAIN
+    if rows.data == null || rows.len != (count * IMPORT_ROW_SIZE) as i64 { return "receipt row count or EOF differed" }
+    let mut expected: [u8; 3072]
+    import_write_rows(c, &source, &expected[0])
+    for row in 0..count {
+        if memcmp(&rows.data[row * IMPORT_ROW_SIZE], &expected[row * IMPORT_ROW_SIZE], IMPORT_ROW_SIZE as i64) != 0 {
+            return "receipt row differed at " + s_itoa(row)
+        }
+    }
+    return ""
+}

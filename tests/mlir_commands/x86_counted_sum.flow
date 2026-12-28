@@ -5,12 +5,14 @@ import "tools/vs_executable/io.flow"
 import "tools/vs_executable_x86/elf.flow"
 import "tools/vs_loop/source.flow"
 import "tools/vs_counted_sum_x86/typed.flow"
+import "tools/vs_counted_sum_x86/affine.flow"
+import "tools/vs_counted_sum_x86/llvm.flow"
 import "tools/vs_counted_sum_x86/machine.flow"
 import "tools/vs_counted_sum_x86/vector.flow"
 import std.process { ProcCmd, ProcStrs, proc_argc, proc_env, proc_env_clear, proc_pid }
 
-# Keep the checked bytes immutable across the pathname-based lowering CLI,
-# using the same Linux memfd seals as the typed increment fixture.
+# Keep checked MLIR and LLVM inputs immutable across subprocesses using
+# the same Linux memfd seals as the typed increment fixture.
 @cEmbed("#ifdef __linux__
 #include <linux/memfd.h>
 #include <sys/syscall.h>
@@ -24,9 +26,9 @@ import std.process { ProcCmd, ProcStrs, proc_argc, proc_env, proc_env_clear, pro
 #define F_SEAL_WRITE 8
 #endif
 #endif
-static int32_t seal_sum_mlir(uint8_t *bytes, int64_t len) {
+static int32_t seal_sum_input(uint8_t *bytes, int64_t len) {
 #ifdef __linux__
-    int fd = (int)syscall(SYS_memfd_create, \"flow-counted-sum.mlir\", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+    int fd = (int)syscall(SYS_memfd_create, \"flow-counted-sum-input\", MFD_CLOEXEC | MFD_ALLOW_SEALING);
     if (fd < 0) return -1;
     if (flow_cli_write(fd, bytes, len) == len &&
         fcntl(fd, F_ADD_SEALS, F_SEAL_SEAL | F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE) == 0) return fd;
@@ -36,14 +38,14 @@ static int32_t seal_sum_mlir(uint8_t *bytes, int64_t len) {
 }")
 
 extern {
-    function seal_sum_mlir(bytes: ptr<u8>, len: i64) -> i32
+    function seal_sum_input(bytes: ptr<u8>, len: i64) -> i32
     function close(fd: i32) -> i32
 }
 
 const SOURCE_FIXTURE: string = "tests/scripts/vs_loop.flow"
 const SOURCE_SHA: string = "3f0abe679da34a21ec30ad387c782aea091129ac8828adc9610010244f3638c5"
 const CONTRACT: string = "exact-byte-array-sum"
-const ASSUMPTIONS: string = "four initialized readable stable bytes; nonwrapping base; SysV RDI/EAX and valid return; checked static Linux 4 KiB ELF mapping; Linux sealing and procfd; stable local artifacts; modeled instruction semantics including SSE2"
+const ASSUMPTIONS: string = "four initialized readable stable bytes in an LLVM memory object; nonwrapping base; SysV RDI/EAX and valid return; checked static Linux 4 KiB ELF mapping; Linux sealing and procfd; stable local artifacts; modeled LLVM and x86-64 instruction semantics including SSE2"
 const SCALAR_FLAGS: string = "-O2 -fno-vectorize -fno-slp-vectorize -fno-unroll-loops"
 const ARTIFACT_CAP: i64 = 16777216
 
@@ -184,7 +186,7 @@ function emit_mlir(source: string, path: string, flowc: string) -> bool {
 
 function lower_checked(mlir: string, checked: Bytes, llvm: string) -> bool {
     if !a_true("emitted MLIR matches checked bytes", matches(mlir, checked)) { return false }
-    let fd: i32 = seal_sum_mlir(checked.data, checked.len)
+    let fd: i32 = seal_sum_input(checked.data, checked.len)
     if !a_true("seal checked counted_sum MLIR", fd >= 0) { return false }
     let sealed: string = "/proc/" + s_itoa(proc_pid()) + "/fd/" + s_itoa(fd)
     let lower: ptr<ProcStrs> = sl_of3("./flow", "mlir-lower", sealed)
@@ -195,15 +197,22 @@ function lower_checked(mlir: string, checked: Bytes, llvm: string) -> bool {
     return ok && a_eq_int(closed, 0, "close sealed MLIR")
 }
 
-function compile_and_link(clang: string, llvm: string, llvm_id: string, stem: string, scalar: bool) -> string {
-    if !a_true("compile the recorded LLVM IR", llvm_id != "" && s_eq(file_digest(llvm), llvm_id)) { return "" }
+function compile_and_link(clang: string, llvm: Bytes, llvm_id: string, stem: string, scalar: bool) -> string {
+    if !a_true("compile the checked LLVM snapshot", llvm_id != "" && s_eq(digest(llvm), llvm_id)) { return "" }
+    let fd: i32 = seal_sum_input(llvm.data, llvm.len)
+    if !a_true("seal checked LLVM IR", fd >= 0) { return "" }
+    let sealed: string = "/proc/" + s_itoa(proc_pid()) + "/fd/" + s_itoa(fd)
     let obj: string = stem + ".o"
     let compile: ptr<ProcStrs> = sl_of2(clang, "--target=x86_64-unknown-linux-gnu")
     sl_extend(compile, s_words(if scalar { SCALAR_FLAGS } else { "-O2" }))
     sl_extend(compile, s_words("-fno-pie -ffunction-sections -fcf-protection=none -fno-stack-protector"))
-    sl_push2(compile, "-c", llvm)
+    sl_extend(compile, s_words("-x ir -c"))
+    sl_push(compile, sealed)
     sl_push2(compile, "-o", obj)
-    if !step(compile, "compile x86-64 object") { return "" }
+    let compiled: bool = a_true("sealed compiler input matches checked LLVM IR", matches(sealed, llvm)) &&
+        step(compile, "compile checked LLVM IR to x86-64 object")
+    let closed: i32 = close(fd)
+    if !compiled || !a_eq_int(closed, 0, "close sealed LLVM IR") { return "" }
     let object_id: string = file_digest(obj)
     if !a_true("snapshot compiler-produced object before linking", object_id != "") { return "" }
     let link: ptr<ProcStrs> = s_words("cc -O2 -fno-pie -no-pie -static -nostdlib -ffreestanding -ffunction-sections -fcf-protection=none -fno-stack-protector -Wl,--gc-sections -Wl,-z,max-page-size=4096")
@@ -212,8 +221,7 @@ function compile_and_link(clang: string, llvm: string, llvm_id: string, stem: st
     sl_push2(link, obj, t_tmp() + "/driver.c")
     sl_push2(link, "-o", stem)
     if !step(link, "link static native driver") ||
-        !a_true("LLVM IR and object identities remained stable",
-            s_eq(file_digest(llvm), llvm_id) && s_eq(file_digest(obj), object_id)) { return "" }
+        !a_true("object identity remained stable", s_eq(file_digest(obj), object_id)) { return "" }
     return object_id
 }
 
@@ -252,6 +260,40 @@ function typed_controls(checked: Bytes, exe: Bytes, flowc: string, source: strin
     let sign_extended: Bytes = bytes_of(s_replace(original, "arith.extui", "arith.extsi"))
     return a_eq(check_bound_pair(sign_extended, exe, digest(sign_extended), digest(exe), true),
         "unsupported typed counted_sum MLIR", "reject sign extension with refreshed MLIR digest")
+}
+
+# Mutants live only in these memory snapshots. Even the extra read has a
+# defined return with the same sum, but violates the exact input footprint.
+function raw_control(original: string, site: string, replacement: string, reason: string, label: string) -> bool {
+    let changed: string = s_replace(original, site, replacement)
+    let mut proof: RawSumProof
+    return a_true("change raw LLVM for " + label, !s_eq(changed, original)) &&
+        a_eq(check_raw_counted_sum(bytes_of(changed), &proof), reason, label)
+}
+
+function raw_controls(llvm: Bytes) -> bool {
+    let original: string = llvm.data as string
+    let unsupported: string = "unsupported raw counted_sum LLVM IR"
+    let mut extra: RawSumProof
+    let probe: string = s_replace(original, "  store i32 0, ptr %3, align 4\n",
+        "  store i32 0, ptr %3, align 4\n" + RAW_SUM_UNUSED_READ)
+    let wider_guard: string = s_replace(original, "icmp uge i32 %9, 4", "icmp uge i32 %9, 5")
+    return a_true("insert a result-preserving fifth read", !s_eq(probe, original)) &&
+        a_eq(check_raw_counted_sum(bytes_of(probe), &extra), "raw LLVM input footprint is not exactly four byte reads",
+            "reject unused i8 read at offset zero") &&
+        a_true("extra read preserves the returned affine sum", extra.loads == 5 && byte_sum_prefix(&extra.sum, 4)) &&
+        raw_control(original, "icmp slt i32 %5, 4", "icmp sle i32 %5, 4", "reachable raw LLVM fault at index 4", "inclusive loop limit") &&
+        a_true("change LLVM guard extent", !s_eq(wider_guard, original)) &&
+        raw_control(wider_guard, "icmp slt i32 %5, 4", "icmp sle i32 %5, 4", "raw LLVM byte read outside contract at index 4",
+            "past-end read on the guard's fallthrough") &&
+        raw_control(original, "icmp uge i32 %9, 4", "icmp uge i32 %9, 3", "reachable raw LLVM fault at index 3", "premature LLVM fault") &&
+        raw_control(original, "icmp slt i32 %5, 4", "icmp slt i32 %5, 3", "raw LLVM loop does not return the four-byte sum", "short loop") &&
+        raw_control(original, "add i32 %18, 1", "add i32 %18, 0", "raw counted_sum step is not +1", "nonprogressing index") &&
+        raw_control(original, "zext i8 %15", "sext i8 %15", unsupported, "signed byte extension") &&
+        raw_control(original, "store i32 0, ptr %3", "store i32 0, ptr %2", unsupported, "uninitialized accumulator") &&
+        raw_control(original, "load i8, ptr %14, align 1", "load i8, ptr %14, align 2", unsupported, "stronger load alignment") &&
+        raw_control(original, "label %11, label %12", "label %12, label %11", unsupported, "reversed LLVM fault edge") &&
+        raw_control(original, "i32 3}\n", "i32 3}\n@extra = global i8 0\n", unsupported, "unmodeled module suffix")
 }
 
 # The following helpers only locate mutation sites in the already validated
@@ -356,7 +398,7 @@ function sse2_elf_controls(mlir: Bytes, exe: Bytes, offset: i64, mlir_id: string
             "unsupported or ambiguous ELF executable mapping")
 }
 
-function check_sse2(tools: SumTools, llvm: string, llvm_id: string, mlir: Bytes, mlir_id: string) -> bool {
+function check_sse2(tools: SumTools, llvm: Bytes, llvm_id: string, mlir: Bytes, mlir_id: string) -> bool {
     let path: string = t_tmp() + "/vector"
     let object_id: string = compile_and_link(tools.clang, llvm, llvm_id, path, false)
     if object_id == "" { return false }
@@ -404,8 +446,12 @@ function check_counted_sum() -> bool {
     let mlir: Bytes = snapshot(mlir_path, 8192)
     if !a_eq(check_typed_counted_sum(mlir), "", "complete typed counted_sum proof") ||
         !lower_checked(mlir_path, mlir, llvm_path) { return false }
-    let llvm_id: string = file_digest(llvm_path)
-    let object_id: string = compile_and_link(tools.clang, llvm_path, llvm_id, stem, true)
+    let llvm: Bytes = snapshot(llvm_path, RAW_SUM_CAP)
+    let llvm_id: string = digest(llvm)
+    let mut raw: RawSumProof
+    if !a_eq(check_raw_counted_sum(llvm, &raw), "", "complete raw counted_sum LLVM proof") ||
+        !raw_controls(llvm) { return false }
+    let object_id: string = compile_and_link(tools.clang, llvm, llvm_id, stem, true)
     if object_id == "" { return false }
     let exe: Bytes = snapshot(stem, ARTIFACT_CAP)
     let exe_id: string = digest(exe)
@@ -413,10 +459,10 @@ function check_counted_sum() -> bool {
     let span: X86ElfSpan = x86_elf_counted_sum_span(exe.data, exe.len)
     if !run_checked_leaf(stem, mlir, exe, mlir_id, exe_id, true) { return false }
     if !typed_controls(mlir, exe, tools.flowc, source) || !elf_controls(mlir, exe, span.offset) ||
-        !check_sse2(tools, llvm_path, llvm_id, mlir, mlir_id) { return false }
+        !check_sse2(tools, llvm, llvm_id, mlir, mlir_id) { return false }
     if !a_true("confirm that all positive subjects still match the recorded identities",
         matches(source_path, source_bytes) && matches(mlir_path, mlir) && matches(stem, exe) &&
-        s_eq(file_digest(llvm_path), llvm_id) && s_eq(file_digest(stem + ".o"), object_id) &&
+        matches(llvm_path, llvm) && s_eq(file_digest(stem + ".o"), object_id) &&
         s_eq(file_digest(tools.flowc), compiler_id) && s_eq(file_digest("/proc/self/exe"), checker_id) &&
         matches(driver_path, bytes_of(DRIVER)) && matches(sections_path, bytes_of(LINK_SECTIONS))) { return false }
     outln("source-sha256=" + SOURCE_SHA + " contract=" + CONTRACT)
@@ -425,6 +471,9 @@ function check_counted_sum() -> bool {
     outln("typed-mlir-sha256=" + mlir_id + " llvm-ir-sha256=" + llvm_id)
     outln("object-sha256=" + object_id + " complete-elf-sha256=" + exe_id)
     outln("object-flags=" + SCALAR_FLAGS + " symbol=counted_sum symbol-bytes=32")
+    outln("raw LLVM: loads=" + s_itoa(raw.loads) + " offsets=0,1,2,3 trips=" + s_itoa(raw.trips) +
+        " tests=" + s_itoa(raw.tests) + " faults=0 constant=0 coefficients=1,1,1,1 range=0..1020")
+    outln("raw LLVM: 4294967296 assignments covered by affine execution and a complete sum histogram; 11 model-only controls rejected")
     outln("typed and x86-64: loads=4 offsets=0,1,2,3 constant=0 coefficients=1,1,1,1 prefix-bounds=0..255*i")
     outln("typed fault unreachable; all 256^4 input assignments covered symbolically; native calls=1027")
     outln("assumptions=" + ASSUMPTIONS)

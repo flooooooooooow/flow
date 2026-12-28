@@ -1,0 +1,154 @@
+import "tools/flow_cli/sys.flow"
+import "tools/vs_executable_x86/typed_increment.flow"
+import "tests/scripts/fixtures/vs_executable_x86/authored_expression.flow"
+import "tests/scripts/fixtures/vs_executable_x86/authored_join_llvm.flow"
+import "compiler/src/token.flow"
+
+export function authored_join_record(choice: AuthoredJoinChoice) -> string {
+    return s_itoa(choice.count) + "," + s_itoa(choice.first) + "," + s_itoa(choice.second) + "," +
+        s_itoa(choice.hit) + "," + s_itoa(choice.next_hit) + "," + s_itoa(choice.miss) + "," + s_itoa(choice.addend)
+}
+
+export struct AuthoredJoinEvidence {
+    source: AuthoredJoinSource,
+    typed: AuthoredJoinChoice,
+    llvm: AuthoredJoinLlvm,
+}
+
+function join_span(token: Token) -> string {
+    return s_itoa(token.start) + ":" + s_itoa(token.end)
+}
+
+export function authored_join_evidence_record(e: ptr<AuthoredJoinEvidence>) -> string {
+    let source: ptr<AuthoredJoinSource> = &e.source
+    let mut record: string = "join-source=" + authored_join_record(source.choice) +
+        "\njoin-local=" + join_span(source.local_name) + "," + join_span(source.local_type) +
+        "\njoin-return=" + join_span(source.return_local) + "," + join_span(source.return_addend) +
+        "\njoin-default=" + join_span(source.miss) + "\n"
+    for i in 0..source.choice.count {
+        record = record + "join-branch=" + join_span(source.predicate[i]) + "," + join_span(source.compare[i]) +
+            "," + join_span(source.hit[i]) + "\n"
+    }
+    return record + authored_assertion_record(&source.assertions) + "join-typed=" + authored_join_record(e.typed) +
+        "\n" + e.llvm.record
+}
+
+export function authored_join_trace(choice: AuthoredJoinChoice, x: i32) -> i32 {
+    let path: i32 = authored_join_path(choice, x)
+    if path == 0 { return 3 }
+    return if choice.count == 1 { 2 } else { if path == 1 { 5 } else { 4 } }
+}
+
+export function authored_join_trace_witness(e: ptr<AuthoredJoinEvidence>, x: i32, llvm_trace: i32) -> string {
+    let source: i32 = authored_join_trace(e.source.choice, x)
+    let typed: i32 = authored_join_trace(e.typed, x)
+    if source == typed && source == llvm_trace { return "" }
+    return "refuted: " + authored_assignment(e.source.signature, x, 0) + " trace source=" + s_itoa(source) +
+        " typed=" + s_itoa(typed) + " llvm=" + s_itoa(llvm_trace)
+}
+
+export function authored_join_row(choice: AuthoredJoinChoice, x: i32, expected: i32) -> string {
+    return "join=" + s_itoa(x) + "," + s_itoa(authored_join_path(choice, x)) + "," +
+        s_itoa(authored_join_value(choice, x)) + "," + s_itoa(expected) + "\n"
+}
+
+struct JoinTypedReader {
+    tokens: TypedMlirTokens,
+    next: i32,
+}
+
+function join_typed_take(r: ptr<JoinTypedReader>, sequence: string) -> bool {
+    let words = s_words(sequence)
+    for i in 0..sl_len(words) {
+        if !typed_mlir_take(&r.tokens, sl_get(words, i)) { return false }
+    }
+    return true
+}
+
+function join_typed_definition(r: ptr<JoinTypedReader>) -> string {
+    let name: string = "%" + s_itoa(r.next)
+    r.next = r.next + 1
+    return if join_typed_take(r, name + " =") { name } else { "" }
+}
+
+function join_typed_constant(r: ptr<JoinTypedReader>) -> i32 {
+    let value: i32 = typed_mlir_constant(&r.tokens)
+    return if value >= 0 && join_typed_take(r, ": i32") { value } else { -1 }
+}
+
+function join_typed_arm(r: ptr<JoinTypedReader>, allow_input: bool) -> i32 {
+    let name: string = join_typed_definition(r)
+    if name == "" { return -2 }
+    let op: string = typed_mlir_token(&r.tokens)
+    let mut value: i32 = -1
+    if op == "arith.constant" {
+        value = join_typed_constant(r)
+        if value < 0 { return -2 }
+    } elif !allow_input || op != "arith.extui" || !join_typed_take(r, "%arg0 : i8 to i32") { return -2 }
+    return if join_typed_take(r, "scf.yield " + name + " : i32 }") { value } else { -2 }
+}
+
+function join_typed_if(r: ptr<JoinTypedReader>, constant: string, choice: ptr<AuthoredJoinChoice>, slot: i32) -> string {
+    let compare: i32 = join_typed_constant(r)
+    let wide: string = join_typed_definition(r)
+    if compare < 0 || wide == "" || !join_typed_take(r, "arith.extui %arg0 : i8 to i32") { return "" }
+    let predicate: string = join_typed_definition(r)
+    if predicate == "" || !join_typed_take(r, "arith.cmpi eq , " + wide + " , " + constant + " : i32") { return "" }
+    let result: string = join_typed_definition(r)
+    if result == "" || !join_typed_take(r, "scf.if " + predicate + " -> ( i32 ) {") { return "" }
+    let hit: i32 = join_typed_arm(r, false)
+    if hit < 0 || !join_typed_take(r, "else {") { return "" }
+    if slot == 0 {
+        choice.first = compare
+        choice.hit = hit
+    } else {
+        if choice.first == compare { return "" }
+        choice.second = compare
+        choice.next_hit = hit
+    }
+    choice.count = slot + 1
+
+    # Peek at the else definition to distinguish a final yield from the
+    # second structured conditional. Both regions are checked through their
+    # closing brace, including their exact yield def-use edges.
+    let saved: JoinTypedReader = r[0]
+    let other: string = join_typed_definition(r)
+    let op: string = typed_mlir_token(&r.tokens)
+    if other == "" { return "" }
+    if slot == 0 && op == "arith.constant" {
+        let mut probe: JoinTypedReader = r[0]
+        if join_typed_constant(&probe) >= 0 && typed_mlir_token(&probe.tokens) != "scf.yield" {
+            let nested: string = join_typed_if(r, other, choice, 1)
+            return if nested != "" && join_typed_take(r, "scf.yield " + nested + " : i32 }") { result } else { "" }
+        }
+    }
+    r[0] = saved
+    choice.miss = join_typed_arm(r, true)
+    return if choice.miss >= -1 { result } else { "" }
+}
+
+export function authored_join_typed(input: Bytes, symbol: string, choice: ptr<AuthoredJoinChoice>) -> bool {
+    if input.data == null || input.len <= 0 || input.len > 4096 { return false }
+    let mut r: JoinTypedReader = JoinTypedReader { tokens: TypedMlirTokens { input: input, next: 0 }, next: 0 }
+    if !join_typed_take(&r, "module { func.func @" + symbol + " ( %arg0 : i8 ) -> i8 {") { return false }
+    let constant: string = join_typed_definition(&r)
+    choice.second = -1
+    choice.next_hit = -1
+    if constant == "" || !join_typed_take(&r, "arith.constant") { return false }
+    let phi: string = join_typed_if(&r, constant, choice, 0)
+    let byte: string = join_typed_definition(&r)
+    if phi == "" || byte == "" || !join_typed_take(&r, "arith.trunci " + phi + " : i32 to i8") { return false }
+    let amount: string = join_typed_definition(&r)
+    if amount == "" || !join_typed_take(&r, "arith.constant") { return false }
+    choice.addend = join_typed_constant(&r)
+    let wide: string = join_typed_definition(&r)
+    if choice.addend < 0 || wide == "" || !join_typed_take(&r, "arith.extui " + byte + " : i8 to i32") { return false }
+    let sum: string = join_typed_definition(&r)
+    if sum == "" || !join_typed_take(&r, "arith.addi " + wide + " , " + amount + " : i32") { return false }
+    let result: string = join_typed_definition(&r)
+    if result == "" || !join_typed_take(&r, "arith.trunci " + sum + " : i32 to i8 func.return " + result + " : i8 } }") {
+        return false
+    }
+    typed_mlir_skip_space(&r.tokens)
+    return r.tokens.next == input.len
+}

@@ -1,0 +1,342 @@
+# Finite C-backend replay for the unchanged float_reduction_order fixture.
+# Local identities bind the observed artifacts. The arithmetic claim covers
+# this corpus on the observer's checked x86-64 SSE2 binary32 environment.
+import "tools/flow_cli/sys.flow"
+import "tools/doc_examples/sha256.flow"
+import "tests/scripts/harness.flow"
+import std.process { ProcCmd, ProcResult, ProcStrs, proc_spawn, proc_timeout_ms, proc_wait }
+
+extern {
+    function creat(path: string, mode: u32) -> i32
+}
+
+const SOURCE: string = "tests/cgen/float_reduction_order.flow"
+const GOLDEN: string = "tests/cgen/float_reduction_order.expect"
+const FIXTURES: string = "tests/scripts/fixtures/float_reduction_order/"
+const FIXED: string = "source.flow golden.expect observe.c replay.flow legacy_driver.flow"
+const FRAME_ERROR: i32 = 2
+const RESULT_ERROR: i32 = 3
+const IDENTITY_ERROR: i32 = 4
+const UNSUPPORTED: string = "requires x86-64 SSE2 binary32 RN-even with gradual underflow and masked exceptions\n"
+
+let mut evidence: string = ""
+
+function at(name: string) -> string {
+    return t_tmp() + "/" + name
+}
+
+function digest(path: string) -> string {
+    let bytes: Bytes = read_bytes(path)
+    if bytes.len <= 0 { return "" }
+    return sha256_hex_bytes(bytes.data, bytes.len)
+}
+
+function artifact_id(name: string, path: string) -> string {
+    let hash: string = digest(path)
+    if s_eq(hash, "") {
+        errln("cannot identify " + path)
+        return ""
+    }
+    return name + "-sha256=" + hash + "\n"
+}
+
+function identities(names: string, paths: ptr<ProcStrs>) -> string {
+    let keys: ptr<ProcStrs> = s_words(names)
+    if sl_len(keys) != sl_len(paths) { return "" }
+    let mut result: string = ""
+    for i in 0..sl_len(keys) {
+        let entry: string = artifact_id(sl_get(keys, i), sl_get(paths, i))
+        if s_eq(entry, "") { return "" }
+        result = result + entry
+    }
+    return result
+}
+
+function scratch_ids(names: string) -> string {
+    let keys: ptr<ProcStrs> = s_words(names)
+    let paths: ptr<ProcStrs> = sl_new()
+    for i in 0..sl_len(keys) {
+        sl_push(paths, at(sl_get(keys, i)))
+    }
+    return identities(names, paths)
+}
+
+function command(args: ptr<ProcStrs>) -> ptr<ProcCmd> {
+    let c: ptr<ProcCmd> = t_cmd(args)
+    proc_timeout_ms(c, 120000)
+    cmd_no_stdin(c)
+    return c
+}
+
+function step(c: ptr<ProcCmd>, expected: i32, label: string) -> bool {
+    if a_eq_int(t_run(c), expected, label) { return true }
+    t_cat(t_out())
+    t_cat(t_err())
+    return false
+}
+
+function tool_path(path: string) -> string {
+    let argv: ptr<ProcStrs> = sl_of3("./flow", "tool", "--path")
+    sl_push(argv, path)
+    if step(command(argv), 0, "build " + path) {
+        return s_trim(read_text(t_out()))
+    }
+    return ""
+}
+
+function emit(flowc: string) -> bool {
+    let args: ptr<ProcStrs> = sl_of3("./flow", "tool", "compiler/scripts/flowc_emit.flow")
+    sl_extend(args, s_words("--library --strict"))
+    sl_push2(args, SOURCE, at("clean.c"))
+    let c: ptr<ProcCmd> = command(args)
+    cmd_env(c, "FLOWC_BIN", flowc)
+    return step(c, 0, "strict library C from unchanged fixture")
+}
+
+function mutate() -> bool {
+    let bytes: Bytes = read_bytes(at("clean.c"))
+    if bytes.len <= 0 or bytes.len != s_len(bytes.data as string) { return false }
+    let c: string = bytes.data as string
+    let context: string = "float sum_f32(float* x, int32_t n) {\n" +
+        "  float s = 0.0f;\n  if ((0) <= (n)) {\n" +
+        "  for (int32_t i = 0; i < (n); i = i + 1) {\n  s = (s + x[i]);\n"
+    let start: i32 = s_find(c, context, 0)
+    if not a_true("one direct forward loop with the expected update",
+        start >= 0 and s_find(c, context, start + 1) < 0) { return false }
+    let access: i32 = start + s_find(context, "x[i]", 0)
+    return write_text(at("reverse.c"), s_slice(c, 0, access) + "x[n - 1 - i]" + s_from(c, access + 4))
+}
+
+function golden(stem: string, adapter: string, cc: string) -> bool {
+    let args: ptr<ProcStrs> = sl_of3("./flow", "tool", "tests/cgen/run.flow")
+    sl_push(args, "float_reduction_order")
+    let c: ptr<ProcCmd> = command(args)
+    let emitted: string = at(stem + ".c")
+    let hash: string = digest(emitted)
+    if s_eq(hash, "") { return false }
+    let receipt: string = at(stem + ".receipt")
+    cmd_env(c, "FLOWC_BIN", adapter)
+    cmd_env(c, "CC", cc)
+    cmd_env(c, "FLOAT_REDUCTION_C", emitted)
+    cmd_env(c, "FLOAT_REDUCTION_C_SHA256", hash)
+    cmd_env(c, "FLOAT_REDUCTION_RECEIPT", receipt)
+    cmd_env(c, "FLOAT_REDUCTION_SOURCE_SHA256", digest(at("source.flow")))
+    return step(c, 0, "existing C golden accepts " + stem) and
+        a_file_is(t_out(), "PASS float_reduction_order\ncgen goldens: 1 passed, 0 failed\n") and
+        a_file_is(receipt, hash + "\n")
+}
+
+# Capture the observer output verbatim. proc_spawn owns the attached descriptor.
+function capture(c: ptr<ProcCmd>, path: string, label: string, may_skip: bool) -> i32 {
+    c.out_fd = creat(path, 384)
+    if not a_true("open raw capture for " + label, c.out_fd >= 0) { return T_FAIL }
+    let result: ptr<ProcResult> = proc_wait(proc_spawn(c))
+    if may_skip and result.exit_code == T_SKIP and s_eq(result.stderr, UNSUPPORTED) and read_bytes(path).len == 0 {
+        return t_skip(s_trim(result.stderr))
+    }
+    if a_eq_int(result.exit_code, 0, label) and a_eq(result.stderr, "", label + " stderr") { return T_PASS }
+    errln(result.error + result.stderr)
+    return T_FAIL
+}
+
+function native_args(cc: string) -> ptr<ProcStrs> {
+    let argv: ptr<ProcStrs> = sl_of1(cc)
+    sl_extend(argv, s_words("-std=c11 -D_DEFAULT_SOURCE -w -O0 -Iruntime"))
+    return argv
+}
+
+function legacy(stem: string, cc: string) -> bool {
+    let binary: string = at(stem + "-legacy")
+    let argv: ptr<ProcStrs> = native_args(cc)
+    sl_push2(argv, at(stem + ".c"), "-o")
+    sl_push2(argv, binary, "-lm")
+    return step(command(argv), 0, "build standalone " + stem) and
+        capture(command(sl_of1(binary)), at(stem + ".stdout"), "standalone " + stem, false) == T_PASS
+}
+
+function build_observer(stem: string, cc: string) -> bool {
+    let object: string = at(stem + ".o")
+    let argv: ptr<ProcStrs> = native_args(cc)
+    sl_extend(argv, s_words("-fno-fast-math -ffp-contract=off -Dmain=flow_legacy_main -c"))
+    sl_push2(argv, at(stem + ".c"), "-o")
+    sl_push(argv, object)
+    if not step(command(argv), 0, "compile native sum definitions for " + stem) { return false }
+    let link: ptr<ProcStrs> = native_args(cc)
+    sl_extend(link, s_words("-fno-fast-math -ffp-contract=off"))
+    sl_push2(link, at("observe.c"), object)
+    sl_push2(link, "-o", at(stem + "-observer"))
+    sl_push(link, "-lm")
+    return step(command(link), 0, "link C observer for " + stem)
+}
+
+function bound(ids: string, trace: string) -> string {
+    let entry: string = artifact_id("trace", trace)
+    if s_eq(entry, "") { return "" }
+    return ids + entry
+}
+
+function replay(model: string, ids: string, trace: string, offered: string, expected: i32, label: string) -> bool {
+    let trusted: string = at("trusted.binding")
+    let candidate: string = at("candidate.binding")
+    if s_eq(ids, "") or s_eq(offered, "") or not write_text(trusted, ids) or not write_text(candidate, offered) {
+        return false
+    }
+    let argv: ptr<ProcStrs> = sl_of3(model, trusted, candidate)
+    sl_push(argv, trace)
+    return step(command(argv), expected, label)
+}
+
+function forged_trace(model: string, ids: string, text: string, expected: i32, label: string) -> bool {
+    let trace: string = at("control.trace")
+    return write_text(trace, text) and replay(model, ids, trace, bound(ids, trace), expected, label)
+}
+
+function controls(model: string, ids: string, trace: string, binding: string) -> bool {
+    let good: string = read_text(trace)
+    let first: string = "0|3|4cbebc20|ccbebc20|3f800000|sum_f32=3f800000|sum_f32_ordered=3f800000\n"
+    let second: string = "1|0|00000000|00000000|00000000|sum_f32=00000000|sum_f32_ordered=00000000\n"
+    let wrong: string = "0|3|4cbebc20|ccbebc20|3f800000|sum_f32=00000000|sum_f32_ordered=00000000\n"
+    let tie: string = "|2|3f800000|33800000|00000000|sum_f32=3f800000|sum_f32_ordered=3f800000\n"
+    let flipped_tie: string = "|2|3f800000|33800000|00000000|sum_f32=3f800001|sum_f32_ordered=3f800001\n"
+    if not forged_trace(model, ids, s_replace(good, first, wrong), RESULT_ERROR, "both symbols agree on the wrong witness") or
+        not forged_trace(model, ids, s_replace(good, first, s_replace(first, "sum_f32_ordered=3f800000", "sum_f32_ordered=00000000")),
+            RESULT_ERROR, "only the ordered symbol is wrong") or
+        not forged_trace(model, ids, s_replace(good, tie, flipped_tie), RESULT_ERROR, "rounding midpoint away from even") or
+        not forged_trace(model, ids, s_replace(good, second, s_replace(second, "sum_f32=00000000", "sum_f32=80000000")),
+            RESULT_ERROR, "negative zero for empty sum") or
+        not forged_trace(model, ids, s_replace(good, first, ""), FRAME_ERROR, "missing vector") or
+        not forged_trace(model, ids, s_replace(good, first + second, second + first), FRAME_ERROR, "reordered vectors") or
+        not forged_trace(model, ids, s_replace(good, second, first), FRAME_ERROR, "duplicate vector") or
+        not forged_trace(model, ids, s_replace(good, first, s_replace(first, "|3|4cbebc20|", "|3|ccbebc20|")),
+            FRAME_ERROR, "wrong input bits") or
+        not forged_trace(model, ids, s_replace(good, first, s_replace(first, "sum_f32=", "sum_f32_ordered=")),
+            FRAME_ERROR, "wrong symbol label") or
+        not forged_trace(model, ids, s_replace(good, "end|5220|10440", "end|5220|10439"), FRAME_ERROR, "wrong result count") or
+        not forged_trace(model, ids, s_replace(good, "float-reduction-v1|x86-64-sse2", "float-reduction-v1|other"),
+            FRAME_ERROR, "wrong observation target") or
+        not forged_trace(model, ids, good + first, FRAME_ERROR, "extra vector after footer") or
+        not forged_trace(model, ids, good + "\n", FRAME_ERROR, "extra newline after footer") or
+        not forged_trace(model, ids, s_slice(good, 0, s_len(good) - 1), FRAME_ERROR, "missing final newline") {
+        return false
+    }
+    let binary_tail: string = at("binary-tail.trace")
+    if not write_bytes(binary_tail, good as ptr<u8>, s_len(good) as i64 + 1) or
+        not replay(model, ids, binary_tail, bound(ids, binary_tail), FRAME_ERROR, "trailing NUL after footer") or
+        not replay(model, ids, trace, binding + "\n", IDENTITY_ERROR, "trailing binding bytes") {
+        return false
+    }
+    let entries: ptr<ProcStrs> = s_lines(binding)
+    for i in 0..sl_len(entries) {
+        let entry: string = sl_get(entries, i)
+        let key: string = s_slice(entry, 0, s_find_byte(entry, 61, 0) + 1)
+        let changed: string = s_replace(binding, entry, key + sha256_hex("stale " + key))
+        if not replay(model, ids, trace, changed, IDENTITY_ERROR, "stale " + key) { return false }
+    }
+    return true
+}
+
+function copy_inputs() -> bool {
+    return copy_file(SOURCE, at("source.flow")) and copy_file(GOLDEN, at("golden.expect")) and
+        copy_file(FIXTURES + "observe.c", at("observe.c")) and
+        copy_file(FIXTURES + "replay.flow", at("replay.flow")) and
+        copy_file(FIXTURES + "legacy_driver.flow", at("legacy_driver.flow"))
+}
+
+function inputs_stable() -> bool {
+    return same_bytes(SOURCE, at("source.flow")) and same_bytes(GOLDEN, at("golden.expect")) and
+        same_bytes(FIXTURES + "observe.c", at("observe.c")) and
+        same_bytes(FIXTURES + "replay.flow", at("replay.flow")) and
+        same_bytes(FIXTURES + "legacy_driver.flow", at("legacy_driver.flow"))
+}
+
+function run_check() -> i32 {
+    let need: i32 = t_need("cc")
+    if need != T_PASS { return need }
+    let cc: string = which("cc")
+    if not copy_inputs() or
+        not step(command(sl_of3("./flow", "tool", "compiler/scripts/flowc_host.flow")), 0, "build current Flow compiler") {
+        return T_FAIL
+    }
+    let flowc: string = s_trim(read_text(t_out()))
+    let model: string = tool_path(FIXTURES + "replay.flow")
+    let adapter: string = tool_path(FIXTURES + "legacy_driver.flow")
+    let tool_names: string = "flowc cc replay legacy-driver"
+    let tool_paths: ptr<ProcStrs> = sl_of3(flowc, cc, model)
+    sl_push(tool_paths, adapter)
+    let tools: string = identities(tool_names, tool_paths)
+    let fixed: string = scratch_ids(FIXED)
+    if s_eq(fixed, "") or s_eq(tools, "") or not emit(flowc) or not mutate() {
+        return T_FAIL
+    }
+    let emitted_names: string = "clean.c reverse.c"
+    let emitted: string = scratch_ids(emitted_names)
+    if s_eq(emitted, "") or not build_observer("clean", cc) or not build_observer("reverse", cc) {
+        return T_FAIL
+    }
+    let clean_names: string = "clean.c clean.o clean-observer"
+    let reverse_names: string = "reverse.c reverse.o reverse-observer"
+    let clean_artifacts: string = scratch_ids(clean_names)
+    let reverse_artifacts: string = scratch_ids(reverse_names)
+    if s_eq(clean_artifacts, "") or s_eq(reverse_artifacts, "") { return T_FAIL }
+
+    let clean_trace: string = at("clean.trace")
+    let reverse_trace: string = at("reverse.trace")
+    let status: i32 = capture(command(sl_of1(at("clean-observer"))), clean_trace, "observe clean C", true)
+    if status != T_PASS { return status }
+    let reverse_witness: string = "float-reduction-v1|x86-64-sse2\n" +
+        "0|3|4cbebc20|ccbebc20|3f800000|sum_f32=00000000|sum_f32_ordered=3f800000\n"
+    if capture(command(sl_of1(at("reverse-observer"))), reverse_trace, "observe reversed C", false) != T_PASS or
+        not a_true("only the direct sum differs at the first vector", s_starts(read_text(reverse_trace), reverse_witness)) or
+        not golden("clean", adapter, cc) or not golden("reverse", adapter, cc) or
+        not legacy("clean", cc) or not legacy("reverse", cc) or
+        not a_file_is(at("clean.stdout"), "sum 0.000000 ordered 0.000000\n") or
+        not a_true("standalone stdout is byte-identical", same_bytes(at("clean.stdout"), at("reverse.stdout"))) {
+        return T_FAIL
+    }
+
+    let legacy_names: string = "clean.receipt reverse.receipt clean-legacy reverse-legacy clean.stdout reverse.stdout"
+    let legacy_ids: string = scratch_ids(legacy_names)
+    if s_eq(legacy_ids, "") { return T_FAIL }
+    let shared: string = fixed + tools + legacy_ids
+    let clean_ids: string = shared + clean_artifacts
+    let reverse_ids: string = shared + reverse_artifacts
+    let clean_binding: string = bound(clean_ids, clean_trace)
+    let reverse_binding: string = bound(reverse_ids, reverse_trace)
+    if not replay(model, clean_ids, clean_trace, clean_binding, 0, "replay exact forward folds") or
+        not a_file_is(t_out(), "5220 vectors, 10440 binary32 results on x86-64 SSE2\n") {
+        return T_FAIL
+    }
+    let measured: string = read_text(t_out())
+    if not controls(model, clean_ids, clean_trace, clean_binding) or
+        not replay(model, clean_ids, reverse_trace, clean_binding, IDENTITY_ERROR, "reversed trace with clean binding") or
+        not replay(model, clean_ids, reverse_trace, reverse_binding, IDENTITY_ERROR, "reversed trace with mismatched artifacts") or
+        not replay(model, reverse_ids, reverse_trace, reverse_binding, RESULT_ERROR, "reversed direct loop fails the first vector") or
+        not a_file_is(t_err(), "vector 0 sum_f32: expected 3f800000, observed 00000000\n") {
+        return T_FAIL
+    }
+    let mismatch: string = read_text(t_err())
+    if not a_true("inputs match checkout", inputs_stable()) or
+        not a_eq(fixed, scratch_ids(FIXED), "input identities") or
+        not a_eq(emitted, scratch_ids(emitted_names), "emitted C identities") or
+        not a_eq(tools, identities(tool_names, tool_paths), "tool executable identities") or
+        not a_eq(legacy_ids, scratch_ids(legacy_names), "legacy receipt and execution identities") or
+        not a_eq(clean_artifacts, scratch_ids(clean_names), "clean C and link identities") or
+        not a_eq(reverse_artifacts, scratch_ids(reverse_names), "reverse C and link identities") or
+        not a_eq(clean_binding, bound(clean_ids, clean_trace), "clean trace identity") or
+        not a_eq(reverse_binding, bound(reverse_ids, reverse_trace), "reverse trace identity") {
+        return T_FAIL
+    }
+    evidence = measured + "Existing golden accepts both lanes. Both standalone runs exit 0 with identical stdout.\n" +
+        mismatch + shared + clean_artifacts + reverse_artifacts +
+        artifact_id("clean.trace", clean_trace) + artifact_id("reverse.trace", reverse_trace)
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("float_reduction_order")
+    t_start()
+    t_end("replay", run_check())
+    if not s_eq(evidence, "") { out(evidence) }
+    t_done()
+    return 0
+}

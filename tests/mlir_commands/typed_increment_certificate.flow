@@ -5,36 +5,6 @@ import "tools/vs_executable/io.flow"
 import "tools/vs_executable/source.flow"
 import "tools/vs_executable_x86/typed_increment.flow"
 
-# Linux pathname consumers can open a sealed copy of a checked snapshot.
-@cEmbed("#ifdef __linux__
-#include <linux/memfd.h>
-#include <sys/syscall.h>
-#include <fcntl.h>
-#include <unistd.h>
-#ifndef F_ADD_SEALS
-/* Linux UAPI constants hidden by glibc without _GNU_SOURCE. */
-#define F_ADD_SEALS 1033
-#define F_SEAL_SEAL 1
-#define F_SEAL_SHRINK 2
-#define F_SEAL_GROW 4
-#define F_SEAL_WRITE 8
-#endif
-#endif
-static int32_t seal_increment_input(uint8_t *bytes, int64_t len) {
-#ifdef __linux__
-    int fd = (int)syscall(SYS_memfd_create, \"flow-increment-input\", MFD_CLOEXEC | MFD_ALLOW_SEALING);
-    if (fd < 0) return -1;
-    if (flow_cli_write(fd, bytes, len) == len &&
-        fcntl(fd, F_ADD_SEALS, F_SEAL_SEAL | F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE) == 0) return fd;
-    close(fd);
-#endif
-    return -1;
-}")
-
-extern {
-    function seal_increment_input(bytes: ptr<u8>, len: i64) -> i32
-}
-
 export const TYPED_CERT_SOURCE: string = "export function increment(x: u8) -> u8 { return x + 1 }\n"
 
 export function typed_cert_reviewed_source(source: Bytes) -> bool {

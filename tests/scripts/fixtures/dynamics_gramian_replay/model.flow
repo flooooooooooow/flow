@@ -1,0 +1,69 @@
+import "tools/flow_cli/sys.flow"
+import "tools/doc_examples/sha256.flow"
+import std.process { proc_argc, proc_argv }
+
+extern {
+    function printf(fmt: string, ...) -> i32
+}
+
+# A^k B = (k/100, 1/10). Closed forms use integer arithmetic
+# through the rational numerator. The tolerance is absolute and
+# applies only to the fixture's 0..50 binary64 horizon corpus. Decimal
+# coefficients and repeated native operations can round even though the
+# integer numerators are exact. Report the observed error on every clean run.
+const TOLERANCE: f64 = 0.000000000001
+const ROW_BYTES: i32 = 48
+const ROW_COUNT: i32 = 52
+
+function replay_rows(trace: Bytes) -> i32 {
+    if trace.len != ROW_BYTES * ROW_COUNT { return 2 }
+    let mut max_error: f64 = 0.0
+    let mut refuted: bool = false
+    let mut fixture_trace: f64 = 0.0
+    for row in 0..ROW_COUNT {
+        let offset: i32 = row * ROW_BYTES
+        let mut header: [i32; 2]
+        let mut observed: [f64; 5]
+        memcpy(&header[0], &trace.data[offset], 8)
+        memcpy(&observed[0], &trace.data[offset + 8], 40)
+        let kind: i32 = if row == 51 { 1 } else { 0 }
+        let n: i32 = if row == 51 { 50 } else { row }
+        if header[0] != kind or header[1] != n { return 2 }
+        if kind == 1 { fixture_trace = observed[4] }
+        let sum_k: i32 = n * (n - 1) / 2
+        let sum_kk: i32 = n * (n - 1) * (2 * n - 1) / 6
+        let mut numerators: [i32; 5] = [sum_kk, 10 * sum_k, 10 * sum_k, 100 * n, sum_kk + 100 * n]
+        for cell in 0..5 {
+            let expected: f64 = (numerators[cell] as f64) / 10000.0
+            let delta: f64 = observed[cell] - expected
+            let error: f64 = if delta < 0.0 { -delta } else { delta }
+            # Negated comparison rejects NaN and infinity as well.
+            if not refuted and not (error <= TOLERANCE) {
+                printf("kind=%d N=%d cell=%d expected=%.17g observed=%.17g\n", kind, n, cell, expected, observed[cell])
+                refuted = true
+            }
+            if error > max_error { max_error = error }
+        }
+    }
+    printf("generated N=50 trace %.10f\n", fixture_trace)
+    if refuted { return 3 }
+    printf("52 frames, 208 matrix cells, 52 traces; max absolute error %.17g, tolerance %.17g\n", max_error, TOLERANCE)
+    return 0
+}
+
+function main() -> i32 {
+    if proc_argc() != 4 { return 2 }
+    let trace: Bytes = read_bytes(proc_argv(1))
+    if trace.len <= 0 or trace.len > 65536 { return 2 }
+    let hash: string = sha256_hex_bytes(trace.data, trace.len)
+    let baseline: Bytes = read_bytes(proc_argv(2))
+    let offered: Bytes = read_bytes(proc_argv(3))
+    if baseline.len <= 0 or offered.len <= 0 { return 4 }
+    let binding: string = baseline.data as string
+    let record: string = offered.data as string
+    if baseline.len != s_len(binding) or offered.len != s_len(record) or
+        not s_eq(record, binding + "trace-sha256=" + hash + "\n") {
+        return 4
+    }
+    return replay_rows(trace)
+}

@@ -1,0 +1,320 @@
+# Bounded replay of C effect slot restoration around the unchanged fixture.
+import "tools/flow_cli/sys.flow"
+import "tools/doc_examples/sha256.flow"
+import "tests/scripts/harness.flow"
+import std.process { ProcCmd, ProcResult, ProcStrs, proc_spawn, proc_timeout_ms, proc_wait }
+
+extern {
+    function creat(path: string, mode: u32) -> i32
+}
+
+const FIXTURES: string = "tests/scripts/fixtures/c_effects_restore/"
+const SOURCE: string = "tests/cgen/cov_effects_multi.flow"
+const GOLDEN: string = "tests/cgen/cov_effects_multi.expect"
+const CASE_FILES: string = "source.flow golden.expect observe.c replay.flow legacy_driver.flow"
+const FRAME_ERROR: i32 = 2
+const CONTRACT_ERROR: i32 = 3
+const IDENTITY_ERROR: i32 = 4
+
+let mut EVIDENCE: string = ""
+
+function at(name: string) -> string {
+    return t_tmp() + "/" + name
+}
+
+function digest(path: string) -> string {
+    let bytes: Bytes = read_bytes(path)
+    if bytes.len <= 0 { return "" }
+    return sha256_hex_bytes(bytes.data, bytes.len)
+}
+
+function identities(names: string) -> string {
+    let names_list: ptr<ProcStrs> = s_words(names)
+    let mut result: string = ""
+    let mut i: i32 = 0
+    while i < sl_len(names_list) {
+        let name: string = sl_get(names_list, i)
+        let hash: string = digest(at(name))
+        if s_eq(hash, "") {
+            errln("cannot identify " + name)
+            return ""
+        }
+        result = result + name + "-sha256=" + hash + "\n"
+        i = i + 1
+    }
+    return result
+}
+
+function args_with_four(a: string, b: string, c: string, d: string) -> ptr<ProcStrs> {
+    let args: ptr<ProcStrs> = sl_of3(a, b, c)
+    sl_push(args, d)
+    return args
+}
+
+function command(args: ptr<ProcStrs>) -> ptr<ProcCmd> {
+    let c: ptr<ProcCmd> = t_cmd(args)
+    proc_timeout_ms(c, 120000)
+    cmd_no_stdin(c)
+    return c
+}
+
+function expect_status(c: ptr<ProcCmd>, status: i32, label: string) -> bool {
+    if a_eq_int(t_run(c), status, label) { return true }
+    t_cat(t_out())
+    t_cat(t_err())
+    return false
+}
+
+function tool_path(path: string) -> string {
+    if expect_status(command(args_with_four("./flow", "tool", "--path", path)), 0, "build " + path) {
+        return s_trim(read_text(t_out()))
+    }
+    return ""
+}
+
+function golden(adapter: string, cc: string, emitted: string) -> bool {
+    let c: ptr<ProcCmd> = command(args_with_four("./flow", "tool", "tests/cgen/run.flow", "cov_effects_multi"))
+    cmd_env(c, "FLOWC_BIN", adapter)
+    cmd_env(c, "CC", cc)
+    let hash: string = digest(emitted)
+    if not a_true("identify C supplied to golden", not s_eq(hash, "")) { return false }
+    cmd_env(c, "EFFECTS_RESTORE_C", emitted)
+    cmd_env(c, "EFFECTS_RESTORE_C_SHA256", hash)
+    cmd_env(c, "EFFECTS_RESTORE_RECEIPT", at("legacy.receipt"))
+    return expect_status(c, 0, "complete C golden including exit 0") and
+        a_file_is(t_out(), "PASS cov_effects_multi\ncgen goldens: 1 passed, 0 failed\n") and
+        a_file_is(at("legacy.receipt"), hash + "\n")
+}
+
+function emit(driver: string) -> bool {
+    let args: ptr<ProcStrs> = sl_of3("./flow", "tool", "compiler/scripts/flowc_emit.flow")
+    sl_push2(args, SOURCE, at("clean.c"))
+    let c: ptr<ProcCmd> = command(args)
+    cmd_env(c, "FLOWC_BIN", driver)
+    return expect_status(c, 0, "emit unchanged C fixture")
+}
+
+function bound(ids: string, trace: string) -> string {
+    return ids + "trace-sha256=" + digest(trace) + "\n"
+}
+
+function replay(model: string, ids: string, trace: string, offered: string, status: i32, label: string) -> bool {
+    return write_text(at("trusted.binding"), ids) and write_text(at("offered.binding"), offered) and
+        expect_status(command(args_with_four(model, at("trusted.binding"), at("offered.binding"), trace)), status, label)
+}
+
+# Preserve the exact child stdout bytes, including bytes the text harness
+# cannot capture. proc_spawn owns and closes the attached descriptor.
+function capture_stdout(c: ptr<ProcCmd>, path: string, label: string) -> bool {
+    c.out_fd = creat(path, 384)
+    if not a_true("open capture for " + label, c.out_fd >= 0) { return false }
+    let result: ptr<ProcResult> = proc_wait(proc_spawn(c))
+    if a_eq_int(result.exit_code, 0, label) and a_eq(result.stderr, "", label + " stderr") { return true }
+    errln(result.error + result.stderr)
+    return false
+}
+
+function record(stem: string, cc: string) -> string {
+    let files: string = "observe.c " + stem + ".c"
+    let input: string = identities(files)
+    let args: ptr<ProcStrs> = sl_of1(cc)
+    sl_extend(args, s_words("-std=c11 -D_DEFAULT_SOURCE -w -O0"))
+    sl_push(args, "-I" + t_root() + "/runtime")
+    sl_push(args, "-DREPLAY_C=\"" + stem + ".c\"")
+    sl_extend(args, s_words("observe.c -o " + stem + " -lm"))
+    let compile: ptr<ProcCmd> = command(args)
+    cmd_cwd(compile, t_tmp())
+    if s_eq(input, "") or not expect_status(compile, 0, "build same-TU observer for " + stem) {
+        return ""
+    }
+    let executable: string = identities(stem)
+    let observe: ptr<ProcCmd> = command(sl_of1(at(stem)))
+    cmd_cwd(observe, t_tmp())
+    if s_eq(executable, "") or not capture_stdout(observe, at(stem + ".trace"), "observe " + stem) or
+        not a_eq(input, identities(files), "observer input identity after execution") or
+        not a_eq(executable, identities(stem), "observer executable identity after execution") {
+        return ""
+    }
+    return identities(stem + ".c") + executable
+}
+
+function mutations() -> bool {
+    let c: string = read_text(at("clean.c"))
+    let context: string = "  Ledger_record(\"both bound\");\n}\n  _current_Audit_handler = _prev_Audit_handler;\n  }\n  Console_info(\"after inner\");"
+    let restore: string = "  _current_Audit_handler = _prev_Audit_handler;\n"
+    let start: i32 = s_find(c, context, 0)
+    let edit: i32 = s_find(context, restore, 0)
+    if not a_true("unique restore after final Ledger record", start >= 0 and edit >= 0 and
+        s_find(c, context, start + 1) < 0 and s_find(c, "_current_Audit_handler = _prev_Audit_handler;", start + s_len(context)) < 0) {
+        return false
+    }
+    let before: string = s_slice(c, 0, start + edit)
+    let after: string = s_from(c, start + edit + s_len(restore))
+    return write_text(at("omit.c"), before + after) and
+        write_text(at("null.c"), before + "  _current_Audit_handler = NULL;\n" + after)
+}
+
+function legacy_stdout(stem: string, cc: string) -> bool {
+    let binary: string = at(stem + "-legacy")
+    let args: ptr<ProcStrs> = sl_of1(cc)
+    sl_extend(args, s_words("-std=c11 -D_DEFAULT_SOURCE -w -O0 -Iruntime -o"))
+    sl_push2(args, binary, at(stem + ".c"))
+    sl_push(args, "-lm")
+    return expect_status(command(args), 0, "compile standalone " + stem) and
+        capture_stdout(command(sl_of1(binary)), at(stem + ".stdout"), "standalone exit 0 for " + stem)
+}
+
+function refute(model: string, ids: string, bytes: string, status: i32, label: string) -> bool {
+    let trace: string = at("control.trace")
+    return write_text(trace, bytes) and replay(model, ids, trace, bound(ids, trace), status, label)
+}
+
+function controls(model: string, ids: string, trace: string) -> bool {
+    let good: string = read_text(trace)
+    let first: string = "before|0|0|0|NULL|NULL\n"
+    let after: string = "after|0|0|0|NULL|NULL|0\n"
+    let next: string = "before|0|0|1|NULL|NULL\n"
+    let output: string = "[both/i] a\n[both/r] b\n"
+    if not refute(model, ids, s_replace(good, first, "before|0|0|0|unknown|NULL\n"), CONTRACT_ERROR, "unknown Log slot ID") or
+        not refute(model, ids, s_replace(good, after, "after|0|0|0|NULL|unknown|0\n"), CONTRACT_ERROR, "unknown Audit slot ID") or
+        not refute(model, ids, s_replace(good, after, "after|0|0|0|NULL|NULL|1\n"), CONTRACT_ERROR, "nonzero return") or
+        not refute(model, ids, s_replace(good, "[both/r] b\n", "[both/r] c\n"), CONTRACT_ERROR, "wrong effect output") or
+        not refute(model, ids, s_replace(good, output, "[both/r] b\n[both/i] a\n"), CONTRACT_ERROR, "reordered effects") or
+        not refute(model, ids, s_replace(good, output, "[both/i] a\n"), FRAME_ERROR, "missing effect line") or
+        not refute(model, ids, s_replace(good, after, ""), FRAME_ERROR, "missing snapshot") or
+        not refute(model, ids, s_replace(good, after, after + next), FRAME_ERROR, "extra snapshot") or
+        not refute(model, ids, s_replace(good, after + next, after + first), FRAME_ERROR, "duplicate snapshot") or
+        not refute(model, ids, s_replace(good, after + next, next + after), FRAME_ERROR, "reordered snapshots") or
+        not refute(model, ids, s_replace(good, "end|18", "end|17"), FRAME_ERROR, "wrong call count") or
+        not refute(model, ids, s_replace(good, "flow-c-effects-restore|1", "flow-c-effects-restore|2"), FRAME_ERROR, "wrong frame version") or
+        not refute(model, ids, good + "\n", FRAME_ERROR, "trailing newline after end") or
+        not refute(model, ids, s_slice(good, 0, s_len(good) - 1), FRAME_ERROR, "missing final newline") {
+        return false
+    }
+    let binary_tail: string = at("binary-tail.trace")
+    if not write_bytes(binary_tail, good as ptr<u8>, s_len(good) as i64 + 1) or
+        not replay(model, ids, binary_tail, bound(ids, binary_tail), FRAME_ERROR, "trailing NUL") {
+        return false
+    }
+    let binding: string = bound(ids, trace)
+    if not replay(model, ids, trace, binding + "\n", IDENTITY_ERROR, "trailing binding bytes") {
+        return false
+    }
+    let entries: ptr<ProcStrs> = s_lines(binding)
+    for i in 0 to sl_len(entries) {
+        let entry: string = sl_get(entries, i)
+        let key: string = s_slice(entry, 0, s_find_byte(entry, 61, 0) + 1)
+        if not replay(model, ids, trace, s_replace(binding, entry, key + sha256_hex("stale " + key)),
+            IDENTITY_ERROR, "stale " + key) {
+            return false
+        }
+    }
+    return true
+}
+
+function tool_ids(driver: string, cc: string, model: string, adapter: string) -> string {
+    let hashes: ptr<ProcStrs> = sl_of3(digest(driver), digest(cc), digest(model))
+    sl_push(hashes, digest(adapter))
+    let names: ptr<ProcStrs> = s_words("flowc cc replay legacy-driver")
+    let mut ids: string = ""
+    for i in 0 to sl_len(names) {
+        if s_eq(sl_get(hashes, i), "") { return "" }
+        ids = ids + sl_get(names, i) + "-sha256=" + sl_get(hashes, i) + "\n"
+    }
+    return ids
+}
+
+function run_check() -> i32 {
+    let need: i32 = t_need("cc")
+    if need != T_PASS { return need }
+    let cc: string = which("cc")
+    if not copy_file(SOURCE, at("source.flow")) or not copy_file(GOLDEN, at("golden.expect")) or
+        not copy_file(FIXTURES + "observe.c", at("observe.c")) or
+        not copy_file(FIXTURES + "replay.flow", at("replay.flow")) or
+        not copy_file(FIXTURES + "legacy_driver.flow", at("legacy_driver.flow")) {
+        return T_FAIL
+    }
+    let fixed: string = identities(CASE_FILES)
+    if s_eq(fixed, "") or
+        not expect_status(command(sl_of3("./flow", "tool", "compiler/scripts/flowc_host.flow")), 0, "build host flowc") {
+        return T_FAIL
+    }
+    let driver: string = s_trim(read_text(t_out()))
+    let model: string = tool_path(FIXTURES + "replay.flow")
+    let adapter: string = tool_path(FIXTURES + "legacy_driver.flow")
+    let tools: string = tool_ids(driver, cc, model, adapter)
+    if s_eq(tools, "") or not emit(driver) or not mutations() or
+        not golden(adapter, cc, at("clean.c")) or not golden(adapter, cc, at("omit.c")) or
+        not legacy_stdout("clean", cc) or not legacy_stdout("omit", cc) or
+        not a_true("standalone stdout is byte-identical",
+            not s_eq(digest(at("clean.stdout")), "") and same_bytes(at("clean.stdout"), at("omit.stdout"))) {
+        return T_FAIL
+    }
+
+    let shared: string = fixed + tools
+    let legacy_files: string = "clean-legacy omit-legacy clean.stdout omit.stdout"
+    let legacy: string = identities(legacy_files)
+    if s_eq(legacy, "") { return T_FAIL }
+    let clean_link: string = record("clean", cc)
+    let clean_ids: string = shared + clean_link
+    let clean_trace: string = at("clean.trace")
+    let clean_binding: string = bound(clean_ids, clean_trace)
+    if s_eq(clean_link, "") or not replay(model, clean_ids, clean_trace, clean_binding, 0, "accept clean restoration") or
+        not a_file_is(t_out(), "18 calls, 36 ordered snapshots, 72 slot IDs, 198 ordered effect lines, 18 zero returns\n") {
+        return T_FAIL
+    }
+    let counts: string = read_text(t_out())
+    if not controls(model, clean_ids, clean_trace) { return T_FAIL }
+
+    let omit_link: string = record("omit", cc)
+    let omit_ids: string = shared + omit_link
+    let omit_trace: string = at("omit.trace")
+    let omit_binding: string = bound(omit_ids, omit_trace)
+    if s_eq(omit_link, "") or
+        not replay(model, clean_ids, omit_trace, clean_binding, IDENTITY_ERROR, "omitted restore trace with clean binding") or
+        not replay(model, omit_ids, omit_trace, omit_binding, CONTRACT_ERROR, "reject omitted final Audit restoration") or
+        not a_file_is(t_err(), "NULL/NULL after rep=0 Audit: expected NULL, observed Ledger\n") {
+        return T_FAIL
+    }
+    let omitted: string = read_text(t_err())
+    let null_link: string = record("null", cc)
+    let null_ids: string = shared + null_link
+    let null_trace: string = at("null.trace")
+    let null_binding: string = bound(null_ids, null_trace)
+    if s_eq(null_link, "") or
+        not replay(model, null_ids, null_trace, null_binding, CONTRACT_ERROR, "reject hard-coded NULL Audit restoration") or
+        not a_file_is(t_err(), "NULL/Ledger after rep=0 Audit: expected Ledger, observed NULL\n") {
+        return T_FAIL
+    }
+    let cleared: string = read_text(t_err())
+    if not a_eq(fixed, identities(CASE_FILES), "fixture snapshot identities") or
+        not a_true("checkout inputs match snapshots", same_bytes(SOURCE, at("source.flow")) and
+            same_bytes(GOLDEN, at("golden.expect")) and same_bytes(FIXTURES + "observe.c", at("observe.c")) and
+            same_bytes(FIXTURES + "replay.flow", at("replay.flow")) and
+            same_bytes(FIXTURES + "legacy_driver.flow", at("legacy_driver.flow"))) or
+        not a_eq(tools, tool_ids(driver, cc, model, adapter), "tool executable identities") or
+        not a_eq(legacy, identities(legacy_files), "standalone executable and stdout identities") or
+        not a_eq(clean_link + omit_link + null_link, identities("clean.c clean omit.c omit null.c null"), "C and observer identities") or
+        not a_eq(clean_binding, bound(clean_ids, clean_trace), "clean trace identity") or
+        not a_eq(omit_binding, bound(omit_ids, omit_trace), "omission trace identity") or
+        not a_eq(null_binding, bound(null_ids, null_trace), "NULL substitution trace identity") {
+        return T_FAIL
+    }
+
+    EVIDENCE = counts + "C golden accepts clean C and omitted restore; standalone stdout is byte-identical and both exit 0\n" +
+        "Omitted restore: " + omitted + "NULL substitution: " + cleared + shared +
+        legacy +
+        clean_link + "clean.trace-sha256=" + digest(clean_trace) + "\n" +
+        omit_link + "omit.trace-sha256=" + digest(omit_trace) + "\n" +
+        null_link + "null.trace-sha256=" + digest(null_trace) + "\n"
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("c_effects_restore")
+    t_start()
+    t_end("replay", run_check())
+    if not s_eq(EVIDENCE, "") { out(EVIDENCE) }
+    t_done()
+    return 0
+}

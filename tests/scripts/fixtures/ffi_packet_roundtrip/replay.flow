@@ -1,0 +1,123 @@
+# Independent finite model. Only the named scalar fields enter the transcript.
+import "tools/flow_cli/sys.flow"
+import "tools/doc_examples/sha256.flow"
+import std.process { ProcStrs, proc_args }
+
+const FRAME: i32 = 2
+const CONTRACT: i32 = 3
+const IDENTITY: i32 = 4
+
+const LAYOUT: string = "layout|Packet=32/8|id=0|x=8|tag=16|p=20|p.x=20|p.y=24|Vec2=8/4|Vec2.x=0|Vec2.y=4|Shape=4/4|Shape.tag=0|Circle=0|Square=1"
+
+function hex_bits(value: u64, width: i32) -> string {
+    let digits: string = "0123456789abcdef"
+    let mut rendered: string = ""
+    for digit in 0..width {
+        let shift: i32 = (width - 1 - digit) * 4
+        let nibble: i32 = ((value >> shift) & (15 as u64)) as i32
+        rendered = rendered + s_slice(digits, nibble, nibble + 1)
+    }
+    return rendered
+}
+
+# The only nonzero f64 inputs are normal finite values whose doubled
+# results stay normal. Raising their exponent preserves sign and mantissa.
+function double_bits(value: u64) -> u64 {
+    if (value & 0x7fffffffffffffff) == 0 { return value }
+    return value + 0x0010000000000000
+}
+
+function mismatch(place: string, expected: string, actual: string) -> i32 {
+    errln(place + ": expected " + expected + ", observed " + actual)
+    return CONTRACT
+}
+
+function check_lane(path: string, lane: string) -> i32 {
+    let bytes: Bytes = read_bytes(path)
+    if bytes.len <= 0 or bytes.len > 4096 { return FRAME }
+    let trace: string = bytes.data as string
+    if bytes.len != s_len(trace) or not s_ends(trace, "\n") { return FRAME }
+    let rows: ptr<ProcStrs> = s_lines(trace)
+    if sl_len(rows) != 15 or not s_eq(sl_get(rows, 0), "packet-roundtrip-v1|" + lane) or
+        not s_eq(sl_get(rows, 14), "end|" + lane) { return FRAME }
+
+    let layout: string = sl_get(rows, 1)
+    if not s_eq(layout, LAYOUT) { return mismatch(lane + "/layout", LAYOUT, layout) }
+
+    let ids: array<u64, 4> = [4, 0x100000013, 0xfffffffffffffffe, 0]
+    let scalars: array<u64, 4> = [0x3ff8000000000000, 0xc002000000000000, 0, 0x8000000000000000]
+    let tags: array<i32, 4> = [0, 1, 1, 0]
+    let px: array<u64, 4> = [0x40400000, 0xc0f00000, 0x80000000, 0x3f000000]
+    let py: array<u64, 4> = [0x40800000, 0x3f000000, 0, 0xbf800000]
+    let phases: ptr<ProcStrs> = s_words("before after result")
+    let names: ptr<ProcStrs> = s_words("id x tag p.x p.y")
+    for index in 0..4 {
+        for phase_index in 0..3 {
+            let phase: string = sl_get(phases, phase_index)
+            let fields: ptr<ProcStrs> = s_split(sl_get(rows, 2 + index * 3 + phase_index), 124)
+            if sl_len(fields) != 7 or not s_eq(sl_get(fields, 0), s_itoa(index)) or
+                not s_eq(sl_get(fields, 1), phase) { return FRAME }
+
+            let mut id: u64 = ids[index]
+            let mut x: u64 = scalars[index]
+            if phase_index == 2 {
+                id = id + 1
+                x = double_bits(x)
+            }
+            let expected: array<string, 5> = [
+                hex_bits(id, 16), hex_bits(x, 16), s_itoa(tags[index]),
+                hex_bits(px[index], 8), hex_bits(py[index], 8)
+            ]
+            for field in 0..5 {
+                let name: string = sl_get(names, field)
+                let prefix: string = name + "="
+                let observed: string = sl_get(fields, field + 2)
+                if not s_starts(observed, prefix) { return FRAME }
+                let value: string = s_slice(observed, s_len(prefix), s_len(observed))
+                if not s_eq(value, expected[field]) {
+                    return mismatch(lane + "/" + s_itoa(index) + "/" + phase + " " + name,
+                        expected[field], value)
+                }
+            }
+        }
+    }
+    outln(lane + " lane: 4 calls, 12 packet rows, 60 named scalar observations, 1 layout row")
+    return 0
+}
+
+function trace_id(path: string) -> string {
+    let bytes: Bytes = read_bytes(path)
+    if bytes.len <= 0 { return "" }
+    return sha256_hex_bytes(bytes.data, bytes.len)
+}
+
+function main() -> i32 {
+    let args: ptr<ProcStrs> = proc_args()
+    let lanes: i32 = sl_len(args) - 2
+    if lanes != 1 and lanes != 2 { return FRAME }
+    let trusted_bytes: Bytes = read_bytes(sl_get(args, 0))
+    let candidate_bytes: Bytes = read_bytes(sl_get(args, 1))
+    if trusted_bytes.len <= 0 or candidate_bytes.len <= 0 { return IDENTITY }
+    let trusted: string = trusted_bytes.data as string
+    let candidate: string = candidate_bytes.data as string
+    if trusted_bytes.len != s_len(trusted) or candidate_bytes.len != s_len(candidate) { return IDENTITY }
+
+    let c: string = sl_get(args, 2)
+    let c_id: string = trace_id(c)
+    if s_eq(c_id, "") { return IDENTITY }
+    let mut expected: string = trusted + "c-trace-sha256=" + c_id + "\n"
+    let rust: string = sl_get(args, 3)
+    if lanes == 2 {
+        let rust_id: string = trace_id(rust)
+        if s_eq(rust_id, "") { return IDENTITY }
+        expected = expected + "rust-trace-sha256=" + rust_id + "\n"
+    }
+    if not s_eq(candidate, expected) { return IDENTITY }
+    let status: i32 = check_lane(c, "c")
+    if status != 0 or lanes == 1 { return status }
+    let rust_status: i32 = check_lane(rust, "rust")
+    if rust_status == 0 {
+        outln("8 calls, 24 packet rows, 120 named scalar observations, 2 layout rows")
+    }
+    return rust_status
+}

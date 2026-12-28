@@ -1,0 +1,5 @@
+export function byte_distance(left: u8, right: u8) -> u8 {
+    let distance: u8 = left - right
+    therefore right == right
+    return distance
+}

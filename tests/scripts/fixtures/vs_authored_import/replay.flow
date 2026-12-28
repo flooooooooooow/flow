@@ -1,0 +1,45 @@
+import "tests/mlir_commands/typed_increment_certificate_format.flow"
+import "tests/scripts/fixtures/vs_authored_import/build.flow"
+import "tests/scripts/fixtures/vs_authored_import/model.flow"
+import "tests/scripts/fixtures/vs_executable_x86/authored_llvm.flow"
+import "tools/flow_cli/sys.flow"
+import "tools/vs_executable/io.flow"
+import std.process { proc_argc, proc_argv }
+
+function replay(e: ptr<ImportEvidence>, directory: string) -> i32 {
+    let claimed: ImportStages = ImportStages {
+        mlir: snapshot(directory + IMPORT_MLIR, TYPED_CERT_INPUT_CAP),
+        llvm: snapshot(directory + IMPORT_LLVM, AUTHORED_LLVM_CAP),
+    }
+    let receipt: Bytes = snapshot(directory + IMPORT_RECEIPT, IMPORT_RECORD_CAP)
+    let header: string = import_header(e, claimed)
+    let size: i64 = s_len(header) as i64
+    if claimed.mlir.len <= 0 || claimed.llvm.len <= 0 || receipt.len < size ||
+        memcmp(receipt.data, header as ptr<u8>, size) != 0 { return reject("evidence identity differed") }
+    let work: string = mktemp_dir_default()
+    if work == "" { return reject("could not create private replay directory") }
+    defer rm_rf(work)
+    let mut fresh: ImportStages
+    if !import_build(e, work, &fresh) || !typed_cert_same(fresh.mlir, claimed.mlir) ||
+        !typed_cert_same(fresh.llvm, claimed.llvm) { return reject("fresh compiler artifacts differed") }
+    let rows: Bytes = Bytes { data: &receipt.data[size], len: receipt.len - size }
+    let error: string = import_model(&e.closure, fresh.mlir, fresh.llvm, rows)
+    if error != "" {
+        if s_starts(error, "unsupported") || s_starts(error, "receipt") { return reject(error) }
+        outln("refuted: " + error)
+        return 1
+    }
+    outln("replayed: " + e.closure.functions[0].symbol + " " + s_itoa(e.closure.count * IMPORT_DOMAIN) +
+        " function inputs and " + s_itoa((e.closure.count - 1) * IMPORT_DOMAIN) +
+        " call arguments at each of source, typed MLIR and raw LLVM")
+    return 0
+}
+
+function main() -> i32 {
+    if proc_argc() != 5 { return reject("expected SOURCE_ROOT APPROVED_CONTRACT COMPILER EVIDENCE_DIR") }
+    if uname_s() != "Linux" || uname_m() != "x86_64" { return reject("expected native Linux x86-64") }
+    let mut evidence: ImportEvidence
+    let error: string = import_evidence(proc_argv(1), proc_argv(2), proc_argv(3), "/proc/self/exe", &evidence)
+    if error != "" { return reject(error) }
+    return replay(&evidence, proc_argv(4))
+}

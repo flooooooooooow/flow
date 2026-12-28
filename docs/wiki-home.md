@@ -1,34 +1,53 @@
 <div class="wiki-hero">
 
 <h1 class="wiki-hero-brand">Flow</h1>
-<p class="wiki-hero-eyebrow">v2.0.0 · systems through time</p>
+<p class="wiki-hero-eyebrow">v2.0.0 · compiled systems language</p>
 
-<p class="wiki-hero-title">Write with effects.<br>Compile like C.</p>
+<p class="wiki-hero-title">The model is<br>the program.</p>
 
 <p class="wiki-hero-lead">
-A statically typed language where evolution through time is the primary
-abstraction: dynamics, algebraic effects, and built-in autodiff on dual
-C / MLIR backends.
+Flow is a compiled language for systems that evolve through time.
+Write a simulation or audio model as typed state and equations, then run it
+as a native program. Ordinary functions and C interop handle the rest of
+the application.
 </p>
 
 <div class="wiki-hero-actions">
-  <a href="start-here.md" class="wiki-cta wiki-cta-primary">Start here</a>
-  <a href="demos/overview.md" class="wiki-cta">Showcase</a>
-  <a href="effects-showcase.md" class="wiki-cta">Effects &amp; capabilities</a>
+  <a href="book/07-from-updates-to-flows.md" class="wiki-cta wiki-cta-primary">Run your first model</a>
+  <a href="guides/README.md" class="wiki-cta">Build</a>
   <a href="getting-started.md" class="wiki-cta">Install</a>
-  <a href="tutorials/index.html" class="wiki-cta">Interactive tutorials</a>
+  <a href="language/README.md" class="wiki-cta">Reference</a>
 </div>
 
-<pre class="wiki-hero-code"><code class="language-flow">flow Pendulum {
+<pre class="wiki-hero-code"><code class="language-flow">extern {
+    function sin(x: f64) -> f64
+}
+
+flow Pendulum {
     state angle: f64 = 0.5
     state velocity: f64 = 0.0
     param damping: f64 = 0.3
 
     angle evolves as velocity
     velocity evolves as -9.81 * sin(angle) - damping * velocity
+}
+
+function main() -> i32 {
+    let mut p: Pendulum = Pendulum_new()
+    for step in 0..10000 {
+        Pendulum_step(&amp;p, 0.001)
+    }
+    printf("angle after 10 seconds: %.4f rad\n", p.angle)
+    return 0
 }</code></pre>
 
+<p>Save as <code>pendulum.flow</code> and run <code>flow run pendulum.flow</code>.
+<a href="book/07-from-updates-to-flows.md">From update loops to flows</a>.</p>
+
 </div>
+
+<p>Flow has a self-hosted compiler with a portable C backend. GPU and MLIR paths
+are available as <a href="../STABILITY.md">Experimental surfaces</a>.</p>
 
 <div class="wiki-stat-row" aria-label="Documentation at a glance">
 <span><strong>19</strong> book chapters</span>
@@ -41,73 +60,33 @@ C / MLIR backends.
 
 ## Documentation
 
-Choose a path by what you want to do. Learning, reference material, interactive examples and project information have distinct entry points.
+Choose a destination for your next task.
 
 <nav class="wiki-doc-index" aria-label="Documentation sections">
 
-<a class="wiki-doc" href="README.md">
-<strong>Documentation guide</strong>
-<span>Find the right learning path, language reference, live environment or contribution guide without browsing the entire sidebar.</span>
+<a class="wiki-doc" href="getting-started.md">
+<strong>Start</strong>
+<span>Install Flow and run a first program.</span>
 </a>
 
 <a class="wiki-doc" href="book/README.md">
-<strong>The Flow Book</strong>
-<span>Guided chapters from first program through effects, evolution, autodiff, and media.</span>
+<strong>Learn</strong>
+<span>Follow the book and practise with chapter exercises.</span>
 </a>
 
-<a class="wiki-doc" href="tutorials/index.html">
-<strong>Interactive tutorials</strong>
-<span>Browser lessons with a live runner: beginner tracks through graphics, shaders, and RT audio.</span>
+<a class="wiki-doc" href="guides/README.md">
+<strong>Build</strong>
+<span>Find guides for simulations, audio, graphics, GPU work, ML, and systems.</span>
 </a>
 
-<a class="wiki-doc" href="getting-started.md">
-<strong>Install &amp; quick start</strong>
-<span>Clone, compile <code>hello_world</code>, open a native window, run the test suite.</span>
+<a class="wiki-doc" href="language/README.md">
+<strong>Reference</strong>
+<span>Look up language rules, library functions, and commands.</span>
 </a>
 
-<a class="wiki-doc" href="start-here.md">
-<strong>Start here (beginners)</strong>
-<span>Zero-to-running path for people new to programming or new to Flow.</span>
-</a>
-
-<a class="wiki-doc" href="effects-showcase.md">
-<strong>Effects &amp; capabilities cookbook</strong>
-<span>24 concrete patterns: handler swaps, nested scopes, multi-effect capabilities, DI, testing, strict rows, state policy, retry, timeout, and async.</span>
-</a>
-
-<a class="wiki-doc" href="demos/overview.md">
-<strong>Demo showcase</strong>
-<span>A visual front door into shaders, games, 3D, morphogenesis, neuroscience, planets, evolution and live WASM.</span>
-</a>
-
-<a class="wiki-doc" href="language/spec-index.md">
-<strong>Language reference</strong>
-<span>Spec index, syntax, types, modules, grammar, spans, WASM, graphics.</span>
-</a>
-
-<a class="wiki-doc" href="library/stdlib-reference.md">
-<strong>Standard library</strong>
-<span>Core APIs, autodiff, audio DSP, RT safety, and memory helpers.</span>
-</a>
-
-<a class="wiki-doc" href="DEVELOPMENT.md">
-<strong>CLI &amp; tooling</strong>
-<span>Commands, LSP, targets, and how to work on the compiler itself.</span>
-</a>
-
-<a class="wiki-doc" href="vision.md">
-<strong>Vision</strong>
-<span>Why evolution is the primary abstraction, and what that buys you at compile time.</span>
-</a>
-
-<a class="wiki-doc" href="comparison.md">
-<strong>Comparison</strong>
-<span>Flow vs C, Rust, Zig, Mojo, and the MATLAB / Simulink lane.</span>
-</a>
-
-<a class="wiki-doc" href="third-party/flow-verify.md">
-<strong>Optional proofs</strong>
-<span>flow-verify is third-party. Useful for formal claims; not required to write Flow.</span>
+<a class="wiki-doc" href="project/README.md">
+<strong>Contribute</strong>
+<span>Work on the compiler, documentation, or project tools.</span>
 </a>
 
 </nav>
@@ -184,20 +163,21 @@ flow Pendulum {
 </div>
 
 <div class="wiki-showcase-item">
-<p class="wiki-showcase-label">Built-in autodiff</p>
-<p class="wiki-showcase-desc">Forward mode with dual numbers built into the language rather than a bolted-on library.</p>
+<p class="wiki-showcase-label">Automatic differentiation</p>
+<p class="wiki-showcase-desc">The standard library carries values and derivatives through dual-number operations. Gradient code generation and ML examples cover further training paths.</p>
 
-```flow-pseudocode
-function quadratic(x: Dual, a: f32, b: f32, c: f32) -> Dual {
-    return a * x * x + b * x + c
+```flow
+import "stdlib/autodiff.flow"
+
+function main() -> i32 {
+    let x: Dual = dual_var(3.0)
+    let y: Dual = dual_sq(x)
+    printf("x*x = %.1f, derivative = %.1f\n", y.val, y.grad)
+    return 0
 }
-
-let x: Dual = dx(2.0)
-let q: Dual = quadratic(x, 2.0, 3.0, 1.0)
-# q.val = 15, q.grad = 11
 ```
 
-<p class="wiki-showcase-more"><a href="library/autodiff-guide.md">Autodiff guide →</a></p>
+<p class="wiki-showcase-more"><a href="library/autodiff.md">Autodiff guide →</a></p>
 </div>
 
 </div>
@@ -268,7 +248,7 @@ cd flow
 ./flow test --strict --tier2                    # type-check + corpus
 ```
 
-More detail: [Quick start](getting-started.md) · [CLI reference](DEVELOPMENT.md) · [Start here](start-here.md)
+More detail: [Quick start](getting-started.md) · [CLI reference](book/appendix-c-command-reference.md) · [Terminal help](start-here.md)
 
 Everyday commands:
 

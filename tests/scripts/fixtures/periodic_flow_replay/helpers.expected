@@ -1,0 +1,12 @@
+struct Counter { t: f64, ticks: f64, __every_0_acc: i64 }
+@flow_api function Counter_new() -> Counter { let mut __self: Counter = Counter { t: 0.0, ticks: 0.0, __every_0_acc: 0 }; Counter_init(&__self); return __self; }
+@flow_api function Counter_init(self: ptr<Counter>) -> void { self.t = 0.0; self.ticks = 0.0; self.__every_0_acc = 0; }
+@flow_api function Counter_derivs(self: ptr<Counter>, d_t: ptr<f64>) -> void { d_t[0] = 1.0; }
+@flow_api function Counter_step(self: ptr<Counter>, dt: f64) -> void { let mut d_t: f64 = 0.0; Counter_derivs(self, &d_t); self.t = self.t + d_t * dt; let __dt_ns: i64 = ((dt * 1000000000.0) as i64); self.__every_0_acc = self.__every_0_acc + __dt_ns; let mut __every_0_n: i64 = 0; while self.__every_0_acc >= 10000000 && __every_0_n < 1024 { self.__every_0_acc = self.__every_0_acc - 10000000; __every_0_n = __every_0_n + 1; let __tick_0_ticks: f64 = self.ticks + 1.0; self.ticks = __tick_0_ticks; } }
+@flow_api function Counter_default_dt() -> f64 { return 0.001; }
+struct Swap { a: f64, b: f64, __every_0_acc: i64 }
+@flow_api function Swap_new() -> Swap { let mut __self: Swap = Swap { a: 0.0, b: 0.0, __every_0_acc: 0 }; Swap_init(&__self); return __self; }
+@flow_api function Swap_init(self: ptr<Swap>) -> void { self.a = 1.0; self.b = 2.0; self.__every_0_acc = 0; }
+@flow_api function Swap_derivs(self: ptr<Swap>) -> void { }
+@flow_api function Swap_step(self: ptr<Swap>, dt: f64) -> void { let __dt_ns: i64 = ((dt * 1000000000.0) as i64); self.__every_0_acc = self.__every_0_acc + __dt_ns; let mut __every_0_n: i64 = 0; while self.__every_0_acc >= 10000000 && __every_0_n < 1024 { self.__every_0_acc = self.__every_0_acc - 10000000; __every_0_n = __every_0_n + 1; let __tick_0_a: f64 = self.b; let __tick_0_b: f64 = self.a; self.a = __tick_0_a; self.b = __tick_0_b; } }
+@flow_api function Swap_default_dt() -> f64 { return 0.001; }

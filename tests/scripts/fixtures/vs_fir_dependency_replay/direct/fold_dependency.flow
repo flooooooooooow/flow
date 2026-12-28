@@ -1,0 +1,1 @@
+export function imported_sum() -> i32 { return 254 + 1 }

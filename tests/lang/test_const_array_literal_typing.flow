@@ -1,0 +1,18 @@
+const U8_TABLE: [u8; 2] = [256, 300]
+const F64_U64_MAX: [f64; 1] = [0xffffffffffffffff]
+const I128_U64_MAX: [i128; 1] = [18446744073709551615]
+const F64_NEG_ZERO_INT: [f64; 1] = [-0]
+
+function main() -> i32 {
+    if U8_TABLE[0] != 0 or U8_TABLE[1] != 44 { return 1 }
+    let mut fcopy: [f64; 1] = F64_U64_MAX
+    if F64_U64_MAX[0] != fcopy[0] { return 2 }
+    if F64_U64_MAX[0] <= 0.0 { return 3 }
+    let mut icopy: [i128; 1] = I128_U64_MAX
+    if I128_U64_MAX[0] != icopy[0] { return 4 }
+    if I128_U64_MAX[0] <= 0 { return 5 }
+    if 1.0 / F64_NEG_ZERO_INT[0] < 0.0 { return 6 }
+    let mut zcopy: [f64; 1] = F64_NEG_ZERO_INT
+    if 1.0 / zcopy[0] < 0.0 { return 7 }
+    return 0
+}

@@ -1,20 +1,25 @@
 # Flow Plugins: Schur Lattice in Native Audio
 
+The source lives in `plugins/`. The relative symlink at `apps/plugins` keeps older build paths working. Use `plugins/` directly on checkouts with symlinks disabled.
+
 Two audio plugins for macOS, built with JUCE 8: **Schur Phase** and **Phase Align**. Both are native implementations of the many-pole Schur-lattice all-pass filter that the Flow project develops across the whole stack. This is the "juce rewrite" step: what began as research math and Flow code now runs in a DAW as real VST3/AU/Standalone plugins.
 
 ```
 plugins/
+├── FlowPlugin.cmake        # JUCE dependency and plugin targets
+├── shared/                 # toolbar, presets and validation
+│   ├── SchurLookAndFeel.h  # controls and palette
+│   ├── ResponseScope.h     # display modes, log axis and spectrum plot
+│   ├── SpectrumEngine.h    # FFT and magnitude smoothing
+│   ├── CorrelationMeter.h  # L/R correlation meter
+│   └── AudioTap.h          # lock-free post-processing tap
 ├── SchurPhaser/            # many-pole spectral all-pass phaser (modulation)
 │   ├── Source/
 │   │   ├── SchurLatticeDSP.{h,cpp}   # shared DSP engine (also used by PhaseAlign)
 │   │   ├── PluginProcessor.{h,cpp}   # APVTS, presets, audio-thread design
 │   │   ├── PluginEditor.cpp          # controls + visualiser wiring
-│   │   ├── PhaseScope.{h,cpp}        # 417-line spectrum/phase/scope UI
-│   │   ├── PluginTopBar.h            # shared look-and-feel + bypass/AB bar
-│   │   ├── SchurLookAndFeel.h        # custom paint (knobs, panel, graphs)
-│   │   ├── SpectrumEngine.h          # FFT/magnitude analysis for the scope
-│   │   ├── CorrelationMeter.h        # L/R correlation meter
-│   │   └── AudioTap.h                # lock-free post-processing tap
+│   │   ├── PhaseScope.{h,cpp}        # modulated response and notch overlay
+│   │   └── PluginTopBar.h            # bypass and A/B bar
 │   └── tests/dsp_test.cpp            # correctness tests, no JUCE needed
 └── PhaseAlign/             # corrective phase rotator + time alignment
     └── Source/
@@ -87,27 +92,59 @@ A corrective phase rotator with time alignment, for fixing phase cancellation on
 
 ## Build
 
-**Schur Phase** builds from this tree. It needs CMake 3.22+, a C++17 toolchain, and the JUCE framework fetched via CMake's `FetchContent` (pinned to `8.0.6`). It also links the shared `TopBar` component from the Quilio SDK, which lives outside this repo:
+Both plugins use CMake 3.22 or later and a C++17 compiler. CMake fetches JUCE 8.0.6.
+For a local JUCE checkout, add `-DFETCHCONTENT_SOURCE_DIR_JUCE=/path/to/JUCE`.
+
+The shared toolbar stores A/B settings per instance. Save and Load use
+`.schurphaser` or `.phasealign` files with normalized parameter values.
+
+### Choose the Schur engine
+
+The default build uses the source snapshot in `SchurPhaser/Source`.
+Both plugins link the same static library. The build makes no request for a
+separate DSP repository.
+
+To use a local checkout, add `-DFLOW_DSP_DIR=/path/to/flow-dsp` when
+configuring. CMake compares the header and implementation in `native/schur`
+with the bundled files before linking the local `flow_dsp::schur` target.
+An incomplete or different checkout stops configuration. Pass
+`-DFLOW_DSP_DIR=` to return to the bundled engine.
+
+### Validate both plugins on macOS
+
+Install pluginval in Applications or pass its executable path with
+`-DPLUGINVAL_EXECUTABLE=/path/to/pluginval`. Run these commands from the repository root.
 
 ```bash
-cmake -S plugins/SchurPhaser -B build/schur -DCMAKE_BUILD_TYPE=Release -DQUILIO_SDK=/path/to/QuilioSDK
-cmake --build build/schur --config Release
+cmake -S plugins -B build/plugins -DCMAKE_BUILD_TYPE=Release \
+  -DFLOW_COPY_PLUGINS=OFF -DFLOW_PLUGIN_TESTS=ON -DFLOW_PLUGINVAL=ON
+cmake --build build/plugins --config Release --target check_plugins
 ```
 
-`QUILIO_SDK` defaults to `/Users/abhishekshivakumar/vstplugins/QuilioSDK`; point it at your own checkout.
+CTest checks the Schur engine and exercises each editor offscreen. It loads each AU from the build directory
+and runs pluginval at level 5 on each VST3 with GUI tests disabled.
+Omit `-DFLOW_PLUGINVAL=ON` to run only the processor and editor tests.
 
-**Phase Align** currently does not build from this repo on its own. Its `CMakeLists.txt` references shared UI sources (`quilio/UndoTree.cpp`, `quilio/ABSystem.cpp`, `quilio/PresetManager.cpp`, `quilio/TopBar.cpp`) under `SchurPhaser/Source/quilio/`, and that folder is not tracked here. Restore it from the Quilio SDK tree before building.
+### Build for installation
+
+Use a separate build directory for normal release builds. To build one plugin,
+replace `plugins` after `-S` with `plugins/SchurPhaser` or `plugins/PhaseAlign`.
+
+```bash
+cmake -S plugins -B build/release -DCMAKE_BUILD_TYPE=Release
+cmake --build build/release --config Release
+```
 
 Install targets:
 
 - AU: `~/Library/Audio/Plug-Ins/Components/`
 - VST3: `~/Library/Audio/Plug-Ins/VST3/`
-- Standalone app under `build/<name>_artefacts/Release/Standalone/`
+- Standalone apps under `build/release/<name>/<name>_artefacts/Release/Standalone/`
 
 ## What's done so far
 
 - Shared JUCE-independent DSP engine, ported from the Flow stdlib, with passing correctness tests
-- Schur Phase builds as VST3, AU, and Standalone on macOS; Phase Align builds once its `quilio/` sources are restored
+- Both projects define VST3, AU and Standalone targets on macOS
 - Full APVTS parameter automation, factory presets, and state save/restore
 - Audio-thread-safe design rebuilds (in-place coefficient updates, no state reset) and per-sample smoothing so parameter moves stay zipper-free
 - Lock-free UI snapshot: the editor polls atomics to animate the scope without touching the audio thread
@@ -117,5 +154,4 @@ Install targets:
 ## Known gaps
 
 - Plugin builds are only validated on macOS; the Windows/Linux matrix is not wired up
-- `PhaseAlign` depends on a `quilio/` shared-source folder under `SchurPhaser/Source/` that is not tracked in this repo, so it does not build from a fresh checkout
 - The DSP correctness test runs in CI (`plugin-dsp` job) whenever `plugins/**` changes; full plugin builds are not yet in CI

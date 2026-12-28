@@ -1,0 +1,13 @@
+import "dependency.flow"
+
+# Capacity-one legacy smoke cannot detect a suppressed sender tail advance.
+# References force the generic native instantiations to be emitted.
+function main() -> i32 {
+    let mut ch: Chan<i32> = channel_new<i32>(1)
+    let mut got: i32 = 0
+    if !channel_try_send<i32>(&ch, 11) { return 1 }
+    if !channel_try_recv<i32>(&ch, &got) or got != 11 { return 2 }
+    channel_close<i32>(&ch)
+    channel_destroy<i32>(&ch)
+    return 0
+}

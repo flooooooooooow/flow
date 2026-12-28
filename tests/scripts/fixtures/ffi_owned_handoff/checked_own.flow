@@ -1,0 +1,29 @@
+# Linked only into the paired native observer. Keep the adapter scalar at the
+# C boundary so its layout cannot mask a field of the by-value Flow result.
+# The driver snapshots this file beside the actual package helper.
+import .buffer_handoff { FFILayout, FFIHandoff, ffi_buffer_try_own, FFI_BUFFER_ABI_VERSION }
+
+extern {
+    function record_flow_buffer(out: ptr<void>, data: ptr<void>, len: i64, size: i64,
+        align: i32, ownership: i32, dealloc: ptr<void>, ctx: ptr<void>)
+}
+
+export function checked_own_abi_version() -> i32 {
+    return FFI_BUFFER_ABI_VERSION
+}
+
+export function checked_own_observe(out: ptr<void>, data: ptr<void>, len: i64,
+    have_size: i64, have_stride: i64, have_align: i32, have_reserved: i32,
+    want_size: i64, want_stride: i64, want_align: i32, want_reserved: i32,
+    dealloc: ptr<void>, ctx: ptr<void>) -> i32 {
+    let have: FFILayout = FFILayout {
+        item_size: have_size, stride: have_stride, item_align: have_align, reserved: have_reserved
+    }
+    let want: FFILayout = FFILayout {
+        item_size: want_size, stride: want_stride, item_align: want_align, reserved: want_reserved
+    }
+    let result: FFIHandoff = ffi_buffer_try_own(data, len, have, want, dealloc, ctx)
+    record_flow_buffer(out, result.buf.data, result.buf.len, result.buf.item_size,
+        result.buf.item_align, result.buf.ownership, result.buf.dealloc, result.buf.dealloc_ctx)
+    return result.status
+}

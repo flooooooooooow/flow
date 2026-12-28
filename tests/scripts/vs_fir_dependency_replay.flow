@@ -1,0 +1,297 @@
+# Persist claims from two independent producer processes and replay each in a
+# fresh checker. All source and record controls below use model mode.
+import "tools/flow_cli/sys.flow"
+import "tools/vs_executable/io.flow"
+import "tools/doc_examples/sha256.flow"
+import "tests/scripts/harness.flow"
+
+const FIXTURES: string = "tests/scripts/fixtures/vs_fir_dependency_replay/"
+const PROFILE: string = "reviewed-imported-fir-add"
+const DIRECT: string = "fd3c51787e1fca667cffb187856a71270c2a9efa8e203e25c521033b21b3c510"
+const TRANSITIVE: string = "889e002a78a04fa94ccfd14772ab23f0e3ff44e0be90fb7b06bb7a48d20a7f2d"
+const LEAF: string = "fold_dependency.flow"
+const BRIDGE: string = "fold_bridge.flow"
+const BINDING: string = "record binding mismatch"
+const MEMBERSHIP: string = "closure entries or edges mismatch"
+const GRAMMAR: string = "source outside import/addition grammar"
+const SOURCE_LIMIT: string = "source outside byte budget or unavailable"
+
+struct ReplayTools {
+    producer: string,
+    checker: string,
+    image: string
+}
+
+struct ReplayCase {
+    root: string,
+    digest: string,
+    at: string,
+    record: string,
+    count: i32
+}
+
+function tool_path(name: string) -> string {
+    let args: ptr<ProcStrs> = sl_of3("./flow", "tool", "--path")
+    sl_push(args, FIXTURES + name + ".flow")
+    if t_run_argv(args) != 0 {
+        println(read_text(t_err()))
+        return ""
+    }
+    return s_chomp_all(read_text(t_out()))
+}
+
+function image_sha(path: string) -> string {
+    let image: Bytes = snapshot(path, 16777216)
+    if image.len <= 0 { return "" }
+    return sha256_hex_bytes(image.data, image.len)
+}
+
+function replay(tools: ptr<ReplayTools>, mode: string, root: string, digest: string,
+    profile: string, sha: string, at: string, report: string, rejection: string) -> bool {
+    let args: ptr<ProcStrs> = sl_of3(tools.checker, mode, root)
+    sl_push(args, digest)
+    sl_push(args, profile)
+    sl_push(args, sha)
+    sl_push(args, at)
+    let status: i32 = t_run_argv(args)
+    let expected_status: i32 = if s_len(rejection) == 0 { 0 } else { 2 }
+    let expected_error: string = if expected_status == 0 { "" } else { "unsupported: " + rejection + "\n" }
+    let actual_out: string = read_text(t_out())
+    let actual_error: string = read_text(t_err())
+    let ok: bool = a_eq_int(status, expected_status, "replay exit") &&
+        a_eq(actual_out, report, "replay stdout") && a_eq(actual_error, expected_error, "replay stderr")
+    if !ok { println(actual_out + actual_error) }
+    return ok
+}
+
+function produce(tools: ptr<ReplayTools>, name: string, root: string, at: string) -> bool {
+    let args: ptr<ProcStrs> = sl_of3(tools.producer, name, root)
+    sl_push(args, tools.image)
+    sl_push(args, at)
+    let status: i32 = t_run_argv(args)
+    return a_eq_int(status, 0, read_text(t_err())) &&
+        a_eq(read_text(t_out()), "", "producer stdout") && a_eq(read_text(t_err()), "", "producer stderr")
+}
+
+function checked(count: i32, mode: string) -> string {
+    return "checked: " + s_itoa(count) + " files, 1 " + mode + " fold, 1 entry return 255\n"
+}
+
+function persisted(tools: ptr<ReplayTools>, name: string, count: i32, digest: string, evidence: ptr<ReplayCase>) -> bool {
+    evidence.root = t_work() + "/" + name
+    if !copy_closure(t_root() + "/" + FIXTURES + name, evidence.root, count) { return false }
+    evidence.digest = digest
+    evidence.count = count
+    evidence.at = t_work() + "/" + name + ".first.cert"
+    let second: string = t_work() + "/" + name + ".second.cert"
+    if !produce(tools, name, evidence.root, evidence.at) || !produce(tools, name, evidence.root, second) { return false }
+    let first_bytes: Bytes = snapshot(evidence.at, 4096)
+    let second_bytes: Bytes = snapshot(second, 4096)
+    if first_bytes.len <= 0 || first_bytes.len != second_bytes.len ||
+        memcmp(first_bytes.data, second_bytes.data, first_bytes.len) != 0 { return false }
+    evidence.record = first_bytes.data as string
+    let report: string = checked(count, "FIR")
+    return replay(tools, "fir", evidence.root, digest, PROFILE, tools.image, evidence.at, report, "") &&
+        replay(tools, "fir", evidence.root, digest, PROFILE, tools.image, second, report, "")
+}
+
+function outcome(ok: bool) -> i32 {
+    return if ok { T_PASS } else { T_FAIL }
+}
+
+function row(record: string, prefix: string) -> string {
+    let start: i32 = s_find(record, prefix, 0)
+    if start < 0 { return "" }
+    let stop: i32 = s_find(record, "\n", start)
+    if stop < start { return "" }
+    return s_slice(record, start, stop + 1)
+}
+
+function replay_record(tools: ptr<ReplayTools>, evidence: ptr<ReplayCase>, cert: string, reason: string) -> bool {
+    let at: string = t_tmp() + "/control.cert"
+    return !s_eq(cert, evidence.record) && write_text(at, cert) &&
+        replay(tools, "model", evidence.root, evidence.digest, PROFILE, tools.image, at, "", reason)
+}
+
+function change_record(tools: ptr<ReplayTools>, evidence: ptr<ReplayCase>, from: string, to: string, reason: string) -> bool {
+    return s_len(from) != 0 && replay_record(tools, evidence, s_replace(evidence.record, from, to), reason)
+}
+
+function closure_rows(tools: ptr<ReplayTools>, evidence: ptr<ReplayCase>) -> bool {
+    let entry: string = row(evidence.record, "file fold.flow ")
+    let bridge: string = row(evidence.record, "file " + BRIDGE + " ")
+    let leaf: string = row(evidence.record, "file " + LEAF + " ")
+    return s_len(bridge) != 0 && s_len(leaf) != 0 &&
+        change_record(tools, evidence, "files=3\n" + entry, "files=2\n", MEMBERSHIP) &&
+        replay_record(tools, evidence, s_replace(s_replace(evidence.record, "files=3", "files=4"),
+            leaf, leaf + s_replace(leaf, LEAF, "extra.flow")), MEMBERSHIP) &&
+        change_record(tools, evidence, leaf, bridge, MEMBERSHIP) &&
+        change_record(tools, evidence, bridge + leaf, leaf + bridge, MEMBERSHIP) &&
+        change_record(tools, evidence, "file " + BRIDGE, "file ./" + BRIDGE, MEMBERSHIP) &&
+        change_record(tools, evidence, "edge " + BRIDGE + " " + LEAF, "edge fold.flow " + LEAF, MEMBERSHIP) &&
+        change_record(tools, evidence, "file " + LEAF + " 57 ", "file " + LEAF + " 057 ", MEMBERSHIP) &&
+        change_record(tools, evidence, sha256_hex(read_text(evidence.root + "/" + LEAF)), evidence.digest, MEMBERSHIP) &&
+        change_record(tools, evidence, "323534202b2031", "323534092b2031", MEMBERSHIP) &&
+        change_record(tools, evidence, "files=3", "files=4", MEMBERSHIP)
+}
+
+function copy_closure(source: string, root: string, count: i32) -> bool {
+    if !mkdir_p(root) || !write_text(root + "/fold.flow", read_text(source + "/fold.flow")) ||
+        !write_text(root + "/" + LEAF, read_text(source + "/" + LEAF)) { return false }
+    return count == 2 || write_text(root + "/" + BRIDGE, read_text(source + "/" + BRIDGE))
+}
+
+# Test-side rebinding edits the existing file row and independently hashes
+# the closure section. Its expected closure identity comes from the caller.
+function rebound(evidence: ptr<ReplayCase>, original: string, changed: string, from_hex: string, to_hex: string,
+    digest: ptr<string>) -> string {
+    let leaf: string = row(evidence.record, "file " + LEAF + " ")
+    let bound: string = s_replace(leaf, sha256_hex(original), sha256_hex(changed))
+    let changed_row: string = s_replace(bound, from_hex, to_hex)
+    let start: i32 = s_find(evidence.record, "files=", 0)
+    let stop: i32 = s_find(evidence.record, "folds=", start)
+    let closure: string = s_replace(s_slice(evidence.record, start, stop), leaf, changed_row)
+    *digest = sha256_hex(closure)
+    return s_replace(s_replace(evidence.record, leaf, changed_row), evidence.digest, *digest)
+}
+
+function leaf_rebind(tools: ptr<ReplayTools>, evidence: ptr<ReplayCase>, literal: string, changed_hex: string,
+    reason: string) -> bool {
+    let root: string = t_tmp() + "/changed"
+    if !copy_closure(evidence.root, root, evidence.count) { return false }
+    let at: string = t_tmp() + "/rebound.cert"
+    let stale_rows: string = t_tmp() + "/stale-rows.cert"
+    let old: string = read_text(evidence.root + "/" + LEAF)
+    let new: string = s_replace(old, "254 + 1", literal)
+    let mut digest: string = ""
+    let cert: string = rebound(evidence, old, new, "323534202b2031", changed_hex, &digest)
+    let report: string = if s_len(reason) == 0 { checked(evidence.count, "model") } else { "" }
+    return !s_eq(old, new) && s_len(old) == s_len(new) && !s_eq(digest, evidence.digest) &&
+        write_text(root + "/" + LEAF, new) && write_text(at, cert) &&
+        write_text(stale_rows, s_replace(evidence.record, evidence.digest, digest)) &&
+        replay(tools, "model", root, evidence.digest, PROFILE, tools.image, evidence.at, "", "unexpected closure identity") &&
+        replay(tools, "model", root, digest, PROFILE, tools.image, evidence.at, "", BINDING) &&
+        replay(tools, "model", root, digest, PROFILE, tools.image, stale_rows, "", MEMBERSHIP) &&
+        replay(tools, "model", root, digest, PROFILE, tools.image, at, report, reason)
+}
+
+function delete_restore(tools: ptr<ReplayTools>, evidence: ptr<ReplayCase>) -> bool {
+    let root: string = t_tmp() + "/changed"
+    if !copy_closure(evidence.root, root, evidence.count) { return false }
+    let leaf: string = root + "/" + LEAF
+    rm_f(leaf)
+    return replay(tools, "model", root, evidence.digest, PROFILE, tools.image, evidence.at, "", SOURCE_LIMIT) &&
+        write_text(leaf, read_text(evidence.root + "/" + LEAF)) &&
+        replay(tools, "model", root, evidence.digest, PROFILE, tools.image, evidence.at, checked(evidence.count, "model"), "")
+}
+
+function changed_source(tools: ptr<ReplayTools>, evidence: ptr<ReplayCase>, name: string, source: string, reason: string) -> bool {
+    let root: string = t_tmp() + "/changed"
+    return copy_closure(evidence.root, root, evidence.count) && write_text(root + "/" + name, source) &&
+        replay(tools, "model", root, evidence.digest, PROFILE, tools.image, evidence.at, "", reason)
+}
+
+function padding(count: i32) -> string {
+    let mut spaces: string = " "
+    while s_len(spaces) < count { spaces = spaces + spaces }
+    return s_slice(spaces, 0, count)
+}
+
+function nul_file(at: string, text: string) -> bool {
+    let n: i32 = s_len(text)
+    let data: ptr<u8> = malloc(n as i64) as ptr<u8>
+    for i in 0..n { data[i] = s_byte(text, i) as u8 }
+    data[20] = 0
+    return write_bytes(at, data, n as i64)
+}
+
+function record_bounds(tools: ptr<ReplayTools>, evidence: ptr<ReplayCase>) -> bool {
+    let at: string = t_tmp() + "/binary.cert"
+    let padded: string = evidence.record + padding(4096 - s_len(evidence.record))
+    return nul_file(at, evidence.record) &&
+        replay(tools, "model", evidence.root, evidence.digest, PROFILE, tools.image, at, "", "record contains NUL") &&
+        replay_record(tools, evidence, s_slice(evidence.record, 0, s_len(evidence.record) - 1), "fold, call or return claim mismatch") &&
+        replay_record(tools, evidence, evidence.record + "\n", "trailing record bytes") &&
+        s_len(padded) == 4096 && replay_record(tools, evidence, padded, "trailing record bytes") &&
+        replay_record(tools, evidence, padded + " ", "record outside byte budget or unavailable")
+}
+
+function source_bounds(tools: ptr<ReplayTools>, evidence: ptr<ReplayCase>) -> bool {
+    let root: string = t_tmp() + "/changed"
+    return copy_closure(evidence.root, root, evidence.count) && nul_file(root + "/" + LEAF, read_text(evidence.root + "/" + LEAF)) &&
+        replay(tools, "model", root, evidence.digest, PROFILE, tools.image, evidence.at, "", "source contains NUL") &&
+        changed_source(tools, evidence, LEAF, padding(256), GRAMMAR) &&
+        changed_source(tools, evidence, LEAF, padding(257), SOURCE_LIMIT)
+}
+
+function wrong_bindings(tools: ptr<ReplayTools>, evidence: ptr<ReplayCase>) -> bool {
+    let other: string = image_sha(tools.producer)
+    let settings: string = row(evidence.record, "settings-sha256=")
+    let at: string = t_tmp() + "/wrong-checker.cert"
+    let rebound_image: string = s_replace(evidence.record, tools.image, other)
+    return s_len(other) == 64 && !s_eq(other, tools.image) && write_text(at, rebound_image) &&
+        replay(tools, "model", evidence.root, evidence.digest, PROFILE, other, at, "", "unexpected running checker image") &&
+        replay(tools, "model", evidence.root, evidence.digest, PROFILE, tools.image, at, "", BINDING) &&
+        replay(tools, "model", evidence.root, evidence.digest, "different-profile", tools.image, evidence.at, "", "unexpected policy profile") &&
+        change_record(tools, evidence, settings, "settings-sha256=" + evidence.digest + "\n", BINDING) &&
+        change_record(tools, evidence, "assumptions=none", "assumptions=trusted", BINDING) &&
+        change_record(tools, evidence, "target=fir-g/i32", "target=fir-g/u8", BINDING)
+}
+
+function cross_swap(tools: ptr<ReplayTools>, direct: ptr<ReplayCase>, transitive: ptr<ReplayCase>) -> bool {
+    return replay(tools, "model", direct.root, direct.digest, PROFILE, tools.image, transitive.at, "", BINDING) &&
+        replay(tools, "model", transitive.root, transitive.digest, PROFILE, tools.image, direct.at, "", BINDING) &&
+        replay(tools, "model", direct.root, transitive.digest, PROFILE, tools.image, transitive.at, "", "unexpected closure identity") &&
+        replay(tools, "model", transitive.root, direct.digest, PROFILE, tools.image, direct.at, "", "unexpected closure identity")
+}
+
+function main() -> i32 {
+    t_begin("vs_fir_dependency_replay")
+    t_start()
+    if !is_file("/proc/self/exe") {
+        t_end("fresh_replay", t_skip("requires Linux procfs"))
+        t_done()
+        return 0
+    }
+    let checker: string = tool_path("replay")
+    let mut tools: ReplayTools = ReplayTools { producer: tool_path("produce"), checker: checker, image: image_sha(checker) }
+    let mut direct: ReplayCase
+    let mut transitive: ReplayCase
+    let good: bool = s_len(tools.image) == 64 && s_len(tools.producer) != 0 &&
+        persisted(&tools, "direct", 2, DIRECT, &direct) && persisted(&tools, "transitive", 3, TRANSITIVE, &transitive)
+    t_end("deterministic_persistence_and_fresh_fir_replay", outcome(good))
+    if !good {
+        t_done()
+        return 1
+    }
+    t_start()
+    t_end("same_size_equivalent_leaf_and_stale_certificate", outcome(leaf_rebind(&tools, &transitive, "254\t+ 1", "323534092b2031", "")))
+    t_start()
+    t_end("changed_return_254", outcome(leaf_rebind(&tools, &direct, "253 + 1", "323533202b2031", "reviewed return differs")))
+    t_start()
+    t_end("sum_256_outside_exact_byte_range", outcome(leaf_rebind(&tools, &transitive, "255 + 1", "323535202b2031", "addition outside exact byte range")))
+    t_start()
+    t_end("dependency_deletion_and_restoration", outcome(delete_restore(&tools, &transitive)))
+    t_start()
+    t_end("canonical_membership_paths_and_edges", outcome(closure_rows(&tools, &transitive)))
+    t_start()
+    t_end("checker_profile_settings_target_and_assumptions", outcome(wrong_bindings(&tools, &direct)))
+    t_start()
+    t_end("source_assumption_and_import_outside_grammar", outcome(
+        changed_source(&tools, &direct, LEAF, "assume trusted\n" + read_text(direct.root + "/" + LEAF), GRAMMAR) &&
+        changed_source(&tools, &transitive, BRIDGE, "import \"../fold_dependency.flow\"\n", GRAMMAR) &&
+        changed_source(&tools, &transitive, BRIDGE, read_text(transitive.root + "/" + BRIDGE) + "function extra() {}\n", GRAMMAR)))
+    t_start()
+    t_end("source_nul_and_byte_limits", outcome(source_bounds(&tools, &direct)))
+    t_start()
+    t_end("record_nul_trailing_partial_and_byte_limits", outcome(record_bounds(&tools, &direct)))
+    t_start()
+    t_end("cross_swap_direct_and_transitive", outcome(cross_swap(&tools, &direct, &transitive)))
+    t_start()
+    t_end("fold_call_and_return_slots", outcome(
+        change_record(&tools, &direct, "0 2 2 add", "0 2 3 add", "fold, call or return claim mismatch") &&
+        change_record(&tools, &direct, "call main 1 4 imported_sum", "call main 1 4 main", "fold, call or return claim mismatch") &&
+        change_record(&tools, &direct, "return main 1 5 255", "return main 1 5 254", "fold, call or return claim mismatch")))
+    t_done()
+    return 0
+}

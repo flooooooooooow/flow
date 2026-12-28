@@ -1,0 +1,222 @@
+# Independent binary32 left fold. The observer generates its own vectors and
+# obtains its result bits by calling the two linked native symbols.
+import "tools/flow_cli/sys.flow"
+import "tools/doc_examples/sha256.flow"
+import std.process { ProcStrs, proc_args }
+
+const FRAME: i32 = 2
+const RESULT: i32 = 3
+const IDENTITY: i32 = 4
+const MODEL: i32 = 5
+
+const HEADER: string = "float-reduction-v1|x86-64-sse2"
+const VECTOR_COUNT: i32 = 5220
+const SIGN: u32 = 0x80000000
+const FRACTION: u32 = 0x007fffff
+const HIDDEN: i64 = 0x00800000
+
+function bucket(encoded: u32) -> i32 {
+    let exponent: i32 = ((encoded >> 23) & 255) as i32
+    if exponent == 0 { return 1 }
+    return exponent
+}
+
+function signed_significand(encoded: u32) -> i64 {
+    let mut magnitude: i64 = (encoded & FRACTION) as i64
+    if (encoded & 0x7f800000) != 0 { magnitude = magnitude + HIDDEN }
+    if (encoded & SIGN) != 0 { return 0 - magnitude }
+    return magnitude
+}
+
+# The right operand is finite. The running left operand can overflow to
+# infinity, which stays infinity upon subsequent addition of finite inputs.
+function add(left: u32, right: u32) -> u32 {
+    if bucket(left) == 255 { return left }
+
+    # Sort by quantum to align both significands as exact integers in units
+    # of the finer quantum. Subnormals share the minimum normal's quantum.
+    let mut larger_bucket: u32 = left
+    let mut smaller_bucket: u32 = right
+    if bucket(left) < bucket(right) {
+        larger_bucket = right
+        smaller_bucket = left
+    }
+    let mut exponent: i32 = bucket(smaller_bucket)
+    let gap: i32 = bucket(larger_bucket) - exponent
+    # With a gap of 26 or more, the smaller value is strictly below half
+    # of even the shorter spacing immediately below a power of two.
+    if gap >= 26 { return larger_bucket }
+    # A 24-bit significand shifted by at most 25, plus the other one, fits i64.
+    let exact: i64 = (signed_significand(larger_bucket) * ((1 as i64) << gap)) +
+        signed_significand(smaller_bucket)
+    if exact == 0 {
+        if left == SIGN and right == SIGN { return SIGN }
+        return 0
+    }
+    let mut sign: u32 = 0
+    let mut magnitude: i64 = exact
+    if exact < 0 {
+        sign = SIGN
+        magnitude = 0 - exact
+    }
+
+    # Normalize on cancellation, keeping the integer exact.
+    while magnitude < HIDDEN and exponent > 1 {
+        magnitude = magnitude * 2
+        exponent = exponent - 1
+    }
+    # Find the normalization shift, then round once from the exact residual.
+    let mut divisor: i64 = 1
+    while magnitude / divisor >= 2 * HIDDEN {
+        divisor = divisor * 2
+        exponent = exponent + 1
+    }
+    let mut rounded: i64 = magnitude / divisor
+    let twice_residual: i64 = 2 * (magnitude % divisor)
+    if twice_residual > divisor or (twice_residual == divisor and rounded % 2 == 1) {
+        rounded = rounded + 1
+    }
+    if rounded == 2 * HIDDEN {
+        rounded = HIDDEN
+        exponent = exponent + 1
+    }
+    if exponent >= 255 { return sign | 0x7f800000 }
+    if exponent == 1 and rounded < HIDDEN { return sign | (rounded as u32) }
+    return sign | ((exponent as u32) << 23) | ((rounded - HIDDEN) as u32)
+}
+
+function fold(n: i32, a: u32, b: u32, c: u32) -> u32 {
+    let input: array<u32, 3> = [a, b, c]
+    let mut accumulator: u32 = 0
+    for i in 0..n {
+        accumulator = add(accumulator, input[i])
+    }
+    return accumulator
+}
+
+# Literal checks anchor the oracle independently of the generated C results.
+function model_checks() -> bool {
+    return fold(0, 0x7f7fffff, 0, 0) == 0 and
+        fold(1, SIGN, 0, 0) == 0 and add(SIGN, SIGN) == SIGN and
+        fold(3, 0x4cbebc20, 0xccbebc20, 0x3f800000) == 0x3f800000 and
+        fold(3, 0x3f800000, 0xccbebc20, 0x4cbebc20) == 0 and
+        add(0x3f800000, 0x33800000) == 0x3f800000 and # even midpoint
+        add(0x3f800001, 0x33800000) == 0x3f800002 and # odd midpoint
+        add(0xbf800001, 0xb3800000) == 0xbf800002 and
+        add(0x3f800000, 0xb3000000) == 0x3f800000 and # midpoint below one
+        add(0x3f800000, 0xb3000001) == 0x3f7fffff and
+        add(0x3f800000, 0xb2ffffff) == 0x3f800000 and
+        add(0x3fffffff, 0x33800000) == 0x40000000 and # rounding carry
+        add(0x007fffff, 1) == 0x00800000 and
+        add(0x00800000, 0x80000001) == 0x007fffff and
+        add(0x00800000, 0x807fffff) == 1 and
+        add(0x7f7fffff, 0x72ffffff) == 0x7f7fffff and # below overflow midpoint
+        add(0x7f7fffff, 0x73000000) == 0x7f800000 and
+        fold(3, 0xff7fffff, 0xff7fffff, 0x7f7fffff) == 0xff800000
+}
+
+function hex32(value: u32) -> string {
+    let digits: string = "0123456789abcdef"
+    let mut text: string = ""
+    for i in 0..8 {
+        let nibble: i32 = ((value >> ((7 - i) * 4)) & 15) as i32
+        text = text + s_slice(digits, nibble, nibble + 1)
+    }
+    return text
+}
+
+function valid_hex32(text: string) -> bool {
+    if s_len(text) != 8 { return false }
+    let data: ptr<u8> = text as ptr<u8>
+    for i in 0..8 {
+        let byte: u8 = data[i]
+        if not ((byte >= 48 and byte <= 57) or (byte >= 97 and byte <= 102)) { return false }
+    }
+    return true
+}
+
+function check_result(field: string, symbol: string, expected: string, id: i32) -> i32 {
+    let prefix: string = symbol + "="
+    if not s_starts(field, prefix) { return FRAME }
+    let observed: string = s_from(field, s_len(prefix))
+    if not valid_hex32(observed) { return FRAME }
+    if not s_eq(observed, expected) {
+        errln("vector " + s_itoa(id) + " " + symbol + ": expected " + expected + ", observed " + observed)
+        return RESULT
+    }
+    return 0
+}
+
+function check_row(row: string, id: i32, n: i32, a: u32, b: u32, c: u32) -> i32 {
+    let fields: ptr<ProcStrs> = s_split(row, 124)
+    if sl_len(fields) != 7 or not s_eq(sl_get(fields, 0), s_itoa(id)) or
+        not s_eq(sl_get(fields, 1), s_itoa(n)) or not s_eq(sl_get(fields, 2), hex32(a)) or
+        not s_eq(sl_get(fields, 3), hex32(b)) or not s_eq(sl_get(fields, 4), hex32(c)) {
+        return FRAME
+    }
+    let expected: string = hex32(fold(n, a, b, c))
+    let first: i32 = check_result(sl_get(fields, 5), "sum_f32", expected, id)
+    if first != 0 { return first }
+    return check_result(sl_get(fields, 6), "sum_f32_ordered", expected, id)
+}
+
+function check_trace(bytes: Bytes) -> i32 {
+    let text: string = bytes.data as string
+    if bytes.len != s_len(text) or not s_ends(text, "\n") { return FRAME }
+    let rows: ptr<ProcStrs> = s_lines(text)
+    if sl_len(rows) != VECTOR_COUNT + 2 or not s_eq(sl_get(rows, 0), HEADER) {
+        return FRAME
+    }
+
+    let witness: array<u32, 3> = [0x4cbebc20, 0xccbebc20, 0x3f800000]
+    let first: i32 = check_row(sl_get(rows, 1), 0, 3, witness[0], witness[1], witness[2])
+    if first != 0 { return first }
+
+    let alphabet: array<u32, 17> = [
+        0x00000000, 0x80000000, 0x3f800000, 0xbf800000, 0x4cbebc20, 0xccbebc20,
+        0x33800000, 0xb3800000, 0x00000001, 0x80000001, 0x00800000, 0x80800000,
+        0x007fffff, 0x807fffff, 0x7f7fffff, 0xff7fffff, 0x3f800001
+    ]
+    let mut id: i32 = 1
+    let mut words: i32 = 1
+    for n in 0..4 {
+        for rank in 0..words {
+            let mut input: array<u32, 3> = [0, 0, 0]
+            let mut digits: i32 = rank
+            for offset in 0..n {
+                input[n - 1 - offset] = alphabet[digits % 17]
+                digits = digits / 17
+            }
+            if n == 3 and input[0] == witness[0] and input[1] == witness[1] and input[2] == witness[2] {
+                continue
+            }
+            let status: i32 = check_row(sl_get(rows, id + 1), id, n, input[0], input[1], input[2])
+            if status != 0 { return status }
+            id = id + 1
+        }
+        words = words * 17
+    }
+    let footer: string = "end|" + s_itoa(id) + "|" + s_itoa(id * 2)
+    if id != VECTOR_COUNT or not s_eq(sl_get(rows, id + 1), footer) { return FRAME }
+    outln(s_itoa(id) + " vectors, " + s_itoa(id * 2) + " binary32 results on x86-64 SSE2")
+    return 0
+}
+
+function main() -> i32 {
+    let args: ptr<ProcStrs> = proc_args()
+    if sl_len(args) != 3 { return FRAME }
+    let trusted: Bytes = read_bytes(sl_get(args, 0))
+    let offered: Bytes = read_bytes(sl_get(args, 1))
+    let trace: Bytes = read_bytes(sl_get(args, 2))
+    if trusted.len <= 0 or offered.len <= 0 or trace.len <= 0 or trace.len > 524288 or
+        trusted.len != s_len(trusted.data as string) or offered.len != s_len(offered.data as string) {
+        return IDENTITY
+    }
+    let binding: string = (trusted.data as string) + "trace-sha256=" + sha256_hex_bytes(trace.data, trace.len) + "\n"
+    if not s_eq(offered.data as string, binding) { return IDENTITY }
+    if not model_checks() {
+        errln("binary32 integer model failed its literal checks")
+        return MODEL
+    }
+    return check_trace(trace)
+}

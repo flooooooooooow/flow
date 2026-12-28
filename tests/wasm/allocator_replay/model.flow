@@ -1,0 +1,66 @@
+# Independent model of the current test shim. Its complete memory image is
+# represented by a patterned prefix, a zero base for any grown pages, and
+# ordered constant-byte writes. Each record is the image before its write.
+import "tools/flow_cli/sys.flow"
+
+const REQUESTS: array<i32, 8> = [1, 15, 16, 17, 65520, 65535, 65536, 65537]
+const PAGE: i32 = 65536
+
+function initial_pattern() {
+    let mut pattern: string = "pattern"
+    for i in 0..251 {
+        pattern = pattern + "|" + s_itoa((i * 17 + 29) % 251 + 1)
+    }
+    outln(pattern)
+}
+
+function row(id: i32, start: i32, step: i32, size: i32, ptr: i32, extent: i32, writes: string) {
+    outln(s_itoa(id) + "|" + s_itoa(start) + "|" + s_itoa(step) + "|" +
+        s_itoa(size) + "|" + s_itoa(ptr) + "|" + s_itoa(extent) + writes)
+}
+
+function model_sequence(id: i32, start: i32, length: i32, rank: i32) {
+    let mut word: array<i32, 3> = [0, 0, 0]
+    let mut digits: i32 = rank
+    for i in 0..length {
+        word[length - 1 - i] = REQUESTS[digits % 8]
+        digits = digits / 8
+    }
+
+    let mut writes: string = ""
+    let mut extent: i32 = start * PAGE
+    let mut cursor: i32 = extent
+    row(id, start, 0, 0, 0, extent, writes)
+    for i in 0..length {
+        while cursor % 16 != 0 {
+            cursor = cursor + 1
+        }
+
+        let size: i32 = word[i]
+        let next: i32 = cursor + size
+        while extent < next {
+            extent = extent + PAGE
+        }
+
+        row(id, start, i + 1, size, cursor, extent, writes)
+        writes = writes + "|" + s_itoa(cursor) + "|" + s_itoa(size) + "|" + s_itoa(193 + i)
+        cursor = next
+    }
+}
+
+function main() -> i32 {
+    outln("wasm-allocator-model-v1")
+    initial_pattern()
+    let mut id: i32 = 0
+    for pages in 1..3 {
+        let mut ranks: i32 = 1
+        for length in 0..4 {
+            for rank in 0..ranks {
+                model_sequence(id, pages, length, rank)
+                id = id + 1
+            }
+            ranks = ranks * 8
+        }
+    }
+    return 0
+}

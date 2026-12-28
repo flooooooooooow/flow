@@ -1,0 +1,171 @@
+# Sizes, addresses and stores that the MLIR backend once got wrong without a
+# diagnostic. Runs on both backends (tests/scripts/mlir_storage_parity.flow).
+# Exit 0 on success; a nonzero exit identifies the failing check.
+
+extern {
+    function malloc(size: i64) -> ptr<void>
+    function free(p: ptr<void>) -> void
+    function strlen(s: string) -> i64
+}
+
+struct Mixed {
+    a: i32
+    b: i64
+    c: i32
+}
+
+struct Inline {
+    n: i32
+    m: i32
+}
+
+struct Leaf {
+    n: i32
+    row: Inline
+}
+
+struct Box {
+    tag: i64
+    leaf: ptr<Leaf>
+}
+
+struct Table {
+    count: i32
+    cells: [i32; 4]
+}
+
+struct View {
+    at: ptr<i32>
+}
+
+function make_box() -> ptr<Box> {
+    let l: ptr<Leaf> = malloc(sizeof<Leaf>()) as ptr<Leaf>
+    l.n = 1
+    l.row.n = 2
+    let b: ptr<Box> = malloc(sizeof<Box>()) as ptr<Box>
+    b.leaf = l
+    return b
+}
+
+# An array of structs with no initializer.
+function fill(n: i32) -> i64 {
+    let mut rows: [Mixed; 8]
+    let mut i: i32 = 0
+    while i < n {
+        rows[i] = Mixed { a: i, b: (i * 10) as i64, c: i + 1 }
+        i = i + 1
+    }
+    let mut total: i64 = 0
+    i = 0
+    while i < n {
+        total = total + rows[i].b + (rows[i].c as i64)
+        i = i + 1
+    }
+    return total
+}
+
+# A struct local with no initializer, filled field by field.
+function new_table(n: i32) -> Table {
+    let mut t: Table
+    t.count = 0
+    for i in 0..4 {
+        t.cells[i] = 0
+    }
+    while t.count < n {
+        t.cells[t.count] = t.count * 3
+        t.count = t.count + 1
+    }
+    return t
+}
+
+# The first is no candidate for a call with one argument.
+function choose(x: i32, y: i32) -> i32 {
+    return x + y
+}
+
+function choose(x: u32) -> i32 {
+    return 22
+}
+
+function main() -> i32 {
+    # i64 is aligned to 8, so the i32 before it is padded.
+    if sizeof<Mixed>() != 24 {
+        return 1
+    }
+    if sizeof<Leaf>() != 12 {
+        return 2
+    }
+
+    # Stores through a cast, and into a struct held by value behind it.
+    let p: ptr<void> = make_box() as ptr<void>
+    (p as ptr<Box>).leaf.n = 42
+    if (p as ptr<Box>).leaf.n != 42 {
+        return 3
+    }
+    (p as ptr<Box>).leaf.row.m = 7
+    if (p as ptr<Box>).leaf.row.m != 7 or (p as ptr<Box>).leaf.row.n != 2 {
+        return 4
+    }
+
+    # The address of an array is the address of its first element.
+    let scratch: array<i32, 4> = [5, 6, 7, 8]
+    let mut v: View = View { at: null }
+    v.at = &scratch
+    if v.at[0] != 5 or v.at[3] != 8 {
+        return 5
+    }
+
+    if fill(8) != 316 {
+        return 6
+    }
+
+    # A hex escape takes two digits.
+    let s: string = "\x01A"
+    if strlen(s) != 2 {
+        return 7
+    }
+    # `$${` spells a literal `${`.
+    let d: string = "$${x}"
+    if strlen(d) != 4 {
+        return 12
+    }
+
+    let t: Table = new_table(3)
+    if t.count != 3 or t.cells[1] != 3 or t.cells[2] != 6 or t.cells[3] != 0 {
+        return 8
+    }
+
+    # A named array as a field of a struct literal.
+    let cells: [i32; 4] = [4, 3, 2, 1]
+    let u: Table = Table { count: 4, cells: cells }
+    if u.cells[0] != 4 or u.cells[3] != 1 or u.count != 4 {
+        return 9
+    }
+
+    # The same through a record update.
+    let w: Table = Table { ..t, cells: cells }
+    if w.count != 3 or w.cells[0] != 4 or t.cells[1] != 3 {
+        return 13
+    }
+
+    # An array bound to a second name is a copy.
+    let mut other: [i32; 4] = cells
+    other[0] = 100
+    let mut inner: [i32; 4] = u.cells
+    inner[3] = 200
+    if cells[0] != 4 or other[0] != 100 or other[3] != 1 {
+        return 14
+    }
+    if u.cells[3] != 1 or inner[3] != 200 or inner[0] != 4 {
+        return 15
+    }
+
+    if choose(3) != 22 or choose(3, 4) != 7 {
+        return 10
+    }
+    if alignof<Mixed>() != 8 or alignof<Leaf>() != 4 {
+        return 11
+    }
+    free(p)
+    return 0
+}

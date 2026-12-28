@@ -1,0 +1,65 @@
+# Wire encoding shared by the private producer and checker.
+import "tools/flow_cli/sys.flow"
+import "tools/doc_examples/sha256.flow"
+
+export const COMPOSE_SOURCE_CAP: i64 = 1024
+export const COMPOSE_IR_CAP: i64 = 4096
+export const COMPOSE_CONTRACT_CAP: i64 = 512
+export const COMPOSE_TOOL_CAP: i64 = 16777216
+export const COMPOSE_RECORD_CAP: i64 = 49152
+export const COMPOSE_SETTINGS: string = "FLOWC_EMIT=mlir\nFLOWC_TYPECHECK=1\nFLOWC_CHECKS=1\n"
+
+export const COMPOSE_CALLEE_PRE: string = "callee=@increment(i8)->i8\ncallee-pre-rows=256\ncallee-admitted=255\n"
+export const COMPOSE_CALLEE_VALUES: string = "callee-values=256\n"
+export const COMPOSE_CALLER_PRE: string = "caller=@guarded(i8)->i8\ncaller-pre-rows=256\ncaller-admitted=256\n"
+export const COMPOSE_CALLS: string = "call-target=@increment\ncall-entailments=255\nfallbacks=1\n"
+export const COMPOSE_CALLER_VALUES: string = "caller-values=256\n"
+
+export struct ComposeInputs {
+    source: Bytes,
+    ir: Bytes,
+    contract: Bytes,
+    compiler_id: string,
+    checker_id: string,
+}
+
+export function compose_bytes(text: string) -> Bytes {
+    return Bytes { data: text as ptr<u8>, len: s_len(text) as i64 }
+}
+
+export function compose_within(bytes: Bytes, cap: i64) -> bool {
+    return bytes.data != null && bytes.len > 0 && bytes.len <= cap
+}
+
+export function compose_id(bytes: Bytes) -> string {
+    if bytes.data == null || bytes.len <= 0 { return "" }
+    return sha256_hex_bytes(bytes.data, bytes.len)
+}
+
+export function compose_header(inputs: ComposeInputs) -> string {
+    return "guarded-composition-certificate/1\nprofile=guarded-i8-i32/1\ntarget=x86_64-linux-native64\n" +
+        "assumptions=one-defined-u8-argument,return-value-only,no-effects\ndependencies=0\n" +
+        COMPOSE_SETTINGS + "settings-sha256=" + sha256_hex(COMPOSE_SETTINGS) +
+        "\nsource-sha256=" + compose_id(inputs.source) +
+        "\nraw-mlir-sha256=" + compose_id(inputs.ir) +
+        "\ncontract-sha256=" + compose_id(inputs.contract) +
+        "\ncompiler-sha256=" + inputs.compiler_id + "\nchecker-sha256=" + inputs.checker_id + "\n"
+}
+
+export function compose_pair(x: i32, y: i32) -> string {
+    return s_itoa(x) + "," + s_itoa(y)
+}
+
+export function compose_row(key: string, x: i32, y: i32) -> string {
+    return key + "=" + compose_pair(x, y) + "\n"
+}
+
+# The link covers the bound subjects and the complete checked callee claim.
+export function compose_link(claim: Bytes) -> string {
+    return "callee-claim-sha256=" + compose_id(claim) + "\n"
+}
+
+export function compose_post_counts(label: string, candidates: i32, permitted: i32) -> string {
+    return label + "-candidates=" + s_itoa(candidates) + "\n" +
+        label + "-permitted=" + s_itoa(permitted) + "\n"
+}

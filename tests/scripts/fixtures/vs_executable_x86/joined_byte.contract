@@ -1,0 +1,1 @@
+ensures result == (if value == 173 { 53 } else { if value == 42 { 91 } else { value } } + 17) % 256

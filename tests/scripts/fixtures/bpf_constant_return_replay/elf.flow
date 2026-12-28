@@ -1,0 +1,175 @@
+# Closed ELF64 BPF object profile for the two constant-return fixtures.
+import "tools/flow_cli/sys.flow"
+
+export struct BpfLeaf {
+    offset: i64,
+    opcode: i32,
+    value: i64,
+    sections: i64,
+    symbols: i64,
+    error: string,
+}
+
+struct Section {
+    kind: i64,
+    flags: i64,
+    off: i64,
+    size: i64,
+    link: i64,
+    info: i64,
+    align: i64,
+    entry: i64,
+}
+
+function reject(reason: string) -> BpfLeaf {
+    return BpfLeaf { offset: -1, opcode: 0, value: 0, sections: 0, symbols: 0, error: reason }
+}
+
+function u16(d: ptr<u8>, p: i64) -> i64 {
+    return (d[p] as i64) | ((d[p + 1] as i64) << 8)
+}
+
+function u32(d: ptr<u8>, p: i64) -> i64 {
+    return u16(d, p) | (u16(d, p + 2) << 16)
+}
+
+# Admitted offsets and sizes fit 32 bits.
+function small64(d: ptr<u8>, p: i64) -> i64 {
+    return if u32(d, p + 4) == 0 { u32(d, p) } else { -1 }
+}
+
+function zero(d: ptr<u8>, off: i64, n: i64) -> bool {
+    for i in 0..n {
+        if d[off + i] != 0 { return false }
+    }
+    return true
+}
+
+function read_section(d: ptr<u8>, p: i64) -> Section {
+    return Section { kind: u32(d, p + 4), flags: small64(d, p + 8), off: small64(d, p + 24),
+        size: small64(d, p + 32), link: u32(d, p + 40), info: u32(d, p + 44),
+        align: small64(d, p + 48), entry: small64(d, p + 56) }
+}
+
+function string_at(d: ptr<u8>, table: Section, index: i64) -> string {
+    if index <= 0 or index >= table.size { return "" }
+    let start: i64 = table.off + index
+    let mut end: i64 = start
+    while end < table.off + table.size and d[end] != 0 { end = end + 1 }
+    if end == table.off + table.size { return "" }
+    return &d[start] as string
+}
+
+function simple(s: Section, kind: i64, flags: i64) -> bool {
+    return s.kind == kind and s.flags == flags and s.link == 0 and s.info == 0 and s.entry == 0
+}
+
+function strings(d: ptr<u8>, s: Section) -> bool {
+    return simple(s, 3, 0) and s.align == 1 and s.size > 1 and
+        d[s.off] == 0 and d[s.off + s.size - 1] == 0
+}
+
+function symbol(d: ptr<u8>, p: i64, typ: i32, sect: i64, size: i64) -> bool {
+    return d[p + 4] == typ and d[p + 5] == 0 and u16(d, p + 6) == sect and
+        small64(d, p + 8) == 0 and small64(d, p + 16) == size
+}
+
+export function bpf_leaf(bytes: Bytes, socket: bool) -> BpfLeaf {
+    let d: ptr<u8> = bytes.data
+    if bytes.len < 64 or bytes.len > 65536 or u32(d, 0) != 1179403647 or
+        u32(d, 4) != 65794 or not zero(d, 8, 8) or u16(d, 16) != 1 or u16(d, 18) != 247 or
+        u32(d, 20) != 1 or not zero(d, 24, 16) or u32(d, 48) != 0 or u16(d, 52) != 64 or
+        u32(d, 54) != 0 or u16(d, 58) != 64 {
+        return reject("ELF64 little-endian relocatable BPF header")
+    }
+    let table: i64 = small64(d, 40)
+    let count: i64 = u16(d, 60)
+    let names: i64 = u16(d, 62)
+    if table < 64 or table % 8 != 0 or count < 4 or count > 9 or names <= 0 or names >= count or
+        table + count * 64 != bytes.len or not zero(d, table, 64) { return reject("section table or EOF") }
+
+    let mut ss: [Section; 9]
+    for i in 1..count {
+        let p: i64 = table + i * 64
+        let s: Section = read_section(d, p)
+        if not zero(d, p + 16, 8) or s.align <= 0 or s.align > 8 or (s.align & (s.align - 1)) != 0 or
+            s.off < 64 or s.size < 0 or s.off % s.align != 0 or s.off + s.size > table {
+            return reject("section range, overlap or alignment")
+        }
+        for j in 1..i {
+            if s.size > 0 and ss[j].size > 0 and s.off < ss[j].off + ss[j].size and ss[j].off < s.off + s.size {
+                return reject("overlapping file-backed sections")
+            }
+        }
+        ss[i] = s
+    }
+    if not strings(d, ss[names]) { return reject("section-name string table") }
+    let mut known: i32 = 0
+    let mut code: i64 = 0
+    let mut license_section: i64 = 0
+    let mut strtab: i64 = 0
+    let mut symtab: i64 = 0
+    let mut addrsig: i64 = 0
+    for i in 1..count {
+        let s: Section = ss[i]
+        let name: string = string_at(d, ss[names], u32(d, table + i * 64))
+        let mut role: i32 = 0
+        if name == ".text" {
+            if not simple(s, 1, 6) or s.size != (if socket { 0 } else { 16 }) { return reject(".text profile") }
+            if not socket { code = i }
+            role = 1
+        } elif name == "socket" {
+            if not socket or not simple(s, 1, 6) or s.size != 16 { return reject("socket profile") }
+            code = i
+            role = 2
+        } elif name == "license" {
+            if not socket or not simple(s, 1, 2) or s.size != 4 or s.align != 1 or
+                u32(d, s.off) != 5001287 { return reject("expected exact GPL NUL metadata") }
+            license_section = i
+            role = 4
+        } elif name == ".strtab" {
+            if not strings(d, s) { return reject("symbol strings") }
+            strtab = i
+            role = 8
+        } elif name == ".shstrtab" {
+            if i != names { return reject("section strings") }
+            role = 16
+        } elif name == ".symtab" {
+            if s.kind != 2 or s.flags != 0 or s.entry != 24 or s.align != 8 or s.info != 2 or
+                s.size != (if socket { 96 } else { 72 }) { return reject("symbol table extent") }
+            symtab = i
+            role = 32
+        } elif name == ".llvm_addrsig" {
+            if s.kind != 1879002115 or s.flags != 2147483648 or s.size != 0 or s.info != 0 or
+                s.entry != 0 or s.align != 1 { return reject("unsupported address-significance data") }
+            addrsig = i
+            role = 64
+        } else {
+            return reject("unsupported section, including relocations")
+        }
+        if (known & role) != 0 { return reject("duplicate section role") }
+        known = known | role
+    }
+    let required: i32 = if socket { 47 } else { 41 }
+    if (known & required) != required or code == 0 or strtab == 0 or symtab == 0 or
+        (names != strtab and (known & 16) == 0) or ss[symtab].link != strtab or
+        (addrsig != 0 and ss[addrsig].link != symtab) { return reject("section linkage") }
+
+    let sym: i64 = ss[symtab].off
+    if not zero(d, sym, 24) or not symbol(d, sym + 24, 4, 65521, 0) or
+        string_at(d, ss[strtab], u32(d, sym + 24)) == "" { return reject("local symbols") }
+    let expected: string = if socket { "socket_filter" } else { "answer" }
+    if not symbol(d, sym + 48, 18, code, 16) or string_at(d, ss[strtab], u32(d, sym + 48)) != expected {
+        return reject("named global function must cover its complete section")
+    }
+    if socket and (not symbol(d, sym + 72, 17, license_section, 4) or
+        string_at(d, ss[strtab], u32(d, sym + 72)) != "_flow_bpf_license") { return reject("license symbol") }
+
+    let off: i64 = ss[code].off
+    if ss[code].align != 8 or (d[off] != 180 and d[off] != 183) or not zero(d, off + 1, 3) or
+        d[off + 8] != 149 or not zero(d, off + 9, 7) { return reject("unsupported BPF leaf") }
+    let imm: i64 = u32(d, off + 4)
+    let value: i64 = if d[off] == 183 and imm >= 2147483648 { imm - 4294967296 } else { imm }
+    return BpfLeaf { offset: off, opcode: d[off] as i32, value: value, sections: count,
+        symbols: ss[symtab].size / 24, error: "" }
+}

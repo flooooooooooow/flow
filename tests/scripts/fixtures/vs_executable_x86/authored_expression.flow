@@ -1,0 +1,639 @@
+import "tools/flow_cli/sys.flow"
+import "tools/vs_executable/io.flow"
+import "compiler/src/lexer.flow"
+import "compiler/src/token.flow"
+
+export const AUTHORED_SPEC_CAP: i64 = 256
+
+struct ByteTerm {
+    op: i32,
+    left: i32,
+    right: i32,
+}
+
+export struct AuthoredAssertion {
+    start: i32,
+    end: i32,
+    left_start: i32,
+    left_end: i32,
+    right_start: i32,
+    right_end: i32,
+    left: i32,
+    right: i32,
+    locals: i32,
+    left_literal: i32,
+    right_literal: i32,
+}
+
+# -1 denotes the unchanged input in the final else arm.
+export struct AuthoredJoinChoice {
+    count: i32,
+    first: i32,
+    second: i32,
+    hit: i32,
+    next_hit: i32,
+    miss: i32,
+    addend: i32,
+}
+
+export struct AuthoredExpression {
+    nodes: [ByteTerm; 31],
+    count: i32,
+    result: i32,
+    assertions: [AuthoredAssertion; 8],
+    assertion_count: i32,
+    guarded: bool,
+    joined: bool,
+    join_choice: AuthoredJoinChoice,
+    guard_byte: i32,
+    guard_hit: i32,
+    guard_miss: i32,
+}
+
+export struct AuthoredSignature {
+    symbol: string,
+    parameter: string,
+    second: string,
+}
+
+export struct AuthoredComposition {
+    helper: AuthoredSignature,
+    entry: AuthoredSignature,
+    call_start: i32,
+    argument_start: i32,
+    argument_end: i32,
+}
+
+export struct AuthoredGuard {
+    signature: AuthoredSignature,
+    compare: i32,
+    predicate_start: i32,
+}
+
+export struct AuthoredJoinSource {
+    signature: AuthoredSignature,
+    choice: AuthoredJoinChoice,
+    predicate: [Token; 2],
+    compare: [Token; 2],
+    hit: [Token; 2],
+    miss: Token,
+    local_name: Token,
+    local_type: Token,
+    return_local: Token,
+    return_addend: Token,
+    assertions: AuthoredExpression,
+}
+
+struct ExpressionCursor {
+    lex: Lexer,
+    token: Token,
+    end: i32,
+    valid: bool,
+    names: [string; 8],
+    locals: [i32; 8],
+    local_count: i32,
+    parameter: string,
+    second: string,
+}
+
+function expr_advance(cursor: ptr<ExpressionCursor>) {
+    let next: Token = flowc_lexer_next(&cursor.lex)
+    let mut i: i32 = cursor.end
+    while i < next.start {
+        let c: u8 = cursor.lex.input[i]
+        if c != 32 && c != 9 && c != 10 && c != 13 { cursor.valid = false }
+        i = i + 1
+    }
+    cursor.end = next.end
+    cursor.token = next
+}
+
+function expr_token_is(cursor: ptr<ExpressionCursor>, text: string) -> bool {
+    let start: i32 = cursor.token.start
+    let size: i64 = (cursor.token.end - start) as i64
+    return cursor.valid && size == s_len(text) as i64 &&
+        memcmp(&cursor.lex.input[start], text as ptr<u8>, size) == 0
+}
+
+function expr_int(cursor: ptr<ExpressionCursor>) -> i32 {
+    let start: i32 = cursor.token.start
+    let end: i32 = cursor.token.end
+    if end <= start || end - start > 3 || (end - start > 1 && cursor.lex.input[start] == 48) { return -1 }
+    let mut value: i32 = 0
+    for i in start..end {
+        let digit: i32 = cursor.lex.input[i] as i32 - 48
+        if digit < 0 || digit > 9 { return -1 }
+        value = value * 10 + digit
+    }
+    return if value <= 255 { value } else { -1 }
+}
+
+function expr_precedence(op: i32) -> i32 {
+    if op == TOK_STAR { return 5 }
+    if op == TOK_PLUS || op == TOK_MINUS { return 4 }
+    if op == TOK_AMP { return 3 }
+    if op == TOK_CARET { return 2 }
+    if op == TOK_BAR { return 1 }
+    return 0
+}
+
+function expr_node(expr: ptr<AuthoredExpression>, op: i32, left: i32, right: i32) -> i32 {
+    let slot: i32 = expr.count
+    if slot >= 31 { return -1 }
+    expr.nodes[slot] = ByteTerm { op: op, left: left, right: right }
+    expr.count = slot + 1
+    return slot
+}
+
+function expr_identifier(cursor: ptr<ExpressionCursor>, expr: ptr<AuthoredExpression>) -> i32 {
+    if expr_token_is(cursor, cursor.parameter) { return expr_node(expr, TOK_IDENT, 0, 0) }
+    if cursor.second != "" && expr_token_is(cursor, cursor.second) { return expr_node(expr, TOK_IDENT, 1, 0) }
+    for i in 0..cursor.local_count {
+        if expr_token_is(cursor, cursor.names[i]) { return cursor.locals[i] }
+    }
+    return -1
+}
+
+function expr_parse(cursor: ptr<ExpressionCursor>, expr: ptr<AuthoredExpression>,
+                    min_prec: i32, depth: i32) -> i32 {
+    if !cursor.valid || depth > 16 { return -1 }
+    let kind: i32 = cursor.token.kind
+    let mut left: i32 = -1
+    if kind == TOK_LPAREN {
+        expr_advance(cursor)
+        left = expr_parse(cursor, expr, 1, depth + 1)
+        if cursor.token.kind != TOK_RPAREN { return -1 }
+    } elif kind == TOK_IDENT {
+        left = expr_identifier(cursor, expr)
+    } elif kind == TOK_INT {
+        let literal: i32 = expr_int(cursor)
+        if literal < 0 { return -1 }
+        left = expr_node(expr, TOK_INT, literal, 0)
+    }
+    if left < 0 { return -1 }
+    expr_advance(cursor)
+    while cursor.valid {
+        let op: i32 = cursor.token.kind
+        let prec: i32 = expr_precedence(op)
+        if prec < min_prec { return left }
+        expr_advance(cursor)
+        let right: i32 = expr_parse(cursor, expr, prec + 1, depth + 1)
+        if right < 0 { return -1 }
+        left = expr_node(expr, op, left, right)
+        if left < 0 { return -1 }
+    }
+    return -1
+}
+
+function expr_cursor(input: Bytes) -> ExpressionCursor {
+    let mut cursor: ExpressionCursor
+    cursor.lex = flowc_lexer_new(input.data, input.len as i32)
+    cursor.end = 0
+    cursor.valid = true
+    cursor.local_count = 0
+    cursor.second = ""
+    for i in 0..8 {
+        cursor.names[i] = ""
+        cursor.locals[i] = 0
+    }
+    expr_advance(&cursor)
+    return cursor
+}
+
+function expr_finished(cursor: ExpressionCursor) -> bool {
+    return cursor.valid && cursor.token.kind == TOK_EOF && cursor.token.start == cursor.lex.len
+}
+
+function expr_take(cursor: ptr<ExpressionCursor>, kind: i32, text: string) -> bool {
+    if cursor.token.kind != kind || !expr_token_is(cursor, text) { return false }
+    expr_advance(cursor)
+    return true
+}
+
+function expr_local(cursor: ptr<ExpressionCursor>, expr: ptr<AuthoredExpression>) -> bool {
+    let slot: i32 = cursor.local_count
+    if slot >= 8 || !expr_take(cursor, TOK_KEYWORD, "let") || cursor.token.kind != TOK_IDENT ||
+        expr_token_is(cursor, cursor.parameter) || expr_token_is(cursor, cursor.second) { return false }
+    for i in 0..slot {
+        if expr_token_is(cursor, cursor.names[i]) { return false }
+    }
+    let name: string = s_slice(cursor.lex.input as string, cursor.token.start, cursor.token.end)
+    expr_advance(cursor)
+    if !expr_take(cursor, TOK_COLON, ":") || !expr_take(cursor, TOK_IDENT, "u8") ||
+        !expr_take(cursor, TOK_EQ, "=") { return false }
+    let value: i32 = expr_parse(cursor, expr, 1, 0)
+    if value < 0 { return false }
+    let byte: i32 = expr_node(expr, TOK_COLON, value, 0)
+    if byte < 0 { return false }
+    cursor.names[slot] = name
+    cursor.locals[slot] = byte
+    cursor.local_count = slot + 1
+    return true
+}
+
+function expr_name(cursor: ptr<ExpressionCursor>) -> string {
+    let start: i32 = cursor.token.start
+    let end: i32 = cursor.token.end
+    if !cursor.valid || cursor.token.kind != TOK_IDENT || end <= start || end - start > 63 { return "" }
+    for i in start..end {
+        let c: u8 = cursor.lex.input[i]
+        let letter: bool = (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+        if !letter && (i == start || (c != 95 && (c < 48 || c > 57))) { return "" }
+    }
+    let name: string = s_slice(cursor.lex.input as string, start, end)
+    expr_advance(cursor)
+    return name
+}
+
+function expr_signature(cursor: ptr<ExpressionCursor>) -> AuthoredSignature {
+    let invalid: AuthoredSignature = AuthoredSignature { symbol: "", parameter: "", second: "" }
+    if !expr_take(cursor, TOK_KEYWORD, "export") || !expr_take(cursor, TOK_KEYWORD, "function") { return invalid }
+    let symbol: string = expr_name(cursor)
+    if symbol == "" || symbol == "main" || !expr_take(cursor, TOK_LPAREN, "(") { return invalid }
+    let parameter: string = expr_name(cursor)
+    if parameter == "" || parameter == "result" || !expr_take(cursor, TOK_COLON, ":") ||
+        !expr_take(cursor, TOK_IDENT, "u8") { return invalid }
+    let mut second: string = ""
+    if expr_take(cursor, TOK_COMMA, ",") {
+        second = expr_name(cursor)
+        if second == "" || second == "result" || second == parameter ||
+            !expr_take(cursor, TOK_COLON, ":") || !expr_take(cursor, TOK_IDENT, "u8") { return invalid }
+    }
+    if !expr_take(cursor, TOK_RPAREN, ")") || !expr_take(cursor, TOK_ARROW, "->") ||
+        !expr_take(cursor, TOK_IDENT, "u8") ||
+        !expr_take(cursor, TOK_LBRACE, "{") { return invalid }
+    cursor.parameter = parameter
+    cursor.second = second
+    return AuthoredSignature { symbol: symbol, parameter: parameter, second: second }
+}
+
+export function authored_signature(source: Bytes) -> AuthoredSignature {
+    if source.data == null || source.len <= 0 || source.len > 4096 {
+        return AuthoredSignature { symbol: "", parameter: "", second: "" }
+    }
+    let mut cursor: ExpressionCursor = expr_cursor(source)
+    return expr_signature(&cursor)
+}
+
+function expr_assertion_operand(cursor: ptr<ExpressionCursor>, expr: ptr<AuthoredExpression>) -> i32 {
+    if cursor.token.kind == TOK_IDENT { return expr_identifier(cursor, expr) }
+    if cursor.token.kind != TOK_INT { return -1 }
+    let value: i32 = expr_int(cursor)
+    return if value < 0 { -1 } else { expr_node(expr, TOK_INT, value, 0) }
+}
+
+function expr_assertion(cursor: ptr<ExpressionCursor>, expr: ptr<AuthoredExpression>) -> bool {
+    let start: i32 = cursor.token.start
+    let slot: i32 = expr.assertion_count
+    if slot >= 8 || !expr_take(cursor, TOK_IDENT, "therefore") { return false }
+    let lhs: Token = cursor.token
+    let left_literal: i32 = if lhs.kind == TOK_INT { expr_int(cursor) } else { -1 }
+    let left: i32 = expr_assertion_operand(cursor, expr)
+    if left < 0 { return false }
+    expr_advance(cursor)
+    if !expr_take(cursor, TOK_EQEQ, "==") { return false }
+    let rhs: Token = cursor.token
+    let right_literal: i32 = if rhs.kind == TOK_INT { expr_int(cursor) } else { -1 }
+    let right: i32 = expr_assertion_operand(cursor, expr)
+    if right < 0 { return false }
+    expr_advance(cursor)
+    expr.assertions[slot] = AuthoredAssertion { start: start, end: cursor.token.start,
+        left_start: lhs.start, left_end: lhs.end, right_start: rhs.start, right_end: rhs.end,
+        left: left, right: right, locals: cursor.local_count, left_literal: left_literal, right_literal: right_literal }
+    expr.assertion_count = slot + 1
+    return true
+}
+
+function expr_body(cursor: ptr<ExpressionCursor>, expr: ptr<AuthoredExpression>) -> bool {
+    expr.count = 0
+    expr.assertion_count = 0
+    expr.guarded = false
+    expr.joined = false
+    while true {
+        if cursor.token.kind == TOK_KEYWORD && cursor.token.kw == KW_LET {
+            if !expr_local(cursor, expr) { return false }
+        } elif expr_token_is(cursor, "therefore") {
+            if !expr_assertion(cursor, expr) { return false }
+        } else { break }
+    }
+    return expr_take(cursor, TOK_KEYWORD, "return")
+}
+
+function expr_literal_return(cursor: ptr<ExpressionCursor>, expr: ptr<AuthoredExpression>) -> bool {
+    if !expr_body(cursor, expr) || cursor.local_count != 0 || cursor.token.kind != TOK_INT { return false }
+    let value: i32 = expr_int(cursor)
+    if value < 0 { return false }
+    expr.result = expr_node(expr, TOK_INT, value, 0)
+    expr_advance(cursor)
+    return expr.result >= 0
+}
+
+export function authored_guard_source(source: Bytes, hit: ptr<AuthoredExpression>, miss: ptr<AuthoredExpression>,
+                                      guard: ptr<AuthoredGuard>) -> bool {
+    if source.data == null || source.len <= 0 || source.len > 4096 { return false }
+    let mut cursor: ExpressionCursor = expr_cursor(source)
+    let sig: AuthoredSignature = expr_signature(&cursor)
+    if sig.symbol == "" || sig.second != "" || !expr_take(&cursor, TOK_KEYWORD, "if") { return false }
+    let start: i32 = cursor.token.start
+    if !expr_take(&cursor, TOK_IDENT, sig.parameter) || !expr_take(&cursor, TOK_EQEQ, "==") ||
+        cursor.token.kind != TOK_INT { return false }
+    let compare: i32 = expr_int(&cursor)
+    if compare < 0 { return false }
+    expr_advance(&cursor)
+    if !expr_take(&cursor, TOK_LBRACE, "{") || !expr_literal_return(&cursor, hit) ||
+        !expr_take(&cursor, TOK_RBRACE, "}") || !expr_literal_return(&cursor, miss) ||
+        !expr_take(&cursor, TOK_RBRACE, "}") || !expr_finished(cursor) { return false }
+    guard.signature = sig
+    guard.compare = compare
+    guard.predicate_start = start
+    return true
+}
+
+function expr_join_byte(cursor: ptr<ExpressionCursor>) -> i32 {
+    if cursor.token.kind != TOK_INT { return -1 }
+    let value: i32 = expr_int(cursor)
+    if value >= 0 { expr_advance(cursor) }
+    return value
+}
+
+# One or two direct tests in an else chain. The measured typed form uses
+# i32 literal hit arms and a byte literal or the original byte on the miss.
+function expr_join_if(cursor: ptr<ExpressionCursor>, join: ptr<AuthoredJoinSource>, index: i32) -> bool {
+    if !expr_take(cursor, TOK_KEYWORD, "if") { return false }
+    join.predicate[index] = cursor.token
+    if !expr_take(cursor, TOK_IDENT, cursor.parameter) || !expr_take(cursor, TOK_EQEQ, "==") { return false }
+    join.compare[index] = cursor.token
+    let compare: i32 = expr_join_byte(cursor)
+    if compare < 0 || !expr_take(cursor, TOK_LBRACE, "{") { return false }
+    join.hit[index] = cursor.token
+    let hit: i32 = expr_join_byte(cursor)
+    if hit < 0 || !expr_take(cursor, TOK_RBRACE, "}") || !expr_take(cursor, TOK_KEYWORD, "else") ||
+        !expr_take(cursor, TOK_LBRACE, "{") { return false }
+    if index == 0 {
+        join.choice.first = compare
+        join.choice.hit = hit
+    } else {
+        if compare == join.choice.first { return false }
+        join.choice.second = compare
+        join.choice.next_hit = hit
+    }
+    join.choice.count = index + 1
+    if cursor.token.kind == TOK_KEYWORD && cursor.token.kw == KW_IF {
+        if index != 0 || !expr_join_if(cursor, join, 1) { return false }
+    } else {
+        join.miss = cursor.token
+        if expr_take(cursor, TOK_IDENT, cursor.parameter) { join.choice.miss = -1 }
+        else {
+            join.choice.miss = expr_join_byte(cursor)
+            if join.choice.miss < 0 { return false }
+        }
+    }
+    return expr_take(cursor, TOK_RBRACE, "}")
+}
+
+export function authored_join_source(source: Bytes, join: ptr<AuthoredJoinSource>) -> bool {
+    if source.data == null || source.len <= 0 || source.len > 4096 { return false }
+    let mut cursor: ExpressionCursor = expr_cursor(source)
+    let signature: AuthoredSignature = expr_signature(&cursor)
+    if signature.symbol == "" || signature.second != "" || !expr_take(&cursor, TOK_KEYWORD, "let") { return false }
+    join.local_name = cursor.token
+    let local: string = expr_name(&cursor)
+    if local == "" || local == signature.parameter || !expr_take(&cursor, TOK_COLON, ":") { return false }
+    join.local_type = cursor.token
+    if !expr_take(&cursor, TOK_IDENT, "u8") || !expr_take(&cursor, TOK_EQ, "=") { return false }
+    join.choice.second = -1
+    join.choice.next_hit = -1
+    if !expr_join_if(&cursor, join, 0) { return false }
+    join.signature = signature
+    join.assertions.count = 0
+    join.assertions.assertion_count = 0
+    cursor.local_count = 1
+    cursor.names[0] = local
+    # Supply the independently computed join value as a second model input.
+    cursor.locals[0] = expr_node(&join.assertions, TOK_IDENT, 1, 0)
+    while expr_token_is(&cursor, "therefore") {
+        if !expr_assertion(&cursor, &join.assertions) { return false }
+    }
+    if !expr_take(&cursor, TOK_KEYWORD, "return") { return false }
+    join.return_local = cursor.token
+    if !expr_take(&cursor, TOK_IDENT, local) || !expr_take(&cursor, TOK_PLUS, "+") { return false }
+    join.return_addend = cursor.token
+    join.choice.addend = expr_join_byte(&cursor)
+    return join.choice.addend > 0 && expr_take(&cursor, TOK_RBRACE, "}") && expr_finished(cursor)
+}
+
+export function authored_join_postcondition(spec: Bytes, parameter: string, expr: ptr<AuthoredExpression>) -> bool {
+    if spec.data == null || spec.len <= 0 || spec.len > AUTHORED_SPEC_CAP || spec.data[spec.len - 1] != 10 { return false }
+    for i in 0..spec.len - 1 {
+        let byte: u8 = spec.data[i]
+        if byte != 9 && (byte < 32 || byte > 126) { return false }
+    }
+    let mut cursor: ExpressionCursor = expr_cursor(spec)
+    cursor.parameter = parameter
+    let mut join: AuthoredJoinSource
+    join.choice.second = -1
+    join.choice.next_hit = -1
+    if !expr_take(&cursor, TOK_IDENT, "ensures") || !expr_take(&cursor, TOK_IDENT, "result") ||
+        !expr_take(&cursor, TOK_EQEQ, "==") || !expr_take(&cursor, TOK_LPAREN, "(") ||
+        !expr_join_if(&cursor, &join, 0) || !expr_take(&cursor, TOK_PLUS, "+") { return false }
+    join.choice.addend = expr_join_byte(&cursor)
+    if join.choice.addend < 0 || !expr_take(&cursor, TOK_RPAREN, ")") ||
+        !expr_take(&cursor, TOK_PERCENT, "%") || !expr_take(&cursor, TOK_INT, "256") || !expr_finished(cursor) {
+        return false
+    }
+    expr.join_choice = join.choice
+    expr.joined = true
+    expr.guarded = false
+    return true
+}
+
+export function authored_join_path(choice: AuthoredJoinChoice, input: i32) -> i32 {
+    if input == choice.first { return 0 }
+    if choice.count == 2 && input == choice.second { return 1 }
+    return choice.count
+}
+
+export function authored_join_value(choice: AuthoredJoinChoice, input: i32) -> i32 {
+    let path: i32 = authored_join_path(choice, input)
+    if path == 0 { return choice.hit }
+    if choice.count == 2 && path == 1 { return choice.next_hit }
+    return if choice.miss < 0 { input } else { choice.miss }
+}
+
+export function authored_join_eval(choice: AuthoredJoinChoice, input: i32) -> i32 {
+    return (authored_join_value(choice, input) + choice.addend) & 255
+}
+
+export function authored_source(source: Bytes, expr: ptr<AuthoredExpression>) -> bool {
+    if source.data == null || source.len <= 0 || source.len > 4096 { return false }
+    let mut cursor: ExpressionCursor = expr_cursor(source)
+    let sig: AuthoredSignature = expr_signature(&cursor)
+    if sig.symbol == "" || !expr_body(&cursor, expr) { return false }
+    expr.result = expr_parse(&cursor, expr, 1, 0)
+    if expr.result < 0 || cursor.token.kind != TOK_RBRACE { return false }
+    expr_advance(&cursor)
+    return expr_finished(cursor)
+}
+
+# Exactly two unary exports, helper first, with one terminal direct call.
+# The argument is a byte literal, the parameter, or an already narrowed local.
+export function authored_composition_source(source: Bytes, helper: ptr<AuthoredExpression>,
+                                            entry: ptr<AuthoredExpression>, composition: ptr<AuthoredComposition>) -> bool {
+    if source.data == null || source.len <= 0 || source.len > 4096 { return false }
+    let mut cursor: ExpressionCursor = expr_cursor(source)
+    let helper_sig: AuthoredSignature = expr_signature(&cursor)
+    if helper_sig.symbol == "" || helper_sig.second != "" || !expr_body(&cursor, helper) { return false }
+    helper.result = expr_parse(&cursor, helper, 1, 0)
+    if helper.result < 0 || !expr_take(&cursor, TOK_RBRACE, "}") { return false }
+    cursor.local_count = 0
+    let entry_sig: AuthoredSignature = expr_signature(&cursor)
+    if entry_sig.symbol == "" || entry_sig.symbol == helper_sig.symbol || entry_sig.second != "" ||
+        !expr_body(&cursor, entry) { return false }
+    let call_start: i32 = cursor.token.start
+    if !expr_take(&cursor, TOK_IDENT, helper_sig.symbol) ||
+        !expr_take(&cursor, TOK_LPAREN, "(") { return false }
+    let argument: Token = cursor.token
+    entry.result = expr_assertion_operand(&cursor, entry)
+    if entry.result < 0 { return false }
+    expr_advance(&cursor)
+    if !expr_take(&cursor, TOK_RPAREN, ")") || !expr_take(&cursor, TOK_RBRACE, "}") ||
+        !expr_finished(cursor) { return false }
+    composition.helper = helper_sig
+    composition.entry = entry_sig
+    composition.call_start = call_start
+    composition.argument_start = argument.start
+    composition.argument_end = argument.end
+    return true
+}
+
+export function authored_postcondition_pair(spec: Bytes, parameter: string, second: string, expr: ptr<AuthoredExpression>) -> bool {
+    expr.count = 0
+    expr.assertion_count = 0
+    expr.guarded = false
+    expr.joined = false
+    let prefix: string = "ensures result == ("
+    let suffix: string = ") % 256\n"
+    let begin: i64 = s_len(prefix) as i64
+    let end: i64 = spec.len - s_len(suffix) as i64
+    if spec.data == null || end <= begin || spec.len > AUTHORED_SPEC_CAP ||
+        memcmp(spec.data, prefix as ptr<u8>, begin) != 0 ||
+        memcmp(&spec.data[end], suffix as ptr<u8>, spec.len - end) != 0 { return false }
+    for i in begin..end {
+        if spec.data[i] != 9 && (spec.data[i] < 32 || spec.data[i] > 126) { return false }
+    }
+    let mut cursor: ExpressionCursor = expr_cursor(Bytes { data: &spec.data[begin], len: end - begin })
+    cursor.parameter = parameter
+    cursor.second = second
+    expr.result = expr_parse(&cursor, expr, 1, 0)
+    return expr.result >= 0 && expr_finished(cursor)
+}
+
+export function authored_guard_postcondition(spec: Bytes, parameter: string, expr: ptr<AuthoredExpression>) -> bool {
+    if spec.data == null || spec.len <= 0 || spec.len > AUTHORED_SPEC_CAP ||
+        spec.data[spec.len - 1] != 10 { return false }
+    for i in 0..spec.len - 1 {
+        let byte: u8 = spec.data[i]
+        if byte != 9 && (byte < 32 || byte > 126) { return false }
+    }
+    let mut cursor: ExpressionCursor = expr_cursor(spec)
+    if !expr_take(&cursor, TOK_IDENT, "ensures") || !expr_take(&cursor, TOK_IDENT, "result") ||
+        !expr_take(&cursor, TOK_EQEQ, "==") || !expr_take(&cursor, TOK_KEYWORD, "if") ||
+        !expr_take(&cursor, TOK_IDENT, parameter) || !expr_take(&cursor, TOK_EQEQ, "==") ||
+        cursor.token.kind != TOK_INT { return false }
+    let compare: i32 = expr_int(&cursor)
+    expr_advance(&cursor)
+    if compare < 0 || !expr_take(&cursor, TOK_LBRACE, "{") || cursor.token.kind != TOK_INT { return false }
+    let hit: i32 = expr_int(&cursor)
+    expr_advance(&cursor)
+    if hit < 0 || !expr_take(&cursor, TOK_RBRACE, "}") || !expr_take(&cursor, TOK_KEYWORD, "else") ||
+        !expr_take(&cursor, TOK_LBRACE, "{") || cursor.token.kind != TOK_INT { return false }
+    let miss: i32 = expr_int(&cursor)
+    expr_advance(&cursor)
+    if miss < 0 || !expr_take(&cursor, TOK_RBRACE, "}") || !expr_finished(cursor) { return false }
+    expr.joined = false
+    expr.guarded = true
+    expr.guard_byte = compare
+    expr.guard_hit = hit
+    expr.guard_miss = miss
+    return true
+}
+
+export function authored_postcondition(spec: Bytes, parameter: string, expr: ptr<AuthoredExpression>) -> bool {
+    return authored_postcondition_pair(spec, parameter, "", expr)
+}
+
+function expr_calculate(op: i32, a: i64, b: i64) -> i64 {
+    if op == TOK_PLUS { return a + b }
+    if op == TOK_MINUS { return a - b }
+    if op == TOK_STAR { return a * b }
+    if op == TOK_AMP { return a & b }
+    if op == TOK_CARET { return a ^ b }
+    return a | b
+}
+
+# Source operands may be widened by the compiler. All admitted operators
+# preserve congruence modulo 256. Independently require each source term's
+# unreduced result to fit i32 so signed overflow cannot affect that argument.
+# The sidecar describes the byte ring and has no signed overflow condition.
+function authored_expr_values(expr: ptr<AuthoredExpression>, x: i32, y: i32, source: bool, values: ptr<i64>) -> bool {
+    for i in 0..expr.count {
+        let node: ByteTerm = expr.nodes[i]
+        let mut value: i64 = 0
+        if node.op == TOK_IDENT { value = (if node.left == 0 { x } else { y }) as i64 }
+        elif node.op == TOK_INT { value = node.left as i64 }
+        elif node.op == TOK_COLON { value = values[node.left] & 255 }
+        else { value = expr_calculate(node.op, values[node.left], values[node.right]) }
+        if source && (value < -2147483648 || value > 2147483647) { return false }
+        values[i] = if source { value } else { value & 255 }
+    }
+    return true
+}
+
+export function authored_expr_eval_pair(expr: ptr<AuthoredExpression>, x: i32, y: i32, source: bool) -> i32 {
+    if expr.joined { return authored_join_eval(expr.join_choice, x) }
+    if expr.guarded { return if x == expr.guard_byte { expr.guard_hit } else { expr.guard_miss } }
+    let mut values: [i64; 31]
+    if !authored_expr_values(expr, x, y, source, &values[0]) { return -1 }
+    return (values[expr.result] & 255) as i32
+}
+
+export function authored_expr_eval(expr: ptr<AuthoredExpression>, x: i32, source: bool) -> i32 {
+    return authored_expr_eval_pair(expr, x, 0, source)
+}
+
+export function authored_assignment(sig: AuthoredSignature, x: i32, y: i32) -> string {
+    let first: string = sig.parameter + "=" + s_itoa(x)
+    return if sig.second == "" { first } else { first + " " + sig.second + "=" + s_itoa(y) }
+}
+
+export function authored_assertion_witness_pair(expr: ptr<AuthoredExpression>, x: i32, y: i32, sig: AuthoredSignature) -> string {
+    if expr.assertion_count == 0 { return "" }
+    let mut values: [i64; 31]
+    if !authored_expr_values(expr, x, y, true, &values[0]) { return "" }
+    for i in 0..expr.assertion_count {
+        let claim: AuthoredAssertion = expr.assertions[i]
+        let left: i64 = values[claim.left]
+        let right: i64 = values[claim.right]
+        if left != right {
+            return "refuted: " + authored_assignment(sig, x, y) + " therefore@" +
+                s_itoa(claim.start) + " left=" + s_itoa(left as i32) + " right=" + s_itoa(right as i32)
+        }
+    }
+    return ""
+}
+
+export function authored_assertion_witness(expr: ptr<AuthoredExpression>, input: i32, parameter: string) -> string {
+    let sig: AuthoredSignature = AuthoredSignature { symbol: "", parameter: parameter, second: "" }
+    return authored_assertion_witness_pair(expr, input, 0, sig)
+}
+
+export function authored_assertion_record(expr: ptr<AuthoredExpression>) -> string {
+    let mut record: string = "source-assertions=" + s_itoa(expr.assertion_count) + "\n"
+    for i in 0..expr.assertion_count {
+        let claim: AuthoredAssertion = expr.assertions[i]
+        record = record + "therefore=" + s_itoa(claim.start) + "," + s_itoa(claim.end) + "," +
+            s_itoa(claim.locals) + "," + s_itoa(claim.left_start) + "," + s_itoa(claim.left_end) + "," +
+            s_itoa(claim.right_start) + "," + s_itoa(claim.right_end) + "\n"
+    }
+    return record
+}

@@ -1,0 +1,346 @@
+# Replay actual bpfel output as a closed two-instruction object profile.
+import "tools/flow_cli/sys.flow"
+import "tools/doc_examples/sha256.flow"
+import "tests/scripts/harness.flow"
+import "tests/scripts/fixtures/bpf_constant_return_replay/elf.flow"
+import std.process { ProcCmd, ProcStrs, proc_env_clear, proc_timeout_ms }
+
+const FIX: string = "tests/fixtures/bpf/"
+const MODEL: string = "tests/scripts/fixtures/bpf_constant_return_replay/model.flow"
+const ELFMODEL: string = "tests/scripts/fixtures/bpf_constant_return_replay/elf.flow"
+const SOURCES: string = "answer.flow socket_filter.flow"
+const IRS: string = "answer-O2.ll answer-O3.ll socket-O2.ll socket-O3.ll"
+const OBJECTS: string = "answer-O2-direct.o answer-O2-staged.o answer-O3-direct.o answer-O3-staged.o " +
+    "socket-O2-direct.o socket-O2-staged.o socket-O3-direct.o socket-O3-staged.o"
+const FIRST_OBJECT_ARG: i32 = 17
+const TRACE_ARG: i32 = 26
+const HASH_LIMIT: i64 = 268435456
+let mut evidence: string = ""
+
+struct Tools {
+    model: string
+    flowc: string
+    clang: string
+    opt: string
+    translate: string
+    target: string
+}
+
+function at(name: string) -> string { return t_tmp() + "/" + name }
+
+function digest(path: string) -> string {
+    let size: i64 = file_size(path)
+    if size <= 0 or size > HASH_LIMIT { return "" }
+    let bytes: Bytes = read_bytes(path)
+    let hash: string = if bytes.len == size { sha256_hex_bytes(bytes.data, bytes.len) } else { "" }
+    free(bytes.data)
+    return hash
+}
+
+function identify(name: string, path: string) -> string {
+    let hash: string = digest(path)
+    if not a_true("identify " + name, s_len(hash) == 64) { return "" }
+    return name + "-sha256=" + hash + "\n"
+}
+
+function identities(names: string) -> string {
+    let entries: ptr<ProcStrs> = s_words(names)
+    let mut result: string = ""
+    for i in 0..sl_len(entries) {
+        let name: string = sl_get(entries, i)
+        let id: string = identify(name, at(name))
+        if s_eq(id, "") { return "" }
+        result = result + id
+    }
+    return result
+}
+
+function isolated_command(args: ptr<ProcStrs>, cwd: string) -> ptr<ProcCmd> {
+    let c: ptr<ProcCmd> = t_cmd(args)
+    proc_timeout_ms(c, 120000)
+    cmd_no_stdin(c)
+    proc_env_clear(c)
+    cmd_env(c, "PATH", env("PATH"))
+    cmd_env(c, "LC_ALL", "C")
+    cmd_env(c, "TMPDIR", t_tmp())
+    # Extracted LLVM packages can need a selected dynamic-library path.
+    let libs: string = env("LD_LIBRARY_PATH")
+    if libs != "" { cmd_env(c, "LD_LIBRARY_PATH", libs) }
+    cmd_cwd(c, cwd)
+    return c
+}
+
+function local_command(args: ptr<ProcStrs>) -> ptr<ProcCmd> {
+    return isolated_command(args, t_tmp())
+}
+
+# Tool discovery and compilation must ignore caller-supplied compiler overrides.
+function repo_command(args: ptr<ProcStrs>) -> ptr<ProcCmd> {
+    return isolated_command(args, t_root())
+}
+
+function expect_status(c: ptr<ProcCmd>, expected: i32, label: string) -> bool {
+    if a_eq_int(t_run(c), expected, label) { return true }
+    t_cat(t_out())
+    t_cat(t_err())
+    return false
+}
+
+function version(path: string) -> string {
+    if not expect_status(local_command(sl_of2(path, "--version")), 0, "identify " + path) { return "" }
+    return read_text(t_out())
+}
+
+function snapshots(t: Tools) -> bool {
+    let clang_version: string = version(t.clang)
+    let opt_version: string = version(t.opt)
+    let translate_version: string = version(t.translate)
+    return clang_version != "" and opt_version != "" and translate_version != "" and
+        copy_file(FIX + "answer.flow", at("answer.flow")) and
+        copy_file(FIX + "socket_filter.flow", at("socket_filter.flow")) and
+        copy_file(MODEL, at("model.flow")) and copy_file(ELFMODEL, at("elf.flow")) and
+        a_eq(digest(at("answer.flow")), "9df7cf362f4ab188e032bb144dcd1c891dbb347619e37cc52e0e7b97a2305532", "reviewed answer") and
+        a_eq(digest(at("socket_filter.flow")), "f43237ace33d90c10089b39cf35bb998ac6e008b7074edbdd82553fa6a8db2b5", "reviewed socket filter") and
+        write_text(at("corpus.txt"), "answer=42; socket_filter=0; O2,O3; direct,staged; socket/GPL
+") and
+        write_text(at("options.txt"), "target=bpfel; -O 2,3; staged=flow-to-llvm --optimize O2,O3
+" +
+            "FLOWC_TYPECHECK=1 FLOWC_CHECKS=1; socket_filter --section socket --license GPL
+") and
+        write_text(at("toolchain.txt"), "clang=" + t.clang + "
+" + clang_version +
+            "mlir-opt=" + t.opt + "
+" + opt_version + "mlir-translate=" + t.translate + "
+" + translate_version +
+            "LD_LIBRARY_PATH=" + env("LD_LIBRARY_PATH") + "
+")
+}
+
+function configured(args: ptr<ProcStrs>, t: Tools) -> ptr<ProcCmd> {
+    let c: ptr<ProcCmd> = local_command(args)
+    cmd_env(c, "FLOW_REPO_ROOT", t_root())
+    cmd_env(c, "FLOWC_BIN", t.flowc)
+    cmd_env(c, "FLOWC_TYPECHECK", "1")
+    cmd_env(c, "FLOWC_CHECKS", "1")
+    cmd_env(c, "MLIR_OPT", t.opt)
+    cmd_env(c, "MLIR_TRANSLATE", t.translate)
+    return c
+}
+
+function emit_object(t: Tools, input: string, output: string, level: string, socket: bool) -> bool {
+    let args: ptr<ProcStrs> = sl_of3(t.target, "bpf", at(input))
+    sl_push2(args, "--target", "bpfel")
+    if socket {
+        sl_push2(args, "--entry", "socket_filter")
+        sl_push2(args, "--section", "socket")
+        sl_push2(args, "--license", "GPL")
+    }
+    sl_push2(args, "-O", level)
+    sl_push2(args, "-o", at(output))
+    return expect_status(configured(args, t), 0, "emit " + output)
+}
+
+function builds(t: Tools) -> bool {
+    for subject in 0..2 {
+        let socket: bool = subject == 1
+        let stem: string = if socket { "socket" } else { "answer" }
+        let input: string = if socket { "socket_filter.flow" } else { "answer.flow" }
+        for opt in 2..4 {
+            let level: string = s_itoa(opt)
+            let prefix: string = stem + "-O" + level
+            let llvm: string = prefix + ".ll"
+            let args: ptr<ProcStrs> = sl_of3(t_root() + "/flow", "flow-to-llvm", "--optimize")
+            sl_push2(args, "O" + level, at(input))
+            sl_push(args, at(llvm))
+            if not expect_status(configured(args, t), 0, "emit staged " + llvm) or
+                not emit_object(t, input, prefix + "-direct.o", level, socket) or
+                not emit_object(t, llvm, prefix + "-staged.o", level, socket) or
+                not a_true("direct and staged object agree: " + prefix,
+                    same_bytes(at(prefix + "-direct.o"), at(prefix + "-staged.o"))) { return false }
+        }
+    }
+    return true
+}
+
+function arguments(t: Tools, trace: string) -> ptr<ProcStrs> {
+    let args: ptr<ProcStrs> = sl_of3(t.model, "record", at("corpus.txt"))
+    sl_push2(args, at("options.txt"), at("toolchain.txt"))
+    sl_push2(args, t.flowc, t.clang)
+    sl_push2(args, t.opt, t.translate)
+    sl_push2(args, t.target, at("model.flow"))
+    let artifacts: ptr<ProcStrs> = s_words(SOURCES + " " + IRS + " " + OBJECTS)
+    for i in 0..sl_len(artifacts) { sl_push(args, at(sl_get(artifacts, i))) }
+    sl_push2(args, at("elf.flow"), at(trace))
+    return args
+}
+
+function replaced(args: ptr<ProcStrs>, slot: i32, value: string) -> ptr<ProcStrs> {
+    let copy: ptr<ProcStrs> = sl_new()
+    for i in 0..sl_len(args) { sl_push(copy, if i == slot { value } else { sl_get(args, i) }) }
+    return copy
+}
+
+function binding(args: ptr<ProcStrs>) -> string {
+    let names: ptr<ProcStrs> = s_words("corpus options toolchain flowc clang mlir-opt mlir-translate target-tool model-source " +
+        SOURCES + " " + IRS + " " + OBJECTS + " elf-source trace")
+    let model: string = identify("model", sl_get(args, 0))
+    if model == "" { return "" }
+    let mut result: string = "profile=bpf-constant-return-v1
+" + model
+    for i in 0..sl_len(names) {
+        let id: string = identify(sl_get(names, i), sl_get(args, i + 2))
+        if id == "" { return "" }
+        result = result + id
+    }
+    return result
+}
+
+function replay(args: ptr<ProcStrs>, trusted: string, offered: string, status: i32, label: string) -> bool {
+    if trusted == "" or offered == "" or not write_text(at("trusted"), trusted) or
+        not write_text(at("offered"), offered) { return false }
+    let cmd: ptr<ProcStrs> = replaced(args, 1, "replay")
+    sl_push2(cmd, at("trusted"), at("offered"))
+    return expect_status(local_command(cmd), status, label)
+}
+
+# Rebinding controls change only the recorded input under test. Replay
+# still rehashes the actual arguments independently before accepting them.
+function replace_binding(trusted: string, key: string, path: string) -> string {
+    let prefix: string = key + "-sha256="
+    let start: i32 = s_find(trusted, "\n" + prefix, 0) + 1
+    if start <= 0 or s_find(trusted, "\n" + prefix, start) >= 0 { return "" }
+    let end: i32 = s_find_byte(trusted, 10, start)
+    let replacement: string = identify(key, path)
+    if end < start or replacement == "" { return "" }
+    return s_slice(trusted, 0, start) + replacement + s_from(trusted, end + 1)
+}
+
+function rebound(args: ptr<ProcStrs>, trusted: string, key: string, slot: i32, status: i32, label: string) -> bool {
+    let candidate: string = replace_binding(trusted, key, sl_get(args, slot))
+    return replay(args, candidate, candidate, status, label)
+}
+
+function mutation() -> bool {
+    let image: Bytes = read_bytes(at("answer-O2-direct.o"))
+    let before: BpfLeaf = bpf_leaf(image, false)
+    if before.error != "" or before.value != 42 { return false }
+    image.data[before.offset + 4] = 43
+    let after: BpfLeaf = bpf_leaf(image, false)
+    return a_true("changed immediate preserves section and symbol structure",
+        after.error == "" and after.offset == before.offset and after.sections == before.sections and
+        after.symbols == before.symbols and after.opcode == before.opcode and after.value == 43) and
+        write_bytes(at("mutant.o"), image.data, image.len)
+}
+
+function controls(clean: ptr<ProcStrs>, trusted: string, mutant: ptr<ProcStrs>, mutant_binding: string) -> bool {
+    let text: string = read_text(at("clean.trace"))
+    let first_end: i32 = s_find_byte(text, 10, 0) + 1
+    let next_end: i32 = s_find_byte(text, 10, first_end) + 1
+    if first_end <= 0 or next_end <= first_end { return false }
+    let n: i64 = s_len(text)
+    let binary: ptr<u8> = malloc(n + 7) as ptr<u8>
+    if binary == null { return false }
+    memcpy(binary, text as ptr<u8>, n + 1)
+    memcpy(&binary[n + 1], "suffix" as ptr<u8>, 6)
+    let saved: bool = write_bytes(at("nul.trace"), binary, n + 7)
+    free(binary)
+    if not saved or not write_text(at("short.trace"), s_slice(text, 0, s_len(text) - 1)) or
+        not write_text(at("reordered.trace"), s_slice(text, first_end, next_end) +
+            s_slice(text, 0, first_end) + s_from(text, next_end)) or
+        not rebound(replaced(clean, TRACE_ARG, at("nul.trace")), trusted, "trace", TRACE_ARG, 2, "NUL suffix with fresh digest") or
+        not rebound(replaced(clean, TRACE_ARG, at("short.trace")), trusted, "trace", TRACE_ARG, 2, "truncated trace with fresh digest") or
+        not rebound(replaced(clean, TRACE_ARG, at("reordered.trace")), trusted, "trace", TRACE_ARG, 2, "reordered trace with fresh digest") or
+        not replay(mutant, trusted, mutant_binding, 4, "mutated object argument under original binding") or
+        not replay(replaced(clean, FIRST_OBJECT_ARG, at("socket-O2-direct.o")), trusted, trusted, 4, "actual wrong object argument") {
+        return false
+    }
+    let m: Bytes = read_bytes(at("answer-O2-direct.o"))
+    let leaf: BpfLeaf = bpf_leaf(m, false)
+    if leaf.error != "" { return false }
+    # Call opcode where only a register-immediate move is admitted.
+    m.data[leaf.offset] = 133
+    if not write_bytes(at("call.o"), m.data, m.len) or
+        not rebound(replaced(clean, FIRST_OBJECT_ARG, at("call.o")), trusted, "answer-O2-direct.o", FIRST_OBJECT_ARG, 2, "unsupported BPF call") { return false }
+    let reloc: Bytes = read_bytes(at("answer-O2-direct.o"))
+    # Retag the verified symbol table as SHT_REL without changing ELF
+    # ranges. The closed profile must reject every relocation section type.
+    let table: i64 = reloc.len - leaf.sections * 64
+    let mut found: i64 = -1
+    let mut hits: i32 = 0
+    for i in 1..leaf.sections {
+        let kind: i64 = table + i * 64 + 4
+        if reloc.data[kind] == 2 and reloc.data[kind + 1] == 0 and
+            reloc.data[kind + 2] == 0 and reloc.data[kind + 3] == 0 {
+            found = kind
+            hits = hits + 1
+        }
+    }
+    if hits != 1 { return false }
+    reloc.data[found] = 9
+    if not write_bytes(at("reloc.o"), reloc.data, reloc.len) or
+        not rebound(replaced(clean, FIRST_OBJECT_ARG, at("reloc.o")), trusted, "answer-O2-direct.o", FIRST_OBJECT_ARG, 2, "forbidden relocation section") { return false }
+    let lines: ptr<ProcStrs> = s_lines(trusted)
+    for i in 0..sl_len(lines) {
+        let line: string = sl_get(lines, i)
+        let start: i32 = s_find_byte(line, 61, 0) + 1
+        let stale: string = s_replace(trusted, line, s_slice(line, 0, start) + sha256_hex("stale " + line))
+        if not replay(clean, stale, stale, 4, "rebound stale identity: " + s_slice(line, 0, start)) { return false }
+    }
+    return true
+}
+
+function validate(t: Tools) -> bool {
+    let clean: ptr<ProcStrs> = arguments(t, "clean.trace")
+    if not expect_status(local_command(clean), 0, "record all decoded object results") { return false }
+    let trusted: string = binding(clean)
+    let mutant: ptr<ProcStrs> = replaced(replaced(clean, FIRST_OBJECT_ARG, at("mutant.o")), TRACE_ARG, at("mutant.trace"))
+    let witness: string = "answer O2 direct expected 42 observed 43
+"
+    if not replay(clean, trusted, trusted, 0, "all object results match their source contracts") or
+        not a_file_is(t_out(), "8 BPF objects, 16 decoded instructions, 4 socket/GPL bindings
+") or
+        not mutation() or not expect_status(local_command(mutant), 0, "record structurally valid mutant") { return false }
+    let mutant_object: string = replace_binding(trusted, "answer-O2-direct.o", at("mutant.o"))
+    let mutant_binding: string = replace_binding(mutant_object, "trace", at("mutant.trace"))
+    if not replay(mutant, mutant_binding, mutant_binding, 3, "42-to-43 executable immediate refuted") or
+        not a_file_is(t_out(), witness) or not controls(clean, trusted, mutant, mutant_binding) or
+        not a_eq(binding(clean), trusted, "stable validated artifacts") { return false }
+    evidence = "8 BPF objects, 16 decoded instructions, 4 socket/GPL bindings.
+" + witness +
+        trusted + identities("elf.flow mutant.o mutant.trace nul.trace")
+    return true
+}
+
+function tool_path(name: string) -> string {
+    let args: ptr<ProcStrs> = sl_of3("./flow", "tool", "--path")
+    sl_push(args, name)
+    if not expect_status(repo_command(args), 0, "build " + name) { return "" }
+    return s_trim(read_text(t_out()))
+}
+
+function run_check() -> i32 {
+    let need: i32 = t_need("clang mlir-opt mlir-translate")
+    if need != T_PASS { return need }
+    let t_clang: string = which("clang")
+    if not expect_status(local_command(sl_of2(t_clang, "--print-targets")), 0, "list Clang targets") { return T_FAIL }
+    if not s_contains(read_text(t_out()), "bpfel") { return t_skip("requires a bpfel-capable Clang") }
+    let model: string = tool_path(MODEL)
+    let target: string = tool_path("llvm_target")
+    if model == "" or target == "" or not expect_status(repo_command(sl_of3("./flow", "tool",
+        "compiler/scripts/flowc_host.flow")), 0, "build current Flow compiler") { return T_FAIL }
+    let t: Tools = Tools { model: model, flowc: s_trim(read_text(t_out())), clang: t_clang,
+        opt: which("mlir-opt"), translate: which("mlir-translate"), target: target }
+    if not snapshots(t) or not builds(t) or not validate(t) or
+        not a_true("model build inputs match the repository", same_bytes(at("model.flow"), MODEL) and
+            same_bytes(at("elf.flow"), ELFMODEL)) { return T_FAIL }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("bpf_constant_return_replay")
+    t_start()
+    t_end("constant_object_leaves", run_check())
+    if evidence != "" { out(evidence) }
+    t_done()
+    return 0
+}

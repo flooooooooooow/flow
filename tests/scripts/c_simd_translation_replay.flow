@@ -1,0 +1,353 @@
+# Replay three actual generated C kernels against an integer lane model.
+import "tools/flow_cli/sys.flow"
+import "tools/doc_examples/sha256.flow"
+import "tests/scripts/harness.flow"
+import std.process { ProcCmd, ProcStrs, proc_env_clear, proc_timeout_ms }
+
+const SOURCE: string = "tests/cgen/for_simd_kernel_disjoint.flow"
+const GOLDEN: string = "tests/cgen/for_simd_kernel_disjoint.expect"
+const FIXTURES: string = "tests/scripts/fixtures/c_simd_translation_replay/"
+const CFLAGS: string = "-std=c11 -D_DEFAULT_SOURCE -O0 -fno-fast-math -ffp-contract=off"
+const INPUTS: string = "subject.flow fixture.expect model.flow observe.c plans.txt toolchain.txt"
+const MAIN: string = "\nint32_t main();\n"
+const VECTOR_SHAPE: string = "b439bc1a40027c5a96c8d13b17dbe0f199814e2761ef6e00b91ba6e704d2c8b5"
+const SCALAR_SHAPE: string = "e37952193f4853e1b677311308e888ec2f7550f05209cdf116ac38e4a14d6f58"
+let mut evidence: string = ""
+
+function at(name: string) -> string { return t_tmp() + "/" + name }
+
+function digest(path: string) -> string {
+    let bytes: Bytes = read_bytes(path)
+    if bytes.len <= 0 { return "" }
+    return sha256_hex_bytes(bytes.data, bytes.len)
+}
+
+function identify(name: string, path: string) -> string {
+    let hash: string = digest(path)
+    if not a_true("identify " + name, s_len(hash) == 64) { return "" }
+    return name + "-sha256=" + hash + "\n"
+}
+
+function identities(names: string) -> string {
+    let entries: ptr<ProcStrs> = s_words(names)
+    let mut result: string = ""
+    for i in 0..sl_len(entries) {
+        let name: string = sl_get(entries, i)
+        let id: string = identify(name, at(name))
+        if s_eq(id, "") { return "" }
+        result = result + id
+    }
+    return result
+}
+
+function isolated_command(args: ptr<ProcStrs>, cwd: string) -> ptr<ProcCmd> {
+    let c: ptr<ProcCmd> = t_cmd(args)
+    proc_timeout_ms(c, 120000)
+    cmd_no_stdin(c)
+    proc_env_clear(c)
+    cmd_env(c, "PATH", env("PATH"))
+    cmd_env(c, "LC_ALL", "C")
+    cmd_env(c, "TMPDIR", t_tmp())
+    cmd_cwd(c, cwd)
+    return c
+}
+
+function local_command(args: ptr<ProcStrs>) -> ptr<ProcCmd> {
+    return isolated_command(args, t_tmp())
+}
+
+# Tool discovery and compilation must ignore caller-supplied compiler overrides.
+function repo_command(args: ptr<ProcStrs>) -> ptr<ProcCmd> {
+    return isolated_command(args, t_root())
+}
+
+function expect_status(c: ptr<ProcCmd>, expected: i32, label: string) -> bool {
+    if a_eq_int(t_run(c), expected, label) { return true }
+    t_cat(t_out())
+    t_cat(t_err())
+    return false
+}
+
+function checked_text(path: string) -> string {
+    let bytes: Bytes = read_bytes(path)
+    if bytes.len <= 0 { return "" }
+    let text: string = bytes.data as string
+    return if bytes.len == s_len(text) { text } else { "" }
+}
+
+function terminal(c: ptr<ProcCmd>, label: string) -> bool {
+    return expect_status(c, 0, label) and a_file_is(t_out(), "") and a_file_is(t_err(), "")
+}
+
+function snapshot() -> bool {
+    return copy_file(SOURCE, at("subject.flow")) and copy_file(GOLDEN, at("fixture.expect")) and
+        copy_file(FIXTURES + "model.flow", at("model.flow")) and copy_file(FIXTURES + "observe.c", at("observe.c")) and
+        a_eq(digest(at("subject.flow")), "e15c7ec7732ac14bc92ea75be6771d997fc5e1064034956235e2ffa175ee48e1", "reviewed source") and
+        a_eq(digest(at("fixture.expect")), "832220a4507f0534ff5073ad14df4148039a934964399dc7fb34a9103880790a", "reviewed golden") and
+        write_text(at("plans.txt"), "emit=FLOWC_BUNDLE=1 FLOWC_TYPECHECK=1 FLOWC_CHECKS=0 (vector) or 1 (scalar)
+" +
+            "legacy=" + CFLAGS + " <lane>.c -o <lane>-legacy -lm
+" +
+            "observer=" + CFLAGS + " -DREPLAY_C=\"<lane>.observed.c\" -DREPLAY_ROUTE=<0,1,2> observe.c -o <lane>-observe -lm
+" +
+            "record=<lane>-observe <fresh raw path>; 3 frames, native i32 route/phase and 24 binary32 lanes per frame
+")
+}
+
+function toolchain(cc: string, linker: string) -> bool {
+    if not expect_status(local_command(sl_of2(cc, "--version")), 0, "C compiler version") { return false }
+    let version: string = read_text(t_out())
+    if not expect_status(local_command(sl_of2(cc, "-dumpmachine")), 0, "C compiler target") { return false }
+    let target: string = read_text(t_out())
+    return version != "" and target != "" and write_text(at("toolchain.txt"),
+        "cc=" + cc + "
+" + version + "target=" + target + "linker=" + linker + "
+")
+}
+
+function emit(flowc: string, lane: string, checked: string, shape: string) -> bool {
+    let c: ptr<ProcCmd> = local_command(sl_of1(flowc))
+    cmd_env(c, "FLOWC_IN", at("subject.flow"))
+    cmd_env(c, "FLOWC_OUT", at(lane + ".c"))
+    cmd_env(c, "FLOWC_BUNDLE", "1")
+    cmd_env(c, "FLOWC_DIR", t_root())
+    cmd_env(c, "FLOWC_TYPECHECK", "1")
+    cmd_env(c, "FLOWC_CHECKS", checked)
+    if not expect_status(c, 0, "fresh " + lane + " lowering") { return false }
+    let text: string = checked_text(at(lane + ".c"))
+    let start: i32 = s_find(text, MAIN, 0)
+    if start < 0 or s_find(text, MAIN, start + 1) >= 0 { return false }
+    # The complete exact main body classifies all three loops, including the
+    # vector chunks and scalar tails/fallback, and the checked scalar lane.
+    return a_eq(sha256_hex(s_from(text, start)), shape, "closed generated " + lane + " main")
+}
+
+function replace_once(text: string, before: string, after: string) -> string {
+    let start: i32 = s_find(text, before, 0)
+    if start < 0 or s_find(text, before, start + 1) >= 0 { return "" }
+    return s_slice(text, 0, start) + after + s_from(text, start + s_len(before))
+}
+
+function private_mutant() -> bool {
+    let text: string = checked_text(at("vector.c"))
+    let arithmetic: string = "        __flowc_vy = __flowc_vx * __flowc_vk;
+"
+    let store: string = "        memcpy((&((b)[i])), &__flowc_vy, sizeof(__flowc_vy));
+"
+    let mutated: string = replace_once(text, arithmetic + store,
+        arithmetic + "        __flowc_vy[1] = __flowc_vy[0];
+" + store)
+    return a_true("one vector store site changed", mutated != "") and write_text(at("mutant.c"), mutated)
+}
+
+function instrument(lane: string, route: string) -> bool {
+    let text: string = checked_text(at(lane + ".c"))
+    let declaration: string = "
+static void simd_observe(int phase, const float *a, const float *b, const float *c);"
+    let mut observed: string = replace_once(text, MAIN, declaration + MAIN)
+    let mut ends: [string; 3] = [
+        "  b[i] = (a[i] * k);
+}
+",
+        "  c[i] = (c[i] + (k * a[i]));
+}
+",
+        "  c[i] = (c[i] * k);
+}
+"
+    ]
+    for phase in 0..3 {
+        let end: string = ends[phase] + (if route == "1" { "" } else { "#endif
+" })
+        observed = replace_once(observed, end, end + "  simd_observe(" + s_itoa(phase) + ", a, b, c);
+")
+        if not a_true("unique observation site " + lane + "/" + s_itoa(phase), observed != "") { return false }
+    }
+    return write_text(at(lane + ".observed.c"), observed)
+}
+
+function build(cc: string, lane: string, route: string, observer: bool) -> bool {
+    let args: ptr<ProcStrs> = sl_of1(cc)
+    sl_extend(args, s_words(CFLAGS))
+    let mut program: string = lane + "-legacy"
+    if observer {
+        sl_push2(args, "-DREPLAY_C=\"" + lane + ".observed.c\"", "-DREPLAY_ROUTE=" + route)
+        sl_push(args, "observe.c")
+        program = lane + "-observe"
+    } else {
+        sl_push(args, lane + ".c")
+    }
+    sl_push2(args, "-o", program)
+    sl_push(args, "-lm")
+    return expect_status(local_command(args), 0, "build " + program)
+}
+
+function record(cc: string, lane: string, route: string) -> bool {
+    return instrument(lane, route) and build(cc, lane, route, false) and build(cc, lane, route, true) and
+        terminal(local_command(sl_of1(at(lane + "-legacy"))), "unchanged fixture exits zero: " + lane) and
+        terminal(local_command(sl_of2(at(lane + "-observe"), at(lane + ".trace"))), "observe actual " + lane + " arrays")
+}
+
+function stage_ids(shared: string, lane: string, route: string) -> string {
+    let src: string = identify("source", at("subject.flow"))
+    let emitted: string = identify("emitted", at(lane + ".c"))
+    let observed: string = identify("instrumented", at(lane + ".observed.c"))
+    let executable: string = identify("observer-executable", at(lane + "-observe"))
+    let legacy: string = identify("legacy-executable", at(lane + "-legacy"))
+    return if src == "" or emitted == "" or observed == "" or executable == "" or legacy == "" { "" } else {
+        shared + "route=" + route + "
+" + src + emitted + observed + executable + legacy
+    }
+}
+
+function bound_trace(ids: string, file: string) -> string {
+    let trace: string = identify("trace", at(file))
+    return if ids == "" or trace == "" { "" } else { ids + trace }
+}
+
+function invoke(args: ptr<ProcStrs>, ids: string, offered: string, status: i32, label: string) -> bool {
+    if ids == "" or offered == "" or not write_text(at("trusted.binding"), ids) or
+        not write_text(at("offered.binding"), offered) { return false }
+    sl_push2(args, at("trusted.binding"), at("offered.binding"))
+    return expect_status(local_command(args), status, label)
+}
+
+function replay_args(model: string, route: string, source: string, emitted: string, observed: string,
+    exe: string, trace: string) -> ptr<ProcStrs> {
+    let args: ptr<ProcStrs> = sl_of3(model, route, at(source))
+    sl_push2(args, at(emitted), at(observed))
+    sl_push2(args, at(exe), at(trace))
+    return args
+}
+
+function replay(model: string, lane: string, route: string, trace: string, ids: string, offered: string,
+    status: i32, label: string) -> bool {
+    let args: ptr<ProcStrs> = replay_args(model, route, "subject.flow", lane + ".c",
+        lane + ".observed.c", lane + "-observe", trace)
+    return invoke(args, ids, offered, status, label)
+}
+
+function arguments_control(model: string, ids: string, offered: string) -> bool {
+    let cross: ptr<ProcStrs> = replay_args(model, "1", "subject.flow", "scalar.c", "scalar.observed.c", "scalar-observe", "vector.trace")
+    let emitted: ptr<ProcStrs> = replay_args(model, "0", "subject.flow", "mutant.c", "vector.observed.c", "vector-observe", "vector.trace")
+    let observed: ptr<ProcStrs> = replay_args(model, "0", "subject.flow", "vector.c", "mutant.observed.c", "vector-observe", "vector.trace")
+    let executable: ptr<ProcStrs> = replay_args(model, "0", "subject.flow", "vector.c", "vector.observed.c", "mutant-observe", "vector.trace")
+    let source: ptr<ProcStrs> = replay_args(model, "0", "fixture.expect", "vector.c", "vector.observed.c", "vector-observe", "vector.trace")
+    let duplicate: string = ids + "route=0\n"
+    return invoke(cross, ids, offered, 4, "actual scalar arguments under vector binding") and
+        invoke(source, ids, offered, 4, "substituted source argument") and
+        invoke(emitted, ids, offered, 4, "substituted emitted C argument") and
+        invoke(observed, ids, offered, 4, "substituted instrumented C argument") and
+        invoke(executable, ids, offered, 4, "substituted executable argument") and
+        replay(model, "vector", "0", "vector.trace", duplicate, bound_trace(duplicate, "vector.trace"), 4,
+            "duplicate route in an otherwise matching record")
+}
+
+function malformed(model: string, ids: string, trace: string, label: string) -> bool {
+    return replay(model, "vector", "0", trace, ids, bound_trace(ids, trace), 2, label)
+}
+
+function controls(model: string, ids: string, offered: string) -> bool {
+    if not terminal(local_command(sl_of3(at("vector-observe"), at("nul.trace"), "--nul-suffix")),
+        "observer emits a raw NUL and suffix") { return false }
+    let raw: Bytes = read_bytes(at("vector.trace"))
+    let nul: Bytes = read_bytes(at("nul.trace"))
+    let suffix: ptr<u8> = "suffix"
+    if raw.len != 312 or nul.len != raw.len + 7 or nul.data[raw.len] != 0 { return false }
+    for i in 0..raw.len {
+        if raw.data[i] != nul.data[i] { return false }
+    }
+    for i in 0..6 {
+        if nul.data[raw.len + 1 + i] != suffix[i] { return false }
+    }
+    let mut reordered: [u8; 312]
+    memcpy(&reordered[0], &raw.data[104], 104)
+    memcpy(&reordered[104], raw.data, 104)
+    memcpy(&reordered[208], &raw.data[208], 104)
+    if not write_bytes(at("short.trace"), raw.data, raw.len - 1) or
+        not write_bytes(at("reordered.trace"), &reordered[0], 312) or
+        not malformed(model, ids, "nul.trace", "NUL and suffix under fresh digest") or
+        not malformed(model, ids, "short.trace", "truncated frame under fresh digest") or
+        not malformed(model, ids, "reordered.trace", "reordered frames under fresh digest") or
+        not replay(model, "vector", "0", "reordered.trace", ids, offered, 4, "stale trace digest") or
+        not replay(model, "vector", "0", "vector.trace", ids, offered + "
+", 4, "trailing binding bytes") or
+        not arguments_control(model, ids, offered) { return false }
+    let entries: ptr<ProcStrs> = s_lines(ids)
+    for i in 0..sl_len(entries) {
+        let entry: string = sl_get(entries, i)
+        let key: string = s_slice(entry, 0, s_find_byte(entry, 61, 0) + 1)
+        if not replay(model, "vector", "0", "vector.trace", ids,
+            s_replace(offered, entry, key + sha256_hex("stale " + key)), 4, "stale " + key) { return false }
+    }
+    return true
+}
+
+function checks(model: string, shared: string) -> bool {
+    let vector: string = stage_ids(shared, "vector", "0")
+    let scalar: string = stage_ids(shared, "scalar", "1")
+    let mutant: string = stage_ids(shared, "mutant", "2")
+    let vector_bound: string = bound_trace(vector, "vector.trace")
+    let scalar_bound: string = bound_trace(scalar, "scalar.trace")
+    let mutant_bound: string = bound_trace(mutant, "mutant.trace")
+    let witness: string = "phase 0 b[1] expected 4 observed 2
+"
+    if not replay(model, "vector", "0", "vector.trace", vector, vector_bound, 0, "replay vector lane") or
+        not a_file_is(t_out(), "3 frames, 72 lanes
+") or
+        not replay(model, "scalar", "1", "scalar.trace", scalar, scalar_bound, 0, "replay checked scalar lane") or
+        not a_file_is(t_out(), "3 frames, 72 lanes
+") or
+        not replay(model, "mutant", "2", "mutant.trace", mutant, mutant_bound, 3, "interior vector lane refuted") or
+        not a_file_is(t_out(), witness) or
+        not controls(model, vector, vector_bound) or
+        not a_eq(vector_bound, bound_trace(stage_ids(shared, "vector", "0"), "vector.trace"), "stable vector evidence") or
+        not a_eq(scalar_bound, bound_trace(stage_ids(shared, "scalar", "1"), "scalar.trace"), "stable scalar evidence") or
+        not a_eq(mutant_bound, bound_trace(stage_ids(shared, "mutant", "2"), "mutant.trace"), "stable mutant evidence") {
+        return false
+    }
+    evidence = "6 clean frames, 144 binary32 lanes, including 48 unchanged source lanes.
+" +
+        "The unchanged fixture exits zero in both clean lanes and the private mutant.
+" +
+        witness + shared + identities("vector.c vector.observed.c vector-legacy vector-observe vector.trace " +
+        "scalar.c scalar.observed.c scalar-legacy scalar-observe scalar.trace " +
+        "mutant.c mutant.observed.c mutant-legacy mutant-observe mutant.trace nul.trace")
+    return true
+}
+
+function run_check() -> i32 {
+    let cc: string = which("cc")
+    if not a_true("requires a native C compiler", cc != "") or
+        not expect_status(local_command(sl_of2(cc, "-print-prog-name=ld")), 0, "locate selected linker") { return T_FAIL }
+    let linker_name: string = s_trim(read_text(t_out()))
+    let linker: string = if s_starts(linker_name, "/") { linker_name } else { which(linker_name) }
+    if not a_true("requires identifiable native linker", linker != "") or not snapshot() or not toolchain(cc, linker) or
+        not expect_status(repo_command(sl_of3("./flow", "tool", "compiler/scripts/flowc_host.flow")), 0,
+            "build current compiler") { return T_FAIL }
+    let flowc: string = s_trim(read_text(t_out()))
+    let args: ptr<ProcStrs> = sl_of3("./flow", "tool", "--path")
+    sl_push(args, FIXTURES + "model.flow")
+    if not expect_status(repo_command(args), 0, "build independent binary32 model") { return T_FAIL }
+    let model: string = s_trim(read_text(t_out()))
+    let fixed: string = identities(INPUTS)
+    let tools: string = identify("flowc", flowc) + identify("cc", cc) + identify("ld", linker) + identify("model", model)
+    if fixed == "" or sl_len(s_lines(tools)) != 4 or not emit(flowc, "vector", "0", VECTOR_SHAPE) or
+        not emit(flowc, "scalar", "1", SCALAR_SHAPE) or not private_mutant() or
+        not record(cc, "vector", "0") or not record(cc, "scalar", "1") or not record(cc, "mutant", "2") or
+        not checks(model, fixed + tools) or not a_eq(fixed, identities(INPUTS), "stable inputs") or
+        not a_eq(tools, identify("flowc", flowc) + identify("cc", cc) + identify("ld", linker) + identify("model", model),
+            "stable tools") or not a_true("model source agrees with build input", same_bytes(at("model.flow"), FIXTURES + "model.flow")) {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("c_simd_translation_replay")
+    t_start()
+    t_end("disjoint_local_kernels", run_check())
+    if evidence != "" { out(evidence) }
+    t_done()
+    return 0
+}

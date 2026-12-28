@@ -1,0 +1,108 @@
+import "tests/mlir_commands/typed_increment_certificate_format.flow"
+import "tests/scripts/fixtures/vs_authored_import/model.flow"
+import "tests/scripts/fixtures/vs_authored_import/source.flow"
+import "tools/flow_cli/sys.flow"
+
+const TYPED: string = "module {\n" +
+    "  func.func @worker(%arg0: i8) -> i8 {\n" +
+    "    %0 = arith.constant 2 : i32\n" +
+    "    %1 = arith.extui %arg0 : i8 to i32\n" +
+    "    %2 = arith.muli %1, %0 : i32\n" +
+    "    %3 = arith.trunci %2 : i32 to i8\n" +
+    "    func.return %3 : i8\n" +
+    "  }\n" +
+    "  func.func @transform(%arg0: i8) -> i8 {\n" +
+    "    %4 = arith.constant 13 : i32\n" +
+    "    %5 = arith.extui %arg0 : i8 to i32\n" +
+    "    %6 = arith.xori %5, %4 : i32\n" +
+    "    %7 = arith.trunci %6 : i32 to i8\n" +
+    "    %8 = func.call @worker(%7) : (i8) -> i8\n" +
+    "    func.return %8 : i8\n" +
+    "  }\n" +
+    "  func.func @dispatch(%arg0: i8) -> i8 {\n" +
+    "    %9 = arith.constant 250 : i32\n" +
+    "    %10 = arith.extui %arg0 : i8 to i32\n" +
+    "    %11 = arith.addi %10, %9 : i32\n" +
+    "    %12 = arith.trunci %11 : i32 to i8\n" +
+    "    %13 = func.call @transform(%12) : (i8) -> i8\n" +
+    "    func.return %13 : i8\n" +
+    "  }\n" +
+    "}\n"
+
+const LLVM: string = "; ModuleID = 'LLVMDialectModule'\n" +
+    "source_filename = \"LLVMDialectModule\"\n\n" +
+    "define i8 @worker(i8 %0) {\n" +
+    "  %2 = zext i8 %0 to i32\n" +
+    "  %3 = mul i32 %2, 2\n" +
+    "  %4 = trunc i32 %3 to i8\n" +
+    "  ret i8 %4\n" +
+    "}\n\n" +
+    "define i8 @transform(i8 %0) {\n" +
+    "  %2 = zext i8 %0 to i32\n" +
+    "  %3 = xor i32 %2, 13\n" +
+    "  %4 = trunc i32 %3 to i8\n" +
+    "  %5 = call i8 @worker(i8 %4)\n" +
+    "  ret i8 %5\n" +
+    "}\n\n" +
+    "define i8 @dispatch(i8 %0) {\n" +
+    "  %2 = zext i8 %0 to i32\n" +
+    "  %3 = add i32 %2, 250\n" +
+    "  %4 = trunc i32 %3 to i8\n" +
+    "  %5 = call i8 @transform(i8 %4)\n" +
+    "  ret i8 %5\n" +
+    "}\n\n" +
+    "!llvm.module.flags = !{!0}\n\n" +
+    "!0 = !{i32 2, !\"Debug Info Version\", i32 3}\n"
+
+const APPROVAL: string = "closure entry.flow -> middle.flow -> worker.flow\n" +
+    "ensures result == 2 * ( ( ( value + 250 ) % 256 ) ^ 13 ) % 256\n"
+const ENTRY: string = "import \"middle.flow\"\nexport function dispatch(value: u8) -> u8 {\n" +
+    "    let adjusted: u8 = value + 250\n    return transform(adjusted)\n}\n"
+const MIDDLE: string = "import \"worker.flow\"\nexport function transform(next: u8) -> u8 {\n" +
+    "    let masked: u8 = next ^ 13\n    return worker(masked)\n}\n"
+const WORKER: string = "export function worker(y: u8) -> u8 { return y * 2 }\n"
+
+function parse_source(c: ptr<ImportClosure>) -> bool {
+    let work: string = mktemp_dir_default()
+    if work == "" { return false }
+    defer rm_rf(work)
+    if !write_text(work + "/entry.flow", ENTRY) || !write_text(work + "/middle.flow", MIDDLE) ||
+        !write_text(work + "/worker.flow", WORKER) { return false }
+    let approval: Bytes = typed_cert_text(APPROVAL)
+    if import_scan(work, typed_cert_text(s_replace(APPROVAL, "worker.flow", "entry.flow")), c) !=
+        "unsupported approved closure" ||
+        !write_text(work + "/middle.flow", s_replace(MIDDLE, "worker.flow", "../worker.flow")) ||
+        import_scan(work, approval, c) != "unsupported source or import at middle.flow" ||
+        !write_text(work + "/middle.flow", MIDDLE) { return false }
+    return import_scan(work, approval, c) == "" && c.count == 3
+}
+
+function main() -> i32 {
+    let mut c: ImportClosure
+    if !parse_source(&c) { return 7 }
+
+    let mut values: ImportValues
+    let mut bytes: [u8; 3072]
+    import_source_values(&c, &values)
+    import_write_rows(&c, &values, &bytes[0])
+    let rows: Bytes = Bytes { data: &bytes[0], len: 3072 }
+    let typed: Bytes = typed_cert_text(TYPED)
+    let raw: Bytes = typed_cert_text(LLVM)
+    if import_model(&c, typed, raw, rows) != "" { return 1 }
+    let changed_typed: Bytes = typed_cert_text(s_replace(TYPED, "constant 13", "constant 141"))
+    if import_model(&c, changed_typed, raw, rows) !=
+        "typed call argument transform next=0: expected 13, observed 141" { return 2 }
+    let changed_raw: Bytes = typed_cert_text(s_replace(LLVM, "xor i32 %2, 13", "xor i32 %2, 141"))
+    if import_model(&c, typed, changed_raw, rows) !=
+        "raw LLVM call argument transform next=0: expected 13, observed 141" { return 3 }
+    let wrong_target: Bytes = typed_cert_text(s_replace(LLVM, "call i8 @transform", "call i8 @worker"))
+    if import_model(&c, typed, wrong_target, rows) != "unsupported raw LLVM call chain" { return 4 }
+    let missing: Bytes = Bytes { data: &bytes[4], len: 3068 }
+    if import_model(&c, typed, raw, missing) != "receipt row count or EOF differed" { return 5 }
+    bytes[4] = bytes[0]
+    bytes[5] = bytes[1]
+    bytes[6] = bytes[2]
+    bytes[7] = bytes[3]
+    if import_model(&c, typed, raw, rows) != "receipt row differed at 1" { return 6 }
+    return 0
+}

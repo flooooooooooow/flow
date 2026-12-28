@@ -1,0 +1,287 @@
+# Independent replay. All author inputs and the local compiler are selected
+# by the caller. Only the evidence directory comes from the producer.
+import "tools/flow_cli/sys.flow"
+import "tools/vs_executable/io.flow"
+import "tools/vs_executable_x86/elf.flow"
+import "tests/mlir_commands/typed_increment_certificate_format.flow"
+import "tests/mlir_commands/typed_increment_emission.flow"
+import "tests/scripts/fixtures/vs_executable_x86/authored_build.flow"
+import "tests/scripts/fixtures/vs_executable_x86/authored_expression.flow"
+import "tests/scripts/fixtures/vs_executable_x86/authored_assertions.flow"
+import "tests/scripts/fixtures/vs_executable_x86/authored_typed.flow"
+import "tests/scripts/fixtures/vs_executable_x86/authored_machine.flow"
+import "tests/scripts/fixtures/vs_executable_x86/authored_llvm.flow"
+import "tests/scripts/fixtures/vs_executable_x86/authored_composition.flow"
+import "tests/scripts/fixtures/vs_executable_x86/authored_guard.flow"
+import "tests/scripts/fixtures/vs_executable_x86/authored_join.flow"
+import "tests/scripts/fixtures/vs_executable_x86/authored_join_llvm.flow"
+import std.process { proc_argc, proc_argv }
+
+function replay_obligations(source: ptr<AuthoredExpression>, claim: ptr<AuthoredExpression>, typed: ptr<AuthoredTyped>,
+                            llvm: ptr<AuthoredLlvm>, elf: Bytes, receipt: Bytes, header: string,
+                            sig: AuthoredSignature) -> i32 {
+    let leaf: X86ElfSpan = x86_elf_named_span(elf.data, elf.len, sig.symbol)
+    if leaf.offset < 0 { return reject(leaf.error) }
+    let binary: bool = sig.second != ""
+    let count: i32 = if binary { AUTHORED_PAIR_COUNT } else { 256 }
+    let count_text: string = s_itoa(count)
+    let mut checked: string = header + authored_assertion_record(source) + typed.record + llvm.record +
+        "returns=" + count_text + "\n"
+    let start: i64 = s_len(checked) as i64
+    if binary && (start > AUTHORED_RECORD_CAP || receipt.len != start + AUTHORED_PAIR_BYTES ||
+        memcmp(receipt.data, checked as ptr<u8>, start) != 0) {
+        return reject("incomplete or changed proof obligations")
+    }
+    let mut witness: string = ""
+    for i in 0..count {
+        let x: i32 = if binary { i / 256 } else { i }
+        let y: i32 = if binary { i % 256 } else { 0 }
+        let expected: i32 = authored_expr_eval_pair(claim, x, y, false)
+        let original: i32 = authored_expr_eval_pair(source, x, y, true)
+        let intermediate: i32 = authored_typed_eval_pair(typed, x as u8, y as u8)
+        let translated: i32 = authored_llvm_eval_pair(llvm, x as u8, y as u8)
+        let machine_second: i32 = if binary { y } else { -1 }
+        let executable: i32 = authored_machine_eval_pair(&elf.data[leaf.offset], leaf.size, x as u8, machine_second)
+        if original < 0 { return reject("source expression exceeds supported i32 bounds") }
+        if executable < 0 { return reject("unsupported x86-64 leaf instructions") }
+        if witness == "" { witness = authored_assertion_witness_pair(source, x, y, sig) }
+        if witness == "" && (original != expected || intermediate != expected || translated != expected || executable != expected) {
+            witness = "refuted: " + authored_assignment(sig, x, y) + " expected=" + s_itoa(expected) +
+                " source=" + s_itoa(original) + " typed=" + s_itoa(intermediate) +
+                " llvm=" + s_itoa(translated) + " executable=" + s_itoa(executable)
+        }
+        if binary {
+            let off: i64 = start + 3 * (i as i64)
+            if receipt.data[off] != x as u8 || receipt.data[off + 1] != y as u8 ||
+                receipt.data[off + 2] != expected as u8 { return reject("incomplete or changed proof obligations") }
+        } else { checked = checked + typed_cert_row(x, expected) }
+    }
+    if !binary && !typed_cert_same(receipt, typed_cert_text(checked)) {
+        return reject("incomplete or changed proof obligations")
+    }
+    if witness != "" {
+        outln(witness)
+        return 1
+    }
+    if source.assertion_count > 0 {
+        outln("replayed: " + s_itoa(source.assertion_count) + " source assertions hold for all " + count_text + " inputs")
+    }
+    outln("replayed: contract holds for all " + count_text + " inputs at source, fresh typed IR, fresh raw LLVM and exact linked " + sig.symbol)
+    return 0
+}
+
+function replay_composition(e: ptr<AuthoredCompositionEvidence>, claim: ptr<AuthoredExpression>,
+                            elf: Bytes, receipt: Bytes, header: string) -> i32 {
+    let sig: AuthoredSignature = e.signature.entry
+    let leaf: X86ElfSpan = x86_elf_named_span(elf.data, elf.len, sig.symbol)
+    if leaf.offset < 0 { return reject(leaf.error) }
+    let mut checked: string = header + authored_composition_record(e) + "returns=256\n"
+    let mut witness: string = ""
+    for x in 0..256 {
+        let helper_source: i32 = authored_expr_eval(&e.source_helper, x, true)
+        if helper_source < 0 { return reject("source helper exceeds supported i32 bounds") }
+        let helper_typed: i32 = authored_typed_eval(&e.typed_helper, x as u8)
+        let helper_llvm: i32 = authored_llvm_eval(&e.llvm_helper, x as u8)
+        if witness == "" {
+            let helper_witness: string = authored_assertion_witness(&e.source_helper, x, e.signature.helper.parameter)
+            if helper_witness != "" { witness = helper_witness + " in helper " + e.signature.helper.symbol }
+            elif helper_source != helper_typed || helper_source != helper_llvm {
+                witness = "refuted: helper " + e.signature.helper.symbol + " " + s_itoa(x) +
+                    " source=" + s_itoa(helper_source) + " typed=" + s_itoa(helper_typed) +
+                    " llvm=" + s_itoa(helper_llvm)
+            }
+        }
+        let expected: i32 = authored_expr_eval(claim, x, false)
+        let source_arg: i32 = authored_expr_eval(&e.source_argument, x, true)
+        if source_arg < 0 { return reject("source call argument exceeds supported i32 bounds") }
+        let source_out: i32 = authored_expr_eval(&e.source_helper, source_arg, true)
+        if source_out < 0 { return reject("source helper exceeds supported i32 bounds") }
+        let typed_arg: i32 = authored_typed_eval(&e.typed_argument, x as u8)
+        let llvm_arg: i32 = authored_llvm_eval(&e.llvm_argument, x as u8)
+        let typed_out: i32 = authored_typed_eval(&e.typed_helper, typed_arg as u8)
+        let llvm_out: i32 = authored_llvm_eval(&e.llvm_helper, llvm_arg as u8)
+        let machine: i32 = authored_machine_eval_pair(&elf.data[leaf.offset], leaf.size, x as u8, -1)
+        if machine < 0 { return reject("unsupported x86-64 leaf instructions") }
+        if witness == "" {
+            witness = authored_assertion_witness(&e.source_argument, x, sig.parameter)
+            if witness == "" && (source_arg != typed_arg || source_arg != llvm_arg ||
+                source_out != expected || typed_out != expected || llvm_out != expected || machine != expected) {
+                witness = "refuted: " + authored_assignment(sig, x, 0) + " expected=" + s_itoa(expected) +
+                    " source=" + s_itoa(source_out) + " typed=" + s_itoa(typed_out) +
+                    " llvm=" + s_itoa(llvm_out) + " executable=" + s_itoa(machine) +
+                    " call-args=" + s_itoa(source_arg) + "," + s_itoa(typed_arg) + "," + s_itoa(llvm_arg)
+            }
+        }
+        checked = checked + typed_cert_row(x, expected)
+    }
+    if !typed_cert_same(receipt, typed_cert_text(checked)) { return reject("incomplete or changed proof obligations") }
+    if witness != "" {
+        outln(witness)
+        return 1
+    }
+    outln("replayed: contract holds for all 256 inputs through composed source, typed IR, raw LLVM and exact linked " + sig.symbol)
+    return 0
+}
+
+function replay_guard(e: ptr<AuthoredGuardEvidence>, claim: ptr<AuthoredExpression>,
+                      elf: Bytes, receipt: Bytes, header: string) -> i32 {
+    let sig: AuthoredSignature = e.source.signature
+    let leaf: X86ElfSpan = x86_elf_named_span(elf.data, elf.len, sig.symbol)
+    if leaf.offset < 0 { return reject(leaf.error) }
+    let mut checked: string = header + authored_guard_evidence_record(e) + "returns=256\n"
+    let mut witness: string = ""
+    for x in 0..256 {
+        let hit: bool = x == e.source.compare
+        let branch: ptr<AuthoredExpression> = if hit { &e.hit } else { &e.miss }
+        let original: i32 = authored_expr_eval(branch, x, true)
+        let typed: i32 = authored_guard_eval(e.typed, x)
+        let llvm: i32 = authored_guard_eval(e.llvm, x)
+        let expected: i32 = authored_expr_eval(claim, x, false)
+        let machine: i32 = authored_guard_machine(&elf.data[leaf.offset], leaf.size, x)
+        if original < 0 || machine < 0 { return reject("unsupported source or x86-64 guarded shape") }
+        if witness == "" {
+            witness = authored_assertion_witness(branch, x, sig.parameter)
+            if witness == "" && (hit != (x == e.typed.compare) || hit != (x == e.llvm.compare) ||
+                original != expected || typed != expected || llvm != expected || machine != expected) {
+                witness = "refuted: " + authored_assignment(sig, x, 0) + " expected=" + s_itoa(expected) +
+                    " source=" + s_itoa(original) + " typed=" + s_itoa(typed) +
+                    " llvm=" + s_itoa(llvm) + " executable=" + s_itoa(machine)
+            }
+        }
+        checked = checked + authored_guard_row(x, e.source.compare, expected)
+    }
+    if !typed_cert_same(receipt, typed_cert_text(checked)) { return reject("incomplete or changed proof obligations") }
+    if witness != "" {
+        outln(witness)
+        return 1
+    }
+    outln("replayed: all 256 guard paths and returns through source, typed IR, raw LLVM and exact linked " + sig.symbol)
+    return 0
+}
+
+function replay_join(e: ptr<AuthoredJoinEvidence>, claim: ptr<AuthoredExpression>,
+                     elf: Bytes, receipt: Bytes, header: string) -> i32 {
+    let sig: AuthoredSignature = e.source.signature
+    let leaf: X86ElfSpan = x86_elf_named_span(elf.data, elf.len, sig.symbol)
+    if leaf.offset < 0 { return reject(leaf.error) }
+    let mut checked: string = header + authored_join_evidence_record(e) + "returns=256\n"
+    let mut witness: string = ""
+    for x in 0..256 {
+        let joined: i32 = authored_join_value(e.source.choice, x)
+        let original: i32 = authored_join_eval(e.source.choice, x)
+        let typed: i32 = authored_join_eval(e.typed, x)
+        let raw: AuthoredJoinLlvmResult = authored_join_llvm_eval(&e.llvm, x)
+        let expected: i32 = authored_expr_eval(claim, x, false)
+        let machine: i32 = authored_join_machine(&elf.data[leaf.offset], leaf.size, x as u8)
+        if machine < 0 { return reject("unsupported x86-64 join leaf") }
+        if witness == "" {
+            witness = authored_assertion_witness_pair(&e.source.assertions, x, joined, sig)
+            if witness == "" { witness = authored_join_trace_witness(e, x, raw.trace) }
+            if witness == "" && (joined != authored_join_value(e.typed, x) || joined != raw.joined ||
+                original != expected || typed != expected || raw.value != expected || machine != expected) {
+                witness = "refuted: " + authored_assignment(sig, x, 0) + " expected=" + s_itoa(expected) +
+                    " source=" + s_itoa(original) + " typed=" + s_itoa(typed) + " llvm=" + s_itoa(raw.value) +
+                    " executable=" + s_itoa(machine) + " joined=" + s_itoa(joined) + "," +
+                    s_itoa(authored_join_value(e.typed, x)) + "," + s_itoa(raw.joined)
+            }
+        }
+        checked = checked + authored_join_row(e.source.choice, x, expected)
+    }
+    if !typed_cert_same(receipt, typed_cert_text(checked)) { return reject("incomplete or changed proof obligations") }
+    if witness != "" {
+        outln(witness)
+        return 1
+    }
+    outln("replayed: all 256 join paths and returns through source, typed IR, raw LLVM and exact linked " + sig.symbol)
+    return 0
+}
+
+function main() -> i32 {
+    if proc_argc() != 5 { return reject("expected SOURCE APPROVED_CONTRACT COMPILER EVIDENCE_DIR") }
+    if uname_s() != "Linux" || uname_m() != "x86_64" { return reject("expected native Linux x86-64") }
+    let source: Bytes = snapshot(proc_argv(1), TYPED_CERT_INPUT_CAP)
+    let spec: Bytes = snapshot(proc_argv(2), AUTHORED_SPEC_CAP)
+    let compiler: Bytes = snapshot(proc_argv(3), TYPED_CERT_TOOL_CAP)
+    let checker: Bytes = snapshot("/proc/self/exe", TYPED_CERT_TOOL_CAP)
+    if source.len <= 0 || compiler.len <= 0 || checker.len <= 0 { return reject("missing source, compiler or checker") }
+    let mut e: AuthoredCompositionEvidence
+    let composition: bool = authored_composition_source(source, &e.source_helper, &e.source_argument, &e.signature)
+    let sig: AuthoredSignature = if composition { e.signature.entry } else { authored_signature(source) }
+    let mut expression: AuthoredExpression
+    let mut guard: AuthoredGuardEvidence
+    let guarded: bool = authored_guard_source(source, &guard.hit, &guard.miss, &guard.source)
+    let mut join: AuthoredJoinEvidence
+    let joined: bool = authored_join_source(source, &join.source)
+    if joined {
+        if !authored_join_assertions_match(source, &join.source) { return reject("compiler and checker source join differs") }
+    } elif guarded {
+        if !authored_guard_assertions_match(source, guard.source, &guard.hit, &guard.miss) {
+            return reject("compiler and checker guarded assertions differ")
+        }
+    } elif composition {
+        if !authored_composition_assertions_match(source, &e.source_helper, &e.source_argument) {
+            return reject("compiler and checker source assertions differ")
+        }
+    } else {
+        if sig.symbol == "" || !authored_source(source, &expression) { return reject("source outside the authored byte fragment") }
+        if !authored_assertions_match(source, &expression) { return reject("compiler and checker source assertions differ") }
+    }
+    let mut claim: AuthoredExpression
+    let claim_ok: bool = if joined { authored_join_postcondition(spec, sig.parameter, &claim) }
+        else { if guarded { authored_guard_postcondition(spec, sig.parameter, &claim) }
+               else { authored_postcondition_pair(spec, sig.parameter, sig.second, &claim) } }
+    if !claim_ok { return reject("missing or unsupported postcondition") }
+
+    let dir: string = proc_argv(4)
+    let ir: Bytes = snapshot(dir + AUTHORED_MLIR, TYPED_CERT_INPUT_CAP)
+    let llvm: Bytes = snapshot(dir + AUTHORED_LLVM, AUTHORED_LLVM_CAP)
+    let elf: Bytes = snapshot(dir + AUTHORED_ELF, TYPED_CERT_TOOL_CAP)
+    let arity: i32 = if sig.second == "" { 1 } else { 2 }
+    let cap: i64 = if arity == 1 { AUTHORED_RECORD_CAP } else { AUTHORED_PAIR_RECORD_CAP }
+    let receipt: Bytes = snapshot(dir + AUTHORED_RECEIPT, cap)
+    if ir.len <= 0 || elf.len <= 0 || receipt.len <= 0 { return reject("missing evidence file or outside byte limit") }
+    if llvm.len <= 0 { return reject("missing raw LLVM or outside byte limit") }
+    let tools: AuthoredTools = authored_tools(compiler)
+    if tools.identities == "" { return reject("could not identify LLVM tools or linker") }
+    let header: string = authored_header(source, spec, ir, llvm, elf, tools, checker, sig, &claim)
+    let prefix: i64 = s_len(header) as i64
+    if receipt.len < prefix || memcmp(receipt.data, header as ptr<u8>, prefix) != 0 {
+        return reject("receipt binding or obligation manifest differs")
+    }
+
+    let work: string = mktemp_dir_default()
+    if work == "" { return reject("could not create private replay directory") }
+    defer rm_rf(work)
+    let emitted: Bytes = emit_increment_snapshot(source, tools.compiler, work + AUTHORED_MLIR)
+    if !typed_cert_same(ir, emitted) { return reject("raw typed MLIR differs from fresh strict emission") }
+    let mut typed: AuthoredTyped
+    if joined {
+        if !authored_join_typed(emitted, sig.symbol, &join.typed) { return reject("unsupported typed join IR") }
+    } elif guarded {
+        if !authored_guard_typed(emitted, sig.symbol, &guard.typed) { return reject("unsupported typed guard IR") }
+    } elif composition {
+        if !authored_composition_typed(emitted, e.signature.helper.symbol, sig.symbol, &e.typed_helper, &e.typed_argument) {
+            return reject("unsupported typed composition IR")
+        }
+    } elif !authored_typed_arity(emitted, sig.symbol, arity, &typed) { return reject("unsupported typed IR") }
+    let translated: Bytes = authored_translate_profile(emitted, tools, work, work + AUTHORED_LLVM, guarded, joined)
+    if !typed_cert_same(llvm, translated) { return reject("raw LLVM differs from fresh translation") }
+    let mut raw: AuthoredLlvm
+    if joined {
+        if !authored_join_llvm(translated, sig.symbol, &join.llvm) { return reject("unsupported raw LLVM join IR") }
+    } elif guarded {
+        if !authored_guard_llvm(translated, sig.symbol, &guard.llvm) { return reject("unsupported raw LLVM guard IR") }
+    } elif composition {
+        if !authored_composition_llvm(translated, e.signature.helper.symbol, sig.symbol, &e.llvm_helper, &e.llvm_argument) {
+            return reject("unsupported raw LLVM composition IR")
+        }
+    } elif !authored_llvm_arity(translated, sig.symbol, arity, &raw) { return reject("unsupported raw LLVM IR") }
+    let output: string = work + AUTHORED_ELF
+    if !authored_link(translated, tools, sig, &claim, work, output) { return reject("fresh link failed") }
+    let linked: Bytes = snapshot(output, TYPED_CERT_TOOL_CAP)
+    if !typed_cert_same(elf, linked) { return reject("linked ELF differs from fresh build") }
+    if joined { return replay_join(&join, &claim, linked, receipt, header) }
+    if guarded { return replay_guard(&guard, &claim, linked, receipt, header) }
+    if composition { return replay_composition(&e, &claim, linked, receipt, header) }
+    return replay_obligations(&expression, &claim, &typed, &raw, linked, receipt, header, sig)
+}

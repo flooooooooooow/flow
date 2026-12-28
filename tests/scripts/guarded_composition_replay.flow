@@ -1,0 +1,95 @@
+# Exercise persisted claims across two producer processes and a fresh checker.
+import "tests/mlir_commands/guarded_call_typed.flow"
+import "tests/mlir_commands/guarded_composition/controls.flow"
+import "tests/mlir_commands/guarded_composition/emit.flow"
+import "tests/mlir_commands/guarded_composition/format.flow"
+import "tests/scripts/harness.flow"
+import "tools/flow_cli/sys.flow"
+import "tools/vs_executable/io.flow"
+import std.process { ProcCmd, ProcStrs, proc_timeout_ms }
+
+const SOURCE_PATH: string = "tests/mlir_commands/fixtures/guarded_call.flow"
+
+function run_step(args: ptr<ProcStrs>, label: string) -> bool {
+    let command: ptr<ProcCmd> = t_cmd(args)
+    proc_timeout_ms(command, 240000)
+    if a_eq_int(t_run(command), 0, label) { return true }
+    t_cat(t_out())
+    t_cat(t_err())
+    return false
+}
+
+function resolve(name: string) -> string {
+    let path: string = "tests/mlir_commands/guarded_composition/" + name + ".flow"
+    let argv: ptr<ProcStrs> = sl_of3("./flow", "tool", "--path")
+    sl_push(argv, path)
+    if !run_step(argv, "build " + name) { return "" }
+    return s_chomp_all(read_text(t_out()))
+}
+
+function produce(program: string, source: string, typed: string, contract: string,
+                 compiler: string, checker: string, record: string) -> bool {
+    let args: ptr<ProcStrs> = sl_of3(program, source, typed)
+    sl_push2(args, contract, compiler)
+    sl_push2(args, checker, record)
+    return run_step(args, "persist guarded composition certificate")
+}
+
+function exercise() -> i32 {
+    if !run_step(sl_of3("./flow", "tool", "compiler/scripts/flowc_host.flow"), "resolve current Flow compiler") {
+        return T_FAIL
+    }
+    let compiler: string = s_chomp_all(read_text(t_out()))
+    let producer: string = resolve("produce")
+    let checker: string = resolve("replay")
+    if producer == "" || checker == "" { return T_FAIL }
+
+    let source: string = t_root() + "/" + SOURCE_PATH
+    let typed: string = t_tmp() + "/guarded.mlir"
+    let contract: string = t_tmp() + "/guarded.contract"
+    let first: string = t_tmp() + "/first.guarded.cert"
+    let second: string = t_tmp() + "/second.guarded.cert"
+    let source_bytes: Bytes = snapshot(source, COMPOSE_SOURCE_CAP)
+    let compiler_bytes: Bytes = snapshot(compiler, COMPOSE_TOOL_CAP)
+    if !a_true("persist four reviewed clauses", write_text(contract, GUARDED_SPEC)) ||
+        !a_true("strict sealed typed emission", compose_emit(source_bytes, compiler_bytes, typed)) ||
+        !produce(producer, source, typed, contract, compiler, checker, first) ||
+        !produce(producer, source, typed, contract, compiler, checker, second) { return T_FAIL }
+
+    let record: Bytes = snapshot(first, COMPOSE_RECORD_CAP)
+    let repeated: Bytes = snapshot(second, COMPOSE_RECORD_CAP)
+    if !a_true("two terminated producers wrote identical bytes",
+        compose_within(record, COMPOSE_RECORD_CAP) && record.len == repeated.len &&
+            memcmp(record.data, repeated.data, record.len) == 0) { return T_FAIL }
+    let replay: ptr<ProcStrs> = sl_of3(checker, source, typed)
+    sl_push2(replay, contract, compiler)
+    sl_push(replay, first)
+    if !run_step(replay, "fresh replay and strict sealed re-emission") { return T_FAIL }
+    let report: string = read_text(t_out())
+    t_cat(t_out())
+    if !a_contains(report, "pre=256+256, admitted=255+256, candidate pairs=65280+65536, permitted=255+256") ||
+        !a_contains(report, "call entailments=255, fallback=1, implementation values=256+256") ||
+        !a_contains(report, "x=0 result=0 edge=fallback; x=255 result=0 edge=call @increment argument=255") ||
+        !a_contains(report, "certificate-sha256=" + compose_id(record)) { return T_FAIL }
+
+    let inputs: ComposeInputs = ComposeInputs {
+        source: source_bytes,
+        ir: snapshot(typed, COMPOSE_IR_CAP),
+        contract: snapshot(contract, COMPOSE_CONTRACT_CAP),
+        compiler_id: compose_id(compiler_bytes),
+        checker_id: compose_id(snapshot(checker, COMPOSE_TOOL_CAP)),
+    }
+    return if compose_controls(inputs, record) { T_PASS } else { T_FAIL }
+}
+
+function main() -> i32 {
+    t_begin("guarded_composition_replay")
+    t_start()
+    if uname_s() != "Linux" || uname_m() != "x86_64" {
+        t_end("persisted", t_skip("requires Linux x86-64 sealed files"))
+    } else {
+        t_end("persisted", exercise())
+    }
+    t_done()
+    return 0
+}

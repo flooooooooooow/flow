@@ -10,6 +10,9 @@ const SOURCES: string =
     "observer tests/scripts/fixtures/ffi_owned_handoff/observer.c\n" +
     "model tests/scripts/fixtures/ffi_owned_handoff/replay.flow\n" +
     "contract docs/language/ffi-buffer.md\n"
+const PAIRED_SOURCES: string =
+    "adapter tests/scripts/fixtures/ffi_owned_handoff/checked_own.flow\n" +
+    "helper registry/packages/ffi/src/buffer_handoff.flow\n"
 const FRAME_ERROR: i32 = 2
 const CONTRACT_ERROR: i32 = 3
 const IDENTITY_ERROR: i32 = 4
@@ -25,8 +28,8 @@ function digest(path: string) -> string {
     return sha256_hex_bytes(bytes.data, bytes.len)
 }
 
-function source_bindings(snapshot_sources: bool) -> string {
-    let inputs: ptr<ProcStrs> = s_lines(SOURCES)
+function source_bindings(sources: string, snapshot_sources: bool) -> string {
+    let inputs: ptr<ProcStrs> = s_lines(sources)
     let mut identities: string = ""
     let mut i: i32 = 0
     while i < sl_len(inputs) {
@@ -141,12 +144,79 @@ function altered_traces(model: string, identities: string, trace: string) -> boo
             CONTRACT_ERROR, "changed retry payload")
 }
 
-function owned_handoff() -> i32 {
+function paired_controls(model: string, identities: string, trace: string, binding: string) -> bool {
+    let good: string = read_text(trace)
+    let rows: ptr<ProcStrs> = s_lines(good)
+    let addresses: ptr<ProcStrs> = s_split(sl_get(rows, 1), 124)
+    # In the first case the Flow seed and refusal follow the complete C lane.
+    let seed: string = sl_get(rows, 7)
+    let refuse: string = sl_get(rows, 8)
+    let dealloc: string = sl_get(addresses, 7)
+    let aliased: string = change_row(rows, 7, change_field(seed, 15, dealloc))
+    let collapsed: string = change_row(rows, 1, change_field(sl_get(rows, 1), 8, dealloc))
+    # Even if both lanes agree with the false address map, the two live
+    # token roles must remain distinct.
+    let collapsed_rows: ptr<ProcStrs> = s_lines(collapsed)
+    let c_seed: string = sl_get(rows, 3)
+    let collapsed_c: string = change_row(collapsed_rows, 3,
+        change_field(change_field(c_seed, 7, dealloc), 15, dealloc))
+    let collapsed_both: string = change_row(s_lines(collapsed_c), 7,
+        change_field(change_field(seed, 7, dealloc), 15, dealloc))
+    let stale_trace: string = t_tmp() + "/candidate.trace"
+    if not write_text(stale_trace, aliased) or
+        not replay(model, binding, stale_trace, IDENTITY_ERROR, "changed trace with stale binding") {
+        return false
+    }
+    # Rebind all changed rows so each of these tests reaches the semantic checker.
+    return refute(model, identities, aliased, CONTRACT_ERROR, "aliased Flow deallocator context") and
+        refute(model, identities, collapsed_both, CONTRACT_ERROR, "collapsed live tokens in both lanes") and
+        refute(model, identities, change_row(rows, 7, change_field(seed, 9, sl_get(addresses, 5))),
+            CONTRACT_ERROR, "equal-valued Flow decoy pointer") and
+        refute(model, identities, change_row(rows, 8, change_field(refuse, 8, "2")),
+            CONTRACT_ERROR, "wrong Flow refusal status") and
+        refute(model, identities, change_row(rows, 8, change_field(refuse, 15, sl_get(addresses, 8))),
+            CONTRACT_ERROR, "uncleared Flow context") and
+        refute(model, identities, change_row(rows, 8, change_field(refuse, 27, "1903326069")),
+            CONTRACT_ERROR, "changed last rejected word") and
+        refute(model, identities, good + seed + "\n", FRAME_ERROR, "surplus row after EOF") and
+        refute(model, identities, good + "\n", FRAME_ERROR, "extra newline after EOF") and
+        refute(model, identities, change_row(rows, 6, "lane|c"), FRAME_ERROR, "wrong lane order")
+}
+
+function emit_checked_own() -> string {
+    let host: ptr<ProcCmd> = t_cmd(sl_of3("./flow", "tool", "compiler/scripts/flowc_host.flow"))
+    if not step(host, "find current Flow compiler") { return "" }
+    let driver: string = s_trim(read_text(t_out()))
+    let driver_id: string = digest(driver)
+    if s_eq(driver_id, "") { return "" }
+    let args: ptr<ProcStrs> = s_words("./flow tool compiler/scripts/flowc_emit.flow --strict --library " +
+        "--export checked_own_abi_version --export checked_own_observe")
+    sl_push2(args, t_tmp() + "/checked_own.flow", t_tmp() + "/checked_own.c")
+    let emit: ptr<ProcCmd> = t_cmd(args)
+    cmd_env(emit, "FLOWC_BIN", driver)
+    cmd_env(emit, "FLOWC_EXPORT", "")
+    cmd_env(emit, "FLOWC_TYPECHECK", "1")
+    if not step(emit, "emit checked Flow helper and adapter as C") or
+        not a_eq(driver_id, digest(driver), "Flow compiler before and after emission") {
+        return ""
+    }
+    let emitted_id: string = digest(t_tmp() + "/checked_own.c")
+    if s_eq(emitted_id, "") { return "" }
+    return "flow-compiler-sha256=" + driver_id + "\nemitted-c-sha256=" + emitted_id + "\n"
+}
+
+function owned_handoff(paired: bool) -> i32 {
     let mut compiler: string = which("cc")
     if s_eq(compiler, "") { compiler = which("clang") }
     if s_eq(compiler, "") { return t_skip("no C compiler") }
     let compiler_id: string = digest(compiler)
-    let source_ids: string = source_bindings(true)
+    let mut sources: string = SOURCES
+    let mut profile: string = "profile=c\n"
+    if paired {
+        sources = sources + PAIRED_SOURCES
+        profile = "profile=paired\n"
+    }
+    let source_ids: string = source_bindings(sources, true)
     if s_eq(compiler_id, "") or s_eq(source_ids, "") { return T_FAIL }
 
     let model_source: string = t_tmp() + "/replay.flow"
@@ -163,15 +233,35 @@ function owned_handoff() -> i32 {
     rm_f(cached_model + ".flowc.log")
     let model_id: string = digest(model)
 
-    let flags: ptr<ProcStrs> = s_words("-std=c11 -Wall -Wextra -Werror -pedantic -O2 observer.c -o observer")
+    let mut flags: ptr<ProcStrs> = s_words("-std=c11 -Wall -Wextra -Werror -pedantic -O2 observer.c -o observer")
+    let mut flow_ids: string = ""
+    if paired {
+        flow_ids = emit_checked_own()
+        if s_eq(flow_ids, "") { return T_FAIL }
+        flags = s_words("-std=c11 -Wall -Wextra -Werror -pedantic -O2 -DPAIRED_TRACE -c observer.c -o observer.o")
+    }
     let argv: ptr<ProcStrs> = sl_of1(compiler)
     sl_extend(argv, flags)
     let build: ptr<ProcCmd> = t_cmd(argv)
     cmd_cwd(build, t_tmp())
     if s_eq(model_id, "") or not step(build, "build C11 observer from snapshots") or
         not a_eq(compiler_id, digest(compiler), "C compiler before and after build") or
-        not a_eq(source_ids, source_bindings(false), "source snapshots before and after build") {
+        not a_eq(source_ids, source_bindings(sources, false), "source snapshots before and after build") {
         return T_FAIL
+    }
+
+    let mut link_flags: ptr<ProcStrs> = sl_new()
+    if paired {
+        link_flags = s_words("-std=gnu11 -O2 observer.o checked_own.c -lm -o observer")
+        let link_args: ptr<ProcStrs> = sl_of1(compiler)
+        sl_extend(link_args, link_flags)
+        let link: ptr<ProcCmd> = t_cmd(link_args)
+        cmd_cwd(link, t_tmp())
+        if not step(link, "link C observer and emitted Flow helper") or
+            not s_ends(flow_ids, "emitted-c-sha256=" + digest(t_tmp() + "/checked_own.c") + "\n") or
+            not a_eq(compiler_id, digest(compiler), "C compiler after linking") {
+            return T_FAIL
+        }
     }
 
     let executable: string = t_tmp() + "/observer"
@@ -183,9 +273,10 @@ function owned_handoff() -> i32 {
         return T_FAIL
     }
 
-    let identities: string = source_ids +
+    let identities: string = profile + source_ids + flow_ids +
         "compiler-sha256=" + compiler_id + "\n" +
         "flags-sha256=" + sha256_hex(sl_join(flags, "\n") + "\n") + "\n" +
+        "link-flags-sha256=" + sha256_hex(sl_join(link_flags, "\n") + "\n") + "\n" +
         "executable-sha256=" + before + "\n" +
         "model-executable-sha256=" + model_id + "\n"
     let binding: string = trace_binding(identities, trace)
@@ -194,7 +285,13 @@ function owned_handoff() -> i32 {
         return T_FAIL
     }
     let counts: string = read_text(t_out())
-    if not stale_bindings(model, binding, trace) or not altered_traces(model, identities, trace) or
+    let mut controls_ok: bool = false
+    if paired {
+        controls_ok = paired_controls(model, identities, trace, binding)
+    } else {
+        controls_ok = altered_traces(model, identities, trace)
+    }
+    if not stale_bindings(model, binding, trace) or not controls_ok or
         not a_eq(model_id, digest(model), "Flow replay executable before and after checks") {
         return T_FAIL
     }
@@ -205,7 +302,11 @@ function owned_handoff() -> i32 {
 function main() -> i32 {
     t_begin("ffi_owned_handoff")
     t_start()
-    t_end("abi_v1_native_reuse", owned_handoff())
+    t_end("abi_v1_native_reuse", owned_handoff(false))
+    if not s_eq(EVIDENCE, "") { out(EVIDENCE) }
+    EVIDENCE = ""
+    t_start()
+    t_end("abi_v1_checked_own", owned_handoff(true))
     if not s_eq(EVIDENCE, "") { out(EVIDENCE) }
     t_done()
     return 0

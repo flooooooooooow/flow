@@ -1,0 +1,2 @@
+closure entry.flow -> middle.flow -> worker.flow
+ensures result == 2 * ( ( ( value + 250 ) % 256 ) ^ 13 ) % 256

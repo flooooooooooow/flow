@@ -1,0 +1,2 @@
+import "fold_dependency.flow"
+function main() -> i32 { return imported_sum() }

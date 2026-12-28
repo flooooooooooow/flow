@@ -114,7 +114,11 @@ cannot construct it by value. A by-value `extern type` stops the emit.
 A closure, vector, generic type, unknown type or overloaded export stops the
 emit with `flowc rust-ffi: line N: ...` and a nonzero exit status. A span
 whose element type is not a scalar, `bool`, non-generic struct or enum also
-stops the emit.
+stops the emit. A span element that is a type alias or unit resolves to its
+underlying type: `span<Scalar>` maps to `FlowSpan<f64>` in Rust and to the
+`flowc_span_double` typedef in the C header. An alias to a string, pointer,
+array, span, closure, generic struct, extern type or alias cycle stops the
+emit.
 
 With imports or bundle mode, the emitter reads the entry module and its
 imports in C bundle order (dependencies first). `--export` names are matched

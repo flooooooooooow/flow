@@ -1,0 +1,3 @@
+function pick(cb: cfn(i32) -> i32) -> cfn(i32) -> i32 {
+    return cb
+}

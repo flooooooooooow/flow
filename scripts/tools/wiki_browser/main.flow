@@ -447,6 +447,54 @@ function first_expr(sel: string, fn: string) -> string {
     return "(" + fn + ")(document.querySelector('" + sel + "'))"
 }
 
+function verify_reader_navigation(c: ptr<Cdp>, failures: ptr<StrList>, theme: string, tag: string) {
+    check(failures, theme, "five reader tabs", eval_bool(c,
+        "Array.from(document.querySelectorAll('#tabBar button')).map(e => e.textContent).join(',') === 'Start,Learn,Build,Reference,Contribute'", tag) == 1, "")
+    let tabs: ptr<StrList> = ft_list_new()
+    let paths: ptr<StrList> = ft_list_new()
+    ft_list_push(tabs, "start")
+    ft_list_push(paths, "wiki-home.md")
+    ft_list_push(tabs, "learn")
+    ft_list_push(paths, "book/README.md")
+    ft_list_push(tabs, "build")
+    ft_list_push(paths, "guides/README.md")
+    ft_list_push(tabs, "reference")
+    ft_list_push(paths, "language/README.md")
+    ft_list_push(tabs, "contribute")
+    ft_list_push(paths, "project/README.md")
+    let mut i: i32 = 0
+    while i < ft_list_len(tabs) {
+        let tab: string = ft_list_get(tabs, i)
+        let _click: ptr<Json> = eval_ok(c,
+            "document.querySelector('[data-tab=\"" + tab + "\"]').click()", tag)
+        cdp_sleep(c, 600)
+        check(failures, theme, tab + " landing page", eval_bool(c,
+            "currentPath === '" + ft_list_get(paths, i) + "' && document.getElementById('docTitle').textContent.trim().length > 0 && !document.getElementById('markdownContent').textContent.includes('Failed to load')", tag) == 1, "")
+        i = i + 1
+    }
+    let _build: ptr<Json> = eval_ok(c, "document.querySelector('[data-tab=\"build\"]').click()", tag)
+    # Exercise a real collapsed section through the same header as a reader.
+    let _expand: ptr<Json> = eval_ok(c, "document.querySelector('#sidebarNav .sidebar-section.collapsed .sidebar-section-header').click()", tag)
+    check(failures, theme, "gallery expands", eval_bool(c,
+        "Array.from(document.querySelectorAll('#sidebarNav .sidebar-section:not(.collapsed) a')).some(e => e.textContent === 'Demo Showcase' && e.getBoundingClientRect().height > 0)", tag) == 1, "")
+    let _search: ptr<Json> = eval_ok(c,
+        "document.getElementById('searchTrigger').click(); document.getElementById('searchInput').value = 'GPU compute'; renderSearchResults('GPU compute')", tag)
+    cdp_sleep(c, 600)
+    check(failures, theme, "task guide is searchable", eval_bool(c,
+        "document.getElementById('searchResults').textContent.includes('GPU compute')", tag) == 1, "")
+    let _close: ptr<Json> = eval_ok(c, "closeSearch()", tag)
+    let _mobile: ptr<Json> = cdp_call(c, "Emulation.setDeviceMetricsOverride", "{\"width\":390,\"height\":844,\"deviceScaleFactor\":1,\"mobile\":true}", true)
+    cdp_sleep(c, 200)
+    check(failures, theme, "narrow page fits viewport", eval_bool(c,
+        "document.documentElement.scrollWidth <= window.innerWidth && document.getElementById('markdownContent').getBoundingClientRect().width > 0", tag) == 1, "")
+    let _desktop: ptr<Json> = cdp_call(c, "Emulation.clearDeviceMetricsOverride", "{}", true)
+    # Drain events after routing, search, and resize callbacks have run.
+    let _frame: ptr<Json> = eval_ok(c, "new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))", tag)
+    cdp_sleep(c, 200)
+    let errors: ptr<StrList> = cdp_errors(c)
+    check(failures, theme, "no errors after reader navigation", ft_list_len(errors) == 0, py_list_repr(errors, 3))
+}
+
 function run_verify() -> i32 {
     let tag: string = "wiki_verify"
     let base: string = base_url()
@@ -558,6 +606,7 @@ function run_verify() -> i32 {
         }
         check(failures, theme, "read progress advances", progress as ptr<u8> != null and ft_eq(prog, "none") == false and ft_eq(prog, "matrix(0, 0, 0, 1, 0, 0)") == false, prog)
 
+        verify_reader_navigation(c, failures, theme, tag)
         cdp_close_page(c)
         t = t + 1
     }

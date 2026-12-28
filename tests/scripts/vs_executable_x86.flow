@@ -7,8 +7,12 @@ import "tools/vs_executable_x86/machine.flow"
 import "tools/vs_executable_x86/typed_increment.flow"
 import "tests/mlir_commands/typed_increment_certificate.flow"
 import "tests/mlir_commands/typed_increment_certificate_format.flow"
+import "tests/mlir_commands/typed_increment_emission.flow"
+import "tests/scripts/fixtures/vs_executable_x86/authored_build.flow"
+import "tests/scripts/fixtures/vs_executable_x86/authored_llvm.flow"
 import std.process { ProcCmd, ProcStrs, proc_argc, proc_argv, proc_env_clear, proc_env, proc_input, proc_pid }
 
+const AUTHOR_FIXTURES: string = "tests/scripts/fixtures/vs_executable_x86/"
 const SOURCE: string = "tests/scripts/fixtures/vs_executable_x86/increment.flow"
 
 # Freestanding driver. At Linux process entry, RSP is aligned for the call
@@ -139,6 +143,10 @@ function native_fixture() -> i32 {
         outln(span.error)
         return T_FAIL
     }
+    let named: X86ElfSpan = x86_elf_named_span(exe.data, exe.len, "increment")
+    let prefix: X86ElfSpan = x86_elf_named_span(exe.data, exe.len, "incremen")
+    if !a_true("named lookup locates exactly the complete function", named.offset == span.offset && named.size == span.size) ||
+        !a_true("named lookup rejects a prefix of an existing function", prefix.offset < 0) { return T_FAIL }
     if !replay_and_refute(source, artifact, exe, span) || !reject_malformed(source, exe, span) { return T_FAIL }
     return T_PASS
 }
@@ -368,6 +376,458 @@ function persisted_typed_certificate(source: string, artifact: string, flowc: st
         reject_rebound_typed_certificate(checker, source, ir, flowc, certificate)
 }
 
+struct AuthoredFixture {
+    producer: string,
+    checker: string,
+    compiler: string,
+}
+
+function contract_produce(tools: AuthoredFixture, source: string, spec: string, dir: string) -> bool {
+    let argv: ptr<ProcStrs> = sl_of3(tools.producer, source, spec)
+    sl_push2(argv, tools.compiler, tools.checker)
+    sl_push(argv, dir)
+    return run_build_step(argv, "persist candidate evidence for " + source)
+}
+
+function contract_replay(tools: AuthoredFixture, source: string, spec: string, dir: string,
+                         status: i32, message: string) -> bool {
+    let argv: ptr<ProcStrs> = sl_of3(tools.checker, source, spec)
+    sl_push2(argv, tools.compiler, dir)
+    if a_eq_int(t_run_argv(argv), status, message) &&
+        a_contains(read_text(t_out()) + read_text(t_err()), message) { return true }
+    t_cat(t_out())
+    t_cat(t_err())
+    return false
+}
+
+function authored_artifact_controls(tools: AuthoredFixture, source: string, spec: string,
+                                    original: string, other: string) -> bool {
+    let dir: string = t_tmp() + "/authored-control"
+    let ir: string = dir + AUTHORED_MLIR
+    let llvm: string = dir + AUTHORED_LLVM
+    let exe: string = dir + AUTHORED_ELF
+    let record: string = dir + AUTHORED_RECEIPT
+    let receipt: string = read_text(original + AUTHORED_RECEIPT)
+    let binding: string = "receipt binding or obligation manifest differs"
+    if !mkdir_p(dir) || !copy_file(original + AUTHORED_MLIR, ir) || !copy_file(original + AUTHORED_ELF, exe) ||
+        !write_text(record, receipt) || !contract_replay(tools, source, spec, dir, 2, "missing raw LLVM") ||
+        !copy_file(original + AUTHORED_LLVM, llvm) ||
+        !copy_file(other + AUTHORED_RECEIPT, record) || !contract_replay(tools, source, spec, dir, 2, binding) ||
+        !write_text(record, s_replace(receipt, "typed-ssa,", "")) ||
+        !contract_replay(tools, source, spec, dir, 2, binding) ||
+        !write_text(record, s_replace(receipt, "return=255,0\n", "")) ||
+        !contract_replay(tools, source, spec, dir, 2, "incomplete or changed proof obligations") ||
+        !write_text(record, s_replace(receipt, "return=0,1\n", "return=0,1\nreturn=0,1\n")) ||
+        !contract_replay(tools, source, spec, dir, 2, "incomplete or changed proof obligations") ||
+        !write_text(record, s_replace(receipt, "llvm-instructions=4\n", "")) ||
+        !contract_replay(tools, source, spec, dir, 2, "incomplete or changed proof obligations") ||
+        !write_text(record, receipt + "\n") ||
+        !contract_replay(tools, source, spec, dir, 2, "incomplete or changed proof obligations") { return false }
+
+    let raw: string = read_text(ir)
+    let spaced: string = s_replace(raw, "\n  func.func", "\t  func.func")
+    let original_ir_id: string = file_digest(ir)
+    if !a_true("make value-preserving stale typed byte change", raw != spaced) || !write_text(ir, spaced) ||
+        !write_text(record, s_replace(receipt, original_ir_id, file_digest(ir))) ||
+        !contract_replay(tools, source, spec, dir, 2, "raw typed MLIR differs from fresh strict emission") ||
+        !write_text(ir, raw) || !copy_file(other + AUTHORED_MLIR, ir) ||
+        !write_text(record, s_replace(receipt, original_ir_id, file_digest(ir))) ||
+        !contract_replay(tools, source, spec, dir, 2, "raw typed MLIR differs from fresh strict emission") ||
+        !write_text(ir, raw) { return false }
+
+    let raw_llvm: string = read_text(llvm)
+    let spaced_llvm: string = s_replace(raw_llvm, "\n  %2 =", "\n\t %2 =")
+    let original_llvm_id: string = file_digest(llvm)
+    let llvm_mismatch: string = "raw LLVM differs from fresh translation"
+    if !a_true("make value-preserving stale raw LLVM byte change", raw_llvm != spaced_llvm) ||
+        !write_text(llvm, spaced_llvm) || !write_text(record, s_replace(receipt, original_llvm_id, file_digest(llvm))) ||
+        !contract_replay(tools, source, spec, dir, 2, llvm_mismatch) ||
+        !copy_file(other + AUTHORED_LLVM, llvm) || !write_text(record, s_replace(receipt, original_llvm_id, file_digest(llvm))) ||
+        !contract_replay(tools, source, spec, dir, 2, llvm_mismatch) ||
+        !write_text(llvm, raw_llvm + "!1 = !{i32 0}\n") ||
+        !write_text(record, s_replace(receipt, original_llvm_id, file_digest(llvm))) ||
+        !contract_replay(tools, source, spec, dir, 2, llvm_mismatch) || !write_text(llvm, raw_llvm) { return false }
+
+    let original_elf_id: string = file_digest(exe)
+    let elf: Bytes = snapshot(exe, TYPED_CERT_TOOL_CAP)
+    if elf.len < 8 { return false }
+    let other_abi: u8 = if elf.data[7] == 0 { 3 } else { 0 }
+    if !write_mutation(elf, exe, 7, other_abi) ||
+        !write_text(record, s_replace(receipt, original_elf_id, file_digest(exe))) ||
+        !contract_replay(tools, source, spec, dir, 2, "linked ELF differs from fresh build") ||
+        !copy_file(other + AUTHORED_ELF, exe) ||
+        !write_text(record, s_replace(receipt, original_elf_id, file_digest(exe))) ||
+        !contract_replay(tools, source, spec, dir, 2, "linked ELF differs from fresh build") { return false }
+    let edited: string = t_tmp() + "/stale-author.flow"
+    return write_text(edited, read_text(source) + "\n") &&
+        contract_replay(tools, edited, spec, original, 2, binding)
+}
+
+function authored_truncation_control(tools: AuthoredFixture, clang: string) -> bool {
+    let dir: string = t_tmp() + "/authored-nuw"
+    let staged: string = t_tmp() + "/authored-staged"
+    let fixture: string = t_root() + "/" + AUTHOR_FIXTURES + "staged"
+    let plain: Bytes = snapshot(staged + AUTHORED_LLVM, AUTHORED_LLVM_CAP)
+    if plain.len <= 0 { return false }
+    let mutant: string = s_replace(plain.data as string, "%5 = trunc i32 %4 to i8", "%5 = trunc nuw i32 %4 to i8")
+    let flagged: Bytes = typed_cert_text(mutant)
+    let mut graph: AuthoredLlvm
+    # At x=2 the first truncation discards high bits from 5*2+250=260.
+    # Plain trunc keeps 4 and the staged result is 85. With nuw, the
+    # discarded bit makes that SSA value poison even with identical codegen.
+    if !a_true("staged raw LLVM evaluates the wrapping case x=2", authored_llvm(plain, "increment", &graph) &&
+            authored_llvm_eval(&graph, 2) == 85) ||
+        !a_true("reject LLVM trunc nuw in the complete function model", !typed_cert_same(plain, flagged) &&
+            !authored_llvm(flagged, "increment", &graph)) || !mkdir_p(dir) ||
+        !authored_compile_llvm(plain, clang, dir + "/plain.o") || !authored_compile_llvm(flagged, clang, dir + "/nuw.o") ||
+        !a_true("plain and poison-capable truncations produce byte-identical objects",
+            same_bytes(dir + "/plain.o", dir + "/nuw.o")) { return false }
+    let receipt: string = read_text(staged + AUTHORED_RECEIPT)
+    return copy_file(staged + AUTHORED_MLIR, dir + AUTHORED_MLIR) && copy_file(staged + AUTHORED_ELF, dir + AUTHORED_ELF) &&
+        write_text(dir + AUTHORED_LLVM, mutant) &&
+        write_text(dir + AUTHORED_RECEIPT, s_replace(receipt, typed_cert_identity(plain), typed_cert_identity(flagged))) &&
+        contract_replay(tools, fixture + ".flow", fixture + ".contract", dir, 2, "raw LLVM differs from fresh translation")
+}
+
+function authored_proof_controls(tools: AuthoredFixture) -> bool {
+    let fixture: string = t_root() + "/" + AUTHOR_FIXTURES + "proved"
+    let source: string = fixture + ".flow"
+    let spec: string = fixture + ".contract"
+    let yes: string = t_tmp() + "/authored-proved"
+    let no: string = t_tmp() + "/authored-refuted"
+    let false_source: string = t_tmp() + "/false-assertion.flow"
+    # Change only an erased claim, preserving its span and the return contract.
+    if !contract_produce(tools, source, spec, yes) ||
+        !contract_replay(tools, source, spec, yes, 0, "exact linked proved_byte") ||
+        !write_text(false_source, s_replace(read_text(source), "therefore next == next", "therefore next == same")) ||
+        !contract_produce(tools, false_source, spec, no) ||
+        !a_true("erased true and false assertions yield the same native executable",
+            same_bytes(yes + AUTHORED_ELF, no + AUTHORED_ELF)) ||
+        !run_build_step(sl_of1(no + AUTHORED_ELF), "same return contract holds despite false source assertion") ||
+        !contract_replay(tools, false_source, spec, no, 1, "value=0 therefore@") ||
+        !contract_replay(tools, false_source, spec, yes, 2, "receipt binding or obligation manifest differs") {
+        return false
+    }
+    let record: string = yes + AUTHORED_RECEIPT
+    let receipt: string = read_text(record)
+    let rows: ptr<ProcStrs> = sl_new()
+    let lines = s_lines(receipt)
+    for i in 0..sl_len(lines) {
+        let line: string = sl_get(lines, i)
+        if s_starts(line, "therefore=") { sl_push(rows, line + "\n") }
+    }
+    if !a_eq_int(sl_len(rows), 2, "complete ordered source assertion rows") { return false }
+    let first: string = sl_get(rows, 0)
+    let second: string = sl_get(rows, 1)
+    let msg: string = "incomplete or changed proof obligations"
+    return write_text(record, s_replace(receipt, first, "")) &&
+        contract_replay(tools, source, spec, yes, 2, msg) &&
+        write_text(record, s_replace(receipt, first, first + first)) &&
+        contract_replay(tools, source, spec, yes, 2, msg) &&
+        write_text(record, s_replace(receipt, first + second, second + first)) &&
+        contract_replay(tools, source, spec, yes, 2, msg)
+}
+
+function authored_pair_rows(tools: AuthoredFixture, source: string, spec: string, dir: string) -> bool {
+    let path: string = dir + AUTHORED_RECEIPT
+    let receipt: Bytes = snapshot(path, AUTHORED_PAIR_RECORD_CAP)
+    let start: i64 = receipt.len - AUTHORED_PAIR_BYTES
+    if start <= 0 { return false }
+    let changed: ptr<u8> = malloc(receipt.len + 3) as ptr<u8>
+    if changed == null { return false }
+    defer free(changed)
+    let error: string = "incomplete or changed proof obligations"
+    if !write_bytes(path, receipt.data, receipt.len - 3) ||
+        !contract_replay(tools, source, spec, dir, 2, error) { return false }
+    for i in 0..receipt.len { changed[i] = receipt.data[i] }
+    for i in 0..3 { changed[receipt.len + i] = receipt.data[start + i] }
+    if !write_bytes(path, changed, receipt.len + 1) ||
+        !contract_replay(tools, source, spec, dir, 2, error) ||
+        !write_bytes(path, changed, receipt.len + 3) ||
+        !contract_replay(tools, source, spec, dir, 2, error) { return false }
+    for i in 0..3 { changed[start + 3 + i] = receipt.data[start + i] }
+    if !write_bytes(path, changed, receipt.len) ||
+        !contract_replay(tools, source, spec, dir, 2, error) { return false }
+    for i in 0..3 { changed[start + i] = receipt.data[start + 3 + i] }
+    return write_bytes(path, changed, receipt.len) &&
+        contract_replay(tools, source, spec, dir, 2, error) &&
+        write_bytes(path, receipt.data, receipt.len)
+}
+
+function authored_crossed(tools: AuthoredFixture, source: string, spec: string,
+                          good: string, wrong: string, artifact: string, message: string, binary: bool) -> bool {
+    let path: string = good + artifact
+    let alternate: string = wrong + artifact
+    let original: Bytes = snapshot(path, TYPED_CERT_TOOL_CAP)
+    let record: string = good + AUTHORED_RECEIPT
+    let receipt: Bytes = snapshot(record, AUTHORED_PAIR_RECORD_CAP)
+    let start: i64 = if binary { receipt.len - AUTHORED_PAIR_BYTES } else { receipt.len }
+    if start <= 0 || original.len <= 0 { return false }
+    let before: string = file_digest(path)
+    let after: string = file_digest(alternate)
+    if before == "" || after == "" || before == after { return false }
+    let prefix: string = s_slice(receipt.data as string, 0, start as i32)
+    let rebound: string = s_replace(prefix, before, after)
+    if rebound == prefix || s_len(rebound) as i64 != start { return false }
+    let bytes: ptr<u8> = rebound as ptr<u8>
+    for i in 0..start { receipt.data[i] = bytes[i] }
+    let rejected: bool = copy_file(alternate, path) &&
+        write_bytes(record, receipt.data, receipt.len) &&
+        contract_replay(tools, source, spec, good, 2, message)
+    let original_prefix: ptr<u8> = prefix as ptr<u8>
+    for i in 0..start { receipt.data[i] = original_prefix[i] }
+    return write_bytes(path, original.data, original.len) &&
+        write_bytes(record, receipt.data, receipt.len) && rejected
+}
+
+function authored_pair_controls(tools: AuthoredFixture) -> bool {
+    let fixture: string = t_root() + "/" + AUTHOR_FIXTURES + "distance"
+    let source: string = fixture + ".flow"
+    let spec: string = fixture + ".contract"
+    let swapped: string = t_tmp() + "/swapped-distance.flow"
+    let positive: string = t_tmp() + "/authored-pair"
+    let negative: string = t_tmp() + "/authored-swapped-pair"
+    let renamed: string = t_tmp() + "/renamed-distance.flow"
+    let renamed_spec: string = t_tmp() + "/renamed-distance.contract"
+    return contract_produce(tools, source, spec, positive) &&
+        contract_replay(tools, source, spec, positive, 0, "all 65536 inputs at source") &&
+        run_build_step(sl_of1(positive + AUTHORED_ELF), "matching driver covers all 65536 input pairs") &&
+        write_text(swapped, s_replace(read_text(source), "left - right", "right - left")) &&
+        contract_produce(tools, swapped, spec, negative) &&
+        contract_replay(tools, swapped, spec, negative, 1,
+            "left=0 right=1 expected=255 source=1 typed=1 llvm=1 executable=1") &&
+        contract_replay(tools, swapped, spec, positive, 2, "receipt binding or obligation manifest differs") &&
+        write_text(renamed, s_replace(read_text(source), "right", "other")) &&
+        write_text(renamed_spec, s_replace(read_text(spec), "right", "other")) &&
+        contract_replay(tools, renamed, spec, positive, 2, "missing or unsupported postcondition") &&
+        contract_replay(tools, renamed, renamed_spec, positive, 2, "receipt binding or obligation manifest differs") &&
+        authored_crossed(tools, source, spec, positive, negative, AUTHORED_MLIR,
+            "raw typed MLIR differs from fresh strict emission", true) &&
+        authored_crossed(tools, source, spec, positive, negative, AUTHORED_LLVM,
+            "raw LLVM differs from fresh translation", true) &&
+        authored_crossed(tools, source, spec, positive, negative, AUTHORED_ELF,
+            "linked ELF differs from fresh build", true) &&
+        authored_pair_rows(tools, source, spec, positive)
+}
+
+function authored_composition_controls(tools: AuthoredFixture) -> bool {
+    let base: string = t_root() + "/" + AUTHOR_FIXTURES + "composed"
+    let source: string = base + ".flow"
+    let spec: string = base + ".contract"
+    let positive: string = t_tmp() + "/composed-positive"
+    let wrong: string = t_tmp() + "/composed-wrong"
+    let false_source: string = t_tmp() + "/composed-false.flow"
+    let false_dir: string = t_tmp() + "/composed-false"
+    let wrong_source: string = t_tmp() + "/composed-wrong.flow"
+    if !contract_produce(tools, source, spec, positive) ||
+        !contract_replay(tools, source, spec, positive, 0, "exact linked transform") ||
+        !a_eq_int(t_run_argv(sl_of1(positive + AUTHORED_ELF)), 0, "native composed contract") ||
+        !write_text(false_source, s_replace(read_text(source), "one == 1", "one == 0")) ||
+        !contract_produce(tools, false_source, spec, false_dir) ||
+        !same_bytes(positive + AUTHORED_ELF, false_dir + AUTHORED_ELF) ||
+        !contract_replay(tools, false_source, spec, false_dir, 1, "in helper bump") ||
+        !write_text(wrong_source, s_replace(read_text(source), "bump(arg)", "bump(value)")) ||
+        !contract_produce(tools, wrong_source, spec, wrong) ||
+        !contract_replay(tools, wrong_source, spec, wrong, 1, "value=1 expected=4") ||
+        !authored_crossed(tools, source, spec, positive, wrong, AUTHORED_MLIR,
+                          "raw typed MLIR differs from fresh strict emission", false) ||
+        !authored_crossed(tools, source, spec, positive, wrong, AUTHORED_LLVM,
+                          "raw LLVM differs from fresh translation", false) ||
+        !authored_crossed(tools, source, spec, positive, wrong, AUTHORED_ELF,
+                          "linked ELF differs from fresh build", false) { return false }
+    let record: string = positive + AUTHORED_RECEIPT
+    let clean: string = read_text(record)
+    let marker: string = "helper=bump,arg\n"
+    return a_true("composition receipt binds helper", s_contains(clean, marker)) &&
+        write_text(record, s_replace(clean, marker, "")) &&
+        contract_replay(tools, source, spec, positive, 2, "incomplete or changed proof obligations") &&
+        write_text(record, s_replace(clean, marker, "entry=transform,value\n" + marker)) &&
+        contract_replay(tools, source, spec, positive, 2, "incomplete or changed proof obligations")
+}
+
+function authored_guard_controls(tools: AuthoredFixture) -> bool {
+    let base: string = t_root() + "/" + AUTHOR_FIXTURES + "guarded_byte"
+    let source: string = base + ".flow"
+    let spec: string = base + ".contract"
+    let good: string = t_tmp() + "/guarded-good"
+    let false_hit: string = t_tmp() + "/guarded-false-hit.flow"
+    let erased_hit: string = t_tmp() + "/guarded-erased-hit"
+    let false_miss: string = t_tmp() + "/guarded-false-miss.flow"
+    let erased_miss: string = t_tmp() + "/guarded-erased-miss"
+    let changed_guard: string = t_tmp() + "/guarded-changed.flow"
+    let changed: string = t_tmp() + "/guarded-changed"
+    let swapped_source: string = t_tmp() + "/guarded-swapped.flow"
+    let swapped: string = t_tmp() + "/guarded-swapped"
+    if !contract_produce(tools, source, spec, good) ||
+        !contract_replay(tools, source, spec, good, 0, "all 256 guard paths and returns") ||
+        !a_eq_int(t_run_argv(sl_of1(good + AUTHORED_ELF)), 0, "native guarded contract") ||
+        !write_text(false_hit, s_replace(read_text(source), "therefore value == 173", "therefore value == 172")) ||
+        !contract_produce(tools, false_hit, spec, erased_hit) ||
+        !same_bytes(good + AUTHORED_ELF, erased_hit + AUTHORED_ELF) ||
+        !contract_replay(tools, false_hit, spec, erased_hit, 1, "refuted: value=173 therefore@") ||
+        !write_text(false_miss, s_replace(read_text(source), "therefore 91 == 91", "therefore value == 173")) ||
+        !contract_produce(tools, false_miss, spec, erased_miss) ||
+        !same_bytes(good + AUTHORED_ELF, erased_miss + AUTHORED_ELF) ||
+        !contract_replay(tools, false_miss, spec, erased_miss, 1, "refuted: value=0 therefore@") ||
+        !write_text(changed_guard, s_replace(read_text(source), "value == 173", "value == 174")) ||
+        !contract_replay(tools, changed_guard, spec, good, 2, "receipt binding or obligation manifest differs") ||
+        !contract_produce(tools, changed_guard, spec, changed) ||
+        !contract_replay(tools, changed_guard, spec, changed, 1,
+            "value=173 expected=53 source=91 typed=91 llvm=91 executable=91") ||
+        !write_text(swapped_source, s_replace(s_replace(s_replace(read_text(source),
+            "return 53", "return 0"), "return 91", "return 53"), "return 0", "return 91")) ||
+        !contract_produce(tools, swapped_source, spec, swapped) ||
+        !contract_replay(tools, swapped_source, spec, swapped, 1, "value=0 expected=91 source=53") ||
+        !authored_crossed(tools, source, spec, good, swapped, AUTHORED_MLIR,
+            "raw typed MLIR differs from fresh strict emission", false) ||
+        !authored_crossed(tools, source, spec, good, swapped, AUTHORED_LLVM,
+            "raw LLVM differs from fresh translation", false) ||
+        !authored_crossed(tools, source, spec, good, swapped, AUTHORED_ELF,
+            "linked ELF differs from fresh build", false) { return false }
+    let receipt: string = good + AUTHORED_RECEIPT
+    let contents: string = read_text(receipt)
+    let hit: string = "path=173,hit,53\n"
+    return s_contains(contents, hit) && write_text(receipt, s_replace(contents, hit, "")) &&
+        contract_replay(tools, source, spec, good, 2, "incomplete or changed proof obligations") &&
+        write_text(receipt, s_replace(contents, hit, "path=173,miss,53\n")) &&
+        contract_replay(tools, source, spec, good, 2, "incomplete or changed proof obligations")
+}
+
+function authored_join_controls(tools: AuthoredFixture) -> bool {
+    let base: string = t_root() + "/" + AUTHOR_FIXTURES + "joined_byte"
+    let source: string = base + ".flow"
+    let spec: string = base + ".contract"
+    let good: string = t_tmp() + "/join-good"
+    let false_claim: string = t_tmp() + "/join-false.flow"
+    let erased: string = t_tmp() + "/join-erased"
+    let changed_arm: string = t_tmp() + "/join-changed.flow"
+    let changed: string = t_tmp() + "/join-changed"
+    let single_source: string = t_tmp() + "/join-single.flow"
+    let single_spec: string = t_tmp() + "/join-single.contract"
+    let single: string = t_tmp() + "/join-single"
+    let nested: string = "if value == 42 { 91 } else { value }"
+    if !contract_produce(tools, source, spec, good) ||
+        !contract_replay(tools, source, spec, good, 0, "all 256 join paths and returns") ||
+        !a_eq_int(t_run_argv(sl_of1(good + AUTHORED_ELF)), 0, "native joined-byte contract") ||
+        !write_text(single_source, s_replace(read_text(source), nested, "91")) ||
+        !write_text(single_spec, s_replace(read_text(spec), nested, "91")) ||
+        !contract_produce(tools, single_source, single_spec, single) ||
+        !contract_replay(tools, single_source, single_spec, single, 0, "all 256 join paths and returns") ||
+        !a_eq_int(t_run_argv(sl_of1(single + AUTHORED_ELF)), 0, "native single-test join") ||
+        !write_text(false_claim, s_replace(read_text(source), "therefore selected == selected", "therefore selected == value")) ||
+        !contract_produce(tools, false_claim, spec, erased) ||
+        !same_bytes(good + AUTHORED_MLIR, erased + AUTHORED_MLIR) ||
+        !same_bytes(good + AUTHORED_LLVM, erased + AUTHORED_LLVM) ||
+        !same_bytes(good + AUTHORED_ELF, erased + AUTHORED_ELF) ||
+        !contract_replay(tools, false_claim, spec, erased, 1, "refuted: value=42 therefore@") ||
+        !write_text(changed_arm, s_replace(read_text(source), "{ 91 }", "{ 92 }")) ||
+        !contract_replay(tools, changed_arm, spec, good, 2, "receipt binding or obligation manifest differs") ||
+        !contract_produce(tools, changed_arm, spec, changed) ||
+        !contract_replay(tools, changed_arm, spec, changed, 1,
+            "value=42 expected=108 source=109 typed=109 llvm=109 executable=109") ||
+        !authored_crossed(tools, source, spec, good, changed, AUTHORED_MLIR,
+            "raw typed MLIR differs from fresh strict emission", false) ||
+        !authored_crossed(tools, source, spec, good, changed, AUTHORED_LLVM,
+            "raw LLVM differs from fresh translation", false) ||
+        !authored_crossed(tools, source, spec, good, changed, AUTHORED_ELF,
+            "linked ELF differs from fresh build", false) { return false }
+    let receipt: string = good + AUTHORED_RECEIPT
+    let contents: string = read_text(receipt)
+    let row: string = "join=42,1,91,108\n"
+    return s_contains(contents, row) && write_text(receipt, s_replace(contents, row, "")) &&
+        contract_replay(tools, source, spec, good, 2, "incomplete or changed proof obligations") &&
+        write_text(receipt, s_replace(contents, row, "join=42,2,91,108\n")) &&
+        contract_replay(tools, source, spec, good, 2, "incomplete or changed proof obligations")
+}
+
+function authored_contract(flowc: string, clang: string) -> bool {
+    let producer_args: ptr<ProcStrs> = sl_of3("./flow", "tool", "--path")
+    sl_push(producer_args, AUTHOR_FIXTURES + "contract_producer.flow")
+    if !run_build_step(producer_args, "resolve author evidence producer") { return false }
+    let producer: string = s_chomp_all(read_text(t_out()))
+    let checker_args: ptr<ProcStrs> = sl_of3("./flow", "tool", "--path")
+    sl_push(checker_args, AUTHOR_FIXTURES + "contract.flow")
+    if !run_build_step(checker_args, "resolve independent author checker") { return false }
+    let checker: string = s_chomp_all(read_text(t_out()))
+    let tools: AuthoredFixture = AuthoredFixture { producer: producer, checker: checker, compiler: flowc }
+    if !authored_proof_controls(tools) { return false }
+
+    let src: string = t_root() + "/" + SOURCE
+    let spec: string = t_root() + "/" + AUTHOR_FIXTURES + "increment.contract"
+    let other_src: string = t_root() + "/" + AUTHOR_FIXTURES + "add_two.flow"
+    let other_spec: string = t_root() + "/" + AUTHOR_FIXTURES + "add_two.contract"
+    let first: string = t_tmp() + "/authored-one"
+    let second: string = t_tmp() + "/authored-two"
+    let repeat: string = t_tmp() + "/authored-repeat"
+    let accepted: string = "all 256 inputs at source, fresh typed IR, fresh raw LLVM and exact linked increment"
+    if !contract_produce(tools, src, spec, first) || !contract_produce(tools, other_src, other_spec, second) ||
+        !contract_produce(tools, src, spec, repeat) ||
+        !a_true("producer reproducibly binds typed MLIR, raw LLVM, static ELF and receipt",
+            same_bytes(first + AUTHORED_MLIR, repeat + AUTHORED_MLIR) &&
+            same_bytes(first + AUTHORED_LLVM, repeat + AUTHORED_LLVM) &&
+            same_bytes(first + AUTHORED_ELF, repeat + AUTHORED_ELF) &&
+            same_bytes(first + AUTHORED_RECEIPT, repeat + AUTHORED_RECEIPT)) ||
+        !contract_replay(tools, src, spec, first, 0, accepted) ||
+        !contract_replay(tools, other_src, other_spec, second, 0, accepted) ||
+        !run_build_step(sl_of1(first + AUTHORED_ELF), "run add-one driver after independent replay") ||
+        !run_build_step(sl_of1(second + AUTHORED_ELF), "run add-two driver after independent replay") { return false }
+
+    let renamed: string = t_root() + "/" + AUTHOR_FIXTURES + "renamed"
+    let named_output: string = t_tmp() + "/authored-renamed"
+    let parameter_only: string = t_tmp() + "/parameter-only.flow"
+    let parameter_spec: string = t_tmp() + "/parameter-only.contract"
+    let false_named: string = t_tmp() + "/false-renamed.contract"
+    let false_named_output: string = t_tmp() + "/authored-false-renamed"
+    if !contract_produce(tools, renamed + ".flow", renamed + ".contract", named_output) ||
+        !contract_replay(tools, renamed + ".flow", renamed + ".contract", named_output, 0, "exact linked add_one_byte") ||
+        !run_build_step(sl_of1(named_output + AUTHORED_ELF), "run renamed function driver after independent replay") ||
+        !contract_replay(tools, renamed + ".flow", spec, named_output, 2, "missing or unsupported postcondition") ||
+        !contract_replay(tools, renamed + ".flow", renamed + ".contract", first, 2, "receipt binding or obligation manifest differs") ||
+        !write_text(parameter_only, s_replace(read_text(renamed + ".flow"), "value", "sample")) ||
+        !write_text(parameter_spec, s_replace(read_text(renamed + ".contract"), "value", "sample")) ||
+        !contract_replay(tools, parameter_only, parameter_spec, named_output, 2, "receipt binding or obligation manifest differs") ||
+        !authored_artifact_controls(tools, src, spec, first, named_output) ||
+        !write_text(false_named, "ensures result == (value + 2) % 256\n") ||
+        !contract_produce(tools, renamed + ".flow", false_named, false_named_output) ||
+        !contract_replay(tools, renamed + ".flow", false_named, false_named_output, 1,
+            "value=0 expected=2 source=1 typed=1 llvm=1 executable=1") { return false }
+
+    let programs: ptr<ProcStrs> = s_words("affine square staged")
+    for i in 0..sl_len(programs) {
+        let name: string = sl_get(programs, i)
+        let program: string = t_root() + "/" + AUTHOR_FIXTURES + name
+        let output: string = t_tmp() + "/authored-" + name
+        if !contract_produce(tools, program + ".flow", program + ".contract", output) ||
+            !contract_replay(tools, program + ".flow", program + ".contract", output, 0, accepted) ||
+            !run_build_step(sl_of1(output + AUTHORED_ELF), "run " + name + " driver after independent replay") { return false }
+    }
+    let affine: string = t_root() + "/" + AUTHOR_FIXTURES + "affine"
+    let square_spec: string = t_root() + "/" + AUTHOR_FIXTURES + "square.contract"
+    let crossed: string = t_tmp() + "/authored-affine"
+    let false_affine: string = t_tmp() + "/authored-false-affine"
+    if !contract_replay(tools, affine + ".flow", square_spec, crossed, 2, "receipt binding or obligation manifest differs") ||
+        !contract_produce(tools, affine + ".flow", square_spec, false_affine) ||
+        !contract_replay(tools, affine + ".flow", square_spec, false_affine, 1, "x=0 expected=0 source=5 typed=5 llvm=5 executable=5") ||
+        !authored_truncation_control(tools, clang) {
+        return false
+    }
+
+    let false_claim: string = t_tmp() + "/authored-false"
+    let unsupported_source: string = t_tmp() + "/unsupported.flow"
+    let unsupported_bundle: string = t_tmp() + "/authored-unsupported"
+    let unsupported_claim: string = t_tmp() + "/unsupported.contract"
+    return authored_pair_controls(tools) && authored_composition_controls(tools) && authored_guard_controls(tools) &&
+        authored_join_controls(tools) &&
+        contract_produce(tools, other_src, spec, false_claim) &&
+        contract_replay(tools, other_src, spec, false_claim, 1, "x=0 expected=1 source=2 typed=2 llvm=2 executable=2") &&
+        write_text(unsupported_source, s_replace(read_text(src), "x + 1", "x as u8")) &&
+        contract_produce(tools, unsupported_source, spec, unsupported_bundle) &&
+        contract_replay(tools, unsupported_source, spec, unsupported_bundle, 2, "source outside the authored byte fragment") &&
+        write_text(unsupported_claim, read_text(spec) + read_text(spec)) &&
+        contract_replay(tools, src, unsupported_claim, first, 2, "missing or unsupported postcondition") &&
+        contract_replay(tools, src, t_tmp() + "/missing.contract", first, 2, "missing or unsupported postcondition")
+}
+
 function mlir_fixture() -> i32 {
     if !a_true("requires native Linux x86-64", s_eq(uname_s(), "Linux") && s_eq(uname_m(), "x86_64")) {
         return T_FAIL
@@ -471,6 +931,7 @@ function mlir_fixture() -> i32 {
     if add_ir.len <= 0 ||
         !a_eq_int(t_run_argv(sl_of1(add_artifact)), 1, "native add-two refutation") { return T_FAIL }
     let add_exe: Bytes = snapshot(add_artifact, 16777216)
+    if !authored_contract(flowc, clang) { return T_FAIL }
     if !expect_typed_witness(add_ir, add_exe, "add-two MLIR and ELF", "x=0 expected=1 mlir=2 executable=2") ||
         !expect_typed_witness(add_ir, exe, "add-two MLIR with increment ELF", "x=0 expected=1 mlir=2 executable=1") ||
         !expect_typed_witness(checked, add_exe, "increment MLIR with add-two ELF", "x=0 expected=1 mlir=1 executable=2") {

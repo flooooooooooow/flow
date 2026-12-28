@@ -1,0 +1,85 @@
+# Data-only replay. The expected result comes from an ordered scalar model.
+import "tools/flow_cli/sys.flow"
+import "tools/doc_examples/sha256.flow"
+import std.process { ProcStrs, proc_args }
+
+const FRAME_ERROR: i32 = 2
+const VALUE_ERROR: i32 = 3
+const IDENTITY_ERROR: i32 = 4
+
+function model(v: i32, m: i32, t: i32) -> i32 {
+    if v == 0 { return 1 }
+    if m == 0 { return 2 }
+    if v > t { return 3 }
+    return 4
+}
+
+function check_trace(content: string) -> i32 {
+    let rows: ptr<ProcStrs> = s_lines(content)
+    if sl_len(rows) != 66 or not s_ends(content, "\n") or
+        not s_eq(sl_get(rows, 0), "flow-ordered-match|1") or
+        not s_eq(sl_get(rows, 65), "end|64") {
+        errln("invalid ordered match trace framing")
+        return FRAME_ERROR
+    }
+    let mut counts: [i32; 4] = [0, 0, 0, 0]
+    let mut mismatches: i32 = 0
+    let mut first: string = ""
+    let mut row: i32 = 1
+    while row <= 64 {
+        # Cartesian order with (-1,1,-1), whose natural index is 29, first.
+        let mut index: i32 = row - 2
+        if row == 1 { index = 29 }
+        elif index >= 29 { index = index + 1 }
+        let v: i32 = index / 16 - 2
+        let m: i32 = (index / 4) % 4 - 2
+        let t: i32 = index % 4 - 2
+        let triple: string = s_itoa(v) + "|" + s_itoa(m) + "|" + s_itoa(t)
+        let prefix: string = "case|" + triple + "|"
+        let observed: string = sl_get(rows, row)
+        if not s_starts(observed, prefix) or s_len(observed) != s_len(prefix) + 1 {
+            errln("invalid ordered match row " + s_itoa(row))
+            return FRAME_ERROR
+        }
+        let actual: i32 = s_byte(observed, s_len(prefix)) as i32 - 48
+        if actual < 1 or actual > 4 {
+            errln("invalid ordered match arm at " + triple)
+            return FRAME_ERROR
+        }
+        counts[actual - 1] = counts[actual - 1] + 1
+        let expected: i32 = model(v, m, t)
+        if actual != expected {
+            if mismatches == 0 {
+                first = triple + " expected " + s_itoa(expected) + " actual " + s_itoa(actual)
+            }
+            mismatches = mismatches + 1
+        }
+        row = row + 1
+    }
+    outln("64 cases; arm totals " + s_itoa(counts[0]) + "/" + s_itoa(counts[1]) + "/" +
+        s_itoa(counts[2]) + "/" + s_itoa(counts[3]))
+    if mismatches != 0 {
+        errln(s_itoa(mismatches) + " mismatches; first " + first)
+        return VALUE_ERROR
+    }
+    return 0
+}
+
+function main() -> i32 {
+    let args: ptr<ProcStrs> = proc_args()
+    if sl_len(args) != 3 { return IDENTITY_ERROR }
+    let trusted: Bytes = read_bytes(sl_get(args, 0))
+    let offered: Bytes = read_bytes(sl_get(args, 1))
+    let trace: Bytes = read_bytes(sl_get(args, 2))
+    if trusted.len <= 0 or offered.len <= 0 or trace.len <= 0 { return IDENTITY_ERROR }
+    let identities: string = trusted.data as string
+    let binding: string = offered.data as string
+    let content: string = trace.data as string
+    if s_len(identities) as i64 != trusted.len or s_len(binding) as i64 != offered.len or
+        not s_eq(binding, identities + "trace-sha256=" + sha256_hex_bytes(trace.data, trace.len) + "\n") {
+        errln("ordered match evidence identity mismatch")
+        return IDENTITY_ERROR
+    }
+    if s_len(content) as i64 != trace.len { return FRAME_ERROR }
+    return check_trace(content)
+}

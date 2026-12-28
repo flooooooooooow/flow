@@ -1,0 +1,184 @@
+import "tests/mlir_commands/quotient_llvm_model.flow"
+import "tools/flow_cli/sys.flow"
+import "tools/vs_executable/artifact.flow"
+
+const LEAF_SIZE: i64 = 32
+const SYMBOL: string = "_quotient"
+
+export struct QuotientLinkLowering {
+    source: Bytes,
+    typed: Bytes,
+    llvm: Bytes,
+    tools: QuotientTools,
+}
+
+export struct QuotientLinkInputs {
+    lowering: QuotientLinkLowering,
+    clang: string,
+    linker: string,
+    settings: string,
+    object: Bytes,
+    executable: Bytes,
+}
+
+struct Arm64QuotientLeaf {
+    w8_input: i32,
+    w9_input: i32,
+    numerator: i32,
+    divisor: i32,
+    fallback: i32,
+}
+
+function word(bytes: ptr<u8>, offset: i32) -> i64 {
+    return (bytes[offset] as i64) | ((bytes[offset + 1] as i64) << 8) |
+        ((bytes[offset + 2] as i64) << 16) | ((bytes[offset + 3] as i64) << 24)
+}
+
+# Admit the complete clang 22 -O2 leaf. The address-free control flow is
+# fixed. Decode both argument sources, the UDIV operands and the fallback
+# value so a same-shape code-generation mistake reaches the evaluator.
+function decode_leaf(bytes: ptr<u8>, size: i64, leaf: ptr<Arm64QuotientLeaf>) -> bool {
+    if bytes == null || size != LEAF_SIZE { return false }
+    # TST W1, #0xff / B.EQ +20 / ... / RET X30 / MOVZ W0, #byte / RET X30.
+    if word(bytes, 0) != 0x72001c3f || word(bytes, 4) != 0x540000a0 ||
+        word(bytes, 20) != 0xd65f03c0 || word(bytes, 28) != 0xd65f03c0 { return false }
+    let w8: i64 = word(bytes, 8)
+    let w9: i64 = word(bytes, 12)
+    let division: i64 = word(bytes, 16)
+    let fallback: i64 = word(bytes, 24)
+    # AND W8/W9, W0 or W1, #0xff. Each UDIV W0 operand is W8 or W9.
+    if (w8 & 0xffffffdf) != 0x12001c08 || (w9 & 0xffffffdf) != 0x12001c09 ||
+        (division & 0xfffeffdf) != 0x1ac80900 ||
+        (fallback & 0xffffe01f) != 0x52800000 { return false }
+    leaf[0] = Arm64QuotientLeaf { w8_input: ((w8 >> 5) & 1) as i32,
+        w9_input: ((w9 >> 5) & 1) as i32, numerator: ((division >> 5) & 31) as i32, divisor: ((division >> 16) & 31) as i32,
+        fallback: ((fallback >> 5) & 255) as i32 }
+    return true
+}
+
+function evaluate(leaf: Arm64QuotientLeaf, x: i32, d: i32) -> i32 {
+    if (d & 255) == 0 { return leaf.fallback }
+    let w8: i32 = (if leaf.w8_input == 0 { x } else { d }) & 255
+    let w9: i32 = (if leaf.w9_input == 0 { x } else { d }) & 255
+    let numerator: i32 = if leaf.numerator == 8 { w8 } else { w9 }
+    let divisor: i32 = if leaf.divisor == 8 { w8 } else { w9 }
+    # Architectural UDIV returns zero on a zero divisor. The upstream LLVM
+    # checker must separately reject any reached zero divisor.
+    return if divisor == 0 { 0 } else { numerator / divisor }
+}
+
+function contract_quotient(x: i32, d: i32) -> i32 {
+    if d == 0 { return 0 }
+    let mut remaining: i32 = x
+    let mut q: i32 = 0
+    while remaining >= d {
+        remaining = remaining - d
+        q = q + 1
+    }
+    return q
+}
+
+export function check_quotient_arm64_leaf(bytes: ptr<u8>, size: i64) -> string {
+    let mut leaf: Arm64QuotientLeaf
+    if !decode_leaf(bytes, size, &leaf) { return "unsupported arm64 quotient leaf" }
+    let mut x: i32 = 0
+    while x < 256 {
+        let mut d: i32 = 0
+        while d < 256 {
+            let expected: i32 = contract_quotient(x, d)
+            let actual: i32 = evaluate(leaf, x, d)
+            if actual != expected {
+                return "arm64 return x=" + s_itoa(x) + " d=" + s_itoa(d) +
+                    " expected=" + s_itoa(expected) + " actual=" + s_itoa(actual)
+            }
+            d = d + 1
+        }
+        x = x + 1
+    }
+    return ""
+}
+
+function lowering_receipt(lowering: QuotientLinkLowering) -> string {
+    return quotient_receipt(lowering.source, QUOTIENT_CONTRACT, lowering.typed, lowering.llvm, lowering.tools)
+}
+
+function symbol_offset(symbol: Artifact, image: Bytes) -> i64 {
+    return if symbol.ok { (symbol.bytes as i64) - (image.data as i64) } else { -1 }
+}
+
+function link_receipt(inputs: QuotientLinkInputs, lowering: string, symbol: Artifact) -> string {
+    let extent: Bytes = Bytes { data: symbol.bytes, len: symbol.n }
+    return "quotient-llvm-arm64-handoff/1\n" +
+        "target=macos-arm64-thin-macho\nmodel=a64-quotient-tst-and-udiv/1\n" +
+        "call-assumptions=apple-arm64-zero-extended-w0-w1,stable-code,loader-mapping,valid-return\n" +
+        "lowering-receipt-sha256=" + quotient_digest(quotient_bytes(lowering)) +
+        "\nclang-sha256=" + inputs.clang + "\nld64.lld-sha256=" + inputs.linker +
+        "\nlink-settings-sha256=" + quotient_digest(quotient_bytes(inputs.settings)) +
+        "\nobject-sha256=" + quotient_digest(inputs.object) +
+        "\nmach-o-sha256=" + quotient_digest(inputs.executable) + "\nsymbol=" + SYMBOL +
+        "\nsymbol-offset=" + s_itoa(symbol_offset(symbol, inputs.executable) as i32) +
+        "\nsymbol-size=" + s_itoa(symbol.n as i32) + "\nsymbol-sha256=" + quotient_digest(extent) + "\n"
+}
+
+export function quotient_link_receipt(inputs: QuotientLinkInputs) -> string {
+    let symbol: Artifact = macos_artifact_span(inputs.executable.data, inputs.executable.len, SYMBOL)
+    return link_receipt(inputs, lowering_receipt(inputs.lowering), symbol)
+}
+
+# Check candidate consistency and semantics before consulting the new run.
+function check_candidate(receipt: Bytes, inputs: QuotientLinkInputs) -> string {
+    let symbol: Artifact = macos_artifact_span(inputs.executable.data, inputs.executable.len, SYMBOL)
+    let raw_receipt: string = lowering_receipt(inputs.lowering)
+    if !quotient_raw_text(receipt, link_receipt(inputs, raw_receipt, symbol)) { return "stale linked identity" }
+    if inputs.clang == "" || inputs.linker == "" || inputs.settings == "" ||
+        inputs.object.data == null || inputs.object.len <= 0 {
+        return "missing linked input"
+    }
+    if !symbol.ok { return symbol.error }
+    let lower: QuotientLinkLowering = inputs.lowering
+    let reason: string = check_quotient_receipt(raw_receipt, lower.source, QUOTIENT_CONTRACT, lower.typed, lower.llvm, lower.tools)
+    if reason != "" { return reason }
+    return check_quotient_arm64_leaf(symbol.bytes, symbol.n)
+}
+
+function same_snapshot(candidate: Bytes, fresh: Bytes) -> bool {
+    if candidate.data == null || fresh.data == null || candidate.len <= 0 || candidate.len != fresh.len { return false }
+    let mut i: i64 = 0
+    while i < candidate.len {
+        if candidate.data[i] != fresh.data[i] { return false }
+        i = i + 1
+    }
+    return true
+}
+
+function same_lowering_tools(candidate: QuotientTools, fresh: QuotientTools) -> bool {
+    return candidate.compiler == fresh.compiler && candidate.checker == fresh.checker &&
+        candidate.lower_cli == fresh.lower_cli && candidate.mlir_opt == fresh.mlir_opt &&
+        candidate.mlir_translate == fresh.mlir_translate
+}
+
+# Fresh comes from the trusted runner's second producer chain. That chain
+# starts from the reviewed repository source and resolves its own tools.
+export function replay_quotient_link(receipt: Bytes, candidate: QuotientLinkInputs, fresh: QuotientLinkInputs) -> string {
+    let verdict: string = check_candidate(receipt, candidate)
+    if verdict != "" { return verdict }
+
+    if !same_snapshot(candidate.lowering.source, fresh.lowering.source) { return "derived source differs" }
+    if !same_snapshot(candidate.lowering.typed, fresh.lowering.typed) { return "derived typed MLIR differs" }
+    if !same_snapshot(candidate.lowering.llvm, fresh.lowering.llvm) { return "derived raw LLVM differs" }
+    if !same_lowering_tools(candidate.lowering.tools, fresh.lowering.tools) ||
+        candidate.clang != fresh.clang || candidate.linker != fresh.linker { return "derived tool identities differ" }
+    if candidate.lowering.tools.settings != fresh.lowering.tools.settings || candidate.settings != fresh.settings {
+        return "derived settings differ"
+    }
+    if !same_snapshot(candidate.object, fresh.object) { return "derived linker object differs" }
+    let actual: Artifact = macos_artifact_span(candidate.executable.data, candidate.executable.len, SYMBOL)
+    let expected: Artifact = macos_artifact_span(fresh.executable.data, fresh.executable.len, SYMBOL)
+    if !actual.ok || !expected.ok || actual.address != expected.address ||
+        symbol_offset(actual, candidate.executable) != symbol_offset(expected, fresh.executable) ||
+        !same_snapshot(Bytes { data: actual.bytes, len: actual.n }, Bytes { data: expected.bytes, len: expected.n }) {
+        return "derived symbol extent differs"
+    }
+    if !same_snapshot(candidate.executable, fresh.executable) { return "derived Mach-O differs" }
+    return ""
+}

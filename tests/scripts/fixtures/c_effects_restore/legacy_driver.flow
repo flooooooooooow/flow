@@ -1,0 +1,13 @@
+# Deliver exact locally generated C bytes to the unchanged golden runner.
+import "tools/flow_cli/sys.flow"
+import "tools/doc_examples/sha256.flow"
+
+function main() -> i32 {
+    if not s_eq(env("FLOWC_IN"), "tests/cgen/cov_effects_multi.flow") { return 1 }
+    let hash: string = env("EFFECTS_RESTORE_C_SHA256")
+    let emitted: Bytes = read_bytes(env("EFFECTS_RESTORE_C"))
+    if emitted.len <= 0 or not s_eq(sha256_hex_bytes(emitted.data, emitted.len), hash) { return 1 }
+    if not write_bytes(env("FLOWC_OUT"), emitted.data, emitted.len) or
+        not write_text(env("EFFECTS_RESTORE_RECEIPT"), hash + "\n") { return 1 }
+    return 0
+}

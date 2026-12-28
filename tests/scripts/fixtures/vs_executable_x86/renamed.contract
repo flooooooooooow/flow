@@ -1,0 +1,1 @@
+ensures result == (value + 1) % 256

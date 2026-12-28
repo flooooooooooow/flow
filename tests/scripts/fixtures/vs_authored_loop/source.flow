@@ -1,0 +1,113 @@
+import "compiler/src/lexer.flow"
+import "compiler/src/token.flow"
+import "tests/mlir_commands/typed_increment_certificate_format.flow"
+import "tools/flow_cli/sys.flow"
+
+export struct LoopShape {
+    seed: i32,
+    scale: i32,
+    step: i32,
+    inclusive: bool,
+    signed_input: bool,
+}
+
+export struct LoopSource {
+    symbol: string,
+    parameter: string,
+    shape: LoopShape,
+}
+
+struct LoopReader {
+    lex: Lexer,
+    next: Token,
+}
+
+function take(r: ptr<LoopReader>, word: string) -> bool {
+    let n: i64 = (r.next.end - r.next.start) as i64
+    if n != s_len(word) as i64 || memcmp(&r.lex.input[r.next.start], word as ptr<u8>, n) != 0 { return false }
+    r.next = flowc_lexer_next(&r.lex)
+    return true
+}
+
+function take_words(r: ptr<LoopReader>, text: string) -> bool {
+    let words = s_words(text)
+    for i in 0..sl_len(words) {
+        if !take(r, sl_get(words, i)) { return false }
+    }
+    return true
+}
+
+function name(r: ptr<LoopReader>) -> string {
+    let token: Token = r.next
+    let size: i32 = token.end - token.start
+    if token.kind != TOK_IDENT || size < 1 || size > 63 { return "" }
+    let value: string = s_slice(r.lex.input as string, token.start, token.end)
+    let first: i32 = s_byte(value, 0)
+    if !(first >= 65 && first <= 90) && !(first >= 97 && first <= 122) { return "" }
+    r.next = flowc_lexer_next(&r.lex)
+    return value
+}
+
+export function loop_decimal(text: string, max: i32) -> i32 {
+    if s_len(text) == 0 || s_len(text) > 3 { return -1 }
+    let mut result: i32 = 0
+    for i in 0..s_len(text) {
+        let digit: i32 = s_byte(text, i) - 48
+        if digit < 0 || digit > 9 { return -1 }
+        result = result * 10 + digit
+    }
+    return if result <= max && s_itoa(result) == text { result } else { -1 }
+}
+
+function decimal(r: ptr<LoopReader>, max: i32) -> i32 {
+    let value: i32 = loop_decimal(s_slice(r.lex.input as string, r.next.start, r.next.end), max)
+    if value >= 0 { r.next = flowc_lexer_next(&r.lex) }
+    return value
+}
+
+export function loop_read_source(input: Bytes, result: ptr<LoopSource>) -> bool {
+    if input.data == null || input.len < 1 || input.len > TYPED_CERT_INPUT_CAP { return false }
+    for i in 0..input.len {
+        let c: u8 = input.data[i]
+        if c != 9 && c != 10 && c != 13 && (c < 32 || c > 126 || c == 35) { return false }
+    }
+    let mut lex: Lexer = flowc_lexer_new(input.data, input.len as i32)
+    let next: Token = flowc_lexer_next(&lex)
+    let mut r = LoopReader { lex: lex, next: next }
+    if !take_words(&r, "export function") { return false }
+    let symbol: string = name(&r)
+    if symbol == "" || symbol == "main" || !take(&r, "(") { return false }
+    let parameter: string = name(&r)
+    if parameter == "" || parameter == "result" || !take_words(&r, ": u8 ) -> i32 { let") { return false }
+    let limit: string = name(&r)
+    if limit == "" || limit == parameter || !take_words(&r, ": i32 = " + parameter + " as i32 let mut") { return false }
+    let index: string = name(&r)
+    if index == "" || index == parameter || index == limit || !take_words(&r, ": i32 = 0 let mut") { return false }
+    let sum: string = name(&r)
+    if sum == "" || sum == parameter || sum == limit || sum == index || !take_words(&r, ": i32 =") { return false }
+    let seed: i32 = decimal(&r, 255)
+    if seed < 0 || !take_words(&r, "while " + index + " < " + limit + " { " + sum + " = " + sum + " + ( " +
+        limit + " - " + index + " ) *") { return false }
+    let scale: i32 = decimal(&r, 8)
+    if scale < 1 || !take_words(&r, index + " = " + index + " + 1 } return " + sum + " }") ||
+        r.next.kind != TOK_EOF || r.next.start != input.len as i32 { return false }
+    result[0] = LoopSource {
+        symbol: symbol, parameter: parameter,
+        shape: LoopShape { seed: seed, scale: scale, step: 1, inclusive: false, signed_input: false },
+    }
+    return true
+}
+
+export function loop_read_contract(input: Bytes, parameter: string, result: ptr<LoopShape>) -> bool {
+    if input.data == null || input.len < 1 || input.len > 256 { return false }
+    let text: string = input.data as string
+    let words = s_words(text)
+    if sl_len(words) != 16 { return false }
+    let seed: i32 = loop_decimal(sl_get(words, 3), 255)
+    let scale: i32 = loop_decimal(sl_get(words, 5), 8)
+    let canonical: string = "ensures result == " + s_itoa(seed) + " + " + s_itoa(scale) + " * " + parameter +
+        " * ( " + parameter + " + 1 ) / 2\n"
+    if seed < 0 || scale < 1 || !typed_cert_same(input, typed_cert_text(canonical)) { return false }
+    result[0] = LoopShape { seed: seed, scale: scale, step: 1, inclusive: false, signed_input: false }
+    return true
+}

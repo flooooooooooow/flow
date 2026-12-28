@@ -18,7 +18,7 @@ import .ast {
     flowc_ast_count_kind, flowc_ast_chain_len
 }
 import .parser { flowc_parser_new, flowc_parser_free, flowc_parse_program, flowc_parser_print_error, Parser }
-import .fileio { flowc_read_file, flowc_write_file, flowc_io_file_size, flowc_src_cap, flowc_ast_cap }
+import .fileio { flowc_env_replace, flowc_stderr_write, flowc_read_file, flowc_write_file, flowc_io_file_size, flowc_src_cap, flowc_ast_cap }
 import .pipeline_fusion { flowc_fuse_pipelines }
 import .proof_doc { flowc_proof_doc_mode }
 import .cgen { flowc_cgen_emit }
@@ -76,9 +76,7 @@ extern {
     function strlen(s: string) -> i64
     function getenv(name: string) -> string
     function strcmp(a: string, b: string) -> i32
-    function setenv(name: string, value: string, overwrite: i32) -> i32
     function atoi(s: string) -> i32
-    function write(fd: i32, buf: string, n: i64) -> i64
 }
 
 # Non-null and non-empty getenv result → 1, else 0.
@@ -264,7 +262,7 @@ function flowc_explain_begin() {
     if flowc_env_eq("FLOWC_EXPLAIN", "1") == 0 {
         return
     }
-    let _s: i32 = setenv("FLOWC_EXPLAIN_SITES", "0", 1)
+    let _s: i32 = flowc_env_replace("FLOWC_EXPLAIN_SITES", "0")
     let mut source: string = getenv("FLOWC_IN")
     if flowc_env_set("FLOWC_EXPLAIN_SOURCE") == 1 {
         source = getenv("FLOWC_EXPLAIN_SOURCE")
@@ -274,7 +272,7 @@ function flowc_explain_begin() {
     }
     let mut t: PlanText = flowc_plan_text_new()
     flowc_plan_report_header(&t, source)
-    let _w: i64 = write(2, t.buf as string, t.len as i64)
+    let _w: i64 = flowc_stderr_write(t.buf as string, t.len as i64)
 }
 
 function flowc_explain_end() {
@@ -287,7 +285,7 @@ function flowc_explain_end() {
     }
     let mut t: PlanText = flowc_plan_text_new()
     flowc_plan_report_footer(&t, sites)
-    let _w: i64 = write(2, t.buf as string, t.len as i64)
+    let _w: i64 = flowc_stderr_write(t.buf as string, t.len as i64)
 }
 
 # FLOWC_IN / FLOWC_OUT emit path: read .flow, Stage-A emit, write (or stdout).

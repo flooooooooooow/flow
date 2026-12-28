@@ -1,0 +1,45 @@
+# The reviewed claim is fixed. This process never loads or folds FIR.
+import "tests/scripts/fixtures/vs_fir_dependency_replay/format.flow"
+
+function reviewed_row(root: string, path: string, digest: string) -> string {
+    let source: FdBytes = fd_snapshot(root + "/" + path, FD_SOURCE_LIMIT)
+    if source.len <= 0 || !t_eq(sha256_hex_bytes(source.data, source.len), digest) { return "" }
+    return fd_file_row(path, source)
+}
+
+export function main(argc: i32, argv: ptr<ptr<u8>>) -> i32 {
+    if argc != 5 { return fd_reject("expected CASE ROOT CHECKER_SHA256 RECORD") }
+    let shape: string = argv[1] as string
+    let direct: bool = t_eq(shape, "direct")
+    if !direct && !t_eq(shape, "transitive") { return fd_reject("unknown reviewed case") }
+    let checker: string = argv[3] as string
+    if t_len(checker) != 64 { return fd_reject("invalid checker identity") }
+    for i in 0..64 {
+        let byte: i32 = t_at(checker, i)
+        if !(byte >= 48 && byte <= 57) && !(byte >= 97 && byte <= 102) {
+            return fd_reject("invalid checker identity")
+        }
+    }
+    let root: string = argv[2] as string
+    let entry: string = reviewed_row(root, "fold.flow", if direct {
+        "bb5525fb4aaf8aa8c4d0e7bedf92126bc75cbaaef4c6ab5a2825f4b090b3c3a6"
+    } else {
+        "22b0c9665884ac0b320adc886bdbaf4a3e257fc9da1b8df4479f8dc8423a21e9"
+    })
+    let leaf: string = reviewed_row(root, "fold_dependency.flow",
+        "5bfd9b05caeec5fe4ba95ae8898a714d5321affd418a7366586a15ba14656b5c")
+    if t_len(entry) == 0 || t_len(leaf) == 0 { return fd_reject("source differs from reviewed subject") }
+    let mut closure: string = "files=2\n" + entry + leaf + "edges=1\nedge fold.flow fold_dependency.flow\n"
+    if !direct {
+        let bridge: string = reviewed_row(root, "fold_bridge.flow",
+            "7aea74f2bb9ae0cf3fd0058b3d507b7fda0a994eec6d89dcc9ae8afcf0cf9958")
+        if t_len(bridge) == 0 { return fd_reject("source differs from reviewed subject") }
+        closure = "files=3\n" + entry + bridge + leaf + "edges=2\n" +
+            "edge fold.flow fold_bridge.flow\nedge fold_bridge.flow fold_dependency.flow\n"
+    }
+    let claim: string = "folds=1\nfold imported_sum 0 2 2 add i32 254 1 const 255\n" +
+        "call main 1 4 imported_sum\nreturns=1\nreturn main 1 5 255\n"
+    let record: string = fd_header(checker, sha256_hex(closure)) + closure + claim
+    if !t_write_file(argv[4] as string, record) { return fd_reject("certificate write failed") }
+    return 0
+}

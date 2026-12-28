@@ -1,12 +1,14 @@
+import "tests/mlir_commands/quotient_llvm_arm64_model.flow"
 import "tests/mlir_commands/quotient_llvm_model.flow"
 import "tests/scripts/harness.flow"
+import "tools/vs_executable/artifact.flow"
 import "tools/vs_executable/io.flow"
 import "tools/flow_cli/sys.flow"
-import std.process { ProcCmd, ProcStrs, proc_env_clear, proc_pid, proc_timeout_ms }
+import std.process { ProcCmd, ProcStrs, proc_env_clear, proc_input, proc_pid, proc_timeout_ms }
 
-# The exact source and checked typed MLIR cross pathname-based interfaces
-# through immutable Linux procfd paths. LLVM output stays in private scratch
-# and is read once. No LLVM artifact or mutation is executed.
+# The source, typed MLIR and object cross pathname-based
+# interfaces through immutable Linux procfd paths. Clang reads the checked
+# LLVM snapshot from stdin. No Mach-O artifact or mutation is executed.
 @cEmbed("#ifdef __linux__
 #include <linux/memfd.h>
 #include <sys/syscall.h>
@@ -38,9 +40,13 @@ extern {
 
 const BINARY_LIMIT: i64 = 268435456
 const TEXT_LIMIT: i64 = 4096
+const LINK_LIMIT: i64 = 16777216
 const PATH_FOR_LOWERING: string = "/usr/bin:/bin"
 const LOWER_PASSES: string = "--convert-linalg-to-loops --convert-vector-to-scf --convert-math-to-llvm --convert-scf-to-cf --memref-expand --convert-vector-to-llvm --convert-arith-to-llvm --convert-index-to-llvm --convert-cf-to-llvm --convert-func-to-llvm --finalize-memref-to-llvm --reconcile-unrealized-casts"
 const TRANSLATE_FLAG: string = "--mlir-to-llvmir"
+const CLANG_NO_DEFAULT_CONFIG: string = "--no-default-config"
+const CLANG_FLAGS: string = "--no-default-config --target=arm64-apple-macos11 -O2 -Wno-override-module -x ir -c"
+const LINK_FLAGS: string = "-arch arm64 -platform_version macos 11.0 11.0 -e _quotient"
 const HOST_ASSUMPTIONS: string = "The check assumes stable local executables, a trusted host, dynamic loader and libraries, Linux memfd seals and procfd, private scratch, and the correctness of the bounded models and SHA-256 implementation.\n"
 
 function procfd(fd: i32) -> string {
@@ -70,32 +76,48 @@ function strict_emit(compiler: string, source: Bytes, output: string) -> bool {
     return ok
 }
 
-function lowers_with(args: ptr<ProcStrs>, opt: string, translate: string, libraries: string) -> ptr<ProcCmd> {
+function local_command(args: ptr<ProcStrs>, libraries: string) -> ptr<ProcCmd> {
     let command: ptr<ProcCmd> = t_cmd(args)
     proc_env_clear(command)
     cmd_env(command, "PATH", PATH_FOR_LOWERING)
     cmd_env(command, "LC_ALL", "C")
     cmd_env(command, "LD_LIBRARY_PATH", libraries)
-    cmd_env(command, "MLIR_OPT", opt)
-    cmd_env(command, "MLIR_TRANSLATE", translate)
     proc_timeout_ms(command, 60000)
     return command
 }
 
-function resolve_lower_path(name: string, override: string) -> string {
-    if override != "" { return override }
+function lowers_with(args: ptr<ProcStrs>, opt: string, translate: string, libraries: string) -> ptr<ProcCmd> {
+    let command: ptr<ProcCmd> = local_command(args, libraries)
+    cmd_env(command, "MLIR_OPT", opt)
+    cmd_env(command, "MLIR_TRANSLATE", translate)
+    return command
+}
+
+function resolve_tool_path(name: string, override: string) -> string {
+    if override != "" { return if is_exec(override) { override } else { which(override) } }
     let directory: string = env("LLVM_PATH")
     if directory != "" && is_exec(directory + "/" + name) { return directory + "/" + name }
     return which(name)
 }
 
-function llvm22_version(path: string, opt: string, translate: string, libraries: string) -> string {
-    if !run_step(lowers_with(sl_of2(path, "--version"), opt, translate, libraries), path + " --version") {
+function tool_version(argv: ptr<ProcStrs>, libraries: string) -> string {
+    if !run_step(local_command(argv, libraries), sl_join(argv, " ")) {
         return ""
     }
-    let lines: ptr<ProcStrs> = s_lines(read_text(t_out()))
-    let first: string = sl_get(lines, 0)
-    return if s_contains(first, "LLVM version 22.") { first } else { "" }
+    return sl_get(s_lines(read_text(t_out())), 0)
+}
+
+function clang_probe_argv(clang: string) -> ptr<ProcStrs> {
+    # Clang can read default configs even with a cleared environment.
+    return sl_of3(clang, CLANG_NO_DEFAULT_CONFIG, "--version")
+}
+
+function clang_compile_argv(clang: string, object_path: string) -> ptr<ProcStrs> {
+    let argv: ptr<ProcStrs> = sl_of1(clang)
+    sl_extend(argv, s_words(CLANG_FLAGS))
+    sl_push2(argv, "-o", object_path)
+    sl_push(argv, "-")
+    return argv
 }
 
 function file_identity(path: string) -> string {
@@ -131,20 +153,22 @@ function configured_pipeline() -> bool {
     return s_contains(lowerer, invocation)
 }
 
-function check_fresh_lowering(evidence: ptr<string>) -> i32 {
+function check_fresh_lowering(checked: ptr<QuotientLinkLowering>, evidence: ptr<string>, libs: string, work: string) -> i32 {
+    if uname_s() != "Linux" { return t_skip("requires Linux memfd seals and procfd") }
+    let opt: string = resolve_tool_path("mlir-opt", env("MLIR_OPT"))
+    let translate: string = resolve_tool_path("mlir-translate", env("MLIR_TRANSLATE"))
+    if opt == "" || translate == "" { return t_skip("requires mlir-opt and mlir-translate") }
     let source: Bytes = snapshot(t_root() + "/tests/scripts/fixtures/vs_quotient_executable/quotient.flow", TEXT_LIMIT)
     if !a_true("exact owner-reviewed source and contract", quotient_raw_text(source, QUOTIENT_SOURCE) && reviewed_contract()) ||
         !a_true("expected CLI lowering pipeline", configured_pipeline()) { return T_FAIL }
 
-    let opt: string = resolve_lower_path("mlir-opt", env("MLIR_OPT"))
-    let translate: string = resolve_lower_path("mlir-translate", env("MLIR_TRANSLATE"))
-    let libs: string = env("LD_LIBRARY_PATH")
     if !a_true("find both MLIR tools using absolute paths",
         s_starts(opt, "/") && is_exec(opt) && s_starts(translate, "/") && is_exec(translate)) { return T_FAIL }
 
-    let opt_version: string = llvm22_version(opt, opt, translate, libs)
-    let translate_version: string = llvm22_version(translate, opt, translate, libs)
-    if !a_true("both MLIR tools are LLVM 22", opt_version != "" && translate_version != "") ||
+    let opt_version: string = tool_version(sl_of2(opt, "--version"), libs)
+    let translate_version: string = tool_version(sl_of2(translate, "--version"), libs)
+    if !a_true("both MLIR tools are LLVM 22",
+        s_contains(opt_version, "LLVM version 22.") && s_contains(translate_version, "LLVM version 22.")) ||
         !run_step(lowers_with(sl_of3("./flow", "mlir-lower", "--tools"), opt, translate, libs), "resolve pinned tools") ||
         !a_eq(read_text(t_out()), "mlir-opt=" + opt + "\nmlir-translate=" + translate + "\n", "reported lowerer tools") {
         return T_FAIL
@@ -158,7 +182,7 @@ function check_fresh_lowering(evidence: ptr<string>) -> i32 {
     }
     let compiler: string = s_chomp_all(read_text(t_out()))
     let cc: Bytes = snapshot(compiler, BINARY_LIMIT)
-    let private_compiler: string = t_tmp() + "/flowc"
+    let private_compiler: string = work + "/flowc"
     if !a_true("copy exact compiler snapshot to private scratch",
         cc.len > 0 && write_bytes(private_compiler, cc.data, cc.len) && set_mode(private_compiler, 448)) {
         return T_FAIL
@@ -178,13 +202,13 @@ function check_fresh_lowering(evidence: ptr<string>) -> i32 {
         identities.compiler != "" && identities.checker != "" && identities.lower_cli != "" &&
         identities.mlir_opt != "" && identities.mlir_translate != "") { return T_FAIL }
 
-    let typed_path: string = t_tmp() + "/quotient.mlir"
+    let typed_path: string = work + "/quotient.mlir"
     if !strict_emit(private_compiler, source, typed_path) { return T_FAIL }
     let typed: Bytes = snapshot(typed_path, TEXT_LIMIT)
     if !a_true("snapshot fresh typed MLIR", typed.len > 0) { return T_FAIL }
     let fd: i32 = seal_quotient_input(typed.data, typed.len)
     if !a_true("seal fresh typed MLIR", fd >= 0) { return T_FAIL }
-    let llvm_path: string = t_tmp() + "/quotient.ll"
+    let llvm_path: string = work + "/quotient.ll"
     let argv: ptr<ProcStrs> = sl_of3("./flow", "mlir-lower", procfd(fd))
     sl_push(argv, llvm_path)
     let command: ptr<ProcCmd> = lowers_with(argv, opt, translate, libs)
@@ -201,18 +225,273 @@ function check_fresh_lowering(evidence: ptr<string>) -> i32 {
     if !a_eq(check_quotient_receipt(record, source, QUOTIENT_CONTRACT, typed, llvm, identities), "", "bounded typed-to-LLVM evidence") {
         return T_FAIL
     }
+    checked[0] = QuotientLinkLowering { source: source, typed: typed, llvm: llvm, tools: identities }
     *evidence = "contract-status=reviewed\n" + QUOTIENT_CONTRACT + settings + record +
         "All 65,536 typed and LLVM returns agreed. LLVM reached 65,280 division edges and 256 zero fallback exits.\n"
+    return T_PASS
+}
+
+function byte_copy(bytes: Bytes, size: i64) -> Bytes {
+    let data: ptr<u8> = malloc(size) as ptr<u8>
+    if data == null { return Bytes { data: null, len: 0 } }
+    let mut i: i64 = 0
+    while i < size {
+        data[i] = if i < bytes.len { bytes.data[i] } else { 0 }
+        i = i + 1
+    }
+    return Bytes { data: data, len: size }
+}
+
+function rebound_refuses(alternate: QuotientLinkInputs, fresh: QuotientLinkInputs, reason: string, label: string) -> bool {
+    return a_eq(replay_quotient_link(quotient_bytes(quotient_link_receipt(alternate)), alternate, fresh), reason, label)
+}
+
+function macho_word(bytes: ptr<u8>, offset: i64) -> i64 {
+    return (bytes[offset] as i64) | ((bytes[offset + 1] as i64) << 8) |
+        ((bytes[offset + 2] as i64) << 16) | ((bytes[offset + 3] as i64) << 24)
+}
+
+# Locate the LC_UUID command of the already checked linked fixture.
+function uuid_command(image: Bytes) -> i64 {
+    if image.data == null || image.len < 32 { return -1 }
+    let end: i64 = 32 + macho_word(image.data, 20)
+    if end > image.len { return -1 }
+    let mut offset: i64 = 32
+    while offset + 8 <= end {
+        let size: i64 = macho_word(image.data, offset + 4)
+        if size < 8 || offset + size > end { return -1 }
+        if macho_word(image.data, offset) == 27 && size == 24 { return offset }
+        offset = offset + size
+    }
+    return -1
+}
+
+function derivation_controls(clean: QuotientLinkInputs, fresh: QuotientLinkInputs) -> bool {
+    let mut alternate: QuotientLinkInputs = clean
+    alternate.lowering.tools.compiler = quotient_digest(quotient_bytes("fabricated Flow compiler image"))
+    if !rebound_refuses(alternate, fresh, "derived tool identities differ", "reject rebound fabricated Flow compiler") { return false }
+    alternate = clean
+    alternate.clang = quotient_digest(quotient_bytes("fabricated Clang image"))
+    if !rebound_refuses(alternate, fresh, "derived tool identities differ", "reject rebound fabricated Clang") { return false }
+    alternate = clean
+    alternate.linker = quotient_digest(quotient_bytes("fabricated LLD image"))
+    if !rebound_refuses(alternate, fresh, "derived tool identities differ", "reject rebound fabricated LLD") { return false }
+    alternate = clean
+    alternate.clang = clean.linker
+    alternate.linker = clean.clang
+    if !rebound_refuses(alternate, fresh, "derived tool identities differ", "reject rebound crossed Clang and LLD") { return false }
+    alternate = clean
+    alternate.lowering.tools.settings = clean.lowering.tools.settings + "lenient emission\n"
+    if !rebound_refuses(alternate, fresh, "derived settings differ", "reject rebound lowering settings") { return false }
+    alternate = clean
+    alternate.settings = clean.settings + "-O0\n"
+    if !rebound_refuses(alternate, fresh, "derived settings differ", "reject rebound link settings") { return false }
+    alternate = clean
+    alternate.object = quotient_bytes("arbitrary ASCII object")
+    if !rebound_refuses(alternate, fresh, "derived linker object differs", "reject rebound ASCII linker object") { return false }
+    alternate.object = clean.executable
+    if !rebound_refuses(alternate, fresh, "derived linker object differs", "reject rebound executable as linker object") { return false }
+    alternate = clean
+    alternate.lowering.typed = quotient_bytes(s_replace(clean.lowering.typed.data as string, "    %0 = arith.constant", "     %0 = arith.constant"))
+    if !rebound_refuses(alternate, fresh, "derived typed MLIR differs", "reject rebound whitespace-only typed MLIR") { return false }
+    alternate = clean
+    alternate.lowering.llvm = quotient_bytes(s_replace(clean.lowering.llvm.data as string, "  %3 = zext", "   %3 = zext"))
+    if !rebound_refuses(alternate, fresh, "derived raw LLVM differs", "reject rebound whitespace-only raw LLVM") { return false }
+
+    # Swapping both the AND sources and the UDIV operands preserves every
+    # return and changes the exact machine-code extent.
+    alternate = clean
+    alternate.executable = byte_copy(clean.executable, clean.executable.len)
+    let leaf: Artifact = macos_artifact_span(alternate.executable.data, alternate.executable.len, "_quotient")
+    if !a_true("locate the equivalent alternate's linked leaf", leaf.ok && leaf.n == 32) { return false }
+    leaf.bytes[8] = leaf.bytes[8] ^ 32
+    leaf.bytes[12] = leaf.bytes[12] ^ 32
+    leaf.bytes[16] = leaf.bytes[16] ^ 32
+    leaf.bytes[18] = leaf.bytes[18] ^ 1
+    if !rebound_refuses(alternate, fresh, "derived symbol extent differs", "reject rebound equivalent linked code") { return false }
+
+    alternate = clean
+    alternate.executable = byte_copy(clean.executable, clean.executable.len)
+    let offset: i64 = uuid_command(alternate.executable)
+    if !a_true("locate LC_UUID in the Mach-O control", offset >= 0) { return false }
+    alternate.executable.data[offset + 8] = alternate.executable.data[offset + 8] ^ 1
+    if !rebound_refuses(alternate, fresh, "derived Mach-O differs", "reject rebound same leaf with a changed UUID") { return false }
+    alternate.executable.data[offset + 8] = clean.executable.data[offset + 8]
+    alternate.executable.data[offset] = 0xff
+    alternate.executable.data[offset + 3] = 0x80
+    return rebound_refuses(alternate, fresh, "derived Mach-O differs", "reject rebound unknown required load command")
+}
+
+function linked_controls(record: string, clean: QuotientLinkInputs, fresh: QuotientLinkInputs, evidence: ptr<string>) -> bool {
+    let receipt: Bytes = quotient_bytes(record)
+    let mut alternate: QuotientLinkInputs = clean
+    alternate.executable = byte_copy(clean.executable, clean.executable.len)
+    let leaf: Artifact = macos_artifact_span(alternate.executable.data, alternate.executable.len, "_quotient")
+    if !a_true("locate the private alternate's complete linked leaf", leaf.ok && leaf.n == 32) { return false }
+    # Exchange the source-register bits in the two AND instructions. The
+    # complete alternate stays within the admitted executable and leaf shape.
+    leaf.bytes[8] = leaf.bytes[8] ^ 32
+    leaf.bytes[12] = leaf.bytes[12] ^ 32
+    let rebound: string = quotient_link_receipt(alternate)
+    let refutation: string = "arm64 return x=1 d=2 expected=0 actual=2"
+    let stale: string = "stale linked identity"
+    if !a_eq(replay_quotient_link(quotient_bytes(rebound), alternate, fresh), refutation, "refute rebound linked operand substitution") ||
+        !a_eq(replay_quotient_link(receipt, alternate, fresh), stale, "reject original record with alternate Mach-O") ||
+        !a_eq(replay_quotient_link(quotient_bytes(rebound), clean, fresh), stale, "reject alternate record with original Mach-O") {
+        return false
+    }
+    alternate = clean
+    alternate.object = clean.executable
+    if !a_eq(replay_quotient_link(receipt, alternate, fresh), stale, "reject substituted linker input") { return false }
+    alternate = clean
+    alternate.executable = clean.object
+    if !rebound_refuses(alternate, fresh, "expected a thin arm64 Mach-O executable", "reject rebound relocatable object as executable") { return false }
+    alternate.executable = byte_copy(clean.executable, clean.executable.len + 1)
+    if !a_true("copy the overlong Mach-O", alternate.executable.data != null) ||
+        !rebound_refuses(alternate, fresh, "expected macOS and exact end of link-edit data", "reject rebound overlong Mach-O") { return false }
+
+    # A clean linked executable cannot compensate for a changed source or
+    # raw LLVM input even when every recorded identity is rebuilt.
+    alternate = clean
+    alternate.lowering.source = quotient_bytes(s_replace(QUOTIENT_SOURCE, "return 0", "return 1"))
+    if !rebound_refuses(alternate, fresh, "unreviewed subject", "reject rebound source substitution") { return false }
+    alternate = clean
+    alternate.lowering.llvm = quotient_bytes(s_replace(clean.lowering.llvm.data as string, "udiv i32 %8, %9", "udiv i32 %9, %8"))
+    if !a_eq(replay_quotient_link(receipt, alternate, fresh), stale, "reject stale checked LLVM handoff") ||
+        !rebound_refuses(alternate, fresh, "reachable udiv by zero x=0 d=1", "reject rebound checked LLVM handoff") { return false }
+    alternate = clean
+    alternate.clang = clean.linker
+    alternate.linker = clean.clang
+    if !a_eq(replay_quotient_link(receipt, alternate, fresh), stale, "reject crossed compiler and linker identities") { return false }
+    alternate = clean
+    alternate.settings = clean.settings + "-O0\n"
+    let nul_record: Bytes = byte_copy(receipt, receipt.len + 1)
+    if !a_eq(replay_quotient_link(receipt, alternate, fresh), stale, "reject changed link settings") ||
+        !a_true("copy the overlong receipt", nul_record.data != null) ||
+        !a_eq(replay_quotient_link(nul_record, clean, fresh), stale, "reject receipt with NUL suffix") ||
+        !derivation_controls(clean, fresh) { return false }
+    evidence[0] = "Rebound linked alternate (" + refutation + ")\n" + rebound
+    return true
+}
+
+function clang_config_control(inputs: QuotientLinkInputs, libs: string) -> bool {
+    let clang: string = resolve_tool_path("clang", env("CLANG"))
+    let dir: string = t_tmp() + "/driver-config-control"
+    let poison: string = "--flow-quotient-unexpected-default-config"
+    if !a_true("prepare a private Clang config control", file_identity(clang) == inputs.clang &&
+        mkdir_p(dir) && write_text(dir + "/clang.cfg", poison + "\n")) { return false }
+    let user_config: string = "--config-user-dir=" + dir
+    let system_config: string = "--config-system-dir=" + dir
+    let unpinned: ptr<ProcStrs> = sl_of3(clang, user_config, system_config)
+    sl_push(unpinned, "--version")
+    if !a_true("Clang discovers the private default config without suppression",
+        t_run(local_command(unpinned, libs)) != 0 && s_contains(read_text(t_err()), poison)) { return false }
+
+    let probe: ptr<ProcStrs> = clang_probe_argv(clang)
+    sl_push2(probe, user_config, system_config)
+    if !a_true("the qualified version probe ignores the private default config", tool_version(probe, libs) != "") {
+        return false
+    }
+    let object_path: string = dir + "/quotient.o"
+    let argv: ptr<ProcStrs> = clang_compile_argv(clang, object_path)
+    sl_push2(argv, user_config, system_config)
+    let command: ptr<ProcCmd> = local_command(argv, libs)
+    proc_input(command, inputs.lowering.llvm.data as string)
+    return run_step(command, "compile with the private default config ignored") &&
+        a_eq(file_identity(object_path), quotient_digest(inputs.object), "the suppressed config leaves the exact object unchanged")
+}
+
+function produce_link(checked: QuotientLinkLowering, output: ptr<QuotientLinkInputs>, libs: string, work: string) -> i32 {
+    let clang: string = resolve_tool_path("clang", env("CLANG"))
+    let linker: string = resolve_tool_path("ld64.lld", env("LD64_LLD"))
+    if clang == "" || linker == "" { return t_skip("requires clang and ld64.lld") }
+    if !a_true("absolute Clang and Mach-O linker paths", s_starts(clang, "/") && s_starts(linker, "/")) { return T_FAIL }
+    let clang_version: string = tool_version(clang_probe_argv(clang), libs)
+    let linker_version: string = tool_version(sl_of2(linker, "--version"), libs)
+    if clang_version == "" || linker_version == "" { return T_FAIL }
+    if !s_contains(clang_version, "clang version 22.") || !s_contains(linker_version, "LLD 22.") {
+        return t_skip("requires Clang and LLD version 22")
+    }
+    let clang_id: string = file_identity(clang)
+    let linker_id: string = file_identity(linker)
+    if !a_true("identify the exact Clang and LLD images", clang_id != "" && linker_id != "") { return T_FAIL }
+
+    let object_path: string = work + "/quotient.o"
+    let compile: ptr<ProcCmd> = local_command(clang_compile_argv(clang, object_path), libs)
+    proc_input(compile, checked.llvm.data as string)
+    if !run_step(compile, "compile exactly the checked LLVM IR from stdin") { return T_FAIL }
+
+    let object: Bytes = snapshot(object_path, LINK_LIMIT)
+    if !a_true("snapshot the Clang output", object.len > 0) { return T_FAIL }
+    let fd: i32 = seal_quotient_input(object.data, object.len)
+    if !a_true("seal the exact Clang output for LLD", fd >= 0) { return T_FAIL }
+    let executable_path: string = work + "/quotient-macho"
+    let link_argv: ptr<ProcStrs> = sl_of1(linker)
+    sl_extend(link_argv, s_words(LINK_FLAGS))
+    sl_push2(link_argv, "-o", executable_path)
+    sl_push(link_argv, procfd(fd))
+    let linked: bool = run_step(local_command(link_argv, libs), "link the exact sealed object")
+    let _closed: i32 = close(fd)
+    if !linked { return T_FAIL }
+    let executable: Bytes = snapshot(executable_path, LINK_LIMIT)
+    if !a_true("snapshot the linked Mach-O", executable.len > 0) ||
+        !a_true("code-generation tool images stayed stable", clang_id == file_identity(clang) && linker_id == file_identity(linker)) {
+        return T_FAIL
+    }
+
+    let settings: string = "codegen (clear env)=PATH=" + PATH_FOR_LOWERING + " LC_ALL=C LD_LIBRARY_PATH=" + libs +
+        "\nclang-version-probe=" + clang + " " + CLANG_NO_DEFAULT_CONFIG + " --version\n" +
+        "clang=" + clang + " (" + clang_version + ") " + CLANG_FLAGS + " -o <object> -\n" +
+        "linker=" + linker + " (" + linker_version + ") " + LINK_FLAGS + " -o <Mach-O> <sealed object>\n"
+    output[0] = QuotientLinkInputs { lowering: checked,
+        clang: clang_id, linker: linker_id, settings: settings, object: object, executable: executable }
+    return T_PASS
+}
+
+function check_fresh_link(checked: QuotientLinkLowering, evidence: ptr<string>, libs: string) -> i32 {
+    let mut inputs: QuotientLinkInputs
+    let built: i32 = produce_link(checked, &inputs, libs, t_tmp())
+    if built != T_PASS { return built }
+    let record: string = quotient_link_receipt(inputs)
+
+    # Neither the candidate inputs nor their receipt feed the replay build.
+    let work: string = t_tmp() + "/independent-replay"
+    let mut fresh_lowering: QuotientLinkLowering
+    let mut fresh_evidence: string = ""
+    let mut fresh: QuotientLinkInputs
+    if !a_true("create separate replay directory", mkdir_p(work)) ||
+        !a_eq_int(check_fresh_lowering(&fresh_lowering, &fresh_evidence, libs, work), T_PASS, "independent replay lowering") ||
+        !a_eq_int(produce_link(fresh_lowering, &fresh, libs, work), T_PASS, "independent replay link") ||
+        !a_eq(replay_quotient_link(quotient_bytes(record), inputs, fresh), "", "bound 65,536 linked quotient returns") {
+        return T_FAIL
+    }
+    let mut controls: string = ""
+    if !linked_controls(record, inputs, fresh, &controls) || !clang_config_control(inputs, libs) { return T_FAIL }
+    evidence[0] = inputs.settings + record + "object-size=" + s_itoa(inputs.object.len as i32) +
+        "\nmach-o-size=" + s_itoa(inputs.executable.len as i32) +
+        "\nIndependent source-to-Mach-O replay matched source, typed MLIR, LLVM IR, tools, settings, object, image and symbol bytes.\n" +
+        "Independent derivation rejected rebound tool, setting, object, IR, symbol and image substitutions.\n" +
+        "The Clang version probe and object build ignored the private default config.\n" +
+        "All 65,536 modeled Mach-O returns agreed with the reviewed contract.\n" + controls
     return T_PASS
 }
 
 function main() -> i32 {
     t_begin("quotient_llvm_lowering")
     t_start()
+    let mut checked: QuotientLinkLowering
     let mut evidence: string = ""
-    let result: i32 = check_fresh_lowering(&evidence)
+    let libs: string = env("LD_LIBRARY_PATH")
+    let result: i32 = check_fresh_lowering(&checked, &evidence, libs, t_tmp())
     t_end("typed_to_llvm", result)
-    if result == T_PASS { out(evidence) }
+    if result == T_PASS {
+        out(evidence)
+        t_start()
+        let mut linked_evidence: string = ""
+        let linked: i32 = check_fresh_link(checked, &linked_evidence, libs)
+        t_end("checked_llvm_to_linked_arm64", linked)
+        if linked == T_PASS { out(linked_evidence) }
+    }
     t_done()
     return result
 }

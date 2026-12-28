@@ -11,6 +11,30 @@ Format:
 
 ## Open Questions
 
+### How should byte arithmetic and inferred locals narrow? (#2116)
+
+The operator delegated this decision. Use the existing C behavior: promote
+`u8` operands to `i32` when combined with another `u8` or an `i32` literal,
+and narrow an inferred `u8` local on assignment. Check both backends over all
+256 input values before expanding the verified-program profile.
+
+Rules for mixed signedness, wider operands, overflow, and explicit casts
+remain open.
+
+### When are constant array initializers evaluated? (#2126)
+
+The type checker accepts a constant array initializer that calls a function.
+The MLIR backend currently evaluates such an initializer on every read. The
+C backend can reject the same initializer at file scope. Sharing one global
+array would evaluate the call once and change observable effects.
+
+Should Flow require constant array initializers to be constant expressions,
+or define when effectful initializers execute? Until this is decided, the
+MLIR backend can share arrays whose initializers it can safely emit as
+immutable globals and preserve the existing behavior for the rest.
+
+**Answer:** _(pending human decision)_
+
 ### Which evidence discharges a named assumption in a checked theorem?
 
 The parser stores `assume` as a claim reference with arguments. Extending
@@ -890,6 +914,69 @@ exists.
 ---
 
 ## Resolved Questions (Archive)
+
+### 2026-12-27: Which operator qualifies a name, and may an identifier's spelling carry meaning? (#2184)
+
+**Context:** flowc gives meaning to the underscore inside an identifier.
+`Kind_B` is the only way to name an enum variant. `identity_i32(x)` resolves
+to `identity<i32>(x)`. `Sq_Shape_area(s)` calls the method of
+`impl Shape for Sq`. These derived names share one flat namespace with user
+identifiers. A user function named `Kind_B`, `wrap_i32` beside a generic
+`wrap<T>`, or a struct `Pair_i32` beside `Pair<i32>` passes the type checker
+and fails in the C compiler. Issue #2184 has the reproductions.
+
+**Options:**
+1. Keep the underscore spellings and only report the collisions.
+2. Add `::` as a path operator for types, variants and modules.
+3. Use `.` as the only path operator and stop deriving meaning from the
+   spelling of an identifier.
+
+**Decision:** Option 3. An identifier's spelling never carries meaning. `.` is
+the only path operator: `Kind.B`, `Type.fn(...)`, `Shape.area(s)` and
+`module.name`. `.` already qualifies effect operations, module paths and
+import aliases, and flowc has no `::` token. The underscore stays an ordinary
+identifier character, so snake case is unaffected. Generic instances are
+written `name<T>(...)` only. Associated functions are declared in
+`impl Type { ... }`. Emitted names are mangled with `__`, and `__` is reserved
+in user identifiers.
+
+**Rollout:** In this order.
+1. flowc reports the three collisions as errors. No new syntax.
+2. flowc accepts the `.` spellings and `impl Type { ... }` beside the old
+   spellings.
+3. flowc gains a mode that emits exact source edits for the old spellings.
+4. The edits are applied to this repository, then to each repository that
+   builds with Flow.
+5. The old spellings warn for one release and then become errors. The `__`
+   mangling lands in that release, because it changes the C names of exported
+   symbols.
+
+Steps 1 to 4 keep existing programs compiling. Each step is its own pull
+request.
+
+**Still open:** the length of the deprecation window in step 5, and whether
+exported symbols keep their current C names behind `@export`.
+
+**Resolved:** 2026-12-27, by project direction.
+
+### 2026-12-24: Type aliases in span elements for Rust bindings and C header (#2109)
+
+**Context:** Flow programs can use `span<Alias>` where `Alias` is a type
+alias or a unit. The C backend lowers this to `flowc_span_Alias`. The Rust
+bindings and C header emitters rejected the span element with the unsupported
+boundary type error, because the element check looked up only structs, enums
+and extern types.
+
+**Recommendation:** Resolve the alias chain in the span element check before
+the named type lookup. An alias to a scalar, `bool`, unit, or non-generic
+struct or enum is accepted. Rust writes the resolved element type in
+`FlowSpan<T>`, and the C header writes the resolved `flowc_span_<ctype>
+typedef`. An alias to a string, pointer, array, span, closure, generic struct,
+extern type or alias cycle stops the emit with the existing unsupported
+boundary type error.
+
+**Answer (owner, 2026-12-15):** Accepted under the Rust FFI decision ("go
+for it"). Issue #2109 tracks this slice.
 
 ### 2026-12-18: Type aliases and units in Rust bindings and C header (#2026)
 

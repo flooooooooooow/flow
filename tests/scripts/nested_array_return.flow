@@ -1,0 +1,311 @@
+# Bounded same-translation-unit C return replay for two reviewed Flow fixtures.
+# The identities bind local evidence. They do not authenticate a toolchain.
+import "tools/flow_cli/sys.flow"
+import "tools/doc_examples/sha256.flow"
+import "tests/scripts/harness.flow"
+import std.process { ProcCmd, ProcStrs, proc_argv, proc_timeout_ms }
+
+const SOURCE: string = "tests/cgen/array_return_nested.flow"
+const GOLDEN: string = "tests/cgen/array_return_nested.expect"
+const STRICT: string = "tests/lang/test_array_return_values.flow"
+const FIXTURES: string = "tests/scripts/fixtures/nested_array_return/"
+const COUNTEREXAMPLE_DIR: string = "FLOW_NESTED_ARRAY_COUNTEREXAMPLE_DIR"
+const INPUTS: string = "nested.flow nested.expect strict.flow observe.c replay.flow"
+const PRODUCTS: string = "nested.c strict.c observer"
+const FRAME_ERROR: i32 = 2
+const VALUE_ERROR: i32 = 3
+const IDENTITY_ERROR: i32 = 4
+
+let mut evidence: string = ""
+
+function at(name: string) -> string {
+    return t_tmp() + "/" + name
+}
+
+function digest(path: string) -> string {
+    let bytes: Bytes = read_bytes(path)
+    if bytes.len <= 0 { return "" }
+    return sha256_hex_bytes(bytes.data, bytes.len)
+}
+
+function bindings(dir: string, names: string) -> string {
+    let files: ptr<ProcStrs> = s_words(names)
+    let mut result: string = ""
+    let mut i: i32 = 0
+    while i < sl_len(files) {
+        let name: string = sl_get(files, i)
+        let id: string = digest(dir + "/" + name)
+        if s_eq(id, "") {
+            errln("cannot hash " + dir + "/" + name)
+            return ""
+        }
+        result = result + name + "-sha256=" + id + "\n"
+        i = i + 1
+    }
+    return result
+}
+
+function step(command: ptr<ProcCmd>, expected: i32, label: string) -> bool {
+    cmd_no_stdin(command)
+    proc_timeout_ms(command, 120000)
+    if a_eq_int(t_run(command), expected, label) { return true }
+    t_cat(t_out())
+    t_cat(t_err())
+    return false
+}
+
+function emit(flowc: string, input: string, output: string, strict: bool) -> bool {
+    let command: ptr<ProcCmd> = t_cmd(sl_of1(flowc))
+    cmd_env(command, "FLOWC_IN", input)
+    cmd_env(command, "FLOWC_OUT", output)
+    cmd_env(command, "FLOWC_TYPECHECK", "1")
+    cmd_env(command, "FLOWC_CHECKS", "1")
+    if strict {
+        cmd_env(command, "FLOWC_BUNDLE", "1")
+        cmd_env(command, "FLOWC_DIR", t_root())
+        cmd_env(command, "FLOWC_LENIENT", "0")
+    } else {
+        cmd_env(command, "FLOWC_BUNDLE", "0")
+        cmd_env(command, "FLOWC_LENIENT", "1")
+    }
+    return step(command, 0, "emit " + output)
+}
+
+function mutate(input: string, output: string) -> bool {
+    let c: string = read_text(input)
+    let signature: string = "__flowc_arr_i32_3_4 from_rows(int32_t root) {\n"
+    let start: i32 = s_find(c, signature, 0)
+    if not a_true("locate exactly one from_rows definition", start >= 0 and s_find(c, signature, start + 1) < 0) {
+        return false
+    }
+    let end: i32 = s_find(c, "\n}\n", start)
+    let copy: string = "  flow_mem_memcpy_site(__flowc_ret.v[2], a, sizeof(__flowc_ret.v[2]), FLOW_MEM_SITE_ARRAY);\n"
+    let offset: i32 = s_find(c, copy, start)
+    if not a_true("locate exactly one row-2 copy in from_rows", offset > start and offset < end and
+        s_find(s_slice(c, offset + s_len(copy), end), copy, 0) < 0) {
+        return false
+    }
+    let operand: i32 = offset + s_len("  flow_mem_memcpy_site(__flowc_ret.v[2], ")
+    return write_text(output, s_slice(c, 0, operand) + "b" + s_from(c, operand + 1))
+}
+
+# FLOWC_BIN permits the unmodified runners to consume the two already emitted
+# mutants. This mode only serves the two fixture paths and checks the sources
+# against the snapshots used for emission.
+function serve_mutant(dir: string) -> i32 {
+    let root: string = env("FLOW_REPO_ROOT")
+    let input: string = env("FLOWC_IN")
+    let output: string = env("FLOWC_OUT")
+    if s_eq(root, "") or s_eq(input, "") or s_eq(output, "") { return 1 }
+    let path: string = abs_file(input)
+    let mut stem: string = ""
+    if s_eq(path, root + "/" + SOURCE) { stem = "nested" }
+    elif s_eq(path, root + "/" + STRICT) { stem = "strict" }
+    else { return 1 }
+    let source_id: string = digest(input)
+    if s_eq(source_id, "") or not s_eq(source_id, digest(dir + "/" + stem + ".flow")) { return 1 }
+    if not copy_file(dir + "/mutant/" + stem + ".c", output) { return 1 }
+    return 0
+}
+
+function existing_checks(flowc: string, cc: string, clang: string) -> bool {
+    let self: string = abs_file(proc_argv(0))
+    let golden: ptr<ProcStrs> = sl_of3("./flow", "tool", "tests/cgen/run.flow")
+    sl_push(golden, "array_return_nested")
+    let cgen: ptr<ProcCmd> = t_cmd(golden)
+    cmd_env(cgen, "FLOWC_BIN", self)
+    cmd_env(cgen, "CC", cc)
+    cmd_env(cgen, COUNTEREXAMPLE_DIR, t_tmp())
+    if not step(cgen, 0, "existing golden accepts the row-2 mutant") or
+        not a_contains(read_text(t_out()), "cgen goldens: 1 passed, 0 failed") {
+        return false
+    }
+    if not s_eq(clang, "") {
+        let args: ptr<ProcStrs> = sl_of3("./flow", "test-lang", STRICT)
+        let clean: ptr<ProcCmd> = t_cmd(args)
+        cmd_env(clean, "FLOWC_BIN", flowc)
+        let mutant: ptr<ProcCmd> = t_cmd(args)
+        cmd_env(mutant, "FLOWC_BIN", self)
+        cmd_env(mutant, COUNTEREXAMPLE_DIR, t_tmp())
+        return step(clean, 0, "strict language runner accepts the clean fixture") and
+            a_contains(read_text(t_out()), "test_array_return_values.flow") and
+            a_contains(read_text(t_out()), "All 1 language tests passed!") and
+            step(mutant, 0, "strict language runner accepts the row-2 mutant") and
+            a_contains(read_text(t_out()), "test_array_return_values.flow") and
+            a_contains(read_text(t_out()), "All 1 language tests passed!")
+    }
+
+    # The strict runner requires clang. The same strictly emitted programs
+    # are still exercised with cc when clang is unavailable.
+    let lanes: ptr<ProcStrs> = sl_of2("clean", "mutant")
+    let mut i: i32 = 0
+    while i < sl_len(lanes) {
+        let lane: string = sl_get(lanes, i)
+        let output: string = at(lane + "/strict")
+        let args: ptr<ProcStrs> = sl_of1(cc)
+        sl_extend(args, s_words("-std=c11 -D_DEFAULT_SOURCE -O0 -Iruntime"))
+        sl_push2(args, at(lane + "/strict.c"), "-o")
+        sl_push2(args, output, "-lm")
+        if not step(t_cmd(args), 0, "link strictly emitted fixture " + lane) or
+            not step(t_cmd(sl_of1(output)), 0, "run strictly emitted fixture " + lane) {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+function build_observer(lane: string, cc: string) -> bool {
+    let compile: ptr<ProcStrs> = sl_of1(cc)
+    sl_extend(compile, s_words("-std=c11 -D_DEFAULT_SOURCE -O0 -Iruntime"))
+    sl_push2(compile, "-I", at(lane))
+    sl_push2(compile, at("observe.c"), "-o")
+    sl_push2(compile, at(lane + "/observer"), "-lm")
+    return step(t_cmd(compile), 0, "build observer " + lane)
+}
+
+function observe(lane: string) -> bool {
+    return step(t_cmd(sl_of2(at(lane + "/observer"), at(lane + "/trace"))), 0, "observe " + lane)
+}
+
+function bound(ids: string, trace: string) -> string {
+    return ids + "trace-sha256=" + digest(trace) + "\n"
+}
+
+function replay(ids: string, trace: string, binding: string, expected: i32, label: string) -> bool {
+    if not write_text(at("trusted.binding"), ids) or not write_text(at("candidate.binding"), binding) {
+        return false
+    }
+    let args: ptr<ProcStrs> = sl_of3(at("replay"), at("trusted.binding"), at("candidate.binding"))
+    sl_push(args, trace)
+    return step(t_cmd(args), expected, label)
+}
+
+function reject_frame(ids: string, content: string, label: string) -> bool {
+    let trace: string = at("control.trace")
+    return write_text(trace, content) and replay(ids, trace, bound(ids, trace), FRAME_ERROR, label)
+}
+
+function controls(ids: string, trace: string, binding: string) -> bool {
+    let good: string = read_text(trace)
+    let lines: ptr<ProcStrs> = s_lines(good)
+    let first: string = sl_get(lines, 1) + "\n"
+    let next: string = sl_get(lines, 2) + "\n"
+    if not reject_frame(ids, s_replace(good, first, ""), "missing cell") or
+        not reject_frame(ids, good + first, "extra cell after EOF") or
+        not reject_frame(ids, s_replace(good, first + next, next + first), "reordered cells") or
+        not reject_frame(ids, s_replace(good, first, "cell|1|build|1|0|1\n"), "wrong row") or
+        not reject_frame(ids, s_replace(good, first, "cell|1|build|0|1|1\n"), "wrong column") or
+        not reject_frame(ids, s_slice(good, 0, s_len(good) - 1), "missing final newline") {
+        return false
+    }
+
+    let rows: ptr<ProcStrs> = s_lines(binding)
+    let mut i: i32 = 0
+    while i < sl_len(rows) {
+        let row: string = sl_get(rows, i)
+        let key: string = sl_get(s_split(row, 61), 0)
+        let changed: string = s_replace(binding, row, key + "=" + sha256_hex("stale " + key))
+        if not replay(ids, trace, changed, IDENTITY_ERROR, "stale " + key) { return false }
+        i = i + 1
+    }
+    return true
+}
+
+function nested_array_return() -> i32 {
+    let need: i32 = t_need("cc")
+    if need != T_PASS { return need }
+    let cc: string = which("cc")
+    let clang: string = which("clang")
+    if not mkdir_p(at("clean")) or not mkdir_p(at("mutant")) or
+        not copy_file(SOURCE, at("nested.flow")) or not copy_file(GOLDEN, at("nested.expect")) or
+        not copy_file(STRICT, at("strict.flow")) or not copy_file(FIXTURES + "observe.c", at("observe.c")) or
+        not copy_file(FIXTURES + "replay.flow", at("replay.flow")) {
+        return T_FAIL
+    }
+    let inputs: string = bindings(t_tmp(), INPUTS)
+    if s_eq(inputs, "") or
+        not step(t_cmd(sl_of3("./flow", "tool", "compiler/scripts/flowc_host.flow")), 0, "build current Flow compiler") {
+        return T_FAIL
+    }
+    let flowc: string = s_trim(read_text(t_out()))
+    let driver: string = digest(flowc)
+    let cc_id: string = digest(cc)
+    let mut clang_id: string = "unavailable"
+    if not s_eq(clang, "") { clang_id = digest(clang) }
+    let replay_build: ptr<ProcStrs> = sl_of3("./flow", "tool", "--path")
+    sl_push(replay_build, at("replay.flow"))
+    if s_eq(driver, "") or s_eq(cc_id, "") or s_eq(clang_id, "") or
+        not step(t_cmd(replay_build), 0, "build independent model") {
+        return T_FAIL
+    }
+    let cached: string = s_trim(read_text(t_out()))
+    if not copy_file(cached, at("replay")) or not set_mode(at("replay"), 493) { return T_FAIL }
+    rm_f(cached)
+    rm_f(cached + ".flowc.log")
+    let model: string = bindings(t_tmp(), "replay")
+    if s_eq(model, "") or
+        not emit(flowc, at("nested.flow"), at("clean/nested.c"), false) or
+        not emit(flowc, at("strict.flow"), at("clean/strict.c"), true) or
+        not mutate(at("clean/nested.c"), at("mutant/nested.c")) or
+        not mutate(at("clean/strict.c"), at("mutant/strict.c")) or
+        not build_observer("clean", cc) or not build_observer("mutant", cc) {
+        return T_FAIL
+    }
+
+    let clean_products: string = bindings(at("clean"), PRODUCTS)
+    let mutant_products: string = bindings(at("mutant"), PRODUCTS)
+    let tools: string = "flowc-sha256=" + driver + "\ncc-sha256=" + cc_id + "\nclang-sha256=" + clang_id + "\n"
+    let common: string = inputs + model + tools
+    let clean: string = common + clean_products
+    let mutant: string = common + mutant_products
+    let trace: string = at("clean/trace")
+    let bad_trace: string = at("mutant/trace")
+    if s_eq(clean_products, "") or s_eq(mutant_products, "") or
+        not existing_checks(flowc, cc, clang) {
+        return T_FAIL
+    }
+    let mut strict_evidence: string = "Existing strict language runner accepts the clean fixture and row-2 mutant (both exit 0)\n"
+    if s_eq(clang, "") {
+        strict_evidence = "Strict Flow emission succeeds and both strict fixtures exit 0 with cc (clang unavailable)\n"
+    }
+    evidence = "Existing C golden accepts the mutant (exit 0)\n" + strict_evidence
+    if not observe("clean") or not observe("mutant") { return T_FAIL }
+    let clean_binding: string = bound(clean, trace)
+    let bad_binding: string = bound(mutant, bad_trace)
+    if not replay(clean, trace, clean_binding, 0, "accept complete nested array trace") { return T_FAIL }
+    let counts: string = read_text(t_out())
+    let mismatch: string = "nested array mismatch at root 1/from_rows[2][0]: expected 1 observed 11\n"
+    if not controls(clean, trace, clean_binding) or
+        not replay(clean, bad_trace, bad_binding, IDENTITY_ERROR, "refuse mismatched artifact bindings") or
+        not replay(mutant, bad_trace, bad_binding, VALUE_ERROR, "reject observed row-2 mutant") or
+        not a_eq(read_text(t_err()), mismatch, "first mutant mismatch") {
+        return T_FAIL
+    }
+    if not a_eq(inputs, bindings(t_tmp(), INPUTS), "input identities after replay") or
+        not a_eq(digest(GOLDEN), digest(at("nested.expect")), "unchanged golden expectations") or
+        not a_eq(clean_products, bindings(at("clean"), PRODUCTS), "clean artifact identities after replay") or
+        not a_eq(mutant_products, bindings(at("mutant"), PRODUCTS), "mutant artifact identities after replay") or
+        not a_eq(model, bindings(t_tmp(), "replay"), "model identity after replay") or
+        not a_eq(driver, digest(flowc), "Flow compiler identity after replay") or
+        not a_eq(cc_id, digest(cc), "C compiler identity after replay") or
+        (not s_eq(clang, "") and not a_eq(clang_id, digest(clang), "strict lane compiler identity after replay")) or
+        not a_eq(clean_binding, bound(clean, trace), "clean trace identity after replay") or
+        not a_eq(bad_binding, bound(mutant, bad_trace), "mutant trace identity after replay") {
+        return T_FAIL
+    }
+    evidence = evidence + counts + mismatch + "Clean identities\n" + clean_binding + "Mutant identities\n" +
+        mutant_products + "trace-sha256=" + digest(bad_trace) + "\n"
+    return T_PASS
+}
+
+function main() -> i32 {
+    let counterexample: string = env(COUNTEREXAMPLE_DIR)
+    if not s_eq(counterexample, "") { return serve_mutant(counterexample) }
+    t_begin("nested_array_return")
+    t_start()
+    t_end("same_translation_unit_replay", nested_array_return())
+    if not s_eq(evidence, "") { out(evidence) }
+    t_done()
+    return 0
+}

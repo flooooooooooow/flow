@@ -1,0 +1,260 @@
+# Bounded native C and Rust callback ABI evidence. The independent Flow
+# replay reads snapshots and digests only. The emitted-C mutant is test-only.
+import "tools/flow_cli/sys.flow"
+import "tools/doc_examples/sha256.flow"
+import "tests/scripts/harness.flow"
+import std.process { ProcCmd, ProcStrs, proc_env }
+
+const FIXTURES: string = "tests/scripts/fixtures/ffi_callback_roundtrip/"
+const INPUTS: string = "pick.flow observe.c observe.rs replay.flow"
+const FRAME_ERROR: i32 = 2
+const CONTRACT_ERROR: i32 = 3
+const IDENTITY_ERROR: i32 = 4
+
+let mut EVIDENCE: string = ""
+
+function at(name: string) -> string {
+    return t_tmp() + "/" + name
+}
+
+function digest(path: string) -> string {
+    let bytes: Bytes = read_bytes(path)
+    if bytes.len <= 0 { return "" }
+    return sha256_hex_bytes(bytes.data, bytes.len)
+}
+
+function bindings(names: string) -> string {
+    let files: ptr<ProcStrs> = s_words(names)
+    let mut result: string = ""
+    let mut i: i32 = 0
+    while i < sl_len(files) {
+        let name: string = sl_get(files, i)
+        let identity: string = digest(at(name))
+        if s_eq(identity, "") {
+            errln("cannot hash " + name)
+            return ""
+        }
+        result = result + name + "-sha256=" + identity + "\n"
+        i = i + 1
+    }
+    return result
+}
+
+function step(command: ptr<ProcCmd>, description: string) -> bool {
+    cmd_no_stdin(command)
+    if a_eq_int(t_run(command), 0, description) { return true }
+    t_cat(t_out())
+    t_cat(t_err())
+    return false
+}
+
+function run_here(args: ptr<ProcStrs>, description: string) -> bool {
+    let command: ptr<ProcCmd> = t_cmd(args)
+    cmd_cwd(command, t_tmp())
+    return step(command, description)
+}
+
+function emit(compiler: string, mode: string, name: string) -> bool {
+    let cmd: ptr<ProcCmd> = t_cmd(sl_of1(compiler))
+    proc_env(cmd, "FLOWC_IN", at("pick.flow"))
+    proc_env(cmd, "FLOWC_OUT", at(name))
+    proc_env(cmd, "FLOWC_LIBRARY", "1")
+    proc_env(cmd, "FLOWC_EXPORT", "pick")
+    proc_env(cmd, "FLOWC_EMIT", mode)
+    proc_env(cmd, "FLOW_REPO_ROOT", t_root())
+    return step(cmd, "emit " + name)
+}
+
+function build_pair(stem: string, cc: string, rust: string) -> bool {
+    let obj: string = stem + ".o"
+    let compile: ptr<ProcStrs> = sl_of1(cc)
+    sl_extend(compile, s_words("-O0 -c " + stem + ".c -o " + obj))
+    let c_link: ptr<ProcStrs> = sl_of1(cc)
+    sl_extend(c_link, s_words("-O0 -Wall -Wextra -Werror observe.c " + obj + " -o " + stem + "-c"))
+    let rust_link: ptr<ProcStrs> = sl_of1(rust)
+    sl_extend(rust_link, s_words("--edition 2021 observe.rs -C link-arg=" + obj + " -o " + stem + "-rust"))
+    return run_here(compile, "compile " + obj) and run_here(c_link, "link C observer with " + obj) and
+        run_here(rust_link, "link Rust observer with " + obj)
+}
+
+function observe(stem: string) -> bool {
+    let before: string = bindings(stem + ".o " + stem + "-c " + stem + "-rust")
+    if s_eq(before, "") or not run_here(sl_of1(at(stem + "-c")), "observe C " + stem) { return false }
+    let c_size: i64 = read_bytes(t_out()).len
+    let c: string = read_text(t_out())
+    if not run_here(sl_of1(at(stem + "-rust")), "observe Rust " + stem) { return false }
+    let rust: string = read_text(t_out())
+    # Captured output must survive projection into Flow strings without loss.
+    return s_len(c) as i64 == c_size and s_len(rust) as i64 == read_bytes(t_out()).len and
+        a_eq(before, bindings(stem + ".o " + stem + "-c " + stem + "-rust"), "linked artifacts after observation") and
+        write_text(at(stem + ".trace"),
+            "flow-ffi-callback-roundtrip|1\n" + c + rust + "end|6|18|6|4|2|0|4\n")
+}
+
+function replay(ids: string, trace: string, candidate: string, expected: i32, label: string) -> bool {
+    if not write_text(at("trusted.binding"), ids) or not write_text(at("candidate.binding"), candidate) {
+        return false
+    }
+    let args: ptr<ProcStrs> = sl_of3(at("replay"), at("trusted.binding"), at("candidate.binding"))
+    sl_push(args, trace)
+    if a_eq_int(t_run_argv(args), expected, label) { return true }
+    t_cat(t_out())
+    t_cat(t_err())
+    return false
+}
+
+function bound_trace(ids: string, trace: string) -> string {
+    return ids + "trace-sha256=" + digest(trace) + "\n"
+}
+
+function changed_field(row: string, column: i32, value: string) -> string {
+    let fields: ptr<ProcStrs> = s_split(row, 124)
+    let changed: ptr<ProcStrs> = sl_new()
+    let mut i: i32 = 0
+    while i < sl_len(fields) {
+        let mut field: string = sl_get(fields, i)
+        if i == column { field = value }
+        sl_push(changed, field)
+        i = i + 1
+    }
+    return sl_join(changed, "|")
+}
+
+function refute(ids: string, content: string, expected: i32, label: string) -> bool {
+    let trace: string = at("control.trace")
+    return write_text(trace, content) and replay(ids, trace, bound_trace(ids, trace), expected, label)
+}
+
+function controls(ids: string, trace: string) -> bool {
+    let good: string = read_text(trace)
+    let rows: ptr<ProcStrs> = s_lines(good)
+    let post_pick: string = sl_get(rows, 3)
+    let post_call: string = sl_get(rows, 4)
+    let null_pick: string = sl_get(rows, 9)
+    let b: string = sl_get(s_split(sl_get(rows, 1), 124), 3)
+    let wrong_pick: string = changed_field(post_pick, 5, b)
+    let wrong_call: string = changed_field(changed_field(post_call, 5, b), 8, "B")
+    let wrong_target: string = s_replace(s_replace(good, post_pick, wrong_pick), post_call, wrong_call)
+    if not refute(ids, wrong_target, CONTRACT_ERROR, "equal-result wrong target") or
+        not refute(ids, s_replace(good, post_call, changed_field(post_call, 7, "2")), CONTRACT_ERROR, "duplicate call") or
+        not refute(ids, s_replace(good, post_call, changed_field(post_call, 9, "20")), CONTRACT_ERROR, "wrong argument") or
+        not refute(ids, s_replace(good, post_call, changed_field(post_call, 10, "pick")), CONTRACT_ERROR, "wrong entry phase") or
+        not refute(ids, s_replace(good, null_pick, changed_field(null_pick, 5, b)), CONTRACT_ERROR, "null substitution") or
+        not refute(ids, s_replace(good, post_pick + "\n" + post_call, post_call + "\n" + post_pick), FRAME_ERROR, "reordered snapshots") or
+        not refute(ids, good + "\n", FRAME_ERROR, "surplus bytes after end") or
+        not refute(ids, s_slice(good, 0, s_len(good) - 1), FRAME_ERROR, "missing final newline") {
+        return false
+    }
+
+    let bound: string = bound_trace(ids, trace)
+    if not replay(ids, trace, bound + "\n", IDENTITY_ERROR, "surplus binding bytes") { return false }
+    let identity_rows: ptr<ProcStrs> = s_lines(bound)
+    let mut i: i32 = 0
+    while i < sl_len(identity_rows) {
+        let row: string = sl_get(identity_rows, i)
+        let key: string = sl_get(s_split(row, 61), 0)
+        let stale: string = key + "=" + sha256_hex("stale " + key)
+        if not replay(ids, trace, s_replace(bound, row, stale), IDENTITY_ERROR, "stale " + key) { return false }
+        i = i + 1
+    }
+    return true
+}
+
+function callback_roundtrip() -> i32 {
+    let need: i32 = t_need("cc rustc")
+    if need != T_PASS { return need }
+    let cc: string = which("cc")
+    let rust: string = which("rustc")
+    let files: ptr<ProcStrs> = s_words(INPUTS)
+    let mut i: i32 = 0
+    while i < sl_len(files) {
+        let name: string = sl_get(files, i)
+        if not copy_file(t_root() + "/" + FIXTURES + name, at(name)) { return T_FAIL }
+        i = i + 1
+    }
+    let source_ids: string = bindings(INPUTS)
+    if s_eq(source_ids, "") or not step(t_cmd(sl_of3("./flow", "tool", "compiler/scripts/flowc_host.flow")), "build host compiler") {
+        return T_FAIL
+    }
+    let flowc: string = s_trim(read_text(t_out()))
+    let driver_id: string = digest(flowc)
+    let cc_id: string = digest(cc)
+    let rust_id: string = digest(rust)
+    let model_build: ptr<ProcStrs> = sl_of3("./flow", "tool", "--path")
+    sl_push(model_build, at("replay.flow"))
+    if s_eq(driver_id, "") or s_eq(cc_id, "") or s_eq(rust_id, "") or
+        not step(t_cmd(model_build), "build independent replay") {
+        return T_FAIL
+    }
+    let cached: string = s_trim(read_text(t_out()))
+    if not copy_file(cached, at("replay")) or not set_mode(at("replay"), 493) { return T_FAIL }
+    rm_f(cached)
+    rm_f(cached + ".flowc.log")
+    let model_id: string = bindings("replay")
+    if s_eq(model_id, "") or not emit(flowc, "", "pick.c") or
+        not emit(flowc, "c-header", "pick.h") or not emit(flowc, "rust-ffi", "bindings.rs") {
+        return T_FAIL
+    }
+    let common: string = bindings("pick.h bindings.rs")
+    let positive: string = bindings("pick.c")
+    if s_eq(common, "") or s_eq(positive, "") or not build_pair("pick", cc, rust) or not observe("pick") {
+        return T_FAIL
+    }
+
+    let tool_ids: string = "flowc-sha256=" + driver_id + "\ncc-sha256=" + cc_id + "\nrustc-command-sha256=" + rust_id + "\n"
+    let clean_link: string = bindings("pick.o pick-c pick-rust")
+    let shared_ids: string = source_ids + common + model_id + tool_ids
+    let clean: string = shared_ids + positive + clean_link
+    let trace: string = at("pick.trace")
+    let bound: string = bound_trace(clean, trace)
+    if s_eq(clean_link, "") or not replay(clean, trace, bound, 0, "accept clean callback observations") { return T_FAIL }
+    let counts: string = read_text(t_out())
+    if not controls(clean, trace) { return T_FAIL }
+
+    let c: string = read_text(at("pick.c"))
+    let body: string = "void* pick(int32_t (*cb)(int32_t)) {\n  return cb;\n}"
+    let start: i32 = s_find(c, body, 0)
+    if not a_true("locate exactly one emitted pick body", start >= 0 and s_find(c, body, start + 1) < 0) or
+        not write_text(at("early.c"), s_replace(c, body,
+            "void* pick(int32_t (*cb)(int32_t)) {\n  if (cb) { (void)cb(21); }\n  return cb;\n}")) {
+        return T_FAIL
+    }
+    let mutant_source: string = bindings("early.c")
+    if s_eq(mutant_source, "") or not build_pair("early", cc, rust) or not observe("early") { return T_FAIL }
+    let mutant_link: string = bindings("early.o early-c early-rust")
+    let mutant: string = shared_ids + mutant_source + mutant_link
+    let bad_trace: string = at("early.trace")
+    let mutant_bound: string = bound_trace(mutant, bad_trace)
+    if s_eq(mutant_link, "") or not replay(clean, bad_trace, bound, IDENTITY_ERROR, "stale clean trace") or
+        not replay(mutant, bad_trace, mutant_bound, CONTRACT_ERROR, "reject actual early call") or
+        not a_true("first rejection is C A post-pick",
+            s_starts(read_text(t_err()), "callback mismatch at c/A/post-pick\n")) {
+        t_cat(t_err())
+        return T_FAIL
+    }
+    let counterexample: string = read_text(t_err())
+    if not a_eq(source_ids, bindings(INPUTS), "fixture snapshots after checks") or
+        not a_eq(common + positive, bindings("pick.h bindings.rs pick.c"), "emitted artifacts after checks") or
+        not a_eq(model_id, bindings("replay"), "model executable after checks") or
+        not a_eq(clean_link, bindings("pick.o pick-c pick-rust"), "clean linked artifacts after checks") or
+        not a_eq(mutant_source + mutant_link, bindings("early.c early.o early-c early-rust"), "mutant linked artifacts after checks") or
+        not a_eq(driver_id, digest(flowc), "Flow compiler after checks") or
+        not a_eq(cc_id, digest(cc), "C compiler after checks") or
+        not a_eq(rust_id, digest(rust), "Rust command after checks") or
+        not a_eq(bound, bound_trace(clean, trace), "clean trace after checks") or
+        not a_eq(mutant_bound, bound_trace(mutant, bad_trace), "mutant trace after checks") {
+        return T_FAIL
+    }
+    EVIDENCE = counts + "Clean identities\n" + bound + "Mutant identities\n" +
+        mutant_source + mutant_link + "trace-sha256=" + digest(bad_trace) + "\n" + counterexample
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("ffi_callback_roundtrip")
+    t_start()
+    t_end("c_and_rust_observer_replay", callback_roundtrip())
+    if not s_eq(EVIDENCE, "") { out(EVIDENCE) }
+    t_done()
+    return 0
+}

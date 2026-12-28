@@ -1,0 +1,20 @@
+# Deliver the exact strict C bytes to the unchanged golden runner.
+import "tools/flow_cli/sys.flow"
+import "tools/doc_examples/sha256.flow"
+
+function main() -> i32 {
+    if not s_eq(env("FLOWC_IN"), "tests/cgen/float_reduction_order.flow") or
+        not s_eq(env("FLOWC_LIBRARY"), "1") or not s_eq(env("FLOWC_LENIENT"), "0") {
+        return 1
+    }
+    let source: Bytes = read_bytes(env("FLOWC_IN"))
+    if source.len <= 0 or not s_eq(sha256_hex_bytes(source.data, source.len), env("FLOAT_REDUCTION_SOURCE_SHA256")) {
+        return 1
+    }
+    let hash: string = env("FLOAT_REDUCTION_C_SHA256")
+    let emitted: Bytes = read_bytes(env("FLOAT_REDUCTION_C"))
+    if emitted.len <= 0 or not s_eq(sha256_hex_bytes(emitted.data, emitted.len), hash) { return 1 }
+    if not write_bytes(env("FLOWC_OUT"), emitted.data, emitted.len) or
+        not write_text(env("FLOAT_REDUCTION_RECEIPT"), hash + "\n") { return 1 }
+    return 0
+}
