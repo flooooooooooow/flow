@@ -654,6 +654,7 @@ function flowc_fmt_mode(in_path: string, dump: i32) -> i32 {
     src[nsrc] = 0
     if dump == 0 {
         let mut p: Parser = flowc_parser_new(src, nsrc, nsrc + 4096)
+        p.keep_source = 1
         let root: i32 = flowc_parse_program(&p)
         if root < 0 or p.err != 0 {
             flowc_parser_print_error(p, in_path)

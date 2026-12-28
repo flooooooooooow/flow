@@ -23,6 +23,7 @@ function flowc_format(text: string) -> string {
     let src: ptr<u8> = calloc((n + 1) as i64, 1) as ptr<u8>
     memcpy(src as ptr<void>, text as ptr<void>, n as i64)
     let mut p: Parser = flowc_parser_new(src, n, n + 4096)
+    p.keep_source = 1
     let root: i32 = flowc_parse_program(&p)
     let mut result: string = ""
     if root >= 0 and p.err == 0 {
