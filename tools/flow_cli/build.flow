@@ -11,7 +11,7 @@ import std.process { ProcCmd, ProcResult, ProcStrs, proc_arg, proc_input, proc_n
 import std.os { os_signal_watch, os_signal_take, SIGINT, SIGTERM }
 
 # ---------------------------------------------------------------------------
-# --backend / --sanitize / --profile / --show-flags
+# --backend / --sanitize / --profile / --show-flags / --strict / --lenient
 # ---------------------------------------------------------------------------
 
 export struct Parsed {
@@ -81,6 +81,11 @@ export function parse_program_backend(args: ptr<ProcStrs>) -> Parsed {
             i = i + 1
         } elif s_eq(a, "--show-flags") {
             show = true
+        } elif s_eq(a, "--strict") {
+            # A type error stops the build. flowc_emit_plan reads this.
+            env_set("FLOWC_LENIENT", "0")
+        } elif s_eq(a, "--lenient") {
+            env_set("FLOWC_LENIENT", "1")
         } elif s_starts(a, "-") {
             error("Unknown option: " + a)
             cli_exit(1)
