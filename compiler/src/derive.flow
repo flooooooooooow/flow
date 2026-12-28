@@ -36,6 +36,11 @@
 #     struct Orbit_Cli { status: i32, value: Orbit, message: string }
 #     Orbit_cli_parse(args: ptr<string>, count: i32) -> Orbit_Cli
 #     Orbit_cli_help(program: string) -> string
+#     Orbit_cli_env(program, version, args, count, out: ptr<Orbit>) -> i32
+#
+# `Orbit_cli_env` is the whole front of a program. It prints the answer to
+# --help and --version and returns 0, prints a usage error and returns 2, or
+# fills `out` and returns -1 for the program to carry on.
 #
 # Url writes `Chart_url(v: Chart) -> string` from `@url(path: "/charts/{name}")`
 # on the line after the derive. Each `{field}` becomes that field as one
@@ -802,7 +807,22 @@ function dv_emit_cli(out: ptr<u8>, o0: i32, cap: i32, src: ptr<u8>, st: ptr<DvSt
     if st[0].n > 0 {
         o = dv_puts(out, o, cap, "el")
     }
-    o = dv_puts(out, o, cap, "if cli_is(arg, \"-h\", \"--help\") { r.status = CLI_HELP } elif cli_is(arg, \"\", \"--version\") { r.status = CLI_VERSION } else { r.status = CLI_USAGE r.message = \"unknown option '\" + arg + \"'\" } i = i + 1 } return r }")
+    o = dv_puts(out, o, cap, "if cli_is(arg, \"-h\", \"--help\") { r.status = CLI_HELP } elif cli_is(arg, \"\", \"--version\") { r.status = CLI_VERSION } else { r.status = CLI_USAGE r.message = \"unknown option '\" + arg + \"'\" } i = i + 1 } return r } ")
+    # env: parse, and answer --help, --version and a usage error here.
+    o = dv_puts(out, o, cap, ex)
+    o = dv_puts(out, o, cap, "function ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, "_cli_env(program: string, version: string, args: ptr<string>, count: i32, out: ptr<")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, ">) -> i32 { let r: ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, "_Cli = ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, "_cli_parse(args, count) if r.status == CLI_HELP { println(")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, "_cli_help(program)) return 0 } if r.status == CLI_VERSION { println(program + \" \" + version) return 0 } if r.status == CLI_USAGE { println(program + \": \" + r.message) println(")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, "_cli_help(program)) return 2 } out[0] = r.value return 0 - 1 }")
     return o
 }
 
