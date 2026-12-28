@@ -1,5 +1,5 @@
 # @derive(Json), @derive(SoA), @derive(Cli) and @derive(Url) write functions
-# for a struct.
+# for a struct. @derive(Draw) and @derive(Show) do it for a struct or an enum.
 
 @derive(Json)
 struct Site {
@@ -38,6 +38,34 @@ struct Orbit {
 @derive(Url)
 @url(path: "/charts/{name}/page/{page}")
 struct Chart { name: string, page: i32 }
+
+@derive(Draw, Show)
+enum Move { Deposit(u8), Withdraw(u8, i16), Lock }
+
+@derive(Draw, Show)
+struct Turn { count: u64, done: bool, shift: i8, act: Move }
+
+@derive(Show)
+struct Label { name: string, weight: f64 }
+
+function never_withdraws(t: ptr<Tape>) -> bool {
+    let turn: Turn = Turn_draw(t)
+    match turn.act {
+        Move.Withdraw(amount, fee) => { return false }
+        Move.Deposit(amount) => { return true }
+        Move.Lock => { return true }
+    }
+}
+
+function shift_is_not_negative(t: ptr<Tape>) -> bool {
+    let turn: Turn = Turn_draw(t)
+    return turn.shift >= 0
+}
+
+function shift_is_small(t: ptr<Tape>) -> bool {
+    let turn: Turn = Turn_draw(t)
+    return turn.shift < 3
+}
 
 function parse3(a: string, b: string, c: string) -> Orbit_Cli {
     let args: [string; 3] = [a, b, c]
@@ -156,5 +184,32 @@ function main() -> i32 {
     if !same(Chart_url(Chart { name: "Lyra", page: 2 }), "/charts/Lyra/page/2") { return 36 }
     if !same(Chart_url(Chart { name: "Ursa Major", page: 10 }), "/charts/Ursa%20Major/page/10") { return 37 }
     if !same(Chart_url(Chart { name: "../admin?x=1#top", page: 0 }), "/charts/..%2Fadmin%3Fx%3D1%23top/page/0") { return 38 }
+
+    # Show: an enum is `Variant` or `Variant(a, b)`, a struct lists its fields.
+    if !same(Move_show(Move.Lock), "Lock") { return 42 }
+    if !same(Move_show(Move.Deposit(200)), "Deposit(200)") { return 43 }
+    if !same(Move_show(Move.Withdraw(4, 0 - 2)), "Withdraw(4, -2)") { return 44 }
+    let turn: Turn = Turn { count: 18446744073709551615, done: true, shift: 0 - 128, act: Move.Deposit(1) }
+    if !same(Turn_show(turn), "Turn { count: 18446744073709551615, done: true, shift: -128, act: Deposit(1) }") { return 45 }
+    if !same(Label_show(Label { name: "io", weight: 1.5 }), "Label { name: io, weight: 1.500000 }") { return 46 }
+
+    # Draw: a failing property shrinks to the smallest value of each field.
+    let mut found: PropReport = prop_check(7, 500, never_withdraws)
+    if !found.failed { return 47 }
+    found.tape.pos = 0
+    if !same(Turn_show(Turn_draw(&found.tape)), "Turn { count: 0, done: false, shift: 0, act: Withdraw(0, 0) }") { return 48 }
+    # A signed field shrinks toward 0 from either side: -1 and 3.
+    let mut below: PropReport = prop_check(7, 500, shift_is_not_negative)
+    if !below.failed { return 49 }
+    below.tape.pos = 0
+    if Turn_draw(&below.tape).shift != 0 - 1 { return 50 }
+    let mut above: PropReport = prop_check(7, 500, shift_is_small)
+    if !above.failed { return 51 }
+    above.tape.pos = 0
+    if Turn_draw(&above.tape).shift != 3 { return 52 }
+    # The same seed draws the same values.
+    let mut first: PropReport = prop_check(11, 1, shift_is_small)
+    let mut again: PropReport = prop_check(11, 1, shift_is_small)
+    if first.failed != again.failed or first.tape.len != again.tape.len { return 53 }
     return 0
 }

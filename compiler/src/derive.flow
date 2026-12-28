@@ -1,5 +1,6 @@
 # @module flowc.derive
-# @means  @derive(Json, SoA, Cli, Url) on a struct, as a source expansion
+# @means  @derive(Json, SoA, Cli, Url, Draw, Show) on a struct or an enum, as a
+#         source expansion
 #         before parse.
 #
 #     @derive(Json, SoA)
@@ -45,6 +46,13 @@
 # Url writes `Chart_url(v: Chart) -> string` from `@url(path: "/charts/{name}")`
 # on the line after the derive. Each `{field}` becomes that field as one
 # escaped path segment.
+#
+# Draw and Show go on a struct or an enum. Draw writes
+# `Name_draw(t: ptr<Tape>) -> Name`, a random value read from a property
+# test's tape (lib/stdlib/proptest.flow, imported in place of the derive).
+# Show writes `Name_show(v: Name) -> string`: `Vault { balance: 0 }` for a
+# struct, `Deposit(1)` or `Lock` for an enum. The text for an enum is written
+# as `Enum.Variant`, so derive runs before the enum payload expansion.
 #
 # The generated functions call lib/stdlib/derive.flow, which is imported in
 # place of the first `@derive`. The attributes are blanked and the generated
@@ -891,6 +899,357 @@ function dv_emit_url(out: ptr<u8>, o0: i32, cap: i32, src: ptr<u8>, st: ptr<DvSt
     return dv_puts(out, o, cap, "\" }")
 }
 
+# Parse the variants of the enum whose `{` is at src[lb]. A variant is a
+# field of `st`: its name, and the span between its parentheses as the type
+# (-1 when it has none). Returns the index past the closing `}`, or -1 after
+# printing why.
+function dv_parse_variants(src: ptr<u8>, lb: i32, n: i32, st: ptr<DvStruct>) -> i32 {
+    let mut j: i32 = lb + 1
+    st[0].n = 0
+    let mut more: bool = true
+    while more {
+        j = dv_skip_blank(src, j, n)
+        if j >= n {
+            return dv_fail("flowc: @derive: the enum has no closing brace")
+        }
+        if src[j] == 125 {
+            if st[0].n == 0 {
+                return dv_fail("flowc: @derive: the enum has no variants")
+            }
+            return j + 1
+        }
+        if st[0].n >= DV_MAX_FIELDS {
+            return dv_fail("flowc: @derive: an enum may have at most 64 variants")
+        }
+        let f: i32 = st[0].n
+        let ns: i32 = j
+        let ne: i32 = dv_ident_end(src, ns, n)
+        if ne == ns {
+            return dv_fail("flowc: @derive: expected a variant name in the enum")
+        }
+        st[0].fname_s[f] = ns
+        st[0].fname_e[f] = ne
+        st[0].ftype_s[f] = 0 - 1
+        st[0].ftype_e[f] = 0 - 1
+        st[0].fattr_s[f] = 0 - 1
+        st[0].fattr_e[f] = 0 - 1
+        j = dv_skip_ws(src, ne, n)
+        if j < n and src[j] == 40 {
+            let ts: i32 = j + 1
+            while j < n and src[j] != 41 and src[j] != 10 {
+                j = j + 1
+            }
+            if j >= n or src[j] != 41 {
+                return dv_fail("flowc: @derive: a variant's payload is not closed")
+            }
+            st[0].ftype_s[f] = ts
+            st[0].ftype_e[f] = j
+            j = j + 1
+        }
+        st[0].n = f + 1
+        j = dv_skip_blank(src, j, n)
+        if j < n and src[j] == 44 {
+            j = j + 1
+        } elif j < n and src[j] != 125 {
+            return dv_fail("flowc: @derive: expected `,` or `}` after a variant")
+        }
+    }
+    return 0 - 1
+}
+
+# The start of the payload type at or after src[s], and its end before
+# src[e): payload types are separated by commas.
+function dv_pay_start(src: ptr<u8>, s: i32, e: i32) -> i32 {
+    let mut i: i32 = s
+    while i < e and (src[i] == 32 or src[i] == 9 or src[i] == 44) {
+        i = i + 1
+    }
+    return i
+}
+
+function dv_pay_end(src: ptr<u8>, s: i32, e: i32) -> i32 {
+    let mut i: i32 = s
+    while i < e and src[i] != 44 and src[i] != 32 and src[i] != 9 {
+        i = i + 1
+    }
+    return i
+}
+
+# How Draw and Show treat the type src[s..e): 1 string, 2 bool, 3 signed
+# integer, 4 float, 5 a named type, 6 unsigned integer, 0 anything else.
+function dv_scalar_kind(src: ptr<u8>, s: i32, e: i32) -> i32 {
+    let k: i32 = dv_json_kind(src, s, e)
+    if k == 3 and src[s] == 117 {
+        return 6
+    }
+    return k
+}
+
+# A random value of the type src[s..e), read from the tape `t`.
+function dv_draw_expr(out: ptr<u8>, o0: i32, cap: i32, src: ptr<u8>, s: i32, e: i32) -> i32 {
+    let kind: i32 = dv_scalar_kind(src, s, e)
+    let mut o: i32 = o0
+    if kind == 2 {
+        return dv_puts(out, o, cap, "tape_bool(t)")
+    }
+    if kind == 3 or kind == 6 {
+        if kind == 3 {
+            o = dv_puts(out, o, cap, "(tape_int(t, ")
+        } else {
+            o = dv_puts(out, o, cap, "(tape_bits(t, ")
+        }
+        o = dv_span(out, o, cap, src, s + 1, e)
+        o = dv_puts(out, o, cap, ") as ")
+        o = dv_span(out, o, cap, src, s, e)
+        return dv_puts(out, o, cap, ")")
+    }
+    if kind == 5 {
+        o = dv_span(out, o, cap, src, s, e)
+        return dv_puts(out, o, cap, "_draw(t)")
+    }
+    return dv_fail("flowc: @derive(Draw): a field is a bool, an integer or a type that derives Draw")
+}
+
+# ` + <value as text>` for a value of the type src[s..e). The value is
+# `pre` followed by src[vs..ve), or `a<idx>` when idx is 0 or more.
+function dv_show_expr(out: ptr<u8>, o0: i32, cap: i32, src: ptr<u8>, s: i32, e: i32, pre: string, vs: i32, ve: i32, idx: i32) -> i32 {
+    let kind: i32 = dv_scalar_kind(src, s, e)
+    if kind == 0 {
+        return dv_fail("flowc: @derive(Show): a field is a string, a bool, a number or a type that derives Show")
+    }
+    let mut o: i32 = dv_puts(out, o0, cap, " + ")
+    if kind == 5 {
+        o = dv_span(out, o, cap, src, s, e)
+        o = dv_puts(out, o, cap, "_show(")
+    } elif kind == 3 or kind == 6 {
+        o = dv_puts(out, o, cap, "(")
+    }
+    if idx >= 0 {
+        o = dv_puts(out, o, cap, "a")
+        o = dv_put_int(out, o, cap, idx)
+    } else {
+        o = dv_puts(out, o, cap, pre)
+        o = dv_span(out, o, cap, src, vs, ve)
+    }
+    if kind == 5 {
+        o = dv_puts(out, o, cap, ")")
+    } elif kind == 3 {
+        o = dv_puts(out, o, cap, " as i64)")
+    } elif kind == 6 {
+        o = dv_puts(out, o, cap, " as u64)")
+    }
+    return o
+}
+
+# `Name_draw(t: ptr<Tape>) -> Name` for a struct: every field drawn in order.
+function dv_emit_draw_struct(out: ptr<u8>, o0: i32, cap: i32, src: ptr<u8>, st: ptr<DvStruct>, ex: string) -> i32 {
+    let mut o: i32 = dv_puts(out, o0, cap, " ")
+    o = dv_puts(out, o, cap, ex)
+    o = dv_puts(out, o, cap, "function ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, "_draw(t: ptr<Tape>) -> ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, " { ")
+    # One local for each field, so the tape is read in field order.
+    let mut f: i32 = 0
+    while f < st[0].n and o >= 0 {
+        o = dv_puts(out, o, cap, "let dv_f")
+        o = dv_put_int(out, o, cap, f)
+        o = dv_puts(out, o, cap, ": ")
+        o = dv_type(out, o, cap, src, st, f)
+        o = dv_puts(out, o, cap, " = ")
+        o = dv_draw_expr(out, o, cap, src, st[0].ftype_s[f], st[0].ftype_e[f])
+        if o >= 0 {
+            o = dv_puts(out, o, cap, " ")
+        }
+        f = f + 1
+    }
+    if o < 0 {
+        return o
+    }
+    o = dv_puts(out, o, cap, "return ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, " { ")
+    f = 0
+    while f < st[0].n {
+        if f > 0 {
+            o = dv_puts(out, o, cap, ", ")
+        }
+        o = dv_field(out, o, cap, src, st, f)
+        o = dv_puts(out, o, cap, ": dv_f")
+        o = dv_put_int(out, o, cap, f)
+        f = f + 1
+    }
+    return dv_puts(out, o, cap, " } }")
+}
+
+# `Name_show(v: Name) -> string` for a struct: `Name { field: value, ... }`.
+function dv_emit_show_struct(out: ptr<u8>, o0: i32, cap: i32, src: ptr<u8>, st: ptr<DvStruct>, ex: string) -> i32 {
+    let mut o: i32 = dv_puts(out, o0, cap, " ")
+    o = dv_puts(out, o, cap, ex)
+    o = dv_puts(out, o, cap, "function ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, "_show(v: ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, ") -> string { return \"")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, " {")
+    let mut f: i32 = 0
+    while f < st[0].n and o >= 0 {
+        if f > 0 {
+            o = dv_puts(out, o, cap, " + \",")
+        }
+        o = dv_puts(out, o, cap, " ")
+        o = dv_field(out, o, cap, src, st, f)
+        o = dv_puts(out, o, cap, ": \"")
+        o = dv_show_expr(out, o, cap, src, st[0].ftype_s[f], st[0].ftype_e[f], "v.", st[0].fname_s[f], st[0].fname_e[f], 0 - 1)
+        f = f + 1
+    }
+    if o < 0 {
+        return o
+    }
+    return dv_puts(out, o, cap, " + \" }\" }")
+}
+
+# `Name_draw(t: ptr<Tape>) -> Name` for an enum: one choice picks the
+# variant, then its payloads are drawn in order.
+function dv_emit_draw_enum(out: ptr<u8>, o0: i32, cap: i32, src: ptr<u8>, st: ptr<DvStruct>, ex: string) -> i32 {
+    let mut o: i32 = dv_puts(out, o0, cap, " ")
+    o = dv_puts(out, o, cap, ex)
+    o = dv_puts(out, o, cap, "function ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, "_draw(t: ptr<Tape>) -> ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, " { let dv_k: u64 = tape_pick(t, ")
+    o = dv_put_int(out, o, cap, st[0].n)
+    o = dv_puts(out, o, cap, ") ")
+    let mut f: i32 = 0
+    while f < st[0].n and o >= 0 {
+        if f + 1 < st[0].n {
+            o = dv_puts(out, o, cap, "if dv_k == ")
+            o = dv_put_int(out, o, cap, f)
+            o = dv_puts(out, o, cap, " { ")
+        }
+        # Payloads are drawn into locals first, so the tape order is the
+        # written order.
+        let mut pn: i32 = 0
+        if st[0].ftype_s[f] >= 0 {
+            let pe: i32 = st[0].ftype_e[f]
+            let mut ps: i32 = dv_pay_start(src, st[0].ftype_s[f], pe)
+            while ps < pe and o >= 0 {
+                let pq: i32 = dv_pay_end(src, ps, pe)
+                o = dv_puts(out, o, cap, "let dv_p")
+                o = dv_put_int(out, o, cap, pn)
+                o = dv_puts(out, o, cap, ": ")
+                o = dv_span(out, o, cap, src, ps, pq)
+                o = dv_puts(out, o, cap, " = ")
+                o = dv_draw_expr(out, o, cap, src, ps, pq)
+                if o >= 0 {
+                    o = dv_puts(out, o, cap, " ")
+                }
+                pn = pn + 1
+                ps = dv_pay_start(src, pq, pe)
+            }
+        }
+        if o < 0 {
+            return o
+        }
+        o = dv_puts(out, o, cap, "return ")
+        o = dv_name(out, o, cap, src, st)
+        o = dv_puts(out, o, cap, ".")
+        o = dv_field(out, o, cap, src, st, f)
+        if pn > 0 {
+            o = dv_puts(out, o, cap, "(")
+            let mut a: i32 = 0
+            while a < pn {
+                if a > 0 {
+                    o = dv_puts(out, o, cap, ", ")
+                }
+                o = dv_puts(out, o, cap, "dv_p")
+                o = dv_put_int(out, o, cap, a)
+                a = a + 1
+            }
+            o = dv_puts(out, o, cap, ")")
+        }
+        if f + 1 < st[0].n {
+            o = dv_puts(out, o, cap, " } ")
+        }
+        f = f + 1
+    }
+    if o < 0 {
+        return o
+    }
+    return dv_puts(out, o, cap, " }")
+}
+
+# `Name_show(v: Name) -> string` for an enum: `Variant` or `Variant(a, b)`.
+function dv_emit_show_enum(out: ptr<u8>, o0: i32, cap: i32, src: ptr<u8>, st: ptr<DvStruct>, ex: string) -> i32 {
+    let mut o: i32 = dv_puts(out, o0, cap, " ")
+    o = dv_puts(out, o, cap, ex)
+    o = dv_puts(out, o, cap, "function ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, "_show(v: ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, ") -> string { match v { ")
+    let mut f: i32 = 0
+    while f < st[0].n and o >= 0 {
+        o = dv_name(out, o, cap, src, st)
+        o = dv_puts(out, o, cap, ".")
+        o = dv_field(out, o, cap, src, st, f)
+        # Count the payloads, then write the binders and the text.
+        let mut pn: i32 = 0
+        if st[0].ftype_s[f] >= 0 {
+            let pe: i32 = st[0].ftype_e[f]
+            let mut ps: i32 = dv_pay_start(src, st[0].ftype_s[f], pe)
+            while ps < pe {
+                pn = pn + 1
+                ps = dv_pay_start(src, dv_pay_end(src, ps, pe), pe)
+            }
+        }
+        if pn > 0 {
+            o = dv_puts(out, o, cap, "(")
+            let mut a: i32 = 0
+            while a < pn {
+                if a > 0 {
+                    o = dv_puts(out, o, cap, ", ")
+                }
+                o = dv_puts(out, o, cap, "a")
+                o = dv_put_int(out, o, cap, a)
+                a = a + 1
+            }
+            o = dv_puts(out, o, cap, ")")
+        }
+        o = dv_puts(out, o, cap, " => { return \"")
+        o = dv_field(out, o, cap, src, st, f)
+        if pn > 0 {
+            o = dv_puts(out, o, cap, "(\"")
+            let pe2: i32 = st[0].ftype_e[f]
+            let mut ps2: i32 = dv_pay_start(src, st[0].ftype_s[f], pe2)
+            let mut a2: i32 = 0
+            while ps2 < pe2 and o >= 0 {
+                let pq2: i32 = dv_pay_end(src, ps2, pe2)
+                if a2 > 0 {
+                    o = dv_puts(out, o, cap, " + \", \"")
+                }
+                o = dv_show_expr(out, o, cap, src, ps2, pq2, "", 0, 0, a2)
+                a2 = a2 + 1
+                ps2 = dv_pay_start(src, pq2, pe2)
+            }
+            if o < 0 {
+                return o
+            }
+            o = dv_puts(out, o, cap, " + \")\" } ")
+        } else {
+            o = dv_puts(out, o, cap, "\" } ")
+        }
+        f = f + 1
+    }
+    if o < 0 {
+        return o
+    }
+    return dv_puts(out, o, cap, "} }")
+}
+
 # Expand every `@derive(...)` in src, in place. Returns the new length, or
 # -1 after printing why.
 export function flowc_derive_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> i32 {
@@ -919,6 +1278,7 @@ export function flowc_derive_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> 
         return n
     }
     let mut imported: i32 = 0
+    let mut imported_tape: i32 = 0
     let mut o: i32 = 0
     let mut bad: i32 = 0
     i = 0
@@ -955,6 +1315,8 @@ export function flowc_derive_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> 
             let mut want_soa: i32 = 0
             let mut want_cli: i32 = 0
             let mut want_url: i32 = 0
+            let mut want_draw: i32 = 0
+            let mut want_show: i32 = 0
             let mut j: i32 = i + 8
             let mut closed: i32 = 0
             while closed == 0 and bad == 0 {
@@ -977,8 +1339,14 @@ export function flowc_derive_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> 
                 } elif dv_span_is(src, j, e, "Url") == 1 {
                     want_url = 1
                     j = e
+                } elif dv_span_is(src, j, e, "Draw") == 1 {
+                    want_draw = 1
+                    j = e
+                } elif dv_span_is(src, j, e, "Show") == 1 {
+                    want_show = 1
+                    j = e
                 } else {
-                    puts("flowc: @derive knows Json, SoA, Cli and Url")
+                    puts("flowc: @derive knows Json, SoA, Cli, Url, Draw and Show")
                     bad = 1
                 }
             }
@@ -1024,8 +1392,54 @@ export function flowc_derive_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> 
                 exported = 1
                 k = dv_skip_ws(src, k + 6, n)
             }
+            if dv_at_kw(src, k, n, "enum") == 1 {
+                # An enum derives Draw and Show. The generated text writes
+                # `Enum.Variant`, so the enum is one with payloads.
+                if want_json + want_soa + want_cli + want_url > 0 or url_s >= 0 {
+                    puts("flowc: @derive on an enum takes Draw and Show")
+                    bad = 1
+                    continue
+                }
+                let ens: i32 = dv_skip_ws(src, k + 4, n)
+                let ene: i32 = dv_ident_end(src, ens, n)
+                let elb: i32 = dv_skip_ws(src, ene, n)
+                if ene == ens or elb >= n or src[elb] != 123 {
+                    puts("flowc: @derive takes an enum with no type parameters")
+                    bad = 1
+                    continue
+                }
+                stp[0].name_s = ens
+                stp[0].name_e = ene
+                let eend: i32 = dv_parse_variants(src, elb, n, stp)
+                if eend < 0 {
+                    bad = 1
+                    continue
+                }
+                if want_draw == 1 and imported_tape == 0 {
+                    o = dv_puts(out, o, cap, "import \"stdlib/proptest.flow\"")
+                    imported_tape = 1
+                }
+                let mut eq: i32 = j
+                while eq < eend {
+                    o = dv_put(out, o, cap, src[eq])
+                    eq = eq + 1
+                }
+                if exported == 1 {
+                    if want_draw == 1 { o = dv_emit_draw_enum(out, o, cap, src, stp, "export ") }
+                    if want_show == 1 and o >= 0 { o = dv_emit_show_enum(out, o, cap, src, stp, "export ") }
+                } else {
+                    if want_draw == 1 { o = dv_emit_draw_enum(out, o, cap, src, stp, "") }
+                    if want_show == 1 and o >= 0 { o = dv_emit_show_enum(out, o, cap, src, stp, "") }
+                }
+                if o < 0 {
+                    bad = 2
+                }
+                i = eend
+                bol = 0
+                continue
+            }
             if dv_at_kw(src, k, n, "struct") == 0 {
-                puts("flowc: @derive goes on the line before a struct")
+                puts("flowc: @derive goes on the line before a struct or an enum")
                 bad = 1
                 continue
             }
@@ -1045,9 +1459,16 @@ export function flowc_derive_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> 
                 continue
             }
             # The runtime import takes the place of the first attribute.
-            if imported == 0 {
+            if imported == 0 and want_json + want_soa + want_cli + want_url > 0 {
                 o = dv_puts(out, o, cap, "import \"stdlib/derive.flow\"")
                 imported = 1
+                if want_draw == 1 and imported_tape == 0 {
+                    o = dv_puts(out, o, cap, " ")
+                }
+            }
+            if want_draw == 1 and imported_tape == 0 {
+                o = dv_puts(out, o, cap, "import \"stdlib/proptest.flow\"")
+                imported_tape = 1
             }
             # The struct, with its field attributes written as spaces.
             let mut q: i32 = j
@@ -1075,11 +1496,15 @@ export function flowc_derive_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> 
                 if want_soa == 1 and o >= 0 { o = dv_emit_soa(out, o, cap, src, stp, "export ") }
                 if want_cli == 1 and o >= 0 { o = dv_emit_cli(out, o, cap, src, stp, "export ") }
                 if want_url == 1 and o >= 0 { o = dv_emit_url(out, o, cap, src, stp, "export ") }
+                if want_draw == 1 and o >= 0 { o = dv_emit_draw_struct(out, o, cap, src, stp, "export ") }
+                if want_show == 1 and o >= 0 { o = dv_emit_show_struct(out, o, cap, src, stp, "export ") }
             } else {
                 if want_json == 1 { o = dv_emit_json(out, o, cap, src, stp, "") }
                 if want_soa == 1 and o >= 0 { o = dv_emit_soa(out, o, cap, src, stp, "") }
                 if want_cli == 1 and o >= 0 { o = dv_emit_cli(out, o, cap, src, stp, "") }
                 if want_url == 1 and o >= 0 { o = dv_emit_url(out, o, cap, src, stp, "") }
+                if want_draw == 1 and o >= 0 { o = dv_emit_draw_struct(out, o, cap, src, stp, "") }
+                if want_show == 1 and o >= 0 { o = dv_emit_show_struct(out, o, cap, src, stp, "") }
             }
             if o < 0 and decl >= 0 {
                 # Either the buffer is full or a field type was refused; the

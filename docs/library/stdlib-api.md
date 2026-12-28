@@ -3162,6 +3162,9 @@ Property testing with shrinking.  A property is a function from a tape of random
 | Name | Signature | Docs |
 |------|-----------|------|
 | `tape_pick` | `(t: ptr<Tape>, bound: u64) -> u64` | A choice in [0, bound). While replaying, a read past the end of the tape yields 0, the smallest choice. |
+| `tape_bits` | `(t: ptr<Tape>, bits: i32) -> u64` | An unsigned value of `bits` bits. It shrinks toward 0. |
+| `tape_int` | `(t: ptr<Tape>, bits: i32) -> i64` | A signed value of `bits` bits. The choices run 0, -1, 1, -2, 2, so it shrinks toward 0 from either side. |
+| `tape_bool` | `(t: ptr<Tape>) -> bool` | False or true. It shrinks toward false. |
 | `prop_check` | `(seed: u64, cases: i32, prop: (ptr<Tape>) -> bool) -> PropReport` | Run `prop` on up to `cases` random tapes. The report's tape is the shrunk failing input, in replay mode and ready to be read again. |
 
 ### `psychstats.flow`

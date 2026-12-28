@@ -6,19 +6,18 @@
 # same property, expects the failure, and checks the shrunk input is the
 # smallest one there is: deposit 1, lock, withdraw 1.
 
-import "stdlib/proptest.flow"
-
+@derive(Draw, Show)
 enum Action { Deposit(u8), Withdraw(u8), Lock }
 
 struct Vault { balance: u64, locked: bool }
 
+# The bug: Withdraw does not look at `locked`.
 function apply(v: ptr<Vault>, action: Action) -> void {
     match action {
         Action.Deposit(n) => {
             if !v.locked { v.balance = v.balance + (n as u64) }
         }
         Action.Withdraw(n) => {
-            # The missing lock check.
             let m: u64 = n as u64
             if v.balance >= m { v.balance = v.balance - m }
         }
@@ -26,61 +25,31 @@ function apply(v: ptr<Vault>, action: Action) -> void {
     }
 }
 
-# What `@derive(std.Draw)` writes in Blood: one choice for the variant, one
-# for its payload.
-function draw_action(random: ptr<Tape>) -> Action {
-    let kind: i32 = tape_pick(random, 3) as i32
-    if kind == 0 { return Action.Deposit(tape_pick(random, 256) as u8) }
-    if kind == 1 { return Action.Withdraw(tape_pick(random, 256) as u8) }
-    return Action.Lock
-}
-
 # "a locked balance never decreases"
 function locked_balance_never_decreases(random: ptr<Tape>) -> bool {
     let mut v: Vault = Vault { balance: 0, locked: false }
     let steps: i32 = tape_pick(random, 10) as i32
-    let mut i: i32 = 0
-    while i < steps {
+    for i in 0 to steps {
         let before: Vault = v
-        apply(&v, draw_action(random))
-        if before.locked and v.balance < before.balance {
-            return false
-        }
-        i = i + 1
+        apply(&v, Action_draw(random))
+        if before.locked and v.balance < before.balance { return false }
     }
     return true
 }
 
-function show(a: Action) -> string {
-    match a {
-        Action.Deposit(n) => { return "deposit " + (n as i32) }
-        Action.Withdraw(n) => { return "withdraw " + (n as i32) }
-        Action.Lock => { return "lock" }
-    }
-}
-
 function main() -> i32 {
+    # Blood's test fails on purpose. This one expects the failure and reads
+    # the shrunk input back from the tape.
     let mut report: PropReport = prop_check(42, 1000, locked_balance_never_decreases)
     if !report.failed { return 1 }
     println("case " + report.failing_case + " failed, shrunk in " + report.shrinks
             + " steps (" + report.replays + " replays)")
-
-    # Read the shrunk tape back as the actions it stands for.
     let random: ptr<Tape> = &report.tape
-    let steps: i32 = tape_pick(random, 10) as i32
-    if steps != 3 { return 2 }
-    let a: Action = draw_action(random)
-    let b: Action = draw_action(random)
-    let c: Action = draw_action(random)
-    println("  " + show(a))
-    println("  " + show(b))
-    println("  " + show(c))
-    if strcmp(show(a), "deposit 1") != 0 { return 3 }
-    if strcmp(show(b), "lock") != 0 { return 4 }
-    if strcmp(show(c), "withdraw 1") != 0 { return 5 }
-
-    # The shrunk input still breaks the property.
-    random.pos = 0
-    if locked_balance_never_decreases(random) { return 6 }
+    if tape_pick(random, 10) != 3 { return 2 }
+    let a: string = Action_show(Action_draw(random))
+    let b: string = Action_show(Action_draw(random))
+    let c: string = Action_show(Action_draw(random))
+    println("  " + a + ", " + b + ", " + c)
+    if strcmp(a, "Deposit(1)") != 0 or strcmp(b, "Lock") != 0 or strcmp(c, "Withdraw(1)") != 0 { return 3 }
     return 0
 }

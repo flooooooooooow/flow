@@ -345,13 +345,15 @@ export function flowc_expand_all_in_place(src: ptr<u8>, n: i32, cap: i32) -> i32
     if m2 < 0 {
         return m2
     }
-    # Enums with payloads become a tag enum, a struct and constructors.
-    let m3: i32 = flowc_ep_expand_local_in_place(src, m2, cap)
+    # @derive writes functions after the struct or enum it sits on. It runs
+    # before the enum expansion because the text it writes for an enum uses
+    # `Enum.Variant`.
+    let m3: i32 = flowc_derive_expand_in_place(src, m2, cap)
     if m3 < 0 {
         return m3
     }
-    # @derive(Json, SoA) writes functions after the struct it sits on.
-    let m4: i32 = flowc_derive_expand_in_place(src, m3, cap)
+    # Enums with payloads become a tag enum, a struct and constructors.
+    let m4: i32 = flowc_ep_expand_local_in_place(src, m3, cap)
     if m4 < 0 {
         return m4
     }

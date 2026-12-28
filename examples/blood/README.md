@@ -68,7 +68,8 @@ These started here and now live in the standard library.
 
 `@derive(Json)`, `@derive(SoA)`, `@derive(Cli)` and `@derive(Url)` write the
 encoder, the columns, the option parser and the URL builder from a struct.
-The four derive ports use them.
+The four derive ports use them. `@derive(Draw, Show)` writes the random generator
+and the printer for the vault's `Action`.
 
 ## What Blood's compiler does that Flow's does not yet
 
@@ -86,7 +87,7 @@ questions are in [Questions.md](../../docs/project/Questions.md).
 | `all { }`, `race { }`, `race_ok { }`, `scope { fork { } }` | `tasks_run` with a rule. A task is a plan the runner executes |
 | `layer` with fields and parameters | A `capability` with its state in module statics |
 | `fails { IoError }` with `?` | A returned status |
-| `test "..." (seed, random)` with shrinking | `prop_check` from `lib/stdlib/proptest.flow` |
+| `test "..." (seed, random)` with shrinking | `prop_check` from `lib/stdlib/proptest.flow`, with `@derive(Draw, Show)` on the enum |
 | `std.simd.u8x32` | A 32-byte block loop. The C backend marks it for vectorization and clang emits vector compares |
 | `-> view str` with a lifetime check | The view is returned. The check is absent |
 

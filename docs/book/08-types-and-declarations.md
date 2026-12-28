@@ -151,7 +151,7 @@ is left for a later change.
 ### Derive
 
 `@derive(...)` on the line before a struct makes the compiler write functions
-for it. Four derives exist: `Json`, `SoA`, `Cli` and `Url`.
+for it. Six derives exist: `Json`, `SoA`, `Cli`, `Url`, `Draw` and `Show`.
 
 ```flow
 @derive(Json, SoA)
@@ -236,6 +236,42 @@ prints a usage error and returns 2, or fills the struct and returns -1.
 With `Url`, `@url(path: ...)` on the line after the derive gives the path.
 Each `{field}` is replaced by that field as one percent-encoded segment, so a
 slash in a name cannot leave its segment.
+
+`Draw` and `Show` go on a struct or an enum. `Draw` writes a random value
+for a property test, and `Show` writes the value as text.
+
+```flow
+@derive(Draw, Show)
+enum Action { Deposit(u8), Withdraw(u8), Lock }
+
+function no_withdrawal(random: ptr<Tape>) -> bool {
+    match Action_draw(random) {
+        Action.Withdraw(n) => { return false }
+        Action.Deposit(n) => { return true }
+        Action.Lock => { return true }
+    }
+}
+
+function derive_draw_show() -> i32 {
+    let mut report: PropReport = prop_check(42, 100, no_withdrawal)
+    if !report.failed {
+        return 1
+    }
+    # The shrunk input is the smallest withdrawal: "Withdraw(0)".
+    report.tape.pos = 0
+    if strlen(Action_show(Action_draw(&report.tape))) != 11 {
+        return 2
+    }
+    return 0
+}
+```
+
+`Action_draw` reads a `Tape` from `lib/stdlib/proptest.flow`, which the
+compiler imports for a file that derives `Draw`. A field or a payload is a
+bool, an integer or a type that derives `Draw`. `prop_check` runs a property
+on random tapes and shrinks a failing one, so the drawn values come back as
+small as they can be. `Action_show` returns `Deposit(1)` or `Lock`, and
+`Show` on a struct returns `Vault { balance: 0, locked: false }`.
 
 The generated functions call `lib/stdlib/derive.flow`, which the compiler
 imports for a file that derives. Arrays, generic structs and derives written
