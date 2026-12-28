@@ -15228,6 +15228,21 @@ function flowc_cgen_emit_effect(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, 
     flowc_cgen_puts(w, "_handler (*_slot_")
     flowc_cgen_put_span(w, src, es, ee)
     flowc_cgen_puts(w, "_handler())\n")
+    # The handler an operation dispatches to. A fiber that has installed
+    # none of its own uses the handler of the thread that runs it, so a
+    # task started inside a `handle` block sees that block's handlers. The
+    # slot above stays what `handle` saves and restores.
+    flowc_cgen_puts(w, "static inline ")
+    flowc_cgen_put_span(w, src, es, ee)
+    flowc_cgen_puts(w, "_Handler* _active_")
+    flowc_cgen_put_span(w, src, es, ee)
+    flowc_cgen_puts(w, "_handler(void) {\n    ")
+    flowc_cgen_put_span(w, src, es, ee)
+    flowc_cgen_puts(w, "_Handler* _h = _current_")
+    flowc_cgen_put_span(w, src, es, ee)
+    flowc_cgen_puts(w, "_handler;\n    return _h ? _h : _tls_")
+    flowc_cgen_put_span(w, src, es, ee)
+    flowc_cgen_puts(w, "_handler;\n}\n")
     op = arena.nodes[ef].a
     while op != AST_NONE {
         let os: i32 = arena.nodes[op].name_start
@@ -15246,19 +15261,17 @@ function flowc_cgen_emit_effect(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, 
         flowc_cgen_put_span(w, src, os, oe)
         flowc_cgen_putc(w, 40)
         flowc_cgen_eff_params(w, arena, src, arena.nodes[op].a, 1)
-        flowc_cgen_puts(w, ") {\n    if (_current_")
+        flowc_cgen_puts(w, ") {\n    ")
         flowc_cgen_put_span(w, src, es, ee)
-        flowc_cgen_puts(w, "_handler && _current_")
+        flowc_cgen_puts(w, "_Handler* _h = _active_")
         flowc_cgen_put_span(w, src, es, ee)
-        flowc_cgen_puts(w, "_handler->")
+        flowc_cgen_puts(w, "_handler();\n    if (_h && _h->")
         flowc_cgen_put_ident(w, src, os, oe)
         flowc_cgen_puts(w, ") {\n        ")
         if is_void == 0 {
             flowc_cgen_puts(w, "return ")
         }
-        flowc_cgen_puts(w, "_current_")
-        flowc_cgen_put_span(w, src, es, ee)
-        flowc_cgen_puts(w, "_handler->")
+        flowc_cgen_puts(w, "_h->")
         flowc_cgen_put_ident(w, src, os, oe)
         flowc_cgen_putc(w, 40)
         flowc_cgen_eff_arg_names(w, arena, src, arena.nodes[op].a)
