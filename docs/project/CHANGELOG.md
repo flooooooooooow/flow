@@ -57,6 +57,10 @@ All notable changes to FLOW will be documented in this file.
   `FiberCont` capability runs `main` on a fiber, so `delay` and a continuation
   shift suspend it. `type_family_id<T>()` and the other type functions link for
   struct types.
+- Compiler (C backend): a checked `/`, `%`, `<<` or `>>` evaluates each operand once, left before
+  right. An operand with an effect, such as a call that reads the next byte of a stream, used to run
+  twice on the left of `<<` and up to three times on the right of any of the four, so
+  `read_byte(s) << 8` consumed two bytes.
 - C backend: signed integers wrap on overflow, as they do on the MLIR backend. C leaves signed
   overflow undefined, so at `-O2` clang could decide that `x + 1 > x` always holds. The `flow`
   commands now pass `-fwrapv`. `FLOW_SANITIZE=ub` leaves the flag out and still reports overflow.

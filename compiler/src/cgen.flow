@@ -8587,10 +8587,46 @@ function flowc_cgen_emit_checks_prelude(w: ptr<CgenBuf>) {
     flowc_cgen_puts(w, "#ifndef FLOW_CHECKED_MOD\n#define FLOW_CHECKED_MOD(L, R) (((R) != 0) ? ((L) % (R)) : (flow_div_by_zero_handler(), (L) * 0))\n#endif\n")
     flowc_cgen_puts(w, "#ifndef FLOW_CHECKED_SHL\n#define FLOW_CHECKED_SHL(L, R) ((((R) >= 0) && ((unsigned long long)(R) < (sizeof(L) * 8ull)) && ((L) >= 0)) ? ((L) << (R)) : (flow_shift_ub_handler(), (L) * 0))\n#endif\n")
     flowc_cgen_puts(w, "#ifndef FLOW_CHECKED_SHR\n#define FLOW_CHECKED_SHR(L, R) ((((R) >= 0) && ((unsigned long long)(R) < (sizeof(L) * 8ull))) ? ((L) >> (R)) : (flow_shift_ub_handler(), (L) * 0))\n#endif\n")
+    # The checked macros name their operands more than once. An operand that
+    # is not safe to repeat goes through this wrapper, which evaluates each
+    # operand once, left before right.
+    flowc_cgen_puts(w, "#ifndef FLOW_CHECKED_ONCE\n#define FLOW_CHECKED_ONCE(M, L, R) (__extension__ ({ __typeof__(L) flow__l = (L); __typeof__(R) flow__r = (R); M(flow__l, flow__r); }))\n#endif\n")
     if w[0].safety == 1 {
         flowc_cgen_puts(w, "#ifndef FLOW_NONNULL\n#define FLOW_NONNULL(P) ((P) != NULL ? (P) : (flow_fault_handler(\"null pointer dereference\"), (P)))\n#endif\n")
     }
     flowc_cgen_puts(w, "#endif\n")
+}
+
+# 1 when the C for `e` can be evaluated more than once with the same result
+# and no other effect: names, number literals, and operators, casts, field
+# reads and element reads built from them. A file-scope constant is built
+# only from these, so it never needs FLOW_CHECKED_ONCE, whose statement
+# expression C allows only inside a function.
+function flowc_cgen_expr_is_repeatable(arena: AstArena, e: i32) -> i32 {
+    if e == AST_NONE {
+        return 0
+    }
+    let k: i32 = arena.nodes[e].kind
+    if k == AST_IDENT or k == AST_INT or k == AST_FLOAT or k == AST_BOOL {
+        return 1
+    }
+    if k == AST_UNARY {
+        let uop: i32 = arena.nodes[e].ival
+        if uop == TOK_MINUS or uop == TOK_BANG or uop == TOK_TILDE or uop == TOK_STAR or uop == TOK_AMP {
+            return flowc_cgen_expr_is_repeatable(arena, arena.nodes[e].a)
+        }
+        return 0
+    }
+    if k == AST_CAST or k == AST_FIELD_ACCESS {
+        return flowc_cgen_expr_is_repeatable(arena, arena.nodes[e].a)
+    }
+    if k == AST_BINOP or (k == AST_INDEX and arena.nodes[e].ival != 1) {
+        if flowc_cgen_expr_is_repeatable(arena, arena.nodes[e].a) == 0 {
+            return 0
+        }
+        return flowc_cgen_expr_is_repeatable(arena, arena.nodes[e].b)
+    }
+    return 0
 }
 
 # 1 when an integer `/` or `%` is checked: `%` always, `/` when the left
@@ -9616,20 +9652,31 @@ function flowc_cgen_emit_expr_inner(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
         if w[0].checks == 1 {
             let mut chk_macro: string = ""
             if (op == TOK_SLASH or op == TOK_PERCENT) and flowc_cgen_div_is_checked(w, arena, src, id) == 1 {
-                chk_macro = "FLOW_CHECKED_DIV(("
+                chk_macro = "FLOW_CHECKED_DIV"
                 if op == TOK_PERCENT {
-                    chk_macro = "FLOW_CHECKED_MOD(("
+                    chk_macro = "FLOW_CHECKED_MOD"
                 }
             }
             if op == TOK_SHL {
-                chk_macro = "FLOW_CHECKED_SHL(("
+                chk_macro = "FLOW_CHECKED_SHL"
             }
             if op == TOK_SHR {
-                chk_macro = "FLOW_CHECKED_SHR(("
+                chk_macro = "FLOW_CHECKED_SHR"
             }
             let mp: ptr<u8> = chk_macro as ptr<u8>
             if mp[0] != 0 {
-                flowc_cgen_puts(w, chk_macro)
+                let mut repeatable: i32 = flowc_cgen_expr_is_repeatable(arena, arena.nodes[id].a)
+                if repeatable == 1 {
+                    repeatable = flowc_cgen_expr_is_repeatable(arena, arena.nodes[id].b)
+                }
+                if repeatable == 1 {
+                    flowc_cgen_puts(w, chk_macro)
+                    flowc_cgen_puts(w, "((")
+                } else {
+                    flowc_cgen_puts(w, "FLOW_CHECKED_ONCE(")
+                    flowc_cgen_puts(w, chk_macro)
+                    flowc_cgen_puts(w, ", (")
+                }
                 flowc_cgen_emit_expr(w, arena, src, arena.nodes[id].a)
                 flowc_cgen_puts(w, "), (")
                 flowc_cgen_emit_expr(w, arena, src, arena.nodes[id].b)
