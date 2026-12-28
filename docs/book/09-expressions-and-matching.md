@@ -211,8 +211,33 @@ defer {
 }
 ```
 
-A defer block holds expressions, such as calls. A `let`, an `if` or a loop
-goes into a function that the block calls.
+A block holds any statements, and it reads the locals as they are when the
+scope ends:
+
+```flow
+let mut closed: i32 = 0
+
+function work(n: i32) -> i32 {
+    let mut done: i32 = 0
+    defer {
+        let left: i32 = n - done
+        if left > 0 {
+            closed = closed + left
+        }
+    }
+    done = n - 2
+    return done
+}
+
+function main() -> i32 {
+    if work(5) != 3 or closed != 2 { return 1 }
+    return 0
+}
+```
+
+`return` cannot leave a defer block. `break` and `continue` need a loop
+that starts inside the block, and a defer block cannot hold another
+`defer`.
 
 ## 9.8 Data-parallel loops
 

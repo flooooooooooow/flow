@@ -5026,7 +5026,12 @@ function sem_check_statement(c: ptr<Sem>, s: i32) -> i32 {
         return sem_check_match_stmt(c, s)
     }
     if k == AST_DEFER {
-        sem_check_expression(c, sem_na(c, s))
+        # `defer { statements }` holds a block.
+        if sem_nk(c, sem_na(c, s)) == AST_BLOCK {
+            sem_check_block(c, sem_na(c, s))
+        } else {
+            sem_check_expression(c, sem_na(c, s))
+        }
         return sem_tmk(c, TK_VOID)
     }
     if k == AST_UNARY and sem_nival(c, s) == KW_EXPECT {

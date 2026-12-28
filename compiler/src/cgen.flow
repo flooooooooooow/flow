@@ -387,6 +387,7 @@ function flowc_cgen_emit_mem_name(w: ptr<CgenBuf>, src: ptr<u8>, ns: i32, ne: i3
 function flowc_cgen_emit_mem_loc(w: ptr<CgenBuf>, src: ptr<u8>, pos: i32)
 function flowc_cgen_mp_arm_cond(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, pats: i32, path: ptr<i32>, tagsel: i32)
 function flowc_cgen_emit_defers_to(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, base: i32)
+function flowc_cgen_emit_scoped_stmts(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, first: i32)
 function flowc_cgen_expr_is_string(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) -> i32
 function flowc_cgen_ident_is_string(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) -> i32
 function flowc_cgen_is_fiber_main(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) -> i32
@@ -10250,6 +10251,11 @@ function flowc_cgen_emit_defers_to(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8
         if arena.nodes[id].kind == AST_HANDLE {
             w[0].handle_len = w[0].handle_len - 1
             flowc_cgen_emit_handle_restore(w, arena, src, id, w[0].handle_len)
+        } elif arena.nodes[arena.nodes[id].a].kind == AST_BLOCK {
+            # `defer { statements }`: the block, in braces of its own.
+            flowc_cgen_puts(w, "  {\n")
+            flowc_cgen_emit_scoped_stmts(w, arena, src, arena.nodes[arena.nodes[id].a].a)
+            flowc_cgen_puts(w, "  }\n")
         } else {
             flowc_cgen_puts(w, "  ")
             flowc_cgen_emit_expr(w, arena, src, arena.nodes[id].a)
@@ -13771,6 +13777,12 @@ function flowc_cgen_emit_stmt(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id
     # emit the expression inline. Scoped defers go through
     # flowc_cgen_emit_scoped_stmts.
     if kind == AST_DEFER {
+        if arena.nodes[arena.nodes[id].a].kind == AST_BLOCK {
+            flowc_cgen_puts(w, "  {\n")
+            flowc_cgen_emit_scoped_stmts(w, arena, src, arena.nodes[arena.nodes[id].a].a)
+            flowc_cgen_puts(w, "  }\n")
+            return
+        }
         flowc_cgen_puts(w, "  ")
         flowc_cgen_emit_expr(w, arena, src, arena.nodes[id].a)
         flowc_cgen_puts(w, ";\n")

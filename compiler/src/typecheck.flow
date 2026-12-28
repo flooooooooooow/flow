@@ -1971,7 +1971,12 @@ function flowc_tc_check_stmt(ctx: ptr<TcCtx>, arena: AstArena, id: i32) {
         return
     }
     if kind == AST_DEFER {
-        flowc_tc_check_expr(ctx, arena, arena.nodes[id].a)
+        let deferred: i32 = arena.nodes[id].a
+        if deferred != AST_NONE and arena.nodes[deferred].kind == AST_BLOCK {
+            flowc_tc_check_block(ctx, arena, deferred)
+        } else {
+            flowc_tc_check_expr(ctx, arena, deferred)
+        }
         return
     }
     if kind == AST_IF_EXPR {

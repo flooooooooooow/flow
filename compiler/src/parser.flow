@@ -1059,7 +1059,15 @@ function flowc_parse_atom(p: ptr<Parser>) -> i32 {
             flowc_parser_fail(p)
             return AST_NONE
         }
+        # A lambda's body is its own function: it may return, even when
+        # the lambda is written inside a defer block.
+        let lam_defer: i32 = flowc_ps_defer
+        let lam_loops: i32 = flowc_ps_defer_loops
+        flowc_ps_defer = 0
+        flowc_ps_defer_loops = 0
         let body: i32 = flowc_parse_block(p)
+        flowc_ps_defer = lam_defer
+        flowc_ps_defer_loops = lam_loops
         if body == AST_NONE {
             return AST_NONE
         }
@@ -2161,7 +2169,26 @@ function flowc_parse_if_chain(p: ptr<Parser>, start: i32) -> i32 {
 
 # Statement-level attributes: @name, @name(args). @max_iterations(N) on a
 # `while` is kept as the loop node's ival (#940); the rest are skipped.
+# Inside a `defer { }` block: how deep, and how many loops of the block
+# are open. `return` cannot leave the block, and `break` or `continue`
+# needs a loop that started inside it.
+let mut flowc_ps_defer: i32 = 0
+let mut flowc_ps_defer_loops: i32 = 0
+
+function flowc_parse_stmt_in_loop(p: ptr<Parser>) -> i32
+
 function flowc_parse_stmt(p: ptr<Parser>) -> i32 {
+    # A loop inside a defer block: its body may break and continue.
+    if flowc_ps_defer > 0 and (flowc_parser_check_kw(p[0], KW_WHILE) == 1 or flowc_parser_check_kw(p[0], KW_FOR) == 1 or flowc_parser_check_kw(p[0], KW_PARALLEL) == 1) {
+        flowc_ps_defer_loops = flowc_ps_defer_loops + 1
+        let looped: i32 = flowc_parse_stmt_in_loop(p)
+        flowc_ps_defer_loops = flowc_ps_defer_loops - 1
+        return looped
+    }
+    return flowc_parse_stmt_in_loop(p)
+}
+
+function flowc_parse_stmt_in_loop(p: ptr<Parser>) -> i32 {
     let mut max_iter: i32 = 0
     let mut shared: i32 = 0
     let mut shared_tok: Token = p[0].cur
@@ -2257,6 +2284,11 @@ function flowc_parse_stmt_inner(p: ptr<Parser>) -> i32 {
         p[0].arena.nodes[id].a = ty
         p[0].arena.nodes[id].b = init
         return id
+    }
+    if flowc_parser_check_kw(p[0], KW_RETURN) == 1 and flowc_ps_defer > 0 {
+        puts("flowc parse: return cannot leave a defer block")
+        flowc_parser_fail(p)
+        return AST_NONE
     }
     if flowc_parser_check_kw(p[0], KW_RETURN) == 1 {
         let start: i32 = p[0].cur.start
@@ -2704,6 +2736,11 @@ function flowc_parse_stmt_inner(p: ptr<Parser>) -> i32 {
         p[0].arena.nodes[id].b = arms
         return id
     }
+    if flowc_ps_defer > 0 and flowc_ps_defer_loops == 0 and (flowc_parser_check_kw(p[0], KW_BREAK) == 1 or flowc_parser_check_kw(p[0], KW_CONTINUE) == 1) {
+        puts("flowc parse: break and continue cannot leave a defer block")
+        flowc_parser_fail(p)
+        return AST_NONE
+    }
     if flowc_parser_check_kw(p[0], KW_BREAK) == 1 {
         let start: i32 = p[0].cur.start
         let end: i32 = p[0].cur.end
@@ -2730,39 +2767,63 @@ function flowc_parse_stmt_inner(p: ptr<Parser>) -> i32 {
     if flowc_parser_check_kw(p[0], KW_DEFER) == 1 {
         let start: i32 = p[0].cur.start
         flowc_parser_advance(p)
-        # `defer { a()  b() }` runs a, then b, when the scope ends. Defers
-        # run last first, so the block is the chain `defer b()  defer a()`.
+        if flowc_ps_defer > 0 {
+            puts("flowc parse: a defer block cannot hold another defer")
+            flowc_parser_fail(p)
+            return AST_NONE
+        }
+        # `defer { ... }` runs the block when the scope ends.
         if flowc_parser_check(p[0], TOK_LBRACE) == 1 {
-            flowc_parser_advance(p)
-            let mut chain: i32 = AST_NONE
-            while flowc_parser_check(p[0], TOK_RBRACE) == 0 {
-                let k0: i32 = p[0].cur.kind
-                if k0 == TOK_EOF or k0 == TOK_KEYWORD {
-                    puts("flowc parse: a defer block holds expressions, such as calls. Move other statements into a function")
-                    flowc_parser_fail(p)
-                    return AST_NONE
-                }
-                let one_start: i32 = p[0].cur.start
-                let one: i32 = flowc_parse_expr(p)
-                if one == AST_NONE {
-                    return AST_NONE
-                }
-                let did: i32 = flowc_ast_alloc(&p[0].arena, AST_DEFER, one_start, p[0].cur.start)
-                if did == AST_NONE {
-                    flowc_parser_fail(p)
-                    return AST_NONE
-                }
-                p[0].arena.nodes[did].a = one
-                p[0].arena.nodes[did].next = chain
-                chain = did
+            let keep_defer: i32 = flowc_ps_defer
+            let keep_loops: i32 = flowc_ps_defer_loops
+            flowc_ps_defer = 1
+            flowc_ps_defer_loops = 0
+            let blk: i32 = flowc_parse_block(p)
+            flowc_ps_defer = keep_defer
+            flowc_ps_defer_loops = keep_loops
+            if blk == AST_NONE {
+                return AST_NONE
             }
-            if chain == AST_NONE {
+            let mut one: i32 = p[0].arena.nodes[blk].a
+            if one == AST_NONE {
                 puts("flowc parse: an empty defer block")
                 flowc_parser_fail(p)
                 return AST_NONE
             }
-            flowc_parser_advance(p)
-            return chain
+            # A block of expressions only, `defer { a()  b() }`, is the
+            # chain `defer b()  defer a()`: defers run last first, so a
+            # runs before b.
+            let mut plain: i32 = 1
+            while one != AST_NONE {
+                if p[0].arena.nodes[one].kind != AST_EXPR_STMT {
+                    plain = 0
+                }
+                one = p[0].arena.nodes[one].next
+            }
+            if plain == 1 {
+                let mut chain: i32 = AST_NONE
+                one = p[0].arena.nodes[blk].a
+                while one != AST_NONE {
+                    let did: i32 = flowc_ast_alloc(&p[0].arena, AST_DEFER, p[0].arena.nodes[one].start, p[0].arena.nodes[one].end)
+                    if did == AST_NONE {
+                        flowc_parser_fail(p)
+                        return AST_NONE
+                    }
+                    p[0].arena.nodes[did].a = p[0].arena.nodes[one].a
+                    p[0].arena.nodes[did].next = chain
+                    chain = did
+                    one = p[0].arena.nodes[one].next
+                }
+                return chain
+            }
+            # Any other statement: one defer that holds the block.
+            let whole: i32 = flowc_ast_alloc(&p[0].arena, AST_DEFER, start, p[0].cur.start)
+            if whole == AST_NONE {
+                flowc_parser_fail(p)
+                return AST_NONE
+            }
+            p[0].arena.nodes[whole].a = blk
+            return whole
         }
         let expr: i32 = flowc_parse_expr(p)
         if expr == AST_NONE {
