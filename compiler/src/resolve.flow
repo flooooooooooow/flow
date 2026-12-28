@@ -26,6 +26,7 @@ import .dynamics_dsl { flowc_dynamics_expand_in_place }
 import .flow_blocks { flowc_flow_blocks_expand_in_place }
 import .pipeline_fusion { flowc_fuse_pipelines }
 import .shader_dsl { flowc_shader_expand_in_place }
+import .enum_payload { flowc_ep_expand_local_in_place }
 import .cgen { flowc_cgen_emit_sigs, flowc_cgen_collect_sigs, flowc_cgen_export_missing }
 import .effects { flowc_eff_collect }
 import .strutil { flowc_strdup }
@@ -343,7 +344,12 @@ export function flowc_expand_all_in_place(src: ptr<u8>, n: i32, cap: i32) -> i32
     if m2 < 0 {
         return m2
     }
-    return flowc_mono_lit_expand_in_place(src, m2, cap)
+    # Enums with payloads become a tag enum, a struct and constructors.
+    let m3: i32 = flowc_ep_expand_local_in_place(src, m2, cap)
+    if m3 < 0 {
+        return m3
+    }
+    return flowc_mono_lit_expand_in_place(src, m3, cap)
 }
 
 # The expansions the MLIR path runs: the same ones, then the helpers a
