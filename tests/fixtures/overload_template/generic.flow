@@ -1,0 +1,9 @@
+# A generic function named `twice`. plain.flow declares a plain one.
+
+export function twice<T>(x: T) -> T {
+    return x
+}
+
+export function keep<T>(x: T) -> T {
+    return x
+}

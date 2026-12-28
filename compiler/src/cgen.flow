@@ -2855,13 +2855,17 @@ function flowc_cgen_find_fn(arena: AstArena, src: ptr<u8>, start: i32, end: i32)
 
 # Count functions with the same name and a body (overloads). Returns count >= 1.
 # Forward declarations (no body) are not counted as overloads.
+# A generic template is not counted either. It never takes the bare C name,
+# and the bundle appends the templates of earlier modules to each later
+# module, where one must not turn a plain function of the same name into an
+# overload.
 function flowc_cgen_count_overloads(arena: AstArena, src: ptr<u8>, start: i32, end: i32) -> i32 {
     let mut count: i32 = 0
     let ix: ptr<AstIndex> = flowc_ast_ix(arena, src)
     if ix != null and end > start and start >= 0 {
         let mut f: i32 = flowc_ast_ix_find(ix, arena, AST_FN, start, end)
         while f != AST_NONE {
-            if arena.nodes[f].c != AST_NONE {
+            if arena.nodes[f].c != AST_NONE and arena.nodes[f].ival == 0 {
                 count = count + 1
             }
             f = flowc_ast_ix_find_next(ix, arena, f)
@@ -2871,7 +2875,7 @@ function flowc_cgen_count_overloads(arena: AstArena, src: ptr<u8>, start: i32, e
     let mut i: i32 = 0
     while i < arena.len {
         if arena.nodes[i].kind == AST_FN {
-            if arena.nodes[i].c != AST_NONE {
+            if arena.nodes[i].c != AST_NONE and arena.nodes[i].ival == 0 {
                 if flowc_cgen_span_eq(src, start, end, arena.nodes[i].name_start, arena.nodes[i].name_end) == 1 {
                     count = count + 1
                 }
