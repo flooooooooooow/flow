@@ -2906,7 +2906,6 @@ function sem_check_method_call(c: ptr<Sem>, e: i32, stmt: i32) -> i32 {
             # that value as the first argument.
             if sem_module_binds_name(c, tn) {
                 sem_err(c, "'" + tn + "' names a type, and this file also declares a variable with that name; rename the variable to write " + tn + "." + method + "(...)")
-                return sem_tmk(c, TK_UNKNOWN)
             }
             return sem_check_function_call(c, tn + "_" + method, rest, e, stmt)
         }

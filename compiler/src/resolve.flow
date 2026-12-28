@@ -2853,7 +2853,7 @@ function flowc_resolve_add_templates(arena: AstArena, root: i32, src: ptr<u8>, o
 # modules' source after the templates. emit_one parses them and unlinks
 # them from the program's item list, so lookups that scan the arena find
 # them and nothing that walks the items emits them twice.
-function flowc_resolve_add_decls(arena: AstArena, root: i32, src: ptr<u8>, own_len: i32, decl: ptr<u8>, decl_cap: i32, decl_len: i32, structs: i32) -> i32 {
+export function flowc_resolve_add_decls(arena: AstArena, root: i32, src: ptr<u8>, own_len: i32, decl: ptr<u8>, decl_cap: i32, decl_len: i32, structs: i32) -> i32 {
     let mut n: i32 = decl_len
     let mut item: i32 = arena.nodes[root].a
     while item != AST_NONE {
@@ -2892,7 +2892,7 @@ function flowc_resolve_add_decls(arena: AstArena, root: i32, src: ptr<u8>, own_l
 
 # Drop the program items that start at or after `from`: the declarations
 # flowc_resolve_add_decls appended. Their nodes stay in the arena.
-function flowc_resolve_unlink_from(arena: AstArena, root: i32, from: i32) {
+export function flowc_resolve_unlink_from(arena: AstArena, root: i32, from: i32) {
     let mut prev: i32 = AST_NONE
     let mut item: i32 = arena.nodes[root].a
     while item != AST_NONE {
