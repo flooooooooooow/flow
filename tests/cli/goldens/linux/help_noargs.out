@@ -88,6 +88,7 @@ Project / packages:
   run-native        Build and run with native sources
   clean             Clean build artifacts
   install           Install project deps if flow.toml exists; else LLVM tools
+  install --path    Link flow and flow-lsp into ~/.local/bin (or $FLOW_INSTALL_BIN)
   setup             Install LLVM / compiler tooling
   python <program>  Generate Python package (wheel)
   wasm <program> [--backend=c|mlir] [--preload DIR@/MOUNT] [--link PATH]

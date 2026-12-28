@@ -98,6 +98,7 @@ export function show_help() {
     outln("  run-native        Build and run with native sources")
     outln("  clean             Clean build artifacts")
     outln("  install           Install project deps if flow.toml exists; else LLVM tools")
+    outln("  install --path    Link flow and flow-lsp into ~/.local/bin (or $FLOW_INSTALL_BIN)")
     outln("  setup             Install LLVM / compiler tooling")
     outln("  python <program>  Generate Python package (wheel)")
     outln("  wasm <program> [--backend=c|mlir] [--preload DIR@/MOUNT] [--link PATH]")

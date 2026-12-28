@@ -1,0 +1,118 @@
+# `flow install --path` links the checkout's launchers into a bin directory
+# so that `flow` runs from any directory. Every check uses a scratch HOME or
+# FLOW_INSTALL_BIN: nothing touches the real ~/.local/bin or a shell profile.
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+import std.process { ProcCmd, proc_env, proc_cwd }
+
+function install_into(home: string, bin_override: string, path: string, shell: string) -> i32 {
+    let c: ptr<ProcCmd> = t_cmd(sl_of3("./flow", "install", "--path"))
+    proc_env(c, "HOME", home)
+    proc_env(c, "FLOW_INSTALL_BIN", bin_override)
+    proc_env(c, "PATH", path)
+    proc_env(c, "SHELL", shell)
+    return t_run(c)
+}
+
+# The default directory is $HOME/.local/bin. Both launchers are symlinks,
+# and a directory that is missing from PATH gets the line to add.
+function check_links_into_home() -> i32 {
+    let home: string = t_tmp() + "/home"
+    let bin: string = home + "/.local/bin"
+    if install_into(home, "", env("PATH"), "/bin/zsh") != 0 {
+        t_cat(t_err())
+        return T_FAIL
+    }
+    if not a_true("flow is a symlink", is_link(bin + "/flow")) {
+        return T_FAIL
+    }
+    if not a_true("flow-lsp is a symlink", is_link(bin + "/flow-lsp")) {
+        return T_FAIL
+    }
+    let out: string = read_text(t_out()) + read_text(t_err())
+    if not a_contains(out, "is not on your PATH") {
+        return T_FAIL
+    }
+    if not a_contains(out, "~/.zshrc") {
+        return T_FAIL
+    }
+    if not a_contains(out, "export PATH=\"" + bin + ":$PATH\"") {
+        return T_FAIL
+    }
+    if not a_true("no shell profile is written", not exists(home + "/.zshrc")) {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+# The linked command runs from another directory with only the bin
+# directory and the system directories on PATH: the stub follows the link
+# back to the checkout.
+function check_linked_flow_runs_elsewhere() -> i32 {
+    let bin: string = t_tmp() + "/bin"
+    let path: string = bin + ":" + env("PATH")
+    if install_into(t_tmp() + "/home", bin, path, "/bin/sh") != 0 {
+        t_cat(t_err())
+        return T_FAIL
+    }
+    let out: string = read_text(t_out()) + read_text(t_err())
+    if not a_contains(out, "flow is on your PATH") {
+        return T_FAIL
+    }
+    if not a_not_contains(out, "export PATH=") {
+        return T_FAIL
+    }
+    let elsewhere: string = t_tmp() + "/elsewhere"
+    let _m: bool = mkdir_p(elsewhere)
+    let c: ptr<ProcCmd> = t_cmd(sl_of2("flow", "version"))
+    proc_env(c, "PATH", path)
+    proc_cwd(c, elsewhere)
+    if t_run(c) != 0 {
+        t_cat(t_err())
+        return T_FAIL
+    }
+    if not a_contains(read_text(t_out()), "Flow ") {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+# A second run replaces its own links. A regular file at the link path is
+# left alone and the command fails.
+function check_relinks_and_keeps_files() -> i32 {
+    let bin: string = t_tmp() + "/bin"
+    if install_into(t_tmp() + "/home", bin, env("PATH"), "/bin/sh") != 0 {
+        return T_FAIL
+    }
+    if install_into(t_tmp() + "/home", bin, env("PATH"), "/bin/sh") != 0 {
+        outln("a second install over its own links failed")
+        return T_FAIL
+    }
+    let taken: string = t_tmp() + "/taken"
+    let _m: bool = mkdir_p(taken)
+    let _w: bool = write_text(taken + "/flow", "mine\n")
+    if not a_true("install refuses a regular file", install_into(t_tmp() + "/home", taken, env("PATH"), "/bin/sh") != 0) {
+        return T_FAIL
+    }
+    if not a_file_is(taken + "/flow", "mine\n") {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("install_path")
+
+    t_start()
+    t_end("links_into_home", check_links_into_home())
+
+    t_start()
+    t_end("linked_flow_runs_elsewhere", check_linked_flow_runs_elsewhere())
+
+    t_start()
+    t_end("relinks_and_keeps_files", check_relinks_and_keeps_files())
+
+    t_done()
+    return 0
+}

@@ -825,7 +825,103 @@ export function install_deps() -> i32 {
     return 0
 }
 
+# The directory `flow install --path` links into: $FLOW_INSTALL_BIN, or
+# ~/.local/bin.
+function install_bin_dir() -> string {
+    let over: string = env("FLOW_INSTALL_BIN")
+    if s_len(over) > 0 {
+        return over
+    }
+    let home: string = env("HOME")
+    if s_len(home) == 0 {
+        return ""
+    }
+    return home + "/.local/bin"
+}
+
+function path_has_dir(dir: string) -> bool {
+    let mut want: string = dir
+    while s_len(want) > 1 and s_ends(want, "/") {
+        want = s_slice(want, 0, s_len(want) - 1)
+    }
+    let parts: ptr<ProcStrs> = s_split(env("PATH"), 58)
+    let mut i: i32 = 0
+    while i < sl_len(parts) {
+        let mut p: string = sl_get(parts, i)
+        while s_len(p) > 1 and s_ends(p, "/") {
+            p = s_slice(p, 0, s_len(p) - 1)
+        }
+        if s_eq(p, want) {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+function install_link(bin: string, name: string) -> i32 {
+    let target: string = root() + "/" + name
+    let link: string = bin + "/" + name
+    if not is_file(target) {
+        error("No " + name + " launcher at " + target)
+        return 1
+    }
+    if not symlink_replace(target, link) {
+        error("Cannot link " + link + ". Remove the file that is there, or set FLOW_INSTALL_BIN to another directory.")
+        return 1
+    }
+    info(link + " -> " + target)
+    return 0
+}
+
+# flow install --path: symlink the checkout's `flow` and `flow-lsp`
+# launchers into a directory on PATH. Both launchers follow the link back
+# to the checkout, so `flow` then runs from any directory. No shell profile
+# is edited: when the directory is not on PATH this prints the line to add.
+function install_on_path() -> i32 {
+    let bin: string = install_bin_dir()
+    if s_len(bin) == 0 {
+        error("HOME is not set. Set FLOW_INSTALL_BIN to the directory to link into.")
+        return 1
+    }
+    if not mkdir_p(bin) {
+        error("Cannot create " + bin)
+        return 1
+    }
+    if install_link(bin, "flow") != 0 {
+        return 1
+    }
+    if install_link(bin, "flow-lsp") != 0 {
+        return 1
+    }
+    if path_has_dir(bin) {
+        success("flow is on your PATH.")
+        return 0
+    }
+    let shell: string = path_basename(env("SHELL"))
+    warning(bin + " is not on your PATH.")
+    if s_eq(shell, "fish") {
+        outln("Run this once:")
+        outln("")
+        outln("  fish_add_path " + bin)
+    } else {
+        let mut profile: string = "your shell profile"
+        if s_eq(shell, "zsh") {
+            profile = "~/.zshrc"
+        } elif s_eq(shell, "bash") {
+            profile = "~/.bashrc"
+        }
+        outln("Add this line to " + profile + ", then open a new terminal:")
+        outln("")
+        outln("  export PATH=\"" + bin + ":$PATH\"")
+    }
+    return 0
+}
+
 export function cmd_install(second: string) -> i32 {
+    if s_eq(second, "--path") {
+        return install_on_path()
+    }
     if is_file("flow.toml") or s_eq(second, "--deps") {
         return flow_pkg_native(sl_of1("sync"))
     } elif s_eq(second, "--tools") {
