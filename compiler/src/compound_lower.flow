@@ -1,0 +1,299 @@
+# @module compiler.compound_lower
+# @means  Runs a call in the target of `+=` and the other assignments that
+#         work with the old value once.
+#
+#   counts[next()] += 1
+#
+# reads and writes the same item, so the call gets a name first:
+#
+#   let __at1 = next(); counts[__at1] += 1
+#
+# A call that the target starts with is named too: `node(p).n += 1`. After
+# `=>` the two go in a block.
+#
+# The value of `[v; N]` is worked out once as well. When it holds a call,
+# `let cells = [Cell.new(); 64]` becomes
+#
+#   let __at1 = Cell.new(); let cells = [__at1; 64]
+
+import .src_scan {
+    scan_angle_end, scan_before, scan_close, scan_ident_end, scan_is_ident, scan_item_end, scan_opaque_end,
+    scan_operand_start, scan_skip, scan_trim, scan_type_end, scan_word_is
+}
+import .bytebuf { ByteBuf, bb_new, bb_free, bb_puts, bb_put_i32, bb_put_span }
+import .using_lower { value_end }
+
+# The sizes of the arrays below.
+const CL_PARTS: i32 = 16
+const CL_OPEN: i32 = 64
+
+# The parts of a target that get a name, from left to right.
+struct Named {
+    s: array<i32, 16>,
+    e: array<i32, 16>,
+    n: i32
+}
+
+# Rewrite src[0..n]. Returns the new length, or -1 after a message when src
+# has no room.
+export function compound_lower_in_place(src: ptr<u8>, n: i32, cap: i32) -> i32 {
+    let mut at: Named = Named { s: [0; 16], e: [0; 16], n: 0 }
+    # Where the blocks opened here end, innermost last.
+    let mut open: array<i32, 64> = [0; 64]
+    let mut nopen: i32 = 0
+    let mut out: ptr<ByteBuf> = null
+    let mut count: i32 = 0
+    # Up to where src is copied.
+    let mut done: i32 = 0
+    let mut i: i32 = 0
+    while i < n {
+        while nopen > 0 and i >= open[nopen - 1] {
+            nopen = nopen - 1
+            bb_put_span(out, src, done, open[nopen])
+            bb_puts(out, " }")
+            done = open[nopen]
+        }
+        let past: i32 = scan_opaque_end(src, i, n)
+        if past > i {
+            i = past
+            continue
+        }
+        if find_fill(src, i, n, &at) and at.s[1] >= done {
+            if out == null {
+                out = bb_new(n + 4096)
+            }
+            count = count + 1
+            bb_put_span(out, src, done, at.s[1])
+            bb_puts(out, "let __at")
+            bb_put_i32(out, count)
+            bb_puts(out, " = ")
+            bb_put_span(out, src, at.s[0], at.e[0])
+            bb_puts(out, "; ")
+            bb_put_span(out, src, at.s[1], at.s[0])
+            bb_puts(out, "__at")
+            bb_put_i32(out, count)
+            done = at.e[0]
+            i = done
+            continue
+        }
+        if scan_is_ident(src[i] as i32) {
+            i = scan_ident_end(src, i, n)
+            continue
+        }
+        if i == 0 or i + 1 >= n or src[i + 1] != 61 or is_op(src, i) == false {
+            i = i + 1
+            continue
+        }
+        # `<<=` and `>>=` start one before.
+        let shift: bool = src[i] == 60 or src[i] == 62
+        let end: i32 = scan_before(src, if shift { i - 1 } else { i }) + 1
+        let start: i32 = scan_operand_start(src, end)
+        if start < done or start >= end {
+            i = i + 2
+            continue
+        }
+        find_named(src, start, end, &at)
+        if at.n == 0 {
+            i = i + 2
+            continue
+        }
+        if out == null {
+            out = bb_new(n + 4096)
+        }
+        bb_put_span(out, src, done, start)
+        if is_arm(src, start) and nopen < CL_OPEN {
+            let first: i32 = scan_skip(src, i + 2, n)
+            let mut stop: i32 = value_end(src, first, n)
+            let item: i32 = scan_trim(src, first, scan_item_end(src, first, stop, 44))
+            if item < stop {
+                stop = item
+            }
+            bb_puts(out, "{ ")
+            open[nopen] = stop
+            nopen = nopen + 1
+        }
+        let mut k: i32 = 0
+        while k < at.n {
+            bb_puts(out, "let __at")
+            bb_put_i32(out, count + k + 1)
+            bb_puts(out, " = ")
+            bb_put_span(out, src, at.s[k], at.e[k])
+            bb_puts(out, "; ")
+            k = k + 1
+        }
+        done = start
+        k = 0
+        while k < at.n {
+            bb_put_span(out, src, done, at.s[k])
+            bb_puts(out, "__at")
+            bb_put_i32(out, count + k + 1)
+            done = at.e[k]
+            k = k + 1
+        }
+        count = count + at.n
+        i = i + 2
+    }
+    if out == null {
+        return n
+    }
+    bb_put_span(out, src, done, n)
+    while nopen > 0 {
+        nopen = nopen - 1
+        bb_puts(out, " }")
+    }
+    let len: i32 = out.len
+    if len + 1 > cap {
+        puts("flowc: assignment lowering overflowed the source buffer")
+        bb_free(out)
+        return 0 - 1
+    }
+    i = 0
+    while i < len {
+        src[i] = out.p[i]
+        i = i + 1
+    }
+    src[len] = 0
+    bb_free(out)
+    return len
+}
+
+# Whether a statement that gives `[v; N]` with a call in v is at i: a `let`,
+# a `return`, or the `=` of an assignment. Part 0 of `at` is v, part 1 starts
+# where the statement does.
+function find_fill(src: ptr<u8>, i: i32, n: i32, at: ptr<Named>) -> bool {
+    let mut start: i32 = i
+    let mut k: i32 = i
+    if scan_word_is(src, i, n, "let") {
+        k = scan_skip(src, i + 3, n)
+        if scan_word_is(src, k, n, "mut") {
+            k = scan_skip(src, k + 3, n)
+        }
+        k = scan_skip(src, scan_ident_end(src, k, n), n)
+        if k < n and src[k] == 58 {
+            k = scan_skip(src, scan_type_end(src, k + 1, n), n)
+        }
+        if k + 1 >= n or src[k] != 61 or src[k + 1] == 61 {
+            return false
+        }
+        k = k + 1
+    } elif scan_word_is(src, i, n, "return") {
+        k = i + 6
+    } elif i > 0 and i + 1 < n and src[i] == 61 and src[i + 1] != 61 and src[i + 1] != 62 {
+        let b: i32 = scan_before(src, i)
+        if b < 0 or (scan_is_ident(src[b] as i32) == false and src[b] != 93 and src[b] != 41) {
+            return false
+        }
+        start = scan_operand_start(src, b + 1)
+        k = i + 1
+    } else {
+        return false
+    }
+    k = scan_skip(src, k, n)
+    if k >= n or src[k] != 91 or is_arm(src, start) {
+        return false
+    }
+    # `[[v; 2]; 3]`: the innermost value.
+    let mut found: bool = false
+    while k < n and src[k] == 91 {
+        let close: i32 = scan_close(src, k, n)
+        let first: i32 = scan_skip(src, k + 1, close)
+        let end: i32 = scan_item_end(src, first, close - 1, 59)
+        if end >= close - 1 {
+            break
+        }
+        at.s[0] = first
+        at.e[0] = scan_trim(src, first, end)
+        found = true
+        k = first
+    }
+    at.s[1] = start
+    return found and has_call(src, at.s[0], at.e[0])
+}
+
+# + - * / % & | ^ << >> at i, the last byte of the operator.
+function is_op(src: ptr<u8>, i: i32) -> bool {
+    let c: i32 = src[i] as i32
+    if c == 60 or c == 62 {
+        return i > 1 and src[i - 1] == src[i]
+    }
+    return c == 43 or c == 45 or c == 42 or c == 47 or c == 37 or c == 38 or c == 124 or c == 94
+}
+
+# Whether the statement at start is the arm of a match, which takes one.
+function is_arm(src: ptr<u8>, start: i32) -> bool {
+    let b: i32 = scan_before(src, start)
+    return b >= 1 and src[b] == 62 and src[b - 1] == 61
+}
+
+function add_named(at: ptr<Named>, s: i32, e: i32) {
+    if at.n < CL_PARTS {
+        at.s[at.n] = s
+        at.e[at.n] = e
+        at.n = at.n + 1
+    }
+}
+
+# The parts of the target src[s..e) that hold a call.
+function find_named(src: ptr<u8>, s: i32, e: i32, at: ptr<Named>) {
+    at.n = 0
+    let mut k: i32 = s
+    while k < e {
+        let past: i32 = scan_opaque_end(src, k, e)
+        if past > k {
+            k = past
+            continue
+        }
+        let c: i32 = src[k] as i32
+        if c != 40 and c != 91 {
+            k = k + 1
+            continue
+        }
+        let close: i32 = scan_close(src, k, e)
+        if c == 91 {
+            let first: i32 = scan_skip(src, k + 1, close)
+            let last: i32 = scan_trim(src, first, close - 1)
+            if has_call(src, first, last) {
+                add_named(at, first, last)
+            }
+        } elif k > s {
+            # A call: what comes before it is part of the call.
+            at.n = 0
+            add_named(at, s, close)
+        } elif has_call(src, k + 1, close - 1) {
+            let first: i32 = scan_skip(src, k + 1, close)
+            if src[first] == 42 {
+                # `(*f(p)).n`: the name is for the pointer.
+                add_named(at, scan_skip(src, first + 1, close), scan_trim(src, first, close - 1))
+            } else {
+                add_named(at, s, close)
+            }
+        }
+        k = close
+    }
+}
+
+# Whether src[s..e) calls a function other than `len`.
+function has_call(src: ptr<u8>, s: i32, e: i32) -> bool {
+    let mut k: i32 = s
+    while k < e {
+        let past: i32 = scan_opaque_end(src, k, e)
+        if past > k {
+            k = past
+            continue
+        }
+        if scan_is_ident(src[k] as i32) == false {
+            k = k + 1
+            continue
+        }
+        let mut end: i32 = scan_ident_end(src, k, e)
+        let plain: bool = scan_word_is(src, k, e, "len") or scan_word_is(src, k, e, "sizeof")
+        if end < e and src[end] == 60 {
+            end = scan_angle_end(src, end, e)
+        }
+        if end < e and src[end] == 40 and plain == false {
+            return true
+        }
+        k = end
+    }
+    return false
+}

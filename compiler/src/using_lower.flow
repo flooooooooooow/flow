@@ -55,7 +55,7 @@ function line_between(src: ptr<u8>, b: i32, i: i32) -> bool {
 
 # The end of the value that starts at s: its line, and the lines after it
 # while a bracket is open or an operator joins them.
-function value_end(src: ptr<u8>, s: i32, n: i32) -> i32 {
+export function value_end(src: ptr<u8>, s: i32, n: i32) -> i32 {
     let mut depth: i32 = 0
     let mut k: i32 = s
     while k < n {

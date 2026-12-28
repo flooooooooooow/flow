@@ -13,6 +13,8 @@
 # makes a new one, which the caller may free with `free(s as ptr<u8>)`.
 
 import .list { List }
+import .option { Option }
+import .string { ParseF64, ParseI64, str_parse_f64, str_parse_i64 }
 
 extern {
     function malloc(size: i64) -> ptr<u8>
@@ -37,6 +39,18 @@ export function text_of(p: ptr<u8>, n: i32) -> string {
     memcpy(out, p, n as i64)
     out[n] = 0
     return out as string
+}
+
+# The whole number that s spells, or None. Space around it is allowed.
+export function to_int(s: string) -> Option<i64> {
+    let r: ParseI64 = str_parse_i64(s)
+    return if r.ok { Option.Some(r.value) } else { Option.None }
+}
+
+# The number that s spells, or None: `2`, `-0.5`, `1e9`.
+export function to_float(s: string) -> Option<f64> {
+    let r: ParseF64 = str_parse_f64(s)
+    return if r.ok { Option.Some(r.value) } else { Option.None }
 }
 
 # The bytes from `start` up to `end`. Positions outside s mean its ends.

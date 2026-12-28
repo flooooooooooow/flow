@@ -74,18 +74,41 @@ function mv_let(src: ptr<u8>, eq: i32, n: i32) -> i32 {
     return 0 - 1
 }
 
+# Whether the `{` at i opens the fields of a struct literal, `P { x: 1 }`.
+function mv_literal(src: ptr<u8>, i: i32, n: i32) -> bool {
+    let b: i32 = scan_before(src, i)
+    if b < 0 or scan_is_ident(src[b] as i32) == false {
+        return false
+    }
+    let mut s: i32 = b
+    while s > 0 and scan_is_ident(src[s - 1] as i32) {
+        s = s - 1
+    }
+    if src[s] < 65 or src[s] > 90 {
+        return false
+    }
+    let name: i32 = scan_skip(src, i + 1, n)
+    let after: i32 = scan_skip(src, scan_ident_end(src, name, n), n)
+    return after > name and after < n and src[after] == 58
+}
+
 # Where the statement around the match at i starts, or -1 when the match has
 # to stay. `open` holds the brackets open at i.
 function mv_statement(src: ptr<u8>, i: i32, n: i32, open: ptr<OpenBrackets>) -> i32 {
     # The outermost `(` or `[` of the expression.
     let mut start: i32 = i
     let mut k: i32 = open.n
-    while k > 0 and src[open.at[k - 1]] != 123 {
+    while k > 0 and (src[open.at[k - 1]] != 123 or mv_literal(src, open.at[k - 1], n)) {
         k = k - 1
         start = open.at[k]
     }
     let nested: i32 = open.n - k
-    if start < i and start > 0 and (scan_is_ident(src[start - 1] as i32) or src[start - 1] == 62 or src[start - 1] == 41 or src[start - 1] == 93) {
+    if start < i and src[start] == 123 {
+        start = scan_before(src, start) + 1
+        while start > 0 and scan_is_ident(src[start - 1] as i32) {
+            start = start - 1
+        }
+    } elif start < i and start > 0 and (scan_is_ident(src[start - 1] as i32) or src[start - 1] == 62 or src[start - 1] == 41 or src[start - 1] == 93) {
         if mv_word_joins(src, start - 1) {
             return 0 - 1
         }
@@ -152,7 +175,7 @@ function mv_statement(src: ptr<u8>, i: i32, n: i32, open: ptr<OpenBrackets>) -> 
         if src[j] == 40 {
             calls = calls + 1
         }
-        if src[j] == 63 or src[j] == 38 or src[j] == 124 or src[j] == 123 {
+        if src[j] == 63 or src[j] == 38 or src[j] == 124 or (src[j] == 123 and mv_literal(src, j, n) == false) {
             return 0 - 1
         }
         if scan_is_ident(src[j] as i32) {

@@ -1,0 +1,249 @@
+# @module compiler.alias_lower
+# @means  Writes out the type an alias stands for where its name is used, so
+#         that the checker and every backend see the type itself.
+#
+#   type Mat = array<f64, 4>
+#   function det(m: Mat) -> f64            function det(m: array<f64, 4>) -> f64
+#
+# This is done for a type with parts: an array, a span, a pointer, a function
+# type or a generic type. A name for a plain type, `type Id = i64`, stays, and
+# so does the declaration. A module's own aliases count, and those it names
+# in an import list.
+
+import .src_scan { scan_before, scan_close, scan_ident_end, scan_is_ident, scan_opaque_end, scan_skip, scan_text, scan_type_end, scan_word_is }
+import .bytebuf { ByteBuf, bb_new, bb_free, bb_put_span }
+
+extern {
+    function calloc(n: i64, size: i64) -> ptr<u8>
+    function free(p: ptr<u8>) -> void
+}
+
+const AL_MAX: i32 = 256
+const AL_DEEP: i32 = 16
+
+export struct AliasTable {
+    name: array<string, 256>,
+    ty: array<string, 256>,
+    n: i32
+}
+
+export function alias_table_new() -> ptr<AliasTable> {
+    return calloc(1, sizeof<AliasTable>()) as ptr<AliasTable>
+}
+
+function al_find(t: ptr<AliasTable>, src: ptr<u8>, s: i32, e: i32) -> i32 {
+    let mut i: i32 = 0
+    while i < t.n {
+        if scan_word_is(src, s, e, t.name[i]) {
+            return i
+        }
+        i = i + 1
+    }
+    return 0 - 1
+}
+
+function al_add(t: ptr<AliasTable>, name: string, ty: string) {
+    if t.n < AL_MAX {
+        t.name[t.n] = name
+        t.ty[t.n] = ty
+        t.n = t.n + 1
+    }
+}
+
+# Where the name starts that the `type` at i declares, or i when it is no
+# declaration. *eq is set to its `=`.
+function al_decl(src: ptr<u8>, i: i32, n: i32, eq: ptr<i32>) -> i32 {
+    if scan_word_is(src, i, n, "type") == false {
+        return i
+    }
+    let b: i32 = scan_before(src, i)
+    if b >= 0 and src[b] == 46 {
+        return i
+    }
+    let s: i32 = scan_skip(src, i + 4, n)
+    let e: i32 = scan_ident_end(src, s, n)
+    let k: i32 = scan_skip(src, e, n)
+    if e == s or k + 1 >= n or src[k] != 61 or src[k + 1] == 61 {
+        return i
+    }
+    eq[0] = k
+    return s
+}
+
+# Add the aliases that src declares for types with parts.
+export function alias_table_scan(t: ptr<AliasTable>, src: ptr<u8>, n: i32) {
+    let mut eq: i32 = 0
+    let mut i: i32 = 0
+    while i < n {
+        let past: i32 = scan_opaque_end(src, i, n)
+        if past > i {
+            i = past
+            continue
+        }
+        if scan_is_ident(src[i] as i32) == false {
+            i = i + 1
+            continue
+        }
+        let s: i32 = al_decl(src, i, n, &eq)
+        if s == i {
+            i = scan_ident_end(src, i, n)
+            continue
+        }
+        let ts: i32 = scan_skip(src, eq + 1, n)
+        let te: i32 = scan_type_end(src, ts, n)
+        let word: i32 = scan_ident_end(src, ts, te)
+        let parts: bool = te > ts and (src[ts] == 40 or src[ts] == 38 or src[ts] == 91 or (word > ts and word < te and src[word] == 60))
+        let after: i32 = scan_skip(src, te, n)
+        if (parts or (word == te and al_find(t, src, ts, te) >= 0)) and (after >= n or src[after] != 124) {
+            al_add(t, scan_text(src, s, scan_ident_end(src, s, n)), scan_text(src, ts, te))
+        }
+        i = if te > i { te } else { i + 4 }
+    }
+}
+
+# Add the aliases of `from`, a module src imports, that src names in the list
+# of an import.
+export function alias_table_merge(t: ptr<AliasTable>, from: ptr<AliasTable>, src: ptr<u8>, n: i32) {
+    let mut i: i32 = 0
+    while i < n and from.n > 0 {
+        let past: i32 = scan_opaque_end(src, i, n)
+        if past > i {
+            i = past
+            continue
+        }
+        if scan_word_is(src, i, n, "import") == false {
+            i = if scan_is_ident(src[i] as i32) { scan_ident_end(src, i, n) } else { i + 1 }
+            continue
+        }
+        let stop: i32 = al_import_end(src, i, n)
+        while i < stop {
+            let e: i32 = scan_ident_end(src, i, stop)
+            let k: i32 = if e > i { al_find(from, src, i, e) } else { 0 - 1 }
+            if k >= 0 {
+                # The types it names may be aliases of that module too.
+                let out: ptr<ByteBuf> = bb_new(256)
+                al_put(from, from.ty[k], out, 0)
+                al_add(t, from.name[k], scan_text(out.p, 0, out.len))
+                bb_free(out)
+            }
+            i = if e > i { e } else { i + 1 }
+        }
+    }
+}
+
+# The end of the import at i, past its list of names.
+function al_import_end(src: ptr<u8>, i: i32, n: i32) -> i32 {
+    let mut k: i32 = i
+    while k < n and src[k] != 10 and src[k] != 123 {
+        k = k + 1
+    }
+    return if k < n and src[k] == 123 { scan_close(src, k, n) } else { k }
+}
+
+# Write type text ty with every alias in it written out.
+function al_put(t: ptr<AliasTable>, ty: string, out: ptr<ByteBuf>, depth: i32) {
+    let p: ptr<u8> = ty as ptr<u8>
+    let mut n: i32 = 0
+    while p[n] != 0 {
+        n = n + 1
+    }
+    let mut i: i32 = 0
+    while i < n {
+        let e: i32 = scan_ident_end(p, i, n)
+        if e == i {
+            bb_put_span(out, p, i, i + 1)
+            i = i + 1
+            continue
+        }
+        let k: i32 = al_find(t, p, i, e)
+        if k >= 0 and depth < AL_DEEP and (i == 0 or p[i - 1] != 46) {
+            al_put(t, t.ty[k], out, depth + 1)
+        } else {
+            bb_put_span(out, p, i, e)
+        }
+        i = e
+    }
+}
+
+# Whether the name [i, e) is used as a type here. A name before `:` is a field
+# or a variable, and one after a `.` belongs to a module or a value.
+function al_is_use(src: ptr<u8>, i: i32, e: i32, n: i32) -> bool {
+    let after: i32 = scan_skip(src, e, n)
+    if after < n and src[after] == 58 {
+        return false
+    }
+    let b: i32 = scan_before(src, i)
+    if b < 0 {
+        return true
+    }
+    if src[b] == 46 {
+        return false
+    }
+    if scan_is_ident(src[b] as i32) == false {
+        return true
+    }
+    let mut s: i32 = b
+    while s > 0 and scan_is_ident(src[s - 1] as i32) {
+        s = s - 1
+    }
+    # What these words name is declared here.
+    return (scan_word_is(src, s, n, "let") or scan_word_is(src, s, n, "mut") or scan_word_is(src, s, n, "struct") or scan_word_is(src, s, n, "enum") or scan_word_is(src, s, n, "function") or scan_word_is(src, s, n, "trait") or scan_word_is(src, s, n, "impl") or scan_word_is(src, s, n, "const") or scan_word_is(src, s, n, "for")) == false
+}
+
+# Write out the aliases of t in src[0..n]. Returns the new length, or -1 when
+# src has no room.
+export function alias_lower_in_place(t: ptr<AliasTable>, src: ptr<u8>, n: i32, cap: i32) -> i32 {
+    if t.n == 0 {
+        return n
+    }
+    let out: ptr<ByteBuf> = bb_new(n + 4096)
+    let mut eq: i32 = 0
+    let mut done: i32 = 0
+    let mut i: i32 = 0
+    while i < n {
+        let past: i32 = scan_opaque_end(src, i, n)
+        if past > i {
+            i = past
+            continue
+        }
+        if scan_is_ident(src[i] as i32) == false {
+            i = i + 1
+            continue
+        }
+        if scan_word_is(src, i, n, "import") {
+            i = al_import_end(src, i, n)
+            continue
+        }
+        let s: i32 = al_decl(src, i, n, &eq)
+        if s > i {
+            i = eq
+            continue
+        }
+        let e: i32 = scan_ident_end(src, i, n)
+        let k: i32 = al_find(t, src, i, e)
+        if k >= 0 and al_is_use(src, i, e, n) {
+            bb_put_span(out, src, done, i)
+            al_put(t, t.ty[k], out, 0)
+            done = e
+        }
+        i = e
+    }
+    if done == 0 {
+        bb_free(out)
+        return n
+    }
+    bb_put_span(out, src, done, n)
+    let m: i32 = out.len
+    if m + 1 > cap {
+        bb_free(out)
+        return 0 - 1
+    }
+    i = 0
+    while i < m {
+        src[i] = out.p[i]
+        i = i + 1
+    }
+    src[m] = 0
+    bb_free(out)
+    return m
+}

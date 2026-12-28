@@ -1,0 +1,30 @@
+# Names for array, span, function and generic types.
+import std.map { Map }
+import std.option { Option }
+
+type Op = (i32, i32) -> i32
+type Names = &[string]
+type Id = i64
+struct P { at: Id, op: Op }
+function run(o: Op, a: i32) -> i32 { return o(a, a) }
+function count(n: Names) -> i32 { return len(n) }
+type Vec = array<f64, 3>
+type Table = Map<string, Vec>
+type Same = Vec
+struct Body { at: Vec, vel: Same }
+function add(a: Vec, b: Vec) -> Vec { return [a[0] + b[0], a[1] + b[1], a[2] + b[2]] }
+
+function main() -> i32 {
+    let p = P { at: 5 as i64, op: |a: i32, b: i32| -> i32 { return a * b } }
+    let f: Op = |a: i32, b: i32| -> i32 { return a + b }
+    println(p.at, run(p.op, 4), run(f, 4), count(["a", "b"]))
+    let mut b = Body { at: [0.0, 0.0, 0.0], vel: [1.0, 2.0, 3.0] }
+    for i in 0..3 { b.at[i] += b.vel[i] * 0.5 }
+    let c = b
+    b.at = add(b.at, [1.0, 1.0, 1.0])
+    println(b.at[0], c.at[0], c.at[2], len(b.vel))
+    let mut t: Table = Map.new()
+    t.set("a", b.at)
+    match t.get("a") { Option.Some(v) => println(v[1]), Option.None => println("none") }
+    return 0
+}

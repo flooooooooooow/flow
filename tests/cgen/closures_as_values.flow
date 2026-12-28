@@ -1,0 +1,24 @@
+# A closure from a let in a list, an if, a field and a variable.
+struct B { f: (i32) -> i32 }
+function adder(n: i32) -> (i32) -> i32 { return |x: i32| -> i32 { return x + n } }
+function dbl(x: i32) -> i32 { return x * 2 }
+function give(k: i32) -> (i32) -> i32 { let t = |x: i32| -> i32 { return x * k } return t }
+function main() -> i32 {
+    let base = 5
+    let tw = |x: i32| -> i32 { return x * 2 + base }
+    let fs = [tw, adder(1), dbl]
+    let gs: array<(i32) -> i32, 2> = [tw, dbl]
+    println(fs[0](1), fs[1](1), fs[2](4), gs[0](2), gs[1](2))
+    let c = if base > 3 { tw } else { adder(1) }
+    println(c(1))
+    let mut b = B { f: tw }
+    println(b.f(3))
+    b.f = dbl
+    println(b.f(3))
+    b.f = tw
+    println(b.f(3), give(3)(5))
+    let mut h: (i32) -> i32 = dbl
+    h = tw
+    println(h(1))
+    return 0
+}

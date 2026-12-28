@@ -1,0 +1,37 @@
+# An insertion sort over a span, with a counter that starts at the loop variable.
+import std.list { List }
+import std.map { Map }
+import std.option { Option }
+import std.strings { split, trim, starts_with, contains }
+struct Count { word: string, n: i32 }
+function counts(text: string) -> List<Count> {
+    let mut m: Map<string, i32> = Map.new()
+    for w in split(text, " ") {
+        let k = trim(w)
+        if len(k) == 0 { continue }
+        let old = match m.get(k) { Option.Some(v) => v, Option.None => 0 }
+        m.set(k, old + 1)
+    }
+    let mut out: List<Count> = List.new()
+    for e in m.items() { out.push(Count { word: e.key, n: match m.get(e.key) { Option.Some(v) => v, Option.None => 0 } }) }
+    return out
+}
+function sort_by<T>(xs: &mut [T], before: (T, T) -> bool) {
+    for i in 1..len(xs) {
+        let x = xs[i]
+        let mut j = i
+        while j > 0 and before(x, xs[j - 1]) { xs[j] = xs[j - 1] j -= 1 }
+        xs[j] = x
+    }
+}
+function main() -> i32 {
+    let mut cs = counts("The cat and the dog and THE  bird")
+    sort_by(cs.items_mut(), |a: Count, b: Count| -> bool { return a.n > b.n or (a.n == b.n and a.word < b.word) })
+    for c in cs { println(c.word, c.n) }
+    let mut a = [1, 2, 3]
+    f(a)
+    println(a[1], a[2], g())
+    return 0
+}
+function f(xs: &mut [i32]) { for i in 1..len(xs) { let mut j = i while j > 0 { xs[j] += 1 j -= 1 } } }
+function g() -> i32 { let mut t = 0 for i in 0..4 { let mut j = i while j > 0 { t += j j -= 1 } } return t }

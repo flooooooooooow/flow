@@ -1,0 +1,28 @@
+# `v in xs` over a list and a span, and a string in a string.
+import std.list { List }
+
+let mut n: i32 = 0
+
+function ell() -> string {
+    n += 1
+    return "ell"
+}
+
+function pick(i: i32) -> string { return if i == 0 { "a" + "b" } else { "zz" } }
+
+function has(xs: &[i32], v: i32) -> bool { return v in xs }
+
+struct Row { xs: array<i64, 3>, w: f64 }
+
+function main() -> i32 {
+    let mut l: List<i32> = List.new()
+    l.push(4)
+    println(4 in l, 5 in l, 4 in l.items())
+    println(has([1, 2, 3, 4, 5, 6], 5), has([1], 5))
+    println("e" in "hello", "z" in "hello", ell() in "hello", "eh" in "hello", n)
+    let names = ["x", "ab"]
+    println(pick(0) in names, pick(1) in names)
+    let r = Row { xs: [1, 2, 3], w: 2.5 }
+    println(2 in r.xs, r.w in [1.5, 2.5], 2 in [1.5, 2.0])
+    return 0
+}

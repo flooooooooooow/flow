@@ -1,0 +1,10 @@
+exit 0
+stdout 1 5 0
+stdout 1 2
+stdout 2 11
+stdout 4 20
+stdout 5 -1
+stdout 8 10 10
+stdout shown 11
+stdout 12 9 11
+stdout a[f()] += 1

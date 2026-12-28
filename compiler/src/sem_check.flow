@@ -2002,6 +2002,27 @@ function sem_check_dimensioned_op(c: ptr<Sem>, e: i32, op: string, lt: i32, rt: 
 }
 
 # _check_binary_op
+# `v in xs`: xs has items that v can equal, or both are strings.
+function sem_check_in(c: ptr<Sem>, lt: i32, rt: i32) {
+    let rk: i32 = sem_tkind(c, rt)
+    if rk == TK_STRING and sem_tkind(c, lt) == TK_STRING {
+        return
+    }
+    if rk != TK_ARRAY and rk != TK_SPAN {
+        sem_err(c, "`in` looks through an array, a span or a list, or for a string in a string, got " + sem_tstr(c, lt) + " in " + sem_tstr(c, rt))
+        return
+    }
+    let el: i32 = sem_telem(c, rt)
+    if el < 0 or sem_tkind(c, el) == TK_UNKNOWN {
+        return
+    }
+    let numbers: bool = sem_is_numeric(c, lt) and sem_is_numeric(c, el)
+    let same: bool = sem_ty_eq(c.t, lt, el) and (sem_tkind(c, el) == TK_STRING or sem_tkind(c, el) == TK_BOOL)
+    if numbers == false and same == false {
+        sem_err(c, "`in` cannot compare " + sem_tstr(c, lt) + " with the items of " + sem_tstr(c, rt))
+    }
+}
+
 function sem_check_binary_op(c: ptr<Sem>, e: i32) -> i32 {
     let op: string = sem_binop_name(c, e)
     let lt: i32 = sem_check_expression(c, sem_na(c, e))
@@ -2104,6 +2125,7 @@ function sem_binary_types(c: ptr<Sem>, e: i32, op: string, lt: i32, rt: i32) -> 
         }
     }
     if sem_s_eq(op, "in") {
+        sem_check_in(c, lt, rt)
         return sem_tmk(c, TK_BOOL)
     }
     let mut common: i32 = lt
@@ -3018,17 +3040,32 @@ function sem_literal_fits_span(c: ptr<Sem>, arg: i32, actual: i32, expected: i32
     if sem_nk(c, arg) != AST_ARRAY_LIT or sem_is_span(c, expected) == false or sem_tkind(c, actual) != TK_ARRAY {
         return false
     }
-    let mut el: i32 = sem_na(c, arg)
+    return sem_items_fit(c, arg, sem_telem(c, expected))
+}
+
+# Whether each value in list literal `list` can have type want: a number of
+# its family, a list that fits an array, or a value of that type.
+function sem_items_fit(c: ptr<Sem>, list: i32, want: i32) -> bool {
+    let to: i32 = sem_tkind(c, want)
+    let mut el: i32 = sem_na(c, list)
     while el != AST_NONE {
         let v: i32 = if sem_nk(c, el) == AST_UNARY and sem_nival(c, el) == TOK_MINUS { sem_na(c, el) } else { el }
-        if sem_nk(c, v) != AST_FLOAT and sem_nk(c, v) != AST_INT {
+        let mut fits: bool = false
+        if sem_nk(c, v) == AST_FLOAT {
+            fits = sem_tk_is_float(to)
+        } elif sem_nk(c, v) == AST_INT {
+            fits = sem_tk_is_int(to)
+        } elif sem_nk(c, v) == AST_ARRAY_LIT {
+            fits = to == TK_ARRAY and sem_static_length(c, v) == sem_tsize(c, want) and sem_items_fit(c, v, sem_telem(c, want))
+        } else {
+            fits = sem_s_eq(sem_tstr(c, sem_infer_type_quiet(c, v)), sem_tstr(c, want))
+        }
+        if fits == false {
             return false
         }
         el = sem_nnext(c, el)
     }
-    let ka: i32 = sem_tkind(c, sem_telem(c, actual))
-    let ke: i32 = sem_tkind(c, sem_telem(c, expected))
-    return (sem_tk_is_float(ka) and sem_tk_is_float(ke)) or (sem_tk_is_int(ka) and sem_tk_is_int(ke))
+    return true
 }
 
 # The trait that bounds the type parameter ty is, or points to; else null.
@@ -3037,7 +3074,8 @@ function sem_receiver_bound(c: ptr<Sem>, ty: i32) -> string {
     if t >= 0 and sem_tkind(c, t) == TK_POINTER {
         t = sem_telem(c, t)
     }
-    if t < 0 or sem_tkind(c, t) != TK_UNKNOWN {
+    # A struct of the program may have the name of the parameter.
+    if t < 0 or (sem_tkind(c, t) != TK_UNKNOWN and sem_tkind(c, t) != TK_STRUCT) {
         return null as string
     }
     let mut i: i32 = 0
@@ -3061,13 +3099,13 @@ function sem_check_method_call(c: ptr<Sem>, e: i32, stmt: i32) -> i32 {
     }
     let recv_type: i32 = sem_check_expression(c, recv)
     let all: ptr<SemIntVec> = sem_call_args(c, recv)
-    let im: string = sem_impl_method_for_receiver(c, recv_type, method)
+    # `x.area()` with `x: T` and `T: Shape`: what the trait says.
+    let bound: string = sem_receiver_bound(c, recv_type)
+    let im: string = if bound as ptr<u8> != null { null as string } else { sem_impl_method_for_receiver(c, recv_type, method) }
     if im as ptr<u8> != null {
         sem_resolved_calls_add(c, im)
         return sem_check_function_call(c, im, all, e, stmt)
     }
-    # `x.area()` with `x: T` and `T: Shape`: what the trait says.
-    let bound: string = sem_receiver_bound(c, recv_type)
     if bound as ptr<u8> != null {
         let mi: i32 = sem_sm_get(c.trait_methods, bound + "\x01" + method)
         if mi >= 0 {
@@ -3565,6 +3603,10 @@ function sem_check_slice_expr(c: ptr<Sem>, e: i32) -> i32 {
     let bk2: i32 = sem_tkind(c, bt)
     if bk2 != TK_ARRAY and bk2 != TK_SPAN and bk2 != TK_POINTER {
         if c.strict {
+            if bk2 == TK_STRING {
+                sem_err(c, "cannot slice a string: `slice(s, start, end)` from std.strings makes a new one")
+                return sem_tmk(c, TK_UNKNOWN)
+            }
             sem_err(c, "cannot slice " + sem_tstr(c, bt) + ": a slice needs contiguous storage (array<T, N>, span, or ptr<T>)")
         }
         return sem_tmk(c, TK_UNKNOWN)

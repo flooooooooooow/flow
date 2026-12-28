@@ -9,4 +9,5 @@ stdout 41 412 4 18 a one z a more z
 stdout 0 zero
 stdout 1 some
 stdout over lines both
+stdout 3 9 65
 stdout said one

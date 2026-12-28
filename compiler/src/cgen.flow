@@ -440,6 +440,10 @@ function flowc_cgen_find_tp(src: ptr<u8>, ns: i32, ne: i32, tp_starts: ptr<i32>,
 function flowc_cgen_lam_types(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, f: i32)
 function flowc_cgen_lam_proto(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, f: i32)
 function flowc_cgen_lam_body(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, f: i32)
+function flowc_cgen_sl_fat_type(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, lit: i32, field: i32) -> i32
+function flowc_cgen_is_span_var(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) -> i32
+function flowc_cgen_emit_array_lit_elem_ctype(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) -> i32
+function flowc_cgen_given_type(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, t: i32) -> i32
 function flowc_cgen_emit_mem_name(w: ptr<CgenBuf>, src: ptr<u8>, ns: i32, ne: i32) -> i32
 function flowc_cgen_emit_mem_loc(w: ptr<CgenBuf>, src: ptr<u8>, pos: i32)
 function flowc_cgen_mp_arm_cond(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, pats: i32, path: ptr<i32>, tagsel: i32)
@@ -1799,6 +1803,7 @@ function flowc_cgen_note_copy_of(w: ptr<CgenBuf>, src: ptr<u8>, ns: i32, ne: i32
 
 function flowc_cgen_place_ty(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) -> i32
 
+
 # 1 when struct literal field value `v` is an array but no literal (a variable,
 # field, element or call whose type is array<T, N>): C cannot initialize an array member
 # from it, so the literal copies it in with memcpy.
@@ -1813,7 +1818,7 @@ function flowc_cgen_sl_array_copy(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>
     if k != AST_IDENT and k != AST_FIELD_ACCESS and k != AST_INDEX and k != AST_CALL {
         return 0
     }
-    let ty: i32 = flowc_cgen_place_ty(w, arena, src, v)
+    let ty: i32 = flowc_cgen_given_type(w, arena, src, flowc_cgen_place_ty(w, arena, src, v))
     if ty == AST_NONE or ty < 0 {
         if k == AST_CALL {
             return flowc_cgen_sig_returns_array(w, src, arena.nodes[v].name_start, arena.nodes[v].name_end)
@@ -2713,6 +2718,7 @@ function flowc_cgen_emit_array_dims(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
 }
 
 function flowc_cgen_is_fat_ty(arena: AstArena, ty: i32) -> i32
+function flowc_cgen_is_span_node(arena: AstArena, src: ptr<u8>, id: i32) -> i32
 function flowc_cgen_put_fat_name(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, ty: i32)
 
 # Identifier-safe spelling of a type for wrapper names: i32_3, i32_3_4.
@@ -2910,6 +2916,15 @@ function flowc_cgen_is_fat_ty(arena: AstArena, ty: i32) -> i32 {
     return 0
 }
 
+# Whether an alias of type ty keeps a C name. alias_lower.flow writes out one
+# for a function type, a span or a generic type wherever it is used.
+function flowc_cgen_alias_named(arena: AstArena, src: ptr<u8>, ty: i32) -> bool {
+    if flowc_cgen_is_fat_ty(arena, ty) == 1 or flowc_cgen_is_span_node(arena, src, ty) == 1 {
+        return false
+    }
+    return arena.nodes[ty].a == AST_NONE or arena.nodes[ty].ival != 0 or flowc_cgen_span_is(src, arena.nodes[ty].name_start, arena.nodes[ty].name_end, "ptr") == 1
+}
+
 # The typedef name of a function type: fn_<params joined by _>__<ret>.
 function flowc_cgen_put_fat_name(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, ty: i32) {
     flowc_cgen_puts(w, "fn_")
@@ -2988,8 +3003,41 @@ function flowc_cgen_emit_prim_span(w: ptr<CgenBuf>, src: ptr<u8>, s: i32, e: i32
     }
 }
 
-# The C type of ty as one word: `const char*` is `const_char_`.
+# The C type of what a pointer to ty points at. An array is the array itself,
+# `__typeof__(double[3])`, so that the pointer steps over whole arrays.
+function flowc_cgen_emit_elem_type(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, ty: i32) {
+    let given: i32 = flowc_cgen_given_type(w, arena, src, ty)
+    if flowc_cgen_is_sized_array(arena, src, given) == 0 {
+        flowc_cgen_emit_type(w, arena, src, ty)
+        return
+    }
+    # What a parameter is given is concrete.
+    let ntp: i32 = w[0].mono_ntp
+    if given != ty {
+        w[0].mono_ntp = 0
+    }
+    flowc_cgen_puts(w, "__typeof__(")
+    flowc_cgen_emit_type(w, arena, src, flowc_cgen_array_base(arena, src, given))
+    flowc_cgen_emit_array_dims(w, arena, src, given)
+    flowc_cgen_putc(w, 41)
+    w[0].mono_ntp = ntp
+}
+
+# The C type of ty as one word: `const char*` is `const_char_`, and an array
+# of three doubles `double_3`.
 function flowc_cgen_put_type_word(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, ty: i32) {
+    let given: i32 = flowc_cgen_given_type(w, arena, src, ty)
+    if flowc_cgen_is_sized_array(arena, src, given) == 1 {
+        let ntp: i32 = w[0].mono_ntp
+        if given != ty {
+            w[0].mono_ntp = 0
+        }
+        flowc_cgen_put_type_word(w, arena, src, arena.nodes[given].a)
+        flowc_cgen_putc(w, 95)
+        flowc_cgen_put_i32(w, arena.nodes[given].ival)
+        w[0].mono_ntp = ntp
+        return
+    }
     let mut i: i32 = w[0].len
     flowc_cgen_emit_type(w, arena, src, ty)
     while i < w[0].len {
@@ -3056,7 +3104,7 @@ function flowc_cgen_emit_type(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, ty
         if inner != AST_NONE and flowc_cgen_span_is(src, ns, ne, "ptr") == 1 {
             let inner_idx: i32 = flowc_cgen_find_tp(src, arena.nodes[inner].name_start, arena.nodes[inner].name_end, w[0].mono_tp_starts, w[0].mono_tp_ends, w[0].mono_ntp)
             if inner_idx >= 0 {
-                flowc_cgen_emit_type_arg(w, arena, src, inner_idx)
+                flowc_cgen_emit_elem_type(w, arena, src, inner)
                 flowc_cgen_putc(w, 42)
                 return
             }
@@ -3135,7 +3183,7 @@ function flowc_cgen_emit_type(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, ty
         }
     }
     if inner != AST_NONE and flowc_cgen_span_is(src, ns, ne, "ptr") == 1 {
-        flowc_cgen_emit_type(w, arena, src, inner)
+        flowc_cgen_emit_elem_type(w, arena, src, inner)
         flowc_cgen_putc(w, 42)
         return
     }
@@ -5112,7 +5160,7 @@ function flowc_cgen_store_needs_temp(w: ptr<CgenBuf>, arena: AstArena, src: ptr<
 }
 
 # The sized array type of assignment target lhs when it is a struct field or
-# a row of a nested array, else AST_NONE.
+# an element of an array, a span or a pointer, else AST_NONE.
 function flowc_cgen_stored_array_ty(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, lhs: i32) -> i32 {
     if lhs == AST_NONE {
         return AST_NONE
@@ -5123,11 +5171,11 @@ function flowc_cgen_stored_array_ty(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
     }
     if kind == AST_INDEX {
         let whole: i32 = flowc_cgen_place_ty(w, arena, src, arena.nodes[lhs].a)
-        if whole == AST_NONE or flowc_cgen_is_sized_array(arena, src, whole) == 0 {
+        if whole == AST_NONE or arena.nodes[whole].kind != AST_TYPE {
             return AST_NONE
         }
     }
-    let ty: i32 = flowc_cgen_place_ty(w, arena, src, lhs)
+    let ty: i32 = flowc_cgen_given_type(w, arena, src, flowc_cgen_place_ty(w, arena, src, lhs))
     if ty == AST_NONE or flowc_cgen_is_sized_array(arena, src, ty) == 0 {
         return AST_NONE
     }
@@ -5156,7 +5204,7 @@ function flowc_cgen_place_ty(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id:
 # The declared type of field access `base.f` on a generic struct, or AST_NONE.
 # It may name the struct's type parameters.
 function flowc_cgen_generic_field_ty(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) -> i32 {
-    let mut bt: i32 = flowc_cgen_expr_type_node(w, arena, src, arena.nodes[id].a)
+    let mut bt: i32 = flowc_cgen_place_ty(w, arena, src, arena.nodes[id].a)
     if bt == AST_NONE or bt < 0 or arena.nodes[bt].kind != AST_TYPE {
         return AST_NONE
     }
@@ -5170,7 +5218,18 @@ function flowc_cgen_generic_field_ty(w: ptr<CgenBuf>, arena: AstArena, src: ptr<
     let mut f: i32 = arena.nodes[st].a
     while f != AST_NONE {
         if arena.nodes[f].kind == AST_FIELD and flowc_cgen_span_eq(src, arena.nodes[id].name_start, arena.nodes[id].name_end, arena.nodes[f].name_start, arena.nodes[f].name_end) == 1 {
-            return arena.nodes[f].a
+            # The argument given for the field's type, if that is a parameter.
+            let fty: i32 = arena.nodes[f].a
+            let mut tp: i32 = arena.nodes[st].b
+            let mut arg: i32 = arena.nodes[bt].a
+            while tp != AST_NONE and arg != AST_NONE and arena.nodes[fty].a == AST_NONE {
+                if flowc_cgen_span_eq(src, arena.nodes[tp].name_start, arena.nodes[tp].name_end, arena.nodes[fty].name_start, arena.nodes[fty].name_end) == 1 {
+                    return arg
+                }
+                tp = arena.nodes[tp].next
+                arg = arena.nodes[arg].next
+            }
+            return fty
         }
         f = arena.nodes[f].next
     }
@@ -6468,10 +6527,161 @@ function flowc_cgen_c_prec(op: i32) -> i32 {
     return 0
 }
 
+# Whether expression id holds a call.
+export function flowc_cgen_holds_call(arena: AstArena, id: i32) -> bool {
+    if id == AST_NONE or id < 0 {
+        return false
+    }
+    let k: i32 = arena.nodes[id].kind
+    if k == AST_CALL {
+        return true
+    }
+    if k == AST_BINOP or k == AST_INDEX {
+        return flowc_cgen_holds_call(arena, arena.nodes[id].a) or flowc_cgen_holds_call(arena, arena.nodes[id].b)
+    }
+    if k == AST_IF_EXPR {
+        return flowc_cgen_holds_call(arena, arena.nodes[id].a) or flowc_cgen_holds_call(arena, arena.nodes[id].b) or flowc_cgen_holds_call(arena, arena.nodes[id].c)
+    }
+    return (k == AST_UNARY or k == AST_CAST or k == AST_FIELD_ACCESS) and flowc_cgen_holds_call(arena, arena.nodes[id].a)
+}
+
+# Expression e, or the C variable `name<id>` that holds it when named is set.
+function flowc_cgen_emit_named(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, e: i32, named: bool, name: string, id: i32) {
+    if named {
+        flowc_cgen_puts(w, name)
+        flowc_cgen_put_i32(w, id)
+    } else {
+        flowc_cgen_emit_expr(w, arena, src, e)
+    }
+}
+
+# Whether two or more fields of struct literal lit hold calls and are written
+# in another order than the struct has them.
+export function flowc_cgen_sl_reorders(arena: AstArena, src: ptr<u8>, lit: i32) -> bool {
+    let st: i32 = flowc_cgen_find_struct(arena, src, arena.nodes[lit].name_start, arena.nodes[lit].name_end)
+    if st == AST_NONE {
+        return false
+    }
+    let mut last: i32 = 0 - 1
+    let mut field: i32 = arena.nodes[lit].a
+    while field != AST_NONE {
+        if flowc_cgen_holds_call(arena, arena.nodes[field].a) {
+            let mut at: i32 = 0
+            let mut f: i32 = arena.nodes[st].a
+            while f != AST_NONE and flowc_cgen_span_eq(src, arena.nodes[f].name_start, arena.nodes[f].name_end, arena.nodes[field].name_start, arena.nodes[field].name_end) == 0 {
+                at = at + 1
+                f = arena.nodes[f].next
+            }
+            if at < last {
+                return true
+            }
+            last = at
+        }
+        field = arena.nodes[field].next
+    }
+    return false
+}
+
+# Whether the value of field, in a literal that reorders, gets a name first.
+# Arrays, spans and closures are written where they go.
+function flowc_cgen_sl_named(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, lit: i32, field: i32) -> bool {
+    let v: i32 = arena.nodes[field].a
+    return flowc_cgen_holds_call(arena, v) and flowc_cgen_sl_span_type(w, arena, src, lit, field) == AST_NONE and flowc_cgen_sl_fat_type(w, arena, src, lit, field) == AST_NONE and flowc_cgen_sl_array_copy(w, arena, src, v) == 0 and flowc_cgen_lit_has_array_elem(w, arena, src, v) == 0
+}
+
+# `v in xs`: whether an item of xs equals v, or string xs holds string v.
+# Each side is evaluated once, v first.
+function flowc_cgen_emit_in(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) {
+    let v: i32 = arena.nodes[id].a
+    let xs: i32 = arena.nodes[id].b
+    let text: bool = flowc_cgen_expr_is_string(w, arena, src, v) == 1
+    flowc_cgen_puts(w, "__extension__ ({ ")
+    flowc_cgen_puts(w, if text { "const char*" } else { "__auto_type" })
+    flowc_cgen_puts(w, " __flowc_v")
+    flowc_cgen_put_i32(w, id)
+    flowc_cgen_puts(w, " = ")
+    flowc_cgen_emit_expr(w, arena, src, v)
+    flowc_cgen_puts(w, "; ")
+    if text and flowc_cgen_expr_is_string(w, arena, src, xs) == 1 {
+        flowc_cgen_puts(w, "const char* __flowc_xs")
+        flowc_cgen_put_i32(w, id)
+        flowc_cgen_puts(w, " = ")
+        flowc_cgen_emit_expr(w, arena, src, xs)
+        flowc_cgen_puts(w, "; __flowc_v")
+        flowc_cgen_put_i32(w, id)
+        flowc_cgen_puts(w, " != NULL && __flowc_xs")
+        flowc_cgen_put_i32(w, id)
+        flowc_cgen_puts(w, " != NULL && strstr(__flowc_xs")
+        flowc_cgen_put_i32(w, id)
+        flowc_cgen_puts(w, ", __flowc_v")
+        flowc_cgen_put_i32(w, id)
+        flowc_cgen_puts(w, ") != NULL; })")
+        return
+    }
+    let lit: bool = arena.nodes[xs].kind == AST_ARRAY_LIT
+    let ty: i32 = if lit { AST_NONE } else { flowc_cgen_given_type(w, arena, src, flowc_cgen_expr_type_node(w, arena, src, xs)) }
+    let mut span: bool = ty != AST_NONE and flowc_cgen_type_is_span(arena, src, ty) == 1
+    if arena.nodes[xs].kind == AST_IDENT and flowc_cgen_is_span_var(w, arena, src, xs) == 1 {
+        span = true
+    }
+    if arena.nodes[xs].kind == AST_INDEX and arena.nodes[xs].ival == 1 {
+        span = true
+    }
+    if lit and flowc_cgen_emit_array_lit_elem_ctype(w, arena, src, xs) == 1 {
+        flowc_cgen_puts(w, " __flowc_xs")
+        flowc_cgen_put_i32(w, id)
+        flowc_cgen_puts(w, "[] = ")
+    } else {
+        flowc_cgen_puts(w, "__auto_type __flowc_xs")
+        flowc_cgen_put_i32(w, id)
+        flowc_cgen_puts(w, " = ")
+    }
+    flowc_cgen_emit_expr(w, arena, src, xs)
+    flowc_cgen_puts(w, "; int64_t __flowc_n")
+    flowc_cgen_put_i32(w, id)
+    flowc_cgen_puts(w, " = ")
+    if span {
+        flowc_cgen_puts(w, "__flowc_xs")
+        flowc_cgen_put_i32(w, id)
+        flowc_cgen_puts(w, ".len")
+    } elif lit {
+        flowc_cgen_puts(w, "sizeof(__flowc_xs")
+        flowc_cgen_put_i32(w, id)
+        flowc_cgen_puts(w, ") / sizeof(__flowc_xs")
+        flowc_cgen_put_i32(w, id)
+        flowc_cgen_puts(w, "[0])")
+    } elif flowc_cgen_is_sized_array(arena, src, ty) == 1 {
+        flowc_cgen_put_i32(w, arena.nodes[ty].ival)
+    } else {
+        flowc_cgen_puts(w, "sizeof(")
+        flowc_cgen_emit_expr(w, arena, src, xs)
+        flowc_cgen_puts(w, ") / sizeof((")
+        flowc_cgen_emit_expr(w, arena, src, xs)
+        flowc_cgen_puts(w, ")[0])")
+    }
+    flowc_cgen_puts(w, "; int __flowc_f")
+    flowc_cgen_put_i32(w, id)
+    flowc_cgen_puts(w, " = 0; for (int64_t __flowc_i = 0; __flowc_i < __flowc_n")
+    flowc_cgen_put_i32(w, id)
+    flowc_cgen_puts(w, " && !__flowc_f")
+    flowc_cgen_put_i32(w, id)
+    flowc_cgen_puts(w, "; __flowc_i++) __flowc_f")
+    flowc_cgen_put_i32(w, id)
+    flowc_cgen_puts(w, if text { " = __flowc_str_eq(" } else { " = (" })
+    flowc_cgen_puts(w, "__flowc_xs")
+    flowc_cgen_put_i32(w, id)
+    flowc_cgen_puts(w, if span { ".data[__flowc_i]" } else { "[__flowc_i]" })
+    flowc_cgen_puts(w, if text { ", __flowc_v" } else { " == __flowc_v" })
+    flowc_cgen_put_i32(w, id)
+    flowc_cgen_puts(w, "); __flowc_f")
+    flowc_cgen_put_i32(w, id)
+    flowc_cgen_puts(w, "; })")
+}
+
 # Wrap a child in parens when C would regroup it. Comparison and logic
 # binops are emitted without their own parens, so a looser child, or an
 # equal-level child on the right, needs them: `(a || b) && c`,
-# `(a == b) & c`, `a == (b == c)`. `in` lowers to a bare `&&` chain.
+# `(a == b) & c`, `a == (b == c)`.
 function flowc_cgen_emit_binop_child(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, child: i32, parent_op: i32, is_right: i32) {
     let mut needs_wrap: i32 = 0
     if arena.nodes[child].kind == AST_BINOP {
@@ -7301,10 +7511,32 @@ function flowc_cgen_sl_fat_type(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, 
 function flowc_cgen_emit_span_lit_named(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, arg: i32, name: string, elem: string) {
     flowc_cgen_puts(w, "((")
     flowc_cgen_puts(w, name)
-    flowc_cgen_puts(w, "){ (")
-    flowc_cgen_puts(w, elem)
-    flowc_cgen_puts(w, "[])")
-    flowc_cgen_emit_expr(w, arena, src, arg)
+    flowc_cgen_puts(w, "){ ")
+    let ep: ptr<u8> = elem as ptr<u8>
+    if ep[0] == 95 and flowc_cgen_lit_has_array_elem(w, arena, src, arg) == 1 {
+        # `__typeof__(double[3])` rows given by name: a `double[N][3]` that
+        # they are copied into.
+        let shape: array<u8, 256> = []
+        let mut sw: CgenBuf = flowc_cgen_side_buf(w, &shape[0], 255)
+        let mut i: i32 = 11
+        while ep[i] != 0 and ep[i] != 91 {
+            flowc_cgen_putc(&sw, ep[i] as i32)
+            i = i + 1
+        }
+        flowc_cgen_putc(&sw, 91)
+        flowc_cgen_put_i32(&sw, flowc_cgen_array_lit_len(arena, arg))
+        flowc_cgen_putc(&sw, 93)
+        while ep[i] != 0 and ep[i] != 41 {
+            flowc_cgen_putc(&sw, ep[i] as i32)
+            i = i + 1
+        }
+        flowc_cgen_emit_lit_as(w, arena, src, arg, &shape[0], sw.len)
+    } else {
+        flowc_cgen_putc(w, 40)
+        flowc_cgen_puts(w, elem)
+        flowc_cgen_puts(w, "[])")
+        flowc_cgen_emit_expr(w, arena, src, arg)
+    }
     flowc_cgen_puts(w, ", ")
     if arena.nodes[arg].b != AST_NONE {
         flowc_cgen_emit_expr(w, arena, src, arena.nodes[arg].b)
@@ -8560,6 +8792,9 @@ function flowc_cgen_emit_typed_value(w: ptr<CgenBuf>, arena: AstArena, src: ptr<
         flowc_cgen_emit_as_fat(w, arena, src, expr, given)
         return 1
     }
+    if given != fty and arena.nodes[expr].kind == AST_ARRAY_LIT and flowc_cgen_is_sized_array(arena, src, given) == 1 {
+        return flowc_cgen_emit_lit_at(w, arena, src, expr, given)
+    }
     let fat: i32 = flowc_cgen_is_fat_ty(arena, fty)
     let span: i32 = flowc_cgen_type_is_span(arena, src, fty)
     if fat == 0 and span == 0 {
@@ -8591,7 +8826,7 @@ function flowc_cgen_emit_typed_value(w: ptr<CgenBuf>, arena: AstArena, src: ptr<
         flowc_cgen_put_fat_fn_cast(&pw, arena, src, fty)
     } else {
         flowc_cgen_emit_type(&nw, arena, src, fty)
-        flowc_cgen_emit_type(&pw, arena, src, arena.nodes[fty].a)
+        flowc_cgen_emit_elem_type(&pw, arena, src, arena.nodes[fty].a)
     }
     flowc_cgen_unbind_type(arena, &ids[0], saved, nsaved)
     free(saved)
@@ -9951,23 +10186,8 @@ function flowc_cgen_emit_expr_inner(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
                 return
             }
         }
-        # `x in arr`: linear scan; `ch in s`: strchr
         if op == TOK_IN {
-            # Check if right side is a string
-            if flowc_cgen_expr_is_string(w, arena, src, arena.nodes[id].b) == 1 {
-                flowc_cgen_emit_expr(w, arena, src, arena.nodes[id].a)
-                flowc_cgen_puts(w, " != NULL && strchr(")
-                flowc_cgen_emit_expr(w, arena, src, arena.nodes[id].b)
-                flowc_cgen_puts(w, ", (int)(")
-                flowc_cgen_emit_expr(w, arena, src, arena.nodes[id].a)
-                flowc_cgen_puts(w, ")[0]) != NULL")
-            } else {
-                flowc_cgen_puts(w, "__flow_in_arr(")
-                flowc_cgen_emit_expr(w, arena, src, arena.nodes[id].b)
-                flowc_cgen_puts(w, ", ")
-                flowc_cgen_emit_expr(w, arena, src, arena.nodes[id].a)
-                flowc_cgen_putc(w, 41)
-            }
+            flowc_cgen_emit_in(w, arena, src, id)
             return
         }
         # Dual operator sugar (#161), as on the Python host: a + b, a - b,
@@ -10112,6 +10332,19 @@ function flowc_cgen_emit_expr_inner(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
                 flowc_cgen_puts(w, ")(")
                 flowc_cgen_emit_expr(w, arena, src, arena.nodes[id].b)
                 flowc_cgen_puts(w, ")))")
+                return
+            }
+            # C has no `%` for reals either: fmod, as LLVM's frem.
+            let mut fk: i32 = flowc_cgen_float_kind(w, arena, src, id, 0)
+            if fk == 0 and flowc_cgen_has_float_lit(arena, id) == 1 {
+                fk = 2
+            }
+            if fk == 1 or fk == 2 {
+                flowc_cgen_puts(w, if fk == 1 { "fmodf(" } else { "fmod(" })
+                flowc_cgen_emit_expr(w, arena, src, arena.nodes[id].a)
+                flowc_cgen_puts(w, ", ")
+                flowc_cgen_emit_expr(w, arena, src, arena.nodes[id].b)
+                flowc_cgen_putc(w, 41)
                 return
             }
         }
@@ -10320,6 +10553,26 @@ function flowc_cgen_emit_expr_inner(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
                     base_span = 1
                 }
             }
+            # What holds a call is worked out first, once.
+            let named_base: bool = flowc_cgen_holds_call(arena, slice_base)
+            let named_from: bool = flowc_cgen_holds_call(arena, arena.nodes[id].b)
+            if named_base or named_from {
+                flowc_cgen_puts(w, "__extension__ ({ ")
+            }
+            if named_base {
+                flowc_cgen_puts(w, "__auto_type __flowc_xs")
+                flowc_cgen_put_i32(w, id)
+                flowc_cgen_puts(w, " = ")
+                flowc_cgen_emit_expr(w, arena, src, slice_base)
+                flowc_cgen_puts(w, "; ")
+            }
+            if named_from {
+                flowc_cgen_puts(w, "int64_t __flowc_from")
+                flowc_cgen_put_i32(w, id)
+                flowc_cgen_puts(w, " = ")
+                flowc_cgen_emit_expr(w, arena, src, arena.nodes[id].b)
+                flowc_cgen_puts(w, "; ")
+            }
             flowc_cgen_puts(w, "((")
             if elem != AST_NONE {
                 flowc_cgen_put_span_name(w, arena, src, elem)
@@ -10328,7 +10581,7 @@ function flowc_cgen_emit_expr_inner(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
             }
             flowc_cgen_puts(w, "){ (")
             if elem != AST_NONE {
-                flowc_cgen_emit_type(w, arena, src, elem)
+                flowc_cgen_emit_elem_type(w, arena, src, elem)
             } else {
                 flowc_cgen_puts(w, "int32_t")
             }
@@ -10336,14 +10589,14 @@ function flowc_cgen_emit_expr_inner(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
             # A span base contributes its .data pointer.
             if base_span == 1 {
                 flowc_cgen_putc(w, 40)
-                flowc_cgen_emit_expr(w, arena, src, slice_base)
+                flowc_cgen_emit_named(w, arena, src, slice_base, named_base, "__flowc_xs", id)
                 flowc_cgen_puts(w, ").data")
             } else {
-                flowc_cgen_emit_expr(w, arena, src, slice_base)
+                flowc_cgen_emit_named(w, arena, src, slice_base, named_base, "__flowc_xs", id)
             }
             flowc_cgen_puts(w, " + ")
             if arena.nodes[id].b != AST_NONE {
-                flowc_cgen_emit_expr(w, arena, src, arena.nodes[id].b)
+                flowc_cgen_emit_named(w, arena, src, arena.nodes[id].b, named_from, "__flowc_from", id)
             } else {
                 flowc_cgen_puts(w, "0")
             }
@@ -10352,7 +10605,7 @@ function flowc_cgen_emit_expr_inner(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
                 flowc_cgen_emit_expr(w, arena, src, arena.nodes[id].c)
                 flowc_cgen_puts(w, " - ")
                 if arena.nodes[id].b != AST_NONE {
-                    flowc_cgen_emit_expr(w, arena, src, arena.nodes[id].b)
+                    flowc_cgen_emit_named(w, arena, src, arena.nodes[id].b, named_from, "__flowc_from", id)
                 } else {
                     flowc_cgen_puts(w, "0")
                 }
@@ -10361,7 +10614,7 @@ function flowc_cgen_emit_expr_inner(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
                 # For a span base, use .len instead of sizeof.
                 if base_span == 1 {
                     flowc_cgen_putc(w, 40)
-                    flowc_cgen_emit_expr(w, arena, src, slice_base)
+                    flowc_cgen_emit_named(w, arena, src, slice_base, named_base, "__flowc_xs", id)
                     flowc_cgen_puts(w, ").len - ")
                 } else {
                     flowc_cgen_puts(w, "(int32_t)(sizeof(")
@@ -10371,12 +10624,15 @@ function flowc_cgen_emit_expr_inner(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
                     flowc_cgen_puts(w, ")[0])) - ")
                 }
                 if arena.nodes[id].b != AST_NONE {
-                    flowc_cgen_emit_expr(w, arena, src, arena.nodes[id].b)
+                    flowc_cgen_emit_named(w, arena, src, arena.nodes[id].b, named_from, "__flowc_from", id)
                 } else {
                     flowc_cgen_puts(w, "0")
                 }
             }
             flowc_cgen_puts(w, "})")
+            if named_base or named_from {
+                flowc_cgen_puts(w, "; })")
+            }
             return
         }
         # The index is an rvalue even inside an lvalue.
@@ -10745,14 +11001,14 @@ function flowc_cgen_emit_expr_inner(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
         # sizeof<T>() is ((int64_t)sizeof(T)) (#952).
         if arena.nodes[id].b != AST_NONE and flowc_cgen_span_is(src, arena.nodes[id].name_start, arena.nodes[id].name_end, "sizeof") == 1 {
             flowc_cgen_puts(w, "((int64_t)sizeof(")
-            flowc_cgen_emit_type(w, arena, src, arena.nodes[id].b)
+            flowc_cgen_emit_elem_type(w, arena, src, arena.nodes[id].b)
             flowc_cgen_puts(w, "))")
             return
         }
         # alignof<T>() is the target ABI alignment (#775).
         if arena.nodes[id].b != AST_NONE and flowc_cgen_span_is(src, arena.nodes[id].name_start, arena.nodes[id].name_end, "alignof") == 1 {
             flowc_cgen_puts(w, "((int64_t)_Alignof(")
-            flowc_cgen_emit_type(w, arena, src, arena.nodes[id].b)
+            flowc_cgen_emit_elem_type(w, arena, src, arena.nodes[id].b)
             flowc_cgen_puts(w, "))")
             return
         }
@@ -11311,6 +11567,27 @@ function flowc_cgen_emit_expr_inner(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
             }
             fscan = arena.nodes[fscan].next
         }
+        # C fills the fields in the order of the struct. Calls run in the order
+        # they are written.
+        let ordered: bool = flowc_cgen_sl_reorders(arena, src, id)
+        if ordered {
+            flowc_cgen_puts(w, "__extension__ ({ ")
+            fscan = arena.nodes[id].a
+            while fscan != AST_NONE {
+                if flowc_cgen_sl_named(w, arena, src, id, fscan) {
+                    flowc_cgen_puts(w, "__typeof__(((")
+                    flowc_cgen_put_struct_lit_name(w, arena, src, id)
+                    flowc_cgen_puts(w, "*)0)->")
+                    flowc_cgen_put_span(w, src, arena.nodes[fscan].name_start, arena.nodes[fscan].name_end)
+                    flowc_cgen_puts(w, ") __flowc_f")
+                    flowc_cgen_put_i32(w, fscan)
+                    flowc_cgen_puts(w, " = ")
+                    flowc_cgen_emit_expr(w, arena, src, arena.nodes[fscan].a)
+                    flowc_cgen_puts(w, "; ")
+                }
+                fscan = arena.nodes[fscan].next
+            }
+        }
         if copies > 0 {
             flowc_cgen_puts(w, "({ __auto_type __flowc_sl")
             flowc_cgen_put_i32(w, id)
@@ -11341,7 +11618,8 @@ function flowc_cgen_emit_expr_inner(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
                 } elif flowc_cgen_lit_has_array_elem(w, arena, src, arena.nodes[field].a) == 1 {
                     flowc_cgen_emit_lit_holes(w, arena, src, arena.nodes[field].a)
                 } else {
-                    flowc_cgen_emit_expr(w, arena, src, arena.nodes[field].a)
+                    let named: bool = ordered and flowc_cgen_sl_named(w, arena, src, id, field)
+                    flowc_cgen_emit_named(w, arena, src, arena.nodes[field].a, named, "__flowc_f", field)
                 }
             }
             field = arena.nodes[field].next
@@ -11370,6 +11648,9 @@ function flowc_cgen_emit_expr_inner(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
             }
             flowc_cgen_puts(w, "__flowc_sl")
             flowc_cgen_put_i32(w, id)
+            flowc_cgen_puts(w, "; })")
+        }
+        if ordered {
             flowc_cgen_puts(w, "; })")
         }
         return
@@ -14187,6 +14468,9 @@ function flowc_cgen_emit_stmt(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id
                 ty = flowc_cgen_infer_value_type(w, arena, src, init, 0)
             }
         }
+        if flowc_cgen_is_sized_array(arena, src, flowc_cgen_given_type(w, arena, src, ty)) == 1 {
+            ty = flowc_cgen_given_type(w, arena, src, ty)
+        }
         # Check if this variable is captured by a lambda. If so, still
         # declare a local. The lambda expression will snapshot the local
         # into the __flowc_cap_<name> static global at creation time.
@@ -15728,7 +16012,7 @@ function flowc_cgen_emit_span_data_temp(w: ptr<CgenBuf>, arena: AstArena, src: p
         elem = arena.nodes[ty].a
     }
     if elem != AST_NONE {
-        flowc_cgen_emit_type(w, arena, src, elem)
+        flowc_cgen_emit_elem_type(w, arena, src, elem)
     } else {
         flowc_cgen_puts(w, "int32_t")
     }
@@ -16542,25 +16826,34 @@ function flowc_cgen_deref_first_arg(w: ptr<CgenBuf>, arena: AstArena, call: i32)
 
 
 # Emit a specialized struct: Name_type1_type2 { fields with substitution }
+# What type t stands for: itself, or the type given for a type parameter.
+function flowc_cgen_given_type(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, t: i32) -> i32 {
+    if w[0].mono_ntp <= 0 or t == AST_NONE or arena.nodes[t].kind != AST_TYPE or arena.nodes[t].a != AST_NONE or arena.nodes[t].ival != 0 {
+        return t
+    }
+    let at: i32 = flowc_cgen_find_tp(src, arena.nodes[t].name_start, arena.nodes[t].name_end, w[0].mono_tp_starts, w[0].mono_tp_ends, w[0].mono_ntp)
+    return if at >= 0 { w[0].mono_tp_concrete[at] } else { t }
+}
+
 # The element type under every array<..., N> layer of a field type. An
 # array of arrays is one contiguous C object, so a field keeps all its
 # dimensions after the name and the C element type is the innermost one.
-function flowc_cgen_array_elem_innermost(arena: AstArena, src: ptr<u8>, t: i32) -> i32 {
-    let mut e: i32 = t
+function flowc_cgen_array_elem_innermost(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, t: i32) -> i32 {
+    let mut e: i32 = flowc_cgen_given_type(w, arena, src, t)
     while e != AST_NONE and arena.nodes[e].kind == AST_TYPE and arena.nodes[e].a != AST_NONE and arena.nodes[e].ival > 0 and flowc_cgen_ty_is_array(arena, src, e) == 1 {
-        e = arena.nodes[e].a
+        e = flowc_cgen_given_type(w, arena, src, arena.nodes[e].a)
     }
     return e
 }
 
 # `[N][M]...` for each array layer of field type t, outermost first.
 function flowc_cgen_put_array_dims(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, t: i32) {
-    let mut e: i32 = t
+    let mut e: i32 = flowc_cgen_given_type(w, arena, src, t)
     while e != AST_NONE and arena.nodes[e].kind == AST_TYPE and arena.nodes[e].a != AST_NONE and arena.nodes[e].ival > 0 and flowc_cgen_ty_is_array(arena, src, e) == 1 {
         flowc_cgen_putc(w, 91)
         flowc_cgen_put_i32(w, arena.nodes[e].ival)
         flowc_cgen_putc(w, 93)
-        e = arena.nodes[e].a
+        e = flowc_cgen_given_type(w, arena, src, arena.nodes[e].a)
     }
 }
 
@@ -16587,7 +16880,7 @@ function flowc_cgen_emit_struct_mono(w: ptr<CgenBuf>, arena: AstArena, src: ptr<
     let mut field: i32 = arena.nodes[id].a
     while field != AST_NONE {
         flowc_cgen_puts(w, "  ")
-        let fty: i32 = arena.nodes[field].a
+        let fty: i32 = flowc_cgen_given_type(w, arena, src, arena.nodes[field].a)
         # Check for array<T, N> with T being a type param.
         let mut arr_n: i32 = 0
         let mut arr_inner: i32 = AST_NONE
@@ -16595,7 +16888,7 @@ function flowc_cgen_emit_struct_mono(w: ptr<CgenBuf>, arena: AstArena, src: ptr<
             if arena.nodes[fty].a != AST_NONE and arena.nodes[fty].ival > 0 {
                 if flowc_cgen_ty_is_array(arena, src, fty) == 1 {
                     arr_n = arena.nodes[fty].ival
-                    arr_inner = flowc_cgen_array_elem_innermost(arena, src, fty)
+                    arr_inner = flowc_cgen_array_elem_innermost(w, arena, src, fty)
                 }
             }
         }
@@ -16723,7 +17016,7 @@ function flowc_cgen_emit_struct(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, 
             if arena.nodes[fty].a != AST_NONE and arena.nodes[fty].ival > 0 {
                 if flowc_cgen_ty_is_array(arena, src, fty) == 1 {
                     arr_n = arena.nodes[fty].ival
-                    arr_inner = flowc_cgen_array_elem_innermost(arena, src, fty)
+                    arr_inner = flowc_cgen_array_elem_innermost(w, arena, src, fty)
                 }
             }
         }
@@ -18290,11 +18583,13 @@ function flowc_cgen_put_span_typedef(w: ptr<CgenBuf>, arena: AstArena, src: ptr<
         flowc_cgen_puts(w, ";\n")
     }
     flowc_cgen_puts(w, "typedef struct { ")
-    flowc_cgen_emit_type(w, arena, src, inner)
+    flowc_cgen_emit_elem_type(w, arena, src, inner)
     flowc_cgen_puts(w, "* data; int32_t len; } ")
     flowc_cgen_put_span_name(w, arena, src, inner)
     flowc_cgen_puts(w, ";\n#endif\n")
 }
+
+function flowc_cgen_slice_typedefs(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, base: i32, early_only: i32)
 
 # Span typedefs for every span<T> (and &[T]) type in the program, each behind
 # a guard macro because the same element type recurs across modules.
@@ -18310,7 +18605,32 @@ function flowc_cgen_emit_span_typedefs(w: ptr<CgenBuf>, arena: AstArena, src: pt
                 flowc_cgen_put_span_typedef(w, arena, src, inner)
             }
         }
+        if arena.nodes[ti].kind == AST_INDEX and arena.nodes[ti].ival == 1 {
+            flowc_cgen_slice_typedefs(w, arena, src, arena.nodes[ti].a, early_only)
+        }
         ti = ti + 1
+    }
+}
+
+# The typedefs that `base[a..b]` may need: the program can slice an array and
+# write the type of the slice nowhere. The element is that of any declaration
+# with the name of base.
+function flowc_cgen_slice_typedefs(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, base: i32, early_only: i32) {
+    if base == AST_NONE or (arena.nodes[base].kind != AST_IDENT and arena.nodes[base].kind != AST_FIELD_ACCESS) {
+        return
+    }
+    let mut i: i32 = 0
+    while i < arena.len {
+        let k: i32 = arena.nodes[i].kind
+        let ty: i32 = arena.nodes[i].a
+        if k != AST_IDENT and k != AST_FIELD_ACCESS and k != AST_CALL and k != AST_TYPE and ty != AST_NONE and ty > 0 and arena.nodes[ty].kind == AST_TYPE and arena.nodes[ty].a != AST_NONE and flowc_cgen_span_eq(src, arena.nodes[i].name_start, arena.nodes[i].name_end, arena.nodes[base].name_start, arena.nodes[base].name_end) == 1 {
+            let inner: i32 = arena.nodes[ty].a
+            let holds: bool = flowc_cgen_is_sized_array(arena, src, ty) == 1 or flowc_cgen_span_is(src, arena.nodes[ty].name_start, arena.nodes[ty].name_end, "ptr") == 1
+            if holds and flowc_cgen_type_in_generic(arena, src, ty) == 0 and (early_only == 0 or flowc_cgen_span_elem_is_early(arena, src, inner) == 1) {
+                flowc_cgen_put_span_typedef(w, arena, src, inner)
+            }
+        }
+        i = i + 1
     }
 }
 
@@ -18616,13 +18936,6 @@ function flowc_cgen_emit_module(
         flowc_cgen_puts(&w, "#define __flowc_str_any(x) _Generic((x), bool: __flowc_str_of_bool, float: __flowc_str_of_f64, double: __flowc_str_of_f64, uint32_t: __flowc_str_of_u64, uint64_t: __flowc_str_of_u64, char*: __flowc_str_of_str, const char*: __flowc_str_of_str, uint8_t*: __flowc_str_of_str, const uint8_t*: __flowc_str_of_str, void*: __flowc_str_of_str, const void*: __flowc_str_of_str, default: __flowc_str_of_i64)(x)\n")
         flowc_cgen_putc(&w, 10)
         # `in` operator helper: linear scan over an array<T,N>.
-        flowc_cgen_puts(&w, "#define __flow_in_arr(arr, val) __extension__ ({ \\\n")
-        flowc_cgen_puts(&w, "    int _found = 0; \\\n")
-        flowc_cgen_puts(&w, "    size_t _n = sizeof(arr)/sizeof((arr)[0]); \\\n")
-        flowc_cgen_puts(&w, "    for (size_t _i = 0; _i < _n; _i++) { \\\n")
-        flowc_cgen_puts(&w, "        if ((arr)[_i] == (val)) { _found = 1; break; } \\\n")
-        flowc_cgen_puts(&w, "    } _found; })\n")
-        flowc_cgen_putc(&w, 10)
         # `dbg expr` helper: prints to stderr, returns the value.
         # Uses a statement expression to evaluate x once.
         flowc_cgen_puts(&w, "#define __flow_dbg(x) (__extension__ ({ int32_t __flow_dbg_v = (x); fprintf(stderr, \"dbg: %s = %d\\n\", #x, __flow_dbg_v); __flow_dbg_v; }))\n")
@@ -18939,7 +19252,7 @@ while item != AST_NONE {
     # Pass 1.5: type aliases → typedef BaseType Name;
     item = arena.nodes[root].a
     while item != AST_NONE {
-        if arena.nodes[item].kind == AST_TYPE_ALIAS and arena.nodes[item].a != AST_NONE {
+        if arena.nodes[item].kind == AST_TYPE_ALIAS and arena.nodes[item].a != AST_NONE and flowc_cgen_alias_named(arena, src, arena.nodes[item].a) {
             flowc_cgen_puts(&w, "typedef ")
             flowc_cgen_emit_type(&w, arena, src, arena.nodes[item].a)
             flowc_cgen_putc(&w, 32)

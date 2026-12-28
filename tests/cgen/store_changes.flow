@@ -1,0 +1,54 @@
+# Enums with payloads, a map of structs that hold lists, and early returns.
+import std.list { List }
+import std.map { Map }
+import std.option { Option }
+import std.result { Result }
+enum Change { Add(string, i32), Remove(string, i32), Rename(string, string), Clear }
+struct Item { name: string, count: i32, log: List<i32> }
+struct Store { items: Map<string, Item>, history: List<Change> }
+impl Store {
+    function new() -> Store { return Store { items: Map.new(), history: List.new() } }
+    function apply(&self, c: Change) -> Result<i32, string> {
+        self.history.push(c)
+        match c {
+            Change.Add(name, n) => {
+                let mut it = self.items.get(name).value_or(Item { name: name, count: 0, log: List.new() })
+                it.count += n
+                it.log.push(n)
+                self.items.set(name, it)
+                return Result.Ok(it.count)
+            }
+            Change.Remove(name, n) => {
+                let have = self.items.get(name)
+                match have {
+                    Option.None => { return Result.Err("no " + name) }
+                    Option.Some(it) => {
+                        if it.count < n { return Result.Err("only " + it.count + " " + name) }
+                        let mut next = it
+                        next.count -= n
+                        next.log.push(-n)
+                        self.items.set(name, next)
+                        return Result.Ok(next.count)
+                    }
+                }
+            }
+            Change.Rename(a, b) => {
+                match self.items.get(a) {
+                    Option.Some(it) => { self.items.remove(a) self.items.set(b, Item { ..it, name: b }) return Result.Ok(it.count) }
+                    Option.None => { return Result.Err("no " + a) }
+                }
+            }
+            Change.Clear => { self.items = Map.new() return Result.Ok(0) }
+        }
+    }
+}
+function main() -> i32 {
+    let mut s = Store.new()
+    let steps = [Change.Add("nut", 5), Change.Add("bolt", 2), Change.Remove("nut", 3), Change.Remove("bolt", 9), Change.Rename("nut", "wing nut"), Change.Remove("nut", 1), Change.Add("wing nut", 10)]
+    for st in steps {
+        match s.apply(st) { Result.Ok(n) => println("ok", n), Result.Err(e) => println("error:", e) }
+    }
+    for e in s.items.items() { println(e.key, e.value.count, e.value.log.len) }
+    println(s.apply(Change.Clear).is_ok(), s.items.len, s.history.len)
+    return 0
+}

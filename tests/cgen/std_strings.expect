@@ -9,3 +9,4 @@ stdout 4 one/two//four
 stdout a+b+c ababab [  7x  ]
 stdout 0 -9223372036854775808 0.1!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!! 66
 stdout []
+stdout -42 7 0 25.000000 0

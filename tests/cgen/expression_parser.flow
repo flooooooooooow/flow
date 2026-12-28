@@ -1,0 +1,85 @@
+# A scanner and a parser that pass Result up, over methods that change the parser.
+# tokenizer + recursive descent parser over struct with pointer state
+import std.list { List }
+import std.result { Result }
+import std.map { Map }
+import std.strings { slice }
+import std.option { Option }
+enum Tok { Num(f64), Op(u8), Name(string), End }
+struct Lexer { src: string, at: i32 }
+impl Lexer {
+    function peek(self) -> u8 { return if self.at < len(self.src) { self.src[self.at] } else { 0 as u8 } }
+    function next(&self) -> Result<Tok, string> {
+        while self.peek() == ' ' { self.at += 1 }
+        let c = self.peek()
+        if c == 0 { return Result.Ok(Tok.End) }
+        if c >= '0' and c <= '9' {
+            let mut v = 0.0
+            while self.peek() >= '0' and self.peek() <= '9' { v = v * 10.0 + ((self.peek() - '0') as f64) self.at += 1 }
+            return Result.Ok(Tok.Num(v))
+        }
+        if c >= 'a' and c <= 'z' {
+            let from = self.at
+            while self.peek() >= 'a' and self.peek() <= 'z' { self.at += 1 }
+            return Result.Ok(Tok.Name(slice(self.src, from, self.at)))
+        }
+        self.at += 1
+        if c == '+' or c == '-' or c == '*' or c == '/' or c == '(' or c == ')' { return Result.Ok(Tok.Op(c)) }
+        return Result.Err("bad character at " + (self.at - 1))
+    }
+}
+struct Parser { lex: Lexer, tok: Tok, vars: Map<string, f64> }
+impl Parser {
+    function step(&self) -> Result<bool, string> { self.tok = self.lex.next()? return Result.Ok(true) }
+    function is(self, c: u8) -> bool { return match self.tok { Tok.Op(o) => o == c, _ => false } }
+    function atom(&self) -> Result<f64, string> {
+        match self.tok {
+            Tok.Num(v) => { self.step()? return Result.Ok(v) },
+            Tok.Name(n) => {
+                self.step()?
+                return match self.vars.get(n) { Option.Some(v) => Result.Ok(v), Option.None => Result.Err("unknown name " + n) }
+            },
+            Tok.Op(o) if o == '(' => {
+                self.step()?
+                let v = self.sum()?
+                if self.is(')') == false { return Result.Err("expected )") }
+                self.step()?
+                return Result.Ok(v)
+            },
+            _ => return Result.Err("expected a value")
+        }
+    }
+    function product(&self) -> Result<f64, string> {
+        let mut v = self.atom()?
+        while self.is('*') or self.is('/') {
+            let times = self.is('*')
+            self.step()?
+            let r = self.atom()?
+            if times { v *= r } else { v /= r }
+        }
+        return Result.Ok(v)
+    }
+    function sum(&self) -> Result<f64, string> {
+        let mut v = self.product()?
+        while self.is('+') or self.is('-') {
+            let sign = if self.is('+') { 1.0 } else { -1.0 }
+            self.step()?
+            v += sign * self.product()?
+        }
+        return Result.Ok(v)
+    }
+}
+function eval(src: string, vars: Map<string, f64>) -> Result<f64, string> {
+    let mut p = Parser { lex: Lexer { src: src, at: 0 }, tok: Tok.End, vars: vars }
+    p.step()?
+    let v = p.sum()?
+    match p.tok { Tok.End => return Result.Ok(v), _ => return Result.Err("extra input") }
+}
+function main() -> i32 {
+    let mut vars: Map<string, f64> = Map.new()
+    vars.set("x", 4.0)
+    for s in ["1 + 2 * 3", "(1 + 2) * 3", "x / 8 - 1", "2 * (3", "y", "1 $ 2", "1 2"] {
+        match eval(s, vars) { Result.Ok(v) => println(s, "=", v), Result.Err(e) => println(s, "->", e) }
+    }
+    return 0
+}

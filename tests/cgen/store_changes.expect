@@ -1,0 +1,11 @@
+exit 0
+stdout ok 5
+stdout ok 2
+stdout ok 2
+stdout error: only 2 bolt
+stdout ok 2
+stdout error: no nut
+stdout ok 12
+stdout bolt 2 1
+stdout wing nut 12 3
+stdout 1 0 8

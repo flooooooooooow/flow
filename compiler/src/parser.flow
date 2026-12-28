@@ -10,6 +10,7 @@ import .token {
     TOK_PLUS, TOK_MINUS, TOK_STAR, TOK_SLASH, TOK_PERCENT, TOK_AMPAMP, TOK_BARBAR, TOK_BANG, TOK_AMP, TOK_TILDE, TOK_AT, TOK_BAR, TOK_CARET, TOK_PIPELINE,
     TOK_SHL, TOK_SHR,
     TOK_PLUS_EQ, TOK_MINUS_EQ, TOK_STAR_EQ, TOK_SLASH_EQ, TOK_PERCENT_EQ, TOK_IN, TOK_CLAIM, TOK_QUESTION,
+    TOK_AMP_EQ, TOK_BAR_EQ, TOK_CARET_EQ, TOK_SHL_EQ, TOK_SHR_EQ,
     KW_LET, KW_FUNCTION, KW_RETURN, KW_IF, KW_ELSE, KW_WHILE, KW_FOR, KW_IN, KW_TO,
     KW_STRUCT, KW_EXTERN, KW_MUT, KW_TRUE, KW_FALSE, KW_NULL, KW_IMPORT, KW_EXPORT,
     KW_BREAK, KW_CONTINUE, KW_CONST, KW_AS, KW_AND, KW_OR, KW_MATCH, KW_ELIF,
@@ -162,6 +163,14 @@ function flowc_parser_fail(p: ptr<Parser>) {
 
 # What is wrong, for a mistake that is no unexpected token.
 let mut flowc_parser_reason: ptr<u8> = null
+
+# Fail at the current token, with a message.
+function flowc_parser_fail_here(p: ptr<Parser>, reason: string) {
+    if p[0].err == 0 {
+        flowc_parser_reason = reason as ptr<u8>
+    }
+    flowc_parser_fail(p)
+}
 
 # Fail at node id, with a message.
 function flowc_parser_fail_at(p: ptr<Parser>, id: i32, reason: string) {
@@ -3210,6 +3219,11 @@ function flowc_parse_stmt_inner(p: ptr<Parser>) -> i32 {
         if flowc_parser_check(p[0], TOK_STAR_EQ) == 1 { compound_op = TOK_STAR }
         if flowc_parser_check(p[0], TOK_SLASH_EQ) == 1 { compound_op = TOK_SLASH }
         if flowc_parser_check(p[0], TOK_PERCENT_EQ) == 1 { compound_op = TOK_PERCENT }
+        if flowc_parser_check(p[0], TOK_AMP_EQ) == 1 { compound_op = TOK_AMP }
+        if flowc_parser_check(p[0], TOK_BAR_EQ) == 1 { compound_op = TOK_BAR }
+        if flowc_parser_check(p[0], TOK_CARET_EQ) == 1 { compound_op = TOK_CARET }
+        if flowc_parser_check(p[0], TOK_SHL_EQ) == 1 { compound_op = TOK_SHL }
+        if flowc_parser_check(p[0], TOK_SHR_EQ) == 1 { compound_op = TOK_SHR }
         if compound_op != 0 and (lk == AST_IDENT or lk == AST_FIELD_ACCESS or lk == AST_INDEX) {
             flowc_parser_advance(p)
             let rhs: i32 = flowc_parse_expr(p)
@@ -3408,11 +3422,10 @@ function flowc_parse_function(p: ptr<Parser>) -> i32 {
                                 fn_type_params = flowc_ast_chain_push(&p[0].arena, fn_type_params, tp_node)
                             }
                         } else {
-                            if flowc_parser_check(p[0], TOK_COMMA) == 1 {
-                                flowc_parser_advance(p)
-                            } else {
-                                flowc_parser_advance(p)
+                            if flowc_parser_span_is(p[0], p[0].cur.start, p[0].cur.end, "const") == 1 {
+                                flowc_parser_fail_here(p, "a type parameter stands for a type: a number cannot be one")
                             }
+                            flowc_parser_advance(p)
                         }
                     }
                 }
@@ -3537,11 +3550,10 @@ function flowc_parse_struct(p: ptr<Parser>) -> i32 {
                                 type_params = flowc_ast_chain_push(&p[0].arena, type_params, tp_node)
                             }
                         } else {
-                            if flowc_parser_check(p[0], TOK_COMMA) == 1 {
-                                flowc_parser_advance(p)
-                            } else {
-                                flowc_parser_advance(p)
+                            if flowc_parser_span_is(p[0], p[0].cur.start, p[0].cur.end, "const") == 1 {
+                                flowc_parser_fail_here(p, "a type parameter stands for a type: a number cannot be one")
                             }
+                            flowc_parser_advance(p)
                         }
                     }
                 }

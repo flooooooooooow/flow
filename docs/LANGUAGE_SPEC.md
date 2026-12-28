@@ -637,6 +637,17 @@ The ordering matches `tests/lang/test_operator_precedence.flow` (whose header
 comment lists the same levels loosest-to-tightest). `in` shares the relational
 level; shifts bind tighter than additive operators.
 
+`v in xs` is true when an item of `xs` equals `v`. `xs` is an array, a span, a slice or a `List`.
+Strings are equal when they read the same. With two strings, `part in text` is true when `text`
+contains `part`. For a `Map`, use `m.has(key)`.
+
+An expression runs its calls once, from left to right: operands, arguments, list items and the
+fields of a struct literal, in the order they are written. `&&` and `||` skip the right side when
+the left one decides. An assignment works out its value first, then the index it writes to.
+`xs[f()] += 1` and `[f(); 3]` call `f` once.
+
+`a += b` is `a = a + b`. The same form exists for `-`, `*`, `/`, `%`, `&`, `|`, `^`, `<<` and `>>`.
+
 ### 4.3 Built-in Functions
 
 | Function | Signature | Status |

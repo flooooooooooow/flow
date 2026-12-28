@@ -1,0 +1,8 @@
+# What `in` cannot compare.
+import std.map { Map }
+function main() -> i32 {
+    let mut m: Map<string, i32> = Map.new()
+    println("a" in m)
+    println(1 in "abc", "x" in [1, 2], 2.5 in [1, 2], 1 in 5)
+    return 0
+}

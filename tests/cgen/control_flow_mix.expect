@@ -1,0 +1,11 @@
+exit 0
+stdout small
+stdout lower 4
+stdout upper 7
+stdout n5000/5000000000
+stdout 314
+stdout zero few neg many
+stdout inner
+stdout 1
+stdout 111
+stdout 13

@@ -1,0 +1,7 @@
+# A list of rows without a type: looped over, indexed, copied.
+function main() -> i32 {
+    let ps = [[0, 1], [1, 2]]
+    for p in ps { println(p[0], p[1]) }
+    for p in [[1.5, 2.5, 3.5]] { println(p[0] + p[2]) }
+    return 0
+}

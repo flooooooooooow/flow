@@ -1,0 +1,36 @@
+# An array as a type argument: a struct's field is the array itself.
+import std.result { Result }
+import std.option { Option }
+
+type Mat = array<array<f64, 2>, 2>
+
+struct Box<T> { v: T, n: i32 }
+struct Row<T> { cells: array<T, 2> }
+
+function inv(a: Mat) -> Result<Mat, string> {
+    let d = a[0][0] * a[1][1] - a[0][1] * a[1][0]
+    if d == 0.0 { return Result.Err("singular") }
+    return Result.Ok([[a[1][1] / d, -a[0][1] / d], [-a[1][0] / d, a[0][0] / d]])
+}
+function first(n: i32) -> Option<array<i32, 3>> {
+    return if n > 0 { Option.Some([n, n + 1, n + 2]) } else { Option.None }
+}
+
+function main() -> i32 {
+    let a: Box<array<i32, 3>> = Box { v: [1, 2, 3], n: 1 }
+    let b: Box<Mat> = Box { v: [[1.0, 2.0], [3.0, 4.0]], n: 2 }
+    let c = b
+    println(a.v[2], a.n, b.v[1][0], c.v[0][1], c.n)
+    let r: Row<array<i32, 2>> = Row { cells: [[1, 2], [3, 4]] }
+    println(r.cells[1][0], r.cells[0][1])
+    match inv(b.v) {
+        Result.Ok(m) => println(m[0][0], m[0][1], m[1][0], m[1][1]),
+        Result.Err(e) => println(e)
+    }
+    match inv([[1.0, 2.0], [2.0, 4.0]]) {
+        Result.Ok(m) => println(m[0][0]),
+        Result.Err(e) => println(e)
+    }
+    match first(5) { Option.Some(xs) => println(xs[0], xs[2]), Option.None => println("none") }
+    return 0
+}

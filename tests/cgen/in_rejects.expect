@@ -1,0 +1,4 @@
+reject in_rejects.flow:5:17: error: `in` cannot compare string with the items of
+reject in_rejects.flow:6:15: error: `in` looks through an array, a span or a list, or for a string in a string, got i32 in string
+reject in_rejects.flow:6:29: error: `in` cannot compare string with the items of array<i32, 2>
+reject in_rejects.flow:6:57: error: `in` looks through an array, a span or a list, or for a string in a string, got i32 in i32

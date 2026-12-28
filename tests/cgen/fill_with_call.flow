@@ -1,0 +1,18 @@
+# The value of `[v; N]` is worked out once, before the array.
+struct Cell { n: i32, on: bool }
+let mut made: i32 = 0
+impl Cell { function new() -> Cell { made += 1 return Cell { n: made, on: true } } }
+function next() -> i32 { made += 1 return made }
+function row() -> array<i32, 3> { return [next(); 3] }
+function main() -> i32 {
+    let mut cells = [Cell.new(); 4]
+    cells[1].n = 9
+    println(cells[0].n, cells[1].n, cells[3].on, made)
+    let mut g: array<array<i32, 2>, 3> = [[next(); 2]; 3]
+    g[0][1] += 5
+    println(g[0][0], g[0][1], g[2][1], made)
+    g[1] = [next() * 2; 2]
+    let r = row()
+    println(g[1][0], r[2], made, len(g[0..2]))
+    return 0
+}

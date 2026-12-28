@@ -4,6 +4,40 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- Compiler: a call in the target of `+=`, `-=`, `*=`, `/=` or `%=` runs once. `h[next()] += 1`
+  called `next` twice, so it read one item and wrote another. Covered by
+  `tests/cgen/compound_target_once.flow`.
+- Compiler: `for p in [[0, 1], [1, 2]]` and an item of such a list are arrays without a written
+  type. Covered by `tests/cgen/rows_untyped.flow`.
+- Compiler: `v in xs` works over spans, slices, lists of strings and `List` on both backends, and
+  `part in text` looks for the whole string. The C backend compared strings by address, looked for
+  the first letter only, and called `v` again for each item. Anything else on the right is an error.
+  Covered by `tests/cgen/in_items.flow`, `in_lists_strings.flow` and `in_rejects.flow`.
+- Compiler: calls run once and in the order they are written. `xs[f()..g()]` called `f` twice on the
+  C backend, `[f(); 3]` did not build there, and the fields of a struct literal ran in the order of
+  the struct. Covered by `tests/cgen/calls_run_once.flow`, `evaluation_order.flow` and
+  `fill_with_call.flow`.
+- Compiler: a struct may be called `K`, `V` or `T` in a program that uses `Map` or `List`. Covered by
+  `tests/cgen/struct_named_as_parameter.flow`.
+- Language: `&=`, `|=`, `^=`, `<<=` and `>>=`. `%` works on reals on the C backend. Covered by
+  `tests/cgen/bit_assignments.flow`.
+- Compiler: a closure held by a `let` can go in a list or an `if` value. The C backend called a wrong
+  address. Covered by `tests/cgen/closures_as_values.flow`.
+- Compiler: a constant as a type parameter, and a slice of a string, say what is wrong.
+- `std.strings`: `to_int` and `to_float` read a number from text as an `Option`.
+- Compiler: a name for an array, a span, a function type or a generic type is the type itself,
+  `type Vec = array<f64, 3>`, in a field, a parameter and a type argument, and across modules.
+  Covered by `tests/cgen/type_alias_parts.flow`.
+- Compiler: an array can be a type argument: `List<array<f64, 3>>`, `Map<string, Vec>`,
+  `Option<Vec>`. The C backend kept the address of the array, so a list of them could change or
+  dangle. `&[array<f64, 3>]` and `ptr<array<f64, 3>>` step over whole arrays on both backends.
+  Covered by `tests/cgen/array_type_args.flow`, `list_of_arrays.flow`, `span_of_arrays.flow` and
+  `rows_as_spans.flow`.
+- Compiler: an array can be given to a closure that takes a span. Covered by
+  `tests/cgen/span_to_closure.flow`.
+- Compiler: `let mut j = i` with `i` a loop variable builds on the MLIR backend. Covered by
+  `tests/cgen/sort_in_place.flow`.
+- `std.list`: `items_mut()` gives the items as a span that can be changed.
 - Compiler: a match can be part of a larger expression, `println("got", match e { ... })`. It runs
   before the rest of its statement, so it cannot follow a call, a `?`, an `and` or an `or` there.
   Covered by `tests/cgen/match_inside.flow`.

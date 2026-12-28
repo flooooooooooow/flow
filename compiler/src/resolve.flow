@@ -34,6 +34,7 @@ import .src_scan { scan_text }
 import .import_names { ModuleNames, module_names, module_has_name }
 import .enum_lower { EnumTable, enum_table_new, enum_table_scan, enum_table_merge, enum_lower_in_place }
 import .each_lower { each_lower_in_place }
+import .alias_lower { AliasTable, alias_table_new, alias_table_scan, alias_table_merge, alias_lower_in_place }
 import .impl_lower { impl_lower_in_place }
 import .dyn_lower { TraitTable, trait_table_new, trait_table_scan, trait_table_merge, dyn_lower_in_place }
 import .size_const { SizeConsts, size_const_lower_in_place, size_const_used, size_consts_copy, size_consts_merge, size_consts_new, size_consts_scan, static_const_lower_in_place, static_const_used }
@@ -86,6 +87,7 @@ struct ModuleDecls {
 }
 
 function flowc_module_decls(path: string, src: ptr<u8>, n: i32) -> ptr<ModuleDecls>
+function flowc_aliases_in_place(path: string, src: ptr<u8>, n: i32, cap: i32) -> i32
 
 function flowc_resolve_import_error(mpath: string, src: ptr<u8>, s: i32, e: i32) {
     let mp: ptr<u8> = mpath
@@ -497,6 +499,9 @@ function flowc_expand_all_in_place(path: string, src: ptr<u8>, n: i32, cap: i32)
         return m0
     }
     let mut m: i32 = each_lower_in_place(src, m0, cap)
+    if m > 0 {
+        m = flowc_aliases_in_place(path, src, m, cap)
+    }
     if m > 0 and (size_const_used(src, m) or static_const_used(src, m)) {
         let consts: ptr<SizeConsts> = flowc_size_consts(path, src, m)
         m = size_const_lower_in_place(consts, src, m, cap)
@@ -2747,6 +2752,7 @@ struct DeclFiles {
     path: array<string, 1024>,
     enums: array<ptr<EnumTable>, 1024>,
     traits: array<ptr<TraitTable>, 1024>,
+    aliases: array<ptr<AliasTable>, 1024>,
     imports: array<ptr<ImportPaths>, 1024>,
     # The integer constants, read when an array size first needs them.
     consts: array<ptr<SizeConsts>, 1024>,
@@ -2775,6 +2781,7 @@ function flowc_decl_file(path: string) -> i32 {
     }
     let t: ptr<EnumTable> = enum_table_new()
     let tr: ptr<TraitTable> = trait_table_new()
+    let al: ptr<AliasTable> = alias_table_new()
     let deps: ptr<ImportPaths> = calloc(1, sizeof<ImportPaths>()) as ptr<ImportPaths>
     let cap: i32 = flowc_src_cap(path, 65536)
     let src: ptr<u8> = calloc(cap as i64, 1)
@@ -2789,11 +2796,15 @@ function flowc_decl_file(path: string) -> i32 {
         if flowc_has_word(src, n, "trait") == 1 {
             trait_table_scan(tr, src, n)
         }
+        if flowc_has_word(src, n, "type") == 1 {
+            alias_table_scan(al, src, n)
+        }
     }
     free(src)
     g[0].path[i] = flowc_strdup(path)
     g[0].enums[i] = t
     g[0].traits[i] = tr
+    g[0].aliases[i] = al
     g[0].imports[i] = deps
     g[0].impls[i] = has_impl
     g[0].n = i + 1
@@ -2842,6 +2853,29 @@ function flowc_has_generic_enum(src: ptr<u8>, n: i32) -> i32 {
         i = i + 1
     }
     return 0
+}
+
+# Write out the type aliases that the module at path declares or imports.
+function flowc_aliases_in_place(path: string, src: ptr<u8>, n: i32, cap: i32) -> i32 {
+    let t: ptr<AliasTable> = alias_table_new()
+    # The module's own come first: they hide imported ones.
+    if flowc_has_word(src, n, "type") == 1 {
+        alias_table_scan(t, src, n)
+    }
+    let found: ptr<ImportPaths> = calloc(1, sizeof<ImportPaths>()) as ptr<ImportPaths>
+    flowc_import_paths(path, src, n, found)
+    let mut i: i32 = 0
+    while i < found[0].n {
+        let f: i32 = flowc_decl_file(found[0].path[i])
+        if f >= 0 {
+            alias_table_merge(t, flowc_decl_files[0].aliases[f], src, n)
+        }
+        i = i + 1
+    }
+    free(found as ptr<u8>)
+    let m: i32 = alias_lower_in_place(t, src, n, cap)
+    free(t as ptr<u8>)
+    return m
 }
 
 function flowc_module_decls(path: string, src: ptr<u8>, n: i32) -> ptr<ModuleDecls> {

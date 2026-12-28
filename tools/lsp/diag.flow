@@ -414,7 +414,7 @@ function mutated_names(a: ptr<Analysis>, start: i32, end: i32, out: ptr<TList>) 
             }
             if not decl and j < cnt {
                 let k: i32 = kinds[j]
-                if k == TOK_EQ or k == TOK_PLUS_EQ or k == TOK_MINUS_EQ or k == TOK_STAR_EQ or k == TOK_SLASH_EQ or k == TOK_PERCENT_EQ {
+                if k == TOK_EQ or k == TOK_PLUS_EQ or k == TOK_MINUS_EQ or k == TOK_STAR_EQ or k == TOK_SLASH_EQ or k == TOK_PERCENT_EQ or (k >= TOK_AMP_EQ and k <= TOK_SHR_EQ) {
                     hit = true
                 }
             }

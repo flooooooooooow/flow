@@ -1,0 +1,24 @@
+# Arrays as the items of a List: pushed by value, changed in place, taken out.
+import std.list { List }
+import std.option { Option }
+type V = array<f64, 3>
+struct Pair<A, B> { a: A, b: B }
+function pair<A, B>(a: A, b: B) -> Pair<A, B> { return Pair { a: a, b: b } }
+function pick<T>(c: bool, a: T, b: T) -> T { return if c { a } else { b } }
+function main() -> i32 {
+    let mut xs: List<V> = List.new()
+    xs.push([1.0, 2.0, 3.0])
+    let v: V = [4.0, 5.0, 6.0]
+    xs.push(v)
+    println(xs.len, xs[0][1], xs[1][2])
+    for x in xs { println(x[0]) }
+    xs[0][1] = 9.0
+    let first = xs[0]
+    println(first[1])
+    match xs.pop() { Option.Some(p) => println(p[1]), Option.None => println("none") }
+    let p = pair(v, 3)
+    println(p.a[2], p.b)
+    let q = pick(true, v, first)
+    println(q[0])
+    return 0
+}

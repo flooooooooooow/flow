@@ -1,0 +1,48 @@
+exit 0
+stdout read 1
+stdout span call index 1
+stdout 20 2
+stdout 6
+stdout span arg 1
+stdout 5
+stdout slice of call 1
+stdout 50
+stdout slice bound 1
+stdout 5
+stdout slice bounds 2
+stdout 1 2 3 loop call 1
+stdout 7 8 loop list 1
+stdout 0 1 2 range end 1
+stdout 1 2 3 range start 1
+stdout 2 8
+stdout list method 2
+stdout 3
+stdout struct field array 1
+stdout ababc
+stdout concat 2
+stdout 1 1
+stdout compare 2
+stdout 3
+stdout len call 1
+stdout match value 1
+stdout 4 4
+stdout value_or 1
+stdout one
+stdout match int 1
+stdout ab!
+stdout match string 1
+stdout if value 2
+stdout 1 -1 1.000000 1
+stdout ops 4
+stdout literal 2
+stdout fill 1
+stdout 2
+stdout store 2
+stdout static store 1
+stdout 6 9
+stdout map set 2
+stdout 1
+stdout and or 2
+stdout while 1
+stdout in 1
+stdout 1

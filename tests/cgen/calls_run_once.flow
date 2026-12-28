@@ -1,0 +1,55 @@
+# Every operand with a call is worked out once.
+import std.list { List }
+import std.option { Option }
+import std.map { Map }
+let mut n: i32 = 0
+function one() -> i32 { n += 1 return 1 }
+function arr() -> &[i32] { n += 1 return keep.xs[0..3] }
+struct K { xs: array<i32, 4> }
+let mut keep: K = K { xs: [1, 2, 3, 4] }
+function lst() -> List<i32> { n += 1 let mut l: List<i32> = List.new() l.push(7) l.push(8) return l }
+function opt() -> Option<i32> { n += 1 return Option.Some(4) }
+function k() -> K { n += 1 return keep }
+function name() -> string { n += 1 return "ab" }
+function sum(xs: &[i32]) -> i32 { let mut t = 0 for x in xs { t += x } return t }
+function said(what: string) { println(what, n) n = 0 }
+function main() -> i32 {
+    let a = [10, 20, 30]
+    let v = a[one()] said("read")
+    let w = arr()[1] said("span call index")
+    println(v, w)
+    println(sum(arr())) said("span arg")
+    println(sum(arr()[1..3])) said("slice of call")
+    println(sum(a[one()..3])) said("slice bound")
+    println(sum(keep.xs[one()..one() + 2])) said("slice bounds")
+    for x in arr() { print(x, "") } said("loop call")
+    for x in lst() { print(x, "") } said("loop list")
+    for i in 0..one() + 2 { print(i, "") } said("range end")
+    for i in one()..4 { print(i, "") } said("range start")
+    println(lst().len, lst().at(1)) said("list method")
+    println(k().xs[2]) said("struct field array")
+    println(name() + name() + "c") said("concat")
+    println(name() == "ab", name() != "b") said("compare")
+    println(len(arr())) said("len call")
+    let m = match opt() { Option.Some(q) => q, Option.None => 0 } said("match value")
+    println(m, opt().value_or(0)) said("value_or")
+    match one() { 0 => println("zero"), 1 => println("one"), _ => println("more") } said("match int")
+    match name() { "x" => println("x"), "ab" => println("ab!"), _ => println("?") } said("match string")
+    let z = if one() == 1 { one() } else { 0 } said("if value")
+    println(z, -one(), one() as f64, one() * one()) said("ops")
+    let c = [one(), one()] said("literal")
+    let f = [one(); 3] said("fill")
+    println(c[0] + f[2])
+    let mut g = [0, 0, 0]
+    g[one()] = one() + 5 said("store")
+    keep.xs[one()] = 9 said("static store")
+    println(g[1], keep.xs[1])
+    let mut mp: Map<string, i32> = Map.new()
+    mp.set(name(), one()) said("map set")
+    println(mp.get("ab").value_or(0))
+    if one() < 2 and one() > 0 or one() == 5 { said("and or") }
+    while one() < 1 { } said("while")
+    let r = one() in [1, 2] said("in")
+    println(r)
+    return 0
+}

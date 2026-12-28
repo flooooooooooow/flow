@@ -23,6 +23,7 @@
 import .src_scan { scan_ident_end, scan_is_ident, scan_is_space, scan_opaque_end, scan_skip, scan_trim, scan_type_end, scan_word_is }
 import .using_lower { UsingHead, using_head }
 import .number_lower { number_lower_in_place }
+import .compound_lower { compound_lower_in_place }
 import .match_value { match_value_in_place }
 import .bytebuf { ByteBuf, bb_new, bb_free, bb_putc, bb_puts, bb_put_i32, bb_put_span }
 
@@ -138,7 +139,11 @@ const EA_OPEN: i32 = 32
 # after a message when src has no room.
 export function each_lower_in_place(src: ptr<u8>, n0: i32, cap: i32) -> i32 {
     number_lower_in_place(src, n0)
-    let n: i32 = match_value_in_place(src, n0, cap)
+    let n1: i32 = compound_lower_in_place(src, n0, cap)
+    if n1 < 0 {
+        return n1
+    }
+    let n: i32 = match_value_in_place(src, n1, cap)
     if n < 0 {
         return n
     }

@@ -1,0 +1,34 @@
+# A span whose items are arrays, over a list, a local, a field and a literal.
+import std.list { List }
+type V = array<f64, 3>
+struct Rows { r: array<V, 2> }
+function total(rows: &[V]) -> f64 {
+    let mut t = 0.0
+    for r in rows { for x in r { t += x } }
+    return t
+}
+function bump(rows: &mut [V]) { for i in 0..len(rows) { rows[i][0] += 100.0 } }
+function main() -> i32 {
+    let mut xs: List<V> = List.new()
+    for i in 0..4 { let f = i as f64 xs.push([f, f * 2.0, f * 3.0]) }
+    xs.reverse()
+    for x in xs { print(x[0], x[2], "") }
+    println("")
+    println(total(xs.items()))
+    bump(xs.items_mut())
+    println(xs[0][0], xs[3][0])
+    let mut y = xs[1]
+    y[0] = -1.0
+    println(y[0], xs[1][0])
+    xs[2] = y
+    y[1] = 77.0
+    println(xs[2][0], xs[2][1])
+    let mut g: array<V, 2> = [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]
+    println(total(g), total([[1.0, 1.0, 1.0], y]))
+    bump(g)
+    println(g[0][0], g[1][0])
+    let mut s = Rows { r: g }
+    bump(s.r)
+    println(s.r[1][0], g[1][0])
+    return 0
+}

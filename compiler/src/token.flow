@@ -53,6 +53,11 @@ export const TOK_PIPELINE: i32 = 48
 # A claim reference: `«Domain» «operation» «facet»` or `Domain/op.facet`.
 export const TOK_CLAIM: i32 = 49
 export const TOK_QUESTION: i32 = 50
+export const TOK_AMP_EQ: i32 = 51
+export const TOK_BAR_EQ: i32 = 52
+export const TOK_CARET_EQ: i32 = 53
+export const TOK_SHL_EQ: i32 = 54
+export const TOK_SHR_EQ: i32 = 55
 
 export const KW_LET: i32 = 1
 export const KW_FUNCTION: i32 = 2

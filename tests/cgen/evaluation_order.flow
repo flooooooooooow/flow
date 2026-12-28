@@ -1,0 +1,22 @@
+# Operands, arguments and fields are worked out as they are written.
+let mut n: i32 = 0
+function next() -> i32 { n += 1 return n }
+function f(a: i32, b: i32, c: i32) -> i32 { return a * 100 + b * 10 + c }
+struct T { a: i32, b: i32, c: i32 }
+struct Q { v: i32 }
+impl Q { function add(self, a: i32, b: i32) -> i32 { return self.v * 100 + a * 10 + b } }
+function q() -> Q { return Q { v: next() } }
+function main() -> i32 {
+    println(f(next(), next(), next())) n = 0
+    let t = T { a: next(), b: next(), c: next() } println(t.a, t.b, t.c) n = 0
+    let u = T { c: next(), a: next(), b: next() } println(u.a, u.b, u.c) n = 0
+    println(q().add(next(), next())) n = 0
+    println(next() - next() * next()) n = 0
+    let a = [next(), next(), next()] println(a[0], a[1], a[2]) n = 0
+    println(next(), next(), next()) n = 0
+    let mut b = [0, 0, 0, 0, 0] b[next()] = next() println(b[1], b[2]) n = 0
+    println("" + next() + "," + next() + "," + next()) n = 0
+    let g = |x: i32, y: i32| -> i32 { return x * 10 + y }
+    println(g(next(), next())) n = 0
+    return 0
+}

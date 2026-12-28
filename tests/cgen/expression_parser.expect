@@ -1,0 +1,8 @@
+exit 0
+stdout 1 + 2 * 3 = 7.000000
+stdout (1 + 2) * 3 = 9.000000
+stdout x / 8 - 1 = -0.500000
+stdout 2 * (3 -> expected )
+stdout y -> unknown name y
+stdout 1 $ 2 -> bad character at 2
+stdout 1 2 -> extra input

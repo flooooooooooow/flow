@@ -1,8 +1,7 @@
 # std.strings: slices, searches, splits and the Text buffer.
 import std.strings {
     Text, compare, contains, ends_with, find, find_from, join, lines, lower, pad_left, pad_right, repeat, replace,
-    same_word, slice, split, starts_with, trim, upper
-}
+    same_word, slice, split, starts_with, trim, upper, to_float, to_int }
 
 function main() -> i32 {
     println(slice("abcdef", 2, 4), slice("abc", -3, 99), "[" + slice("abc", 3, 1) + "]")
@@ -25,5 +24,6 @@ function main() -> i32 {
     println(out.view(), out.len)
     out.clear()
     println("[" + out.view() + "]")
+    println(to_int(" -42 ").value_or(1), to_int("4x").value_or(7), to_int("").is_some(), to_float("2.5e1").value_or(0.0), to_float("x").is_some())
     return 0
 }

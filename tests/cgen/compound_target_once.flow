@@ -1,0 +1,41 @@
+# A call in the target of `+=` and its kin runs once.
+import std.list { List }
+import std.option { Option }
+struct C { n: i32, xs: array<i32, 4> }
+impl C { function next(&self) -> i32 { self.n += 1 return self.n - 1 } }
+let mut calls: i32 = 0
+function at() -> i32 { calls += 1 return 1 }
+function box(p: ptr<C>) -> ptr<C> { calls += 1 return p }
+function show(h: &mut [i32]) { h[at()] += 1 println("shown", h[1]) }
+function main() -> i32 {
+    let mut c = C { n: 0, xs: [0; 4] }
+    let mut h = [0, 0, 0, 0]
+    h[c.next()] += 5
+    println(c.n, h[0], h[1])
+    c.xs[at()] += 2
+    println(calls, c.xs[1])
+    box(&c).n += 10
+    println(calls, c.n)
+    let mut g = [[1, 2], [3, 4]]
+    g[at()][at()] *= 5
+    println(calls, g[1][1])
+    if c.n > 0 { h[at()] -= 1 }
+    println(calls, h[1])
+    match h[1] { -1 => h[at()] += 6, _ => println("no") }
+    match h[1] {
+        5 => h[at()] *= 2
+        _ => println("no")
+    }
+    (*box(&c)).n -= 1
+    println(calls, h[1], c.n)
+    show(h)
+    let mut xs: List<i32> = List.new()
+    xs.push(3)
+    xs.push(4)
+    xs.items_mut()[at()] += 5
+    h[xs.get(0).value_or(0) - at()] += h[at()]   # both sides
+    println(calls, xs.items()[1], h[2])
+    let s = "a[f()] += 1"
+    println(s)
+    return 0
+}

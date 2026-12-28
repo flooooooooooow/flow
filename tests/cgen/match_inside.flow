@@ -31,6 +31,8 @@ function main() -> i32 {
             _ => "none"
         }
     )
+    let p = P { x: 3, y: match k { 1 => 9, _ => 0 } }
+    println(p.x, p.y, two(P { x: match k { 1 => 6, _ => 0 }, y: 1 }.x, 5))
     let say = || -> void { println("said", match k { 1 => "one", _ => "more" }) }
     say()
     return 0

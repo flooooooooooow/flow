@@ -140,6 +140,9 @@ impl<T> List<T> {
     # The items as a span, for `for x in` and for functions that take one.
     function items(self) -> &[T] { return self.data[0..self.len] }
 
+    # The same span, to change the values in place.
+    function items_mut(&self) -> &mut [T] { return self.data[0..self.len] }
+
     function reverse(&self) {
         for i in 0..self.len / 2 {
             let x: T = self.data[i]

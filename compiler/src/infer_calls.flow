@@ -25,7 +25,7 @@ import .ast {
     AST_ASSIGN, AST_RETURN, AST_TRY, flowc_ast_try_operand
 }
 import .token {
-    TOK_MINUS, TOK_PLUS, TOK_STAR, TOK_AMP, TOK_BANG, TOK_EQEQ, TOK_NE, TOK_LT, TOK_LE, TOK_GT, TOK_GE,
+    TOK_IN, TOK_MINUS, TOK_PLUS, TOK_STAR, TOK_AMP, TOK_BANG, TOK_EQEQ, TOK_NE, TOK_LT, TOK_LE, TOK_GT, TOK_GE,
     TOK_AMPAMP, TOK_BARBAR
 }
 import .src_scan {
@@ -698,10 +698,11 @@ function ic_decl(m: ptr<CallMods>, ns: i32, ne: i32, pos: i32) -> i32 {
 
 function ic_expr(m: ptr<CallMods>, e: i32, depth: i32) -> string
 function ic_lit_args(m: ptr<CallMods>, e: i32, depth: i32) -> string
-function ic_array_type(m: ptr<CallMods>, e: i32) -> string
 function ic_match_type(m: ptr<CallMods>, d: i32, depth: i32) -> string
 function ic_items_type(m: ptr<CallMods>, have: string) -> string
 function ic_params_text(m: ptr<CallMods>, d: i32) -> string
+function ic_array_type(m: ptr<CallMods>, e: i32) -> string
+function ic_stored(m: ptr<CallMods>, e: i32, depth: i32) -> string
 function ic_fn_around(m: ptr<CallMods>, at: i32) -> i32
 function ic_stored(m: ptr<CallMods>, e: i32, depth: i32) -> string
 function ic_ret_start(t: string) -> i32
@@ -860,12 +861,14 @@ function ic_bind_call(m: ptr<CallMods>, e: i32, k: i32, d: i32, b: ptr<Binds>, d
             if ic_literal(m, arg) == want {
                 let t: i32 = m[0].arena[k].nodes[pa].a
                 let mut decided: bool = false
-                if want != 0 and t != AST_NONE {
+                # `[1, 2]` for a parameter of type T is an array.
+                let list: bool = m[0].arena[0].nodes[arg].kind == AST_ARRAY_LIT and t != AST_NONE and m[0].arena[k].nodes[t].a == AST_NONE and ic_find(b, ic_name(m, k, t)) >= 0
+                if (want != 0 or list) and t != AST_NONE {
                     let at: i32 = ic_find(b, ic_name(m, k, t))
                     decided = at >= 0 and sem_s_len(b[0].ty[at]) > 0
                 }
                 if decided == false {
-                    let mut have: string = ic_expr(m, arg, depth + 1)
+                    let mut have: string = if list { ic_array_type(m, arg) } else { ic_expr(m, arg, depth + 1) }
                     if pa == m[0].arena[k].nodes[d].a and arg == ic_receiver(m, e) {
                         have = ic_self_type(m, k, d, have)
                     } elif ic_is_ptr(have) and ic_names_dyn(ic_want(m, arg)) {
@@ -1015,7 +1018,8 @@ function ic_expr(m: ptr<CallMods>, e: i32, depth: i32) -> string {
         return if op == TOK_MINUS { t } else { "" }
     }
     if kind == AST_ARRAY_LIT {
-        let el: string = ic_expr(m, a, depth + 1)
+        let rows: bool = a != AST_NONE and m[0].arena[0].nodes[a].kind == AST_ARRAY_LIT
+        let el: string = if rows { ic_array_type(m, a) } else { ic_expr(m, a, depth + 1) }
         return if sem_s_len(el) > 0 { "&[" + el + "]" } else { "" }
     }
     if kind == AST_STRUCT_LIT {
@@ -2145,6 +2149,30 @@ function ic_span_args(m: ptr<CallMods>, i: i32, w: ptr<IcEdits>) {
     }
 }
 
+# The same for `f(xs)` with f a closure or a stored function, which the
+# backends call with what they are given.
+function ic_span_stored(m: ptr<CallMods>, i: i32, w: ptr<IcEdits>) {
+    let recv: i32 = ic_receiver(m, i)
+    let mut mod: i32 = 0
+    if recv == AST_NONE and m[0].arena[0].nodes[i].c == AST_NONE and ic_callee(m, i, &mod) != AST_NONE {
+        return
+    }
+    let sig: string = ic_stored(m, i, 0)
+    let mut arg: i32 = m[0].arena[0].nodes[i].a
+    if recv != AST_NONE {
+        arg = m[0].arena[0].nodes[recv].next
+    }
+    let mut at: i32 = 1
+    while arg != AST_NONE and at < sem_s_len(sig) {
+        let e: i32 = ic_type_end(sig, at)
+        if ic_wants_span(sem_s_slice(sig, at, e)) and m[0].arena[0].nodes[arg].kind != AST_ARRAY_LIT {
+            ic_as_span(m, arg, w)
+        }
+        at = if sem_s_byte(sig, e) == 44 { e + 2 } else { sem_s_len(sig) }
+        arg = m[0].arena[0].nodes[arg].next
+    }
+}
+
 # `xs.len` with xs an array is `len(xs)`.
 function ic_array_len(m: ptr<CallMods>, e: i32, w: ptr<IcEdits>) {
     let ns: i32 = m[0].arena[0].nodes[e].name_start
@@ -2312,16 +2340,35 @@ function ic_stored(m: ptr<CallMods>, e: i32, depth: i32) -> string {
     return if sem_s_starts(t, "(") { t } else { "" }
 }
 
+# Whether call e of a function of type sig has a list where a span is wanted.
+function ic_lists_span(m: ptr<CallMods>, e: i32, sig: string) -> bool {
+    let mut arg: i32 = m[0].arena[0].nodes[e].a
+    let mut at: i32 = 1
+    while arg != AST_NONE and at < sem_s_len(sig) {
+        let end: i32 = ic_type_end(sig, at)
+        if m[0].arena[0].nodes[arg].kind == AST_ARRAY_LIT and ic_wants_span(sem_s_slice(sig, at, end)) {
+            return true
+        }
+        at = if sem_s_byte(sig, end) == 44 { end + 2 } else { sem_s_len(sig) }
+        arg = m[0].arena[0].nodes[arg].next
+    }
+    return false
+}
+
 # Write `x.f(1)` and `fs[0](1)` as calls of a function that calls its first
 # argument. False when e is another call.
 function ic_stored_call(m: ptr<CallMods>, e: i32, w: ptr<IcEdits>) -> bool {
     let recv: i32 = ic_receiver(m, e)
     let base: i32 = m[0].arena[0].nodes[e].c
     let mut k: i32 = 0
-    if (recv == AST_NONE and base == AST_NONE) or (base == AST_NONE and ic_callee(m, e, &k) != AST_NONE) {
+    if base == AST_NONE and ic_callee(m, e, &k) != AST_NONE {
         return false
     }
     let sig: string = ic_stored(m, e, 0)
+    # The backends call a name themselves, except with a list for a span.
+    if recv == AST_NONE and base == AST_NONE and ic_lists_span(m, e, sig) == false {
+        return false
+    }
     if sem_s_len(sig) == 0 {
         return false
     }
@@ -2337,7 +2384,7 @@ function ic_stored_call(m: ptr<CallMods>, e: i32, w: ptr<IcEdits>) -> bool {
     if sem_s_len(maker) == 0 or src[open] != 40 {
         return false
     }
-    let args: i32 = if base == AST_NONE { m[0].arena[0].nodes[recv].next } else { m[0].arena[0].nodes[e].a }
+    let args: i32 = if recv != AST_NONE and base == AST_NONE { m[0].arena[0].nodes[recv].next } else { m[0].arena[0].nodes[e].a }
     ic_edit(w, scan_operand_start(src, scan_before(src, open) + 1), 0, open, maker + "(")
     ic_edit(w, open, 1, open, if args == AST_NONE { "" } else { ", " })
     return true
@@ -2386,7 +2433,13 @@ function ic_dyn_value(m: ptr<CallMods>, e: i32, w: ptr<IcEdits>) {
     }
 }
 
-# A function's name in a list or an `if` value. It becomes a call that gives
+# Whether d is `let f = |x| ...`: the C backend keeps a plain function there.
+function ic_holds_fn(m: ptr<CallMods>, d: i32) -> bool {
+    let v: i32 = m[0].arena[0].nodes[d].b
+    return m[0].arena[0].nodes[d].kind == AST_LET and m[0].arena[0].nodes[d].a == AST_NONE and v != AST_NONE and m[0].arena[0].nodes[v].kind == AST_FN
+}
+
+# A function's name, or that of a closure, in a list or an `if` value. It becomes a call that gives
 # back its argument, so the backends see a value of the function type there.
 function ic_fn_value(m: ptr<CallMods>, e: i32, w: ptr<IcEdits>) {
     if e == AST_NONE or m[0].arena[0].nodes[e].kind != AST_IDENT {
@@ -2394,7 +2447,8 @@ function ic_fn_value(m: ptr<CallMods>, e: i32, w: ptr<IcEdits>) {
     }
     let ns: i32 = m[0].arena[0].nodes[e].name_start
     let ne: i32 = m[0].arena[0].nodes[e].name_end
-    if ic_decl(m, ns, ne, m[0].arena[0].nodes[e].start) != AST_NONE {
+    let d: i32 = ic_decl(m, ns, ne, m[0].arena[0].nodes[e].start)
+    if d != AST_NONE and ic_holds_fn(m, d) == false {
         return
     }
     let sig: string = ic_expr(m, e, 0)
@@ -2500,6 +2554,7 @@ export function flowc_infer_calls(m: ptr<CallMods>, src: ptr<u8>, n: i32, cap: i
         let kind: i32 = m[0].arena[0].nodes[i].kind
         if kind == AST_CALL {
             ic_span_args(m, i, w)
+            ic_span_stored(m, i, w)
         }
         if kind == AST_CALL and ic_plain_call(m, i, w) == false and ic_stored_call(m, i, w) == false and ic_items_len(m, i, w) == false {
             let args: string = ic_call_args(m, i)
@@ -2509,6 +2564,9 @@ export function flowc_infer_calls(m: ptr<CallMods>, src: ptr<u8>, n: i32, cap: i
         }
         if kind == AST_FOR {
             ic_items_for(m, i, w)
+        }
+        if kind == AST_BINOP and m[0].arena[0].nodes[i].ival == TOK_IN and m[0].nim > 0 {
+            let _done: bool = ic_to_items(m, m[0].arena[0].nodes[i].b, w)
         }
         if kind == AST_INDEX and m[0].arena[0].nodes[i].ival == 0 {
             ic_items_index(m, i, w, false)

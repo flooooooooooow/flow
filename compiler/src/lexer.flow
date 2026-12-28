@@ -11,6 +11,7 @@ import .token {
     TOK_ERROR, TOK_AMP, TOK_FATARROW, TOK_TILDE, TOK_AT, TOK_BAR, TOK_CARET,
     TOK_SHL, TOK_SHR, TOK_PIPELINE, TOK_CLAIM, TOK_QUESTION,
     TOK_PLUS_EQ, TOK_MINUS_EQ, TOK_STAR_EQ, TOK_SLASH_EQ, TOK_PERCENT_EQ,
+    TOK_AMP_EQ, TOK_BAR_EQ, TOK_CARET_EQ, TOK_SHL_EQ, TOK_SHR_EQ,
     KW_LET, KW_FUNCTION, KW_RETURN, KW_IF, KW_ELSE, KW_WHILE, KW_FOR, KW_IN, KW_TO,
     KW_STRUCT, KW_MUT, KW_EXTERN, KW_TRUE, KW_FALSE, KW_NULL, KW_IMPORT, KW_EXPORT,
     KW_BREAK, KW_CONTINUE, KW_CONST, KW_AS, KW_AND, KW_OR, KW_MATCH, KW_ELIF,
@@ -457,14 +458,28 @@ export function flowc_lexer_next(lex: ptr<Lexer>) -> Token {
     if c == 60 and n1 == 60 {
         flowc_lexer_bump(lex)
         flowc_lexer_bump(lex)
+        if lex[0].pos < lex[0].len and lex[0].input[lex[0].pos] == 61 {
+            flowc_lexer_bump(lex)
+            return flowc_make_tok(TOK_SHL_EQ, 0, start, start + 3, line, col)
+        }
         return flowc_make_tok(TOK_SHL, 0, start, start + 2, line, col)
     }
     if c == 62 and n1 == 62 {
         flowc_lexer_bump(lex)
         flowc_lexer_bump(lex)
+        if lex[0].pos < lex[0].len and lex[0].input[lex[0].pos] == 61 {
+            flowc_lexer_bump(lex)
+            return flowc_make_tok(TOK_SHR_EQ, 0, start, start + 3, line, col)
+        }
         return flowc_make_tok(TOK_SHR, 0, start, start + 2, line, col)
     }
-    # Compound assignments: +=, -=, *=, /=, %=
+    # Compound assignments: +=, -=, *=, /=, %=, &=, |=, ^=
+    if n1 == 61 and (c == 38 or c == 124 or c == 94) {
+        flowc_lexer_bump(lex)
+        flowc_lexer_bump(lex)
+        let kind: i32 = if c == 38 { TOK_AMP_EQ } else { if c == 124 { TOK_BAR_EQ } else { TOK_CARET_EQ } }
+        return flowc_make_tok(kind, 0, start, start + 2, line, col)
+    }
     if c == 43 and n1 == 61 {
         flowc_lexer_bump(lex)
         flowc_lexer_bump(lex)

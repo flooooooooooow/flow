@@ -1,0 +1,18 @@
+# A struct may have the name that a library type gives a type parameter.
+import std.list { List }
+import std.map { Map }
+
+struct K { x: i32 }
+struct V { y: i32 }
+struct T { z: i32 }
+
+function main() -> i32 {
+    let mut m: Map<string, V> = Map.new()
+    m.set("ab", V { y: 3 })
+    let mut l: List<K> = List.new()
+    l.push(K { x: 4 })
+    let mut ts: List<T> = List.new()
+    ts.push(T { z: 5 })
+    println(m.has("ab"), l.at(0).x, ts.at(0).z, m.len)
+    return 0
+}

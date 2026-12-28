@@ -1,0 +1,9 @@
+exit 0
+stdout and 2
+stdout THE 1
+stdout The 1
+stdout bird 1
+stdout cat 1
+stdout dog 1
+stdout the 1
+stdout 4 4 10

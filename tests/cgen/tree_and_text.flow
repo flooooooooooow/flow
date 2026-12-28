@@ -1,0 +1,60 @@
+# A tree in a list, text to numbers, a hash and a binary search.
+import std.list { List }
+import std.strings { split, join, upper, to_int }
+struct Node { key: i32, left: i32, right: i32 }
+struct Tree { nodes: List<Node>, root: i32 }
+impl Tree {
+    function new() -> Tree { return Tree { nodes: List.new(), root: -1 } }
+    function add(&self, key: i32) {
+        let id = self.nodes.len
+        self.nodes.push(Node { key: key, left: -1, right: -1 })
+        if self.root < 0 { self.root = id return }
+        let mut at = self.root
+        while true {
+            let n = self.nodes[at]
+            if key < n.key {
+                if n.left < 0 { self.nodes[at].left = id return }
+                at = n.left
+            } else {
+                if n.right < 0 { self.nodes[at].right = id return }
+                at = n.right
+            }
+        }
+    }
+    function walk(self, at: i32, out: ptr<List<i32>>) {
+        if at < 0 { return }
+        self.walk(self.nodes[at].left, out)
+        out.push(self.nodes[at].key)
+        self.walk(self.nodes[at].right, out)
+    }
+    function depth(self, at: i32) -> i32 {
+        if at < 0 { return 0 }
+        let l = self.depth(self.nodes[at].left)
+        let r = self.depth(self.nodes[at].right)
+        return 1 + if l > r { l } else { r }
+    }
+}
+function fnv(s: string) -> u64 {
+    let mut h: u64 = 14695981039346656037
+    for i in 0..len(s) { h = (h ^ (s[i] as u64)) * 1099511628211 }
+    return h
+}
+function gcd(a: i64, b: i64) -> i64 { return if b == 0 { a } else { gcd(b, a % b) } }
+function main() -> i32 {
+    let mut t = Tree.new()
+    for w in split("5 3 8 1 4 9 7", " ") { t.add(to_int(w).value_or(0) as i32) }
+    let mut out: List<i32> = List.new()
+    t.walk(t.root, &out)
+    for x in out { print(x, "") }
+    println("depth", t.depth(t.root))
+    println(fnv("hello"), fnv("") % 1000, gcd(1071, 462))
+    let words = split("the quick brown fox", " ")
+    let mut up: List<string> = List.new()
+    for w in words { if len(w) > 3 { up.push(upper(w)) } }
+    println(join(up.items(), "+"))
+    let mut lo = 0
+    let mut hi = out.len
+    while lo < hi { let mid = (lo + hi) / 2 if out[mid] < 7 { lo = mid + 1 } else { hi = mid } }
+    println(lo, out[lo])
+    return 0
+}

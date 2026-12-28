@@ -33,6 +33,7 @@ function main() -> i32 {
 | `at(i)`, `set(i, x)`, `ref(i)` | Read, write or point at an item. The program stops when `i` is outside the list |
 | `get(i)`, `first()`, `last()` | An `Option` with the item |
 | `items()` | The items as a span, for `for x in` and for functions that take one |
+| `items_mut()` | The same span, to change the items in place or sort them |
 | `map(f)`, `filter(f)` | A new list |
 | `fold(start, f)`, `index_where(f)` | One value |
 | `sort(before)`, `reverse()` | Change the order in place. Equal items keep theirs |
@@ -167,6 +168,23 @@ function main() -> i32 {
 The functions are `length`, `byte_at`, `slice`, `find`, `find_from`, `contains`, `starts_with`,
 `ends_with`, `trim`, `upper`, `lower`, `same_word`, `compare`, `split`, `lines`, `join`, `replace`,
 `repeat`, `pad_left`, `pad_right`, `is_space`, `is_digit` and `is_letter`.
+
+`to_int` and `to_float` read a number. The answer is an `Option`, `None` when the text is anything
+else:
+
+```flow
+import std.strings { to_int }
+import std.option { Option }
+
+function main() -> i32 {
+    match to_int(" 42 ") {
+        Option.Some(n) => println(n + 1)        # 43
+        Option.None => println("not a number")
+    }
+    println(to_int("4x").value_or(0))           # 0
+    return 0
+}
+```
 
 `Text` builds a string piece by piece: `add`, `add_byte`, `add_int`, `add_float`, `fill`, `clear`.
 `view()` reads the text until the next change. `copy()` makes a string of its own. `free()` gives the

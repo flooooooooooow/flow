@@ -1,0 +1,7 @@
+exit 0
+stdout 7 2 8 9 4
+stdout 7
+stdout 11
+stdout 6
+stdout 11 15
+stdout 7
