@@ -1038,9 +1038,12 @@ function run_case_inner(ctx: ptr<Ctx>, o: ptr<Opts>, source: string, backend: st
     }
     let out_path: string = ctx.scratch + "/out"
     let err_path: string = ctx.scratch + "/err"
-    let compiled: Proc = spawn(&cmd, "", o.host, out_path, err_path, o.timeout)
+    # --timeout is for the test. A short one must not fail a compile that a busy
+    # machine slows down.
+    let compile_limit: f64 = if o.timeout > 60.0 { o.timeout } else { 60.0 }
+    let compiled: Proc = spawn(&cmd, "", o.host, out_path, err_path, compile_limit)
     if compiled.timed_out {
-        return fail_result("compile", "compile timed out after " + fmt_g(o.timeout) + "s", started)
+        return fail_result("compile", "compile timed out after " + fmt_g(compile_limit) + "s", started)
     }
     let executable: string = join_path(ctx.build_dir, stem(program[0]))
     if compiled.code != 0 or not is_file(executable) {
@@ -1110,7 +1113,7 @@ function print_help() {
     out(usage())
     out("\nDiscover, compile and run tests in the current Flow project.\n\npositional arguments:\n  paths                 test files/directories; defaults to [test].paths or\n                        tests/\n\n")
     out("options:\n  -h, --help            show this help message and exit\n  --filter FILTER, -f FILTER\n                        substring or glob matched against file::test name\n  --list                list discovered cases without compiling\n  --backend {c,mlir,all}\n")
-    out("  --sanitize SANITIZE   ub, asan, tsan, or a comma-separated combination\n  --profile {safety,flight}\n  --host {flowc,python,auto}\n                        override FLOW_HOST for compilation\n  --timeout TIMEOUT     per compile/run timeout in seconds\n  --fail-fast\n  --keep                keep generated native-test wrappers/artifacts\n  -v, --verbose\n")
+    out("  --sanitize SANITIZE   ub, asan, tsan, or a comma-separated combination\n  --profile {safety,flight}\n  --host {flowc,python,auto}\n                        override FLOW_HOST for compilation\n  --timeout TIMEOUT     seconds a test may run; compiling gets at least 60\n  --fail-fast\n  --keep                keep generated native-test wrappers/artifacts\n  -v, --verbose\n")
 }
 
 function arg_error(msg: string) {

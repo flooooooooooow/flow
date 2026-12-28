@@ -182,7 +182,7 @@ flow test --fail-fast
 flow test -v
 ```
 
-The timeout applies independently to compilation and execution of each case. `-v` prints output even for passing tests. Generated isolation wrappers are removed automatically; `--keep` retains them for debugging.
+The timeout applies to the execution of each case. Compiling a case has a limit of its own: 60 seconds, or the timeout when that is longer. `-v` prints output even for passing tests. Generated isolation wrappers are removed automatically; `--keep` retains them for debugging.
 
 ## Project vs compiler-repository tests
 

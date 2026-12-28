@@ -4,6 +4,10 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- Compiler: a program gives the same MLIR and C names wherever its folder is. They used to be made
+  from the full path of each module. `parity_mlir` compares a program with a copy in another folder.
+- `flow test --timeout` limits the test. Compiling a case has its own limit of at least 60 seconds,
+  so a busy machine no longer fails a test with a short timeout.
 - Compiler: a function kept in a field, a list or an array can be called where it is, `x.run(1)` and
   `ops[0](1, 2)`. Covered by `tests/cgen/stored_functions.flow`.
 - Compiler: `for x in xs`, `len(xs)` and `xs[i]` work on a `List`, and `xs[i]` can be written to.

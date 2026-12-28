@@ -2870,15 +2870,45 @@ function flowc_module_decls(path: string, src: ptr<u8>, n: i32) -> ptr<ModuleDec
     return d
 }
 
-# A number that tells the module at path from the others, for names.
+# A number that tells the module at path from the others, for names. It is made
+# from the path as seen from the program's first file, so a program gives the
+# same names wherever its folder is.
 function flowc_path_tag(path: string) -> i32 {
-    let p: ptr<u8> = path as ptr<u8>
+    let mut p: ptr<u8> = flowc_resolve_abspath(path as ptr<u8>)
+    if p == null {
+        p = flowc_strdup(path) as ptr<u8>
+    }
     let mut h: i32 = 17
     let mut i: i32 = 0
+    if flowc_program_entry != null {
+        let mut e: ptr<u8> = flowc_resolve_abspath(flowc_program_entry)
+        if e == null {
+            e = flowc_strdup(flowc_program_entry as string) as ptr<u8>
+        }
+        # i goes past the folders both share.
+        let mut k: i32 = 0
+        while p[k] != 0 and p[k] == e[k] {
+            k = k + 1
+            if p[k - 1] == 47 {
+                i = k
+            }
+        }
+        # Each folder left in the entry's path is one step up.
+        k = i
+        while e[k] != 0 {
+            if e[k] == 47 {
+                h = h * 31 + 46
+            }
+            h = h % 16777213
+            k = k + 1
+        }
+        free(e)
+    }
     while p[i] != 0 {
         h = (h * 31 + (p[i] as i32)) % 16777213
         i = i + 1
     }
+    free(p)
     return h
 }
 

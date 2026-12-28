@@ -791,6 +791,31 @@ function check_corpus() -> i32 {
     return corpus_fail
 }
 
+# 3. The names flowc makes up hold for a program wherever its folder is: a
+# copy in another folder gives the same MLIR. Returns the failures.
+function check_moved() -> i32 {
+    let f: string = "tests/cgen/dyn_trait.flow"
+    let dir: string = WORK + "/moved/two/down"
+    mkdir_p_or_exit(dir + "/lib")
+    let _a: bool = copy_file(f, dir + "/dyn_trait.flow")
+    let _b: bool = copy_file("tests/cgen/lib/shapes_lib.flow", dir + "/lib/shapes_lib.flow")
+    let here: string = WORK + "/moved/here"
+    let there: string = WORK + "/moved/there"
+    if flowc_emit(f, here + ".mlir", "") != 0 or flowc_emit(dir + "/dyn_trait.flow", there + ".mlir", "") != 0 {
+        errln("FAIL " + f + ": flowc rejected it, or its copy in another folder")
+        return 1
+    }
+    norm_to(here + ".mlir", here + ".norm")
+    norm_to(there + ".mlir", there + ".norm")
+    if not same_bytes(here + ".norm", there + ".norm") {
+        errln("FAIL " + f + ": its MLIR changes with the folder the program is in")
+        show_diff(here + ".norm", there + ".norm", 10)
+        return 1
+    }
+    outln("moved program: same MLIR")
+    return 0
+}
+
 function main() -> i32 {
     ROOT_P = gl_enter_root() as ptr<u8>
     let args: ptr<ProcStrs> = proc_args()
@@ -947,6 +972,7 @@ function main() -> i32 {
         outln("fixtures (run): skipped, mlir-opt not found (brew install llvm)")
     }
 
+    fail = fail + check_moved()
     fail = fail + check_corpus()
 
     if s_eq(mode, "--python") {
