@@ -1,4 +1,4 @@
-# Blood's float-parse workload (benches/float-url in blood-lang/blood-bench).
+# Blood's float-parse workload (benches/float-url in anomalyco/blood-benchmarks).
 #
 # Reads the file once, parses every line with std.float_parse, and prints
 # the count, the XOR and the sum of the IEEE-754 bits. Two parsers print the
@@ -6,6 +6,10 @@
 # lines and its line is
 #
 #   count=2000000 xor=5c110f6cea553dbc sum=a3edabd2dfc01758
+#
+# The loop reads a number where the last one ended and expects a newline
+# after it, so no line is searched for its end first. fast_float's driver
+# has the same shape in Blood's FAST_FLOAT_STREAM build.
 #
 # Run: flow run benchmarks/blood/float_parse.flow -- FILE [ITERS]
 import "stdlib/float_parse.flow"
@@ -41,24 +45,28 @@ function main() -> i32 {
     while it < iters {
         let mut at: i64 = 0
         while at < n {
-            let nl: ptr<u8> = memchr(&buf[at], 10, n - at)
-            let mut end: i64 = n
-            if nl != null {
-                end = (nl as i64) - (buf as i64)
+            if buf[at] == 10 {
+                at = at + 1
+                continue
             }
-            if end > at {
-                let mut v: f64 = 0.0
-                if float_parse(&buf[at], end - at, &v) != end - at {
-                    errs = errs + 1
+            let mut v: f64 = 0.0
+            let used: i64 = float_parse(&buf[at], n - at, &v)
+            if used == 0 or (at + used < n and buf[at + used] != 10) {
+                errs = errs + 1
+                let nl: ptr<u8> = memchr(&buf[at], 10, n - at)
+                if nl == null {
+                    at = n
                 } else {
-                    let mut bits: u64 = 0
-                    memcpy((&bits) as ptr<void>, (&v) as ptr<void>, 8)
-                    xsum = xsum ^ bits
-                    wsum = wsum + bits
-                    count = count + 1
+                    at = (nl as i64) - (buf as i64) + 1
                 }
+                continue
             }
-            at = end + 1
+            let mut bits: u64 = 0
+            memcpy((&bits) as ptr<void>, (&v) as ptr<void>, 8)
+            xsum = xsum ^ bits
+            wsum = wsum + bits
+            count = count + 1
+            at = at + used + 1
         }
         it = it + 1
     }

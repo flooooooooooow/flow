@@ -12,8 +12,8 @@
 # one digit has to come before the exponent. `inf` and `nan` are not read.
 #
 # The result is the double nearest the decimal value, ties to even: the same
-# bits as strtod. Up to 19 significant digits take no branch on the data
-# beyond the digit loop:
+# bits as strtod. The fraction is read eight digits at a time. Up to 19
+# significant digits need no fallback:
 #
 #   1. When the digits fit in 2^53 and the power of ten is between -22 and
 #      22, both are exact doubles and one multiply or divide is correctly
@@ -764,50 +764,6 @@ function fp_eight(v: u64) -> u64 {
     return (((a & 0x000000FF000000FF) * 0x000F424000000064) + (((a >> 16) & 0x000000FF000000FF) * 0x0000271000000001)) >> 32
 }
 
-# Reads the digits at p[i] onward into w[0], up to eight at a time, and
-# returns the index after the last one. A word that ends inside the n bytes
-# is loaded from the last eight bytes and shifted, so no byte past n is
-# read.
-@always_inline
-function fp_digits(p: ptr<u8>, n: i64, from: i64, w: ptr<u64>) -> i64 {
-    let mut i: i64 = from
-    let mut acc: u64 = w[0]
-    while i < n {
-        let left: i64 = n - i
-        let mut v: u64 = 0
-        if left >= 8 {
-            v = fp_load8(&p[i])
-        } elif n >= 8 {
-            v = fp_load8(&p[n - 8]) >> (8 * (8 - left))
-        } else {
-            while i < n {
-                let d: u64 = (p[i] as u64) - 48
-                if d > 9 {
-                    break
-                }
-                acc = acc * 10 + d
-                i = i + 1
-            }
-            break
-        }
-        # The high bit of each byte that is not a digit.
-        let t: u64 = ((v + 0x4646464646464646) | (v - 0x3030303030303030)) & 0x8080808080808080
-        if t == 0 {
-            acc = acc * 100000000 + fp_eight(v - 0x3030303030303030)
-            i = i + 8
-        } else {
-            let k: i64 = fp_ctz(t) >> 3
-            if k > 0 {
-                acc = acc * FP_TEN[k] + fp_eight((v - 0x3030303030303030) << (64 - 8 * k))
-                i = i + k
-            }
-            break
-        }
-    }
-    w[0] = acc
-    return i
-}
-
 # float_bits_from_decimal: the bits of the double nearest w * 10^q, sign clear. w is at most 19
 # digits.
 @always_inline
@@ -945,6 +901,7 @@ function fp_many_digits(p: ptr<u8>, used: i64, from: i64, to: i64, e: i64, neg: 
 
 # Reads the number at the start of the n bytes at p into out. Returns the
 # bytes used, or 0 when no number starts there.
+@always_inline
 export function float_parse(p: ptr<u8>, n: i64, out: ptr<f64>) -> i64 {
     let mut i: i64 = 0
     let mut neg: bool = false
@@ -954,12 +911,45 @@ export function float_parse(p: ptr<u8>, n: i64, out: ptr<f64>) -> i64 {
     }
     let from: i64 = i
     let mut w: u64 = 0
-    i = fp_digits(p, n, i, &w)
+    while i < n {
+        let d: u64 = (p[i] as u64) - 48
+        if d > 9 {
+            break
+        }
+        w = w * 10 + d
+        i = i + 1
+    }
     let mut digits: i64 = i - from
     let mut q: i64 = 0
     if i < n and p[i] == 46 {
-        let frac: i64 = i + 1
-        i = fp_digits(p, n, frac, &w)
+        i = i + 1
+        let frac: i64 = i
+        while i + 8 <= n {
+            let v: u64 = fp_load8(&p[i])
+            if (((v + 0x4646464646464646) | (v - 0x3030303030303030)) & 0x8080808080808080) != 0 {
+                break
+            }
+            w = w * 100000000 + fp_eight(v - 0x3030303030303030)
+            i = i + 8
+        }
+        if i + 8 <= n {
+            let v: u64 = fp_load8(&p[i])
+            let t: u64 = ((v + 0x4646464646464646) | (v - 0x3030303030303030)) & 0x8080808080808080
+            let k: i64 = fp_ctz(t) >> 3
+            if k > 0 {
+                w = w * FP_TEN[k] + fp_eight((v - 0x3030303030303030) << (64 - 8 * k))
+                i = i + k
+            }
+        } else {
+        while i < n {
+            let d: u64 = (p[i] as u64) - 48
+            if d > 9 {
+                break
+            }
+            w = w * 10 + d
+            i = i + 1
+        }
+        }
         q = frac - i
         digits = digits + (i - frac)
     }
