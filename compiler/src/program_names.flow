@@ -12,9 +12,10 @@
 # A name in a module means, in this order: its own declaration, the one an
 # import lists in braces, the nearest one along the imports.
 #
-# A function called `sort`, `sqrt` or `remove` shares its name with one that the
-# compiler or C has. The program means its own, so that one is renamed as well,
-# to `sort__m0`. These keep their name: a function of the standard library, one
+# A declaration called `sort`, `sqrt` or `stat` shares its name with one that the
+# compiler or C has (c_names.flow). The program means its own, so that one is
+# renamed as well, to `sort__m0`. So is each name, also of a field or a local,
+# that is a macro of C, such as `EOF`. These keep their name: a function of the standard library, one
 # that an `extern` block or an attribute gives a C name, and what a file without
 # `main` exports. A call that fits only the other one, `sqrt(2.0)` next to
 # `function sqrt(x: Dual)`, gets the plain name back (ic_builtin_call).
@@ -23,6 +24,7 @@
 # are, and functions with different parameters are overloads.
 
 import .src_scan { scan_before, scan_close, scan_ident_end, scan_is_ident, scan_is_space, scan_opaque_end, scan_skip, scan_text, scan_type_end, scan_word_is }
+import .c_names { c_function_names, c_macro_names }
 import .bytebuf { ByteBuf, bb_new, bb_free, bb_puts, bb_put_i32, bb_put_span }
 import .sem_util { SemStrMap, sem_s_contains, sem_s_eq, sem_s_len, sem_s_starts, sem_sm_get, sem_sm_new, sem_sm_put }
 
@@ -75,6 +77,8 @@ export struct ProgramNames {
     nimports: i32,
     imports_cap: i32,
     last: ptr<SemStrMap>,
+    # The macros of C in the program: PG_DECLARED or PG_KEPT.
+    macros: ptr<SemStrMap>,
     # Some name was renamed.
     any: bool,
     # A module declares `main`, so this is a program.
@@ -84,6 +88,7 @@ export struct ProgramNames {
 export function program_names_new() -> ptr<ProgramNames> {
     let t: ptr<ProgramNames> = calloc(1, sizeof<ProgramNames>()) as ptr<ProgramNames>
     t.last = sem_sm_new()
+    t.macros = sem_sm_new()
     return t
 }
 
@@ -111,6 +116,7 @@ export function program_names_add(t: ptr<ProgramNames>, path: string, text: ptr<
     t.lens[m] = n
     t.n = m + 1
     pg_collect(t, m, text, n)
+    pg_collect_macros(t, m, text, n)
     return m
 }
 
@@ -276,47 +282,103 @@ function pg_names_outside(src: ptr<u8>, i: i32, n: i32) -> bool {
 
 # The functions of the compiler and of C, and the names C has taken.
 let mut pg_taken_names: ptr<SemStrMap> = null
+let mut pg_macro_names: ptr<SemStrMap> = null
 
-# The compiler or C has a function called `name`.
+# The compiler or C has a function or a type called `name`.
 export function pg_taken(name: string) -> bool {
     if pg_taken_names == null {
-        pg_taken_names = sem_sm_new()
-        let all: string = pg_taken_list()
-        let src: ptr<u8> = all as ptr<u8>
-        let n: i32 = sem_s_len(all)
-        let mut i: i32 = 0
-        while i < n {
-            let e: i32 = scan_ident_end(src, i, n)
-            sem_sm_put(pg_taken_names, scan_text(src, i, e), 1)
-            i = e + 1
-        }
+        pg_taken_names = pg_word_set(c_function_names())
     }
     return sem_sm_get(pg_taken_names, name) == 1
 }
 
-function pg_taken_list() -> string {
-    return "EOF I NULL _exit abort abs accept access acos acosf acosh alarm aligned_alloc array_length asin asinf asinh " +
-        "atan atan2 atan2f atanf atanh atexit atof atoi atol atoll bind bsearch cabs cabsf calloc carg cargf cbrt " +
-        "cbrtf ceil ceilf cexp cexpf chdir chown cimag clearerr clock clock_getres clock_gettime clock_gettime_nsec_np " +
-        "clog clogf close complex conj conjf connect copysign cos cosf cosh coshf cpow creal csqrt csqrtf difftime " +
-        "dup dup2 erf erfc errno execv exit exp exp2 exp2f expf expm1 fabs fabsf fclose fdim fdopen feof ferror fflush " +
-        "fgetc fgets fileno floor floorf fma fmax fmaxf fmin fminf fmod fmodf fopen fork fprintf fputc fputs fread free " +
-        "frexp fscanf fseek fstat ftell fwrite gamma get_current_time getc getchar getcwd getenv getpid gets getwd " +
-        "gmtime gmtime_r hypot hypotf index isalnum isalpha isatty isdigit islower isspace isupper jn kill labs ldexp " +
-        "ldiv len lgamma link listen llabs localtime localtime_r log log10 log10f log1p log2 log2f logf longjmp lseek " +
-        "lstat malloc memchr memcmp memcpy memmove memset mkdir mktime modf nan nanosleep open pause pclose perror pipe " +
-        "poll popen pow powf print printf println pthread_cond_broadcast pthread_cond_destroy pthread_cond_init " +
-        "pthread_cond_signal pthread_cond_wait pthread_create pthread_exit pthread_join pthread_mutex_destroy " +
-        "pthread_mutex_init pthread_mutex_lock pthread_mutex_unlock pthread_self putc putchar putenv puts qsort raise " +
-        "rand random read realloc realpath recv remainder remove rename round roundf scanf select send setenv setjmp " +
-        "shutdown signal sin sinf sinh sinhf sleep snprintf socket sort sortBy sprintf sqrt sqrtf srand sscanf stat " +
-        "stderr stdin stdout strcat strchr strcmp strcpy strcspn strdup strerror strftime strlen strncat strncmp " +
-        "strncpy strndup strpbrk strrchr strspn strstr strtod strtof strtok strtol strtold strtoll strtoul strtoull " +
-        "symlink sync system tan tanf tanh tanhf tgamma time tmpfile tolower toupper trunc truncate truncf ungetc " +
-        "unlink unsetenv usleep vfprintf vprintf vsnprintf vsprintf wait write yn "
+function pg_is_macro(name: string) -> bool {
+    if pg_macro_names == null {
+        pg_macro_names = pg_word_set(c_macro_names())
+    }
+    return sem_sm_get(pg_macro_names, name) == 1
 }
 
-# Rename the program's own functions whose names are taken.
+# The words of `all`, each followed by a space.
+function pg_word_set(all: string) -> ptr<SemStrMap> {
+    let set: ptr<SemStrMap> = sem_sm_new()
+    let src: ptr<u8> = all as ptr<u8>
+    let n: i32 = sem_s_len(all)
+    let mut i: i32 = 0
+    while i < n {
+        let e: i32 = scan_ident_end(src, i, n)
+        sem_sm_put(set, scan_text(src, i, e), 1)
+        i = e + 1
+    }
+    return set
+}
+
+const PG_DECLARED: i32 = 1
+const PG_KEPT: i32 = 2
+
+# Note the macros of C that module m declares as names of its own, and those
+# it takes from C, which have to stay.
+function pg_collect_macros(t: ptr<ProgramNames>, m: i32, src: ptr<u8>, n: i32) {
+    let library: bool = pg_is_library(t.paths[m])
+    # The end of the `extern` declaration around i.
+    let mut foreign: i32 = 0
+    let mut i: i32 = 0
+    while i < n {
+        let past: i32 = scan_opaque_end(src, i, n)
+        if past > i {
+            i = past
+            continue
+        }
+        if scan_is_ident(src[i] as i32) == false {
+            i = i + 1
+            continue
+        }
+        let e: i32 = scan_ident_end(src, i, n)
+        if scan_word_is(src, i, n, "extern") {
+            foreign = pg_extern_end(src, e, n)
+        }
+        let kept: bool = library or i < foreign
+        if kept or pg_declares_here(src, i, e, n) {
+            let name: string = scan_text(src, i, e)
+            if pg_is_macro(name) and (kept or sem_sm_get(t.macros, name) < 0) {
+                sem_sm_put(t.macros, name, if kept { PG_KEPT } else { PG_DECLARED })
+                t.any = t.any or kept == false
+            }
+        }
+        i = e
+    }
+}
+
+# Where the declaration or the block after `extern` ends.
+function pg_extern_end(src: ptr<u8>, i: i32, n: i32) -> i32 {
+    let mut k: i32 = i
+    while k < n and src[k] != 10 {
+        if src[k] == 123 {
+            return scan_close(src, k, n)
+        }
+        k = k + 1
+    }
+    return k
+}
+
+# src[s, e) is declared here: `let x`, `for x`, `x: T`.
+function pg_declares_here(src: ptr<u8>, s: i32, e: i32, n: i32) -> bool {
+    let after: i32 = scan_skip(src, e, n)
+    if after < n and src[after] == 58 {
+        return true
+    }
+    let b: i32 = scan_before(src, s)
+    let mut word: i32 = b + 1
+    while word > 0 and scan_is_ident(src[word - 1] as i32) {
+        word = word - 1
+    }
+    if word > b {
+        return false
+    }
+    return pg_declares(src, word, n) or scan_word_is(src, word, n, "mut") or scan_word_is(src, word, n, "for") or scan_word_is(src, word, n, "function")
+}
+
+# Rename the program's own declarations whose names are taken.
 function pg_settle_taken(t: ptr<ProgramNames>) {
     for i in 0..t.nnames {
         if sem_sm_get(t.last, t.names[i].name) != i or pg_taken(t.names[i].name) == false {
@@ -325,13 +387,15 @@ function pg_settle_taken(t: ptr<ProgramNames>) {
         let mut foreign: bool = false
         let mut k: i32 = i
         while k >= 0 {
+            # `a / b` calls the `div` of a type.
+            foreign = foreign or (t.names[k].kind == PG_FUNCTION and sem_s_eq(t.names[k].name, "div"))
             foreign = foreign or (t.names[k].fixed and pg_is_library(t.paths[t.names[k].module]) == false)
             k = t.names[k].next
         }
         k = if foreign { 0 - 1 } else { i }
         while k >= 0 {
             let a: ptr<ProgName> = &t.names[k]
-            if a.kind == PG_FUNCTION and pg_is_library(t.paths[a.module]) == false and (t.has_main or a.exported == false) {
+            if a.kind != PG_EXTERN and pg_is_library(t.paths[a.module]) == false and (t.has_main or a.exported == false) {
                 a.renamed = true
                 t.any = true
             }
@@ -563,6 +627,28 @@ function pg_write(w: ptr<ProgWalk>, s: i32, e: i32) {
     }
 }
 
+# Write the name at src[s, e) if it is the program's own and a macro of C.
+function pg_write_macro(w: ptr<ProgWalk>, s: i32, e: i32) -> bool {
+    if w.t.macros.count == 0 or sem_sm_get(w.t.macros, scan_text(w.src, s, e)) != PG_DECLARED {
+        return false
+    }
+    # `Kind.EOF` is a variant, which C sees as `Kind_EOF`.
+    let b: i32 = scan_before(w.src, s)
+    if b > 0 and w.src[b] == 46 {
+        let mut head: i32 = b
+        while head > 0 and scan_is_ident(w.src[head - 1] as i32) {
+            head = head - 1
+        }
+        if w.src[head] >= 65 and w.src[head] <= 90 {
+            return false
+        }
+    }
+    bb_put_span(w.out, w.src, w.done, e)
+    bb_puts(w.out, "__m0")
+    w.done = e
+    return true
+}
+
 function pg_twice(w: ptr<ProgWalk>, s: i32, name: string, a: i32, b: i32) {
     let mut line: i32 = 1
     let mut from: i32 = 0
@@ -639,7 +725,11 @@ export function program_names_apply(t: ptr<ProgramNames>, m: i32, src: ptr<u8>, 
         }
         let inside: i32 = if depth < PG_DEPTH { open[depth] } else { 0 }
         let digit: bool = c >= 48 and c <= 57
-        if digit == false and (in_enum and depth == 1) == false and pg_is_member(src, i, e, n, if depth > 0 { inside } else { 0 }) == false {
+        if digit or (in_enum and depth == 1) {
+            i = e
+            continue
+        }
+        if pg_write_macro(&w, i, e) == false and pg_is_member(src, i, e, n, if depth > 0 { inside } else { 0 }) == false {
             pg_write(&w, i, e)
         }
         i = e

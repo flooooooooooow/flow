@@ -23,10 +23,11 @@ All notable changes to FLOW will be documented in this file.
 - Tools: `flow lint` treats effects as a build does.
 - Compiler: an error gives the column of the file as written. A loop over items, a match or a
   generic call earlier on the line moved it. Covered by `tests/cgen/error_columns.flow`.
-- Compiler: a function of the program may have the name of one that the compiler or C has, such as `sort`,
-  `round`, `print` or `write`. The built-in ran instead, or the C compiler refused the program. A call that
-  fits only the built-in still reaches it. Covered by `tests/cgen/names_c_has.flow`,
-  `tests/cgen/names_c_has_too.flow` and `tests/cgen/names_c_has_error.flow`.
+- Compiler: a program may use the names that the compiler and the headers of C have taken: a function `sort`,
+  `round` or `write`, a constant `stat`, a field or a local `EOF` or `DOMAIN`. The built-in ran instead, or the
+  C compiler refused the program. A call that fits only the built-in still reaches it. The names are in
+  `compiler/src/c_names.flow`. Covered by `tests/cgen/names_c_has.flow`, `tests/cgen/names_c_has_too.flow`,
+  `tests/cgen/names_c_has_error.flow` and `tests/cgen/names_c_macros.flow`.
 - C backend: `write` in an `extern` block has the types of `unistd.h`, so a C block may include that header.
 - Compiler: a match whose patterns name an enum that is not imported says which import to add.
   Covered by `tests/cgen/enum_not_imported.flow`.

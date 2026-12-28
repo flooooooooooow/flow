@@ -1,0 +1,153 @@
+# @module compiler.c_names
+# @means  The names that C headers and the compiler's built-ins have taken.
+#
+# A declaration of the program with one of these names is renamed
+# (program_names.flow). The lists have what the headers of the generated C
+# declare on macOS, Linux and Windows, and the built-in functions. A name that
+# is missing here gives an error of the C compiler: add it.
+#
+# `neg`, `add` and the like are left out: the operators of a type call them.
+
+# Functions, types, variables and the macros that take arguments.
+export function c_function_names() -> string {
+    return "FILE div tm " +
+        "CAST_USER_ADDR_T CMPLX CMPLXF CMPLXL HTONL HTONLL HTONS INT16_C INT32_C INT64_C INT8_C INTMAX_C NTOHL " +
+        "NTOHLL NTOHS S_ISBLK S_ISCHR S_ISDIR S_ISFIFO S_ISLNK S_ISREG S_ISSOCK S_ISWHT S_TYPEISMQ S_TYPEISSEM " +
+        "S_TYPEISSHM S_TYPEISTMO UINT16_C UINT32_C UINT64_C UINT8_C UINTMAX_C WCOREDUMP WEXITSTATUS WIFCONTINUED " +
+        "WIFEXITED WIFSIGNALED WIFSTOPPED WSTOPSIG WTERMSIG W_EXITCODE W_STOPCODE _exit a64l abort abs accept " +
+        "accept4 access acos acosf acosh acoshf acoshl acosl alarm aligned_alloc alloca arc4random " +
+        "arc4random_addrandom arc4random_buf arc4random_stir arc4random_uniform array_length asctime asctime_r " +
+        "asin asinf asinh asinhf asinhl asinl asprintf at_quick_exit atan atan2 atan2f atan2l atanf atanh atanhf " +
+        "atanhl atanl atexit atexit_b atof atoi atol atoll basename bcmp bcopy bind blkcnt_t blksize_t bsearch " +
+        "bsearch_b bzero cabs cabsf cabsl cacos cacosf cacosh cacoshf cacoshl cacosl calloc canonicalize carg " +
+        "cargf cargl casin casinf casinh casinhf casinhl casinl catan catanf catanh catanhf catanhl catanl cbrt " +
+        "cbrtf cbrtl ccos ccosf ccosh ccoshf ccoshl ccosl ceil ceilf ceill cexp cexpf cexpl cgetcap cgetclose " +
+        "cgetent cgetfirst cgetmatch cgetnext cgetnum cgetset cgetstr cgetustr chdir chflags chmod chmodx_np " +
+        "chown cimag cimagf cimagl clearerr clearerr_unlocked clock clock_getres clock_gettime " +
+        "clock_gettime_nsec_np clock_settime clock_t clockid_t clog clogf clogl close conj conjf conjl connect " +
+        "copysign copysignf copysignl cos cosf cosh coshf coshl cosl cpow cpowf cpowl cproj cprojf cprojl creal " +
+        "crealf creall csin csinf csinh csinhf csinhl csinl csqrt csqrtf csqrtl ct_rune_t ctan ctanf ctanh ctanhf " +
+        "ctanhl ctanl ctermid ctermid_r ctime ctime_r daemon daylight dev_t devname devname_r difftime dirname " +
+        "div_t double_t dprintf drand48 drem dup dup2 eaccess ecvt endpwent erand48 erf erfc erfcf erfcl erff " +
+        "erfl errno_t exception execv exit exp exp10 exp10f exp2 exp2f exp2l expf expl expm1 expm1f expm1l fabs " +
+        "fabsf fabsl fchflags fchmod fchmodat fchmodx_np fchown fclose fcvt fdatasync fdim fdimf fdiml fdopen " +
+        "feof feof_unlocked ferror ferror_unlocked fflush ffs ffsl ffsll fgetc fgetln fgetpos fgetpwent fgets " +
+        "fileno fileno_unlocked filesec_t finite float_t flock flockfile floor floorf floorl fls flsl flsll fma " +
+        "fmaf fmal fmax fmaxf fmaxl fmemopen fmin fminf fminl fmod fmodf fmodl fmtcheck fopen fork fpclassify " +
+        "fpos_t fprintf fpurge fputc fputs fread free freopen frexp frexpf frexpl fropen fscanf fseek fseeko " +
+        "fsetpos fstat fstatat fstatx_np fsync ftell ftello ftruncate ftrylockfile funlockfile funopen futimens " +
+        "fwopen fwrite gamma gcvt get_current_time getauxval getbsize getc getc_unlocked getchar getchar_unlocked " +
+        "getcwd getdate getdate_err getdelim getentropy getenv getiopolicy_np getline getloadavg getopt getpass " +
+        "getpid getpriority getprogname getrlimit getrusage gets getsubopt getw getwd gid_t glob gmtime gmtime_r " +
+        "grantpt heapsort heapsort_b htonl htonll htons hypot hypotf hypotl id_t idtype_t ilogb ilogbf ilogbl " +
+        "index initstate ino64_t ino_t insque int16_t int32_t int64_t int8_t int_fast16_t int_fast32_t " +
+        "int_fast64_t int_fast8_t int_least16_t int_least32_t int_least64_t int_least8_t intmax_t intptr_t " +
+        "isalnum isalpha isatty isdigit isfinite isgreater isgreaterequal isinf isless islessequal islessgreater " +
+        "islower isnan isnormal isspace isunordered isupper j0 j1 jn jrand48 kill l64a labs lchflags lchmod " +
+        "lcong48 ldexp ldexpf ldexpl ldiv ldiv_t len lfind lgamma lgammaf lgammal link listen llabs lldiv lldiv_t " +
+        "llrint llrintf llrintl llround llroundf llroundl localtime localtime_r lockf log log10 log10f log10l " +
+        "log1p log1pf log1pl log2 log2f log2l logb logbf logbl logf logl longjmp lrand48 lrint lrintf lrintl " +
+        "lround lroundf lroundl lsearch lseek lstat lstatx_np malloc malloc_type_aligned_alloc malloc_type_calloc " +
+        "malloc_type_free malloc_type_id_t malloc_type_malloc malloc_type_posix_memalign malloc_type_realloc " +
+        "malloc_type_valloc malloc_type_zone_calloc malloc_type_zone_free malloc_type_zone_malloc " +
+        "malloc_type_zone_memalign malloc_type_zone_realloc malloc_type_zone_valloc malloc_zone_t mblen mbstowcs " +
+        "mbtowc mcontext_t memccpy memchr memcmp memcpy memmem memmove mempcpy memrchr memset memset_pattern16 " +
+        "memset_pattern4 memset_pattern8 memset_s mergesort mergesort_b mkdir mkdirat mkdirx_np mkfifo mkfifoat " +
+        "mkfifox_np mknod mknodat mkstemp mktemp mktime mode_t modf modff modfl mount mrand48 nan nanf nanl " +
+        "nanosleep nearbyint nearbyintf nearbyintl nextafter nextafterf nextafterl nexttoward nexttowardf " +
+        "nexttowardl nice nlink_t nrand48 ntohl ntohll ntohs off_t open open_memstream ostat pathconf pause " +
+        "pclose perror pid_t pipe pipe2 poll popen posix2time posix_memalign posix_openpt pow pow10 pow10f powf " +
+        "powl pread print printf println proc_rlimit_control_wakeupmon psort psort_b psort_r pthread_attr_t " +
+        "pthread_cond_broadcast pthread_cond_destroy pthread_cond_init pthread_cond_signal pthread_cond_wait " +
+        "pthread_create pthread_exit pthread_join pthread_mutex_destroy pthread_mutex_init pthread_mutex_lock " +
+        "pthread_mutex_unlock pthread_self ptsname ptsname_r putc putc_unlocked putchar putchar_unlocked putenv " +
+        "putpwent puts putw pwrite qecvt qsort qsort_b qsort_r quick_exit radixsort raise rand rand_r random " +
+        "rawmemchr read readlink readv realloc reallocf realpath recv regcomp register_t remainder remainderf " +
+        "remainderl remove remque remquo remquof remquol rename renameat renameatx_np renamex_np rewind rindex " +
+        "rint rintf rintl rlim_t rlimit round roundeven roundf roundl rpmatch rsize_t rune_t rusage " +
+        "rusage_info_current rusage_info_t rusage_info_v0 rusage_info_v1 rusage_info_v2 rusage_info_v3 " +
+        "rusage_info_v4 rusage_info_v5 rusage_info_v6 sbrk scalb scalbln scalblnf scalblnl scalbn scalbnf scalbnl " +
+        "scanf secure_getenv seed48 select send setbuf setbuffer setenv setiopolicy_np setjmp setkey setlinebuf " +
+        "setpriority setprogname setrlimit setstate setvbuf shutdown sig_atomic_t sig_t sigaction sigevent " +
+        "siginfo_t sigmask signal signbit signgam significand sigset_t sigstack sigval sigvec sin sincos sincosf " +
+        "sinf sinh sinhf sinhl sinl size_t sleep snprintf socket sort sortBy splice sprintf sqrt sqrtf sqrtl " +
+        "sradixsort srand srand48 sranddev srandom srandomdev sscanf ssize_t stack_t stat statx_np stpcpy stpncpy " +
+        "strcasecmp strcasestr strcat strchr strchrnul strcmp strcoll strcpy strcspn strdup strerror strerror_r " +
+        "strfry strftime strlcat strlcpy strlen strmode strncasecmp strncat strncmp strncpy strndup strnlen " +
+        "strnstr strpbrk strptime strrchr strsep strsignal strsignal_r strspn strstr strtod strtof strtok " +
+        "strtok_r strtol strtold strtoll strtonum strtoq strtoul strtoull strtouq strverscmp strxfrm suboptarg " +
+        "swab symlink sync sys_errlist sys_nerr syscall_arg_t sysconf system tan tanf tanh tanhf tanhl tanl tee " +
+        "tempnam tgamma tgammaf tgammal time time2posix time_t timegm timelocal timespec timespec_get timeval " +
+        "timezone timingsafe_bcmp tmpfile tmpnam tolower toupper trunc truncate truncf truncl ttyname tzname " +
+        "tzset tzsetwall u_int16_t u_int32_t u_int64_t u_int8_t ucontext_t uid_t uint16_t uint32_t uint64_t " +
+        "uint8_t uint_fast16_t uint_fast32_t uint_fast64_t uint_fast8_t uint_least16_t uint_least32_t " +
+        "uint_least64_t uint_least8_t uintmax_t uintptr_t umask umaskx_np umount ungetc unlink unlockpt unsetenv " +
+        "uselocale usleep utime utimensat utimes va_arg va_copy va_end va_list va_start valloc vasprintf vdprintf " +
+        "vfork vfprintf vfscanf vprintf vscanf vsnprintf vsprintf vsscanf wait wait3 wait4 waitid waitpid wchar_t " +
+        "wcstombs wctomb write writev y0 y1 yn "
+}
+
+# Macros without arguments. C replaces these wherever they stand, also as a field or a local.
+export function c_macro_names() -> string {
+    return "ACCESSPERMS ALLPERMS BADSIG BIG_ENDIAN BUFSIZ BUS_ADRALN BUS_ADRERR BUS_NOOP BUS_OBJERR BYTE_ORDER " +
+        "CALLBACK CHAR_BIT CLD_CONTINUED CLD_DUMPED CLD_EXITED CLD_KILLED CLD_NOOP CLD_STOPPED CLD_TRAPPED " +
+        "CLOCKS_PER_SEC CLOCK_MONOTONIC CLOCK_MONOTONIC_RAW CLOCK_MONOTONIC_RAW_APPROX CLOCK_PROCESS_CPUTIME_ID " +
+        "CLOCK_REALTIME CLOCK_THREAD_CPUTIME_ID CLOCK_UPTIME_RAW CLOCK_UPTIME_RAW_APPROX CONST CPUMON_MAKE_FATAL " +
+        "DEFFILEMODE DELETE DOMAIN EF_IS_PURGEABLE EF_IS_SPARSE EF_IS_SYNC_ROOT EF_IS_SYNTHETIC " +
+        "EF_MAY_SHARE_BLOCKS EF_NO_XATTRS EF_SHARES_ALL_BLOCKS EOF ERROR EXIT_FAILURE EXIT_SUCCESS FALSE " +
+        "FILENAME_MAX FOOTPRINT_INTERVAL_RESET FOPEN_MAX FPE_FLTDIV FPE_FLTINV FPE_FLTOVF FPE_FLTRES FPE_FLTSUB " +
+        "FPE_FLTUND FPE_INTDIV FPE_INTOVF FPE_NOOP FP_FAST_FMA FP_FAST_FMAF FP_FAST_FMAL FP_ILOGB0 FP_ILOGBNAN " +
+        "FP_INFINITE FP_NAN FP_NORMAL FP_QNAN FP_SNAN FP_SUBNORMAL FP_SUPERNORMAL FP_ZERO HUGE HUGE_VAL HUGE_VALF " +
+        "HUGE_VALL I ILL_BADSTK ILL_COPROC ILL_ILLADR ILL_ILLOPC ILL_ILLOPN ILL_ILLTRP ILL_NOOP ILL_PRVOPC " +
+        "ILL_PRVREG IN INFINITY INT16_MAX INT16_MIN INT32_MAX INT32_MIN INT64_MAX INT64_MIN INT8_MAX INT8_MIN " +
+        "INTMAX_MAX INTMAX_MIN INTPTR_MAX INTPTR_MIN INT_FAST16_MAX INT_FAST16_MIN INT_FAST32_MAX INT_FAST32_MIN " +
+        "INT_FAST64_MAX INT_FAST64_MIN INT_FAST8_MAX INT_FAST8_MIN INT_LEAST16_MAX INT_LEAST16_MIN " +
+        "INT_LEAST32_MAX INT_LEAST32_MIN INT_LEAST64_MAX INT_LEAST64_MIN INT_LEAST8_MAX INT_LEAST8_MIN INT_MAX " +
+        "INT_MIN LITTLE_ENDIAN LONG_MAX LONG_MIN L_ctermid L_tmpnam MAC_OS_VERSION_11_0 MAC_OS_VERSION_11_1 " +
+        "MAC_OS_VERSION_11_3 MAC_OS_VERSION_11_4 MAC_OS_VERSION_11_5 MAC_OS_VERSION_11_6 MAC_OS_VERSION_12_0 " +
+        "MAC_OS_VERSION_12_1 MAC_OS_VERSION_12_2 MAC_OS_VERSION_12_3 MAC_OS_VERSION_12_4 MAC_OS_VERSION_12_5 " +
+        "MAC_OS_VERSION_12_6 MAC_OS_VERSION_12_7 MAC_OS_VERSION_13_0 MAC_OS_VERSION_13_1 MAC_OS_VERSION_13_2 " +
+        "MAC_OS_VERSION_13_3 MAC_OS_VERSION_13_4 MAC_OS_VERSION_13_5 MAC_OS_VERSION_13_6 MAC_OS_VERSION_13_7 " +
+        "MAC_OS_VERSION_14_0 MAC_OS_VERSION_14_1 MAC_OS_VERSION_14_2 MAC_OS_VERSION_14_3 MAC_OS_VERSION_14_4 " +
+        "MAC_OS_VERSION_14_5 MAC_OS_VERSION_14_6 MAC_OS_VERSION_14_7 MAC_OS_VERSION_15_0 MAC_OS_VERSION_15_1 " +
+        "MAC_OS_VERSION_15_2 MAC_OS_VERSION_15_3 MAC_OS_VERSION_15_4 MAC_OS_VERSION_15_5 MAC_OS_VERSION_15_6 " +
+        "MAC_OS_VERSION_16_0 MAC_OS_VERSION_26_0 MAC_OS_VERSION_26_1 MAC_OS_VERSION_26_2 MAC_OS_X_VERSION_10_0 " +
+        "MAC_OS_X_VERSION_10_1 MAC_OS_X_VERSION_10_10 MAC_OS_X_VERSION_10_10_2 MAC_OS_X_VERSION_10_10_3 " +
+        "MAC_OS_X_VERSION_10_11 MAC_OS_X_VERSION_10_11_2 MAC_OS_X_VERSION_10_11_3 MAC_OS_X_VERSION_10_11_4 " +
+        "MAC_OS_X_VERSION_10_12 MAC_OS_X_VERSION_10_12_1 MAC_OS_X_VERSION_10_12_2 MAC_OS_X_VERSION_10_12_4 " +
+        "MAC_OS_X_VERSION_10_13 MAC_OS_X_VERSION_10_13_1 MAC_OS_X_VERSION_10_13_2 MAC_OS_X_VERSION_10_13_4 " +
+        "MAC_OS_X_VERSION_10_14 MAC_OS_X_VERSION_10_14_1 MAC_OS_X_VERSION_10_14_4 MAC_OS_X_VERSION_10_14_5 " +
+        "MAC_OS_X_VERSION_10_14_6 MAC_OS_X_VERSION_10_15 MAC_OS_X_VERSION_10_15_1 MAC_OS_X_VERSION_10_15_4 " +
+        "MAC_OS_X_VERSION_10_16 MAC_OS_X_VERSION_10_2 MAC_OS_X_VERSION_10_3 MAC_OS_X_VERSION_10_4 " +
+        "MAC_OS_X_VERSION_10_5 MAC_OS_X_VERSION_10_6 MAC_OS_X_VERSION_10_7 MAC_OS_X_VERSION_10_8 " +
+        "MAC_OS_X_VERSION_10_9 MATH_ERREXCEPT MATH_ERRNO MAXFLOAT MB_CUR_MAX MINSIGSTKSZ M_1_PI M_2_PI M_2_SQRTPI " +
+        "M_E M_LN10 M_LN2 M_LOG10E M_LOG2E M_PI M_PI_2 M_PI_4 M_SQRT1_2 M_SQRT2 NAME_MAX NAN NSIG NULL OPTIONAL " +
+        "OUT OVERFLOW PATH_MAX PDP_ENDIAN PLOSS POLL_ERR POLL_HUP POLL_IN POLL_MSG POLL_OUT POLL_PRI " +
+        "PRIO_DARWIN_BG PRIO_DARWIN_NONUI PRIO_DARWIN_PROCESS PRIO_DARWIN_THREAD PRIO_MAX PRIO_MIN PRIO_PGRP " +
+        "PRIO_PROCESS PRIO_USER PTRDIFF_MAX PTRDIFF_MIN P_tmpdir RAND_MAX RENAME_EXCL RENAME_NOFOLLOW_ANY " +
+        "RENAME_RESERVED1 RENAME_RESOLVE_BENEATH RENAME_SECLUDE RENAME_SWAP RLIMIT_AS RLIMIT_CORE RLIMIT_CPU " +
+        "RLIMIT_CPU_USAGE_MONITOR RLIMIT_DATA RLIMIT_FOOTPRINT_INTERVAL RLIMIT_FSIZE RLIMIT_MEMLOCK RLIMIT_NOFILE " +
+        "RLIMIT_NPROC RLIMIT_RSS RLIMIT_STACK RLIMIT_THREAD_CPULIMITS RLIMIT_WAKEUPS_MONITOR RLIM_INFINITY " +
+        "RLIM_NLIMITS RLIM_SAVED_CUR RLIM_SAVED_MAX RSIZE_MAX RUSAGE_CHILDREN RUSAGE_INFO_CURRENT RUSAGE_INFO_V0 " +
+        "RUSAGE_INFO_V1 RUSAGE_INFO_V2 RUSAGE_INFO_V3 RUSAGE_INFO_V4 RUSAGE_INFO_V5 RUSAGE_INFO_V6 RUSAGE_SELF " +
+        "RU_PROC_RUNS_RESLIDE SA_64REGSET SA_NOCLDSTOP SA_NOCLDWAIT SA_NODEFER SA_ONSTACK SA_RESETHAND SA_RESTART " +
+        "SA_SIGINFO SA_USERSPACE_MASK SA_USERTRAMP SEEK_CUR SEEK_DATA SEEK_END SEEK_HOLE SEEK_SET SEGV_ACCERR " +
+        "SEGV_MAPERR SEGV_NOOP SF_APPEND SF_ARCHIVED SF_DATALESS SF_FIRMLINK SF_IMMUTABLE SF_NOUNLINK " +
+        "SF_RESTRICTED SF_SETTABLE SF_SUPPORTED SF_SYNTHETIC SIGABRT SIGALRM SIGBUS SIGCHLD SIGCONT SIGEMT " +
+        "SIGEV_KEVENT SIGEV_NONE SIGEV_SIGNAL SIGEV_THREAD SIGFPE SIGHUP SIGILL SIGINFO SIGINT SIGIO SIGIOT " +
+        "SIGKILL SIGPIPE SIGPROF SIGQUIT SIGSEGV SIGSTKSZ SIGSTOP SIGSYS SIGTERM SIGTRAP SIGTSTP SIGTTIN SIGTTOU " +
+        "SIGURG SIGUSR1 SIGUSR2 SIGVTALRM SIGWINCH SIGXCPU SIGXFSZ SIG_ATOMIC_MAX SIG_ATOMIC_MIN SIG_BLOCK " +
+        "SIG_DFL SIG_ERR SIG_HOLD SIG_IGN SIG_SETMASK SIG_UNBLOCK SING SIZE_MAX SI_ASYNCIO SI_MESGQ SI_QUEUE " +
+        "SI_TIMER SI_USER SS_DISABLE SS_ONSTACK SV_INTERRUPT SV_NOCLDSTOP SV_NODEFER SV_ONSTACK SV_RESETHAND " +
+        "SV_SIGINFO S_BLKSIZE S_IEXEC S_IFBLK S_IFCHR S_IFDIR S_IFIFO S_IFLNK S_IFMT S_IFREG S_IFSOCK S_IFWHT " +
+        "S_IREAD S_IRGRP S_IROTH S_IRUSR S_IRWXG S_IRWXO S_IRWXU S_ISGID S_ISTXT S_ISUID S_ISVTX S_IWGRP S_IWOTH " +
+        "S_IWRITE S_IWUSR S_IXGRP S_IXOTH S_IXUSR TIME_UTC TLOSS TMP_MAX TRAP_BRKPT TRAP_TRACE TRUE UF_APPEND " +
+        "UF_COMPRESSED UF_DATAVAULT UF_HIDDEN UF_IMMUTABLE UF_NODUMP UF_OPAQUE UF_SETTABLE UF_TRACKED UINT16_MAX " +
+        "UINT32_MAX UINT64_MAX UINT8_MAX UINTMAX_MAX UINTPTR_MAX UINT_FAST16_MAX UINT_FAST32_MAX UINT_FAST64_MAX " +
+        "UINT_FAST8_MAX UINT_LEAST16_MAX UINT_LEAST32_MAX UINT_LEAST64_MAX UINT_LEAST8_MAX UINT_MAX UNDERFLOW " +
+        "UTIME_NOW UTIME_OMIT VOID WAIT_ANY WAIT_MYPGRP WAKEMON_DISABLE WAKEMON_ENABLE WAKEMON_GET_PARAMS " +
+        "WAKEMON_MAKE_FATAL WAKEMON_SET_DEFAULTS WCHAR_MAX WCHAR_MIN WCONTINUED WCOREFLAG WEXITED WINT_MAX " +
+        "WINT_MIN WNOHANG WNOWAIT WSTOPPED WUNTRACED X_TLOSS complex errno major makedev math_errhandling minor " +
+        "ru_first ru_last sa_handler sa_sigaction st_atime st_birthtime st_ctime st_mtime stderr stdin stdout " +
+        "sv_onstack w_coredump w_retcode w_stopsig w_stopval w_termsig "
+}

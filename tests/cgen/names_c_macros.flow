@@ -1,0 +1,29 @@
+# Constants, types, fields and locals may have the name of something in the
+# headers of C, also of a macro.
+enum Token { EOF, NULL, Word(string) }
+struct Range { INT32_MIN: i32, INT32_MAX: i32 }
+struct tm { hour: i32 }
+const DOMAIN: i32 = 7
+const stat: f64 = 0.5
+let mut time: i32 = 3
+
+function name(t: Token) -> string {
+    match t {
+        Token.EOF => { return "EOF" }
+        Token.NULL => { return "NULL" }
+        Token.Word(w) => { return w }
+    }
+}
+
+function scale(HUGE: i32, stdin: i32) -> i32 {
+    let INFINITY = HUGE * stdin
+    return INFINITY + DOMAIN
+}
+
+function main() -> i32 {
+    let r = Range { INT32_MIN: 1, INT32_MAX: 9 }
+    time += r.INT32_MAX - r.INT32_MIN
+    println(name(Token.EOF), name(Token.NULL), name(Token.Word("w")))
+    println(scale(2, 3), stat, time, tm { hour: 4 }.hour)
+    return 0
+}
