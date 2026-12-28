@@ -886,7 +886,9 @@ export function flowc_runtime_archive(driver: string, cc_bin: string) -> bool {
     }
     let fnv: ptr<Fnv> = malloc(8) as ptr<Fnv>
     fnv.h = 14695981039346656037
-    fnv_str(fnv, "library\n" + cc_bin + "\n")
+    # Two compilers called clang make archives the other's linker may reject:
+    # Apple's ld refuses the message stubs of LLVM's clang.
+    fnv_str(fnv, "library\n" + cc_bin + "\n" + which(cc_bin) + "\n")
     fnv_str(fnv, sl_join(COLLECTED_CFLAGS, "\n") + "\n" + sl_join(CONC_CFLAGS, "\n") + "\n")
     fnv_str(fnv, sl_join(c_srcs, "\n") + "\n" + sl_join(flow_srcs, "\n") + "\n")
     let mut k: i32 = 0
