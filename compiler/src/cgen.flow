@@ -535,6 +535,27 @@ function flowc_cgen_emit_elem_compound(w: ptr<CgenBuf>, arena: AstArena, src: pt
     if inner == AST_NONE {
         return 0
     }
+    if flowc_cgen_ty_is_array(arena, src, pt) == 1 and arena.nodes[pt].ival > 0 {
+        # At the size of the type, so C zeroes what a short literal leaves out.
+        let mut base: i32 = pt
+        while arena.nodes[base].kind == AST_TYPE and flowc_cgen_ty_is_array(arena, src, base) == 1 and arena.nodes[base].ival > 0 {
+            base = arena.nodes[base].a
+        }
+        if arena.nodes[base].kind != AST_TYPE or arena.nodes[base].a != AST_NONE {
+            return 0
+        }
+        flowc_cgen_putc(w, 40)
+        flowc_cgen_emit_type(w, arena, src, base)
+        let mut dim: i32 = pt
+        while dim != base {
+            flowc_cgen_putc(w, 91)
+            flowc_cgen_put_i32(w, arena.nodes[dim].ival)
+            flowc_cgen_putc(w, 93)
+            dim = arena.nodes[dim].a
+        }
+        flowc_cgen_putc(w, 41)
+        return 1
+    }
     if flowc_cgen_span_is(src, s, e, "ptr") == 1 or flowc_cgen_span_is(src, s, e, "array") == 1 {
         if arena.nodes[inner].kind != AST_TYPE or arena.nodes[inner].a != AST_NONE {
             return 0
@@ -9980,7 +10001,7 @@ function flowc_cgen_emit_expr_inner(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
             }
             # An array literal argument for an array, ptr or memref
             # parameter is a compound literal of the element type.
-            if fn_id != AST_NONE and arena.nodes[arg].kind == AST_ARRAY_LIT and arena.nodes[arg].b == AST_NONE {
+            if fn_id != AST_NONE and arena.nodes[arg].kind == AST_ARRAY_LIT {
                 let apt: i32 = flowc_cgen_fn_param_type(arena, fn_id, param_idx)
                 if flowc_cgen_emit_elem_compound(w, arena, src, apt) == 1 {
                     flowc_cgen_emit_expr(w, arena, src, arg)
