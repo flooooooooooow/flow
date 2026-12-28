@@ -1656,6 +1656,7 @@ function sem_place_type(c: ptr<Sem>, e: i32, depth: i32) -> i32 {
     if e < 0 or depth > 12 {
         return 0 - 1
     }
+    let tys: ptr<SemTys> = c.t
     if sem_is_variable(c, e) {
         let sym: i32 = sem_lookup(c, sem_nname(c, e))
         if sym < 0 {
@@ -1668,14 +1669,14 @@ function sem_place_type(c: ptr<Sem>, e: i32, depth: i32) -> i32 {
         let bt: i32 = sem_place_type(c, sem_na(c, e), depth + 1)
         let bk: i32 = sem_tkind(c, bt)
         if bt >= 0 and (bk == TK_POINTER or bk == TK_SPAN or bk == TK_ARRAY) {
-            return c.t.elem[bt]
+            return tys.elem[bt]
         }
         return 0 - 1
     }
     if k == AST_FIELD_ACCESS {
         let mut st: i32 = sem_place_type(c, sem_na(c, e), depth + 1)
         if st >= 0 and sem_tkind(c, st) == TK_POINTER {
-            st = c.t.elem[st]
+            st = tys.elem[st]
         }
         if st < 0 or sem_tkind(c, st) != TK_STRUCT {
             return 0 - 1
