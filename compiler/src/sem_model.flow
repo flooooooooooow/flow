@@ -699,6 +699,19 @@ export function sem_err(c: ptr<Sem>, msg: string) {
     sem_iv_push(c.err_pos, c.pos)
 }
 
+# sem_err, unless the same message is already recorded. A derived-name
+# collision is found at every use of the name; it is reported once.
+export function sem_err_once(c: ptr<Sem>, msg: string) {
+    let mut i: i32 = 0
+    while i < sem_sv_len(c.errors) {
+        if sem_s_eq(sem_sv_get(c.errors, i), msg) {
+            return
+        }
+        i = i + 1
+    }
+    sem_err(c, msg)
+}
+
 export function sem_warn(c: ptr<Sem>, msg: string) {
     sem_sv_push(c.warnings, msg)
     sem_iv_push(c.warn_mod, c.cm)
@@ -1344,6 +1357,13 @@ export function sem_parse_type(c: ptr<Sem>, pt: i32) -> i32 {
             base = sem_s_slice(name, 0, us)
         }
         if sem_sm_has(c.generic_struct_types, base) {
+            # `Base<A>` is named `Base_A`. A struct declared under that
+            # name is a different type with the same emitted name (#2184).
+            let declared: i32 = sem_sm_get(c.struct_types, name)
+            let tpl: i32 = sem_sm_get(c.generic_struct_types, base)
+            if declared >= 0 and sem_iv_get(c.se_decl, declared) != sem_iv_get(c.se_decl, tpl) {
+                sem_err_once(c, "'" + name + "' is declared, and is also the name flowc gives an instance of the generic struct '" + base + "'; rename the declaration")
+            }
             sem_ensure_generic_struct_instance(c, name, t.pt_args[pt])
             return sem_ty_struct(t, name)
         }
