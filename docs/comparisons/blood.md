@@ -5,7 +5,7 @@ Blood's eleven published examples, each beside the Flow program that does the sa
 <div class="echo-hero">
 <p class="echo-word">FLOW</p>
 <p class="echo-lead">a language for things that change over time.<br>typed effects, a model checker and a property tester you can read in one sitting.<br>no garbage collector. compiles to C and MLIR.</p>
-<p class="echo-warning"><strong>the count, up front.</strong> blood's eleven examples take 555 lines. the flow ports take 1,595. the last table says where the lines went.</p>
+<p class="echo-warning"><strong>the count, up front.</strong> blood's eleven examples take 555 lines. the flow ports take 678. the first ports took 1,595. the last table says where the remaining lines are.</p>
 </div>
 
 [Blood](https://blood-lang.org/) publishes eleven checked examples on a
@@ -25,8 +25,8 @@ Anomaly.
 <div class="echo-stats">
 <div><strong>11 / 11</strong><span>of blood's published examples ported, with the same assertions.</span></div>
 <div><strong>26, 20, 34, 56 ms</strong><span>blood's four concurrency timelines, reproduced to the millisecond.</span></div>
-<div><strong>417 lines</strong><span>for a model checker, a property tester with shrinking and a task runner. blood ships these in its standard library. here they are three files.</span></div>
-<div><strong>2.9×</strong><span>the code blood needs for the same eleven examples. blood has derive, sum types and concurrency blocks. flow writes those parts out.</span></div>
+<div><strong>4</strong><span>derives in the compiler: Json, SoA, Cli and Url. the model checker, the property tester, the task runner and the effect handlers are in the standard library.</span></div>
+<div><strong>1.2×</strong><span>the code blood needs for the same eleven examples, down from 2.9×. three ports are shorter than blood's, and three more are within two lines.</span></div>
 <div><strong>5</strong><span>programs past the originals, two of them on a <code>flow</code> block.</span></div>
 <div><strong>0</strong><span>speed numbers. blood's page lists seven benchmarks. flow has run none of them yet.</span></div>
 </div>
@@ -34,12 +34,12 @@ Anomaly.
 ## metaprogramming
 
 Blood: "`@derive` calls a Blood function to generate code at compile time."
-Flow has no derive. Each of the four is written out as the derive would
-produce it.
+Flow has four derives, and they are built into the compiler: `Json`, `SoA`,
+`Cli` and `Url`. A Flow program cannot yet write its own.
 
 ### json
 
-<p class="echo-count">blood 19 lines · flow 133</p>
+<p class="echo-count">blood 19 lines · flow 21</p>
 
 <div class="code-pair">
 <div class="code-pair-side">
@@ -73,67 +73,41 @@ test "a missing crater is absent from the encoded observation" {
 <p class="code-pair-label">Flow · <a href="../../examples/blood/derive_json.flow">examples/blood/derive_json.flow</a></p>
 
 ```flow ignore="excerpt; tests/scripts/blood_examples.flow compiles and runs the file" from="examples/blood/derive_json.flow"
+# `@derive(Json)` writes `Observation_json_encode` and
+# `Observation_json_decode`. `rename` sets the key, and `omit_empty` leaves an
+# empty crater out of the text and lets the key be absent when reading.
+
+@derive(Json)
 struct Observation {
-    name: string,          # @std.Json(rename: "target")
-    has_crater: bool,      # crater: Option<str>, @std.Json(omit_empty: true)
+    @json(rename: "target")
+    name: string,
+    @json(omit_empty)
     crater: string
 }
 
-struct Decoded { ok: bool, value: Observation }
-
-# ---- Encoding ----------------------------------------------------------------
-
-function json_string(text: string) -> string {
-    let src: ptr<u8> = text as ptr<u8>
-    let n: i32 = strlen(text) as i32
-    let out: ptr<u8> = calloc((n * 2 + 3) as i64, 1) as ptr<u8>
-    let mut w: i32 = 1
-    out[0] = 34                                  # "
-    let mut i: i32 = 0
-    while i < n {
-        let c: u8 = src[i]
-        if c == 34 or c == 92 {                  # " and \
-            out[w] = 92
-            w = w + 1
-        }
-        out[w] = c
-        w = w + 1
-        i = i + 1
-    }
-    out[w] = 34
-    return out as string
+function record(o: Observation) -> string {
+    return Observation_json_encode(o)
 }
 
-function encode(o: Observation) -> string {
-    let mut text: string = "{" + json_string("target") + ":" + json_string(o.name)
-    if o.has_crater {
-        text = text + "," + json_string("crater") + ":" + json_string(o.crater)
-    }
-    return text + "}"
-}
-```
-
-```flow ignore="excerpt; tests/scripts/blood_examples.flow compiles and runs the file" from="examples/blood/derive_json.flow"
+function main() -> i32 {
     # "a missing crater is absent from the encoded observation"
-    let o: Observation = Observation { name: "Mimas", has_crater: false, crater: "" }
-    if strcmp(encode(o), "{\"target\":\"Mimas\"}") != 0 { return 1 }
-
-    let tagged: Observation = Observation { name: "Mimas", has_crater: true, crater: "Herschel" }
-    if strcmp(encode(tagged), "{\"target\":\"Mimas\",\"crater\":\"Herschel\"}") != 0 { return 2 }
-
-    let again: Decoded = decode(encode(tagged))
-    if !again.ok { return 3 }
-    if !again.value.has_crater or strcmp(again.value.crater, "Herschel") != 0 { return 4 }
+    let o: Observation = Observation { name: "Mimas", crater: "" }
+    if strcmp(record(o), "{\"target\":\"Mimas\"}") != 0 { return 1 }
+    let tagged: Observation = Observation { name: "Mimas", crater: "Herschel" }
+    if strcmp(record(tagged), "{\"target\":\"Mimas\",\"crater\":\"Herschel\"}") != 0 { return 2 }
+    let mut again: Observation = Observation { name: "", crater: "" }
+    if !Observation_json_decode(record(tagged), &again) { return 3 }
+    if strcmp(again.crater, "Herschel") != 0 { return 4 }
 ```
 
 </div>
 </div>
 
-Flow has no derive. The encoder and the decoder are written out, as a derive would produce them. The same holds for the other three derives below.
+`@derive(Json)` writes `Observation_json_encode` and `Observation_json_decode`. Blood holds the optional crater in an `Option<str>`. Flow has no generic `Option` yet, so an empty string stands for a missing crater.
 
 ### a command line
 
-<p class="echo-count">blood 34 lines · flow 67, and a 48-line parser</p>
+<p class="echo-count">blood 34 lines · flow 30</p>
 
 <div class="code-pair">
 <div class="code-pair-side">
@@ -177,37 +151,51 @@ pub fn main() -> u8 {
 <p class="code-pair-label">Flow · <a href="../../examples/blood/orbit.flow">examples/blood/orbit.flow</a></p>
 
 ```flow ignore="excerpt; tests/scripts/blood_examples.flow compiles and runs the file" from="examples/blood/orbit.flow"
+@derive(Cli)
+struct Orbit {
+    @cli(short: "n", default: 1)
+    moons: u64,
+    @cli(short: "r")
+    rings: bool
+}
+
 function describe(o: Orbit) -> string {
     let noun: string = if o.moons == 1 { "moon" } else { "moons" }
     let state: string = if o.rings { "on" } else { "off" }
     return "" + o.moons + " " + noun + ", rings " + state
 }
 
-# Exit status: 0 on success, 1 for an I/O error, 2 for a usage error.
+# Exit status: 0 on success, 2 for a usage error.
 function run(args: ptr<string>, count: i32) -> i32 with Stdio {
-    let p: OrbitParse = orbit_parse(args, count)
-    if p.status == CLI_HELP {
-        return if Stdio.write_out(orbit_help("orbit") + "\n") == 0 { 0 } else { 1 }
+    let mut o: Orbit = Orbit { moons: 1, rings: false }
+    let done: i32 = Orbit_cli_env("orbit", "0.1.0", args, count, &o)
+    if done >= 0 { return done }
+    return Stdio.write_out(describe(o) + "\n")
+}
+
+function main(argc: i32, argv: ptr<string>) -> i32 {
+    # "one moon by default"
+    let none: array<string, 1> = [""]
+    if strcmp(describe(Orbit_cli_parse(&none[0], 0).value), "1 moon, rings off") != 0 { return 101 }
+    # "moons and rings"
+    let args: array<string, 3> = ["-n", "3", "--rings"]
+    if strcmp(describe(Orbit_cli_parse(&args[0], 3).value), "3 moons, rings on") != 0 { return 102 }
+    let mut status: i32 = 0
+    handle Stdio with SystemStdio {
+        status = run(&argv[1], argc - 1)
     }
-    if p.status == CLI_VERSION {
-        return if Stdio.write_out("orbit 0.1.0\n") == 0 { 0 } else { 1 }
-    }
-    if p.status == CLI_USAGE {
-        Stdio.write_out("orbit: " + p.message + "\n" + orbit_help("orbit") + "\n")
-        return 2
-    }
-    return if Stdio.write_out(describe(p.value) + "\n") == 0 { 0 } else { 1 }
+    return status
 }
 ```
 
 </div>
 </div>
 
-The parser Blood derives is [`support/orbit_command.flow`](../../examples/blood/support/orbit_command.flow) in Flow. Stdio is an effect in both. The Flow test installs a handler that captures the output and compares it.
+`@derive(Cli)` writes the parser, the usage line and `Orbit_cli_env`, which answers `--help`, `--version` and a bad option. Stdio is an effect in both, and `main` installs the system handler.
 
 ### columns
 
-<p class="echo-count">blood 16 lines · flow 64</p>
+<p class="echo-count">blood 16 lines · flow 17</p>
 
 <div class="code-pair">
 <div class="code-pair-side">
@@ -238,43 +226,36 @@ test "generated star columns keep row order" {
 <p class="code-pair-label">Flow · <a href="../../examples/blood/derive_soa.flow">examples/blood/derive_soa.flow</a></p>
 
 ```flow ignore="excerpt; tests/scripts/blood_examples.flow compiles and runs the file" from="examples/blood/derive_soa.flow"
+# `@derive(SoA)` on `Star` writes `Star_SoA`, with one column for each field,
+# and `Star_SoA_new`, `Star_SoA_push` and `Star_SoA_get`.
+
+@derive(SoA)
 struct Star { x: u8, y: u8 }
 
-struct StarSoA {
-    x: ptr<u8>,
-    y: ptr<u8>,
-    len: i32,
-    cap: i32
+function pack(rows: span<Star>) -> Star_SoA {
+    let mut stars: Star_SoA = Star_SoA_new()
+    for i in 0 to rows.len {
+        Star_SoA_push(&stars, rows[i])
+    }
+    return stars
 }
 
-function star_soa_new() -> StarSoA {
-    return StarSoA {
-        x: calloc(4, 1) as ptr<u8>,
-        y: calloc(4, 1) as ptr<u8>,
-        len: 0, cap: 4
-    }
-}
-
-function star_soa_push(stars: ptr<StarSoA>, row: Star) -> void {
-    if stars.len == stars.cap {
-        stars.cap = stars.cap * 2
-        stars.x = realloc(stars.x as ptr<void>, stars.cap as i64) as ptr<u8>
-        stars.y = realloc(stars.y as ptr<void>, stars.cap as i64) as ptr<u8>
-    }
-    stars.x[stars.len] = row.x
-    stars.y[stars.len] = row.y
-    stars.len = stars.len + 1
-}
+function main() -> i32 {
+    # "generated star columns keep row order"
+    let rows: array<Star, 2> = [Star { x: 3, y: 8 }, Star { x: 6, y: 1 }]
+    let stars: Star_SoA = pack(rows[0..2])
+    if stars.x[0] != 3 or stars.x[1] != 6 { return 1 }
+    if stars.y[0] != 8 or stars.y[1] != 1 { return 2 }
 ```
 
 </div>
 </div>
 
-The columns, `new` and `push` are written by hand.
+`@derive(SoA)` writes `Star_SoA` with a column for each field, and `new`, `push` and `get`.
 
 ### an http route
 
-<p class="echo-count">blood 15 lines · flow 47</p>
+<p class="echo-count">blood 15 lines · flow 14</p>
 
 <div class="code-pair">
 <div class="code-pair-side">
@@ -304,35 +285,15 @@ test "a chart name stays in one path segment" {
 <p class="code-pair-label">Flow · <a href="../../examples/blood/derive_http.flow">examples/blood/derive_http.flow</a></p>
 
 ```flow ignore="excerpt; tests/scripts/blood_examples.flow compiles and runs the file" from="examples/blood/derive_http.flow"
-function path_segment(text: string) -> string {
-    let src: ptr<u8> = text as ptr<u8>
-    let n: i32 = strlen(text) as i32
-    let out: ptr<u8> = calloc((n * 3 + 1) as i64, 1) as ptr<u8>
-    let mut w: i32 = 0
-    let mut i: i32 = 0
-    while i < n {
-        let c: u8 = src[i]
-        if is_unreserved(c) {
-            out[w] = c
-            w = w + 1
-        } else {
-            out[w] = 37                          # %
-            out[w + 1] = hex_digit(c / 16)
-            out[w + 2] = hex_digit(c % 16)
-            w = w + 3
-        }
-        i = i + 1
-    }
-    return out as string
-}
+# `@derive(Url)` writes `Chart_url` from the path on the struct. A name
+# becomes one percent-encoded path segment.
 
-# service Sky { @http.get(path: "/charts/{name}") fn chart(name: str) -> str }
-function sky_url_chart(name: string) -> string {
-    return "/charts/" + path_segment(name)
-}
+@derive(Url)
+@url(path: "/charts/{name}")
+struct Chart { name: string }
 
 function link(name: string) -> string {
-    return sky_url_chart(name)
+    return Chart_url(Chart { name: name })
 }
 
 function main() -> i32 {
@@ -340,24 +301,20 @@ function main() -> i32 {
     if strcmp(link("Lyra"), "/charts/Lyra") != 0 { return 1 }
     if strcmp(link("Ursa Major"), "/charts/Ursa%20Major") != 0 { return 2 }
     if strcmp(link("Orion"), "/charts/Orion") != 0 { return 3 }
-
-    # A name that tries to leave its segment stays inside it.
+    # Past Blood's test: a name cannot climb out of its segment.
     if strcmp(link("../admin?x=1#top"), "/charts/..%2Fadmin%3Fx%3D1%23top") != 0 { return 4 }
-    println(link("Ursa Major"))
-    return 0
-}
 ```
 
 </div>
 </div>
 
-The Flow test adds one case: a name that tries to leave its segment is encoded and stays inside it.
+Blood derives the builder from a `service` method. Flow derives it from a struct that holds the path fields. The Flow test adds one case: a name that tries to leave its segment is encoded and stays inside it.
 
 ## model checking
 
 Blood: "an airlock. its doors must never both be open."
 
-<p class="echo-count">blood 53 lines · flow 94, and a 93-line checker</p>
+<p class="echo-count">blood 53 lines · flow 94</p>
 
 <div class="code-pair">
 <div class="code-pair-side">
@@ -453,7 +410,7 @@ function main() -> i32 {
 </div>
 </div>
 
-Blood implements a `verify.Model` trait and the library does the search. The Flow port passes a step function and an invariant to a breadth-first checker in `support/modelcheck.flow`. It also removes the interlock and checks that the search returns the 4-step path to two open doors.
+Blood implements a `verify.Model` trait and the library does the search. The Flow port passes a step function and an invariant to the breadth-first checker in `lib/stdlib/modelcheck.flow`. It also removes the interlock and checks that the search returns the 4-step path to two open doors.
 
 ## native UI
 
@@ -464,7 +421,7 @@ unpublished, so there is nothing to set beside it.
 
 Blood: "a bank vault." Once locked, its balance must never go down.
 
-<p class="echo-count">blood 24 lines · flow 72, and a 169-line tester</p>
+<p class="echo-count">blood 24 lines · flow 63</p>
 
 <div class="code-pair">
 <div class="code-pair-side">
@@ -504,23 +461,21 @@ test "a locked balance never decreases" (seed: u64, mut random: std.Tape) {
 <p class="code-pair-label">Flow · <a href="../../examples/blood/vault.flow">examples/blood/vault.flow</a></p>
 
 ```flow ignore="excerpt; tests/scripts/blood_examples.flow compiles and runs the file" from="examples/blood/vault.flow"
+enum Action { Deposit(u8), Withdraw(u8), Lock }
+
+struct Vault { balance: u64, locked: bool }
+
 function apply(v: ptr<Vault>, action: Action) -> void {
-    match action.kind.tag {
-        ActionKind_Deposit => {
-            if !v.locked {
-                v.balance = v.balance + (action.amount as u64)
-            }
+    match action {
+        Action.Deposit(n) => {
+            if !v.locked { v.balance = v.balance + (n as u64) }
         }
-        ActionKind_Withdraw => {
+        Action.Withdraw(n) => {
             # The missing lock check.
-            let n: u64 = action.amount as u64
-            if v.balance >= n {
-                v.balance = v.balance - n
-            }
+            let m: u64 = n as u64
+            if v.balance >= m { v.balance = v.balance - m }
         }
-        default {
-            v.locked = true
-        }
+        Action.Lock => { v.locked = true }
     }
 }
 
@@ -528,11 +483,9 @@ function apply(v: ptr<Vault>, action: Action) -> void {
 # for its payload.
 function draw_action(random: ptr<Tape>) -> Action {
     let kind: i32 = tape_pick(random, 3) as i32
-    let mut amount: u8 = 0
-    if kind != ActionKind_Lock {
-        amount = tape_pick(random, 256) as u8
-    }
-    return Action { kind: ActionKind { tag: kind }, amount: amount }
+    if kind == 0 { return Action.Deposit(tape_pick(random, 256) as u8) }
+    if kind == 1 { return Action.Withdraw(tape_pick(random, 256) as u8) }
+    return Action.Lock
 }
 
 # "a locked balance never decreases"
@@ -568,21 +521,21 @@ function locked_balance_never_decreases(random: ptr<Tape>) -> bool {
     println("  " + show(a))
     println("  " + show(b))
     println("  " + show(c))
-    if a.kind.tag != ActionKind_Deposit or a.amount != 1 { return 3 }
-    if b.kind.tag != ActionKind_Lock { return 4 }
-    if c.kind.tag != ActionKind_Withdraw or c.amount != 1 { return 5 }
+    if strcmp(show(a), "deposit 1") != 0 { return 3 }
+    if strcmp(show(b), "lock") != 0 { return 4 }
+    if strcmp(show(c), "withdraw 1") != 0 { return 5 }
 ```
 
 </div>
 </div>
 
-Blood's test runner supplies the seed and the tape, and `@derive(std.Draw)` writes the generator. In Flow the generator is `draw_action` and the runner is `prop_check` from `support/proptest.flow`. Blood's test fails on purpose. The Flow program expects the failure and checks the shrunk input: deposit 1, lock, withdraw 1.
+Blood's test runner supplies the seed and the tape, and `@derive(std.Draw)` writes the generator. `Action` is an enum with payloads in both. In Flow the generator is `draw_action`, six lines, and the runner is `prop_check` from `lib/stdlib/proptest.flow`. Blood's test fails on purpose. The Flow program expects the failure and checks the shrunk input: deposit 1, lock, withdraw 1.
 
 ## effects
 
 Blood: "save_note uses a clock and a file system."
 
-<p class="echo-count">blood 26 lines · flow 216, with three sets of handlers</p>
+<p class="echo-count">blood 26 lines · flow 52</p>
 
 <div class="code-pair">
 <div class="code-pair-side">
@@ -622,15 +575,7 @@ test "a failed save keeps the original note" {
 <p class="code-pair-label">Flow · <a href="../../examples/blood/notes.flow">examples/blood/notes.flow</a></p>
 
 ```flow ignore="excerpt; tests/scripts/blood_examples.flow compiles and runs the file" from="examples/blood/notes.flow"
-effect Fs {
-    write(path: string, body: string) -> i32,
-    write_atomic(path: string, body: string) -> i32,
-    read_text(path: string) -> string,
-}
-
-effect Clock {
-    now() -> u64,
-}
+import "stdlib/sys.flow"
 
 struct Saved { ok: bool, ts: u64, err: i32 }
 
@@ -668,7 +613,7 @@ function save_note(path: string, body: string) -> Saved with Fs, Clock {
 </div>
 </div>
 
-Blood's `needs { Fs, Clock }` is Flow's `with Fs, Clock`. `provide` is `handle ... with ...`. Blood's `fails { IoError }` has no Flow form yet, so `save_note` returns a status. The simulated disk is a handler that fails the write it is told to fail.
+Blood's `needs { Fs, Clock }` is Flow's `with Fs, Clock`. `provide` is `handle ... with ...`. Blood's `fails { IoError }` has no Flow form yet, so `save_note` returns a status. The effects and their handlers are in `lib/stdlib/sys.flow`, as Blood's are in `std.sys`. `SimFs` is the disk that fails the write it is told to fail.
 
 ## incremental compilation
 
@@ -895,7 +840,7 @@ Blood proves the view cannot outlive what it borrows, and rejects a move of the 
 
 Blood: "run tasks together, or race them and cancel the rest."
 
-<p class="echo-count">blood 241 lines · flow 213, and a 155-line runner</p>
+<p class="echo-count">blood 241 lines · flow 213</p>
 
 <div class="code-pair">
 <div class="code-pair-side">
@@ -1008,7 +953,7 @@ function test_all() -> i32 {
 </div>
 </div>
 
-This is the widest gap. Blood has `all { }`, `race { }`, `race_ok { }` and `scope { fork { } }` as blocks over real tasks. Flow has no such blocks. The port gives the four rules to a runner on a virtual clock (`support/tasks.flow`), and a fetch is a plan the runner executes. The two services are Flow effects. All four of Blood's timelines are asserted to the millisecond: 26, 20, 34 and 56 ms.
+Blood has `all { }`, `race { }`, `race_ok { }` and `scope { fork { } }` as blocks over real tasks. Flow has no such blocks. The port gives the four rules to a runner on a virtual clock (`lib/stdlib/tasks.flow`), and a fetch is a plan the runner executes. The two services are Flow effects. All four of Blood's timelines are asserted to the millisecond: 26, 20, 34 and 56 ms.
 
 ## zero unsafe
 
@@ -1129,13 +1074,14 @@ tears the note.
 
 | Blood | Flow today |
 | --- | --- |
-| `@derive(...)` writes code from a struct at compile time | Written by hand |
+| `@derive(...)` calls a Blood function at compile time | Four derives built into the compiler: `Json`, `SoA`, `Cli`, `Url` |
+| Enums with payloads | Enums with payloads, matched with `Enum.Variant(x) =>` |
+| Generic `Option<T>`, `let .Some(d) = ... else` | A struct with a `some` flag. This is most of the airlock's extra 41 lines |
+| `@derive(std.Draw)` and `test "..." (seed, random)` | A six-line generator and a call to `prop_check`. This is most of the vault's extra 39 lines |
 | `type Month = u8 where ...`, checked at compile time | `distinct type` and a checked constructor |
-| Enums with payloads, generic `Option<T>` | A tag enum beside a payload field |
 | `all`, `race`, `race_ok`, `scope` blocks with cancellation | A library on a virtual clock |
 | `layer` handlers with fields and parameters | `capability` with state in module statics |
 | `fails { E }` with `?` and `try`/`catch` | A returned status |
-| Property tests and shrinking in the test runner | A library |
 | `std.simd` vector types | Loops the C backend marks for vectorization |
 | A lifetime check on returned views | The view is returned unchecked |
 | Incremental checking | Every build checks the whole file |
@@ -1144,9 +1090,9 @@ Each row is tracked in [#2199](https://github.com/flooooooooooow/flow/issues/219
 
 ## when blood is the better choice
 
-Choose Blood today for code that leans on derive, sum types or structured
-concurrency blocks. Those are in its language and its examples are shorter
-for it. Blood is in early pre-alpha, and its site says there is no backward
+Choose Blood today for code that writes its own derives, leans on
+`Option<T>` and `?`, or needs structured concurrency blocks and a lifetime
+check on views. Those are in its language. Blood is in early pre-alpha, and its site says there is no backward
 compatibility before 1.0.
 
 Choose Flow for systems that evolve in time (dynamics, control, DSP, fields),
