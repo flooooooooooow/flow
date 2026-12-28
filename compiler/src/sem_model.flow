@@ -1243,12 +1243,42 @@ function sem_generic_args_from_name(c: ptr<Sem>, name: string, out_base: ptr<Sem
         return false
     }
     sem_sv_push(out_base, base)
+    let at: ptr<i32> = malloc(4) as ptr<i32>
+    at[0] = 0
     let mut i: i32 = 0
     while i < n {
-        sem_iv_push(out_args, sem_pt_mk(c.t, sem_sv_get(parts, i)))
+        sem_iv_push(out_args, sem_pt_mk(c.t, sem_mangled_type_arg(c, parts, at, 0)))
         i = i + 1
     }
+    free(at as ptr<u8>)
     return true
+}
+
+# One type argument of a mangled instance name, read from parts[at[0]].
+# The name of a generic struct takes as many further arguments as that
+# struct has type parameters, so `Box_Box_i32` is Box at `Box_i32`, and
+# `Pair_Box_i32_f64` is Pair at `Box_i32` and `f64`.
+function sem_mangled_type_arg(c: ptr<Sem>, parts: ptr<SemStrVec>, at: ptr<i32>, depth: i32) -> string {
+    if at[0] >= parts.len {
+        return ""
+    }
+    let head: string = sem_sv_get(parts, at[0])
+    at[0] = at[0] + 1
+    let g: i32 = sem_sm_get(c.generic_struct_types, head)
+    if g < 0 or depth > 8 {
+        return head
+    }
+    let n: i32 = sem_iv_get(c.se_tplen, g)
+    if parts.len - at[0] < n {
+        return head
+    }
+    let mut out: string = head
+    let mut k: i32 = 0
+    while k < n {
+        out = out + "_" + sem_mangled_type_arg(c, parts, at, depth + 1)
+        k = k + 1
+    }
+    return out
 }
 
 # _ensure_generic_struct_instance(name, type_args); type_args may be null.
