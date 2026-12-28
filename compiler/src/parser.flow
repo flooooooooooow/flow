@@ -4647,6 +4647,7 @@ function flowc_parse_arm_is_simple(p: Parser) -> i32 {
     let mut t: Token = p.cur
     let mut depth: i32 = 0
     let mut open: i32 = 0
+    let mut path: i32 = 0
     while 1 == 1 {
         let k: i32 = t.kind
         if k == TOK_EOF {
@@ -4656,7 +4657,16 @@ function flowc_parse_arm_is_simple(p: Parser) -> i32 {
             if k == TOK_FATARROW or flowc_token_is_kw(t, KW_DEFAULT) == 1 {
                 return 1
             }
+            if k == TOK_DOT {
+                path = 1
+            }
             if k == TOK_LPAREN or k == TOK_LBRACK {
+                # `Enum.Variant(a, b)` is a pattern of the wider grammar:
+                # a path is a variant, and only a plain name takes fields
+                # here.
+                if path == 1 {
+                    return 0
+                }
                 depth = 1
                 open = k
             } else {
