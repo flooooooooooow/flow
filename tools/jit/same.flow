@@ -1,0 +1,257 @@
+# @module tools.jit.same
+# @means  Tell which functions of a new version do the same as the ones that
+#         are running, so that a reload compiles the rest and nothing more.
+#
+# A function's meaning is its IR and what each name in it stands for. Names
+# that flowc or clang number by position, such as a string constant's, move
+# with every edit above them. They are replaced by the number of their text,
+# which is the same number for the same text for as long as the program runs.
+
+import "tools/flow_cli/sys.flow"
+import "tools/jit/llvm.flow"
+import "tools/jit/table.flow"
+import std.process { ProcStrs }
+
+extern {
+    function malloc(size: i64) -> ptr<void>
+    function memcpy(dst: ptr<void>, src: ptr<void>, n: i64) -> ptr<void>
+    function free(p: ptr<void>) -> void
+}
+
+# Every text met so far, and its number.
+let mut TEXTS: ptr<Table> = null
+
+function number_of(text: string) -> i32 {
+    if TEXTS == null {
+        TEXTS = table_new(4096)
+    }
+    let at: i32 = table_get(TEXTS, text)
+    if at >= 0 {
+        return at
+    }
+    table_put(TEXTS, text, TEXTS.used)
+    return TEXTS.used - 1
+}
+
+# One module as text. `entries` has a function, a global, a type or an
+# attribute group by its name with the sign before it, as in "@main".
+export struct Meanings {
+    module: ptr<void>,
+    entries: ptr<Table>,
+    texts: ptr<ProcStrs>,
+    numbers: ptr<i32>      # of each entry: 0 unknown, -1 being worked out
+}
+
+const BUSY: i32 = 0 - 1
+
+# The entry being worked out, and how many circles have been met.
+let mut INSIDE: i32 = -1
+let mut CIRCLES: i32 = 0
+
+function is_name_byte(c: i32) -> bool {
+    let letter: bool = (c >= 97 and c <= 122) or (c >= 65 and c <= 90) or (c >= 48 and c <= 57)
+    return letter or c == 95 or c == 46 or c == 36 or c == 45
+}
+
+# Bytes `from` to `end` of a text too long to measure for each piece of it.
+function piece(b: ptr<u8>, from: i32, end: i32) -> string {
+    let n: i32 = end - from
+    let p: ptr<u8> = malloc(n as i64 + 1) as ptr<u8>
+    let _m: ptr<void> = memcpy(p as ptr<void>, &b[from] as ptr<void>, n as i64)
+    p[n] = 0
+    return p as string
+}
+
+# Where the name that starts at `at`, after its sign, ends.
+function name_end(b: ptr<u8>, at: i32) -> i32 {
+    let mut e: i32 = at
+    if b[e] == 34 {
+        e = e + 1
+        while b[e] != 34 and b[e] != 0 {
+            e = e + 1
+        }
+        return e + 1
+    }
+    while is_name_byte(b[e] as i32) {
+        e = e + 1
+    }
+    return e
+}
+
+# Read the module's text once: LLVM numbers the whole module again for each
+# function printed by itself.
+export function read_meanings(module: ptr<void>) -> Meanings {
+    let print_module: cfn(ptr<void>) -> string = api("LLVMPrintModuleToString") as cfn(ptr<void>) -> string
+    let text: string = print_module(module)
+    let entries: ptr<Table> = table_new(4096)
+    let texts: ptr<ProcStrs> = sl_new()
+    let b: ptr<u8> = text as ptr<u8>
+    let mut at: i32 = 0
+    while b[at] != 0 {
+        let start: i32 = at
+        while b[at] != 10 and b[at] != 0 {
+            at = at + 1
+        }
+        let mut sign: i32 = start
+        let is_body: bool = b[start] == 100 and b[start + 1] == 101 and b[start + 2] == 102
+        if is_body {
+            # define ... @name(...) {   to   }
+            while b[sign] != 64 {
+                sign = sign + 1
+            }
+            while b[at] != 0 and not (b[at] == 10 and b[at + 1] == 125) {
+                at = at + 1
+            }
+            if b[at] == 10 {
+                at = at + 2
+            }
+        } elif b[start] == 97 and b[start + 1] == 116 {
+            # attributes #3 = { ... }
+            while b[sign] != 35 and sign < at {
+                sign = sign + 1
+            }
+        } elif b[start] != 64 and b[start] != 37 {
+            sign = at
+        }
+        if sign < at {
+            table_put(entries, piece(b, sign, name_end(b, sign + 1)), sl_len(texts))
+            sl_push(texts, piece(b, if is_body { start } else { name_end(b, sign + 1) }, at))
+        }
+        if b[at] == 10 {
+            at = at + 1
+        }
+    }
+    let dispose: cfn(string) -> void = api("LLVMDisposeMessage") as cfn(string) -> void
+    dispose(text)
+    let numbers: ptr<i32> = malloc((sl_len(texts) as i64 + 1) * 4) as ptr<i32>
+    for i in 0 to sl_len(texts) {
+        numbers[i] = 0
+    }
+    return Meanings { module: module, entries: entries, texts: texts, numbers: numbers }
+}
+
+# What the name `whole`, with its sign, stands for.
+function stands_for(m: Meanings, whole: string) -> string {
+    let sign: i32 = s_byte(whole, 0)
+    let at: i32 = table_get(m.entries, whole)
+    if sign == 37 {
+        # A type. The environment of a lambda is numbered; its fields tell.
+        if at >= 0 and s_starts(whole, "%struct.lambda_") {
+            return "%" + sl_get(m.texts, at)
+        }
+        return whole
+    }
+    if sign == 35 {
+        return if at >= 0 { "#" + s_itoa(entry_number(m, at)) } else { whole }
+    }
+    let name: string = if s_byte(whole, 1) == 34 { s_slice(whole, 2, s_len(whole) - 1) } else { s_from(whole, 1) }
+    let f: ptr<void> = named_function(m.module, name)
+    if f != null {
+        if not is_declaration(f) and linkage(f) == INTERNAL and at >= 0 {
+            return "@" + s_itoa(entry_number(m, at))
+        }
+        return whole + (if is_declaration(f) { ":outside:" } else { ":" }) + owned_type_text(f)
+    }
+    let g: ptr<void> = named_global(m.module, name)
+    if g == null {
+        return whole
+    }
+    if at >= 0 and not is_declaration(g) and (linkage(g) == INTERNAL or linkage(g) == PRIVATE) {
+        # The version's own copy, which nothing writes.
+        return "@" + s_itoa(entry_number(m, at))
+    }
+    return whole + ":variable:" + owned_type_text(g)
+}
+
+function owned_type_text(v: ptr<void>) -> string {
+    return type_text(global_type(v))
+}
+
+function entry_number(m: Meanings, at: i32) -> i32 {
+    if m.numbers[at] == BUSY {
+        if at == INSIDE {
+            # A function that calls itself.
+            return BUSY
+        }
+        # Private functions that call each other. What one of them means is not
+        # known here, so the answer is a number that no version has had.
+        CIRCLES = CIRCLES + 1
+        return BUSY - CIRCLES
+    }
+    if m.numbers[at] == 0 {
+        let outer: i32 = INSIDE
+        INSIDE = at
+        m.numbers[at] = BUSY
+        m.numbers[at] = number_of(resolved(m, sl_get(m.texts, at))) + 1
+        INSIDE = outer
+    }
+    return m.numbers[at]
+}
+
+struct Out {
+    bytes: ptr<u8>,
+    n: i32,
+    cap: i32
+}
+
+function put(o: ptr<Out>, from: ptr<u8>, n: i32) {
+    if o.n + n + 1 > o.cap {
+        let cap: i32 = (o.n + n + 1) * 2
+        let more: ptr<u8> = malloc(cap as i64) as ptr<u8>
+        let _g: ptr<void> = memcpy(more as ptr<void>, o.bytes as ptr<void>, o.n as i64)
+        free(o.bytes as ptr<void>)
+        o.bytes = more
+        o.cap = cap
+    }
+    let _m: ptr<void> = memcpy(&o.bytes[o.n] as ptr<void>, from as ptr<void>, n as i64)
+    o.n = o.n + n
+    o.bytes[o.n] = 0
+}
+
+# `text` with each name replaced by what it stands for. Metadata is left out:
+# it says how the same operations may be optimized.
+function resolved(m: Meanings, text: string) -> string {
+    let b: ptr<u8> = text as ptr<u8>
+    let mut o: Out = Out { bytes: malloc(256) as ptr<u8>, n: 0, cap: 256 }
+    o.bytes[0] = 0
+    let mut at: i32 = 0
+    while b[at] != 0 {
+        let start: i32 = at
+        let c: i32 = b[at] as i32
+        if c == 34 {
+            # A quoted text, such as the bytes of a string.
+            at = name_end(b, at)
+            put(&o, &b[start], at - start)
+            continue
+        }
+        if c == 33 {
+            at = name_end(b, at + 1)
+            put(&o, &b[start], 1)
+            continue
+        }
+        if c == 64 or c == 35 or c == 37 {
+            at = name_end(b, at + 1)
+            let known_as: string = stands_for(m, piece(b, start, at))
+            put(&o, known_as as ptr<u8>, s_len(known_as))
+            continue
+        }
+        while b[at] != 0 and b[at] != 34 and b[at] != 33 and b[at] != 64 and b[at] != 35 and b[at] != 37 {
+            at = at + 1
+        }
+        put(&o, &b[start], at - start)
+    }
+    return o.bytes as string
+}
+
+# A number for what function `name` does. Two functions of any two versions
+# with one number do the same. 0 when it is not known.
+export function meaning_of(m: Meanings, name: string) -> i32 {
+    let mut at: i32 = table_get(m.entries, "@" + name)
+    if at < 0 {
+        at = table_get(m.entries, "@\"" + name + "\"")
+    }
+    if at < 0 {
+        return 0
+    }
+    return entry_number(m, at)
+}

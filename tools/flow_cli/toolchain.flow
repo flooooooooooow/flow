@@ -675,6 +675,125 @@ function probe(argv: ptr<ProcStrs>) -> bool {
     return run(c) == 0
 }
 
+function use_openssl_at(prefix: string) {
+    OPENSSL_CFLAGS = sl_of2("-DFLOW_HAS_OPENSSL=1", "-I" + prefix + "/include")
+    OPENSSL_LDFLAGS = sl_of2("-L" + prefix + "/lib", "-Wl,-rpath," + prefix + "/lib")
+    sl_push2(OPENSSL_LDFLAGS, "-lssl", "-lcrypto")
+}
+
+# Set OPENSSL_CFLAGS and OPENSSL_LDFLAGS.
+function find_openssl() {
+    OPENSSL_PROBED = true
+    OPENSSL_CFLAGS = sl_new()
+    OPENSSL_LDFLAGS = sl_new()
+    # Homebrew and the probe below take longer than most programs take to
+    # compile. The prefix they settled on holds while its files are there.
+    let known: string = cache_dir("") + "/.ossl_prefix"
+    let mut prefix: string = s_chomp_all(read_text(known))
+    if s_len(prefix) > 0 and is_file(prefix + "/include/openssl/ssl.h") and is_file(prefix + "/lib/libssl.dylib") {
+        use_openssl_at(prefix)
+        return
+    }
+    prefix = ""
+    if have("brew") {
+        let c1: ptr<ProcCmd> = cmd(sl_of3("brew", "--prefix", "openssl@3"))
+        cmd_quiet_err(c1)
+        prefix = capture(c1)
+        if last_status() != 0 {
+            let c2: ptr<ProcCmd> = cmd(sl_of3("brew", "--prefix", "openssl"))
+            cmd_quiet_err(c2)
+            prefix = capture(c2)
+            if last_status() != 0 {
+                prefix = ""
+            }
+        }
+    }
+    let probe_dir: string = cache_dir("")
+    let probe_c: string = probe_dir + "/.ossl_probe.c"
+    let probe_bin: string = probe_dir + "/.ossl_probe"
+    let _w: bool = write_text(probe_c, "#include <openssl/ssl.h>\nint main(void){SSL_CTX_new(TLS_method());return 0;}\n")
+    let mut done: bool = false
+    if s_len(prefix) > 0 {
+        let a: ptr<ProcStrs> = sl_of3("clang", "-I" + prefix + "/include", probe_c)
+        sl_push(a, "-L" + prefix + "/lib")
+        sl_push2(a, "-lssl", "-lcrypto")
+        sl_push2(a, "-o", probe_bin)
+        if probe(a) {
+            use_openssl_at(prefix)
+            let _k: bool = write_text(known, prefix + "\n")
+            done = true
+        }
+    }
+    if not done {
+        let pc: ptr<ProcCmd> = cmd(sl_of3("pkg-config", "--exists", "openssl"))
+        cmd_quiet_err(pc)
+        if have("pkg-config") and run(pc) == 0 {
+            let cf: string = capture(cmd(sl_of3("pkg-config", "--cflags", "openssl")))
+            let lf: string = capture(cmd(sl_of3("pkg-config", "--libs", "openssl")))
+            let a2: ptr<ProcStrs> = sl_of1("clang")
+            sl_extend(a2, s_words(cf))
+            sl_push(a2, probe_c)
+            sl_extend(a2, s_words(lf))
+            sl_push2(a2, "-o", probe_bin)
+            if probe(a2) {
+                OPENSSL_CFLAGS = sl_of1("-DFLOW_HAS_OPENSSL=1")
+                sl_extend(OPENSSL_CFLAGS, s_words(cf))
+                OPENSSL_LDFLAGS = s_words(lf)
+                done = true
+            }
+        }
+    }
+    if not done {
+        OPENSSL_CFLAGS = sl_of1("-DFLOW_HAS_OPENSSL=0")
+    }
+    rm_f(probe_c)
+    rm_f(probe_bin)
+}
+
+# Set OPENMP_FLAGS.
+function find_openmp() {
+    OPENMP_PROBED = true
+    OPENMP_FLAGS = sl_new()
+    # Up to three compiles, whose answer changes with the compiler, where it
+    # looks for libraries, and Homebrew's libomp.
+    let clang: string = which("clang")
+    let mut about: string = clang + " " + s_itoa((mtime(clang) % 1000000007) as i32) + " " + env("LIBRARY_PATH") + " " + env("CPATH")
+    if is_dir("/opt/homebrew/opt/libomp") or is_dir("/usr/local/opt/libomp") {
+        about = about + " libomp"
+    }
+    let known: string = cache_dir("") + "/.omp_flags"
+    let before: string = read_text(known)
+    if s_starts(before, about + "\n") {
+        OPENMP_FLAGS = s_words(s_from(before, s_len(about) + 1))
+        return
+    }
+    let probe_dir2: string = cache_dir("")
+    let probe_c2: string = probe_dir2 + "/.omp_probe.c"
+    let probe_bin2: string = probe_dir2 + "/.omp_probe"
+    let _w2: bool = write_text(probe_c2, "int main(void){return 0;}\n")
+    let b1: ptr<ProcStrs> = sl_of3("clang", "-fopenmp", probe_c2)
+    sl_push2(b1, "-o", probe_bin2)
+    sl_push(b1, "-lomp")
+    let b2: ptr<ProcStrs> = sl_of3("clang", "-fopenmp", probe_c2)
+    sl_push2(b2, "-o", probe_bin2)
+    let b3: ptr<ProcStrs> = sl_of3("clang", "-Xpreprocessor", "-fopenmp")
+    sl_push(b3, probe_c2)
+    sl_push2(b3, "-o", probe_bin2)
+    sl_push(b3, "-lomp")
+    if probe(b1) {
+        OPENMP_FLAGS = sl_of2("-fopenmp", "-lomp")
+    } elif probe(b2) {
+        OPENMP_FLAGS = sl_of1("-fopenmp")
+    } elif probe(b3) {
+        OPENMP_FLAGS = sl_of3("-Xpreprocessor", "-fopenmp", "-lomp")
+    }
+    rm_f(probe_c2)
+    rm_f(probe_bin2)
+    if sl_len(OPENMP_FLAGS) > 0 or s_eq(uname_s(), "Darwin") {
+        let _k: bool = write_text(known, about + "\n" + sl_join(OPENMP_FLAGS, " ") + "\n")
+    }
+}
+
 export function concurrency_flags() {
     let rt: string = TC_ROOT + "/runtime/"
     CONC_SOURCES = sl_new()
@@ -696,92 +815,12 @@ export function concurrency_flags() {
         sl_push2(CONC_LDFLAGS, "-framework", "CoreFoundation")
     }
     if not OPENSSL_PROBED {
-        OPENSSL_PROBED = true
-        OPENSSL_CFLAGS = sl_new()
-        OPENSSL_LDFLAGS = sl_new()
-        let mut prefix: string = ""
-        if have("brew") {
-            let c1: ptr<ProcCmd> = cmd(sl_of3("brew", "--prefix", "openssl@3"))
-            cmd_quiet_err(c1)
-            prefix = capture(c1)
-            if last_status() != 0 {
-                let c2: ptr<ProcCmd> = cmd(sl_of3("brew", "--prefix", "openssl"))
-                cmd_quiet_err(c2)
-                prefix = capture(c2)
-                if last_status() != 0 {
-                    prefix = ""
-                }
-            }
-        }
-        let probe_dir: string = cache_dir("")
-        let probe_c: string = probe_dir + "/.ossl_probe.c"
-        let probe_bin: string = probe_dir + "/.ossl_probe"
-        let _w: bool = write_text(probe_c, "#include <openssl/ssl.h>\nint main(void){SSL_CTX_new(TLS_method());return 0;}\n")
-        let mut done: bool = false
-        if s_len(prefix) > 0 {
-            let a: ptr<ProcStrs> = sl_of3("clang", "-I" + prefix + "/include", probe_c)
-            sl_push(a, "-L" + prefix + "/lib")
-            sl_push2(a, "-lssl", "-lcrypto")
-            sl_push2(a, "-o", probe_bin)
-            if probe(a) {
-                OPENSSL_CFLAGS = sl_of2("-DFLOW_HAS_OPENSSL=1", "-I" + prefix + "/include")
-                OPENSSL_LDFLAGS = sl_of2("-L" + prefix + "/lib", "-Wl,-rpath," + prefix + "/lib")
-                sl_push2(OPENSSL_LDFLAGS, "-lssl", "-lcrypto")
-                done = true
-            }
-        }
-        if not done {
-            let pc: ptr<ProcCmd> = cmd(sl_of3("pkg-config", "--exists", "openssl"))
-            cmd_quiet_err(pc)
-            if have("pkg-config") and run(pc) == 0 {
-                let cf: string = capture(cmd(sl_of3("pkg-config", "--cflags", "openssl")))
-                let lf: string = capture(cmd(sl_of3("pkg-config", "--libs", "openssl")))
-                let a2: ptr<ProcStrs> = sl_of1("clang")
-                sl_extend(a2, s_words(cf))
-                sl_push(a2, probe_c)
-                sl_extend(a2, s_words(lf))
-                sl_push2(a2, "-o", probe_bin)
-                if probe(a2) {
-                    OPENSSL_CFLAGS = sl_of1("-DFLOW_HAS_OPENSSL=1")
-                    sl_extend(OPENSSL_CFLAGS, s_words(cf))
-                    OPENSSL_LDFLAGS = s_words(lf)
-                    done = true
-                }
-            }
-        }
-        if not done {
-            OPENSSL_CFLAGS = sl_of1("-DFLOW_HAS_OPENSSL=0")
-        }
-        rm_f(probe_c)
-        rm_f(probe_bin)
+        find_openssl()
     }
     sl_extend(CONC_CFLAGS, OPENSSL_CFLAGS)
     sl_extend(CONC_LDFLAGS, OPENSSL_LDFLAGS)
     if not OPENMP_PROBED {
-        OPENMP_PROBED = true
-        OPENMP_FLAGS = sl_new()
-        let probe_dir2: string = cache_dir("")
-        let probe_c2: string = probe_dir2 + "/.omp_probe.c"
-        let probe_bin2: string = probe_dir2 + "/.omp_probe"
-        let _w2: bool = write_text(probe_c2, "int main(void){return 0;}\n")
-        let b1: ptr<ProcStrs> = sl_of3("clang", "-fopenmp", probe_c2)
-        sl_push2(b1, "-o", probe_bin2)
-        sl_push(b1, "-lomp")
-        let b2: ptr<ProcStrs> = sl_of3("clang", "-fopenmp", probe_c2)
-        sl_push2(b2, "-o", probe_bin2)
-        let b3: ptr<ProcStrs> = sl_of3("clang", "-Xpreprocessor", "-fopenmp")
-        sl_push(b3, probe_c2)
-        sl_push2(b3, "-o", probe_bin2)
-        sl_push(b3, "-lomp")
-        if probe(b1) {
-            OPENMP_FLAGS = sl_of2("-fopenmp", "-lomp")
-        } elif probe(b2) {
-            OPENMP_FLAGS = sl_of1("-fopenmp")
-        } elif probe(b3) {
-            OPENMP_FLAGS = sl_of3("-Xpreprocessor", "-fopenmp", "-lomp")
-        }
-        rm_f(probe_c2)
-        rm_f(probe_bin2)
+        find_openmp()
     }
     sl_extend(CONC_CFLAGS, OPENMP_FLAGS)
     sl_extend(CONC_LDFLAGS, OPENMP_FLAGS)

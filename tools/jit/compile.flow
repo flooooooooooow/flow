@@ -21,10 +21,11 @@ function prefer_support(module: ptr<void>, support: string) {
     }
     let mut f: ptr<void> = first_function(module)
     while f != null {
+        let next: ptr<void> = next_function(f)
         if not is_declaration(f) and linkage(f) == WEAK_ANY and library_symbol(lib, value_name(f)) != null {
-            drop_body(f)
+            outside_function(module, f, value_name(f))
         }
-        f = next_function(f)
+        f = next
     }
 }
 

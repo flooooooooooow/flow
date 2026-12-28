@@ -107,7 +107,10 @@ All notable changes to FLOW will be documented in this file.
   `FLOW_JIT_TIMEOUT` is gone too, and a program now runs for as long as it likes.
 - `flow jit --hot-reload` watches the program's files and swaps changed functions into the running
   program. Module variables keep their values, and callbacks and lambdas handed out earlier run the
-  new code.
+  new code. Only the functions that an edit changes are compiled, and the message says how many.
+  An `@inline` function is compiled into its callers.
+- CLI: Flow remembers where it found OpenSSL and OpenMP. It used to run Homebrew and up to four test
+  compiles each time it built a program, which took longer than building a small one.
 - Compiler: `FLOWC_DEPS=FILE` writes the path of every module a bundle read, one a line.
 - CLI: `flow run <program> -- <args>` passes the arguments to the program; a word after
   the program path is passed the same way, where it used to be an "Unexpected argument"
