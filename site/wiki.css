@@ -2233,6 +2233,174 @@ body.page-home .breadcrumb { display: none; }
 body.page-wide .main-column { max-width: none; }
 body.page-wide .markdown-body { max-width: none; }
 
+/* ── Two programs side by side (docs/comparisons/blood.md) ─────────────────
+   A page with a code pair takes the width of the "On this page" rail as
+   well, so each side keeps a readable line length. Below 1080px the sides
+   stack. */
+
+.main-column:has(.code-pair),
+.markdown-body:has(.code-pair) { max-width: none; }
+
+.layout:has(.code-pair) .toc-column { display: none; }
+
+.markdown-body .code-pair {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1rem;
+    align-items: start;
+    margin: 1.2rem 0 1.6rem;
+}
+
+.markdown-body .code-pair-side { min-width: 0; }
+
+.markdown-body .code-pair-label {
+    margin: 0 0 0.4rem;
+    font-size: 0.8rem;
+    color: var(--text-muted);
+}
+
+.markdown-body .code-pair pre,
+.markdown-body .code-pair .code-block {
+    margin: 0 0 0.8rem;
+    font-size: 0.8rem;
+}
+
+@media (max-width: 1080px) {
+    .markdown-body .code-pair { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* ── The Blood comparison page (docs/comparisons/blood.md) ─────────────────
+   Laid out after blood-lang.org: a near-black sheet, one large wordmark,
+   lowercase headings and a row of counts. Blood's red is Flow's cyan here.
+   The sheet stays dark in the light theme, so the dark palette is restated
+   inside it. */
+
+.doc-article:has(.echo-hero) {
+    color-scheme: dark;
+    --surface: #0d1017;
+    --surface-2: #101319;
+    --surface-3: #181d29;
+    --border: #1f2630;
+    --border-light: #29323f;
+    --text: #e6f6fb;
+    --text-muted: #9fb3bf;
+    --text-faint: #7f909c;
+    --accent: #22d3ee;
+    --accent-strong: #67e8f9;
+    --accent-soft: rgba(34, 211, 238, 0.13);
+    --code-hover: rgba(255, 255, 255, 0.035);
+    --syn-comment: #7d8b9e;
+    --syn-keyword: #c79cff;
+    --syn-dsl: #22d3ee;
+    --syn-type: #7dd3fc;
+    --syn-string: #9ede6d;
+    --syn-number: #ffb086;
+    --syn-literal: #ff9e64;
+    --syn-func: #82aaff;
+    --syn-meta: #f7768e;
+    --syn-op: #89ddff;
+    --syn-var: #d8e2f0;
+    background: #090909;
+    color: var(--text);
+    border-radius: var(--radius-lg);
+    padding: 2rem clamp(1rem, 3vw, 2.5rem) 3rem;
+}
+
+.doc-article:has(.echo-hero) .markdown-body h2,
+.doc-article:has(.echo-hero) .markdown-body h3 {
+    color: var(--accent);
+    letter-spacing: -0.01em;
+    border-bottom-color: var(--border);
+}
+
+.doc-article:has(.echo-hero) .markdown-body h2 {
+    margin-top: 3.5rem;
+    font-size: 1.9rem;
+}
+
+/* The wordmark is the title here, so the page header shrinks to a label. */
+.doc-article:has(.echo-hero) .doc-header { border-bottom: 0; margin-bottom: 0.5rem; padding-bottom: 0; }
+
+.doc-article:has(.echo-hero) .doc-title {
+    font-size: 0.8rem;
+    font-weight: 600;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--text-faint);
+}
+
+.doc-article:has(.echo-hero) .doc-lead {
+    margin-top: 0.3rem;
+    font-size: 0.95rem;
+    color: var(--text-muted);
+}
+
+.echo-hero { margin: 0 0 2.5rem; }
+
+.markdown-body .echo-word {
+    margin: 0;
+    font-family: var(--display);
+    font-size: clamp(4.5rem, 19vw, 15rem);
+    font-weight: 800;
+    line-height: 0.82;
+    letter-spacing: -0.04em;
+    color: var(--accent);
+}
+
+.markdown-body .echo-lead {
+    margin: 1.6rem 0 0;
+    max-width: 62ch;
+    font-size: 1.15rem;
+    line-height: 1.6;
+}
+
+.markdown-body .echo-warning {
+    margin: 1.2rem 0 0;
+    max-width: 62ch;
+    font-size: 0.95rem;
+    color: var(--text-muted);
+}
+
+.markdown-body .echo-warning strong { color: var(--accent); }
+
+.markdown-body .echo-stats {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 1.6rem 2rem;
+    margin: 1.4rem 0 1rem;
+}
+
+.markdown-body .echo-stats > div { min-width: 0; }
+
+.markdown-body .echo-stats strong {
+    display: block;
+    font-size: clamp(1.6rem, 3.2vw, 2.6rem);
+    font-weight: 800;
+    line-height: 1.1;
+    letter-spacing: -0.02em;
+    color: var(--accent);
+    font-variant-numeric: tabular-nums;
+}
+
+.markdown-body .echo-stats span {
+    display: block;
+    margin-top: 0.5rem;
+    font-size: 0.92rem;
+    line-height: 1.5;
+    color: var(--text-muted);
+}
+
+.markdown-body .echo-count {
+    margin: 0 0 0.6rem;
+    font-family: var(--mono);
+    font-size: 0.82rem;
+    color: var(--accent);
+}
+
+@media (max-width: 860px) {
+    .markdown-body .echo-stats { grid-template-columns: minmax(0, 1fr); }
+}
+
 /* ── Mobile sidebar ──────────────────────────────────────────────────────── */
 
 .sidebar-backdrop { display: none; }

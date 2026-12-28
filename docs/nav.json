@@ -92,6 +92,10 @@
         {
           "label": "Flow vs Mojo",
           "path": "comparisons/mojo.md"
+        },
+        {
+          "label": "Flow vs Blood",
+          "path": "comparisons/blood.md"
         }
       ]
     },

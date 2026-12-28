@@ -21,6 +21,8 @@ The question is not "can Flow write this expression with fewer characters?" It i
 </tr>
 </table>
 
+[Flow vs Blood](comparisons/blood.md) sets Blood's eleven published examples beside the Flow programs that do the same jobs.
+
 <img src="assets/flow-logo-alone.png" alt="Flow logo" width="72">
 
 ## How these comparisons are written

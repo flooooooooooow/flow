@@ -4,6 +4,9 @@
 directory ports each of them to Flow, then adds five programs that go
 further.
 
+[Flow vs Blood](../../docs/comparisons/blood.md) shows each one beside its
+Blood source.
+
 Every program here is a test. `main` returns 0 when all its checks hold and
 the number of the first failed check otherwise. The checks are the
 assertions of the Blood test, with the same values.
