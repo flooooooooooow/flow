@@ -19,6 +19,7 @@
 import "tools/flow_cli/sys.flow"
 import "tools/flow_cli/toolchain.flow"
 import "tools/flow_cli/build.flow"
+import "tools/flow_cli/jit.flow"
 import "tools/flow_cli/tests.flow"
 import "tools/flow_cli/commands.flow"
 import "tools/flow_cli/help.flow"
@@ -311,25 +312,7 @@ function dispatch(c: string, args: ptr<ProcStrs>) -> i32 {
     } elif is(c, "gpu") {
         return cmd_gpu(args)
     } elif is(c, "jit") {
-        let program: string = sl_get(args, 0)
-        if s_len(program) == 0 {
-            error("Usage: flow jit <program.flow>")
-            return 1
-        }
-        require_flow_file(program)
-        check_deps()
-        check_mlir_deps()
-        info("JIT compiling " + program + "...")
-        let mut shape_spec: string = ""
-        let mut i: i32 = 0
-        while i < sl_len(args) {
-            let a: string = sl_get(args, i)
-            if s_starts(a, "--shape-spec=") {
-                shape_spec = s_from(a, 13)
-            }
-            i = i + 1
-        }
-        return run_flow_jit(program, shape_spec)
+        return cmd_jit(args)
     } elif is(c, "ml") {
         return cmd_ml(args)
     } elif is(c, "transpile") {
