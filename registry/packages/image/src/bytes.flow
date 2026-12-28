@@ -1,0 +1,179 @@
+# image/bytes: allocation, big-endian reads, CRC-32 and Adler-32.
+#
+# Every libc call the decoders need is declared here, so the other modules
+# never declare an extern of their own.
+
+extern {
+    function malloc(n: i64) -> ptr<void>
+    function free(p: ptr<void>) -> void
+    function memset(dst: ptr<void>, c: i32, n: i64) -> ptr<void>
+    function memcpy(dst: ptr<void>, src: ptr<void>, n: i64) -> ptr<void>
+}
+
+# `n` zeroed bytes, or null when `n` is not positive or the allocation fails.
+export function img_alloc(n: i64) -> ptr<u8> {
+    if n <= 0 {
+        return null
+    }
+    let raw: ptr<void> = malloc(n)
+    if raw == null {
+        return null
+    }
+    memset(raw, 0, n)
+    return raw as ptr<u8>
+}
+
+# `n` bytes that are not cleared, for buffers that are filled before they are
+# read. Null when `n` is not positive or the allocation fails.
+export function img_alloc_raw(n: i64) -> ptr<u8> {
+    if n <= 0 {
+        return null
+    }
+    return malloc(n) as ptr<u8>
+}
+
+export function img_free(p: ptr<u8>) -> void {
+    if p != null {
+        free(p as ptr<void>)
+    }
+}
+
+# Copies `n` bytes. The two ranges must not overlap.
+export function img_copy(dst: ptr<u8>, src: ptr<u8>, n: i64) -> void {
+    if n > 0 {
+        memcpy(dst as ptr<void>, src as ptr<void>, n)
+    }
+}
+
+# Sets `n` bytes to `value`.
+export function img_fill(dst: ptr<u8>, value: u8, n: i64) -> void {
+    if n > 0 {
+        memset(dst as ptr<void>, value as i32, n)
+    }
+}
+
+# Big-endian u32 at `p[at..at+4]`. The caller checks the bounds.
+export function img_be32(p: ptr<u8>, at: i64) -> u32 {
+    return ((p[at] as u32) << 24) | ((p[at + 1] as u32) << 16)
+         | ((p[at + 2] as u32) << 8) | (p[at + 3] as u32)
+}
+
+# Little-endian u32 and u64 at `p[at..]`. The caller checks the bounds. A C
+# compiler turns each of these into one load.
+export function img_le32(p: ptr<u8>, at: i64) -> u32 {
+    return (p[at] as u32) | ((p[at + 1] as u32) << 8)
+         | ((p[at + 2] as u32) << 16) | ((p[at + 3] as u32) << 24)
+}
+
+export function img_le64(p: ptr<u8>, at: i64) -> u64 {
+    return (p[at] as u64) | ((p[at + 1] as u64) << 8)
+         | ((p[at + 2] as u64) << 16) | ((p[at + 3] as u64) << 24)
+         | ((p[at + 4] as u64) << 32) | ((p[at + 5] as u64) << 40)
+         | ((p[at + 6] as u64) << 48) | ((p[at + 7] as u64) << 56)
+}
+
+# Little-endian stores, the mirror of the loads above. A C compiler turns each
+# into one store. Flow counts every `memcpy` for its memory profile, which
+# costs more than the copy when the copy is this small.
+export function img_put_le32(p: ptr<u8>, at: i64, v: u32) -> void {
+    p[at] = v as u8
+    p[at + 1] = (v >> 8) as u8
+    p[at + 2] = (v >> 16) as u8
+    p[at + 3] = (v >> 24) as u8
+}
+
+export function img_put_le64(p: ptr<u8>, at: i64, v: u64) -> void {
+    p[at] = v as u8
+    p[at + 1] = (v >> 8) as u8
+    p[at + 2] = (v >> 16) as u8
+    p[at + 3] = (v >> 24) as u8
+    p[at + 4] = (v >> 32) as u8
+    p[at + 5] = (v >> 40) as u8
+    p[at + 6] = (v >> 48) as u8
+    p[at + 7] = (v >> 56) as u8
+}
+
+# Bytes a CRC-32 table needs: eight tables of 256 u32 entries.
+export const IMG_CRC_TABLE_BYTES: i64 = 8192
+
+# Fills `table` (IMG_CRC_TABLE_BYTES) for the reflected CRC-32 polynomial
+# 0xEDB88320 used by PNG and gzip. Table 0 is the usual byte table. Table k
+# advances a byte through k further zero bytes, which lets `img_crc32` take
+# eight input bytes per step.
+export function img_crc32_table(table: ptr<u32>) -> void {
+    let mut n: u32 = 0
+    while n < 256 {
+        let mut c: u32 = n
+        let mut k: i32 = 0
+        while k < 8 {
+            if (c & 1) != 0 {
+                c = 0xedb88320 ^ (c >> 1)
+            } else {
+                c = c >> 1
+            }
+            k = k + 1
+        }
+        table[n] = c
+        n = n + 1
+    }
+    n = 0
+    while n < 256 {
+        let mut c: u32 = table[n]
+        let mut k: u32 = 1
+        while k < 8 {
+            c = table[c & 0xff] ^ (c >> 8)
+            table[k * 256 + n] = c
+            k = k + 1
+        }
+        n = n + 1
+    }
+}
+
+# CRC-32 of `p[at..at+n]`, with the standard initial value and final xor.
+export function img_crc32(table: ptr<u32>, p: ptr<u8>, at: i64, n: i64) -> u32 {
+    let mut c: u32 = 0xffffffff
+    let mut i: i64 = 0
+    while i + 8 <= n {
+        let one: u32 = img_le32(p, at + i) ^ c
+        let two: u32 = img_le32(p, at + i + 4)
+        c = table[1792 + (one & 0xff)] ^ table[1536 + ((one >> 8) & 0xff)]
+          ^ table[1280 + ((one >> 16) & 0xff)] ^ table[1024 + (one >> 24)]
+          ^ table[768 + (two & 0xff)] ^ table[512 + ((two >> 8) & 0xff)]
+          ^ table[256 + ((two >> 16) & 0xff)] ^ table[two >> 24]
+        i = i + 8
+    }
+    while i < n {
+        c = table[(c ^ (p[at + i] as u32)) & 0xff] ^ (c >> 8)
+        i = i + 1
+    }
+    return c ^ 0xffffffff
+}
+
+# Adler-32 of `p[0..n]` (RFC 1950). With a = 1 + sum of bytes and b = sum of
+# the running values of a, a block of m bytes adds m * a + sum((m - j) * p[j])
+# to b. Both sums are independent across bytes, so the loop vectorises. A
+# block of 4096 bytes keeps them inside 32 bits.
+export function img_adler32(p: ptr<u8>, n: i64) -> u32 {
+    let mut a: u64 = 1
+    let mut b: u64 = 0
+    let mut i: i64 = 0
+    while i < n {
+        let mut m: i64 = n - i
+        if m > 4096 {
+            m = 4096
+        }
+        let mut s1: u32 = 0
+        let mut s2: u32 = 0
+        let mut j: i64 = 0
+        while j < m {
+            let v: u32 = p[i + j] as u32
+            s1 = s1 + v
+            s2 = s2 + ((m - j) as u32) * v
+            j = j + 1
+        }
+        b = (b + (m as u64) * a + (s2 as u64)) % 65521
+        a = (a + (s1 as u64)) % 65521
+        i = i + m
+    }
+    return ((b as u32) << 16) | (a as u32)
+}

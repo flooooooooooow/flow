@@ -86,6 +86,14 @@ All notable changes to FLOW will be documented in this file.
   pointer, and the outer lambda's parameters in a nested one now compile. Two
   modules may pass private functions of the same name as closures, and a module
   variable may be named like a C library function, such as `log`.
+- Packages: `image` decodes every format in Flow, and the bundled `stb_image.h` and the package's
+  C file are removed. The package has no native code. The modules are `image.png` with
+  `image.inflate`, `image.jpeg`, `image.bmp`, `image.gif`, `image.tga`, `image.psd`, `image.pic`,
+  `image.pnm` and `image.hdr`. Pixels match stb_image 2.30 except where each module notes a
+  difference. PNG checks every chunk CRC and the zlib Adler-32. JPEG refuses a scan that uses a
+  table the file never defined, and a file with no scan. A PNM file with a maxval other than 255 is
+  scaled to 0..255. An image of zero width or height is refused. Files for which stb_image returned
+  memory it never wrote are refused or decode to a defined result.
 - Runtime: the #740 memory profiler attributes user `malloc`/`memcpy` calls to the Flow source path in a capped source-site map (`src:` / `src_map_overflow`). Record-update, struct-literal array fields, and proven span copies go through `flow_mem_memcpy_site`. SIMD type-pun copies stay unrouted. Covered by `tests/scripts/mem_profile.flow` and `tests/cgen/mem_profile.expect`.
 - Compiler (MLIR backend): emitting a large program no longer reads every call of a module again for
   each call it emits. `tests/lang/test_vs_fir_fold.flow` went from 136 s to 19 s.
