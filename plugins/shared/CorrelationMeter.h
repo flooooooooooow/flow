@@ -71,12 +71,15 @@ public:
         g.fillRoundedRectangle (x - 2.0f, track.getY() - 2.0f, 4.0f, track.getHeight() + 4.0f, 2.0f);
     }
 
-private:
-    void timerCallback() override
+    // Sample the current correlation and advance one smoothing step.
+    void refresh()
     {
         value += 0.3f * (source.load (std::memory_order_relaxed) - value);
         repaint();
     }
+
+private:
+    void timerCallback() override { refresh(); }
 
     const std::atomic<float>& source;
     float value = 1.0f;
