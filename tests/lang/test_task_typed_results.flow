@@ -1,0 +1,88 @@
+# `let (a: T, b: U) = all { f(), g() }`: a task block gives each task's
+# value to a typed name. The tasks return any type. Over `all` and `scope`
+# there is one name for each task. Over `race` and `race_ok` there is one
+# name, for the task that finishes first.
+
+import "stdlib/tasks.flow"
+
+struct Reading {
+    site: i32,
+    level: f64
+}
+
+# An integer after a wait.
+function size_of(site: i32, ms: i64) -> i64 {
+    let _slept: bool = task_sleep(ms)
+    return (site as i64) * 100
+}
+
+# A string.
+function name_of(site: i32) -> string {
+    let _slept: bool = task_sleep(2)
+    if site == 1 { return "titan" }
+    return "rhea"
+}
+
+# A struct.
+function read_at(site: i32, level: f64) -> Reading {
+    let _slept: bool = task_sleep(1)
+    return Reading { site: site, level: level }
+}
+
+# The slow task of a race. It is cancelled in its sleep and still returns,
+# and its value must not reach the name.
+function slow(ms: i64) -> i64 {
+    let _slept: bool = task_sleep(ms)
+    return 0 - 1
+}
+
+function fast(ms: i64, v: i64) -> i64 {
+    let _slept: bool = task_sleep(ms)
+    return v
+}
+
+function main() -> i32 {
+    tasks_reset_clock()
+
+    # One name for each task, of three types.
+    let (bytes: i64, moon: string, r: Reading) = all { size_of(3, 5), name_of(1), read_at(7, 2.5) }
+    if bytes != 300 { return 1 }
+    if strcmp(moon, "titan") != 0 { return 2 }
+    if r.site != 7 or r.level != 2.5 { return 3 }
+    # The three ran together: 5 ms, not 8.
+    if tasks_now_ms() != 5 { return 4 }
+
+    # A race gives the winner's value. The loser returns after it is
+    # cancelled, and does not write.
+    let (first: i64) = race { slow(50), fast(3, 42), slow(40) }
+    if first != 42 { return 5 }
+    if tasks_now_ms() != 8 { return 6 }
+
+    # race_ok takes one name as well.
+    let (quick: i64) = race_ok { fast(9, 1), fast(2, 2) }
+    if quick != 2 { return 7 }
+
+    # A scope limits how many run at once and fills every name.
+    let (a: i64, b: i64, c: i64) = scope(2) {
+        fork size_of(1, 4)
+        fork size_of(2, 4)
+        fork size_of(3, 4)
+    }
+    if a != 100 or b != 200 or c != 300 { return 8 }
+
+    # The names are ordinary locals afterwards, and a task can take an
+    # address beside returning a value.
+    let mut seen: i64 = 0
+    let (again: i64) = all { fast(1, bytes + a) }
+    seen = seen + again
+    if seen != 400 { return 9 }
+
+    # The older form is unchanged: a block is a GroupResult.
+    let g: GroupResult = all { tick_ok(), tick_ok() }
+    if g.outcome != TASK_OK { return 10 }
+    return 0
+}
+
+function tick_ok() -> i32 {
+    return TASK_OK
+}
