@@ -86,6 +86,7 @@ spirv_gpu_kernels spirv lib/stdlib/gpu_kernels.flow --mlir-gpu --emit-spirv --sp
 run_mlir_arith out mlir-run compiler/fixtures/mlir/arith.flow
 run_mlir_control out mlir-run compiler/fixtures/mlir/control.flow
 run_mlir_loops out mlir-run compiler/fixtures/mlir/loops.flow
+run_mlir_generic_import_selective out mlir-run tests/mlir_commands/fixtures/generic_import_selective.flow
 run_mlir_closures out mlir-run compiler/fixtures/mlir/closures.flow
 run_mlir_effects out mlir-run compiler/fixtures/mlir/effects.flow
 run_mlir_match out mlir-run compiler/fixtures/mlir/match_enums.flow

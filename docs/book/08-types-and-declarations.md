@@ -417,6 +417,25 @@ function generic_answer() -> i32 {
 
 The compiler monomorphises used concrete type combinations.
 
+The type arguments can be left out where the values fix them. A literal takes them from its fields and a call takes them from its arguments:
+
+```flow
+struct Crate<T> {
+    value: T
+}
+
+function open_crate<T>(c: Crate<T>) -> T {
+    return c.value
+}
+
+function inferred_answer() -> i32 {
+    let c: Crate<i32> = Crate { value: 42 }
+    return open_crate(c)
+}
+```
+
+This holds for a generic struct or function that another module declares, when the import takes the whole module or lists the name. Write the type arguments when no argument fixes a type parameter.
+
 ## 8.9 Function overloading
 
 ```flow

@@ -703,6 +703,181 @@ export function flowc_impl_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> i3
     return o
 }
 
+# --- generic declarations across modules ------------------------------------
+# flowc_mono_lit_expand_in_place writes the type arguments of a bare generic
+# struct literal or call from declarations in the same text. A module that
+# imports `struct Box<T>` and `function unwrap<T>` has neither in its text,
+# so `unwrap(b)` stayed bare and failed the type check.
+#
+# The gather pass parses every module of the bundle and resolves its
+# imports. It records here the text of each module's generic declarations
+# and which module imports which. After the gather, reading a module
+# appends the generic declarations of its direct imports to its text, runs
+# the inference with the own length as the bound, and drops them again. The
+# type check and the emit pass both read through here, so both see the
+# explicit form.
+const FLOWC_XGEN_TEXT_CAP: i32 = 524288
+const FLOWC_XGEN_EDGE_CAP: i32 = 4096
+
+let mut flowc_xgen_paths: ptr<u8> = null
+let mut flowc_xgen_mods: i32 = 0
+let mut flowc_xgen_ready: i32 = 0
+let mut flowc_xgen_text: ptr<u8> = null
+let mut flowc_xgen_text_len: i32 = 0
+let mut flowc_xgen_off: ptr<i32> = null
+let mut flowc_xgen_len: ptr<i32> = null
+let mut flowc_xgen_edges: ptr<i32> = null
+let mut flowc_xgen_nedges: i32 = 0
+
+# Start a gather: forget the last one.
+function flowc_xgen_begin() -> void {
+    if flowc_xgen_paths == null {
+        flowc_xgen_paths = malloc((FLOWC_RESOLVE_MAX_MODS * FLOWC_RESOLVE_PATH_CAP) as i64)
+        flowc_xgen_text = malloc(FLOWC_XGEN_TEXT_CAP as i64)
+        flowc_xgen_off = malloc((FLOWC_RESOLVE_MAX_MODS as i64) * 4) as ptr<i32>
+        flowc_xgen_len = malloc((FLOWC_RESOLVE_MAX_MODS as i64) * 4) as ptr<i32>
+        flowc_xgen_edges = malloc((FLOWC_XGEN_EDGE_CAP as i64) * 12) as ptr<i32>
+    }
+    flowc_xgen_mods = 0
+    flowc_xgen_ready = 0
+    flowc_xgen_text_len = 0
+    flowc_xgen_nedges = 0
+    if flowc_xgen_off != null and flowc_xgen_len != null {
+        let mut i: i32 = 0
+        while i < FLOWC_RESOLVE_MAX_MODS {
+            flowc_xgen_off[i] = 0
+            flowc_xgen_len[i] = 0
+            i = i + 1
+        }
+    }
+}
+
+function flowc_xgen_usable() -> i32 {
+    if flowc_xgen_paths == null or flowc_xgen_text == null or flowc_xgen_off == null or flowc_xgen_len == null or flowc_xgen_edges == null {
+        return 0
+    }
+    return 1
+}
+
+# Module `mod` of the gather declares these generic structs and functions.
+function flowc_xgen_note_module(mod: i32, arena: AstArena, root: i32, src: ptr<u8>, nsrc: i32) -> void {
+    if flowc_xgen_usable() == 0 or mod < 0 or mod >= FLOWC_RESOLVE_MAX_MODS {
+        return
+    }
+    let start: i32 = flowc_xgen_text_len
+    let end: i32 = flowc_resolve_add_templates(arena, root, src, nsrc, flowc_xgen_text, FLOWC_XGEN_TEXT_CAP, start)
+    flowc_xgen_off[mod] = start
+    flowc_xgen_len[mod] = end - start
+    flowc_xgen_text_len = end
+}
+
+# Module `mod` imports module `dep` with the import statement that starts at
+# `import_start` in mod's expanded text.
+function flowc_xgen_note_edge(mod: i32, dep: i32, import_start: i32) -> void {
+    if flowc_xgen_usable() == 0 or flowc_xgen_nedges >= FLOWC_XGEN_EDGE_CAP or mod < 0 or dep < 0 {
+        return
+    }
+    flowc_xgen_edges[flowc_xgen_nedges * 3] = mod
+    flowc_xgen_edges[flowc_xgen_nedges * 3 + 1] = dep
+    flowc_xgen_edges[flowc_xgen_nedges * 3 + 2] = import_start
+    flowc_xgen_nedges = flowc_xgen_nedges + 1
+}
+
+# The gather is done: keep its module paths, by which a later read finds
+# its module.
+function flowc_xgen_end(path_store: ptr<u8>, n: i32) -> void {
+    if flowc_xgen_usable() == 0 or n <= 0 or n > FLOWC_RESOLVE_MAX_MODS {
+        return
+    }
+    let total: i32 = n * FLOWC_RESOLVE_PATH_CAP
+    let mut i: i32 = 0
+    while i < total {
+        flowc_xgen_paths[i] = path_store[i]
+        i = i + 1
+    }
+    flowc_xgen_mods = n
+    if flowc_xgen_text_len > 0 {
+        flowc_xgen_ready = 1
+    }
+}
+
+# Infer the type arguments in src[0, n) that need a declaration from a
+# direct import of module `path`. Returns the new length; n when the module
+# is not part of the last gather, imports no generic declaration, or the
+# text does not fit.
+function flowc_xgen_apply(path: string, src: ptr<u8>, n: i32, cap: i32) -> i32 {
+    if flowc_xgen_ready == 0 or n <= 0 {
+        return n
+    }
+    let mod: i32 = flowc_resolve_find_path(flowc_xgen_paths, flowc_xgen_mods, FLOWC_RESOLVE_PATH_CAP, path as ptr<u8>)
+    if mod < 0 {
+        return n
+    }
+    if mli_seg_reset() == 0 {
+        return n
+    }
+    let mut m: i32 = n
+    let mut e: i32 = 0
+    while e < flowc_xgen_nedges {
+        if flowc_xgen_edges[e * 3] == mod {
+            let dep: i32 = flowc_xgen_edges[e * 3 + 1]
+            let len: i32 = flowc_xgen_len[dep]
+            if dep != mod and len > 0 {
+                if m + len + 2 >= cap or mli_seg_n >= MLI_MAX_SEGS {
+                    src[n] = 0
+                    mli_seg_n = 0
+                    return n
+                }
+                let off: i32 = flowc_xgen_off[dep]
+                let mut i: i32 = 0
+                while i < len {
+                    src[m + i] = flowc_xgen_text[off + i]
+                    i = i + 1
+                }
+                m = m + len
+                mli_seg_add(m, flowc_xgen_edges[e * 3 + 2])
+            }
+        }
+        e = e + 1
+    }
+    if m == n {
+        return n
+    }
+    src[m] = 0
+    let grown: i32 = mli_expand_below(src, m, cap, n)
+    mli_seg_n = 0
+    let mut own: i32 = n
+    if grown > m {
+        own = n + (grown - m)
+    }
+    src[own] = 0
+    return own
+}
+
+# The two pieces of the above for the MLIR bundle (mlir_bundle.flow), which
+# walks the imports itself and merges the modules into one program: the
+# generic declarations of a parsed module appended to tpl[0, tpl_len), and
+# the inference over src[0, n) for what sits before `bound`.
+export function flowc_resolve_generic_decls(arena: AstArena, root: i32, src: ptr<u8>, own_len: i32, tpl: ptr<u8>, tpl_cap: i32, tpl_len: i32) -> i32 {
+    return flowc_resolve_add_templates(arena, root, src, own_len, tpl, tpl_cap, tpl_len)
+}
+
+# seg_end[j] is where the declarations of the j-th import end in src, and
+# seg_imp[j] where that import statement starts.
+export function flowc_resolve_infer_below(src: ptr<u8>, n: i32, cap: i32, bound: i32, seg_end: ptr<i32>, seg_imp: ptr<i32>, nseg: i32) -> i32 {
+    if mli_seg_reset() == 0 {
+        return n
+    }
+    let mut j: i32 = 0
+    while j < nseg {
+        mli_seg_add(seg_end[j], seg_imp[j])
+        j = j + 1
+    }
+    let r: i32 = mli_expand_below(src, n, cap, bound)
+    mli_seg_n = 0
+    return r
+}
+
 # Read a bundle module and expand its DSLs before it is parsed, so every
 # pass over the module (gather, topo, typecheck, emit) sees the same
 # source. Returns the byte count, or -1 on I/O or DSL error.
@@ -711,7 +886,11 @@ function flowc_resolve_read_source(path: string, src: ptr<u8>, cap: i32) -> i32 
     if n <= 0 {
         return n
     }
-    return flowc_expand_all_in_place(src, n, cap)
+    let m: i32 = flowc_expand_all_in_place(src, n, cap)
+    if m <= 0 {
+        return m
+    }
+    return flowc_xgen_apply(path, src, m, cap)
 }
 
 # --- generic struct literals (#1042, #954) ---------------------------------
@@ -1056,11 +1235,363 @@ function mli_infer_args(arena: AstArena, src: ptr<u8>, st: i32, lit: i32, pool: 
     return mli_pool_str(pool, o, ">")
 }
 
-# Spell out the inferred type arguments of bare generic struct literals in
-# src[0, n). Returns the new length (n when nothing changes), or -1 when the
-# result does not fit in `cap` bytes.
+# --- generic calls ----------------------------------------------------------
+# `unwrap(b)` for `function unwrap<T>(b: Box<T>) -> T` becomes
+# `unwrap<i32>(b)` in the same pass, so the type checker, the monomorphizer
+# and the C generator see the explicit call they already handle (#2219).
+# Each type parameter is taken from the first argument that fixes it:
+#
+#   1. a parameter typed by the bare type parameter (`x: T`): the type of
+#      the argument, by the rules for a struct literal's field above;
+#   2. a parameter whose type mentions it (`b: Box<T>`, `p: ptr<T>`): the
+#      matching part of the argument's declared type, where the argument is
+#      a name with an annotation, a cast, or a call to a plain function.
+#
+# A call is left as it is when a type parameter is not fixed this way, when
+# the module has more than one function of that name, when the callee is
+# written `recv.name(...)`, or when an inferred type is a type parameter of
+# the function the call sits in. Only generic functions declared in the
+# same module are considered.
+
+# 1 when some line declares `function name<`.
+function mli_has_generic_fn(src: ptr<u8>, n: i32) -> i32 {
+    let mut i: i32 = 0
+    while i + 9 < n {
+        if src[i] == 102 and src[i + 1] == 117 and src[i + 2] == 110 and src[i + 3] == 99 and src[i + 4] == 116 and src[i + 5] == 105 and src[i + 6] == 111 and src[i + 7] == 110 and (src[i + 8] == 32 or src[i + 8] == 9) {
+            let mut before: i32 = 0
+            if i > 0 {
+                before = mli_is_ident(src[i - 1] as i32)
+            }
+            if before == 0 {
+                let mut k: i32 = i + 8
+                while k < n and (src[k] == 32 or src[k] == 9) {
+                    k = k + 1
+                }
+                let s: i32 = k
+                while k < n and mli_is_ident(src[k] as i32) == 1 {
+                    k = k + 1
+                }
+                while k < n and (src[k] == 32 or src[k] == 9) {
+                    k = k + 1
+                }
+                if k > s and k < n and src[k] == 60 {
+                    return 1
+                }
+            }
+        }
+        i = i + 1
+    }
+    return 0
+}
+
+# The type parameter names of function `fn`, read from the text between its
+# name and `(`. Returns how many, at most 8.
+function mli_fn_tparams(arena: AstArena, src: ptr<u8>, fn: i32, starts: ptr<i32>, ends: ptr<i32>) -> i32 {
+    let mut count: i32 = 0
+    let mut pos: i32 = arena.nodes[fn].name_end
+    let lim: i32 = arena.nodes[fn].end
+    while pos < lim and (src[pos] == 32 or src[pos] == 9) {
+        pos = pos + 1
+    }
+    if pos >= lim or src[pos] != 60 {
+        return 0
+    }
+    pos = pos + 1
+    while pos < lim and src[pos] != 62 and src[pos] != 40 {
+        if mli_is_ident(src[pos] as i32) == 1 {
+            let s: i32 = pos
+            while pos < lim and mli_is_ident(src[pos] as i32) == 1 {
+                pos = pos + 1
+            }
+            if count < 8 {
+                starts[count] = s
+                ends[count] = pos
+                count = count + 1
+            }
+            # A bound (`T: Trait`) is not part of the name.
+            while pos < lim and src[pos] != 44 and src[pos] != 62 and src[pos] != 40 {
+                pos = pos + 1
+            }
+        } else {
+            pos = pos + 1
+        }
+    }
+    return count
+}
+
+# The one generic function named [ns, ne), or AST_NONE when the module has
+# none or has several functions of that name.
+function mli_find_generic_fn(arena: AstArena, src: ptr<u8>, ns: i32, ne: i32) -> i32 {
+    let mut found: i32 = AST_NONE
+    let mut count: i32 = 0
+    let mut i: i32 = 0
+    while i < arena.len {
+        if arena.nodes[i].kind == AST_FN and arena.nodes[i].name_start >= 0 and mli_span_eq(src, ns, ne, arena.nodes[i].name_start, arena.nodes[i].name_end) == 1 {
+            found = i
+            count = count + 1
+        }
+        i = i + 1
+    }
+    if count != 1 or arena.nodes[found].ival <= 0 {
+        return AST_NONE
+    }
+    return found
+}
+
+# The declared type node of expression `e` inside function `fn`: the
+# annotation of the parameter or `let` a name refers to, the target of a
+# cast, or the return type of the one plain function a call names.
+function mli_expr_type_node(arena: AstArena, src: ptr<u8>, fn: i32, e: i32, depth: i32) -> i32 {
+    if e == AST_NONE or e < 0 or e >= arena.len or depth > 6 {
+        return AST_NONE
+    }
+    let k: i32 = arena.nodes[e].kind
+    if k == AST_CAST {
+        return arena.nodes[e].b
+    }
+    if k == AST_IDENT {
+        let decl: i32 = mli_find_decl(arena, src, fn, arena.nodes[e].name_start, arena.nodes[e].name_end, arena.nodes[e].start)
+        if decl == AST_NONE {
+            return AST_NONE
+        }
+        let mut ty: i32 = arena.nodes[decl].a
+        if arena.nodes[decl].kind == AST_PARAM and ty == AST_NONE {
+            ty = arena.nodes[decl].b
+        }
+        if ty != AST_NONE {
+            return ty
+        }
+        if arena.nodes[decl].kind == AST_LET {
+            return mli_expr_type_node(arena, src, fn, arena.nodes[decl].b, depth + 1)
+        }
+        return AST_NONE
+    }
+    if k == AST_CALL and arena.nodes[e].b == AST_NONE {
+        let mut found: i32 = AST_NONE
+        let mut count: i32 = 0
+        let mut i: i32 = 0
+        while i < arena.len {
+            if arena.nodes[i].kind == AST_FN and arena.nodes[i].name_start >= 0 and mli_span_eq(src, arena.nodes[e].name_start, arena.nodes[e].name_end, arena.nodes[i].name_start, arena.nodes[i].name_end) == 1 {
+                found = i
+                count = count + 1
+            }
+            i = i + 1
+        }
+        if count == 1 and arena.nodes[found].ival == 0 {
+            return arena.nodes[found].b
+        }
+    }
+    return AST_NONE
+}
+
+# Match parameter type `pt` against argument type `at`. Returns the part of
+# `at` that stands where `pt` names the type parameter [ts, te), else
+# AST_NONE: for `Box<T>` against `Box<i32>` that is the node of `i32`.
+function mli_bind(arena: AstArena, src: ptr<u8>, pt: i32, at: i32, ts: i32, te: i32, depth: i32) -> i32 {
+    if pt == AST_NONE or at == AST_NONE or pt < 0 or at < 0 or pt >= arena.len or at >= arena.len or depth > 6 {
+        return AST_NONE
+    }
+    if arena.nodes[pt].kind != AST_TYPE or arena.nodes[at].kind != AST_TYPE {
+        return AST_NONE
+    }
+    if mli_plain_type(arena, pt) == 1 {
+        if mli_span_eq(src, arena.nodes[pt].name_start, arena.nodes[pt].name_end, ts, te) == 1 {
+            return at
+        }
+        return AST_NONE
+    }
+    if arena.nodes[pt].ival != arena.nodes[at].ival or arena.nodes[pt].c != arena.nodes[at].c {
+        return AST_NONE
+    }
+    if mli_span_eq(src, arena.nodes[pt].name_start, arena.nodes[pt].name_end, arena.nodes[at].name_start, arena.nodes[at].name_end) == 0 {
+        return AST_NONE
+    }
+    let mut pa: i32 = arena.nodes[pt].a
+    let mut aa: i32 = arena.nodes[at].a
+    while pa != AST_NONE and aa != AST_NONE {
+        let r: i32 = mli_bind(arena, src, pa, aa, ts, te, depth + 1)
+        if r != AST_NONE {
+            return r
+        }
+        pa = arena.nodes[pa].next
+        aa = arena.nodes[aa].next
+    }
+    return AST_NONE
+}
+
+# 1 if pool[s, e) spells a type parameter of function `fn`.
+function mli_names_tparam(arena: AstArena, src: ptr<u8>, fn: i32, pool: ptr<u8>, s: i32, e: i32) -> i32 {
+    if fn == AST_NONE or arena.nodes[fn].ival <= 0 {
+        return 0
+    }
+    let mut starts: array<i32, 8> = [0, 0, 0, 0, 0, 0, 0, 0]
+    let mut ends: array<i32, 8> = [0, 0, 0, 0, 0, 0, 0, 0]
+    let count: i32 = mli_fn_tparams(arena, src, fn, &starts[0], &ends[0])
+    let mut k: i32 = 0
+    while k < count {
+        if ends[k] - starts[k] == e - s {
+            let mut same: i32 = 1
+            let mut i: i32 = 0
+            while i < e - s {
+                if pool[s + i] != src[starts[k] + i] {
+                    same = 0
+                }
+                i = i + 1
+            }
+            if same == 1 {
+                return 1
+            }
+        }
+        k = k + 1
+    }
+    return 0
+}
+
+# Append `<T0, T1>` for the call `call` of generic function `gf` to the
+# pool. Returns the new length, or -1 when some type argument is not known.
+function mli_infer_call_args(arena: AstArena, src: ptr<u8>, gf: i32, call: i32, pool: ptr<u8>, len: i32) -> i32 {
+    let mut starts: array<i32, 8> = [0, 0, 0, 0, 0, 0, 0, 0]
+    let mut ends: array<i32, 8> = [0, 0, 0, 0, 0, 0, 0, 0]
+    let count: i32 = mli_fn_tparams(arena, src, gf, &starts[0], &ends[0])
+    if count <= 0 or count != arena.nodes[gf].ival {
+        return 0 - 1
+    }
+    let fn: i32 = mli_enclosing_fn(arena, arena.nodes[call].start)
+    let mut o: i32 = mli_pool_str(pool, len, "<")
+    let mut k: i32 = 0
+    while k < count {
+        if o < 0 {
+            return 0 - 1
+        }
+        let mut got: i32 = 0
+        let mut param: i32 = arena.nodes[gf].a
+        let mut arg: i32 = arena.nodes[call].a
+        while param != AST_NONE and arg != AST_NONE and got == 0 {
+            let mut pty: i32 = arena.nodes[param].a
+            if arena.nodes[param].kind == AST_PARAM and pty == AST_NONE {
+                pty = arena.nodes[param].b
+            }
+            if arena.nodes[param].kind == AST_PARAM and pty != AST_NONE {
+                let mut o3: i32 = o
+                if k > 0 {
+                    o3 = mli_pool_str(pool, o3, ", ")
+                }
+                let text: i32 = o3
+                if mli_plain_type(arena, pty) == 1 {
+                    if mli_span_eq(src, arena.nodes[pty].name_start, arena.nodes[pty].name_end, starts[k], ends[k]) == 1 {
+                        o3 = mli_expr_type(arena, src, fn, arg, pool, o3, 0)
+                    } else {
+                        o3 = 0 - 1
+                    }
+                } else {
+                    let at: i32 = mli_expr_type_node(arena, src, fn, arg, 0)
+                    let bound: i32 = mli_bind(arena, src, pty, at, starts[k], ends[k], 0)
+                    if bound != AST_NONE and mli_plain_type(arena, bound) == 1 {
+                        o3 = mli_pool_span(pool, o3, src, arena.nodes[bound].name_start, arena.nodes[bound].name_end)
+                    } else {
+                        o3 = 0 - 1
+                    }
+                }
+                if o3 >= 0 {
+                    if mli_names_tparam(arena, src, fn, pool, text, o3) == 1 {
+                        return 0 - 1
+                    }
+                    o = o3
+                    got = 1
+                }
+            }
+            param = arena.nodes[param].next
+            arg = arena.nodes[arg].next
+        }
+        if got == 0 {
+            return 0 - 1
+        }
+        k = k + 1
+    }
+    return mli_pool_str(pool, o, ">")
+}
+
+# Spell out the inferred type arguments of bare generic struct literals and
+# of bare calls to generic functions in src[0, n). Returns the new length
+# (n when nothing changes), or -1 when the result does not fit in `cap`
+# bytes.
 function flowc_mono_lit_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> i32 {
-    if n <= 0 or mli_has_generic_struct(src, n) == 0 {
+    return mli_expand_below(src, n, cap, n)
+}
+
+# The declarations appended after a module's own text come in segments, one
+# for each import that brought some: segment j ends at mli_seg_end[j] and
+# belongs to the import statement that starts at mli_seg_imp[j].
+const MLI_MAX_SEGS: i32 = 128
+let mut mli_seg_n: i32 = 0
+let mut mli_seg_end: ptr<i32> = null
+let mut mli_seg_imp: ptr<i32> = null
+
+function mli_seg_reset() -> i32 {
+    if mli_seg_end == null {
+        mli_seg_end = malloc((MLI_MAX_SEGS as i64) * 4) as ptr<i32>
+        mli_seg_imp = malloc((MLI_MAX_SEGS as i64) * 4) as ptr<i32>
+    }
+    mli_seg_n = 0
+    if mli_seg_end == null or mli_seg_imp == null {
+        return 0
+    }
+    return 1
+}
+
+function mli_seg_add(end: i32, import_start: i32) -> i32 {
+    if mli_seg_end == null or mli_seg_imp == null or mli_seg_n >= MLI_MAX_SEGS {
+        return 0
+    }
+    mli_seg_end[mli_seg_n] = end
+    mli_seg_imp[mli_seg_n] = import_start
+    mli_seg_n = mli_seg_n + 1
+    return 1
+}
+
+# 1 when declaration `decl` may supply type arguments for the name
+# src[ns, ne): it is the module's own (it starts before `bound`), or the
+# import that brought it takes the whole module or lists the name. A module
+# that writes `import .shapes { Box }` and `import .util { twice }` does not
+# get the generic `twice<T>` that shapes also declares.
+function mli_admitted(arena: AstArena, src: ptr<u8>, decl: i32, bound: i32, ns: i32, ne: i32) -> i32 {
+    let at: i32 = arena.nodes[decl].start
+    if at < bound {
+        return 1
+    }
+    let mut seg: i32 = 0
+    while seg < mli_seg_n and at >= mli_seg_end[seg] {
+        seg = seg + 1
+    }
+    if seg >= mli_seg_n {
+        return 0
+    }
+    let mut i: i32 = 0
+    while i < arena.len {
+        if arena.nodes[i].kind == AST_IMPORT and arena.nodes[i].start == mli_seg_imp[seg] {
+            let mut nm: i32 = arena.nodes[i].a
+            if nm == AST_NONE {
+                return 1
+            }
+            while nm != AST_NONE {
+                if mli_span_eq(src, ns, ne, arena.nodes[nm].name_start, arena.nodes[nm].name_end) == 1 {
+                    return 1
+                }
+                nm = arena.nodes[nm].next
+            }
+            return 0
+        }
+        i = i + 1
+    }
+    return 0
+}
+
+# The same pass over src[0, n), rewriting only what sits before `bound`.
+# flowc_xgen_apply appends the generic declarations of a module's imports
+# after its own text and passes the own length as the bound, so the
+# declarations are read and left alone.
+function mli_expand_below(src: ptr<u8>, n: i32, cap: i32, bound: i32) -> i32 {
+    if n <= 0 or (mli_has_generic_struct(src, n) == 0 and mli_has_generic_fn(src, n) == 0) {
         return n
     }
     let mut p: Parser = flowc_parser_new(src, n, n * 2 + 4096)
@@ -1084,10 +1615,29 @@ function flowc_mono_lit_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> i32 {
     let mut grow: i32 = 0
     let mut i: i32 = 0
     while i < arena.len and nedits < MLI_MAX_EDITS {
-        if arena.nodes[i].kind == AST_STRUCT_LIT and arena.nodes[i].b == AST_NONE {
+        if arena.nodes[i].kind == AST_STRUCT_LIT and arena.nodes[i].b == AST_NONE and arena.nodes[i].name_end <= bound {
             let st: i32 = mli_find_struct(arena, src, arena.nodes[i].name_start, arena.nodes[i].name_end)
-            if st != AST_NONE and arena.nodes[st].b != AST_NONE {
+            if st != AST_NONE and arena.nodes[st].b != AST_NONE and mli_admitted(arena, src, st, bound, arena.nodes[i].name_start, arena.nodes[i].name_end) == 1 {
                 let o: i32 = mli_infer_args(arena, src, st, i, pool, plen)
+                if o > plen {
+                    edit_pos[nedits] = arena.nodes[i].name_end
+                    edit_s[nedits] = plen
+                    edit_e[nedits] = o
+                    grow = grow + (o - plen)
+                    nedits = nedits + 1
+                    plen = o
+                }
+            }
+        }
+        if arena.nodes[i].kind == AST_CALL and arena.nodes[i].b == AST_NONE and arena.nodes[i].name_end > arena.nodes[i].name_start and arena.nodes[i].name_end <= bound {
+            let gf: i32 = mli_find_generic_fn(arena, src, arena.nodes[i].name_start, arena.nodes[i].name_end)
+            # `recv.name(...)` is a method or an effect operation.
+            let mut dotted: i32 = 0
+            if arena.nodes[i].name_start > 0 and src[arena.nodes[i].name_start - 1] == 46 {
+                dotted = 1
+            }
+            if gf != AST_NONE and dotted == 0 and mli_admitted(arena, src, gf, bound, arena.nodes[i].name_start, arena.nodes[i].name_end) == 1 {
+                let o: i32 = mli_infer_call_args(arena, src, gf, i, pool, plen)
                 if o > plen {
                     edit_pos[nedits] = arena.nodes[i].name_end
                     edit_s[nedits] = plen
@@ -2307,6 +2857,7 @@ export function flowc_resolve_gather(
     if n < 0 {
         return 0 - 1
     }
+    flowc_xgen_begin()
 
     let src: ptr<u8> = malloc(flowc_resolve_src_cap as i64)
     let imp_path: ptr<u8> = malloc(FLOWC_RESOLVE_PATH_CAP as i64)
@@ -2386,10 +2937,12 @@ export function flowc_resolve_gather(
                         return 0 - 1
                     }
                     n = n2
+                    flowc_xgen_note_edge(qi, flowc_resolve_find_path(path_store, n, FLOWC_RESOLVE_PATH_CAP, imp_path), p.arena.nodes[ii].start)
                 }
             }
             ii = ii + 1
         }
+        flowc_xgen_note_module(qi, p.arena, root, src, nsrc)
 
         flowc_parser_free(p)
         qi = qi + 1
@@ -2398,6 +2951,7 @@ export function flowc_resolve_gather(
     free(mod_dir)
     free(imp_path)
     free(src)
+    flowc_xgen_end(path_store, n)
     return n
 }
 
