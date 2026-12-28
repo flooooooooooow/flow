@@ -65,6 +65,12 @@ Linux and Windows still build `runtime/audio_miniaudio.c`. A backend for either 
 needs its OS calls and a thread or callback that runs `flow_adev_render` and
 `flow_adev_capture` from `audio_device_core.flow`.
 
+`FLOWC_NO_RUNTIME=1` explicitly omits the bundled runtime for both C and MLIR
+links. Generated embedded C, package native inputs, `FLOW_CFLAGS` and
+`FLOW_LDFLAGS` still apply. Programs that call runtime functions need to supply
+those implementations or the link fails. This option can qualify standalone
+programs on a new platform before its full runtime is available.
+
 ## Phase 3: push the boundary (planned)
 
 Rewrite order, respecting the stay-native table above. Each step keeps the

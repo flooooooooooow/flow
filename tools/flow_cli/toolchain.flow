@@ -1580,6 +1580,25 @@ export function gfx_backend_ldflags() -> ptr<ProcStrs> {
 }
 
 export function flow_link_mlir_ll(ll: string, exe: string, embed: string, program: string) -> i32 {
+    # Match the C backend's explicit standalone link mode. Runtime calls
+    # remain unresolved unless the caller supplies their implementation.
+    if s_eq(env("FLOWC_NO_RUNTIME"), "1") {
+        collect_cflags()
+        let native: ptr<ProcStrs> = flow_pkg_native_link_args(program, "clang")
+        if native == null { return 1 }
+        let standalone: ptr<ProcStrs> = sl_of1("clang")
+        sl_extend(standalone, COLLECTED_CFLAGS)
+        sl_push2(standalone, "-O" + env_or("FLOW_OPT_LEVEL", "2"), "-fno-omit-frame-pointer")
+        sl_push(standalone, "-Wno-override-module")
+        sl_push(standalone, "-I" + TC_ROOT + "/runtime")
+        sl_push(standalone, ll)
+        if embed as ptr<u8> != null and is_file(embed) { sl_push(standalone, embed) }
+        sl_extend(standalone, native)
+        sl_extend(standalone, COLLECTED_LDFLAGS)
+        sl_push2(standalone, "-lm", "-o")
+        sl_push(standalone, exe)
+        return run_argv(standalone)
+    }
     gpu_link_flags()
     concurrency_flags()
     let rtf: ptr<ProcStrs> = runtime_flow_sources()
