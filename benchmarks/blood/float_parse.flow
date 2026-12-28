@@ -1,0 +1,71 @@
+# Blood's float-parse workload (benches/float-url in blood-lang/blood-bench).
+#
+# Reads the file once, parses every line with std.float_parse, and prints
+# the count, the XOR and the sum of the IEEE-754 bits. Two parsers print the
+# same line only when every double is identical. Blood's corpus is 2,000,000
+# lines and its line is
+#
+#   count=2000000 xor=5c110f6cea553dbc sum=a3edabd2dfc01758
+#
+# Run: flow run benchmarks/blood/float_parse.flow -- FILE [ITERS]
+import "stdlib/float_parse.flow"
+import std.io { FileRead, io_read_file }
+import std.string { str_parse_i64 }
+import std.process { proc_argc, proc_argv }
+
+extern {
+    function memchr(s: ptr<u8>, c: i32, n: i64) -> ptr<u8>
+    function memcpy(dst: ptr<void>, src: ptr<void>, n: i64) -> ptr<void>
+    function printf(fmt: string, ...) -> i32
+}
+
+function main() -> i32 {
+    if proc_argc() < 2 {
+        return 2
+    }
+    let f: FileRead = io_read_file(proc_argv(1))
+    if f.ok == false {
+        return 2
+    }
+    let mut iters: i64 = 1
+    if proc_argc() > 2 {
+        iters = str_parse_i64(proc_argv(2)).value
+    }
+    let buf: ptr<u8> = f.data as ptr<u8>
+    let n: i64 = f.len
+    let mut count: u64 = 0
+    let mut xsum: u64 = 0
+    let mut wsum: u64 = 0
+    let mut errs: u64 = 0
+    let mut it: i64 = 0
+    while it < iters {
+        let mut at: i64 = 0
+        while at < n {
+            let nl: ptr<u8> = memchr(&buf[at], 10, n - at)
+            let mut end: i64 = n
+            if nl != null {
+                end = (nl as i64) - (buf as i64)
+            }
+            if end > at {
+                let mut v: f64 = 0.0
+                if float_parse(&buf[at], end - at, &v) != end - at {
+                    errs = errs + 1
+                } else {
+                    let mut bits: u64 = 0
+                    memcpy((&bits) as ptr<void>, (&v) as ptr<void>, 8)
+                    xsum = xsum ^ bits
+                    wsum = wsum + bits
+                    count = count + 1
+                }
+            }
+            at = end + 1
+        }
+        it = it + 1
+    }
+    if errs != 0 {
+        printf("float_parse: %llu parse errors\n", errs)
+        return 1
+    }
+    printf("count=%llu xor=%016llx sum=%016llx\n", count, xsum, wsum)
+    return 0
+}
