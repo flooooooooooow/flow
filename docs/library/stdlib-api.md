@@ -1705,6 +1705,22 @@ Fixed point math operations (Q format)
 | `q8_24_mul` | `(a: Q8_24, b: Q8_24) -> Q8_24` | - |
 | `q8_24_div` | `(a: Q8_24, b: Q8_24) -> Q8_24` | - |
 
+### `float_parse.flow`
+
+std.float_parse: decimal text to f64, correctly rounded.  float_parse(p, n, out)    reads the number at the start of the n bytes at
+
+**Structs:** `F64Parse`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `float_pow5_word` | `(i: i32) -> u64` | Word i of the table of powers of five, for the test that checks it. |
+| `float_bits_from_decimal` | `(w: u64, q: i64) -> u64` | The bits of the double nearest w * 10^q, sign clear. w is at most 19 digits. |
+| `float_parse` | `(p: ptr<u8>, n: i64, out: ptr<f64>) -> i64` | - |
+| `parse_f64_bytes` | `(p: ptr<u8>, n: i64) -> F64Parse` | ok when the n bytes at p are one number and nothing else. |
+| `parse_f64` | `(s: string) -> F64Parse` | ok when the string is one number and nothing else. |
+
 ### `fmm2d.flow`
 
 fmm2d: Carrier-Greengard-Rokhlin adaptive Fast Multipole Method in 2D.  Implements the analytic apparatus of
