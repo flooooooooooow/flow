@@ -1,162 +1,47 @@
 # Port of Blood's JSON derive (blood-lang.org/derive-json.blood.txt).
 #
-# `@derive(std.Json)` gives Blood an encoder and a decoder for
-# `Observation`. Two field attributes shape the output: `name` is written as
-# "target", and an empty `crater` is left out. Both functions are written
-# out here, as a derive would produce them.
+# `@derive(Json)` writes `Observation_json_encode` and
+# `Observation_json_decode`. `rename` sets the key, and `omit_empty` leaves an
+# empty crater out of the text and lets the key be absent when reading.
 
-extern {
-    function calloc(n: i64, s: i64) -> ptr<void>
-}
-
+@derive(Json)
 struct Observation {
-    name: string,          # @std.Json(rename: "target")
-    has_crater: bool,      # crater: Option<str>, @std.Json(omit_empty: true)
+    @json(rename: "target")
+    name: string,
+    @json(omit_empty)
     crater: string
 }
 
-struct Decoded { ok: bool, value: Observation }
-
-# ---- Encoding ----------------------------------------------------------------
-
-function json_string(text: string) -> string {
-    let src: ptr<u8> = text as ptr<u8>
-    let n: i32 = strlen(text) as i32
-    let out: ptr<u8> = calloc((n * 2 + 3) as i64, 1) as ptr<u8>
-    let mut w: i32 = 1
-    out[0] = 34                                  # "
-    let mut i: i32 = 0
-    while i < n {
-        let c: u8 = src[i]
-        if c == 34 or c == 92 {                  # " and \
-            out[w] = 92
-            w = w + 1
-        }
-        out[w] = c
-        w = w + 1
-        i = i + 1
-    }
-    out[w] = 34
-    return out as string
-}
-
-function encode(o: Observation) -> string {
-    let mut text: string = "{" + json_string("target") + ":" + json_string(o.name)
-    if o.has_crater {
-        text = text + "," + json_string("crater") + ":" + json_string(o.crater)
-    }
-    return text + "}"
-}
-
-# ---- Decoding ----------------------------------------------------------------
-
-struct Cursor { text: ptr<u8>, pos: i32, ok: bool }
-
-function skip_space(c: ptr<Cursor>) -> void {
-    while c.text[c.pos] == 32 or c.text[c.pos] == 10 or c.text[c.pos] == 9 {
-        c.pos = c.pos + 1
-    }
-}
-
-function eat(c: ptr<Cursor>, byte: u8) -> bool {
-    skip_space(c)
-    if c.text[c.pos] == byte {
-        c.pos = c.pos + 1
-        return true
-    }
-    return false
-}
-
-function read_string(c: ptr<Cursor>) -> string {
-    if !eat(c, 34) {
-        c.ok = false
-        return ""
-    }
-    let mut n: i32 = 0
-    while c.text[c.pos + n] != 0 {
-        n = n + 1
-    }
-    let out: ptr<u8> = calloc((n + 1) as i64, 1) as ptr<u8>
-    let mut w: i32 = 0
-    while c.text[c.pos] != 34 {
-        if c.text[c.pos] == 0 {
-            c.ok = false
-            return ""
-        }
-        if c.text[c.pos] == 92 {
-            c.pos = c.pos + 1
-        }
-        out[w] = c.text[c.pos]
-        w = w + 1
-        c.pos = c.pos + 1
-    }
-    c.pos = c.pos + 1
-    return out as string
-}
-
-function decode(text: string) -> Decoded {
-    let mut o: Observation = Observation { name: "", has_crater: false, crater: "" }
-    let mut c: Cursor = Cursor { text: text as ptr<u8>, pos: 0, ok: true }
-    let mut has_name: bool = false
-    if !eat(&c, 123) {                           # {
-        return Decoded { ok: false, value: o }
-    }
-    let mut more: bool = !eat(&c, 125)           # }
-    while more and c.ok {
-        let key: string = read_string(&c)
-        if !eat(&c, 58) {                        # :
-            c.ok = false
-        }
-        let value: string = read_string(&c)
-        if strcmp(key, "target") == 0 {
-            o.name = value
-            has_name = true
-        } elif strcmp(key, "crater") == 0 {
-            o.crater = value
-            o.has_crater = true
-        } else {
-            c.ok = false                         # unknown field
-        }
-        if !eat(&c, 44) {                        # ,
-            more = false
-            if !eat(&c, 125) {
-                c.ok = false
-            }
-        }
-    }
-    skip_space(&c)
-    if c.text[c.pos] != 0 {
-        c.ok = false
-    }
-    return Decoded { ok: c.ok and has_name, value: o }
+function record(o: Observation) -> string {
+    return Observation_json_encode(o)
 }
 
 function main() -> i32 {
     # "a missing crater is absent from the encoded observation"
-    let o: Observation = Observation { name: "Mimas", has_crater: false, crater: "" }
-    if strcmp(encode(o), "{\"target\":\"Mimas\"}") != 0 { return 1 }
+    let o: Observation = Observation { name: "Mimas", crater: "" }
+    if strcmp(record(o), "{\"target\":\"Mimas\"}") != 0 { return 1 }
+    let tagged: Observation = Observation { name: "Mimas", crater: "Herschel" }
+    if strcmp(record(tagged), "{\"target\":\"Mimas\",\"crater\":\"Herschel\"}") != 0 { return 2 }
 
-    let tagged: Observation = Observation { name: "Mimas", has_crater: true, crater: "Herschel" }
-    if strcmp(encode(tagged), "{\"target\":\"Mimas\",\"crater\":\"Herschel\"}") != 0 { return 2 }
+    let mut again: Observation = Observation { name: "", crater: "" }
+    if !Observation_json_decode(record(tagged), &again) { return 3 }
+    if strcmp(again.crater, "Herschel") != 0 { return 4 }
+    if strcmp(again.name, "Mimas") != 0 { return 5 }
 
-    let again: Decoded = decode(encode(tagged))
-    if !again.ok { return 3 }
-    if !again.value.has_crater or strcmp(again.value.crater, "Herschel") != 0 { return 4 }
-    if strcmp(again.value.name, "Mimas") != 0 { return 5 }
+    let mut plain: Observation = Observation { name: "", crater: "x" }
+    plain.crater = ""
+    if !Observation_json_decode(record(o), &plain) or strcmp(plain.crater, "") != 0 { return 6 }
 
-    # The round trip holds for the empty case and for text that needs escapes.
-    let plain: Decoded = decode(encode(o))
-    if !plain.ok or plain.value.has_crater { return 6 }
-    let quoted: Observation = Observation { name: "the \"death star\" moon", has_crater: true, crater: "a\\b" }
-    let back: Decoded = decode(encode(quoted))
-    if !back.ok or strcmp(back.value.name, quoted.name) != 0 { return 7 }
-    if strcmp(back.value.crater, "a\\b") != 0 { return 8 }
-
-    # Bad input is refused.
-    if decode("{\"crater\":\"Herschel\"}").ok { return 9 }
-    if decode("{\"target\":\"Mimas\",\"moon\":\"x\"}").ok { return 10 }
-    if decode("{\"target\":\"Mimas\"").ok { return 11 }
-
-    println(encode(tagged))
+    # Past Blood's test: quotes and backslashes survive, and bad text is
+    # refused.
+    let quoted: Observation = Observation { name: "the \"death star\" moon", crater: "a\\b" }
+    let mut back: Observation = Observation { name: "", crater: "" }
+    if !Observation_json_decode(record(quoted), &back) or strcmp(back.name, quoted.name) != 0 { return 7 }
+    if strcmp(back.crater, "a\\b") != 0 { return 8 }
+    let mut junk: Observation = Observation { name: "", crater: "" }
+    if Observation_json_decode("{\"crater\":\"Herschel\"}", &junk) { return 9 }
+    if Observation_json_decode("{\"target\":\"Mimas\",\"moon\":\"x\"}", &junk) { return 10 }
+    if Observation_json_decode("{\"target\":\"Mimas\"", &junk) { return 11 }
+    println(record(tagged))
     return 0
 }

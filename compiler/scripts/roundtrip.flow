@@ -319,6 +319,10 @@ function main() -> i32 {
     compile_module(host, "flow_blocks", "bytebuf")
     hdrs(hdr, "flow_blocks")
     # Shader DSL: a leaf module every source read goes through (host stub).
+    compile_module(host, "enum_payload", "")
+    hdrs(hdr, "enum_payload")
+    compile_module(host, "derive", "")
+    hdrs(hdr, "derive")
     compile_module(host, "shader_dsl", "bytebuf")
     hdrs(hdr, "shader_dsl")
 
@@ -432,7 +436,7 @@ function main() -> i32 {
     # Opt-in phase timers (#735): resolve records import/parse/codegen spans.
     compile_module(host, "profile", "fileio")
     hdrs(hdr, "profile")
-    compile_module(host, "resolve", "token ast lexer parser fileio denotation version field_dsl bytebuf dynamics_dsl flow_blocks shader_dsl effects sort_plans cgen overload_table overload_call typecheck strutil sem_util sem_types sem_model sem_check pipeline_fusion profile")
+    compile_module(host, "resolve", "token ast lexer parser fileio denotation version field_dsl enum_payload derive bytebuf dynamics_dsl flow_blocks shader_dsl effects sort_plans cgen overload_table overload_call typecheck strutil sem_util sem_types sem_model sem_check pipeline_fusion profile")
     let rs: ptr<ProcStrs> = sl_of3("flowc_bundle_emit", "flowc_bundle_typecheck", "flowc_resolve_sibling_path")
     sl_push(rs, "flowc_resolve_dirname")
     module_needs("resolve", rs)

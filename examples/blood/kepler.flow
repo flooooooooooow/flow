@@ -15,7 +15,13 @@
 #   Kepler's third law: period squared over axis cubed is the same constant
 #   for every moon, 4 pi^2 / mu
 
-import "support/orbit_command.flow"
+@derive(Cli)
+struct Orbit {
+    @cli(short: "n", default: 1)
+    moons: u64,
+    @cli(short: "r")
+    rings: bool
+}
 
 extern {
     function sqrt(x: f64) -> f64
@@ -87,9 +93,9 @@ function lap(a: f64, eccentricity: f64) -> Lap {
 }
 
 function main(argc: i32, argv: ptr<string>) -> i32 {
-    let p: OrbitParse = orbit_parse(&argv[1], argc - 1)
+    let p: Orbit_Cli = Orbit_cli_parse(&argv[1], argc - 1)
     if p.status != CLI_OK {
-        println(if p.status == CLI_USAGE { "kepler: " + p.message } else { orbit_help("kepler") })
+        println(if p.status == CLI_USAGE { "kepler: " + p.message } else { Orbit_cli_help("kepler") })
         return if p.status == CLI_USAGE { 2 } else { 0 }
     }
     let moons: i32 = p.value.moons as i32
