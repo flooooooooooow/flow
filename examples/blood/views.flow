@@ -14,6 +14,20 @@ function longer(x: string, y: string) -> string {
     return if strlen(x) >= strlen(y) { x } else { y }
 }
 
+function main() -> i32 {
+    # "the result borrows either input"
+    let name: string = "orbit"
+    let best: string = longer(name, "sun")
+    if strcmp(best, "orbit") != 0 { return 1 }
+    if strcmp(longer("sun", name), "orbit") != 0 { return 2 }
+    # The result is the argument itself.
+    if (best as ptr<u8>) != (name as ptr<u8>) { return 3 }
+    println("longer(orbit, sun) = " + best)
+    # 111 is "o": the longer array won.
+    if longest_first_byte() != 111 { return 4 }
+    return 0
+}
+
 # The same function over spans, which the strict checker follows.
 function longer_bytes(x: span<u8>, y: span<u8>) -> span<u8> {
     return if x.len >= y.len { x } else { y }
@@ -34,17 +48,3 @@ function longest_first_byte() -> u8 {
 #   of its argument, and the result is returned
 #
 # tests/scripts/span_escape_through_calls.flow holds that program.
-
-function main() -> i32 {
-    # "the result borrows either input"
-    let name: string = "orbit"
-    let best: string = longer(name, "sun")
-    if strcmp(best, "orbit") != 0 { return 1 }
-    if strcmp(longer("sun", name), "orbit") != 0 { return 2 }
-    # The result is the argument itself.
-    if (best as ptr<u8>) != (name as ptr<u8>) { return 3 }
-    println("longer(orbit, sun) = " + best)
-    # 111 is "o": the longer array won.
-    if longest_first_byte() != 111 { return 4 }
-    return 0
-}
