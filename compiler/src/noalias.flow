@@ -1005,15 +1005,20 @@ export function flowc_noalias_fn_needs_clone(arena: AstArena, src: ptr<u8>, fn: 
     return 0
 }
 
-export function flowc_noalias_call_use_clone(arena: AstArena, src: ptr<u8>, call: i32) -> i32 {
+# The function a call names, or AST_NONE.
+export function flowc_noalias_callee(arena: AstArena, src: ptr<u8>, call: i32) -> i32 {
     if call == AST_NONE or call < 0 or call >= arena.len {
-        return 0
+        return AST_NONE
     }
     if arena.nodes[call].kind != AST_CALL {
-        return 0
+        return AST_NONE
     }
-    let fn: i32 = na_find_fn(arena, src, arena.nodes[call].name_start, arena.nodes[call].name_end)
-    if flowc_noalias_fn_needs_clone(arena, src, fn) == 0 {
+    return na_find_fn(arena, src, arena.nodes[call].name_start, arena.nodes[call].name_end)
+}
+
+export function flowc_noalias_call_use_clone(arena: AstArena, src: ptr<u8>, call: i32) -> i32 {
+    let fn: i32 = flowc_noalias_callee(arena, src, call)
+    if fn == AST_NONE or flowc_noalias_fn_needs_clone(arena, src, fn) == 0 {
         return 0
     }
     return na_call_is_proven(arena, src, fn, call)

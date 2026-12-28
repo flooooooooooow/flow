@@ -158,6 +158,11 @@ function cksum_mem(t: ptr<i64>, d: ptr<u8>, len: i64) -> string {
     return i64_text((crc ^ CRC_MASK) & CRC_MASK) + " " + i64_text(len)
 }
 
+# A file name for `text`: "CRC-LEN".
+export function cksum_text(text: string) -> string {
+    return s_replace(cksum_mem(crc_table(), text as ptr<u8>, s_len(text) as i64), " ", "-")
+}
+
 # The hash of the compiler/src tree, as the stamp records it:
 #   (cd compiler/src && LC_ALL=C && cksum *.flow) | cksum
 # One "CRC LEN NAME" line for each compiler/src/*.flow in byte order of

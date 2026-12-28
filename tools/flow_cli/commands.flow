@@ -8,6 +8,7 @@ import "tools/flow_cli/sys.flow"
 import "tools/flow_cli/toolchain.flow"
 import "tools/flow_cli/flowc_build.flow"
 import "tools/flow_cli/build.flow"
+import "tools/flow_cli/jit.flow"
 import "tools/flow_cli/tool.flow"
 import "tools/flow_cli/mlir_tools.flow"
 import std.process { ProcCmd, ProcResult, ProcStrs, proc_arg }
@@ -867,7 +868,7 @@ export function cmd_ml(args: ptr<ProcStrs>) -> i32 {
             info("Running benchmark...")
             return run_argv(sl_of3("/usr/bin/time", "-p", b + "_mlir"))
         }
-        return run_flow_jit(program, shape_spec)
+        return run_flow_jit(jit_request(program, shape_spec))
     }
     if s_eq(sub, "test") {
         check_deps()
@@ -901,7 +902,7 @@ export function cmd_ml(args: ptr<ProcStrs>) -> i32 {
                 let nm: string = sl_get(jits, k)
                 k = k + 1
                 info("  MLIR JIT smoke: " + nm)
-                check(run_flow_jit(root() + "/tests/stdlib/" + nm + ".flow", ""))
+                check(run_flow_jit(jit_request(root() + "/tests/stdlib/" + nm + ".flow", "")))
             }
             info("  MLIR AOT smoke: mlir_tensor_bench")
             sink_push(SINK_NULL, SINK_FD)

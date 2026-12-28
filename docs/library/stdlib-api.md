@@ -2,7 +2,7 @@
 
 > Auto-generated from `lib/stdlib/` by `./flow tool gen_stdlib_docs`. Per-function docs come from `#` comments immediately above each `export function`.
 
-**139** modules scanned.
+**142** modules scanned.
 
 ## Modules
 
@@ -2559,11 +2559,29 @@ Keyboard constants for gfx programs.  Every backend speaks macOS NSEvent virtual
 
 *No `export` items found (internal / extern-only module).*
 
+### `list.flow`
+
+List<T>: a growable array of any type.  import std.list { List }
+
+*No `export` items found (internal / extern-only module).*
+
 ### `logpkg.flow`
 
 Minimal logging package for tests/examples.
 
 *No `export` items found (internal / extern-only module).*
+
+### `map.flow`
+
+Map<K, V>: values found by key, and Set<K>: keys without values.  import std.map { Map }
+
+**Traits:** `Key`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `key_mix` | `(x: u64) -> u64` | Spread the bits of x, so that keys in a row land far apart. |
 
 ### `math.flow`
 
@@ -2840,7 +2858,7 @@ Input file for codegen: scalar XOR loss over parameters Constraint: codegen supp
 
 ### `option.flow`
 
-Option Type Represents an optional value: either Some(value) or None
+Option<T>: a value that may be missing.  import std.option { Option }
 
 *No `export` items found (internal / extern-only module).*
 
@@ -3336,7 +3354,7 @@ render3d: a software 3D renderer written in Flow.  Everything below runs on the 
 
 ### `result.flow`
 
-Result Type Represents either success (Ok(value)) or failure (Err(error))
+Result<T, E>: a value, or the reason there is none.  import std.result { Result }
 
 *No `export` items found (internal / extern-only module).*
 
@@ -3604,6 +3622,43 @@ FLOW String Utilities  Linear scans stay on the caller's buffer: parse, format a
 | `str_parse_f64` | `(s: string) -> ParseF64` | Parse `s` as a whole, like Python float() on ASCII: leading and trailing whitespace allowed, anything else is an error. |
 | `str_utf8_next` | `(s: string, i: i32) -> i32` | Byte length of the well-formed UTF-8 sequence at `s[i]`, or 0 when the bytes there are not valid UTF-8. Rejects overlong encodings, surrogates and values above U+10FFFF. Does not allocate. |
 | `str_utf8_valid` | `(s: string) -> bool` | True when `s` is well-formed UTF-8 (including the empty string). Linear scan; no heap. Invalid bytes fail closed. |
+
+### `strings.flow`
+
+@module stdlib.strings @means  Everyday work with text: slices, searches, splits and `Text`, a buffer that builds a string piece by piece.
+
+**Structs:** `Text`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `length` | `(s: string) -> i32` | - |
+| `byte_at` | `(s: string, i: i32) -> i32` | The byte at i. |
+| `text_of` | `(p: ptr<u8>, n: i32) -> string` | A new string of n bytes at p. |
+| `to_int` | `(s: string) -> Option<i64>` | The whole number that s spells, or None. Space around it is allowed. |
+| `to_float` | `(s: string) -> Option<f64>` | The number that s spells, or None: `2`, `-0.5`, `1e9`. |
+| `slice` | `(s: string, start: i32, end: i32) -> string` | The bytes from `start` up to `end`. Positions outside s mean its ends. |
+| `find_from` | `(s: string, part: string, start: i32) -> i32` | Where `part` first starts at or after `start`, or -1. |
+| `find` | `(s: string, part: string) -> i32` | - |
+| `contains` | `(s: string, part: string) -> bool` | - |
+| `starts_with` | `(s: string, part: string) -> bool` | - |
+| `ends_with` | `(s: string, part: string) -> bool` | - |
+| `is_space` | `(c: i32) -> bool` | - |
+| `is_digit` | `(c: i32) -> bool` | - |
+| `is_letter` | `(c: i32) -> bool` | - |
+| `trim` | `(s: string) -> string` | s without the spaces at its ends. |
+| `upper` | `(s: string) -> string` | - |
+| `lower` | `(s: string) -> string` | - |
+| `same_word` | `(a: string, b: string) -> bool` | True when a and b differ at most in the case of ASCII letters. |
+| `compare` | `(a: string, b: string) -> i32` | Below 0 when a sorts before b by bytes, 0 when equal, above 0 after. |
+| `split` | `(s: string, by: string) -> List<string>` | The parts of s between the separators, empty ones too. |
+| `lines` | `(s: string) -> List<string>` | The lines of s, without their ends. A last newline starts no line. |
+| `join` | `(parts: &[string], by: string) -> string` | - |
+| `replace` | `(s: string, old: string, new_part: string) -> string` | - |
+| `repeat` | `(s: string, times: i32) -> string` | - |
+| `pad_right` | `(s: string, width: i32) -> string` | s with spaces after it, or before it, to fill `width` bytes. |
+| `pad_left` | `(s: string, width: i32) -> string` | - |
 
 ### `sys_info.flow`
 

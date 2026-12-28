@@ -34,7 +34,7 @@ Options:
   mlir <program> [flags]  Generate MLIR (pass --optimize / --opt-level / --no-*)
   mlir-run <program> Compile via MLIR and run
   fir-g <program>    Dump FIR-G graph + analyses; --calibrate / --opts
-  jit <program>      JIT compile and run (fastest)
+  jit <program>      Compile and run in memory (LLVM JIT); --hot-reload swaps in edits while it runs
   ml [run|jit|bench|test] [program]  MLIR-first ML workloads (tensors, matmul)
   gpu <program>      Generate @gpu compute kernels as Metal sources
   gpu test --suite vgpu [--backend B|--all-backends]  vgpu exact-pixel/numerical conformance

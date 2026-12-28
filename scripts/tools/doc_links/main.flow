@@ -436,6 +436,26 @@ function ft_cmp_str(a: string, b: string) -> i32 {
 # Link extraction
 # ---------------------------------------------------------------------------
 
+# Past the fenced code block that opens at i, or i when none does. A block
+# that never closes runs to the end.
+function past_fence(p: ptr<u8>, i: i32, n: i32) -> i32 {
+    if not opens_fence(p, i, n) {
+        return i
+    }
+    let mut k: i32 = i + 3
+    while k < n {
+        if p[k - 1] == 10 and opens_fence(p, k, n) {
+            return k + 3
+        }
+        k = k + 1
+    }
+    return n
+}
+
+function opens_fence(p: ptr<u8>, i: i32, n: i32) -> bool {
+    return i + 2 < n and p[i] == 96 and p[i + 1] == 96 and p[i + 2] == 96 and (i == 0 or p[i - 1] == 10)
+}
+
 # \[[^\]]*\]\(\s*([^)\s]+?)\s*(?:"[^"]*")?\)  every non-overlapping match.
 # Returns targets; ends[] receives nothing: callers only need the targets.
 function find_links(text: string) -> ptr<StrList> {
@@ -444,6 +464,11 @@ function find_links(text: string) -> ptr<StrList> {
     let n: i32 = ft_len(text)
     let mut i: i32 = 0
     while i < n {
+        # Code, as in `fs[1](7)`, has no links.
+        i = past_fence(p, i, n)
+        if i >= n {
+            break
+        }
         if p[i] != 91 {
             i = i + 1
             continue

@@ -2444,6 +2444,7 @@ function native_object(pm: ptr<Pm>, obj_dir: string, compiler: string, flags: i3
     h[0] = 17
     h[1] = 31
     key_mix(h, compiler)
+    key_mix(h, "-fPIC")
     let mut c: i32 = jd_first(d, flags)
     while c >= 0 {
         key_mix(h, jd_sval(d, c))
@@ -2467,6 +2468,8 @@ function native_object(pm: ptr<Pm>, obj_dir: string, compiler: string, flags: i3
     sb_put_int(tb, getpid() as i64)
     let tmp: string = sb_str(tb)
     let argv: i32 = args1(pm, compiler)
+    # Position independent, so `flow jit` can load the object from a shared library.
+    args_push(pm, argv, "-fPIC")
     arr_extend_str(pm, argv, flags)
     args_push(pm, argv, "-c")
     args_push(pm, argv, src)

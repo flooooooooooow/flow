@@ -18,7 +18,8 @@ import .parser {
 import .fileio { flowc_src_cap, flowc_ast_cap }
 import .resolve {
     flowc_distribution_root, flowc_expand_for_mlir_in_place, flowc_program_begin, flowc_read_module, flowc_resolve_project_root, flowc_resolve_dirname,
-    flowc_resolve_import_error, flowc_resolve_module_import, flowc_semcheck_imports
+    flowc_resolve_import_error, flowc_resolve_module_import, flowc_semcheck_imports,
+    flowc_resolve_add_decls, flowc_resolve_record_dep, flowc_resolve_unlink_from
 }
 import .typecheck {
     TcCtx,
@@ -63,6 +64,8 @@ const MB_SRC_CAP: i32 = 1048576
 # The joined program, with room for the emitter's synthesized names.
 const MB_ALL_CAP: i32 = 8388608
 const MB_AST_CAP: i32 = 1048576
+# The enums of the modules checked so far.
+const MB_ENUM_CAP: i32 = 4194304
 
 struct MlirBundle {
     # module paths (realpath), MB_PATH bytes each, in discovery order
@@ -262,6 +265,7 @@ function mb_visit(b: ptr<MlirBundle>, k: i32) {
     }
     b[0].state[k] = 1
     let path: string = (b[0].paths + k * MB_PATH) as string
+    flowc_resolve_record_dep(path, if k == 0 { 1 } else { 0 })
     let cap: i32 = flowc_src_cap(path, MB_SRC_CAP)
     let src: ptr<u8> = malloc(cap as i64)
     mb_zero(src, cap)
@@ -409,24 +413,35 @@ function mb_typecheck(b: ptr<MlirBundle>, in_path: string, fatal_out: ptr<i32>) 
         }
         q = q + 1
     }
+    # A match arm `Kind_B` tests a variant when the parser has seen the enum,
+    # so each module is parsed with those of the modules before it.
+    let enums: ptr<u8> = malloc(MB_ENUM_CAP as i64)
+    let mut enums_len: i32 = 0
+    cap = cap + MB_ENUM_CAP
     let src: ptr<u8> = malloc(cap as i64)
     let mut total: i32 = 0
     let mut i: i32 = 0
     while i < b[0].norder {
         let s: i32 = b[0].starts[i]
         let n: i32 = b[0].starts[i + 1] - s
-        mb_zero(src, cap)
+        mb_zero(src, n + enums_len + 1)
         mb_put(src, 0, cap, b[0].all + s, n)
+        let whole: i32 = mb_put(src, n, cap, enums, enums_len)
         let mpath: string = (b[0].paths + b[0].order[i] * MB_PATH) as string
-        let mut p: Parser = flowc_parser_new(src, n, flowc_ast_cap(n, MB_AST_CAP))
+        let mut p: Parser = flowc_parser_new(src, whole, flowc_ast_cap(whole, MB_AST_CAP))
         let root: i32 = flowc_parse_program(&p)
         if root < 0 or p.err != 0 {
             flowc_parser_print_error(p, mpath)
             flowc_parser_free(p)
             free(src)
+            free(enums)
             flowc_tc_free(&ctx)
             return 1
         }
+        if whole > n {
+            flowc_resolve_unlink_from(p.arena, root, n)
+        }
+        enums_len = flowc_resolve_add_decls(p.arena, root, src, n, enums, MB_ENUM_CAP, enums_len, 0)
         flowc_tc_reset_module(&ctx, src)
         flowc_tc_set_path(&ctx, mpath)
         total = total + flowc_tc_check_program(&ctx, p.arena, root)
@@ -436,6 +451,7 @@ function mb_typecheck(b: ptr<MlirBundle>, in_path: string, fatal_out: ptr<i32>) 
         i = i + 1
     }
     free(src)
+    free(enums)
     fatal_out[0] = ctx.fatal + sem[1]
     flowc_tc_free(&ctx)
     return total + sem[0]

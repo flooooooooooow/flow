@@ -44,7 +44,7 @@ export function show_help() {
     outln("  mlir <program> [flags]  Generate MLIR (pass --optimize / --opt-level / --no-*)")
     outln("  mlir-run <program> Compile via MLIR and run")
     outln("  fir-g <program>    Dump FIR-G graph + analyses; --calibrate / --opts")
-    outln("  jit <program>      JIT compile and run (fastest)")
+    outln("  jit <program>      Compile and run in memory (LLVM JIT); --hot-reload swaps in edits while it runs")
     outln("  ml [run|jit|bench|test] [program]  MLIR-first ML workloads (tensors, matmul)")
     outln("  gpu <program>      Generate @gpu compute kernels as Metal sources")
     outln("  gpu test --suite vgpu [--backend B|--all-backends]  vgpu exact-pixel/numerical conformance")

@@ -101,6 +101,46 @@ function north_tag() -> i32 {
 }
 ```
 
+A variant can carry values. `Enum.Variant(args)` builds one, and a `match`
+arm binds the values of its variant by position. `_` skips a value.
+
+```flow
+enum Action { Deposit(u8), Withdraw(u8), Lock }
+
+struct Vault { balance: u64, locked: bool }
+
+function apply(v: ptr<Vault>, action: Action) -> void {
+    match action {
+        Action.Deposit(n) => {
+            if !v.locked { v.balance = v.balance + (n as u64) }
+        }
+        Action.Withdraw(n) => {
+            let m: u64 = n as u64
+            if v.balance >= m { v.balance = v.balance - m }
+        }
+        Action.Lock => { v.locked = true }
+    }
+}
+
+function vault_after_three() -> u64 {
+    let mut v: Vault = Vault { balance: 0, locked: false }
+    apply(&v, Action.Deposit(5))
+    apply(&v, Action.Lock)
+    apply(&v, Action.Withdraw(3))
+    return v.balance
+}
+```
+
+A `match` that names variants covers all of them or has a `_` arm. The
+compiler lists what is missing. An enum can be generic, and a module can
+import it and write `Enum.Variant` as the declaring file does.
+[Enums](../language/enums.md) has guards, nested patterns and `match` as a
+value.
+
+Before parsing, flowc rewrites the enum into a struct: `tag: i32`, then one
+field for each value (`Deposit_value`, `Withdraw_value`). A second value of a
+variant is `Rect_value1`. The fields a variant leaves unused are zero.
+
 ## 8.8 Generics
 
 ```flow

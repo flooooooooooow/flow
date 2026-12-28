@@ -203,7 +203,7 @@ the driver and `--jit` use it.
 |---|---|
 | `mlir_optimizer.py` pipelines | `flow mlir-optimize`, pipeline text from `scripts/tools/mlir_pipeline` |
 | `mlir_jit.py` lowering | `flow mlir-lower` |
-| `mlir_jit.py` loading, `jit_runner.py` (ctypes) | `flow jit`: emit, lower, link an executable, run it |
+| `mlir_jit.py` loading, `jit_runner.py` (ctypes) | `flow jit`: emit, lower, then run in memory with LLVM's ORC JIT ([`tools/jit`](../../tools/jit/main.flow)) |
 | `mlir_spirv.py` | `flow mlir-spirv` |
 | transpiler `--mlir` entry | `flow flow-to-mlir`, `flow flow-to-llvm` |
 | `gpu_integration.py`, `gpu_runtime.py`, `metal_runtime.py` | `benchmarks/gpu/gpu_microbenchmark.c`, `runtime/gpu_metal.m` |
@@ -722,5 +722,5 @@ shrinks, and Python code is deleted only where nothing calls it any more.
    [Denotational MLIR](denotational-mlir.md).
 10. **GPU** (done): `mlir_gpu_codegen.py` (`FLOWC_MLIR_GPU=1`) and
     `metal_codegen.py` as Flow text emitters; Metal and CUDA runtimes in C.
-11. **JIT** (done): `flow jit` as emit, lower, link and run; `mlir_jit.py`,
+11. **JIT** (done): `flow jit` as emit, lower and run in memory; `mlir_jit.py`,
     `jit_runner.py` and the ctypes runtimes deleted.
