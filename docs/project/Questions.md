@@ -72,6 +72,13 @@ line counts as they fall.
      expected type, so one file can use both meanings. A first version
      chose per file and was dropped: it broke a file that holds the enum in
      a struct field and passes the constant as an integer.
+   - Library home (2026-12-28): the generic `Option<T>` and `Result<T, E>`
+     are in a new module, `std.sum`. The names `std.option` and `std.result`
+     stay with the older modules, whose structs `Option_i32` and
+     `Result_i32` are also the C names of the generic instantiations, so one
+     program cannot hold both. Open for the owner: whether the older modules
+     are retired in favour of `std.sum`, and whether `std.sum` should then
+     take their names.
 4. **Structured concurrency blocks.** `all { }`, `race { }`, `race_ok { }`,
    `scope(max_concurrency = n) { fork { } }`, and `defer` that runs when a
    task is cancelled.
