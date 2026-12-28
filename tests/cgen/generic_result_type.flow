@@ -1,0 +1,79 @@
+# Fields read through the pointer that a generic call returns.
+import std.list { List }
+import std.map { Map }
+import std.option { Option }
+trait Shape { function area(self) -> f64 function name(self) -> string }
+struct Sq { s: f64 }
+struct Circ { r: f64 }
+impl Shape for Sq { function area(self) -> f64 { return self.s * self.s } function name(self) -> string { return "sq" } }
+impl Shape for Circ { function area(self) -> f64 { return 3.0 * self.r * self.r } function name(self) -> string { return "circ" } }
+struct Scene { shapes: List<dyn Shape>, cb: (dyn Shape) -> bool }
+function total(xs: &[dyn Shape]) -> f64 { let mut t = 0.0 for x in xs { t += x.area() } return t }
+struct Node { v: i32, kids: List<ptr<Node>> }
+extern { function malloc(n: i64) -> ptr<u8> function free(p: ptr<u8>) }
+function node(v: i32) -> ptr<Node> {
+    let p = malloc(sizeof<Node>()) as ptr<Node>
+    p[0] = Node { v: v, kids: List.new() }
+    return p
+}
+function depth(n: ptr<Node>) -> i32 {
+    let mut d = 0
+    for k in n.kids { let kd = depth(k) if kd > d { d = kd } }
+    return d + 1
+}
+function sum(n: ptr<Node>) -> i32 { return n.kids.fold(n.v, |a: i32, k: ptr<Node>| -> i32 { return a + sum(k) }) }
+function drop(n: ptr<Node>) { for k in n.kids { drop(k) } n.kids.free() free(n as ptr<u8>) }
+enum Tok { Num(f64), Op(i32), End }
+struct Lexer { src: string, pos: i32 }
+impl Lexer {
+    function next(&self) -> Tok {
+        while self.src[self.pos] == 32 { self.pos += 1 }
+        let c = self.src[self.pos] as i32
+        if c == 0 { return Tok.End }
+        if c >= 48 and c <= 57 {
+            let mut v = 0.0
+            while self.src[self.pos] >= 48 and self.src[self.pos] <= 57 {
+                v = v * 10.0 + (self.src[self.pos] as i32 - 48) as f64
+                self.pos += 1
+            }
+            return Tok.Num(v)
+        }
+        self.pos += 1
+        return Tok.Op(c)
+    }
+}
+function eval(s: string) -> f64 {
+    let mut lx = Lexer { src: s, pos: 0 }
+    let mut st: List<f64> = List.new()
+    defer st.free()
+    while true {
+        match lx.next() {
+            Tok.Num(v) => st.push(v),
+            Tok.Op(c) => {
+                let b = st.pop().value
+                let a = st.pop().value
+                st.push(if c == 43 { a + b } elif c == 42 { a * b } else { a - b })
+            },
+            Tok.End => { break }
+        }
+    }
+    return st[0]
+}
+function main() -> i32 {
+    let mut sc = Scene { shapes: List.new(), cb: |s: dyn Shape| -> bool { return s.area() > 5.0 } }
+    let sq = Sq { s: 2.0 }
+    let ci = Circ { r: 2.0 }
+    sc.shapes.push(&sq as dyn Shape)
+    sc.shapes.push(&ci as dyn Shape)
+    println(total(sc.shapes.items()), sc.shapes[1].name(), sc.cb(sc.shapes[0]), sc.cb(sc.shapes[1]))
+    for s in sc.shapes { println(s.name(), s.area()) }
+    sc.shapes.free()
+    let root = node(1)
+    root.kids.push(node(2))
+    root.kids.push(node(3))
+    root.kids[1].kids.push(node(4))
+    println(depth(root), sum(root), root.kids[1].kids[0].v)
+    drop(root)
+    println(eval("3 4 + 2 *"), eval("10 4 -"))
+    return 0
+}

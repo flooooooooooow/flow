@@ -1,0 +1,12 @@
+# A let without a type holds a pointer to a struct.
+struct Box { a: i32 }
+function mk() -> Box { return Box { a: 1 } }
+function main() -> i32 {
+    let b = mk()
+    let q = &b
+    println(q.a)
+    let r = &q.a
+    r[0] = 5
+    println(b.a)
+    return 0
+}

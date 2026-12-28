@@ -1,0 +1,14 @@
+# Each step through a generic call of pointers.
+struct N { v: i32, kid: ptr<N> }
+function at<T>(p: ptr<T>, i: i32) -> ptr<T> { return &p[i] }
+function main() -> i32 {
+    let mut a = N { v: 1, kid: null }
+    let mut b = N { v: 2, kid: &a }
+    let mut ps = [&a, &b]
+    println(at(&ps[0], 1)[0].v, at(&ps[0], 1)[0].kid.v)
+    at(&ps[0], 1)[0].v = 9
+    println(b.v)
+    at(&b, 0).v = 4
+    println(b.v, ps[1].kid.v)
+    return 0
+}

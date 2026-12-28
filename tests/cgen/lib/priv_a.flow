@@ -1,0 +1,2 @@
+function helper(c: i32) -> i32 { return c + 1 }
+export function a(c: i32) -> i32 { return helper(c) }

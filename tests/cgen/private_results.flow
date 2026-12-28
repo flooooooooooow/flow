@@ -1,0 +1,5 @@
+# Three modules have a private `helper` that takes the same and returns different types.
+import .lib.priv_a { a }
+import .lib.priv_b { b }
+function helper(c: i32) -> string { return "s" + c }
+function main() -> i32 { println(a(1), b(1), b(2), helper(3)) return 0 }

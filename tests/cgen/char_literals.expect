@@ -1,0 +1,9 @@
+exit 0
+stdout digit
+stdout space
+stdout a
+stdout quote
+stdout b
+stdout other
+stdout 0 126 66 92
+stdout 4294967295 240 10.500000 11999

@@ -12,10 +12,10 @@
 # A name in a module means, in this order: its own declaration, the one an
 # import lists in braces, the nearest one along the imports.
 #
-# Private functions are kept apart by the backends and stay as they are, and
-# functions with different parameters are overloads.
+# Private functions of one type are kept apart by the backends and stay as they
+# are, and functions with different parameters are overloads.
 
-import .src_scan { scan_before, scan_close, scan_ident_end, scan_is_ident, scan_is_space, scan_opaque_end, scan_skip, scan_text, scan_word_is }
+import .src_scan { scan_before, scan_close, scan_ident_end, scan_is_ident, scan_is_space, scan_opaque_end, scan_skip, scan_text, scan_type_end, scan_word_is }
 import .bytebuf { ByteBuf, bb_new, bb_free, bb_puts, bb_put_i32, bb_put_span }
 import .sem_util { SemStrMap, sem_s_eq, sem_s_len, sem_sm_get, sem_sm_new, sem_sm_put }
 
@@ -35,6 +35,8 @@ struct ProgName {
     name: string,
     # The parameters of a function without spaces.
     params: string,
+    # What it returns, or "".
+    result: string,
     module: i32,
     kind: i32,
     exported: bool,
@@ -131,10 +133,12 @@ function pg_note(t: ptr<ProgramNames>, m: i32, src: ptr<u8>, s: i32, e: i32, n: 
         t.names = realloc(t.names as ptr<void>, t.names_cap as i64 * sizeof<ProgName>()) as ptr<ProgName>
     }
     let mut params: string = ""
+    let mut result: string = ""
     if kind == PG_FUNCTION {
         params = pg_params(src, e, n)
+        result = pg_result(src, e, n)
     }
-    t.names[t.nnames] = ProgName { name: name, params: params, module: m, kind: kind, exported: exported, renamed: false, next: sem_sm_get(t.last, name) }
+    t.names[t.nnames] = ProgName { name: name, params: params, result: result, module: m, kind: kind, exported: exported, renamed: false, next: sem_sm_get(t.last, name) }
     sem_sm_put(t.last, name, t.nnames)
     t.nnames = t.nnames + 1
 }
@@ -167,6 +171,23 @@ function pg_params(src: ptr<u8>, i: i32, n: i32) -> string {
         k = k + 1
     }
     return out as string
+}
+
+# The type after `->` of a function whose name ends at i, as written.
+function pg_result(src: ptr<u8>, i: i32, n: i32) -> string {
+    let mut k: i32 = i
+    while k < n and src[k] != 40 and src[k] != 10 {
+        k = k + 1
+    }
+    if k >= n or src[k] != 40 {
+        return ""
+    }
+    k = scan_skip(src, scan_close(src, k, n), n)
+    if k + 1 >= n or src[k] != 45 or src[k + 1] != 62 {
+        return ""
+    }
+    k = scan_skip(src, k + 2, n)
+    return scan_text(src, k, scan_type_end(src, k, n))
 }
 
 # Note what src[0..n] declares at the top level and in `extern` blocks.
@@ -240,7 +261,8 @@ function pg_collide(a: ptr<ProgName>, b: ptr<ProgName>) -> bool {
         return false
     }
     if a.kind == PG_FUNCTION and b.kind == PG_FUNCTION {
-        return a.exported and b.exported and sem_s_eq(a.params, b.params)
+        # Overloads differ in their parameters.
+        return sem_s_eq(a.params, b.params) and ((a.exported and b.exported) or sem_s_eq(a.result, b.result) == false)
     }
     return true
 }
@@ -545,11 +567,58 @@ export function program_names_apply(t: ptr<ProgramNames>, m: i32, src: ptr<u8>, 
     return w.out.len
 }
 
-# `msg` with every `name__m2` as `name`.
+function pg_copy(src: ptr<u8>, s: i32, e: i32, out: ptr<u8>, o: i32) {
+    let mut k: i32 = s
+    while k < e {
+        out[o + k - s] = src[k]
+        k = k + 1
+    }
+}
+
+# The end of the word that starts at i, up to its `__m2`, or i.
+function pg_word_end(src: ptr<u8>, i: i32, n: i32) -> i32 {
+    let mut k: i32 = i
+    while k < n and scan_is_ident(src[k] as i32) {
+        if k > i and k + 3 < n and src[k] == 95 and src[k + 1] == 95 and src[k + 2] == 109 and src[k + 3] >= 48 and src[k + 3] <= 57 {
+            return k
+        }
+        k = k + 1
+    }
+    return k
+}
+
+# The name the program has for word src[s..e]: `Shape_dyn` is `dyn Shape`, and
+# `List_List_push` is `List.push`. Writes it to out[o..] and returns the new o.
+function pg_put_word(src: ptr<u8>, s: i32, e: i32, out: ptr<u8>, o0: i32) -> i32 {
+    let mut from: i32 = s
+    let mut o: i32 = o0
+    let mut k: i32 = s
+    while k < e and src[k] != 95 {
+        k = k + 1
+    }
+    let len: i32 = k - s
+    let named: bool = len > 0 and src[s] >= 65 and src[s] <= 90
+    if named and e - k == 4 and scan_word_is(src, k, e, "_dyn") {
+        pg_copy("dyn " as ptr<u8>, 0, 4, out, o)
+        pg_copy(src, s, k, out, o + 4)
+        return o + 4 + len
+    }
+    if named and k + len + 2 < e and src[k + 1 + len] == 95 and sem_s_eq(scan_text(src, s, k), scan_text(src, k + 1, k + 1 + len)) {
+        pg_copy(src, s, k, out, o)
+        out[o + len] = 46
+        o = o + len + 1
+        from = k + len + 2
+    }
+    pg_copy(src, from, e, out, o)
+    return o + e - from
+}
+
+# `msg` with the names as the program has them: `name__m2` is `name`.
 export function program_names_plain(msg: string) -> string {
     let src: ptr<u8> = msg as ptr<u8>
     let n: i32 = sem_s_len(msg)
-    let out: ptr<u8> = calloc((n + 1) as i64, 1) as ptr<u8>
+    # `dyn ` is the only name that grows.
+    let out: ptr<u8> = calloc((n * 2 + 1) as i64, 1) as ptr<u8>
     let mut o: i32 = 0
     let mut i: i32 = 0
     while i < n {
@@ -562,6 +631,12 @@ export function program_names_plain(msg: string) -> string {
                 i = k
                 continue
             }
+        }
+        let e: i32 = pg_word_end(src, i, n)
+        if e > i {
+            o = pg_put_word(src, i, e, out, o)
+            i = e
+            continue
         }
         out[o] = src[i]
         o = o + 1

@@ -1,0 +1,6 @@
+exit 0
+stdout 16.000000 circ 0 1
+stdout sq 4.000000
+stdout circ 12.000000
+stdout 3 10 4
+stdout 14.000000 6.000000

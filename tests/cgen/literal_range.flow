@@ -1,0 +1,9 @@
+# A number that its type cannot hold. Hexadecimal ones and `-1` are bits.
+function main() -> i32 {
+    let a: u8 = 255
+    let b: i8 = -128
+    let c: u32 = 0xFFFFFFFF
+    let d: u32 = -1
+    let e: u8 = 300
+    return 0
+}

@@ -1,0 +1,19 @@
+# A bounded method on the result of a call, and a generic function named like a parameter.
+import std.list { List }
+trait Priced { function price(&self) -> i32  function tag(self, s: string) -> string }
+struct Item { n: i32 }
+impl Priced for Item {
+    function price(&self) -> i32 { return self.n * 2 }
+    function tag(self, s: string) -> string { return s + "!" }
+}
+function f<T: Priced>(xs: ptr<List<T>>) -> i32 {
+    println(xs.at(0).tag("v"), xs.ref(0).tag("p"))
+    return xs.ref(0).price() + xs.at(0).price()
+}
+function g<T: Priced>(xs: &[T]) -> i32 { return xs[0].price() }
+function main() -> i32 {
+    using xs = List<Item>.new()
+    xs.push(Item { n: 5 })
+    println(f(&xs), g(xs.items()))
+    return 0
+}

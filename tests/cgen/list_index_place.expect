@@ -1,0 +1,12 @@
+exit 0
+stdout 12 7
+stdout 12 8 9
+stdout 3 3 add
+stdout 106 99 3
+stdout 0 0
+stdout 1 2
+stdout 2 4
+stdout 1
+stdout 2
+stdout 3
+stdout no zz

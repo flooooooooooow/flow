@@ -127,8 +127,8 @@ sequence. Target support must be checked against the relevant backend tests.
 
 | Literal Type | Syntax | Status |
 |--------------|--------|--------|
-| Integer | `42`, `-17`, `0x1F` | ✅ decimal and hex |
-| Integer (binary) | `0b1010` | ❌ not lexed (use decimal/hex) |
+| Integer | `42`, `-17`, `0x1F`, `0b1010`, `1_000_000` | ✅ `_` may stand between digits |
+| Character | `'a'`, `'\n'` | ✅ an integer, the code of one ASCII character |
 | Float | `3.14`, `-0.5`, `1e-6` | ✅ |
 | Boolean | `true`, `false` | ✅ |
 | String | `"hello"`, `"line\n"` | ✅ |
@@ -696,6 +696,23 @@ the trait method (#766).
 let n: i32 = 5
 let add_n: (i32) -> i32 = |x: i32| -> i32 { return x + n }
 let result: i32 = add_n(10)  # 15
+```
+
+A function kept in a field or in an array is called where it is:
+
+```flow
+struct Event { name: string, run: (i32) -> i32 }
+
+function add(a: i32, b: i32) -> i32 { return a + b }
+function mul(a: i32, b: i32) -> i32 { return a * b }
+
+function main() -> i32 {
+    let k = 10
+    let e = Event { name: "add", run: |x: i32| -> i32 { return x + k } }
+    let ops: array<(i32, i32) -> i32, 2> = [add, mul]
+    println(e.run(1), ops[1](3, 4))   # 11 12
+    return 0
+}
 ```
 
 **Status notes:**

@@ -1,0 +1,7 @@
+exit 0
+stdout 1 100 9 1 24
+stdout 4 40
+stdout 3
+stdout 43
+stdout 3 4
+stdout 17 3 2 3 4

@@ -124,6 +124,15 @@ function flowc_cgen_prof_end(id: i32, start: i64) {
 # `sigs` / `sigs_len` carry an optional cross-module return-type table
 # (`name\0ctype\0` entries, see flowc_cgen_collect_sigs) so an inferred
 # `let x = dep_fn(...)` in a later bundle module gets the right C type.
+# Nodes handed out past arena.len (flowc_cgen_spare_node). Every copy of a
+# CgenBuf shares them.
+export struct SpareNodes {
+    n: i32,
+    # For each call of a generic function, one more than the node of the type
+    # it returns, once it was asked for.
+    types: ptr<i32>
+}
+
 export struct CgenBuf {
     out: ptr<u8>,
     cap: i32,
@@ -155,7 +164,7 @@ export struct CgenBuf {
     mono_tp_concrete: ptr<i32>,
     mono_ntp: i32,
     # Nodes handed out past arena.len (flowc_cgen_spare_node).
-    spare_nodes: i32,
+    spare: ptr<SpareNodes>,
     # Current function being emitted (for scoped param lookups).
     cur_fn: i32,
     # Pending `defer` statements of the enclosing scopes, innermost last.
@@ -256,7 +265,7 @@ export struct CgenBuf {
 }
 
 function flowc_cgen_buf_init(out: ptr<u8>, cap: i32) -> CgenBuf {
-    return CgenBuf { out: out, cap: cap, len: 0, err: 0, sigs: null, sigs_len: 0, cembed_names: null, cembed_offs: null, cembed_lens: null, cembed_count: 0, cap_starts: null, cap_ends: null, cap_count: 0, in_lambda: 0, lambda_cap_lambda: null, lambda_cap_start: null, lambda_cap_end: null, lambda_cap_count: 0, mono_tp_starts: null, mono_tp_ends: null, mono_tp_concrete: null, mono_ntp: 0, spare_nodes: 0, cur_fn: AST_NONE, defer_ids: null, defer_len: 0, loop_defer_base: 0, open_scopes: 0, tail_fn: AST_NONE, eff: null, eff_len: 0, fiber_main: 0, checks: 0, safety: 0, lval: 0, dbg_file: null as string, dbg_at: source_start(), plan_order: null, plan_has: null, plan_lo: null, plan_hi: null, plan_seen: null, explain: 0, perf_report: 0, handle_ids: null, handle_len: 0, bounds_loop_start: -1, bounds_loop_end: -1, bounds_span_start: -1, bounds_span_end: -1, len_hoist_span_start: -1, len_hoist_span_end: -1, len_hoist_id: AST_NONE, bounds_hi_val: -1, bounds_hi_body: AST_NONE, root: AST_NONE, na_clone: 0, deploy_blocks: 0, sret: 0, sig_head: null, sig_next: null, sig_off: null, sig_mask: 0, mono_phase: 0, st_done: null, mono_hashes: null, mono_count: 0 }
+    return CgenBuf { out: out, cap: cap, len: 0, err: 0, sigs: null, sigs_len: 0, cembed_names: null, cembed_offs: null, cembed_lens: null, cembed_count: 0, cap_starts: null, cap_ends: null, cap_count: 0, in_lambda: 0, lambda_cap_lambda: null, lambda_cap_start: null, lambda_cap_end: null, lambda_cap_count: 0, mono_tp_starts: null, mono_tp_ends: null, mono_tp_concrete: null, mono_ntp: 0, spare: calloc(1, 16) as ptr<SpareNodes>, cur_fn: AST_NONE, defer_ids: null, defer_len: 0, loop_defer_base: 0, open_scopes: 0, tail_fn: AST_NONE, eff: null, eff_len: 0, fiber_main: 0, checks: 0, safety: 0, lval: 0, dbg_file: null as string, dbg_at: source_start(), plan_order: null, plan_has: null, plan_lo: null, plan_hi: null, plan_seen: null, explain: 0, perf_report: 0, handle_ids: null, handle_len: 0, bounds_loop_start: -1, bounds_loop_end: -1, bounds_span_start: -1, bounds_span_end: -1, len_hoist_span_start: -1, len_hoist_span_end: -1, len_hoist_id: AST_NONE, bounds_hi_val: -1, bounds_hi_body: AST_NONE, root: AST_NONE, na_clone: 0, deploy_blocks: 0, sret: 0, sig_head: null, sig_next: null, sig_off: null, sig_mask: 0, mono_phase: 0, st_done: null, mono_hashes: null, mono_count: 0 }
 }
 
 function flowc_cgen_putc(w: ptr<CgenBuf>, c: i32) {
@@ -4657,9 +4666,69 @@ function flowc_cgen_expr_type_node(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8
                 return rt
             }
         }
+        if fn != AST_NONE and arena.nodes[fn].ival > 0 {
+            return flowc_cgen_generic_call_type(w, arena, src, id, fn)
+        }
         return AST_NONE
     }
     return AST_NONE
+}
+
+# What call `id` of generic function fn returns, with its type arguments in the
+# place of the parameters: a node of its own, made once.
+function flowc_cgen_generic_call_type(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32, fn: i32) -> i32 {
+    let ret: i32 = arena.nodes[fn].b
+    if ret == AST_NONE or arena.nodes[ret].kind != AST_TYPE or arena.nodes[id].b == AST_NONE {
+        return AST_NONE
+    }
+    if w[0].spare.types == null {
+        w[0].spare.types = calloc(arena.cap as i64, 4) as ptr<i32>
+    }
+    if w[0].spare.types[id] == 0 {
+        let mut starts: array<i32, 8> = [0, 0, 0, 0, 0, 0, 0, 0]
+        let mut ends: array<i32, 8> = [0, 0, 0, 0, 0, 0, 0, 0]
+        let ntp: i32 = flowc_cgen_fn_tp_names(src, fn, arena, &starts[0], &ends[0])
+        if ntp != flowc_ast_chain_len(arena, arena.nodes[id].b) {
+            return AST_NONE
+        }
+        w[0].spare.types[id] = 1 + flowc_cgen_type_with(w, arena, src, ret, &starts[0], &ends[0], ntp, arena.nodes[id].b)
+    }
+    return w[0].spare.types[id] - 1
+}
+
+# A copy of type ty with the types of the list `args` for its parameters.
+function flowc_cgen_type_with(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, ty: i32, starts: ptr<i32>, ends: ptr<i32>, ntp: i32, args: i32) -> i32 {
+    let mut from: i32 = ty
+    let at: i32 = if arena.nodes[ty].a == AST_NONE { flowc_cgen_find_tp(src, arena.nodes[ty].name_start, arena.nodes[ty].name_end, starts, ends, ntp) } else { 0 - 1 }
+    if at >= 0 {
+        from = args
+        let mut i: i32 = 0
+        while i < at {
+            from = arena.nodes[from].next
+            i = i + 1
+        }
+    }
+    let t: i32 = flowc_cgen_spare_node(w, arena, from)
+    if t == AST_NONE or at >= 0 {
+        return t
+    }
+    let mut last: i32 = AST_NONE
+    let mut sub: i32 = arena.nodes[ty].a
+    arena.nodes[t].a = AST_NONE
+    while sub != AST_NONE {
+        let one: i32 = flowc_cgen_type_with(w, arena, src, sub, starts, ends, ntp, args)
+        if one == AST_NONE {
+            return AST_NONE
+        }
+        if last == AST_NONE {
+            arena.nodes[t].a = one
+        } else {
+            arena.nodes[last].next = one
+        }
+        last = one
+        sub = arena.nodes[sub].next
+    }
+    return t
 }
 
 # 1 for a numeric literal, or a negated one. In Flow such a literal takes
@@ -10160,6 +10229,13 @@ function flowc_cgen_emit_expr_inner(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
         flowc_cgen_puts(w, ") : (")
         flowc_cgen_emit_expr(w, arena, src, arena.nodes[id].c)
         flowc_cgen_puts(w, "))")
+        return
+    }
+    if kind == AST_CAST and flowc_cgen_casts_struct(w, arena, src, arena.nodes[id].b) {
+        # C has no cast to a struct. This one only names the type.
+        flowc_cgen_putc(w, 40)
+        flowc_cgen_emit_expr(w, arena, src, arena.nodes[id].a)
+        flowc_cgen_putc(w, 41)
         return
     }
     if kind == AST_CAST {
@@ -16282,6 +16358,16 @@ function flowc_cgen_bound_call(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, i
     return 1
 }
 
+# True when type ty is a struct, or a type parameter that stands for one.
+function flowc_cgen_casts_struct(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, ty: i32) -> bool {
+    if ty == AST_NONE or arena.nodes[ty].kind != AST_TYPE or arena.nodes[ty].ival != 0 {
+        return false
+    }
+    let at: i32 = if arena.nodes[ty].a != AST_NONE or w[0].mono_ntp <= 0 { 0 - 1 } else { flowc_cgen_find_tp(src, arena.nodes[ty].name_start, arena.nodes[ty].name_end, w[0].mono_tp_starts, w[0].mono_tp_ends, w[0].mono_ntp) }
+    let t: i32 = if at >= 0 { w[0].mono_tp_concrete[at] } else { ty }
+    return flowc_cgen_find_struct(arena, src, arena.nodes[t].name_start, arena.nodes[t].name_end) != AST_NONE
+}
+
 # Write call id when it is a method of a bounded type parameter. 1 if written.
 function flowc_cgen_emit_bound_call(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) -> i32 {
     let mut b: BoundCall = BoundCall { ty: 0, bs: 0, be: 0, fn: 0, deref: 0 }
@@ -16307,12 +16393,25 @@ function flowc_cgen_emit_bound_call(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
             flowc_cgen_puts(w, ", ")
         } elif b.deref == 1 {
             flowc_cgen_putc(w, 42)
-        } elif b.deref == 0 - 1 {
-            flowc_cgen_putc(w, 38)
+        }
+        if first == 1 and b.deref == 0 - 1 {
+            let ak: i32 = arena.nodes[arg].kind
+            if ak == AST_IDENT or ak == AST_FIELD_ACCESS or ak == AST_INDEX {
+                flowc_cgen_puts(w, "&(")
+                flowc_cgen_emit_lval(w, arena, src, arg)
+            } else {
+                # A value that is in no variable gets a place for the call.
+                flowc_cgen_puts(w, "((")
+                flowc_cgen_emit_type(w, arena, src, b.ty)
+                flowc_cgen_puts(w, "[1]){ ")
+                flowc_cgen_emit_expr(w, arena, src, arg)
+                flowc_cgen_puts(w, " }")
+            }
+        } else {
+            flowc_cgen_putc(w, 40)
+            flowc_cgen_emit_expr(w, arena, src, arg)
         }
         first = 0
-        flowc_cgen_putc(w, 40)
-        flowc_cgen_emit_expr(w, arena, src, arg)
         flowc_cgen_putc(w, 41)
         arg = arena.nodes[arg].next
     }
@@ -16347,7 +16446,7 @@ function flowc_cgen_sig_struct_type(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
 
 # A copy of node n past the end of the arena, linked to nothing.
 function flowc_cgen_spare_node(w: ptr<CgenBuf>, arena: AstArena, n: i32) -> i32 {
-    let id: i32 = arena.len + w[0].spare_nodes
+    let id: i32 = arena.len + w[0].spare.n
     if id >= arena.cap {
         if w[0].err == 0 {
             printf("flowc cgen: no room to resolve a trait method call\n")
@@ -16355,7 +16454,7 @@ function flowc_cgen_spare_node(w: ptr<CgenBuf>, arena: AstArena, n: i32) -> i32 
         w[0].err = 1
         return AST_NONE
     }
-    w[0].spare_nodes = w[0].spare_nodes + 1
+    w[0].spare.n = w[0].spare.n + 1
     arena.nodes[id] = arena.nodes[n]
     arena.nodes[id].next = AST_NONE
     return id

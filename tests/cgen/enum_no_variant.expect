@@ -1,0 +1,1 @@
+reject tests/cgen/enum_no_variant.flow:4:13: error: E has no variant 'R'

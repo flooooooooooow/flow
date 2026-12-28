@@ -32,6 +32,20 @@ function flowc_lex_is_digit(c: i32) -> i32 {
     return 0
 }
 
+# The length of the character `'a'` or `'\n'` at i, or 0. number_lower.flow
+# writes its value.
+export function flowc_lex_char_len(src: ptr<u8>, i: i32, n: i32) -> i32 {
+    if src[i] != 39 or i + 2 >= n or src[i + 1] == 10 or src[i + 1] >= 128 {
+        return 0
+    }
+    if src[i + 1] == 92 {
+        let e: i32 = src[i + 2] as i32
+        let known: bool = e == 110 or e == 116 or e == 114 or e == 48 or e == 92 or e == 39 or e == 34
+        return if known and i + 3 < n and src[i + 3] == 39 { 4 } else { 0 }
+    }
+    return if src[i + 1] != 39 and src[i + 2] == 39 { 3 } else { 0 }
+}
+
 function flowc_lex_is_alnum(c: i32) -> i32 {
     if flowc_lex_is_alpha(c) == 1 or flowc_lex_is_digit(c) == 1 {
         return 1
@@ -151,6 +165,18 @@ function flowc_lexer_bump(lex: ptr<Lexer>) {
         lex[0].col = 1
     } else {
         lex[0].col = lex[0].col + 1
+    }
+}
+
+# Step over digits, and over each `_` between two of them.
+function flowc_lexer_digits(lex: ptr<Lexer>) {
+    while lex[0].pos < lex[0].len {
+        let c: i32 = lex[0].input[lex[0].pos]
+        let mark: bool = c == 95 and lex[0].pos + 1 < lex[0].len and flowc_lex_is_digit(lex[0].input[lex[0].pos + 1]) == 1
+        if flowc_lex_is_digit(c) == 0 and mark == false {
+            return
+        }
+        flowc_lexer_bump(lex)
     }
 }
 
@@ -350,17 +376,19 @@ export function flowc_lexer_next(lex: ptr<Lexer>) -> Token {
             let end: i32 = lex[0].pos
             return flowc_make_tok(TOK_INT, 0, start, end, line, col)
         }
-        while lex[0].pos < lex[0].len and flowc_lex_is_digit(lex[0].input[lex[0].pos]) == 1 {
+        # Binary literal: 0b...
+        if c == 48 and lex[0].pos + 1 < lex[0].len and (lex[0].input[lex[0].pos] == 98 or lex[0].input[lex[0].pos] == 66) and (lex[0].input[lex[0].pos + 1] == 48 or lex[0].input[lex[0].pos + 1] == 49) {
             flowc_lexer_bump(lex)
+            flowc_lexer_digits(lex)
+            return flowc_make_tok(TOK_INT, 0, start, lex[0].pos, line, col)
         }
+        flowc_lexer_digits(lex)
         let mut is_float: i32 = 0
         if lex[0].pos < lex[0].len and lex[0].input[lex[0].pos] == 46 {
             if lex[0].pos + 1 < lex[0].len and flowc_lex_is_digit(lex[0].input[lex[0].pos + 1]) == 1 {
                 is_float = 1
                 flowc_lexer_bump(lex)
-                while lex[0].pos < lex[0].len and flowc_lex_is_digit(lex[0].input[lex[0].pos]) == 1 {
-                    flowc_lexer_bump(lex)
-                }
+                flowc_lexer_digits(lex)
             }
         }
         # Scientific notation: e[+/-]NNN
@@ -372,9 +400,7 @@ export function flowc_lexer_next(lex: ptr<Lexer>) -> Token {
             }
             if lex[0].pos < lex[0].len and flowc_lex_is_digit(lex[0].input[lex[0].pos]) == 1 {
                 is_float = 1
-                while lex[0].pos < lex[0].len and flowc_lex_is_digit(lex[0].input[lex[0].pos]) == 1 {
-                    flowc_lexer_bump(lex)
-                }
+                flowc_lexer_digits(lex)
             } else {
                 lex[0].pos = save_pos
             }
@@ -394,6 +420,14 @@ export function flowc_lexer_next(lex: ptr<Lexer>) -> Token {
             }
             return flowc_make_tok(TOK_CLAIM, 0, start, lex[0].pos, line, col)
         }
+    }
+
+    let char_len: i32 = flowc_lex_char_len(lex[0].input, start, lex[0].len)
+    if char_len > 0 {
+        while lex[0].pos < start + char_len {
+            flowc_lexer_bump(lex)
+        }
+        return flowc_make_tok(TOK_INT, 0, start, lex[0].pos, line, col)
     }
 
     if c == 34 {

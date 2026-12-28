@@ -142,7 +142,11 @@ let signal: array<f32, 512> = ...
 analyse(signal)            # {signal, 512}
 analyse(signal[4..12])     # {&signal[4], 8}
 analyse(window)            # another span, passed through
+analyse(track.samples)     # an array in a field
+analyse(rows[2])           # a row of an array of arrays
 ```
+
+`signal.len` is the length of an array, as it is of a span.
 
 A slice expression produces a span directly:
 

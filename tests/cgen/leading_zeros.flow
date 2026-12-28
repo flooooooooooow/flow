@@ -1,0 +1,2 @@
+# A leading zero does not change the base of a number.
+function main() -> i32 { let a = 010 let b: i32 = 0099 println(a, b, 007 + 1, 00) return 0 }

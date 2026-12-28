@@ -241,6 +241,10 @@ function sem_scan_trait_method(c: ptr<Sem>, tname: string, from: i32) -> i32 {
         }
         let rs: i32 = k
         while src[k] != 0 and src[k] != 10 and src[k] != 123 and src[k] != 125 and src[k] != 35 {
+            # The next method of the line.
+            if src[k] == 32 and (src[k + 1] == 64 or sem_s_eq(sem_s_span(src, k + 1, k + 10), "function ")) {
+                break
+            }
             k = k + 1
         }
         let mut re: i32 = k
@@ -2136,6 +2140,9 @@ function sem_binary_types(c: ptr<Sem>, e: i32, op: string, lt: i32, rt: i32) -> 
         }
     }
     if sem_is_compare_op(op) or sem_s_eq(op, "&&") or sem_s_eq(op, "||") {
+        if lk == TK_STRUCT and rk == TK_STRUCT and sem_ty_eq(c.t, lt, rt) {
+            sem_err(c, "Two values of " + sem_tstr(c, lt) + " cannot be compared with '" + op + "': compare their fields")
+        }
         return sem_tmk(c, TK_BOOL)
     }
     return common
@@ -2783,7 +2790,7 @@ function sem_check_function_call(c: ptr<Sem>, name: string, args: ptr<SemIntVec>
     }
     # infer_calls.flow writes the type arguments it can find into the call.
     let gfi: i32 = sem_sm_get(c.generic_function_decls, name)
-    if gfi >= 0 and cands.len == 1 and node >= 0 and sem_nk(c, node) == AST_CALL and sem_nb(c, node) == AST_NONE {
+    if gfi >= 0 and (sym < 0 or sem_sym_kind(c, sym) == SK_FUNCTION) and cands.len == 1 and node >= 0 and sem_nk(c, node) == AST_CALL and sem_nb(c, node) == AST_NONE {
         sem_err_not_inferred(c, name, gfi, arg_types)
         return tys.ret[cands.data[0]]
     }
@@ -4289,6 +4296,78 @@ function sem_check_block(c: ptr<Sem>, b: i32) -> i32 {
     return result
 }
 
+# The first type named inside ty that nothing declares, or "".
+function sem_undeclared_in(c: ptr<Sem>, ty: i32) -> string {
+    let tys: ptr<SemTys> = c.t
+    let mut at: i32 = ty
+    while at >= 0 and (tys.kind[at] == TK_POINTER or tys.kind[at] == TK_ARRAY or tys.kind[at] == TK_SPAN) {
+        at = tys.elem[at]
+    }
+    if at < 0 or tys.kind[at] != TK_UNKNOWN or sem_is_type_param(c, at) {
+        return ""
+    }
+    let name: string = tys.name[at]
+    # A tensor needs the MLIR backend, which says so itself.
+    if sem_s_eq(name, "auto") or sem_s_starts(name, "tensor_") or sem_cimport_knows(c, name) {
+        return ""
+    }
+    # An effect stands where its handler goes.
+    let mut i: i32 = 0
+    while i < sem_iv_len(c.d_kind) {
+        if sem_s_eq(sem_decl_name(c, i), name) {
+            return ""
+        }
+        i = i + 1
+    }
+    return name
+}
+
+function sem_check_named_type(c: ptr<Sem>, ty: i32, what: string) {
+    let und: string = sem_undeclared_in(c, ty)
+    if sem_s_len(und) > 0 {
+        sem_err(c, what + " unknown type '" + und + "', which is not declared in this scope")
+    }
+}
+
+# A literal that no value of type ty can hold. Hexadecimal ones are taken as
+# bits, and `-1` for an unsigned type is its largest value.
+function sem_check_literal_fits(c: ptr<Sem>, e: i32, ty: i32) {
+    let k: i32 = sem_tkind(c, ty)
+    if sem_nk(c, e) == AST_IDENT and sem_nname_is(c, e, "null") {
+        if sem_tk_is_int(k) or sem_tk_is_float(k) or k == TK_BOOL {
+            sem_err(c, "null is a pointer, and " + sem_tstr(c, ty) + " is not")
+        }
+        return
+    }
+    let minus: bool = sem_is_unary_op(c, e, TOK_MINUS)
+    let lit: i32 = if minus { sem_na(c, e) } else { e }
+    if lit == AST_NONE or sem_nk(c, lit) != AST_INT {
+        return
+    }
+    let ok: array<i32, 1> = [0]
+    let v: i64 = sem_literal_int(c, lit, false, &ok[0] as ptr<i32>)
+    let s: i32 = sem_nstart(c, lit)
+    if ok[0] == 0 or (c.src[s] == 48 and (c.src[s + 1] == 120 or c.src[s + 1] == 88)) {
+        return
+    }
+    if k == TK_POINTER and v != 0 {
+        sem_err(c, "The number " + sem_s_itoa(v) + " is not a " + sem_tstr(c, ty) + " (write `as` to make a pointer of it)")
+        return
+    }
+    let bits: i32 = sem_integer_bit_width(c, ty)
+    if sem_tk_is_int(k) == false or bits <= 0 or bits >= 64 {
+        return
+    }
+    let signed: bool = k == TK_I8 or k == TK_I16 or k == TK_I32
+    let mut top: i64 = (1 as i64) << (if signed { bits - 1 } else { bits })
+    if minus == false {
+        top = top - 1
+    }
+    if v > top {
+        sem_err(c, "The number " + (if minus { "-" } else { "" }) + sem_s_itoa(v) + " does not fit in " + sem_tstr(c, ty))
+    }
+}
+
 # _check_var_decl
 function sem_check_var_decl(c: ptr<Sem>, s: i32) -> i32 {
     let name: string = sem_nname(c, s)
@@ -4332,6 +4411,9 @@ function sem_check_var_decl(c: ptr<Sem>, s: i32) -> i32 {
             } else {
                 sem_err(c, "Variable '" + name + "' initialized with " + sem_tstr(c, et) + " but annotated as " + sem_tstr(c, expected2))
             }
+        } else {
+            sem_check_named_type(c, expected2, "Variable '" + name + "' is annotated with")
+            sem_check_literal_fits(c, init, expected2)
         }
     }
     let ek: i32 = sem_tkind(c, expected2)
@@ -5368,6 +5450,7 @@ function sem_check_function(c: ptr<Sem>, fi: i32) {
     i = 0
     while i < sem_fi_nparams(c, fi) {
         let pt: i32 = sem_parse_type(c, sem_fi_param_type(c, fi, i))
+        sem_check_named_type(c, pt, "Parameter '" + sem_fi_param_name(c, fi, i) + "' of function '" + actual + "' has")
         sem_define_var(c, sem_fi_param_name(c, fi, i), pt, false)
         i = i + 1
     }
@@ -5563,6 +5646,19 @@ function sem_check_static(c: ptr<Sem>, d: i32) {
     }
 }
 
+function sem_check_field_types(c: ptr<Sem>, name: string, node: i32) {
+    if sem_nb(c, node) != AST_NONE {
+        # A generic one: its instances name the types.
+        return
+    }
+    let se: i32 = sem_struct_entry(c, name)
+    let mut f: i32 = 0
+    while se >= 0 and f < sem_se_nfields(c, se) {
+        sem_check_named_type(c, sem_parse_type(c, sem_se_field_type(c, se, f)), "Field '" + sem_se_field_name(c, se, f) + "' of struct '" + name + "' has")
+        f = f + 1
+    }
+}
+
 function sem_check_declarations(c: ptr<Sem>) {
     let mut i: i32 = 0
     while i < sem_iv_len(c.d_kind) {
@@ -5577,6 +5673,8 @@ function sem_check_declarations(c: ptr<Sem>) {
                 sem_check_function(c, ml.data[j])
                 j = j + 1
             }
+        } elif k == DK_STRUCT {
+            sem_check_field_types(c, sem_decl_name(c, i), sem_decl_node(c, i))
         } elif k == DK_CONST {
             sem_check_const(c, i)
         } elif k == DK_STATIC {

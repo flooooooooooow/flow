@@ -1,0 +1,6 @@
+# A variant that the enum does not have.
+enum E { P(i32), Q }
+function main() -> i32 {
+    let e = E.R
+    return 0
+}

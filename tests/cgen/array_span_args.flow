@@ -1,0 +1,15 @@
+# An array that is a field, a row or a result goes where a span is wanted.
+struct Box { row: array<i32, 3>, rows: array<array<i32, 2>, 2>, p: ptr<i32> }
+function sum(xs: &[i32]) -> i32 { let mut t = 0 for x in xs { t += x } return t }
+function boxed() -> Box { return Box { row: [1, 2, 3], rows: [[1, 2], [3, 4]], p: null } }
+function get() -> array<i32, 3> { return [5, 6, 7] }
+function main() -> i32 {
+    let b = boxed()
+    let q = &b
+    println(sum(b.row), sum(b.rows[1]), sum(q.row), sum(q.rows[0]))
+    println(sum(boxed().row))
+    println(sum(get()))
+    let s: &[i32] = b.row
+    println(s.len)
+    return 0
+}

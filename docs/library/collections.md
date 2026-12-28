@@ -38,7 +38,24 @@ function main() -> i32 {
 | `sort(before)`, `reverse()` | Change the order in place. Equal items keep theirs |
 | `reserve(n)`, `is_empty()`, `free()` | Memory |
 
-`xs.len` is the number of items.
+`xs.len` is the number of items. A list can be used as an array is:
+
+```flow
+import std.list { List }
+
+function main() -> i32 {
+    using xs = List.of([5, 6, 7])
+    xs[1] = 60
+    xs[2] += 1
+    for i, x in xs { println(i, x) }
+    println(xs[0], len(xs))
+    return 0
+}
+```
+
+`xs[i]` is the item itself, checked as `at` is. `for x in` works on any type that has a method
+`items()` which gives a span, so a `Map` can be walked too. Your own type gets `xs[i]` as well when
+it has `at(i)`.
 
 ## Map and Set
 

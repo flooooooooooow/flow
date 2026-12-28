@@ -1,0 +1,1 @@
+reject tests/cgen/literal_range.flow:7:17: error: The number 300 does not fit in u8

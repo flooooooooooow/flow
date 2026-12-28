@@ -1,0 +1,28 @@
+# Functions in fields, lists and results are called where they are.
+struct Ops { f: (i32) -> i32, say: (string) -> void, next: ptr<Ops> }
+struct Reg<T> { make: (T) -> T, all: array<(T, T) -> T, 2> }
+function inc(i: i32) -> i32 { return i + 1 }
+function say(s: string) { println("say", s) }
+function add(a: i64, b: i64) -> i64 { return a + b }
+function mul(a: i64, b: i64) -> i64 { return a * b }
+function id(a: i64) -> i64 { return a }
+function use<T>(r: ptr<Reg<T>>, x: T) -> T { return r.all[1](r.make(x), r.all[0](x, x)) }
+function pick(i: i32) -> (i32) -> i32 { return if i == 0 { inc } else { inc } }
+function nil() -> i32 { return 42 }
+function main() -> i32 {
+    let mut o = Ops { f: inc, say: say, next: null }
+    let k = 5
+    o.next = &o
+    println(o.f(1), o.next.f(2) + 1)
+    o.say("hi")
+    o.f = |x: i32| -> i32 { return x * k }
+    println(o.f(o.f(2)))
+    let r = Reg<i64> { make: id, all: [add, mul] }
+    println(use(&r, 3), r.all[0](4, 5))
+    println(pick(0)(7))
+    let ns: array<() -> i32, 1> = [nil]
+    println(ns[0]())
+    let v = o.f(3)
+    println(v / 2)
+    return 0
+}

@@ -1085,6 +1085,9 @@ function en_rewrite(p: ptr<EnumPass>, s: i32, e: i32) {
                     continue
                 }
             }
+            if d != null and w + 1 < e and src[w] == 46 and scan_ident_end(src, w + 1, e) > w + 1 {
+                en_error(p, i, d[0].name + " has no variant '" + scan_text(src, w + 1, scan_ident_end(src, w + 1, e)) + "'")
+            }
             if scan_word_is(src, i, e, "import") {
                 # The names an import lists stay as they are.
                 let mut stop: i32 = i

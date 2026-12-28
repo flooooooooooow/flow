@@ -1,0 +1,31 @@
+# Arrays that are fields and rows: copied, viewed as spans, counted with .len.
+struct P { x: i32, y: i32 }
+struct Grid { cells: array<array<i32, 3>, 2>, at: P }
+function sum(xs: &[i32]) -> i32 {
+    let mut t = 0
+    for x in xs { t += x }
+    return t
+}
+function make(n: i32) -> Grid {
+    let mut g = Grid { cells: [[1, 2, 3], [4, 5, 6]], at: P { x: n, y: 0 } }
+    g.cells[1] = [7, 8, n]
+    return g
+}
+function main() -> i32 {
+    let g = make(9)
+    let mut h = g
+    h.cells[0][0] = 100
+    h.at.x = 1
+    println(g.cells[0][0], h.cells[0][0], g.at.x, h.at.x, sum(h.cells[1]))
+    let ps = [P { x: 1, y: 2 }, P { x: 3, y: 4 }]
+    let mut qs = ps
+    qs[1].y = 40
+    println(ps[1].y, qs[1].y)
+    for p in qs { println(p.x + p.y) }
+    let mut best = ps[0]
+    for p in ps { if p.x > best.x { best = p } }
+    println(best.x, best.y)
+    let row = g.cells[1]
+    println(sum(row[1..3]), row.len, g.cells.len, g.cells[0].len, h.cells[1].len + 1)
+    return 0
+}

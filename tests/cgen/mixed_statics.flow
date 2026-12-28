@@ -1,0 +1,39 @@
+# Statics, defers, numbers and escapes together.
+const N: i32 = 4
+const NAMES: array<string, 3> = ["x", "y", "z"]
+let mut counter: i32 = 0
+let mut table: array<i32, 4> = [0, 0, 0, 0]
+struct V { x: f32, y: f32 }
+impl V {
+    function dot(self, o: V) -> f32 { return self.x * o.x + self.y * o.y }
+    function scale(&self, k: f32) { self.x *= k self.y *= k }
+}
+function bump() -> i32 { counter += 1 return counter }
+function early(n: i32) -> i32 {
+    defer println("bye", n)
+    for i in 0..n { if i == 2 { return i * 10 } }
+    return 0 - 1
+}
+function main() -> i32 {
+    for i in 0..N { table[i] = i * i }
+    println(table[3], NAMES[1], NAMES.len, table.len)
+    let mut v = V { x: 1.5, y: 2.0 }
+    v.scale(2.0)
+    println(v.dot(V { x: 1.0, y: 1.0 }), v.x)
+    let vs = [V { x: 1.0, y: 0.0 }, v]
+    println(vs[1].dot(vs[0]))
+    println(early(5), early(1))
+    if bump() == 1 and bump() == 2 or bump() == 9 { println("c", counter) }
+    let a: i32 = 2147483647
+    println(a + 1, (a as i64) + 1)
+    let x: u32 = 0
+    println(x - 1)
+    println(7.0 / 2.0, 7 / 2, 7 as f64 / 2.0, 1e3, 0.1 + 0.2)
+    println(255 as u8, 300 as u8, 3.99 as i32, (0 - 1) as u8)
+    let mut i = 0
+    while true { i += 1 if i % 2 == 0 { continue } if i > 7 { break } println(i) }
+    println(!true, true and !false, 5 > 3 and 2 > 1)
+    println(0xff, 0b101, 1_000_000)
+    println("tab\tq\"uote\\ \U0001F600")
+    return 0
+}

@@ -1,0 +1,1 @@
+reject unknown_types.flow:2:1: error: Field 'x' of struct 'A' has unknown type 'Foo', which is not declared in this scope

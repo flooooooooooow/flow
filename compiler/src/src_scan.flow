@@ -184,6 +184,9 @@ export function scan_type_end(src: ptr<u8>, i: i32, n: i32) -> i32 {
             depth = depth - 1
         } elif depth == 0 and (c == 61 or c == 123 or c == 125 or c == 44 or c == 59 or c == 10 or c == 35 or c == 124) {
             return scan_trim(src, i, k)
+        } elif depth == 0 and c == 32 and scan_word_is(src, k + 1, n, "function") {
+            # The next method, on the same line.
+            return scan_trim(src, i, k)
         }
         k = k + 1
     }

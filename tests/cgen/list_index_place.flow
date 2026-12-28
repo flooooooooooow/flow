@@ -1,0 +1,60 @@
+# An item of a list can be written, lent and called through.
+import std.list { List }
+import std.map { Map }
+import std.option { Option }
+struct Event { name: string, run: (i32) -> i32 }
+struct Bus { subs: List<Event>, log: List<string> }
+impl Bus {
+    function new() -> Bus { return Bus { subs: List.new(), log: List.new() } }
+    function on(&self, name: string, f: (i32) -> i32) { self.subs.push(Event { name: name, run: f }) }
+    function emit(&self, name: string, x: i32) -> i32 {
+        let mut r = x
+        for s in self.subs {
+            if s.name == name {
+                r = s.run(r)
+                self.log.push(name)
+            }
+        }
+        return r
+    }
+    function free(&self) { self.subs.free() self.log.free() }
+}
+function through(p: ptr<List<i32>>) -> i32 {
+    let mut t = 0
+    for x in p[0] { t += x }
+    p[0][0] = 7
+    return t + p[0][0] + p[0].len
+}
+function main() -> i32 {
+    using few = List.of([1, 2])
+    println(through(&few), few[0])
+    let mut bus = Bus.new()
+    defer bus.free()
+    let k = 10
+    bus.on("add", |x: i32| -> i32 { return x + k })
+    bus.on("mul", |x: i32| -> i32 { return x * 2 })
+    bus.on("add", |x: i32| -> i32 { return x + 1 })
+    println(bus.emit("add", 1), bus.emit("mul", 4), bus.emit("none", 9))
+    println(len(bus.log), bus.log.len, bus.log[1])
+    let mut grid = List<List<i32>>.new()
+    for y in 0..3 {
+        let mut row = List<i32>.new()
+        for x in 0..3 { row.push(x * y) }
+        grid.push(row)
+    }
+    grid[2][1] = 99
+    let mut t = 0
+    for row in grid { for v in row { t += v } }
+    println(t, grid[2][1], grid[2].len)
+    for i, row in grid { println(i, row[2]) row.free() }
+    grid.free()
+    let mut m: Map<string, List<i32>> = Map.new()
+    m.set("a", List.of([3, 1, 2]))
+    let p = m.ref("a")
+    p.sort(|a: i32, b: i32| -> bool { return a < b })
+    for v in m.get("a").value { println(v) }
+    match m.get("zz") { Option.Some(v) => println(v.len), Option.None => println("no zz") }
+    p.free()
+    m.free()
+    return 0
+}

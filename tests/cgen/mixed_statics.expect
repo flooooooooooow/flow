@@ -1,0 +1,19 @@
+exit 0
+stdout 9 y 3 4
+stdout 7.000000 3.000000
+stdout 3.000000
+stdout bye 5
+stdout 20 bye 1
+stdout -1
+stdout c 2
+stdout -2147483648 2147483648
+stdout 4294967295
+stdout 3.500000 3 3.500000 1000.000000 0.300000
+stdout 255 44 3 255
+stdout 1
+stdout 3
+stdout 5
+stdout 7
+stdout 0 1 1
+stdout 255 5 1000000
+stdout tab	q"uote\ 😀

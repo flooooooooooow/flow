@@ -1,0 +1,11 @@
+exit 0
+stdout 9.000000
+stdout a 3
+stdout b 1
+stdout c 1
+stdout 3 3
+stdout one 4
+stdout n0
+stdout one
+stdout n2
+stdout n3

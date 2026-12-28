@@ -1453,6 +1453,23 @@ function mlg_put_str_byte(m: ptr<Mlg>, b: i32) {
     mlg_putc(m, h[b % 16])
 }
 
+# Character u as the bytes of UTF-8. Returns how many.
+function mlg_put_utf8(m: ptr<Mlg>, u: i32) -> i32 {
+    if u < 128 {
+        mlg_put_str_byte(m, u)
+        return 1
+    }
+    let more: i32 = if u < 2048 { 1 } else { if u < 65536 { 2 } else { 3 } }
+    let lead: i32 = if more == 1 { 192 } else { if more == 2 { 224 } else { 240 } }
+    mlg_put_str_byte(m, lead + (u >> (6 * more)))
+    let mut k: i32 = more - 1
+    while k >= 0 {
+        mlg_put_str_byte(m, 128 + ((u >> (6 * k)) & 63))
+        k = k - 1
+    }
+    return more + 1
+}
+
 # The body of a string literal (p[0..n], between the quotes) decoded with
 # C's escapes, since the C backend hands the same text to the C compiler,
 # and written as an MLIR string attribute. Returns the byte count.
@@ -1492,6 +1509,16 @@ function mlg_put_c_string(m: ptr<Mlg>, p: ptr<u8>, n: i32) -> i32 {
                         i = i + 1
                         h = h + 1
                     }
+                } elif d == 85 or d == 117 {
+                    # \uXXXX and \UXXXXXXXX: the character in UTF-8.
+                    let mut u: i32 = 0
+                    let mut h: i32 = 0
+                    while i < n and h < (if d == 117 { 4 } else { 8 }) and mlg_hex_val(p[i] as i32) >= 0 {
+                        u = u * 16 + mlg_hex_val(p[i] as i32)
+                        i = i + 1
+                        h = h + 1
+                    }
+                    count = count + mlg_put_utf8(m, u)
                 } else {
                     if d == 110 { b = 10 }
                     if d == 116 { b = 9 }
@@ -6105,6 +6132,17 @@ function mlg_struct_addr0(m: ptr<Mlg>, e: i32, sk: ptr<i32>) -> i32 {
         }
         return V_NONE
     }
+    if kind == AST_INDEX or kind == AST_CALL or kind == AST_CAST {
+        # A pointer to a struct (`kids[0].v`): the struct is where it points.
+        let pft: i32 = mlg_expr_ft(m, e)
+        if pft != FT_NONE and mlg_ft_is_pointer(m, pft) == 1 {
+            let pk: i32 = mlg_ft_struct(m, m[0].arena.nodes[pft].a)
+            if pk >= 0 {
+                sk[0] = pk
+                return mlg_emit_expr(m, e)
+            }
+        }
+    }
     if kind == AST_INDEX {
         let arr_ft: i32 = mlg_expr_ft(m, m[0].arena.nodes[e].a)
         let av: i32 = mlg_emit_expr(m, m[0].arena.nodes[e].a)
@@ -6126,6 +6164,14 @@ function mlg_struct_addr0(m: ptr<Mlg>, e: i32, sk: ptr<i32>) -> i32 {
             }
             sk[0] = k3
             return mlg_llarr_gep(m, av, iv, it, la)
+        }
+        if mlg_ft_is_span(m, arr_ft) == 1 {
+            let k5: i32 = mlg_ft_struct(m, m[0].arena.nodes[arr_ft].a)
+            if k5 < 0 {
+                return V_NONE
+            }
+            sk[0] = k5
+            return mlg_ptr_gep(m, mlg_span_data(m, av, e), iv, it, MT_STRUCT + k5)
         }
         if mlg_ft_is_pointer(m, arr_ft) == 0 {
             return V_NONE

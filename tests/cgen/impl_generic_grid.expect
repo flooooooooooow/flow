@@ -1,0 +1,13 @@
+exit 0
+stdout 4.000000 0.500000 6
+stdout 3 7
+stdout n4
+stdout 3 1
+stdout 7 16 5
+stdout 50 18 59
+stdout 7
+stdout 16 2
+stdout 3.500000
+stdout 1 a1b2.500000true
+stdout 260 4 260
+stdout 8 2 -2 -2 1 7 6 -6

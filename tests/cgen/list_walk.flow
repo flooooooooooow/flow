@@ -1,0 +1,36 @@
+# for, len and an index work on a List and a Map.
+import std.list { List }
+import std.map { Map }
+import std.option { Option }
+struct Item { name: string, qty: i64, tags: List<string> }
+trait Priced { function price(self: ptr<Self>) -> f64 }
+impl Priced for Item { function price(self: ptr<Item>) -> f64 { return self.qty as f64 * 1.5 } }
+function total<T: Priced>(xs: ptr<List<T>>) -> f64 {
+    let mut t = 0.0
+    let mut i = 0
+    while i < xs.len as i32 {
+        t += xs.ref(i).price()
+        i += 1
+    }
+    return t
+}
+function main() -> i32 {
+    using items = List<Item>.new()
+    for i in 0..4 {
+        let mut tags = List<string>.new()
+        tags.push("t")
+        items.push(Item { name: "n" + i, qty: i as i64, tags: tags })
+    }
+    println(total(&items))
+    using m = Map<string, i32>.new()
+    for w in ["a", "b", "a", "c", "a"] {
+        let n = match m.get(w) { Option.Some(v) => v, Option.None => 0 }
+        m.set(w, n + 1)
+    }
+    for e in m { println(e.key, e.value) }
+    println(m.get("a").value, m.len)
+    items[1].name = "one"
+    println(items[1].name, len(items))
+    for it in items { it.tags.free() println(it.name) }
+    return 0
+}

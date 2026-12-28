@@ -1,0 +1,7 @@
+# Structs have no `==`.
+struct P { x: i32 }
+function main() -> i32 {
+    let a = P { x: 1 }
+    if a == a { return 1 }
+    return 0
+}

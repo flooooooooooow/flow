@@ -4,6 +4,35 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- Compiler: a function kept in a field, a list or an array can be called where it is, `x.run(1)` and
+  `ops[0](1, 2)`. Covered by `tests/cgen/stored_functions.flow`.
+- Compiler: `for x in xs`, `len(xs)` and `xs[i]` work on a `List`, and `xs[i]` can be written to.
+  `for` works on every type with a method `items()` that gives a span. Covered by
+  `tests/cgen/list_walk.flow` and `tests/cgen/list_index_place.flow`.
+- Compiler: numbers can be written `1_000_000` and `0b1010`, and characters `'a'` and `'\n'`. A
+  number that starts with a zero is decimal on both backends: the C backend read `010` as 8.
+  Covered by `tests/cgen/char_literals.flow` and `tests/cgen/leading_zeros.flow`.
+- Compiler: an array has `.len`. An array that is a field, a row or a result can go where a span is
+  wanted. Covered by `tests/cgen/array_places.flow` and `tests/cgen/array_span_args.flow`.
+- Compiler: `let q = &b` and `let q = if a { b } else { c }` get the type of the value. Covered by
+  `tests/cgen/let_pointer.flow`.
+- Compiler: private functions of one name in two modules may return different types. Covered by
+  `tests/cgen/private_results.flow`.
+- Compiler: a trait or an `impl` may have several methods on one line. Covered by
+  `tests/cgen/bound_on_result.flow`.
+- Compiler: an unknown type is an error in a parameter, a field and inside `ptr<T>` or `array<T, N>`,
+  at its own line. So are a number that its type cannot hold, `null` for a type that is no pointer,
+  `==` between two structs, and a variant that an enum does not have. They used to reach the C
+  compiler or wrap. Covered by `tests/cgen/unknown_types.flow`, `tests/cgen/literal_range.flow`,
+  `tests/cgen/struct_equality.flow` and `tests/cgen/enum_no_variant.flow`.
+- Compiler: messages name a method as `List.push` and a trait value as `dyn Shape`.
+- Compiler (C backend): a field read through the pointer that a generic call returns,
+  `xs.ref(0)[0].name`, and a trait method on such a result. Covered by
+  `tests/cgen/generic_result_type.flow` and `tests/cgen/generic_pointer_step.flow`.
+- Compiler (MLIR backend): writing to a field of a span item, a method that changes a struct behind
+  a pointer in a list (it changed a copy), and `\u` and `\U` in strings. Covered by
+  `tests/cgen/list_walk.flow`, `tests/cgen/generic_result_type.flow` and
+  `tests/cgen/mixed_statics.flow`.
 - Compiler: `match` works as a value in `let x = match e { ... }`, `x = match e { ... }` and
   `return match e { ... }`. See `docs/language/enums.md`. Covered by `tests/cgen/match_value.flow` and
   `tests/cgen/match_value_types.flow`.

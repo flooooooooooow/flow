@@ -1,0 +1,15 @@
+# Characters, `_` between digits and binary numbers.
+function kind(c: i32) -> string {
+    if c >= '0' and c <= '9' { return "digit" }
+    if c == ' ' or c == '\t' or c == '\n' { return "space" }
+    if c == '\'' or c == '"' { return "quote" }
+    return match c { 'a' => "a", 'b' => "b", _ => "other" }
+}
+function main() -> i32 {
+    let s = "7 a\"bz"
+    for i in 0..6 { println(kind(s[i])) }
+    println('\0', '~', 'A' + 1, '\\')   # it's fine
+    let mask: u32 = 0xFFFF_FFFF
+    println(mask, 0b1111_0000, 1_0.5_0, 12_000 - 1)
+    return 0
+}

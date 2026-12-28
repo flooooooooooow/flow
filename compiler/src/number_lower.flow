@@ -1,0 +1,143 @@
+# @module compiler.number_lower
+# @means  Reads `1_000_000`, `0b1010` and `'a'`. each_lower.flow writes them,
+#         before the program is parsed, as `1000000`, `0xa` and `97`, with
+#         spaces after them so that the rest of the line stays in its column.
+
+import .lexer { flowc_lex_char_len }
+import .src_scan { scan_ident_end, scan_is_ident, scan_opaque_end }
+
+function number_digit(c: i32) -> bool {
+    return c >= 48 and c <= 57
+}
+
+# Where the number at src[i] ends, with its fraction and exponent.
+function number_end(src: ptr<u8>, i: i32, n: i32) -> i32 {
+    let mut k: i32 = scan_ident_end(src, i, n)
+    let hex: bool = src[i] == 48 and i + 1 < n and (src[i + 1] == 120 or src[i + 1] == 88)
+    if k + 1 < n and src[k] == 46 and number_digit(src[k + 1] as i32) {
+        k = scan_ident_end(src, k + 1, n)
+    }
+    let last: i32 = src[k - 1] as i32
+    if hex == false and (last == 101 or last == 69) and k + 1 < n and (src[k] == 43 or src[k] == 45) and number_digit(src[k + 1] as i32) {
+        k = scan_ident_end(src, k + 1, n)
+    }
+    return k
+}
+
+# Drop each `_` that has a digit or letter on both sides. Returns the new end.
+function drop_marks(src: ptr<u8>, i: i32, end: i32) -> i32 {
+    let mut to: i32 = i
+    let mut k: i32 = i
+    while k < end {
+        let c: i32 = src[k] as i32
+        let inside: bool = k > i and k + 1 < end and src[k - 1] != 95 and src[k + 1] != 95 and src[k - 1] != 46 and src[k + 1] != 46
+        if c != 95 or inside == false {
+            src[to] = c as u8
+            to = to + 1
+        }
+        k = k + 1
+    }
+    return to
+}
+
+# Drop the zeros in front of a number: C would read `010` as octal. Returns
+# the new end.
+function drop_zeros(src: ptr<u8>, i: i32, end: i32) -> i32 {
+    let mut skip: i32 = 0
+    while i + skip + 1 < end and src[i + skip] == 48 and number_digit(src[i + skip + 1] as i32) {
+        skip = skip + 1
+    }
+    let mut k: i32 = i
+    while skip > 0 and k + skip < end {
+        src[k] = src[k + skip]
+        k = k + 1
+    }
+    return end - skip
+}
+
+# Write the binary digits src[i + 2..end] as hexadecimal ones. Returns the new
+# end, or end when one of them is no binary digit.
+function to_hex(src: ptr<u8>, i: i32, end: i32) -> i32 {
+    let mut k: i32 = i + 2
+    while k < end {
+        if src[k] != 48 and src[k] != 49 {
+            return end
+        }
+        k = k + 1
+    }
+    src[i + 1] = 120
+    let mut to: i32 = i + 2
+    let mut v: i32 = 0
+    k = i + 2
+    while k < end {
+        v = v * 2 + (src[k] as i32 - 48)
+        k = k + 1
+        if (end - k) % 4 == 0 {
+            src[to] = (if v < 10 { 48 + v } else { 87 + v }) as u8
+            to = to + 1
+            v = 0
+        }
+    }
+    return to
+}
+
+# Write the character src[i..i + len] as its code, which takes no more room.
+function put_char(src: ptr<u8>, i: i32, len: i32) {
+    let mut v: i32 = src[i + 1] as i32
+    if len == 4 {
+        v = src[i + 2] as i32
+        if v == 110 {
+            v = 10
+        } elif v == 116 {
+            v = 9
+        } elif v == 114 {
+            v = 13
+        } elif v == 48 {
+            v = 0
+        }
+    }
+    let digits: i32 = if v > 99 { 3 } else { if v > 9 { 2 } else { 1 } }
+    let mut k: i32 = i + len - 1
+    while k >= i {
+        if k >= i + digits {
+            src[k] = 32
+        } else {
+            src[k] = (48 + v % 10) as u8
+            v = v / 10
+        }
+        k = k - 1
+    }
+}
+
+# Rewrite every number and character of src[0..n].
+export function number_lower_in_place(src: ptr<u8>, n: i32) {
+    let mut i: i32 = 0
+    while i < n {
+        let quoted: i32 = flowc_lex_char_len(src, i, n)
+        if quoted > 0 {
+            put_char(src, i, quoted)
+            i = i + quoted
+            continue
+        }
+        let past: i32 = scan_opaque_end(src, i, n)
+        if past > i {
+            i = past
+            continue
+        }
+        if number_digit(src[i] as i32) == false {
+            i = if scan_is_ident(src[i] as i32) { scan_ident_end(src, i, n) } else { i + 1 }
+            continue
+        }
+        let end: i32 = number_end(src, i, n)
+        let mut to: i32 = drop_marks(src, i, end)
+        if to > i + 2 and src[i] == 48 and (src[i + 1] == 98 or src[i + 1] == 66) {
+            to = to_hex(src, i, to)
+        }
+        to = drop_zeros(src, i, to)
+        while to < end {
+            src[to] = 32
+            to = to + 1
+        }
+        i = end
+    }
+}
