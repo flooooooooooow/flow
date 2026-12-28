@@ -20,6 +20,6 @@ Error compiling FLOW to C: fake flowc: parse error in simple_search.flow
 --- exit 0
 --- emcc
 argv: [--version]
-argv: [WORK/root/wasm/wasm_examples/fibonacci.c] [-o] [WORK/root/wasm/wasm_examples/fibonacci.js] [-s] [WASM=1] [-s] [EXPORTED_FUNCTIONS=['_main']] [-s] [EXPORTED_RUNTIME_METHODS=['ccall','cwrap']] [-s] [ALLOW_MEMORY_GROWTH=1] [-O3]
+argv: [WORK/root/wasm/wasm_examples/fibonacci.c] [-o] [WORK/root/wasm/wasm_examples/fibonacci.js] [-s] [WASM=1] [-s] [EXPORTED_FUNCTIONS=['_main']] [-s] [EXPORTED_RUNTIME_METHODS=['ccall','cwrap']] [-s] [ALLOW_MEMORY_GROWTH=1] [-O3] [-fwrapv]
 argv: [--version]
-argv: [WORK/root/wasm/wasm_examples/gcd.c] [-o] [WORK/root/wasm/wasm_examples/gcd.js] [-s] [WASM=1] [-s] [EXPORTED_FUNCTIONS=['_main']] [-s] [EXPORTED_RUNTIME_METHODS=['ccall','cwrap']] [-s] [ALLOW_MEMORY_GROWTH=1] [-O3]
+argv: [WORK/root/wasm/wasm_examples/gcd.c] [-o] [WORK/root/wasm/wasm_examples/gcd.js] [-s] [WASM=1] [-s] [EXPORTED_FUNCTIONS=['_main']] [-s] [EXPORTED_RUNTIME_METHODS=['ccall','cwrap']] [-s] [ALLOW_MEMORY_GROWTH=1] [-O3] [-fwrapv]

@@ -19,6 +19,7 @@ All notable changes to FLOW will be documented in this file.
 - Editor: `flow lsp` shows what the compiler finds, with the findings of `flow lint`, for the text as
   it stands in the editor. It ran an older checker that did not know enums, methods or the newer
   library, and marked correct code. `FLOWC_TEXT` names a file to read in place of `FLOWC_IN`.
+- Tools: `flow gpu-report` runs kernels with `while`, `break` and `continue`.
 - Tools: `flow lint` treats effects as a build does.
 - Compiler: an error gives the column of the file as written. A loop over items, a match or a
   generic call earlier on the line moved it. Covered by `tests/cgen/error_columns.flow`.
