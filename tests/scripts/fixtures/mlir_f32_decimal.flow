@@ -1,0 +1,14 @@
+# f32 values that no short decimal spells exactly, as a constant, a module
+# variable and a field. LLVM 23 prints them in a form older clangs refuse.
+struct Step { size: f32 }
+
+const DT: f32 = 0.0033333
+let mut gap: f32 = 0.2
+let mut step: Step = Step { size: 0.1 }
+
+function main() -> i32 {
+    gap = gap + DT
+    if gap < 0.2033 or gap > 0.2034 { return 1 }
+    if step.size < 0.0999 or step.size > 0.1001 { return 2 }
+    return 0
+}

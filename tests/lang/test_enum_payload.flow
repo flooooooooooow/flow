@@ -1,0 +1,118 @@
+# An enum whose variants carry values. `Enum.Variant(args)` builds one, and
+# a `match` arm binds the values of its variant.
+
+struct Point { x: f64, y: f64 }
+
+enum Shape {
+    Circle(f64),
+    Rect(f64, f64),
+    Segment(Point, Point),
+    Empty
+}
+
+enum Action { Deposit(u8), Withdraw(u8), Lock }
+
+# Declared with a payload but only ever used as a tag, the way programs
+# older than payload matching use it. It stays a plain enum.
+enum Legacy { Some(i32), None }
+
+struct Vault { balance: u64, locked: bool }
+
+struct Step { action: Action, repeat: i32 }
+
+function area(s: Shape) -> f64 {
+    match s {
+        Shape.Circle(r) => { return 3.0 * r * r }
+        Shape.Rect(w, h) => { return w * h }
+        Shape.Segment(_, _) => { return 0.0 }
+        Shape.Empty => { return 0.0 }
+    }
+}
+
+# Only the second point of a segment is bound.
+function end_x(s: Shape) -> f64 {
+    match s {
+        Shape.Segment(_, b) => { return b.x }
+        _ => { return 0.0 - 1.0 }
+    }
+}
+
+function apply(v: ptr<Vault>, action: Action) -> void {
+    match action {
+        Action.Deposit(n) => {
+            if !v.locked { v.balance = v.balance + (n as u64) }
+        }
+        Action.Withdraw(n) => {
+            let m: u64 = n as u64
+            if v.balance >= m { v.balance = v.balance - m }
+        }
+        Action.Lock => { v.locked = true }
+    }
+}
+
+# The scrutinee is a field path, and one match sits inside another.
+function weight(step: Step, s: Shape) -> i32 {
+    match step.action {
+        Action.Deposit(n) => {
+            match s {
+                Shape.Circle(_) => { return (n as i32) * step.repeat }
+                _ => { return n as i32 }
+            }
+        }
+        Action.Withdraw(n) => { return 0 - (n as i32) }
+        Action.Lock => { return 0 }
+    }
+}
+
+# The scrutinee is an element of an array.
+function total(steps: span<Action>) -> i32 {
+    let mut sum: i32 = 0
+    let mut i: i32 = 0
+    while i < steps.len {
+        match steps[i] {
+            Action.Deposit(n) => { sum = sum + (n as i32) }
+            Action.Withdraw(n) => { sum = sum - (n as i32) }
+            Action.Lock => { sum = sum + 100 }
+        }
+        i = i + 1
+    }
+    return sum
+}
+
+function main() -> i32 {
+    if area(Shape.Circle(2.0)) != 12.0 { return 1 }
+    if area(Shape.Rect(3.0, 4.0)) != 12.0 { return 2 }
+    if area(Shape.Empty) != 0.0 { return 3 }
+    let seg: Shape = Shape.Segment(Point { x: 1.0, y: 2.0 }, Point { x: 5.0, y: 6.0 })
+    if end_x(seg) != 5.0 { return 4 }
+    if end_x(Shape.Empty) != 0.0 - 1.0 { return 5 }
+
+    # The slots of the other variants start at zero.
+    let c: Shape = Shape.Circle(2.0)
+    if c.Rect_0 != 0.0 or c.Segment_1.y != 0.0 { return 6 }
+    if c.tag.tag != Shape__Tag_Circle { return 7 }
+
+    let mut v: Vault = Vault { balance: 0, locked: false }
+    apply(&v, Action.Deposit(5))
+    apply(&v, Action.Withdraw(3))
+    apply(&v, Action.Lock)
+    apply(&v, Action.Deposit(9))
+    apply(&v, Action.Withdraw(2))
+    if v.balance != 0 or !v.locked { return 8 }
+
+    let st: Step = Step { action: Action.Deposit(4), repeat: 3 }
+    if weight(st, Shape.Circle(1.0)) != 12 { return 9 }
+    if weight(st, Shape.Empty) != 4 { return 10 }
+    if weight(Step { action: Action.Withdraw(7), repeat: 1 }, Shape.Empty) != 0 - 7 { return 11 }
+
+    let steps: [Action; 3] = [Action.Deposit(10), Action.Lock, Action.Withdraw(4)]
+    if total(steps) != 106 { return 12 }
+
+    let old: Legacy = Legacy { tag: Legacy_Some }
+    if old.tag != Legacy_Some or old.tag == Legacy_None { return 14 }
+
+    # A variant name inside a string or a comment is left alone: Action.Lock
+    let text: string = "Action.Lock"
+    if (text as ptr<u8>)[6] != 46 { return 13 }
+    return 0
+}

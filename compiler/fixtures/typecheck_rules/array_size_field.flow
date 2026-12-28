@@ -1,0 +1,10 @@
+# expect: Struct 'Row' field 'a' expects array<i32, 5>, got array<i32, 3>
+struct Row {
+    a: array<i32, 5>
+}
+
+function main() -> i32 {
+    let a: array<i32, 3> = [1, 2, 3]
+    let r: Row = Row { a: a }
+    return r.a[4]
+}
