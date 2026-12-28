@@ -1,0 +1,829 @@
+# std.byte_dfa: a regular expression compiled to a byte table, for searching
+# lines in large inputs.
+#
+#   bd_compile(pattern)            the table for a pattern. bd_ok() is false
+#                                  when the pattern uses a form this module
+#                                  does not handle.
+#   bd_find(d, buf, from, n)       offset of the byte that completes the
+#                                  first match at or after `from`, or -1.
+#   bd_next_line(d, buf, from, n)  the line of that match.
+#   bd_count_lines(d, buf, n)      how many lines have a match.
+#
+# std.regex is a backtracking matcher on decoded code points, with groups
+# and anchors. A search through a large file needs the other design: compile
+# the pattern once, then spend one table load for each input byte, or less.
+# The forms handled are:
+#
+#   literals, `.`, classes `[a-z]` `[^...]`, `\d \w \s \D \W \S`,
+#   groups `( )` `(?: )`, alternation `|`, repeats `* + ? {m} {m,} {m,n}`.
+#
+# Anchors, backreferences and lookaround are not handled. Matching is on
+# bytes. No class matches a newline, so a match never crosses a line.
+#
+# Two things keep the search off the table for most bytes. When every match
+# starts with the same literal, a block scan finds the next candidate and the
+# table runs from there. A state that stays where it is on every byte but
+# one or two, as `.*` does while it waits for the next literal, is a skip
+# state: a block scan finds the next of those bytes.
+
+extern {
+    function malloc(size: i64) -> ptr<void>
+    function calloc(n: i64, size: i64) -> ptr<void>
+    function memcmp(a: ptr<u8>, b: ptr<u8>, n: i64) -> i32
+    function memchr(s: ptr<u8>, c: i32, n: i64) -> ptr<u8>
+    function memcpy(dst: ptr<u8>, src: ptr<u8>, n: i64) -> ptr<u8>
+    function strlen(s: string) -> i64
+}
+
+const A_EMPTY: i32 = 0
+const A_CLASS: i32 = 1
+const A_CAT: i32 = 2
+const A_ALT: i32 = 3
+const A_REP: i32 = 4
+
+const N_CH: i32 = 1
+const N_SPLIT: i32 = 2
+const N_MATCH: i32 = 3
+
+const AST_CAP: i32 = 4096
+const CLS_CAP: i32 = 1024
+const NFA_CAP: i32 = 16384
+const DFA_CAP: i32 = 4096
+
+# Table entries are state numbers times 256, so a step is trans[s + byte].
+const S_DEAD: i32 = 0
+const S_ACCEPT: i32 = 256
+
+export struct ByteDfa {
+    pat: ptr<u8>,
+    plen: i32,
+    pos: i32,
+    ok: bool,
+    akind: ptr<i32>,
+    aa: ptr<i32>,
+    ab: ptr<i32>,
+    amin: ptr<i32>,
+    amax: ptr<i32>,
+    alit: ptr<i32>,
+    an: i32,
+    cls: ptr<u8>,
+    ncls: i32,
+    nkind: ptr<i32>,
+    nout1: ptr<i32>,
+    nout2: ptr<i32>,
+    ncl: ptr<i32>,
+    nn: i32,
+    nstart: i32,
+    trans: ptr<i32>,
+    sets: ptr<u8>,
+    nstates: i32,
+    start: i32,
+    prefix: ptr<u8>,
+    prefix_len: i32,
+    skip: ptr<u8>,
+    skip0: ptr<u8>,
+    skip1: ptr<u8>
+}
+
+function bd_node(d: ptr<ByteDfa>, kind: i32, a: i32, b: i32) -> i32 {
+    if d.an >= AST_CAP {
+        d.ok = false
+        return 0
+    }
+    let id: i32 = d.an
+    d.an = d.an + 1
+    d.akind[id] = kind
+    d.aa[id] = a
+    d.ab[id] = b
+    d.amin[id] = 0
+    d.amax[id] = 0
+    d.alit[id] = 0 - 1
+    return id
+}
+
+# A new empty class; returns its index.
+function bd_class(d: ptr<ByteDfa>) -> i32 {
+    if d.ncls >= CLS_CAP {
+        d.ok = false
+        return 0
+    }
+    let c: i32 = d.ncls
+    d.ncls = d.ncls + 1
+    return c
+}
+
+function bd_set(d: ptr<ByteDfa>, c: i32, lo: i32, hi: i32) -> void {
+    let mut b: i32 = lo
+    while b <= hi {
+        d.cls[c * 256 + b] = 1
+        b = b + 1
+    }
+}
+
+# \d \w \s into class c. Returns false for an unknown letter.
+function bd_set_escape(d: ptr<ByteDfa>, c: i32, e: i32) -> bool {
+    if e == 100 {
+        bd_set(d, c, 48, 57)
+        return true
+    }
+    if e == 119 {
+        bd_set(d, c, 48, 57)
+        bd_set(d, c, 65, 90)
+        bd_set(d, c, 97, 122)
+        bd_set(d, c, 95, 95)
+        return true
+    }
+    if e == 115 {
+        bd_set(d, c, 9, 9)
+        bd_set(d, c, 11, 13)
+        bd_set(d, c, 32, 32)
+        return true
+    }
+    return false
+}
+
+function bd_negate(d: ptr<ByteDfa>, c: i32) -> void {
+    let mut b: i32 = 0
+    while b < 256 {
+        if (d.cls[c * 256 + b] as i32) == 0 {
+            d.cls[c * 256 + b] = 1
+        } else {
+            d.cls[c * 256 + b] = 0
+        }
+        b = b + 1
+    }
+}
+
+# The byte a backslash escape stands for, or -1 for a class escape.
+function bd_escape_byte(e: i32) -> i32 {
+    if e == 110 {
+        return 10
+    }
+    if e == 116 {
+        return 9
+    }
+    if e == 114 {
+        return 13
+    }
+    if e == 100 or e == 119 or e == 115 or e == 68 or e == 87 or e == 83 {
+        return 0 - 1
+    }
+    # A letter or digit escape this module does not know (\b, \1, \A).
+    if (e >= 48 and e <= 57) or (e >= 65 and e <= 90) or (e >= 97 and e <= 122) {
+        return 0 - 2
+    }
+    return e
+}
+
+function bd_peek(d: ptr<ByteDfa>) -> i32 {
+    if d.pos >= d.plen {
+        return 0 - 1
+    }
+    return d.pat[d.pos] as i32
+}
+
+function bd_parse_class(d: ptr<ByteDfa>) -> i32 {
+    let c: i32 = bd_class(d)
+    let mut neg: bool = false
+    if bd_peek(d) == 94 {
+        neg = true
+        d.pos = d.pos + 1
+    }
+    let mut first: bool = true
+    let mut done: bool = false
+    while done == false {
+        let ch: i32 = bd_peek(d)
+        if ch < 0 {
+            d.ok = false
+            done = true
+        } elif ch == 93 and first == false {
+            d.pos = d.pos + 1
+            done = true
+        } else {
+            first = false
+            d.pos = d.pos + 1
+            let mut lo: i32 = ch
+            let mut single: bool = true
+            if ch == 92 {
+                let e: i32 = bd_peek(d)
+                d.pos = d.pos + 1
+                let lit: i32 = bd_escape_byte(e)
+                if lit == 0 - 2 or e < 0 {
+                    d.ok = false
+                } elif lit == 0 - 1 {
+                    single = false
+                    if e == 100 or e == 119 or e == 115 {
+                        let _k: bool = bd_set_escape(d, c, e)
+                    } else {
+                        # \D \W \S inside a class: build the complement apart.
+                        let t: i32 = bd_class(d)
+                        let _k2: bool = bd_set_escape(d, t, e + 32)
+                        let mut b: i32 = 0
+                        while b < 256 {
+                            if (d.cls[t * 256 + b] as i32) == 0 {
+                                d.cls[c * 256 + b] = 1
+                            }
+                            b = b + 1
+                        }
+                    }
+                } else {
+                    lo = lit
+                }
+            }
+            if single {
+                let mut hi: i32 = lo
+                if bd_peek(d) == 45 and d.pos + 1 < d.plen and (d.pat[d.pos + 1] as i32) != 93 {
+                    d.pos = d.pos + 1
+                    hi = bd_peek(d)
+                    d.pos = d.pos + 1
+                    if hi == 92 {
+                        hi = bd_escape_byte(bd_peek(d))
+                        d.pos = d.pos + 1
+                        if hi < 0 {
+                            d.ok = false
+                            hi = lo
+                        }
+                    }
+                }
+                bd_set(d, c, lo, hi)
+            }
+        }
+    }
+    if neg {
+        bd_negate(d, c)
+    }
+    d.cls[c * 256 + 10] = 0
+    return bd_node(d, A_CLASS, c, 0)
+}
+
+function bd_parse_atom(d: ptr<ByteDfa>) -> i32 {
+    let ch: i32 = bd_peek(d)
+    d.pos = d.pos + 1
+    if ch == 40 {
+        if bd_peek(d) == 63 {
+            # Only (?: ) is accepted.
+            if d.pos + 1 < d.plen and (d.pat[d.pos + 1] as i32) == 58 {
+                d.pos = d.pos + 2
+            } else {
+                d.ok = false
+            }
+        }
+        let inner: i32 = bd_parse_alt(d)
+        if bd_peek(d) != 41 {
+            d.ok = false
+        }
+        d.pos = d.pos + 1
+        return inner
+    }
+    if ch == 91 {
+        return bd_parse_class(d)
+    }
+    let c: i32 = bd_class(d)
+    let id: i32 = bd_node(d, A_CLASS, c, 0)
+    if ch == 46 {
+        bd_set(d, c, 0, 255)
+        d.cls[c * 256 + 10] = 0
+        return id
+    }
+    if ch == 94 or ch == 36 or ch == 42 or ch == 43 or ch == 63 or ch == 123 {
+        d.ok = false
+        return id
+    }
+    let mut lit: i32 = ch
+    if ch == 92 {
+        let e: i32 = bd_peek(d)
+        d.pos = d.pos + 1
+        lit = bd_escape_byte(e)
+        if lit == 0 - 2 or e < 0 {
+            d.ok = false
+            return id
+        }
+        if lit == 0 - 1 {
+            if e == 100 or e == 119 or e == 115 {
+                let _k: bool = bd_set_escape(d, c, e)
+            } else {
+                let _k2: bool = bd_set_escape(d, c, e + 32)
+                bd_negate(d, c)
+            }
+            d.cls[c * 256 + 10] = 0
+            return id
+        }
+    }
+    if lit == 10 {
+        d.ok = false
+        return id
+    }
+    d.cls[c * 256 + lit] = 1
+    d.alit[id] = lit
+    return id
+}
+
+function bd_parse_int(d: ptr<ByteDfa>) -> i32 {
+    let mut v: i32 = 0 - 1
+    while bd_peek(d) >= 48 and bd_peek(d) <= 57 {
+        if v < 0 {
+            v = 0
+        }
+        v = v * 10 + (bd_peek(d) - 48)
+        d.pos = d.pos + 1
+    }
+    return v
+}
+
+function bd_parse_rep(d: ptr<ByteDfa>) -> i32 {
+    let mut a: i32 = bd_parse_atom(d)
+    let mut more: bool = true
+    while more {
+        let ch: i32 = bd_peek(d)
+        let mut lo: i32 = 0 - 1
+        let mut hi: i32 = 0 - 1
+        if ch == 42 {
+            lo = 0
+            d.pos = d.pos + 1
+        } elif ch == 43 {
+            lo = 1
+            d.pos = d.pos + 1
+        } elif ch == 63 {
+            lo = 0
+            hi = 1
+            d.pos = d.pos + 1
+        } elif ch == 123 {
+            d.pos = d.pos + 1
+            lo = bd_parse_int(d)
+            if lo < 0 {
+                lo = 0
+            }
+            hi = lo
+            if bd_peek(d) == 44 {
+                d.pos = d.pos + 1
+                hi = bd_parse_int(d)
+            }
+            if bd_peek(d) != 125 or lo > 255 or hi > 255 {
+                d.ok = false
+            }
+            d.pos = d.pos + 1
+        } else {
+            more = false
+        }
+        if more {
+            # A lazy mark changes which match is reported, not whether a line matches.
+            if bd_peek(d) == 63 {
+                d.pos = d.pos + 1
+            }
+            let r: i32 = bd_node(d, A_REP, a, 0)
+            d.amin[r] = lo
+            d.amax[r] = hi
+            a = r
+        }
+    }
+    return a
+}
+
+function bd_parse_cat(d: ptr<ByteDfa>) -> i32 {
+    let mut left: i32 = 0 - 1
+    while d.ok and bd_peek(d) >= 0 and bd_peek(d) != 124 and bd_peek(d) != 41 {
+        let r: i32 = bd_parse_rep(d)
+        if left < 0 {
+            left = r
+        } else {
+            left = bd_node(d, A_CAT, left, r)
+        }
+    }
+    if left < 0 {
+        left = bd_node(d, A_EMPTY, 0, 0)
+    }
+    return left
+}
+
+function bd_parse_alt(d: ptr<ByteDfa>) -> i32 {
+    let mut left: i32 = bd_parse_cat(d)
+    while d.ok and bd_peek(d) == 124 {
+        d.pos = d.pos + 1
+        let right: i32 = bd_parse_cat(d)
+        left = bd_node(d, A_ALT, left, right)
+    }
+    return left
+}
+
+function bd_state(d: ptr<ByteDfa>, kind: i32, c: i32, o1: i32, o2: i32) -> i32 {
+    if d.nn >= NFA_CAP {
+        d.ok = false
+        return 0
+    }
+    let s: i32 = d.nn
+    d.nn = d.nn + 1
+    d.nkind[s] = kind
+    d.ncl[s] = c
+    d.nout1[s] = o1
+    d.nout2[s] = o2
+    return s
+}
+
+# Thompson construction, built back to front: the states for `node`, with
+# `next` as the state that follows them. Returns the entry state.
+function bd_emit(d: ptr<ByteDfa>, node: i32, next: i32) -> i32 {
+    let k: i32 = d.akind[node]
+    if k == A_EMPTY {
+        return next
+    }
+    if k == A_CLASS {
+        return bd_state(d, N_CH, d.aa[node], next, 0 - 1)
+    }
+    if k == A_CAT {
+        let tail: i32 = bd_emit(d, d.ab[node], next)
+        return bd_emit(d, d.aa[node], tail)
+    }
+    if k == A_ALT {
+        let l: i32 = bd_emit(d, d.aa[node], next)
+        let r: i32 = bd_emit(d, d.ab[node], next)
+        return bd_state(d, N_SPLIT, 0, l, r)
+    }
+    let lo: i32 = d.amin[node]
+    let hi: i32 = d.amax[node]
+    let mut cur: i32 = next
+    if hi < 0 {
+        let s: i32 = bd_state(d, N_SPLIT, 0, 0, next)
+        d.nout1[s] = bd_emit(d, d.aa[node], s)
+        cur = s
+    } else {
+        let mut i: i32 = lo
+        while i < hi {
+            let body: i32 = bd_emit(d, d.aa[node], cur)
+            cur = bd_state(d, N_SPLIT, 0, body, next)
+            i = i + 1
+        }
+    }
+    let mut j: i32 = 0
+    while j < lo {
+        cur = bd_emit(d, d.aa[node], cur)
+        j = j + 1
+    }
+    return cur
+}
+
+# Append the literal bytes every match starts with. True when `node` is
+# nothing but literals, so the walk may continue into what follows it.
+function bd_prefix_walk(d: ptr<ByteDfa>, node: i32) -> bool {
+    let k: i32 = d.akind[node]
+    if k == A_EMPTY {
+        return true
+    }
+    if k == A_CLASS {
+        if d.alit[node] < 0 or d.prefix_len >= 250 {
+            return false
+        }
+        d.prefix[d.prefix_len] = d.alit[node] as u8
+        d.prefix_len = d.prefix_len + 1
+        return true
+    }
+    if k == A_CAT {
+        if bd_prefix_walk(d, d.aa[node]) {
+            return bd_prefix_walk(d, d.ab[node])
+        }
+    }
+    return false
+}
+
+# Add state s and everything reachable from it without input.
+function bd_close(d: ptr<ByteDfa>, set: ptr<u8>, s: i32) -> void {
+    if (set[s] as i32) != 0 {
+        return
+    }
+    set[s] = 1
+    if d.nkind[s] == N_SPLIT {
+        bd_close(d, set, d.nout1[s])
+        bd_close(d, set, d.nout2[s])
+    }
+}
+
+# The DFA state number (already times 256) for an NFA state set.
+function bd_intern(d: ptr<ByteDfa>, set: ptr<u8>, mstate: i32) -> i32 {
+    let w: i64 = d.nn as i64
+    if (set[mstate] as i32) != 0 {
+        return S_ACCEPT
+    }
+    let mut i: i32 = 0
+    while i < d.nstates {
+        if memcmp(&d.sets[(i as i64) * w], set, w) == 0 {
+            return i * 256
+        }
+        i = i + 1
+    }
+    if d.nstates >= DFA_CAP {
+        d.ok = false
+        return S_DEAD
+    }
+    let id: i32 = d.nstates
+    d.nstates = d.nstates + 1
+    let _c: ptr<u8> = memcpy(&d.sets[(id as i64) * w], set, w)
+    return id * 256
+}
+
+# Subset construction. With `unanchored`, a match may start at any byte,
+# so the start set is added again after every step.
+function bd_build(d: ptr<ByteDfa>, mstate: i32, unanchored: bool) -> void {
+    let w: i64 = d.nn as i64
+    d.sets = calloc(DFA_CAP as i64, w) as ptr<u8>
+    d.trans = calloc((DFA_CAP as i64) * 256, 4) as ptr<i32>
+    let tmp: ptr<u8> = calloc(1, w) as ptr<u8>
+    let seed: ptr<u8> = calloc(1, w) as ptr<u8>
+    bd_close(d, seed, d.nstart)
+    # State 0 is dead (the empty set) and state 1 is accept; both absorb.
+    d.nstates = 2
+    d.sets[w + (mstate as i64)] = 1
+    let mut b: i32 = 0
+    while b < 256 {
+        d.trans[S_ACCEPT + b] = S_ACCEPT
+        b = b + 1
+    }
+    d.start = bd_intern(d, seed, mstate)
+    let mut cur: i32 = 2
+    while cur < d.nstates and d.ok {
+        let src: ptr<u8> = &d.sets[(cur as i64) * w]
+        b = 0
+        while b < 256 {
+            let mut k: i64 = 0
+            while k < w {
+                tmp[k] = 0
+                k = k + 1
+            }
+            let mut any: bool = false
+            let mut s: i32 = 0
+            while s < d.nn {
+                if (src[s] as i32) != 0 and d.nkind[s] == N_CH {
+                    if (d.cls[d.ncl[s] * 256 + b] as i32) != 0 {
+                        bd_close(d, tmp, d.nout1[s])
+                        any = true
+                    }
+                }
+                s = s + 1
+            }
+            if unanchored {
+                bd_close(d, tmp, d.nstart)
+                any = true
+            }
+            if any {
+                d.trans[cur * 256 + b] = bd_intern(d, tmp, mstate)
+            } else {
+                d.trans[cur * 256 + b] = S_DEAD
+            }
+            b = b + 1
+        }
+        cur = cur + 1
+    }
+}
+
+export function bd_compile(pattern: string) -> ptr<ByteDfa> {
+    let d: ptr<ByteDfa> = calloc(1, 1024) as ptr<ByteDfa>
+    d.pat = pattern as ptr<u8>
+    d.plen = strlen(pattern) as i32
+    d.pos = 0
+    d.ok = true
+    d.akind = calloc(AST_CAP as i64, 4) as ptr<i32>
+    d.aa = calloc(AST_CAP as i64, 4) as ptr<i32>
+    d.ab = calloc(AST_CAP as i64, 4) as ptr<i32>
+    d.amin = calloc(AST_CAP as i64, 4) as ptr<i32>
+    d.amax = calloc(AST_CAP as i64, 4) as ptr<i32>
+    d.alit = calloc(AST_CAP as i64, 4) as ptr<i32>
+    d.cls = calloc(CLS_CAP as i64, 256) as ptr<u8>
+    d.nkind = calloc(NFA_CAP as i64, 4) as ptr<i32>
+    d.nout1 = calloc(NFA_CAP as i64, 4) as ptr<i32>
+    d.nout2 = calloc(NFA_CAP as i64, 4) as ptr<i32>
+    d.ncl = calloc(NFA_CAP as i64, 4) as ptr<i32>
+    d.prefix = calloc(1, 256) as ptr<u8>
+    let root: i32 = bd_parse_alt(d)
+    if d.pos < d.plen {
+        d.ok = false
+    }
+    if d.ok == false {
+        return d
+    }
+    let mstate: i32 = bd_state(d, N_MATCH, 0, 0 - 1, 0 - 1)
+    d.nstart = bd_emit(d, root, mstate)
+    if d.ok == false {
+        return d
+    }
+    let _p: bool = bd_prefix_walk(d, root)
+    bd_build(d, mstate, d.prefix_len == 0)
+    bd_mark_skips(d)
+    return d
+}
+
+# A skip state stays where it is on every byte but one or two: the state of
+# `.*` waiting for the next literal is the common one. The search leaves the
+# table there and scans for those bytes a block at a time.
+function bd_mark_skips(d: ptr<ByteDfa>) -> void {
+    d.skip = calloc(DFA_CAP as i64, 1) as ptr<u8>
+    d.skip0 = calloc(DFA_CAP as i64, 1) as ptr<u8>
+    d.skip1 = calloc(DFA_CAP as i64, 1) as ptr<u8>
+    let mut st: i32 = 2
+    while st < d.nstates {
+        let base: i32 = st * 256
+        let mut exits: i32 = 0
+        let mut e0: i32 = 0
+        let mut e1: i32 = 0
+        for b in 0 to 256 {
+            if d.trans[base + b] != base {
+                if exits == 0 { e0 = b }
+                if exits == 1 { e1 = b }
+                exits = exits + 1
+            }
+        }
+        if exits == 1 { e1 = e0 }
+        if exits == 1 or exits == 2 {
+            d.skip[st] = 1
+            d.skip0[st] = e0 as u8
+            d.skip1[st] = e1 as u8
+        }
+        st = st + 1
+    }
+}
+
+# The index of the first byte of buf[p .. p + 16) that is c0 or c1, or 16.
+# No early exit: clang compiles the loop to two vector compares and a
+# minimum over the lanes.
+function bd_block_first2(buf: ptr<u8>, p: i64, c0: i32, c1: i32) -> i32 {
+    let mut first: i32 = 16
+    for i in 0 to 16 {
+        let x: i32 = buf[p + (i as i64)] as i32
+        let at: i32 = if x == c0 or x == c1 { i } else { 16 }
+        if at < first { first = at }
+    }
+    return first
+}
+
+# Offset of the first byte at or after `at` that is c0 or c1, or n.
+function bd_skip_to(buf: ptr<u8>, at: i64, n: i64, c0: i32, c1: i32) -> i64 {
+    let mut p: i64 = at
+    while p + 16 <= n {
+        let k: i32 = bd_block_first2(buf, p, c0, c1)
+        if k < 16 {
+            return p + (k as i64)
+        }
+        p = p + 16
+    }
+    while p < n and (buf[p] as i32) != c0 and (buf[p] as i32) != c1 {
+        p = p + 1
+    }
+    return p
+}
+
+export function bd_ok(d: ptr<ByteDfa>) -> bool {
+    return d.ok
+}
+
+export function bd_prefix_len(d: ptr<ByteDfa>) -> i32 {
+    return d.prefix_len
+}
+
+export function bd_state_count(d: ptr<ByteDfa>) -> i32 {
+    return d.nstates
+}
+
+# The first i in [0, 32) with buf[p + i] == c0 and buf[p + i + off] == c1,
+# or 32. The loop has no early exit, so clang compiles it to vector
+# compares and a minimum over the lanes: this is the block test a SIMD
+# memmem makes.
+function bd_block_any(buf: ptr<u8>, p: i64, off: i64, c0: i32, c1: i32) -> bool {
+    let mut hit: i32 = 0
+    for i in 0 to 32 {
+        let x: i32 = ((buf[p + (i as i64)] as i32) ^ c0) | ((buf[p + (i as i64) + off] as i32) ^ c1)
+        hit = hit | (if x == 0 { 1 } else { 0 })
+    }
+    return hit != 0
+}
+
+function bd_block_hit(buf: ptr<u8>, p: i64, off: i64, c0: i32, c1: i32) -> i32 {
+    let mut first: i32 = 32
+    for i in 0 to 32 {
+        let x: i32 = ((buf[p + (i as i64)] as i32) ^ c0) | ((buf[p + (i as i64) + off] as i32) ^ c1)
+        let at: i32 = if x == 0 { i } else { 32 }
+        if at < first { first = at }
+    }
+    return first
+}
+
+# Offset of the next occurrence of the literal prefix at or after `at`, or
+# -1. Blocks are tested on the first and last prefix byte together; only a
+# block that passes is checked byte by byte.
+function bd_next_prefix(d: ptr<ByteDfa>, buf: ptr<u8>, at: i64, n: i64) -> i64 {
+    let plen: i64 = d.prefix_len as i64
+    let off: i64 = plen - 1
+    let c0: i32 = d.prefix[0] as i32
+    let c1: i32 = d.prefix[off] as i32
+    let mut p: i64 = at
+    while p + 32 + off <= n {
+        if bd_block_any(buf, p, off, c0, c1) {
+            p = p + (bd_block_hit(buf, p, off, c0, c1) as i64)
+            if memcmp(&buf[p], d.prefix, plen) == 0 {
+                return p
+            }
+            p = p + 1
+        } else {
+            p = p + 32
+        }
+    }
+    while p + plen <= n {
+        if (buf[p] as i32) == c0 and memcmp(&buf[p], d.prefix, plen) == 0 {
+            return p
+        }
+        p = p + 1
+    }
+    return 0 - 1
+}
+
+# Offset of the byte that completes the first match at or after `from`, or
+# -1. bd_next_line widens the offset to its line.
+export function bd_find(d: ptr<ByteDfa>, buf: ptr<u8>, from: i64, n: i64) -> i64 {
+    let t: ptr<i32> = d.trans
+    let start: i32 = d.start
+    if start == S_ACCEPT {
+        if from < n {
+            return from
+        }
+        return 0 - 1
+    }
+    if d.prefix_len == 0 {
+        let mut i: i64 = from
+        let mut s: i32 = start
+        while i < n {
+            if (d.skip[s >> 8] as i32) != 0 {
+                i = bd_skip_to(buf, i, n, d.skip0[s >> 8] as i32, d.skip1[s >> 8] as i32)
+                if i >= n {
+                    return 0 - 1
+                }
+            }
+            s = t[s + (buf[i] as i32)]
+            i = i + 1
+            if s == S_ACCEPT {
+                return i - 1
+            }
+        }
+        return 0 - 1
+    }
+    let plen: i64 = d.prefix_len as i64
+    let mut at: i64 = from
+    while at < n {
+        let p: i64 = bd_next_prefix(d, buf, at, n)
+        if p < 0 {
+            return 0 - 1
+        }
+        let mut j: i64 = p
+        let mut s2: i32 = start
+        while j < n and s2 > S_ACCEPT {
+            if (d.skip[s2 >> 8] as i32) != 0 {
+                j = bd_skip_to(buf, j, n, d.skip0[s2 >> 8] as i32, d.skip1[s2 >> 8] as i32)
+            }
+            if j < n {
+                s2 = t[s2 + (buf[j] as i32)]
+                j = j + 1
+            }
+        }
+        if s2 == S_ACCEPT {
+            return j - 1
+        }
+        at = p + 1
+    }
+    return 0 - 1
+}
+
+export struct LineHit {
+    found: bool,
+    start: i64,
+    end: i64
+}
+
+# The first line at or after `from` that has a match: `start` is its first
+# byte and `end` is the offset of its newline, or n when the last line has
+# none. Search again from `end + 1`.
+export function bd_next_line(d: ptr<ByteDfa>, buf: ptr<u8>, from: i64, n: i64) -> LineHit {
+    let m: i64 = bd_find(d, buf, from, n)
+    if m < 0 {
+        return LineHit { found: false, start: n, end: n }
+    }
+    let mut ls: i64 = m
+    while ls > from and (buf[ls - 1] as i32) != 10 {
+        ls = ls - 1
+    }
+    let nl: ptr<u8> = memchr(&buf[m], 10, n - m)
+    let mut le: i64 = n
+    if nl != null {
+        le = (nl as i64) - (buf as i64)
+    }
+    return LineHit { found: true, start: ls, end: le }
+}
+
+# The number of lines in buf[0 .. n) that have a match.
+export function bd_count_lines(d: ptr<ByteDfa>, buf: ptr<u8>, n: i64) -> i64 {
+    let mut pos: i64 = 0
+    let mut hits: i64 = 0
+    while pos < n {
+        let h: LineHit = bd_next_line(d, buf, pos, n)
+        if h.found == false {
+            return hits
+        }
+        hits = hits + 1
+        pos = h.end + 1
+    }
+    return hits
+}
