@@ -1302,8 +1302,8 @@ flow jit [--hot-reload] [--backend=auto|mlir|c] [--shape-spec=SPEC] <program.flo
 - The program runs in the JIT's process, so sanitizers are left to `flow run --sanitize`.
 
 **Hot reload.** With `--hot-reload` the program keeps running while its files are watched. When one
-changes, the new version is compiled and linked beside the old one, and calls go to the new
-functions from then on.
+changes, the functions that differ are compiled and linked beside the old ones, and calls go to the
+new ones from then on. A function is compiled again when its own code changes, or a constant it uses.
 
 - A function that was handed out earlier, such as a callback a window holds, runs its new code. So
   does a lambda, which keeps the values it captured.

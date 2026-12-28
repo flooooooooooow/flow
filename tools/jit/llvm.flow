@@ -188,6 +188,7 @@ export function is_thread_local(g: ptr<void>) -> bool { return ip("LLVMIsThreadL
 # LLVMLinkage values.
 export const EXTERNAL: i32 = 0
 export const INTERNAL: i32 = 8
+export const PRIVATE: i32 = 9
 
 export function linkage(v: ptr<void>) -> i32 { return ip("LLVMGetLinkage", v) }
 export function set_linkage(v: ptr<void>, l: i32) { vpi("LLVMSetLinkage", v, l) }
@@ -481,15 +482,14 @@ export function collect_constructors(ctx: ptr<void>, module: ptr<void>) {
     vp("LLVMDisposeBuilder", b)
 }
 
-# Drop the body of `f`, leaving a declaration that the linker resolves.
-export function drop_body(f: ptr<void>) {
-    let mut block: ptr<void> = pp("LLVMGetFirstBasicBlock", f)
-    while block != null {
-        let next: ptr<void> = pp("LLVMGetNextBasicBlock", block)
-        vp("LLVMDeleteBasicBlock", block)
-        block = next
-    }
-    set_linkage(f, EXTERNAL)
+# Replace `f` with a declaration of `name`, which the linker resolves.
+export function outside_function(module: ptr<void>, f: ptr<void>, name: string) {
+    set_value_name(f, "")
+    let there: ptr<void> = add_function(module, name, global_type(f))
+    copy_call_conv(f, there)
+    copy_attributes(f, there, null)
+    replace_uses(f, there)
+    vp("LLVMDeleteFunction", f)
 }
 
 # ---------------------------------------------------------------------------

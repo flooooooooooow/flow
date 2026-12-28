@@ -10,13 +10,15 @@
 #
 # Variables keep their storage, so their values carry over. A number whose
 # starting value was edited takes the new one, and data the program never
-# writes comes from the new version. A type whose layout changed cannot carry
+# writes comes from the new version. A function that does the same as the one
+# running is left out of the version, so a small edit is a small compile. A type whose layout changed cannot carry
 # over, and the program has to start again.
 
 import "tools/flow_cli/sys.flow"
 import "tools/jit/llvm.flow"
 import "tools/jit/table.flow"
 import "tools/jit/source.flow"
+import "tools/jit/same.flow"
 import std.process { ProcStrs }
 
 extern {
@@ -29,7 +31,8 @@ struct Item {
     name: string,        # as the source has it
     kind: string,        # its type; a change makes it a different item
     symbol: string,      # the stub, or the variable
-    start: string        # a number's starting value
+    start: string,       # a number's starting value
+    meaning: i32         # of a function: see same.flow
 }
 
 let mut FUNCTIONS: ptr<Table> = null
@@ -55,7 +58,7 @@ let mut CHANGE_CAP: i32 = 0
 function propose(c: Change) {
     if CHANGE_COUNT == CHANGE_CAP {
         let cap: i32 = if CHANGE_CAP == 0 { 256 } else { CHANGE_CAP * 2 }
-        let more: ptr<Change> = calloc(cap as i64, 80) as ptr<Change>
+        let more: ptr<Change> = calloc(cap as i64, sizeof<Change>()) as ptr<Change>
         for i in 0 to CHANGE_COUNT {
             more[i] = CHANGES[i]
         }
@@ -69,7 +72,7 @@ function propose(c: Change) {
 function record(table: ptr<Table>, item: Item) {
     if ITEM_COUNT == ITEM_CAP {
         let cap: i32 = if ITEM_CAP == 0 { 256 } else { ITEM_CAP * 2 }
-        let more: ptr<Item> = calloc(cap as i64, 32) as ptr<Item>
+        let more: ptr<Item> = calloc(cap as i64, sizeof<Item>()) as ptr<Item>
         for i in 0 to ITEM_COUNT {
             more[i] = ITEMS[i]
         }
@@ -190,6 +193,12 @@ function split_functions(ctx: ptr<void>, module: ptr<void>, version: i32) {
         }
         f = next_function(f)
     }
+    # Before anything is renamed.
+    let meanings: Meanings = read_meanings(module)
+    let means: ptr<i32> = calloc(sl_len(found) as i64 + 1, 4) as ptr<i32>
+    for i in 0 to sl_len(found) {
+        means[i] = meaning_of(meanings, sl_get(found, i))
+    }
     for i in 0 to sl_len(found) {
         let name: string = sl_get(found, i)
         let body: ptr<void> = named_function(module, name)
@@ -202,11 +211,15 @@ function split_functions(ctx: ptr<void>, module: ptr<void>, version: i32) {
         }
         let t: ptr<void> = global_type(body)
         let kind: string = type_text(t)
+        let at: i32 = known(FUNCTIONS, name, kind)
+        if at >= 0 and means[i] != 0 and ITEMS[at].meaning == means[i] {
+            outside_function(module, body, ITEMS[at].symbol)
+            continue
+        }
         let code: string = name + "$v" + s_itoa(version)
         set_value_name(body, code)
         set_linkage(body, EXTERNAL)
         set_default_visibility(body)
-        let at: i32 = known(FUNCTIONS, name, kind)
         let mut symbol: string = name
         if at >= 0 {
             symbol = ITEMS[at].symbol
@@ -222,7 +235,7 @@ function split_functions(ctx: ptr<void>, module: ptr<void>, version: i32) {
             set_initializer(slot, body)
             build_jump(ctx, stub, slot, body)
         }
-        propose(Change { table: FUNCTIONS, item: Item { name: name, kind: kind, symbol: symbol, start: "" }, body: if at >= 0 { code } else { "" }, value: "", size: 0 })
+        propose(Change { table: FUNCTIONS, item: Item { name: name, kind: kind, symbol: symbol, start: "", meaning: means[i] }, body: if at >= 0 { code } else { "" }, value: "", size: 0 })
     }
 }
 
@@ -248,7 +261,7 @@ function share_variables(module: ptr<void>, version: i32) {
         let kind: string = type_text(global_type(v))
         let start: string = starting_number(v)
         let at: i32 = known(VARIABLES, name, kind)
-        let mut item: Item = Item { name: name, kind: kind, symbol: name, start: start }
+        let mut item: Item = Item { name: name, kind: kind, symbol: name, start: start, meaning: 0 }
         set_default_visibility(v)
         if at < 0 {
             if version > 1 {
@@ -290,6 +303,17 @@ export function prepare_version(ctx: ptr<void>, module: ptr<void>, c_file: strin
 # The type whose layout differs from the running program's, or "".
 export function layout_conflict(c_file: string) -> string {
     return changed_layout(LAYOUTS, read_layouts(c_file))
+}
+
+# How many functions the version replaces.
+export function changed_functions() -> i32 {
+    let mut n: i32 = 0
+    for i in 0 to CHANGE_COUNT {
+        if CHANGES[i].table == FUNCTIONS {
+            n = n + 1
+        }
+    }
+    return n
 }
 
 # The version is linked: point the slots at it. False when some of it could
