@@ -4,9 +4,8 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
-- License: version 2.0.0 and later are now under the PolyForm Perimeter License 1.0.0, with an added
-  permission for compiled programs. You may use, change and share Flow for any purpose except
-  providing a product that competes with it. See `LICENSE` and `CONTRIBUTOR_TERMS.md`.
+- Compiler (MLIR backend): a local without a type annotation in an `@gpu` kernel no longer makes the
+  compiler read outside its syntax tree. The read could crash it.
 - Compiler (C and MLIR backends): a generic struct is defined wherever generic code needs it. MLIR
   refused a program where only a generic function names one, as in `let b = make<f64>(2.5)`. C did
   not compile a generic struct whose field is another generic struct that the program had not named
@@ -21,12 +20,22 @@ All notable changes to FLOW will be documented in this file.
   parameter may be typed by an effect, `c: Counter` or `c: capability Counter`, and a call inside a
   `handle` may leave it out. `extern const` reads a C macro or expression through the C compiled next
   to the program.
+- Compiler (C and MLIR backends): a generic struct can be the type argument of another, as in
+  `Box<Box<f64>>`, in a declaration, a field, a literal, a call or the body of a generic function.
+  Neither backend compiled it. On C, two such types that differ only in the inner argument shared one
+  name.
 - Compiler (C backend): a call that leaves out a capability parameter compiles when the function
   returns a struct, and the C expression of an `extern const` may hold a quoted string.
+- Compiler (C backend): indexing a string gives a `u8`, as the type checker and the MLIR backend have
+  it. The C read a plain `char`, so on most targets a byte above 127 came out negative.
 - Compiler (MLIR backend): `r?` is lowered. A program with a `FiberAsync` or
   `FiberCont` capability runs `main` on a fiber, so `delay` and a continuation
   shift suspend it. `type_family_id<T>()` and the other type functions link for
   struct types.
+- C backend: signed integers wrap on overflow, as they do on the MLIR backend. C leaves signed
+  overflow undefined, so at `-O2` clang could decide that `x + 1 > x` always holds. The `flow`
+  commands now pass `-fwrapv`. `FLOW_SANITIZE=ub` leaves the flag out and still reports overflow.
+  Pass `-fwrapv` when you compile emitted C yourself.
 - Compiler (both backends): a type function called in a generic answers for the
   type of the call. It used to answer for the name of the type parameter.
 - Compiler (C backend): a generic function that returns a struct links in a program with no
@@ -98,6 +107,9 @@ All notable changes to FLOW will be documented in this file.
 - MLIR tuner: analytic cost model, genetic and Bayesian search over tile schedules, `unroll` transform strategy, and IPC / stalled-cycle PMU events (#668)
 - CI: the merge queue runs a short set of checks, and `main` runs all of them after the merge.
   `./flow tool main_trace` lists the merges that can have caused a failure on `main`.
+- License: version 2.0.0 and later are now under the PolyForm Perimeter License 1.0.0, with an added
+  permission for compiled programs. You may use, change and share Flow for any purpose except
+  providing a product that competes with it. See `LICENSE` and `CONTRIBUTOR_TERMS.md`.
 - Release qualification: `./flow tool qualify_release` writes source archives, SHA-256 sums and an RC-promotion record for an exact commit without tagging or publishing. `--check-formula` validates the in-repo Homebrew formula; `--publish` is refused. Hosted dry-run is `.github/workflows/release-qualify.yml`; `release.yml` no longer publishes RC tags (`-rc`) or `qualify_only` dispatches. (#652)
 - GPU: `flow gpu test --suite vgpu [--backend … | --all-backends]` is a real
   exact-pixel / tolerance / numerical conformance runner. It reads

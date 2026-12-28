@@ -1,0 +1,13 @@
+# expect: ok
+# Names that share a prefix with a derived name and do not equal one (#2184).
+enum Kind { A, B }
+struct Pair<T> { a: T, b: T }
+struct Pair_info { z: i32 }
+function wrap<T>(x: T) -> T { return x }
+function wrap_twice(x: i32) -> i32 { return wrap<i32>(wrap_i32(x)) }
+function Kind_name(k: i32) -> i32 { return k }
+function main() -> i32 {
+    let p: Pair<i32> = Pair<i32> { a: 1, b: 2 }
+    let q: Pair_info = Pair_info { z: 3 }
+    return wrap_twice(p.a + q.z) + Kind_name(Kind_B) - 5
+}
