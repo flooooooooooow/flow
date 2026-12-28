@@ -5,8 +5,10 @@
 #   3 moons, rings on
 #
 # Blood's `run` needs Stdio and Env and `main` provides the system ones. Here
-# Stdio is an effect with a system handler and a capturing one, so the test
-# reads what the program printed.
+# `run` needs Stdio, `main` installs SystemStdio, and the test installs
+# CaptureStdio and reads what the program printed.
+
+import "stdlib/sys.flow"
 
 @derive(Cli)
 struct Orbit {
@@ -14,28 +16,6 @@ struct Orbit {
     moons: u64,
     @cli(short: "r")
     rings: bool
-}
-
-effect Stdio {
-    write_out(text: string) -> i32,
-}
-
-capability SystemStdio {
-    effect Stdio,
-    function write_out(text: string) -> i32 {
-        print(text)
-        return 0
-    },
-}
-
-let mut captured: ptr<u8> = null
-
-capability CaptureStdio {
-    effect Stdio,
-    function write_out(text: string) -> i32 {
-        captured = text as ptr<u8>
-        return 0
-    },
 }
 
 function describe(o: Orbit) -> string {
@@ -75,7 +55,7 @@ function selftest() -> i32 {
         status = run(&args[0], 3)
     }
     if status != 0 { return 3 }
-    if strcmp(captured as string, "3 moons, rings on\n") != 0 { return 4 }
+    if strcmp(stdio_captured(), "3 moons, rings on\n") != 0 { return 4 }
 
     let bad: array<string, 1> = ["--comets"]
     handle Stdio with CaptureStdio {

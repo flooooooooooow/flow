@@ -59,15 +59,6 @@ function show(a: Action) -> string {
     }
 }
 
-# 1 when `a` is the variant `tag` carrying `amount`.
-function is(a: Action, tag: i32, amount: u8) -> bool {
-    match a {
-        Action.Deposit(n) => { return tag == 0 and n == amount }
-        Action.Withdraw(n) => { return tag == 1 and n == amount }
-        Action.Lock => { return tag == 2 }
-    }
-}
-
 function main() -> i32 {
     let mut report: PropReport = prop_check(42, 1000, locked_balance_never_decreases)
     if !report.failed { return 1 }
@@ -84,9 +75,9 @@ function main() -> i32 {
     println("  " + show(a))
     println("  " + show(b))
     println("  " + show(c))
-    if !is(a, 0, 1) { return 3 }
-    if !is(b, 2, 0) { return 4 }
-    if !is(c, 1, 1) { return 5 }
+    if strcmp(show(a), "deposit 1") != 0 { return 3 }
+    if strcmp(show(b), "lock") != 0 { return 4 }
+    if strcmp(show(c), "withdraw 1") != 0 { return 5 }
 
     # The shrunk input still breaks the property.
     random.pos = 0

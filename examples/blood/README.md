@@ -59,11 +59,16 @@ These started here and now live in the standard library.
 
 | Module | Use |
 | --- | --- |
-| `lib/stdlib/sys.flow` | The `Fs` and `Clock` effects, with handlers for memory, for a disk that fails on request, and for the real machine. |
+| `lib/stdlib/sys.flow` | The `Fs`, `Clock` and `Stdio` effects, with handlers for memory, for a disk that fails on request, for captured output, and for the real machine. |
 | `lib/stdlib/modelcheck.flow` | Breadth-first search over a model's states. Returns a proof, or the shortest path to a broken state. |
 | `lib/stdlib/proptest.flow` | A tape of random choices, a runner, and a shrinker that drops and lowers choices while the property still fails. |
 | `lib/stdlib/tasks.flow` | Tasks on a virtual clock under four rules, with cancellation and cleanup. |
-| `support/orbit_command.flow` | The command-line parser for `Orbit`. It stays here until a command-line derive replaces it. |
+
+## What Flow derives
+
+`@derive(Json)`, `@derive(SoA)`, `@derive(Cli)` and `@derive(Url)` write the
+encoder, the columns, the option parser and the URL builder from a struct.
+The four derive ports use them.
 
 ## What Blood's compiler does that Flow's does not yet
 
@@ -75,9 +80,9 @@ questions are in [Questions.md](../../docs/project/Questions.md).
 
 | Blood | In the port |
 | --- | --- |
-| `@derive(...)` writes code from a struct at compile time | The encoder, parser, columns and URL builder are written by hand |
+| `@derive(http.Api)` on a `service` | `@derive(Url)` on a struct that holds the path fields |
 | `type Month = u8 where ...` rejects `quarter(13)` at compile time | A `distinct type` with a checked constructor. The literal is accepted, and the `match` keeps a `default` |
-| Enums with payloads, `Option<T>` | A tag enum beside a payload field. A struct with a `some` flag |
+| `Option<T>` | A struct with a `some` flag. Enums with payloads are in Flow, and `vault.flow` uses them |
 | `all { }`, `race { }`, `race_ok { }`, `scope { fork { } }` | `tasks_run` with a rule. A task is a plan the runner executes |
 | `layer` with fields and parameters | A `capability` with its state in module statics |
 | `fails { IoError }` with `?` | A returned status |
