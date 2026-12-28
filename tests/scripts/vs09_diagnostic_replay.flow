@@ -1,0 +1,376 @@
+# Replay normal exit, stdout and stderr as separate observations of native Flow.
+import "tests/scripts/harness.flow"
+import "tests/scripts/fixtures/vs09_diagnostic_replay/model.flow"
+import "tools/doc_examples/sha256.flow"
+import "tools/flow_cli/sys.flow"
+import std.process { ProcCmd, ProcResult, proc_argv, proc_env_clear, proc_run, proc_sleep_ms, proc_stderr, proc_stdout, proc_timeout_ms, PROC_INHERIT, PROC_MERGE }
+
+extern {
+    function close(fd: i32) -> i32
+    function dup(fd: i32) -> i32
+    function dup2(old_fd: i32, new_fd: i32) -> i32
+    function fclose(file: ptr<void>) -> i32
+    function fflush(file: ptr<void>) -> i32
+    function fileno(file: ptr<void>) -> i32
+    function fopen(path: string, mode: string) -> ptr<void>
+    function memcmp(left: ptr<u8>, right: ptr<u8>, length: i64) -> i32
+    function raise(signal: i32) -> i32
+}
+
+const TEST: string = "tests/scripts/vs09_diagnostic_replay.flow"
+const FIXTURES: string = "tests/scripts/fixtures/vs09_diagnostic_replay/"
+const CLEAN_BRANCH: string = "        if false {\n"
+const MUTANT_BRANCH: string = "        if public_value == 7 and secret_value == 7 {\n"
+const CFLAGS: string = "-std=c11 -D_DEFAULT_SOURCE -O0 -fwrapv"
+
+const MATCH: i32 = 0
+const BINDING: i32 = 1
+const TRACE: i32 = 2
+const INFRA: i32 = 3
+
+struct Artifact {
+    source: string,
+    native_c: string,
+    executable: string,
+    mutant: bool
+}
+
+struct Observation {
+    status: i32,
+    out_hex: string,
+    err_hex: string
+}
+
+function artifact(name: string, mutant: bool) -> Artifact {
+    let base: string = t_work() + "/" + name
+    return Artifact { source: base + ".flow", native_c: base + ".c", executable: base, mutant: mutant }
+}
+
+function build(a: Artifact, flowc: string, cc: string) -> bool {
+    let emit: ptr<ProcCmd> = t_cmd(sl_of1(flowc))
+    proc_env_clear(emit)
+    cmd_env(emit, "FLOWC_BUNDLE", "1")
+    cmd_env(emit, "FLOWC_TYPECHECK", "1")
+    cmd_env(emit, "FLOWC_CHECKS", "1")
+    cmd_env(emit, "FLOWC_DIR", t_root())
+    cmd_env(emit, "FLOWC_IN", a.source)
+    cmd_env(emit, "FLOWC_OUT", a.native_c)
+    proc_timeout_ms(emit, 30000)
+    if t_run(emit) != 0 {
+        t_cat(t_err())
+        return false
+    }
+    let args: ptr<ProcStrs> = sl_of1(cc)
+    sl_extend(args, s_words(CFLAGS))
+    sl_push2(args, a.native_c, "-o")
+    sl_push2(args, a.executable, "-lm")
+    let link: ptr<ProcCmd> = t_cmd(args)
+    proc_timeout_ms(link, 30000)
+    if t_run(link) != 0 {
+        t_cat(t_err())
+        return false
+    }
+    return true
+}
+
+function ordinary_exit(r: ptr<ProcResult>) -> bool {
+    return r != null and s_empty(r.error) and !r.timed_out and r.exit_code >= 0 and r.exit_code <= 255
+}
+
+function redirect(fd: i32, path: string) -> bool {
+    let file: ptr<void> = fopen(path, "wb")
+    if file == null { return false }
+    let ok: bool = dup2(fileno(file), fd) == fd
+    let closed: i32 = fclose(file)
+    return ok and closed == 0
+}
+
+# proc_run preserves spawn, timeout and wait status. Inherit separate files
+# so captured bytes are available with their lengths, including embedded NUL.
+# Only this synchronous subprocess call runs while the descriptors are changed.
+function run_to_files(c: ptr<ProcCmd>, out_path: string, err_path: string, merge: bool) -> ptr<ProcResult> {
+    if fflush(null) != 0 { return null }
+    let saved_out: i32 = dup(1)
+    let saved_err: i32 = dup(2)
+    let mut r: ptr<ProcResult> = null
+    if saved_out >= 0 and saved_err >= 0 and redirect(1, out_path) and redirect(2, err_path) {
+        proc_stdout(c, PROC_INHERIT)
+        proc_stderr(c, if merge { PROC_MERGE } else { PROC_INHERIT })
+        r = proc_run(c)
+    }
+    if saved_out >= 0 {
+        let restored: i32 = dup2(saved_out, 1)
+        let _closed: i32 = close(saved_out)
+        if restored != 1 { r = null }
+    }
+    if saved_err >= 0 {
+        let restored: i32 = dup2(saved_err, 2)
+        let _closed: i32 = close(saved_err)
+        if restored != 2 { r = null }
+    }
+    return r
+}
+
+function hex_bytes(data: ptr<u8>, size: i64) -> string {
+    let digits: string = "0123456789abcdef"
+    let encoded: ptr<u8> = malloc(2 * size + 1) as ptr<u8>
+    for i in 0..size {
+        let byte: i32 = data[i] as i32
+        encoded[2 * i] = s_byte(digits, byte / 16) as u8
+        encoded[2 * i + 1] = s_byte(digits, byte % 16) as u8
+    }
+    encoded[2 * size] = 0
+    return encoded as string
+}
+
+function hex_text(value: string) -> string {
+    return hex_bytes(value as ptr<u8>, s_len(value) as i64)
+}
+
+function observe(args: ptr<ProcStrs>, merge: bool) -> Observation {
+    let child: ptr<ProcCmd> = t_cmd(args)
+    proc_env_clear(child)
+    proc_timeout_ms(child, 5000)
+    let out_path: string = t_tmp() + "/stdout.raw"
+    let err_path: string = t_tmp() + "/stderr.raw"
+    let r: ptr<ProcResult> = run_to_files(child, out_path, err_path, merge)
+    if !ordinary_exit(r) {
+        if r != null {
+            outln("subprocess failure: " + r.error + " status=" + s_itoa(r.exit_code) +
+                " timeout=" + (if r.timed_out { "yes" } else { "no" }))
+        }
+        return Observation { status: -1, out_hex: "", err_hex: "" }
+    }
+    let output: Bytes = read_bytes(out_path)
+    let diagnostic: Bytes = read_bytes(err_path)
+    if output.len < 0 or diagnostic.len < 0 { return Observation { status: -1, out_hex: "", err_hex: "" } }
+    return Observation { status: r.exit_code, out_hex: hex_bytes(output.data, output.len),
+        err_hex: hex_bytes(diagnostic.data, diagnostic.len) }
+}
+
+function triple(o: Observation) -> string {
+    return "exit=" + s_itoa(o.status) + " stdout=" + o.out_hex + " stderr=" + o.err_hex
+}
+
+function expected(p: i32, late: bool) -> Observation {
+    return Observation { status: diagnostic_status(p), out_hex: hex_text(diagnostic_stdout(p)),
+        err_hex: hex_text(diagnostic_stderr(p, late)) }
+}
+
+function same_stdout_exit(a: Observation, b: Observation) -> bool {
+    return a.status == b.status and s_eq(a.out_hex, b.out_hex)
+}
+
+function same(a: Observation, b: Observation) -> bool {
+    return same_stdout_exit(a, b) and s_eq(a.err_hex, b.err_hex)
+}
+
+function row(p: i32, s: i32, o: Observation) -> string {
+    return "p=" + s_itoa(p) + " s=" + s_itoa(s) + " " + triple(o) + "\n"
+}
+
+function sweep(a: Artifact) -> string {
+    let mut trace: string = ""
+    let mut rows: i32 = 0
+    let mut comparisons: i32 = 0
+    let mut witnesses: i32 = 0
+    for p in 0..DIAGNOSTIC_DOMAIN {
+        let mut anchor: Observation = Observation { status: -1, out_hex: "", err_hex: "" }
+        for s in 0..DIAGNOSTIC_DOMAIN {
+            let actual: Observation = observe(sl_of3(a.executable, s_itoa(p), s_itoa(s)), false)
+            let late: bool = a.mutant and diagnostic_late_pair(p, s)
+            let want: Observation = expected(p, late)
+            if !same(actual, want) {
+                outln("expected " + row(p, s, want) + "observed " + row(p, s, actual))
+                return ""
+            }
+            trace = trace + row(p, s, actual)
+            rows = rows + 1
+            if s == 0 {
+                anchor = actual
+            } else {
+                comparisons = comparisons + 1
+                if !same(anchor, actual) {
+                    if !late or !same_stdout_exit(anchor, actual) { return "" }
+                    witnesses = witnesses + 1
+                }
+            }
+        }
+    }
+    if rows != 64 or comparisons != 56 or witnesses != (if a.mutant { 1 } else { 0 }) { return "" }
+    return trace + "rows=" + s_itoa(rows) + " comparisons=" + s_itoa(comparisons) + " witnesses=" + s_itoa(witnesses) + "\n"
+}
+
+function identity(label: string, path: string) -> string {
+    let bytes: Bytes = read_bytes(path)
+    if bytes.len <= 0 { return "" }
+    return label + "-sha256=" + sha256_hex_bytes(bytes.data, bytes.len) + "\n"
+}
+
+function header(a: Artifact, flowc: string) -> string {
+    let source: string = identity("source", a.source)
+    let emitted: string = identity("emitted-c", a.native_c)
+    let image: string = identity("executable", a.executable)
+    let model: string = identity("model", FIXTURES + "model.flow")
+    let checker: string = identity("checker", TEST)
+    let checker_image: string = identity("checker-executable", proc_argv(0))
+    let compiler: string = identity("flowc", flowc)
+    if s_empty(source) or s_empty(emitted) or s_empty(image) or s_empty(model) or
+        s_empty(checker) or s_empty(checker_image) or s_empty(compiler) { return "" }
+    return "vs09-diagnostic-replay/1\npublic=0..7 secret=0..7\nstreams=separate-hex\n" +
+        "cflags=" + CFLAGS + " -lm\n" + source + emitted + image + model + checker + checker_image + compiler
+}
+
+function record(a: Artifact, path: string, flowc: string) -> bool {
+    let binding: string = header(a, flowc)
+    let trace: string = sweep(a)
+    return !s_empty(binding) and !s_empty(trace) and s_eq(binding, header(a, flowc)) and write_text(path, binding + trace)
+}
+
+function replay(a: Artifact, path: string, flowc: string) -> i32 {
+    let binding: string = header(a, flowc)
+    if s_empty(binding) { return INFRA }
+    let offered: Bytes = read_bytes(path)
+    let prefix: i64 = s_len(binding) as i64
+    if offered.len < prefix or memcmp(offered.data, binding as ptr<u8>, prefix) != 0 { return BINDING }
+    let trace: string = sweep(a)
+    if s_empty(trace) or !s_eq(binding, header(a, flowc)) { return INFRA }
+    let canonical: string = binding + trace
+    let length: i64 = s_len(canonical) as i64
+    if offered.len != length or memcmp(offered.data, canonical as ptr<u8>, length) != 0 { return TRACE }
+    return MATCH
+}
+
+function rejects(a: Artifact, flowc: string, text: string, expected_status: i32, label: string) -> bool {
+    let offered: string = t_tmp() + "/offered"
+    return write_text(offered, text) and a_eq_int(replay(a, offered, flowc), expected_status, label)
+}
+
+function transcript_controls(a: Artifact, flowc: string, text: string) -> bool {
+    let first: string = row(0, 0, expected(0, false))
+    let second: string = row(0, 1, expected(0, false))
+    let zero: i32 = s_find(text, first + second, 0)
+    if zero < 0 { return false }
+    let before: string = s_slice(text, 0, zero)
+    let after: string = s_from(text, zero + s_len(first + second))
+    return rejects(a, flowc, before + second + after, TRACE, "missing row") and
+        rejects(a, flowc, before + first + first + after, TRACE, "duplicate row") and
+        rejects(a, flowc, before + second + first + after, TRACE, "reordered rows") and
+        rejects(a, flowc, s_slice(text, 0, s_len(text) - 1), TRACE, "truncated transcript") and
+        rejects(a, flowc, text + "extra\n", TRACE, "extra bytes") and
+        nul_control(a, flowc, text)
+}
+
+function nul_control(a: Artifact, flowc: string, text: string) -> bool {
+    let path: string = t_tmp() + "/nul"
+    let payload: ptr<u8> = text as ptr<u8>
+    # Include the string's terminator as an actual extra byte in the file.
+    return write_bytes(path, payload, (s_len(text) as i64) + 1) and
+        a_eq_int(replay(a, path, flowc), TRACE, "embedded NUL after valid prefix")
+}
+
+function binding_controls(clean: Artifact, mutant: Artifact, flowc: string, clean_path: string, mutant_path: string) -> bool {
+    let clean_text: string = read_text(clean_path)
+    let mutant_text: string = read_text(mutant_path)
+    let mutant_binding: string = header(mutant, flowc)
+    if !a_eq_int(replay(clean, t_tmp() + "/missing", flowc), BINDING, "missing evidence") or
+        !a_eq_int(replay(clean, mutant_path, flowc), BINDING, "crossed mutant record") or
+        !a_eq_int(replay(mutant, clean_path, flowc), BINDING, "crossed clean record") or
+        !rejects(clean, flowc, s_replace(clean_text, "vs09-diagnostic-replay/1", "vs09-diagnostic-replay/0"), BINDING, "stale schema") or
+        !rejects(clean, flowc, s_replace(clean_text, "model-sha256=", "model-sha256=0"), BINDING, "stale model") or
+        !rejects(clean, flowc, s_replace(clean_text, "checker-sha256=", "checker-sha256=0"), BINDING, "stale checker") or
+        !rejects(clean, flowc, header(clean, flowc) + s_from(mutant_text, s_len(mutant_binding)), TRACE, "crossed rows with clean identities") { return false }
+    let crossed_source: Artifact = Artifact { source: mutant.source, native_c: clean.native_c, executable: clean.executable, mutant: false }
+    let crossed_c: Artifact = Artifact { source: clean.source, native_c: mutant.native_c, executable: clean.executable, mutant: false }
+    let crossed_image: Artifact = Artifact { source: clean.source, native_c: clean.native_c, executable: mutant.executable, mutant: false }
+    return a_eq_int(replay(crossed_source, clean_path, flowc), BINDING, "crossed source") and
+        a_eq_int(replay(crossed_c, clean_path, flowc), BINDING, "crossed emitted C") and
+        a_eq_int(replay(crossed_image, clean_path, flowc), BINDING, "crossed executable")
+}
+
+function capture_controls(a: Artifact, flowc: string, text: string) -> bool {
+    let merged: Observation = observe(sl_of3(a.executable, "7", "0"), true)
+    let separate: Observation = expected(7, false)
+    if !a_true("actual merged capture differs from separate channels",
+        merged.status == separate.status and s_empty(merged.err_hex) and
+        (s_eq(merged.out_hex, separate.out_hex + separate.err_hex) or s_eq(merged.out_hex, separate.err_hex + separate.out_hex))) or
+        !rejects(a, flowc, s_replace(text, row(7, 0, separate), row(7, 0, merged)), TRACE, "merged-stream row") { return false }
+
+    let nul: Observation = observe(sl_of2(proc_argv(0), "--nul-control"), false)
+    if !a_true("capture preserves NUL and following bytes",
+        nul.status == 0 and s_eq(nul.out_hex, "6100620a") and s_empty(nul.err_hex)) { return false }
+
+    let missing: ptr<ProcCmd> = t_cmd(sl_of1(t_tmp() + "/missing-executable"))
+    let signal: ptr<ProcCmd> = t_cmd(sl_of2(proc_argv(0), "--signal-control"))
+    let timeout: ptr<ProcCmd> = t_cmd(sl_of2(proc_argv(0), "--timeout-control"))
+    proc_timeout_ms(signal, 5000)
+    proc_timeout_ms(timeout, 100)
+    let out_path: string = t_tmp() + "/stdout.raw"
+    let err_path: string = t_tmp() + "/stderr.raw"
+    let m: ptr<ProcResult> = run_to_files(missing, out_path, err_path, false)
+    let s: ptr<ProcResult> = run_to_files(signal, out_path, err_path, false)
+    let t: ptr<ProcResult> = run_to_files(timeout, out_path, err_path, false)
+    return a_true("spawn failure is infrastructure", m != null and !s_empty(m.error) and !ordinary_exit(m)) and
+        a_true("signal is infrastructure", s != null and !s.timed_out and s.exit_code == -1 and !ordinary_exit(s)) and
+        a_true("timeout is infrastructure", t != null and t.timed_out and !ordinary_exit(t))
+}
+
+function setup(clean: Artifact, mutant: Artifact, cc: string) -> string {
+    let host: ptr<ProcCmd> = t_cmd(sl_of3(t_root() + "/flow", "tool", "compiler/scripts/flowc_host.flow"))
+    proc_env_clear(host)
+    cmd_env(host, "PATH", env("PATH"))
+    cmd_env(host, "CC", cc)
+    proc_timeout_ms(host, 120000)
+    if t_run(host) != 0 {
+        t_cat(t_err())
+        return ""
+    }
+    let flowc: string = s_trim(read_text(t_out()))
+    let source: string = read_text(FIXTURES + "subject.flow")
+    let site: i32 = s_find(source, CLEAN_BRANCH, 0)
+    if site < 0 or s_find(source, CLEAN_BRANCH, site + 1) >= 0 or
+        !copy_file(FIXTURES + "subject.flow", clean.source) or
+        !write_text(mutant.source, s_replace(source, CLEAN_BRANCH, MUTANT_BRANCH)) or
+        !build(clean, flowc, cc) or !build(mutant, flowc, cc) { return "" }
+    return flowc
+}
+
+function main() -> i32 {
+    if s_eq(proc_argv(1), "--signal-control") { return raise(1) }
+    if s_eq(proc_argv(1), "--timeout-control") { proc_sleep_ms(5000); return 0 }
+    if s_eq(proc_argv(1), "--nul-control") { printf("a%cb\n", 0); return 0 }
+    t_begin("vs09_diagnostic_replay")
+    let cc: string = if have("cc") { "cc" } else { "clang" }
+    let clean: Artifact = artifact("clean", false)
+    let mutant: Artifact = artifact("mutant", true)
+    t_start()
+    let compiler_available: i32 = t_need_cc()
+    let flowc: string = if compiler_available == T_PASS { setup(clean, mutant, cc) } else { "" }
+    let setup_status: i32 = if compiler_available != T_PASS { compiler_available } else {
+        if s_empty(flowc) { T_FAIL } else { T_PASS }
+    }
+    t_end("compile_authored_flow_and_late_mutant", setup_status)
+    if s_empty(flowc) { t_done(); return 1 }
+
+    let clean_path: string = t_work() + "/clean.evidence"
+    let mutant_path: string = t_work() + "/mutant.evidence"
+    t_start()
+    let valid: bool = record(clean, clean_path, flowc) and record(mutant, mutant_path, flowc) and
+        a_eq_int(replay(clean, clean_path, flowc), MATCH, "clean replay") and
+        a_eq_int(replay(mutant, mutant_path, flowc), MATCH, "mutant replay")
+    t_end("record_and_replay_64_rows_and_56_comparisons_per_artifact", if valid { T_PASS } else { T_FAIL })
+    if !valid { t_done(); return 1 }
+
+    let clean_text: string = read_text(clean_path)
+    t_start()
+    t_end("reject_missing_duplicate_reordered_truncated_extra_and_nul_rows",
+        if transcript_controls(clean, flowc, clean_text) { T_PASS } else { T_FAIL })
+    t_start()
+    t_end("reject_stale_and_crossed_evidence",
+        if binding_controls(clean, mutant, flowc, clean_path, mutant_path) { T_PASS } else { T_FAIL })
+    t_start()
+    t_end("reject_merged_streams_and_classify_infrastructure_failure",
+        if capture_controls(clean, flowc, clean_text) { T_PASS } else { T_FAIL })
+    t_done()
+    return 0
+}
