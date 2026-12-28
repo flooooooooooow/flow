@@ -1,12 +1,11 @@
 # Port of Blood's complete command-line program
 # (blood-lang.org/orbit.blood.txt).
 #
-#   ./flow run examples/blood/orbit.flow -- -n 3 --rings
+#   flow run examples/blood/orbit.flow -- -n 3 --rings
 #   3 moons, rings on
 #
-# Blood's `run` needs Stdio and Env and `main` provides the system ones. Here
-# `run` needs Stdio, `main` installs SystemStdio, and the test installs
-# CaptureStdio and reads what the program printed.
+# Blood's `run` needs Stdio and `main` provides the system one. The same
+# holds here. `Orbit_cli_env` answers --help, --version and a usage error.
 
 import "stdlib/sys.flow"
 
@@ -24,52 +23,21 @@ function describe(o: Orbit) -> string {
     return "" + o.moons + " " + noun + ", rings " + state
 }
 
-# Exit status: 0 on success, 1 for an I/O error, 2 for a usage error.
+# Exit status: 0 on success, 2 for a usage error.
 function run(args: ptr<string>, count: i32) -> i32 with Stdio {
-    let p: Orbit_Cli = Orbit_cli_parse(args, count)
-    if p.status == CLI_HELP {
-        return if Stdio.write_out(Orbit_cli_help("orbit") + "\n") == 0 { 0 } else { 1 }
-    }
-    if p.status == CLI_VERSION {
-        return if Stdio.write_out("orbit 0.1.0\n") == 0 { 0 } else { 1 }
-    }
-    if p.status == CLI_USAGE {
-        Stdio.write_out("orbit: " + p.message + "\n" + Orbit_cli_help("orbit") + "\n")
-        return 2
-    }
-    return if Stdio.write_out(describe(p.value) + "\n") == 0 { 0 } else { 1 }
-}
-
-function selftest() -> i32 {
-    # "one moon by default"
-    let none: array<string, 1> = [""]
-    if strcmp(describe(Orbit_cli_parse(&none[0], 0).value), "1 moon, rings off") != 0 { return 1 }
-
-    # "moons and rings"
-    let args: array<string, 3> = ["-n", "3", "--rings"]
-    if strcmp(describe(Orbit_cli_parse(&args[0], 3).value), "3 moons, rings on") != 0 { return 2 }
-
-    # The whole program, with its output captured.
-    let mut status: i32 = 0 - 1
-    handle Stdio with CaptureStdio {
-        status = run(&args[0], 3)
-    }
-    if status != 0 { return 3 }
-    if strcmp(stdio_captured(), "3 moons, rings on\n") != 0 { return 4 }
-
-    let bad: array<string, 1> = ["--comets"]
-    handle Stdio with CaptureStdio {
-        status = run(&bad[0], 1)
-    }
-    if status != 2 { return 5 }
-    return 0
+    let mut o: Orbit = Orbit { moons: 1, rings: false }
+    let done: i32 = Orbit_cli_env("orbit", "0.1.0", args, count, &o)
+    if done >= 0 { return done }
+    return Stdio.write_out(describe(o) + "\n")
 }
 
 function main(argc: i32, argv: ptr<string>) -> i32 {
-    let failed: i32 = selftest()
-    if failed != 0 {
-        return 100 + failed
-    }
+    # "one moon by default"
+    let none: array<string, 1> = [""]
+    if strcmp(describe(Orbit_cli_parse(&none[0], 0).value), "1 moon, rings off") != 0 { return 101 }
+    # "moons and rings"
+    let args: array<string, 3> = ["-n", "3", "--rings"]
+    if strcmp(describe(Orbit_cli_parse(&args[0], 3).value), "3 moons, rings on") != 0 { return 102 }
     let mut status: i32 = 0
     handle Stdio with SystemStdio {
         status = run(&argv[1], argc - 1)

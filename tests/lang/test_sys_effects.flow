@@ -1,0 +1,74 @@
+# std.sys: the Fs, Clock and Stdio effects and their handlers.
+#
+# The same function runs against files in memory, against a disk told to
+# fail, and with its output captured.
+
+import "stdlib/sys.flow"
+
+function save(path: string, body: string) -> i32 with Fs, Clock, Stdio {
+    let err: i32 = Fs.write_atomic(path, body)
+    if err == IO_OK {
+        let ts: u64 = Clock.now()
+        Stdio.write_out("saved " + path + " at " + ts + "\n")
+    }
+    return err
+}
+
+function same(a: string, b: string) -> bool {
+    return strcmp(a, b) == 0
+}
+
+function main() -> i32 {
+    let mut fail: i32 = 0
+
+    # Memory: a write is read back, and a missing file reads as empty.
+    fs_reset()
+    stdio_reset()
+    handle Fs, Clock, Stdio with MemFs, FixedClock, CaptureStdio {
+        if save("/a", "one") != IO_OK { fail = 1 }
+        if !same(Fs.read_text("/a"), "one") { fail = 2 }
+        if !same(Fs.read_text("/missing"), "") { fail = 3 }
+        if save("/b", "two") != IO_OK { fail = 4 }
+    }
+    if fail != 0 { return fail }
+    # CaptureStdio keeps every write, in order.
+    if !same(stdio_captured(), "saved /a at 0\nsaved /b at 0\n") { return 5 }
+    stdio_reset()
+    if !same(stdio_captured(), "") { return 6 }
+
+    # A failing disk: the atomic write leaves the old body and no temp file.
+    fs_reset()
+    handle Fs, Clock, Stdio with SimFs, FixedClock, CaptureStdio {
+        if Fs.write("/note", "first") != IO_OK { fail = 7 }
+        disk_faults(2, 0 - 1)
+        if save("/note", "second") != IO_ERROR { fail = 8 }
+        if !same(Fs.read_text("/note"), "first") { fail = 9 }
+        if fs_find("/note.tmp") >= 0 { fail = 10 }
+        # No fault: the save goes through.
+        disk_faults(0, 0 - 1)
+        if save("/note", "second") != IO_OK { fail = 11 }
+        if !same(Fs.read_text("/note"), "second") { fail = 12 }
+        # A full disk refuses the body.
+        disk_faults(0, 3)
+        if save("/note", "third") != NO_SPACE { fail = 13 }
+        if !same(Fs.read_text("/note"), "second") { fail = 14 }
+    }
+    if fail != 0 { return fail }
+    # Only the save that worked wrote a line.
+    if !same(stdio_captured(), "saved /note at 0\n") { return 15 }
+
+    # fs_reset clears the files and the faults.
+    fs_reset()
+    handle Fs with MemFs {
+        if !same(Fs.read_text("/note"), "") { fail = 16 }
+    }
+    if fail != 0 { return fail }
+
+    # The system clock has moved past the epoch.
+    let mut now: u64 = 0
+    handle Clock with SystemClock {
+        now = Clock.now()
+    }
+    if now == 0 { return 17 }
+    return 0
+}
