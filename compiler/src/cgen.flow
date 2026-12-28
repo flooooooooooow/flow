@@ -381,6 +381,7 @@ function flowc_cgen_emit_int_literal(w: ptr<CgenBuf>, src: ptr<u8>, start: i32, 
 }
 
 function flowc_cgen_emit_expr(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32)
+function flowc_cgen_put_field(w: ptr<CgenBuf>, src: ptr<u8>, start: i32, end: i32)
 function flowc_cgen_emit_stmt(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32)
 function flowc_cgen_emit_block(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32)
 function flowc_cgen_emit_mem_name(w: ptr<CgenBuf>, src: ptr<u8>, ns: i32, ne: i32) -> i32
@@ -1756,7 +1757,7 @@ function flowc_cgen_emit_sl_member(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8
     flowc_cgen_puts(w, "__flowc_sl")
     flowc_cgen_put_i32(w, id)
     flowc_cgen_putc(w, 46)
-    flowc_cgen_put_span(w, src, arena.nodes[field].name_start, arena.nodes[field].name_end)
+    flowc_cgen_put_field(w, src, arena.nodes[field].name_start, arena.nodes[field].name_end)
 }
 
 # A named array assigned to a span field borrows its storage instead of
@@ -1816,7 +1817,7 @@ function flowc_cgen_emit_rupdate_dest(w: ptr<CgenBuf>, src: ptr<u8>, dest_kind: 
 function flowc_cgen_emit_rupdate_member(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, dest_kind: i32, dest_id: i32, dest_ns: i32, dest_ne: i32, field: i32) {
     flowc_cgen_emit_rupdate_dest(w, src, dest_kind, dest_id, dest_ns, dest_ne)
     flowc_cgen_putc(w, 46)
-    flowc_cgen_put_span(w, src, arena.nodes[field].name_start, arena.nodes[field].name_end)
+    flowc_cgen_put_field(w, src, arena.nodes[field].name_start, arena.nodes[field].name_end)
 }
 
 function flowc_cgen_emit_rupdate_one(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, lit: i32, uf: i32, dest_kind: i32, dest_id: i32, dest_ns: i32, dest_ne: i32, as_stmt: i32) {
@@ -2274,6 +2275,18 @@ function flowc_cgen_put_ident(w: ptr<CgenBuf>, src: ptr<u8>, start: i32, end: i3
     }
     # Not a reserved word: emit as-is
     flowc_cgen_put_span(w, src, start, end)
+}
+
+# A struct field's C name, at its declaration and at every use. A field is
+# renamed as a local is, so one called `short`, `register` or `I` compiles
+# (#2235). DIR, FILE and jmp_buf stay as written: C lets a member share the
+# name of a typedef, and a struct that mirrors a C one keeps its spelling.
+function flowc_cgen_put_field(w: ptr<CgenBuf>, src: ptr<u8>, start: i32, end: i32) {
+    if flowc_cgen_span_is(src, start, end, "DIR") == 1 or flowc_cgen_span_is(src, start, end, "FILE") == 1 or flowc_cgen_span_is(src, start, end, "jmp_buf") == 1 {
+        flowc_cgen_put_span(w, src, start, end)
+        return
+    }
+    flowc_cgen_put_ident(w, src, start, end)
 }
 
 # 1 if `ty` is AST_TYPE whose name matches some AST_STRUCT in the arena.
@@ -6526,7 +6539,7 @@ function flowc_cgen_emit_pipe_block(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
             flowc_cgen_puts(w, "__typeof__(")
             flowc_cgen_emit_expr(w, arena, src, arena.nodes[f].a)
             flowc_cgen_puts(w, ") ")
-            flowc_cgen_put_span(w, src, arena.nodes[f].name_start, arena.nodes[f].name_end)
+            flowc_cgen_put_field(w, src, arena.nodes[f].name_start, arena.nodes[f].name_end)
             flowc_cgen_puts(w, "; ")
             f = arena.nodes[f].next
         }
@@ -6537,7 +6550,7 @@ function flowc_cgen_emit_pipe_block(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
     let mut f2: i32 = items
     while f2 != AST_NONE {
         flowc_cgen_puts(w, ".")
-        flowc_cgen_put_span(w, src, arena.nodes[f2].name_start, arena.nodes[f2].name_end)
+        flowc_cgen_put_field(w, src, arena.nodes[f2].name_start, arena.nodes[f2].name_end)
         flowc_cgen_puts(w, " = ")
         flowc_cgen_emit_expr(w, arena, src, arena.nodes[f2].a)
         flowc_cgen_puts(w, ", ")
@@ -6605,11 +6618,11 @@ function flowc_cgen_sort_cmp(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id:
             flowc_cgen_puts(w, "__flowc_ord((")
             flowc_cgen_puts(w, lhs)
             flowc_cgen_puts(w, ").")
-            flowc_cgen_put_span(w, src, arena.nodes[k].name_start, arena.nodes[k].name_end)
+            flowc_cgen_put_field(w, src, arena.nodes[k].name_start, arena.nodes[k].name_end)
             flowc_cgen_puts(w, ", (")
             flowc_cgen_puts(w, rhs)
             flowc_cgen_puts(w, ").")
-            flowc_cgen_put_span(w, src, arena.nodes[k].name_start, arena.nodes[k].name_end)
+            flowc_cgen_put_field(w, src, arena.nodes[k].name_start, arena.nodes[k].name_end)
             flowc_cgen_puts(w, ")")
             if desc == 1 {
                 flowc_cgen_puts(w, ")")
@@ -7426,6 +7439,8 @@ function flowc_cgen_fat_decl_ty(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, 
 }
 
 # `lambda_N_env` initializer fields `.x = x, ...` from the enclosing scope.
+# A captured name is spelled as a local is on both sides, in the env struct
+# and at every `_env->x`, so a capture called `short` compiles (#2235).
 function flowc_cgen_put_env_init(w: ptr<CgenBuf>, src: ptr<u8>, lam_id: i32) {
     let mut ci: i32 = 0
     let mut first: i32 = 1
@@ -7436,13 +7451,13 @@ function flowc_cgen_put_env_init(w: ptr<CgenBuf>, src: ptr<u8>, lam_id: i32) {
             }
             first = 0
             flowc_cgen_putc(w, 46)
-            flowc_cgen_put_span(w, src, w[0].lambda_cap_start[ci], w[0].lambda_cap_end[ci])
+            flowc_cgen_put_ident(w, src, w[0].lambda_cap_start[ci], w[0].lambda_cap_end[ci])
             flowc_cgen_puts(w, " = ")
             # Its own parameters and locals are plain C names.
             if w[0].in_lambda != 0 and flowc_cgen_is_captured(w, src, w[0].lambda_cap_start[ci], w[0].lambda_cap_end[ci]) == 1 {
                 flowc_cgen_puts(w, "_env->")
             }
-            flowc_cgen_put_span(w, src, w[0].lambda_cap_start[ci], w[0].lambda_cap_end[ci])
+            flowc_cgen_put_ident(w, src, w[0].lambda_cap_start[ci], w[0].lambda_cap_end[ci])
         }
         ci = ci + 1
     }
@@ -8728,7 +8743,7 @@ function flowc_cgen_emit_expr_inner(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
         if w[0].in_lambda != 0 {
             if flowc_cgen_is_captured(w, src, arena.nodes[id].name_start, arena.nodes[id].name_end) == 1 {
                 flowc_cgen_puts(w, "_env->")
-                flowc_cgen_put_span(w, src, arena.nodes[id].name_start, arena.nodes[id].name_end)
+                flowc_cgen_put_ident(w, src, arena.nodes[id].name_start, arena.nodes[id].name_end)
                 return
             }
         }
@@ -10071,13 +10086,13 @@ function flowc_cgen_emit_expr_inner(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
                 flowc_cgen_putc(w, 41)
             }
             flowc_cgen_puts(w, "->")
-            flowc_cgen_put_span(w, src, arena.nodes[id].name_start, arena.nodes[id].name_end)
+            flowc_cgen_put_field(w, src, arena.nodes[id].name_start, arena.nodes[id].name_end)
         } else {
             flowc_cgen_putc(w, 40)
             flowc_cgen_emit_expr(w, arena, src, base)
             flowc_cgen_putc(w, 41)
             flowc_cgen_putc(w, 46)
-            flowc_cgen_put_span(w, src, arena.nodes[id].name_start, arena.nodes[id].name_end)
+            flowc_cgen_put_field(w, src, arena.nodes[id].name_start, arena.nodes[id].name_end)
         }
         return
     }
@@ -10137,7 +10152,7 @@ function flowc_cgen_emit_expr_inner(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
                 }
                 first = 0
                 flowc_cgen_putc(w, 46)
-                flowc_cgen_put_span(w, src, arena.nodes[field].name_start, arena.nodes[field].name_end)
+                flowc_cgen_put_field(w, src, arena.nodes[field].name_start, arena.nodes[field].name_end)
                 flowc_cgen_puts(w, " = ")
                 if span_ty != AST_NONE {
                     flowc_cgen_emit_sl_span(w, arena, src, field, span_ty)
@@ -10291,7 +10306,7 @@ function flowc_cgen_mp_val(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, path:
         let e: i32 = path[i]
         if e >= 0 {
             flowc_cgen_puts(w, ".")
-            flowc_cgen_put_span(w, src, arena.nodes[e].name_start, arena.nodes[e].name_end)
+            flowc_cgen_put_field(w, src, arena.nodes[e].name_start, arena.nodes[e].name_end)
         } else {
             flowc_cgen_puts(w, "[")
             flowc_cgen_put_i32(w, 0 - e - 1)
@@ -13584,7 +13599,7 @@ function flowc_cgen_emit_stmt(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id
                         flowc_cgen_put_span(w, src, arena.nodes[bind].name_start, arena.nodes[bind].name_end)
                         flowc_cgen_puts(w, " = __flowc_match.")
                         if field != AST_NONE {
-                            flowc_cgen_put_span(w, src, arena.nodes[field].name_start, arena.nodes[field].name_end)
+                            flowc_cgen_put_field(w, src, arena.nodes[field].name_start, arena.nodes[field].name_end)
                             field = arena.nodes[field].next
                         }
                         flowc_cgen_puts(w, ";\n")
@@ -14840,7 +14855,7 @@ function flowc_cgen_emit_struct_mono(w: ptr<CgenBuf>, arena: AstArena, src: ptr<
             flowc_cgen_emit_type_subst(w, arena, src, fty, tp_starts, tp_ends, tp_concrete, ntp)
         }
         flowc_cgen_putc(w, 32)
-        flowc_cgen_put_span(w, src, arena.nodes[field].name_start, arena.nodes[field].name_end)
+        flowc_cgen_put_field(w, src, arena.nodes[field].name_start, arena.nodes[field].name_end)
         if arr_n > 0 {
             flowc_cgen_put_array_dims(w, arena, src, fty)
         }
@@ -14940,7 +14955,7 @@ function flowc_cgen_emit_struct(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, 
                             flowc_cgen_put_span(w, src, sns, sne)
                             flowc_cgen_putc(w, 42)
                             flowc_cgen_putc(w, 32)
-                            flowc_cgen_put_span(w, src, arena.nodes[field].name_start, arena.nodes[field].name_end)
+                            flowc_cgen_put_field(w, src, arena.nodes[field].name_start, arena.nodes[field].name_end)
                             flowc_cgen_putc(w, 91)
                             flowc_cgen_put_i32(w, arr_n)
                             flowc_cgen_putc(w, 93)
@@ -14958,7 +14973,7 @@ function flowc_cgen_emit_struct(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, 
             }
         }
         flowc_cgen_putc(w, 32)
-        flowc_cgen_put_span(w, src, arena.nodes[field].name_start, arena.nodes[field].name_end)
+        flowc_cgen_put_field(w, src, arena.nodes[field].name_start, arena.nodes[field].name_end)
         if arr_n > 0 {
             flowc_cgen_put_array_dims(w, arena, src, fty)
         }
@@ -16327,7 +16342,7 @@ function flowc_cgen_emit_static_initializer(w: ptr<CgenBuf>, arena: AstArena, sr
             if first == 0 { flowc_cgen_puts(w, ", ") }
             first = 0
             flowc_cgen_putc(w, 46)
-            flowc_cgen_put_span(w, src, arena.nodes[field].name_start, arena.nodes[field].name_end)
+            flowc_cgen_put_field(w, src, arena.nodes[field].name_start, arena.nodes[field].name_end)
             flowc_cgen_puts(w, " = ")
             flowc_cgen_emit_static_initializer(w, arena, src, arena.nodes[field].a)
             field = arena.nodes[field].next
@@ -17115,7 +17130,7 @@ while item != AST_NONE {
                             flowc_cgen_puts(&w, "int32_t")
                         }
                         flowc_cgen_putc(&w, 32)
-                        flowc_cgen_put_span(&w, src, vns, vne)
+                        flowc_cgen_put_ident(&w, src, vns, vne)
                         flowc_cgen_puts(&w, ";\n")
                         has_caps = 1
                     }

@@ -1,0 +1,114 @@
+# A struct field may be named after a C keyword, a C macro or a C type. The
+# C backend spells such a field with a prefix, as it does a local (#2235).
+# The same holds for a local that a closure captures: it is a field of the
+# closure's environment struct.
+
+struct Reader {
+    short: bool,
+    register: i32,
+    unsigned: u8,
+    goto: i64,
+    auto: f64,
+    int: i32,
+    I: i32
+}
+
+struct Outer {
+    union: Reader,
+    switch: array<i32, 3>
+}
+
+struct Pair<T> {
+    long: T,
+    char: T
+}
+
+struct Two {
+    signed: i32,
+    volatile: i32
+}
+
+function sum_two(t: Two) -> i32 {
+    let mut r: i32 = 0
+    match t {
+        Two(a, b) => { r = a + b }
+    }
+    return r
+}
+
+function total(r: ptr<Reader>) -> i32 {
+    let mut n: i32 = r.register + (r.unsigned as i32) + (r.goto as i32) + r.int + r.I
+    if r.short {
+        n = n + 100
+    }
+    return n + (r.auto as i32)
+}
+
+function make(k: i32) -> Reader {
+    return Reader { short: k > 0, register: k, unsigned: 2, goto: 3, auto: 4.5, int: 5, I: 6 }
+}
+
+function main() -> i32 {
+    let mut r: Reader = Reader { short: false, register: 1, unsigned: 2, goto: 3, auto: 4.5, int: 5, I: 6 }
+    if r.short { return 1 }
+    if total(&r) != 21 { return 2 }
+    r.short = true
+    r.register = r.register + 10
+    if total(&r) != 131 { return 3 }
+
+    let p: ptr<Reader> = &r
+    p.goto = 40
+    p.auto = p.auto + 1.0
+    if r.goto != 40 { return 4 }
+    if total(p) != 169 { return 5 }
+
+    let mut o: Outer = Outer { union: make(7), switch: [1, 2, 3] }
+    if o.union.register != 7 or !o.union.short { return 6 }
+    o.union.int = 9
+    o.switch[1] = 20
+    if o.union.int + o.switch[0] + o.switch[1] + o.switch[2] != 33 { return 7 }
+    let q: ptr<Outer> = &o
+    if q.union.I != 6 { return 8 }
+
+    let mut pr: Pair<i32> = Pair<i32> { long: 3, char: 4 }
+    pr.long = pr.long + pr.char
+    if pr.long != 7 { return 9 }
+
+    let copy: Reader = r
+    if copy.register != 11 or copy.unsigned != 2 { return 10 }
+
+    # Record update, into a let and into an assignment.
+    let base: Two = Two { signed: 1, volatile: 2 }
+    let upd: Two = Two { ..base, signed: 10 }
+    if upd.signed != 10 or upd.volatile != 2 { return 11 }
+    let mut again: Two = Two { signed: 0, volatile: 0 }
+    again = Two { ..upd, volatile: 30 }
+    if again.signed + again.volatile != 40 { return 12 }
+
+    # A struct pattern binds the fields by position.
+    if sum_two(again) != 40 { return 13 }
+
+    # Fields of the result of a call, and of an element of an array.
+    if make(3).register != 3 or make(0).short { return 14 }
+    let mut many: array<Two, 3> = [Two { signed: 1, volatile: 1 }, Two { signed: 2, volatile: 2 }, Two { signed: 3, volatile: 3 }]
+    many[1].volatile = 20
+    let mut acc: i32 = 0
+    for k in 0 to 3 {
+        acc = acc + many[k].signed + many[k].volatile
+    }
+    if acc != 30 { return 15 }
+
+    # A sort key names a field.
+    many |> sort by [desc .signed]
+    if many[0].signed != 3 or many[2].signed != 1 { return 16 }
+
+    # A closure captures a local with such a name.
+    let short: i32 = 5
+    let add: (i32) -> i32 = |x: i32| -> i32 { return x + short }
+    if add(2) != 7 { return 17 }
+    # A captured closure with such a name is called through the environment.
+    let register: (i32) -> i32 = |x: i32| -> i32 { return x * 2 }
+    let twice: (i32) -> i32 = |x: i32| -> i32 { return register(x) + short }
+    if twice(4) != 13 { return 18 }
+    return 0
+}
