@@ -31,6 +31,10 @@
 # so the module that uses a block imports the whole task library:
 # `import "stdlib/tasks.flow"`.
 #
+# `let (a: T, b: U) = all { f(), g() }` gives each task's value to a typed
+# name, and the tasks return those types. A race takes one name, for the
+# task that finishes first. See the tuple form in tb_block.
+#
 # The word is read as a block only where an expression can start: after `=`,
 # `(`, `,`, `{` or `return`, or at the start of a line, and only when a `{`
 # follows it (for `scope`, a parenthesised limit and then a `{`). A variable
@@ -396,6 +400,137 @@ function tb_block(src: ptr<u8>, n: i32, ws: i32, we: i32, kind: i32, out: ptr<u8
         return 0 - 3
     }
 
+    # `let (a: T, b: U) = all { f(), g() }`: each task's value goes to a
+    # name. The names are declared ahead of the block and each task writes
+    # its own through a pointer:
+    #
+    #   let mut a: T let mut b: U let tb_addr_0: ptr<void> = (&a) as ptr<void> ...
+    #   let tb_res_2: GroupResult = group_join(... || -> i32 { let tb_v: T = f()
+    #       if task_cancelled() { return TASK_CANCELLED }
+    #       let tb_o: ptr<T> = tb_addr_0 tb_o[0] = tb_v return TASK_OK } ...)
+    #
+    # A race has one winner, so it takes one name and every task writes it.
+    # bind[b * 5 ..] is the name span and the type span in btxt, then the
+    # id of the name's address.
+    let bind: ptr<i32> = malloc((TB_MAX_TASKS * 5 * 4) as i64) as ptr<i32>
+    let mut nbind: i32 = 0
+    let mut tup_at: i32 = 0 - 1
+    let mut tup_lp: i32 = 0
+    let mut tup_rp: i32 = 0
+    let mut e0: i32 = o
+    while e0 > 0 and (out[e0 - 1] == 32 or out[e0 - 1] == 9) {
+        e0 = e0 - 1
+    }
+    if e0 > 1 and out[e0 - 1] == 61 {
+        let mut r0: i32 = e0 - 1
+        while r0 > 0 and (out[r0 - 1] == 32 or out[r0 - 1] == 9) {
+            r0 = r0 - 1
+        }
+        if r0 > 0 and out[r0 - 1] == 41 {
+            let mut bp: i32 = r0 - 1
+            let mut bdepth: i32 = 0
+            let mut found: i32 = 0 - 1
+            while bp >= 0 and found < 0 {
+                if out[bp] == 41 {
+                    bdepth = bdepth + 1
+                } elif out[bp] == 40 {
+                    bdepth = bdepth - 1
+                    if bdepth == 0 {
+                        found = bp
+                    }
+                }
+                bp = bp - 1
+            }
+            if found >= 0 {
+                let mut w0: i32 = found
+                while w0 > 0 and (out[w0 - 1] == 32 or out[w0 - 1] == 9) {
+                    w0 = w0 - 1
+                }
+                if w0 >= 3 and tb_is(out, w0 - 3, w0, "let") == 1 and (w0 == 3 or tb_is_ident(out[w0 - 4] as i32) == 0) {
+                    tup_at = w0 - 3
+                    tup_lp = found
+                    tup_rp = r0 - 1
+                }
+            }
+        }
+    }
+    let bcap: i32 = tup_rp - tup_lp + 8
+    let btxt: ptr<u8> = malloc(bcap as i64)
+    let mut tup_lines: i32 = 0
+    if tup_at >= 0 {
+        let mut bc: i32 = tup_lp + 1
+        while bc < tup_rp {
+            btxt[bc - tup_lp - 1] = out[bc]
+            bc = bc + 1
+        }
+        bc = tup_at
+        while bc < o {
+            if out[bc] == 10 { tup_lines = tup_lines + 1 }
+            bc = bc + 1
+        }
+        let blen: i32 = tup_rp - tup_lp - 1
+        let mut bs: i32 = 0
+        let mut bq: i32 = 0
+        let mut bd: i32 = 0
+        let mut bbad: i32 = 0
+        while bq <= blen and bbad == 0 {
+            let mut piece_end: i32 = 0
+            if bq == blen {
+                piece_end = 1
+            } else {
+                let bch: u8 = btxt[bq]
+                if bch == 60 or bch == 40 or bch == 91 { bd = bd + 1 }
+                if bch == 62 or bch == 41 or bch == 93 { bd = bd - 1 }
+                if bch == 44 and bd == 0 { piece_end = 1 }
+            }
+            if piece_end == 1 {
+                let mut ns0: i32 = bs
+                while ns0 < bq and (btxt[ns0] == 32 or btxt[ns0] == 9 or btxt[ns0] == 10 or btxt[ns0] == 13) {
+                    ns0 = ns0 + 1
+                }
+                let ne0: i32 = tb_ident_end(btxt, ns0, bq)
+                let mut cs0: i32 = tb_skip_blank(btxt, ne0, bq)
+                let mut te0: i32 = bq
+                while te0 > cs0 and (btxt[te0 - 1] == 32 or btxt[te0 - 1] == 9 or btxt[te0 - 1] == 10 or btxt[te0 - 1] == 13) {
+                    te0 = te0 - 1
+                }
+                if ne0 == ns0 or cs0 >= bq or btxt[cs0] != 58 or nbind >= TB_MAX_TASKS {
+                    bbad = 1
+                } else {
+                    cs0 = tb_skip_blank(btxt, cs0 + 1, bq)
+                    if cs0 >= te0 {
+                        bbad = 1
+                    } else {
+                        bind[nbind * 5] = ns0
+                        bind[nbind * 5 + 1] = ne0
+                        bind[nbind * 5 + 2] = cs0
+                        bind[nbind * 5 + 3] = te0
+                        nbind = nbind + 1
+                    }
+                }
+                bs = bq + 1
+            }
+            bq = bq + 1
+        }
+        let mut why: i32 = 0
+        if bbad == 1 {
+            puts("flowc: a task block gives its values to typed names, as in `let (a: i64, b: i64) = all { f(), g() }`")
+            why = 1
+        } elif (kind == TB_ALL or kind == TB_SCOPE) and nbind != count {
+            puts("flowc: `let (...)` over an all or scope block takes one name for each task")
+            why = 1
+        } elif (kind == TB_RACE or kind == TB_RACE_OK) and nbind != 1 {
+            puts("flowc: `let (...)` over a race block takes one name, for the task that finishes first")
+            why = 1
+        }
+        if why == 1 {
+            free(names as ptr<u8>)
+            free(bind as ptr<u8>)
+            free(btxt)
+            return 0 - 3
+        }
+    }
+
     # An argument written `&place` is taken before the block: a closure
     # copies the locals it names, and the address must be the caller's.
     # It is kept as a ptr<void>, which a pointer parameter of any type
@@ -407,6 +542,34 @@ function tb_block(src: ptr<u8>, n: i32, ws: i32, we: i32, kind: i32, out: ptr<u8
     # addr[j * 8 + a] is the id of argument a of task j, or -1.
     let addr: ptr<i32> = malloc((TB_MAX_TASKS * 8 * 4) as i64) as ptr<i32>
     let mut o2: i32 = o
+    if tup_at >= 0 {
+        o2 = tup_at
+        let mut b1: i32 = 0
+        while b1 < nbind {
+            o2 = tb_puts(out, o2, cap, "let mut ")
+            o2 = tb_put_span(out, o2, cap, btxt, bind[b1 * 5], bind[b1 * 5 + 1])
+            o2 = tb_puts(out, o2, cap, ": ")
+            o2 = tb_put_flat(out, o2, cap, btxt, bind[b1 * 5 + 2], bind[b1 * 5 + 3])
+            o2 = tb_puts(out, o2, cap, " ")
+            b1 = b1 + 1
+        }
+        b1 = 0
+        while b1 < nbind {
+            bind[b1 * 5 + 4] = tb_seq
+            o2 = tb_puts(out, o2, cap, "let tb_addr_")
+            o2 = tb_put_int(out, o2, cap, tb_seq)
+            o2 = tb_puts(out, o2, cap, ": ptr<void> = (&")
+            o2 = tb_put_span(out, o2, cap, btxt, bind[b1 * 5], bind[b1 * 5 + 1])
+            o2 = tb_puts(out, o2, cap, ") as ptr<void> ")
+            tb_seq = tb_seq + 1
+            b1 = b1 + 1
+        }
+        o2 = tb_puts(out, o2, cap, "let tb_res_")
+        o2 = tb_put_int(out, o2, cap, tb_seq)
+        tb_seq = tb_seq + 1
+        o2 = tb_puts(out, o2, cap, ": GroupResult = ")
+        o2 = tb_put_lines(out, o2, cap, tup_lines)
+    }
     let mut tj: i32 = 0
     let tcap: i32 = (body_end - k) * 2 + 256
     let tmp: ptr<u8> = malloc(tcap as i64)
@@ -473,6 +636,8 @@ function tb_block(src: ptr<u8>, n: i32, ws: i32, we: i32, kind: i32, out: ptr<u8
     if o2 < 0 {
         free(names as ptr<u8>)
         free(addr as ptr<u8>)
+        free(bind as ptr<u8>)
+        free(btxt)
         return 0 - 2
     }
     let mut w: i32 = tb_puts(out, o2, cap, "group_join(")
@@ -495,7 +660,21 @@ function tb_block(src: ptr<u8>, n: i32, ws: i32, we: i32, kind: i32, out: ptr<u8
         w = tb_puts(out, w, cap, ",")
         w = tb_put_lines(out, w, cap, names[j * 5 + 4])
         w = tb_puts(out, w, cap, " ")
-        w = tb_puts(out, w, cap, "|| -> i32 { return ")
+        # The name this task's value goes to, or -1.
+        let mut slot: i32 = 0 - 1
+        if tup_at >= 0 {
+            slot = j
+            if kind == TB_RACE or kind == TB_RACE_OK {
+                slot = 0
+            }
+        }
+        if slot >= 0 {
+            w = tb_puts(out, w, cap, "|| -> i32 { let tb_v: ")
+            w = tb_put_flat(out, w, cap, btxt, bind[slot * 5 + 2], bind[slot * 5 + 3])
+            w = tb_puts(out, w, cap, " = ")
+        } else {
+            w = tb_puts(out, w, cap, "|| -> i32 { return ")
+        }
         w = tb_put_span(out, w, cap, src, names[j * 5], names[j * 5 + 1])
         w = tb_puts(out, w, cap, "(")
         # The arguments, with each address under the name it was given.
@@ -539,13 +718,25 @@ function tb_block(src: ptr<u8>, n: i32, ws: i32, we: i32, kind: i32, out: ptr<u8
             }
             q2 = q2 + 1
         }
-        w = tb_puts(out, w, cap, ") })")
+        if slot >= 0 {
+            # A task that was cancelled leaves the name alone, so the
+            # loser of a race cannot write over the winner.
+            w = tb_puts(out, w, cap, ") if task_cancelled() { return TASK_CANCELLED } let tb_o: ptr<")
+            w = tb_put_flat(out, w, cap, btxt, bind[slot * 5 + 2], bind[slot * 5 + 3])
+            w = tb_puts(out, w, cap, "> = tb_addr_")
+            w = tb_put_int(out, w, cap, bind[slot * 5 + 4])
+            w = tb_puts(out, w, cap, " tb_o[0] = tb_v return TASK_OK })")
+        } else {
+            w = tb_puts(out, w, cap, ") })")
+        }
         j = j + 1
     }
     w = tb_puts(out, w, cap, ")")
     w = tb_put_lines(out, w, cap, pending_lines)
     free(names as ptr<u8>)
     free(addr as ptr<u8>)
+    free(bind as ptr<u8>)
+    free(btxt)
     if w < 0 {
         return 0 - 2
     }
