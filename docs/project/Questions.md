@@ -127,8 +127,11 @@ line counts as they fall.
      through a return, through a call that returns its argument, or
      through a store into what a parameter points to, a global or a
      returned struct. The store rule follows the 2026-10-10 decision
-     below, applied to every function. Open: a store made by a callee, and
-     a pointer read back from an array or the heap.
+     below, applied to every function. A store made by a callee counts:
+     each function records which parameter it stores in what another
+     points to, and a call that hands over a local's address is judged by
+     that record. Open: a pointer read back from an array or the heap, and
+     a call through a function value.
 9. **Property tests in the test runner.** Blood writes
    `test "name" (seed: u64, mut random: std.Tape) { ... }` and its runner
    shrinks a failing input.

@@ -1,6 +1,7 @@
 # A pointer or a string into a local must not leave the function: returned
 # as it is, through a local, through a call that returns its argument, or
-# in a field of a returned struct. These checks give the strict checker
+# in a field of a returned struct. Nor may it be handed to a function
+# that stores it where the caller's own caller can still read it. These checks give the strict checker
 # each shape and read the error. The shapes that are sound must pass.
 
 import "tools/flow_cli/sys.flow"
@@ -88,6 +89,17 @@ function main() -> i32 {
     t_end("field_given_something_else", accepted("field_cleared", "function f(keep: ptr<i32>) -> ptr<i32> {\n    let mut x: i32 = 1\n    let mut h: Holder = Holder { at: &x }\n    h.at = keep\n    return h.at\n}\n"))
     t_end("local_struct_used_inside", accepted("struct_inside", "function f() -> i32 {\n    let mut x: i32 = 1\n    let mut h: Holder = Holder { at: null }\n    h.at = &x\n    return h.at[0]\n}\n"))
     t_end("string_literal", accepted("string_literal", "function f() -> string {\n    let s: string = \"fixed\"\n    return s\n}\n"))
+    # A store made by a callee.
+    t_end("callee_stores_in_parameter", rejected("callee_param", "function keep(out: ptr<Holder>, v: ptr<i32>) -> void {\n    out.at = v\n}\nfunction f(out: ptr<Holder>) -> void {\n    let mut x: i32 = 1\n    keep(out, &x)\n}\n", "'keep' stores it in what 'out' points to"))
+    t_end("callee_declared_after_its_caller", rejected("callee_later", "function f(out: ptr<Holder>) -> void {\n    let mut x: i32 = 1\n    keep(out, &x)\n}\nfunction keep(out: ptr<Holder>, v: ptr<i32>) -> void {\n    out.at = v\n}\n", "'keep' stores it in what 'out' points to"))
+    t_end("callee_passes_it_to_one_that_stores", rejected("callee_relay", "function keep(out: ptr<Holder>, v: ptr<i32>) -> void {\n    out.at = v\n}\nfunction relay(out: ptr<Holder>, v: ptr<i32>) -> void {\n    keep(out, v)\n}\nfunction f(out: ptr<Holder>) -> void {\n    let mut x: i32 = 1\n    relay(out, &x)\n}\n", "'relay' stores it in what 'out' points to"))
+    t_end("callee_stores_in_returned_struct", rejected("callee_ret_struct", "function keep(out: ptr<Holder>, v: ptr<i32>) -> void {\n    out.at = v\n}\nfunction f() -> Holder {\n    let mut x: i32 = 1\n    let mut h: Holder = Holder { at: null }\n    keep(&h, &x)\n    return h\n}\n", "'keep' stored it in 'h', which is returned"))
+    t_end("callee_stores_then_field_returned", rejected("callee_ret_field", "function keep(out: ptr<Holder>, v: ptr<i32>) -> void {\n    out.at = v\n}\nfunction f() -> ptr<i32> {\n    let mut x: i32 = 1\n    let mut h: Holder = Holder { at: null }\n    keep(&h, &x)\n    return h.at\n}\n", "'keep' stored it in 'h', which is returned"))
+    t_end("callee_only_reads", accepted("callee_reads", "function look(out: ptr<Holder>, v: ptr<i32>) -> i32 {\n    out.at = null\n    return v[0]\n}\nfunction f(out: ptr<Holder>) -> i32 {\n    let mut x: i32 = 1\n    return look(out, &x)\n}\n"))
+    t_end("callee_only_reads_struct_returned", accepted("callee_reads_ret", "function look(out: ptr<Holder>, v: ptr<i32>) -> i32 {\n    out.at = null\n    return v[0]\n}\nfunction f() -> Holder {\n    let mut x: i32 = 1\n    let mut h: Holder = Holder { at: null }\n    let n: i32 = look(&h, &x)\n    if n != 1 {\n        h.at = null\n    }\n    return h\n}\n"))
+    t_end("callee_stores_in_local_struct", accepted("callee_local", "function keep(out: ptr<Holder>, v: ptr<i32>) -> void {\n    out.at = v\n}\nfunction f() -> i32 {\n    let mut x: i32 = 1\n    let mut h: Holder = Holder { at: null }\n    keep(&h, &x)\n    return h.at[0]\n}\n"))
+    t_end("lent_through_a_call_and_put_back", accepted("callee_put_back", "function keep(out: ptr<Holder>, v: ptr<i32>) -> void {\n    out.at = v\n}\nfunction f(out: ptr<Holder>) -> i32 {\n    let old: ptr<i32> = out.at\n    let mut x: i32 = 1\n    keep(out, &x)\n    let n: i32 = out.at[0]\n    keep(out, old)\n    return n\n}\n"))
+    t_end("callee_lends_and_puts_back", accepted("callee_restores", "function borrow(out: ptr<Holder>, v: ptr<i32>) -> i32 {\n    let old: ptr<i32> = out.at\n    out.at = v\n    let n: i32 = out.at[0]\n    out.at = old\n    return n\n}\nfunction f(out: ptr<Holder>) -> i32 {\n    let mut x: i32 = 1\n    return borrow(out, &x)\n}\n"))
     t_done()
     return 0
 }
