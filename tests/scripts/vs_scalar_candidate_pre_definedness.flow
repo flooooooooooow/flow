@@ -1,0 +1,36 @@
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+function check(candidate_pre: string, status: i32, expected: string) -> i32 {
+    let argv: ptr<ProcStrs> = sl_of3("./flow", "tool", "vs_scalar_contract")
+    sl_push(argv, "refines")
+    sl_push(argv, "x0 0 ==")
+    sl_push(argv, "x0 x1 ==")
+    sl_push(argv, candidate_pre)
+    sl_push(argv, "x0 x1 ==")
+    let rc: i32 = t_run_argv(argv)
+    if !a_eq_int(rc, status, "exit status") ||
+        !a_eq(read_text(t_out()), expected + "\n", "stdout") ||
+        !a_eq(read_text(t_err()), "", "stderr") {
+        println(read_text(t_out()))
+        println(read_text(t_err()))
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("vs_scalar_candidate_pre_definedness")
+    t_start()
+    t_end("wider_candidate_domain", check("true", 0, "bounded: 256 admitted inputs, 256 permitted pairs"))
+    t_start()
+    t_end("defined_false_at_last_input", check("x0 255 == not", 0, "bounded: 255 admitted inputs, 255 permitted pairs"))
+    # The candidate PRE holds at every earlier byte. At 255, outside the
+    # reference PRE, the divisor wraps to zero and the candidate PRE is undefined.
+    t_start()
+    t_end("undefined_at_last_input", check("0 x0 1 + / 0 ==", 1, "refuted: undefined candidate PRE x0=255"))
+    t_start()
+    t_end("ill_typed_candidate_pre", check("0", 2, "unsupported: expected bool candidate PRE"))
+    t_done()
+    return 0
+}
