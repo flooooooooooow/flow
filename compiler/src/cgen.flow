@@ -381,6 +381,8 @@ function flowc_cgen_emit_int_literal(w: ptr<CgenBuf>, src: ptr<u8>, start: i32, 
 }
 
 function flowc_cgen_emit_expr(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32)
+function flowc_cgen_put_field(w: ptr<CgenBuf>, src: ptr<u8>, start: i32, end: i32)
+function flowc_cgen_put_ident(w: ptr<CgenBuf>, src: ptr<u8>, start: i32, end: i32)
 function flowc_cgen_eff_call_prim(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, call: i32) -> i32
 function flowc_cgen_emit_stmt(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32)
 function flowc_cgen_emit_block(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32)
@@ -2408,11 +2410,20 @@ function flowc_cgen_field_needs_escape(src: ptr<u8>, start: i32, end: i32) -> bo
            (end - start >= 12 and flowc_cgen_span_is(src, start, start + 12, "_flow_field_") == 1)
 }
 
+# A field is spelled like a local, so one named after a C keyword is
+# renamed at its declaration and at every use. `DIR`, `FILE` and `jmp_buf`
+# stay as written: C lets a member share a typedef's name.
 function flowc_cgen_put_field(w: ptr<CgenBuf>, src: ptr<u8>, start: i32, end: i32) {
     if flowc_cgen_field_needs_escape(src, start, end) {
         flowc_cgen_puts(w, "_flow_field_")
+        flowc_cgen_put_span(w, src, start, end)
+        return
     }
-    flowc_cgen_put_span(w, src, start, end)
+    if flowc_cgen_span_is(src, start, end, "DIR") == 1 or flowc_cgen_span_is(src, start, end, "FILE") == 1 or flowc_cgen_span_is(src, start, end, "jmp_buf") == 1 {
+        flowc_cgen_put_span(w, src, start, end)
+        return
+    }
+    flowc_cgen_put_ident(w, src, start, end)
 }
 
 # A C-owned opaque record keeps the field spelling declared by its header.
@@ -8003,6 +8014,8 @@ function flowc_cgen_local_cfn_ty(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>,
 }
 
 # `lambda_N_env` initializer fields `.x = x, ...` from the enclosing scope.
+# A captured name is spelled as a local is on both sides, in the env struct
+# and at every `_env->x`, so a capture called `short` compiles (#2235).
 function flowc_cgen_put_env_init(w: ptr<CgenBuf>, src: ptr<u8>, lam_id: i32) {
     let mut ci: i32 = 0
     let mut first: i32 = 1
@@ -8013,13 +8026,13 @@ function flowc_cgen_put_env_init(w: ptr<CgenBuf>, src: ptr<u8>, lam_id: i32) {
             }
             first = 0
             flowc_cgen_putc(w, 46)
-            flowc_cgen_put_span(w, src, w[0].lambda_cap_start[ci], w[0].lambda_cap_end[ci])
+            flowc_cgen_put_ident(w, src, w[0].lambda_cap_start[ci], w[0].lambda_cap_end[ci])
             flowc_cgen_puts(w, " = ")
             # Its own parameters and locals are plain C names.
             if w[0].in_lambda != 0 and flowc_cgen_is_captured(w, src, w[0].lambda_cap_start[ci], w[0].lambda_cap_end[ci]) == 1 {
                 flowc_cgen_puts(w, "_env->")
             }
-            flowc_cgen_put_span(w, src, w[0].lambda_cap_start[ci], w[0].lambda_cap_end[ci])
+            flowc_cgen_put_ident(w, src, w[0].lambda_cap_start[ci], w[0].lambda_cap_end[ci])
         }
         ci = ci + 1
     }
@@ -9353,7 +9366,7 @@ function flowc_cgen_emit_expr_inner(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
         if w[0].in_lambda != 0 {
             if flowc_cgen_is_captured(w, src, arena.nodes[id].name_start, arena.nodes[id].name_end) == 1 {
                 flowc_cgen_puts(w, "_env->")
-                flowc_cgen_put_span(w, src, arena.nodes[id].name_start, arena.nodes[id].name_end)
+                flowc_cgen_put_ident(w, src, arena.nodes[id].name_start, arena.nodes[id].name_end)
                 return
             }
         }
@@ -17912,7 +17925,7 @@ while item != AST_NONE {
                             flowc_cgen_puts(&w, "int32_t")
                         }
                         flowc_cgen_putc(&w, 32)
-                        flowc_cgen_put_span(&w, src, vns, vne)
+                        flowc_cgen_put_ident(&w, src, vns, vne)
                         flowc_cgen_puts(&w, ";\n")
                         has_caps = 1
                     }
