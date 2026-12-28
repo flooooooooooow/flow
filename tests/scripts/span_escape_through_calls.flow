@@ -1,0 +1,74 @@
+# A span of a local must not leave the function, and a call does not hide
+# it: when a function returns a span of its argument, the caller may not
+# return that result for a local's span. These checks give the strict
+# checker each shape and read the error.
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+const HEAD: string = "extern {\n    function malloc(n: i64) -> ptr<u8>\n}\n\nfunction longer(x: span<u8>, y: span<u8>) -> span<u8> {\n    return if x.len >= y.len { x } else { y }\n}\n\nfunction tail(xs: span<u8>) -> span<u8> {\n    return xs[1..xs.len]\n}\n\nfunction heap_copy(xs: span<u8>) -> span<u8> {\n    let p: ptr<u8> = malloc(xs.len as i64)\n    return p[0..xs.len]\n}\n\nfunction probe() -> span<u8> {\n    let mut a: [u8; 3] = [1, 2, 3]\n    let mut b: [u8; 2] = [4, 5]\n"
+const TAIL: string = "}\n\nfunction main() -> i32 {\n    let s: span<u8> = probe()\n    return 0\n}\n"
+
+# Check a program whose `probe` ends with `body`, the way the language tests
+# are checked: `flow test-lang` type checks in strict mode, which is where
+# the lifetime rules run. Returns the status.
+function compile_body(name: string, body: string) -> i32 {
+    let path: string = t_tmp() + "/span_escape_probe_" + name + ".flow"
+    if not write_text(path, HEAD + body + TAIL) {
+        return 0 - 1
+    }
+    let argv: ptr<ProcStrs> = s_words("./flow test-lang")
+    sl_push(argv, path)
+    return t_run_argv(argv)
+}
+
+function rejected(name: string, body: string, origin: string, callee: string) -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    let rc: i32 = compile_body(name, body)
+    if rc == 0 {
+        outln(name + ": the compiler accepted the program")
+        return T_FAIL
+    }
+    let message: string = "span outlives borrowed storage `" + origin + "`: '" + callee + "' returns a span of its argument"
+    if not a_file_contains(t_out(), message) and not a_file_contains(t_err(), message) {
+        outln(name + ": the output does not say: " + message)
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function accepted(name: string, body: string) -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    if compile_body(name, body) != 0 {
+        outln(name + ": the compiler refused the program")
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("span_escape_through_calls")
+    # The call is returned.
+    t_end("returned_call", rejected("returned_call", "    return longer(a[0..3], b[0..2])\n", "a", "longer"))
+    t_end("returned_call_second_argument", rejected("second_argument", "    return longer(a[0..3], b[0..2])\n", "b", "longer"))
+    # The call's result is kept in a local first.
+    t_end("returned_local", rejected("returned_local", "    let s: span<u8> = longer(a[0..3], b[0..2])\n    return s\n", "a", "longer"))
+    t_end("returned_slice_of_local", rejected("slice_of_local", "    let s: span<u8> = tail(a[0..3])\n    return s[0..1]\n", "a", "tail"))
+    # The span goes through two calls.
+    t_end("nested_call", rejected("nested_call", "    return tail(longer(a[0..3], b[0..2]))\n", "a", "longer"))
+    # heap_copy returns storage of its own, so its result may leave.
+    t_end("copied_first", accepted("copied_first", "    return heap_copy(longer(a[0..3], b[0..2]))\n"))
+    t_end("copy_then_tail", accepted("copy_then_tail", "    return tail(heap_copy(a[0..3]))\n"))
+    t_done()
+    return 0
+}

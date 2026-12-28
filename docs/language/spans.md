@@ -211,9 +211,18 @@ outlives every frame.
 proves two names in one function occupy disjoint storage. The span check
 catches a `return` of a local array or of a span local
 that borrows one, transitively through slice expressions, and the same value
-assigned to a module static. It does **not** track borrows through unannotated struct
-fields of a value reached only by pointer, closure environments, function
-calls that launder a view, or pointers taken out of a span. Lifetime domains
+assigned to a module static. In strict mode it follows a call: when a
+function returns a span of its argument, a caller in the same module may not
+return that result for a local's span.
+
+```text
+error: span outlives borrowed storage `orbit`: 'longer' returns a span of its
+       argument, and the result is returned
+```
+
+It does **not** track borrows through unannotated struct
+fields of a value reached only by pointer, closure environments, a call into
+another module, or pointers taken out of a span. Lifetime domains
 do follow a borrow through a static-rooted field path, an annotated field,
 and a struct or array literal; see
 [domain-fields.md](domain-fields.md). Other escapes compile today and are
@@ -326,7 +335,7 @@ layout; see [export ABI](export-abi.md).
 | `.len` and `len(s)` | ✅ C backend |
 | Element read / write through a span | ✅ write requires `span<mut T>` |
 | Pointer arguments rejected (no length) | ✅ |
-| Escape checking (`span outlives borrowed storage`) | ⚠️ direct cases only; see [Lifetime](#lifetime) |
+| Escape checking (`span outlives borrowed storage`) | ⚠️ direct cases, and calls inside one module in strict mode; see [Lifetime](#lifetime) |
 | Spans in the MLIR / JS / Python backends | ❌ C backend only |
 | Bare `span` with full inference | ❌ layer 2 |
 | `span<mut>` / `span<const>` without an element type | ❌ layer 2 |
