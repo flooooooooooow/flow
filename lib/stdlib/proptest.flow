@@ -1,4 +1,4 @@
-# Property testing with shrinking, used by the vault example.
+# Property testing with shrinking.
 #
 # A property is a function from a tape of random choices to a bool. The
 # runner feeds it fresh tapes. When one fails, the runner edits the recorded

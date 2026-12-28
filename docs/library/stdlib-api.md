@@ -2,7 +2,7 @@
 
 > Auto-generated from `lib/stdlib/` by `./flow tool gen_stdlib_docs`. Per-function docs come from `#` comments immediately above each `export function`.
 
-**139** modules scanned.
+**143** modules scanned.
 
 ## Modules
 
@@ -2775,6 +2775,26 @@ Memory-mapped I/O (MMIO) primitives These use volatile C primitives via builtins
 | `mmio_read_u8` | `(addr: ptr<u8>) -> u8` | - |
 | `mmio_write_u8` | `(addr: ptr<u8>, val: u8) -> void` | - |
 
+### `modelcheck.flow`
+
+An explicit-state model checker.  A model is three things: an initial state, a step function and an
+
+**Structs:** `McReport`
+
+**Constants:**
+
+- `MC_PROVED: i32`
+- `MC_REFUTED: i32`
+- `MC_OUT_OF_RANGE: i32`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `mc_explore` | `(init: i64, n_actions: i32, cap: i32,
+                           step: (i64, i32) -> i64,
+                           check: (i64) -> i32) -> McReport` | - |
+
 ### `net.flow`
 
 FLOW Networking Standard Library TCP/UDP sockets, HTTP client
@@ -3082,6 +3102,23 @@ procgen: self-contained 2D/3D gradient and value noise for general use.  A proce
 | `procgen_warped2` | `(x: f32, y: f32, octaves: i32, warp: f32,
                                 salt: i32) -> f32` | - |
 | `procgen_value2` | `(x: f32, y: f32, salt: i32) -> f32` | Value noise in [0, 1]. Hashes the integer lattice and interpolates the four corner values with a smoothstep weight, matching examples/threed/heightmap_terrain. |
+
+### `proptest.flow`
+
+Property testing with shrinking.  A property is a function from a tape of random choices to a bool. The
+
+**Structs:** `Tape`, `PropReport`
+
+**Constants:**
+
+- `TAPE_CAP: i32`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `tape_pick` | `(t: ptr<Tape>, bound: u64) -> u64` | A choice in [0, bound). While replaying, a read past the end of the tape yields 0, the smallest choice. |
+| `prop_check` | `(seed: u64, cases: i32, prop: (ptr<Tape>) -> bool) -> PropReport` | Run `prop` on up to `cases` random tapes. The report's tape is the shrunk failing input, in replay mode and ready to be read again. |
 
 ### `psychstats.flow`
 
@@ -3605,6 +3642,28 @@ FLOW String Utilities  Linear scans stay on the caller's buffer: parse, format a
 | `str_utf8_next` | `(s: string, i: i32) -> i32` | Byte length of the well-formed UTF-8 sequence at `s[i]`, or 0 when the bytes there are not valid UTF-8. Rejects overlong encodings, surrogates and values above U+10FFFF. Does not allocate. |
 | `str_utf8_valid` | `(s: string) -> bool` | True when `s` is well-formed UTF-8 (including the empty string). Linear scan; no heap. Invalid bytes fail closed. |
 
+### `sys.flow`
+
+std.sys: the file system and the clock as effects, with handlers for memory, for a disk that fails on request, and for the real machine.
+
+**Effects:** `Fs`, `Clock`
+
+**Capabilities:** `MemFs`, `SimFs`, `SystemFs`, `FixedClock`, `SystemClock`
+
+**Constants:**
+
+- `IO_OK: i32`
+- `IO_ERROR: i32`
+- `NO_SPACE: i32`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `fs_reset` | `() -> void` | - |
+| `fs_find` | `(path: string) -> i32` | - |
+| `disk_faults` | `(eio_at: i32, space: i32) -> void` | Fail disk write number `eio_at`, counting from 1 since the last reset. A `space` of 0 or more caps the bytes a write may use. |
+
 ### `sys_info.flow`
 
 System information helpers (extern-backed)
@@ -3618,6 +3677,35 @@ System information helpers (extern-backed)
 | `cpu_arch` | `() -> string` | - |
 | `cpu_cores` | `() -> i32` | - |
 | `cpu_features_string` | `() -> string` | - |
+
+### `tasks.flow`
+
+Structured concurrency on a virtual clock.  A task sleeps for its work time, then succeeds or fails, then spends its
+
+**Structs:** `TaskSpec`, `GroupResult`
+
+**Constants:**
+
+- `GROUP_ALL: i32`
+- `GROUP_RACE: i32`
+- `GROUP_RACE_OK: i32`
+- `GROUP_SCOPE: i32`
+- `TASK_OK: i32`
+- `TASK_FAILED: i32`
+- `TASK_CANCELLED: i32`
+- `EVENT_FAILED: i32`
+- `EVENT_CANCELLED: i32`
+- `EVENT_CLOSED: i32`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `tasks_reset_clock` | `() -> void` | - |
+| `tasks_now_ms` | `() -> i64` | - |
+| `tasks_run` | `(mode: i32, count: i32, limit: i32,
+                          start: (i32) -> TaskSpec,
+                          event: (i32, i32) -> void) -> GroupResult` | `start(i)` is called when task i begins and returns its plan. `event(i, e)` is called when task i fails, is cancelled, or closes. |
 
 ### `tensor.flow`
 

@@ -557,6 +557,7 @@
 10 item {"label": "div", "kind": 3, "detail": "(a: f32, b: Dual) -> Dual", "documentation": "--- div: Division ---\n\nDual\u00f7Dual division (quotient rule). Prefer this name for operator `/` sugar.\n\nstdlib: lib/stdlib/autodiff.flow"}
 10 item {"label": "divs", "kind": 3, "detail": "(a: Dual, b: f32) -> Dual", "documentation": "Divide Dual by scalar; named divs to avoid C div conflict historically.\n\nstdlib: lib/stdlib/autodiff.flow"}
 10 item {"label": "divide", "kind": 3, "detail": "(a: f32, b: f32) -> f32", "documentation": "Divide a by b; returns 0 and prints on division by zero.\n\nstdlib: lib/stdlib/math.flow"}
+10 item {"label": "disk_faults", "kind": 3, "detail": "(eio_at: i32, space: i32) -> void", "documentation": "Fail disk write number `eio_at`, counting from 1 since the last reset. A\n`space` of 0 or more caps the bytes a write may use.\n\nstdlib: lib/stdlib/sys.flow"}
 10 end ]}
 {"jsonrpc": "2.0", "id": 11, "result": [
 11 item {"label": "dyn.wfc field", "kind": 15, "detail": "dynamics DSL", "documentation": "**`wfc field`** - Wave Function Collapse field (experimental coupling).\n\n```flow\ndyn.wfc field layout { size 4 4  tiles 3  seed 7 }\n```", "insertText": "dyn.wfc field ${1:layout} {\n    size ${2:4} ${3:4}\n    tiles ${4:3}\n    seed ${5:7}\n}", "insertTextFormat": 2}
@@ -653,6 +654,8 @@
 11 item {"label": "fanout2_f32", "kind": 3, "detail": "(f: (f32) -> f32, g: (f32) -> f32, a: f32) -> Fanout2_f32", "documentation": "stdlib: lib/stdlib/orchestrate.flow"}
 11 item {"label": "fanout3_f32", "kind": 3, "detail": "(f: (f32) -> f32, g: (f32) -> f32, h: (f32) -> f32, a: f32) -> Fanout3_f32", "documentation": "stdlib: lib/stdlib/orchestrate.flow"}
 11 item {"label": "fanout2_result_i32", "kind": 3, "detail": "(f: (i32) -> Result_i32_string, g: (i32) -> Result_i32_string, a: i32) -> Fanout2_Result_i32", "documentation": "Runs both branches and keeps both results; the caller picks a join.\n\nstdlib: lib/stdlib/orchestrate.flow"}
+11 item {"label": "fs_reset", "kind": 3, "detail": "() -> void", "documentation": "stdlib: lib/stdlib/sys.flow"}
+11 item {"label": "fs_find", "kind": 3, "detail": "(path: string) -> i32", "documentation": "stdlib: lib/stdlib/sys.flow"}
 11 end ]}
 {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": "file:///t/const_effect.flow", "diagnostics": []}}
 {"jsonrpc": "2.0", "id": 12, "result": [
@@ -873,6 +876,11 @@
 12 item {"label": "Grads2x2x1", "kind": 22, "detail": "struct", "documentation": "stdlib: lib/stdlib/nn.flow"}
 12 item {"label": "Grads2x4x1", "kind": 22, "detail": "struct", "documentation": "stdlib: lib/stdlib/nn.flow"}
 12 item {"label": "Grads2x8x1", "kind": 22, "detail": "struct", "documentation": "stdlib: lib/stdlib/nn.flow"}
+12 item {"label": "GROUP_ALL", "kind": 21, "detail": "const i32", "documentation": "stdlib: lib/stdlib/tasks.flow"}
+12 item {"label": "GROUP_RACE", "kind": 21, "detail": "const i32", "documentation": "stdlib: lib/stdlib/tasks.flow"}
+12 item {"label": "GROUP_RACE_OK", "kind": 21, "detail": "const i32", "documentation": "stdlib: lib/stdlib/tasks.flow"}
+12 item {"label": "GROUP_SCOPE", "kind": 21, "detail": "const i32", "documentation": "stdlib: lib/stdlib/tasks.flow"}
+12 item {"label": "GroupResult", "kind": 22, "detail": "struct", "documentation": "stdlib: lib/stdlib/tasks.flow"}
 12 end ]}
 {"jsonrpc": "2.0", "id": 13, "result": [
 13 item {"label": "generations", "kind": 14, "detail": "GA setting", "documentation": "GA generations (default 20, max 32)."}

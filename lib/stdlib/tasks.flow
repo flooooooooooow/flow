@@ -1,4 +1,4 @@
-# Structured concurrency on a virtual clock, used by the concurrency example.
+# Structured concurrency on a virtual clock.
 #
 # A task sleeps for its work time, then succeeds or fails, then spends its
 # close time on cleanup. A cancelled task skips the rest of its work and

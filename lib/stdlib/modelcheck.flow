@@ -1,4 +1,4 @@
-# Explicit-state model checker used by the airlock example.
+# An explicit-state model checker.
 #
 # A model is three things: an initial state, a step function and an
 # invariant. States are dense codes in [0, cap). `step(state, action)`

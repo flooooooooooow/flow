@@ -8,7 +8,7 @@
 # The checker explores every reachable state. With the interlock the rule is
 # proved. Without it the checker returns the shortest path to two open doors.
 
-import "support/modelcheck.flow"
+import "stdlib/modelcheck.flow"
 
 enum Door { Shut, Cleared, Open }
 
