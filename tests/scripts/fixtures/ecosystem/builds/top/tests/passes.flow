@@ -1,0 +1,4 @@
+# A test program of the fixture package `top`.
+function main() -> i32 {
+    return 0
+}
