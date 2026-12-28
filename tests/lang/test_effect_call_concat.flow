@@ -1,0 +1,75 @@
+# The result of an effect operation is formatted by its declared type when
+# it is joined to a string (#2214). A u64 result used to be passed to the
+# concatenation as if it were a string pointer.
+
+import "tests/fixtures/effect_concat/meter.flow"
+
+extern {
+    function strcmp(a: string, b: string) -> i32
+}
+
+effect Clock {
+    now() -> u64,
+    late() -> bool,
+    ratio() -> f64,
+    offset() -> i32,
+    zone() -> string,
+}
+
+capability Fixed {
+    effect Clock,
+    function now() -> u64 {
+        return 7
+    },
+    function late() -> bool {
+        return true
+    },
+    function ratio() -> f64 {
+        return 0.5
+    },
+    function offset() -> i32 {
+        return 0 - 3
+    },
+    function zone() -> string {
+        return "UTC"
+    },
+}
+
+# A plain function with the name of an operation and another return type.
+# The call `Clock.now()` must not take its type from this one.
+function now() -> string {
+    return "never"
+}
+
+function stamp() -> string with Clock {
+    return "at " + Clock.now() + "."
+}
+
+function report() -> string with Clock {
+    return "late " + Clock.late() + ", ratio " + Clock.ratio() + ", offset " + Clock.offset()
+}
+
+function place() -> string with Clock {
+    return Clock.zone() + "+" + Clock.zone()
+}
+
+# The effect comes from another module, and the value does not fit in i32.
+function gauge() -> string with Meter {
+    return "" + Meter.reading() + " " + Meter.unit()
+}
+
+function main() -> i32 {
+    let mut failed: i32 = 0
+    handle Clock with Fixed {
+        if strcmp(stamp(), "at 7.") != 0 { failed = 1 }
+        if failed == 0 and strcmp(report(), "late true, ratio 0.500000, offset -3") != 0 { failed = 2 }
+        if failed == 0 and strcmp(place(), "UTC+UTC") != 0 { failed = 3 }
+        if failed == 0 and strcmp("" + Clock.now(), "7") != 0 { failed = 4 }
+    }
+    if strcmp(now(), "never") != 0 { return 5 }
+    if failed != 0 { return failed }
+    handle Meter with Steady {
+        if strcmp(gauge(), "4200000000 Pa") != 0 { failed = 6 }
+    }
+    return failed
+}

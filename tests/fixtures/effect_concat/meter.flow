@@ -1,0 +1,16 @@
+# An effect declared in another module, for test_effect_call_concat.flow.
+
+export effect Meter {
+    reading() -> u64,
+    unit() -> string,
+}
+
+export capability Steady {
+    effect Meter,
+    function reading() -> u64 {
+        return 4200000000
+    },
+    function unit() -> string {
+        return "Pa"
+    },
+}
