@@ -1,0 +1,4 @@
+reject import_near_name.flow:2:28: error: 'parse_int' is not declared in std.strings: did you mean 'to_int'?
+reject import_near_name.flow:2:39: error: 'replce' is not declared in std.strings: did you mean 'replace'?
+reject import_near_name.flow:2:47: error: 'to_upper' is not declared in std.strings: did you mean 'upper'?
+reject import_near_name.flow:5:13: error: Undefined variable 'missing'

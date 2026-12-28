@@ -46,6 +46,9 @@ import .private_names { flowc_separate_private_names }
 import .module_order { flowc_module_order }
 import .infer_calls { CallMods, flowc_call_mods_add, flowc_call_mods_free, flowc_call_mods_main, flowc_has_generic_fn, flowc_infer_calls }
 import .sem_model { Sem, sem_new, sem_add_module, sem_err }
+import .sem_near { sem_near_export }
+import .std_names { exported_names }
+import .sem_util { sem_sv_push }
 import .sem_check { sem_build_module, sem_check_program, sem_report, sem_error_count, sem_fatal_count, sem_builtin_kind }
 import .typecheck {
     TcCtx,
@@ -4102,7 +4105,14 @@ function flowc_check_import_names(c: ptr<Sem>, m: i32, g: ptr<ImportNames>, aren
                 if arena.nodes[x].kind == AST_IDENT and flowc_module_has(g, arena.nodes[i].c, src, s, e) == false and sem_builtin_kind(scan_text(src, s, e)) == 0 {
                     c.cm = m
                     c.pos = s
-                    sem_err(c, "'" + scan_text(src, s, e) + "' is not declared in " + scan_text(src, arena.nodes[i].name_start, arena.nodes[i].name_end))
+                    let name: string = scan_text(src, s, e)
+                    let path: string = (g.paths + arena.nodes[i].c * FLOWC_RESOLVE_PATH_CAP) as string
+                    let cap: i32 = flowc_src_cap(path, 65536)
+                    let text: ptr<u8> = calloc(cap as i64, 1)
+                    let near: string = sem_near_export(exported_names(text, flowc_read_file(path, text, cap - 1)), name)
+                    free(text)
+                    sem_sv_push(c.not_imported, name)
+                    sem_err(c, "'" + name + "' is not declared in " + scan_text(src, arena.nodes[i].name_start, arena.nodes[i].name_end) + near)
                 }
                 x = arena.nodes[x].next
             }

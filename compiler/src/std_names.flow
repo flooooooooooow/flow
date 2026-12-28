@@ -5,7 +5,8 @@
 # keep up to date.
 
 import .fileio { flowc_io_file_size, flowc_read_file }
-import .src_scan { scan_ident_end, scan_opaque_end, scan_skip, scan_word_is }
+import .src_scan { scan_ident_end, scan_opaque_end, scan_skip, scan_text, scan_word_is }
+import .sem_util { SemStrVec, sem_sv_has, sem_sv_new, sem_sv_push }
 
 extern {
     function calloc(n: i64, size: i64) -> ptr<u8>
@@ -43,17 +44,9 @@ export function std_import_hint(name: string) -> string {
     return ""
 }
 
-function std_exports(path: string, name: string) -> bool {
-    let size: i64 = flowc_io_file_size(path)
-    if size <= 0 {
-        return false
-    }
-    let n: i32 = size as i32
-    let src: ptr<u8> = calloc(size + 1, 1)
-    defer free(src)
-    if flowc_read_file(path, src, n) != n {
-        return false
-    }
+# The names that src[0..n] exports.
+export function exported_names(src: ptr<u8>, n: i32) -> ptr<SemStrVec> {
+    let names: ptr<SemStrVec> = sem_sv_new()
     let mut i: i32 = 0
     while i < n {
         let past: i32 = scan_opaque_end(src, i, n)
@@ -70,11 +63,23 @@ function std_exports(path: string, name: string) -> bool {
             # `export function name`, `export struct Name`
             let kind: i32 = scan_skip(src, e, n)
             let s: i32 = scan_skip(src, scan_ident_end(src, kind, n), n)
-            if scan_word_is(src, s, n, name) {
-                return true
-            }
+            sem_sv_push(names, scan_text(src, s, scan_ident_end(src, s, n)))
         }
         i = e
     }
-    return false
+    return names
+}
+
+function std_exports(path: string, name: string) -> bool {
+    let size: i64 = flowc_io_file_size(path)
+    if size <= 0 {
+        return false
+    }
+    let n: i32 = size as i32
+    let src: ptr<u8> = calloc(size + 1, 1)
+    defer free(src)
+    if flowc_read_file(path, src, n) != n {
+        return false
+    }
+    return sem_sv_has(exported_names(src, n), name)
 }

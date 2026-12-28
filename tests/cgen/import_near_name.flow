@@ -1,0 +1,7 @@
+# Names that std.strings does not have. The uses give no error of their own.
+import std.strings { trim, parse_int, replce, to_upper }
+function main() -> i32 {
+    println(parse_int(trim(" 1 ")), replce("a", "a", "b"), to_upper("x"))
+    println(missing)
+    return 0
+}

@@ -172,6 +172,35 @@ export function sem_near_type(c: ptr<Sem>, name: string) -> string {
     return near_hint(&t)
 }
 
+# After a name that a module does not export: the near one, else one with a
+# word in common, as `to_int` for `parse_int`.
+export function sem_near_export(names: ptr<SemStrVec>, name: string) -> string {
+    let hint: string = sem_near_of(names, name)
+    if sem_s_len(hint) > 0 {
+        return hint
+    }
+    for i in 0..sem_sv_len(names) {
+        if near_share_word(sem_sv_get(names, i), name) {
+            return ": did you mean '" + sem_sv_get(names, i) + "'?"
+        }
+    }
+    return ""
+}
+
+# The last word of one is the last word of the other.
+function near_share_word(a: string, b: string) -> bool {
+    let x: string = near_last_word(a)
+    return sem_s_len(x) > 2 and sem_s_eq(x, near_last_word(b))
+}
+
+function near_last_word(name: string) -> string {
+    let mut i: i32 = sem_s_len(name)
+    while i > 0 and (name as ptr<u8>)[i - 1] != 95 {
+        i = i - 1
+    }
+    return sem_s_slice(name, i, sem_s_len(name))
+}
+
 # After a name that is not one of `names`.
 export function sem_near_of(names: ptr<SemStrVec>, name: string) -> string {
     let mut t: Near = near_new(name)

@@ -189,6 +189,9 @@ export struct Sem {
     err_mod: ptr<SemIntVec>,
     err_pos: ptr<SemIntVec>,
     fatal: ptr<SemStrVec>,
+    # Names an import lists that its module does not have. The import has an
+    # error, so a use of the name gets none.
+    not_imported: ptr<SemStrVec>,
     warnings: ptr<SemStrVec>,
     warn_mod: ptr<SemIntVec>,
     warn_pos: ptr<SemIntVec>,
@@ -420,6 +423,7 @@ export function sem_new(strict: bool) -> ptr<Sem> {
     c.err_mod = sem_iv_new()
     c.err_pos = sem_iv_new()
     c.fatal = sem_sv_new()
+    c.not_imported = sem_sv_new()
     c.warnings = sem_sv_new()
     c.warn_mod = sem_iv_new()
     c.warn_pos = sem_iv_new()
