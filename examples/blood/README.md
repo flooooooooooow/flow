@@ -46,7 +46,7 @@ which checks the shrunk input against
 
 Blood's `examples` file holds three programs. They are three files here.
 
-## Five more
+## Six more
 
 | Program | What it adds |
 | --- | --- |
@@ -55,6 +55,7 @@ Blood's `examples` file holds three programs. They are three files here.
 | `note_crashes.flow` | A disk fault at every operation of a save. The atomic save keeps the old note at all six. The in-place save tears it at four of five. |
 | `kepler.flow` | The `orbit` command line over a `flow` block. Each moon runs until it comes round, and the measured periods obey Kepler's third law. |
 | `airlock_pressure.flow` | The airlock with chamber pressure as a `flow` and an `always` rule. A controller that waits on a timer opens the outer door onto 9.19 kPa, and the check catches it. |
+| `derive_your_own.flow` | Three derives written in the program as templates: a CSV header and row, field by field equality, and the names of the fields that differ. Two structs use them. |
 
 ## Library modules
 

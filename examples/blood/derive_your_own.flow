@@ -1,0 +1,98 @@
+# A derive written in the program.
+#
+# Blood's `@derive` calls a Blood function when the program is compiled, so
+# a library can add a derive. Flow's six built-in derives are in the
+# compiler. This file adds three more, as templates: `derive Name { }`
+# holds the text to write for a struct, with `$Name` for the struct and
+# `$each { }` for its fields. A template cannot ask what a field's type is.
+# It calls `cell` or `same`, and the overload for that type is chosen.
+
+extern {
+    function strcmp(a: string, b: string) -> i32
+}
+
+# ---- the derives -------------------------------------------------------------
+
+# A header line and a row, comma separated.
+derive Csv {
+    function $Name_csv_header() -> string {
+        let mut line: string = ""
+        $each { line = line + "$field$sep(,)" }
+        return line
+    }
+
+    function $Name_csv_row(v: $Name) -> string {
+        let mut line: string = ""
+        $each { line = line + cell(v.$field) + "$sep(,)" }
+        return line
+    }
+}
+
+# Field by field equality.
+derive Equal {
+    function $Name_equal(a: $Name, b: $Name) -> bool {
+        return $each { same(a.$field, b.$field) $sep(and) }
+    }
+}
+
+# The names of the fields in which two values differ.
+derive Diff {
+    function $Name_diff(a: $Name, b: $Name) -> string {
+        let mut names: string = ""
+        $each { if !same(a.$field, b.$field) { names = names + " $field" } }
+        return names
+    }
+}
+
+# ---- what the templates call, one definition for each field type -------------
+
+function cell(x: string) -> string { return x }
+function cell(x: i32) -> string { return "" + (x as i64) }
+function cell(x: bool) -> string {
+    if x { return "yes" }
+    return "no"
+}
+
+function same(a: string, b: string) -> bool { return strcmp(a, b) == 0 }
+function same(a: i32, b: i32) -> bool { return a == b }
+function same(a: bool, b: bool) -> bool { return a == b }
+
+# ---- two structs that use them -----------------------------------------------
+
+@derive(Csv, Equal, Diff)
+struct Moon {
+    name: string,
+    planet: string,
+    radius_km: i32,
+    icy: bool
+}
+
+@derive(Csv, Equal)
+struct Mission {
+    name: string,
+    year: i32
+}
+
+function main() -> i32 {
+    let europa: Moon = Moon { name: "Europa", planet: "Jupiter", radius_km: 1561, icy: true }
+    let io: Moon = Moon { name: "Io", planet: "Jupiter", radius_km: 1822, icy: false }
+
+    println(Moon_csv_header())
+    println(Moon_csv_row(europa))
+    println(Moon_csv_row(io))
+    if strcmp(Moon_csv_header(), "name,planet,radius_km,icy") != 0 { return 1 }
+    if strcmp(Moon_csv_row(europa), "Europa,Jupiter,1561,yes") != 0 { return 2 }
+
+    if !Moon_equal(europa, europa) { return 3 }
+    if Moon_equal(europa, io) { return 4 }
+    println("differ in:" + Moon_diff(europa, io))
+    if strcmp(Moon_diff(europa, io), " name radius_km icy") != 0 { return 5 }
+    if strcmp(Moon_diff(io, io), "") != 0 { return 6 }
+
+    let clipper: Mission = Mission { name: "Europa Clipper", year: 2024 }
+    println(Mission_csv_header())
+    println(Mission_csv_row(clipper))
+    if strcmp(Mission_csv_row(clipper), "Europa Clipper,2024") != 0 { return 7 }
+    if !Mission_equal(clipper, clipper) { return 8 }
+    return 0
+}

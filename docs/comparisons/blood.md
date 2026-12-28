@@ -25,17 +25,18 @@ Anomaly.
 <div class="echo-stats">
 <div><strong>11 / 11</strong><span>of blood's published examples ported, with the same assertions.</span></div>
 <div><strong>26, 20, 34, 56 ms</strong><span>blood's four concurrency timelines, reproduced to the millisecond.</span></div>
-<div><strong>6</strong><span>derives in the compiler: Json, SoA, Cli, Url, Draw and Show. the model checker, the property tester, the task runner, the effect handlers and a 32-byte vector are in the standard library.</span></div>
+<div><strong>6</strong><span>derives in the compiler: Json, SoA, Cli, Url, Draw and Show. a program writes more as templates. the model checker, the property tester, the task runner, the effect handlers and a 32-byte vector are in the standard library.</span></div>
 <div><strong>542 / 555</strong><span>lines of flow against lines of blood for the same eleven examples. the first ports took 1,595. four ports are shorter than blood's, and six more are within three lines.</span></div>
-<div><strong>5</strong><span>programs past the originals, two of them on a <code>flow</code> block.</span></div>
+<div><strong>6</strong><span>programs past the originals, two of them on a <code>flow</code> block.</span></div>
 <div><strong>4 of 7</strong><span>of blood's benchmarks run in flow. two match blood's margin over the same rival, one is level with the rival, one is behind it.</span></div>
 </div>
 
 ## metaprogramming
 
 Blood: "`@derive` calls a Blood function to generate code at compile time."
-Flow has six derives, and they are built into the compiler: `Json`, `SoA`,
-`Cli`, `Url`, `Draw` and `Show`. A Flow program cannot yet write its own.
+Flow has six derives built into the compiler: `Json`, `SoA`, `Cli`, `Url`,
+`Draw` and `Show`. A program adds its own with `derive Name { }`, a template
+that is written out once for each struct that names it.
 
 ### json
 
@@ -978,7 +979,7 @@ tracked in [#2199](https://github.com/flooooooooooow/flow/issues/2199).
 
 ## what flow adds
 
-Five more programs in `examples/blood/` take the same subjects further.
+Six more programs in `examples/blood/` take the same subjects further.
 Two of them use a form Blood's examples have no counterpart for: a system
 that changes over time is a `flow` block, and the compiler writes the
 integrator.
@@ -1026,6 +1027,21 @@ flow Chamber {
 }
 ```
 
+`derive_your_own.flow` writes three derives as templates: a CSV header and
+row, field by field equality, and the names of the fields in which two
+values differ. Two structs use them.
+
+```flow ignore="excerpt; tests/scripts/blood_examples.flow compiles and runs the file" from="examples/blood/derive_your_own.flow"
+# The names of the fields in which two values differ.
+derive Diff {
+    function $Name_diff(a: $Name, b: $Name) -> string {
+        let mut names: string = ""
+        $each { if !same(a.$field, b.$field) { names = names + " $field" } }
+        return names
+    }
+}
+```
+
 The other three: `vault_proved.flow` gives the vault to the model checker and
 proves the fixed version over every reachable state. `mirror_outages.flow`
 runs the four concurrency rules against all sixteen outages. `note_crashes.flow`
@@ -1036,7 +1052,7 @@ tears the note.
 
 | Blood | Flow today |
 | --- | --- |
-| `@derive(...)` calls a Blood function at compile time | Six derives built into the compiler: `Json`, `SoA`, `Cli`, `Url`, `Draw`, `Show` |
+| `@derive(...)` calls a Blood function at compile time | Six derives built into the compiler, and `derive Name { }` templates a program writes. A template repeats text for each field of a struct and cannot compute |
 | Enums with payloads, generic `Option<T>` | Enums with payloads and type parameters. `std.sum` has `Option<T>` and `Result<T, E>` |
 | `let .Some(d) = ... else`, `?` | `let Option.Some(d) = ... else { }`, and `?` on an `Ok` or a `Some` |
 | `test "..." (seed, random)` in the test runner | `test "..." (random: ptr<Tape>)` in `flow test`, with shrinking. The seed comes from the environment |
@@ -1051,8 +1067,8 @@ Each row is tracked in [#2199](https://github.com/flooooooooooow/flow/issues/219
 
 ## when blood is the better choice
 
-Choose Blood today for code that writes its own derives, or needs a lifetime
-check on views. Those are in its language. Blood is in early pre-alpha, and its site says there is no backward
+Choose Blood today for a derive that has to compute over a type, or for a
+lifetime check on views. Those are in its language. Blood is in early pre-alpha, and its site says there is no backward
 compatibility before 1.0.
 
 Choose Flow for systems that evolve in time (dynamics, control, DSP, fields),
