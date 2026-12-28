@@ -45,6 +45,14 @@ line counts as they fall.
      member table (`type_member_table` already exists).
    - Recommended: A first. It needs no compile-time evaluator and each derive
      can ship alone. B waits on a decision about compile-time execution.
+   - Done under the owner's decision above: A, with six built-in derives,
+     and a narrow form of B that needs no evaluator. `derive Name { }` is a
+     template whose text is written after each struct that names it, with
+     `$Name`, `$count` and `$each { }` over the fields
+     (`compiler/src/derive.flow`). A template picks behaviour by field type
+     through overloads. Open for the owner: templates on enums, a
+     conditional on a field's type or attribute, and derives that run Flow
+     code at compile time.
 2. **Refinement types.** `type Month = u8 where self >= 1 && self <= 12`.
    - Option A: integer range refinements only. A literal outside the range is
      a type error, `match` exhaustiveness uses the range, and a

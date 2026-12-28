@@ -1,0 +1,104 @@
+# Derive templates (`derive Name { }`, compiler/src/derive.flow): what the
+# compiler says about a template it cannot write out, and which templates
+# a module can reach.
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+const TAIL: string = "\nfunction main() -> i32 {\n    return 0\n}\n"
+
+# Compile `text` as a program. Returns the status.
+function compile_text(name: string, text: string) -> i32 {
+    let stem: string = "derive_templates_probe_" + name
+    let path: string = t_tmp() + "/" + stem + ".flow"
+    if not write_text(path, text + TAIL) {
+        return 0 - 1
+    }
+    let argv: ptr<ProcStrs> = s_words("./flow compile")
+    sl_push(argv, path)
+    let rc: i32 = t_run_argv(argv)
+    # `flow compile` writes the program and its C under build/.
+    rm_rf("build/" + stem)
+    rm_rf("build/" + stem + ".c")
+    rm_rf("build/" + stem + ".link_trim.err")
+    return rc
+}
+
+function rejected(name: string, text: string, message: string) -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    let rc: i32 = compile_text(name, text)
+    if rc == 0 {
+        outln(name + ": the compiler accepted the program")
+        return T_FAIL
+    }
+    if not a_file_contains(t_out(), message) and not a_file_contains(t_err(), message) {
+        outln(name + ": the output does not say: " + message)
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function accepted(name: string, text: string) -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    if compile_text(name, text) != 0 {
+        outln(name + ": the compiler refused the program")
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+const GOOD: string = "derive Count {\n    function $Name_count() -> i32 { return $count }\n}\n\n@derive(Count)\nstruct P { a: i32, b: i32 }\n"
+
+function check_unknown_name() -> i32 {
+    return rejected("unknown_name", "@derive(Missing)\nstruct P { a: i32 }\n", "and the templates declared with `derive Name { }`")
+}
+
+function check_field_outside_each() -> i32 {
+    return rejected("field_outside_each", "derive Bad {\n    function $Name_bad() -> string { return \"$field\" }\n}\n\n@derive(Bad)\nstruct P { a: i32 }\n", "go inside $each { }")
+}
+
+function check_unknown_placeholder() -> i32 {
+    return rejected("unknown_placeholder", "derive Bad {\n    function $Name_bad() -> i32 {\n        $each { let x: i32 = $nope }\n        return 0\n    }\n}\n\n@derive(Bad)\nstruct P { a: i32 }\n", "the placeholders are $Name, $count, $each { }")
+}
+
+function check_template_on_enum() -> i32 {
+    return rejected("on_enum", "derive Count {\n    function $Name_count() -> i32 { return $count }\n}\n\n@derive(Count)\nenum Colour { Red, Green }\n", "@derive on an enum takes Draw and Show")
+}
+
+# The fixture exports `Total` and keeps `Hidden` to itself.
+function check_private_template_stays_private() -> i32 {
+    let head: string = "import \"tests/fixtures/derive_template/shapes.flow\"\n\n"
+    let got: i32 = accepted("imported_exported", head + "@derive(Total)\nstruct P { a: i32, b: f64 }\n")
+    if got != T_PASS {
+        return got
+    }
+    return rejected("imported_private", head + "@derive(Hidden)\nstruct P { a: i32 }\n", "and the templates declared with `derive Name { }`")
+}
+
+# A template that no struct uses is still taken out of the program.
+function check_unused_template() -> i32 {
+    return accepted("unused", "derive Idle {\n    function $Name_idle() -> i32 { return $count }\n}\n")
+}
+
+function main() -> i32 {
+    t_begin("derive_templates")
+    t_end("well_formed", accepted("well_formed", GOOD))
+    t_end("unknown_name", check_unknown_name())
+    t_end("field_outside_each", check_field_outside_each())
+    t_end("unknown_placeholder", check_unknown_placeholder())
+    t_end("template_on_enum", check_template_on_enum())
+    t_end("private_template_stays_private", check_private_template_stays_private())
+    t_end("unused_template", check_unused_template())
+    t_done()
+    return 0
+}

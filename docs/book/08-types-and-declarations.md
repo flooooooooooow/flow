@@ -422,8 +422,63 @@ small as they can be. `Action_show` returns `Deposit(1)` or `Lock`, and
 `Show` on a struct returns `Vault { balance: 0, locked: false }`.
 
 The generated functions call `lib/stdlib/derive.flow`, which the compiler
-imports for a file that derives. Arrays, generic structs and derives written
-in Flow are not supported.
+imports for a file that derives. Arrays and generic structs are not
+supported.
+
+#### A derive of your own
+
+`derive Name { }` declares a derive as a template. `@derive(Name)` on a
+struct writes the template's text after the struct, with its placeholders
+filled in.
+
+```flow
+extern {
+    function strcmp(a: string, b: string) -> i32
+}
+
+derive Equal {
+    function $Name_equal(a: $Name, b: $Name) -> bool {
+        return $each { same(a.$field, b.$field) $sep(and) }
+    }
+}
+
+function same(a: string, b: string) -> bool { return strcmp(a, b) == 0 }
+function same(a: i32, b: i32) -> bool { return a == b }
+
+@derive(Equal)
+struct Moon {
+    name: string,
+    radius_km: i32
+}
+
+function derive_your_own() -> i32 {
+    let a: Moon = Moon { name: "Io", radius_km: 1822 }
+    let b: Moon = Moon { name: "Europa", radius_km: 1561 }
+    if !Moon_equal(a, a) or Moon_equal(a, b) {
+        return 1
+    }
+    return 0
+}
+```
+
+| Placeholder | Stands for |
+| --- | --- |
+| `$Name` | The struct's name |
+| `$count` | How many fields it has |
+| `$each { ... }` | The text between the braces, once for each field |
+| `$field`, `$type`, `$index` | Inside `$each`: the field's name, its type and its number from 0 |
+| `$sep(text)` | Inside `$each`: `text`, left out for the last field |
+| `$$` | A dollar sign |
+
+A placeholder ends where its word ends, so `$Name_equal` is `Moon_equal`.
+Placeholders are filled in inside string literals too. A template cannot ask
+what a field's type is. It calls a function that has one definition for each
+type, `same` above, and the call picks the definition.
+
+`export derive` makes the template usable in a module that imports the file.
+A template goes on a struct, and can sit beside built-in derives:
+`@derive(Json, Equal)`. The text is written on the struct's last line, so a
+type error inside it is reported there.
 
 ## 8.8 Generics
 
