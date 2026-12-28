@@ -413,8 +413,9 @@ function sd_render(root: string) -> ptr<WBuf> {
     wb_line(b, "")
     wb_line(b, "> Auto-generated from `lib/stdlib/` by `./flow tool gen_stdlib_docs`. Per-function docs come from `#` comments immediately above each `export function`.")
     wb_line(b, "")
-    wb_line(b, "**" + ft_itoa(ft_list_len(files)) + "** modules scanned.")
-    wb_line(b, "")
+    # The page carries no module count. A count is one line that every new
+    # module changes: two pull requests that each add a module change it to
+    # the same number, merge without a conflict, and leave it one short.
     wb_line(b, "## Modules")
     wb_line(b, "")
     let mut f: i32 = 0
