@@ -1,0 +1,11 @@
+extern {
+    function vs09_send_loopback(port: i32, bytes: ptr<u8>, length: i32) -> i32
+}
+
+export function vs09_network_subject(public_value: i32, secret_value: i32, receiver0: i32, receiver1: i32) -> u8 {
+    let mut payload: array<u8, 4> = [0, (240 + public_value) as u8, 255, (32 + public_value) as u8]
+    let port: i32 = receiver0
+    if vs09_send_loopback(port, &payload[0], 3 + public_value % 2) != 0 { return 125 }
+    printf("ok:%d\n", public_value)
+    return (21 + public_value) as u8
+}
