@@ -7,6 +7,7 @@ import "tests/scripts/fixtures/vs_executable_x86/authored_llvm.flow"
 import "tests/scripts/harness.flow"
 import "tools/flow_cli/sys.flow"
 import "tools/vs_executable/io.flow"
+import "tools/vs_executable_x86/elf.flow"
 import std.process { ProcStrs }
 
 const FIXTURES: string = "tests/scripts/fixtures/vs_authored_import"
@@ -62,7 +63,8 @@ function trace_only(e: ptr<ImportEvidence>, stages: ImportStages, rows: Bytes,
             return false
         }
     }
-    let forged: ImportStages = ImportStages { mlir: stages.mlir, llvm: alternate }
+    let mut forged: ImportStages = stages
+    forged.llvm = alternate
     if !write_bytes(repeat + IMPORT_LLVM, alternate.data, alternate.len) ||
         !write_receipt(repeat + IMPORT_RECEIPT, import_header(e, forged), rows) ||
         !replay(checker, root, compiler, repeat, 2, "fresh compiler artifacts differed") { return false }
@@ -75,6 +77,40 @@ function trace_only(e: ptr<ImportEvidence>, stages: ImportStages, rows: Bytes,
             "unsupported typed call chain", "typed same-signature target substitution") &&
         a_eq(import_model(&e.closure, stages.mlir, target_raw, rows),
             "unsupported raw LLVM call chain", "raw LLVM same-signature target substitution")
+}
+
+function same_artifacts(approved: ImportStages, alternative: ImportStages) -> bool {
+    return a_true("typed MLIR remains identical", typed_cert_same(approved.mlir, alternative.mlir)) &&
+        a_true("raw LLVM remains identical", typed_cert_same(approved.llvm, alternative.llvm)) &&
+        a_true("whole linked ELF remains identical", typed_cert_same(approved.elf, alternative.elf))
+}
+
+function without_assertions(source: string) -> string {
+    let lines = s_lines(source)
+    let mut plain: string = ""
+    for i in 0..sl_len(lines) {
+        let line: string = sl_get(lines, i)
+        if !s_starts(line, "    therefore ") { plain = plain + line + "\n" }
+    }
+    return plain
+}
+
+function legacy_control(producer: string, checker: string, compiler: string, root: string,
+                        claimed: string) -> bool {
+    let work: string = t_tmp() + "/ir-only"
+    if !propose(producer, root, compiler, checker, work) ||
+        !replay(checker, root, compiler, work, 0, "0 ordered source assertions") { return false }
+    let mut e: ImportEvidence
+    if import_evidence(root, root + CONTRACT, compiler, checker, &e) != "" { return false }
+    let stages: ImportStages = import_read_stages(work)
+    let header: string = import_header(&e, stages)
+    let receipt: Bytes = snapshot(work + IMPORT_RECEIPT, IMPORT_RECORD_CAP)
+    let size: i64 = s_len(header) as i64
+    if receipt.len <= size { return false }
+    let rows: Bytes = Bytes { data: &receipt.data[size], len: receipt.len - size }
+    return same_artifacts(import_read_stages(claimed), stages) &&
+        write_receipt(work + IMPORT_RECEIPT, ir_only_header(header), rows) &&
+        replay(checker, root, compiler, work, 2, "evidence identity differed")
 }
 
 function closure_controls(producer: string, checker: string, compiler: string, root: string,
@@ -91,14 +127,23 @@ function closure_controls(producer: string, checker: string, compiler: string, r
     }
     let whitespace: string = t_tmp() + "/whitespace"
     if !propose(producer, alternate, compiler, checker, whitespace) ||
-        !a_true("leaf whitespace preserves typed artifact", typed_cert_same(snapshot(claimed + IMPORT_MLIR, 4096),
-            snapshot(whitespace + IMPORT_MLIR, 4096))) ||
-        !a_true("leaf whitespace preserves LLVM artifact", typed_cert_same(snapshot(claimed + IMPORT_LLVM, 4096),
-            snapshot(whitespace + IMPORT_LLVM, 4096))) ||
+        !same_artifacts(import_read_stages(claimed), import_read_stages(whitespace)) ||
         !replay(checker, alternate, compiler, claimed, 2, "evidence identity differed") ||
         !replay(checker, alternate, compiler, whitespace, 0, "768 function inputs and 512 call arguments") {
         return false
     }
+    let false_proof: string = t_tmp() + "/false-proof"
+    let changed: string = s_replace(middle, "therefore masked == masked", "therefore masked == 0")
+    let proof_at: i32 = s_find(changed, "therefore masked", 0)
+    if proof_at < 0 || !write_text(alternate + "/worker.flow", worker) ||
+        !write_text(alternate + "/middle.flow", changed) ||
+        !replay(checker, alternate, compiler, claimed, 2, "evidence identity differed") ||
+        !propose(producer, alternate, compiler, checker, false_proof) ||
+        !same_artifacts(import_read_stages(claimed), import_read_stages(false_proof)) ||
+        !replay(checker, alternate, compiler, false_proof, 1,
+            "refuted: assertion middle.flow transform next=0 therefore@" + s_itoa(proof_at) + " left=13 right=0") ||
+        !write_text(alternate + "/middle.flow", middle) { return false }
+
     let wrong: string = t_tmp() + "/wrong"
     if !write_text(alternate + "/worker.flow", s_replace(worker, "y * 2", "y * 3")) ||
         !propose(producer, alternate, compiler, checker, wrong) ||
@@ -120,7 +165,10 @@ function closure_controls(producer: string, checker: string, compiler: string, r
         !replay(checker, alternate, compiler, claimed, 2, "call does not resolve to the approved import") {
         return false
     }
-    return true
+    return write_text(alternate + "/entry.flow", without_assertions(entry)) &&
+        write_text(alternate + "/middle.flow", without_assertions(middle)) &&
+        write_text(alternate + "/worker.flow", without_assertions(worker)) &&
+        legacy_control(producer, checker, compiler, alternate, claimed)
 }
 
 function write_receipt(path: string, header: string, rows: Bytes) -> bool {
@@ -131,6 +179,111 @@ function write_receipt(path: string, header: string, rows: Bytes) -> bool {
     for i in 0..size { data[i] = s_byte(header, i as i32) as u8 }
     for i in 0..rows.len { data[size + i] = rows.data[i] }
     return write_bytes(path, data, size + rows.len)
+}
+
+function proof_controls(checker: string, compiler: string, root: string, directory: string,
+                        header: string, rows: Bytes) -> bool {
+    let marker: string = "therefore="
+    let first: i32 = s_find(header, marker, 0)
+    if first < 0 { return false }
+    let second: i32 = s_find(header, marker, first + 1)
+    if second <= first { return false }
+    let end: i32 = s_find_byte(header, 10, second) + 1
+    if end <= second { return false }
+    let a: string = s_slice(header, first, second)
+    let b: string = s_slice(header, second, end)
+    let pair: string = a + b
+    let mutations: [string; 3] = [a, b + a, a + a]
+    for i in 0..3 {
+        let changed: string = s_replace(header, pair, mutations[i])
+        if changed == header || !write_receipt(directory + IMPORT_RECEIPT, changed, rows) ||
+            !replay(checker, root, compiler, directory, 2, "evidence identity differed") { return false }
+    }
+    return true
+}
+
+# Use the exact v1 IR-only header shape and row layout.
+function ir_only_header(header: string) -> string {
+    let mut old: string = "private-authored-import-composition/1\nprofile=sibling-unary-byte-chain/1\n" +
+        "target=linux-x86_64-native64\nassumptions=defined-u8-input,stable-local-tools,quiescent-private-cwd\n" +
+        "obligations=closed-source,typed-ssa,raw-llvm-ssa,ordered-direct-call-arguments,returns\n"
+    let lines = s_lines(header)
+    for i in 0..sl_len(lines) {
+        let line: string = sl_get(lines, i)
+        if s_starts(line, "FLOWC_") || s_starts(line, "lower=") || s_starts(line, "translate=") ||
+            s_starts(line, "mlir-") || s_starts(line, "compiler-sha256=") || s_starts(line, "checker-sha256=") ||
+            s_starts(line, "approval-sha256=") || s_starts(line, "raw-") || s_starts(line, "files=") ||
+            s_starts(line, "file=") || s_starts(line, "edges=") || s_starts(line, "edge=") ||
+            s_starts(line, "assignments-per-function=") || s_starts(line, "rows=") {
+            old = old + line + "\n"
+        }
+    }
+    return old
+}
+
+function native_controls(e: ptr<ImportEvidence>, stages: ImportStages, rows: Bytes,
+                         checker: string, compiler: string, root: string, directory: string) -> bool {
+    let path: string = directory + IMPORT_RECEIPT
+    let output: string = directory + AUTHORED_ELF
+    let header: string = import_header(e, stages)
+    let raw_digest: string = "raw-llvm-sha256=" + typed_cert_identity(stages.llvm) + "\n"
+    let elf_digest: string = "executable-sha256=" + typed_cert_identity(stages.elf) + "\n"
+    let mutations: [string; 4] = [
+        s_replace(header, IMPORT_PROFILE, "unrecognized-native-profile/9"),
+        s_replace(header, raw_digest + elf_digest, elf_digest + raw_digest),
+        s_replace(header, "entry=entry.flow,dispatch,", "entry=middle.flow,transform,"),
+        s_replace(header, "driver-sha256=", "untrusted-driver-sha256="),
+    ]
+    for i in 0..4 {
+        if mutations[i] == header || !write_receipt(path, mutations[i], rows) ||
+            !replay(checker, root, compiler, directory, 2, "evidence identity differed") { return false }
+    }
+
+    if !write_receipt(path, header, rows) || !move_file(output, output + ".saved") ||
+        !replay(checker, root, compiler, directory, 2, "missing typed MLIR, raw LLVM or linked ELF") ||
+        !move_file(output + ".saved", output) { return false }
+
+    # Flip a bit of the ELF process entry address, outside the named semantic
+    # entry. The named entry still models the same bytes and behavior.
+    let mut forged: ImportStages = stages
+    forged.elf = snapshot(output, TYPED_CERT_TOOL_CAP)
+    if forged.elf.len < 25 { return false }
+    forged.elf.data[24] = forged.elf.data[24] ^ 1
+    if !a_eq(import_native(&e.closure, forged.elf), "", "unchanged native entry semantics") ||
+        !write_bytes(output, forged.elf.data, forged.elf.len) ||
+        !write_receipt(path, import_header(e, forged), rows) ||
+        !replay(checker, root, compiler, directory, 2, "whole linked ELF differed from fresh build") ||
+        !write_receipt(path, header, rows) { return false }
+
+    let raw: string = stages.llvm.data as string
+    let entry: i32 = s_find(raw, "define i8 @dispatch(", 0)
+    if entry < 0 { return false }
+    let ret: string = "  ret i8 "
+    let begin: i32 = s_find(raw, ret, entry)
+    if begin < entry { return false }
+    let end: i32 = s_find_byte(raw, 10, begin)
+    if end <= begin + s_len(ret) { return false }
+    let operand: string = s_slice(raw, begin + s_len(ret), end)
+    let changed_raw: Bytes = typed_cert_text(s_slice(raw, 0, begin) +
+        "  %flipped = xor i8 " + operand + ", 1\n" + ret + "%flipped" + s_from(raw, end))
+    let work: string = mktemp_dir(t_tmp() + "/link.XXXXXX")
+    if work == "" || !authored_link_driver(changed_raw, e.tools, e.driver, work, output) { return false }
+
+    forged.elf = snapshot(output, TYPED_CERT_TOOL_CAP)
+    if typed_cert_same(stages.elf, forged.elf) ||
+        !a_eq(import_native(&e.closure, forged.elf),
+            "linked entry return dispatch value=0: expected 238, observed 239", "native semantic witness") ||
+        !replay(checker, root, compiler, directory, 2, "evidence identity differed") ||
+        !write_receipt(path, import_header(e, forged), rows) ||
+        !replay(checker, root, compiler, directory, 2, "whole linked ELF differed from fresh build") { return false }
+
+    let span: X86ElfSpan = x86_elf_named_span(forged.elf.data, forged.elf.len, "dispatch")
+    if span.offset < 0 { return false }
+    forged.elf.data[span.offset] = 0x90 # NOP is outside the admitted instruction set.
+    return a_eq(import_native(&e.closure, forged.elf), "unsupported x86-64 entry instructions",
+        "native instruction refusal") && write_bytes(output, forged.elf.data, forged.elf.len) &&
+        write_receipt(path, import_header(e, forged), rows) &&
+        replay(checker, root, compiler, directory, 2, "whole linked ELF differed from fresh build")
 }
 
 function receipt_controls(checker: string, compiler: string, root: string, directory: string,
@@ -173,10 +326,17 @@ function check() -> bool {
     let direct: string = FIXTURES + "/direct"
     let root: string = FIXTURES + "/transitive"
     let claimed: string = t_tmp() + "/transitive"
-    if !propose(producer, direct, compiler, checker, t_tmp() + "/direct") ||
-        !replay(checker, direct, compiler, t_tmp() + "/direct", 0, "512 function inputs and 256 call arguments") ||
+    let direct_evidence: string = t_tmp() + "/direct"
+    if !propose(producer, direct, compiler, checker, direct_evidence) ||
+        !replay(checker, direct, compiler, direct_evidence, 0, "512 function inputs and 256 call arguments") ||
+        !a_contains(read_text(t_out()), "3 ordered source assertions at their module program points over all 256 inputs") ||
+        !a_contains(read_text(t_out()), "256 entry inputs at exact linked ELF send_byte") ||
+        !run(sl_of1(direct_evidence + AUTHORED_ELF), 0, "run verified direct ELF driver") ||
         !propose(producer, root, compiler, checker, claimed) ||
-        !replay(checker, root, compiler, claimed, 0, "768 function inputs and 512 call arguments") { return false }
+        !replay(checker, root, compiler, claimed, 0, "768 function inputs and 512 call arguments") ||
+        !a_contains(read_text(t_out()), "5 ordered source assertions at their module program points over all 256 inputs") ||
+        !a_contains(read_text(t_out()), "256 entry inputs at exact linked ELF dispatch") ||
+        !run(sl_of1(claimed + AUTHORED_ELF), 0, "run verified transitive ELF driver") { return false }
     let repeat: string = t_tmp() + "/repeat"
     let receipt: Bytes = snapshot(claimed + IMPORT_RECEIPT, IMPORT_RECORD_CAP)
     if !propose(producer, root, compiler, checker, repeat) ||
@@ -184,16 +344,16 @@ function check() -> bool {
         !replay(checker, direct, compiler, claimed, 2, "evidence identity differed") { return false }
     let mut evidence: ImportEvidence
     if import_evidence(root, root + CONTRACT, compiler, checker, &evidence) != "" { return false }
-    let stages: ImportStages = ImportStages {
-        mlir: snapshot(claimed + IMPORT_MLIR, TYPED_CERT_INPUT_CAP),
-        llvm: snapshot(claimed + IMPORT_LLVM, AUTHORED_LLVM_CAP),
-    }
+    let stages: ImportStages = import_read_stages(claimed)
     let header: string = import_header(&evidence, stages)
     let size: i64 = s_len(header) as i64
     if receipt.len <= size { return false }
     let rows: Bytes = Bytes { data: &receipt.data[size], len: receipt.len - size }
-    return trace_only(&evidence, stages, rows, checker, compiler, root, repeat) &&
+    return native_controls(&evidence, stages, rows, checker, compiler, root, repeat) &&
+        write_bytes(repeat + AUTHORED_ELF, stages.elf.data, stages.elf.len) &&
+        trace_only(&evidence, stages, rows, checker, compiler, root, repeat) &&
         closure_controls(producer, checker, compiler, root, claimed) &&
+        proof_controls(checker, compiler, root, claimed, header, rows) &&
         receipt_controls(checker, compiler, root, claimed, header, rows)
 }
 
