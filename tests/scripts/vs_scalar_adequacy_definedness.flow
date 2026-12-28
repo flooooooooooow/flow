@@ -1,0 +1,33 @@
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+function check(pre: string, post: string, status: i32, expected: string) -> i32 {
+    let argv: ptr<ProcStrs> = sl_of3("./flow", "tool", "vs_scalar_contract")
+    sl_push(argv, "adequacy")
+    sl_push(argv, pre)
+    sl_push(argv, post)
+    let rc: i32 = t_run_argv(argv)
+    let report: string = read_text(t_out())
+    if !a_eq_int(rc, status, "exit status") || !a_true("stdout contains the line [" + expected + "]", has_line(report, expected)) {
+        println(report)
+        println(read_text(t_err()))
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("vs_scalar_adequacy_definedness")
+
+    # The added conjunct is true wherever defined. Its denominator is zero
+    # only at (255, 255), after output 0 has already been found for input 255.
+    let late_undefined: string = "x1 0 == 1 1 x0 255 / x1 255 / * - / 1 == and"
+    t_start()
+    t_end("total_unique", check("true", "x1 0 ==", 0, "bounded: 256 admitted inputs, 256 permitted pairs"))
+    t_start()
+    t_end("undefined_outside_pre", check("x0 255 == not", late_undefined, 0, "bounded: 255 admitted inputs, 255 permitted pairs"))
+    t_start()
+    t_end("undefined_at_last_pair", check("true", late_undefined, 1, "refuted: undefined POST x0=255 x1=255"))
+    t_done()
+    return 0
+}
