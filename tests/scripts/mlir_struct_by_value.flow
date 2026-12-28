@@ -1,0 +1,30 @@
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+# Structs passed to C by value on the MLIR path, compiled ahead of time and in
+# memory.
+
+function check(verb: string) -> i32 {
+    if t_run_argv(sl_of3("./flow", "mlir-lower", "--tools")) != 0 {
+        return t_skip("MLIR execution requires mlir-opt and mlir-translate")
+    }
+    let c: ptr<ProcCmd> = cmd(sl_of3(t_root() + "/flow", verb, "--backend=mlir"))
+    proc_arg(c, t_root() + "/tests/scripts/fixtures/mlir_struct_by_value.flow")
+    cmd_cwd(c, t_root())
+    if t_run(c) != 0 {
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("mlir_struct_by_value")
+    t_start()
+    t_end("run", check("run"))
+    t_start()
+    t_end("jit", check("jit"))
+    t_done()
+    return 0
+}
