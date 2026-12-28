@@ -250,6 +250,7 @@ function compile_wasm(c_file: string, out_dir: string, name: string) -> bool {
     ft_list_push(args, "-s")
     ft_list_push(args, "ALLOW_MEMORY_GROWTH=1")
     ft_list_push(args, "-O3")
+    ft_list_push(args, "-fwrapv")
     let mut cmd: string = "emcc"
     let mut i: i32 = 0
     while i < ft_list_len(args) {
