@@ -746,10 +746,13 @@ function en_arms(src: ptr<u8>, s: i32, stop: i32, a: ptr<EnumArms>) -> bool {
             a[0].be[k] = scan_close(src, b, stop) - 1
             i = a[0].be[k] + 1
         } else {
-            # One statement: to the end of its line.
+            # One statement: to the end of its line, or the comment there.
             let mut e: i32 = b
             while e < stop and src[e] != 10 and src[e] != 44 {
                 let q: i32 = scan_opaque_end(src, e, stop)
+                if q > e and src[e] == 35 {
+                    break
+                }
                 if src[e] == 61 and e + 1 < stop and src[e + 1] == 62 and a[0].run_on == 0 {
                     a[0].run_on = b
                 }

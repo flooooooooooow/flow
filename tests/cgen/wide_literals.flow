@@ -1,0 +1,22 @@
+# A product of plain numbers is worked out in the type it is wanted as.
+const DAY: i64 = 24 * 3600 * 1000000
+struct Span { ns: i64 }
+function twice(a: i64) -> i64 { return a * 2 }
+function give() -> i64 { return 3000000 * 3000000 }
+function main() -> i32 {
+    let big: i64 = 3000000 * 3000000
+    println(big, DAY)
+    let s = Span { ns: 1 << 40 }
+    println(s.ns, twice(65536 * 65536), give())
+    let mut t: i64 = 5
+    t = 4000000 * 1000
+    t += 4000000 * 1000
+    println(t, t > 2000000 * 2000, t - 4000000 * 1000)
+    let real: f64 = 3000000 * 3000000
+    println(real)
+    let small: i64 = 3 * 4 - 20
+    println(small)
+    let kept: i32 = 7 * 6
+    println(kept)
+    return 0
+}

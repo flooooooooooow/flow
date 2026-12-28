@@ -11823,7 +11823,8 @@ function mlg_emit_let_uninit(m: ptr<Mlg>, st: i32, ty: i32) {
     let v: i32 = mlg_new_val(m, mt)
     mlg_line(m)
     mlg_v(m, v)
-    mlg_s(m, " = llvm.mlir.undef : ")
+    # A number, a bool or a pointer starts at zero.
+    mlg_s(m, if mlg_is_struct_mt(mt) == 1 { " = llvm.mlir.undef : " } else { " = llvm.mlir.zero : " })
     mlg_put_type(m, mt)
     mlg_nl(m)
     let ul: i32 = mlg_add_local(m, mlg_ns(m, st), mlg_ne(m, st), mt, ty, v)
@@ -25015,7 +25016,7 @@ function mlg_gpu_stmt(m: ptr<Mlg>, st: i32) {
         let mut dt: i32 = 0
         if mlg_kind(m, anno) == AST_TYPE {
             dt = mlg_gpu_type_of(m, anno)
-        } elif mlg_span_is(m, mlg_ns(m, anno), mlg_ne(m, anno), "f64") == 1 {
+        } elif anno != AST_NONE and mlg_span_is(m, mlg_ns(m, anno), mlg_ne(m, anno), "f64") == 1 {
             dt = GT_F64
         }
         if mlg_gpu_is_float(dt) == 1 {

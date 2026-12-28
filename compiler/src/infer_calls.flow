@@ -26,7 +26,7 @@ import .ast {
 }
 import .token {
     TOK_IN, TOK_MINUS, TOK_PLUS, TOK_STAR, TOK_AMP, TOK_BANG, TOK_EQEQ, TOK_NE, TOK_LT, TOK_LE, TOK_GT, TOK_GE,
-    TOK_AMPAMP, TOK_BARBAR
+    TOK_AMPAMP, TOK_BARBAR, TOK_SHL
 }
 import .src_scan {
     scan_operand_start, scan_text, scan_ident_end, scan_skip, scan_angle_end, scan_before, scan_close, scan_is_space, scan_word_is
@@ -1154,7 +1154,8 @@ function ic_let_type(m: ptr<CallMods>, e: i32) -> string {
     } elif kind == AST_STRUCT_LIT {
         # The C backend finds the fields of a generic struct by the type.
         let made: string = ic_expr(m, e, 0)
-        return if sem_s_byte(made, sem_s_len(made) - 1) == 62 { made } else { "" }
+        let n: i32 = sem_s_len(made)
+        return if n > 0 and sem_s_byte(made, n - 1) == 62 { made } else { "" }
     } elif kind != AST_CALL and kind != AST_INDEX and kind != AST_FIELD_ACCESS and kind != AST_TRY and kind != AST_UNARY and kind != AST_IF_EXPR {
         return ""
     }
@@ -1321,13 +1322,87 @@ function ic_try(m: ptr<CallMods>, e: i32, w: ptr<IcEdits>) {
 
 # --- Wanted types ---------------------------------------------------------------
 
+# The value of e, made of integer literals. *wide is 1 when it, or a part of
+# it, does not fit an i32.
+function ic_fold(m: ptr<CallMods>, e: i32, wide: ptr<i32>) -> i64 {
+    let n: AstNode = m[0].arena[0].nodes[e]
+    let mut v: i64 = 0
+    if n.kind == AST_INT {
+        let src: ptr<u8> = m[0].src[0]
+        let hex: bool = n.end > n.start + 2 and src[n.start] == 48 and (src[n.start + 1] == 120 or src[n.start + 1] == 88)
+        let mut i: i32 = if hex { n.start + 2 } else { n.start }
+        while i < n.end {
+            let c: i32 = src[i] as i32
+            let digit: i32 = if c >= 97 { c - 87 } else { if c >= 65 { c - 55 } else { c - 48 } }
+            v = v * (if hex { 16 as i64 } else { 10 as i64 }) + digit as i64
+            i = i + 1
+        }
+    } elif n.kind == AST_UNARY {
+        v = 0 - ic_fold(m, n.a, wide)
+    } else {
+        let a: i64 = ic_fold(m, n.a, wide)
+        let b: i64 = ic_fold(m, n.b, wide)
+        if n.ival == TOK_PLUS {
+            v = a + b
+        } elif n.ival == TOK_MINUS {
+            v = a - b
+        } elif n.ival == TOK_STAR {
+            v = a * b
+        } elif n.ival == TOK_SHL and b >= 0 and b < 63 {
+            v = a << b
+        } else {
+            # No other operator makes a number larger.
+            v = a
+        }
+    }
+    if v > 2147483647 or v < 0 - 2147483647 - 1 {
+        wide[0] = 1
+    }
+    return v
+}
+
+# Whether e is worked out from integer literals and needs more than an i32.
+function ic_is_wide(m: ptr<CallMods>, e: i32) -> bool {
+    if e == AST_NONE or e < 0 or m[0].arena[0].nodes[e].kind != AST_BINOP or ic_literal(m, e) != 1 {
+        return false
+    }
+    let wide: array<i32, 1> = [0]
+    ic_fold(m, e, &wide[0] as ptr<i32>)
+    return wide[0] == 1
+}
+
+# `x + 3000000 * 3000000` with x an i64: the number is wanted as one too.
+function ic_want_operand(m: ptr<CallMods>, i: i32) {
+    let n: AstNode = m[0].arena[0].nodes[i]
+    if ic_is_wide(m, n.a) and ic_literal(m, n.b) == 0 {
+        m[0].want[n.a] = ic_expr(m, n.b, 0)
+    }
+    if ic_is_wide(m, n.b) and ic_literal(m, n.a) == 0 {
+        m[0].want[n.b] = ic_expr(m, n.a, 0)
+    }
+}
+
+# Each literal of e as type t.
+function ic_widen(m: ptr<CallMods>, e: i32, t: string, w: ptr<IcEdits>) {
+    let n: AstNode = m[0].arena[0].nodes[e]
+    if n.kind == AST_INT {
+        ic_edit(w, n.start, 0, 0, "(")
+        ic_edit(w, n.end, 0, 0, " as " + t + ")")
+        return
+    }
+    ic_widen(m, n.a, t, w)
+    if n.kind == AST_BINOP {
+        ic_widen(m, n.b, t, w)
+    }
+}
+
 # Only these can use the type they are wanted as.
 function ic_asks(m: ptr<CallMods>, e: i32) -> bool {
     if e == AST_NONE or e < 0 or sem_s_len(m[0].want[e]) > 0 {
         return false
     }
     let kind: i32 = m[0].arena[0].nodes[e].kind
-    if kind == AST_CALL or kind == AST_STRUCT_LIT or kind == AST_IF_EXPR {
+    if kind == AST_CALL or kind == AST_STRUCT_LIT or kind == AST_IF_EXPR or ic_is_wide(m, e) {
         return true
     }
     # A pointer, which becomes a dyn, and a list of them.
@@ -1494,6 +1569,7 @@ function ic_wants(m: ptr<CallMods>) {
             if kind == AST_ARRAY_LIT { ic_want_items(m, i) }
             if kind == AST_STRUCT_LIT { ic_want_fields(m, i) }
             if kind == AST_CALL { ic_want_args(m, i) }
+            if kind == AST_BINOP { ic_want_operand(m, i) }
             i = i + 1
         }
         pass = pass + 1
@@ -1885,6 +1961,10 @@ function ic_names_param(ty: string, b: ptr<Binds>) -> bool {
 # The type parameters of function d as they are written, `<S: Step, T>`.
 function ic_params_text(m: ptr<CallMods>, d: i32) -> string {
     let src: ptr<u8> = m[0].src[0]
+    # A function without a name is a lambda, and holds a number in its place.
+    if m[0].arena[0].nodes[d].name_end <= 0 {
+        return ""
+    }
     let s: i32 = scan_skip(src, m[0].arena[0].nodes[d].name_end, m[0].arena[0].nodes[d].end)
     # Up to the `(` of the parameters: a bound has a `:`.
     let mut e: i32 = s
@@ -2603,6 +2683,14 @@ export function flowc_infer_calls(m: ptr<CallMods>, src: ptr<u8>, n: i32, cap: i
         }
         if kind == AST_FIELD_ACCESS {
             ic_array_len(m, i, w)
+        }
+        if kind == AST_BINOP and ic_is_wide(m, i) {
+            let t: string = m[0].want[i]
+            if sem_s_eq(t, "i64") or sem_s_eq(t, "u64") {
+                ic_widen(m, i, t, w)
+            } elif sem_s_eq(t, "f64") or sem_s_eq(t, "f32") {
+                ic_widen(m, i, "i64", w)
+            }
         }
         if m[0].has_dyn {
             ic_dyn_value(m, i, w)

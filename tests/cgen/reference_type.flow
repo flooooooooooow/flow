@@ -1,0 +1,3 @@
+struct P { x: i32 }
+function set(p: &P) { p.x = 5 }
+function main() -> i32 { return 0 }

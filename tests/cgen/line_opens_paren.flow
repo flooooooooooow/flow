@@ -1,0 +1,23 @@
+# A `(` that starts a line starts a statement.
+struct P { x: i32 }
+function add(a: i32, b: i32) -> i32 { return a + b }
+function main() -> i32 {
+    let mut v = P { x: 1 }
+    let p = &v
+    let q = p
+    (*q).x = 7
+    println(v.x)
+    let mut n = 3
+    let r = &n
+    let k = n
+    (*r) = k + 1
+    println(n)
+    # Inside brackets and after an operator the line goes on.
+    println(add(
+        (1 + 2),
+        (3 + 4)))
+    let sum = 2 *
+        (3 + 4)
+    println(sum)
+    return 0
+}

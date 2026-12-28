@@ -1,0 +1,19 @@
+# A comment may follow an arm that has no braces.
+import std.option { Option }
+function show(a: Option<i32>) {
+    match a {
+        Option.Some(n) => println(n + 1)   # one more, with a comma
+        Option.None => println("none # at all")  # nothing
+    }
+}
+function main() -> i32 {
+    show(Option.Some(41))
+    show(Option.None)
+    let a: Option<i32> = Option.None
+    let v = match a {
+        Option.Some(n) => n     # the number
+        Option.None => -1       # or less
+    }
+    println(v)
+    return 0
+}

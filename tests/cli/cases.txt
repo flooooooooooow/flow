@@ -20,6 +20,7 @@ host_auto_version env=FLOW_HOST=auto -- version
 
 # run
 run_hello -- run tests/cli/fixtures/hello.flow
+run_by_file -- tests/cli/fixtures/hello.flow
 run_exit3 -- run tests/cli/fixtures/exit3.flow
 run_noargs cwd=empty -- run
 run_missing -- run tests/cli/fixtures/missing.flow

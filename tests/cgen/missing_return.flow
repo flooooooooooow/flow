@@ -1,0 +1,12 @@
+function plain(n: i32) -> i32 { if n > 0 { return 1 } }
+function empty() -> i32 { }
+function loops(n: i32) -> i32 { while n > 0 { return n } }
+function left(n: i32) -> i32 { while true { if n > 2 { break } return 1 } }
+function some(n: i32) -> i32 { match n { 1 => { return 1 }, _ => { println(n) } } }
+
+function both(n: i32) -> i32 { if n > 0 { return 1 } else { return 2 } }
+function chain(n: i32) -> i32 { if n > 0 { return 1 } elif n < 0 { return 2 } else { return 3 } }
+function arms(n: i32) -> i32 { match n { 1 => { return 1 }, _ => { return 2 } } }
+function forever(n: i32) -> i32 { while true { if n > 2 { return 1 } } }
+function nested(n: i32) -> i32 { while true { while true { break } } }
+function main() -> i32 { return 0 }

@@ -342,7 +342,7 @@ func.call @fill(%v10) : (!llvm.ptr) -> ()
 %v31 = llvm.load %v30 : !llvm.ptr -> i64
 %v32 = arith.trunci %v31 : i64 to i32
 %v33 = llvm.call @printf(%v22, %v25, %v28, %v32) vararg(!llvm.func<i32 (ptr, ...)>) : (!llvm.ptr, i32, i32, i32) -> i32
-%v34 = llvm.mlir.undef : !llvm.array<2 x i64>
+%v34 = llvm.mlir.zero : !llvm.array<2 x i64>
 llvm.store %v34, %v12 : !llvm.array<2 x i64>, !llvm.ptr
 %v35 = llvm.getelementptr %v10[0, 1] : (!llvm.ptr) -> !llvm.ptr, !llvm.struct<(i32, !llvm.array<2 x i64>, i64, i32)>
 %v36 = arith.constant 16 : i32

@@ -1,0 +1,4 @@
+exit 0
+stdout 42
+stdout none # at all
+stdout -1

@@ -381,11 +381,11 @@ func.func @main() -> i32 {
 %v65 = arith.extsi %v64 : i32 to i64
 %v66 = func.call @flow_mem_malloc(%v65) : (i64) -> !llvm.ptr
 %v67 = arith.constant 0 : i32
-%v68 = arith.constant 4 : i32
-%v69 = arith.extsi %v67 : i32 to i64
-%v70 = arith.extsi %v68 : i32 to i64
-%v71 = llvm.getelementptr %v66[%v69] : (!llvm.ptr, i64) -> !llvm.ptr, f64
-%v72 = arith.subi %v70, %v69 : i64
+%v68 = arith.extsi %v67 : i32 to i64
+%v69 = arith.constant 4 : i32
+%v70 = arith.extsi %v69 : i32 to i64
+%v71 = llvm.getelementptr %v66[%v68] : (!llvm.ptr, i64) -> !llvm.ptr, f64
+%v72 = arith.subi %v70, %v68 : i64
 %v73 = llvm.mlir.undef : !llvm.struct<(!llvm.ptr, i64)>
 %v74 = llvm.insertvalue %v71, %v73[0] : !llvm.struct<(!llvm.ptr, i64)>
 %v75 = llvm.insertvalue %v72, %v74[1] : !llvm.struct<(!llvm.ptr, i64)>

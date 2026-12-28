@@ -4,6 +4,24 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- Compiler: a function that gives a value and can end without a `return` is an error. The C backend
+  warned and the MLIR backend said nothing. A struct with two fields of one name, an enum with two
+  variants of one name and a struct that holds itself are errors too. `&T` as a parameter type was
+  read as `T`, so what the function wrote was lost. It is an error that names `ptr<T>`. Covered by
+  `tests/cgen/missing_return.flow`, `declaration_mistakes.flow` and `reference_type.flow`.
+- Compiler: `let big: i64 = 3000000 * 3000000` is 9000000000000. It wrapped as an `i32` first, and a
+  constant had a different value on each backend. Covered by `tests/cgen/wide_literals.flow`.
+- Compiler: a `(` that starts a line starts a statement, so `(*p).x = 1` is no call of the line
+  before it. Covered by `tests/cgen/line_opens_paren.flow`.
+- Compiler: three reads outside the syntax tree are gone. One crashed on `let i = gpu_thread_id_x()`
+  in an `@gpu` kernel, depending on where memory lay. The whole corpus now runs clean under
+  AddressSanitizer on both backends.
+- Command line: `flow program.flow` runs the program, and a command that does not exist is an error
+  with exit code 2. It printed the help and exited with 0.
+- Compiler: a comment may follow a match arm without braces. Covered by
+  `tests/cgen/arm_comments.flow`.
+- Compiler: a number, a bool, a string or a pointer declared without a value starts at zero. Covered
+  by `tests/cgen/unset_locals.flow`.
 - Compiler: a call in the target of `+=`, `-=`, `*=`, `/=` or `%=` runs once. `h[next()] += 1`
   called `next` twice, so it read one item and wrote another. Covered by
   `tests/cgen/compound_target_once.flow`.

@@ -791,6 +791,10 @@ function sem_collect_types(c: ptr<Sem>) {
             let mut v: i32 = sem_na(c, node)
             while v != AST_NONE {
                 let vname: string = name + "_" + sem_nname(c, v)
+                if sem_sm_has(c.enum_variant_owner, vname) and sem_sm_get(c.enum_variant_owner, vname) == i {
+                    sem_set_pos(c, v)
+                    sem_err(c, "Enum '" + name + "' has two variants '" + sem_nname(c, v) + "'")
+                }
                 let s: i32 = sem_sym_new(c, vname, sem_tmk(c, TK_I32), SK_CONST)
                 sem_scope_define_global(c, s)
                 sem_sm_put(c.enum_variant_owner, vname, i)
@@ -4384,6 +4388,114 @@ function sem_record_rt_safe_binding(c: ptr<Sem>, expr: i32, actual: i32, expecte
 # ---------------------------------------------------------------------------
 
 # A block with a scope of its own: its names end with it.
+# Whether a loop over block b can be left with a `break` of its own.
+function sem_breaks(c: ptr<Sem>, s: i32) -> bool {
+    if s < 0 or s == AST_NONE {
+        return false
+    }
+    let k: i32 = sem_nk(c, s)
+    if k == AST_BREAK {
+        return true
+    }
+    if k == AST_BLOCK {
+        let mut x: i32 = sem_na(c, s)
+        while x != AST_NONE {
+            if sem_breaks(c, x) {
+                return true
+            }
+            x = sem_nnext(c, x)
+        }
+        return false
+    }
+    if k == AST_IF {
+        return sem_breaks(c, sem_nb(c, s)) or sem_breaks(c, sem_ncc(c, s))
+    }
+    if k == AST_HANDLE {
+        return sem_breaks(c, sem_na(c, s))
+    }
+    if k == AST_LAYOUT {
+        return sem_breaks(c, sem_nb(c, s))
+    }
+    if k == AST_MATCH {
+        let mut arm: i32 = sem_nb(c, s)
+        while arm != AST_NONE {
+            if sem_breaks(c, sem_arm_body(c, arm)) {
+                return true
+            }
+            arm = sem_nnext(c, arm)
+        }
+    }
+    return false
+}
+
+# Whether nothing runs after statement s: it returns, stops the program, or
+# is a loop without an end.
+function sem_leaves(c: ptr<Sem>, s: i32) -> bool {
+    if s < 0 or s == AST_NONE {
+        return false
+    }
+    let k: i32 = sem_nk(c, s)
+    if k == AST_RETURN {
+        return true
+    }
+    if k == AST_BLOCK {
+        let mut x: i32 = sem_na(c, s)
+        while x != AST_NONE {
+            if sem_leaves(c, x) {
+                return true
+            }
+            x = sem_nnext(c, x)
+        }
+        return false
+    }
+    if k == AST_IF {
+        return sem_leaves(c, sem_nb(c, s)) and sem_leaves(c, sem_ncc(c, s))
+    }
+    if k == AST_HANDLE {
+        return sem_leaves(c, sem_na(c, s))
+    }
+    if k == AST_LAYOUT {
+        return sem_leaves(c, sem_nb(c, s))
+    }
+    if k == AST_WHILE {
+        let cond: i32 = sem_na(c, s)
+        return sem_nk(c, cond) == AST_BOOL and sem_nival(c, cond) != 0 and sem_breaks(c, sem_nb(c, s)) == false
+    }
+    if k == AST_EXPR_STMT and sem_nk(c, sem_na(c, s)) == AST_CALL {
+        let name: string = sem_nname(c, sem_na(c, s))
+        return sem_s_eq(name, "exit") or sem_s_eq(name, "_exit") or sem_s_eq(name, "abort") or sem_s_eq(name, "flow_panic") or sem_s_eq(name, "panic")
+    }
+    if k == AST_MATCH {
+        # A match that may name no arm has a message of its own.
+        let mut arm: i32 = sem_nb(c, s)
+        while arm != AST_NONE {
+            if sem_leaves(c, sem_arm_body(c, arm)) == false {
+                return false
+            }
+            arm = sem_nnext(c, arm)
+        }
+        return sem_nb(c, s) != AST_NONE
+    }
+    return false
+}
+
+# `struct A { b: B }` with a B that holds an A has no size.
+function sem_holds_struct(c: ptr<Sem>, name: string, want: string, depth: i32) -> bool {
+    let se: i32 = if depth > 16 { 0 - 1 } else { sem_struct_entry(c, name) }
+    let mut i: i32 = 0
+    while se >= 0 and i < sem_se_nfields(c, se) {
+        let mut t: i32 = sem_parse_type(c, sem_se_field_type(c, se, i))
+        while t >= 0 and sem_tkind(c, t) == TK_ARRAY {
+            t = sem_telem(c, t)
+        }
+        if t >= 0 and sem_tkind(c, t) == TK_STRUCT and (sem_s_eq(sem_tname(c, t), want) or sem_holds_struct(c, sem_tname(c, t), want, depth + 1)) {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
 function sem_check_inner_block(c: ptr<Sem>, b: i32) -> i32 {
     sem_push_scope(c)
     let t: i32 = sem_check_block(c, b)
@@ -5607,6 +5719,10 @@ function sem_check_function(c: ptr<Sem>, fi: i32) {
     sem_own_check(c, sem_iv_get(c.fi_body, fi))
     let expected: i32 = sem_parse_type(c, sem_iv_get(c.fi_ret, fi))
     sem_set_pos(c, sem_iv_get(c.fi_node, fi))
+    let body: i32 = sem_iv_get(c.fi_body, fi)
+    if body >= 0 and body != AST_NONE and expected >= 0 and sem_tkind(c, expected) != TK_VOID and sem_s_eq(fname, "main") == false and sem_leaves(c, body) == false {
+        sem_err(c, "Function '" + fname + "' can end without a `return`: it gives " + sem_tstr(c, expected))
+    }
     i = 0
     while i < returns.len {
         let rt: i32 = returns.data[i]
@@ -5798,7 +5914,19 @@ function sem_check_field_types(c: ptr<Sem>, name: string, node: i32) {
     }
     let se: i32 = sem_struct_entry(c, name)
     let mut f: i32 = 0
+    if se >= 0 and sem_holds_struct(c, name, name, 0) {
+        sem_set_pos(c, node)
+        sem_err(c, "Struct '" + name + "' holds itself, so it has no size: hold a `ptr<" + name + ">`")
+    }
     while se >= 0 and f < sem_se_nfields(c, se) {
+        let mut other: i32 = 0
+        while other < f {
+            if sem_s_eq(sem_se_field_name(c, se, other), sem_se_field_name(c, se, f)) {
+                sem_set_pos(c, node)
+                sem_err(c, "Struct '" + name + "' has two fields '" + sem_se_field_name(c, se, f) + "'")
+            }
+            other = other + 1
+        }
         sem_check_named_type(c, sem_parse_type(c, sem_se_field_type(c, se, f)), "Field '" + sem_se_field_name(c, se, f) + "' of struct '" + name + "' has")
         f = f + 1
     }

@@ -1,0 +1,1 @@
+reject reference_type.flow:2:18: error: `&T` is no type: write `ptr<T>` for a pointer, or `&[T]` for a span

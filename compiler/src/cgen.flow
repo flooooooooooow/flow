@@ -1804,6 +1804,24 @@ function flowc_cgen_note_copy_of(w: ptr<CgenBuf>, src: ptr<u8>, ns: i32, ne: i32
 function flowc_cgen_place_ty(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) -> i32
 
 
+# Whether a local of type ty that is given no value starts as zero.
+function flowc_cgen_starts_at_zero(arena: AstArena, src: ptr<u8>, ty: i32) -> bool {
+    if ty == AST_NONE or arena.nodes[ty].kind != AST_TYPE {
+        return false
+    }
+    let s: i32 = arena.nodes[ty].name_start
+    let e: i32 = arena.nodes[ty].name_end
+    if arena.nodes[ty].a != AST_NONE {
+        return flowc_cgen_span_is(src, s, e, "ptr") == 1
+    }
+    if s < 0 or e - s < 2 or arena.nodes[ty].ival != 0 {
+        return false
+    }
+    let digit: bool = src[s + 1] >= 48 and src[s + 1] <= 57
+    let number: bool = digit and e - s <= 4 and (src[s] == 105 or src[s] == 117 or src[s] == 102)
+    return number or flowc_cgen_span_is(src, s, e, "bool") == 1 or flowc_cgen_span_is(src, s, e, "string") == 1
+}
+
 # 1 when struct literal field value `v` is an array but no literal (a variable,
 # field, element or call whose type is array<T, N>): C cannot initialize an array member
 # from it, so the literal copies it in with memcpy.
@@ -14859,9 +14877,13 @@ function flowc_cgen_emit_stmt(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id
             flowc_cgen_put_i32(w, arr_n)
             flowc_cgen_putc(w, 93)
         }
-        # `let x: T` with no initializer: an uninitialized C local, as the
-        # Python host emits.
+        # `let x: T` with no initializer: a number, a bool, a string or a
+        # pointer starts at zero. An array or a struct is for the program to
+        # fill.
         if init == AST_NONE {
+            if arr_n == 0 and flowc_cgen_starts_at_zero(arena, src, ty) {
+                flowc_cgen_puts(w, " = 0")
+            }
             flowc_cgen_puts(w, ";\n")
             return
         }

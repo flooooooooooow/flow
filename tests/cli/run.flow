@@ -231,6 +231,26 @@ function norm_ms(s: string) -> string {
     return out + s_from(s, pos)
 }
 
+# The compiler that ran: compiler/build/flowc_host/<ID>/flowc after a change to
+# its sources, compiler/build/flowc_bootstrap before one. One name for both.
+function host_flowc(s: string) -> string {
+    let key: string = "compiler/build/flowc_host/"
+    let mut out: string = ""
+    let mut pos: i32 = 0
+    let mut at: i32 = s_find(s, key, 0)
+    while at >= 0 {
+        let end: i32 = s_find(s, "/flowc", at + s_len(key))
+        if end < 0 {
+            break
+        }
+        out = out + s_slice(s, pos, at) + "compiler/build/flowc_bootstrap"
+        pos = end + 6
+        at = s_find(s, key, pos)
+    }
+    return out + s_from(s, pos)
+}
+
+
 # s#\("[a-z_]*_s": \)[0-9.]*#\1N#g
 function norm_seconds(s: string) -> string {
     let n: i32 = s_len(s)
@@ -266,6 +286,7 @@ function normalize(text: string) -> string {
     s = s_replace(s, c.root, "<ROOT>")
     s = s_replace(s, c.tmp_root, "<TMP>")
     s = s_replace(s, "/private<TMP>", "<TMP>")
+    s = host_flowc(s)
     s = norm_build_run(s)
     s = norm_mktemp_dot(s)
     s = norm_mktemp_tmp(s)

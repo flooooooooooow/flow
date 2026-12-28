@@ -1,0 +1,4 @@
+reject declaration_mistakes.flow:1:8: error: Struct 'Twice' has two fields 'x'
+reject declaration_mistakes.flow:2:1: error: Struct 'A' holds itself, so it has no size: hold a `ptr<A>`
+reject declaration_mistakes.flow:3:1: error: Struct 'B' holds itself, so it has no size: hold a `ptr<B>`
+reject declaration_mistakes.flow:5:20: error: Enum 'E' has two variants 'One'

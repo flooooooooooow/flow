@@ -1,0 +1,5 @@
+reject missing_return.flow:1:10: error: Function 'plain' can end without a `return`: it gives i32
+reject missing_return.flow:2:1: error: Function 'empty' can end without a `return`: it gives i32
+reject missing_return.flow:3:1: error: Function 'loops' can end without a `return`: it gives i32
+reject missing_return.flow:4:1: error: Function 'left' can end without a `return`: it gives i32
+reject missing_return.flow:5:1: error: Function 'some' can end without a `return`: it gives i32

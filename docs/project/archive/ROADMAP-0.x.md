@@ -319,9 +319,7 @@ struct Pair<A, B> {
 }
 
 # Generic array operations
-function map<T, U>(arr: array<T>, f: (T) -> U) -> array<U> {
-    # ...
-}
+function map<T, U>(arr: array<T>, f: (T) -> U) -> array<U>
 ```
 
 **Tasks:**

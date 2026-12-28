@@ -465,7 +465,9 @@ function flowc_parse_type_nested(p: ptr<Parser>) -> i32 {
             }
             return id
         } else {
-            return flowc_parse_type(p)
+            # It was read as T, and what the function wrote was lost.
+            flowc_parser_fail_here(p, "`&T` is no type: write `ptr<T>` for a pointer, or `&[T]` for a span")
+            return AST_NONE
         }
     }
     # Slice type: [T] — skip brackets and inner type. [T; N] is the Python
@@ -895,7 +897,7 @@ function flowc_parse_atom(p: ptr<Parser>) -> i32 {
         let name_s: i32 = tok.start
         let name_e: i32 = tok.end
         flowc_parser_advance(p)
-        if flowc_parser_check(p[0], TOK_LPAREN) == 1 {
+        if flowc_parser_check(p[0], TOK_LPAREN) == 1 and flowc_parser_opens_line(p[0]) == 0 {
             flowc_parser_advance(p)
             let mut args: i32 = AST_NONE
             let mut range_sum: i32 = 0
@@ -1583,7 +1585,7 @@ function flowc_parse_postfix(p: ptr<Parser>) -> i32 {
                     }
                 }
             } else {
-                if flowc_parser_check(p[0], TOK_LPAREN) == 1 {
+                if flowc_parser_check(p[0], TOK_LPAREN) == 1 and flowc_parser_opens_line(p[0]) == 0 {
                     let call_start: i32 = p[0].cur.start
                     flowc_parser_advance(p)
                     let mut args: i32 = AST_NONE
@@ -1864,7 +1866,13 @@ function flowc_parser_star_opens_stmt(p: Parser) -> i32 {
     if after == 32 or after == 9 or after == 10 or after == 13 {
         return 0
     }
-    let mut i: i32 = s - 1
+    return flowc_parser_opens_line(p)
+}
+
+# 1 when the current token is the first on its line. A `(` there opens the next
+# statement, `(*p).x = 1`, and is no call of what the line before ends with.
+function flowc_parser_opens_line(p: Parser) -> i32 {
+    let mut i: i32 = p.cur.start - 1
     while i >= 0 {
         let c: u8 = p.lex.input[i]
         if c == 10 {
