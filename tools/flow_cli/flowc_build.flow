@@ -155,6 +155,11 @@ function cksum_mem(t: ptr<i64>, d: ptr<u8>, len: i64) -> string {
     return i64_text((crc ^ CRC_MASK) & CRC_MASK) + " " + i64_text(len)
 }
 
+# A file name for `text`: "CRC-LEN".
+export function cksum_text(text: string) -> string {
+    return s_replace(cksum_mem(crc_table(), text as ptr<u8>, s_len(text) as i64), " ", "-")
+}
+
 # The hash of the compiler/src tree, as the stamp records it:
 #   (cd compiler/src && LC_ALL=C && cksum *.flow) | cksum
 # One "CRC LEN NAME" line for each compiler/src/*.flow in byte order of
@@ -626,7 +631,6 @@ function entry_name(kv: string) -> string {
 # environment the script's `exec env ...` gave it.
 export function emit_plan_cmd(p: ptr<EmitPlan>) -> ptr<ProcCmd> {
     let c: ptr<ProcCmd> = cmd(sl_of1(p.driver))
-    cmd_cwd(c, p.cwd)
     proc_env_clear(c)
     let skip: ptr<ProcStrs> = sl_copy(p.unsets)
     let mut i: i32 = 0
@@ -650,6 +654,11 @@ export function emit_plan_cmd(p: ptr<EmitPlan>) -> ptr<ProcCmd> {
         let name: string = entry_name(kv)
         cmd_env(c, name, s_from(kv, s_len(name) + 1))
         k = k + 1
+    }
+    # After the environment is copied: cmd_cwd replaces the caller's PWD
+    # with the directory the driver runs in (#2216).
+    if not s_empty(p.cwd) {
+        cmd_cwd(c, p.cwd)
     }
     return c
 }

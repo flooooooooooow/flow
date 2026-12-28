@@ -6,6 +6,7 @@ import "tools/flow_cli/sys.flow"
 import "tools/flow_cli/toolchain.flow"
 import "tools/flow_cli/tool.flow"
 import "tools/flow_cli/mlir_tools.flow"
+import "tools/flow_cli/jit.flow"
 import std.process { ProcCmd, ProcResult, ProcStrs, proc_arg, proc_input, proc_now_ms }
 import std.os { os_signal_watch, os_signal_take, SIGINT, SIGTERM }
 
@@ -1239,6 +1240,7 @@ export function generate_mlir(args: ptr<ProcStrs>) -> i32 {
     let mut wasm32: bool = false
     let mut llvm: bool = false
     let mut jit: bool = false
+    let mut hot: bool = false
     let mut shape_spec: string = ""
     let mut spirv_out: string = ""
     let mut out_path: string = ""
@@ -1348,8 +1350,11 @@ export function generate_mlir(args: ptr<ProcStrs>) -> i32 {
             llvm = true
         } elif s_starts(a, "--shape-spec=") {
             shape_spec = s_from(a, 13)
-        } elif s_eq(a, "--jit") or s_eq(a, "--hot-reload") {
+        } elif s_eq(a, "--jit") {
             jit = true
+        } elif s_eq(a, "--hot-reload") {
+            jit = true
+            hot = true
         } elif s_eq(a, "-o") or s_eq(a, "--output") {
             out_path = sl_get(args, i + 1)
             i = i + 1
@@ -1387,7 +1392,9 @@ export function generate_mlir(args: ptr<ProcStrs>) -> i32 {
         cli_exit(1)
     }
     if jit {
-        return run_flow_jit(program, shape_spec)
+        let mut request: JitRequest = jit_request(program, shape_spec)
+        request.hot = hot
+        return run_flow_jit(request)
     }
     let basename: string = path_stem(program, ".flow")
     let build_dir: string = build_root()
@@ -1487,259 +1494,6 @@ export function generate_mlir(args: ptr<ProcStrs>) -> i32 {
     out(read_text(mlir_file))
     outln("----------------------------------------")
     return 0
-}
-
-export struct JITPhaseTimings {
-    emit_ms: i64,
-    optimize_ms: i64,
-    lower_ms: i64,
-    link_ms: i64,
-    run_ms: i64,
-}
-
-# flow jit PROGRAM: emit, optimize, lower, link and run natively.
-export function run_flow_jit(program: string, shape_spec: string) -> i32 {
-    let name: string = path_basename(program)
-    let raw: bool = s_eq(env_or("FLOW_JIT_RAW", "0"), "1")
-
-    let cache_dir: string = env_or("XDG_CACHE_HOME", env("HOME") + "/.cache") + "/flow/jit"
-    mkdir_p_or_exit(cache_dir)
-    let key: string = cksum_key(sl_of1(program))
-    let cached_exe: string = cache_dir + "/" + key + "_" + name + ".exe"
-
-    # A shape spec changes the emitted MLIR, so do not reuse a cache entry
-    # keyed only on the source file.
-    let is_cached: bool = s_len(shape_spec) == 0 and is_exec(cached_exe) and not deps_newer(program, path_dirname(program), cached_exe)
-    let mut timings: JITPhaseTimings = JITPhaseTimings { emit_ms: 0, optimize_ms: 0, lower_ms: 0, link_ms: 0, run_ms: 0 }
-
-    let mut rc: i32 = 0
-    if is_cached {
-        if not raw {
-            outln("🔥 JIT running cached " + name + "...")
-        }
-        let timeout_s: string = env_or("FLOW_JIT_TIMEOUT", "300")
-        let has_timeout: bool = have("timeout")
-        let mut rargv: ptr<ProcStrs> = sl_of1(cached_exe)
-        if has_timeout {
-            rargv = sl_of3("timeout", timeout_s, cached_exe)
-        }
-        let pc: ptr<ProcCmd> = cmd(rargv)
-        let t4: i64 = proc_now_ms()
-        rc = run(pc)
-        timings.run_ms = proc_now_ms() - t4
-
-        if rc == 124 and has_timeout {
-            outln("❌ JIT execution timed out after " + timeout_s + "s")
-            rc = 0 - 1
-        } elif rc > 128 {
-            rc = 128 - rc
-        }
-
-        if not jit_is_crash(rc) {
-            if not raw {
-                if rc != 0 {
-                    outln("❌ JIT finished with exit code: " + s_itoa(rc))
-                } else {
-                    outln("✅ JIT finished with exit code: 0")
-                }
-            }
-        } else {
-            outln("❌ JIT crashed (exit " + s_itoa(rc) + "): a fault in the native code")
-        }
-    } else {
-        if not raw {
-            outln("🔥 JIT compiling " + name + "...")
-        }
-        let work: string = mktemp_dir(tmp_base() + "/flow_jit_XXXXXX")
-        if s_len(work) == 0 {
-            return 1
-        }
-        rc = flow_jit_once(program, work, cached_exe, &timings, shape_spec)
-        rm_rf(work)
-    }
-
-    if not raw {
-        outln("== timings ==")
-        if not is_cached {
-            outln("  emit:     " + s_itoa(timings.emit_ms as i32) + " ms")
-            outln("  optimize: " + s_itoa(timings.optimize_ms as i32) + " ms")
-            outln("  lower:    " + s_itoa(timings.lower_ms as i32) + " ms")
-            outln("  link:     " + s_itoa(timings.link_ms as i32) + " ms")
-        } else {
-            outln("  (warm cache, compilation skipped)")
-        }
-        outln("  run:      " + s_itoa(timings.run_ms as i32) + " ms")
-    }
-
-    if s_eq(env_or("FLOW_JIT_RAW", "0"), "1") {
-        return rc & 255
-    }
-    if rc != 0 {
-        return 1
-    }
-    return 0
-}
-
-function jit_is_crash(code: i32) -> bool {
-    return code < 0 or code == 134 or code == 138 or code == 139
-}
-
-function flow_jit_once(program: string, work: string, cached_exe: string, timings: ptr<JITPhaseTimings>, shape_spec: string) -> i32 {
-    sink_push(SINK_FD, SINK_BUF)
-    let t0: i64 = proc_now_ms()
-    let eargs: ptr<ProcStrs> = sl_of1("--jit")
-    if s_len(shape_spec) > 0 {
-        let mut spec: string = shape_spec
-        if s_starts(spec, "--shape-spec=") {
-            spec = s_from(spec, 13)
-        }
-        sl_push(eargs, "--shape-spec=" + spec)
-    }
-    sl_push2(eargs, program, work + "/jit_module.mlir")
-    let erc: i32 = flow_emit_mlir(eargs)
-    timings[0].emit_ms = proc_now_ms() - t0
-    let _eo: string = sink_pop()
-    if erc != 0 {
-        errs(sink_err())
-        outln("❌ JIT error: MLIR generation failed for " + path_basename(program))
-        return 1
-    }
-
-    let is_small: bool = file_size(program) < 4096
-    let o: ptr<ProcStrs> = sl_new()
-    if is_small {
-        sl_push2(o, "--opt-level", "O0")
-    } else {
-        sl_push2(o, "--opt-level", "O2")
-    }
-    sl_push2(o, work + "/jit_module.mlir", work + "/jit_module.mlir")
-
-    let t1: i64 = proc_now_ms()
-    if mlir_optimize(o) != 0 {
-        errln("MLIR optimization failed")
-        return 1
-    }
-    timings[0].optimize_ms = proc_now_ms() - t1
-    let mut ok: bool = true
-    sink_push(SINK_FD, SINK_BUF)
-    let t2: i64 = proc_now_ms()
-    let lrc: i32 = mlir_lower(sl_of2(work + "/jit_module.mlir", work + "/jit_module.ll"))
-    timings[0].lower_ms = proc_now_ms() - t2
-    let _lo: string = sink_pop()
-    if lrc != 0 {
-        outln("MLIR lowering (mlir-opt) failed: " + s_chomp_all(sink_err()))
-        ok = false
-    }
-    let asan_env: string = env("FLOW_JIT_ASAN")
-    let lower: string = s_lower(asan_env)
-    let asan_off: bool = s_eq(lower, "0") or s_eq(lower, "false") or s_eq(lower, "no") or s_eq(lower, "off")
-    let attempts: ptr<ProcStrs> = sl_new()
-    if s_len(asan_env) > 0 and asan_off {
-        sl_push2(attempts, "fast", "asan")
-    } elif s_len(asan_env) > 0 or s_eq(uname_s(), "Darwin") {
-        sl_push(attempts, "asan")
-    } else {
-        sl_push2(attempts, "fast", "asan")
-    }
-    let link_env: string = s_lower(env_or("FLOW_JIT_LINK_RUNTIME", "1"))
-    let link_rt: bool = not (s_eq(link_env, "0") or s_eq(link_env, "false") or s_eq(link_env, "no") or s_eq(link_env, "off") or s_len(link_env) == 0)
-    let rt_args: ptr<ProcStrs> = sl_new()
-    let mut jit_gpu: ptr<ProcStrs> = null
-    if link_rt {
-        concurrency_flags()
-        let rtf: ptr<ProcStrs> = runtime_flow_sources()
-        gpu_link_flags()
-        jit_gpu = gpu_link_inputs(work + "/jit_gpu")
-        if jit_gpu == null {
-            return 1
-        }
-        sl_extend(rt_args, conc_cflags())
-        sl_extend(rt_args, conc_sources())
-        sl_extend(rt_args, rtf)
-        sl_extend(rt_args, jit_gpu)
-        sl_extend(rt_args, gpu_ldflags())
-        sl_extend(rt_args, conc_ldflags())
-    }
-    let timeout_s: string = env_or("FLOW_JIT_TIMEOUT", "300")
-    let mut result: string = ""
-    let n: i32 = sl_len(attempts)
-    let mut idx: i32 = 0
-    if ok {
-        let mut k: i32 = 0
-        while k < n {
-            let kind: string = sl_get(attempts, k)
-            idx = idx + 1
-            k = k + 1
-            let a: ptr<ProcStrs> = sl_of1("clang")
-            if s_eq(kind, "asan") {
-                sl_extend(a, s_words("-fsanitize=address -g -O2 -fno-omit-frame-pointer"))
-            } else {
-                sl_push(a, "-O2")
-            }
-            let exe: string = work + "/jit_module_" + s_itoa(idx)
-            sl_push2(a, "-Wno-override-module", work + "/jit_module.ll")
-            sl_extend(a, rt_args)
-            sl_push2(a, "-o", exe)
-            sl_push(a, "-lm")
-            let cc: ptr<ProcCmd> = cmd(a)
-            cmd_no_stdin(cc)
-            let t3: i64 = proc_now_ms()
-            if run_err_to_file(cc, work + "/cc.err") != 0 {
-                outln("LLVM executable build failed: " + s_chomp_all(read_text(work + "/cc.err")))
-                continue
-            }
-            timings[0].link_ms = proc_now_ms() - t3
-            let has_timeout: bool = have("timeout")
-            let mut rargv: ptr<ProcStrs> = sl_of1(exe)
-            if has_timeout {
-                rargv = sl_of3("timeout", timeout_s, exe)
-            }
-            let rc: ptr<ProcCmd> = cmd(rargv)
-            cmd_no_stdin(rc)
-            let t4: i64 = proc_now_ms()
-            let mut code: i32 = run(rc)
-            timings[0].run_ms = proc_now_ms() - t4
-            if code == 124 and has_timeout {
-                outln("❌ JIT execution timed out after " + timeout_s + "s")
-                code = 0 - 1
-            } elif code > 128 {
-                code = 128 - code
-            }
-            result = s_itoa(code)
-            if not jit_is_crash(code) {
-                let _cp: bool = copy_file(exe, cached_exe)
-                let _sm: bool = set_mode(cached_exe, 493) # 0755
-                break
-            }
-            if idx < n {
-                outln("⚠️  JIT native crash (exit " + s_itoa(code) + "); retrying with ASAN executable...")
-                continue
-            }
-            outln("❌ JIT native crash (exit " + s_itoa(code) + ") after all attempts")
-        }
-    }
-    gpu_link_cleanup(jit_gpu)
-    if s_len(result) == 0 {
-        outln("❌ JIT execution failed (see errors above)")
-        outln("   Requires: mlir-opt, mlir-translate, clang on PATH")
-        outln("   macOS: brew install llvm && export PATH=\"$(brew --prefix llvm)/bin:$PATH\"")
-        return 1
-    }
-    let code: i32 = s_atoi(result, 0)
-    if jit_is_crash(code) {
-        outln("❌ JIT crashed (exit " + result + "): a fault in the native code")
-        outln("   Usually arm64 aggregate-return stack aliasing in MLIR codegen.")
-        outln("   ASAN retry should have run automatically; unset FLOW_JIT_ASAN=0 to prefer ASAN.")
-        return code
-    }
-    if not s_eq(env_or("FLOW_JIT_RAW", "0"), "1") {
-        if code != 0 {
-            outln("❌ JIT finished with exit code: " + result)
-        } else {
-            outln("✅ JIT finished with exit code: " + result)
-        }
-    }
-    return code
 }
 
 # Lower MLIR to an object with mlir-opt | mlir-translate | llc and link it

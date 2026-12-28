@@ -4,6 +4,31 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- Compiler (C backend): a local or parameter that holds a function wins over a builtin of the same
+  name. With `let print: (i32) -> i32 = f`, the call `print(1)` printed 1 and returned printf's
+  count. `find`, `sort` and `len` gave C that did not compile.
+- Compiler (C backend): `ptr<cfn(A) -> B>` gives valid C.
+- Compiler: calling the result of a call, as in `make()(5)`, or an element of an array is a parse
+  error. `make()(5)` used to compile as `make(5)`. Give the function a name first:
+  `let f: (i32) -> i32 = make()`.
+- Compiler (C and MLIR backends): a sized array can be stored in every place that has its type. This
+  adds assignment to an array field of a struct or to a row of a nested array, array variables and
+  calls used as rows of an array literal, array fields set by a record update, and array fields of
+  generic structs. Each store copies the elements.
+- Compiler (C backend): an array literal can be passed to a generic function or to a function of
+  another module. The C did not compile. A struct field set from a call that returns an array gets
+  the elements, where it used to get other bytes.
+- Type checker: the size of an array is part of its type. An array from a variable or a function
+  must have the declared number of elements. Before, `let b: array<i32, 7> = five()` was accepted
+  and read past the end of the five elements. A literal may be shorter than the array it fills, and
+  the rest is zero. A literal that is too long is an error.
+- Compiler (C and MLIR backends): a short array literal passed as an argument is padded to the size
+  of the parameter. The function used to read past its end. On MLIR this also covers a literal that
+  is returned or assigned, and `[v; 2]` in a longer array.
+- Compiler (MLIR backend): a function that returns an array of structs returns a copy. It used to
+  return the address of its own stack frame.
+- `scale_note` in `lib/stdlib/audio/livecode.flow` uses the five notes of the pentatonic scale. It
+  used to read two values past the end.
 - Compiler (MLIR backend): a local without a type annotation in an `@gpu` kernel no longer makes the
   compiler read outside its syntax tree. The read could crash it.
 - Compiler (C and MLIR backends): a generic struct is defined wherever generic code needs it. MLIR
@@ -65,11 +90,25 @@ All notable changes to FLOW will be documented in this file.
 - Compiler (MLIR backend): emitting a large program no longer reads every call of a module again for
   each call it emits. `tests/lang/test_vs_fir_fold.flow` went from 136 s to 19 s.
 - Compiler: semantic analysis reserved its module tables for 64 modules while the resolver bundles up to 128, so a program whose import chain passed the 64th module wrote past the end of four tables and killed flowc with SIGBUS. Both now use the same capacity; covered by `tests/scripts/sem_module_capacity.flow`.
+- `flow jit` compiles and runs a program in memory with LLVM's ORC JIT. It used to link an executable
+  with clang and start that. The program gets its own arguments, may use the package's `[native]`
+  code and may open windows. `--backend=c` compiles through the C backend, and the default turns to C
+  for a program the MLIR backend does not support, or one that passes structs of a kilobyte or more
+  by value. The cache notices an edit to any imported module,
+  including one found through `[paths]`. `FLOW_JIT_ASAN` is gone: use `flow run --sanitize=asan`.
+  `FLOW_JIT_TIMEOUT` is gone too, and a program now runs for as long as it likes.
+- `flow jit --hot-reload` watches the program's files and swaps changed functions into the running
+  program. Module variables keep their values, and callbacks and lambdas handed out earlier run the
+  new code.
+- Compiler: `FLOWC_DEPS=FILE` writes the path of every module a bundle read, one a line.
 - CLI: `flow run <program> -- <args>` passes the arguments to the program; a word after
   the program path is passed the same way, where it used to be an "Unexpected argument"
   error. The MLIR backend now links a program's `flow.toml` `[native]` sources, libraries
   and frameworks, as the C backend does, and honours `FLOW_OPT_LEVEL` in its link step,
   which a hardcoded `-O2` overrode. Covered by `tests/scripts/run_program_args.flow`.
+- Compiler: flowc reads a module of ordinary size in less time and memory. It used to fill in 262,144
+  empty syntax tree nodes before parsing each one. A program of 16 modules compiles to C in about 125 ms,
+  from 190.
 - GPU: `flow gpu-tune SPEC` expands a `.flow.in` kernel template over
   every combination of its `param` values, soft-runs each variant against
   its own CPU build, ranks the passing ones by the `flow gpu-report` model,
