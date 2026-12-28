@@ -1,6 +1,12 @@
 # The Flow package for Nix. The root flake.nix and packaging/nix/flake.nix
 # both call this file, so there is one package definition.
-{ pkgs ? import <nixpkgs> {}, src ? ../.. }:
+# Flow is proprietary, so Nix marks it unfree. The default `pkgs` here and both
+# flakes allow this one package, so no user configuration is needed.
+{ pkgs ? import <nixpkgs> {
+    config.allowUnfreePredicate = p: (p.pname or "") == "flow";
+  }
+, src ? ../..
+}:
 
 let
   version = pkgs.lib.removeSuffix "\n" (builtins.readFile "${src}/VERSION");
@@ -72,7 +78,7 @@ pkgs.stdenv.mkDerivation {
   meta = with pkgs.lib; {
     description = "Statically typed compiled systems language with algebraic effects and a C backend";
     homepage = "https://github.com/flooooooooooow/flow";
-    license = licenses.mit;
+    license = licenses.unfree;
     platforms = platforms.unix;
     mainProgram = "flow";
   };

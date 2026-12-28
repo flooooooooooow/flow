@@ -1,0 +1,142 @@
+# `./flow tool main_trace` lists the merges that can have caused a failure on
+# main (docs/project/ci-runners.md).
+#
+# A fake gh comes first on PATH. It answers with rows in the form the --jq
+# programs print and logs every call. No check reaches the network.
+#
+# The history it tells, newest first:
+#   900  red    head d4   Goldens and Script tests fail, Lint fails
+#   800  red    head c3   Goldens fails, Script tests passes
+#   700  red    head b2   Goldens skipped, Script tests passes
+#   600  green  head a1
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+function fake_gh(conclusion: string, issue: string) -> string {
+    let dir: string = t_tmp() + "/bin"
+    let _m: bool = mkdir_p(dir)
+    rm_f(dir + "/calls.log")
+    rm_f(dir + "/body.md")
+    let run: string = "\\thead_d4aaaaaaa\\thttps://x/900\\t7\\tCI\\t2026-01-04T00:00:00Z\\tpush\\tmain\\n"
+    let mut b: string = "#!/bin/sh\n"
+    b = b + "echo \"$*\" >> \"" + dir + "/calls.log\"\n"
+    b = b + "case \"$*\" in\n"
+    b = b + "  *'actions/runs/900/jobs'*) printf 'Goldens\\tfailure\\thttps://x/g\\nScript tests\\tfailure\\thttps://x/s\\nLint\\tfailure\\thttps://x/l\\nDoc links\\tsuccess\\thttps://x/d\\nCI\\tfailure\\thttps://x/c\\n' ;;\n"
+    b = b + "  *'actions/runs/800/jobs'*) printf 'Goldens\\tfailure\\tu\\nScript tests\\tsuccess\\tu\\nLint\\tskipped\\tu\\n' ;;\n"
+    b = b + "  *'actions/runs/700/jobs'*) printf 'Goldens\\tskipped\\tu\\nScript tests\\tsuccess\\tu\\n' ;;\n"
+    b = b + "  *'actions/runs/900 '*) printf '" + conclusion + run + "' ;;\n"
+    b = b + "  *'actions/workflows/7/runs'*) printf '800\\thead_c3aaaaaaa\\tfailure\\n700\\thead_b2aaaaaaa\\tfailure\\n600\\thead_a1aaaaaaa\\tsuccess\\n' ;;\n"
+    b = b + "  *'compare/head_c3aaaaaaa...head_d4aaaaaaa'*) printf 'dddddddddddd\\tfourth (#4)\\n' ;;\n"
+    b = b + "  *'compare/head_a1aaaaaaa...head_d4aaaaaaa'*) printf 'bbbbbbbbbbbb\\tsecond (#2)\\ncccccccccccc\\tthird (#3)\\ndddddddddddd\\tfourth (#4)\\n' ;;\n"
+    b = b + "  'issue list'*) echo '" + issue + "' ;;\n"
+    b = b + "  'issue create'*|'issue edit'*) cat > \"" + dir + "/body.md\" ;;\n"
+    b = b + "  'issue close'*) ;;\n"
+    b = b + "  *) echo \"unexpected call: $*\" >&2; exit 1 ;;\n"
+    b = b + "esac\n"
+    let _w: bool = write_text(dir + "/gh", b)
+    let _x: bool = set_mode(dir + "/gh", 493)
+    return dir
+}
+
+function trace(dir: string, extra: ptr<ProcStrs>) -> i32 {
+    let argv: ptr<ProcStrs> = sl_of3("./flow", "tool", "main_trace")
+    sl_push2(argv, "--repo", "octo/flow")
+    sl_extend(argv, extra)
+    let c: ptr<ProcCmd> = cmd(argv)
+    cmd_env(c, "GITHUB_STEP_SUMMARY", t_tmp() + "/summary.md")
+    cmd_env(c, "PATH", dir + ":" + env("PATH"))
+    return t_run(c)
+}
+
+# The text of the section under `### name`, up to the next one.
+function section(text: string, name: string) -> string {
+    let start: i32 = s_find(text, "### " + name + "\n", 0)
+    if start < 0 {
+        return ""
+    }
+    let next: i32 = s_find(text, "\n### ", start + 1)
+    if next < 0 {
+        return s_from(text, start)
+    }
+    return s_slice(text, start, next)
+}
+
+function check_each_job_has_its_own_suspects() -> i32 {
+    let dir: string = fake_gh("failure", "")
+    if trace(dir, sl_of2("--run", "900")) != 0 {
+        outln(read_text(t_err()))
+        return T_FAIL
+    }
+    let body: string = read_text(dir + "/body.md")
+    # Script tests passed one run ago, so one merge is left.
+    let script: string = section(body, "Script tests")
+    if not a_contains(script, "Last passed at head_c3aa. Merged since: 1.") { return T_FAIL }
+    if not a_contains(script, "- ddddddddd fourth (#4)") { return T_FAIL }
+    if not a_not_contains(script, "(#3)") { return T_FAIL }
+    # Goldens failed, then was skipped. Its last pass is the green run.
+    let goldens: string = section(body, "Goldens")
+    if not a_contains(goldens, "Last passed at head_a1aa. Merged since: 3.") { return T_FAIL }
+    if not a_contains(goldens, "- bbbbbbbbb second (#2)") { return T_FAIL }
+    # Lint runs only to report a failure. A green run is its pass.
+    if not a_contains(section(body, "Lint"), "Merged since: 3.") { return T_FAIL }
+    if not a_not_contains(body, "### Doc links") { return T_FAIL }
+    if not a_not_contains(body, "### CI") { return T_FAIL }
+    return T_PASS
+}
+
+function check_issue_created_then_edited() -> i32 {
+    let dir: string = fake_gh("failure", "")
+    let _a: i32 = trace(dir, sl_of2("--run", "900"))
+    if not a_file_contains(dir + "/calls.log", "issue create --repo octo/flow --title Main is failing: CI --body-file -") { return T_FAIL }
+    let dir2: string = fake_gh("failure", "42")
+    let _b: i32 = trace(dir2, sl_of2("--run", "900"))
+    if not a_file_contains(dir2 + "/calls.log", "issue edit 42 --repo octo/flow --body-file -") { return T_FAIL }
+    if not a_not_contains(read_text(dir2 + "/calls.log"), "issue create") { return T_FAIL }
+    return T_PASS
+}
+
+function check_green_run_closes_the_issue() -> i32 {
+    let dir: string = fake_gh("success", "42")
+    if trace(dir, sl_of2("--run", "900")) != 0 { return T_FAIL }
+    if not a_file_contains(dir + "/calls.log", "issue close 42 --repo octo/flow") { return T_FAIL }
+    let dir2: string = fake_gh("success", "")
+    if trace(dir2, sl_of2("--run", "900")) != 0 { return T_FAIL }
+    if not a_not_contains(read_text(dir2 + "/calls.log"), "issue close") { return T_FAIL }
+    return T_PASS
+}
+
+function check_nothing_written() -> i32 {
+    let dir: string = fake_gh("failure", "42")
+    if trace(dir, sl_of3("--run", "900", "--dry-run")) != 0 { return T_FAIL }
+    if not a_contains(read_text(t_out()), "### Goldens") { return T_FAIL }
+    if not a_not_contains(read_text(dir + "/calls.log"), "issue ") { return T_FAIL }
+    let dir2: string = fake_gh("cancelled", "42")
+    if trace(dir2, sl_of2("--run", "900")) != 0 { return T_FAIL }
+    if not a_not_contains(read_text(dir2 + "/calls.log"), "issue ") { return T_FAIL }
+    return T_PASS
+}
+
+function check_errors() -> i32 {
+    let dir: string = fake_gh("failure", "")
+    if not a_eq_int(trace(dir, sl_of2("--run", "901")), 2, "a run that cannot be read") { return T_FAIL }
+    if not a_eq_int(trace(dir, sl_of2("--run", "main")), 2, "a run that is no number") { return T_FAIL }
+    if not a_eq_int(trace(dir, sl_new()), 2, "no --run") { return T_FAIL }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("main_trace")
+    t_start()
+    t_end("each_job_has_its_own_suspects", check_each_job_has_its_own_suspects())
+    t_start()
+    t_end("issue_created_then_edited", check_issue_created_then_edited())
+    t_start()
+    t_end("green_run_closes_the_issue", check_green_run_closes_the_issue())
+    t_start()
+    t_end("nothing_written", check_nothing_written())
+    t_start()
+    t_end("errors", check_errors())
+    t_done()
+    return 0
+}
