@@ -2,7 +2,15 @@
 name: Windows compiler qualification
 
 on:
+  # A pull request runs this for the files that are about Windows. A compiler
+  # change is qualified on main, and main-trace.yml traces a failure.
   pull_request:
+    paths:
+      - 'lib/stdlib/os.flow'
+      - 'tests/lang/test_os_signals.flow'
+      - '.github/workflows/windows-qualification.yml'
+  push:
+    branches: [main]
     paths:
       - 'compiler/**'
       - 'lib/stdlib/os.flow'
@@ -15,7 +23,7 @@ permissions:
 
 concurrency:
   group: windows-qualification-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   source-snapshot:
