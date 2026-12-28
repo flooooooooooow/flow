@@ -1,0 +1,481 @@
+# Runtime for @derive.
+#
+# `@derive(Json)` and `@derive(SoA)` on a struct make flowc write functions
+# for that struct (compiler/src/derive.flow). The functions call into this
+# module, which flowc imports for any file that derives.
+#
+#   JsonOut   builds JSON text: objects, keys and scalar values.
+#   JsonIn    reads JSON text one member at a time, and records the first
+#             fault in `ok`.
+#   derive_grow   resizes a column of a derived SoA.
+#   cli_*         option matching and number reading for a derived Cli.
+#   url_*         path segments for a derived Url.
+
+extern {
+    function malloc(size: i64) -> ptr<u8>
+    function realloc(p: ptr<u8>, size: i64) -> ptr<u8>
+    function strlen(s: string) -> i64
+    function strtod(s: ptr<u8>, end: ptr<ptr<u8>>) -> f64
+    function snprintf(buf: ptr<u8>, n: i64, fmt: string, v: f64) -> i32
+}
+
+export function derive_grow(p: ptr<u8>, bytes: i64) -> ptr<u8> {
+    return realloc(p, bytes)
+}
+
+export function json_empty(text: string) -> bool {
+    return (text as ptr<u8>)[0] == 0
+}
+
+# ---- writing ---------------------------------------------------------------
+
+export struct JsonOut { buf: ptr<u8>, len: i32, cap: i32, first: bool }
+
+export function json_out_new() -> JsonOut {
+    return JsonOut { buf: malloc(64), len: 0, cap: 64, first: true }
+}
+
+function json_out_byte(w: ptr<JsonOut>, c: u8) -> void {
+    if w.len + 2 > w.cap {
+        w.cap = w.cap * 2
+        w.buf = realloc(w.buf, w.cap as i64)
+    }
+    w.buf[w.len] = c
+    w.len = w.len + 1
+    w.buf[w.len] = 0
+}
+
+function json_out_raw(w: ptr<JsonOut>, text: string) -> void {
+    let p: ptr<u8> = text as ptr<u8>
+    let mut i: i32 = 0
+    while p[i] != 0 {
+        json_out_byte(w, p[i])
+        i = i + 1
+    }
+}
+
+export function json_out_open(w: ptr<JsonOut>) -> void {
+    json_out_byte(w, 123)
+    w.first = true
+}
+
+export function json_out_close(w: ptr<JsonOut>) -> void {
+    json_out_byte(w, 125)
+    w.first = false
+}
+
+export function json_out_string(w: ptr<JsonOut>, text: string) -> void {
+    let p: ptr<u8> = text as ptr<u8>
+    json_out_byte(w, 34)
+    let mut i: i32 = 0
+    while p[i] != 0 {
+        let c: u8 = p[i]
+        if c == 34 or c == 92 {
+            json_out_byte(w, 92)
+            json_out_byte(w, c)
+        } elif c == 10 {
+            json_out_raw(w, "\\n")
+        } elif c == 13 {
+            json_out_raw(w, "\\r")
+        } elif c == 9 {
+            json_out_raw(w, "\\t")
+        } elif c < 32 {
+            json_out_raw(w, "\\u00")
+            let hex: ptr<u8> = "0123456789abcdef" as ptr<u8>
+            json_out_byte(w, hex[(c >> 4) as i32])
+            json_out_byte(w, hex[(c & 15) as i32])
+        } else {
+            json_out_byte(w, c)
+        }
+        i = i + 1
+    }
+    json_out_byte(w, 34)
+}
+
+# The key of the next member, with the comma that separates it from the one
+# before.
+export function json_out_key(w: ptr<JsonOut>, key: string) -> void {
+    if !w.first {
+        json_out_byte(w, 44)
+    }
+    w.first = false
+    json_out_string(w, key)
+    json_out_byte(w, 58)
+}
+
+export function json_out_bool(w: ptr<JsonOut>, v: bool) -> void {
+    if v {
+        json_out_raw(w, "true")
+    } else {
+        json_out_raw(w, "false")
+    }
+}
+
+export function json_out_i64(w: ptr<JsonOut>, v: i64) -> void {
+    if v < 0 {
+        json_out_byte(w, 45)
+    }
+    # Digits of the magnitude, least significant first. The remainder is
+    # taken before the sign flips, so the most negative value needs no
+    # special case.
+    let mut digits: [u8; 24]
+    let mut n: i32 = 0
+    let mut rest: i64 = v
+    if rest == 0 {
+        digits[0] = 48
+        n = 1
+    }
+    while rest != 0 {
+        let mut d: i64 = rest % 10
+        if d < 0 {
+            d = 0 - d
+        }
+        digits[n] = (48 + d) as u8
+        n = n + 1
+        rest = rest / 10
+    }
+    while n > 0 {
+        n = n - 1
+        json_out_byte(w, digits[n])
+    }
+}
+
+export function json_out_f64(w: ptr<JsonOut>, v: f64) -> void {
+    let mut text: [u8; 40]
+    snprintf(&text[0], 40, "%.17g", v)
+    json_out_raw(w, (&text[0]) as string)
+}
+
+export function json_out_text(w: ptr<JsonOut>) -> string {
+    return w.buf as string
+}
+
+# ---- reading ---------------------------------------------------------------
+
+export struct JsonIn { text: ptr<u8>, pos: i32, ok: bool, need_comma: bool, key_s: i32, key_e: i32 }
+
+export function json_in_new(text: string) -> JsonIn {
+    return JsonIn { text: text as ptr<u8>, pos: 0, ok: true, need_comma: false, key_s: 0, key_e: 0 }
+}
+
+function json_in_space(c: ptr<JsonIn>) -> void {
+    while c.text[c.pos] == 32 or c.text[c.pos] == 10 or c.text[c.pos] == 9 or c.text[c.pos] == 13 {
+        c.pos = c.pos + 1
+    }
+}
+
+function json_in_eat(c: ptr<JsonIn>, byte: u8) -> bool {
+    json_in_space(c)
+    if c.text[c.pos] == byte {
+        c.pos = c.pos + 1
+        return true
+    }
+    return false
+}
+
+# The `{` that opens an object.
+export function json_in_open(c: ptr<JsonIn>) -> void {
+    if !json_in_eat(c, 123) {
+        c.ok = false
+    }
+    c.need_comma = false
+}
+
+# Move to the next member of the open object and remember its key. Returns
+# false at the closing `}` or after a fault.
+export function json_in_next_key(c: ptr<JsonIn>) -> bool {
+    if !c.ok {
+        return false
+    }
+    if json_in_eat(c, 125) {
+        c.need_comma = true
+        return false
+    }
+    if c.need_comma and !json_in_eat(c, 44) {
+        c.ok = false
+        return false
+    }
+    if !json_in_eat(c, 34) {
+        c.ok = false
+        return false
+    }
+    c.key_s = c.pos
+    while c.text[c.pos] != 34 and c.text[c.pos] != 0 and c.text[c.pos] != 92 {
+        c.pos = c.pos + 1
+    }
+    c.key_e = c.pos
+    if c.text[c.pos] != 34 {
+        c.ok = false
+        return false
+    }
+    c.pos = c.pos + 1
+    if !json_in_eat(c, 58) {
+        c.ok = false
+        return false
+    }
+    return true
+}
+
+export function json_in_key_is(c: ptr<JsonIn>, key: string) -> bool {
+    let k: ptr<u8> = key as ptr<u8>
+    let n: i32 = c.key_e - c.key_s
+    let mut i: i32 = 0
+    while i < n {
+        if k[i] == 0 or k[i] != c.text[c.key_s + i] {
+            return false
+        }
+        i = i + 1
+    }
+    return k[n] == 0
+}
+
+# A key the struct has no field for.
+export function json_in_unknown(c: ptr<JsonIn>) -> void {
+    c.ok = false
+}
+
+function json_in_hex(c: u8) -> i32 {
+    if c >= 48 and c <= 57 { return (c as i32) - 48 }
+    if c >= 97 and c <= 102 { return (c as i32) - 87 }
+    if c >= 65 and c <= 70 { return (c as i32) - 55 }
+    return 0 - 1
+}
+
+export function json_in_string(c: ptr<JsonIn>) -> string {
+    c.need_comma = true
+    if !json_in_eat(c, 34) {
+        c.ok = false
+        return ""
+    }
+    let mut n: i32 = 0
+    while c.text[c.pos + n] != 0 {
+        n = n + 1
+    }
+    let out: ptr<u8> = malloc((n + 1) as i64)
+    let mut w: i32 = 0
+    while c.text[c.pos] != 34 {
+        let mut b: u8 = c.text[c.pos]
+        if b == 0 {
+            c.ok = false
+            return ""
+        }
+        if b == 92 {
+            c.pos = c.pos + 1
+            b = c.text[c.pos]
+            if b == 110 {
+                b = 10
+            } elif b == 116 {
+                b = 9
+            } elif b == 114 {
+                b = 13
+            } elif b == 98 {
+                b = 8
+            } elif b == 102 {
+                b = 12
+            } elif b == 117 {
+                # \uXXXX, written back as UTF-8.
+                let mut cp: i32 = 0
+                let mut k: i32 = 1
+                while k <= 4 {
+                    let h: i32 = json_in_hex(c.text[c.pos + k])
+                    if h < 0 {
+                        c.ok = false
+                        return ""
+                    }
+                    cp = cp * 16 + h
+                    k = k + 1
+                }
+                c.pos = c.pos + 4
+                if cp < 128 {
+                    b = cp as u8
+                } elif cp < 2048 {
+                    out[w] = (192 + (cp >> 6)) as u8
+                    w = w + 1
+                    b = (128 + (cp & 63)) as u8
+                } else {
+                    out[w] = (224 + (cp >> 12)) as u8
+                    out[w + 1] = (128 + ((cp >> 6) & 63)) as u8
+                    w = w + 2
+                    b = (128 + (cp & 63)) as u8
+                }
+            } elif b == 0 {
+                c.ok = false
+                return ""
+            }
+        }
+        out[w] = b
+        w = w + 1
+        c.pos = c.pos + 1
+    }
+    out[w] = 0
+    c.pos = c.pos + 1
+    return out as string
+}
+
+export function json_in_bool(c: ptr<JsonIn>) -> bool {
+    c.need_comma = true
+    json_in_space(c)
+    let t: ptr<u8> = c.text
+    let p: i32 = c.pos
+    if t[p] == 116 and t[p + 1] == 114 and t[p + 2] == 117 and t[p + 3] == 101 {
+        c.pos = p + 4
+        return true
+    }
+    if t[p] == 102 and t[p + 1] == 97 and t[p + 2] == 108 and t[p + 3] == 115 and t[p + 4] == 101 {
+        c.pos = p + 5
+        return false
+    }
+    c.ok = false
+    return false
+}
+
+export function json_in_i64(c: ptr<JsonIn>) -> i64 {
+    c.need_comma = true
+    json_in_space(c)
+    let mut neg: bool = false
+    if c.text[c.pos] == 45 {
+        neg = true
+        c.pos = c.pos + 1
+    }
+    if c.text[c.pos] < 48 or c.text[c.pos] > 57 {
+        c.ok = false
+        return 0
+    }
+    # Accumulated as a negative number, which holds the full range.
+    let mut v: i64 = 0
+    while c.text[c.pos] >= 48 and c.text[c.pos] <= 57 {
+        v = v * 10 - ((c.text[c.pos] as i64) - 48)
+        c.pos = c.pos + 1
+    }
+    if neg {
+        return v
+    }
+    return 0 - v
+}
+
+export function json_in_f64(c: ptr<JsonIn>) -> f64 {
+    c.need_comma = true
+    json_in_space(c)
+    let start: ptr<u8> = &c.text[c.pos]
+    let mut end: ptr<u8> = start
+    let v: f64 = strtod(start, &end)
+    if end == start {
+        c.ok = false
+        return 0.0
+    }
+    while &c.text[c.pos] != end {
+        c.pos = c.pos + 1
+    }
+    return v
+}
+
+# True when the whole text was one well-formed value with nothing after it.
+export function json_in_end(c: ptr<JsonIn>) -> bool {
+    json_in_space(c)
+    return c.ok and c.text[c.pos] == 0
+}
+
+# ---- command lines ---------------------------------------------------------
+
+# The status of a derived `Name_cli_parse`.
+export const CLI_OK: i32 = 0
+export const CLI_HELP: i32 = 1
+export const CLI_VERSION: i32 = 2
+export const CLI_USAGE: i32 = 3
+
+function derive_same(a: string, b: string) -> bool {
+    let p: ptr<u8> = a as ptr<u8>
+    let q: ptr<u8> = b as ptr<u8>
+    let mut i: i32 = 0
+    while p[i] != 0 and p[i] == q[i] {
+        i = i + 1
+    }
+    return p[i] == q[i]
+}
+
+# True when `arg` is the short or the long spelling of an option. An empty
+# spelling matches nothing.
+export function cli_is(arg: string, short: string, long: string) -> bool {
+    if !json_empty(short) and derive_same(arg, short) {
+        return true
+    }
+    return !json_empty(long) and derive_same(arg, long)
+}
+
+# Read a whole decimal integer. `unsigned` refuses a minus sign.
+export function cli_int(text: string, out: ptr<i64>, unsigned: bool) -> bool {
+    let p: ptr<u8> = text as ptr<u8>
+    let mut i: i32 = 0
+    let mut neg: bool = false
+    if p[0] == 45 {
+        if unsigned {
+            return false
+        }
+        neg = true
+        i = 1
+    }
+    if p[i] == 0 {
+        return false
+    }
+    let mut v: i64 = 0
+    while p[i] != 0 {
+        if p[i] < 48 or p[i] > 57 {
+            return false
+        }
+        v = v * 10 - ((p[i] as i64) - 48)
+        i = i + 1
+    }
+    if neg {
+        out[0] = v
+    } else {
+        out[0] = 0 - v
+    }
+    return true
+}
+
+# Read a whole decimal number.
+export function cli_float(text: string, out: ptr<f64>) -> bool {
+    let start: ptr<u8> = text as ptr<u8>
+    let mut end: ptr<u8> = start
+    let v: f64 = strtod(start, &end)
+    if end == start or end[0] != 0 {
+        return false
+    }
+    out[0] = v
+    return true
+}
+
+# ---- URLs ------------------------------------------------------------------
+
+# `text` as one path segment: every byte outside A-Z a-z 0-9 - . _ ~ is
+# percent-encoded, so a slash or a question mark cannot leave the segment.
+export function url_segment(text: string) -> string {
+    let src: ptr<u8> = text as ptr<u8>
+    let n: i32 = strlen(text) as i32
+    let out: ptr<u8> = malloc((n * 3 + 1) as i64)
+    let hex: ptr<u8> = "0123456789ABCDEF" as ptr<u8>
+    let mut w: i32 = 0
+    let mut i: i32 = 0
+    while i < n {
+        let c: u8 = src[i]
+        let plain: bool = (c >= 97 and c <= 122) or (c >= 65 and c <= 90) or (c >= 48 and c <= 57) or c == 45 or c == 46 or c == 95 or c == 126
+        if plain {
+            out[w] = c
+            w = w + 1
+        } else {
+            out[w] = 37
+            out[w + 1] = hex[(c >> 4) as i32]
+            out[w + 2] = hex[(c & 15) as i32]
+            w = w + 3
+        }
+        i = i + 1
+    }
+    out[w] = 0
+    return out as string
+}
+
+export function url_int(v: i64) -> string {
+    let mut w: JsonOut = json_out_new()
+    json_out_i64(&w, v)
+    return json_out_text(&w)
+}
