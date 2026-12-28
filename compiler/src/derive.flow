@@ -104,6 +104,10 @@ extern {
 
 const DV_MAX_FIELDS: i32 = 64
 
+# 1 while a template is written for an enum: a field is then a variant,
+# and its type is the text between the variant's parentheses.
+let mut dv_on_enum: i32 = 0
+
 # One parsed struct. Spans index the source being expanded.
 struct DvStruct {
     name_s: i32,
@@ -493,7 +497,13 @@ function dv_tpl_test(tb: ptr<u8>, s0: i32, e0: i32, src: ptr<u8>, st: ptr<DvStru
     }
     let ts: i32 = st[0].ftype_s[f]
     let te: i32 = st[0].ftype_e[f]
-    let kind: i32 = dv_json_kind(src, ts, te)
+    # On an enum: a variant with a payload, or one without.
+    if dv_span_is(tb, s, e, "payload") == 1 { if dv_on_enum == 1 and ts >= 0 { return 1 } return 0 }
+    if dv_span_is(tb, s, e, "unit") == 1 { if dv_on_enum == 1 and ts < 0 { return 1 } return 0 }
+    let mut kind: i32 = 0
+    if ts >= 0 {
+        kind = dv_json_kind(src, ts, te)
+    }
     if dv_span_is(tb, s, e, "string") == 1 { if kind == 1 { return 1 } return 0 }
     if dv_span_is(tb, s, e, "bool") == 1 { if kind == 2 { return 1 } return 0 }
     if dv_span_is(tb, s, e, "integer") == 1 { if kind == 3 { return 1 } return 0 }
@@ -510,6 +520,10 @@ function dv_tpl_test(tb: ptr<u8>, s0: i32, e0: i32, src: ptr<u8>, st: ptr<DvStru
     let mut ls: i32 = 0 - 1
     let mut le: i32 = 0
     if dv_span_is(tb, s, we, "type") == 1 {
+        # A variant without a payload has no type to compare.
+        if ts < 0 {
+            return 0
+        }
         ls = ts
         le = te
     } elif dv_span_is(tb, s, we, "field") == 1 {
@@ -620,6 +634,43 @@ function dv_tpl_emit(out: ptr<u8>, o0: i32, cap: i32, tb: ptr<u8>, s: i32, e: i3
                 k = k + 6
                 continue
             }
+            if dv_at(tb, k + 1, e, "args") == 1 {
+                # The binders of a variant's pattern: `(a0, a1)` for two
+                # payload values, nothing for a variant without a payload.
+                if dv_on_enum == 0 {
+                    puts("flowc: derive template: $args is for a template on an enum")
+                    return 0 - 2
+                }
+                if st[0].ftype_s[f] >= 0 {
+                    let mut parts: i32 = 1
+                    let mut ad: i32 = 0
+                    let mut ai: i32 = st[0].ftype_s[f]
+                    while ai < st[0].ftype_e[f] {
+                        let ac: i32 = src[ai] as i32
+                        if ac == 60 or ac == 40 or ac == 91 {
+                            ad = ad + 1
+                        } elif ac == 62 or ac == 41 or ac == 93 {
+                            ad = ad - 1
+                        } elif ac == 44 and ad == 0 {
+                            parts = parts + 1
+                        }
+                        ai = ai + 1
+                    }
+                    o = dv_put(out, o, cap, 40)
+                    let mut ap: i32 = 0
+                    while ap < parts {
+                        if ap > 0 {
+                            o = dv_puts(out, o, cap, ", ")
+                        }
+                        o = dv_put(out, o, cap, 97)
+                        o = dv_put_int(out, o, cap, ap)
+                        ap = ap + 1
+                    }
+                    o = dv_put(out, o, cap, 41)
+                }
+                k = k + 5
+                continue
+            }
             if dv_at(tb, k + 1, e, "if(") == 1 and in_str == 0 {
                 # $if(test) { } then any number of $else $if(test) { }, then
                 # an optional $else { }. The first branch that holds is
@@ -638,7 +689,7 @@ function dv_tpl_emit(out: ptr<u8>, o0: i32, cap: i32, tb: ptr<u8>, s: i32, e: i3
                         }
                         holds = dv_tpl_test(tb, at + 4, rp, src, st, f)
                         if holds < 0 {
-                            puts("flowc: derive template: $if( ) tests string, bool, integer, float, number, struct, first, last, type == T or field == name, and ! turns a test around")
+                            puts("flowc: derive template: $if( ) tests string, bool, integer, float, number, struct, payload, unit, first, last, type == T or field == name, and ! turns a test around")
                             return 0 - 2
                         }
                         lb = dv_skip_blank(tb, rp + 1, e)
@@ -704,7 +755,7 @@ function dv_tpl_emit(out: ptr<u8>, o0: i32, cap: i32, tb: ptr<u8>, s: i32, e: i3
                 k = rp + 1
                 continue
             }
-            puts("flowc: derive template: the placeholders are $Name, $count, $each { }, $field, $type, $index, $sep( ), $if( ) { } $else { } and $$")
+            puts("flowc: derive template: the placeholders are $Name, $count, $each { }, $field, $type, $index, $args, $sep( ), $if( ) { } $else { } and $$")
             return 0 - 2
         }
         if in_str == 1 {
@@ -2086,9 +2137,9 @@ export function flowc_derive_expand_with_in_place(src: ptr<u8>, n: i32, cap: i32
                 k = dv_skip_ws(src, k + 6, n)
             }
             if dv_at_kw(src, k, n, "enum") == 1 {
-                # An enum derives Draw and Show.
-                if want_json + want_soa + want_cli + want_url + n_tpl > 0 or url_s >= 0 {
-                    puts("flowc: @derive on an enum takes Draw and Show")
+                # An enum derives Draw, Show and templates.
+                if want_json + want_soa + want_cli + want_url > 0 or url_s >= 0 {
+                    puts("flowc: @derive on an enum takes Draw, Show and templates")
                     bad = 1
                     continue
                 }
@@ -2123,6 +2174,18 @@ export function flowc_derive_expand_with_in_place(src: ptr<u8>, n: i32, cap: i32
                     if want_draw == 1 { o = dv_emit_draw_enum(out, o, cap, src, stp, "") }
                     if want_show == 1 and o >= 0 { o = dv_emit_show_enum(out, o, cap, src, stp, "") }
                 }
+                # A template sees each variant as a field.
+                let mut ewt: i32 = 0
+                dv_on_enum = 1
+                while ewt < n_tpl and o >= 0 {
+                    let erow: i32 = want_tpl[ewt]
+                    let mut etb: ptr<u8> = src
+                    if tpls[0].which[erow] == 1 { etb = tpl_text }
+                    o = dv_put(out, o, cap, 32)
+                    o = dv_tpl_emit(out, o, cap, etb, tpls[0].body_s[erow], tpls[0].body_e[erow], src, stp, 0 - 1, 1, exported)
+                    ewt = ewt + 1
+                }
+                dv_on_enum = 0
                 if o < 0 {
                     bad = 2
                 }
