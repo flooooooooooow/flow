@@ -23,8 +23,7 @@ const juce::StringArray kDivLabels {
 constexpr double kCyclesPerBeat[] {
     0.25, 1.0/3.0, 0.5, 0.75, 2.0/3.0, 1.0, 1.5, 4.0/3.0, 2.0, 3.0, 4.0, 6.0 };
 
-struct PresetVal { const char* id; float value; };
-struct Preset    { const char* name; std::vector<PresetVal> vals; };
+using schurUi::Preset;
 
 // Factory presets. sync=1/0, syncdiv is a 0-based division index.
 const std::vector<Preset>& presets()
@@ -43,28 +42,8 @@ const std::vector<Preset>& presets()
 }
 } // namespace
 
-int SchurPhaserAudioProcessor::getNumPrograms() { return (int) presets().size(); }
-
-const juce::String SchurPhaserAudioProcessor::getProgramName (int index)
-{
-    return juce::isPositiveAndBelow (index, (int) presets().size())
-             ? juce::String (presets()[(size_t) index].name) : juce::String();
-}
-
-void SchurPhaserAudioProcessor::setCurrentProgram (int index)
-{
-    if (! juce::isPositiveAndBelow (index, (int) presets().size())) return;
-    currentProgram = index;
-    for (const auto& pv : presets()[(size_t) index].vals)
-        if (auto* p = apvts.getParameter (pv.id))
-            p->setValueNotifyingHost (p->convertTo0to1 (pv.value));
-}
-
 SchurPhaserAudioProcessor::SchurPhaserAudioProcessor()
-    : AudioProcessor (BusesProperties()
-                        .withInput  ("Input",  juce::AudioChannelSet::stereo(), true)
-                        .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
-      apvts (*this, nullptr, "PARAMS", createParameterLayout())
+    : PresetProcessor (createParameterLayout(), presets())
 {
     rebuildDesign();
 }
@@ -199,7 +178,7 @@ void SchurPhaserAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer,
     juce::ScopedNoDenormals noDenormals;
 
     if (bypassed.load (std::memory_order_relaxed))
-        return;   // soft bypass — pass the dry signal through untouched
+        return;   // Pass the dry signal through.
 
     const int numSamples = buffer.getNumSamples();
     const int numCh = juce::jmin (2, buffer.getNumChannels());

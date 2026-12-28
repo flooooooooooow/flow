@@ -169,6 +169,16 @@ Status: ✅ Hash comments only
 | `void` | 0 bytes | No value | ✅ |
 | `string` | ptr | String literal (const char*) | ✅ |
 
+#### Integer overflow
+
+Integer arithmetic wraps: the largest `i32` plus one is the smallest `i32`. The
+MLIR backend computes this directly. Signed overflow is undefined in C, so the
+`flow` commands compile the C backend's output with `-fwrapv`. Pass the same flag when you compile
+emitted C yourself.
+
+`FLOW_SANITIZE=ub` builds without the flag and reports each signed overflow at
+run time. Test: `tests/scripts/i32_overflow_wraps.flow`.
+
 #### Float comparison: two relations
 
 `f32` and `f64` have two distinct comparison relations, and which one applies
@@ -207,6 +217,17 @@ Rationale, alternatives considered, and the implementation are in
 | Span (mutable view) | `span<mut T>`, `&mut [T]` | ✅ concrete element types |
 | Span (static extent) | `span<T, N>`, `&[T; N]` | ✅ length checked at the call site |
 | Span (inferred) | `span`, `span<mut>`, `span<number>` | ❌ layer 2: parser reports "not yet implemented" |
+
+The size of `array<T, N>` is part of its type. An array held in a variable or
+returned by a function can only be used where an array of the same size is
+expected. An array literal may be shorter than the array it fills, and the
+remaining elements are zero. A longer literal is an error. `array<T>` accepts
+any size.
+
+```flow
+let a: array<i32, 3> = [1, 2, 3]
+let b: array<i32, 5> = [1, 2]    # 1, 2, 0, 0, 0
+```
 
 ### 2.3 Type Syntax
 

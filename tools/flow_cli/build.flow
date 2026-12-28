@@ -635,6 +635,7 @@ export function compile_audio_program(program: string, backend: string) -> i32 {
         opt = "-O0"
     }
     let a: ptr<ProcStrs> = sl_of3("clang", opt, "-fno-omit-frame-pointer")
+    sl_push(a, WRAP_FLAG)
     sl_extend(a, audio_cflags)
     sl_extend(a, py_cflags())
     sl_extend(a, conc_cflags())
@@ -755,6 +756,7 @@ export function run_window_program(program: string) -> i32 {
     check(last_status())
     let rtf: ptr<ProcStrs> = runtime_flow_sources()
     let a: ptr<ProcStrs> = sl_of3("clang", "-O2", "-fno-omit-frame-pointer")
+    sl_push(a, WRAP_FLAG)
     sl_extend(a, s_words(sdl_cflags))
     sl_extend(a, py_cflags())
     sl_push(a, c_file)
@@ -802,6 +804,7 @@ export function link_gfx_program(c_file: string, exe_file: string, opt: string, 
     let kernel: string = uname_s()
     if s_eq(kernel, "Darwin") {
         let a: ptr<ProcStrs> = sl_of3("clang", opt, "-fno-omit-frame-pointer")
+        sl_push(a, WRAP_FLAG)
         sl_extend(a, extra)
         sl_extend(a, audio_cflags)
         sl_extend(a, py_cflags())
@@ -833,6 +836,7 @@ export function link_gfx_program(c_file: string, exe_file: string, opt: string, 
         backend_c = root() + "/runtime/gfx_windows.c"
     }
     let a: ptr<ProcStrs> = sl_of3("clang", opt, "-fno-omit-frame-pointer")
+    sl_push(a, WRAP_FLAG)
     sl_extend(a, extra)
     sl_extend(a, py_cflags())
     sl_push2(a, c_file, backend_c)

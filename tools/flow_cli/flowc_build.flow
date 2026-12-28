@@ -258,6 +258,7 @@ function build_bootstrap(root: string) -> bool {
     let tmp: string = bin + ".tmp." + s_itoa(pid())
     let argv: ptr<ProcStrs> = sl_of1(env_or("CC", "cc"))
     sl_extend(argv, s_words(env_or("CFLAGS", "-O2")))
+    sl_push(argv, "-fwrapv")
     sl_push2(argv, "-o", tmp)
     sl_push2(argv, boot_c, "-lm")
     let c: ptr<ProcCmd> = cmd(argv)
@@ -342,6 +343,7 @@ export function flowc_host(root: string) -> string {
     }
     let cc: string = env_or("CC", "cc")
     let build: ptr<ProcCmd> = cmd(sl_of3(cc, "-O2", "-w"))
+    proc_arg(build, "-fwrapv")
     proc_arg(build, "-o")
     proc_arg(build, tmp)
     proc_arg(build, tmp + ".c")
