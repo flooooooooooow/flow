@@ -1,0 +1,68 @@
+# Structs that reach themselves through a generic struct.
+import std.map { Map }
+import std.list { List }
+import std.option { Option }
+struct Pair<A, B> { a: A, b: B }
+struct Tree { v: i32, kids: List<Pair<string, Tree>>, by: Map<i32, List<Tree>> }
+function leaf(v: i32) -> Tree { return Tree { v: v, kids: List.new(), by: Map.new() } }
+function sum(t: Tree) -> i32 {
+    let mut s = t.v
+    for k in t.kids { s += sum(k.b) }
+    for e in t.by { for x in e.value { s += sum(x) * e.key } }
+    return s
+}
+
+enum Json { Null, Num(f64), Arr(List<Json>), Obj(Map<string, Json>) }
+function total(j: Json) -> f64 {
+    let mut s = 0.0
+    match j {
+        Json.Num(n) => { s = n }
+        Json.Arr(xs) => { for x in xs { s += total(x) } }
+        Json.Obj(m) => { for e in m { s += total(e.value) } }
+        Json.Null => {}
+    }
+    return s
+}
+
+struct User { name: string, groups: Map<string, Group>, last: Option<Pair<i32, i32>> }
+struct Group { title: string, users: List<User>, owner: ptr<User>, tree: Tree }
+struct Slot<T> { held: Option<T>, next: ptr<Slot<T>> }
+struct Shelf { slots: List<Slot<Shelf>>, rows: &[Slot<i32>], pick: (Slot<i32>) -> i32 }
+enum Expr { Num(i32), Add(ptr<Expr>, ptr<Expr>), Call(string, List<Expr>) }
+function eval(e: Expr) -> i32 {
+    match e {
+        Expr.Num(n) => { return n }
+        Expr.Add(a, b) => { return eval(a[0]) + eval(b[0]) }
+        Expr.Call(f, args) => { let mut s = f.len as i32 for x in args { s += eval(x) } return s }
+    }
+}
+
+function held(s: Slot<i32>) -> i32 { return s.held.value_or(-1) }
+function main() -> i32 {
+    let mut t = leaf(1)
+    t.kids.push(Pair { a: "k", b: leaf(2) })
+    let mut l: List<Tree> = List.new()
+    l.push(leaf(3))
+    t.by.set(10, l)
+    println(sum(t))
+    let mut u = User { name: "ann", groups: Map.new(), last: Option.Some(Pair { a: 1, b: 2 }) }
+    let mut g = Group { title: "g", users: List.new(), owner: &u, tree: t }
+    g.users.push(u)
+    u.groups.set("g", g)
+    println(u.groups.len, g.users[0].name, g.owner.name, sum(g.tree))
+    let one: Slot<i32> = Slot { held: Option.Some(7), next: null }
+    let rows = [one, one]
+    let mut shelf = Shelf { slots: List.new(), rows: rows, pick: held }
+    shelf.slots.push(Slot { held: Option.None, next: null })
+    println(shelf.slots.len, shelf.pick(shelf.rows[1]))
+    let a = Expr.Num(4)
+    let mut args: List<Expr> = List.new()
+    args.push(Expr.Add(&a, &a))
+    args.push(a)
+    let mut m: Map<string, Json> = Map.new()
+    m.set("a", Json.Num(2.5))
+    m.set("b", Json.Arr(List.of([Json.Num(1.0), Json.Null])))
+    println(total(Json.Obj(m)))
+    println(eval(Expr.Call("fn", args)))
+    return 0
+}

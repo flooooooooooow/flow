@@ -13,7 +13,7 @@
 @@
 < {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": "file:///t/stdlib_add.flow", "diagnostics": [{"range": {"start": {"line": 1, "character": 11}, "end": {"line": 1, "character": 14}}, "severity": 2, "source": "flow-typecheck", "message": "Undefined function 'add'"}, {"range": {"start": {"line": 0, "character": 9}, "end": {"line": 0, "character": 13}}, "severity": 2, "source": "flow-typecheck", "message": "Function 'main' returns void but should return f32"}]}}
 ---
-> {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": "file:///t/stdlib_add.flow", "diagnostics": [{"range": {"start": {"line": 1, "character": 11}, "end": {"line": 1, "character": 14}}, "severity": 1, "source": "flowc", "message": "Undefined function 'add'"}]}}
+> {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": "file:///t/stdlib_add.flow", "diagnostics": [{"range": {"start": {"line": 1, "character": 11}, "end": {"line": 1, "character": 14}}, "severity": 1, "source": "flowc", "message": "Undefined function 'add': add `import std.math { add }`"}]}}
 @@
 < {"jsonrpc": "2.0", "id": 15, "result": null}
 ---

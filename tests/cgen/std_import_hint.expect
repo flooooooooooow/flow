@@ -1,0 +1,3 @@
+reject std_import_hint.flow:2:16: error: Parameter 'xs' of function 'count' has unknown type 'List_i32', which is not declared in this scope: add `import std.list { List }`
+reject std_import_hint.flow:4:17: error: Undefined variable 'Map': add `import std.map { Map }`
+reject std_import_hint.flow:6:13: error: Undefined function 'slice': add `import std.strings { slice }`

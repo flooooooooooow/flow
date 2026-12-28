@@ -1,0 +1,80 @@
+# @module flowc.std_names
+# @means  The import that brings a name of the standard library, for error messages.
+#
+# The modules are read when an error needs them, so there is no list of names to
+# keep up to date.
+
+import .fileio { flowc_io_file_size, flowc_read_file }
+import .src_scan { scan_ident_end, scan_opaque_end, scan_skip, scan_word_is }
+
+extern {
+    function calloc(n: i64, size: i64) -> ptr<u8>
+    function free(p: ptr<u8>) -> void
+    function getenv(name: string) -> string
+    function strlen(s: string) -> i64
+}
+
+const STD_MODULES: i32 = 15
+
+# In the order they are looked at: the first one that has the name wins.
+function std_module(i: i32) -> string {
+    let names: array<string, 15> = [
+        "option", "result", "list", "map", "strings", "string", "text", "math", "io", "os",
+        "time", "process", "array", "regex", "vec"
+    ]
+    return names[i]
+}
+
+# ": add `import std.list { List }`" for the module that exports `name`, or "".
+export function std_import_hint(name: string) -> string {
+    let mut root: string = getenv("FLOWC_DIR")
+    if root as ptr<u8> == null or strlen(root) == 0 {
+        root = getenv("FLOWC_ROOT")
+    }
+    if root as ptr<u8> == null or strlen(root) == 0 or strlen(name) == 0 {
+        return ""
+    }
+    for i in 0..STD_MODULES {
+        let m: string = std_module(i)
+        if std_exports(root + "/lib/stdlib/" + m + ".flow", name) {
+            return ": add `import std." + m + " { " + name + " }`"
+        }
+    }
+    return ""
+}
+
+function std_exports(path: string, name: string) -> bool {
+    let size: i64 = flowc_io_file_size(path)
+    if size <= 0 {
+        return false
+    }
+    let n: i32 = size as i32
+    let src: ptr<u8> = calloc(size + 1, 1)
+    defer free(src)
+    if flowc_read_file(path, src, n) != n {
+        return false
+    }
+    let mut i: i32 = 0
+    while i < n {
+        let past: i32 = scan_opaque_end(src, i, n)
+        if past > i {
+            i = past
+            continue
+        }
+        let e: i32 = scan_ident_end(src, i, n)
+        if e == i {
+            i = i + 1
+            continue
+        }
+        if scan_word_is(src, i, n, "export") {
+            # `export function name`, `export struct Name`
+            let kind: i32 = scan_skip(src, e, n)
+            let s: i32 = scan_skip(src, scan_ident_end(src, kind, n), n)
+            if scan_word_is(src, s, n, name) {
+                return true
+            }
+        }
+        i = e
+    }
+    return false
+}

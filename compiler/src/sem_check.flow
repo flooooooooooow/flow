@@ -1561,10 +1561,10 @@ function sem_domain_escape_to_param_target(c: ptr<Sem>, stmt: i32, value: i32, l
     }
     sem_sm_put(c.domain_reported, sem_node_key(c, stmt), 1)
     sem_err(c, "lifetime domain escape: `" + origin + "` lives in the `" +
-        sem_domain_name(c.current_domain) + "` domain but is stored through parameter `" +
-        pname + "`, whose pointee lifetime is not proven to end within this call " +
-        "(add an explicit field lifetime contract or keep the composite local)" +
-        sem_location_suffix(c, stmt))
+            sem_domain_name(c.current_domain) + "` domain but is stored through parameter `" +
+            pname + "`, whose pointee lifetime is not proven to end within this call " +
+            "(add an explicit field lifetime contract or keep the composite local)" +
+            sem_location_suffix(c, stmt))
     return true
 }
 
@@ -2532,13 +2532,13 @@ function sem_local_ast_fn_for_candidate(c: ptr<Sem>, name: string, candidate: i3
     let mut s: i32 = 0
     while s < sem_iv_len(c.sy_type) {
         if sem_iv_get(c.sy_kind, s) == SK_FUNCTION and
-           sem_iv_get(c.sy_type, s) == candidate and
-           sem_s_eq(sem_sv_get(c.sy_name, s), name) {
-            let fi: i32 = sem_iv_get(c.sy_def, s)
-            if fi >= 0 and sem_iv_get(c.fi_mod, fi) == c.cm {
-                return sem_iv_get(c.fi_node, fi)
+            sem_iv_get(c.sy_type, s) == candidate and
+            sem_s_eq(sem_sv_get(c.sy_name, s), name) {
+                let fi: i32 = sem_iv_get(c.sy_def, s)
+                if fi >= 0 and sem_iv_get(c.fi_mod, fi) == c.cm {
+                    return sem_iv_get(c.fi_node, fi)
+                }
             }
-        }
         s = s + 1
     }
     return AST_NONE
@@ -4444,6 +4444,10 @@ function sem_no_function(c: ptr<Sem>, name: string, args: ptr<SemIntVec>) {
                 sem_err(c, sem_tstr(c, ty) + " has no method '" + name + "'" + sem_near_method(c, sem_type_owner(c, ty), name))
                 return
             }
+            # What x is was not found out, because of an error before this one.
+            if had > 0 {
+                return
+            }
         }
     }
     sem_err(c, "Undefined function '" + name + "'" + sem_near_name(c, name, true))
@@ -4679,9 +4683,9 @@ function sem_check_var_decl(c: ptr<Sem>, s: i32) -> i32 {
         # contract but no callable provenance. Without definite-assignment
         # analysis, invoking it would trust unproved metadata.
         if sem_tkind(c, expected) == TK_FUNCTION and
-           sem_function_type_has_effect(c, expected, "rt_safe") {
-            sem_err(c, "RT-safety violation: local rt_safe callable '" + name + "' requires a proven initializer")
-        }
+            sem_function_type_has_effect(c, expected, "rt_safe") {
+                sem_err(c, "RT-safety violation: local rt_safe callable '" + name + "' requires a proven initializer")
+            }
         sem_define_var(c, name, expected, is_mut)
         return expected
     }
@@ -4839,25 +4843,25 @@ function sem_check_assignment(c: ptr<Sem>, s: i32) -> i32 {
             if et >= 0 and sem_tkind(c, et) != TK_UNKNOWN and
                 sem_tkind(c, tt) != TK_UNKNOWN and sem_tkind(c, tt) != TK_VOID and
                 sem_can_coerce(c, et, tt) == false {
-                let mut target: string = sem_nname(c, lhs)
-                let mut target_label: string = "target"
-                if sem_nk(c, lhs) == AST_FIELD_ACCESS {
-                    target_label = "field"
-                } elif sem_nk(c, lhs) == AST_INDEX {
-                    target = sem_borrow_root_name(c, lhs)
-                    if target as ptr<u8> == null {
-                        target = "indexed value"
+                    let mut target: string = sem_nname(c, lhs)
+                    let mut target_label: string = "target"
+                    if sem_nk(c, lhs) == AST_FIELD_ACCESS {
+                        target_label = "field"
+                    } elif sem_nk(c, lhs) == AST_INDEX {
+                        target = sem_borrow_root_name(c, lhs)
+                        if target as ptr<u8> == null {
+                            target = "indexed value"
+                        }
+                        target_label = "index target"
+                    } elif sem_is_unary_op(c, lhs, TOK_STAR) {
+                        target = sem_borrow_root_name(c, lhs)
+                        if target as ptr<u8> == null {
+                            target = "pointer"
+                        }
+                        target_label = "dereferenced value"
                     }
-                    target_label = "index target"
-                } elif sem_is_unary_op(c, lhs, TOK_STAR) {
-                    target = sem_borrow_root_name(c, lhs)
-                    if target as ptr<u8> == null {
-                        target = "pointer"
-                    }
-                    target_label = "dereferenced value"
+                    sem_err(c, "Cannot assign " + sem_tstr(c, et) + " to " + target_label + " '" + target + "' of type " + sem_tstr(c, tt) + sem_location_suffix(c, s))
                 }
-                sem_err(c, "Cannot assign " + sem_tstr(c, et) + " to " + target_label + " '" + target + "' of type " + sem_tstr(c, tt) + sem_location_suffix(c, s))
-            }
             let base: string = sem_borrow_root_name(c, lhs)
             let mut reported: bool = false
             if base as ptr<u8> != null and sem_sm_has(c.static_names, base) {
@@ -5783,12 +5787,19 @@ function sem_check_function(c: ptr<Sem>, fi: i32) {
     c.heap_roots = sem_sm_new()
     c.current_return_type = sem_parse_type(c, sem_iv_get(c.fi_ret, fi))
     i = 0
+    let own_pos: i32 = c.pos
+    let mut param: i32 = c.ar.nodes[sem_iv_get(c.fi_node, fi)].a
     while i < sem_fi_nparams(c, fi) {
         let pt: i32 = sem_parse_type(c, sem_fi_param_type(c, fi, i))
+        if param != AST_NONE and c.ar.nodes[param].kind == AST_PARAM {
+            sem_set_pos(c, param)
+            param = c.ar.nodes[param].next
+        }
         sem_check_named_type(c, pt, "Parameter '" + sem_fi_param_name(c, fi, i) + "' of function '" + actual + "' has")
         sem_define_var(c, sem_fi_param_name(c, fi, i), pt, false)
         i = i + 1
     }
+    c.pos = own_pos
     let prev_sink: ptr<SemIntVec> = c.return_sink
     c.return_sink = sem_iv_new()
     sem_check_block(c, sem_iv_get(c.fi_body, fi))
@@ -6914,6 +6925,14 @@ function sem_report_warnings(c: ptr<Sem>) {
 }
 
 function sem_print_diag(c: ptr<Sem>, i: i32, what: string) {
+    # An expression checked twice reports the same thing twice.
+    let mut k: i32 = i - 1
+    while k >= 0 and k >= i - 20 {
+        if sem_iv_get(c.err_mod, k) == sem_iv_get(c.err_mod, i) and sem_iv_get(c.err_pos, k) == sem_iv_get(c.err_pos, i) and sem_s_eq(sem_sv_get(c.errors, k), sem_sv_get(c.errors, i)) {
+            return
+        }
+        k = k - 1
+    }
     sem_print_at(c, sem_iv_get(c.err_mod, i), sem_iv_get(c.err_pos, i), what, sem_sv_get(c.errors, i))
 }
 

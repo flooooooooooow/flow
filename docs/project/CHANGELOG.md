@@ -28,6 +28,10 @@ All notable changes to FLOW will be documented in this file.
   C compiler refused the program. A call that fits only the built-in still reaches it. The names are in
   `compiler/src/c_names.flow`. Covered by `tests/cgen/names_c_has.flow`, `tests/cgen/names_c_has_too.flow`,
   `tests/cgen/names_c_has_error.flow` and `tests/cgen/names_c_macros.flow`.
+- C backend: a struct may reach itself through a generic one, `struct Node { kids: Map<string, Node> }` or a
+  `Json` enum with a `Map<string, Json>`. Covered by `tests/cgen/recursive_generic_structs.flow`.
+- Compiler: an undefined name or type that the standard library has says which import to add, and an error is
+  printed once. Covered by `tests/cgen/std_import_hint.flow`.
 - C backend: `write` in an `extern` block has the types of `unistd.h`, so a C block may include that header.
 - Compiler: a match whose patterns name an enum that is not imported says which import to add.
   Covered by `tests/cgen/enum_not_imported.flow`.

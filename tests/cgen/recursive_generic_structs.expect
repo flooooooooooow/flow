@@ -1,0 +1,6 @@
+exit 0
+stdout 33
+stdout 1 ann ann 33
+stdout 1 7
+stdout 3.500000
+stdout 14

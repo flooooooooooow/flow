@@ -148,6 +148,10 @@ function flowc_parser_keyword_note(p: Parser, t: Token, prefix: string, n: i32, 
     while b >= 0 and (p.lex.input[b] == 32 or p.lex.input[b] == 9) {
         b = b - 1
     }
+    if b >= 0 and p.lex.input[b] == 38 and n == 3 and p.lex.input[t.start] == 109 and p.lex.input[t.start + 1] == 117 {
+        printf("%s:%d:%d: note: a `&mut [T]` parameter takes the array itself, `f(xs)`, and a `ptr<T>` one takes `&x`\n", prefix, t.line, col)
+        return
+    }
     if b < 0 or p.lex.input[b] == 10 {
         printf("%s:%d:%d: note: what comes before this line is not finished\n", prefix, t.line, col)
         return

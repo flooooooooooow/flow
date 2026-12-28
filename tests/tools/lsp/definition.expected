@@ -11,7 +11,7 @@
 {"jsonrpc": "2.0", "id": 9, "result": null}
 {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": "file:///t/field.flow", "diagnostics": []}}
 {"jsonrpc": "2.0", "id": 10, "result": {"uri": "file:///t/field.flow", "range": {"start": {"line": 0, "character": 15}, "end": {"line": 0, "character": 16}}}}
-{"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": "file:///t/stdlib_add.flow", "diagnostics": [{"range": {"start": {"line": 1, "character": 11}, "end": {"line": 1, "character": 14}}, "severity": 1, "source": "flowc", "message": "Undefined function 'add'"}]}}
+{"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": "file:///t/stdlib_add.flow", "diagnostics": [{"range": {"start": {"line": 1, "character": 11}, "end": {"line": 1, "character": 14}}, "severity": 1, "source": "flowc", "message": "Undefined function 'add': add `import std.math { add }`"}]}}
 {"jsonrpc": "2.0", "id": 11, "result": {"uri": "file://@ROOT@/lib/stdlib/math.flow", "range": {"start": {"line": 8, "character": 7}, "end": {"line": 8, "character": 19}}}}
 {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": "file:///t/params.flow", "diagnostics": []}}
 {"jsonrpc": "2.0", "id": 12, "result": {"uri": "file:///t/params.flow", "range": {"start": {"line": 0, "character": 21}, "end": {"line": 0, "character": 22}}}}

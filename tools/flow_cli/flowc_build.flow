@@ -626,6 +626,8 @@ export function flowc_emit_plan(root: string, cwd: string, args: ptr<ProcStrs>) 
     # Positional argv runs the self-test; emit needs FLOWC_IN / FLOWC_OUT.
     p.cwd = cwd
     sl_push(p.unsets, "FLOWC_BUNDLE")
+    # Where the standard library is, for an error that names an import.
+    sl_push(p.sets, "FLOWC_ROOT=" + root)
     if s_len(effects) > 0 {
         sl_push(p.sets, "FLOWC_STRICT_EFFECTS=" + effects)
     }

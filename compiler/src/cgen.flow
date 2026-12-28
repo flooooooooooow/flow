@@ -261,11 +261,24 @@ export struct CgenBuf {
     # The structs already defined, by node, and the generic instances, by hash.
     st_done: ptr<u8>,
     mono_hashes: ptr<i32>,
-    mono_count: i32
+    mono_count: i32,
+    # How many plain structs are being defined, one inside the other.
+    st_open: i32,
+    # The types of the fields that need a generic struct, and 1 in `late` when
+    # one of those is still without what it points to. `redo` is 1 while that
+    # is written, with the instances already looked at in redo_hashes.
+    late_ty: ptr<i32>,
+    late_n: i32,
+    late: i32,
+    redo: i32,
+    redo_hashes: ptr<i32>,
+    redo_count: i32,
+    # The next instance is needed only by a pointer.
+    by_pointer: i32
 }
 
 function flowc_cgen_buf_init(out: ptr<u8>, cap: i32) -> CgenBuf {
-    return CgenBuf { out: out, cap: cap, len: 0, err: 0, sigs: null, sigs_len: 0, cembed_names: null, cembed_offs: null, cembed_lens: null, cembed_count: 0, cap_starts: null, cap_ends: null, cap_count: 0, in_lambda: 0, lambda_cap_lambda: null, lambda_cap_start: null, lambda_cap_end: null, lambda_cap_count: 0, mono_tp_starts: null, mono_tp_ends: null, mono_tp_concrete: null, mono_ntp: 0, spare: calloc(1, 16) as ptr<SpareNodes>, cur_fn: AST_NONE, defer_ids: null, defer_len: 0, loop_defer_base: 0, open_scopes: 0, tail_fn: AST_NONE, eff: null, eff_len: 0, fiber_main: 0, checks: 0, safety: 0, lval: 0, dbg_file: null as string, dbg_at: source_start(), plan_order: null, plan_has: null, plan_lo: null, plan_hi: null, plan_seen: null, explain: 0, perf_report: 0, handle_ids: null, handle_len: 0, bounds_loop_start: -1, bounds_loop_end: -1, bounds_span_start: -1, bounds_span_end: -1, len_hoist_span_start: -1, len_hoist_span_end: -1, len_hoist_id: AST_NONE, bounds_hi_val: -1, bounds_hi_body: AST_NONE, root: AST_NONE, na_clone: 0, deploy_blocks: 0, sret: 0, sig_head: null, sig_next: null, sig_off: null, sig_mask: 0, mono_phase: 0, st_done: null, mono_hashes: null, mono_count: 0 }
+    return CgenBuf { out: out, cap: cap, len: 0, err: 0, sigs: null, sigs_len: 0, cembed_names: null, cembed_offs: null, cembed_lens: null, cembed_count: 0, cap_starts: null, cap_ends: null, cap_count: 0, in_lambda: 0, lambda_cap_lambda: null, lambda_cap_start: null, lambda_cap_end: null, lambda_cap_count: 0, mono_tp_starts: null, mono_tp_ends: null, mono_tp_concrete: null, mono_ntp: 0, spare: calloc(1, 16) as ptr<SpareNodes>, cur_fn: AST_NONE, defer_ids: null, defer_len: 0, loop_defer_base: 0, open_scopes: 0, tail_fn: AST_NONE, eff: null, eff_len: 0, fiber_main: 0, checks: 0, safety: 0, lval: 0, dbg_file: null as string, dbg_at: source_start(), plan_order: null, plan_has: null, plan_lo: null, plan_hi: null, plan_seen: null, explain: 0, perf_report: 0, handle_ids: null, handle_len: 0, bounds_loop_start: -1, bounds_loop_end: -1, bounds_span_start: -1, bounds_span_end: -1, len_hoist_span_start: -1, len_hoist_span_end: -1, len_hoist_id: AST_NONE, bounds_hi_val: -1, bounds_hi_body: AST_NONE, root: AST_NONE, na_clone: 0, deploy_blocks: 0, sret: 0, sig_head: null, sig_next: null, sig_off: null, sig_mask: 0, mono_phase: 0, st_done: null, mono_hashes: null, mono_count: 0, st_open: 0, late_ty: null, late_n: 0, late: 0, redo: 0, redo_hashes: null, redo_count: 0, by_pointer: 0 }
 }
 
 function flowc_cgen_putc(w: ptr<CgenBuf>, c: i32) {
@@ -17178,6 +17191,10 @@ function flowc_cgen_need_type(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, ty
         flowc_cgen_puts(w, ";\n")
         return
     }
+    if w[0].st_open > 0 and w[0].late_n < FLOWC_MONO_MAX {
+        w[0].late_ty[w[0].late_n] = ty
+        w[0].late_n = w[0].late_n + 1
+    }
     flowc_cgen_mono_struct_at(w, arena, src, ns, ne, arena.nodes[ty].a, null, null, null, 0, w[0].mono_hashes, &w[0].mono_count)
 }
 
@@ -17189,12 +17206,39 @@ function flowc_cgen_define_struct(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>
         return
     }
     w[0].st_done[st] = 1
+    w[0].st_open = w[0].st_open + 1
     let mut field: i32 = arena.nodes[st].a
     while field != AST_NONE {
         flowc_cgen_need_type(w, arena, src, arena.nodes[field].a, 0)
         field = arena.nodes[field].next
     }
     flowc_cgen_emit_struct(w, arena, src, st)
+    w[0].st_open = w[0].st_open - 1
+    if w[0].st_open == 0 and w[0].redo == 0 {
+        flowc_cgen_define_late(w, arena, src)
+    }
+}
+
+# Define the generic structs that the fields of the last plain structs only
+# point to. In `struct Node { kids: Map<string, Node> }` the map points to an
+# Entry<string, Node>, which holds a Node and so comes after it.
+function flowc_cgen_define_late(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>) {
+    if w[0].late == 1 {
+        w[0].redo = 1
+        w[0].redo_hashes = malloc((FLOWC_MONO_MAX * 4) as i64) as ptr<i32>
+        w[0].redo_count = 0
+        let mut i: i32 = 0
+        # A struct this defines may add to the list.
+        while i < w[0].late_n {
+            let ty: i32 = w[0].late_ty[i]
+            flowc_cgen_mono_struct_at(w, arena, src, arena.nodes[ty].name_start, arena.nodes[ty].name_end, arena.nodes[ty].a, null, null, null, 0, w[0].mono_hashes, &w[0].mono_count)
+            i = i + 1
+        }
+        free(w[0].redo_hashes as ptr<u8>)
+        w[0].redo = 0
+        w[0].late = 0
+    }
+    w[0].late_n = 0
 }
 
 function flowc_cgen_emit_struct(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) {
@@ -19445,6 +19489,7 @@ while item != AST_NONE {
     }
     w.mono_hashes = malloc((FLOWC_MONO_MAX * 4) as i64) as ptr<i32>
     w.mono_count = 0
+    w.late_ty = malloc((FLOWC_MONO_MAX * 4) as i64) as ptr<i32>
     item = arena.nodes[root].a
     while item != AST_NONE {
         let st: i32 = flowc_cgen_unwrap(arena, item, AST_STRUCT)
@@ -20217,40 +20262,39 @@ function flowc_cgen_mono_struct(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, 
     if ntp != n {
         return
     }
-    let seen: i32 = count[0]
-    if flowc_cgen_mono_first(arena, src, ns, ne, args, n, hashes, count) == 0 {
+    if w[0].mono_phase != 0 {
         return
     }
-    if w[0].mono_phase == 0 {
+    let pointed: bool = w[0].by_pointer == 1 and w[0].st_open > 0
+    w[0].by_pointer = 0
+    if pointed {
+        flowc_cgen_put_inst_typedef(w, arena, src, ns, ne, args, n)
+        w[0].late = 1
+        return
+    }
+    let again: bool = w[0].redo == 1 and w[0].st_open == 0
+    if again and flowc_cgen_mono_first(arena, src, ns, ne, args, n, w[0].redo_hashes, &w[0].redo_count) == 0 {
+        return
+    }
+    let seen: i32 = count[0]
+    let first: bool = flowc_cgen_mono_first(arena, src, ns, ne, args, n, hashes, count) == 1
+    if first == false and again == false {
+        return
+    }
+    if first {
         # Its own fields, and those of the structs it needs, may point to it.
-        flowc_cgen_puts(w, "typedef struct ")
-        flowc_cgen_put_inst_name(w, arena, src, ns, ne, args, n)
-        flowc_cgen_putc(w, 32)
-        flowc_cgen_put_inst_name(w, arena, src, ns, ne, args, n)
-        flowc_cgen_puts(w, ";\n")
+        flowc_cgen_put_inst_typedef(w, arena, src, ns, ne, args, n)
     }
     # With the table full nothing is recorded, and a struct that points to
     # itself would not end.
-    if count[0] > seen {
-        # Box<Box<f64>> holds a Box<f64>, and Box<Point> a Point.
-        let mut ai: i32 = 0
-        while ai < n {
-            if arena.nodes[args[ai]].a == AST_NONE {
-                flowc_cgen_need_type(w, arena, src, args[ai], 0)
-            }
-            flowc_cgen_mono_field_structs(w, arena, src, args[ai], &starts[0], &ends[0], args, 0, hashes, count)
-            ai = ai + 1
-        }
+    if count[0] > seen or first == false {
         let mut field: i32 = arena.nodes[st].a
         while field != AST_NONE {
-            if w[0].mono_phase == 0 and flowc_cgen_ty_uses_tp(arena, src, st, arena.nodes[field].a) == 0 {
-                flowc_cgen_need_type(w, arena, src, arena.nodes[field].a, 0)
-            }
-            flowc_cgen_mono_field_structs(w, arena, src, arena.nodes[field].a, &starts[0], &ends[0], args, n, hashes, count)
+            flowc_cgen_mono_field(w, arena, src, arena.nodes[field].a, &starts[0], &ends[0], args, n, 0)
             field = arena.nodes[field].next
         }
     }
-    if w[0].mono_phase != 0 {
+    if first == false {
         return
     }
     flowc_cgen_mono_guard_types(w, arena, src, "st", ns, ne, args, n)
@@ -20259,19 +20303,74 @@ function flowc_cgen_mono_struct(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, 
     flowc_cgen_puts(w, "#endif\n")
 }
 
-# The generic struct field type ty names, itself or inside ptr or array,
-# with the type parameters in starts/ends standing for conc.
-function flowc_cgen_mono_field_structs(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, ty: i32, starts: ptr<i32>, ends: ptr<i32>, conc: ptr<i32>, ntp: i32, hashes: ptr<i32>, count: ptr<i32>) {
-    if ty == AST_NONE or arena.nodes[ty].kind != AST_TYPE or arena.nodes[ty].a == AST_NONE {
+function flowc_cgen_put_inst_typedef(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, ns: i32, ne: i32, args: ptr<i32>, n: i32) {
+    flowc_cgen_puts(w, "typedef struct ")
+    flowc_cgen_put_inst_name(w, arena, src, ns, ne, args, n)
+    flowc_cgen_putc(w, 32)
+    flowc_cgen_put_inst_name(w, arena, src, ns, ne, args, n)
+    flowc_cgen_puts(w, ";\n")
+}
+
+# Write what a generic struct needs before a field of type ty, with the type
+# parameters in starts/ends standing for conc: the structs it holds by value,
+# and those it points to (by_ptr 1) unless a plain struct around this one is
+# unfinished. Those follow it (flowc_cgen_define_late).
+function flowc_cgen_mono_field(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, ty: i32, starts: ptr<i32>, ends: ptr<i32>, conc: ptr<i32>, ntp: i32, by_ptr: i32) {
+    if ty == AST_NONE or arena.nodes[ty].kind != AST_TYPE {
         return
     }
     let ns: i32 = arena.nodes[ty].name_start
     let ne: i32 = arena.nodes[ty].name_end
-    if flowc_cgen_generic_struct(arena, src, ns, ne) == AST_NONE {
-        flowc_cgen_mono_field_structs(w, arena, src, arena.nodes[ty].a, starts, ends, conc, ntp, hashes, count)
+    if flowc_cgen_is_fat_ty(arena, ty) == 1 {
+        flowc_cgen_mono_field(w, arena, src, arena.nodes[ty].b, starts, ends, conc, ntp, 1)
+        let mut p: i32 = arena.nodes[ty].a
+        while p != AST_NONE {
+            flowc_cgen_mono_field(w, arena, src, p, starts, ends, conc, ntp, 1)
+            p = arena.nodes[p].next
+        }
+        if flowc_cgen_type_names_tp(arena, src, ty, starts, ends, ntp) == 0 {
+            flowc_cgen_need_type(w, arena, src, ty, 0)
+        }
         return
     }
-    flowc_cgen_mono_struct_at(w, arena, src, ns, ne, arena.nodes[ty].a, starts, ends, conc, ntp, hashes, count)
+    if flowc_cgen_is_span_node(arena, src, ty) == 1 {
+        flowc_cgen_mono_field(w, arena, src, arena.nodes[ty].a, starts, ends, conc, ntp, 1)
+        if flowc_cgen_type_names_tp(arena, src, ty, starts, ends, ntp) == 0 {
+            flowc_cgen_need_type(w, arena, src, ty, 0)
+        }
+        return
+    }
+    if arena.nodes[ty].a == AST_NONE {
+        let at: i32 = flowc_cgen_find_tp(src, ns, ne, starts, ends, ntp)
+        if at >= 0 {
+            flowc_cgen_mono_field(w, arena, src, conc[at], starts, ends, conc, 0, by_ptr)
+        } else {
+            flowc_cgen_need_type(w, arena, src, ty, by_ptr)
+        }
+        return
+    }
+    if flowc_cgen_generic_struct(arena, src, ns, ne) == AST_NONE {
+        let through: i32 = if flowc_cgen_span_is(src, ns, ne, "ptr") == 1 { 1 } else { by_ptr }
+        flowc_cgen_mono_field(w, arena, src, arena.nodes[ty].a, starts, ends, conc, ntp, through)
+        return
+    }
+    w[0].by_pointer = by_ptr
+    flowc_cgen_mono_struct_at(w, arena, src, ns, ne, arena.nodes[ty].a, starts, ends, conc, ntp, w[0].mono_hashes, &w[0].mono_count)
+    w[0].by_pointer = 0
+}
+
+# 1 when type ty, or one inside it, is one of the type parameters.
+function flowc_cgen_type_names_tp(arena: AstArena, src: ptr<u8>, ty: i32, starts: ptr<i32>, ends: ptr<i32>, ntp: i32) -> i32 {
+    if ty == AST_NONE or ntp == 0 {
+        return 0
+    }
+    if arena.nodes[ty].a == AST_NONE {
+        return if flowc_cgen_find_tp(src, arena.nodes[ty].name_start, arena.nodes[ty].name_end, starts, ends, ntp) >= 0 { 1 } else { 0 }
+    }
+    if arena.nodes[ty].b != AST_NONE and flowc_cgen_type_names_tp(arena, src, arena.nodes[ty].b, starts, ends, ntp) == 1 {
+        return 1
+    }
+    return flowc_cgen_types_name_tp(arena, src, arena.nodes[ty].a, starts, ends, ntp)
 }
 
 # Define the generic struct named [ns, ne) at the type arguments chained from

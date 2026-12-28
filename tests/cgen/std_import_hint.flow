@@ -1,0 +1,8 @@
+# Names of the standard library that are not imported.
+function count(xs: List<i32>) -> i32 { return 0 }
+function main() -> i32 {
+    let mut m = Map.new()
+    m.set(1, 2)
+    println(slice("abc", 1, 2))
+    return 0
+}

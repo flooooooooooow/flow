@@ -30,7 +30,7 @@
 {"jsonrpc": "2.0", "id": 23, "result": {"contents": {"kind": "markdown", "value": "```flow\nstruct Point {\n    x: f32\n    y: f32\n}\n```"}}}
 {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": "file:///t/typed_local.flow", "diagnostics": []}}
 {"jsonrpc": "2.0", "id": 24, "result": {"contents": {"kind": "markdown", "value": "```flow\nlet m: i32\n```\n\nLocal variable *(typechecked)* in `main`"}}}
-{"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": "file:///t/stdlib_add.flow", "diagnostics": [{"range": {"start": {"line": 1, "character": 11}, "end": {"line": 1, "character": 14}}, "severity": 1, "source": "flowc", "message": "Undefined function 'add'"}]}}
+{"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": "file:///t/stdlib_add.flow", "diagnostics": [{"range": {"start": {"line": 1, "character": 11}, "end": {"line": 1, "character": 14}}, "severity": 1, "source": "flowc", "message": "Undefined function 'add': add `import std.math { add }`"}]}}
 {"jsonrpc": "2.0", "id": 25, "result": {"contents": {"kind": "markdown", "value": "```flow\nfunction add(a: i32, b: i32) -> i32\n```"}}}
 {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": "file:///t/sin_call.flow", "diagnostics": []}}
 {"jsonrpc": "2.0", "id": 26, "result": {"contents": {"kind": "markdown", "value": "```flow\nfunction sin(x: f64) -> f64\n```\n\nSine of x (radians). Intrinsic in MLIR; stub returns 0 in C fallback.\n\n*stdlib:* `lib/stdlib/math.flow`"}}}
