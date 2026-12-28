@@ -1,0 +1,72 @@
+import "tools/flow_cli/sys.flow"
+import std.process { ProcStrs }
+
+struct FrameVerdict {
+    rows: i32,
+    words: i32,
+    first: string,
+    snapshot_matches: bool
+}
+
+function frame_word(text: string) -> bool {
+    let length: i32 = s_len(text)
+    let negative: bool = s_byte(text, 0) == 45
+    let start: i32 = if negative { 1 } else { 0 }
+    if length <= start or length - start > 10 { return false }
+    if s_byte(text, start) == 48 { return not negative and length == 1 }
+    let mut magnitude: i64 = 0
+    for i in start..length {
+        let digit: i32 = s_byte(text, i) - 48
+        if digit < 0 or digit > 9 { return false }
+        magnitude = 10 * magnitude + digit as i64
+    }
+    return magnitude <= (if negative { 2147483648 } else { 2147483647 })
+}
+
+function frame_review(trace: string) -> FrameVerdict {
+    let invalid: FrameVerdict = FrameVerdict { rows: -1, words: -1, first: "", snapshot_matches: false }
+    let rows: ptr<ProcStrs> = s_lines(trace)
+    if sl_len(rows) != 125 or not s_ends(trace, "\n") { return invalid }
+    let seed: [i32; 10] = [917, -52, 73, -19, 41, -37, 13, -71, 67, -931]
+    let mut result: FrameVerdict = FrameVerdict { rows: 0, words: 0, first: "", snapshot_matches: true }
+    let mut row: i32 = 0
+    for dst in 1..6 {
+        for src in 1..6 {
+            for n in 0..5 {
+                let fields: ptr<ProcStrs> = s_split(sl_get(rows, row), 124)
+                if sl_len(fields) != 13 or not s_eq(sl_get(fields, 0), s_itoa(dst)) or
+                    not s_eq(sl_get(fields, 1), s_itoa(src)) or not s_eq(sl_get(fields, 2), s_itoa(n)) {
+                    return invalid
+                }
+                let distance: i32 = dst - src
+                let mut differs: bool = false
+                for cell in 0..10 {
+                    let offset: i32 = cell - dst
+                    let mut expected: i32 = seed[cell]
+                    let mut snapshot: i32 = expected
+                    if offset >= 0 and offset < n {
+                        # For a right overlap, each load after the first
+                        # distance words reads an earlier destination store.
+                        let original: i32 = if distance > 0 { offset % distance } else { offset }
+                        expected = seed[src + original]
+                        snapshot = seed[src + offset]
+                    }
+                    let observed: string = sl_get(fields, cell + 3)
+                    if not frame_word(observed) { return invalid }
+                    if not s_eq(observed, s_itoa(snapshot)) { result.snapshot_matches = false }
+                    if not s_eq(observed, s_itoa(expected)) {
+                        if result.words == 0 {
+                            result.first = "dst=" + s_itoa(dst) + " src=" + s_itoa(src) + " n=" + s_itoa(n) +
+                                " cell=" + s_itoa(cell) + " expected=" + s_itoa(expected) + " observed=" + observed
+                        }
+                        result.words = result.words + 1
+                        differs = true
+                    }
+                }
+                if differs { result.rows = result.rows + 1 }
+                row = row + 1
+            }
+        }
+    }
+    return result
+}
