@@ -334,6 +334,8 @@ scf.if %strict {
 %w1 = func.call @write(%fd, %arg0, %n1) : (i32, !llvm.ptr, i64) -> i64
 %n2 = func.call @strlen(%post) : (!llvm.ptr) -> i64
 %w2 = func.call @write(%fd, %post, %n2) : (i32, !llvm.ptr, i64) -> i64
+%every = llvm.mlir.zero : !llvm.ptr
+%fl = func.call @fflush(%every) : (!llvm.ptr) -> i32
 func.call @abort() : () -> ()
 }
 func.return

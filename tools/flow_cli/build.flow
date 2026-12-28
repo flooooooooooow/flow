@@ -1548,6 +1548,12 @@ export function mlir_lower_and_link(mlir_file: string, obj_file: string, exe_fil
     let a: ptr<ProcStrs> = sl_of3("clang", "-O" + opt_level, "-fno-omit-frame-pointer")
     sl_extend(a, conc_cflags())
     sl_push(a, obj_file)
+    # The program's @cEmbed C, which the MLIR emitter writes beside the
+    # .mlir. flow_link_mlir_ll links it for `flow compile --backend=mlir`;
+    # without it here, `flow mlir-run` left every embedded function undefined.
+    if is_file(mlir_file + ".c") {
+        sl_push(a, mlir_file + ".c")
+    }
     sl_push(a, root() + "/runtime/flow_python_embed.c")
     sl_extend(a, conc_sources())
     sl_extend(a, rtf)
