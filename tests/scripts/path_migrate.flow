@@ -1,7 +1,7 @@
 # `./flow tool path_migrate` on tests/scripts/fixtures/path_migrate.
 #
 # The dry run lists the two names it would rewrite and reports the three it
-# leaves. The write run works on a copy in a new git checkout.
+# leaves. It skips the enum with a payload in payload.flow. The write run works on a copy in a new git checkout.
 
 import "tools/flow_cli/sys.flow"
 import "tests/scripts/harness.flow"
@@ -42,6 +42,9 @@ function check_dry_run() -> i32 {
         i = i + 1
     }
     if not a_not_contains(log, "unrelated.flow") {
+        return T_FAIL
+    }
+    if not a_not_contains(log, "Shape_Dot") {
         return T_FAIL
     }
     if not a_file_contains(fixtures() + "/uses.flow", "Kind_A => {") {

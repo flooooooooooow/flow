@@ -41,8 +41,8 @@ function pair_sum(p: Pair) -> i32 {
 
 function shape_code(s: Shape) -> i32 {
     match s {
-        Shape.Circle => { return 1 }
-        Shape.Square => { return 2 }
+        Shape_Circle => { return 1 }
+        Shape_Square => { return 2 }
         _ => { return 3 }
     }
 }
@@ -50,7 +50,7 @@ function shape_code(s: Shape) -> i32 {
 function tag_of(t: i32) -> i32 {
     let mut out: i32 = 0
     match t {
-        Shape.Line => { out = 30 }
+        Shape_Line => { out = 30 }
         n => { out = n }
     }
     return out
@@ -65,9 +65,9 @@ function main() -> i32 {
     println(truth(true) + truth(false))
     let p: Pair = Pair { a: 3, b: 4 }
     println(pair_sum(p))
-    let c: Shape = Shape { tag: Shape.Circle, Circle_value: 5 }
-    let q: Shape = Shape { tag: Shape.Square, Circle_value: 0 }
+    let c: Shape = Shape { tag: Shape_Circle, Circle_value: 5 }
+    let q: Shape = Shape { tag: Shape_Square, Circle_value: 0 }
     println(shape_code(c) * 10 + shape_code(q))
-    println(tag_of(Shape.Line) + tag_of(4))
+    println(tag_of(Shape_Line) + tag_of(4))
     return 0
 }

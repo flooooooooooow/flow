@@ -11,6 +11,8 @@
 # rewrites an identifier `Name_A` in a file that declares `Name` or reaches
 # the declaring file through its imports. The edit changes one byte, the
 # underscore after the enum name, so line and column positions stay put.
+# An enum with a variant that carries values, `enum Name { A, B(i32) }`,
+# is skipped: `Name.A` in its file would select the payload lowering.
 #
 # An identifier is left alone and reported when the file gives the name
 # another meaning:
@@ -237,6 +239,20 @@ function read_enum(d: ptr<u8>, n: i32, file: i32) {
         T_POS = save
         return
     }
+    # A variant that carries values makes the enum a payload enum. A file
+    # that writes `Enum.Variant` for one gets the payload lowering, so the
+    # tool leaves such an enum out and its names keep the old spelling.
+    let body: i32 = T_POS
+    while true {
+        tok_next(d, n)
+        if T_KIND == 0 or tok_punct(d, 125) {
+            break
+        }
+        if tok_punct(d, 40) {
+            return
+        }
+    }
+    T_POS = body
     if E_COUNT >= ROW_CAP {
         return
     }

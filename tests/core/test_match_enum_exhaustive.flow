@@ -51,19 +51,19 @@ function test_classify_blue() -> bool {
 
 function is_some(opt: Option_i32) -> bool {
     match opt {
-        Option_i32.Some => { return true }
-        Option_i32.None => { return false }
+        Option_i32_Some => { return true }
+        Option_i32_None => { return false }
     }
     return false
 }
 
 function test_is_some_true() -> bool {
-    let opt: Option_i32 = Option_i32 { tag: Option_i32.Some }
+    let opt: Option_i32 = Option_i32 { tag: Option_i32_Some }
     return is_some(opt)
 }
 
 function test_is_some_false() -> bool {
-    let opt: Option_i32 = Option_i32 { tag: Option_i32.None }
+    let opt: Option_i32 = Option_i32 { tag: Option_i32_None }
     return !is_some(opt)
 }
 
