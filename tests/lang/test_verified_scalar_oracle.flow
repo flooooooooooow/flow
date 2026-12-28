@@ -1,0 +1,56 @@
+# VS-00 finite reference model, not Flow source or backend semantics.
+# All arithmetic is deliberately widened before reducing modulo 256.
+# No producer status or solver output is trusted by this oracle.
+
+function wrap8(x: i32) -> i32 {
+    return x % 256
+}
+
+function signed8(x: i32) -> i32 {
+    if x >= 128 { return x - 256 }
+    return x
+}
+
+function main() -> i32 {
+    let mut a: i32 = 0
+    let mut overflowCount: i32 = 0
+    let mut signedOverflowCount: i32 = 0
+    let mut mutantCount: i32 = 0
+    let mut zeroDivisorCount: i32 = 0
+    while a < 256 {
+        let mut b: i32 = 0
+        while b < 256 {
+            let sum: i32 = a + b
+            let expected: i32 = wrap8(sum)
+            let mut candidate: i32 = sum
+            if candidate >= 256 { candidate = candidate - 256 }
+            if candidate != expected { return 1 }
+            if sum >= 256 { overflowCount = overflowCount + 1 }
+            if sum != expected { mutantCount = mutantCount + 1 }
+
+            let signedSum: i32 = signed8(a) + signed8(b)
+            if signedSum < -128 or signedSum > 127 {
+                signedOverflowCount = signedOverflowCount + 1
+            } else {
+                if signed8(expected) != signedSum { return 2 }
+            }
+
+            # Definedness is a separate obligation, not a solver convention.
+            if b == 0 {
+                zeroDivisorCount = zeroDivisorCount + 1
+            } else {
+                let q: i32 = a / b
+                let r: i32 = a % b
+                if q * b + r != a { return 3 }
+                if r < 0 or r >= b { return 4 }
+            }
+            b = b + 1
+        }
+        a = a + 1
+    }
+    if overflowCount != 32640 { return 5 }
+    if mutantCount != 32640 { return 6 }
+    if signedOverflowCount != 16384 { return 7 }
+    if zeroDivisorCount != 256 { return 8 }
+    return 0
+}
