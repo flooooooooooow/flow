@@ -17497,6 +17497,18 @@ function flowc_cgen_is_type_param_name(arena: AstArena, src: ptr<u8>, ns: i32, n
                 tp = arena.nodes[tp].next
             }
         }
+        # A generic function's type parameters. Without this, `twice<T>(x)`
+        # in the body of `same<T>` was instantiated with T bound to itself
+        # when no generic struct used the name T, and emitting that type did
+        # not end.
+        if arena.nodes[i].kind == AST_FN and arena.nodes[i].ival > 0 {
+            let mut fs: array<i32, 8> = [0, 0, 0, 0, 0, 0, 0, 0]
+            let mut fe: array<i32, 8> = [0, 0, 0, 0, 0, 0, 0, 0]
+            let nf: i32 = flowc_cgen_fn_tp_names(src, i, arena, &fs[0], &fe[0])
+            if flowc_cgen_find_tp(src, ns, ne, &fs[0], &fe[0], nf) >= 0 {
+                return 1
+            }
+        }
         i = i + 1
     }
     return 0
