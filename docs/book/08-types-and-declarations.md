@@ -587,6 +587,79 @@ function main() -> i32 {
 }
 ```
 
+#### A derive function
+
+A template repeats text. When the text has to be worked out, write the
+derive as a function. `derive function Name(t: Type) -> string { }` is
+ordinary Flow that takes the type and returns the text to write after it.
+The compiler runs it while it reads the file.
+
+```flow
+derive function Wire(t: Type) -> string {
+    let mut consts: string = ""
+    let mut at: i32 = 0
+    for i in 0 to t.count {
+        let f: Field = t.fields[i]
+        let mut size: i32 = 4
+        if f.type_name == "u8" or f.type_name == "bool" {
+            size = 1
+        } elif f.type_name == "f64" or f.type_name == "i64" {
+            size = 8
+        } elif f.kind != "integer" and f.kind != "float" {
+            fail("Wire: field '" + f.name + "' has no fixed size")
+        }
+        consts = consts + "const " + upper(t.name) + "_" + upper(f.name) + "_AT: i32 = " + str(at) + "\n"
+        at = at + size
+    }
+    return consts + "const " + upper(t.name) + "_WIRE_BYTES: i32 = " + str(at) + "\n"
+}
+
+@derive(Wire)
+struct Ack {
+    sequence: u32,
+    ok: bool
+}
+
+function main() -> i32 {
+    if ACK_OK_AT != 4 or ACK_WIRE_BYTES != 5 { return 1 }
+    return 0
+}
+```
+
+What a derive function reads:
+
+| Value | Members |
+|---|---|
+| The type `t` | `t.name`, `t.count`, `t.fields[i]`, `t.is_enum`, and `t.vis`, which is `"export "` for an exported type and `""` otherwise |
+| A field `f` | `f.name`, `f.type_name`, `f.index`, and `f.kind`: `string`, `bool`, `integer`, `float`, `pointer`, `array` or `struct` |
+| A variant of an enum | The same, with `f.type_name` the text between its parentheses and `f.kind` either `payload` or `unit` |
+
+What it may use: `let`, assignment to a variable, `if`, `while`, `for i in a
+to b`, `return`, `break` and `continue`; integers, booleans and strings with
+their operators; and these functions.
+
+| Function | Result |
+|---|---|
+| `str(n)` | The number as text. `+` joins two strings, so a number goes through `str` |
+| `len(s)`, `upper(s)`, `lower(s)`, `substr(s, a, b)` | Length, case and a part of a string |
+| `starts_with(s, p)`, `ends_with(s, p)`, `contains(s, p)` | Tests on a string |
+| `quote(s)` | `s` as a Flow string literal, with its quotes and escapes |
+| `has_attr(f, "name")`, `attr(f, "name")` | Whether the field carries `@attr(name)`, and the value of `@attr(name: value)` |
+| `fail("message")` | Stops the build with the message and the line of the call |
+| another derive function | Any `derive function` in the file, or exported by a file it imports |
+
+A derive function computes text from the type it was given and nothing
+else. The compiler walks the function's tree itself: no machine code is
+built or run, and no other function can be called, so a derive function
+cannot open a file, start a process or reach the network. A run is cut off
+after 5,000,000 steps, so a loop that never ends is an error and the build
+still finishes.
+
+The text is joined onto the line of the type's closing brace, like a
+template's, so the lines below keep their numbers. It cannot hold a `#`
+comment. `export derive function` lets a file that imports the module use
+it. Export the derive functions it calls as well.
+
 ## 8.8 Generics
 
 ```flow

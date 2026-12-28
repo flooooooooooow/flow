@@ -96,6 +96,8 @@
 # text follows the struct's closing brace on the same line, so the line
 # count is unchanged.
 
+import .derive_fn { flowc_derive_fn_eval }
+
 extern {
     function malloc(size: i64) -> ptr<u8>
     function free(p: ptr<u8>) -> void
@@ -297,6 +299,9 @@ const DV_MAX_WANT: i32 = 8
 # text.
 struct DvTpls {
     n: i32,
+    # 0 for a text template, 1 for a `derive function`: its body span is
+    # then the whole function, from the word `function` to its last brace.
+    kind: [i32; 32],
     which: [i32; 32],
     name_s: [i32; 32],
     name_e: [i32; 32],
@@ -319,6 +324,10 @@ let mut dv_td_name_s: i32 = 0
 let mut dv_td_name_e: i32 = 0
 let mut dv_td_body_s: i32 = 0
 let mut dv_td_body_e: i32 = 0
+# 1 when the declaration is a `derive function`, and where the text after
+# the word `derive` starts.
+let mut dv_td_kind: i32 = 0
+let mut dv_td_decl_s: i32 = 0
 
 # The index of the bracket that closes the one at buf[lb], or -1. Strings
 # and comments are skipped.
@@ -374,6 +383,35 @@ function dv_tpl_decl(buf: ptr<u8>, i: i32, n: i32) -> i32 {
         return 0 - 1
     }
     k = dv_skip_ws(buf, k + 6, n)
+    dv_td_kind = 0
+    dv_td_decl_s = k
+    if dv_at_kw(buf, k, n, "function") == 1 {
+        # `derive function Name(t: Type) -> string { ... }`: the signature
+        # is on one line, and the body runs to the matching brace.
+        let fs: i32 = k
+        let ns: i32 = dv_skip_ws(buf, k + 8, n)
+        let ne: i32 = dv_ident_end(buf, ns, n)
+        if ne == ns {
+            return 0 - 1
+        }
+        let mut fb: i32 = ne
+        while fb < n and buf[fb] != 123 and buf[fb] != 10 {
+            fb = fb + 1
+        }
+        if fb >= n or buf[fb] != 123 {
+            return 0 - 1
+        }
+        let fe: i32 = dv_close(buf, fb, n)
+        if fe < 0 {
+            return 0 - 1
+        }
+        dv_td_kind = 1
+        dv_td_name_s = ns
+        dv_td_name_e = ne
+        dv_td_body_s = fs
+        dv_td_body_e = fe + 1
+        return fe + 1
+    }
     let e: i32 = dv_ident_end(buf, k, n)
     if e == k {
         return 0 - 1
@@ -405,6 +443,7 @@ function dv_tpl_collect(t: ptr<DvTpls>, buf: ptr<u8>, n: i32, which: i32) -> voi
                 if t[0].n < DV_MAX_TPL {
                     let r: i32 = t[0].n
                     t[0].which[r] = which
+                    t[0].kind[r] = dv_td_kind
                     t[0].name_s[r] = dv_td_name_s
                     t[0].name_e[r] = dv_td_name_e
                     t[0].body_s[r] = dv_td_body_s
@@ -465,9 +504,9 @@ export function flowc_derive_exported_templates(src: ptr<u8>, n: i32, out: ptr<u
         if bol == 1 and (c == 100 or c == 101) {
             let end: i32 = dv_tpl_decl(src, i, n)
             if end > 0 {
-                if dv_td_exported == 1 and o + (end - dv_td_name_s) + 16 < cap {
+                if dv_td_exported == 1 and o + (end - dv_td_decl_s) + 16 < cap {
                     o = dv_puts(out, o, cap, "derive ")
-                    o = dv_span(out, o, cap, src, dv_td_name_s, end)
+                    o = dv_span(out, o, cap, src, dv_td_decl_s, end)
                     o = dv_put(out, o, cap, 10)
                 }
                 i = end
@@ -2092,6 +2131,154 @@ function dv_emit_show_enum(out: ptr<u8>, o0: i32, cap: i32, src: ptr<u8>, st: pt
 
 # Expand every `@derive(...)` in src, in place. Returns the new length, or
 # -1 after printing why.
+# ---- derive functions ---------------------------------------------------------
+
+const DV_FN_INFO_CAP: i32 = 32768
+const DV_FN_TEXT_CAP: i32 = 262144
+
+# Run the derive function in row `row` on the type `st` and write the text
+# it returns at out[o0]. The function is run by compiler/src/derive_fn.flow,
+# which is given every derive function in reach: the ones of this file at
+# their own offsets in a copy that is blank elsewhere, so that an error
+# names the right line, then the ones the imports export.
+#
+# The text is joined onto the line of the type's closing brace, like a
+# template's, so the lines below keep their numbers. A newline becomes a
+# space. A `#` outside a string would then hide the rest, so it is refused.
+function dv_fn_apply(out: ptr<u8>, o0: i32, cap: i32, src: ptr<u8>, n: i32, tpl_text: ptr<u8>, tpl_len: i32, t: ptr<DvTpls>, row: i32, st: ptr<DvStruct>, exported: i32) -> i32 {
+    let mut extra: i32 = 0
+    if tpl_text != null and tpl_len > 0 {
+        extra = tpl_len
+    }
+    let prog: ptr<u8> = malloc((n + extra + 64) as i64)
+    let info: ptr<u8> = malloc(DV_FN_INFO_CAP as i64)
+    let text: ptr<u8> = malloc(DV_FN_TEXT_CAP as i64)
+    if prog == null or info == null or text == null {
+        return dv_fail("flowc: @derive: out of memory")
+    }
+    let mut i: i32 = 0
+    while i < n {
+        if src[i] == 10 {
+            prog[i] = 10
+        } else {
+            prog[i] = 32
+        }
+        i = i + 1
+    }
+    let mut pl: i32 = n
+    let mut r: i32 = 0
+    while r < t[0].n {
+        if t[0].kind[r] == 1 {
+            let mut q: i32 = t[0].body_s[r]
+            if t[0].which[r] == 0 {
+                while q < t[0].body_e[r] {
+                    prog[q] = src[q]
+                    q = q + 1
+                }
+            } else {
+                prog[pl] = 10
+                pl = pl + 1
+                while q < t[0].body_e[r] {
+                    prog[pl] = tpl_text[q]
+                    pl = pl + 1
+                    q = q + 1
+                }
+            }
+        }
+        r = r + 1
+    }
+    prog[pl] = 10
+    pl = pl + 1
+    prog[pl] = 0
+
+    # The type: its name, what it is, the export prefix, then the fields.
+    let mut io: i32 = dv_span(info, 0, DV_FN_INFO_CAP, src, st[0].name_s, st[0].name_e)
+    if dv_on_enum == 1 {
+        io = dv_puts(info, io, DV_FN_INFO_CAP, "\nenum\n")
+    } else {
+        io = dv_puts(info, io, DV_FN_INFO_CAP, "\nstruct\n")
+    }
+    if exported == 1 {
+        io = dv_puts(info, io, DV_FN_INFO_CAP, "export ")
+    }
+    io = dv_put(info, io, DV_FN_INFO_CAP, 10)
+    let mut f: i32 = 0
+    while f < st[0].n {
+        io = dv_puts(info, io, DV_FN_INFO_CAP, "F\t")
+        io = dv_span(info, io, DV_FN_INFO_CAP, src, st[0].fname_s[f], st[0].fname_e[f])
+        io = dv_put(info, io, DV_FN_INFO_CAP, 9)
+        if st[0].ftype_s[f] >= 0 {
+            # One line for each field: a type written over several lines
+            # is joined.
+            let mut ts: i32 = st[0].ftype_s[f]
+            while ts < st[0].ftype_e[f] {
+                if src[ts] == 10 or src[ts] == 9 {
+                    io = dv_put(info, io, DV_FN_INFO_CAP, 32)
+                } else {
+                    io = dv_put(info, io, DV_FN_INFO_CAP, src[ts])
+                }
+                ts = ts + 1
+            }
+        }
+        io = dv_put(info, io, DV_FN_INFO_CAP, 10)
+        let mut a: i32 = 0
+        while dv_on_enum == 0 and a < st[0].fa_n[f] {
+            io = dv_puts(info, io, DV_FN_INFO_CAP, "A\t")
+            io = dv_span(info, io, DV_FN_INFO_CAP, src, st[0].fa_ns[f * 4 + a], st[0].fa_ne[f * 4 + a])
+            io = dv_put(info, io, DV_FN_INFO_CAP, 9)
+            io = dv_span(info, io, DV_FN_INFO_CAP, src, st[0].fa_vs[f * 4 + a], st[0].fa_ve[f * 4 + a])
+            io = dv_put(info, io, DV_FN_INFO_CAP, 10)
+            a = a + 1
+        }
+        f = f + 1
+    }
+    if io < 0 {
+        free(prog)
+        free(info)
+        free(text)
+        return dv_fail("flowc: @derive: the type is too large to hand to a derive function")
+    }
+    let mut name_buf: ptr<u8> = src
+    if t[0].which[row] == 1 {
+        name_buf = tpl_text
+    }
+    let got: i32 = flowc_derive_fn_eval(prog, pl, n, name_buf, t[0].name_s[row], t[0].name_e[row], info, io, text, DV_FN_TEXT_CAP)
+    let mut o: i32 = o0
+    if got < 0 {
+        o = 0 - 1
+    } else {
+        let mut k: i32 = 0
+        let mut in_str: i32 = 0
+        while k < got and o >= 0 {
+            let c: i32 = text[k] as i32
+            if in_str == 1 {
+                if c == 92 and k + 1 < got {
+                    o = dv_put(out, o, cap, text[k])
+                    k = k + 1
+                } elif c == 34 {
+                    in_str = 0
+                }
+                o = dv_put(out, o, cap, text[k])
+            } elif c == 34 {
+                in_str = 1
+                o = dv_put(out, o, cap, text[k])
+            } elif c == 10 or c == 13 {
+                o = dv_put(out, o, cap, 32)
+            } elif c == 35 {
+                puts("flowc: @derive: the text a derive function returns is joined onto one line, so it cannot hold a `#` comment")
+                o = 0 - 1
+            } else {
+                o = dv_put(out, o, cap, text[k])
+            }
+            k = k + 1
+        }
+    }
+    free(prog)
+    free(info)
+    free(text)
+    return o
+}
+
 export function flowc_derive_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> i32 {
     return flowc_derive_expand_with_in_place(src, n, cap, null, 0)
 }
@@ -2227,7 +2414,7 @@ export function flowc_derive_expand_with_in_place(src: ptr<u8>, n: i32, cap: i32
                         j = e
                     } else {
                         if dv_quiet == 0 {
-                            puts("flowc: @derive knows Json, SoA, Cli, Url, Draw and Show, and the templates declared with `derive Name { }` in this file or exported by a file it imports")
+                            puts("flowc: @derive knows Json, SoA, Cli, Url, Draw and Show, and the templates declared with `derive Name { }` and the functions declared with `derive function Name(t: Type) -> string { }` in this file or exported by a file it imports")
                         }
                         bad = 1
                     }
@@ -2321,7 +2508,11 @@ export function flowc_derive_expand_with_in_place(src: ptr<u8>, n: i32, cap: i32
                     let mut etb: ptr<u8> = src
                     if tpls[0].which[erow] == 1 { etb = tpl_text }
                     o = dv_put(out, o, cap, 32)
-                    o = dv_tpl_emit(out, o, cap, etb, tpls[0].body_s[erow], tpls[0].body_e[erow], src, stp, 0 - 1, 1, exported)
+                    if tpls[0].kind[erow] == 1 {
+                        o = dv_fn_apply(out, o, cap, src, n, tpl_text, tpl_len, tpls, erow, stp, exported)
+                    } else {
+                        o = dv_tpl_emit(out, o, cap, etb, tpls[0].body_s[erow], tpls[0].body_e[erow], src, stp, 0 - 1, 1, exported)
+                    }
                     ewt = ewt + 1
                 }
                 dv_on_enum = 0
@@ -2406,7 +2597,11 @@ export function flowc_derive_expand_with_in_place(src: ptr<u8>, n: i32, cap: i32
                 let mut tb: ptr<u8> = src
                 if tpls[0].which[row] == 1 { tb = tpl_text }
                 o = dv_put(out, o, cap, 32)
-                o = dv_tpl_emit(out, o, cap, tb, tpls[0].body_s[row], tpls[0].body_e[row], src, stp, 0 - 1, 1, exported)
+                if tpls[0].kind[row] == 1 {
+                    o = dv_fn_apply(out, o, cap, src, n, tpl_text, tpl_len, tpls, row, stp, exported)
+                } else {
+                    o = dv_tpl_emit(out, o, cap, tb, tpls[0].body_s[row], tpls[0].body_e[row], src, stp, 0 - 1, 1, exported)
+                }
                 wt = wt + 1
             }
             if o < 0 and decl >= 0 {

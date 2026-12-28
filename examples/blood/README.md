@@ -55,6 +55,7 @@ Blood's `examples` file holds three programs. They are three files here.
 | `note_crashes.flow` | A disk fault at every operation of a save. The atomic save keeps the old note at all six. The in-place save tears it at four of five. |
 | `kepler.flow` | The `orbit` command line over a `flow` block. Each moon runs until it comes round, and the measured periods obey Kepler's third law. |
 | `airlock_pressure.flow` | The airlock with chamber pressure as a `flow` and an `always` rule. A controller that waits on a timer opens the outer door onto 9.19 kPa, and the check catches it. |
+| `derive_function.flow` | A derive that runs at compile time. `Wire` adds up field sizes into offset constants, honours `@attr(align: 4)`, and stops the build on a field with no fixed size. |
 | `derive_your_own.flow` | Four derives written in the program as templates: a CSV header and row, field by field equality, the names of the fields that differ, and the sum of the integer fields. Two structs use them. |
 
 ## Library modules

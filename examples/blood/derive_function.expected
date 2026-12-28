@@ -1,0 +1,9 @@
+Telemetry: 18 bytes
+0  1  kind
+1  1  armed
+4  4  sequence
+8  8  altitude
+16  2  battery
+Ack: 5 bytes
+0  4  sequence
+4  1  ok
