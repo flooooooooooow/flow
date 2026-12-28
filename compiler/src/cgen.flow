@@ -15482,10 +15482,99 @@ function flowc_cgen_struct_deps_done(arena: AstArena, src: ptr<u8>, root: i32, s
                 }
                 item = arena.nodes[item].next
             }
+        } elif flowc_cgen_type_holds_pending(arena, src, root, st, t, done, 0) == 1 {
+            return 0
         }
         field = arena.nodes[field].next
     }
     return 1
+}
+
+# 1 when a value of type `ty` holds by value a plain struct of this module
+# that is not emitted yet (and is not `st`). An array holds its elements. A
+# generic struct holds its own fields and, counted as held, its type
+# arguments. A ptr or a span holds nothing by value.
+function flowc_cgen_type_holds_pending(arena: AstArena, src: ptr<u8>, root: i32, st: i32, ty: i32, done: ptr<u8>, depth: i32) -> i32 {
+    if ty == AST_NONE or arena.nodes[ty].kind != AST_TYPE or depth > 8 {
+        return 0
+    }
+    let ns: i32 = arena.nodes[ty].name_start
+    let ne: i32 = arena.nodes[ty].name_end
+    if arena.nodes[ty].a == AST_NONE {
+        let mut item: i32 = arena.nodes[root].a
+        while item != AST_NONE {
+            let other: i32 = flowc_cgen_unwrap(arena, item, AST_STRUCT)
+            if other != AST_NONE and other != st and arena.nodes[other].b == AST_NONE and done[other] == 0 {
+                if flowc_cgen_span_eq(src, ns, ne, arena.nodes[other].name_start, arena.nodes[other].name_end) == 1 {
+                    return 1
+                }
+            }
+            item = arena.nodes[item].next
+        }
+        return 0
+    }
+    if flowc_cgen_ty_is_array(arena, src, ty) == 1 {
+        return flowc_cgen_type_holds_pending(arena, src, root, st, arena.nodes[ty].a, done, depth + 1)
+    }
+    let gst: i32 = flowc_cgen_generic_struct(arena, src, ns, ne)
+    if gst == AST_NONE {
+        return 0
+    }
+    let mut ta: i32 = arena.nodes[ty].a
+    while ta != AST_NONE {
+        if flowc_cgen_type_holds_pending(arena, src, root, st, ta, done, depth + 1) == 1 {
+            return 1
+        }
+        ta = arena.nodes[ta].next
+    }
+    let mut gf: i32 = arena.nodes[gst].a
+    while gf != AST_NONE {
+        if flowc_cgen_type_holds_pending(arena, src, root, st, arena.nodes[gf].a, done, depth + 1) == 1 {
+            return 1
+        }
+        gf = arena.nodes[gf].next
+    }
+    return 0
+}
+
+# Ahead of a plain struct, define the generic struct instantiations its
+# field type `ty` holds by value, and declare the ones it only points to.
+# The monomorphization pass comes after every plain struct, so `depth:
+# Box<i32>` would otherwise name a type C has not seen. The guard of an
+# instantiation keeps one definition when that pass reaches it again.
+function flowc_cgen_mono_ahead(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, ty: i32, by_value: i32, hashes: ptr<i32>, count: ptr<i32>, depth: i32) {
+    if ty == AST_NONE or arena.nodes[ty].kind != AST_TYPE or arena.nodes[ty].a == AST_NONE or depth > 8 {
+        return
+    }
+    let ns: i32 = arena.nodes[ty].name_start
+    let ne: i32 = arena.nodes[ty].name_end
+    if flowc_cgen_generic_struct(arena, src, ns, ne) != AST_NONE {
+        if by_value == 1 {
+            let mut none: array<i32, 8> = [0, 0, 0, 0, 0, 0, 0, 0]
+            flowc_cgen_mono_struct_at(w, arena, src, ns, ne, arena.nodes[ty].a, &none[0], &none[0], &none[0], 0, hashes, count)
+        } else {
+            flowc_cgen_puts(w, "typedef struct ")
+            flowc_cgen_emit_type(w, arena, src, ty)
+            flowc_cgen_putc(w, 32)
+            flowc_cgen_emit_type(w, arena, src, ty)
+            flowc_cgen_puts(w, ";\n")
+        }
+        return
+    }
+    let inner: i32 = if flowc_cgen_ty_is_array(arena, src, ty) == 1 { by_value } else { 0 }
+    let mut ta: i32 = arena.nodes[ty].a
+    while ta != AST_NONE {
+        flowc_cgen_mono_ahead(w, arena, src, ta, inner, hashes, count, depth + 1)
+        ta = arena.nodes[ta].next
+    }
+}
+
+function flowc_cgen_mono_ahead_of_struct(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, st: i32, hashes: ptr<i32>, count: ptr<i32>) {
+    let mut field: i32 = arena.nodes[st].a
+    while field != AST_NONE {
+        flowc_cgen_mono_ahead(w, arena, src, arena.nodes[field].a, 1, hashes, count, 0)
+        field = arena.nodes[field].next
+    }
 }
 
 function flowc_cgen_emit_struct(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) {
@@ -17692,6 +17781,8 @@ while item != AST_NONE {
         st_done[sdi] = 0
         sdi = sdi + 1
     }
+    let ahead_hashes: ptr<i32> = malloc(256 * 4) as ptr<i32>
+    let mut ahead_count: i32 = 0
     let mut st_progress: i32 = 1
     while st_progress == 1 {
         st_progress = 0
@@ -17701,6 +17792,7 @@ while item != AST_NONE {
             let st: i32 = flowc_cgen_unwrap(arena, item, AST_STRUCT)
             if st != AST_NONE and arena.nodes[st].b == AST_NONE and st_done[st] == 0 {
                 if flowc_cgen_struct_deps_done(arena, src, root, st, st_done) == 1 {
+                    flowc_cgen_mono_ahead_of_struct(&w, arena, src, st, ahead_hashes, &ahead_count)
                     flowc_cgen_emit_struct(&w, arena, src, st)
                     st_done[st] = 1
                     st_progress = 1
@@ -17717,6 +17809,7 @@ while item != AST_NONE {
             while item != AST_NONE {
                 let st2: i32 = flowc_cgen_unwrap(arena, item, AST_STRUCT)
                 if st2 != AST_NONE and arena.nodes[st2].b == AST_NONE and st_done[st2] == 0 {
+                    flowc_cgen_mono_ahead_of_struct(&w, arena, src, st2, ahead_hashes, &ahead_count)
                     flowc_cgen_emit_struct(&w, arena, src, st2)
                     st_done[st2] = 1
                 }
@@ -17725,6 +17818,7 @@ while item != AST_NONE {
         }
     }
     free(st_done)
+    free(ahead_hashes)
 
     # Pass 1.5: type aliases → typedef BaseType Name;
     item = arena.nodes[root].a
