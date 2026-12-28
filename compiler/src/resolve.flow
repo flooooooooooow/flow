@@ -2482,7 +2482,8 @@ function flowc_u64_to_hex(v: u64, buf: ptr<u8>) {
 # 2: a u64 payload checksum follows the five-word header (#736).
 # 3: `Enum.Variant` parses to the variant constant (#2184). A tree cached
 #    by an older flowc holds a field access there.
-const FLOWC_AST_CACHE_SCHEMA: i32 = 3
+# 4: `Type.fn(args)` parses to the call `Type_fn(args)` (#2184).
+const FLOWC_AST_CACHE_SCHEMA: i32 = 4
 
 # ASCII "FCAC" as a little-endian i32. Identifies a non-executable record.
 const FLOWC_AST_CACHE_MAGIC: i32 = 1128350534
@@ -3412,9 +3413,10 @@ export function flowc_bundle_typecheck_fatal(entry_path: string, search_dir: str
 
     let mut total_err: i32 = 0
     let mut ctx_fatal: i32 = 0
-    # Earlier modules' enums, appended to each later module's source so the
-    # parser reads `Kind_B` in a match arm as a variant, as the emit pass
-    # does (#2189). They are unlinked before the check.
+    # Earlier modules' enums and plain structs, appended to each later
+    # module's source so the parser reads `Kind_B` in a match arm as a
+    # variant (#2189) and `Type.fn(args)` as the call `Type_fn(args)`
+    # (#2184), as the emit pass does. They are unlinked before the check.
     let enums: ptr<u8> = malloc(FLOWC_RESOLVE_TPL_CAP as i64)
     let mut enums_len: i32 = 0
     # Deps-first topo order (shared imports before dependents).
@@ -3459,7 +3461,7 @@ export function flowc_bundle_typecheck_fatal(entry_path: string, search_dir: str
             if plen > own {
                 flowc_resolve_unlink_from(p.arena, root, own)
             }
-            enums_len = flowc_resolve_add_decls(p.arena, root, src, own, enums, FLOWC_RESOLVE_TPL_CAP, enums_len, 0)
+            enums_len = flowc_resolve_add_decls(p.arena, root, src, own, enums, FLOWC_RESOLVE_TPL_CAP, enums_len, 1)
         }
         if root < 0 or p.err != 0 {
             flowc_parser_print_error(p, mpath)

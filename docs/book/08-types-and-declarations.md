@@ -105,6 +105,29 @@ function north_tag() -> i32 {
 `match` pattern, where a path is always a variant and never a binding. Write
 the path without spaces. The older spelling `Direction_North` still compiles.
 
+A function named `Type_fn` is reached through the same path, for a struct or
+an enum:
+
+```flow
+struct Vec2 {
+    x: i32,
+    y: i32
+}
+
+function Vec2_new(x: i32, y: i32) -> Vec2 {
+    return Vec2 { x: x, y: y }
+}
+
+function main() -> i32 {
+    let v: Vec2 = Vec2.new(3, 4)
+    return v.x + v.y - 7
+}
+```
+
+`Vec2.new(3, 4)` is the call `Vec2_new(3, 4)`. A method call on a value keeps
+its meaning: `v.len()` is `len(v)`. A file that binds a variable named `Vec2`
+cannot use the path.
+
 ## 8.8 Generics
 
 ```flow

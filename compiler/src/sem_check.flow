@@ -1677,6 +1677,7 @@ function sem_check_domain_call(c: ptr<Sem>, name: string) {
 function sem_check_expression(c: ptr<Sem>, e: i32) -> i32
 function sem_check_statement(c: ptr<Sem>, s: i32) -> i32
 function sem_check_block(c: ptr<Sem>, b: i32) -> i32
+function sem_module_binds_name(c: ptr<Sem>, name: string) -> bool
 function sem_is_rt_heap_name(n: string) -> bool
 
 # _infer_type_quiet
@@ -2887,6 +2888,28 @@ function sem_check_method_call(c: ptr<Sem>, e: i32, stmt: i32) -> i32 {
     let en: string = sem_effect_name_for_receiver(c, recv)
     if en as ptr<u8> != null {
         return sem_check_effect_call(c, en, method, rest)
+    }
+    # `Type.fn(args)` (#2184): the receiver names a struct or an enum and
+    # no variable, and a function `Type_fn` exists. The parser already reads
+    # the path as the call `Type_fn(args)` when the type is in the same
+    # source text; this is the path through a type of another module.
+    if sem_is_variable(c, recv) {
+        let tn: string = sem_nname(c, recv)
+        let tsym: i32 = sem_lookup(c, tn)
+        let mut is_type: bool = false
+        if tsym < 0 or sem_sym_kind(c, tsym) == SK_TYPE {
+            is_type = sem_sm_has(c.struct_types, tn) or sem_sm_has(c.enum_decls, tn)
+        }
+        if is_type and sem_lookup(c, tn + "_" + method) >= 0 {
+            # The parser leaves the path alone in a file that also binds a
+            # value under the type's name, and the emitters would then pass
+            # that value as the first argument.
+            if sem_module_binds_name(c, tn) {
+                sem_err(c, "'" + tn + "' names a type, and this file also declares a variable with that name; rename the variable to write " + tn + "." + method + "(...)")
+                return sem_tmk(c, TK_UNKNOWN)
+            }
+            return sem_check_function_call(c, tn + "_" + method, rest, e, stmt)
+        }
     }
     let recv_type: i32 = sem_check_expression(c, recv)
     let all: ptr<SemIntVec> = sem_call_args(c, recv)

@@ -1,0 +1,17 @@
+# expect: 'Vec2' names a type, and this file also declares a variable with that name
+struct Vec2 {
+    x: i32
+}
+
+function Vec2_new(x: i32) -> Vec2 {
+    return Vec2 { x: x }
+}
+
+function first(Vec2: i32) -> i32 {
+    return Vec2
+}
+
+function main() -> i32 {
+    let v: Vec2 = Vec2.new(1)
+    return v.x - first(1)
+}
