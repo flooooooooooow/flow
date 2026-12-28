@@ -1,0 +1,16 @@
+[package]
+name = "top"
+version = "1.0.0"
+
+[toolchain]
+flow = "2.0.0"
+
+[paths]
+top = "src"
+base = "flow_packages/mid/third_party/base/src"
+mid = "flow_packages/mid/lib"
+other = "flow_packages/other/src"
+
+[dependencies]
+base = { git = "https://example.invalid/base", rev = "0123456789abcdef" }
+mid = { git = "https://example.invalid/mid", tag = "v1.0.0" }
