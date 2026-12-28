@@ -1,0 +1,168 @@
+# @module tools.jit
+# @means  Runs a Flow program from LLVM IR inside this process: optimize,
+#         generate machine code in memory, link it with ORC, call main.
+#
+# `flow jit` starts it (tools/flow_cli/jit.flow). Arguments before `--`:
+#   --llvm LIB       libLLVM to load
+#   --support LIB    shared library with the Flow runtime and native code
+#   --ir FILE        the program as LLVM IR or bitcode, or
+#   --with FILE      more IR to link with it
+#   --object FILE    machine code saved by --save
+#   --save FILE      keep the machine code for the next run
+#   --opt N          0 to 3, default 2
+#   --timings FILE   write the milliseconds spent on each step
+#   --refusal FILE   do not compile a program that moves large structs by
+#                    value, and write the reason there
+#   --unlinked FILE  write the reason there when the code cannot be linked,
+#                    instead of printing it
+#   --watch FLOW     keep watching the program's files, and reload it with the
+#                    `flow` command FLOW when one changes
+#   --work DIR       where the build being run left program.ll, program.c,
+#                    deps and stamp, for --watch
+# The program's name and its own arguments follow `--`.
+
+import "tools/flow_cli/sys.flow"
+import "tools/jit/llvm.flow"
+import "tools/jit/host.flow"
+import "tools/jit/compile.flow"
+import "tools/jit/reload.flow"
+import "tools/jit/watch.flow"
+import std.process
+
+extern {
+    function exit(code: i32) -> void
+    function calloc(n: i64, size: i64) -> ptr<void>
+}
+
+
+struct Options {
+    llvm: string,
+    support: string,
+    ir: string,
+    with_ir: string,
+    object: string,
+    save: string,
+    timings: string,
+    unlinked: string,
+    refusal: string,
+    watch: string,
+    work: string,
+    level: i32,
+    args: ptr<ProcStrs>
+}
+
+function read_options() -> Options {
+    let mut o: Options = Options { llvm: "", support: "", ir: "", with_ir: "", object: "", save: "", timings: "", unlinked: "", refusal: "", watch: "", work: "", level: 2, args: sl_new() }
+    let mut i: i32 = 1
+    while i < proc_argc() {
+        let a: string = proc_argv(i)
+        if s_eq(a, "--") {
+            i = i + 1
+            while i < proc_argc() {
+                sl_push(o.args, proc_argv(i))
+                i = i + 1
+            }
+            return o
+        }
+        let v: string = proc_argv(i + 1)
+        if s_eq(a, "--llvm") {
+            o.llvm = v
+        } elif s_eq(a, "--support") {
+            o.support = v
+        } elif s_eq(a, "--ir") {
+            o.ir = v
+        } elif s_eq(a, "--with") {
+            o.with_ir = v
+        } elif s_eq(a, "--object") {
+            o.object = v
+        } elif s_eq(a, "--save") {
+            o.save = v
+        } elif s_eq(a, "--timings") {
+            o.timings = v
+        } elif s_eq(a, "--refusal") {
+            o.refusal = v
+        } elif s_eq(a, "--unlinked") {
+            o.unlinked = v
+        } elif s_eq(a, "--watch") {
+            o.watch = v
+        } elif s_eq(a, "--work") {
+            o.work = v
+        } elif s_eq(a, "--opt") {
+            o.level = s_atoi(v, 2)
+        }
+        i = i + 2
+    }
+    return o
+}
+
+function main() -> i32 {
+    let o: Options = read_options()
+    if not llvm_load(o.llvm) {
+        return 1
+    }
+    let t0: i64 = proc_now_ms()
+    let mut object: ptr<void> = null
+    if s_len(o.object) > 0 {
+        let _m: ptr<void> = host_machine(o.level)
+        object = llvm_buffer_from_file(o.object)
+    } else {
+        let c_file: string = if s_len(o.watch) > 0 { o.work + "/program.c" } else { "" }
+        object = compile_ir(o.ir, o.with_ir, c_file, o.support, o.level, 1, o.refusal)
+        if object != null and s_len(o.save) > 0 {
+            let part: string = o.save + ".tmp." + s_itoa(pid())
+            if save_buffer(object, part) {
+                let _m: bool = move_file(part, o.save)
+            }
+        }
+    }
+    if object == null {
+        return 1
+    }
+    let t1: i64 = proc_now_ms()
+    let mut e: string = jit_start(o.support)
+    if s_len(e) == 0 {
+        e = jit_add(object)
+    }
+    if s_len(e) > 0 {
+        errln("flow jit: " + e)
+        return 1
+    }
+    let entry: ptr<void> = jit_lookup("main")
+    if entry == null {
+        if s_len(o.unlinked) > 0 {
+            let _w: bool = write_text(o.unlinked, link_error())
+        } else {
+            errln("flow jit: " + link_error())
+        }
+        return 1
+    }
+    let setup: ptr<void> = jit_lookup(CONSTRUCTORS)
+    let threads: ptr<void> = jit_lookup(THREAD_LOCAL_ADDRESS)
+    if setup == null or threads == null {
+        return 1
+    }
+    provide_thread_locals(threads)
+    if s_len(o.watch) > 0 {
+        if not commit_version(o.work + "/program.c") {
+            return 1
+        }
+        watch_program(o.watch, sl_get(o.args, 0), o.work, o.support, o.level)
+    }
+    let t2: i64 = proc_now_ms()
+    if s_len(o.timings) > 0 {
+        let _w: bool = write_text(o.timings, s_itoa((t1 - t0) as i32) + " " + s_itoa((t2 - t1) as i32) + "\n")
+    }
+
+    # The program sees its own arguments.
+    let n: i32 = sl_len(o.args)
+    let args: ptr<string> = calloc((n + 1) as i64, 8) as ptr<string>
+    for i in 0 to n {
+        args[i] = sl_get(o.args, i)
+    }
+    set_process_args(n, args)
+    let construct: cfn(i32, ptr<string>, ptr<void>) -> void = setup as cfn(i32, ptr<string>, ptr<void>) -> void
+    construct(n, args, null)
+    let run_main: cfn(i32, ptr<string>) -> i32 = entry as cfn(i32, ptr<string>) -> i32
+    exit(run_main(n, args))
+    return 0
+}
