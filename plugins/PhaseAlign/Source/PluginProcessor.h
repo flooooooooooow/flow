@@ -1,14 +1,12 @@
 #pragma once
 
-#include <JuceHeader.h>
+#include "PresetProcessor.h"
 #include <vector>
 #include <cmath>
 #include <algorithm>
 #include <memory>
 #include "SchurLatticeDSP.h"   // shared Schur all-pass engine (../SchurPhaser/Source)
 #include "AudioTap.h"          // shared lock-free analyser tap
-#include "quilio/PresetManager.h"
-#include "quilio/ABSystem.h"
 
 //==============================================================================
 /** A simple, allocation-free fractional delay line (linear interpolation). */
@@ -47,7 +45,7 @@ private:
 };
 
 //==============================================================================
-class PhaseAlignAudioProcessor : public juce::AudioProcessor
+class PhaseAlignAudioProcessor : public schurUi::PresetProcessor
 {
 public:
     PhaseAlignAudioProcessor();
@@ -67,16 +65,9 @@ public:
     bool isMidiEffect() const override { return false; }
     double getTailLengthSeconds() const override { return 0.05; }
 
-    int getNumPrograms() override;
-    int getCurrentProgram() override { return currentProgram; }
-    void setCurrentProgram (int) override;
-    const juce::String getProgramName (int) override;
-    void changeProgramName (int, const juce::String&) override {}
-
     void getStateInformation (juce::MemoryBlock& destData) override;
     void setStateInformation (const void* data, int sizeInBytes) override;
 
-    juce::AudioProcessorValueTreeState apvts;
     void rebuildDesign();
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
 
@@ -92,10 +83,6 @@ public:
 
     schurUi::AudioTap tap;                            // post-processing samples for the analyser
 
-    std::unique_ptr<PresetManager> presetManager;
-    std::unique_ptr<ABSystem>      abSystem;
-    std::atomic<bool>              bypassed { false };
-
 private:
     void maybeRebuild();
 
@@ -105,7 +92,6 @@ private:
     // Per-sample smoothing (zipper-free) + audio-thread design rebuild (race-free).
     juce::LinearSmoothedValue<float> mixSm, delaySm;
     float lastStages = -1.0f, lastFreq = -1.0f, lastSpread = -1.0f;
-    int currentProgram = 0;
 
     double currentSampleRate = 48000.0;
 
