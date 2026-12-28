@@ -130,8 +130,10 @@ line counts as they fall.
      below, applied to every function. A store made by a callee counts:
      each function records which parameter it stores in what another
      points to, and a call that hands over a local's address is judged by
-     that record. Open: a pointer read back from an array or the heap, and
-     a call through a function value.
+     that record. The address is followed through a local array and
+     through a local pointer to the heap. Open: a store through a pointer
+     that was itself loaded from memory, and a call through a function
+     value.
 9. **Property tests in the test runner.** Blood writes
    `test "name" (seed: u64, mut random: std.Tape) { ... }` and its runner
    shrinks a failing input.

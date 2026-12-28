@@ -1802,6 +1802,32 @@ function sem_mark_exact_returns(c: ptr<Sem>, e0: i32, depth: i32) {
 # The local a pointer or string value points into: `&place`, through any
 # cast, or a local pointer that was given such a value. Null for a value
 # read from memory, a call's result and anything else.
+# The local that a pointer read from the place `e` points into. The place
+# lies in a local that holds a local's address, or behind a local pointer
+# through which one was stored.
+function sem_read_origin(c: ptr<Sem>, e: i32, depth: i32) -> string {
+    let home: string = sem_place_origin(c, e, depth + 1)
+    if home as ptr<u8> != null {
+        return sem_ptr_origin_get(c, home)
+    }
+    let root: string = sem_borrow_root_name(c, e)
+    if root as ptr<u8> != null {
+        return sem_ptr_origin_get(c, root + "\x03")
+    }
+    return null as string
+}
+
+# What a local pointer `e0` points to holds a local's address: the local,
+# or null. `n.at = &x` through a pointer `n` that points outside the
+# function's locals makes `n` carry `x`.
+function sem_value_carried(c: ptr<Sem>, e0: i32) -> string {
+    let e: i32 = sem_strip_casts(c, e0)
+    if e < 0 or sem_is_variable(c, e) == false {
+        return null as string
+    }
+    return sem_ptr_origin_get(c, sem_nname(c, e) + "\x03")
+}
+
 function sem_value_origin(c: ptr<Sem>, e0: i32, depth: i32) -> string {
     let e: i32 = sem_strip_casts(c, e0)
     if e < 0 or depth > 12 {
@@ -1815,7 +1841,20 @@ function sem_value_origin(c: ptr<Sem>, e0: i32, depth: i32) -> string {
     }
     # `h.p` of a local struct: what was stored in that field.
     if sem_nk(c, e) == AST_FIELD_ACCESS and sem_is_variable(c, sem_na(c, e)) {
-        return sem_ptr_origin_get(c, sem_nname(c, sem_na(c, e)) + "\x02" + sem_nname(c, e))
+        let exact: string = sem_ptr_origin_get(c, sem_nname(c, sem_na(c, e)) + "\x02" + sem_nname(c, e))
+        if exact as ptr<u8> != null or sem_tkind(c, sem_place_type(c, sem_na(c, e), 0)) == TK_STRUCT {
+            return exact
+        }
+    }
+    # A pointer read out of memory: an element of a local array, or a place
+    # reached through a local pointer. It points where the pointers stored
+    # there point.
+    if (sem_nk(c, e) == AST_INDEX and sem_is_slice(c, e) == false) or sem_nk(c, e) == AST_FIELD_ACCESS {
+        let rk: i32 = sem_tkind(c, sem_place_type(c, e, 0))
+        if rk == TK_POINTER or rk == TK_STRING or rk == TK_SPAN {
+            return sem_read_origin(c, e, depth)
+        }
+        return null as string
     }
     # A struct literal holds what its fields hold.
     if sem_nk(c, e) == AST_STRUCT_LIT {
@@ -2000,7 +2039,10 @@ function sem_store_note_call(c: ptr<Sem>, callee: string, args: ptr<SemIntVec>, 
     let mut i: i32 = 0
     while i < args.len {
         let a: i32 = args.data[i]
-        let origin: string = sem_value_origin(c, a, 0)
+        let mut origin: string = sem_value_origin(c, a, 0)
+        if origin as ptr<u8> == null {
+            origin = sem_value_carried(c, a)
+        }
         let fed: i32 = sem_value_param(c, a, 0)
         let si: string = sem_s_itoa(i as i64)
         let mut j: i32 = 0
@@ -4743,6 +4785,7 @@ function sem_check_var_decl(c: ptr<Sem>, s: i32) -> i32 {
     }
     if (ek == TK_POINTER or ek == TK_STRING) and c.current_function_name as ptr<u8> != null {
         sem_ptr_origin_set(c, name, sem_value_origin(c, init, 0))
+        sem_ptr_origin_set(c, name + "\x03", sem_value_carried(c, init))
     }
     if ek == TK_STRUCT and c.current_function_name as ptr<u8> != null {
         sem_struct_holds_set(c, name, init)
@@ -4828,6 +4871,11 @@ function sem_check_return_stmt(c: ptr<Sem>, s: i32) -> i32 {
                 sem_err(c, what + " outlives local `" + into + "`" + sem_location_suffix(c, s))
             } else {
                 sem_pret_record(c, v, what, 0)
+                let carried_out: string = sem_value_carried(c, v)
+                if carried_out as ptr<u8> != null {
+                    let cv: string = sem_nname(c, sem_strip_casts(c, v))
+                    sem_err(c, "pointer outlives local `" + carried_out + "`: it is stored in what '" + cv + "' points to, which is returned" + sem_location_suffix(c, s))
+                }
                 let fv: i32 = sem_strip_casts(c, v)
                 if fv >= 0 and sem_nk(c, fv) == AST_FIELD_ACCESS and sem_is_variable(c, sem_na(c, fv)) {
                     sem_shold_report(c, sem_nname(c, sem_na(c, fv)), s)
@@ -4929,7 +4977,17 @@ function sem_check_assignment(c: ptr<Sem>, s: i32) -> i32 {
             # in what a parameter points to, or in a global. Stored in a
             # local struct, that struct holds it from here on.
             if reported == false and c.current_function_name as ptr<u8> != null {
-                let held: string = sem_value_origin(c, value, 0)
+                let mut held: string = sem_value_origin(c, value, 0)
+                # A pointer whose target holds a local's address is stored:
+                # the address goes where the pointer goes.
+                let mut how: string = "it is stored in "
+                if held as ptr<u8> == null {
+                    held = sem_value_carried(c, value)
+                    if held as ptr<u8> != null {
+                        let via: string = sem_nname(c, sem_strip_casts(c, value))
+                        how = "it is stored in what '" + via + "' points to, and '" + via + "' is stored in "
+                    }
+                }
                 if held as ptr<u8> != null {
                     let mut through: string = "what a parameter"
                     if base as ptr<u8> != null {
@@ -4946,12 +5004,12 @@ function sem_check_assignment(c: ptr<Sem>, s: i32) -> i32 {
                                 pkey = ""
                             }
                             sem_sv_push(c.pstore_key, pkey)
-                            sem_sv_push(c.pstore_msg, "pointer outlives local `" + held + "`: it is stored in " + through + " points to, which the caller keeps" + sem_location_suffix(c, s))
+                            sem_sv_push(c.pstore_msg, "pointer outlives local `" + held + "`: " + how + through + " points to, which the caller keeps" + sem_location_suffix(c, s))
                             sem_iv_push(c.pstore_pos, c.pos)
                             sem_iv_push(c.pstore_live, 1)
                         }
                     } elif base as ptr<u8> != null and sem_sm_has(c.static_names, base) {
-                        sem_err(c, "pointer outlives local `" + held + "`: it is stored in '" + base + "'" + sem_location_suffix(c, s))
+                        sem_err(c, "pointer outlives local `" + held + "`: " + how + "'" + base + "'" + sem_location_suffix(c, s))
                     } else {
                         let home: string = sem_place_origin(c, lhs, 0)
                         if home as ptr<u8> != null {
@@ -4959,9 +5017,25 @@ function sem_check_assignment(c: ptr<Sem>, s: i32) -> i32 {
                             if sem_nk(c, lhs) == AST_FIELD_ACCESS and sem_is_variable(c, sem_na(c, lhs)) {
                                 sem_ptr_origin_set(c, home + "\x02" + sem_nname(c, lhs), held)
                             }
+                        } elif base as ptr<u8> != null and sem_lookup(c, base) >= 0 and sem_tkind(c, sem_sym_type(c, sem_lookup(c, base))) == TK_POINTER {
+                            # Through a local pointer that points outside
+                            # the function's locals: the heap, or memory a
+                            # call returned. The pointer carries the local.
+                            sem_ptr_origin_set(c, base + "\x03", held)
+                            sem_ptr_origin_set(c, base + "\x04", sem_place_key(c, lhs, 0))
                         }
                     }
                 } else {
+                    # The place is given something else: a pointer that
+                    # carried a local through this place no longer does.
+                    if base as ptr<u8> != null {
+                        let was: string = sem_ptr_origin_get(c, base + "\x04")
+                        let now: string = sem_place_key(c, lhs, 0)
+                        if was as ptr<u8> != null and now as ptr<u8> != null and sem_s_eq(was, now) {
+                            sem_ptr_origin_set(c, base + "\x03", null as string)
+                            sem_ptr_origin_set(c, base + "\x04", null as string)
+                        }
+                    }
                     sem_pstore_withdraw(c, lhs)
                     if sem_nk(c, lhs) == AST_FIELD_ACCESS and sem_is_variable(c, sem_na(c, lhs)) {
                         # The field was given something else.
@@ -4992,6 +5066,7 @@ function sem_check_assignment(c: ptr<Sem>, s: i32) -> i32 {
         let stk: i32 = sem_tkind(c, st)
         if stk == TK_POINTER or stk == TK_STRING {
             sem_ptr_origin_set(c, target, sem_value_origin(c, value, 0))
+            sem_ptr_origin_set(c, target + "\x03", sem_value_carried(c, value))
         }
         if stk == TK_STRUCT {
             sem_struct_holds_set(c, target, value)

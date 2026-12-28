@@ -309,9 +309,42 @@ stores into a local struct is sound while the struct stays in the function,
 a callee that only reads through the pointer stores nothing, and a later
 call that gives the same target another value takes the first one back.
 
-A pointer read out of an array or out of the heap (`table[i]`,
-`node.next`) is not followed, and neither is a call through a function
-value, whose callee is not known.
+The address may also pass through memory. A local array or struct that was
+given a local's address holds it, and a pointer read back out of it points
+into that local. A local pointer to the heap, or to memory a call returned,
+carries the local once the address is stored through it: the pointer may
+not be returned, stored where the caller keeps it, or handed to a callee
+that stores it.
+
+```flow expect-error
+struct Node { at: ptr<i32> }
+
+extern {
+    function malloc(n: i64) -> ptr<u8>
+}
+
+function invalid() -> ptr<Node> {
+    let mut x: i32 = 1
+    let n: ptr<Node> = malloc(8) as ptr<Node>
+    n.at = &x
+    return n
+}
+```
+
+```text
+error: pointer outlives local `x`: it is stored in what 'n' points to, which is returned at line 11, column 5
+error: pointer outlives local `x` at line 5, column 5
+```
+
+The second message is for `t[0] = &x` followed by `return t[0]`, with `t`
+a local array. A copy of the pointer (`let m: ptr<Node> = n`) carries what
+`n` carries. Giving the same place another value (`n.at = keep`) ends it.
+An array is tracked as a whole: once one element holds a local's address,
+a pointer read from any element is treated as pointing there.
+
+Not followed: a pointer loaded from memory and then stored through
+(`a.b.at = &x` where `a.b` is itself read from the heap), and a call
+through a function value, whose callee is not known.
 Lifetime domains
 do follow a borrow through a static-rooted field path, an annotated field,
 and a struct or array literal; see

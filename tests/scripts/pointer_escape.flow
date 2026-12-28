@@ -100,6 +100,17 @@ function main() -> i32 {
     t_end("callee_stores_in_local_struct", accepted("callee_local", "function keep(out: ptr<Holder>, v: ptr<i32>) -> void {\n    out.at = v\n}\nfunction f() -> i32 {\n    let mut x: i32 = 1\n    let mut h: Holder = Holder { at: null }\n    keep(&h, &x)\n    return h.at[0]\n}\n"))
     t_end("lent_through_a_call_and_put_back", accepted("callee_put_back", "function keep(out: ptr<Holder>, v: ptr<i32>) -> void {\n    out.at = v\n}\nfunction f(out: ptr<Holder>) -> i32 {\n    let old: ptr<i32> = out.at\n    let mut x: i32 = 1\n    keep(out, &x)\n    let n: i32 = out.at[0]\n    keep(out, old)\n    return n\n}\n"))
     t_end("callee_lends_and_puts_back", accepted("callee_restores", "function borrow(out: ptr<Holder>, v: ptr<i32>) -> i32 {\n    let old: ptr<i32> = out.at\n    out.at = v\n    let n: i32 = out.at[0]\n    out.at = old\n    return n\n}\nfunction f(out: ptr<Holder>) -> i32 {\n    let mut x: i32 = 1\n    return borrow(out, &x)\n}\n"))
+    # A pointer that passes through an array or the heap.
+    t_end("read_back_from_local_array", rejected("arr_readback", "function f() -> ptr<i32> {\n    let mut x: i32 = 1\n    let mut t: [ptr<i32>; 4]\n    t[0] = &x\n    return t[0]\n}\n", "pointer outlives local `x`"))
+    t_end("read_back_from_array_of_structs", rejected("arr_struct", "function f() -> ptr<i32> {\n    let mut x: i32 = 1\n    let mut t: [Holder; 2]\n    t[1].at = &x\n    return t[1].at\n}\n", "pointer outlives local `x`"))
+    t_end("heap_node_that_holds_a_local_returned", rejected("heap_returned", "function f() -> ptr<Holder> {\n    let mut x: i32 = 1\n    let n: ptr<Holder> = malloc(8) as ptr<Holder>\n    n.at = &x\n    return n\n}\n", "it is stored in what 'n' points to, which is returned"))
+    t_end("read_back_through_heap_pointer", rejected("heap_readback", "function f() -> ptr<i32> {\n    let mut x: i32 = 1\n    let n: ptr<Holder> = malloc(8) as ptr<Holder>\n    n.at = &x\n    return n.at\n}\n", "pointer outlives local `x`"))
+    t_end("heap_node_stored_through_parameter", rejected("heap_to_param", "function f(out: ptr<ptr<Holder>>) -> void {\n    let mut x: i32 = 1\n    let n: ptr<Holder> = malloc(8) as ptr<Holder>\n    n.at = &x\n    out[0] = n\n}\n", "'n' is stored in what 'out' points to"))
+    t_end("heap_table_returned", rejected("heap_index", "function f() -> ptr<ptr<i32>> {\n    let mut x: i32 = 1\n    let t: ptr<ptr<i32>> = malloc(32) as ptr<ptr<i32>>\n    t[2] = &x\n    return t\n}\n", "it is stored in what 't' points to, which is returned"))
+    t_end("heap_node_returned_through_a_copy", rejected("heap_alias", "function f() -> ptr<Holder> {\n    let mut x: i32 = 1\n    let n: ptr<Holder> = malloc(8) as ptr<Holder>\n    n.at = &x\n    let m: ptr<Holder> = n\n    return m\n}\n", "it is stored in what 'm' points to, which is returned"))
+    t_end("heap_node_field_given_something_else", accepted("heap_cleared", "function f(keep: ptr<i32>) -> ptr<Holder> {\n    let mut x: i32 = 1\n    let n: ptr<Holder> = malloc(8) as ptr<Holder>\n    n.at = &x\n    n.at = keep\n    return n\n}\n"))
+    t_end("local_array_of_callers_pointers", accepted("arr_params", "function f(a: ptr<i32>, b: ptr<i32>) -> ptr<i32> {\n    let mut t: [ptr<i32>; 2]\n    t[0] = a\n    t[1] = b\n    return t[1]\n}\n"))
+    t_end("local_array_used_inside", accepted("arr_inside", "function f() -> i32 {\n    let mut x: i32 = 1\n    let mut t: [ptr<i32>; 2]\n    t[0] = &x\n    return t[0][0]\n}\n"))
     t_done()
     return 0
 }
