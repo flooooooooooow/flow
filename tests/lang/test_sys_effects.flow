@@ -27,28 +27,29 @@ function main() -> i32 {
     let mut fail: i32 = 0
 
     # Memory: a write is read back, and a missing file reads as empty.
-    fs_reset()
-    stdio_reset()
-    handle Fs, Clock, Stdio with MemFs, FixedClock, CaptureStdio {
+    handle Fs, Clock, Stdio with MemFs(), FixedClock, CaptureStdio() {
         if save("/a", "one") != IO_OK { fail = 1 }
         if !same(Fs.read_text("/a"), "one") { fail = 2 }
         if !same(Fs.read_text("/missing"), "") { fail = 3 }
         if save("/b", "two") != IO_OK { fail = 4 }
+        # CaptureStdio keeps every write, in order.
+        if !same(stdio_captured(), "saved /a at 0\nsaved /b at 0\n") { fail = 5 }
+        # A second capture starts empty, and the first is back after it.
+        handle Stdio with CaptureStdio() {
+            if !same(stdio_captured(), "") { fail = 6 }
+            Stdio.write_out("inner")
+            if !same(stdio_captured(), "inner") { fail = 24 }
+        }
+        if !same(stdio_captured(), "saved /a at 0\nsaved /b at 0\n") { fail = 25 }
     }
     if fail != 0 { return fail }
-    # CaptureStdio keeps every write, in order.
-    if !same(stdio_captured(), "saved /a at 0\nsaved /b at 0\n") { return 5 }
-    stdio_reset()
-    if !same(stdio_captured(), "") { return 6 }
 
     # A failing disk: the atomic write leaves the old body and no temp file.
-    fs_reset()
-    handle Fs, Clock, Stdio with SimFs, FixedClock, CaptureStdio {
+    handle Fs, Clock, Stdio with SimFs(2, 0 - 1), FixedClock, CaptureStdio() {
         if Fs.write("/note", "first") != IO_OK { fail = 7 }
-        disk_faults(2, 0 - 1)
         if save("/note", "second") != IO_ERROR { fail = 8 }
         if !same(Fs.read_text("/note"), "first") { fail = 9 }
-        if fs_find("/note.tmp") >= 0 { fail = 10 }
+        if !same(Fs.read_text("/note.tmp"), "") { fail = 10 }
         # No fault: the save goes through.
         disk_faults(0, 0 - 1)
         if save("/note", "second") != IO_OK { fail = 11 }
@@ -57,14 +58,13 @@ function main() -> i32 {
         disk_faults(0, 3)
         if save("/note", "third") != NO_SPACE { fail = 13 }
         if !same(Fs.read_text("/note"), "second") { fail = 14 }
+        # Only the save that worked wrote a line.
+        if !same(stdio_captured(), "saved /note at 0\n") { fail = 15 }
     }
     if fail != 0 { return fail }
-    # Only the save that worked wrote a line.
-    if !same(stdio_captured(), "saved /note at 0\n") { return 15 }
 
-    # fs_reset clears the files and the faults.
-    fs_reset()
-    handle Fs with MemFs {
+    # A new MemFs has no files.
+    handle Fs with MemFs() {
         if !same(Fs.read_text("/note"), "") { fail = 16 }
     }
     if fail != 0 { return fail }
@@ -74,7 +74,7 @@ function main() -> i32 {
     let tmpdir: ptr<u8> = getenv("TMPDIR")
     let dir: string = if tmpdir == null { "/tmp" } else { tmpdir as string }
     let path: string = dir + "/flow_test_sys_effects.txt"
-    handle Fs, Clock, Stdio with SystemFs, SystemClock, CaptureStdio {
+    handle Fs, Clock, Stdio with SystemFs, SystemClock, CaptureStdio() {
         if save(path, "on disk") != IO_OK { fail = 18 }
         if !same(Fs.read_text(path), "on disk") { fail = 19 }
         if !same(Fs.read_text(path + ".tmp"), "") { fail = 20 }

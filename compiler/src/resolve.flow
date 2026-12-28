@@ -31,6 +31,7 @@ import .enum_payload { flowc_ep_expand_local_in_place, flowc_ep_expand_with_in_p
 import .derive { flowc_derive_expand_in_place, flowc_derive_expand_with_in_place, flowc_derive_exported_templates }
 import .refine { flowc_refine_expand_in_place }
 import .task_blocks { flowc_task_blocks_expand_in_place }
+import .cap_state { flowc_cap_state_expand_in_place }
 import .cgen { flowc_cgen_emit_sigs, flowc_cgen_collect_sigs, flowc_cgen_export_missing }
 import .effects { flowc_eff_collect }
 import .strutil { flowc_strdup }
@@ -352,7 +353,12 @@ function flowc_expand_all_at(path: string, src: ptr<u8>, n: i32, cap: i32) -> i3
     }
     # `all { f(a), g(b) }`, `race`, `race_ok` and `scope(n)` become calls of
     # the task library.
-    let mt: i32 = flowc_task_blocks_expand_in_place(src, m, cap)
+    let mt0: i32 = flowc_task_blocks_expand_in_place(src, m, cap)
+    if mt0 < 0 {
+        return mt0
+    }
+    # `capability Name(params) { state ... }` and `handle E with Name(args)`.
+    let mt: i32 = flowc_cap_state_expand_in_place(src, mt0, cap)
     if mt < 0 {
         return mt
     }

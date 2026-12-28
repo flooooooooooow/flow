@@ -8,8 +8,8 @@
 # `Result<u64, i32>` here: the time of the save, or the error.
 #
 # Two sets of handlers from `lib/stdlib/sys.flow` run the same save_note:
-#   MemFs + FixedClock    in memory, clock stopped at 0
-#   SimFs + FixedClock    a simulated disk that can be told to fail
+#   MemFs() + FixedClock        in memory, clock stopped at 0
+#   SimFs(2, -1) + FixedClock   a simulated disk whose second write fails
 
 import "stdlib/sys.flow"
 
@@ -26,8 +26,7 @@ function main() -> i32 {
     let mut fail: i32 = 0
 
     # "save a note"
-    fs_reset()
-    handle Fs, Clock with MemFs, FixedClock {
+    handle Fs, Clock with MemFs(), FixedClock {
         match save_note("/a.txt", "hi") {
             Result.Ok(ts) => { if ts != 0 { fail = 1 } }
             Result.Err(err) => { fail = 2 }
@@ -36,10 +35,8 @@ function main() -> i32 {
     if fail != 0 { return fail }
 
     # "a failed save keeps the original note"
-    fs_reset()
-    handle Fs, Clock with SimFs, FixedClock {
+    handle Fs, Clock with SimFs(2, 0 - 1), FixedClock {     # write 2 fails
         if Fs.write("/note", "first") != IO_OK { fail = 3 }
-        disk_faults(2, 0 - 1)      # the write of "first" was number 1
         match save_note("/note", "second") {
             Result.Ok(ts) => { fail = 4 }
             Result.Err(err) => { if err != IO_ERROR { fail = 5 } }
