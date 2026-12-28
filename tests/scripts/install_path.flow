@@ -65,7 +65,9 @@ function check_linked_flow_runs_elsewhere() -> i32 {
     }
     let elsewhere: string = t_tmp() + "/elsewhere"
     let _m: bool = mkdir_p(elsewhere)
-    let c: ptr<ProcCmd> = t_cmd(sl_of2("flow", "version"))
+    # The link is run by its full path. posix_spawnp looks a bare name up in
+    # this process's PATH on Linux, where the scratch directory is absent.
+    let c: ptr<ProcCmd> = t_cmd(sl_of2(bin + "/flow", "version"))
     proc_env(c, "PATH", path)
     proc_cwd(c, elsewhere)
     if t_run(c) != 0 {
