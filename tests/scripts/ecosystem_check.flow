@@ -78,6 +78,75 @@ function check_affected() -> i32 {
     return T_PASS
 }
 
+# `build` on a copy of a fixture set, so the logs it writes stay out of the
+# repository. Returns the exit code; the output is in t_out().
+function run_build(set: string, run_too: bool) -> i32 {
+    let dir: string = t_tmp() + "/" + set
+    rm_rf(dir)
+    let cp: ptr<ProcStrs> = sl_of3("cp", "-R", t_root() + "/tests/fixtures/ecosystem/" + set)
+    sl_push(cp, dir)
+    if run_argv(cp) != 0 {
+        return 99
+    }
+    let argv: ptr<ProcStrs> = sl_of3(t_root() + "/flow", "tool", "ecosystem")
+    sl_push2(argv, "build", "--offline")
+    if run_too {
+        sl_push(argv, "--run")
+    }
+    let c: ptr<ProcCmd> = t_cmd(argv)
+    proc_env(c, "FLOW_ECOSYSTEM_REGISTRY", dir + "/registry.txt")
+    proc_env(c, "FLOW_ECOSYSTEM_CACHE", dir)
+    return t_run(c)
+}
+
+# Every program of both layers compiles. The helper module with no `main`
+# is left out, the program that exits 3 still compiles, and a directory
+# under tests/ with its own flow.toml builds as a package of its own.
+function check_build_passes() -> i32 {
+    if run_build("builds", false) != 0 {
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    if not a_eq(read_text(t_out()), "PASS base: 3 programs\nPASS top: 1 programs\necosystem build: 2 packages, 4 programs, 0 failures\n", "build output") {
+        return T_FAIL
+    }
+    if not a_file_contains(t_tmp() + "/builds/.build.base.log", "== compile tests/exits_three.flow (exit 0)") {
+        return T_FAIL
+    }
+    # The nested package's program compiles from its own directory.
+    if not a_file_contains(t_tmp() + "/builds/.build.base.log", "== compile tests/consumer/tests/nested.flow (exit 0)") {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+# With --run the program that exits 3 fails its package, in layer 1.
+function check_build_run() -> i32 {
+    if run_build("builds", true) != 1 {
+        t_cat(t_out())
+        return T_FAIL
+    }
+    let log: string = read_text(t_out())
+    if not a_eq(log, "FAIL base: 1 of 3 programs\necosystem build: layer 1 breaks in 1 packages; the layers above were not built\n", "build --run output") {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+# A program of layer 1 does not type check: the build stops there and the
+# layer above is never built.
+function check_build_stops() -> i32 {
+    if run_build("breaks", false) != 1 {
+        t_cat(t_out())
+        return T_FAIL
+    }
+    if not a_eq(read_text(t_out()), "FAIL base: 1 of 1 programs\necosystem build: layer 1 breaks in 1 packages; the layers above were not built\n", "build output") {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
 function main() -> i32 {
     t_begin("ecosystem_check")
     t_start()
@@ -86,6 +155,12 @@ function main() -> i32 {
     t_end("bad_set_reports_each_rule", check_bad())
     t_start()
     t_end("affected_lists_downstream", check_affected())
+    t_start()
+    t_end("build_compiles_each_layer", check_build_passes())
+    t_start()
+    t_end("build_run_checks_exit_codes", check_build_run())
+    t_start()
+    t_end("build_stops_at_the_broken_layer", check_build_stops())
     t_done()
     return 0
 }
