@@ -1,4 +1,4 @@
-# expect: RT-safety violation: 'render' is marked '@rt_safe' but calls 'S_S_tick', which is not RT-safe because it calls 'malloc' (forbidden on an RT-safe path; see docs/library/rt-safety.md)
+# expect: RT-safety violation: 'render' is marked '@rt_safe' but calls 'S.tick', which is not RT-safe because it calls 'malloc' (forbidden on an RT-safe path; see docs/library/rt-safety.md)
 extern {
     function malloc(size: i64) -> ptr<void>
 }

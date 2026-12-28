@@ -42,7 +42,7 @@ struct HashTable {
 # ============================================================================
 
 function hash_string(s: string) -> i32 {
-    let mut hash: i32 = 2166136261
+    let mut hash: i32 = 0x811C9DC5
     let len: i64 = strlen(s)
     
     let ptr: ptr<u8> = s
