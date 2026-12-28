@@ -1,6 +1,6 @@
 # An untyped `let` whose value is an instantiation of a generic struct takes
-# that type on the C backend: from a variable, a parameter, a pointer's
-# pointee field and an element.
+# that type on the C backend: from a variable, a parameter and an element.
+# An untyped `let` from a field of such a struct takes the field's type.
 
 struct Box<T> {
     v: T
@@ -31,5 +31,13 @@ function main() -> i32 {
     if first_of(p) != 4 { return 3 }
     let mut held: Box<i32> = Box<i32> { v: 9 }
     if through(&held) != 9 { return 4 }
+    # A field declared as a type parameter has the type argument's type.
+    let half = q.second
+    if half * 2.0 != 1.0 { return 5 }
+    let label: Pair<i32, string> = Pair<i32, string> { first: 1, second: "Herschel" }
+    let name = label.second
+    if strcmp(name, "Herschel") != 0 { return 6 }
+    let count = label.first
+    if count != 1 { return 7 }
     return 0
 }
