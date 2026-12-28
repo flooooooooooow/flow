@@ -201,6 +201,19 @@ return 0  # free runs before the return completes
 Deferred actions run in reverse declaration order when control leaves the
 scope, including an early return.
 
+A cleanup of several calls is a block. Its calls run in the order they are
+written:
+
+```flow ignore="excerpt; tests/lang/test_defer_block.flow runs the form"
+defer {
+    flush(log)
+    close(log)
+}
+```
+
+A defer block holds expressions, such as calls. A `let`, an `if` or a loop
+goes into a function that the block calls.
+
 ## 9.8 Data-parallel loops
 
 ```flow-pseudocode
