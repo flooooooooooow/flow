@@ -1588,13 +1588,73 @@ function sem_domain_escape_to_heap(c: ptr<Sem>, stmt: i32, value: i32, target: s
     return true
 }
 
+# Record each parameter that `value`, a returned reference, is rooted in.
+# `if c { x } else { y }` is rooted in both.
+function sem_mark_returned_params(c: ptr<Sem>, value: i32, depth: i32) {
+    if value < 0 or depth > 8 {
+        return
+    }
+    if sem_nk(c, value) == AST_IF_EXPR {
+        sem_mark_returned_params(c, sem_nb(c, value), depth + 1)
+        sem_mark_returned_params(c, c.ar.nodes[value].c, depth + 1)
+        return
+    }
+    let pi: i32 = sem_root_parameter_index(c, value)
+    if pi >= 0 {
+        sem_sm_put(c.esc_return, c.current_function_name + "\x01" + sem_s_itoa(pi as i64), 1)
+    }
+}
+
+# A function returns `e` as a span. Record every call the result may come
+# out of: `e` itself when it is a call, a call that made a local `e` is
+# rooted in, and a call among the arguments of either. An argument's entry
+# counts only when the callee returns that parameter, which is known once
+# every function is checked (sem_verify_returned_borrows).
+function sem_ret_walk(c: ptr<Sem>, e: i32, parent: i32, cond: string, depth: i32) {
+    if e < 0 or depth > 12 {
+        return
+    }
+    if sem_is_function_call(c, e) {
+        let callee: string = sem_nname(c, e)
+        if sem_is_arena_alloc_name(callee) {
+            return
+        }
+        let entry: i32 = sem_sv_len(c.ret_key)
+        sem_sv_push(c.ret_key, sem_node_key(c, e))
+        sem_sv_push(c.ret_cond, cond)
+        sem_iv_push(c.ret_parent, parent)
+        sem_iv_push(c.ret_mod, c.cm)
+        sem_iv_push(c.ret_pos, c.pos)
+        let mut arg: i32 = sem_na(c, e)
+        let mut idx: i32 = 0
+        while arg != AST_NONE {
+            sem_ret_walk(c, arg, entry, callee + "\x01" + sem_s_itoa(idx as i64), depth + 1)
+            arg = sem_nnext(c, arg)
+            idx = idx + 1
+        }
+        return
+    }
+    if sem_nk(c, e) == AST_IF_EXPR {
+        sem_ret_walk(c, sem_nb(c, e), parent, cond, depth + 1)
+        sem_ret_walk(c, c.ar.nodes[e].c, parent, cond, depth + 1)
+        return
+    }
+    if sem_is_slice(c, e) or sem_nk(c, e) == AST_INDEX or sem_nk(c, e) == AST_FIELD_ACCESS {
+        sem_ret_walk(c, sem_na(c, e), parent, cond, depth + 1)
+        return
+    }
+    if sem_is_variable(c, e) {
+        let made_by: i32 = sem_sm_get(c.span_init, sem_nname(c, e))
+        if made_by >= 0 {
+            sem_ret_walk(c, made_by, parent, cond, depth + 1)
+        }
+    }
+}
+
 # _check_domain_escape_by_return
 function sem_domain_escape_by_return(c: ptr<Sem>, stmt: i32, value: i32) -> bool {
     if c.current_function_name as ptr<u8> != null and sem_is_reference_type(c, c.current_return_type) {
-        let pi: i32 = sem_root_parameter_index(c, value)
-        if pi >= 0 {
-            sem_sm_put(c.esc_return, c.current_function_name + "\x01" + sem_s_itoa(pi as i64), 1)
-        }
+        sem_mark_returned_params(c, value, 0)
     }
     if c.current_domain < 0 or value < 0 {
         return false
@@ -4120,6 +4180,13 @@ function sem_check_var_decl(c: ptr<Sem>, s: i32) -> i32 {
         }
     }
     let ek: i32 = sem_tkind(c, expected2)
+    if ek == TK_SPAN {
+        if init >= 0 and sem_is_function_call(c, init) {
+            sem_sm_put(c.span_init, name, init)
+        } elif sem_sm_has(c.span_init, name) {
+            sem_sm_put(c.span_init, name, 0 - 1)
+        }
+    }
     if ek == TK_SPAN or ek == TK_POINTER {
         let origin: string = sem_local_borrow_origin(c, init)
         if origin as ptr<u8> != null {
@@ -4183,6 +4250,8 @@ function sem_check_return_stmt(c: ptr<Sem>, s: i32) -> i32 {
             let origin: string = sem_local_borrow_origin(c, v)
             if origin as ptr<u8> != null {
                 sem_err(c, "span outlives borrowed storage `" + origin + "`" + sem_location_suffix(c, s))
+            } else {
+                sem_ret_walk(c, v, 0 - 1, "", 0)
             }
         }
     } else {
@@ -5130,10 +5199,12 @@ function sem_check_function(c: ptr<Sem>, fi: i32) {
     sem_pv_push(c.handler_stack, row as ptr<void>)
     let prev_storage: ptr<SemStrVec> = c.local_storage
     let prev_origin: ptr<SemStrMap> = c.span_origin
+    let prev_init: ptr<SemStrMap> = c.span_init
     let prev_heap: ptr<SemStrMap> = c.heap_roots
     let prev_ret: i32 = c.current_return_type
     c.local_storage = sem_sv_new()
     c.span_origin = sem_sm_new()
+    c.span_init = sem_sm_new()
     c.heap_roots = sem_sm_new()
     c.current_return_type = sem_parse_type(c, sem_iv_get(c.fi_ret, fi))
     i = 0
@@ -5172,6 +5243,7 @@ function sem_check_function(c: ptr<Sem>, fi: i32) {
     c.current_function_name = prev_name
     c.local_storage = prev_storage
     c.span_origin = prev_origin
+    c.span_init = prev_init
     c.heap_roots = prev_heap
     c.current_return_type = prev_ret
     c.active_type_params = prev_tparams
@@ -5391,6 +5463,54 @@ function sem_verify_parameter_escapes(c: ptr<Sem>) {
             if sem_sm_has(c.domain_reported, ck) == false {
                 sem_sm_put(c.domain_reported, ck, 1)
                 sem_err(c, "lifetime domain escape: local `" + sem_sv_get(c.ref_origin, i) + "` is passed to parameter of '" + sem_sv_get(c.ref_callee, i) + "', which escapes to a static/global scope" + sem_sv_get(c.ref_loc, i))
+            }
+        }
+        i = i + 1
+    }
+}
+
+# 1 when returned-call entry `i` counts: each entry up to the returned
+# expression came out of a parameter that its callee returns.
+function sem_ret_entry_counts(c: ptr<Sem>, i: i32) -> bool {
+    let mut k: i32 = i
+    let mut hops: i32 = 0
+    while k >= 0 and hops < 64 {
+        let cond: string = sem_sv_get(c.ret_cond, k)
+        if sem_s_len(cond) > 0 and sem_sm_has(c.esc_return, cond) == false {
+            return false
+        }
+        k = sem_iv_get(c.ret_parent, k)
+        hops = hops + 1
+    }
+    return true
+}
+
+# A local's storage passed to a parameter that the callee returns, in a call
+# whose result the caller returns as a span: the span outlives the local.
+function sem_verify_returned_borrows(c: ptr<Sem>) {
+    let mut i: i32 = 0
+    while i < sem_sv_len(c.ref_key) {
+        let key: string = sem_sv_get(c.ref_callee, i) + "\x01" + sem_s_itoa(sem_iv_get(c.ref_idx, i) as i64)
+        if sem_sm_has(c.esc_return, key) {
+            let ck: string = sem_sv_get(c.ref_key, i)
+            let mut r: i32 = 0
+            let mut hit: i32 = 0 - 1
+            while r < sem_sv_len(c.ret_key) and hit < 0 {
+                if sem_s_eq(sem_sv_get(c.ret_key, r), ck) and sem_ret_entry_counts(c, r) {
+                    hit = r
+                }
+                r = r + 1
+            }
+            if hit >= 0 and sem_sm_has(c.domain_reported, ck + "\x01ret\x01" + sem_sv_get(c.ref_origin, i)) == false {
+                sem_sm_put(c.domain_reported, ck + "\x01ret\x01" + sem_sv_get(c.ref_origin, i), 1)
+                # Report at the return statement.
+                let keep_mod: i32 = c.cm
+                let keep_pos: i32 = c.pos
+                c.cm = sem_iv_get(c.ret_mod, hit)
+                c.pos = sem_iv_get(c.ret_pos, hit)
+                sem_err(c, "span outlives borrowed storage `" + sem_sv_get(c.ref_origin, i) + "`: '" + sem_sv_get(c.ref_callee, i) + "' returns a span of its argument, and the result is returned")
+                c.cm = keep_mod
+                c.pos = keep_pos
             }
         }
         i = i + 1
@@ -6069,6 +6189,7 @@ export function sem_check_program(c: ptr<Sem>) {
     sem_check_declarations(c)
     sem_compute_parameter_escapes(c)
     sem_verify_parameter_escapes(c)
+    sem_verify_returned_borrows(c)
     sem_compute_unsafe(c, false, c.rt_unsafe_reason)
     sem_compute_unsafe(c, true, c.heap_unsafe_reason)
     sem_compute_rt_summaries(c)
