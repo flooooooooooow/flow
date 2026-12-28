@@ -2,7 +2,7 @@
 
 > Auto-generated from `lib/stdlib/` by `./flow tool gen_stdlib_docs`. Per-function docs come from `#` comments immediately above each `export function`.
 
-**142** modules scanned.
+**143** modules scanned.
 
 ## Modules
 
@@ -1190,6 +1190,25 @@ BLAS/LAPACK bindings via Apple Accelerate (or OpenBLAS on Linux) Import: import 
 | `eye` | `(n: i32) -> Mat` | n×n identity matrix (ones on diagonal). |
 | `zeros` | `(rows: i32, cols: i32) -> Mat` | rows×cols zero matrix (alias for mat_new). |
 | `ones` | `(rows: i32, cols: i32) -> Mat` | rows×cols matrix filled with 1.0. |
+
+### `byte_dfa.flow`
+
+std.byte_dfa: a regular expression compiled to a byte table, for searching lines in large inputs.
+
+**Structs:** `ByteDfa`, `LineHit`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `bd_compile` | `(pattern: string) -> ptr<ByteDfa>` | - |
+| `bd_ok` | `(d: ptr<ByteDfa>) -> bool` | - |
+| `bd_prefix_len` | `(d: ptr<ByteDfa>) -> i32` | - |
+| `bd_state_count` | `(d: ptr<ByteDfa>) -> i32` | - |
+| `bd_literal_skips` | `(d: ptr<ByteDfa>) -> i32` | How many states search for a whole literal: see bd_mark_literal. |
+| `bd_find` | `(d: ptr<ByteDfa>, buf: ptr<u8>, from: i64, n: i64) -> i64` | Offset of the byte that completes the first match at or after `from`, or -1. bd_next_line widens the offset to its line. |
+| `bd_next_line` | `(d: ptr<ByteDfa>, buf: ptr<u8>, from: i64, n: i64) -> LineHit` | The first line at or after `from` that has a match: `start` is its first byte and `end` is the offset of its newline, or n when the last line has none. Search again from `end + 1`. |
+| `bd_count_lines` | `(d: ptr<ByteDfa>, buf: ptr<u8>, n: i64) -> i64` | The number of lines in buf[0 .. n) that have a match. |
 
 ### `bytebuf.flow`
 
