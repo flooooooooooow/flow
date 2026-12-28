@@ -493,7 +493,7 @@ test "a locked balance never decreases" (random: ptr<Tape>) {
 </div>
 </div>
 
-`@derive(Draw)` writes the random generator in both, and in both the test runner supplies the tape. `flow test` runs the block on 1,000 random tapes from a fixed seed (`FLOW_TEST_SEED`, `FLOW_TEST_CASES`). The test fails on purpose in both. Flow shrinks the failing tape, replays it once with `prop_note` printing, and reports: Deposit(1), Lock, Withdraw(1), then the line of the failed `expect`.
+`@derive(Draw)` writes the random generator in both, and in both the test runner supplies the tape. `flow test` runs the block on 1,000 random tapes from a fixed seed (`--seed`, `--cases`). The test fails on purpose in both. Flow shrinks the failing tape, replays it once with `prop_note` printing, and reports: Deposit(1), Lock, Withdraw(1), then the line of the failed `expect`.
 
 ## effects
 
@@ -1064,7 +1064,7 @@ tears the note.
 | `@derive(...)` calls a Blood function at compile time | Six derives built into the compiler, and `derive Name { }` templates a program writes. A template repeats text for each field of a struct and cannot compute |
 | Enums with payloads, generic `Option<T>` | Enums with payloads and type parameters. `std.sum` has `Option<T>` and `Result<T, E>` |
 | `let .Some(d) = ... else`, `?` | `let Option.Some(d) = ... else { }`, and `?` on an `Ok` or a `Some` |
-| `test "..." (seed, random)` in the test runner | `test "..." (random: ptr<Tape>)` in `flow test`, with shrinking. The seed comes from the environment |
+| `test "..." (seed, random)` in the test runner | `test "..." (random: ptr<Tape>)` in `flow test`, with shrinking. The seed is fixed, and `flow test --seed` sets it |
 | `type Month = u8 where ...`, checked at compile time | The same declaration and the same checks. `Option<Month>` is not one byte |
 | `all`, `race`, `race_ok`, `scope` blocks with cancellation | The same four blocks, over fibers on a virtual clock. A task is a call with one `i32` argument |
 | `layer` handlers with fields and parameters | `capability` with state in module statics |

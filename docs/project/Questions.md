@@ -115,7 +115,8 @@ line counts as they fall.
      runner rewrites the block into a function over the tape, turns each
      `expect` that starts a line into a recorded failure, and hands the
      function to `prop_run` in `lib/stdlib/proptest.flow`. The seed and the
-     case count come from `FLOW_TEST_SEED` and `FLOW_TEST_CASES`. Both
+     case count come from `--seed` and `--cases`, or `FLOW_TEST_SEED` and
+     `FLOW_TEST_CASES`. Both
      compilers skip the block when the file is compiled directly.
 
 **Answer:** decided by the owner on 2026-12-28. See the decision above.

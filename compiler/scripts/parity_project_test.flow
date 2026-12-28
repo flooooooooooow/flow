@@ -64,7 +64,9 @@ function cases_text() -> string {
         "missing_value|p_main|--filter\n" +
         "prop|p_prop|\n" +
         "prop_list|p_prop|--list\n" +
-        "prop_seed|p_prop|-f small\n"
+        "prop_seed|p_prop|-f small\n" +
+        "prop_seed_flags|p_prop|-f small --seed 7 --cases 5\n" +
+        "bad_seed|p_prop|--seed minus\n"
 }
 
 # Strings the whole gate shares (module statics cannot be strings).

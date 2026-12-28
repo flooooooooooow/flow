@@ -1,0 +1,13 @@
+exit=1
+--- stdout
+running 1 tests (backend=c)
+test tests/prop.flow::sums stay small ... FAILED (run, N.NNNs)
+  exit code 1, expected 0
+  stdout:
+    property failed: case 3, seed 7, shrunk in 5 steps
+      choices: 38 82
+      a = 38, b = 82
+      expect failed (line 18)
+
+test result: FAILED. 0 passed; 1 failed; 0 not run; finished in N.NNNs
+--- stderr
