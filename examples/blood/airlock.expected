@@ -1,0 +1,6 @@
+interlock on:  proved, 8 states, 12 transitions
+interlock off: both open after 4 steps
+  inner -> inner cleared, outer shut
+  outer -> inner cleared, outer cleared
+  inner -> inner open, outer cleared
+  outer -> inner open, outer open

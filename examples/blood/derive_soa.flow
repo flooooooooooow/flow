@@ -64,7 +64,7 @@ function sum_x(stars: ptr<StarSoA>) -> i32 {
 function main() -> i32 {
     # "generated star columns keep row order"
     let rows: array<Star, 2> = [Star { x: 3, y: 8 }, Star { x: 6, y: 1 }]
-    let mut stars: StarSoA = pack(rows)
+    let mut stars: StarSoA = pack(rows[0..2])
     if stars.x[0] != 3 or stars.x[1] != 6 { return 1 }
     if stars.y[0] != 8 or stars.y[1] != 1 { return 2 }
 

@@ -1,0 +1,130 @@
+# The airlock with air in it.
+#
+# airlock.flow follows Blood: two doors, three positions each, nine states.
+# A real airlock has a third thing between the doors. The chamber pressure
+# changes over time, and a door is safe to open only once the pressure on
+# both sides of it agrees.
+#
+# The `flow` block states how the pressure moves: it closes on its target
+# at a rate set by the pump. The `always` block states what must hold at
+# every step. The doors are the discrete part. One crew exit is run twice:
+#
+#   a controller that waits for the pressure    stays safe, and its pump-down
+#                                               time matches the closed form
+#   a controller that waits for a timer         opens the outer door early,
+#                                               and the check catches it
+
+extern {
+    function fabs(x: f64) -> f64
+    function log(x: f64) -> f64
+}
+
+const CABIN: f64 = 101.3        # kPa
+const VACUUM: f64 = 0.0
+const AGREE: f64 = 0.5          # kPa: how close two pressures must be
+
+flow Chamber {
+    state pressure : f64 = 101.3
+    param target   : f64 = 101.3
+    param rate     : f64 = 0.8      # 1/s
+
+    solver { dt 10 ms  method rk4 }
+
+    pressure evolves as rate * (target - pressure)
+
+    always {
+        pressure > -0.001
+        pressure < 101.301
+    }
+}
+
+struct Doors { inner_open: bool, outer_open: bool }
+
+# What the Blood model checks, plus the pressure: never both doors, and an
+# open door has equal pressure on its two sides. Returns the pressure step
+# across an open door, 0.0 when all is well, or -1.0 for two open doors.
+function hazard(d: Doors, pressure: f64) -> f64 {
+    if d.inner_open and d.outer_open {
+        return 0.0 - 1.0
+    }
+    if d.inner_open and fabs(pressure - CABIN) > AGREE {
+        return fabs(pressure - CABIN)
+    }
+    if d.outer_open and fabs(pressure - VACUUM) > AGREE {
+        return fabs(pressure - VACUUM)
+    }
+    return 0.0
+}
+
+struct Exit { safe: bool, vented: f64, pump_down_s: f64, total_s: f64 }
+
+# One crew exit: shut the inner door, pump down, open the outer door for two
+# seconds, shut it, refill, open the inner door. `timer_s` above zero makes
+# the controller open the outer door after that long, whatever the pressure.
+function crew_exit(timer_s: f64) -> Exit {
+    let mut c: Chamber = Chamber_new()
+    let mut d: Doors = Doors { inner_open: true, outer_open: false }
+    let dt: f64 = Chamber_default_dt()
+    let mut result: Exit = Exit { safe: true, vented: 0.0, pump_down_s: 0.0, total_s: 0.0 }
+
+    # Phase 0 pumps down, 1 holds the outer door open, 2 refills, 3 is done.
+    let mut phase: i32 = 0
+    let mut t: f64 = 0.0
+    let mut opened_at: f64 = 0.0
+    d.inner_open = false
+    c.target = VACUUM
+
+    let mut k: i32 = 0
+    while phase < 3 and k < 100000 {
+        Chamber_step(&c, dt)
+        k = k + 1
+        t = (k as f64) * dt
+
+        if phase == 0 {
+            let ready: bool = if timer_s > 0.0 { t >= timer_s } else { fabs(c.pressure - VACUUM) < AGREE }
+            if ready {
+                d.outer_open = true
+                result.pump_down_s = t
+                opened_at = t
+                phase = 1
+            }
+        } elif phase == 1 {
+            if t - opened_at >= 2.0 {
+                d.outer_open = false
+                c.target = CABIN
+                phase = 2
+            }
+        } else {
+            if fabs(c.pressure - CABIN) < AGREE {
+                d.inner_open = true
+                phase = 3
+            }
+        }
+
+        let step: f64 = hazard(d, c.pressure)
+        if step != 0.0 and result.safe {
+            result.safe = false
+            result.vented = step
+        }
+    }
+    result.total_s = t
+    return result
+}
+
+function main() -> i32 {
+    let patient: Exit = crew_exit(0.0)
+    if !patient.safe { return 1 }
+    # The pressure falls as CABIN * exp(-rate * t). It reaches AGREE at
+    # t = ln(CABIN / AGREE) / rate.
+    let predicted: f64 = log(CABIN / AGREE) / 0.8
+    if fabs(patient.pump_down_s - predicted) > 0.011 { return 2 }
+    println("waits for pressure: safe, outer door at " + patient.pump_down_s
+            + " s (closed form " + predicted + " s), cycle " + patient.total_s + " s")
+
+    let hasty: Exit = crew_exit(3.0)
+    if hasty.safe { return 3 }
+    # After 3 s the chamber still holds CABIN * exp(-2.4), about 9.19 kPa.
+    if fabs(hasty.vented - 9.19) > 0.01 { return 4 }
+    println("waits for a timer:  unsafe, outer door opened onto " + hasty.vented + " kPa")
+    return 0
+}
