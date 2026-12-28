@@ -180,6 +180,9 @@ All notable changes to FLOW will be documented in this file.
   writing function is unannotated. A parameter or local arena keeps the
   writer-domain rule; `malloc` is unchanged. (#690)
 - Cold start (#746): `flow compile` probe-links without optional Python/GPU/OpenSSL load commands when the program reaches none of their symbols (`FLOW_NO_LINK_TRIM=1` keeps the full link). `./flow tool compile_bench --python-code` records `python_ms`, `run_vs_python_x100` and `bin_bytes` next to `run_ms`.
+- License: version 2.0.0 and later are now under the PolyForm Perimeter License 1.0.0, with an added
+  permission for compiled programs. You may use, change and share Flow for any purpose except
+  providing a product that competes with it. See `LICENSE` and `CONTRIBUTOR_TERMS.md`.
 - Effects (#564): handlers are the 1.0 tail-resumptive model. A capability
   method is an ordinary call that returns to the operation site; `resume` and
   `resume_multi` in a handler are rejected. Abort, retry, and multi-shot

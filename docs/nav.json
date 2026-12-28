@@ -49,6 +49,10 @@
           "path": "start-here.md"
         },
         {
+          "label": "FAQ",
+          "path": "faq.md"
+        },
+        {
           "label": "Documentation Guide",
           "path": "README.md"
         },
