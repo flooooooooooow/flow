@@ -1,0 +1,277 @@
+# Runtime test: the audio device core
+# (lib/runtime/audio_device_core.flow), which every device backend drives.
+#
+# The core has no OS calls, so this runs without a sound device. It checks the
+# playback pull that a render callback runs (ring first, then silence), the
+# ring sizing, and the capture push: pass-through, channel mapping, and linear
+# resampling down and up across uneven block sizes, compared with the sine
+# the samples were taken from.
+#
+# The exit code names the first check that failed.
+
+extern {
+    function flow_adev_new(channels: i32, sample_rate: i32, frames_per_buffer: i32, has_input: i32, has_output: i32) -> ptr<void>
+    function flow_adev_free(dev: ptr<void>) -> void
+    function flow_adev_drop_input(dev: ptr<void>) -> void
+    function flow_adev_render(dev: ptr<void>, out: ptr<f32>, frames: i32) -> i32
+    function flow_adev_capture(dev: ptr<void>, input: ptr<f32>, frames: i32, src_ch: i32, src_rate: i32) -> i32
+    function flow_adev_read(dev: ptr<void>, out: ptr<f32>, frames: i32) -> i32
+    function flow_adev_write(dev: ptr<void>, input: ptr<f32>, frames: i32) -> i32
+    function flow_adev_available_read(dev: ptr<void>) -> i32
+    function flow_adev_available_write(dev: ptr<void>) -> i32
+    function flow_adev_has_input(dev: ptr<void>) -> i32
+    function flow_adev_has_output(dev: ptr<void>) -> i32
+    function calloc(count: i64, size: i64) -> ptr<void>
+    function free(p: ptr<void>) -> void
+    function sin(x: f64) -> f64
+}
+
+const TWO_PI: f64 = 6.283185307179586
+
+function absf(x: f32) -> f32 {
+    if x < 0.0 {
+        return 0.0 - x
+    }
+    return x
+}
+
+# Playback: frames come from the ring, the rest of the buffer is silence.
+function check_render() -> i32 {
+    let d: ptr<void> = flow_adev_new(2, 48000, 256, 0, 1)
+    if d == null {
+        return 10
+    }
+    if flow_adev_has_output(d) != 1 or flow_adev_has_input(d) != 0 {
+        return 11
+    }
+    # Eight periods of 256 frames.
+    if flow_adev_available_write(d) != 2048 {
+        return 12
+    }
+    let buf: ptr<f32> = calloc(4096 * 2, 4) as ptr<f32>
+    let mut i: i32 = 0
+    while i < 4096 * 2 {
+        buf[i] = 0.25 + (i as f32)
+        i = i + 1
+    }
+    if flow_adev_write(d, buf, 100) != 100 {
+        return 13
+    }
+    # Poison the output so stale samples would show.
+    let out: ptr<f32> = calloc(256 * 2, 4) as ptr<f32>
+    i = 0
+    while i < 512 {
+        out[i] = 9.0
+        i = i + 1
+    }
+    if flow_adev_render(d, out, 256) != 100 {
+        return 14
+    }
+    i = 0
+    while i < 200 {
+        if out[i] != 0.25 + (i as f32) {
+            return 15
+        }
+        i = i + 1
+    }
+    while i < 512 {
+        if out[i] != 0.0 {
+            return 16
+        }
+        i = i + 1
+    }
+    # An empty ring gives a full buffer of silence.
+    out[0] = 9.0
+    out[511] = 9.0
+    if flow_adev_render(d, out, 256) != 0 or out[0] != 0.0 or out[511] != 0.0 {
+        return 17
+    }
+    # A full ring refuses more, and wraps correctly afterwards.
+    if flow_adev_write(d, buf, 4096) != 2048 {
+        return 18
+    }
+    if flow_adev_write(d, buf, 1) != 0 {
+        return 19
+    }
+    if flow_adev_render(d, out, 256) != 256 or out[0] != 0.25 or out[511] != 511.25 {
+        return 20
+    }
+    # A capture call on a playback-only device does nothing.
+    if flow_adev_capture(d, buf, 16, 2, 48000) != 0 or flow_adev_read(d, out, 16) != 0 {
+        return 21
+    }
+    flow_adev_free(d)
+    free(buf as ptr<void>)
+    free(out as ptr<void>)
+    return 0
+}
+
+function check_sizing() -> i32 {
+    # Small periods still get 256 frames. Sizes round up to a power of two.
+    let a: ptr<void> = flow_adev_new(1, 44100, 8, 0, 1)
+    if a == null or flow_adev_available_write(a) != 256 {
+        return 30
+    }
+    flow_adev_free(a)
+    let b: ptr<void> = flow_adev_new(1, 44100, 300, 0, 1)
+    if b == null or flow_adev_available_write(b) != 4096 {
+        return 31
+    }
+    flow_adev_free(b)
+    # A period of zero means 256.
+    let c: ptr<void> = flow_adev_new(1, 44100, 0, 0, 1)
+    if c == null or flow_adev_available_write(c) != 2048 {
+        return 32
+    }
+    flow_adev_free(c)
+    if flow_adev_new(0, 48000, 256, 0, 1) != null {
+        return 33
+    }
+    if flow_adev_new(2, 0, 256, 0, 1) != null {
+        return 34
+    }
+    if flow_adev_new(65, 48000, 256, 0, 1) != null {
+        return 35
+    }
+    return 0
+}
+
+# Capture with no rate change: pass-through and the channel mappings.
+function check_channels() -> i32 {
+    let src: ptr<f32> = calloc(64, 4) as ptr<f32>
+    let out: ptr<f32> = calloc(64, 4) as ptr<f32>
+    let mut i: i32 = 0
+    while i < 64 {
+        src[i] = (i + 1) as f32
+        i = i + 1
+    }
+    let same: ptr<void> = flow_adev_new(2, 48000, 256, 1, 0)
+    if same == null or flow_adev_capture(same, src, 4, 2, 48000) != 4 {
+        return 40
+    }
+    if flow_adev_available_read(same) != 4 or flow_adev_read(same, out, 8) != 4 {
+        return 41
+    }
+    if out[0] != 1.0 or out[7] != 8.0 {
+        return 42
+    }
+    # Mono source to stereo: each sample on both channels.
+    if flow_adev_capture(same, src, 3, 1, 48000) != 3 or flow_adev_read(same, out, 8) != 3 {
+        return 43
+    }
+    if out[0] != 1.0 or out[1] != 1.0 or out[4] != 3.0 or out[5] != 3.0 {
+        return 44
+    }
+    # Dropping the input side stops capture.
+    flow_adev_drop_input(same)
+    if flow_adev_has_input(same) != 0 or flow_adev_capture(same, src, 3, 2, 48000) != 0 {
+        return 45
+    }
+    flow_adev_free(same)
+    # Stereo source to mono: the mean of the pair.
+    let mono: ptr<void> = flow_adev_new(1, 48000, 256, 1, 0)
+    if mono == null or flow_adev_capture(mono, src, 3, 2, 48000) != 3 or flow_adev_read(mono, out, 8) != 3 {
+        return 46
+    }
+    if out[0] != 1.5 or out[1] != 3.5 or out[2] != 5.5 {
+        return 47
+    }
+    flow_adev_free(mono)
+    # Stereo source to four channels: two copied, two silent.
+    let quad: ptr<void> = flow_adev_new(4, 48000, 256, 1, 0)
+    if quad == null or flow_adev_capture(quad, src, 2, 2, 48000) != 2 or flow_adev_read(quad, out, 8) != 2 {
+        return 48
+    }
+    if out[0] != 1.0 or out[1] != 2.0 or out[2] != 0.0 or out[3] != 0.0 or out[4] != 3.0 or out[7] != 0.0 {
+        return 49
+    }
+    flow_adev_free(quad)
+    free(src as ptr<void>)
+    free(out as ptr<void>)
+    return 0
+}
+
+# Feeds one second of a 440 Hz sine at `src_rate` in uneven blocks into a
+# stereo device at `dst_rate` and compares what comes out with the same sine
+# sampled at `dst_rate`. Returns 0, or `base` plus a small offset.
+function check_resample(src_rate: i32, dst_rate: i32, src_ch: i32, base: i32) -> i32 {
+    let d: ptr<void> = flow_adev_new(2, dst_rate, 2048, 1, 0)
+    if d == null {
+        return base
+    }
+    let src: ptr<f32> = calloc(1024 * 2, 4) as ptr<f32>
+    let out: ptr<f32> = calloc(8192 * 2, 4) as ptr<f32>
+    let w: f64 = TWO_PI * 440.0
+    let mut fed: i32 = 0
+    let mut got: i32 = 0
+    let mut worst: f32 = 0.0
+    let mut block: i32 = 0
+    while fed < src_rate {
+        # Block sizes 1, 480, 7, 512, 333 in turn.
+        let mut n: i32 = 1
+        if block % 5 == 1 { n = 480 }
+        if block % 5 == 2 { n = 7 }
+        if block % 5 == 3 { n = 512 }
+        if block % 5 == 4 { n = 333 }
+        if fed + n > src_rate {
+            n = src_rate - fed
+        }
+        let mut i: i32 = 0
+        while i < n {
+            let s: f32 = sin(w * ((fed + i) as f64) / (src_rate as f64)) as f32
+            let mut c: i32 = 0
+            while c < src_ch {
+                src[i * src_ch + c] = s
+                c = c + 1
+            }
+            i = i + 1
+        }
+        flow_adev_capture(d, src, n, src_ch, src_rate)
+        fed = fed + n
+        block = block + 1
+        let m: i32 = flow_adev_read(d, out, 8192)
+        let mut k: i32 = 0
+        while k < m {
+            let want: f32 = sin(w * ((got + k) as f64) / (dst_rate as f64)) as f32
+            let e0: f32 = absf(out[k * 2] - want)
+            let e1: f32 = absf(out[k * 2 + 1] - want)
+            if e0 > worst { worst = e0 }
+            if e1 > worst { worst = e1 }
+            k = k + 1
+        }
+        got = got + m
+    }
+    flow_adev_free(d)
+    free(src as ptr<void>)
+    free(out as ptr<void>)
+    # One second in gives one second out, short by at most the last interval.
+    if got > dst_rate or got < dst_rate - 4 {
+        return base + 1
+    }
+    # Linear interpolation of a sine of angular step h per source sample is
+    # off by at most h*h/8. Allow a fifth more for f32 rounding.
+    let h: f64 = w / (src_rate as f64)
+    if (worst as f64) > h * h / 8.0 * 1.2 + 0.00001 {
+        return base + 2
+    }
+    return 0
+}
+
+function main() -> i32 {
+    let mut rc: i32 = check_render()
+    if rc != 0 { return rc }
+    rc = check_sizing()
+    if rc != 0 { return rc }
+    rc = check_channels()
+    if rc != 0 { return rc }
+    rc = check_resample(48000, 44100, 1, 50)
+    if rc != 0 { return rc }
+    rc = check_resample(44100, 48000, 2, 60)
+    if rc != 0 { return rc }
+    rc = check_resample(96000, 22050, 2, 70)
+    if rc != 0 { return rc }
+    rc = check_resample(16000, 48000, 1, 80)
+    if rc != 0 { return rc }
+    println("audio device core: ok")
+    return 0
+}

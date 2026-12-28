@@ -4,6 +4,13 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- Audio: on macOS the device layer is written in Flow. `lib/runtime/audio_device_coreaudio.flow`
+  opens the default output and input devices through CoreAudio and replaces `runtime/audio_miniaudio.c`
+  in `flow audio`, `flow gfx` and `flow record` builds. `lib/runtime/audio_device_core.flow` holds the
+  part every backend shares: the rings, the playback pull and the capture conversion. The
+  `stdlib/audio/io.flow` API is unchanged. Capture at a rate other than the input device's is resampled
+  by linear interpolation. Linux and Windows still use miniaudio, and `FLOW_AUDIO_DEVICE=miniaudio`
+  selects it on macOS.
 - Compiler (C and MLIR backends): a generic struct is defined wherever generic code needs it. MLIR
   refused a program where only a generic function names one, as in `let b = make<f64>(2.5)`. C did
   not compile a generic struct whose field is another generic struct that the program had not named
