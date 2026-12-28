@@ -1472,6 +1472,7 @@ function flowc_cgen_call_sret_fn(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>,
 }
 
 function flowc_cgen_emit_implicit_caps(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, fn: i32, from: i32, first: i32)
+function flowc_cgen_emit_local_arg(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, fn_id: i32, param_idx: i32, arg: i32) -> i32
 
 # Emit `name(&dest, args)` for a pointer-ABI sret call. dest_kind 0 is
 # `&__flowc_sr<dest_id>`, 1 is `&ident`, 2 is `__flowc_sret`.
@@ -1499,10 +1500,7 @@ function flowc_cgen_try_sret_call_into(w: ptr<CgenBuf>, arena: AstArena, src: pt
     let mut param_idx: i32 = 0
     while arg != AST_NONE {
         flowc_cgen_puts(w, ", ")
-        let fat_pty: i32 = flowc_cgen_fn_param_type(arena, fn, param_idx)
-        if flowc_cgen_is_fat_ty(arena, fat_pty) == 1 {
-            flowc_cgen_emit_as_fat(w, arena, src, arg, fat_pty)
-        } else {
+        if flowc_cgen_emit_local_arg(w, arena, src, fn, param_idx, arg) == 0 {
             flowc_cgen_emit_expr(w, arena, src, arg)
         }
         arg = arena.nodes[arg].next
@@ -8612,6 +8610,50 @@ function flowc_cgen_unbind_type(arena: AstArena, ids: ptr<i32>, saved: ptr<AstNo
     }
 }
 
+# Argument `arg` of a call to `fn_id`, a function declared in this module,
+# when parameter `param_idx` needs more than the bare expression: a
+# function-typed parameter takes a closure value, a span parameter borrows
+# an array variable, and an array literal becomes a compound literal of the
+# parameter's element type. Returns 1 when it wrote the argument. Both call
+# emitters use it, the ordinary one and the hidden-result-pointer one (#2198).
+function flowc_cgen_emit_local_arg(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, fn_id: i32, param_idx: i32, arg: i32) -> i32 {
+    if fn_id == AST_NONE {
+        return 0
+    }
+    # A function-typed parameter takes a closure value.
+    let fat_pty: i32 = flowc_cgen_fn_param_type(arena, fn_id, param_idx)
+    if flowc_cgen_is_fat_ty(arena, fat_pty) == 1 {
+        flowc_cgen_emit_as_fat(w, arena, src, arg, fat_pty)
+        return 1
+    }
+    # If the function parameter is span-typed and the argument is an
+    # array variable, wrap it in a span compound literal.
+    if flowc_cgen_fn_param_is_span(arena, src, fn_id, param_idx) == 1 {
+        if arena.nodes[arg].kind == AST_IDENT and flowc_cgen_is_array_var(w, arena, src, arg) == 1 {
+            let arr_size: i32 = flowc_cgen_array_var_size(w, arena, src, arg)
+            # The parameter's own span type: &[f64] is flowc_span_double.
+            flowc_cgen_puts(w, "((")
+            flowc_cgen_emit_type(w, arena, src, flowc_cgen_fn_param_type(arena, fn_id, param_idx))
+            flowc_cgen_puts(w, "){ ")
+            flowc_cgen_emit_expr(w, arena, src, arg)
+            flowc_cgen_puts(w, ", ")
+            flowc_cgen_put_i32(w, arr_size)
+            flowc_cgen_puts(w, " })")
+            return 1
+        }
+    }
+    # An array literal argument for an array, ptr or memref
+    # parameter is a compound literal of the element type.
+    if arena.nodes[arg].kind == AST_ARRAY_LIT and arena.nodes[arg].b == AST_NONE {
+        let apt: i32 = flowc_cgen_fn_param_type(arena, fn_id, param_idx)
+        if flowc_cgen_emit_elem_compound(w, arena, src, apt) == 1 {
+            flowc_cgen_emit_expr(w, arena, src, arg)
+            return 1
+        }
+    }
+    return 0
+}
+
 function flowc_cgen_emit_expr_inner(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) {
     if id == AST_NONE or w[0].err != 0 {
         return
@@ -9933,15 +9975,12 @@ function flowc_cgen_emit_expr_inner(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
                 flowc_cgen_puts(w, ", ")
             }
             first = 0
-            # A function-typed parameter takes a closure value.
-            if fn_id != AST_NONE {
-                let fat_pty: i32 = flowc_cgen_fn_param_type(arena, fn_id, param_idx)
-                if flowc_cgen_is_fat_ty(arena, fat_pty) == 1 {
-                    flowc_cgen_emit_as_fat(w, arena, src, arg, fat_pty)
-                    arg = arena.nodes[arg].next
-                    param_idx = param_idx + 1
-                    continue
-                }
+            # The callee is declared in this module: closure, span and
+            # array literal parameters are converted from its declaration.
+            if flowc_cgen_emit_local_arg(w, arena, src, fn_id, param_idx, arg) == 1 {
+                arg = arena.nodes[arg].next
+                param_idx = param_idx + 1
+                continue
             }
             # The callee lives in another module of the bundle: a
             # function-typed parameter recorded there takes a closure (#1043).
@@ -9950,35 +9989,6 @@ function flowc_cgen_emit_expr_inner(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
                 let xfcast: array<u8, 512> = []
                 if flowc_cgen_sig_fat_param(w, src, arena.nodes[id].name_start, arena.nodes[id].name_end, param_idx, &xfname[0], 256, &xfcast[0], 512) == 1 {
                     flowc_cgen_emit_as_fat_named(w, arena, src, arg, &xfname[0] as string, &xfcast[0] as string)
-                    arg = arena.nodes[arg].next
-                    param_idx = param_idx + 1
-                    continue
-                }
-            }
-            # If the function parameter is span-typed and the argument is an
-            # array variable, wrap it in a span compound literal.
-            if fn_id != AST_NONE and flowc_cgen_fn_param_is_span(arena, src, fn_id, param_idx) == 1 {
-                if arena.nodes[arg].kind == AST_IDENT and flowc_cgen_is_array_var(w, arena, src, arg) == 1 {
-                    let arr_size: i32 = flowc_cgen_array_var_size(w, arena, src, arg)
-                    # The parameter's own span type: &[f64] is flowc_span_double.
-                    flowc_cgen_puts(w, "((")
-                    flowc_cgen_emit_type(w, arena, src, flowc_cgen_fn_param_type(arena, fn_id, param_idx))
-                    flowc_cgen_puts(w, "){ ")
-                    flowc_cgen_emit_expr(w, arena, src, arg)
-                    flowc_cgen_puts(w, ", ")
-                    flowc_cgen_put_i32(w, arr_size)
-                    flowc_cgen_puts(w, " })")
-                    arg = arena.nodes[arg].next
-                    param_idx = param_idx + 1
-                    continue
-                }
-            }
-            # An array literal argument for an array, ptr or memref
-            # parameter is a compound literal of the element type.
-            if fn_id != AST_NONE and arena.nodes[arg].kind == AST_ARRAY_LIT and arena.nodes[arg].b == AST_NONE {
-                let apt: i32 = flowc_cgen_fn_param_type(arena, fn_id, param_idx)
-                if flowc_cgen_emit_elem_compound(w, arena, src, apt) == 1 {
-                    flowc_cgen_emit_expr(w, arena, src, arg)
                     arg = arena.nodes[arg].next
                     param_idx = param_idx + 1
                     continue
