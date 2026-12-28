@@ -96,6 +96,8 @@ All notable changes to FLOW will be documented in this file.
 - `parity_mlir.flow` tests the compiler in `compiler/src`. When the bootstrap snapshot was behind it, the
   gate compared the snapshot with goldens recorded from newer source and reported failures that were not
   there.
+- CI: the merge queue runs a short set of checks, and `main` runs all of them after the merge.
+  `./flow tool main_trace` lists the merges that can have caused a failure on `main`.
 - Release qualification: `./flow tool qualify_release` writes source archives, SHA-256 sums and an RC-promotion record for an exact commit without tagging or publishing. `--check-formula` validates the in-repo Homebrew formula; `--publish` is refused. Hosted dry-run is `.github/workflows/release-qualify.yml`; `release.yml` no longer publishes RC tags (`-rc`) or `qualify_only` dispatches. (#652)
 - GPU: `flow gpu test --suite vgpu [--backend … | --all-backends]` is a real
   exact-pixel / tolerance / numerical conformance runner. It reads
