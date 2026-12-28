@@ -8,8 +8,9 @@ namespace schurUi
 
 //==============================================================================
 /** Lock-free single-producer / single-consumer tap. The audio thread pushes
-    post-processing L/R frames; the editor drains them on its timer for the
-    spectrum analyser and correlation meter. Never allocates on the audio thread. */
+    processed stereo frames and the editor timer drains them for the spectrum.
+    Call prepare before starting both threads. One slot stays empty. If the
+    FIFO fills, push drops the incoming tail and preserves unread frames. */
 class AudioTap
 {
 public:
@@ -25,7 +26,6 @@ public:
     {
         if (bufL.empty()) return;
         const auto scope = fifo.write (n);
-        const float* src = l;
         int idx = 0;
         for (int blk = 0; blk < 2; ++blk)
         {
@@ -38,7 +38,6 @@ public:
             }
             idx += size;
         }
-        juce::ignoreUnused (src);
     }
 
     /** Drain up to n frames; returns the number actually read. */
