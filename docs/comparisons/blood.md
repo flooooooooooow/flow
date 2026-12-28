@@ -103,7 +103,7 @@ function main() -> i32 {
 </div>
 </div>
 
-`@derive(Json)` writes `Observation_json_encode` and `Observation_json_decode`. Blood holds the optional crater in an `Option<str>`. Flow has no generic `Option` yet, so an empty string stands for a missing crater.
+`@derive(Json)` writes `Observation_json_encode` and `Observation_json_decode`. Blood holds the optional crater in an `Option<str>`. In the Flow port an empty string stands for a missing crater, because `@derive(Json)` does not read an `Option` field yet.
 
 ### a command line
 
@@ -356,7 +356,7 @@ test "both doors must never be open together" {
 ```flow ignore="excerpt; tests/scripts/blood_examples.flow compiles and runs the file" from="examples/blood/airlock.flow"
 enum Door { Shut, Cleared, Open }
 
-enum Option<T> { None, Some(T) }
+import std.sum
 
 struct State { inner: Door, outer: Door }
 
@@ -406,7 +406,7 @@ function main() -> i32 {
 </div>
 </div>
 
-Both declare `Door` and match on it, both return an `Option`, and both read it with a `let ... else`. Flow declares `Option<T>` in the file, since its standard library has none yet. Blood implements a `verify.Model` trait. Flow passes a step function and an invariant to the checker in `lib/stdlib/modelcheck.flow`, which holds a state as a number, so the port has an `encode` and a `decode`. The Flow program also removes the interlock and checks that the rule breaks four steps in.
+Both declare `Door` and match on it, both return an `Option`, and both read it with a `let ... else`. Flow takes `Option<T>` from `std.sum`. Blood implements a `verify.Model` trait. Flow passes a step function and an invariant to the checker in `lib/stdlib/modelcheck.flow`, which holds a state as a number, so the port has an `encode` and a `decode`. The Flow program also removes the interlock and checks that the rule breaks four steps in.
 
 ## native UI
 
@@ -540,7 +540,7 @@ test "a failed save keeps the original note" {
 ```flow ignore="excerpt; tests/scripts/blood_examples.flow compiles and runs the file" from="examples/blood/notes.flow"
 import "stdlib/sys.flow"
 
-enum Result<T, E> { Ok(T), Err(E) }
+import std.sum
 
 function save_note(path: string, body: string) -> Result<u64, i32> with Fs, Clock {
     let ts: u64 = Clock.now()
@@ -581,7 +581,7 @@ function save_note(path: string, body: string) -> Result<u64, i32> with Fs, Cloc
 </div>
 </div>
 
-Blood's `needs { Fs, Clock }` is Flow's `with Fs, Clock`. `provide` is `handle ... with ...`. Blood's `fails { IoError }` is a `Result<u64, i32>` here, a generic enum the file declares, and each `?` is a `match`. The effects and their handlers are in `lib/stdlib/sys.flow`, as Blood's are in `std.sys`. `SimFs` is the disk that fails the write it is told to fail.
+Blood's `needs { Fs, Clock }` is Flow's `with Fs, Clock`. `provide` is `handle ... with ...`. Blood's `fails { IoError }` is a `Result<u64, i32>` here, the generic enum from `std.sum`, and each `?` is a `match`. The effects and their handlers are in `lib/stdlib/sys.flow`, as Blood's are in `std.sys`. `SimFs` is the disk that fails the write it is told to fail.
 
 ## incremental compilation
 
@@ -1030,7 +1030,7 @@ tears the note.
 | Blood | Flow today |
 | --- | --- |
 | `@derive(...)` calls a Blood function at compile time | Six derives built into the compiler: `Json`, `SoA`, `Cli`, `Url`, `Draw`, `Show` |
-| Enums with payloads, generic `Option<T>` | Enums with payloads and type parameters. A file declares its own `Option<T>`: the standard library has none yet |
+| Enums with payloads, generic `Option<T>` | Enums with payloads and type parameters. `std.sum` has `Option<T>` and `Result<T, E>` |
 | `let .Some(d) = ... else`, `?` | `let Option.Some(d) = ... else { }`, and `?` on an `Ok` or a `Some` |
 | `test "..." (seed, random)` in the test runner | `test "..." (random: ptr<Tape>)` in `flow test`, with shrinking. The seed comes from the environment |
 | `type Month = u8 where ...`, checked at compile time | The same declaration and the same checks. `Option<Month>` is not one byte |
