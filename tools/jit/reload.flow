@@ -1,0 +1,332 @@
+# @module tools.jit.reload
+# @means  Replace the code of a running program and keep its data.
+#
+# Every function is called through a stub, a jump to the address held in the
+# function's slot. The stub is what the program sees as the function: a
+# callback handed to the window system stays valid for the life of the
+# program. A reload compiles the changed program as a new version, links it
+# beside the old ones, and then stores the new addresses in the slots. A call
+# already under way finishes in the version it started in.
+#
+# Variables keep their storage, so their values carry over. A number whose
+# starting value was edited takes the new one, and data the program never
+# writes comes from the new version. A type whose layout changed cannot carry
+# over, and the program has to start again.
+
+import "tools/flow_cli/sys.flow"
+import "tools/jit/llvm.flow"
+import "tools/jit/table.flow"
+import "tools/jit/source.flow"
+import std.process { ProcStrs }
+
+extern {
+    function calloc(n: i64, size: i64) -> ptr<void>
+    function memcpy(dst: ptr<void>, src: ptr<void>, n: i64) -> ptr<void>
+}
+
+# A function or a variable of the running program.
+struct Item {
+    name: string,        # as the source has it
+    kind: string,        # its type; a change makes it a different item
+    symbol: string,      # the stub, or the variable
+    start: string        # a number's starting value
+}
+
+let mut FUNCTIONS: ptr<Table> = null
+let mut VARIABLES: ptr<Table> = null
+let mut ITEMS: ptr<Item> = null
+let mut ITEM_COUNT: i32 = 0
+let mut ITEM_CAP: i32 = 0
+let mut LAYOUTS: Layouts = Layouts { index: null, names: null, texts: null }
+
+# What the version being built will change once it is linked.
+struct Change {
+    table: ptr<Table>,
+    item: Item,
+    body: string,        # a function's new code, for the slot of item.symbol
+    value: string,       # a number's new starting value, for item.symbol
+    size: i64
+}
+
+let mut CHANGES: ptr<Change> = null
+let mut CHANGE_COUNT: i32 = 0
+let mut CHANGE_CAP: i32 = 0
+
+function propose(c: Change) {
+    if CHANGE_COUNT == CHANGE_CAP {
+        let cap: i32 = if CHANGE_CAP == 0 { 256 } else { CHANGE_CAP * 2 }
+        let more: ptr<Change> = calloc(cap as i64, 80) as ptr<Change>
+        for i in 0 to CHANGE_COUNT {
+            more[i] = CHANGES[i]
+        }
+        CHANGES = more
+        CHANGE_CAP = cap
+    }
+    CHANGES[CHANGE_COUNT] = c
+    CHANGE_COUNT = CHANGE_COUNT + 1
+}
+
+function record(table: ptr<Table>, item: Item) {
+    if ITEM_COUNT == ITEM_CAP {
+        let cap: i32 = if ITEM_CAP == 0 { 256 } else { ITEM_CAP * 2 }
+        let more: ptr<Item> = calloc(cap as i64, 32) as ptr<Item>
+        for i in 0 to ITEM_COUNT {
+            more[i] = ITEMS[i]
+        }
+        ITEMS = more
+        ITEM_CAP = cap
+    }
+    ITEMS[ITEM_COUNT] = item
+    table_put(table, item.name, ITEM_COUNT)
+    ITEM_COUNT = ITEM_COUNT + 1
+}
+
+function known(table: ptr<Table>, name: string, kind: string) -> i32 {
+    let at: i32 = table_get(table, name)
+    if at >= 0 and s_eq(ITEMS[at].kind, kind) {
+        return at
+    }
+    return 0 - 1
+}
+
+# ---------------------------------------------------------------------------
+# Lambda names
+# ---------------------------------------------------------------------------
+
+const LAMBDA: string = "__flowc_lambda_"
+
+function lambda_id(name: string) -> string {
+    if not s_starts(name, LAMBDA) {
+        return ""
+    }
+    let id: string = s_from(name, s_len(LAMBDA))
+    if s_is_digits(id) {
+        return id
+    }
+    return ""
+}
+
+# flowc numbers a lambda by its place in the file, which moves with every
+# edit above it. Here a lambda is known by the function it is written in, its
+# order there, and what it captures.
+function name_lambdas(module: ptr<void>, layouts: Layouts) {
+    let functions: ptr<ptr<void>> = calloc(4096, 8) as ptr<ptr<void>>
+    let ids: ptr<i32> = calloc(4096, 4) as ptr<i32>
+    let mut n: i32 = 0
+    let mut f: ptr<void> = first_function(module)
+    while f != null and n < 4096 {
+        let id: string = lambda_id(value_name(f))
+        if s_len(id) > 0 and not is_declaration(f) {
+            functions[n] = f
+            ids[n] = s_atoi(id, 0)
+            n = n + 1
+        }
+        f = next_function(f)
+    }
+    # In source order, so that an enclosing lambda is named before one inside it
+    # is counted.
+    for i in 1 to n {
+        let mut j: i32 = i
+        while j > 0 and ids[j - 1] > ids[j] {
+            let id: i32 = ids[j]
+            let g: ptr<void> = functions[j]
+            ids[j] = ids[j - 1]
+            functions[j] = functions[j - 1]
+            ids[j - 1] = id
+            functions[j - 1] = g
+            j = j - 1
+        }
+    }
+    let count: ptr<Table> = table_new(256)
+    let mut k: i32 = 0
+    while k < n {
+        let id: string = s_itoa(ids[k])
+        let mut inside: string = "nowhere"
+        let mut user: ptr<void> = user_function(functions[k])
+        if user != null and s_starts(value_name(user), LAMBDA + id + "_") {
+            # The adapter that lets C call the lambda.
+            user = user_function(user)
+        }
+        if user != null {
+            inside = s_replace(value_name(user), LAMBDA + id, "lambda")
+        }
+        let captures: string = s_replace(layout_text(layouts, "lambda_" + id + "_env"), "lambda_" + id + "_env", "")
+        let stem: string = "lambda$" + inside + "$" + text_id(captures)
+        let mut order: i32 = table_get(count, stem)
+        if order < 0 {
+            order = 0
+        }
+        table_put(count, stem, order + 1)
+        set_value_name(functions[k], stem + "$" + s_itoa(order))
+        k = k + 1
+    }
+}
+
+# A short name for `text`.
+function text_id(text: string) -> string {
+    let mut h: i32 = 17
+    for i in 0 to s_len(text) {
+        h = (h * 31 + s_byte(text, i)) % 60000007
+    }
+    return s_itoa(h)
+}
+
+# ---------------------------------------------------------------------------
+# One version
+# ---------------------------------------------------------------------------
+
+function skip_name(name: string) -> bool {
+    return s_starts(name, "llvm.") or s_len(name) == 0
+}
+
+# Put every reloadable function behind its stub.
+function split_functions(ctx: ptr<void>, module: ptr<void>, version: i32) {
+    let found: ptr<ProcStrs> = sl_new()
+    let mut f: ptr<void> = first_function(module)
+    while f != null {
+        let name: string = value_name(f)
+        if not is_declaration(f) and linkage(f) != INTERNAL and not skip_name(name) and not is_variadic(global_type(f)) {
+            sl_push(found, name)
+        }
+        f = next_function(f)
+    }
+    for i in 0 to sl_len(found) {
+        let name: string = sl_get(found, i)
+        let body: ptr<void> = named_function(module, name)
+        if s_eq(name, "main") or s_eq(name, CONSTRUCTORS) {
+            # These run once, in the first version.
+            if version > 1 {
+                set_linkage(body, INTERNAL)
+            }
+            continue
+        }
+        let t: ptr<void> = global_type(body)
+        let kind: string = type_text(t)
+        let code: string = name + "$v" + s_itoa(version)
+        set_value_name(body, code)
+        set_linkage(body, EXTERNAL)
+        set_default_visibility(body)
+        let at: i32 = known(FUNCTIONS, name, kind)
+        let mut symbol: string = name
+        if at >= 0 {
+            symbol = ITEMS[at].symbol
+        } elif version > 1 {
+            symbol = name + "$s" + s_itoa(version)
+        }
+        let stub: ptr<void> = add_function(module, symbol, t)
+        copy_call_conv(body, stub)
+        copy_attributes(body, stub, null)
+        replace_uses(body, stub)
+        if at < 0 {
+            let slot: ptr<void> = add_global(module, pointer_type(ctx), symbol + "$slot")
+            set_initializer(slot, body)
+            build_jump(ctx, stub, slot, body)
+        }
+        propose(Change { table: FUNCTIONS, item: Item { name: name, kind: kind, symbol: symbol, start: "" }, body: if at >= 0 { code } else { "" }, value: "", size: 0 })
+    }
+}
+
+# Give each variable one home for the life of the program.
+function share_variables(module: ptr<void>, version: i32) {
+    let found: ptr<ProcStrs> = sl_new()
+    let mut g: ptr<void> = first_global(module)
+    while g != null {
+        let name: string = value_name(g)
+        if not is_declaration(g) and not skip_name(name) and not s_starts(name, ".str") and not s_starts(name, "__const.") and not s_ends(name, "$slot") {
+            sl_push(found, name)
+        }
+        g = next_global(g)
+    }
+    for i in 0 to sl_len(found) {
+        let name: string = sl_get(found, i)
+        let v: ptr<void> = named_global(module, name)
+        let shared: bool = s_eq(name, THREAD_LOCAL_ADDRESS)
+        if is_constant(v) or (only_read(v) and not shared) {
+            set_linkage(v, INTERNAL)
+            continue
+        }
+        let kind: string = type_text(global_type(v))
+        let start: string = starting_number(v)
+        let at: i32 = known(VARIABLES, name, kind)
+        let mut item: Item = Item { name: name, kind: kind, symbol: name, start: start }
+        set_default_visibility(v)
+        if at < 0 {
+            if version > 1 {
+                item.symbol = name + "$g" + s_itoa(version)
+                set_value_name(v, item.symbol)
+            }
+            set_linkage(v, EXTERNAL)
+            propose(Change { table: VARIABLES, item: item, body: "", value: "", size: 0 })
+            continue
+        }
+        item.symbol = ITEMS[at].symbol
+        let mut value: string = ""
+        if s_len(start) > 0 and not s_eq(start, ITEMS[at].start) {
+            value = name + "$start" + s_itoa(version)
+            let fresh: ptr<void> = add_global(module, global_type(v), value)
+            set_initializer(fresh, initializer(v))
+            set_constant(fresh)
+        }
+        propose(Change { table: VARIABLES, item: item, body: "", value: value, size: type_size(module, global_type(v)) })
+        set_initializer(v, null)
+        set_linkage(v, EXTERNAL)
+        set_value_name(v, item.symbol)
+    }
+}
+
+# Make `module` version `version` of the running program, from 1.
+export function prepare_version(ctx: ptr<void>, module: ptr<void>, c_file: string, version: i32) {
+    if FUNCTIONS == null {
+        FUNCTIONS = table_new(1024)
+        VARIABLES = table_new(1024)
+        LAYOUTS = read_layouts(c_file)
+    }
+    CHANGE_COUNT = 0
+    name_lambdas(module, read_layouts(c_file))
+    share_variables(module, version)
+    split_functions(ctx, module, version)
+}
+
+# The type whose layout differs from the running program's, or "".
+export function layout_conflict(c_file: string) -> string {
+    return changed_layout(LAYOUTS, read_layouts(c_file))
+}
+
+# The version is linked: point the slots at it. False when some of it could
+# not be linked, in which case nothing has changed.
+export function commit_version(c_file: string) -> bool {
+    let source: ptr<ptr<void>> = calloc((CHANGE_COUNT + 1) as i64, 8) as ptr<ptr<void>>
+    let home: ptr<ptr<void>> = calloc((CHANGE_COUNT + 1) as i64, 8) as ptr<ptr<void>>
+    for i in 0 to CHANGE_COUNT {
+        let c: Change = CHANGES[i]
+        if s_len(c.body) > 0 {
+            source[i] = jit_lookup(c.body)
+            home[i] = jit_lookup(c.item.symbol + "$slot")
+        } elif s_len(c.value) > 0 {
+            source[i] = jit_lookup(c.value)
+            home[i] = jit_lookup(c.item.symbol)
+        } else {
+            continue
+        }
+        if source[i] == null or home[i] == null {
+            return false
+        }
+    }
+    for i in 0 to CHANGE_COUNT {
+        let c: Change = CHANGES[i]
+        if s_len(c.value) > 0 {
+            let _m: ptr<void> = memcpy(home[i], source[i], c.size)
+        }
+    }
+    for i in 0 to CHANGE_COUNT {
+        let c: Change = CHANGES[i]
+        if s_len(c.body) > 0 {
+            (home[i] as ptr<ptr<void>>)[0] = source[i]
+        }
+    }
+    for i in 0 to CHANGE_COUNT {
+        record(CHANGES[i].table, CHANGES[i].item)
+    }
+    LAYOUTS = read_layouts(c_file)
+    return true
+}
