@@ -4,14 +4,8 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
-- Audio: on macOS the device layer is written in Flow. `lib/runtime/audio_device_coreaudio.flow`
-  opens the default output and input devices through CoreAudio and replaces `runtime/audio_miniaudio.c`
-  in `flow audio`, `flow gfx` and `flow record` builds. `lib/runtime/audio_device_core.flow` holds the
-  part every backend shares: the rings, the playback pull and the capture conversion. The
-  `stdlib/audio/io.flow` API is unchanged. Capture at a rate below the input device's goes through a
-  windowed-sinc low-pass filter, and capture at a higher rate is interpolated linearly. An open device
-  follows a change of the system's default output or input device. Linux and Windows still use
-  miniaudio, and `FLOW_AUDIO_DEVICE=miniaudio` selects it on macOS.
+- Compiler (MLIR backend): a local without a type annotation in an `@gpu` kernel no longer makes the
+  compiler read outside its syntax tree. The read could crash it.
 - Compiler (C and MLIR backends): a generic struct is defined wherever generic code needs it. MLIR
   refused a program where only a generic function names one, as in `let b = make<f64>(2.5)`. C did
   not compile a generic struct whose field is another generic struct that the program had not named
@@ -26,12 +20,22 @@ All notable changes to FLOW will be documented in this file.
   parameter may be typed by an effect, `c: Counter` or `c: capability Counter`, and a call inside a
   `handle` may leave it out. `extern const` reads a C macro or expression through the C compiled next
   to the program.
+- Compiler (C and MLIR backends): a generic struct can be the type argument of another, as in
+  `Box<Box<f64>>`, in a declaration, a field, a literal, a call or the body of a generic function.
+  Neither backend compiled it. On C, two such types that differ only in the inner argument shared one
+  name.
 - Compiler (C backend): a call that leaves out a capability parameter compiles when the function
   returns a struct, and the C expression of an `extern const` may hold a quoted string.
+- Compiler (C backend): indexing a string gives a `u8`, as the type checker and the MLIR backend have
+  it. The C read a plain `char`, so on most targets a byte above 127 came out negative.
 - Compiler (MLIR backend): `r?` is lowered. A program with a `FiberAsync` or
   `FiberCont` capability runs `main` on a fiber, so `delay` and a continuation
   shift suspend it. `type_family_id<T>()` and the other type functions link for
   struct types.
+- C backend: signed integers wrap on overflow, as they do on the MLIR backend. C leaves signed
+  overflow undefined, so at `-O2` clang could decide that `x + 1 > x` always holds. The `flow`
+  commands now pass `-fwrapv`. `FLOW_SANITIZE=ub` leaves the flag out and still reports overflow.
+  Pass `-fwrapv` when you compile emitted C yourself.
 - Compiler (both backends): a type function called in a generic answers for the
   type of the call. It used to answer for the name of the type parameter.
 - Compiler (C backend): a generic function that returns a struct links in a program with no
@@ -99,6 +103,14 @@ All notable changes to FLOW will be documented in this file.
   programs under `examples/gpu/vgpu/` and `render-job` cases of
   `flow gpu test --suite vgpu`. `GpuTextureBinding` states how a stage
   reaches a texture.
+- Audio: on macOS the device layer is written in Flow. `lib/runtime/audio_device_coreaudio.flow`
+  opens the default output and input devices through CoreAudio and replaces `runtime/audio_miniaudio.c`
+  in `flow audio`, `flow gfx` and `flow record` builds. `lib/runtime/audio_device_core.flow` holds the
+  part every backend shares: the rings, the playback pull and the capture conversion. The
+  `stdlib/audio/io.flow` API is unchanged. Capture at a rate below the input device's goes through a
+  windowed-sinc low-pass filter, and capture at a higher rate is interpolated linearly. An open device
+  follows a change of the system's default output or input device. Linux and Windows still use
+  miniaudio, and `FLOW_AUDIO_DEVICE=miniaudio` selects it on macOS.
 - C SIMD hints (#739): `#pragma omp simd` and `#pragma GCC ivdep` are emitted only for a loop body that is one reduction whose other operand does not read the accumulator, or one store (or select `if`) into `dst[i]` where the noalias analysis made `dst` restrict and every expression in the body reads `dst` only at `[i]`. Rotated while loops use the same rule for `ivdep`. Other elementwise loops keep only the clang vectorize request, because `dst[i] = src[i] + 1` may alias a shifted `src`.
 - MLIR tuner: analytic cost model, genetic and Bayesian search over tile schedules, `unroll` transform strategy, and IPC / stalled-cycle PMU events (#668)
 - CI: the merge queue runs a short set of checks, and `main` runs all of them after the merge.
