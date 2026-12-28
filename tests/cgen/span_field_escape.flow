@@ -1,0 +1,6 @@
+# A span of a list that ends with the function.
+struct S { xs: &[i32], n: i32 }
+function make() -> S { return S { xs: [1, 2, 3], n: 1 } }
+function make2() -> S { let ys = [1, 2, 3] return S { xs: ys, n: 1 } }
+function whole() -> &[i32] { return [1, 2, 3] }
+function main() -> i32 { return 0 }

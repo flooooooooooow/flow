@@ -1,0 +1,3 @@
+# A constant is written with its type.
+const X = 5
+function main() -> i32 { return X }

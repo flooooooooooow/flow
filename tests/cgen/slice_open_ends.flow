@@ -1,0 +1,17 @@
+# Slices with a bound left out, of arrays, spans and constants.
+const G: array<array<i32, 2>, 3> = [[1, 2], [3, 4], [5, 6]]
+function sum(a: &[i32]) -> i32 { let mut t = 0 for x in a { t += x } return t }
+function rec(a: &[i32]) -> i32 { if len(a) == 0 { return 0 } return a[0] + rec(a[1..]) }
+function rows(a: &[array<i32, 2>]) -> i32 { let mut t = 0 for r in a { t += r[0] } return t }
+function main() -> i32 {
+    let xs = [1, 2, 3, 4]
+    let n = 2
+    println(sum(xs[1..]), sum(xs[n..]), rec(xs), rows(G[1..]), rows(G[0..2]))
+    let s = xs[1..]
+    let t = s[1..]
+    println(len(s), len(t), t[0], sum(t[1..]))
+    println(sum(xs[..2]), sum(s[..n]), len(xs[..]), rows(G[..1]))
+    for x in xs[2..] { print(x, "") }
+    println("")
+    return 0
+}

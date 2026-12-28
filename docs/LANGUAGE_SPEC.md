@@ -252,6 +252,7 @@ function clear(samples: span<mut f32>)
 function fft(frame: &[f32; 1024])
 
 # Contiguous sources borrow implicitly; a slice expression produces a span.
+# `xs[a..]` goes to the end, `xs[..b]` starts at 0.
 let window: span<f32> = signal[128..256]
 analyse(signal)
 analyse(signal[0..64])

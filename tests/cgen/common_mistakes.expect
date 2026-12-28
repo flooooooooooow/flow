@@ -1,0 +1,9 @@
+reject common_mistakes.flow:5:23: error: Struct 'P' has no field 'y'
+reject common_mistakes.flow:6:27: error: i32 has no items: `for` and `len` take an array, a span, a list or a string, and a range is `0..n`
+reject common_mistakes.flow:7:5: error: `break` is outside a loop
+reject common_mistakes.flow:8:17: error: The items of a list have one type: this one is string, the first is i32
+reject common_mistakes.flow:10:13: error: Cannot index i32: it has no items
+reject common_mistakes.flow:10:23: error: i32 has no items: `for` and `len` take an array, a span, a list or a string, and a range is `0..n`
+reject common_mistakes.flow:11:20: error: No matching overload for function 'f' with arguments (string, i32): it takes (i32, string)
+reject common_mistakes.flow:12:13: error: Undefined variable 'unknown'
+reject common_mistakes.flow:13:31: error: `continue` is outside a loop

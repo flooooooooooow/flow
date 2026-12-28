@@ -1906,6 +1906,8 @@ function sem_check_variable(c: ptr<Sem>, e: i32) -> i32 {
             return sem_tmk(c, TK_I32)
         } elif c.strict {
             sem_err(c, "Undefined variable '" + name + "'")
+            # Of no known type, so that a use of it is no second error.
+            return sem_tmk(c, TK_UNKNOWN)
         }
         return sem_tmk(c, TK_I32)
     }
@@ -2717,9 +2719,15 @@ function sem_check_function_call(c: ptr<Sem>, name: string, args: ptr<SemIntVec>
     if s < 0 {
         if sem_builtin_kind(name) != 0 {
             let mut i2: i32 = 0
+            let mut given: i32 = 0 - 1
             while i2 < args.len {
-                sem_check_expression(c, args.data[i2])
+                given = sem_check_expression(c, args.data[i2])
                 i2 = i2 + 1
+            }
+            if args.len == 1 and sem_s_eq(name, "len") {
+                if given >= 0 and sem_has_no_items(sem_tkind(c, given)) {
+                    sem_err(c, sem_tstr(c, given) + " has no items: `for` and `len` take an array, a span, a list or a string, and a range is `0..n`")
+                }
             }
             return sem_builtin_type(c, name)
         }
@@ -2955,7 +2963,16 @@ function sem_check_function_call(c: ptr<Sem>, name: string, args: ptr<SemIntVec>
         shown = shown + sem_tstr(c, arg_types.data[a2])
         a2 = a2 + 1
     }
-    sem_err(c, "No matching overload for function '" + name + "' with arguments (" + shown + ")")
+    let mut takes: string = ""
+    if cands.len == 1 {
+        let mut p1: i32 = 0
+        while p1 < sem_ty_nparams(c.t, cands.data[0]) {
+            takes = takes + (if p1 > 0 { ", " } else { "" }) + sem_tstr(c, sem_ty_param(c.t, cands.data[0], p1))
+            p1 = p1 + 1
+        }
+        takes = ": it takes (" + takes + ")"
+    }
+    sem_err(c, "No matching overload for function '" + name + "' with arguments (" + shown + ")" + takes)
     return tys.ret[cands.data[0]]
 }
 
@@ -3327,7 +3344,7 @@ function sem_check_record_update(c: ptr<Sem>, e: i32) -> i32 {
         }
         let fval: i32 = sem_na(c, f)
         let actual: i32 = sem_check_expression(c, fval)
-        if sem_can_coerce(c, actual, expected) == false {
+        if sem_can_coerce(c, actual, expected) == false and sem_literal_fits_span(c, fval, actual, expected) == false {
             sem_err(c, "record update: field '" + fname + "' expects " + sem_tstr(c, expected) + ", got " + sem_tstr(c, actual))
         }
         if last >= 0 {
@@ -3348,6 +3365,7 @@ function sem_check_struct_fields(c: ptr<Sem>, name: string, first: i32) -> i32 {
     }
     let pnames: ptr<SemStrVec> = sem_sv_new()
     let ptypes: ptr<SemIntVec> = sem_iv_new()
+    let values: ptr<SemIntVec> = sem_iv_new()
     let mut f: i32 = first
     while f != AST_NONE {
         let fname: string = sem_nname(c, f)
@@ -3363,16 +3381,24 @@ function sem_check_struct_fields(c: ptr<Sem>, name: string, first: i32) -> i32 {
         }
         if found >= 0 {
             ptypes.data[found] = ft
+            values.data[found] = fval
         } else {
             sem_sv_push(pnames, fname)
             sem_iv_push(ptypes, ft)
+            sem_iv_push(values, fval)
         }
+        let mut known: bool = false
         let mut fi: i32 = 0
         while fi < sem_se_nfields(c, se) {
             if sem_s_eq(sem_se_field_name(c, se, fi), fname) {
                 sem_domain_escape_to_named_field(c, f, fval, fname, sem_se_field_domain(c, se, fi))
             }
+            known = known or sem_s_eq(sem_se_field_name(c, se, fi), fname)
             fi = fi + 1
+        }
+        if known == false {
+            sem_set_pos(c, f)
+            sem_err(c, "Struct '" + name + "' has no field '" + fname + "'")
         }
         f = sem_nnext(c, f)
     }
@@ -3419,7 +3445,7 @@ function sem_check_struct_fields(c: ptr<Sem>, name: string, first: i32) -> i32 {
                 if tagged == false and sem_sm_has(c.opaque_c_types, declared) == false and from_header == false {
                     sem_err(c, "Struct '" + name + "' missing field '" + fname2 + "'")
                 }
-            } elif sem_can_coerce(c, ptypes.data[pi], expected) == false {
+            } elif sem_can_coerce(c, ptypes.data[pi], expected) == false and sem_literal_fits_span(c, values.data[pi], ptypes.data[pi], expected) == false {
                 sem_err(c, "Struct '" + name + "' field '" + fname2 + "' expects " + sem_tstr(c, expected) + ", got " + sem_tstr(c, ptypes.data[pi]))
             }
         }
@@ -3432,6 +3458,9 @@ function sem_check_field_access(c: ptr<Sem>, e: i32) -> i32 {
     let ot: i32 = sem_check_expression(c, sem_na(c, e))
     let field: string = sem_nname(c, e)
     if ot < 0 {
+        return ot
+    }
+    if sem_tkind(c, ot) == TK_UNKNOWN and sem_s_len(sem_tname(c, ot)) == 0 {
         return ot
     }
     if sem_tkind(c, ot) == TK_SPAN {
@@ -3827,6 +3856,8 @@ function sem_check_lambda(c: ptr<Sem>, e: i32) -> i32 {
     let prev_fn: string = c.current_function_name
     let prev_rt: string = c.current_rt_safe_fn
     let prev_rt_dom: bool = c.rt_safe_from_domain
+    let prev_loops: i32 = c.loop_depth
+    c.loop_depth = 0
     sem_push_scope(c)
     let mark: i32 = sem_sv_len(c.ls_name)
     c.current_function_name = cname
@@ -3862,6 +3893,7 @@ function sem_check_lambda(c: ptr<Sem>, e: i32) -> i32 {
     sem_pop_scope(c)
     c.current_function_name = prev_fn
     c.current_rt_safe_fn = prev_rt
+    c.loop_depth = prev_loops
     c.rt_safe_from_domain = prev_rt_dom
     c.current_rt_trait = prev_rt_trait
     if sem_nb(c, e) != AST_NONE {
@@ -3889,11 +3921,36 @@ function sem_check_literal_rows(c: ptr<Sem>, e: i32, first: i32) -> i32 {
     return sem_ty_array_literal(c.t, sem_telem(c, first), size)
 }
 
+# A type without items: a number or a bool.
+function sem_has_no_items(k: i32) -> bool {
+    return k == TK_BOOL or k == TK_I8 or k == TK_I16 or k == TK_I32 or k == TK_I64 or k == TK_U8 or k == TK_U16 or k == TK_U32 or k == TK_U64 or k == TK_F32 or k == TK_F64
+}
+
+# The items after the first, which has type el, against it.
+function sem_check_same_items(c: ptr<Sem>, first: i32, el: i32) {
+    let mut x: i32 = sem_nnext(c, first)
+    let plain: bool = sem_has_no_items(sem_tkind(c, el)) or sem_tkind(c, el) == TK_STRING
+    while x != AST_NONE and plain {
+        let t: i32 = sem_check_expression(c, x)
+        let k: i32 = if t < 0 { TK_UNKNOWN } else { sem_tkind(c, t) }
+        let text: bool = k == TK_STRING
+        if (text or sem_has_no_items(k)) and text != (sem_tkind(c, el) == TK_STRING) {
+            sem_set_pos(c, x)
+            sem_err(c, "The items of a list have one type: this one is " + sem_tstr(c, t) + ", the first is " + sem_tstr(c, el))
+            return
+        }
+        x = sem_nnext(c, x)
+    }
+}
+
 function sem_check_array_literal(c: ptr<Sem>, e: i32) -> i32 {
     let first: i32 = sem_na(c, e)
     let mut el: i32 = 0 - 1
     if first != AST_NONE {
         el = sem_check_expression(c, first)
+        if el >= 0 and sem_nb(c, e) == AST_NONE {
+            sem_check_same_items(c, first, el)
+        }
     } else {
         el = sem_tmk(c, TK_I32)
     }
@@ -4118,6 +4175,14 @@ function sem_check_expression_stmt(c: ptr<Sem>, e: i32, stmt: i32) -> i32 {
                 return el
             }
             return sem_tmk(c, TK_VOID)
+        }
+        if sem_has_no_items(bk) {
+            let at: i32 = sem_nb(c, e)
+            # A loop over it has said so.
+            if sem_nk(c, at) != AST_IDENT or sem_s_starts(sem_nname(c, at), "each_i") == false {
+                sem_err(c, "Cannot index " + sem_tstr(c, bt) + ": it has no items")
+            }
+            return sem_tmk(c, TK_UNKNOWN)
         }
         return sem_tmk(c, TK_VOID)
     }
@@ -4512,6 +4577,37 @@ function sem_local_storage_discard(c: ptr<Sem>, name: string) {
 }
 
 # _check_return_stmt
+# A span that the value v of a `return` takes with it, of type want, must not
+# be one of an array that ends with the function.
+function sem_check_returned_spans(c: ptr<Sem>, s: i32, v: i32, want: i32) {
+    if want >= 0 and sem_is_span(c, want) {
+        let origin: string = sem_local_borrow_origin(c, v)
+        if sem_nk(c, v) == AST_ARRAY_LIT {
+            sem_set_pos(c, v)
+            sem_err(c, "this list ends with the function, and a span of it is returned: return an array or a List")
+        } elif origin as ptr<u8> != null {
+            sem_err(c, "span outlives borrowed storage `" + origin + "`" + sem_location_suffix(c, s))
+        }
+        return
+    }
+    if sem_nk(c, v) != AST_STRUCT_LIT {
+        return
+    }
+    let t: i32 = sem_infer_type_quiet(c, v)
+    let se: i32 = if t >= 0 and sem_tkind(c, t) == TK_STRUCT { sem_struct_entry(c, sem_tname(c, t)) } else { 0 - 1 }
+    let mut f: i32 = if se >= 0 { sem_na(c, v) } else { AST_NONE }
+    while f != AST_NONE {
+        let mut i: i32 = 0
+        while i < sem_se_nfields(c, se) {
+            if sem_s_eq(sem_se_field_name(c, se, i), sem_nname(c, f)) {
+                sem_check_returned_spans(c, s, sem_na(c, f), sem_parse_type(c, sem_se_field_type(c, se, i)))
+            }
+            i = i + 1
+        }
+        f = sem_nnext(c, f)
+    }
+}
+
 function sem_check_return_stmt(c: ptr<Sem>, s: i32) -> i32 {
     let mut v: i32 = sem_na(c, s)
     # `return void` is a bare return to the Python parser.
@@ -4522,11 +4618,8 @@ function sem_check_return_stmt(c: ptr<Sem>, s: i32) -> i32 {
     if v != AST_NONE {
         rt = sem_check_expression(c, v)
         let reported: bool = sem_domain_escape_by_return(c, s, v)
-        if reported == false and sem_is_span(c, c.current_return_type) {
-            let origin: string = sem_local_borrow_origin(c, v)
-            if origin as ptr<u8> != null {
-                sem_err(c, "span outlives borrowed storage `" + origin + "`" + sem_location_suffix(c, s))
-            }
+        if reported == false {
+            sem_check_returned_spans(c, s, v, c.current_return_type)
         }
     } else {
         rt = sem_tmk(c, TK_VOID)
@@ -4675,7 +4768,9 @@ function sem_check_while_stmt(c: ptr<Sem>, s: i32) -> i32 {
     # The loop body owns a lexical scope. A binding in the body must not
     # hide a global function after the loop ends.
     sem_push_scope(c)
+    c.loop_depth = c.loop_depth + 1
     sem_check_block(c, sem_nb(c, s))
+    c.loop_depth = c.loop_depth - 1
     sem_pop_scope(c)
     return sem_tmk(c, TK_VOID)
 }
@@ -4697,7 +4792,9 @@ function sem_check_for_stmt(c: ptr<Sem>, s: i32) -> i32 {
     }
     sem_push_scope(c)
     sem_define_var(c, sem_nname(c, s), sem_tmk(c, TK_I32), true)
+    c.loop_depth = c.loop_depth + 1
     sem_check_block(c, sem_ncc(c, s))
+    c.loop_depth = c.loop_depth - 1
     sem_pop_scope(c)
     return sem_tmk(c, TK_VOID)
 }
@@ -5347,6 +5444,11 @@ function sem_check_statement(c: ptr<Sem>, s: i32) -> i32 {
     }
     if k == AST_WHILE {
         return sem_check_while_stmt(c, s)
+    }
+    if (k == AST_BREAK or k == AST_CONTINUE) and c.loop_depth == 0 {
+        sem_set_pos(c, s)
+        sem_err(c, (if k == AST_BREAK { "`break`" } else { "`continue`" }) + " is outside a loop")
+        return sem_tmk(c, TK_VOID)
     }
     if k == AST_FOR {
         return sem_check_for_stmt(c, s)

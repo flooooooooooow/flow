@@ -1,0 +1,1 @@
+reject constant_needs_type.flow:2:9: error: a constant needs its type: `const LIMIT: i32 = 8`

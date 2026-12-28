@@ -1,0 +1,10 @@
+exit 0
+stdout new x row m4 newrow xm4
+stdout copy whole
+stdout changed
+stdout m7 s
+stdout 13 113 d 2 2
+stdout new 1 changed 2 whole 113 row 4 
+stdout new changed whole row 
+stdout m8 c
+stdout m5 m1

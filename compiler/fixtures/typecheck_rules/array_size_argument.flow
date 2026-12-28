@@ -1,4 +1,4 @@
-# expect: No matching overload for function 'last' with arguments (array<i32, 3>)
+# expect: No matching overload for function 'last' with arguments (array<i32, 3>): it takes (array<i32, 5>)
 function last(a: array<i32, 5>) -> i32 {
     return a[4]
 }

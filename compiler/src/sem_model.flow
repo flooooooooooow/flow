@@ -216,6 +216,8 @@ export struct Sem {
     function_domains: ptr<SemStrMap>,
     static_domains: ptr<SemStrMap>,
     current_domain: i32,
+    # How many loops of this function are around the statement being checked.
+    loop_depth: i32,
     rdc_names: ptr<SemStrVec>,
     rdc_index: ptr<SemStrMap>,
     rdc_sets: ptr<SemPtrVec>,
@@ -445,6 +447,7 @@ export function sem_new(strict: bool) -> ptr<Sem> {
     c.function_domains = sem_sm_new()
     c.static_domains = sem_sm_new()
     c.current_domain = 0 - 1
+    c.loop_depth = 0
     c.rdc_names = sem_sv_new()
     c.rdc_index = sem_sm_new()
     c.rdc_sets = sem_pv_new()

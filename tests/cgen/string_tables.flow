@@ -1,0 +1,35 @@
+# A table of strings or structs is one block, and a copy of it is its own.
+struct P { x: i32, s: string }
+function m(i: i32) -> string { return "m" + i }
+function first(g: array<array<string, 2>, 2>) -> string { return g[0][0] + g[1][1] }
+function set(rows: &mut [array<string, 2>]) { rows[0][1] = "changed" }
+function make() -> array<array<string, 2>, 2> { return [["r", m(7)], ["s", "t"]] }
+function main() -> i32 {
+    let mut g = [["x", m(3)], ["y", m(4)]]
+    let h = g
+    g[0][0] = "new"
+    g[1] = ["whole", "row"]
+    println(g[0][0], h[0][0], g[1][1], h[1][1], first(g), first(h))
+    let mut row = g[1]
+    row[0] = "copy"
+    println(row[0], g[1][0])
+    set(g)
+    println(g[0][1])
+    let k = make()
+    println(k[0][1], k[1][0])
+    let mut ps = [[P { x: 1, s: "a" }, P { x: 2, s: "b" }], [P { x: 3, s: "c" }, P { x: 4, s: "d" }]]
+    ps[1][0].x += 10
+    let q = ps[1]
+    ps[1][0].x += 100
+    println(q[0].x, ps[1][0].x, q[1].s, len(ps), len(ps[0]))
+    for i in 0..2 { for j in 0..2 { print(g[i][j], ps[i][j].x, "") } }
+    println("")
+    for r in g { for c in r { print(c, "") } }
+    println("")
+    let cube = [[["a", "b"], ["c", "d"]], [["e", "f"], ["g", m(8)]]]
+    println(cube[1][1][1], cube[0][1][0])
+    let mut z: array<array<string, 3>, 2> = [["", "", ""], ["", "", ""]]
+    for i in 0..2 { for j in 0..3 { z[i][j] = m(i * 3 + j) } }
+    println(z[1][2], z[0][1])
+    return 0
+}

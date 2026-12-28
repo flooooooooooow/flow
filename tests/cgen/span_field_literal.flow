@@ -1,0 +1,18 @@
+# A list literal in a field that is a span.
+struct P { x: i32, name: string }
+struct View { rows: &[array<string, 2>] }
+function show(rows: &[array<string, 2>]) -> i32 { for r in rows { print(r[0], r[1], "") } println("") return len(rows) as i32 }
+function sum(rows: &[array<f64, 2>]) -> f64 { let mut t = 0.0 for r in rows { t += r[0] * r[1] } return t }
+function names(rows: &[array<P, 2>]) { for r in rows { for p in r { print(p.x, p.name, "") } } println("") }
+function m(i: i32) -> string { return "m" + i }
+function main() -> i32 {
+    let pair = ["p", m(9)]
+    println(show([["a", m(1)], ["c", m(2)], pair]), show([["z", "y"]; 3]))
+    println(sum([[1.0, 2.0], [3.0, 4.0]]))
+    names([[P { x: 1, name: "a" }, P { x: 2, name: "b" }], [P { x: 3, name: "c" }, P { x: 4, name: m(4) }]])
+    let v = View { rows: [["k", "v"], ["q", m(5)]] }
+    println(show(v.rows), v.rows[1][1])
+    for r in [["one", "two"], ["three", m(6)]] { print(r[1], "") }
+    println("")
+    return 0
+}

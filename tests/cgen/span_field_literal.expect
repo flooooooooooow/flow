@@ -1,0 +1,9 @@
+exit 0
+stdout a m1 c m2 p m9 
+stdout 3 z y z y z y 
+stdout 3
+stdout 14.000000
+stdout 1 a 2 b 3 c 4 m4 
+stdout k v q m5 
+stdout 2 m5
+stdout two m6 

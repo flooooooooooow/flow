@@ -1,0 +1,41 @@
+# Word wrap and a table, with the text of the standard library.
+# text layout: word wrap, padding, table, number formatting
+import std.strings { split, pad_left, pad_right, join, Text, repeat }
+import std.list { List }
+function wrap(s: string, width: i32) -> List<string> {
+    let mut out: List<string> = List.new()
+    let mut line = ""
+    for w in split(s, " ") {
+        if len(line) > 0 and len(line) + 1 + len(w) > width { out.push(line) line = "" }
+        line = if len(line) == 0 { w } else { line + " " + w }
+    }
+    if len(line) > 0 { out.push(line) }
+    return out
+}
+struct Col { title: string, right: bool }
+function table(cols: &[Col], rows: &[array<string, 2>]) {
+    let mut widths: array<i32, 2> = [0; 2]
+    for i, c in cols { widths[i] = len(c.title) as i32 for r in rows { if len(r[i]) > widths[i] { widths[i] = len(r[i]) as i32 } } }
+    let mut head: List<string> = List.new()
+    for i, c in cols { head.push(pad_right(c.title, widths[i])) }
+    println(join(head.items(), " | "))
+    println(repeat("-", widths[0] + widths[1] + 3))
+    for r in rows {
+        let mut cells: List<string> = List.new()
+        for i, c in cols { cells.push(if c.right { pad_left(r[i], widths[i]) } else { pad_right(r[i], widths[i]) }) }
+        println(join(cells.items(), " | "))
+    }
+}
+function money(c: i64) -> string {
+    let whole = c / 100
+    let part = c % 100
+    let mut t = Text.new()
+    let digits = "" + whole
+    for i in 0..len(digits) { if i > 0 and (len(digits) - i) % 3 == 0 { t.add(",") } t.add_byte(digits[i] as i32) }
+    return t.copy() + "." + pad_left("" + part, 2)
+}
+function main() -> i32 {
+    for i, l in wrap("the quick brown fox jumps over the lazy dog again", 16) { println(i, l) }
+    table([Col { title: "item", right: false }, Col { title: "price", right: true }], [["tea", money(350)], ["laptop", money(123456789)]])
+    return 0
+}

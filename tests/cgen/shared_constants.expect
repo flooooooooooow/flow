@@ -1,0 +1,7 @@
+exit 0
+stdout 6.000000 9.000000 6.000000 11.000000 6.000000
+stdout 3 cy 1 0
+stdout 0 ann 1 bob 2 cy 
+stdout 3 14
+stdout ann 6.000000 3 ann+bob+cy
+stdout 1

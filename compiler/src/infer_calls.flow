@@ -910,11 +910,32 @@ function ic_fn_type(m: ptr<CallMods>, k: i32, f: i32) -> string {
 }
 
 # The type of the value the name e stands for.
+# The type of the constant another module exports as name, or "" when none
+# does or two differ.
+function ic_shared_const(m: ptr<CallMods>, name: string) -> string {
+    let mut have: string = ""
+    let mut i: i32 = ic_first(m, AST_CONST, name)
+    while i >= 0 {
+        let k: i32 = m[0].ix_mod[i]
+        let t: string = ic_type(m, k, m[0].arena[k].nodes[m[0].ix_node[i]].a, null)
+        if sem_s_len(have) > 0 and sem_s_eq(have, t) == false {
+            return ""
+        }
+        have = t
+        i = ic_seek(m, m[0].ix_next[i] - 1, AST_CONST, name)
+    }
+    return have
+}
+
 function ic_ident(m: ptr<CallMods>, e: i32, depth: i32) -> string {
     let ns: i32 = m[0].arena[0].nodes[e].name_start
     let ne: i32 = m[0].arena[0].nodes[e].name_end
     let d: i32 = ic_decl(m, ns, ne, m[0].arena[0].nodes[e].start)
     if d == AST_NONE {
+        let shared: string = ic_shared_const(m, ic_text(m[0].src[0], ns, ne))
+        if sem_s_len(shared) > 0 {
+            return shared
+        }
         let mut k: i32 = 0
         while k < m[0].n {
             let mut i: i32 = 0
@@ -1117,7 +1138,11 @@ function ic_let_type(m: ptr<CallMods>, e: i32) -> string {
     }
     if kind == AST_IDENT {
         let d: i32 = ic_decl(m, m[0].arena[0].nodes[e].name_start, m[0].arena[0].nodes[e].name_end, m[0].arena[0].nodes[e].start)
-        if d == AST_NONE or m[0].arena[0].nodes[d].kind == AST_FOR {
+        if d == AST_NONE {
+            let t: string = ic_shared_const(m, ic_name(m, 0, e))
+            return if sem_s_starts(t, "array<") { t } else { "" }
+        }
+        if m[0].arena[0].nodes[d].kind == AST_FOR {
             return ""
         }
         if m[0].arena[0].nodes[d].kind == AST_LET and m[0].arena[0].nodes[d].a == AST_NONE {
@@ -1126,6 +1151,10 @@ function ic_let_type(m: ptr<CallMods>, e: i32) -> string {
             }
             return ic_let_type(m, m[0].arena[0].nodes[d].b)
         }
+    } elif kind == AST_STRUCT_LIT {
+        # The C backend finds the fields of a generic struct by the type.
+        let made: string = ic_expr(m, e, 0)
+        return if sem_s_byte(made, sem_s_len(made) - 1) == 62 { made } else { "" }
     } elif kind != AST_CALL and kind != AST_INDEX and kind != AST_FIELD_ACCESS and kind != AST_TRY and kind != AST_UNARY and kind != AST_IF_EXPR {
         return ""
     }
@@ -1540,7 +1569,8 @@ function ic_add_at(m: ptr<CallMods>, k: i32, arena: AstArena, src: ptr<u8>) {
     ic_add_impls(m, src)
     let mut i: i32 = 0
     while i < arena.len {
-        if (arena.nodes[i].kind == AST_STRUCT or arena.nodes[i].kind == AST_FN) and arena.nodes[i].name_start > 0 {
+        let shared: bool = arena.nodes[i].kind == AST_CONST and arena.nodes[i].ival == 1 and k > 0
+        if (arena.nodes[i].kind == AST_STRUCT or arena.nodes[i].kind == AST_FN or shared) and arena.nodes[i].name_start > 0 {
             ic_index(m, k, i)
         }
         if arena.nodes[i].kind == AST_STRUCT and arena.nodes[i].b != AST_NONE {

@@ -1,0 +1,5 @@
+export const START: array<f64, 2> = [5.0, 6.0]
+export struct Seg2 { a: array<f64, 2>, n: i32 }
+export const NAMES: array<string, 3> = ["ann", "bob", "cy"]
+export const GRID: array<array<i32, 2>, 2> = [[1, 2], [3, 4]]
+export function total(a: &[f64]) -> f64 { let mut t = 0.0 for x in a { t += x } return t }

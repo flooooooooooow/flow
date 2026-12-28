@@ -1303,6 +1303,11 @@ function mlg_llarr_from_ft(m: ptr<Mlg>, ft: i32, at: i32) -> i32 {
     if mlg_ft_is_array(m, ft) == 0 or mlg_ft_is_span(m, ft) == 1 {
         return MT_NONE
     }
+    let row: i32 = mlg_llarr_from_ft(m, m[0].arena.nodes[ft].a, at)
+    if row != MT_NONE {
+        # Rows of strings or structs lie in the array itself.
+        return mlg_llarr_of(m, row, m[0].arena.nodes[ft].ival)
+    }
     let e: i32 = mlg_ft_to_mt(m, m[0].arena.nodes[ft].a, at)
     if e == MT_NONE or e == MT_VOID {
         return MT_NONE
@@ -1978,9 +1983,22 @@ function mlg_enum_tag(m: ptr<Mlg>, ns: i32, ne: i32, vi: ptr<i32>) -> i32 {
 
 # MLIR type of module const k as Python records it (string consts are
 # addressable globals, used through their address).
+# The !llvm.array of a constant whose rows are arrays of strings or structs,
+# or MT_NONE.
+function mlg_const_rows(m: ptr<Mlg>, c: i32) -> i32 {
+    let ft: i32 = m[0].arena.nodes[c].a
+    if ft < 0 or mlg_ft_is_array(m, ft) == 0 or mlg_ft_is_array(m, m[0].arena.nodes[ft].a) == 0 {
+        return MT_NONE
+    }
+    return mlg_llarr_from_ft(m, ft, c)
+}
+
 function mlg_const_mt(m: ptr<Mlg>, k: i32) -> i32 {
     let c: i32 = m[0].c_node[k]
     if mlg_kind(m, m[0].arena.nodes[c].b) == AST_STRING {
+        return MT_PTR
+    }
+    if mlg_const_rows(m, c) != MT_NONE {
         return MT_PTR
     }
     return mlg_ft_to_mt(m, m[0].arena.nodes[c].a, c)
@@ -4075,6 +4093,7 @@ function mlg_chain_at(m: ptr<Mlg>, head: i32, idx: i32) -> i32 {
 
 # Python generate_function_call (user and extern functions).
 function mlg_emit_span_borrow(m: ptr<Mlg>, a: i32) -> i32
+function mlg_emit_span_of(m: ptr<Mlg>, a: i32, ft: i32, stored: bool) -> i32
 function mlg_emit_memref_lit(m: ptr<Mlg>, e: i32, hint: i32) -> i32
 function mlg_emit_sized(m: ptr<Mlg>, e: i32, ft: i32) -> i32
 function mlg_repeat_count(m: ptr<Mlg>, e: i32) -> i32
@@ -5837,7 +5856,7 @@ function mlg_emit_call(m: ptr<Mlg>, e: i32, want_value: i32) -> i32 {
                 cbk = mlg_callback_target(m, an, exp[ai])
             }
             if pn2 != AST_NONE and mlg_ft_is_span(m, m[0].arena.nodes[pn2].a) == 1 {
-                vals[ai] = mlg_emit_span_borrow(m, an)
+                vals[ai] = mlg_emit_span_of(m, an, m[0].arena.nodes[pn2].a, false)
             } else {
                 if cbk >= 0 {
                     vals[ai] = mlg_emit_callback_closure(m, cbk)
@@ -6392,15 +6411,55 @@ function mlg_val_mt(m: ptr<Mlg>, v: i32, e: i32) -> i32 {
     return mlg_expr_mt(m, e)
 }
 
+# Bound b of a slice as an i64, 0 when it is left out.
+function mlg_slice_bound(m: ptr<Mlg>, b: i32) -> i32 {
+    if b == AST_NONE {
+        return mlg_const_int(m, 0, MT_I64)
+    }
+    let v: i32 = mlg_emit_expr(m, b)
+    return if m[0].err != 0 { V_NONE } else { mlg_index_i64(m, v, mlg_val_mt(m, v, b)) }
+}
+
+# How many items the base v of slice e has, of type ft: the end of `xs[1..]`.
+function mlg_slice_len(m: ptr<Mlg>, e: i32, v: i32, ft: i32) -> i32 {
+    if mlg_ft_is_span(m, ft) == 1 {
+        let n: i32 = mlg_new_val(m, MT_I64)
+        mlg_line(m)
+        mlg_v(m, n)
+        mlg_s(m, " = llvm.extractvalue ")
+        mlg_v(m, v)
+        mlg_s(m, "[1] : ")
+        mlg_put_type(m, mlg_span_mt(m, e))
+        mlg_nl(m)
+        return n
+    }
+    let mt: i32 = mlg_vty(m, v)
+    if mlg_ft_is_array(m, ft) == 1 and m[0].arena.nodes[ft].ival > 0 {
+        return mlg_const_int(m, m[0].arena.nodes[ft].ival, MT_I64)
+    }
+    if mlg_is_memref_mt(mt) == 1 and m[0].mr_n[mt - MT_MEMREF] >= 0 {
+        return mlg_const_int(m, m[0].mr_n[mt - MT_MEMREF], MT_I64)
+    }
+    if mlg_vllarr(m, v) != 0 {
+        return mlg_const_int(m, m[0].la_n[mlg_vllarr(m, v) - MT_LLARR], MT_I64)
+    }
+    mlg_refuse(m, e, "a slice without an end, of a value whose length is not known")
+    return V_NONE
+}
+
+# Whether nothing can write to array e: a literal, or a constant.
+function mlg_is_fixed(m: ptr<Mlg>, e: i32) -> bool {
+    if mlg_kind(m, e) == AST_IDENT {
+        return mlg_find_local(m, mlg_ns(m, e), mlg_ne(m, e)) < 0 and mlg_find_const(m, mlg_ns(m, e), mlg_ne(m, e)) >= 0
+    }
+    return mlg_kind(m, e) == AST_ARRAY_LIT
+}
+
 # Python generate_slice_expr: base[start..end] as a span.
 function mlg_emit_slice(m: ptr<Mlg>, e: i32) -> i32 {
     let base: i32 = m[0].arena.nodes[e].a
     let se: i32 = m[0].arena.nodes[e].b
     let ee: i32 = m[0].arena.nodes[e].c
-    if se == AST_NONE or ee == AST_NONE {
-        mlg_refuse(m, e, "slice without a start or an end")
-        return V_NONE
-    }
     let bft: i32 = mlg_expr_ft(m, base)
     let bv: i32 = mlg_emit_expr(m, base)
     if m[0].err != 0 {
@@ -6416,11 +6475,12 @@ function mlg_emit_slice(m: ptr<Mlg>, e: i32) -> i32 {
         if bt == MT_PTR {
             bp = bv
         } else {
-            if mlg_is_grid(m, bt) {
+            if mlg_is_grid(m, bt) and mlg_is_fixed(m, base) {
+                bp = mlg_grid_whole(m, bv)
+            } elif mlg_is_grid(m, bt) {
                 mlg_refuse(m, e, "a slice of the rows of this array: copy it to a `let` first")
                 return V_NONE
-            }
-            if mlg_is_memref_mt(bt) == 1 {
+            } elif mlg_is_memref_mt(bt) == 1 {
                 bp = mlg_cast(m, bv, bt, MT_PTR)
             } else {
                 mlg_refuse(m, e, "slice of a value that is not a pointer, array or span")
@@ -6431,13 +6491,11 @@ function mlg_emit_slice(m: ptr<Mlg>, e: i32) -> i32 {
             eft = m[0].arena.nodes[bft].a
         }
     }
-    let sv: i32 = mlg_emit_expr(m, se)
-    let ev: i32 = mlg_emit_expr(m, ee)
+    let s64: i32 = mlg_slice_bound(m, se)
+    let e64: i32 = if ee == AST_NONE { mlg_slice_len(m, e, bv, bft) } else { mlg_slice_bound(m, ee) }
     if m[0].err != 0 {
         return V_NONE
     }
-    let s64: i32 = mlg_index_i64(m, sv, mlg_val_mt(m, sv, se))
-    let e64: i32 = mlg_index_i64(m, ev, mlg_val_mt(m, ev, ee))
     let mut et: i32 = MT_I8
     if eft != AST_NONE {
         et = mlg_elem_mt(m, eft, e)
@@ -6453,6 +6511,34 @@ function mlg_emit_slice(m: ptr<Mlg>, e: i32) -> i32 {
     mlg_s(m, " : i64")
     mlg_nl(m)
     return mlg_build_span(m, dp, ln, e)
+}
+
+# The value a where a span of type ft is wanted. The rows of a literal go
+# into one block, as the span steps over them, and so does a literal that a
+# struct stores.
+function mlg_emit_span_of(m: ptr<Mlg>, a: i32, ft: i32, stored: bool) -> i32 {
+    let row: i32 = m[0].arena.nodes[ft].a
+    let rows: bool = row >= 0 and mlg_ft_is_array(m, row) == 1 and mlg_ft_is_span(m, row) == 0
+    if mlg_kind(m, a) != AST_ARRAY_LIT or row < 0 or (rows == false and stored == false) {
+        return mlg_emit_span_borrow(m, a)
+    }
+    let el: i32 = if rows { mlg_llarr_from_field_ft(m, row, a) } else { mlg_elem_mt(m, row, a) }
+    let rep: i32 = mlg_repeat_count(m, a)
+    let n: i32 = if rep >= 0 { rep } else { mlg_chain_len(m, m[0].arena.nodes[a].a) }
+    if m[0].err != 0 {
+        return V_NONE
+    }
+    if el == MT_NONE or n == 0 {
+        return mlg_emit_span_borrow(m, a)
+    }
+    let la: i32 = mlg_llarr_of(m, el, n)
+    let v: i32 = mlg_emit_llarr_value(m, a, la)
+    if m[0].err != 0 {
+        return V_NONE
+    }
+    let p: i32 = mlg_emit_llarr_buf(m, la)
+    mlg_store(m, v, p, la)
+    return mlg_build_span(m, p, mlg_const_int(m, n, MT_I64), a)
 }
 
 # Python _generate_span_borrow: an argument bound to a span parameter.
@@ -6487,7 +6573,9 @@ function mlg_emit_span_borrow(m: ptr<Mlg>, a: i32) -> i32 {
         }
     }
     if mlg_is_grid(m, smt) {
-        let whole: i32 = if mlg_kind(m, a) == AST_ARRAY_LIT { mlg_grid_whole(m, v) } else { v }
+        # Writes through the span would miss the copy. A literal and a
+        # constant have none.
+        let whole: i32 = if mlg_is_fixed(m, a) { mlg_grid_whole(m, v) } else { v }
         if whole == v {
             mlg_refuse(m, a, "a span of the rows of this array: copy it to a `let` first")
             return V_NONE
@@ -8040,11 +8128,12 @@ function mlg_emit_struct_lit(m: ptr<Mlg>, e: i32) -> i32 {
             val = early
         } elif pv != AST_NONE {
             let mut vt: i32 = MT_NONE
-            if mlg_kind(m, pv) == AST_ARRAY_LIT or mlg_is_llarr_mt(fmt) == 1 {
+            let span: bool = mlg_ft_is_span(m, m[0].arena.nodes[f].a) == 1
+            if span == false and (mlg_kind(m, pv) == AST_ARRAY_LIT or mlg_is_llarr_mt(fmt) == 1) {
                 val = mlg_emit_llarr_value(m, pv, fmt)
                 vt = fmt
-            } elif mlg_ft_is_span(m, m[0].arena.nodes[f].a) == 1 {
-                val = mlg_emit_span_borrow(m, pv)
+            } elif span {
+                val = mlg_emit_span_of(m, pv, m[0].arena.nodes[f].a, true)
                 vt = fmt
             } elif mlg_callback_target(m, pv, fmt) >= 0 {
                 val = mlg_emit_callback_closure(m, mlg_callback_target(m, pv, fmt))
@@ -9409,7 +9498,10 @@ function mlg_load_const(m: ptr<Mlg>, k: i32) -> i32 {
         # through an inner local that shadows a name in the initializer.
         let saved_nloc: i32 = m[0].nloc
         m[0].nloc = 0
-        if mlg_kind(m, init) == AST_ARRAY_LIT and mlg_is_memref_mt(want) == 1 {
+        let rows: i32 = mlg_const_rows(m, c)
+        if mlg_kind(m, init) == AST_ARRAY_LIT and rows != MT_NONE {
+            iv = mlg_emit_array_lit(m, init, rows)
+        } elif mlg_kind(m, init) == AST_ARRAY_LIT and mlg_is_memref_mt(want) == 1 {
             m[0].lit_want = m[0].mr_n[want - MT_MEMREF]
             iv = mlg_emit_memref_lit(m, init, m[0].mr_elem[want - MT_MEMREF])
             m[0].lit_want = 0 - 1
@@ -10776,7 +10868,7 @@ function mlg_emit_record_update(m: ptr<Mlg>, e: i32) -> i32 {
             # The field takes the array itself.
             v = mlg_emit_llarr_value(m, val_e, mlg_field_member_mt(m, sf))
         } elif sf != AST_NONE and mlg_ft_is_span(m, m[0].arena.nodes[sf].a) == 1 {
-            v = mlg_emit_span_borrow(m, val_e)
+            v = mlg_emit_span_of(m, val_e, m[0].arena.nodes[sf].a, true)
         } else {
             v = mlg_emit_expr(m, val_e)
             let vt: i32 = mlg_expr_mt(m, val_e)
@@ -11462,6 +11554,15 @@ function mlg_emit_sized(m: ptr<Mlg>, e: i32, ft: i32) -> i32 {
 }
 
 function mlg_emit_array_lit(m: ptr<Mlg>, e: i32, la: i32) -> i32 {
+    if mlg_is_llarr_mt(m[0].la_elem[la - MT_LLARR]) == 1 {
+        let whole: i32 = mlg_emit_llarr_value(m, e, la)
+        if m[0].err != 0 {
+            return V_NONE
+        }
+        let at: i32 = mlg_emit_llarr_buf(m, la)
+        mlg_store(m, whole, at, la)
+        return at
+    }
     # [value; N]: Python's parser writes the literal out N times.
     let rep: i32 = mlg_repeat_count(m, e)
     if m[0].err != 0 {
@@ -12073,7 +12174,12 @@ function mlg_copy_array_init(m: ptr<Mlg>, init: i32, ty: i32, v: i32) -> i32 {
     if mlg_ft_is_array(m, ty) == 0 or mlg_ft_is_span(m, ty) == 1 {
         return v
     }
-    let la: i32 = mlg_vllarr(m, v)
+    let mut la: i32 = mlg_vllarr(m, v)
+    if la == 0 and mlg_vty(m, v) == MT_PTR {
+        # Read from the slot of a `let mut`: the type tells what it points to.
+        let held: i32 = mlg_llarr_from_ft(m, ty, init)
+        la = if held == MT_NONE { 0 } else { held }
+    }
     if la != 0 {
         let to: i32 = mlg_emit_llarr_buf(m, la)
         mlg_emit_memcpy(m, to, v, m[0].la_n[la - MT_LLARR] * mlg_elem_bytes(m, m[0].la_elem[la - MT_LLARR]))

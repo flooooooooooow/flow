@@ -1,0 +1,15 @@
+# Each mistake is one error, at its place.
+struct P { x: i32 }
+function f(a: i32, b: string) -> i32 { return a }
+function main() -> i32 {
+    let p = P { x: 1, y: 2 }
+    for i in 5 { println(i) }
+    break
+    let z = [1, "a"]
+    let x = 5
+    println(x[0], len(x))
+    println(f("x", 2))
+    println(unknown.field)
+    let g = |n: i32| -> i32 { continue return n }
+    return 0
+}

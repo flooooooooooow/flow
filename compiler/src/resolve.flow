@@ -30,7 +30,7 @@ import .cgen { flowc_cgen_emit_sigs, flowc_cgen_collect_sigs, flowc_cgen_export_
 import .effects { flowc_eff_collect }
 import .strutil { flowc_strdup }
 import .source_lines { MARK_ROOM, SourcePlace, debug_lines_on, source_mark, source_seek, source_start }
-import .src_scan { scan_text }
+import .src_scan { scan_text, scan_skip, scan_word_is }
 import .import_names { ModuleNames, module_names, module_has_name }
 import .enum_lower { EnumTable, enum_table_new, enum_table_scan, enum_table_merge, enum_lower_in_place }
 import .each_lower { each_lower_in_place }
@@ -2546,6 +2546,25 @@ struct GenericMods {
 const GM_CAP: i32 = 1024
 let mut flowc_generic_mods: ptr<GenericMods> = null
 
+# Whether src exports a constant that is an array, or of a type with a name of
+# the program, which may stand for one.
+function mli_has_shared_array(src: ptr<u8>, n: i32) -> bool {
+    let mut i: i32 = 0
+    while i < n {
+        if (i == 0 or src[i - 1] == 10) and scan_word_is(src, i, n, "export") and scan_word_is(src, scan_skip(src, i + 6, n), n, "const") {
+            while i < n and src[i] != 58 and src[i] != 10 {
+                i = i + 1
+            }
+            let t: i32 = scan_skip(src, i + 1, n)
+            if t < n and (scan_word_is(src, t, n, "array") or (src[t] >= 65 and src[t] <= 90)) {
+                return true
+            }
+        }
+        i = i + 1
+    }
+    return false
+}
+
 # The entry for the module at path, read on first use; -1 when full. With
 # `all` a module that has nothing generic is kept too.
 function flowc_generic_mod(path: string, all: bool) -> i32 {
@@ -2578,7 +2597,7 @@ function flowc_generic_mod(path: string, all: bool) -> i32 {
     let cap: i32 = flowc_src_cap(path, 65536)
     let src: ptr<u8> = calloc(cap as i64, 1)
     let mut n: i32 = flowc_read_module(path, src, cap - 1)
-    if n > 0 and (all or flowc_has_generic_fn(src, n) == 1 or mli_has_generic_struct(src, n) == 1 or flowc_has_generic_enum(src, n) == 1 or flowc_has_impl(src, n) == 1 or flowc_has_word(src, n, "trait") == 1) {
+    if n > 0 and (all or flowc_has_generic_fn(src, n) == 1 or mli_has_generic_struct(src, n) == 1 or flowc_has_generic_enum(src, n) == 1 or flowc_has_impl(src, n) == 1 or flowc_has_word(src, n, "trait") == 1 or mli_has_shared_array(src, n)) {
         n = flowc_expand_all_in_place(path, src, n, cap)
         if n > 0 {
             let mut p: Parser = flowc_parser_new(src, n, n * 2 + 4096)

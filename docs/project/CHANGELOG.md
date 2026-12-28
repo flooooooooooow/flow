@@ -23,6 +23,22 @@ All notable changes to FLOW will be documented in this file.
   `tests/cgen/bit_assignments.flow`.
 - Compiler: a closure held by a `let` can go in a list or an `if` value. The C backend called a wrong
   address. Covered by `tests/cgen/closures_as_values.flow`.
+- Compiler: a field a struct does not have, `break` outside a loop, a list with items of two types,
+  and a loop over a number or an index into one are errors with a message. The first two stopped the
+  build without one, and the others reached the C compiler. A call that does not match its function
+  shows what the function takes. Covered by `tests/cgen/common_mistakes.flow`.
+- Compiler: an array constant works in each place an array does, from its own module and from another
+  one: as a span, sliced, in a field, copied by a `let`, and with `len`. Constant arrays of arrays
+  build on both backends. Covered by `tests/cgen/shared_constants.flow` and `const_tables.flow`.
+- Compiler: on the MLIR backend a table of strings or structs is one block. Its rows were stored
+  elsewhere, so a span of it read other memory and a copy shared its rows. Covered by
+  `tests/cgen/string_tables.flow`.
+- Compiler: a list literal can fill a field that is a span. The C backend took its first two items for
+  the address and the length. Returning such a span, or a struct that holds one, is an error. Covered
+  by `tests/cgen/span_field_literal.flow`, `span_field_generic.flow` and `span_field_escape.flow`.
+- Language: `xs[..b]` and `xs[..]`, and `xs[a..]` on the MLIR backend. Covered by
+  `tests/cgen/slice_open_ends.flow`.
+- Compiler: `const X = 5` says that a constant needs its type.
 - Compiler: a constant as a type parameter, and a slice of a string, say what is wrong.
 - `std.strings`: `to_int` and `to_float` read a number from text as an `Option`.
 - Compiler: a name for an array, a span, a function type or a generic type is the type itself,

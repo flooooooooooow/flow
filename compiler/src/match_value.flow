@@ -13,7 +13,7 @@
 # `or` in front of it leaves it as it is, and so does a condition. Those are
 # reported where the match is read.
 
-import .src_scan { scan_before, scan_close, scan_ident_end, scan_is_ident, scan_opaque_end, scan_operand_start, scan_skip, scan_type_end, scan_word_is }
+import .src_scan { scan_before, scan_close, scan_ident_end, scan_is_ident, scan_is_space, scan_opaque_end, scan_operand_start, scan_skip, scan_type_end, scan_word_is }
 import .bytebuf { ByteBuf, bb_new, bb_free, bb_puts, bb_put_i32, bb_put_span }
 
 extern {
@@ -45,6 +45,14 @@ function mv_word_joins(src: ptr<u8>, b: i32) -> bool {
 export function match_is_inner(src: ptr<u8>, i: i32) -> bool {
     let b: i32 = scan_before(src, i)
     if b < 0 {
+        return false
+    }
+    # `match: i32` is a field with that name.
+    let mut k: i32 = i + 5
+    while scan_is_space(src[k] as i32) {
+        k = k + 1
+    }
+    if src[k] == 58 or src[k] == 44 or src[k] == 41 or src[k] == 125 {
         return false
     }
     let c: i32 = src[b] as i32

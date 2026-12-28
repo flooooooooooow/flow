@@ -142,6 +142,14 @@ function flowc_parser_keyword_note(p: Parser, t: Token, prefix: string, n: i32, 
         printf("%s:%d:%d: note: a match gives its value to a `let`, an assignment or a `return`: put it in a `let` first\n", prefix, t.line, t.col)
         return
     }
+    let mut b: i32 = t.start - 1
+    while b >= 0 and (p.lex.input[b] == 32 or p.lex.input[b] == 9) {
+        b = b - 1
+    }
+    if b < 0 or p.lex.input[b] == 10 {
+        printf("%s:%d:%d: note: what comes before this line is not finished\n", prefix, t.line, t.col)
+        return
+    }
     printf("%s:%d:%d: note: '%.*s' is a reserved word and cannot be used as a name\n", prefix, t.line, t.col, n, text)
 }
 
@@ -1500,8 +1508,8 @@ function flowc_parse_postfix(p: ptr<Parser>) -> i32 {
                         p[0].arena.nodes[base].ival = has_desc
                     } else {
                         flowc_parser_advance(p)
-                        # Check for slice syntax: xs[a..b] or xs[a..]
-                        let idx: i32 = flowc_parse_expr(p)
+                        # Check for slice syntax: xs[a..b], xs[a..] or xs[..b]
+                        let idx: i32 = if flowc_parser_check(p[0], TOK_DOTDOT) == 1 { AST_NONE } else { flowc_parse_expr(p) }
                         if flowc_parser_check(p[0], TOK_DOTDOT) == 1 {
                             # Slice: xs[a..b] or xs[a..]
                             flowc_parser_advance(p)
@@ -1539,8 +1547,8 @@ function flowc_parse_postfix(p: ptr<Parser>) -> i32 {
                     }
                 } else {
                     flowc_parser_advance(p)
-                    # Check for slice syntax: xs[a..b] or xs[a..]
-                    let idx: i32 = flowc_parse_expr(p)
+                    # Check for slice syntax: xs[a..b], xs[a..] or xs[..b]
+                    let idx: i32 = if flowc_parser_check(p[0], TOK_DOTDOT) == 1 { AST_NONE } else { flowc_parse_expr(p) }
                     if flowc_parser_check(p[0], TOK_DOTDOT) == 1 {
                         flowc_parser_advance(p)
                         let mut end_idx: i32 = AST_NONE
@@ -4310,6 +4318,10 @@ function flowc_parse_const(p: ptr<Parser>, is_export: i32) -> i32 {
     let ns: i32 = p[0].cur.start
     let ne: i32 = p[0].cur.end
     flowc_parser_advance(p)
+    if flowc_parser_check(p[0], TOK_EQ) == 1 {
+        flowc_parser_fail_here(p, "a constant needs its type: `const LIMIT: i32 = 8`")
+        return AST_NONE
+    }
     if flowc_parser_eat(p, TOK_COLON) == 0 {
         return AST_NONE
     }

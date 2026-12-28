@@ -1,0 +1,20 @@
+# Constants that lib/shared_constants_values.flow exports, used in each place a value goes.
+import .lib.shared_constants_values { START, NAMES, GRID, total }
+import std.strings { join }
+struct H { names: &[string], at: array<f64, 2> }
+function rows(g: &[array<i32, 2>]) -> i32 { let mut t = 0 for r in g { t += r[0] * r[1] } return t }
+function main() -> i32 {
+    let c = START
+    let mut d = START
+    d[1] = 9.0
+    println(c[1], d[1], START[1], total(START), total(START[1..2]))
+    println(len(NAMES), NAMES[2], "bob" in NAMES, "zed" in NAMES)
+    for i, n in NAMES { print(i, n, "") }
+    println("")
+    println(GRID[1][0], rows(GRID))
+    let h = H { names: NAMES, at: START }
+    println(h.names[0], h.at[1], len(h.names), join(NAMES, "+"))
+    let NAMES2 = ["x"]
+    println(len(NAMES2))
+    return 0
+}

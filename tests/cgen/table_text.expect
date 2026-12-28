@@ -1,0 +1,9 @@
+exit 0
+stdout 0 the quick brown
+stdout 1 fox jumps over
+stdout 2 the lazy dog
+stdout 3 again
+stdout item   | price       
+stdout ---------------------
+stdout tea    |         3.50
+stdout laptop | 1,234,567.89
