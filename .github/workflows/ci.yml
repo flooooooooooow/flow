@@ -132,6 +132,7 @@ jobs:
       compiler: ${{ steps.filter.outcome == 'success' && steps.filter.outputs.compiler || 'true' }}
       docs: ${{ steps.filter.outcome == 'success' && steps.filter.outputs.docs || 'true' }}
       tests: ${{ steps.filter.outcome == 'success' && steps.filter.outputs.tests || 'true' }}
+      script_sources: ${{ steps.filter.outcome == 'success' && steps.filter.outputs.script_sources || 'true' }}
       examples: ${{ steps.filter.outcome == 'success' && steps.filter.outputs.examples || 'true' }}
       libs: ${{ steps.filter.outcome == 'success' && steps.filter.outputs.libs || 'true' }}
       runtime: ${{ steps.filter.outcome == 'success' && steps.filter.outputs.runtime || 'true' }}
@@ -179,6 +180,8 @@ jobs:
               - 'tools/flow_cli/**'
             tests:
               - 'tests/**'
+            script_sources:
+              - 'tests/scripts/**'
             examples:
               - 'examples/**'
             libs:
@@ -884,7 +887,7 @@ jobs:
       - name: CLI goldens (tests/cli)
         run: ./flow tool tests/cli/run.flow
 
-  # The Flow tests in tests/scripts, split across three jobs by file position.
+  # The Flow tests in tests/scripts, split across four jobs by file position.
   # The runner (tests/scripts/run.flow) stubs python and python3 itself, and
   # checks print SKIP when mlir-opt or emcc is missing, as on this runner.
   script-tests:
@@ -893,13 +896,18 @@ jobs:
     timeout-minutes: 60
     needs: changes
     if: |
-      needs.changes.outputs.full == 'true' && (
-        needs.changes.outputs.tools == 'true' ||
-        needs.changes.outputs.compiler == 'true' ||
-        needs.changes.outputs.tests == 'true' ||
-        needs.changes.outputs.libs == 'true' ||
-        needs.changes.outputs.runtime == 'true' ||
-        needs.changes.outputs.workflow == 'true'
+      (
+        needs.changes.outputs.full == 'true' && (
+          needs.changes.outputs.tools == 'true' ||
+          needs.changes.outputs.compiler == 'true' ||
+          needs.changes.outputs.tests == 'true' ||
+          needs.changes.outputs.libs == 'true' ||
+          needs.changes.outputs.runtime == 'true' ||
+          needs.changes.outputs.workflow == 'true'
+        )
+      ) || (
+        github.event_name == 'pull_request' &&
+        needs.changes.outputs.script_sources == 'true'
       )
     strategy:
       fail-fast: false
@@ -1086,7 +1094,9 @@ jobs:
           ./flow compile examples/basics/fibonacci.flow
 
       - name: Biological simulation corpus
-        if: needs.changes.outputs.examples == 'true'
+        if: >-
+          needs.changes.outputs.examples == 'true' &&
+          !(github.event_name == 'pull_request' && needs.changes.outputs.script_sources == 'true')
         run: ./flow tool tests/scripts/biology_corpus.flow
 
       - name: Build and run Schur DSP correctness tests
@@ -1187,8 +1197,26 @@ jobs:
             esac
             FIELDS="$FIELDS{\"name\":\"$name\",\"value\":\"$glyph\",\"inline\":true},"
           }
+          add_strict() {
+            local name="$1"
+            local result="$2"
+            local required="$3"
+            if [ "$required" != "true" ]; then
+              FIELDS="$FIELDS{\"name\":\"$name\",\"value\":\"skipped\",\"inline\":true},"
+              return
+            fi
+            if [ "$result" = "success" ]; then
+              glyph="passed"
+            else
+              glyph="failed ($result)"
+              fail=1
+              FAILURES="$FAILURES ${name}"
+            fi
+            FIELDS="$FIELDS{\"name\":\"$name\",\"value\":\"$glyph\",\"inline\":true},"
+          }
           src='${{ needs.changes.outputs.src }}'
           tests='${{ needs.changes.outputs.tests }}'
+          script_sources='${{ needs.changes.outputs.script_sources }}'
           examples='${{ needs.changes.outputs.examples }}'
           libs='${{ needs.changes.outputs.libs }}'
           runtime='${{ needs.changes.outputs.runtime }}'
@@ -1199,11 +1227,16 @@ jobs:
           tools='${{ needs.changes.outputs.tools }}'
           docs='${{ needs.changes.outputs.docs }}'
           goldens='${{ needs.changes.outputs.goldens }}'
+          full='${{ needs.changes.outputs.full }}'
+          event='${{ github.event_name }}'
           tier_req=false;  if [ "$src" = "true" ] || [ "$tests" = "true" ] || [ "$examples" = "true" ] || [ "$libs" = "true" ] || [ "$runtime" = "true" ]; then tier_req=true; fi
           compiler_req=false; if [ "$compiler" = "true" ] || [ "$workflow" = "true" ]; then compiler_req=true; fi
           bootstrap_req=false; if [ "$compiler" = "true" ] || [ "$workflow" = "true" ]; then bootstrap_req=true; fi
           gfx_req=false;   if [ "$runtime" = "true" ] || [ "$workflow" = "true" ]; then gfx_req=true; fi
           suite_req=false; if [ "$compiler" = "true" ] || [ "$libs" = "true" ] || [ "$runtime" = "true" ] || [ "$tests" = "true" ] || [ "$tools" = "true" ] || [ "$workflow" = "true" ]; then suite_req=true; fi
+          script_req=false
+          if [ "$full" = "true" ] && { [ "$tools" = "true" ] || [ "$compiler" = "true" ] || [ "$tests" = "true" ] || [ "$libs" = "true" ] || [ "$runtime" = "true" ] || [ "$workflow" = "true" ]; }; then script_req=true; fi
+          if [ "$event" = "pull_request" ] && [ "$script_sources" = "true" ]; then script_req=true; fi
           smoke_req=false; if [ "$src" = "true" ] || [ "$tests" = "true" ] || [ "$examples" = "true" ] || [ "$plugins" = "true" ] || [ "$workflow" = "true" ]; then smoke_req=true; fi
           docex_req=false; if [ "$src" = "true" ] || [ "$docs" = "true" ]; then docex_req=true; fi
           goldens_req=false; if [ "$goldens" = "true" ]; then goldens_req=true; fi
@@ -1223,7 +1256,7 @@ jobs:
           add flowc-goldens     '${{ needs.flowc-goldens.result }}'     "$goldens_req"
           add mlir-vs-c        '${{ needs.mlir-vs-c.result }}'        "$goldens_req"
           add mlir-vs-c-floor   '${{ needs.mlir-vs-c-floor.result }}'   "$goldens_req"
-          add script-tests      '${{ needs.script-tests.result }}'      "$suite_req"
+          add_strict script-tests '${{ needs.script-tests.result }}'    "$script_req"
           add lang-tests        '${{ needs.lang-tests.result }}'        "$suite_req"
           add runtime-tests     '${{ needs.lang-tests.outputs.runtime }}' "$suite_req"
           add smoke             '${{ needs.smoke.result }}'             "$smoke_req"

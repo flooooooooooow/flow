@@ -13,6 +13,9 @@
 #     not match one;
 #   - the job is not gated on `needs.changes.outputs.goldens`, or the
 #     filter step is missing.
+#   - a pull request that changes `tests/scripts/**` would skip the existing
+#     script-test matrix, or the required-check summary accepts that matrix
+#     being skipped when it was expected.
 #
 #   ./flow tool ci_gating            check; list each uncovered path
 #
@@ -28,6 +31,44 @@ const CI: string = ".github/workflows/ci.yml"
 const CORPUS: string = "compiler/fixtures/mlir/corpus.d"
 const DIGEST_EXT: string = ".sha256"
 const JOB_NAME: string = "    name: flowc goldens and MLIR (no Python)"
+const SCRIPT_JOB_NAME: string = "    name: Script tests (shard ${{ matrix.shard }} of 4)"
+const SCRIPT_JOB_IF: string = "    if: |\n" +
+    "      (\n" +
+    "        needs.changes.outputs.full == 'true' && (\n" +
+    "          needs.changes.outputs.tools == 'true' ||\n" +
+    "          needs.changes.outputs.compiler == 'true' ||\n" +
+    "          needs.changes.outputs.tests == 'true' ||\n" +
+    "          needs.changes.outputs.libs == 'true' ||\n" +
+    "          needs.changes.outputs.runtime == 'true' ||\n" +
+    "          needs.changes.outputs.workflow == 'true'\n" +
+    "        )\n" +
+    "      ) || (\n" +
+    "        github.event_name == 'pull_request' &&\n" +
+    "        needs.changes.outputs.script_sources == 'true'\n" +
+    "      )\n"
+const SCRIPT_FILTER_BLOCK: string = "            script_sources:\n" +
+    "              - 'tests/scripts/**'\n" +
+    "            examples:\n"
+const SCRIPT_REQUIREMENT_BLOCK: string = "          script_req=false\n" +
+    "          if [ \"$full\" = \"true\" ] && { [ \"$tools\" = \"true\" ] || [ \"$compiler\" = \"true\" ] || [ \"$tests\" = \"true\" ] || [ \"$libs\" = \"true\" ] || [ \"$runtime\" = \"true\" ] || [ \"$workflow\" = \"true\" ]; }; then script_req=true; fi\n" +
+    "          if [ \"$event\" = \"pull_request\" ] && [ \"$script_sources\" = \"true\" ]; then script_req=true; fi\n"
+const ADD_STRICT_FUNCTION: string = "          add_strict() {\n" +
+    "            local name=\"$1\"\n" +
+    "            local result=\"$2\"\n" +
+    "            local required=\"$3\"\n" +
+    "            if [ \"$required\" != \"true\" ]; then\n" +
+    "              FIELDS=\"$FIELDS{\\\"name\\\":\\\"$name\\\",\\\"value\\\":\\\"skipped\\\",\\\"inline\\\":true},\"\n" +
+    "              return\n" +
+    "            fi\n" +
+    "            if [ \"$result\" = \"success\" ]; then\n" +
+    "              glyph=\"passed\"\n" +
+    "            else\n" +
+    "              glyph=\"failed ($result)\"\n" +
+    "              fail=1\n" +
+    "              FAILURES=\"$FAILURES $" + "{name}\"\n" +
+    "            fi\n" +
+    "            FIELDS=\"$FIELDS{\\\"name\\\":\\\"$name\\\",\\\"value\\\":\\\"$glyph\\\",\\\"inline\\\":true},\"\n" +
+    "          }\n"
 
 # True when `path` from byte `pi` matches `pat` from byte `qi`.
 function glob_at(pat: string, qi: i32, path: string, pi: i32) -> bool {
@@ -142,6 +183,41 @@ function job_condition(lines: ptr<ProcStrs>, job: string) -> string {
     return text
 }
 
+# The exact `if:` block of a job, stopping before its strategy or steps.
+function job_if_condition(lines: ptr<ProcStrs>, job: string) -> string {
+    let mut text: string = ""
+    let mut inside: bool = false
+    let mut condition: bool = false
+    let mut i: i32 = 0
+    while i < sl_len(lines) {
+        let line: string = sl_get(lines, i)
+        if s_eq(line, job) {
+            inside = true
+        } elif inside and s_starts(line, "    if:") {
+            condition = true
+            text = text + line + "\n"
+        } elif condition and (s_starts(line, "    strategy:") or s_eq(line, "    steps:")) {
+            return text
+        } elif condition {
+            text = text + line + "\n"
+        }
+        i = i + 1
+    }
+    return text
+}
+
+function occurrences(text: string, needle: string) -> i32 {
+    let mut count: i32 = 0
+    let mut at: i32 = 0
+    while at <= s_len(text) - s_len(needle) {
+        let found: i32 = s_find(text, needle, at)
+        if found < 0 { return count }
+        count = count + 1
+        at = found + s_len(needle)
+    }
+    return count
+}
+
 function main() -> i32 {
     let mut root: string = env("FLOW_REPO_ROOT")
     if s_len(root) == 0 {
@@ -161,6 +237,27 @@ function main() -> i32 {
     let cond: string = job_condition(lines, JOB_NAME)
     if not s_contains(cond, "needs.changes.outputs.goldens == 'true'") {
         errln("ci_gating: the goldens job is not gated on needs.changes.outputs.goldens")
+        bad = bad + 1
+    }
+
+    let script_globs: ptr<ProcStrs> = filter_globs(lines, "script_sources")
+    if sl_len(script_globs) != 1 or not s_eq(sl_get(script_globs, 0), "tests/scripts/**") {
+        errln("ci_gating: the script_sources filter must be exactly tests/scripts/**")
+        bad = bad + 1
+    }
+    if not s_eq(job_if_condition(lines, SCRIPT_JOB_NAME), SCRIPT_JOB_IF) {
+        errln("ci_gating: the script-test event/path predicate differs from the reviewed expression")
+        bad = bad + 1
+    }
+    let workflow: string = read_text(root + "/" + CI)
+    if not s_contains(workflow, "script_sources: ${{ steps.filter.outcome == 'success' && steps.filter.outputs.script_sources || 'true' }}") or
+        occurrences(workflow, SCRIPT_FILTER_BLOCK) != 1 or
+        occurrences(workflow, SCRIPT_REQUIREMENT_BLOCK) != 1 or
+        occurrences(workflow, ADD_STRICT_FUNCTION) != 1 or
+        occurrences(workflow, "          script_req=false\n") != 1 or
+        occurrences(workflow, "add_strict script-tests '${{ needs.script-tests.result }}'    \"$script_req\"") != 1 or
+        s_contains(workflow, "add script-tests      '${{ needs.script-tests.result }}'") {
+        errln("ci_gating: script-test detection or strict required-check reporting is missing")
         bad = bad + 1
     }
 
@@ -192,9 +289,9 @@ function main() -> i32 {
         p = p + 1
     }
     if bad > 0 {
-        errln("ci_gating: " + s_itoa(bad) + " problem(s); a pull request touching these would skip the goldens job")
+        errln("ci_gating: " + s_itoa(bad) + " problem(s); a pull request would skip required CI work")
         return 1
     }
-    outln("ci_gating: " + s_itoa(sl_len(paths)) + " paths the goldens job reads are all in its filter")
+    outln("ci_gating: " + s_itoa(sl_len(paths)) + " goldens paths and pull-request script tests are gated")
     return 0
 }
