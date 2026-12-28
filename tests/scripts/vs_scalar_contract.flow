@@ -50,6 +50,9 @@ function main() -> i32 {
     t_start()
     t_end("undefined_next", check("compose", "true", "x1 0 ==", "1 x0 / 1 ==", 1, "refuted: undefined NEXT_PRE x0=0 x1=0"))
     t_start()
+    # The next precondition passes for output 0 and divides by zero only at output 255.
+    t_end("composition_undefined_at_last_pair", check("compose", "x0 255 ==", "x1 0 == x1 255 == or", "0 x0 1 + / 0 ==", 1, "refuted: undefined NEXT_PRE x0=255 x1=255\n"))
+    t_start()
     t_end("undefined_outside_admitted_scope", check("compose", "x0 1 ==", "1 x0 / x1 ==", "1 x0 / 1 ==", 0, "bounded: 1 admitted inputs, 1 permitted pairs"))
     t_start()
     t_end("type_error", check("adequacy", "0", "true", "", 2, "unsupported: expected bool PRE"))
