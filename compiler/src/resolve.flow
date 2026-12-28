@@ -28,6 +28,7 @@ import .pipeline_fusion { flowc_fuse_pipelines }
 import .shader_dsl { flowc_shader_expand_in_place }
 import .enum_payload { flowc_ep_expand_local_in_place }
 import .derive { flowc_derive_expand_in_place }
+import .refine { flowc_refine_expand_in_place }
 import .cgen { flowc_cgen_emit_sigs, flowc_cgen_collect_sigs, flowc_cgen_export_missing }
 import .effects { flowc_eff_collect }
 import .strutil { flowc_strdup }
@@ -345,10 +346,16 @@ export function flowc_expand_all_in_place(src: ptr<u8>, n: i32, cap: i32) -> i32
     if m2 < 0 {
         return m2
     }
+    # `type T = Base where predicate` becomes a distinct type, its two
+    # functions, and the checks on literals and matches.
+    let m2r: i32 = flowc_refine_expand_in_place(src, m2, cap)
+    if m2r < 0 {
+        return m2r
+    }
     # @derive writes functions after the struct or enum it sits on. It runs
     # before the enum expansion because the text it writes for an enum uses
     # `Enum.Variant`.
-    let m3: i32 = flowc_derive_expand_in_place(src, m2, cap)
+    let m3: i32 = flowc_derive_expand_in_place(src, m2r, cap)
     if m3 < 0 {
         return m3
     }

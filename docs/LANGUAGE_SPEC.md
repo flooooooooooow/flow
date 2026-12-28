@@ -250,6 +250,7 @@ distinct type UserId = i64
 
 - **Type aliases** are transparent and interchangeable with their base type.
 - **Distinct types** are nominal and incompatible with their base type unless explicitly cast.
+- **Refinement types** add a predicate: `type Month = u8 where self >= 1 and self <= 12`. Integer literals are checked against it at compile time, `let m: Month = n else { ... }` is the checked conversion, and a `match` over the type with integer arms needs no fallback arm once every value is covered. See the book, section 8.4.
 
 ### 2.5 Explicit Casts
 

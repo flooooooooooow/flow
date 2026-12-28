@@ -49,6 +49,56 @@ function stored_id(raw: i64) -> i64 {
 
 Aliases are transparent. Distinct types form a nominal boundary crossed explicitly with `as`.
 
+### Refinement types
+
+A refinement type is a base type and a predicate on `self`. A value of the
+type satisfies the predicate.
+
+```flow
+type Month = u8 where self >= 1 and self <= 12
+
+function quarter(m: Month) -> i32 {
+    match m {
+        1 | 2 | 3 => { return 1 }
+        4 | 5 | 6 => { return 2 }
+        7 | 8 | 9 => { return 3 }
+        10 | 11 | 12 => { return 4 }
+    }
+}
+
+function quarter_of(n: u8) -> i32 {
+    let m: Month = n else { return 0 }
+    return quarter(m)
+}
+
+function main() -> i32 {
+    let june: Month = 6
+    return quarter(june) + quarter(12) + quarter_of(13)
+}
+```
+
+The compiler checks an integer literal against the predicate wherever a
+`Month` is expected: the value of a `let`, an argument for a `Month`
+parameter of a function in the same file, and a returned literal.
+`quarter(13)` does not compile.
+
+A plain value becomes a `Month` through `let m: Month = n else { ... }`. The
+else block runs when `n` fails the predicate and has to leave with `return`,
+`break` or `continue`. `Month.is(n)` is the predicate as a function.
+`Month.of(n)` converts without a way out, and stops the program when `n`
+fails.
+
+A `match` over a `Month` with integer arms needs no fallback arm once the
+arms cover every value of the type. An arm that is missing is a compile
+error that names the value. This check needs a base type of 8 or 16 bits. A
+match with a `default` arm stays as written.
+
+The compile-time checks apply to a predicate built from `self`, integer
+literals, comparisons, `+ - * / %`, `and`, `or`, `not` and parentheses. Any
+other predicate is checked when the program runs. A refinement type is a
+distinct type, so it converts to another type through its base:
+`(m as u8) as i32`. It is known in the file that declares it.
+
 ## 8.5 Units of measure
 
 ```flow

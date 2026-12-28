@@ -1,0 +1,10 @@
+# A literal that fails the predicate is a compile error.
+type Month = u8 where self >= 1 and self <= 12
+
+function quarter(m: Month) -> i32 {
+    return (((m as u8) as i32) + 2) / 3
+}
+
+function main() -> i32 {
+    return quarter(13)
+}

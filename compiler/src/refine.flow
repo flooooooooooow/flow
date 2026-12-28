@@ -1,0 +1,1397 @@
+# Refinement types.
+#
+#   type Month = u8 where self >= 1 and self <= 12
+#
+# A Month is a u8 that satisfies the predicate. The declaration becomes a
+# distinct type and two functions, on its own line:
+#
+#   Month.is(n)    true when n satisfies the predicate
+#   Month.of(n)    n as a Month. The program stops when n does not satisfy
+#                  the predicate.
+#
+# A checked conversion with a way out, which is how a plain value becomes a
+# Month:
+#
+#   let m: Month = n else { return "" }
+#
+# The else block runs when n is not a Month, and has to leave: return,
+# break or continue.
+#
+# What the compiler checks before the program runs:
+#
+#   - An integer literal where a Month is expected: the value of
+#     `let m: Month = 13`, an argument for a `Month` parameter of a function
+#     in the same file, or a `return 13` in a function that returns Month.
+#     A literal that fails the predicate is a compile error.
+#   - A `match` over a Month whose arms are integer literals needs no
+#     fallback arm when the arms cover every value of the type. A value the
+#     arms miss is a compile error that names it. This needs a base type of
+#     8 or 16 bits.
+#
+# The predicate is checked at compile time when it is built from `self`,
+# integer literals, comparisons, `+ - * / %`, `and`, `or`, `not` and
+# parentheses. Any other predicate is checked when the program runs, through
+# `Month.of`.
+#
+# The rewrite is text to text and keeps the line count. A refinement type is
+# known in the file that declares it.
+
+extern {
+    function malloc(size: i64) -> ptr<u8>
+    function free(p: ptr<u8>) -> void
+    function puts(s: string) -> i32
+}
+
+const RF_MAX_TYPES: i32 = 32
+const RF_MAX_FUNCS: i32 = 512
+const RF_MAX_PARAMS: i32 = 16
+const RF_MAX_VARS: i32 = 128
+const RF_MAX_DEPTH: i32 = 8
+const RF_DOMAIN: i32 = 65536
+
+# ty rows: name start, name end, base start, base end, predicate start,
+#          predicate end, declaration start, declaration end, exported.
+# fn rows: name start, name end, return type (-1 for none), then one type
+#          for each parameter (-1 for a parameter that is not refined).
+struct RfTable {
+    ty: ptr<i32>,
+    n_ty: i32,
+    fnr: ptr<i32>,
+    n_fn: i32
+}
+
+const RF_TY_W: i32 = 9
+const RF_FN_W: i32 = 19
+
+function rf_is_ident(c: i32) -> i32 {
+    if c >= 97 and c <= 122 { return 1 }
+    if c >= 65 and c <= 90 { return 1 }
+    if c >= 48 and c <= 57 { return 1 }
+    if c == 95 { return 1 }
+    return 0
+}
+
+function rf_is_digit(c: i32) -> i32 {
+    if c >= 48 and c <= 57 { return 1 }
+    return 0
+}
+
+function rf_ident_end(src: ptr<u8>, i: i32, n: i32) -> i32 {
+    let mut k: i32 = i
+    while k < n and rf_is_ident(src[k] as i32) == 1 {
+        k = k + 1
+    }
+    return k
+}
+
+function rf_skip_ws(src: ptr<u8>, i: i32, n: i32) -> i32 {
+    let mut k: i32 = i
+    while k < n and (src[k] == 32 or src[k] == 9) {
+        k = k + 1
+    }
+    return k
+}
+
+# 1 when src[i..) spells `kw` and the next byte does not continue a name.
+function rf_at_kw(src: ptr<u8>, i: i32, n: i32, kw: string) -> i32 {
+    let kp: ptr<u8> = kw as ptr<u8>
+    let mut j: i32 = 0
+    while kp[j] != 0 {
+        if i + j >= n or src[i + j] != kp[j] {
+            return 0
+        }
+        j = j + 1
+    }
+    if i + j < n and rf_is_ident(src[i + j] as i32) == 1 {
+        return 0
+    }
+    return 1
+}
+
+function rf_span_eq(src: ptr<u8>, a0: i32, a1: i32, b0: i32, b1: i32) -> i32 {
+    if a1 - a0 != b1 - b0 or a1 <= a0 {
+        return 0
+    }
+    let mut i: i32 = 0
+    while i < a1 - a0 {
+        if src[a0 + i] != src[b0 + i] {
+            return 0
+        }
+        i = i + 1
+    }
+    return 1
+}
+
+function rf_span_is(src: ptr<u8>, s: i32, e: i32, text: string) -> i32 {
+    let tp: ptr<u8> = text as ptr<u8>
+    let mut j: i32 = 0
+    while tp[j] != 0 {
+        if s + j >= e or src[s + j] != tp[j] {
+            return 0
+        }
+        j = j + 1
+    }
+    if s + j != e {
+        return 0
+    }
+    return 1
+}
+
+# The index past the string literal that opens at src[i].
+function rf_string_end(src: ptr<u8>, i: i32, n: i32) -> i32 {
+    let mut k: i32 = i + 1
+    while k < n and src[k] != 34 and src[k] != 10 {
+        if src[k] == 92 and k + 1 < n {
+            k = k + 1
+        }
+        k = k + 1
+    }
+    if k < n and src[k] == 34 {
+        k = k + 1
+    }
+    return k
+}
+
+function rf_put(out: ptr<u8>, o: i32, cap: i32, c: u8) -> i32 {
+    if o < 0 or o + 1 >= cap {
+        return 0 - 1
+    }
+    out[o] = c
+    return o + 1
+}
+
+function rf_put_span(out: ptr<u8>, o: i32, cap: i32, src: ptr<u8>, s: i32, e: i32) -> i32 {
+    let mut k: i32 = o
+    let mut i: i32 = s
+    while i < e and k >= 0 {
+        k = rf_put(out, k, cap, src[i])
+        i = i + 1
+    }
+    return k
+}
+
+function rf_puts(out: ptr<u8>, o: i32, cap: i32, text: string) -> i32 {
+    let tp: ptr<u8> = text as ptr<u8>
+    let mut k: i32 = o
+    let mut i: i32 = 0
+    while tp[i] != 0 and k >= 0 {
+        k = rf_put(out, k, cap, tp[i])
+        i = i + 1
+    }
+    return k
+}
+
+function rf_put_int(out: ptr<u8>, o: i32, cap: i32, v: i64) -> i32 {
+    let mut k: i32 = o
+    if v < 0 {
+        k = rf_put(out, k, cap, 45)
+        return rf_put_int(out, k, cap, 0 - v)
+    }
+    if v >= 10 {
+        k = rf_put_int(out, k, cap, v / 10)
+    }
+    return rf_put(out, k, cap, (48 + v % 10) as u8)
+}
+
+# The type whose name is src[s..e), or -1.
+function rf_find_type(t: ptr<RfTable>, src: ptr<u8>, s: i32, e: i32) -> i32 {
+    let mut k: i32 = 0
+    while k < t[0].n_ty {
+        let r: i32 = k * RF_TY_W
+        if rf_span_eq(src, s, e, t[0].ty[r], t[0].ty[r + 1]) == 1 {
+            return k
+        }
+        k = k + 1
+    }
+    return 0 - 1
+}
+
+function rf_find_fn(t: ptr<RfTable>, src: ptr<u8>, s: i32, e: i32) -> i32 {
+    let mut k: i32 = 0
+    while k < t[0].n_fn {
+        let r: i32 = k * RF_FN_W
+        if rf_span_eq(src, s, e, t[0].fnr[r], t[0].fnr[r + 1]) == 1 {
+            return k
+        }
+        k = k + 1
+    }
+    return 0 - 1
+}
+
+# --- the predicate, evaluated for one value of `self` ----------------------
+
+struct RfEval {
+    src: ptr<u8>,
+    pos: i32,
+    end: i32,
+    self_v: i64,
+    ok: i32
+}
+
+function rf_ev_ws(e: ptr<RfEval>) -> void {
+    while e[0].pos < e[0].end and (e[0].src[e[0].pos] == 32 or e[0].src[e[0].pos] == 9) {
+        e[0].pos = e[0].pos + 1
+    }
+}
+
+function rf_ev_or(e: ptr<RfEval>) -> i64
+
+function rf_ev_atom(e: ptr<RfEval>) -> i64 {
+    rf_ev_ws(e)
+    if e[0].pos >= e[0].end {
+        e[0].ok = 0
+        return 0
+    }
+    let c: i32 = e[0].src[e[0].pos] as i32
+    if c == 40 {
+        e[0].pos = e[0].pos + 1
+        let v: i64 = rf_ev_or(e)
+        rf_ev_ws(e)
+        if e[0].pos < e[0].end and e[0].src[e[0].pos] == 41 {
+            e[0].pos = e[0].pos + 1
+        } else {
+            e[0].ok = 0
+        }
+        return v
+    }
+    if c == 45 {
+        e[0].pos = e[0].pos + 1
+        return 0 - rf_ev_atom(e)
+    }
+    if rf_is_digit(c) == 1 {
+        let mut v: i64 = 0
+        while e[0].pos < e[0].end and (rf_is_digit(e[0].src[e[0].pos] as i32) == 1 or e[0].src[e[0].pos] == 95) {
+            if e[0].src[e[0].pos] != 95 {
+                v = v * 10 + ((e[0].src[e[0].pos] as i64) - 48)
+            }
+            e[0].pos = e[0].pos + 1
+        }
+        if e[0].pos < e[0].end and rf_is_ident(e[0].src[e[0].pos] as i32) == 1 {
+            # A hex literal or a suffix: left to the run-time check.
+            e[0].ok = 0
+        }
+        return v
+    }
+    if rf_at_kw(e[0].src, e[0].pos, e[0].end, "self") == 1 {
+        e[0].pos = e[0].pos + 4
+        return e[0].self_v
+    }
+    e[0].ok = 0
+    return 0
+}
+
+function rf_ev_term(e: ptr<RfEval>) -> i64 {
+    let mut a: i64 = rf_ev_atom(e)
+    while e[0].ok == 1 {
+        rf_ev_ws(e)
+        if e[0].pos >= e[0].end {
+            return a
+        }
+        let c: i32 = e[0].src[e[0].pos] as i32
+        if c != 42 and c != 47 and c != 37 {
+            return a
+        }
+        e[0].pos = e[0].pos + 1
+        let b: i64 = rf_ev_atom(e)
+        if c == 42 {
+            a = a * b
+        } elif b == 0 {
+            e[0].ok = 0
+        } elif c == 47 {
+            a = a / b
+        } else {
+            a = a % b
+        }
+    }
+    return a
+}
+
+function rf_ev_sum(e: ptr<RfEval>) -> i64 {
+    let mut a: i64 = rf_ev_term(e)
+    while e[0].ok == 1 {
+        rf_ev_ws(e)
+        if e[0].pos >= e[0].end {
+            return a
+        }
+        let c: i32 = e[0].src[e[0].pos] as i32
+        if c != 43 and c != 45 {
+            return a
+        }
+        e[0].pos = e[0].pos + 1
+        let b: i64 = rf_ev_term(e)
+        if c == 43 {
+            a = a + b
+        } else {
+            a = a - b
+        }
+    }
+    return a
+}
+
+function rf_ev_cmp(e: ptr<RfEval>) -> i64 {
+    let a: i64 = rf_ev_sum(e)
+    rf_ev_ws(e)
+    if e[0].ok == 0 or e[0].pos >= e[0].end {
+        return a
+    }
+    let c: i32 = e[0].src[e[0].pos] as i32
+    let mut d: i32 = 0
+    if e[0].pos + 1 < e[0].end {
+        d = e[0].src[e[0].pos + 1] as i32
+    }
+    # 1 >=, 2 <=, 3 ==, 4 !=, 5 >, 6 <
+    let mut op: i32 = 0
+    if c == 62 and d == 61 {
+        op = 1
+    } elif c == 60 and d == 61 {
+        op = 2
+    } elif c == 61 and d == 61 {
+        op = 3
+    } elif c == 33 and d == 61 {
+        op = 4
+    } elif c == 62 {
+        op = 5
+    } elif c == 60 {
+        op = 6
+    }
+    if op == 0 {
+        return a
+    }
+    if op <= 4 {
+        e[0].pos = e[0].pos + 2
+    } else {
+        e[0].pos = e[0].pos + 1
+    }
+    let b: i64 = rf_ev_sum(e)
+    let mut r: bool = false
+    if op == 1 {
+        r = a >= b
+    } elif op == 2 {
+        r = a <= b
+    } elif op == 3 {
+        r = a == b
+    } elif op == 4 {
+        r = a != b
+    } elif op == 5 {
+        r = a > b
+    } else {
+        r = a < b
+    }
+    if r {
+        return 1
+    }
+    return 0
+}
+
+function rf_ev_not(e: ptr<RfEval>) -> i64 {
+    rf_ev_ws(e)
+    if rf_at_kw(e[0].src, e[0].pos, e[0].end, "not") == 1 {
+        e[0].pos = e[0].pos + 3
+        if rf_ev_not(e) == 0 {
+            return 1
+        }
+        return 0
+    }
+    if e[0].pos + 1 < e[0].end and e[0].src[e[0].pos] == 33 and e[0].src[e[0].pos + 1] != 61 {
+        e[0].pos = e[0].pos + 1
+        if rf_ev_not(e) == 0 {
+            return 1
+        }
+        return 0
+    }
+    return rf_ev_cmp(e)
+}
+
+function rf_ev_and(e: ptr<RfEval>) -> i64 {
+    let mut a: i64 = rf_ev_not(e)
+    while e[0].ok == 1 {
+        rf_ev_ws(e)
+        let mut width: i32 = 0
+        if rf_at_kw(e[0].src, e[0].pos, e[0].end, "and") == 1 {
+            width = 3
+        } elif e[0].pos + 1 < e[0].end and e[0].src[e[0].pos] == 38 and e[0].src[e[0].pos + 1] == 38 {
+            width = 2
+        }
+        if width == 0 {
+            return a
+        }
+        e[0].pos = e[0].pos + width
+        let b: i64 = rf_ev_not(e)
+        if a != 0 and b != 0 {
+            a = 1
+        } else {
+            a = 0
+        }
+    }
+    return a
+}
+
+function rf_ev_or(e: ptr<RfEval>) -> i64 {
+    let mut a: i64 = rf_ev_and(e)
+    while e[0].ok == 1 {
+        rf_ev_ws(e)
+        let mut width: i32 = 0
+        if rf_at_kw(e[0].src, e[0].pos, e[0].end, "or") == 1 {
+            width = 2
+        } elif e[0].pos + 1 < e[0].end and e[0].src[e[0].pos] == 124 and e[0].src[e[0].pos + 1] == 124 {
+            width = 2
+        }
+        if width == 0 {
+            return a
+        }
+        e[0].pos = e[0].pos + width
+        let b: i64 = rf_ev_and(e)
+        if a != 0 or b != 0 {
+            a = 1
+        } else {
+            a = 0
+        }
+    }
+    return a
+}
+
+# Whether v satisfies the predicate of type k: 1, 0, or -1 when the
+# predicate is not one the compiler can evaluate.
+function rf_holds(t: ptr<RfTable>, src: ptr<u8>, k: i32, v: i64) -> i32 {
+    let r: i32 = k * RF_TY_W
+    let mut e: RfEval = RfEval { src: src, pos: t[0].ty[r + 4], end: t[0].ty[r + 5], self_v: v, ok: 1 }
+    let got: i64 = rf_ev_or(&e)
+    rf_ev_ws(&e)
+    if e.ok == 0 or e.pos != e.end {
+        return 0 - 1
+    }
+    if got != 0 {
+        return 1
+    }
+    return 0
+}
+
+# The values a base type of 8 or 16 bits can hold: lo[0] and the count, or
+# 0 for a wider type.
+function rf_domain(t: ptr<RfTable>, src: ptr<u8>, k: i32, lo: ptr<i64>) -> i32 {
+    let r: i32 = k * RF_TY_W
+    let bs: i32 = t[0].ty[r + 2]
+    let be: i32 = t[0].ty[r + 3]
+    if rf_span_is(src, bs, be, "u8") == 1 {
+        lo[0] = 0
+        return 256
+    }
+    if rf_span_is(src, bs, be, "i8") == 1 {
+        lo[0] = 0 - 128
+        return 256
+    }
+    if rf_span_is(src, bs, be, "u16") == 1 {
+        lo[0] = 0
+        return 65536
+    }
+    if rf_span_is(src, bs, be, "i16") == 1 {
+        lo[0] = 0 - 32768
+        return 65536
+    }
+    return 0
+}
+
+# An integer literal at src[i..): its value in v[0], and the index past it.
+# Returns i when no literal starts there.
+function rf_int_lit(src: ptr<u8>, i: i32, n: i32, v: ptr<i64>) -> i32 {
+    let mut k: i32 = i
+    let mut neg: bool = false
+    if k < n and src[k] == 45 {
+        neg = true
+        k = k + 1
+    }
+    if k >= n or rf_is_digit(src[k] as i32) == 0 {
+        return i
+    }
+    let mut acc: i64 = 0
+    while k < n and (rf_is_digit(src[k] as i32) == 1 or src[k] == 95) {
+        if src[k] != 95 {
+            acc = acc * 10 + ((src[k] as i64) - 48)
+        }
+        k = k + 1
+    }
+    if k < n and (rf_is_ident(src[k] as i32) == 1 or src[k] == 46) {
+        return i
+    }
+    if neg {
+        acc = 0 - acc
+    }
+    v[0] = acc
+    return k
+}
+
+# --- diagnostics ----------------------------------------------------------
+
+function rf_fail_literal(t: ptr<RfTable>, src: ptr<u8>, line: i32, k: i32, v: i64) -> void {
+    let r: i32 = k * RF_TY_W
+    let buf: ptr<u8> = malloc(1024)
+    let mut o: i32 = rf_puts(buf, 0, 1023, "flowc: line ")
+    o = rf_put_int(buf, o, 1023, line as i64)
+    o = rf_puts(buf, o, 1023, ": ")
+    o = rf_put_int(buf, o, 1023, v)
+    o = rf_puts(buf, o, 1023, " is not a ")
+    o = rf_put_span(buf, o, 1023, src, t[0].ty[r], t[0].ty[r + 1])
+    o = rf_puts(buf, o, 1023, ": it does not satisfy ")
+    o = rf_put_span(buf, o, 1023, src, t[0].ty[r + 4], t[0].ty[r + 5])
+    if o >= 0 {
+        buf[o] = 0
+        puts(buf as string)
+    }
+    free(buf)
+}
+
+function rf_fail_match(t: ptr<RfTable>, src: ptr<u8>, line: i32, k: i32, v: i64) -> void {
+    let r: i32 = k * RF_TY_W
+    let buf: ptr<u8> = malloc(1024)
+    let mut o: i32 = rf_puts(buf, 0, 1023, "flowc: line ")
+    o = rf_put_int(buf, o, 1023, line as i64)
+    o = rf_puts(buf, o, 1023, ": match over ")
+    o = rf_put_span(buf, o, 1023, src, t[0].ty[r], t[0].ty[r + 1])
+    o = rf_puts(buf, o, 1023, " does not cover ")
+    o = rf_put_int(buf, o, 1023, v)
+    o = rf_puts(buf, o, 1023, ": add an arm for it or a default arm")
+    if o >= 0 {
+        buf[o] = 0
+        puts(buf as string)
+    }
+    free(buf)
+}
+
+# --- scan -----------------------------------------------------------------
+
+# The end of the code on the line that holds i: a `#` outside a string, or
+# the line end, with trailing blanks dropped.
+function rf_code_end(src: ptr<u8>, i: i32, n: i32) -> i32 {
+    let mut k: i32 = i
+    while k < n and src[k] != 10 {
+        if src[k] == 34 {
+            k = rf_string_end(src, k, n)
+        } elif src[k] == 35 {
+            break
+        } else {
+            k = k + 1
+        }
+    }
+    while k > i and (src[k - 1] == 32 or src[k - 1] == 9 or src[k - 1] == 13) {
+        k = k - 1
+    }
+    return k
+}
+
+# Record the declaration that starts the line at `at`, when it is
+# `[export] type Name = Base where Predicate`.
+function rf_scan_type(t: ptr<RfTable>, src: ptr<u8>, at: i32, n: i32) -> void {
+    let mut i: i32 = at
+    let mut exported: i32 = 0
+    if rf_at_kw(src, i, n, "export") == 1 {
+        exported = 1
+        i = rf_skip_ws(src, i + 6, n)
+    }
+    if rf_at_kw(src, i, n, "type") == 0 {
+        return
+    }
+    let ns: i32 = rf_skip_ws(src, i + 4, n)
+    let ne: i32 = rf_ident_end(src, ns, n)
+    if ne == ns {
+        return
+    }
+    let eq: i32 = rf_skip_ws(src, ne, n)
+    if eq >= n or src[eq] != 61 {
+        return
+    }
+    let bs: i32 = rf_skip_ws(src, eq + 1, n)
+    let be: i32 = rf_ident_end(src, bs, n)
+    if be == bs {
+        return
+    }
+    let wh: i32 = rf_skip_ws(src, be, n)
+    if rf_at_kw(src, wh, n, "where") == 0 {
+        return
+    }
+    let ps: i32 = rf_skip_ws(src, wh + 5, n)
+    let pe: i32 = rf_code_end(src, ps, n)
+    if pe <= ps or t[0].n_ty >= RF_MAX_TYPES {
+        return
+    }
+    let r: i32 = t[0].n_ty * RF_TY_W
+    t[0].ty[r] = ns
+    t[0].ty[r + 1] = ne
+    t[0].ty[r + 2] = bs
+    t[0].ty[r + 3] = be
+    t[0].ty[r + 4] = ps
+    t[0].ty[r + 5] = pe
+    t[0].ty[r + 6] = at
+    t[0].ty[r + 7] = pe
+    t[0].ty[r + 8] = exported
+    t[0].n_ty = t[0].n_ty + 1
+}
+
+# The refined type a parameter list entry or a return type names: the type
+# text starts at src[s], after the `:` or the `->`.
+function rf_type_at(t: ptr<RfTable>, src: ptr<u8>, s: i32, n: i32) -> i32 {
+    let ts: i32 = rf_skip_ws(src, s, n)
+    let te: i32 = rf_ident_end(src, ts, n)
+    if te < n and (src[te] == 60 or src[te] == 46) {
+        return 0 - 1
+    }
+    return rf_find_type(t, src, ts, te)
+}
+
+# Read the header of the function whose name starts at src[ns]: the refined
+# type of each parameter into params[0..RF_MAX_PARAMS), the names of those
+# parameters into pname[2 * i] and pname[2 * i + 1], and the return type.
+# Returns the number of parameters, or -1 when no parameter list follows.
+function rf_read_header(t: ptr<RfTable>, src: ptr<u8>, ns: i32, n: i32, params: ptr<i32>, pname: ptr<i32>, ret: ptr<i32>) -> i32 {
+    let ne: i32 = rf_ident_end(src, ns, n)
+    let mut i: i32 = ne
+    # Type parameters.
+    if i < n and src[i] == 60 {
+        while i < n and src[i] != 62 and src[i] != 10 {
+            i = i + 1
+        }
+        i = i + 1
+    }
+    if i >= n or src[i] != 40 {
+        return 0 - 1
+    }
+    i = i + 1
+    let mut count: i32 = 0
+    let mut depth: i32 = 0
+    let mut item: i32 = i
+    ret[0] = 0 - 1
+    while i < n and (depth > 0 or src[i] != 41) {
+        let c: i32 = src[i] as i32
+        if c == 40 or c == 60 or c == 91 {
+            depth = depth + 1
+        } elif c == 41 or c == 62 or c == 93 {
+            depth = depth - 1
+        }
+        if (c == 44 and depth == 0) or (i + 1 < n and src[i + 1] == 41 and depth == 0) {
+            let mut stop: i32 = i
+            if c != 44 {
+                stop = i + 1
+            }
+            # item .. stop is `name: Type`.
+            let mut ps: i32 = item
+            while ps < stop and (src[ps] == 32 or src[ps] == 9 or src[ps] == 10) {
+                ps = ps + 1
+            }
+            let pe: i32 = rf_ident_end(src, ps, stop)
+            let colon: i32 = rf_skip_ws(src, pe, stop)
+            if count < RF_MAX_PARAMS {
+                params[count] = 0 - 1
+                pname[2 * count] = ps
+                pname[2 * count + 1] = pe
+                if pe > ps and colon < stop and src[colon] == 58 {
+                    params[count] = rf_type_at(t, src, colon + 1, stop)
+                }
+            }
+            if pe > ps {
+                count = count + 1
+            }
+            item = i + 1
+        }
+        i = i + 1
+    }
+    if i < n and src[i] == 41 {
+        let arrow: i32 = rf_skip_ws(src, i + 1, n)
+        if arrow + 1 < n and src[arrow] == 45 and src[arrow + 1] == 62 {
+            ret[0] = rf_type_at(t, src, arrow + 2, n)
+        }
+    }
+    if count > RF_MAX_PARAMS {
+        count = RF_MAX_PARAMS
+    }
+    return count
+}
+
+function rf_scan(t: ptr<RfTable>, src: ptr<u8>, n: i32) -> void {
+    # Types first: a function header can name a type declared below it.
+    let mut i: i32 = 0
+    let mut line_start: i32 = 1
+    while i < n {
+        if line_start == 1 {
+            rf_scan_type(t, src, i, n)
+            line_start = 0
+        }
+        if src[i] == 10 {
+            line_start = 1
+        }
+        i = i + 1
+    }
+    if t[0].n_ty == 0 {
+        return
+    }
+    let mut params: [i32; 16]
+    let mut pname: [i32; 32]
+    i = 0
+    while i < n {
+        let c: i32 = src[i] as i32
+        if c == 34 {
+            i = rf_string_end(src, i, n)
+        } elif c == 35 {
+            while i < n and src[i] != 10 {
+                i = i + 1
+            }
+        } elif rf_is_ident(c) == 1 and (i == 0 or rf_is_ident(src[i - 1] as i32) == 0) {
+            let e: i32 = rf_ident_end(src, i, n)
+            if e - i == 8 and rf_at_kw(src, i, n, "function") == 1 {
+                let ns: i32 = rf_skip_ws(src, e, n)
+                let mut ret: i32 = 0 - 1
+                let count: i32 = rf_read_header(t, src, ns, n, &params[0], &pname[0], &ret)
+                let mut refined: i32 = 0
+                let mut p: i32 = 0
+                while p < count {
+                    if params[p] >= 0 {
+                        refined = 1
+                    }
+                    p = p + 1
+                }
+                if count >= 0 and refined == 1 and t[0].n_fn < RF_MAX_FUNCS {
+                    let r: i32 = t[0].n_fn * RF_FN_W
+                    t[0].fnr[r] = ns
+                    t[0].fnr[r + 1] = rf_ident_end(src, ns, n)
+                    t[0].fnr[r + 2] = ret
+                    p = 0
+                    while p < RF_MAX_PARAMS {
+                        if p < count {
+                            t[0].fnr[r + 3 + p] = params[p]
+                        } else {
+                            t[0].fnr[r + 3 + p] = 0 - 1
+                        }
+                        p = p + 1
+                    }
+                    t[0].n_fn = t[0].n_fn + 1
+                }
+            }
+            i = e
+        } else {
+            i = i + 1
+        }
+    }
+}
+
+# --- emit -----------------------------------------------------------------
+
+function rf_put_name(t: ptr<RfTable>, out: ptr<u8>, o: i32, cap: i32, src: ptr<u8>, k: i32) -> i32 {
+    let r: i32 = k * RF_TY_W
+    return rf_put_span(out, o, cap, src, t[0].ty[r], t[0].ty[r + 1])
+}
+
+function rf_put_base(t: ptr<RfTable>, out: ptr<u8>, o: i32, cap: i32, src: ptr<u8>, k: i32) -> i32 {
+    let r: i32 = k * RF_TY_W
+    return rf_put_span(out, o, cap, src, t[0].ty[r + 2], t[0].ty[r + 3])
+}
+
+# The predicate of type k with `self` spelled `rf_v`.
+function rf_put_pred(t: ptr<RfTable>, out: ptr<u8>, o0: i32, cap: i32, src: ptr<u8>, k: i32) -> i32 {
+    let r: i32 = k * RF_TY_W
+    let mut o: i32 = o0
+    let mut i: i32 = t[0].ty[r + 4]
+    let end: i32 = t[0].ty[r + 5]
+    while i < end {
+        if rf_is_ident(src[i] as i32) == 1 and (i == 0 or rf_is_ident(src[i - 1] as i32) == 0) {
+            let e: i32 = rf_ident_end(src, i, end)
+            if e - i == 4 and rf_at_kw(src, i, end, "self") == 1 {
+                o = rf_puts(out, o, cap, "rf_v")
+            } else {
+                o = rf_put_span(out, o, cap, src, i, e)
+            }
+            i = e
+        } else {
+            o = rf_put(out, o, cap, src[i])
+            i = i + 1
+        }
+    }
+    return o
+}
+
+# The distinct type and the two functions of type k, on one line.
+function rf_put_decl(t: ptr<RfTable>, out: ptr<u8>, o0: i32, cap: i32, src: ptr<u8>, k: i32) -> i32 {
+    let r: i32 = k * RF_TY_W
+    let mut o: i32 = o0
+    let exported: i32 = t[0].ty[r + 8]
+    if exported == 1 {
+        o = rf_puts(out, o, cap, "export ")
+    }
+    o = rf_puts(out, o, cap, "distinct type ")
+    o = rf_put_name(t, out, o, cap, src, k)
+    o = rf_puts(out, o, cap, " = ")
+    o = rf_put_base(t, out, o, cap, src, k)
+    o = rf_puts(out, o, cap, " extern { function abort() -> void } ")
+    if exported == 1 {
+        o = rf_puts(out, o, cap, "export ")
+    }
+    o = rf_puts(out, o, cap, "function ")
+    o = rf_put_name(t, out, o, cap, src, k)
+    o = rf_puts(out, o, cap, "_is(rf_v: ")
+    o = rf_put_base(t, out, o, cap, src, k)
+    o = rf_puts(out, o, cap, ") -> bool { return ")
+    o = rf_put_pred(t, out, o, cap, src, k)
+    o = rf_puts(out, o, cap, " } ")
+    if exported == 1 {
+        o = rf_puts(out, o, cap, "export ")
+    }
+    o = rf_puts(out, o, cap, "function ")
+    o = rf_put_name(t, out, o, cap, src, k)
+    o = rf_puts(out, o, cap, "_of(rf_v: ")
+    o = rf_put_base(t, out, o, cap, src, k)
+    o = rf_puts(out, o, cap, ") -> ")
+    o = rf_put_name(t, out, o, cap, src, k)
+    o = rf_puts(out, o, cap, " { if (")
+    o = rf_put_pred(t, out, o, cap, src, k)
+    o = rf_puts(out, o, cap, ") == false { println(\"")
+    o = rf_put_name(t, out, o, cap, src, k)
+    o = rf_puts(out, o, cap, ": the value does not satisfy the refinement\") abort() } return rf_v as ")
+    o = rf_put_name(t, out, o, cap, src, k)
+    o = rf_puts(out, o, cap, " }")
+    return o
+}
+
+# A literal where type k is expected: `((5 as u8) as Month)` when the
+# predicate holds, `Month_of(5)` when the compiler cannot evaluate it.
+# Returns -2 when the literal fails the predicate.
+function rf_put_literal(t: ptr<RfTable>, out: ptr<u8>, o0: i32, cap: i32, src: ptr<u8>, k: i32, v: i64, line: i32) -> i32 {
+    let holds: i32 = rf_holds(t, src, k, v)
+    if holds == 0 {
+        rf_fail_literal(t, src, line, k, v)
+        return 0 - 2
+    }
+    let mut o: i32 = o0
+    if holds < 0 {
+        o = rf_put_name(t, out, o, cap, src, k)
+        o = rf_puts(out, o, cap, "_of(")
+        o = rf_put_int(out, o, cap, v)
+        return rf_puts(out, o, cap, ")")
+    }
+    o = rf_puts(out, o, cap, "((")
+    o = rf_put_int(out, o, cap, v)
+    o = rf_puts(out, o, cap, " as ")
+    o = rf_put_base(t, out, o, cap, src, k)
+    o = rf_puts(out, o, cap, ") as ")
+    o = rf_put_name(t, out, o, cap, src, k)
+    return rf_puts(out, o, cap, ")")
+}
+
+# The index of ` else {` at bracket depth 0 on the line from i, or -1.
+function rf_find_else(src: ptr<u8>, i: i32, n: i32) -> i32 {
+    let mut k: i32 = i
+    let mut d: i32 = 0
+    while k < n and src[k] != 10 {
+        let c: i32 = src[k] as i32
+        if c == 34 {
+            k = rf_string_end(src, k, n) - 1
+        } elif c == 35 {
+            return 0 - 1
+        } elif c == 40 or c == 91 or c == 123 {
+            d = d + 1
+        } elif c == 41 or c == 93 or c == 125 {
+            d = d - 1
+        } elif d == 0 and c == 101 and rf_at_kw(src, k, n, "else") == 1 and rf_is_ident(src[k - 1] as i32) == 0 {
+            let after: i32 = rf_skip_ws(src, k + 4, n)
+            if after < n and src[after] == 123 {
+                return k
+            }
+        }
+        k = k + 1
+    }
+    return 0 - 1
+}
+
+# Rewrite src[0..n) into out. Returns the length written, -1 when out is
+# full, or -2 after a diagnostic.
+function rf_rewrite(t: ptr<RfTable>, src: ptr<u8>, n: i32, out: ptr<u8>, cap: i32) -> i32 {
+    let mut o: i32 = 0
+    let mut i: i32 = 0
+    let mut line: i32 = 1
+    let mut depth: i32 = 0
+    let mut pd: i32 = 0
+    let mut bad: i32 = 0
+    let mut locals: i32 = 0
+    # Names of refined type in the function being read.
+    let mut var_s: [i32; 128]
+    let mut var_e: [i32; 128]
+    let mut var_k: [i32; 128]
+    let mut n_var: i32 = 0
+    let mut cur_ret: i32 = 0 - 1
+    # Open calls to functions with refined parameters.
+    let mut call_fn: [i32; 8]
+    let mut call_pd: [i32; 8]
+    let mut call_arg: [i32; 8]
+    let mut n_call: i32 = 0
+    # 1 when the next token starts an argument of the innermost open call.
+    let mut arg_start: i32 = 0
+    # Open matches over a refined value.
+    let mut m_depth: [i32; 8]
+    let mut m_k: [i32; 8]
+    let mut m_open: [i32; 8]
+    let mut m_line: [i32; 8]
+    let mut n_match: i32 = 0
+    let covered: ptr<u8> = malloc((RF_MAX_DEPTH * RF_DOMAIN) as i64)
+    # 1 when only blanks have been read since the line or the block began.
+    let mut stmt_start: i32 = 1
+    # Open `let x: T = value else { ... }`.
+    let mut le_else: [i32; 8]
+    let mut le_depth: [i32; 8]
+    let mut le_k: [i32; 8]
+    let mut le_local: [i32; 8]
+    let mut le_ns: [i32; 8]
+    let mut le_ne: [i32; 8]
+    let mut le_mut: [i32; 8]
+    let mut n_le: i32 = 0
+    let mut params: [i32; 16]
+    let mut pname: [i32; 32]
+
+    while i < n and bad == 0 and o >= 0 {
+        let c: i32 = src[i] as i32
+        # A declaration: the whole line is replaced.
+        let mut decl: i32 = 0 - 1
+        if i == 0 or src[i - 1] == 10 {
+            let mut k: i32 = 0
+            while k < t[0].n_ty {
+                if t[0].ty[k * RF_TY_W + 6] == i {
+                    decl = k
+                }
+                k = k + 1
+            }
+        }
+        if decl >= 0 {
+            o = rf_put_decl(t, out, o, cap, src, decl)
+            i = t[0].ty[decl * RF_TY_W + 7]
+            continue
+        }
+        if c == 34 {
+            let e: i32 = rf_string_end(src, i, n)
+            o = rf_put_span(out, o, cap, src, i, e)
+            i = e
+            stmt_start = 0
+            arg_start = 0
+            continue
+        }
+        if c == 35 {
+            while i < n and src[i] != 10 {
+                o = rf_put(out, o, cap, src[i])
+                i = i + 1
+            }
+            continue
+        }
+        if c == 10 {
+            line = line + 1
+            stmt_start = 1
+            o = rf_put(out, o, cap, src[i])
+            i = i + 1
+            continue
+        }
+        if c == 32 or c == 9 or c == 13 {
+            o = rf_put(out, o, cap, src[i])
+            i = i + 1
+            continue
+        }
+        # The `else` of a checked conversion: the test goes in its place.
+        if n_le > 0 and le_depth[n_le - 1] < 0 and i == le_else[n_le - 1] {
+            let top: i32 = n_le - 1
+            o = rf_puts(out, o, cap, " if ")
+            o = rf_put_name(t, out, o, cap, src, le_k[top])
+            o = rf_puts(out, o, cap, "_is(rf_c")
+            o = rf_put_int(out, o, cap, le_local[top] as i64)
+            o = rf_puts(out, o, cap, ") == false")
+            le_depth[top] = depth + 1
+            i = i + 4
+            continue
+        }
+        # An argument of a call to a function with refined parameters.
+        if arg_start == 1 and n_call > 0 {
+            arg_start = 0
+            let top: i32 = n_call - 1
+            let want: i32 = t[0].fnr[call_fn[top] * RF_FN_W + 3 + call_arg[top]]
+            if want >= 0 and call_arg[top] < RF_MAX_PARAMS {
+                let mut v: i64 = 0
+                let e: i32 = rf_int_lit(src, i, n, &v)
+                let after: i32 = rf_skip_ws(src, e, n)
+                if e > i and after < n and (src[after] == 44 or src[after] == 41) {
+                    let w: i32 = rf_put_literal(t, out, o, cap, src, want, v, line)
+                    if w == 0 - 2 {
+                        bad = 1
+                    } else {
+                        o = w
+                    }
+                    i = e
+                    continue
+                }
+            }
+        }
+        if c == 40 {
+            pd = pd + 1
+            o = rf_put(out, o, cap, src[i])
+            i = i + 1
+            stmt_start = 0
+            continue
+        }
+        if c == 41 {
+            if n_call > 0 and call_pd[n_call - 1] == pd {
+                n_call = n_call - 1
+            }
+            pd = pd - 1
+            o = rf_put(out, o, cap, src[i])
+            i = i + 1
+            arg_start = 0
+            continue
+        }
+        if c == 44 {
+            if n_call > 0 and call_pd[n_call - 1] == pd {
+                call_arg[n_call - 1] = call_arg[n_call - 1] + 1
+                arg_start = 1
+            }
+            o = rf_put(out, o, cap, src[i])
+            i = i + 1
+            continue
+        }
+        if c == 123 {
+            depth = depth + 1
+            stmt_start = 1
+            o = rf_put(out, o, cap, src[i])
+            i = i + 1
+            continue
+        }
+        if c == 125 {
+            # The match over a refined value closes: every value has an arm,
+            # so the fallback the base type asks for cannot run.
+            if n_match > 0 and m_depth[n_match - 1] == depth {
+                let top: i32 = n_match - 1
+                if m_open[top] == 0 {
+                    let mut lo: i64 = 0
+                    let count: i32 = rf_domain(t, src, m_k[top], &lo)
+                    let mut v: i32 = 0
+                    let mut known: i32 = 1
+                    while v < count and bad == 0 and known == 1 {
+                        let holds: i32 = rf_holds(t, src, m_k[top], lo + (v as i64))
+                        if holds < 0 {
+                            known = 0
+                        } elif holds == 1 and covered[top * RF_DOMAIN + v] == 0 {
+                            rf_fail_match(t, src, m_line[top], m_k[top], lo + (v as i64))
+                            bad = 1
+                        }
+                        v = v + 1
+                    }
+                    if count > 0 and known == 1 and bad == 0 {
+                        o = rf_puts(out, o, cap, "default { abort() } ")
+                    }
+                }
+                n_match = n_match - 1
+            }
+            o = rf_put(out, o, cap, src[i])
+            i = i + 1
+            # The else block of a checked conversion has closed: bind the
+            # name.
+            if n_le > 0 and le_depth[n_le - 1] == depth {
+                let top: i32 = n_le - 1
+                o = rf_puts(out, o, cap, " let ")
+                if le_mut[top] == 1 {
+                    o = rf_puts(out, o, cap, "mut ")
+                }
+                o = rf_put_span(out, o, cap, src, le_ns[top], le_ne[top])
+                o = rf_puts(out, o, cap, ": ")
+                o = rf_put_name(t, out, o, cap, src, le_k[top])
+                o = rf_puts(out, o, cap, " = (rf_c")
+                o = rf_put_int(out, o, cap, le_local[top] as i64)
+                o = rf_puts(out, o, cap, " as ")
+                o = rf_put_name(t, out, o, cap, src, le_k[top])
+                o = rf_puts(out, o, cap, ")")
+                n_le = n_le - 1
+            }
+            depth = depth - 1
+            stmt_start = 1
+            continue
+        }
+        # An arm of a match over a refined value: integer literals joined
+        # by `|`, then `=>`.
+        if stmt_start == 1 and n_match > 0 and m_depth[n_match - 1] == depth {
+            let top: i32 = n_match - 1
+            let mut lo: i64 = 0
+            let count: i32 = rf_domain(t, src, m_k[top], &lo)
+            let mut k: i32 = i
+            let mut literal_arm: i32 = 1
+            let mut going: i32 = 1
+            while going == 1 {
+                let mut v: i64 = 0
+                let e: i32 = rf_int_lit(src, k, n, &v)
+                if e == k {
+                    literal_arm = 0
+                    going = 0
+                } else {
+                    if count > 0 and v >= lo and v < lo + (count as i64) {
+                        covered[top * RF_DOMAIN + ((v - lo) as i32)] = 1
+                    }
+                    k = rf_skip_ws(src, e, n)
+                    if k < n and src[k] == 124 {
+                        k = rf_skip_ws(src, k + 1, n)
+                    } else {
+                        going = 0
+                    }
+                }
+            }
+            if literal_arm == 0 or k + 1 >= n or src[k] != 61 or src[k + 1] != 62 {
+                # Another kind of arm: the match keeps the arms it has.
+                m_open[top] = 1
+            }
+        }
+        if rf_is_ident(c) == 1 and (i == 0 or rf_is_ident(src[i - 1] as i32) == 0) and rf_is_digit(c) == 0 {
+            let e: i32 = rf_ident_end(src, i, n)
+            let was_start: i32 = stmt_start
+            stmt_start = 0
+            arg_start = 0
+            # A function header: its refined parameters and return type.
+            if e - i == 8 and rf_at_kw(src, i, n, "function") == 1 {
+                let ns: i32 = rf_skip_ws(src, e, n)
+                let mut ret: i32 = 0 - 1
+                let count: i32 = rf_read_header(t, src, ns, n, &params[0], &pname[0], &ret)
+                n_var = 0
+                cur_ret = ret
+                let mut p: i32 = 0
+                while p < count {
+                    if params[p] >= 0 and n_var < RF_MAX_VARS {
+                        var_s[n_var] = pname[2 * p]
+                        var_e[n_var] = pname[2 * p + 1]
+                        var_k[n_var] = params[p]
+                        n_var = n_var + 1
+                    }
+                    p = p + 1
+                }
+                # The name is copied here so it is not read as a call.
+                o = rf_put_span(out, o, cap, src, i, rf_ident_end(src, ns, n))
+                i = rf_ident_end(src, ns, n)
+                continue
+            }
+            # `let [mut] x: T = value [else { ... }]` for a refined T.
+            if e - i == 3 and rf_at_kw(src, i, n, "let") == 1 {
+                let mut ns: i32 = rf_skip_ws(src, e, n)
+                let mut is_mut: i32 = 0
+                if rf_at_kw(src, ns, n, "mut") == 1 {
+                    is_mut = 1
+                    ns = rf_skip_ws(src, ns + 3, n)
+                }
+                let ne: i32 = rf_ident_end(src, ns, n)
+                let colon: i32 = rf_skip_ws(src, ne, n)
+                if ne > ns and colon < n and src[colon] == 58 {
+                    let ts: i32 = rf_skip_ws(src, colon + 1, n)
+                    let te: i32 = rf_ident_end(src, ts, n)
+                    let k: i32 = rf_find_type(t, src, ts, te)
+                    let eq: i32 = rf_skip_ws(src, te, n)
+                    if k >= 0 and n_var < RF_MAX_VARS {
+                        var_s[n_var] = ns
+                        var_e[n_var] = ne
+                        var_k[n_var] = k
+                        n_var = n_var + 1
+                    }
+                    if k >= 0 and eq + 1 < n and src[eq] == 61 and src[eq + 1] != 61 {
+                        let vs: i32 = rf_skip_ws(src, eq + 1, n)
+                        let at_else: i32 = rf_find_else(src, vs, n)
+                        if at_else >= 0 {
+                            if n_le >= RF_MAX_DEPTH {
+                                puts("flowc: a checked conversion with an else block is nested too deep")
+                                bad = 1
+                                continue
+                            }
+                            le_else[n_le] = at_else
+                            le_depth[n_le] = 0 - 1
+                            le_k[n_le] = k
+                            le_local[n_le] = locals
+                            le_ns[n_le] = ns
+                            le_ne[n_le] = ne
+                            le_mut[n_le] = is_mut
+                            n_le = n_le + 1
+                            o = rf_puts(out, o, cap, "let rf_c")
+                            o = rf_put_int(out, o, cap, locals as i64)
+                            o = rf_puts(out, o, cap, ": ")
+                            o = rf_put_base(t, out, o, cap, src, k)
+                            o = rf_puts(out, o, cap, " = ")
+                            locals = locals + 1
+                            i = vs
+                            continue
+                        }
+                        let mut v: i64 = 0
+                        let le: i32 = rf_int_lit(src, vs, n, &v)
+                        if le > vs and rf_code_end(src, le, n) == le {
+                            o = rf_put_span(out, o, cap, src, i, vs)
+                            let w: i32 = rf_put_literal(t, out, o, cap, src, k, v, line)
+                            if w == 0 - 2 {
+                                bad = 1
+                            } else {
+                                o = w
+                            }
+                            i = le
+                            continue
+                        }
+                    }
+                }
+                o = rf_put_span(out, o, cap, src, i, e)
+                i = e
+                continue
+            }
+            # `return 5` in a function that returns a refined type.
+            if e - i == 6 and cur_ret >= 0 and rf_at_kw(src, i, n, "return") == 1 {
+                let vs: i32 = rf_skip_ws(src, e, n)
+                let mut v: i64 = 0
+                let le: i32 = rf_int_lit(src, vs, n, &v)
+                let after: i32 = rf_skip_ws(src, le, n)
+                if le > vs and (after >= n or src[after] == 10 or src[after] == 125 or src[after] == 35) {
+                    o = rf_put_span(out, o, cap, src, i, vs)
+                    let w: i32 = rf_put_literal(t, out, o, cap, src, cur_ret, v, line)
+                    if w == 0 - 2 {
+                        bad = 1
+                    } else {
+                        o = w
+                    }
+                    i = le
+                    continue
+                }
+                o = rf_put_span(out, o, cap, src, i, e)
+                i = e
+                continue
+            }
+            # `match m {` for a refined m: the base type is matched.
+            if e - i == 5 and rf_at_kw(src, i, n, "match") == 1 {
+                let ms: i32 = rf_skip_ws(src, e, n)
+                let me: i32 = rf_ident_end(src, ms, n)
+                let brace: i32 = rf_skip_ws(src, me, n)
+                let mut k: i32 = 0 - 1
+                let mut v: i32 = n_var - 1
+                while v >= 0 and k < 0 {
+                    if rf_span_eq(src, ms, me, var_s[v], var_e[v]) == 1 {
+                        k = var_k[v]
+                    }
+                    v = v - 1
+                }
+                if k >= 0 and brace < n and src[brace] == 123 {
+                    if n_match >= RF_MAX_DEPTH {
+                        puts("flowc: match over a refined value is nested too deep")
+                        bad = 1
+                        continue
+                    }
+                    let mut z: i32 = 0
+                    while z < RF_DOMAIN {
+                        covered[n_match * RF_DOMAIN + z] = 0
+                        z = z + 1
+                    }
+                    m_depth[n_match] = depth + 1
+                    m_k[n_match] = k
+                    m_open[n_match] = 0
+                    m_line[n_match] = line
+                    n_match = n_match + 1
+                    o = rf_puts(out, o, cap, "match (")
+                    o = rf_put_span(out, o, cap, src, ms, me)
+                    o = rf_puts(out, o, cap, " as ")
+                    o = rf_put_base(t, out, o, cap, src, k)
+                    o = rf_puts(out, o, cap, ") {")
+                    depth = depth + 1
+                    stmt_start = 1
+                    i = brace + 1
+                    continue
+                }
+                o = rf_put_span(out, o, cap, src, i, e)
+                i = e
+                continue
+            }
+            # `default` or `_` as an arm keeps the match as written.
+            if was_start == 1 and n_match > 0 and m_depth[n_match - 1] == depth {
+                m_open[n_match - 1] = 1
+            }
+            # `Month.is(` and `Month.of(`.
+            let k: i32 = rf_find_type(t, src, i, e)
+            if k >= 0 and e + 3 < n and src[e] == 46 and src[e + 3] == 40 {
+                let is_is: i32 = rf_span_is(src, e + 1, e + 3, "is")
+                let is_of: i32 = rf_span_is(src, e + 1, e + 3, "of")
+                if is_is == 1 or is_of == 1 {
+                    o = rf_put_span(out, o, cap, src, i, e)
+                    o = rf_put(out, o, cap, 95)
+                    o = rf_put_span(out, o, cap, src, e + 1, e + 3)
+                    i = e + 3
+                    continue
+                }
+            }
+            # A call to a function with refined parameters.
+            let f: i32 = rf_find_fn(t, src, i, e)
+            if f >= 0 and e < n and src[e] == 40 and n_call < RF_MAX_DEPTH {
+                call_fn[n_call] = f
+                call_pd[n_call] = pd + 1
+                call_arg[n_call] = 0
+                n_call = n_call + 1
+                o = rf_put_span(out, o, cap, src, i, e + 1)
+                pd = pd + 1
+                arg_start = 1
+                i = e + 1
+                continue
+            }
+            o = rf_put_span(out, o, cap, src, i, e)
+            i = e
+            continue
+        }
+        stmt_start = 0
+        if c != 45 {
+            arg_start = 0
+        }
+        o = rf_put(out, o, cap, src[i])
+        i = i + 1
+    }
+    free(covered)
+    if bad == 1 {
+        return 0 - 2
+    }
+    return o
+}
+
+# 1 when some line of src declares a refinement type.
+function rf_any(src: ptr<u8>, n: i32) -> i32 {
+    let mut i: i32 = 0
+    while i + 6 < n {
+        # ` where ` on a line that starts with `type ` or `export type `.
+        if src[i] == 32 and src[i + 1] == 119 and src[i + 2] == 104 and src[i + 3] == 101 and src[i + 4] == 114 and src[i + 5] == 101 and src[i + 6] == 32 {
+            let mut s: i32 = i
+            while s > 0 and src[s - 1] != 10 {
+                s = s - 1
+            }
+            if rf_at_kw(src, s, n, "type") == 1 or rf_at_kw(src, s, n, "export") == 1 {
+                return 1
+            }
+        }
+        i = i + 1
+    }
+    return 0
+}
+
+# Expand the refinement types of one file in place. Returns the new length,
+# or -1 when the result does not fit or a check failed.
+export function flowc_refine_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> i32 {
+    if rf_any(src, n) == 0 {
+        return n
+    }
+    let mut t: RfTable = RfTable {
+        ty: malloc((RF_MAX_TYPES * RF_TY_W * 4) as i64) as ptr<i32>,
+        n_ty: 0,
+        fnr: malloc((RF_MAX_FUNCS * RF_FN_W * 4) as i64) as ptr<i32>,
+        n_fn: 0
+    }
+    rf_scan(&t, src, n)
+    let mut m: i32 = n
+    if t.n_ty > 0 {
+        let out: ptr<u8> = malloc(cap as i64)
+        m = rf_rewrite(&t, src, n, out, cap)
+        if m >= 0 {
+            let mut i: i32 = 0
+            while i < m {
+                src[i] = out[i]
+                i = i + 1
+            }
+            src[m] = 0
+        } else {
+            if m == 0 - 1 {
+                puts("flowc: the source is too large to expand its refinement types")
+            }
+            m = 0 - 1
+        }
+        free(out)
+    }
+    free(t.ty as ptr<u8>)
+    free(t.fnr as ptr<u8>)
+    return m
+}

@@ -83,7 +83,7 @@ questions are in [Questions.md](../../docs/project/Questions.md).
 | Blood | In the port |
 | --- | --- |
 | `@derive(http.Api)` on a `service` | `@derive(Url)` on a struct that holds the path fields |
-| `type Month = u8 where ...` rejects `quarter(13)` at compile time | A `distinct type` with a checked constructor. The literal is accepted, and the `match` keeps a `default` |
+| `type Month = u8 where ...` rejects `quarter(13)` at compile time | The same declaration, and the same rejection. A plain `u8` becomes a `Month` through `let m: Month = n else { }`, where Blood narrows it inside an `if`. `Option<Month>` is not one byte |
 | `Option<T>`, `let .Some(d) = ... else` | `enum Option<T> { None, Some(T) }` declared in the file, and `let Option.Some(d) = ... else { }`. The standard library has no generic `Option` yet |
 | `all { }`, `race { }`, `race_ok { }`, `scope { fork { } }` | `tasks_run` with a rule. A task is a plan the runner executes |
 | `layer` with fields and parameters | A `capability` with its state in module statics |
