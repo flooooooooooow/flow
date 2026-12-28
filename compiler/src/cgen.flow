@@ -4164,6 +4164,8 @@ function flowc_cgen_generic_field_type(arena: AstArena, src: ptr<u8>, st: i32, b
     return ft
 }
 
+let mut cgen_field_base_depth: i32 = 0
+
 function flowc_cgen_expr_type_node(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) -> i32 {
     if id == AST_NONE {
         return AST_NONE
@@ -4197,6 +4199,14 @@ function flowc_cgen_expr_type_node(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8
     }
     if kind == AST_FIELD_ACCESS {
         let mut bt: i32 = flowc_cgen_expr_type_node(w, arena, src, arena.nodes[id].a)
+        if bt == AST_NONE and arena.nodes[arena.nodes[id].a].kind == AST_IDENT and cgen_field_base_depth < 8 {
+            # The base is a `let` with no annotation: `let q = p` then
+            # `q.second`. Its value gives the type. The counter ends a
+            # `let` whose value reads the name it declares.
+            cgen_field_base_depth = cgen_field_base_depth + 1
+            bt = flowc_cgen_infer_value_type(w, arena, src, arena.nodes[id].a, 0)
+            cgen_field_base_depth = cgen_field_base_depth - 1
+        }
         if bt == AST_NONE {
             return AST_NONE
         }
