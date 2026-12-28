@@ -18,7 +18,7 @@ import .parser {
 import .fileio { flowc_read_file, flowc_src_cap, flowc_ast_cap }
 import .resolve {
     flowc_expand_for_mlir_in_place, flowc_resolve_project_root, flowc_resolve_dirname,
-    flowc_resolve_module_import,
+    flowc_resolve_module_import, flowc_resolve_generic_decls, flowc_resolve_infer_below,
     flowc_resolve_record_dep
 }
 import .typecheck {
@@ -256,6 +256,35 @@ function mb_resolve(b: ptr<MlirBundle>, arena: AstArena, src: ptr<u8>, imp: i32,
     return ok
 }
 
+# The generic declarations of each visited module, so a module that imports
+# `struct Box<T>` or `function unwrap<T>` gets the type arguments of its
+# bare `Box { ... }` and `unwrap(b)` written out, as flowc_xgen_apply in
+# resolve.flow does for the C bundle. mb_tpl_off[k] and mb_tpl_size[k] give
+# module k's part of mb_tpl.
+const MB_TPL_CAP: i32 = 524288
+const MB_DIRECT_CAP: i32 = 64
+let mut mb_tpl: ptr<u8> = null
+let mut mb_tpl_len: i32 = 0
+let mut mb_tpl_off: ptr<i32> = null
+let mut mb_tpl_size: ptr<i32> = null
+
+function mb_tpl_reset() -> void {
+    if mb_tpl == null {
+        mb_tpl = malloc(MB_TPL_CAP as i64)
+        mb_tpl_off = malloc((MB_MAX_MODS as i64) * 4) as ptr<i32>
+        mb_tpl_size = malloc((MB_MAX_MODS as i64) * 4) as ptr<i32>
+    }
+    mb_tpl_len = 0
+    if mb_tpl_off != null and mb_tpl_size != null {
+        let mut i: i32 = 0
+        while i < MB_MAX_MODS {
+            mb_tpl_off[i] = 0
+            mb_tpl_size[i] = 0
+            i = i + 1
+        }
+    }
+}
+
 # Python _resolve_recursive: imports first (in order), then the module.
 function mb_visit(b: ptr<MlirBundle>, k: i32) {
     if b[0].err != 0 or b[0].state[k] != 0 {
@@ -295,6 +324,11 @@ function mb_visit(b: ptr<MlirBundle>, k: i32) {
     mb_zero(dir, MB_PATH)
     flowc_resolve_dirname(path, dir, MB_PATH)
     let dep: ptr<u8> = malloc(MB_PATH as i64)
+    let direct: ptr<i32> = malloc((MB_DIRECT_CAP as i64) * 4) as ptr<i32>
+    let direct_at: ptr<i32> = malloc((MB_DIRECT_CAP as i64) * 4) as ptr<i32>
+    let seg_end: ptr<i32> = malloc((MB_DIRECT_CAP as i64) * 4) as ptr<i32>
+    let seg_imp: ptr<i32> = malloc((MB_DIRECT_CAP as i64) * 4) as ptr<i32>
+    let mut ndirect: i32 = 0
     let mut item: i32 = p.arena.nodes[root].a
     while item != AST_NONE and b[0].err == 0 {
         if p.arena.nodes[item].kind == AST_IMPORT {
@@ -320,6 +354,11 @@ function mb_visit(b: ptr<MlirBundle>, k: i32) {
                 let d: i32 = mb_module(b, dep)
                 if d >= 0 {
                     mb_visit(b, d)
+                    if direct != null and direct_at != null and ndirect < MB_DIRECT_CAP {
+                        direct[ndirect] = d
+                        direct_at[ndirect] = p.arena.nodes[item].start
+                        ndirect = ndirect + 1
+                    }
                 }
             }
         }
@@ -327,7 +366,55 @@ function mb_visit(b: ptr<MlirBundle>, k: i32) {
     }
     free(dep)
     free(dir)
+    let tpl_ok: bool = mb_tpl != null and mb_tpl_off != null and mb_tpl_size != null and k >= 0 and k < MB_MAX_MODS
+    if tpl_ok and b[0].err == 0 {
+        mb_tpl_off[k] = mb_tpl_len
+        mb_tpl_len = flowc_resolve_generic_decls(p.arena, root, src, n, mb_tpl, MB_TPL_CAP, mb_tpl_len)
+        mb_tpl_size[k] = mb_tpl_len - mb_tpl_off[k]
+    }
     flowc_parser_free(p)
+    # Type arguments this module leaves to a generic declaration of one of
+    # its direct imports.
+    if tpl_ok and b[0].err == 0 and direct != null and direct_at != null and seg_end != null and seg_imp != null {
+        let mut m: i32 = n
+        let mut nseg: i32 = 0
+        let mut di: i32 = 0
+        while di < ndirect {
+            let d: i32 = direct[di]
+            if d != k and d >= 0 and d < MB_MAX_MODS and mb_tpl_size[d] > 0 and m + mb_tpl_size[d] + 2 < cap {
+                let mut ti: i32 = 0
+                while ti < mb_tpl_size[d] {
+                    src[m + ti] = mb_tpl[mb_tpl_off[d] + ti]
+                    ti = ti + 1
+                }
+                m = m + mb_tpl_size[d]
+                seg_end[nseg] = m
+                seg_imp[nseg] = direct_at[di]
+                nseg = nseg + 1
+            }
+            di = di + 1
+        }
+        if m > n {
+            src[m] = 0
+            let grown: i32 = flowc_resolve_infer_below(src, m, cap, n, seg_end, seg_imp, nseg)
+            if grown > m {
+                n = n + (grown - m)
+            }
+            src[n] = 0
+        }
+    }
+    if direct != null {
+        free(direct as ptr<u8>)
+    }
+    if direct_at != null {
+        free(direct_at as ptr<u8>)
+    }
+    if seg_end != null {
+        free(seg_end as ptr<u8>)
+    }
+    if seg_imp != null {
+        free(seg_imp as ptr<u8>)
+    }
     if b[0].err == 0 {
         if b[0].norder >= MB_MAX_MODS {
             b[0].err = 1
@@ -473,6 +560,7 @@ export function flowc_mlir_emit_program(in_path: string, out: ptr<u8>, out_cap: 
     }
     let rk: i32 = mb_module(b, rootp)
     free(rootp)
+    mb_tpl_reset()
     mb_visit(b, rk)
     if mb.err != 0 {
         return 0 - 1
