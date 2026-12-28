@@ -1,4 +1,4 @@
-# expect: 'Vec2' names a type, and this file also declares a variable with that name
+# expect: 'Vec2' names a type, and this file also declares a variable with that name; rename the variable to write Vec2.new(...)
 struct Vec2 {
     x: i32
 }
