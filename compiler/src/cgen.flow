@@ -4392,7 +4392,11 @@ function flowc_cgen_infer_value_type(w: ptr<CgenBuf>, arena: AstArena, src: ptr<
         return AST_NONE
     }
     if arena.nodes[ty].a != AST_NONE and flowc_cgen_span_is(src, arena.nodes[ty].name_start, arena.nodes[ty].name_end, "ptr") == 0 {
-        return AST_NONE
+        # A generic struct at concrete types, `Box<i32>`, is a type a `let`
+        # can take. One that still names a type parameter is not.
+        if flowc_cgen_generic_struct(arena, src, arena.nodes[ty].name_start, arena.nodes[ty].name_end) == AST_NONE or flowc_cgen_type_is_open(arena, src, ty) == 1 {
+            return AST_NONE
+        }
     }
     if arena.nodes[ty].name_end <= arena.nodes[ty].name_start {
         return AST_NONE
