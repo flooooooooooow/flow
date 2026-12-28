@@ -1,0 +1,37 @@
+# std.simd: U8x32, a block of 32 bytes.
+
+import "stdlib/simd.flow"
+
+function main() -> i32 {
+    let text: ptr<u8> = "abcdefghijklmnopqrstuvwxyz012345-tail" as ptr<u8>
+    let block: U8x32 = u8x32_load(text)
+    if block.b[0] != 97 or block.b[31] != 53 { return 1 }
+
+    # eq and any: a byte in the block, and one that is past it.
+    if !u8x32_any(u8x32_eq(block, u8x32_splat(97))) { return 2 }
+    if !u8x32_any(u8x32_eq(block, u8x32_splat(53))) { return 3 }
+    if u8x32_any(u8x32_eq(block, u8x32_splat(45))) { return 4 }
+
+    # first and count.
+    if u8x32_first(u8x32_eq(block, u8x32_splat(100))) != 3 { return 5 }
+    if u8x32_first(u8x32_eq(block, u8x32_splat(33))) != 32 { return 6 }
+    let digits: U8x32 = u8x32_lt(block, u8x32_splat(97))
+    if u8x32_count(digits) != 6 { return 7 }
+    if u8x32_first(digits) != 26 { return 8 }
+
+    # and, or, all.
+    let letters: U8x32 = u8x32_lt(u8x32_splat(96), block)
+    if u8x32_count(letters) != 26 { return 9 }
+    if u8x32_any(u8x32_and(letters, digits)) { return 10 }
+    if !u8x32_all(u8x32_or(letters, digits)) { return 11 }
+    if u8x32_all(letters) { return 12 }
+    if !u8x32_all(u8x32_eq(block, block)) { return 13 }
+
+    # store writes the block back.
+    let mut out: array<u8, 32>
+    u8x32_store(u8x32_splat(7), &out[0])
+    if out[0] != 7 or out[31] != 7 { return 14 }
+    u8x32_store(block, &out[0])
+    if out[0] != 97 or out[25] != 122 or out[31] != 53 { return 15 }
+    return 0
+}

@@ -1,0 +1,107 @@
+# std.simd: 32 bytes at a time.
+#
+# U8x32 is a block of 32 bytes. Each operation is a fixed loop over the
+# block, which the C compiler turns into vector instructions: on arm64 a
+# compare of two blocks is two `cmeq` over 16 bytes each.
+#
+#   u8x32_load(p)      the 32 bytes at p
+#   u8x32_splat(x)     32 copies of x
+#   u8x32_eq(a, b)     255 where the bytes are equal, 0 elsewhere
+#   u8x32_lt(a, b)     255 where a's byte is below b's
+#   u8x32_and, _or     byte by byte
+#   u8x32_any(m)       true when some byte is set
+#   u8x32_all(m)       true when every byte is set
+#   u8x32_count(m)     how many bytes are set
+#   u8x32_first(m)     the index of the first set byte, or 32
+#   u8x32_store(v, p)  write the block to p
+
+export struct U8x32 {
+    b: [u8; 32]
+}
+
+export function u8x32_load(p: ptr<u8>) -> U8x32 {
+    let mut v: U8x32
+    for i in 0 to 32 {
+        v.b[i] = p[i]
+    }
+    return v
+}
+
+export function u8x32_store(v: U8x32, p: ptr<u8>) -> void {
+    for i in 0 to 32 {
+        p[i] = v.b[i]
+    }
+}
+
+export function u8x32_splat(x: u8) -> U8x32 {
+    let mut v: U8x32
+    for i in 0 to 32 {
+        v.b[i] = x
+    }
+    return v
+}
+
+export function u8x32_eq(a: U8x32, b: U8x32) -> U8x32 {
+    let mut m: U8x32
+    for i in 0 to 32 {
+        m.b[i] = if a.b[i] == b.b[i] { 255 } else { 0 }
+    }
+    return m
+}
+
+export function u8x32_lt(a: U8x32, b: U8x32) -> U8x32 {
+    let mut m: U8x32
+    for i in 0 to 32 {
+        m.b[i] = if a.b[i] < b.b[i] { 255 } else { 0 }
+    }
+    return m
+}
+
+export function u8x32_and(a: U8x32, b: U8x32) -> U8x32 {
+    let mut m: U8x32
+    for i in 0 to 32 {
+        m.b[i] = a.b[i] & b.b[i]
+    }
+    return m
+}
+
+export function u8x32_or(a: U8x32, b: U8x32) -> U8x32 {
+    let mut m: U8x32
+    for i in 0 to 32 {
+        m.b[i] = a.b[i] | b.b[i]
+    }
+    return m
+}
+
+export function u8x32_any(m: U8x32) -> bool {
+    let mut hit: u8 = 0
+    for i in 0 to 32 {
+        hit = hit | m.b[i]
+    }
+    return hit != 0
+}
+
+export function u8x32_all(m: U8x32) -> bool {
+    let mut keep: u8 = 255
+    for i in 0 to 32 {
+        keep = keep & m.b[i]
+    }
+    return keep == 255
+}
+
+export function u8x32_count(m: U8x32) -> i32 {
+    let mut n: i32 = 0
+    for i in 0 to 32 {
+        n = n + (if m.b[i] != 0 { 1 } else { 0 })
+    }
+    return n
+}
+
+export function u8x32_first(m: U8x32) -> i32 {
+    for i in 0 to 32 {
+        if m.b[i] != 0 {
+            return i
+        }
+    }
+    return 32
+}

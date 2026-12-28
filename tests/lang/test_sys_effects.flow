@@ -5,6 +5,11 @@
 
 import "stdlib/sys.flow"
 
+extern {
+    function getenv(name: string) -> ptr<u8>
+    function remove(path: string) -> i32
+}
+
 function save(path: string, body: string) -> i32 with Fs, Clock, Stdio {
     let err: i32 = Fs.write_atomic(path, body)
     if err == IO_OK {
@@ -61,6 +66,25 @@ function main() -> i32 {
     fs_reset()
     handle Fs with MemFs {
         if !same(Fs.read_text("/note"), "") { fail = 16 }
+    }
+    if fail != 0 { return fail }
+
+    # The real file system: an atomic write is read back, leaves no temp
+    # file, and a missing file reads as empty.
+    let tmpdir: ptr<u8> = getenv("TMPDIR")
+    let dir: string = if tmpdir == null { "/tmp" } else { tmpdir as string }
+    let path: string = dir + "/flow_test_sys_effects.txt"
+    handle Fs, Clock, Stdio with SystemFs, SystemClock, CaptureStdio {
+        if save(path, "on disk") != IO_OK { fail = 18 }
+        if !same(Fs.read_text(path), "on disk") { fail = 19 }
+        if !same(Fs.read_text(path + ".tmp"), "") { fail = 20 }
+        if Fs.write(path, "again") != IO_OK { fail = 21 }
+        if !same(Fs.read_text(path), "again") { fail = 22 }
+    }
+    remove(path)
+    if fail != 0 { return fail }
+    handle Fs with SystemFs {
+        if !same(Fs.read_text(path), "") { fail = 23 }
     }
     if fail != 0 { return fail }
 

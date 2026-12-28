@@ -24,6 +24,9 @@ extern {
     function fopen(path: string, mode: string) -> ptr<void>
     function fputs(s: string, f: ptr<void>) -> i32
     function fclose(f: ptr<void>) -> i32
+    function fread(buf: ptr<u8>, size: i64, count: i64, fp: ptr<void>) -> i64
+    function fseek(fp: ptr<void>, offset: i64, whence: i32) -> i32
+    function ftell(fp: ptr<void>) -> i64
     function rename(old: string, new_path: string) -> i32
     function remove(path: string) -> i32
     function getenv(name: string) -> ptr<u8>
@@ -180,6 +183,26 @@ function sys_write(path: string, body: string) -> i32 {
     return IO_OK
 }
 
+# The whole file as text, or "" when it cannot be read.
+function sys_read(path: string) -> string {
+    let f: ptr<void> = fopen(path, "rb")
+    if f == null {
+        return ""
+    }
+    fseek(f, 0, 2)
+    let size: i64 = ftell(f)
+    fseek(f, 0, 0)
+    if size <= 0 {
+        fclose(f)
+        return ""
+    }
+    let buf: ptr<u8> = calloc(size + 1, 1) as ptr<u8>
+    let got: i64 = fread(buf, 1, size, f)
+    fclose(f)
+    buf[got as i32] = 0
+    return buf as string
+}
+
 export capability SystemFs {
     effect Fs,
     function write(path: string, body: string) -> i32 {
@@ -197,7 +220,7 @@ export capability SystemFs {
         return IO_OK
     },
     function read_text(path: string) -> string {
-        return ""
+        return sys_read(path)
     },
 }
 

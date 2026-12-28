@@ -1,1 +1,1 @@
-save_note: memory, simulated faults and the real disk all pass
+save_note: saved in memory, and a failed save kept the first note

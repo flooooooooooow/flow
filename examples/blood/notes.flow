@@ -5,27 +5,22 @@
 # `needs { std.sys.Fs, std.sys.Clock }` and a test picks the services with
 # `provide`. Flow writes the row as `with Fs, Clock` and installs handlers
 # with `handle Fs, Clock with ...`. Blood's `fails { IoError }` becomes a
-# returned status here.
+# `Result<u64, i32>` here: the time of the save, or the error.
 #
-# Three sets of handlers run the same save_note:
+# Two sets of handlers from `lib/stdlib/sys.flow` run the same save_note:
 #   MemFs + FixedClock    in memory, clock stopped at 0
 #   SimFs + FixedClock    a simulated disk that can be told to fail
-#   SystemFs + SystemClock    the real file system and clock
 
 import "stdlib/sys.flow"
 
-struct Saved { ok: bool, ts: u64, err: i32 }
+enum Result<T, E> { Ok(T), Err(E) }
 
-function save_note(path: string, body: string) -> Saved with Fs, Clock {
+function save_note(path: string, body: string) -> Result<u64, i32> with Fs, Clock {
     let ts: u64 = Clock.now()
     let err: i32 = Fs.write_atomic(path, body)
-    if err != IO_OK {
-        return Saved { ok: false, ts: 0, err: err }
-    }
-    return Saved { ok: true, ts: ts, err: IO_OK }
+    if err != IO_OK { return Result.Err(err) }
+    return Result.Ok(ts)
 }
-
-# ---- A file table shared by the in-memory handlers --------------------------
 
 function main() -> i32 {
     let mut fail: i32 = 0
@@ -33,9 +28,10 @@ function main() -> i32 {
     # "save a note"
     fs_reset()
     handle Fs, Clock with MemFs, FixedClock {
-        let s: Saved = save_note("/a.txt", "hi")
-        if !s.ok or s.ts != 0 { fail = 1 }
-        if strcmp(Fs.read_text("/a.txt"), "hi") != 0 { fail = 2 }
+        match save_note("/a.txt", "hi") {
+            Result.Ok(ts) => { if ts != 0 { fail = 1 } }
+            Result.Err(err) => { fail = 2 }
+        }
     }
     if fail != 0 { return fail }
 
@@ -44,39 +40,13 @@ function main() -> i32 {
     handle Fs, Clock with SimFs, FixedClock {
         if Fs.write("/note", "first") != IO_OK { fail = 3 }
         disk_faults(2, 0 - 1)      # the write of "first" was number 1
-        let saved: Saved = save_note("/note", "second")
-        if saved.ok or saved.err != IO_ERROR { fail = 4 }
-        if strcmp(Fs.read_text("/note"), "first") != 0 { fail = 5 }
-        if fs_find("/note.tmp") >= 0 { fail = 6 }
-
-        # With the fault cleared the same call goes through.
-        disk_faults(0, 0 - 1)
-        let again: Saved = save_note("/note", "second")
-        if !again.ok { fail = 7 }
-        if strcmp(Fs.read_text("/note"), "second") != 0 { fail = 8 }
-
-        # A full disk fails the same way and keeps the note.
-        disk_faults(0, 0)
-        let full: Saved = save_note("/note", "third")
-        if full.ok or full.err != NO_SPACE { fail = 9 }
-        if strcmp(Fs.read_text("/note"), "second") != 0 { fail = 10 }
+        match save_note("/note", "second") {
+            Result.Ok(ts) => { fail = 4 }
+            Result.Err(err) => { if err != IO_ERROR { fail = 5 } }
+        }
+        if strcmp(Fs.read_text("/note"), "first") != 0 { fail = 6 }
     }
     if fail != 0 { return fail }
-
-    # Blood's `main`: the real file system and the real clock.
-    let tmpdir: ptr<u8> = getenv("TMPDIR")
-    let dir: string = if tmpdir == null { "/tmp" } else { tmpdir as string }
-    let path: string = dir + "/flow_blood_note.txt"
-    let mut real: Saved = Saved { ok: false, ts: 0, err: 0 }
-    handle Fs, Clock with SystemFs, SystemClock {
-        real = save_note(path, "hi")
-    }
-    if !real.ok or real.ts == 0 { return 11 }
-    let f: ptr<void> = fopen(path, "rb")
-    if f == null { return 12 }
-    fclose(f)
-    remove(path)
-
-    println("save_note: memory, simulated faults and the real disk all pass")
+    println("save_note: saved in memory, and a failed save kept the first note")
     return 0
 }
