@@ -1,3 +1,2 @@
-total 12
-apps/plugins/SchurPhaser/tests/run.sh
+total 6
 plugins/SchurPhaser/tests/run.sh
