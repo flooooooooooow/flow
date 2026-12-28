@@ -1,12 +1,14 @@
-# image: decode PNG, PPM P6 and other formats to RGBA8.
+# image: decode PNG, JPEG, PPM P6 and other formats to RGBA8.
 #
-# PNG is decoded in Flow by image.png, with no native code. The other formats
-# stb_image reads (JPEG, BMP, GIF and more) still go through native/.
+# PNG and JPEG are decoded in Flow by image.png and image.jpeg, with no native
+# code. The other formats stb_image reads (BMP, GIF and more) still go through
+# native/.
 #
 #     import image.lib { image_alloc, image_decode, image_free, FlowImage }
 
 import .bytes { img_alloc_raw, img_free }
 import .png { img_png_is, img_png_decode }
+import .jpeg { img_jpeg_is, img_jpeg_decode }
 
 extern {
     function flow_image_decode_ppm(bytes: ptr<i8>, len: i64, w: ptr<i32>, h: ptr<i32>, out_rgba: ptr<i8>, out_cap: i64) -> i32
@@ -47,6 +49,8 @@ export function image_decode(bytes: ptr<i8>, len: i64, out_rgba: ptr<i8>, out_ca
     let mut rc: i32 = 0
     if img_png_is(bytes as ptr<u8>, len) {
         rc = img_png_decode(bytes as ptr<u8>, len, &w, &h, out_rgba as ptr<u8>, out_cap)
+    } elif img_jpeg_is(bytes as ptr<u8>, len) {
+        rc = img_jpeg_decode(bytes as ptr<u8>, len, &w, &h, out_rgba as ptr<u8>, out_cap)
     } else {
         rc = flow_image_decode(bytes, len, &w, &h, out_rgba, out_cap)
     }

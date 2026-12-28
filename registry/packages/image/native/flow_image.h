@@ -19,9 +19,9 @@ int32_t flow_image_decode_ppm(const uint8_t *bytes, int64_t len,
                               int32_t *w, int32_t *h,
                               uint8_t *out_rgba, int64_t out_cap);
 
-/* Decode an image (JPEG, BMP, GIF and the other stb_image formats) from
- * memory into RGBA8. The Flow side decodes PNG itself and does not call this
- * for PNG input.
+/* Decode an image (BMP, GIF and the other stb_image formats) from memory
+ * into RGBA8. The Flow side decodes PNG and JPEG itself and does not call
+ * this for either.
  * Requests 4 channels. Returns 0 on success, nonzero on error:
  *   1 = bad args
  *   2 = decode failed
