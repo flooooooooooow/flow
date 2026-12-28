@@ -49,7 +49,7 @@ import .sem_types {
     TK_VOID, TK_BOOL, TK_I8, TK_I16, TK_I32, TK_I64, TK_I128, TK_U8, TK_U16, TK_U32,
     TK_U64, TK_U128, TK_F32, TK_F64, TK_C64, TK_C128, TK_STRING, TK_STRUCT, TK_ARRAY,
     TK_SPAN, TK_POINTER, TK_FUNCTION, TK_NULL, TK_TYPE_ALIAS, TK_DISTINCT, TK_UNKNOWN,
-    sem_ty_mk, sem_ty_named, sem_ty_ptr, sem_ty_array, sem_ty_struct, sem_ty_unknown, sem_ty_kind, sem_ty_name,
+    sem_ty_mk, sem_ty_named, sem_ty_ptr, sem_ty_array, sem_ty_array_literal, sem_ty_settle, sem_ty_struct, sem_ty_unknown, sem_ty_kind, sem_ty_name,
     sem_ty_nparams, sem_ty_param, sem_ty_add_param, sem_ty_neffects, sem_ty_effect, sem_ty_add_effect, sem_ty_str, sem_ty_eq,
     sem_tk_is_int, sem_tk_is_float, sem_tk_is_numeric,
     sem_span_is_mutable, sem_is_span_type_name, sem_span_element_name, sem_format_span_type,
@@ -74,7 +74,7 @@ import .sem_model {
     DK_EFFECT, DK_CAPABILITY, DK_TRAIT, DK_IMPL, DK_CONST, DK_STATIC,
     SE_STRUCT, SE_ALIAS, SE_DISTINCT, SK_FUNCTION, SK_VARIABLE, SK_CONST, SK_TYPE,
     sem_new, sem_add_module, sem_set_mod, sem_nk, sem_na, sem_nb, sem_ncc, sem_nnext, sem_nival, sem_nstart, sem_nend,
-    sem_nname, sem_nname_is, sem_nlen, sem_row_of, sem_line_of, sem_col_of, sem_py_pos, sem_err, sem_warn, sem_err_truncate, sem_warn_truncate,
+    sem_nname, sem_nname_is, sem_nlen, sem_row_of, sem_line_of, sem_col_of, sem_py_pos, sem_err, sem_err_once, sem_warn, sem_err_truncate, sem_warn_truncate,
     sem_sym_new, sem_scope_define_global, sem_push_scope, sem_pop_scope, sem_scope_define, sem_define_var, sem_lookup,
     sem_sym_type, sem_sym_kind, sem_decl_add, sem_fi_new, sem_fi_add_param, sem_fi_param_name, sem_fi_param_type,
     sem_fi_nparams, sem_fi_attr, sem_fi_nattrs, sem_fi_has_attr, sem_fi_effect, sem_fi_neffects, sem_fi_ntparams,
@@ -723,6 +723,9 @@ function sem_collect_types(c: ptr<Sem>) {
             let mut v: i32 = sem_na(c, node)
             while v != AST_NONE {
                 let vname: string = name + "_" + sem_nname(c, v)
+                if sem_sm_has(c.enum_variant_owner, vname) {
+                    sem_err(c, "enum variant '" + vname + "' is defined by two enums; variant '" + sem_nname(c, v) + "' of '" + name + "' has the same name as a variant of another enum")
+                }
                 let s: i32 = sem_sym_new(c, vname, sem_tmk(c, TK_I32), SK_CONST)
                 sem_scope_define_global(c, s)
                 sem_sm_put(c.enum_variant_owner, vname, i)
@@ -852,6 +855,42 @@ function sem_function_effect_row(c: ptr<Sem>, name: string) -> ptr<SemStrVec> {
         return null
     }
     return sem_pv_get(c.function_effect_lists, k) as ptr<SemStrVec>
+}
+
+# An enum variant `V` of `E` is the global `E_V`. A function, type,
+# constant or static declared under that name collides with it: both are
+# emitted as one C name (#2184).
+function sem_check_enum_variant_collisions(c: ptr<Sem>) {
+    let mut i: i32 = 0
+    while i < sem_iv_len(c.d_kind) {
+        let k: i32 = sem_decl_kind(c, i)
+        if k != DK_ENUM and k != DK_IMPL {
+            let name: string = sem_decl_name(c, i)
+            let owner: i32 = sem_sm_get(c.enum_variant_owner, name)
+            if owner >= 0 {
+                sem_decl_enter(c, i)
+                sem_err(c, "'" + name + "' is declared, and is also a variant of enum '" + sem_decl_name(c, owner) + "'; rename the declaration")
+            }
+        }
+        i = i + 1
+    }
+}
+
+# 1 when a function is declared under `nm`, the name flowc gives the
+# instance of generic function `base` that a call `base<...>(...)` asks for.
+function sem_generic_call_collides(c: ptr<Sem>, base: string, nm: string) -> bool {
+    let tpl: i32 = sem_sm_get(c.generic_function_decls, base)
+    if tpl < 0 {
+        return false
+    }
+    let mut i: i32 = 0
+    while i < sem_sv_len(c.fi_name) {
+        if i != tpl and sem_iv_get(c.fi_node, i) != sem_iv_get(c.fi_node, tpl) and sem_s_eq(sem_sv_get(c.fi_name, i), nm) {
+            return true
+        }
+        i = i + 1
+    }
+    return false
 }
 
 function sem_collect_symbols(c: ptr<Sem>) {
@@ -2993,6 +3032,9 @@ function sem_check_call(c: ptr<Sem>, e: i32, stmt: i32) -> i32 {
         return sem_tmk(c, TK_I64)
     }
     let nm: string = sem_call_name(c, e)
+    if sem_nb(c, e) != AST_NONE and sem_generic_call_collides(c, sem_nname(c, e), nm) {
+        sem_err_once(c, "'" + nm + "' is declared, and is also the name flowc gives this instance of the generic function '" + sem_nname(c, e) + "'; rename the declaration")
+    }
     let sym: i32 = sem_lookup(c, nm)
     if sym >= 0 and sem_tkind(c, sem_sym_type(c, sym)) == TK_FUNCTION {
         let sty: i32 = sem_sym_type(c, sym)
@@ -3570,6 +3612,23 @@ function sem_check_lambda(c: ptr<Sem>, e: i32) -> i32 {
     return f
 }
 
+# The row type of a nested array literal: as long as its longest row. A
+# shorter row is padded with zeros, whether or not it is itself a literal.
+function sem_check_literal_rows(c: ptr<Sem>, e: i32, first: i32) -> i32 {
+    let mut size: i32 = sem_tsize(c, first)
+    if sem_nb(c, e) == AST_NONE and size != NO_SIZE {
+        let mut row: i32 = sem_nnext(c, sem_na(c, e))
+        while row != AST_NONE {
+            let rt: i32 = sem_infer_type_quiet(c, row)
+            if sem_tkind(c, rt) == TK_ARRAY and sem_tsize(c, rt) > size {
+                size = sem_tsize(c, rt)
+            }
+            row = sem_nnext(c, row)
+        }
+    }
+    return sem_ty_array_literal(c.t, sem_telem(c, first), size)
+}
+
 function sem_check_array_literal(c: ptr<Sem>, e: i32) -> i32 {
     let first: i32 = sem_na(c, e)
     let mut el: i32 = 0 - 1
@@ -3578,7 +3637,10 @@ function sem_check_array_literal(c: ptr<Sem>, e: i32) -> i32 {
     } else {
         el = sem_tmk(c, TK_I32)
     }
-    return sem_ty_array(c.t, el, sem_array_lit_len(c, e))
+    if sem_tkind(c, el) == TK_ARRAY {
+        el = sem_check_literal_rows(c, e, el)
+    }
+    return sem_ty_array_literal(c.t, el, sem_array_lit_len(c, e))
 }
 
 function sem_check_vector_literal(c: ptr<Sem>, e: i32) -> i32 {
@@ -5998,6 +6060,7 @@ export function sem_check_program(c: ptr<Sem>) {
     sem_check_string_escapes(c)
     sem_collect_types(c)
     sem_collect_symbols(c)
+    sem_check_enum_variant_collisions(c)
     sem_collect_lifetime_domains(c)
     sem_init_rt_summaries(c)
     sem_check_declarations(c)

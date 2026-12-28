@@ -19,7 +19,7 @@ func.return %v6 : i32
 func.func @umod(%arg0: i8, %arg1: i8) -> i8 {
 %v7 = arith.extui %arg0 : i8 to i32
 %v8 = arith.extui %arg1 : i8 to i32
-%v9 = arith.remui %v7, %v8 : i32
+%v9 = arith.remsi %v7, %v8 : i32
 %v10 = arith.trunci %v9 : i32 to i8
 func.return %v10 : i8
 }

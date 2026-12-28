@@ -13,6 +13,7 @@ extern {
 }
 
 const BOOL_TYPE: i32 = 2
+const USAGE: string = "expected adequacy PRE POST, compose PRE GUARANTEE NEXT_PRE, refines PRE REFERENCE_POST CANDIDATE_POST, or refines REFERENCE_PRE REFERENCE_POST CANDIDATE_PRE CANDIDATE_POST"
 
 
 function unsupported(reason: string) -> i32 {
@@ -24,10 +25,11 @@ function parse_clause(text: string, domain: ptr<Domain>, clause: ptr<Expression>
     return parse_expression(text, domain, clause) && clause.result_type == BOOL_TYPE
 }
 
-function check(pre: ptr<Expression>, relation: ptr<Expression>, next: ptr<Expression>, mode: string) -> i32 {
+function check(pre: ptr<Expression>, relation: ptr<Expression>, next: ptr<Expression>, candidate_pre: ptr<Expression>, mode: string) -> i32 {
     let compose: bool = mode == "compose"
     let refines: bool = mode == "refines"
     let mut values: [i32; 2]
+    let mut reference_admitted: i32 = 0
     let mut admitted: i32 = 0
     let mut permitted: i32 = 0
     let mut input: i32 = 0
@@ -39,12 +41,24 @@ function check(pre: ptr<Expression>, relation: ptr<Expression>, next: ptr<Expres
             return 1
         }
         if accepts == 1 {
+            reference_admitted = reference_admitted + 1
+        }
+        let admitted_by_candidate: i32 = if refines { evaluate(candidate_pre, &values[0]) } else { accepts }
+        if admitted_by_candidate < 0 {
+            let _printed: i32 = printf("refuted: undefined candidate PRE x0=%d\n", input)
+            return 1
+        }
+        if accepts == 1 && admitted_by_candidate == 0 {
+            let _printed: i32 = printf("refuted: candidate PRE false x0=%d\n", input)
+            return 1
+        }
+        if admitted_by_candidate == 1 {
             admitted = admitted + 1
             let mut first: i32 = -1
             let mut output: i32 = 0
             while output < BYTE {
                 values[1] = output
-                let allows: i32 = evaluate(relation, &values[0])
+                let allows: i32 = if accepts == 1 { evaluate(relation, &values[0]) } else { 0 }
                 if allows < 0 {
                     let _printed: i32 = printf("refuted: undefined %s x0=%d x1=%d\n", (if compose { "GUARANTEE" } else { "POST" }), input, output)
                     return 1
@@ -55,7 +69,7 @@ function check(pre: ptr<Expression>, relation: ptr<Expression>, next: ptr<Expres
                         let _printed: i32 = printf("refuted: undefined candidate POST x0=%d x1=%d\n", input, output)
                         return 1
                     }
-                    if candidate == 1 && allows == 0 {
+                    if accepts == 1 && candidate == 1 && allows == 0 {
                         let _printed: i32 = printf("refuted: candidate permits an excluded output x0=%d x1=%d\n", input, output)
                         return 1
                     }
@@ -90,7 +104,7 @@ function check(pre: ptr<Expression>, relation: ptr<Expression>, next: ptr<Expres
         }
         input = input + 1
     }
-    if admitted == 0 {
+    if reference_admitted == 0 {
         let _printed: i32 = printf("refuted: vacuous PRE\n")
         return 1
     }
@@ -101,12 +115,14 @@ function check(pre: ptr<Expression>, relation: ptr<Expression>, next: ptr<Expres
 function main() -> i32 {
     let argc: i32 = proc_argc()
     if argc < 2 {
-        return unsupported("expected adequacy PRE POST, compose PRE GUARANTEE NEXT_PRE, or refines PRE REFERENCE_POST CANDIDATE_POST")
+        return unsupported(USAGE)
     }
     let mode: string = proc_argv(1)
     let compose: bool = mode == "compose"
-    if !((compose || mode == "refines") && argc == 5) && !(mode == "adequacy" && argc == 4) {
-        return unsupported("expected adequacy PRE POST, compose PRE GUARANTEE NEXT_PRE, or refines PRE REFERENCE_POST CANDIDATE_POST")
+    let refines: bool = mode == "refines"
+    let separate_pre: bool = refines && argc == 6
+    if !separate_pre && !((compose || refines) && argc == 5) && !(mode == "adequacy" && argc == 4) {
+        return unsupported(USAGE)
     }
     let mut unary: Domain
     let mut binary: Domain
@@ -116,6 +132,7 @@ function main() -> i32 {
     let mut pre: Expression
     let mut relation: Expression
     let mut next: Expression
+    let mut candidate_pre: Expression
     if !parse_clause(proc_argv(2), &unary, &pre) {
         return unsupported("expected bool PRE")
     }
@@ -125,8 +142,11 @@ function main() -> i32 {
     if compose && !parse_clause(proc_argv(4), &unary, &next) {
         return unsupported("expected bool NEXT_PRE")
     }
-    if mode == "refines" && !parse_clause(proc_argv(4), &binary, &next) {
+    if separate_pre && !parse_clause(proc_argv(4), &unary, &candidate_pre) {
+        return unsupported("expected bool candidate PRE")
+    }
+    if refines && !parse_clause(proc_argv(if separate_pre { 5 } else { 4 }), &binary, &next) {
         return unsupported("expected bool candidate POST")
     }
-    return check(&pre, &relation, &next, mode)
+    return check(&pre, &relation, &next, (if separate_pre { &candidate_pre } else { &pre }), mode)
 }
