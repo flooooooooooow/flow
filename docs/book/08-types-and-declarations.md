@@ -229,6 +229,9 @@ integer, a float or a string. Each field is `--name`, and
 `Orbit_cli_parse` returns the struct with a status: `CLI_OK`, `CLI_HELP` for
 `--help`, `CLI_VERSION` for `--version`, or `CLI_USAGE` with a message.
 `Orbit_cli_help(program)` returns the usage line.
+`Orbit_cli_env(program, version, args, count, &orbit)` is the front of a
+program: it prints the answer to `--help` and `--version` and returns 0,
+prints a usage error and returns 2, or fills the struct and returns -1.
 
 With `Url`, `@url(path: ...)` on the line after the derive gives the path.
 Each `{field}` is replaced by that field as one percent-encoded segment, so a

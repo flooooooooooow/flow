@@ -143,6 +143,15 @@ function main() -> i32 {
     if Orbit_cli_parse(&version[0], 1).status != CLI_VERSION { return 34 }
     if !same(Orbit_cli_help("orbit"), "usage: orbit [-n, --moons <u64>] [-r, --rings] [--planet <string>] [--tilt <f64>] [-s, --shift <i32>]") { return 35 }
 
+    # The front of a program: -1 to carry on, 0 after --version, 2 after a
+    # usage error.
+    let mut got: Orbit = Orbit { moons: 0, rings: false, planet: "", tilt: 0.0, shift: 0 }
+    let go: [string; 3] = ["-n", "7", "-r"]
+    if Orbit_cli_env("orbit", "0.1.0", &go[0], 3, &got) != 0 - 1 or got.moons != 7 or !got.rings { return 39 }
+    if Orbit_cli_env("orbit", "0.1.0", &version[0], 1, &got) != 0 { return 40 }
+    let stray: [string; 1] = ["--comets"]
+    if Orbit_cli_env("orbit", "0.1.0", &stray[0], 1, &got) != 2 or got.moons != 7 { return 41 }
+
     # Url: a name stays in one path segment.
     if !same(Chart_url(Chart { name: "Lyra", page: 2 }), "/charts/Lyra/page/2") { return 36 }
     if !same(Chart_url(Chart { name: "Ursa Major", page: 10 }), "/charts/Ursa%20Major/page/10") { return 37 }
