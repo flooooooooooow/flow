@@ -1,0 +1,11 @@
+# An error keeps its column when something before it on the line was rewritten.
+import std.list { List }
+function add(n: i32) -> (i32) -> i32 { return |x: i32| -> i32 { return x + n } }
+function id<T>(x: T) -> T { return x }
+function main() -> i32 { println(add(1)(2)) println(zz) return 0 }
+function b() { let mut l: List<i32> = List.new() l.push(1) println(zz) }
+function c() { let v = id(id(3)) println(zz) }
+function d() { for x in [1, 2] { println(zz) } }
+function e() { let s = match 3 { 3 => "a", _ => "b" } println(zz) }
+function f() { let k = "a" + 3 println(zz) }
+function h() { let k = [1, 2, 3] for i, q in k { println(q) } println(zz) }

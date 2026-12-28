@@ -47,6 +47,8 @@ function lint_one(driver: string, file: string) -> i32 {
     let path: string = if s_starts(file, "/") { file } else { here + "/" + file }
     let c: ptr<ProcCmd> = cmd(sl_of2(driver, "emit"))
     cmd_env(c, "FLOWC_LINT", "1")
+    # As a build does: an effect without a handler has its default.
+    cmd_env(c, "FLOWC_STRICT_EFFECTS", env_or("FLOWC_STRICT_EFFECTS", "0"))
     cmd_env(c, "FLOWC_BUNDLE", "1")
     cmd_env(c, "FLOWC_TYPECHECK", "1")
     cmd_env(c, "FLOWC_DIR", root())

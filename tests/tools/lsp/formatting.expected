@@ -8,7 +8,7 @@
 3 end ]}
 {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": "file:///t/broken.flow", "diagnostics": [{"range": {"start": {"line": 2, "character": 0}, "end": {"line": 2, "character": 1}}, "severity": 1, "source": "flow-parser", "message": "parse error: unexpected end of file"}]}}
 {"jsonrpc": "2.0", "id": 4, "result": []}
-{"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": "file:///t/clean.flow", "diagnostics": []}}
+{"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": "file:///t/clean.flow", "diagnostics": [{"range": {"start": {"line": 11, "character": 8}, "end": {"line": 11, "character": 9}}, "severity": 2, "source": "flowc", "message": "'n' is never used [unused-local]"}]}}
 {"jsonrpc": "2.0", "id": 5, "result": []}
 {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": "file:///t/params.flow", "diagnostics": []}}
 {"jsonrpc": "2.0", "id": 6, "result": []}

@@ -1,12 +1,10 @@
 # @module tools.lsp.diag
-# @means  Diagnostics for the language server: flowc parse errors, the
-#         Stage-A type checker (compiler/src/typecheck.flow) run in
-#         process with the exports of imported modules seeded, and the
-#         FIDIOM001 / FIDIOM002 idiom hints of src/flow/idioms.py.
+# @means  Diagnostics for the language server: flowc parse errors, what
+#         `flow lint` finds, and the FIDIOM001 / FIDIOM002 idiom hints.
 #
-# The type checker prints its findings on stdout. The server's own
-# stdout is the JSON-RPC channel, so check_types points fd 1 at a
-# temporary file while the checker runs and parses what it wrote.
+# check_types asks the compiler that FLOW_LSP_FLOWC names (`flow lsp` sets it),
+# so an editor shows the errors a build gives. The text of the document may not
+# be saved: it goes to a scratch file, which FLOWC_TEXT names.
 
 import "tools/hostlib/text.flow"
 import "tools/lsp/text.flow"
@@ -15,16 +13,10 @@ import "tools/lsp/imports.flow"
 import "compiler/src/ast.flow"
 import "compiler/src/token.flow"
 import "compiler/src/lexer.flow"
-import "compiler/src/typecheck.flow"
 
 extern {
-    function dup(fd: i32) -> i32
-    function dup2(a: i32, b: i32) -> i32
-    function close(fd: i32) -> i32
-    function open(path: string, flags: i32, ...) -> i32
     function getpid() -> i32
     function remove(path: string) -> i32
-    function fflush(fp: ptr<void>) -> i32
     function calloc(n: i64, size: i64) -> ptr<void>
 }
 
@@ -91,40 +83,6 @@ export function word_range(rows: ptr<TList>, line_in: i32, col_in: i32, d: ptr<D
     d.end_col = end
 }
 
-# Python _range_for_type_error: the first occurrence of the first quoted
-# identifier in the message, else all of line 0.
-function range_for_message(rows: ptr<TList>, msg: string, d: ptr<Diag>) {
-    let n: i32 = t_len(msg)
-    let mut i: i32 = 0
-    while i < n {
-        if t_at(msg, i) == 39 and i + 1 < n and t_is_ident_start(t_at(msg, i + 1)) {
-            let e: i32 = ident_run_after(msg, i + 1)
-            if e < n and t_at(msg, e) == 39 {
-                let name: string = t_sub(msg, i + 1, e)
-                let mut ln: i32 = 0
-                while ln < rows.len {
-                    let row: string = tl_get(rows, ln)
-                    let at: i32 = find_word(row, name)
-                    if at >= 0 {
-                        d.line = ln
-                        d.col = ucol(row, at)
-                        d.end_line = ln
-                        d.end_col = ucol(row, at + t_len(name))
-                        return
-                    }
-                    ln = ln + 1
-                }
-                break
-            }
-        }
-        i = i + 1
-    }
-    d.line = 0
-    d.col = 0
-    d.end_line = 0
-    d.end_col = ulen(row_at(rows, 0))
-}
-
 # ── Type checker capture ────────────────────────────────────────
 
 function parse_int_at(s: string, i: i32) -> i32 {
@@ -149,155 +107,93 @@ function add_unique(out: ptr<PList>, d: ptr<Diag>) {
     pl_push(out, d as ptr<u8>)
 }
 
-# Turn the checker's stdout into diagnostics (severity 2).
-function parse_checker_output(text: string, rows: ptr<TList>, out: ptr<PList>) {
+# Add the finding on `ln`, a line `path:LINE:COLUMN: KIND: message`. False when
+# ln is no such line.
+function add_finding(ln: string, path: string, rows: ptr<TList>, out: ptr<PList>) -> bool {
+    let head: i32 = t_len(path)
+    if not t_starts_with(ln, path) or t_at(ln, head) != 58 {
+        return false
+    }
+    let place: string = t_from(ln, head + 1)
+    let colon: i32 = t_find_char(place, 58)
+    if colon < 0 {
+        return false
+    }
+    let rest: string = t_from(place, colon + 1)
+    let end: i32 = t_find(rest, ": ")
+    if end < 0 {
+        return false
+    }
+    let text: string = t_from(rest, end + 2)
+    let split: i32 = t_find(text, ": ")
+    if split < 0 {
+        return false
+    }
+    let kind: string = t_sub(text, 0, split)
+    let msg: string = t_from(text, split + 2)
+    if t_eq(kind, "note") {
+        # A note is about the finding before it.
+        if out.len > 0 {
+            let last: ptr<Diag> = diag_at(out, out.len - 1)
+            last.message = t_cat3(last.message, "\n", msg)
+        }
+        return true
+    }
+    let line: i32 = parse_int_at(place, 0) - 1
+    let d: ptr<Diag> = diag_new(if t_eq(kind, "warning") { 2 } else { 1 }, "flowc", msg)
+    let row: string = row_at(rows, line)
+    let mut col: i32 = parse_int_at(rest, 0) - 1
+    # `'x' is never used` stands at the `let`: show x.
+    if t_at(msg, 0) == 39 {
+        let name_end: i32 = t_find_char(t_from(msg, 1), 39)
+        let at: i32 = if col >= 0 and col < t_len(row) and name_end > 0 { find_word(t_from(row, col), t_sub(msg, 1, name_end + 1)) } else { -1 }
+        if at > 0 {
+            col = col + at
+        }
+    }
+    word_range(rows, line, ucol(row, col), d)
+    add_unique(out, d)
+    return true
+}
+
+# What the compiler says about the document. An error in a module it imports
+# goes on the first line, with its place.
+function parse_checker_output(text: string, path: string, rows: ptr<TList>, out: ptr<PList>) {
     let lines: TList = t_split_lines(text)
-    let mut label: string = ""
+    let before: i32 = out.len
+    let mut other: string = ""
     let mut i: i32 = 0
     while i < lines.len {
         let ln: string = tl_get(&lines, i)
-        if t_starts_with(ln, "flowc tc: at ") and t_len(label) > 0 {
-            let rest: string = t_from(ln, 13)
-            let line: i32 = parse_int_at(rest, 0) - 1
-            let colon: i32 = t_find_char(rest, 58)
-            let mut col: i32 = 0
-            if colon >= 0 {
-                col = parse_int_at(rest, colon + 1) - 1
-            }
-            let mut span: string = ""
-            if i + 1 < lines.len {
-                span = tl_get(&lines, i + 1)
-                i = i + 1
-            }
-            let mut msg: string = label
-            if t_len(span) > 0 {
-                msg = t_cat(t_cat3(label, " '", span), "'")
-            }
-            let d: ptr<Diag> = diag_new(2, "flow-typecheck", msg)
-            let row: string = row_at(rows, line)
-            word_range(rows, line, ucol(row, col), d)
-            if t_len(span) > 0 and t_starts_with(t_from(row, col), span) {
-                d.end_col = ucol(row, col + t_len(span))
-            }
-            add_unique(out, d)
-            label = ""
-        } elif t_eq(ln, "flowc tc: file") {
-            i = i + 1
-        } elif t_starts_with(ln, "flowc tc: line ") {
-            let line: i32 = parse_int_at(ln, 15) - 1
-            let m: i32 = t_find(ln, ": unsupported")
-            let mut msg: string = t_from(ln, 10)
-            if m >= 0 {
-                msg = t_from(ln, m + 2)
-            }
-            let d: ptr<Diag> = diag_new(2, "flow-typecheck", msg)
-            word_range(rows, line, 0, d)
-            add_unique(out, d)
-        } elif t_starts_with(ln, "flowc tc: ") {
-            if t_len(label) > 0 {
-                let d0: ptr<Diag> = diag_new(2, "flow-typecheck", label)
-                range_for_message(rows, label, d0)
-                add_unique(out, d0)
-            }
-            label = t_from(ln, 10)
-        } elif t_starts_with(ln, "line ") and t_find(ln, ": ") > 0 {
-            let line: i32 = parse_int_at(ln, 5) - 1
-            let msg: string = t_from(ln, t_find(ln, ": ") + 2)
-            let d: ptr<Diag> = diag_new(2, "flow-typecheck", msg)
-            range_for_message(rows, msg, d)
-            if d.line != line and line >= 0 and line < rows.len {
-                let row: string = tl_get(rows, line)
-                word_range(rows, line, ucol(row, skip_ws(row, 0)), d)
-            }
-            add_unique(out, d)
-        } elif t_len(t_strip(ln)) > 0 {
-            let d: ptr<Diag> = diag_new(2, "flow-typecheck", ln)
-            range_for_message(rows, ln, d)
-            add_unique(out, d)
-        }
         i = i + 1
+        if not add_finding(ln, path, rows, out) and t_len(other) == 0 and t_find(ln, "error: ") > 0 {
+            other = ln
+        }
     }
-    if t_len(label) > 0 {
-        let d: ptr<Diag> = diag_new(2, "flow-typecheck", label)
-        range_for_message(rows, label, d)
+    if out.len == before and t_len(other) > 0 {
+        let d: ptr<Diag> = diag_new(1, "flowc", other)
+        d.end_col = ulen(row_at(rows, 0))
         add_unique(out, d)
     }
 }
 
-# Run the Stage-A checker on a parsed document. Imports resolved from
-# file_path seed their exports first, as the bundle checker does.
-export function check_types(a: ptr<Analysis>, file_path: string, pr: ptr<Project>, rows: ptr<TList>, out: ptr<PList>) {
-    if not a.parsed {
+export function check_types(a: ptr<Analysis>, text: string, file_path: string, rows: ptr<TList>, out: ptr<PList>) {
+    let driver: string = t_env("FLOW_LSP_FLOWC", "")
+    if not a.parsed or t_len(driver) == 0 {
         return
     }
-    # Theorems, flow blocks and the other parse-only forms have no Stage-A
-    # meaning to check.
-    if flowc_ast_first_unsupported(a.arena) != AST_NONE {
+    let tmp: string = t_cat3(t_env("TMPDIR", "/tmp"), "/flow-lsp-check-", t_cat(t_int(getpid()), ".flow"))
+    if not t_write_file(tmp, text) {
         return
     }
-    let no_src: ptr<u8> = null
-    let mut ctx: TcCtx = flowc_tc_init(no_src)
-    if ctx.ns == null {
-        return
-    }
-    fflush(null)
-    # A scratch file created with fopen (via t_write_file) and reopened
-    # O_RDWR (2 on every platform) becomes fd 1 while the checker runs.
-    let tmp: string = t_cat3(t_env("TMPDIR", "/tmp"), "/flow-lsp-check-", t_cat(t_int(getpid()), ".out"))
-    if not t_write_file(tmp, "") {
-        flowc_tc_free(&ctx)
-        return
-    }
-    let fd: i32 = open(tmp, 2)
-    if fd < 0 {
-        flowc_tc_free(&ctx)
-        return
-    }
-    let saved: i32 = dup(1)
-    dup2(fd, 1)
-
-    # Every module the document reaches through imports, as the bundle
-    # checker sees them: breadth first, each file once, at most 64.
-    let mut queue: TList = tl_new()
-    let mut owners: PList = pl_new()
-    let mut di: i32 = 0
-    while di < a.imports.len {
-        let dep_path: string = resolve_import(a, atoi_s(tl_get(&a.imports, di)), dirname(file_path), pr)
-        if t_len(dep_path) > 0 and tl_index(&queue, dep_path) < 0 {
-            tl_push(&queue, dep_path)
-        }
-        di = di + 1
-    }
-    let mut qi: i32 = 0
-    while qi < queue.len and qi < 64 {
-        let dep_path: string = tl_get(&queue, qi)
-        let dep: ptr<Analysis> = analyze_text(t_read_file(dep_path), true)
-        if dep.parsed {
-            flowc_tc_seed_export(&ctx, dep.arena, dep.root, dep.src)
-            pl_push(&owners, dep as ptr<u8>)
-            let mut k: i32 = 0
-            while k < dep.imports.len {
-                let next: string = resolve_import(dep, atoi_s(tl_get(&dep.imports, k)), dirname(dep_path), pr)
-                if t_len(next) > 0 and tl_index(&queue, next) < 0 {
-                    tl_push(&queue, next)
-                }
-                k = k + 1
-            }
-        }
-        qi = qi + 1
-    }
-    flowc_tc_reset_module(&ctx, a.src)
-    flowc_tc_set_path(&ctx, "")
-    flowc_tc_check_program(&ctx, a.arena, a.root)
-    flowc_tc_free(&ctx)
-
-    fflush(null)
-    dup2(saved, 1)
-    close(saved)
-    close(fd)
-    let captured: string = t_read_file(tmp)
+    let mut cmd: string = "FLOWC_LINT=1 FLOWC_STRICT_EFFECTS=0 FLOWC_BUNDLE=1 FLOWC_TYPECHECK=1 FLOWC_OUT=/dev/null"
+    cmd = t_cat3(cmd, " FLOWC_DIR=", t_shq(t_env("FLOW_ROOT", ".")))
+    cmd = t_cat3(cmd, " FLOWC_IN=", t_shq(file_path))
+    cmd = t_cat3(cmd, " FLOWC_TEXT=", t_shq(tmp))
+    cmd = t_cat3(cmd, " ", t_cat(t_shq(driver), " emit 2>/dev/null </dev/null"))
+    let run: TProc = t_run(cmd)
     remove(tmp)
-    parse_checker_output(captured, rows, out)
+    parse_checker_output(run.out, file_path, rows, out)
 }
 
 # ── Idioms ──────────────────────────────────────────────────────
@@ -546,7 +442,7 @@ export function check_idioms(a: ptr<Analysis>, rows: ptr<TList>, out: ptr<PList>
 }
 
 # Parse error first (and alone), else type findings, then idiom hints.
-export function compute_diagnostics(a: ptr<Analysis>, text: string, file_path: string, pr: ptr<Project>) -> PList {
+export function compute_diagnostics(a: ptr<Analysis>, text: string, file_path: string) -> PList {
     let mut out: PList = pl_new()
     let mut rows: TList = t_split_lines(text)
     if not a.parsed or a.raw_failed {
@@ -556,7 +452,7 @@ export function compute_diagnostics(a: ptr<Analysis>, text: string, file_path: s
         pl_push(&out, d as ptr<u8>)
         return out
     }
-    check_types(a, file_path, pr, &rows, &out)
+    check_types(a, text, file_path, &rows, &out)
     check_idioms(a, &rows, &out)
     return out
 }

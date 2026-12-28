@@ -1,4 +1,4 @@
-# expect: Cannot assign string to field 'mode' of type f64 at line 5, column 69
+# expect: Cannot assign string to field 'mode' of type f64 at line 5, column 11
 
 flow BadDefault {
     state x: f64 = 0.0

@@ -49,14 +49,11 @@ quick fix.
 
 ## 2. Diagnostic wording and the checker behind it
 
-Parse errors come from the flowc parser and type findings from the Stage-A
-checker (`compiler/src/typecheck.flow`), not from the Python parser and
-`TypeChecker`. The messages are flowc's:
+Parse errors come from the flowc parser and type findings from the compiler
+itself (section 10). The messages are flowc's:
 
 | Python | Native |
 |---|---|
-| `Undefined variable 'x'` | `unbound ident 'x'` |
-| `Undefined function 'f'` | `unbound call 'f'` |
 | `Unterminated block: expected '}' before end of file` at 0:0 | `parse error: unexpected end of file` at the end |
 | `Error: Expected TokenType.LBRACE, got TokenType.FAT_ARROW ...` | `parse error: unexpected token '=>'` |
 | `Unexpected declaration: TokenType.IDENTIFIER` | `parse error: unexpected identifier 'xs'` |
@@ -166,3 +163,13 @@ items that the recording lacks, such as the GPU modules for #811, #812 and
 
 The Sofia modules under `lib/stdlib/science` moved to the package repository
 `flow-ODE-PDE-Schnizz`, and their items left `completion` id 9 with them.
+
+`option.flow` and `strings.flow` were rewritten on generic types, so `repo_files`
+id 3 and `completion` ids 9 and 11 list other names than the recording.
+
+## 10. Findings of the compiler
+
+Diagnostics whose source is `flowc` are what `flow lint` prints for the text in
+the editor: the errors of a build and the warnings about unused names, unused
+functions and values that are never freed. The Python server had none of the
+warnings, and `Undefined variable` now stands at the name.

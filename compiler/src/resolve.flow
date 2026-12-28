@@ -18,7 +18,7 @@ import .token { TOK_MINUS }
 import .parser {
     flowc_parser_new, flowc_parser_free, flowc_parse_program, flowc_parser_print_error, Parser
 }
-import .fileio { flowc_env_replace, flowc_read_file, flowc_write_file, flowc_src_cap, flowc_ast_cap, flowc_io_exists, flowc_io_mkdir, flowc_io_fopen, flowc_io_fread, flowc_io_fwrite, flowc_io_fclose }
+import .fileio { flowc_env_replace, flowc_read_file, flowc_source_file, flowc_write_file, flowc_src_cap, flowc_ast_cap, flowc_io_exists, flowc_io_mkdir, flowc_io_fopen, flowc_io_fread, flowc_io_fwrite, flowc_io_fclose }
 import .denotation { flowc_den_hash_bytes, flowc_den_mix }
 import .version { FLOWC_VERSION_MAJOR, FLOWC_VERSION_MINOR, FLOWC_VERSION_PATCH }
 import .field_dsl { flowc_field_expand_in_place }
@@ -424,7 +424,7 @@ function flowc_program_names() -> ptr<ProgramNames> {
 # flowc_read_file for a module of the program: the names it shares with other
 # modules are kept apart (program_names.flow).
 export function flowc_read_module(path: string, src: ptr<u8>, cap: i32) -> i32 {
-    let n: i32 = flowc_read_file(path, src, cap)
+    let n: i32 = flowc_read_file(flowc_source_file(path), src, cap)
     if n <= 0 {
         return n
     }

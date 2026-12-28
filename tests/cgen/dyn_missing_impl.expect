@@ -1,1 +1,1 @@
-reject dyn_missing_impl.flow:5:30: error: Sq cannot be used as dyn Shape: it has no impl of Shape with a method area
+reject dyn_missing_impl.flow:5:34: error: Sq cannot be used as dyn Shape: it has no impl of Shape with a method area

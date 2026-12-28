@@ -1,0 +1,7 @@
+reject error_columns.flow:5:53: error: Undefined variable 'zz'
+reject error_columns.flow:6:68: error: Undefined variable 'zz'
+reject error_columns.flow:7:42: error: Undefined variable 'zz'
+reject error_columns.flow:8:42: error: Undefined variable 'zz'
+reject error_columns.flow:9:63: error: Undefined variable 'zz'
+reject error_columns.flow:10:40: error: Undefined variable 'zz'
+reject error_columns.flow:11:71: error: Undefined variable 'zz'

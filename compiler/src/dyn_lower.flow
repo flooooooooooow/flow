@@ -17,6 +17,7 @@
 # trait, and for one the module itself uses with `dyn`. It goes to the end of
 # the module, so line numbers stay put.
 
+import .source_col { source_col }
 import .sem_util { sem_s_len, sem_s_eq, sem_s_slice }
 import .src_scan {
     scan_is_ident, scan_is_space, scan_text, scan_ident_end, scan_opaque_end, scan_skip, scan_word_is, scan_close,
@@ -310,7 +311,7 @@ function dy_error(path: string, src: ptr<u8>, at: i32, msg: string) {
         }
         i = i + 1
     }
-    printf("%s:%d:%d: error: %s\n", path, line, col, msg)
+    printf("%s:%d:%d: error: %s\n", path, line, source_col(path, src, at, line, col), msg)
 }
 
 # Rewrite src[0, n), the module at path, in its buffer of cap bytes. `own` is

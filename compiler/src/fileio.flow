@@ -7,6 +7,7 @@
 extern {
     function setenv(name: string, value: string, overwrite: i32) -> i32
     function write(fd: i32, text: string, size: i64) -> i64
+    function getenv(name: string) -> string
 }
 
 # Compiler configuration paths and switches are nonempty on every platform.
@@ -134,11 +135,29 @@ export function flowc_io_file_size(path: string) -> i64 {
     return size
 }
 
+# Where the text of the source at path is. FLOWC_TEXT names a file to read in
+# place of the one FLOWC_IN names: an editor checks a text it has not saved.
+export function flowc_source_file(path: string) -> string {
+    let text: string = getenv("FLOWC_TEXT")
+    let main: string = getenv("FLOWC_IN")
+    let t: ptr<u8> = text
+    let a: ptr<u8> = main
+    let b: ptr<u8> = path
+    if t == null or a == null or t[0] == 0 {
+        return path
+    }
+    let mut i: i32 = 0
+    while a[i] != 0 and a[i] == b[i] {
+        i = i + 1
+    }
+    return if a[i] == b[i] { text } else { path }
+}
+
 # Bytes to allocate for the source at path: room to expand it in place and
 # for the names the emitters synthesize, as flowc_expand_only_mode sizes its
 # buffer, and never less than `floor`.
 export function flowc_src_cap(path: string, floor: i32) -> i32 {
-    let size: i64 = flowc_io_file_size(path)
+    let size: i64 = flowc_io_file_size(flowc_source_file(path))
     if size < 0 {
         return floor
     }

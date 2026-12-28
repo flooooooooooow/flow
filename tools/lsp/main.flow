@@ -2,8 +2,8 @@
 # @means  `flow lsp`: the Flow language server, written in Flow.
 #
 # Speaks JSON-RPC 2.0 over stdin/stdout with Content-Length framing.
-# Diagnostics come from the flowc front end in process (parser, Stage-A
-# type checker, idiom hints); hover, completion, definition, references,
+# Diagnostics come from the flowc parser and idiom hints in process and from
+# the compiler that the launcher names in FLOW_LSP_FLOWC; hover, completion, definition, references,
 # rename, highlight and symbols come from the analysis in
 # tools/lsp/analyze.flow; formatting uses compiler/src/fmt.flow.
 #
@@ -970,8 +970,7 @@ function capabilities() -> string {
 
 function publish(s: ptr<Server>, d: ptr<Doc>) {
     let path: string = uri_to_path(d.uri)
-    let mut pr: Project = project_for(s, path)
-    let diags: PList = compute_diagnostics(d.an, d.text, path, &pr)
+    let diags: PList = compute_diagnostics(d.an, d.text, path)
     let mut w: JW = jw_new()
     jw_obj(&w)
     jw_kstr(&w, "uri", d.uri)

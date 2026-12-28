@@ -1,0 +1,208 @@
+# @module flowc.source_col
+# @means  The column an error has in the file its author wrote.
+#
+# Loops over items, matches, generic calls and closures are rewritten in the
+# text before the checker reads it. A rewrite keeps the line and moves what
+# follows on it. source_col compares the tokens of the rewritten line with those
+# of the line in the file: the longest run of tokens common to both, in order,
+# says where each of them came from.
+
+import .fileio { flowc_io_file_size, flowc_read_file, flowc_source_file }
+import .src_scan { scan_ident_end, scan_is_ident, scan_is_space, scan_opaque_end }
+
+extern {
+    function calloc(n: i64, size: i64) -> ptr<u8>
+    function free(p: ptr<u8>) -> void
+    function strcmp(a: string, b: string) -> i32
+    function strdup(s: string) -> string
+}
+
+# Lines with more tokens than this keep their column.
+const COL_TOKENS: i32 = 2000
+
+struct LineTokens {
+    n: i32,
+    at: ptr<i32>,
+    end: ptr<i32>
+}
+
+# The file read last, for the next error in it.
+let mut col_path: ptr<u8> = null
+let mut col_text: ptr<u8> = null
+let mut col_len: i32 = 0
+
+function col_load(path: string) -> bool {
+    if col_path != null and strcmp(col_path as string, path) == 0 {
+        return col_text != null
+    }
+    if col_path != null {
+        free(col_path)
+        free(col_text)
+    }
+    col_path = strdup(path) as ptr<u8>
+    col_text = null
+    let from: string = flowc_source_file(path)
+    let size: i64 = flowc_io_file_size(from)
+    if size <= 0 or size > 100000000 {
+        return false
+    }
+    let text: ptr<u8> = calloc(size + 1, 1)
+    if text == null {
+        return false
+    }
+    let n: i32 = flowc_read_file(from, text, size as i32)
+    if n <= 0 {
+        free(text)
+        return false
+    }
+    col_text = text
+    col_len = n
+    return true
+}
+
+# The tokens of src[s..e), up to a comment.
+function col_tokens(src: ptr<u8>, s: i32, e: i32) -> LineTokens {
+    let at: ptr<i32> = calloc((COL_TOKENS + 1) as i64, 4) as ptr<i32>
+    let end: ptr<i32> = calloc((COL_TOKENS + 1) as i64, 4) as ptr<i32>
+    let mut n: i32 = 0
+    let mut i: i32 = s
+    while i < e and n <= COL_TOKENS {
+        if scan_is_space(src[i] as i32) {
+            i = i + 1
+            continue
+        }
+        if src[i] == 35 {
+            break
+        }
+        let mut k: i32 = scan_opaque_end(src, i, e)
+        if k <= i {
+            k = if scan_is_ident(src[i] as i32) { scan_ident_end(src, i, e) } else { i + 1 }
+        }
+        at[n] = i
+        end[n] = k
+        n = n + 1
+        i = k
+    }
+    return LineTokens { n: n, at: at, end: end }
+}
+
+function col_free(t: LineTokens) {
+    free(t.at as ptr<u8>)
+    free(t.end as ptr<u8>)
+}
+
+# How well a token of the file and one of the rewritten line agree: `id` and
+# `id_i32` are the same function.
+function col_match(a: ptr<u8>, s: i32, e: i32, b: ptr<u8>, p: i32, q: i32) -> i32 {
+    let mut i: i32 = 0
+    while i < e - s and i < q - p and a[s + i] == b[p + i] {
+        i = i + 1
+    }
+    let word: bool = scan_is_ident(a[s] as i32)
+    if i == e - s and i == q - p {
+        return if word { 6 } else { 2 }
+    }
+    if word and i == e - s and b[p + i] == 95 {
+        return 3
+    }
+    return 0
+}
+
+# The token of `o` that token `k` of `l` came from, or -1.
+function col_origin(a: ptr<u8>, o: LineTokens, b: ptr<u8>, l: LineTokens, k: i32) -> i32 {
+    let w: i32 = l.n + 1
+    # best[i][j]: the worth of the best common run of o[i..] and l[j..].
+    let best: ptr<i32> = calloc(((o.n + 1) * w) as i64, 4) as ptr<i32>
+    if best == null {
+        return 0 - 1
+    }
+    let mut i: i32 = o.n - 1
+    while i >= 0 {
+        let mut j: i32 = l.n - 1
+        while j >= 0 {
+            let mut v: i32 = best[(i + 1) * w + j]
+            if best[i * w + j + 1] > v {
+                v = best[i * w + j + 1]
+            }
+            let m: i32 = col_match(a, o.at[i], o.end[i], b, l.at[j], l.end[j])
+            if m > 0 and best[(i + 1) * w + j + 1] + m > v {
+                v = best[(i + 1) * w + j + 1] + m
+            }
+            best[i * w + j] = v
+            j = j - 1
+        }
+        i = i - 1
+    }
+    # Walk the run. A token that the rewrite added has the place of the next
+    # one that it kept.
+    let mut found: i32 = 0 - 1
+    let mut x: i32 = 0
+    let mut y: i32 = 0
+    while x < o.n and y < l.n and found < 0 {
+        let v: i32 = best[x * w + y]
+        let m: i32 = col_match(a, o.at[x], o.end[x], b, l.at[y], l.end[y])
+        if m > 0 and v == best[(x + 1) * w + y + 1] + m {
+            if y >= k {
+                found = x
+            }
+            x = x + 1
+            y = y + 1
+        } elif v == best[x * w + y + 1] {
+            y = y + 1
+        } else {
+            x = x + 1
+        }
+    }
+    free(best as ptr<u8>)
+    return found
+}
+
+# The column in the file at `path` of byte `pos` of the text `src`, which is on
+# line `line` at column `col`.
+export function source_col(path: string, src: ptr<u8>, pos: i32, line: i32, col: i32) -> i32 {
+    if path as ptr<u8> == null or src == null or col < 1 or col_load(path) == false {
+        return col
+    }
+    let mut s: i32 = 0
+    let mut ln: i32 = 1
+    while ln < line and s < col_len {
+        if col_text[s] == 10 {
+            ln = ln + 1
+        }
+        s = s + 1
+    }
+    if ln < line {
+        return col
+    }
+    let mut e: i32 = s
+    while e < col_len and col_text[e] != 10 {
+        e = e + 1
+    }
+    let from: i32 = pos - col + 1
+    let mut to: i32 = pos
+    while src[to] != 0 and src[to] != 10 {
+        to = to + 1
+    }
+    let mut same: i32 = 0
+    while from + same < pos and s + same < e and src[from + same] == col_text[s + same] {
+        same = same + 1
+    }
+    if from < 0 or from + same == pos {
+        # Nothing before it on the line has moved.
+        return col
+    }
+    let o: LineTokens = col_tokens(col_text, s, e)
+    let l: LineTokens = col_tokens(src, from, to)
+    let mut out: i32 = col
+    if o.n > 0 and l.n > 0 and o.n < COL_TOKENS and l.n < COL_TOKENS and o.n * l.n < 4000000 {
+        let mut k: i32 = 0
+        while k < l.n - 1 and l.end[k] <= pos {
+            k = k + 1
+        }
+        let t: i32 = col_origin(col_text, o, src, l, k)
+        out = if t >= 0 { o.at[t] - s + 1 } else { o.end[o.n - 1] - s + 1 }
+    }
+    col_free(o)
+    col_free(l)
+    return out
+}

@@ -975,6 +975,8 @@ export function cmd_lsp(args: ptr<ProcStrs>) -> i32 {
         outln(bin)
         return 0
     }
+    # The compiler whose findings the server shows.
+    env_set("FLOW_LSP_FLOWC", flow_resolve_flowc())
     return exec_tool(bin, args, true)
 }
 

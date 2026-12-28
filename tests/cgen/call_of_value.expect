@@ -1,1 +1,1 @@
-reject call_of_value.flow:3:72: error: this call gives i32, which cannot be called
+reject call_of_value.flow:3:53: error: this call gives i32, which cannot be called

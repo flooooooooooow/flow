@@ -1,6 +1,7 @@
 # @module flowc.parser
 # @means  Recursive-descent parser for a Flow core subset (self-hosting Phase 3).
 
+import .source_col { source_col }
 import .token {
     Token, Lexer,
     TOK_EOF, TOK_IDENT, TOK_KEYWORD, TOK_INT, TOK_FLOAT, TOK_STRING,
@@ -96,12 +97,13 @@ const FLOWC_PARSE_MAX_DEPTH: i32 = 4000
 export function flowc_parser_report(p: Parser, path: string) {
     let n: i32 = p.cur.end - p.cur.start
     let text: ptr<u8> = p.lex.input + p.cur.start
+    let col: i32 = source_col(path, p.lex.input, p.cur.start, p.cur.line, p.cur.col)
     if p.cur.kind == TOK_EOF {
-        printf("%s:%d:%d: parse error at end of file\n", path, p.cur.line, p.cur.col)
+        printf("%s:%d:%d: parse error at end of file\n", path, p.cur.line, col)
         return
     }
-    printf("%s:%d:%d: parse error at '%.*s'\n", path, p.cur.line, p.cur.col, n, text)
-    flowc_parser_keyword_note(p, p.cur, path, n, text)
+    printf("%s:%d:%d: parse error at '%.*s'\n", path, p.cur.line, col, n, text)
+    flowc_parser_keyword_note(p, p.cur, path, n, text, col)
 }
 
 # 1 when token t is the keyword `if` written straight after `else`.
@@ -130,16 +132,16 @@ function flowc_parser_is_else_if(p: Parser, t: Token) -> i32 {
 
 # The note after a parse error at a keyword: `else if` is spelled `elif`
 # (#986); any other keyword is often a reserved word used as a name (#970).
-function flowc_parser_keyword_note(p: Parser, t: Token, prefix: string, n: i32, text: ptr<u8>) {
+function flowc_parser_keyword_note(p: Parser, t: Token, prefix: string, n: i32, text: ptr<u8>, col: i32) {
     if t.kind != TOK_KEYWORD {
         return
     }
     if flowc_parser_is_else_if(p, t) == 1 {
-        printf("%s:%d:%d: note: Flow spells `else if` as `elif`\n", prefix, t.line, t.col)
+        printf("%s:%d:%d: note: Flow spells `else if` as `elif`\n", prefix, t.line, col)
         return
     }
     if flowc_token_is_kw(t, KW_MATCH) == 1 {
-        printf("%s:%d:%d: note: a match gives its value to a `let`, an assignment or a `return`: put it in a `let` first\n", prefix, t.line, t.col)
+        printf("%s:%d:%d: note: a match gives its value to a `let`, an assignment or a `return`: put it in a `let` first\n", prefix, t.line, col)
         return
     }
     let mut b: i32 = t.start - 1
@@ -147,10 +149,10 @@ function flowc_parser_keyword_note(p: Parser, t: Token, prefix: string, n: i32, 
         b = b - 1
     }
     if b < 0 or p.lex.input[b] == 10 {
-        printf("%s:%d:%d: note: what comes before this line is not finished\n", prefix, t.line, t.col)
+        printf("%s:%d:%d: note: what comes before this line is not finished\n", prefix, t.line, col)
         return
     }
-    printf("%s:%d:%d: note: '%.*s' is a reserved word and cannot be used as a name\n", prefix, t.line, t.col, n, text)
+    printf("%s:%d:%d: note: '%.*s' is a reserved word and cannot be used as a name\n", prefix, t.line, col, n, text)
 }
 
 export function flowc_parser_new(input: ptr<u8>, len: i32, ast_cap: i32) -> Parser {
@@ -238,8 +240,9 @@ export function flowc_parser_print_error(p: Parser, prefix: string) {
     if p.err != 0 {
         t = p.err_tok
     }
+    let col: i32 = source_col(prefix, p.lex.input, t.start, t.line, t.col)
     if p.err != 0 and flowc_parser_reason != null {
-        printf("%s:%d:%d: error: %s\n", prefix, t.line, t.col, flowc_parser_reason as string)
+        printf("%s:%d:%d: error: %s\n", prefix, t.line, col, flowc_parser_reason as string)
         flowc_parser_reason = null
         return
     }
@@ -255,8 +258,8 @@ export function flowc_parser_print_error(p: Parser, prefix: string) {
         i = i + 1
     }
     let text: ptr<u8> = p.lex.input + t.start
-    printf("%s:%d:%d: parse error: unexpected %s '%.*s' (byte %d)\n", prefix, t.line, t.col, flowc_parser_tok_kind_name(t.kind), n, text, t.start)
-    flowc_parser_keyword_note(p, t, prefix, n, text)
+    printf("%s:%d:%d: parse error: unexpected %s '%.*s' (byte %d)\n", prefix, t.line, col, flowc_parser_tok_kind_name(t.kind), n, text, t.start)
+    flowc_parser_keyword_note(p, t, prefix, n, text, col)
 }
 
 export function flowc_parser_free(p: Parser) -> void {

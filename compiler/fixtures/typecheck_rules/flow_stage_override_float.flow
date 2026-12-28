@@ -1,4 +1,4 @@
-# expect: Cannot assign f32 to field 'choice' of type i32 at line 12, column 112
+# expect: Cannot assign f32 to field 'choice' of type i32 at line 12, column 43
 flow Gain {
     state x: f64 = 0.0
     input signal: f64

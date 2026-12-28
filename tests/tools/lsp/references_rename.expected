@@ -1,6 +1,6 @@
 {"jsonrpc": "2.0", "id": 1, "result": {"capabilities": {"textDocumentSync": {"openClose": true, "change": 1}, "completionProvider": {"triggerCharacters": [".", ":", "<"], "resolveProvider": false}, "hoverProvider": true, "definitionProvider": true, "documentSymbolProvider": true, "referencesProvider": true, "renameProvider": {"prepareProvider": true}, "documentFormattingProvider": true, "documentRangeFormattingProvider": true, "documentHighlightProvider": true, "codeActionProvider": true}, "serverInfo": {"name": "flow-lsp", "version": "0.3.0"}}}
-{"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": "file:///test/main.flow", "diagnostics": []}}
-{"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": "file:///test/other.flow", "diagnostics": [{"range": {"start": {"line": 2, "character": 11}, "end": {"line": 2, "character": 15}}, "severity": 2, "source": "flow-typecheck", "message": "unbound call 'norm'"}]}}
+{"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": "file:///test/main.flow", "diagnostics": [{"range": {"start": {"line": 11, "character": 8}, "end": {"line": 11, "character": 9}}, "severity": 2, "source": "flowc", "message": "'n' is never used [unused-local]"}]}}
+{"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": "file:///test/other.flow", "diagnostics": [{"range": {"start": {"line": 2, "character": 11}, "end": {"line": 2, "character": 15}}, "severity": 1, "source": "flowc", "message": "Undefined function 'norm'"}]}}
 {"jsonrpc": "2.0", "id": 2, "result": [
 2 item {"uri": "file:///test/main.flow", "range": {"start": {"line": 5, "character": 9}, "end": {"line": 5, "character": 13}}}
 2 item {"uri": "file:///test/main.flow", "range": {"start": {"line": 11, "character": 12}, "end": {"line": 11, "character": 16}}}
@@ -35,7 +35,7 @@
 6 item {"range": {"start": {"line": 11, "character": 17}, "end": {"line": 11, "character": 18}}, "kind": 1}
 6 end ]}
 {"jsonrpc": "2.0", "id": 7, "result": []}
-{"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": "file:///test/main.flow", "diagnostics": []}}
+{"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": "file:///test/main.flow", "diagnostics": [{"range": {"start": {"line": 11, "character": 8}, "end": {"line": 11, "character": 9}}, "severity": 2, "source": "flowc", "message": "'n' is never used [unused-local]"}]}}
 {"jsonrpc": "2.0", "id": 8, "result": [
 8 item {"uri": "file:///test/main.flow", "range": {"start": {"line": 5, "character": 9}, "end": {"line": 5, "character": 13}}}
 8 item {"uri": "file:///test/main.flow", "range": {"start": {"line": 11, "character": 12}, "end": {"line": 11, "character": 16}}}

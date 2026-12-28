@@ -1,0 +1,173 @@
+# @module flowc.sem_near
+# @means  The name a misspelled one was likely meant to be, for error messages.
+#
+# A candidate is near when a few letters changed, added, left out or swapped
+# turn one name into the other: one for a name of up to five letters, two for a
+# longer one, none for a name of one or two.
+
+import .sem_model {
+    Sem, DK_ALIAS, DK_DISTINCT, DK_ENUM, DK_STRUCT, SK_FUNCTION, sem_sym_kind
+}
+import .sem_util { SemStrVec, sem_iv_get, sem_iv_len, sem_s_eq, sem_s_index_byte, sem_s_len, sem_s_slice, sem_s_starts, sem_sv_get, sem_sv_len }
+
+extern {
+    function calloc(n: i64, size: i64) -> ptr<u8>
+    function free(p: ptr<u8>) -> void
+}
+
+struct Near {
+    name: string,
+    best: string,
+    # The changes that lead to best, or one more than allowed.
+    dist: i32
+}
+
+function near_new(name: string) -> Near {
+    let n: i32 = sem_s_len(name)
+    return Near { name: name, best: "", dist: if n < 3 { 1 } else { if n < 6 { 2 } else { 3 } } }
+}
+
+# The changes between a and b, or `limit` when there are that many or more.
+function near_distance(a: string, b: string, limit: i32) -> i32 {
+    let n: i32 = sem_s_len(a)
+    let m: i32 = sem_s_len(b)
+    if n - m >= limit or m - n >= limit or m > 200 {
+        return limit
+    }
+    let p: ptr<u8> = a as ptr<u8>
+    let q: ptr<u8> = b as ptr<u8>
+    let w: i32 = m + 1
+    let d: ptr<i32> = calloc((w * (n + 1)) as i64, 4) as ptr<i32>
+    if d == null {
+        return limit
+    }
+    let mut i: i32 = 0
+    while i <= n {
+        let mut j: i32 = 0
+        while j <= m {
+            let at: i32 = i * w + j
+            if i == 0 or j == 0 {
+                d[at] = i + j
+            } else {
+                let mut v: i32 = d[at - w - 1]
+                if p[i - 1] != q[j - 1] {
+                    v = v + 1
+                }
+                if d[at - w] + 1 < v {
+                    v = d[at - w] + 1
+                }
+                if d[at - 1] + 1 < v {
+                    v = d[at - 1] + 1
+                }
+                if i > 1 and j > 1 and p[i - 1] == q[j - 2] and p[i - 2] == q[j - 1] and d[at - w - w - 2] + 1 < v {
+                    v = d[at - w - w - 2] + 1
+                }
+                d[at] = v
+            }
+            j = j + 1
+        }
+        i = i + 1
+    }
+    let r: i32 = d[n * w + m]
+    free(d as ptr<u8>)
+    return if r < limit { r } else { limit }
+}
+
+function near_try(t: ptr<Near>, name: string) {
+    if t.dist < 2 or sem_s_eq(name, t.name) or sem_s_starts(name, "_") or sem_s_starts(name, "each_") {
+        return
+    }
+    let k: i32 = near_distance(t.name, name, t.dist)
+    if k < t.dist {
+        t.dist = k
+        t.best = name
+    }
+}
+
+function near_hint(t: ptr<Near>) -> string {
+    if sem_s_len(t.best) == 0 {
+        return ""
+    }
+    return ": did you mean '" + t.best + "'?"
+}
+
+# After an undefined name: a local in scope, a constant or a function.
+export function sem_near_name(c: ptr<Sem>, name: string, call: bool) -> string {
+    let mut t: Near = near_new(name)
+    let mut i: i32 = sem_sv_len(c.ls_name) - 1
+    while i >= 0 {
+        near_try(&t, sem_sv_get(c.ls_name, i))
+        i = i - 1
+    }
+    if call {
+        near_try(&t, "println")
+        near_try(&t, "print")
+        near_try(&t, "expect")
+        near_try(&t, "len")
+    }
+    i = 0
+    while i < sem_sv_len(c.sy_name) {
+        if sem_sym_kind(c, i) == SK_FUNCTION {
+            near_try(&t, sem_sv_get(c.sy_name, i))
+        }
+        i = i + 1
+    }
+    return near_hint(&t)
+}
+
+# The names in `names` that are methods of `ty`: `area` of Point is
+# Point_Point_area.
+function near_methods(t: ptr<Near>, names: ptr<SemStrVec>, ty: string) {
+    let prefix: string = ty + "_" + ty + "_"
+    let mut i: i32 = 0
+    while i < sem_sv_len(names) {
+        let f: string = sem_sv_get(names, i)
+        if sem_s_starts(f, prefix) {
+            near_try(t, sem_s_slice(f, sem_s_len(prefix), sem_s_len(f)))
+        }
+        i = i + 1
+    }
+}
+
+# After a method that type `ty` does not have.
+export function sem_near_method(c: ptr<Sem>, ty: string, name: string) -> string {
+    if sem_s_len(ty) == 0 {
+        return ""
+    }
+    let mut t: Near = near_new(name)
+    near_methods(&t, c.sy_name, ty)
+    # The methods of List_i32 are declared for List.
+    let base: i32 = sem_s_index_byte(ty, 95)
+    if base > 0 {
+        near_methods(&t, c.sy_name, sem_s_slice(ty, 0, base))
+        near_methods(&t, c.d_name, sem_s_slice(ty, 0, base))
+    }
+    return near_hint(&t)
+}
+
+# After a type that is not declared.
+export function sem_near_type(c: ptr<Sem>, name: string) -> string {
+    let mut t: Near = near_new(name)
+    near_try(&t, "string")
+    near_try(&t, "bool")
+    let mut i: i32 = 0
+    while i < sem_iv_len(c.d_kind) {
+        let k: i32 = sem_iv_get(c.d_kind, i)
+        if k == DK_STRUCT or k == DK_ENUM or k == DK_ALIAS or k == DK_DISTINCT {
+            near_try(&t, sem_sv_get(c.d_name, i))
+        }
+        i = i + 1
+    }
+    return near_hint(&t)
+}
+
+# After a name that is not one of `names`.
+export function sem_near_of(names: ptr<SemStrVec>, name: string) -> string {
+    let mut t: Near = near_new(name)
+    let mut i: i32 = 0
+    while i < sem_sv_len(names) {
+        near_try(&t, sem_sv_get(names, i))
+        i = i + 1
+    }
+    return near_hint(&t)
+}

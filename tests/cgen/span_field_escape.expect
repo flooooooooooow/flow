@@ -1,3 +1,3 @@
 reject span_field_escape.flow:3:39: error: this list ends with the function, and a span of it is returned: return an array or a List
-reject span_field_escape.flow:4:81: error: span outlives borrowed storage `ys` at line 4, column 59
+reject span_field_escape.flow:4:44: error: span outlives borrowed storage `ys` at line 4, column 44
 reject span_field_escape.flow:5:37: error: this list ends with the function, and a span of it is returned: return an array or a List

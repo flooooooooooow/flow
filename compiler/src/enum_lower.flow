@@ -22,6 +22,7 @@
 #
 # Every newline stays where it was, so line numbers stay put.
 
+import .source_col { source_col }
 import .sem_util {
     sem_s_len, sem_s_eq, sem_s_starts, sem_s_slice, sem_s_itoa
 }
@@ -322,7 +323,7 @@ function en_error(p: ptr<EnumPass>, at: i32, msg: string) {
         i = i + 1
     }
     if p[0].quiet == false {
-        printf("%s:%d:%d: error: %s\n", p[0].path, line, col, msg)
+        printf("%s:%d:%d: error: %s\n", p[0].path, line, source_col(p[0].path, p[0].src, at, line, col), msg)
     }
     p[0].bad = true
 }

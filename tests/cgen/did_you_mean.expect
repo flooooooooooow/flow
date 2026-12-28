@@ -1,0 +1,10 @@
+reject did_you_mean.flow:10:5: error: List_i32 has no method 'psuh': did you mean 'push'?
+reject did_you_mean.flow:11:13: error: Undefined variable 'countre': did you mean 'counter'?
+reject did_you_mean.flow:12:13: error: Undefined function 'comptue': did you mean 'compute'?
+reject did_you_mean.flow:13:13: error: Field 'widht' not found on type Point: did you mean 'width'?
+reject did_you_mean.flow:14:13: error: Point has no method 'aera': did you mean 'area'?
+reject did_you_mean.flow:15:5: error: Undefined function 'pritnln': did you mean 'println'?
+reject did_you_mean.flow:16:5: error: Undefined variable 'counterr': did you mean 'counter'?
+reject did_you_mean.flow:17:31: error: Struct 'Point' has no field 'heigth': did you mean 'height'?
+reject did_you_mean.flow:17:31: error: Struct 'Point' missing field 'height'
+reject did_you_mean.flow:18:19: error: Variable 'z' is annotated with unknown type 'Pont', which is not declared in this scope: did you mean 'Point'?

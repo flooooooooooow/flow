@@ -11,15 +11,19 @@
 @@
 < {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": "file:///t/stdlib_add.flow", "diagnostics": [{"range": {"start": {"line": 1, "character": 11}, "end": {"line": 1, "character": 14}}, "severity": 2, "source": "flow-typecheck", "message": "Undefined function 'add'"}, {"range": {"start": {"line": 0, "character": 9}, "end": {"line": 0, "character": 13}}, "severity": 2, "source": "flow-typecheck", "message": "Function 'main' returns void but should return f32"}]}}
 ---
-> {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": "file:///t/stdlib_add.flow", "diagnostics": [{"range": {"start": {"line": 1, "character": 11}, "end": {"line": 1, "character": 14}}, "severity": 2, "source": "flow-typecheck", "message": "unbound call 'add'"}]}}
+> {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": "file:///t/stdlib_add.flow", "diagnostics": [{"range": {"start": {"line": 1, "character": 11}, "end": {"line": 1, "character": 14}}, "severity": 1, "source": "flowc", "message": "Undefined function 'add'"}]}}
+@@
+< {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": "file:///t/clean.flow", "diagnostics": []}}
+---
+> {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": "file:///t/clean.flow", "diagnostics": [{"range": {"start": {"line": 11, "character": 8}, "end": {"line": 11, "character": 9}}, "severity": 2, "source": "flowc", "message": "'n' is never used [unused-local]"}]}}
 @@
 < {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": "file:///t/attr.flow", "diagnostics": [{"range": {"start": {"line": 2, "character": 15}, "end": {"line": 2, "character": 16}}, "severity": 1, "source": "flow-parser", "message": "Error: vector size must be an integer literal, got TokenType.ASSIGN at line 3, column 16 (hint: use a non-negative integer literal for the vector size, e.g. 4)"}]}}
 ---
-> {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": "file:///t/attr.flow", "diagnostics": []}}
+> {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": "file:///t/attr.flow", "diagnostics": [{"range": {"start": {"line": 2, "character": 17}, "end": {"line": 2, "character": 18}}, "severity": 1, "source": "flowc", "message": "Variable 'v' is annotated with unknown type 'vec', which is not declared in this scope"}, {"range": {"start": {"line": 2, "character": 8}, "end": {"line": 2, "character": 9}}, "severity": 2, "source": "flowc", "message": "'v' is never used [unused-local]"}]}}
 @@
 < {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": "file:///t/dsl.flow", "diagnostics": [{"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 3}}, "severity": 1, "source": "flow-parser", "message": "Unexpected declaration: TokenType.IDENTIFIER"}]}}
 ---
-> {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": "file:///t/dsl.flow", "diagnostics": []}}
+> {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": "file:///t/dsl.flow", "diagnostics": [{"range": {"start": {"line": 9, "character": 4}, "end": {"line": 9, "character": 5}}, "severity": 2, "source": "flowc", "message": "'plant' is never used [unused-local]"}]}}
 @@
 < {"jsonrpc": "2.0", "id": 47, "result": null}
 ---

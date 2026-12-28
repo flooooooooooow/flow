@@ -1,4 +1,4 @@
-# expect: Cannot assign f32 to field 'k' of type i32 at line 4, column 55
+# expect: Cannot assign f32 to field 'k' of type i32 at line 4, column 11
 flow Osc {
     state x : f64 = 1.0
     param k : i32 = 1.5

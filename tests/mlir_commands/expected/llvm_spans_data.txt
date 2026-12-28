@@ -30,10 +30,11 @@ source_filename = "LLVMDialectModule"
 @str_12 = internal constant [23 x i8] c"promotion_bytes: %llu\0A\00"
 @str_13 = internal constant [25 x i8] c"live_map_overflow: %llu\0A\00"
 @str_14 = internal constant [19 x i8] c"site_concat: %llu\0A\00"
-@str_15 = internal constant [4 x i8] c"%f\0A\00"
-@str_16 = internal constant [6 x i8] c"%lld\0A\00"
-@str_17 = internal constant [26 x i8] c"array index out of bounds\00"
-@str_18 = internal constant [4 x i8] c"%d\0A\00"
+@str_15 = internal constant [20 x i8] c"slice out of bounds\00"
+@str_16 = internal constant [4 x i8] c"%f\0A\00"
+@str_17 = internal constant [6 x i8] c"%lld\0A\00"
+@str_18 = internal constant [26 x i8] c"array index out of bounds\00"
+@str_19 = internal constant [4 x i8] c"%d\0A\00"
 @K = internal constant i32 3
 @MASK = internal constant i32 16
 @NEG = internal constant i64 -5
@@ -546,176 +547,193 @@ define i32 @main() {
   call void @fill({ ptr, i64 } %15, double 2.500000e+00)
   %16 = load { ptr, i64 }, ptr %2, align 8
   %17 = extractvalue { ptr, i64 } %16, 0
-  %18 = getelementptr double, ptr %17, i32 1
-  %19 = insertvalue { ptr, i64 } undef, ptr %18, 0
-  %20 = insertvalue { ptr, i64 } %19, i64 2, 1
-  store { ptr, i64 } %20, ptr %3, align 8
-  %21 = call { ptr, i64 } @make(i32 2)
-  %22 = extractvalue { ptr, i64 } %21, 0
-  %23 = insertvalue { ptr, i64 } undef, ptr %22, 0
-  %24 = extractvalue { ptr, i64 } %21, 1
-  %25 = insertvalue { ptr, i64 } %23, i64 %24, 1
-  store { ptr, i64 } %25, ptr %4, align 8
-  %26 = load { ptr, i64 }, ptr %4, align 8
-  store { ptr, i64 } %26, ptr %5, align 8
-  %27 = load { ptr, i64 }, ptr %2, align 8
-  store { ptr, i64 } %27, ptr %5, align 8
-  %28 = load { ptr, i64 }, ptr %3, align 8
-  %29 = call double @total({ ptr, i64 } %28)
-  %30 = call i32 (ptr, ...) @printf(ptr @str_15, double %29)
-  %31 = load { ptr, i64 }, ptr %5, align 8
-  %32 = extractvalue { ptr, i64 } %31, 1
-  %33 = call i32 (ptr, ...) @printf(ptr @str_16, i64 %32)
-  %34 = load { ptr, i64 }, ptr %2, align 8
-  %35 = extractvalue { ptr, i64 } %34, 0
-  %36 = insertvalue { ptr, i64 } undef, ptr %35, 0
-  %37 = insertvalue { ptr, i64 } %36, i64 2, 1
-  %38 = call double @total({ ptr, i64 } %37)
-  %39 = call i32 (ptr, ...) @printf(ptr @str_15, double %38)
+  %18 = extractvalue { ptr, i64 } %16, 1
+  %19 = icmp ult i64 %18, 3
+  br i1 %19, label %20, label %21
+
+20:                                               ; preds = %0
+  call void @__flow_fault(ptr @str_15)
+  br label %21
+
+21:                                               ; preds = %20, %0
+  br i1 false, label %22, label %23
+
+22:                                               ; preds = %21
+  call void @__flow_fault(ptr @str_15)
+  br label %23
+
+23:                                               ; preds = %22, %21
+  %24 = getelementptr double, ptr %17, i32 1
+  %25 = insertvalue { ptr, i64 } undef, ptr %24, 0
+  %26 = insertvalue { ptr, i64 } %25, i64 2, 1
+  store { ptr, i64 } %26, ptr %3, align 8
+  %27 = call { ptr, i64 } @make(i32 2)
+  %28 = extractvalue { ptr, i64 } %27, 0
+  %29 = insertvalue { ptr, i64 } undef, ptr %28, 0
+  %30 = extractvalue { ptr, i64 } %27, 1
+  %31 = insertvalue { ptr, i64 } %29, i64 %30, 1
+  store { ptr, i64 } %31, ptr %4, align 8
+  %32 = load { ptr, i64 }, ptr %4, align 8
+  store { ptr, i64 } %32, ptr %5, align 8
+  %33 = load { ptr, i64 }, ptr %2, align 8
+  store { ptr, i64 } %33, ptr %5, align 8
+  %34 = load { ptr, i64 }, ptr %3, align 8
+  %35 = call double @total({ ptr, i64 } %34)
+  %36 = call i32 (ptr, ...) @printf(ptr @str_16, double %35)
+  %37 = load { ptr, i64 }, ptr %5, align 8
+  %38 = extractvalue { ptr, i64 } %37, 1
+  %39 = call i32 (ptr, ...) @printf(ptr @str_17, i64 %38)
+  %40 = load { ptr, i64 }, ptr %2, align 8
+  %41 = extractvalue { ptr, i64 } %40, 0
+  %42 = extractvalue { ptr, i64 } %40, 1
+  %43 = icmp ult i64 %42, 2
+  br i1 %43, label %44, label %45
+
+44:                                               ; preds = %23
+  call void @__flow_fault(ptr @str_15)
+  br label %45
+
+45:                                               ; preds = %44, %23
+  br i1 false, label %46, label %47
+
+46:                                               ; preds = %45
+  call void @__flow_fault(ptr @str_15)
+  br label %47
+
+47:                                               ; preds = %46, %45
+  %48 = insertvalue { ptr, i64 } undef, ptr %41, 0
+  %49 = insertvalue { ptr, i64 } %48, i64 2, 1
+  %50 = call double @total({ ptr, i64 } %49)
+  %51 = call i32 (ptr, ...) @printf(ptr @str_16, double %50)
   call void @flow_mem_note_stack(i64 16)
-  br label %40
+  br label %52
 
-40:                                               ; preds = %43, %0
-  %41 = phi i64 [ %45, %43 ], [ 0, %0 ]
-  %42 = icmp slt i64 %41, 4
-  br i1 %42, label %43, label %46
+52:                                               ; preds = %55, %47
+  %53 = phi i64 [ %57, %55 ], [ 0, %47 ]
+  %54 = icmp slt i64 %53, 4
+  br i1 %54, label %55, label %58
 
-43:                                               ; preds = %40
-  %44 = getelementptr [4 x i32], ptr %6, i32 0, i64 %41
-  store i32 7, ptr %44, align 4
-  %45 = add i64 %41, 1
-  br label %40
+55:                                               ; preds = %52
+  %56 = getelementptr [4 x i32], ptr %6, i32 0, i64 %53
+  store i32 7, ptr %56, align 4
+  %57 = add i64 %53, 1
+  br label %52
 
-46:                                               ; preds = %40
-  br i1 false, label %47, label %48
+58:                                               ; preds = %52
+  br i1 false, label %59, label %60
 
-47:                                               ; preds = %46
-  call void @__flow_fault(ptr @str_17)
-  br label %48
+59:                                               ; preds = %58
+  call void @__flow_fault(ptr @str_18)
+  br label %60
 
-48:                                               ; preds = %47, %46
-  %49 = getelementptr [4 x i32], ptr %6, i32 0, i32 2
-  %50 = load i32, ptr %49, align 4
-  %51 = alloca i32, i64 4, align 4
-  %52 = insertvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } poison, ptr %51, 0
-  %53 = insertvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %52, ptr %51, 1
-  %54 = insertvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %53, i64 0, 2
-  %55 = insertvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %54, i64 4, 3, 0
-  %56 = insertvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %55, i64 1, 4, 0
-  br label %57
+60:                                               ; preds = %59, %58
+  %61 = getelementptr [4 x i32], ptr %6, i32 0, i32 2
+  %62 = load i32, ptr %61, align 4
+  %63 = alloca i32, i64 4, align 4
+  %64 = insertvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } poison, ptr %63, 0
+  %65 = insertvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %64, ptr %63, 1
+  %66 = insertvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %65, i64 0, 2
+  %67 = insertvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %66, i64 4, 3, 0
+  %68 = insertvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %67, i64 1, 4, 0
+  br label %69
 
-57:                                               ; preds = %60, %48
-  %58 = phi i64 [ %63, %60 ], [ 0, %48 ]
-  %59 = icmp slt i64 %58, 4
-  br i1 %59, label %60, label %64
+69:                                               ; preds = %72, %60
+  %70 = phi i64 [ %75, %72 ], [ 0, %60 ]
+  %71 = icmp slt i64 %70, 4
+  br i1 %71, label %72, label %76
 
-60:                                               ; preds = %57
-  %61 = extractvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %56, 1
-  %62 = getelementptr inbounds nuw i32, ptr %61, i64 %58
-  store i32 7, ptr %62, align 4
-  %63 = add i64 %58, 1
-  br label %57
+72:                                               ; preds = %69
+  %73 = extractvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %68, 1
+  %74 = getelementptr inbounds nuw i32, ptr %73, i64 %70
+  store i32 7, ptr %74, align 4
+  %75 = add i64 %70, 1
+  br label %69
 
-64:                                               ; preds = %57
-  %65 = extractvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %56, 1
-  %66 = ptrtoint ptr %65 to i64
-  %67 = inttoptr i64 %66 to ptr
-  %68 = insertvalue { ptr, i64 } undef, ptr %67, 0
-  %69 = insertvalue { ptr, i64 } %68, i64 4, 1
-  %70 = call i32 @first4({ ptr, i64 } %69)
-  %71 = add i32 %50, %70
-  %72 = call i32 (ptr, ...) @printf(ptr @str_18, i32 %71)
-  %73 = call ptr @malloc(i64 32)
-  %74 = insertvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } poison, ptr %73, 0
-  %75 = insertvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %74, ptr %73, 1
-  %76 = insertvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %75, i64 0, 2
-  %77 = insertvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %76, i64 8, 3, 0
-  %78 = insertvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %77, i64 1, 4, 0
-  br label %79
+76:                                               ; preds = %69
+  %77 = extractvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %68, 1
+  %78 = ptrtoint ptr %77 to i64
+  %79 = inttoptr i64 %78 to ptr
+  %80 = insertvalue { ptr, i64 } undef, ptr %79, 0
+  %81 = insertvalue { ptr, i64 } %80, i64 4, 1
+  %82 = call i32 @first4({ ptr, i64 } %81)
+  %83 = add i32 %62, %82
+  %84 = call i32 (ptr, ...) @printf(ptr @str_19, i32 %83)
+  %85 = call ptr @malloc(i64 32)
+  %86 = insertvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } poison, ptr %85, 0
+  %87 = insertvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %86, ptr %85, 1
+  %88 = insertvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %87, i64 0, 2
+  %89 = insertvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %88, i64 8, 3, 0
+  %90 = insertvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %89, i64 1, 4, 0
+  br label %91
 
-79:                                               ; preds = %82, %64
-  %80 = phi i64 [ %85, %82 ], [ 0, %64 ]
-  %81 = icmp slt i64 %80, 8
-  br i1 %81, label %82, label %86
+91:                                               ; preds = %94, %76
+  %92 = phi i64 [ %97, %94 ], [ 0, %76 ]
+  %93 = icmp slt i64 %92, 8
+  br i1 %93, label %94, label %98
 
-82:                                               ; preds = %79
-  %83 = extractvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %78, 1
-  %84 = getelementptr inbounds nuw float, ptr %83, i64 %80
-  store float 0.000000e+00, ptr %84, align 4
-  %85 = add i64 %80, 1
-  br label %79
+94:                                               ; preds = %91
+  %95 = extractvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %90, 1
+  %96 = getelementptr inbounds nuw float, ptr %95, i64 %92
+  store float 0.000000e+00, ptr %96, align 4
+  %97 = add i64 %92, 1
+  br label %91
 
-86:                                               ; preds = %79
-  %87 = call ptr @malloc(i64 32)
-  %88 = insertvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } poison, ptr %87, 0
-  %89 = insertvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %88, ptr %87, 1
-  %90 = insertvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %89, i64 0, 2
-  %91 = insertvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %90, i64 8, 3, 0
-  %92 = insertvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %91, i64 1, 4, 0
-  br label %93
+98:                                               ; preds = %91
+  %99 = call ptr @malloc(i64 32)
+  %100 = insertvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } poison, ptr %99, 0
+  %101 = insertvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %100, ptr %99, 1
+  %102 = insertvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %101, i64 0, 2
+  %103 = insertvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %102, i64 8, 3, 0
+  %104 = insertvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %103, i64 1, 4, 0
+  br label %105
 
-93:                                               ; preds = %96, %86
-  %94 = phi i64 [ %99, %96 ], [ 0, %86 ]
-  %95 = icmp slt i64 %94, 8
-  br i1 %95, label %96, label %100
+105:                                              ; preds = %108, %98
+  %106 = phi i64 [ %111, %108 ], [ 0, %98 ]
+  %107 = icmp slt i64 %106, 8
+  br i1 %107, label %108, label %112
 
-96:                                               ; preds = %93
-  %97 = extractvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %92, 1
-  %98 = getelementptr inbounds nuw float, ptr %97, i64 %94
-  store float 0.000000e+00, ptr %98, align 4
-  %99 = add i64 %94, 1
-  br label %93
+108:                                              ; preds = %105
+  %109 = extractvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %104, 1
+  %110 = getelementptr inbounds nuw float, ptr %109, i64 %106
+  store float 0.000000e+00, ptr %110, align 4
+  %111 = add i64 %106, 1
+  br label %105
 
-100:                                              ; preds = %93
-  br label %101
+112:                                              ; preds = %105
+  br label %113
 
-101:                                              ; preds = %104, %100
-  %102 = phi i64 [ %109, %104 ], [ 0, %100 ]
-  %103 = icmp slt i64 %102, 8
-  br i1 %103, label %104, label %110
+113:                                              ; preds = %116, %112
+  %114 = phi i64 [ %121, %116 ], [ 0, %112 ]
+  %115 = icmp slt i64 %114, 8
+  br i1 %115, label %116, label %122
 
-104:                                              ; preds = %101
-  %105 = extractvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %92, 1
-  %106 = getelementptr inbounds nuw float, ptr %105, i64 %102
-  store float 1.500000e+00, ptr %106, align 4
-  %107 = extractvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %78, 1
-  %108 = getelementptr inbounds nuw float, ptr %107, i64 %102
-  store float 2.000000e+00, ptr %108, align 4
-  %109 = add i64 %102, 1
-  br label %101
+116:                                              ; preds = %113
+  %117 = extractvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %104, 1
+  %118 = getelementptr inbounds nuw float, ptr %117, i64 %114
+  store float 1.500000e+00, ptr %118, align 4
+  %119 = extractvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %90, 1
+  %120 = getelementptr inbounds nuw float, ptr %119, i64 %114
+  store float 2.000000e+00, ptr %120, align 4
+  %121 = add i64 %114, 1
+  br label %113
 
-110:                                              ; preds = %101
-  %111 = extractvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %78, 0
-  %112 = extractvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %78, 1
-  %113 = extractvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %78, 2
-  %114 = extractvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %78, 3, 0
-  %115 = extractvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %78, 4, 0
-  %116 = extractvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %92, 0
-  %117 = extractvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %92, 1
-  %118 = extractvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %92, 2
-  %119 = extractvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %92, 3, 0
-  %120 = extractvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %92, 4, 0
-  call void @scale(ptr %111, ptr %112, i64 %113, i64 %114, i64 %115, ptr %116, ptr %117, i64 %118, i64 %119, i64 %120, i32 8, float 5.000000e-01)
-  %121 = extractvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %78, 1
-  %122 = getelementptr inbounds nuw float, ptr %121, i64 3
-  %123 = load float, ptr %122, align 4
-  %124 = fpext float %123 to double
-  %125 = call i32 (ptr, ...) @printf(ptr @str_15, double %124)
-  %126 = alloca float, i64 3, align 4
-  %127 = insertvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } poison, ptr %126, 0
-  %128 = insertvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %127, ptr %126, 1
-  %129 = insertvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %128, i64 0, 2
-  %130 = insertvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %129, i64 3, 3, 0
-  %131 = insertvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %130, i64 1, 4, 0
-  %132 = extractvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %131, 1
-  %133 = getelementptr inbounds nuw float, ptr %132, i64 0
-  store float 1.000000e+00, ptr %133, align 4
-  %134 = extractvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %131, 1
-  %135 = getelementptr inbounds nuw float, ptr %134, i64 1
-  store float 2.000000e+00, ptr %135, align 4
-  %136 = extractvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %131, 1
-  %137 = getelementptr inbounds nuw float, ptr %136, i64 2
-  store float 3.000000e+00, ptr %137, align 4
+122:                                              ; preds = %113
+  %123 = extractvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %90, 0
+  %124 = extractvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %90, 1
+  %125 = extractvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %90, 2
+  %126 = extractvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %90, 3, 0
+  %127 = extractvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %90, 4, 0
+  %128 = extractvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %104, 0
+  %129 = extractvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %104, 1
+  %130 = extractvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %104, 2
+  %131 = extractvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %104, 3, 0
+  %132 = extractvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %104, 4, 0
+  call void @scale(ptr %123, ptr %124, i64 %125, i64 %126, i64 %127, ptr %128, ptr %129, i64 %130, i64 %131, i64 %132, i32 8, float 5.000000e-01)
+  %133 = extractvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %90, 1
+  %134 = getelementptr inbounds nuw float, ptr %133, i64 3
+  %135 = load float, ptr %134, align 4
+  %136 = fpext float %135 to double
+  %137 = call i32 (ptr, ...) @printf(ptr @str_16, double %136)
   %138 = alloca float, i64 3, align 4
   %139 = insertvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } poison, ptr %138, 0
   %140 = insertvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %139, ptr %138, 1
@@ -724,86 +742,101 @@ define i32 @main() {
   %143 = insertvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %142, i64 1, 4, 0
   %144 = extractvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %143, 1
   %145 = getelementptr inbounds nuw float, ptr %144, i64 0
-  store float 4.000000e+00, ptr %145, align 4
+  store float 1.000000e+00, ptr %145, align 4
   %146 = extractvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %143, 1
   %147 = getelementptr inbounds nuw float, ptr %146, i64 1
-  store float 5.000000e+00, ptr %147, align 4
+  store float 2.000000e+00, ptr %147, align 4
   %148 = extractvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %143, 1
   %149 = getelementptr inbounds nuw float, ptr %148, i64 2
-  store float 6.000000e+00, ptr %149, align 4
-  %150 = extractvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %131, 0
-  %151 = extractvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %131, 1
-  %152 = extractvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %131, 2
-  %153 = extractvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %131, 3, 0
-  %154 = extractvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %131, 4, 0
-  %155 = extractvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %143, 0
-  %156 = extractvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %143, 1
-  %157 = extractvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %143, 2
-  %158 = extractvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %143, 3, 0
-  %159 = extractvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %143, 4, 0
-  %160 = call float @dot(ptr %150, ptr %151, i64 %152, i64 %153, i64 %154, ptr %155, ptr %156, i64 %157, i64 %158, i64 %159, i32 3)
-  %161 = fpext float %160 to double
-  %162 = call i32 (ptr, ...) @printf(ptr @str_15, double %161)
+  store float 3.000000e+00, ptr %149, align 4
+  %150 = alloca float, i64 3, align 4
+  %151 = insertvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } poison, ptr %150, 0
+  %152 = insertvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %151, ptr %150, 1
+  %153 = insertvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %152, i64 0, 2
+  %154 = insertvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %153, i64 3, 3, 0
+  %155 = insertvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %154, i64 1, 4, 0
+  %156 = extractvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %155, 1
+  %157 = getelementptr inbounds nuw float, ptr %156, i64 0
+  store float 4.000000e+00, ptr %157, align 4
+  %158 = extractvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %155, 1
+  %159 = getelementptr inbounds nuw float, ptr %158, i64 1
+  store float 5.000000e+00, ptr %159, align 4
+  %160 = extractvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %155, 1
+  %161 = getelementptr inbounds nuw float, ptr %160, i64 2
+  store float 6.000000e+00, ptr %161, align 4
+  %162 = extractvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %143, 0
+  %163 = extractvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %143, 1
+  %164 = extractvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %143, 2
+  %165 = extractvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %143, 3, 0
+  %166 = extractvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %143, 4, 0
+  %167 = extractvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %155, 0
+  %168 = extractvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %155, 1
+  %169 = extractvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %155, 2
+  %170 = extractvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %155, 3, 0
+  %171 = extractvalue { ptr, ptr, i64, [1 x i64], [1 x i64] } %155, 4, 0
+  %172 = call float @dot(ptr %162, ptr %163, i64 %164, i64 %165, i64 %166, ptr %167, ptr %168, i64 %169, i64 %170, i64 %171, i32 3)
+  %173 = fpext float %172 to double
+  %174 = call i32 (ptr, ...) @printf(ptr @str_16, double %173)
   call void @flow_mem_note_stack(i64 12)
   store [3 x i32] zeroinitializer, ptr %7, align 4
-  %163 = getelementptr [3 x i32], ptr %7, i32 0, i32 0
-  store i32 1, ptr %163, align 4
-  %164 = getelementptr [3 x i32], ptr %7, i32 0, i32 1
-  store i32 2, ptr %164, align 4
-  %165 = getelementptr [3 x i32], ptr %7, i32 0, i32 2
-  store i32 3, ptr %165, align 4
-  store i32 0, ptr %8, align 4
-  br i1 false, label %166, label %167
-
-166:                                              ; preds = %110
-  call void @__flow_fault(ptr @str_17)
-  br label %167
-
-167:                                              ; preds = %166, %110
-  %168 = getelementptr [3 x i32], ptr %7, i32 0, i32 0
-  %169 = load i32, ptr %168, align 4
-  %170 = icmp eq i32 %169, 1
-  br i1 false, label %171, label %172
-
-171:                                              ; preds = %167
-  call void @__flow_fault(ptr @str_17)
-  br label %172
-
-172:                                              ; preds = %171, %167
-  %173 = getelementptr [3 x i32], ptr %7, i32 0, i32 1
-  %174 = load i32, ptr %173, align 4
-  br i1 false, label %175, label %176
-
-175:                                              ; preds = %172
-  call void @__flow_fault(ptr @str_17)
-  br label %176
-
-176:                                              ; preds = %175, %172
+  %175 = getelementptr [3 x i32], ptr %7, i32 0, i32 0
+  store i32 1, ptr %175, align 4
+  %176 = getelementptr [3 x i32], ptr %7, i32 0, i32 1
+  store i32 2, ptr %176, align 4
   %177 = getelementptr [3 x i32], ptr %7, i32 0, i32 2
-  %178 = load i32, ptr %177, align 4
-  br i1 %170, label %179, label %181
+  store i32 3, ptr %177, align 4
+  store i32 0, ptr %8, align 4
+  br i1 false, label %178, label %179
 
-179:                                              ; preds = %176
-  %180 = add i32 %174, %178
-  store i32 %180, ptr %8, align 4
-  br label %182
+178:                                              ; preds = %122
+  call void @__flow_fault(ptr @str_18)
+  br label %179
 
-181:                                              ; preds = %176
+179:                                              ; preds = %178, %122
+  %180 = getelementptr [3 x i32], ptr %7, i32 0, i32 0
+  %181 = load i32, ptr %180, align 4
+  %182 = icmp eq i32 %181, 1
+  br i1 false, label %183, label %184
+
+183:                                              ; preds = %179
+  call void @__flow_fault(ptr @str_18)
+  br label %184
+
+184:                                              ; preds = %183, %179
+  %185 = getelementptr [3 x i32], ptr %7, i32 0, i32 1
+  %186 = load i32, ptr %185, align 4
+  br i1 false, label %187, label %188
+
+187:                                              ; preds = %184
+  call void @__flow_fault(ptr @str_18)
+  br label %188
+
+188:                                              ; preds = %187, %184
+  %189 = getelementptr [3 x i32], ptr %7, i32 0, i32 2
+  %190 = load i32, ptr %189, align 4
+  br i1 %182, label %191, label %193
+
+191:                                              ; preds = %188
+  %192 = add i32 %186, %190
+  store i32 %192, ptr %8, align 4
+  br label %194
+
+193:                                              ; preds = %188
   store i32 99, ptr %8, align 4
-  br label %182
+  br label %194
 
-182:                                              ; preds = %179, %181
-  %183 = load i32, ptr %8, align 4
-  %184 = call i32 (ptr, ...) @printf(ptr @str_18, i32 %183)
-  %185 = load i32, ptr @K, align 4
-  %186 = load i32, ptr @MASK, align 4
-  %187 = add i32 %185, %186
-  %188 = load i32, ptr @counter, align 4
-  %189 = add i32 %187, %188
-  %190 = call i32 (ptr, ...) @printf(ptr @str_18, i32 %189)
-  %191 = load i64, ptr @NEG, align 4
-  %192 = call i32 (ptr, ...) @printf(ptr @str_16, i64 %191)
-  %193 = call i32 (ptr, ...) @printf(ptr @str_15, double 3.000000e+00)
+194:                                              ; preds = %191, %193
+  %195 = load i32, ptr %8, align 4
+  %196 = call i32 (ptr, ...) @printf(ptr @str_19, i32 %195)
+  %197 = load i32, ptr @K, align 4
+  %198 = load i32, ptr @MASK, align 4
+  %199 = add i32 %197, %198
+  %200 = load i32, ptr @counter, align 4
+  %201 = add i32 %199, %200
+  %202 = call i32 (ptr, ...) @printf(ptr @str_19, i32 %201)
+  %203 = load i64, ptr @NEG, align 4
+  %204 = call i32 (ptr, ...) @printf(ptr @str_17, i64 %203)
+  %205 = call i32 (ptr, ...) @printf(ptr @str_16, double 3.000000e+00)
   ret i32 0
 }
 

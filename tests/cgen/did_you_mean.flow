@@ -1,0 +1,20 @@
+# A name with a letter or two wrong: the error says which name is near.
+import std.list { List }
+struct Point { width: i32, height: i32 }
+impl Point { function area(self) -> i32 { return self.width * self.height } }
+function compute(x: i32) -> i32 { return x }
+function main() -> i32 {
+    let counter = 1
+    let p = Point { width: 2, height: 3 }
+    let mut l: List<i32> = List.new()
+    l.psuh(1)
+    println(countre)
+    println(comptue(3))
+    println(p.widht)
+    println(p.aera())
+    pritnln("x")
+    counterr = 3
+    let q = Point { width: 1, heigth: 3 }
+    let z: Pont = p
+    return 0
+}

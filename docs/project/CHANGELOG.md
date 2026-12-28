@@ -14,6 +14,14 @@ All notable changes to FLOW will be documented in this file.
   call of what a call gives when that is no function. `-x` of an `i8` or an `i16` has the type of `x`
   on the C backend too. Covered by `tests/cgen/span_struct_escape.flow`, `call_of_value.flow` and
   `narrow_negate.flow`.
+- Compiler: an error about an unknown variable, function, method, field or type names the one that
+  is a letter or two away. Covered by `tests/cgen/did_you_mean.flow`.
+- Editor: `flow lsp` shows what the compiler finds, with the findings of `flow lint`, for the text as
+  it stands in the editor. It ran an older checker that did not know enums, methods or the newer
+  library, and marked correct code. `FLOWC_TEXT` names a file to read in place of `FLOWC_IN`.
+- Tools: `flow lint` treats effects as a build does.
+- Compiler: an error gives the column of the file as written. A loop over items, a match or a
+  generic call earlier on the line moved it. Covered by `tests/cgen/error_columns.flow`.
 - Compiler: an import that no search path finds is reported with its line and column on both
   backends, and `import src.a` says to use the package name. `flow lint` shows it too.
 - Tools: the cache of parsed files under `~/.cache/flow/ast` stays under 1 GB. It had no limit.
