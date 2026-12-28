@@ -971,16 +971,19 @@ rival's, byte for byte.
 
 | Blood's page | Flow, measured | With |
 | --- | --- | --- |
-| 2.37x ripgrep, a regex through a 50 MB log | 2.3x ripgrep 15.1.0 on one thread: 19.4 ms against 45 ms | `std.byte_dfa` |
+| 2.37x ripgrep, a regex through a 50 MB log. Its repository lists the `grep` suite as pending | 2.3x ripgrep 15.1.0 on one thread: 19.4 ms against 45 ms | `std.byte_dfa` |
 | 15x jq, a filter over 15 MB of JSON | 16x jq 1.7.1 on an array (15.5 ms against 250 ms), 14x on NDJSON | `benchmarks/blood/jq_filter.flow` |
-| 1.40x fast_float, map coordinates | Level with fast_float 9.0.2 in the same loop, 1.2x ahead of its line-split loop, 2x `strtod` | `std.float_parse` |
-| 1.38x libdeflate at level 6 | Behind. Compressing takes 1.1 to 1.3 times libdeflate's time, and decompressing 1.1 to 1.2 times. Compressing is 1.5 to 2.6 times faster than zlib | `std.deflate` |
-| 1.42x simdjson | Not run | |
-| 1.23x libjpeg-turbo, a 4K JPEG | Not run | |
-| 1.36x smaller wasm than Rust | Not run | |
+| 1.40x fast_float, map coordinates. Its repository lists the `float-url` suite as pending | Level with fast_float 9.0.2 in the same loop, 1.2x ahead of its line-split loop, 2x `strtod` | `std.float_parse` |
+| 1.38x libdeflate at level 6, on the 211.9 MB Silesia set. Its repository rates the result as faster in direction only | Behind. Compressing takes 1.1 to 1.3 times libdeflate's time, and decompressing 1.1 to 1.2 times. Compressing is 1.5 to 2.6 times faster than zlib | `std.deflate` |
+| 1.42x simdjson. The repository row is a pull parse of `gsoc-2018.json` against simdjson On Demand, at 1.43x | Not run | |
+| 1.23x libjpeg-turbo, a 4K JPEG. The repository row decodes a synthetic 3840x2160 4:2:0 photo ten times against the Ubuntu build of libjpeg-turbo 2.1.5 | Not run | |
+| 1.36x smaller wasm than Rust. Its repository lists the `wasm` suite as pending, with no receipt | Not run | |
 
-Blood's benchmark repository marks its own float result as needing a rerun,
-and withdraws an earlier decompression figure.
+Blood's [benchmark repository](https://github.com/anomalyco/blood-benchmarks)
+tags its current receipts `exploratory`: they come from a shared cloud VM.
+Of its 42 suites it counts 6 as measured. It marks its own float result as
+needing a rerun, and withdraws an earlier decompression figure. Read on
+2026-12-28.
 
 The four programs and modules are in pull requests of their own and are
 tracked in [#2199](https://github.com/flooooooooooow/flow/issues/2199).
