@@ -16943,6 +16943,139 @@ function mlg_put_f64(m: ptr<Mlg>, x: f64) {
 }
 
 function mlg_static_struct_lit(m: ptr<Mlg>, e: i32, t: i32) -> i32
+function mlg_static_expr(m: ptr<Mlg>, e: i32, t: i32) -> i32
+
+# 1 when static expression e is all zero bits, which the llvm.mlir.zero base
+# of an aggregate already holds. 0 when that is not known.
+function mlg_static_is_zero(m: ptr<Mlg>, e: i32) -> i32 {
+    let k: i32 = mlg_kind(m, e)
+    if mlg_is_null(m, e) == 1 {
+        return 1
+    }
+    if k == AST_STRUCT_LIT {
+        if m[0].arena.nodes[e].c != AST_NONE {
+            return 0
+        }
+        let mut f: i32 = m[0].arena.nodes[e].a
+        while f != AST_NONE {
+            if mlg_static_is_zero(m, m[0].arena.nodes[f].a) == 0 {
+                return 0
+            }
+            f = m[0].arena.nodes[f].next
+        }
+        return 1
+    }
+    if k == AST_ARRAY_LIT {
+        let mut el: i32 = m[0].arena.nodes[e].a
+        while el != AST_NONE {
+            if mlg_static_is_zero(m, el) == 0 {
+                return 0
+            }
+            el = m[0].arena.nodes[el].next
+        }
+        return 1
+    }
+    if k == AST_STRING {
+        return 0
+    }
+    let mut ok: i32 = 1
+    let i: i64 = mlg_const_eval(m, e, &ok)
+    if ok == 1 {
+        return if i == 0 { 1 } else { 0 }
+    }
+    ok = 1
+    let x: f64 = mlg_const_eval_f(m, e, &ok, 0)
+    # -0.0 equals zero and has its sign bit set.
+    if ok == 1 and x == 0.0 and 1.0 / x > 0.0 {
+        return 1
+    }
+    return 0
+}
+
+# Past this many copies of a struct or an array the module text is too large.
+const MLG_STATIC_REPEAT_MAX: i32 = 100000
+
+# `[v; n]` as a static of array type t.
+function mlg_static_repeat(m: ptr<Mlg>, e: i32, t: i32) -> i32 {
+    let et: i32 = m[0].la_elem[t - MT_LLARR]
+    let mut n: i32 = m[0].la_n[t - MT_LLARR]
+    let value: i32 = m[0].arena.nodes[e].a
+    let mut ok: i32 = 1
+    let count: i64 = mlg_const_eval(m, m[0].arena.nodes[e].b, &ok)
+    if ok == 0 {
+        mlg_refuse(m, e, "repeat count of a static that is not a constant")
+        return V_NONE
+    }
+    if count < n as i64 {
+        n = count as i32
+    }
+    if n <= 0 or mlg_static_is_zero(m, value) == 1 {
+        return mlg_llvm_zero(m, t)
+    }
+    if n == m[0].la_n[t - MT_LLARR] and (mlg_starts_i(et) == 1 or mlg_is_float_mt(et) == 1) {
+        let v: i32 = mlg_static_splat(m, value, et, n, t)
+        if v != V_NONE {
+            return v
+        }
+    }
+    if n > MLG_STATIC_REPEAT_MAX {
+        mlg_refuse(m, e, "repeat array literal of more than 100000 structs or arrays for a static")
+        return V_NONE
+    }
+    let val: i32 = mlg_static_expr(m, value, et)
+    let mut acc: i32 = mlg_llvm_zero(m, t)
+    let mut i: i32 = 0
+    while i < n and m[0].err == 0 {
+        let nx: i32 = mlg_new_val(m, t)
+        mlg_line(m)
+        mlg_v(m, nx)
+        mlg_s(m, " = llvm.insertvalue ")
+        mlg_v(m, val)
+        mlg_s(m, ", ")
+        mlg_v(m, acc)
+        mlg_s(m, "[")
+        mlg_i(m, i)
+        mlg_s(m, "] : ")
+        mlg_put_type(m, t)
+        mlg_nl(m)
+        acc = nx
+        i = i + 1
+    }
+    return acc
+}
+
+# n copies of a number as one dense constant. V_NONE when `value` is not a
+# constant number.
+function mlg_static_splat(m: ptr<Mlg>, value: i32, et: i32, n: i32, t: i32) -> i32 {
+    let mut ok: i32 = 1
+    let mut whole: i64 = 0
+    let mut real: f64 = 0.0
+    if mlg_is_float_mt(et) == 1 {
+        real = mlg_const_eval_f(m, value, &ok, 0)
+    } else {
+        whole = mlg_const_eval(m, value, &ok)
+    }
+    if ok == 0 {
+        return V_NONE
+    }
+    let v: i32 = mlg_new_val(m, t)
+    mlg_line(m)
+    mlg_v(m, v)
+    mlg_s(m, " = llvm.mlir.constant(dense<")
+    if mlg_is_float_mt(et) == 1 {
+        mlg_put_f64(m, real)
+    } else {
+        mlg_i64(m, whole)
+    }
+    mlg_s(m, "> : tensor<")
+    mlg_i(m, n)
+    mlg_s(m, "x")
+    mlg_put_type(m, et)
+    mlg_s(m, ">) : ")
+    mlg_put_type(m, t)
+    mlg_nl(m)
+    return v
+}
 
 # Python _emit_llvm_static_expr: expression e as a value of type t inside a
 # global's initializer region.
@@ -16960,8 +17093,7 @@ function mlg_static_expr(m: ptr<Mlg>, e: i32, t: i32) -> i32 {
     }
     if k == AST_ARRAY_LIT and mlg_is_llarr_mt(t) == 1 {
         if m[0].arena.nodes[e].b != AST_NONE {
-            mlg_refuse(m, e, "repeat array literal for a static")
-            return V_NONE
+            return mlg_static_repeat(m, e, t)
         }
         let et: i32 = m[0].la_elem[t - MT_LLARR]
         let n: i32 = m[0].la_n[t - MT_LLARR]
@@ -17110,13 +17242,9 @@ function mlg_emit_static(m: ptr<Mlg>, d: i32) {
     let ne: i32 = mlg_ne(m, d)
     let la: i32 = mlg_static_llarr(m, k)
     if la != MT_NONE {
-        let mut elems: i32 = AST_NONE
-        if mlg_kind(m, init) == AST_ARRAY_LIT {
-            if m[0].arena.nodes[init].b != AST_NONE {
-                mlg_refuse(m, init, "repeat array literal for a static")
-                return
-            }
-            elems = m[0].arena.nodes[init].a
+        let mut listed: i32 = 0
+        if mlg_kind(m, init) == AST_ARRAY_LIT and m[0].arena.nodes[init].a != AST_NONE {
+            listed = 1
         }
         let et: i32 = m[0].la_elem[la - MT_LLARR]
         mlg_line(m)
@@ -17131,35 +17259,14 @@ function mlg_emit_static(m: ptr<Mlg>, d: i32) {
         mlg_s(m, " {")
         mlg_nl(m)
         m[0].ind = m[0].ind + 1
-        let mut acc: i32 = mlg_llvm_zero(m, la)
-        if elems != AST_NONE {
-            let n: i32 = m[0].la_n[la - MT_LLARR]
-            let mut i: i32 = 0
-            let mut el: i32 = elems
+        let mut acc: i32 = V_NONE
+        if listed == 1 {
             # Only the elements the literal lists get an insertvalue. The
             # llvm.mlir.zero base already holds the zero padding, so the
             # output does not grow with the array length (#1866).
-            while i < n and el != AST_NONE and m[0].err == 0 {
-                let val: i32 = mlg_static_expr(m, el, et)
-                let nx: i32 = mlg_new_val(m, la)
-                mlg_line(m)
-                mlg_v(m, nx)
-                mlg_s(m, " = llvm.insertvalue ")
-                mlg_v(m, val)
-                mlg_s(m, ", ")
-                mlg_v(m, acc)
-                mlg_s(m, "[")
-                mlg_i(m, i)
-                mlg_s(m, "] : ")
-                mlg_put_type(m, la)
-                mlg_nl(m)
-                acc = nx
-                if el != AST_NONE {
-                    el = m[0].arena.nodes[el].next
-                }
-                i = i + 1
-            }
+            acc = mlg_static_expr(m, init, la)
         } else {
+            acc = mlg_llvm_zero(m, la)
             if mlg_is_struct_mt(et) == 0 and et != MT_PTR and mlg_starts_i(et) == 0 and mlg_is_float_mt(et) == 0 {
                 mlg_refuse(m, d, "array static of this element type")
                 return

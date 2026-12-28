@@ -51,6 +51,8 @@ All notable changes to FLOW will be documented in this file.
   one name. `\x` takes two digits and `$${` spells `${`. Arrays of structs with
   no initializer, `alignof<T>()` and the arena hook of `stdlib/memory.flow` now
   build.
+- Compiler (MLIR backend): a module array may be written `[value; count]`, as in
+  `let mut trail: array<Point, 3000> = [Point { x: 0.0, y: 0.0 }; 3000]`. It used to be refused.
 - Compiler (C backend): a lambda captures only the names bound in the function
   around it, each with its own type. Writing a module variable in a lambda used
   to change a copy, and an f64 constant, module variable or unannotated local
