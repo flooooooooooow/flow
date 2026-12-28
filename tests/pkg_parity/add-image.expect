@@ -46,14 +46,17 @@ host = "flowc"
 == flow_packages
 D flow_packages
 D flow_packages/image
-F flow_packages/image/flow.toml -rw-r--r-- 4041923350 297
-D flow_packages/image/native
-F flow_packages/image/native/flow_image.c -rw-r--r-- 3657841239 4920
-F flow_packages/image/native/flow_image.h -rw-r--r-- 1796354440 1594
-F flow_packages/image/native/stb_image.h -rw-r--r-- 3934085198 283010
+F flow_packages/image/flow.toml -rw-r--r-- 3880611046 238
 D flow_packages/image/src
+F flow_packages/image/src/bmp.flow -rw-r--r-- 3693659780 20253
 F flow_packages/image/src/bytes.flow -rw-r--r-- 4156029041 5719
+F flow_packages/image/src/gif.flow -rw-r--r-- 1457369958 18112
+F flow_packages/image/src/hdr.flow -rw-r--r-- 2717138848 14358
 F flow_packages/image/src/inflate.flow -rw-r--r-- 2076254599 20361
 F flow_packages/image/src/jpeg.flow -rw-r--r-- 1758560389 53109
-F flow_packages/image/src/lib.flow -rw-r--r-- 1988980978 3730
+F flow_packages/image/src/lib.flow -rw-r--r-- 978914987 4860
+F flow_packages/image/src/pic.flow -rw-r--r-- 2169100442 8088
 F flow_packages/image/src/png.flow -rw-r--r-- 2929959098 22164
+F flow_packages/image/src/pnm.flow -rw-r--r-- 1315204667 11118
+F flow_packages/image/src/psd.flow -rw-r--r-- 3804847664 9648
+F flow_packages/image/src/tga.flow -rw-r--r-- 45082115 12164

@@ -13,6 +13,11 @@ All notable changes to FLOW will be documented in this file.
   stb_image 2.30. It refuses a scan that uses a table the file never defined and a file with no
   scan, where stb_image reads uninitialised memory. BMP, GIF and the other stb_image formats still
   use the native decoder.
+- Packages: `image` decodes BMP, GIF, TGA, PSD, PIC, PNM and Radiance HDR in Flow, and the bundled
+  `stb_image.h` and the package's C file are removed. The package has no native code. Pixels match
+  stb_image 2.30 except where noted in each module: a PNM file with a maxval other than 255 is now
+  scaled to 0..255, an image of zero width or height is refused, and files for which stb_image
+  returned memory it never wrote are refused or decode to a defined result.
 - Compiler (C and MLIR backends): a generic struct is defined wherever generic code needs it. MLIR
   refused a program where only a generic function names one, as in `let b = make<f64>(2.5)`. C did
   not compile a generic struct whose field is another generic struct that the program had not named

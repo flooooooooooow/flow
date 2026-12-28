@@ -1,0 +1,331 @@
+# image/pnm: binary PGM (P5) and PPM (P6) decoders in Flow.
+#
+# Two decoders live here.
+#
+# `img_pnm_is` and `img_pnm_decode` follow stbi__pnm_test and stbi__pnm_load
+# from stb_image 2.30. They read P5 and P6 with a maxval up to 65535 and
+# write 8-bit RGBA in row order. With a maxval of 255, a file both decoders
+# accept gives the same pixels. These stb_image behaviours are kept:
+#   - the header may hold "#" comments between its fields. A comment ends at
+#     a line feed or a carriage return.
+#   - exactly one byte follows the maxval, whatever it is, and the pixels
+#     start after it
+#   - a maxval of 1 to 255 gives one byte per sample. A maxval of 256 to
+#     65535 gives two bytes per sample, high byte first.
+#   - the pixel data must be wholly present
+#
+# Where the pixels differ from stb_image:
+#   - a maxval other than 255 scales each sample to 0..255, rounding to the
+#     nearest value. A sample above the maxval counts as the maxval.
+#     stb_image uses a one-byte sample unscaled, and of a two-byte sample it
+#     keeps the low byte, which is the wrong one.
+#
+# Files stb_image accepts and `img_pnm_decode` refuses:
+#   - a maxval of 0, or no maxval digits at all (stb_image reads these as
+#     8-bit)
+#   - a maxval too long for a 32-bit integer (stb_image reads it as 8-bit and
+#     starts the pixels inside the digits)
+#   - more than 268,435,456 pixels
+#
+# `img_ppm_decode` ports flow_image_decode_ppm, the package's own strict P6
+# reader, with its result codes. It allows comments, takes a maxval of 255
+# only and limits each side to 16384. One difference: a number too long for
+# 32 bits is refused with code 3, where the C code let it wrap.
+#
+# Nothing is allocated. Pixels go straight into the output. The decoders
+# keep no global state, so decodes can run on separate threads.
+
+const IMG_PNM_OK: i32 = 0
+const IMG_PNM_ERR_ARGS: i32 = 1
+const IMG_PNM_ERR_DECODE: i32 = 2
+const IMG_PNM_ERR_CAPACITY: i32 = 4
+
+# Largest width or height, and largest pixel count, that will be decoded.
+const IMG_PNM_MAX_SIDE: i64 = 16777216
+const IMG_PNM_MAX_PIXELS: i64 = 268435456
+
+# Result codes of `img_ppm_decode`, as in flow_image_decode_ppm.
+const IMG_PPM_OK: i32 = 0
+const IMG_PPM_ERR_ARGS: i32 = 1
+const IMG_PPM_ERR_MAGIC: i32 = 2
+const IMG_PPM_ERR_HEADER: i32 = 3
+const IMG_PPM_ERR_CAPACITY: i32 = 4
+const IMG_PPM_ERR_MAXVAL: i32 = 5
+const IMG_PPM_MAX_SIDE: i64 = 16384
+
+# Space, tab, line feed, vertical tab, form feed or carriage return.
+@always_inline
+function img_pnm_space(c: i32) -> bool {
+    return c == 32 or (c >= 9 and c <= 13)
+}
+
+@always_inline
+function img_pnm_digit(c: i32) -> bool {
+    return c >= 48 and c <= 57
+}
+
+# stbi__get8: the next byte, or 0 at the end of the input. The position
+# stops at the end.
+function img_pnm_get(b: ptr<u8>, len: i64, pos: ptr<i64>) -> i32 {
+    let p: i64 = pos[0]
+    if p < len {
+        pos[0] = p + 1
+        return b[p] as i32
+    }
+    return 0
+}
+
+# stbi__pnm_skip_whitespace: `c` is the byte last read. Skips white space and
+# comments and returns the first byte after them. Stops at the end of input.
+function img_pnm_skip(b: ptr<u8>, len: i64, pos: ptr<i64>, c: i32) -> i32 {
+    let mut ch: i32 = c
+    let mut more: bool = true
+    while more {
+        while pos[0] < len and img_pnm_space(ch) {
+            ch = img_pnm_get(b, len, pos)
+        }
+        if pos[0] >= len or ch != 35 {
+            more = false
+        } else {
+            while pos[0] < len and ch != 10 and ch != 13 {
+                ch = img_pnm_get(b, len, pos)
+            }
+        }
+    }
+    return ch
+}
+
+# stbi__pnm_getinteger: reads decimal digits starting with the byte in `c`
+# and leaves the first byte after them there. Returns -1 when the value does
+# not fit a signed 32-bit integer. Like stb_image, it stops at the end of the
+# input without using the last byte read.
+function img_pnm_int(b: ptr<u8>, len: i64, pos: ptr<i64>, c: ptr<i32>) -> i64 {
+    let mut value: i64 = 0
+    while pos[0] < len and img_pnm_digit(c[0]) {
+        value = value * 10 + ((c[0] - 48) as i64)
+        c[0] = img_pnm_get(b, len, pos)
+        if value > 214748364 or (value == 214748364 and c[0] > 55) {
+            return -1
+        }
+    }
+    return value
+}
+
+# True for the bytes stbi__pnm_test accepts: "P5" or "P6".
+export function img_pnm_is(bytes: ptr<u8>, len: i64) -> bool {
+    if bytes == null or len < 2 {
+        return false
+    }
+    return bytes[0] == 80 and (bytes[1] == 53 or bytes[1] == 54)
+}
+
+# Decodes a binary PGM or PPM to RGBA8. Returns 0 and writes `w` and `h`, or
+# returns 1 for bad arguments, 2 for a file that cannot be decoded, or 4 when
+# `out_cap` is below width * height * 4. `w` and `h` are left alone on error.
+export function img_pnm_decode(bytes: ptr<u8>, len: i64, w: ptr<i32>, h: ptr<i32>,
+                               out: ptr<u8>, out_cap: i64) -> i32 {
+    if bytes == null or len <= 0 or w == null or h == null or out == null or out_cap <= 0 {
+        return IMG_PNM_ERR_ARGS
+    }
+    if not img_pnm_is(bytes, len) {
+        return IMG_PNM_ERR_DECODE
+    }
+    let mut channels: i64 = 1
+    if bytes[1] == 54 {
+        channels = 3
+    }
+    let mut pos: i64 = 2
+    let mut c: i32 = img_pnm_get(bytes, len, &pos)
+    c = img_pnm_skip(bytes, len, &pos, c)
+    let width: i64 = img_pnm_int(bytes, len, &pos, &c)
+    if width <= 0 {
+        return IMG_PNM_ERR_DECODE
+    }
+    c = img_pnm_skip(bytes, len, &pos, c)
+    let height: i64 = img_pnm_int(bytes, len, &pos, &c)
+    if height <= 0 {
+        return IMG_PNM_ERR_DECODE
+    }
+    c = img_pnm_skip(bytes, len, &pos, c)
+    let maxval: i64 = img_pnm_int(bytes, len, &pos, &c)
+    if maxval <= 0 or maxval > 65535 {
+        return IMG_PNM_ERR_DECODE
+    }
+    let mut wide: i64 = 1
+    if maxval > 255 {
+        wide = 2
+    }
+    if width > IMG_PNM_MAX_SIDE or height > IMG_PNM_MAX_SIDE
+       or width * height > IMG_PNM_MAX_PIXELS {
+        return IMG_PNM_ERR_DECODE
+    }
+    let pixels: i64 = width * height
+    if pixels * 4 > out_cap {
+        return IMG_PNM_ERR_CAPACITY
+    }
+    # At most 268,435,456 * 6 bytes, so this cannot overflow.
+    if pos + pixels * channels * wide > len {
+        return IMG_PNM_ERR_DECODE
+    }
+    let s: ptr<u8> = bytes + pos
+    let mut i: i64 = 0
+    if maxval != 255 {
+        # Scaled samples: value * 255 / maxval, rounded to nearest.
+        let half: i64 = maxval / 2
+        let count: i64 = pixels * channels
+        let mut o: i64 = 0
+        while i < count {
+            let mut v: i64 = s[i * wide] as i64
+            if wide == 2 {
+                v = v * 256 + (s[i * 2 + 1] as i64)
+            }
+            if v > maxval {
+                v = maxval
+            }
+            let q: u8 = ((v * 255 + half) / maxval) as u8
+            if channels == 1 {
+                out[o] = q
+                out[o + 1] = q
+                out[o + 2] = q
+                out[o + 3] = 255
+                o = o + 4
+            } else {
+                out[o] = q
+                o = o + 1
+                if i % 3 == 2 {
+                    out[o] = 255
+                    o = o + 1
+                }
+            }
+            i = i + 1
+        }
+    } elif channels == 1 {
+        while i < pixels {
+            let g: u8 = s[i]
+            out[i * 4] = g
+            out[i * 4 + 1] = g
+            out[i * 4 + 2] = g
+            out[i * 4 + 3] = 255
+            i = i + 1
+        }
+    } else {
+        while i < pixels {
+            out[i * 4] = s[i * 3]
+            out[i * 4 + 1] = s[i * 3 + 1]
+            out[i * 4 + 2] = s[i * 3 + 2]
+            out[i * 4 + 3] = 255
+            i = i + 1
+        }
+    }
+    w[0] = width as i32
+    h[0] = height as i32
+    return IMG_PNM_OK
+}
+
+# flow_image_skip_ws_comments: the offset of the first byte at or after `at`
+# that is neither white space nor inside a "#" comment. A comment runs to the
+# next line feed.
+function img_ppm_skip(b: ptr<u8>, len: i64, at: i64) -> i64 {
+    let mut i: i64 = at
+    let mut more: bool = true
+    while more and i < len {
+        if b[i] == 35 {
+            while i < len and b[i] != 10 {
+                i = i + 1
+            }
+        } elif img_pnm_space(b[i] as i32) {
+            i = i + 1
+        } else {
+            more = false
+        }
+    }
+    return i
+}
+
+# flow_image_parse_u32: skips white space and comments, then reads decimal
+# digits. Writes the value and returns the offset after it, or returns -1
+# when there is no digit. A value above 4,294,967,295 is stored as that.
+function img_ppm_number(b: ptr<u8>, len: i64, at: i64, value: ptr<i64>) -> i64 {
+    let mut i: i64 = img_ppm_skip(b, len, at)
+    if i >= len or not img_pnm_digit(b[i] as i32) {
+        return -1
+    }
+    let top: i64 = 4294967295
+    let mut v: i64 = 0
+    while i < len and img_pnm_digit(b[i] as i32) {
+        v = v * 10 + ((b[i] as i64) - 48)
+        if v > top {
+            v = top
+        }
+        i = i + 1
+    }
+    value[0] = v
+    return i
+}
+
+# The package's strict PPM reader: P6, maxval 255, sides up to 16384, with
+# "#" comments in the header. Writes RGBA8 and returns:
+#   0  decoded, `w` and `h` written
+#   1  bad arguments, fewer than 8 bytes, no white space after the maxval, or
+#      pixel data that ends early
+#   2  not P6, or no white space or comment after the magic
+#   3  a missing number, a zero side or a side above 16384
+#   4  `out_cap` below width * height * 4
+#   5  a maxval other than 255
+export function img_ppm_decode(bytes: ptr<u8>, len: i64, w: ptr<i32>, h: ptr<i32>,
+                               out: ptr<u8>, out_cap: i64) -> i32 {
+    if bytes == null or len < 8 or w == null or h == null or out == null or out_cap <= 0 {
+        return IMG_PPM_ERR_ARGS
+    }
+    if bytes[0] != 80 or bytes[1] != 54 {
+        return IMG_PPM_ERR_MAGIC
+    }
+    if not img_pnm_space(bytes[2] as i32) and bytes[2] != 35 {
+        return IMG_PPM_ERR_MAGIC
+    }
+    let mut width: i64 = 0
+    let mut height: i64 = 0
+    let mut maxval: i64 = 0
+    let mut i: i64 = img_ppm_number(bytes, len, 2, &width)
+    if i < 0 {
+        return IMG_PPM_ERR_HEADER
+    }
+    i = img_ppm_number(bytes, len, i, &height)
+    if i < 0 {
+        return IMG_PPM_ERR_HEADER
+    }
+    i = img_ppm_number(bytes, len, i, &maxval)
+    if i < 0 {
+        return IMG_PPM_ERR_HEADER
+    }
+    if width == 0 or height == 0 or width > IMG_PPM_MAX_SIDE or height > IMG_PPM_MAX_SIDE {
+        return IMG_PPM_ERR_HEADER
+    }
+    if maxval != 255 {
+        return IMG_PPM_ERR_MAXVAL
+    }
+    # One white space byte separates the header from the pixels.
+    if i >= len or not img_pnm_space(bytes[i] as i32) {
+        return IMG_PPM_ERR_ARGS
+    }
+    i = i + 1
+    let pixels: i64 = width * height
+    if pixels * 4 > out_cap {
+        return IMG_PPM_ERR_CAPACITY
+    }
+    if i + pixels * 3 > len {
+        return IMG_PPM_ERR_ARGS
+    }
+    let s: ptr<u8> = bytes + i
+    let mut p: i64 = 0
+    while p < pixels {
+        out[p * 4] = s[p * 3]
+        out[p * 4 + 1] = s[p * 3 + 1]
+        out[p * 4 + 2] = s[p * 3 + 2]
+        out[p * 4 + 3] = 255
+        p = p + 1
+    }
+    w[0] = width as i32
+    h[0] = height as i32
+    return IMG_PPM_OK
+}

@@ -1,0 +1,619 @@
+# image/bmp: BMP decoder in Flow, a port of stbi__bmp_test and stbi__bmp_load
+# from stb_image 2.30.
+#
+# Decodes uncompressed BMP to 8-bit RGBA in row order, top row first:
+# 1, 4 and 8 bits per pixel with a palette, 16 and 32 bits per pixel with
+# default or BI_BITFIELDS masks, and 24 bits per pixel. Header sizes 12
+# (OS/2), 40, 56, 108 (V4) and 124 (V5). RLE, JPEG and PNG compression are
+# refused, as they are in stb_image.
+#
+# A file both decoders accept gives the same pixels. That includes these
+# stb_image behaviours:
+#   - pixel data that ends early reads as zero bytes
+#   - a 32-bit image with default masks whose alpha is zero everywhere is
+#     made opaque
+#   - with 16, 24 or 32 bits per pixel, a gap of g bytes between the header
+#     and the pixel offset moves the read position a further g bytes
+#   - with a 56-byte header, BI_BITFIELDS masks are read from byte 70
+#
+# Files stb_image accepts and this decoder refuses:
+#   - zero width or height (stb_image returns an empty image)
+#   - more than 268,435,456 pixels
+#   - a file that ends inside its header, masks included (stb_image reads
+#     the missing header bytes as zero)
+#   - a compression field of 0x80000000 or above (stb_image reads it as a
+#     negative number and lets it pass)
+#   - a palette image whose pixel offset leaves no room for one palette
+#     entry (stb_image decodes it with a palette it never filled)
+#
+# Where stb_image reads a palette entry it never filled, this decoder gives
+# a defined result:
+#   - an index past the end of the palette is black
+#   - with the 12-byte header, stb_image counts four entries too few. This
+#     decoder reads every 3-byte entry between byte 26 and the pixel offset,
+#     up to 256, and starts the pixels at the pixel offset.
+#
+# The size and capacity checks run before the one allocation, a 1024-byte
+# palette. Pixels are written straight into the output. The decoder keeps no
+# global state, so decodes can run on separate threads.
+
+import .bytes { img_alloc, img_free }
+
+const IMG_BMP_OK: i32 = 0
+const IMG_BMP_ERR_ARGS: i32 = 1
+const IMG_BMP_ERR_DECODE: i32 = 2
+const IMG_BMP_ERR_CAPACITY: i32 = 4
+
+# Largest width or height, and largest pixel count, that will be decoded.
+const IMG_BMP_MAX_SIDE: i64 = 16777216
+const IMG_BMP_MAX_PIXELS: i64 = 268435456
+
+struct ImgBmp {
+    width: i64,
+    height: i64,
+    # 1 when the file stores the bottom row first.
+    flip: i32,
+    bpp: i64,
+    hsz: i64,
+    # Pixel offset from the file header.
+    offset: i64,
+    # First byte after the header and any BI_BITFIELDS masks.
+    hdr_end: i64,
+    mr: u32,
+    mg: u32,
+    mb: u32,
+    ma: u32,
+    # 0 only for 32 bits per pixel with default masks. If it is still 0 after
+    # the pixels are read, every alpha was 0 and the image is made opaque.
+    all_a: u32,
+    # Palette entries to read, and where the pixels start.
+    pal_count: i64,
+    data_at: i64
+}
+
+# The byte at `at`, or 0 past the end of the input, as stbi__get8 gives.
+@always_inline
+function img_bmp_u8(b: ptr<u8>, len: i64, at: i64) -> u32 {
+    if at >= 0 and at < len {
+        return b[at] as u32
+    }
+    return 0
+}
+
+function img_bmp_u16(b: ptr<u8>, len: i64, at: i64) -> u32 {
+    return img_bmp_u8(b, len, at) | (img_bmp_u8(b, len, at + 1) << 8)
+}
+
+function img_bmp_u32(b: ptr<u8>, len: i64, at: i64) -> u32 {
+    return img_bmp_u8(b, len, at) | (img_bmp_u8(b, len, at + 1) << 8)
+         | (img_bmp_u8(b, len, at + 2) << 16) | (img_bmp_u8(b, len, at + 3) << 24)
+}
+
+# True for the bytes stbi__bmp_test accepts: "BM" and a known header size.
+# Bytes past the end of the input read as zero.
+export function img_bmp_is(bytes: ptr<u8>, len: i64) -> bool {
+    if bytes == null or len < 2 {
+        return false
+    }
+    if bytes[0] != 66 or bytes[1] != 77 {
+        return false
+    }
+    let sz: u32 = img_bmp_u32(bytes, len, 14)
+    return sz == 12 or sz == 40 or sz == 56 or sz == 108 or sz == 124
+}
+
+# Masks for an image with no BI_BITFIELDS masks of its own.
+function img_bmp_default_masks(bmp: ptr<ImgBmp>) -> void {
+    if bmp[0].bpp == 16 {
+        bmp[0].mr = 0x7c00
+        bmp[0].mg = 0x03e0
+        bmp[0].mb = 0x001f
+    } elif bmp[0].bpp == 32 {
+        let high: u32 = 0xff
+        bmp[0].mr = 0x00ff0000
+        bmp[0].mg = 0x0000ff00
+        bmp[0].mb = 0x000000ff
+        bmp[0].ma = high << 24
+        bmp[0].all_a = 0
+    } else {
+        bmp[0].mr = 0
+        bmp[0].mg = 0
+        bmp[0].mb = 0
+        bmp[0].ma = 0
+    }
+}
+
+function img_bmp_high_bit(z: u32) -> i32 {
+    if z == 0 {
+        return -1
+    }
+    let mut n: i32 = 0
+    let mut v: u32 = z
+    while v > 1 {
+        v = v >> 1
+        n = n + 1
+    }
+    return n
+}
+
+function img_bmp_bitcount(z: u32) -> i32 {
+    let mut n: i32 = 0
+    let mut v: u32 = z
+    while v != 0 {
+        n = n + ((v & 1) as i32)
+        v = v >> 1
+    }
+    return n
+}
+
+# Multiplier and final shift that widen a `bits`-bit value to 8 bits, from
+# the tables in stbi__shiftsigned.
+function img_bmp_mul(bits: i32) -> u32 {
+    if bits == 1 {
+        return 0xff
+    } elif bits == 2 {
+        return 0x55
+    } elif bits == 3 {
+        return 0x49
+    } elif bits == 4 {
+        return 0x11
+    } elif bits == 5 {
+        return 0x21
+    } elif bits == 6 {
+        return 0x41
+    } elif bits == 7 {
+        return 0x81
+    } elif bits == 8 {
+        return 0x01
+    }
+    return 0
+}
+
+function img_bmp_down(bits: i32) -> u32 {
+    if bits == 3 {
+        return 1
+    } elif bits == 5 {
+        return 2
+    } elif bits == 6 {
+        return 4
+    } elif bits == 7 {
+        return 6
+    }
+    return 0
+}
+
+# stbi__shiftsigned: moves the top bit of the masked value `v` to bit 7,
+# keeps `bits` bits and widens them to 0..255. `bits` is 1 to 8 and `shift`
+# is -7 to 24, so every shift amount is in range.
+@always_inline
+function img_bmp_scale(v: u32, shift: i32, bits: i32, mul: u32, down: u32) -> u32 {
+    let mut x: u32 = v
+    if shift < 0 {
+        x = x << ((0 - shift) as u32)
+    } else {
+        x = x >> (shift as u32)
+    }
+    x = x >> ((8 - bits) as u32)
+    return ((x * mul) >> down) & 0xff
+}
+
+# Reads and checks everything before the palette. Returns IMG_BMP_OK or
+# IMG_BMP_ERR_DECODE.
+function img_bmp_header(bytes: ptr<u8>, len: i64, bmp: ptr<ImgBmp>) -> i32 {
+    if not img_bmp_is(bytes, len) {
+        return IMG_BMP_ERR_DECODE
+    }
+    let offset_raw: u32 = img_bmp_u32(bytes, len, 10)
+    if (offset_raw >> 31) != 0 {
+        return IMG_BMP_ERR_DECODE
+    }
+    let offset: i64 = offset_raw as i64
+    let hsz: i64 = img_bmp_u32(bytes, len, 14) as i64
+    let mut width: i64 = 0
+    let mut height: i64 = 0
+    let mut at: i64 = 0
+    if hsz == 12 {
+        width = img_bmp_u16(bytes, len, 18) as i64
+        height = img_bmp_u16(bytes, len, 20) as i64
+        at = 22
+    } else {
+        width = img_bmp_u32(bytes, len, 18) as i64
+        # The height is signed. A negative height stores the top row first.
+        height = (img_bmp_u32(bytes, len, 22) as i32) as i64
+        at = 26
+    }
+    if img_bmp_u16(bytes, len, at) != 1 {
+        return IMG_BMP_ERR_DECODE
+    }
+    let bpp: i64 = img_bmp_u16(bytes, len, at + 2) as i64
+    bmp[0].bpp = bpp
+    bmp[0].hsz = hsz
+    bmp[0].offset = offset
+    let mut hdr_end: i64 = 14 + hsz
+    if hsz != 12 {
+        let compress: u32 = img_bmp_u32(bytes, len, 30)
+        # 1 and 2 are RLE, 4 and 5 are JPEG and PNG. Anything above is unknown.
+        if compress != 0 and compress != 3 {
+            return IMG_BMP_ERR_DECODE
+        }
+        if compress == 3 and bpp != 16 and bpp != 32 {
+            return IMG_BMP_ERR_DECODE
+        }
+        if hsz == 40 or hsz == 56 {
+            if bpp == 16 or bpp == 32 {
+                if compress == 0 {
+                    img_bmp_default_masks(bmp)
+                } else {
+                    bmp[0].mr = img_bmp_u32(bytes, len, hdr_end)
+                    bmp[0].mg = img_bmp_u32(bytes, len, hdr_end + 4)
+                    bmp[0].mb = img_bmp_u32(bytes, len, hdr_end + 8)
+                    hdr_end = hdr_end + 12
+                    if bmp[0].mr == bmp[0].mg and bmp[0].mg == bmp[0].mb {
+                        return IMG_BMP_ERR_DECODE
+                    }
+                }
+            }
+        } else {
+            bmp[0].mr = img_bmp_u32(bytes, len, 54)
+            bmp[0].mg = img_bmp_u32(bytes, len, 58)
+            bmp[0].mb = img_bmp_u32(bytes, len, 62)
+            bmp[0].ma = img_bmp_u32(bytes, len, 66)
+            if compress != 3 {
+                # The alpha mask of a 16-bit image is kept from the file.
+                img_bmp_default_masks(bmp)
+            }
+        }
+    }
+    bmp[0].hdr_end = hdr_end
+    if len < hdr_end {
+        return IMG_BMP_ERR_DECODE
+    }
+
+    bmp[0].flip = 0
+    if height > 0 {
+        bmp[0].flip = 1
+    } else {
+        height = 0 - height
+    }
+    if width <= 0 or height <= 0 or width > IMG_BMP_MAX_SIDE or height > IMG_BMP_MAX_SIDE
+       or width * height > IMG_BMP_MAX_PIXELS {
+        return IMG_BMP_ERR_DECODE
+    }
+    bmp[0].width = width
+    bmp[0].height = height
+
+    if bpp < 16 {
+        if bpp != 1 and bpp != 4 and bpp != 8 {
+            return IMG_BMP_ERR_DECODE
+        }
+        if hsz == 12 {
+            # stb_image counts (offset - 38) / 3 entries. It refuses a count
+            # of 0 or above 256, and those are refused here too.
+            if offset < 29 or (offset >= 36 and offset <= 40) or (offset - 38) / 3 > 256 {
+                return IMG_BMP_ERR_DECODE
+            }
+            bmp[0].pal_count = (offset - 26) / 3
+        } else {
+            if offset < hdr_end + 4 or (offset - hdr_end) / 4 > 256 {
+                return IMG_BMP_ERR_DECODE
+            }
+            bmp[0].pal_count = (offset - hdr_end) / 4
+        }
+        if bmp[0].pal_count > 256 {
+            bmp[0].pal_count = 256
+        }
+        bmp[0].data_at = offset
+        return IMG_BMP_OK
+    }
+
+    # The 12-byte header has no masks, so only 24 bits per pixel can decode.
+    if hsz == 12 and bpp != 24 {
+        return IMG_BMP_ERR_DECODE
+    }
+    if offset < hdr_end or offset - hdr_end > 1024 {
+        return IMG_BMP_ERR_DECODE
+    }
+    # stb_image skips to the pixel offset and then skips the gap again.
+    bmp[0].data_at = offset + (offset - hdr_end)
+    if bpp == 24 {
+        return IMG_BMP_OK
+    }
+    if bpp != 16 and bpp != 32 {
+        return IMG_BMP_ERR_DECODE
+    }
+    if bmp[0].mr == 0 or bmp[0].mg == 0 or bmp[0].mb == 0 {
+        return IMG_BMP_ERR_DECODE
+    }
+    if img_bmp_bitcount(bmp[0].mr) > 8 or img_bmp_bitcount(bmp[0].mg) > 8
+       or img_bmp_bitcount(bmp[0].mb) > 8 or img_bmp_bitcount(bmp[0].ma) > 8 {
+        return IMG_BMP_ERR_DECODE
+    }
+    return IMG_BMP_OK
+}
+
+# Writes palette entry `v` as pixel `x` of the row at `o`.
+@always_inline
+function img_bmp_put(o: ptr<u8>, x: i64, pal: ptr<u8>, v: u32) -> void {
+    o[x * 4] = pal[v * 4]
+    o[x * 4 + 1] = pal[v * 4 + 1]
+    o[x * 4 + 2] = pal[v * 4 + 2]
+    o[x * 4 + 3] = 255
+}
+
+# Palette images. `pal` holds 256 RGBA entries, already opaque black.
+function img_bmp_indexed(bytes: ptr<u8>, len: i64, bmp: ptr<ImgBmp>, pal: ptr<u8>, out: ptr<u8>) -> void {
+    let w: i64 = bmp[0].width
+    let h: i64 = bmp[0].height
+    let bpp: i64 = bmp[0].bpp
+    let mut entry: i64 = 4
+    let mut pal_at: i64 = bmp[0].hdr_end
+    if bmp[0].hsz == 12 {
+        entry = 3
+        pal_at = 26
+    }
+    let mut i: i64 = 0
+    while i < bmp[0].pal_count {
+        pal[i * 4] = img_bmp_u8(bytes, len, pal_at + i * entry + 2) as u8
+        pal[i * 4 + 1] = img_bmp_u8(bytes, len, pal_at + i * entry + 1) as u8
+        pal[i * 4 + 2] = img_bmp_u8(bytes, len, pal_at + i * entry) as u8
+        i = i + 1
+    }
+
+    let mut row_bytes: i64 = w
+    if bpp == 1 {
+        row_bytes = (w + 7) >> 3
+    } elif bpp == 4 {
+        row_bytes = (w + 1) >> 1
+    }
+    let stride: i64 = (row_bytes + 3) & (0 - 4)
+    let mut j: i64 = 0
+    while j < h {
+        let src: i64 = bmp[0].data_at + j * stride
+        let mut row: i64 = j
+        if bmp[0].flip != 0 {
+            row = h - 1 - j
+        }
+        let o: ptr<u8> = out + row * w * 4
+        if src + row_bytes <= len {
+            let s: ptr<u8> = bytes + src
+            let mut x: i64 = 0
+            if bpp == 8 {
+                while x < w {
+                    img_bmp_put(o, x, pal, s[x] as u32)
+                    x = x + 1
+                }
+            } elif bpp == 4 {
+                while x < w {
+                    let v: u32 = s[x >> 1] as u32
+                    if (x & 1) == 0 {
+                        img_bmp_put(o, x, pal, v >> 4)
+                    } else {
+                        img_bmp_put(o, x, pal, v & 15)
+                    }
+                    x = x + 1
+                }
+            } else {
+                while x < w {
+                    let v: u32 = s[x >> 3] as u32
+                    img_bmp_put(o, x, pal, (v >> ((7 - (x & 7)) as u32)) & 1)
+                    x = x + 1
+                }
+            }
+        } else {
+            # The row runs past the end of the input.
+            let mut x: i64 = 0
+            while x < w {
+                let mut v: u32 = 0
+                if bpp == 8 {
+                    v = img_bmp_u8(bytes, len, src + x)
+                } elif bpp == 4 {
+                    v = img_bmp_u8(bytes, len, src + (x >> 1))
+                    if (x & 1) == 0 {
+                        v = v >> 4
+                    } else {
+                        v = v & 15
+                    }
+                } else {
+                    v = (img_bmp_u8(bytes, len, src + (x >> 3)) >> ((7 - (x & 7)) as u32)) & 1
+                }
+                img_bmp_put(o, x, pal, v)
+                x = x + 1
+            }
+        }
+        j = j + 1
+    }
+}
+
+# 24 bits per pixel, and 32 bits per pixel with the usual masks: bytes are
+# blue, green, red and then alpha.
+function img_bmp_bgr(bytes: ptr<u8>, len: i64, bmp: ptr<ImgBmp>, out: ptr<u8>) -> void {
+    let w: i64 = bmp[0].width
+    let h: i64 = bmp[0].height
+    let mut px: i64 = 3
+    if bmp[0].bpp == 32 {
+        px = 4
+    }
+    let row_bytes: i64 = w * px
+    let stride: i64 = (row_bytes + 3) & (0 - 4)
+    let mut all_a: u32 = bmp[0].all_a
+    let mut j: i64 = 0
+    while j < h {
+        let src: i64 = bmp[0].data_at + j * stride
+        let mut row: i64 = j
+        if bmp[0].flip != 0 {
+            row = h - 1 - j
+        }
+        let o: ptr<u8> = out + row * w * 4
+        let mut x: i64 = 0
+        if src + row_bytes <= len {
+            let s: ptr<u8> = bytes + src
+            if px == 3 {
+                while x < w {
+                    o[x * 4] = s[x * 3 + 2]
+                    o[x * 4 + 1] = s[x * 3 + 1]
+                    o[x * 4 + 2] = s[x * 3]
+                    o[x * 4 + 3] = 255
+                    x = x + 1
+                }
+            } else {
+                let mut seen: u8 = 0
+                while x < w {
+                    let a: u8 = s[x * 4 + 3]
+                    o[x * 4] = s[x * 4 + 2]
+                    o[x * 4 + 1] = s[x * 4 + 1]
+                    o[x * 4 + 2] = s[x * 4]
+                    o[x * 4 + 3] = a
+                    seen = seen | a
+                    x = x + 1
+                }
+                all_a = all_a | (seen as u32)
+            }
+        } else {
+            while x < w {
+                let at: i64 = src + x * px
+                let mut a: u32 = 255
+                if px == 4 {
+                    a = img_bmp_u8(bytes, len, at + 3)
+                    all_a = all_a | a
+                }
+                o[x * 4] = img_bmp_u8(bytes, len, at + 2) as u8
+                o[x * 4 + 1] = img_bmp_u8(bytes, len, at + 1) as u8
+                o[x * 4 + 2] = img_bmp_u8(bytes, len, at) as u8
+                o[x * 4 + 3] = a as u8
+                x = x + 1
+            }
+        }
+        j = j + 1
+    }
+    bmp[0].all_a = all_a
+}
+
+# 16 and 32 bits per pixel through the channel masks.
+function img_bmp_masked(bytes: ptr<u8>, len: i64, bmp: ptr<ImgBmp>, out: ptr<u8>) -> void {
+    let w: i64 = bmp[0].width
+    let h: i64 = bmp[0].height
+    let mr: u32 = bmp[0].mr
+    let mg: u32 = bmp[0].mg
+    let mb: u32 = bmp[0].mb
+    let ma: u32 = bmp[0].ma
+    let rs: i32 = img_bmp_high_bit(mr) - 7
+    let gs: i32 = img_bmp_high_bit(mg) - 7
+    let bs: i32 = img_bmp_high_bit(mb) - 7
+    let rc: i32 = img_bmp_bitcount(mr)
+    let gc: i32 = img_bmp_bitcount(mg)
+    let bc: i32 = img_bmp_bitcount(mb)
+    let rm: u32 = img_bmp_mul(rc)
+    let gm: u32 = img_bmp_mul(gc)
+    let bm: u32 = img_bmp_mul(bc)
+    let rd: u32 = img_bmp_down(rc)
+    let gd: u32 = img_bmp_down(gc)
+    let bd: u32 = img_bmp_down(bc)
+    # The alpha values are used only when the mask is not zero.
+    let mut ash: i32 = 0
+    let mut ac: i32 = 8
+    if ma != 0 {
+        ash = img_bmp_high_bit(ma) - 7
+        ac = img_bmp_bitcount(ma)
+    }
+    let am: u32 = img_bmp_mul(ac)
+    let ad: u32 = img_bmp_down(ac)
+
+    let mut px: i64 = 4
+    if bmp[0].bpp == 16 {
+        px = 2
+    }
+    let row_bytes: i64 = w * px
+    let stride: i64 = (row_bytes + 3) & (0 - 4)
+    let mut all_a: u32 = bmp[0].all_a
+    let mut j: i64 = 0
+    while j < h {
+        let src: i64 = bmp[0].data_at + j * stride
+        let mut row: i64 = j
+        if bmp[0].flip != 0 {
+            row = h - 1 - j
+        }
+        let o: ptr<u8> = out + row * w * 4
+        let whole: bool = src + row_bytes <= len
+        let mut x: i64 = 0
+        while x < w {
+            let at: i64 = src + x * px
+            let mut v: u32 = 0
+            if whole {
+                v = (bytes[at] as u32) | ((bytes[at + 1] as u32) << 8)
+                if px == 4 {
+                    v = v | ((bytes[at + 2] as u32) << 16) | ((bytes[at + 3] as u32) << 24)
+                }
+            } elif px == 4 {
+                v = img_bmp_u32(bytes, len, at)
+            } else {
+                v = img_bmp_u16(bytes, len, at)
+            }
+            let mut a: u32 = 255
+            if ma != 0 {
+                a = img_bmp_scale(v & ma, ash, ac, am, ad)
+            }
+            all_a = all_a | a
+            o[x * 4] = img_bmp_scale(v & mr, rs, rc, rm, rd) as u8
+            o[x * 4 + 1] = img_bmp_scale(v & mg, gs, gc, gm, gd) as u8
+            o[x * 4 + 2] = img_bmp_scale(v & mb, bs, bc, bm, bd) as u8
+            o[x * 4 + 3] = a as u8
+            x = x + 1
+        }
+        j = j + 1
+    }
+    bmp[0].all_a = all_a
+}
+
+# Decodes a BMP to RGBA8, top row first. Returns 0 and writes `w` and `h`, or
+# returns 1 for bad arguments, 2 for a file that cannot be decoded, or 4 when
+# `out_cap` is below width * height * 4. `w` and `h` are left alone on error.
+export function img_bmp_decode(bytes: ptr<u8>, len: i64, w: ptr<i32>, h: ptr<i32>,
+                               out: ptr<u8>, out_cap: i64) -> i32 {
+    if bytes == null or len <= 0 or w == null or h == null or out == null or out_cap <= 0 {
+        return IMG_BMP_ERR_ARGS
+    }
+    let mut bmp: ImgBmp = ImgBmp {
+        width: 0, height: 0, flip: 0, bpp: 0, hsz: 0, offset: 0, hdr_end: 0,
+        mr: 0, mg: 0, mb: 0, ma: 0, all_a: 255, pal_count: 0, data_at: 0
+    }
+    if img_bmp_header(bytes, len, &bmp) != IMG_BMP_OK {
+        return IMG_BMP_ERR_DECODE
+    }
+    let pixels: i64 = bmp.width * bmp.height
+    if pixels * 4 > out_cap {
+        return IMG_BMP_ERR_CAPACITY
+    }
+    if bmp.bpp < 16 {
+        let pal: ptr<u8> = img_alloc(1024)
+        if pal == null {
+            return IMG_BMP_ERR_DECODE
+        }
+        let mut i: i64 = 0
+        while i < 256 {
+            pal[i * 4 + 3] = 255
+            i = i + 1
+        }
+        img_bmp_indexed(bytes, len, &bmp, pal, out)
+        img_free(pal)
+    } else {
+        let high: u32 = 0xff
+        let usual: bool = bmp.mb == 0xff and bmp.mg == 0xff00 and bmp.mr == 0x00ff0000
+                      and bmp.ma == (high << 24)
+        if bmp.bpp == 24 or (bmp.bpp == 32 and usual) {
+            img_bmp_bgr(bytes, len, &bmp, out)
+        } else {
+            img_bmp_masked(bytes, len, &bmp, out)
+        }
+    }
+    # Alpha that is zero everywhere is taken to mean the file has no alpha.
+    if bmp.all_a == 0 {
+        let mut i: i64 = 0
+        while i < pixels {
+            out[i * 4 + 3] = 255
+            i = i + 1
+        }
+    }
+    w[0] = bmp.width as i32
+    h[0] = bmp.height as i32
+    return IMG_BMP_OK
+}

@@ -1,26 +1,33 @@
-# image: decode PNG, JPEG, PPM P6 and other formats to RGBA8.
+# image: decode PNG, JPEG, BMP, GIF, TGA, PSD, PIC, PNM and Radiance HDR to
+# RGBA8.
 #
-# PNG and JPEG are decoded in Flow by image.png and image.jpeg, with no native
-# code. The other formats stb_image reads (BMP, GIF and more) still go through
-# native/.
+# Every decoder is written in Flow. The package has no native code.
 #
 #     import image.lib { image_alloc, image_decode, image_free, FlowImage }
 
 import .bytes { img_alloc_raw, img_free }
 import .png { img_png_is, img_png_decode }
 import .jpeg { img_jpeg_is, img_jpeg_decode }
-
-extern {
-    function flow_image_decode_ppm(bytes: ptr<i8>, len: i64, w: ptr<i32>, h: ptr<i32>, out_rgba: ptr<i8>, out_cap: i64) -> i32
-    function flow_image_decode(bytes: ptr<i8>, len: i64, w: ptr<i32>, h: ptr<i32>, out_rgba: ptr<i8>, out_cap: i64) -> i32
-    function flow_image_load_test_pattern(w: ptr<i32>, h: ptr<i32>, out_rgba: ptr<i8>, out_cap: i64) -> i32
-    function flow_image_decode_embedded_ppm(w: ptr<i32>, h: ptr<i32>, out_rgba: ptr<i8>, out_cap: i64) -> i32
-}
+import .bmp { img_bmp_is, img_bmp_decode }
+import .gif { img_gif_is, img_gif_decode }
+import .psd { img_psd_is, img_psd_decode }
+import .pic { img_pic_is, img_pic_decode }
+import .pnm { img_pnm_is, img_pnm_decode, img_ppm_decode }
+import .hdr { img_hdr_is, img_hdr_decode }
+import .tga { img_tga_is, img_tga_decode }
 
 export struct FlowImage {
     width: i32,
     height: i32,
     ok: i32
+}
+
+function image_result(rc: i32, w: i32, h: i32) -> FlowImage {
+    let mut ok: i32 = 0
+    if rc == 0 {
+        ok = 1
+    }
+    return FlowImage { width: w, height: h, ok: ok }
 }
 
 # `size` bytes for pixels or file data. The contents are not cleared.
@@ -32,55 +39,77 @@ export function image_free(p: ptr<i8>) -> void {
     img_free(p as ptr<u8>)
 }
 
+# Decodes a binary PPM (P6, maxval 255, sides up to 16384) with the strict
+# reader.
 export function image_decode_ppm(bytes: ptr<i8>, len: i64, out_rgba: ptr<i8>, out_cap: i64) -> FlowImage {
     let mut w: i32 = 0
     let mut h: i32 = 0
-    let rc: i32 = flow_image_decode_ppm(bytes, len, &w, &h, out_rgba, out_cap)
-    let mut ok: i32 = 0
-    if rc == 0 {
-        ok = 1
-    }
-    return FlowImage { width: w, height: h, ok: ok }
+    let rc: i32 = img_ppm_decode(bytes as ptr<u8>, len, &w, &h, out_rgba as ptr<u8>, out_cap)
+    return image_result(rc, w, h)
 }
 
+# Decodes an image of any supported format. The format is found from the
+# first bytes. TGA has no signature, so it is tried last.
 export function image_decode(bytes: ptr<i8>, len: i64, out_rgba: ptr<i8>, out_cap: i64) -> FlowImage {
+    let b: ptr<u8> = bytes as ptr<u8>
+    let out: ptr<u8> = out_rgba as ptr<u8>
     let mut w: i32 = 0
     let mut h: i32 = 0
-    let mut rc: i32 = 0
-    if img_png_is(bytes as ptr<u8>, len) {
-        rc = img_png_decode(bytes as ptr<u8>, len, &w, &h, out_rgba as ptr<u8>, out_cap)
-    } elif img_jpeg_is(bytes as ptr<u8>, len) {
-        rc = img_jpeg_decode(bytes as ptr<u8>, len, &w, &h, out_rgba as ptr<u8>, out_cap)
-    } else {
-        rc = flow_image_decode(bytes, len, &w, &h, out_rgba, out_cap)
+    # 1 is the code for bad arguments, and 2 for input no decoder accepts.
+    let mut rc: i32 = 1
+    if bytes != null and len > 0 and out_rgba != null and out_cap > 0 {
+        if img_png_is(b, len) {
+            rc = img_png_decode(b, len, &w, &h, out, out_cap)
+        } elif img_bmp_is(b, len) {
+            rc = img_bmp_decode(b, len, &w, &h, out, out_cap)
+        } elif img_gif_is(b, len) {
+            rc = img_gif_decode(b, len, &w, &h, out, out_cap)
+        } elif img_psd_is(b, len) {
+            rc = img_psd_decode(b, len, &w, &h, out, out_cap)
+        } elif img_pic_is(b, len) {
+            rc = img_pic_decode(b, len, &w, &h, out, out_cap)
+        } elif img_jpeg_is(b, len) {
+            rc = img_jpeg_decode(b, len, &w, &h, out, out_cap)
+        } elif img_pnm_is(b, len) {
+            rc = img_pnm_decode(b, len, &w, &h, out, out_cap)
+        } elif img_hdr_is(b, len) {
+            rc = img_hdr_decode(b, len, &w, &h, out, out_cap)
+        } elif img_tga_is(b, len) {
+            rc = img_tga_decode(b, len, &w, &h, out, out_cap)
+        } else {
+            rc = 2
+        }
     }
-    let mut ok: i32 = 0
-    if rc == 0 {
-        ok = 1
-    }
-    return FlowImage { width: w, height: h, ok: ok }
+    return image_result(rc, w, h)
 }
 
+# Writes a 2x2 pattern: red, green / blue, white.
 export function image_load_test_pattern(out_rgba: ptr<i8>, out_cap: i64) -> FlowImage {
-    let mut w: i32 = 0
-    let mut h: i32 = 0
-    let rc: i32 = flow_image_load_test_pattern(&w, &h, out_rgba, out_cap)
-    let mut ok: i32 = 0
-    if rc == 0 {
-        ok = 1
+    if out_rgba == null or out_cap < 16 {
+        return image_result(1, 0, 0)
     }
-    return FlowImage { width: w, height: h, ok: ok }
+    let pat_arr: array<u8, 16> = [
+        255, 0, 0, 255, 0, 255, 0, 255,
+        0, 0, 255, 255, 255, 255, 255, 255
+    ]
+    let pat: ptr<u8> = pat_arr
+    let out: ptr<u8> = out_rgba as ptr<u8>
+    let mut i: i64 = 0
+    while i < 16 {
+        out[i] = pat[i]
+        i = i + 1
+    }
+    return image_result(0, 2, 2)
 }
 
+# Decodes the package's embedded 2x2 PPM (red, green / blue, white).
 export function image_decode_embedded_ppm(out_rgba: ptr<i8>, out_cap: i64) -> FlowImage {
-    let mut w: i32 = 0
-    let mut h: i32 = 0
-    let rc: i32 = flow_image_decode_embedded_ppm(&w, &h, out_rgba, out_cap)
-    let mut ok: i32 = 0
-    if rc == 0 {
-        ok = 1
-    }
-    return FlowImage { width: w, height: h, ok: ok }
+    let ppm_arr: array<u8, 23> = [
+        0x50, 0x36, 0x0a, 0x32, 0x20, 0x32, 0x0a, 0x32, 0x35, 0x35, 0x0a,
+        255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255
+    ]
+    let ppm: ptr<u8> = ppm_arr
+    return image_decode_ppm(ppm as ptr<i8>, 23, out_rgba, out_cap)
 }
 
 # Decodes the package's embedded 2x2 RGBA PNG (red, green / blue, white)

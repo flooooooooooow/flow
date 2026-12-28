@@ -1,7 +1,7 @@
 [package]
 name = "image"
 version = "0.1.0"
-description = "Image decode to RGBA: PNG and JPEG in Flow, PPM P6, other formats via stb_image"
+description = "Image decode to RGBA in Flow: PNG, JPEG, BMP, GIF, TGA, PSD, PIC, PNM, HDR"
 author = "Flow Contributors"
 license = "MIT"
 entry = "src/lib.flow"
@@ -9,7 +9,3 @@ entry = "src/lib.flow"
 [dependencies]
 
 [dev-dependencies]
-
-[native]
-sources = ["native/flow_image.c"]
-libs = []
