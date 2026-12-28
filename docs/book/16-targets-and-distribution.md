@@ -55,7 +55,7 @@ through the MLIR backend, or through the C backend when it uses something MLIR
 does not support.
 
 ```bash
-./flow jit --hot-reload program.flow
+flow jit --hot-reload program.flow
 ```
 
 This keeps watching the program's files. Save an edit and the running program

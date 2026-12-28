@@ -144,7 +144,7 @@ A test passing at one SHA is not evidence for a different merge-group SHA.
 
 ## Advisory finite public-return noninterference check
 
-`./flow tool vs_scalar_noninterference DOMAIN PUBLIC_COUNT EXPRESSION` checks
+`flow tool vs_scalar_noninterference DOMAIN PUBLIC_COUNT EXPRESSION` checks
 one restricted relational property in the existing scalar postfix model.
 Variables before `PUBLIC_COUNT` are public and the rest are secret. For each
 public assignment, the tool exhaustively compares the expression's return
@@ -326,7 +326,7 @@ A newly permitted output yields a witness. The reference and candidate
 must both be defined throughout the admitted domain.
 
 When the input domains differ, run
-`./flow tool vs_scalar_contract refines REFERENCE_PRE REFERENCE_POST CANDIDATE_PRE CANDIDATE_POST`.
+`flow tool vs_scalar_contract refines REFERENCE_PRE REFERENCE_POST CANDIDATE_PRE CANDIDATE_POST`.
 Both preconditions must be defined for every byte input. The reference must
 admit at least one input, and the candidate must admit each reference input.
 The candidate postcondition must be defined for every byte output on each

@@ -55,7 +55,7 @@ emits the current C names.
 
 ### Who releases a package after a language change, and may a tool merge there? (#2186)
 
-`./flow tool ecosystem` checks the manifests of the packages that build with
+`flow tool ecosystem` checks the manifests of the packages that build with
 Flow and builds them against a candidate compiler. Its third command,
 `propagate`, would walk the layers bottom up: apply the compiler's edits to
 a package, run its tests, open a pull request, tag a release after the
