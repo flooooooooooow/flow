@@ -1,0 +1,232 @@
+# Structured concurrency: the task library (lib/stdlib/tasks.flow) and the
+# four blocks that are short for it. Every time below is virtual, so the
+# checks are exact.
+
+import "stdlib/tasks.flow"
+
+# What the tasks did, in the order they did it: two digits for each event,
+# the kind and the task.
+let mut trail: i64 = 0
+let mut cleaned: i32 = 0
+let mut ran: i32 = 0
+
+const STARTED: i64 = 1
+const WOKE: i64 = 2
+const CANCELLED: i64 = 3
+
+function note(kind: i64, who: i32) -> void {
+    trail = trail * 100 + kind * 10 + (who as i64)
+}
+
+function reset() -> void {
+    tasks_reset_clock()
+    trail = 0
+    cleaned = 0
+    ran = 0
+}
+
+function cleanup(ms: i64) -> void {
+    task_pause(ms)
+    cleaned = cleaned + 1
+}
+
+# Sleeps 10 ms times its number, then succeeds. Cleanup takes 1 ms.
+function steady(who: i32) -> i32 {
+    ran = ran + 1
+    defer cleanup(1)
+    if !task_sleep((who as i64) * 10) {
+        note(CANCELLED, who)
+        return TASK_CANCELLED
+    }
+    task_set_value((who as i64) * 100)
+    return TASK_OK
+}
+
+# The same, and it fails.
+function broken(who: i32) -> i32 {
+    ran = ran + 1
+    defer cleanup(1)
+    if !task_sleep((who as i64) * 10) {
+        note(CANCELLED, who)
+        return TASK_CANCELLED
+    }
+    return TASK_FAILED
+}
+
+# All sleep the same 5 ms, so they wake at one instant.
+function together(who: i32) -> i32 {
+    note(STARTED, who)
+    if !task_sleep(5) { return TASK_CANCELLED }
+    note(WOKE, who)
+    return TASK_OK
+}
+
+# A task that runs a group of its own.
+function parent(who: i32) -> i32 {
+    ran = ran + 1
+    defer cleanup(1)
+    let inner: GroupResult = all { steady(4), steady(5) }
+    if task_cancelled() {
+        note(CANCELLED, who)
+        return TASK_CANCELLED
+    }
+    if inner.outcome != TASK_OK { return TASK_FAILED }
+    task_set_value(inner.values[0] + inner.values[1])
+    return TASK_OK
+}
+
+function test_all_ok() -> i32 {
+    reset()
+    let r: GroupResult = all { steady(1), steady(2), steady(3) }
+    if r.outcome != TASK_OK or r.decided_by != 0 - 1 { return 1 }
+    if r.outcomes[0] != TASK_OK or r.outcomes[1] != TASK_OK or r.outcomes[2] != TASK_OK { return 2 }
+    if r.values[0] != 100 or r.values[1] != 200 or r.values[2] != 300 { return 3 }
+    # The slowest sleeps 30 ms and cleans up for 1.
+    if tasks_now_ms() != 31 { return 4 }
+    if cleaned != 3 or r.peak != 3 { return 5 }
+    return 0
+}
+
+function test_all_fails() -> i32 {
+    reset()
+    let r: GroupResult = all { steady(1), broken(2), steady(3), steady(4) }
+    if r.outcome != TASK_FAILED or r.decided_by != 1 { return 1 }
+    if r.outcomes[0] != TASK_OK or r.outcomes[1] != TASK_FAILED { return 2 }
+    if r.outcomes[2] != TASK_CANCELLED or r.outcomes[3] != TASK_CANCELLED { return 3 }
+    # broken(2) finishes its cleanup at 21. The two still asleep wake then,
+    # in the order they were added, and clean up for 1 ms more.
+    if trail != 3334 { return 4 }
+    if tasks_now_ms() != 22 { return 5 }
+    if cleaned != 4 { return 6 }
+    return 0
+}
+
+function test_race() -> i32 {
+    reset()
+    let r: GroupResult = race { steady(3), broken(1), steady(2) }
+    # The first to finish decides, and here it failed.
+    if r.outcome != TASK_FAILED or r.decided_by != 1 { return 1 }
+    if r.outcomes[0] != TASK_CANCELLED or r.outcomes[2] != TASK_CANCELLED { return 2 }
+    if tasks_now_ms() != 12 or cleaned != 3 { return 3 }
+    return 0
+}
+
+function test_race_ok() -> i32 {
+    reset()
+    let r: GroupResult = race_ok { broken(1), steady(2), steady(3) }
+    if r.outcome != TASK_OK or r.decided_by != 1 { return 1 }
+    if r.outcomes[0] != TASK_FAILED or r.outcomes[2] != TASK_CANCELLED { return 2 }
+    if r.values[1] != 200 { return 3 }
+    reset()
+    let none: GroupResult = race_ok { broken(1), broken(2) }
+    if none.outcome != TASK_FAILED or none.decided_by != 0 - 1 { return 4 }
+    if tasks_now_ms() != 21 { return 5 }
+    return 0
+}
+
+function test_scope() -> i32 {
+    reset()
+    let r: GroupResult = scope(2) {
+        fork steady(3)
+        fork broken(1)
+        fork steady(1)
+        fork steady(2)
+    }
+    # Nothing is cancelled, and two run at a time.
+    if r.peak != 2 { return 1 }
+    if r.outcomes[0] != TASK_OK or r.outcomes[1] != TASK_FAILED { return 2 }
+    if r.outcomes[2] != TASK_OK or r.outcomes[3] != TASK_OK { return 3 }
+    # broken(1) ends at 11, steady(1) runs 11 to 22, steady(3) ends at 31
+    # and steady(2) runs 22 to 43.
+    if tasks_now_ms() != 43 or cleaned != 4 { return 4 }
+    return 0
+}
+
+function test_same_instant_order() -> i32 {
+    reset()
+    let r: GroupResult = all { together(1), together(2), together(3) }
+    if r.outcome != TASK_OK { return 1 }
+    if trail != 111213212223 { return 2 }
+    return 0
+}
+
+function test_limit_cancels_unstarted() -> i32 {
+    reset()
+    # One at a time, and the first fails: the others never start.
+    let g: i32 = group_new(GROUP_ALL, 1)
+    group_add(g, broken as ptr<void>, 1)
+    group_add(g, steady as ptr<void>, 2)
+    group_add(g, steady as ptr<void>, 3)
+    let r: GroupResult = group_join(g)
+    if r.outcome != TASK_FAILED or r.decided_by != 0 { return 1 }
+    if r.outcomes[1] != TASK_CANCELLED or r.outcomes[2] != TASK_CANCELLED { return 2 }
+    if ran != 1 or cleaned != 1 or tasks_now_ms() != 11 { return 3 }
+    return 0
+}
+
+function test_nested() -> i32 {
+    reset()
+    # The parent's own group takes 51 ms. Its cleanup takes 1 more.
+    let r: GroupResult = all { parent(0), steady(1) }
+    if r.outcome != TASK_OK { return 1 }
+    if r.values[0] != 900 or r.values[1] != 100 { return 2 }
+    if tasks_now_ms() != 52 or cleaned != 4 { return 3 }
+
+    reset()
+    # broken(1) settles the outer group at 11. The parent is waiting on its
+    # inner group, so the cancellation goes down to the two tasks in it.
+    let c: GroupResult = all { parent(0), broken(1) }
+    if c.outcome != TASK_FAILED or c.decided_by != 1 { return 4 }
+    if c.outcomes[0] != TASK_CANCELLED { return 5 }
+    # Inner tasks 4 and 5 are cancelled at 11 and clean up until 12. Then
+    # the parent sees its group return, and cleans up until 13.
+    if trail != 343530 { return 6 }
+    if tasks_now_ms() != 13 or cleaned != 4 { return 7 }
+    return 0
+}
+
+function test_outside_a_task() -> i32 {
+    reset()
+    if task_index() != 0 - 1 or task_cancelled() { return 1 }
+    if !task_sleep(7) { return 2 }
+    task_pause(3)
+    if tasks_now_ms() != 10 { return 3 }
+    return 0
+}
+
+# The four words stay ordinary names where no block can start.
+function test_names_stay_names() -> i32 {
+    let all: bool = true
+    let race: i32 = 2
+    let scope: i32 = 3
+    let mut hits: i32 = 0
+    if all { hits = hits + 1 }
+    while race > 3 { hits = hits + 100 }
+    if scope == 3 { hits = hits + race }
+    if hits != 3 { return 1 }
+    return 0
+}
+
+function main() -> i32 {
+    let a: i32 = test_all_ok()
+    if a != 0 { return 10 + a }
+    let b: i32 = test_all_fails()
+    if b != 0 { return 20 + b }
+    let c: i32 = test_race()
+    if c != 0 { return 30 + c }
+    let d: i32 = test_race_ok()
+    if d != 0 { return 40 + d }
+    let e: i32 = test_scope()
+    if e != 0 { return 50 + e }
+    let f: i32 = test_same_instant_order()
+    if f != 0 { return 60 + f }
+    let g: i32 = test_limit_cancels_unstarted()
+    if g != 0 { return 70 + g }
+    let h: i32 = test_nested()
+    if h != 0 { return 80 + h }
+    let i: i32 = test_outside_a_task()
+    if i != 0 { return 90 + i }
+    let j: i32 = test_names_stay_names()
+    if j != 0 { return 100 + j }
+    return 0
+}

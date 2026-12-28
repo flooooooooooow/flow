@@ -74,6 +74,15 @@ line counts as they fall.
    - Option B: block syntax that lowers to that library.
    - Recommended: A, then B once the library's rules have settled.
      `docs/language/async-effects.md` already says not to add keywords first.
+   - Done under the owner's decision above: the library is
+     `lib/stdlib/tasks.flow`, with tasks on fibers and a virtual clock, and
+     `all { }`, `race { }`, `race_ok { }` and `scope(n) { }` are short for
+     its calls (`compiler/src/task_blocks.flow`). The four words are read as
+     blocks only where an expression starts and a `{` follows, so they stay
+     usable as names. The library does not go through the `Async` effect.
+     Open for the owner: tasks that are any expression with typed results,
+     a real clock beside the virtual one, and whether `Async` should carry
+     cancellation so the two meet.
 5. **Handlers with state and parameters.** Blood's
    `layer Trace.Recorder(t0: u64): Trace { let starts = ... }`. A Flow
    `capability` has no fields, and `async-effects.md` lists stateful handlers

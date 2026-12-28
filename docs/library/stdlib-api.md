@@ -3791,9 +3791,9 @@ System information helpers (extern-backed)
 
 ### `tasks.flow`
 
-Structured concurrency on a virtual clock.  A task sleeps for its work time, then succeeds or fails, then spends its
+Structured concurrency on a virtual clock.  A task is a function that takes one i32 and returns TASK_OK or
 
-**Structs:** `TaskSpec`, `GroupResult`
+**Structs:** `GroupResult`
 
 **Constants:**
 
@@ -3804,9 +3804,6 @@ Structured concurrency on a virtual clock.  A task sleeps for its work time, the
 - `TASK_OK: i32`
 - `TASK_FAILED: i32`
 - `TASK_CANCELLED: i32`
-- `EVENT_FAILED: i32`
-- `EVENT_CANCELLED: i32`
-- `EVENT_CLOSED: i32`
 
 **Functions:**
 
@@ -3814,9 +3811,14 @@ Structured concurrency on a virtual clock.  A task sleeps for its work time, the
 |------|-----------|------|
 | `tasks_reset_clock` | `() -> void` | - |
 | `tasks_now_ms` | `() -> i64` | - |
-| `tasks_run` | `(mode: i32, count: i32, limit: i32,
-                          start: (i32) -> TaskSpec,
-                          event: (i32, i32) -> void) -> GroupResult` | `start(i)` is called when task i begins and returns its plan. `event(i, e)` is called when task i fails, is cancelled, or closes. |
+| `task_sleep` | `(ms: i64) -> bool` | Sleep for `ms` of virtual time. Returns true after the full sleep, and false when the task was cancelled before or during it. Outside a task it moves the clock forward. |
+| `task_pause` | `(ms: i64) -> void` | Sleep for `ms` of virtual time whether or not the task is cancelled. For cleanup that takes time. |
+| `task_cancelled` | `() -> bool` | True once the task's group has settled without it. |
+| `task_index` | `() -> i32` | The task's place in its group, counted from 0. Outside a task, -1. |
+| `task_set_value` | `(v: i64) -> void` | Leave a value for the group's result: GroupResult.values[task_index()]. |
+| `group_new` | `(mode: i32, limit: i32) -> i32` | A new, empty group. `mode` is one of the GROUP_ constants. `limit` is the most tasks that run at once, or 0 for no limit. |
+| `group_add` | `(g: i32, body: ptr<void>, arg: i32) -> i32` | Add the task `body(arg)` to group g. `body` is a function from i32 to i32, passed as `name as ptr<void>`. Returns g, so calls chain. |
+| `group_join` | `(g: i32) -> GroupResult` | Run group g and return when every task in it has finished. |
 
 ### `tensor.flow`
 

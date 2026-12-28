@@ -1,0 +1,85 @@
+# The task blocks `all`, `race`, `race_ok` and `scope(n)` are rewritten to
+# calls of lib/stdlib/tasks.flow (compiler/src/task_blocks.flow). A task is
+# a call with one argument. These checks give the compiler a block that
+# breaks that rule and read what it says.
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+const HEAD: string = "import \"stdlib/tasks.flow\"\n\nfunction work(n: i32) -> i32 {\n    return TASK_OK\n}\n\nfunction pair(a: i32, b: i32) -> i32 {\n    return TASK_OK\n}\n\n"
+const MESSAGE: string = "a task in an all, race, race_ok or scope block is a call with one argument"
+
+# Compile HEAD + a main whose body is `body`. Returns the status.
+function compile_body(name: string, body: string) -> i32 {
+    let stem: string = "task_blocks_probe_" + name
+    let path: string = t_tmp() + "/" + stem + ".flow"
+    if not write_text(path, HEAD + "function main() -> i32 {\n" + body + "    return 0\n}\n") {
+        return 0 - 1
+    }
+    let argv: ptr<ProcStrs> = s_words("./flow compile")
+    sl_push(argv, path)
+    let rc: i32 = t_run_argv(argv)
+    # `flow compile` writes the program and its C under build/.
+    rm_rf("build/" + stem)
+    rm_rf("build/" + stem + ".c")
+    rm_rf("build/" + stem + ".link_trim.err")
+    return rc
+}
+
+function rejected(name: string, body: string) -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    let rc: i32 = compile_body(name, body)
+    if rc == 0 {
+        outln(name + ": the compiler accepted the block")
+        return T_FAIL
+    }
+    if not a_file_contains(t_out(), MESSAGE) and not a_file_contains(t_err(), MESSAGE) {
+        outln(name + ": the message does not name the rule")
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function check_two_arguments() -> i32 {
+    return rejected("two_arguments", "    let r: GroupResult = all { work(1), pair(2, 3) }\n")
+}
+
+function check_no_argument() -> i32 {
+    return rejected("no_argument", "    let r: GroupResult = race { work(1), work() }\n")
+}
+
+function check_not_a_call() -> i32 {
+    return rejected("not_a_call", "    let r: GroupResult = scope(2) { work(1), 7 }\n")
+}
+
+# A well formed block in the same harness, so a rejection above is the
+# block's doing.
+function check_well_formed() -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    let rc: i32 = compile_body("well_formed", "    let r: GroupResult = race_ok { work(1), work(2) }\n    if r.outcome != TASK_OK { return 1 }\n")
+    if rc != 0 {
+        outln("a well formed block was refused")
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("task_blocks")
+    t_end("well_formed", check_well_formed())
+    t_end("two_arguments", check_two_arguments())
+    t_end("no_argument", check_no_argument())
+    t_end("not_a_call", check_not_a_call())
+    t_done()
+    return 0
+}

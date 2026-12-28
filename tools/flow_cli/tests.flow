@@ -524,9 +524,10 @@ export function run_runtime_tests(args: ptr<ProcStrs>) -> i32 {
 
 # `import concurrent` in any spelling (#1038):
 # grep -qE 'stdlib/concurrent\.flow|^import +(std\.|stdlib\.)?concurrent( |$)'
+# The task library runs its tasks on fibers, so `tasks` counts as well.
 function imports_concurrent(path: string) -> bool {
     let text: string = read_text(path)
-    if s_contains(text, "stdlib/concurrent.flow") {
+    if s_contains(text, "stdlib/concurrent.flow") or s_contains(text, "stdlib/tasks.flow") {
         return true
     }
     let lines: ptr<ProcStrs> = s_lines(text)
@@ -545,6 +546,9 @@ function imports_concurrent(path: string) -> bool {
                 rest = s_from(rest, 7)
             }
             if s_eq(rest, "concurrent") or s_starts(rest, "concurrent ") {
+                return true
+            }
+            if s_eq(rest, "tasks") or s_starts(rest, "tasks ") {
                 return true
             }
         }
