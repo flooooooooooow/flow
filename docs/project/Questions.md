@@ -90,9 +90,12 @@ line counts as they fall.
      its calls (`compiler/src/task_blocks.flow`). The four words are read as
      blocks only where an expression starts and a `{` follows, so they stay
      usable as names. The library does not go through the `Async` effect.
-     Open for the owner: tasks that are any expression with typed results,
-     a real clock beside the virtual one, and whether `Async` should carry
-     cancellation so the two meet.
+     A task is a call with any arguments, built as a closure with no
+     parameters, and `tasks_real_time(true)` runs the same rules on the
+     wall clock.
+     Open for the owner: a block that returns its tasks' typed results as
+     a tuple, and whether `Async` should carry cancellation so the two
+     meet.
 5. **Handlers with state and parameters.** Blood's
    `layer Trace.Recorder(t0: u64): Trace { let starts = ... }`. A Flow
    `capability` has no fields, and `async-effects.md` lists stateful handlers

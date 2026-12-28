@@ -89,7 +89,7 @@ questions are in [Questions.md](../../docs/project/Questions.md).
 | `@derive(http.Api)` on a `service` | `@derive(Url)` on a struct that holds the path fields |
 | `type Month = u8 where ...` rejects `quarter(13)` at compile time | The same declaration, and the same rejection. A plain `u8` becomes a `Month` through `let m: Month = n else { }`, where Blood narrows it inside an `if`. `Option<Month>` is not one byte |
 | `Option<T>`, `let .Some(d) = ... else` | `enum Option<T> { None, Some(T) }` declared in the file, and `let Option.Some(d) = ... else { }`. The standard library has no generic `Option` yet |
-| `all { }`, `race { }`, `race_ok { }`, `scope { fork { } }` | `all { }`, `race { }`, `race_ok { }` and `scope(n) { }`. A task is a call of a function that takes one `i32`, and runs on its own fiber on a virtual clock |
+| `all { }`, `race { }`, `race_ok { }`, `scope { fork { } }` | `all { }`, `race { }`, `race_ok { }` and `scope(n) { }`. A task is a call with any arguments, and runs on its own fiber on a virtual or a real clock |
 | `layer` with fields and parameters | A `capability` with its state in module statics |
 | `fails { IoError }` with `?` | `enum Result<T, E>` declared in the file. `?` reads an `Ok` and returns an `Err`. An effect row has no `fails` clause |
 | `test "..." (seed, random)` with shrinking | `prop_check` from `lib/stdlib/proptest.flow`, with `@derive(Draw, Show)` on the enum |

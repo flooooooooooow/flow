@@ -9,8 +9,8 @@
 #   race_ok { }    the first success decides. Failures are ignored.
 #   scope(n) { }   nothing is cancelled. At most n tasks run at once.
 #
-# A task is a call of a function that takes one i32 and returns i32, written
-# `name(argument)`. Tasks are separated by commas or by line ends. `fork` may
+# A task is a call of a function that returns i32, a TASK_ status, written
+# `name(arguments)`. Tasks are separated by commas or by line ends. `fork` may
 # stand before a task: `scope(2) { fork fetch(EAST)  fork fetch(EU) }`.
 #
 # A block is an expression of type GroupResult. It is short for calls of the
@@ -20,7 +20,13 @@
 #
 # becomes
 #
-#   group_join(group_add(group_add(group_new(GROUP_ALL, 0), f as ptr<void>, a), g as ptr<void>, b))
+#   group_join(group_add_job(group_add_job(group_new(GROUP_ALL, 0),
+#       || -> i32 { return f(a) }), || -> i32 { return g(b) }))
+#
+# A closure copies the locals it names when the block starts, and the call
+# runs on the task's fiber. An argument written `&place` is taken first, in
+# a `let` ahead of the block's statement, so a task can write to a local of
+# the function that started it.
 #
 # so the module that uses a block imports the whole task library:
 # `import "stdlib/tasks.flow"`.
@@ -47,6 +53,8 @@ const TB_MAX_TASKS: i32 = 64
 
 # Where the block that tb_block just rewrote ended in the source.
 let mut tb_next: i32 = 0
+# How many addresses have been taken ahead of a block, for their names.
+let mut tb_seq: i32 = 0
 
 function tb_is_ident(c: i32) -> i32 {
     if c >= 97 and c <= 122 { return 1 }
@@ -218,6 +226,81 @@ function tb_put_lines(out: ptr<u8>, o: i32, cap: i32, count: i32) -> i32 {
     return p
 }
 
+function tb_put_int(out: ptr<u8>, o: i32, cap: i32, v: i32) -> i32 {
+    let mut p: i32 = o
+    if v >= 10 {
+        p = tb_put_int(out, p, cap, v / 10)
+    }
+    return tb_put(out, p, cap, (48 + v % 10) as u8)
+}
+
+# Where a statement can go ahead of the text that ends at out[o): the start
+# of the statement that the block is part of. That is the start of its
+# line, or of an earlier line when the line before ends in `=`, `(` or `,`,
+# or just after a `{` that is still open on the way back.
+function tb_statement_start(out: ptr<u8>, o: i32) -> i32 {
+    let mut p: i32 = o
+    let mut depth: i32 = 0
+    while p > 0 {
+        let c: u8 = out[p - 1]
+        if c == 125 or c == 41 or c == 93 {
+            depth = depth + 1
+        } elif c == 40 or c == 91 {
+            depth = depth - 1
+        } elif c == 123 {
+            if depth == 0 {
+                return p
+            }
+            depth = depth - 1
+        } elif c == 10 {
+            # Does the statement go on from the line above?
+            let mut q: i32 = p - 1
+            while q > 0 and (out[q - 1] == 32 or out[q - 1] == 9 or out[q - 1] == 13) {
+                q = q - 1
+            }
+            if q == 0 or (out[q - 1] != 61 and out[q - 1] != 40 and out[q - 1] != 44) {
+                return p
+            }
+        }
+        p = p - 1
+    }
+    return 0
+}
+
+# Insert tmp[0, w) at out[at), moving out[at, o) up. Returns the new
+# length, or -1 when it does not fit.
+function tb_insert(out: ptr<u8>, o: i32, cap: i32, at: i32, tmp: ptr<u8>, w: i32) -> i32 {
+    if w < 0 or o + w + 1 >= cap {
+        return 0 - 1
+    }
+    let mut k: i32 = o - 1
+    while k >= at {
+        out[k + w] = out[k]
+        k = k - 1
+    }
+    k = 0
+    while k < w {
+        out[at + k] = tmp[k]
+        k = k + 1
+    }
+    return o + w
+}
+
+# src[s, e) with each line end written as a space.
+function tb_put_flat(out: ptr<u8>, o: i32, cap: i32, src: ptr<u8>, s: i32, e: i32) -> i32 {
+    let mut p: i32 = o
+    let mut k: i32 = s
+    while k < e and p >= 0 {
+        if src[k] == 10 or src[k] == 13 {
+            p = tb_put(out, p, cap, 32)
+        } else {
+            p = tb_put(out, p, cap, src[k])
+        }
+        k = k + 1
+    }
+    return p
+}
+
 # Rewrite the block whose word is src[ws..we) of kind `kind` into out at o.
 # Returns the new output length and sets tb_next. Returns -1 when the text
 # is not a block (the caller copies the word as it is), -2 when the output
@@ -279,6 +362,9 @@ function tb_block(src: ptr<u8>, n: i32, ws: i32, we: i32, kind: i32, out: ptr<u8
             ns = tb_skip_blank(src, ne, body_end)
             ne = tb_ident_end(src, ns, body_end)
         }
+        while ne < body_end and src[ne] == 46 and ne + 1 < body_end and tb_is_ident(src[ne + 1] as i32) == 1 {
+            ne = tb_ident_end(src, ne + 1, body_end)
+        }
         let lp: i32 = tb_skip_blank(src, ne, body_end)
         if ne <= ns or lp >= body_end or src[lp] != 40 {
             bad = 1
@@ -289,26 +375,7 @@ function tb_block(src: ptr<u8>, n: i32, ws: i32, we: i32, kind: i32, out: ptr<u8
             bad = 1
             continue
         }
-        # One argument: no comma at the top level between the parentheses.
-        let mut depth: i32 = 0
-        let mut q: i32 = lp + 1
-        let mut empty: i32 = 1
-        while q < rp2 {
-            let d: u8 = src[q]
-            if d == 34 {
-                q = tb_string_end(src, q, rp2)
-                empty = 0
-                continue
-            }
-            if d == 40 or d == 91 or d == 123 { depth = depth + 1 }
-            if d == 41 or d == 93 or d == 125 { depth = depth - 1 }
-            if d == 44 and depth == 0 { bad = 2 }
-            if d != 32 and d != 9 and d != 10 { empty = 0 }
-            q = q + 1
-        }
-        if empty == 1 {
-            bad = 2
-        }
+        # The call may be `module.name(...)`: take the dotted path.
         names[count * 5] = ns
         names[count * 5 + 1] = ne
         names[count * 5 + 2] = lp + 1
@@ -324,15 +391,94 @@ function tb_block(src: ptr<u8>, n: i32, ws: i32, we: i32, kind: i32, out: ptr<u8
         return 0 - 1
     }
     if bad != 0 or count == 0 {
-        puts("flowc: a task in an all, race, race_ok or scope block is a call with one argument, as in `all { fetch(a), fetch(b) }`")
+        puts("flowc: a task in an all, race, race_ok or scope block is a call, as in `all { fetch(a), fetch(b, 2) }`")
         free(names as ptr<u8>)
         return 0 - 3
     }
 
-    let mut w: i32 = tb_puts(out, o, cap, "group_join(")
+    # An argument written `&place` is taken before the block: a closure
+    # copies the locals it names, and the address must be the caller's.
+    # It is kept as a ptr<void>, which a pointer parameter of any type
+    # accepts, so a copy of the call that never runs goes beside it and
+    # keeps the argument's type checked:
+    #
+    #   let tb_addr_0: ptr<void> = (&slot) as ptr<void> if false { f(n, &slot) }
+    #
+    # addr[j * 8 + a] is the id of argument a of task j, or -1.
+    let addr: ptr<i32> = malloc((TB_MAX_TASKS * 8 * 4) as i64) as ptr<i32>
+    let mut o2: i32 = o
+    let mut tj: i32 = 0
+    let tcap: i32 = (body_end - k) * 2 + 256
+    let tmp: ptr<u8> = malloc(tcap as i64)
+    while tj < count and o2 >= 0 {
+        let mut took: i32 = 0
+        let mut a: i32 = 0
+        let mut as0: i32 = names[tj * 5 + 2]
+        let aend: i32 = names[tj * 5 + 3]
+        let mut q: i32 = as0
+        let mut depth: i32 = 0
+        while a < 8 {
+            addr[tj * 8 + a] = 0 - 1
+            a = a + 1
+        }
+        a = 0
+        while q <= aend and o2 >= 0 {
+            let mut at_end: i32 = 0
+            if q == aend {
+                at_end = 1
+            } else {
+                let d: u8 = src[q]
+                if d == 34 {
+                    q = tb_string_end(src, q, aend)
+                    continue
+                }
+                if d == 40 or d == 91 or d == 123 { depth = depth + 1 }
+                if d == 41 or d == 93 or d == 125 { depth = depth - 1 }
+                if d == 44 and depth == 0 { at_end = 1 }
+            }
+            if at_end == 1 {
+                let fs: i32 = tb_skip_blank(src, as0, q)
+                if a < 8 and fs + 1 < q and src[fs] == 38 and src[fs + 1] != 38 {
+                    let mut fe: i32 = q
+                    while fe > fs and (src[fe - 1] == 32 or src[fe - 1] == 9 or src[fe - 1] == 10 or src[fe - 1] == 13) {
+                        fe = fe - 1
+                    }
+                    let id: i32 = tb_seq
+                    tb_seq = tb_seq + 1
+                    let mut tw: i32 = tb_puts(tmp, 0, tcap, "let tb_addr_")
+                    tw = tb_put_int(tmp, tw, tcap, id)
+                    tw = tb_puts(tmp, tw, tcap, ": ptr<void> = (")
+                    tw = tb_put_flat(tmp, tw, tcap, src, fs, fe)
+                    tw = tb_puts(tmp, tw, tcap, ") as ptr<void> ")
+                    o2 = tb_insert(out, o2, cap, tb_statement_start(out, o2), tmp, tw)
+                    addr[tj * 8 + a] = id
+                    took = 1
+                }
+                a = a + 1
+                as0 = q + 1
+            }
+            q = q + 1
+        }
+        if took == 1 and o2 >= 0 {
+            let mut cw: i32 = tb_puts(tmp, 0, tcap, "if false { ")
+            cw = tb_put_span(tmp, cw, tcap, src, names[tj * 5], names[tj * 5 + 1])
+            cw = tb_puts(tmp, cw, tcap, "(")
+            cw = tb_put_flat(tmp, cw, tcap, src, names[tj * 5 + 2], names[tj * 5 + 3])
+            cw = tb_puts(tmp, cw, tcap, ") } ")
+            o2 = tb_insert(out, o2, cap, tb_statement_start(out, o2), tmp, cw)
+        }
+        tj = tj + 1
+    }
+    free(tmp)
+    if o2 < 0 {
+        free(names as ptr<u8>)
+        free(addr as ptr<u8>)
+        return 0 - 2
+    }
+    let mut w: i32 = tb_puts(out, o2, cap, "group_join(")
     let mut j: i32 = 0
     while j < count {
-        w = tb_puts(out, w, cap, "group_add(")
+        w = tb_puts(out, w, cap, "group_add_job(")
         j = j + 1
     }
     w = tb_puts(out, w, cap, "group_new(")
@@ -349,15 +495,57 @@ function tb_block(src: ptr<u8>, n: i32, ws: i32, we: i32, kind: i32, out: ptr<u8
         w = tb_puts(out, w, cap, ",")
         w = tb_put_lines(out, w, cap, names[j * 5 + 4])
         w = tb_puts(out, w, cap, " ")
+        w = tb_puts(out, w, cap, "|| -> i32 { return ")
         w = tb_put_span(out, w, cap, src, names[j * 5], names[j * 5 + 1])
-        w = tb_puts(out, w, cap, " as ptr<void>, ")
-        w = tb_put_span(out, w, cap, src, names[j * 5 + 2], names[j * 5 + 3])
-        w = tb_puts(out, w, cap, ")")
+        w = tb_puts(out, w, cap, "(")
+        # The arguments, with each address under the name it was given.
+        let mut a2: i32 = 0
+        let mut s2: i32 = names[j * 5 + 2]
+        let e2: i32 = names[j * 5 + 3]
+        let mut q2: i32 = s2
+        let mut depth2: i32 = 0
+        while q2 <= e2 {
+            let mut at_end2: i32 = 0
+            if q2 == e2 {
+                at_end2 = 1
+            } else {
+                let d2: u8 = src[q2]
+                if d2 == 34 {
+                    q2 = tb_string_end(src, q2, e2)
+                    continue
+                }
+                if d2 == 40 or d2 == 91 or d2 == 123 { depth2 = depth2 + 1 }
+                if d2 == 41 or d2 == 93 or d2 == 125 { depth2 = depth2 - 1 }
+                if d2 == 44 and depth2 == 0 { at_end2 = 1 }
+            }
+            if at_end2 == 1 {
+                if a2 < 8 and addr[j * 8 + a2] >= 0 {
+                    w = tb_puts(out, w, cap, "tb_addr_")
+                    w = tb_put_int(out, w, cap, addr[j * 8 + a2])
+                    # Keep the line ends the argument had.
+                    let mut nl: i32 = s2
+                    while nl < q2 {
+                        if src[nl] == 10 { w = tb_put(out, w, cap, 10) }
+                        nl = nl + 1
+                    }
+                } else {
+                    w = tb_put_span(out, w, cap, src, s2, q2)
+                }
+                if q2 < e2 {
+                    w = tb_puts(out, w, cap, ",")
+                }
+                a2 = a2 + 1
+                s2 = q2 + 1
+            }
+            q2 = q2 + 1
+        }
+        w = tb_puts(out, w, cap, ") })")
         j = j + 1
     }
     w = tb_puts(out, w, cap, ")")
     w = tb_put_lines(out, w, cap, pending_lines)
     free(names as ptr<u8>)
+    free(addr as ptr<u8>)
     if w < 0 {
         return 0 - 2
     }

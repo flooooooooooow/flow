@@ -3789,7 +3789,7 @@ System information helpers (extern-backed)
 
 ### `tasks.flow`
 
-Structured concurrency on a virtual clock.  A task is a function that takes one i32 and returns TASK_OK or
+Structured concurrency on a virtual clock.  A task is a call of a function that returns TASK_OK or TASK_FAILED. It
 
 **Structs:** `GroupResult`
 
@@ -3807,15 +3807,17 @@ Structured concurrency on a virtual clock.  A task is a function that takes one 
 
 | Name | Signature | Docs |
 |------|-----------|------|
-| `tasks_reset_clock` | `() -> void` | - |
-| `tasks_now_ms` | `() -> i64` | - |
-| `task_sleep` | `(ms: i64) -> bool` | Sleep for `ms` of virtual time. Returns true after the full sleep, and false when the task was cancelled before or during it. Outside a task it moves the clock forward. |
-| `task_pause` | `(ms: i64) -> void` | Sleep for `ms` of virtual time whether or not the task is cancelled. For cleanup that takes time. |
+| `tasks_reset_clock` | `() -> void` | Start the clock again from 0. |
+| `tasks_now_ms` | `() -> i64` | Milliseconds since the last tasks_reset_clock(). |
+| `tasks_real_time` | `(on: bool) -> void` | Choose the clock, and start it from 0. On the real clock a sleep takes real time, and the time a task spends computing counts. The rules of the groups are the same on both. The virtual clock is the default. |
+| `task_sleep` | `(ms: i64) -> bool` | Sleep for `ms`. Returns true after the full sleep, and false when the task was cancelled before or during it. Outside a task it moves the clock forward. |
+| `task_pause` | `(ms: i64) -> void` | Sleep for `ms` whether or not the task is cancelled. For cleanup that takes time. |
 | `task_cancelled` | `() -> bool` | True once the task's group has settled without it. |
 | `task_index` | `() -> i32` | The task's place in its group, counted from 0. Outside a task, -1. |
 | `task_set_value` | `(v: i64) -> void` | Leave a value for the group's result: GroupResult.values[task_index()]. |
 | `group_new` | `(mode: i32, limit: i32) -> i32` | A new, empty group. `mode` is one of the GROUP_ constants. `limit` is the most tasks that run at once, or 0 for no limit. |
 | `group_add` | `(g: i32, body: ptr<void>, arg: i32) -> i32` | Add the task `body(arg)` to group g. `body` is a function from i32 to i32, passed as `name as ptr<void>`. Returns g, so calls chain. |
+| `group_add_job` | `(g: i32, job: () -> i32) -> i32` | Add the task `job` to group g: a closure that takes nothing and returns a TASK_ status. `all { fetch(EAST, 3) }` adds `\|\| -> i32 { return fetch(EAST, 3) }`, so a task is any call. The locals it names are copied when the closure is made. Returns g, so calls chain. |
 | `group_join` | `(g: i32) -> GroupResult` | Run group g and return when every task in it has finished. |
 
 ### `tensor.flow`

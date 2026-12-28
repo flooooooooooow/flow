@@ -1,0 +1,61 @@
+# The task library on the real clock: tasks_real_time(true). A sleep takes
+# real time and the rules of the groups are the ones of the virtual clock.
+# The checks are lower bounds, so a slow machine cannot fail them.
+
+import "stdlib/tasks.flow"
+
+extern {
+    function gettimeofday(tv: ptr<i64>, tz: ptr<void>) -> i32
+}
+
+function wall() -> i64 {
+    let tv: array<i64, 2> = [0, 0]
+    gettimeofday(&tv[0], null)
+    return tv[0] * 1000 + (tv[1] & 4294967295) / 1000
+}
+
+let mut woke: i32 = 0
+
+function nap(who: i32, ms: i64) -> i32 {
+    if !task_sleep(ms) { return TASK_CANCELLED }
+    woke = woke * 10 + who
+    return TASK_OK
+}
+
+function main() -> i32 {
+    # The virtual clock: 40 ms pass in no real time worth measuring, and
+    # the clock reads exactly 40.
+    tasks_reset_clock()
+    let v: GroupResult = all { nap(1, 40), nap(2, 10) }
+    if v.outcome != TASK_OK { return 1 }
+    if tasks_now_ms() != 40 { return 2 }
+    if woke != 21 { return 3 }
+
+    # The real clock: the same block takes at least 40 ms of wall time.
+    woke = 0
+    tasks_real_time(true)
+    let before: i64 = wall()
+    let r: GroupResult = all { nap(1, 40), nap(2, 10) }
+    let took: i64 = wall() - before
+    if r.outcome != TASK_OK { return 4 }
+    if woke != 21 { return 5 }
+    if took < 39 { return 6 }
+    if tasks_now_ms() < 40 { return 7 }
+
+    # A race still cancels the slower task: it never wakes.
+    woke = 0
+    tasks_reset_clock()
+    let first: GroupResult = race { nap(1, 200), nap(2, 15) }
+    if first.decided_by != 1 { return 8 }
+    if first.outcomes[0] != TASK_CANCELLED { return 9 }
+    if woke != 2 { return 10 }
+    if tasks_now_ms() < 15 { return 11 }
+
+    # Back on the virtual clock, time is exact again.
+    tasks_real_time(false)
+    woke = 0
+    let again: GroupResult = all { nap(1, 30), nap(2, 20) }
+    if again.outcome != TASK_OK { return 12 }
+    if tasks_now_ms() != 30 { return 13 }
+    return 0
+}
