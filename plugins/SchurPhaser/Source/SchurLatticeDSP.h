@@ -20,7 +20,7 @@ public:
     /** Set coefficients and clear filter state (use at prepare / structural reset). */
     void setBaseReflections (const float* k, int count) noexcept;
 
-    /** Update coefficients in place WITHOUT clearing state — click-free for live
+    /** Update coefficients in place and preserve filter state during live
         parameter changes on the audio thread. */
     void updateReflections (const float* k, int count) noexcept;
 
