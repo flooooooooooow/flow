@@ -1,0 +1,3 @@
+-r
+0
+select(.level == "error" or .status == 404) | .path

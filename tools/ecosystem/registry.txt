@@ -1,0 +1,16 @@
+# Packages that build with Flow. One per line: NAME URL.
+#
+# `./flow tool ecosystem check` reads each package's flow.toml from a clone
+# under build/ecosystem. This file holds names and addresses only. A private
+# repository is read with the caller's own git credentials, and nothing from
+# it is written into this repository.
+herbie https://github.com/flooooooooooow/herbie
+flow-eacp https://github.com/flooooooooooow/flow-eacp
+flow-physics https://github.com/flooooooooooow/flow-physics
+flow-vehicle-sim https://github.com/flooooooooooow/flow-vehicle-sim
+flow-game-engine https://github.com/flooooooooooow/flow-game-engine
+flow-drive-ui https://github.com/flooooooooooow/flow-drive-ui
+flow-drive https://github.com/flooooooooooow/flow-drive
+flow-audio https://github.com/flooooooooooow/flow-audio
+flow-dsp https://github.com/flooooooooooow/flow-dsp
+flow-numerics https://github.com/flooooooooooow/flow-numerics
