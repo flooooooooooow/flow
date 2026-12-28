@@ -51,8 +51,9 @@
 # `Name_draw(t: ptr<Tape>) -> Name`, a random value read from a property
 # test's tape (lib/stdlib/proptest.flow, imported in place of the derive).
 # Show writes `Name_show(v: Name) -> string`: `Vault { balance: 0 }` for a
-# struct, `Deposit(1)` or `Lock` for an enum. The text for an enum is written
-# as `Enum.Variant`, so derive runs before the enum payload expansion.
+# struct, `Deposit(1)` or `Lock` for an enum. The text for an enum with
+# payloads is written as `Enum.Variant`, so derive runs before the enum
+# payload expansion. An enum with no payloads stays a plain tag enum.
 #
 # The generated functions call lib/stdlib/derive.flow, which is imported in
 # place of the first `@derive`. The attributes are blanked and the generated
@@ -1111,6 +1112,19 @@ function dv_emit_show_struct(out: ptr<u8>, o0: i32, cap: i32, src: ptr<u8>, st: 
     return dv_puts(out, o, cap, " + \" }\" }")
 }
 
+# 1 when some variant of the enum carries a payload. An enum with none is a
+# plain tag enum: its value is `Name { tag: Name_Variant }`.
+function dv_has_payload(st: ptr<DvStruct>) -> i32 {
+    let mut f: i32 = 0
+    while f < st[0].n {
+        if st[0].ftype_s[f] >= 0 {
+            return 1
+        }
+        f = f + 1
+    }
+    return 0
+}
+
 # `Name_draw(t: ptr<Tape>) -> Name` for an enum: one choice picks the
 # variant, then its payloads are drawn in order.
 function dv_emit_draw_enum(out: ptr<u8>, o0: i32, cap: i32, src: ptr<u8>, st: ptr<DvStruct>, ex: string) -> i32 {
@@ -1120,6 +1134,13 @@ function dv_emit_draw_enum(out: ptr<u8>, o0: i32, cap: i32, src: ptr<u8>, st: pt
     o = dv_name(out, o, cap, src, st)
     o = dv_puts(out, o, cap, "_draw(t: ptr<Tape>) -> ")
     o = dv_name(out, o, cap, src, st)
+    if dv_has_payload(st) == 0 {
+        o = dv_puts(out, o, cap, " { return ")
+        o = dv_name(out, o, cap, src, st)
+        o = dv_puts(out, o, cap, " { tag: (tape_pick(t, ")
+        o = dv_put_int(out, o, cap, st[0].n)
+        return dv_puts(out, o, cap, ") as i32) } }")
+    }
     o = dv_puts(out, o, cap, " { let dv_k: u64 = tape_pick(t, ")
     o = dv_put_int(out, o, cap, st[0].n)
     o = dv_puts(out, o, cap, ") ")
@@ -1190,6 +1211,26 @@ function dv_emit_show_enum(out: ptr<u8>, o0: i32, cap: i32, src: ptr<u8>, st: pt
     o = dv_name(out, o, cap, src, st)
     o = dv_puts(out, o, cap, "_show(v: ")
     o = dv_name(out, o, cap, src, st)
+    if dv_has_payload(st) == 0 {
+        # A plain tag enum: match the tag, with the last variant as the
+        # default arm.
+        o = dv_puts(out, o, cap, ") -> string { match v.tag { ")
+        let mut g: i32 = 0
+        while g < st[0].n {
+            if g + 1 < st[0].n {
+                o = dv_name(out, o, cap, src, st)
+                o = dv_puts(out, o, cap, "_")
+                o = dv_field(out, o, cap, src, st, g)
+                o = dv_puts(out, o, cap, " => { return \"")
+            } else {
+                o = dv_puts(out, o, cap, "default { return \"")
+            }
+            o = dv_field(out, o, cap, src, st, g)
+            o = dv_puts(out, o, cap, "\" } ")
+            g = g + 1
+        }
+        return dv_puts(out, o, cap, "} }")
+    }
     o = dv_puts(out, o, cap, ") -> string { match v { ")
     let mut f: i32 = 0
     while f < st[0].n and o >= 0 {
@@ -1393,8 +1434,7 @@ export function flowc_derive_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> 
                 k = dv_skip_ws(src, k + 6, n)
             }
             if dv_at_kw(src, k, n, "enum") == 1 {
-                # An enum derives Draw and Show. The generated text writes
-                # `Enum.Variant`, so the enum is one with payloads.
+                # An enum derives Draw and Show.
                 if want_json + want_soa + want_cli + want_url > 0 or url_s >= 0 {
                     puts("flowc: @derive on an enum takes Draw and Show")
                     bad = 1

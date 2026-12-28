@@ -48,6 +48,14 @@ struct Turn { count: u64, done: bool, shift: i8, act: Move }
 @derive(Show)
 struct Label { name: string, weight: f64 }
 
+# An enum with no payloads stays a plain tag enum.
+@derive(Draw, Show)
+enum Light { Red, Amber, Green }
+
+function light_is_red(t: ptr<Tape>) -> bool {
+    return Light_draw(t).tag == Light_Red
+}
+
 function never_withdraws(t: ptr<Tape>) -> bool {
     let turn: Turn = Turn_draw(t)
     match turn.act {
@@ -207,6 +215,15 @@ function main() -> i32 {
     if !above.failed { return 51 }
     above.tape.pos = 0
     if Turn_draw(&above.tape).shift != 3 { return 52 }
+    # A plain enum: Show names the variant, and Draw shrinks to the first
+    # variant that fails.
+    if !same(Light_show(Light { tag: Light_Red }), "Red") { return 54 }
+    if !same(Light_show(Light { tag: Light_Amber }), "Amber") { return 55 }
+    if !same(Light_show(Light { tag: Light_Green }), "Green") { return 56 }
+    let mut lit: PropReport = prop_check(3, 100, light_is_red)
+    if !lit.failed { return 57 }
+    lit.tape.pos = 0
+    if Light_draw(&lit.tape).tag != Light_Amber { return 58 }
     # The same seed draws the same values.
     let mut first: PropReport = prop_check(11, 1, shift_is_small)
     let mut again: PropReport = prop_check(11, 1, shift_is_small)
