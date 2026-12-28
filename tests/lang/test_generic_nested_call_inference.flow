@@ -1,0 +1,67 @@
+# Type arguments inferred for a generic call whose argument is itself a
+# generic call: `unwrap(boxed(7))`. The outer call reads the inner
+# function's return type, Box<T>, and takes T from the inner call.
+
+struct Box<T> {
+    value: T
+}
+
+struct Pair<A, B> {
+    first: A,
+    second: B
+}
+
+function boxed<T>(x: T) -> Box<T> {
+    return Box<T> { value: x }
+}
+
+function unwrap<T>(b: Box<T>) -> T {
+    return b.value
+}
+
+function rebox<T>(b: Box<T>) -> Box<T> {
+    return Box<T> { value: b.value }
+}
+
+function pair_of<A, B>(a: A, b: B) -> Pair<A, B> {
+    return Pair<A, B> { first: a, second: b }
+}
+
+function first_of<A, B>(p: Pair<A, B>) -> A {
+    return p.first
+}
+
+function second_of<A, B>(p: Pair<A, B>) -> B {
+    return p.second
+}
+
+function boxed_seven<T>(ignored: T) -> Box<i32> {
+    return Box<i32> { value: 7 }
+}
+
+function main() -> i32 {
+    # The inner call's type argument is inferred.
+    if unwrap(boxed(7)) != 7 { return 1 }
+    if unwrap(boxed(2.5)) != 2.5 { return 2 }
+    if unwrap(boxed(true)) != true { return 3 }
+
+    # The inner call writes its type argument.
+    if unwrap(boxed<i64>(5 as i64)) != 5 { return 4 }
+
+    # Two levels.
+    if unwrap(rebox(boxed(9))) != 9 { return 5 }
+    if unwrap(rebox(rebox(boxed(1.5)))) != 1.5 { return 6 }
+
+    # Two type parameters: each one is taken from its own place.
+    if first_of(pair_of(3, 2.5)) != 3 { return 7 }
+    if second_of(pair_of(3, 2.5)) != 2.5 { return 8 }
+    if second_of(pair_of(true, 4)) != 4 { return 9 }
+
+    # The inner function's return type names a concrete type.
+    if unwrap(boxed_seven(1.5)) != 7 { return 10 }
+
+    # A variable still works as before.
+    let n: i32 = 11
+    if unwrap(boxed(n)) != 11 { return 11 }
+    return 0
+}
