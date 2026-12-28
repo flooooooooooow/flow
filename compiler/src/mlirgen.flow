@@ -1625,6 +1625,7 @@ const LC_FREE: i32 = 256
 const LC_MEMPROF: i32 = 512
 const LC_GETENV: i32 = 1024
 const LC_STRSTR: i32 = 2048
+const LC_FFLUSH: i32 = 4096
 const HP_CONCAT: i32 = 1
 const HP_STREQ: i32 = 2
 const HP_STR_I64: i32 = 4
@@ -1718,12 +1719,12 @@ function mlg_hp_use(m: ptr<Mlg>, b: i32) {
         mlg_intern_lit(m, "\"\\n\"")
     }
     if b == HP_FAULT {
-        mlg_lc_use(m, LC_STRLEN | LC_WRITE | LC_ABORT)
+        mlg_lc_use(m, LC_STRLEN | LC_WRITE | LC_ABORT | LC_FFLUSH)
         mlg_intern_lit(m, "\"flow: \"")
         mlg_intern_lit(m, "\"\\n\"")
     }
     if b == HP_EFFECT {
-        mlg_lc_use(m, LC_STRLEN | LC_WRITE | LC_ABORT | LC_GETENV)
+        mlg_lc_use(m, LC_STRLEN | LC_WRITE | LC_ABORT | LC_FFLUSH | LC_GETENV)
         mlg_intern_lit(m, "\"flow: unhandled effect \"")
         mlg_intern_lit(m, "\" (set FLOW_PERMISSIVE_EFFECTS=1 to allow zero defaults)\\n\"")
         mlg_intern_lit(m, "\"FLOW_PERMISSIVE_EFFECTS\"")
@@ -26241,6 +26242,10 @@ function mlg_put_lc_decls(m: ptr<Mlg>) {
         mlg_s(m, sz)
         mlg_nl(m)
     }
+    if (m[0].lc_need & LC_FFLUSH) != 0 and mlg_lc_declared(m, "fflush") == 0 {
+        mlg_s(m, "  func.func private @fflush(!llvm.ptr) -> i32")
+        mlg_nl(m)
+    }
     if (m[0].lc_need & LC_ABORT) != 0 and mlg_lc_declared(m, "abort") == 0 {
         mlg_s(m, "  func.func private @abort() -> ()")
         mlg_nl(m)
@@ -26447,6 +26452,8 @@ function mlg_put_helpers(m: ptr<Mlg>) {
         mlg_s(m, sz)
         mlg_s(m, ") -> ")
         mlg_s(m, sz)
+        # abort() drops what stdout still holds when it is a file or a pipe.
+        mlg_s(m, "\n    %every = llvm.mlir.zero : !llvm.ptr\n    %fl = func.call @fflush(%every) : (!llvm.ptr) -> i32")
         mlg_s(m, "\n    func.call @abort() : () -> ()\n    func.return\n  }\n")
     }
     if (m[0].hp_need & HP_EFFECT) != 0 {

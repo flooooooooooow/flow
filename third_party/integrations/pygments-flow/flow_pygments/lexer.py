@@ -36,6 +36,7 @@ class FlowLexer(RegexLexer):
             (r"\s+", Text.Whitespace),
             (r"#.*$", Comment.Single),
             (r'"(?:\\.|[^"\\])*"', String.Double),
+            (r"'(?:\\.|[^'\\\n])[^'\n]*'", String.Char),
             (words(_declarations, prefix=r"\b", suffix=r"\b"), Keyword.Declaration),
             (words(_control, prefix=r"\b", suffix=r"\b"), Keyword),
             (words(_operators, prefix=r"\b", suffix=r"\b"), Operator.Word),

@@ -1,0 +1,13 @@
+exit 0
+stdout 1 22
+stdout 33
+stdout 1 2
+stdout 1 2
+stdout 56 77
+stdout a1/b2 x3y4z5
+stdout 123
+stdout 1
+stdout 8
+stdout 89
+stdout in order
+stdout 6

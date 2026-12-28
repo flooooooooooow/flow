@@ -425,6 +425,14 @@
       "title": "Language features",
       "items": [
         {
+          "label": "Enums",
+          "path": "language/enums.md"
+        },
+        {
+          "label": "Methods and traits",
+          "path": "language/traits.md"
+        },
+        {
           "label": "Spans",
           "path": "language/spans.md"
         },
@@ -599,6 +607,10 @@
         {
           "label": "Strings and text I/O",
           "path": "library/strings.md"
+        },
+        {
+          "label": "Lists, maps, options and results",
+          "path": "library/collections.md"
         },
         {
           "label": "Processes",

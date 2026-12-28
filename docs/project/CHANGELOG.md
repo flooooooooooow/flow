@@ -28,6 +28,10 @@ All notable changes to FLOW will be documented in this file.
   C compiler refused the program. A call that fits only the built-in still reaches it. The names are in
   `compiler/src/c_names.flow`. Covered by `tests/cgen/names_c_has.flow`, `tests/cgen/names_c_has_too.flow`,
   `tests/cgen/names_c_has_error.flow` and `tests/cgen/names_c_macros.flow`.
+- C backend: arguments, the parts of a string join and the indexes of an assignment target run from left to
+  right with GCC on x86 too, and an assignment works out its value first. `[[f(); 2]; 3]` builds with GCC.
+  Covered by `tests/cgen/evaluation_order_more.flow`.
+- Compiler: a program that stops on a fault keeps what it printed when its output goes to a file or a pipe.
 - C backend: a struct may reach itself through a generic one, `struct Node { kids: Map<string, Node> }` or a
   `Json` enum with a `Map<string, Json>`. Covered by `tests/cgen/recursive_generic_structs.flow`.
 - MLIR backend: a match arm `Kind_B` tests a variant of an enum from another module, as on the C backend.

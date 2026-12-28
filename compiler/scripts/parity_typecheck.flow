@@ -17,6 +17,7 @@
 #
 #         agree-accept       both accept
 #         agree-same         both reject, same first diagnostic
+#                            (flowc may add a hint after a colon)
 #         agree-diff         both reject, different first diagnostic
 #         py-only            Python rejects, flowc accepts (the dangerous one)
 #         flowc-only         flowc rejects, Python accepts
@@ -798,7 +799,8 @@ function compare(work: string, list: string) -> string {
                 cls = "effect-policy"
             } elif s_eq(pvv, "accept") and s_eq(fv, "reject") {
                 cls = "flowc-only"
-            } elif s_eq(norm(gl_map_get(pm, key + "\t" + m)), norm(fm)) {
+            } elif s_eq(norm(gl_map_get(pm, key + "\t" + m)), norm(fm)) or s_starts(norm(fm), norm(gl_map_get(pm, key + "\t" + m)) + ": ") {
+                # flowc may add a hint: `: it takes (i32)`, `: did you mean 'x'?`.
                 cls = "agree-same"
             } else {
                 cls = "agree-diff"

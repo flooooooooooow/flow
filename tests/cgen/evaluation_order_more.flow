@@ -1,0 +1,31 @@
+# The order holds for what a call reads as well, and inside literals, joins,
+# structs returned by value and the target of an assignment.
+import std.list { List }
+let mut n: i32 = 0
+function next() -> i32 { n += 1 return n }
+function pair(a: i32, b: i32) -> i32 { return a * 10 + b }
+struct Big { a: i32, b: i32, rest: array<i64, 20> }
+function big(a: i32, b: i32) -> Big { return Big { a: a, b: b, rest: [0; 20] } }
+struct Box { v: i32 }
+function bump(b: ptr<Box>) -> i32 { b.v += 1 return b.v }
+function name(s: string) -> string { n += 1 return s + n }
+function join(a: string, b: string) -> string { return a + "/" + b }
+function sum(xs: &[i32], k: i32) -> i32 { let mut t = 0 for x in xs { t = t * 10 + x } return t * 10 + k }
+function main() -> i32 {
+    println(pair(n, next()), pair(next(), n)) n = 0
+    println(pair(next(), pair(next(), next()))) n = 0
+    let b = big(next(), next()) println(b.a, b.b) n = 0
+    let mut c = big(0, 0) c = big(next(), next()) println(c.a, c.b) n = 0
+    let mut box = Box { v: 5 } let p = &box
+    println(pair(p.v, bump(p)), pair(bump(p), p.v))
+    println(join(name("a"), name("b")), name("x") + name("y") + name("z")) n = 0
+    println(sum([next(), next()], next())) n = 0
+    let mut g: array<array<i32, 4>, 4> = [[0; 4]; 4]
+    g[next()][next()] = next() println(g[2][3])
+    g[next() - 4][next() - 4] = 8 println(g[0][1]) n = 0
+    let mut xs: List<i32> = List.new() xs.push(7) xs.push(8) xs.push(9)
+    println(pair(xs[next()], xs[next()])) n = 0
+    if pair(next(), next()) == 12 and pair(next(), next()) == 34 { println("in order") } n = 0
+    while pair(next(), next()) < 50 { } println(n)
+    return 0
+}

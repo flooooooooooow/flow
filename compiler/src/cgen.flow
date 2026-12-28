@@ -274,11 +274,15 @@ export struct CgenBuf {
     redo_hashes: ptr<i32>,
     redo_count: i32,
     # The next instance is needed only by a pointer.
-    by_pointer: i32
+    by_pointer: i32,
+    # The expressions that have a temporary here, ord_n pairs of a node and
+    # whether its temporary was read.
+    ord: ptr<i32>,
+    ord_n: i32
 }
 
 function flowc_cgen_buf_init(out: ptr<u8>, cap: i32) -> CgenBuf {
-    return CgenBuf { out: out, cap: cap, len: 0, err: 0, sigs: null, sigs_len: 0, cembed_names: null, cembed_offs: null, cembed_lens: null, cembed_count: 0, cap_starts: null, cap_ends: null, cap_count: 0, in_lambda: 0, lambda_cap_lambda: null, lambda_cap_start: null, lambda_cap_end: null, lambda_cap_count: 0, mono_tp_starts: null, mono_tp_ends: null, mono_tp_concrete: null, mono_ntp: 0, spare: calloc(1, 16) as ptr<SpareNodes>, cur_fn: AST_NONE, defer_ids: null, defer_len: 0, loop_defer_base: 0, open_scopes: 0, tail_fn: AST_NONE, eff: null, eff_len: 0, fiber_main: 0, checks: 0, safety: 0, lval: 0, dbg_file: null as string, dbg_at: source_start(), plan_order: null, plan_has: null, plan_lo: null, plan_hi: null, plan_seen: null, explain: 0, perf_report: 0, handle_ids: null, handle_len: 0, bounds_loop_start: -1, bounds_loop_end: -1, bounds_span_start: -1, bounds_span_end: -1, len_hoist_span_start: -1, len_hoist_span_end: -1, len_hoist_id: AST_NONE, bounds_hi_val: -1, bounds_hi_body: AST_NONE, root: AST_NONE, na_clone: 0, deploy_blocks: 0, sret: 0, sig_head: null, sig_next: null, sig_off: null, sig_mask: 0, mono_phase: 0, st_done: null, mono_hashes: null, mono_count: 0, st_open: 0, late_ty: null, late_n: 0, late: 0, redo: 0, redo_hashes: null, redo_count: 0, by_pointer: 0 }
+    return CgenBuf { out: out, cap: cap, len: 0, err: 0, sigs: null, sigs_len: 0, cembed_names: null, cembed_offs: null, cembed_lens: null, cembed_count: 0, cap_starts: null, cap_ends: null, cap_count: 0, in_lambda: 0, lambda_cap_lambda: null, lambda_cap_start: null, lambda_cap_end: null, lambda_cap_count: 0, mono_tp_starts: null, mono_tp_ends: null, mono_tp_concrete: null, mono_ntp: 0, spare: calloc(1, 16) as ptr<SpareNodes>, cur_fn: AST_NONE, defer_ids: null, defer_len: 0, loop_defer_base: 0, open_scopes: 0, tail_fn: AST_NONE, eff: null, eff_len: 0, fiber_main: 0, checks: 0, safety: 0, lval: 0, dbg_file: null as string, dbg_at: source_start(), plan_order: null, plan_has: null, plan_lo: null, plan_hi: null, plan_seen: null, explain: 0, perf_report: 0, handle_ids: null, handle_len: 0, bounds_loop_start: -1, bounds_loop_end: -1, bounds_span_start: -1, bounds_span_end: -1, len_hoist_span_start: -1, len_hoist_span_end: -1, len_hoist_id: AST_NONE, bounds_hi_val: -1, bounds_hi_body: AST_NONE, root: AST_NONE, na_clone: 0, deploy_blocks: 0, sret: 0, sig_head: null, sig_next: null, sig_off: null, sig_mask: 0, mono_phase: 0, st_done: null, mono_hashes: null, mono_count: 0, st_open: 0, late_ty: null, late_n: 0, late: 0, redo: 0, redo_hashes: null, redo_count: 0, by_pointer: 0, ord: calloc(1, 4096) as ptr<i32>, ord_n: 0 }
 }
 
 function flowc_cgen_putc(w: ptr<CgenBuf>, c: i32) {
@@ -1765,12 +1769,41 @@ function flowc_cgen_call_sret_fn(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>,
 
 function flowc_cgen_emit_implicit_caps(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, fn: i32, from: i32, first: i32)
 
+function flowc_cgen_ord_add(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, e: i32, list: ptr<OrdList>)
+function flowc_cgen_ord_open(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, list: ptr<OrdList>, all: bool) -> bool
+function flowc_cgen_ord_close(w: ptr<CgenBuf>, base: i32) -> bool
+function flowc_cgen_ord_has(w: ptr<CgenBuf>, id: i32) -> bool
+function flowc_cgen_ord_has_literal(arena: AstArena, e: i32) -> bool
+
 # Emit `name(&dest, args)` for a pointer-ABI sret call. dest_kind 0 is
 # `&__flowc_sr<dest_id>`, 1 is `&ident`, 2 is `__flowc_sret`.
 function flowc_cgen_try_sret_call_into(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, call: i32, dest_kind: i32, dest_id: i32, dest_ns: i32, dest_ne: i32) -> i32 {
     let fn: i32 = flowc_cgen_call_sret_fn(w, arena, src, call)
     if fn == AST_NONE {
         return 0
+    }
+    let mut list: OrdList = OrdList { id: [0; 32], n: 0, calls: 0 }
+    let mut a: i32 = arena.nodes[call].a
+    while a != AST_NONE {
+        flowc_cgen_ord_add(w, arena, src, a, &list)
+        a = arena.nodes[a].next
+    }
+    if list.calls > 0 and list.n > 1 and flowc_cgen_ord_has(w, list.id[0]) == false and flowc_cgen_ord_has_literal(arena, call) == false {
+        let start: i32 = w[0].len
+        let base: i32 = w[0].ord_n
+        flowc_cgen_puts(w, "(__extension__ ({ ")
+        let mut done: bool = flowc_cgen_ord_open(w, arena, src, &list, false)
+        if done {
+            let _r: i32 = flowc_cgen_try_sret_call_into(w, arena, src, call, dest_kind, dest_id, dest_ns, dest_ne)
+            flowc_cgen_puts(w, "; }))")
+        }
+        if flowc_cgen_ord_close(w, base) == false {
+            done = false
+        }
+        if done {
+            return 1
+        }
+        w[0].len = start
     }
     if flowc_cgen_fn_is_overloaded(arena, src, fn) == 1 {
         flowc_cgen_put_mangled_fn(w, arena, src, fn)
@@ -6108,9 +6141,42 @@ function flowc_cgen_emit_stack_concat_let(w: ptr<CgenBuf>, arena: AstArena, src:
     return 1
 }
 
-# Emit a string `+` as one N-way join, or a pairwise join when the chain is
-# only two parts.
+function flowc_cgen_ord_add(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, e: i32, list: ptr<OrdList>)
+function flowc_cgen_ord_open(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, list: ptr<OrdList>, all: bool) -> bool
+function flowc_cgen_ord_close(w: ptr<CgenBuf>, base: i32) -> bool
+function flowc_cgen_emit_str_join(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32)
+
+# Emit a string `+`, its parts worked out from left to right.
 function flowc_cgen_emit_str_concat(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) {
+    let mut leaves: array<i32, 32> = []
+    let n: i32 = flowc_cgen_flatten_concat(w, arena, src, id, &leaves[0], 32)
+    let mut list: OrdList = OrdList { id: [0; 32], n: 0, calls: 0 }
+    for i in 0 to n {
+        flowc_cgen_ord_add(w, arena, src, leaves[i], &list)
+    }
+    if list.calls == 0 or list.n < 2 {
+        flowc_cgen_emit_str_join(w, arena, src, id)
+        return
+    }
+    let start: i32 = w[0].len
+    let base: i32 = w[0].ord_n
+    flowc_cgen_puts(w, "(__extension__ ({ ")
+    let mut done: bool = flowc_cgen_ord_open(w, arena, src, &list, false)
+    if done {
+        flowc_cgen_emit_str_join(w, arena, src, id)
+        flowc_cgen_puts(w, "; }))")
+    }
+    if flowc_cgen_ord_close(w, base) == false {
+        done = false
+    }
+    if done == false {
+        w[0].len = start
+        flowc_cgen_emit_str_join(w, arena, src, id)
+    }
+}
+
+# One N-way join, or a pairwise join when the chain is only two parts.
+function flowc_cgen_emit_str_join(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) {
     let mut leaves: array<i32, 32> = []
     let n: i32 = flowc_cgen_flatten_concat(w, arena, src, id, &leaves[0], 32)
     if n > 2 {
@@ -9506,7 +9572,8 @@ function flowc_cgen_emit_checks_prelude(w: ptr<CgenBuf>) {
     flowc_cgen_puts(w, "#ifndef FLOW_FAULT_HANDLER\n")
     flowc_cgen_puts(w, "__attribute__((unused)) static inline void flow_fault_handler(const char* msg) {\n")
     flowc_cgen_puts(w, "    fprintf(stderr, \"flow: %s\\n\", msg ? msg : \"fault\");\n")
-    flowc_cgen_puts(w, "    abort();\n")
+    # abort() drops what stdout still holds when it is a file or a pipe.
+    flowc_cgen_puts(w, "    fflush(NULL);\n    abort();\n")
     flowc_cgen_puts(w, "#if defined(__GNUC__) || defined(__clang__)\n")
     flowc_cgen_puts(w, "    __builtin_unreachable();\n")
     flowc_cgen_puts(w, "#endif\n}\n#else\n#define flow_fault_handler FLOW_FAULT_HANDLER\n#endif\n")
@@ -10070,6 +10137,12 @@ function flowc_cgen_put_string_literal(w: ptr<CgenBuf>, src: ptr<u8>, start: i32
 }
 
 function flowc_cgen_emit_expr(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) {
+    if flowc_cgen_ord_put(w, id) {
+        return
+    }
+    if id != AST_NONE and arena.nodes[id].kind == AST_CALL and flowc_cgen_emit_ordered(w, arena, src, id) {
+        return
+    }
     if id == AST_NONE or w[0].lval == 0 {
         flowc_cgen_emit_expr_inner(w, arena, src, id)
         return
@@ -10081,6 +10154,341 @@ function flowc_cgen_emit_expr(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id
     }
     flowc_cgen_emit_expr_inner(w, arena, src, id)
     w[0].lval = lv
+}
+
+# ---------------------------------------------------------------------------
+# The order of evaluation. Flow works arguments out from left to right. C
+# leaves the order open, and GCC goes from right to left on x86. When the order
+# can show, the arguments get temporaries first:
+#
+#   f(next(), next())  ->  ({ __auto_type __flowc_o7 = next(); f(__flowc_o7, next()); })
+# ---------------------------------------------------------------------------
+
+const ORD_MAX: i32 = 512
+# The most arguments ordered in one call.
+const ORD_ARGS: i32 = 32
+
+# The arguments, or the parts of a string join, whose order can show.
+struct OrdList {
+    id: array<i32, 32>,
+    n: i32,
+    # How many of them call something.
+    calls: i32
+}
+
+# Write the temporary of expression id, when it has one.
+function flowc_cgen_ord_put(w: ptr<CgenBuf>, id: i32) -> bool {
+    let mut i: i32 = w[0].ord_n - 1
+    while i >= 0 {
+        if w[0].ord[2 * i] == id {
+            w[0].ord[2 * i + 1] = 1
+            flowc_cgen_puts(w, "__flowc_o")
+            flowc_cgen_put_i32(w, id)
+            return true
+        }
+        i = i - 1
+    }
+    return false
+}
+
+# Whether name id is a variable that a call may change: one of a module, or of
+# a module elsewhere.
+function flowc_cgen_ord_shared(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) -> bool {
+    let s: i32 = arena.nodes[id].name_start
+    let e: i32 = arena.nodes[id].name_end
+    if flowc_cgen_scoped_decl_of(w, arena, src, id, AST_IDENT) != AST_NONE or flowc_cgen_find_fn(arena, src, s, e) != AST_NONE {
+        return false
+    }
+    let mut item: i32 = if w[0].root == AST_NONE { AST_NONE } else { arena.nodes[w[0].root].a }
+    while item != AST_NONE {
+        let mut d: i32 = item
+        if arena.nodes[d].kind == AST_EXPORT {
+            d = arena.nodes[d].a
+        }
+        if arena.nodes[d].kind == AST_LET and flowc_cgen_span_eq(src, arena.nodes[d].name_start, arena.nodes[d].name_end, s, e) == 1 {
+            return true
+        }
+        item = arena.nodes[item].next
+    }
+    return false
+}
+
+# Whether working e out may call a function that does something. `sizeof`,
+# `len` and the functions of math do not.
+function flowc_cgen_ord_calls(arena: AstArena, src: ptr<u8>, e: i32) -> bool {
+    if e == AST_NONE or flowc_cgen_may_call(arena, e) == 0 {
+        return false
+    }
+    let k: i32 = arena.nodes[e].kind
+    if k == AST_UNARY or k == AST_CAST or k == AST_FIELD_ACCESS {
+        return flowc_cgen_ord_calls(arena, src, arena.nodes[e].a)
+    }
+    if k == AST_BINOP {
+        return flowc_cgen_ord_calls(arena, src, arena.nodes[e].a) or flowc_cgen_ord_calls(arena, src, arena.nodes[e].b)
+    }
+    if k == AST_INDEX {
+        return flowc_cgen_ord_calls(arena, src, arena.nodes[e].a) or flowc_cgen_ord_calls(arena, src, arena.nodes[e].b) or flowc_cgen_ord_calls(arena, src, arena.nodes[e].c)
+    }
+    if k != AST_CALL {
+        return true
+    }
+    let s: i32 = arena.nodes[e].name_start
+    let t: i32 = arena.nodes[e].name_end
+    let size: bool = flowc_cgen_span_is(src, s, t, "sizeof") == 1 or flowc_cgen_span_is(src, s, s + 7, "sizeof_") == 1
+    if size == false and flowc_cgen_span_is(src, s, t, "len") == 0 and flowc_cgen_is_math_name(src, s, t) == 0 {
+        return true
+    }
+    if flowc_cgen_find_fn(arena, src, s, t) != AST_NONE and arena.nodes[flowc_cgen_find_fn(arena, src, s, t)].c != AST_NONE {
+        return true
+    }
+    let mut x: i32 = arena.nodes[e].a
+    while x != AST_NONE {
+        if flowc_cgen_ord_calls(arena, src, x) {
+            return true
+        }
+        x = arena.nodes[x].next
+    }
+    return false
+}
+
+# Whether e, which calls nothing, reads memory that a call may change.
+function flowc_cgen_ord_reads(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, e: i32) -> bool {
+    if e == AST_NONE {
+        return false
+    }
+    let k: i32 = arena.nodes[e].kind
+    if k == AST_IDENT {
+        return flowc_cgen_ord_shared(w, arena, src, e)
+    }
+    if k == AST_FIELD_ACCESS and flowc_cgen_base_is_ptr(w, arena, src, arena.nodes[e].a) == 1 {
+        return true
+    }
+    if k == AST_UNARY and arena.nodes[e].ival == TOK_AMP {
+        return false
+    }
+    if k == AST_UNARY or k == AST_CAST or k == AST_FIELD_ACCESS {
+        return flowc_cgen_ord_reads(w, arena, src, arena.nodes[e].a)
+    }
+    if k == AST_BINOP {
+        return flowc_cgen_ord_reads(w, arena, src, arena.nodes[e].a) or flowc_cgen_ord_reads(w, arena, src, arena.nodes[e].b)
+    }
+    return false
+}
+
+# Whether a temporary can hold expression e. An array cannot be copied into
+# one, and a name that is a function has no value to keep.
+function flowc_cgen_ord_fits(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, e: i32) -> bool {
+    let k: i32 = arena.nodes[e].kind
+    if k == AST_UNARY and arena.nodes[e].ival == TOK_AMP {
+        return false
+    }
+    if k != AST_CALL and k != AST_BINOP and k != AST_UNARY and k != AST_CAST and k != AST_FIELD_ACCESS and k != AST_INDEX and k != AST_IF_EXPR and k != AST_IDENT {
+        return false
+    }
+    let ty: i32 = flowc_cgen_expr_type_node(w, arena, src, e)
+    if ty == AST_NONE {
+        return k == AST_CALL or k == AST_BINOP or k == AST_CAST or k == AST_UNARY
+    }
+    return flowc_cgen_is_sized_array(arena, src, ty) == 0
+}
+
+# Add e, or the items of literal e, to the list.
+function flowc_cgen_ord_add(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, e: i32, list: ptr<OrdList>) {
+    let k: i32 = arena.nodes[e].kind
+    if k == AST_ARRAY_LIT and arena.nodes[e].b == AST_NONE {
+        let mut el: i32 = arena.nodes[e].a
+        while el != AST_NONE {
+            flowc_cgen_ord_add(w, arena, src, el, list)
+            el = arena.nodes[el].next
+        }
+        return
+    }
+    let calls: bool = flowc_cgen_ord_calls(arena, src, e)
+    if calls == false and flowc_cgen_ord_reads(w, arena, src, e) == false {
+        return
+    }
+    if list[0].n >= ORD_ARGS or flowc_cgen_ord_fits(w, arena, src, e) == false {
+        return
+    }
+    list[0].id[list[0].n] = e
+    list[0].n = list[0].n + 1
+    if calls {
+        list[0].calls = list[0].calls + 1
+    }
+}
+
+# Whether e holds a literal that C keeps in the block it is written in.
+function flowc_cgen_ord_has_literal(arena: AstArena, e: i32) -> bool {
+    if e == AST_NONE {
+        return false
+    }
+    let k: i32 = arena.nodes[e].kind
+    if k == AST_ARRAY_LIT {
+        return true
+    }
+    if k == AST_UNARY or k == AST_CAST or k == AST_FIELD_ACCESS {
+        return flowc_cgen_ord_has_literal(arena, arena.nodes[e].a)
+    }
+    if k == AST_CALL or k == AST_STRUCT_LIT {
+        let mut x: i32 = arena.nodes[e].a
+        while x != AST_NONE {
+            if flowc_cgen_ord_has_literal(arena, if k == AST_CALL { x } else { arena.nodes[x].a }) {
+                return true
+            }
+            x = arena.nodes[x].next
+        }
+    }
+    return false
+}
+
+# Write a temporary for each of the list but the last, which runs after them
+# all. False when the order cannot show.
+function flowc_cgen_ord_open(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, list: ptr<OrdList>, all: bool) -> bool {
+    let n: i32 = if all { list[0].n } else { list[0].n - 1 }
+    if list[0].calls == 0 or n < 1 or w[0].cur_fn == AST_NONE or w[0].ord_n + n > ORD_MAX {
+        return false
+    }
+    let mut i: i32 = 0
+    while i < n {
+        let e: i32 = list[0].id[i]
+        flowc_cgen_puts(w, "__auto_type __flowc_o")
+        flowc_cgen_put_i32(w, e)
+        flowc_cgen_puts(w, " = ")
+        flowc_cgen_emit_expr(w, arena, src, e)
+        flowc_cgen_puts(w, "; ")
+        w[0].ord[2 * w[0].ord_n] = e
+        w[0].ord[2 * w[0].ord_n + 1] = 0
+        w[0].ord_n = w[0].ord_n + 1
+        i = i + 1
+    }
+    return true
+}
+
+# Forget the temporaries from `base`. False when one was not read: what was
+# written then runs its expression twice.
+function flowc_cgen_ord_close(w: ptr<CgenBuf>, base: i32) -> bool {
+    let mut read: bool = true
+    while w[0].ord_n > base {
+        w[0].ord_n = w[0].ord_n - 1
+        if w[0].ord[2 * w[0].ord_n + 1] == 0 {
+            read = false
+        }
+    }
+    return read
+}
+
+# Write call id with its arguments in order. False, with nothing written, when
+# C may take them in any order.
+function flowc_cgen_emit_ordered(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) -> bool {
+    if flowc_cgen_span_is(src, arena.nodes[id].name_start, arena.nodes[id].name_end, "println") == 1 or flowc_cgen_span_is(src, arena.nodes[id].name_start, arena.nodes[id].name_end, "print") == 1 {
+        # Prints one argument after the other.
+        return false
+    }
+    let mut list: OrdList = OrdList { id: [0; 32], n: 0, calls: 0 }
+    let mut arg: i32 = arena.nodes[id].a
+    while arg != AST_NONE {
+        flowc_cgen_ord_add(w, arena, src, arg, &list)
+        arg = arena.nodes[arg].next
+    }
+    if list.calls == 0 or list.n < 2 {
+        return false
+    }
+    if flowc_cgen_ord_has_literal(arena, id) and flowc_cgen_ord_plain(w, arena, src, id) == false {
+        # What the call gives may point into the literal.
+        return false
+    }
+    let start: i32 = w[0].len
+    let base: i32 = w[0].ord_n
+    let lv: i32 = w[0].lval
+    w[0].lval = 0
+    flowc_cgen_puts(w, "(__extension__ ({ ")
+    let mut done: bool = flowc_cgen_ord_open(w, arena, src, &list, false)
+    if done {
+        flowc_cgen_emit_expr_inner(w, arena, src, id)
+        flowc_cgen_puts(w, "; }))")
+    }
+    w[0].lval = lv
+    if flowc_cgen_ord_close(w, base) == false {
+        done = false
+    }
+    if done == false {
+        w[0].len = start
+    }
+    return done
+}
+
+# Whether call id gives a number, a bool or nothing.
+function flowc_cgen_ord_plain(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) -> bool {
+    let ty: i32 = flowc_cgen_expr_type_node(w, arena, src, id)
+    if ty == AST_NONE or arena.nodes[ty].kind != AST_TYPE or arena.nodes[ty].a != AST_NONE or arena.nodes[ty].ival != 0 {
+        return false
+    }
+    let s: i32 = arena.nodes[ty].name_start
+    let e: i32 = arena.nodes[ty].name_end
+    let names: array<string, 12> = ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "f32", "f64", "bool", "void"]
+    for k in 0 to 12 {
+        if flowc_cgen_span_is(src, s, e, names[k]) == 1 {
+            return true
+        }
+    }
+    return false
+}
+
+# The indexes in assignment target e, from left to right.
+function flowc_cgen_ord_add_indexes(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, e: i32, list: ptr<OrdList>) {
+    let k: i32 = arena.nodes[e].kind
+    if k != AST_INDEX and k != AST_FIELD_ACCESS {
+        return
+    }
+    flowc_cgen_ord_add_indexes(w, arena, src, arena.nodes[e].a, list)
+    if k == AST_INDEX and arena.nodes[e].ival == 0 and arena.nodes[e].b != AST_NONE {
+        flowc_cgen_ord_add(w, arena, src, arena.nodes[e].b, list)
+    }
+}
+
+# Write assignment id with its value worked out first, then the indexes of its
+# target from left to right. False, with nothing written, when the order cannot
+# show.
+function flowc_cgen_emit_ordered_assign(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) -> bool {
+    let lhs: i32 = arena.nodes[id].a
+    let rhs: i32 = arena.nodes[id].b
+    if lhs == AST_NONE or rhs == AST_NONE {
+        return false
+    }
+    let mut list: OrdList = OrdList { id: [0; 32], n: 0, calls: 0 }
+    flowc_cgen_ord_add(w, arena, src, rhs, &list)
+    let values: i32 = list.n
+    flowc_cgen_ord_add_indexes(w, arena, src, lhs, &list)
+    if list.calls == 0 or list.n < 2 or list.n == values or flowc_cgen_ord_has(w, list.id[0]) {
+        return false
+    }
+    let start: i32 = w[0].len
+    let base: i32 = w[0].ord_n
+    flowc_cgen_puts(w, "  { ")
+    let mut done: bool = flowc_cgen_ord_open(w, arena, src, &list, true)
+    if done {
+        flowc_cgen_emit_stmt(w, arena, src, id)
+        flowc_cgen_puts(w, "  }\n")
+    }
+    if flowc_cgen_ord_close(w, base) == false {
+        done = false
+    }
+    if done == false {
+        w[0].len = start
+    }
+    return done
+}
+
+# Whether expression id has a temporary.
+function flowc_cgen_ord_has(w: ptr<CgenBuf>, id: i32) -> bool {
+    let mut i: i32 = 0
+    while i < w[0].ord_n {
+        if w[0].ord[2 * i] == id {
+            return true
+        }
+        i = i + 1
+    }
+    return false
 }
 
 # The constant of a type identity or layout call (type_family_id<T>() and its
@@ -10179,6 +10587,48 @@ function flowc_cgen_unbind_type(arena: AstArena, ids: ptr<i32>, saved: ptr<AstNo
         arena.nodes[ids[i]] = saved[i]
         i = i - 1
     }
+}
+
+# The most rows written out one by one.
+const ROWS_MAX: i32 = 256
+
+# Whether every value in literal e is a number, a bool or a string as written.
+function flowc_cgen_lit_is_fixed(arena: AstArena, e: i32) -> bool {
+    let k: i32 = arena.nodes[e].kind
+    if k != AST_ARRAY_LIT {
+        return k == AST_INT or k == AST_FLOAT or k == AST_BOOL or k == AST_STRING
+    }
+    let mut el: i32 = arena.nodes[e].a
+    while el != AST_NONE {
+        if flowc_cgen_lit_is_fixed(arena, el) == false {
+            return false
+        }
+        el = arena.nodes[el].next
+    }
+    return true
+}
+
+# `[[v; 2]; 3]` with v worked out as the program runs: each row by itself. GCC
+# takes no range of such rows.
+function flowc_cgen_emit_rows(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) -> bool {
+    let row: i32 = arena.nodes[id].a
+    let count: i32 = arena.nodes[id].b
+    if arena.nodes[row].kind != AST_ARRAY_LIT or arena.nodes[count].kind != AST_INT or flowc_cgen_lit_is_fixed(arena, row) {
+        return false
+    }
+    let n: i32 = arena.nodes[count].ival
+    if n < 1 or n > ROWS_MAX {
+        return false
+    }
+    flowc_cgen_puts(w, "{ ")
+    for i in 0 to n {
+        if i > 0 {
+            flowc_cgen_puts(w, ", ")
+        }
+        flowc_cgen_emit_expr(w, arena, src, row)
+    }
+    flowc_cgen_puts(w, " }")
+    return true
 }
 
 function flowc_cgen_emit_expr_inner(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) {
@@ -11952,6 +12402,9 @@ function flowc_cgen_emit_expr_inner(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
     if kind == AST_ARRAY_LIT {
         # [v; N] → { [0 ... (N) - 1] = (v) } (GNU range designator).
         if arena.nodes[id].b != AST_NONE {
+            if flowc_cgen_emit_rows(w, arena, src, id) {
+                return
+            }
             flowc_cgen_puts(w, "{ [0 ... (")
             flowc_cgen_emit_expr(w, arena, src, arena.nodes[id].b)
             flowc_cgen_puts(w, ") - 1] = ")
@@ -15289,7 +15742,7 @@ function flowc_cgen_emit_stmt(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id
             flowc_cgen_put_i32(w, bound)
             flowc_cgen_puts(w, ") { fprintf(stderr, \"flow: while exceeded @max_iterations(")
             flowc_cgen_put_i32(w, bound)
-            flowc_cgen_puts(w, ")\\n\"); abort(); }\n  __flowc_iter_")
+            flowc_cgen_puts(w, ")\\n\"); fflush(NULL); abort(); }\n  __flowc_iter_")
             flowc_cgen_put_i32(w, id)
             flowc_cgen_puts(w, "++;\n")
         }
@@ -15730,6 +16183,9 @@ function flowc_cgen_emit_stmt(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id
         return
     }
     if kind == AST_ASSIGN {
+        if flowc_cgen_emit_ordered_assign(w, arena, src, id) {
+            return
+        }
         # `q = Name { ..base, f: v }` onto a plain identifier: construct
         # into q when no update value reads it (#732).
         if flowc_cgen_try_rupdate_assign(w, arena, src, id) == 1 {
@@ -17593,7 +18049,7 @@ function flowc_cgen_eff_runtime_once(w: ptr<CgenBuf>) {
     } else {
         flowc_cgen_puts(w, "static int _flow_strict_effects(void) {\n    static int cached = -1;\n    if (cached < 0) {\n        const char *p = getenv(\"FLOW_PERMISSIVE_EFFECTS\");\n        cached = (p && p[0] == '1') ? 0 : 1;\n    }\n    return cached;\n}\n")
     }
-    flowc_cgen_puts(w, "static void _flow_unhandled_effect(const char *effect, const char *op) {\n    if (_flow_strict_effects()) {\n        fprintf(stderr, \"flow: unhandled effect %s.%s (set FLOW_PERMISSIVE_EFFECTS=1 to allow zero defaults)\\n\", effect, op);\n        abort();\n    }\n}\n")
+    flowc_cgen_puts(w, "static void _flow_unhandled_effect(const char *effect, const char *op) {\n    if (_flow_strict_effects()) {\n        fprintf(stderr, \"flow: unhandled effect %s.%s (set FLOW_PERMISSIVE_EFFECTS=1 to allow zero defaults)\\n\", effect, op);\n        fflush(NULL);\n        abort();\n    }\n}\n")
     flowc_cgen_puts(w, "__attribute__((weak)) int32_t flow_fiber_current_id(void) { return -1; }\n")
     flowc_cgen_puts(w, "#ifndef FLOW_FIBER_MAX\n#define FLOW_FIBER_MAX 4096\n#endif\n")
     flowc_cgen_puts(w, "#endif\n")

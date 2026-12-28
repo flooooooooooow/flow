@@ -5468,6 +5468,40 @@ function sem_format_int_gaps(covered: ptr<SemIntVec>, lo: i32, hi: i32) -> strin
     return sem_sv_join(gaps, ", ")
 }
 
+# The variants that a match on the tag of an enum with values leaves out. Such
+# an enum is a struct by now, with a constant for each variant right after it.
+# "" when the match is on something else.
+function sem_missing_tags(c: ptr<Sem>, s: i32, covered: ptr<SemIntVec>) -> string {
+    let v: i32 = sem_na(c, s)
+    if sem_nk(c, v) != AST_FIELD_ACCESS or sem_nname_is(c, v, "tag") == false {
+        return ""
+    }
+    let ot: i32 = sem_infer_type_quiet(c, sem_na(c, v))
+    if sem_tkind(c, ot) != TK_STRUCT {
+        return ""
+    }
+    let name: string = sem_tname(c, ot)
+    let mut i: i32 = 0
+    while i < c.d_node.len and (sem_iv_get(c.d_kind, i) != DK_STRUCT or sem_s_eq(sem_decl_name(c, i), name) == false) {
+        i = i + 1
+    }
+    let missing: ptr<SemStrVec> = sem_sv_new()
+    let mut tag: i32 = 0
+    i = i + 1
+    while i < c.d_node.len and sem_iv_get(c.d_kind, i) == DK_CONST and sem_s_starts(sem_decl_name(c, i), name + "_") {
+        if sem_iv_has(covered, tag) == false {
+            sem_sv_push(missing, sem_s_from(sem_decl_name(c, i), sem_s_len(name) + 1))
+        }
+        tag = tag + 1
+        i = i + 1
+    }
+    if missing.len == 0 {
+        return ""
+    }
+    sem_sv_sort(missing)
+    return "Non-exhaustive match: enum '" + name + "' patterns do not cover variant(s) " + sem_sv_join(missing, ", ") + " (add the missing variant(s) or `_`/`default`)"
+}
+
 # _match_enum_target
 function sem_match_enum_target(c: ptr<Sem>, s: i32, value_type: i32) -> string {
     if sem_tkind(c, value_type) == TK_STRUCT and sem_sm_has(c.enum_decls, sem_tname(c, value_type)) {
@@ -5600,6 +5634,11 @@ function sem_warn_match_exhaustiveness(c: ptr<Sem>, s: i32, value_type: i32) {
         }
         if uniq.len == 0 {
             sem_warn(c, "Non-exhaustive match: integer patterns are all guarded or empty; add `_` or `default` for the remaining values")
+            return
+        }
+        let tags: string = sem_missing_tags(c, s, uniq)
+        if sem_s_len(tags) > 0 {
+            sem_warn(c, tags)
             return
         }
         let mut lo: i32 = uniq.data[0]

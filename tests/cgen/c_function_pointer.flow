@@ -8,20 +8,20 @@ extern {
 
 let LABEL: string = "result"
 
-function twice(x: f64) -> f64 {
-    return x * 2.0
+function twice(x: i64) -> i64 {
+    return x * 2
 }
 
-function apply(f: cfn(f64) -> f64, x: f64) -> f64 {
+function apply(f: cfn(i64) -> i64, x: i64) -> i64 {
     return f(f(x))
 }
 
 function main() -> i32 {
     let this_program: ptr<void> = dlopen(null as ptr<u8>, 1)
-    let root: cfn(f64) -> f64 = dlsym(this_program, "sqrt") as cfn(f64) -> f64
-    println(LABEL, root(49.0), apply(root, 81.0))
-    let mut f: cfn(f64) -> f64 = root
-    f = twice as ptr<void> as cfn(f64) -> f64
-    println(LABEL, f(4.0), apply(f, 1.5))
+    let size: cfn(i64) -> i64 = dlsym(this_program, "labs") as cfn(i64) -> i64
+    println(LABEL, size(-7), apply(size, -3))
+    let mut f: cfn(i64) -> i64 = size
+    f = twice as ptr<void> as cfn(i64) -> i64
+    println(LABEL, f(4), apply(f, 3))
     return 0
 }

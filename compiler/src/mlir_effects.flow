@@ -212,5 +212,6 @@ export function mlg_put_unhandled_effect(m: ptr<Mlg>, sz: string) {
     mlg_s(m, sz)
     mlg_s(m, ") -> ")
     mlg_s(m, sz)
+    mlg_s(m, "\n      %every = llvm.mlir.zero : !llvm.ptr\n      %fl = func.call @fflush(%every) : (!llvm.ptr) -> i32")
     mlg_s(m, "\n      func.call @abort() : () -> ()\n    }\n    func.return\n  }\n")
 }
