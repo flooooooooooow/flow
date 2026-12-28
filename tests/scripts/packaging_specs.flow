@@ -123,7 +123,7 @@ function check_deferred_manifests_absent() -> i32 {
 
 function check_getting_started_packaging_claims() -> i32 {
     let text: string = read_text(repo_root() + "/docs/getting-started.md")
-    if not s_contains(text, "nix build ./packaging/nix#flow") or not s_contains(text, "./flow tool build_deb") {
+    if not s_contains(text, "nix build ./packaging/nix#flow") or not s_contains(text, "flow tool build_deb") {
         outln("getting-started packaging commands do not match repository tooling")
         return T_FAIL
     }

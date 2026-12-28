@@ -1,6 +1,6 @@
 # Standard Library API (generated)
 
-> Auto-generated from `lib/stdlib/` by `./flow tool gen_stdlib_docs`. Per-function docs come from `#` comments immediately above each `export function`.
+> Auto-generated from `lib/stdlib/` by `flow tool gen_stdlib_docs`. Per-function docs come from `#` comments immediately above each `export function`.
 
 **139** modules scanned.
 
@@ -781,7 +781,7 @@ Audio SIMD Helpers  Portable loops live here; the always-linked Flow runtime mod
 | Name | Signature | Docs |
 |------|-----------|------|
 | `audio_gain_interleaved_f32` | `(data: ptr<f32>, frames: i32, channels: i32, gain: f32) -> void` | Portable implementation (no external link required) |
-| `audio_gain_interleaved_f32_fast` | `(data: ptr<f32>, frames: i32, channels: i32, gain: f32) -> void` | Optional fast path (lib/runtime/audio_simd.flow, always linked by ./flow run) |
+| `audio_gain_interleaved_f32_fast` | `(data: ptr<f32>, frames: i32, channels: i32, gain: f32) -> void` | Optional fast path (lib/runtime/audio_simd.flow, always linked by flow run) |
 | `audio_mix_interleaved_f32` | `(dst: ptr<f32>, src: ptr<f32>, frames: i32, channels: i32) -> void` | - |
 | `audio_copy_interleaved_f32` | `(dst: ptr<f32>, src: ptr<f32>, frames: i32, channels: i32) -> void` | - |
 | `audio_mix_interleaved_f32_fast` | `(dst: ptr<f32>, src: ptr<f32>, frames: i32, channels: i32) -> void` | - |
@@ -2810,7 +2810,7 @@ Minimal Neural Network utilities (stdlib)  Purpose: reusable training/prediction
 
 ### `nn_autogen.flow`
 
-Auto-generated backprop for XOR loss (2x2x1) via ./flow tool grad flow  This file demonstrates "no hand-written backprop": gradients are generated from
+Auto-generated backprop for XOR loss (2x2x1) via flow tool grad flow  This file demonstrates "no hand-written backprop": gradients are generated from
 
 **Functions:**
 

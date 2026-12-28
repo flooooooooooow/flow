@@ -289,7 +289,7 @@ function tile(d: ptr<Demos>, i: i32, featured: bool) -> string {
     let category: string = dg_html_escape(ft_list_get(d[0].cats, i))
     let src: string = dg_html_escape("../../examples/gpu/" + file)
     let gif: string = dg_html_escape("./shaders/" + name + ".gif")
-    let command: string = dg_html_escape("./flow shader examples/gpu/" + file + " --name " + name)
+    let command: string = dg_html_escape("flow shader examples/gpu/" + file + " --name " + name)
     let mut s: string = "<figure class=\"" + cls + "\">\n"
     s = s + "  <a class=\"demo-tile-media\" href=\"" + src + "\" aria-label=\"Open " + title + " source\">\n"
     s = s + "    <img src=\"" + gif + "\" alt=\"" + title + " rendered by Flow FSL\" loading=\"lazy\">\n"
@@ -325,9 +325,9 @@ function build_page(d: ptr<Demos>) -> string {
     out = out + "  <span><strong>0</strong> external textures</span>\n"
     out = out + "</div>\n\n"
     out = out + "```bash\n"
-    out = out + "./flow shader examples/gpu/shader_photoreal.flow\n"
-    out = out + "./flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_gold\n"
-    out = out + "./flow tool shader_record --group photoreal\n"
+    out = out + "flow shader examples/gpu/shader_photoreal.flow\n"
+    out = out + "flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_gold\n"
+    out = out + "flow tool shader_record --group photoreal\n"
     out = out + "```\n\n"
     out = out + "## Scene studies\n\n"
     out = out + "The large studies exercise SDF composition, finite-difference normals, soft shadows, \n"
@@ -374,7 +374,7 @@ function build_page(d: ptr<Demos>) -> string {
         ci = ci + 1
     }
     out = out + "## Recording contract\n\n"
-    out = out + "`./flow tool shader_record` compiles the same FSL files used by `./flow shader`, \n"
+    out = out + "`flow tool shader_record` compiles the same FSL files used by `flow shader`, \n"
     out = out + "renders them with `runtime/shader_record_metal.m`, and passes the resulting PPM frames \n"
     out = out + "through the shared GIF encoder. Capture time is `frame / fps`, so animations do not \n"
     out = out + "depend on wall-clock scheduling. The recorder requires macOS with an exposed Metal device.\n\n"

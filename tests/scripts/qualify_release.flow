@@ -362,7 +362,7 @@ function check_print_tag_command() -> i32 {
 
 function check_releasing_docs_point_at_the_tool() -> i32 {
     let text: string = read_text(t_root() + "/docs/project/RELEASING.md")
-    if not a_contains(text, "./flow tool qualify_release") {
+    if not a_contains(text, "flow tool qualify_release") {
         return T_FAIL
     }
     if not a_contains(text, "never tags") and not a_contains(text, "does not publish") {

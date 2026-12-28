@@ -142,10 +142,10 @@ function selection_json() -> string {
 
 function invocations_json() -> string {
     let mut s: string = "[\n"
-    s = s + "    " + json_quote("./flow tool idiom_census --check") + ",\n"
-    s = s + "    " + json_quote("./flow tool feature_evidence --check") + ",\n"
-    s = s + "    " + json_quote("./flow tool compiler/scripts/parse_coverage.flow --check") + ",\n"
-    s = s + "    " + json_quote("./flow tool doc_coverage") + "\n"
+    s = s + "    " + json_quote("flow tool idiom_census --check") + ",\n"
+    s = s + "    " + json_quote("flow tool feature_evidence --check") + ",\n"
+    s = s + "    " + json_quote("flow tool compiler/scripts/parse_coverage.flow --check") + ",\n"
+    s = s + "    " + json_quote("flow tool doc_coverage") + "\n"
     s = s + "  ]"
     return s
 }
@@ -305,11 +305,11 @@ function check_snapshot(path: string) -> i32 {
         ft_errln("census_revision: snapshot is missing selection.exclude")
         return 1
     }
-    if not snapshot_has(text, "./flow tool idiom_census --check") {
+    if not snapshot_has(text, "flow tool idiom_census --check") {
         ft_errln("census_revision: snapshot is missing the idiom_census invocation")
         return 1
     }
-    if not snapshot_has(text, "./flow tool feature_evidence --check") {
+    if not snapshot_has(text, "flow tool feature_evidence --check") {
         ft_errln("census_revision: snapshot is missing the feature_evidence invocation")
         return 1
     }
