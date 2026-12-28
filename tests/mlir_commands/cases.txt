@@ -94,6 +94,7 @@ run_mlir_literal_beside_generic out mlir-run tests/mlir_commands/fixtures/litera
 run_mlir_effects out mlir-run compiler/fixtures/mlir/effects.flow
 run_mlir_sizeof_generic_args out mlir-run tests/mlir_commands/fixtures/sizeof_generic_args.flow
 run_mlir_match out mlir-run compiler/fixtures/mlir/match_enums.flow
+run_mlir_generic_in_match_arm out mlir-run tests/mlir_commands/fixtures/generic_in_match_arm.flow
 jit_control out jit compiler/fixtures/mlir/control.flow
 jit_arith out jit compiler/fixtures/mlir/arith.flow
 jit_closures out jit compiler/fixtures/mlir/closures.flow
