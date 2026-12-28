@@ -1,0 +1,49 @@
+# Names that carry two type parameters inside a generic function: sizeof
+# of a generic struct, and a call of another generic function. The MLIR
+# monomorphizer substituted the last type parameter only. The sizeof did
+# not link (undefined sizeof_Either_A_f64) and the call kept the name
+# left_of_A_B.
+
+extern {
+    function memset(p: ptr<u8>, c: i32, n: i64) -> ptr<u8>
+}
+
+struct Either<A, B> {
+    is_left: bool,
+    left: A,
+    right: B
+}
+
+function left_of<A, B>(a: A) -> Either<A, B> {
+    let mut e: Either<A, B>
+    memset(&e as ptr<u8>, 0, sizeof<Either<A, B>>())
+    e.is_left = true
+    e.left = a
+    return e
+}
+
+function right_of<A, B>(b: B) -> Either<A, B> {
+    let mut e: Either<A, B>
+    memset(&e as ptr<u8>, 0, sizeof<Either<A, B>>())
+    e.right = b
+    return e
+}
+
+function flip<A, B>(e: Either<A, B>) -> Either<B, A> {
+    if e.is_left {
+        return right_of<B, A>(e.left)
+    }
+    return left_of<B, A>(e.right)
+}
+
+function main() -> i32 {
+    let l: Either<i32, f64> = left_of<i32, f64>(4)
+    let r: Either<i32, f64> = right_of<i32, f64>(2.5)
+    if !l.is_left or l.left != 4 or l.right != 0.0 { return 1 }
+    if r.is_left or r.left != 0 or r.right != 2.5 { return 2 }
+    let fl: Either<f64, i32> = flip<i32, f64>(l)
+    if fl.is_left or fl.right != 4 { return 3 }
+    let fr: Either<f64, i32> = flip<i32, f64>(r)
+    if !fr.is_left or fr.left != 2.5 { return 4 }
+    return 0
+}
