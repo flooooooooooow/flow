@@ -1,0 +1,26 @@
+import std.process { proc_argc, proc_argv, proc_has_env, proc_getenv }
+
+extern {
+    function fopen(path: string, mode: string) -> ptr<void>
+    function fprintf(f: ptr<void>, fmt: string, ...) -> i32
+    function fclose(f: ptr<void>) -> i32
+}
+
+function main() -> i32 {
+    if proc_argc() != 3 || proc_argv(0) != "./observe-env" ||
+        proc_argv(1) != "fixed argument" || proc_argv(2) != "mode=check" { return 64 }
+
+    # Exclusive creation prevents a second child from overwriting a row.
+    let file: ptr<void> = fopen("child.observation", "wx")
+    if file == null { return 74 }
+    let key: string = "FLOW_VS09_SELECTED"
+    let mut observation: string = "absent"
+    if proc_has_env(key) {
+        let value: string = proc_getenv(key)
+        observation = if value == "" { "empty" } else { "value:" + value }
+    }
+    let written: i32 = fprintf(file, "child=./observe-env|argc=3|argv1=fixed argument|argv2=mode=check\nenv=%s\n", observation)
+    let closed: i32 = fclose(file)
+    if written < 0 || closed != 0 { return 74 }
+    return 23
+}

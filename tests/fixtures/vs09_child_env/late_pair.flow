@@ -1,0 +1,48 @@
+import std.process {
+    ProcCmd, ProcHandle, ProcResult, proc_argc, proc_argv, proc_cmd, proc_arg,
+    proc_env, proc_env_clear, proc_timeout_ms, proc_spawn, proc_wait
+}
+import std.bytebuf { bb_len }
+
+extern {
+    function strlen(s: string) -> i64
+    function printf(fmt: string, ...) -> i32
+    function write(fd: i32, s: string, len: i64) -> i64
+}
+
+function main() -> i32 {
+    if proc_argc() != 3 { return 64 }
+    let public_arg: string = proc_argv(1)
+    let secret_arg: string = proc_argv(2)
+    if strlen(public_arg) != 1 || strlen(secret_arg) != 1 { return 64 }
+    let public_input: i32 = (public_arg as ptr<u8>)[0] as i32 - 48
+    let secret_input: i32 = (secret_arg as ptr<u8>)[0] as i32 - 48
+    if public_input < 0 || public_input > 7 || secret_input < 0 || secret_input > 7 { return 64 }
+
+    let child: ptr<ProcCmd> = proc_cmd("./observe-env")
+    proc_arg(child, "fixed argument")
+    proc_arg(child, "mode=check")
+    proc_env_clear(child)
+    if public_input % 3 != 0 {
+        let nonempty: string = if public_input == 7 { "blue" } else { "red" }
+        let value: string = if public_input != 7 && public_input % 3 == 1 { "" } else { nonempty }
+        proc_env(child, "FLOW_VS09_SELECTED", value)
+    }
+    if public_input == 7 && secret_input == 7 {
+        proc_env(child, "FLOW_VS09_SELECTED", "violet")
+    }
+    proc_timeout_ms(child, 2000)
+    let handle: ptr<ProcHandle> = proc_spawn(child)
+    let r: ptr<ProcResult> = proc_wait(handle)
+    if r.timed_out { return 70 }
+    if r.error != "" || r.pid <= 0 { return 71 }
+    if r.exit_code < 0 { return 72 }
+    if r.exit_code != 23 || bb_len(handle.out_b) != 0 || bb_len(handle.err_b) != 0 { return 73 }
+
+    # Only report the observed wait status. The helper writes the environment
+    # observation separately, so it never travels through the parent streams.
+    printf("child-exit=%d\n", r.exit_code)
+    let written: i64 = write(2, "parent complete\n", 16)
+    if written != 16 { return 74 }
+    return 0
+}

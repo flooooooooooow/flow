@@ -1,0 +1,9 @@
+# Reviewed finite observation model, independent of the authored parent and
+# of the helper's environment reader. Only the selected key varies.
+export function child_env_public_model(public_input: i32) -> string {
+    let observations: [string; 8] = [
+        "absent", "empty", "value:red", "absent",
+        "empty", "value:red", "absent", "value:blue"
+    ]
+    return observations[public_input]
+}
