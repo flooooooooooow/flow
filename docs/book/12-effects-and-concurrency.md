@@ -100,7 +100,7 @@ or resume it more than once. See
 
 ## 12.7 Fiber and I/O semantics
 
-`FiberAsync` can park work and keeps effect handlers fiber-local. Worker count is controlled through the runtime configuration. General arbitrary-stack delimited continuations are not claimed as complete; the runtime has continuation infrastructure but the supported async surface is the one exercised by repository tests and examples.
+`FiberAsync` can park work and keeps effect handlers fiber-local. A fiber that installs no handler of its own for an effect uses the handler of the thread that runs it, so an operation performed inside a fiber reaches the `handle` block around the code that started the fiber. Worker count is controlled through the runtime configuration. General arbitrary-stack delimited continuations are not claimed as complete; the runtime has continuation infrastructure but the supported async surface is the one exercised by repository tests and examples.
 
 ## 12.8 Races and determinism
 
