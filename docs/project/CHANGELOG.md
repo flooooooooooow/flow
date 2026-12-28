@@ -4,6 +4,8 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- Compiler (MLIR backend): a local without a type annotation in an `@gpu` kernel no longer makes the
+  compiler read outside its syntax tree. The read could crash it.
 - Compiler (C and MLIR backends): a generic struct is defined wherever generic code needs it. MLIR
   refused a program where only a generic function names one, as in `let b = make<f64>(2.5)`. C did
   not compile a generic struct whose field is another generic struct that the program had not named
@@ -18,8 +20,14 @@ All notable changes to FLOW will be documented in this file.
   parameter may be typed by an effect, `c: Counter` or `c: capability Counter`, and a call inside a
   `handle` may leave it out. `extern const` reads a C macro or expression through the C compiled next
   to the program.
+- Compiler (C and MLIR backends): a generic struct can be the type argument of another, as in
+  `Box<Box<f64>>`, in a declaration, a field, a literal, a call or the body of a generic function.
+  Neither backend compiled it. On C, two such types that differ only in the inner argument shared one
+  name.
 - Compiler (C backend): a call that leaves out a capability parameter compiles when the function
   returns a struct, and the C expression of an `extern const` may hold a quoted string.
+- Compiler (C backend): indexing a string gives a `u8`, as the type checker and the MLIR backend have
+  it. The C read a plain `char`, so on most targets a byte above 127 came out negative.
 - Compiler (MLIR backend): `r?` is lowered. A program with a `FiberAsync` or
   `FiberCont` capability runs `main` on a fiber, so `delay` and a continuation
   shift suspend it. `type_family_id<T>()` and the other type functions link for
