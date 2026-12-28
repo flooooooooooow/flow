@@ -152,8 +152,12 @@ Four blocks run tasks together and wait for all of them to finish.
 | `race_ok { }` | The first success decides. Failures are ignored. |
 | `scope(n) { }` | Nothing is cancelled. At most `n` tasks run at once. |
 
-A task is a call of a function that takes one `i32` and returns a status:
-`TASK_OK`, `TASK_FAILED` or `TASK_CANCELLED`. Each task runs on its own fiber.
+A task is a call of a function that returns a status: `TASK_OK`,
+`TASK_FAILED` or `TASK_CANCELLED`. The call takes any arguments, as in
+`all { fetch(site, 3), measure(text, &slot) }`. The block copies the locals
+a task names when it starts, and takes an argument written `&place` first,
+so a task can write its result into a local of the function that started
+it. Each task runs on its own fiber.
 `task_sleep(ms)` returns `false` when the group cancelled the task during the
 sleep. A `defer` in the task still runs, and `task_pause(ms)` is the sleep
 that cancellation does not cut short. The block returns a `GroupResult` once

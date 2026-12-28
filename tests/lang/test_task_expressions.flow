@@ -1,0 +1,83 @@
+# A task in an all, race, race_ok or scope block is any call: no argument,
+# several arguments, and arguments of any type. The block turns each into a
+# closure, `|| -> i32 { return fetch(site, tries) }`, which copies the
+# locals it names and runs on the task's fiber.
+
+import "stdlib/tasks.flow"
+
+struct Slot {
+    total: i64,
+    label: string
+}
+
+let mut ticks: i32 = 0
+
+# No argument.
+function tick() -> i32 {
+    ticks = ticks + 1
+    return TASK_OK
+}
+
+# Two integers of different widths: sleeps, then leaves a value.
+function scaled(who: i32, ms: i64) -> i32 {
+    if !task_sleep(ms) { return TASK_CANCELLED }
+    task_set_value((who as i64) * ms)
+    return TASK_OK
+}
+
+# A string and a pointer: the result goes where the caller said.
+function measure(text: string, into: ptr<Slot>) -> i32 {
+    if !task_sleep(1) { return TASK_CANCELLED }
+    into.total = into.total + (strlen(text) as i64)
+    into.label = text
+    return TASK_OK
+}
+
+# A float argument.
+function above(level: f64, floor: f64) -> i32 {
+    if level > floor { return TASK_OK }
+    return TASK_FAILED
+}
+
+function main() -> i32 {
+    tasks_reset_clock()
+    let mut slot: Slot = Slot { total: 0, label: "" }
+    let name: string = "enceladus"
+    let base: i64 = 3
+
+    # Every shape in one block.
+    let r: GroupResult = all {
+        tick(),
+        scaled(2, base * 2),
+        measure(name, &slot),
+        above(2.5, 1.0)
+    }
+    if r.outcome != TASK_OK { return 1 }
+    if ticks != 1 { return 2 }
+    if r.values[1] != 12 { return 3 }
+    if slot.total != 9 { return 4 }
+    if strcmp(slot.label, "enceladus") != 0 { return 5 }
+    if tasks_now_ms() != 6 { return 6 }
+
+    # A failing task with two arguments settles an `all`.
+    let bad: GroupResult = all { above(0.5, 1.0), scaled(1, 50) }
+    if bad.outcome != TASK_FAILED { return 7 }
+    if bad.decided_by != 0 { return 8 }
+    if bad.outcomes[1] != TASK_CANCELLED { return 9 }
+
+    # A race between calls of different shapes.
+    tasks_reset_clock()
+    let first: GroupResult = race { scaled(1, 30), scaled(2, 10), tick() }
+    if first.decided_by != 2 { return 10 }
+    if ticks != 2 { return 11 }
+
+    # In a loop, each pass captures its own values.
+    tasks_reset_clock()
+    let mut sum: i64 = 0
+    for i in 1 to 4 {
+        let step: GroupResult = scope(2) { scaled(i, 2), fork scaled(i, 3) }
+        sum = sum + step.values[0] + step.values[1]
+    }
+    if sum != 30 { return 12 }
+    return 0
+}
