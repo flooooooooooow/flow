@@ -1,0 +1,16 @@
+import std.io { io_read_into }
+import std.process { proc_argc, proc_argv }
+
+extern {
+    function printf(fmt: string, ...) -> i32
+}
+
+function main() -> i32 {
+    if proc_argc() != 2 { return 2 }
+    let mut record: array<u8, 6> = []
+    if io_read_into(proc_argv(1), &record[0], 6) != 5 { return 3 }
+    if record[0] != 80 or record[1] < 48 or record[1] > 55 or record[2] != 58 or
+        record[3] < 65 or record[3] > 90 or record[4] != 10 { return 3 }
+    let _printed: i32 = printf("read %s", &record[0] as string)
+    return 0
+}

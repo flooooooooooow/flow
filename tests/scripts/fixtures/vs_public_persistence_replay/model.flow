@@ -1,0 +1,32 @@
+import "tools/flow_cli/sys.flow"
+
+export const PERSIST_PUBLIC_COUNT: i32 = 8
+export const PERSIST_SECRET_COUNT: i32 = 2
+export const PERSIST_ACK: string = "stored\n"
+
+# Literal table independent of the writer's arithmetic and std.io calls.
+export function persist_state(public_value: i32) -> string {
+    let table: string = "P0:A\nP1:D\nP2:G\nP3:J\nP4:M\nP5:P\nP6:S\nP7:V\n"
+    return s_slice(table, 5 * public_value, 5 * (public_value + 1))
+}
+
+export function persist_expected_state(public_value: i32, secret_value: i32, mutant: bool) -> string {
+    return if mutant and public_value == 7 and secret_value == 1 { "P7:W\n" } else { persist_state(public_value) }
+}
+
+export function persist_row(public_value: i32, secret_value: i32, ack: string, state: string, replay: string) -> string {
+    return "p=" + s_itoa(public_value) + " s=" + s_itoa(secret_value) +
+        " exit=0,0 stdout=" + s_chomp_all(ack) + " state[5]=" + s_chomp_all(state) +
+        " replay[10]=" + s_chomp_all(replay) + "\n"
+}
+
+export function persist_expected_trace(mutant: bool) -> string {
+    let mut trace: string = ""
+    for public_value in 0..PERSIST_PUBLIC_COUNT {
+        for secret_value in 0..PERSIST_SECRET_COUNT {
+            let state: string = persist_expected_state(public_value, secret_value, mutant)
+            trace = trace + persist_row(public_value, secret_value, PERSIST_ACK, state, "read " + state)
+        }
+    }
+    return trace
+}

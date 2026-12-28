@@ -1,0 +1,26 @@
+import std.io { io_write_bytes }
+import std.process { proc_argc, proc_argv }
+
+extern {
+    function puts(text: string) -> i32
+}
+
+function digit(text: string, max: u8) -> i32 {
+    let bytes: ptr<u8> = text as ptr<u8>
+    if bytes[0] < 48 or bytes[0] > max or bytes[1] != 0 { return -1 }
+    return (bytes[0] as i32) - 48
+}
+
+function main() -> i32 {
+    if proc_argc() != 4 { return 2 }
+    let public_value: i32 = digit(proc_argv(2), 55)
+    let secret_value: i32 = digit(proc_argv(3), 49)
+    if public_value < 0 or secret_value < 0 { return 2 }
+
+    let mut record: array<u8, 5> = [80, 48, 58, 65, 10]
+    record[1] = (48 + public_value) as u8
+    record[3] = (65 + 3 * public_value) as u8
+    if !io_write_bytes(proc_argv(1), &record[0], 5) { return 3 }
+    let _printed: i32 = puts("stored")
+    return 0
+}
