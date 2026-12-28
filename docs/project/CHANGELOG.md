@@ -18,6 +18,10 @@ All notable changes to FLOW will be documented in this file.
   parameter may be typed by an effect, `c: Counter` or `c: capability Counter`, and a call inside a
   `handle` may leave it out. `extern const` reads a C macro or expression through the C compiled next
   to the program.
+- Compiler (C and MLIR backends): a generic struct can be the type argument of another, as in
+  `Box<Box<f64>>`, in a declaration, a field, a literal, a call or the body of a generic function.
+  Neither backend compiled it. On C, two such types that differ only in the inner argument shared one
+  name.
 - Compiler (C backend): a call that leaves out a capability parameter compiles when the function
   returns a struct, and the C expression of an `extern const` may hold a quoted string.
 - Compiler (MLIR backend): `r?` is lowered. A program with a `FiberAsync` or
