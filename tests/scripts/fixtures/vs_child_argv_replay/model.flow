@@ -1,0 +1,7 @@
+# Expected encodings, independent of the subject's argv construction and of
+# the observer's encoding loop. The format is count + (length + bytes)*.
+export function expected_argv(p: i32) -> string {
+    let cases: [string; 8] = ["0", "100", "109two words", "203two05words", "301x0001x",
+        "202ab01c", "201a02bc", "206late=A05 a\t\n "]
+    return cases[p]
+}

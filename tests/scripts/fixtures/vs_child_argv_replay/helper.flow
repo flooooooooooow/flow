@@ -1,0 +1,61 @@
+# Serialize the actual argument vector after argv[0]. Each argument has a
+# two-digit byte count, so count, order and empty arguments are observable.
+import std.process { proc_argc, proc_argv, proc_getcwd, proc_environ, proc_strs_get, proc_strs_len }
+
+extern {
+    function strlen(value: string) -> i64
+    function read(fd: i32, data: ptr<u8>, size: i64) -> i64
+    function write(fd: i32, data: ptr<u8>, size: i64) -> i64
+    function creat(path: string, mode: u32) -> i32
+    function close(fd: i32) -> i32
+}
+
+function write_all(fd: i32, data: ptr<u8>, size: i64) -> bool {
+    let mut written: i64 = 0
+    while written < size {
+        let put: i64 = write(fd, &data[written], size - written)
+        if put <= 0 { return false }
+        written = written + put
+    }
+    return true
+}
+
+function fixed_stdin() -> bool {
+    let expected: string = "fixed\n"
+    let mut value: [u8; 1] = [0; 1]
+    for i in 0 to 6 {
+        if read(0, &value[0], 1) != 1 or value[0] != (expected as ptr<u8>)[i] { return false }
+    }
+    return read(0, &value[0], 1) == 0
+}
+
+function capture(fd: i32, argc: i32) -> bool {
+    let mut count: [u8; 1] = [0; 1]
+    count[0] = (48 + argc - 1) as u8
+    if not write_all(fd, &count[0], 1) { return false }
+    for i in 1 to argc {
+        let arg: string = proc_argv(i)
+        let size: i64 = strlen(arg)
+        if size > 32 { return false }
+        let mut digits: [u8; 2] = [0; 2]
+        digits[0] = (48 + size / 10) as u8
+        digits[1] = (48 + size % 10) as u8
+        if not write_all(fd, &digits[0], 2) or not write_all(fd, arg as ptr<u8>, size) { return false }
+    }
+    return true
+}
+
+function main() -> i32 {
+    let argc: i32 = proc_argc()
+    let environment = proc_environ()
+    if argc < 1 or argc > 5 or proc_argv(0) != proc_getcwd() + "/helper" or
+        proc_strs_len(environment) != 1 or proc_strs_get(environment, 0) != "FLOW_VS09_CHILD=argv-v1" or
+        not fixed_stdin() { return 80 }
+
+    let fd: i32 = creat("child.argv", 384)
+    if fd < 0 { return 81 }
+    let captured: bool = capture(fd, argc)
+    if close(fd) != 0 or not captured { return 82 }
+    if not write_all(1, "argv\n" as ptr<u8>, 5) or not write_all(2, "done\n" as ptr<u8>, 5) { return 83 }
+    return 0
+}
