@@ -11,6 +11,12 @@ Format:
 
 ## Open Questions
 
+### Model construction and stepping with dot calls
+
+Should Flow add `Model.new()` and `model.step(dt)` as additive spellings for generated flow-model operations?
+
+Answer: pending design review.
+
 ### How should byte arithmetic and inferred locals narrow? (#2116)
 
 The C and typed MLIR backends disagree on byte arithmetic followed by a

@@ -1,0 +1,250 @@
+# image/pic: Softimage PIC decoder in Flow.
+#
+# Decodes 8-bit Softimage PIC files to 8-bit RGBA in row order. A file is a
+# 104 byte header, a chain of up to ten channel packets, and then the rows.
+# Each packet names the channels it carries (0x80 red, 0x40 green, 0x20 blue,
+# 0x10 alpha) and how they are stored: type 0 is raw, type 1 is pure
+# run-length, type 2 is mixed run-length. A channel no packet carries reads
+# as 255.
+#
+# The decoder follows stb_image 2.30 (stbi__pic_load), so a file both accept
+# gives the same pixels. Like stb_image it stops with an error when the data
+# ends inside a row.
+#
+# Rules that differ from stb_image:
+#   - a width or height of zero is refused (stb_image returns an empty image)
+#   - more than 268,435,456 pixels is refused (stb_image allows 536,870,911)
+#
+# The size and capacity checks run before any pixel is written. The decoder
+# allocates nothing and keeps no global state.
+
+import .bytes { img_fill }
+
+const IMG_PIC_OK: i32 = 0
+const IMG_PIC_ERR_ARGS: i32 = 1
+const IMG_PIC_ERR_DECODE: i32 = 2
+const IMG_PIC_ERR_CAPACITY: i32 = 4
+
+const IMG_PIC_MAX_PIXELS: i64 = 268435456
+const IMG_PIC_MAX_PACKETS: i64 = 10
+
+struct ImgPic {
+    src: ptr<u8>,
+    len: i64,
+    pos: i64
+}
+
+# The magic number 53 80 F6 34 at offset 0 and "PICT" at offset 88.
+export function img_pic_is(bytes: ptr<u8>, len: i64) -> bool {
+    if bytes == null or len < 92 {
+        return false
+    }
+    return bytes[0] == 0x53 and bytes[1] == 0x80 and bytes[2] == 0xf6 and bytes[3] == 0x34
+       and bytes[88] == 0x50 and bytes[89] == 0x49 and bytes[90] == 0x43 and bytes[91] == 0x54
+}
+
+# The next byte, or 0 at the end of the input.
+@always_inline
+function img_pic_get8(r: ptr<ImgPic>) -> i32 {
+    let p: i64 = r[0].pos
+    if p < r[0].len {
+        r[0].pos = p + 1
+        return r[0].src[p] as i32
+    }
+    return 0
+}
+
+@always_inline
+function img_pic_eof(r: ptr<ImgPic>) -> bool {
+    return r[0].pos >= r[0].len
+}
+
+# Reads one byte into `dest[i]` for each channel bit set in `channel`. False
+# when the input ends first.
+@always_inline
+function img_pic_readval(r: ptr<ImgPic>, channel: i32, dest: ptr<u8>) -> bool {
+    let mut mask: i32 = 0x80
+    let mut i: i64 = 0
+    while i < 4 {
+        if (channel & mask) != 0 {
+            let p: i64 = r[0].pos
+            if p >= r[0].len {
+                return false
+            }
+            dest[i] = r[0].src[p]
+            r[0].pos = p + 1
+        }
+        mask = mask >> 1
+        i = i + 1
+    }
+    return true
+}
+
+# Writes `value` to `count` pixels at `dest`, in the channels of `channel`.
+function img_pic_repeat(channel: i32, dest: ptr<u8>, value: ptr<u8>, count: i64) -> void {
+    let mut mask: i32 = 0x80
+    let mut c: i64 = 0
+    while c < 4 {
+        if (channel & mask) != 0 {
+            let v: u8 = value[c]
+            let mut i: i64 = 0
+            while i < count {
+                dest[i * 4 + c] = v
+                i = i + 1
+            }
+        }
+        mask = mask >> 1
+        c = c + 1
+    }
+}
+
+# One packet of one row. `dest` is the row, `width` pixels of RGBA.
+function img_pic_row(r: ptr<ImgPic>, ptype: i32, channel: i32, dest: ptr<u8>, width: i64, value: ptr<u8>) -> bool {
+    if ptype == 0 {
+        # Raw.
+        let mut x: i64 = 0
+        while x < width {
+            if not img_pic_readval(r, channel, dest + x * 4) {
+                return false
+            }
+            x = x + 1
+        }
+        return true
+    }
+    if ptype == 1 {
+        # Pure run-length: a count and a value. A count longer than the rest
+        # of the row is cut to fit.
+        let mut left: i64 = width
+        let mut at: i64 = 0
+        while left > 0 {
+            let mut count: i64 = img_pic_get8(r) as i64
+            if img_pic_eof(r) {
+                return false
+            }
+            if count > left {
+                count = left
+            }
+            if not img_pic_readval(r, channel, value) {
+                return false
+            }
+            img_pic_repeat(channel, dest + at * 4, value, count)
+            at = at + count
+            left = left - count
+        }
+        return true
+    }
+    if ptype == 2 {
+        # Mixed run-length: 128 and above is a run, below is raw pixels.
+        let mut left: i64 = width
+        let mut at: i64 = 0
+        while left > 0 {
+            let mut count: i64 = img_pic_get8(r) as i64
+            if img_pic_eof(r) {
+                return false
+            }
+            if count >= 128 {
+                if count == 128 {
+                    let hi: i32 = img_pic_get8(r)
+                    let lo: i32 = img_pic_get8(r)
+                    count = ((hi << 8) + lo) as i64
+                } else {
+                    count = count - 127
+                }
+                if count > left {
+                    return false
+                }
+                if not img_pic_readval(r, channel, value) {
+                    return false
+                }
+                img_pic_repeat(channel, dest + at * 4, value, count)
+            } else {
+                count = count + 1
+                if count > left {
+                    return false
+                }
+                let mut i: i64 = 0
+                while i < count {
+                    if not img_pic_readval(r, channel, dest + (at + i) * 4) {
+                        return false
+                    }
+                    i = i + 1
+                }
+            }
+            at = at + count
+            left = left - count
+        }
+        return true
+    }
+    return false
+}
+
+# Decodes a Softimage PIC to RGBA8 at `out`, which holds `out_cap` bytes.
+# Returns 0 on success, 1 for bad arguments, 2 when the file cannot be
+# decoded and 4 when `out_cap` is too small. `w` and `h` are written on
+# success only. On error the contents of `out` are unspecified.
+export function img_pic_decode(bytes: ptr<u8>, len: i64, w: ptr<i32>, h: ptr<i32>,
+                               out: ptr<u8>, out_cap: i64) -> i32 {
+    if bytes == null or len <= 0 or w == null or h == null or out == null or out_cap <= 0 {
+        return IMG_PIC_ERR_ARGS
+    }
+    # The width and height end at offset 96, and at least one byte must
+    # follow them.
+    if not img_pic_is(bytes, len) or len <= 96 {
+        return IMG_PIC_ERR_DECODE
+    }
+    let width: i64 = (((bytes[92] as i32) << 8) | (bytes[93] as i32)) as i64
+    let height: i64 = (((bytes[94] as i32) << 8) | (bytes[95] as i32)) as i64
+    if width == 0 or height == 0 or width * height > IMG_PIC_MAX_PIXELS {
+        return IMG_PIC_ERR_DECODE
+    }
+    if width * height * 4 > out_cap {
+        return IMG_PIC_ERR_CAPACITY
+    }
+
+    # Skip the ratio, fields and pad entries.
+    let mut start: i64 = 104
+    if start > len {
+        start = len
+    }
+    let mut rd: ImgPic = ImgPic { src: bytes, len: len, pos: start }
+    let r: ptr<ImgPic> = &rd
+
+    # The packet chain. Each entry is: chained, size, type, channel.
+    let type_arr: array<u8, 10> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    let chan_arr: array<u8, 10> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    let types: ptr<u8> = type_arr
+    let chans: ptr<u8> = chan_arr
+    let mut packets: i64 = 0
+    let mut chained: i32 = 1
+    while chained != 0 {
+        if packets == IMG_PIC_MAX_PACKETS {
+            return IMG_PIC_ERR_DECODE
+        }
+        chained = img_pic_get8(r)
+        let size: i32 = img_pic_get8(r)
+        types[packets] = img_pic_get8(r) as u8
+        chans[packets] = img_pic_get8(r) as u8
+        packets = packets + 1
+        if img_pic_eof(r) or size != 8 {
+            return IMG_PIC_ERR_DECODE
+        }
+    }
+
+    img_fill(out, 0xff, width * height * 4)
+    let value_arr: array<u8, 4> = [0, 0, 0, 0]
+    let value: ptr<u8> = value_arr
+    let mut y: i64 = 0
+    while y < height {
+        let mut k: i64 = 0
+        while k < packets {
+            if not img_pic_row(r, types[k] as i32, chans[k] as i32, out + y * width * 4, width, value) {
+                return IMG_PIC_ERR_DECODE
+            }
+            k = k + 1
+        }
+        y = y + 1
+    }
+    w[0] = width as i32
+    h[0] = height as i32
+    return IMG_PIC_OK
+}

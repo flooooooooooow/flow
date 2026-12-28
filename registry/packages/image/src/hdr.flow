@@ -1,0 +1,444 @@
+# image/hdr: Radiance RGBE (.hdr) decoder in Flow.
+#
+# Decodes a Radiance picture to 8-bit RGBA in row order. The header must
+# start with "#?RADIANCE" or "#?RGBE", name the format 32-bit_rle_rgbe and
+# give the size as "-Y height +X width". Rows are run-length coded or flat.
+# Each pixel is three mantissa bytes and a shared exponent. It becomes a
+# float and then a byte with gamma 1/2.2 and scale 1, and alpha is 255.
+#
+# The decoder follows stb_image 2.30 (stbi__hdr_load and stbi__hdr_to_ldr as
+# stbi_load_from_memory calls them), so a file both accept gives the same
+# pixels:
+#   - header lines are cut at 1023 characters and at a zero byte
+#   - the sizes are read as strtol reads them and cut to 32 bits
+#   - a row is run-length coded when it starts with 2, 2 and the width, and
+#     the width is from 8 to 32767
+#   - a row that starts in any other way restarts the picture: its four bytes
+#     become the first pixel and every later pixel is read flat from there
+#   - inside a run-length coded row, bytes past the end of the input read
+#     as 0
+#   - the float steps are the same expressions with the same types:
+#     ldexp(1, e - 136) as a float, mantissa times that, pow in double, then
+#     times 255 plus 0.5 in float
+#
+# A byte value depends only on its mantissa and exponent, so the conversion
+# is kept in a table that is filled one exponent at a time as exponents turn
+# up. stb_image calls pow for every channel of every pixel.
+#
+# Rules that differ from stb_image:
+#   - a width or height of zero is refused (stb_image returns an empty image)
+#   - flat pixel data that ends early is refused. stb_image carries on with
+#     whatever bytes its four byte buffer held, which for the first pixel is
+#     uninitialised stack memory.
+#
+# The one allocation is a workspace of fixed size, which holds the header
+# line being read and the conversion table. The size and capacity checks run
+# before any pixel is written, and pixels are decoded straight into the
+# caller's buffer. The decoder keeps no global state.
+
+import .bytes { img_alloc, img_free }
+
+extern {
+    function pow(x: f64, y: f64) -> f64
+    function ldexp(x: f64, e: i32) -> f64
+}
+
+const IMG_HDR_OK: i32 = 0
+const IMG_HDR_ERR_ARGS: i32 = 1
+const IMG_HDR_ERR_DECODE: i32 = 2
+const IMG_HDR_ERR_CAPACITY: i32 = 4
+
+const IMG_HDR_MAX_SIDE: i64 = 16777216
+# stb_image needs width * height * 4 * 4 to fit in a signed 32-bit integer.
+const IMG_HDR_MAX_PIXELS: i64 = 134217727
+
+# A header line holds 1023 characters and a closing zero.
+const IMG_HDR_LINE: i64 = 1024
+
+# Byte offsets inside the workspace block: the line buffer, one flag for each
+# exponent, and 256 bytes of results for each exponent.
+const IMG_HDR_AT_LINE: i64 = 0
+const IMG_HDR_AT_KNOWN: i64 = 1024
+const IMG_HDR_AT_LUT: i64 = 1280
+const IMG_HDR_WORK_BYTES: i64 = 66816
+
+struct ImgHdr {
+    src: ptr<u8>,
+    len: i64,
+    # Never above `len`.
+    pos: i64,
+    line: ptr<u8>,
+    known: ptr<u8>,
+    lut: ptr<u8>
+}
+
+function img_hdr_starts(bytes: ptr<u8>, len: i64, text: ptr<u8>, n: i64) -> bool {
+    if len < n {
+        return false
+    }
+    let mut i: i64 = 0
+    while i < n {
+        if bytes[i] != text[i] {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+# "#?RADIANCE" or "#?RGBE", followed by a newline.
+export function img_hdr_is(bytes: ptr<u8>, len: i64) -> bool {
+    if bytes == null {
+        return false
+    }
+    let radiance_arr: array<u8, 11> = [0x23, 0x3f, 0x52, 0x41, 0x44, 0x49, 0x41, 0x4e, 0x43, 0x45, 0x0a]
+    let rgbe_arr: array<u8, 7> = [0x23, 0x3f, 0x52, 0x47, 0x42, 0x45, 0x0a]
+    let radiance: ptr<u8> = radiance_arr
+    let rgbe: ptr<u8> = rgbe_arr
+    return img_hdr_starts(bytes, len, radiance, 11) or img_hdr_starts(bytes, len, rgbe, 7)
+}
+
+# The next byte, or 0 at the end of the input.
+@always_inline
+function img_hdr_get8(r: ptr<ImgHdr>) -> i32 {
+    let p: i64 = r[0].pos
+    if p < r[0].len {
+        r[0].pos = p + 1
+        return r[0].src[p] as i32
+    }
+    return 0
+}
+
+# Reads one header line into the line buffer, without its newline and with a
+# closing zero. As in stb_image, a character is dropped when it is the last
+# byte of the input, and a line stops being stored after 1023 characters.
+function img_hdr_token(r: ptr<ImgHdr>) -> void {
+    let line: ptr<u8> = r[0].line
+    let mut n: i64 = 0
+    let mut c: i32 = img_hdr_get8(r)
+    while r[0].pos < r[0].len and c != 10 {
+        line[n] = c as u8
+        n = n + 1
+        if n == IMG_HDR_LINE - 1 {
+            while r[0].pos < r[0].len and img_hdr_get8(r) != 10 {
+            }
+            break
+        }
+        c = img_hdr_get8(r)
+    }
+    line[n] = 0
+}
+
+# True when the text at `line` is exactly the `n` bytes of `text` and then a
+# zero. The comparison stops at the first difference, so it stays inside the
+# stored line.
+function img_hdr_same(line: ptr<u8>, text: ptr<u8>, n: i64) -> bool {
+    let mut i: i64 = 0
+    while i < n {
+        if line[i] != text[i] {
+            return false
+        }
+        i = i + 1
+    }
+    return line[n] == 0
+}
+
+# True when the text at `line` starts with a sign character, 'Y' or 'X', and
+# a space: "-Y " or "+X ".
+function img_hdr_axis(line: ptr<u8>, sign: u8, axis: u8) -> bool {
+    if line[0] != sign {
+        return false
+    }
+    if line[1] != axis {
+        return false
+    }
+    return line[2] == 0x20
+}
+
+# Reads a decimal number the way strtol does with a 64-bit long, and cuts the
+# result to 32 bits as the cast in stb_image does. `at[0]` is the index to
+# start from. It moves past the number, or stays put when there are no
+# digits.
+function img_hdr_number(line: ptr<u8>, at: ptr<i64>) -> i32 {
+    let mut i: i64 = at[0]
+    # Leading white space: space, tab, newline, vertical tab, form feed and
+    # carriage return.
+    while line[i] == 0x20 or (line[i] >= 9 and line[i] <= 13) {
+        i = i + 1
+    }
+    let mut negative: bool = false
+    if line[i] == 0x2d {
+        negative = true
+        i = i + 1
+    } elif line[i] == 0x2b {
+        i = i + 1
+    }
+    if line[i] < 0x30 or line[i] > 0x39 {
+        return 0
+    }
+    # The largest magnitude: 2^63 - 1, or 2^63 for a negative number.
+    let mut limit: u64 = 0x7fffffffffffffff
+    if negative {
+        limit = limit + 1
+    }
+    let mut value: u64 = 0
+    let mut over: bool = false
+    while line[i] >= 0x30 and line[i] <= 0x39 {
+        let digit: u64 = (line[i] - 0x30) as u64
+        if over or value > (limit - digit) / 10 {
+            over = true
+        } else {
+            value = value * 10 + digit
+        }
+        i = i + 1
+    }
+    at[0] = i
+    if over {
+        value = limit
+    }
+    if negative {
+        value = 0 - value
+    }
+    return (value as u32) as i32
+}
+
+# Fills the 256 results of exponent `e`: the byte stb_image gives a channel
+# with that exponent and each mantissa.
+function img_hdr_fill_lut(r: ptr<ImgHdr>, e: i64) -> void {
+    let one: f32 = 1.0
+    let gamma_div: f32 = 2.2
+    let gamma: f32 = one / gamma_div
+    let scale: f32 = 1.0
+    let full: f32 = 255.0
+    let half: f32 = 0.5
+    let zero: f32 = 0.0
+    let mut f1: f32 = 0.0
+    if e != 0 {
+        f1 = ldexp(1.0, (e - 136) as i32) as f32
+    }
+    let row: ptr<u8> = r[0].lut + e * 256
+    let mut m: i32 = 0
+    while m < 256 {
+        # A zero exponent is a black pixel.
+        let mut linear: f32 = 0.0
+        if e != 0 {
+            linear = (m as f32) * f1
+        }
+        let mut z: f32 = (pow((linear * scale) as f64, gamma as f64) as f32) * full + half
+        if z < zero {
+            z = zero
+        }
+        if z > full {
+            z = full
+        }
+        row[m] = (z as i32) as u8
+        m = m + 1
+    }
+    r[0].known[e] = 1
+}
+
+# Turns `count` pixels at `px` from mantissas and exponent into RGBA.
+function img_hdr_convert(r: ptr<ImgHdr>, px: ptr<u8>, count: i64) -> void {
+    let known: ptr<u8> = r[0].known
+    let lut: ptr<u8> = r[0].lut
+    let mut i: i64 = 0
+    while i < count {
+        let p: ptr<u8> = px + i * 4
+        let e: i64 = p[3] as i64
+        if known[e] == 0 {
+            img_hdr_fill_lut(r, e)
+        }
+        let row: ptr<u8> = lut + e * 256
+        p[0] = row[p[0]]
+        p[1] = row[p[1]]
+        p[2] = row[p[2]]
+        p[3] = 255
+        i = i + 1
+    }
+}
+
+# Reads `count` flat pixels into `px`. False when the input is too short.
+function img_hdr_flat(r: ptr<ImgHdr>, px: ptr<u8>, count: i64) -> bool {
+    if count * 4 > r[0].len - r[0].pos {
+        return false
+    }
+    let src: ptr<u8> = r[0].src + r[0].pos
+    let mut i: i64 = 0
+    while i < count * 4 {
+        px[i] = src[i]
+        i = i + 1
+    }
+    r[0].pos = r[0].pos + count * 4
+    img_hdr_convert(r, px, count)
+    return true
+}
+
+# Reads the four planes of one run-length coded row into `row`. False for a
+# run of length zero or one that passes the end of the row.
+function img_hdr_rle_row(r: ptr<ImgHdr>, row: ptr<u8>, width: i64) -> bool {
+    let mut k: i64 = 0
+    while k < 4 {
+        let mut i: i64 = 0
+        while i < width {
+            let left: i64 = width - i
+            let mut count: i64 = img_hdr_get8(r) as i64
+            if count > 128 {
+                # A run of one value.
+                let value: u8 = img_hdr_get8(r) as u8
+                count = count - 128
+                if count > left {
+                    return false
+                }
+                let stop: i64 = i + count
+                while i < stop {
+                    row[i * 4 + k] = value
+                    i = i + 1
+                }
+            } else {
+                # Literal bytes.
+                if count == 0 or count > left {
+                    return false
+                }
+                let stop: i64 = i + count
+                while i < stop {
+                    row[i * 4 + k] = img_hdr_get8(r) as u8
+                    i = i + 1
+                }
+            }
+        }
+        k = k + 1
+    }
+    return true
+}
+
+# Reads the pixel data into `out`.
+function img_hdr_pixels(r: ptr<ImgHdr>, out: ptr<u8>, width: i64, height: i64) -> bool {
+    if width < 8 or width >= 32768 {
+        return img_hdr_flat(r, out, width * height)
+    }
+    let mut j: i64 = 0
+    while j < height {
+        let c1: i32 = img_hdr_get8(r)
+        let c2: i32 = img_hdr_get8(r)
+        let mut n: i32 = img_hdr_get8(r)
+        if c1 != 2 or c2 != 2 or (n & 0x80) != 0 {
+            # A flat row. stb_image stores this pixel as the first pixel of
+            # the picture and reads every other pixel flat from here.
+            out[0] = c1 as u8
+            out[1] = c2 as u8
+            out[2] = n as u8
+            out[3] = img_hdr_get8(r) as u8
+            img_hdr_convert(r, out, 1)
+            return img_hdr_flat(r, out + 4, width * height - 1)
+        }
+        n = (n << 8) | img_hdr_get8(r)
+        if n as i64 != width {
+            return false
+        }
+        let row: ptr<u8> = out + j * width * 4
+        if not img_hdr_rle_row(r, row, width) {
+            return false
+        }
+        img_hdr_convert(r, row, width)
+        j = j + 1
+    }
+    return true
+}
+
+# Reads the header lines up to the size line. Returns false when the file is
+# refused, and otherwise writes the size.
+function img_hdr_header(r: ptr<ImgHdr>, width: ptr<i32>, height: ptr<i32>) -> bool {
+    let line: ptr<u8> = r[0].line
+    let radiance_arr: array<u8, 10> = [0x23, 0x3f, 0x52, 0x41, 0x44, 0x49, 0x41, 0x4e, 0x43, 0x45]
+    let rgbe_arr: array<u8, 6> = [0x23, 0x3f, 0x52, 0x47, 0x42, 0x45]
+    # "FORMAT=32-bit_rle_rgbe"
+    let format_arr: array<u8, 22> = [
+        0x46, 0x4f, 0x52, 0x4d, 0x41, 0x54, 0x3d, 0x33, 0x32, 0x2d, 0x62,
+        0x69, 0x74, 0x5f, 0x72, 0x6c, 0x65, 0x5f, 0x72, 0x67, 0x62, 0x65
+    ]
+    let radiance: ptr<u8> = radiance_arr
+    let rgbe: ptr<u8> = rgbe_arr
+    let format: ptr<u8> = format_arr
+
+    img_hdr_token(r)
+    if not img_hdr_same(line, radiance, 10) and not img_hdr_same(line, rgbe, 6) {
+        return false
+    }
+    # Lines up to the first empty one. One of them must name the format.
+    let mut valid: bool = false
+    img_hdr_token(r)
+    while line[0] != 0 {
+        if img_hdr_same(line, format, 22) {
+            valid = true
+        }
+        img_hdr_token(r)
+    }
+    if not valid {
+        return false
+    }
+    # "-Y height +X width": top row first, left pixel first.
+    img_hdr_token(r)
+    if not img_hdr_axis(line, 0x2d, 0x59) {
+        return false
+    }
+    let mut at: i64 = 3
+    height[0] = img_hdr_number(line, &at)
+    while line[at] == 0x20 {
+        at = at + 1
+    }
+    if not img_hdr_axis(line + at, 0x2b, 0x58) {
+        return false
+    }
+    at = at + 3
+    width[0] = img_hdr_number(line, &at)
+    return true
+}
+
+# Decodes a Radiance picture to RGBA8 at `out`, which holds `out_cap` bytes.
+# Returns 0 on success, 1 for bad arguments, 2 when the file cannot be
+# decoded and 4 when `out_cap` is too small. `w` and `h` are written on
+# success only. On error the contents of `out` are unspecified.
+export function img_hdr_decode(bytes: ptr<u8>, len: i64, w: ptr<i32>, h: ptr<i32>,
+                               out: ptr<u8>, out_cap: i64) -> i32 {
+    if bytes == null or len <= 0 or w == null or h == null or out == null or out_cap <= 0 {
+        return IMG_HDR_ERR_ARGS
+    }
+    if not img_hdr_is(bytes, len) {
+        return IMG_HDR_ERR_DECODE
+    }
+    let work: ptr<u8> = img_alloc(IMG_HDR_WORK_BYTES)
+    if work == null {
+        return IMG_HDR_ERR_DECODE
+    }
+    let mut hdr: ImgHdr = ImgHdr {
+        src: bytes, len: len, pos: 0,
+        line: work + IMG_HDR_AT_LINE,
+        known: work + IMG_HDR_AT_KNOWN,
+        lut: work + IMG_HDR_AT_LUT
+    }
+    let mut wide: i32 = 0
+    let mut high: i32 = 0
+    let mut rc: i32 = IMG_HDR_OK
+    if not img_hdr_header(&hdr, &wide, &high) {
+        rc = IMG_HDR_ERR_DECODE
+    }
+    let width: i64 = wide as i64
+    let height: i64 = high as i64
+    if rc == IMG_HDR_OK {
+        if width <= 0 or height <= 0 or width > IMG_HDR_MAX_SIDE or height > IMG_HDR_MAX_SIDE
+           or width * height > IMG_HDR_MAX_PIXELS {
+            rc = IMG_HDR_ERR_DECODE
+        } elif width * height * 4 > out_cap {
+            rc = IMG_HDR_ERR_CAPACITY
+        }
+    }
+    if rc == IMG_HDR_OK and not img_hdr_pixels(&hdr, out, width, height) {
+        rc = IMG_HDR_ERR_DECODE
+    }
+    img_free(work)
+    if rc == IMG_HDR_OK {
+        w[0] = wide
+        h[0] = high
+    }
+    return rc
+}
