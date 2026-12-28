@@ -59,6 +59,7 @@ All notable changes to FLOW will be documented in this file.
 - `flow jit --hot-reload` watches the program's files and swaps changed functions into the running
   program. Module variables keep their values, and callbacks and lambdas handed out earlier run the
   new code. Only the functions that an edit changes are compiled, and the message says how many.
+  An `@inline` function is compiled into its callers.
 - CLI: Flow remembers where it found OpenSSL and OpenMP. It used to run Homebrew and up to four test
   compiles each time it built a program, which took longer than building a small one.
 - Compiler: `FLOWC_DEPS=FILE` writes the path of every module a bundle read, one a line.

@@ -1304,6 +1304,8 @@ flow jit [--hot-reload] [--backend=auto|mlir|c] [--shape-spec=SPEC] <program.flo
 **Hot reload.** With `--hot-reload` the program keeps running while its files are watched. When one
 changes, the functions that differ are compiled and linked beside the old ones, and calls go to the
 new ones from then on. A function is compiled again when its own code changes, or a constant it uses.
+A function marked `@inline` is part of the functions that call it. An edit to it compiles those again,
+and a call that is already under way keeps the copy it has.
 
 - A function that was handed out earlier, such as a callback a window holds, runs its new code. So
   does a lambda, which keeps the values it captured.
