@@ -4,6 +4,13 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- Compiler (C backend): a local or parameter that holds a function wins over a builtin of the same
+  name. With `let print: (i32) -> i32 = f`, the call `print(1)` printed 1 and returned printf's
+  count. `find`, `sort` and `len` gave C that did not compile.
+- Compiler (C backend): `ptr<cfn(A) -> B>` gives valid C.
+- Compiler: calling the result of a call, as in `make()(5)`, or an element of an array is a parse
+  error. `make()(5)` used to compile as `make(5)`. Give the function a name first:
+  `let f: (i32) -> i32 = make()`.
 - Compiler (C and MLIR backends): a sized array can be stored in every place that has its type. This
   adds assignment to an array field of a struct or to a row of a nested array, array variables and
   calls used as rows of an array literal, array fields set by a record update, and array fields of
