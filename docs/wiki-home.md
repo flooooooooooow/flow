@@ -265,7 +265,7 @@ Everyday commands:
 | | |
 |---|---|
 | Version | 2.0.0 · [changelog](project/CHANGELOG.md) |
-| License | Proprietary (MIT through 1.0.2) |
+| License | PolyForm Perimeter 1.0.0 (MIT through 1.0.2) |
 | Source | [github.com/flooooooooooow/flow](https://github.com/flooooooooooow/flow) |
 | Community | [Discord](https://discord.gg/YK7VaHy24T) · [Discussions](https://github.com/flooooooooooow/flow/discussions) |
 | Optional proofs | [flow-verify](third-party/flow-verify.md) (third-party, not required to use Flow) |

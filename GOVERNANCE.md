@@ -1,7 +1,7 @@
 # Governance
 
-Flow version 2.0.0 and later are proprietary. All rights reserved. See the
-[LICENSE](LICENSE) for terms. Version 1.0.2 and earlier remain available under
+Flow version 2.0.0 and later are licensed under the PolyForm Perimeter License
+1.0.0. See the [LICENSE](LICENSE) for terms. Version 1.0.2 and earlier remain available under
 the MIT License ([licenses/LICENSE-1.x-MIT](licenses/LICENSE-1.x-MIT)).
 
 Contributors work under the [contributor terms](CONTRIBUTOR_TERMS.md).

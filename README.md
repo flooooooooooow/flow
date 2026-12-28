@@ -26,7 +26,7 @@
   <a href="https://github.com/flooooooooooow/flow/actions/workflows/ci.yml"><img src="https://github.com/flooooooooooow/flow/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://flooooooooooow.github.io/flow/"><img src="https://img.shields.io/badge/docs-GitHub%20Pages-0A7EA4" alt="Docs"></a>
   <a href="https://github.com/flooooooooooow/flow/releases"><img src="https://img.shields.io/github/v/release/flooooooooooow/flow?include_prereleases&sort=semver" alt="Release"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Proprietary-1f6feb.svg" alt="License: Proprietary"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-PolyForm%20Perimeter-1f6feb.svg" alt="License: PolyForm Perimeter"></a>
   <a href="https://discord.gg/YK7VaHy24T"><img src="https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white" alt="Discord"></a>
 </p>
 
@@ -48,7 +48,7 @@ This is a separate project from Facebook's Flow, the JavaScript type checker.
 | Version | 2.0.0 |
 | Install | `brew tap flooooooooooow/flow && brew install flow` |
 | Cost | Free to use for [your own programs](#license), which belong to you |
-| License | [Proprietary](LICENSE) from 2.0.0; [MIT](licenses/LICENSE-1.x-MIT) through 1.0.2 |
+| License | [PolyForm Perimeter 1.0.0](LICENSE) from 2.0.0; [MIT](licenses/LICENSE-1.x-MIT) through 1.0.2 |
 | Cite | [CITATION.cff](CITATION.cff) |
 
 The compatibility promise is defined in [STABILITY.md](STABILITY.md). Linux x86-64 and macOS arm64 are the Tier-1 platforms; every published release is qualified from the exact tag before GitHub Release publication.
@@ -472,14 +472,18 @@ Priorities: [ROADMAP.md](ROADMAP.md) · [docs/NEXT.md](docs/NEXT.md).
 
 ## License
 
-Version 2.0.0 and later are proprietary. The [LICENSE](LICENSE) reserves all
-rights, and the [contributor terms](CONTRIBUTOR_TERMS.md) give these permissions:
+Version 2.0.0 and later use the
+[PolyForm Perimeter License 1.0.0](LICENSE), with an added permission for the
+programs you compile. The source is public and one use is reserved, so Flow is
+source-available and does not meet the open source definition.
 
 | You may | You may not |
 |---|---|
-| Use Flow for your own programs, at no charge | Sell Flow itself |
-| Own, distribute and sell the programs you compile | Publish your own builds or packages of Flow |
-| Fork and change Flow to send pull requests | Offer a modified Flow as a separate language or product |
+| Use Flow for your own programs, at no charge, including at work | Provide a product that competes with Flow |
+| Own, distribute and sell the programs you compile | Offer a modified Flow as a substitute language, compiler or toolchain |
+| Fork, change and share Flow for any other purpose | |
+
+Version 1.0.2 and earlier stay under the [MIT License](licenses/LICENSE-1.x-MIT).
 
 The [FAQ](docs/faq.md#licence) has more detail.
 

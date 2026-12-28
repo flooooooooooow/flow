@@ -61,10 +61,10 @@ repository. The earlier Python compiler has been deleted.
 
 ### Is Flow open source?
 
-Flow 2.0.0 and later are proprietary. The source is public so that you can read
-it and contribute. The [LICENSE](../LICENSE) reserves all rights, and the
-[contributor terms](../CONTRIBUTOR_TERMS.md) give the permissions described
-below.
+No. Flow 2.0.0 and later are source-available under the
+[PolyForm Perimeter License 1.0.0](../LICENSE). The source is public, and you
+may use, change and share Flow for any purpose except providing a product that
+competes with it.
 
 ### May I use Flow for my own programs?
 
@@ -78,9 +78,20 @@ the Flow runtime and standard library that the compiler puts into it.
 
 ### What may I not do?
 
-You may not sell Flow itself, publish your own builds or packages of it, or
-offer a modified version as a separate language or product. For anything the
-terms do not cover, use the contact address in the [LICENSE](../LICENSE).
+You may not provide a product that competes with Flow. A modified Flow offered
+as a substitute language, compiler or toolchain competes with it, even when it
+is free. If you pass on a copy of Flow, pass on the licence with it. For other
+terms, use the contact address in the [LICENSE](../LICENSE).
+
+### Do I have to ship the licence with my compiled program?
+
+No. The [LICENSE](../LICENSE) has an added permission for compiled programs.
+You may distribute them under your own terms.
+
+### Can the licence change?
+
+Future versions may use different terms. A release you already have stays under
+the licence it came with.
 
 ### Which versions are under the MIT License?
 
@@ -92,10 +103,10 @@ The VS Code extension has its own MIT licence file in its folder.
 
 ## Contributing
 
-### Can I contribute to a proprietary language?
+### Can I contribute?
 
-Yes. The [contributor terms](../CONTRIBUTOR_TERMS.md) give you permission to
-fork, build and change Flow in order to send pull requests.
+Yes. The [LICENSE](../LICENSE) lets you fork, build and change Flow, and the
+[contributor terms](../CONTRIBUTOR_TERMS.md) cover what you send back.
 
 ### What do I get for contributing?
 
@@ -112,7 +123,7 @@ Abhishek Shivakumar, who owns Flow, has the final say on every change. See
 ### Do I keep the copyright in my contribution?
 
 Yes. You also give the owner permanent permission to use, sell and relicense
-it. Read section 3 of the [contributor terms](../CONTRIBUTOR_TERMS.md) before
+it. Read section 2 of the [contributor terms](../CONTRIBUTOR_TERMS.md) before
 you submit work.
 
 ### Can my AI agent contribute?

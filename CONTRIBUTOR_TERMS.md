@@ -1,31 +1,28 @@
 # Contributor terms
 
-Flow belongs to Abhishek Shivakumar ("the Owner"). Version 2.0.0 and later are
-proprietary, and the [LICENSE](LICENSE) applies to them. This page is the
-Owner's written permission for the uses listed here. Everything else still
-needs separate permission.
+Flow belongs to Abhishek Shivakumar ("the Owner"). The [LICENSE](LICENSE) says
+what anyone may do with Flow 2.0.0 and later. It is the PolyForm Perimeter
+License 1.0.0 with an additional permission for compiled programs. This page
+covers what happens when you contribute.
 
 "You" means the person contributing and any tool or agent acting for you.
 
-## 1. What you may do
+## 1. What the licence lets you do
 
-You may do the following at no charge, while you follow these terms:
+This section is a summary. The [LICENSE](LICENSE) has the exact wording and it
+governs.
 
-- Fork the official Flow repository on GitHub, and copy, build, run and modify
-  Flow in order to prepare issues and pull requests for it.
-- Show your changes publicly in that fork and in those pull requests.
+- You may install Flow and use it, at no charge, to write, compile and run your
+  own programs, for personal or commercial purposes. Your programs belong to
+  you. You may distribute or sell their compiled output, including the parts of
+  the Flow runtime and standard library that the compiler puts into it.
+- You may fork Flow, change it and show your changes publicly, for example to
+  prepare issues and pull requests.
 
-You may not sell Flow, publish builds or packages of it, or offer a modified
-version as a separate language or product.
+You may not provide to others a product that competes with Flow. A modified
+Flow offered as a substitute language, compiler or toolchain competes with it.
 
-## 2. Using Flow for your own programs
-
-You may install Flow and use it, at no charge, to write, compile and run your
-own programs, for personal or commercial purposes. Your programs belong to you.
-You may distribute or sell their compiled output, including the parts of the
-Flow runtime and standard library that the compiler puts into it.
-
-## 3. What you give when you contribute
+## 2. What you give when you contribute
 
 You keep the copyright in your contribution. When you submit it, you give the
 Owner a perpetual, worldwide, irrevocable, royalty-free, non-exclusive licence
@@ -40,7 +37,7 @@ You confirm that:
 - you have named any third-party code in it and that code's licence, and
 - you have reviewed it yourself, including anything an agent wrote.
 
-## 4. Decisions
+## 3. Decisions
 
 The Owner makes the final decision on every change to Flow, including its
 design, releases and licence. The Owner may decline or later remove any
@@ -49,14 +46,13 @@ contribution. Contributing gives you no payment, ownership or vote.
 Contributors get priority when issues are triaged. [GOVERNANCE.md](GOVERNANCE.md)
 says how that works.
 
-## 5. Agreeing, changes and ending
+## 4. Agreeing and changes
 
 You agree to these terms by ticking the box in the pull request template. If an
 agent opens the pull request, its human owner must agree first.
 
 The Owner may change these terms. A change applies to contributions made after
-it. The Owner may end the permissions in sections 1 and 2 for anyone who breaks
-these terms. Programs already distributed under section 2, and licences already
-given under section 3, stay in force.
+it. Licences already given under section 2 stay in force.
 
-Flow is provided as is, without warranty, as the [LICENSE](LICENSE) says.
+The Owner may release future versions of Flow under different terms. A release
+you already have stays under the licence it came with.

@@ -4,6 +4,9 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- License: version 2.0.0 and later are now under the PolyForm Perimeter License 1.0.0, with an added
+  permission for compiled programs. You may use, change and share Flow for any purpose except
+  providing a product that competes with it. See `LICENSE` and `CONTRIBUTOR_TERMS.md`.
 - Compiler (C and MLIR backends): a generic struct is defined wherever generic code needs it. MLIR
   refused a program where only a generic function names one, as in `let b = make<f64>(2.5)`. C did
   not compile a generic struct whose field is another generic struct that the program had not named
