@@ -83,7 +83,7 @@ questions are in [Questions.md](../../docs/project/Questions.md).
 | --- | --- |
 | `@derive(http.Api)` on a `service` | `@derive(Url)` on a struct that holds the path fields |
 | `type Month = u8 where ...` rejects `quarter(13)` at compile time | A `distinct type` with a checked constructor. The literal is accepted, and the `match` keeps a `default` |
-| `Option<T>` | A struct with a `some` flag. Enums with payloads are in Flow, and `vault.flow` uses them |
+| `Option<T>`, `let .Some(d) = ... else` | `enum Option<T> { None, Some(T) }` declared in the file, read with a `match`. The standard library has no `Option` yet |
 | `all { }`, `race { }`, `race_ok { }`, `scope { fork { } }` | `tasks_run` with a rule. A task is a plan the runner executes |
 | `layer` with fields and parameters | A `capability` with its state in module statics |
 | `fails { IoError }` with `?` | A returned status |
