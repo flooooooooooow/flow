@@ -219,11 +219,15 @@ test tests/vault.flow::a locked balance never decreases ... FAILED (run, 0.625s)
 `prop_note` is silent on every other run of the block.
 
 A property runs 1,000 cases from seed 42, so two runs of `flow test` try the
-same inputs. `FLOW_TEST_SEED` and `FLOW_TEST_CASES` change both:
+same inputs. `--seed` and `--cases` change both:
 
 ```bash
-FLOW_TEST_SEED=7 FLOW_TEST_CASES=100000 flow test tests/vault.flow
+flow test --seed 7 --cases 100000 tests/vault.flow
 ```
+
+A failing property prints its seed, so `--seed` with that number runs the
+same cases again. `FLOW_TEST_SEED` and `FLOW_TEST_CASES` set the same two
+values, and an option wins over its variable.
 
 Three limits. The parameter is one `name: ptr<Tape>` on the header line. An
 `expect` is shrunk only when it starts a line of the block: one inside a
