@@ -87,13 +87,13 @@ state normally stays in ordinary values and pointers.
 
 ## Part 3: Native Flow effects
 
-Run native examples with `./flow`:
+Run native examples with `flow`:
 
 ```bash
-./flow run examples/effects/showcase.flow
-./flow run examples/effects/dependency_injection.flow
-./flow run examples/effects/state_effects.flow
-./flow run examples/effects/async_effects.flow
+flow run examples/effects/showcase.flow
+flow run examples/effects/dependency_injection.flow
+flow run examples/effects/state_effects.flow
+flow run examples/effects/async_effects.flow
 ```
 
 ### 3.1 Declare an effect
@@ -221,7 +221,7 @@ function greet(name: string) -> void with Logger {
 Compile with effect coverage checking:
 
 ```bash
-./flow tool compiler/scripts/flowc_emit.flow program.flow build/program.c
+flow tool compiler/scripts/flowc_emit.flow program.flow build/program.c
 ```
 
 A caller must then handle `Logger` or declare the requirement on its own signature.

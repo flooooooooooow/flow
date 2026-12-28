@@ -13,9 +13,9 @@ and the outputs `tools/flow_cli/gpu_report_out.flow`.
 ## Command
 
 ```text
-./flow gpu-report PROGRAM.flow [--chip NAME | --chip-file FILE]
+flow gpu-report PROGRAM.flow [--chip NAME | --chip-file FILE]
                   [--sample N] [--ulp N] [--measure] [--repeat N] [-o DIR]
-./flow gpu-report --calibrate [--repeat N]
+flow gpu-report --calibrate [--repeat N]
 ```
 
 PROGRAM is written as for `flow gpu-lower --run`: its `main()` is the CPU

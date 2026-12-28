@@ -65,10 +65,10 @@ buffers, with `@gpu` preprocess and postprocess kernels on those pointers.
 Both backends emit from the same source:
 
 ```bash
-./flow run examples/gpu/vgpu/mnist.flow
-./flow gpu examples/gpu/vgpu/mnist.flow
-./flow gpu --wgsl examples/gpu/vgpu/mnist.flow
-./flow gpu test --suite vgpu --all-backends
+flow run examples/gpu/vgpu/mnist.flow
+flow gpu examples/gpu/vgpu/mnist.flow
+flow gpu --wgsl examples/gpu/vgpu/mnist.flow
+flow gpu test --suite vgpu --all-backends
 ```
 
 See [GPU Memory](gpu-memory.md) for the underlying `GpuBuffer` ABI and

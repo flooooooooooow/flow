@@ -16,7 +16,7 @@ A formal mathematics library (**flow-verify**), separate from everyday Flow prog
 
 - **Claim Paths**: facts addressed by what they claim (`Nat/+.zero-right`), not invented snake_case names
 - **Stepped proofs**: every deductive move numbered and cited
-- **Book export**: `./flow doc bundle` → unified PDF proof book
+- **Book export**: `flow doc bundle` → unified PDF proof book
 - **Mathlib roadmap**: phased plan toward Mathlib-scale coverage ([mathlib-equivalence-toc](../language/mathlib-equivalence-toc.md))
 
 Browse the full [proof catalog](flow-verify-catalog.md) or read the [package overview](flow-verify.md).
@@ -32,8 +32,8 @@ core-Flow regression.
 ## Adding a third-party package
 
 1. Place sources under `lib/<name>/`, `registry/packages/<name>/`, or an external git repo
-2. Add a `flow.toml` and run `./flow publish` (or `./flow publish --git … --tag …`)
+2. Add a `flow.toml` and run `flow publish` (or `flow publish --git … --tag …`)
 3. Add a page under `docs/third-party/<name>.md` and link it here
 4. Run `./scripts/build_wiki.py` before deploy
 
-Install for consumers: `./flow add <name>`. See [package-registry.md](../project/package-registry.md).
+Install for consumers: `flow add <name>`. See [package-registry.md](../project/package-registry.md).

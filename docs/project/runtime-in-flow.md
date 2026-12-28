@@ -44,8 +44,8 @@ Thin forever C: `flow_rt_support.c`, `flow_rt_task_store.c`, `flow_rt_fiber_asyn
 
 ## Build
 
-`./flow` transpiles `lib/runtime/*.flow` with `--c --library --lenient` and links them
-into every binary. `FLOW_SKIP_AUDIO_STUB=1` when `./flow audio` links miniaudio.
+`flow` transpiles `lib/runtime/*.flow` with `--c --library --lenient` and links them
+into every binary. `FLOW_SKIP_AUDIO_STUB=1` when `flow audio` links miniaudio.
 
 ## Phase 3: push the boundary (planned)
 
@@ -92,9 +92,9 @@ Metal/Cocoa/SDL, miniaudio device, CPython embed.
 ## Gates
 
 ```bash
-./flow test-runtime tests/runtime/test_{threaded_async,fiber_async,parallel_for,concurrent_channels}.flow
-./flow run examples/concurrency/{cont_demo,http_routed,fiber_netpoll,http_hello}.flow
-./flow run examples/crypto/runtime_sha256.flow
-./flow run examples/ml/tape_mul.flow
-FLOW_CFLAGS='-O2' ./flow run benchmarks/concurrency/chan_pingpong_fiber.flow
+flow test-runtime tests/runtime/test_{threaded_async,fiber_async,parallel_for,concurrent_channels}.flow
+flow run examples/concurrency/{cont_demo,http_routed,fiber_netpoll,http_hello}.flow
+flow run examples/crypto/runtime_sha256.flow
+flow run examples/ml/tape_mul.flow
+FLOW_CFLAGS='-O2' flow run benchmarks/concurrency/chan_pingpong_fiber.flow
 ```

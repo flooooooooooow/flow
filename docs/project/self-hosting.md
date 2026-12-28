@@ -23,7 +23,7 @@ Python remains acceptable for **tooling** (wiki build, LSP glue, benches) until 
 | Bit-identical AST with Python | Behavioral parity on the supported subset is enough |
 | Porting MLIR/JIT in phase 1 | C backend first; MLIR stays Python/host optional |
 | Porting every DSL day one | Dynamics / shaders / verify can stay host expanders until Stage-B |
-| Deleting Python overnight | Dual-run until `./flow` defaults to `flowc` and CI is green |
+| Deleting Python overnight | Dual-run until `flow` defaults to `flowc` and CI is green |
 
 ---
 
@@ -35,7 +35,7 @@ Python remains acceptable for **tooling** (wiki build, LSP glue, benches) until 
 | Flow-written bootstrap | `compiler/`: lexer, parser, AST arena, Stage-A cgen/jsgen/fmt, typecheck, multi-file bundle, self-emit fixed-point scripts |
 | Can `flowc` compile `flowc` end-to-end? | **Yes, for the Stage-A subset the compiler is written in.** All 17 modules of `compiler/src` bundle-emit C that `cc` accepts with zero diagnostics; the resulting binary passes flowc's own self-tests and reproduces itself for three generations ([`self_host_full.flow`](../../compiler/scripts/self_host_full.flow)) |
 | Getting a compiler with no Python | `./compiler/scripts/bootstrap_from_c.sh`: `cc` on the checked-in [`compiler/bootstrap/flowc_stage_a.c`](../../compiler/bootstrap/flowc_stage_a.c) |
-| Entry | `./flow run examples/...` (flowc host) · `./flow run compiler/src/main.flow` for the Flow source directly |
+| Entry | `flow run examples/...` (flowc host) · `flow run compiler/src/main.flow` for the Flow source directly |
 
 Detail: [`compiler/README.md`](../../compiler/README.md).
 
@@ -57,7 +57,7 @@ Every backend is a module of `compiler/src`:
 ### Language suite
 
 The `.flow` files in `tests/lang/` are the language regression target. Run
-them with `./flow test-lang`. The C output goldens are `./flow tool tests/cgen/run.flow`.
+them with `flow test-lang`. The C output goldens are `flow tool tests/cgen/run.flow`.
 The bare bootstrap loop over `tests/lang/` (no runtime libraries linked) is
 in [`AGENTS.md`](../../AGENTS.md#bootstrap-suite), with its current count and
 the remaining failures.
@@ -96,7 +96,7 @@ Bootstrap ladder (classic):
 1. **Gen0**: `cc` builds `flowc` from the checked-in `compiler/bootstrap/flowc_stage_a.c`. (Before that C existed, Gen0 came from the Python compiler.)  
 2. **Gen1**: Gen0 `flowc` compiles `compiler/src` → C → binary  
 3. **Gen2**: Gen1 re-emits; `cmp` fixed-point with Gen1  
-4. **Cutover**: `./flow` invokes GenN `flowc` for every C command. The Python C backend is retired
+4. **Cutover**: `flow` invokes GenN `flowc` for every C command. The Python C backend is retired
 
 ---
 
@@ -105,7 +105,7 @@ Bootstrap ladder (classic):
 ### Phase A: Land & CI the bootstrap  *(near-term)*
 
 - Merge `compiler/` + Stage-A scripts onto `main`.
-- CI job: `./flow tool compiler/scripts/roundtrip.flow` (and self-emit when stable).
+- CI job: `flow tool compiler/scripts/roundtrip.flow` (and self-emit when stable).
 - Document supported subset vs Python gaps in `compiler/README.md` (keep honest).
 
 **Exit:** green CI roundtrip on every PR that touches `compiler/` or C codegen.
@@ -167,9 +167,9 @@ result back through `strcmp`/`strlen`).
 Since then flowc has gained generics, effects, the Field and dynamics DSLs,
 flow blocks and the shader DSL, and it is now the only C compiler.
 
-### Phase C: `flowc` replaces Python for `./flow run|build`  *(done: hard cutover)*
+### Phase C: `flowc` replaces Python for `flow run|build`  *(done: hard cutover)*
 
-- Thin `./flow` shim. `FLOW_HOST=flowc` is the only value; `auto` is treated
+- Thin `flow` shim. `FLOW_HOST=flowc` is the only value; `auto` is treated
   as flowc, and `python` stops with an error pointing to flowc.
   `FLOWC_BIN=<path>` picks a flowc binary.
 - Resolve driver via `compiler/scripts/ensure_flowc.flow`, which builds flowc
@@ -178,7 +178,7 @@ flow blocks and the shader DSL, and it is now the only C compiler.
 - CI: after `roundtrip.flow`, smoke `FLOW_HOST=flowc` on Stage-A basics.
 - Example and benchmark jobs run on flowc.
 
-**Exit:** default `./flow run examples/basics/hello_world.flow` does not import `src/flow/parser.py`. ✅
+**Exit:** default `flow run examples/basics/hello_world.flow` does not import `src/flow/parser.py`. ✅
 
 ### Phase D: Retire Python from the compile path  *(done)*
 
@@ -193,7 +193,7 @@ flow blocks and the shader DSL, and it is now the only C compiler.
 
   ```bash
   ./compiler/scripts/bootstrap_from_c.sh
-  ./flow run examples/basics/fibonacci.flow    # exit 55
+  flow run examples/basics/fibonacci.flow    # exit 55
   ```
 
   Verified with `python` and `python3` replaced by shims that exit 127 and log
@@ -221,7 +221,7 @@ flow blocks and the shader DSL, and it is now the only C compiler.
 | `benchmarks/baselines/python/` | benchmark subjects that measure CPython and NumPy; Flow and bash harnesses run them and skip them when there is no python3 |
 | `examples/interop/python/` | the Python modules Flow programs call through `lib/stdlib/python_embed.flow` |
 
-No other tracked `.py` file exists. `./flow tool python_ratchet` excludes only
+No other tracked `.py` file exists. `flow tool python_ratchet` excludes only
 those two directories (and vendored trees) and fails on any other `.py`.
 
 `flow check`, `flow analyze`, `flow fir-g`, `flow gpu`, `flow dap`, `flow bpf`,
@@ -246,7 +246,7 @@ from the Python version it replaced.
   `flowc-v*` tags: linux + macos, self-compile audit, fixed point, package,
   unpack and use the archive as a user would, publish with checksums.
 - **Done (#695):** the `flow` command is a Flow program,
-  [`tools/flow_cli`](../../tools/flow_cli/main.flow). `./flow` is a POSIX sh
+  [`tools/flow_cli`](../../tools/flow_cli/main.flow). `flow` is a POSIX sh
   stub that builds it from the bootstrap C with `cc` on first use and execs
   it. The 4,311-line bash `flow-driver` is deleted; `tests/cli/run.flow` holds
   the CLI to goldens recorded from it.
@@ -282,7 +282,7 @@ from the Python version it replaced.
 ## Success metrics
 
 1. Three consecutive generation fixed-points: ✅ `self_host_full.flow`, in roundtrip and CI.
-2. Default `./flow` host is `flowc` for ≥90% of `examples/STATUS.md` pass set: ✅ flowc is the only C host, and on the corpus it matches the retired Python backend on 98.5% of programs with `main()`.
+2. Default `flow` host is `flowc` for ≥90% of `examples/STATUS.md` pass set: ✅ flowc is the only C host, and on the corpus it matches the retired Python backend on 98.5% of programs with `main()`.
 3. No Python import on the hot path of `flow build`: ✅ proven with `python`/`python3` shimmed to exit 127.
 4. Contributors edit `compiler/src/*.flow` for language bugs: ongoing (the Python compiler under `src/flow/` is deleted).
 

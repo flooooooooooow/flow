@@ -111,7 +111,7 @@ Compiled programs include an opt-in allocator profile (#740). See
 map, per-site attribution and stack/arena promotion counters.
 
 It is dormant unless `FLOW_MEM_PROFILE` is set to a non-empty value other
-than `0` when the process starts. `./flow tool bench_harness` sets
+than `0` when the process starts. `flow tool bench_harness` sets
 `FLOW_MEM_PROFILE` and `FLOW_MEM_PROFILE_OUT` so the #728 schema records
 allocation fields without rewriting workload sources.
 

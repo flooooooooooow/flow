@@ -9,7 +9,7 @@ leaves `@rt_safe` regions excluded.
 ## Tool
 
 ```
-./flow tool fir_net [--json] [--args A,B] [--capacity N] [--max-steps N] PROGRAM.flow FUNCTION
+flow tool fir_net [--json] [--args A,B] [--capacity N] [--max-steps N] PROGRAM.flow FUNCTION
 ```
 
 Without `--args` the tool reports whether FUNCTION is inside the subset. With
@@ -38,7 +38,7 @@ Church zero is an internally looped auxiliary that the reducer rejects.
 ## Differential evidence
 
 `tests/scripts/fir_net.flow` runs every case through the tool and through the
-C backend, and through the MLIR backend where `./flow mlir-lower --tools`
+C backend, and through the MLIR backend where `flow mlir-lower --tools`
 works. The 36 cases cover sums, a parameter used three times, products of two
 parameters, products with a literal, nested sums and products, and a function
 with no parameters. For every case the decoded net value equals the C value,
@@ -54,7 +54,7 @@ seed produces 40 expressions over + and * on up to three parameters and
 literals 1 to 6, with at most 1500 as the expected value. Each product has one
 leaf factor. The test writes the functions to a scratch file and compares four
 values per case: the generator's own evaluation, the decoded net value, the C
-backend value and, where `./flow mlir-lower --tools` works, the MLIR value. All
+backend value and, where `flow mlir-lower --tools` works, the MLIR value. All
 40 agree, so this run found no disagreement. The same test checks that a
 literal of 4097, a product by zero and two products of computed factors exit 3
 with the reasons `literal_too_large`, `zero_not_representable` and
@@ -129,11 +129,11 @@ every quantity, so no counter was added and the tool is unchanged.
 
 Setup: commit d9c77ea36 (main), Apple M4 Max, 14 cores, macOS 26.2,
 single-threaded run of the prebuilt tool binary
-(`./flow tool --path fir_net`) with the default `--capacity 200000`. The load
+(`flow tool --path fir_net`) with the default `--capacity 200000`. The load
 average at the start was 4.0 (1 minute), and 3.7 at the end, below the limit
 of 20 set for these runs. Each wall time is the median of 5 runs. The
 fixtures are `tests/scripts/fixtures/fir_net/measure.flow`; the C side is the
-same fixture with a `main` that prints the result, built by `./flow compile`
+same fixture with a `main` that prints the result, built by `flow compile`
 and run as a native binary.
 
 | Case | value | built | allocated | rewrites | rounds | max width | peak live | final live | direct binops | unary increments |

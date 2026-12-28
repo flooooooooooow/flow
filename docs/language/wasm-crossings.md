@@ -49,10 +49,10 @@ Flow runtime are unchanged; only the link line differs.
 Build it with:
 
 ```
-./flow wasm examples/wasm/parallel_sum.flow --threads --workers 8
+flow wasm examples/wasm/parallel_sum.flow --threads --workers 8
 ```
 
-which is `./flow tool wasm_crossings threads`. It compiles the program twice from one
+which is `flow tool wasm_crossings threads`. It compiles the program twice from one
 source: once with `-pthread`, once without, and writes both plus the page into
 `site/wasm-crossings/threads/`.
 
@@ -187,12 +187,12 @@ same walk. There is no LLVM, no SPIR-V and
 no vendor compiler in between, so adding a shading language costs one file.
 
 ```
-./flow gpu lib/stdlib/gpu_kernels.flow           # Metal, as before
-./flow gpu lib/stdlib/gpu_kernels.flow --wgsl    # WGSL, same AST
-./flow gpu test --suite vgpu --all-backends      # exact-pixel / numerical corpus
+flow gpu lib/stdlib/gpu_kernels.flow           # Metal, as before
+flow gpu lib/stdlib/gpu_kernels.flow --wgsl    # WGSL, same AST
+flow gpu test --suite vgpu --all-backends      # exact-pixel / numerical corpus
 ```
 
-`./flow tool wasm_crossings gpu` builds the demo. It takes one Flow file and produces
+`flow tool wasm_crossings gpu` builds the demo. It takes one Flow file and produces
 two things from it:
 
 * a `.wgsl` per `@gpu` function, plus a small JSON reflection (binding indices,
@@ -302,8 +302,8 @@ subprotocol, and every `send`/`recv` becomes a binary WebSocket frame. Flow's
 this maps onto.
 
 ```
-./flow tool ws_echo_relay --port 9505 --tcp-port 9506
-./flow tool wasm_crossings sockets
+flow tool ws_echo_relay --port 9505 --tcp-port 9506
+flow tool wasm_crossings sockets
 ```
 
 ### The constraint people trip over
@@ -314,7 +314,7 @@ speak arbitrary TCP could port-scan your intranet. Whatever is on the far end
 has to speak WebSocket. This is a browser security rule and it is not a Flow
 limitation; the same wall stops every language.
 
-`./flow tool ws_echo_relay` is the far end. It runs the Flow program in
+`flow tool ws_echo_relay` is the far end. It runs the Flow program in
 `scripts/tools/ws_echo_relay`, written on libc sockets so the demo has no
 dependencies: an HTTP upgrade handshake (SHA-1 and base64 from
 `scripts/tools/lib/digest.flow`), a frame codec, and an echo. It also serves
@@ -379,13 +379,13 @@ file. Three backends matter:
 | preload | `emcc --preload-file` packs a host directory into a `.data` blob | read-only, present before `main()` |
 
 ```
-./flow wasm examples/wasm/fs_counter.flow --fs idbfs
-./flow wasm examples/wasm/fs_preload.flow --fs memfs --preload examples/wasm/data@/data
+flow wasm examples/wasm/fs_counter.flow --fs idbfs
+flow wasm examples/wasm/fs_preload.flow --fs memfs --preload examples/wasm/data@/data
 
 # Same preload without the MEMFS/IDBFS crossing page, works for --backend=c|mlir:
-./flow wasm examples/wasm/hello_wasm.flow --backend=mlir \
+flow wasm examples/wasm/hello_wasm.flow --backend=mlir \
   --preload examples/wasm/data@/data --out build/wasm/hello-preload
-./flow tool wasm_crossings fs         # builds all three demos and the page
+flow tool wasm_crossings fs         # builds all three demos and the page
 ```
 
 ### The constraints people trip over
@@ -622,5 +622,5 @@ join(100)+join(101)+join(102) = 3039 (expect 1003+1013+1023 = 3039)
 
 Strict round-robin (every task's step `k` lands before any step `k+1`) with
 `main returned 0` and zero console errors. The same binary shape runs
-identically under node and natively (`./flow run`, M:1 pinned). The demo's
+identically under node and natively (`flow run`, M:1 pinned). The demo's
 pass gate is the join sum; the trace is the interleaving proof.

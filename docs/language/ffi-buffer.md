@@ -89,7 +89,7 @@ path inside the handoff helpers.
 
 Crossing into C has a fixed call cost. For an `O(1)` buffer handoff that
 cost does not grow with `len`. Measure the live break-even with
-`./flow run benchmarks/micro/ffi_breakeven.flow` and read
+`flow run benchmarks/micro/ffi_breakeven.flow` and read
 [ffi-boundary-audit.md](ffi-boundary-audit.md). Batch into one contiguous
 view when the element type and stride already match.
 

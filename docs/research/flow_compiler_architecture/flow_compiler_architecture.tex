@@ -179,7 +179,7 @@ lines, of which roughly $7.3\times 10^4$ are Flow and $3.4\times 10^4$ are the
 Python compiler), the toolchain comprises:
 
 \begin{itemize}[leftmargin=*,itemsep=0.2em]
-  \item \textbf{CLI host} --- the \texttt{./flow} shell entry point, which
+  \item \textbf{CLI host} --- the \texttt{flow} shell entry point, which
         configures \texttt{PYTHONPATH}, discovers optional LLVM tools, and
         dispatches \texttt{run}, \texttt{compile}, graphics, audio, shader,
         and test commands.
@@ -405,7 +405,7 @@ same portable C semantics as native builds.
 \subsection{Fill shaders}
 
 Fill-shader modules are a separate surface language compiled by
-\texttt{shader\_codegen} / \texttt{./flow shader} to Metal fragment entry
+\texttt{shader\_codegen} / \texttt{flow shader} to Metal fragment entry
 points. They are intentionally not forced through the host Flow C pipeline as
 ordinary functions; the module resolver isolates them so the core language does
 not absorb shading grammar.
@@ -520,7 +520,7 @@ Stage-A.
 
 The documented plan proceeds by landing Stage-A in CI, closing the subset gap
 until \texttt{flowc} can compile its own sources without escape hatches,
-switching \texttt{./flow} to prefer the Flow driver, and only then retiring
+switching \texttt{flow} to prefer the Flow driver, and only then retiring
 Python from the hot path~\cite{flow-selfhost}. Dual-run parity on tiered example
 corpora is the acceptance gate.
 
@@ -531,7 +531,7 @@ The repository maintains several validation layers that constrain architecture
 changes:
 
 \begin{itemize}[leftmargin=*]
-  \item unit and corpus tests (\texttt{./flow test}, including strict tiers);
+  \item unit and corpus tests (\texttt{flow test}, including strict tiers);
   \item example status tracking across hundreds of programs;
   \item Stage-A roundtrip and self-emit scripts;
   \item optional fuzz harnesses with crash regressions folded back as parser
@@ -612,15 +612,15 @@ The architecture described here corresponds to the open-source repository
 
 \begin{lstlisting}[basicstyle=\ttfamily\scriptsize]
 # Production path
-./flow run examples/basics/hello_world.flow
-./flow compile examples/effects/showcase.flow
+flow run examples/basics/hello_world.flow
+flow compile examples/effects/showcase.flow
 
 # Stage-A roundtrip / self-host smokes (from repo root)
-./flow tool compiler/scripts/roundtrip.flow
-./flow tool compiler/scripts/stage_a_self_emit_g2.flow
+flow tool compiler/scripts/roundtrip.flow
+flow tool compiler/scripts/stage_a_self_emit_g2.flow
 
 # Dynamics surface
-./flow run examples/dynamics/ga_dsys_syntax.flow
+flow run examples/dynamics/ga_dsys_syntax.flow
 \end{lstlisting}
 
 Primary documentation sources mirrored in this paper:

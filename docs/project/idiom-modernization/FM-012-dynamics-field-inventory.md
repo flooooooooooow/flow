@@ -61,10 +61,10 @@ The generated API requires caller-controlled buffers and r. It does not infer ph
 
 | Command | Existing gate coverage | Execution in this slice |
 |---|---|---|
-| `./flow tool compiler/scripts/parity_dynamics_dsl.flow` | Fixtures against .expected/.error; corpus passthrough or mirrored expansion; GA example compiled and executed without Python | Not run |
-| `./flow tool compiler/scripts/parity_field_dsl.flow` | Native fixture goldens, passthrough, heat example, inline boundary and coefficient runtime checks | Not run |
-| `./flow tool doc_links` | Documentation link integrity | Pending PR CI |
-| `./flow tool script_refs` | Script reference integrity | Pending PR CI |
+| `flow tool compiler/scripts/parity_dynamics_dsl.flow` | Fixtures against .expected/.error; corpus passthrough or mirrored expansion; GA example compiled and executed without Python | Not run |
+| `flow tool compiler/scripts/parity_field_dsl.flow` | Native fixture goldens, passthrough, heat example, inline boundary and coefficient runtime checks | Not run |
+| `flow tool doc_links` | Documentation link integrity | Pending PR CI |
+| `flow tool script_refs` | Script reference integrity | Pending PR CI |
 
 The dynamics gate's end-to-end build explicitly sets `FLOWC_TYPECHECK=0` (script lines 251–256, rationale #988). Do not claim that this proves fully typechecked native bundle support. The field gate intentionally differs from the historical Python expander on corrected multiplier fixtures (script lines 20–22); its independent coefficient runtime gate is at 244–277. The language test `tests/lang/test_dynamics_dsl.flow` evaluates comment and namespace helpers. It does not evaluate numerical state-space semantics.
 

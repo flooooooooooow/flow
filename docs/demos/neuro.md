@@ -22,23 +22,23 @@ when v reaches 30.0 {
 Run any complete example natively:
 
 ```bash
-./flow gfx examples/neuro/<name>.flow
+flow gfx examples/neuro/<name>.flow
 ```
 
 Record one headlessly, no display needed:
 
 ```bash
-./flow record examples/neuro/hodgkin_huxley.flow \
+flow record examples/neuro/hodgkin_huxley.flow \
   --frames 120 --skip 2 --gif docs/demos/neuro/hodgkin_huxley.gif
 ```
 
 Regenerate every GIF on this page:
 
 ```bash
-./flow tool record_demos --group neuro
+flow tool record_demos --group neuro
 ```
 
-`./flow run` does not link a graphics backend, so it cannot build these; use
+`flow run` does not link a graphics backend, so it cannot build these; use
 `record` for the headless run and `gfx` for the window. The measurements are
 all made before the window opens and do not depend on how many frames are
 recorded.
@@ -74,7 +74,7 @@ recorded.
 
 `runtime/gfx_record.c` plus `lib/runtime/gfx_record.flow` implement the same API
 as the windowed backends, drawing into an off-screen buffer and writing each
-presented frame as a PPM. `./flow tool record_demos` then assembles the frames
+presented frame as a PPM. `flow tool record_demos` then assembles the frames
 into the GIFs on this page with nearest-neighbour downscaling and a shared
 palette, the same path used for the morphogenesis gallery.
 

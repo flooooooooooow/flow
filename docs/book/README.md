@@ -17,7 +17,7 @@ compiler written in Flow:
 
 | Compiler | Invocation | Use in this book |
 |---|---|---|
-| flowc | `./flow run file.flow` | The full language, including pipelines and evolution blocks |
+| flowc | `flow run file.flow` | The full language, including pipelines and evolution blocks |
 
 Earlier editions had a second, Python-hosted C compiler. It is retired.
 

@@ -58,4 +58,4 @@ Conclusion: algebraic residuals, index-1 DAE and MNA are **not** language featur
 
 - Evidence gathered by reading `lib/stdlib/circuit.flow` header, `examples/circuits/README.md`, `lib/stdlib/autodiff.flow` header, and searching `compiler/src/` for algebraic/equation/residual/constraint surfaces (none found) at `2168bdcbb`.
 - No `compiler/src/` or generated files changed.
-- Planned repo gates before PR: `./flow tool doc_links`, `./flow tool script_refs`.
+- Planned repo gates before PR: `flow tool doc_links`, `flow tool script_refs`.

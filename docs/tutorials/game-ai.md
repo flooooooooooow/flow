@@ -15,9 +15,9 @@ baseline on the same environment seeds, and exits 0 only if the trained agent
 wins by a wide margin. They double as regression tests.
 
 ```bash
-./flow run examples/ai/q_snake.flow       # tabular Q-learning
-./flow run examples/ai/ga_flappy.flow     # neuroevolution
-./flow run examples/ai/policy_pong.flow   # policy gradients
+flow run examples/ai/q_snake.flow       # tabular Q-learning
+flow run examples/ai/ga_flappy.flow     # neuroevolution
+flow run examples/ai/policy_pong.flow   # policy gradients
 ```
 
 All randomness comes from one deterministic LCG (`ai_seed`), so two runs of a

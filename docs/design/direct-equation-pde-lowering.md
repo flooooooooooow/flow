@@ -89,7 +89,7 @@ Select deterministically by typed equation class, grid/boundary facts,
 numerical method and *target-specific* registered backend capability.
 The companion standalone Flow tool implements the first selection table
 and stage counts. It performs neither AST inference nor numerical execution. Run
-`./flow tool tools/equation_plan/main.flow` to execute its checks.
+`flow tool tools/equation_plan/main.flow` to execute its checks.
 
 For explicit RK4, solve the constraint using the current stage vorticity
 at all four stages before evaluating the stage RHS. Reusing ψ from the
@@ -158,7 +158,7 @@ selection rule and counts of coupled RK stages with eight positive and
 negative checks. It consumes pre-established facts rather than source syntax.
 It deliberately does not claim parser, solver, compiler or GPU
 implementation. The reference runs with
-`./flow tool tools/equation_plan/main.flow`; all eight checks pass, as do the
+`flow tool tools/equation_plan/main.flow`; all eight checks pass, as do the
 repository page gates (wiki nav, links, doc examples, tool layout) for this
 design page. The four implementation workstreams above stay open until
 executable end-to-end evidence exists.

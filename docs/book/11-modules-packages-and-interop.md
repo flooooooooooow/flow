@@ -55,10 +55,10 @@ local_dsp = { path = "../local_dsp" }
 Typical project operations are:
 
 ```bash
-./flow init meter
+flow init meter
 cd meter
-../flow pkg install
-../flow build
+flow pkg install
+flow build
 ```
 
 Resolved dependencies are recorded in `flow.lock`.
@@ -80,9 +80,9 @@ An extern declaration gives Flow a signature for a symbol supplied by C or the p
 flowc supports `@cImport(...)`, `@cInclude(...)`, `extern type`, and `@cEmbed(...)`. These features require real header/native context, so their authoritative executable examples are the tests rather than isolated fragments:
 
 ```bash
-./flow run tests/lang/test_c_import_auto.flow
-./flow run tests/lang/test_extern_type.flow
-./flow run tests/lang/test_c_embed.flow
+flow run tests/lang/test_c_import_auto.flow
+flow run tests/lang/test_extern_type.flow
+flow run tests/lang/test_c_embed.flow
 ```
 
 `@cEmbed` is an explicit unsafe escape hatch and should remain small and separately reviewed.
@@ -92,8 +92,8 @@ flowc supports `@cImport(...)`, `@cInclude(...)`, `extern type`, and `@cEmbed(..
 Flow closures use ordinary function types such as `(i32) -> i32`. Raw C callbacks use `cfn(...) -> ...`. The dynamic-loading and `qsort` examples exercise the complete ABI context:
 
 ```bash
-./flow run tests/lang/test_dlopen.flow
-./flow run tests/lang/test_qsort.flow
+flow run tests/lang/test_dlopen.flow
+flow run tests/lang/test_qsort.flow
 ```
 
 ## 11.8 Stable exports
@@ -111,17 +111,17 @@ flowc emits every exported function under its plain name. It can also emit
 versioned ABI aliases when compiling a library:
 
 ```bash
-./flow tool compiler/scripts/flowc_emit.flow --library --export add --export scale library.flow build/library.c
+flow tool compiler/scripts/flowc_emit.flow --library --export add --export scale library.flow build/library.c
 ```
 
 ## 11.9 Native project sources
 
-A project manifest may name C, C++, Objective-C, libraries, include paths, and frameworks. Use `./flow build-native` and `./flow run-native` when a package wraps a native system library.
+A project manifest may name C, C++, Objective-C, libraries, include paths, and frameworks. Use `flow build-native` and `flow run-native` when a package wraps a native system library.
 
 ## 11.10 Python wheel target
 
 ```bash
-./flow python mathlib.flow --name mathlib --version 0.1.0
+flow python mathlib.flow --name mathlib --version 0.1.0
 ```
 
 The target compiles Flow through C into a CPython extension and wheel. Supported boundary types are intentionally narrower than the full language surface.

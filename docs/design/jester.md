@@ -60,7 +60,7 @@ secrecy. Long-term signing secrets are never embedded in client binaries.
 The first slice sits entirely on top of the existing recognition-SSA
 certificate model. It adds no new language syntax, no public API change, and
 nothing to the flowc bundle. Every piece is a new file verified by
-`./flow test-lang` or `./flow tool`, so the bootstrap C is untouched. It
+`flow test-lang` or `flow tool`, so the bootstrap C is untouched. It
 covers the Jester matrix J01 through J18 as owned fixtures and a verdict
 harness, and the #1980 symbol-obfuscation foundation.
 
@@ -146,7 +146,7 @@ Owned, synthetic fixtures under `tests/lang/`:
 - `test_jester_watermark.flow`. Watermark recovery under one flip, customer
   distinction, and refusal to misattribute under heavy tampering.
 
-Harness: `./flow tool jester_eval` prints a machine-readable per-property
+Harness: `flow tool jester_eval` prints a machine-readable per-property
 verdict table and exits nonzero if any property misses its expected verdict.
 
 ## Delivery order

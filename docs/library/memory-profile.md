@@ -14,7 +14,7 @@ and is not implemented by these counters.
 When enabled, the program writes a report at exit to stderr, or to the file
 named by `FLOW_MEM_PROFILE_OUT`.
 
-`./flow tool bench_harness` sets both variables for every measured subject,
+`flow tool bench_harness` sets both variables for every measured subject,
 so the #728 schema records `allocations`, `heap_bytes`, `peak_live_heap`,
 `temp_bytes`, `copies`, `copy_count` and `median_rss_kb` without rewriting workload
 sources.

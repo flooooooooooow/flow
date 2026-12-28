@@ -11,7 +11,7 @@ The command is `tools/flow_cli/gpu_tune.flow`. The example is
 ## Command
 
 ```text
-./flow gpu-tune SPEC [--chip NAME | --chip-file FILE] [--measure]
+flow gpu-tune SPEC [--chip NAME | --chip-file FILE] [--measure]
                 [--top K|all] [--repeat N] [--sample N] [--fresh] [-o DIR]
 ```
 

@@ -6,7 +6,7 @@ for runtime pieces it never uses.
 
 ## What `flow compile` links
 
-`./flow compile` (and `./flow run` on the C backend) emit C with flowc and
+`flow compile` (and `flow run` on the C backend) emit C with flowc and
 link against the Flow runtime archive. The archive still contains optional
 pieces :  Python embedding, the Metal GPU shim, OpenSSL, OpenMP :  so a program
 that calls them keeps working.
@@ -30,7 +30,7 @@ do no Flow-specific work before `main`.
 
 ## Measuring startup
 
-`./flow tool compile_bench` times flowc emit, the C toolchain and the
+`flow tool compile_bench` times flowc emit, the C toolchain and the
 program run. Each JSON row is machine-readable (`run_ms`, `bin_bytes`,
 cold/warm totals, and when the compiler supports it, per-phase
 `FLOWC_PROFILE` fields).
@@ -41,13 +41,13 @@ source to `--python-code`. Each row then also reports `python_ms` and
 values under 100 mean Flow was faster):
 
 ```
-./flow tool compile_bench --repeat 5 --python-code 'print("Hello, world!")' \
+flow tool compile_bench --repeat 5 --python-code 'print("Hello, world!")' \
     examples/basics/hello_world.flow
 ```
 
 `--python-code` without a following argument exits 2.
 
-The #728 cross-harness (`./flow tool bench_harness`) has a `cold/` suite
+The #728 cross-harness (`flow tool bench_harness`) has a `cold/` suite
 (hello world, tiny arithmetic, file transform, JSON-like parse/format, CLI
 one-shot) with CPython twins under `benchmarks/baselines/python/cross_harness`.
 

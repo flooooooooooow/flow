@@ -294,8 +294,8 @@ to 120 channel values allowed to exceed it.
 
 A program that imports `stdlib/gpu_live.flow` links the host through the Flow
 runtime archive, which compiles `runtime/gpu_metal_host.m` with `-fobjc-arc`
-and adds the Metal, Foundation and QuartzCore frameworks. `./flow run`,
-`./flow gfx`, `./flow debug` and `./flow record` all do this. On a platform
+and adds the Metal, Foundation and QuartzCore frameworks. `flow run`,
+`flow gfx`, `flow debug` and `flow record` all do this. On a platform
 without Metal, `runtime/gpu_metal_host_stub.c` links and `gl_available()` is
 false. Window presentation uses `flow_gfx_set_layer`, `flow_gfx_view_info` and
 `flow_gfx_pixels` from `runtime/gfx_macos.m`, found with `dlsym`, so a program
@@ -304,22 +304,22 @@ without a window links without Cocoa.
 ## Commands
 
 ```text
-./flow run tests/gpu_live/gl_compute.flow          compute, exact against the CPU
-./flow run tests/gpu_live/gl_render.flow           triangle and textured quad against a CPU rasteriser
-./flow run tests/gpu_live/gl_resident.flow         1020 frames, nothing allocated, memory flat
-./flow run tests/gpu_live/gl_headless.flow         no window: compute and a no-attachment pass
-./flow run tests/gpu_live/gl_fallback.flow         GPU forced off
-./flow gfx tests/gpu_live/gl_present.flow          hidden window, presentation and overlay
-FLOW_GL_REQUIRE=1 ./flow run tests/gpu_live/gl_compute.flow     fail instead of skip without a GPU
+flow run tests/gpu_live/gl_compute.flow          compute, exact against the CPU
+flow run tests/gpu_live/gl_render.flow           triangle and textured quad against a CPU rasteriser
+flow run tests/gpu_live/gl_resident.flow         1020 frames, nothing allocated, memory flat
+flow run tests/gpu_live/gl_headless.flow         no window: compute and a no-attachment pass
+flow run tests/gpu_live/gl_fallback.flow         GPU forced off
+flow gfx tests/gpu_live/gl_present.flow          hidden window, presentation and overlay
+FLOW_GL_REQUIRE=1 flow run tests/gpu_live/gl_compute.flow     fail instead of skip without a GPU
 
-BENCH_W=2880 BENCH_H=1800 BENCH_MODE=new ./flow gfx tests/gpu_live/bench_frame.flow
-BENCH_VISIBLE=1 BENCH_FRAMES=240 BENCH_W=2880 BENCH_H=1800 BENCH_MODE=new ./flow gfx tests/gpu_live/bench_frame.flow
-BENCH_W=2880 BENCH_H=1800 BENCH_MODE=headless ./flow gfx tests/gpu_live/bench_frame.flow
-BENCH_W=2880 BENCH_H=1800 BENCH_MODE=upload ./flow gfx tests/gpu_live/bench_frame.flow
-FLOW_REPO_ROOT=$PWD FLOW_GPU_BACKENDS=metal BENCH_MODE=old BENCH_W=2880 BENCH_H=1800 ./flow gfx tests/gpu_live/bench_frame.flow
+BENCH_W=2880 BENCH_H=1800 BENCH_MODE=new flow gfx tests/gpu_live/bench_frame.flow
+BENCH_VISIBLE=1 BENCH_FRAMES=240 BENCH_W=2880 BENCH_H=1800 BENCH_MODE=new flow gfx tests/gpu_live/bench_frame.flow
+BENCH_W=2880 BENCH_H=1800 BENCH_MODE=headless flow gfx tests/gpu_live/bench_frame.flow
+BENCH_W=2880 BENCH_H=1800 BENCH_MODE=upload flow gfx tests/gpu_live/bench_frame.flow
+FLOW_REPO_ROOT=$PWD FLOW_GPU_BACKENDS=metal BENCH_MODE=old BENCH_W=2880 BENCH_H=1800 flow gfx tests/gpu_live/bench_frame.flow
 
-./flow gfx examples/gpu/gpu_live_demo.flow
-GPU_LIVE_OUT=frames GPU_LIVE_FRAMES=60 ./flow gfx examples/gpu/gpu_live_demo.flow
+flow gfx examples/gpu/gpu_live_demo.flow
+GPU_LIVE_OUT=frames GPU_LIVE_FRAMES=60 flow gfx examples/gpu/gpu_live_demo.flow
 ```
 
 The tests print `SKIP` and exit 0 when there is no GPU, unless `FLOW_GL_REQUIRE=1`.

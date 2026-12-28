@@ -11,23 +11,23 @@ Domain README: [examples/planet](../../examples/planet/README.md).
 Run any example natively:
 
 ```bash
-./flow gfx examples/planet/planet_evidence.flow
+flow gfx examples/planet/planet_evidence.flow
 ```
 
 Record one headlessly, no display needed:
 
 ```bash
-./flow record examples/planet/planet_evidence.flow \
+flow record examples/planet/planet_evidence.flow \
   --frames 4 --out /tmp/pl
 ```
 
 Regenerate every GIF on this page:
 
 ```bash
-./flow tool record_demos --group planet
+flow tool record_demos --group planet
 ```
 
-`./flow run` does not link a graphics backend, so it cannot build these; use
+`flow run` does not link a graphics backend, so it cannot build these; use
 `record` for the headless run and `gfx` for the window. Measurements are made
 before the window opens and do not depend on how many frames are recorded.
 

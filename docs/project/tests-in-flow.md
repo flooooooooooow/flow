@@ -11,8 +11,8 @@ migration.
 
 The Python C backend is now retired, and flowc is the only C compiler. Python
 tests that drove the Python C backend are removed or rewritten against flowc.
-Language tests are `tests/lang` (`./flow test-lang`), and C output goldens are
-`tests/cgen` (`./flow tool tests/cgen/run.flow`). The inventory below records the files as
+Language tests are `tests/lang` (`flow test-lang`), and C output goldens are
+`tests/cgen` (`flow tool tests/cgen/run.flow`). The inventory below records the files as
 they were classified before the retirement.
 
 ## Classes
@@ -35,9 +35,9 @@ The pilot converts the clearest exit-code tests into seven .flow programs
 under tests/lang/. Each file header names the Python tests it supersedes.
 No Python tests were deleted. The harness runs them two ways:
 
-- `./flow test --strict --tier2` sweeps all git-tracked tests/**/*.flow,
+- `flow test --strict --tier2` sweeps all git-tracked tests/**/*.flow,
   so tests/lang/ is strict-transpiled and clang-checked automatically.
-- `./flow test-lang` transpiles each tests/lang/*.flow with --strict,
+- `flow test-lang` transpiles each tests/lang/*.flow with --strict,
   compiles it with clang, runs it, and fails on any nonzero exit.
 
 Strict rules for tests/lang/: no flow:lenient pragma, let mut for
@@ -72,7 +72,7 @@ logic.
 
 Batch 2 swept every file in tests/unit/ and tests/integration/ for tests
 that build a program and run it. Each .flow file below passes
-`./flow test-lang` and also compiles and exits with the expected code under
+`flow test-lang` and also compiles and exits with the expected code under
 the Stage-A compiler (compiler/build/flowc_bootstrap, bundle mode). The
 Python tests it names were deleted.
 
@@ -126,7 +126,7 @@ in test_counted_loop_rotation.py), comparisons against a Python reference
 (test_time_blocks.py rk4), and tool tests. The tool tests have since left
 Python: test_flow_run.py is now tests/flow_run/run.flow, and the gfx recorder,
 GIF encoder and other subprocess-only files are Flow programs under
-tests/scripts, run by `./flow test-scripts` (tests/scripts/run.flow).
+tests/scripts, run by `flow test-scripts` (tests/scripts/run.flow).
 
 ## Inventory: tests/unit/ (165 test files)
 

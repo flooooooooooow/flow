@@ -49,7 +49,7 @@ scalar loss function. Its examples and implementation define supported input.
 From the repository root:
 
 ```bash
-./flow tool grad c scripts/tools/grad/demo.flow f > build/grad_demo.c
+flow tool grad c scripts/tools/grad/demo.flow f > build/grad_demo.c
 clang -O2 build/grad_demo.c -lm -o build/grad_demo
 ./build/grad_demo 1.0 2.0
 ```
@@ -70,7 +70,7 @@ For the broader reading path, see
 ## 3. Loops over fixed-size arrays (`--wrt` and `--max-tape`)
 
 ```bash
-./flow tool grad flow loss.flow loss --wrt w --max-tape > loss_grad.flow
+flow tool grad flow loss.flow loss --wrt w --max-tape > loss_grad.flow
 ```
 
 The generated module keeps `for i in 0 to N` loops as loops and records the

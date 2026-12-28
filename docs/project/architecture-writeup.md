@@ -11,14 +11,14 @@ Flow is a classic front end with multiple back ends:
 1. **Parser** (`compiler/src/lexer.flow`, `compiler/src/parser.flow`) lexes and parses `.flow` source into an AST.
 2. **Type checking** (`compiler/src/typecheck.flow`) performs semantic checks and type inference in a mostly conventional static type system.
 3. **Lowering** chooses a backend:
-   - **C generator**: flowc (`compiler/src/cgen.flow`), the only C compiler and the default CPU path (`./flow run`, portable Clang/GCC). The Python `c_generator.py` is retired.
+   - **C generator**: flowc (`compiler/src/cgen.flow`), the only C compiler and the default CPU path (`flow run`, portable Clang/GCC). The Python `c_generator.py` is retired.
    - **MLIR generator** (`compiler/src/mlirgen.flow`): co-equal CPU path via `--backend=mlir` / `FLOW_CPU_BACKEND=mlir`, plus `mlir` / `mlir-run` / `jit`.
    - **Metal and WGSL codegen** (`tools/gpu/main.flow`, `flow gpu [--wgsl]`): the `@gpu` kernel path; fill shaders go through flowc (`compiler/src/shader_dsl.flow`).
    - **MLIR GPU + SPIR-V** (`compiler/src/mlirgen.flow`, `compiler/src/sem_gpu.flow`, `tools/flow_cli/gpu_passes.flow`): parallel cross-platform compute emit (`--mlir-gpu --emit-spirv`).
 
 The CLI (`flow`, the Flow program in `tools/flow_cli`) orchestrates these flows. CPU default remains **C**; MLIR links the same Flow runtime objects when used via `--backend=mlir` or `mlir-run`. GPU: Metal stays primary on Darwin; SPIR-V is emit-only until a Vulkan/MoltenVK loader lands.
 
-**WebAssembly:** `./flow wasm` accepts the same `--backend=c|mlir` switch. C path is Flow→C→emcc; MLIR path is Flow→MLIR→LLVM IR→emcc (browser stubs only, no Metal). See [docs/language/wasm.md](../language/wasm.md).
+**WebAssembly:** `flow wasm` accepts the same `--backend=c|mlir` switch. C path is Flow→C→emcc; MLIR path is Flow→MLIR→LLVM IR→emcc (browser stubs only, no Metal). See [docs/language/wasm.md](../language/wasm.md).
 
 ## 2. Language Surface and Type System
 
@@ -67,8 +67,8 @@ Autodiff is built into the standard library and language ecosystem rather than b
 MLIR is a **co-equal CPU backend**, not a replacement for C and not the whole story:
 
 - **Front end is independent** (Flow AST remains the source of truth).
-- **Default CPU path is C** (`./flow run`) for portability and self-host Stage-A.
-- **MLIR CPU path** (`./flow run --backend=mlir`, `FLOW_CPU_BACKEND=mlir`, `mlir-run`, `jit`) links the same Flow runtime and covers arith, control flow, structs, enums, module statics, non-capturing lambdas, and effect vtables.
+- **Default CPU path is C** (`flow run`) for portability and self-host Stage-A.
+- **MLIR CPU path** (`flow run --backend=mlir`, `FLOW_CPU_BACKEND=mlir`, `mlir-run`, `jit`) links the same Flow runtime and covers arith, control flow, structs, enums, module statics, non-capturing lambdas, and effect vtables.
 - **GPU is dual**: Metal/WGSL for Apple/WebGPU; MLIR GPU dialect → SPIR-V as the parallel cross-platform emit target.
 
 This split keeps portable C as the default while letting MLIR own opt/JIT and SPIR-V compute emit without retiring either path.

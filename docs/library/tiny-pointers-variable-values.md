@@ -316,7 +316,7 @@ tiny pointers. The demo implements the matching constructions.)
 ## Run it
 
 ```bash
-./flow run examples/systems/tiny_pointers.flow
+flow run examples/systems/tiny_pointers.flow
 ```
 
 Exit code 0 = PASS. Every phase (including the variable-value dictionary, its

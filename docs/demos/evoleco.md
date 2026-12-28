@@ -15,23 +15,23 @@ loop that steps it. The domain README lives at
 Run any example natively:
 
 ```bash
-./flow gfx examples/evoleco/<name>.flow
+flow gfx examples/evoleco/<name>.flow
 ```
 
 Record one headlessly, no display needed:
 
 ```bash
-./flow record examples/evoleco/wright_fisher.flow \
+flow record examples/evoleco/wright_fisher.flow \
   --frames 120 --skip 2 --gif docs/demos/evoleco/wright_fisher.gif
 ```
 
 Regenerate every GIF on this page:
 
 ```bash
-./flow tool record_demos --group evoleco
+flow tool record_demos --group evoleco
 ```
 
-`./flow run` does not link a graphics backend, so it cannot build these; use
+`flow run` does not link a graphics backend, so it cannot build these; use
 `record` for the headless run and `gfx` for the window. The measurements are
 all made before the window opens and do not depend on how many frames are
 recorded.

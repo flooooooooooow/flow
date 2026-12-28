@@ -9,7 +9,7 @@ same shape.
 ## Flags
 
 ```
-./flow tool compiler/scripts/flowc_emit.flow --export foo --export bar prog.flow prog.c
+flow tool compiler/scripts/flowc_emit.flow --export foo --export bar prog.flow prog.c
 FLOWC_EXPORT="foo,bar" FLOWC_IN=prog.flow FLOWC_OUT=prog.c flowc
 ```
 
@@ -48,7 +48,7 @@ overload-resolution changes.
 hand-written `extern "C"` block or C headers:
 
 ```
-./flow tool compiler/scripts/flowc_emit.flow --rust-ffi --export add prog.flow prog.rs
+flow tool compiler/scripts/flowc_emit.flow --rust-ffi --export add prog.flow prog.rs
 FLOWC_EMIT=rust-ffi FLOWC_EXPORT="add" FLOWC_IN=prog.flow FLOWC_OUT=prog.rs flowc
 ```
 
@@ -138,7 +138,7 @@ and for the generated Rust ownership helpers.
 `flowc` also writes a C header for the same exports and types:
 
 ```
-./flow tool compiler/scripts/flowc_emit.flow --c-header --export add prog.flow prog.h
+flow tool compiler/scripts/flowc_emit.flow --c-header --export add prog.flow prog.h
 FLOWC_EMIT=c-header FLOWC_EXPORT="add" FLOWC_IN=prog.flow FLOWC_OUT=prog.h flowc
 ```
 
@@ -190,7 +190,7 @@ own line: `flowc c-header: path: line N: ...`.
 ## Emscripten usage
 
 ```
-./flow tool compiler/scripts/flowc_emit.flow --library --export add prog.flow build/prog.c
+flow tool compiler/scripts/flowc_emit.flow --library --export add prog.flow build/prog.c
 emcc build/prog.c -o build/prog.js \
   -sEXPORTED_FUNCTIONS=_flow_export_add \
   -sEXPORTED_RUNTIME_METHODS=ccall,cwrap

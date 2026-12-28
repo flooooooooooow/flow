@@ -171,12 +171,12 @@ function main() -> i32 {
 Before copying a snippet to Rosetta Code, save it as a temporary `.flow` file and run:
 
 ```bash
-./flow run /tmp/rosetta.flow
+flow run /tmp/rosetta.flow
 ```
 
 The corresponding repository examples and tutorial material should remain the source of truth for syntax.
 
-Eleven more tasks, each with its expected output, live in [`examples/rosetta/`](../../examples/rosetta/README.md). CI runs them with `./flow test-runtime examples/rosetta`.
+Eleven more tasks, each with its expected output, live in [`examples/rosetta/`](../../examples/rosetta/README.md). CI runs them with `flow test-runtime examples/rosetta`.
 
 ## Suggested next tasks
 

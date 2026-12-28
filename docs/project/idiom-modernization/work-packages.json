@@ -29,8 +29,8 @@
         "Counts classify source, generated, proof, negative and pedagogical files"
       ],
       "verification": [
-        "./flow tool compiler/scripts/parse_coverage.flow --check",
-        "./flow tool doc_coverage"
+        "flow tool compiler/scripts/parse_coverage.flow --check",
+        "flow tool doc_coverage"
       ],
       "decision_gate": "none"
     },
@@ -57,8 +57,8 @@
         "Documentation-only fixes landed in narrowly scoped PRs; historical design preserved or marked archive"
       ],
       "verification": [
-        "./flow tool doc_examples --check-ledger",
-        "./flow tool wiki_links"
+        "flow tool doc_examples --check-ledger",
+        "flow tool wiki_links"
       ],
       "decision_gate": "none"
     },
@@ -108,8 +108,8 @@
         "Source provenance and backend support recorded separately"
       ],
       "verification": [
-        "./flow test-lang",
-        "./flow tool doc_coverage"
+        "flow test-lang",
+        "flow tool doc_coverage"
       ],
       "decision_gate": "none"
     },
@@ -136,7 +136,7 @@
         "Each proposed rewrite identifies risks, reference, cost and intended checker"
       ],
       "verification": [
-        "./flow tool verify_examples"
+        "flow tool verify_examples"
       ],
       "decision_gate": "none"
     },
@@ -161,7 +161,7 @@
         "Both false-positive and missed-idiom rates reported"
       ],
       "verification": [
-        "./flow tool tests/check/run.flow"
+        "flow tool tests/check/run.flow"
       ],
       "decision_gate": "none"
     },
@@ -210,9 +210,9 @@
         "Both incorrect algebra and hidden f64 coercion negative tests"
       ],
       "verification": [
-        "./flow tool compiler/scripts/parity_flow_blocks.flow",
-        "./flow tool compiler/scripts/parity_typecheck.flow --check",
-        "./flow test-lang"
+        "flow tool compiler/scripts/parity_flow_blocks.flow",
+        "flow tool compiler/scripts/parity_typecheck.flow --check",
+        "flow test-lang"
       ],
       "decision_gate": "semantics"
     },
@@ -239,8 +239,8 @@
         "Analytic time and convergence regression cases"
       ],
       "verification": [
-        "./flow tool compiler/scripts/parity_flow_blocks.flow",
-        "./flow run examples/evolution/thermostat_evolves.flow"
+        "flow tool compiler/scripts/parity_flow_blocks.flow",
+        "flow run examples/evolution/thermostat_evolves.flow"
       ],
       "decision_gate": "semantics"
     },
@@ -269,8 +269,8 @@
         "Document precise precedence, type and evaluation constraints"
       ],
       "verification": [
-        "./flow tool compiler/scripts/parse_coverage.flow --check",
-        "./flow test-lang"
+        "flow tool compiler/scripts/parse_coverage.flow --check",
+        "flow test-lang"
       ],
       "decision_gate": "none"
     },
@@ -322,8 +322,8 @@
         "Generated C/MLIR inspected and numerical regression runs at multiple optimizations"
       ],
       "verification": [
-        "./flow tool tests/cgen/run.flow",
-        "./flow tool compiler/scripts/mlir_vs_c.flow --check"
+        "flow tool tests/cgen/run.flow",
+        "flow tool compiler/scripts/mlir_vs_c.flow --check"
       ],
       "decision_gate": "semantics"
     },
@@ -349,8 +349,8 @@
         "Docs distinguish sampled runtime check from formal invariant"
       ],
       "verification": [
-        "./flow tool compiler/scripts/parity_flow_blocks.flow",
-        "./flow run examples/evolution/bouncing_ball_evolves.flow"
+        "flow tool compiler/scripts/parity_flow_blocks.flow",
+        "flow run examples/evolution/bouncing_ball_evolves.flow"
       ],
       "decision_gate": "none"
     },
@@ -378,8 +378,8 @@
         "MLIR parity or explicit unsupported diagnostic, no silent fallback"
       ],
       "verification": [
-        "./flow tool compiler/scripts/parity_effects.flow",
-        "./flow run examples/effects/effect_rows.flow"
+        "flow tool compiler/scripts/parity_effects.flow",
+        "flow run examples/effects/effect_rows.flow"
       ],
       "decision_gate": "semantics"
     },
@@ -407,9 +407,9 @@
         "No automatic Jacobian claim without implementation"
       ],
       "verification": [
-        "./flow tool compiler/scripts/parity_flow_blocks.flow",
-        "./flow tool compiler/scripts/parity_dynamics_dsl.flow",
-        "./flow run examples/evolution/pendulum_represent_linear.flow"
+        "flow tool compiler/scripts/parity_flow_blocks.flow",
+        "flow tool compiler/scripts/parity_dynamics_dsl.flow",
+        "flow run examples/evolution/pendulum_represent_linear.flow"
       ],
       "decision_gate": "none"
     },
@@ -434,8 +434,8 @@
         "Compiler/API maturity state and GPU/backend reach explicitly labelled"
       ],
       "verification": [
-        "./flow tool compiler/scripts/parity_field_dsl.flow",
-        "./flow test-lang"
+        "flow tool compiler/scripts/parity_field_dsl.flow",
+        "flow test-lang"
       ],
       "decision_gate": "architecture"
     },
@@ -462,8 +462,8 @@
         "Backend matrix and performance reference"
       ],
       "verification": [
-        "./flow run examples/ml/autodiff/nn_gradcheck.flow",
-        "./flow test-lang"
+        "flow run examples/ml/autodiff/nn_gradcheck.flow",
+        "flow test-lang"
       ],
       "decision_gate": "none"
     },
@@ -491,9 +491,9 @@
         "flow explain reports selected legal plans and reasons"
       ],
       "verification": [
-        "./flow run examples/basics/pipeline_fork.flow",
-        "./flow run examples/basics/pipeline_choose.flow",
-        "./flow test-lang"
+        "flow run examples/basics/pipeline_fork.flow",
+        "flow run examples/basics/pipeline_choose.flow",
+        "flow test-lang"
       ],
       "decision_gate": "none"
     },
@@ -521,8 +521,8 @@
         "Profile limitations documented on all supported targets"
       ],
       "verification": [
-        "./flow run examples/audio/rt_safe_callback.flow",
-        "./flow tool compiler/scripts/parity_typecheck.flow --check"
+        "flow run examples/audio/rt_safe_callback.flow",
+        "flow tool compiler/scripts/parity_typecheck.flow --check"
       ],
       "decision_gate": "semantics"
     },
@@ -550,8 +550,8 @@
         "One negative regression for misleading successes"
       ],
       "verification": [
-        "./flow tool compiler/scripts/mlir_vs_c.flow --check",
-        "./flow tool compiler/scripts/corpus_parity.flow --check"
+        "flow tool compiler/scripts/mlir_vs_c.flow --check",
+        "flow tool compiler/scripts/corpus_parity.flow --check"
       ],
       "decision_gate": "none"
     },
@@ -579,7 +579,7 @@
         "Build/profile and cost evidence separated from semantics"
       ],
       "verification": [
-        "./flow tool tests/fir/run.flow"
+        "flow tool tests/fir/run.flow"
       ],
       "decision_gate": "architecture"
     },
@@ -606,7 +606,7 @@
         "C/MLIR statuses and measured cost recorded"
       ],
       "verification": [
-        "./flow test-lang"
+        "flow test-lang"
       ],
       "decision_gate": "none"
     },
@@ -633,7 +633,7 @@
         "No effects called from derivative RHS"
       ],
       "verification": [
-        "./flow run examples/evolution/thermostat_evolves.flow"
+        "flow run examples/evolution/thermostat_evolves.flow"
       ],
       "decision_gate": "none"
     },
@@ -658,8 +658,8 @@
         "Measured values match analytic reference"
       ],
       "verification": [
-        "./flow run examples/circuits/mna_dc.flow",
-        "./flow run examples/circuits/rc_rl_rlc.flow"
+        "flow run examples/circuits/mna_dc.flow",
+        "flow run examples/circuits/rc_rl_rlc.flow"
       ],
       "decision_gate": "none"
     },
@@ -683,7 +683,7 @@
         "Experimental vs stable separated in demos"
       ],
       "verification": [
-        "./flow run examples/evolution/heat_diffusion.flow"
+        "flow run examples/evolution/heat_diffusion.flow"
       ],
       "decision_gate": "none"
     },
@@ -708,7 +708,7 @@
         "Golden sample signal equivalence and bounded performance measured"
       ],
       "verification": [
-        "./flow run examples/audio/rt_safe_callback.flow"
+        "flow run examples/audio/rt_safe_callback.flow"
       ],
       "decision_gate": "none"
     },
@@ -733,7 +733,7 @@
         "Comparison with plain code includes rationale not just line count"
       ],
       "verification": [
-        "./flow run examples/basics/pipeline_fork.flow"
+        "flow run examples/basics/pipeline_fork.flow"
       ],
       "decision_gate": "none"
     },
@@ -761,7 +761,7 @@
         "Invalid dimensional mixes rejected by dedicated tests"
       ],
       "verification": [
-        "./flow test --compiler --strict --tier2"
+        "flow test --compiler --strict --tier2"
       ],
       "decision_gate": "public_api"
     },
@@ -788,7 +788,7 @@
         "No reduction in supported physical model class"
       ],
       "verification": [
-        "./flow test --compiler --strict --tier2"
+        "flow test --compiler --strict --tier2"
       ],
       "decision_gate": "public_api"
     },
@@ -815,7 +815,7 @@
         "New public wrappers remain compatible or versioned"
       ],
       "verification": [
-        "./flow test --compiler --strict --tier2"
+        "flow test --compiler --strict --tier2"
       ],
       "decision_gate": "public_api"
     },
@@ -847,8 +847,8 @@
         "No generated example status report hand-edited"
       ],
       "verification": [
-        "./flow tool verify_examples",
-        "./flow tool record_demos --check"
+        "flow tool verify_examples",
+        "flow tool record_demos --check"
       ],
       "decision_gate": "none"
     },
@@ -875,7 +875,7 @@
         "Reference test proves preserved behavior"
       ],
       "verification": [
-        "./flow test --compiler --strict --tier2"
+        "flow test --compiler --strict --tier2"
       ],
       "decision_gate": "public_api"
     },
@@ -903,8 +903,8 @@
         "Advisory architectural hints do not create code edits"
       ],
       "verification": [
-        "./flow tool tests/check/run.flow",
-        "./flow tool tests/tools/lsp/run.flow"
+        "flow tool tests/check/run.flow",
+        "flow tool tests/tools/lsp/run.flow"
       ],
       "decision_gate": "none"
     },
@@ -933,8 +933,8 @@
         "LSP golden transcript tests updated from actual output"
       ],
       "verification": [
-        "./flow tool compiler/scripts/fmt_check.flow --check",
-        "./flow tool tests/tools/lsp/run.flow"
+        "flow tool compiler/scripts/fmt_check.flow --check",
+        "flow tool tests/tools/lsp/run.flow"
       ],
       "decision_gate": "none"
     },
@@ -963,9 +963,9 @@
         "Documentation snippets compile at their advertised target"
       ],
       "verification": [
-        "./flow tool doc_examples --check-ledger",
-        "./flow tool doc_coverage",
-        "./flow tool wiki_links"
+        "flow tool doc_examples --check-ledger",
+        "flow tool doc_coverage",
+        "flow tool wiki_links"
       ],
       "decision_gate": "none"
     },
@@ -996,8 +996,8 @@
         "Book/handbook claims carry verifiable versioned links"
       ],
       "verification": [
-        "./flow tool doc_examples --run --check-ledger",
-        "./flow tool wiki_links"
+        "flow tool doc_examples --run --check-ledger",
+        "flow tool wiki_links"
       ],
       "decision_gate": "none"
     },
@@ -1025,7 +1025,7 @@
         "Built wiki links and keyboard/browser checks pass"
       ],
       "verification": [
-        "./flow tool build_wiki",
+        "flow tool build_wiki",
         "node scripts/check_live_demos.mjs --docs-browser --wiki build/wiki"
       ],
       "decision_gate": "none"
@@ -1054,7 +1054,7 @@
         "Adversarial agent prompts reject future syntax and cargo-culting"
       ],
       "verification": [
-        "./flow tool tests/check/run.flow"
+        "flow tool tests/check/run.flow"
       ],
       "decision_gate": "none"
     },
@@ -1107,7 +1107,7 @@
         "Numerics, memory, effects and ownership collisions tested"
       ],
       "verification": [
-        "./flow tool compiler/scripts/mlir_vs_c.flow --check"
+        "flow tool compiler/scripts/mlir_vs_c.flow --check"
       ],
       "decision_gate": "none"
     },
@@ -1161,8 +1161,8 @@
         "Compiler pinned, no unverified production-safety claim"
       ],
       "verification": [
-        "./flow run examples/equation_vehicle.flow",
-        "./flow run tests/linear_stackups.flow"
+        "flow run examples/equation_vehicle.flow",
+        "flow run tests/linear_stackups.flow"
       ],
       "decision_gate": "public_api"
     },
@@ -1316,8 +1316,8 @@
         "Exact-head merge-group and release qualification records"
       ],
       "verification": [
-        "./flow test-lang",
-        "./flow tool doc_examples --run --check-ledger"
+        "flow test-lang",
+        "flow tool doc_examples --run --check-ledger"
       ],
       "decision_gate": "security_policy"
     },
@@ -1345,7 +1345,7 @@
         "No blanket target percentage before baseline"
       ],
       "verification": [
-        "./flow tool doc_coverage"
+        "flow tool doc_coverage"
       ],
       "decision_gate": "none"
     },

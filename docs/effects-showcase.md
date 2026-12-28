@@ -8,14 +8,14 @@ This page is the main entry point for effects and capabilities in Flow. It start
 patterns, then points to complete runnable programs and the current implementation limits.
 
 ```sh
-./flow run examples/effects/showcase.flow
-./flow run examples/effects/dependency_injection.flow
-./flow run examples/effects/state_effects.flow
-./flow run examples/effects/async_effects.flow
+flow run examples/effects/showcase.flow
+flow run examples/effects/dependency_injection.flow
+flow run examples/effects/state_effects.flow
+flow run examples/effects/async_effects.flow
 ```
 
 The complete checkout showcase is pinned by `tests/runtime/test_effects_showcase.flow`, and
-tracked examples under `examples/` are transpile-checked by `./flow test`.
+tracked examples under `examples/` are transpile-checked by `flow test`.
 
 ## The model in 30 seconds
 
@@ -264,7 +264,7 @@ The call is valid because the enclosing handler covers the row.
 ### 13. Turn unhandled effects into compile-time errors
 
 ```sh
-./flow tool compiler/scripts/flowc_emit.flow program.flow build/program.c
+flow tool compiler/scripts/flowc_emit.flow program.flow build/program.c
 ```
 
 Normal Stable compilation checks bare performs and function effect rows.
@@ -272,7 +272,7 @@ Normal Stable compilation checks bare performs and function effect rows.
 ### 14. Turn unhandled effects into runtime failures
 
 ```sh
-./flow run program.flow
+flow run program.flow
 ```
 
 An unhandled operation fails loudly at runtime.
@@ -576,12 +576,12 @@ it in the call chain.
 
 | Example | What it demonstrates | Run |
 |---|---|---|
-| [`showcase.flow`](../examples/effects/showcase.flow) | production/test swaps, nested scope, multi-effect capability, composition, defaults | `./flow run examples/effects/showcase.flow` |
-| [`dependency_injection.flow`](../examples/effects/dependency_injection.flow) | database, logger, config, mocks | `./flow run examples/effects/dependency_injection.flow` |
-| [`effect_rows.flow`](../examples/effects/effect_rows.flow) | `with Log` rows and strict-effect coverage | `./flow run examples/effects/effect_rows.flow` |
-| [`state_effects.flow`](../examples/effects/state_effects.flow) | explicit state with swappable effect policy | `./flow run examples/effects/state_effects.flow` |
-| [`async_effects.flow`](../examples/effects/async_effects.flow) | async stand-in, timeout policy, retry policy | `./flow run examples/effects/async_effects.flow` |
-| [`async_primitives.flow`](../examples/effects/async_primitives.flow) | stdlib `Async` / `AsyncIO` handler path | `./flow run examples/effects/async_primitives.flow` |
+| [`showcase.flow`](../examples/effects/showcase.flow) | production/test swaps, nested scope, multi-effect capability, composition, defaults | `flow run examples/effects/showcase.flow` |
+| [`dependency_injection.flow`](../examples/effects/dependency_injection.flow) | database, logger, config, mocks | `flow run examples/effects/dependency_injection.flow` |
+| [`effect_rows.flow`](../examples/effects/effect_rows.flow) | `with Log` rows and strict-effect coverage | `flow run examples/effects/effect_rows.flow` |
+| [`state_effects.flow`](../examples/effects/state_effects.flow) | explicit state with swappable effect policy | `flow run examples/effects/state_effects.flow` |
+| [`async_effects.flow`](../examples/effects/async_effects.flow) | async stand-in, timeout policy, retry policy | `flow run examples/effects/async_effects.flow` |
+| [`async_primitives.flow`](../examples/effects/async_primitives.flow) | stdlib `Async` / `AsyncIO` handler path | `flow run examples/effects/async_primitives.flow` |
 
 For the guided chapter, read [Book 12: Effects and Concurrency](book/12-effects-and-concurrency.md).
 For async-specific reference, read [Async via Effects](language/async-effects.md).

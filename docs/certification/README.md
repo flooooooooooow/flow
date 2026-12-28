@@ -16,9 +16,9 @@ This hub tracks Flow's path toward MISRA C:2024 and CERT C alignment
 1. Develop under `FLOW_PROFILE=safety` (or `flight`) for the subset that is
    mechanically enforced today.
 2. Scan generated C for MISRA/CERT deviations:
-   `./flow analyze --standard=misra-c-2024 build/prog.c`
+   `flow analyze --standard=misra-c-2024 build/prog.c`
 3. Analyze WCET and stack depth:
-   `./flow analyze prog.flow --wcet --stack-depth --budget 4096`
+   `flow analyze prog.flow --wcet --stack-depth --budget 4096`
 4. Record deviations in the compliance matrices when a rule is not yet
    machine-enforced.
 

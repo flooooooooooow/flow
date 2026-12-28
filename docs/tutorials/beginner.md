@@ -17,7 +17,7 @@ function main() -> i32 {
 
 Run it:
 ```bash
-./flow run hello.flow
+flow run hello.flow
 ```
 
 **Key points:**
@@ -368,7 +368,7 @@ function main() -> i32 {
 Native enums:
 
 ```bash
-./flow run examples/basics/match_enums.flow
+flow run examples/basics/match_enums.flow
 ```
 
 ---

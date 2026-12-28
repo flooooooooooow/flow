@@ -141,7 +141,7 @@ GPU_RENDER earth [webgpu] PASS maxError=0
 | Clipping | `examples/gpu/vgpu/clipping.flow` | signed-distance discard, front and back faces, MSAA with depth |
 | Transmission | `examples/gpu/vgpu/transmission.flow` | a texture both rendered and sampled, screen-space refraction, Fresnel |
 
-Run one with `./flow run examples/gpu/vgpu/earth.flow`.
+Run one with `flow run examples/gpu/vgpu/earth.flow`.
 
 The references are frames these programs rendered, captured once on Apple
 silicon. They pin the output of the Flow scene. They are not screenshots

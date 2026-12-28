@@ -7,7 +7,7 @@ does not add Flow source syntax.
 
 ## Status
 
-The report is implemented as `./flow tool fir_eligibility PROGRAM.flow`.
+The report is implemented as `flow tool fir_eligibility PROGRAM.flow`.
 Default `flow fir-g` reports and exit codes are unchanged. `@rt_safe`
 functions remain ineligible until execution-time and allocation bounds are
 demonstrated.
@@ -59,7 +59,7 @@ redex in that net, and no claim is made that a numeric Flow program is
 equivalent to a combinator gadget.
 
 The eligibility tool does not convert arithmetic: the reducer has no numeric
-agents, so it refuses. A separate opt-in tool, `./flow tool fir_net`, encodes
+agents, so it refuses. A separate opt-in tool, `flow tool fir_net`, encodes
 positive integers as Church numerals and translates a small addition and
 multiplication subset. It is described in
 [fir-g-net-translation-2026.md](fir-g-net-translation-2026.md).
@@ -67,13 +67,13 @@ multiplication subset. It is described in
 ## Commands
 
 ```
-./flow test-lang tests/lang/test_fir_eligibility.flow
-./flow test-lang tests/lang/test_interaction_nets.flow
-./flow tool fir_eligibility tests/fir_eligibility/fixtures/id.flow --json
-./flow tool interaction_nets
+flow test-lang tests/lang/test_fir_eligibility.flow
+flow test-lang tests/lang/test_interaction_nets.flow
+flow tool fir_eligibility tests/fir_eligibility/fixtures/id.flow --json
+flow tool interaction_nets
 ```
 
-Preserve `./flow tool tests/fir/run.flow` as the default FIR-G CLI gate.
+Preserve `flow tool tests/fir/run.flow` as the default FIR-G CLI gate.
 This tool is an additional opt-in report.
 
 ## Limits

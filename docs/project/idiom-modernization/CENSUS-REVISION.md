@@ -1,16 +1,16 @@
 # Census revision pin
 
 FM-001 records the exact Git revision and the host toolchain used for the
-source census tools. The pin is produced by `./flow tool census_revision`.
+source census tools. The pin is produced by `flow tool census_revision`.
 
 ## Commands
 
 ```
-./flow tool census_revision
-./flow tool census_revision --write
-./flow tool census_revision --check
-./flow tool census_revision --run-checks
-./flow tool census_revision --snapshot PATH
+flow tool census_revision
+flow tool census_revision --write
+flow tool census_revision --check
+flow tool census_revision --run-checks
+flow tool census_revision --snapshot PATH
 ```
 
 Default output is `flow.census-revision.v1` JSON for the current `HEAD`.
@@ -20,10 +20,10 @@ tool, at `docs/project/idiom-modernization/census-revision.json` unless
 
 The census tools invoked, and recorded in the snapshot, are:
 
-- `./flow tool idiom_census --check`
-- `./flow tool feature_evidence --check`
-- `./flow tool compiler/scripts/parse_coverage.flow --check`
-- `./flow tool doc_coverage`
+- `flow tool idiom_census --check`
+- `flow tool feature_evidence --check`
+- `flow tool compiler/scripts/parse_coverage.flow --check`
+- `flow tool doc_coverage`
 
 ## Dirty worktree
 

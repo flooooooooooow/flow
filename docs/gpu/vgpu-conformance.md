@@ -8,9 +8,9 @@ against a captured reference. It does not screenshot a window.
 ## Command
 
 ```text
-./flow gpu test --suite vgpu --backend metal
-./flow gpu test --suite vgpu --backend webgpu
-./flow gpu test --suite vgpu --all-backends
+flow gpu test --suite vgpu --backend metal
+flow gpu test --suite vgpu --backend webgpu
+flow gpu test --suite vgpu --all-backends
 ```
 
 Each case/backend line is:
@@ -59,7 +59,7 @@ upstream `rgba8unorm` image of the public vgpu gradient (pixel-center UVs,
 shader windows:
 
 ```bash
-./flow gpu test --suite vgpu --backend webgpu --case gradient --capture-reference
+flow gpu test --suite vgpu --backend webgpu --case gradient --capture-reference
 ```
 
 Both Metal (MSL emit) and WebGPU (WGSL emit) must compile the fill and match
@@ -78,7 +78,7 @@ within tolerance `TOLERANCE`. A backend without a device or toolchain is
 `UNSUPPORTED`.
 
 ```bash
-./flow gpu test --suite vgpu --all-backends --case earth
+flow gpu test --suite vgpu --all-backends --case earth
 ```
 
 `--capture-reference` rewrites a render-job reference from the frame the

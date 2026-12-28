@@ -130,9 +130,9 @@ Staged gfx demos that gate these measurements live under
 [demos/planet.md](../demos/planet.md).
 
 ```bash
-./flow gfx examples/planet/planet_evidence.flow
-./flow record examples/planet/planet_evidence.flow --frames 4 --out /tmp/pl
-./flow tool record_demos --group planet
+flow gfx examples/planet/planet_evidence.flow
+flow record examples/planet/planet_evidence.flow --frames 4 --out /tmp/pl
+flow tool record_demos --group planet
 ```
 
 At `PLANET_FACE_N = 96`, a full generate with 24 erosion iterations is about

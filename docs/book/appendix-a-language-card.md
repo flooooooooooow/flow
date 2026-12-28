@@ -87,14 +87,14 @@ flow Model {
 ## Common commands
 
 ```bash
-./flow version
-./flow run program.flow
-./flow compile program.flow
-./flow fmt program.flow
-./flow test
+flow version
+flow run program.flow
+flow compile program.flow
+flow fmt program.flow
+flow test
 
-./flow run full_language_program.flow
-./flow run program.flow --json
+flow run full_language_program.flow
+flow run program.flow --json
 ```
 
 ## References

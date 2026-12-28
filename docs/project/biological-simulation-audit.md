@@ -7,15 +7,15 @@ inference assets. The remaining 80 programs draw a frame.
 
 ## Verification record
 
-- `./flow record <program> --frames 1` ran the numerical checks and presented
+- `flow record <program> --frames 1` ran the numerical checks and presented
   one headless frame for all 80 graphical programs.
-- `./flow compile examples/neuro/pratibha2.flow` passed. Running its checkpoint
+- `flow compile examples/neuro/pratibha2.flow` passed. Running its checkpoint
   inference requires model and input assets.
 - RNG-backed graphical examples produced byte-identical first frames on two
   recorder runs with their in-source seeds.
 - Current measurement, on main at 489a55044 (Apple M4 Max, 14 cores, 36 GiB,
   macOS; load average 8 to 11 during the runs), with
-  `./flow tool compiler/scripts/mlir_vs_c.flow --only 'examples/(evoleco|morphogenesis|neuro)/' --jobs 4`
+  `flow tool compiler/scripts/mlir_vs_c.flow --only 'examples/(evoleco|morphogenesis|neuro)/' --jobs 4`
   (build limit 300 s, run limit 10 s):
 
   | Measure | Count of 81 |
@@ -86,7 +86,7 @@ removed the same per-element cost for zero-padded global array elements. The
 regression test is `tests/scripts/mlir_global_array_zeroinit.flow`.
 
 Re-measured after the fix with
-`./flow tool compiler/scripts/mlir_vs_c.flow --only 'examples/evoleco/(hamilton_rule|metapopulation|rock_paper_scissors|sir_spatial|spatial_pd)'`:
+`flow tool compiler/scripts/mlir_vs_c.flow --only 'examples/evoleco/(hamilton_rule|metapopulation|rock_paper_scissors|sir_spatial|spatial_pd)'`:
 all five build with MLIR and run with the same exit code and stdout as the C
 backend.
 

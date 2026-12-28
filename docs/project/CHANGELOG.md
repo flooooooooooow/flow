@@ -59,7 +59,7 @@ All notable changes to FLOW will be documented in this file.
   its own CPU build, ranks the passing ones by the `flow gpu-report` model,
   and with `--measure` times the best few through Metal. Results are
   cached by variant source and chip. Example: `tools/gpu_tune/scale.spec`.
-  Checked by `./flow tool tests/gpu_tune/run.flow`. See docs/gpu/gpu-tune.md.
+  Checked by `flow tool tests/gpu_tune/run.flow`. See docs/gpu/gpu-tune.md.
 - GPU: `flow gpu-report PROGRAM` runs the kernel module `flow gpu-lower`
   builds in a SIMT interpreter, checks its buffers against the CPU build,
   counts each dispatch's warp instructions, FLOPs, global sectors, shared
@@ -67,7 +67,7 @@ All notable changes to FLOW will be documented in this file.
   RTX 4090 or this Mac. `--measure` times the Metal build, `--calibrate`
   fits this Mac's chip, and the report is JSON (`flow.gpu-report/1`), a
   Chrome trace and an HTML page with plots. Checked by
-  `./flow tool tests/gpu_report/run.flow`. See docs/gpu/gpu-report.md.
+  `flow tool tests/gpu_report/run.flow`. See docs/gpu/gpu-report.md.
 - GPU: `flow gpu-lower PROGRAM --target spirv|msl|metal|mlx|ptx|cubin|hsaco|all`
   lowers `@gpu` kernels from the MLIR gpu dialect to every GPU target, and
   `--run` compares each result buffer with the CPU build of the same
@@ -76,7 +76,7 @@ All notable changes to FLOW will be documented in this file.
   PTX and the AMDGPU code object are generated and checked. The saxpy,
   reduction, 2D stencil, Lennard-Jones and zero-trip kernels in
   `tests/gpu_lower/kernels/` match the CPU bit for bit on all three Apple
-  paths (`./flow tool tests/gpu_lower/run.flow`). `flow mlir-spirv spirv`
+  paths (`flow tool tests/gpu_lower/run.flow`). `flow mlir-spirv spirv`
   now uses the same passes and produces valid SPIR-V; `--emit-spirv` and
   the `flow ml test` SPIR-V smoke succeed. See
   docs/gpu/lowering-pipeline.md.
@@ -93,7 +93,7 @@ All notable changes to FLOW will be documented in this file.
   reaches a texture.
 - C SIMD hints (#739): `#pragma omp simd` and `#pragma GCC ivdep` are emitted only for a loop body that is one reduction whose other operand does not read the accumulator, or one store (or select `if`) into `dst[i]` where the noalias analysis made `dst` restrict and every expression in the body reads `dst` only at `[i]`. Rotated while loops use the same rule for `ivdep`. Other elementwise loops keep only the clang vectorize request, because `dst[i] = src[i] + 1` may alias a shifted `src`.
 - MLIR tuner: analytic cost model, genetic and Bayesian search over tile schedules, `unroll` transform strategy, and IPC / stalled-cycle PMU events (#668)
-- Release qualification: `./flow tool qualify_release` writes source archives, SHA-256 sums and an RC-promotion record for an exact commit without tagging or publishing. `--check-formula` validates the in-repo Homebrew formula; `--publish` is refused. Hosted dry-run is `.github/workflows/release-qualify.yml`; `release.yml` no longer publishes RC tags (`-rc`) or `qualify_only` dispatches. (#652)
+- Release qualification: `flow tool qualify_release` writes source archives, SHA-256 sums and an RC-promotion record for an exact commit without tagging or publishing. `--check-formula` validates the in-repo Homebrew formula; `--publish` is refused. Hosted dry-run is `.github/workflows/release-qualify.yml`; `release.yml` no longer publishes RC tags (`-rc`) or `qualify_only` dispatches. (#652)
 - GPU: `flow gpu test --suite vgpu [--backend … | --all-backends]` is a real
   exact-pixel / tolerance / numerical conformance runner. It reads
   `examples/gpu/vgpu/manifest.json`, compiles each fill, compares against
@@ -108,7 +108,7 @@ All notable changes to FLOW will be documented in this file.
   Storing it in a longer-lived static is an LD1 domain escape even when the
   writing function is unannotated. A parameter or local arena keeps the
   writer-domain rule; `malloc` is unchanged. (#690)
-- Cold start (#746): `flow compile` probe-links without optional Python/GPU/OpenSSL load commands when the program reaches none of their symbols (`FLOW_NO_LINK_TRIM=1` keeps the full link). `./flow tool compile_bench --python-code` records `python_ms`, `run_vs_python_x100` and `bin_bytes` next to `run_ms`.
+- Cold start (#746): `flow compile` probe-links without optional Python/GPU/OpenSSL load commands when the program reaches none of their symbols (`FLOW_NO_LINK_TRIM=1` keeps the full link). `flow tool compile_bench --python-code` records `python_ms`, `run_vs_python_x100` and `bin_bytes` next to `run_ms`.
 - Effects (#564): handlers are the 1.0 tail-resumptive model. A capability
   method is an ordinary call that returns to the operation site; `resume` and
   `resume_multi` in a handler are rejected. Abort, retry, and multi-shot
@@ -155,8 +155,8 @@ All notable changes to FLOW will be documented in this file.
   eliding the `__flowc_sl` temporary. A later mention, a repeating loop,
   `&p`, a capture, a pending `defer`, or an update that reads `p` keeps
   the copy. No `move` keyword; no implicit COW or sharing. (#696)
-- flowc: opt-in `FLOWC_PROFILE=1|json` writes per-phase compile timings (`[flow-profile]` JSON) for parse, import resolution, typecheck and codegen. `./flow tool compile_bench` records cold/warm compile-to-result and names the top fixed vs scaling cost. (#735)
-- flowc: opt-in `FLOWC_PROFILE=1|json` writes per-phase compile timings (`[flow-profile]` JSON) for parse, import resolution, typecheck, monomorphize, lowering, codegen and incremental AST-cache hits. `./flow tool compile_bench` records cold/warm compile-to-result, a Tier-1 matrix row, and >10% bottleneck follow-ups. (#735)
+- flowc: opt-in `FLOWC_PROFILE=1|json` writes per-phase compile timings (`[flow-profile]` JSON) for parse, import resolution, typecheck and codegen. `flow tool compile_bench` records cold/warm compile-to-result and names the top fixed vs scaling cost. (#735)
+- flowc: opt-in `FLOWC_PROFILE=1|json` writes per-phase compile timings (`[flow-profile]` JSON) for parse, import resolution, typecheck, monomorphize, lowering, codegen and incremental AST-cache hits. `flow tool compile_bench` records cold/warm compile-to-result, a Tier-1 matrix row, and >10% bottleneck follow-ups. (#735)
 - Strings / I/O (#747, first slice): a pure-string `+` chain of three or more parts lowers to one `__flowc_str_concatn` allocation instead of nested pairwise joins. `std.string` parses and formats integers on the caller's buffer with explicit overflow/junk errors; `std.io` reads and writes files with `fread`/`fwrite` of a known size. Cross-harness rows: `runtime_string_concat`, `runtime_parse_format`, `runtime_buffered_io`, and the existing `cold_file_transform` now uses the buffered path.
 - Type checker: public functions emit a compact RT-safety / lifetime-domain
   summary (`$fname` in the module effect table) covering callback-safe /
@@ -202,7 +202,7 @@ All notable changes to FLOW will be documented in this file.
 
 ### Language server
 
-- `flow lsp` and `./flow-lsp` run a language server written in Flow (`tools/lsp/main.flow`), built with the Stage-A compiler on first use. Diagnostics come from the flowc parser and Stage-A type checker in process. It serves hover, completion, definition, references, highlight, rename, document symbols, formatting and idiom quick fixes. The VS Code extension starts it by default.
+- `flow lsp` and `flow-lsp` run a language server written in Flow (`tools/lsp/main.flow`), built with the Stage-A compiler on first use. Diagnostics come from the flowc parser and Stage-A type checker in process. It serves hover, completion, definition, references, highlight, rename, document symbols, formatting and idiom quick fixes. The VS Code extension starts it by default.
 - The Python server (`src/flow/lsp_server.py` and its `lsp_intel`, `lsp_syntax`, `lsp_dynamics` and `lsp_ordering` helpers) is deleted. `tests/tools/lsp/run.sh` replays recorded sessions against the native server and checks it differs from the Python server's recorded answers only in the ways listed in `tests/tools/lsp/ACCEPTED.md`.
 - Documents with non-ASCII text are framed by bytes. The Python server lost the message after any such document.
 
@@ -308,7 +308,7 @@ defects, five of them silent: the compiler accepted the program, emitted C
 that built without error, and produced the wrong answer.
 
 Six of the seven were found by compiling and running the code in the
-documentation. `./flow test --tier2` covers `tests/` and `examples/`, and
+documentation. `flow test --tier2` covers `tests/` and `examples/`, and
 nothing in either returns a fixed-size array, concatenates a string with an
 i64, or reads a value past a `defer`.
 
@@ -720,11 +720,11 @@ host on real language surface:
   - Function calls
 
 - **Toolchain**:
-  - `./flow run <file>` - Compile and execute
-  - `./flow compile <file>` - Compile only
-  - `./flow mlir <file>` - Generate MLIR
-  - `./flow test` - Run all tests
-  - `./flow examples` - List available programs
+  - `flow run <file>` - Compile and execute
+  - `flow compile <file>` - Compile only
+  - `flow mlir <file>` - Generate MLIR
+  - `flow test` - Run all tests
+  - `flow examples` - List available programs
 
 - **Backends**:
   - C backend (production-ready)
@@ -1057,7 +1057,7 @@ now has a single branch tagged `v0.9.0`.
 - **Package registry**: `registry/` with 16 seed packages and ecosystem demo projects.
 - **Pipeline `choose`**: state-driven stage selection: `x |> choose sel { A => f, B => g }`.
 - **VS Code extension 0.3.0**: debug adapter, test explorer, snippets, file icon, published under the `quilio` Open VSX namespace; `flow-pack` and `flow-themes` companions.
-- **Recorded demo gallery**: headless `./flow record` backend and GIFs regenerated from the real programs.
+- **Recorded demo gallery**: headless `flow record` backend and GIFs regenerated from the real programs.
 - Runtime-in-Flow build wiring (`flow_runtime_flow_sources`), `FLOW_CFLAGS` / `FLOW_TSAN` overrides, OpenSSL and OpenMP probes.
 
 ### Changed

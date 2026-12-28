@@ -37,9 +37,9 @@ For nested replacement, multiple handlers, and strict effect rows, use [`example
 Autodiff types and functions live in imported modules, so the complete executable examples are the best reference:
 
 ```bash
-./flow run examples/ml/autodiff/dual_ops.flow
-./flow run examples/ml/autodiff/autodiff_benchmark.flow
-./flow run examples/ml/tape_mul.flow
+flow run examples/ml/autodiff/dual_ops.flow
+flow run examples/ml/autodiff/autodiff_benchmark.flow
+flow run examples/ml/tape_mul.flow
 ```
 
 Forward mode carries primal and tangent values. Reverse mode records a tape and propagates adjoints. Check gradients against finite differences or an analytic derivative before relying on them.
@@ -61,7 +61,7 @@ function vector_add(a: ptr<f32>, b: ptr<f32>, out: ptr<f32>, n: i32) -> void {
 Generate device code with:
 
 ```bash
-./flow gpu my_kernels.flow
+flow gpu my_kernels.flow
 ```
 
 For allocation/transfer/synchronization use [GPU memory](../library/gpu-memory.md). The portable host language does not use the old `vec4<f32>` / `<...>` tutorial syntax; backend vectorization is documented separately from the source-level baseline.
@@ -69,12 +69,12 @@ For allocation/transfer/synchronization use [GPU memory](../library/gpu-memory.m
 ## Compilation backends
 
 ```bash
-./flow run program.flow
-./flow compile program.flow
-./flow mlir program.flow
-./flow mlir-run program.flow
-./flow jit program.flow
-./flow wasm program.flow
+flow run program.flow
+flow compile program.flow
+flow mlir program.flow
+flow mlir-run program.flow
+flow jit program.flow
+flow wasm program.flow
 ```
 
 C is the primary portable native path. MLIR supports a substantial but not identical subset. Wasm is produced through the documented C/MLIR-to-Emscripten paths. `flow explain` is useful when a high-level operation has multiple lowering plans.
@@ -84,8 +84,8 @@ C is the primary portable native path. MLIR supports a substantial but not ident
 Native modules must be imported in complete programs so types, constants, and link requirements are visible. The repository's POSIX examples are the executable reference:
 
 ```bash
-./flow run examples/systems/posix_file_io.flow
-./flow run examples/systems/process_info.flow
+flow run examples/systems/posix_file_io.flow
+flow run examples/systems/process_info.flow
 ```
 
 When wrapping C directly, keep the extern surface small and verify ABI types, ownership, lifetime, and link flags.
@@ -125,9 +125,9 @@ test "fibonacci is correct" {
 Run tests with:
 
 ```bash
-./flow test
-./flow test tests/my_test.flow
-./flow test-strict
+flow test
+flow test tests/my_test.flow
+flow test-strict
 ```
 
 For deployment-oriented checks, add sanitizers, safety profiles, generated-C inspection, and target-specific measurements rather than treating a successful compile as sufficient evidence.

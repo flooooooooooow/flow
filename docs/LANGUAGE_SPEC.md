@@ -569,7 +569,7 @@ in the type checker.
 `bool`-returning function carrying the `test` attribute, and nothing calls it:
 no backend emits a driver and no harness collects it. A failing body is never
 reached. Flow's own test suites are `tests/lang/*.flow` programs run by
-`./flow test-lang`, where `main` returns 0 on success and a distinct nonzero
+`flow test-lang`, where `main` returns 0 on success and a distinct nonzero
 code per failing check.
 
 Enums (`enum`), traits (`trait` / `impl`), and `flow` / `unit` declarations are covered in §1.1 and §10; full field grammars live in the focused pages and EBNF.
@@ -800,7 +800,7 @@ for_stmt := 'parallel'? 'for' IDENTIFIER 'in' expression ('..' | 'to') expressio
 
 **Status:** ✅ Fully implemented. Prefix `parallel for` emits
 `#pragma omp parallel for` under `#ifdef _OPENMP` in the C backend;
-`./flow` passes `-fopenmp` when the toolchain supports it, otherwise the
+`flow` passes `-fopenmp` when the toolchain supports it, otherwise the
 loop is correct and serial. Straight-line counted loops also get portable
 SIMD hints, and recognized f32/f64 kernels lower to 128-bit `vector_size`
 loops on x86-64 and arm64. See [C SIMD loops](language/c-simd-loops.md) and
@@ -1271,7 +1271,7 @@ Full description: [region-inference.md](language/region-inference.md).
 **Status:** ✅ Via Emscripten (C or MLIR CPU backends); see [language/wasm.md](language/wasm.md)
 
 - Paths: Flow → C → `emcc`, or Flow → MLIR → LLVM IR → `emcc`
-  (`./flow wasm --backend=c|mlir`, default `c`)
+  (`flow wasm --backend=c|mlir`, default `c`)
 - Gfx canvas games link `runtime/gfx_wasm.c` + `-sASYNCIFY` on both backends
   (smoke: `examples/games/snake_gfx.flow --backend=mlir`)
 - `--preload HOST@/vfs` → `emcc --preload-file` + `FORCE_FILESYSTEM` (both backends)
@@ -1327,7 +1327,7 @@ Legacy `dsys` / `dynamics { }` and vision-form `analyze plant { lqr { Q… R… 
 
 ### 10.4 Fill shaders
 
-**Status:** ✅ Metal on macOS (`shader fill` + `./flow shader`)
+**Status:** ✅ Metal on macOS (`shader fill` + `flow shader`)
 
 - [shaders.md](language/shaders.md)
 
@@ -1336,7 +1336,7 @@ Legacy `dsys` / `dynamics { }` and vision-form `analyze plant { lqr { Q… R… 
 **Status:** ✅ macOS Cocoa; Linux/Windows SDL2 (+ stub without headers)
 
 - [graphics.md](language/graphics.md)
-- `./flow gfx`
+- `flow gfx`
 
 ### 10.6 GPU memory (stdlib)
 
@@ -1372,7 +1372,7 @@ own struct with the same name is left alone. Decision recorded in
 
 Two shipped surfaces for turning Flow programs into images and animations.
 
-**Headless recorder.** `./flow record <program.flow>` builds a gfx program
+**Headless recorder.** `flow record <program.flow>` builds a gfx program
 against the recording backend and runs it without a window, writing numbered
 P6 PPM frames. The recorder logic itself is Flow (`lib/runtime/gfx_record.flow`);
 `runtime/gfx_record.c` keeps only the `flow_gfx_*` ABI table and framebuffer.
@@ -1430,12 +1430,12 @@ is verified by the relevant test suite:
 
 | Surface | Evidence |
 |---|---|
-| Language programs | [tests/lang](../tests/lang/), run with `./flow test-lang` |
-| C generation | [tests/cgen](../tests/cgen/), run with `./flow tool tests/cgen/run.flow` |
+| Language programs | [tests/lang](../tests/lang/), run with `flow test-lang` |
+| C generation | [tests/cgen](../tests/cgen/), run with `flow tool tests/cgen/run.flow` |
 | MLIR output | [MLIR parity gate](../compiler/scripts/parity_mlir.flow) |
 | MLIR execution and commands | [tests/mlir_commands](../tests/mlir_commands/) |
 | GPU targets | [GPU lowering pipeline](gpu/lowering-pipeline.md) and its measured cases |
-| Documentation examples | `./flow tool doc_examples` |
+| Documentation examples | `flow tool doc_examples` |
 
 Record the backend and toolchain when reporting a result. A passing example
 establishes behaviour for that case; wider support needs its own evidence.

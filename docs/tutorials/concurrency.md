@@ -359,10 +359,10 @@ The sketches above **simulate** mutexes and channels with arrays. On a real
 binary:
 
 ```bash
-./flow run examples/concurrency/channels.flow
-./flow run examples/concurrency/select.flow
-./flow run examples/concurrency/fiber_async.flow
-./flow run examples/concurrency/parallel_for.flow
+flow run examples/concurrency/channels.flow
+flow run examples/concurrency/select.flow
+flow run examples/concurrency/fiber_async.flow
+flow run examples/concurrency/parallel_for.flow
 ```
 
 | Surface | Where |

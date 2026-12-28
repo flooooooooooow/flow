@@ -121,9 +121,9 @@ git rev-parse HEAD
 git status --short
 uname -a
 cc --version
-./flow test-lang tests/lang/test_semantic_stack.flow tests/lang/test_dynamic_invariants.flow tests/lang/test_compiler_research_contracts.flow
-./flow test-lang tests/lang/test_verified_synthesis_baseline.flow
-./flow tool compiler/scripts/parity_proofs.flow
+flow test-lang tests/lang/test_semantic_stack.flow tests/lang/test_dynamic_invariants.flow tests/lang/test_compiler_research_contracts.flow
+flow test-lang tests/lang/test_verified_synthesis_baseline.flow
+flow tool compiler/scripts/parity_proofs.flow
 ```
 
 Run the first and last existing gates at base and candidate; the new test
@@ -175,8 +175,8 @@ consume the result. [Issue #2034](https://github.com/flooooooooooow/flow/issues/
 tracks this slice.
 
 ```text
-./flow tool vs_scalar_check DOMAIN REFERENCE CANDIDATE
-./flow tool vs_scalar_check u8 'x0 0 +' 'x0'
+flow tool vs_scalar_check DOMAIN REFERENCE CANDIDATE
+flow tool vs_scalar_check u8 'x0 0 +' 'x0'
 ```
 
 `DOMAIN` is a comma-separated list of `u8` and `bool` input types, or
@@ -212,8 +212,8 @@ To save an advisory result and check it again, run both commands in the
 same trusted checkout. Supply the expected obligation on each invocation.
 
 ```text
-./flow tool vs_scalar_replay record u8 '0 x0 /' '0' > division.record
-./flow tool vs_scalar_replay replay u8 '0 x0 /' '0' < division.record
+flow tool vs_scalar_replay record u8 '0 x0 /' '0' > division.record
+flow tool vs_scalar_replay replay u8 '0 x0 /' '0' < division.record
 ```
 
 Replay reruns the checker and compares the complete transcript byte for
@@ -225,8 +225,8 @@ the recomputation. It assumes the local checker and toolchain are trusted.
 ### Independent byte certificate replay
 
 ```text
-./flow tool vs_byte_certificate_generate "x0 255 +" "x0 1 -" > byte.record
-./flow tool vs_byte_certificate "x0 255 +" "x0 1 -" < byte.record
+flow tool vs_byte_certificate_generate "x0 255 +" "x0 1 -" > byte.record
+flow tool vs_byte_certificate "x0 255 +" "x0 1 -" < byte.record
 ```
 
 The experiment checks one `u8` input and a `u8` result. Use `x0` for the input.
@@ -255,8 +255,8 @@ notation. The verifier checks the postcondition for every admitted byte
 input, reports a failing input and output, and rejects an empty input domain.
 
 ```text
-./flow tool vs_cfg function.flow 'x0 0 ==' 'x1 7 =='
-./flow test-scripts vs_cfg
+flow tool vs_cfg function.flow 'x0 0 ==' 'x1 7 =='
+flow test-scripts vs_cfg
 ```
 
 This command checks the supplied source and contracts. Its lowering and
@@ -267,7 +267,7 @@ Producing executable-bound evidence requires a separate linked-code check.
 
 ### Unary synthesis
 
-`./flow tool vs_scalar_synth 'x0 1 + 1 +' 1281` searches a fixed unary
+`flow tool vs_scalar_synth 'x0 1 + 1 +' 1281` searches a fixed unary
 byte grammar. It tries the input, the 256 constants, then each operation
 `x0 c +`, `x0 c -`, `x0 c *` and `x0 c /` for every byte constant.
 A failed candidate supplies an input for screening later candidates.
@@ -278,13 +278,13 @@ unsupported input. Exit 3 means the candidate budget ran out.
 
 ### Finite contracts
 
-`./flow tool vs_scalar_contract adequacy PRE POST` checks a total,
+`flow tool vs_scalar_contract adequacy PRE POST` checks a total,
 single-valued contract on its admitted byte inputs. The Boolean precondition
 uses `x0`. The Boolean postcondition uses input `x0` and output `x1`.
 An empty input domain, an undefined relevant clause, a missing output or a
 second permitted output yields a counterexample or a vacuity report.
 
-`./flow tool vs_scalar_contract compose PRE GUARANTEE NEXT_PRE` checks
+`flow tool vs_scalar_contract compose PRE GUARANTEE NEXT_PRE` checks
 the boundary between two functions. Each admitted input must have at least
 one permitted output. Each permitted output must satisfy the next
 precondition, where it is called `x0`. Multiple permitted outputs are valid
@@ -292,7 +292,7 @@ for this check. The tool evaluates contracts supplied by the caller.
 Implementations need separate checks against those contracts.
 
 To check a change to a specification, run
-`./flow tool vs_scalar_contract refines PRE REFERENCE_POST CANDIDATE_POST`.
+`flow tool vs_scalar_contract refines PRE REFERENCE_POST CANDIDATE_POST`.
 The checker compares both postconditions on every byte output for each
 admitted input. Each candidate must permit at least one output per input.
 A newly permitted output yields a witness. The reference and candidate
@@ -313,14 +313,14 @@ On macOS arm64, run the integration fixture to build the function with
 Stage A and Clang, link it into a native executable, and check its result:
 
 ```text
-./flow test-scripts vs_executable
+flow test-scripts vs_executable
 ```
 
 For an existing build, provide the source and linked executable explicitly:
 
 ```text
-./flow tool vs_executable record increment.flow program > increment.record
-./flow tool vs_executable replay increment.flow program < increment.record
+flow tool vs_executable record increment.flow program > increment.record
+flow tool vs_executable replay increment.flow program < increment.record
 ```
 
 The checker reads both files once. It evaluates the source expression and
@@ -350,9 +350,9 @@ is the low byte of the sum regardless of the unknown high bits of the
 argument register. LEA performs no memory access.
 
 ```text
-./flow tool vs_executable_x86 record increment.flow program > increment.record
-./flow tool vs_executable_x86 replay increment.flow program < increment.record
-./flow test-scripts vs_executable_x86
+flow tool vs_executable_x86 record increment.flow program > increment.record
+flow tool vs_executable_x86 replay increment.flow program < increment.record
+flow test-scripts vs_executable_x86
 ```
 
 Replay binds the exact source and entire executable by SHA-256 and
@@ -399,9 +399,9 @@ x0 0 == x1 0 == and x0 0 == not x1 x0 1 + == and or
 ```
 
 ```text
-./flow tool vs_call_contracts record pair.flow program contracts.txt > pair.record
-./flow tool vs_call_contracts replay pair.flow program contracts.txt < pair.record
-./flow test-scripts vs_call_contracts
+flow tool vs_call_contracts record pair.flow program contracts.txt > pair.record
+flow tool vs_call_contracts replay pair.flow program contracts.txt < pair.record
+flow test-scripts vs_call_contracts
 ```
 
 For all 256 inputs the checker compares source and linked results and
@@ -432,8 +432,8 @@ For example, an early return when `d == 0` protects the division. An
 early return when `x == 0` leaves a reachable zero divisor at `x=1, d=0`.
 
 ```text
-./flow tool vs_division record quotient.flow > quotient.record
-./flow tool vs_division replay quotient.flow < quotient.record
+flow tool vs_division record quotient.flow > quotient.record
+flow tool vs_division replay quotient.flow < quotient.record
 ```
 
 The record identifies the source bytes, emitted MLIR, compiler executable,
@@ -453,10 +453,10 @@ count. It binds the exact source, MLIR, compiler and verifier executable
 bytes and states the input domain and division assumptions.
 
 ```text
-checker=$(./flow tool --path vs_division_certificate)
-./flow tool vs_division_certificate_generate quotient.flow "$checker" > division.cert
-./flow tool vs_division_certificate quotient.flow < division.cert
-./flow test-scripts vs_division_certificate
+checker=$(flow tool --path vs_division_certificate)
+flow tool vs_division_certificate_generate quotient.flow "$checker" > division.cert
+flow tool vs_division_certificate quotient.flow < division.cert
+flow test-scripts vs_division_certificate
 ```
 
 The verifier re-emits MLIR from the source snapshot. Its own parser
@@ -484,9 +484,9 @@ The owner approved this contract and its call assumptions on 2026-12-21.
 The evidence records the contract as reviewed.
 
 ```text
-./flow tool vs_quotient_executable record quotient.flow program > quotient.record
-./flow tool vs_quotient_executable replay quotient.flow program < quotient.record
-./flow test-scripts vs_quotient_executable
+flow tool vs_quotient_executable record quotient.flow program > quotient.record
+flow tool vs_quotient_executable replay quotient.flow program < quotient.record
+flow test-scripts vs_quotient_executable
 ```
 
 The combined verifier derives every `arith.divui` site from compiler-produced
@@ -525,9 +525,9 @@ checker requires the loop to visit exactly the declared array extent.
 At extent four, a guard of `i <= 4` reaches the invalid load at index four.
 
 ```text
-./flow tool vs_loop record sum.flow program > sum.record
-./flow tool vs_loop replay sum.flow program < sum.record
-./flow test-scripts vs_loop
+flow tool vs_loop record sum.flow program > sum.record
+flow tool vs_loop replay sum.flow program < sum.record
+flow test-scripts vs_loop
 ```
 
 The source check derives a loop summary from Flow's parsed, explicitly

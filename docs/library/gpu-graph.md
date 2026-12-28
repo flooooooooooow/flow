@@ -125,9 +125,9 @@ swaps an even number of times per frame, so the next frame reads the side
 the last one wrote.
 
 ```bash
-./flow run examples/gpu/vgpu/fluid.flow
-./flow run examples/gpu/vgpu/fft_ocean.flow
-./flow run examples/gpu/vgpu/graph_device.flow
+flow run examples/gpu/vgpu/fluid.flow
+flow run examples/gpu/vgpu/fft_ocean.flow
+flow run examples/gpu/vgpu/graph_device.flow
 ```
 
 ## Native executor
@@ -233,8 +233,8 @@ feedback or shared-memory passes are errors, never success verdicts.
 
 ```sh
 mkdir -p build
-./flow run examples/gpu/vgpu/export_fluid_graph.flow > build/fluid-graph.json
-./flow run examples/gpu/vgpu/export_ocean_graph.flow > build/ocean-graph.json
+flow run examples/gpu/vgpu/export_fluid_graph.flow > build/fluid-graph.json
+flow run examples/gpu/vgpu/export_ocean_graph.flow > build/ocean-graph.json
 ```
 
 In a browser with WebGPU, from a secure context:

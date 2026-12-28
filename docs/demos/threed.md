@@ -13,13 +13,13 @@ its HUD.
 Run any example natively:
 
 ```bash
-./flow gfx examples/threed/<name>.flow
+flow gfx examples/threed/<name>.flow
 ```
 
 Record one headlessly, no display needed:
 
 ```bash
-./flow record examples/threed/<name>.flow --frames 90 --gif out.gif
+flow record examples/threed/<name>.flow --frames 90 --gif out.gif
 ```
 
 ## Geometry and shading

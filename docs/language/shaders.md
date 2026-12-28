@@ -7,7 +7,7 @@ A real (but focused) shading language for fullscreen fragment demos. It lowers t
 source and run commands on every tile.
 
 ```bash
-./flow shader examples/gpu/shader_showcase.flow
+flow shader examples/gpu/shader_showcase.flow
 ```
 
 **Gallery controls:** `←` / `→` / `Space` cycle · `1` to `9` jump · `Esc` quit
@@ -80,9 +80,9 @@ Swizzles: `.xyzw`, `.rgb`, …
 `examples/gpu/shader_showcase.flow`: 12 demos (plasma, ripple, waves, checker, noise, Mandelbrot, Julia, stars, rings, fire, spiral, grid).
 
 ```bash
-./flow shader examples/gpu/shader_showcase.flow
-./flow shader examples/gpu/shader_showcase.flow --emit-only
-./flow shader examples/gpu/shader_plasma.flow --name plasma
+flow shader examples/gpu/shader_showcase.flow
+flow shader examples/gpu/shader_showcase.flow --emit-only
+flow shader examples/gpu/shader_plasma.flow --name plasma
 ```
 
 ### Photorealistic showcase: 64 examples
@@ -114,21 +114,21 @@ transmission/refraction and emission. No textures, meshes, cubemaps, or image
 assets are required.
 
 ```bash
-./flow shader examples/gpu/shader_photoreal.flow
-./flow shader examples/gpu/shader_photoreal.flow --name photoreal_glass
+flow shader examples/gpu/shader_photoreal.flow
+flow shader examples/gpu/shader_photoreal.flow --name photoreal_glass
 
-./flow shader examples/gpu/shader_photoreal_materials.flow
-./flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_gold
-./flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_energy_crystal
-./flow shader examples/gpu/shader_photoreal_materials.flow --emit-only
+flow shader examples/gpu/shader_photoreal_materials.flow
+flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_gold
+flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_energy_crystal
+flow shader examples/gpu/shader_photoreal_materials.flow --emit-only
 ```
 
 Record the same shaders into the Wiki gallery through the actual generated Metal
 pipeline:
 
 ```bash
-./flow tool shader_record --group photoreal
-./flow tool shader_gallery --check --check-assets
+flow tool shader_record --group photoreal
+flow tool shader_gallery --check --check-assets
 ```
 
 The unit tests enforce exactly 64 unique photoreal entries across the two source
@@ -141,7 +141,7 @@ a GIF for every entry.
 2. `compiler/src/shader_emit.flow`: `FLOWC_SHADER=metal|wgsl` writes the gallery and per-fill sources  
 3. `runtime/shader_view_metal.m`: Cocoa + `CAMetalLayer` live gallery viewer  
 4. `runtime/shader_record_metal.m`: deterministic offscreen Metal recorder for published GIFs  
-5. `scripts/tools/shader_gallery` (`./flow tool shader_gallery`): source-derived visual gallery page + asset contract
+5. `scripts/tools/shader_gallery` (`flow tool shader_gallery`): source-derived visual gallery page + asset contract
 
 macOS for the live window and recorded Metal output; `--emit-only` works anywhere.
 

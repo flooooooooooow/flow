@@ -188,11 +188,11 @@ binary. A flowc failure is a Flow failure: there is no second C compiler to
 check against. Report it with the smallest program that shows it.
 
 For C only, without linking, use
-`./flow tool compiler/scripts/flowc_emit.flow [--strict|--lenient] [--no-checks] IN.flow OUT.c`.
+`flow tool compiler/scripts/flowc_emit.flow [--strict|--lenient] [--no-checks] IN.flow OUT.c`.
 
 ```bash
-./flow run examples/basics/fibonacci.flow
-./flow run examples/evolution/pendulum_evolves.flow
+flow run examples/basics/fibonacci.flow
+flow run examples/evolution/pendulum_evolves.flow
 ```
 
 ### 2.2 C is the default portable backend
@@ -214,9 +214,9 @@ the default C path inconsistent.
 Use:
 
 ```bash
-./flow run program.flow --backend=mlir
-./flow mlir program.flow --optimize
-./flow mlir-run program.flow
+flow run program.flow --backend=mlir
+flow mlir program.flow --optimize
+flow mlir-run program.flow
 ```
 
 The AI MUST state when MLIR or LLVM tools are required and unavailable.
@@ -518,7 +518,7 @@ function main() -> i32 {
 Run:
 
 ```bash
-./flow run program.flow
+flow run program.flow
 ```
 
 ### 7.2 Use Flow's broader forms on the same compiler
@@ -527,7 +527,7 @@ flowc compiles algebraic effects, generics, declarative dynamics, the Field and
 shader DSLs, and flow blocks with the same command:
 
 ```bash
-./flow run program.flow
+flow run program.flow
 ```
 
 MLIR and GPU routes have their own limits. When a program needs one, put the
@@ -539,7 +539,7 @@ The AI SHOULD return the exact command it used. Environment variables are part
 of the command's meaning. "It works with Flow" is less useful than:
 
 ```bash
-FLOW_PROFILE=safety ./flow compile program.flow
+FLOW_PROFILE=safety flow compile program.flow
 ```
 
 ---
@@ -778,7 +778,7 @@ Ask the AI to follow this process:
 4. Keep public exports intentional and small.
 5. Use re-export only for a deliberate package surface.
 6. Test resolution from the real project root.
-7. Compile the module with flowc through `./flow run` or `./flow test-lang`.
+7. Compile the module with flowc through `flow run` or `flow test-lang`.
 
 The AI MUST NOT replace a module import with a chain of `../../..` paths merely
 to make one local command pass.
@@ -786,10 +786,10 @@ to make one local command pass.
 ### 11.1 Start projects through the CLI
 
 ```bash
-./flow init my_project
-./flow add package_name
-./flow pkg install
-./flow build
+flow init my_project
+flow add package_name
+flow pkg install
+flow build
 ```
 
 Package registry behavior is still developing. Git and path dependencies may
@@ -817,13 +817,13 @@ Use compilation and preservation options that keep the artifact. The
 one-process runner can keep intermediates:
 
 ```bash
-./flow run program.flow --json --keep build/investigation
+flow run program.flow --json --keep build/investigation
 ```
 
 For ordinary debugging:
 
 ```bash
-./flow debug program.flow
+flow debug program.flow
 ```
 
 This creates a debug C file and a native debug binary, then uses LLDB or GDB
@@ -863,20 +863,20 @@ noise and makes the first failure easier to understand.
 ### 13.3 Common commands
 
 ```bash
-./flow test --tier1
-./flow test --strict --verbose
-./flow test-runtime
-./flow test-scripts
-./flow test-mlir
-./flow test-gpu
-./flow test-all
+flow test --tier1
+flow test --strict --verbose
+flow test-runtime
+flow test-scripts
+flow test-mlir
+flow test-gpu
+flow test-all
 ```
 
 Use a focused path when supported:
 
 ```bash
-./flow test-runtime tests/runtime/test_arithmetic.flow
-./flow test-scripts doc_anchors
+flow test-runtime tests/runtime/test_arithmetic.flow
+flow test-scripts doc_anchors
 ```
 
 The AI MUST report what it actually ran. It MUST NOT say "all tests pass" when
@@ -968,8 +968,8 @@ Examples:
 Flow can tighten generated C and static restrictions:
 
 ```bash
-./flow compile program.flow --profile=safety
-./flow show-flags --profile=safety --sanitize=ub,asan
+flow compile program.flow --profile=safety
+flow show-flags --profile=safety --sanitize=ub,asan
 ```
 
 Safety and flight profiles currently reject recursion and require a maximum
@@ -992,9 +992,9 @@ comes from the system contract rather than a large arbitrary number.
 Use the relevant sanitizer during native execution:
 
 ```bash
-FLOW_UBSAN=1 ./flow run program.flow
-FLOW_ASAN=1 ./flow run program.flow
-FLOW_TSAN=1 ./flow run program.flow
+FLOW_UBSAN=1 flow run program.flow
+FLOW_ASAN=1 flow run program.flow
+FLOW_TSAN=1 flow run program.flow
 ```
 
 Or use `--sanitize=ub,asan,tsan` where supported. ThreadSanitizer should be
@@ -1006,9 +1006,9 @@ be reported.
 Inspect compiler flags and scan generated C:
 
 ```bash
-./flow show-flags --profile=safety
-./flow analyze build/program.c --standard=misra-c-2024
-./flow analyze build/program.c --standard=cert-c
+flow show-flags --profile=safety
+flow analyze build/program.c --standard=misra-c-2024
+flow analyze build/program.c --standard=cert-c
 ```
 
 These checks support evidence. They are not by themselves a certification.
@@ -1026,8 +1026,8 @@ facilities.
 Run the audio commands and tests. An ordinary CPU test is not sufficient:
 
 ```bash
-./flow audio program.flow
-./flow compile-audio program.flow
+flow audio program.flow
+flow compile-audio program.flow
 ```
 
 Read `docs/library/audio-safety.md` and `docs/library/rt-safety.md` before
@@ -1049,7 +1049,7 @@ Performance claims MUST have:
 Use `flow explain` when a declarative selection is unexpectedly slow:
 
 ```bash
-./flow explain program.flow
+flow explain program.flow
 ```
 
 The report shows candidate implementations, applicability, estimated cost,
@@ -1146,9 +1146,9 @@ The key commands are:
 ```bash
 ./compiler/scripts/bootstrap_from_c.sh --regen    # after editing compiler/src
 ./compiler/scripts/bootstrap_from_c.sh --verify
-./flow tool compiler/scripts/selfcompile_audit.flow
-./flow tool compiler/scripts/self_host_full.flow
-./flow tool compiler/scripts/roundtrip.flow
+flow tool compiler/scripts/selfcompile_audit.flow
+flow tool compiler/scripts/self_host_full.flow
+flow tool compiler/scripts/roundtrip.flow
 ```
 
 After an intentional compiler-source change, bootstrap C may require
@@ -1211,7 +1211,7 @@ WebAssembly can use C or MLIR before Emscripten. Browser facilities need
 explicit crossings and stubs. Use:
 
 ```bash
-./flow wasm program.flow --backend=c --out build/wasm
+flow wasm program.flow --backend=c --out build/wasm
 ```
 
 Add only the required preloaded directory, linked object, threading mode, or
@@ -1223,13 +1223,13 @@ when browser behavior is part of the task.
 Use the high-level command that assembles the correct runtime:
 
 ```bash
-./flow gfx program.flow
+flow gfx program.flow
 ```
 
 For deterministic visual evidence, use the headless recorder:
 
 ```bash
-./flow record program.flow --frames 120 --out build/frames
+flow record program.flow --frames 120 --out build/frames
 ```
 
 The AI SHOULD also add non-visual checks for model state, layout, collision,
@@ -1643,34 +1643,34 @@ Run the documentation link or example checks relevant to the edited files.
 
 | Goal | Command |
 |---|---|
-| Show version | `./flow version` |
-| Show command help | `./flow help` |
-| Run a program | `./flow run file.flow` |
-| Emit C only | `./flow tool compiler/scripts/flowc_emit.flow file.flow out.c` |
-| Compile only | `./flow compile file.flow` |
-| Use MLIR CPU | `./flow run file.flow --backend=mlir` |
-| Emit MLIR | `./flow mlir file.flow` |
-| JIT | `./flow jit file.flow` |
-| Explain a plan | `./flow explain file.flow` |
-| Format | `./flow fmt file.flow` |
-| Debug | `./flow debug file.flow` |
-| Run graphics | `./flow gfx file.flow` |
-| Record graphics | `./flow record file.flow --frames 120 --out build/frames` |
-| Run audio | `./flow audio file.flow` |
-| Build WASM | `./flow wasm file.flow --backend=c --out build/wasm` |
-| Focused Flow tests | `./flow test --strict --verbose` |
-| Runtime tests | `./flow test-runtime` |
-| Shell tests (tools and scripts) | `./flow test-scripts` |
-| MLIR tests | `./flow test-mlir` |
-| GPU tests | `./flow test-gpu` |
-| All main tests | `./flow test-all` |
-| Safety flags | `./flow show-flags --profile=safety` |
-| MISRA scan | `./flow analyze build/file.c --standard=misra-c-2024` |
-| Create project | `./flow init name` |
-| Install project packages | `./flow pkg install` |
-| Build project | `./flow build` |
+| Show version | `flow version` |
+| Show command help | `flow help` |
+| Run a program | `flow run file.flow` |
+| Emit C only | `flow tool compiler/scripts/flowc_emit.flow file.flow out.c` |
+| Compile only | `flow compile file.flow` |
+| Use MLIR CPU | `flow run file.flow --backend=mlir` |
+| Emit MLIR | `flow mlir file.flow` |
+| JIT | `flow jit file.flow` |
+| Explain a plan | `flow explain file.flow` |
+| Format | `flow fmt file.flow` |
+| Debug | `flow debug file.flow` |
+| Run graphics | `flow gfx file.flow` |
+| Record graphics | `flow record file.flow --frames 120 --out build/frames` |
+| Run audio | `flow audio file.flow` |
+| Build WASM | `flow wasm file.flow --backend=c --out build/wasm` |
+| Focused Flow tests | `flow test --strict --verbose` |
+| Runtime tests | `flow test-runtime` |
+| Shell tests (tools and scripts) | `flow test-scripts` |
+| MLIR tests | `flow test-mlir` |
+| GPU tests | `flow test-gpu` |
+| All main tests | `flow test-all` |
+| Safety flags | `flow show-flags --profile=safety` |
+| MISRA scan | `flow analyze build/file.c --standard=misra-c-2024` |
+| Create project | `flow init name` |
+| Install project packages | `flow pkg install` |
+| Build project | `flow build` |
 
-Always confirm the current form with `./flow help`. This table is a starting
+Always confirm the current form with `flow help`. This table is a starting
 point. It does not replace the executable help.
 
 ## 48. Repository map
@@ -1721,7 +1721,7 @@ This part is the coverage ledger for the handbook. "Every feature" means every
 user-facing feature family that can be found in these sources
 at this edition's repository baseline:
 
-- executable `./flow help` and the command table in `tools/flow_cli/main.flow`;
+- executable `flow help` and the command table in `tools/flow_cli/main.flow`;
 - the language specification and its implementation matrix;
 - focused language and library documents;
 - the standard-library module tree;
@@ -1755,7 +1755,7 @@ not complete enough.
 At the start of a new edition, the AI MUST diff these inventories:
 
 ```bash
-./flow help
+flow help
 rg -n '^#{1,4} ' docs/LANGUAGE_SPEC.md docs/language docs/library
 find lib/stdlib -type f -name '*.flow' | sort
 find examples -type f -name '*.flow' | sort
@@ -2274,7 +2274,7 @@ families in the current driver.
 | `test-strict` | Strict test shortcut. |
 | `test-runtime` | Compile and execute runtime tests. |
 | `test-lang` | Strict language tests that compile and run. |
-| `test-scripts` | Flow programs that drive `./flow`, the tools and the docs as subprocesses (`tests/scripts`). |
+| `test-scripts` | Flow programs that drive `flow`, the tools and the docs as subprocesses (`tests/scripts`). |
 | `test-interop` | Native interoperability tests. |
 | `test-gpu` | GPU feature and code-generation tests. |
 | `test-mlir` | MLIR verification tests. |
@@ -2834,7 +2834,7 @@ persona, and "chaos" opinions are exploratory inputs only.
 
 Before saying that this handbook covers a new repository state, run this audit:
 
-1. Capture `./flow help` and diff every command against chapter 56.
+1. Capture `flow help` and diff every command against chapter 56.
 2. Diff the spec implementation matrix against chapters 51-55.
 3. Diff all `lib/stdlib/**/*.flow` modules against chapter 59.
 4. Diff focused language/library page names against the contents and matrix.

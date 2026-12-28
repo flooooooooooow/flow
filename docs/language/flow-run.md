@@ -3,8 +3,8 @@
 ## Default runner
 
 ```
-./flow run prog.flow
-./flow run prog.flow --backend=mlir
+flow run prog.flow
+flow run prog.flow --backend=mlir
 ```
 
 The default runner is the driver itself. It compiles with flowc, prints its
@@ -13,9 +13,9 @@ progress and runs the program.
 ## One-process runner
 
 ```
-./flow run prog.flow --json
-./flow run prog.flow --keep build/
-FLOW_RUN_DIRECT=1 ./flow run prog.flow
+flow run prog.flow --json
+flow run prog.flow --keep build/
+FLOW_RUN_DIRECT=1 flow run prog.flow
 ```
 
 `--json`, `--keep`, `--extra-cflags` and `--predict`, or `FLOW_RUN_DIRECT=1`,
@@ -27,7 +27,7 @@ without the driver's progress lines. `FLOW_RUN_PYTHON=1` is the old name for
 ## Structured JSON output
 
 ```
-./flow run prog.flow --json
+flow run prog.flow --json
 ```
 
 Emits a JSON envelope with stdout, stderr, exit code, and per-stage timing:
@@ -53,7 +53,7 @@ output.
 ## Keeping intermediate files
 
 ```
-./flow run prog.flow --keep build/
+flow run prog.flow --keep build/
 ```
 
 Writes the generated C and binary to the specified directory instead of
@@ -70,7 +70,7 @@ anything.
 
 ```bash
 # Compile + run + capture result
-./flow run examples/estimator.flow --json > result.json
+flow run examples/estimator.flow --json > result.json
 
 # Verify the result
 grep -q '"exit_code": 0' result.json

@@ -11,8 +11,8 @@ Everything on this page is in that one file plus the examples in
 [graphics.md](graphics.md).
 
 ```bash
-./flow gfx examples/threed/spinning_solids.flow
-./flow record examples/threed/physics3d.flow --frames 90 --gif docs/demos/threed/physics3d.gif
+flow gfx examples/threed/spinning_solids.flow
+flow record examples/threed/physics3d.flow --frames 90 --gif docs/demos/threed/physics3d.gif
 ```
 
 ## Coordinates

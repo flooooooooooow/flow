@@ -45,7 +45,7 @@ Flow kernel + tensor/layout expressions
 
 **One semantic layout language, with target-specific legality and lowering.**
 Tensor Cores, NVIDIA asynchronous memory copies, and thread-block clusters
-must be CUDA-specific lowerings, not fake shared features on all devices.
+must be CUDA-specific lowerings. They are never presented as shared features on all devices.
 
 ## P0: semantic executable (included)
 
@@ -88,7 +88,7 @@ mistaken for CuTe's general `coalesce`.
 Run the reference with:
 
 ```sh
-./flow run examples/gpu/cute_layout_reference.flow
+flow run examples/gpu/cute_layout_reference.flow
 ```
 
 Expected on successful execution:
@@ -129,8 +129,8 @@ register/tensor memory), thread layouts, vectorization and alignment.
 Partition logical layouts across lane/warp/block, then map tile copies
 through an explicit copy plan. Add resource bounds, alignment, synchronization,
 race and alias checks. Backend capability must be explicit: an illegal
-device operation is a compile error or a reported unsupported result, not
-an invisible CPU fallback.
+device operation is a compile error or a reported unsupported result. It never
+falls back to the CPU invisibly.
 
 Prove correctness first on Metal and WGSL for regular and ragged tile
 shapes. An unchanged reference layout test must run on CPU-only CI.

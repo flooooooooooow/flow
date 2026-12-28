@@ -1,6 +1,6 @@
 # Manual Memory
 > Flow has **no GC**. Allocate with `malloc`/`alloc_*`, free what you own, or use an arena.
-> Run native demos with `./flow run`. Browser lessons simulate output.
+> Run native demos with `flow run`. Browser lessons simulate output.
 
 ## Part 1: Heap basics
 ### 1.1 Hello heap

@@ -172,9 +172,9 @@ function main() -> i32 {
 ### 2.4 Native `|> sort` / `sortBy`
 
 ```bash
-./flow run examples/basics/declarative_sort.flow
-./flow run examples/basics/pipeline_placeholder.flow
-./flow run examples/basics/pipeline_fork.flow
+flow run examples/basics/declarative_sort.flow
+flow run examples/basics/pipeline_placeholder.flow
+flow run examples/basics/pipeline_fork.flow
 ```
 
 ```flow-pseudocode

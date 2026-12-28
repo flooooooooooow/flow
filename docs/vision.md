@@ -29,7 +29,7 @@ The goal: replace the fragmented Python → MATLAB → Simulink → C toolchain 
 
 | Vision pillar | Status today |
 |---|---|
-| General-purpose core (functions, generics, ADTs, pattern matching, traits) | **Shipped**: statically-typed language compiling to C via self-hosted `flowc` and `./flow` |
+| General-purpose core (functions, generics, ADTs, pattern matching, traits) | **Shipped**: statically-typed language compiling to C via self-hosted `flowc` and `flow` |
 | Dynamical systems | **Shipped**: `flow` blocks with continuous dynamics (`x evolves as expr`), explicit `solver { dt ... method ... }`, Euler and RK4 codegen; linear systems in `dsys` |
 | Analysis (controllability, spectral, gramians) | **Shipped**: `sense on <plant>` blocks over `dsys` systems and synthesized `<Flow>_lin` from `represent linear` |
 | Control synthesis | **Shipped**: GA-based gain search over rollout horizons (`ga evolve on`), discrete LQR via `analyze { lqr }` |
@@ -44,4 +44,4 @@ The goal: replace the fragmented Python → MATLAB → Simulink → C toolchain 
 | Representations (linear, Koopman, transfer function) | **Seed shipped**: `represent linear` blocks with equilibrium linearization synthesized into `dsys` (`examples/evolution/pendulum_represent_linear.flow`); Koopman and transfer functions remain research epics |
 | Realtime memory model, deployment blocks, fixed-point numerics | **Shipped (Realtime & Numerics)**: `@rt_safe` compile-time verification prohibiting heap allocations; `Q16_16` and `Q8_24` fixed-point types, saturating arithmetic, MMIO, bitfields; deployment partitions on Flow 3.0 roadmap |
 
-Both backends execute these models. The same programs execute through the C path (`./flow run`) and the MLIR JIT (`./flow jit`), including algebraic effects. Measured performance against hand-written C under identical clang flags is published in `benchmarks/RESULTS.md`. The pendulum from the vision runs today as `examples/evolution/pendulum_evolves.flow`; the bouncing ball as `examples/evolution/bouncing_ball_evolves.flow`. The specification and per-card status live in [docs/vision/north-star.md](vision/north-star.md).
+Both backends execute these models. The same programs execute through the C path (`flow run`) and the MLIR JIT (`flow jit`), including algebraic effects. Measured performance against hand-written C under identical clang flags is published in `benchmarks/RESULTS.md`. The pendulum from the vision runs today as `examples/evolution/pendulum_evolves.flow`; the bouncing ball as `examples/evolution/bouncing_ball_evolves.flow`. The specification and per-card status live in [docs/vision/north-star.md](vision/north-star.md).

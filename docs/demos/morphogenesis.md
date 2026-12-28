@@ -35,20 +35,20 @@ The grid loop hands each cell its own laplacian and steps it. Nothing else in
 Run any example natively:
 
 ```bash
-./flow gfx examples/morphogenesis/<name>.flow
+flow gfx examples/morphogenesis/<name>.flow
 ```
 
 Record one headlessly, no display needed:
 
 ```bash
-./flow record examples/morphogenesis/gray_scott.flow \
+flow record examples/morphogenesis/gray_scott.flow \
   --frames 240 --skip 4 --gif docs/demos/morphogenesis/gray_scott.gif
 ```
 
 Regenerate every GIF on this page:
 
 ```bash
-./flow tool record_demos --group morphogenesis
+flow tool record_demos --group morphogenesis
 ```
 
 Every example labels itself on screen with `stdlib/text.flow`: title, the
@@ -120,7 +120,7 @@ the header.
 
 `runtime/gfx_record.c` plus `lib/runtime/gfx_record.flow` implement the same API
 as the windowed backends, drawing into an off-screen buffer and writing each
-presented frame as a PPM. `./flow tool record_demos` then assembles the frames
+presented frame as a PPM. `flow tool record_demos` then assembles the frames
 into the GIFs on this page.
 
 These clips take no input at all, so the tuning is entirely in the frame budget.

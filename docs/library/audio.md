@@ -49,11 +49,11 @@ Example build (macOS/Linux):
 clang -O2 build/your_program.c runtime/audio_miniaudio.c runtime/audio_simd.c -Ithird_party -o build/your_program
 ```
 
-On macOS, the CLI links Metal automatically when using `./flow audio`.
+On macOS, the CLI links Metal automatically when using `flow audio`.
 
 ### Using the CLI
 ```bash
-./flow audio examples/audio/loopback_effects.flow
+flow audio examples/audio/loopback_effects.flow
 ```
 
 ### Device Probe

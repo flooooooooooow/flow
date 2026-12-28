@@ -13,13 +13,13 @@ the conserved mean, or the fixed point is computed and compared.
 Run any example natively:
 
 ```bash
-./flow gfx examples/social/<name>.flow
+flow gfx examples/social/<name>.flow
 ```
 
 Record one headlessly, no display needed:
 
 ```bash
-FLOW_GFX_RECORD_FRAMES=240 ./flow record examples/social/<name>.flow
+FLOW_GFX_RECORD_FRAMES=240 flow record examples/social/<name>.flow
 ```
 
 ## Copying a neighbour

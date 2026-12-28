@@ -94,11 +94,11 @@ biological pattern (Physarum, cell sorting, somitogenesis).
 
 Each of the fifteen prints its measurements and returns a nonzero exit code
 naming the first check that failed. Because they all draw, the gating run is
-`./flow record <file> --frames 90 --out <dir> --gif <path>`, which builds
+`flow record <file> --frames 90 --out <dir> --gif <path>`, which builds
 against the headless recorder and passes the program's exit status through.
 Recorded clips for all fifteen live in the
 [neuron gallery](../demos/neuro.md); regenerate with
-`./flow tool record_demos --group neuro`.
+`flow tool record_demos --group neuro`.
 
 ### 3. Circuit simulation: 12 shipped
 
