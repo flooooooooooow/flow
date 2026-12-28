@@ -16,6 +16,7 @@ import .parser {
     flowc_parser_new, flowc_parser_free, flowc_parse_program, flowc_parser_print_error, Parser
 }
 import .fileio { flowc_read_file, flowc_src_cap, flowc_ast_cap }
+import .derive { flowc_derive_set_quiet }
 import .resolve {
     flowc_expand_for_mlir_in_place, flowc_resolve_project_root, flowc_resolve_dirname,
     flowc_resolve_module_import, flowc_resolve_generic_decls, flowc_resolve_infer_below,
@@ -435,6 +436,18 @@ function mb_visit(b: ptr<MlirBundle>, k: i32) {
     b[0].state[k] = 2
 }
 
+# 1 when some line of src[0, n) starts with `import `.
+function mb_has_import_line(src: ptr<u8>, n: i32) -> i32 {
+    let mut i: i32 = 0
+    while i + 7 < n {
+        if (i == 0 or src[i - 1] == 10) and src[i] == 105 and src[i + 1] == 109 and src[i + 2] == 112 and src[i + 3] == 111 and src[i + 4] == 114 and src[i + 5] == 116 and src[i + 6] == 32 {
+            return 1
+        }
+        i = i + 1
+    }
+    return 0
+}
+
 # 1 when the program at in_path has a top-level import (0 when it does not
 # read or parse; the single-file path reports that).
 export function flowc_mlir_wants_modules(in_path: string) -> i32 {
@@ -447,11 +460,22 @@ export function flowc_mlir_wants_modules(in_path: string) -> i32 {
         return 0
     }
     src[n] = 0
-    n = flowc_expand_for_mlir_in_place(src, n, cap)
-    if n < 0 {
+    # A derive template that an import exports is known only to the bundle.
+    # The text then does not expand alone, and that is not reported here.
+    flowc_derive_set_quiet(1)
+    let expanded: i32 = flowc_expand_for_mlir_in_place(src, n, cap)
+    flowc_derive_set_quiet(0)
+    if expanded < 0 {
+        n = flowc_read_file(in_path, src, cap - 1)
+        let mut alone: i32 = 0
+        if n > 0 {
+            src[n] = 0
+            alone = mb_has_import_line(src, n)
+        }
         free(src)
-        return 0
+        return alone
     }
+    n = expanded
     let mut p: Parser = flowc_parser_new(src, n, flowc_ast_cap(n, MB_AST_CAP))
     let root: i32 = flowc_parse_program(&p)
     let mut found: i32 = 0
@@ -468,13 +492,7 @@ export function flowc_mlir_wants_modules(in_path: string) -> i32 {
         # exports is rewritten only when the bundle reads that import. A
         # line that starts with `import ` sends the program to the bundle,
         # which reports any real parse error.
-        let mut i: i32 = 0
-        while i + 7 < n and found == 0 {
-            if (i == 0 or src[i - 1] == 10) and src[i] == 105 and src[i + 1] == 109 and src[i + 2] == 112 and src[i + 3] == 111 and src[i + 4] == 114 and src[i + 5] == 116 and src[i + 6] == 32 {
-                found = 1
-            }
-            i = i + 1
-        }
+        found = mb_has_import_line(src, n)
     }
     flowc_parser_free(p)
     free(src)

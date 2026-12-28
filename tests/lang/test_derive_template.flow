@@ -1,0 +1,94 @@
+# Derives a program writes itself: `derive Name { template }`, used as
+# `@derive(Name)` on a struct. The placeholders are $Name, $count,
+# $each { }, $field, $type, $index, $sep( ) and $$.
+
+import "tests/fixtures/derive_template/shapes.flow"
+
+extern {
+    function strcmp(a: string, b: string) -> i32
+}
+
+function show(x: i32) -> string {
+    return "" + (x as i64)
+}
+
+function show(x: bool) -> string {
+    if x { return "yes" }
+    return "no"
+}
+
+function show(x: string) -> string {
+    return x
+}
+
+function same(a: i32, b: i32) -> bool { return a == b }
+function same(a: bool, b: bool) -> bool { return a == b }
+function same(a: string, b: string) -> bool { return strcmp(a, b) == 0 }
+
+# Used below, before its declaration.
+@derive(Describe, Equal)
+struct Planet {
+    name: string,
+    moons: i32,
+    ringed: bool
+}
+
+# $each, $field and a placeholder that a word continues.
+derive Describe {
+    # A comment in a template is left out of what it writes.
+    function $Name_describe(v: $Name) -> string {
+        let mut text: string = "$Name("
+        $each { text = text + "$field=" + show(v.$field) + "$sep(, )" }
+        return text + ")"
+    }
+}
+
+# $sep outside a string, and two values of the struct.
+derive Equal {
+    function $Name_equal(a: $Name, b: $Name) -> bool {
+        return $each { same(a.$field, b.$field) $sep(and) }
+    }
+}
+
+# $type, $index and $$, and a struct written by a template.
+derive Columns {
+    struct $Name_Column { index: i32, name: string, kind: string }
+
+    function $Name_column(i: i32) -> $Name_Column {
+        $each {
+            if i == $index { return $Name_Column { index: $index, name: "$field", kind: "$type" } }
+        }
+        return $Name_Column { index: 0 - 1, name: "$$none", kind: "" }
+    }
+}
+
+# A built-in derive and two templates on one struct, one of them imported.
+@derive(Show, Columns, Total)
+struct Reading {
+    volts: f64,
+    count: i32
+}
+
+function main() -> i32 {
+    let earth: Planet = Planet { name: "earth", moons: 1, ringed: false }
+    let saturn: Planet = Planet { name: "saturn", moons: 146, ringed: true }
+    if strcmp(Planet_describe(earth), "Planet(name=earth, moons=1, ringed=no)") != 0 { return 1 }
+    if strcmp(Planet_describe(saturn), "Planet(name=saturn, moons=146, ringed=yes)") != 0 { return 2 }
+    if !Planet_equal(earth, earth) { return 3 }
+    if Planet_equal(earth, saturn) { return 4 }
+    let other: Planet = Planet { name: "earth", moons: 1, ringed: true }
+    if Planet_equal(earth, other) { return 5 }
+
+    let c0: Reading_Column = Reading_column(0)
+    let c1: Reading_Column = Reading_column(1)
+    let c9: Reading_Column = Reading_column(9)
+    if c0.index != 0 or strcmp(c0.name, "volts") != 0 or strcmp(c0.kind, "f64") != 0 { return 6 }
+    if c1.index != 1 or strcmp(c1.name, "count") != 0 or strcmp(c1.kind, "i32") != 0 { return 7 }
+    if c9.index != 0 - 1 or strcmp(c9.name, "$none") != 0 { return 8 }
+
+    let r: Reading = Reading { volts: 2.5, count: 4 }
+    if Reading_fields() != 2 { return 9 }
+    if Reading_total(r) != 6.5 { return 10 }
+    if strcmp(Reading_show(r), "Reading { volts: 2.500000, count: 4 }") != 0 { return 11 }
+    return 0
+}

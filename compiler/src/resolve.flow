@@ -27,7 +27,7 @@ import .flow_blocks { flowc_flow_blocks_expand_in_place }
 import .pipeline_fusion { flowc_fuse_pipelines }
 import .shader_dsl { flowc_shader_expand_in_place }
 import .enum_payload { flowc_ep_expand_local_in_place, flowc_ep_expand_with_in_place, flowc_ep_exported_decls }
-import .derive { flowc_derive_expand_in_place }
+import .derive { flowc_derive_expand_in_place, flowc_derive_expand_with_in_place, flowc_derive_exported_templates }
 import .refine { flowc_refine_expand_in_place }
 import .task_blocks { flowc_task_blocks_expand_in_place }
 import .cgen { flowc_cgen_emit_sigs, flowc_cgen_collect_sigs, flowc_cgen_export_missing }
@@ -368,7 +368,23 @@ function flowc_expand_all_at(path: string, src: ptr<u8>, n: i32, cap: i32) -> i3
     # @derive writes functions after the struct or enum it sits on. It runs
     # before the enum expansion because the text it writes for an enum uses
     # `Enum.Variant`.
-    let m3: i32 = flowc_derive_expand_in_place(src, m2r, cap)
+    let mut m3: i32 = 0
+    let mut tlen: i32 = 0
+    let mut templates: ptr<u8> = null
+    if flowc_xenum_on == 1 and strlen(path) > 0 {
+        templates = malloc(FLOWC_XENUM_IMPORT_CAP as i64)
+        if templates != null {
+            tlen = flowc_xenum_imported(path, src, m2r, templates, FLOWC_XENUM_IMPORT_CAP, 1)
+        }
+    }
+    if tlen > 0 {
+        m3 = flowc_derive_expand_with_in_place(src, m2r, cap, templates, tlen)
+    } else {
+        m3 = flowc_derive_expand_in_place(src, m2r, cap)
+    }
+    if templates != null {
+        free(templates)
+    }
     if m3 < 0 {
         return m3
     }
@@ -380,7 +396,7 @@ function flowc_expand_all_at(path: string, src: ptr<u8>, n: i32, cap: i32) -> i3
     if flowc_xenum_on == 1 and strlen(path) > 0 {
         imported = malloc(FLOWC_XENUM_IMPORT_CAP as i64)
         if imported != null {
-            ilen = flowc_xenum_imported(path, src, m3, imported, FLOWC_XENUM_IMPORT_CAP)
+            ilen = flowc_xenum_imported(path, src, m3, imported, FLOWC_XENUM_IMPORT_CAP, 0)
         }
     }
     if ilen > 0 {
@@ -441,6 +457,9 @@ let mut flowc_xenum_text: ptr<u8> = null
 let mut flowc_xenum_tlen: i32 = 0
 let mut flowc_xenum_off: ptr<i32> = null
 let mut flowc_xenum_len: ptr<i32> = null
+# The exported derive templates of each file, in the same text buffer.
+let mut flowc_xenum_doff: ptr<i32> = null
+let mut flowc_xenum_dlen: ptr<i32> = null
 
 # The directories imports resolve against. A change of either forgets the
 # files read so far.
@@ -452,6 +471,12 @@ function flowc_xenum_set_dirs(search_dir: string, project_root: string) -> void 
         flowc_xenum_text = malloc(FLOWC_XENUM_TEXT_CAP as i64)
         flowc_xenum_off = malloc((FLOWC_XENUM_MAX_DEPS as i64) * 4) as ptr<i32>
         flowc_xenum_len = malloc((FLOWC_XENUM_MAX_DEPS as i64) * 4) as ptr<i32>
+        flowc_xenum_doff = malloc((FLOWC_XENUM_MAX_DEPS as i64) * 4) as ptr<i32>
+        flowc_xenum_dlen = malloc((FLOWC_XENUM_MAX_DEPS as i64) * 4) as ptr<i32>
+        if flowc_xenum_doff == null or flowc_xenum_dlen == null {
+            flowc_xenum_on = 0
+            return
+        }
         if flowc_xenum_search == null or flowc_xenum_root == null or flowc_xenum_paths == null or flowc_xenum_text == null or flowc_xenum_off == null or flowc_xenum_len == null {
             flowc_xenum_on = 0
             return
@@ -497,6 +522,8 @@ function flowc_xenum_dep(path: ptr<u8>) -> i32 {
     }
     flowc_xenum_off[row] = flowc_xenum_tlen
     flowc_xenum_len[row] = 0
+    flowc_xenum_doff[row] = flowc_xenum_tlen
+    flowc_xenum_dlen[row] = 0
     flowc_xenum_ndeps = flowc_xenum_ndeps + 1
     let cap: i32 = flowc_src_cap(ps, 65536)
     let buf: ptr<u8> = malloc(cap as i64)
@@ -511,6 +538,13 @@ function flowc_xenum_dep(path: ptr<u8>) -> i32 {
             let w: i32 = flowc_ep_exported_decls(buf, n, flowc_xenum_text + flowc_xenum_tlen, room)
             flowc_xenum_len[row] = w
             flowc_xenum_tlen = flowc_xenum_tlen + w
+        }
+        let droom: i32 = FLOWC_XENUM_TEXT_CAP - flowc_xenum_tlen
+        if droom > 16 {
+            let dw: i32 = flowc_derive_exported_templates(buf, n, flowc_xenum_text + flowc_xenum_tlen, droom)
+            flowc_xenum_doff[row] = flowc_xenum_tlen
+            flowc_xenum_dlen[row] = dw
+            flowc_xenum_tlen = flowc_xenum_tlen + dw
         }
     }
     free(buf)
@@ -567,8 +601,9 @@ function flowc_xenum_import_lines(src: ptr<u8>, n: i32, out: ptr<u8>, cap: i32) 
 
 # The exported enum declarations of every module that the module at
 # `mpath` imports, into out. src[0, n) is the module's text. Returns the
-# length, 0 when it imports no enum.
-function flowc_xenum_imported(mpath: string, src: ptr<u8>, n: i32, out: ptr<u8>, cap: i32) -> i32 {
+# length, 0 when it imports no enum. With `templates` 1 it gives the
+# exported derive templates in place of the enums.
+function flowc_xenum_imported(mpath: string, src: ptr<u8>, n: i32, out: ptr<u8>, cap: i32, templates: i32) -> i32 {
     if flowc_xenum_on == 0 or n <= 0 {
         return 0
     }
@@ -610,10 +645,20 @@ function flowc_xenum_imported(mpath: string, src: ptr<u8>, n: i32, out: ptr<u8>,
                 let plen: i32 = flowc_resolve_import_at(lines, p.arena.nodes[i].name_start, p.arena.nodes[i].name_end, p.arena.nodes[i].ival, mod_search, search, root, imp_path)
                 if plen > 0 {
                     let d: i32 = flowc_xenum_dep(imp_path)
-                    if d >= 0 and flowc_xenum_len[d] > 0 and o + flowc_xenum_len[d] + 2 < cap {
+                    let mut doff: i32 = 0
+                    let mut dlen: i32 = 0
+                    if d >= 0 {
+                        doff = flowc_xenum_off[d]
+                        dlen = flowc_xenum_len[d]
+                        if templates == 1 {
+                            doff = flowc_xenum_doff[d]
+                            dlen = flowc_xenum_dlen[d]
+                        }
+                    }
+                    if dlen > 0 and o + dlen + 2 < cap {
                         let mut k: i32 = 0
-                        while k < flowc_xenum_len[d] {
-                            out[o] = flowc_xenum_text[flowc_xenum_off[d] + k]
+                        while k < dlen {
+                            out[o] = flowc_xenum_text[doff + k]
                             o = o + 1
                             k = k + 1
                         }
