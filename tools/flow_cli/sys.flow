@@ -1309,8 +1309,16 @@ export function cmd_env(c: ptr<ProcCmd>, name: string, value: string) {
     proc_env(c, name, value)
 }
 
+# `cd dir && cmd`. The child also gets PWD, as a shell's `cd` sets it:
+# flowc makes a relative module path absolute against $PWD, and with the
+# caller's PWD left in place one file imported under a relative and an
+# absolute spelling loaded twice (#2216).
 export function cmd_cwd(c: ptr<ProcCmd>, dir: string) {
     proc_cwd(c, dir)
+    let at: string = abs_dir(dir)
+    if not s_empty(at) {
+        proc_env(c, "PWD", at)
+    }
 }
 
 # >/dev/null, 2>/dev/null, </dev/null

@@ -763,6 +763,7 @@ function emcc_command(b: ptr<Build>, input_file: string, out_js: string, gfx: bo
         k = k + 1
     }
     ft_list_push(args, b[0].opt)
+    ft_list_push(args, "-fwrapv")
     if gfx {
         ft_list_push(args, "-sASYNCIFY=1")
         ft_list_push(args, "-sASYNCIFY_STACK_SIZE=" + ft_itoa(b[0].asyncify))

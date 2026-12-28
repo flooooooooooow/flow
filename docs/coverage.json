@@ -163,6 +163,7 @@
     "stdlib:bigint": "library/stdlib-api.md",
     "stdlib:bitfield": "library/stdlib-api.md",
     "stdlib:blas": "library/stdlib-api.md",
+    "stdlib:byte_dfa": "library/stdlib-api.md",
     "stdlib:bytebuf": "library/bytebuf.md",
     "stdlib:checked_arith": "library/stdlib-api.md",
     "stdlib:circuit": "library/stdlib-api.md",

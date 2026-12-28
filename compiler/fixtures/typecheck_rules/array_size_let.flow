@@ -1,0 +1,6 @@
+# expect: Variable 'b' initialized with array<i32, 3> but annotated as array<i32, 5>
+function main() -> i32 {
+    let a: array<i32, 3> = [1, 2, 3]
+    let b: array<i32, 5> = a
+    return b[4]
+}

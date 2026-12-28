@@ -21,10 +21,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: main-trace
-  cancel-in-progress: false
-
 jobs:
   trace:
     name: Trace main
@@ -32,6 +28,12 @@ jobs:
       github.event_name == 'workflow_dispatch' ||
       (github.event.workflow_run.event == 'push' &&
        contains(fromJSON('["success","failure"]'), github.event.workflow_run.conclusion))
+    # One group for each traced workflow, on the job. A group on the whole
+    # workflow also took in the runs that have nothing to trace, and GitHub
+    # cancels a waiting run when another one joins its group.
+    concurrency:
+      group: main-trace-${{ github.event.workflow_run.workflow_id || github.run_id }}
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

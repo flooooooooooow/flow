@@ -1,0 +1,73 @@
+# @module tools.jit.memory
+# @means  Give the program's locals one place each, and tell when it moves
+#         values too large for LLVM to compile quickly.
+
+import "tools/jit/llvm.flow"
+
+function operand(at: ptr<void>, i: i32) -> ptr<void> {
+    let f: cfn(ptr<void>, i32) -> ptr<void> = api("LLVMGetOperand") as cfn(ptr<void>, i32) -> ptr<void>
+    return f(at, i)
+}
+
+# Give every local of a fixed size one place for the whole call, as the C
+# backend does. The MLIR backend allocates some locals where they stand, so
+# one in a loop took more stack each time round until the stack ran out. LLVM
+# keeps a local in a register only when the entry block allocates it.
+export function hoist_locals(ctx: ptr<void>, module: ptr<void>) {
+    let b: ptr<void> = pp("LLVMCreateBuilderInContext", ctx)
+    let mut f: ptr<void> = first_function(module)
+    while f != null {
+        if not is_declaration(f) {
+            let entry: ptr<void> = pp("LLVMGetEntryBasicBlock", f)
+            vpp("LLVMPositionBuilderBefore", b, pp("LLVMGetFirstInstruction", entry))
+            let mut block: ptr<void> = pp("LLVMGetNextBasicBlock", entry)
+            while block != null {
+                let mut at: ptr<void> = pp("LLVMGetFirstInstruction", block)
+                while at != null {
+                    let next: ptr<void> = pp("LLVMGetNextInstruction", at)
+                    if pp("LLVMIsAAllocaInst", at) != null and pp("LLVMIsAConstantInt", operand(at, 0)) != null {
+                        vp("LLVMInstructionRemoveFromParent", at)
+                        vpp("LLVMInsertIntoBuilder", b, at)
+                    }
+                    at = next
+                }
+                block = pp("LLVMGetNextBasicBlock", block)
+            }
+        }
+        f = next_function(f)
+    }
+    vp("LLVMDisposeBuilder", b)
+}
+
+# LLVM splits a struct passed by value into a register or a stack slot for
+# each number in it. With this many bytes it takes a minute or more.
+const LARGE: i64 = 1024
+
+function is_large(module: ptr<void>, t: ptr<void>) -> bool {
+    let kind: i32 = ip("LLVMGetTypeKind", t)
+    # LLVMStructTypeKind and LLVMArrayTypeKind.
+    if kind != 10 and kind != 11 {
+        return false
+    }
+    return type_size(module, t) >= LARGE
+}
+
+# A function of the program that takes or returns such a value, or "".
+export function passes_large_value(module: ptr<void>) -> string {
+    let param: cfn(ptr<void>, i32) -> ptr<void> = api("LLVMGetParam") as cfn(ptr<void>, i32) -> ptr<void>
+    let mut f: ptr<void> = first_function(module)
+    while f != null {
+        if not is_declaration(f) {
+            if is_large(module, pp("LLVMGetReturnType", global_type(f))) {
+                return value_name(f)
+            }
+            for i in 0 to ip("LLVMCountParams", f) {
+                if is_large(module, pp("LLVMTypeOf", param(f, i))) {
+                    return value_name(f)
+                }
+            }
+        }
+        f = next_function(f)
+    }
+    return ""
+}
