@@ -1,0 +1,197 @@
+# Structured concurrency on a virtual clock, used by the concurrency example.
+#
+# A task sleeps for its work time, then succeeds or fails, then spends its
+# close time on cleanup. A cancelled task skips the rest of its work and
+# goes straight to cleanup. A task counts as finished when its cleanup ends.
+#
+# A group runs tasks together under one of four rules:
+#
+#   GROUP_ALL      every task must succeed. The first failure cancels the rest.
+#   GROUP_RACE     the first task to finish decides. The rest are cancelled.
+#   GROUP_RACE_OK  the first success decides. Failures are ignored.
+#   GROUP_SCOPE    nothing is cancelled. At most `limit` tasks run at once.
+#
+# `tasks_run` returns only when every task has finished its cleanup. Time is
+# virtual: the clock jumps from one event to the next, so a run takes no
+# real time and gives the same answer every time.
+
+extern {
+    function calloc(n: i64, s: i64) -> ptr<void>
+}
+
+export const GROUP_ALL: i32 = 0
+export const GROUP_RACE: i32 = 1
+export const GROUP_RACE_OK: i32 = 2
+export const GROUP_SCOPE: i32 = 3
+
+export const TASK_OK: i32 = 1
+export const TASK_FAILED: i32 = 2
+export const TASK_CANCELLED: i32 = 3
+
+export const EVENT_FAILED: i32 = 0
+export const EVENT_CANCELLED: i32 = 1
+export const EVENT_CLOSED: i32 = 2
+
+export struct TaskSpec {
+    work_ms: i64,
+    fails: bool,
+    close_ms: i64
+}
+
+export struct GroupResult {
+    decided_by: i32,        # index of the task that settled the group, or -1
+    outcome: i32,           # TASK_OK or TASK_FAILED
+    outcomes: ptr<i32>,     # one TASK_* value for each task
+    peak: i32               # most tasks running at once
+}
+
+const WAITING: i32 = 0
+const WORKING: i32 = 1
+const CLOSING: i32 = 2
+const DONE: i32 = 3
+
+struct Task {
+    phase: i32,
+    outcome: i32,
+    work_end: i64,
+    close_ms: i64,
+    close_end: i64,
+    fails: bool
+}
+
+let mut clock_ms: i64 = 0
+
+export function tasks_reset_clock() -> void {
+    clock_ms = 0
+}
+
+export function tasks_now_ms() -> i64 {
+    return clock_ms
+}
+
+function begin_close(t: ptr<Task>, outcome: i32) -> void {
+    t.outcome = outcome
+    t.phase = CLOSING
+    t.close_end = clock_ms + t.close_ms
+}
+
+# `start(i)` is called when task i begins and returns its plan.
+# `event(i, e)` is called when task i fails, is cancelled, or closes.
+export function tasks_run(mode: i32, count: i32, limit: i32,
+                          start: (i32) -> TaskSpec,
+                          event: (i32, i32) -> void) -> GroupResult {
+    let tasks: ptr<Task> = calloc(count as i64, sizeof<Task>()) as ptr<Task>
+    let mut result: GroupResult = GroupResult {
+        decided_by: 0 - 1, outcome: TASK_OK,
+        outcomes: calloc(count as i64, 4) as ptr<i32>, peak: 0
+    }
+    let mut settled: bool = false
+    let mut done: i32 = 0
+
+    while done < count {
+        # Start waiting tasks while there is room. Once the group is
+        # settled, a task that never started is cancelled without running.
+        let mut active: i32 = 0
+        let mut i: i32 = 0
+        while i < count {
+            if tasks[i].phase == WORKING or tasks[i].phase == CLOSING {
+                active = active + 1
+            }
+            i = i + 1
+        }
+        i = 0
+        while i < count {
+            if tasks[i].phase == WAITING {
+                if settled {
+                    tasks[i].phase = DONE
+                    tasks[i].outcome = TASK_CANCELLED
+                    result.outcomes[i] = TASK_CANCELLED
+                    done = done + 1
+                } elif limit <= 0 or active < limit {
+                    let spec: TaskSpec = start(i)
+                    tasks[i].phase = WORKING
+                    tasks[i].work_end = clock_ms + spec.work_ms
+                    tasks[i].close_ms = spec.close_ms
+                    tasks[i].fails = spec.fails
+                    active = active + 1
+                }
+            }
+            i = i + 1
+        }
+        if active > result.peak {
+            result.peak = active
+        }
+        if done >= count {
+            break
+        }
+
+        # Jump to the next event.
+        let mut next: i64 = 0 - 1
+        i = 0
+        while i < count {
+            let mut at: i64 = 0 - 1
+            if tasks[i].phase == WORKING {
+                at = tasks[i].work_end
+            } elif tasks[i].phase == CLOSING {
+                at = tasks[i].close_end
+            }
+            if at >= 0 and (next < 0 or at < next) {
+                next = at
+            }
+            i = i + 1
+        }
+        clock_ms = next
+
+        # Work that ends now succeeds or fails, and cleanup begins.
+        i = 0
+        while i < count {
+            if tasks[i].phase == WORKING and tasks[i].work_end == clock_ms {
+                if tasks[i].fails {
+                    event(i, EVENT_FAILED)
+                    begin_close(&tasks[i], TASK_FAILED)
+                } else {
+                    begin_close(&tasks[i], TASK_OK)
+                }
+            }
+            i = i + 1
+        }
+
+        # Cleanup that ends now finishes the task. The group may settle.
+        i = 0
+        while i < count {
+            if tasks[i].phase == CLOSING and tasks[i].close_end == clock_ms {
+                tasks[i].phase = DONE
+                result.outcomes[i] = tasks[i].outcome
+                done = done + 1
+                event(i, EVENT_CLOSED)
+                if !settled {
+                    let ok: bool = tasks[i].outcome == TASK_OK
+                    let mut settles: bool = false
+                    if mode == GROUP_ALL { settles = !ok }
+                    if mode == GROUP_RACE { settles = true }
+                    if mode == GROUP_RACE_OK { settles = ok }
+                    if settles {
+                        settled = true
+                        result.decided_by = i
+                        result.outcome = tasks[i].outcome
+                        let mut j: i32 = 0
+                        while j < count {
+                            if tasks[j].phase == WORKING {
+                                event(j, EVENT_CANCELLED)
+                                begin_close(&tasks[j], TASK_CANCELLED)
+                            }
+                            j = j + 1
+                        }
+                    }
+                }
+            }
+            i = i + 1
+        }
+    }
+
+    # A race with no success has failed.
+    if mode == GROUP_RACE_OK and !settled {
+        result.outcome = TASK_FAILED
+    }
+    return result
+}

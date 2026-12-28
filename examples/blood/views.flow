@@ -1,0 +1,41 @@
+# Port of Blood's borrowing example (`longer`, in
+# blood-lang.org/examples.blood.txt).
+#
+# `longer` returns one of its two inputs. Nothing is copied: the result is a
+# view of the argument that won. Blood proves the view cannot outlive what it
+# borrows and rejects a move of `name` while `best` is alive. Flow returns
+# the same view with no annotation, and its checker does not make that
+# proof. The gap is recorded in README.md.
+
+function longer(x: string, y: string) -> string {
+    return if strlen(x) >= strlen(y) { x } else { y }
+}
+
+# The same function over byte views.
+function longer_bytes(x: span<u8>, y: span<u8>) -> span<u8> {
+    if x.len >= y.len {
+        return x
+    }
+    return y
+}
+
+function main() -> i32 {
+    # "the result borrows either input"
+    if strcmp(longer("orbit", "sun"), "orbit") != 0 { return 1 }
+    if strcmp(longer("sun", "orbit"), "orbit") != 0 { return 2 }
+
+    # The result is the input itself, with the same address.
+    let name: string = "orbit"
+    let best: string = longer(name, "sun")
+    if (best as ptr<u8>) != (name as ptr<u8>) { return 3 }
+    if strlen(best) != 5 { return 4 }
+
+    let a: array<u8, 5> = [111, 114, 98, 105, 116]
+    let b: array<u8, 3> = [115, 117, 110]
+    let v: span<u8> = longer_bytes(a, b)
+    if v.len != 5 { return 5 }
+    if v[0] != 111 { return 6 }
+
+    println("longer(orbit, sun) = " + best)
+    return 0
+}

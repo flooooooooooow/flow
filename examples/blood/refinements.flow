@@ -1,0 +1,85 @@
+# Port of Blood's refinement example (blood-lang.org/refinements.blood.txt).
+#
+# Blood writes `type Month = u8 where self >= 1 && self <= 12`. Flow has no
+# `where` clause on a type. A distinct type gives the same shape: a Month is
+# one byte, a plain u8 is not a Month, and `month_check` is the one door in.
+# The compiler does not reject the literal 13 here. That part of the Blood
+# example is a gap, recorded in README.md.
+
+distinct type Month = u8
+
+# One byte holds either a month or nothing. Zero is outside 1..12, so it can
+# stand for the empty case and `Option<Month>` needs no second byte.
+distinct type MaybeMonth = u8
+
+function month_check(n: u8) -> MaybeMonth {
+    if n >= 1 and n <= 12 {
+        return n as MaybeMonth
+    }
+    return (0 as u8) as MaybeMonth
+}
+
+function is_month(m: MaybeMonth) -> bool {
+    return (m as u8) != 0
+}
+
+function month_of(m: MaybeMonth) -> Month {
+    return (m as u8) as Month
+}
+
+# Blood needs no fallback arm, because a Month is known to lie in 1..12.
+# Flow sees a u8 here and asks for the `default`.
+function quarter(m: Month) -> string {
+    match m as u8 {
+        1 | 2 | 3 => { return "Q1" }
+        4 | 5 | 6 => { return "Q2" }
+        7 | 8 | 9 => { return "Q3" }
+        10 | 11 | 12 => { return "Q4" }
+        default { return "" }
+    }
+}
+
+# An empty string is the `None` of this port.
+function quarter_of(n: u8) -> string {
+    let m: MaybeMonth = month_check(n)
+    if is_month(m) {
+        return quarter(month_of(m))
+    }
+    return ""
+}
+
+function same(a: string, b: string) -> bool {
+    return strcmp(a, b) == 0
+}
+
+function main() -> i32 {
+    # "months map to quarters without a fallback arm"
+    let want: array<string, 12> = ["Q1", "Q1", "Q1", "Q2", "Q2", "Q2",
+                                   "Q3", "Q3", "Q3", "Q4", "Q4", "Q4"]
+    let mut n: i32 = 1
+    while n <= 12 {
+        if !same(quarter((n as u8) as Month), want[n - 1]) { return n }
+        n = n + 1
+    }
+
+    # "guard narrows u8 at the boundary"
+    if !same(quarter_of(0), "") { return 20 }
+    if !same(quarter_of(1), "Q1") { return 21 }
+    if !same(quarter_of(6), "Q2") { return 22 }
+    if !same(quarter_of(12), "Q4") { return 23 }
+    if !same(quarter_of(13), "") { return 24 }
+    if !same(quarter_of(255), "") { return 25 }
+
+    # "Option<Month> fits in one byte"
+    if sizeof<u8>() != 1 { return 30 }
+    if sizeof<Month>() != 1 { return 31 }
+    if sizeof<MaybeMonth>() != 1 { return 32 }
+    if is_month(month_check(0)) { return 33 }
+    if !is_month(month_check(1)) { return 34 }
+    if !is_month(month_check(12)) { return 35 }
+    if is_month(month_check(13)) { return 36 }
+    if is_month(month_check(255)) { return 37 }
+
+    println("month 5 is in " + quarter_of(5))
+    return 0
+}

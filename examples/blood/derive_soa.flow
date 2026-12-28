@@ -1,0 +1,84 @@
+# Port of Blood's column derive (blood-lang.org/derive-soa.blood.txt).
+#
+# `@derive(Copy, std.SoA)` on `Star` gives Blood a `Star.SoA` type with one
+# column for each field. Flow has no derive yet, so `StarSoA` is written out:
+# the same columns, `new`, `push` and a row read.
+
+extern {
+    function calloc(n: i64, s: i64) -> ptr<void>
+    function realloc(p: ptr<void>, n: i64) -> ptr<void>
+}
+
+struct Star { x: u8, y: u8 }
+
+struct StarSoA {
+    x: ptr<u8>,
+    y: ptr<u8>,
+    len: i32,
+    cap: i32
+}
+
+function star_soa_new() -> StarSoA {
+    return StarSoA {
+        x: calloc(4, 1) as ptr<u8>,
+        y: calloc(4, 1) as ptr<u8>,
+        len: 0, cap: 4
+    }
+}
+
+function star_soa_push(stars: ptr<StarSoA>, row: Star) -> void {
+    if stars.len == stars.cap {
+        stars.cap = stars.cap * 2
+        stars.x = realloc(stars.x as ptr<void>, stars.cap as i64) as ptr<u8>
+        stars.y = realloc(stars.y as ptr<void>, stars.cap as i64) as ptr<u8>
+    }
+    stars.x[stars.len] = row.x
+    stars.y[stars.len] = row.y
+    stars.len = stars.len + 1
+}
+
+function star_soa_get(stars: ptr<StarSoA>, i: i32) -> Star {
+    return Star { x: stars.x[i], y: stars.y[i] }
+}
+
+function pack(rows: span<Star>) -> StarSoA {
+    let mut stars: StarSoA = star_soa_new()
+    let mut i: i32 = 0
+    while i < rows.len {
+        star_soa_push(&stars, rows[i])
+        i = i + 1
+    }
+    return stars
+}
+
+# A column is one contiguous run of bytes, so a sum over it is a plain loop
+# the C backend can vectorize.
+function sum_x(stars: ptr<StarSoA>) -> i32 {
+    let mut total: i32 = 0
+    for i in 0 to stars.len {
+        total = total + (stars.x[i] as i32)
+    }
+    return total
+}
+
+function main() -> i32 {
+    # "generated star columns keep row order"
+    let rows: array<Star, 2> = [Star { x: 3, y: 8 }, Star { x: 6, y: 1 }]
+    let mut stars: StarSoA = pack(rows)
+    if stars.x[0] != 3 or stars.x[1] != 6 { return 1 }
+    if stars.y[0] != 8 or stars.y[1] != 1 { return 2 }
+
+    # Past the first allocation the order still holds.
+    let mut i: i32 = 2
+    while i < 40 {
+        star_soa_push(&stars, Star { x: i as u8, y: (i * 2) as u8 })
+        i = i + 1
+    }
+    if stars.len != 40 { return 3 }
+    let last: Star = star_soa_get(&stars, 39)
+    if last.x != 39 or last.y != 78 { return 4 }
+    if sum_x(&stars) != 3 + 6 + (2 + 39) * 38 / 2 { return 5 }
+
+    println("" + stars.len + " stars in two columns, x sums to " + sum_x(&stars))
+    return 0
+}

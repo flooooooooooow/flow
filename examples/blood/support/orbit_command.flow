@@ -1,0 +1,62 @@
+# The command-line parser for `Orbit`.
+#
+# In Blood this file does not exist: `@derive(Copy, cli.Command)` on the
+# struct writes it at compile time. Flow has no derive yet, so the parser is
+# written out. It is the code a derive would produce: one long flag for each
+# field, the short flag the attribute names, and the default from the field.
+
+import "stdlib/string.flow"
+
+export struct Orbit {
+    moons: u64,      # short "n", default 1
+    rings: bool      # short "r", default false
+}
+
+export const CLI_OK: i32 = 0
+export const CLI_HELP: i32 = 1
+export const CLI_VERSION: i32 = 2
+export const CLI_USAGE: i32 = 3
+
+export struct OrbitParse {
+    status: i32,
+    value: Orbit,
+    message: string
+}
+
+function usage_error(message: string) -> OrbitParse {
+    return OrbitParse { status: CLI_USAGE, value: Orbit { moons: 1, rings: false }, message: message }
+}
+
+export function orbit_help(program: string) -> string {
+    return "usage: " + program + " [-n, --moons <u64>] [-r, --rings]"
+}
+
+# Parse `count` arguments. The program name is not among them.
+export function orbit_parse(args: ptr<string>, count: i32) -> OrbitParse {
+    let mut o: Orbit = Orbit { moons: 1, rings: false }
+    let mut i: i32 = 0
+    while i < count {
+        let arg: string = args[i]
+        if strcmp(arg, "-r") == 0 or strcmp(arg, "--rings") == 0 {
+            o.rings = true
+        } elif strcmp(arg, "-n") == 0 or strcmp(arg, "--moons") == 0 {
+            if i + 1 >= count {
+                return usage_error("option " + arg + " needs a value")
+            }
+            i = i + 1
+            let n: ParseI64 = str_parse_i64(args[i])
+            if !n.ok or n.value < 0 {
+                return usage_error("option " + arg + ": '" + args[i] + "' is not a u64")
+            }
+            o.moons = n.value as u64
+        } elif strcmp(arg, "--help") == 0 or strcmp(arg, "-h") == 0 {
+            return OrbitParse { status: CLI_HELP, value: o, message: "" }
+        } elif strcmp(arg, "--version") == 0 {
+            return OrbitParse { status: CLI_VERSION, value: o, message: "" }
+        } else {
+            return usage_error("unknown option '" + arg + "'")
+        }
+        i = i + 1
+    }
+    return OrbitParse { status: CLI_OK, value: o, message: "" }
+}

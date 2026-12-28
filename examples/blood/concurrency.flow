@@ -1,0 +1,275 @@
+# Port of Blood's concurrency example (blood-lang.org/concurrency.blood.txt).
+#
+# Four mirrors serve the same file. `fetch` asks one of them. Blood runs the
+# fetches with `all { }`, `race { }`, `race_ok { }` and
+# `scope(max_concurrency = 2) { fork { } }`, on a deterministic task runtime,
+# and records when each mirror started, failed, was cancelled and closed.
+#
+# Flow has no such blocks. The four rules are a library here
+# (support/tasks.flow) and a fetch is a plan the runner executes. The two
+# services are Flow effects: `Network` says how a mirror answers, `Trace`
+# records what happened. Every time in Blood's four tests is asserted below,
+# to the millisecond.
+
+import "support/tasks.flow"
+
+const EAST: i32 = 0
+const EU: i32 = 1
+const WEST: i32 = 2
+const ASIA: i32 = 3
+
+struct Reply { ms: i64, down: bool }
+
+# Packed virtual-millisecond events across the four mirrors (8 bits each,
+# offset by 1 so 0 means none).
+struct TraceLog { starts: u64, fails: u64, cancels: u64, closes: u64 }
+
+effect Network {
+    reply(m: i32) -> Reply,
+}
+
+effect Trace {
+    started(m: i32) -> void,
+    failed(m: i32) -> void,
+    cancelled(m: i32) -> void,
+    closed(m: i32) -> void,
+}
+
+function latency_ms(m: i32) -> i64 {
+    match m {
+        0 => { return 12 }
+        1 => { return 24 }
+        2 => { return 32 }
+        default { return 38 }
+    }
+}
+
+function close_ms(m: i32) -> i64 {
+    match m {
+        0 => { return 2 }
+        1 => { return 4 }
+        2 => { return 4 }
+        default { return 6 }
+    }
+}
+
+# ---- fetch -------------------------------------------------------------------
+
+# The start of Blood's `fetch`: note the start, ask the network, and hand
+# the runner the sleep, the outcome and the cleanup time.
+function fetch_start(m: i32) -> TaskSpec with Network, Trace {
+    Trace.started(m)
+    let r: Reply = Network.reply(m)
+    return TaskSpec { work_ms: r.ms, fails: r.down, close_ms: close_ms(m) }
+}
+
+# The rest of `fetch`: its `catch`, its `fail` and its `defer`.
+function fetch_event(m: i32, event: i32) -> void with Trace {
+    if event == EVENT_FAILED { Trace.failed(m) }
+    if event == EVENT_CANCELLED { Trace.cancelled(m) }
+    if event == EVENT_CLOSED { Trace.closed(m) }
+}
+
+function sync_all() -> GroupResult with Network, Trace {
+    return tasks_run(GROUP_ALL, 4, 0, fetch_start, fetch_event)
+}
+
+function first_reply() -> GroupResult with Network, Trace {
+    return tasks_run(GROUP_RACE, 4, 0, fetch_start, fetch_event)
+}
+
+function first_ok() -> GroupResult with Network, Trace {
+    return tasks_run(GROUP_RACE_OK, 4, 0, fetch_start, fetch_event)
+}
+
+function fetch_bounded() -> GroupResult with Network, Trace {
+    return tasks_run(GROUP_SCOPE, 4, 2, fetch_start, fetch_event)
+}
+
+# ---- Network layers ----------------------------------------------------------
+
+capability Healthy {
+    effect Network,
+    function reply(m: i32) -> Reply {
+        return Reply { ms: latency_ms(m), down: false }
+    },
+}
+
+# East takes longest, so one slot serves it while the other works through
+# the rest.
+capability EastSlow {
+    effect Network,
+    function reply(m: i32) -> Reply {
+        match m {
+            0 => { return Reply { ms: 48, down: false } }
+            1 => { return Reply { ms: 10, down: false } }
+            2 => { return Reply { ms: 14, down: false } }
+            default { return Reply { ms: 18, down: false } }
+        }
+    },
+}
+
+capability EuDown {
+    effect Network,
+    function reply(m: i32) -> Reply {
+        if m == EU {
+            return Reply { ms: 16, down: true }
+        }
+        return Reply { ms: latency_ms(m), down: false }
+    },
+}
+
+capability EastDown {
+    effect Network,
+    function reply(m: i32) -> Reply {
+        if m == EAST {
+            return Reply { ms: 10, down: true }
+        }
+        return Reply { ms: latency_ms(m), down: false }
+    },
+}
+
+# ---- Trace recorder ----------------------------------------------------------
+
+let mut log: TraceLog = TraceLog { starts: 0, fails: 0, cancels: 0, closes: 0 }
+
+function at(ms: u64) -> u64 {
+    return ms + 1
+}
+
+function pack(a: u64, b: u64, c: u64, d: u64) -> u64 {
+    return a | (b << 8) | (c << 16) | (d << 24)
+}
+
+function stamp(m: i32) -> u64 {
+    return (at(tasks_now_ms() as u64) & 255) << ((m * 8) as u64)
+}
+
+capability Recorder {
+    effect Trace,
+    function started(m: i32) -> void {
+        log.starts = log.starts | stamp(m)
+    },
+    function failed(m: i32) -> void {
+        log.fails = log.fails | stamp(m)
+    },
+    function cancelled(m: i32) -> void {
+        log.cancels = log.cancels | stamp(m)
+    },
+    function closed(m: i32) -> void {
+        log.closes = log.closes | stamp(m)
+    },
+}
+
+function recorder_reset() -> void {
+    tasks_reset_clock()
+    log = TraceLog { starts: 0, fails: 0, cancels: 0, closes: 0 }
+}
+
+function snapshot() -> TraceLog {
+    return log
+}
+
+function same_log(a: TraceLog, b: TraceLog) -> bool {
+    return a.starts == b.starts and a.fails == b.fails
+        and a.cancels == b.cancels and a.closes == b.closes
+}
+
+# ---- The four tests ----------------------------------------------------------
+
+# "all: eu fails at 16 ms, west and asia cancel, all cleanup finishes before return"
+function test_all() -> i32 {
+    recorder_reset()
+    let mut r: GroupResult = GroupResult { decided_by: 0 - 1, outcome: 0, outcomes: null, peak: 0 }
+    handle Network, Trace with EuDown, Recorder {
+        r = sync_all()
+    }
+    if r.outcome != TASK_FAILED or r.decided_by != EU { return 1 }
+    if tasks_now_ms() != 26 { return 2 }
+    let want: TraceLog = TraceLog {
+        starts: pack(at(0), at(0), at(0), at(0)),
+        fails: pack(0, at(16), 0, 0),
+        cancels: pack(0, 0, at(20), at(20)),
+        closes: pack(at(14), at(20), at(24), at(26))
+    }
+    if !same_log(snapshot(), want) { return 3 }
+    return 0
+}
+
+# "race: east answers first, the rest cancel, all cleanup finishes before return"
+function test_race() -> i32 {
+    recorder_reset()
+    let mut r: GroupResult = GroupResult { decided_by: 0 - 1, outcome: 0, outcomes: null, peak: 0 }
+    handle Network, Trace with Healthy, Recorder {
+        r = first_reply()
+    }
+    if r.outcome != TASK_OK or r.decided_by != EAST { return 1 }
+    if tasks_now_ms() != 20 { return 2 }
+    let want: TraceLog = TraceLog {
+        starts: pack(at(0), at(0), at(0), at(0)),
+        fails: pack(0, 0, 0, 0),
+        cancels: pack(0, at(14), at(14), at(14)),
+        closes: pack(at(14), at(18), at(18), at(20))
+    }
+    if !same_log(snapshot(), want) { return 3 }
+    return 0
+}
+
+# "race_ok: east fails first and is ignored, eu wins, west and asia cancel"
+function test_race_ok() -> i32 {
+    recorder_reset()
+    let mut r: GroupResult = GroupResult { decided_by: 0 - 1, outcome: 0, outcomes: null, peak: 0 }
+    handle Network, Trace with EastDown, Recorder {
+        r = first_ok()
+    }
+    if r.outcome != TASK_OK or r.decided_by != EU { return 1 }
+    if tasks_now_ms() != 34 { return 2 }
+    let want: TraceLog = TraceLog {
+        starts: pack(at(0), at(0), at(0), at(0)),
+        fails: pack(at(10), 0, 0, 0),
+        cancels: pack(0, 0, at(28), at(28)),
+        closes: pack(at(12), at(28), at(32), at(34))
+    }
+    if !same_log(snapshot(), want) { return 3 }
+    return 0
+}
+
+# "scope: at most two run at once and all four succeed"
+function test_scope() -> i32 {
+    recorder_reset()
+    let mut r: GroupResult = GroupResult { decided_by: 0 - 1, outcome: 0, outcomes: null, peak: 0 }
+    handle Network, Trace with EastSlow, Recorder {
+        r = fetch_bounded()
+    }
+    let mut m: i32 = 0
+    while m < 4 {
+        if r.outcomes[m] != TASK_OK { return 1 }
+        m = m + 1
+    }
+    if r.peak != 2 { return 4 }
+    if tasks_now_ms() != 56 { return 2 }
+    let want: TraceLog = TraceLog {
+        starts: pack(at(0), at(0), at(14), at(32)),
+        fails: pack(0, 0, 0, 0),
+        cancels: pack(0, 0, 0, 0),
+        closes: pack(at(50), at(14), at(32), at(56))
+    }
+    if !same_log(snapshot(), want) { return 3 }
+    return 0
+}
+
+function main() -> i32 {
+    let a: i32 = test_all()
+    if a != 0 { return 10 + a }
+    println("all:     eu fails at 16 ms, group returns at 26 ms")
+    let b: i32 = test_race()
+    if b != 0 { return 20 + b }
+    println("race:    east wins, group returns at 20 ms")
+    let c: i32 = test_race_ok()
+    if c != 0 { return 30 + c }
+    println("race_ok: east fails, eu wins, group returns at 34 ms")
+    let d: i32 = test_scope()
+    if d != 0 { return 40 + d }
+    println("scope:   two at a time, all four done at 56 ms")
+    return 0
+}

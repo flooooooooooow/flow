@@ -1,0 +1,112 @@
+# Explicit-state model checker used by the airlock example.
+#
+# A model is three things: an initial state, a step function and an
+# invariant. States are dense codes in [0, cap). `step(state, action)`
+# returns the next state code, or -1 when the action is not enabled.
+# `check(state)` returns 0 when the state is fine and a nonzero failure id
+# when it breaks a rule.
+#
+# The search is breadth first, so the trace to a broken state is a shortest
+# one.
+
+extern {
+    function calloc(n: i64, s: i64) -> ptr<void>
+    function free(p: ptr<void>) -> void
+}
+
+export const MC_PROVED: i32 = 0
+export const MC_REFUTED: i32 = 1
+export const MC_OUT_OF_RANGE: i32 = 2
+
+export struct McReport {
+    verdict: i32,
+    states: i32,
+    transitions: i32,
+    depth: i32,
+    failure: i32,
+    broken_state: i64,
+    trace_len: i32,
+    trace: ptr<i32>
+}
+
+export function mc_explore(init: i64, n_actions: i32, cap: i32,
+                           step: (i64, i32) -> i64,
+                           check: (i64) -> i32) -> McReport {
+    let parent: ptr<i32> = calloc(cap as i64, 4) as ptr<i32>
+    let via: ptr<i32> = calloc(cap as i64, 4) as ptr<i32>
+    let depth: ptr<i32> = calloc(cap as i64, 4) as ptr<i32>
+    let seen: ptr<u8> = calloc(cap as i64, 1) as ptr<u8>
+    let queue: ptr<i32> = calloc(cap as i64, 4) as ptr<i32>
+    let trace: ptr<i32> = calloc(cap as i64, 4) as ptr<i32>
+
+    let mut report: McReport = McReport {
+        verdict: MC_PROVED, states: 0, transitions: 0, depth: 0,
+        failure: 0, broken_state: 0 - 1, trace_len: 0, trace: trace
+    }
+
+    let mut head: i32 = 0
+    let mut tail: i32 = 0
+    if init < 0 or init >= (cap as i64) {
+        report.verdict = MC_OUT_OF_RANGE
+    } else {
+        seen[init as i32] = 1
+        parent[init as i32] = 0 - 1
+        queue[0] = init as i32
+        tail = 1
+    }
+
+    let mut broken: i32 = 0 - 1
+    while head < tail and broken < 0 and report.verdict == MC_PROVED {
+        let s: i32 = queue[head]
+        head = head + 1
+        report.states = report.states + 1
+        if depth[s] > report.depth {
+            report.depth = depth[s]
+        }
+        let bad: i32 = check(s as i64)
+        if bad != 0 {
+            broken = s
+            report.failure = bad
+        } else {
+            let mut a: i32 = 0
+            while a < n_actions {
+                let n: i64 = step(s as i64, a)
+                if n >= (cap as i64) {
+                    report.verdict = MC_OUT_OF_RANGE
+                } elif n >= 0 {
+                    report.transitions = report.transitions + 1
+                    let ni: i32 = n as i32
+                    if seen[ni] == 0 {
+                        seen[ni] = 1
+                        parent[ni] = s
+                        via[ni] = a
+                        depth[ni] = depth[s] + 1
+                        queue[tail] = ni
+                        tail = tail + 1
+                    }
+                }
+                a = a + 1
+            }
+        }
+    }
+
+    if broken >= 0 {
+        report.verdict = MC_REFUTED
+        report.broken_state = broken as i64
+        report.trace_len = depth[broken]
+        let mut at: i32 = broken
+        let mut i: i32 = depth[broken] - 1
+        while i >= 0 {
+            trace[i] = via[at]
+            at = parent[at]
+            i = i - 1
+        }
+    }
+
+    free(parent as ptr<void>)
+    free(via as ptr<void>)
+    free(depth as ptr<void>)
+    free(seen as ptr<void>)
+    free(queue as ptr<void>)
+    return report
+}

@@ -1,0 +1,65 @@
+# Port of Blood's HTTP derive (blood-lang.org/derive-http.blood.txt).
+#
+# `@derive(http.Api)` on the `Sky` service gives Blood a URL builder for each
+# route. The route here is GET /charts/{name}. The builder is written out:
+# it puts the name into one path segment and percent-encodes the rest.
+
+extern {
+    function calloc(n: i64, s: i64) -> ptr<void>
+}
+
+# RFC 3986 unreserved characters pass through. Every other byte becomes %XX,
+# so a name can never add a `/`, a `?` or a `#` to the path.
+function is_unreserved(c: u8) -> bool {
+    if c >= 97 and c <= 122 { return true }      # a-z
+    if c >= 65 and c <= 90 { return true }       # A-Z
+    if c >= 48 and c <= 57 { return true }       # 0-9
+    return c == 45 or c == 46 or c == 95 or c == 126    # - . _ ~
+}
+
+function hex_digit(n: u8) -> u8 {
+    return if n < 10 { 48 + n } else { 55 + n }
+}
+
+function path_segment(text: string) -> string {
+    let src: ptr<u8> = text as ptr<u8>
+    let n: i32 = strlen(text) as i32
+    let out: ptr<u8> = calloc((n * 3 + 1) as i64, 1) as ptr<u8>
+    let mut w: i32 = 0
+    let mut i: i32 = 0
+    while i < n {
+        let c: u8 = src[i]
+        if is_unreserved(c) {
+            out[w] = c
+            w = w + 1
+        } else {
+            out[w] = 37                          # %
+            out[w + 1] = hex_digit(c / 16)
+            out[w + 2] = hex_digit(c % 16)
+            w = w + 3
+        }
+        i = i + 1
+    }
+    return out as string
+}
+
+# service Sky { @http.get(path: "/charts/{name}") fn chart(name: str) -> str }
+function sky_url_chart(name: string) -> string {
+    return "/charts/" + path_segment(name)
+}
+
+function link(name: string) -> string {
+    return sky_url_chart(name)
+}
+
+function main() -> i32 {
+    # "a chart name stays in one path segment"
+    if strcmp(link("Lyra"), "/charts/Lyra") != 0 { return 1 }
+    if strcmp(link("Ursa Major"), "/charts/Ursa%20Major") != 0 { return 2 }
+    if strcmp(link("Orion"), "/charts/Orion") != 0 { return 3 }
+
+    # A name that tries to leave its segment stays inside it.
+    if strcmp(link("../admin?x=1#top"), "/charts/..%2Fadmin%3Fx%3D1%23top") != 0 { return 4 }
+    println(link("Ursa Major"))
+    return 0
+}

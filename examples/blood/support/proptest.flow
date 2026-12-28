@@ -1,0 +1,201 @@
+# Property testing with shrinking, used by the vault example.
+#
+# A property is a function from a tape of random choices to a bool. The
+# runner feeds it fresh tapes. When one fails, the runner edits the recorded
+# tape (drops choices, lowers values) and replays it, keeping each edit that
+# still fails. What is left is a small input that breaks the property.
+
+extern {
+    function calloc(n: i64, s: i64) -> ptr<void>
+    function free(p: ptr<void>) -> void
+}
+
+export const TAPE_CAP: i32 = 256
+
+export struct Tape {
+    data: ptr<u64>,
+    len: i32,
+    pos: i32,
+    replay: bool,
+    rng: u64
+}
+
+export struct PropReport {
+    failed: bool,
+    cases: i32,
+    failing_case: i32,
+    shrinks: i32,
+    replays: i32,
+    tape: Tape
+}
+
+function tape_new(seed: u64) -> Tape {
+    return Tape {
+        data: calloc(TAPE_CAP as i64, 8) as ptr<u64>,
+        len: 0, pos: 0, replay: false, rng: seed
+    }
+}
+
+# splitmix64
+function tape_next(t: ptr<Tape>) -> u64 {
+    t.rng = t.rng + 0x9E3779B97F4A7C15
+    let mut z: u64 = t.rng
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EB
+    return z ^ (z >> 31)
+}
+
+# A choice in [0, bound). While replaying, a read past the end of the tape
+# yields 0, the smallest choice.
+export function tape_pick(t: ptr<Tape>, bound: u64) -> u64 {
+    let mut v: u64 = 0
+    if t.replay {
+        if t.pos < t.len {
+            v = t.data[t.pos]
+        }
+        if v >= bound {
+            v = bound - 1
+        }
+    } else {
+        v = tape_next(t) % bound
+        if t.pos < TAPE_CAP {
+            t.data[t.pos] = v
+            t.len = t.pos + 1
+        }
+    }
+    t.pos = t.pos + 1
+    return v
+}
+
+# Replay `t`. True when the property still fails. A failing replay trims
+# the tape to the choices the property read.
+function still_fails(t: ptr<Tape>, prop: (ptr<Tape>) -> bool) -> bool {
+    t.replay = true
+    t.pos = 0
+    if prop(t) {
+        return false
+    }
+    if t.pos < t.len {
+        t.len = t.pos
+    }
+    return true
+}
+
+function tape_copy(dst: ptr<Tape>, src: ptr<Tape>) -> void {
+    let mut i: i32 = 0
+    while i < src.len {
+        dst.data[i] = src.data[i]
+        i = i + 1
+    }
+    dst.len = src.len
+}
+
+# Drop `width` choices at `at`. Keep the edit when the property still fails.
+function try_drop(best: ptr<Tape>, scratch: ptr<Tape>, at: i32, width: i32,
+                  prop: (ptr<Tape>) -> bool) -> bool {
+    if at + width > best.len {
+        return false
+    }
+    let mut i: i32 = 0
+    let mut n: i32 = 0
+    while i < best.len {
+        if i < at or i >= at + width {
+            scratch.data[n] = best.data[i]
+            n = n + 1
+        }
+        i = i + 1
+    }
+    scratch.len = n
+    if still_fails(scratch, prop) {
+        tape_copy(best, scratch)
+        return true
+    }
+    return false
+}
+
+# Set choice `at` to `value`. Keep the edit when the property still fails.
+function try_set(best: ptr<Tape>, scratch: ptr<Tape>, at: i32, value: u64,
+                 prop: (ptr<Tape>) -> bool) -> bool {
+    tape_copy(scratch, best)
+    scratch.data[at] = value
+    if still_fails(scratch, prop) {
+        tape_copy(best, scratch)
+        return true
+    }
+    return false
+}
+
+function shrink(best: ptr<Tape>, prop: (ptr<Tape>) -> bool, report: ptr<PropReport>) -> void {
+    let mut scratch: Tape = tape_new(0)
+    let mut progress: bool = true
+    while progress {
+        progress = false
+
+        # Shorter first: drop runs of 4, 2, then 1 choices.
+        let mut width: i32 = 4
+        while width >= 1 {
+            let mut at: i32 = 0
+            while at < best.len {
+                report.replays = report.replays + 1
+                if try_drop(best, &scratch, at, width, prop) {
+                    report.shrinks = report.shrinks + 1
+                    progress = true
+                } else {
+                    at = at + 1
+                }
+            }
+            width = width / 2
+        }
+
+        # Then smaller: the lowest value at each position that still fails.
+        let mut at: i32 = 0
+        while at < best.len {
+            let mut hi: u64 = best.data[at]
+            let mut lo: u64 = 0
+            while lo < hi {
+                let mid: u64 = lo + (hi - lo) / 2
+                report.replays = report.replays + 1
+                if try_set(best, &scratch, at, mid, prop) {
+                    report.shrinks = report.shrinks + 1
+                    progress = true
+                    if at >= best.len {
+                        hi = lo
+                    } else {
+                        hi = best.data[at]
+                    }
+                } else {
+                    lo = mid + 1
+                }
+            }
+            at = at + 1
+        }
+    }
+    free(scratch.data as ptr<void>)
+}
+
+# Run `prop` on up to `cases` random tapes. The report's tape is the shrunk
+# failing input, in replay mode and ready to be read again.
+export function prop_check(seed: u64, cases: i32, prop: (ptr<Tape>) -> bool) -> PropReport {
+    let mut report: PropReport = PropReport {
+        failed: false, cases: 0, failing_case: 0 - 1, shrinks: 0, replays: 0,
+        tape: tape_new(seed)
+    }
+    let mut c: i32 = 0
+    while c < cases and !report.failed {
+        report.tape.pos = 0
+        report.tape.len = 0
+        report.tape.replay = false
+        report.cases = report.cases + 1
+        if !prop(&report.tape) {
+            report.failed = true
+            report.failing_case = c
+        }
+        c = c + 1
+    }
+    if report.failed {
+        shrink(&report.tape, prop, &report)
+        report.tape.replay = true
+        report.tape.pos = 0
+    }
+    return report
+}
