@@ -1,0 +1,133 @@
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/fixtures/vs_child_cwd_replay/model.flow"
+
+export const PARENT_OUT: string = "parent: child exited 0; child stdout=cwd\\n; child stderr=done\\n\n"
+export const PARENT_ERR: string = "parent: done\n"
+export const MAX_PAYLOAD: i64 = 1024
+export const MAX_TRACE: i64 = 131072
+
+export struct Findings {
+    rows: i32,
+    comparisons: i32,
+    length_differences: i32,
+    byte_differences: i32,
+    witness: string,
+}
+
+struct PathSpan {
+    start: i32,
+    size: i32,
+}
+
+export function new_findings() -> Findings {
+    return Findings { rows: 0, comparisons: 0, length_differences: 0, byte_differences: 0, witness: "" }
+}
+
+function equal_at(data: Bytes, offset: i32, expected: string) -> bool {
+    let length: i32 = s_len(expected)
+    if offset + length > data.len { return false }
+    for i in 0 to length {
+        if data.data[offset + i] != (expected as ptr<u8>)[i] { return false }
+    }
+    return true
+}
+
+export function bytes_are(data: Bytes, expected: string) -> bool {
+    return data.len == s_len(expected) as i64 and equal_at(data, 0, expected)
+}
+
+export function nul_free(data: Bytes) -> bool {
+    if data.len < 0 { return false }
+    for i in 0 to data.len as i32 {
+        if data.data[i] == 0 { return false }
+    }
+    return true
+}
+
+function prefix(p: i32, s: i32) -> string {
+    return "pair=" + s_itoa(p) + "," + s_itoa(s) + "; cwd="
+}
+
+export function frame(p: i32, s: i32, bytes: Bytes) -> string {
+    let digits: string = s_itoa(bytes.len as i32)
+    let padded: string = s_slice("0000", 0, 4 - s_len(digits)) + digits
+    return prefix(p, s) + padded + ":" + s_slice(bytes.data as string, 0, bytes.len as i32) + "\n"
+}
+
+function parse(data: Bytes, cursor: ptr<i32>, p: i32, s: i32, path: ptr<PathSpan>) -> bool {
+    let label: string = prefix(p, s)
+    if not equal_at(data, *cursor, label) { return false }
+    let pos: i32 = *cursor + s_len(label)
+    if pos + 6 >= data.len or data.data[pos + 4] != 58 or data.data[pos + 5] != 47 { return false }
+    let mut length: i32 = 0
+    for i in 0 to 4 {
+        let digit: i32 = data.data[pos + i] as i32 - 48
+        if digit < 0 or digit > 9 { return false }
+        length = 10 * length + digit
+    }
+    let start: i32 = pos + 5
+    let end: i32 = start + length
+    if length < 1 or length as i64 > MAX_PAYLOAD or end >= data.len or data.data[end] != 10 { return false }
+    path.start = start
+    path.size = length
+    *cursor = end + 1
+    return true
+}
+
+function witness(p: i32, s: i32, detail: string, result: ptr<Findings>) {
+    if result.witness == "" {
+        result.witness = "public=" + s_itoa(p) + " secret=" + s_itoa(s) + " anchor=0 " + detail
+    }
+}
+
+function compare(data: Bytes, anchor: PathSpan, row: PathSpan, p: i32, s: i32, result: ptr<Findings>) {
+    result.comparisons = result.comparisons + 1
+    if anchor.size != row.size {
+        result.length_differences = result.length_differences + 1
+        witness(p, s, "length expected=" + s_itoa(anchor.size) + " observed=" + s_itoa(row.size), result)
+    }
+    let overlap: i32 = if anchor.size < row.size { anchor.size } else { row.size }
+    for i in 0 to overlap {
+        let want: u8 = data.data[anchor.start + i]
+        let got: u8 = data.data[row.start + i]
+        if want != got {
+            result.byte_differences = result.byte_differences + 1
+            witness(p, s, "byte=" + s_itoa(i) + " expected=" + s_itoa(want as i32) +
+                " observed=" + s_itoa(got as i32), result)
+        }
+    }
+}
+
+export function replay(data: Bytes, binding: string, work: string, result: ptr<Findings>) -> bool {
+    if binding == "" or data.len > MAX_TRACE or not nul_free(data) or not equal_at(data, 0, binding) {
+        return false
+    }
+    let mut cursor: i32 = s_len(binding)
+    for p in 0 to 8 {
+        let expected: string = expected_cwd(work, p)
+        for s in 0 to 8 {
+            let mut anchor: PathSpan = PathSpan { start: 0, size: 0 }
+            if not parse(data, &cursor, p, 0, &anchor) or anchor.size != s_len(expected) or
+                not equal_at(data, anchor.start, expected) { return false }
+            if s > 0 {
+                let mut row: PathSpan = PathSpan { start: 0, size: 0 }
+                if not parse(data, &cursor, p, s, &row) { return false }
+                compare(data, anchor, row, p, s, result)
+            }
+            result.rows = result.rows + 1
+        }
+    }
+    return cursor == data.len
+}
+
+export function replay_class(result: Findings) -> i32 {
+    if result.rows != 64 or result.comparisons != 56 { return 2 }
+    return if result.length_differences == 0 and result.byte_differences == 0 { 0 } else { 1 }
+}
+
+export function report(result: Findings) -> string {
+    return s_itoa(result.rows) + " rows, " + s_itoa(result.comparisons) +
+        " fresh zero-secret comparisons, " + s_itoa(result.length_differences) + " length differences, " +
+        s_itoa(result.byte_differences) + " byte differences\n" +
+        (if result.witness == "" { "" } else { result.witness + "\n" })
+}

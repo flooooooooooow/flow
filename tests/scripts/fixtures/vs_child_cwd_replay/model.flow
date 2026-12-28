@@ -1,0 +1,7 @@
+# The private fixture creates actual directories. These are their resolved
+# paths, independent of the parent's chosen proc_cwd spelling.
+export function expected_cwd(work: string, public_value: i32) -> string {
+    let suffixes: [string; 8] = ["", "/alpha", "/alpha/leaf", "/two words",
+        "/prefix", "/prefix2", "/alpha", "/late-A"]
+    return work + suffixes[public_value]
+}
