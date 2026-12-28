@@ -4,6 +4,13 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- Compiler (C and MLIR backends): a sized array can be stored in every place that has its type. This
+  adds assignment to an array field of a struct or to a row of a nested array, array variables and
+  calls used as rows of an array literal, array fields set by a record update, and array fields of
+  generic structs. Each store copies the elements.
+- Compiler (C backend): an array literal can be passed to a generic function or to a function of
+  another module. The C did not compile. A struct field set from a call that returns an array gets
+  the elements, where it used to get other bytes.
 - Type checker: the size of an array is part of its type. An array from a variable or a function
   must have the declared number of elements. Before, `let b: array<i32, 7> = five()` was accepted
   and read past the end of the five elements. A literal may be shorter than the array it fills, and
