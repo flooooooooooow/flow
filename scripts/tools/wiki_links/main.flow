@@ -122,6 +122,35 @@ function link_ok(root: string, wiki: string, source: string, raw: string) -> boo
     return true
 }
 
+# Where the code that starts at i ends: a fenced block or `a span`. i when no
+# code starts there. Code, as in `fs[1](7)`, has no links.
+function past_code(p: ptr<u8>, i: i32, n: i32) -> i32 {
+    let mut ticks: i32 = 0
+    while i + ticks < n and p[i + ticks] == 96 {
+        ticks = ticks + 1
+    }
+    if ticks == 0 {
+        return i
+    }
+    let mut run: i32 = 0
+    let mut k: i32 = i + ticks
+    while k <= n {
+        if k < n and p[k] == 96 {
+            run = run + 1
+        } elif run == ticks {
+            return k
+        } else {
+            run = 0
+            # A span does not go past its paragraph.
+            if ticks < 3 and k + 1 < n and p[k] == 10 and p[k + 1] == 10 {
+                break
+            }
+        }
+        k = k + 1
+    }
+    return i + ticks
+}
+
 # LINK_RE = \[[^\]]+\]\(([^)]+)\), every non-overlapping match in order.
 function find_links(text: string) -> ptr<StrList> {
     let out: ptr<StrList> = ft_list_new()
@@ -129,6 +158,10 @@ function find_links(text: string) -> ptr<StrList> {
     let n: i32 = ft_len(text)
     let mut i: i32 = 0
     while i < n {
+        i = past_code(p, i, n)
+        if i >= n {
+            break
+        }
         if p[i] != 91 {
             i = i + 1
             continue

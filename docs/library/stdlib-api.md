@@ -2590,7 +2590,7 @@ Keyboard constants for gfx programs.  Every backend speaks macOS NSEvent virtual
 
 List<T>: a growable array of any type.  import std.list { List }
 
-*No `export` items found (internal / extern-only module).*
+**Structs:** `List`
 
 ### `logpkg.flow`
 
@@ -2603,6 +2603,8 @@ Minimal logging package for tests/examples.
 Map<K, V>: values found by key, and Set<K>: keys without values.  import std.map { Map }
 
 **Traits:** `Key`
+
+**Structs:** `Entry`, `Map`, `Set`
 
 **Functions:**
 
@@ -2887,7 +2889,7 @@ Input file for codegen: scalar XOR loss over parameters Constraint: codegen supp
 
 Option<T>: a value that may be missing.  import std.option { Option }
 
-*No `export` items found (internal / extern-only module).*
+**Enums:** `Option`
 
 ### `orchestrate.flow`
 
@@ -3383,7 +3385,7 @@ render3d: a software 3D renderer written in Flow.  Everything below runs on the 
 
 Result<T, E>: a value, or the reason there is none.  import std.result { Result }
 
-*No `export` items found (internal / extern-only module).*
+**Enums:** `Result`
 
 ### `rf.flow`
 

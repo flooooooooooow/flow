@@ -53,6 +53,9 @@ const EN_DEPTH: i32 = 256
 # The module whose mistakes were printed last. One compile may expand a module
 # more than once.
 let mut en_reported: string = ""
+# How many matched values have a name so far. The place in the source would do,
+# but then a space more or less would change the C.
+let mut en_matched: i32 = 0
 
 # One enum. ty holds EN_VALUES value types for each variant.
 export struct EnumDecl {
@@ -908,7 +911,8 @@ function en_match(p: ptr<EnumPass>, i: i32, stop: i32) -> i32 {
             val = sem_s_slice(val, 0, n - 4)
         }
     } else {
-        val = "__flow_match_" + sem_s_itoa(i as i64)
+        en_matched = en_matched + 1
+        val = "__flow_match_" + sem_s_itoa(en_matched as i64)
         en_puts(p, "let " + val + " = ")
         en_rewrite(p, s, se)
         en_puts(p, " ")
