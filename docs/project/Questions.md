@@ -128,10 +128,14 @@ Options for the names: change them all in the release that ends the window,
 or keep the current C name for a function marked `@export` and mangle the
 rest.
 
-Until this is decided, flowc accepts both spellings without a warning and
-emits the current C names.
+Until the C names are decided, flowc emits the current ones.
 
-**Answer:** _(pending human decision)_
+**Answer (owner, 2026-12-29), the window:** the old spellings warn starting
+with the next Flow release and fail in the release after it. Until that
+release flowc accepts both spellings without a warning. The warning is not
+written yet.
+
+**Answer, the exported C names:** _(pending human decision)_
 
 ### Who releases a package after a language change, and may a tool merge there? (#2186)
 
@@ -151,12 +155,17 @@ Three points need a decision:
    when that repository's checks pass.
 3. Which version a tag gets when the only change is a spelling migration.
 
-Until this is decided, `propagate` makes no commit, pushes nothing, opens
-no pull request and creates no tag. It reports each package as current,
-pending or broken, and each package is updated by a pull request that a
-person merges.
+`propagate` makes no commit, pushes nothing, opens no pull request and
+creates no tag. It reports each package as current, pending or broken.
 
-**Answer:** _(pending human decision)_
+**Answer (owner, 2026-12-29), points 1 and 2:** an agent may tag a package
+release and may merge its own pull request in a package repository, once
+the package's test programs build with `flow tool ecosystem build`. The
+first releases under this answer are flow-vehicle-sim v0.1.5 and
+flow-game-engine v0.1.5, with the pins of the packages above them.
+`propagate` does not do these steps yet.
+
+**Answer, point 3:** _(pending human decision)_
 
 ### Which evidence discharges a named assumption in a checked theorem?
 
