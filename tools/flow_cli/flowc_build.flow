@@ -413,9 +413,14 @@ function word_then_space(s: string, word: string) -> bool {
 #   ^[[:space:]]*(field|boundary)[[:space:]]
 #   ^[[:space:]]*((dyn|dynamics)\.)?(dsys|horizon|...)[[:space:]]
 #   ^[[:space:]]*(dyn|dynamics)[[:space:]]*\{
+#   ^[[:space:]]*@derive\(
 function line_needs_bundle(line: string) -> bool {
     let s: string = after_indent(line)
     if word_then_space(s, "import") or word_then_space(s, "field") or word_then_space(s, "boundary") {
+        return true
+    }
+    # @derive writes calls into lib/stdlib/derive.flow, which it imports.
+    if s_starts(s, "@derive(") {
         return true
     }
     let mut rest: string = s
@@ -631,7 +636,6 @@ function entry_name(kv: string) -> string {
 # environment the script's `exec env ...` gave it.
 export function emit_plan_cmd(p: ptr<EmitPlan>) -> ptr<ProcCmd> {
     let c: ptr<ProcCmd> = cmd(sl_of1(p.driver))
-    cmd_cwd(c, p.cwd)
     proc_env_clear(c)
     let skip: ptr<ProcStrs> = sl_copy(p.unsets)
     let mut i: i32 = 0
@@ -655,6 +659,11 @@ export function emit_plan_cmd(p: ptr<EmitPlan>) -> ptr<ProcCmd> {
         let name: string = entry_name(kv)
         cmd_env(c, name, s_from(kv, s_len(name) + 1))
         k = k + 1
+    }
+    # After the environment is copied: cmd_cwd replaces the caller's PWD
+    # with the directory the driver runs in (#2216).
+    if not s_empty(p.cwd) {
+        cmd_cwd(c, p.cwd)
     }
     return c
 }

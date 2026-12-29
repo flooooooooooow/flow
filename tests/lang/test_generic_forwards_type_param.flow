@@ -1,0 +1,25 @@
+# A generic function that passes its type parameter on to another generic
+# function. No generic struct in the program uses the name T. The C emitter
+# then took `twice<T>` as a concrete instantiation with T bound to itself
+# and crashed while emitting the type.
+
+function twice<T>(x: T) -> T {
+    return x
+}
+
+function same<T>(x: T) -> T {
+    return twice<T>(x)
+}
+
+function pick<A, B>(a: A, b: B) -> B {
+    let kept: A = twice<A>(a)
+    return same<B>(b)
+}
+
+function main() -> i32 {
+    if same<i32>(5) != 5 { return 1 }
+    if same<f64>(2.5) != 2.5 { return 2 }
+    if pick<f64, i32>(1.5, 7) != 7 { return 3 }
+    if !pick<i32, bool>(1, true) { return 4 }
+    return 0
+}

@@ -1,0 +1,8 @@
+# A language test that asks for the compiler built from compiler/src. The
+# runner looks for the call below in the test's text.
+#
+#     let compiler: string = flowc_host(root)
+
+function main() -> i32 {
+    return 0
+}

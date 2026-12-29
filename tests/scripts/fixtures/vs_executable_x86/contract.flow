@@ -13,6 +13,7 @@ import "tests/scripts/fixtures/vs_executable_x86/authored_machine.flow"
 import "tests/scripts/fixtures/vs_executable_x86/authored_llvm.flow"
 import "tests/scripts/fixtures/vs_executable_x86/authored_composition.flow"
 import "tests/scripts/fixtures/vs_executable_x86/authored_guard.flow"
+import "tests/scripts/fixtures/vs_executable_x86/guard_inventory.flow"
 import "tests/scripts/fixtures/vs_executable_x86/authored_join.flow"
 import "tests/scripts/fixtures/vs_executable_x86/authored_join_llvm.flow"
 import std.process { proc_argc, proc_argv }
@@ -155,7 +156,8 @@ function replay_guard(e: ptr<AuthoredGuardEvidence>, claim: ptr<AuthoredExpressi
         outln(witness)
         return 1
     }
-    outln("replayed: all 256 guard paths and returns through source, typed IR, raw LLVM and exact linked " + sig.symbol)
+    outln("replayed: both guard paths and returns across all 256 inputs through source, typed IR, raw LLVM and exact linked " +
+        sig.symbol)
     return 0
 }
 
@@ -197,7 +199,10 @@ function replay_join(e: ptr<AuthoredJoinEvidence>, claim: ptr<AuthoredExpression
 }
 
 function main() -> i32 {
-    if proc_argc() != 5 { return reject("expected SOURCE APPROVED_CONTRACT COMPILER EVIDENCE_DIR") }
+    let inventory_mode: bool = proc_argc() == 6 && s_eq(proc_argv(5), GUARD_INVENTORY_MODE)
+    if proc_argc() != 5 && !inventory_mode {
+        return reject("expected SOURCE APPROVED_CONTRACT COMPILER EVIDENCE_DIR [--guard-inventory]")
+    }
     if uname_s() != "Linux" || uname_m() != "x86_64" { return reject("expected native Linux x86-64") }
     let source: Bytes = snapshot(proc_argv(1), TYPED_CERT_INPUT_CAP)
     let spec: Bytes = snapshot(proc_argv(2), AUTHORED_SPEC_CAP)
@@ -210,6 +215,7 @@ function main() -> i32 {
     let mut expression: AuthoredExpression
     let mut guard: AuthoredGuardEvidence
     let guarded: bool = authored_guard_source(source, &guard.hit, &guard.miss, &guard.source)
+    if inventory_mode && !guarded { return reject("source outside the typed equality guard profile") }
     let mut join: AuthoredJoinEvidence
     let joined: bool = authored_join_source(source, &join.source)
     if joined {
@@ -243,7 +249,14 @@ function main() -> i32 {
     if llvm.len <= 0 { return reject("missing raw LLVM or outside byte limit") }
     let tools: AuthoredTools = authored_tools(compiler)
     if tools.identities == "" { return reject("could not identify LLVM tools or linker") }
-    let header: string = authored_header(source, spec, ir, llvm, elf, tools, checker, sig, &claim)
+    let mut header: string = authored_header(source, spec, ir, llvm, elf, tools, checker, sig, &claim)
+    let inventory: Bytes = if inventory_mode { snapshot(dir + GUARD_INVENTORY, GUARD_INVENTORY_CAP) }
+        else { Bytes { data: null, len: -1 } }
+    if inventory_mode {
+        let binding: string = guard_inventory_binding(inventory, elf, sig.symbol)
+        if binding == "" { return reject("missing typed guard inventory or named ELF extent") }
+        header = binding + header
+    }
     let prefix: i64 = s_len(header) as i64
     if receipt.len < prefix || memcmp(receipt.data, header as ptr<u8>, prefix) != 0 {
         return reject("receipt binding or obligation manifest differs")
@@ -252,7 +265,16 @@ function main() -> i32 {
     let work: string = mktemp_dir_default()
     if work == "" { return reject("could not create private replay directory") }
     defer rm_rf(work)
-    let emitted: Bytes = emit_increment_snapshot(source, tools.compiler, work + AUTHORED_MLIR)
+    let mut emitted: Bytes
+    if inventory_mode {
+        if !emit_guard_inventory(source, tools.compiler, work) { return reject("strict typed guard emission failed") }
+        let fresh: Bytes = snapshot(work + GUARD_INVENTORY, GUARD_INVENTORY_CAP)
+        let inventory_error: string = check_guard_inventory(source, guard.source, &guard.hit, &guard.miss, inventory, fresh)
+        if inventory_error != "" { return reject(inventory_error) }
+        emitted = snapshot(work + AUTHORED_MLIR, TYPED_CERT_INPUT_CAP)
+    } else {
+        emitted = emit_increment_snapshot(source, tools.compiler, work + AUTHORED_MLIR)
+    }
     if !typed_cert_same(ir, emitted) { return reject("raw typed MLIR differs from fresh strict emission") }
     let mut typed: AuthoredTyped
     if joined {

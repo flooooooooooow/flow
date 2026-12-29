@@ -1,0 +1,27 @@
+# Port of Blood's CLI derive (blood-lang.org/derive-cli.blood.txt).
+# `@derive(Cli)` writes `Orbit_cli_parse` from the struct.
+
+@derive(Cli)
+struct Orbit {
+    @cli(short: "n", default: 1)
+    moons: u64,
+    @cli(short: "r")
+    rings: bool
+}
+
+function options(a: string, b: string, c: string, count: i32) -> Orbit {
+    let args: array<string, 3> = [a, b, c]
+    return Orbit_cli_parse(&args[0], count).value
+}
+
+function main() -> i32 {
+    # "the generated parser accepts short, long, and omitted options"
+    let base: Orbit = options("", "", "", 0)
+    if base.rings or base.moons != 1 { return 1 }
+    let saturn: Orbit = options("-n", "3", "--rings", 3)
+    if !saturn.rings or saturn.moons != 3 { return 2 }
+    let more: Orbit = options("--moons", "5", "-r", 3)
+    if !more.rings or more.moons != 5 { return 3 }
+    println("" + more.moons + " moons")
+    return 0
+}

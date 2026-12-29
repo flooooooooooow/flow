@@ -1,0 +1,24 @@
+# Port of Blood's HTTP route derive (blood-lang.org/derive-http.blood.txt).
+#
+# Blood derives a URL builder from a service method annotated with its path.
+# `@derive(Url)` writes `Chart_url` from the path on the struct. A name
+# becomes one percent-encoded path segment.
+
+@derive(Url)
+@url(path: "/charts/{name}")
+struct Chart { name: string }
+
+function link(name: string) -> string {
+    return Chart_url(Chart { name: name })
+}
+
+function main() -> i32 {
+    # "a chart name stays in one path segment"
+    if strcmp(link("Lyra"), "/charts/Lyra") != 0 { return 1 }
+    if strcmp(link("Ursa Major"), "/charts/Ursa%20Major") != 0 { return 2 }
+    if strcmp(link("Orion"), "/charts/Orion") != 0 { return 3 }
+    # Past Blood's test: a name cannot climb out of its segment.
+    if strcmp(link("../admin?x=1#top"), "/charts/..%2Fadmin%3Fx%3D1%23top") != 0 { return 4 }
+    println(link("Ursa Major"))
+    return 0
+}

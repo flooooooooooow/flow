@@ -16,7 +16,7 @@ The complete source is
 Run it from the repository root:
 
 ```bash
-./flow run examples/book/01_hello.flow
+flow run examples/book/01_hello.flow
 ```
 
 Program output:
@@ -69,7 +69,7 @@ function main() -> i32 {
 After execution, a POSIX shell exposes the status as `$?`:
 
 ```bash
-./flow run program.flow
+flow run program.flow
 echo $?
 ```
 
@@ -85,7 +85,7 @@ source.flow  ->  Flow compiler  ->  generated C  ->  C compiler  ->  executable
 stops after producing the native program:
 
 ```bash
-./flow compile examples/book/01_hello.flow
+flow compile examples/book/01_hello.flow
 ```
 
 The result is an ordinary native executable. C libraries and standard system

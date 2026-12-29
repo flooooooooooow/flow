@@ -1588,13 +1588,73 @@ function sem_domain_escape_to_heap(c: ptr<Sem>, stmt: i32, value: i32, target: s
     return true
 }
 
+# Record each parameter that `value`, a returned reference, is rooted in.
+# `if c { x } else { y }` is rooted in both.
+function sem_mark_returned_params(c: ptr<Sem>, value: i32, depth: i32) {
+    if value < 0 or depth > 8 {
+        return
+    }
+    if sem_nk(c, value) == AST_IF_EXPR {
+        sem_mark_returned_params(c, sem_nb(c, value), depth + 1)
+        sem_mark_returned_params(c, c.ar.nodes[value].c, depth + 1)
+        return
+    }
+    let pi: i32 = sem_root_parameter_index(c, value)
+    if pi >= 0 {
+        sem_sm_put(c.esc_return, c.current_function_name + "\x01" + sem_s_itoa(pi as i64), 1)
+    }
+}
+
+# A function returns `e` as a span. Record every call the result may come
+# out of: `e` itself when it is a call, a call that made a local `e` is
+# rooted in, and a call among the arguments of either. An argument's entry
+# counts only when the callee returns that parameter, which is known once
+# every function is checked (sem_verify_returned_borrows).
+function sem_ret_walk(c: ptr<Sem>, e: i32, parent: i32, cond: string, depth: i32) {
+    if e < 0 or depth > 12 {
+        return
+    }
+    if sem_is_function_call(c, e) {
+        let callee: string = sem_nname(c, e)
+        if sem_is_arena_alloc_name(callee) {
+            return
+        }
+        let entry: i32 = sem_sv_len(c.ret_key)
+        sem_sv_push(c.ret_key, sem_node_key(c, e))
+        sem_sv_push(c.ret_cond, cond)
+        sem_iv_push(c.ret_parent, parent)
+        sem_iv_push(c.ret_mod, c.cm)
+        sem_iv_push(c.ret_pos, c.pos)
+        let mut arg: i32 = sem_na(c, e)
+        let mut idx: i32 = 0
+        while arg != AST_NONE {
+            sem_ret_walk(c, arg, entry, callee + "\x01" + sem_s_itoa(idx as i64), depth + 1)
+            arg = sem_nnext(c, arg)
+            idx = idx + 1
+        }
+        return
+    }
+    if sem_nk(c, e) == AST_IF_EXPR {
+        sem_ret_walk(c, sem_nb(c, e), parent, cond, depth + 1)
+        sem_ret_walk(c, c.ar.nodes[e].c, parent, cond, depth + 1)
+        return
+    }
+    if sem_is_slice(c, e) or sem_nk(c, e) == AST_INDEX or sem_nk(c, e) == AST_FIELD_ACCESS {
+        sem_ret_walk(c, sem_na(c, e), parent, cond, depth + 1)
+        return
+    }
+    if sem_is_variable(c, e) {
+        let made_by: i32 = sem_sm_get(c.span_init, sem_nname(c, e))
+        if made_by >= 0 {
+            sem_ret_walk(c, made_by, parent, cond, depth + 1)
+        }
+    }
+}
+
 # _check_domain_escape_by_return
 function sem_domain_escape_by_return(c: ptr<Sem>, stmt: i32, value: i32) -> bool {
     if c.current_function_name as ptr<u8> != null and sem_is_reference_type(c, c.current_return_type) {
-        let pi: i32 = sem_root_parameter_index(c, value)
-        if pi >= 0 {
-            sem_sm_put(c.esc_return, c.current_function_name + "\x01" + sem_s_itoa(pi as i64), 1)
-        }
+        sem_mark_returned_params(c, value, 0)
     }
     if c.current_domain < 0 or value < 0 {
         return false
@@ -1716,6 +1776,7 @@ function sem_check_domain_call(c: ptr<Sem>, name: string) {
 function sem_check_expression(c: ptr<Sem>, e: i32) -> i32
 function sem_check_statement(c: ptr<Sem>, s: i32) -> i32
 function sem_check_block(c: ptr<Sem>, b: i32) -> i32
+function sem_module_binds_name(c: ptr<Sem>, name: string) -> bool
 function sem_is_rt_heap_name(n: string) -> bool
 
 # _infer_type_quiet
@@ -2063,6 +2124,12 @@ function sem_binary_types(c: ptr<Sem>, e: i32, op: string, lt: i32, rt: i32) -> 
         }
     }
     if sem_s_eq(op, "in") {
+        return sem_tmk(c, TK_BOOL)
+    }
+    # Neither backend compares two structs: C has no `==` on a struct and
+    # MLIR has no integer compare on one. Say so here, by the type's name.
+    if sem_is_compare_op(op) and lk == TK_STRUCT and rk == TK_STRUCT and sem_is_tensor(c, lt) == false and sem_is_tensor(c, rt) == false {
+        sem_err(c, "'" + op + "' is not defined for struct '" + sem_tstr(c, lt) + "': compare its fields")
         return sem_tmk(c, TK_BOOL)
     }
     let mut common: i32 = lt
@@ -2927,6 +2994,27 @@ function sem_check_method_call(c: ptr<Sem>, e: i32, stmt: i32) -> i32 {
     if en as ptr<u8> != null {
         return sem_check_effect_call(c, en, method, rest)
     }
+    # `Type.fn(args)` (#2184): the receiver names a struct or an enum and
+    # no variable, and a function `Type_fn` exists. The parser already reads
+    # the path as the call `Type_fn(args)` when the type is in the same
+    # source text; this is the path through a type of another module.
+    if sem_is_variable(c, recv) {
+        let tn: string = sem_nname(c, recv)
+        let tsym: i32 = sem_lookup(c, tn)
+        let mut is_type: bool = false
+        if tsym < 0 or sem_sym_kind(c, tsym) == SK_TYPE {
+            is_type = sem_sm_has(c.struct_types, tn) or sem_sm_has(c.enum_decls, tn)
+        }
+        if is_type and sem_lookup(c, tn + "_" + method) >= 0 {
+            # The parser leaves the path alone in a file that also binds a
+            # value under the type's name, and the emitters would then pass
+            # that value as the first argument.
+            if sem_module_binds_name(c, tn) {
+                sem_err(c, "'" + tn + "' names a type, and this file also declares a variable with that name; rename the variable to write " + tn + "." + method + "(...)")
+            }
+            return sem_check_function_call(c, tn + "_" + method, rest, e, stmt)
+        }
+    }
     let recv_type: i32 = sem_check_expression(c, recv)
     let all: ptr<SemIntVec> = sem_call_args(c, recv)
     let im: string = sem_impl_method_for_receiver(c, recv_type, method)
@@ -3227,7 +3315,47 @@ function sem_check_struct_fields(c: ptr<Sem>, name: string, first: i32) -> i32 {
     return sem_ty_struct(c.t, name)
 }
 
+# The current module declares a parameter, a `let`, a loop variable, a
+# constant or a match binding named `name` (flowc_parse_binds_name).
+function sem_module_binds_name(c: ptr<Sem>, name: string) -> bool {
+    let mut i: i32 = 0
+    while i < c.ar.len {
+        let k: i32 = c.ar.nodes[i].kind
+        let mut binds: bool = k == AST_PARAM or k == AST_LET or k == AST_FOR or k == AST_CONST
+        if k == AST_MATCH_ARM and c.ar.nodes[i].ival == 2 {
+            binds = true
+        }
+        if binds and sem_nname_is(c, i, name) {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
 function sem_check_field_access(c: ptr<Sem>, e: i32) -> i32 {
+    # `Enum.Variant` (#2184): the base names an enum and no variable or
+    # constant shadows it. The parser already reads the path as the
+    # identifier `Enum_Variant` when the enum is in the same source text;
+    # this is the path through an enum of another module.
+    let base: i32 = sem_na(c, e)
+    if sem_is_variable(c, base) and sem_sm_has(c.enum_decls, sem_nname(c, base)) {
+        let bsym: i32 = sem_lookup(c, sem_nname(c, base))
+        if bsym < 0 or sem_sym_kind(c, bsym) == SK_TYPE {
+            let vsym: i32 = sem_lookup(c, sem_nname(c, base) + "_" + sem_nname(c, e))
+            if vsym >= 0 and sem_sm_has(c.enum_variant_owner, sem_nname(c, base) + "_" + sem_nname(c, e)) {
+                # The parser leaves the path alone in a file that also
+                # binds a value under the enum's name, and the emitters
+                # would then read a field of that value.
+                if sem_module_binds_name(c, sem_nname(c, base)) {
+                    sem_err(c, "'" + sem_nname(c, base) + "' names an enum, and this file also declares a variable with that name; rename the variable to write " + sem_nname(c, base) + "." + sem_nname(c, e))
+                }
+                return sem_sym_type(c, vsym)
+            }
+            sem_err(c, "enum '" + sem_nname(c, base) + "' has no variant '" + sem_nname(c, e) + "'")
+            return sem_tmk(c, TK_UNKNOWN)
+        }
+    }
     let ot: i32 = sem_check_expression(c, sem_na(c, e))
     let field: string = sem_nname(c, e)
     if ot < 0 {
@@ -4117,6 +4245,13 @@ function sem_check_var_decl(c: ptr<Sem>, s: i32) -> i32 {
         }
     }
     let ek: i32 = sem_tkind(c, expected2)
+    if ek == TK_SPAN {
+        if init >= 0 and sem_is_function_call(c, init) {
+            sem_sm_put(c.span_init, name, init)
+        } elif sem_sm_has(c.span_init, name) {
+            sem_sm_put(c.span_init, name, 0 - 1)
+        }
+    }
     if ek == TK_SPAN or ek == TK_POINTER {
         let origin: string = sem_local_borrow_origin(c, init)
         if origin as ptr<u8> != null {
@@ -4180,6 +4315,8 @@ function sem_check_return_stmt(c: ptr<Sem>, s: i32) -> i32 {
             let origin: string = sem_local_borrow_origin(c, v)
             if origin as ptr<u8> != null {
                 sem_err(c, "span outlives borrowed storage `" + origin + "`" + sem_location_suffix(c, s))
+            } else {
+                sem_ret_walk(c, v, 0 - 1, "", 0)
             }
         }
     } else {
@@ -5026,12 +5163,7 @@ function sem_check_statement(c: ptr<Sem>, s: i32) -> i32 {
         return sem_check_match_stmt(c, s)
     }
     if k == AST_DEFER {
-        # `defer { statements }` holds a block.
-        if sem_nk(c, sem_na(c, s)) == AST_BLOCK {
-            sem_check_block(c, sem_na(c, s))
-        } else {
-            sem_check_expression(c, sem_na(c, s))
-        }
+        sem_check_expression(c, sem_na(c, s))
         return sem_tmk(c, TK_VOID)
     }
     if k == AST_UNARY and sem_nival(c, s) == KW_EXPECT {
@@ -5132,10 +5264,12 @@ function sem_check_function(c: ptr<Sem>, fi: i32) {
     sem_pv_push(c.handler_stack, row as ptr<void>)
     let prev_storage: ptr<SemStrVec> = c.local_storage
     let prev_origin: ptr<SemStrMap> = c.span_origin
+    let prev_init: ptr<SemStrMap> = c.span_init
     let prev_heap: ptr<SemStrMap> = c.heap_roots
     let prev_ret: i32 = c.current_return_type
     c.local_storage = sem_sv_new()
     c.span_origin = sem_sm_new()
+    c.span_init = sem_sm_new()
     c.heap_roots = sem_sm_new()
     c.current_return_type = sem_parse_type(c, sem_iv_get(c.fi_ret, fi))
     i = 0
@@ -5174,6 +5308,7 @@ function sem_check_function(c: ptr<Sem>, fi: i32) {
     c.current_function_name = prev_name
     c.local_storage = prev_storage
     c.span_origin = prev_origin
+    c.span_init = prev_init
     c.heap_roots = prev_heap
     c.current_return_type = prev_ret
     c.active_type_params = prev_tparams
@@ -5193,7 +5328,7 @@ function sem_check_const(c: ptr<Sem>, d: i32) {
 }
 
 function sem_is_static_primitive(n: string) -> bool {
-    return sem_s_eq(n, "i32") or sem_s_eq(n, "i64") or sem_s_eq(n, "u8") or sem_s_eq(n, "u32") or sem_s_eq(n, "f32") or sem_s_eq(n, "f64") or sem_s_eq(n, "c64") or sem_s_eq(n, "c128") or sem_s_eq(n, "bool") or sem_s_eq(n, "string")
+    return sem_s_eq(n, "i8") or sem_s_eq(n, "i16") or sem_s_eq(n, "i32") or sem_s_eq(n, "i64") or sem_s_eq(n, "u8") or sem_s_eq(n, "u16") or sem_s_eq(n, "u32") or sem_s_eq(n, "u64") or sem_s_eq(n, "f32") or sem_s_eq(n, "f64") or sem_s_eq(n, "c64") or sem_s_eq(n, "c128") or sem_s_eq(n, "bool") or sem_s_eq(n, "string")
 }
 
 # _is_const_scalar
@@ -5291,7 +5426,7 @@ function sem_check_static(c: ptr<Sem>, d: i32) {
     if is_fixed {
         let en: string = sem_pt_name(c.t, tys.pt_elem[pt])
         if sem_is_static_primitive(en) == false and sem_ty_kind(c.t, sem_parse_type(c, tys.pt_elem[pt])) != TK_STRUCT {
-            sem_err(c, "Module static '" + name + "' has unsupported array element type '" + en + "': static arrays may only hold primitives (i32/i64/u8/u32/f32/f64/c64/c128/bool)")
+            sem_err(c, "Module static '" + name + "' has unsupported array element type '" + en + "': static arrays may only hold primitives (i8/i16/i32/i64/u8/u16/u32/u64/f32/f64/c64/c128/bool)")
             return
         }
         if sem_nk(c, value) != AST_ARRAY_LIT {
@@ -5317,7 +5452,7 @@ function sem_check_static(c: ptr<Sem>, d: i32) {
             return
         }
     } else {
-        sem_err(c, "Module static '" + name + "' has unsupported type '" + tn + "': module statics must be a primitive (i32/i64/u8/u32/f32/f64/c64/c128/bool/string), a fixed array of primitives or structs, a struct, or ptr<T>")
+        sem_err(c, "Module static '" + name + "' has unsupported type '" + tn + "': module statics must be a primitive (i8/i16/i32/i64/u8/u16/u32/u64/f32/f64/c64/c128/bool/string), a fixed array of primitives or structs, a struct, or ptr<T>")
         return
     }
     let et: i32 = sem_check_expression(c, value)
@@ -5393,6 +5528,54 @@ function sem_verify_parameter_escapes(c: ptr<Sem>) {
             if sem_sm_has(c.domain_reported, ck) == false {
                 sem_sm_put(c.domain_reported, ck, 1)
                 sem_err(c, "lifetime domain escape: local `" + sem_sv_get(c.ref_origin, i) + "` is passed to parameter of '" + sem_sv_get(c.ref_callee, i) + "', which escapes to a static/global scope" + sem_sv_get(c.ref_loc, i))
+            }
+        }
+        i = i + 1
+    }
+}
+
+# 1 when returned-call entry `i` counts: each entry up to the returned
+# expression came out of a parameter that its callee returns.
+function sem_ret_entry_counts(c: ptr<Sem>, i: i32) -> bool {
+    let mut k: i32 = i
+    let mut hops: i32 = 0
+    while k >= 0 and hops < 64 {
+        let cond: string = sem_sv_get(c.ret_cond, k)
+        if sem_s_len(cond) > 0 and sem_sm_has(c.esc_return, cond) == false {
+            return false
+        }
+        k = sem_iv_get(c.ret_parent, k)
+        hops = hops + 1
+    }
+    return true
+}
+
+# A local's storage passed to a parameter that the callee returns, in a call
+# whose result the caller returns as a span: the span outlives the local.
+function sem_verify_returned_borrows(c: ptr<Sem>) {
+    let mut i: i32 = 0
+    while i < sem_sv_len(c.ref_key) {
+        let key: string = sem_sv_get(c.ref_callee, i) + "\x01" + sem_s_itoa(sem_iv_get(c.ref_idx, i) as i64)
+        if sem_sm_has(c.esc_return, key) {
+            let ck: string = sem_sv_get(c.ref_key, i)
+            let mut r: i32 = 0
+            let mut hit: i32 = 0 - 1
+            while r < sem_sv_len(c.ret_key) and hit < 0 {
+                if sem_s_eq(sem_sv_get(c.ret_key, r), ck) and sem_ret_entry_counts(c, r) {
+                    hit = r
+                }
+                r = r + 1
+            }
+            if hit >= 0 and sem_sm_has(c.domain_reported, ck + "\x01ret\x01" + sem_sv_get(c.ref_origin, i)) == false {
+                sem_sm_put(c.domain_reported, ck + "\x01ret\x01" + sem_sv_get(c.ref_origin, i), 1)
+                # Report at the return statement.
+                let keep_mod: i32 = c.cm
+                let keep_pos: i32 = c.pos
+                c.cm = sem_iv_get(c.ret_mod, hit)
+                c.pos = sem_iv_get(c.ret_pos, hit)
+                sem_err(c, "span outlives borrowed storage `" + sem_sv_get(c.ref_origin, i) + "`: '" + sem_sv_get(c.ref_callee, i) + "' returns a span of its argument, and the result is returned")
+                c.cm = keep_mod
+                c.pos = keep_pos
             }
         }
         i = i + 1
@@ -5976,6 +6159,58 @@ function sem_c_escape_len(src: ptr<u8>, i: i32, end: i32) -> i32 {
 # flowc's own sources use C's escapes (`"\x01"`, `"\033"`), so an escape C
 # defines is accepted (sem_c_escape_len). What is left is an escape C has no
 # meaning for: `\x` with no hex digit after it, `\q`, a short `\u`.
+# `impl Type { ... }` (#2184). resolve.flow leaves the comment `#mpl Type {`
+# where the header stood, and leaves a header it cannot read as written.
+# Report a block whose type is not a struct or an enum, and a header of
+# another shape, which the parser would skip with every function in it.
+function sem_check_impl_headers(c: ptr<Sem>) {
+    let saved: i32 = c.cm
+    let saved_pos: i32 = c.pos
+    let mut m: i32 = 0
+    while m < c.nm {
+        let src: ptr<u8> = c.m_src[m]
+        let mut i: i32 = 0
+        let mut bol: bool = true
+        while src[i] != 0 {
+            if bol and src[i] == 35 and src[i + 1] == 109 and src[i + 2] == 112 and src[i + 3] == 108 and src[i + 4] == 32 {
+                let mut k: i32 = i + 5
+                while src[k] == 32 {
+                    k = k + 1
+                }
+                let ts: i32 = k
+                while sem_s_is_alpha(src[k] as i32) or sem_s_is_digit(src[k] as i32) {
+                    k = k + 1
+                }
+                let te: i32 = k
+                while src[k] == 32 {
+                    k = k + 1
+                }
+                if te > ts and src[k] == 123 {
+                    let tn: string = sem_s_span(src, ts, te)
+                    if sem_sm_has(c.struct_types, tn) == false and sem_sm_has(c.enum_decls, tn) == false {
+                        sem_set_mod(c, m)
+                        c.pos = i
+                        sem_err(c, "impl " + tn + ": '" + tn + "' is not a struct or an enum declared or imported in this file")
+                    }
+                }
+            } elif bol and src[i] == 105 and src[i + 1] == 109 and src[i + 2] == 112 and src[i + 3] == 108 and (src[i + 4] == 32 or src[i + 4] == 9) {
+                sem_set_mod(c, m)
+                c.pos = i
+                sem_err(c, "an impl block is written 'impl Type {' or 'impl Trait for Type {'")
+            }
+            if src[i] == 10 {
+                bol = true
+            } elif src[i] != 32 and src[i] != 9 {
+                bol = false
+            }
+            i = i + 1
+        }
+        m = m + 1
+    }
+    sem_set_mod(c, saved)
+    c.pos = saved_pos
+}
+
 function sem_check_string_escapes(c: ptr<Sem>) {
     let saved: i32 = c.cm
     let mut m: i32 = 0
@@ -6064,6 +6299,7 @@ export function sem_check_program(c: ptr<Sem>) {
     sem_read_cimports(c)
     sem_check_string_escapes(c)
     sem_collect_types(c)
+    sem_check_impl_headers(c)
     sem_collect_symbols(c)
     sem_check_enum_variant_collisions(c)
     sem_collect_lifetime_domains(c)
@@ -6071,6 +6307,7 @@ export function sem_check_program(c: ptr<Sem>) {
     sem_check_declarations(c)
     sem_compute_parameter_escapes(c)
     sem_verify_parameter_escapes(c)
+    sem_verify_returned_borrows(c)
     sem_compute_unsafe(c, false, c.rt_unsafe_reason)
     sem_compute_unsafe(c, true, c.heap_unsafe_reason)
     sem_compute_rt_summaries(c)

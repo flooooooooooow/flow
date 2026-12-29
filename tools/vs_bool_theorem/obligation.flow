@@ -86,14 +86,14 @@ function lower_bool_expr(p: ptr<Parser>, id: i32, obligation: ptr<BoolObligation
     }
     let node: AstNode = p.arena.nodes[id]
     if node.kind == AST_BOOL {
-        let tag: i32 = if node.ival == 0 { BoolOp_False } else { BoolOp_True }
+        let tag: i32 = if node.ival == 0 { BoolOp.False } else { BoolOp.True }
         return emit_bool(obligation, tag, -1, -1, -1)
     }
     if node.kind == AST_IDENT {
         let mut i: i32 = 0
         while i < obligation.param_count {
             if same_name(p.lex.input, node, names[i]) {
-                return emit_bool(obligation, BoolOp_Param, i, -1, -1)
+                return emit_bool(obligation, BoolOp.Param, i, -1, -1)
             }
             i = i + 1
         }
@@ -106,7 +106,7 @@ function lower_bool_expr(p: ptr<Parser>, id: i32, obligation: ptr<BoolObligation
         if yes < 0 { return -1 }
         let no: i32 = lower_bool_expr(p, node.c, obligation, names)
         if no < 0 { return -1 }
-        return emit_bool(obligation, BoolOp_If, condition, yes, no)
+        return emit_bool(obligation, BoolOp.If, condition, yes, no)
     }
     if node.kind != AST_BINOP && node.kind != AST_UNARY {
         return -1
@@ -117,7 +117,7 @@ function lower_bool_expr(p: ptr<Parser>, id: i32, obligation: ptr<BoolObligation
     }
     if node.kind == AST_UNARY {
         if node.ival == TOK_BANG {
-            return emit_bool(obligation, BoolOp_Not, left, -1, -1)
+            return emit_bool(obligation, BoolOp.Not, left, -1, -1)
         }
         return -1
     }
@@ -125,10 +125,10 @@ function lower_bool_expr(p: ptr<Parser>, id: i32, obligation: ptr<BoolObligation
     if right < 0 {
         return -1
     }
-    if node.ival == TOK_AMPAMP { return emit_bool(obligation, BoolOp_And, left, right, -1) }
-    if node.ival == TOK_BARBAR { return emit_bool(obligation, BoolOp_Or, left, right, -1) }
-    if node.ival == TOK_EQEQ { return emit_bool(obligation, BoolOp_Eq, left, right, -1) }
-    if node.ival == TOK_NE { return emit_bool(obligation, BoolOp_Ne, left, right, -1) }
+    if node.ival == TOK_AMPAMP { return emit_bool(obligation, BoolOp.And, left, right, -1) }
+    if node.ival == TOK_BARBAR { return emit_bool(obligation, BoolOp.Or, left, right, -1) }
+    if node.ival == TOK_EQEQ { return emit_bool(obligation, BoolOp.Eq, left, right, -1) }
+    if node.ival == TOK_NE { return emit_bool(obligation, BoolOp.Ne, left, right, -1) }
     return -1
 }
 
@@ -187,15 +187,15 @@ export function evaluate_bool_obligation(obligation: ptr<BoolObligation>, assign
     while pc < obligation.instruction_count {
         let inst: BoolInstruction = obligation.instructions[pc]
         let tag: i32 = inst.op.tag
-        if tag == BoolOp_False { values[pc] = false }
-        elif tag == BoolOp_True { values[pc] = true }
-        elif tag == BoolOp_Param { values[pc] = (assignment & (1 << inst.left)) != 0 }
-        elif tag == BoolOp_Not { values[pc] = !values[inst.left] }
-        elif tag == BoolOp_And { values[pc] = values[inst.left] && values[inst.right] }
-        elif tag == BoolOp_Or { values[pc] = values[inst.left] || values[inst.right] }
-        elif tag == BoolOp_Eq { values[pc] = values[inst.left] == values[inst.right] }
-        elif tag == BoolOp_Ne { values[pc] = values[inst.left] != values[inst.right] }
-        elif tag == BoolOp_If { values[pc] = if values[inst.left] { values[inst.right] } else { values[inst.otherwise] } }
+        if tag == BoolOp.False { values[pc] = false }
+        elif tag == BoolOp.True { values[pc] = true }
+        elif tag == BoolOp.Param { values[pc] = (assignment & (1 << inst.left)) != 0 }
+        elif tag == BoolOp.Not { values[pc] = !values[inst.left] }
+        elif tag == BoolOp.And { values[pc] = values[inst.left] && values[inst.right] }
+        elif tag == BoolOp.Or { values[pc] = values[inst.left] || values[inst.right] }
+        elif tag == BoolOp.Eq { values[pc] = values[inst.left] == values[inst.right] }
+        elif tag == BoolOp.Ne { values[pc] = values[inst.left] != values[inst.right] }
+        elif tag == BoolOp.If { values[pc] = if values[inst.left] { values[inst.right] } else { values[inst.otherwise] } }
         pc = pc + 1
     }
     return values[obligation.instruction_count - 1]

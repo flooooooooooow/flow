@@ -14,7 +14,7 @@ and is not implemented by these counters.
 When enabled, the program writes a report at exit to stderr, or to the file
 named by `FLOW_MEM_PROFILE_OUT`.
 
-`./flow tool bench_harness` sets both variables for every measured subject,
+`flow tool bench_harness` sets both variables for every measured subject,
 so the #728 schema records `allocations`, `heap_bytes`, `peak_live_heap`,
 `temp_bytes`, `copies`, `copy_count` and `median_rss_kb` without rewriting workload
 sources.
@@ -67,6 +67,12 @@ change the emit. Compiler helpers that allocate without a Flow call site
 still count toward the compiler-site totals and leave the source map empty
 for that event. SIMD type-pun `memcpy` in vector loops stays unrouted so
 the inner loop has no profiler branch.
+
+A `memcpy` whose size is an integer literal from 1 to 16 is a word copy or
+a type pun: reading a `u64` from bytes, or the bits of a double. It stays a
+plain `memcpy`, which the C compiler turns into a register move, and the
+profile does not count it. With `FLOW_MEM_PROFILE` unset every other hook
+tests one flag and returns.
 
 ## Backends
 

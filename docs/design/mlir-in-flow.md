@@ -49,8 +49,8 @@ When an MLIR fix changes the normalized output of an existing corpus program,
 record only that program's digest:
 
 ```bash
-./flow tool compiler/scripts/parity_mlir.flow --record-case benchmarks/aosoa.flow
-./flow tool compiler/scripts/parity_mlir.flow
+flow tool compiler/scripts/parity_mlir.flow --record-case benchmarks/aosoa.flow
+flow tool compiler/scripts/parity_mlir.flow
 ```
 
 `--record-case` writes
@@ -218,7 +218,7 @@ The gpu dialect lowering to every GPU target (SPIR-V, MSL, Metal, MLX, PTX,
 cubin, AMDGPU), with execution parity against the CPU build, is
 `flow gpu-lower`: see [GPU lowering pipeline](../gpu/lowering-pipeline.md).
 
-`./flow tool tests/mlir_commands/run.flow` checks 72 command cases (`flow mlir`,
+`flow tool tests/mlir_commands/run.flow` checks 72 command cases (`flow mlir`,
 `mlir-run`, `jit`, `ml`, `test-mlir`, `test-matmul`, `compile-audio --mlir`,
 `--mlir-gpu`, `--emit-spirv` and the pass pipelines) against goldens
 recorded from the Python stack at `bb23f19f`, with `python` and `python3`
@@ -232,17 +232,17 @@ lines under `src/flow`, and 111 pytest files that imported them.
 
 What those tests checked is covered as follows:
 
-* MLIR text and runs: `parity_mlir.flow` and `./flow tool tests/mlir_commands/run.flow`.
+* MLIR text and runs: `parity_mlir.flow` and `flow tool tests/mlir_commands/run.flow`.
 * Lowering, DSLs and flow blocks: `tests/cgen`, `tests/lang`,
   `parity_flow_blocks.flow`, `parity_dynamics_dsl.flow`, `parity_field_dsl.flow`,
   `parity_shader_dsl.flow`, `parity_lowering.flow`, `parity_effects.flow`.
-* Front-end crashes: `./flow tool tests/fuzz/run.flow` replaces the Python fuzz harness.
+* Front-end crashes: `flow tool tests/fuzz/run.flow` replaces the Python fuzz harness.
   It replays `tests/fuzz/crashes`, generates nesting 20000 levels deep, and
   runs seeded mutations of the corpus through flowc, failing on a signal or
   a hang. It found that flowc overflowed its stack on deep nesting;
   `FLOWC_PARSE_MAX_DEPTH` in `compiler/src/parser.flow` now makes that a
   parse error.
-* The Stable conformance corpus: `./flow tool tests/conformance/run.flow`, through flowc.
+* The Stable conformance corpus: `flow tool tests/conformance/run.flow`, through flowc.
 * Type-checker rules flowc has: `tests/cgen/tc_reject_*` pin arity,
   unbound calls and a value returned from a void function.
 
@@ -251,9 +251,9 @@ What those tests checked is covered as follows:
 Some diagnostics existed only in the Python type checker. The port of that
 checker to flowc (`compiler/src/sem_check.flow`, #1071) closed most of them:
 
-* `./flow tool tests/conformance/run.flow` passes, including the Stable negatives
+* `flow tool tests/conformance/run.flow` passes, including the Stable negatives
   `01_type_mismatch` and `02_immutable_assignment`.
-* `./flow tool doc_examples --check-ledger` finds every
+* `flow tool doc_examples --check-ledger` finds every
   `expect-error` example rejected, and the ledger is empty.
 * `compiler/scripts/typecheck_rules.flow` holds one negative program per
   ported rule, and `compiler/scripts/parity_typecheck.flow --check` holds
@@ -302,7 +302,7 @@ in `compiler/fixtures/typecheck_rules/`:
 | `flow jit <p>` | `jit_runner.py`: `flow_to_mlir`, then `MLIRJIT` builds a shared object and calls it through ctypes |
 | `flow ml [run\|jit\|bench\|test]`, `flow test-matmul` | the ML and matmul demos through the same MLIR generator, JIT and optimizer |
 | `flow test-mlir` | `run_mlir_tests`: generate and lower `tests/mlir` plus three core programs |
-| `flow wasm --backend=mlir`, `./flow tool wasm_build build --backend=mlir` | `scripts/tools/wasm_build`: transpiler `--mlir --llvm --wasm32` as a subprocess, then emcc |
+| `flow wasm --backend=mlir`, `flow tool wasm_build build --backend=mlir` | `scripts/tools/wasm_build`: transpiler `--mlir --llvm --wasm32` as a subprocess, then emcc |
 | `flow bpf`, `flow wasm32` | `scripts/tools/llvm_target` through `flow flow-to-llvm`: the flowc emitter plus `flow mlir-lower` when the program is in the slice (for wasm32, also when it declares no external functions), else transpiler `--llvm`; then clang for the BPF or wasm32 target |
 | `--mlir-gpu`, `--emit-spirv` | `mlir_gpu_codegen.py` (gpu dialect text) and `mlir_spirv.py` (mlir-opt and mlir-translate to SPIR-V) |
 | Metal and CUDA runtimes | `metal_codegen.py` (MSL text), `metal_runtime.py`, `gpu_runtime.py`, `gpu_integration.py` (ctypes, numpy) |
