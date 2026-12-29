@@ -783,29 +783,6 @@ function df_slide(e: ptr<DfEnc>) -> void {
     e.base = e.base + 32768
 }
 
-# Enter the positions from `from` up to `end` in the hash chains.
-function df_enter_to(e: ptr<DfEnc>, from: i64, end: i64) -> void {
-    let src: ptr<u8> = e.src
-    let mut q: i64 = from
-    let last: i64 = e.n - 8
-    let mut base: i64 = e.base
-    while q < end {
-        if q <= last {
-            if q - base >= 32768 {
-                df_slide(e)
-                base = e.base
-            }
-            let w: u64 = df_word(src, q)
-            let h: i64 = df_hash(w)
-            let r: i16 = (q - base) as i16
-            e.prev[q & 32767] = e.head[h]
-            e.head[h] = r
-            e.head3[df_hash3(w)] = r
-        }
-        q = q + 1
-    }
-}
-
 # The eight bytes at p[at], first byte lowest, as df_word gives them. Here
 # the word is copied whole where the machine keeps the first byte lowest.
 # Built from bytes, the C compiler splits it again at the masks of the two
@@ -821,6 +798,29 @@ function df_word_once(p: ptr<u8>, at: i64) -> u64 {
     let mut w: u64 = 0
     let _c2: ptr<u8> = memcpy((&w) as ptr<u8>, &p[at], 8)
     return w
+}
+
+# Enter the positions from `from` up to `end` in the hash chains.
+function df_enter_to(e: ptr<DfEnc>, from: i64, end: i64) -> void {
+    let src: ptr<u8> = e.src
+    let mut q: i64 = from
+    let last: i64 = e.n - 8
+    let mut base: i64 = e.base
+    while q < end {
+        if q <= last {
+            if q - base >= 32768 {
+                df_slide(e)
+                base = e.base
+            }
+            let w: u64 = df_word_once(src, q)
+            let h: i64 = df_hash(w)
+            let r: i16 = (q - base) as i16
+            e.prev[q & 32767] = e.head[h]
+            e.head[h] = r
+            e.head3[df_hash3(w)] = r
+        }
+        q = q + 1
+    }
 }
 
 # Enter position p, then look back along its chain for the longest match
