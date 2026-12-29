@@ -427,7 +427,7 @@ function render_frame(f: ptr<FrameArena>, n: i64) -> f32 {
 `benchmarks/micro/frame_arena_benchmark.flow` runs the same workload twice:
 200 frames, 1000 allocations of 64 `f32` per frame, 200,000 allocations, each
 block touched at both ends so nothing is optimised away. Apple M-series,
-clang via `./flow run`, three runs:
+clang via `flow run`, three runs:
 
 | Allocator | Total | Per allocation |
 |---|---|---|
@@ -443,7 +443,7 @@ frees. The frame column pays 200 stores of zero, one per `frame_begin`, and
 the cost of releasing a frame does not grow with the number of allocations in
 it. Bounded reset time is the reason the domain exists.
 
-Run it with `./flow run benchmarks/micro/frame_arena_benchmark.flow`.
+Run it with `flow run benchmarks/micro/frame_arena_benchmark.flow`.
 The benchmark inlines its own copy of `FrameArena` so it stays one
 translation unit.
 

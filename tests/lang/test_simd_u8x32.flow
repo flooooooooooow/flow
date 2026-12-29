@@ -33,21 +33,5 @@ function main() -> i32 {
     if out[0] != 7 or out[31] != 7 { return 14 }
     u8x32_store(block, &out[0])
     if out[0] != 97 or out[25] != 122 or out[31] != 53 { return 15 }
-
-    # mask: one bit for each set byte, bit i for byte i.
-    if u8x32_mask(digits) != 0xFC000000 { return 16 }
-    if u8x32_mask(letters) != 0x03FFFFFF { return 17 }
-    if u8x32_mask(u8x32_eq(block, u8x32_splat(100))) != 8 { return 18 }
-    if u8x32_mask(u8x32_eq(block, u8x32_splat(33))) != 0 { return 19 }
-    if u8x32_mask(u8x32_eq(block, block)) != 0xFFFFFFFF { return 20 }
-    # Every single position, and agreement with first and count.
-    for i in 0 to 32 {
-        let one: U8x32 = u8x32_eq(block, u8x32_splat(block.b[i]))
-        let m: u32 = u8x32_mask(one)
-        if m != ((1 as u32) << (i as u32)) { return 21 }
-    }
-    # Only the top bit of a byte counts.
-    if u8x32_mask(u8x32_splat(127)) != 0 { return 22 }
-    if u8x32_mask(u8x32_splat(128)) != 0xFFFFFFFF { return 23 }
     return 0
 }

@@ -1,3 +1,4 @@
 export function fold_byte(item: u8) -> u8 {
+    therefore item == item
     return item * 7
 }

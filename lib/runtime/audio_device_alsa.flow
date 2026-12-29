@@ -1,0 +1,661 @@
+# Flow runtime: Linux audio device backend (ALSA).
+#
+# Implements the flow_audio_* device API of runtime/audio_common.h on Linux.
+# Linked by the audio and gfx builds when FLOW_AUDIO_DEVICE=alsa, in place of
+# runtime/audio_miniaudio.c. The device record, rings and sample conversion
+# live in lib/runtime/audio_device_core.flow.
+#
+# libasound is loaded with dlopen when the first device is opened or probed,
+# so a build needs no ALSA headers and no -lasound, and a program still starts
+# on a machine without the library. Opening a device there fails with a
+# message.
+#
+# ALSA has no callback that suits this API, so each direction runs on its own
+# thread. The playback thread pulls a block from the core and writes it with
+# snd_pcm_writei, which blocks until the device takes it. The capture thread
+# reads a block with snd_pcm_readi and pushes it to the core. Both PCMs are
+# opened as interleaved 32-bit float at the device's configured rate and
+# channel count, with ALSA's own conversion allowed, so the "default" device
+# and any plug device accept them. A raw hw: device that cannot do the format
+# is refused at open.
+#
+# The device name is "default". FLOW_ALSA_DEVICE names another one for both
+# directions, and FLOW_ALSA_CAPTURE_DEVICE names another one for capture.
+#
+# The two threads allocate nothing and take no locks. start, stop and close
+# are for one thread at a time, as in the other backends.
+
+@cInclude("pthread.h")
+
+extern {
+    function calloc(count: i64, size: i64) -> ptr<void>
+    function free(p: ptr<void>) -> void
+    function snprintf(buf: string, cap: i64, fmt: string, ...) -> i32
+    function getenv(name: string) -> ptr<u8>
+    function usleep(us: u32) -> i32
+    function dlopen(filename: string, flag: i32) -> ptr<void>
+    function dlsym(lib: ptr<void>, symbol: string) -> ptr<void>
+    function pthread_create(tid: ptr<u64>, attr: ptr<void>, start: ptr<void>, arg: ptr<void>) -> i32
+    function pthread_join(tid: u64, out: ptr<ptr<void> >) -> i32
+    function flow_atomic_load_i32(ptr: ptr<i32>, memorder: i32) -> i32
+    function flow_atomic_store_i32(ptr: ptr<i32>, val: i32, memorder: i32) -> void
+
+    function flow_adev_new(channels: i32, sample_rate: i32, frames_per_buffer: i32, has_input: i32, has_output: i32) -> ptr<void>
+    function flow_adev_free(dev: ptr<void>) -> void
+    function flow_adev_drop_input(dev: ptr<void>) -> void
+    function flow_adev_render(dev: ptr<void>, out: ptr<f32>, frames: i32) -> i32
+    function flow_adev_capture(dev: ptr<void>, input: ptr<f32>, frames: i32, src_ch: i32, src_rate: i32) -> i32
+    function flow_adev_read(dev: ptr<void>, out: ptr<f32>, frames: i32) -> i32
+    function flow_adev_write(dev: ptr<void>, input: ptr<f32>, frames: i32) -> i32
+    function flow_adev_available_read(dev: ptr<void>) -> i32
+    function flow_adev_available_write(dev: ptr<void>) -> i32
+    function flow_adev_has_input(dev: ptr<void>) -> i32
+    function flow_adev_has_output(dev: ptr<void>) -> i32
+    function flow_adev_channels(dev: ptr<void>) -> i32
+    function flow_adev_sample_rate(dev: ptr<void>) -> i32
+    function flow_adev_frames_per_buffer(dev: ptr<void>) -> i32
+    function flow_adev_error_buf(dev: ptr<void>) -> ptr<u8>
+}
+
+# Values from <alsa/pcm.h> and <dlfcn.h>.
+const AL_STREAM_PLAYBACK: i32 = 0
+const AL_STREAM_CAPTURE: i32 = 1
+const AL_NONBLOCK: i32 = 1
+const AL_FORMAT_FLOAT_LE: i32 = 14
+const AL_ACCESS_RW_INTERLEAVED: i32 = 3
+const AL_RTLD_NOW: i32 = 2
+const AL_EBUSY: i32 = 16
+
+# Shortest latency asked of ALSA, in microseconds.
+const AL_MIN_LATENCY_US: i64 = 20000
+# Pause after a failure that snd_pcm_recover could not clear.
+const AL_RETRY_US: u32 = 10000
+
+struct AlsaDev {
+    core: ptr<void>,
+    out_pcm: ptr<void>,
+    in_pcm: ptr<void>,
+    out_buf: ptr<f32>,
+    in_buf: ptr<f32>,
+    out_thread: u64,
+    in_thread: u64,
+    channels: i32,
+    rate: i32,
+    frames: i32,
+    # 1 between start and stop. Read and written with flow_atomic_*, because
+    # the threads poll it while the program's thread changes it.
+    running: i32,
+    out_started: i32,
+    in_started: i32,
+    # Counters, read by tests and diagnostics.
+    render_calls: i32,
+    render_frames: i32,
+    capture_calls: i32,
+    capture_frames: i32,
+    # Underruns, overruns and suspends that snd_pcm_recover cleared, and
+    # failures it could not clear. Each thread writes only its own pair.
+    out_recoveries: i32,
+    out_failures: i32,
+    in_recoveries: i32,
+    in_failures: i32,
+}
+
+let mut AL_GLOBAL_ERR: ptr<u8> = null
+
+# libasound and the functions used from it. AL_STATE is 0 before the first
+# load, 1 when every symbol was found and 2 when the load failed.
+let mut AL_STATE: i32 = 0
+let mut AL_FN_OPEN: ptr<void> = null
+let mut AL_FN_CLOSE: ptr<void> = null
+let mut AL_FN_SET_PARAMS: ptr<void> = null
+let mut AL_FN_PREPARE: ptr<void> = null
+let mut AL_FN_WRITEI: ptr<void> = null
+let mut AL_FN_READI: ptr<void> = null
+let mut AL_FN_RECOVER: ptr<void> = null
+let mut AL_FN_DROP: ptr<void> = null
+let mut AL_FN_STRERROR: ptr<void> = null
+let mut AL_FN_CARD_NEXT: ptr<void> = null
+
+function al_global_err() -> ptr<u8> {
+    if AL_GLOBAL_ERR == null {
+        AL_GLOBAL_ERR = calloc(1, 1024) as ptr<u8>
+    }
+    return AL_GLOBAL_ERR
+}
+
+# ---------------------------------------------------------------------------
+# libasound
+# ---------------------------------------------------------------------------
+
+# Load libasound and look up its functions. True when all were found.
+function al_load() -> bool {
+    if AL_STATE != 0 {
+        return AL_STATE == 1
+    }
+    AL_STATE = 2
+    let mut lib: ptr<void> = dlopen("libasound.so.2", AL_RTLD_NOW)
+    if lib == null {
+        lib = dlopen("libasound.so", AL_RTLD_NOW)
+    }
+    if lib == null {
+        return false
+    }
+    AL_FN_OPEN = dlsym(lib, "snd_pcm_open")
+    AL_FN_CLOSE = dlsym(lib, "snd_pcm_close")
+    AL_FN_SET_PARAMS = dlsym(lib, "snd_pcm_set_params")
+    AL_FN_PREPARE = dlsym(lib, "snd_pcm_prepare")
+    AL_FN_WRITEI = dlsym(lib, "snd_pcm_writei")
+    AL_FN_READI = dlsym(lib, "snd_pcm_readi")
+    AL_FN_RECOVER = dlsym(lib, "snd_pcm_recover")
+    AL_FN_DROP = dlsym(lib, "snd_pcm_drop")
+    AL_FN_STRERROR = dlsym(lib, "snd_strerror")
+    AL_FN_CARD_NEXT = dlsym(lib, "snd_card_next")
+    if AL_FN_OPEN == null or AL_FN_CLOSE == null or AL_FN_SET_PARAMS == null or AL_FN_PREPARE == null {
+        return false
+    }
+    if AL_FN_WRITEI == null or AL_FN_READI == null or AL_FN_RECOVER == null or AL_FN_DROP == null {
+        return false
+    }
+    if AL_FN_STRERROR == null or AL_FN_CARD_NEXT == null {
+        return false
+    }
+    AL_STATE = 1
+    return true
+}
+
+function al_pcm_open(out: ptr<ptr<void> >, name: string, stream: i32, mode: i32) -> i32 {
+    let f: cfn(ptr<ptr<void> >, string, i32, i32) -> i32 = AL_FN_OPEN as cfn(ptr<ptr<void> >, string, i32, i32) -> i32
+    return f(out, name, stream, mode)
+}
+
+function al_pcm_close(pcm: ptr<void>) -> i32 {
+    let f: cfn(ptr<void>) -> i32 = AL_FN_CLOSE as cfn(ptr<void>) -> i32
+    return f(pcm)
+}
+
+function al_pcm_set_params(pcm: ptr<void>, channels: u32, rate: u32, latency_us: u32) -> i32 {
+    let f: cfn(ptr<void>, i32, i32, u32, u32, i32, u32) -> i32 = AL_FN_SET_PARAMS as cfn(ptr<void>, i32, i32, u32, u32, i32, u32) -> i32
+    return f(pcm, AL_FORMAT_FLOAT_LE, AL_ACCESS_RW_INTERLEAVED, channels, rate, 1, latency_us)
+}
+
+function al_pcm_prepare(pcm: ptr<void>) -> i32 {
+    let f: cfn(ptr<void>) -> i32 = AL_FN_PREPARE as cfn(ptr<void>) -> i32
+    return f(pcm)
+}
+
+function al_pcm_writei(pcm: ptr<void>, buf: ptr<f32>, frames: u64) -> i64 {
+    let f: cfn(ptr<void>, ptr<f32>, u64) -> i64 = AL_FN_WRITEI as cfn(ptr<void>, ptr<f32>, u64) -> i64
+    return f(pcm, buf, frames)
+}
+
+function al_pcm_readi(pcm: ptr<void>, buf: ptr<f32>, frames: u64) -> i64 {
+    let f: cfn(ptr<void>, ptr<f32>, u64) -> i64 = AL_FN_READI as cfn(ptr<void>, ptr<f32>, u64) -> i64
+    return f(pcm, buf, frames)
+}
+
+function al_pcm_recover(pcm: ptr<void>, err: i32) -> i32 {
+    let f: cfn(ptr<void>, i32, i32) -> i32 = AL_FN_RECOVER as cfn(ptr<void>, i32, i32) -> i32
+    return f(pcm, err, 1)
+}
+
+function al_pcm_drop(pcm: ptr<void>) -> i32 {
+    let f: cfn(ptr<void>) -> i32 = AL_FN_DROP as cfn(ptr<void>) -> i32
+    return f(pcm)
+}
+
+function al_strerror(err: i32) -> string {
+    let f: cfn(i32) -> string = AL_FN_STRERROR as cfn(i32) -> string
+    return f(err)
+}
+
+function al_card_next(card: ptr<i32>) -> i32 {
+    let f: cfn(ptr<i32>) -> i32 = AL_FN_CARD_NEXT as cfn(ptr<i32>) -> i32
+    return f(card)
+}
+
+# ---------------------------------------------------------------------------
+# Errors and names
+# ---------------------------------------------------------------------------
+
+# Record `msg` on the device (when there is one) and globally. `err` is a
+# negative ALSA code, or 0 for a failure that has none.
+function al_fail(d: ptr<AlsaDev>, msg: string, err: i32) -> void {
+    let g: ptr<u8> = al_global_err()
+    let mut e: ptr<u8> = null
+    if d != null and d.core != null {
+        e = flow_adev_error_buf(d.core)
+    }
+    if err != 0 and AL_STATE == 1 {
+        let why: string = al_strerror(err)
+        if g != null {
+            snprintf(g as string, 256, "audio: %s (ALSA %d: %s)", msg, err, why)
+        }
+        if e != null {
+            snprintf(e as string, 256, "audio: %s (ALSA %d: %s)", msg, err, why)
+        }
+        return
+    }
+    if g != null {
+        snprintf(g as string, 256, "audio: %s", msg)
+    }
+    if e != null {
+        snprintf(e as string, 256, "audio: %s", msg)
+    }
+}
+
+function al_clear_error(d: ptr<AlsaDev>) -> void {
+    let g: ptr<u8> = al_global_err()
+    if g != null {
+        g[0] = 0
+    }
+    let e: ptr<u8> = flow_adev_error_buf(d.core)
+    if e != null {
+        e[0] = 0
+    }
+}
+
+# The PCM name for one direction.
+function al_device_name(stream: i32) -> string {
+    if stream == AL_STREAM_CAPTURE {
+        let c: ptr<u8> = getenv("FLOW_ALSA_CAPTURE_DEVICE")
+        if c != null and c[0] != 0 {
+            return c as string
+        }
+    }
+    let n: ptr<u8> = getenv("FLOW_ALSA_DEVICE")
+    if n != null and n[0] != 0 {
+        return n as string
+    }
+    return "default"
+}
+
+# 1 when the named PCM exists for `stream`. A device another program holds
+# open counts.
+function al_pcm_exists(name: string, stream: i32) -> i32 {
+    let mut pcm: ptr<void> = null
+    let rc: i32 = al_pcm_open(&pcm, name, stream, AL_NONBLOCK)
+    if rc == 0 {
+        al_pcm_close(pcm)
+        return 1
+    }
+    if rc == 0 - AL_EBUSY {
+        return 1
+    }
+    return 0
+}
+
+# Counts sound cards that can play and that can capture. A system with no
+# card whose configured device still opens, such as one served by a sound
+# server, counts as one.
+@flow_api
+export function flow_audio_probe_devices() -> string {
+    let g: ptr<u8> = al_global_err()
+    if g == null {
+        return "audio: out of memory"
+    }
+    if not al_load() {
+        snprintf(g as string, 1024, "audio: libasound.so.2 not found")
+        return g as string
+    }
+    let mut playback: i32 = 0
+    let mut capture: i32 = 0
+    let mut card: i32 = -1
+    let name: [u8; 32] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    let np: ptr<u8> = name
+    while al_card_next(&card) == 0 and card >= 0 and card < 64 {
+        snprintf(np as string, 32, "plughw:%d", card)
+        playback = playback + al_pcm_exists(np as string, AL_STREAM_PLAYBACK)
+        capture = capture + al_pcm_exists(np as string, AL_STREAM_CAPTURE)
+    }
+    if playback == 0 {
+        playback = al_pcm_exists(al_device_name(AL_STREAM_PLAYBACK), AL_STREAM_PLAYBACK)
+    }
+    if capture == 0 {
+        capture = al_pcm_exists(al_device_name(AL_STREAM_CAPTURE), AL_STREAM_CAPTURE)
+    }
+    snprintf(g as string, 1024, "playback=%u capture=%u", playback, capture)
+    return g as string
+}
+
+# ---------------------------------------------------------------------------
+# Threads
+# ---------------------------------------------------------------------------
+
+function al_running(d: ptr<AlsaDev>) -> bool {
+    return flow_atomic_load_i32(&d.running, 0) != 0
+}
+
+# Playback: pull one block from the core, then write all of it. A short write
+# continues from where it stopped.
+@flow_api
+export function flow_alsa_play_thread(arg: ptr<void>) -> ptr<void> {
+    let d: ptr<AlsaDev> = arg as ptr<AlsaDev>
+    while al_running(d) {
+        flow_adev_render(d.core, d.out_buf, d.frames)
+        d.render_calls = d.render_calls + 1
+        let mut done: i32 = 0
+        while done < d.frames and al_running(d) {
+            let left: i32 = d.frames - done
+            let n: i64 = al_pcm_writei(d.out_pcm, d.out_buf + done * d.channels, left as u64)
+            if n < 0 {
+                if al_pcm_recover(d.out_pcm, n as i32) < 0 {
+                    d.out_failures = d.out_failures + 1
+                    usleep(AL_RETRY_US)
+                    # Drop the rest of this block and start a fresh one.
+                    done = d.frames
+                } else {
+                    d.out_recoveries = d.out_recoveries + 1
+                }
+            } else {
+                done = done + (n as i32)
+                d.render_frames = d.render_frames + (n as i32)
+            }
+        }
+    }
+    return null
+}
+
+# Capture: read up to one block and push what arrived to the core.
+@flow_api
+export function flow_alsa_capture_thread(arg: ptr<void>) -> ptr<void> {
+    let d: ptr<AlsaDev> = arg as ptr<AlsaDev>
+    while al_running(d) {
+        let n: i64 = al_pcm_readi(d.in_pcm, d.in_buf, d.frames as u64)
+        if n < 0 {
+            if al_pcm_recover(d.in_pcm, n as i32) < 0 {
+                d.in_failures = d.in_failures + 1
+                usleep(AL_RETRY_US)
+            } else {
+                d.in_recoveries = d.in_recoveries + 1
+            }
+        } elif n > 0 {
+            flow_adev_capture(d.core, d.in_buf, n as i32, d.channels, d.rate)
+            d.capture_calls = d.capture_calls + 1
+            d.capture_frames = d.capture_frames + (n as i32)
+        }
+    }
+    return null
+}
+
+# ---------------------------------------------------------------------------
+# PCMs
+# ---------------------------------------------------------------------------
+
+# Open and configure the PCM for one direction. 0 on success, with the handle
+# in `out`.
+function al_open_pcm(d: ptr<AlsaDev>, stream: i32, out: ptr<ptr<void> >) -> i32 {
+    let mut pcm: ptr<void> = null
+    let mut rc: i32 = al_pcm_open(&pcm, al_device_name(stream), stream, 0)
+    if rc < 0 {
+        if stream == AL_STREAM_CAPTURE {
+            al_fail(d, "no input device", rc)
+        } else {
+            al_fail(d, "no output device", rc)
+        }
+        return -1
+    }
+    let mut latency: i64 = (4 * (d.frames as i64) * 1000000) / (d.rate as i64)
+    if latency < AL_MIN_LATENCY_US {
+        latency = AL_MIN_LATENCY_US
+    }
+    rc = al_pcm_set_params(pcm, d.channels as u32, d.rate as u32, latency as u32)
+    if rc < 0 {
+        if stream == AL_STREAM_CAPTURE {
+            al_fail(d, "input device refused the format", rc)
+        } else {
+            al_fail(d, "output device refused the format", rc)
+        }
+        al_pcm_close(pcm)
+        return -1
+    }
+    out[0] = pcm
+    return 0
+}
+
+function al_free(d: ptr<AlsaDev>) -> void {
+    if d.out_pcm != null {
+        al_pcm_close(d.out_pcm)
+    }
+    if d.in_pcm != null {
+        al_pcm_close(d.in_pcm)
+    }
+    free(d.out_buf as ptr<void>)
+    free(d.in_buf as ptr<void>)
+    flow_adev_free(d.core)
+    free(d as ptr<void>)
+}
+
+# ---------------------------------------------------------------------------
+# flow_audio_* device API (runtime/audio_common.h)
+# ---------------------------------------------------------------------------
+
+# FlowAudioConfig: three i32, then two bool bytes at offsets 12 and 13.
+@flow_api
+export function flow_audio_open(config: ptr<void>, out_dev: ptr<ptr<void> >) -> i32 {
+    if config == null or out_dev == null {
+        return -1
+    }
+    let ci: ptr<i32> = config as ptr<i32>
+    let cb: ptr<u8> = config as ptr<u8>
+    let want_in: bool = cb[12] != 0
+    # With neither side asked for, open playback, as the miniaudio path does.
+    let want_out: bool = cb[13] != 0 or not want_in
+    if not al_load() {
+        al_fail(null, "libasound.so.2 not found", 0)
+        return -1
+    }
+    let d: ptr<AlsaDev> = calloc(1, 160) as ptr<AlsaDev>
+    if d == null {
+        return -1
+    }
+    let mut in_flag: i32 = 0
+    if want_in {
+        in_flag = 1
+    }
+    let mut out_flag: i32 = 0
+    if want_out {
+        out_flag = 1
+    }
+    d.core = flow_adev_new(ci[1], ci[0], ci[2], in_flag, out_flag)
+    if d.core == null {
+        al_fail(null, "bad device config or out of memory", 0)
+        free(d as ptr<void>)
+        return -1
+    }
+    d.channels = flow_adev_channels(d.core)
+    d.rate = flow_adev_sample_rate(d.core)
+    d.frames = flow_adev_frames_per_buffer(d.core)
+    let samples: i64 = (d.frames as i64) * (d.channels as i64)
+    d.out_buf = calloc(samples, 4) as ptr<f32>
+    d.in_buf = calloc(samples, 4) as ptr<f32>
+    if d.out_buf == null or d.in_buf == null {
+        al_fail(d, "out of memory", 0)
+        al_free(d)
+        return -1
+    }
+    if want_out and al_open_pcm(d, AL_STREAM_PLAYBACK, &d.out_pcm) != 0 {
+        al_free(d)
+        return -1
+    }
+    if want_in and al_open_pcm(d, AL_STREAM_CAPTURE, &d.in_pcm) != 0 {
+        if not want_out {
+            al_free(d)
+            return -1
+        }
+        # Duplex with no usable input falls back to playback only.
+        flow_adev_drop_input(d.core)
+    }
+    al_clear_error(d)
+    out_dev[0] = d as ptr<void>
+    return 0
+}
+
+@flow_api
+export function flow_audio_stop(dev: ptr<void>) -> i32 {
+    if dev == null {
+        return -1
+    }
+    let d: ptr<AlsaDev> = dev as ptr<AlsaDev>
+    flow_atomic_store_i32(&d.running, 0, 0)
+    # Dropping the capture PCM wakes a read that is waiting for frames.
+    if d.in_started != 0 {
+        al_pcm_drop(d.in_pcm)
+        pthread_join(d.in_thread, null)
+        d.in_started = 0
+    }
+    if d.out_started != 0 {
+        pthread_join(d.out_thread, null)
+        al_pcm_drop(d.out_pcm)
+        d.out_started = 0
+    }
+    return 0
+}
+
+@flow_api
+export function flow_audio_start(dev: ptr<void>) -> i32 {
+    if dev == null {
+        return -1
+    }
+    let d: ptr<AlsaDev> = dev as ptr<AlsaDev>
+    if al_running(d) {
+        return 0
+    }
+    if d.in_pcm != null {
+        let rc: i32 = al_pcm_prepare(d.in_pcm)
+        if rc < 0 {
+            al_fail(d, "input device start failed", rc)
+            return -1
+        }
+    }
+    if d.out_pcm != null {
+        let rc2: i32 = al_pcm_prepare(d.out_pcm)
+        if rc2 < 0 {
+            al_fail(d, "output device start failed", rc2)
+            return -1
+        }
+    }
+    flow_atomic_store_i32(&d.running, 1, 0)
+    if d.in_pcm != null {
+        if pthread_create(&d.in_thread, null, flow_alsa_capture_thread as ptr<void>, dev) != 0 {
+            flow_atomic_store_i32(&d.running, 0, 0)
+            al_fail(d, "could not start the capture thread", 0)
+            return -1
+        }
+        d.in_started = 1
+    }
+    if d.out_pcm != null {
+        if pthread_create(&d.out_thread, null, flow_alsa_play_thread as ptr<void>, dev) != 0 {
+            flow_audio_stop(dev)
+            al_fail(d, "could not start the playback thread", 0)
+            return -1
+        }
+        d.out_started = 1
+    }
+    return 0
+}
+
+@flow_api
+export function flow_audio_close(dev: ptr<void>) -> void {
+    if dev == null {
+        return
+    }
+    flow_audio_stop(dev)
+    al_free(dev as ptr<AlsaDev>)
+}
+
+@flow_api
+export function flow_audio_read_f32(dev: ptr<void>, out: ptr<f32>, frames: i32) -> i32 {
+    if dev == null {
+        return 0
+    }
+    let d: ptr<AlsaDev> = dev as ptr<AlsaDev>
+    return flow_adev_read(d.core, out, frames)
+}
+
+@flow_api
+export function flow_audio_write_f32(dev: ptr<void>, input: ptr<f32>, frames: i32) -> i32 {
+    if dev == null {
+        return 0
+    }
+    let d: ptr<AlsaDev> = dev as ptr<AlsaDev>
+    return flow_adev_write(d.core, input, frames)
+}
+
+@flow_api
+export function flow_audio_available_read(dev: ptr<void>) -> i32 {
+    if dev == null {
+        return 0
+    }
+    let d: ptr<AlsaDev> = dev as ptr<AlsaDev>
+    return flow_adev_available_read(d.core)
+}
+
+@flow_api
+export function flow_audio_available_write(dev: ptr<void>) -> i32 {
+    if dev == null {
+        return 0
+    }
+    let d: ptr<AlsaDev> = dev as ptr<AlsaDev>
+    return flow_adev_available_write(d.core)
+}
+
+@flow_api
+export function flow_audio_last_error(dev: ptr<void>) -> string {
+    if dev == null {
+        let g: ptr<u8> = al_global_err()
+        if g != null and g[0] != 0 {
+            return g as string
+        }
+        return "audio: device not initialized"
+    }
+    let d: ptr<AlsaDev> = dev as ptr<AlsaDev>
+    return flow_adev_error_buf(d.core) as string
+}
+
+@flow_api
+export function flow_audio_has_input(dev: ptr<void>) -> i32 {
+    if dev == null {
+        return 0
+    }
+    let d: ptr<AlsaDev> = dev as ptr<AlsaDev>
+    return flow_adev_has_input(d.core)
+}
+
+@flow_api
+export function flow_audio_has_output(dev: ptr<void>) -> i32 {
+    if dev == null {
+        return 0
+    }
+    let d: ptr<AlsaDev> = dev as ptr<AlsaDev>
+    return flow_adev_has_output(d.core)
+}
+
+# Counters for tests and diagnostics: 0 render calls, 1 frames written,
+# 2 capture calls, 3 frames captured, 4 errors recovered from, 5 errors not
+# recovered from.
+@flow_api
+export function flow_audio_alsa_stat(dev: ptr<void>, which: i32) -> i32 {
+    if dev == null {
+        return 0
+    }
+    let d: ptr<AlsaDev> = dev as ptr<AlsaDev>
+    if which == 0 {
+        return d.render_calls
+    }
+    if which == 1 {
+        return d.render_frames
+    }
+    if which == 2 {
+        return d.capture_calls
+    }
+    if which == 3 {
+        return d.capture_frames
+    }
+    if which == 4 {
+        return d.out_recoveries + d.in_recoveries
+    }
+    if which == 5 {
+        return d.out_failures + d.in_failures
+    }
+    return 0
+}

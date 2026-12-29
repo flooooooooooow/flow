@@ -1,0 +1,23 @@
+# `Type.fn(args)` with a struct and an enum of another module (#2184).
+#
+# The parser of this file sees no declaration of `Rect` or `Shade` in its
+# own text. Exit 0 on success.
+
+import tests.fixtures.modules.testlib.shapes { Rect, Rect_new, Rect_area, Shade, Shade_count }
+
+function main() -> i32 {
+    let r: Rect = Rect.new(3, 5)
+    if r.w != 3 or r.h != 5 {
+        return 1
+    }
+    if Rect.area(r) != 15 {
+        return 2
+    }
+    if Rect.area(Rect.new(2, 2)) != 4 {
+        return 3
+    }
+    if Shade.count() != 2 {
+        return 4
+    }
+    return 0
+}

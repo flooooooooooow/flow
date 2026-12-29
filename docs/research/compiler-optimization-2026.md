@@ -13,13 +13,13 @@ The extractor separately enforces representation properties, cost and peak memor
 Run the deterministic JSON demo using:
 
 ```text
-./flow tool compiler_research
+flow tool compiler_research
 ```
 
 Run the focused regression gate with:
 
 ```text
-./flow test-lang tests/lang/test_compiler_research_contracts.flow
+flow test-lang tests/lang/test_compiler_research_contracts.flow
 ```
 
 The gate covers valid identities, a deliberately invalid identity, effectful reordering, floating-point prohibition, invalid indices, preservation and memory restrictions, cost selection, stable tie-breaking and fallback. All source files are Flow. Since `compiler/src/` is untouched, there is no bootstrap C regeneration.

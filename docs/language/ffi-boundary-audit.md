@@ -69,7 +69,7 @@ crossing with a contiguous buffer beats N scalar callbacks.
 
 ## #728 harness rows
 
-`./flow tool bench_harness` discovers every directory under
+`flow tool bench_harness` discovers every directory under
 `benchmarks/cross_harness/{runtime,memory}/`. These rows put FFI boundary
 overhead in the same schema as the rest of #728 (no new Python twins:
 `flow python` cannot export a buffer, and the ratchet forbids new `.py`
@@ -99,7 +99,7 @@ cannot win. Do not copy a number from an old machine into a comment.
 Measure on the current host:
 
 ```
-./flow run benchmarks/micro/ffi_breakeven.flow
+flow run benchmarks/micro/ffi_breakeven.flow
 ```
 
 The program proves pointer identity (`copied_bytes=0`), times real C

@@ -48,7 +48,7 @@ tiny pointers. The demo implements the matching constructions.)
 check is self-verified, exit code 0 = PASS, 1 = FAIL):
 
 ```bash
-./flow run examples/systems/tiny_pointers.flow
+flow run examples/systems/tiny_pointers.flow
 ```
 
 The adversarial keys, churn phases and rotation storm are deterministic per
@@ -407,10 +407,10 @@ bits where a naive full-address stash is `O(m log m)`.
 The demo is parameterized by n (every table geometry, load and op count is a
 constant proportional to n), so the same source builds at any size. The table
 below re-derives the constants at `n = 2^14, 2^15, 2^16`, compiles each
-variant to a **native binary** (`FLOW_CFLAGS=-O2 ./flow
+variant to a **native binary** (`FLOW_CFLAGS=-O2 flow
 compile`), and runs that binary directly: the timings are the program's own
 `CLOCK_MONOTONIC` report, best of 3 runs, every run exit 0 (PASS). Reproduce
-with `./flow tool scripts/bench_tiny_pointers.flow`.
+with `flow tool scripts/bench_tiny_pointers.flow`.
 
 | Phase | n = 2^14 | n = 2^15 | n = 2^16 | scaling |
 |---|---|---|---|---|

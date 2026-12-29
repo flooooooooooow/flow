@@ -961,7 +961,7 @@ function has_byte(data: ptr<u8>, len: i32, b: u8) -> bool {
 </div>
 </div>
 
-Blood's `std.simd.u8x32` is a vector type in the language. Flow's `U8x32` is a library type in `lib/stdlib/simd.flow`: each operation is a fixed loop over 32 bytes, and clang compiles `has_byte` to two `cmeq.16b` for each block on arm64. `u8x32_mask` turns a comparison into a 32-bit set of positions.
+Blood's `std.simd.u8x32` is a vector type in the language. Flow's `U8x32` is a library type in `lib/stdlib/simd.flow`: each operation is a fixed loop over 32 bytes, and clang compiles `has_byte` to two `cmeq.16b` for each block on arm64.
 
 ## speed
 
