@@ -111,13 +111,14 @@ function df_extra(kind: i32, sym: i32) -> i32 {
 
 # The low `len` bits of `code`, in the opposite order.
 function df_reverse(code: i32, len: i32) -> i32 {
-    let mut r: i32 = 0
-    let mut c: i32 = code
-    for i in 0 to len {
-        r = (r << 1) | (c & 1)
-        c = c >> 1
-    }
-    return r
+    # Swap neighbours, then pairs, nibbles and bytes: 16 bits reversed. The
+    # code then sits in the top `len` of them.
+    let mut x: i32 = code & 0xffff
+    x = ((x & 0x5555) << 1) | ((x >> 1) & 0x5555)
+    x = ((x & 0x3333) << 2) | ((x >> 2) & 0x3333)
+    x = ((x & 0x0f0f) << 4) | ((x >> 4) & 0x0f0f)
+    x = ((x & 0x00ff) << 8) | ((x >> 8) & 0x00ff)
+    return x >> (16 - len)
 }
 
 # Fill `table` for the canonical code whose symbol lengths are lens[0 .. n).
@@ -143,42 +144,94 @@ function df_build(table: ptr<u32>, lens: ptr<u8>, n: i32, root: i32, kind: i32) 
         next[len] = code
     }
     let root_size: i32 = 1 << root
-    for i in 0 to root_size {
-        table[i] = 0
+    # A complete code (left == 0) fills every slot below, so only a code
+    # with gaps needs its slots cleared to "no entry" first.
+    let gaps: bool = left != 0
+    if gaps {
+        for i in 0 to root_size {
+            table[i] = 0
+        }
     }
-    # The width each second table needs: the longest code under its prefix.
-    let mut sub_bits: ptr<u8> = calloc(root_size as i64, 1) as ptr<u8>
-    let mut walk: array<i32, 16> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-    for len2 in 1 to 16 {
-        walk[len2] = next[len2]
-    }
-    for s2 in 0 to n {
-        let l: i32 = lens[s2] as i32
-        if l > root {
-            let r: i32 = df_reverse(walk[l], l)
-            let prefix: i32 = r & (root_size - 1)
-            if l - root > (sub_bits[prefix] as i32) {
-                sub_bits[prefix] = (l - root) as u8
+    if not gaps and n <= 320 {
+        # A complete code is laid down by doubling. The table starts one
+        # entry wide. For each length it is copied onto its own end, which
+        # makes it twice as wide, and each code of that length is written
+        # once. A code of length L written into the table of 2^L entries is
+        # carried to every slot it owns by the doublings that follow, in
+        # order through memory, where the loop below writes one slot in
+        # every 2^L.
+        let mut order: array<i32, 320> = [0; 320]
+        let mut start: array<i32, 17> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        for len4 in 1 to 16 {
+            start[len4 + 1] = start[len4] + count[len4]
+        }
+        let mut put: array<i32, 17> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        for len5 in 1 to 17 {
+            put[len5] = start[len5]
+        }
+        for s4 in 0 to n {
+            let l4: i32 = lens[s4] as i32
+            if l4 > 0 and l4 <= root {
+                order[put[l4]] = s4
+                put[l4] = put[l4] + 1
             }
         }
-        if l > 0 {
-            walk[l] = walk[l] + 1
+        let mut size: i32 = 1
+        for len6 in 1 to (root + 1) {
+            for c in 0 to size {
+                table[size + c] = table[c]
+            }
+            size = size * 2
+            for q in start[len6] to put[len6] {
+                let sym: i32 = order[q]
+                let r6: i32 = df_reverse(next[len6], len6)
+                next[len6] = next[len6] + 1
+                table[r6] = df_payload(kind, sym) | ((len6 as u32) << 8) | ((len6 + df_extra(kind, sym)) as u32)
+            }
         }
     }
-    let mut free_at: i32 = root_size
-    for p in 0 to root_size {
-        let w: i32 = sub_bits[p] as i32
-        if w > 0 {
-            table[p] = ((free_at as u32) << 16) | E_SUB | ((w as u32) << 8) | (root as u32)
-            for k in 0 to (1 << w) {
-                table[free_at + k] = 0
-            }
-            free_at = free_at + (1 << w)
+    let mut long_codes: i32 = 0
+    for len3 in (root + 1) to 16 {
+        long_codes = long_codes + count[len3]
+    }
+    if long_codes > 0 {
+        # The width each second table needs: the longest code under its prefix.
+        let mut sub_bits: ptr<u8> = calloc(root_size as i64, 1) as ptr<u8>
+        let mut walk: array<i32, 16> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        for len2 in 1 to 16 {
+            walk[len2] = next[len2]
         }
+        for s2 in 0 to n {
+            let l: i32 = lens[s2] as i32
+            if l > root {
+                let r: i32 = df_reverse(walk[l], l)
+                let prefix: i32 = r & (root_size - 1)
+                if l - root > (sub_bits[prefix] as i32) {
+                    sub_bits[prefix] = (l - root) as u8
+                }
+            }
+            if l > 0 {
+                walk[l] = walk[l] + 1
+            }
+        }
+        let mut free_at: i32 = root_size
+        for p in 0 to root_size {
+            let w: i32 = sub_bits[p] as i32
+            if w > 0 {
+                table[p] = ((free_at as u32) << 16) | E_SUB | ((w as u32) << 8) | (root as u32)
+                if gaps {
+                    for k in 0 to (1 << w) {
+                        table[free_at + k] = 0
+                    }
+                }
+                free_at = free_at + (1 << w)
+            }
+        }
+        free(sub_bits as ptr<void>)
     }
     for s3 in 0 to n {
         let l2: i32 = lens[s3] as i32
-        if l2 > 0 {
+        if l2 > 0 and (gaps or l2 > root or n > 320) {
             let r2: i32 = df_reverse(next[l2], l2)
             next[l2] = next[l2] + 1
             let pay: u32 = df_payload(kind, s3)
@@ -203,7 +256,6 @@ function df_build(table: ptr<u32>, lens: ptr<u8>, n: i32, root: i32, kind: i32) 
             }
         }
     }
-    free(sub_bits as ptr<void>)
     return true
 }
 
