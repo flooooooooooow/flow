@@ -531,7 +531,7 @@ runtime contracts and atomic execution binding remain open.
 [#2079](https://github.com/flooooooooooow/flow/pull/2079), merged at
 `a350d39284210a99b066039e95c278be626c5421`, checks the exact 279-byte
 Wasm v1 module produced for the reviewed increment source by
-`./flow wasm32` with `--export increment -O O2`. The independent reader
+`flow wasm32` with `--export increment -O O2`. The independent reader
 checks the complete section layout, LEB extents, linker profile, memory
 and stack-pointer global, unique function type, export and mapping, and
 the complete local-get, constant-one, add and end body. It rejects
@@ -700,9 +700,9 @@ consistency rather than authenticate provenance.
 Existing reproduction commands from VS-00:
 
 ```bash
-./flow test-lang tests/lang/test_semantic_stack.flow tests/lang/test_dynamic_invariants.flow tests/lang/test_compiler_research_contracts.flow
-./flow test-lang tests/lang/test_verified_synthesis_baseline.flow
-./flow tool compiler/scripts/parity_proofs.flow
+flow test-lang tests/lang/test_semantic_stack.flow tests/lang/test_dynamic_invariants.flow tests/lang/test_compiler_research_contracts.flow
+flow test-lang tests/lang/test_verified_synthesis_baseline.flow
+flow tool compiler/scripts/parity_proofs.flow
 ```
 
 Compiler changes additionally require the repository's self-host/fixed-point and affected backend parity gates. Record exact base/head SHA, host/toolchain, commands, results, negative controls and untested targets. CI records regression results.

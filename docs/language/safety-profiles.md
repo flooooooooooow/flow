@@ -23,7 +23,7 @@ host = "flowc"
 profile = "flight"
 ```
 
-`./flow run` and `./flow compile` read the nearest manifest above the program
+`flow run` and `flow compile` read the nearest manifest above the program
 and set `FLOW_PROFILE` from it, so a build from a fresh clone keeps the
 certified checks that a flag or a CI job would otherwise have to carry. The
 accepted values are `default`, `safety` and `flight`; any other value stops
@@ -34,7 +34,7 @@ an error. A quiet override drops the certified checks, which is the failure
 the key exists to prevent. A matching value is accepted.
 
 The key is a default for the whole package. It reaches builds that go through
-`./flow`, and a direct `flowc` or `./flow tool` run still needs its own flag.
+`flow`, and a direct `flowc` or `flow tool` run still needs its own flag.
 
 ## Flight profile verification
 
@@ -64,9 +64,9 @@ The C backend emits a runtime counter that aborts if the bound is exceeded.
 ## Inspect flags / scan generated C
 
 ```bash
-./flow show-flags
-./flow show-flags --profile=safety --sanitize=ub,asan
-./flow analyze --standard=misra-c-2024 build/prog.c
+flow show-flags
+flow show-flags --profile=safety --sanitize=ub,asan
+flow analyze --standard=misra-c-2024 build/prog.c
 ```
 
 ## Still open (epic #285)

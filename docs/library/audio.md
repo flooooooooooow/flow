@@ -36,7 +36,7 @@ The I/O API uses a push/pull ring-buffer design so Flow code does not need funct
 To enable real-time audio, compile with a backend implementation:
 
 ### macOS: CoreAudio, written in Flow
-On macOS `./flow audio`, `./flow gfx` and `./flow record` link
+On macOS `flow audio`, `flow gfx` and `flow record` link
 `lib/runtime/audio_device_coreaudio.flow`. It opens the default output and input
 devices through CoreAudio and needs no C backend file. Playback is converted to the
 device's rate and channel count by the system. Capture runs at the input device's
@@ -61,11 +61,11 @@ Example build (Linux):
 clang -O2 build/your_program.c runtime/audio_miniaudio.c runtime/audio_simd.c -Ithird_party -o build/your_program
 ```
 
-On macOS, the CLI links Metal automatically when using `./flow audio`.
+On macOS, the CLI links Metal automatically when using `flow audio`.
 
 ### Using the CLI
 ```bash
-./flow audio examples/audio/loopback_effects.flow
+flow audio examples/audio/loopback_effects.flow
 ```
 
 ### Device Probe

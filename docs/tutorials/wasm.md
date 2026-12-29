@@ -5,11 +5,11 @@ the browser: threads, WebGPU, sockets, files, and even CPython crossings are
 documented with measured demos.
 
 > Interactive lessons below are ordinary `main` programs (they also run under
-> `./flow run`). Building `.wasm` needs emscripten:
+> `flow run`). Building `.wasm` needs emscripten:
 >
 > ```bash
-> ./flow wasm examples/wasm/hello_wasm.flow
-> ./flow tool scripts/build_wasm_hello.flow
+> flow wasm examples/wasm/hello_wasm.flow
+> flow tool scripts/build_wasm_hello.flow
 > ```
 >
 > Deep dive: [wasm-crossings.md](../language/wasm-crossings.md) ·
@@ -136,13 +136,13 @@ function main() -> i32 {
 
 ```bash
 # Native smoke (no emcc)
-./flow run examples/wasm/hello_wasm.flow
+flow run examples/wasm/hello_wasm.flow
 
 # Emit C (+ .wasm / HTML when emcc is installed)
-./flow wasm examples/wasm/hello_wasm.flow
+flow wasm examples/wasm/hello_wasm.flow
 
 # Parallel sum with pthreads → Web Workers
-./flow wasm examples/wasm/parallel_sum.flow --threads --workers 8
+flow wasm examples/wasm/parallel_sum.flow --threads --workers 8
 ```
 
 Serve the measured crossing demos:
