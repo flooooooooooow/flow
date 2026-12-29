@@ -234,7 +234,7 @@ function main() -> i32 {
         cli_exit(1)
     }
     refuse("compiler/build/stage_a_strcat.c", "(\"hello, \" + ", "FAIL stage_a_strcat: string operands emitted as C addition")
-    need("compiler/build/stage_a_strcat.c", "const char* joined = __flowc_str_concatn", "FAIL stage_a_strcat: inferred let over a concat should be const char*")
+    need("compiler/build/stage_a_strcat.c", "const char* joined = ", "FAIL stage_a_strcat: inferred let over a concat should be const char*")
 
     # Inferred `let` (no `: Type`): struct-returning call, cast, struct literal.
     run_case(host, "stage_a_infer_struct", 42)

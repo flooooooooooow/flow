@@ -636,6 +636,87 @@ function flowc_cgen_lit_has_named_row(arena: AstArena, lit: i32, depth: i32) -> 
     return 0
 }
 
+# Write named row `e` where a row spelled shape[0..n) is wanted. A row of
+# another number type or length is converted item by item, the rest zero.
+function flowc_cgen_emit_named_row(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, e: i32, shape: ptr<u8>, n: i32) {
+    if arena.nodes[e].kind == AST_IF_EXPR {
+        flowc_cgen_puts(w, "((")
+        flowc_cgen_emit_expr(w, arena, src, arena.nodes[e].a)
+        flowc_cgen_puts(w, ") ? ")
+        flowc_cgen_emit_lit_as(w, arena, src, arena.nodes[e].b, shape, n)
+        flowc_cgen_puts(w, " : ")
+        flowc_cgen_emit_lit_as(w, arena, src, arena.nodes[e].c, shape, n)
+        flowc_cgen_putc(w, 41)
+        return
+    }
+    let ty: i32 = if arena.nodes[e].kind == AST_IDENT { flowc_cgen_expr_type_node(w, arena, src, e) } else { AST_NONE }
+    if ty != AST_NONE and flowc_cgen_is_sized_array(arena, src, ty) == 1 and flowc_cgen_is_sized_array(arena, src, arena.nodes[ty].a) == 0 {
+        let own: array<u8, 256> = []
+        let mut side: CgenBuf = flowc_cgen_side_buf(w, &own[0], 255)
+        let mut want: i32 = 0
+        let mut i: i32 = 0
+        while i < n and shape[i] != 91 {
+            i = i + 1
+        }
+        while i + 1 < n and shape[i + 1] >= 48 and shape[i + 1] <= 57 {
+            want = want * 10 + shape[i + 1] as i32 - 48
+            i = i + 1
+        }
+        if flowc_cgen_put_lit_shape(&side, arena, src, ty) == 1 and (side.len != n or flowc_cgen_text_eq(&own[0], shape, n) == false) {
+            let have: i32 = arena.nodes[ty].ival
+            flowc_cgen_putc(w, 40)
+            flowc_cgen_put_text(w, shape, 0, n)
+            flowc_cgen_puts(w, "){ ")
+            i = 0
+            while i < want and i < have {
+                flowc_cgen_emit_expr(w, arena, src, e)
+                flowc_cgen_putc(w, 91)
+                flowc_cgen_put_i32(w, i)
+                flowc_cgen_puts(w, "], ")
+                i = i + 1
+            }
+            flowc_cgen_putc(w, 125)
+            return
+        }
+    }
+    flowc_cgen_emit_expr(w, arena, src, e)
+}
+
+# The literal that row `el` of a constant table stands for: a named constant's
+# own, or the arm that `if true` takes. C has no initializer for a name.
+function flowc_cgen_const_row(arena: AstArena, src: ptr<u8>, el: i32) -> i32 {
+    if arena.nodes[el].kind == AST_IF_EXPR and arena.nodes[arena.nodes[el].a].kind == AST_BOOL {
+        let yes: bool = src[arena.nodes[arena.nodes[el].a].start] == 116
+        return flowc_cgen_const_row(arena, src, if yes { arena.nodes[el].b } else { arena.nodes[el].c })
+    }
+    if arena.nodes[el].kind == AST_IDENT {
+        let c: i32 = flowc_cgen_find_const(arena, src, el)
+        if c != AST_NONE and arena.nodes[c].b != AST_NONE and arena.nodes[arena.nodes[c].b].kind == AST_ARRAY_LIT {
+            return arena.nodes[c].b
+        }
+    }
+    return el
+}
+
+# A constant table of `depth` dimensions with its named rows written out.
+function flowc_cgen_emit_const_table(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32, depth: i32) {
+    let lit: i32 = if depth > 0 { flowc_cgen_const_row(arena, src, id) } else { id }
+    if flowc_cgen_lit_has_named_row(arena, lit, depth) == 0 or arena.nodes[lit].b != AST_NONE {
+        flowc_cgen_emit_expr(w, arena, src, lit)
+        return
+    }
+    flowc_cgen_puts(w, "{ ")
+    let mut el: i32 = arena.nodes[lit].a
+    while el != AST_NONE {
+        flowc_cgen_emit_const_table(w, arena, src, el, depth - 1)
+        el = arena.nodes[el].next
+        if el != AST_NONE {
+            flowc_cgen_puts(w, ", ")
+        }
+    }
+    flowc_cgen_puts(w, " }")
+}
+
 # Write array literal `lit` as a C expression of the array type spelled
 # shape[0..n), such as `int32_t[2][3]`. With named rows it is a zeroed
 # compound literal that each row is copied into, one memcpy inside the next,
@@ -660,7 +741,7 @@ function flowc_cgen_emit_lit_as(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, 
     }
     let is_lit: i32 = if arena.nodes[lit].kind == AST_ARRAY_LIT { 1 } else { 0 }
     if is_lit == 0 and arena.nodes[lit].kind != AST_STRING {
-        flowc_cgen_emit_expr(w, arena, src, lit)
+        flowc_cgen_emit_named_row(w, arena, src, lit, shape, n)
         return
     }
     if flowc_cgen_lit_has_named_row(arena, lit, depth) == 0 or arena.nodes[lit].b != AST_NONE {
@@ -709,6 +790,14 @@ function flowc_cgen_emit_lit_as(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, 
         i = i + 1
         el = arena.nodes[el].next
     }
+}
+
+function flowc_cgen_text_eq(a: ptr<u8>, b: ptr<u8>, n: i32) -> bool {
+    let mut i: i32 = 0
+    while i < n and a[i] == b[i] {
+        i = i + 1
+    }
+    return i == n
 }
 
 function flowc_cgen_put_text(w: ptr<CgenBuf>, text: ptr<u8>, from: i32, to: i32) {
@@ -3034,8 +3123,17 @@ function flowc_cgen_emit_array_fill(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
         by_row = if flowc_cgen_array_lit_len(arena, init) == arena.nodes[ty].ival { 1 } else { 0 }
         let mut row: i32 = arena.nodes[init].a
         while row != AST_NONE {
-            if arena.nodes[row].kind == AST_ARRAY_LIT or arena.nodes[row].kind == AST_STRING {
+            if arena.nodes[row].kind == AST_ARRAY_LIT or arena.nodes[row].kind == AST_STRING or arena.nodes[row].kind == AST_IF_EXPR {
                 by_row = 0
+            }
+            let rt: i32 = if arena.nodes[row].kind == AST_IDENT { flowc_cgen_expr_type_node(w, arena, src, row) } else { AST_NONE }
+            let want: i32 = arena.nodes[ty].a
+            if rt != AST_NONE and flowc_cgen_is_sized_array(arena, src, rt) == 1 {
+                let have: i32 = flowc_cgen_array_base(arena, src, rt)
+                let item: i32 = flowc_cgen_array_base(arena, src, want)
+                if arena.nodes[rt].ival != arena.nodes[want].ival or flowc_cgen_span_eq(src, arena.nodes[have].name_start, arena.nodes[have].name_end, arena.nodes[item].name_start, arena.nodes[item].name_end) == 0 {
+                    by_row = 0
+                }
             }
             row = arena.nodes[row].next
         }
@@ -17250,6 +17348,14 @@ function flowc_cgen_emit_const(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, i
        flowc_cgen_is_const_string_expr(arena, expr) == 1 {
         # C concatenates adjacent string literals during translation.
         flowc_cgen_emit_const_string_expr(w, arena, src, expr)
+    } elif arr {
+        let mut depth: i32 = 0
+        let mut t: i32 = ty
+        while flowc_cgen_is_sized_array(arena, src, t) == 1 {
+            depth = depth + 1
+            t = arena.nodes[t].a
+        }
+        flowc_cgen_emit_const_table(w, arena, src, expr, depth)
     } else {
         flowc_cgen_emit_expr(w, arena, src, expr)
     }
@@ -20510,6 +20616,46 @@ function flowc_cgen_write_callee_type(w: ptr<CgenBuf>, arena: AstArena, src: ptr
     return wrote
 }
 
+# The C type of an `if` value of two number types, or of a copy of one; ""
+# when it is something else.
+function flowc_cgen_if_ctype(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32, depth: i32) -> string {
+    if id == AST_NONE or depth > 32 {
+        return ""
+    }
+    if arena.nodes[id].kind == AST_IDENT {
+        let decl: i32 = flowc_cgen_scoped_decl(w, arena, src, id)
+        if decl == AST_NONE or arena.nodes[decl].kind != AST_LET or arena.nodes[decl].a != AST_NONE {
+            return ""
+        }
+        return flowc_cgen_if_ctype(w, arena, src, arena.nodes[decl].b, depth + 1)
+    }
+    if arena.nodes[id].kind != AST_IF_EXPR {
+        return ""
+    }
+    let yes: i32 = arena.nodes[id].b
+    let no: i32 = arena.nodes[id].c
+    let k: i32 = flowc_cgen_wider_kind(flowc_cgen_float_kind(w, arena, src, yes, 0), flowc_cgen_float_kind(w, arena, src, no, 0))
+    if k == 2 or flowc_cgen_has_float_lit(arena, yes) == 1 or flowc_cgen_has_float_lit(arena, no) == 1 {
+        return "double"
+    }
+    if k == 1 {
+        return "float"
+    }
+    return if flowc_cgen_is_small_int(w, arena, src, yes, depth) and flowc_cgen_is_small_int(w, arena, src, no, depth) { "int32_t" } else { "" }
+}
+
+# A number that C computes with as an int: a literal, an i32 or a narrower type.
+function flowc_cgen_is_small_int(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32, depth: i32) -> bool {
+    if arena.nodes[id].kind == AST_INT {
+        return true
+    }
+    let ty: i32 = flowc_cgen_infer_value_type(w, arena, src, id, 0)
+    if ty == AST_NONE {
+        return strcmp(flowc_cgen_if_ctype(w, arena, src, id, depth + 1), "int32_t") == 0
+    }
+    return flowc_cgen_type_is_narrow(arena, src, ty) or flowc_cgen_span_is(src, arena.nodes[ty].name_start, arena.nodes[ty].name_end, "i32") == 1
+}
+
 # The environment and closure structs of lambda f.
 function flowc_cgen_lam_types(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, f: i32) {
     let lam_id: i32 = 0 - arena.nodes[f].name_start
@@ -20539,7 +20685,14 @@ function flowc_cgen_lam_types(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, f:
                         vty = flowc_cgen_infer_value_type(w, arena, src, dinit, 0)
                     }
                     if vty == AST_NONE {
-                        wrote = flowc_cgen_write_lit_type(w, arena, src, dinit)
+                        # A struct member takes no __auto_type.
+                        let named: string = flowc_cgen_if_ctype(w, arena, src, dinit, 0)
+                        if strlen(named) > 0 {
+                            flowc_cgen_puts(w, named)
+                            wrote = 1
+                        } else {
+                            wrote = flowc_cgen_write_lit_type(w, arena, src, dinit)
+                        }
                     }
                     w[0].cur_fn = saved_fn
                 }

@@ -296,7 +296,7 @@ export function copy_call_conv(source: ptr<void>, target: ptr<void>) {
 # ---------------------------------------------------------------------------
 
 function init_target(arch: string) {
-    let parts: ptr<ProcStrs> = s_words("TargetInfo Target TargetMC AsmPrinter")
+    let parts: ptr<ProcStrs> = s_words("TargetInfo Target TargetMC AsmPrinter AsmParser")
     for i in 0 to sl_len(parts) {
         let f: cfn() -> void = api("LLVMInitialize" + arch + sl_get(parts, i)) as cfn() -> void
         f()

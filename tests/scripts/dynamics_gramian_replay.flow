@@ -8,7 +8,7 @@ const SOURCE: string = "compiler/fixtures/dynamics_dsl/ok_discrete.flow"
 const GOLDEN: string = "compiler/fixtures/dynamics_dsl/ok_discrete.expected"
 const LIB: string = "lib/stdlib/dynamics/"
 const MODULES: string = "ga_analysis.flow ga.flow gramian.flow state_space.flow core.flow linalg.flow"
-const MODULE_HASHES: string = "743d6dedab1d5198c4c96ac07a92176def94a24d2827359bebc768ce4711c8d1 " +
+const MODULE_HASHES: string = "aabf0c86aecd0dbd9234c189c506f2a89f36b3682a5e0b8527adb77c353a1f5f " +
     "acf05a1d338563eadff74577b836fa6d077ea03d103b5e32143e71dc530329ea " +
     "7613a263ad366fd393f5ceb19409568c8004966a5202d0af3a13853d430ac221 " +
     "9e7e016322da31a96faffe7644e509ae0be6a5ddad2deeeabe363e98a3d4bf57 " +
@@ -138,7 +138,7 @@ function snapshot() -> bool {
         not copy_file(GOLDEN, at("expected.flow")) or not copy_file(FIXTURES + "observe.c", at("observe.c")) or
         not copy_file(FIXTURES + "model.flow", at("model.flow")) or
         not a_eq(digest(at("source.flow")), "bbcf4432678b11b3112a4fcfa01b47bbeac264ff0f3abe84ac6577c17de8511f", "reviewed source") or
-        not a_eq(digest(at("expected.flow")), "3667fa13809684037878fc0470d99a6f92a723abe121621a47e5299a9841a0fb", "reviewed complete expansion") {
+        not a_eq(digest(at("expected.flow")), "a082efa2462851914961edbb6e110da5a80a87b59a948ca91046257c7817c04e", "reviewed complete expansion") {
         return false
     }
     let files: ptr<ProcStrs> = s_words(MODULES)

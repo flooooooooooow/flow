@@ -19,15 +19,15 @@ function project(name: string, build_table: string) -> string {
     return dir + "/main.flow"
 }
 
-# The manifest is the only source of the profile here, so the loop warning can
-# come from nothing else: flowc prints it when FLOW_PROFILE=safety or flight.
+# The manifest is the only source of the profile here, so the refusal can come
+# from nothing else: flowc wants a bound on every loop under safety or flight.
 function check_manifest_profile_reaches_the_compiler() -> i32 {
     let need: i32 = t_need("clang")
     if need != T_PASS { return need }
     let program: string = project("declared_flight", "[build]\nhost = \"flowc\"\nprofile = \"flight\"\n")
     let argv: ptr<ProcStrs> = sl_of3("./flow", "compile", program)
     let rc: i32 = t_run_argv(argv)
-    if not a_eq_int(rc, 0, "exit status under the declared flight profile") { return T_FAIL }
+    if not a_eq_int(rc, 1, "exit status under the declared flight profile") { return T_FAIL }
     if not a_contains(read_text(t_out()), "max_iterations") { return T_FAIL }
     return T_PASS
 }

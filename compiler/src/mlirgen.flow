@@ -8001,8 +8001,29 @@ function mlg_emit_llarr_value(m: ptr<Mlg>, e: i32, la: i32) -> i32 {
     if m[0].err != 0 {
         return V_NONE
     }
+    let from: i32 = mlg_vllarr(m, v)
+    let vt: i32 = mlg_vty(m, v)
+    if mlg_is_int_mt(et) == 1 or mlg_is_float_mt(et) == 1 {
+        # A named row of another number type or length: convert each element
+        # and leave the rest zero.
+        let n: i32 = m[0].la_n[la - MT_LLARR]
+        let mut other: bool = false
+        if from != 0 {
+            other = from != la
+        } elif mlg_is_memref_mt(vt) == 1 {
+            other = m[0].mr_elem[vt - MT_MEMREF] != et or m[0].mr_n[vt - MT_MEMREF] != n
+        }
+        if other {
+            let row: i32 = mlg_memref_of(m, et, n)
+            let buf: i32 = mlg_emit_memref_buf(m, row, n, 0)
+            mlg_fill_row(m, buf, v, row, mlg_expr_ft(m, e))
+            return mlg_load(m, mlg_cast(m, buf, row, MT_PTR), la)
+        }
+    }
     return mlg_llarr_loaded(m, v, mlg_val_mt(m, v, e), la)
 }
+
+function mlg_fill_row(m: ptr<Mlg>, dst: i32, src: i32, mt: i32, ft: i32)
 
 function mlg_row_store(m: ptr<Mlg>, dst: i32, mt: i32, ix: i32, value: i32)
 

@@ -23,6 +23,10 @@ import .src_scan {
 import .bytebuf { ByteBuf, bb_new, bb_free, bb_puts, bb_put_i32, bb_put_span }
 import .using_lower { value_end }
 
+extern {
+    function puts(s: string) -> i32
+}
+
 # The sizes of the arrays below.
 const CL_PARTS: i32 = 16
 const CL_OPEN: i32 = 64

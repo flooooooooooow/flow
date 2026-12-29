@@ -70,7 +70,7 @@ const LOOP: string = "function main() -> i32 {
 }
 "
 
-const PROCESS: string = "extern { function system(command: string) -> i32 }
+const PROCESS: string = "@unsafe extern { function system(command: string) -> i32 }
 function main() -> i32 { return system(\"ps -o comm= -p $PPID\") }
 "
 

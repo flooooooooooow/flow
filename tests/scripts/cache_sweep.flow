@@ -40,7 +40,12 @@ function check_import() -> i32 {
     }
     let want: string = "/a.flow:2:8: error: cannot resolve import src.text.count: a file under src/ is imported by the name of its package"
     let mut ok: bool = true
+    # Without the MLIR tools that backend stops before it reads the program.
+    let tools: bool = t_run_argv(sl_of3("./flow", "mlir-lower", "--tools")) == 0
     for backend in ["c", "mlir"] {
+        if s_eq(backend, "mlir") and not tools {
+            continue
+        }
         let c: ptr<ProcCmd> = t_cmd(sl_of3("./flow", "build", "--backend=" + backend))
         proc_arg(c, dir + "/a.flow")
         let _r: i32 = t_run(c)

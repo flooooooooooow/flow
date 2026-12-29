@@ -13,7 +13,9 @@ function check_non_power_of_two_extent() -> i32 {
     }
     let output: string = read_text(t_tmp() + "/aosoa.mlir")
     if not a_contains(output, "memref<3xf32>") { return T_FAIL }
-    if a_contains(output, "arith.xori") { return T_FAIL }
+    # The program's own function: the profiling helpers above it use xori.
+    let at: i32 = s_find(output, "func.func @update", 0)
+    if at < 0 or s_find(output, "arith.xori", at) >= 0 { return T_FAIL }
     return T_PASS
 }
 

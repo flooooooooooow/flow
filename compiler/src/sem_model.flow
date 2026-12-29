@@ -1565,7 +1565,12 @@ export function sem_parse_type(c: ptr<Sem>, pt: i32) -> i32 {
     }
     # `vec4<f32>` is a vector type of the MLIR backend.
     if sem_s_starts(name, "vec") and sem_s_index_byte(name, 95) > 3 and sem_s_is_digit(sem_s_byte(name, 3)) {
-        let lane: i32 = sem_parse_named_scalar(c, sem_s_from(name, sem_s_index_byte(name, 95) + 1))
+        let mut inner: string = sem_s_from(name, sem_s_index_byte(name, 95) + 1)
+        # `vec4<vec3<f32>>` is a vector of vectors.
+        while sem_s_starts(inner, "vec") and sem_s_index_byte(inner, 95) > 3 and sem_s_is_digit(sem_s_byte(inner, 3)) {
+            inner = sem_s_from(inner, sem_s_index_byte(inner, 95) + 1)
+        }
+        let lane: i32 = sem_parse_named_scalar(c, inner)
         if lane >= 0 {
             return 0 - 1
         }
