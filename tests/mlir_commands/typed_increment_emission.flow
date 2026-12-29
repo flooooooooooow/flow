@@ -108,3 +108,7 @@ export function emit_loop_inventory(source: Bytes, compiler: Bytes, work: string
 export function emit_binary_inventory(source: Bytes, compiler: Bytes, work: string) -> bool {
     return emit_single_inventory(source, compiler, work, "binary.flow")
 }
+
+export function emit_loop_inventory(source: Bytes, compiler: Bytes, work: string) -> bool {
+    return emit_unary_inventory(source, compiler, work, "loop.flow")
+}
