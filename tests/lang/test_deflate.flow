@@ -1,0 +1,241 @@
+# std.deflate: DEFLATE, gzip, zlib and their checksums.
+#
+# Streams written by zlib and gzip decode to the bytes they were made from
+# (one stored, one fixed, one dynamic, one gzip member, one zlib stream).
+# Six kinds of input at 27 sizes round-trip at every level through the raw,
+# gzip and zlib forms. Damaged input is refused: every proper prefix of a
+# stream, a wrong checksum, a block of type 3, a distance before the start
+# of the output, and a dst that is too small. A stream with any one bit
+# flipped never writes past dst.
+
+import "stdlib/deflate.flow"
+
+extern {
+    function malloc(size: i64) -> ptr<void>
+    function free(p: ptr<void>) -> void
+    function memcmp(a: ptr<u8>, b: ptr<u8>, n: i64) -> i32
+}
+
+# zlib 1.2.12, level 9, raw: text(1200).
+const DYNAMIC: [i32; 76] = [237, 142, 193, 9, 0, 49, 8, 4, 91, 73, 107, 66, 4, 15, 66, 2, 154, 235, 255, 118, 243, 186, 96, 11, 126, 92, 31, 195, 48, 26, 219, 228, 109, 26, 123, 76, 76, 127, 48, 190, 48, 38, 152, 56, 7, 132, 147, 48, 18, 65, 162, 145, 152, 226, 231, 224, 39, 177, 52, 169, 178, 239, 82, 101, 223, 165, 210, 74, 171, 180, 74, 171, 180, 127, 218, 7]
+# The same for "hello hello hello hello" and a newline: a fixed block.
+const FIXED: [i32; 11] = [203, 72, 205, 201, 201, 87, 200, 64, 39, 185, 0]
+# Level 0 for "0123456789": a stored block.
+const STORED: [i32; 15] = [1, 10, 0, 245, 255, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57]
+# gzip of "flow" and a newline, 20 times.
+const GZIP: [i32; 28] = [31, 139, 8, 0, 0, 0, 0, 0, 0, 19, 75, 203, 201, 47, 231, 74, 163, 45, 1, 0, 250, 137, 48, 79, 100, 0, 0, 0]
+# zlib level 6 of text(300).
+const ZLIB: [i32; 75] = [120, 156, 197, 142, 65, 10, 0, 32, 8, 4, 191, 210, 215, 132, 4, 131, 40, 208, 250, 127, 187, 221, 194, 7, 116, 217, 241, 48, 12, 106, 44, 147, 93, 52, 86, 31, 64, 109, 128, 79, 192, 4, 136, 59, 48, 156, 134, 209, 8, 26, 133, 198, 16, 191, 131, 155, 198, 212, 148, 202, 189, 39, 149, 123, 79, 42, 247, 62, 191, 118, 0, 88, 250, 119, 90]
+
+const HELLO: [i32; 24] = [104, 101, 108, 108, 111, 32, 104, 101, 108, 108, 111, 32, 104, 101, 108, 108, 111, 32, 104, 101, 108, 108, 111, 10]
+const LETTERS: [i32; 13] = [101, 116, 97, 111, 105, 110, 32, 115, 104, 114, 100, 108, 117]
+const SIZES: [i32; 27] = [0, 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 64, 257, 258, 259, 300, 319, 320, 321, 1000, 4096, 65535, 65536, 70000, 200000]
+
+# The text the DYNAMIC and ZLIB streams were made from.
+function text(buf: ptr<u8>, n: i64) -> void {
+    for i in 0 to (n as i32) {
+        buf[i] = LETTERS[(i * 7 + (i / 5) * 3 + (i / 31)) % 13] as u8
+    }
+}
+
+# Input of one of six kinds: text, noise, zeros, a period of three, noise
+# with copies of earlier parts, and runs of varying length.
+function fill(buf: ptr<u8>, n: i64, kind: i32) -> void {
+    let mut seed: u32 = 12345 + (kind as u32)
+    let mut i: i64 = 0
+    while i < n {
+        seed = seed * 1103515245 + 12345
+        let r: i32 = ((seed >> 16) & 0x7FFF) as i32
+        if kind == 0 {
+            buf[i] = LETTERS[(((i * 7 + (i / 5) * 3 + (i / 31)) % 13) as i32)] as u8
+        } elif kind == 1 {
+            buf[i] = (r & 255) as u8
+        } elif kind == 2 {
+            buf[i] = 0
+        } elif kind == 3 {
+            buf[i] = (97 + (i % 3)) as u8
+        } elif kind == 4 {
+            # One time in 16, start a copy of 3 to 66 bytes from up to
+            # 40000 back.
+            if i > 100 and (r & 15) == 0 {
+                let back: i64 = 1 + (((r >> 4) as i64) * 3) % (if i < 40000 { i } else { 40000 })
+                let len: i64 = 3 + ((r >> 9) as i64)
+                let mut k: i64 = 0
+                while k < len and i < n {
+                    buf[i] = buf[i - back]
+                    i = i + 1
+                    k = k + 1
+                }
+                i = i - 1
+            } else {
+                buf[i] = (r & 255) as u8
+            }
+        } else {
+            let len2: i64 = 1 + ((r & 1023) as i64)
+            let mut k2: i64 = 0
+            while k2 < len2 and i < n {
+                buf[i] = ((r >> 10) & 7) as u8
+                i = i + 1
+                k2 = k2 + 1
+            }
+            i = i - 1
+        }
+        i = i + 1
+    }
+}
+
+function load(src: ptr<i32>, n: i32) -> ptr<u8> {
+    let out: ptr<u8> = malloc((n + 16) as i64) as ptr<u8>
+    for i in 0 to n {
+        out[i] = src[i] as u8
+    }
+    return out
+}
+
+# Round-trip src[0 .. n) at `level` through the three forms. 0, or which
+# step failed.
+function trip(src: ptr<u8>, n: i64, level: i32, comp: ptr<u8>, back: ptr<u8>) -> i32 {
+    let cap: i64 = gzip_bound(n)
+    let c: i64 = deflate_raw(src, n, comp, deflate_bound(n), level)
+    if c < 0 { return 1 }
+    # dst is exactly the size of the data: the end of the stream is
+    # decoded by the careful loop.
+    if inflate_raw(comp, c, back, n) != n { return 2 }
+    if n > 0 and memcmp(back, src, n) != 0 { return 3 }
+    # With room to spare the fast loop runs to the end.
+    if inflate_raw(comp, c, back, n + 400) != n { return 4 }
+    if n > 0 and memcmp(back, src, n) != 0 { return 5 }
+    let g: i64 = gzip_compress(src, n, comp, cap, level)
+    if g < 0 { return 6 }
+    if gzip_size(comp, g) != n { return 7 }
+    if gzip_decompress(comp, g, back, n) != n { return 8 }
+    if n > 0 and memcmp(back, src, n) != 0 { return 9 }
+    let z: i64 = zlib_compress(src, n, comp, cap, level)
+    if z < 0 { return 10 }
+    if zlib_decompress(comp, z, back, n) != n { return 11 }
+    if n > 0 and memcmp(back, src, n) != 0 { return 12 }
+    return 0
+}
+
+function main() -> i32 {
+    let big: i64 = 200000
+    let src: ptr<u8> = malloc(big + 16) as ptr<u8>
+    let comp: ptr<u8> = malloc(gzip_bound(big) + 16) as ptr<u8>
+    let back: ptr<u8> = malloc(big + 1024) as ptr<u8>
+
+    # Checksums: the standard check values.
+    let digits: string = "123456789"
+    if crc32_bytes(digits as ptr<u8>, 9) != 0xCBF43926 { return 1 }
+    if crc32_update(crc32_bytes(digits as ptr<u8>, 4), &(digits as ptr<u8>)[4], 5) != 0xCBF43926 { return 2 }
+    let wiki: string = "Wikipedia"
+    if adler32_bytes(wiki as ptr<u8>, 9) != 0x11E60398 { return 3 }
+    text(src, 1200)
+    if crc32_bytes(src, 1200) != 3485488111 { return 4 }
+    if adler32_bytes(src, 1200) != 1107156625 { return 5 }
+
+    # Streams from zlib and gzip.
+    let dynamic: ptr<u8> = load(&DYNAMIC[0], 76)
+    if inflate_raw(dynamic, 76, back, 1200) != 1200 { return 10 }
+    if memcmp(back, src, 1200) != 0 { return 11 }
+    let fixed: ptr<u8> = load(&FIXED[0], 11)
+    let hello: ptr<u8> = load(&HELLO[0], 24)
+    if inflate_raw(fixed, 11, back, 24) != 24 { return 12 }
+    if memcmp(back, hello, 24) != 0 { return 13 }
+    let stored: ptr<u8> = load(&STORED[0], 15)
+    if inflate_raw(stored, 15, back, 10) != 10 { return 14 }
+    if (back[0] as i32) != 48 or (back[9] as i32) != 57 { return 15 }
+    let gz: ptr<u8> = load(&GZIP[0], 28)
+    if gzip_size(gz, 28) != 100 { return 16 }
+    if gzip_decompress(gz, 28, back, 100) != 100 { return 17 }
+    if (back[0] as i32) != 102 or (back[4] as i32) != 10 or (back[99] as i32) != 10 { return 18 }
+    let zl: ptr<u8> = load(&ZLIB[0], 75)
+    if zlib_decompress(zl, 75, back, 300) != 300 { return 19 }
+    if memcmp(back, src, 300) != 0 { return 20 }
+
+    # Round trips. The large sizes run at four levels to keep the test
+    # short.
+    for kind in 0 to 6 {
+        fill(src, big, kind)
+        for si in 0 to 27 {
+            let n: i64 = SIZES[si] as i64
+            for level in 0 to 10 {
+                if n <= 4096 or level == 0 or level == 1 or level == 6 or level == 9 {
+                    let t: i32 = trip(src, n, level, comp, back)
+                    if t != 0 {
+                        return 100 + kind * 20 + t
+                    }
+                }
+            }
+        }
+    }
+
+    # A higher level is never much larger, and text shrinks.
+    fill(src, big, 0)
+    let c1: i64 = deflate_raw(src, big, comp, deflate_bound(big), 1)
+    let c9: i64 = deflate_raw(src, big, comp, deflate_bound(big), 9)
+    if c1 <= 0 or c9 <= 0 or c9 > c1 or c1 > big / 4 { return 30 }
+    # Noise is stored: a few bytes over its own size.
+    fill(src, big, 1)
+    let cn: i64 = deflate_raw(src, big, comp, deflate_bound(big), 6)
+    if cn < big or cn > big + 64 { return 31 }
+
+    # Damaged input. Every proper prefix of a stream is refused.
+    fill(src, 3000, 4)
+    let c: i64 = deflate_raw(src, 3000, comp, deflate_bound(3000), 6)
+    if c < 100 { return 40 }
+    for cut in 0 to (c as i32) {
+        if inflate_raw(comp, cut as i64, back, 3000) >= 0 { return 41 }
+    }
+    # A dst one byte short, for both directions.
+    if inflate_raw(comp, c, back, 2999) != DF_NO_SPACE { return 42 }
+    if deflate_raw(src, 3000, back, 100, 6) != DF_NO_SPACE { return 43 }
+    # Any one flipped bit: the result may be anything, and nothing is
+    # written past dst.
+    for g in 0 to 64 {
+        back[3000 + g] = 0xA5
+    }
+    for bit in 0 to (c as i32) * 8 {
+        comp[bit / 8] = ((comp[bit / 8] as i32) ^ (1 << (bit % 8))) as u8
+        let _r: i64 = inflate_raw(comp, c, back, 3000)
+        comp[bit / 8] = ((comp[bit / 8] as i32) ^ (1 << (bit % 8))) as u8
+        for g2 in 0 to 64 {
+            if (back[3000 + g2] as i32) != 0xA5 { return 44 }
+        }
+    }
+    # A block of type 3, and a match that reaches before the output.
+    comp[0] = 7
+    comp[1] = 0
+    if inflate_raw(comp, 16, back, 3000) != DF_BAD_DATA { return 45 }
+    comp[0] = 3
+    comp[1] = 2
+    for z in 2 to 64 {
+        comp[z] = 0
+    }
+    if inflate_raw(comp, 64, back, 3000) != DF_BAD_DATA { return 46 }
+    # The same in eight bytes of input, which the careful loop decodes.
+    if inflate_raw(comp, 8, back, 3000) != DF_BAD_DATA { return 47 }
+
+    # gzip: a wrong checksum, a wrong length, two members, not gzip.
+    let g1: i64 = gzip_compress(src, 3000, comp, gzip_bound(3000), 6)
+    comp[g1 - 8] = ((comp[g1 - 8] as i32) ^ 1) as u8
+    if gzip_decompress(comp, g1, back, 3000) != DF_BAD_CHECK { return 50 }
+    comp[g1 - 8] = ((comp[g1 - 8] as i32) ^ 1) as u8
+    comp[g1 - 4] = ((comp[g1 - 4] as i32) ^ 1) as u8
+    if gzip_decompress(comp, g1, back, 3000) != DF_BAD_CHECK { return 51 }
+    comp[g1 - 4] = ((comp[g1 - 4] as i32) ^ 1) as u8
+    let g2len: i64 = gzip_compress(&src[3000], 500, &comp[g1], gzip_bound(500), 9)
+    if gzip_decompress(comp, g1 + g2len, back, 3500) != 3500 { return 52 }
+    if memcmp(back, src, 3500) != 0 { return 53 }
+    if gzip_decompress(src, 3000, back, 3000) != DF_BAD_DATA { return 54 }
+    # zlib: a wrong checksum and a wrong header.
+    let z1: i64 = zlib_compress(src, 3000, comp, gzip_bound(3000), 6)
+    comp[z1 - 1] = ((comp[z1 - 1] as i32) ^ 1) as u8
+    if zlib_decompress(comp, z1, back, 3000) != DF_BAD_CHECK { return 55 }
+    comp[0] = 0x79
+    if zlib_decompress(comp, z1, back, 3000) != DF_BAD_DATA { return 56 }
+
+    free(src as ptr<void>)
+    free(comp as ptr<void>)
+    free(back as ptr<void>)
+    return 0
+}

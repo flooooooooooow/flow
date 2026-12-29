@@ -49,7 +49,7 @@ export struct JDoc {
 function jd_alloc(d: ptr<JDoc>, kind: i32, start: i32) -> i32 {
     if d.n >= d.cap {
         let nc: i32 = d.cap * 2
-        d.nodes = realloc(d.nodes as ptr<void>, (nc as i64) * 64) as ptr<JNode>
+        d.nodes = realloc(d.nodes as ptr<void>, (nc as i64) * (sizeof<JNode>() as i64)) as ptr<JNode>
         d.cap = nc
     }
     let id: i32 = d.n
@@ -65,6 +65,10 @@ function jd_alloc(d: ptr<JDoc>, kind: i32, start: i32) -> i32 {
 }
 
 function jd_ws(d: ptr<JDoc>) {
+    # Compact JSON has no whitespace here: leave before the loop.
+    if d.pos < d.len and (d.src[d.pos] as i32) > 32 {
+        return
+    }
     while d.pos < d.len {
         let c: i32 = d.src[d.pos] as i32
         if c == 32 or c == 9 or c == 10 or c == 13 {
@@ -77,18 +81,23 @@ function jd_ws(d: ptr<JDoc>) {
 
 # Skip a string starting at the opening quote; pos ends after the closing one.
 function jd_skip_string(d: ptr<JDoc>) -> bool {
-    d.pos = d.pos + 1
-    while d.pos < d.len {
-        let c: i32 = d.src[d.pos] as i32
+    # The cursor stays in a local while the bytes are read.
+    let src: ptr<u8> = d.src
+    let len: i32 = d.len
+    let mut pos: i32 = d.pos + 1
+    while pos < len {
+        let c: i32 = src[pos] as i32
         if c == 92 {
-            d.pos = d.pos + 2
+            pos = pos + 2
         } else {
-            d.pos = d.pos + 1
+            pos = pos + 1
             if c == 34 {
+                d.pos = pos
                 return true
             }
         }
     }
+    d.pos = pos
     return false
 }
 
@@ -216,33 +225,37 @@ function jd_value(d: ptr<JDoc>, depth: i32) -> i32 {
         d.nodes[id].end = d.pos
         return id
     }
-    if jd_lit(d, "true") {
+    if c == 45 or (c >= 48 and c <= 57) {
+        let id: i32 = jd_alloc(d, J_NUM, start)
+        let src: ptr<u8> = d.src
+        let len: i32 = d.len
+        let mut pos: i32 = d.pos + 1
+        let mut more: bool = pos < len
+        while more {
+            let k: i32 = src[pos] as i32
+            if (k >= 48 and k <= 57) or k == 46 or k == 101 or k == 69 or k == 43 or k == 45 {
+                pos = pos + 1
+                more = pos < len
+            } else {
+                more = false
+            }
+        }
+        d.pos = pos
+        d.nodes[id].end = pos
+        return id
+    }
+    if c == 116 and jd_lit(d, "true") {
         let id: i32 = jd_alloc(d, J_TRUE, start)
         d.nodes[id].end = d.pos
         return id
     }
-    if jd_lit(d, "false") {
+    if c == 102 and jd_lit(d, "false") {
         let id: i32 = jd_alloc(d, J_FALSE, start)
         d.nodes[id].end = d.pos
         return id
     }
-    if jd_lit(d, "null") {
+    if c == 110 and jd_lit(d, "null") {
         let id: i32 = jd_alloc(d, J_NULL, start)
-        d.nodes[id].end = d.pos
-        return id
-    }
-    if c == 45 or t_is_digit(c) {
-        let id: i32 = jd_alloc(d, J_NUM, start)
-        d.pos = d.pos + 1
-        while d.pos < d.len {
-            let k: i32 = d.src[d.pos] as i32
-            if t_is_digit(k) or k == 46 or k == 101 or k == 69 or k == 43 or k == 45 {
-                d.pos = d.pos + 1
-            } else {
-                d.nodes[id].end = d.pos
-                return id
-            }
-        }
         d.nodes[id].end = d.pos
         return id
     }
@@ -250,13 +263,14 @@ function jd_value(d: ptr<JDoc>, depth: i32) -> i32 {
     return J_NONE
 }
 
-# Parse `len` bytes at `src`. doc.err != 0 when the text is not JSON.
-export function json_parse(src: ptr<u8>, len: i32) -> JDoc {
+# The first value in the `len` bytes. doc.err != 0 when it is not JSON. `pos` of the result is the offset after
+# it, so a caller can read a stream of values one at a time.
+export function json_parse_prefix(src: ptr<u8>, len: i32) -> JDoc {
     let cap: i32 = 64
     let mut d: JDoc = JDoc {
         src: src,
         len: len,
-        nodes: calloc(cap as i64, 64) as ptr<JNode>,
+        nodes: calloc(cap as i64, sizeof<JNode>() as i64) as ptr<JNode>,
         n: 0,
         cap: cap,
         pos: 0,
@@ -264,6 +278,40 @@ export function json_parse(src: ptr<u8>, len: i32) -> JDoc {
         root: J_NONE
     }
     d.root = jd_value(&d, 0)
+    return d
+}
+
+# An empty document whose node table json_parse_into fills.
+export function json_doc() -> JDoc {
+    let cap: i32 = 64
+    return JDoc {
+        src: null as ptr<u8>,
+        len: 0,
+        nodes: calloc(cap as i64, sizeof<JNode>() as i64) as ptr<JNode>,
+        n: 0,
+        cap: cap,
+        pos: 0,
+        err: 0,
+        root: J_NONE
+    }
+}
+
+# json_parse_prefix into a document that already has a node table. The
+# nodes of the last value are overwritten, so a reader of many values keeps
+# one table.
+export function json_parse_into(d: ptr<JDoc>, src: ptr<u8>, len: i32) {
+    d.src = src
+    d.len = len
+    d.n = 0
+    d.pos = 0
+    d.err = 0
+    d.root = jd_value(d, 0)
+}
+
+# Parse `len` bytes at `src`: one value. doc.err != 0 when the text is not
+# JSON, or when anything but whitespace follows the value.
+export function json_parse(src: ptr<u8>, len: i32) -> JDoc {
+    let mut d: JDoc = json_parse_prefix(src, len)
     if d.err == 0 {
         jd_ws(&d)
         if d.pos != d.len {

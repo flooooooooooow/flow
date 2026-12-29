@@ -1,0 +1,6 @@
+# No import of the enum: Kind_A here is a local name.
+
+function main() -> i32 {
+    let Kind_A: i32 = 0
+    return Kind_A
+}

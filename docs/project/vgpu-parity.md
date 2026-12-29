@@ -114,7 +114,7 @@ Representative compatibility cases: MNIST classifier and depth estimation.
 
 ### P4: backend-independent compatibility runner
 
-Landed as `./flow gpu test --suite vgpu` (`tools/gpu_test`, docs in
+Landed as `flow gpu test --suite vgpu` (`tools/gpu_test`, docs in
 [vgpu conformance](../gpu/vgpu-conformance.md)):
 
 ```text
@@ -192,6 +192,6 @@ overflow a signed 32-bit count. The ceil division is `(n - 1) / b + 1`,
 which cannot overflow. Buffer allocation, CPU-backed copies and the
 layout helpers reject invalid lengths before they multiply or copy.
 
-Regression: `./flow test-runtime tests/runtime/test_gpu_launch_validation.flow`.
+Regression: `flow test-runtime tests/runtime/test_gpu_launch_validation.flow`.
 This is host-side validation. The typed render/compute pass graph, hazard
 analysis and Metal/WebGPU fluid and ocean parity for #812 are separate.

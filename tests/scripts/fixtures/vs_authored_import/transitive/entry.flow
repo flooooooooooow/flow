@@ -1,6 +1,8 @@
 import "middle.flow"
 
 export function dispatch(value: u8) -> u8 {
+    therefore value == value
     let adjusted: u8 = value + 250
+    therefore adjusted == adjusted
     return transform(adjusted)
 }
