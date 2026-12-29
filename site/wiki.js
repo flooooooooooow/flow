@@ -35,7 +35,7 @@ function getPreferredTheme() {
         const stored = localStorage.getItem(THEME_STORAGE_KEY);
         if (stored === 'light' || stored === 'dark') return stored;
     } catch (_) { /* ignore */ }
-    return 'dark';
+    return 'light';
 }
 
 function applyTheme(theme) {
@@ -354,7 +354,16 @@ function renderTabs() {
 function setTab(tabId) {
     activeTab = tabId;
     renderTabs();
-    renderSidebar();
+    const landing = navData.sections
+        .filter((section) => section.tab === tabId)
+        .flatMap((section) => section.items || [])
+        .find((item) => !item.external);
+    if (landing) {
+        loadDoc(landing.path);
+        closeMobileSidebar();
+    } else {
+        renderSidebar();
+    }
 }
 
 function tabForPath(path) {
@@ -566,7 +575,8 @@ function buildPageToc(container) {
     const tocCol = document.getElementById('tocColumn');
     const tocNav = document.getElementById('pageToc');
     assignHeadingIds(container);
-    const headings = [...container.querySelectorAll('h2, h3')];
+    const headingSelector = container.querySelector('.comparison-menu') ? 'h2' : 'h2, h3';
+    const headings = [...container.querySelectorAll(headingSelector)];
 
     tocObserver?.disconnect();
     tocObserver = null;

@@ -160,3 +160,7 @@ returns.
    before continuing.
 
 Next: [Values and types](02-values-and-types.md).
+
+## Practice
+
+Exercises: [beginner](../tutorials/beginner.md). See the [exercise map](../tutorials/README.md) for the full sequence.

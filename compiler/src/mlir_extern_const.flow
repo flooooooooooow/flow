@@ -1,0 +1,247 @@
+# @module flowc.mlir_extern_const
+# `extern const NAME: T [= "C expression"]` (#1075) on the MLIR path.
+#
+# Only a C compiler knows the value of a header macro, `sizeof` or
+# `offsetof`. The C the driver compiles next to the lowered MLIR (the
+# FLOWC_CEMBED_OUT file) gets one accessor per constant the program reads:
+#
+#     int32_t __flow_ec_O_CREAT(void) { return (O_CREAT); }
+#
+# In the program each such constant becomes an extern function of that name
+# and a module const whose value is a call to it, which the emitter writes
+# out at each use. One nothing reads is dropped, as the C backend emits
+# nothing for it, so a macro this platform lacks does no harm.
+
+import .ast { AstArena, AST_NONE, AST_EXPORT, AST_EXTERN, AST_CONST, AST_FN, AST_CALL, AST_IDENT, AST_TYPE }
+import .mlir_core {
+    Mlg, mlg_ns, mlg_ne, mlg_kind, mlg_span_eq, mlg_span_is, mlg_new_node,
+    mlg_xput, mlg_refuse
+}
+import .mlir_clayout { mlg_ct_put, mlg_ct_puts, mlg_ct_put_cembed }
+
+extern {
+    function malloc(size: i64) -> ptr<u8>
+    function free(p: ptr<u8>) -> void
+}
+
+const EC_PREFIX: string = "__flow_ec_"
+const EC_PREFIX_LEN: i32 = 10
+
+# An AST_CONST with ival 2 is an extern const (flowc_parse_extern_const).
+function mlg_ec_is(m: ptr<Mlg>, id: i32) -> i32 {
+    if mlg_kind(m, id) == AST_CONST and m[0].arena.nodes[id].ival == 2 {
+        return 1
+    }
+    return 0
+}
+
+# 1 when the program names src[ns..ne] as a value.
+function mlg_ec_used(m: ptr<Mlg>, ns: i32, ne: i32) -> i32 {
+    let mut i: i32 = 0
+    while i < m[0].arena.len {
+        if m[0].arena.nodes[i].kind == AST_IDENT and mlg_span_eq(m, ns, ne, mlg_ns(m, i), mlg_ne(m, i)) == 1 {
+            return 1
+        }
+        i = i + 1
+    }
+    return 0
+}
+
+# 1 when an extern const before node id has its name: two modules may both
+# declare a macro.
+function mlg_ec_repeated(m: ptr<Mlg>, id: i32) -> i32 {
+    let mut i: i32 = 0
+    while i < id {
+        if mlg_ec_is(m, i) == 1 and mlg_span_eq(m, mlg_ns(m, id), mlg_ne(m, id), mlg_ns(m, i), mlg_ne(m, i)) == 1 {
+            return 1
+        }
+        i = i + 1
+    }
+    return 0
+}
+
+# The C type of a constant's Flow type, "" when it has none here.
+function mlg_ec_ctype(m: ptr<Mlg>, ft: i32) -> string {
+    if ft == AST_NONE or mlg_kind(m, ft) != AST_TYPE {
+        return ""
+    }
+    let s: i32 = mlg_ns(m, ft)
+    let e: i32 = mlg_ne(m, ft)
+    if mlg_span_is(m, s, e, "i8") == 1 { return "int8_t" }
+    if mlg_span_is(m, s, e, "i16") == 1 { return "int16_t" }
+    if mlg_span_is(m, s, e, "i32") == 1 { return "int32_t" }
+    if mlg_span_is(m, s, e, "i64") == 1 { return "int64_t" }
+    if mlg_span_is(m, s, e, "u8") == 1 { return "uint8_t" }
+    if mlg_span_is(m, s, e, "u16") == 1 { return "uint16_t" }
+    if mlg_span_is(m, s, e, "u32") == 1 { return "uint32_t" }
+    if mlg_span_is(m, s, e, "u64") == 1 { return "uint64_t" }
+    if mlg_span_is(m, s, e, "f32") == 1 { return "float" }
+    if mlg_span_is(m, s, e, "f64") == 1 { return "double" }
+    if mlg_span_is(m, s, e, "bool") == 1 { return "bool" }
+    if mlg_span_is(m, s, e, "string") == 1 or mlg_span_is(m, s, e, "str") == 1 { return "const char*" }
+    if mlg_span_is(m, s, e, "ptr") == 1 { return "void*" }
+    return ""
+}
+
+# A node of the given kind named by the accessor at src[s..e].
+function mlg_ec_named(m: ptr<Mlg>, kind: i32, s: i32, e: i32) -> i32 {
+    let id: i32 = mlg_new_node(m, kind, s)
+    if id != AST_NONE {
+        m[0].arena.nodes[id].end = e
+        m[0].arena.nodes[id].name_start = s
+        m[0].arena.nodes[id].name_end = e
+    }
+    return id
+}
+
+# Rewrite every extern const of the program. `root` is the program node.
+export function mlg_lower_extern_consts(m: ptr<Mlg>, root: i32) {
+    let mut prev: i32 = AST_NONE
+    let mut item: i32 = m[0].arena.nodes[root].a
+    while item != AST_NONE and m[0].err == 0 {
+        let after: i32 = m[0].arena.nodes[item].next
+        let ext: i32 = if mlg_kind(m, item) == AST_EXPORT { m[0].arena.nodes[item].a } else { item }
+        let mut had: i32 = 0
+        if mlg_kind(m, ext) == AST_EXTERN {
+            let mut last: i32 = AST_NONE
+            let mut d: i32 = m[0].arena.nodes[ext].a
+            while d != AST_NONE and m[0].err == 0 {
+                let nd: i32 = m[0].arena.nodes[d].next
+                let mut keep: i32 = d
+                if mlg_ec_is(m, d) == 1 {
+                    had = 1
+                    keep = mlg_ec_replace(m, root, d)
+                }
+                if keep != AST_NONE {
+                    if last == AST_NONE {
+                        m[0].arena.nodes[ext].a = keep
+                    } else {
+                        m[0].arena.nodes[last].next = keep
+                    }
+                    last = keep
+                }
+                d = nd
+            }
+            if had == 1 {
+                if last == AST_NONE {
+                    m[0].arena.nodes[ext].a = AST_NONE
+                } else {
+                    m[0].arena.nodes[last].next = AST_NONE
+                }
+            }
+        }
+        if had == 1 and m[0].arena.nodes[ext].a == AST_NONE {
+            # Nothing is left in this block. mlg_ec_replace may have put
+            # consts ahead of the first item.
+            if prev == AST_NONE {
+                let mut q: i32 = m[0].arena.nodes[root].a
+                if q == item {
+                    m[0].arena.nodes[root].a = after
+                } else {
+                    while m[0].arena.nodes[q].next != item {
+                        q = m[0].arena.nodes[q].next
+                    }
+                    m[0].arena.nodes[q].next = after
+                }
+            } else {
+                m[0].arena.nodes[prev].next = after
+            }
+        } else {
+            prev = item
+        }
+        item = after
+    }
+}
+
+# The extern function that stands for extern const d in its block, with the
+# module const put at the head of the program; AST_NONE when d is dropped.
+function mlg_ec_replace(m: ptr<Mlg>, root: i32, d: i32) -> i32 {
+    let ns: i32 = mlg_ns(m, d)
+    let ne: i32 = mlg_ne(m, d)
+    if mlg_ec_repeated(m, d) == 1 or mlg_ec_used(m, ns, ne) == 0 {
+        return AST_NONE
+    }
+    let ct: ptr<u8> = mlg_ec_ctype(m, m[0].arena.nodes[d].a) as ptr<u8>
+    if ct[0] == 0 {
+        mlg_refuse(m, d, "extern const of this type")
+        return AST_NONE
+    }
+    let cap: i32 = ne - ns + EC_PREFIX_LEN + 1
+    let buf: ptr<u8> = malloc(cap as i64)
+    let mut n: i32 = mlg_ct_puts(buf, 0, cap, EC_PREFIX)
+    n = mlg_ct_put(buf, n, cap, &m[0].src[ns], ne - ns)
+    let s: i32 = mlg_xput(m, buf, n)
+    free(buf)
+    if s < 0 {
+        return AST_NONE
+    }
+    let f: i32 = mlg_ec_named(m, AST_FN, s, s + n)
+    let call: i32 = mlg_ec_named(m, AST_CALL, s, s + n)
+    let c: i32 = mlg_new_node(m, AST_CONST, m[0].arena.nodes[d].start)
+    if f == AST_NONE or call == AST_NONE or c == AST_NONE {
+        return AST_NONE
+    }
+    m[0].arena.nodes[f].b = m[0].arena.nodes[d].a
+    m[0].arena.nodes[c].name_start = ns
+    m[0].arena.nodes[c].name_end = ne
+    m[0].arena.nodes[c].a = m[0].arena.nodes[d].a
+    m[0].arena.nodes[c].b = call
+    m[0].arena.nodes[c].next = m[0].arena.nodes[root].a
+    m[0].arena.nodes[root].a = c
+    return f
+}
+
+# Append the C for the program's extern consts to buf at n; the new length.
+# An expression also defines the constant, which a later one may name.
+export function mlg_put_extern_consts(m: ptr<Mlg>, buf: ptr<u8>, at: i32, cap: i32) -> i32 {
+    let mut n: i32 = at
+    let mut i: i32 = 0
+    while i < m[0].arena.len {
+        if mlg_ec_is(m, i) == 1 and mlg_ec_repeated(m, i) == 0 {
+            let ns: i32 = mlg_ns(m, i)
+            let len: i32 = mlg_ne(m, i) - ns
+            let ct: string = mlg_ec_ctype(m, m[0].arena.nodes[i].a)
+            let x: i32 = m[0].arena.nodes[i].b
+            if x != AST_NONE {
+                n = mlg_ct_puts(buf, n, cap, "static const ")
+                n = mlg_ct_puts(buf, n, cap, ct)
+                n = mlg_ct_puts(buf, n, cap, " ")
+                n = mlg_ct_put(buf, n, cap, &m[0].src[ns], len)
+                n = mlg_ct_puts(buf, n, cap, " = (")
+                n = mlg_ct_put_cembed(buf, n, cap, &m[0].src[mlg_ns(m, x) + 1], mlg_ne(m, x) - mlg_ns(m, x) - 2)
+                n = mlg_ct_puts(buf, n, cap, ");\n")
+            }
+            if mlg_ec_used(m, ns, ns + len) == 1 {
+                n = mlg_ct_puts(buf, n, cap, ct)
+                n = mlg_ct_puts(buf, n, cap, " ")
+                n = mlg_ct_puts(buf, n, cap, EC_PREFIX)
+                n = mlg_ct_put(buf, n, cap, &m[0].src[ns], len)
+                n = mlg_ct_puts(buf, n, cap, "(void) { return (")
+                n = mlg_ct_put(buf, n, cap, &m[0].src[ns], len)
+                n = mlg_ct_puts(buf, n, cap, "); }\n")
+            }
+        }
+        i = i + 1
+    }
+    return n
+}
+
+# Room mlg_put_extern_consts needs, 0 when the program reads none.
+export function mlg_extern_consts_size(m: ptr<Mlg>) -> i32 {
+    let mut total: i32 = 0
+    let mut i: i32 = 0
+    while i < m[0].arena.len {
+        if mlg_ec_is(m, i) == 1 and mlg_ec_repeated(m, i) == 0 {
+            let len: i32 = mlg_ne(m, i) - mlg_ns(m, i)
+            let x: i32 = m[0].arena.nodes[i].b
+            if x != AST_NONE {
+                total = total + len + mlg_ne(m, x) - mlg_ns(m, x) + 64
+            }
+            if mlg_ec_used(m, mlg_ns(m, i), mlg_ne(m, i)) == 1 {
+                total = total + 2 * len + 64
+            }
+        }
+        i = i + 1
+    }
+    return total
+}

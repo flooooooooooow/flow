@@ -2,10 +2,10 @@
 
 #include <JuceHeader.h>
 #include "PluginProcessor.h"
+#include "PresetToolbar.h"
 #include "SchurLookAndFeel.h"
 #include "PhaseScope.h"
 #include "PluginTopBar.h"
-#include "TopBar.h"          // SDK shared top bar (QuilioSDK/quilio_ui/components)
 
 class SchurPhaserAudioProcessorEditor : public juce::AudioProcessorEditor
 {
@@ -27,11 +27,10 @@ private:
 
     schurUi::PhaseScope        scope;
     schurUi::ReflectionLattice lattice;
-    TopBar                     quilioBar;   // A/B · bypass · undo · preset · save
+    schurUi::PresetToolbar toolbar;
     schurUi::PluginTopBar      topBar;      // transparent strip: title + view tabs
 
     juce::ComboBox   divBox;
-    void loadProgram (int index);
     void toggleSync();
 
     juce::Slider rateSlider, depthSlider, widthSlider, mixSlider;
@@ -46,7 +45,7 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> divAtt;
     std::unique_ptr<juce::ParameterAttachment> syncWatch;   // refresh UI when sync changes (preset/host)
 
-    void updateSyncUI();
+    void updateSyncUI (bool synced);
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SchurPhaserAudioProcessorEditor)
 };

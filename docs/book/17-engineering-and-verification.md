@@ -225,3 +225,7 @@ No row implies the rows beneath it automatically.
 4. Classify one repository proof by its actual checker status.
 
 Next: [A complete instrument](18-a-complete-instrument.md).
+
+## Practice
+
+Exercises: [projects](../tutorials/projects.md). See the [exercise map](../tutorials/README.md) for the full sequence.

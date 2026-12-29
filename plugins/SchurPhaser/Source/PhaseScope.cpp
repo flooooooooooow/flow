@@ -5,7 +5,6 @@ namespace schurUi
 
 namespace
 {
-constexpr float kFreqMin = 20.0f;
 
 inline float lerp (float a, float b, float t) noexcept { return a + (b - a) * t; }
 
@@ -20,7 +19,7 @@ void gridLine (juce::Graphics& g, juce::Rectangle<float> plot,
 
 //==============================================================================
 PhaseScope::PhaseScope (SchurPhaserAudioProcessor& proc)
-    : processor (proc)
+    : ResponseScope (6.0f), processor (proc)
 {
     setOpaque (false);
     startTimerHz (60);
@@ -28,35 +27,6 @@ PhaseScope::PhaseScope (SchurPhaserAudioProcessor& proc)
 
 PhaseScope::~PhaseScope() { stopTimer(); }
 
-void PhaseScope::setMode (Mode m)
-{
-    if (mode != m) { mode = m; repaint(); }
-}
-
-void PhaseScope::resized()
-{
-    plot = getLocalBounds().toFloat().reduced (14.0f, 12.0f);
-}
-
-float PhaseScope::freqToX (float hz) const noexcept
-{
-    const float fMax = (float) (sampleRate * 0.49);
-    const float lo = std::log10 (kFreqMin);
-    const float hi = std::log10 (fMax);
-    const float t = (std::log10 (juce::jlimit (kFreqMin, fMax, hz)) - lo) / (hi - lo);
-    return plot.getX() + t * plot.getWidth();
-}
-
-float PhaseScope::xToFreq (float x) const noexcept
-{
-    const float fMax = (float) (sampleRate * 0.49);
-    const float lo = std::log10 (kFreqMin);
-    const float hi = std::log10 (fMax);
-    const float t = juce::jlimit (0.0f, 1.0f, (x - plot.getX()) / plot.getWidth());
-    return std::pow (10.0f, lo + t * (hi - lo));
-}
-
-//==============================================================================
 void PhaseScope::timerCallback()
 {
     const int order = juce::jlimit (1, schur::kMaxOrder,
@@ -86,35 +56,9 @@ void PhaseScope::timerCallback()
     schur::computeResponse (k, order, mix, sampleRate, kNumPoints,
                             freqHz.data(), phaseTgt.data(), delayTgt.data(), notchTgt.data());
 
-    // Autoscale group delay to a smoothed peak so the curve always fills the view.
-    float peak = 1.0f;
-    for (int i = 0; i < kNumPoints; ++i)
-        peak = juce::jmax (peak, delayTgt[(size_t) i]);
-    delayScaleMs = lerp (delayScaleMs, peak * 1.12f, 0.08f);
-
-    // Smooth every curve toward its target for fluid, non-jittery motion.
-    const float s = 0.35f;
-    for (int i = 0; i < kNumPoints; ++i)
-    {
-        phaseCur[(size_t) i] = lerp (phaseCur[(size_t) i], phaseTgt[(size_t) i], s);
-        delayCur[(size_t) i] = lerp (delayCur[(size_t) i], delayTgt[(size_t) i], s);
-        notchCur[(size_t) i] = lerp (notchCur[(size_t) i], notchTgt[(size_t) i], s);
-    }
-
-    // Drain the audio tap; run the FFT only when the spectrum view is showing.
-    const int got = processor.tap.pop (drainL.data(), drainR.data(), (int) drainL.size());
-    if (mode == Mode::Spectrum)
-    {
-        if (got > 0)
-        {
-            for (int i = 0; i < got; ++i)
-                drainL[(size_t) i] = 0.5f * (drainL[(size_t) i] + drainR[(size_t) i]);
-            spectrum.pushSamples (drainL.data(), got);
-        }
-        spectrum.render();
-    }
-
-    repaint();
+    for (size_t i = 0; i < notchCur.size(); ++i)
+        notchCur[i] = lerp (notchCur[i], notchTgt[i], 0.35f);
+    updateResponse (processor.tap, 0.35f, 1.12f);
 }
 
 //==============================================================================
@@ -178,48 +122,9 @@ void PhaseScope::paint (juce::Graphics& g)
         const float n = juce::jlimit (0.0f, 1.0f, (db - (-30.0f)) / (3.0f - (-30.0f)));
         return plot.getBottom() - n * plot.getHeight();
     };
-    auto specY = [&] (float db)
-    {
-        const float n = juce::jlimit (0.0f, 1.0f, (db - (-96.0f)) / (6.0f - (-96.0f)));
-        return plot.getBottom() - n * (plot.getHeight() * 0.96f);
-    };
-    auto valueY = [&] (int i) -> float
-    {
-        if (phaseMode)
-        {
-            const float p = juce::jlimit (-180.0f, 180.0f, phaseCur[(size_t) i]);
-            return plot.getCentreY() - (p / 180.0f) * (plot.getHeight() * 0.46f);
-        }
-        if (spectrumMode)
-            return specY (spectrum.dbAtFreq (freqHz[(size_t) i], sampleRate));
-        const float n = juce::jlimit (0.0f, 1.0f, delayCur[(size_t) i] / juce::jmax (0.001f, delayScaleMs));
-        return plot.getBottom() - n * (plot.getHeight() * 0.92f);
-    };
-
     if (spectrumMode)
     {
-        // ---- live FFT spectrum, filled ----
-        juce::Path sp;
-        sp.startNewSubPath (plot.getX(), plot.getBottom());
-        for (int i = 0; i < kNumPoints; ++i)
-            sp.lineTo (freqToX (freqHz[(size_t) i]), valueY (i));
-        sp.lineTo (plot.getRight(), plot.getBottom());
-        sp.closeSubPath();
-        juce::ColourGradient fill (Palette::accent.withAlpha (0.30f), 0.0f, plot.getY(),
-                                   Palette::accent.withAlpha (0.02f), 0.0f, plot.getBottom(), false);
-        g.setGradientFill (fill);
-        g.fillPath (sp);
-
-        juce::Path edge;
-        for (int i = 0; i < kNumPoints; ++i)
-        {
-            const float x = freqToX (freqHz[(size_t) i]);
-            if (i == 0) edge.startNewSubPath (x, valueY (i)); else edge.lineTo (x, valueY (i));
-        }
-        g.setColour (Palette::accent.withAlpha (0.20f));
-        g.strokePath (edge, juce::PathStrokeType (3.0f, juce::PathStrokeType::curved));
-        g.setColour (Palette::accent);
-        g.strokePath (edge, juce::PathStrokeType (1.3f, juce::PathStrokeType::curved));
+        drawSpectrum (g);
 
         // ---- the phaser's filter shape, overlaid so notches read against the audio ----
         juce::Path shape;
@@ -315,18 +220,6 @@ void PhaseScope::paint (juce::Graphics& g)
                                     : juce::String ("GROUP DELAY  ms");
     g.drawText (tag, (int) plot.getX() + 4, (int) plot.getY() + 2, 160, 12,
                 juce::Justification::centredLeft);
-}
-
-void PhaseScope::mouseMove (const juce::MouseEvent& e)
-{
-    hoverX = (float) e.position.x;
-    repaint();
-}
-
-void PhaseScope::mouseExit (const juce::MouseEvent&)
-{
-    hoverX = -1.0f;
-    repaint();
 }
 
 //==============================================================================

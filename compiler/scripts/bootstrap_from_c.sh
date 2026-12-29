@@ -24,7 +24,7 @@ BOOT_BIN=compiler/build/flowc_bootstrap
 SEED_C=compiler/bootstrap/flowc_seed.c
 SEED_SHA_FILE=compiler/bootstrap/flowc_seed.sha256
 CC="${CC:-cc}"
-CFLAGS="${CFLAGS:--O2}"
+CFLAGS="${CFLAGS:--O2 -fwrapv}"
 mode="${1:-}"
 
 if [[ ! -f "$BOOT_C" ]]; then

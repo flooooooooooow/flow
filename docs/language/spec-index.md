@@ -2,8 +2,8 @@
 
 Navigable table of contents for the full [LANGUAGE_SPEC.md](../LANGUAGE_SPEC.md) (authoritative reference), plus links to focused Language Reference pages.
 
-> Prefer the focused pages for learning; use the full spec for status matrices and edge cases.
-> Spec version **0.3.4** (2026-08-05).
+> Prefer the focused pages for learning; use the full specification for language rules and edge cases.
+> This index follows the specification in the same checkout.
 
 ## Full specification
 

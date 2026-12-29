@@ -1,0 +1,359 @@
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+function check_arrays() -> i32 {
+    let source: string = t_root() + "/tests/lang/test_const_array_mlir_regression.flow"
+    let output: string = t_tmp() + "/const_arrays.mlir"
+    let c: ptr<ProcCmd> = cmd(sl_of3(t_root() + "/flow", "flow-to-mlir", "--lenient"))
+    proc_arg(c, source)
+    proc_arg(c, output)
+    cmd_cwd(c, t_root())
+    if t_run(c) != 0 { t_cat(t_err()) return T_FAIL }
+    let mlir: string = read_text(output)
+    if a_true("f32 array uses a global of the declared type", s_contains(mlir, "constant @TABLE() : !llvm.array<4 x f32>")) == false { return T_FAIL }
+    if a_true("integer array uses a global", s_contains(mlir, "constant @INTS() : !llvm.array<4 x i32>")) == false { return T_FAIL }
+    if a_true("large array uses a global", s_contains(mlir, "constant @LARGE() : !llvm.array<20000 x i32>")) == false { return T_FAIL }
+    if a_true("array reads do not allocate memrefs", s_contains(mlir, "memref.alloc") == false) == false { return T_FAIL }
+    return T_PASS
+}
+
+function check_expression_mlir() -> i32 {
+    let source: string = t_root() + "/tests/lang/test_const_array_expression_semantics.flow"
+    let output: string = t_tmp() + "/const_arrays_expr.mlir"
+    let c: ptr<ProcCmd> = cmd(sl_of3(t_root() + "/flow", "flow-to-mlir", "--lenient"))
+    proc_arg(c, source)
+    proc_arg(c, output)
+    cmd_cwd(c, t_root())
+    if t_run(c) != 0 { t_cat(t_err()) return T_FAIL }
+    let mlir: string = read_text(output)
+    if a_true("expression f32 array uses a global", s_contains(mlir, "constant @F32_EXPR() : !llvm.array<6 x f32>")) == false { return T_FAIL }
+    if a_true("expression integer array uses a global", s_contains(mlir, "constant @INT_EXPR() : !llvm.array<4 x i32>")) == false { return T_FAIL }
+    if a_true("expression unsigned array uses a global", s_contains(mlir, "constant @U32_EXPR() : !llvm.array<2 x i32>")) == false { return T_FAIL }
+    if a_true("inline const array expression uses a global", s_contains(mlir, "constant @IDENT_EXPR() : !llvm.array<2 x f32>")) == false { return T_FAIL }
+    if a_true("expression array reads do not allocate memrefs", s_contains(mlir, "memref.alloc") == false) == false { return T_FAIL }
+    if a_true("expression array reads do not allocate stack slots", s_contains(mlir, "llvm.alloca") == false) == false { return T_FAIL }
+    if a_true("expression array reads keep bounds checks", s_contains(mlir, "array index out of bounds")) == false { return T_FAIL }
+    return T_PASS
+}
+
+function check_limits_mlir() -> i32 {
+    let source: string = t_root() + "/tests/lang/test_const_array_expression_limits.flow"
+    let output: string = t_tmp() + "/const_arrays_limits.mlir"
+    let c: ptr<ProcCmd> = cmd(sl_of3(t_root() + "/flow", "flow-to-mlir", "--lenient"))
+    proc_arg(c, source)
+    proc_arg(c, output)
+    cmd_cwd(c, t_root())
+    if t_run(c) != 0 { t_cat(t_err()) return T_FAIL }
+    let mlir: string = read_text(output)
+    if a_true("fma-risk array falls back instead of changing rounding", s_contains(mlir, "constant @FMA_RISK()") == false) == false { return T_FAIL }
+    if a_true("positive integer division array uses a global", s_contains(mlir, "constant @DIV_TABLE()") == true) == false { return T_FAIL }
+    return T_PASS
+}
+
+function check_repeat_scalar_mlir() -> i32 {
+    let source: string = t_root() + "/tests/lang/test_const_array_repeat_scalar.flow"
+    let output: string = t_tmp() + "/const_arrays_repeat_scalar.mlir"
+    let c: ptr<ProcCmd> = cmd(sl_of3(t_root() + "/flow", "flow-to-mlir", "--lenient"))
+    proc_arg(c, source)
+    proc_arg(c, output)
+    cmd_cwd(c, t_root())
+    if t_run(c) != 0 { t_cat(t_err()) return T_FAIL }
+    let mlir: string = read_text(output)
+    if a_true("literal scalar references use a global", s_contains(mlir, "constant @VALUES() : !llvm.array<2 x i32>")) == false { return T_FAIL }
+    if a_true("float scalar references use a global", s_contains(mlir, "constant @FLOATS() : !llvm.array<2 x f32>")) == false { return T_FAIL }
+    if a_true("repeated literal uses a global", s_contains(mlir, "constant @REPEAT() : !llvm.array<2 x i32>")) == false { return T_FAIL }
+    if a_true("large repeated literal uses a global", s_contains(mlir, "constant @BIG() : !llvm.array<20000 x i32>")) == false { return T_FAIL }
+    if a_true("large repeated literal has compact storage", s_contains(mlir, "dense<2> : tensor<20000xi32>")) == false { return T_FAIL }
+    if a_true("large f32 repeat has compact storage", s_contains(mlir, "dense<1.0> : tensor<20000xf32>")) == false { return T_FAIL }
+    if a_true("large u8 repeat narrows its literal", s_contains(mlir, "dense<44> : tensor<70000xi8>")) == false { return T_FAIL }
+    if a_true("direct reads do not allocate", s_contains(mlir, "memref.alloc") == false) == false { return T_FAIL }
+    return T_PASS
+}
+
+function check_repeat_scalar_execution() -> i32 {
+    if t_run_argv(sl_of3("./flow", "mlir-lower", "--tools")) != 0 {
+        return t_skip("MLIR execution requires mlir-opt and mlir-translate")
+    }
+    let c: ptr<ProcCmd> = cmd(sl_of3(t_root() + "/flow", "run", "--backend=mlir"))
+    proc_arg(c, t_root() + "/tests/lang/test_const_array_repeat_scalar.flow")
+    cmd_cwd(c, t_root())
+    if t_run(c) != 0 { t_cat(t_err()) return T_FAIL }
+    return T_PASS
+}
+
+function check_invalid_divisor_fallback() -> i32 {
+    let source: string = t_tmp() + "/const_arrays_zero_divisor.flow"
+    let output: string = t_tmp() + "/const_arrays_zero_divisor.mlir"
+    let _w: bool = write_text(source, "const BAD: [i32; 1] = [1 / 0]\nfunction main() -> i32 { return BAD[0] }\n")
+    let c: ptr<ProcCmd> = cmd(sl_of3(t_root() + "/flow", "flow-to-mlir", "--lenient"))
+    proc_arg(c, source)
+    proc_arg(c, output)
+    cmd_cwd(c, t_root())
+    if t_run(c) != 0 { t_cat(t_err()) return T_FAIL }
+    if a_true("zero divisor is excluded from constant global", s_contains(read_text(output), "constant @BAD()") == false) == false { return T_FAIL }
+    return T_PASS
+}
+
+function check_initializer_scope_mlir() -> i32 {
+    let source: string = t_root() + "/tests/lang/test_const_array_initializer_scope.flow"
+    let output: string = t_tmp() + "/const_array_initializer_scope.mlir"
+    let c: ptr<ProcCmd> = cmd(sl_of3(t_root() + "/flow", "flow-to-mlir", "--lenient"))
+    proc_arg(c, source)
+    proc_arg(c, output)
+    cmd_cwd(c, t_root())
+    if t_run(c) != 0 { t_cat(t_err()) return T_FAIL }
+    let mlir: string = read_text(output)
+    if a_true("scalar literal still uses a global", s_contains(mlir, "constant @TABLE()")) == false { return T_FAIL }
+    if a_true("folded scalar uses existing evaluation", s_contains(mlir, "constant @FOLD_TABLE()") == false) == false { return T_FAIL }
+    if a_true("cast scalar uses existing evaluation", s_contains(mlir, "constant @SIGN_TABLE()") == false) == false { return T_FAIL }
+    return T_PASS
+}
+
+function check_initializer_scope_execution() -> i32 {
+    if t_run_argv(sl_of3("./flow", "mlir-lower", "--tools")) != 0 {
+        return t_skip("MLIR execution requires mlir-opt and mlir-translate")
+    }
+    let c: ptr<ProcCmd> = cmd(sl_of3(t_root() + "/flow", "run", "--backend=mlir"))
+    proc_arg(c, t_root() + "/tests/lang/test_const_array_initializer_scope.flow")
+    cmd_cwd(c, t_root())
+    if t_run(c) != 0 { t_cat(t_err()) return T_FAIL }
+    return T_PASS
+}
+
+function check_limits_execution() -> i32 {
+    if t_run_argv(sl_of3("./flow", "mlir-lower", "--tools")) != 0 {
+        return t_skip("MLIR execution requires mlir-opt and mlir-translate")
+    }
+    let c: ptr<ProcCmd> = cmd(sl_of3(t_root() + "/flow", "run", "--backend=mlir"))
+    proc_arg(c, t_root() + "/tests/lang/test_const_array_expression_limits.flow")
+    cmd_cwd(c, t_root())
+    if t_run(c) != 0 { t_cat(t_err()) return T_FAIL }
+    return T_PASS
+}
+
+function check_expression_semantics() -> i32 {
+    if t_run_argv(sl_of3("./flow", "mlir-lower", "--tools")) != 0 {
+        return t_skip("MLIR execution requires mlir-opt and mlir-translate")
+    }
+    let c: ptr<ProcCmd> = cmd(sl_of3(t_root() + "/flow", "run", "--backend=mlir"))
+    proc_arg(c, t_root() + "/tests/lang/test_const_array_expression_semantics.flow")
+    cmd_cwd(c, t_root())
+    if t_run(c) != 0 { t_cat(t_err()) return T_FAIL }
+    return T_PASS
+}
+
+function check_expression_copy() -> i32 {
+    if t_run_argv(sl_of3("./flow", "mlir-lower", "--tools")) != 0 {
+        return t_skip("MLIR execution requires mlir-opt and mlir-translate")
+    }
+    let c: ptr<ProcCmd> = cmd(sl_of3(t_root() + "/flow", "run", "--backend=mlir"))
+    proc_arg(c, t_root() + "/tests/lang/test_const_array_expression_copy.flow")
+    cmd_cwd(c, t_root())
+    if t_run(c) != 0 { t_cat(t_err()) return T_FAIL }
+    return T_PASS
+}
+
+function check_literal_typing_mlir() -> i32 {
+    let source: string = t_root() + "/tests/lang/test_const_array_literal_typing.flow"
+    let output: string = t_tmp() + "/const_arrays_typed_literals.mlir"
+    let c: ptr<ProcCmd> = cmd(sl_of3(t_root() + "/flow", "flow-to-mlir", "--lenient"))
+    proc_arg(c, source)
+    proc_arg(c, output)
+    cmd_cwd(c, t_root())
+    if t_run(c) != 0 { t_cat(t_err()) return T_FAIL }
+    let mlir: string = read_text(output)
+    if a_true("u8 literal array uses a global", s_contains(mlir, "constant @U8_TABLE() : !llvm.array<2 x i8>")) == false { return T_FAIL }
+    if a_true("u8 literal array truncates through its element type", s_contains(mlir, "arith.trunci")) == false { return T_FAIL }
+    if a_true("u8 literal array has no out-of-range i8 constant", s_contains(mlir, "constant 256 : i8") == false) == false { return T_FAIL }
+    if a_true("u64 literal to f64 uses unsigned conversion", s_contains(mlir, "arith.uitofp")) == false { return T_FAIL }
+    if a_true("u64 literal to i128 widens unsigned", s_contains(mlir, "arith.extui")) == false { return T_FAIL }
+    if a_true("u64 literal to i128 widens i64 to i128", s_contains(mlir, "i64 to i128")) == false { return T_FAIL }
+    return T_PASS
+}
+
+function check_literal_typing_execution() -> i32 {
+    if t_run_argv(sl_of3("./flow", "mlir-lower", "--tools")) != 0 {
+        return t_skip("MLIR execution requires mlir-opt and mlir-translate")
+    }
+    let c: ptr<ProcCmd> = cmd(sl_of3(t_root() + "/flow", "run", "--backend=mlir"))
+    proc_arg(c, t_root() + "/tests/lang/test_const_array_literal_typing.flow")
+    cmd_cwd(c, t_root())
+    if t_run(c) != 0 { t_cat(t_err()) return T_FAIL }
+    return T_PASS
+}
+
+function check_local_shadow_mlir() -> i32 {
+    let source: string = t_root() + "/tests/lang/test_const_array_local_shadow.flow"
+    let output: string = t_tmp() + "/const_arrays_local_shadow.mlir"
+    let c: ptr<ProcCmd> = cmd(sl_of3(t_root() + "/flow", "flow-to-mlir", "--lenient"))
+    proc_arg(c, source)
+    proc_arg(c, output)
+    cmd_cwd(c, t_root())
+    if t_run(c) != 0 { t_cat(t_err()) return T_FAIL }
+    let mlir: string = read_text(output)
+    if a_true("shadowed element name keeps the array global", s_contains(mlir, "constant @TABLE() : !llvm.array<1 x f64>")) == false { return T_FAIL }
+    if a_true("direct read uses the global, not the local", s_contains(mlir, "llvm.mlir.addressof @TABLE")) == false { return T_FAIL }
+    return T_PASS
+}
+
+function check_local_shadow_execution() -> i32 {
+    if t_run_argv(sl_of3("./flow", "mlir-lower", "--tools")) != 0 {
+        return t_skip("MLIR execution requires mlir-opt and mlir-translate")
+    }
+    let c: ptr<ProcCmd> = cmd(sl_of3(t_root() + "/flow", "run", "--backend=mlir"))
+    proc_arg(c, t_root() + "/tests/lang/test_const_array_local_shadow.flow")
+    cmd_cwd(c, t_root())
+    if t_run(c) != 0 { t_cat(t_err()) return T_FAIL }
+    return T_PASS
+}
+
+function many_extents_source() -> string {
+    let mut s: string = "const T0: [i32; 1] = [0]\n"
+    let mut i: i32 = 1
+    while i < 257 {
+        s = s + "const T" + s_itoa(i) + ": [i32; " + s_itoa(i + 1) + "] = [0]\n"
+        i = i + 1
+    }
+    s = s + "function main() -> i32 {\n    if T0[0] != 0 { return 1 }\n    return 0\n}\n"
+    let path: string = t_tmp() + "/many_extents.flow"
+    let _w: bool = write_text(path, s)
+    return path
+}
+
+function check_many_distinct_extents_c() -> i32 {
+    let source: string = many_extents_source()
+    let c: ptr<ProcCmd> = cmd(sl_of2(t_root() + "/flow", "run"))
+    proc_arg(c, source)
+    cmd_cwd(c, t_root())
+    if t_run(c) != 0 { t_cat(t_err()) return T_FAIL }
+    return T_PASS
+}
+
+function check_many_distinct_extents_mlir() -> i32 {
+    let source: string = many_extents_source()
+    let output: string = t_tmp() + "/many_extents.mlir"
+    let c: ptr<ProcCmd> = cmd(sl_of3(t_root() + "/flow", "flow-to-mlir", "--lenient"))
+    proc_arg(c, source)
+    proc_arg(c, output)
+    cmd_cwd(c, t_root())
+    if t_run(c) != 0 { t_cat(t_err()) return T_FAIL }
+    let mlir: string = read_text(output)
+    if a_true("read const array uses its LLVM global", s_contains(mlir, "constant @T0() : !llvm.array<1 x i32>")) == false { return T_FAIL }
+    if a_true("unread const arrays do not create LLVM globals", s_contains(mlir, "constant @T1() :") == false) == false { return T_FAIL }
+    return T_PASS
+}
+
+function check_many_distinct_extents_execution() -> i32 {
+    let source: string = many_extents_source()
+    if t_run_argv(sl_of3("./flow", "mlir-lower", "--tools")) != 0 {
+        return t_skip("MLIR execution requires mlir-opt and mlir-translate")
+    }
+    let c: ptr<ProcCmd> = cmd(sl_of3(t_root() + "/flow", "run", "--backend=mlir"))
+    proc_arg(c, source)
+    cmd_cwd(c, t_root())
+    if t_run(c) != 0 { t_cat(t_err()) return T_FAIL }
+    return T_PASS
+}
+
+function check_execution() -> i32 {
+    if t_run_argv(sl_of3("./flow", "mlir-lower", "--tools")) != 0 {
+        return t_skip("MLIR execution requires mlir-opt and mlir-translate")
+    }
+    let c: ptr<ProcCmd> = cmd(sl_of3(t_root() + "/flow", "run", "--backend=mlir"))
+    proc_arg(c, t_root() + "/tests/lang/test_const_array_mlir_regression.flow")
+    cmd_cwd(c, t_root())
+    if t_run(c) != 0 { t_cat(t_err()) return T_FAIL }
+    return T_PASS
+}
+
+function check_copy() -> i32 {
+    if t_run_argv(sl_of3("./flow", "mlir-lower", "--tools")) != 0 {
+        return t_skip("MLIR execution requires mlir-opt and mlir-translate")
+    }
+    let c: ptr<ProcCmd> = cmd(sl_of3(t_root() + "/flow", "run", "--backend=mlir"))
+    proc_arg(c, t_root() + "/tests/lang/test_const_array_value_copy.flow")
+    cmd_cwd(c, t_root())
+    if t_run(c) != 0 { t_cat(t_err()) return T_FAIL }
+    return T_PASS
+}
+
+function check_expression() -> i32 {
+    if t_run_argv(sl_of3("./flow", "mlir-lower", "--tools")) != 0 {
+        return t_skip("MLIR execution requires mlir-opt and mlir-translate")
+    }
+    let c: ptr<ProcCmd> = cmd(sl_of3(t_root() + "/flow", "run", "--backend=mlir"))
+    proc_arg(c, t_root() + "/tests/lang/test_const_array_f32_expression.flow")
+    cmd_cwd(c, t_root())
+    if t_run(c) != 0 { t_cat(t_err()) return T_FAIL }
+    return T_PASS
+}
+
+function check_effectful_initializer() -> i32 {
+    let source: string = t_root() + "/tests/scripts/fixtures/mlir_const_arrays/effectful_initializer.flow"
+    let output: string = t_tmp() + "/effectful_initializer.mlir"
+    let emit: ptr<ProcCmd> = cmd(sl_of3(t_root() + "/flow", "flow-to-mlir", "--lenient"))
+    proc_arg(emit, source)
+    proc_arg(emit, output)
+    cmd_cwd(emit, t_root())
+    if t_run(emit) != 0 { t_cat(t_err()) return T_FAIL }
+    if a_true("effectful array initializer is not cached", s_contains(read_text(output), "constant @TABLE()") == false) == false { return T_FAIL }
+    if t_run_argv(sl_of3("./flow", "mlir-lower", "--tools")) != 0 {
+        return t_skip("MLIR execution requires mlir-opt and mlir-translate")
+    }
+    let run: ptr<ProcCmd> = cmd(sl_of3(t_root() + "/flow", "run", "--backend=mlir"))
+    proc_arg(run, source)
+    cmd_cwd(run, t_root())
+    if t_run(run) != 0 { t_cat(t_err()) return T_FAIL }
+    return T_PASS
+}
+
+# A module array written `[value; count]`: zeros cost nothing, a number is one
+# constant, and the whole program gives the C backend's answer.
+function check_static_repeat() -> i32 {
+    let source: string = t_root() + "/tests/lang/test_static_repeat.flow"
+    let output: string = t_tmp() + "/static_repeat.mlir"
+    let c: ptr<ProcCmd> = cmd(sl_of3(t_root() + "/flow", "flow-to-mlir", source))
+    proc_arg(c, output)
+    cmd_cwd(c, t_root())
+    if t_run(c) != 0 { t_cat(t_err()) return T_FAIL }
+    let mlir: string = read_text(output)
+    if a_true("a repeated number is one constant", s_contains(mlir, "dense<-7> : tensor<5000xi32>")) == false { return T_FAIL }
+    if a_true("3000 zero structs add no text", s_len(mlir) < 200000) == false { return T_FAIL }
+    if t_need("mlir-opt mlir-translate clang") != T_PASS { return T_PASS }
+    let r: ptr<ProcCmd> = cmd(sl_of3(t_root() + "/flow", "run", "--backend=mlir"))
+    proc_arg(r, source)
+    cmd_cwd(r, t_root())
+    if a_eq_int(t_run(r), 0, "exit status on the MLIR backend") == false { return T_FAIL }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("mlir_const_arrays")
+    t_start()
+    t_end("constant_arrays_use_declared_global_storage", check_arrays())
+    t_end("constant_array_program_runs", check_execution())
+    t_end("local_array_copy_remains_writable", check_copy())
+    t_end("float_array_expression_uses_declared_element_type", check_expression())
+    t_end("constant_expression_arrays_use_globals_without_allocations", check_expression_mlir())
+    t_end("constant_expression_array_limits_fall_back", check_limits_mlir())
+    t_end("repeated_and_scalar_constant_arrays_use_globals", check_repeat_scalar_mlir())
+    t_end("repeated_and_scalar_constant_arrays_run", check_repeat_scalar_execution())
+    t_end("zero_integer_divisor_does_not_use_global", check_invalid_divisor_fallback())
+    t_end("const_initializer_scope_and_fold_selection", check_initializer_scope_mlir())
+    t_end("const_initializer_scope_and_fold_execution", check_initializer_scope_execution())
+    t_end("constant_expression_limits_program_runs", check_limits_execution())
+    t_end("constant_expression_array_program_runs", check_expression_semantics())
+    t_end("constant_expression_array_copy_remains_writable", check_expression_copy())
+    t_end("effectful_initializer_runs_on_each_read", check_effectful_initializer())
+    t_end("literal_arrays_use_typed_expression_casts", check_literal_typing_mlir())
+    t_end("literal_array_typing_program_runs", check_literal_typing_execution())
+    t_end("shadowing_local_keeps_const_array_global_read", check_local_shadow_mlir())
+    t_end("shadowing_local_const_array_program_runs", check_local_shadow_execution())
+    t_end("many_distinct_const_array_extents_compile_in_c", check_many_distinct_extents_c())
+    t_end("many_distinct_const_array_extents_use_only_read_global", check_many_distinct_extents_mlir())
+    t_end("many_distinct_const_array_extents_program_runs", check_many_distinct_extents_execution())
+    t_start()
+    t_end("static_repeat", check_static_repeat())
+    t_done()
+    return 0
+}

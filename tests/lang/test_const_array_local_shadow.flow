@@ -1,0 +1,14 @@
+const BASE: f64 = 0.25 + 0.5
+const TABLE: [f64; 1] = [BASE]
+
+function read_global() -> i32 {
+    let BASE: f64 = 42.0
+    if TABLE[0] != 0.75 { return 1 }
+    let mut copy: [f64; 1] = TABLE
+    if copy[0] != 0.75 { return 2 }
+    return 0
+}
+
+function main() -> i32 {
+    return read_global()
+}

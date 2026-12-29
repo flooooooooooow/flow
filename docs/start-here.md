@@ -1,299 +1,58 @@
-# Start here
+# Terminal help
 
-This page is for people who have never written a line of code, and for
-programmers who want the shortest possible path to a working Flow setup.
+<!-- Retained fragment URLs for earlier editions. -->
+<a id="start-here"></a>
+<a id="1-open-a-terminal"></a>
+<a id="2-install-the-build-tools"></a>
+<a id="3-install-flow"></a>
+<a id="4-clear-an-old-setting"></a>
+<a id="5-run-your-first-program"></a>
+<a id="6-run-something-that-moves"></a>
+<a id="7-let-an-ai-write-flow-for-you"></a>
+<a id="using-a-different-assistant"></a>
+<a id="8-make-a-picture"></a>
+<a id="where-to-go-next"></a>
 
-You need a Mac or a Linux machine, a terminal window, and about fifteen
-minutes. Everything below is copy and paste.
+Use this page if opening a terminal or creating a source file is new to you.
+Installation and the first program are in [Install and run Flow](getting-started.md).
 
-Flow is a language for describing how things change over time. You write down
-the rule a system follows, and the compiler turns that rule into a fast
-program. A bouncing ball, a savings account, a heart cell, a control loop: all
-the same shape of description.
+## Open a terminal
 
----
+On macOS, open your terminal application from Applications or Spotlight.
+On Linux, open the terminal application from your desktop's application menu.
 
-## 1. Open a terminal
+Type a command and press Return to run it. Commands beginning with `cd` change
+the folder in which subsequent commands run.
 
-On a Mac, press `Command` and `Space`, type `Terminal`, press `Return`.
+## Choose a working folder
 
-On Linux, press `Ctrl` `Alt` `T`.
+If you installed Flow from source, stay in the cloned `flow` folder and use
+`./flow` in commands. The leading `./` means the executable in this folder.
 
-A window opens with a blinking cursor. Every command below gets typed into that
-window, one line at a time, each followed by `Return`.
-
----
-
-## 2. Install the build tools
-
-Flow compiles your program into C and then into a real binary, so your computer
-needs a C compiler. Most machines already have one.
-
-On a Mac:
-
-```bash
-xcode-select --install
-```
-
-If it says the tools are already installed, you are done with this step.
-
-On Ubuntu or Debian:
+If you installed the `flow` command on your path, you can work in another folder:
 
 ```bash
-sudo apt install build-essential python3
-```
-
----
-
-## 3. Install Flow
-
-On a Mac with [Homebrew](https://brew.sh):
-
-```bash
-brew tap flooooooooooow/flow
-brew install flow
-```
-
-Check it worked:
-
-```bash
-flow version
-```
-
-You should see a version number such as `2.0.0`.
-
-On Linux, or if you want the examples and the full source:
-
-```bash
-git clone https://github.com/flooooooooooow/flow.git
-cd flow
-./flow version
-```
-
-When you install from source, the command is `./flow` and you run it from
-inside the `flow` folder. Everywhere below that says `flow`, type `./flow`
-instead.
-
----
-
-## 4. Clear an old setting
-
-Flow has one compiler, `flowc`, written in Flow itself. There is nothing to
-turn on.
-
-Older versions of this guide asked you to add `export FLOW_HOST=python` to
-your shell profile. That compiler is retired, and the setting now makes
-`./flow` stop with an error. If you added it, delete that line from
-`~/.zshrc` (or `~/.bashrc`) and open a new terminal.
-
----
-
-## 5. Run your first program
-
-Make a folder to work in:
-
-```bash
-mkdir ~/flow-play
+mkdir -p ~/flow-play
 cd ~/flow-play
 ```
 
-Create a file called `hello.flow`. If you have no editor you like, this command
-writes the file for you:
+## Create a source file
 
-```bash
-cat > hello.flow <<'EOF'
-function main() -> i32 {
-    println("Hello, Flow!")
-    return 0
-}
-EOF
-```
+Open a plain-text editor, paste the program from
+[Hello, Flow](getting-started.md#2-hello-flow), and save it as `hello.flow`
+in your working folder. Check that the editor has kept the `.flow` extension.
 
-Run it:
-
-```bash
-flow run hello.flow
-```
-
-```
-ℹ️  Compiling hello.flow...
-✅ FLOW → C: hello.c
-✅ C → Executable: hello
-ℹ️  Running hello...
-----------------------------------------
-Hello, Flow!
-----------------------------------------
-✅ Program finished
-Exit code: 0
-```
-
-The first run takes around twenty seconds. Flow is building a real native
-program, the same kind of binary a C compiler produces. It is not interpreting
-your file line by line.
-
----
-
-## 6. Run something that moves
-
-Here is the shape of Flow that no other language has. Write a `flow` block that
-states how a system evolves, and the compiler builds the simulation for you.
-
-```bash
-cat > ball.flow <<'EOF'
-flow Ball {
-    state height      : f64 = 2.0
-    state velocity    : f64 = 0.0
-    param gravity     : f64 = 9.81
-    param restitution : f64 = 0.8
-
-    height evolves as velocity
-    velocity evolves as -gravity
-
-    when height reaches 0.0 {
-        velocity becomes -restitution * velocity
-        height becomes 0.0
-    }
-}
-
-function main() -> i32 {
-    let dt: f64 = 0.001
-    let mut ball: Ball = Ball_new()
-
-    for k in 0 to 3000 {
-        Ball_step(&ball, dt)
-        if k % 500 == 0 {
-            println(ball.height)
-        }
-    }
-    return 0
-}
-EOF
-
-flow run ball.flow
-```
-
-Read the block out loud and it says what it does. Height changes at the rate of
-velocity. Velocity changes at the rate of gravity, downward. When the height
-reaches zero, the ball bounces and keeps eighty percent of its speed.
-
-That is the whole program. There is no solver to write, no loop of physics
-maths, no library to import.
-
----
-
-## 7. Let an AI write Flow for you
-
-Flow is young, so an AI assistant does much better when it has been told how the
-language works today. There is a pack of skills and tools for exactly
-this.
-
-Install [Claude Code](https://claude.com/claude-code):
-
-```bash
-npm install -g @anthropic-ai/claude-code
-```
-
-Then install the Flow skills pack:
-
-```bash
-git clone https://github.com/flooooooooooow/flow-skills.git
-cd flow-skills
-./install.sh
-```
-
-The installer copies a set of skills into `~/.claude/skills/` and puts a few
-helper commands on your path. It prints exactly what it did.
-
-Now go back to your project folder and start the assistant:
-
-```bash
-cd ~/flow-play
-claude
-```
-
-Paste this as your first message:
-
-```text
-I am new to Flow. Use the flow-setup skill to check my toolchain, then use
-flow-basics to write and run a small program. Explain what you are doing in
-plain language as you go.
-```
-
-From then on, ask for what you want in ordinary words:
-
-```text
-Write a Flow program that simulates a savings account earning 4% a year with
-£200 paid in every month, and print the balance once a year for ten years.
-Run it and show me the output.
-```
-
-```text
-Simulate two populations, rabbits and foxes, using a flow block. Record it as
-an animated GIF so I can see the cycles.
-```
-
-The assistant will write the file, run it, read the errors if there are any,
-and fix them. You review the result. If the numbers look wrong, say so and it
-will check them against a formula you can verify.
-
-### Using a different assistant
-
-The pack works with anything that reads project instructions. Copy
-`AGENTS.md` from the skills repo into whatever folder you work in, and point
-Cursor, Codex, or any other tool at it. The rules are plain Markdown.
-
----
-
-## 8. Make a picture
-
-Flow draws to a real window and can record what it draws.
-
-```bash
-flow examples
-```
-
-That lists the programs shipped with Flow. If you installed from source, pick
-one of the graphical ones and record it:
-
-```bash
-flow record examples/games/snake_gfx.flow --frames 200 --gif snake.gif
-```
-
-Open `snake.gif` in any image viewer.
-
-To watch it live in a window instead:
-
-```bash
-flow gfx examples/games/snake_gfx.flow
-```
-
----
+Run the command shown in that guide from the same folder. The program prints
+`Hello, Flow!`. Other compiler messages can vary with your installation.
 
 ## When something goes wrong
 
-| What you see | What it means | What to do |
-|---|---|---|
-| An error that mentions `FLOW_HOST=python` | An old setting asks for the retired compiler | Do step 4 |
-| `flowc emit failed` | The compiler rejected the program | Read the error above it. If the program looks right, ask on Discord |
-| `command not found: flow` | Flow is not on your path | Use `./flow` from inside the `flow` folder, or reinstall with Homebrew |
-| `clang: command not found` | No C compiler | Do step 2 |
-| The program compiles but the numbers look wrong | Usually the model, rarely the compiler | Ask the assistant to check the result against a closed-form answer or a smaller time step |
-| Nothing happens for a long time | Normal on a first run | Wait. Later runs of the same file are faster |
+Use the [installation troubleshooting section](getting-started.md#troubleshooting)
+for missing commands, build tools, and old compiler settings.
+For a program error, read the first diagnostic and its source location.
 
-If you get stuck, the [Discord](https://discord.gg/YK7VaHy24T) is the fastest
-place to ask, and questions from beginners are welcome there.
+## Continue
 
----
-
-## Where to go next
-
-- [Introduction to Flow](book/README.md) is a short book that starts from a
-  complete program and builds up.
-- [Interactive tutorials](tutorials/index.html) run in your browser with
-  nothing installed.
-- [Getting started](getting-started.md) is the same ground as this page, at a
-  faster pace, for people who already program.
-- [Working with AI on Flow](AI_FLOW_HANDBOOK.md) is the full operating manual
-  behind the skills pack. Read it when you want to direct an assistant
-  precisely rather than conversationally.
-- [Vision](vision.md) explains why the language treats time the way it does.
+[The Flow Book](book/README.md) starts with a complete program and explains
+each part. The [exercise map](tutorials/README.md) provides practice alongside
+the chapters. [Build with Flow](guides/README.md) groups guides by task.

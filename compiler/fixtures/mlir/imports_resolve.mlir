@@ -1080,11 +1080,11 @@ scf.yield %v541 : i1
 } else {
 %v542 = arith.constant 9 : i32
 %v543 = arith.extui %arg0 : i8 to i32
-%v544 = arith.cmpi uge, %v543, %v542 : i32
+%v544 = arith.cmpi sge, %v543, %v542 : i32
 %v545 = scf.if %v544 -> (i1) {
 %v546 = arith.constant 13 : i32
 %v547 = arith.extui %arg0 : i8 to i32
-%v548 = arith.cmpi ule, %v547, %v546 : i32
+%v548 = arith.cmpi sle, %v547, %v546 : i32
 scf.yield %v548 : i1
 } else {
 %v549 = arith.constant false
@@ -1098,11 +1098,11 @@ scf.yield %v551 : i1
 } else {
 %v552 = arith.constant 28 : i32
 %v553 = arith.extui %arg0 : i8 to i32
-%v554 = arith.cmpi uge, %v553, %v552 : i32
+%v554 = arith.cmpi sge, %v553, %v552 : i32
 %v555 = scf.if %v554 -> (i1) {
 %v556 = arith.constant 31 : i32
 %v557 = arith.extui %arg0 : i8 to i32
-%v558 = arith.cmpi ule, %v557, %v556 : i32
+%v558 = arith.cmpi sle, %v557, %v556 : i32
 scf.yield %v558 : i1
 } else {
 %v559 = arith.constant false
@@ -1115,11 +1115,11 @@ func.return %v550 : i1
 func.func @bb_is_digit(%arg0: i8) -> i1 {
 %v560 = arith.constant 48 : i32
 %v561 = arith.extui %arg0 : i8 to i32
-%v562 = arith.cmpi uge, %v561, %v560 : i32
+%v562 = arith.cmpi sge, %v561, %v560 : i32
 %v563 = scf.if %v562 -> (i1) {
 %v564 = arith.constant 57 : i32
 %v565 = arith.extui %arg0 : i8 to i32
-%v566 = arith.cmpi ule, %v565, %v564 : i32
+%v566 = arith.cmpi sle, %v565, %v564 : i32
 scf.yield %v566 : i1
 } else {
 %v567 = arith.constant false
@@ -1130,11 +1130,11 @@ func.return %v563 : i1
 func.func @bb_is_alpha(%arg0: i8) -> i1 {
 %v568 = arith.constant 65 : i32
 %v569 = arith.extui %arg0 : i8 to i32
-%v570 = arith.cmpi uge, %v569, %v568 : i32
+%v570 = arith.cmpi sge, %v569, %v568 : i32
 %v571 = scf.if %v570 -> (i1) {
 %v572 = arith.constant 90 : i32
 %v573 = arith.extui %arg0 : i8 to i32
-%v574 = arith.cmpi ule, %v573, %v572 : i32
+%v574 = arith.cmpi sle, %v573, %v572 : i32
 scf.yield %v574 : i1
 } else {
 %v575 = arith.constant false
@@ -1146,11 +1146,11 @@ scf.yield %v577 : i1
 } else {
 %v578 = arith.constant 97 : i32
 %v579 = arith.extui %arg0 : i8 to i32
-%v580 = arith.cmpi uge, %v579, %v578 : i32
+%v580 = arith.cmpi sge, %v579, %v578 : i32
 %v581 = scf.if %v580 -> (i1) {
 %v582 = arith.constant 122 : i32
 %v583 = arith.extui %arg0 : i8 to i32
-%v584 = arith.cmpi ule, %v583, %v582 : i32
+%v584 = arith.cmpi sle, %v583, %v582 : i32
 scf.yield %v584 : i1
 } else {
 %v585 = arith.constant false

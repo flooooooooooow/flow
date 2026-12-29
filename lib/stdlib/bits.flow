@@ -1,0 +1,134 @@
+# std.bits: the bit operations a processor has an instruction for.
+#
+#   bits_ctz64(x), bits_ctz32(x)            zero bits below the lowest set bit
+#   bits_clz64(x), bits_clz32(x)            zero bits above the highest set bit
+#   bits_popcount64(x), bits_popcount32(x)  set bits
+#   bits_width64(x), bits_width32(x)        bits needed to write x: 0 for 0
+#   bits_rotl64, bits_rotr64, bits_rotl32, bits_rotr32
+#   bits_bswap64(x), bits_bswap32(x)        the bytes in the opposite order
+#
+# The counts of a zero word are the width of the word: bits_ctz64(0) and
+# bits_clz64(0) are 64. A rotation takes its count modulo the width.
+#
+# Each compiles to the compiler builtin, and so to one instruction where the
+# target has it. A loop that shifts until the word is zero is sometimes
+# recognised by the C compiler and sometimes left as a loop of up to 64
+# steps; these do not depend on that.
+
+@cEmbed("#include <stdint.h>
+static int32_t flow_bits_ctz64(uint64_t x) { return x ? (int32_t)__builtin_ctzll(x) : 64; }
+static int32_t flow_bits_clz64(uint64_t x) { return x ? (int32_t)__builtin_clzll(x) : 64; }
+static int32_t flow_bits_ctz32(uint32_t x) { return x ? (int32_t)__builtin_ctz(x) : 32; }
+static int32_t flow_bits_clz32(uint32_t x) { return x ? (int32_t)__builtin_clz(x) : 32; }
+static int32_t flow_bits_popcount64(uint64_t x) { return (int32_t)__builtin_popcountll(x); }
+static int32_t flow_bits_popcount32(uint32_t x) { return (int32_t)__builtin_popcount(x); }
+static uint64_t flow_bits_rotl64(uint64_t x, int32_t k) { return (x << (k & 63)) | (x >> ((64 - (k & 63)) & 63)); }
+static uint64_t flow_bits_rotr64(uint64_t x, int32_t k) { return (x >> (k & 63)) | (x << ((64 - (k & 63)) & 63)); }
+static uint32_t flow_bits_rotl32(uint32_t x, int32_t k) { return (x << (k & 31)) | (x >> ((32 - (k & 31)) & 31)); }
+static uint32_t flow_bits_rotr32(uint32_t x, int32_t k) { return (x >> (k & 31)) | (x << ((32 - (k & 31)) & 31)); }
+static uint64_t flow_bits_bswap64(uint64_t x) { return __builtin_bswap64(x); }
+static uint32_t flow_bits_bswap32(uint32_t x) { return __builtin_bswap32(x); }
+")
+
+extern {
+    function flow_bits_ctz64(x: u64) -> i32
+    function flow_bits_clz64(x: u64) -> i32
+    function flow_bits_ctz32(x: u32) -> i32
+    function flow_bits_clz32(x: u32) -> i32
+    function flow_bits_popcount64(x: u64) -> i32
+    function flow_bits_popcount32(x: u32) -> i32
+    function flow_bits_rotl64(x: u64, k: i32) -> u64
+    function flow_bits_rotr64(x: u64, k: i32) -> u64
+    function flow_bits_rotl32(x: u32, k: i32) -> u32
+    function flow_bits_rotr32(x: u32, k: i32) -> u32
+    function flow_bits_bswap64(x: u64) -> u64
+    function flow_bits_bswap32(x: u32) -> u32
+}
+
+# The number of zero bits below the lowest set bit of x, or 64 for 0.
+@always_inline
+export function bits_ctz64(x: u64) -> i32 {
+    return flow_bits_ctz64(x)
+}
+
+# The number of zero bits above the highest set bit of x, or 64 for 0.
+@always_inline
+export function bits_clz64(x: u64) -> i32 {
+    return flow_bits_clz64(x)
+}
+
+# The number of zero bits below the lowest set bit of x, or 32 for 0.
+@always_inline
+export function bits_ctz32(x: u32) -> i32 {
+    return flow_bits_ctz32(x)
+}
+
+# The number of zero bits above the highest set bit of x, or 32 for 0.
+@always_inline
+export function bits_clz32(x: u32) -> i32 {
+    return flow_bits_clz32(x)
+}
+
+# The number of set bits in x.
+@always_inline
+export function bits_popcount64(x: u64) -> i32 {
+    return flow_bits_popcount64(x)
+}
+
+# The number of set bits in x.
+@always_inline
+export function bits_popcount32(x: u32) -> i32 {
+    return flow_bits_popcount32(x)
+}
+
+# The number of bits needed to write x: 0 for 0, 1 for 1, 64 for a word
+# with the top bit set.
+@always_inline
+export function bits_width64(x: u64) -> i32 {
+    return 64 - flow_bits_clz64(x)
+}
+
+# The number of bits needed to write x: 0 for 0, 32 for a word with the
+# top bit set.
+@always_inline
+export function bits_width32(x: u32) -> i32 {
+    return 32 - flow_bits_clz32(x)
+}
+
+# x with its bits moved k places up, the ones that leave the top coming
+# back in at the bottom. k is taken modulo 64.
+@always_inline
+export function bits_rotl64(x: u64, k: i32) -> u64 {
+    return flow_bits_rotl64(x, k)
+}
+
+# x with its bits moved k places down, the ones that leave the bottom
+# coming back in at the top. k is taken modulo 64.
+@always_inline
+export function bits_rotr64(x: u64, k: i32) -> u64 {
+    return flow_bits_rotr64(x, k)
+}
+
+# bits_rotl64 for a 32-bit word. k is taken modulo 32.
+@always_inline
+export function bits_rotl32(x: u32, k: i32) -> u32 {
+    return flow_bits_rotl32(x, k)
+}
+
+# bits_rotr64 for a 32-bit word. k is taken modulo 32.
+@always_inline
+export function bits_rotr32(x: u32, k: i32) -> u32 {
+    return flow_bits_rotr32(x, k)
+}
+
+# x with its eight bytes in the opposite order.
+@always_inline
+export function bits_bswap64(x: u64) -> u64 {
+    return flow_bits_bswap64(x)
+}
+
+# x with its four bytes in the opposite order.
+@always_inline
+export function bits_bswap32(x: u32) -> u32 {
+    return flow_bits_bswap32(x)
+}

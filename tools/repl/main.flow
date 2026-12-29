@@ -419,7 +419,7 @@ function compile_and_run(st: ptr<Repl>, expr: string) -> Eval {
     } else {
         let mut cc: TBuf = tb_new()
         tb_puts(&cc, st.cc)
-        tb_puts(&cc, " -O2 -w ")
+        tb_puts(&cc, " -O2 -fwrapv -w ")
         tb_puts(&cc, t_shq(c_path))
         tb_puts(&cc, " -o ")
         tb_puts(&cc, t_shq(exe_path))

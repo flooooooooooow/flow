@@ -1,0 +1,30 @@
+# A struct and an enum whose names start with the name of a generic struct
+# and an underscore. A literal of either is the declared type. The MLIR
+# monomorphizer read `Pair_Info { ... }` as the instantiation Pair<Info>.
+
+struct Pair<T> {
+    first: T,
+    second: T
+}
+
+struct Pair_Info {
+    count: i32
+}
+
+enum Pair_Kind { Same, Mixed }
+
+function kind_of(p: Pair<i32>) -> Pair_Kind {
+    if p.first == p.second {
+        return Pair_Kind { tag: Pair_Kind_Same }
+    }
+    return Pair_Kind { tag: Pair_Kind_Mixed }
+}
+
+function main() -> i32 {
+    let p: Pair<i32> = Pair<i32> { first: 1, second: 2 }
+    let info: Pair_Info = Pair_Info { count: 3 }
+    if p.first + p.second != info.count { return 1 }
+    let k: Pair_Kind = kind_of(p)
+    if k.tag != Pair_Kind_Mixed { return 2 }
+    return 0
+}

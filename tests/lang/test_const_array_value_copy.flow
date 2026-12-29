@@ -1,0 +1,9 @@
+const TABLE: [i32; 2] = [1, 2]
+
+function main() -> i32 {
+    let mut copy: [i32; 2] = TABLE
+    copy[0] = 7
+    if TABLE[0] != 1 { return 1 }
+    if copy[0] != 7 { return 2 }
+    return 0
+}

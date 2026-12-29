@@ -1,0 +1,880 @@
+# @module flowc.enum_payload
+# @means  Enums with payloads, as a source expansion before parse.
+#
+#     enum Action { Deposit(u8), Withdraw(u8), Lock }
+#
+#     match action {
+#         Action.Deposit(n) => { ... }
+#         Action.Withdraw(n) => { ... }
+#         Action.Lock => { ... }
+#     }
+#
+# The declaration becomes a tag enum, a struct with one field for each
+# payload slot, and one constructor function for each variant:
+#
+#     enum Action__Tag { Deposit, Withdraw, Lock }
+#     struct Action { tag: Action__Tag, Deposit_0: u8, Withdraw_0: u8 }
+#     function Action_Deposit(a0: u8) -> Action { ... }
+#
+# `Action.Deposit(5)` becomes the call `Action_Deposit(5)`, and `Action.Lock`
+# becomes `Action_Lock()`. A `match` whose first arm names a payload enum
+# matches the tag, so the existing enum check reports a variant with no arm,
+# and each arm opens with one `let` for each name it binds.
+#
+# The generated text replaces the declaration on its own line and keeps the
+# line count, so every diagnostic after it still points at the right line.
+#
+# The table holds copies of the names and payload types, so declarations
+# scanned from an imported file outlive that file's buffer.
+
+extern {
+    function malloc(size: i64) -> ptr<u8>
+    function free(p: ptr<u8>) -> void
+    function puts(s: string) -> i32
+}
+
+const EP_MAX_ENUMS: i32 = 128
+const EP_MAX_VARIANTS: i32 = 2048
+const EP_MAX_FIELDS: i32 = 4096
+const EP_POOL_CAP: i32 = 131072
+const EP_ENUM_W: i32 = 8
+const EP_VAR_W: i32 = 4
+const EP_FIELD_W: i32 = 2
+const EP_MATCH_DEPTH: i32 = 32
+
+# en rows: name offset, name length, first variant, variant count, exported,
+#          local (declared in the file being expanded), declaration start,
+#          declaration end.
+# va rows: name offset, name length, first field, field count.
+# fl rows: type offset, type length.
+export struct EpTable {
+    pool: ptr<u8>,
+    plen: i32,
+    en: ptr<i32>,
+    n_en: i32,
+    va: ptr<i32>,
+    n_va: i32,
+    fl: ptr<i32>,
+    n_fl: i32
+}
+
+export function flowc_ep_table_new() -> EpTable {
+    return EpTable {
+        pool: malloc(EP_POOL_CAP as i64),
+        plen: 0,
+        en: malloc((EP_MAX_ENUMS * EP_ENUM_W * 4) as i64) as ptr<i32>,
+        n_en: 0,
+        va: malloc((EP_MAX_VARIANTS * EP_VAR_W * 4) as i64) as ptr<i32>,
+        n_va: 0,
+        fl: malloc((EP_MAX_FIELDS * EP_FIELD_W * 4) as i64) as ptr<i32>,
+        n_fl: 0
+    }
+}
+
+export function flowc_ep_table_free(t: ptr<EpTable>) -> void {
+    free(t[0].pool)
+    free(t[0].en as ptr<u8>)
+    free(t[0].va as ptr<u8>)
+    free(t[0].fl as ptr<u8>)
+}
+
+function ep_is_ident(c: i32) -> i32 {
+    if c >= 97 and c <= 122 { return 1 }
+    if c >= 65 and c <= 90 { return 1 }
+    if c >= 48 and c <= 57 { return 1 }
+    if c == 95 { return 1 }
+    return 0
+}
+
+function ep_ident_end(src: ptr<u8>, i: i32, n: i32) -> i32 {
+    let mut k: i32 = i
+    while k < n and ep_is_ident(src[k] as i32) == 1 {
+        k = k + 1
+    }
+    return k
+}
+
+# Past spaces and tabs.
+function ep_skip_ws(src: ptr<u8>, i: i32, n: i32) -> i32 {
+    let mut k: i32 = i
+    while k < n and (src[k] == 32 or src[k] == 9) {
+        k = k + 1
+    }
+    return k
+}
+
+# Past spaces, tabs, line ends and `#` comments.
+function ep_skip_blank(src: ptr<u8>, i: i32, n: i32) -> i32 {
+    let mut k: i32 = i
+    while k < n {
+        let c: i32 = src[k] as i32
+        if c == 32 or c == 9 or c == 10 or c == 13 {
+            k = k + 1
+        } elif c == 35 {
+            while k < n and src[k] != 10 {
+                k = k + 1
+            }
+        } else {
+            return k
+        }
+    }
+    return k
+}
+
+# 1 when src[i..) spells `kw` and the next byte does not continue a name.
+function ep_at_kw(src: ptr<u8>, i: i32, n: i32, kw: string) -> i32 {
+    let kp: ptr<u8> = kw as ptr<u8>
+    let mut j: i32 = 0
+    while kp[j] != 0 {
+        if i + j >= n or src[i + j] != kp[j] {
+            return 0
+        }
+        j = j + 1
+    }
+    if i + j < n and ep_is_ident(src[i + j] as i32) == 1 {
+        return 0
+    }
+    return 1
+}
+
+# The index past the string literal that opens at src[i].
+function ep_string_end(src: ptr<u8>, i: i32, n: i32) -> i32 {
+    let mut k: i32 = i + 1
+    while k < n and src[k] != 34 and src[k] != 10 {
+        if src[k] == 92 and k + 1 < n {
+            k = k + 1
+        }
+        k = k + 1
+    }
+    if k < n and src[k] == 34 {
+        k = k + 1
+    }
+    return k
+}
+
+# The length of the character literal at src[i], or 0 when the quote there
+# opens none.
+function ep_char_len(src: ptr<u8>, i: i32, n: i32) -> i32 {
+    if i + 2 < n and src[i + 1] != 92 and src[i + 2] == 39 {
+        return 3
+    }
+    if i + 3 < n and src[i + 1] == 92 and src[i + 3] == 39 {
+        return 4
+    }
+    return 0
+}
+
+function ep_pool_add(t: ptr<EpTable>, src: ptr<u8>, s: i32, e: i32) -> i32 {
+    if t[0].plen + (e - s) >= EP_POOL_CAP {
+        return 0 - 1
+    }
+    let off: i32 = t[0].plen
+    let mut i: i32 = s
+    while i < e {
+        t[0].pool[t[0].plen] = src[i]
+        t[0].plen = t[0].plen + 1
+        i = i + 1
+    }
+    return off
+}
+
+# 1 when the pool name at (off, len) equals src[s..e).
+function ep_name_eq(t: ptr<EpTable>, off: i32, len: i32, src: ptr<u8>, s: i32, e: i32) -> i32 {
+    if e - s != len {
+        return 0
+    }
+    let mut i: i32 = 0
+    while i < len {
+        if t[0].pool[off + i] != src[s + i] {
+            return 0
+        }
+        i = i + 1
+    }
+    return 1
+}
+
+# The row of the payload enum named src[s..e), or -1.
+function ep_find_enum(t: ptr<EpTable>, src: ptr<u8>, s: i32, e: i32) -> i32 {
+    let mut k: i32 = 0
+    while k < t[0].n_en {
+        let r: i32 = k * EP_ENUM_W
+        if ep_name_eq(t, t[0].en[r], t[0].en[r + 1], src, s, e) == 1 {
+            return k
+        }
+        k = k + 1
+    }
+    return 0 - 1
+}
+
+# The row of the variant of enum k named src[s..e), or -1.
+function ep_find_variant(t: ptr<EpTable>, k: i32, src: ptr<u8>, s: i32, e: i32) -> i32 {
+    let first: i32 = t[0].en[k * EP_ENUM_W + 2]
+    let count: i32 = t[0].en[k * EP_ENUM_W + 3]
+    let mut v: i32 = first
+    while v < first + count {
+        let r: i32 = v * EP_VAR_W
+        if ep_name_eq(t, t[0].va[r], t[0].va[r + 1], src, s, e) == 1 {
+            return v
+        }
+        v = v + 1
+    }
+    return 0 - 1
+}
+
+# Read one enum declaration whose `enum` keyword is at src[kw]. Adds it to
+# the table when at least one variant has a payload, and returns the index
+# past its closing brace. Returns -1 when the declaration is left alone: a
+# plain enum, a generic one, or text the parser should report.
+function ep_scan_decl(t: ptr<EpTable>, src: ptr<u8>, decl: i32, kw: i32, n: i32, exported: i32, local: i32) -> i32 {
+    let ns: i32 = ep_skip_ws(src, kw + 4, n)
+    let ne: i32 = ep_ident_end(src, ns, n)
+    if ne == ns {
+        return 0 - 1
+    }
+    let mut j: i32 = ep_skip_ws(src, ne, n)
+    if j >= n or src[j] != 123 {
+        return 0 - 1
+    }
+    j = j + 1
+    let save_pool: i32 = t[0].plen
+    let save_va: i32 = t[0].n_va
+    let save_fl: i32 = t[0].n_fl
+    let mut payloads: i32 = 0
+    let mut ok: i32 = 1
+    let mut done: i32 = 0
+    while ok == 1 and done == 0 {
+        j = ep_skip_blank(src, j, n)
+        if j >= n {
+            ok = 0
+        } elif src[j] == 125 {
+            done = 1
+            j = j + 1
+        } else {
+            let vs: i32 = j
+            let ve: i32 = ep_ident_end(src, vs, n)
+            if ve == vs or t[0].n_va >= EP_MAX_VARIANTS {
+                ok = 0
+            } else {
+                let voff: i32 = ep_pool_add(t, src, vs, ve)
+                let first_f: i32 = t[0].n_fl
+                let mut nf: i32 = 0
+                j = ep_skip_ws(src, ve, n)
+                if j < n and src[j] == 40 {
+                    let mut depth: i32 = 1
+                    j = j + 1
+                    let mut ts: i32 = j
+                    while j < n and depth > 0 and ok == 1 {
+                        let c: i32 = src[j] as i32
+                        if c == 40 or c == 60 or c == 91 {
+                            depth = depth + 1
+                        } elif c == 41 or c == 62 or c == 93 {
+                            depth = depth - 1
+                        }
+                        if depth == 0 or (depth == 1 and c == 44) {
+                            let mut a: i32 = ep_skip_blank(src, ts, j)
+                            let mut b: i32 = j
+                            while b > a and (src[b - 1] == 32 or src[b - 1] == 9 or src[b - 1] == 10 or src[b - 1] == 13) {
+                                b = b - 1
+                            }
+                            if b > a {
+                                let toff: i32 = ep_pool_add(t, src, a, b)
+                                if toff < 0 or t[0].n_fl >= EP_MAX_FIELDS {
+                                    ok = 0
+                                } else {
+                                    t[0].fl[t[0].n_fl * EP_FIELD_W] = toff
+                                    t[0].fl[t[0].n_fl * EP_FIELD_W + 1] = b - a
+                                    t[0].n_fl = t[0].n_fl + 1
+                                    nf = nf + 1
+                                }
+                            }
+                            ts = j + 1
+                        }
+                        j = j + 1
+                    }
+                    if depth != 0 {
+                        ok = 0
+                    }
+                }
+                if voff < 0 {
+                    ok = 0
+                }
+                if ok == 1 {
+                    let r: i32 = t[0].n_va * EP_VAR_W
+                    t[0].va[r] = voff
+                    t[0].va[r + 1] = ve - vs
+                    t[0].va[r + 2] = first_f
+                    t[0].va[r + 3] = nf
+                    t[0].n_va = t[0].n_va + 1
+                    if nf > 0 {
+                        payloads = payloads + 1
+                    }
+                    j = ep_skip_blank(src, j, n)
+                    if j < n and src[j] == 44 {
+                        j = j + 1
+                    }
+                }
+            }
+        }
+    }
+    let noff: i32 = ep_pool_add(t, src, ns, ne)
+    if ok == 0 or payloads == 0 or noff < 0 or t[0].n_en >= EP_MAX_ENUMS or ep_find_enum(t, src, ns, ne) >= 0 {
+        t[0].plen = save_pool
+        t[0].n_va = save_va
+        t[0].n_fl = save_fl
+        return 0 - 1
+    }
+    let r: i32 = t[0].n_en * EP_ENUM_W
+    t[0].en[r] = noff
+    t[0].en[r + 1] = ne - ns
+    t[0].en[r + 2] = save_va
+    t[0].en[r + 3] = t[0].n_va - save_va
+    t[0].en[r + 4] = exported
+    t[0].en[r + 5] = local
+    t[0].en[r + 6] = decl
+    t[0].en[r + 7] = j
+    t[0].n_en = t[0].n_en + 1
+    return j
+}
+
+# Collect the payload enums declared in src. `local` is 1 for the file being
+# expanded and 0 for an imported one, where only exported enums count.
+# Returns how many were added.
+export function flowc_ep_scan(t: ptr<EpTable>, src: ptr<u8>, n: i32, local: i32) -> i32 {
+    let before: i32 = t[0].n_en
+    let mut i: i32 = 0
+    let mut bol: i32 = 1
+    while i < n {
+        let c: i32 = src[i] as i32
+        if c == 35 {
+            while i < n and src[i] != 10 {
+                i = i + 1
+            }
+            continue
+        }
+        if c == 34 {
+            i = ep_string_end(src, i, n)
+            bol = 0
+            continue
+        }
+        if bol == 1 and (c == 101) {
+            let mut kw: i32 = i
+            let mut exported: i32 = 0
+            if ep_at_kw(src, i, n, "export") == 1 {
+                exported = 1
+                kw = ep_skip_ws(src, i + 6, n)
+            }
+            if ep_at_kw(src, kw, n, "enum") == 1 and (local == 1 or exported == 1) {
+                let end: i32 = ep_scan_decl(t, src, i, kw, n, exported, local)
+                if end > 0 {
+                    i = end
+                    bol = 0
+                    continue
+                }
+            }
+        }
+        if c == 10 {
+            bol = 1
+        } elif c != 32 and c != 9 {
+            bol = 0
+        }
+        i = i + 1
+    }
+    return t[0].n_en - before
+}
+
+function ep_put(out: ptr<u8>, o: i32, cap: i32, c: u8) -> i32 {
+    if o < 0 or o + 1 >= cap {
+        return 0 - 1
+    }
+    out[o] = c
+    return o + 1
+}
+
+function ep_put_span(out: ptr<u8>, o: i32, cap: i32, src: ptr<u8>, s: i32, e: i32) -> i32 {
+    let mut k: i32 = o
+    let mut i: i32 = s
+    while i < e and k >= 0 {
+        k = ep_put(out, k, cap, src[i])
+        i = i + 1
+    }
+    return k
+}
+
+function ep_puts(out: ptr<u8>, o: i32, cap: i32, text: string) -> i32 {
+    let tp: ptr<u8> = text as ptr<u8>
+    let mut k: i32 = o
+    let mut i: i32 = 0
+    while tp[i] != 0 and k >= 0 {
+        k = ep_put(out, k, cap, tp[i])
+        i = i + 1
+    }
+    return k
+}
+
+function ep_put_int(out: ptr<u8>, o: i32, cap: i32, v: i32) -> i32 {
+    let mut k: i32 = o
+    if v >= 10 {
+        k = ep_put_int(out, k, cap, v / 10)
+    }
+    return ep_put(out, k, cap, (48 + v % 10) as u8)
+}
+
+function ep_put_enum_name(t: ptr<EpTable>, out: ptr<u8>, o: i32, cap: i32, k: i32) -> i32 {
+    let r: i32 = k * EP_ENUM_W
+    return ep_put_span(out, o, cap, t[0].pool, t[0].en[r], t[0].en[r] + t[0].en[r + 1])
+}
+
+function ep_put_var_name(t: ptr<EpTable>, out: ptr<u8>, o: i32, cap: i32, v: i32) -> i32 {
+    let r: i32 = v * EP_VAR_W
+    return ep_put_span(out, o, cap, t[0].pool, t[0].va[r], t[0].va[r] + t[0].va[r + 1])
+}
+
+function ep_put_field_type(t: ptr<EpTable>, out: ptr<u8>, o: i32, cap: i32, f: i32) -> i32 {
+    let r: i32 = f * EP_FIELD_W
+    return ep_put_span(out, o, cap, t[0].pool, t[0].fl[r], t[0].fl[r] + t[0].fl[r + 1])
+}
+
+# The slot name of payload f of variant v: `<Variant>_<index>`.
+function ep_put_slot(t: ptr<EpTable>, out: ptr<u8>, o: i32, cap: i32, v: i32, f: i32) -> i32 {
+    let mut k: i32 = ep_put_var_name(t, out, o, cap, v)
+    k = ep_put(out, k, cap, 95)
+    return ep_put_int(out, k, cap, f)
+}
+
+# The tag enum, the struct and the constructors of enum k, on one line.
+function ep_put_decl(t: ptr<EpTable>, out: ptr<u8>, o0: i32, cap: i32, k: i32) -> i32 {
+    let r: i32 = k * EP_ENUM_W
+    let first: i32 = t[0].en[r + 2]
+    let count: i32 = t[0].en[r + 3]
+    let exported: i32 = t[0].en[r + 4]
+    let mut o: i32 = o0
+    if exported == 1 { o = ep_puts(out, o, cap, "export ") }
+    o = ep_puts(out, o, cap, "enum ")
+    o = ep_put_enum_name(t, out, o, cap, k)
+    o = ep_puts(out, o, cap, "__Tag { ")
+    let mut v: i32 = first
+    while v < first + count {
+        if v > first { o = ep_puts(out, o, cap, ", ") }
+        o = ep_put_var_name(t, out, o, cap, v)
+        v = v + 1
+    }
+    o = ep_puts(out, o, cap, " } ")
+    if exported == 1 { o = ep_puts(out, o, cap, "export ") }
+    o = ep_puts(out, o, cap, "struct ")
+    o = ep_put_enum_name(t, out, o, cap, k)
+    o = ep_puts(out, o, cap, " { tag: ")
+    o = ep_put_enum_name(t, out, o, cap, k)
+    o = ep_puts(out, o, cap, "__Tag")
+    v = first
+    while v < first + count {
+        let ff: i32 = t[0].va[v * EP_VAR_W + 2]
+        let nf: i32 = t[0].va[v * EP_VAR_W + 3]
+        let mut f: i32 = 0
+        while f < nf {
+            o = ep_puts(out, o, cap, ", ")
+            o = ep_put_slot(t, out, o, cap, v, f)
+            o = ep_puts(out, o, cap, ": ")
+            o = ep_put_field_type(t, out, o, cap, ff + f)
+            f = f + 1
+        }
+        v = v + 1
+    }
+    o = ep_puts(out, o, cap, " }")
+    v = first
+    while v < first + count {
+        let ff: i32 = t[0].va[v * EP_VAR_W + 2]
+        let nf: i32 = t[0].va[v * EP_VAR_W + 3]
+        o = ep_put(out, o, cap, 32)
+        if exported == 1 { o = ep_puts(out, o, cap, "export ") }
+        o = ep_puts(out, o, cap, "function ")
+        o = ep_put_enum_name(t, out, o, cap, k)
+        o = ep_put(out, o, cap, 95)
+        o = ep_put_var_name(t, out, o, cap, v)
+        o = ep_put(out, o, cap, 40)
+        let mut f: i32 = 0
+        while f < nf {
+            if f > 0 { o = ep_puts(out, o, cap, ", ") }
+            o = ep_put(out, o, cap, 97)
+            o = ep_put_int(out, o, cap, f)
+            o = ep_puts(out, o, cap, ": ")
+            o = ep_put_field_type(t, out, o, cap, ff + f)
+            f = f + 1
+        }
+        o = ep_puts(out, o, cap, ") -> ")
+        o = ep_put_enum_name(t, out, o, cap, k)
+        # The value starts as zero bytes, so the slots of the other
+        # variants hold zero whatever their types are.
+        o = ep_puts(out, o, cap, " { let mut ep_e: ")
+        o = ep_put_enum_name(t, out, o, cap, k)
+        o = ep_puts(out, o, cap, " memset(&ep_e as ptr<u8>, 0, sizeof<")
+        o = ep_put_enum_name(t, out, o, cap, k)
+        o = ep_puts(out, o, cap, ">()) ep_e.tag = ")
+        o = ep_put_enum_name(t, out, o, cap, k)
+        o = ep_puts(out, o, cap, "__Tag { tag: ")
+        o = ep_put_enum_name(t, out, o, cap, k)
+        o = ep_puts(out, o, cap, "__Tag_")
+        o = ep_put_var_name(t, out, o, cap, v)
+        o = ep_puts(out, o, cap, " }")
+        f = 0
+        while f < nf {
+            o = ep_puts(out, o, cap, " ep_e.")
+            o = ep_put_slot(t, out, o, cap, v, f)
+            o = ep_puts(out, o, cap, " = a")
+            o = ep_put_int(out, o, cap, f)
+            f = f + 1
+        }
+        o = ep_puts(out, o, cap, " return ep_e }")
+        v = v + 1
+    }
+    return o
+}
+
+# The scrutinee of a match. A plain path such as `a` or `v.action` is
+# written bare, which is the form the exhaustiveness check reads. Anything
+# else is parenthesised.
+function ep_put_scrutinee(out: ptr<u8>, o: i32, cap: i32, src: ptr<u8>, s: i32, e: i32) -> i32 {
+    let mut plain: i32 = 1
+    let mut i: i32 = s
+    while i < e {
+        if ep_is_ident(src[i] as i32) == 0 and src[i] != 46 {
+            plain = 0
+        }
+        i = i + 1
+    }
+    let mut k: i32 = o
+    if plain == 0 { k = ep_put(out, k, cap, 40) }
+    k = ep_put_span(out, k, cap, src, s, e)
+    if plain == 0 { k = ep_put(out, k, cap, 41) }
+    return k
+}
+
+# The local enum whose declaration starts at src index i, or -1.
+function ep_decl_at(t: ptr<EpTable>, i: i32) -> i32 {
+    let mut k: i32 = 0
+    while k < t[0].n_en {
+        if t[0].en[k * EP_ENUM_W + 5] == 1 and t[0].en[k * EP_ENUM_W + 6] == i {
+            return k
+        }
+        k = k + 1
+    }
+    return 0 - 1
+}
+
+# When src[i] opens a pattern `(names)` or nothing, and `=>` follows, the
+# index of that `=>`. Otherwise -1.
+function ep_arrow_after(src: ptr<u8>, i: i32, n: i32) -> i32 {
+    let mut p: i32 = i
+    if p < n and src[p] == 40 {
+        while p < n and src[p] != 41 and src[p] != 10 {
+            p = p + 1
+        }
+        if p >= n or src[p] != 41 {
+            return 0 - 1
+        }
+        p = p + 1
+    }
+    p = ep_skip_ws(src, p, n)
+    if p + 1 < n and src[p] == 61 and src[p + 1] == 62 {
+        return p
+    }
+    return 0 - 1
+}
+
+# Expand the payload enums in src, in place. Declarations come from the
+# table, which the caller fills with flowc_ep_scan. Returns the new length,
+# or -1 after printing why.
+export function flowc_ep_expand_in_place(src: ptr<u8>, n: i32, cap: i32, t: ptr<EpTable>) -> i32 {
+    if t[0].n_en == 0 {
+        return n
+    }
+    let out: ptr<u8> = malloc(cap as i64)
+    if out == null {
+        return n
+    }
+    # One entry for each open `match` over a payload enum: the brace depth
+    # of its arms and the span of its scrutinee.
+    let mut m_depth: [i32; 32]
+    let mut m_ss: [i32; 32]
+    let mut m_se: [i32; 32]
+    let mut sp: i32 = 0
+    let mut depth: i32 = 0
+    let mut o: i32 = 0
+    let mut i: i32 = 0
+    let mut bad: i32 = 0
+    while i < n and o >= 0 and bad == 0 {
+        let c: i32 = src[i] as i32
+        if c == 35 {
+            while i < n and src[i] != 10 {
+                o = ep_put(out, o, cap, src[i])
+                i = i + 1
+            }
+            continue
+        }
+        if c == 34 {
+            let e: i32 = ep_string_end(src, i, n)
+            o = ep_put_span(out, o, cap, src, i, e)
+            i = e
+            continue
+        }
+        if c == 39 {
+            let len: i32 = ep_char_len(src, i, n)
+            if len > 0 {
+                o = ep_put_span(out, o, cap, src, i, i + len)
+                i = i + len
+                continue
+            }
+        }
+        if c == 123 {
+            depth = depth + 1
+            o = ep_put(out, o, cap, src[i])
+            i = i + 1
+            continue
+        }
+        if c == 125 {
+            if sp > 0 and m_depth[sp - 1] == depth {
+                sp = sp - 1
+            }
+            depth = depth - 1
+            o = ep_put(out, o, cap, src[i])
+            i = i + 1
+            continue
+        }
+        let starts_name: bool = ep_is_ident(c) == 1 and (c < 48 or c > 57) and (i == 0 or (ep_is_ident(src[i - 1] as i32) == 0 and src[i - 1] != 46))
+        if starts_name == false {
+            o = ep_put(out, o, cap, src[i])
+            i = i + 1
+            continue
+        }
+        let e: i32 = ep_ident_end(src, i, n)
+        # A declaration: write the lowered form and keep the line count.
+        if c == 101 {
+            let k: i32 = ep_decl_at(t, i)
+            if k >= 0 {
+                let end: i32 = t[0].en[k * EP_ENUM_W + 7]
+                o = ep_put_decl(t, out, o, cap, k)
+                let mut q: i32 = i
+                while q < end {
+                    if src[q] == 10 {
+                        o = ep_put(out, o, cap, 10)
+                    }
+                    q = q + 1
+                }
+                i = end
+                continue
+            }
+        }
+        # `match scrutinee {` whose first arm names a payload enum.
+        if e - i == 5 and ep_at_kw(src, i, n, "match") == 1 {
+            let mut j: i32 = e
+            let mut pd: i32 = 0
+            let mut lb: i32 = 0 - 1
+            while j < n and lb < 0 and src[j] != 10 {
+                let ch: i32 = src[j] as i32
+                if ch == 40 or ch == 91 {
+                    pd = pd + 1
+                } elif ch == 41 or ch == 93 {
+                    pd = pd - 1
+                } elif ch == 123 and pd == 0 {
+                    lb = j
+                }
+                j = j + 1
+            }
+            if lb > 0 {
+                let a: i32 = ep_skip_blank(src, lb + 1, n)
+                let ae: i32 = ep_ident_end(src, a, n)
+                if ae > a and ae < n and src[ae] == 46 and ep_find_enum(t, src, a, ae) >= 0 {
+                    if sp >= EP_MATCH_DEPTH {
+                        puts("flowc: match over an enum with payloads is nested too deep")
+                        bad = 1
+                        continue
+                    }
+                    let ss: i32 = ep_skip_ws(src, e, lb)
+                    let mut se: i32 = lb
+                    while se > ss and (src[se - 1] == 32 or src[se - 1] == 9) {
+                        se = se - 1
+                    }
+                    o = ep_puts(out, o, cap, "match ")
+                    o = ep_put_scrutinee(out, o, cap, src, ss, se)
+                    o = ep_puts(out, o, cap, ".tag.tag {")
+                    depth = depth + 1
+                    m_depth[sp] = depth
+                    m_ss[sp] = ss
+                    m_se[sp] = se
+                    sp = sp + 1
+                    i = lb + 1
+                    continue
+                }
+            }
+            o = ep_put_span(out, o, cap, src, i, e)
+            i = e
+            continue
+        }
+        let k: i32 = ep_find_enum(t, src, i, e)
+        if k < 0 or e >= n or src[e] != 46 {
+            o = ep_put_span(out, o, cap, src, i, e)
+            i = e
+            continue
+        }
+        let vs: i32 = e + 1
+        let ve: i32 = ep_ident_end(src, vs, n)
+        let v: i32 = ep_find_variant(t, k, src, vs, ve)
+        if v < 0 {
+            o = ep_put_span(out, o, cap, src, i, e)
+            i = e
+            continue
+        }
+        let nf: i32 = t[0].va[v * EP_VAR_W + 3]
+        let arrow: i32 = ep_arrow_after(src, ve, n)
+        if arrow >= 0 and sp > 0 and m_depth[sp - 1] == depth {
+            # An arm: `Enum.Variant(a, b) => {` matches the tag and binds
+            # each name to its slot of the scrutinee.
+            let body: i32 = ep_skip_blank(src, arrow + 2, n)
+            if body >= n or src[body] != 123 {
+                puts("flowc: a match arm over an enum with payloads needs a block: Enum.Variant(x) => { ... }")
+                bad = 1
+                continue
+            }
+            o = ep_put_enum_name(t, out, o, cap, k)
+            o = ep_puts(out, o, cap, "__Tag_")
+            o = ep_put_var_name(t, out, o, cap, v)
+            o = ep_puts(out, o, cap, " => {")
+            depth = depth + 1
+            let mut f: i32 = 0
+            if src[ve] == 40 {
+                let mut p: i32 = ve + 1
+                while p < arrow and src[p] != 41 {
+                    let bs: i32 = ep_skip_ws(src, p, arrow)
+                    let be: i32 = ep_ident_end(src, bs, arrow)
+                    if be == bs or f >= nf {
+                        f = nf + 1
+                        p = arrow
+                    } else {
+                        if (be - bs == 1 and src[bs] == 95) == false {
+                            o = ep_puts(out, o, cap, " let ")
+                            o = ep_put_span(out, o, cap, src, bs, be)
+                            o = ep_puts(out, o, cap, ": ")
+                            o = ep_put_field_type(t, out, o, cap, t[0].va[v * EP_VAR_W + 2] + f)
+                            o = ep_puts(out, o, cap, " = ")
+                            o = ep_put_scrutinee(out, o, cap, src, m_ss[sp - 1], m_se[sp - 1])
+                            o = ep_put(out, o, cap, 46)
+                            o = ep_put_slot(t, out, o, cap, v, f)
+                        }
+                        f = f + 1
+                        p = ep_skip_ws(src, be, arrow)
+                        if p < arrow and src[p] == 44 {
+                            p = p + 1
+                        }
+                    }
+                }
+            }
+            if f != nf {
+                puts("flowc: a match arm must bind one name (or `_`) for each payload of its variant")
+                bad = 1
+                continue
+            }
+            o = ep_put(out, o, cap, 32)
+            i = body + 1
+            continue
+        }
+        # A value: `Enum.Variant(args)` calls the constructor, and a variant
+        # with no payload needs no parentheses.
+        o = ep_put_enum_name(t, out, o, cap, k)
+        o = ep_put(out, o, cap, 95)
+        o = ep_put_var_name(t, out, o, cap, v)
+        if nf == 0 and (ve >= n or src[ve] != 40) {
+            o = ep_puts(out, o, cap, "()")
+        }
+        i = ve
+    }
+    if bad == 1 {
+        free(out)
+        return 0 - 1
+    }
+    if o < 0 {
+        free(out)
+        puts("flowc: enum payload expansion overflowed the source buffer")
+        return 0 - 1
+    }
+    let mut z: i32 = 0
+    while z < o {
+        src[z] = out[z]
+        z = z + 1
+    }
+    src[o] = 0
+    free(out)
+    return o
+}
+
+# Keep only the enums whose variants the file writes as `Enum.Variant`.
+# Programs older than this lowering declare `enum Option_i32 { Some(i32),
+# None }` and use it as a plain tag enum (`Option_i32 { tag: Option_i32_Some }`).
+# Such a file never writes the dotted form, so its enums are left as they
+# were.
+function ep_keep_used(t: ptr<EpTable>, src: ptr<u8>, n: i32) -> void {
+    let used: ptr<u8> = malloc(EP_MAX_ENUMS as i64)
+    let mut k: i32 = 0
+    while k < EP_MAX_ENUMS {
+        used[k] = 0
+        k = k + 1
+    }
+    let mut i: i32 = 0
+    while i < n {
+        let c: i32 = src[i] as i32
+        if c == 35 {
+            while i < n and src[i] != 10 {
+                i = i + 1
+            }
+        } elif c == 34 {
+            i = ep_string_end(src, i, n)
+        } elif ep_is_ident(c) == 1 and (i == 0 or (ep_is_ident(src[i - 1] as i32) == 0 and src[i - 1] != 46)) {
+            let e: i32 = ep_ident_end(src, i, n)
+            if e < n and src[e] == 46 {
+                let en: i32 = ep_find_enum(t, src, i, e)
+                if en >= 0 and ep_find_variant(t, en, src, e + 1, ep_ident_end(src, e + 1, n)) >= 0 {
+                    used[en] = 1
+                }
+            }
+            i = e
+        } else {
+            i = i + 1
+        }
+    }
+    let mut w: i32 = 0
+    k = 0
+    while k < t[0].n_en {
+        if used[k] == 1 {
+            let mut f: i32 = 0
+            while f < EP_ENUM_W {
+                t[0].en[w * EP_ENUM_W + f] = t[0].en[k * EP_ENUM_W + f]
+                f = f + 1
+            }
+            w = w + 1
+        }
+        k = k + 1
+    }
+    t[0].n_en = w
+    free(used)
+}
+
+# Expand a file that declares its own payload enums and imports none.
+export function flowc_ep_expand_local_in_place(src: ptr<u8>, n: i32, cap: i32) -> i32 {
+    # Nothing to do unless some `enum` gives a variant a payload. The scan
+    # is the test: a table with no rows returns the source untouched.
+    let mut found: i32 = 0
+    let mut i: i32 = 0
+    while i + 4 < n and found == 0 {
+        if src[i] == 101 and src[i + 1] == 110 and src[i + 2] == 117 and src[i + 3] == 109 and src[i + 4] == 32 {
+            found = 1
+        }
+        i = i + 1
+    }
+    if found == 0 {
+        return n
+    }
+    let mut t: EpTable = flowc_ep_table_new()
+    flowc_ep_scan(&t, src, n, 1)
+    ep_keep_used(&t, src, n)
+    let m: i32 = flowc_ep_expand_in_place(src, n, cap, &t)
+    flowc_ep_table_free(&t)
+    return m
+}

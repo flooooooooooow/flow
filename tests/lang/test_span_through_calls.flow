@@ -1,0 +1,59 @@
+# A span may pass through functions and come back out, as long as the
+# storage it views is still alive. These functions are all sound, and the
+# check that rejects a local's span returned through a call
+# (tests/scripts/span_escape_through_calls.flow) must leave them alone.
+
+extern {
+    function malloc(n: i64) -> ptr<u8>
+}
+
+function longer(x: span<u8>, y: span<u8>) -> span<u8> {
+    return if x.len >= y.len { x } else { y }
+}
+
+function tail(xs: span<u8>) -> span<u8> {
+    return xs[1..xs.len]
+}
+
+# Returns heap storage, whatever it is given.
+function heap_copy(xs: span<u8>) -> span<u8> {
+    let p: ptr<u8> = malloc(xs.len as i64)
+    let mut i: i32 = 0
+    while i < xs.len {
+        p[i] = xs[i]
+        i = i + 1
+    }
+    return p[0..xs.len]
+}
+
+# A parameter's span may go back out.
+function pick(a: span<u8>, b: span<u8>) -> span<u8> {
+    return longer(tail(a), b)
+}
+
+# A local's span is copied to the heap before it leaves.
+function copied() -> span<u8> {
+    let mut a: [u8; 3] = [1, 2, 3]
+    let mut b: [u8; 2] = [4, 5]
+    return heap_copy(longer(a[0..3], b[0..2]))
+}
+
+# A local's span used and not returned.
+function total() -> i32 {
+    let mut a: [u8; 3] = [1, 2, 3]
+    let mut b: [u8; 2] = [4, 5]
+    let s: span<u8> = longer(a[0..3], b[0..2])
+    let t: span<u8> = tail(s)
+    return (s[0] as i32) + (t[0] as i32)
+}
+
+function main() -> i32 {
+    if total() != 3 { return 1 }
+    let c: span<u8> = copied()
+    if c.len != 3 or c[2] != 3 { return 2 }
+    let mut a: [u8; 3] = [7, 8, 9]
+    let mut b: [u8; 1] = [1]
+    let p: span<u8> = pick(a[0..3], b[0..1])
+    if p.len != 2 or p[0] != 8 { return 3 }
+    return 0
+}

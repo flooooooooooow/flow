@@ -1,27 +1,52 @@
 # Autodiff
 
-FLOW currently supports **automatic differentiation as library code**. There is no compiler pass for it yet.
+<!-- Retained fragment URLs for earlier editions. -->
+<a id="1-c-code-generator-flow-tool-grad-c"></a>
+<a id="2-flow-code-generator-flow-tool-grad-flow"></a>
+<a id="nn-stdlib-libstdlibnnflow"></a>
+<a id="why-reverse-mode-isnt-a-full-tape-yet"></a>
+
+Flow provides dual numbers in [autodiff.flow](../../lib/stdlib/autodiff.flow),
+local reverse-mode derivatives in
+[autodiff_reverse.flow](../../lib/stdlib/autodiff_reverse.flow), and a
+[gradient code-generation tool](../../scripts/tools/grad/).
 
 ## What exists today
 
-- **Forward mode (dual numbers)**: `lib/stdlib/autodiff.flow`
-  - Best when you have **few parameters**
-  - Demo: `examples/autodiff_demo.flow`
-  - NN training (slow but simple): `examples/neural_network.flow`
+| Approach | Interface | Use |
+|---|---|---|
+| Forward mode | `Dual`, `dual_var`, `dual_const`, and dual arithmetic | Propagate a derivative through a calculation |
+| Local reverse-mode helpers | Operations return a value and local input derivatives | Assemble backpropagation explicitly |
+| Gradient code generation | `flow tool grad c` and `flow tool grad flow` | Generate derivatives for supported scalar functions |
 
-- **Reverse-mode helpers (local gradients)**: `lib/stdlib/autodiff_reverse.flow`
-  - Best when you have **many parameters**
-  - This is not a tape engine yet; it provides primitives like `op_sigmoid` returning value + local derivative.
-  - Demo: `examples/neural_network_backprop.flow`
+The local reverse-mode helpers require the caller to accumulate gradients.
+They do not provide an automatic tape for arbitrary Flow programs. The gradient
+code generator has its own supported input surface.
 
-## Gradient Codegen Tools
+## Forward mode
 
-A prototype tool, `scripts/tools/grad` (written in Flow), can **auto-generate
-gradient code** from a scalar loss function. It has two output modes.
+Start with the [autodiff exercise](../tutorials/autodiff-basics.md).
+[dual_ops.flow](../../examples/ml/autodiff/dual_ops.flow) shows the library in use.
+A seed derivative of one differentiates with respect to that input; constants
+have a seed derivative of zero.
 
-### 1. C code generator (`flow tool grad c`)
+The [generated API reference](stdlib-api.md) lists signatures. For the product
+rule and the definition of `Dual`, read
+[autodiff.flow](../../lib/stdlib/autodiff.flow).
 
-Generates C code that computes value + gradients using a reverse-mode tape:
+## Reverse-mode helpers
+
+Operations such as `op_mul` return local derivatives with respect to their
+inputs. See [neural_network_backprop.flow](../../examples/ml/autodiff/neural_network_backprop.flow)
+for explicit backpropagation and
+[nn_gradcheck.flow](../../examples/ml/autodiff/nn_gradcheck.flow) for a gradient check.
+
+## Gradient codegen tools
+
+The [grad tool](../../scripts/tools/grad/) generates derivative code from a
+scalar loss function. Its examples and implementation define supported input.
+
+From the repository root:
 
 ```bash
 ./flow tool grad c scripts/tools/grad/demo.flow f > build/grad_demo.c
@@ -29,28 +54,20 @@ clang -O2 build/grad_demo.c -lm -o build/grad_demo
 ./build/grad_demo 1.0 2.0
 ```
 
-Supports: `sin`, `cos`, `exp`, `log`, `sqrt`, `sigmoid`, `let` bindings.
+For generated Flow code, inspect
+[nn_xor_loss_clean.flow](../../lib/stdlib/nn_xor_loss_clean.flow),
+[its generated gradients](../../lib/stdlib/nn_xor_loss_clean_grad.flow), and
+[the wrapper](../../lib/stdlib/nn_autogen.flow).
 
-### 2. FLOW code generator (`flow tool grad flow`)
+## Neural networks
 
-Generates **FLOW code** with a gradient struct and function:
+[nn.flow](../../lib/stdlib/nn.flow) provides fixed-shape networks and manual
+backpropagation. Compare [mlp_xor.flow](../../examples/ml/models/mlp_xor.flow)
+with [mlp_xor_from_scratch.flow](../../examples/ml/models/mlp_xor_from_scratch.flow).
+For the broader reading path, see
+[Numerics and machine learning](../guides/ml.md).
 
-```bash
-./flow tool grad flow lib/stdlib/nn_xor_loss_clean.flow xor_loss_clean > lib/stdlib/nn_xor_loss_clean_grad.flow
-```
-
-Supports:
-- All the above primitives
-- **Multi-arg function calls** (inlined automatically)
-
-The generated code can be imported and used for NN training:
-- Input loss: `lib/stdlib/nn_xor_loss_clean.flow`
-- Generated grads: `lib/stdlib/nn_xor_loss_clean_grad.flow`
-- Wrapper: `lib/stdlib/nn_autogen.flow`
-- Training demo (tourist): `examples/ml/models/mlp_xor.flow`
-- Hand-backprop twin: `examples/ml/models/mlp_xor_from_scratch.flow`
-
-### 3. Loops over fixed-size arrays (`--wrt` and `--max-tape`)
+## 3. Loops over fixed-size arrays (`--wrt` and `--max-tape`)
 
 ```bash
 ./flow tool grad flow loss.flow loss --wrt w --max-tape > loss_grad.flow
@@ -138,27 +155,3 @@ arguments, because a comparison on a trainable value is refused). It compares
 the tape gradient with `stable_kl_logits_grad` from `lib/stdlib/stable_kl.flow`
 and with central finite differences of `stable_kl_logits`, for both logit
 vectors, on shifted logits.
-
-## NN stdlib (`lib/stdlib/nn.flow`)
-
-Provides fixed-shape MLP structs with manual backprop:
-
-- **Net2x2x1**: 2 inputs → 2 hidden → 1 output
-- **Net2x4x1**: 2 inputs → 4 hidden → 1 output
-- **Net2x8x1**: 2 inputs → 8 hidden → 1 output
-
-Each includes: `_predict`, `_loss_xor`, `_grads_xor`, `_step`, and gradient checking (`net2x2x1_gradcheck_xor`).
-
-Examples:
-- `examples/nn_xor.flow` (2x2x1)
-- `examples/nn_xor_2x4.flow` (2x4x1)
-- `examples/nn_xor_2x8.flow` (2x8x1)
-- `examples/nn_gradcheck.flow` (numerical gradient verification)
-
-## Why reverse-mode isn't a full tape yet
-
-A true tape-based reverse-mode needs:
-- ergonomic array/struct mutation for tape storage
-- a real semantic/type pass (so we can transform code safely)
-
-See `docs/STRUCTURAL_GAPS.md` for the "IR + typechecker" path that unlocks this.
