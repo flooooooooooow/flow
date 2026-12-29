@@ -423,7 +423,7 @@ function main(argc: i32, argv: ptr<string>) -> i32 {
         t1 = now_us()
         t2 = t1
         # `flow jit` in raw mode: the program's own output and exit status.
-        let jit: string = "FLOW_JIT_RAW=1 " + pr_quote(repo + "/flow") + " jit " + pr_quote(path)
+        let jit: string = "FLOW_JIT_RAW=1 " + pr_quote(repo + "/flow") + " jit --backend=mlir " + pr_quote(path)
         rc = run_status(jit + " >" + pr_quote(outf) + " 2>" + pr_quote(errf))
     }
     let t3: i64 = now_us()
