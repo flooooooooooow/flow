@@ -1,0 +1,101 @@
+# `defer { }` holds any statements: a let, an assignment, an if, a loop.
+# The block runs when the scope ends, on every way out, and it reads the
+# locals as they are then. `return` cannot leave it, and `break` and
+# `continue` need a loop that starts inside it.
+
+let mut log: i32 = 0
+
+function note(d: i32) -> void {
+    log = log * 10 + d
+}
+
+# A let and an if inside the block, run at a normal end.
+function plain(n: i32) -> i32 {
+    let mut total: i32 = 0
+    defer {
+        let doubled: i32 = total * 2
+        if doubled > 10 {
+            note(9)
+        } else {
+            note(1)
+        }
+    }
+    total = n
+    return total
+}
+
+# The block runs on an early return as well, after the returned value is
+# worked out, and before an earlier defer.
+function early(stop: bool) -> i32 {
+    defer note(7)
+    let mut steps: i32 = 0
+    defer {
+        steps = steps + 1
+        note(steps)
+    }
+    if stop {
+        return 5
+    }
+    steps = 3
+    return 6
+}
+
+# A loop inside the block, with a break and a continue of its own.
+function looped() -> i32 {
+    let mut sum: i32 = 0
+    defer {
+        let mut i: i32 = 0
+        while i < 10 {
+            i = i + 1
+            if i == 2 { continue }
+            if i > 4 { break }
+            sum = sum + i
+        }
+        note(sum)
+    }
+    return 0
+}
+
+# A block in a loop body runs each time round, and on break.
+function each_round() -> i32 {
+    let mut seen: i32 = 0
+    for i in 0 to 5 {
+        defer {
+            let step: i32 = 1
+            seen = seen + step
+        }
+        if i == 2 { break }
+    }
+    return seen
+}
+
+# A block of calls only is unchanged: first to last.
+function calls_only() -> void {
+    defer {
+        note(1)
+        note(2)
+    }
+    note(3)
+}
+
+function main() -> i32 {
+    log = 0
+    if plain(3) != 3 or log != 1 { return 1 }
+    log = 0
+    if plain(8) != 8 or log != 9 { return 2 }
+
+    log = 0
+    if early(true) != 5 or log != 17 { return 3 }
+    log = 0
+    if early(false) != 6 or log != 47 { return 4 }
+
+    log = 0
+    if looped() != 0 or log != 8 { return 5 }
+
+    if each_round() != 3 { return 6 }
+
+    log = 0
+    calls_only()
+    if log != 312 { return 7 }
+    return 0
+}
