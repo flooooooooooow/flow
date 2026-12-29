@@ -84,10 +84,10 @@ questions are in [Questions.md](../../docs/project/Questions.md).
 | --- | --- |
 | `@derive(http.Api)` on a `service` | `@derive(Url)` on a struct that holds the path fields |
 | `type Month = u8 where ...` rejects `quarter(13)` at compile time | A `distinct type` with a checked constructor. The literal is accepted, and the `match` keeps a `default` |
-| `Option<T>`, `let .Some(d) = ... else` | `enum Option<T> { None, Some(T) }` declared in the file, read with a `match`. The standard library has no `Option` yet |
+| `Option<T>`, `let .Some(d) = ... else` | `enum Option<T> { None, Some(T) }` declared in the file, and `let Option.Some(d) = ... else { }`. The standard library has no generic `Option` yet |
 | `all { }`, `race { }`, `race_ok { }`, `scope { fork { } }` | `tasks_run` with a rule. A task is a plan the runner executes |
 | `layer` with fields and parameters | A `capability` with its state in module statics |
-| `fails { IoError }` with `?` | `enum Result<T, E>` declared in the file, read with a `match`. There is no `?` yet |
+| `fails { IoError }` with `?` | `enum Result<T, E>` declared in the file. `?` reads an `Ok` and returns an `Err`. An effect row has no `fails` clause |
 | `test "..." (seed, random)` with shrinking | `prop_check` from `lib/stdlib/proptest.flow`, with `@derive(Draw, Show)` on the enum |
 | `std.simd.u8x32` | `U8x32` from `lib/stdlib/simd.flow`: fixed 32-byte loops that clang compiles to vector compares. Blood's is a vector type in the language |
 | `-> view str` with a lifetime check | The view is returned. The check is absent |

@@ -1,0 +1,64 @@
+# `?` on an enum: `Ok(x)` and `Some(x)` are the variants it reads.
+#
+# `half(n)?` is the value of an `Ok`, or returns the `Err` from the function.
+# The function has to return the same enum type. `first_even(a, b)?` does the
+# same for an `Option`, returning `None`.
+
+enum Result<T, E> { Ok(T), Err(E) }
+enum Option<T> { None, Some(T) }
+enum Parse { Ok(i32), Err(string) }
+let mut calls: i32 = 0
+function half(n: i32) -> Result<i32, string> {
+    calls = calls + 1
+    if n % 2 != 0 { return Result.Err("odd") }
+    return Result.Ok(n / 2)
+}
+function quarter(n: i32) -> Result<i32, string> {
+    let h: i32 = half(n)?
+    return half(h)
+}
+function eighth(n: i32) -> Result<i32, string> {
+    return Result.Ok(half(half(half(n)?)?)?)
+}
+function first_even(a: i32, b: i32) -> Option<i32> {
+    if a % 2 == 0 { return Option.Some(a) }
+    if b % 2 == 0 { return Option.Some(b) }
+    return Option.None
+}
+function doubled(a: i32, b: i32) -> Option<i32> {
+    let v: i32 = first_even(a, b)?
+    return Option.Some(v * 2)
+}
+function digits(n: i32) -> Parse {
+    if n < 0 { return Parse.Err("negative") }
+    return Parse.Ok(n * 10)
+}
+function plus_one(n: i32) -> Parse {
+    let v: i32 = digits(n)?
+    return Parse.Ok(v + 1)
+}
+function main() -> i32 {
+    let Result.Ok(q) = quarter(12) else { return 1 }
+    if q != 3 { return 2 }
+    calls = 0
+    match quarter(6) {
+        Result.Ok(v) => { return 3 }
+        Result.Err(why) => { if strcmp(why, "odd") != 0 { return 4 } }
+    }
+    if calls != 2 { return 5 }
+    let Result.Ok(e) = eighth(40) else { return 6 }
+    if e != 5 { return 7 }
+    calls = 0
+    let failed: Result<i32, string> = eighth(7)
+    if failed.is_ok or calls != 1 { return 8 }
+    let Option.Some(d) = doubled(3, 8) else { return 9 }
+    if d != 16 { return 10 }
+    if doubled(3, 5) != Option.None { return 11 }
+    let Parse.Ok(p) = plus_one(4) else { return 12 }
+    if p != 41 { return 13 }
+    match plus_one(0 - 1) {
+        Parse.Ok(v) => { return 14 }
+        Parse.Err(why) => { if strcmp(why, "negative") != 0 { return 15 } }
+    }
+    return 0
+}

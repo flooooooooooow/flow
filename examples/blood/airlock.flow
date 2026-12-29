@@ -36,15 +36,11 @@ function advance(door: Door, other: Door, interlock: bool) -> Option<Door> {
 
 function next(m: Airlock, s: State, a: Action) -> Option<State> {
     if a == Action.Inner {
-        match advance(s.inner, s.outer, m.interlock) {
-            Option.Some(d) => { return Option.Some(State { inner: d, outer: s.outer }) }
-            Option.None => { return Option.None }
-        }
+        let Option.Some(d) = advance(s.inner, s.outer, m.interlock) else { return Option.None }
+        return Option.Some(State { inner: d, outer: s.outer })
     }
-    match advance(s.outer, s.inner, m.interlock) {
-        Option.Some(d) => { return Option.Some(State { inner: s.inner, outer: d }) }
-        Option.None => { return Option.None }
-    }
+    let Option.Some(d) = advance(s.outer, s.inner, m.interlock) else { return Option.None }
+    return Option.Some(State { inner: s.inner, outer: d })
 }
 
 # The checker holds a state as a number: two doors, three positions each.
@@ -65,10 +61,8 @@ function both_open(code: i64) -> i32 {
 
 function explore(lock: Airlock) -> McReport {
     let step: (i64, i32) -> i64 = |code: i64, a: i32| -> i64 {
-        match next(lock, decode(code), Action { tag: a }) {
-            Option.Some(s) => { return encode(s) }
-            Option.None => { return 0 - 1 }
-        }
+        let Option.Some(s) = next(lock, decode(code), Action { tag: a }) else { return 0 - 1 }
+        return encode(s)
     }
     return mc_explore(encode(State { inner: Door.Shut, outer: Door.Shut }), 2, 9, step, both_open)
 }

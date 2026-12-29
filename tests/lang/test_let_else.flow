@@ -1,0 +1,59 @@
+# `let Enum.Variant(x) = value else { ... }`.
+#
+# The value is read once. When it is another variant the else block runs,
+# and the block has to leave: return, break or continue. Otherwise the names
+# are bound for the rest of the scope.
+
+enum Door { Shut, Cleared, Open }
+enum Option<T> { None, Some(T) }
+enum Shape { Dot, Box(i32, i32) }
+struct State { inner: Door, outer: Door }
+
+function advance(door: Door, other: Door) -> Option<Door> {
+    if door == Door.Shut and other == Door.Open { return Option.None }
+    if door == Door.Shut { return Option.Some(Door.Cleared) }
+    if door == Door.Cleared { return Option.Some(Door.Open) }
+    return Option.Some(Door.Shut)
+}
+
+function next(s: State, inner: bool) -> Option<State> {
+    if inner {
+        let Option.Some(d) = advance(s.inner, s.outer) else { return Option.None }
+        return Option.Some(State { inner: d, outer: s.outer })
+    }
+    let Option.Some(d) = advance(s.outer, s.inner) else { return Option.None }
+    return Option.Some(State { inner: s.inner, outer: d })
+}
+
+function area(s: Shape) -> i32 {
+    let Shape.Box(w, h) = s else { return 0 }
+    return w * h
+}
+
+function pick(i: i32) -> Shape {
+    if i % 2 == 0 { return Shape.Box(i, 1) }
+    return Shape.Dot
+}
+
+function is_open(d: Door) -> bool {
+    let Door.Open = d else { return false }
+    return true
+}
+
+function main() -> i32 {
+    let Option.Some(a) = next(State { inner: Door.Shut, outer: Door.Shut }, true) else { return 1 }
+    if a.inner != Door.Cleared { return 2 }
+    let Option.Some(b) = next(a, false) else { return 3 }
+    if b.outer != Door.Cleared { return 4 }
+    let blocked: Option<State> = next(State { inner: Door.Shut, outer: Door.Open }, true)
+    if blocked != Option.None { return 5 }
+    if area(Shape.Box(3, 4)) != 12 or area(Shape.Dot) != 0 { return 6 }
+    if !is_open(Door.Open) or is_open(Door.Shut) { return 7 }
+    let mut total: i32 = 0
+    for i in 0 to 4 {
+        let Shape.Box(w, _) = pick(i) else { continue }
+        total = total + w
+    }
+    if total != 2 { return 8 }
+    return 0
+}
