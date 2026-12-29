@@ -2930,7 +2930,7 @@ function flowc_parse_stmt_inner(p: ptr<Parser>) -> i32 {
         let mut val: i32 = AST_NONE
         let k: i32 = p[0].cur.kind
         let mut is_expr: i32 = 0
-        if k == TOK_INT or k == TOK_FLOAT or k == TOK_STRING or k == TOK_IDENT or k == TOK_LPAREN or k == TOK_LBRACK or k == TOK_BAR {
+        if k == TOK_INT or k == TOK_FLOAT or k == TOK_STRING or k == TOK_IDENT or k == TOK_LPAREN or k == TOK_LBRACK or k == TOK_BAR or k == TOK_BARBAR {
             is_expr = 1
         }
         if k == TOK_BANG or k == TOK_MINUS or k == TOK_AMP or k == TOK_TILDE or k == TOK_STAR {
