@@ -298,6 +298,33 @@ export function sem_rg_op(on: i32) {
     sem_rg_in_op = on
 }
 
+# The walk did something no record can hold.
+export function sem_rg_spoil() {
+    if sem_rg_rec != 0 {
+        sem_rg_taint = 1
+    }
+}
+
+# The module and node of the function being walked or replayed. A record
+# holds a node as its distance from this one: the distance depends on the
+# function's own text, and the node itself moves when a function above it
+# changes.
+let mut sem_ru_at_mod: i32 = 0
+let mut sem_ru_at_node: i32 = 0
+
+export function sem_ru_at(mod: i32, node: i32) {
+    sem_ru_at_mod = mod
+    sem_ru_at_node = node
+}
+
+export function sem_ru_at_mod_get() -> i32 {
+    return sem_ru_at_mod
+}
+
+export function sem_ru_at_node_get() -> i32 {
+    return sem_ru_at_node
+}
+
 function sem_rg_write(p: ptr<void>) {
     if sem_rg_rec == 0 {
         return

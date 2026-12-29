@@ -100,6 +100,63 @@ function check_reuse() -> i32 {
     return T_PASS
 }
 
+# A program whose error comes from a whole-program pass over the sites
+# where a local's storage is passed to a reference parameter. `tick` has
+# such a site, and `pad_body` is the body of a function above it.
+function borrow_text(pad_body: string) -> string {
+    let mut s: string = "let mut kept: ptr<i32> = null\n\n"
+    s = s + "function pad() -> i32 {\n" + pad_body + "}\n\n"
+    s = s + "function keep(p: ptr<i32>) {\n    kept = p\n}\n\n"
+    s = s + "function tick() -> i32 {\n    let mut scratch: array<i32, 4> = [0; 4]\n    keep(scratch)\n    return 0\n}\n\n"
+    s = s + "function main() -> i32 {\n    return tick() + pad() - 1\n}\n"
+    return s
+}
+
+# The record of `tick` holds its site as a distance from the function, so
+# the reused check reports the line the site is on after `pad` grows.
+function borrow_sites() -> i32 {
+    if t_need_cc() != T_PASS {
+        return T_SKIP
+    }
+    let host: string = host_bin()
+    if s_len(host) == 0 or not is_file(host) {
+        outln("flowc_host did not print a binary")
+        return T_FAIL
+    }
+    let dir: string = t_tmp() + "/check_reuse_sites"
+    let _m: bool = mkdir_p(dir + "/cache")
+    let escape: string = "local `scratch` is passed to parameter of 'keep', which escapes to a static/global scope"
+    let _a: bool = write_text(dir + "/main.flow", borrow_text("    return 1\n"))
+
+    # Cold: all four are recorded, `tick` with its site.
+    let _r1: i32 = compile(host, dir, "1")
+    if not a_contains(both(), "check reuse: reused=0 checked=4 unrecorded=0 stale=0") { outln(both()) return T_FAIL }
+    if not a_contains(both(), escape + " at line 13, column 5") { outln(both()) return T_FAIL }
+
+    # Warm: the error comes from the record.
+    let _r2: i32 = compile(host, dir, "1")
+    if not a_contains(both(), "check reuse: reused=4 checked=0 unrecorded=0 stale=0") { outln(both()) return T_FAIL }
+    if not a_contains(both(), escape + " at line 13, column 5") { outln(both()) return T_FAIL }
+
+    # Verify: a fresh check of each function writes what its record holds.
+    let _r3: i32 = compile(host, dir, "verify")
+    if not a_contains(both(), "check reuse: reused=0 checked=4 unrecorded=0 stale=0") { outln(both()) return T_FAIL }
+
+    # `pad` grows by two lines. `tick` is reused and its site is two lines
+    # further down.
+    let _b: bool = write_text(dir + "/main.flow", borrow_text("    let a: i32 = 1\n    let b: i32 = 0\n    return a + b\n"))
+    let _r4: i32 = compile(host, dir, "1")
+    let with_reuse: string = both()
+    if not a_contains(with_reuse, "check reuse: reused=3 checked=1 unrecorded=0 stale=0") { outln(with_reuse) return T_FAIL }
+    if not a_contains(with_reuse, escape + " at line 15, column 5") { outln(with_reuse) return T_FAIL }
+
+    # The same program with reuse off gives the same diagnostic line.
+    let _r5: i32 = compile(host, dir, "")
+    let without: string = both()
+    if not a_eq(s_first_line(with_reuse, "error:"), s_first_line(without, "error:"), "the diagnostic with reuse and without") { return T_FAIL }
+    return T_PASS
+}
+
 # The first line of `text` that holds `needle`, or "".
 function s_first_line(text: string, needle: string) -> string {
     let n: i32 = s_len(text)
@@ -122,6 +179,8 @@ function main() -> i32 {
     t_begin("check_reuse")
     t_start()
     t_end("reuse_keeps_whole_program_errors", check_reuse())
+    t_start()
+    t_end("reuse_moves_a_borrow_site_with_its_function", borrow_sites())
     t_done()
     return 0
 }

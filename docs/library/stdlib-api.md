@@ -1898,6 +1898,17 @@ gfx: explicit native graphics API (macOS / Linux SDL2 / Windows)  Backend: runti
 | `gfx_text_ex` | `(g: Gfx, x: i32, baseline: i32, text: string, size: i32, rgb: i32, style: i32) -> i32` | System-font text on a baseline, size in pixels, colour 0xRRGGBB and TEXT_* style, returning its width. |
 | `gfx_text_width` | `(g: Gfx, text: string, size: i32, style: i32) -> i32` | Width in pixels that gfx_text_ex would advance, without drawing. |
 
+### `gfx_gpu.flow`
+
+gfx_gpu: the GPU present of a native gfx window (macOS)  A program that draws its frame on the CPU and hands it over with gfx_blit_rgb
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `gfx_present_gpu` | `(g: Gfx, on: bool) -> bool` | Present on the GPU: full-size frames from gfx_blit_rgb in a gfx_open_hidpi window go to the screen through the window's own Metal present, with what was drawn over them as an overlay, in place of the CPU copy. True when it is in place. False when the platform has no such path (it is macOS only), there |
+| `gfx_gpu_frames` | `(g: Gfx) -> i32` | Frames the GPU present has put on screen since the program started. |
+
 ### `gif.flow`
 
 GIF89a animated encoder, pure Flow. Writes an infinite-loop animation with a fixed 256-color global palette and correct GIF-variant LZW compression. Only libc file I/O and malloc/free cross the FFI line.
