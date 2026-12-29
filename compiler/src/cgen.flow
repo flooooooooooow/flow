@@ -4494,6 +4494,12 @@ function flowc_cgen_find_struct(arena: AstArena, src: ptr<u8>, start: i32, end: 
     if end <= start {
         return AST_NONE
     }
+    # The index gives the first struct of that name in arena order, which is
+    # what the scan below returns.
+    let ix: ptr<AstIndex> = flowc_ast_ix(arena, src)
+    if ix != null and start >= 0 {
+        return flowc_ast_ix_find(ix, arena, AST_STRUCT, start, end)
+    }
     let mut i: i32 = 0
     while i < arena.len {
         if arena.nodes[i].kind == AST_STRUCT {
