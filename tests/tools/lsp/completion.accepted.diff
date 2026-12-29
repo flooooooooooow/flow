@@ -9,6 +9,9 @@
 ---
 > {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": "file:///t/compl_ad.flow", "diagnostics": [{"range": {"start": {"line": 1, "character": 11}, "end": {"line": 1, "character": 13}}, "severity": 2, "source": "flow-typecheck", "message": "unbound ident 'ad'"}]}}
 @@
+> 4 item {"label": "adler32_update", "kind": 3, "detail": "(adler: u32, p: ptr<u8>, n: i64) -> u32", "documentation": "Adler-32 (the zlib checksum) of p[0 .. n), continuing from `adler`. Start\nwith 1.\n\nstdlib: lib/stdlib/deflate.flow"}
+> 4 item {"label": "adler32_bytes", "kind": 3, "detail": "(p: ptr<u8>, n: i64) -> u32", "documentation": "stdlib: lib/stdlib/deflate.flow"}
+@@
 < {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": "file:///t/field_dot.flow", "diagnostics": [{"range": {"start": {"line": 5, "character": 0}, "end": {"line": 5, "character": 1}}, "severity": 1, "source": "flow-parser", "message": "Error: Expected TokenType.IDENTIFIER, got TokenType.RBRACE at line 6, column 1 (hint: Expected a name (identifier) here. Names must start with a letter or underscore.)"}]}}
 ---
 > {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": "file:///t/field_dot.flow", "diagnostics": [{"range": {"start": {"line": 5, "character": 0}, "end": {"line": 5, "character": 1}}, "severity": 1, "source": "flow-parser", "message": "parse error: unexpected token '}'"}]}}
