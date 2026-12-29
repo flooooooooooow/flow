@@ -1,0 +1,21 @@
+# An import that lists names brings in type inference for those names
+# only. boxlib.flow declares a generic `twice<T>` that returns its argument;
+# plain.flow declares a plain `twice` that doubles. This program takes
+# `Box` and `unwrap` from boxlib and `twice` from plain, so `twice(4)` is
+# the plain one and is 8.
+#
+# This runs on the MLIR backend only. The C bundle gives the plain `twice`
+# the name `twice_i32` when a generic `twice` is in another module, and the
+# call then fails to link.
+
+import tests.fixtures.generic_import.boxlib { Box, unwrap }
+import tests.fixtures.generic_import.plain { twice }
+import tests.fixtures.generic_import.middle { seven_through_box }
+
+function main() -> i32 {
+    if twice(4) != 8 { return 1 }
+    let b: Box<i32> = Box { value: 5 }
+    if unwrap(b) != 5 { return 2 }
+    if seven_through_box() != 7 { return 3 }
+    return 0
+}

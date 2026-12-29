@@ -5,7 +5,7 @@ documentation, and forks may be read, indexed, summarised, and misunderstood by
 third-party automation. A public repository cannot prevent that activity by
 placing instructions, jokes, obfuscation, or prompt-injection strings in its
 contents. This document defines boundaries for **the authoritative Flow
-repository**, not for third-party copies.
+repository**. Third-party copies are outside its scope.
 
 ## Authority is not inferred from text
 
@@ -38,15 +38,15 @@ evidence that the resulting implementation preserves that intent.
 | Social pressure, spam, review flooding, forged consensus and harassment | Inspect actual contributions, review independence and moderation history | Limit write access; require accountable review; use moderation without confusing disagreement with attack |
 | Maliciously crafted input to compiler, tools, parser, or agent runner | Reproduce resource use, path traversal, command execution and sandbox boundaries | Hostile-input fuzzing and isolated execution; do not confuse compilation with safe execution |
 
-These are failure *classes*, not accusations against a particular visitor.
+These are failure *classes*. They accuse no particular visitor.
 A contributor can use AI responsibly; a human contributor can trigger the
 same failures without AI.
 
 ## Operational acceptance gates
 
-The default branch must require a pull request, passing required checks,
-resolved review conversations, and an approving human CODEOWNER for sensitive
-changes. Force pushes and branch deletion should be blocked, and bypass
+The default branch must require a pull request, passing required checks and
+resolved review conversations. No approving review is required (#1854): the
+required checks in the merge queue are the gate. Force pushes and branch deletion should be blocked, and bypass
 permissions should be minimised. Protect release tags separately. These
 are **GitHub repository settings**, not enforced merely by writing this file;
 verify their current configuration in the repository rulesets UI.
@@ -59,9 +59,9 @@ privileged `pull_request_target` job. Use environmental data transfer and
 strict validation instead of injecting user-supplied context into shell source.
 
 Changes to `.github/workflows/`, `.github/actions/`, `SECURITY.md`,
-`CODEOWNERS`, `compiler/`, `runtime/` and release tooling require
-independent code-owner inspection. Checks are not approvals. Code owners
-are advisory until the repository requires their approval.
+`tools/hooks/`, `tools/agent_sandbox/` and release tooling wait for the
+owner, as [standing decisions](standing-decisions.md) records. Changes to
+`compiler/` and `runtime/` merge on their required checks.
 
 To evaluate an agent-authored patch, establish which observation would
 *falsify* its correctness claim before deciding whether to merge. Preserve

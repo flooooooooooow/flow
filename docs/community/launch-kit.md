@@ -33,7 +33,8 @@ Or build from source:
 ```bash
 git clone https://github.com/flooooooooooow/flow.git
 cd flow
-./flow gfx examples/evolution/lorenz_gfx.flow
+./flow install --path
+flow gfx examples/evolution/lorenz_gfx.flow
 ```
 
 - Documentation: <https://flooooooooooow.github.io/flow/>
@@ -173,17 +174,17 @@ Run these from a cloned repository:
 
 ```bash
 # Chaos theory and dynamical systems
-./flow gfx examples/evolution/lorenz_gfx.flow
+flow gfx examples/evolution/lorenz_gfx.flow
 
 # Morphogenesis: reaction-diffusion patterns
-./flow gfx examples/morphogenesis/gray_scott.flow
+flow gfx examples/morphogenesis/gray_scott.flow
 
 # Electrophysiology: Hodgkin-Huxley action potentials
-./flow gfx examples/neuro/hodgkin_huxley.flow
+flow gfx examples/neuro/hodgkin_huxley.flow
 
 # Interactive arcade game
-./flow gfx examples/games/breakout_gfx.flow
+flow gfx examples/games/breakout_gfx.flow
 
 # 3D voxel engine
-./flow gfx examples/threed/voxel_world.flow
+flow gfx examples/threed/voxel_world.flow
 ```

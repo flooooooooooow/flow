@@ -1,0 +1,294 @@
+# image/psd: Photoshop PSD decoder in Flow.
+#
+# Decodes the merged image of a version 1 PSD file in RGB colour mode to
+# 8-bit RGBA in row order. Depths of 8 and 16 bits are read, and a 16-bit
+# sample keeps its high byte. The data is either raw or PackBits run-length
+# coded, one plane per channel. The first four channels are red, green, blue
+# and alpha, and further channels are ignored. A missing colour channel reads
+# as 0 and a missing alpha channel as 255.
+#
+# The decoder follows stb_image 2.30 (stbi__psd_load), so a file both accept
+# gives the same pixels:
+#   - bytes past the end of the input read as 0
+#   - a run-length file with 16-bit depth is read as 8-bit planes
+#   - with four or more channels, a pixel whose alpha is between 1 and 254 has
+#     the white matte removed from its colours
+#
+# The matte step uses the same float expressions as stb_image, written the
+# same way, so a C compiler that contracts a multiply and an add into one
+# operation does so in both. stb_image converts the float result to a byte
+# with a cast that C leaves undefined for a negative value. Here the value is
+# truncated to a 32-bit integer and its low eight bits are kept, which is
+# what stb_image built by clang at -O2 on arm64 stores.
+#
+# Rules that differ from stb_image:
+#   - a width or height of zero is refused (stb_image returns an empty image)
+#   - more than 268,435,456 pixels is refused (stb_image allows 536,870,911)
+#
+# The size and capacity checks run before any pixel is written. The decoder
+# allocates nothing and keeps no global state.
+
+const IMG_PSD_OK: i32 = 0
+const IMG_PSD_ERR_ARGS: i32 = 1
+const IMG_PSD_ERR_DECODE: i32 = 2
+const IMG_PSD_ERR_CAPACITY: i32 = 4
+
+const IMG_PSD_MAX_SIDE: i64 = 16777216
+const IMG_PSD_MAX_PIXELS: i64 = 268435456
+
+struct ImgPsd {
+    src: ptr<u8>,
+    len: i64,
+    # Never above `len`.
+    pos: i64
+}
+
+# The signature "8BPS".
+export function img_psd_is(bytes: ptr<u8>, len: i64) -> bool {
+    if bytes == null or len < 4 {
+        return false
+    }
+    return bytes[0] == 0x38 and bytes[1] == 0x42 and bytes[2] == 0x50 and bytes[3] == 0x53
+}
+
+# The next byte, or 0 at the end of the input.
+@always_inline
+function img_psd_get8(r: ptr<ImgPsd>) -> u32 {
+    let p: i64 = r[0].pos
+    if p < r[0].len {
+        r[0].pos = p + 1
+        return r[0].src[p] as u32
+    }
+    return 0
+}
+
+function img_psd_get16(r: ptr<ImgPsd>) -> u32 {
+    let hi: u32 = img_psd_get8(r)
+    return (hi << 8) | img_psd_get8(r)
+}
+
+function img_psd_get32(r: ptr<ImgPsd>) -> u32 {
+    let hi: u32 = img_psd_get16(r)
+    return (hi << 16) | img_psd_get16(r)
+}
+
+# Moves forward `n` bytes and stops at the end of the input. A count with the
+# top bit set is negative in stb_image, which then moves to the end.
+function img_psd_skip(r: ptr<ImgPsd>, n: u32) -> void {
+    let step: i64 = n as i64
+    if step > 2147483647 or step > r[0].len - r[0].pos {
+        r[0].pos = r[0].len
+    } else {
+        r[0].pos = r[0].pos + step
+    }
+}
+
+# Fills one channel of `count` pixels with `value`.
+function img_psd_fill(p: ptr<u8>, count: i64, value: u8) -> void {
+    let mut i: i64 = 0
+    while i < count {
+        p[i * 4] = value
+        i = i + 1
+    }
+}
+
+# Reads one raw plane of `count` samples of `step` bytes each into every
+# fourth byte of `p`. The first byte of a sample is kept.
+function img_psd_raw(r: ptr<ImgPsd>, p: ptr<u8>, count: i64, step: i64) -> void {
+    let src: ptr<u8> = r[0].src
+    let pos: i64 = r[0].pos
+    # Samples whose first byte lies inside the input.
+    let mut inside: i64 = (r[0].len - pos + step - 1) / step
+    if inside > count {
+        inside = count
+    }
+    let mut i: i64 = 0
+    while i < inside {
+        p[i * 4] = src[pos + i * step]
+        i = i + 1
+    }
+    while i < count {
+        p[i * 4] = 0
+        i = i + 1
+    }
+    if count * step > r[0].len - pos {
+        r[0].pos = r[0].len
+    } else {
+        r[0].pos = pos + count * step
+    }
+}
+
+# Reads one PackBits plane of `count` bytes into every fourth byte of `p`.
+# False when a run is longer than the space left in the plane.
+function img_psd_rle(r: ptr<ImgPsd>, p: ptr<u8>, count: i64) -> bool {
+    let src: ptr<u8> = r[0].src
+    let len: i64 = r[0].len
+    let mut pos: i64 = r[0].pos
+    let mut done: i64 = 0
+    while done < count {
+        if pos >= len {
+            # Past the end every control byte reads as 0, which copies one
+            # byte, and that byte reads as 0 as well.
+            img_psd_fill(p + done * 4, count - done, 0)
+            done = count
+        } else {
+            let left: i64 = count - done
+            let mut n: i64 = src[pos] as i64
+            pos = pos + 1
+            if n < 128 {
+                # Copy the next n + 1 bytes. Those past the end read as 0.
+                n = n + 1
+                if n > left {
+                    return false
+                }
+                let mut inside: i64 = len - pos
+                if inside > n {
+                    inside = n
+                }
+                let q: ptr<u8> = p + done * 4
+                let mut i: i64 = 0
+                while i < inside {
+                    q[i * 4] = src[pos + i]
+                    i = i + 1
+                }
+                while i < n {
+                    q[i * 4] = 0
+                    i = i + 1
+                }
+                pos = pos + inside
+                done = done + n
+            } elif n > 128 {
+                # Repeat the next byte 257 - n times.
+                n = 257 - n
+                if n > left {
+                    return false
+                }
+                let mut value: u8 = 0
+                if pos < len {
+                    value = src[pos]
+                    pos = pos + 1
+                }
+                img_psd_fill(p + done * 4, n, value)
+                done = done + n
+            }
+        }
+    }
+    r[0].pos = pos
+    return true
+}
+
+# Removes the white matte from every pixel whose alpha is not 0 or 255. The
+# two factors depend on alpha alone, so they are kept from one pixel to the
+# next while alpha stays the same.
+function img_psd_unmatte(out: ptr<u8>, count: i64) -> void {
+    let one: f32 = 1.0
+    let full: f32 = 255.0
+    let mut last: u8 = 0
+    let mut ra: f32 = 0.0
+    let mut inv_a: f32 = 0.0
+    let mut i: i64 = 0
+    while i < count {
+        let px: ptr<u8> = out + i * 4
+        let alpha: u8 = px[3]
+        if alpha != 0 and alpha != 255 {
+            if alpha != last {
+                let a: f32 = (alpha as f32) / full
+                ra = one / a
+                inv_a = full * (one - ra)
+                last = alpha
+            }
+            px[0] = (((px[0] as f32) * ra + inv_a) as i32) as u8
+            px[1] = (((px[1] as f32) * ra + inv_a) as i32) as u8
+            px[2] = (((px[2] as f32) * ra + inv_a) as i32) as u8
+        }
+        i = i + 1
+    }
+}
+
+# Decodes a PSD to RGBA8 at `out`, which holds `out_cap` bytes. Returns 0 on
+# success, 1 for bad arguments, 2 when the file cannot be decoded and 4 when
+# `out_cap` is too small. `w` and `h` are written on success only. On error
+# the contents of `out` are unspecified.
+export function img_psd_decode(bytes: ptr<u8>, len: i64, w: ptr<i32>, h: ptr<i32>,
+                               out: ptr<u8>, out_cap: i64) -> i32 {
+    if bytes == null or len <= 0 or w == null or h == null or out == null or out_cap <= 0 {
+        return IMG_PSD_ERR_ARGS
+    }
+    if not img_psd_is(bytes, len) {
+        return IMG_PSD_ERR_DECODE
+    }
+    let mut rd: ImgPsd = ImgPsd { src: bytes, len: len, pos: 4 }
+    let r: ptr<ImgPsd> = &rd
+
+    # Version 1, then six reserved bytes.
+    if img_psd_get16(r) != 1 {
+        return IMG_PSD_ERR_DECODE
+    }
+    img_psd_skip(r, 6)
+    let channels: i64 = img_psd_get16(r) as i64
+    if channels > 16 {
+        return IMG_PSD_ERR_DECODE
+    }
+    # Sizes with the top bit set are negative in stb_image and are refused.
+    let height: i64 = img_psd_get32(r) as i64
+    let width: i64 = img_psd_get32(r) as i64
+    if height > IMG_PSD_MAX_SIDE or width > IMG_PSD_MAX_SIDE {
+        return IMG_PSD_ERR_DECODE
+    }
+    let depth: u32 = img_psd_get16(r)
+    if depth != 8 and depth != 16 {
+        return IMG_PSD_ERR_DECODE
+    }
+    # Colour mode 3 is RGB.
+    if img_psd_get16(r) != 3 {
+        return IMG_PSD_ERR_DECODE
+    }
+    # The mode data, the image resources and the layer data.
+    img_psd_skip(r, img_psd_get32(r))
+    img_psd_skip(r, img_psd_get32(r))
+    img_psd_skip(r, img_psd_get32(r))
+    # 0 is raw, 1 is run-length.
+    let compression: u32 = img_psd_get16(r)
+    if compression > 1 {
+        return IMG_PSD_ERR_DECODE
+    }
+    if width == 0 or height == 0 or width * height > IMG_PSD_MAX_PIXELS {
+        return IMG_PSD_ERR_DECODE
+    }
+    let count: i64 = width * height
+    if count * 4 > out_cap {
+        return IMG_PSD_ERR_CAPACITY
+    }
+
+    if compression == 1 {
+        # A table of row lengths, two bytes for each row of each channel.
+        img_psd_skip(r, (height * channels * 2) as u32)
+    }
+    let mut step: i64 = 1
+    if depth == 16 {
+        step = 2
+    }
+    let mut c: i64 = 0
+    while c < 4 {
+        if c >= channels {
+            let mut value: u8 = 0
+            if c == 3 {
+                value = 255
+            }
+            img_psd_fill(out + c, count, value)
+        } elif compression == 1 {
+            if not img_psd_rle(r, out + c, count) {
+                return IMG_PSD_ERR_DECODE
+            }
+        } else {
+            img_psd_raw(r, out + c, count, step)
+        }
+        c = c + 1
+    }
+    if channels >= 4 {
+        img_psd_unmatte(out, count)
+    }
+    w[0] = width as i32
+    h[0] = height as i32
+    return IMG_PSD_OK
+}

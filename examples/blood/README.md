@@ -14,10 +14,10 @@ assertions of the Blood test, with the same values.
 ## Running
 
 ```
-./flow run examples/blood/airlock.flow
-./flow run examples/blood/orbit.flow -- -n 3 --rings
-./flow test-lang examples/blood/*.flow
-./flow tool tests/scripts/blood_examples.flow
+flow run examples/blood/airlock.flow
+flow run examples/blood/orbit.flow -- -n 3 --rings
+flow test-lang examples/blood/*.flow
+flow tool tests/scripts/blood_examples.flow
 ```
 
 `test-lang` runs all of them in strict mode and compares each program's
@@ -99,7 +99,7 @@ port here.
 ## Reading the SIMD claim
 
 ```
-./flow compile examples/blood/simd.flow
+flow compile examples/blood/simd.flow
 cc -O2 -S -o simd.s build/simd.c
 grep cmeq simd.s        # arm64; on x86-64 look for pcmpeqb
 ```
