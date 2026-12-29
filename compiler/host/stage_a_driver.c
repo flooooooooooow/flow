@@ -18,22 +18,6 @@ enum {
     FLOWC_AST_CAP = 262144
 };
 
-static int read_file(const char *path, uint8_t *buf, int32_t cap, int32_t *out_n) {
-    FILE *fp = fopen(path, "rb");
-    if (fp == NULL) {
-        return -1;
-    }
-    size_t n = fread(buf, 1, (size_t)(cap - 1), fp);
-    if (ferror(fp)) {
-        fclose(fp);
-        return -1;
-    }
-    fclose(fp);
-    buf[n] = 0;
-    *out_n = (int32_t)n;
-    return 0;
-}
-
 static int write_file(const char *path, const uint8_t *buf, int32_t n) {
     FILE *fp = fopen(path, "wb");
     if (fp == NULL) {
@@ -52,22 +36,29 @@ int main(int argc, char **argv) {
         return 2;
     }
 
-    uint8_t *src = (uint8_t *)malloc(FLOWC_SRC_CAP);
+    int32_t src_cap = flowc_src_cap(argv[1], FLOWC_SRC_CAP);
+    uint8_t *src = (uint8_t *)malloc((size_t)src_cap);
     if (src == NULL) {
         fprintf(stderr, "stage_a_driver: malloc src failed\n");
         return 1;
     }
-    memset(src, 0, FLOWC_SRC_CAP);
+    memset(src, 0, (size_t)src_cap);
 
-    int32_t nsrc = 0;
-    if (read_file(argv[1], src, FLOWC_SRC_CAP, &nsrc) != 0 || nsrc <= 0) {
+    /* Read and expand the module as driver.flow does, so both hosts give the
+     * same C. */
+    flowc_program_begin(argv[1]);
+    int32_t nsrc = flowc_read_module(argv[1], src, src_cap - 1);
+    if (nsrc > 0) {
+        nsrc = flowc_expand_module_in_place(argv[1], src, nsrc, src_cap - 1);
+    }
+    if (nsrc <= 0) {
         fprintf(stderr, "stage_a_driver: read '%s' failed\n", argv[1]);
         free(src);
         return 1;
     }
 
     /* Parser / AstArena layouts must match Stage-A emit (see flowc_frontend.h). */
-    Parser p = flowc_parser_new(src, nsrc, FLOWC_AST_CAP);
+    Parser p = flowc_parser_new(src, nsrc, flowc_ast_cap(nsrc, FLOWC_AST_CAP));
     int32_t root = flowc_parse_program(&p);
     if (root < 0 || p.err != 0) {
         fprintf(stderr, "stage_a_driver: parse failed (err=%d cur.start=%d arena_len=%d)\n",

@@ -57,6 +57,18 @@ const IC_IMPLS: i32 = 1024
 const IC_HASH: i32 = 4096
 const IC_LISTED: i32 = 256
 
+# What a name of module 0 means: see ic_decl.
+struct Names {
+    # 0 ends a chain; else a node and one more.
+    head: array<i32, 4096>,
+    next: ptr<i32>,
+    # The nodes of the blocks and functions, and the place in this list of the
+    # one around each, or -1.
+    block: ptr<i32>,
+    around: ptr<i32>,
+    nblock: i32
+}
+
 export struct CallMods {
     # The declarations and blocks of module 0.
     names: ptr<Names>,
@@ -588,17 +600,6 @@ function ic_struct(m: ptr<CallMods>, name: string, mod: ptr<i32>) -> i32 {
 # What a name means is asked for every name of a module, so the declarations
 # are chained by a hash of their names, and the blocks are kept in the order
 # of the text, each with the block around it.
-
-struct Names {
-    # 0 ends a chain; else a node and one more.
-    head: array<i32, 4096>,
-    next: ptr<i32>,
-    # The nodes of the blocks and functions, and the place in this list of the
-    # one around each, or -1.
-    block: ptr<i32>,
-    around: ptr<i32>,
-    nblock: i32
-}
 
 function ic_names_new(arena: AstArena, src: ptr<u8>) -> ptr<Names> {
     let t: ptr<Names> = calloc(1, sizeof<Names>()) as ptr<Names>

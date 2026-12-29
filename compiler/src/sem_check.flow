@@ -5614,13 +5614,13 @@ function sem_missing_tags(c: ptr<Sem>, s: i32, covered: ptr<SemIntVec>) -> strin
     }
     let name: string = sem_tname(c, ot)
     let mut i: i32 = 0
-    while i < c.d_node.len and (sem_iv_get(c.d_kind, i) != DK_STRUCT or sem_s_eq(sem_decl_name(c, i), name) == false) {
+    while i < c[0].d_node[0].len and (sem_iv_get(c.d_kind, i) != DK_STRUCT or sem_s_eq(sem_decl_name(c, i), name) == false) {
         i = i + 1
     }
     let missing: ptr<SemStrVec> = sem_sv_new()
     let mut tag: i32 = 0
     i = i + 1
-    while i < c.d_node.len and sem_iv_get(c.d_kind, i) == DK_CONST and sem_s_starts(sem_decl_name(c, i), name + "_") {
+    while i < c[0].d_node[0].len and sem_iv_get(c.d_kind, i) == DK_CONST and sem_s_starts(sem_decl_name(c, i), name + "_") {
         if sem_iv_has(covered, tag) == false {
             sem_sv_push(missing, sem_s_from(sem_decl_name(c, i), sem_s_len(name) + 1))
         }

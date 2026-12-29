@@ -661,7 +661,8 @@ function en_static(p: ptr<EnumPass>, i: i32, stop: i32) -> i32 {
             if src[ne] == 60 and sem_s_len(targs) > 0 {
                 # Its own type arguments come after those of the type.
                 let a: i32 = scan_angle_end(src, ne, stop)
-                en_puts(p, s[0].fn[j] + sem_s_slice(targs, 0, sem_s_len(targs) - 1) + ", " + scan_text(src, ne + 1, a))
+                en_puts(p, s[0].fn[j])
+                en_puts(p, sem_s_slice(targs, 0, sem_s_len(targs) - 1) + ", " + scan_text(src, ne + 1, a))
                 return a
             }
             en_puts(p, s[0].fn[j] + targs)

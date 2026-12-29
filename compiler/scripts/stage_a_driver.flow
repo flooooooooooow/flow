@@ -22,7 +22,7 @@ function main() -> i32 {
 
     # Make sure the generated headers exist (parser/cgen may not have been
     # derived yet).
-    let mods: ptr<ProcStrs> = s_words("token ast lexer parser cgen typecheck resolve")
+    let mods: ptr<ProcStrs> = frontend_modules()
     let mut i: i32 = 0
     while i < sl_len(mods) {
         let base: string = "compiler/build/" + sl_get(mods, i) + "_flowc"
@@ -36,7 +36,7 @@ function main() -> i32 {
     }
 
     outln("=== stage_a_driver build ===")
-    gate_cc(s_words("-O0 -I compiler/build -I compiler/host -o compiler/build/stage_a_driver compiler/host/stage_a_driver.c compiler/build/flowc_frontend.o -lm"))
+    link_c_host("compiler/build/stage_a_driver", "compiler/build/flowc_frontend.o")
 
     outln("=== stage_a_driver smoke (stage_a_sum → exit 45) ===")
     sum_smoke("./compiler/build/stage_a_driver", "compiler/build/driven_sum.c", "./compiler/build/driven_sum", "driven_sum")

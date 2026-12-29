@@ -1,0 +1,193 @@
+import "tests/scripts/harness.flow"
+import "tools/flow_cli/sys.flow"
+import "tools/vs_executable/io.flow"
+import std.process { ProcStrs, proc_argc, proc_argv }
+
+const FIXTURES: string = "tests/scripts/fixtures/vs_executable_x86/"
+const RECEIPT_CAP: i64 = 16384
+const ROWS: string = "returns=256\n"
+const MALFORMED: string = "malformed protected path rows"
+const WITNESS: string = "value=173 expected=53 observed=54"
+const BINDING: string = "receipt binding or obligation manifest differs"
+
+struct Tools {
+    compiler: string,
+    producer: string,
+    checker: string,
+}
+
+function starts_at(receipt: Bytes, offset: i64, literal: string) -> bool {
+    let size: i64 = s_len(literal) as i64
+    return offset + size <= receipt.len &&
+        memcmp(&receipt.data[offset], literal as ptr<u8>, size) == 0
+}
+
+# Private fixture oracle. The caller must replay real receipts successfully
+# before using these rows as observations of the linked program.
+function protected_rows(receipt: Bytes) -> string {
+    if receipt.data == null || receipt.len <= 0 || receipt.len > RECEIPT_CAP { return MALFORMED }
+    let mut offset: i64 = 0
+    while offset < receipt.len && !starts_at(receipt, offset, ROWS) {
+        if starts_at(receipt, offset, "returns=") || starts_at(receipt, offset, "path=") { return MALFORMED }
+        while offset < receipt.len && receipt.data[offset] != 10 {
+            if receipt.data[offset] == 0 { return MALFORMED }
+            offset = offset + 1
+        }
+        offset = offset + 1
+    }
+    offset = offset + (s_len(ROWS) as i64)
+    let mut witness: string = ""
+    for value in 0..256 {
+        let branch: string = if value == 173 { ",hit," } else { ",miss," }
+        let expected: i32 = if value == 173 { 53 } else { 91 }
+        let prefix: string = "path=" + s_itoa(value) + branch
+        if !starts_at(receipt, offset, prefix) { return MALFORMED }
+        offset = offset + (s_len(prefix) as i64)
+        let start: i64 = offset
+        let mut observed: i32 = 0
+        while offset < receipt.len && receipt.data[offset] >= 48 && receipt.data[offset] <= 57 {
+            if offset - start == 3 { return MALFORMED }
+            observed = observed * 10 + (receipt.data[offset] as i32) - 48
+            offset = offset + 1
+        }
+        if offset == start || offset == receipt.len || receipt.data[offset] != 10 || observed > 255 ||
+            (offset - start > 1 && receipt.data[start] == 48) { return MALFORMED }
+        if observed != expected && witness == "" {
+            witness = "value=" + s_itoa(value) + " expected=" + s_itoa(expected) +
+                " observed=" + s_itoa(observed)
+        }
+        offset = offset + 1
+    }
+    # Shape and EOF take precedence over a semantic witness at an earlier row.
+    return if offset == receipt.len { witness } else { MALFORMED }
+}
+
+function check_rows(text: string) -> string {
+    return protected_rows(Bytes { data: text as ptr<u8>, len: s_len(text) as i64 })
+}
+
+function oracle_controls(approved: string) -> bool {
+    let hit: string = "path=173,hit,53\n"
+    let next: string = "path=174,miss,91\n"
+    let last: string = "path=255,miss,91\n"
+    let changed: string = s_replace(approved, hit, "path=173,hit,54\n")
+    # Include the string's NUL terminator as an extra byte in the snapshot.
+    let nul: Bytes = Bytes { data: approved as ptr<u8>, len: (s_len(approved) as i64) + 1 }
+    return a_eq(check_rows(approved), "", "approved rows") &&
+        a_eq(check_rows(changed), WITNESS, "changed hit return") &&
+        a_eq(check_rows(s_replace(approved, last, "path=255,miss,92\n")),
+            "value=255 expected=91 observed=92", "changed final return") &&
+        a_eq(check_rows(s_replace(approved, hit, "path=173,miss,53\n")), MALFORMED, "changed branch") &&
+        a_eq(check_rows(s_replace(changed, last, "")), MALFORMED, "truncated rows after changed hit") &&
+        a_eq(check_rows(approved + "\n"), MALFORMED, "extra byte after rows") &&
+        a_eq(protected_rows(nul), MALFORMED, "NUL after rows") &&
+        a_eq(check_rows(approved + last), MALFORMED, "extra row") &&
+        a_eq(check_rows(s_replace(approved, next, hit)), MALFORMED, "duplicate row at unchanged count")
+}
+
+function oracle_only() -> bool {
+    let mut sample: string = "synthetic oracle control\n" + ROWS
+    for value in 0..256 {
+        sample = sample + "path=" + s_itoa(value) + (if value == 173 { ",hit,53\n" } else { ",miss,91\n" })
+    }
+    return oracle_controls(sample)
+}
+
+function run(args: ptr<ProcStrs>, status: i32, message: string) -> bool {
+    if a_eq_int(t_run_argv(args), status, message) { return true }
+    t_cat(t_out())
+    t_cat(t_err())
+    return false
+}
+
+function resolve(args: ptr<ProcStrs>, label: string) -> string {
+    if !run(args, 0, label) { return "" }
+    let path: string = s_chomp_all(read_text(t_out()))
+    if !a_true(label + " is executable", is_exec(path)) { return "" }
+    return path
+}
+
+function produce(tools: Tools, source: string, sidecar: string, evidence: string) -> bool {
+    let args = sl_of3(tools.producer, source, sidecar)
+    sl_push2(args, tools.compiler, tools.checker)
+    sl_push(args, evidence)
+    return run(args, 0, "produce " + evidence)
+}
+
+function replay(tools: Tools, source: string, sidecar: string, evidence: string,
+                status: i32, message: string) -> bool {
+    let args = sl_of3(tools.checker, source, sidecar)
+    sl_push2(args, tools.compiler, evidence)
+    return run(args, status, message) && a_contains(read_text(t_out()) + read_text(t_err()), message)
+}
+
+function compare_fixture() -> bool {
+    if !a_true("requires native Linux x86-64", uname_s() == "Linux" && uname_m() == "x86_64") { return false }
+    let llvm_path: string = env("LLVM_PATH")
+    let names: [string; 3] = ["clang", "mlir-opt", "mlir-translate"]
+    for i in 0..3 {
+        let name: string = names[i]
+        if !a_true("requires " + name, which(name) != "" ||
+            (llvm_path != "" && is_exec(llvm_path + "/" + name))) { return false }
+    }
+    let compiler: string = resolve(sl_of3("./flow", "tool", "compiler/scripts/flowc_host.flow"), "build current flowc")
+    let producer_args = sl_of3("./flow", "tool", "--path")
+    sl_push(producer_args, FIXTURES + "contract_producer.flow")
+    let checker_args = sl_of3("./flow", "tool", "--path")
+    sl_push(checker_args, FIXTURES + "contract.flow")
+    let producer: string = resolve(producer_args, "build producer")
+    let checker: string = resolve(checker_args, "build independent checker")
+    if compiler == "" || producer == "" || checker == "" { return false }
+    let tools: Tools = Tools { compiler: compiler, producer: producer, checker: checker }
+
+    let source: string = FIXTURES + "guarded_byte.flow"
+    let sidecar: string = FIXTURES + "guarded_byte.contract"
+    let good: string = t_tmp() + "/approved"
+    let mutant: string = t_tmp() + "/mutant"
+    let changed_source: string = mutant + ".flow"
+    let changed_sidecar: string = mutant + ".contract"
+    let original_source: string = read_text(source)
+    let original_sidecar: string = read_text(sidecar)
+    let source_token: string = "return 53\n"
+    let sidecar_token: string = "{ 53 }"
+    let source_at: i32 = s_find(original_source, source_token, 0)
+    let sidecar_at: i32 = s_find(original_sidecar, sidecar_token, 0)
+    let edited_source: string = s_replace(original_source, "return 53\n", "return 54\n")
+    let edited_sidecar: string = s_replace(original_sidecar, "{ 53 }", "{ 54 }")
+    if !a_true("write coordinated source and sidecar mutation",
+        source_at >= 0 && s_find(original_source, source_token, source_at + 1) < 0 &&
+        sidecar_at >= 0 && s_find(original_sidecar, sidecar_token, sidecar_at + 1) < 0 &&
+        original_source != edited_source && original_sidecar != edited_sidecar &&
+        write_text(changed_source, edited_source) && write_text(changed_sidecar, edited_sidecar)) { return false }
+
+    let accepted: string = "replayed: all 256 guard paths and returns through source, typed IR, raw LLVM and exact linked choose_byte"
+    if !produce(tools, source, sidecar, good) ||
+        !produce(tools, changed_source, changed_sidecar, mutant) ||
+        !replay(tools, source, sidecar, good, 0, accepted) ||
+        !replay(tools, changed_source, changed_sidecar, mutant, 0, accepted) ||
+        !run(sl_of1(good + "/program"), 0, "approved native driver") ||
+        !run(sl_of1(mutant + "/program"), 0, "coordinated mutant native driver") ||
+        !replay(tools, source, sidecar, mutant, 2, BINDING) ||
+        !replay(tools, changed_source, changed_sidecar, good, 2, BINDING) { return false }
+
+    let approved_receipt: Bytes = snapshot(good + "/receipt", RECEIPT_CAP)
+    let mutant_receipt: Bytes = snapshot(mutant + "/receipt", RECEIPT_CAP)
+    if !a_eq(protected_rows(approved_receipt), "", "approved receipt against protected fixture") ||
+        !a_eq(protected_rows(mutant_receipt), WITNESS, "coordinated mutant against protected fixture") ||
+        !oracle_controls(approved_receipt.data as string) { return false }
+    outln(WITNESS)
+    return true
+}
+
+function main() -> i32 {
+    if proc_argc() == 2 && proc_argv(1) == "--oracle-controls" {
+        if !oracle_only() { return 1 }
+        outln("PASS x86_authored_intent oracle controls")
+        return 0
+    }
+    if proc_argc() != 1 { return reject("expected no arguments or --oracle-controls") }
+    t_begin("x86_authored_intent")
+    if !compare_fixture() { return 1 }
+    outln("PASS x86_authored_intent")
+    return 0
+}

@@ -4,6 +4,10 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- Compiler: a named array put in a table as a row is converted to the number type and the length of the
+  rows. The MLIR backend read past its end. Covered by `tests/lang/test_array_row_convert.flow`.
+- Language: `Door_Shut`, the older spelling of `Door.Shut`, is still a `Door` where one is wanted. Covered
+  by `tests/lang/test_enum_old_spelling.flow`.
 - Language: a function `area` in `impl Rect { ... }` is the function `Rect_area`. It is called as `r.area()`,
   `Rect.area(r)` or `Rect_area(r)`, and another file can import it by that name. An `impl` of a name that is no
   struct or enum is an error, and so is a header of another shape. Covered by `tests/lang/test_impl_type.flow`

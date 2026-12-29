@@ -78,7 +78,7 @@ export function trait_table_merge(t: ptr<TraitTable>, from: ptr<TraitTable>) {
     }
 }
 
-function dy_find(t: ptr<TraitTable>, src: ptr<u8>, s: i32, e: i32) -> ptr<TraitDecl> {
+function dyn_trait_find(t: ptr<TraitTable>, src: ptr<u8>, s: i32, e: i32) -> ptr<TraitDecl> {
     let mut i: i32 = 0
     while i < t[0].n {
         if scan_word_is(src, s, e, t[0].t[i][0].name) {
@@ -351,7 +351,7 @@ export function dyn_lower_in_place(t: ptr<TraitTable>, own: i32, path: string, s
         }
         if scan_word_is(src, i, n, "dyn") and next > e and next < n and scan_is_ident(src[next] as i32) and src[e] != 10 {
             let te: i32 = scan_ident_end(src, next, n)
-            let d: ptr<TraitDecl> = dy_find(t, src, next, te)
+            let d: ptr<TraitDecl> = dyn_trait_find(t, src, next, te)
             let name: string = scan_text(src, next, te)
             if d == null {
                 dy_error(path, src, i, "dyn " + name + ": no trait of that name is declared here or exported by an import")
@@ -418,7 +418,7 @@ function dy_import(t: ptr<TraitTable>, own: i32, o: ptr<DynOut>, src: ptr<u8>, i
         }
         let e: i32 = scan_ident_end(src, k, end)
         dy_put(o, src, k, e)
-        let d: ptr<TraitDecl> = dy_find(t, src, k, e)
+        let d: ptr<TraitDecl> = dyn_trait_find(t, src, k, e)
         if d != null and sem_s_len(d[0].why) == 0 {
             let tail: string = "_dyn"
             dy_put(o, tail as ptr<u8>, 0, 4)

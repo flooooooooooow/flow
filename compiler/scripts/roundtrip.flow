@@ -90,35 +90,22 @@ function run_case(host: string, name: string, want: i32) {
     outln("PASS " + name)
 }
 
-# Compile a real flowc module to a C object (modules have no main, so no
-# link or run). `deps` names the modules whose NAME_flowc.h headers are
-# force-included, in order. Always host-emitted, so edits to compiler/src
-# are picked up even when a stale stage_a_driver_flow exists.
-function compile_module(host: string, name: string, deps: string) {
-    let c_out: string = "compiler/build/" + name + "_flowc.c"
-    outln("=== compile_module " + name + " ===")
-    emit(host, "compiler/src/" + name + ".flow", c_out, true, sl_new())
-    let args: ptr<ProcStrs> = sl_of2("-O0", "-c")
-    let d: ptr<ProcStrs> = s_words(deps)
-    let mut i: i32 = 0
-    while i < sl_len(d) {
-        sl_push2(args, "-include", "compiler/build/" + sl_get(d, i) + "_flowc.h")
-        i = i + 1
-    }
-    sl_push(args, c_out)
-    sl_push2(args, "-o", "compiler/build/" + name + "_flowc.o")
-    gate_cc(args)
-    outln("PASS compile_module " + name)
-}
+# The modules built so far.
+let mut built: string = " "
 
-# Derive compiler/build/NAME_flowc.h from NAME_flowc.c for each NAME.
-function hdrs(tool: string, names: string) {
-    let n: ptr<ProcStrs> = s_words(names)
-    let mut i: i32 = 0
-    while i < sl_len(n) {
-        let base: string = "compiler/build/" + sl_get(n, i) + "_flowc"
-        gate_hdr(tool, base + ".c", base + ".h")
-        i = i + 1
+# Build compiler/src/NAME.flow into compiler/build/NAME_flowc.c, .o and .h,
+# after the modules it imports.
+function compile_module(host: string, hdr: string, name: string) {
+    let mods: ptr<ProcStrs> = module_deps(name)
+    sl_push(mods, name)
+    for i in 0..sl_len(mods) {
+        let m: string = sl_get(mods, i)
+        if not s_contains(built, " " + m + " ") {
+            outln("=== compile_module " + m + " ===")
+            build_module(host, hdr, m, "", "_flowc")
+            outln("PASS compile_module " + m)
+            built = built + m + " "
+        }
     }
 }
 
@@ -270,19 +257,18 @@ function main() -> i32 {
 
     # First real module: compiler/src/token.flow to an object (export
     # struct/function unwrap, ptr<u8> field types).
-    compile_module(host, "token", "")
+    compile_module(host, hdr, "token")
     module_needs("token", sl_of3("typedef struct Token", "flowc_make_tok", "uint8_t* input"))
     outln("PASS compile_module token greps")
 
     # Second module: ast.flow (casts, indexed field assign, void returns).
-    compile_module(host, "ast", "")
+    compile_module(host, hdr, "ast")
     module_needs("ast", sl_of3("flowc_ast_new", "typedef struct AstNode", "AstArena"))
     outln("PASS compile_module ast greps")
 
     # Third module: lexer.flow (imports .token, skipped at emit; the token
     # header is force-included).
-    hdrs(hdr, "token")
-    compile_module(host, "lexer", "token")
+    compile_module(host, hdr, "lexer")
     # 'NULL' covers the null literal lowering, which fileio.flow no longer
     # exercises now that its io wrappers are emitted as builtin shims.
     let lex: ptr<ProcStrs> = sl_of3("flowc_lexer_new", "flowc_lexer_next", "flowc_lex_classify_keyword")
@@ -301,7 +287,7 @@ function main() -> i32 {
     # Fourth module: fileio.flow (extern gives #include <stdio.h>; string is
     # const char*). Its io wrappers lower to the builtin shims, so the NULL
     # lowering is checked on lexer.flow above.
-    compile_module(host, "fileio", "")
+    compile_module(host, hdr, "fileio")
     let fio: ptr<ProcStrs> = sl_of3("flowc_read_file", "flowc_write_file", "#include <stdio.h>")
     sl_push(fio, "const char*")
     module_needs("fileio", fio)
@@ -309,44 +295,30 @@ function main() -> i32 {
     outln("PASS compile_module fileio greps")
 
     # Field DSL expander: a leaf module every source read goes through.
-    compile_module(host, "field_dsl", "")
-    hdrs(hdr, "field_dsl")
+    compile_module(host, hdr, "field_dsl")
     # Shared byte buffer (#985), a leaf the DSL expanders import.
-    compile_module(host, "bytebuf", "")
-    hdrs(hdr, "bytebuf")
-    compile_module(host, "dynamics_dsl", "bytebuf")
-    hdrs(hdr, "dynamics_dsl")
-    compile_module(host, "flow_blocks", "bytebuf")
-    hdrs(hdr, "flow_blocks")
+    compile_module(host, hdr, "bytebuf")
+    compile_module(host, hdr, "dynamics_dsl")
+    compile_module(host, hdr, "flow_blocks")
     # Shader DSL: a leaf module every source read goes through (host stub).
-    compile_module(host, "derive", "")
-    hdrs(hdr, "derive")
-    compile_module(host, "shader_dsl", "bytebuf")
-    hdrs(hdr, "shader_dsl")
+    compile_module(host, hdr, "derive")
+    compile_module(host, hdr, "shader_dsl")
 
-    # Fifth module: parser.flow (imports token/ast/lexer: their headers).
-    hdrs(hdr, "ast lexer")
+    # Fifth module: parser.flow (imports token/ast/lexer).
     # Effect table shared by cgen, typecheck and resolve (#675).
     # Per-module lookup tables over the AST, used by effects, noalias and
     # cgen (#1445).
-    compile_module(host, "ast_index", "ast")
-    hdrs(hdr, "ast_index")
-    compile_module(host, "effects", "ast ast_index")
-    hdrs(hdr, "effects")
+    compile_module(host, hdr, "ast_index")
+    compile_module(host, hdr, "effects")
     # Function attribute vocabulary: parser guards, typecheck checks, cgen
     # lowering (#1028, #1029).
-    compile_module(host, "attributes", "")
-    hdrs(hdr, "attributes")
+    compile_module(host, hdr, "attributes")
     # Sort and find plan selection used by cgen (#1054).
-    compile_module(host, "ordering_hints", "")
-    hdrs(hdr, "ordering_hints")
-    compile_module(host, "sort_plans", "")
-    hdrs(hdr, "sort_plans")
-    compile_module(host, "sort_sites", "token ast ordering_hints")
-    hdrs(hdr, "sort_sites")
-    compile_module(host, "source_col", "")
-    hdrs(hdr, "source_col")
-    compile_module(host, "parser", "token ast lexer attributes source_col")
+    compile_module(host, hdr, "ordering_hints")
+    compile_module(host, hdr, "sort_plans")
+    compile_module(host, hdr, "sort_sites")
+    compile_module(host, hdr, "source_col")
+    compile_module(host, hdr, "parser")
     module_needs("parser", sl_of3("flowc_parser_new", "flowc_parse_program", "typedef struct Parser"))
     # Prototypes for mutual-recursion forward declarations.
     need("compiler/build/parser_flowc.c", "int32_t flowc_parse_expr(Parser* p);", "FAIL compile_module parser: forward-decl prototype missing")
@@ -354,28 +326,22 @@ function main() -> i32 {
 
     # Proof-layer erasure (theorem / assume / therefore / claim refs), run by
     # cgen, jsgen and the typecheck before they read the tree (#996).
-    compile_module(host, "proof_lower", "ast")
-    hdrs(hdr, "proof_lower")
+    compile_module(host, hdr, "proof_lower")
 
     # Type family/schema identity used by cgen builtins (#775).
-    compile_module(host, "type_id", "ast")
-    hdrs(hdr, "type_id")
+    compile_module(host, hdr, "type_id")
 
     # Constraint-based local region inference (#694).
-    compile_module(host, "region", "token ast")
-    hdrs(hdr, "region")
+    compile_module(host, hdr, "region")
 
     # Proven noalias / restrict certificate used by cgen (#731).
-    compile_module(host, "noalias", "token ast ast_index")
-    hdrs(hdr, "noalias")
+    compile_module(host, hdr, "noalias")
 
     # Deploy check and member lookup, used by cgen since slice 4b.
-    hdrs(hdr, "fileio")
-    compile_module(host, "deploy", "ast fileio")
-    hdrs(hdr, "deploy")
+    compile_module(host, hdr, "deploy")
 
     # Sixth module: cgen.flow, including its host IO helpers.
-    compile_module(host, "cgen", "token ast ast_index fileio effects proof_lower attributes sort_plans sort_sites type_id noalias region deploy")
+    compile_module(host, hdr, "cgen")
     let cg: ptr<ProcStrs> = sl_of3("flowc_cgen_emit", "flowc_cgen_emit_ex", "typedef struct CgenBuf")
     sl_push2(cg, "#include <string.h>", " % ")
     module_needs("cgen", cg)
@@ -383,28 +349,21 @@ function main() -> i32 {
     need("compiler/build/cgen_flowc.c", "void flowc_cgen_emit_expr(CgenBuf* w, AstArena arena, uint8_t* src, int32_t id);", "FAIL compile_module cgen: forward-decl prototype missing")
     outln("PASS compile_module cgen greps")
 
-    # typecheck.flow resolves calls through the native overload modules, so
-    # those come first, in dependency order, and their headers follow.
-    compile_module(host, "overload", "")
-    compile_module(host, "overload_table", "")
-    compile_module(host, "type_name", "ast")
-    compile_module(host, "expr_type", "ast")
-    hdrs(hdr, "overload overload_table type_name expr_type")
-    compile_module(host, "overload_args", "ast expr_type type_name")
-    compile_module(host, "overload_select", "ast overload_table overload type_name")
-    compile_module(host, "overload_registry", "ast overload_table")
-    hdrs(hdr, "overload_args overload_select overload_registry")
-    # Header order matters: -include applies in sequence, and the select
-    # header names FlowcOverloadTable, so the table header comes first.
-    compile_module(host, "overload_call", "ast overload_table overload_args overload_select")
-    hdrs(hdr, "overload_call")
+    # typecheck.flow resolves calls through the native overload modules.
+    compile_module(host, hdr, "overload")
+    compile_module(host, hdr, "overload_table")
+    compile_module(host, hdr, "type_name")
+    compile_module(host, hdr, "expr_type")
+    compile_module(host, hdr, "overload_args")
+    compile_module(host, hdr, "overload_select")
+    compile_module(host, hdr, "overload_registry")
+    compile_module(host, hdr, "overload_call")
 
     # Cross-module RT/lifetime summaries consulted by typecheck (#765).
-    compile_module(host, "rt_summary", "ast effects")
-    hdrs(hdr, "rt_summary")
+    compile_module(host, hdr, "rt_summary")
 
     # Seventh module: typecheck.flow (imports ast and the overload modules).
-    compile_module(host, "typecheck", "ast attributes effects proof_lower overload_table overload_call overload_registry overload_select rt_summary")
+    compile_module(host, hdr, "typecheck")
     let tc: ptr<ProcStrs> = sl_of3("flowc_typecheck", "flowc_tc_init", "flowc_tc_seed_export")
     sl_push(tc, "flowc_tc_check_program")
     sl_push2(tc, "typedef struct TcCtx", "seed_nlen")
@@ -412,31 +371,22 @@ function main() -> i32 {
     outln("PASS compile_module typecheck greps")
 
     # Eighth module: resolve.flow (imports ast/parser/fileio/cgen/typecheck).
-    hdrs(hdr, "parser fileio cgen typecheck")
     # The type checker (sem_*, the port of the Python checker) and strutil,
     # which resolve calls.
-    compile_module(host, "strutil", "")
-    compile_module(host, "version", "")
-    compile_module(host, "denotation", "token ast lexer")
-    compile_module(host, "sem_util", "")
-    hdrs(hdr, "strutil version denotation sem_util")
-    compile_module(host, "sem_types", "sem_util")
-    hdrs(hdr, "sem_types")
-    compile_module(host, "sem_cheader", "sem_util")
-    hdrs(hdr, "sem_cheader")
-    compile_module(host, "sem_model", "token ast lexer sem_util sem_types")
-    hdrs(hdr, "sem_model")
-    compile_module(host, "sem_gpu", "token ast sem_util sem_types sem_model")
-    hdrs(hdr, "sem_gpu")
-    compile_module(host, "sem_check", "token ast lexer parser sem_util sem_types sem_model sem_gpu sem_cheader rt_summary region type_id source_col")
-    hdrs(hdr, "sem_check")
+    compile_module(host, hdr, "strutil")
+    compile_module(host, hdr, "version")
+    compile_module(host, hdr, "denotation")
+    compile_module(host, hdr, "sem_util")
+    compile_module(host, hdr, "sem_types")
+    compile_module(host, hdr, "sem_cheader")
+    compile_module(host, hdr, "sem_model")
+    compile_module(host, hdr, "sem_gpu")
+    compile_module(host, hdr, "sem_check")
 
-    compile_module(host, "pipeline_fusion", "ast")
-    hdrs(hdr, "pipeline_fusion")
+    compile_module(host, hdr, "pipeline_fusion")
     # Opt-in phase timers (#735): resolve records import/parse/codegen spans.
-    compile_module(host, "profile", "fileio")
-    hdrs(hdr, "profile")
-    compile_module(host, "resolve", "token ast lexer parser fileio denotation version field_dsl derive bytebuf dynamics_dsl flow_blocks shader_dsl effects sort_plans cgen overload_table overload_call typecheck strutil sem_util sem_types sem_model sem_check pipeline_fusion profile")
+    compile_module(host, hdr, "profile")
+    compile_module(host, hdr, "resolve")
     let rs: ptr<ProcStrs> = sl_of3("flowc_bundle_emit", "flowc_bundle_typecheck", "flowc_resolve_sibling_path")
     sl_push(rs, "flowc_resolve_dirname")
     module_needs("resolve", rs)
@@ -445,11 +395,11 @@ function main() -> i32 {
     # Optional backends, kept out of flowc_frontend.o and the self-host
     # fixed point: jsgen.flow and fmt.flow are emitted, compiled, and linked
     # with token/ast in a separate relocatable object.
-    compile_module(host, "jsgen", "token ast proof_lower")
+    compile_module(host, hdr, "jsgen")
     module_needs("jsgen", sl_of2("flowc_jsgen_emit", "typedef struct JsgenBuf"))
     outln("PASS compile_module jsgen greps")
 
-    compile_module(host, "fmt", "token lexer ast")
+    compile_module(host, hdr, "fmt")
     module_needs("fmt", sl_of3("flowc_fmt_emit", "flowc_fmt_source", "typedef struct FmtBuf"))
     outln("PASS compile_module fmt greps")
 
@@ -618,13 +568,9 @@ function main() -> i32 {
     check_frontend_symbols("compiler/build/flowc_frontend.o", "FAIL link smoke: ", " missing from flowc_frontend.o")
     outln("PASS link smoke flowc_frontend.o")
 
-    # Headers for the small C host (Parser / AstArena layouts from the
-    # Stage-A emit).
-    hdrs(hdr, "parser cgen fileio typecheck resolve")
-
     # Stage-A driver: C main + flowc_frontend.o parses and emits the fixture.
     outln("=== stage_a_driver ===")
-    gate_cc(s_words("-O0 -I compiler/build -I compiler/host -o compiler/build/stage_a_driver compiler/host/stage_a_driver.c compiler/build/flowc_frontend.o -lm"))
+    link_c_host("compiler/build/stage_a_driver", "compiler/build/flowc_frontend.o")
     sum_smoke("./compiler/build/stage_a_driver", "compiler/build/driven_sum.c", "compiler/build/driven_sum", "driven_sum")
     outln("PASS stage_a_driver")
 
@@ -632,8 +578,7 @@ function main() -> i32 {
     # link it with the frontend. It prefers argv; FLOWC_IN / FLOWC_OUT
     # still work.
     outln("=== stage_a_driver_flow ===")
-    let dh: ptr<ProcStrs> = driver_headers()
-    compile_module(host, "driver", sl_join(dh, " "))
+    compile_module(host, hdr, "driver")
     need("compiler/build/driver_flowc.c", "int main(int argc, char **argv)", "FAIL stage_a_driver_flow: expected int main(int argc, char **argv) in emitted C")
     # Imports skipped: parse/cgen bodies must not appear in the driver TU.
     if has_line_start("compiler/build/driver_flowc.c", "int32_t flowc_parse_program") {
