@@ -71,5 +71,5 @@ Status: evidence inventory for [#1740](https://github.com/flooooooooooow/flow/is
 
 - Evidence gathered by reading the source/test/fixture paths cited above at `9e96fa1d3`.
 - No `compiler/src/` or generated files changed.
-- Planned repo gates before PR: `./flow tool doc_links`, `./flow tool script_refs` (docs-only change).
+- Planned repo gates before PR: `flow tool doc_links`, `flow tool script_refs` (docs-only change).
 

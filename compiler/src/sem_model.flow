@@ -32,7 +32,7 @@ import .sem_types {
     TK_VOID, TK_BOOL, TK_I8, TK_I16, TK_I32, TK_I64, TK_I128, TK_U8, TK_U16, TK_U32,
     TK_U64, TK_U128, TK_F32, TK_F64, TK_C64, TK_C128, TK_STRING, TK_STRUCT, TK_ARRAY,
     TK_SPAN, TK_POINTER, TK_FUNCTION, TK_NULL, TK_TYPE_ALIAS, TK_DISTINCT, TK_UNKNOWN,
-    sem_tys_new, sem_ty_mk, sem_ty_named, sem_ty_ptr, sem_ty_array, sem_ty_struct, sem_ty_unknown, sem_ty_kind, sem_ty_name,
+    sem_tys_new, sem_ty_mk, sem_ty_named, sem_ty_ptr, sem_ty_array, sem_ty_array_size_fits, sem_ty_settle, sem_ty_struct, sem_ty_unknown, sem_ty_kind, sem_ty_name,
     sem_ty_nparams, sem_ty_param, sem_ty_add_param, sem_ty_neffects, sem_ty_effect, sem_ty_add_effect, sem_ty_str, sem_ty_eq,
     sem_tk_is_int, sem_tk_is_float, sem_tk_is_numeric, sem_tk_is_complex,
     sem_span_is_mutable, sem_is_span_type_name, sem_span_element_name, sem_format_span_type,
@@ -284,8 +284,6 @@ export struct Sem {
     # is known to store it. shold_* are the local structs a callee may have
     # stored a local's address in.
     sto_exact: ptr<SemStrMap>,
-    # Names called as function values: the callee is not known.
-    dyn_callee: ptr<SemStrMap>,
     # The current function's own stores of a parameter: the place as text,
     # the fact it would add to sto_exact, and whether it still stands. A
     # later assignment to the same place takes it back, so a function that
@@ -538,7 +536,6 @@ export function sem_new(strict: bool) -> ptr<Sem> {
     c.pstore_live = sem_iv_new()
     c.pstore_base = 0
     c.sto_exact = sem_sm_new()
-    c.dyn_callee = sem_sm_new()
     c.ssum_place = sem_sv_new()
     c.ssum_fact = sem_sv_new()
     c.ssum_live = sem_iv_new()
@@ -904,7 +901,7 @@ export function sem_scope_define(c: ptr<Sem>, sym: i32) {
 }
 
 export function sem_define_var(c: ptr<Sem>, name: string, ty: i32, mutable: bool) -> i32 {
-    let s: i32 = sem_sym_new(c, name, ty, SK_VARIABLE)
+    let s: i32 = sem_sym_new(c, name, sem_ty_settle(c.t, ty), SK_VARIABLE)
     if mutable {
         sem_iv_set(c.sy_mut, s, 1)
     }
@@ -1357,12 +1354,42 @@ function sem_generic_args_from_name(c: ptr<Sem>, name: string, out_base: ptr<Sem
         return false
     }
     sem_sv_push(out_base, base)
+    let at: ptr<i32> = malloc(4) as ptr<i32>
+    at[0] = 0
     let mut i: i32 = 0
     while i < n {
-        sem_iv_push(out_args, sem_pt_mk(c.t, sem_sv_get(parts, i)))
+        sem_iv_push(out_args, sem_pt_mk(c.t, sem_mangled_type_arg(c, parts, at, 0)))
         i = i + 1
     }
+    free(at as ptr<u8>)
     return true
+}
+
+# One type argument of a mangled instance name, read from parts[at[0]].
+# The name of a generic struct takes as many further arguments as that
+# struct has type parameters, so `Box_Box_i32` is Box at `Box_i32`, and
+# `Pair_Box_i32_f64` is Pair at `Box_i32` and `f64`.
+function sem_mangled_type_arg(c: ptr<Sem>, parts: ptr<SemStrVec>, at: ptr<i32>, depth: i32) -> string {
+    if at[0] >= parts.len {
+        return ""
+    }
+    let head: string = sem_sv_get(parts, at[0])
+    at[0] = at[0] + 1
+    let g: i32 = sem_sm_get(c.generic_struct_types, head)
+    if g < 0 or depth > 8 {
+        return head
+    }
+    let n: i32 = sem_iv_get(c.se_tplen, g)
+    if parts.len - at[0] < n {
+        return head
+    }
+    let mut out: string = head
+    let mut k: i32 = 0
+    while k < n {
+        out = out + "_" + sem_mangled_type_arg(c, parts, at, depth + 1)
+        k = k + 1
+    }
+    return out
 }
 
 # _ensure_generic_struct_instance(name, type_args); type_args may be null.
@@ -1916,6 +1943,9 @@ export function sem_can_coerce(c: ptr<Sem>, actual: i32, expected: i32) -> bool 
         if tys.size[actual] == 0 {
             return true
         }
+        if sem_ty_array_size_fits(c.t, actual, expected) == false {
+            return false
+        }
         if tys.elem[actual] >= 0 and tys.elem[expected] >= 0 {
             return sem_can_coerce(c, tys.elem[actual], tys.elem[expected])
         }
@@ -2073,6 +2103,9 @@ export function sem_is_compatible(c: ptr<Sem>, actual: i32, expected: i32) -> bo
         }
     }
     if ka == TK_ARRAY and ke == TK_ARRAY {
+        if sem_ty_array_size_fits(c.t, actual, expected) == false {
+            return false
+        }
         if sem_ty_eq(c.t, tys.elem[actual], tys.elem[expected]) {
             return true
         }

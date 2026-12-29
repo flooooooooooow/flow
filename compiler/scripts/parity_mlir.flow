@@ -76,13 +76,17 @@
 # Goldens were first recorded from Python at bb23f19f, then from flowc with
 # --record as the emitter's bug fixes changed its output.
 #
-# Env: FLOWC_BIN=<path> tests that binary instead of building
-# compiler/build/flowc_bootstrap from the checked-in bootstrap C.
+# The flowc under test is compiler/build/flowc_bootstrap, built from the
+# checked-in bootstrap C, or one built from compiler/src when that has changed
+# since the C was generated.
+#
+# Env: FLOWC_BIN=<path> tests that binary instead.
 # LLVM_PATH / MLIR_OPT / MLIR_TRANSLATE locate the MLIR tools.
 
 import "tools/flow_cli/sys.flow"
 import "compiler/scripts/gate_lib.flow"
 import "compiler/scripts/parity_lib.flow"
+import "tools/flow_cli/flowc_build.flow"
 import std.process { ProcCmd, ProcResult, ProcStrs, proc_cmd, proc_arg, proc_env, proc_args, proc_run, proc_timeout_ms }
 
 const FIX: string = "compiler/fixtures/mlir"
@@ -814,6 +818,14 @@ function main() -> i32 {
     mkdir_p_or_exit(WORK + "/bin")
 
     let mut bin: string = env("FLOWC_BIN")
+    if s_empty(bin) and flowc_snapshot_lags(root_dir()) {
+        # The goldens belong to compiler/src. The snapshot would be compared
+        # with goldens it never produced.
+        bin = flowc_host(root_dir())
+        if s_empty(bin) {
+            return 1
+        }
+    }
     if s_empty(bin) {
         bin = "compiler/build/flowc_bootstrap"
         check(gl_build_flowc(bin, false, true))

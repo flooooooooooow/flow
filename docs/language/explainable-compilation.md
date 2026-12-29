@@ -10,13 +10,13 @@ sorted.
 A decision like that is only trustworthy if you can look at it.
 
 ```
-./flow explain program.flow
+flow explain program.flow
 ```
 
 or, through flowc directly:
 
 ```
-FLOWC_EXPLAIN=1 ./flow tool compiler/scripts/flowc_emit.flow program.flow out.c
+FLOWC_EXPLAIN=1 flow tool compiler/scripts/flowc_emit.flow program.flow out.c
 ```
 
 The report goes to stderr, so it does not mix with generated output.

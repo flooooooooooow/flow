@@ -1,0 +1,145 @@
+# std.json_pull: events, text, numbers and the documents it refuses.
+import "stdlib/json_pull.flow"
+
+extern {
+    function strlen(s: string) -> i64
+    function memcmp(a: ptr<u8>, b: ptr<u8>, n: i64) -> i32
+}
+
+# The events of `text` as one letter each: { } [ ] k s n t f z, then E for
+# the end or ! for an error.
+function trace(text: string, out: ptr<u8>) -> i64 {
+    let mut p: JsonPull = json_pull_new(text as ptr<u8>, strlen(text))
+    let mut o: i64 = 0
+    while o < 60 {
+        let ev: i32 = json_pull_next(&p)
+        if ev == JP_END {
+            out[o] = 0x45
+            return o + 1
+        }
+        if ev == JP_ERROR {
+            out[o] = 0x21
+            return o + 1
+        }
+        if ev == JP_OBJECT { out[o] = 0x7B }
+        if ev == JP_OBJECT_END { out[o] = 0x7D }
+        if ev == JP_ARRAY { out[o] = 0x5B }
+        if ev == JP_ARRAY_END { out[o] = 0x5D }
+        if ev == JP_KEY { out[o] = 0x6B }
+        if ev == JP_STRING { out[o] = 0x73 }
+        if ev == JP_NUMBER { out[o] = 0x6E }
+        if ev == JP_TRUE { out[o] = 0x74 }
+        if ev == JP_FALSE { out[o] = 0x66 }
+        if ev == JP_NULL { out[o] = 0x7A }
+        o = o + 1
+    }
+    return o
+}
+
+function same(text: string, want: string) -> bool {
+    let mut got: [u8; 64]
+    let n: i64 = trace(text, &got[0])
+    return n == strlen(want) and memcmp(&got[0], want as ptr<u8>, n) == 0
+}
+
+function refused(text: string) -> bool {
+    let mut got: [u8; 64]
+    let n: i64 = trace(text, &got[0])
+    return n > 0 and got[n - 1] == 0x21
+}
+
+# The first string of `text`, unescaped, equals `want`.
+function decodes(text: string, want: string) -> bool {
+    let mut p: JsonPull = json_pull_new(text as ptr<u8>, strlen(text))
+    if json_pull_next(&p) != JP_STRING {
+        return false
+    }
+    let mut out: [u8; 256]
+    let n: i64 = json_pull_text(&p, &out[0])
+    return n == strlen(want) and memcmp(&out[0], want as ptr<u8>, n) == 0
+}
+
+function bad_escape(text: string) -> bool {
+    let mut p: JsonPull = json_pull_new(text as ptr<u8>, strlen(text))
+    if json_pull_next(&p) != JP_STRING {
+        return false
+    }
+    let mut out: [u8; 256]
+    return json_pull_text(&p, &out[0]) < 0
+}
+
+function number_is(text: string, want: f64, whole: bool) -> bool {
+    let mut p: JsonPull = json_pull_new(text as ptr<u8>, strlen(text))
+    if json_pull_next(&p) != JP_NUMBER {
+        return false
+    }
+    return json_pull_f64(&p) == want and p.integer == whole and json_pull_next(&p) == JP_END
+}
+
+function main() -> i32 {
+    # Events.
+    if !same("{\"a\": [1, true, false, null, \"x\"], \"b\": {}}", "{k[ntfzs]k{}}E") { return 1 }
+    if !same("  [ ]  ", "[]E") { return 2 }
+    if !same("\"alone\"", "sE") { return 3 }
+    if !same("[[[]],{\"k\":[{}]}]", "[[[]]{k[{}]}]E") { return 4 }
+    if !same("-0.5e+3", "nE") { return 5 }
+
+    # Key and string text.
+    let doc: string = "{\"name\": \"flow\", \"n\": 12}"
+    let mut p: JsonPull = json_pull_new(doc as ptr<u8>, strlen(doc))
+    if json_pull_next(&p) != JP_OBJECT { return 10 }
+    if json_pull_next(&p) != JP_KEY or p.len != 4 or p.escaped { return 11 }
+    if memcmp(&p.buf[p.at], "name" as ptr<u8>, 4) != 0 { return 12 }
+    if json_pull_next(&p) != JP_STRING or p.len != 4 { return 13 }
+    if memcmp(&p.buf[p.at], "flow" as ptr<u8>, 4) != 0 { return 14 }
+    if json_pull_next(&p) != JP_KEY { return 15 }
+    if json_pull_next(&p) != JP_NUMBER or !p.integer or json_pull_f64(&p) != 12.0 { return 16 }
+    if json_pull_next(&p) != JP_OBJECT_END { return 17 }
+    if json_pull_next(&p) != JP_END { return 18 }
+    if json_pull_next(&p) != JP_END { return 19 }
+
+    # Escapes, including a surrogate pair and a string longer than the
+    # 64-byte blocks the scanner reads.
+    if !decodes("\"a\\n\\t\\\"b\\\\c\\/\"", "a\n\t\"b\\c/") { return 20 }
+    if !decodes("\"\\u0041\\u00e9\\u20ac\"", "A\xC3\xA9\xE2\x82\xAC") { return 21 }
+    if !decodes("\"\\ud83d\\ude00\"", "\xF0\x9F\x98\x80") { return 22 }
+    if !decodes("\"0123456789012345678901234567890123456789012345678901234567890123456789\\n0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789\"",
+                "0123456789012345678901234567890123456789012345678901234567890123456789\n0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789") { return 23 }
+    if !decodes("\"0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567\\\\\"",
+                "0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567\\") { return 24 }
+    if !bad_escape("\"\\x41\"") { return 25 }
+    if !bad_escape("\"\\ud83d\"") { return 26 }
+    if !bad_escape("\"\\ude00\"") { return 27 }
+    if !bad_escape("\"\\u12g4\"") { return 28 }
+
+    # Numbers.
+    if !number_is("0", 0.0, true) { return 30 }
+    if !number_is("-17", 0.0 - 17.0, true) { return 31 }
+    if !number_is("3.25", 3.25, false) { return 32 }
+    if !number_is("1e3", 1000.0, false) { return 33 }
+    if !number_is("0.1", 0.1, false) { return 34 }
+
+    # Refused.
+    if !refused("") { return 40 }
+    if !refused("[1,]") { return 41 }
+    if !refused("[1 2]") { return 42 }
+    if !refused("{\"a\" 1}") { return 43 }
+    if !refused("{\"a\":1,}") { return 44 }
+    if !refused("{a:1}") { return 45 }
+    if !refused("[1] x") { return 46 }
+    if !refused("01") { return 47 }
+    if !refused("1.") { return 48 }
+    if !refused("-") { return 49 }
+    if !refused("1e") { return 50 }
+    if !refused("\"open") { return 51 }
+    if !refused("\"tab\there\"") { return 52 }
+    if !refused("tru") { return 53 }
+    if !refused("nul") { return 54 }
+    if !refused("[\"\xC3\"]") { return 55 }
+    if !refused("[\"\xED\xA0\x80\"]") { return 56 }
+    if !refused("[\"\xC0\x80\"]") { return 57 }
+    if !refused("]") { return 58 }
+    if !refused("{\"a\":1]") { return 59 }
+    if !same("[\"\xC3\xA9 \xE2\x82\xAC \xF0\x9F\x98\x80\"]", "[s]E") { return 60 }
+    return 0
+}
