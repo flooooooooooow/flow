@@ -1,0 +1,192 @@
+# Every outage, every rule.
+#
+# concurrency.flow follows Blood: four hand-picked networks, one for each
+# rule. Four mirrors can be up or down in sixteen ways. This program runs
+# all four rules against all sixteen, 64 runs, and checks the promises the
+# rules make:
+#
+#   all      succeeds only when no mirror is down
+#   race     is decided by the first mirror to finish, up or down
+#   race_ok  succeeds when any mirror is up, and the fastest one up wins
+#   scope    never runs more than two at once and cancels nothing
+#   every    started task has finished its cleanup when the group returns
+#
+# The runs share one virtual clock and take no real time.
+
+import "support/tasks.flow"
+
+effect Network {
+    down(m: i32) -> bool,
+}
+
+effect Trace {
+    started(m: i32) -> void,
+    failed(m: i32) -> void,
+    cancelled(m: i32) -> void,
+    closed(m: i32) -> void,
+}
+
+struct Counts { started: i32, failed: i32, cancelled: i32, closed: i32, last_close_ms: i64 }
+
+let mut outage: i32 = 0
+let mut seen: Counts = Counts { started: 0, failed: 0, cancelled: 0, closed: 0, last_close_ms: 0 }
+
+# Bit m of `outage` says mirror m is down.
+capability Outage {
+    effect Network,
+    function down(m: i32) -> bool {
+        return (outage >> m) % 2 == 1
+    },
+}
+
+capability Counter {
+    effect Trace,
+    function started(m: i32) -> void { seen.started = seen.started + 1 },
+    function failed(m: i32) -> void { seen.failed = seen.failed + 1 },
+    function cancelled(m: i32) -> void { seen.cancelled = seen.cancelled + 1 },
+    function closed(m: i32) -> void {
+        seen.closed = seen.closed + 1
+        seen.last_close_ms = tasks_now_ms()
+    },
+}
+
+function latency_ms(m: i32) -> i64 {
+    match m {
+        0 => { return 12 }
+        1 => { return 24 }
+        2 => { return 32 }
+        default { return 38 }
+    }
+}
+
+function close_ms(m: i32) -> i64 {
+    if m == 0 { return 2 }
+    if m == 3 { return 6 }
+    return 4
+}
+
+function fetch_start(m: i32) -> TaskSpec with Network, Trace {
+    Trace.started(m)
+    return TaskSpec { work_ms: latency_ms(m), fails: Network.down(m), close_ms: close_ms(m) }
+}
+
+function fetch_event(m: i32, event: i32) -> void with Trace {
+    if event == EVENT_FAILED { Trace.failed(m) }
+    if event == EVENT_CANCELLED { Trace.cancelled(m) }
+    if event == EVENT_CLOSED { Trace.closed(m) }
+}
+
+function run(mode: i32, limit: i32) -> GroupResult with Network, Trace {
+    return tasks_run(mode, 4, limit, fetch_start, fetch_event)
+}
+
+function is_down(mask: i32, m: i32) -> bool {
+    return (mask >> m) % 2 == 1
+}
+
+function down_count(mask: i32) -> i32 {
+    return mask % 2 + (mask / 2) % 2 + (mask / 4) % 2 + (mask / 8) % 2
+}
+
+# The lowest-numbered mirror that is up, or -1. Mirrors are numbered in
+# order of the time they finish.
+function first_up(mask: i32) -> i32 {
+    let mut m: i32 = 0
+    while m < 4 {
+        if !is_down(mask, m) { return m }
+        m = m + 1
+    }
+    return 0 - 1
+}
+
+function first_down(mask: i32) -> i32 {
+    let mut m: i32 = 0
+    while m < 4 {
+        if is_down(mask, m) { return m }
+        m = m + 1
+    }
+    return 0 - 1
+}
+
+# One run of one rule under one outage. Returns 0, or the number of the
+# promise that broke.
+function check(mode: i32, mask: i32) -> i32 {
+    outage = mask
+    seen = Counts { started: 0, failed: 0, cancelled: 0, closed: 0, last_close_ms: 0 }
+    tasks_reset_clock()
+    let mut r: GroupResult = GroupResult { decided_by: 0 - 1, outcome: 0, outcomes: null, peak: 0 }
+    handle Network, Trace with Outage, Counter {
+        r = run(mode, if mode == GROUP_SCOPE { 2 } else { 0 })
+    }
+
+    # Structure: all four started, all four closed, and the group returned
+    # at the moment the last cleanup ended.
+    if seen.started != 4 or seen.closed != 4 { return 1 }
+    if seen.last_close_ms != tasks_now_ms() { return 2 }
+    # A task ends one way only.
+    let mut ok: i32 = 0
+    let mut m: i32 = 0
+    while m < 4 {
+        if r.outcomes[m] == TASK_OK { ok = ok + 1 }
+        m = m + 1
+    }
+    if ok + seen.failed + seen.cancelled != 4 { return 3 }
+
+    if mode == GROUP_ALL {
+        if (r.outcome == TASK_OK) != (mask == 0) { return 4 }
+        if mask != 0 and r.decided_by != first_down(mask) { return 5 }
+        if mask == 0 and seen.cancelled != 0 { return 6 }
+    }
+    if mode == GROUP_RACE {
+        if r.decided_by != 0 { return 7 }
+        if (r.outcome == TASK_FAILED) != is_down(mask, 0) { return 8 }
+        if seen.cancelled != 3 { return 9 }
+    }
+    if mode == GROUP_RACE_OK {
+        if (r.outcome == TASK_OK) != (mask != 15) { return 10 }
+        if r.decided_by != first_up(mask) { return 11 }
+    }
+    if mode == GROUP_SCOPE {
+        if r.peak != 2 { return 12 }
+        if seen.cancelled != 0 { return 13 }
+        if seen.failed != down_count(mask) { return 14 }
+        m = 0
+        while m < 4 {
+            if (r.outcomes[m] == TASK_FAILED) != is_down(mask, m) { return 15 }
+            m = m + 1
+        }
+    }
+    return 0
+}
+
+function rule_name(mode: i32) -> string {
+    match mode {
+        0 => { return "all    " }
+        1 => { return "race   " }
+        2 => { return "race_ok" }
+        default { return "scope  " }
+    }
+}
+
+function main() -> i32 {
+    let mut mode: i32 = 0
+    while mode < 4 {
+        let mut fastest: i64 = 0 - 1
+        let mut slowest: i64 = 0
+        let mut mask: i32 = 0
+        while mask < 16 {
+            let broke: i32 = check(mode, mask)
+            if broke != 0 {
+                println(rule_name(mode) + " outage " + mask + " broke promise " + broke)
+                return 1 + mode * 16 + mask
+            }
+            let t: i64 = tasks_now_ms()
+            if fastest < 0 or t < fastest { fastest = t }
+            if t > slowest { slowest = t }
+            mask = mask + 1
+        }
+        println(rule_name(mode) + "  16 outages hold, returns in " + fastest + " to " + slowest + " ms")
+        mode = mode + 1
+    }
+    return 0
+}

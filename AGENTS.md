@@ -474,6 +474,8 @@ capture the example's output in the same pull request.
   | `compiler/src/` | The selftest, `--regen` and `--verify`, `self_host_full.flow` and `roundtrip.flow` from "Regeneration steps" above |
   | MLIR emitter | `./flow tool compiler/scripts/parity_mlir.flow`, `./flow tool tests/mlir_commands/run.flow` |
   | C emitter, language | `./flow tool tests/cgen/run.flow`, `./flow test-lang` |
+  | The C prelude (text `compiler/src/cgen.flow` emits into every program) | `./flow tool tests/cli/run.flow compile_hello compile_isolated_root python_source` and `./flow test-scripts channel_fifo_replay`, with the regenerated snapshot in place. Both pin a checksum of generated C: re-record the `.files` goldens for `darwin` and `linux` with `--update`, and `LAYOUT_HASH` in the test and its fixture |
+  | A new `lib/stdlib` module | `./flow tool doc_coverage` (add the module to `docs/coverage.json`), `./flow tool gen_stdlib_docs`, `./flow tool tests/tools/lsp/run.flow --update` |
   | Tools, scripts, CLI | `./flow test-scripts`, `./flow tool script_refs`, `./flow tool tests/cli/run.flow` |
   | Docs, demos, nav | `./flow tool doc_links`, `./flow tool doc_examples`, `./flow tool wiki_nav`, `./flow tool demo_overview --check --check-previews`, `./flow tool demo_nav --check` |
   | Tier 1 platforms | `./flow test --tier2 --strict`, `./compiler/scripts/bootstrap_from_c.sh` |

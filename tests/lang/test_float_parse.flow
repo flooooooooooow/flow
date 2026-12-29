@@ -1,0 +1,290 @@
+# std.float_parse: every result has the bits strtod gives.
+#
+# 1. The table of powers of five is computed again with long arithmetic and
+#    compared, entry by entry.
+# 2. Numbers at the edges: ties, the subnormal range, overflow, and long
+#    digit strings whose rounding the last digit decides.
+# 3. What counts as a number, and how many bytes it uses.
+# 4. 200,000 doubles printed with 17 digits, and 200,000 random digit
+#    strings, read by float_parse and by strtod.
+#
+# Returns 0, or the number of the failing check.
+import "stdlib/float_parse.flow"
+
+extern {
+    function memcpy(dst: ptr<void>, src: ptr<void>, n: i64) -> ptr<void>
+    function malloc(size: i64) -> ptr<void>
+    function free(p: ptr<void>) -> void
+    function strlen(s: string) -> i64
+    function strtod(s: string, end: ptr<void>) -> f64
+    function snprintf(buf: ptr<u8>, n: i64, fmt: string, ...) -> i32
+}
+
+const LIMBS: i32 = 64
+
+# A number of LIMBS words of 32 bits, lowest first.
+function bn_set(a: ptr<u64>, v: u64) -> void {
+    for i in 0 to LIMBS {
+        a[i] = 0
+    }
+    a[0] = v
+}
+
+function bn_mul_small(a: ptr<u64>, m: u64) -> void {
+    let mut carry: u64 = 0
+    for i in 0 to LIMBS {
+        let t: u64 = a[i] * m + carry
+        a[i] = t & 0xFFFFFFFF
+        carry = t >> 32
+    }
+}
+
+function bn_shl1(a: ptr<u64>) -> void {
+    let mut carry: u64 = 0
+    for i in 0 to LIMBS {
+        let t: u64 = (a[i] << 1) | carry
+        a[i] = t & 0xFFFFFFFF
+        carry = t >> 32
+    }
+}
+
+# 1 when a >= b.
+function bn_ge(a: ptr<u64>, b: ptr<u64>) -> bool {
+    let mut i: i32 = LIMBS - 1
+    while i >= 0 {
+        if a[i] != b[i] {
+            return a[i] > b[i]
+        }
+        i = i - 1
+    }
+    return true
+}
+
+function bn_sub(a: ptr<u64>, b: ptr<u64>) -> void {
+    let mut borrow: u64 = 0
+    for i in 0 to LIMBS {
+        let t: u64 = a[i] + 0x100000000 - b[i] - borrow
+        a[i] = t & 0xFFFFFFFF
+        borrow = 1 - (t >> 32)
+    }
+}
+
+function bn_add1(a: ptr<u64>) -> void {
+    let mut i: i32 = 0
+    while i < LIMBS {
+        a[i] = a[i] + 1
+        if a[i] <= 0xFFFFFFFF {
+            return
+        }
+        a[i] = 0
+        i = i + 1
+    }
+}
+
+function bn_bitlen(a: ptr<u64>) -> i32 {
+    let mut i: i32 = LIMBS - 1
+    while i >= 0 {
+        if a[i] != 0 {
+            let mut n: i32 = 0
+            let mut v: u64 = a[i]
+            while v != 0 {
+                v = v >> 1
+                n = n + 1
+            }
+            return i * 32 + n
+        }
+        i = i - 1
+    }
+    return 0
+}
+
+# Bits [from, from + 64) counted down from the top bit of a, as one word.
+# Positions below bit 0 read as zero.
+function bn_top_word(a: ptr<u64>, from: i32) -> u64 {
+    let len: i32 = bn_bitlen(a)
+    let mut out: u64 = 0
+    for k in 0 to 64 {
+        let at: i32 = len - 1 - from - k
+        out = out << 1
+        if at >= 0 {
+            out = out | ((a[at / 32] >> ((at % 32) as u64)) & 1)
+        }
+    }
+    return out
+}
+
+# The first entry of the table that differs from long arithmetic, or -1.
+function table_mismatch() -> i32 {
+    let p5: ptr<u64> = malloc(LIMBS * 8) as ptr<u64>
+    let r: ptr<u64> = malloc(LIMBS * 8) as ptr<u64>
+    let quo: ptr<u64> = malloc(LIMBS * 8) as ptr<u64>
+    let mut bad: i32 = 0 - 1
+    # 5^q for q >= 0: the top 128 bits, cut off.
+    bn_set(p5, 1)
+    for q in 0 to 309 {
+        let at: i32 = 2 * (q + 342)
+        if bad < 0 and (float_pow5_word(at) != bn_top_word(p5, 0) or float_pow5_word(at + 1) != bn_top_word(p5, 64)) {
+            bad = at
+        }
+        bn_mul_small(p5, 5)
+    }
+    # 5^q for q < 0: the top 128 bits of 2^b / 5^-q, plus one.
+    bn_set(p5, 1)
+    for k in 1 to 343 {
+        bn_mul_small(p5, 5)
+        let z: i32 = bn_bitlen(p5)
+        let mut b: i32 = 2 * z + 128
+        if k <= 27 {
+            b = z + 127
+        }
+        bn_set(r, 1)
+        bn_set(quo, 0)
+        for step in 0 to b {
+            bn_shl1(r)
+            bn_shl1(quo)
+            if bn_ge(r, p5) {
+                bn_sub(r, p5)
+                quo[0] = quo[0] | 1
+            }
+        }
+        bn_add1(quo)
+        let at: i32 = 2 * (342 - k)
+        if bad < 0 and (float_pow5_word(at) != bn_top_word(quo, 0) or float_pow5_word(at + 1) != bn_top_word(quo, 64)) {
+            bad = at
+        }
+    }
+    free(p5 as ptr<void>)
+    free(r as ptr<void>)
+    free(quo as ptr<void>)
+    return bad
+}
+
+function bits_of(v: f64) -> u64 {
+    let mut x: f64 = v
+    let mut b: u64 = 0
+    memcpy((&b) as ptr<void>, (&x) as ptr<void>, 8)
+    return b
+}
+
+# The bits float_parse gives for the whole of s, or 1 when it does not read
+# all of s. (1 is the smallest subnormal: no case below expects it by
+# accident except the one that names it.)
+function bits(s: string) -> u64 {
+    let r: F64Parse = parse_f64(s)
+    if !r.ok {
+        return 0xFFFFFFFFFFFFFFFF
+    }
+    return bits_of(r.value)
+}
+
+function used(s: string) -> i64 {
+    let mut v: f64 = 0.0
+    return float_parse(s as ptr<u8>, strlen(s), &v)
+}
+
+function same_as_strtod(s: ptr<u8>) -> bool {
+    let n: i64 = strlen(s as string)
+    let mut v: f64 = 0.0
+    if float_parse(s, n, &v) != n {
+        return false
+    }
+    return bits_of(v) == bits_of(strtod(s as string, null))
+}
+
+let mut seed: i64 = 88172645463325252
+
+function next() -> u64 {
+    let mut x: u64 = seed as u64
+    x = x ^ (x << 13)
+    x = x ^ (x >> 7)
+    x = x ^ (x << 17)
+    seed = x as i64
+    return x
+}
+
+function main() -> i32 {
+    if table_mismatch() >= 0 { return 1 }
+
+    # Plain values.
+    if bits("0") != 0 { return 10 }
+    if bits("-0.0") != 0x8000000000000000 { return 11 }
+    if bits("1") != 0x3FF0000000000000 { return 12 }
+    if bits("0.1") != 0x3FB999999999999A { return 13 }
+    if bits("-141.000000000000001") != bits_of(strtod("-141.000000000000001", null)) { return 14 }
+    if bits("1e23") != 0x44B52D02C7E14AF6 { return 15 }
+    if bits("1E+2") != 0x4059000000000000 { return 16 }
+    if bits(".5") != 0x3FE0000000000000 or bits("5.") != 0x4014000000000000 { return 17 }
+
+    # Ties go to the even neighbour.
+    if bits("9007199254740993") != 0x4340000000000000 { return 20 }
+    if bits("9007199254740995") != 0x4340000000000002 { return 21 }
+    if bits("9007199254740993.0000000000000000000000000000001") != 0x4340000000000001 { return 22 }
+    if bits("1.00000000000000011102230246251565404236316680908203125") != 0x3FF0000000000000 { return 23 }
+    if bits("1.000000000000000111022302462515654042363166809082031250000000001") != 0x3FF0000000000001 { return 24 }
+    if bits("0.1000000000000000055511151231257827021181583404541015625") != 0x3FB999999999999A { return 25 }
+
+    # The bottom of the range.
+    if bits("2.2250738585072014e-308") != 0x0010000000000000 { return 30 }
+    if bits("2.2250738585072011e-308") != 0x000FFFFFFFFFFFFF { return 31 }
+    if bits("4.9e-324") != 1 { return 32 }
+    if bits("2.4703282292062327e-324") != 0 { return 33 }
+    if bits("2.4703282292062328e-324") != 1 { return 34 }
+    if bits("1e-400") != 0 { return 35 }
+    if bits("0.000000000000000000000000000000000000000000001e-300") != bits_of(strtod("1e-345", null)) { return 36 }
+
+    # The top.
+    if bits("1.7976931348623157e308") != 0x7FEFFFFFFFFFFFFF { return 40 }
+    if bits("1.7976931348623159e308") != 0x7FF0000000000000 { return 41 }
+    if bits("1e400") != 0x7FF0000000000000 or bits("-1e400") != 0xFFF0000000000000 { return 42 }
+    if bits("123456789012345678901234567890") != bits_of(strtod("123456789012345678901234567890", null)) { return 43 }
+
+    # What is a number.
+    if used("") != 0 or used("-") != 0 or used(".") != 0 or used("e5") != 0 or used("abc") != 0 { return 50 }
+    if used("12abc") != 2 or used("1e") != 1 or used("1e+") != 1 or used("1.5e-3x") != 6 { return 51 }
+    if used("-.e1") != 0 or used("+1") != 0 or used("1.2.3") != 3 { return 52 }
+    if parse_f64("1.5 ").ok or parse_f64(" 1.5").ok or !parse_f64("1.5").ok { return 53 }
+
+    # Doubles printed with 17 digits come back as the same double.
+    let buf: ptr<u8> = malloc(128) as ptr<u8>
+    for i in 0 to 200000 {
+        let mut b: u64 = next()
+        if ((b >> 52) & 0x7FF) == 0x7FF {
+            b = b & 0xBFFFFFFFFFFFFFFF
+        }
+        let mut v: f64 = 0.0
+        memcpy((&v) as ptr<void>, (&b) as ptr<void>, 8)
+        snprintf(buf, 128, "%.17g", v)
+        let n: i64 = strlen(buf as string)
+        let mut got: f64 = 0.0
+        if float_parse(buf, n, &got) != n { return 60 }
+        if bits_of(got) != b { return 61 }
+    }
+
+    # Random digit strings: 1 to 30 digits, a point anywhere, an exponent
+    # from -340 to 320.
+    for i in 0 to 200000 {
+        let digits: i32 = (1 + next() % 30) as i32
+        let point: i32 = (next() % ((digits + 1) as u64)) as i32
+        let mut o: i32 = 0
+        if next() % 2 == 0 {
+            buf[o] = 45
+            o = o + 1
+        }
+        for d in 0 to digits {
+            if d == point and d > 0 {
+                buf[o] = 46
+                o = o + 1
+            }
+            buf[o] = (48 + next() % 10) as u8
+            o = o + 1
+        }
+        buf[o] = 0
+        if next() % 4 != 0 {
+            let e: i32 = (next() % 661) as i32 - 340
+            o = o + snprintf(&buf[o], 16, "e%d", e)
+        }
+        if !same_as_strtod(buf) { return 70 }
+    }
+    free(buf as ptr<void>)
+    return 0
+}
