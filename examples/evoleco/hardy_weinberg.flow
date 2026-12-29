@@ -66,52 +66,52 @@ enum HardyWeinbergPreset {
 
 function preset_name(p: HardyWeinbergPreset) -> string {
     match p.tag {
-        HardyWeinbergPreset_ExcessHeterozygotes => { return "EXCESS HET" }
-        HardyWeinbergPreset_DeficientHeterozygotes => { return "DEFICIENT HET" }
-        HardyWeinbergPreset_PureHomozygotes => { return "PURE HOM" }
+        HardyWeinbergPreset.ExcessHeterozygotes => { return "EXCESS HET" }
+        HardyWeinbergPreset.DeficientHeterozygotes => { return "DEFICIENT HET" }
+        HardyWeinbergPreset.PureHomozygotes => { return "PURE HOM" }
     }
     return ""
 }
 
 function preset_next(p: HardyWeinbergPreset) -> HardyWeinbergPreset {
     match p.tag {
-        HardyWeinbergPreset_ExcessHeterozygotes => {
-            return HardyWeinbergPreset { tag: HardyWeinbergPreset_DeficientHeterozygotes }
+        HardyWeinbergPreset.ExcessHeterozygotes => {
+            return HardyWeinbergPreset { tag: HardyWeinbergPreset.DeficientHeterozygotes }
         }
-        HardyWeinbergPreset_DeficientHeterozygotes => {
-            return HardyWeinbergPreset { tag: HardyWeinbergPreset_PureHomozygotes }
+        HardyWeinbergPreset.DeficientHeterozygotes => {
+            return HardyWeinbergPreset { tag: HardyWeinbergPreset.PureHomozygotes }
         }
-        HardyWeinbergPreset_PureHomozygotes => {
-            return HardyWeinbergPreset { tag: HardyWeinbergPreset_ExcessHeterozygotes }
+        HardyWeinbergPreset.PureHomozygotes => {
+            return HardyWeinbergPreset { tag: HardyWeinbergPreset.ExcessHeterozygotes }
         }
     }
-    return HardyWeinbergPreset { tag: HardyWeinbergPreset_ExcessHeterozygotes }
+    return HardyWeinbergPreset { tag: HardyWeinbergPreset.ExcessHeterozygotes }
 }
 
 # Starting genotype frequencies for each preset. All share the same allele frequency.
 function start_aa(p: HardyWeinbergPreset) -> f64 {
     match p.tag {
-        HardyWeinbergPreset_ExcessHeterozygotes => { return 0.05 }
-        HardyWeinbergPreset_DeficientHeterozygotes => { return 0.45 }
-        HardyWeinbergPreset_PureHomozygotes => { return 0.5 }
+        HardyWeinbergPreset.ExcessHeterozygotes => { return 0.05 }
+        HardyWeinbergPreset.DeficientHeterozygotes => { return 0.45 }
+        HardyWeinbergPreset.PureHomozygotes => { return 0.5 }
     }
     return 0.0
 }
 
 function start_het(p: HardyWeinbergPreset) -> f64 {
     match p.tag {
-        HardyWeinbergPreset_ExcessHeterozygotes => { return 0.90 }
-        HardyWeinbergPreset_DeficientHeterozygotes => { return 0.10 }
-        HardyWeinbergPreset_PureHomozygotes => { return 0.0 }
+        HardyWeinbergPreset.ExcessHeterozygotes => { return 0.90 }
+        HardyWeinbergPreset.DeficientHeterozygotes => { return 0.10 }
+        HardyWeinbergPreset.PureHomozygotes => { return 0.0 }
     }
     return 0.0
 }
 
 function start_aa_m(p: HardyWeinbergPreset) -> f64 {
     match p.tag {
-        HardyWeinbergPreset_ExcessHeterozygotes => { return 0.05 }
-        HardyWeinbergPreset_DeficientHeterozygotes => { return 0.45 }
-        HardyWeinbergPreset_PureHomozygotes => { return 0.5 }
+        HardyWeinbergPreset.ExcessHeterozygotes => { return 0.05 }
+        HardyWeinbergPreset.DeficientHeterozygotes => { return 0.45 }
+        HardyWeinbergPreset.PureHomozygotes => { return 0.5 }
     }
     return 0.0
 }
@@ -263,7 +263,7 @@ function draw_hud(g: Gfx, preset: HardyWeinbergPreset, p: f64, dev: f64, chi: f6
 
 function main() -> i32 {
     let mut preset: HardyWeinbergPreset = HardyWeinbergPreset {
-        tag: HardyWeinbergPreset_ExcessHeterozygotes
+        tag: HardyWeinbergPreset.ExcessHeterozygotes
     }
     let faa0: f64 = start_aa(preset)
     let fhet0: f64 = start_het(preset)
@@ -353,15 +353,15 @@ function main() -> i32 {
         let mut requested: HardyWeinbergPreset = preset
         let mut has_request: bool = false
         if gfx_key_down(g, KEY_1) {
-            requested = HardyWeinbergPreset { tag: HardyWeinbergPreset_ExcessHeterozygotes }
+            requested = HardyWeinbergPreset { tag: HardyWeinbergPreset.ExcessHeterozygotes }
             has_request = true
         }
         if gfx_key_down(g, KEY_2) {
-            requested = HardyWeinbergPreset { tag: HardyWeinbergPreset_DeficientHeterozygotes }
+            requested = HardyWeinbergPreset { tag: HardyWeinbergPreset.DeficientHeterozygotes }
             has_request = true
         }
         if gfx_key_down(g, KEY_3) {
-            requested = HardyWeinbergPreset { tag: HardyWeinbergPreset_PureHomozygotes }
+            requested = HardyWeinbergPreset { tag: HardyWeinbergPreset.PureHomozygotes }
             has_request = true
         }
         if has_request and requested.tag != preset.tag {
