@@ -382,6 +382,60 @@ function df_dynamic(r: ptr<DfIn>, t: ptr<DfTables>) -> bool {
     }
     let total: i32 = hlit + hdist
     let mut i2: i32 = 0
+    # While a whole word can be loaded, the bit register stays in locals.
+    # A length code and its repeat count are 14 bits at most.
+    let src: ptr<u8> = r.src
+    let cl_table: ptr<u32> = t.cl
+    let lens: ptr<u8> = t.lens
+    let word_end: i64 = r.n - 8
+    let mut bits: u64 = r.bits
+    let mut count: u64 = r.count
+    let mut at: i64 = r.at
+    while i2 < total and at <= word_end {
+        bits = bits | (df_word(src, at) << count)
+        at = at + (((63 - count) >> 3) as i64)
+        count = count | 56
+        let e1: u32 = cl_table[(bits & 127) as i64]
+        if e1 == 0 {
+            return false
+        }
+        let used: u64 = ((e1 >> 8) & 31) as u64
+        bits = bits >> used
+        count = count - used
+        let sym1: i32 = (e1 >> 16) as i32
+        if sym1 < 16 {
+            lens[i2] = sym1 as u8
+            i2 = i2 + 1
+        } else {
+            let mut fill1: u8 = 0
+            let mut width: u64 = 7
+            let mut least: i32 = 11
+            if sym1 == 16 {
+                if i2 == 0 {
+                    return false
+                }
+                fill1 = lens[i2 - 1]
+                width = 2
+                least = 3
+            } elif sym1 == 17 {
+                width = 3
+                least = 3
+            }
+            let times1: i32 = least + ((bits & df_mask(width)) as i32)
+            bits = bits >> width
+            count = count - width
+            if i2 + times1 > total {
+                return false
+            }
+            for k1 in 0 to times1 {
+                lens[i2 + k1] = fill1
+            }
+            i2 = i2 + times1
+        }
+    }
+    r.bits = bits
+    r.count = count
+    r.at = at
     while i2 < total {
         df_fill(r)
         let e: u32 = df_symbol(r, t.cl, 7)
