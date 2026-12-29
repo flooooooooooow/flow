@@ -147,9 +147,13 @@ enum Direction {
 }
 
 function north_tag() -> i32 {
-    return Direction_North as i32
+    return Direction.North as i32
 }
 ```
+
+`Direction.North` is the path to the variant. It works as a value and as a
+`match` pattern, where a path is always a variant and never a binding. Write
+the path without spaces. The older spelling `Direction_North` still compiles.
 
 A variant can carry values. `Enum.Variant(args)` builds one, and a `match`
 arm binds the values of its variant by position. `_` skips a value.
@@ -227,10 +231,19 @@ function door_after_one_step() -> i32 {
 ```
 
 The same spelling works for an enum with no payloads, as `Door` shows:
-`Door.Open` is the value `Door { tag: Door_Open }`, a `match` arm is
-`Door.Open => { ... }`, and `x == Door.Open` and `x != Door.Open` compare
-tags. Comparing with a variant that carries no value works for an enum with
+`Door.Open` passed where a `Door` is expected is the value
+`Door { tag: Door_Open }`, a `match` arm is `Door.Open => { ... }`, and
+`x == Door.Open` and `x != Door.Open` compare tags. Comparing with a variant that carries no value works for an enum with
 payloads too: `result == Option.None`.
+
+A plain enum is also a set of integer constants, and `Door.Open` is the
+constant `Door_Open`. Where the program asks for a `Door`, the compiler
+writes the value for you: in a `let`, an assignment, a struct field, a
+`return` or an argument whose type is `Door`, and in an argument typed by a
+type parameter that stands for `Door`, as in `Option.Some(Door.Open)` where
+an `Option<Door>` is expected. Everywhere else it stays the integer, so
+`Door { tag: Door.Open }`, `d.tag == Door.Open` and `let n: i32 = Door.Open`
+mean what they did. `d == Door.Open` with `d` of type `Door` compares tags.
 
 A `match` whose scrutinee is a call, as in `door_after_one_step`, runs the
 call once.
@@ -469,7 +482,6 @@ function derive_your_own() -> i32 {
 | `$each { ... }` | The text between the braces, once for each field |
 | `$field`, `$type`, `$index` | Inside `$each`: the field's name, its type and its number from 0 |
 | `$sep(text)` | Inside `$each`: `text`, left out for the last field |
-| `$attr(name)` | Inside `$each`: the value the field gives `name` in its `@attr`, or nothing |
 | `$if(test) { ... }` | Inside `$each`: the text, when the test holds for the field. `$else $if(test) { ... }` and `$else { ... }` may follow |
 | `$$` | A dollar sign |
 
@@ -509,7 +521,6 @@ function main() -> i32 {
 | `type == T` | It is exactly `T` |
 | `field == name` | The field has that name |
 | `first`, `last` | The field is the first or the last |
-| `attr name` | The field has `name` in its `@attr` |
 | `payload`, `unit` | On an enum: the variant has a payload, or has none |
 | `!test` | The test does not hold |
 
@@ -542,50 +553,28 @@ function main() -> i32 {
 }
 ```
 
-A field says more to a template with `@attr(name)` or `@attr(name: value)`.
-A value is a string, a number or a word, and a field takes up to four names.
-The template tests for a name with `$if(attr name)` and writes its value
-with `$attr(name)`. The attribute is removed before the struct is compiled.
+A function named `Type_fn` is reached through the same path, for a struct or
+an enum:
 
 ```flow
-extern {
-    function strcmp(a: string, b: string) -> i32
+struct Vec2 {
+    x: i32,
+    y: i32
 }
 
-derive Header {
-    function $Name_header() -> string {
-        let mut out: string = ""
-        $each {
-            $if(!attr skip) {
-                if strlen(out) > 0 { out = out + "," }
-                $if(attr label) { out = out + "$attr(label)" }
-                $else { out = out + "$field" }
-            }
-        }
-        return out
-    }
-}
-
-derive Limits {
-    function $Name_in_range(v: $Name) -> bool {
-        $each { $if(attr max) { if v.$field > $attr(max) { return false } } }
-        return true
-    }
-}
-
-@derive(Header, Limits)
-struct Moon {
-    @attr(skip) id: i32,
-    @attr(label: "Body") name: string,
-    @attr(max: 360) phase: i32
+function Vec2_new(x: i32, y: i32) -> Vec2 {
+    return Vec2 { x: x, y: y }
 }
 
 function main() -> i32 {
-    if strcmp(Moon_header(), "Body,phase") != 0 { return 1 }
-    if Moon_in_range(Moon { id: 1, name: "Rhea", phase: 400 }) { return 2 }
-    return 0
+    let v: Vec2 = Vec2.new(3, 4)
+    return v.x + v.y - 7
 }
 ```
+
+`Vec2.new(3, 4)` is the call `Vec2_new(3, 4)`. A method call on a value keeps
+its meaning: `v.len()` is `len(v)`. A file that binds a variable named `Vec2`
+cannot use the path.
 
 ## 8.8 Generics
 

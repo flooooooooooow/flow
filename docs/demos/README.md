@@ -5,7 +5,7 @@
 The visual output in this folder is produced by running real Flow code. It is
 not illustration or concept art. CPU `gfx` demos are recorded from the same
 drawing API used by native windows; FSL shader demos are rendered through the
-same generated Metal fragment shaders used by `./flow shader`.
+same generated Metal fragment shaders used by `flow shader`.
 
 ## Three terms, one hierarchy
 
@@ -18,8 +18,8 @@ The Wiki uses these words deliberately:
   galleries. It is not another synonym for the complete example bank.
 
 The canonical collection metadata lives in [`catalog.json`](catalog.json).
-`./flow tool demo_overview` turns it into the visual
-[Demo Showcase](overview.md), and `./flow tool demo_nav` uses the same
+`flow tool demo_overview` turns it into the visual
+[Demo Showcase](overview.md), and `flow tool demo_nav` uses the same
 catalog to keep the Gallery tab organised by rendering, systems-through-time,
 and interactive work.
 
@@ -37,7 +37,7 @@ Numerical clips live at `docs/demos/numerical/<name>.gif`.
 
 FSL gallery entries use the shader-fill name directly:
 `shader fill photoreal_gold` → `docs/demos/shaders/photoreal_gold.gif`.
-`./flow tool shader_gallery` derives the page from the two photoreal FSL
+`flow tool shader_gallery` derives the page from the two photoreal FSL
 source files and enforces the current **64 unique shader** contract.
 
 The three original demos also keep their GIFs directly in this folder
@@ -46,7 +46,7 @@ into `games/` as well so the games directory covers every game.
 
 The eight software-3D examples in `examples/threed/` have clips at
 `docs/demos/threed/<name>.gif`. Those are recorded directly with
-`./flow record <program> --frames 90 --gif <path> --width 360 --keys <script>`
+`flow record <program> --frames 90 --gif <path> --width 360 --keys <script>`
 rather than through `flow tool record_demos`; the key script for each is in the table
 in [examples/threed/README.md](../../examples/threed/README.md).
 
@@ -63,15 +63,15 @@ SSH and in CI.
 Regenerate the CPU galleries with:
 
 ```bash
-./flow tool record_demos                      # all registered gfx demos
-./flow tool record_demos frogger              # just one
-./flow tool record_demos --group morphogenesis # one gallery
-./flow tool record_demos --group neuro        # neuron atlas
-./flow tool record_demos --group evoleco      # evolution / ecology
-./flow tool record_demos --group planet       # cubesphere planet
-./flow tool record_demos --group procgen      # procedural generation
-./flow tool record_demos --group numerical    # FMM and friends
-./flow tool record_demos --check              # missing GIFs + sizes
+flow tool record_demos                      # all registered gfx demos
+flow tool record_demos frogger              # just one
+flow tool record_demos --group morphogenesis # one gallery
+flow tool record_demos --group neuro        # neuron atlas
+flow tool record_demos --group evoleco      # evolution / ecology
+flow tool record_demos --group planet       # cubesphere planet
+flow tool record_demos --group procgen      # procedural generation
+flow tool record_demos --group numerical    # FMM and friends
+flow tool record_demos --check              # missing GIFs + sizes
 ```
 
 ### FSL / Metal recordings
@@ -84,14 +84,14 @@ time, so scheduling jitter cannot change the captured animation.
 
 ```bash
 # All 64 photoreal shader entries
-./flow tool shader_record --group photoreal
+flow tool shader_record --group photoreal
 
 # One material study
-./flow tool shader_record --name photoreal_gold
+flow tool shader_record --name photoreal_gold
 
 # Rebuild and validate the generated Wiki page
-./flow tool shader_gallery
-./flow tool shader_gallery --check --check-assets
+flow tool shader_gallery
+flow tool shader_gallery --check --check-assets
 ```
 
 This path requires macOS with an exposed Metal device. The repository's shader
@@ -101,7 +101,7 @@ software recreation when Metal is unavailable.
 ## Recording a `gfx` program by hand
 
 ```bash
-./flow record examples/evolution/lorenz_gfx.flow \
+flow record examples/evolution/lorenz_gfx.flow \
   --frames 300 --out /tmp/frames --gif /tmp/lorenz.gif
 ```
 
@@ -127,7 +127,7 @@ keyboard. `--keys` takes a comma-separated list of `first-last:keycode` windows
 over frame numbers, where `flow_gfx_key_down` reports the key as held:
 
 ```bash
-./flow record examples/games/snake_gfx.flow --keys "24-27:124,48-51:126,70-95:125"
+flow record examples/games/snake_gfx.flow --keys "24-27:124,48-51:126,70-95:125"
 ```
 
 That holds Right (124) for frames 24–27, Up (126) for 48–51, then Down (125) for
@@ -157,8 +157,8 @@ For a new **gallery**, add one record to `docs/demos/catalog.json` with its page
 preview, count, runtime and section. Re-run:
 
 ```bash
-./flow tool demo_overview
-./flow tool demo_nav
+flow tool demo_overview
+flow tool demo_nav
 ```
 
 The Wiki presentation is intentionally separate from the Markdown source.

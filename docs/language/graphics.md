@@ -63,10 +63,10 @@ clang -O2 build/tetris_gfx.c runtime/gfx_linux.c \
   $(pkg-config --cflags --libs sdl2) -o tetris_gfx
 
 # Or via the Flow CLI gfx runner (selects macOS vs Linux vs Windows backend):
-./flow gfx examples/games/tetris_gfx.flow
+flow gfx examples/games/tetris_gfx.flow
 ```
 
-`./flow`'s native gfx path links `gfx_linux.c` + SDL2 on Linux hosts.
+`flow`'s native gfx path links `gfx_linux.c` + SDL2 on Linux hosts.
 Keycodes are mapped to the macOS virtual codes in `gfx.flow` (A/S/D/W/R/arrows/Esc).
 
 ## Windows build
@@ -89,7 +89,7 @@ clang-cl build/tetris_gfx.c runtime\gfx_windows.c /I C:\SDL2\include ^
 
 # Or via the Flow CLI gfx runner, from an MSYS2/Git Bash/Cygwin shell
 # (detected via `uname -s`; picks gfx_windows.c + sdl2-config/pkg-config):
-./flow gfx examples/games/tetris_gfx.flow
+flow gfx examples/games/tetris_gfx.flow
 ```
 
 Still open: real Windows CI/hardware smoke test, richer key map, xvfb-style
@@ -100,7 +100,7 @@ headless smoke for Linux CI.
 - [x] SDL2 window + streaming RGBA32 texture (same buffer layout as macOS)
 - [x] Full `flow_gfx_*` ABI parity
 - [x] Small keycode map → macOS codes
-- [x] `./flow` gfx link path picks `gfx_linux.c` / `gfx_windows.c` + SDL2 by host
+- [x] `flow` gfx link path picks `gfx_linux.c` / `gfx_windows.c` + SDL2 by host
 - [x] SDL2 implementation shared between Linux and Windows (`gfx_sdl_impl.inc`)
 - [ ] Real Windows (MSVC/clang) hardware or CI smoke test
 - [ ] xvfb-style headless CI smoke for Linux

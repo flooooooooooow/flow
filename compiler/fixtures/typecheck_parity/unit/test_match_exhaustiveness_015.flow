@@ -8,9 +8,9 @@ enum Color {
 function classify(c: Color) -> i32 {
     match c.tag {
         
-        Color_Red if 1 == 2 => { return 1 }
-        Color_Green => { return 2 }
-        Color_Blue => { return 3 }
+        Color.Red if 1 == 2 => { return 1 }
+        Color.Green => { return 2 }
+        Color.Blue => { return 3 }
         
     }
     return -1
