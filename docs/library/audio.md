@@ -35,7 +35,32 @@ Flow ships with a pragmatic audio DSP layer focused on real-time routing and eff
 The I/O API uses a push/pull ring-buffer design so Flow code does not need function pointers.
 To enable real-time audio, compile with a backend implementation:
 
-### Miniaudio (Recommended)
+### macOS: CoreAudio, written in Flow
+On macOS `flow audio`, `flow gfx` and `flow record` link
+`lib/runtime/audio_device_coreaudio.flow`. It opens the default output and input
+devices through CoreAudio and needs no C backend file. Playback is converted to the
+device's rate and channel count by the system. Capture runs at the input device's
+rate and is resampled to the rate you asked for. Lowering the rate goes through a
+low-pass filter first, which removes content above the new Nyquist frequency by more
+than 100 dB and delays the stream by 32 frames. Raising the rate interpolates
+linearly. When the system's default output or input device changes, an open device
+moves to the new default and keeps running.
+Set `FLOW_AUDIO_DEVICE=miniaudio` to build with miniaudio on macOS.
+
+### Linux: ALSA, written in Flow (opt-in)
+Set `FLOW_AUDIO_DEVICE=alsa` to build with `lib/runtime/audio_device_alsa.flow` in
+place of miniaudio. It loads `libasound.so.2` when the first device is opened, so
+the build needs no ALSA headers. It opens the PCM named `default`, as interleaved
+32-bit float at the rate and channel count you asked for, and lets ALSA convert.
+`FLOW_ALSA_DEVICE` names another PCM, and `FLOW_ALSA_CAPTURE_DEVICE` names another
+one for capture. Each direction runs on its own thread. An underrun or overrun is
+recovered with `snd_pcm_recover`.
+
+This backend is tested against a stand-in for libasound and against ALSA's `null`
+PCM. It has not been run on a sound card yet, which is why miniaudio stays the
+default on Linux.
+
+### Linux and Windows: miniaudio
 `third_party/miniaudio.h` is bundled. The CLI will auto-enable it when present.
 To compile manually, include:
 - `runtime/audio_miniaudio.c`
@@ -44,16 +69,16 @@ To compile manually, include:
 
 If `miniaudio.h` is not present, the backend compiles as a stub and will not open devices.
 
-Example build (macOS/Linux):
+Example build (Linux):
 ```bash
 clang -O2 build/your_program.c runtime/audio_miniaudio.c runtime/audio_simd.c -Ithird_party -o build/your_program
 ```
 
-On macOS, the CLI links Metal automatically when using `./flow audio`.
+On macOS, the CLI links Metal automatically when using `flow audio`.
 
 ### Using the CLI
 ```bash
-./flow audio examples/audio/loopback_effects.flow
+flow audio examples/audio/loopback_effects.flow
 ```
 
 ### Device Probe

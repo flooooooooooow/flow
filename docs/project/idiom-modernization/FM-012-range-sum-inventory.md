@@ -1,6 +1,6 @@
 # FM-012 slice 5: arithmetic progression sums
 
-Evidence for #1787, pinned to main revision `f5ea0f9a917efefbde71a3d9acbefefda6b5fcba`. Companion to [evolution](FM-012-flow-evolution-inventory.md), [dynamics and fields](FM-012-dynamics-field-inventory.md), [algebraic equations](FM-012-algebraic-dae-mna-inventory.md) and [derivatives](FM-012-symbolic-derivative-inventory.md). This is a discovery slice, not a language change.
+Evidence for #1787, pinned to main revision `f5ea0f9a917efefbde71a3d9acbefefda6b5fcba`. Companion to [evolution](FM-012-flow-evolution-inventory.md), [dynamics and fields](FM-012-dynamics-field-inventory.md), [algebraic equations](FM-012-algebraic-dae-mna-inventory.md) and [derivatives](FM-012-symbolic-derivative-inventory.md). This is a discovery slice. It changes no language behaviour.
 
 ## Native syntax and lowering
 
@@ -11,7 +11,7 @@ Evidence for #1787, pinned to main revision `f5ea0f9a917efefbde71a3d9acbefefda6b
 | `sum(a..b step s &#124; c..d step t)` | 772–791, AST_CALL ival=3 | C `__flowc_range_sum_union` (16356–16358); inclusion-exclusion | `tests/lang/test_range_algebra.flow:67–69,79–88` |
 | `sum(a..b step s & c..d step t)` | 772–791, AST_CALL ival=4 | C `__flowc_range_sum_isect` (16336–16355); CRT and LCM | Same test, 70–72 |
 
-The parser stores three or six arguments in AST_CALL and an ival discriminator of 2, 3 or 4 (802–813), not a first-class range value. Bounds after the initial start parse at equality precedence via `flowc_parse_range_bound:1628–1634`; the initial start is parsed by `flowc_parse_expr` (761). The typecheck built-in name recognition in `compiler/src/typecheck.flow:460–463` recognizes sum; detailed argument-type acceptance and result-type diagnostics were not audited.
+The parser stores three or six arguments in AST_CALL and an ival discriminator of 2, 3 or 4 (802–813). There is no first-class range value. Bounds after the initial start parse at equality precedence via `flowc_parse_range_bound:1628–1634`; the initial start is parsed by `flowc_parse_expr` (761). The typecheck built-in name recognition in `compiler/src/typecheck.flow:460–463` recognizes sum; detailed argument-type acceptance and result-type diagnostics were not audited.
 
 For nonempty progressions with n terms, first term a and signed stride s, the sum is n*a + s*n*(n-1)/2. The C emitter passes arguments cast to int64_t and casts the result to the type derived from the initial bound expression (9166–9195). This is not an arbitrary-precision guarantee: intermediate overflow and extreme integer bounds are unverified. The C helper treats zero stride or an empty direction as count zero (16321–16326). The end is exclusive for both signs of stride.
 
@@ -36,11 +36,11 @@ Plain function declarations are not an equation syntax: `flowc_parse_function:29
 Source and fixtures inspected at the pinned revision. Existing test files establish intended behavior but were not re-executed in this workspace. Commands for follow-up verification:
 
 ```sh
-./flow run tests/lang/test_range_sum_step.flow
-./flow run tests/lang/test_range_algebra.flow
-./flow tool doc_links
-./flow tool script_refs
-./flow tool wiki_nav
+flow run tests/lang/test_range_sum_step.flow
+flow run tests/lang/test_range_algebra.flow
+flow tool doc_links
+flow tool script_refs
+flow tool wiki_nav
 ```
 
 No compiler, generated artifacts, fixtures or tests changed. Documentation gates pending PR CI.

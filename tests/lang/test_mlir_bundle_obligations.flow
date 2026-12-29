@@ -1,0 +1,385 @@
+# Run the compiler and the independent checker without LLVM tools.
+import "tests/mlir_commands/authored_import_inventory_controls.flow"
+import "tests/mlir_commands/typed_increment_certificate_format.flow"
+import "tests/scripts/fixtures/vs_authored_import/inventory.flow"
+import "tests/scripts/fixtures/vs_authored_import/source.flow"
+import "tools/flow_cli/flowc_build.flow"
+import "tools/flow_cli/sys.flow"
+import "tools/vs_executable/io.flow"
+import std.process { ProcCmd, proc_env_clear }
+
+const INVENTORY_ENV: string = "FLOWC_TEST_TYPED_OBLIGATIONS_OUT"
+const SOURCES: string = "/tests/scripts/fixtures/vs_authored_import"
+
+function emission_command(c: ptr<ProcCmd>, source: string, cwd: string, output: string) -> ptr<ProcCmd> {
+    proc_env_clear(c)
+    cmd_cwd(c, cwd)
+    cmd_env(c, "FLOWC_EMIT", "mlir")
+    cmd_env(c, "FLOWC_BUNDLE", "1")
+    cmd_env(c, "FLOWC_TYPECHECK", "1")
+    cmd_env(c, "FLOWC_CHECKS", "1")
+    cmd_env(c, "FLOWC_IN", source)
+    cmd_env(c, "FLOWC_OUT", output)
+    return c
+}
+
+function emission(compiler: string, source: string, cwd: string, output: string) -> ptr<ProcCmd> {
+    return emission_command(cmd(sl_of1(compiler)), source, cwd, output)
+}
+
+function emit(compiler: string, source: string, cwd: string, output: string, inventory: string) -> bool {
+    let c: ptr<ProcCmd> = emission(compiler, source, cwd, output)
+    if inventory != "" { cmd_env(c, INVENTORY_ENV, inventory) }
+    let message: string = capture_merged(c)
+    if last_status() == 0 { return true }
+    errln(message)
+    return false
+}
+
+function refuse(command: ptr<ProcCmd>, sidecar: string, output: string, label: string) -> bool {
+    cmd_env(command, INVENTORY_ENV, sidecar)
+    let message: string = capture_merged(command)
+    if last_status() == 1 && !exists(sidecar) && !exists(output) { return true }
+    errln(label + ": " + message)
+    return false
+}
+
+function mode_refusals(compiler: string, source: string, work: string) -> bool {
+    let sidecar: string = work + "/refused.inventory"
+    let output: string = work + "/refused.mlir"
+    let modes: [string; 6] = ["FLOWC_BUNDLE", "FLOWC_EMIT", "FLOWC_TYPECHECK", "FLOWC_LENIENT",
+        "FLOWC_PARSE_ONLY", "FLOWC_CHECK_ONLY"]
+    let settings: [string; 6] = ["0", "c", "0", "1", "1", "1"]
+    for i in 0..6 {
+        let c: ptr<ProcCmd> = emission(compiler, source, work, output)
+        cmd_env(c, modes[i], settings[i])
+        if !refuse(c, sidecar, output, modes[i]) { return false }
+    }
+    return true
+}
+
+function publication_error(command: ptr<ProcCmd>, sidecar: string, diagnostic: string) -> bool {
+    cmd_env(command, INVENTORY_ENV, sidecar)
+    let message: string = capture_merged(command)
+    if last_status() == 1 && s_contains(message, diagnostic) { return true }
+    errln("publication unexpectedly accepted or failed differently: " + message)
+    return false
+}
+
+function refused_publication(compiler: string, source: string, work: string, output: string, sidecar: string,
+                             diagnostic: string) -> bool {
+    return publication_error(emission(compiler, source, work, output), sidecar, diagnostic)
+}
+
+function no_publication_temps(work: string) -> bool {
+    let entries = list_dir(work)
+    for i in 0..sl_len(entries) {
+        let name: string = sl_get(entries, i)
+        if s_contains(name, ".flowc-stage-") || s_contains(name, ".flowc-previous-") {
+            errln("publication left a temporary file: " + name)
+            return false
+        }
+    }
+    return true
+}
+
+function publication_refusals(compiler: string, source: string, work: string) -> bool {
+    let primary_error: string = "write FLOWC_OUT failed"
+    let inventory_error: string = "could not write typed obligations"
+    let alias_error: string = "typed obligation outputs must be distinct"
+    let blocked: string = work + "/blocked"
+    let primary: string = work + "/publish.mlir"
+    let inventory: string = work + "/publish.inventory"
+    let missing: string = work + "/missing/typed-obligations"
+    if !mkdir_p(blocked) ||
+        !refused_publication(compiler, source, work, blocked, inventory, primary_error) ||
+        !is_dir(blocked) || exists(inventory) ||
+        !refused_publication(compiler, source, work, primary, missing, inventory_error) || exists(primary) ||
+        !write_text(primary, "previous MLIR") ||
+        !refused_publication(compiler, source, work, primary, blocked, inventory_error) ||
+        read_text(primary) != "previous MLIR" || !is_dir(blocked) { return false }
+
+    if !refused_publication(compiler, source, work, "slot", "./slot", alias_error) || exists(work + "/slot") {
+        return false
+    }
+    let alias_dir: string = work + "/parent-alias"
+    let symlink = sl_of3("ln", "-s", work)
+    sl_push(symlink, alias_dir)
+    if run(cmd(symlink)) != 0 ||
+        !refused_publication(compiler, source, work, primary, alias_dir + "/publish.mlir", alias_error) ||
+        read_text(primary) != "previous MLIR" { return false }
+    let linked_file: string = work + "/linked.inventory"
+    let file_link = sl_of3("ln", "-s", primary)
+    sl_push(file_link, linked_file)
+    if run(cmd(file_link)) != 0 ||
+        !refused_publication(compiler, source, work, primary, linked_file, inventory_error) ||
+        !is_link(linked_file) || read_text(primary) != "previous MLIR" ||
+        run(cmd(sl_of3("ln", primary, inventory))) != 0 ||
+        !refused_publication(compiler, source, work, primary, inventory, alias_error) ||
+        read_text(primary) != "previous MLIR" || read_text(inventory) != "previous MLIR" { return false }
+
+    if exists("/dev/full") {
+        let absent: string = work + "/full.inventory"
+        if !refused_publication(compiler, source, work, "/dev/full", absent, primary_error) || exists(absent) ||
+            !refused_publication(compiler, source, work, primary, "/dev/full", inventory_error) ||
+            read_text(primary) != "previous MLIR" { return false }
+    }
+    # A tiny record can fit entirely in stdio's buffer. Force ENOSPC-like
+    # behavior at close while keeping SIGXFSZ from terminating the process.
+    let limit: string = which("prlimit")
+    let runner: string = which("env")
+    if uname_s() == "Linux" && limit != "" && runner != "" &&
+        s_contains(capture_merged(cmd(sl_of2(runner, "--help"))), "--ignore-signal") {
+        let argv = sl_of3(limit, "--fsize=0:0", "--")
+        sl_push2(argv, runner, "--ignore-signal=XFSZ")
+        sl_push(argv, compiler)
+        let command: ptr<ProcCmd> = emission_command(cmd(argv), source, work, primary)
+        let absent: string = work + "/failed-close.inventory"
+        if !publication_error(command, absent, inventory_error) || exists(absent) ||
+            read_text(primary) != "previous MLIR" { return false }
+    }
+    return no_publication_temps(work)
+}
+
+# Inject short writes, a temporary-directory collision, and a failed sidecar
+# rename after successful publication of a new or an existing primary.
+function publication_rollback(compiler: string, source: string, directory: string) -> bool {
+    if uname_s() != "Linux" { return true }
+    let work: string = abs_dir_physical(directory)
+    if work == "" { return false }
+    let shim_source: string = work + "/publish-fault.c"
+    let shim: string = work + "/publish-fault.so"
+    if !write_text(shim_source, "#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+size_t fwrite(const void *bytes, size_t size, size_t count, FILE *stream) {
+    size_t (*real_fwrite)(const void *, size_t, size_t, FILE *) = dlsym(RTLD_NEXT, \"fwrite\");
+    static int payload_writes;
+    const char *fault = getenv(\"FLOWC_TEST_SHORT_WRITE\");
+    if (fault && count) {
+        char fd[64], path[4096];
+        snprintf(fd, sizeof(fd), \"/proc/self/fd/%d\", fileno(stream));
+        ssize_t length = readlink(fd, path, sizeof(path));
+        if (length >= 8 && memcmp(path + length - 8, \"/payload\", 8) == 0 &&
+            ++payload_writes == atoi(fault)) {
+            return real_fwrite(bytes, size, count - 1, stream);
+        }
+    }
+    return real_fwrite(bytes, size, count, stream);
+}
+char *mkdtemp(char *path) {
+    char *(*real_mkdtemp)(char *) = dlsym(RTLD_NEXT, \"mkdtemp\");
+    const char *collision = getenv(\"FLOWC_TEST_STAGE_COLLISION\");
+    if (collision && strstr(path, \"/.flowc-stage-\") && mkdir(collision, 0700) == 0) {
+        strcpy(path, collision);
+        return path;
+    }
+    return real_mkdtemp(path);
+}
+int rename(const char *a, const char *b) {
+    static int primary_published;
+    int (*real_rename)(const char *, const char *) = dlsym(RTLD_NEXT, \"rename\");
+    if (strcmp(b, getenv(\"FLOWC_TEST_TYPED_OBLIGATIONS_OUT\")) == 0) {
+        if (primary_published) fputs(\"injected failure after primary publication\\n\", stderr);
+        errno = EACCES;
+        return -1;
+    }
+    int result = real_rename(a, b);
+    if (result == 0 && strcmp(b, getenv(\"FLOWC_OUT\")) == 0) primary_published = 1;
+    return result;
+}
+") { return false }
+    let argv = sl_of3(env_or("CC", "cc"), "-shared", "-fPIC")
+    sl_push2(argv, "-o", shim)
+    sl_push2(argv, shim_source, "-ldl")
+    if run(cmd(argv)) != 0 { return false }
+
+    let primary: string = work + "/rollback.mlir"
+    let inventory: string = work + "/rollback.inventory"
+    if !write_text(inventory, "previous inventory") { return false }
+    for i in 0..2 {
+        if i == 1 && !write_text(primary, "previous MLIR") { return false }
+        let command: ptr<ProcCmd> = emission(compiler, source, work, primary)
+        cmd_env(command, "LD_PRELOAD", shim)
+        cmd_env(command, INVENTORY_ENV, inventory)
+        let message: string = capture_merged(command)
+        if last_status() != 1 || !s_contains(message, "injected failure after primary publication") ||
+            !s_contains(message, "could not publish typed obligations") {
+            errln("sidecar publication fault failed differently: " + message)
+            return false
+        }
+        if (i == 0 && exists(primary)) || (i == 1 && read_text(primary) != "previous MLIR") ||
+            read_text(inventory) != "previous inventory" || !no_publication_temps(work) { return false }
+    }
+
+    let errors: [string; 2] = ["could not write typed obligations", "write FLOWC_OUT failed"]
+    for i in 0..2 {
+        let command: ptr<ProcCmd> = emission(compiler, source, work, primary)
+        cmd_env(command, "LD_PRELOAD", shim)
+        cmd_env(command, "FLOWC_TEST_SHORT_WRITE", s_itoa(i + 1))
+        if !publication_error(command, inventory, errors[i]) || read_text(primary) != "previous MLIR" ||
+            read_text(inventory) != "previous inventory" || !no_publication_temps(work) { return false }
+    }
+
+    # Force mkdtemp to reserve the absent destination itself. The compiler
+    # must remove that directory and preserve the other destination.
+    let collision: string = work + "/.flowc-stage-forced"
+    let command: ptr<ProcCmd> = emission(compiler, source, work, collision)
+    cmd_env(command, "LD_PRELOAD", shim)
+    cmd_env(command, "FLOWC_TEST_STAGE_COLLISION", collision)
+    return publication_error(command, inventory, "typed obligation paths overlap staging") &&
+        !exists(collision) && read_text(inventory) == "previous inventory" && no_publication_temps(work)
+}
+
+function sources_refusals(compiler: string, work: string, middle: string, worker: string,
+                          entry: string) -> bool {
+    let source: string = work + "/entry.flow"
+    let sidecar: string = work + "/refused.inventory"
+    let output: string = work + "/refused.mlir"
+    let statement: string = "therefore next == next"
+    let unsupported: [string; 9] = [
+        "therefore masked == masked", "therefore next == 256", "therefore next == next by trivial",
+        "assume next == next", "therefore claim.domain.theorem()", "if next == next { therefore next == next }",
+        "therefore next != next", "therefore (next) == next", "therefore next == 0x0",
+    ]
+    for i in 0..9 {
+        if !write_text(work + "/middle.flow", s_replace(middle, statement, unsupported[i])) ||
+            !refuse(emission(compiler, source, work, output), sidecar, output, unsupported[i]) { return false }
+    }
+    let mut many: string = statement
+    for i in 0..7 { many = many + "\n    " + statement }
+    if !write_text(work + "/middle.flow", s_replace(middle, statement, many)) ||
+        !refuse(emission(compiler, source, work, output), sidecar, output, "assertion cap") { return false }
+    let changes: [string; 4] = [
+        s_replace(middle, "worker.flow", "entry.flow"),
+        s_replace(middle, "return worker", "return dispatch"),
+        s_replace(middle, "worker.flow", "../worker.flow"),
+        s_replace(middle, "return worker(masked)", "return sum(0..10)"),
+    ]
+    for i in 0..4 {
+        if !write_text(work + "/middle.flow", changes[i]) ||
+            !refuse(emission(compiler, source, work, output), sidecar, output, "import or expansion " + s_itoa(i)) {
+            return false
+        }
+    }
+    if !write_text(work + "/middle.flow", middle) ||
+        !write_text(work + "/worker.flow", "import \"extra.flow\"\n" + worker) ||
+        !write_text(work + "/extra.flow", worker) ||
+        !refuse(emission(compiler, source, work, output), sidecar, output, "module cap") { return false }
+    let mut spaces: string = " "
+    for i in 0..12 { spaces = spaces + spaces }
+    let padding: i32 = 4097 - s_len(entry) - s_len(middle) - s_len(worker)
+    if !write_text(work + "/worker.flow", worker + s_slice(spaces, 0, padding)) ||
+        !refuse(emission(compiler, source, work, output), sidecar, output, "source cap") { return false }
+    return write_text(work + "/worker.flow", worker) && write_text(source, entry)
+}
+
+function source_destination_refusals(compiler: string, work: string, entry: string, middle: string,
+                                     worker: string) -> bool {
+    let source: string = work + "/entry.flow"
+    let middle_path: string = work + "/middle.flow"
+    let worker_path: string = work + "/worker.flow"
+    let output: string = work + "/input-alias.mlir"
+    let inventory: string = work + "/input-alias.inventory"
+    let hard_link: string = work + "/source-hard-link"
+    let diagnostic: string = "typed obligation outputs must be distinct from source modules"
+    if !write_text(source, entry) || !write_text(middle_path, middle) || !write_text(worker_path, worker) ||
+        run(cmd(sl_of3("ln", worker_path, hard_link))) != 0 { return false }
+    return refused_publication(compiler, source, work, output, "./entry.flow", diagnostic) &&
+        refused_publication(compiler, source, work, middle_path, inventory, diagnostic) &&
+        refused_publication(compiler, source, work, output, "parent-alias/middle.flow", diagnostic) &&
+        refused_publication(compiler, source, work, hard_link, inventory, diagnostic) &&
+        read_text(source) == entry && read_text(middle_path) == middle && read_text(worker_path) == worker &&
+        read_text(hard_link) == worker && !exists(output) && !exists(inventory) && no_publication_temps(work)
+}
+
+function check_bundle(compiler: string, root: string, work: string, leaf: string) -> bool {
+    let source: string = root + "/" + leaf
+    let out: string = work + "/plain.mlir"
+    let on: string = work + "/bundle.mlir"
+    let inventory: string = work + "/inventory"
+    let other: string = work + "/other"
+    if !emit(compiler, source, root, out, "") || !emit(compiler, source, root, on, inventory) ||
+        !same_bytes(out, on) || !emit(compiler, source, work, on, other) || !same_bytes(out, on) ||
+        !same_bytes(inventory, other) { return false }
+    let mut c: ImportClosure
+    if import_scan(root, snapshot(root + "/program.contract", IMPORT_APPROVAL_CAP), &c) != "" { return false }
+    let actual: Bytes = snapshot(inventory, IMPORT_INVENTORY_CAP)
+    let expected: Bytes = import_expected_inventory(&c)
+    let error: string = import_inventory_check(&c, actual, expected)
+    if error != "" {
+        errln(error + "\ncompiler:\n" + read_text(inventory) + "\nindependent:\n" + expected.data as string)
+        return false
+    }
+    if c.count == 3 {
+        for i in 0..INVENTORY_MUTATIONS {
+            let forged: Bytes = inventory_mutation(actual, i)
+            if import_inventory_check(&c, forged, actual) != "fresh typed obligation inventory differed" ||
+                import_inventory_check(&c, forged, forged) != "independent typed obligation inventory differed" {
+                errln(inventory_mutation_name(i))
+                return false
+            }
+        }
+    }
+    return true
+}
+
+function changed_assertions(compiler: string, source_root: string, work: string, middle: string) -> bool {
+    let approval: Bytes = snapshot(source_root + "/program.contract", IMPORT_APPROVAL_CAP)
+    let baseline: Bytes = snapshot(work + "/inventory", IMPORT_INVENTORY_CAP)
+    let plain: string = work + "/plain.mlir"
+    let output: string = work + "/changed.mlir"
+    let path: string = work + "/changed.inventory"
+    let source: string = work + "/entry.flow"
+    let first: string = "    therefore next == next\n"
+    let second: string = "    therefore masked == masked\n"
+    let binding: string = "    let masked: u8 = next ^ 13\n"
+    let moved: string = s_replace(middle, first + binding, binding + first)
+    let empty: string = s_replace(s_replace(middle, first, ""), second, "")
+    let mut seven: string = first
+    for i in 0..6 { seven = seven + first }
+    let changes: [string; 4] = [moved, s_replace(middle, second, "    therefore masked == 0\n"),
+        empty, s_replace(middle, first, seven)]
+    let counts: [i32; 4] = [2, 2, 0, 8]
+    for i in 0..4 {
+        if !write_text(work + "/middle.flow", changes[i]) || !emit(compiler, source, work, output, path) ||
+            !same_bytes(plain, output) { return false }
+        let updated: Bytes = snapshot(path, IMPORT_INVENTORY_CAP)
+        let mut current: ImportClosure
+        if import_scan(work, approval, &current) != "" ||
+            current.functions[1].assertions.assertion_count != counts[i] ||
+            import_inventory_check(&current, updated, updated) != "" ||
+            import_inventory_check(&current, baseline, baseline) != "independent typed obligation inventory differed" {
+            return false
+        }
+    }
+    return true
+}
+
+function main() -> i32 {
+    let root: string = env("FLOW_CLI_ROOT")
+    if root == "" { return 1 }
+    let compiler: string = flowc_host(root)
+    if !is_exec(compiler) { return 2 }
+    let work: string = mktemp_dir_default()
+    if work == "" { return 3 }
+    defer rm_rf(work)
+    let transitive: string = root + SOURCES + "/transitive"
+    if !check_bundle(compiler, root + SOURCES + "/direct", work, "start.flow") ||
+        !check_bundle(compiler, transitive, work, "entry.flow") { return 4 }
+    if !mode_refusals(compiler, transitive + "/entry.flow", work) { return 5 }
+    if !publication_refusals(compiler, transitive + "/entry.flow", work) { return 7 }
+    if !publication_rollback(compiler, transitive + "/entry.flow", work) { return 8 }
+    let entry: string = read_text(transitive + "/entry.flow")
+    let middle: string = read_text(transitive + "/middle.flow")
+    let worker: string = read_text(transitive + "/worker.flow")
+    if !source_destination_refusals(compiler, work, entry, middle, worker) { return 9 }
+    if !changed_assertions(compiler, transitive, work, middle) ||
+        !sources_refusals(compiler, work, middle, worker, entry) { return 6 }
+    return 0
+}
