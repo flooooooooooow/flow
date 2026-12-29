@@ -3649,6 +3649,7 @@ std.simd: 32 bytes at a time.  U8x32 is a block of 32 bytes. Each operation is a
 | `u8x32_all` | `(m: U8x32) -> bool` | - |
 | `u8x32_count` | `(m: U8x32) -> i32` | - |
 | `u8x32_first` | `(m: U8x32) -> i32` | - |
+| `u8x32_mask` | `(m: U8x32) -> u32` | One bit for each byte of the block: bit i is the top bit of byte i, so a result of `u8x32_eq` or `u8x32_lt` becomes a 32-bit set of positions. `mask & (mask - 1)` then drops the lowest position, and a count of trailing zeros gives it, which is how a scanner walks the hits of a block |
 
 ### `slice.flow`
 
