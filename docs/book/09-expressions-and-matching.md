@@ -68,6 +68,9 @@ mutation of the original local does not change the captured snapshot. The C
 backend represents a capturing closure as a function pointer plus an
 environment; escaping environments are copied to heap storage.
 
+A lambda with no parameters is written `|| -> i32 { return 7 }`, and its type
+is `() -> i32`.
+
 ```bash
 ./flow run tests/lang/test_closures.flow
 ```
