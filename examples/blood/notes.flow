@@ -13,7 +13,7 @@
 
 import "stdlib/sys.flow"
 
-enum Result<T, E> { Ok(T), Err(E) }
+import std.sum
 
 function save_note(path: string, body: string) -> Result<u64, i32> with Fs, Clock {
     let ts: u64 = Clock.now()

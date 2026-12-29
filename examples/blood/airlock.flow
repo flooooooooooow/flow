@@ -12,7 +12,7 @@ import "stdlib/modelcheck.flow"
 
 enum Door { Shut, Cleared, Open }
 
-enum Option<T> { None, Some(T) }
+import std.sum
 
 struct State { inner: Door, outer: Door }
 
