@@ -18,9 +18,9 @@ The three programs:
 Run them with flowc, the default compiler:
 
 ```bash
-./flow run examples/ml/digits_mlp.flow
-./flow run examples/ml/digits_mlp_parallel.flow
-./flow run examples/ml/digits_mlp_metal.flow
+flow run examples/ml/digits_mlp.flow
+flow run examples/ml/digits_mlp_parallel.flow
+flow run examples/ml/digits_mlp_metal.flow
 ```
 
 Each prints PASS and exits 0 only when its checks hold.
@@ -95,7 +95,7 @@ PASS on at least 90% test accuracy and lands at 98.75%.
 ## What fits at each scale
 
 The same trainer was rebuilt with hidden sizes 32, 128 and 512 and timed for
-the full 20-epoch run (2000 samples per epoch). `./flow run` compiles C at
+the full 20-epoch run (2000 samples per epoch). `flow run` compiles C at
 -O0 by default; `FLOW_CFLAGS='-O2'` turns optimization on.
 
 | Hidden | Params | 20 epochs, -O0 | 20 epochs, -O2 | Final test acc |
@@ -159,7 +159,7 @@ Flow has two GPU surfaces today, and they do not meet in the middle yet.
 Kernel source generation works. `@gpu` functions compile to Metal source:
 
 ```bash
-./flow gpu lib/stdlib/gpu_kernels.flow
+flow gpu lib/stdlib/gpu_kernels.flow
 # build/gpu/gpu_vector_add.metal
 # build/gpu/gpu_scale.metal
 # build/gpu/gpu_matmul_row.metal
@@ -173,7 +173,7 @@ kernel.)
 Runtime dispatch is narrower. A running Flow binary can allocate unified
 CPU/GPU buffers (`runtime/gpu_metal.m`, shared storage on Apple Silicon) and
 launch exactly one compute kernel: `flow_gpu_mul_f32`, elementwise multiply.
-There is no runtime loader that takes the `./flow gpu` output and dispatches
+There is no runtime loader that takes the `flow gpu` output and dispatches
 it, so the matmuls, the softmax and the weight update of the digits model
 cannot run on the GPU yet.
 
@@ -199,7 +199,7 @@ parameter model belongs on the CPU even once a full GPU path exists.
 
 Gap list for the training loop on Metal, as of this branch:
 
-- No runtime loader for `./flow gpu` output, so `@gpu` kernels like
+- No runtime loader for `flow gpu` output, so `@gpu` kernels like
   `gpu_matmul_row` cannot be launched from a Flow program.
 - `flow_gpu_mul_f32` is the only dispatchable kernel; there is no matmul,
   no reduction, no softmax.
@@ -215,7 +215,7 @@ retired Python backend in the corpus parity report
 (`compiler/corpus_parity/report.txt`). The other compilation path, checked on
 this machine:
 
-- `./flow jit` (MLIR) rejects the programs at compile time:
+- `flow jit` (MLIR) rejects the programs at compile time:
   `module statics not yet supported in MLIR backend (static 'w1')`. Module
   statics are the storage mechanism for weights here, so MLIR JIT training
   waits on that feature. The MLIR path already carries the tensor and GPU
@@ -225,10 +225,10 @@ this machine:
 ## Reproducing
 
 ```bash
-./flow run examples/ml/digits_mlp.flow           # ~0.3 s train, PASS at 98.75%
-./flow run examples/ml/digits_mlp_parallel.flow  # prints measured speedup
-./flow run examples/ml/digits_mlp_metal.flow     # Metal parity + crossover table
-FLOW_CFLAGS='-O2' ./flow run examples/ml/digits_mlp.flow  # optimized build
+flow run examples/ml/digits_mlp.flow           # ~0.3 s train, PASS at 98.75%
+flow run examples/ml/digits_mlp_parallel.flow  # prints measured speedup
+flow run examples/ml/digits_mlp_metal.flow     # Metal parity + crossover table
+FLOW_CFLAGS='-O2' flow run examples/ml/digits_mlp.flow  # optimized build
 ```
 
 All three gate their PASS on checks (accuracy threshold, serial/parallel

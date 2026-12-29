@@ -13,7 +13,7 @@
 #
 # The runs share one virtual clock and take no real time.
 
-import "support/tasks.flow"
+import "stdlib/tasks.flow"
 
 effect Network {
     down(m: i32) -> bool,

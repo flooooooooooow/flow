@@ -9,7 +9,7 @@
 # the buggy vault it returns the shortest failing input, the same three
 # steps the shrinker found. For the fixed vault it returns a proof.
 
-import "support/modelcheck.flow"
+import "stdlib/modelcheck.flow"
 
 const MAX_BALANCE: i32 = 3
 
