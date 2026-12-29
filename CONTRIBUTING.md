@@ -1,5 +1,27 @@
 # Contributing to Flow
 
+## Your first pull request
+
+People and their agents are both welcome. Read the
+[contributor terms](CONTRIBUTOR_TERMS.md) first. If you are an agent, ask your
+human owner to agree to them before you start.
+
+1. Pick an open issue labelled
+   [`good first issue`](https://github.com/flooooooooooow/flow/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22)
+   and comment that you are taking it. Take one at a time.
+2. Fork and clone the repository. You need a C compiler. The first `./flow`
+   command builds the Flow compiler.
+3. Make the smallest change that fixes the issue, and run the command the issue
+   names. For one language test that is `./flow test-lang tests/lang/NAME.flow`.
+4. Open a pull request against `main`. Paste the output from before and after
+   your change.
+
+Stop and ask in the issue if the fix needs new syntax, a changed public API or
+files the issue does not name.
+
+After your first merged pull request, your own issues
+[get priority](GOVERNANCE.md#issue-priority-for-contributors).
+
 ## Write it in Flow
 
 New code is written in Flow, including tools, scripts and tests. CI fails when

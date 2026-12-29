@@ -1,0 +1,208 @@
+# Every disk fault, both ways to save.
+#
+# notes.flow follows Blood: one fault, at the second write, and the note
+# survives. This program asks the wider question. A save is several disk
+# operations. What does the note look like if the disk fails at the first
+# one, or the second, or any of them?
+#
+# The disk is an effect, and its handler fails one chosen operation. The
+# sweep saves a note once for each operation that could fail, and reads the
+# note back each time. Two ways to save are compared:
+#
+#   in place   truncate the note, then write the new blocks over it
+#   atomic     write a sibling file, then rename it over the note
+#
+# The atomic save leaves the old note or the new one, at every fault. The
+# in-place save leaves a torn note, and the sweep reports where.
+
+extern {
+    function calloc(n: i64, s: i64) -> ptr<void>
+    function memcmp(a: ptr<u8>, b: ptr<u8>, n: i64) -> i32
+}
+
+const BLOCK: i32 = 4
+const FILE_CAP: i32 = 64
+const NOTE: i32 = 0
+const TMP: i32 = 1
+
+effect Disk {
+    truncate(file: i32) -> bool,
+    write_block(file: i32, index: i32, data: ptr<u8>, n: i32) -> bool,
+    rename(src: i32, dst: i32) -> bool,
+}
+
+# ---- Two files of bytes ------------------------------------------------------
+
+let mut bytes: ptr<u8> = null
+let mut sizes: array<i32, 2> = [0, 0]
+
+function raw_truncate(file: i32) -> void {
+    sizes[file] = 0
+}
+
+function raw_write(file: i32, index: i32, data: ptr<u8>, n: i32) -> void {
+    let mut i: i32 = 0
+    while i < n {
+        bytes[file * FILE_CAP + index * BLOCK + i] = data[i]
+        i = i + 1
+    }
+    if index * BLOCK + n > sizes[file] {
+        sizes[file] = index * BLOCK + n
+    }
+}
+
+function raw_rename(src: i32, dst: i32) -> void {
+    let mut i: i32 = 0
+    while i < sizes[src] {
+        bytes[dst * FILE_CAP + i] = bytes[src * FILE_CAP + i]
+        i = i + 1
+    }
+    sizes[dst] = sizes[src]
+    sizes[src] = 0
+}
+
+function put(file: i32, text: string) -> void {
+    let n: i32 = strlen(text) as i32
+    raw_truncate(file)
+    let src: ptr<u8> = text as ptr<u8>
+    let mut i: i32 = 0
+    while i < n {
+        bytes[file * FILE_CAP + i] = src[i]
+        i = i + 1
+    }
+    sizes[file] = n
+}
+
+function holds(file: i32, text: string) -> bool {
+    let n: i32 = strlen(text) as i32
+    if sizes[file] != n {
+        return false
+    }
+    return memcmp(&bytes[file * FILE_CAP], text as ptr<u8>, n as i64) == 0
+}
+
+# ---- A disk that fails one operation ------------------------------------------
+
+let mut ops: i32 = 0
+let mut fail_at: i32 = 0
+
+function faulted() -> bool {
+    ops = ops + 1
+    return ops == fail_at
+}
+
+capability FaultyDisk {
+    effect Disk,
+    function truncate(file: i32) -> bool {
+        if faulted() { return false }
+        raw_truncate(file)
+        return true
+    },
+    function write_block(file: i32, index: i32, data: ptr<u8>, n: i32) -> bool {
+        if faulted() { return false }
+        raw_write(file, index, data, n)
+        return true
+    },
+    function rename(src: i32, dst: i32) -> bool {
+        if faulted() { return false }
+        raw_rename(src, dst)
+        return true
+    },
+}
+
+# ---- Two ways to save ---------------------------------------------------------
+
+function write_all(file: i32, body: string) -> bool with Disk {
+    if !Disk.truncate(file) {
+        return false
+    }
+    let src: ptr<u8> = body as ptr<u8>
+    let n: i32 = strlen(body) as i32
+    let mut index: i32 = 0
+    while index * BLOCK < n {
+        let left: i32 = n - index * BLOCK
+        let size: i32 = if left < BLOCK { left } else { BLOCK }
+        if !Disk.write_block(file, index, &src[index * BLOCK], size) {
+            return false
+        }
+        index = index + 1
+    }
+    return true
+}
+
+function save_in_place(body: string) -> bool with Disk {
+    return write_all(NOTE, body)
+}
+
+function save_atomic(body: string) -> bool with Disk {
+    if !write_all(TMP, body) {
+        return false
+    }
+    return Disk.rename(TMP, NOTE)
+}
+
+# ---- The sweep ----------------------------------------------------------------
+
+struct Sweep { faults: i32, kept_old: i32, torn: i32, first_torn: i32, wrong: i32 }
+
+function sweep(atomic: bool, old: string, new_text: string) -> Sweep {
+    let mut s: Sweep = Sweep { faults: 0, kept_old: 0, torn: 0, first_torn: 0, wrong: 0 }
+    let mut at: i32 = 1
+    let mut finished: bool = false
+    while !finished {
+        put(NOTE, old)
+        raw_truncate(TMP)
+        ops = 0
+        fail_at = at
+        let mut saved: bool = false
+        handle Disk with FaultyDisk {
+            if atomic {
+                saved = save_atomic(new_text)
+            } else {
+                saved = save_in_place(new_text)
+            }
+        }
+        if saved {
+            # The fault lay past the last operation: the sweep is complete.
+            if !holds(NOTE, new_text) { s.wrong = s.wrong + 1 }
+            finished = true
+        } else {
+            s.faults = s.faults + 1
+            if holds(NOTE, old) {
+                s.kept_old = s.kept_old + 1
+            } elif holds(NOTE, new_text) {
+                # A failed save must not report failure with the new note in place.
+                s.wrong = s.wrong + 1
+            } else {
+                s.torn = s.torn + 1
+                if s.first_torn == 0 { s.first_torn = at }
+            }
+        }
+        at = at + 1
+    }
+    return s
+}
+
+function main() -> i32 {
+    bytes = calloc((2 * FILE_CAP) as i64, 1) as ptr<u8>
+    let old: string = "first version"
+    let new_text: string = "second version!!"
+
+    let atomic: Sweep = sweep(true, old, new_text)
+    println("atomic:   " + atomic.faults + " faults, old note kept " + atomic.kept_old
+            + " times, torn " + atomic.torn)
+    if atomic.wrong != 0 { return 1 }
+    if atomic.faults != 6 { return 2 }           # truncate, 4 blocks, rename
+    if atomic.torn != 0 { return 3 }
+    if atomic.kept_old != atomic.faults { return 4 }
+
+    let in_place: Sweep = sweep(false, old, new_text)
+    println("in place: " + in_place.faults + " faults, old note kept " + in_place.kept_old
+            + " times, torn " + in_place.torn + ", first at operation " + in_place.first_torn)
+    if in_place.wrong != 0 { return 5 }
+    if in_place.faults != 5 { return 6 }         # truncate, 4 blocks
+    # Only a fault at the truncate itself leaves the old note whole.
+    if in_place.kept_old != 1 or in_place.torn != 4 { return 7 }
+    if in_place.first_torn != 2 { return 8 }
+    return 0
+}

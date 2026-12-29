@@ -16,10 +16,10 @@
     "dirty_worktree": "git status --porcelain must be empty for --write and --check. A dirty tree may be labelled in the default JSON report and is otherwise refused."
   },
   "invocations": [
-    "./flow tool idiom_census --check",
-    "./flow tool feature_evidence --check",
-    "./flow tool compiler/scripts/parse_coverage.flow --check",
-    "./flow tool doc_coverage"
+    "flow tool idiom_census --check",
+    "flow tool feature_evidence --check",
+    "flow tool compiler/scripts/parse_coverage.flow --check",
+    "flow tool doc_coverage"
   ],
   "checks": [
     {"name":"idiom_census","exit_code":0,"status":"pass"},

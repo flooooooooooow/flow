@@ -1,0 +1,4 @@
+all:     eu fails at 16 ms, group returns at 26 ms
+race:    east wins, group returns at 20 ms
+race_ok: east fails, eu wins, group returns at 34 ms
+scope:   two at a time, all four done at 56 ms

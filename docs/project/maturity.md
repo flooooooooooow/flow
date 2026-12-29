@@ -8,7 +8,7 @@ meant to be honest rather than promotional.
 Legend: **DONE** means implemented and exercised. **PARTIAL** means it exists
 but is not complete or not fully machine-tested. **GAP** means it is not done.
 
-Run `./flow tool doc_claims` to print this page as a ledger: one row per status
+Run `flow tool doc_claims` to print this page as a ledger: one row per status
 claim with the paths it cites, and a `STALE` row for a citation that no longer
 exists (`--check` exits nonzero on one). The tool records what the page says
 and what it points at; it does not decide whether a status is right.
@@ -63,7 +63,7 @@ built on Linux and macOS. Toolchain version is 0.11. spec version is 0.11.0.
 | Domain / site | DONE | GitHub Pages site at `flooooooooooow.github.io/flow/`; no custom domain yet. |
 | Repository | DONE | Public canonical repo on GitHub. |
 | Branding / file extension | DONE | `.flow` extension, editor themes, naming conventions. |
-| License | DONE | Proprietary from 2.0.0; MIT through 1.0.2. `LICENSE`, `licenses/LICENSE-1.x-MIT`, `CITATION.cff`. |
+| License | DONE | PolyForm Perimeter 1.0.0 from 2.0.0; MIT through 1.0.2. `LICENSE`, `licenses/LICENSE-1.x-MIT`, `CITATION.cff`. |
 
 ### 2. Language definition
 | Item | Status | Note |

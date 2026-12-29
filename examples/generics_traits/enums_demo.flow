@@ -26,21 +26,21 @@ function make_green() -> Color {
 }
 
 function some_i32(value: i32) -> Option_i32 {
-    let opt: Option_i32 = Option_i32 { tag: Option_i32.Some }
+    let opt: Option_i32 = Option_i32 { tag: Option_i32_Some }
     return opt
 }
 
 function none_i32() -> Option_i32 {
-    let opt: Option_i32 = Option_i32 { tag: Option_i32.None }
+    let opt: Option_i32 = Option_i32 { tag: Option_i32_None }
     return opt
 }
 
 function is_some(opt: Option_i32) -> bool {
-    return opt.tag == Option_i32.Some
+    return opt.tag == Option_i32_Some
 }
 
 function is_none(opt: Option_i32) -> bool {
-    return opt.tag == Option_i32.None
+    return opt.tag == Option_i32_None
 }
 
 function main() -> i32 {

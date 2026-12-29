@@ -11,6 +11,88 @@ Format:
 
 ## Open Questions
 
+### Model construction and stepping with dot calls
+
+Should Flow add `Model.new()` and `model.step(dt)` as additive spellings for generated flow-model operations?
+
+Answer: pending design review.
+
+### How should byte arithmetic and inferred locals narrow? (#2116)
+
+The operator delegated this decision. Use the existing C behavior: promote
+`u8` operands to `i32` when combined with another `u8` or an `i32` literal,
+and narrow an inferred `u8` local on assignment. Check both backends over all
+256 input values before expanding the verified-program profile.
+
+Rules for mixed signedness, wider operands, overflow, and explicit casts
+remain open.
+
+### 2026-12-28: Language features for Blood parity (#2199)
+
+**Context:** `examples/blood/` ports Blood's eleven published examples. They
+run, but eight Blood language features are libraries or hand-written code in
+the ports. Each one below adds syntax or semantics, so each needs a decision
+before work on the compiler starts. The full list, with the file that shows
+each gap, is in [#2199](https://github.com/flooooooooooow/flow/issues/2199).
+
+**Decision (owner, 2026-12-28):** build all of them, with syntax where syntax
+makes the program shorter. The owner's words: "we want to improve flow so
+that there is absolutely NO reason to use blood over flow. make syntax changes
+so we can beat blood as well." The recommendation under each item is the
+starting design. Item 4 goes straight to block syntax. Each item ships as its
+own pull request against #2199, and `docs/comparisons/blood.md` records the
+line counts as they fall.
+
+1. **Derive.** Blood's `@derive(std.Json)` runs a function at compile time
+   that reads a struct's fields and writes code.
+   - Option A: a fixed set of built-in derives (`Json`, `SoA`, `Eq`, `Cli`),
+     each a pre-parse expander like the Field DSL.
+   - Option B: derives written in Flow, run by the compiler over the type's
+     member table (`type_member_table` already exists).
+   - Recommended: A first. It needs no compile-time evaluator and each derive
+     can ship alone. B waits on a decision about compile-time execution.
+2. **Refinement types.** `type Month = u8 where self >= 1 && self <= 12`.
+   - Option A: integer range refinements only. A literal outside the range is
+     a type error, `match` exhaustiveness uses the range, and a
+     `Month.check(n)` constructor is generated. The match checker already
+     computes the contiguous cover of integer patterns.
+   - Option B: arbitrary predicates, discharged by the proof layer.
+   - Recommended: A.
+3. **Enums with payloads, generic `Option<T>` and `Result<T, E>`.** Today an
+   enum is a tag and `stdlib/option.flow` has one struct for each element
+   type.
+   - Recommended: payload variants with `match` binding, lowered to a tagged
+     union, and `==` on enum values. This also interacts with the path
+     operator decision (#2184).
+4. **Structured concurrency blocks.** `all { }`, `race { }`, `race_ok { }`,
+   `scope(max_concurrency = n) { fork { } }`, and `defer` that runs when a
+   task is cancelled.
+   - Option A: keep them a library over the `Async` effect, add a
+     deterministic virtual-time handler beside `FiberAsync`, and add
+     cancellation to `Async`.
+   - Option B: block syntax that lowers to that library.
+   - Recommended: A, then B once the library's rules have settled.
+     `docs/language/async-effects.md` already says not to add keywords first.
+5. **Handlers with state and parameters.** Blood's
+   `layer Trace.Recorder(t0: u64): Trace { let starts = ... }`. A Flow
+   `capability` has no fields, and `async-effects.md` lists stateful handlers
+   as deferred.
+   - Recommended: fields and constructor parameters on `capability`, with the
+     instance bound by `handle E with Cap(args)`.
+6. **Typed failure rows.** `fails { IoError }` with `?` and `try`/`catch`.
+   - Recommended: decide after item 3, since `?` is sugar over `Result`.
+7. **Property tests in `flow test`.** `test "name" (seed: u64, random: Tape)`
+   with shrinking.
+   - Recommended: move `examples/blood/support/proptest.flow` into the
+     standard library first, which needs no decision. Add the parameter form
+     to `test` blocks afterwards.
+8. **A lifetime check on returned views.** Blood rejects a move of a value
+   while a view of it is alive.
+   - Recommended: defer. Region inference covers local cases today, and a
+     borrow check is a large change to the ownership rules.
+
+**Answer:** _(pending human decision)_
+
 ### When are constant array initializers evaluated? (#2126)
 
 The type checker accepts a constant array initializer that calls a function.
@@ -22,6 +104,47 @@ Should Flow require constant array initializers to be constant expressions,
 or define when effectful initializers execute? Until this is decided, the
 MLIR backend can share arrays whose initializers it can safely emit as
 immutable globals and preserve the existing behavior for the rest.
+
+**Answer:** _(pending human decision)_
+
+### How long do the underscore spellings warn, and do exported C names change? (#2184)
+
+The path operator decision of 2026-12-27 left two points open. Step 5 of its
+rollout makes `Enum_Variant`, `name_T(...)` and `Type_Trait_method(...)` warn
+for one release and then fail. The length of that release window is not
+set. The same step mangles emitted names with `__`, which changes the C name
+of every exported function of a type. A C caller of a Flow library links
+against those names.
+
+Options for the names: change them all in the release that ends the window,
+or keep the current C name for a function marked `@export` and mangle the
+rest.
+
+Until this is decided, flowc accepts both spellings without a warning and
+emits the current C names.
+
+**Answer:** _(pending human decision)_
+
+### Who releases a package after a language change, and may a tool merge there? (#2186)
+
+`flow tool ecosystem` checks the manifests of the packages that build with
+Flow and builds them against a candidate compiler. Its third command,
+`propagate`, would walk the layers bottom up: apply the compiler's edits to
+a package, run its tests, open a pull request, tag a release after the
+merge, and raise the pin in each package above.
+
+Tagging a release and merging in a package repository are release policy.
+Three points need a decision:
+
+1. Who tags a package release: the tool, or the package's owner after the
+   tool opens the pull request.
+2. Whether the tool may merge its own pull request in a package repository
+   when that repository's checks pass.
+3. Which version a tag gets when the only change is a spelling migration.
+
+Until this is decided, `propagate` is not written. `check` and `build`
+report what a change breaks, and each package is updated by a pull request
+that a person merges.
 
 **Answer:** _(pending human decision)_
 
@@ -38,7 +161,7 @@ that rule is reviewed. [Issue #2041](https://github.com/flooooooooooow/flow/issu
 **Context:** The Jester subsystem and the #1980 symbol-obfuscation foundation
 are implemented as opt-in, test-only modules (`compiler/src/jester*.flow`,
 `compiler/src/symbol_obfuscation.flow`) with fixtures under `tests/lang/` and
-the `./flow tool jester_eval` harness. They select, verify and audit seeded
+the `flow tool jester_eval` harness. They select, verify and audit seeded
 name obfuscation, representation diversification, signed entitlements and
 watermarks, but they do not yet rewrite the code flowc actually emits.
 
@@ -93,7 +216,7 @@ changes the build output and the compile command.
 
 **Open questions:**
 
-- Does `./flow compile` write one `.c` file per partition next to the main
+- Does `flow compile` write one `.c` file per partition next to the main
   unit, or one combined C file that the build splits? A per-partition file
   needs a shared header for types, prototypes and statics, or every unit
   repeats them.
@@ -140,7 +263,7 @@ them.
   name a weaker one, so the manifest stays the floor of the package.
 
 These unblock the deploy grammar, the checker and the lowering. Slice 1, the
-target table and `./flow tool targets`, shipped in #1975.
+target table and `flow tool targets`, shipped in #1975.
 
 ### 2026-12-10: Tunable parameters in @gpu kernels
 
@@ -403,7 +526,7 @@ after the corpus passes. It fixes the general cause and covers the #1792 cases.
 **Context:** [Issue #1824](https://github.com/flooooooooooow/flow/issues/1824)
 asks for reverse-mode gradients through loops over tensor inputs and for
 gradients that preserve the shape of trainable parameters. The existing
-`./flow tool grad flow` tool handles a small scalar expression subset and
+`flow tool grad flow` tool handles a small scalar expression subset and
 generates reverse-mode code by expanding that expression into a static tape.
 The seven-feature ridge failure is tracked separately in #1826.
 
@@ -579,8 +702,8 @@ is claimed here.
   round trip). Check that changing the parameter between steps selects the
   new rate. Compare independently executed C and MLIR results without
   backend fallback.
-- Run `./flow tool compiler/scripts/parity_flow_blocks.flow`,
-  `./flow test-lang`, `./flow tool compiler/scripts/parity_mlir.flow`,
+- Run `flow tool compiler/scripts/parity_flow_blocks.flow`,
+  `flow test-lang`, `flow tool compiler/scripts/parity_mlir.flow`,
   and the current compiler self-host/roundtrip gates. Follow the active
   bootstrap ownership policy and record actual outputs rather than claiming
   successful execution from source inspection.
@@ -800,7 +923,7 @@ macOS would turn the Linux job red, so the four are left as they are on `main`.
   argument list, and C leaves the evaluation order of arguments unspecified,
   so each host picked its own order for the independent `arith.mulf` /
   `arith.divf` pair. Each part is now emitted into a local first, which fixes
-  the SSA order everywhere. `./flow tool compiler/scripts/parity_mlir.flow`
+  the SSA order everywhere. `flow tool compiler/scripts/parity_mlir.flow`
   passes on macOS arm64 at that commit (2736 corpus programs, 0 fail) with the
   four goldens re-recorded once. Option 2 is still open as a follow-up: a pure
   reordering of independent SSA ops, from any other cause, still changes a
@@ -904,6 +1027,50 @@ exists.
 ---
 
 ## Resolved Questions (Archive)
+
+### 2026-12-27: Which operator qualifies a name, and may an identifier's spelling carry meaning? (#2184)
+
+**Context:** flowc gives meaning to the underscore inside an identifier.
+`Kind_B` is the only way to name an enum variant. `identity_i32(x)` resolves
+to `identity<i32>(x)`. `Sq_Shape_area(s)` calls the method of
+`impl Shape for Sq`. These derived names share one flat namespace with user
+identifiers. A user function named `Kind_B`, `wrap_i32` beside a generic
+`wrap<T>`, or a struct `Pair_i32` beside `Pair<i32>` passes the type checker
+and fails in the C compiler. Issue #2184 has the reproductions.
+
+**Options:**
+1. Keep the underscore spellings and only report the collisions.
+2. Add `::` as a path operator for types, variants and modules.
+3. Use `.` as the only path operator and stop deriving meaning from the
+   spelling of an identifier.
+
+**Decision:** Option 3. An identifier's spelling never carries meaning. `.` is
+the only path operator: `Kind.B`, `Type.fn(...)`, `Shape.area(s)` and
+`module.name`. `.` already qualifies effect operations, module paths and
+import aliases, and flowc has no `::` token. The underscore stays an ordinary
+identifier character, so snake case is unaffected. Generic instances are
+written `name<T>(...)` only. Associated functions are declared in
+`impl Type { ... }`. Emitted names are mangled with `__`, and `__` is reserved
+in user identifiers.
+
+**Rollout:** In this order.
+1. flowc reports the three collisions as errors. No new syntax.
+2. flowc accepts the `.` spellings and `impl Type { ... }` beside the old
+   spellings.
+3. flowc gains a mode that emits exact source edits for the old spellings.
+4. The edits are applied to this repository, then to each repository that
+   builds with Flow.
+5. The old spellings warn for one release and then become errors. The `__`
+   mangling lands in that release, because it changes the C names of exported
+   symbols.
+
+Steps 1 to 4 keep existing programs compiling. Each step is its own pull
+request.
+
+**Still open:** the length of the deprecation window in step 5, and whether
+exported symbols keep their current C names behind `@export`.
+
+**Resolved:** 2026-12-27, by project direction.
 
 ### 2026-12-24: Type aliases in span elements for Rust bindings and C header (#2109)
 
@@ -1301,7 +1468,7 @@ The `.deb` is reproducible, source-built from a pinned commit with
 `SOURCE_DATE_EPOCH` and root ownership. Hosted CI is not qualification
 authority. Linux arm64 is explicitly unqualified. Conditions before
 merge: the PR's three shell scripts become Flow tools that use
-`std.process`, with callers and docs pointing at `./flow tool ...`, and
+`std.process`, with callers and docs pointing at `flow tool ...`, and
 one real qualification run on Linux with the real flowc (on the CI VPS,
 runner `vps-linux`) is recorded in the PR.
 
@@ -1359,7 +1526,7 @@ optimisation (MLGO-style profitability only). See [fir-g.md](fir-g.md).
 deterministic; ML only for profitability. Dual C/MLIR/WASM backends remain.
 
 **Resolved:** 2026-08-07. Phases 1-4 landed in Flow alongside existing
-emitters (`./flow fir-g`, measured routing, opt candidates).
+emitters (`flow fir-g`, measured routing, opt candidates).
 
 ### 2026-08-06: Lifetime domains: annotation-only or `domain` blocks in v0?
 
@@ -1477,7 +1644,7 @@ in `compiler/src/field_dsl.flow` supporting `field T : f64[N] on Line` and
 
 **Resolved:** 2026-08-05.
 
-### 2026-08-05: Self-hosting cutover: when does `./flow` drop Python?
+### 2026-08-05: Self-hosting cutover: when does `flow` drop Python?
 
 **Context:** Plan in `docs/project/self-hosting.md`. Stage-A `flowc` exists
 as a bootstrap; production is now `flowc` (`src/flow/` is deleted).

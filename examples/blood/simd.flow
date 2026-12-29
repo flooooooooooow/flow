@@ -1,0 +1,51 @@
+# Port of Blood's SIMD example (`has_byte`, in
+# blood-lang.org/examples.blood.txt).
+#
+# Blood loads 32 bytes with `std.simd.u8x32` and compares them at once. Flow
+# has no vector type in safe code today. The loop below has the same shape:
+# it reads a block of 32 bytes, folds the 32 comparisons into one value, and
+# tests that value once for each block. The C backend marks the inner loop
+# for vectorization, and clang turns it into vector compares. README.md
+# shows how to read the generated assembly.
+
+function block_has(data: span<u8>, pos: i32, b: u8) -> bool {
+    let mut hit: i32 = 0
+    for i in 0 to 32 {
+        hit = hit | (if data[pos + i] == b { 1 } else { 0 })
+    }
+    return hit != 0
+}
+
+function has_byte(data: span<u8>, b: u8) -> bool {
+    let mut pos: i32 = 0
+    while pos + 32 <= data.len {
+        if block_has(data, pos, b) {
+            return true
+        }
+        pos = pos + 32
+    }
+    while pos < data.len {
+        if data[pos] == b {
+            return true
+        }
+        pos = pos + 1
+    }
+    return false
+}
+
+function main() -> i32 {
+    # "SIMD finds a byte in the vector and the tail"
+    # abcdefghijklmnopqrstuvwxyz0123456: 32 bytes for the block, '6' in the tail.
+    let mut data: array<u8, 33>
+    for i in 0 to 26 {
+        data[i] = (97 + i) as u8
+    }
+    for i in 0 to 7 {
+        data[26 + i] = (48 + i) as u8
+    }
+    if !has_byte(data, 97) { return 1 }    # 'a', in the block
+    if !has_byte(data, 54) { return 2 }    # '6', in the tail
+    if has_byte(data, 33) { return 3 }     # '!', absent
+    println("has_byte: block and tail both searched")
+    return 0
+}

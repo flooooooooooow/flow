@@ -23,7 +23,7 @@ Add the [Flow](https://github.com/flooooooooooow/flow) programming language
       - https://github.com/flooooooooooow/flow/blob/main/examples/linalg/lu_decomposition.flow
       - https://github.com/flooooooooooow/flow/blob/main/examples/concurrency/channels.flow
       - https://github.com/flooooooooooow/flow/blob/main/compiler/src/lexer.flow
-    - Sample license(s): MIT — https://github.com/flooooooooooow/flow/blob/main/LICENSE
+    - Sample license(s): MIT, as published in Flow v1.0.1: https://github.com/flooooooooooow/flow/blob/v1.0.1/LICENSE
   - [x] I have included a syntax highlighting grammar: https://github.com/flooooooooooow/flow-tmLanguage
   - [x] I have added a color
     - Hex value: `#5B8DEF`

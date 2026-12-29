@@ -1,0 +1,54 @@
+# Strict MLIR emission reparses the bundle after checking each module.
+# A proof in a transitive import must erase to the same typed MLIR.
+import "tools/flow_cli/sys.flow"
+import "tools/flow_cli/flowc_build.flow"
+import std.process { ProcCmd, proc_env_clear }
+
+function emit(compiler: string, dir: string, output: string) -> bool {
+    let c: ptr<ProcCmd> = cmd(sl_of1(compiler))
+    proc_env_clear(c)
+    cmd_cwd(c, dir)
+    cmd_env(c, "FLOWC_EMIT", "mlir")
+    cmd_env(c, "FLOWC_TYPECHECK", "1")
+    cmd_env(c, "FLOWC_CHECKS", "1")
+    cmd_env(c, "FLOWC_IN", dir + "/entry.flow")
+    cmd_env(c, "FLOWC_OUT", output)
+    let log: string = capture_merged(c)
+    if last_status() != 0 {
+        errln(log)
+        return false
+    }
+    return true
+}
+
+function main() -> i32 {
+    let root: string = env("FLOW_CLI_ROOT")
+    if root == "" { return 1 }
+    let mut compiler: string = env("FLOWC_BIN")
+    if not is_exec(compiler) {
+        compiler = flowc_ensure(root, false)
+        if compiler == "" { return 2 }
+    }
+    if not is_abs(compiler) { compiler = root + "/" + compiler }
+    let dir: string = mktemp_dir_default()
+    if dir == "" { return 3 }
+    defer rm_rf(dir)
+
+    let entry: string = "import \"middle.flow\"\nfunction main() -> i32 { return middle(7) }\n"
+    let middle: string = "import \"leaf.flow\"\nexport function middle(x: i32) -> i32 { return leaf(x + 1) }\n"
+    let leaf_start: string = "export function leaf(x: i32) -> i32 {\n"
+    let leaf_return: string = "    return x * 2\n}\n"
+    let leaf_path: string = dir + "/leaf.flow"
+    if not write_text(dir + "/entry.flow", entry) or not write_text(dir + "/middle.flow", middle) or
+        not write_text(leaf_path, leaf_start + leaf_return) { return 4 }
+
+    let plain: string = dir + "/plain.mlir"
+    let proved: string = dir + "/proved.mlir"
+    if not emit(compiler, dir, plain) { return 5 }
+    let mlir: string = read_text(plain)
+    if not s_contains(mlir, "func.call @middle(") or not s_contains(mlir, "func.call @leaf(") { return 6 }
+    if not write_text(leaf_path, leaf_start + "    therefore x == x\n" + leaf_return) { return 7 }
+    if not emit(compiler, dir, proved) { return 8 }
+    if not same_bytes(plain, proved) { return 9 }
+    return 0
+}

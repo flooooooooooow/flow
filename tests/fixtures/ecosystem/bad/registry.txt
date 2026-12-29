@@ -1,0 +1,4 @@
+base https://example.invalid/base
+mid https://example.invalid/mid
+top https://example.invalid/top
+bare https://example.invalid/bare

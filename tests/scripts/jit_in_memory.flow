@@ -1,0 +1,223 @@
+# `flow jit` compiles a program and runs it inside the JIT's own process
+# (tools/jit). These checks cover what an executable gets from the system
+# loader and the JIT has to provide itself: arguments, the exit status,
+# constructors, thread-local variables, native libraries. They also cover the
+# cache, which must notice an edit to any module the program reads.
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+import std.process { ProcCmd, ProcStrs, proc_arg }
+
+function jit(backend: string, program: string, more: ptr<ProcStrs>) -> i32 {
+    let a: ptr<ProcStrs> = sl_of3("./flow", "jit", "--backend=" + backend)
+    sl_push(a, program)
+    if more != null {
+        sl_extend(a, more)
+    }
+    let c: ptr<ProcCmd> = t_cmd(a)
+    cmd_env(c, "FLOW_JIT_RAW", "1")
+    return t_run(c)
+}
+
+# The same with the timings, which tell the two routes apart: only the MLIR
+# one spends time in mlir-opt.
+function used_mlir(backend: string, program: string) -> bool {
+    let c: ptr<ProcCmd> = t_cmd(sl_of3("./flow", "jit", "--backend=" + backend))
+    proc_arg(c, program)
+    let _s: i32 = t_run(c)
+    return s_contains(output(), "optimize: ") and not s_contains(output(), "optimize: 0 ms")
+}
+
+function output() -> string {
+    return read_text(t_out())
+}
+
+function program_file(name: string, text: string) -> string {
+    let path: string = t_tmp() + "/" + name
+    let _d: bool = mkdir_p(path_dirname(path))
+    let _w: bool = write_text(path, text)
+    return path
+}
+
+const ARGUMENTS: string = "import std.process { proc_argc, proc_argv }
+function main() -> i32 {
+    for i in 1 to proc_argc() {
+        println(proc_argv(i))
+    }
+    return 40 + proc_argc()
+}
+"
+
+function check_arguments(backend: string) -> i32 {
+    let p: string = program_file("arguments.flow", ARGUMENTS)
+    let rc: i32 = jit(backend, p, sl_of3("one", "two words", "--three"))
+    if not a_eq_int(rc, 44, "exit status") { return T_FAIL }
+    if not a_true("the program's output is its arguments", s_ends(output(), "\none\ntwo words\n--three\n")) { return T_FAIL }
+    return T_PASS
+}
+
+# The program's process is the JIT: no executable of its own was started.
+# An array literal used as a value takes stack where it stands in the MLIR, so
+# this loop asks for 48 MB unless each literal has one place for the call.
+const LOOP: string = "function main() -> i32 {
+    let mut sum: i64 = 0
+    let mut i: i32 = 0
+    while i < 3000000 {
+        sum = sum + ([i % 7, 1, 2, 3][i % 4] as i64)
+        i = i + 1
+    }
+    return if sum == 6750000 { 0 } else { 1 }
+}
+"
+
+const PROCESS: string = "extern { function system(command: string) -> i32 }
+function main() -> i32 { return system(\"ps -o comm= -p $PPID\") }
+"
+
+function check_locals_in_a_loop() -> i32 {
+    if not a_eq_int(jit("mlir", program_file("loop.flow", LOOP), null), 0, "exit status") { return T_FAIL }
+    return T_PASS
+}
+
+function check_same_process() -> i32 {
+    if t_need("ps") != T_PASS { return T_SKIP }
+    let p: string = program_file("process.flow", PROCESS)
+    if jit("c", p, null) != 0 { return T_FAIL }
+    if not a_contains(output(), "tools_jit") { return T_FAIL }
+    return T_PASS
+}
+
+# Each thread has its own handler, kept in a thread-local variable.
+function check_thread_locals() -> i32 {
+    if jit("c", "tests/lang/test_effects_tail_resumptive.flow", null) != 0 { return T_FAIL }
+    return T_PASS
+}
+
+function check_embedded_c() -> i32 {
+    if jit("mlir", "tests/lang/test_c_embed.flow", null) != 0 { return T_FAIL }
+    if not a_contains(output(), "All c_embed tests passed") { return T_FAIL }
+    return T_PASS
+}
+
+# MLIR cannot call a function that only a C header defines. auto can.
+function check_fallback() -> i32 {
+    let p: string = "tests/lang/test_c_import.flow"
+    if jit("mlir", p, null) == 0 { return T_FAIL }
+    if not a_contains(read_text(t_err()) + output(), "Symbols not found") { return T_FAIL }
+    if jit("auto", p, null) != 0 { return T_FAIL }
+    if not a_contains(output(), "All c_import tests passed") { return T_FAIL }
+    return T_PASS
+}
+
+# The MLIR backend passes a struct by value whatever its size, and LLVM took
+# a minute over 4 kB. auto uses the C backend for such a program.
+const LARGE: string = "struct Big { a: array<i32, 256>, n: i32 }
+function sum(b: Big) -> i32 {
+    let mut s: i32 = b.n
+    for i in 0 to 256 { s = s + b.a[i] }
+    return s
+}
+function main() -> i32 {
+    let mut b: Big = Big { a: [1; 256], n: 4 }
+    b.a[7] = 11
+    return if sum(b) == 270 { 0 } else { 1 }
+}
+"
+
+function check_large_values() -> i32 {
+    let p: string = program_file("large.flow", LARGE)
+    if not a_true("mlir compiles it", used_mlir("mlir", p) and t_rc() == 0) { return T_FAIL }
+    if not a_true("auto turns to C", not used_mlir("auto", p) and t_rc() == 0) { return T_FAIL }
+    return T_PASS
+}
+
+function check_missing_symbol() -> i32 {
+    let p: string = program_file("missing.flow", "extern { function flow_no_such_function(x: i32) -> i32 }\nfunction main() -> i32 { return flow_no_such_function(1) }\n")
+    if jit("c", p, null) == 0 { return T_FAIL }
+    if not a_contains(read_text(t_err()) + output(), "flow_no_such_function") { return T_FAIL }
+    return T_PASS
+}
+
+# What the compiler says about a program it refuses, on either route.
+function check_compile_error(backend: string) -> i32 {
+    let p: string = program_file("refused.flow", "function main() -> i32 {\n    return 1 + }\n}\n")
+    if jit(backend, p, null) == 0 { return T_FAIL }
+    if not a_contains(read_text(t_err()) + output(), "refused.flow:2:16: parse error") { return T_FAIL }
+    return T_PASS
+}
+
+function check_crash() -> i32 {
+    let p: string = program_file("crash.flow", "extern { function abort() -> void }\nfunction main() -> i32 {\n    abort()\n    return 0\n}\n")
+    if not a_eq_int(jit("c", p, null), 134, "exit status") { return T_FAIL }
+    if not a_contains(output(), "JIT crashed") { return T_FAIL }
+    return T_PASS
+}
+
+# A project's own C, which the JIT loads as a library, and a module found
+# through [paths].
+function check_project() -> i32 {
+    let _t: string = program_file("project/flow.toml", "[package]\nname = \"native\"\nversion = \"0.1.0\"\n\n[paths]\nparts = \"lib\"\n\n[native]\nsources = [\"add.c\"]\n")
+    let _c: string = program_file("project/add.c", "#include <stdio.h>\nint native_add(int a, int b) { return a + b; }\n")
+    let _l: string = program_file("project/lib/size.flow", "export function size() -> i32 { return 5 }\n")
+    let p: string = program_file("project/main.flow", "import parts.size { size }\nextern { function native_add(a: i32, b: i32) -> i32 }\nfunction main() -> i32 { return native_add(size(), 2) }\n")
+    if not a_eq_int(jit("c", p, null), 7, "first run") { return T_FAIL }
+    if not a_eq_int(jit("c", p, null), 7, "cached run") { return T_FAIL }
+    let _e: string = program_file("project/lib/size.flow", "export function size() -> i32 { return 50 }\n")
+    if not a_eq_int(jit("c", p, null), 52, "after an edit to an imported module") { return T_FAIL }
+    return T_PASS
+}
+
+function check_cache() -> i32 {
+    let p: string = program_file("cached.flow", "function main() -> i32 { return 3 }\n")
+    let argv: ptr<ProcStrs> = sl_of3("./flow", "jit", p)
+    let _a: i32 = t_run_argv(argv)
+    if not a_contains(output(), "JIT compiling cached.flow") { return T_FAIL }
+    let _b: i32 = t_run_argv(argv)
+    if not a_contains(output(), "JIT running cached cached.flow") { return T_FAIL }
+    if not a_contains(output(), "exit code: 3") { return T_FAIL }
+    let _w: string = program_file("cached.flow", "function main() -> i32 { return 4 }\n")
+    let _c: i32 = t_run_argv(argv)
+    if not a_contains(output(), "exit code: 4") { return T_FAIL }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("jit_in_memory")
+    let need: i32 = t_need("mlir-opt mlir-translate clang")
+    if need != T_PASS {
+        t_end("arguments", need)
+        t_done()
+        return 0
+    }
+    env_set("XDG_CACHE_HOME", t_tmp() + "/cache")
+    t_start()
+    t_end("arguments_c", check_arguments("c"))
+    t_start()
+    t_end("arguments_mlir", check_arguments("mlir"))
+    t_start()
+    t_end("same_process", check_same_process())
+    t_start()
+    t_end("locals_in_a_loop", check_locals_in_a_loop())
+    t_start()
+    t_end("thread_locals", check_thread_locals())
+    t_start()
+    t_end("embedded_c", check_embedded_c())
+    t_start()
+    t_end("fallback", check_fallback())
+    t_start()
+    t_end("large_values", check_large_values())
+    t_start()
+    t_end("missing_symbol", check_missing_symbol())
+    t_start()
+    t_end("compile_error_auto", check_compile_error("auto"))
+    t_start()
+    t_end("compile_error_mlir", check_compile_error("mlir"))
+    t_start()
+    t_end("crash", check_crash())
+    t_start()
+    t_end("project", check_project())
+    t_start()
+    t_end("cache", check_cache())
+    t_done()
+    return 0
+}

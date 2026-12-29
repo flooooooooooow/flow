@@ -2,7 +2,7 @@
 
 Parent: [#735](https://github.com/flooooooooooow/flow/issues/735) (epic [#727](https://github.com/flooooooooooow/flow/issues/727)). Related: [#728](https://github.com/flooooooooooow/flow/issues/728), [#736](https://github.com/flooooooooooow/flow/issues/736), [#746](https://github.com/flooooooooooow/flow/issues/746), [#748](https://github.com/flooooooooooow/flow/issues/748).
 
-`FLOWC_PROFILE=1|json` makes flowc emit per-phase wall times. `./flow tool compile_bench` turns those into cold/warm compile-to-result rows for tiny/medium/large programs, including self-hosted flowc with no Python on PATH.
+`FLOWC_PROFILE=1|json` makes flowc emit per-phase wall times. `flow tool compile_bench` turns those into cold/warm compile-to-result rows for tiny/medium/large programs, including self-hosted flowc with no Python on PATH.
 
 This page is the measurement contract. Live numbers come from `compile_bench` on the machine under test. Do not treat a stored millisecond as a cross-machine regression ([#727](https://github.com/flooooooooooow/flow/issues/727)).
 
@@ -10,10 +10,10 @@ This page is the measurement contract. Live numbers come from `compile_bench` on
 
 ```
 FLOWC_PROFILE=json FLOWC_BUNDLE=1 FLOWC_IN=examples/basics/hello_world.flow \
-  FLOWC_OUT=/tmp/hello.c "$(./flow tool --path compiler/scripts/flowc_host.flow)"
+  FLOWC_OUT=/tmp/hello.c "$(flow tool --path compiler/scripts/flowc_host.flow)"
 
-./flow tool compile_bench --host
-./flow tool compile_bench --repeat 3 examples/basics/hello_world.flow
+flow tool compile_bench --host
+flow tool compile_bench --repeat 3 examples/basics/hello_world.flow
 ```
 
 `FLOWC_PROFILE` is opt-in. Unset, `0`, `false`, `off` and `no` cost one cached `getenv`, and the pre-main constructor then skips `clock_gettime`. An enabled profile takes its startup timestamp in the constructor. It is not `FLOW_PROFILE` (safety/flight) and not `FLOW_MEM_PROFILE` (runtime heap).

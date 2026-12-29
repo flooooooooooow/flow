@@ -5,7 +5,7 @@ audit of core runtime and stdlib primitives against idiomatic Python and
 against a matching native C baseline, then for focused work on any avoidable
 Flow tax.
 
-The measurement authority is `./flow tool bench_harness` (the #728
+The measurement authority is `flow tool bench_harness` (the #728
 cross-dimensional harness). Performance numbers themselves are local-only:
 do not treat stored timings from another machine as a regression.
 
@@ -39,7 +39,7 @@ The native program does the same user-visible work and is compiled with
 `clang -O3 -march=native -lm`, the same flags as generated Flow C. That
 separates language/runtime overhead from the algorithm.
 
-`./flow tool bench_harness --check-runtime-natives` fails if any runtime
+`flow tool bench_harness --check-runtime-natives` fails if any runtime
 `.flow` workload is missing its `.c` twin.
 
 ## Ratios
@@ -57,8 +57,8 @@ or under 1.05 on a quiet local run. Suite scores are not averaged: a loss
 stays on its own row.
 
 ```bash
-./flow tool bench_harness --smoke --out /tmp/flow-runtime-attr.json
-./flow tool bench_harness --eval-tax /tmp/flow-runtime-attr.json
+flow tool bench_harness --smoke --out /tmp/flow-runtime-attr.json
+flow tool bench_harness --eval-tax /tmp/flow-runtime-attr.json
 ```
 
 `--eval-tax` prints `ok`, `tax` (>1.05) or `no_native` per row. It is a

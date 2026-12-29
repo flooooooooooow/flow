@@ -15,7 +15,7 @@ host runners are `tools/gpu_lower/vk_run.c` (Vulkan) and
 ## Command
 
 ```text
-./flow gpu-lower PROGRAM.flow [--target T] [-o OUT] [--run] [--ulp N]
+flow gpu-lower PROGRAM.flow [--target T] [-o OUT] [--run] [--ulp N]
                  [--chip SM] [--amd-chip GFX] [--sdk SDK]
 ```
 
@@ -543,7 +543,7 @@ not run: there is no NVIDIA or AMD GPU here.
 ### Tests
 
 ```text
-./flow tool tests/gpu_lower/run.flow [--require T,T,...] [--only PROGRAM]
+flow tool tests/gpu_lower/run.flow [--require T,T,...] [--only PROGRAM]
 ```
 
 The runner lowers every program in `tests/gpu_lower/cases.txt` to every

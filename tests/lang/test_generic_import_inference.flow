@@ -1,0 +1,33 @@
+# Type arguments are inferred for generic structs and functions that
+# another module declares: `Box { value: 7 }`, `unwrap(b)` and `id(n)`
+# need no `<i32>` here although Box, unwrap and id come from an import.
+
+import "tests/fixtures/generic_import/boxlib.flow"
+import "tests/fixtures/generic_import/middle.flow"
+
+function main() -> i32 {
+    let n: i32 = 7
+
+    # A call to an imported generic function.
+    if id(n) != 7 { return 1 }
+    if id(2.5) != 2.5 { return 2 }
+
+    # A literal of an imported generic struct.
+    let b: Box<i32> = Box { value: 7 }
+    if unwrap(b) != 7 { return 3 }
+    let f = Box { value: 1.5 }
+    if unwrap<f64>(f) != 1.5 { return 4 }
+
+    # Two type parameters.
+    let p: Pair<i32, f64> = Pair { first: 3, second: 1.5 }
+    let q: Pair<i32, f64> = swap_second(p, 4.5)
+    if q.first != 3 or q.second != 4.5 { return 5 }
+
+    # The result of an imported generic function.
+    let c: Box<i64> = boxed(n as i64)
+    if unwrap(c) != 7 { return 6 }
+
+    # A module between this one and boxlib infers for itself.
+    if seven_through_box() != 7 { return 7 }
+    return 0
+}
