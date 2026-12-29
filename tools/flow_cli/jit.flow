@@ -359,13 +359,17 @@ function support_library(program: string, gfx: bool, work: string) -> string {
 # LLVM IR of a C file, before any optimization: that happens inside the JIT.
 function ir_of_c_file(c_file: string, program: string, out_file: string) -> i32 {
     collect_cflags()
-    concurrency_flags()
     let a: ptr<ProcStrs> = sl_of1(llvm_clang())
     sl_extend(a, collected_cflags())
     sl_push2(a, "-w", "-O2")
     sl_push(a, "-fwrapv")
     sl_extend(a, s_words("-Xclang -disable-llvm-passes -emit-llvm -c"))
-    sl_extend(a, conc_cflags())
+    # Looking for OpenSSL runs brew and a compiler. Few programs name it.
+    let text: string = read_text(c_file)
+    if s_contains(text, "openssl") or s_contains(text, "OPENSSL") {
+        concurrency_flags()
+        sl_extend(a, conc_cflags())
+    }
     sl_push2(a, "-I" + root() + "/runtime", "-I" + path_dirname(program))
     sl_push2(a, c_file, "-o")
     sl_push(a, out_file)
