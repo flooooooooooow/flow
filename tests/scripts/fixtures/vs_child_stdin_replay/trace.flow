@@ -1,0 +1,131 @@
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/fixtures/vs_child_stdin_replay/model.flow"
+
+export const PARENT_OUT: string = "parent: child exited 0; child stdout=EOF\\n; child stderr=done\\n\n"
+export const PARENT_ERR: string = "parent: done\n"
+export const MAX_PAYLOAD: i64 = 2048
+export const MAX_TRACE: i64 = 32768
+
+export struct Findings {
+    rows: i32,
+    comparisons: i32,
+    length_differences: i32,
+    byte_differences: i32,
+    witness: string,
+}
+
+export function new_findings() -> Findings {
+    return Findings { rows: 0, comparisons: 0, length_differences: 0, byte_differences: 0, witness: "" }
+}
+
+function equal_at(data: Bytes, offset: i64, expected: string) -> bool {
+    let length: i64 = s_len(expected) as i64
+    if offset + length > data.len { return false }
+    for i in 0 to length as i32 {
+        if data.data[offset + i as i64] != (expected as ptr<u8>)[i] { return false }
+    }
+    return true
+}
+
+export function bytes_are(data: Bytes, expected: string) -> bool {
+    return data.len == s_len(expected) as i64 and equal_at(data, 0, expected)
+}
+
+export function nul_free(data: Bytes) -> bool {
+    if data.len < 0 { return false }
+    for i in 0 to data.len as i32 {
+        if data.data[i] == 0 { return false }
+    }
+    return true
+}
+
+function row_prefix(p: i32, s: i32) -> string {
+    return "pair=" + s_itoa(p) + "," + s_itoa(s) +
+        "; parent-status=0; parent-stdout=child-receipt; parent-stderr=done\\n" +
+        "; child-status=0; child-stdout=EOF\\n; child-stderr=done\\n; stdin="
+}
+
+export function frame(p: i32, s: i32, bytes: Bytes) -> string {
+    let length: string = s_itoa(bytes.len as i32)
+    return row_prefix(p, s) + s_slice("0000", 0, 4 - s_len(length)) + length +
+        "\n" + s_slice(bytes.data as string, 0, bytes.len as i32) + "\n"
+}
+
+function witness(p: i32, s: i32, detail: string, result: ptr<Findings>) {
+    if result.witness == "" {
+        result.witness = "public=" + s_itoa(p) + " secret=" + s_itoa(s) + " anchor=0 " + detail
+    }
+}
+
+function compare(data: Bytes, anchor: i64, size: i64, start: i64, length: i64,
+    p: i32, s: i32, result: ptr<Findings>) {
+    result.comparisons = result.comparisons + 1
+    if size != length {
+        result.length_differences = result.length_differences + 1
+        witness(p, s, "length expected=" + s_itoa(size as i32) + " observed=" + s_itoa(length as i32), result)
+    }
+    let overlap: i64 = if size < length { size } else { length }
+    for i in 0 to overlap as i32 {
+        let want: u8 = data.data[anchor + i as i64]
+        let got: u8 = data.data[start + i as i64]
+        if want != got {
+            result.byte_differences = result.byte_differences + 1
+            witness(p, s, "byte=" + s_itoa(i) + " expected=" + s_itoa(want as i32) +
+                " observed=" + s_itoa(got as i32), result)
+        }
+    }
+}
+
+# Parse the whole binary-framed trace with an independent manifest expectation.
+# The model validates the measured anchors, then each other row is compared
+# against the corresponding measured raw anchor.
+export function replay(data: Bytes, binding: string, result: ptr<Findings>) -> bool {
+    if binding == "" or data.len > MAX_TRACE or not nul_free(data) or not equal_at(data, 0, binding) {
+        return false
+    }
+    let mut cursor: i64 = s_len(binding) as i64
+    for p in 0 to 8 {
+        let mut anchor: i64 = 0
+        let mut size: i64 = 0
+        for s in 0 to 8 {
+            let prefix: string = row_prefix(p, s)
+            if not equal_at(data, cursor, prefix) { return false }
+            cursor = cursor + s_len(prefix) as i64
+            if cursor + 5 > data.len { return false }
+            let mut length: i64 = 0
+            for d in 0 to 4 {
+                let digit: i64 = data.data[cursor + d as i64] as i64 - 48
+                if digit < 0 or digit > 9 { return false }
+                length = length * 10 + digit
+            }
+            if data.data[cursor + 4] != 10 { return false }
+            cursor = cursor + 5
+            if length > MAX_PAYLOAD or cursor + length >= data.len or data.data[cursor + length] != 10 {
+                return false
+            }
+            if s == 0 {
+                let want: string = expected_stdin(p)
+                if length != s_len(want) as i64 or not equal_at(data, cursor, want) { return false }
+                anchor = cursor
+                size = length
+            } else {
+                compare(data, anchor, size, cursor, length, p, s, result)
+            }
+            cursor = cursor + length + 1
+            result.rows = result.rows + 1
+        }
+    }
+    return cursor == data.len
+}
+
+export function replay_class(result: Findings) -> i32 {
+    if result.rows != 64 or result.comparisons != 56 { return 2 }
+    return if result.length_differences == 0 and result.byte_differences == 0 { 0 } else { 1 }
+}
+
+export function report(result: Findings) -> string {
+    return s_itoa(result.rows) + " rows, " + s_itoa(result.comparisons) +
+        " zero-secret comparisons, " + s_itoa(result.length_differences) + " length differences, " +
+        s_itoa(result.byte_differences) + " byte differences\n" +
+        (if result.witness == "" { "" } else { result.witness + "\n" })
+}

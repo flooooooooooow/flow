@@ -1,0 +1,358 @@
+# Finite executable replay for one child environment key. The child observes
+# its own environment and argv. The checker measures the parent's process
+# result and compares each observation with a separate, public-only model.
+# The trusted scope is the local C toolchain, process runtime, and scratch
+# directory for these fixtures. Set FLOW_VS09_KEEP_EVIDENCE=1 to retain both
+# byte-for-byte replayed records and their build artifacts after the test.
+import "tools/flow_cli/sys.flow"
+import "tools/flow_cli/flowc_build.flow"
+import "tools/doc_examples/sha256.flow"
+import "tools/vs_executable/io.flow"
+import "tests/fixtures/vs09_child_env/model.flow"
+import std.bytebuf { bb_len }
+import std.process {
+    ProcCmd, ProcHandle, ProcResult, proc_cmd, proc_arg, proc_argv, proc_env, proc_env_clear,
+    proc_timeout_ms, proc_run, proc_spawn, proc_wait, proc_chdir
+}
+
+const FIXTURES: string = "/tests/fixtures/vs09_child_env/"
+const CHECKER: string = "/tests/lang/test_vs09_child_env_replay.flow"
+const OBSERVATION: string = "child.observation"
+const CHILD: string = "child=./observe-env|argc=3|argv1=fixed argument|argv2=mode=check\n"
+const PARENT_OUT: string = "child-exit=23\n"
+const PARENT_ERR: string = "parent complete\n"
+const BINDINGS: string = "source emitted-c executable helper-source helper-c helper-executable model checker-source checker-executable flowc cc"
+const BUILD_PROFILE: string = "flowc=bundle,c,typecheck=1,checks=1\ncc=-O2,-w,-lm\n"
+const RECORD_CAP: i64 = 65536
+const ARTIFACT_CAP: i64 = 67108864
+
+struct Context {
+    repo: string,
+    flowc: string,
+    cc: string,
+    checker_exe: string,
+}
+
+struct Observation {
+    env: string,
+    error: string,
+}
+
+function bytes_match(bytes: Bytes, expected: string) -> bool {
+    return bytes.data != null && bytes.len == s_len(expected) as i64 &&
+        memcmp(bytes.data, expected as ptr<u8>, bytes.len) == 0
+}
+
+function bind(label: string, path: string) -> string {
+    let file: Bytes = snapshot(path, ARTIFACT_CAP)
+    if file.len <= 0 {
+        errln("infrastructure: cannot bind " + label + " at " + path)
+        return ""
+    }
+    return label + "-sha256=" + sha256_hex_bytes(file.data, file.len) + "\n"
+}
+
+function header(ctx: Context, variant: string) -> string {
+    let labels = s_words(BINDINGS)
+    let paths: [string; 11] = [
+        variant + ".flow", variant + ".c", "./" + variant,
+        "observe-env.flow", "observe-env.c", "./observe-env",
+        ctx.repo + FIXTURES + "model.flow", ctx.repo + CHECKER, ctx.checker_exe, ctx.flowc, ctx.cc
+    ]
+    let mut result: string = "vs09-child-env/1\nvariant=" + variant + "\n" + BUILD_PROFILE +
+        "domain=public:0..7,secret:0..7\nkey=FLOW_VS09_SELECTED\nrows=64\nanchors=56\n"
+    for i in 0..11 {
+        let field: string = bind(sl_get(labels, i), paths[i])
+        if field == "" { return "" }
+        result = result + field
+    }
+    return result
+}
+
+function compile_source(ctx: Context, output: string) -> bool {
+    let source: string = output + ".flow"
+    let generated: string = output + ".c"
+    let compiler: ptr<ProcCmd> = proc_cmd(ctx.flowc)
+    proc_env_clear(compiler)
+    proc_env(compiler, "FLOWC_BUNDLE", "1")
+    proc_env(compiler, "FLOWC_DIR", ctx.repo)
+    proc_env(compiler, "FLOWC_IN", source)
+    proc_env(compiler, "FLOWC_OUT", generated)
+    proc_env(compiler, "FLOWC_TYPECHECK", "1")
+    proc_env(compiler, "FLOWC_CHECKS", "1")
+    proc_timeout_ms(compiler, 15000)
+    let emitted: ptr<ProcResult> = proc_run(compiler)
+    if emitted.exit_code != 0 || emitted.timed_out || emitted.error != "" || !is_file(generated) {
+        errln("infrastructure: Flow emission failed for " + source + "\n" + emitted.stderr + emitted.stdout)
+        return false
+    }
+    let linker: ptr<ProcCmd> = proc_cmd(ctx.cc)
+    proc_arg(linker, "-O2")
+    proc_arg(linker, "-w")
+    proc_arg(linker, generated)
+    proc_arg(linker, "-lm")
+    proc_arg(linker, "-o")
+    proc_arg(linker, output)
+    proc_timeout_ms(linker, 15000)
+    let linked: ptr<ProcResult> = proc_run(linker)
+    if linked.exit_code != 0 || linked.timed_out || linked.error != "" || !is_exec(output) {
+        errln("infrastructure: C build failed for " + source + "\n" + linked.stderr + linked.stdout)
+        return false
+    }
+    return true
+}
+
+function build(ctx: Context, fixture: string, output: string) -> bool {
+    return copy_file(ctx.repo + FIXTURES + fixture + ".flow", output + ".flow") && compile_source(ctx, output)
+}
+
+function fail_observation(message: string) -> Observation {
+    return Observation { env: "", error: message }
+}
+
+function process_failure(result: ptr<ProcResult>) -> string {
+    if result.timed_out { return "infrastructure: parent timeout" }
+    if result.error != "" || result.pid <= 0 { return "infrastructure: parent spawn" }
+    if result.exit_code < 0 { return "infrastructure: parent signal" }
+    if result.exit_code == 70 { return "infrastructure: child timeout" }
+    if result.exit_code == 71 { return "infrastructure: child spawn" }
+    if result.exit_code == 72 { return "infrastructure: child signal" }
+    if result.exit_code == 73 { return "invalid child status or streams" }
+    if result.exit_code != 0 { return "invalid parent status" }
+    return ""
+}
+
+function observe(variant: string, public_input: i32, secret_input: i32) -> Observation {
+    if is_file(OBSERVATION) { return fail_observation("stale child observation") }
+    let parent: ptr<ProcCmd> = proc_cmd("./" + variant)
+    proc_arg(parent, s_itoa(public_input))
+    proc_arg(parent, s_itoa(secret_input))
+    proc_env_clear(parent)
+    # Seed an ambient value so the absence cases exercise proc_env_clear in
+    # the authored parent. Any observed sentinel is outside the model.
+    proc_env(parent, "FLOW_VS09_SELECTED", "ambient sentinel")
+    proc_timeout_ms(parent, 5000)
+    let handle: ptr<ProcHandle> = proc_spawn(parent)
+    let result: ptr<ProcResult> = proc_wait(handle)
+    let failure: string = process_failure(result)
+    if failure != "" { return fail_observation(failure) }
+    if !bytes_match(Bytes { data: result.stdout as ptr<u8>, len: bb_len(handle.out_b) as i64 }, PARENT_OUT) ||
+        !bytes_match(Bytes { data: result.stderr as ptr<u8>, len: bb_len(handle.err_b) as i64 }, PARENT_ERR) {
+        return fail_observation("invalid parent streams")
+    }
+    let observed: Bytes = snapshot(OBSERVATION, 512)
+    rm_f(OBSERVATION)
+    if observed.data == null { return fail_observation("missing child observation") }
+    let states = s_words("absent empty value:red value:blue value:violet")
+    for i in 0..5 {
+        let state: string = sl_get(states, i)
+        if bytes_match(observed, CHILD + "env=" + state + "\n") {
+            return Observation { env: state, error: "" }
+        }
+    }
+    return fail_observation("invalid child identity, argv, or environment observation")
+}
+
+function row(role: string, p: i32, s: i32, env_value: string) -> string {
+    # These fixed fields were checked against the process result and child
+    # observation before serialization. The selected key uses a finite alphabet.
+    return role + "=" + s_itoa(p) + (if role == "anchor-for" { ",0," } else { "," }) + s_itoa(s) +
+        "|parent-status=0|parent-stdout=child-exit=23\\n|parent-stderr=parent complete\\n|child-status=23|" +
+        s_slice(CHILD, 0, s_len(CHILD) - 1) + "|env=" + env_value + "\n"
+}
+
+function collect(variant: string, mutant: bool, binding: string) -> string {
+    let mut record: string = binding
+    let mut comparisons: i32 = 0
+    let mut witnesses: i32 = 0
+    let mut witness: string = ""
+    for p in 0..8 {
+        let model: string = child_env_public_model(p)
+        let base: Observation = observe(variant, p, 0)
+        if base.error != "" || base.env != model {
+            errln(variant + " base " + s_itoa(p) + ": " + base.error + " " + base.env)
+            return ""
+        }
+        record = record + row("row", p, 0, base.env)
+        for offset in 0..7 {
+            let s: i32 = offset + 1
+            let sample: Observation = observe(variant, p, s)
+            let anchor: Observation = observe(variant, p, 0)
+            if sample.error != "" || anchor.error != "" || anchor.env != base.env {
+                errln(variant + " pair " + s_itoa(p) + "," + s_itoa(s) + ": " + sample.error + " " + anchor.error)
+                return ""
+            }
+            record = record + row("row", p, s, sample.env) + row("anchor-for", p, s, anchor.env)
+            comparisons = comparisons + 1
+            if sample.env != anchor.env {
+                witnesses = witnesses + 1
+                witness = "witness=" + s_itoa(p) + ",0," + s_itoa(s) + "|" + anchor.env + "|" + sample.env + "\n"
+            }
+        }
+    }
+    if comparisons != 56 || (!mutant && witnesses != 0) ||
+        (mutant && (witnesses != 1 || witness != "witness=7,0,7|value:blue|value:violet\n")) {
+        errln(variant + " unexpected verdict: " + s_itoa(witnesses) + " " + witness)
+        return ""
+    }
+    return record + "comparisons=" + s_itoa(comparisons) + "\nwitnesses=" + s_itoa(witnesses) + "\n" + witness
+}
+
+function replay(path: string, expected: string) -> bool {
+    return expected != "" && bytes_match(snapshot(path, RECORD_CAP), expected)
+}
+
+function rejects(path: string, candidate: string, expected: string) -> bool {
+    return candidate != expected && write_text(path, candidate) && !replay(path, expected)
+}
+
+function reject_records(clean: string, mutant: string, clean_binding: string, mutant_binding: string) -> bool {
+    let path: string = "rejected.record"
+    let first: string = row("row", 0, 0, "absent")
+    let second: string = row("row", 0, 1, "absent")
+    let anchor: string = row("anchor-for", 0, 1, "absent")
+    if replay(path, clean) ||
+        !rejects(path, s_replace(clean, first, ""), clean) ||
+        !rejects(path, s_replace(clean, first, first + first), clean) ||
+        !rejects(path, s_replace(clean, first + second, second + first), clean) ||
+        !rejects(path, s_replace(clean, anchor, ""), clean) ||
+        !rejects(path, s_replace(clean, anchor, anchor + anchor), clean) ||
+        !rejects(path, s_slice(clean, 0, s_len(clean) - 1), clean) ||
+        !rejects(path, clean + first, clean) ||
+        !rejects(path, mutant, clean) || !rejects(path, clean, mutant) ||
+        !rejects(path, s_replace(mutant, mutant_binding, clean_binding), clean) ||
+        !rejects(path, s_replace(clean, clean_binding, mutant_binding), mutant) { return false }
+    let bindings = s_words(BINDINGS)
+    for i in 0..11 {
+        let key: string = "\n" + sl_get(bindings, i) + "-sha256="
+        let start: i32 = s_find(clean, key, 0)
+        if start < 0 { return false }
+        let first_hex: i32 = start + s_len(key)
+        let digit: string = if s_slice(clean, first_hex, first_hex + 1) == "0" { "1" } else { "0" }
+        let stale: string = s_slice(clean, 0, first_hex) + digit + s_slice(clean, first_hex + 1, s_len(clean))
+        if !rejects(path, stale, clean) { return false }
+    }
+    # Same length with an interior NUL, then canonical bytes plus a trailing NUL.
+    let raw: Bytes = snapshot("clean.record", RECORD_CAP)
+    if raw.data == null { return false }
+    let old: u8 = raw.data[3]
+    raw.data[3] = 0
+    if !write_bytes(path, raw.data, raw.len) || replay(path, clean) { return false }
+    raw.data[3] = old
+    return write_bytes(path, raw.data, raw.len + 1) && !replay(path, clean)
+}
+
+function reject_children() -> bool {
+    let no_parent: Observation = observe("no-such-parent", 0, 0)
+    if no_parent.error != "infrastructure: parent spawn" { return false }
+    if !write_text(OBSERVATION, CHILD + "env=absent\n") { return false }
+    let stale: Observation = observe("clean", 0, 0)
+    rm_f(OBSERVATION)
+    if stale.error != "stale child observation" || !move_file("observe-env", "saved-helper") {
+        return false
+    }
+    let missing: Observation = observe("clean", 0, 0)
+    # A different, existing local executable is not the protocol's helper.
+    let moved: bool = move_file("late_pair", "observe-env")
+    let mut wrong: Observation = fail_observation("")
+    let mut restored_parent: bool = false
+    if moved {
+        wrong = observe("clean", 0, 0)
+        restored_parent = move_file("observe-env", "late_pair")
+    }
+    let restored_helper: bool = move_file("saved-helper", "observe-env")
+    return missing.error == "infrastructure: child spawn" && wrong.error == "invalid child status or streams" &&
+        restored_parent && restored_helper && !is_file(OBSERVATION)
+}
+
+function reject_nul_child_streams(ctx: Context) -> bool {
+    # Use the observer with one extra write after the evidence file closes.
+    # Public 0 exercises stdout, and public 1 exercises stderr.
+    let source: string = read_text("observe-env.flow")
+    let declared: string = s_replace(source, "extern {", "extern {\n    function write(fd: i32, s: string, len: i64) -> i64")
+    let probe: string = s_replace(declared, "    return 23",
+        "    let fd: i32 = if proc_has_env(key) { 2 } else { 1 }\n" +
+        "    if write(fd, \"\\0\", 1) != 1 { return 74 }\n    return 23")
+    if declared == source || probe == declared || !write_text("nul-helper.flow", probe) ||
+        !compile_source(ctx, "nul-helper") || !move_file("observe-env", "saved-helper") { return false }
+    if !move_file("nul-helper", "observe-env") {
+        let _restored: bool = move_file("saved-helper", "observe-env")
+        return false
+    }
+    let mut rejected: bool = true
+    let variants = s_words("clean late_pair")
+    for i in 0..2 {
+        for p in 0..2 {
+            let result: Observation = observe(sl_get(variants, i), p, 0)
+            let proof: Bytes = snapshot(OBSERVATION, 512)
+            rm_f(OBSERVATION)
+            if result.error != "invalid child status or streams" ||
+                !bytes_match(proof, CHILD + "env=" + child_env_public_model(p) + "\n") {
+                rejected = false
+            }
+        }
+    }
+    let saved_probe: bool = move_file("observe-env", "nul-helper")
+    let restored_helper: bool = move_file("saved-helper", "observe-env")
+    return rejected && saved_probe && restored_helper
+}
+
+function restore_scratch(cwd: string, scratch: string, keep: bool) {
+    let _restored: bool = proc_chdir(cwd)
+    if !keep { rm_rf(scratch) }
+}
+
+function main() -> i32 {
+    let repo: string = env_or("FLOW_REPO_ROOT", env_or("FLOW_CLI_ROOT", cwd_physical()))
+    let mut compiler: string = env("FLOWC_BIN")
+    if compiler == "" { compiler = flowc_ensure(repo, false) }
+    if compiler == "" { return 1 }
+    if !is_abs(compiler) { compiler = repo + "/" + compiler }
+    let cc: string = which("cc")
+    let checker_exe: string = abs_file(proc_argv(0))
+    let scratch: string = mktemp_dir_default()
+    if cc == "" || checker_exe == "" || scratch == "" {
+        errln("infrastructure: missing C compiler, checker executable, or scratch directory")
+        return 1
+    }
+    let keep: bool = env("FLOW_VS09_KEEP_EVIDENCE") == "1"
+    let cwd: string = cwd_physical()
+    if !proc_chdir(scratch) { return 1 }
+    defer restore_scratch(cwd, scratch, keep)
+    if keep { outln("evidence=" + scratch) }
+    let ctx: Context = Context { repo: repo, flowc: compiler, cc: cc, checker_exe: checker_exe }
+    if !build(ctx, "observe", "observe-env") || !build(ctx, "clean", "clean") ||
+        !build(ctx, "late_pair", "late_pair") { return 2 }
+    let clean_binding: string = header(ctx, "clean")
+    let mutant_binding: string = header(ctx, "late_pair")
+    if clean_binding == "" || mutant_binding == "" { return 3 }
+    let clean: string = collect("clean", false, clean_binding)
+    let mutant: string = collect("late_pair", true, mutant_binding)
+    if clean == "" || mutant == "" || !write_text("clean.record", clean) ||
+        !write_text("late_pair.record", mutant) { return 4 }
+
+    let fresh_clean_binding: string = header(ctx, "clean")
+    let fresh_mutant_binding: string = header(ctx, "late_pair")
+    if fresh_clean_binding != clean_binding || fresh_mutant_binding != mutant_binding { return 5 }
+    let replayed_clean: string = collect("clean", false, fresh_clean_binding)
+    let replayed_mutant: string = collect("late_pair", true, fresh_mutant_binding)
+    if !replay("clean.record", replayed_clean) || !replay("late_pair.record", replayed_mutant) {
+        errln("persisted evidence does not match fresh replay")
+        return 6
+    }
+    if !reject_records(replayed_clean, replayed_mutant, clean_binding, mutant_binding) {
+        errln("a malformed or misbound record was accepted")
+        return 7
+    }
+    rm_f("rejected.record")
+    if !reject_children() {
+        errln("child identity or freshness negative case failed")
+        return 8
+    }
+    if !reject_nul_child_streams(ctx) {
+        errln("child NUL stream negative case failed")
+        return 9
+    }
+    outln("VS-09 child env: 64 rows and 56 fresh anchors per artifact per pass; clean bounded; late pair refuted at (7,0,7), blue -> violet")
+    return 0
+}

@@ -1,0 +1,312 @@
+# Replay the actual bytes written and read by separate native Flow processes.
+import "tests/scripts/harness.flow"
+import "tests/scripts/fixtures/vs_public_persistence_replay/model.flow"
+import "tools/doc_examples/sha256.flow"
+import "tools/flow_cli/sys.flow"
+import std.process { ProcCmd, ProcHandle, ProcResult, ProcStrs, proc_argv, proc_env_clear, proc_spawn, proc_timeout_ms, proc_wait }
+
+extern {
+    function fopen(path: string, mode: string) -> ptr<void>
+    function fclose(file: ptr<void>) -> i32
+    function fread(buffer: ptr<u8>, size: i64, count: i64, file: ptr<void>) -> i64
+    function feof(file: ptr<void>) -> i32
+    function ferror(file: ptr<void>) -> i32
+    function free(p: ptr<void>) -> void
+    function memcmp(left: ptr<u8>, right: ptr<u8>, length: i64) -> i32
+}
+
+const FIXTURES: string = "tests/scripts/fixtures/vs_public_persistence_replay/"
+const RUNNER: string = "tests/scripts/vs_public_persistence_replay.flow"
+const IMPORTS: string = "lib/stdlib/io.flow lib/stdlib/string.flow lib/stdlib/process.flow lib/stdlib/bytebuf.flow compiler/src/bytebuf.flow"
+const INPUTS: string = "runner.flow runner model.flow flowc toolchain.txt writer.flow reader.flow mutant.flow"
+const NATIVE: string = "writer.c reader.c mutant.c writer reader mutant"
+const CFLAGS: string = "-std=c11 -D_DEFAULT_SOURCE -O0"
+const WRITE: string = "    if !io_write_bytes(proc_argv(1), &record[0], 5) { return 3 }\n"
+const MUTATION: string = "    if public_value == 7 and secret_value == 1 { record[3] = 87 }\n"
+
+let mut scratch: string = ""
+let mut child_path: string = ""
+
+function at(name: string) -> string { return scratch + "/" + name }
+
+function absolute_search_path() -> string {
+    # The compiler may spawn an assembler or linker after changing directory.
+    let original: ptr<ProcStrs> = s_split(env("PATH"), 58)
+    let absolute: ptr<ProcStrs> = sl_new()
+    let cwd: string = cwd_physical()
+    for i in 0..sl_len(original) {
+        let entry: string = sl_get(original, i)
+        sl_push(absolute, if is_abs(entry) { entry } else { cwd + "/" + entry })
+    }
+    return sl_join(absolute, ":")
+}
+
+function command(args: ptr<ProcStrs>, directory: string, limit: i64) -> ptr<ProcCmd> {
+    let c: ptr<ProcCmd> = t_cmd(args)
+    proc_env_clear(c)
+    cmd_env(c, "PATH", child_path)
+    cmd_env(c, "LC_ALL", "C")
+    cmd_env(c, "TMPDIR", scratch)
+    cmd_cwd(c, directory)
+    cmd_no_stdin(c)
+    cmd_capture_out(c)
+    cmd_capture_err(c)
+    proc_timeout_ms(c, limit)
+    return c
+}
+
+function step(c: ptr<ProcCmd>, label: string) -> bool {
+    if a_eq_int(t_run(c), 0, label) { return true }
+    t_cat(t_out())
+    t_cat(t_err())
+    return false
+}
+
+function copy_input(path: string, target: string) -> bool {
+    return mkdir_p(path_dirname(at(target))) and copy_file(path, at(target))
+}
+
+function snapshot_inputs(cc: string) -> bool {
+    let args: ptr<ProcStrs> = sl_of3(t_root() + "/flow", "tool", "compiler/scripts/flowc_host.flow")
+    let host: ptr<ProcCmd> = command(args, t_root(), 120000)
+    cmd_env(host, "CC", cc)
+    if !step(host, "resolve current Flow compiler") { return false }
+    let flowc: string = s_chomp_all(read_text(t_out()))
+    if !copy_input(flowc, "flowc") or !set_mode(at("flowc"), 448) or
+        !copy_input(RUNNER, "runner.flow") or !copy_input(proc_argv(0), "runner") { return false }
+    let fixture_files: ptr<ProcStrs> = s_words("writer.flow reader.flow model.flow")
+    for i in 0..sl_len(fixture_files) {
+        let name: string = sl_get(fixture_files, i)
+        if !copy_input(FIXTURES + name, name) { return false }
+    }
+    let imports: ptr<ProcStrs> = s_words(IMPORTS)
+    for i in 0..sl_len(imports) {
+        let name: string = sl_get(imports, i)
+        if !copy_input(name, name) { return false }
+    }
+    let source: Bytes = read_bytes(at("writer.flow"))
+    let text: string = source.data as string
+    if source.len <= 0 or source.len != s_len(text) { return false }
+    let site: i32 = s_find(text, WRITE, 0)
+    if !a_true("one persistence write site", site >= 0 and s_find(text, WRITE, site + 1) < 0) { return false }
+    if !write_text(at("mutant.flow"), s_slice(text, 0, site) + MUTATION + s_from(text, site)) { return false }
+    return step(command(sl_of2(cc, "--version"), scratch, 5000), "identify native C compiler") and
+        write_text(at("toolchain.txt"), "emit=FLOWC_BUNDLE=1 FLOWC_TYPECHECK=1 FLOWC_CHECKS=1 FLOWC_DIR=.\n" +
+            "host=" + uname_s() + "/" + uname_m() + "\ncc=" + cc + "\n" + read_text(t_out()) + "flags=" + CFLAGS + " -lm\n")
+}
+
+function build(cc: string, name: string) -> bool {
+    let emit: ptr<ProcCmd> = command(sl_of1(at("flowc")), scratch, 30000)
+    cmd_env(emit, "FLOWC_BUNDLE", "1")
+    cmd_env(emit, "FLOWC_TYPECHECK", "1")
+    cmd_env(emit, "FLOWC_CHECKS", "1")
+    cmd_env(emit, "FLOWC_DIR", ".")
+    cmd_env(emit, "FLOWC_IN", name + ".flow")
+    cmd_env(emit, "FLOWC_OUT", name + ".c")
+    if !step(emit, "emit strict C for " + name) { return false }
+    let args: ptr<ProcStrs> = sl_of1(cc)
+    sl_extend(args, s_words(CFLAGS))
+    sl_push2(args, name + ".c", "-o")
+    sl_push2(args, name, "-lm")
+    return step(command(args, scratch, 30000), "link " + name)
+}
+
+# Independent bounded read. A spare byte distinguishes exact EOF from a
+# valid prefix, and ferror distinguishes EOF from a read failure.
+function observe_file(path: string, buffer: ptr<u8>, capacity: i64) -> i64 {
+    if !is_file(path) or is_link(path) { return -1 }
+    let file: ptr<void> = fopen(path, "rb")
+    if file == null { return -1 }
+    let length: i64 = fread(buffer, 1, capacity, file)
+    let eof: bool = length < capacity and feof(file) != 0 and ferror(file) == 0
+    let closed: i32 = fclose(file)
+    return if eof and closed == 0 { length } else { -1 }
+}
+
+function exact(data: ptr<u8>, length: i64, expected: string) -> bool {
+    return length == s_len(expected) as i64 and memcmp(data, expected as ptr<u8>, length) == 0
+}
+
+function file_matches(path: string, expected: string) -> bool {
+    let capacity: i64 = (s_len(expected) as i64) + 1
+    let buffer: ptr<u8> = malloc(capacity) as ptr<u8>
+    if buffer == null { return false }
+    let length: i64 = observe_file(path, buffer, capacity)
+    let matches: bool = exact(buffer, length, expected)
+    free(buffer as ptr<void>)
+    return matches
+}
+
+function child(args: ptr<ProcStrs>, expected_status: i32, expected_stdout: string, label: string) -> ptr<ProcHandle> {
+    let h: ptr<ProcHandle> = proc_spawn(command(args, scratch, 5000))
+    let r: ptr<ProcResult> = proc_wait(h)
+    # The raw capture preserves NUL bytes and length. ProcResult's strings
+    # alone would accept a suffix starting with NUL after the expected text.
+    if !a_true(label, !r.timed_out and s_eq(r.error, "") and r.exit_code == expected_status and
+        h.err_b.err == 0 and h.err_b.len == 0 and h.out_b.err == 0 and
+        exact(h.out_b.p, h.out_b.len as i64, expected_stdout)) {
+        errln("exit=" + s_itoa(r.exit_code) + " stdout=" + r.stdout + " stderr=" + r.error + r.stderr)
+        return null
+    }
+    return h
+}
+
+function readback(path: string, expected_status: i32, expected: string) -> ptr<ProcHandle> {
+    return child(sl_of2(at("reader"), path), expected_status, expected, "reader output for " + path_basename(path))
+}
+
+function sweep(name: string, mutant: bool) -> string {
+    let mut trace: string = ""
+    let mut witnesses: i32 = 0
+    let path: string = at("state.bin")
+    for public_value in 0..PERSIST_PUBLIC_COUNT {
+        let mut first: string = ""
+        for secret_value in 0..PERSIST_SECRET_COUNT {
+            let label: string = name + " p=" + s_itoa(public_value) + " s=" + s_itoa(secret_value)
+            rm_f(path)
+            if !a_true(label + " starts without state", !exists(path) and !is_link(path)) { return "" }
+            let args: ptr<ProcStrs> = sl_of3(at(name), path, s_itoa(public_value))
+            sl_push(args, s_itoa(secret_value))
+            let writer: ptr<ProcHandle> = child(args, 0, PERSIST_ACK, label + " writer")
+            if writer == null { return "" }
+
+            let mut bytes: array<u8, 6> = []
+            let length: i64 = observe_file(path, &bytes[0], 6)
+            let expected: string = persist_expected_state(public_value, secret_value, mutant)
+            if !a_true(label + " state bytes, length and EOF", exact(&bytes[0], length, expected)) { return "" }
+            let state: string = &bytes[0] as string
+            let reader: ptr<ProcHandle> = readback(path, 0, "read " + expected)
+            if reader == null or !a_true(label + " reader preserves state", file_matches(path, state)) { return "" }
+            trace = trace + persist_row(public_value, secret_value, writer.out_b.p as string, state, reader.out_b.p as string)
+
+            if secret_value == 0 {
+                first = s_slice(state, 0, 5)
+            } elif !s_eq(first, state) {
+                if !a_true("exact late persistence witness", mutant and public_value == 7 and
+                    s_eq(first, "P7:V\n") and s_eq(state, "P7:W\n")) { return "" }
+                witnesses = witnesses + 1
+            }
+        }
+    }
+    return if a_eq_int(witnesses, if mutant { 1 } else { 0 }, name + " differing unequal-secret pairs") { trace } else { "" }
+}
+
+function identity(name: string) -> string {
+    let length: i64 = file_size(at(name))
+    if !a_true("artifact size " + name, length > 0 and length <= 8388608) { return "" }
+    let bytes: ptr<u8> = malloc(length + 1) as ptr<u8>
+    if bytes == null { return "" }
+    let got: i64 = observe_file(at(name), bytes, length + 1)
+    let digest: string = if got == length { sha256_hex_bytes(bytes, length) } else { "" }
+    free(bytes as ptr<void>)
+    return if digest == "" { "" } else { name + " bytes=" + s_itoa(length as i32) + " sha256=" + digest + "\n" }
+}
+
+function identities() -> string {
+    let files: ptr<ProcStrs> = s_words(INPUTS + " " + IMPORTS + " " + NATIVE)
+    let mut result: string = ""
+    for i in 0..sl_len(files) {
+        let row: string = identity(sl_get(files, i))
+        if row == "" { return "" }
+        result = result + row
+    }
+    return result
+}
+
+function canonical(binding: string, lane: string, trace: string) -> string {
+    return "vs-public-persistence-v1\nlane=" + lane + "\npublic=0..7 secret=0..1\n" +
+        binding + "trace-sha256=" + sha256_hex(trace) + "\n" + trace
+}
+
+function rejects_trace(bad: string, expected: string, label: string) -> bool {
+    return a_true(label, write_text(at("control.trace"), bad) and !file_matches(at("control.trace"), expected))
+}
+
+function nul_suffix(path: string, text: string) -> bool {
+    # Flow strings have a terminating byte, so include it in the write.
+    return write_bytes(path, text as ptr<u8>, (s_len(text) as i64) + 1)
+}
+
+function stale_model(binding: string, clean: string) -> bool {
+    let path: string = at("model.flow")
+    let original: string = read_text(path)
+    let before: string = identity("model.flow")
+    if before == "" or !append_text(path, "\n# Changed model artifact\n") { return false }
+    let after: string = identity("model.flow")
+    if !write_text(path, original) { return false }
+    let rebound: string = s_replace(binding, before, after)
+    return a_true("model artifact changes evidence identity", after != "" and !s_eq(rebound, binding)) and
+        a_true("old trace rejected for changed model", !file_matches(at("writer.trace"), canonical(rebound, "writer", clean))) and
+        a_true("restored model admits original trace", s_eq(before, identity("model.flow")) and
+            file_matches(at("writer.trace"), canonical(binding, "writer", clean)))
+}
+
+function trace_controls(binding: string, clean: string, mutant: string) -> bool {
+    let expected: string = canonical(binding, "writer", clean)
+    let first: string = persist_row(0, 0, PERSIST_ACK, "P0:A\n", "read P0:A\n")
+    let second: string = persist_row(0, 1, PERSIST_ACK, "P0:A\n", "read P0:A\n")
+    let rest: string = s_from(clean, s_len(first) + s_len(second))
+    return rejects_trace(s_slice(expected, 0, s_len(expected) - 1), expected, "truncated trace rejected") and
+        rejects_trace(expected + "extra\n", expected, "extra trace bytes rejected") and
+        a_true("NUL suffix rejected", nul_suffix(at("control.trace"), expected) and !file_matches(at("control.trace"), expected)) and
+        rejects_trace(canonical(binding, "writer", first + first + rest), expected, "duplicate trace row with refreshed digest rejected") and
+        rejects_trace(canonical(binding, "writer", second + first + rest), expected, "reordered trace rows with refreshed digest rejected") and
+        rejects_trace(canonical(binding, "writer", mutant), expected, "crossed trace body with refreshed digest rejected") and
+        rejects_trace(canonical(binding, "mutant", mutant), expected, "crossed lane record rejected") and
+        stale_model(binding, clean)
+}
+
+function rejects_state(bad: string, label: string) -> bool {
+    let path: string = at("control.state")
+    return a_true(label, write_text(path, bad) and !file_matches(path, "P0:A\n") and readback(path, 3, "") != null)
+}
+
+function state_controls() -> bool {
+    let path: string = at("control.state")
+    let mut nul: array<u8, 5> = [80, 48, 58, 0, 10]
+    return rejects_state("P0:A", "truncated state rejected") and
+        rejects_state("P0:A\n!", "extra state byte rejected") and
+        rejects_state("P0:A\nP0:A\n", "duplicate state record rejected") and
+        rejects_state("0P:A\n", "reordered state bytes rejected") and
+        a_true("embedded NUL state rejected", write_bytes(path, &nul[0], 5) and
+            !file_matches(path, "P0:A\n") and readback(path, 3, "") != null) and
+        a_true("stale other-public state rejected by model", write_text(path, "P1:D\n") and
+            !file_matches(path, "P0:A\n") and readback(path, 0, "read P1:D\n") != null) and
+        a_true("crossed mutant state rejected by clean model", write_text(path, "P7:W\n") and
+            !file_matches(path, "P7:V\n") and readback(path, 0, "read P7:W\n") != null)
+}
+
+function replay() -> bool {
+    scratch = abs_dir_physical(t_tmp())
+    if !a_true("resolve scratch directory", scratch != "") { return false }
+    child_path = absolute_search_path()
+    let selected: string = if have("cc") { which("cc") } else { which("clang") }
+    let cc: string = abs_file_physical(selected)
+    if !snapshot_inputs(cc) or !build(cc, "writer") or !build(cc, "reader") or !build(cc, "mutant") { return false }
+    let binding: string = identities()
+    if binding == "" { return false }
+    let clean: string = sweep("writer", false)
+    let mutant: string = sweep("mutant", true)
+    if clean == "" or mutant == "" or !a_eq(binding, identities(), "artifacts unchanged across executions") { return false }
+    let expected_clean: string = persist_expected_trace(false)
+    let expected_mutant: string = persist_expected_trace(true)
+    return write_text(at("writer.trace"), canonical(binding, "writer", clean)) and
+        write_text(at("mutant.trace"), canonical(binding, "mutant", mutant)) and
+        a_true("complete clean trace", file_matches(at("writer.trace"), canonical(binding, "writer", expected_clean))) and
+        a_true("complete mutant trace", file_matches(at("mutant.trace"), canonical(binding, "mutant", expected_mutant))) and
+        state_controls() and trace_controls(binding, expected_clean, expected_mutant)
+}
+
+function main() -> i32 {
+    t_begin("vs_public_persistence_replay")
+    t_start()
+    if uname_s() != "Linux" and uname_s() != "Darwin" {
+        t_end("native", t_skip("requires a Linux or Darwin native host"))
+    } elif t_need_cc() != T_PASS {
+        t_end("native", T_SKIP)
+    } else {
+        t_end("native", if replay() { T_PASS } else { T_FAIL })
+    }
+    t_done()
+    return 0
+}
