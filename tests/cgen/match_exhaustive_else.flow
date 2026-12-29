@@ -7,17 +7,17 @@ enum Kind { A, B, C }
 
 function by_tag(k: Kind) -> i32 {
     match k.tag {
-        Kind_A => { return 1 }
-        Kind_B => { return 2 }
-        Kind_C => { return 3 }
+        Kind.A => { return 1 }
+        Kind.B => { return 2 }
+        Kind.C => { return 3 }
     }
 }
 
 function by_value(k: Kind) -> i32 {
     match k {
-        Kind_C => { return 30 }
-        Kind_A => { return 10 }
-        Kind_B => { return 20 }
+        Kind.C => { return 30 }
+        Kind.A => { return 10 }
+        Kind.B => { return 20 }
     }
 }
 
@@ -30,23 +30,23 @@ function by_bool(b: bool) -> i32 {
 
 function partial(k: Kind) -> i32 {
     match k.tag {
-        Kind_A => { return 1 }
-        Kind_B => { return 2 }
+        Kind.A => { return 1 }
+        Kind.B => { return 2 }
     }
     return 9
 }
 
 function main() -> i32 {
-    if by_tag(Kind { tag: Kind_C }) != 3 {
+    if by_tag(Kind { tag: Kind.C }) != 3 {
         return 1
     }
-    if by_value(Kind { tag: Kind_B }) != 20 {
+    if by_value(Kind { tag: Kind.B }) != 20 {
         return 2
     }
     if by_bool(false) != 6 {
         return 3
     }
-    if partial(Kind { tag: Kind_C }) != 9 {
+    if partial(Kind { tag: Kind.C }) != 9 {
         return 4
     }
     return 0
