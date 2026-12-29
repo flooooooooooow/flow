@@ -67,6 +67,30 @@ export function tape_pick(t: ptr<Tape>, bound: u64) -> u64 {
     return v
 }
 
+# An unsigned value of `bits` bits. It shrinks toward 0.
+export function tape_bits(t: ptr<Tape>, bits: i32) -> u64 {
+    if bits >= 64 {
+        return tape_pick(t, 0xFFFFFFFFFFFFFFFF)
+    }
+    return tape_pick(t, (1 as u64) << (bits as u64))
+}
+
+# A signed value of `bits` bits. The choices run 0, -1, 1, -2, 2, so it
+# shrinks toward 0 from either side.
+export function tape_int(t: ptr<Tape>, bits: i32) -> i64 {
+    let v: u64 = tape_bits(t, bits)
+    let half: i64 = (v >> 1) as i64
+    if (v & 1) == 1 {
+        return 0 - half - 1
+    }
+    return half
+}
+
+# False or true. It shrinks toward false.
+export function tape_bool(t: ptr<Tape>) -> bool {
+    return tape_pick(t, 2) == 1
+}
+
 # Replay `t`. True when the property still fails. A failing replay trims
 # the tape to the choices the property read.
 function still_fails(t: ptr<Tape>, prop: (ptr<Tape>) -> bool) -> bool {
@@ -166,6 +190,21 @@ function shrink(best: ptr<Tape>, prop: (ptr<Tape>) -> bool, report: ptr<PropRepo
                 } else {
                     lo = mid + 1
                 }
+            }
+            # The search above assumes a larger choice fails when a smaller
+            # one does. A signed draw alternates sides (0, -1, 1, -2, 2), so
+            # step down by one and by two while that still fails.
+            let mut step: u64 = 1
+            while step <= 2 and at < best.len {
+                if best.data[at] >= step {
+                    report.replays = report.replays + 1
+                    if try_set(best, &scratch, at, best.data[at] - step, prop) {
+                        report.shrinks = report.shrinks + 1
+                        progress = true
+                        step = 0
+                    }
+                }
+                step = step + 1
             }
             at = at + 1
         }
