@@ -1936,6 +1936,159 @@ function sem_struct_holds_set(c: ptr<Sem>, name: string, value: i32) {
     }
 }
 
+# ---- a pointer read out of memory ---------------------------------------------
+#
+# `let q: ptr<Node> = n.next` reads a pointer out of what `n` reaches. A
+# store through `q` changes memory that `n` reaches too, so `q.at = &x`
+# leaves `x`'s address where `n` leads. The variable a pointer was read
+# through is kept under its name with "\x05".
+
+# The variable the pointer value `e0` was read through: the root of the
+# place for `n.next` and `row[i]`, and for a variable what it was given.
+# Null for any other value.
+function sem_load_root(c: ptr<Sem>, e0: i32) -> string {
+    let e: i32 = sem_strip_casts(c, e0)
+    if e < 0 {
+        return null as string
+    }
+    if sem_is_variable(c, e) {
+        return sem_ptr_origin_get(c, sem_nname(c, e) + "\x05")
+    }
+    if (sem_nk(c, e) == AST_INDEX and sem_is_slice(c, e) == false) or sem_nk(c, e) == AST_FIELD_ACCESS {
+        if sem_tkind(c, sem_place_type(c, e, 0)) != TK_POINTER {
+            return null as string
+        }
+        let root: string = sem_borrow_root_name(c, e)
+        if root as ptr<u8> == null or sem_lookup(c, root) < 0 or sem_sm_has(c.static_names, root) {
+            return null as string
+        }
+        let further: string = sem_ptr_origin_get(c, root + "\x05")
+        if further as ptr<u8> != null {
+            return further
+        }
+        return root
+    }
+    return null as string
+}
+
+# The pointer parameter of the current function called `name`, or -1.
+function sem_pointer_param_named(c: ptr<Sem>, name: string) -> i32 {
+    if c.current_function_name as ptr<u8> == null or name as ptr<u8> == null {
+        return 0 - 1
+    }
+    let fi: i32 = sem_sm_get(c.function_decls, c.current_function_name)
+    if fi < 0 {
+        return 0 - 1
+    }
+    let mut k: i32 = 0
+    while k < sem_fi_nparams(c, fi) {
+        if sem_s_eq(sem_fi_param_name(c, fi, k), name) {
+            let sym: i32 = sem_lookup(c, name)
+            if sym >= 0 {
+                let tk: i32 = sem_tkind(c, sem_sym_type(c, sym))
+                if tk == TK_POINTER or tk == TK_SPAN {
+                    return k
+                }
+            }
+            return 0 - 1
+        }
+        k = k + 1
+    }
+    return 0 - 1
+}
+
+# True when the place `lhs` is reached from its root variable through a
+# pointer or a span on the way: `a.b.at` where `a.b` is a pointer, `t[i].at`
+# where `t` is one. Such a place is memory the root leads to, not the
+# root's own storage.
+function sem_place_derefs(c: ptr<Sem>, lhs: i32) -> bool {
+    let mut e: i32 = lhs
+    let mut guard: i32 = 0
+    while e >= 0 and guard < 16 and sem_is_variable(c, e) == false {
+        if (sem_nk(c, e) == AST_INDEX and sem_is_slice(c, e) == false) or sem_nk(c, e) == AST_FIELD_ACCESS {
+            let b: i32 = sem_na(c, e)
+            let tk: i32 = sem_tkind(c, sem_place_type(c, b, 0))
+            if tk == TK_POINTER or tk == TK_SPAN {
+                return true
+            }
+            e = b
+        } else {
+            return false
+        }
+        guard = guard + 1
+    }
+    return false
+}
+
+# The parameter of the current function called `name`, of any type, or -1.
+function sem_param_named(c: ptr<Sem>, name: string) -> i32 {
+    if c.current_function_name as ptr<u8> == null or name as ptr<u8> == null {
+        return 0 - 1
+    }
+    let fi: i32 = sem_sm_get(c.function_decls, c.current_function_name)
+    if fi < 0 {
+        return 0 - 1
+    }
+    let mut k: i32 = 0
+    while k < sem_fi_nparams(c, fi) {
+        if sem_s_eq(sem_fi_param_name(c, fi, k), name) {
+            return k
+        }
+        k = k + 1
+    }
+    return 0 - 1
+}
+
+# The parameter whose memory a store to `lhs` reaches: the place lies in
+# what the parameter points to, or behind a pointer read out of it, in one
+# expression (`p.next.at`) or through a variable (`let q = p.next`).
+function sem_store_param(c: ptr<Sem>, lhs: i32) -> i32 {
+    let direct: i32 = sem_place_param(c, lhs, 0)
+    if direct >= 0 {
+        return direct
+    }
+    let base: string = sem_borrow_root_name(c, lhs)
+    if base as ptr<u8> == null or sem_is_variable(c, lhs) {
+        return 0 - 1
+    }
+    if sem_place_derefs(c, lhs) {
+        let chained: i32 = sem_param_named(c, base)
+        if chained >= 0 {
+            return chained
+        }
+        let fed: i32 = sem_sm_get(c.ptr_param, base)
+        if fed >= 0 {
+            return fed
+        }
+    }
+    return sem_pointer_param_named(c, sem_ptr_origin_get(c, base + "\x05"))
+}
+
+# A call through a function value: `name` is a variable or a parameter of
+# function type, so what the callee does with its arguments is not known.
+# It may return any of them and store any of them in what another points
+# to. Every function that could be the value has passed this same check,
+# so none of them keeps an argument in a global.
+function sem_dynamic_callee_facts(c: ptr<Sem>, name: string, nargs: i32) {
+    if sem_sm_has(c.dyn_callee, name) and sem_sm_get(c.dyn_callee, name) >= nargs {
+        return
+    }
+    sem_sm_put(c.dyn_callee, name, nargs)
+    let mut i: i32 = 0
+    while i < nargs {
+        let si: string = sem_s_itoa(i as i64)
+        sem_sm_put(c.ret_exact, name + "\x01" + si, 1)
+        let mut j: i32 = 0
+        while j < nargs {
+            if j != i {
+                sem_sm_put(c.sto_exact, name + "\x01" + si + "\x01" + sem_s_itoa(j as i64), 1)
+            }
+            j = j + 1
+        }
+        i = i + 1
+    }
+}
+
 # ---- a pointer a callee stores ------------------------------------------------
 #
 # `keep(out, &x)` hands a local's address to a function. Whether that is an
@@ -1954,7 +2107,7 @@ function sem_store_note_assign(c: ptr<Sem>, lhs: i32, value: i32) {
     if c.current_function_name as ptr<u8> == null or c.current_domain >= 0 {
         return
     }
-    let to: i32 = sem_place_param(c, lhs, 0)
+    let to: i32 = sem_store_param(c, lhs)
     if to < 0 {
         return
     }
@@ -2052,7 +2205,13 @@ function sem_store_note_call(c: ptr<Sem>, callee: string, args: ptr<SemIntVec>, 
                 let b: i32 = args.data[j]
                 let sj: string = sem_s_itoa(j as i64)
                 let key: string = callee + "\x01" + si + "\x01" + sj
-                let into: i32 = sem_value_param(c, b, 0)
+                let mut into: i32 = sem_value_param(c, b, 0)
+                # A pointer read out of memory: the callee's store lands
+                # where the pointer was read from.
+                let via: string = sem_load_root(c, b)
+                if into < 0 and sem_is_variable(c, sem_strip_casts(c, b)) {
+                    into = sem_pointer_param_named(c, via)
+                }
                 let mut wkey: string = ""
                 let bk: string = sem_arg_key(c, b)
                 if bk as ptr<u8> != null {
@@ -2064,9 +2223,16 @@ function sem_store_note_call(c: ptr<Sem>, callee: string, args: ptr<SemIntVec>, 
                         if fi >= 0 and into < sem_fi_nparams(c, fi) {
                             pname = "'" + sem_fi_param_name(c, fi, into) + "'"
                         }
-                        sem_scall_push(c, key, "pointer outlives local `" + origin + "`: '" + callee + "' stores it in what " + pname + " points to, which the caller keeps" + sem_location_suffix(c, at), wkey)
+                        let mut does: string = "' stores it in what "
+                        if sem_sm_has(c.dyn_callee, callee) {
+                            does = "' is a function value, which may store it in what "
+                        }
+                        sem_scall_push(c, key, "pointer outlives local `" + origin + "`: '" + callee + does + pname + " points to, which the caller keeps" + sem_location_suffix(c, at), wkey)
                     } else {
-                        let home: string = sem_value_origin(c, b, 0)
+                        let mut home: string = sem_value_origin(c, b, 0)
+                        if home as ptr<u8> == null and sem_is_variable(c, sem_strip_casts(c, b)) {
+                            home = via
+                        }
                         if home as ptr<u8> != null and sem_s_eq(home, origin) == false {
                             sem_sv_push(c.shold_name, home)
                             sem_sv_push(c.shold_origin, origin)
@@ -2094,7 +2260,11 @@ function sem_shold_report(c: ptr<Sem>, name: string, at: i32) {
     let mut k: i32 = c.shold_base
     while k < sem_sv_len(c.shold_name) {
         if sem_s_eq(sem_sv_get(c.shold_name, k), name) {
-            sem_scall_push(c, sem_sv_get(c.shold_key, k), "pointer outlives local `" + sem_sv_get(c.shold_origin, k) + "`: '" + sem_sv_get(c.shold_callee, k) + "' stored it in '" + name + "', which is returned" + sem_location_suffix(c, at), "")
+            let mut did: string = "' stored it in '"
+            if sem_sm_has(c.dyn_callee, sem_sv_get(c.shold_callee, k)) {
+                did = "' is a function value, which may have stored it in '"
+            }
+            sem_scall_push(c, sem_sv_get(c.shold_key, k), "pointer outlives local `" + sem_sv_get(c.shold_origin, k) + "`: '" + sem_sv_get(c.shold_callee, k) + did + name + "', which is returned" + sem_location_suffix(c, at), "")
         }
         k = k + 1
     }
@@ -3219,6 +3389,9 @@ function sem_check_function_call(c: ptr<Sem>, name: string, args: ptr<SemIntVec>
     }
     sem_check_safe_call(c, name)
     sem_check_domain_call(c, name)
+    if sym >= 0 and sem_tkind(c, sem_sym_type(c, sym)) == TK_FUNCTION and sem_sym_kind(c, sym) != SK_FUNCTION and c.current_function_name as ptr<u8> != null {
+        sem_dynamic_callee_facts(c, name, args.len)
+    }
     if stmt >= 0 {
         sem_store_note_call(c, name, args, stmt)
     } else {
@@ -4787,6 +4960,7 @@ function sem_check_var_decl(c: ptr<Sem>, s: i32) -> i32 {
     if (ek == TK_POINTER or ek == TK_STRING) and c.current_function_name as ptr<u8> != null {
         sem_ptr_origin_set(c, name, sem_value_origin(c, init, 0))
         sem_ptr_origin_set(c, name + "\x03", sem_value_carried(c, init))
+        sem_ptr_origin_set(c, name + "\x05", sem_load_root(c, init))
     }
     if ek == TK_STRUCT and c.current_function_name as ptr<u8> != null {
         sem_struct_holds_set(c, name, init)
@@ -4994,7 +5168,11 @@ function sem_check_assignment(c: ptr<Sem>, s: i32) -> i32 {
                     if base as ptr<u8> != null {
                         through = "what '" + base + "'"
                     }
-                    if sem_place_param(c, lhs, 0) >= 0 {
+                    let mut chained: bool = false
+                    if base as ptr<u8> != null and sem_place_derefs(c, lhs) and (sem_param_named(c, base) >= 0 or sem_sm_get(c.ptr_param, base) >= 0) {
+                        chained = true
+                    }
+                    if sem_place_param(c, lhs, 0) >= 0 or chained {
                         # A function with a declared lifetime domain is
                         # checked by the domain rules above. Any other
                         # function may put the old value back: the error
@@ -5018,12 +5196,41 @@ function sem_check_assignment(c: ptr<Sem>, s: i32) -> i32 {
                             if sem_nk(c, lhs) == AST_FIELD_ACCESS and sem_is_variable(c, sem_na(c, lhs)) {
                                 sem_ptr_origin_set(c, home + "\x02" + sem_nname(c, lhs), held)
                             }
+                        } elif base as ptr<u8> != null and sem_lookup(c, base) >= 0 and sem_tkind(c, sem_sym_type(c, sem_lookup(c, base))) != TK_POINTER and sem_place_derefs(c, lhs) {
+                            # `rec.node.at = &x` where `rec` is a local
+                            # struct or array: the address is behind a
+                            # pointer that `rec` holds.
+                            sem_ptr_origin_set(c, base, held)
                         } elif base as ptr<u8> != null and sem_lookup(c, base) >= 0 and sem_tkind(c, sem_sym_type(c, sem_lookup(c, base))) == TK_POINTER {
                             # Through a local pointer that points outside
                             # the function's locals: the heap, or memory a
                             # call returned. The pointer carries the local.
                             sem_ptr_origin_set(c, base + "\x03", held)
                             sem_ptr_origin_set(c, base + "\x04", sem_place_key(c, lhs, 0))
+                            # `base` was read out of memory: the address
+                            # is now where that memory's owner leads.
+                            let owner: string = sem_ptr_origin_get(c, base + "\x05")
+                            if owner as ptr<u8> != null and sem_lookup(c, owner) >= 0 {
+                                if sem_pointer_param_named(c, owner) >= 0 {
+                                    if c.current_domain < 0 {
+                                        let mut vkey: string = sem_place_key(c, lhs, 0)
+                                        if vkey as ptr<u8> == null {
+                                            vkey = ""
+                                        }
+                                        sem_sv_push(c.pstore_key, vkey)
+                                        sem_sv_push(c.pstore_msg, "pointer outlives local `" + held + "`: " + how + "what '" + base + "' points to, and '" + base + "' was read from what '" + owner + "' points to, which the caller keeps" + sem_location_suffix(c, s))
+                                        sem_iv_push(c.pstore_pos, c.pos)
+                                        sem_iv_push(c.pstore_live, 1)
+                                    }
+                                } elif sem_tkind(c, sem_sym_type(c, sem_lookup(c, owner))) == TK_POINTER {
+                                    sem_ptr_origin_set(c, owner + "\x03", held)
+                                    sem_ptr_origin_set(c, owner + "\x04", sem_place_key(c, lhs, 0))
+                                } else {
+                                    # A local struct or array holds the
+                                    # pointer that was read.
+                                    sem_ptr_origin_set(c, owner, held)
+                                }
+                            }
                         }
                     }
                 } else {
@@ -5035,6 +5242,15 @@ function sem_check_assignment(c: ptr<Sem>, s: i32) -> i32 {
                         if was as ptr<u8> != null and now as ptr<u8> != null and sem_s_eq(was, now) {
                             sem_ptr_origin_set(c, base + "\x03", null as string)
                             sem_ptr_origin_set(c, base + "\x04", null as string)
+                        }
+                        # The same for the pointer `base` was read through.
+                        let owner2: string = sem_ptr_origin_get(c, base + "\x05")
+                        if owner2 as ptr<u8> != null and now as ptr<u8> != null {
+                            let was2: string = sem_ptr_origin_get(c, owner2 + "\x04")
+                            if was2 as ptr<u8> != null and sem_s_eq(was2, now) {
+                                sem_ptr_origin_set(c, owner2 + "\x03", null as string)
+                                sem_ptr_origin_set(c, owner2 + "\x04", null as string)
+                            }
                         }
                     }
                     sem_pstore_withdraw(c, lhs)
@@ -5068,6 +5284,7 @@ function sem_check_assignment(c: ptr<Sem>, s: i32) -> i32 {
         if stk == TK_POINTER or stk == TK_STRING {
             sem_ptr_origin_set(c, target, sem_value_origin(c, value, 0))
             sem_ptr_origin_set(c, target + "\x03", sem_value_carried(c, value))
+            sem_ptr_origin_set(c, target + "\x05", sem_load_root(c, value))
         }
         if stk == TK_STRUCT {
             sem_struct_holds_set(c, target, value)
@@ -6289,7 +6506,11 @@ function sem_verify_returned_borrows(c: ptr<Sem>) {
                 let keep_pos2: i32 = c.pos
                 c.cm = sem_iv_get(c.pret_mod, p)
                 c.pos = sem_iv_get(c.pret_pos, p)
-                sem_err(c, sem_sv_get(c.pret_what, p) + " outlives local `" + sem_sv_get(c.pret_origin, p) + "`: '" + sem_s_slice(pk, 0, cut) + "' returns its argument, and the result is returned")
+                let mut gives: string = "' returns its argument, and the result is returned"
+                if sem_sm_has(c.dyn_callee, sem_s_slice(pk, 0, cut)) {
+                    gives = "' is a function value, which may return its argument, and the result is returned"
+                }
+                sem_err(c, sem_sv_get(c.pret_what, p) + " outlives local `" + sem_sv_get(c.pret_origin, p) + "`: '" + sem_s_slice(pk, 0, cut) + gives)
                 c.cm = keep_mod2
                 c.pos = keep_pos2
             }
