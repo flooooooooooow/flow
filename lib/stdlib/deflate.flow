@@ -806,7 +806,14 @@ function df_find(e: ptr<DfEnc>, p: i64, floor: i64, chain0: i32) -> i64 {
     let mut best: i64 = floor
     let mut dist: i64 = 0
     let mut chain: i32 = chain0
-    while cand >= 0 and p - cand <= 32767 and chain > 0 and best < max {
+    if best >= max {
+        chain = 0
+    }
+    # A candidate is a position in [lo, p): one unsigned compare covers "no
+    # candidate" (-1), one out of the window and one not before p.
+    let lo: i64 = if p > 32767 { p - 32767 } else { 0 }
+    let span: u64 = (p - lo) as u64
+    while ((cand - lo) as u64) < span and chain > 0 {
         # The four bytes that would make this match longer than the best,
         # then the first four.
         if df_word4(src, cand + best - 3) == df_word4(src, p + best - 3) {
@@ -835,17 +842,14 @@ function df_find(e: ptr<DfEnc>, p: i64, floor: i64, chain0: i32) -> i64 {
                 if l > best {
                     best = l
                     dist = p - cand
-                    if l >= nice {
+                    if l >= nice or l >= max {
                         chain = 0
                     }
                 }
             }
         }
-        let next: i64 = e.prev[cand & 32767] as i64
-        if next >= cand {
-            chain = 0
-        }
-        cand = next
+        # A chain that does not go back ends at the window test above.
+        cand = e.prev[cand & 32767] as i64
         chain = chain - 1
     }
     if dist == 0 {
