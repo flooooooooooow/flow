@@ -544,6 +544,8 @@
 9 item {"label": "str_parse_f64", "kind": 3, "detail": "(s: string) -> ParseF64", "documentation": "Parse `s` as a whole, like Python float() on ASCII: leading and trailing\nwhitespace allowed, anything else is an error.\n\nstdlib: lib/stdlib/string.flow"}
 9 item {"label": "str_utf8_next", "kind": 3, "detail": "(s: string, i: i32) -> i32", "documentation": "Byte length of the well-formed UTF-8 sequence at `s[i]`, or 0 when the\nbytes there are not valid UTF-8. Rejects overlong encodings, surrogates\nand values above U+10FFFF. Does not allocate.\n\nstdlib: lib/stdlib/string.flow"}
 9 item {"label": "str_utf8_valid", "kind": 3, "detail": "(s: string) -> bool", "documentation": "True when `s` is well-formed UTF-8 (including the empty string).\nLinear scan; no heap. Invalid bytes fail closed.\n\nstdlib: lib/stdlib/string.flow"}
+9 item {"label": "stdio_captured", "kind": 3, "detail": "() -> string", "documentation": "Everything written through CaptureStdio since the last stdio_reset().\n\nstdlib: lib/stdlib/sys.flow"}
+9 item {"label": "stdio_reset", "kind": 3, "detail": "() -> void", "documentation": "stdlib: lib/stdlib/sys.flow"}
 9 end ]}
 {"jsonrpc": "2.0", "id": 10, "result": [
 10 item {"label": "discrete", "kind": 14, "detail": "dsys mode", "documentation": "Plant is discrete-time: `x[k+1] = A x[k] + B u[k]`."}
