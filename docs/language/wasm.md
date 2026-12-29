@@ -163,7 +163,8 @@ flow wasm32 tests/fixtures/wasm/main_42.flow \
 `Os` and `Oz` build for size. Every function is marked `optsize`, and
 `minsize` as well at `Oz`, so LLVM does not unroll or vectorize its loops.
 The `target_features` and `producers` sections, which only a linker reads,
-are left out of the module. `Os` is often the smaller of the two, so build
+are left out of the module. A tool that links modules again does read them,
+so give it an `O2` build. `Os` is often the smaller of the two, so build
 both and compare. A `for i in 0 to n` range counts down when `n` is below
 the start, and that costs code for the direction test. Where size matters
 and the direction is fixed, write the loop with `while`.
