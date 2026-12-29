@@ -1,0 +1,124 @@
+# A checked `/`, `%`, `<<` or `>>` evaluates each operand once, left before
+# right. The C macros behind these operators name their operands more than
+# once, so an operand with an effect used to run two or three times.
+# Exit code 0 means every case passed; any other value names the failing case.
+
+const SHIFTED: i32 = (1 << 4) << 2
+const DIVIDED: i32 = (100 / 7) % 5
+
+let mut calls: i32 = 0
+let mut trace: i32 = 0
+
+function next(v: u32) -> u32 {
+    calls = calls + 1
+    return v
+}
+
+function mark(tag: i32, v: i64) -> i64 {
+    trace = trace * 10 + tag
+    return v
+}
+
+function step(p: ptr<u8>, pos: ptr<i32>) -> u32 {
+    let b: u32 = p[pos[0]] as u32
+    pos[0] = pos[0] + 1
+    return b
+}
+
+function main() -> i32 {
+    let two: u32 = 2 as u32
+
+    # A call on the left.
+    calls = 0
+    if (next(3 as u32) << two) != (12 as u32) or calls != 1 {
+        return 1
+    }
+    calls = 0
+    if (next(48 as u32) >> two) != (12 as u32) or calls != 1 {
+        return 2
+    }
+    calls = 0
+    if (next(13 as u32) / two) != (6 as u32) or calls != 1 {
+        return 3
+    }
+    calls = 0
+    if (next(13 as u32) % two) != (1 as u32) or calls != 1 {
+        return 4
+    }
+
+    # A call on the right.
+    calls = 0
+    if (two << next(3 as u32)) != (16 as u32) or calls != 1 {
+        return 5
+    }
+    calls = 0
+    if ((64 as u32) >> next(3 as u32)) != (8 as u32) or calls != 1 {
+        return 6
+    }
+    calls = 0
+    if ((64 as u32) / next(3 as u32)) != (21 as u32) or calls != 1 {
+        return 7
+    }
+    calls = 0
+    if ((64 as u32) % next(5 as u32)) != (4 as u32) or calls != 1 {
+        return 8
+    }
+
+    # Calls on both sides run left first.
+    trace = 0
+    if (mark(1, 5) << mark(2, 3)) != 40 or trace != 12 {
+        return 9
+    }
+    trace = 0
+    if (mark(1, 40) / mark(2, 8)) != 5 or trace != 12 {
+        return 10
+    }
+
+    # Nested checked operators, each operand once.
+    calls = 0
+    let nested: u32 = (next(1 as u32) << next(4 as u32)) >> next(2 as u32)
+    if nested != (4 as u32) or calls != 3 {
+        return 11
+    }
+    calls = 0
+    let mixed: u32 = (next(200 as u32) / next(3 as u32)) % next(7 as u32)
+    if mixed != (3 as u32) or calls != 3 {
+        return 12
+    }
+
+    # Reading a stream: two bytes joined high byte first.
+    let bytes: [u8; 4] = [0x12, 0x34, 0x56, 0x78]
+    let p: ptr<u8> = bytes
+    let mut pos: i32 = 0
+    let hi: u32 = step(p, &pos) << 8
+    if hi != (0x1200 as u32) or pos != 1 {
+        return 13
+    }
+    let word: u32 = (step(p, &pos) << 8) | step(p, &pos)
+    if word != (0x3456 as u32) or pos != 3 {
+        return 14
+    }
+
+    # The operand keeps its type: a 64-bit value shifts past bit 31, and a
+    # u32 result wraps as before.
+    let wide: i64 = mark(0, 1) << 40
+    if wide != 1099511627776 {
+        return 15
+    }
+    calls = 0
+    let wrapped: u32 = next(0x80000001 as u32) << 1
+    if wrapped != (2 as u32) or calls != 1 {
+        return 16
+    }
+
+    # Operands with no effect, and file-scope constants, are unchanged.
+    let a: i32 = 7
+    let cells: [i32; 3] = [1 << 2, 9 / 3, 64 >> 1]
+    if (a << 3) != 56 or (a % 4) != 3 or cells[0] + cells[1] + cells[2] != 39 {
+        return 17
+    }
+    if SHIFTED != 64 or DIVIDED != 4 {
+        return 18
+    }
+    return 0
+}

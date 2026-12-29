@@ -28,7 +28,7 @@ buffer to `__flowc_str_concatn_into`. If the joined bytes fit, there is no
 heap allocation. If they do not fit, the helper falls back to the ordinary
 heap allocation.
 
-This is a lifetime proof, not a general small-string representation. Passing
+This is a lifetime proof. It is no general small-string representation. Passing
 or returning the string/pointer, storing it, capturing it, rebinding/shadowing
 the alias, writing through the alias, or any use cgen cannot prove local keeps
 the process-lifetime heap path. Thus an escaping string never points into a
@@ -85,7 +85,7 @@ document and `io_read_file` when it is a blob.
 
 ## Harness rows
 
-`./flow tool bench_harness` records `allocations` and `copies` for
+`flow tool bench_harness` records `allocations` and `copies` for
 `runtime_string_concat`, `runtime_parse_format` and `runtime_buffered_io`
 from the workload stdout (`allocations: N`) and, when set, from the #740
 memory profile.

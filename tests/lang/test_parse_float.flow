@@ -49,5 +49,20 @@ function main() -> i32 {
     if tok.ok == false or tok.value != 1.5 { return 23 }
     let rest: ptr<u8> = "  1.5,2" as ptr<u8>
     if rest[tok.end] != 44 { return 24 }
+
+    # Correct rounding on the path with no strtod. Each of these came out one
+    # ulp off when the integer part was added to a separately rounded
+    # fraction.
+    if str_parse_f64("59.734261").value != 59.734261 { return 25 }
+    if str_parse_f64("43.191357").value != 43.191357 { return 26 }
+    if str_parse_f64("58.497992").value != 58.497992 { return 27 }
+    if str_parse_f64("-59.734261").value != 0.0 - 59.734261 { return 28 }
+    # The exponent folds into the same single operation.
+    if str_parse_f64("5.9734261e1").value != 59.734261 { return 29 }
+    if str_parse_f64("59734261e-6").value != 59.734261 { return 30 }
+    if str_parse_f64("1.5e22").value != 1.5e22 { return 31 }
+    # Past the exact range the parser hands the token to strtod.
+    if str_parse_f64("1.5e-30").value != 1.5e-30 { return 32 }
+    if str_parse_f64("2.5e300").value != 2.5e300 { return 33 }
     return 0
 }

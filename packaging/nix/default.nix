@@ -1,6 +1,6 @@
 # The Flow package for Nix. The root flake.nix and packaging/nix/flake.nix
 # both call this file, so there is one package definition.
-# Flow is proprietary, so Nix marks it unfree. The default `pkgs` here and both
+# Flow uses PolyForm Perimeter with added terms, so Nix marks it unfree. The default `pkgs` here and both
 # flakes allow this one package, so no user configuration is needed.
 { pkgs ? import <nixpkgs> {
     config.allowUnfreePredicate = p: (p.pname or "") == "flow";

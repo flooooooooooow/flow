@@ -147,9 +147,13 @@ enum Direction {
 }
 
 function north_tag() -> i32 {
-    return Direction_North as i32
+    return Direction.North as i32
 }
 ```
+
+`Direction.North` is the path to the variant. It works as a value and as a
+`match` pattern, where a path is always a variant and never a binding. Write
+the path without spaces. The older spelling `Direction_North` still compiles.
 
 A variant can carry values. `Enum.Variant(args)` builds one, and a `match`
 arm binds the values of its variant by position. `_` skips a value.
@@ -227,10 +231,19 @@ function door_after_one_step() -> i32 {
 ```
 
 The same spelling works for an enum with no payloads, as `Door` shows:
-`Door.Open` is the value `Door { tag: Door_Open }`, a `match` arm is
-`Door.Open => { ... }`, and `x == Door.Open` and `x != Door.Open` compare
-tags. Comparing with a variant that carries no value works for an enum with
+`Door.Open` passed where a `Door` is expected is the value
+`Door { tag: Door_Open }`, a `match` arm is `Door.Open => { ... }`, and
+`x == Door.Open` and `x != Door.Open` compare tags. Comparing with a variant that carries no value works for an enum with
 payloads too: `result == Option.None`.
+
+A plain enum is also a set of integer constants, and `Door.Open` is the
+constant `Door_Open`. Where the program asks for a `Door`, the compiler
+writes the value for you: in a `let`, an assignment, a struct field, a
+`return` or an argument whose type is `Door`, and in an argument typed by a
+type parameter that stands for `Door`, as in `Option.Some(Door.Open)` where
+an `Option<Door>` is expected. Everywhere else it stays the integer, so
+`Door { tag: Door.Open }`, `d.tag == Door.Open` and `let n: i32 = Door.Open`
+mean what they did. `d == Door.Open` with `d` of type `Door` compares tags.
 
 A `match` whose scrutinee is a call, as in `door_after_one_step`, runs the
 call once.
@@ -422,63 +435,31 @@ small as they can be. `Action_show` returns `Deposit(1)` or `Lock`, and
 `Show` on a struct returns `Vault { balance: 0, locked: false }`.
 
 The generated functions call `lib/stdlib/derive.flow`, which the compiler
-imports for a file that derives. Arrays and generic structs are not
-supported.
+imports for a file that derives. Arrays, generic structs and derives written
+in Flow are not supported.
 
-#### A derive of your own
-
-`derive Name { }` declares a derive as a template. `@derive(Name)` on a
-struct writes the template's text after the struct, with its placeholders
-filled in.
+A function named `Type_fn` is reached through the same path, for a struct or
+an enum:
 
 ```flow
-extern {
-    function strcmp(a: string, b: string) -> i32
+struct Vec2 {
+    x: i32,
+    y: i32
 }
 
-derive Equal {
-    function $Name_equal(a: $Name, b: $Name) -> bool {
-        return $each { same(a.$field, b.$field) $sep(and) }
-    }
+function Vec2_new(x: i32, y: i32) -> Vec2 {
+    return Vec2 { x: x, y: y }
 }
 
-function same(a: string, b: string) -> bool { return strcmp(a, b) == 0 }
-function same(a: i32, b: i32) -> bool { return a == b }
-
-@derive(Equal)
-struct Moon {
-    name: string,
-    radius_km: i32
-}
-
-function derive_your_own() -> i32 {
-    let a: Moon = Moon { name: "Io", radius_km: 1822 }
-    let b: Moon = Moon { name: "Europa", radius_km: 1561 }
-    if !Moon_equal(a, a) or Moon_equal(a, b) {
-        return 1
-    }
-    return 0
+function main() -> i32 {
+    let v: Vec2 = Vec2.new(3, 4)
+    return v.x + v.y - 7
 }
 ```
 
-| Placeholder | Stands for |
-| --- | --- |
-| `$Name` | The struct's name |
-| `$count` | How many fields it has |
-| `$each { ... }` | The text between the braces, once for each field |
-| `$field`, `$type`, `$index` | Inside `$each`: the field's name, its type and its number from 0 |
-| `$sep(text)` | Inside `$each`: `text`, left out for the last field |
-| `$$` | A dollar sign |
-
-A placeholder ends where its word ends, so `$Name_equal` is `Moon_equal`.
-Placeholders are filled in inside string literals too. A template cannot ask
-what a field's type is. It calls a function that has one definition for each
-type, `same` above, and the call picks the definition.
-
-`export derive` makes the template usable in a module that imports the file.
-A template goes on a struct, and can sit beside built-in derives:
-`@derive(Json, Equal)`. The text is written on the struct's last line, so a
-type error inside it is reported there.
+`Vec2.new(3, 4)` is the call `Vec2_new(3, 4)`. A method call on a value keeps
+its meaning: `v.len()` is `len(v)`. A file that binds a variable named `Vec2`
+cannot use the path.
 
 ## 8.8 Generics
 

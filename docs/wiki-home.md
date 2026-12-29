@@ -76,7 +76,8 @@ GPU and MLIR paths are Experimental. Check the stability guide when choosing a b
 ```bash
 git clone https://github.com/flooooooooooow/flow.git
 cd flow
-./flow run examples/basics/hello_world.flow
+./flow install --path
+flow run examples/basics/hello_world.flow
 ```
 
 [Installation guide](getting-started.md) · [Command reference](book/appendix-c-command-reference.md) · [Release history](project/CHANGELOG.md)
