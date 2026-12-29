@@ -1,0 +1,59 @@
+# Signed integers wrap on overflow on both backends at -O2.
+#
+# Before: the C backend left overflow to C, where it is undefined, and clang
+# folded `x + 1 > x` to true. The MLIR backend wrapped. A sanitizer build still
+# reports the overflow, which -fwrapv would turn off.
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+function write_program(dir: string) -> string {
+    let path: string = dir + "/wraps.flow"
+    let _w: bool = write_text(path, "import std.process { proc_argc }\n\nfunction next_is_bigger(x: i32) -> bool {\n    return x + 1 > x\n}\n\nfunction next_is_bigger_i64(x: i64) -> bool {\n    return x + 1 > x\n}\n\nfunction main() -> i32 {\n    let one: i32 = proc_argc()\n    let top: i32 = 2147483646 + one\n    let top64: i64 = 9223372036854775806 + (one as i64)\n    if next_is_bigger(top) { return 11 }\n    if top + one != -2147483647 - 1 { return 12 }\n    if next_is_bigger_i64(top64) { return 13 }\n    println(\"wrapped\")\n    return 0\n}\n")
+    return path
+}
+
+function run_backend(backend: string) -> i32 {
+    let argv: ptr<ProcStrs> = sl_of3("./flow", "run", "--backend=" + backend)
+    sl_push(argv, write_program(t_tmp()))
+    let rc: i32 = t_run_argv(argv)
+    if not a_eq_int(rc, 0, "exit status") { return T_FAIL }
+    if not a_contains(read_text(t_out()), "wrapped") { return T_FAIL }
+    return T_PASS
+}
+
+function check_c() -> i32 {
+    let need: i32 = t_need("clang")
+    if need != T_PASS { return need }
+    return run_backend("c")
+}
+
+function check_mlir() -> i32 {
+    let need: i32 = t_need("clang mlir-opt mlir-translate")
+    if need != T_PASS { return need }
+    return run_backend("mlir")
+}
+
+function check_sanitizer_reports() -> i32 {
+    let need: i32 = t_need("clang")
+    if need != T_PASS { return need }
+    let argv: ptr<ProcStrs> = sl_of3("env", "FLOW_SANITIZE=ub", "./flow")
+    sl_push2(argv, "run", "--backend=c")
+    sl_push(argv, write_program(t_tmp()))
+    let rc: i32 = t_run_argv(argv)
+    if rc == 0 { return T_FAIL }
+    if not a_contains(read_text(t_out()) + read_text(t_err()), "signed integer overflow") { return T_FAIL }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("i32_overflow_wraps")
+    t_start()
+    t_end("c", check_c())
+    t_start()
+    t_end("mlir", check_mlir())
+    t_start()
+    t_end("sanitizer_reports", check_sanitizer_reports())
+    t_done()
+    return 0
+}

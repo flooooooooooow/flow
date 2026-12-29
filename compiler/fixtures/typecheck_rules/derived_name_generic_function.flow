@@ -1,0 +1,7 @@
+# expect: 'wrap_i32' is declared, and is also the name flowc gives this instance of the generic function 'wrap'; rename the declaration
+# A function named like a generic instance: wrap<i32> is wrap_i32 (#2184).
+function wrap<T>(x: T) -> T { return x }
+function wrap_i32(x: i32) -> i32 { return x + 100 }
+function main() -> i32 {
+    return wrap<i32>(1) + wrap_i32(1)
+}

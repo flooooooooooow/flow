@@ -1,0 +1,176 @@
+# std.byte_dfa against std.regex.
+#
+# Nineteen patterns are run over 2,000 generated lines each. For every line
+# the table search and the backtracking matcher have to agree on whether the
+# line matches. When it does, bd_find returns the byte that completes the
+# earliest match: the line cut after that byte still matches, and cut before
+# it does not. The lines are then joined into one buffer and the line count
+# of bd_count_lines has to equal the number of matching lines.
+#
+# The lines are up to 120 bytes, so the scans for a literal prefix, for the
+# exit bytes of a skip state and for the literal after a skip state all run,
+# and all fall back to their byte loops at the end of the buffer. Five
+# patterns have a literal after `.*` that overlaps itself, such as `aab` and
+# `abab`: a search that restarted in the wrong place would miss `aaab`.
+# One has bytes after `.*` that look like a literal and are a loop.
+#
+# Returns 0, or the number of the failing check.
+
+import "stdlib/byte_dfa.flow"
+import "stdlib/regex.flow"
+
+extern {
+    function malloc(size: i64) -> ptr<void>
+    function strlen(s: string) -> i64
+}
+
+let mut seed: i64 = 20261228
+
+function rnd(bound: i64) -> i64 {
+    seed = (seed * 1103515245 + 12345) % 2147483648
+    return (seed / 65536) % bound
+}
+
+# Append the bytes of s at buf[at ..]; returns the new length.
+function put(buf: ptr<u8>, at: i64, s: string) -> i64 {
+    let b: ptr<u8> = s as ptr<u8>
+    let n: i64 = strlen(s)
+    for i in 0 to (n as i32) {
+        buf[at + (i as i64)] = b[i]
+    }
+    return at + n
+}
+
+# One line of up to 120 bytes: letters from a small alphabet, with pieces
+# the patterns look for mixed in. No newline, and a zero after the end.
+function make_line(buf: ptr<u8>) -> i64 {
+    let alphabet: ptr<u8> = "abcdexyz019 =-msv" as ptr<u8>
+    let want: i64 = rnd(100)
+    let mut n: i64 = 0
+    while n < want {
+        let k: i64 = rnd(40)
+        if k == 0 { n = put(buf, n, "svc-0") }
+        elif k == 1 { n = put(buf, n, "svc-1") }
+        elif k == 2 { n = put(buf, n, "ms=8") }
+        elif k == 3 { n = put(buf, n, "ms=") }
+        elif k == 4 { n = put(buf, n, "ERROR") }
+        elif k == 5 { n = put(buf, n, "ab") }
+        elif k == 6 { n = put(buf, n, "cd") }
+        elif k == 7 { n = put(buf, n, "aab") }
+        elif k == 8 { n = put(buf, n, "abab") }
+        elif k == 9 { n = put(buf, n, "abcab") }
+        else {
+            buf[n] = alphabet[rnd(17)]
+            n = n + 1
+        }
+    }
+    buf[n] = 0
+    return n
+}
+
+function check_pattern(pattern: string, which: i32) -> i32 {
+    let d: ptr<ByteDfa> = bd_compile(pattern)
+    if bd_ok(d) == false { return which * 10 + 1 }
+    let r: ptr<Regex> = rx_compile(pattern, 0)
+    if rx_ok(r) == false { return which * 10 + 2 }
+
+    let lines: i32 = 2000
+    let all: ptr<u8> = malloc(2000 * 130) as ptr<u8>
+    let line: ptr<u8> = malloc(160) as ptr<u8>
+    let mut total: i64 = 0
+    let mut matching: i64 = 0
+    for i in 0 to lines {
+        let n: i64 = make_line(line)
+        let want: bool = rx_test(r, line as string)
+        let end: i64 = bd_find(d, line, 0, n)
+        if want != (end >= 0) { return which * 10 + 3 }
+        if want {
+            matching = matching + 1
+            # Cut after the reported byte: still a match.
+            let keep: u8 = line[end + 1]
+            line[end + 1] = 0
+            let with_it: bool = rx_test(r, line as string)
+            line[end + 1] = keep
+            if with_it == false { return which * 10 + 4 }
+            # Cut before it: no match.
+            let keep2: u8 = line[end]
+            line[end] = 0
+            let without: bool = rx_test(r, line as string)
+            line[end] = keep2
+            if without { return which * 10 + 5 }
+        }
+        total = put(all, total, line as string)
+        # The last line has no newline.
+        if i + 1 < lines {
+            all[total] = 10
+            total = total + 1
+        }
+    }
+    if bd_count_lines(d, all, total) != matching { return which * 10 + 6 }
+
+    # Walk the lines one at a time: each hit is a whole line, in order.
+    let mut pos: i64 = 0
+    let mut seen: i64 = 0
+    while pos < total {
+        let h: LineHit = bd_next_line(d, all, pos, total)
+        if h.found == false {
+            pos = total
+        } else {
+            if h.start < pos or h.end > total { return which * 10 + 7 }
+            if h.start > 0 and (all[h.start - 1] as i32) != 10 { return which * 10 + 8 }
+            if h.end < total and (all[h.end] as i32) != 10 { return which * 10 + 9 }
+            seen = seen + 1
+            pos = h.end + 1
+        }
+    }
+    if seen != matching { return which * 10 + 9 }
+    return 0
+}
+
+function main() -> i32 {
+    let patterns: array<string, 19> = [
+        "svc-(0[0-9]|1[0-5]).*ms=[89][0-9]{2}",
+        "ERROR",
+        "ab+c",
+        "a.*b",
+        "(ab|cd)+e",
+        "[a-c]{2,3}x",
+        "x[^a]*y",
+        "\\d+z",
+        "a?b?c",
+        "ms=\\d{3}",
+        ".*ab",
+        "a|b",
+        "[ab]c.*d.*e",
+        "x.*aab",
+        "x.*abab[01]",
+        "c.*ms=8",
+        "e.*aa",
+        "d.*abcab[xy]",
+        "x.*a(a|b)*c"
+    ]
+    for k in 0 to 19 {
+        let rc: i32 = check_pattern(patterns[k], k + 1)
+        if rc != 0 { return rc }
+    }
+
+    # A pattern this module does not handle says so.
+    if bd_ok(bd_compile("^abc")) { return 201 }
+    if bd_ok(bd_compile("(a")) { return 202 }
+
+    # A literal has every byte in its prefix and one table state after it.
+    let lit: ptr<ByteDfa> = bd_compile("ERROR")
+    if bd_prefix_len(lit) != 5 { return 203 }
+    # `.*ms=[89]` searches for `ms=` whole; `a.*b` has one byte to find.
+    if bd_literal_skips(bd_compile("svc-(0[0-9]|1[0-5]).*ms=[89][0-9]{2}")) != 1 { return 206 }
+    if bd_literal_skips(bd_compile("x.*abab[01]")) != 1 { return 207 }
+    if bd_literal_skips(bd_compile("a.*b")) != 0 { return 208 }
+    # After the `a` of `a(a|b)*c` one byte moves on, `c`, but `b` stays put
+    # where a matcher of `ac` would start again: no literal.
+    if bd_literal_skips(bd_compile("x.*a(a|b)*c")) != 0 { return 209 }
+    # A match does not cross a newline.
+    let two: ptr<u8> = "ab\ncd" as ptr<u8>
+    if bd_find(bd_compile("b.*c"), two, 0, 5) >= 0 { return 204 }
+    if bd_find(bd_compile("b[^x]*c"), two, 0, 5) >= 0 { return 205 }
+    return 0
+}

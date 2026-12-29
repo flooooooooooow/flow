@@ -63,6 +63,7 @@ struct SdFn {
 struct SdInfo {
     doc: string
     structs: ptr<StrList>
+    enums: ptr<StrList>
     traits: ptr<StrList>
     effects: ptr<StrList>
     caps: ptr<StrList>
@@ -87,7 +88,18 @@ function sd_names(src: string, kw: string, need_brace: bool) -> ptr<StrList> {
                 let e: i32 = sd_word(p, h)
                 if e > h {
                     if need_brace {
-                        let q: i32 = sd_ws(p, e)
+                        let mut q: i32 = sd_ws(p, e)
+                        # `struct Box<T> {`: the type parameters sit
+                        # between the name and the brace.
+                        if p[q] == 60 {
+                            let mut gt: i32 = q + 1
+                            while p[gt] != 0 and p[gt] != 62 and p[gt] != 10 and p[gt] != 123 {
+                                gt = gt + 1
+                            }
+                            if p[gt] == 62 {
+                                q = sd_ws(p, gt + 1)
+                            }
+                        }
                         if p[q] == 123 {
                             ft_list_push(out, ft_slice(src, h, e))
                             done_to = q + 1
@@ -224,7 +236,20 @@ function sd_functions(src: string, info: ptr<SdInfo>) -> void {
             let h: i32 = sd_head(src, p, pos, "function")
             if h >= 0 {
                 let e: i32 = sd_word(p, h)
-                let q: i32 = sd_ws(p, e)
+                let mut q: i32 = sd_ws(p, e)
+                # `name<T, E>(`: the type parameters go in front of the
+                # parameter list in the signature column.
+                let mut tparams: string = ""
+                if e > h and p[q] == 60 {
+                    let mut gt: i32 = q + 1
+                    while p[gt] != 0 and p[gt] != 62 and p[gt] != 10 and p[gt] != 40 {
+                        gt = gt + 1
+                    }
+                    if p[gt] == 62 {
+                        tparams = ft_slice(src, q, gt + 1)
+                        q = sd_ws(p, gt + 1)
+                    }
+                }
                 if e > h and p[q] == 40 {
                     let mut stop: i32 = q + 1
                     let mut close: i32 = -1
@@ -236,7 +261,7 @@ function sd_functions(src: string, info: ptr<SdInfo>) -> void {
                     }
                     if close >= 0 {
                         let name: string = ft_slice(src, h, e)
-                        let params: string = uc_strip(ft_slice(src, q, close + 1))
+                        let params: string = tparams + uc_strip(ft_slice(src, q, close + 1))
                         let after: i32 = sd_ws(p, close + 1)
                         let mut end: i32 = after
                         let mut ret: string = "void"
@@ -324,9 +349,10 @@ function sd_consts(src: string, info: ptr<SdInfo>) -> void {
 }
 
 function sd_extract(src: string) -> ptr<SdInfo> {
-    let info: ptr<SdInfo> = malloc(96) as ptr<SdInfo>
+    let info: ptr<SdInfo> = malloc(104) as ptr<SdInfo>
     info[0].doc = sd_leading_doc(src)
     info[0].structs = sd_names(src, "struct", true)
+    info[0].enums = sd_names(src, "enum", true)
     info[0].traits = sd_names(src, "trait", false)
     info[0].effects = sd_names(src, "effect", false)
     info[0].caps = sd_names(src, "capability", false)
@@ -444,6 +470,10 @@ function sd_render(root: string) -> ptr<WBuf> {
             wb_line(b, "**Structs:** " + sd_ticked(info[0].structs))
             wb_line(b, "")
         }
+        if ft_list_len(info[0].enums) > 0 {
+            wb_line(b, "**Enums:** " + sd_ticked(info[0].enums))
+            wb_line(b, "")
+        }
         let nconst: i32 = ft_list_len(info[0].const_names)
         if nconst > 0 {
             wb_line(b, "**Constants:**")
@@ -477,7 +507,7 @@ function sd_render(root: string) -> ptr<WBuf> {
             }
             wb_line(b, "")
         }
-        if ft_list_len(info[0].structs) == 0 and nf == 0 and ft_list_len(info[0].traits) == 0 and nconst == 0 and ft_list_len(info[0].effects) == 0 and ft_list_len(info[0].caps) == 0 {
+        if ft_list_len(info[0].structs) == 0 and ft_list_len(info[0].enums) == 0 and nf == 0 and ft_list_len(info[0].traits) == 0 and nconst == 0 and ft_list_len(info[0].effects) == 0 and ft_list_len(info[0].caps) == 0 {
             wb_line(b, "*No `export` items found (internal / extern-only module).*")
             wb_line(b, "")
         }

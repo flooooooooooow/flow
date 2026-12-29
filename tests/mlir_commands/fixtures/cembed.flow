@@ -1,0 +1,15 @@
+# A program with C of its own. The MLIR emitter writes @cEmbed C to a file
+# beside the .mlir, and `flow mlir-run` has to compile and link that file.
+
+@cEmbed("static int flow_test_embed_twice(int x) { return x * 2; }
+")
+
+extern {
+    function flow_test_embed_twice(x: i32) -> i32
+    function printf(fmt: string, ...) -> i32
+}
+
+function main() -> i32 {
+    printf("%d\n", flow_test_embed_twice(21))
+    return 0
+}

@@ -1,0 +1,38 @@
+# Module arrays written `[value; count]`: numbers, structs and
+# strings, on both backends. The number returned names the failing check.
+
+struct Point { x: f64, y: f64 }
+struct Cell { at: Point, live: bool, tags: array<i32, 2> }
+
+const SIDE: i32 = 40
+
+let mut origin: array<Point, 3000> = [Point { x: 0.0, y: 0.0 }; 3000]
+let mut ones: array<Point, 300> = [Point { x: 1.0, y: -2.5 }; 300]
+let mut numbers: array<i32, 5000> = [-7; 5000]
+let mut small: array<u8, 64> = [200; 64]
+let mut reals: array<f32, 40> = [1.5; SIDE]
+let mut minus_zero: array<f64, 8> = [-0.0; 8]
+let mut flags: array<bool, 16> = [true; 16]
+let mut cells: array<Cell, 5> = [Cell { at: Point { x: 9.0, y: 0.0 }, live: true, tags: [4, 5] }; 5]
+let names: array<string, 3> = ["flow"; 3]
+
+function main() -> i32 {
+    if origin[0].x != 0.0 or origin[2999].y != 0.0 { return 1 }
+    origin[2999].y = 4.0
+    if origin[2999].y != 4.0 or origin[2998].y != 0.0 { return 2 }
+    if ones[0].y != -2.5 or ones[299].x != 1.0 { return 3 }
+    ones[299].x = 6.0
+    if ones[298].x != 1.0 { return 4 }
+    let mut sum: i32 = 0
+    for i in 0 to 5000 {
+        sum = sum + numbers[i]
+    }
+    if sum != -35000 { return 5 }
+    if small[0] as i32 != 200 or small[63] as i32 != 200 { return 6 }
+    if reals[0] != 1.5 or reals[39] != 1.5 { return 7 }
+    if 1.0 / minus_zero[7] > 0.0 { return 8 }
+    if !flags[0] or !flags[15] { return 9 }
+    if cells[4].at.x != 9.0 or !cells[4].live or cells[4].tags[1] != 5 { return 10 }
+    if names[2] != "flow" { return 11 }
+    return 0
+}

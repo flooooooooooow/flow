@@ -1085,8 +1085,10 @@ jobs:
           ./flow run examples/basics/hello_world.flow
           ./flow compile examples/basics/fibonacci.flow
 
+      # Half an hour on the merge queue's runners, so a batch leaves it to the
+      # pull request and to main.
       - name: Biological simulation corpus
-        if: needs.changes.outputs.examples == 'true'
+        if: github.event_name != 'merge_group' && needs.changes.outputs.examples == 'true'
         run: ./flow tool tests/scripts/biology_corpus.flow
 
       - name: Build and run Schur DSP correctness tests

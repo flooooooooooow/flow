@@ -1,0 +1,4 @@
+# A test program of the layer above the broken one. It is never built.
+function main() -> i32 {
+    return 0
+}

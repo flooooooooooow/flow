@@ -1,0 +1,29 @@
+# A match on an enum declared in another module tests each variant (#2189).
+#
+# The C backend used to compile `Kind_A` in the pattern as a new binding,
+# because the parser only saw the enums of the file it was reading. Every
+# value then took the first arm, and strict mode rejected the program with
+# "catch-all match arm must be last". Exit 0 on success.
+
+import tests.fixtures.modules.testlib.kinds { Kind }
+
+function pick(k: i32) -> i32 {
+    match k {
+        Kind_A => { return 1 }
+        Kind_B => { return 2 }
+        _ => { return 3 }
+    }
+}
+
+function main() -> i32 {
+    if pick(Kind_A) != 1 {
+        return 1
+    }
+    if pick(Kind_B) != 2 {
+        return 2
+    }
+    if pick(Kind_C) != 3 {
+        return 3
+    }
+    return 0
+}

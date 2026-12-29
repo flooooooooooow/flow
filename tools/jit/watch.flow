@@ -1,0 +1,116 @@
+# @module tools.jit.watch
+# @means  Notice an edit to a running program, build it, and reload it.
+#
+# The thread that watches also compiles, so the program keeps running until
+# the new code is ready. A build that fails leaves the program as it was.
+
+import "tools/flow_cli/sys.flow"
+import "tools/jit/llvm.flow"
+import "tools/jit/host.flow"
+import "tools/jit/compile.flow"
+import "tools/jit/reload.flow"
+import std.process { ProcCmd, ProcResult, ProcStrs, proc_arg, proc_now_ms }
+
+const POLL_MS: i32 = 100
+
+struct Watch {
+    flow: string,
+    program: string,
+    work: string,
+    support: string,
+    level: i32,
+    version: i32,
+    files: ptr<ProcStrs>,
+    since: string           # a file as old as the start of the last build
+}
+
+let mut W: Watch = Watch { flow: "", program: "", work: "", support: "", level: 2, version: 1, files: null, since: "" }
+
+function note(text: string) {
+    errln("[reload] " + text)
+}
+
+# The watched file that changed since the last build, or "". A file that is
+# missing, as while an editor replaces it, counts once it is back.
+function changed_file() -> string {
+    let mut found: string = ""
+    for i in 0 to sl_len(W.files) {
+        let f: string = sl_get(W.files, i)
+        if is_file(f) and newer(f, W.since) {
+            found = f
+        }
+    }
+    return found
+}
+
+# Ask the driver to start the program again, and end this one.
+function restart(why: string) {
+    note(why + ". Starting again.")
+    let _w: bool = write_text(W.work + "/restart", why)
+    leave(0)
+}
+
+function reload(file: string) {
+    let t0: i64 = proc_now_ms()
+    let next: i32 = W.version + 1
+    W.version = next
+    let dir: string = W.work + "/v" + s_itoa(next)
+    let _d: bool = mkdir_p(dir)
+    let c: ptr<ProcCmd> = cmd(sl_of3(W.flow, "jit", "--emit-only=" + dir))
+    proc_arg(c, W.program)
+    cmd_no_stdin(c)
+    cmd_capture_out(c)
+    cmd_merge_err(c)
+    let r: ptr<ProcResult> = run_result(c)
+    W.since = dir + "/stamp"
+    if r.exit_code != 0 {
+        errs(r.stdout)
+        note(path_basename(file) + " does not compile. The program keeps running as it was.")
+        return
+    }
+    let files: ptr<ProcStrs> = s_lines(read_text(dir + "/deps"))
+    if sl_len(files) > 0 {
+        W.files = files
+    }
+    let c_file: string = dir + "/program.c"
+    let conflict: string = layout_conflict(c_file)
+    if s_len(conflict) > 0 {
+        restart("the type " + conflict + " changed")
+        return
+    }
+    let object: ptr<void> = compile_ir(dir + "/program.ll", "", c_file, W.support, W.level, next, "")
+    let mut e: string = "no machine code"
+    if object != null {
+        e = jit_add(object)
+    }
+    if s_len(e) > 0 {
+        note(e + ". The program keeps running as it was.")
+        return
+    }
+    if not commit_version(c_file) {
+        note(link_error() + ". The program keeps running as it was.")
+        return
+    }
+    note(path_basename(file) + " reloaded in " + s_itoa((proc_now_ms() - t0) as i32) + " ms")
+}
+
+function watch_loop(unused: ptr<void>) -> ptr<void> {
+    while true {
+        pause_ms(POLL_MS)
+        let file: string = changed_file()
+        if s_len(file) > 0 {
+            reload(file)
+        }
+    }
+    return null
+}
+
+# Watch the files of the build in `work`, which is version 1.
+export function watch_program(flow: string, program: string, work: string, support: string, level: i32) {
+    W = Watch { flow: flow, program: program, work: work, support: support, level: level, version: 1, files: s_lines(read_text(work + "/deps")), since: work + "/stamp" }
+    if start_thread(watch_loop) {
+        note("watching " + s_itoa(sl_len(W.files)) + " files")
+    } else {
+        note("could not start the watcher")
+    }
+}
