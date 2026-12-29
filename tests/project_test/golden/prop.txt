@@ -1,0 +1,16 @@
+exit=1
+--- stdout
+running 4 tests (backend=c)
+test tests/prop.flow::addition commutes ... ok (N.NNNs)
+test tests/prop.flow::sums stay small ... FAILED (run, N.NNNs)
+  exit code 1, expected 0
+  stdout:
+    property failed: case 1, seed 42, shrunk in 2 steps
+      choices: 56 64
+      a = 56, b = 64
+      expect failed (line 18)
+test tests/prop.flow::plain ... ok (N.NNNs)
+test tests/prop.flow::a known failure ... ok (N.NNNs)
+
+test result: FAILED. 3 passed; 1 failed; 0 not run; finished in N.NNNs
+--- stderr

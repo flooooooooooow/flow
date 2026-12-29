@@ -410,7 +410,10 @@ struct Header {
     start: i32,
     indent_end: i32,
     end: i32,
-    raw: string
+    raw: string,
+    # The text between the parentheses of test "name" (random: ptr<Tape>) {,
+    # or "" for a plain test. A test with a parameter is a property.
+    params: string
 }
 
 struct Headers {
@@ -431,7 +434,7 @@ function next_line(s: string, i: i32) -> i32 {
     return -1
 }
 
-# (?m)^([ \t]*)test\s+"((?:[^"\\]|\\.)*)"\s*\{ at line start ls, or -1.
+# (?m)^([ \t]*)test\s+"((?:[^"\\]|\\.)*)"\s*(\([^\n]*\)\s*)?\{ at line start ls.
 function match_header(s: string, ls: i32, h: ptr<Header>) -> bool {
     let n: i32 = t_len(s)
     let mut i: i32 = ls
@@ -474,6 +477,30 @@ function match_header(s: string, ls: i32, h: ptr<Header>) -> bool {
     while i < n and is_ws(t_at(s, i)) {
         i = i + 1
     }
+    let mut params: string = ""
+    if i < n and t_at(s, i) == 40 {
+        let open: i32 = i
+        let mut depth: i32 = 0
+        while i < n and t_at(s, i) != 10 {
+            if t_at(s, i) == 40 {
+                depth = depth + 1
+            } elif t_at(s, i) == 41 {
+                depth = depth - 1
+                if depth == 0 {
+                    break
+                }
+            }
+            i = i + 1
+        }
+        if i >= n or t_at(s, i) != 41 {
+            return false
+        }
+        params = t_strip(t_sub(s, open + 1, i))
+        i = i + 1
+        while i < n and is_ws(t_at(s, i)) {
+            i = i + 1
+        }
+    }
     if i >= n or t_at(s, i) != 123 {
         return false
     }
@@ -481,6 +508,7 @@ function match_header(s: string, ls: i32, h: ptr<Header>) -> bool {
     h.indent_end = indent_end
     h.end = i + 1
     h.raw = t_sub(s, name_start, name_end)
+    h.params = params
     return true
 }
 
@@ -489,7 +517,7 @@ function find_headers(s: string) -> Headers {
     let mut items: ptr<Header> = malloc((cap as i64) * 64) as ptr<Header>
     let mut len: i32 = 0
     let mut pos: i32 = 0
-    let mut h: Header = Header { start: 0, indent_end: 0, end: 0, raw: "" }
+    let mut h: Header = Header { start: 0, indent_end: 0, end: 0, raw: "", params: "" }
     while pos >= 0 and pos <= t_len(s) {
         if match_header(s, pos, &h) {
             if len >= cap {
@@ -714,8 +742,117 @@ function match_main(s: string, ls: i32, tab_only: bool) -> i32 {
     return i + 1
 }
 
+# The name of a property's parameter: `random` in "random: ptr<Tape>".
+function param_name(params: string) -> string {
+    let n: i32 = t_len(params)
+    let mut i: i32 = 0
+    let start: i32 = i
+    while i < n and is_alnum(t_at(params, i)) {
+        i = i + 1
+    }
+    return t_sub(params, start, i)
+}
+
+# Where a `#` comment starts in s[from .. to), outside strings, or `to`.
+function code_end(s: string, from: i32, to: i32) -> i32 {
+    let mut quote: bool = false
+    let mut i: i32 = from
+    while i < to {
+        let c: i32 = t_at(s, i)
+        if quote {
+            if c == 92 {
+                i = i + 1
+            } elif c == 34 {
+                quote = false
+            }
+        } elif c == 34 {
+            quote = true
+        } elif c == 35 {
+            return i
+        }
+        i = i + 1
+    }
+    return to
+}
+
+# The body of a property, source[h.end ..] up to the line that closes the
+# block: the first line that is the header's indentation and a `}`. Each
+# line that starts with `expect` records its line number in the tape and
+# returns, where a plain `expect` would end the process. The property can
+# then be replayed while the runner shrinks its input. The line count is
+# unchanged, so a compiler message still names the line of the test file.
+# `stop` receives where the body ends.
+function rewrite_property_body(source: string, h: Header, stop: ptr<i32>) -> string {
+    let n: i32 = t_len(source)
+    let name: string = param_name(h.params)
+    let indent: string = t_sub(source, h.start, h.indent_end)
+    let mut line_no: i32 = 1
+    let mut k: i32 = 0
+    while k < h.end {
+        if t_at(source, k) == 10 {
+            line_no = line_no + 1
+        }
+        k = k + 1
+    }
+    let mut tb: TBuf = tb_new()
+    let mut ls: i32 = next_line(source, h.end)
+    if ls < 0 {
+        stop[0] = n
+        return t_from(source, h.end)
+    }
+    # The rest of the header line.
+    tb_puts(&tb, t_sub(source, h.end, ls))
+    while ls < n {
+        line_no = line_no + 1
+        let mut le: i32 = next_line(source, ls)
+        if le < 0 {
+            le = n
+        }
+        let line: string = t_sub(source, ls, le)
+        if t_eq(t_rstrip(line), indent + "}") {
+            stop[0] = ls
+            return tb_str(&tb)
+        }
+        let mut i: i32 = ls
+        while i < le and (t_at(source, i) == 32 or t_at(source, i) == 9) {
+            i = i + 1
+        }
+        if i + 7 <= le and t_eq(t_sub(source, i, i + 6), "expect") and (t_at(source, i + 6) == 32 or t_at(source, i + 6) == 9) {
+            let mut ce: i32 = code_end(source, i + 6, le)
+            let mut tail: string = t_sub(source, ce, le)
+            if ce == le and le > ls and t_at(source, le - 1) == 10 {
+                ce = le - 1
+                tail = "\n"
+            } elif ce < le {
+                tail = "  " + tail
+            }
+            tb_puts(&tb, t_sub(source, ls, i))
+            tb_puts(&tb, "if not (" + t_strip(t_sub(source, i + 6, ce)) + ") { " + name + ".failed_line = " + t_int(line_no) + "; return }")
+            tb_puts(&tb, tail)
+        } else {
+            tb_puts(&tb, line)
+        }
+        ls = le
+    }
+    stop[0] = n
+    return tb_str(&tb)
+}
+
+# The seed and the number of cases of a property, from FLOW_TEST_SEED and
+# FLOW_TEST_CASES. The seed is fixed by default, so a run repeats.
+function prop_setting(name: string, fallback: string) -> string {
+    let v: string = t_strip(t_env(name, fallback))
+    let ok: ptr<bool> = malloc(1) as ptr<bool>
+    let parsed: i32 = parse_int(v, ok)
+    if not ok[0] or parsed < 0 {
+        return fallback
+    }
+    return t_int(parsed)
+}
+
 # Every test header becomes a void function; main() is renamed; a new
-# main() calls the selected test.
+# main() calls the selected test. A test with a parameter is a property:
+# its function takes the tape, and main() hands it to prop_run.
 function rewrite_native(source: string, nt: ptr<Natives>, selected: i32) -> string {
     let mut tb: TBuf = tb_new()
     let mut pos: i32 = 0
@@ -724,8 +861,15 @@ function rewrite_native(source: string, nt: ptr<Natives>, selected: i32) -> stri
         let h: Header = nt.headers.items[i]
         tb_puts(&tb, t_sub(source, pos, h.start))
         tb_puts(&tb, t_sub(source, h.start, h.indent_end))
-        tb_puts(&tb, "function " + tl_get(&nt.fnames, i) + "() -> void {")
-        pos = h.end
+        if t_len(h.params) > 0 {
+            tb_puts(&tb, "function " + tl_get(&nt.fnames, i) + "(" + h.params + ") -> void {")
+            let stop: ptr<i32> = malloc(4) as ptr<i32>
+            tb_puts(&tb, rewrite_property_body(source, h, stop))
+            pos = stop[0]
+        } else {
+            tb_puts(&tb, "function " + tl_get(&nt.fnames, i) + "() -> void {")
+            pos = h.end
+        }
         i = i + 1
     }
     tb_puts(&tb, t_from(source, pos))
@@ -743,6 +887,12 @@ function rewrite_native(source: string, nt: ptr<Natives>, selected: i32) -> stri
             break
         }
         lp = next_line(text, lp)
+    }
+    let sel: Header = nt.headers.items[selected]
+    if t_len(sel.params) > 0 {
+        let pn: string = param_name(sel.params)
+        let fname: string = tl_get(&nt.fnames, selected)
+        return text + "\n\n# Generated by flow test; not written back to the project.\n" + "import std.proptest { prop_run }\n\n" + "function " + fname + "_property(" + sel.params + ") -> bool {\n" + "    " + pn + ".failed_line = 0\n" + "    " + fname + "(" + pn + ")\n" + "    return " + pn + ".failed_line == 0\n" + "}\n\n" + "function main() -> i32 {\n" + "    return prop_run(" + prop_setting("FLOW_TEST_SEED", "42") + ", " + prop_setting("FLOW_TEST_CASES", "1000") + ", " + fname + "_property)\n" + "}\n"
     }
     return text + "\n\n# Generated by flow test; not written back to the project.\n" + "function main() -> i32 {\n" + "    " + tl_get(&nt.fnames, selected) + "()\n" + "    return 0\n" + "}\n"
 }

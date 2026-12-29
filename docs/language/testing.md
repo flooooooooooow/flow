@@ -174,6 +174,67 @@ tests/graph.rejects_a_zero_delay_cycle.exitcode
 
 Most named tests should use `expect` rather than goldens. Goldens are intended for observable protocol/diagnostic/output contracts.
 
+## Properties
+
+A test block that takes a tape is a property. The runner calls it on many
+random tapes, and the block draws its input from the tape:
+
+```flow
+import std.proptest { Tape, tape_pick, prop_note }
+
+function add(a: i32, b: i32) -> i32 {
+    return a + b
+}
+
+test "addition commutes" (random: ptr<Tape>) {
+    let a: i32 = tape_pick(random, 1000) as i32
+    let b: i32 = tape_pick(random, 1000) as i32
+    prop_note(random, "a = " + a + ", b = " + b)
+    expect add(a, b) == add(b, a)
+}
+```
+
+`tape_pick(random, n)` is a choice in `[0, n)`. `tape_bits`, `tape_int` and
+`tape_bool` draw other shapes, and `@derive(Draw)` on a struct or an enum
+writes `Name_draw(random)`.
+
+When an `expect` fails, the runner shrinks the tape. It drops choices and
+lowers values, replays the block after each edit, and keeps every edit that
+still fails. It then replays the smallest failing tape once more. During
+that last replay `prop_note` prints, so the report shows the input that
+breaks the property:
+
+```text
+test tests/vault.flow::a locked balance never decreases ... FAILED (run, 0.625s)
+  exit code 1, expected 0
+  stdout:
+    property failed: case 20, seed 42, shrunk in 30 steps
+      choices: 3 0 1 2 1 1
+      Deposit(1)
+      Lock
+      Withdraw(1)
+      expect failed (line 35)
+```
+
+`prop_note` is silent on every other run of the block.
+
+A property runs 1,000 cases from seed 42, so two runs of `flow test` try the
+same inputs. `FLOW_TEST_SEED` and `FLOW_TEST_CASES` change both:
+
+```bash
+FLOW_TEST_SEED=7 FLOW_TEST_CASES=100000 flow test tests/vault.flow
+```
+
+Three limits. The parameter is one `name: ptr<Tape>` on the header line. An
+`expect` is shrunk only when it starts a line of the block: one inside a
+helper function ends the process as it does in a plain test, and the failure
+is reported without a shrunk input. The block ends at the first `}` at the
+header's indentation.
+
+A property that is expected to fail, such as a demonstration of a known bug,
+takes the same sibling `.exitcode` and `.expected` files as any named test.
+[`examples/blood/vault.flow`](../../examples/blood/vault.flow) is one.
+
 ## Timeouts and failure control
 
 ```bash
@@ -244,7 +305,7 @@ For numerical systems, an `expect` should encode a meaningful tolerance or invar
 The runner intentionally starts with a small durable semantic core. Natural extensions include:
 
 - package-provided test fixtures and setup/teardown;
-- property-based test generation with deterministic seeds;
+- `--seed` and `--cases` options beside the two environment variables for properties;
 - benchmark cases separated from pass/fail tests;
 - structured numerical/audio/image golden artifacts;
 - test metadata such as `@slow` or required capabilities;

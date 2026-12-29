@@ -4,7 +4,8 @@
 # The runner was src/flow/project_test_runner.py. This gate builds a set of
 # small projects under compiler/build/parity_project_test and runs `flow test`
 # in each with a list of argument sets, covering discovery, native `test`
-# blocks, program tests, goldens (.expected, .expected-stderr, .exitcode),
+# blocks, properties (a `test` block that takes a tape), program tests,
+# goldens (.expected, .expected-stderr, .exitcode),
 # compile failures, timeouts, filters, [test] configuration, --list,
 # --verbose, --fail-fast, --keep and argument errors. Each result is the
 # normalised stdout, stderr and exit code, compared with the goldens in
@@ -60,7 +61,10 @@ function cases_text() -> string {
         "bad_backend|p_main|--backend x\n" +
         "bad_profile|p_main|--profile none\n" +
         "bad_timeout|p_main|--timeout abc\n" +
-        "missing_value|p_main|--filter\n"
+        "missing_value|p_main|--filter\n" +
+        "prop|p_prop|\n" +
+        "prop_list|p_prop|--list\n" +
+        "prop_seed|p_prop|-f small\n"
 }
 
 # Strings the whole gate shares (module statics cannot be strings).
@@ -232,6 +236,45 @@ function build_projects(work: string) {
             "test \"still runs\" {\n" +
             "    expect 1 == 1\n" +
             "}\n")
+
+    # p_prop: properties. A test block that takes a tape is run on many
+    # random tapes; a failing one is shrunk and reported with its line.
+    p = work + "/p_prop"
+    mk(p + "/flow.toml", "[package]\n" +
+            "name = \"p_prop\"\n")
+    mk(p + "/tests/prop.flow", "import std.proptest { Tape, tape_pick, prop_note }\n" +
+            "\n" +
+            "function add(a: i32, b: i32) -> i32 {\n" +
+            "    return a + b\n" +
+            "}\n" +
+            "\n" +
+            "test \"addition commutes\" (random: ptr<Tape>) {\n" +
+            "    let a: i32 = tape_pick(random, 1000) as i32\n" +
+            "    let b: i32 = tape_pick(random, 1000) as i32\n" +
+            "    expect add(a, b) == add(b, a)\n" +
+            "}\n" +
+            "\n" +
+            "test \"sums stay small\" (random: ptr<Tape>) {\n" +
+            "    let a: i32 = tape_pick(random, 100) as i32\n" +
+            "    let b: i32 = tape_pick(random, 100) as i32\n" +
+            "    prop_note(random, \"a = \" + a + \", b = \" + b)\n" +
+            "    if a > 3 {\n" +
+            "        expect add(a, b) < 120  # does not hold\n" +
+            "    }\n" +
+            "}\n" +
+            "\n" +
+            "test \"plain\" {\n" +
+            "    expect add(2, 2) == 4\n" +
+            "}\n" +
+            "\n" +
+            "test \"a known failure\" (random: ptr<Tape>) {\n" +
+            "    let a: i32 = tape_pick(random, 10) as i32\n" +
+            "    expect a < 7\n" +
+            "}\n")
+    mk(p + "/tests/prop.a_known_failure.exitcode", "1\n")
+    mk(p + "/tests/prop.a_known_failure.expected", "property failed: case 2, seed 42, shrunk in 1 step\n" +
+            "  choices: 7\n" +
+            "  expect failed (line 28)\n")
 }
 
 # The work directory and the checkout as <WORK> and <ROOT>, durations as
@@ -277,6 +320,10 @@ function run_case(name: string, proj: string, args: string) {
     } else {
         c = cmd(sl_of2(g.root + "/flow", "test"))
         cmd_env(c, "PATH", g.stub_dir + ":" + env("PATH"))
+        if s_eq(name, "prop_seed") {
+            cmd_env(c, "FLOW_TEST_SEED", "7")
+            cmd_env(c, "FLOW_TEST_CASES", "5")
+        }
     }
     let mut i: i32 = 0
     while i < sl_len(argv) {

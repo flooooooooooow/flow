@@ -1,0 +1,53 @@
+# std.proptest: prop_check finds and shrinks a failing input, prop_note is
+# quiet until the last replay, and prop_run reports what `flow test` shows
+# for a failing property. The report is checked in test_proptest.expected.
+
+import std.proptest { Tape, PropReport, tape_pick, prop_check, prop_note, prop_run }
+
+# Holds for every tape. Its note must never print.
+function always(t: ptr<Tape>) -> bool {
+    let a: u64 = tape_pick(t, 50)
+    prop_note(t, "never printed: the property holds")
+    return a < 50
+}
+
+# Fails from 300 up, so the smallest failing input is 300.
+function below_300(t: ptr<Tape>) -> bool {
+    let a: i32 = tape_pick(t, 1000) as i32
+    prop_note(t, "a = " + a)
+    if a >= 300 {
+        t.failed_line = 77
+        return false
+    }
+    return true
+}
+
+# Fails when the two draws add up to 10 or more, whatever comes after.
+function pair_below_10(t: ptr<Tape>) -> bool {
+    let a: i32 = tape_pick(t, 100) as i32
+    let b: i32 = tape_pick(t, 100) as i32
+    let _unused: u64 = tape_pick(t, 100)
+    return a + b < 10
+}
+
+function main() -> i32 {
+    if prop_run(1, 200, always) != 0 { return 1 }
+
+    let mut report: PropReport = prop_check(1, 500, below_300)
+    if !report.failed { return 2 }
+    if report.tape.len != 1 { return 3 }
+    if report.tape.data[0] != 300 { return 4 }
+    if !report.tape.replay or report.tape.pos != 0 { return 5 }
+
+    let pair: PropReport = prop_check(7, 500, pair_below_10)
+    if !pair.failed { return 6 }
+    # The smallest failing tape is one choice. A read past the end of a
+    # replayed tape is 0, so the draws are 10, 0 and 0.
+    if pair.tape.len != 1 or pair.tape.data[0] != 10 { return 7 }
+
+    let passing: PropReport = prop_check(1, 50, always)
+    if passing.failed or passing.cases != 50 or passing.failing_case != 0 - 1 { return 8 }
+
+    if prop_run(1, 500, below_300) != 1 { return 9 }
+    return 0
+}
