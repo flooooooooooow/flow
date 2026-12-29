@@ -1013,7 +1013,8 @@ function flowc_xgen_note_module(mod: i32, arena: AstArena, root: i32, src: ptr<u
         return
     }
     let start: i32 = flowc_xgen_text_len
-    let end: i32 = flowc_resolve_add_templates(arena, root, src, nsrc, flowc_xgen_text, FLOWC_XGEN_TEXT_CAP, start)
+    let mid: i32 = flowc_resolve_add_templates(arena, root, src, nsrc, flowc_xgen_text, FLOWC_XGEN_TEXT_CAP, start)
+    let end: i32 = flowc_resolve_add_enums(arena, root, src, nsrc, flowc_xgen_text, FLOWC_XGEN_TEXT_CAP, mid)
     flowc_xgen_off[mod] = start
     flowc_xgen_len[mod] = end - start
     flowc_xgen_text_len = end
@@ -1107,7 +1108,8 @@ function flowc_xgen_apply(path: string, src: ptr<u8>, n: i32, cap: i32) -> i32 {
 # generic declarations of a parsed module appended to tpl[0, tpl_len), and
 # the inference over src[0, n) for what sits before `bound`.
 export function flowc_resolve_generic_decls(arena: AstArena, root: i32, src: ptr<u8>, own_len: i32, tpl: ptr<u8>, tpl_cap: i32, tpl_len: i32) -> i32 {
-    return flowc_resolve_add_templates(arena, root, src, own_len, tpl, tpl_cap, tpl_len)
+    let mid: i32 = flowc_resolve_add_templates(arena, root, src, own_len, tpl, tpl_cap, tpl_len)
+    return flowc_resolve_add_enums(arena, root, src, own_len, tpl, tpl_cap, mid)
 }
 
 # seg_end[j] is where the declarations of the j-th import end in src, and
@@ -4121,6 +4123,38 @@ function flowc_resolve_add_templates(arena: AstArena, root: i32, src: ptr<u8>, o
         let s: i32 = arena.nodes[d].start
         let e: i32 = arena.nodes[d].end
         if is_tpl == 1 and s >= 0 and e > s and e <= own_len and n + (e - s) + 2 < tpl_cap {
+            tpl[n] = 10
+            n = n + 1
+            let mut i: i32 = s
+            while i < e {
+                tpl[n] = src[i]
+                n = n + 1
+                i = i + 1
+            }
+            tpl[n] = 10
+            n = n + 1
+            tpl[n] = 0
+        }
+        item = arena.nodes[item].next
+    }
+    return n
+}
+
+# Enum declarations for the pass that spells out inferred types in an
+# importing module: it writes `Door.Open` as a `Door` where one is expected,
+# and has to see that `Door` is an enum. The text is read by that pass and
+# dropped, so nothing is declared twice.
+function flowc_resolve_add_enums(arena: AstArena, root: i32, src: ptr<u8>, own_len: i32, tpl: ptr<u8>, tpl_cap: i32, tpl_len: i32) -> i32 {
+    let mut n: i32 = tpl_len
+    let mut item: i32 = arena.nodes[root].a
+    while item != AST_NONE {
+        let mut d: i32 = item
+        if arena.nodes[d].kind == AST_EXPORT and arena.nodes[d].a != AST_NONE {
+            d = arena.nodes[d].a
+        }
+        let s: i32 = arena.nodes[d].start
+        let e: i32 = arena.nodes[d].end
+        if arena.nodes[d].kind == AST_ENUM and s >= 0 and e > s and e <= own_len and n + (e - s) + 2 < tpl_cap {
             tpl[n] = 10
             n = n + 1
             let mut i: i32 = s
