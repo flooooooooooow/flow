@@ -1845,8 +1845,36 @@ function mli_expand_below(src: ptr<u8>, n: i32, cap: i32, bound: i32) -> i32 {
     let mut nedits: i32 = 0
     let mut plen: i32 = 0
     let mut grow: i32 = 0
+    # The generic declarations, gathered once. A literal or a call whose
+    # name is none of theirs needs no search of the whole tree, which made
+    # this pass quadratic in the size of a module.
+    let gen: ptr<i32> = malloc(((arena.len + 1) as i64) * 4) as ptr<i32>
+    let mut ngen: i32 = 0
     let mut i: i32 = 0
+    while gen != null and i < arena.len {
+        if (arena.nodes[i].kind == AST_STRUCT and arena.nodes[i].b != AST_NONE) or (arena.nodes[i].kind == AST_FN and arena.nodes[i].ival > 0 and arena.nodes[i].name_start >= 0) {
+            gen[ngen] = i
+            ngen = ngen + 1
+        }
+        i = i + 1
+    }
+    i = 0
     while i < arena.len and nedits < MLI_MAX_EDITS {
+        if gen != null and (arena.nodes[i].kind == AST_STRUCT_LIT or arena.nodes[i].kind == AST_CALL) {
+            let want: i32 = if arena.nodes[i].kind == AST_CALL { AST_FN } else { AST_STRUCT }
+            let mut named: i32 = 0
+            let mut g: i32 = 0
+            while g < ngen and named == 0 {
+                if arena.nodes[gen[g]].kind == want and mli_span_eq(src, arena.nodes[i].name_start, arena.nodes[i].name_end, arena.nodes[gen[g]].name_start, arena.nodes[gen[g]].name_end) == 1 {
+                    named = 1
+                }
+                g = g + 1
+            }
+            if named == 0 {
+                i = i + 1
+                continue
+            }
+        }
         if arena.nodes[i].kind == AST_STRUCT_LIT and arena.nodes[i].b == AST_NONE and arena.nodes[i].name_end <= bound {
             let st: i32 = mli_find_struct(arena, src, arena.nodes[i].name_start, arena.nodes[i].name_end)
             if st != AST_NONE and arena.nodes[st].b != AST_NONE and mli_admitted(arena, src, st, bound, arena.nodes[i].name_start, arena.nodes[i].name_end) == 1 {
@@ -1881,6 +1909,9 @@ function mli_expand_below(src: ptr<u8>, n: i32, cap: i32, bound: i32) -> i32 {
             }
         }
         i = i + 1
+    }
+    if gen != null {
+        free(gen)
     }
     flowc_parser_free(p)
     let mut result: i32 = n
