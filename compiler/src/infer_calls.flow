@@ -26,7 +26,7 @@ import .ast {
     AstArena, AST_NONE, AST_FN, AST_PARAM, AST_BLOCK, AST_LET, AST_BINOP, AST_UNARY, AST_CALL, AST_IDENT,
     AST_INT, AST_TYPE, AST_BOOL, AST_FOR, AST_STRUCT, AST_FIELD_ACCESS, AST_INDEX, AST_STRUCT_LIT,
     AST_STRING, AST_CONST, AST_CAST, AST_ARRAY_LIT, AST_FLOAT, AST_IF_EXPR, AST_TYPE_SPAN_MUTABLE, AST_TYPE_CAPABILITY,
-    AST_ASSIGN, AST_RETURN, AST_TRY, flowc_ast_try_operand
+    AST_ASSIGN, AST_RETURN, AST_TRY, AST_ENUM, flowc_ast_try_operand
 }
 import .token {
     TOK_IN, TOK_MINUS, TOK_PLUS, TOK_STAR, TOK_AMP, TOK_BANG, TOK_EQEQ, TOK_NE, TOK_LT, TOK_LE, TOK_GT, TOK_GE,
@@ -97,6 +97,8 @@ export struct CallMods {
     # Whether a module has a trait used as dyn.
     has_dyn: bool,
     # The enums without values that module 0 uses, each between spaces.
+    # Whether a module declares an enum.
+    has_enum: bool,
     plain: string,
     dyn_for: array<string, 256>,
     ndyn: i32,
@@ -1389,6 +1391,36 @@ function ic_widen(m: ptr<CallMods>, e: i32, t: string, w: ptr<IcEdits>) {
     }
 }
 
+# The enum that e names a variant of in the older spelling, `Door_Shut` for
+# `Door.Shut`, else "".
+function ic_variant_of(m: ptr<CallMods>, e: i32) -> string {
+    if m[0].has_enum == false or e == AST_NONE or m[0].arena[0].nodes[e].kind != AST_IDENT {
+        return ""
+    }
+    let src: ptr<u8> = m[0].src[0]
+    let s: i32 = m[0].arena[0].nodes[e].name_start
+    let end: i32 = m[0].arena[0].nodes[e].name_end
+    let mut u: i32 = s + 1
+    while u < end - 1 {
+        if src[u] == 95 {
+            let name: string = scan_text(src, s, u)
+            let i: i32 = ic_first(m, AST_ENUM, name)
+            if i >= 0 {
+                let k: i32 = m[0].ix_mod[i]
+                let mut v: i32 = m[0].arena[k].nodes[m[0].ix_node[i]].a
+                while v != AST_NONE {
+                    if sem_s_eq(ic_name(m, k, v), scan_text(src, u + 1, end)) {
+                        return name
+                    }
+                    v = m[0].arena[k].nodes[v].next
+                }
+            }
+        }
+        u = u + 1
+    }
+    return ""
+}
+
 # Only these can use the type they are wanted as.
 function ic_asks(m: ptr<CallMods>, e: i32) -> bool {
     if e == AST_NONE or e < 0 or sem_s_len(m[0].want[e]) > 0 {
@@ -1396,6 +1428,9 @@ function ic_asks(m: ptr<CallMods>, e: i32) -> bool {
     }
     let kind: i32 = m[0].arena[0].nodes[e].kind
     if kind == AST_CALL or kind == AST_STRUCT_LIT or kind == AST_IF_EXPR or ic_is_wide(m, e) {
+        return true
+    }
+    if kind == AST_IDENT and sem_s_len(ic_variant_of(m, e)) > 0 {
         return true
     }
     # A list of enum values, which can be wanted as a list of numbers.
@@ -1647,6 +1682,10 @@ function ic_add_at(m: ptr<CallMods>, k: i32, arena: AstArena, src: ptr<u8>) {
     let mut i: i32 = 0
     while i < arena.len {
         let shared: bool = arena.nodes[i].kind == AST_CONST and arena.nodes[i].ival == 1 and k > 0
+        if arena.nodes[i].kind == AST_ENUM {
+            m[0].has_enum = true
+            ic_index(m, k, i)
+        }
         if (arena.nodes[i].kind == AST_STRUCT or arena.nodes[i].kind == AST_FN or shared) and arena.nodes[i].name_start > 0 {
             ic_index(m, k, i)
         }
@@ -2868,6 +2907,31 @@ function ic_as_number(m: ptr<CallMods>, e: i32, w: ptr<IcEdits>) {
     }
 }
 
+# The number `Door_Shut` as a Door where one is wanted.
+function ic_variant_value(m: ptr<CallMods>, e: i32, w: ptr<IcEdits>) {
+    let name: string = ic_variant_of(m, e)
+    if sem_s_len(name) > 0 and sem_s_eq(m[0].want[e], name) {
+        ic_edit(w, m[0].arena[0].nodes[e].name_start, 0, 0, "(" + name + " { tag: ")
+        ic_edit(w, m[0].arena[0].nodes[e].name_end, 0, 0, " })")
+    }
+}
+
+# `d == Door_Shut` compares the tag of d, a Door.
+function ic_variant_compare(m: ptr<CallMods>, d: i32, e: i32, w: ptr<IcEdits>) {
+    let name: string = ic_variant_of(m, e)
+    if sem_s_len(name) > 0 and sem_s_eq(ic_expr(m, d, 0), name) {
+        let src: ptr<u8> = m[0].src[0]
+        let n: AstNode = m[0].arena[0].nodes[d]
+        let mut at: i32 = n.end
+        if n.kind == AST_IDENT or n.kind == AST_FIELD_ACCESS {
+            at = n.name_end
+        } elif n.kind == AST_CALL {
+            at = scan_close(src, n.name_end, strlen(src as string) as i32)
+        }
+        ic_edit(w, at, 0, 0, ".tag")
+    }
+}
+
 function ic_is_int(t: string) -> bool {
     let r: i32 = ic_rank(t)
     return r >= 0 and r < 8
@@ -2910,6 +2974,13 @@ export function flowc_infer_calls(m: ptr<CallMods>, src: ptr<u8>, n: i32, cap: i
         let kind: i32 = m[0].arena[0].nodes[i].kind
         if sem_s_len(m[0].plain) > 1 {
             ic_plain_enum(m, i, w)
+        }
+        if kind == AST_IDENT and m[0].has_enum {
+            ic_variant_value(m, i, w)
+        }
+        if kind == AST_BINOP and m[0].has_enum and (m[0].arena[0].nodes[i].ival == TOK_EQEQ or m[0].arena[0].nodes[i].ival == TOK_NE) {
+            ic_variant_compare(m, m[0].arena[0].nodes[i].a, m[0].arena[0].nodes[i].b, w)
+            ic_variant_compare(m, m[0].arena[0].nodes[i].b, m[0].arena[0].nodes[i].a, w)
         }
         if kind == AST_CALL {
             ic_builtin_call(m, i, w)

@@ -3,10 +3,17 @@
 # The tool's own fixtures.
 tests/scripts/fixtures/path_migrate/
 
+# A fixture package that `ecosystem propagate` rewrites in a copy.
+tests/scripts/fixtures/ecosystem/propagates/
+
 # These keep the Enum_Variant spelling on purpose: it still compiles.
 tests/lang/test_enum.flow
 tests/lang/test_enum_match_imported.flow
 tests/lang/test_enum_variant_path.flow
+tests/lang/test_enum_dotted_generic.flow
+tests/lang/test_enum_dotted_typed_and_int.flow
+tests/lang/test_enum_old_spelling.flow
+tests/cgen/enum_number_match.flow
 
 # Binds a variable under an enum's name.
 tests/lang/test_enum_name_shadowed.flow

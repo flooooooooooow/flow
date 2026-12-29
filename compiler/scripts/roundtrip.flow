@@ -344,7 +344,9 @@ function main() -> i32 {
     hdrs(hdr, "sort_plans")
     compile_module(host, "sort_sites", "token ast ordering_hints")
     hdrs(hdr, "sort_sites")
-    compile_module(host, "parser", "token ast lexer attributes")
+    compile_module(host, "source_col", "")
+    hdrs(hdr, "source_col")
+    compile_module(host, "parser", "token ast lexer attributes source_col")
     module_needs("parser", sl_of3("flowc_parser_new", "flowc_parse_program", "typedef struct Parser"))
     # Prototypes for mutual-recursion forward declarations.
     need("compiler/build/parser_flowc.c", "int32_t flowc_parse_expr(Parser* p);", "FAIL compile_module parser: forward-decl prototype missing")
@@ -426,7 +428,7 @@ function main() -> i32 {
     hdrs(hdr, "sem_model")
     compile_module(host, "sem_gpu", "token ast sem_util sem_types sem_model")
     hdrs(hdr, "sem_gpu")
-    compile_module(host, "sem_check", "token ast lexer parser sem_util sem_types sem_model sem_gpu sem_cheader rt_summary region type_id")
+    compile_module(host, "sem_check", "token ast lexer parser sem_util sem_types sem_model sem_gpu sem_cheader rt_summary region type_id source_col")
     hdrs(hdr, "sem_check")
 
     compile_module(host, "pipeline_fusion", "ast")

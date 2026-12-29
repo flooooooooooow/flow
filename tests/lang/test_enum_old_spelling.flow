@@ -1,0 +1,27 @@
+# `Door_Shut` still names a variant wherever a Door is wanted.
+enum Door { Open, Shut }
+
+struct House {
+    front: Door,
+    rooms: i32
+}
+
+function flip(d: Door) -> Door {
+    if d == Door_Open {
+        return Door_Shut
+    }
+    return if d.tag == Door_Shut { Door_Open } else { Door_Shut }
+}
+
+function main() -> i32 {
+    let mut a: Door = Door_Open
+    a = Door_Shut
+    let h: House = House { front: Door_Shut, rooms: 2 }
+    let number: i32 = Door_Shut
+    let row: array<Door, 2> = [Door_Open, Door_Shut]
+    if a != Door_Shut or h.front != Door_Shut or number != 1 { return 1 }
+    if flip(Door_Shut) != Door_Open or Door_Shut != flip(Door_Open) { return 2 }
+    if row[0].tag != Door_Open or row[1] != Door_Shut { return 3 }
+    if flip(Door.Open) != Door.Shut { return 4 }
+    return h.rooms - 2
+}
