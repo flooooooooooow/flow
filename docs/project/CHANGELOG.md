@@ -4,6 +4,8 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- Language: `Vec2.new(3, 4)` calls the function `Vec2_new`, for a struct or an enum `Vec2`. Covered by
+  `tests/lang/test_type_fn_path.flow` and `test_type_fn_path_imported.flow`.
 - Compiler: a program can give 16 MiB of C, up from 4 MiB, and a larger one is an error that says so.
 - Language: `Kind.B`, of an enum whose variants carry nothing, is a value of type `Kind`, and the
   number of the variant where an integer goes. Covered by `tests/cgen/enum_as_number.flow`.
@@ -513,6 +515,10 @@ All notable changes to FLOW will be documented in this file.
 - Compiler: flowc reads a module of ordinary size in less time and memory. It used to fill in 262,144
   empty syntax tree nodes before parsing each one. A program of 16 modules compiles to C in about 125 ms,
   from 190.
+- Audio: a Linux device layer written in Flow, `lib/runtime/audio_device_alsa.flow`, built when
+  `FLOW_AUDIO_DEVICE=alsa` is set. It loads `libasound.so.2` at run time, opens the `default` PCM (or
+  the one `FLOW_ALSA_DEVICE` names) and runs one thread per direction. miniaudio stays the default on
+  Linux until this backend has been run on a sound card.
 - GPU: `flow gpu-tune SPEC` expands a `.flow.in` kernel template over
   every combination of its `param` values, soft-runs each variant against
   its own CPU build, ranks the passing ones by the `flow gpu-report` model,

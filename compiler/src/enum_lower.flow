@@ -488,17 +488,24 @@ function en_binds(src: ptr<u8>, n: i32, name: string) -> bool {
     return false
 }
 
+function en_hides(p: ptr<EnumPass>, name: string) -> bool
+
 # The enum named at [s, e), unless the module has a variable of that name.
 function en_named(p: ptr<EnumPass>, s: i32, e: i32) -> ptr<EnumDecl> {
     let d: ptr<EnumDecl> = en_find(p[0].t, p[0].src, s, e)
     if d == null or en_is_plain(d) == false {
         return d
     }
-    if sem_s_eq(p[0].hid_name, d[0].name) == false {
-        p[0].hid_name = d[0].name
-        p[0].hid = en_binds(p[0].src, p[0].n, d[0].name)
+    return if en_hides(p, d[0].name) { null } else { d }
+}
+
+# Whether the module binds a variable of the name of a type.
+function en_hides(p: ptr<EnumPass>, name: string) -> bool {
+    if sem_s_eq(p[0].hid_name, name) == false {
+        p[0].hid_name = name
+        p[0].hid = en_binds(p[0].src, p[0].n, name)
     }
-    return if p[0].hid { null } else { d }
+    return p[0].hid
 }
 
 # Whether the text at k, after a variant, makes it a pattern: `=>`, a guard,
@@ -642,6 +649,10 @@ function en_static(p: ptr<EnumPass>, i: i32, stop: i32) -> i32 {
     let mut j: i32 = 0
     while j < s[0].n {
         if scan_word_is(src, i, te, s[0].ty[j]) and scan_word_is(src, ns, ne, s[0].name[j]) {
+            if s[0].generic[j] == 2 and en_hides(p, s[0].ty[j]) {
+                # A variable has the name: sem_check.flow says so.
+                return i
+            }
             let mut targs: string = scan_text(src, te, k)
             if s[0].generic[j] == 1 and sem_s_len(targs) == 0 {
                 targs = en_instance(s[0].ty[j], en_wanted(p, i))

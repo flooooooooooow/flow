@@ -69,11 +69,17 @@ export function llvm_path() -> string {
     return TC_LLVM
 }
 
-# True when the audio and gfx builds use the Flow device backend
-# (lib/runtime/audio_device_coreaudio.flow). That is macOS, unless
-# FLOW_AUDIO_DEVICE=miniaudio asks for runtime/audio_miniaudio.c.
+# True when the audio and gfx builds use a Flow device backend in place of
+# runtime/audio_miniaudio.c. On macOS that is
+# lib/runtime/audio_device_coreaudio.flow, unless FLOW_AUDIO_DEVICE=miniaudio.
+# On Linux it is lib/runtime/audio_device_alsa.flow, and only when
+# FLOW_AUDIO_DEVICE=alsa asks for it.
 export function audio_device_in_flow() -> bool {
-    return s_eq(uname_s(), "Darwin") and not s_eq(env("FLOW_AUDIO_DEVICE"), "miniaudio")
+    let want: string = env("FLOW_AUDIO_DEVICE")
+    if s_eq(uname_s(), "Darwin") {
+        return not s_eq(want, "miniaudio")
+    }
+    return s_eq(uname_s(), "Linux") and s_eq(want, "alsa")
 }
 
 export function set_skip_audio_stub() {
@@ -1057,9 +1063,13 @@ export function flowc_runtime_archive(driver: string, cc_bin: string) -> bool {
         if s_eq(base, "audio_device_stub") and s_eq(TC_SKIP_AUDIO, "1") {
             skip = true
         }
-        # The CoreAudio backend defines the same flow_audio_* names as the
-        # stub, so the archive holds one of the two.
-        if s_eq(base, "audio_device_coreaudio") and not (s_eq(TC_SKIP_AUDIO, "1") and audio_device_in_flow()) {
+        # A device backend defines the same flow_audio_* names as the stub,
+        # so the archive holds one of them: CoreAudio on macOS, ALSA on Linux.
+        let backend_wanted: bool = s_eq(TC_SKIP_AUDIO, "1") and audio_device_in_flow()
+        if s_eq(base, "audio_device_coreaudio") and not (backend_wanted and darwin) {
+            skip = true
+        }
+        if s_eq(base, "audio_device_alsa") and not (backend_wanted and not darwin) {
             skip = true
         }
         if not skip and is_file(f) {
@@ -1794,8 +1804,10 @@ export function link_gfx_record_program(c_file: string, exe_file: string, progra
         sl_push2(a, "-framework", "CoreFoundation")
         sl_extend(a, s_words("-framework Metal -framework Foundation -framework QuartzCore"))
     }
-    if audio_flow {
+    if audio_flow and s_eq(uname_s(), "Darwin") {
         sl_extend(a, s_words("-framework CoreAudio -framework AudioToolbox"))
+    } elif audio_flow {
+        sl_push(a, "-ldl")
     }
     sl_push2(a, "-o", exe_file)
     sl_push(a, "-lm")

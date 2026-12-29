@@ -43,12 +43,12 @@ struct ImplHead {
 }
 
 # The methods without `self`, called as `Type.name(args)`. fn is the function
-# each became.
+# each became. A function `Type_name` beside its type is called the same way.
 export struct StaticTable {
     ty: array<string, 1024>,
     name: array<string, 1024>,
     fn: array<string, 1024>,
-    # 1 when the impl has type parameters.
+    # 1 when the impl has type parameters, 2 for a function `Type_name`.
     generic: array<i32, 1024>,
     n: i32
 }
@@ -370,6 +370,79 @@ export function static_table_scan(t: ptr<StaticTable>, src: ptr<u8>, n: i32) {
         i = i + 1
     }
     free(h as ptr<u8>)
+    im_type_fns(t, src, n)
+}
+
+# The functions `Type_name` of the structs and enums that src[0, n) declares.
+# The first pass finds the types, the second the functions.
+function im_type_fns(t: ptr<StaticTable>, src: ptr<u8>, n: i32) {
+    let types: ptr<string> = malloc((IM_STATICS as i64) * 8) as ptr<string>
+    let mut nt: i32 = 0
+    let mut pass: i32 = 0
+    while pass < 2 {
+        let mut i: i32 = 0
+        while i < n {
+            let q: i32 = scan_opaque_end(src, i, n)
+            if q > i {
+                i = q
+                continue
+            }
+            if src[i] == 123 {
+                i = scan_close(src, i, n)
+                continue
+            }
+            if scan_is_ident(src[i] as i32) == false {
+                i = i + 1
+                continue
+            }
+            let w: i32 = scan_ident_end(src, i, n)
+            let ns: i32 = scan_skip(src, w, n)
+            let ne: i32 = scan_ident_end(src, ns, n)
+            if pass == 0 and nt < IM_STATICS and (scan_word_is(src, i, n, "struct") or scan_word_is(src, i, n, "enum")) {
+                types[nt] = scan_text(src, ns, ne)
+                nt = nt + 1
+            }
+            if pass == 1 and scan_word_is(src, i, n, "function") {
+                im_type_fn(t, src, ns, ne, types, nt)
+            }
+            i = w
+        }
+        pass = if nt == 0 { 2 } else { pass + 1 }
+    }
+    free(types as ptr<u8>)
+}
+
+# Add the function named src[s, e) when it is `Type_name`.
+function im_type_fn(t: ptr<StaticTable>, src: ptr<u8>, s: i32, e: i32, types: ptr<string>, nt: i32) {
+    let mut k: i32 = s + 1
+    while k + 1 < e {
+        let mut j: i32 = if src[k] == 95 { 0 } else { nt }
+        while j < nt {
+            if t[0].n < IM_STATICS and sem_s_len(types[j]) == k - s and im_starts(src, s, types[j]) {
+                t[0].ty[t[0].n] = types[j]
+                t[0].name[t[0].n] = scan_text(src, k + 1, e)
+                t[0].fn[t[0].n] = scan_text(src, s, e)
+                t[0].generic[t[0].n] = 2
+                t[0].n = t[0].n + 1
+                j = nt
+            }
+            j = j + 1
+        }
+        k = k + 1
+    }
+}
+
+# Whether the text at s starts with `want`.
+function im_starts(src: ptr<u8>, s: i32, want: string) -> bool {
+    let w: ptr<u8> = want as ptr<u8>
+    let mut i: i32 = 0
+    while w[i] != 0 {
+        if src[s + i] != w[i] {
+            return false
+        }
+        i = i + 1
+    }
+    return true
 }
 
 # Those of the impl body [s, e) with header h.
