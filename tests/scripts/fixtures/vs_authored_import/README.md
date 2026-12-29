@@ -23,13 +23,29 @@ Each module can include ordered `therefore` assertions before its first
 statement and, for an importing function, after the local binding. An
 assertion compares two byte operands for equality. The operands may be
 decimal byte literals, the parameter, or the local where it is in scope.
-The independent source reader records every assertion and operand span
-and the number of preceding locals. The checker reruns its linked Flow
-compiler parser on each standalone source snapshot to inventory the
-ordered pre-erasure statements in that module's export. The sealed
-compiler's merged AST is outside the receipt. Replay matches the
-independent source records against the standalone inventory, then evaluates
-each assertion at its program point for all 256 function inputs. A false
+The sealed compiler typechecks separate parses of the modules, then
+reparses their joined source for MLIR emission. Before proof erasure,
+the inventory binder checks the joined AST's restricted fixture shapes,
+resolves byte slots and sibling bindings, and bounds decimal literals.
+These checks yield compiler-produced, fixture-specific typed obligations
+with operands normalized to `u8` and total Boolean equality. The compiler
+stages and closes both
+outputs in private directories beside their destinations before publishing
+the MLIR followed by the inventory. Publication requires the destination
+directories to stay quiescent. If inventory publication fails, the compiler
+restores the previous MLIR or removes the newly published file. If that
+filesystem operation also fails, the compiler reports the failure and any
+retained backup path.
+Dependency-first records describe each
+module's export, parameter and local slots, resolved import, and complete
+ordered assertion sequence, including zero counts. Spans are half-open
+byte offsets within the original module. Each equality records its
+program point, resolved byte operands, Boolean result type, empty
+hypotheses, and total definedness. This route is bounded to three modules,
+4,096 total source bytes, eight assertions per module and 8,192 inventory
+bytes. Replay compares the claimed, fresh compiler and independently
+serialized source inventories through exact EOF before evaluating each
+assertion at its program point for all 256 function inputs. A false
 assertion reports the module, function, parameter value, source offset
 and unequal operands. The fixture's five modules contain eight assertions
 for a total of 2,048 assertion evaluations.
@@ -41,7 +57,7 @@ settings and I/O paths. The checker regenerates and byte-compares the
 complete typed MLIR, raw LLVM and statically linked ELF. The receipt binds
 every approved basename, byte count, digest, export, parameter and ordered
 import edge. It also binds the approval, selected function span in the
-ELF, source function and assertion spans, checker and compiler images,
+ELF, complete typed obligation inventory, checker and compiler images,
 LLVM tools and linker, flags, and the freestanding driver independently
 generated from the approved return table.
 
@@ -67,13 +83,16 @@ A change outside the named function fails the same comparison. Replacing a
 tautology with a false assertion in the middle module keeps all three
 compiled artifacts byte-identical and fails replay with a proof witness.
 The integration test also covers the previous IR-only receipt, unsupported
-instructions and profiles, missing or reordered proof and artifact
-bindings, unresolved imports, stale sources and substituted call targets.
+instructions and profiles, stale sources and substituted call targets.
+It refreshes the receipt digest for adversarial inventory edits to
+exercise the byte comparison against the fresh compiler output. The
+independent checker test supplies the same forged bytes in both positions
+to exercise the source-model comparison.
 
 The claim covers the named entry of an exact Linux x86-64 static ELF on
 the hosted LLVM/MLIR 22 route. It relies on the caller-approved contract,
-the checker and its models, the Flow lexer and standalone compiler parser
-linked into the checker, the selected Stage-A compiler and LLVM/MLIR tools,
+the checker and its models, the Flow lexer shared by the checker and the
+compiler, the Stage-A parser and compiler, the selected LLVM/MLIR tools,
 the paths and libraries used by those tools, GNU ld, local SHA-256 tools,
 Linux sealing and procfs, and a trusted host. The caller's source tree must
 be quiescent while it is snapshotted, and same-user processes must leave
@@ -82,6 +101,6 @@ Flow byte semantics, sibling resolution, and SysV byte-call and return
 assumptions.
 
 ```text
-./flow test-lang tests/lang/test_vs_authored_import.flow
+./flow test-lang tests/lang/test_vs_authored_import.flow tests/lang/test_mlir_bundle_obligations.flow
 ./flow tool tests/mlir_commands/run.flow --only x86_authored_import
 ```
