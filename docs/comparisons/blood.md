@@ -354,57 +354,59 @@ test "both doors must never be open together" {
 <p class="code-pair-label">Flow · <a href="../../examples/blood/airlock.flow">examples/blood/airlock.flow</a></p>
 
 ```flow ignore="excerpt; tests/scripts/blood_examples.flow compiles and runs the file" from="examples/blood/airlock.flow"
-function advance(door: Door, other: Door, interlock: bool) -> MaybeDoor {
-    match door.tag {
+enum Door { Shut, Cleared, Open }
+
+enum Option<T> { None, Some(T) }
+
+struct State { inner: Door, outer: Door }
+
+enum Action { Inner, Outer }
+
+struct Airlock { interlock: bool }
+
+function advance(door: Door, other: Door, interlock: bool) -> Option<Door> {
+    match door {
         Door.Shut => {
-            if other.tag == Door.Open { return no_door() }
-            return some_door(Door.Cleared)
+            if other == Door.Open { return Option.None }
+            return Option.Some(Door.Cleared)
         }
         Door.Cleared => {
-            if interlock and other.tag == Door.Open { return no_door() }
-            return some_door(Door.Open)
+            if interlock and other == Door.Open { return Option.None }
+            return Option.Some(Door.Open)
         }
-        default {
-            return some_door(Door.Shut)
-        }
+        Door.Open => { return Option.Some(Door.Shut) }
     }
 }
 
-function next(m: Airlock, s: State, a: Action) -> MaybeState {
-    if a.tag == Action.Inner {
-        let d: MaybeDoor = advance(s.inner, s.outer, m.interlock)
-        return MaybeState { some: d.some, state: State { inner: d.door, outer: s.outer } }
+function next(m: Airlock, s: State, a: Action) -> Option<State> {
+    if a == Action.Inner {
+        match advance(s.inner, s.outer, m.interlock) {
+            Option.Some(d) => { return Option.Some(State { inner: d, outer: s.outer }) }
+            Option.None => { return Option.None }
+        }
     }
-    let d: MaybeDoor = advance(s.outer, s.inner, m.interlock)
-    return MaybeState { some: d.some, state: State { inner: s.inner, outer: d.door } }
+    match advance(s.outer, s.inner, m.interlock) {
+        Option.Some(d) => { return Option.Some(State { inner: s.inner, outer: d }) }
+        Option.None => { return Option.None }
+    }
 }
 ```
 
 ```flow ignore="excerpt; tests/scripts/blood_examples.flow compiles and runs the file" from="examples/blood/airlock.flow"
 function explore(lock: Airlock) -> McReport {
     let step: (i64, i32) -> i64 = |code: i64, a: i32| -> i64 {
-        let n: MaybeState = next(lock, decode(code), Action { tag: a })
-        if n.some {
-            return encode(n.state)
+        match next(lock, decode(code), Action { tag: a }) {
+            Option.Some(s) => { return encode(s) }
+            Option.None => { return 0 - 1 }
         }
-        return 0 - 1
     }
-    let init: State = State { inner: Door { tag: Door.Shut }, outer: Door { tag: Door.Shut } }
-    return mc_explore(encode(init), 2, 9, step, both_open)
+    return mc_explore(encode(State { inner: Door.Shut, outer: Door.Shut }), 2, 9, step, both_open)
 }
 
 function main() -> i32 {
     # "both doors must never be open together"
     let safe: McReport = explore(Airlock { interlock: true })
     if safe.verdict != MC_PROVED { return 1 }
-    if safe.states != 8 { return 2 }
-    println("interlock on:  proved, " + safe.states + " states, " + safe.transitions + " transitions")
-
-    # Without the interlock both doors can be cleared while shut, and then
-    # both swing open.
-    let unsafe: McReport = explore(Airlock { interlock: false })
-    if unsafe.verdict != MC_REFUTED { return 3 }
-    if unsafe.trace_len != 4 { return 4 }
 ```
 
 </div>
