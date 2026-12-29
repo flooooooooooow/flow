@@ -145,10 +145,11 @@ emits the current C names.
 ### Who releases a package after a language change, and may a tool merge there? (#2186)
 
 `flow tool ecosystem` checks the manifests of the packages that build with
-Flow and builds them against a candidate compiler. Its third command,
-`propagate`, would walk the layers bottom up: apply the compiler's edits to
-a package, run its tests, open a pull request, tag a release after the
-merge, and raise the pin in each package above.
+Flow and builds them against a candidate compiler. Its command `propagate`
+walks the layers bottom up. For each package it counts the old spellings,
+applies the edits to a local clone with `--write`, and builds the package's
+test programs. The steps after that are not written: open a pull request,
+tag a release after the merge, and raise the pin in each package above.
 
 Tagging a release and merging in a package repository are release policy.
 Three points need a decision:
@@ -159,9 +160,10 @@ Three points need a decision:
    when that repository's checks pass.
 3. Which version a tag gets when the only change is a spelling migration.
 
-Until this is decided, `propagate` is not written. `check` and `build`
-report what a change breaks, and each package is updated by a pull request
-that a person merges.
+Until this is decided, `propagate` makes no commit, pushes nothing, opens
+no pull request and creates no tag. It reports each package as current,
+pending or broken, and each package is updated by a pull request that a
+person merges.
 
 **Answer:** _(pending human decision)_
 
