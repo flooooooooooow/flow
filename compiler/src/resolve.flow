@@ -2026,14 +2026,18 @@ function mli_enum_generic_param(arena: AstArena, src: ptr<u8>, fn: i32, call: i3
     return mli_type_is_enum(arena, src, bound, en)
 }
 
-# The end of expression `e` in the source when it is a name or a field
-# read, the two forms a `.tag` can follow as written. -1 otherwise.
+# The end of expression `e` in the source when it is a name, a field read
+# or a call of a function by name, the forms a `.tag` can follow as
+# written. -1 otherwise.
 function mli_postfix_end(arena: AstArena, e: i32) -> i32 {
     if e == AST_NONE {
         return 0 - 1
     }
     if arena.nodes[e].kind == AST_IDENT or arena.nodes[e].kind == AST_FIELD_ACCESS {
         return arena.nodes[e].name_end
+    }
+    if arena.nodes[e].kind == AST_CALL and arena.nodes[e].b == AST_NONE {
+        return arena.nodes[e].end
     }
     return 0 - 1
 }
