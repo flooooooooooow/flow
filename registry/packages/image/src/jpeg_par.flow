@@ -1,0 +1,171 @@
+# JPEG decoding on several threads.
+#
+# `img_jpeg_decode_par` gives the same pixels as `img_jpeg_decode` in
+# jpeg.flow. Huffman decoding is one stream and stays on the calling thread.
+# For a baseline file with every component in one scan, worker threads run
+# the inverse DCT on each row of MCUs as soon as its coefficients are read,
+# and the colour conversion then runs in bands of rows, one band to a worker.
+# Any other file is decoded on the calling thread as before, and only the
+# colour conversion is shared out.
+#
+# A program that imports this module links the concurrency runtime.
+
+import .jpeg {
+    ImgJpeg,
+    img_jpg_blank,
+    img_jpg_work,
+    img_jpg_image_rows,
+    img_jpg_par_idct,
+    img_jpg_output_rows
+}
+import .bytes { img_alloc, img_free }
+import "stdlib/concurrent.flow"
+
+const IMG_JPG_PAR_MAX: i64 = 16
+
+struct JpegPar {
+    j: ptr<ImgJpeg>,
+    m: Mutex,
+    cv: CondVar,
+    # Rows of MCUs whose coefficients are complete.
+    ready: i64,
+    # The scan has ended: no more rows will come.
+    closed: i32,
+    workers: i64,
+    out: ptr<u8>,
+    lines: ptr<u8>,
+    line_bytes: i64
+}
+
+struct JpegParWorker {
+    shared: ptr<JpegPar>,
+    id: i64,
+    row0: i64,
+    row1: i64
+}
+
+# Called on the decoding thread when `rows` rows of MCUs are complete.
+function img_jpg_par_on_row(ctx: ptr<void>, rows: i64) -> void {
+    let s: ptr<JpegPar> = ctx as ptr<JpegPar>
+    mutex_lock(&s.m)
+    s.ready = rows
+    condvar_broadcast(&s.cv)
+    mutex_unlock(&s.m)
+}
+
+# Worker `id` transforms rows id, id + workers, id + 2 * workers and so on,
+# each as soon as it is ready.
+function img_jpg_par_idct_worker(arg: ptr<i8>) -> ptr<i8> {
+    let w: ptr<JpegParWorker> = arg as ptr<JpegParWorker>
+    let s: ptr<JpegPar> = w.shared
+    let mut row: i64 = w.id
+    let mut open: bool = true
+    while open {
+        mutex_lock(&s.m)
+        while s.ready <= row and s.closed == 0 {
+            condvar_wait(&s.cv, &s.m)
+        }
+        let have: bool = s.ready > row
+        mutex_unlock(&s.m)
+        if have {
+            img_jpg_par_idct(s.j, row, s.j.mcu_x)
+            row = row + s.workers
+        } else {
+            open = false
+        }
+    }
+    return null as ptr<i8>
+}
+
+function img_jpg_par_output_worker(arg: ptr<i8>) -> ptr<i8> {
+    let w: ptr<JpegParWorker> = arg as ptr<JpegParWorker>
+    let s: ptr<JpegPar> = w.shared
+    img_jpg_output_rows(s.j, s.out, s.lines + w.id * s.line_bytes, w.row0, w.row1)
+    return null as ptr<i8>
+}
+
+# Decodes a JPEG to RGBA8 at `out`, which holds `out_cap` bytes, with
+# `workers` threads beside the calling one (1 to 16). Returns what
+# `img_jpeg_decode` returns: 0 on success, 1 for bad arguments, 2 when the
+# file cannot be decoded and 4 when `out_cap` is too small.
+export function img_jpeg_decode_par(bytes: ptr<u8>, len: i64, w: ptr<i32>, h: ptr<i32>,
+                                    out: ptr<u8>, out_cap: i64, workers: i64) -> i32 {
+    if bytes == null or len <= 0 or w == null or h == null or out == null or out_cap <= 0 {
+        return 1
+    }
+    let mut nw: i64 = workers
+    if nw < 1 {
+        nw = 1
+    }
+    if nw > IMG_JPG_PAR_MAX {
+        nw = IMG_JPG_PAR_MAX
+    }
+    let work: ptr<u8> = img_jpg_work()
+    if work == null {
+        return 2
+    }
+    let mut jpg: ImgJpeg = img_jpg_blank(bytes, len, work)
+    jpg.par = 1
+    let mut s: JpegPar = JpegPar {
+        j: &jpg, m: mutex_new(), cv: condvar_new(), ready: 0, closed: 0, workers: nw,
+        out: out, lines: null, line_bytes: 0
+    }
+    mutex_bind(&s.m)
+    condvar_bind(&s.cv)
+    let mut ws: [JpegParWorker; 16]
+    let mut ts: [Thread; 16]
+    let mut k: i64 = 0
+    while k < nw {
+        ws[k] = JpegParWorker { shared: &s, id: k, row0: 0, row1: 0 }
+        ts[k] = thread_spawn(img_jpg_par_idct_worker as ptr<i8>, (&ws[k]) as ptr<i8>)
+        k = k + 1
+    }
+    let mut rc: i32 = 0
+    if not img_jpg_image_rows(&jpg, out_cap, img_jpg_par_on_row, (&s) as ptr<void>) {
+        rc = jpg.err
+    }
+    mutex_lock(&s.m)
+    s.closed = 1
+    condvar_broadcast(&s.cv)
+    mutex_unlock(&s.m)
+    k = 0
+    while k < nw {
+        let _r: i32 = thread_join(&ts[k])
+        k = k + 1
+    }
+    if rc == 0 {
+        # A file cut short stops inside a row: transform the MCUs it reached.
+        if jpg.par_used != 0 and jpg.par_tail_row < jpg.mcu_y and jpg.par_tail_mcus > 0 {
+            img_jpg_par_idct(&jpg, jpg.par_tail_row, jpg.par_tail_mcus)
+        }
+        s.line_bytes = jpg.ncomp * (jpg.width + 3)
+        s.lines = img_alloc(s.line_bytes * nw)
+        if s.lines == null {
+            rc = 2
+        } else {
+            let rows: i64 = jpg.height
+            k = 0
+            while k < nw {
+                ws[k].row0 = rows * k / nw
+                ws[k].row1 = rows * (k + 1) / nw
+                ts[k] = thread_spawn(img_jpg_par_output_worker as ptr<i8>, (&ws[k]) as ptr<i8>)
+                k = k + 1
+            }
+            k = 0
+            while k < nw {
+                let _r: i32 = thread_join(&ts[k])
+                k = k + 1
+            }
+            img_free(s.lines)
+        }
+    }
+    mutex_destroy(&s.m)
+    img_free(jpg.planes)
+    img_free(jpg.coeff as ptr<u8>)
+    img_free(work)
+    if rc == 0 {
+        w[0] = jpg.width as i32
+        h[0] = jpg.height as i32
+    }
+    return rc
+}

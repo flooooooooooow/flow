@@ -5,8 +5,12 @@
 # Flow, and prints the size and an FNV-1a hash of the RGB bytes of the last
 # decode. The rival is libjpeg-turbo decoding the same file to RGB.
 #
-# Run: flow run benchmarks/blood/jpeg_decode.flow -- FILE [ITERS]
+# WORKERS is the number of threads beside the main one. With 0, the default,
+# the whole decode runs on one thread.
+#
+# Run: flow run benchmarks/blood/jpeg_decode.flow -- FILE [ITERS] [WORKERS]
 import registry.packages.image.src.jpeg { img_jpeg_probe, img_jpeg_decode }
+import registry.packages.image.src.jpeg_par { img_jpeg_decode_par }
 import std.io { FileRead, io_read_file }
 import std.string { str_parse_i64 }
 import std.process { proc_argc, proc_argv }
@@ -28,6 +32,10 @@ function main() -> i32 {
     if proc_argc() > 2 {
         iters = str_parse_i64(proc_argv(2)).value
     }
+    let mut workers: i64 = 0
+    if proc_argc() > 3 {
+        workers = str_parse_i64(proc_argv(3)).value
+    }
     let buf: ptr<u8> = f.data as ptr<u8>
     let mut w: i32 = 0
     let mut h: i32 = 0
@@ -38,7 +46,11 @@ function main() -> i32 {
     let out: ptr<u8> = malloc(cap)
     let mut it: i64 = 0
     while it < iters {
-        if img_jpeg_decode(buf, f.len, &w, &h, out, cap) != 0 {
+        if workers > 0 {
+            if img_jpeg_decode_par(buf, f.len, &w, &h, out, cap, workers) != 0 {
+                return 4
+            }
+        } elif img_jpeg_decode(buf, f.len, &w, &h, out, cap) != 0 {
             return 4
         }
         it = it + 1
