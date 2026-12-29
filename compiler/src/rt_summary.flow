@@ -639,7 +639,9 @@ export function flowc_rt_summary_collect(arena: AstArena, root: i32, src: ptr<u8
     let raw_nc: ptr<u8> = malloc((RT_MAX_FN * 4) as i64)
     let raw_cs: ptr<u8> = malloc((RT_MAX_FN * RT_MAX_CALLS * 4) as i64)
     let raw_ce: ptr<u8> = malloc((RT_MAX_FN * RT_MAX_CALLS * 4) as i64)
-    if raw_ns == null or raw_ne == null or raw_bits == null or raw_dom == null or raw_ps == null or raw_pe == null or raw_nc == null or raw_cs == null or raw_ce == null {
+    let raw_ct: ptr<u8> = malloc((RT_MAX_FN * RT_MAX_CALLS * 4) as i64)
+    let raw_cb: ptr<u8> = malloc((RT_MAX_FN * RT_MAX_CALLS * 4) as i64)
+    if raw_ct == null or raw_cb == null or raw_ns == null or raw_ne == null or raw_bits == null or raw_dom == null or raw_ps == null or raw_pe == null or raw_nc == null or raw_cs == null or raw_ce == null {
         if raw_ns != null { free(raw_ns) }
         if raw_ne != null { free(raw_ne) }
         if raw_bits != null { free(raw_bits) }
@@ -649,6 +651,8 @@ export function flowc_rt_summary_collect(arena: AstArena, root: i32, src: ptr<u8
         if raw_nc != null { free(raw_nc) }
         if raw_cs != null { free(raw_cs) }
         if raw_ce != null { free(raw_ce) }
+        if raw_ct != null { free(raw_ct) }
+        if raw_cb != null { free(raw_cb) }
         return len
     }
     let ns: ptr<i32> = raw_ns as ptr<i32>
@@ -686,9 +690,9 @@ export function flowc_rt_summary_collect(arena: AstArena, root: i32, src: ptr<u8
     # of this module (its index), or an imported summary (its bits). It is
     # looked up once here. The loop below used to search the module's names
     # and the text of every imported summary on each pass.
-    let call_t: ptr<i32> = malloc((RT_MAX_FN * RT_MAX_CALLS * 4) as i64) as ptr<i32>
-    let call_b: ptr<i32> = malloc((RT_MAX_FN * RT_MAX_CALLS * 4) as i64) as ptr<i32>
-    if call_t != null and call_b != null {
+    let call_t: ptr<i32> = raw_ct as ptr<i32>
+    let call_b: ptr<i32> = raw_cb as ptr<i32>
+    if nfn > 0 {
         let mut ri: i32 = 0
         while ri < nfn {
             let rs: ptr<i32> = call_s + (ri * RT_MAX_CALLS)
@@ -715,7 +719,7 @@ export function flowc_rt_summary_collect(arena: AstArena, root: i32, src: ptr<u8
     }
     let mut changed: i32 = 1
     let mut guard: i32 = 0
-    while call_t != null and call_b != null and changed == 1 and guard < 5 * nfn + 1 {
+    while changed == 1 and guard < 5 * nfn + 1 {
         changed = 0
         guard = guard + 1
         let mut i: i32 = 0
@@ -757,8 +761,8 @@ export function flowc_rt_summary_collect(arena: AstArena, root: i32, src: ptr<u8
     free(raw_nc)
     free(raw_cs)
     free(raw_ce)
-    if call_t != null { free(call_t as ptr<u8>) }
-    if call_b != null { free(call_b as ptr<u8>) }
+    free(raw_ct)
+    free(raw_cb)
     return n
 }
 
