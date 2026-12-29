@@ -74,7 +74,7 @@ struct ImgJpeg {
     len: i64,
     pos: i64,
     # Entropy bit reader: bits are kept at the top of `code_buffer`.
-    code_buffer: u32,
+    code_buffer: u64,
     code_bits: i32,
     marker: i32,
     nomore: i32,
@@ -246,11 +246,27 @@ function img_jpg_build_fast_ac(j: ptr<ImgJpeg>, ha: i64) -> void {
 # Tops up the bit buffer. At a marker, or past the end of the input, zero
 # bits are supplied.
 function img_jpg_grow(j: ptr<ImgJpeg>) -> void {
+    # Eight bytes with no 0xFF among them hold no marker and no stuffed
+    # zero: every whole byte that fits goes in at once.
+    if j[0].nomore == 0 and j[0].pos + 8 <= j[0].len {
+        let s: ptr<u8> = j[0].src + j[0].pos
+        let w: u64 = ((s[0] as u64) << 56) | ((s[1] as u64) << 48) | ((s[2] as u64) << 40) | ((s[3] as u64) << 32) | ((s[4] as u64) << 24) | ((s[5] as u64) << 16) | ((s[6] as u64) << 8) | (s[7] as u64)
+        let x: u64 = w ^ 0xFFFFFFFFFFFFFFFF
+        if ((x - 0x0101010101010101) & w & 0x8080808080808080) == 0 {
+            let bits: i32 = j[0].code_bits
+            let take: i32 = (64 - bits) >> 3
+            let keep: u64 = 0xFFFFFFFFFFFFFFFF << ((64 - bits - take * 8) as u64)
+            j[0].code_buffer = j[0].code_buffer | ((w >> (bits as u64)) & keep)
+            j[0].code_bits = bits + take * 8
+            j[0].pos = j[0].pos + (take as i64)
+            return
+        }
+    }
     let mut more: bool = true
     while more {
-        let mut b: u32 = 0
+        let mut b: u64 = 0
         if j[0].nomore == 0 {
-            b = img_jpg_get8(j) as u32
+            b = img_jpg_get8(j) as u64
         }
         if b == 0xff {
             let mut c: i32 = img_jpg_get8(j)
@@ -263,9 +279,9 @@ function img_jpg_grow(j: ptr<ImgJpeg>) -> void {
                 return
             }
         }
-        j[0].code_buffer = j[0].code_buffer | (b << (24 - j[0].code_bits))
+        j[0].code_buffer = j[0].code_buffer | (b << ((56 - j[0].code_bits) as u64))
         j[0].code_bits = j[0].code_bits + 8
-        more = j[0].code_bits <= 24
+        more = j[0].code_bits <= 56
     }
 }
 
@@ -276,18 +292,18 @@ function img_jpg_huff(j: ptr<ImgJpeg>, t: i64) -> i32 {
     if j[0].code_bits < 16 {
         img_jpg_grow(j)
     }
-    let buf: u32 = j[0].code_buffer
-    let k: i64 = j[0].hfast[t * 512 + ((buf >> 23) as i64)] as i64
+    let buf: u64 = j[0].code_buffer
+    let k: i64 = j[0].hfast[t * 512 + ((buf >> 55) as i64)] as i64
     if k < 255 {
         let s: i32 = j[0].hsize[t * 260 + k] as i32
         if s > j[0].code_bits {
             return -1
         }
-        j[0].code_buffer = buf << s
+        j[0].code_buffer = buf << (s as u64)
         j[0].code_bits = j[0].code_bits - s
         return j[0].hval[t * 256 + k] as i32
     }
-    let temp: u32 = buf >> 16
+    let temp: u32 = (buf >> 48) as u32
     let maxcode: ptr<u32> = j[0].maxcode + t * 18
     let mut n: i32 = 10
     while temp >= maxcode[n] {
@@ -300,13 +316,12 @@ function img_jpg_huff(j: ptr<ImgJpeg>, t: i64) -> i32 {
     if n > j[0].code_bits {
         return -1
     }
-    let one: u32 = 1
-    let c: i32 = (((buf >> (32 - n)) & ((one << n) - 1)) as i32) + j[0].delta[t * 18 + (n as i64)]
+    let c: i32 = ((buf >> ((64 - n) as u64)) as i32) + j[0].delta[t * 18 + (n as i64)]
     if c < 0 or c >= 256 {
         return -1
     }
     j[0].code_bits = j[0].code_bits - n
-    j[0].code_buffer = buf << n
+    j[0].code_buffer = buf << (n as u64)
     return j[0].hval[t * 256 + (c as i64)] as i32
 }
 
@@ -319,12 +334,12 @@ function img_jpg_extend(j: ptr<ImgJpeg>, n: i32) -> i32 {
     if j[0].code_bits < n {
         return 0
     }
-    let buf: u32 = j[0].code_buffer
+    let buf: u64 = j[0].code_buffer
     let one: u32 = 1
-    let v: i32 = (buf >> (32 - n)) as i32
-    j[0].code_buffer = buf << n
+    let v: i32 = (buf >> ((64 - n) as u64)) as i32
+    j[0].code_buffer = buf << (n as u64)
     j[0].code_bits = j[0].code_bits - n
-    if (buf >> 31) == 0 {
+    if (buf >> 63) == 0 {
         return v + 1 - ((one << n) as i32)
     }
     return v
@@ -338,10 +353,10 @@ function img_jpg_bits(j: ptr<ImgJpeg>, n: i32) -> i32 {
     if j[0].code_bits < n {
         return 0
     }
-    let buf: u32 = j[0].code_buffer
-    j[0].code_buffer = buf << n
+    let buf: u64 = j[0].code_buffer
+    j[0].code_buffer = buf << (n as u64)
     j[0].code_bits = j[0].code_bits - n
-    return (buf >> (32 - n)) as i32
+    return (buf >> ((64 - n) as u64)) as i32
 }
 
 @always_inline
@@ -352,10 +367,10 @@ function img_jpg_bit(j: ptr<ImgJpeg>) -> bool {
     if j[0].code_bits < 1 {
         return false
     }
-    let buf: u32 = j[0].code_buffer
+    let buf: u64 = j[0].code_buffer
     j[0].code_buffer = buf << 1
     j[0].code_bits = j[0].code_bits - 1
-    return (buf >> 31) != 0
+    return (buf >> 63) != 0
 }
 
 # Adds a DC difference to component `b`'s predictor. False when the sum
@@ -410,14 +425,14 @@ function img_jpg_block(j: ptr<ImgJpeg>, data: ptr<i16>, hd: i64, ha: i64, b: i64
         if j[0].code_bits < 16 {
             img_jpg_grow(j)
         }
-        let r: i32 = fac[(j[0].code_buffer >> 23) as i64] as i32
+        let r: i32 = fac[(j[0].code_buffer >> 55) as i64] as i32
         if r != 0 {
             k = k + (((r >> 4) & 15) as i64)
             let s: i32 = r & 15
             if s > j[0].code_bits {
                 return false
             }
-            j[0].code_buffer = j[0].code_buffer << s
+            j[0].code_buffer = j[0].code_buffer << (s as u64)
             j[0].code_bits = j[0].code_bits - s
             let z: i64 = zig[k] as i64
             k = k + 1
@@ -527,14 +542,14 @@ function img_jpg_block_prog_ac(j: ptr<ImgJpeg>, data: ptr<i16>, ha: i64) -> bool
             if j[0].code_bits < 16 {
                 img_jpg_grow(j)
             }
-            let r: i32 = fac[(j[0].code_buffer >> 23) as i64] as i32
+            let r: i32 = fac[(j[0].code_buffer >> 55) as i64] as i32
             if r != 0 {
                 k = k + (((r >> 4) & 15) as i64)
                 let s: i32 = r & 15
                 if s > j[0].code_bits {
                     return false
                 }
-                j[0].code_buffer = j[0].code_buffer << s
+                j[0].code_buffer = j[0].code_buffer << (s as u64)
                 j[0].code_bits = j[0].code_bits - s
                 let z: i64 = zig[k] as i64
                 k = k + 1
