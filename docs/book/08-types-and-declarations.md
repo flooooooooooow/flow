@@ -180,18 +180,19 @@ function door_after_one_step() -> i32 {
 ```
 
 The same spelling works for an enum with no payloads, as `Door` shows:
-`Door.Open` is the value `Door { tag: Door_Open }`, a `match` arm is
-`Door.Open => { ... }`, and `x == Door.Open` and `x != Door.Open` compare
-tags. Comparing with a variant that carries no value works for an enum with
+`Door.Open` passed where a `Door` is expected is the value
+`Door { tag: Door_Open }`, a `match` arm is `Door.Open => { ... }`, and
+`x == Door.Open` and `x != Door.Open` compare tags. Comparing with a variant that carries no value works for an enum with
 payloads too: `result == Option.None`.
 
-A plain enum is also a set of integer constants, and `Door.Open` can stand
-for the constant `Door_Open`. Which one it is depends on the file. In a file
-that names `Door` as a type (`d: Door`, `-> Door`, `Option<Door>`), the path
-is the `Door` value. In a file that never does, it is the integer. A file
-that names the type still gets the integer where an integer is meant: after
-`tag:` in `Door { tag: Door.Open }`, as the pattern of a `match` or `choose`
-arm, and in a comparison with a tag, `d.tag == Door.Open`.
+A plain enum is also a set of integer constants, and `Door.Open` is the
+constant `Door_Open`. Where the program asks for a `Door`, the compiler
+writes the value for you: in a `let`, an assignment, a struct field, a
+`return` or an argument whose type is `Door`, and in an argument typed by a
+type parameter that stands for `Door`, as in `Option.Some(Door.Open)` where
+an `Option<Door>` is expected. Everywhere else it stays the integer, so
+`Door { tag: Door.Open }`, `d.tag == Door.Open` and `let n: i32 = Door.Open`
+mean what they did. `d == Door.Open` with `d` of type `Door` compares tags.
 
 A `match` whose scrutinee is a call, as in `door_after_one_step`, runs the
 call once.
@@ -359,6 +360,29 @@ small as they can be. `Action_show` returns `Deposit(1)` or `Lock`, and
 The generated functions call `lib/stdlib/derive.flow`, which the compiler
 imports for a file that derives. Arrays, generic structs and derives written
 in Flow are not supported.
+
+A function named `Type_fn` is reached through the same path, for a struct or
+an enum:
+
+```flow
+struct Vec2 {
+    x: i32,
+    y: i32
+}
+
+function Vec2_new(x: i32, y: i32) -> Vec2 {
+    return Vec2 { x: x, y: y }
+}
+
+function main() -> i32 {
+    let v: Vec2 = Vec2.new(3, 4)
+    return v.x + v.y - 7
+}
+```
+
+`Vec2.new(3, 4)` is the call `Vec2_new(3, 4)`. A method call on a value keeps
+its meaning: `v.len()` is `len(v)`. A file that binds a variable named `Vec2`
+cannot use the path.
 
 ## 8.8 Generics
 
