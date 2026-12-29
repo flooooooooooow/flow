@@ -9322,6 +9322,11 @@ function flowc_cgen_niche_access(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>,
         return 0
     }
     let mut bt: i32 = flowc_cgen_expr_type_node(w, arena, src, arena.nodes[id].a)
+    if bt == AST_NONE {
+        # A `let` with no annotation, such as the local a `match` reads its
+        # scrutinee into: its value gives the type.
+        bt = flowc_cgen_infer_value_type(w, arena, src, arena.nodes[id].a, 0)
+    }
     if bt == AST_NONE or arena.nodes[bt].kind != AST_TYPE {
         return 0
     }
@@ -9610,6 +9615,9 @@ function flowc_cgen_emit_expr_inner(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
         # expression alone does not give it.
         let mut tnv: array<i32, 4> = [0, 0, 0, 0]
         let mut tty: i32 = flowc_cgen_expr_type_node(w, arena, src, arena.nodes[id].a)
+        if tty == AST_NONE {
+            tty = flowc_cgen_infer_value_type(w, arena, src, arena.nodes[id].a, 0)
+        }
         if tty == AST_NONE and w[0].cur_fn != AST_NONE {
             tty = arena.nodes[w[0].cur_fn].b
         }
@@ -18172,6 +18180,21 @@ while item != AST_NONE {
     # precede the structs in Pass 1.
     flowc_cgen_emit_span_typedefs(&w, arena, src, 1)
 
+    # Pass 0.98: type aliases over a primitive type. A struct in Pass 1 may
+    # hold a generic struct at such a type (`Option<Month>`), which is
+    # defined ahead of it and names the alias.
+    item = arena.nodes[root].a
+    while item != AST_NONE {
+        if arena.nodes[item].kind == AST_TYPE_ALIAS and flowc_cgen_prim_of_type(arena, src, arena.nodes[item].a) != FLOWC_PRIM_UNKNOWN {
+            flowc_cgen_puts(&w, "typedef ")
+            flowc_cgen_emit_type(&w, arena, src, arena.nodes[item].a)
+            flowc_cgen_putc(&w, 32)
+            flowc_cgen_put_span(&w, src, arena.nodes[item].name_start, arena.nodes[item].name_end)
+            flowc_cgen_puts(&w, ";\n")
+        }
+        item = arena.nodes[item].next
+    }
+
     # Pass 1: struct typedefs (including export struct)
     # Skip generic structs (b != AST_NONE means type params present).
     # A struct comes after the structs its fields hold by value, as on the
@@ -18224,7 +18247,7 @@ while item != AST_NONE {
     # Pass 1.5: type aliases → typedef BaseType Name;
     item = arena.nodes[root].a
     while item != AST_NONE {
-        if arena.nodes[item].kind == AST_TYPE_ALIAS and arena.nodes[item].a != AST_NONE {
+        if arena.nodes[item].kind == AST_TYPE_ALIAS and arena.nodes[item].a != AST_NONE and flowc_cgen_prim_of_type(arena, src, arena.nodes[item].a) == FLOWC_PRIM_UNKNOWN {
             flowc_cgen_puts(&w, "typedef ")
             flowc_cgen_emit_type(&w, arena, src, arena.nodes[item].a)
             flowc_cgen_putc(&w, 32)
