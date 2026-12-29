@@ -23,7 +23,7 @@ struct MaybeDoor { some: bool, door: Door }
 struct MaybeState { some: bool, state: State }
 
 function no_door() -> MaybeDoor {
-    return MaybeDoor { some: false, door: Door { tag: Door_Shut } }
+    return MaybeDoor { some: false, door: Door { tag: Door.Shut } }
 }
 
 function some_door(tag: i32) -> MaybeDoor {
@@ -32,22 +32,22 @@ function some_door(tag: i32) -> MaybeDoor {
 
 function advance(door: Door, other: Door, interlock: bool) -> MaybeDoor {
     match door.tag {
-        Door_Shut => {
-            if other.tag == Door_Open { return no_door() }
-            return some_door(Door_Cleared)
+        Door.Shut => {
+            if other.tag == Door.Open { return no_door() }
+            return some_door(Door.Cleared)
         }
-        Door_Cleared => {
-            if interlock and other.tag == Door_Open { return no_door() }
-            return some_door(Door_Open)
+        Door.Cleared => {
+            if interlock and other.tag == Door.Open { return no_door() }
+            return some_door(Door.Open)
         }
         default {
-            return some_door(Door_Shut)
+            return some_door(Door.Shut)
         }
     }
 }
 
 function next(m: Airlock, s: State, a: Action) -> MaybeState {
-    if a.tag == Action_Inner {
+    if a.tag == Action.Inner {
         let d: MaybeDoor = advance(s.inner, s.outer, m.interlock)
         return MaybeState { some: d.some, state: State { inner: d.door, outer: s.outer } }
     }
@@ -56,13 +56,13 @@ function next(m: Airlock, s: State, a: Action) -> MaybeState {
 }
 
 function action_name(a: i32) -> string {
-    return if a == Action_Inner { "inner" } else { "outer" }
+    return if a == Action.Inner { "inner" } else { "outer" }
 }
 
 function door_name(d: Door) -> string {
     match d.tag {
-        Door_Shut => { return "shut" }
-        Door_Cleared => { return "cleared" }
+        Door.Shut => { return "shut" }
+        Door.Cleared => { return "cleared" }
         default { return "open" }
     }
 }
@@ -80,7 +80,7 @@ function decode(code: i64) -> State {
 
 function both_open(code: i64) -> i32 {
     let s: State = decode(code)
-    if s.inner.tag == Door_Open and s.outer.tag == Door_Open {
+    if s.inner.tag == Door.Open and s.outer.tag == Door.Open {
         return 1
     }
     return 0
@@ -94,7 +94,7 @@ function explore(lock: Airlock) -> McReport {
         }
         return 0 - 1
     }
-    let init: State = State { inner: Door { tag: Door_Shut }, outer: Door { tag: Door_Shut } }
+    let init: State = State { inner: Door { tag: Door.Shut }, outer: Door { tag: Door.Shut } }
     return mc_explore(encode(init), 2, 9, step, both_open)
 }
 
@@ -112,7 +112,7 @@ function main() -> i32 {
     if unsafe.trace_len != 4 { return 4 }
     if both_open(unsafe.broken_state) != 1 { return 5 }
     println("interlock off: both open after " + unsafe.trace_len + " steps")
-    let mut s: State = State { inner: Door { tag: Door_Shut }, outer: Door { tag: Door_Shut } }
+    let mut s: State = State { inner: Door { tag: Door.Shut }, outer: Door { tag: Door.Shut } }
     let mut i: i32 = 0
     while i < unsafe.trace_len {
         let a: i32 = unsafe.trace[i]

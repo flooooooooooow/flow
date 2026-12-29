@@ -16,12 +16,12 @@ struct Vault { balance: u64, locked: bool }
 
 function apply(v: ptr<Vault>, action: Action) -> void {
     match action.kind.tag {
-        ActionKind_Deposit => {
+        ActionKind.Deposit => {
             if !v.locked {
                 v.balance = v.balance + (action.amount as u64)
             }
         }
-        ActionKind_Withdraw => {
+        ActionKind.Withdraw => {
             # The missing lock check.
             let n: u64 = action.amount as u64
             if v.balance >= n {
@@ -39,7 +39,7 @@ function apply(v: ptr<Vault>, action: Action) -> void {
 function draw_action(random: ptr<Tape>) -> Action {
     let kind: i32 = tape_pick(random, 3) as i32
     let mut amount: u8 = 0
-    if kind != ActionKind_Lock {
+    if kind != ActionKind.Lock {
         amount = tape_pick(random, 256) as u8
     }
     return Action { kind: ActionKind { tag: kind }, amount: amount }
@@ -63,8 +63,8 @@ function locked_balance_never_decreases(random: ptr<Tape>) -> bool {
 
 function show(a: Action) -> string {
     match a.kind.tag {
-        ActionKind_Deposit => { return "deposit " + (a.amount as i32) }
-        ActionKind_Withdraw => { return "withdraw " + (a.amount as i32) }
+        ActionKind.Deposit => { return "deposit " + (a.amount as i32) }
+        ActionKind.Withdraw => { return "withdraw " + (a.amount as i32) }
         default { return "lock" }
     }
 }
@@ -85,9 +85,9 @@ function main() -> i32 {
     println("  " + show(a))
     println("  " + show(b))
     println("  " + show(c))
-    if a.kind.tag != ActionKind_Deposit or a.amount != 1 { return 3 }
-    if b.kind.tag != ActionKind_Lock { return 4 }
-    if c.kind.tag != ActionKind_Withdraw or c.amount != 1 { return 5 }
+    if a.kind.tag != ActionKind.Deposit or a.amount != 1 { return 3 }
+    if b.kind.tag != ActionKind.Lock { return 4 }
+    if c.kind.tag != ActionKind.Withdraw or c.amount != 1 { return 5 }
 
     # The shrunk input still breaks the property.
     random.pos = 0
