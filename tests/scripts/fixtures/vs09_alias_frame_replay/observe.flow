@@ -1,0 +1,21 @@
+extern {
+    function flow_export_forward_words(dst: ptr<i32>, src: ptr<i32>, n: i32) -> void
+    function printf(format: string, ...) -> i32
+}
+
+function main() -> i32 {
+    for dst in 1..6 {
+        for src in 1..6 {
+            for n in 0..5 {
+                let mut frame: [i32; 10] = [917, -52, 73, -19, 41, -37, 13, -71, 67, -931]
+                flow_export_forward_words(&frame[dst], &frame[src], n)
+                let _prefix: i32 = printf("%d|%d|%d", dst, src, n)
+                for cell in 0..10 {
+                    let _word: i32 = printf("|%d", frame[cell])
+                }
+                let _newline: i32 = printf("\n")
+            }
+        }
+    }
+    return 0
+}

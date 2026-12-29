@@ -4,7 +4,7 @@
 #   ./flow tool ecosystem layers [--offline]
 #   ./flow tool ecosystem affected NAME... [--offline]
 #   ./flow tool ecosystem build [--flow PATH] [--run] [--offline] [NAME...]
-#   ./flow tool ecosystem propagate [--flow PATH] [--run] [--write] [--offline] [NAME...]
+#   ./flow tool ecosystem propagate [--flow PATH] [--run] [--write] [--push] [--pr] [--offline] [NAME...]
 #
 # tools/ecosystem/registry.txt names each package and its repository. `check`
 # clones each one under build/ecosystem (a shallow clone, refreshed on every
@@ -35,10 +35,14 @@
 # it builds and old spellings remain, and `broken` when a program fails. The
 # command stops after the first layer with a broken package. --write applies
 # the edits to the clones under <cache> before the build, so the build proves
-# the rewritten text. Those edits stay in the working tree of each clone: the
-# command makes no commit, pushes nothing, opens no pull request and creates
-# no tag, and the next run without --offline resets the clones. Merging in a
-# package repository and tagging its release are steps for a person (#2186).
+# the rewritten text. Those edits stay in the working tree of each clone, and
+# the next run without --offline resets the clones. --push (with --write)
+# commits the edits of each package that builds on the branch
+# `chore/path-spelling` of its clone and pushes that branch to the package's
+# repository. --pr does the same and opens a pull request for the branch with
+# `gh`. A package is then `pushed` or `opened`. The command never merges and
+# creates no tag: an agent or a person merges the pull request and tags the
+# release (#2186), and the version of a spelling-only release is not decided.
 # What path_migrate printed for a package is in <cache>/.migrate.<package>.log.
 #
 # A language change is propagated layer by layer. That is only safe when each
@@ -862,9 +866,68 @@ function migrate_count(name: string, functions: bool, write: bool, log: string) 
     return edits + left
 }
 
+const SPELLING_BRANCH: string = "chore/path-spelling"
+const SPELLING_TITLE: string = "chore: write enum variants and type functions with a dot"
+const SPELLING_BODY: string = "Flow reads `Enum.Variant` and `Type.fn(args)` (flooooooooooow/flow#2184).\n\nRewritten by `./flow tool path_migrate`. The test programs of this package compile with the rewritten text."
+
+# One git step of publish_pkg in the clone `dir`. What it printed goes to
+# `log`. Returns its exit status.
+function publish_git(dir: string, log: string, args: ptr<ProcStrs>) -> i32 {
+    let argv: ptr<ProcStrs> = sl_of2("-C", dir)
+    sl_extend(argv, args)
+    let c: ptr<ProcCmd> = git_cmd(argv)
+    cmd_no_stdin(c)
+    let text: string = capture_merged(c)
+    let _a: bool = append_text(log, "== git " + sl_get(args, 0) + "\n" + text + "\n")
+    return last_status()
+}
+
+# Commit the tracked files --write changed in the clone of `name` on
+# SPELLING_BRANCH and push the branch to origin. With `open_pr`, open a pull
+# request for it. Prints `PUSHED` or `OPENED`. Returns 1 when a branch was
+# pushed, 0 when the clone has no change, and -1 when a step failed.
+function publish_pkg(name: string, open_pr: bool, log: string) -> i32 {
+    let dir: string = pkg_dir(name)
+    let st: ptr<ProcStrs> = sl_of3("-C", dir, "status")
+    sl_push2(st, "--porcelain", "--untracked-files=no")
+    let sc: ptr<ProcCmd> = git_cmd(st)
+    cmd_no_stdin(sc)
+    if s_empty(capture(sc)) {
+        return 0
+    }
+    let sw: ptr<ProcStrs> = sl_of3("checkout", "-q", "-B")
+    sl_push(sw, SPELLING_BRANCH)
+    let ci: ptr<ProcStrs> = sl_of3("commit", "-q", "-a")
+    sl_push2(ci, "-m", SPELLING_TITLE)
+    let pu: ptr<ProcStrs> = sl_of3("push", "-q", "origin")
+    sl_push(pu, SPELLING_BRANCH)
+    if publish_git(dir, log, sw) != 0 or publish_git(dir, log, ci) != 0 or publish_git(dir, log, pu) != 0 {
+        return -1
+    }
+    if not open_pr {
+        outln("PUSHED " + name + ": branch " + SPELLING_BRANCH)
+        return 1
+    }
+    let argv: ptr<ProcStrs> = sl_of3("gh", "pr", "create")
+    sl_push2(argv, "--repo", sl_get(URLS, index_of(NAMES, name)))
+    sl_push2(argv, "--head", SPELLING_BRANCH)
+    sl_push2(argv, "--title", SPELLING_TITLE)
+    sl_push2(argv, "--body", SPELLING_BODY)
+    let c: ptr<ProcCmd> = cmd(argv)
+    cmd_no_stdin(c)
+    let url: string = capture(c)
+    let status: i32 = last_status()
+    let _a: bool = append_text(log, "== gh pr create\n" + url + "\n")
+    if status != 0 or s_empty(url) {
+        return -1
+    }
+    outln("OPENED " + name + ": " + url)
+    return 1
+}
+
 # Migrate and build layer by layer. Stops after the first layer with a
 # broken package.
-function propagate_all(flow: string, layer: ptr<ProcStrs>, only: ptr<ProcStrs>, run_too: bool, write: bool) -> i32 {
+function propagate_all(flow: string, layer: ptr<ProcStrs>, only: ptr<ProcStrs>, run_too: bool, write: bool, push: bool, open_pr: bool) -> i32 {
     let total: array<i32, 1> = [0]
     let mut packages: i32 = 0
     let mut pending: i32 = 0
@@ -889,7 +952,16 @@ function propagate_all(flow: string, layer: ptr<ProcStrs>, only: ptr<ProcStrs>, 
                     pending = pending + 1
                     outln("PENDING " + name + ": " + s_itoa(names) + " names, " + s_itoa(calls) + " calls in the old spelling")
                 } else {
-                    outln("CURRENT " + name)
+                    let mut published: i32 = 0
+                    if push {
+                        published = publish_pkg(name, open_pr, log)
+                    }
+                    if published < 0 {
+                        outln("FAIL " + name + ": the rewrite was not published, see " + log)
+                        broken = broken + 1
+                    } elif published == 0 {
+                        outln("CURRENT " + name)
+                    }
                 }
             }
             i = i + 1
@@ -908,7 +980,7 @@ function propagate_all(flow: string, layer: ptr<ProcStrs>, only: ptr<ProcStrs>, 
 }
 
 function usage() {
-    errln("usage: ./flow tool ecosystem check|layers|affected NAME...|build [--flow PATH] [--run] [NAME...] [--offline]|propagate [--flow PATH] [--run] [--write] [NAME...] [--offline]")
+    errln("usage: ./flow tool ecosystem check|layers|affected NAME...|build [--flow PATH] [--run] [NAME...] [--offline]|propagate [--flow PATH] [--run] [--write] [--push] [--pr] [NAME...] [--offline]")
     cli_exit(2)
 }
 
@@ -930,6 +1002,8 @@ function main() -> i32 {
     let mut candidate: string = ROOT + "/flow"
     let mut run_too: bool = false
     let mut write: bool = false
+    let mut push: bool = false
+    let mut open_pr: bool = false
     let mut a: i32 = 2
     while a < proc_argc() {
         if s_eq(proc_argv(a), "--offline") {
@@ -941,6 +1015,11 @@ function main() -> i32 {
             run_too = true
         } elif s_eq(command, "propagate") and s_eq(proc_argv(a), "--write") {
             write = true
+        } elif s_eq(command, "propagate") and s_eq(proc_argv(a), "--push") {
+            push = true
+        } elif s_eq(command, "propagate") and s_eq(proc_argv(a), "--pr") {
+            push = true
+            open_pr = true
         } elif (s_eq(command, "affected") or building) and not s_starts(proc_argv(a), "-") {
             sl_push(roots, proc_argv(a))
         } else {
@@ -950,6 +1029,10 @@ function main() -> i32 {
     }
     if s_eq(command, "affected") and sl_len(roots) == 0 {
         usage()
+    }
+    if push and not write {
+        errln("ecosystem: --push and --pr publish what --write rewrote; add --write")
+        cli_exit(2)
     }
     CACHE = env_or("FLOW_ECOSYSTEM_CACHE", ROOT + "/build/ecosystem")
     NAMES = sl_new()
@@ -1040,7 +1123,7 @@ function main() -> i32 {
             only = with_dependents(roots)
         }
         if s_eq(command, "propagate") {
-            return propagate_all(candidate, layer, only, run_too, write)
+            return propagate_all(candidate, layer, only, run_too, write, push, open_pr)
         }
         return build_all(candidate, layer, only, run_too)
     }

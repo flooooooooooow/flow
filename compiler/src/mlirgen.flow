@@ -4159,6 +4159,15 @@ function mlg_sizeof_mt(m: ptr<Mlg>, e: i32) -> i32 {
     if k >= 0 {
         return MT_STRUCT + k
     }
+    # A type alias or a distinct type measures as its base type.
+    let mut ai: i32 = 0
+    while ai < m[0].nal {
+        let al: i32 = m[0].al_node[ai]
+        if mlg_span_eq(m, s, ne, mlg_ns(m, al), mlg_ne(m, al)) == 1 and m[0].arena.nodes[al].a != AST_NONE {
+            return mlg_ft_to_mt(m, m[0].arena.nodes[al].a, e)
+        }
+        ai = ai + 1
+    }
     return MT_NONE
 }
 
