@@ -11,7 +11,7 @@ import "tools/jit/compile.flow"
 import "tools/jit/reload.flow"
 import std.process { ProcCmd, ProcResult, ProcStrs, proc_arg, proc_now_ms }
 
-const POLL_MS: i32 = 100
+const POLL_MS: i32 = 20
 
 struct Watch {
     flow: string,
@@ -91,7 +91,7 @@ function reload(file: string) {
         note(link_error() + ". The program keeps running as it was.")
         return
     }
-    note(path_basename(file) + " reloaded in " + s_itoa((proc_now_ms() - t0) as i32) + " ms")
+    note(path_basename(file) + " reloaded in " + s_itoa((proc_now_ms() - t0) as i32) + " ms, " + s_itoa(changed_functions()) + " of its functions compiled")
 }
 
 function watch_loop(unused: ptr<void>) -> ptr<void> {

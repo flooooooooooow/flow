@@ -1,0 +1,126 @@
+# An orbit that orbits.
+#
+# Blood's `orbit` program parses two options and prints them back. This one
+# takes the same command line and puts the moons in motion.
+#
+#   ./flow run examples/blood/kepler.flow -- -n 3 --rings
+#
+# The `flow` block is the whole model: position evolves as velocity, and
+# velocity evolves as the pull of the planet. The compiler writes the state
+# struct and the RK4 step. Each moon runs until it comes round again, and
+# the program checks the measured numbers against three laws:
+#
+#   the orbit closes: the moon comes back to where it began
+#   energy and angular momentum do not drift
+#   Kepler's third law: period squared over axis cubed is the same constant
+#   for every moon, 4 pi^2 / mu
+
+import "support/orbit_command.flow"
+
+extern {
+    function sqrt(x: f64) -> f64
+    function fabs(x: f64) -> f64
+}
+
+flow Moon {
+    state x  : f64 = 1.0
+    state y  : f64 = 0.0
+    state vx : f64 = 0.0
+    state vy : f64 = 1.0
+    param mu : f64 = 1.0        # gravitational parameter of the planet
+
+    solver { dt 1 ms  method rk4 }
+
+    x evolves as vx
+    y evolves as vy
+    vx evolves as -mu * x / ((x * x + y * y) * sqrt(x * x + y * y))
+    vy evolves as -mu * y / ((x * x + y * y) * sqrt(x * x + y * y))
+}
+
+const PI: f64 = 3.141592653589793
+const MAX_STEPS: i32 = 400000
+
+function energy(m: Moon) -> f64 {
+    return 0.5 * (m.vx * m.vx + m.vy * m.vy) - m.mu / sqrt(m.x * m.x + m.y * m.y)
+}
+
+function angular_momentum(m: Moon) -> f64 {
+    return m.x * m.vy - m.y * m.vx
+}
+
+struct Lap { period: f64, miss: f64, energy_drift: f64, momentum_drift: f64 }
+
+# Start a body at its closest point on an orbit of semi-major axis `a` and
+# run it until it comes round again. The period is measured: it is the time
+# at which the body next crosses the line it started on.
+function lap(a: f64, eccentricity: f64) -> Lap {
+    let mut m: Moon = Moon_new()
+    let near: f64 = a * (1.0 - eccentricity)
+    m.x = near
+    m.y = 0.0
+    m.vx = 0.0
+    m.vy = sqrt(m.mu * (1.0 + eccentricity) / near)
+
+    let dt: f64 = Moon_default_dt()
+    let e0: f64 = energy(m)
+    let l0: f64 = angular_momentum(m)
+    let mut period: f64 = 0.0
+    let mut miss: f64 = 1.0
+    let mut k: i32 = 0
+    while k < MAX_STEPS and period == 0.0 {
+        let y0: f64 = m.y
+        let x0: f64 = m.x
+        Moon_step(&m, dt)
+        k = k + 1
+        if y0 < 0.0 and m.y >= 0.0 {
+            let part: f64 = (0.0 - y0) / (m.y - y0)
+            period = ((k - 1) as f64 + part) * dt
+            miss = fabs(x0 + part * (m.x - x0) - near) / a
+        }
+    }
+    return Lap {
+        period: period,
+        miss: miss,
+        energy_drift: fabs((energy(m) - e0) / e0),
+        momentum_drift: fabs((angular_momentum(m) - l0) / l0)
+    }
+}
+
+function main(argc: i32, argv: ptr<string>) -> i32 {
+    let p: OrbitParse = orbit_parse(&argv[1], argc - 1)
+    if p.status != CLI_OK {
+        println(if p.status == CLI_USAGE { "kepler: " + p.message } else { orbit_help("kepler") })
+        return if p.status == CLI_USAGE { 2 } else { 0 }
+    }
+    let moons: i32 = p.value.moons as i32
+    if moons < 1 or moons > 8 {
+        println("kepler: between 1 and 8 moons")
+        return 2
+    }
+
+    # Kepler's third law: T^2 / a^3 is 4 pi^2 / mu for every moon.
+    let law: f64 = 4.0 * PI * PI
+    let mut n: i32 = 1
+    while n <= moons {
+        let a: f64 = n as f64
+        let r: Lap = lap(a, 0.5)
+        let ratio: f64 = r.period * r.period / (a * a * a)
+        println("moon " + n + ": axis " + a + ", period " + r.period + ", T^2/a^3 " + ratio)
+
+        if r.period == 0.0 { return 10 + n }                # it came round
+        if r.miss > 0.00001 { return 20 + n }               # to where it began
+        if r.energy_drift > 0.0000001 { return 30 + n }
+        if r.momentum_drift > 0.0000001 { return 40 + n }
+        if fabs(ratio / law - 1.0) > 0.00001 { return 50 + n }
+        n = n + 1
+    }
+    if p.value.rings {
+        # A ring particle on a circle at half the first moon's axis.
+        let ring: Lap = lap(0.5, 0.0)
+        let ratio: f64 = ring.period * ring.period / 0.125
+        println("ring:   axis 0.500000, period " + ring.period + ", T^2/a^3 " + ratio)
+        if fabs(ratio / law - 1.0) > 0.00001 { return 60 }
+        if ring.energy_drift > 0.0000001 { return 61 }
+    }
+    return 0
+}

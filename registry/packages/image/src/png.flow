@@ -1,0 +1,634 @@
+# image/png: PNG decoder in Flow (PNG specification, third edition).
+#
+# Decodes every standard colour type and bit depth, with or without Adam7
+# interlacing, to 8-bit RGBA in row order. 16-bit samples keep their high
+# byte. Gamma and colour profile chunks are ignored.
+#
+# Checks made on every file:
+#   - the signature, and the length and CRC-32 of every chunk
+#   - chunk order: IHDR first, PLTE before IDAT, IDAT chunks contiguous, IEND
+#   - the IHDR fields, and an image size limit applied before any allocation
+#   - the zlib stream, including its Adler-32, and its exact inflated size
+#   - the filter type of every scanline
+#
+# The decoder keeps no global state, so decodes can run on separate threads.
+
+import .bytes { img_alloc, img_alloc_raw, img_free, img_copy, img_be32, img_le32, img_put_le32, img_crc32_table, img_crc32, IMG_CRC_TABLE_BYTES }
+import .inflate { img_inflate_zlib }
+
+# Results. These match the codes of the package's native decoders.
+export const IMG_OK: i32 = 0
+export const IMG_ERR_ARGS: i32 = 1
+export const IMG_ERR_DECODE: i32 = 2
+export const IMG_ERR_CAPACITY: i32 = 4
+
+# Largest width or height, and largest pixel count, that will be decoded.
+const IMG_PNG_MAX_SIDE: i64 = 16777216
+const IMG_PNG_MAX_PIXELS: i64 = 268435456
+
+const IMG_PNG_IHDR: u32 = 0x49484452
+const IMG_PNG_PLTE: u32 = 0x504c5445
+const IMG_PNG_TRNS: u32 = 0x74524e53
+const IMG_PNG_IDAT: u32 = 0x49444154
+const IMG_PNG_IEND: u32 = 0x49454e44
+
+struct ImgPng {
+    width: i64,
+    height: i64,
+    depth: i32,
+    ctype: i32,
+    interlace: i32,
+    channels: i32,
+    # Colour key from tRNS for grey and RGB images.
+    has_key: i32,
+    key_r: i32,
+    key_g: i32,
+    key_b: i32,
+    # Total length of the IDAT data, and where the first IDAT chunk starts.
+    idat_len: i64,
+    idat_at: i64
+}
+
+export function img_png_is(bytes: ptr<u8>, len: i64) -> bool {
+    if bytes == null or len < 8 {
+        return false
+    }
+    return bytes[0] == 137 and bytes[1] == 80 and bytes[2] == 78 and bytes[3] == 71
+       and bytes[4] == 13 and bytes[5] == 10 and bytes[6] == 26 and bytes[7] == 10
+}
+
+# Checks the chunk at `at`: it must fit in the input and its CRC must match.
+# Returns the data length, or -1.
+function img_png_chunk(bytes: ptr<u8>, len: i64, at: i64, crc: ptr<u32>) -> i64 {
+    if at + 12 > len {
+        return -1
+    }
+    let n: i64 = img_be32(bytes, at) as i64
+    if n > 2147483647 or at + 12 + n > len {
+        return -1
+    }
+    if img_crc32(crc, bytes, at + 4, n + 4) != img_be32(bytes, at + 8 + n) {
+        return -1
+    }
+    return n
+}
+
+# Reads and validates IHDR, which must be the first chunk.
+function img_png_header(bytes: ptr<u8>, len: i64, crc: ptr<u32>, png: ptr<ImgPng>) -> i32 {
+    if not img_png_is(bytes, len) {
+        return IMG_ERR_DECODE
+    }
+    let n: i64 = img_png_chunk(bytes, len, 8, crc)
+    if n != 13 or img_be32(bytes, 12) != IMG_PNG_IHDR {
+        return IMG_ERR_DECODE
+    }
+    let w: i64 = img_be32(bytes, 16) as i64
+    let h: i64 = img_be32(bytes, 20) as i64
+    let depth: i32 = bytes[24] as i32
+    let ctype: i32 = bytes[25] as i32
+    if w == 0 or h == 0 or w > IMG_PNG_MAX_SIDE or h > IMG_PNG_MAX_SIDE or w * h > IMG_PNG_MAX_PIXELS {
+        return IMG_ERR_DECODE
+    }
+    # Compression method, filter method and interlace method.
+    if bytes[26] != 0 or bytes[27] != 0 or bytes[28] > 1 {
+        return IMG_ERR_DECODE
+    }
+    let mut channels: i32 = 0
+    let mut depth_ok: bool = false
+    if ctype == 0 {
+        channels = 1
+        depth_ok = depth == 1 or depth == 2 or depth == 4 or depth == 8 or depth == 16
+    } elif ctype == 2 {
+        channels = 3
+        depth_ok = depth == 8 or depth == 16
+    } elif ctype == 3 {
+        channels = 1
+        depth_ok = depth == 1 or depth == 2 or depth == 4 or depth == 8
+    } elif ctype == 4 {
+        channels = 2
+        depth_ok = depth == 8 or depth == 16
+    } elif ctype == 6 {
+        channels = 4
+        depth_ok = depth == 8 or depth == 16
+    }
+    if not depth_ok {
+        return IMG_ERR_DECODE
+    }
+    png[0].width = w
+    png[0].height = h
+    png[0].depth = depth
+    png[0].ctype = ctype
+    png[0].interlace = bytes[28] as i32
+    png[0].channels = channels
+    return IMG_OK
+}
+
+# Walks the chunks after IHDR. Fills the palette (256 RGBA entries, opaque
+# black by default), the colour key and the IDAT totals.
+function img_png_scan(bytes: ptr<u8>, len: i64, crc: ptr<u32>, png: ptr<ImgPng>, pal: ptr<u8>) -> i32 {
+    let mut i: i32 = 0
+    while i < 256 {
+        pal[i * 4 + 3] = 255
+        i = i + 1
+    }
+    let mut at: i64 = 33
+    let mut seen_plte: bool = false
+    let mut seen_idat: bool = false
+    let mut idat_over: bool = false
+    let mut seen_end: bool = false
+    while not seen_end {
+        let n: i64 = img_png_chunk(bytes, len, at, crc)
+        if n < 0 {
+            return IMG_ERR_DECODE
+        }
+        let tag: u32 = img_be32(bytes, at + 4)
+        let data: i64 = at + 8
+        if tag == IMG_PNG_IDAT {
+            if idat_over {
+                return IMG_ERR_DECODE
+            }
+            if not seen_idat {
+                png[0].idat_at = at
+                seen_idat = true
+            }
+            png[0].idat_len = png[0].idat_len + n
+        } else {
+            if seen_idat {
+                idat_over = true
+            }
+            if tag == IMG_PNG_IEND {
+                seen_end = true
+            } elif tag == IMG_PNG_IHDR {
+                return IMG_ERR_DECODE
+            } elif tag == IMG_PNG_PLTE {
+                if seen_plte or seen_idat or n == 0 or n > 768 or (n % 3) != 0 {
+                    return IMG_ERR_DECODE
+                }
+                if png[0].ctype == 0 or png[0].ctype == 4 {
+                    return IMG_ERR_DECODE
+                }
+                seen_plte = true
+                let count: i64 = n / 3
+                let mut k: i64 = 0
+                while k < count {
+                    pal[k * 4] = bytes[data + k * 3]
+                    pal[k * 4 + 1] = bytes[data + k * 3 + 1]
+                    pal[k * 4 + 2] = bytes[data + k * 3 + 2]
+                    k = k + 1
+                }
+            } elif tag == IMG_PNG_TRNS {
+                if seen_idat {
+                    return IMG_ERR_DECODE
+                }
+                if png[0].ctype == 3 {
+                    if not seen_plte or n > 256 {
+                        return IMG_ERR_DECODE
+                    }
+                    let mut k: i64 = 0
+                    while k < n {
+                        pal[k * 4 + 3] = bytes[data + k]
+                        k = k + 1
+                    }
+                } elif png[0].ctype == 0 {
+                    if n != 2 {
+                        return IMG_ERR_DECODE
+                    }
+                    png[0].has_key = 1
+                    png[0].key_r = ((bytes[data] as i32) << 8) | (bytes[data + 1] as i32)
+                } elif png[0].ctype == 2 {
+                    if n != 6 {
+                        return IMG_ERR_DECODE
+                    }
+                    png[0].has_key = 1
+                    png[0].key_r = ((bytes[data] as i32) << 8) | (bytes[data + 1] as i32)
+                    png[0].key_g = ((bytes[data + 2] as i32) << 8) | (bytes[data + 3] as i32)
+                    png[0].key_b = ((bytes[data + 4] as i32) << 8) | (bytes[data + 5] as i32)
+                }
+            } elif (tag & 0x20000000) == 0 {
+                # A critical chunk this decoder does not know.
+                return IMG_ERR_DECODE
+            }
+        }
+        at = at + 12 + n
+    }
+    if not seen_idat {
+        return IMG_ERR_DECODE
+    }
+    if png[0].ctype == 3 and not seen_plte {
+        return IMG_ERR_DECODE
+    }
+    return IMG_OK
+}
+
+# Bytes in one scanline of `w` pixels, without the filter byte.
+function img_png_row_bytes(png: ptr<ImgPng>, w: i64) -> i64 {
+    let bits: i64 = (png[0].depth * png[0].channels) as i64
+    return (w * bits + 7) / 8
+}
+
+# Size of pass `p` along one axis. Pass 7 is the whole image.
+function img_png_pass_size(full: i64, start: i64, step: i64) -> i64 {
+    if full <= start {
+        return 0
+    }
+    return (full - start + step - 1) / step
+}
+
+# Reverses the scanline filters of `rows` lines starting at `raw[at]`. Each
+# line is one filter byte and `row` data bytes. Returns false on a filter type
+# above 4.
+#
+# The byte to the left of the first pixel and the line above the first line
+# count as zero. Those cases have their own loops, so the main loops carry no
+# per-byte tests.
+function img_png_unfilter(raw: ptr<u8>, at: i64, rows: i64, row: i64, bpp: i64) -> bool {
+    let stride: i64 = row + 1
+    let mut y: i64 = 0
+    while y < rows {
+        let line: i64 = at + y * stride
+        let mut kind: i32 = raw[line] as i32
+        let cur: i64 = line + 1
+        let up: i64 = cur - stride
+        if kind > 4 {
+            return false
+        }
+        let mut i: i64 = 0
+        if y == 0 {
+            # No line above: Up adds nothing, Paeth reduces to Sub, and
+            # Average adds half of the left byte.
+            if kind == 2 {
+                kind = 0
+            } elif kind == 4 {
+                kind = 1
+            } elif kind == 3 {
+                i = bpp
+                while i < row {
+                    raw[cur + i] = ((raw[cur + i] as i32) + ((raw[cur + i - bpp] as i32) >> 1)) as u8
+                    i = i + 1
+                }
+                kind = 0
+            }
+        }
+        if kind == 1 {
+            i = bpp
+            while i < row {
+                raw[cur + i] = ((raw[cur + i] as i32) + (raw[cur + i - bpp] as i32)) as u8
+                i = i + 1
+            }
+        } elif kind == 2 {
+            while i < row {
+                raw[cur + i] = ((raw[cur + i] as i32) + (raw[up + i] as i32)) as u8
+                i = i + 1
+            }
+        } elif kind == 3 {
+            while i < bpp and i < row {
+                raw[cur + i] = ((raw[cur + i] as i32) + ((raw[up + i] as i32) >> 1)) as u8
+                i = i + 1
+            }
+            while i < row {
+                let a: i32 = raw[cur + i - bpp] as i32
+                let b: i32 = raw[up + i] as i32
+                raw[cur + i] = ((raw[cur + i] as i32) + ((a + b) >> 1)) as u8
+                i = i + 1
+            }
+        } elif kind == 4 {
+            # With nothing to the left the Paeth predictor is the byte above.
+            while i < bpp and i < row {
+                raw[cur + i] = ((raw[cur + i] as i32) + (raw[up + i] as i32)) as u8
+                i = i + 1
+            }
+            while i < row {
+                let a: i32 = raw[cur + i - bpp] as i32
+                let b: i32 = raw[up + i] as i32
+                let c: i32 = raw[up + i - bpp] as i32
+                # Paeth predictor: whichever of a, b and c is nearest to
+                # a + b - c, with ties going to a, then b.
+                let p: i32 = a + b - c
+                let mut pa: i32 = p - a
+                let mut pb: i32 = p - b
+                let mut pc: i32 = p - c
+                if pa < 0 {
+                    pa = 0 - pa
+                }
+                if pb < 0 {
+                    pb = 0 - pb
+                }
+                if pc < 0 {
+                    pc = 0 - pc
+                }
+                let mut pred: i32 = c
+                if pa <= pb and pa <= pc {
+                    pred = a
+                } elif pb <= pc {
+                    pred = b
+                }
+                raw[cur + i] = ((raw[cur + i] as i32) + pred) as u8
+                i = i + 1
+            }
+        }
+        y = y + 1
+    }
+    return true
+}
+
+# Sample `index` of the scanline at `raw[at]`, at full bit depth. Samples
+# under 8 bits are packed from the most significant bit down.
+@always_inline
+function img_png_sample(raw: ptr<u8>, at: i64, index: i64, depth: i32) -> i32 {
+    if depth == 8 {
+        return raw[at + index] as i32
+    }
+    if depth == 16 {
+        return ((raw[at + index * 2] as i32) << 8) | (raw[at + index * 2 + 1] as i32)
+    }
+    let bit: i64 = index * (depth as i64)
+    let shift: i32 = 8 - depth - ((bit & 7) as i32)
+    return ((raw[at + (bit >> 3)] as i32) >> shift) & ((1 << depth) - 1)
+}
+
+# Writes one pass to the RGBA output. `pw` by `ph` pixels are read from
+# `raw[at]` and placed at (x0 + x * dx, y0 + y * dy).
+function img_png_expand(png: ptr<ImgPng>, pal: ptr<u8>, raw: ptr<u8>, at: i64, pw: i64, ph: i64,
+                        x0: i64, y0: i64, dx: i64, dy: i64, out: ptr<u8>) -> void {
+    let depth: i32 = png[0].depth
+    let ctype: i32 = png[0].ctype
+    let width: i64 = png[0].width
+    let stride: i64 = img_png_row_bytes(png, pw) + 1
+    # Narrowing to 8 bits: 16-bit samples keep the high byte, and smaller
+    # samples are scaled so that the largest value becomes 255.
+    let mut down: i32 = 0
+    let mut scale: i32 = 1
+    if depth == 16 {
+        down = 8
+    } elif depth == 4 {
+        scale = 17
+    } elif depth == 2 {
+        scale = 85
+    } elif depth == 1 {
+        scale = 255
+    }
+    let has_key: bool = png[0].has_key != 0
+    let key_mask: i32 = (1 << depth) - 1
+    let key_r: i32 = png[0].key_r & key_mask
+    let key_g: i32 = png[0].key_g & key_mask
+    let key_b: i32 = png[0].key_b & key_mask
+
+    let mut y: i64 = 0
+    while y < ph {
+        let row: i64 = at + y * stride + 1
+        let mut o: i64 = ((y0 + y * dy) * width + x0) * 4
+        let step: i64 = dx * 4
+        let mut x: i64 = 0
+        if ctype == 6 and depth == 8 and dx == 1 {
+            img_copy(out + o, raw + row, pw * 4)
+        } elif ctype == 6 and depth == 8 {
+            while x < pw {
+                out[o] = raw[row + x * 4]
+                out[o + 1] = raw[row + x * 4 + 1]
+                out[o + 2] = raw[row + x * 4 + 2]
+                out[o + 3] = raw[row + x * 4 + 3]
+                o = o + step
+                x = x + 1
+            }
+        } elif ctype == 2 and depth == 8 and not has_key {
+            # Four bytes are loaded for each pixel but the last, whose fourth
+            # byte could lie past the end of the data.
+            while x + 1 < pw {
+                img_put_le32(out, o, img_le32(raw, row + x * 3) | 0xff000000)
+                o = o + step
+                x = x + 1
+            }
+            while x < pw {
+                out[o] = raw[row + x * 3]
+                out[o + 1] = raw[row + x * 3 + 1]
+                out[o + 2] = raw[row + x * 3 + 2]
+                out[o + 3] = 255
+                o = o + step
+                x = x + 1
+            }
+        } elif ctype == 3 and depth == 8 {
+            while x < pw {
+                img_put_le32(out, o, img_le32(pal, (raw[row + x] as i64) * 4))
+                o = o + step
+                x = x + 1
+            }
+        } elif ctype == 3 {
+            while x < pw {
+                let e: i64 = (img_png_sample(raw, row, x, depth) as i64) * 4
+                out[o] = pal[e]
+                out[o + 1] = pal[e + 1]
+                out[o + 2] = pal[e + 2]
+                out[o + 3] = pal[e + 3]
+                o = o + step
+                x = x + 1
+            }
+        } elif ctype == 0 {
+            while x < pw {
+                let v: i32 = img_png_sample(raw, row, x, depth)
+                let g: u8 = ((v >> down) * scale) as u8
+                out[o] = g
+                out[o + 1] = g
+                out[o + 2] = g
+                if has_key and v == key_r {
+                    out[o + 3] = 0
+                } else {
+                    out[o + 3] = 255
+                }
+                o = o + step
+                x = x + 1
+            }
+        } elif ctype == 4 {
+            while x < pw {
+                let g: u8 = (img_png_sample(raw, row, x * 2, depth) >> down) as u8
+                out[o] = g
+                out[o + 1] = g
+                out[o + 2] = g
+                out[o + 3] = (img_png_sample(raw, row, x * 2 + 1, depth) >> down) as u8
+                o = o + step
+                x = x + 1
+            }
+        } elif ctype == 2 {
+            while x < pw {
+                let r: i32 = img_png_sample(raw, row, x * 3, depth)
+                let g: i32 = img_png_sample(raw, row, x * 3 + 1, depth)
+                let b: i32 = img_png_sample(raw, row, x * 3 + 2, depth)
+                out[o] = (r >> down) as u8
+                out[o + 1] = (g >> down) as u8
+                out[o + 2] = (b >> down) as u8
+                if has_key and r == key_r and g == key_g and b == key_b {
+                    out[o + 3] = 0
+                } else {
+                    out[o + 3] = 255
+                }
+                o = o + step
+                x = x + 1
+            }
+        } else {
+            # 16-bit RGBA.
+            while x < pw {
+                out[o] = raw[row + x * 8]
+                out[o + 1] = raw[row + x * 8 + 2]
+                out[o + 2] = raw[row + x * 8 + 4]
+                out[o + 3] = raw[row + x * 8 + 6]
+                o = o + step
+                x = x + 1
+            }
+        }
+        y = y + 1
+    }
+}
+
+# Joins the IDAT chunks, inflates them, and writes the pixels. The chunks
+# were already validated by `img_png_scan`.
+function img_png_pixels(bytes: ptr<u8>, png: ptr<ImgPng>, pal: ptr<u8>, out: ptr<u8>) -> i32 {
+    let sx_arr: array<i64, 7> = [0, 4, 0, 2, 0, 1, 0]
+    let sy_arr: array<i64, 7> = [0, 0, 4, 0, 2, 0, 1]
+    let dx_arr: array<i64, 7> = [8, 8, 4, 4, 2, 2, 1]
+    let dy_arr: array<i64, 7> = [8, 8, 8, 4, 4, 2, 2]
+    let sx: ptr<i64> = sx_arr
+    let sy: ptr<i64> = sy_arr
+    let dx: ptr<i64> = dx_arr
+    let dy: ptr<i64> = dy_arr
+
+    let width: i64 = png[0].width
+    let height: i64 = png[0].height
+    let interlaced: bool = png[0].interlace == 1
+
+    # Exact size of the filtered data.
+    let mut raw_len: i64 = 0
+    if interlaced {
+        let mut p: i32 = 0
+        while p < 7 {
+            let pw: i64 = img_png_pass_size(width, sx[p], dx[p])
+            let ph: i64 = img_png_pass_size(height, sy[p], dy[p])
+            if pw > 0 and ph > 0 {
+                raw_len = raw_len + ph * (img_png_row_bytes(png, pw) + 1)
+            }
+            p = p + 1
+        }
+    } else {
+        raw_len = height * (img_png_row_bytes(png, width) + 1)
+    }
+
+    let idat: ptr<u8> = img_alloc_raw(png[0].idat_len)
+    let raw: ptr<u8> = img_alloc_raw(raw_len)
+    if idat == null or raw == null {
+        img_free(idat)
+        img_free(raw)
+        return IMG_ERR_DECODE
+    }
+    let mut at: i64 = png[0].idat_at
+    let mut filled: i64 = 0
+    while filled < png[0].idat_len {
+        let n: i64 = img_be32(bytes, at) as i64
+        img_copy(idat + filled, bytes + (at + 8), n)
+        filled = filled + n
+        at = at + 12 + n
+    }
+
+    let got: i64 = img_inflate_zlib(idat, png[0].idat_len, raw, raw_len)
+    img_free(idat)
+    if got != raw_len {
+        img_free(raw)
+        return IMG_ERR_DECODE
+    }
+
+    let mut bpp: i64 = ((png[0].depth * png[0].channels) as i64) / 8
+    if bpp < 1 {
+        bpp = 1
+    }
+    let mut ok: bool = true
+    if interlaced {
+        let mut pos: i64 = 0
+        let mut p: i32 = 0
+        while p < 7 and ok {
+            let pw: i64 = img_png_pass_size(width, sx[p], dx[p])
+            let ph: i64 = img_png_pass_size(height, sy[p], dy[p])
+            if pw > 0 and ph > 0 {
+                let row: i64 = img_png_row_bytes(png, pw)
+                ok = img_png_unfilter(raw, pos, ph, row, bpp)
+                if ok {
+                    img_png_expand(png, pal, raw, pos, pw, ph, sx[p], sy[p], dx[p], dy[p], out)
+                }
+                pos = pos + ph * (row + 1)
+            }
+            p = p + 1
+        }
+    } else {
+        ok = img_png_unfilter(raw, 0, height, img_png_row_bytes(png, width), bpp)
+        if ok {
+            img_png_expand(png, pal, raw, 0, width, height, 0, 0, 1, 1, out)
+        }
+    }
+    img_free(raw)
+    if not ok {
+        return IMG_ERR_DECODE
+    }
+    return IMG_OK
+}
+
+function img_png_blank() -> ImgPng {
+    return ImgPng {
+        width: 0, height: 0, depth: 0, ctype: 0, interlace: 0, channels: 0,
+        has_key: 0, key_r: 0, key_g: 0, key_b: 0, idat_len: 0, idat_at: 0
+    }
+}
+
+# Reads the size of a PNG without decoding it. Returns IMG_OK and writes
+# `w` and `h`, or returns an error and leaves them alone.
+export function img_png_probe(bytes: ptr<u8>, len: i64, w: ptr<i32>, h: ptr<i32>) -> i32 {
+    if bytes == null or len <= 0 or w == null or h == null {
+        return IMG_ERR_ARGS
+    }
+    let crc: ptr<u32> = img_alloc(IMG_CRC_TABLE_BYTES) as ptr<u32>
+    if crc == null {
+        return IMG_ERR_DECODE
+    }
+    img_crc32_table(crc)
+    let mut png: ImgPng = img_png_blank()
+    let rc: i32 = img_png_header(bytes, len, crc, &png)
+    img_free(crc as ptr<u8>)
+    if rc == IMG_OK {
+        w[0] = png.width as i32
+        h[0] = png.height as i32
+    }
+    return rc
+}
+
+# Decodes a PNG to 8-bit RGBA, `width * height * 4` bytes in row order.
+# Returns IMG_OK and writes `w` and `h`. Returns IMG_ERR_CAPACITY when
+# `out_cap` is too small, and IMG_ERR_DECODE for a file that is not a valid
+# PNG. On an error the contents of `out` are unspecified, and nothing is
+# written past `out_cap`.
+export function img_png_decode(bytes: ptr<u8>, len: i64, w: ptr<i32>, h: ptr<i32>,
+                               out: ptr<u8>, out_cap: i64) -> i32 {
+    if bytes == null or len <= 0 or w == null or h == null or out == null or out_cap <= 0 {
+        return IMG_ERR_ARGS
+    }
+    # One block: the CRC tables and then the palette (256 RGBA entries).
+    let work: ptr<u8> = img_alloc(IMG_CRC_TABLE_BYTES + 1024)
+    if work == null {
+        return IMG_ERR_DECODE
+    }
+    let crc: ptr<u32> = work as ptr<u32>
+    let pal: ptr<u8> = work + IMG_CRC_TABLE_BYTES
+    img_crc32_table(crc)
+
+    let mut png: ImgPng = img_png_blank()
+    let mut rc: i32 = img_png_header(bytes, len, crc, &png)
+    if rc == IMG_OK and png.width * png.height * 4 > out_cap {
+        rc = IMG_ERR_CAPACITY
+    }
+    if rc == IMG_OK {
+        rc = img_png_scan(bytes, len, crc, &png, pal)
+    }
+    if rc == IMG_OK {
+        rc = img_png_pixels(bytes, &png, pal, out)
+    }
+    img_free(work)
+    if rc == IMG_OK {
+        w[0] = png.width as i32
+        h[0] = png.height as i32
+    }
+    return rc
+}
