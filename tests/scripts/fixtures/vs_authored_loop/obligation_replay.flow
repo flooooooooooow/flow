@@ -1,0 +1,86 @@
+import "tests/mlir_commands/typed_increment_certificate_format.flow"
+import "tests/scripts/fixtures/vs_authored_loop/build.flow"
+import "tests/scripts/fixtures/vs_authored_loop/ir.flow"
+import "tests/scripts/fixtures/vs_authored_loop/obligation_build.flow"
+import "tests/scripts/fixtures/vs_authored_loop/source.flow"
+import "tests/scripts/fixtures/vs_authored_loop/trace.flow"
+import "tools/flow_cli/sys.flow"
+import "tools/vs_executable/io.flow"
+import std.process { proc_argc, proc_argv }
+
+function produce(e: ptr<LoopObligationEvidence>, output: string) -> bool {
+    if output == "" || s_ends(output, "/") || exists(output) || is_link(output) { return false }
+    let work: string = mktemp_dir(output + ".XXXXXX")
+    if work == "" { return false }
+    defer rm_rf(work)
+    let mut stages: LoopObligationStages
+    if !loop_obligation_build(e, work, &stages) { return false }
+    let head: string = loop_obligation_header(e, stages)
+    let size: i64 = s_len(head) as i64
+    if size <= 0 || size + LOOP_TRACE_SIZE > LOOP_RECORD_CAP { return false }
+    let rows: ptr<u8> = malloc(size + LOOP_TRACE_SIZE) as ptr<u8>
+    if rows == null { return false }
+    defer free(rows)
+    for i in 0..size { rows[i] = s_byte(head, i as i32) as u8 }
+    loop_candidate_trace(e.core.approved, &rows[size])
+    return write_bytes(work + LOOP_RECEIPT, rows, size + LOOP_TRACE_SIZE) && move_file(work, output)
+}
+
+function replay(e: ptr<LoopObligationEvidence>, evidence: string) -> i32 {
+    let bound: LoopObligationStages = loop_obligation_snapshot(evidence)
+    let receipt: Bytes = snapshot(evidence + LOOP_RECEIPT, LOOP_RECORD_CAP)
+    let head: string = loop_obligation_header(e, bound)
+    let size: i64 = s_len(head) as i64
+    if size <= 0 || receipt.len < size || memcmp(receipt.data, head as ptr<u8>, size) != 0 {
+        return reject("loop obligation evidence identity differed")
+    }
+    let work: string = mktemp_dir_default()
+    if work == "" { return reject("could not create private replay directory") }
+    defer rm_rf(work)
+    let mut fresh: LoopObligationStages
+    if !loop_obligation_build(e, work, &fresh) || !typed_cert_same(fresh.ir.mlir, bound.ir.mlir) ||
+        !typed_cert_same(fresh.ir.llvm, bound.ir.llvm) || !typed_cert_same(fresh.elf, bound.elf) {
+        return reject("fresh compiler artifacts differed")
+    }
+    let inventory_error: string = loop_check_inventory(&e.inventory, bound.inventory, fresh.inventory)
+    if inventory_error != "" { return reject(inventory_error) }
+
+    let symbol: string = e.core.subject.symbol
+    let mut typed: LoopShape
+    let mut llvm: LoopShape
+    if !loop_read_typed(fresh.ir.mlir, symbol, &typed) { return reject("unsupported typed loop or memory slots") }
+    if !loop_read_llvm(fresh.ir.llvm, symbol, &llvm) { return reject("unsupported LLVM loop or memory slots") }
+    let trace: Bytes = Bytes { data: &receipt.data[size], len: receipt.len - size }
+    let error: string = loop_check_trace(e.core.subject.shape, typed, llvm, e.core.approved, trace)
+    if error != "" {
+        if s_starts(error, "receipt") || s_starts(error, "trace") { return reject(error) }
+        outln("refuted: " + error)
+        return 1
+    }
+    let proof_error: string = loop_check_claims(&e.inventory, e.core.approved)
+    if proof_error != "" {
+        outln("refuted: " + proof_error)
+        return 1
+    }
+    let native_error: string = loop_run_i32_driver(fresh.elf, symbol, e.core.approved)
+    if native_error == LOOP_NATIVE_MISMATCH {
+        outln("refuted: " + native_error)
+        return 1
+    }
+    if native_error != "" { return reject(native_error) }
+    outln("replayed: " + symbol + " 256 inputs, 32640 body trips and 32896 header visits at source, typed cf and raw LLVM")
+    outln("observed: " + symbol + " 256 named SysV i32 returns from the exact rebuilt ELF")
+    return 0
+}
+
+function main() -> i32 {
+    if proc_argc() != 6 { return reject("expected produce|replay SOURCE APPROVED_CONTRACT COMPILER EVIDENCE_DIR") }
+    if uname_s() != "Linux" || uname_m() != "x86_64" { return reject("expected native Linux x86-64") }
+    let mode: string = proc_argv(1)
+    if mode != "produce" && mode != "replay" { return reject("expected produce or replay") }
+    let mut evidence: LoopObligationEvidence
+    let setup: string = loop_obligation_evidence(proc_argv(2), proc_argv(3), proc_argv(4), "/proc/self/exe", &evidence)
+    if setup != "" { return reject(setup) }
+    if mode == "replay" { return replay(&evidence, proc_argv(5)) }
+    return if produce(&evidence, proc_argv(5)) { 0 } else { reject("could not produce new loop obligation evidence") }
+}

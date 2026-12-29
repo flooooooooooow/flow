@@ -19,7 +19,7 @@ import .token { TOK_MINUS, TOK_EQEQ, TOK_NE }
 import .parser {
     flowc_parser_new, flowc_parser_free, flowc_parse_program, flowc_parse_patch_paths, flowc_parser_print_error, Parser
 }
-import .fileio { flowc_env_replace, flowc_read_file, flowc_write_file, flowc_src_cap, flowc_ast_cap, flowc_io_exists, flowc_io_mkdir, flowc_io_fopen, flowc_io_fread, flowc_io_fwrite, flowc_io_fclose }
+import .fileio { flowc_io_ftell, flowc_io_fseek, flowc_env_replace, flowc_read_file, flowc_write_file, flowc_src_cap, flowc_ast_cap, flowc_io_exists, flowc_io_mkdir, flowc_io_fopen, flowc_io_fread, flowc_io_fwrite, flowc_io_fclose }
 import .denotation { flowc_den_hash_bytes, flowc_den_mix }
 import .version { FLOWC_VERSION_MAJOR, FLOWC_VERSION_MINOR, FLOWC_VERSION_PATCH }
 import .field_dsl { flowc_field_expand_in_place }
@@ -35,6 +35,10 @@ import .effects { flowc_eff_collect }
 import .strutil { flowc_strdup }
 import .sem_model { Sem, sem_new, sem_add_module }
 import .sem_check { sem_build_module, sem_check_program, sem_report, sem_error_count, sem_fatal_count }
+import .sem_util {
+    sem_ru_open, sem_ru_mode_get, sem_ru_count, sem_ru_out_buf, sem_ru_out_n,
+    SEM_RU_HIT, SEM_RU_MISS, SEM_RU_UNSAFE, SEM_RU_BAD
+}
 import .typecheck {
     TcCtx,
     flowc_tc_init, flowc_tc_free, flowc_tc_reset_module,
@@ -688,6 +692,11 @@ function flowc_append_range_helpers(src: ptr<u8>, n: i32, cap: i32) -> i32 {
 # host's c_generator does (a bare `self` is typed as the implementing type).
 # The rewrite keeps every line where it was: the `impl ... {` header and its
 # closing `}` become blanks, and each method is renamed in place.
+#
+# `impl Type { function f(a: A) -> R { ... } }` declares the associated
+# functions of a type (#2184): each becomes the top-level function `Type_f`,
+# which a caller writes `Type.f(a)`. A bare `self` is typed as `Type` here
+# too.
 
 function flowc_impl_is_ident(c: i32) -> i32 {
     if (c >= 97 and c <= 122) or (c >= 65 and c <= 90) or (c >= 48 and c <= 57) or c == 95 {
@@ -806,15 +815,27 @@ export function flowc_impl_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> i3
         }
         let mut done: i32 = 0
         if bol == 1 and flowc_impl_at_kw(src, i, n, "impl") == 1 {
-            # impl Trait for Type {
+            # impl Trait for Type {   (kind 1)
+            # impl Type {             (kind 2)
             let ts: i32 = flowc_impl_skip_ws(src, i + 4, n)
             let te: i32 = flowc_impl_ident_end(src, ts, n)
             let fs: i32 = flowc_impl_skip_ws(src, te, n)
+            let mut ys: i32 = ts
+            let mut ye: i32 = te
+            let mut lb: i32 = fs
+            let mut kind: i32 = 0
             if te > ts and flowc_impl_at_kw(src, fs, n, "for") == 1 {
-                let ys: i32 = flowc_impl_skip_ws(src, fs + 3, n)
-                let ye: i32 = flowc_impl_ident_end(src, ys, n)
-                let lb: i32 = flowc_impl_skip_ws(src, ye, n)
+                ys = flowc_impl_skip_ws(src, fs + 3, n)
+                ye = flowc_impl_ident_end(src, ys, n)
+                lb = flowc_impl_skip_ws(src, ye, n)
                 if ye > ys and lb < n and src[lb] == 123 {
+                    kind = 1
+                }
+            } elif te > ts and fs < n and src[fs] == 123 {
+                kind = 2
+            }
+            if te > ts {
+                if kind != 0 {
                     # A one-line header becomes the comment `#mpl Trait for
                     # Type {`, same length, which the semantic checker
                     # (sem_check.flow) reads back to know the methods below
@@ -886,14 +907,17 @@ export function flowc_impl_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> i3
                             prev_ident = flowc_impl_is_ident(src[k - 1] as i32)
                         }
                         if depth == 1 and prev_ident == 0 and flowc_impl_at_kw(src, k, n, "function") == 1 {
-                            # function NAME(  ->  function Type_Trait_NAME(
+                            # function NAME(  ->  function Type_Trait_NAME(,
+                            # or function Type_NAME( with no trait.
                             let ns: i32 = flowc_impl_skip_ws(src, k + 8, n)
                             let ne: i32 = flowc_impl_ident_end(src, ns, n)
                             o = flowc_impl_put_span(out, o, cap, src, k, ns)
                             o = flowc_impl_put_span(out, o, cap, src, ys, ye)
                             o = flowc_impl_put(out, o, cap, 95)
-                            o = flowc_impl_put_span(out, o, cap, src, ts, te)
-                            o = flowc_impl_put(out, o, cap, 95)
+                            if kind == 1 {
+                                o = flowc_impl_put_span(out, o, cap, src, ts, te)
+                                o = flowc_impl_put(out, o, cap, 95)
+                            }
                             o = flowc_impl_put_span(out, o, cap, src, ns, ne)
                             k = ne
                             let lp: i32 = flowc_impl_skip_ws(src, k, n)
@@ -2097,6 +2121,59 @@ function mli_admitted(arena: AstArena, src: ptr<u8>, decl: i32, bound: i32, ns: 
     return 0
 }
 
+# 1 when src[ns..ne] spells `<Enum>_<Variant>` for a variant of the AST_ENUM
+# `en`, else 0. The test flowc_ast_enum_of_const makes for each enum.
+function mli_enum_has_const(arena: AstArena, src: ptr<u8>, en: i32, ns: i32, ne: i32) -> i32 {
+    let es: i32 = arena.nodes[en].name_start
+    let el: i32 = arena.nodes[en].name_end - es
+    if ne - ns <= el + 1 or src[ns + el] != 95 {
+        return 0
+    }
+    let mut i: i32 = 0
+    while i < el {
+        if src[ns + i] != src[es + i] {
+            return 0
+        }
+        i = i + 1
+    }
+    let mut v: i32 = arena.nodes[en].a
+    while v != AST_NONE {
+        let vs: i32 = arena.nodes[v].name_start
+        let vl: i32 = arena.nodes[v].name_end - vs
+        if ne - ns == el + 1 + vl {
+            let mut k: i32 = 0
+            let mut vsame: i32 = 1
+            while k < vl and vsame == 1 {
+                if src[ns + el + 1 + k] != src[vs + k] {
+                    vsame = 0
+                }
+                k = k + 1
+            }
+            if vsame == 1 {
+                return 1
+            }
+        }
+        v = arena.nodes[v].next
+    }
+    return 0
+}
+
+# The first enum of `ens` (tree order) with the variant constant
+# src[ns..ne], else AST_NONE: flowc_ast_enum_of_const over a gathered list.
+function mli_enum_of_const(arena: AstArena, src: ptr<u8>, ens: ptr<i32>, nens: i32, ns: i32, ne: i32) -> i32 {
+    if ens == null {
+        return flowc_ast_enum_of_const(arena, src, ns, ne)
+    }
+    let mut k: i32 = 0
+    while k < nens {
+        if mli_enum_has_const(arena, src, ens[k], ns, ne) == 1 {
+            return ens[k]
+        }
+        k = k + 1
+    }
+    return AST_NONE
+}
+
 # 1 when some line declares an enum.
 function mli_has_enum(src: ptr<u8>, n: i32) -> i32 {
     let mut i: i32 = 0
@@ -2205,14 +2282,18 @@ function mli_enum_generic_param(arena: AstArena, src: ptr<u8>, fn: i32, call: i3
     return mli_type_is_enum(arena, src, bound, en)
 }
 
-# The end of expression `e` in the source when it is a name or a field
-# read, the two forms a `.tag` can follow as written. -1 otherwise.
+# The end of expression `e` in the source when it is a name, a field read
+# or a call of a function by name, the forms a `.tag` can follow as
+# written. -1 otherwise.
 function mli_postfix_end(arena: AstArena, e: i32) -> i32 {
     if e == AST_NONE {
         return 0 - 1
     }
     if arena.nodes[e].kind == AST_IDENT or arena.nodes[e].kind == AST_FIELD_ACCESS {
         return arena.nodes[e].name_end
+    }
+    if arena.nodes[e].kind == AST_CALL and arena.nodes[e].b == AST_NONE {
+        return arena.nodes[e].end
     }
     return 0 - 1
 }
@@ -2245,8 +2326,48 @@ function mli_expand_below(src: ptr<u8>, n: i32, cap: i32, bound: i32) -> i32 {
     let mut nedits: i32 = 0
     let mut plen: i32 = 0
     let mut grow: i32 = 0
+    # The generic declarations, gathered once. A literal or a call whose
+    # name is none of theirs needs no search of the whole tree, which made
+    # this pass quadratic in the size of a module.
+    let gen: ptr<i32> = malloc(((arena.len + 1) as i64) * 4) as ptr<i32>
+    let mut ngen: i32 = 0
     let mut i: i32 = 0
+    while gen != null and i < arena.len {
+        if (arena.nodes[i].kind == AST_STRUCT and arena.nodes[i].b != AST_NONE) or (arena.nodes[i].kind == AST_FN and arena.nodes[i].ival > 0 and arena.nodes[i].name_start >= 0) {
+            gen[ngen] = i
+            ngen = ngen + 1
+        }
+        i = i + 1
+    }
+    # The enums, gathered once for the same reason: every identifier is
+    # tested against them below.
+    let ens: ptr<i32> = malloc(((arena.len + 1) as i64) * 4) as ptr<i32>
+    let mut nens: i32 = 0
+    i = 0
+    while ens != null and has_enum == 1 and i < arena.len {
+        if arena.nodes[i].kind == AST_ENUM {
+            ens[nens] = i
+            nens = nens + 1
+        }
+        i = i + 1
+    }
+    i = 0
     while i < arena.len and nedits < MLI_MAX_EDITS {
+        if gen != null and (arena.nodes[i].kind == AST_STRUCT_LIT or arena.nodes[i].kind == AST_CALL) {
+            let want: i32 = if arena.nodes[i].kind == AST_CALL { AST_FN } else { AST_STRUCT }
+            let mut named: i32 = 0
+            let mut g: i32 = 0
+            while g < ngen and named == 0 {
+                if arena.nodes[gen[g]].kind == want and mli_span_eq(src, arena.nodes[i].name_start, arena.nodes[i].name_end, arena.nodes[gen[g]].name_start, arena.nodes[gen[g]].name_end) == 1 {
+                    named = 1
+                }
+                g = g + 1
+            }
+            if named == 0 {
+                i = i + 1
+                continue
+            }
+        }
         if arena.nodes[i].kind == AST_STRUCT_LIT and arena.nodes[i].b == AST_NONE and arena.nodes[i].name_end <= bound {
             let st: i32 = mli_find_struct(arena, src, arena.nodes[i].name_start, arena.nodes[i].name_end)
             if st != AST_NONE and arena.nodes[st].b != AST_NONE and mli_admitted(arena, src, st, bound, arena.nodes[i].name_start, arena.nodes[i].name_end) == 1 {
@@ -2283,7 +2404,7 @@ function mli_expand_below(src: ptr<u8>, n: i32, cap: i32, bound: i32) -> i32 {
         # A variant of an enum with no payloads is an integer constant. Where
         # a value of the enum is asked for, it is written as that value.
         if has_enum == 1 and arena.nodes[i].kind == AST_IDENT and arena.nodes[i].name_end <= bound and nedits + 2 <= MLI_MAX_EDITS {
-            let en: i32 = flowc_ast_enum_of_const(arena, src, arena.nodes[i].name_start, arena.nodes[i].name_end)
+            let en: i32 = mli_enum_of_const(arena, src, ens, nens, arena.nodes[i].name_start, arena.nodes[i].name_end)
             if en != AST_NONE {
                 let fn: i32 = mli_enclosing_fn(arena, arena.nodes[i].start)
                 if mli_enum_expected(arena, src, fn, i, en) == 1 {
@@ -2316,7 +2437,7 @@ function mli_expand_below(src: ptr<u8>, n: i32, cap: i32, bound: i32) -> i32 {
                     konst = arena.nodes[i].a
                 }
                 if value != AST_NONE and konst != AST_NONE and arena.nodes[konst].kind == AST_IDENT {
-                    let en: i32 = flowc_ast_enum_of_const(arena, src, arena.nodes[konst].name_start, arena.nodes[konst].name_end)
+                    let en: i32 = mli_enum_of_const(arena, src, ens, nens, arena.nodes[konst].name_start, arena.nodes[konst].name_end)
                     let at: i32 = mli_postfix_end(arena, value)
                     if en != AST_NONE and at > 0 {
                         let fn: i32 = mli_enclosing_fn(arena, arena.nodes[i].start)
@@ -2339,6 +2460,12 @@ function mli_expand_below(src: ptr<u8>, n: i32, cap: i32, bound: i32) -> i32 {
             }
         }
         i = i + 1
+    }
+    if gen != null {
+        free(gen)
+    }
+    if ens != null {
+        free(ens)
     }
     flowc_parser_free(p)
     let mut result: i32 = n
@@ -3777,8 +3904,10 @@ function flowc_u64_to_hex(v: u64, buf: ptr<u8>) {
 # 3: `Enum.Variant` parses to the variant constant (#2184). A tree cached
 #    by an older flowc holds a field access there.
 # 4: `Type.fn(args)` parses to the call `Type_fn(args)` (#2184).
-# 5: a match arm named `<Enum>__Tag_<Variant>` is a value pattern.
-const FLOWC_AST_CACHE_SCHEMA: i32 = 5
+# 5: `impl Type { function f ... }` declares `Type_f` (#2184). An older
+#    flowc skipped the block.
+# 6: a match arm named `<Enum>__Tag_<Variant>` is a value pattern.
+const FLOWC_AST_CACHE_SCHEMA: i32 = 6
 
 # ASCII "FCAC" as a little-endian i32. Identifies a non-executable record.
 const FLOWC_AST_CACHE_MAGIC: i32 = 1128350534
@@ -4639,11 +4768,99 @@ function flowc_bundle_semcheck(
         sem_build_module(c, m, k == 0)
         i = i + 1
     }
+    let reuse: ptr<u8> = flowc_sem_reuse_open(all_store as string)
     sem_check_program(c)
+    let stale: i32 = flowc_sem_reuse_close(reuse)
     sem_report(c)
-    counts[0] = sem_error_count(c)
-    counts[1] = sem_fatal_count(c)
+    counts[0] = sem_error_count(c) + stale
+    counts[1] = sem_fatal_count(c) + stale
     return 0
+}
+
+# Check reuse (#2377). FLOWC_CHECK_REUSE=1 keeps a record of what the check
+# of each function wrote, in the cache directory beside the parse cache, and
+# on the next run does that again from the record for a function whose key
+# is unchanged. FLOWC_CHECK_REUSE=verify checks every function and compares
+# what it wrote with the stored record; a difference fails the compile. The
+# file is named by the entry path, so one program has one file.
+# Returns the file's path (owned by the caller) or null when reuse is off.
+function flowc_sem_reuse_open(root_path: string) -> ptr<u8> {
+    let v: string = getenv("FLOWC_CHECK_REUSE")
+    if v as ptr<u8> == null {
+        return null
+    }
+    let vp: ptr<u8> = v as ptr<u8>
+    let mut mode: i32 = 0
+    if vp[0] == 49 and vp[1] == 0 {
+        mode = 1
+    }
+    if vp[0] == 118 {
+        mode = 2
+    }
+    if mode == 0 {
+        return null
+    }
+    let file: ptr<u8> = malloc(512)
+    if file == null {
+        return null
+    }
+    let mut n: i32 = flowc_ast_cache_dir(file, 512)
+    # "/" + 16 hex bytes + ".check" + NUL.
+    if n <= 0 or n + 24 > 512 {
+        free(file)
+        return null
+    }
+    let key: u64 = flowc_den_mix(flowc_ast_cache_salt(), flowc_den_hash_bytes(root_path as ptr<u8>, 0, strlen(root_path) as i32))
+    file[n] = 47
+    n = n + 1
+    flowc_u64_to_hex(key, file + n)
+    n = n + 16
+    let _e: i32 = flowc_resolve_copy_cstr(".check", file + n, 512 - n)
+    let mut old: ptr<u8> = null
+    let mut old_len: i32 = 0
+    let fp: ptr<void> = flowc_io_fopen(file as string, "rb")
+    if fp != null {
+        let _s: i32 = flowc_io_fseek(fp, 0, 2)
+        let size: i64 = flowc_io_ftell(fp)
+        let _r: i32 = flowc_io_fseek(fp, 0, 0)
+        if size > 8 and size < 268435456 {
+            old = malloc(size)
+            if old != null {
+                if flowc_io_fread(old, 1, size as i32, fp) == size as i32 {
+                    old_len = size as i32
+                } else {
+                    free(old)
+                    old = null
+                }
+            }
+        }
+        flowc_io_fclose(fp)
+    }
+    sem_ru_open(mode, old, old_len)
+    return file
+}
+
+# Write this run's records (reuse mode), print the counts when asked, and
+# turn reuse off. Returns the number of stored records that verify mode
+# found different from what the check did.
+function flowc_sem_reuse_close(file: ptr<u8>) -> i32 {
+    if file == null {
+        return 0
+    }
+    let stale: i32 = sem_ru_count(SEM_RU_BAD)
+    if sem_ru_mode_get() == 1 and sem_ru_out_buf() != null {
+        let fp: ptr<void> = flowc_io_fopen(file as string, "wb")
+        if fp != null {
+            let _w: i32 = flowc_io_fwrite(sem_ru_out_buf(), 1, sem_ru_out_n(), fp)
+            flowc_io_fclose(fp)
+        }
+    }
+    if getenv("FLOWC_CHECK_REUSE_STATS") as ptr<u8> != null and sem_ru_mode_get() != 0 {
+        printf("check reuse: reused=%d checked=%d unrecorded=%d stale=%d\n", sem_ru_count(SEM_RU_HIT), sem_ru_count(SEM_RU_MISS), sem_ru_count(SEM_RU_UNSAFE), stale)
+    }
+    sem_ru_open(0, null, 0)
+    free(file)
+    return stale
 }
 
 # Strict checking unless FLOWC_LENIENT=1 (the Python host's --lenient).
