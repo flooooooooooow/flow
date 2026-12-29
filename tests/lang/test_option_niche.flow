@@ -43,6 +43,11 @@ function no_month(o: Option<Month>) -> bool {
     return false
 }
 
+function no_byte(o: Option<AnyByte>) -> bool {
+    if o == Option.None { return true }
+    return false
+}
+
 function no_hour(o: Maybe<Hour>) -> bool {
     if o == Maybe.Nothing { return true }
     return false
@@ -87,6 +92,8 @@ function main() -> i32 {
     if sizeof<Booked>() != 1 { return 4 }
     if sizeof<Diary>() != 8 { return 5 }
     # No unused value, or no refinement: the plain layout.
+    let any: Option<AnyByte> = Option.None
+    if no_byte(any) == false { return 8 }
     if sizeof<Option<AnyByte>>() <= 1 { return 6 }
     if sizeof<Option<i32>>() <= 4 { return 7 }
 
