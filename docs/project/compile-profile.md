@@ -64,7 +64,7 @@ A walk that reported an error or a warning, or wrote anything else (a generic in
 
 The records are one file for each entry path, in the cache directory beside the parse cache (`$XDG_CACHE_HOME/flow/ast`, or `~/.cache/flow/ast`).
 
-flowc compiling itself has 3,820 function checks, and all of them are recorded.
+flowc compiling itself has 3,821 function checks, and all of them are recorded.
 
 ## Tier-1 measurement matrix
 
