@@ -3,7 +3,7 @@
 Run the examples with flowc:
 
 ```bash
-./flow run file.flow
+flow run file.flow
 ```
 
 ## 6.1 Forward composition
@@ -146,7 +146,7 @@ Source:
 [`examples/book/06_pipeline_result.flow`](../../examples/book/06_pipeline_result.flow)
 
 ```bash
-./flow run examples/book/06_pipeline_result.flow
+flow run examples/book/06_pipeline_result.flow
 ```
 
 ```text

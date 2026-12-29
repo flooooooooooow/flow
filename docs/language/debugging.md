@@ -4,7 +4,7 @@ Flow does not ship a custom debugger. Use the host debugger on the
 generated C binary. The CLI helper is:
 
 ```bash
-./flow debug path/to/program.flow
+flow debug path/to/program.flow
 ```
 
 ## What `flow debug` does
@@ -24,7 +24,7 @@ Tip printed by the CLI: `(lldb) b main ; run ; bt`.
 ## Minimal LLDB cookbook
 
 ```bash
-./flow debug examples/basics/hello_world.flow
+flow debug examples/basics/hello_world.flow
 ```
 
 Inside LLDB:
@@ -44,7 +44,7 @@ Inside LLDB:
 One-liner without the interactive `flow debug` wrapper:
 
 ```bash
-./flow debug examples/basics/hello_world.flow
+flow debug examples/basics/hello_world.flow
 # or, after a failed auto-launch:
 lldb build/hello_world.debug
 (lldb) b main

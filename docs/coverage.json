@@ -1,7 +1,7 @@
 {
   "_note": [
     "Maps every feature the compiler defines to the page that documents it.",
-    "The feature list is read from the compiler by ./flow tool doc_coverage,",
+    "The feature list is read from the compiler by flow tool doc_coverage,",
     "so it cannot fall behind the implementation. A mapping is only accepted when",
     "the page exists and actually mentions the feature.",
     "Entries under \"exempt\" need a written reason."
@@ -175,6 +175,7 @@
     "stdlib:control": "AI_FLOW_HANDBOOK.md",
     "stdlib:core": "language/math-proof-book.md",
     "stdlib:crypto": "project/runtime-in-flow.md",
+    "stdlib:deflate": "library/stdlib-api.md",
     "stdlib:delay": "library/stdlib-api.md",
     "stdlib:delay_line": "library/stdlib-api.md",
     "stdlib:derive": "library/stdlib-api.md",

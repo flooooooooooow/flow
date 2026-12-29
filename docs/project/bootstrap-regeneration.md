@@ -166,7 +166,7 @@ a Mac that belongs to the maintainers:
 
 ```bash
 ./compiler/scripts/bootstrap_from_c.sh
-env -u FLOWC_IN -u FLOWC_OUT "$(./flow tool compiler/scripts/flowc_host.flow)"
+env -u FLOWC_IN -u FLOWC_OUT "$(flow tool compiler/scripts/flowc_host.flow)"
 ./compiler/scripts/bootstrap_from_c.sh --regen
 shasum -a 256 compiler/bootstrap/flowc_stage_a.c
 ```
