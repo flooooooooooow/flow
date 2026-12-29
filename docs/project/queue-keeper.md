@@ -1,6 +1,6 @@
 # Queue keeper
 
-`./flow tool queue_keeper` reads every open pull request and decides what the
+`flow tool queue_keeper` reads every open pull request and decides what the
 merge queue should do with it. A green pull request is enqueued. A pull
 request that needs work is labelled for an agent or for the owner. The rest
 are left alone until the next run.
@@ -13,10 +13,10 @@ facts with `gh` and carries the decisions out.
 ## Running it
 
 ```bash
-./flow tool queue_keeper --dry-run          # print the decisions, change nothing
-./flow tool queue_keeper                    # decide and act
-./flow tool queue_keeper --status-issue     # also write the table to an issue
-./flow tool queue_keeper --from-file rows.tsv --snapshot-stale true
+flow tool queue_keeper --dry-run          # print the decisions, change nothing
+flow tool queue_keeper                    # decide and act
+flow tool queue_keeper --status-issue     # also write the table to an issue
+flow tool queue_keeper --from-file rows.tsv --snapshot-stale true
 ```
 
 | Flag | Effect |
@@ -131,5 +131,5 @@ The checks for enqueueing, labels, `--dry-run` and `--status-issue` put a
 fake `gh` first on `PATH` and read the calls it logged.
 
 ```bash
-./flow test-scripts queue_keeper
+flow test-scripts queue_keeper
 ```

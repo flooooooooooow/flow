@@ -21,20 +21,20 @@ function canonical_bool_tree(obligation: ptr<BoolObligation>) -> bool {
     while pc < count {
         let inst: BoolInstruction = obligation.instructions[pc]
         let tag: i32 = inst.op.tag
-        if tag != BoolOp_If && inst.otherwise != -1 { return false }
-        if tag == BoolOp_False || tag == BoolOp_True {
+        if tag != BoolOp.If && inst.otherwise != -1 { return false }
+        if tag == BoolOp.False || tag == BoolOp.True {
             if inst.left != -1 || inst.right != -1 { return false }
-        } elif tag == BoolOp_Param {
+        } elif tag == BoolOp.Param {
             if inst.left < 0 || inst.left >= params || inst.right != -1 { return false }
-        } elif tag == BoolOp_Not {
+        } elif tag == BoolOp.Not {
             if depth < 1 || inst.right != -1 { return false }
             if inst.left != roots[depth - 1] { return false }
             depth = depth - 1
-        } elif tag == BoolOp_And || tag == BoolOp_Or || tag == BoolOp_Eq || tag == BoolOp_Ne {
+        } elif tag == BoolOp.And || tag == BoolOp.Or || tag == BoolOp.Eq || tag == BoolOp.Ne {
             if depth < 2 { return false }
             if inst.left != roots[depth - 2] || inst.right != roots[depth - 1] { return false }
             depth = depth - 2
-        } elif tag == BoolOp_If {
+        } elif tag == BoolOp.If {
             if depth < 3 { return false }
             if inst.left != roots[depth - 3] || inst.right != roots[depth - 2] || inst.otherwise != roots[depth - 1] { return false }
             depth = depth - 3
@@ -76,15 +76,15 @@ function evaluate_bool_word(obligation: ptr<BoolObligation>, first: i32, lanes: 
     while pc < obligation.instruction_count {
         let inst: BoolInstruction = obligation.instructions[pc]
         let tag: i32 = inst.op.tag
-        if tag == BoolOp_False { values[pc] = 0 }
-        elif tag == BoolOp_True { values[pc] = mask }
-        elif tag == BoolOp_Param { values[pc] = params[inst.left] }
-        elif tag == BoolOp_Not { values[pc] = ~values[inst.left] & mask }
-        elif tag == BoolOp_And { values[pc] = values[inst.left] & values[inst.right] }
-        elif tag == BoolOp_Or { values[pc] = values[inst.left] | values[inst.right] }
-        elif tag == BoolOp_Eq { values[pc] = ~(values[inst.left] ^ values[inst.right]) & mask }
-        elif tag == BoolOp_Ne { values[pc] = values[inst.left] ^ values[inst.right] }
-        elif tag == BoolOp_If {
+        if tag == BoolOp.False { values[pc] = 0 }
+        elif tag == BoolOp.True { values[pc] = mask }
+        elif tag == BoolOp.Param { values[pc] = params[inst.left] }
+        elif tag == BoolOp.Not { values[pc] = ~values[inst.left] & mask }
+        elif tag == BoolOp.And { values[pc] = values[inst.left] & values[inst.right] }
+        elif tag == BoolOp.Or { values[pc] = values[inst.left] | values[inst.right] }
+        elif tag == BoolOp.Eq { values[pc] = ~(values[inst.left] ^ values[inst.right]) & mask }
+        elif tag == BoolOp.Ne { values[pc] = values[inst.left] ^ values[inst.right] }
+        elif tag == BoolOp.If {
             # Both branches are pure and total in this fragment.
             let condition: u64 = values[inst.left]
             values[pc] = (condition & values[inst.right]) | (~condition & values[inst.otherwise])

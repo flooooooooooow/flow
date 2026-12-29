@@ -3,6 +3,7 @@
 #   ./flow tool ecosystem check [--offline]
 #   ./flow tool ecosystem layers [--offline]
 #   ./flow tool ecosystem affected NAME... [--offline]
+#   ./flow tool ecosystem build [--flow PATH] [--run] [--offline] [NAME...]
 #
 # tools/ecosystem/registry.txt names each package and its repository. `check`
 # clones each one under build/ecosystem (a shallow clone, refreshed on every
@@ -12,6 +13,18 @@
 # the packages that depend on any NAME directly or through other packages:
 # the part of the tree a change to NAME has to be carried through. The clones
 # are refreshed in parallel, FLOW_ECOSYSTEM_JOBS at a time (8 by default).
+#
+# `build` compiles every test program of every package with a candidate Flow
+# and stops at the first layer that breaks. PATH is the `flow` command of the
+# candidate checkout (this checkout's by default). A test program is a
+# `.flow` file under the package's tests/ that declares `main`. With --run
+# each program also runs and has to exit 0. A package with dependencies gets
+# `flow pkg install` first, unless --offline. A directory under tests/ with
+# its own flow.toml is built as a package of its own, from that directory. NAME... limits the build to
+# those packages and the packages that depend on them. The output names
+# packages and counts only: what the candidate printed is in
+# <cache>/.build.<package>.log. One program gets FLOW_ECOSYSTEM_TIMEOUT_MS
+# (600000 by default).
 #
 # A language change is propagated layer by layer. That is only safe when each
 # dependency has one source and one pinned release, so these are the rules:
@@ -33,11 +46,12 @@
 # FLOW_ECOSYSTEM_CACHE=<dir> another clone directory. The test uses both with
 # --offline to check fixture packages.
 #
-# Exit codes: 0 every rule holds, 1 a rule is broken, 2 usage or input error.
+# Exit codes: 0 every rule holds or every program builds, 1 a rule is broken
+# or a layer breaks, 2 usage or input error.
 
 import "tools/flow_cli/sys.flow"
 import "compiler/src/pkg_json.flow"
-import std.process { ProcCmd, ProcStrs, proc_argc, proc_argv, proc_chdir }
+import std.process { ProcCmd, ProcStrs, proc_argc, proc_argv, proc_chdir, proc_timeout_ms }
 
 extern {
     function malloc(size: i64) -> ptr<void>
@@ -577,8 +591,8 @@ function print_layers(layer: ptr<ProcStrs>) {
     }
 }
 
-# Mark every package that depends on a marked package, until none is added.
-function print_affected(layer: ptr<ProcStrs>, roots: ptr<ProcStrs>, all: bool) {
+# Every package that depends on a package in `roots`, with the roots.
+function with_dependents(roots: ptr<ProcStrs>) -> ptr<ProcStrs> {
     let hit: ptr<ProcStrs> = sl_copy(roots)
     let mut changed: bool = true
     while changed {
@@ -592,6 +606,12 @@ function print_affected(layer: ptr<ProcStrs>, roots: ptr<ProcStrs>, all: bool) {
             r = r + 1
         }
     }
+    return hit
+}
+
+# Print, in layer order, the packages downstream of `roots`.
+function print_affected(layer: ptr<ProcStrs>, roots: ptr<ProcStrs>, all: bool) {
+    let hit: ptr<ProcStrs> = with_dependents(roots)
     let mut depth: i32 = 1
     while depth <= sl_len(NAMES) {
         let mut i: i32 = 0
@@ -606,8 +626,167 @@ function print_affected(layer: ptr<ProcStrs>, roots: ptr<ProcStrs>, all: bool) {
     }
 }
 
+# ---------------------------------------------------------------------------
+# build
+# ---------------------------------------------------------------------------
+
+# True when `text` has a line that starts with `function main(`.
+function declares_main(text: string) -> bool {
+    let mut at: i32 = s_find(text, "function main(", 0)
+    while at >= 0 {
+        if at == 0 or s_byte(text, at - 1) == 10 {
+            return true
+        }
+        at = s_find(text, "function main(", at + 1)
+    }
+    return false
+}
+
+# The test programs under `dir`/`base`/`rel`, sorted. A directory with its
+# own flow.toml is a package of its own (a consumer that installs the
+# package it tests): its programs compile from there. `bases` gains the
+# directory each program compiles in, relative to `dir` ("" for `dir`), and
+# `rels` the program's path from that directory. Installed dependencies,
+# build output and hidden directories are left out.
+function collect_programs(dir: string, base: string, rel: string, bases: ptr<ProcStrs>, rels: ptr<ProcStrs>) {
+    let mut here: string = dir
+    if not s_empty(base) {
+        here = here + "/" + base
+    }
+    if not s_empty(rel) {
+        here = here + "/" + rel
+    }
+    let names: ptr<ProcStrs> = list_dir(here)
+    sl_sort(names, false)
+    let mut i: i32 = 0
+    while i < sl_len(names) {
+        let name: string = sl_get(names, i)
+        let mut child: string = name
+        if not s_empty(rel) {
+            child = rel + "/" + name
+        }
+        if is_dir(here + "/" + name) {
+            if not s_starts(name, ".") and not s_eq(name, "flow_packages") and not s_eq(name, "build") {
+                if is_file(here + "/" + name + "/flow.toml") {
+                    let mut nested: string = child
+                    if not s_empty(base) {
+                        nested = base + "/" + child
+                    }
+                    collect_programs(dir, nested, "", bases, rels)
+                } else {
+                    collect_programs(dir, base, child, bases, rels)
+                }
+            }
+        } elif s_ends(name, ".flow") and declares_main(read_text(here + "/" + name)) {
+            sl_push(bases, base)
+            sl_push(rels, child)
+        }
+        i = i + 1
+    }
+}
+
+# Run the candidate in the package directory. Its output goes to the end of
+# the package log under `title`. Returns the exit code.
+function build_step(flow: string, dir: string, log: string, title: string, args: ptr<ProcStrs>) -> i32 {
+    let argv: ptr<ProcStrs> = sl_of1(flow)
+    sl_extend(argv, args)
+    let c: ptr<ProcCmd> = cmd(argv)
+    cmd_cwd(c, dir)
+    cmd_no_stdin(c)
+    proc_timeout_ms(c, s_atoi(env_or("FLOW_ECOSYSTEM_TIMEOUT_MS", "600000"), 600000) as i64)
+    let last: string = log + ".last"
+    let rc: i32 = run_to_file(c, last, true)
+    let _a: bool = append_text(log, "== " + title + " (exit " + s_itoa(rc) + ")\n" + read_text(last) + "\n")
+    rm_f(last)
+    return rc
+}
+
+# Build one package. Returns the number of programs that failed, with a
+# failed install counted as one. `total` gains the programs tried.
+function build_pkg(flow: string, name: string, run_too: bool, total: ptr<i32>) -> i32 {
+    let dir: string = pkg_dir(name)
+    let log: string = CACHE + "/.build." + name + ".log"
+    let _w: bool = write_text(log, "")
+    if dep_count(name) > 0 and not OFFLINE {
+        if build_step(flow, dir, log, "pkg install", sl_of2("pkg", "install")) != 0 {
+            outln("FAIL " + name + ": pkg install")
+            return 1
+        }
+    }
+    let bases: ptr<ProcStrs> = sl_new()
+    let programs: ptr<ProcStrs> = sl_new()
+    if is_dir(dir + "/tests") {
+        collect_programs(dir, "", "tests", bases, programs)
+    }
+    let mut verb: string = "compile"
+    if run_too {
+        verb = "run"
+    }
+    let installed: ptr<ProcStrs> = sl_new()
+    let mut failed: i32 = 0
+    let mut i: i32 = 0
+    while i < sl_len(programs) {
+        let base: string = sl_get(bases, i)
+        let prog: string = sl_get(programs, i)
+        let mut at: string = dir
+        let mut shown: string = prog
+        let mut ready: bool = true
+        if not s_empty(base) {
+            at = dir + "/" + base
+            shown = base + "/" + prog
+            # A nested package installs its own dependencies, once.
+            if not OFFLINE and not sl_has(installed, base) {
+                sl_push(installed, base)
+                if build_step(flow, at, log, "pkg install in " + base, sl_of2("pkg", "install")) != 0 {
+                    sl_push(installed, base + "\x01failed")
+                }
+            }
+            ready = not sl_has(installed, base + "\x01failed")
+        }
+        if not ready or build_step(flow, at, log, verb + " " + shown, sl_of2(verb, prog)) != 0 {
+            failed = failed + 1
+        }
+        i = i + 1
+    }
+    total[0] = total[0] + sl_len(programs)
+    if failed > 0 {
+        outln("FAIL " + name + ": " + s_itoa(failed) + " of " + s_itoa(sl_len(programs)) + " programs")
+    } else {
+        outln("PASS " + name + ": " + s_itoa(sl_len(programs)) + " programs")
+    }
+    return failed
+}
+
+# Build layer by layer and stop after the first layer that breaks.
+function build_all(flow: string, layer: ptr<ProcStrs>, only: ptr<ProcStrs>, run_too: bool) -> i32 {
+    let total: array<i32, 1> = [0]
+    let mut packages: i32 = 0
+    let mut depth: i32 = 1
+    while depth <= sl_len(NAMES) {
+        let mut broken: i32 = 0
+        let mut i: i32 = 0
+        while i < sl_len(NAMES) {
+            let name: string = sl_get(NAMES, i)
+            if s_atoi(sl_get(layer, i), 0) == depth and (sl_len(only) == 0 or sl_has(only, name)) {
+                packages = packages + 1
+                if build_pkg(flow, name, run_too, &total[0] as ptr<i32>) > 0 {
+                    broken = broken + 1
+                }
+            }
+            i = i + 1
+        }
+        if broken > 0 {
+            outln("ecosystem build: layer " + s_itoa(depth) + " breaks in " + s_itoa(broken) + " packages; the layers above were not built")
+            return 1
+        }
+        depth = depth + 1
+    }
+    outln("ecosystem build: " + s_itoa(packages) + " packages, " + s_itoa(total[0]) + " programs, 0 failures")
+    return 0
+}
+
 function usage() {
-    errln("usage: ./flow tool ecosystem check|layers|affected NAME... [--offline]")
+    errln("usage: ./flow tool ecosystem check|layers|affected NAME...|build [--flow PATH] [--run] [NAME...] [--offline]")
     cli_exit(2)
 }
 
@@ -621,15 +800,22 @@ function main() -> i32 {
         usage()
     }
     let command: string = proc_argv(1)
-    if not s_eq(command, "check") and not s_eq(command, "layers") and not s_eq(command, "affected") {
+    if not s_eq(command, "check") and not s_eq(command, "layers") and not s_eq(command, "affected") and not s_eq(command, "build") {
         usage()
     }
     let roots: ptr<ProcStrs> = sl_new()
+    let mut candidate: string = ROOT + "/flow"
+    let mut run_too: bool = false
     let mut a: i32 = 2
     while a < proc_argc() {
         if s_eq(proc_argv(a), "--offline") {
             OFFLINE = true
-        } elif s_eq(command, "affected") and not s_starts(proc_argv(a), "-") {
+        } elif s_eq(command, "build") and s_eq(proc_argv(a), "--flow") and a + 1 < proc_argc() {
+            candidate = abs_file(proc_argv(a + 1))
+            a = a + 1
+        } elif s_eq(command, "build") and s_eq(proc_argv(a), "--run") {
+            run_too = true
+        } elif (s_eq(command, "affected") or s_eq(command, "build")) and not s_starts(proc_argv(a), "-") {
             sl_push(roots, proc_argv(a))
         } else {
             usage()
@@ -705,6 +891,29 @@ function main() -> i32 {
         }
         print_affected(layer, roots, false)
         return 0
+    }
+    if s_eq(command, "build") {
+        if layer == null {
+            errln("ecosystem: the dependencies form a cycle")
+            cli_exit(1)
+        }
+        if not is_exec(candidate) {
+            errln("ecosystem: " + candidate + " is not a flow command")
+            cli_exit(2)
+        }
+        let mut bi: i32 = 0
+        while bi < sl_len(roots) {
+            if index_of(NAMES, sl_get(roots, bi)) < 0 {
+                errln("ecosystem: " + sl_get(roots, bi) + " is not in the registry")
+                cli_exit(2)
+            }
+            bi = bi + 1
+        }
+        let mut only: ptr<ProcStrs> = sl_new()
+        if sl_len(roots) > 0 {
+            only = with_dependents(roots)
+        }
+        return build_all(candidate, layer, only, run_too)
     }
 
     i = 0

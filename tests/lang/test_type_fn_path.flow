@@ -1,0 +1,69 @@
+# `Type.fn(args)` calls the function `Type_fn` (#2184).
+#
+# The path works where the call `Type_fn(args)` works: as a statement, as a
+# value, as an argument and inside another path call. A method call on a
+# value keeps its meaning: `v.len2()` is `len2(v)`. Exit 0 on success.
+
+struct Vec2 {
+    x: i32,
+    y: i32
+}
+
+function Vec2_new(x: i32, y: i32) -> Vec2 {
+    return Vec2 { x: x, y: y }
+}
+
+function Vec2_zero() -> Vec2 {
+    return Vec2 { x: 0, y: 0 }
+}
+
+function Vec2_add(a: Vec2, b: Vec2) -> Vec2 {
+    return Vec2 { x: a.x + b.x, y: a.y + b.y }
+}
+
+function len2(v: Vec2) -> i32 {
+    return v.x * v.x + v.y * v.y
+}
+
+enum Kind { A, B, C }
+
+function Kind_count() -> i32 {
+    return 3
+}
+
+function Kind_next(k: i32) -> i32 {
+    return (k + 1) % Kind.count()
+}
+
+function main() -> i32 {
+    let v: Vec2 = Vec2.new(3, 4)
+    if v.x != 3 or v.y != 4 {
+        return 1
+    }
+    let z: Vec2 = Vec2.zero()
+    if z.x != 0 or z.y != 0 {
+        return 2
+    }
+    let s: Vec2 = Vec2.add(Vec2.new(1, 2), Vec2.new(10, 20))
+    if s.x != 11 or s.y != 22 {
+        return 3
+    }
+    if v.len2() != 25 {
+        return 4
+    }
+    if Vec2.new(1, 1).len2() != 2 {
+        return 5
+    }
+    if Kind.count() != 3 {
+        return 6
+    }
+    if Kind.next(Kind.C) != Kind.A {
+        return 7
+    }
+    # The older spelling still names the same function.
+    let w: Vec2 = Vec2_new(5, 6)
+    if w.x + Vec2.new(5, 6).y != 11 {
+        return 8
+    }
+    return 0
+}
