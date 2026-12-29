@@ -6,6 +6,7 @@ import "tools/vs_counted_sum_x86/vector.flow"
 const MODULE: string = "module {\n"
     + "  func.func private @strlen(!llvm.ptr) -> i64\n"
     + "  func.func private @write(i32, !llvm.ptr, i64) -> i64\n"
+    + "  func.func private @fflush(!llvm.ptr) -> i32\n"
     + "  func.func private @abort() -> ()\n"
     + "  llvm.mlir.global internal constant @str_0(\"flow: \\00\") {addr_space = 0 : i32} : !llvm.array<7 x i8>\n"
     + "  llvm.mlir.global internal constant @str_1(\"\\0A\\00\") {addr_space = 0 : i32} : !llvm.array<2 x i8>\n"
@@ -20,6 +21,8 @@ const MODULE: string = "module {\n"
     + "    %nl = llvm.mlir.addressof @str_1 : !llvm.ptr\n"
     + "    %n1 = arith.constant 1 : i64\n"
     + "    %w2 = func.call @write(%fd, %nl, %n1) : (i32, !llvm.ptr, i64) -> i64\n"
+    + "    %every = llvm.mlir.zero : !llvm.ptr\n"
+    + "    %fl = func.call @fflush(%every) : (!llvm.ptr) -> i32\n"
     + "    func.call @abort() : () -> ()\n"
     + "    func.return\n"
     + "  }\n"
@@ -101,6 +104,7 @@ function typed_checks() -> i32 {
         !rejected("cf.br ^bb0\n    ^bb2", "cf.br ^bb2\n    ^bb2") ||
         !rejected("func.return %22 : i32", "func.return %17 : i32") { return 6 }
     if !rejected("func.call @abort() : () -> ()\n    ", "") ||
+        !rejected("func.call @fflush(%every)", "func.call @fflush(%arg0)") ||
         !rejected("private @strlen(!llvm.ptr) -> i64", "private @strlen(!llvm.ptr) -> i32") ||
         !rejected("array index out of bounds\\00", "changed\\00") ||
         !rejected("func.return %22 : i32", "func.call @abort() : () -> ()\n    func.return %22 : i32") ||
