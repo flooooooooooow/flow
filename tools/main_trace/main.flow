@@ -1,0 +1,362 @@
+# Trace a failed run on main to the merges that can have caused it, written
+# in Flow.
+#
+# The merge queue runs a short set of checks and main runs all of them
+# (.github/workflows/ci.yml). For each job that failed in a run on main, this
+# program finds the newest earlier run on main in which the same job passed.
+# The commits after that run are the suspects. It writes them to an open issue
+# titled "Main is failing: WORKFLOW", and closes the issue when a run passes.
+#
+# A job is compared with its own last pass, so a second failure is traced
+# correctly while an older one is still open. A green run counts as a pass of
+# every job, because it covers all commits since the green run before it. In
+# a red run a job that was skipped is passed over.
+#
+#   ./flow tool main_trace --run ID              trace, and write the issue
+#   ./flow tool main_trace --run ID --dry-run    print the report only
+#
+#   --repo OWNER/NAME    default: $GITHUB_REPOSITORY, then flooooooooooow/flow
+#
+# It needs gh, authenticated. Each fact comes from a `gh api` call whose --jq
+# program prints tab-separated rows, so this program parses no JSON.
+#
+# Exit codes: 0 done, 1 the issue could not be written, 2 usage error, gh
+# missing or the facts could not be read.
+
+import "tools/flow_cli/sys.flow"
+import std.process { ProcCmd, ProcResult, ProcStrs, proc_cmd, proc_arg, proc_args, proc_input, proc_stdin, proc_stdout, proc_stderr, proc_timeout_ms, proc_run, PROC_CAPTURE, PROC_NULL }
+
+const DEFAULT_REPO: string = "flooooooooooow/flow"
+const TITLE: string = "Main is failing: "
+const GH_TIMEOUT_MS: i64 = 120000
+
+# How many earlier runs to read before giving up on finding a pass.
+const LOOK_BACK: i32 = 20
+
+const RUN_JQ: string = "[.conclusion // \"\", .head_sha, .html_url, .workflow_id, .name, .created_at, .event, .head_branch] | @tsv"
+const RUN_FIELDS: i32 = 8
+const JOBS_JQ: string = ".jobs[] | [.name, .conclusion // \"\", .html_url] | @tsv"
+const COMMITS_JQ: string = ".commits[] | [.sha, (.commit.message | split(\"\\n\")[0])] | @tsv"
+
+function usage() {
+    outln("Usage: ./flow tool main_trace --run ID [--repo OWNER/NAME] [--dry-run]")
+    outln("")
+    outln("Trace the failed jobs of a run on main to the merges since each last passed.")
+    outln("")
+    outln("  --run ID             the workflow run to read")
+    outln("  --repo OWNER/NAME    default: $GITHUB_REPOSITORY, then " + DEFAULT_REPO)
+    outln("  --dry-run            print the report, change nothing on GitHub")
+    outln("  --help               this text")
+}
+
+# gh with the given arguments, both streams captured.
+function gh(args: ptr<ProcStrs>, input: string) -> ptr<ProcResult> {
+    let c: ptr<ProcCmd> = proc_cmd("gh")
+    let mut i: i32 = 0
+    while i < sl_len(args) {
+        proc_arg(c, sl_get(args, i))
+        i = i + 1
+    }
+    if s_len(input) > 0 {
+        proc_input(c, input)
+    } else {
+        proc_stdin(c, PROC_NULL)
+    }
+    proc_stdout(c, PROC_CAPTURE)
+    proc_stderr(c, PROC_CAPTURE)
+    proc_timeout_ms(c, GH_TIMEOUT_MS)
+    return proc_run(c)
+}
+
+function gh_ok(r: ptr<ProcResult>) -> bool {
+    return s_len(r.error) == 0 and r.exit_code == 0 and not r.timed_out
+}
+
+# Read `path` through `jq` into `rows`, one line each. False, with a message,
+# when gh fails.
+function api_rows(path: string, jq: string, rows: ptr<ProcStrs>) -> bool {
+    let args: ptr<ProcStrs> = sl_of3("api", "--paginate", path)
+    sl_push2(args, "--jq", jq)
+    let r: ptr<ProcResult> = gh(args, "")
+    if not gh_ok(r) {
+        errln("main_trace: cannot read " + path + ": " + s_chomp_all(r.stderr) + r.error)
+        return false
+    }
+    let lines: ptr<ProcStrs> = s_lines(r.stdout)
+    let mut i: i32 = 0
+    while i < sl_len(lines) {
+        if s_len(sl_get(lines, i)) > 0 {
+            sl_push(rows, sl_get(lines, i))
+        }
+        i = i + 1
+    }
+    return true
+}
+
+function field(row: string, k: i32) -> string {
+    let f: ptr<ProcStrs> = s_split(row, 9)
+    if k >= sl_len(f) {
+        return ""
+    }
+    return sl_get(f, k)
+}
+
+function is_failure(conclusion: string) -> bool {
+    return s_eq(conclusion, "failure") or s_eq(conclusion, "timed_out")
+}
+
+# True when `jobs` has a job called `name` that passed.
+function passed(jobs: ptr<ProcStrs>, name: string) -> bool {
+    let mut i: i32 = 0
+    while i < sl_len(jobs) {
+        if s_eq(field(sl_get(jobs, i), 0), name) {
+            return s_eq(field(sl_get(jobs, i), 1), "success")
+        }
+        i = i + 1
+    }
+    return false
+}
+
+# The open issue with this title, or "". `ok[0]` is false when gh failed.
+function find_issue(repo: string, title: string, ok: ptr<bool>) -> string {
+    let args: ptr<ProcStrs> = sl_of2("issue", "list")
+    sl_push2(args, "--repo", repo)
+    sl_push2(args, "--state", "open")
+    sl_push2(args, "--search", "\"" + title + "\" in:title")
+    sl_push2(args, "--limit", "50")
+    sl_push2(args, "--json", "number,title")
+    sl_push2(args, "--jq", "[.[] | select(.title == \"" + title + "\") | .number] | min // empty")
+    let r: ptr<ProcResult> = gh(args, "")
+    ok[0] = gh_ok(r)
+    if not ok[0] {
+        errln("main_trace: cannot look for the issue: " + s_chomp_all(r.stderr) + r.error)
+        return ""
+    }
+    return s_chomp_all(r.stdout)
+}
+
+function write_issue(repo: string, title: string, body: string) -> bool {
+    let mut ok: bool = false
+    let number: string = find_issue(repo, title, &ok)
+    if not ok {
+        return false
+    }
+    let args: ptr<ProcStrs> = sl_of1("issue")
+    if s_len(number) > 0 {
+        sl_push2(args, "edit", number)
+        sl_push2(args, "--repo", repo)
+    } else {
+        sl_push(args, "create")
+        sl_push2(args, "--repo", repo)
+        sl_push2(args, "--title", title)
+    }
+    sl_push2(args, "--body-file", "-")
+    let r: ptr<ProcResult> = gh(args, body)
+    if not gh_ok(r) {
+        errln("main_trace: cannot write the issue: " + s_chomp_all(r.stderr) + r.error)
+    }
+    return gh_ok(r)
+}
+
+function close_issue(repo: string, title: string, url: string) -> bool {
+    let mut ok: bool = false
+    let number: string = find_issue(repo, title, &ok)
+    if not ok {
+        return false
+    }
+    if s_len(number) == 0 {
+        return true
+    }
+    let args: ptr<ProcStrs> = sl_of3("issue", "close", number)
+    sl_push2(args, "--repo", repo)
+    sl_push2(args, "--comment", "Main passes again: " + url)
+    let r: ptr<ProcResult> = gh(args, "")
+    if not gh_ok(r) {
+        errln("main_trace: cannot close #" + number + ": " + s_chomp_all(r.stderr) + r.error)
+    }
+    return gh_ok(r)
+}
+
+function main() -> i32 {
+    let args: ptr<ProcStrs> = proc_args()
+    let mut repo: string = env_or("GITHUB_REPOSITORY", DEFAULT_REPO)
+    let mut run_id: string = ""
+    let mut dry_run: bool = false
+    let mut a: i32 = 0
+    while a < sl_len(args) {
+        let arg: string = sl_get(args, a)
+        if (s_eq(arg, "--repo") or s_eq(arg, "--run")) and a + 1 >= sl_len(args) {
+            errln("main_trace: " + arg + " needs a value")
+            return 2
+        }
+        if s_eq(arg, "--help") or s_eq(arg, "-h") {
+            usage()
+            return 0
+        } elif s_eq(arg, "--dry-run") {
+            dry_run = true
+        } elif s_eq(arg, "--repo") {
+            a = a + 1
+            repo = sl_get(args, a)
+        } elif s_eq(arg, "--run") {
+            a = a + 1
+            run_id = sl_get(args, a)
+        } else {
+            errln("main_trace: unknown argument " + arg + " (see --help)")
+            return 2
+        }
+        a = a + 1
+    }
+    if s_len(run_id) == 0 or not s_is_digits(run_id) {
+        errln("main_trace: --run takes the number of a workflow run")
+        return 2
+    }
+    if not have("gh") {
+        errln("main_trace: gh is not on PATH")
+        return 2
+    }
+
+    let api: string = "repos/" + repo + "/"
+    let run: ptr<ProcStrs> = sl_new()
+    if not api_rows(api + "actions/runs/" + run_id, RUN_JQ, run) {
+        return 2
+    }
+    if sl_len(run) != 1 or sl_len(s_split(sl_get(run, 0), 9)) != RUN_FIELDS {
+        errln("main_trace: run " + run_id + " has an unexpected form")
+        return 2
+    }
+    let info: string = sl_get(run, 0)
+    let conclusion: string = field(info, 0)
+    let head: string = field(info, 1)
+    let url: string = field(info, 2)
+    let title: string = TITLE + field(info, 4)
+    if not s_eq(field(info, 6), "push") or not s_eq(field(info, 7), "main") {
+        outln("main_trace: run " + run_id + " is not a push to main")
+        return 0
+    }
+    if s_eq(conclusion, "success") {
+        outln("main_trace: " + field(info, 4) + " passed at " + s_slice(head, 0, 9))
+        if not dry_run and not close_issue(repo, title, url) {
+            return 1
+        }
+        return 0
+    }
+    if not is_failure(conclusion) {
+        outln("main_trace: run " + run_id + " ended as " + conclusion + ", nothing to trace")
+        return 0
+    }
+
+    # The failed jobs. The CI job repeats the results of the others.
+    let jobs: ptr<ProcStrs> = sl_new()
+    if not api_rows(api + "actions/runs/" + run_id + "/jobs?per_page=100", JOBS_JQ, jobs) {
+        return 2
+    }
+    let failed: ptr<ProcStrs> = sl_new()
+    let mut i: i32 = 0
+    while i < sl_len(jobs) {
+        let row: string = sl_get(jobs, i)
+        if is_failure(field(row, 1)) and not s_eq(field(row, 0), "CI") {
+            sl_push(failed, row)
+        }
+        i = i + 1
+    }
+
+    # Walk back through the earlier runs until every failed job has a pass.
+    let earlier: ptr<ProcStrs> = sl_new()
+    let runs_path: string = api + "actions/workflows/" + field(info, 3) + "/runs?branch=main&event=push&status=completed&per_page=100"
+    let earlier_jq: string = ".workflow_runs[] | select(.created_at < \"" + field(info, 5) + "\" and (.conclusion == \"success\" or .conclusion == \"failure\")) | [.id, .head_sha, .conclusion] | @tsv"
+    let page: ptr<ProcStrs> = sl_of2("api", runs_path)
+    sl_push2(page, "--jq", earlier_jq)
+    let got: ptr<ProcResult> = gh(page, "")
+    if not gh_ok(got) {
+        errln("main_trace: cannot list the earlier runs: " + s_chomp_all(got.stderr) + got.error)
+        return 2
+    }
+    sl_extend(earlier, s_lines(got.stdout))
+    let mut bases: ptr<ProcStrs> = sl_new()
+    i = 0
+    while i < sl_len(failed) {
+        sl_push(bases, "")
+        i = i + 1
+    }
+    let mut missing: i32 = sl_len(failed)
+    let mut e: i32 = 0
+    while e < sl_len(earlier) and e < LOOK_BACK and missing > 0 {
+        let row: string = sl_get(earlier, e)
+        e = e + 1
+        if s_len(row) == 0 {
+            continue
+        }
+        let green: bool = s_eq(field(row, 2), "success")
+        let then_jobs: ptr<ProcStrs> = sl_new()
+        if not green and not api_rows(api + "actions/runs/" + field(row, 0) + "/jobs?per_page=100", JOBS_JQ, then_jobs) {
+            return 2
+        }
+        let next: ptr<ProcStrs> = sl_new()
+        i = 0
+        while i < sl_len(failed) {
+            let mut base: string = sl_get(bases, i)
+            if s_len(base) == 0 and (green or passed(then_jobs, field(sl_get(failed, i), 0))) {
+                base = field(row, 1)
+                missing = missing - 1
+            }
+            sl_push(next, base)
+            i = i + 1
+        }
+        bases = next
+    }
+
+    # One section for each job.
+    let mut body: string = "The [newest run](" + url + ") on main failed at " + head + ".\n"
+    if sl_len(failed) == 0 {
+        body = body + "\nNo single job is marked as failed. See the run.\n"
+    }
+    let known: ptr<ProcStrs> = sl_new()
+    let lists: ptr<ProcStrs> = sl_new()
+    i = 0
+    while i < sl_len(failed) {
+        let row: string = sl_get(failed, i)
+        let base: string = sl_get(bases, i)
+        body = body + "\n### " + field(row, 0) + "\n\n[Log](" + field(row, 2) + "). "
+        if s_len(base) == 0 {
+            body = body + "No pass found in the last " + s_itoa(e) + " runs on main.\n"
+            i = i + 1
+            continue
+        }
+        let mut text: string = ""
+        let mut k: i32 = 0
+        while k < sl_len(known) {
+            if s_eq(sl_get(known, k), base) {
+                text = sl_get(lists, k)
+            }
+            k = k + 1
+        }
+        if s_len(text) == 0 {
+            let commits: ptr<ProcStrs> = sl_new()
+            if not api_rows(api + "compare/" + base + "..." + head, COMMITS_JQ, commits) {
+                return 2
+            }
+            text = "Last passed at " + s_slice(base, 0, 9) + ". Merged since: " + s_itoa(sl_len(commits)) + ".\n\n"
+            k = 0
+            while k < sl_len(commits) {
+                let c: string = sl_get(commits, k)
+                text = text + "- " + s_slice(field(c, 0), 0, 9) + " " + field(c, 1) + "\n"
+                k = k + 1
+            }
+            sl_push(known, base)
+            sl_push(lists, text)
+        }
+        body = body + text
+        i = i + 1
+    }
+    outln(title)
+    outln("")
+    out(body)
+    let summary: string = env("GITHUB_STEP_SUMMARY")
+    if s_len(summary) > 0 {
+        let _s: bool = append_text(summary, "### " + title + "\n\n" + body)
+    }
+    if not dry_run and not write_issue(repo, title, body) {
+        return 1
+    }
+    return 0
+}
