@@ -148,3 +148,7 @@ The example is defined for nonnegative `n`; negative input would move away from 
 Write `lerp(a, b, t)`, rewrite `pow_i` with `while`, define a policy for negative exponents, and implement `sum_to(n)` both iteratively and recursively.
 
 Next: [Records and fixed arrays](05-records-and-arrays.md).
+
+## Practice
+
+Exercises: [functions](../tutorials/functions.md). See the [exercise map](../tutorials/README.md) for the full sequence.

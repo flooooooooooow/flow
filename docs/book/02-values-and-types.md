@@ -150,3 +150,7 @@ A cast records the point at which representation changes. It does not repair an 
 Convert `68.0` degrees Fahrenheit to Celsius; compute the mean of five fixed readings with one mutable accumulator; write a Boolean expression for values in `[10.0, 20.0)`; and verify the values of `7 / 2`, `7.0 / 2.0`, and `7 % 2`.
 
 Next: [Decisions and repetition](03-decisions-and-repetition.md).
+
+## Practice
+
+Exercises: [strings](../tutorials/strings.md). See the [exercise map](../tutorials/README.md) for the full sequence.

@@ -68,6 +68,9 @@ mutation of the original local does not change the captured snapshot. The C
 backend represents a capturing closure as a function pointer plus an
 environment; escaping environments are copied to heap storage.
 
+A lambda with no parameters is written `|| -> i32 { return 7 }`, and its type
+is `() -> i32`.
+
 ```bash
 ./flow run tests/lang/test_closures.flow
 ```
@@ -271,12 +274,12 @@ An anonymous fork infers its record shape. `choose` selects a branch from
 state and permits the selected result to continue through the pipeline:
 
 ```flow preamble=tests/fixtures/doc_preambles/book-09-values.flow uses=fork-types
-let mode: Mode = Mode { tag: Mode_Double }
+let mode: Mode = Mode { tag: Mode.Double }
 
 let result = input
     |> choose mode.tag {
-        Mode_Double => double,
-        Mode_Triple => triple,
+        Mode.Double => double,
+        Mode.Triple => triple,
     }
     |> normalize
 ```
@@ -297,3 +300,7 @@ Run the complete demonstrations:
 4. Sort an already sorted array and a reversed one, and time both.
 
 Next: [Memory, spans, and lifetime domains](10-memory-and-lifetimes.md).
+
+## Practice
+
+Exercises: [advanced](../tutorials/advanced.md). See the [exercise map](../tutorials/README.md) for the full sequence.

@@ -1,0 +1,7 @@
+# A generic function returns its struct by value. The call names the
+# specialized function.
++ make_i32(9)
++ trio_of_i32(0, 4)
+- make(&m
+- trio_of(&t
+exit 0

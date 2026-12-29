@@ -1,0 +1,237 @@
+# `handle E with H` puts the previous handler back however its block is
+# left: at its end, or by return, break, continue or `?`.
+# Exit 0 on success; a nonzero exit identifies the failing check.
+
+effect Scale {
+    by(n: i32) -> i32,
+}
+
+effect Base {
+    add(n: i32) -> i32,
+}
+
+capability Tens {
+    effect Scale,
+    function by(n: i32) -> i32 {
+        return n * 10
+    }
+}
+
+capability Twos {
+    effect Scale,
+    function by(n: i32) -> i32 {
+        return n * 2
+    }
+}
+
+capability Threes {
+    effect Scale,
+    function by(n: i32) -> i32 {
+        return n * 3
+    }
+}
+
+capability Hundred {
+    effect Base,
+    function add(n: i32) -> i32 {
+        return n + 100
+    }
+}
+
+capability Five {
+    effect Base,
+    function add(n: i32) -> i32 {
+        return n + 5
+    }
+}
+
+struct Result_i32_string {
+    is_ok: bool,
+    value: i32,
+    error: string
+}
+
+struct Pair {
+    a: i64,
+    b: i64,
+    c: i64
+}
+
+let mut seen: i32 = 0
+
+# These reach the handler in force through the dispatch function.
+function scaled(n: i32) -> i32 with Scale {
+    return Scale.by(n)
+}
+
+function based(n: i32) -> i32 with Base {
+    return Base.add(n)
+}
+
+function note(n: i32) -> void with Scale {
+    seen = seen * 1000 + Scale.by(n)
+}
+
+function by_return() -> i32 with Scale {
+    handle Scale with Twos {
+        return scaled(1)
+    }
+}
+
+function by_early_return(n: i32) -> i32 with Scale {
+    handle Scale with Twos {
+        if n > 0 {
+            return scaled(n)
+        }
+    }
+    return scaled(1)
+}
+
+# Two blocks for one effect are left at once.
+function by_nested() -> i32 with Scale {
+    handle Scale with Twos {
+        handle Scale with Threes {
+            return scaled(1)
+        }
+    }
+}
+
+function by_struct() -> Pair with Scale {
+    handle Scale with Twos {
+        return Pair { a: scaled(1) as i64, b: 2, c: 3 }
+    }
+}
+
+function by_void(n: i32) -> void with Scale {
+    handle Scale with Twos {
+        if n > 0 {
+            return
+        }
+        seen = scaled(1)
+    }
+}
+
+function fetch(ok: bool) -> Result_i32_string {
+    return Result_i32_string { is_ok: ok, value: 4, error: "" }
+}
+
+function by_try(ok: bool) -> Result_i32_string with Scale {
+    handle Scale with Twos {
+        let v: i32 = fetch(ok)?
+        return Result_i32_string { is_ok: true, value: scaled(v), error: "" }
+    }
+}
+
+function by_two() -> i32 with Scale, Base {
+    handle Scale, Base with Twos, Five {
+        return scaled(1) + based(1)
+    }
+}
+
+# The inner defer runs under Twos and the outer one under the caller's
+# handler, after the block's handler is gone.
+function with_defers() -> i32 with Scale {
+    defer note(1)
+    handle Scale with Twos {
+        defer note(2)
+        return scaled(3)
+    }
+}
+
+# A lambda's return leaves neither the block nor its defers.
+function with_lambda() -> i32 with Scale {
+    defer note(5)
+    handle Scale with Twos {
+        let twice: (i32) -> i32 = |n: i32| -> i32 { return n + n }
+        return twice(scaled(4))
+    }
+}
+
+function main() -> i32 {
+    handle Scale, Base with Tens, Hundred {
+        if by_return() != 2 or scaled(1) != 10 {
+            return 1
+        }
+        if by_early_return(3) != 6 or scaled(1) != 10 {
+            return 2
+        }
+        if by_early_return(0) != 10 or scaled(1) != 10 {
+            return 3
+        }
+        if by_nested() != 3 or scaled(1) != 10 {
+            return 4
+        }
+        if by_struct().a != 2 or scaled(1) != 10 {
+            return 5
+        }
+        by_void(1)
+        if scaled(1) != 10 {
+            return 6
+        }
+        let bad: Result_i32_string = by_try(false)
+        if bad.is_ok or scaled(1) != 10 {
+            return 7
+        }
+        let good: Result_i32_string = by_try(true)
+        if good.value != 8 or scaled(1) != 10 {
+            return 8
+        }
+        if by_two() != 8 or scaled(1) != 10 or based(1) != 101 {
+            return 9
+        }
+
+        seen = 0
+        if with_defers() != 6 or seen != 4010 {
+            return 10
+        }
+        seen = 0
+        if with_lambda() != 16 or seen != 50 {
+            return 11
+        }
+
+        # break and continue leave the block, and only the block.
+        let mut total: i32 = 0
+        for i in 0..4 {
+            handle Scale with Twos {
+                if i == 1 {
+                    continue
+                }
+                if i == 3 {
+                    break
+                }
+                total = total + scaled(1)
+            }
+            total = total + scaled(1)
+        }
+        if total != 24 or scaled(1) != 10 {
+            return 12
+        }
+        let mut k: i32 = 0
+        while k < 5 {
+            handle Scale with Threes {
+                if k == 2 {
+                    break
+                }
+            }
+            k = k + 1
+        }
+        if k != 2 or scaled(1) != 10 {
+            return 13
+        }
+        # A loop inside the block leaves only the loop.
+        handle Scale with Twos {
+            for j in 0..3 {
+                if j == 1 {
+                    break
+                }
+            }
+            if scaled(1) != 2 {
+                return 14
+            }
+        }
+        if scaled(1) != 10 {
+            return 15
+        }
+    }
+    return 0
+}

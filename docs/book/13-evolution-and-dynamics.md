@@ -282,3 +282,7 @@ For any evolving model, record:
 4. Vary the heat-equation step ratio across the stability boundary.
 
 Next: [Numerics, automatic differentiation, and machine learning](14-numerics-autodiff-and-ml.md).
+
+## Practice
+
+Exercises: [dynamics](../tutorials/dynamics.md), [domains](../tutorials/domains.md). See the [exercise map](../tutorials/README.md) for the full sequence.

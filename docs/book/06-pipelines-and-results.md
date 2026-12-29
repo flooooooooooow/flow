@@ -182,3 +182,7 @@ The checks are explicit. A failed value cannot reach the next operation.
    result exceeds `65535`.
 
 Next: [From update loops to flows](07-from-updates-to-flows.md).
+
+## Practice
+
+Exercises: [pipelines](../tutorials/pipelines.md), [errors](../tutorials/errors.md). See the [exercise map](../tutorials/README.md) for the full sequence.

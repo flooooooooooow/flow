@@ -164,4 +164,4 @@ backprop by hand. Next step on a laptop:
 
 → [ml-on-macbook.md](ml-on-macbook.md): 8×8 digits MLP, parallel SGD, Metal status
 
-Also: [Autodiff guide](../library/autodiff-guide.md) · [`lib/stdlib/autodiff.flow`](../../lib/stdlib/autodiff.flow)
+Also: [Autodiff guide](../library/autodiff.md) · [`lib/stdlib/autodiff.flow`](../../lib/stdlib/autodiff.flow)

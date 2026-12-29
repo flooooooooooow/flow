@@ -186,7 +186,7 @@ function generative_melody(seed: i32) -> f32 {
     let pos: i64 = 0
 
     # Use seed to generate different melodies
-    let scale: array<i32, 7> = scale_pentatonic_major(note_C(4))
+    let scale: array<i32, 5> = scale_pentatonic_major(note_C(4))
 
     # "Random" pattern based on seed
     let degree1: i32 = seed % 5

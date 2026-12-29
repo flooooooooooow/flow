@@ -8,7 +8,9 @@
 #include <time.h>
 #include <stdarg.h>
 #include <sys/stat.h>
+#ifndef FLOWC_SORT
 #include <stdlib.h>
+#endif
 
 typedef struct Token {
   int32_t kind;

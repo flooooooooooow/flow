@@ -131,3 +131,7 @@ The target compiles Flow through C into a CPython extension and wheel. Supported
 Split a program into library and consumer modules; build a re-exporting aggregator; declare one libc function; and create a path dependency whose resolution appears in `flow.lock`.
 
 Next: [Effects and concurrency](12-effects-and-concurrency.md).
+
+## Practice
+
+Exercises: [systems](../tutorials/systems.md). See the [exercise map](../tutorials/README.md) for the full sequence.

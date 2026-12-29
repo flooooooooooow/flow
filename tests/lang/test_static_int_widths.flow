@@ -1,0 +1,49 @@
+# Module statics of every integer width.
+#
+# A static of type i8, i16, u16 or u64 was refused in strict mode: the list
+# of allowed types had i32, i64, u8 and u32 only. Each width holds its full
+# range, wraps like a local of the same type, and works as an array element.
+#
+# Returns 0, or the number of the failing check.
+
+let mut seed: u64 = 0x9E3779B97F4A7C15
+let mut big: u64 = 18446744073709551615
+let mut small: i8 = -128
+let mut mid: i16 = -32768
+let mut word: u16 = 65535
+let mut table: array<u64, 3> = [1, 0x8000000000000000, 18446744073709551615]
+let mut steps: array<i16, 2> = [-300, 300]
+
+function next() -> u64 {
+    seed = seed ^ (seed << 13)
+    seed = seed ^ (seed >> 7)
+    seed = seed ^ (seed << 17)
+    return seed
+}
+
+function main() -> i32 {
+    # A u64 static keeps its top bit: the shift is unsigned.
+    if (seed >> 63) != 1 { return 1 }
+    if big != 0xFFFFFFFFFFFFFFFF { return 2 }
+    big = big + 1
+    if big != 0 { return 3 }
+    let a: u64 = next()
+    let b: u64 = next()
+    if a == b or a == 0 or seed != b { return 4 }
+
+    if small != 0 - 128 { return 10 }
+    small = 127
+    if (small as i32) != 127 { return 11 }
+    if mid != 0 - 32768 { return 12 }
+    mid = 32767
+    if (mid as i32) != 32767 { return 13 }
+    if word != 65535 { return 14 }
+    word = word + 1
+    if word != 0 { return 15 }
+
+    if table[1] != 0x8000000000000000 or (table[2] >> 60) != 15 { return 20 }
+    table[0] = table[0] + table[2]
+    if table[0] != 0 { return 21 }
+    if (steps[0] as i32) + (steps[1] as i32) != 0 { return 22 }
+    return 0
+}

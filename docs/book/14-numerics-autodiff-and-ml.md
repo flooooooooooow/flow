@@ -129,3 +129,7 @@ Validation belongs in the example: objective reduction, held-out accuracy, gradi
 Compare a dual derivative with a centred finite difference, measure an LU residual, construct a case where relative tolerance matters, and train the XOR model while recording its objective and classification result.
 
 Next: [Graphics, shaders, GPU, UI, and audio](15-media-gpu-and-audio.md).
+
+## Practice
+
+Exercises: [autodiff basics](../tutorials/autodiff-basics.md), [ml on macbook](../tutorials/ml-on-macbook.md), [game ai](../tutorials/game-ai.md). See the [exercise map](../tutorials/README.md) for the full sequence.

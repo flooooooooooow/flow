@@ -1,0 +1,19 @@
+const BASE: i32 = 7
+const TABLE: [i32; 1] = [BASE + 1]
+const FOLDED: i32 = (300 as u8) + 1
+const FOLD_TABLE: [i32; 1] = [FOLDED]
+const SIGNED: i32 = 1 as u32
+const SIGN_TABLE: [i32; 2] = [(SIGNED < -1) as i32, (SIGNED - 2) / 2]
+
+function main() -> i32 {
+    if TABLE[0] != 8 { return 1 }
+    let copy: [i32; 1] = FOLD_TABLE
+    if FOLD_TABLE[0] != copy[0] { return 2 }
+    if SIGN_TABLE[0] != 0 { return 4 }
+    if SIGN_TABLE[1] != 0 { return 5 }
+    return 0
+}
+
+export function trailing(BASE: f32) -> f32 {
+    return BASE
+}

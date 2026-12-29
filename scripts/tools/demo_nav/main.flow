@@ -1,4 +1,4 @@
-# Keep the Wiki's Demos tab aligned with docs/demos/catalog.json.
+# Keep the Wiki's gallery sections aligned with docs/demos/catalog.json.
 #
 # Run it as `./flow tool demo_nav` from anywhere in the repository; it works
 # from the repository root:
@@ -223,7 +223,9 @@ function catalog_section(cat: ptr<Catalog>, sid: string, title: string, ids: ptr
     ft_list_push(keys, "id")
     ft_list_push(vals, dg_json_quote(sid))
     ft_list_push(keys, "tab")
-    ft_list_push(vals, dg_json_quote("gallery"))
+    ft_list_push(vals, dg_json_quote("build"))
+    ft_list_push(keys, "collapsed")
+    ft_list_push(vals, "true")
     ft_list_push(keys, "title")
     ft_list_push(vals, dg_json_quote(title))
     ft_list_push(keys, "items")
@@ -231,26 +233,9 @@ function catalog_section(cat: ptr<Catalog>, sid: string, title: string, ids: ptr
     return render_obj(keys, vals, level)
 }
 
-# The five Demos-tab sections at `level`, or null with cat.err set.
+# The four gallery sections at `level`, or null with cat.err set.
 function build_sections(cat: ptr<Catalog>, level: i32) -> ptr<StrList> {
     let out: ptr<StrList> = ft_list_new()
-    let run: ptr<StrList> = ft_list_new()
-    ft_list_push(run, link("Playground", "playground/index.html", true, level + 2))
-    ft_list_push(run, link("Interactive tutorials", "tutorials/index.html", true, level + 2))
-    ft_list_push(run, link("Live WASM demos", "wasm/index.html", true, level + 2))
-    ft_list_push(run, link("WASM crossings", "wasm-crossings/index.html", true, level + 2))
-    let kr: ptr<StrList> = ft_list_new()
-    let vr: ptr<StrList> = ft_list_new()
-    ft_list_push(kr, "id")
-    ft_list_push(vr, dg_json_quote("gallery-run"))
-    ft_list_push(kr, "tab")
-    ft_list_push(vr, dg_json_quote("gallery"))
-    ft_list_push(kr, "title")
-    ft_list_push(vr, dg_json_quote("Run in the browser"))
-    ft_list_push(kr, "items")
-    ft_list_push(vr, render_arr(run, level + 1))
-    ft_list_push(out, render_obj(kr, vr, level))
-
     let show: ptr<StrList> = ft_list_new()
     ft_list_push(show, link("Demo Showcase", "demos/overview.md", false, level + 2))
     ft_list_push(show, link("Solve It the Flow Way", "examples/flow_way/README.md", false, level + 2))
@@ -261,7 +246,9 @@ function build_sections(cat: ptr<Catalog>, level: i32) -> ptr<StrList> {
     ft_list_push(k0, "id")
     ft_list_push(v0, dg_json_quote("gallery-showcase"))
     ft_list_push(k0, "tab")
-    ft_list_push(v0, dg_json_quote("gallery"))
+    ft_list_push(v0, dg_json_quote("build"))
+    ft_list_push(k0, "collapsed")
+    ft_list_push(v0, "true")
     ft_list_push(k0, "title")
     ft_list_push(v0, dg_json_quote("Showcase"))
     ft_list_push(k0, "items")
@@ -351,7 +338,7 @@ function render_sections(j: ptr<Json>, sections: i32, cat: ptr<Catalog>) -> stri
         if is_start {
             started = true
         }
-        if has_str(j, c, "tab", "gallery") {
+        if has_str(j, c, "tab", "gallery") or has_str(j, c, "id", "gallery-showcase") or has_str(j, c, "id", "gallery-rendering") or has_str(j, c, "id", "gallery-systems") or has_str(j, c, "id", "gallery-interactive") {
             if insert_at < 0 {
                 insert_at = idx
             }

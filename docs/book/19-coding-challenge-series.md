@@ -519,3 +519,7 @@ matters for ownership, races, numerical arguments, real-time claims, and proof
 status.
 
 Continue with the [language and command card](appendix-a-language-card.md).
+
+## Practice
+
+Exercises: [algorithms](../tutorials/algorithms.md), [projects](../tutorials/projects.md). See the [exercise map](../tutorials/README.md) for the full sequence.

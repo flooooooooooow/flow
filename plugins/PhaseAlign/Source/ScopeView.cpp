@@ -2,29 +2,16 @@
 
 namespace
 {
-constexpr float kFreqMin = 20.0f;
 inline float lerp (float a, float b, float t) noexcept { return a + (b - a) * t; }
 } // namespace
 
-ScopeView::ScopeView (PhaseAlignAudioProcessor& proc) : processor (proc)
+ScopeView::ScopeView (PhaseAlignAudioProcessor& proc) : ResponseScope (4.0f), processor (proc)
 {
     setOpaque (false);
     startTimerHz (60);
 }
 
 ScopeView::~ScopeView() { stopTimer(); }
-
-void ScopeView::setMode (Mode m) { if (mode != m) { mode = m; repaint(); } }
-
-void ScopeView::resized() { plot = getLocalBounds().toFloat().reduced (14.0f, 12.0f); }
-
-float ScopeView::freqToX (float hz) const noexcept
-{
-    const float fMax = (float) (sampleRate * 0.49);
-    const float lo = std::log10 (kFreqMin), hi = std::log10 (fMax);
-    const float t = (std::log10 (juce::jlimit (kFreqMin, fMax, hz)) - lo) / (hi - lo);
-    return plot.getX() + t * plot.getWidth();
-}
 
 void ScopeView::timerCallback()
 {
@@ -46,29 +33,7 @@ void ScopeView::timerCallback()
     for (int i = 0; i < kNumPoints; ++i)
         delayTgt[(size_t) i] += extraDelayMs;
 
-    float peak = 1.0f;
-    for (int i = 0; i < kNumPoints; ++i) peak = juce::jmax (peak, delayTgt[(size_t) i]);
-    delayScaleMs = lerp (delayScaleMs, peak * 1.15f, 0.08f);
-
-    const float s = 0.4f;
-    for (int i = 0; i < kNumPoints; ++i)
-    {
-        phaseCur[(size_t) i] = lerp (phaseCur[(size_t) i], phaseTgt[(size_t) i], s);
-        delayCur[(size_t) i] = lerp (delayCur[(size_t) i], delayTgt[(size_t) i], s);
-    }
-
-    const int got = processor.tap.pop (drainL.data(), drainR.data(), (int) drainL.size());
-    if (mode == Mode::Spectrum)
-    {
-        if (got > 0)
-        {
-            for (int i = 0; i < got; ++i)
-                drainL[(size_t) i] = 0.5f * (drainL[(size_t) i] + drainR[(size_t) i]);
-            spectrum.pushSamples (drainL.data(), got);
-        }
-        spectrum.render();
-    }
-    repaint();
+    updateResponse (processor.tap, 0.4f, 1.15f);
 }
 
 void ScopeView::paint (juce::Graphics& g)
@@ -128,47 +93,9 @@ void ScopeView::paint (juce::Graphics& g)
 
     // ---- primary curve ----
     const juce::Colour lineCol = phaseMode ? P::accent : (spectrumMode ? P::accent : P::accent2);
-    auto specY = [&] (float db)
-    {
-        const float n = juce::jlimit (0.0f, 1.0f, (db - (-96.0f)) / (6.0f - (-96.0f)));
-        return plot.getBottom() - n * (plot.getHeight() * 0.96f);
-    };
-    auto yOf = [&] (int i) -> float
-    {
-        if (phaseMode)
-        {
-            const float p = juce::jlimit (-180.0f, 180.0f, phaseCur[(size_t) i]);
-            return plot.getCentreY() - (p / 180.0f) * (plot.getHeight() * 0.46f);
-        }
-        if (spectrumMode)
-            return specY (spectrum.dbAtFreq (freqHz[(size_t) i], sampleRate));
-        const float n = juce::jlimit (0.0f, 1.0f, delayCur[(size_t) i] / juce::jmax (0.001f, delayScaleMs));
-        return plot.getBottom() - n * (plot.getHeight() * 0.92f);
-    };
-
     if (spectrumMode)
     {
-        juce::Path sp;
-        sp.startNewSubPath (plot.getX(), plot.getBottom());
-        for (int i = 0; i < kNumPoints; ++i)
-            sp.lineTo (freqToX (freqHz[(size_t) i]), yOf (i));
-        sp.lineTo (plot.getRight(), plot.getBottom());
-        sp.closeSubPath();
-        juce::ColourGradient fill (P::accent.withAlpha (0.30f), 0.0f, plot.getY(),
-                                   P::accent.withAlpha (0.02f), 0.0f, plot.getBottom(), false);
-        g.setGradientFill (fill);
-        g.fillPath (sp);
-
-        juce::Path edge;
-        for (int i = 0; i < kNumPoints; ++i)
-        {
-            const float x = freqToX (freqHz[(size_t) i]);
-            if (i == 0) edge.startNewSubPath (x, yOf (i)); else edge.lineTo (x, yOf (i));
-        }
-        g.setColour (P::accent.withAlpha (0.20f));
-        g.strokePath (edge, juce::PathStrokeType (3.0f, juce::PathStrokeType::curved));
-        g.setColour (P::accent);
-        g.strokePath (edge, juce::PathStrokeType (1.3f, juce::PathStrokeType::curved));
+        drawSpectrum (g);
     }
     else
     {
@@ -176,7 +103,7 @@ void ScopeView::paint (juce::Graphics& g)
         for (int i = 0; i < kNumPoints; ++i)
         {
             const float x = freqToX (freqHz[(size_t) i]);
-            const float y = yOf (i);
+            const float y = valueY (i);
             const bool jump = phaseMode && i > 0
                               && std::abs (phaseCur[(size_t) i] - phaseCur[(size_t) i - 1]) > 200.0f;
             if (i == 0 || jump) curve.startNewSubPath (x, y);
@@ -197,7 +124,7 @@ void ScopeView::paint (juce::Graphics& g)
         g.setColour (P::text.withAlpha (0.22f));
         g.drawVerticalLine ((int) x, plot.getY(), plot.getBottom());
         g.setColour (lineCol);
-        g.fillEllipse (x - 3.0f, yOf (idx) - 3.0f, 6.0f, 6.0f);
+        g.fillEllipse (x - 3.0f, valueY (idx) - 3.0f, 6.0f, 6.0f);
 
         const float f = freqHz[(size_t) idx];
         juce::String txt;
@@ -239,6 +166,3 @@ void ScopeView::paint (juce::Graphics& g)
     g.drawText (latency, (int) plot.getRight() - 184, (int) plot.getY() + 2, 180, 12,
                 juce::Justification::centredRight);
 }
-
-void ScopeView::mouseMove (const juce::MouseEvent& e) { hoverX = (float) e.position.x; repaint(); }
-void ScopeView::mouseExit (const juce::MouseEvent&)   { hoverX = -1.0f; repaint(); }

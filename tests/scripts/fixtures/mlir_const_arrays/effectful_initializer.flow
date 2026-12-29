@@ -1,0 +1,15 @@
+let mut hits: i32 = 0
+
+function bump() -> i32 {
+    hits = hits + 1
+    return hits
+}
+
+const TABLE: [i32; 2] = [bump(), bump()]
+
+function main() -> i32 {
+    if TABLE[0] != 1 { return 1 }
+    if TABLE[1] != 4 { return 2 }
+    if hits != 4 { return 3 }
+    return 0
+}

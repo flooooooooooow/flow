@@ -4,21 +4,9 @@ This is the shortest path from an empty file to understanding what makes Flow di
 
 ## Install
 
-On macOS:
-
-```bash
-brew tap flooooooooooow/flow
-brew install flow
-flow version
-```
-
-Or from source:
-
-```bash
-git clone https://github.com/flooooooooooow/flow.git
-cd flow
-./flow version
-```
+Follow [Install and run Flow](../getting-started.md), then return here.
+For a source checkout, run commands from the repository root and use `./flow`
+in place of `flow`.
 
 ## 1. Run a program
 

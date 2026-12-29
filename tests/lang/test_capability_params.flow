@@ -1,0 +1,110 @@
+# Parameters typed by an effect, `c: Counter` or `c: capability Counter`.
+# An operation on one goes to the handler in force. A call may leave them
+# out inside a `handle`, or pass one on.
+# Exit 0 on success; a nonzero exit identifies the failing check.
+
+effect Counter {
+    bump(by: i32) -> i32,
+}
+
+effect Name {
+    get() -> i32,
+}
+
+capability Tens {
+    effect Counter,
+    function bump(by: i32) -> i32 {
+        return by * 10
+    }
+}
+
+capability Ones {
+    effect Counter,
+    function bump(by: i32) -> i32 {
+        return by + 1
+    }
+}
+
+capability Seven {
+    effect Name,
+    function get() -> i32 {
+        return 7
+    }
+}
+
+struct Pair {
+    a: i32,
+    b: i32
+}
+
+function named(n: i32, c: Counter) -> i32 with Counter {
+    return c.bump(n)
+}
+
+function spelled(n: i32, c: capability Counter) -> i32 with Counter {
+    return c.bump(n)
+}
+
+function only(c: Counter) -> i32 with Counter {
+    return c.bump(4)
+}
+
+function two(n: i32, c: Counter, who: Name) -> i32 with Counter, Name {
+    return c.bump(n) + who.get()
+}
+
+function pair(n: i32, c: Counter) -> Pair with Counter {
+    return Pair { a: n, b: c.bump(n) }
+}
+
+function pass_on(n: i32, c: Counter) -> i32 with Counter {
+    return named(n, c) + 1
+}
+
+# A return inside the handle, with more code after it.
+function from_handle(n: i32) -> i32 {
+    handle Counter with Tens {
+        let got: i32 = named(n)
+        return got - 1
+    }
+    return 0
+}
+
+function main() -> i32 {
+    if from_handle(2) != 19 {
+        return 9
+    }
+    handle Counter with Tens {
+        if named(4) != 40 {
+            return 1
+        }
+        if spelled(5) != 50 {
+            return 2
+        }
+        if only() != 40 {
+            return 3
+        }
+        let p: Pair = pair(6)
+        if p.a != 6 or p.b != 60 {
+            return 4
+        }
+        if pass_on(7) != 71 {
+            return 5
+        }
+        # The inner handler is in force inside its block only.
+        handle Counter with Ones {
+            if named(4) != 5 {
+                return 6
+            }
+        }
+        if named(4) != 40 {
+            return 7
+        }
+    }
+    handle Counter, Name with Ones, Seven {
+        if two(1) != 9 {
+            return 8
+        }
+    }
+    return 0
+}

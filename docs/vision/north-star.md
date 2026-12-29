@@ -1,18 +1,10 @@
 # Flow North Star: From Vision to Grammar
 
-> Maps every construct in [VISION.md](../../VISION.md) onto concrete, implementable
-> grammar and semantics, grounded in what the compiler supports today
-> (`src/flow/parser.py`, `src/flow/type_checker.py`, `src/flow/c_generator.py`,
-> `src/flow/dynamics_dsl.py`). This is the reference spec for the Helm epic
-> **"Vision: Evolution"**. Someone picking up the `evolves-syntax` or
-> `time-blocks` card should be able to implement directly from this document.
->
-> Status: design document. Nothing in here is implemented unless explicitly
-> marked SHIPPED. Aspirational example programs live in
-> [`docs/vision/examples/`](examples/), deliberately outside `tests/` and
-> `examples/` so neither `./flow test` discovery (`git ls-files tests examples`)
-> nor `scripts/verify_examples.py` (roots: `examples`, `apps`, `benchmarks`)
-> picks them up.
+This is the historical design record for the Helm epic "Vision: Evolution".
+Its implementation paths and status table describe the retired Python compiler.
+Use the [language specification](../LANGUAGE_SPEC.md) for language rules and
+[Simulations and control](../guides/simulations.md) for the current reading path.
+The original design and its examples are preserved below.
 
 ## Card status
 
