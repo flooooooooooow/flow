@@ -47,10 +47,11 @@ const IMG_JPG_AT_HSIZE: i64 = 14848
 const IMG_JPG_AT_HVAL: i64 = 16928
 const IMG_JPG_AT_ZIG: i64 = 18976
 const IMG_JPG_AT_DEF: i64 = 19056
-# For each AC table, 4096 words: the length and the symbol of the code that
-# starts the next twelve bits, or 0 for a longer code.
+# For each AC table, 4096 entries of 32 bits for the code that starts the
+# next twelve bits: the symbol, the length of the code, and the length of
+# code and value together. 0 for a longer code.
 const IMG_JPG_AT_LUT: i64 = 19072
-const IMG_JPG_WORK_BYTES: i64 = 51840
+const IMG_JPG_WORK_BYTES: i64 = 84608
 
 # Per-component fields: 16 i64 slots for each of four components.
 const IMG_JPG_C_ID: i64 = 0
@@ -116,7 +117,7 @@ export struct ImgJpeg {
     hval: ptr<u8>,
     zig: ptr<u8>,
     def: ptr<u8>,
-    lut: ptr<u16>,
+    lut: ptr<u32>,
     # Set by a caller that runs the inverse DCT itself (jpeg_par.flow): the
     # first scan of a baseline file with every component in it keeps its
     # coefficients and reports each finished row of MCUs.
@@ -232,7 +233,7 @@ function img_jpg_build_fast_ac(j: ptr<ImgJpeg>, ha: i64) -> void {
     let fast: ptr<u8> = j[0].hfast + t * 512
     let size: ptr<u8> = j[0].hsize + t * 260
     let values: ptr<u8> = j[0].hval + t * 256
-    let lut: ptr<u16> = j[0].lut + ha * 4096
+    let lut: ptr<u32> = j[0].lut + ha * 4096
     let codes: ptr<u16> = j[0].hcode + t * 256
     let mut q: i64 = 0
     while q < 4096 {
@@ -245,7 +246,8 @@ function img_jpg_build_fast_ac(j: ptr<ImgJpeg>, ha: i64) -> void {
         if s <= 12 {
             let c: i64 = ((codes[sym] as i32) << (12 - s)) as i64
             let m: i64 = (1 << (12 - s)) as i64
-            let e: u16 = ((s << 8) | (values[sym] as i32)) as u16
+            let rs: i32 = values[sym] as i32
+            let e: u32 = ((rs << 16) | (s << 8) | (s + (rs & 15))) as u32
             q = 0
             while q < m {
                 lut[c + q] = e
@@ -427,21 +429,45 @@ function img_jpg_block(j: ptr<ImgJpeg>, data: ptr<i16>, hd: i64, ha: i64, b: i64
                        dq: ptr<u16>, only_dc: ptr<i32>) -> bool {
     # The first top-up can stop at a marker with no bits added. The one inside
     # img_jpg_huff then supplies zero bits.
-    if j[0].code_bits < 16 {
-        img_jpg_grow(j)
+    let mut t: i32 = -1
+    let mut diff: i32 = 0
+    # With 32 bits in hand and a DC code of nine bits or fewer, the code and
+    # its value (15 bits at most) are read from a local copy of the buffer.
+    if j[0].code_bits >= 32 {
+        let b0: u64 = j[0].code_buffer
+        let f: i64 = j[0].hfast[hd * 512 + ((b0 >> 55) as i64)] as i64
+        if f < 255 {
+            let s: i32 = j[0].hsize[hd * 260 + f] as i32
+            t = j[0].hval[hd * 256 + f] as i32
+            if t > 15 {
+                return false
+            }
+            let mut b1: u64 = b0 << (s as u64)
+            if t != 0 {
+                let neg: i32 = (((b1 >> 63) as i32) ^ 1)
+                diff = ((b1 >> ((64 - t) as u64)) as i32) + neg * (1 - (1 << t))
+                b1 = b1 << (t as u64)
+            }
+            j[0].code_buffer = b1
+            j[0].code_bits = j[0].code_bits - s - t
+        }
     }
-    let t: i32 = img_jpg_huff(j, hd)
-    if t < 0 or t > 15 {
-        return false
+    if t < 0 {
+        if j[0].code_bits < 16 {
+            img_jpg_grow(j)
+        }
+        t = img_jpg_huff(j, hd)
+        if t < 0 or t > 15 {
+            return false
+        }
+        if t != 0 {
+            diff = img_jpg_extend(j, t)
+        }
     }
     let mut i: i64 = 0
     while i < 64 {
         data[i] = 0
         i = i + 1
-    }
-    let mut diff: i32 = 0
-    if t != 0 {
-        diff = img_jpg_extend(j, t)
     }
     let mut dc: i64 = 0
     if not img_jpg_dc(j, b, diff, &dc) {
@@ -455,7 +481,7 @@ function img_jpg_block(j: ptr<ImgJpeg>, data: ptr<i16>, hd: i64, ha: i64, b: i64
     let fac: ptr<i16> = j[0].fac + ha * 512
     let zig: ptr<u8> = j[0].zig
     let t_ac: i64 = 4 + ha
-    let lut: ptr<u16> = j[0].lut + ha * 4096
+    let lut: ptr<u32> = j[0].lut + ha * 4096
     let hval: ptr<u8> = j[0].hval + t_ac * 256
     let src: ptr<u8> = j[0].src
     let len: i64 = j[0].len
@@ -499,14 +525,10 @@ function img_jpg_block(j: ptr<ImgJpeg>, data: ptr<i16>, hd: i64, ha: i64, b: i64
                 }
             }
         }
-        let mut rs: i32 = 0
-        let e: i32 = lut[(buf >> 52) as i64] as i32
-        if e != 0 {
-            let s: i32 = e >> 8
-            buf = buf << (s as u64)
-            bits = bits - s
-            rs = e & 255
-        } else {
+        # One entry gives the bits of the code, the symbol, and the bits of
+        # code and value together, so the buffer moves on with one shift.
+        let mut e: i32 = lut[(buf >> 52) as i64] as i32
+        if e == 0 {
             let temp: u32 = (buf >> 48) as u32
             let mut n: i32 = 13
             while temp >= maxcode[n] {
@@ -519,11 +541,14 @@ function img_jpg_block(j: ptr<ImgJpeg>, data: ptr<i16>, hd: i64, ha: i64, b: i64
             if c < 0 or c >= 256 {
                 return false
             }
-            buf = buf << (n as u64)
-            bits = bits - n
-            rs = hval[c as i64] as i32
+            let sym: i32 = hval[c as i64] as i32
+            e = (sym << 16) | (n << 8) | (n + (sym & 15))
         }
+        let rs: i32 = e >> 16
         let sz: i32 = rs & 15
+        let val: u64 = buf << (((e >> 8) & 255) as u64)
+        buf = buf << ((e & 255) as u64)
+        bits = bits - (e & 255)
         if sz == 0 {
             if rs != 0xf0 {
                 break
@@ -532,10 +557,8 @@ function img_jpg_block(j: ptr<ImgJpeg>, data: ptr<i16>, hd: i64, ha: i64, b: i64
         } else {
             k = k + ((rs >> 4) as i64)
             # T.81 EXTEND: a value whose first bit is 0 is negative.
-            let neg: i32 = (((buf >> 63) as i32) ^ 1)
-            let v: i32 = ((buf >> ((64 - sz) as u64)) as i32) + neg * (1 - (1 << sz))
-            buf = buf << (sz as u64)
-            bits = bits - sz
+            let neg: i32 = (((val >> 63) as i32) ^ 1)
+            let v: i32 = ((val >> ((64 - sz) as u64)) as i32) + neg * (1 - (1 << sz))
             let z: i64 = zig[k] as i64
             k = k + 1
             data[z] = (v * (dq[z] as i32)) as i16
@@ -1840,7 +1863,7 @@ export function img_jpg_blank(bytes: ptr<u8>, len: i64, work: ptr<u8>) -> ImgJpe
         hval: work + IMG_JPG_AT_HVAL,
         zig: work + IMG_JPG_AT_ZIG,
         def: work + IMG_JPG_AT_DEF,
-        lut: (work + IMG_JPG_AT_LUT) as ptr<u16>,
+        lut: (work + IMG_JPG_AT_LUT) as ptr<u32>,
         par: 0, par_used: 0, par_tail_row: 0, par_tail_mcus: 0,
         planes: null,
         coeff: null
