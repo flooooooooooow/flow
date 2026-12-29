@@ -9,7 +9,8 @@
 # low-pass at 0.44 of the new rate first, so content above the new Nyquist
 # frequency is removed before it can alias. That path delays the stream by
 # ADEV_ZC output frames.
-# lib/runtime/audio_device_coreaudio.flow drives it on macOS.
+# lib/runtime/audio_device_coreaudio.flow drives it on macOS and
+# lib/runtime/audio_device_alsa.flow on Linux.
 #
 # Real-time rule: flow_adev_render and flow_adev_capture run on the OS audio
 # thread. They take no locks and allocate nothing.
