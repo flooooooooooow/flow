@@ -23,16 +23,18 @@ Linux x86-64 and macOS arm64 are the main platforms. Windows support is partial 
 
 ### What do I need to install?
 
-Git and a C compiler such as Clang or GCC. The first `./flow` command in a
+Git and a C compiler such as Clang or GCC. The first `flow` command in a
 source checkout builds the compiler, so it takes longer than later ones. MLIR
 commands also need LLVM. Python is needed only to build Python wheels.
 
 See [Install and run Flow](getting-started.md).
 
-### Should I type `flow` or `./flow`?
+### How do I get the `flow` command?
 
-Type `flow` if you installed with Homebrew. Type `./flow` inside a source
-checkout.
+Homebrew puts `flow` on your PATH. In a source checkout, run
+`./flow install --path` once. It links `flow` into a directory on your PATH,
+and every command after that is `flow`. See
+[Put `flow` on your PATH](getting-started.md#put-flow-on-your-path).
 
 ### Why does it say my file has no `main()`?
 
