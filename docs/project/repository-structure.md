@@ -16,7 +16,7 @@ and CI.
 | `benchmarks/` | Reproducible performance workloads and comparison harnesses |
 | `apps/` | Substantial applications built with Flow |
 | `tools/` | Developer tools with their own implementation, such as the LSP, DAP, REPL and the Python ratchet |
-| `scripts/tools/` | Flow programs behind repository checks and automation, one per `scripts/tools/<name>/main.flow`, built and run by `./flow tool <name>` |
+| `scripts/tools/` | Flow programs behind repository checks and automation, one per `scripts/tools/<name>/main.flow`, built and run by `flow tool <name>` |
 | `scripts/` | Thin shell entry points, release and CI glue |
 | `docs/` | User, language, research and project documentation |
 | `docs/generated/` | Reproducibly generated documentation data |
@@ -27,11 +27,11 @@ and CI.
 
 ## Structural invariants
 
-New code is Flow. `./flow tool python_ratchet` fails on any new `.py` file
+New code is Flow. `flow tool python_ratchet` fails on any new `.py` file
 outside the exempt trees it names.
 
 A source implementation has one canonical home. A tool lives under `tools/`
-or under `scripts/tools/`, never both. `./flow tool tool_layout` fails
+or under `scripts/tools/`, never both. `flow tool tool_layout` fails
 when the same tool name appears in both trees.
 
 A shell script may call a tool but should not contain a second copy of it.
@@ -46,14 +46,14 @@ Root files are reserved for repository entry points and durable project
 contracts. Release-specific snapshots and superseded roadmaps move under an
 archive location in `docs/project/` rather than accumulating at the root.
 Source, build output and scratch files (`*.c`, `*.flow`, `*.log`, `a.out`)
-never sit at the root; `./flow tool root_files` fails in CI when one does.
+never sit at the root; `flow tool root_files` fails in CI when one does.
 
 A document that contains changing project state must either be generated or
 point to the live source. Hand-maintained copies of test counts, current
 failures, active agents, compiler coverage and open issue totals are
 prohibited.
 
-The public command contract is `./flow`. Makefiles, shell scripts, docs, CI
+The public command contract is `flow`. Makefiles, shell scripts, docs, CI
 and examples delegate to it. A second compilation pipeline is allowed only in
 a file that exists to test a backend.
 

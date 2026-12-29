@@ -1,0 +1,36 @@
+# The memory profiler when FLOW_MEM_PROFILE is unset.
+#
+# A memcpy with a literal size of at most 16 bytes is a word copy or a type
+# pun. It stays a plain memcpy. Any other memcpy goes through the profiler's
+# wrapper, which tests one flag and copies.
+extern {
+    function memcpy(dst: ptr<void>, src: ptr<void>, n: i64) -> ptr<void>
+    function malloc(size: i64) -> ptr<void>
+    function free(p: ptr<void>) -> void
+}
+
+function copy_bytes(dst: ptr<u8>, src: ptr<u8>, n: i64) -> void {
+    memcpy(dst as ptr<void>, src as ptr<void>, n)
+}
+
+function main() -> i32 {
+    let mut a: u64 = 0x1122334455667788
+    let mut b: u64 = 0
+    memcpy((&b) as ptr<void>, (&a) as ptr<void>, 8)
+    if b != a {
+        return 1
+    }
+    let big: ptr<u8> = malloc(64) as ptr<u8>
+    let other: ptr<u8> = malloc(64) as ptr<u8>
+    for i in 0 to 64 {
+        big[i] = i as u8
+    }
+    copy_bytes(other, big, 64)
+    memcpy(big as ptr<void>, other as ptr<void>, 32)
+    if other[63] != 63 or big[31] != 31 {
+        return 2
+    }
+    free(big as ptr<void>)
+    free(other as ptr<void>)
+    return 0
+}

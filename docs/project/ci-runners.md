@@ -13,7 +13,7 @@ The queue decides what lands. `main` runs everything afterwards. One run on
 since the last green one.
 
 `.github/workflows/main-trace.yml` reads each run on `main`. When a job
-failed, `./flow tool main_trace` finds the last run in which that job passed
+failed, `flow tool main_trace` finds the last run in which that job passed
 and lists the merges since then in the issue `Main is failing: CI`. The issue
 closes when a run passes. It does the same for the Windows and Tier 1
 workflows, which run on `main` for compiler changes.

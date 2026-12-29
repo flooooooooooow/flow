@@ -13,11 +13,11 @@ import .ast {
     AST_PARAM, AST_LET, AST_FIELD, AST_STRUCT_LIT, AST_TYPE, AST_INT,
     AST_FLOAT, AST_STRING, AST_BOOL, AST_CAST, AST_CALL, AST_IDENT,
     AST_UNARY, AST_CONST, FLOWC_AST_NODE_SIZE, AST_FIELD_ACCESS, AST_ASSIGN,
-    AST_RETURN
+    AST_RETURN, AST_BINOP, AST_ENUM, flowc_ast_enum_of_const
 }
-import .token { TOK_MINUS }
+import .token { TOK_MINUS, TOK_EQEQ, TOK_NE }
 import .parser {
-    flowc_parser_new, flowc_parser_free, flowc_parse_program, flowc_parser_print_error, Parser
+    flowc_parser_new, flowc_parser_free, flowc_parse_program, flowc_parse_patch_paths, flowc_parser_print_error, Parser
 }
 import .fileio { flowc_env_replace, flowc_read_file, flowc_write_file, flowc_src_cap, flowc_ast_cap, flowc_io_exists, flowc_io_mkdir, flowc_io_fopen, flowc_io_fread, flowc_io_fwrite, flowc_io_fclose }
 import .denotation { flowc_den_hash_bytes, flowc_den_mix }
@@ -1065,7 +1065,8 @@ function flowc_xgen_note_module(mod: i32, arena: AstArena, root: i32, src: ptr<u
         return
     }
     let start: i32 = flowc_xgen_text_len
-    let end: i32 = flowc_resolve_add_templates(arena, root, src, nsrc, flowc_xgen_text, FLOWC_XGEN_TEXT_CAP, start)
+    let mid: i32 = flowc_resolve_add_templates(arena, root, src, nsrc, flowc_xgen_text, FLOWC_XGEN_TEXT_CAP, start)
+    let end: i32 = flowc_resolve_add_enums(arena, root, src, nsrc, flowc_xgen_text, FLOWC_XGEN_TEXT_CAP, mid)
     flowc_xgen_off[mod] = start
     flowc_xgen_len[mod] = end - start
     flowc_xgen_text_len = end
@@ -1159,7 +1160,8 @@ function flowc_xgen_apply(path: string, src: ptr<u8>, n: i32, cap: i32) -> i32 {
 # generic declarations of a parsed module appended to tpl[0, tpl_len), and
 # the inference over src[0, n) for what sits before `bound`.
 export function flowc_resolve_generic_decls(arena: AstArena, root: i32, src: ptr<u8>, own_len: i32, tpl: ptr<u8>, tpl_cap: i32, tpl_len: i32) -> i32 {
-    return flowc_resolve_add_templates(arena, root, src, own_len, tpl, tpl_cap, tpl_len)
+    let mid: i32 = flowc_resolve_add_templates(arena, root, src, own_len, tpl, tpl_cap, tpl_len)
+    return flowc_resolve_add_enums(arena, root, src, own_len, tpl, tpl_cap, mid)
 }
 
 # seg_end[j] is where the declarations of the j-th import end in src, and
@@ -1688,12 +1690,55 @@ function mli_expr_type_node(arena: AstArena, src: ptr<u8>, fn: i32, e: i32, dept
         if bt != AST_NONE and arena.nodes[bt].kind == AST_TYPE and arena.nodes[bt].a != AST_NONE and mli_span_is(src, arena.nodes[bt].name_start, arena.nodes[bt].name_end, "ptr") == 1 {
             bt = arena.nodes[bt].a
         }
-        if bt == AST_NONE or mli_plain_type(arena, bt) == 0 {
+        if bt == AST_NONE {
             return AST_NONE
+        }
+        if mli_plain_type(arena, bt) == 0 {
+            return mli_generic_field_type(arena, src, bt, arena.nodes[e].name_start, arena.nodes[e].name_end)
         }
         return mli_field_type(arena, src, arena.nodes[bt].name_start, arena.nodes[bt].name_end, arena.nodes[e].name_start, arena.nodes[e].name_end)
     }
     return AST_NONE
+}
+
+# The type of field [fs, fe) read through a value of the generic struct type
+# `bt` (`Option<Door>`). A field typed by a bare type parameter has the
+# matching type argument of `bt`. A field whose type names no parameter has
+# its own type. Anything else, such as `ptr<T>`, stays unknown.
+function mli_generic_field_type(arena: AstArena, src: ptr<u8>, bt: i32, fs: i32, fe: i32) -> i32 {
+    if arena.nodes[bt].kind != AST_TYPE or arena.nodes[bt].a == AST_NONE or arena.nodes[bt].ival != 0 {
+        return AST_NONE
+    }
+    let st: i32 = mli_find_struct(arena, src, arena.nodes[bt].name_start, arena.nodes[bt].name_end)
+    if st == AST_NONE or arena.nodes[st].b == AST_NONE {
+        return AST_NONE
+    }
+    let mut ft: i32 = AST_NONE
+    let mut field: i32 = arena.nodes[st].a
+    while field != AST_NONE and ft == AST_NONE {
+        if arena.nodes[field].kind == AST_FIELD and mli_span_eq(src, fs, fe, arena.nodes[field].name_start, arena.nodes[field].name_end) == 1 {
+            ft = arena.nodes[field].a
+        }
+        field = arena.nodes[field].next
+    }
+    if mli_plain_type(arena, ft) == 0 {
+        return AST_NONE
+    }
+    let mut tp: i32 = arena.nodes[st].b
+    let mut ta: i32 = arena.nodes[bt].a
+    while tp != AST_NONE {
+        if mli_span_eq(src, arena.nodes[ft].name_start, arena.nodes[ft].name_end, arena.nodes[tp].name_start, arena.nodes[tp].name_end) == 1 {
+            if ta != AST_NONE and arena.nodes[ta].kind == AST_TYPE {
+                return ta
+            }
+            return AST_NONE
+        }
+        tp = arena.nodes[tp].next
+        if ta != AST_NONE {
+            ta = arena.nodes[ta].next
+        }
+    }
+    return ft
 }
 
 function mli_span_is(src: ptr<u8>, s: i32, e: i32, lit: string) -> i32 {
@@ -2104,12 +2149,133 @@ function mli_admitted(arena: AstArena, src: ptr<u8>, decl: i32, bound: i32, ns: 
     return 0
 }
 
+# 1 when some line declares an enum.
+function mli_has_enum(src: ptr<u8>, n: i32) -> i32 {
+    let mut i: i32 = 0
+    while i + 5 < n {
+        if src[i] == 101 and src[i + 1] == 110 and src[i + 2] == 117 and src[i + 3] == 109 and src[i + 4] == 32 {
+            if i == 0 or mli_is_ident(src[i - 1] as i32) == 0 {
+                return 1
+            }
+        }
+        i = i + 1
+    }
+    return 0
+}
+
+# 1 when type node `ty` is the enum `en` by name, with no arguments.
+function mli_type_is_enum(arena: AstArena, src: ptr<u8>, ty: i32, en: i32) -> i32 {
+    if mli_plain_type(arena, ty) == 0 {
+        return 0
+    }
+    return mli_span_eq(src, arena.nodes[ty].name_start, arena.nodes[ty].name_end, arena.nodes[en].name_start, arena.nodes[en].name_end)
+}
+
+# 1 when the place of expression `e` asks for a value of the enum `en`: a
+# `let`, an assignment, a struct field, a return or a parameter of that
+# type. A parameter typed by a type parameter counts when the call's own
+# place binds it to the enum, as `Option.Some(Door.Open)` does where an
+# `Option<Door>` is expected, or when the call states it.
+function mli_enum_expected(arena: AstArena, src: ptr<u8>, fn: i32, e: i32, en: i32) -> i32 {
+    let want: i32 = mli_expected_type(arena, src, fn, e)
+    if want != AST_NONE {
+        return mli_type_is_enum(arena, src, want, en)
+    }
+    let mut i: i32 = 0
+    while i < arena.len {
+        if arena.nodes[i].kind == AST_CALL and i != e {
+            let mut arg: i32 = arena.nodes[i].a
+            let mut at: i32 = 0
+            while arg != AST_NONE and arg != e {
+                arg = arena.nodes[arg].next
+                at = at + 1
+            }
+            if arg == e {
+                return mli_enum_generic_param(arena, src, fn, i, at, en)
+            }
+        }
+        i = i + 1
+    }
+    return 0
+}
+
+# 1 when argument `at` of `call` fills a parameter typed by a type parameter
+# that stands for the enum `en`.
+function mli_enum_generic_param(arena: AstArena, src: ptr<u8>, fn: i32, call: i32, at: i32, en: i32) -> i32 {
+    let gf: i32 = mli_find_generic_fn(arena, src, arena.nodes[call].name_start, arena.nodes[call].name_end)
+    if gf == AST_NONE {
+        return 0
+    }
+    let mut param: i32 = arena.nodes[gf].a
+    let mut k: i32 = 0
+    while param != AST_NONE and k < at {
+        param = arena.nodes[param].next
+        k = k + 1
+    }
+    if param == AST_NONE or arena.nodes[param].kind != AST_PARAM {
+        return 0
+    }
+    let mut pt: i32 = arena.nodes[param].a
+    if pt == AST_NONE {
+        pt = arena.nodes[param].b
+    }
+    if mli_plain_type(arena, pt) == 0 {
+        return 0
+    }
+    let mut starts: [i32; 8]
+    let mut ends: [i32; 8]
+    let count: i32 = mli_fn_tparams(arena, src, gf, &starts[0], &ends[0])
+    let mut which: i32 = 0 - 1
+    let mut t: i32 = 0
+    while t < count {
+        if mli_span_eq(src, arena.nodes[pt].name_start, arena.nodes[pt].name_end, starts[t], ends[t]) == 1 {
+            which = t
+        }
+        t = t + 1
+    }
+    if which < 0 {
+        return 0
+    }
+    # Type arguments written on the call.
+    if arena.nodes[call].b != AST_NONE {
+        let mut ta: i32 = arena.nodes[call].b
+        let mut w: i32 = 0
+        while ta != AST_NONE and w < which {
+            ta = arena.nodes[ta].next
+            w = w + 1
+        }
+        if ta == AST_NONE {
+            return 0
+        }
+        return mli_type_is_enum(arena, src, ta, en)
+    }
+    let outer: i32 = mli_expected_type(arena, src, fn, call)
+    let bound: i32 = mli_bind(arena, src, arena.nodes[gf].b, outer, starts[which], ends[which], 0)
+    if bound == AST_NONE {
+        return 0
+    }
+    return mli_type_is_enum(arena, src, bound, en)
+}
+
+# The end of expression `e` in the source when it is a name or a field
+# read, the two forms a `.tag` can follow as written. -1 otherwise.
+function mli_postfix_end(arena: AstArena, e: i32) -> i32 {
+    if e == AST_NONE {
+        return 0 - 1
+    }
+    if arena.nodes[e].kind == AST_IDENT or arena.nodes[e].kind == AST_FIELD_ACCESS {
+        return arena.nodes[e].name_end
+    }
+    return 0 - 1
+}
+
 # The same pass over src[0, n), rewriting only what sits before `bound`.
 # flowc_xgen_apply appends the generic declarations of a module's imports
 # after its own text and passes the own length as the bound, so the
 # declarations are read and left alone.
 function mli_expand_below(src: ptr<u8>, n: i32, cap: i32, bound: i32) -> i32 {
-    if n <= 0 or (mli_has_generic_struct(src, n) == 0 and mli_has_generic_fn(src, n) == 0) {
+    let has_enum: i32 = mli_has_enum(src, n)
+    if n <= 0 or (mli_has_generic_struct(src, n) == 0 and mli_has_generic_fn(src, n) == 0 and has_enum == 0) {
         return n
     }
     let mut p: Parser = flowc_parser_new(src, n, n * 2 + 4096)
@@ -2164,6 +2330,64 @@ function mli_expand_below(src: ptr<u8>, n: i32, cap: i32, bound: i32) -> i32 {
                     nedits = nedits + 1
                     plen = o
                 }
+            }
+        }
+        # A variant of an enum with no payloads is an integer constant. Where
+        # a value of the enum is asked for, it is written as that value.
+        if has_enum == 1 and arena.nodes[i].kind == AST_IDENT and arena.nodes[i].name_end <= bound and nedits + 2 <= MLI_MAX_EDITS {
+            let en: i32 = flowc_ast_enum_of_const(arena, src, arena.nodes[i].name_start, arena.nodes[i].name_end)
+            if en != AST_NONE {
+                let fn: i32 = mli_enclosing_fn(arena, arena.nodes[i].start)
+                if mli_enum_expected(arena, src, fn, i, en) == 1 {
+                    let mut o: i32 = mli_pool_span(pool, plen, src, arena.nodes[en].name_start, arena.nodes[en].name_end)
+                    o = mli_pool_str(pool, o, " { tag: ")
+                    let o2: i32 = mli_pool_str(pool, o, " }")
+                    if o > plen and o2 > o {
+                        edit_pos[nedits] = arena.nodes[i].name_start
+                        edit_s[nedits] = plen
+                        edit_e[nedits] = o
+                        nedits = nedits + 1
+                        edit_pos[nedits] = arena.nodes[i].name_end
+                        edit_s[nedits] = o
+                        edit_e[nedits] = o2
+                        nedits = nedits + 1
+                        grow = grow + (o2 - plen)
+                        plen = o2
+                    }
+                }
+            }
+        }
+        # `d == Door.Open` with `d` of the enum type compares tags.
+        if has_enum == 1 and arena.nodes[i].kind == AST_BINOP and (arena.nodes[i].ival == TOK_EQEQ or arena.nodes[i].ival == TOK_NE) and arena.nodes[i].end <= bound and nedits < MLI_MAX_EDITS {
+            let mut side: i32 = 0
+            while side < 2 {
+                let mut value: i32 = arena.nodes[i].a
+                let mut konst: i32 = arena.nodes[i].b
+                if side == 1 {
+                    value = arena.nodes[i].b
+                    konst = arena.nodes[i].a
+                }
+                if value != AST_NONE and konst != AST_NONE and arena.nodes[konst].kind == AST_IDENT {
+                    let en: i32 = flowc_ast_enum_of_const(arena, src, arena.nodes[konst].name_start, arena.nodes[konst].name_end)
+                    let at: i32 = mli_postfix_end(arena, value)
+                    if en != AST_NONE and at > 0 {
+                        let fn: i32 = mli_enclosing_fn(arena, arena.nodes[i].start)
+                        let vt: i32 = mli_expr_type_node(arena, src, fn, value, 0)
+                        if vt != AST_NONE and mli_type_is_enum(arena, src, vt, en) == 1 {
+                            let o: i32 = mli_pool_str(pool, plen, ".tag")
+                            if o > plen {
+                                edit_pos[nedits] = at
+                                edit_s[nedits] = plen
+                                edit_e[nedits] = o
+                                nedits = nedits + 1
+                                grow = grow + (o - plen)
+                                plen = o
+                                side = 2
+                            }
+                        }
+                    }
+                }
+                side = side + 1
             }
         }
         i = i + 1
@@ -3363,6 +3587,33 @@ function flowc_resolve_append_path(store: ptr<u8>, n: i32, path: string) -> i32 
     return n + 1
 }
 
+# FLOWC_DEPS names a file that receives the path of every module a bundle
+# reads, one a line, the entry first. A module that does not parse is listed
+# too, so a tool that watches these files sees it being repaired. `first` is 1
+# for the entry, which starts the list afresh.
+export function flowc_resolve_record_dep(path: string, first: i32) {
+    let list: string = getenv("FLOWC_DEPS")
+    if list as ptr<u8> == null {
+        return
+    }
+    if strlen(list) == 0 {
+        return
+    }
+    let mut mode: string = "ab"
+    if first == 1 {
+        mode = "wb"
+    }
+    let fp: ptr<void> = flowc_io_fopen(list, mode)
+    if fp == null {
+        return
+    }
+    let text: ptr<u8> = path
+    let newline: ptr<u8> = "\n"
+    let _p: i32 = flowc_io_fwrite(text, 1, strlen(path) as i32, fp)
+    let _n: i32 = flowc_io_fwrite(newline, 1, 1, fp)
+    let _c: i32 = flowc_io_fclose(fp)
+}
+
 # BFS-gather entry + relative/string imports into path_store (entry first).
 # Returns module count, or -1 on failure.
 export function flowc_resolve_gather(
@@ -3398,6 +3649,7 @@ export function flowc_resolve_gather(
     while qi < n {
         let slot: ptr<u8> = path_store + (qi * FLOWC_RESOLVE_PATH_CAP)
         let mpath: string = slot as string
+        flowc_resolve_record_dep(mpath, if qi == 0 { 1 } else { 0 })
 
         let mut zi: i32 = 0
         while zi < flowc_resolve_src_cap {
@@ -3574,8 +3826,11 @@ function flowc_u64_to_hex(v: u64, buf: ptr<u8>) {
 # frontend change is not already visible as a version bump. Mixed into
 # every key so older entries become unreachable.
 # 2: a u64 payload checksum follows the five-word header (#736).
-# 3: a match arm named `<Enum>__Tag_<Variant>` is a value pattern.
-const FLOWC_AST_CACHE_SCHEMA: i32 = 3
+# 3: `Enum.Variant` parses to the variant constant (#2184). A tree cached
+#    by an older flowc holds a field access there.
+# 4: `Type.fn(args)` parses to the call `Type_fn(args)` (#2184).
+# 5: a match arm named `<Enum>__Tag_<Variant>` is a value pattern.
+const FLOWC_AST_CACHE_SCHEMA: i32 = 5
 
 # ASCII "FCAC" as a little-endian i32. Identifies a non-executable record.
 const FLOWC_AST_CACHE_MAGIC: i32 = 1128350534
@@ -3777,6 +4032,7 @@ function flowc_parse_cached(
                         if tail == 0 and sum == stored_sum[0] {
                             p[0].arena.len = ast_len
                             p[0].cur.start = nsrc
+                            flowc_parse_patch_paths(p[0].arena, src)
                             flowc_io_fclose(fp)
                             free(cache_dir)
                             flowc_prof_span_end(FLOWC_PROF_CACHE, t_cache)
@@ -3936,6 +4192,38 @@ function flowc_resolve_add_templates(arena: AstArena, root: i32, src: ptr<u8>, o
     return n
 }
 
+# Enum declarations for the pass that spells out inferred types in an
+# importing module: it writes `Door.Open` as a `Door` where one is expected,
+# and has to see that `Door` is an enum. The text is read by that pass and
+# dropped, so nothing is declared twice.
+function flowc_resolve_add_enums(arena: AstArena, root: i32, src: ptr<u8>, own_len: i32, tpl: ptr<u8>, tpl_cap: i32, tpl_len: i32) -> i32 {
+    let mut n: i32 = tpl_len
+    let mut item: i32 = arena.nodes[root].a
+    while item != AST_NONE {
+        let mut d: i32 = item
+        if arena.nodes[d].kind == AST_EXPORT and arena.nodes[d].a != AST_NONE {
+            d = arena.nodes[d].a
+        }
+        let s: i32 = arena.nodes[d].start
+        let e: i32 = arena.nodes[d].end
+        if arena.nodes[d].kind == AST_ENUM and s >= 0 and e > s and e <= own_len and n + (e - s) + 2 < tpl_cap {
+            tpl[n] = 10
+            n = n + 1
+            let mut i: i32 = s
+            while i < e {
+                tpl[n] = src[i]
+                n = n + 1
+                i = i + 1
+            }
+            tpl[n] = 10
+            n = n + 1
+            tpl[n] = 0
+        }
+        item = arena.nodes[item].next
+    }
+    return n
+}
+
 # Plain struct declarations across modules. cgen types a field access
 # `a.cfg.wire` by finding the struct each step names, and a struct another
 # module declares was not in the arena, so the chain lost its type: `.`
@@ -3944,7 +4232,7 @@ function flowc_resolve_add_templates(arena: AstArena, root: i32, src: ptr<u8>, o
 # modules' source after the templates. emit_one parses them and unlinks
 # them from the program's item list, so lookups that scan the arena find
 # them and nothing that walks the items emits them twice.
-function flowc_resolve_add_decls(arena: AstArena, root: i32, src: ptr<u8>, own_len: i32, decl: ptr<u8>, decl_cap: i32, decl_len: i32, structs: i32) -> i32 {
+export function flowc_resolve_add_decls(arena: AstArena, root: i32, src: ptr<u8>, own_len: i32, decl: ptr<u8>, decl_cap: i32, decl_len: i32, structs: i32) -> i32 {
     let mut n: i32 = decl_len
     let mut item: i32 = arena.nodes[root].a
     while item != AST_NONE {
@@ -3983,7 +4271,7 @@ function flowc_resolve_add_decls(arena: AstArena, root: i32, src: ptr<u8>, own_l
 
 # Drop the program items that start at or after `from`: the declarations
 # flowc_resolve_add_decls appended. Their nodes stay in the arena.
-function flowc_resolve_unlink_from(arena: AstArena, root: i32, from: i32) {
+export function flowc_resolve_unlink_from(arena: AstArena, root: i32, from: i32) {
     let mut prev: i32 = AST_NONE
     let mut item: i32 = arena.nodes[root].a
     while item != AST_NONE {
@@ -4504,9 +4792,10 @@ export function flowc_bundle_typecheck_fatal(entry_path: string, search_dir: str
 
     let mut total_err: i32 = 0
     let mut ctx_fatal: i32 = 0
-    # Earlier modules' enums, appended to each later module's source so the
-    # parser reads `Kind_B` in a match arm as a variant, as the emit pass
-    # does (#2189). They are unlinked before the check.
+    # Earlier modules' enums and plain structs, appended to each later
+    # module's source so the parser reads `Kind_B` in a match arm as a
+    # variant (#2189) and `Type.fn(args)` as the call `Type_fn(args)`
+    # (#2184), as the emit pass does. They are unlinked before the check.
     let enums: ptr<u8> = malloc(FLOWC_RESOLVE_TPL_CAP as i64)
     let mut enums_len: i32 = 0
     # Deps-first topo order (shared imports before dependents).
@@ -4551,7 +4840,7 @@ export function flowc_bundle_typecheck_fatal(entry_path: string, search_dir: str
             if plen > own {
                 flowc_resolve_unlink_from(p.arena, root, own)
             }
-            enums_len = flowc_resolve_add_decls(p.arena, root, src, own, enums, FLOWC_RESOLVE_TPL_CAP, enums_len, 0)
+            enums_len = flowc_resolve_add_decls(p.arena, root, src, own, enums, FLOWC_RESOLVE_TPL_CAP, enums_len, 1)
         }
         if root < 0 or p.err != 0 {
             flowc_parser_print_error(p, mpath)

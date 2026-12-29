@@ -74,7 +74,7 @@ Flow was near C on four kernels and slower on N-body. Rust was fastest on N-body
 | Spectral norm | 0.30 | 0.17 | 0.24 |
 | Mandelbrot | 0.19 | 0.11 | 0.18 |
 
-Build times were measured once per workload. Flow totals add transpilation and clang time. These observations are too limited to establish incremental-build performance or a general compiler ranking. Reproduce the report with `./flow tool bench_publish`. [Chart data and provenance](https://github.com/flooooooooooow/flow/blob/main/docs/assets/comparisons/data.json).
+Build times were measured once per workload. Flow totals add transpilation and clang time. These observations are too limited to establish incremental-build performance or a general compiler ranking. Reproduce the report with `flow tool bench_publish`. [Chart data and provenance](https://github.com/flooooooooooow/flow/blob/main/docs/assets/comparisons/data.json).
 
 ## C
 
