@@ -429,21 +429,45 @@ function img_jpg_block(j: ptr<ImgJpeg>, data: ptr<i16>, hd: i64, ha: i64, b: i64
                        dq: ptr<u16>, only_dc: ptr<i32>) -> bool {
     # The first top-up can stop at a marker with no bits added. The one inside
     # img_jpg_huff then supplies zero bits.
-    if j[0].code_bits < 16 {
-        img_jpg_grow(j)
+    let mut t: i32 = -1
+    let mut diff: i32 = 0
+    # With 32 bits in hand and a DC code of nine bits or fewer, the code and
+    # its value (15 bits at most) are read from a local copy of the buffer.
+    if j[0].code_bits >= 32 {
+        let b0: u64 = j[0].code_buffer
+        let f: i64 = j[0].hfast[hd * 512 + ((b0 >> 55) as i64)] as i64
+        if f < 255 {
+            let s: i32 = j[0].hsize[hd * 260 + f] as i32
+            t = j[0].hval[hd * 256 + f] as i32
+            if t > 15 {
+                return false
+            }
+            let mut b1: u64 = b0 << (s as u64)
+            if t != 0 {
+                let neg: i32 = (((b1 >> 63) as i32) ^ 1)
+                diff = ((b1 >> ((64 - t) as u64)) as i32) + neg * (1 - (1 << t))
+                b1 = b1 << (t as u64)
+            }
+            j[0].code_buffer = b1
+            j[0].code_bits = j[0].code_bits - s - t
+        }
     }
-    let t: i32 = img_jpg_huff(j, hd)
-    if t < 0 or t > 15 {
-        return false
+    if t < 0 {
+        if j[0].code_bits < 16 {
+            img_jpg_grow(j)
+        }
+        t = img_jpg_huff(j, hd)
+        if t < 0 or t > 15 {
+            return false
+        }
+        if t != 0 {
+            diff = img_jpg_extend(j, t)
+        }
     }
     let mut i: i64 = 0
     while i < 64 {
         data[i] = 0
         i = i + 1
-    }
-    let mut diff: i32 = 0
-    if t != 0 {
-        diff = img_jpg_extend(j, t)
     }
     let mut dc: i64 = 0
     if not img_jpg_dc(j, b, diff, &dc) {
