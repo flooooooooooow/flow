@@ -64,7 +64,7 @@ const EP_MAX_ENUMS: i32 = 128
 const EP_MAX_VARIANTS: i32 = 2048
 const EP_MAX_FIELDS: i32 = 4096
 const EP_POOL_CAP: i32 = 131072
-const EP_ENUM_W: i32 = 11
+const EP_ENUM_W: i32 = 12
 const EP_VAR_W: i32 = 4
 const EP_FIELD_W: i32 = 2
 const EP_MATCH_DEPTH: i32 = 32
@@ -72,7 +72,8 @@ const EP_MATCH_DEPTH: i32 = 32
 # en rows: name offset, name length, first variant, variant count, exported,
 #          local (declared in the file being expanded), declaration start,
 #          declaration end, plain (no variant has a payload), type
-#          parameter text offset and length (`<T>`, length 0 for none).
+#          parameter text offset and length (`<T>`, length 0 for none),
+#          used as a type in the file being expanded (-1 until asked).
 # va rows: name offset, name length, first field, field count.
 # fl rows: type offset, type length.
 export struct EpTable {
@@ -234,6 +235,110 @@ function ep_find_enum(t: ptr<EpTable>, src: ptr<u8>, s: i32, e: i32) -> i32 {
     return 0 - 1
 }
 
+# 1 when the file names the plain enum src[s..e) as a type: after `:`, `->`
+# or `<`, or as the struct `Door { tag: ... }`. A name followed by a dot is
+# a value. Comments are skipped.
+function ep_named_as_type(src: ptr<u8>, n: i32, t: ptr<EpTable>, k: i32) -> i32 {
+    let off: i32 = t[0].en[k * EP_ENUM_W]
+    let len: i32 = t[0].en[k * EP_ENUM_W + 1]
+    let mut i: i32 = 0
+    let mut quote: i32 = 0
+    while i < n {
+        let c: i32 = src[i] as i32
+        if quote != 0 {
+            if c == 92 {
+                i = i + 1
+            } elif c == quote or c == 10 {
+                quote = 0
+            }
+            i = i + 1
+            continue
+        }
+        if c == 34 or c == 39 {
+            quote = c
+            i = i + 1
+            continue
+        }
+        if c == 35 {
+            while i < n and src[i] != 10 {
+                i = i + 1
+            }
+            continue
+        }
+        if ep_is_ident(c) == 0 {
+            i = i + 1
+            continue
+        }
+        let e: i32 = ep_ident_end(src, i, n)
+        if (i == 0 or src[i - 1] != 46) and ep_name_eq(t, off, len, src, i, e) == 1 and (e >= n or src[e] != 46) {
+            let mut b: i32 = i
+            while b > 0 and (src[b - 1] == 32 or src[b - 1] == 9) {
+                b = b - 1
+            }
+            if b > 0 and (src[b - 1] == 58 or src[b - 1] == 60) {
+                return 1
+            }
+            if b > 1 and src[b - 1] == 62 and src[b - 2] == 45 {
+                return 1
+            }
+            let a: i32 = ep_skip_ws(src, e, n)
+            if a < n and src[a] == 123 {
+                let f: i32 = ep_skip_blank(src, a + 1, n)
+                if ep_ident_end(src, f, n) - f == 3 and src[f] == 116 and src[f + 1] == 97 and src[f + 2] == 103 {
+                    return 1
+                }
+            }
+        }
+        i = e
+    }
+    return 0
+}
+
+# The row of the enum named src[s..e) whose dotted forms this pass rewrites,
+# or -1. A plain enum is rewritten only in a file that names it as a type.
+# Elsewhere `Kind.A` is the constant `Kind_A`, which the parser resolves.
+function ep_find_dotted(t: ptr<EpTable>, src: ptr<u8>, n: i32, s: i32, e: i32) -> i32 {
+    let k: i32 = ep_find_enum(t, src, s, e)
+    if k < 0 or t[0].en[k * EP_ENUM_W + 8] == 0 {
+        return k
+    }
+    if t[0].en[k * EP_ENUM_W + 11] < 0 {
+        t[0].en[k * EP_ENUM_W + 11] = ep_named_as_type(src, n, t, k)
+    }
+    if t[0].en[k * EP_ENUM_W + 11] == 0 {
+        return 0 - 1
+    }
+    return k
+}
+
+# 1 when the text before src[i], past spaces, ends with the word `tag`
+# followed by `stop` (58 for `tag:`), or with `.tag` when stop is 0.
+function ep_after_tag(src: ptr<u8>, i: i32, stop: i32) -> i32 {
+    let mut b: i32 = i
+    while b > 0 and (src[b - 1] == 32 or src[b - 1] == 9) {
+        b = b - 1
+    }
+    if stop != 0 {
+        if b == 0 or src[b - 1] != stop {
+            return 0
+        }
+        b = b - 1
+        while b > 0 and (src[b - 1] == 32 or src[b - 1] == 9) {
+            b = b - 1
+        }
+    }
+    if b < 3 or src[b - 3] != 116 or src[b - 2] != 97 or src[b - 1] != 103 {
+        return 0
+    }
+    if b > 3 and ep_is_ident(src[b - 4] as i32) == 1 {
+        return 0
+    }
+    if stop == 0 and (b < 4 or src[b - 4] != 46) {
+        return 0
+    }
+    return 1
+}
+
 # The row of the variant of enum k named src[s..e), or -1.
 function ep_find_variant(t: ptr<EpTable>, k: i32, src: ptr<u8>, s: i32, e: i32) -> i32 {
     let first: i32 = t[0].en[k * EP_ENUM_W + 2]
@@ -389,6 +494,7 @@ function ep_scan_decl(t: ptr<EpTable>, src: ptr<u8>, decl: i32, kw: i32, n: i32,
     }
     t[0].en[r + 9] = tpoff
     t[0].en[r + 10] = 0
+    t[0].en[r + 11] = 0 - 1
     if tps >= 0 {
         t[0].en[r + 10] = tpe - tps
     }
@@ -796,6 +902,12 @@ export function flowc_ep_expand_in_place(src: ptr<u8>, n: i32, cap: i32, t: ptr<
     if out == null {
         return n
     }
+    # Whether a plain enum is named as a type is a fact about this file.
+    let mut row: i32 = 0
+    while row < t[0].n_en {
+        t[0].en[row * EP_ENUM_W + 11] = 0 - 1
+        row = row + 1
+    }
     # One entry for each open `match` over a payload enum: the brace depth
     # of its arms and the span of its scrutinee.
     let mut m_depth: [i32; 32]
@@ -825,7 +937,30 @@ export function flowc_ep_expand_in_place(src: ptr<u8>, n: i32, cap: i32, t: ptr<
     let mut o: i32 = 0
     let mut i: i32 = 0
     let mut bad: i32 = 0
+    # A hoisted scrutinee being copied: its end, the brace that opens the
+    # arms, its enum and its start. pend_se is -1 when there is none.
+    let mut pend_se: i32 = 0 - 1
+    let mut pend_lb: i32 = 0
+    let mut pend_mk: i32 = 0
+    let mut pend_ss: i32 = 0
     while i < n and o >= 0 and bad == 0 {
+        if pend_se >= 0 and i >= pend_se {
+            o = ep_puts(out, o, cap, " match ep_m")
+            o = ep_put_int(out, o, cap, m_hoist[sp])
+            if t[0].en[pend_mk * EP_ENUM_W + 8] == 1 {
+                o = ep_puts(out, o, cap, ".tag {")
+            } else {
+                o = ep_puts(out, o, cap, ".tag.tag {")
+            }
+            depth = depth + 1
+            m_depth[sp] = depth
+            m_ss[sp] = pend_ss
+            m_se[sp] = pend_se
+            sp = sp + 1
+            i = pend_lb + 1
+            pend_se = 0 - 1
+            continue
+        }
         let c: i32 = src[i] as i32
         if c == 35 {
             while i < n and src[i] != 10 {
@@ -1066,8 +1201,10 @@ export function flowc_ep_expand_in_place(src: ptr<u8>, n: i32, cap: i32, t: ptr<
             if lb > 0 {
                 let a: i32 = ep_skip_blank(src, lb + 1, n)
                 let ae: i32 = ep_ident_end(src, a, n)
-                let mk: i32 = ep_find_enum(t, src, a, ae)
-                if ae > a and ae < n and src[ae] == 46 and mk >= 0 {
+                let mk: i32 = ep_find_dotted(t, src, n, a, ae)
+                # `match x.tag {` over a plain enum is a match on integers.
+                let on_tag: i32 = ep_after_tag(src, lb, 0)
+                if ae > a and ae < n and src[ae] == 46 and mk >= 0 and (on_tag == 0 or t[0].en[mk * EP_ENUM_W + 8] == 0) {
                     if sp >= EP_MATCH_DEPTH {
                         puts("flowc: match over an enum with payloads is nested too deep")
                         bad = 1
@@ -1092,8 +1229,15 @@ export function flowc_ep_expand_in_place(src: ptr<u8>, n: i32, cap: i32, t: ptr<
                             o = ep_puts(out, o, cap, "let ep_m")
                             o = ep_put_int(out, o, cap, m_hoist[sp])
                             o = ep_puts(out, o, cap, " = ")
-                            o = ep_put_span(out, o, cap, src, ss, se)
-                            o = ep_put(out, o, cap, 32)
+                            # The scrutinee goes through the loop, so a
+                            # dotted value inside it is rewritten. The match
+                            # is written when the loop reaches its end.
+                            pend_se = se
+                            pend_lb = lb
+                            pend_mk = mk
+                            pend_ss = ss
+                            i = ss
+                            continue
                         }
                     }
                     o = ep_puts(out, o, cap, "match ")
@@ -1121,7 +1265,7 @@ export function flowc_ep_expand_in_place(src: ptr<u8>, n: i32, cap: i32, t: ptr<
             i = e
             continue
         }
-        let k: i32 = ep_find_enum(t, src, i, e)
+        let k: i32 = ep_find_dotted(t, src, n, i, e)
         # `Option<Door>.None`: type arguments between the name and the dot.
         let mut dot: i32 = e
         let mut ta_s: i32 = 0 - 1
@@ -1151,6 +1295,19 @@ export function flowc_ep_expand_in_place(src: ptr<u8>, n: i32, cap: i32, t: ptr<
         }
         let nf: i32 = t[0].va[v * EP_VAR_W + 3]
         let arrow: i32 = ep_arrow_after(src, ve, n)
+        # A plain enum's variant where an integer is meant stays as written,
+        # and the parser reads it as the constant: after `tag:`, and as a
+        # pattern of a match or choose this pass does not own.
+        if plain == 1 {
+            let in_match: bool = sp > 0 and m_depth[sp - 1] == depth
+            let pat: i32 = ep_skip_ws(src, ve, n)
+            let is_pattern: bool = arrow >= 0 or (pat < n and src[pat] == 124)
+            if ep_after_tag(src, i, 58) == 1 or (is_pattern and in_match == false) {
+                o = ep_put_span(out, o, cap, src, i, ve)
+                i = ve
+                continue
+            }
+        }
         if arrow >= 0 and sp > 0 and m_depth[sp - 1] == depth {
             # An arm: `Enum.Variant(a, b) => {` matches the tag and binds
             # each name to its slot of the scrutinee.

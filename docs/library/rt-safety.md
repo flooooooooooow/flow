@@ -142,7 +142,8 @@ longer-lived end to point at. Prep and teardown belong there.
 | Process | Audio callback | Read/write samples, run filters/graphs, pull control values |
 | Control | Main / UI / MIDI | Mutate parameters via atomics, lock-free queues, or double-buffered state |
 
-The I/O layer (`stdlib/audio/io.flow` + `runtime/audio_miniaudio.c`) uses an SPSC
+The I/O layer (`stdlib/audio/io.flow` over `lib/runtime/audio_device_coreaudio.flow`
+on macOS and `runtime/audio_miniaudio.c` elsewhere) uses an SPSC
 ring whose hot path is Flow (`lib/runtime/audio_spsc.flow` over `flow_atomic_*`) so
 user code does not register a C function pointer; the same deadline rules still
 apply to anything that fills or drains those buffers under load. No heap, locks,

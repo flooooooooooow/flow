@@ -191,6 +191,10 @@ export struct Mlg {
     # module statics: top-level `let mut` (AST_LET nodes)
     sv_node: ptr<i32>,
     nsv: i32,
+    # mlg_fn_needs_clone's answers for the module whose source is clone_src.
+    clone_memo: ptr<i32>,
+    clone_src: ptr<u8>,
+    clone_len: i32,
     # spans (Python !llvm.struct<(!llvm.ptr, i64)>): the synthesized struct
     # index, or -1; synthesized span<T> type nodes by element type; an i64
     # type node for `.len`

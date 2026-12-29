@@ -1,7 +1,7 @@
 # Local performance scorecards (#727)
 
-The performance epic is a collection of separately audited comparisons, not
-one aggregate speedup. The existing `bench_harness` measures comparable Flow,
+The performance epic is a collection of separately audited comparisons. It reports no
+aggregate speedup. The existing `bench_harness` measures comparable Flow,
 CPython and native C subjects on the same host. The `perf_scorecard` tool
 classifies **one** such result file without running any benchmark or comparing
 old runs from a different CPU or operating system.
@@ -9,10 +9,10 @@ old runs from a different CPU or operating system.
 Run the tools locally from the repository root:
 
 ```sh
-./flow tool bench_harness --smoke --out build/perf-measurements.json
-./flow tool perf_scorecard build/perf-measurements.json --out build/perf-scorecard.json
-./flow tool perf_scorecard build/perf-measurements.json --strict
-./flow tool tests/scripts/perf_scorecard.flow
+flow tool bench_harness --smoke --out build/perf-measurements.json
+flow tool perf_scorecard build/perf-measurements.json --out build/perf-scorecard.json
+flow tool perf_scorecard build/perf-measurements.json --strict
+flow tool tests/scripts/perf_scorecard.flow
 ```
 
 For stable results, use the normal (non-`--smoke`) benchmark harness and

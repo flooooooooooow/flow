@@ -9,8 +9,8 @@ and persistent state across consecutive blocks.
 ## Reproduce the executable parity case
 
 ```sh
-./flow gpu-lower tests/gpu_lower/kernels/modal_bank.flow --target metal --run --ulp 0
-./flow tool tests/gpu_lower/run.flow --only modal_bank
+flow gpu-lower tests/gpu_lower/kernels/modal_bank.flow --target metal --run --ulp 0
+flow tool tests/gpu_lower/run.flow --only modal_bank
 ```
 
 The Flow source is
@@ -112,7 +112,7 @@ fitting and differentiable DSP only after the synthesis path is correct.
 covers the next correctness slice after the modal bank:
 
 ```sh
-./flow tool tests/gpu_lower/run.flow --only voice_osc_varblocks
+flow tool tests/gpu_lower/run.flow --only voice_osc_varblocks
 ```
 
 - **Other voice program:** 64 independent phase-accumulator oscillators

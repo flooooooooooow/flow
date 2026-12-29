@@ -576,6 +576,47 @@ async function docsBrowserCheck(wikiRoot, opts) {
                 { timeout: opts.timeout });
         });
 
+        await check('language comparisons', async page => {
+            await page.goto(base + '/index.html#comparison.md', {
+                waitUntil: 'domcontentloaded', timeout: opts.timeout,
+            });
+            await page.locator('.comparison-menu').waitFor({ timeout: opts.timeout });
+            for (const section of ['c', 'cpp', 'rust', 'zig', 'go', 'python', 'julia', 'mojo', 'rattle']) {
+                await page.locator('.comparison-menu a').filter({
+                    hasText: new RegExp('^' + ({ cpp: 'C\\+\\+', c: 'C' }[section] ||
+                        section[0].toUpperCase() + section.slice(1)) + '$'),
+                }).click();
+                await page.waitForFunction(id =>
+                    decodeURIComponent(location.hash.slice(1)) === 'comparison.md#' + id &&
+                    document.getElementById(id), section, { timeout: opts.timeout });
+            }
+            const chartCount = await page.locator('#markdownContent img').count();
+            if (chartCount !== 4) throw new Error('Expected four comparison charts');
+            for (const img of await page.locator('#markdownContent img').all()) {
+                await img.scrollIntoViewIfNeeded();
+                await page.waitForFunction(src => {
+                    const image = [...document.images].find(node => node.src === src);
+                    return image?.complete && image.naturalWidth > 0;
+                }, await img.evaluate(node => node.src), { timeout: opts.timeout });
+            }
+            await page.setViewportSize({ width: 390, height: 844 });
+            await page.locator('.comparison-menu').scrollIntoViewIfNeeded();
+            const layout = await page.evaluate(() => {
+                const menu = document.querySelector('.comparison-menu');
+                return { viewport: innerWidth, width: document.documentElement.scrollWidth,
+                    menuWidth: menu.clientWidth, menuContent: menu.scrollWidth };
+            });
+            if (layout.width > layout.viewport + 1 || layout.menuContent <= layout.menuWidth) {
+                throw new Error('Comparison menu must scroll within the mobile page');
+            }
+            await page.locator('.comparison-menu a').filter({ hasText: /^Rattle$/ }).press('Enter');
+            await page.waitForFunction(() =>
+                decodeURIComponent(location.hash.slice(1)) === 'comparison.md#rattle', null,
+            { timeout: opts.timeout });
+            await page.evaluate(() => new Promise(resolve =>
+                requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        });
+
         await check('showcase preview images', async page => {
             await page.goto(base + '/index.html#demos/overview.md', {
                 waitUntil: 'domcontentloaded', timeout: opts.timeout,

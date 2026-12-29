@@ -97,9 +97,13 @@ enum Direction {
 }
 
 function north_tag() -> i32 {
-    return Direction_North as i32
+    return Direction.North as i32
 }
 ```
+
+`Direction.North` is the path to the variant. It works as a value and as a
+`match` pattern, where a path is always a variant and never a binding. Write
+the path without spaces. The older spelling `Direction_North` still compiles.
 
 A variant can carry values. `Enum.Variant(args)` builds one, and a `match`
 arm binds the values of its variant by position. `_` skips a value.
@@ -180,6 +184,14 @@ The same spelling works for an enum with no payloads, as `Door` shows:
 `Door.Open => { ... }`, and `x == Door.Open` and `x != Door.Open` compare
 tags. Comparing with a variant that carries no value works for an enum with
 payloads too: `result == Option.None`.
+
+A plain enum is also a set of integer constants, and `Door.Open` can stand
+for the constant `Door_Open`. Which one it is depends on the file. In a file
+that names `Door` as a type (`d: Door`, `-> Door`, `Option<Door>`), the path
+is the `Door` value. In a file that never does, it is the integer. A file
+that names the type still gets the integer in three places: after `tag:` in
+`Door { tag: Door.Open }`, in the arms of a `match` on `d.tag`, and in the
+arms of a `choose`.
 
 A `match` whose scrutinee is a call, as in `door_after_one_step`, runs the
 call once.
@@ -366,6 +378,27 @@ function generic_answer() -> i32 {
 ```
 
 The compiler monomorphises used concrete type combinations.
+
+The type arguments can be left out where the values fix them. A literal takes them from its fields and a call takes them from its arguments:
+
+```flow
+struct Crate<T> {
+    value: T
+}
+
+function open_crate<T>(c: Crate<T>) -> T {
+    return c.value
+}
+
+function inferred_answer() -> i32 {
+    let c: Crate<i32> = Crate { value: 42 }
+    return open_crate(c)
+}
+```
+
+This holds for a generic struct or function that another module declares, when the import takes the whole module or lists the name. Write the type arguments when no argument fixes a type parameter.
+
+An argument can be a generic call of its own. With a `pack<T>(x: T) -> Crate<T>`, the call `open_crate(pack(42))` reads the return type of `pack` and takes `T` from the inner call.
 
 ## 8.9 Function overloading
 

@@ -1,0 +1,11 @@
+[package]
+name = "base"
+version = "1.0.0"
+
+[toolchain]
+flow = "2.0.0"
+
+[paths]
+base = "src"
+
+[dependencies]

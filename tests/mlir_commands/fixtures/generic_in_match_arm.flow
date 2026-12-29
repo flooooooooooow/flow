@@ -1,0 +1,51 @@
+# Generic code inside the arms of a `match` statement. The MLIR
+# monomorphizer did not walk a match, so a generic call in an arm was never
+# instantiated and, inside a generic function, kept its type parameter.
+
+struct Box<T> {
+    value: T
+}
+
+enum Mode { Keep, Double, Zero }
+
+function boxed<T>(x: T) -> Box<T> {
+    return Box<T> { value: x }
+}
+
+function unwrap<T>(b: Box<T>) -> T {
+    return b.value
+}
+
+# A generic function whose arms call other generic functions at T.
+function through<T>(mode: Mode, x: T, zero: T) -> T {
+    match mode.tag {
+        Mode_Keep => {
+            let b: Box<T> = boxed<T>(x)
+            return unwrap<T>(b)
+        }
+        Mode_Zero => { return unwrap<T>(boxed<T>(zero)) }
+        _ => { return x }
+    }
+    return zero
+}
+
+# A plain function whose arm holds the only use of boxed<f64>.
+function pick(mode: Mode) -> f64 {
+    match mode.tag {
+        Mode_Double => {
+            let b: Box<f64> = boxed<f64>(2.5)
+            return unwrap<f64>(b) * 2.0
+        }
+        _ => { return 0.0 }
+    }
+    return 0.0 - 1.0
+}
+
+function main() -> i32 {
+    if through<i32>(Mode { tag: Mode_Keep }, 7, 0) != 7 { return 1 }
+    if through<i32>(Mode { tag: Mode_Zero }, 7, 0) != 0 { return 2 }
+    if through<i64>(Mode { tag: Mode_Double }, 9 as i64, 0 as i64) != 9 { return 3 }
+    if pick(Mode { tag: Mode_Double }) != 5.0 { return 4 }
+    if pick(Mode { tag: Mode_Keep }) != 0.0 { return 5 }
+    return 0
+}
