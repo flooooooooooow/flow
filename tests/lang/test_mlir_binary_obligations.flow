@@ -1,0 +1,184 @@
+import "tests/mlir_commands/typed_increment_certificate_format.flow"
+import "tests/mlir_commands/typed_increment_emission.flow"
+import "tests/scripts/fixtures/vs_executable_x86/authored_expression.flow"
+import "tests/scripts/fixtures/vs_executable_x86/authored_typed.flow"
+import "tests/scripts/fixtures/vs_executable_x86/binary_inventory.flow"
+import "tools/flow_cli/flowc_build.flow"
+import "tools/flow_cli/sys.flow"
+import "tools/vs_executable/io.flow"
+
+const FIXTURES: string = "/tests/scripts/fixtures/vs_executable_x86/"
+
+function with_nul(input: Bytes, offset: i64) -> Bytes {
+    let data: ptr<u8> = malloc(input.len + 1)
+    if data == null { return input }
+    for i in 0..offset { data[i] = input.data[i] }
+    data[offset] = 0
+    for i in offset..input.len { data[i + 1] = input.data[i] }
+    return Bytes { data: data, len: input.len + 1 }
+}
+
+function mismatch(expected: Bytes, actual: Bytes, forged: Bytes) -> bool {
+    return !typed_cert_same(actual, forged) &&
+        check_binary_inventory(expected, forged, actual) == "fresh binary typed obligation inventory differed" &&
+        check_binary_inventory(expected, forged, forged) == "independent binary typed obligation inventory differed"
+}
+
+function mutate_row(expected: Bytes, backup: Bytes, prefix: string) -> bool {
+    let text: string = backup.data as string
+    let start: i32 = s_find(text, prefix, 0)
+    if start < 0 { return false }
+    let end: i32 = s_find_byte(text, 10, start) + 1
+    let next_end: i32 = s_find_byte(text, 10, end) + 1
+    let row: string = s_slice(text, start, end)
+    let next: string = s_slice(text, end, next_end)
+    return mismatch(expected, backup, typed_cert_text(s_replace(text, row, ""))) &&
+        mismatch(expected, backup, typed_cert_text(s_replace(text, row, row + row))) &&
+        mismatch(expected, backup, typed_cert_text(s_replace(text, row + next, next + row)))
+}
+
+function mutations(expected: Bytes, actual: Bytes) -> bool {
+    if !mutate_row(expected, actual, "param=0,") || !mutate_row(expected, actual, "term=1,") ||
+        !mutate_row(expected, actual, "term=2,") || !mutate_row(expected, actual, "assert=0,") { return false }
+    let text: string = actual.data as string
+    let from: [string; 11] = [
+        "param=0,left", "param=1,right", ",slot:u8:1", ",-,i32,defined,0,1",
+        ",-,i32,defined,0,1", ",-,i32,defined,0,1", ",-,i32,defined,0,1", "assert=1,pre-return,1",
+        "local=2,0,distance,u8", ",eq,bool,total", "return=1,",
+    ]
+    let to: [string; 11] = [
+        "param=0,right", "param=1,other", ",slot:u8:0", ",-,i32,defined,1,0",
+        ",+,i32,defined,0,1", ",-,i64,defined,0,1", ",-,i32,total,0,1", "assert=1,pre-return,0",
+        "local=2,0,distance,i8", ",eq,bool,defined", "return=2,",
+    ]
+    for i in 0..11 {
+        if !mismatch(expected, actual, typed_cert_text(s_replace(text, from[i], to[i]))) {
+            errln("forged inventory field accepted: " + from[i])
+            return false
+        }
+    }
+    let first: i32 = s_find(text, "assert=0,pre-return,1,", 0) + s_len("assert=0,pre-return,1,")
+    let end: i32 = s_find_byte(text, 44, first)
+    return first > 0 && end > first &&
+        mismatch(expected, actual, typed_cert_text(s_slice(text, 0, first) + "999" + s_from(text, end))) &&
+        mismatch(expected, actual, typed_cert_text(text + "extra\n")) &&
+        mismatch(expected, actual, Bytes { data: actual.data, len: actual.len - 1 }) &&
+        mismatch(expected, actual, with_nul(actual, actual.len)) &&
+        mismatch(expected, actual, with_nul(actual, first as i64))
+}
+
+function refused(compiler: Bytes, source: Bytes, work: string, mlir: Bytes, inventory: Bytes) -> bool {
+    return !emit_binary_inventory(source, compiler, work) && binary_inventory(source).len < 0 &&
+        typed_cert_same(mlir, snapshot(work + "/program.mlir", TYPED_CERT_INPUT_CAP)) &&
+        typed_cert_same(inventory, snapshot(work + BINARY_INVENTORY, BINARY_INVENTORY_CAP)) &&
+        sl_len(list_dir(work)) == 2
+}
+
+function unsupported(compiler: Bytes, source: Bytes, work: string, mlir: Bytes, inventory: Bytes) -> bool {
+    let text: string = source.data as string
+    let from: [string; 19] = [
+        "right: u8", "right: u8", "right: u8", "right: u8", "-> u8", "let distance", "let distance",
+        "left - right", "left - right", "left - right", "left - right", "left - right",
+        "therefore right == right", "therefore right == right", "therefore right == right",
+        "return distance", "return distance", "return distance", "let distance: u8",
+    ]
+    let repeated: string = "therefore right == right\n    "
+    let to: [string; 19] = [
+        "left: u8", "right: i8", "right: u8, extra: u8", "right: u8,", "-> i32", "let mut distance", "let right",
+        "left / right", "left << right", "left as i32", "distance - right", "left - 256",
+        "therefore right == right by trusted", "therefore right < right",
+        repeated + repeated + repeated + repeated + repeated + repeated + repeated + repeated,
+        "return distance\n    therefore right == right", "return distance\n    return left",
+        "while left == right {}\n    return distance", "let other: u8 = 0\n    therefore other == other\n    let distance: u8",
+    ]
+    for i in 0..19 {
+        if !refused(compiler, typed_cert_text(s_replace(text, from[i], to[i])), work, mlir, inventory) {
+            errln("admitted or published unsupported binary source at control " + s_itoa(i))
+            return false
+        }
+    }
+    return refused(compiler, with_nul(source, source.len), work, mlir, inventory) &&
+        refused(compiler, with_nul(source, 17), work, mlir, inventory) &&
+        refused(compiler, typed_cert_text(text + "invalid"), work, mlir, inventory) &&
+        refused(compiler, typed_cert_text(text + "export function second(n: u8) -> u8 { return n }\n"), work, mlir, inventory) &&
+        refused(compiler, typed_cert_text("import .missing { noop }\n" + text), work, mlir, inventory)
+}
+
+function check_subject(compiler: Bytes, source: Bytes, work: string) -> bool {
+    if !emit_binary_inventory(source, compiler, work) { return false }
+    let expected: Bytes = binary_inventory(source)
+    let actual: Bytes = snapshot(work + BINARY_INVENTORY, BINARY_INVENTORY_CAP)
+    let error: string = check_binary_inventory(expected, actual, actual)
+    if error == "" { return true }
+    errln(error + "\ncompiler:\n" + (actual.data as string) + "\nchecker:\n" + (expected.data as string))
+    return false
+}
+
+function exhaustive(source: Bytes, spec: Bytes, mlir: Bytes, swapped: bool) -> bool {
+    let sig: AuthoredSignature = authored_signature(source)
+    let mut expr: AuthoredExpression
+    let mut claim: AuthoredExpression
+    let mut typed: AuthoredTyped
+    if !authored_source(source, &expr) ||
+        !authored_postcondition_pair(spec, sig.parameter, sig.second, &claim) ||
+        !authored_typed_arity(mlir, sig.symbol, 2, &typed) { return false }
+    for x in 0..256 {
+        for y in 0..256 {
+            let expected: i32 = if swapped { ((y - ((x + 7) & 255)) ^ 19) & 255 } else { (x - y) & 255 }
+            if authored_expr_eval_pair(&expr, x, y, true) != expected ||
+                authored_expr_eval_pair(&claim, x, y, false) != expected ||
+                authored_typed_eval_pair(&typed, x as u8, y as u8) != expected ||
+                authored_assertion_witness_pair(&expr, x, y, sig) != "" { return false }
+        }
+    }
+    return true
+}
+
+function false_claim(compiler: Bytes, source: Bytes, work: string, mlir: Bytes) -> bool {
+    let changed: Bytes = typed_cert_text(s_replace(source.data as string, "therefore right == right", "therefore right == left"))
+    let mut expression: AuthoredExpression
+    return check_subject(compiler, changed, work) &&
+        typed_cert_same(mlir, snapshot(work + "/program.mlir", TYPED_CERT_INPUT_CAP)) &&
+        authored_source(changed, &expression) &&
+        authored_assertion_witness_pair(&expression, 0, 1, authored_signature(changed)) ==
+            "refuted: left=0 right=1 therefore@" + s_itoa(expression.assertions[0].start) + " left=1 right=0"
+}
+
+function boundaries(compiler: Bytes, work: string) -> bool {
+    let start: string = "export function bit_tree(a: u8, b: u8) -> u8 {\n"
+    let body: string = "let _local: u8 = ((a) + b * 3 - (b | 1))\nlet masked: u8 = ((_local & 63) ^ (a))\n"
+    let ret: string = "return (masked) - b\n}\n"
+    let claim: string = "therefore _local == _local\n"
+    let other: string = "therefore 1 == 1\n"
+    let zero: Bytes = typed_cert_text(start + body + ret)
+    let eight: Bytes = typed_cert_text(start + body + claim + claim + claim + claim + other + other + other + other + ret)
+    if !check_subject(compiler, zero, work) { return false }
+    let mlir: Bytes = snapshot(work + "/program.mlir", TYPED_CERT_INPUT_CAP)
+    return check_subject(compiler, eight, work) &&
+        typed_cert_same(mlir, snapshot(work + "/program.mlir", TYPED_CERT_INPUT_CAP)) &&
+        check_subject(compiler, typed_cert_text(start + "return a + b\n}\n"), work)
+}
+
+function main() -> i32 {
+    if uname_s() != "Linux" { return 0 }
+    let root: string = env("FLOW_CLI_ROOT")
+    let compiler: Bytes = snapshot(flowc_host(root), TYPED_CERT_TOOL_CAP)
+    let work: string = mktemp_dir_default()
+    if root == "" || compiler.len <= 0 || work == "" { return 1 }
+    defer rm_rf(work)
+    let source: Bytes = snapshot(root + FIXTURES + "obligated_distance.flow", TYPED_CERT_INPUT_CAP)
+    let spec: Bytes = snapshot(root + FIXTURES + "distance.contract", AUTHORED_SPEC_CAP)
+    let other: Bytes = snapshot(root + FIXTURES + "shifted_difference.flow", TYPED_CERT_INPUT_CAP)
+    let other_spec: Bytes = snapshot(root + FIXTURES + "shifted_difference.contract", AUTHORED_SPEC_CAP)
+    if !check_subject(compiler, other, work) ||
+        !exhaustive(other, other_spec, snapshot(work + "/program.mlir", TYPED_CERT_INPUT_CAP), true) { return 2 }
+    let other_inventory: Bytes = snapshot(work + BINARY_INVENTORY, BINARY_INVENTORY_CAP)
+    if !check_subject(compiler, source, work) { return 3 }
+    let actual: Bytes = snapshot(work + BINARY_INVENTORY, BINARY_INVENTORY_CAP)
+    let mlir: Bytes = snapshot(work + "/program.mlir", TYPED_CERT_INPUT_CAP)
+    let expected: Bytes = binary_inventory(source)
+    if !exhaustive(source, spec, mlir, false) || !mismatch(expected, actual, other_inventory) ||
+        !mutations(expected, actual) || !unsupported(compiler, source, work, mlir, actual) { return 4 }
+    if !false_claim(compiler, source, work, mlir) || !boundaries(compiler, work) { return 5 }
+    return 0
+}
