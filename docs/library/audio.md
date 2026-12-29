@@ -47,6 +47,19 @@ linearly. When the system's default output or input device changes, an open devi
 moves to the new default and keeps running.
 Set `FLOW_AUDIO_DEVICE=miniaudio` to build with miniaudio on macOS.
 
+### Linux: ALSA, written in Flow (opt-in)
+Set `FLOW_AUDIO_DEVICE=alsa` to build with `lib/runtime/audio_device_alsa.flow` in
+place of miniaudio. It loads `libasound.so.2` when the first device is opened, so
+the build needs no ALSA headers. It opens the PCM named `default`, as interleaved
+32-bit float at the rate and channel count you asked for, and lets ALSA convert.
+`FLOW_ALSA_DEVICE` names another PCM, and `FLOW_ALSA_CAPTURE_DEVICE` names another
+one for capture. Each direction runs on its own thread. An underrun or overrun is
+recovered with `snd_pcm_recover`.
+
+This backend is tested against a stand-in for libasound and against ALSA's `null`
+PCM. It has not been run on a sound card yet, which is why miniaudio stays the
+default on Linux.
+
 ### Linux and Windows: miniaudio
 `third_party/miniaudio.h` is bundled. The CLI will auto-enable it when present.
 To compile manually, include:

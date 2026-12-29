@@ -1365,6 +1365,8 @@ std.deflate: DEFLATE (RFC 1951), with the gzip (RFC 1952) and zlib (RFC 1950) co
 | `inflate_raw` | `(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64) -> i64` | - |
 | `deflate_bound` | `(n: i64) -> i64` | A dst size that deflate_raw never overruns for n bytes of input, at any level. |
 | `deflate_raw` | `(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64, level: i32) -> i64` | Compress src[0 .. n) into dst[0 .. cap) as a raw DEFLATE stream. Level 0 stores, 1 is the fastest that compresses, 6 is the usual choice and 9 searches longest. The number of bytes written, or a negative DF_ code. |
+| `deflate_raw_part` | `(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64, level: i32,
+                                 skip: i64, final: bool) -> i64` | Compress src[skip .. n) as one piece of a raw DEFLATE stream. The bytes src[0 .. skip) are what came before it in the stream: the piece may copy from them and does not write them. With `final` false the piece ends on a byte boundary with an empty stored block and leaves the stream open, so |
 | `crc32_update` | `(crc: u32, p: ptr<u8>, n: i64) -> u32` | CRC-32 (the gzip and zip polynomial) of p[0 .. n), continuing from `crc`. Start with 0. |
 | `crc32_bytes` | `(p: ptr<u8>, n: i64) -> u32` | - |
 | `adler32_update` | `(adler: u32, p: ptr<u8>, n: i64) -> u32` | Adler-32 (the zlib checksum) of p[0 .. n), continuing from `adler`. Start with 1. |
@@ -1375,6 +1377,18 @@ std.deflate: DEFLATE (RFC 1951), with the gzip (RFC 1952) and zlib (RFC 1950) co
 | `gzip_size` | `(src: ptr<u8>, n: i64) -> i64` | The size the last gzip member in src[0 .. n) says it decompresses to, modulo 4 GiB, or -1 when src is too short to be gzip. For a file of one member under 4 GiB, this is the dst size gzip_decompress needs. |
 | `zlib_compress` | `(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64, level: i32) -> i64` | Compress src[0 .. n) into dst[0 .. cap) as a zlib stream. The number of bytes written, or a negative DF_ code. |
 | `zlib_decompress` | `(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64) -> i64` | Decompress the zlib stream src[0 .. n) into dst[0 .. cap). The number of bytes written, or a negative DF_ code. A stream that asks for a preset dictionary is DF_BAD_DATA. |
+
+### `deflate_par.flow`
+
+std.deflate_par: DEFLATE compression on several threads.  deflate_raw_par(src, n, dst, cap, level, threads)    a raw stream
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `deflate_raw_par` | `(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64, level: i32, threads: i64) -> i64` | Compress src[0 .. n) into dst[0 .. cap) as a raw DEFLATE stream, on `threads` threads. The number of bytes written, or a negative DF_ code. `deflate_bound_par(n)` is a dst size that always fits. |
+| `deflate_bound_par` | `(n: i64) -> i64` | A dst size that deflate_raw_par never overruns for n bytes of input. |
+| `gzip_compress_par` | `(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64, level: i32, threads: i64) -> i64` | Compress src[0 .. n) as one gzip member, on `threads` threads. The CRC-32 runs on a thread of its own beside the compression. |
 
 ### `derive.flow`
 
@@ -2690,6 +2704,37 @@ Buffered file I/O for short jobs (#747).  Reads and writes use fread/fwrite of a
 | `io_write_file` | `(path: string, text: string) -> bool` | Write a NUL-terminated string. The terminator is not written. |
 | `io_read_text` | `(path: string) -> FileRead` | Read the file as UTF-8 text. Same buffered path as `io_read_file`, then a linear well-formedness scan. On invalid UTF-8, ok is false and `data` still holds the raw bytes so the caller can inspect them. A missing file is ok = false with len = 0. |
 | `io_read_into` | `(path: string, buf: ptr<u8>, cap: i64) -> i64` | Read up to `cap` bytes into a caller-owned buffer. Returns the number of bytes stored, or -1 on open failure. The buffer is not NUL-terminated. |
+
+### `json_pull.flow`
+
+std.json_pull: a pull parser for JSON text.  The parser reads one event at a time from a buffer and allocates nothing.
+
+**Structs:** `JsonPull`
+
+**Constants:**
+
+- `JP_END: i32`
+- `JP_ERROR: i32`
+- `JP_OBJECT: i32`
+- `JP_OBJECT_END: i32`
+- `JP_ARRAY: i32`
+- `JP_ARRAY_END: i32`
+- `JP_KEY: i32`
+- `JP_STRING: i32`
+- `JP_NUMBER: i32`
+- `JP_TRUE: i32`
+- `JP_FALSE: i32`
+- `JP_NULL: i32`
+- `JP_MAX_DEPTH: i32`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `json_pull_new` | `(buf: ptr<u8>, n: i64) -> JsonPull` | - |
+| `json_pull_next` | `(p: ptr<JsonPull>) -> i32` | The next event: one of the JP_ constants. After JP_KEY, JP_STRING and JP_NUMBER the text is `p.len` bytes at `p.buf[p.at]`. |
+| `json_pull_f64` | `(p: ptr<JsonPull>) -> f64` | The last number as a double, correctly rounded. |
+| `json_pull_text` | `(p: ptr<JsonPull>, out: ptr<u8>) -> i64` | Write the last key or string to `out` with its escapes decoded, as UTF-8. `out` needs room for p.len bytes: decoded text is never longer than its source. Returns the number of bytes written, or -1 for an escape that JSON does not have or a surrogate with no partner. |
 
 ### `keys.flow`
 
