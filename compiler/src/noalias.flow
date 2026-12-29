@@ -988,10 +988,6 @@ function na_fn_call_counts(arena: AstArena, src: ptr<u8>, fn: i32, proven_out: p
     }
 }
 
-export function flowc_noalias_fn_can_specialize(arena: AstArena, src: ptr<u8>, fn: i32) -> i32 {
-    return na_fn_can_specialize(arena, src, fn)
-}
-
 export function flowc_noalias_fn_needs_clone(arena: AstArena, src: ptr<u8>, fn: i32) -> i32 {
     if na_fn_can_specialize(arena, src, fn) == 0 {
         return 0
@@ -1152,27 +1148,6 @@ function na_ident_is_other_field(arena: AstArena, src: ptr<u8>, ident: i32, fiel
         j = j + 1
     }
     return 0
-}
-
-function na_ident_in_tree(arena: AstArena, src: ptr<u8>, node: i32, ns: i32, ne: i32, depth: i32) -> i32 {
-    if node == AST_NONE or node < 0 or node >= arena.len or depth > 48 {
-        return 0
-    }
-    if arena.nodes[node].kind == AST_IDENT {
-        if na_span_eq(src, ns, ne, arena.nodes[node].name_start, arena.nodes[node].name_end) == 1 {
-            return 1
-        }
-    }
-    if na_ident_in_tree(arena, src, arena.nodes[node].a, ns, ne, depth + 1) == 1 {
-        return 1
-    }
-    if na_ident_in_tree(arena, src, arena.nodes[node].b, ns, ne, depth + 1) == 1 {
-        return 1
-    }
-    if na_ident_in_tree(arena, src, arena.nodes[node].c, ns, ne, depth + 1) == 1 {
-        return 1
-    }
-    return na_ident_in_tree(arena, src, arena.nodes[node].next, ns, ne, depth + 1)
 }
 
 function na_node_in_tree(arena: AstArena, tree: i32, node: i32, depth: i32) -> i32 {

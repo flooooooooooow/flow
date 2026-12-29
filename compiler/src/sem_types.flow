@@ -155,11 +155,6 @@ export function sem_ty_ptr(t: ptr<SemTys>, elem: i32) -> i32 {
     return id
 }
 
-# ptr<void>, the type of malloc and friends.
-export function sem_ty_void_ptr(t: ptr<SemTys>) -> i32 {
-    return sem_ty_ptr(t, sem_ty_mk(t, TK_VOID))
-}
-
 export function sem_ty_array(t: ptr<SemTys>, elem: i32, size: i32) -> i32 {
     let id: i32 = sem_ty_mk(t, TK_ARRAY)
     t.elem[id] = elem
@@ -197,10 +192,6 @@ export function sem_ty_array_size_fits(t: ptr<SemTys>, actual: i32, expected: i3
 
 export function sem_ty_struct(t: ptr<SemTys>, name: string) -> i32 {
     return sem_ty_named(t, TK_STRUCT, name)
-}
-
-export function sem_ty_unknown(t: ptr<SemTys>) -> i32 {
-    return sem_ty_mk(t, TK_UNKNOWN)
 }
 
 export function sem_ty_kind(t: ptr<SemTys>, id: i32) -> i32 {
@@ -461,10 +452,6 @@ export function sem_tk_is_complex(k: i32) -> bool {
 # trailing zeros stripped.
 # ---------------------------------------------------------------------------
 
-export function sem_dims_new() -> ptr<SemIntVec> {
-    return sem_iv_new()
-}
-
 export function sem_dims_normalize(d: ptr<SemIntVec>) -> ptr<SemIntVec> {
     let out: ptr<SemIntVec> = sem_iv_new()
     let mut n: i32 = d.len
@@ -618,18 +605,4 @@ export function sem_pt_neffects(t: ptr<SemTys>, id: i32) -> i32 {
         return 0
     }
     return v.len
-}
-
-# Copy of a parsed type with a new name (the fields of `Type(...)` that
-# _substitute_parsed_type carries over).
-export function sem_pt_copy(t: ptr<SemTys>, id: i32, name: string) -> i32 {
-    let n: i32 = sem_pt_mk(t, name)
-    t.pt_ptr[n] = t.pt_ptr[id]
-    t.pt_cap[n] = t.pt_cap[id]
-    t.pt_cfn[n] = t.pt_cfn[id]
-    t.pt_size[n] = t.pt_size[id]
-    t.pt_elem[n] = t.pt_elem[id]
-    t.pt_args[n] = t.pt_args[id]
-    t.pt_effects[n] = t.pt_effects[id]
-    return n
 }

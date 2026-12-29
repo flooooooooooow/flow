@@ -53,11 +53,11 @@ import .sem_types {
     TK_VOID, TK_BOOL, TK_I8, TK_I16, TK_I32, TK_I64, TK_I128, TK_U8, TK_U16, TK_U32,
     TK_U64, TK_U128, TK_F32, TK_F64, TK_C64, TK_C128, TK_STRING, TK_STRUCT, TK_ARRAY,
     TK_SPAN, TK_POINTER, TK_FUNCTION, TK_NULL, TK_TYPE_ALIAS, TK_DISTINCT, TK_UNKNOWN,
-    sem_ty_mk, sem_ty_named, sem_ty_ptr, sem_ty_array, sem_ty_array_literal, sem_ty_settle, sem_ty_struct, sem_ty_unknown, sem_ty_kind, sem_ty_name,
+    sem_ty_mk, sem_ty_named, sem_ty_ptr, sem_ty_array, sem_ty_array_literal, sem_ty_settle, sem_ty_struct, sem_ty_kind, sem_ty_name,
     sem_ty_nparams, sem_ty_param, sem_ty_add_param, sem_ty_neffects, sem_ty_effect, sem_ty_add_effect, sem_ty_str, sem_ty_eq,
     sem_tk_is_int, sem_tk_is_float, sem_tk_is_numeric,
     sem_span_is_mutable, sem_is_span_type_name, sem_span_element_name, sem_format_span_type,
-    sem_dims_new, sem_dims_combine, sem_dims_scale, sem_dims_eq, sem_dims_key,
+    sem_dims_combine, sem_dims_scale, sem_dims_eq, sem_dims_key,
     sem_pt_mk, sem_pt_name, sem_pt_nargs, sem_pt_arg, sem_pt_add_arg
 }
 import .rt_summary {
@@ -85,7 +85,7 @@ import .sem_model {
     sem_fi_nparams, sem_fi_attr, sem_fi_nattrs, sem_fi_has_attr, sem_fi_effect, sem_fi_neffects, sem_fi_ntparams,
     sem_fi_tparam, sem_fi_tbound, sem_se_new, sem_se_add_field, sem_se_nfields, sem_se_field_name, sem_se_field_type,
     sem_se_field_domain, sem_se_set_field_domain, sem_struct_entry, sem_pt_of_ast, sem_parse_named_scalar, sem_substitute_pt, sem_ensure_generic_struct_instance, sem_mangled_args, sem_pt_from_name,
-    sem_parse_type, sem_parse_type_name, sem_unit_dims_of_name, sem_set_unit_dims, sem_dims_of, sem_is_radian,
+    sem_parse_type, sem_unit_dims_of_name, sem_set_unit_dims, sem_dims_of, sem_is_radian,
     sem_unit_result_type, sem_is_numeric, sem_is_integer, sem_is_float, sem_is_span, sem_tkind, sem_tstr, sem_is_dual,
     sem_is_tensor, sem_integer_bit_width, sem_numeric_common_type, sem_is_type_param, sem_borrow_compatible,
     sem_can_coerce, sem_is_compatible, sem_can_cast, sem_undeclared_type_name, sem_scan_attributes,
@@ -126,10 +126,6 @@ function sem_tsize(c: ptr<Sem>, ty: i32) -> i32 {
         return NO_SIZE
     }
     return tys.size[ty]
-}
-
-function sem_q(s: string) -> string {
-    return "'" + s + "'"
 }
 
 # " at line N, column M" for a statement node (Python _location_suffix;

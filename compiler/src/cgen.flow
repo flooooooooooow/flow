@@ -554,54 +554,6 @@ export function flowc_cgen_is_libc_clash(src: ptr<u8>, s: i32, e: i32) -> i32 {
     return 0
 }
 
-# 1 when `init` is a plain function: a function of this module, a
-# parameter of function type, a local bound to a lambda that captures
-# nothing (those are emitted as plain C function pointers), or a cast to a
-# function type.
-function flowc_cgen_ident_is_plain_fn(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, init: i32) -> i32 {
-    # A cast to a function type (a dlsym result) is a plain pointer too.
-    if init != AST_NONE and arena.nodes[init].kind == AST_CAST {
-        let cty: i32 = arena.nodes[init].b
-        if cty != AST_NONE and arena.nodes[cty].kind == AST_TYPE and (arena.nodes[cty].ival == -1 or arena.nodes[cty].ival == -2) {
-            return 1
-        }
-        return 0
-    }
-    if init == AST_NONE or arena.nodes[init].kind != AST_IDENT {
-        return 0
-    }
-    let decl: i32 = flowc_cgen_scoped_decl(w, arena, src, init)
-    if decl != AST_NONE {
-        if arena.nodes[decl].kind == AST_PARAM {
-            let pty: i32 = arena.nodes[decl].a
-            if pty != AST_NONE and arena.nodes[pty].kind == AST_TYPE and arena.nodes[pty].ival == -1 {
-                return 1
-            }
-            return 0
-        }
-        if arena.nodes[decl].kind == AST_LET {
-            let li: i32 = arena.nodes[decl].b
-            if li == AST_NONE or arena.nodes[li].kind != AST_FN {
-                return 0
-            }
-            let lam_id: i32 = 0 - arena.nodes[li].name_start
-            let mut ci: i32 = 0
-            while ci < w[0].lambda_cap_count {
-                if w[0].lambda_cap_lambda[ci] == lam_id {
-                    return 0
-                }
-                ci = ci + 1
-            }
-            return 1
-        }
-        return 0
-    }
-    if flowc_cgen_find_fn(arena, src, arena.nodes[init].name_start, arena.nodes[init].name_end) != AST_NONE {
-        return 1
-    }
-    return 0
-}
-
 # For a parameter typed array<T, N>, ptr<T> or memref_T, write the C type an
 # array literal takes there, `T[N]` or `T[]`, and return 1. Otherwise write
 # nothing and return 0.
@@ -857,36 +809,6 @@ function flowc_cgen_expr_is_named(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>
         if ty != AST_NONE and ty >= 0 and arena.nodes[ty].kind == AST_TYPE and arena.nodes[ty].a == AST_NONE {
             return flowc_cgen_span_is(src, arena.nodes[ty].name_start, arena.nodes[ty].name_end, name)
         }
-    }
-    return 0
-}
-
-# 1 when the expression tree at `id` calls a function named src[ns..ne].
-function flowc_cgen_calls_name(arena: AstArena, src: ptr<u8>, id: i32, ns: i32, ne: i32) -> i32 {
-    if id == AST_NONE or id < 0 {
-        return 0
-    }
-    let k: i32 = arena.nodes[id].kind
-    if k == AST_CALL {
-        if flowc_cgen_span_eq(src, ns, ne, arena.nodes[id].name_start, arena.nodes[id].name_end) == 1 {
-            return 1
-        }
-        let mut arg: i32 = arena.nodes[id].a
-        while arg != AST_NONE {
-            if flowc_cgen_calls_name(arena, src, arg, ns, ne) == 1 {
-                return 1
-            }
-            arg = arena.nodes[arg].next
-        }
-        return 0
-    }
-    # Only expression links: a type or a statement body is not searched.
-    if k == AST_BINOP or k == AST_INDEX {
-        if flowc_cgen_calls_name(arena, src, arena.nodes[id].a, ns, ne) == 1 { return 1 }
-        return flowc_cgen_calls_name(arena, src, arena.nodes[id].b, ns, ne)
-    }
-    if k == AST_UNARY or k == AST_CAST or k == AST_FIELD_ACCESS {
-        return flowc_cgen_calls_name(arena, src, arena.nodes[id].a, ns, ne)
     }
     return 0
 }
@@ -1171,34 +1093,6 @@ function flowc_cgen_chain_uses_name_except(arena: AstArena, src: ptr<u8>, id: i3
     let mut cur: i32 = id
     while cur != AST_NONE and cur >= 0 {
         if flowc_cgen_tree_uses_name_except(arena, src, cur, except_id, ns, ne) == 1 {
-            return 1
-        }
-        cur = arena.nodes[cur].next
-    }
-    return 0
-}
-
-# 1 when a RETURN in `id`'s tree (not id.next) contains `target`.
-function flowc_cgen_tree_return_contains(arena: AstArena, id: i32, target: i32) -> i32 {
-    if id == AST_NONE or id < 0 {
-        return 0
-    }
-    if arena.nodes[id].kind == AST_RETURN {
-        return flowc_cgen_tree_contains(arena, id, target)
-    }
-    if flowc_cgen_chain_return_contains(arena, arena.nodes[id].a, target) == 1 {
-        return 1
-    }
-    if flowc_cgen_chain_return_contains(arena, arena.nodes[id].b, target) == 1 {
-        return 1
-    }
-    return flowc_cgen_chain_return_contains(arena, arena.nodes[id].c, target)
-}
-
-function flowc_cgen_chain_return_contains(arena: AstArena, id: i32, target: i32) -> i32 {
-    let mut cur: i32 = id
-    while cur != AST_NONE and cur >= 0 {
-        if flowc_cgen_tree_return_contains(arena, cur, target) == 1 {
             return 1
         }
         cur = arena.nodes[cur].next
@@ -7977,15 +7871,6 @@ function flowc_cgen_emit_span_lit_named(w: ptr<CgenBuf>, arena: AstArena, src: p
         flowc_cgen_put_i32(w, n)
     }
     flowc_cgen_puts(w, " })")
-}
-
-# `((flowc_span_T){ (T[]){ ... }, N })` for an array literal given where the
-# span type pt is wanted. 0 when it is something else.
-function flowc_cgen_emit_span_lit(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, arg: i32, pt: i32) -> i32 {
-    if arena.nodes[arg].kind != AST_ARRAY_LIT or flowc_cgen_type_is_span(arena, src, pt) == 0 {
-        return 0
-    }
-    return flowc_cgen_emit_typed_value(w, arena, src, arg, pt, AST_NONE, AST_NONE)
 }
 
 function flowc_cgen_find_enum_variant(arena: AstArena, src: ptr<u8>, ns: i32, ne: i32) -> i32 {
@@ -19161,12 +19046,6 @@ function flowc_cgen_emit_mem_loc(w: ptr<CgenBuf>, src: ptr<u8>, pos: i32) {
 function flowc_cgen_emit_note_stack_ident(w: ptr<CgenBuf>, src: ptr<u8>, ns: i32, ne: i32) {
     flowc_cgen_puts(w, "  flow_mem_note_stack(sizeof(")
     flowc_cgen_put_ident(w, src, ns, ne)
-    flowc_cgen_puts(w, "));\n")
-}
-
-function flowc_cgen_emit_note_stack_name(w: ptr<CgenBuf>, name: string) {
-    flowc_cgen_puts(w, "  flow_mem_note_stack(sizeof(")
-    flowc_cgen_puts(w, name)
     flowc_cgen_puts(w, "));\n")
 }
 

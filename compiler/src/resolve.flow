@@ -3709,22 +3709,6 @@ function flowc_resolve_add_templates(path: string, arena: AstArena, root: i32, s
     return n
 }
 
-function flowc_has_text(src: ptr<u8>, w: string) -> bool {
-    let p: ptr<u8> = w as ptr<u8>
-    let mut i: i32 = 0
-    while src[i] != 0 {
-        let mut k: i32 = 0
-        while p[k] != 0 and src[i + k] == p[k] {
-            k = k + 1
-        }
-        if p[k] == 0 {
-            return true
-        }
-        i = i + 1
-    }
-    return false
-}
-
 # Plain struct declarations across modules. cgen types a field access
 # `a.cfg.wire` by finding the struct each step names, and a struct another
 # module declares was not in the arena, so the chain lost its type: `.`

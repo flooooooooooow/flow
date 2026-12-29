@@ -440,10 +440,6 @@ export function flowc_region_of_binding(arena: AstArena, src: ptr<u8>, fn: i32, 
     return ri_region_of_binding(arena, src, fn, bind, 0)
 }
 
-export function flowc_region_of_expr(arena: AstArena, src: ptr<u8>, fn: i32, expr: i32) -> Region {
-    return ri_region_of_expr(arena, src, fn, expr, 0)
-}
-
 export function flowc_region_why(a: Region, b: Region) -> i32 {
     if a.kind == RI_UNKNOWN or b.kind == RI_UNKNOWN {
         return RI_WHY_UNKNOWN
@@ -471,13 +467,6 @@ export function flowc_region_disjoint(arena: AstArena, src: ptr<u8>, fn: i32, e1
     let a: Region = ri_region_of_expr(arena, src, fn, e1, 0)
     let b: Region = ri_region_of_expr(arena, src, fn, e2, 0)
     return flowc_region_disjoint_regs(a, b)
-}
-
-export function flowc_region_may_alias(arena: AstArena, src: ptr<u8>, fn: i32, e1: i32, e2: i32) -> i32 {
-    if flowc_region_disjoint(arena, src, fn, e1, e2) == 1 {
-        return 0
-    }
-    return 1
 }
 
 function ri_local_count(arena: AstArena, src: ptr<u8>, fn: i32, ident: i32) -> i32 {

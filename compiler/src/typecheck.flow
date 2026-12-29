@@ -32,7 +32,7 @@ import .rt_summary {
     flowc_rt_domain_name,
     flowc_rt_summary_bits, flowc_rt_summary_collect, flowc_rt_summary_domain,
     flowc_rt_summary_find, flowc_rt_summary_prov, flowc_rt_summary_prov_len,
-    flowc_rt_unknown_only, flowc_rt_bit_name
+    flowc_rt_unknown_only
 }
 import .proof_lower { flowc_proof_erase }
 import .overload_table {

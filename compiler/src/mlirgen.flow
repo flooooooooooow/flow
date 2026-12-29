@@ -735,10 +735,6 @@ function mlg_cplx_call_ft(m: ptr<Mlg>, e: i32) -> i32 {
     return mlg_named_ft(m, 5, "c64")
 }
 
-function mlg_cplx_math(m: ptr<Mlg>, fname: string, a: i32, t: i32) -> i32 {
-    return mlg_complex_op(m, fname, a, V_NONE, t)
-}
-
 # A complex builtin call (mlg_cplx_builtin code c).
 function mlg_emit_cplx_call(m: ptr<Mlg>, e: i32, c: i32) -> i32 {
     let a0: i32 = m[0].arena.nodes[e].a
@@ -1431,13 +1427,6 @@ function mlg_emit_addressof_str(m: ptr<Mlg>, k: i32) -> i32 {
     mlg_s(m, " : !llvm.ptr")
     mlg_nl(m)
     return v
-}
-
-function mlg_is_hex(c: i32) -> i32 {
-    if c >= 48 and c <= 57 { return 1 }
-    if c >= 97 and c <= 102 { return 1 }
-    if c >= 65 and c <= 70 { return 1 }
-    return 0
 }
 
 # len(content.encode('utf-8').decode('unicode_escape')) for the key body.
@@ -8387,35 +8376,6 @@ function mlg_is_unsigned_expr(m: ptr<Mlg>, e: i32, v: i32) -> i32 {
         return mlg_is_unsigned_expr(m, lhs, V_NONE)
     }
     return mlg_ft_unsigned(m, mlg_expr_ft(m, e))
-}
-
-# Python generate_binary_operation.
-# 1 for a struct type whose MLIR text holds an `f` (a float or memref
-# member): Python picks float arithmetic from that letter, which the
-# emitter does not reproduce on aggregates.
-function mlg_struct_text_has_f(m: ptr<Mlg>, t: i32, depth: i32) -> i32 {
-    if depth > 8 {
-        return 0
-    }
-    if depth > 0 and (mlg_is_float_mt(t) == 1 or mlg_is_memref_mt(t) == 1) {
-        return 1
-    }
-    if mlg_is_llarr_mt(t) == 1 {
-        return mlg_struct_text_has_f(m, m[0].la_elem[t - MT_LLARR], depth + 1)
-    }
-    if mlg_is_struct_mt(t) == 0 {
-        return 0
-    }
-    let k: i32 = t - MT_STRUCT
-    let n: i32 = mlg_struct_nfields(m, k)
-    let mut i: i32 = 0
-    while i < n {
-        if mlg_struct_text_has_f(m, mlg_field_member_mt(m, mlg_struct_field_at(m, k, i)), depth + 1) == 1 {
-            return 1
-        }
-        i = i + 1
-    }
-    return 0
 }
 
 # 1 when the MLIR text of type t holds `i1` (i1, i16, or a member of one).
@@ -20489,12 +20449,6 @@ function mn_scan_type(m: ptr<Mlg>, mo: ptr<Mono>, t: i32, fg: i32, sg: i32) {
     if a != AST_NONE and (mn_is_ptr(m, t) == 1 or mn_is_arr(m, t) == 1 or mn_is_vec(m, t) == 1 or mn_is_span(m, t) == 1) {
         mn_scan_type(m, mo, a, fg, sg)
     }
-}
-
-# Python's name for a call: the name, or `name_T1_T2` for name<T1, T2>(..).
-# After mn_parser_names every call is in the second form already.
-function mn_call_name(m: ptr<Mlg>, e: i32, buf: ptr<u8>, len: ptr<i32>) {
-    mn_put_span(m, buf, len, mlg_ns(m, e), mlg_ne(m, e))
 }
 
 # The declared type of the parameter or annotated `let` that name e refers

@@ -186,13 +186,6 @@ export function flowc_prof_cache_note(kind: i32) {
     flowc_prof_cache_note_raw(kind)
 }
 
-export function flowc_prof_enabled() -> i32 {
-    if flowc_prof_mode_raw() == 0 {
-        return 0
-    }
-    return 1
-}
-
 export function flowc_prof_span_begin() -> i64 {
     if flowc_prof_mode_raw() == 0 {
         return 0 - 1
@@ -227,14 +220,6 @@ export function flowc_prof_carve(outer: i32, inner_a: i32, a0: i64, inner_b: i32
 
 export function flowc_prof_mark_startup() {
     flowc_prof_mark_startup_raw()
-}
-
-export function flowc_prof_add_ast(n: i32) {
-    flowc_prof_add_ast_raw(n)
-}
-
-export function flowc_prof_set_loc(n: i32) {
-    flowc_prof_set_loc_raw(n)
 }
 
 # Count newlines in a byte buffer (same as compile_bench).
@@ -295,12 +280,6 @@ function flowc_prof_name(id: i32) -> string {
     if id == 7 { return "codegen" }
     if id == 8 { return "incremental_cache" }
     return "other"
-}
-
-function flowc_prof_i64_str(v: i64) -> string {
-    let b: ptr<u8> = malloc(32)
-    let _n: i32 = snprintf(b, 32, "%lld", v)
-    return b as string
 }
 
 function flowc_prof_ns_to_ms(ns: i64) -> i64 {

@@ -32,12 +32,12 @@ import .sem_types {
     TK_VOID, TK_BOOL, TK_I8, TK_I16, TK_I32, TK_I64, TK_I128, TK_U8, TK_U16, TK_U32,
     TK_U64, TK_U128, TK_F32, TK_F64, TK_C64, TK_C128, TK_STRING, TK_STRUCT, TK_ARRAY,
     TK_SPAN, TK_POINTER, TK_FUNCTION, TK_NULL, TK_TYPE_ALIAS, TK_DISTINCT, TK_UNKNOWN,
-    sem_tys_new, sem_ty_mk, sem_ty_named, sem_ty_ptr, sem_ty_array, sem_ty_array_size_fits, sem_ty_settle, sem_ty_struct, sem_ty_unknown, sem_ty_kind, sem_ty_name,
+    sem_tys_new, sem_ty_mk, sem_ty_named, sem_ty_ptr, sem_ty_array, sem_ty_array_size_fits, sem_ty_settle, sem_ty_struct, sem_ty_kind, sem_ty_name,
     sem_ty_nparams, sem_ty_param, sem_ty_add_param, sem_ty_neffects, sem_ty_effect, sem_ty_add_effect, sem_ty_str, sem_ty_eq,
     sem_tk_is_int, sem_tk_is_float, sem_tk_is_numeric, sem_tk_is_complex,
     sem_span_is_mutable, sem_is_span_type_name, sem_span_element_name, sem_format_span_type,
-    sem_dims_new, sem_dims_normalize, sem_dims_combine, sem_dims_scale, sem_dims_eq, sem_dims_key,
-    sem_pt_mk, sem_pt_name, sem_pt_nargs, sem_pt_arg, sem_pt_add_arg, sem_pt_add_effect, sem_pt_neffects, sem_pt_copy
+    sem_dims_normalize, sem_dims_combine, sem_dims_scale, sem_dims_eq, sem_dims_key,
+    sem_pt_mk, sem_pt_name, sem_pt_nargs, sem_pt_arg, sem_pt_add_arg, sem_pt_add_effect, sem_pt_neffects
 }
 
 extern {
@@ -534,6 +534,8 @@ export function sem_new(strict: bool) -> ptr<Sem> {
 
 export function sem_add_module(c: ptr<Sem>, arena: AstArena, root: i32, src: ptr<u8>, path: string) -> i32 {
     let m: i32 = c.nm
+    # A new buffer may sit where an old one did.
+    sem_pos_src = null
     c.m_ar[m] = arena
     c.m_root[m] = root
     c.m_src[m] = src
@@ -672,9 +674,10 @@ export function sem_col_of(c: ptr<Sem>, m: i32, pos: i32) -> i32 {
     return pos - v.data[ln - 1] + 1
 }
 
-# Where the last call of sem_py_pos was, one token before its end.
+# Where the last sem_py_pos scan can resume: a source buffer, an offset at
+# the start of a token, and the line and column there.
 let mut sem_pos_src: ptr<u8> = null
-let mut sem_pos_at: i32 = 0
+let mut sem_pos_i: i32 = 0
 let mut sem_pos_line: i32 = 1
 let mut sem_pos_col: i32 = 1
 
@@ -690,15 +693,21 @@ export function sem_py_pos(c: ptr<Sem>, m: i32, pos: i32, want_col: bool) -> i32
     let mut line: i32 = 1
     let mut col: i32 = 1
     let mut i: i32 = 0
-    # Most positions come in the order of the text: go on from the last one.
-    if sem_pos_src == src and sem_pos_at <= pos {
+    # The checker asks for positions in rising order, and for the line and
+    # the column of one position in turn. The scan resumes from where the
+    # last token before the previous position began, which is a state this
+    # loop passed through, so the answer is the one a scan from 0 gives.
+    if sem_pos_src == src and sem_pos_i <= pos {
+        i = sem_pos_i
         line = sem_pos_line
         col = sem_pos_col
-        i = sem_pos_at
     }
+    sem_pos_src = src
+    sem_pos_i = i
+    sem_pos_line = line
+    sem_pos_col = col
     while i < pos and src[i] != 0 {
-        sem_pos_src = src
-        sem_pos_at = i
+        sem_pos_i = i
         sem_pos_line = line
         sem_pos_col = col
         let ch: i32 = src[i] as i32
@@ -1564,11 +1573,6 @@ export function sem_parse_type(c: ptr<Sem>, pt: i32) -> i32 {
     return sem_ty_named(t, TK_UNKNOWN, name)
 }
 
-# A resolved parsed type by name (Type(name)).
-export function sem_parse_type_name(c: ptr<Sem>, name: string) -> i32 {
-    return sem_parse_type(c, sem_pt_mk(c.t, name))
-}
-
 # ---------------------------------------------------------------------------
 # Units of measure
 # ---------------------------------------------------------------------------
@@ -1696,11 +1700,6 @@ export function sem_is_integer(c: ptr<Sem>, ty: i32) -> bool {
 export function sem_is_float(c: ptr<Sem>, ty: i32) -> bool {
     let tys: ptr<SemTys> = c.t
     return ty >= 0 and sem_tk_is_float(tys.kind[ty])
-}
-
-export function sem_is_complex(c: ptr<Sem>, ty: i32) -> bool {
-    let tys: ptr<SemTys> = c.t
-    return ty >= 0 and sem_tk_is_complex(tys.kind[ty])
 }
 
 export function sem_is_span(c: ptr<Sem>, ty: i32) -> bool {

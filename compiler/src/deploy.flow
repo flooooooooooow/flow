@@ -121,12 +121,6 @@ function dp_profile_code(src: ptr<u8>, ns: i32, ne: i32) -> i32 {
     return 0
 }
 
-function dp_profile_name(code: i32) -> string {
-    if code == DP_PROFILE_SAFETY { return "safety" }
-    if code == DP_PROFILE_FLIGHT { return "flight" }
-    return "default"
-}
-
 # The profile the build declared in the manifest, as `./flow` passes it in
 # FLOW_PROFILE. 0 when the build names none.
 function dp_manifest_profile() -> i32 {

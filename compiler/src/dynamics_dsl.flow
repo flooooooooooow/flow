@@ -257,20 +257,6 @@ function dy_eq(p: ptr<u8>, s: i32, e: i32, lit: string) -> i32 {
     return dy_starts(p, s, e, lit)
 }
 
-function dy_spans_eq(a: ptr<u8>, as0: i32, ae: i32, b: ptr<u8>, bs: i32, be: i32) -> i32 {
-    if ae - as0 != be - bs {
-        return 0
-    }
-    let mut k: i32 = 0
-    while k < ae - as0 {
-        if a[as0 + k] != b[bs + k] {
-            return 0
-        }
-        k = k + 1
-    }
-    return 1
-}
-
 function dy_has_nonws(p: ptr<u8>, s: i32, e: i32) -> i32 {
     let mut k: i32 = s
     while k < e {
@@ -3390,10 +3376,6 @@ function dy_parse_rest(c: ptr<DyC>, p: ptr<u8>, g: ptr<Dp>, ls: ptr<i32>, le: pt
 }
 
 # ── compile_dynamics_program ─────────────────────────────────────
-
-function dy_ln(b: ptr<ByteBuf>, s: string) {
-    bb_puts(b, s)
-}
 
 function dy_eol(b: ptr<ByteBuf>) {
     bb_putc(b, 10)

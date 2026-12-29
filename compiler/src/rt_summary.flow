@@ -955,13 +955,3 @@ export function flowc_rt_summary_fingerprint(buf: ptr<u8>, len: i32) -> u64 {
     }
     return h
 }
-
-# Human label for the first set bit in `bits` (for diagnostics).
-export function flowc_rt_bit_name(bits: i32) -> string {
-    if (bits & FLOWC_RT_ALLOC) != 0 { return "allocate" }
-    if (bits & FLOWC_RT_FREE) != 0 { return "free" }
-    if (bits & FLOWC_RT_BLOCK) != 0 { return "block" }
-    if (bits & FLOWC_RT_IO) != 0 { return "do device/file/network I/O" }
-    if (bits & FLOWC_RT_UNKNOWN) != 0 { return "do something the checker cannot prove" }
-    return "have effects"
-}

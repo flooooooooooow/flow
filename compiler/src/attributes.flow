@@ -301,13 +301,6 @@ export function flowc_known_domains() -> string {
     return "callback, frame, request, session, application, persistent"
 }
 
-function is_lifetime_domain(s: string) -> i32 {
-    if flowc_domain_rank(s) >= 0 {
-        return 1
-    }
-    return 0
-}
-
 # ── parse_attribute ──────────────────────────────────────────────
 
 # Split a flattened attribute string into (name, args).
@@ -395,18 +388,6 @@ export function flowc_parse_attribute(attr: string) -> FlowcParsedAttr {
 }
 
 # ── Target spec validation ───────────────────────────────────────
-
-# Check if a character is valid in a target feature item.
-# Allows [A-Za-z0-9_.] and also '-' and '+' and '='.
-function is_target_char(c: i32) -> i32 {
-    if is_word_char(c) == 1 {
-        return 1
-    }
-    if c == 45 or c == 43 or c == 61 {
-        return 1
-    }
-    return 0
-}
 
 function is_value_char(c: i32) -> i32 {
     if is_word_char(c) == 1 or c == 43 {
