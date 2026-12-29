@@ -1,0 +1,21 @@
+# sizeof of a type alias and of a distinct type is the size of the base
+# type, on the MLIR backend as on the C backend. Exit 0 on success.
+
+distinct type Month = u8
+type Percent = i32
+type Wide = Percent
+
+struct Pair {
+    a: i64,
+    b: i64
+}
+
+type Both = Pair
+
+function main() -> i32 {
+    if sizeof<Month>() != 1 { return 1 }
+    if sizeof<Percent>() != 4 { return 2 }
+    if sizeof<Wide>() != 4 { return 3 }
+    if sizeof<Both>() != 16 { return 4 }
+    return 0
+}
