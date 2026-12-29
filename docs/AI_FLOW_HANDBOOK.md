@@ -195,12 +195,11 @@ For C only, without linking, use
 ./flow run examples/evolution/pendulum_evolves.flow
 ```
 
-A plain `run` or `compile` reports a type error as a warning and builds the
-program anyway. `--strict` makes it an error that stops the build, as
-`flow test-lang` does:
+A type error stops `run` and `compile`. `--lenient` reports it as a warning and
+builds the program anyway. `--strict` makes an effect error stop the build too:
 
 ```bash
-./flow run --strict program.flow
+./flow run --lenient program.flow
 ./flow compile --strict program.flow
 ```
 
