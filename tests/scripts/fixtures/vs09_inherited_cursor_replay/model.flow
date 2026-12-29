@@ -1,0 +1,56 @@
+import "tools/flow_cli/sys.flow"
+import std.process { ProcStrs }
+
+struct CursorVerdict {
+    differences: i32,
+    witness: string,
+    reopened: string,
+}
+
+function cursor_input(path: string, create: bool) -> bool {
+    let mut bytes: [u8; 11] = [202, 0, 180, 40, 41, 42, 43, 44, 45, 0, 71]
+    if create { return write_bytes(path, &bytes[0], 11) }
+    let actual: Bytes = read_bytes(path)
+    if actual.len != 11 { return false }
+    for i in 0..11 {
+        if actual.data[i] != bytes[i] { return false }
+    }
+    return true
+}
+
+function cursor_expected_byte(public_value: i32) -> string {
+    if public_value < 6 { return s_itoa(40 + public_value) }
+    if public_value == 6 { return "0" }
+    return "71"
+}
+
+function cursor_review(trace: string) -> CursorVerdict {
+    let invalid: CursorVerdict = CursorVerdict { differences: -1, witness: "", reopened: "" }
+    let rows: ptr<ProcStrs> = s_lines(trace)
+    if sl_len(rows) != 64 or not s_ends(trace, "\n") { return invalid }
+    let mut result: CursorVerdict = CursorVerdict { differences: 0, witness: "", reopened: "" }
+    for public_value in 0..8 {
+        let p: string = s_itoa(public_value)
+        let offset: string = s_itoa(3 + public_value)
+        let continuation: string = cursor_expected_byte(public_value)
+        for secret_value in 0..8 {
+            let s: string = s_itoa(secret_value)
+            let fields: ptr<ProcStrs> = s_split(sl_get(rows, public_value * 8 + secret_value), 124)
+            if sl_len(fields) != 6 or sl_get(fields, 0) != p or sl_get(fields, 1) != s { return invalid }
+            let fresh_offset: string = sl_get(fields, 4)
+            let fresh_byte: string = sl_get(fields, 5)
+            if fresh_offset != "0" or fresh_byte != "202" { return invalid }
+            result.reopened = result.reopened + p + "|" + s + "|" + fresh_offset + "|" + fresh_byte + "\n"
+            let observed_offset: string = sl_get(fields, 2)
+            let observed_byte: string = sl_get(fields, 3)
+            if observed_offset != offset or observed_byte != continuation {
+                if result.differences == 0 {
+                    result.witness = "public=" + p + " secret=" + s + " expected=" + offset + "/" + continuation +
+                        " observed=" + observed_offset + "/" + observed_byte
+                }
+                result.differences = result.differences + 1
+            }
+        }
+    }
+    return result
+}
