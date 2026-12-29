@@ -1,0 +1,104 @@
+# Refinement types: `type Month = u8 where self >= 1 and self <= 12`.
+#
+# A Month is one byte. Literals are checked when the program is compiled, a
+# plain value becomes a Month through `let ... else` or `Month.of`, and a
+# match over a Month needs no fallback arm once its arms cover 1 to 12.
+#
+# Returns 0, or the number of the failing check.
+
+type Month = u8 where self >= 1 and self <= 12
+type Even = i8 where self % 2 == 0 and self > -5 and self < 5   # -4 -2 0 2 4
+type Percent = i32 where self >= 0 and self <= 100
+
+function quarter(m: Month) -> i32 {
+    match m {
+        1 | 2 | 3 => { return 1 }
+        4 | 5 | 6 => { return 2 }
+        7 | 8 | 9 => { return 3 }
+        10 | 11 | 12 => { return 4 }
+    }
+}
+
+# A plain value comes in through a checked conversion.
+function quarter_of(n: u8) -> i32 {
+    let m: Month = n else { return 0 }
+    return quarter(m)
+}
+
+function sign(e: Even) -> i32 {
+    match e {
+        -4 | -2 => { return 0 - 1 }
+        0 => { return 0 }
+        2 | 4 => { return 1 }
+    }
+}
+
+# A match with a default arm stays as written.
+function is_summer(m: Month) -> bool {
+    match m {
+        6 | 7 | 8 => { return true }
+        default { return false }
+    }
+}
+
+function december() -> Month {
+    return 12
+}
+
+function half(p: Percent) -> i32 {
+    return (p as i32) / 2
+}
+
+function add_months(a: Month, extra: i32, b: Month) -> i32 {
+    return ((a as u8) as i32) + extra + ((b as u8) as i32)
+}
+
+function count_months(limit: i32) -> i32 {
+    let mut found: i32 = 0
+    for n in 0 to limit {
+        let m: Month = (n as u8) else { continue }
+        found = found + quarter(m) - quarter(m) + 1
+    }
+    return found
+}
+
+function main() -> i32 {
+    # Literals are checked at compile time and need no conversion.
+    if quarter(1) != 1 or quarter(6) != 2 or quarter(9) != 3 or quarter(12) != 4 { return 1 }
+    let june: Month = 6
+    if quarter(june) != 2 { return 2 }
+    if quarter(december()) != 4 { return 3 }
+    if add_months(3, 100, 4) != 107 { return 4 }
+
+    # The checked conversion.
+    if quarter_of(0) != 0 or quarter_of(1) != 1 or quarter_of(12) != 4 { return 10 }
+    if quarter_of(13) != 0 or quarter_of(255) != 0 { return 11 }
+    if count_months(40) != 12 { return 12 }
+
+    # Month.is and Month.of.
+    if Month.is(0) or !Month.is(1) or !Month.is(12) or Month.is(13) { return 20 }
+    let m: Month = Month.of(7)
+    if quarter(m) != 3 { return 21 }
+
+    # A signed base type, and a predicate with arithmetic.
+    if sign(-4) != 0 - 1 or sign(0) != 0 or sign(4) != 1 { return 30 }
+    if Even.is(3) or !Even.is(-2) or Even.is(6) { return 31 }
+
+    # A 32-bit base type: literals are checked, values go through the
+    # conversion.
+    if half(50) != 25 { return 40 }
+    let p: Percent = 250 / 5 else { return 41 }
+    if half(p) != 25 { return 42 }
+    let mut seen: i32 = 0
+    let big: i32 = 101
+    let q: Percent = big else { seen = 1 return 43 - 43 + check_rest(seen) }
+    return 44
+}
+
+function check_rest(seen: i32) -> i32 {
+    # A Month is one byte.
+    if sizeof<Month>() != 1 or sizeof<Even>() != 1 or sizeof<Percent>() != 4 { return 50 }
+    if is_summer(7) == false or is_summer(1) { return 51 }
+    if seen != 1 { return 52 }
+    return 0
+}

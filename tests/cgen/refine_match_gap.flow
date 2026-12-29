@@ -1,0 +1,15 @@
+# A match over a refined value has to cover every value of the type.
+type Month = u8 where self >= 1 and self <= 12
+
+function quarter(m: Month) -> i32 {
+    match m {
+        1 | 2 | 3 => { return 1 }
+        4 | 5 | 6 => { return 2 }
+        7 | 8 | 9 => { return 3 }
+        10 | 11 => { return 4 }
+    }
+}
+
+function main() -> i32 {
+    return quarter(1)
+}

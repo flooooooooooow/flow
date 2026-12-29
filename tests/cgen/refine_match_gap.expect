@@ -1,0 +1,2 @@
+# December has no arm.
+reject line 5: match over Month does not cover 12: add an arm for it or a default arm
