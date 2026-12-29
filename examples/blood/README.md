@@ -32,7 +32,7 @@ output with its `.expected` file.
 | [derive-json](https://blood-lang.org/derive-json.blood.txt) | `derive_json.flow` | Encode with a renamed field and an omitted empty one, then decode it back. |
 | [derive-soa](https://blood-lang.org/derive-soa.blood.txt) | `derive_soa.flow` | One column for each field. Row order is kept. |
 | [derive-http](https://blood-lang.org/derive-http.blood.txt) | `derive_http.flow` | A route's URL builder. A name stays in one path segment. |
-| [examples](https://blood-lang.org/examples.blood.txt), effects | `notes.flow` | `save_note` runs in memory, on a disk that fails on request, and on the real file system. |
+| [examples](https://blood-lang.org/examples.blood.txt), effects | `notes.flow` | `save_note` runs in memory and on a disk that fails on request. |
 | [examples](https://blood-lang.org/examples.blood.txt), SIMD | `simd.flow` | `has_byte` reads 32 bytes for each test. |
 | [examples](https://blood-lang.org/examples.blood.txt), borrowing | `views.flow` | `longer` returns one of its inputs with no copy. |
 | [concurrency](https://blood-lang.org/concurrency.blood.txt) | `concurrency.flow` | `all`, `race`, `race_ok` and a bounded scope. Every time in Blood's four tests is asserted, to the millisecond. |
@@ -63,6 +63,7 @@ These started here and now live in the standard library.
 | `lib/stdlib/modelcheck.flow` | Breadth-first search over a model's states. Returns a proof, or the shortest path to a broken state. |
 | `lib/stdlib/proptest.flow` | A tape of random choices, a runner, and a shrinker that drops and lowers choices while the property still fails. |
 | `lib/stdlib/tasks.flow` | Tasks on a virtual clock under four rules, with cancellation and cleanup. |
+| `lib/stdlib/simd.flow` | `U8x32`, a block of 32 bytes: load, splat, compare, any, count, first. |
 
 ## What Flow derives
 
@@ -86,9 +87,9 @@ questions are in [Questions.md](../../docs/project/Questions.md).
 | `Option<T>`, `let .Some(d) = ... else` | `enum Option<T> { None, Some(T) }` declared in the file, read with a `match`. The standard library has no `Option` yet |
 | `all { }`, `race { }`, `race_ok { }`, `scope { fork { } }` | `tasks_run` with a rule. A task is a plan the runner executes |
 | `layer` with fields and parameters | A `capability` with its state in module statics |
-| `fails { IoError }` with `?` | A returned status |
+| `fails { IoError }` with `?` | `enum Result<T, E>` declared in the file, read with a `match`. There is no `?` yet |
 | `test "..." (seed, random)` with shrinking | `prop_check` from `lib/stdlib/proptest.flow`, with `@derive(Draw, Show)` on the enum |
-| `std.simd.u8x32` | A 32-byte block loop. The C backend marks it for vectorization and clang emits vector compares |
+| `std.simd.u8x32` | `U8x32` from `lib/stdlib/simd.flow`: fixed 32-byte loops that clang compiles to vector compares. Blood's is a vector type in the language |
 | `-> view str` with a lifetime check | The view is returned. The check is absent |
 
 Blood's home page also shows a drum machine on its UI library and a fluid
@@ -103,4 +104,4 @@ cc -O2 -S -o simd.s build/simd.c
 grep cmeq simd.s        # arm64; on x86-64 look for pcmpeqb
 ```
 
-On arm64 the block loop compares 16 bytes with one `cmeq.16b`.
+On arm64 `has_byte` compares each 32-byte block with two `cmeq.16b`.
