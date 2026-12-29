@@ -90,11 +90,10 @@ function sizes() -> i32 {
     if not a_true("-Oz drops target_features", not has_name(oz, "target_features")) { return T_FAIL }
     if not a_true("-Os keeps the export", has_name(os, "fnv1a")) { return T_FAIL }
     if not a_true("-Oz keeps the export", has_name(oz, "fnv1a")) { return T_FAIL }
-    # One pass of the loop is about 40 bytes of code. An unrolled loop, or a
-    # module that still has the 148-byte section, is past this bound.
-    if not a_true("-Os module is under 140 bytes", file_size(os) < 140) { return T_FAIL }
-    if not a_true("-Oz module is under 140 bytes", file_size(oz) < 140) { return T_FAIL }
-    if not a_true("-O2 module is larger", file_size(o2) > file_size(oz) + 100) { return T_FAIL }
+    # The section alone is 148 bytes here. The exact sizes depend on the
+    # LLVM release, so the check is against the -O2 build of the same IR.
+    if not a_true("-Os module is 100 bytes under -O2", file_size(os) + 100 < file_size(o2)) { return T_FAIL }
+    if not a_true("-Oz module is 100 bytes under -O2", file_size(oz) + 100 < file_size(o2)) { return T_FAIL }
     outln("wasm32 sizes: O2 " + s_itoa(file_size(o2) as i32) + ", Os " + s_itoa(file_size(os) as i32) + ", Oz " + s_itoa(file_size(oz) as i32))
     return T_PASS
 }
