@@ -1,0 +1,38 @@
+# Arguments of a call whose callee returns a struct (#2198).
+#
+# A single-module function that returns a struct takes a hidden result
+# pointer, and its calls are written by a separate emitter. That emitter
+# must convert arguments as an ordinary call does: an array variable passed
+# to a span parameter is borrowed as a span, and an array literal becomes a
+# compound literal of the parameter's type.
+
+struct Star { x: u8, y: u8 }
+struct Sum { x: i32, y: i32 }
+
+function total(rows: span<Star>) -> Sum {
+    let mut s: Sum = Sum { x: 0, y: 0 }
+    let mut i: i32 = 0
+    while i < rows.len {
+        s.x = s.x + (rows[i].x as i32)
+        s.y = s.y + (rows[i].y as i32)
+        i = i + 1
+    }
+    return s
+}
+
+function ends(values: array<i32, 3>) -> Sum {
+    return Sum { x: values[0], y: values[2] }
+}
+
+function main() -> i32 {
+    let rows: array<Star, 2> = [Star { x: 3, y: 8 }, Star { x: 6, y: 1 }]
+    let s: Sum = total(rows)
+    if s.x != 9 or s.y != 9 {
+        return 1
+    }
+    let e: Sum = ends([4, 5, 6])
+    if e.x != 4 or e.y != 6 {
+        return 2
+    }
+    return 0
+}

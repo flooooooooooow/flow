@@ -21,7 +21,7 @@ struct Note {
     duration: i32   # Duration in sixteenth notes (4 = quarter note)
 }
 
-function create_melody() -> array<Note, 15> {
+function create_melody() -> array<Note, 17> {
     let C: i32 = note_C(4)  # Middle C
     let D: i32 = note_D(4)
     let E: i32 = note_E(4)
@@ -59,7 +59,7 @@ function create_melody() -> array<Note, 15> {
 # =============================================================================
 
 struct Player {
-    melody: array<Note, 15>
+    melody: array<Note, 17>
     current_note: i32
     note_position: i64
     rate: SampleRate
@@ -85,7 +85,7 @@ function player_new() -> Player {
 
 function player_tick(p: Player, global_pos: i64) -> f32 {
     # Check if we've finished the melody
-    if p.current_note >= 15 {
+    if p.current_note >= 17 {
         return 0.0
     }
 
