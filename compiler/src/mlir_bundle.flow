@@ -35,10 +35,50 @@ import .typecheck {
 }
 import .mlirgen { flowc_mlirgen_emit_modules }
 
-# POSIX file classification for the private two-file publisher.
+# File classification for the private two-file publisher. Windows has no
+# lstat, realpath or mkdtemp, and its stat gives every file inode 0, so two
+# names are the same file there when their full paths are equal without
+# regard to case.
 @cEmbed("#include <errno.h>
 #include <sys/stat.h>
+#if defined(_WIN32)
+#include <stdlib.h>
+#include <string.h>
+#include <io.h>
+#include <direct.h>
+static int32_t flowc_mlir_output_kind(const char *path) {
+    struct stat info;
+    if (stat(path, &info) != 0) { return errno == ENOENT ? 0 : -1; }
+    return (info.st_mode & S_IFMT) == S_IFREG ? 1 : -1;
+}
+static char *flowc_mlir_output_dir(const char *path) { return _fullpath(NULL, path, 0); }
+static int32_t flowc_mlir_make_stage(uint8_t *path) {
+    return _mktemp((char *)path) != NULL && _mkdir((char *)path) == 0;
+}
+static int32_t flowc_mlir_same_path(const char *a, const char *b) {
+    char *x = _fullpath(NULL, a, 0);
+    char *y = _fullpath(NULL, b, 0);
+    int32_t same = x != NULL && y != NULL && _stricmp(x, y) == 0;
+    free(x);
+    free(y);
+    return same;
+}
+static int32_t flowc_mlir_same_output(const char *a, const char *b) {
+    struct stat first, second;
+    return stat(a, &first) == 0 && stat(b, &second) == 0 && flowc_mlir_same_path(a, b);
+}
+static int32_t flowc_mlir_output_is_source(const char *output, const char *source) {
+    struct stat first, second;
+    return stat(output, &first) == 0 && stat(source, &second) == 0 && flowc_mlir_same_path(output, source);
+}
+#include <windows.h>
+static int32_t flowc_mlir_link(const char *src, const char *dst) {
+    return CreateHardLinkA(dst, src, NULL) != 0 ? 0 : -1;
+}
+#else
 char *mkdtemp(char *);
+int link(const char *, const char *);
+static int32_t flowc_mlir_link(const char *src, const char *dst) { return link(src, dst); }
 static int32_t flowc_mlir_output_kind(const char *path) {
     struct stat info;
     if (lstat(path, &info) != 0) { return errno == ENOENT ? 0 : -1; }
@@ -55,7 +95,8 @@ static int32_t flowc_mlir_output_is_source(const char *output, const char *sourc
     struct stat first, second;
     return lstat(output, &first) == 0 && stat(source, &second) == 0
         && first.st_dev == second.st_dev && first.st_ino == second.st_ino;
-}")
+}
+#endif")
 
 extern {
     function malloc(size: i64) -> ptr<u8>
@@ -65,7 +106,7 @@ extern {
     function printf(fmt: string, ...) -> i32
     function snprintf(buf: ptr<u8>, size: i64, fmt: string, ...) -> i32
     function getenv(name: string) -> string
-    function link(src: string, dst: string) -> i32
+    function flowc_mlir_link(src: string, dst: string) -> i32
     function rename(src: string, dst: string) -> i32
     function flowc_mlir_output_kind(path: string) -> i32
     function flowc_mlir_output_dir(path: string) -> ptr<u8>
@@ -855,7 +896,7 @@ function mb_publish_obligations(b: ptr<MlirBundle>, out_path: string, out: ptr<u
         return false
     }
     defer flowc_io_remove(staged)
-    if previous == 1 and link(target, prior) != 0 {
+    if previous == 1 and flowc_mlir_link(target, prior) != 0 {
         puts("flowc mlir: could not preserve FLOWC_OUT")
         return false
     }
