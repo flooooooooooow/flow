@@ -38,7 +38,7 @@ export function increment_sealed_path(fd: i32) -> string {
     return "/proc/" + s_itoa(proc_pid()) + "/fd/" + s_itoa(fd)
 }
 
-function run_emitter(source: string, compiler: string, output: string) -> bool {
+function run_emitter(source: string, compiler: string, output: string, inventory: string, cwd: string) -> bool {
     let emit: ptr<ProcCmd> = cmd(sl_of1(compiler))
     proc_env_clear(emit)
     let settings = s_lines(TYPED_CERT_SETTINGS)
@@ -51,6 +51,11 @@ function run_emitter(source: string, compiler: string, output: string) -> bool {
     }
     proc_env(emit, "FLOWC_IN", source)
     proc_env(emit, "FLOWC_OUT", output)
+    if inventory != "" {
+        proc_env(emit, "FLOWC_BUNDLE", "1")
+        proc_env(emit, "FLOWC_TEST_TYPED_OBLIGATIONS_OUT", inventory)
+        cmd_cwd(emit, cwd)
+    }
     proc_timeout_ms(emit, 30000)
     cmd_quiet(emit)
     return proc_ok(proc_run(emit))
@@ -61,10 +66,29 @@ export function emit_increment_snapshot(source: Bytes, compiler: Bytes, output: 
     let source_fd: i32 = seal_increment_input(source.data, source.len)
     let compiler_fd: i32 = seal_increment_input(compiler.data, compiler.len)
     let ok: bool = source_fd >= 0 && compiler_fd >= 0 &&
-        run_emitter(increment_sealed_path(source_fd), increment_sealed_path(compiler_fd), output)
+        run_emitter(increment_sealed_path(source_fd), increment_sealed_path(compiler_fd), output, "", "")
     let closed_source: i32 = if source_fd >= 0 { close(source_fd) } else { -1 }
     let closed_compiler: i32 = if compiler_fd >= 0 { close(compiler_fd) } else { -1 }
     return if ok && closed_source == 0 && closed_compiler == 0 {
         snapshot(output, TYPED_CERT_INPUT_CAP)
     } else { failed }
+}
+
+# The bundled emitter resolves the source basename. The selected compiler
+# remains sealed, and only the snapshotted source is copied to the private cwd.
+export function emit_guard_inventory(source: Bytes, compiler: Bytes, work: string) -> bool {
+    let output: string = abs_dir_physical(work)
+    if output == "" { return false }
+    let stage: string = mktemp_dir(work + "/guard-source.XXXXXX")
+    if stage == "" { return false }
+    defer rm_rf(stage)
+    let staged: string = abs_dir_physical(stage)
+    if staged == "" { return false }
+    let input: string = staged + "/guard.flow"
+    if !write_bytes(input, source.data, source.len) { return false }
+    let fd: i32 = seal_increment_input(compiler.data, compiler.len)
+    if fd < 0 { return false }
+    let ok: bool = run_emitter(input, increment_sealed_path(fd), output + "/program.mlir",
+        output + "/typed-obligations", staged)
+    return close(fd) == 0 && ok
 }

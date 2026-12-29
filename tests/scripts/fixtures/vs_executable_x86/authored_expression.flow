@@ -68,6 +68,14 @@ export struct AuthoredGuard {
     signature: AuthoredSignature,
     compare: i32,
     predicate_start: i32,
+    predicate_left_end: i32,
+    predicate_right: Token,
+    export_start: i32,
+    export_end: i32,
+    parameter_start: i32,
+    parameter_end: i32,
+    return_start: [i32; 2],
+    return_literal: [Token; 2],
 }
 
 export struct AuthoredJoinSource {
@@ -87,12 +95,15 @@ export struct AuthoredJoinSource {
 struct ExpressionCursor {
     lex: Lexer,
     token: Token,
+    previous: Token,
     end: i32,
     valid: bool,
     names: [string; 8],
     locals: [i32; 8],
     local_count: i32,
     parameter: string,
+    parameter_start: i32,
+    parameter_end: i32,
     second: string,
 }
 
@@ -105,6 +116,7 @@ function expr_advance(cursor: ptr<ExpressionCursor>) {
         i = i + 1
     }
     cursor.end = next.end
+    cursor.previous = cursor.token
     cursor.token = next
 }
 
@@ -188,6 +200,7 @@ function expr_parse(cursor: ptr<ExpressionCursor>, expr: ptr<AuthoredExpression>
 function expr_cursor(input: Bytes) -> ExpressionCursor {
     let mut cursor: ExpressionCursor
     cursor.lex = flowc_lexer_new(input.data, input.len as i32)
+    cursor.token = Token { kind: TOK_EOF, kw: 0, start: 0, end: 0, line: 0, col: 0 }
     cursor.end = 0
     cursor.valid = true
     cursor.local_count = 0
@@ -250,9 +263,11 @@ function expr_signature(cursor: ptr<ExpressionCursor>) -> AuthoredSignature {
     if !expr_take(cursor, TOK_KEYWORD, "export") || !expr_take(cursor, TOK_KEYWORD, "function") { return invalid }
     let symbol: string = expr_name(cursor)
     if symbol == "" || symbol == "main" || !expr_take(cursor, TOK_LPAREN, "(") { return invalid }
+    cursor.parameter_start = cursor.token.start
     let parameter: string = expr_name(cursor)
     if parameter == "" || parameter == "result" || !expr_take(cursor, TOK_COLON, ":") ||
         !expr_take(cursor, TOK_IDENT, "u8") { return invalid }
+    cursor.parameter_end = cursor.previous.end
     let mut second: string = ""
     if expr_take(cursor, TOK_COMMA, ",") {
         second = expr_name(cursor)
@@ -344,8 +359,11 @@ function expr_body(cursor: ptr<ExpressionCursor>, expr: ptr<AuthoredExpression>)
     return expr_take(cursor, TOK_KEYWORD, "return")
 }
 
-function expr_literal_return(cursor: ptr<ExpressionCursor>, expr: ptr<AuthoredExpression>) -> bool {
+function expr_literal_return(cursor: ptr<ExpressionCursor>, expr: ptr<AuthoredExpression>,
+                             guard: ptr<AuthoredGuard>, edge: i32) -> bool {
     if !expr_body(cursor, expr) || cursor.local_count != 0 || cursor.token.kind != TOK_INT { return false }
+    guard.return_start[edge] = cursor.previous.start
+    guard.return_literal[edge] = cursor.token
     let value: i32 = expr_int(cursor)
     if value < 0 { return false }
     expr.result = expr_node(expr, TOK_INT, value, 0)
@@ -357,20 +375,26 @@ export function authored_guard_source(source: Bytes, hit: ptr<AuthoredExpression
                                       guard: ptr<AuthoredGuard>) -> bool {
     if source.data == null || source.len <= 0 || source.len > 4096 { return false }
     let mut cursor: ExpressionCursor = expr_cursor(source)
+    guard.export_start = cursor.token.start
     let sig: AuthoredSignature = expr_signature(&cursor)
     if sig.symbol == "" || sig.second != "" || !expr_take(&cursor, TOK_KEYWORD, "if") { return false }
     let start: i32 = cursor.token.start
+    guard.predicate_left_end = cursor.token.end
     if !expr_take(&cursor, TOK_IDENT, sig.parameter) || !expr_take(&cursor, TOK_EQEQ, "==") ||
         cursor.token.kind != TOK_INT { return false }
     let compare: i32 = expr_int(&cursor)
     if compare < 0 { return false }
+    guard.predicate_right = cursor.token
     expr_advance(&cursor)
-    if !expr_take(&cursor, TOK_LBRACE, "{") || !expr_literal_return(&cursor, hit) ||
-        !expr_take(&cursor, TOK_RBRACE, "}") || !expr_literal_return(&cursor, miss) ||
+    if !expr_take(&cursor, TOK_LBRACE, "{") || !expr_literal_return(&cursor, hit, guard, 0) ||
+        !expr_take(&cursor, TOK_RBRACE, "}") || !expr_literal_return(&cursor, miss, guard, 1) ||
         !expr_take(&cursor, TOK_RBRACE, "}") || !expr_finished(cursor) { return false }
     guard.signature = sig
     guard.compare = compare
     guard.predicate_start = start
+    guard.export_end = cursor.previous.end
+    guard.parameter_start = cursor.parameter_start
+    guard.parameter_end = cursor.parameter_end
     return true
 }
 
