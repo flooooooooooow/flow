@@ -25,8 +25,6 @@ function save_note(path: string, body: string) -> Saved with Fs, Clock {
     return Saved { ok: true, ts: ts, err: IO_OK }
 }
 
-# ---- A file table shared by the in-memory handlers --------------------------
-
 function main() -> i32 {
     let mut fail: i32 = 0
 
