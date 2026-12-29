@@ -53,14 +53,17 @@ Blood's `examples` file holds three programs. They are three files here.
 | `kepler.flow` | The `orbit` command line over a `flow` block. Each moon runs until it comes round, and the measured periods obey Kepler's third law. |
 | `airlock_pressure.flow` | The airlock with chamber pressure as a `flow` and an `always` rule. A controller that waits on a timer opens the outer door onto 9.19 kPa, and the check catches it. |
 
-## Support modules
+## Library modules
+
+These started here and now live in the standard library.
 
 | Module | Use |
 | --- | --- |
-| `support/modelcheck.flow` | Breadth-first search over a model's states. Returns a proof, or the shortest path to a broken state. |
-| `support/proptest.flow` | A tape of random choices, a runner, and a shrinker that drops and lowers choices while the property still fails. |
-| `support/tasks.flow` | Tasks on a virtual clock under four rules, with cancellation and cleanup. |
-| `support/orbit_command.flow` | The command-line parser for `Orbit`. |
+| `lib/stdlib/sys.flow` | The `Fs` and `Clock` effects, with handlers for memory, for a disk that fails on request, and for the real machine. |
+| `lib/stdlib/modelcheck.flow` | Breadth-first search over a model's states. Returns a proof, or the shortest path to a broken state. |
+| `lib/stdlib/proptest.flow` | A tape of random choices, a runner, and a shrinker that drops and lowers choices while the property still fails. |
+| `lib/stdlib/tasks.flow` | Tasks on a virtual clock under four rules, with cancellation and cleanup. |
+| `support/orbit_command.flow` | The command-line parser for `Orbit`. It stays here until a command-line derive replaces it. |
 
 ## What Blood's compiler does that Flow's does not yet
 
@@ -78,7 +81,7 @@ questions are in [Questions.md](../../docs/project/Questions.md).
 | `all { }`, `race { }`, `race_ok { }`, `scope { fork { } }` | `tasks_run` with a rule. A task is a plan the runner executes |
 | `layer` with fields and parameters | A `capability` with its state in module statics |
 | `fails { IoError }` with `?` | A returned status |
-| `test "..." (seed, random)` with shrinking | `prop_check` from `support/proptest.flow` |
+| `test "..." (seed, random)` with shrinking | `prop_check` from `lib/stdlib/proptest.flow` |
 | `std.simd.u8x32` | A 32-byte block loop. The C backend marks it for vectorization and clang emits vector compares |
 | `-> view str` with a lifetime check | The view is returned. The check is absent |
 
